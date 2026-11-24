@@ -3819,6 +3819,12 @@ int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
 }
 
 int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
+    if (a == b) return 1;
+    /* Different first bytes decide it without two registry lookups. A null
+       word reads as "", whose first byte is the terminator. */
+    unsigned char fa = a ? *(const unsigned char*)a : 0;
+    unsigned char fb = b ? *(const unsigned char*)b : 0;
+    if (fa != fb) return 0;
     return freak_word_eq(freak_llvm_word_view(a), freak_llvm_word_view(b)) ? 1 : 0;
 }
 
@@ -6707,7 +6713,9 @@ int64_t freak_v3_array_retain(int64_t h) { return freak_v3_retain(h, false); }
 int64_t freak_v3_shape_retain(int64_t h) { return freak_v3_retain(h, true); }
 static int64_t freak_v3_copy(int64_t kind, int64_t value) {
     if (kind == FREAK_V3_WORD && value) {
-        value = freak_llvm_word_clone(value);
+        /* Tracked words are immutable while shared (writers copy first), so
+           a container slot takes a reference instead of a byte copy. */
+        value = freak_llvm_word_share_or_clone(value);
         freak_v3_words_live++;
     } else if (kind == FREAK_V3_C_WORD && value) {
         freak_word *copy = freak_v3_alloc(1, sizeof(freak_word));
