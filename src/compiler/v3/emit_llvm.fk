@@ -2428,19 +2428,64 @@ task llvm_emit_call(expr_id: word, val: word, left: word) -> word {
     give back res_reg
 }
 
+-- Initialise up to eight consecutive fields of a fresh shape in one checked
+-- runtime call, then release the run's temporaries in field order. The
+-- shape is not visible to any field expression, so deferring the stores to
+-- the end of a run cannot be observed.
+task llvm_emit_shape_init_run(shape_reg: word, start: int, kinds: word, values: word, items: word, regs: word, count: int) -> void {
+    pilot kinds_id = register_string_literal(kinds)
+    pilot kinds_ptr = next_reg()
+    ir_string_pointer(kinds_ptr, word_from_int(kinds.length() + 1), kinds_id)
+    pilot kinds_reg = next_reg()
+    ir_ptrtoint(kinds_reg, kinds_ptr)
+    pilot padded = values
+    pilot pad = count
+    repeat until pad >= 8 {
+        padded = padded + "0|"
+        pad += 1
+    }
+    ir_call_void("@freak_v3_shape_init_run", shape_reg + "|" + word_from_int(start) + "|" + kinds_reg + "|" + word_from_int(count) + "|" + padded)
+    pilot k = 0
+    repeat count times {
+        llvm_v3_cleanup_temp(tc_list_item(items, k), tc_list_item(regs, k))
+        k += 1
+    }
+}
+
 task llvm_emit_shape_ctor(val: word, left: word) -> word {
     pilot sname = val.substring(13, val.length() - 13)
     pilot alloc_reg = next_reg()
     ir_call_1(alloc_reg, "@freak_v3_shape_new", word_from_int(get_shape_field_count(sname)))
     pilot fi = 0
+    pilot run_start = 0
+    pilot run_count = 0
+    pilot run_kinds = ""
+    pilot run_values = ""
+    pilot run_items = ""
+    pilot run_regs = ""
     repeat tc_arg_count(left) times {
         pilot item = word_from_int(tc_arg_at(left, fi))
         pilot value = llvm_emit_expr(item)
         pilot field_type = llvm_shape_field_type_at(sname, fi)
         if field_type == "n" { value = llvm_coerce_num_bits(value, item) }
-        ir_call_void("@freak_v3_shape_init", alloc_reg + "|" + word_from_int(fi) + "|" + llvm_v3_kind(field_type) + "|" + value + "|")
-        llvm_v3_cleanup_temp(item, value)
+        run_kinds = run_kinds + llvm_v3_kind(field_type)
+        run_values = run_values + value + "|"
+        run_items = run_items + item + ","
+        run_regs = run_regs + value + ","
+        run_count += 1
         fi += 1
+        if run_count == 8 {
+            llvm_emit_shape_init_run(alloc_reg, run_start, run_kinds, run_values, run_items, run_regs, run_count)
+            run_start = fi
+            run_count = 0
+            run_kinds = ""
+            run_values = ""
+            run_items = ""
+            run_regs = ""
+        }
+    }
+    if run_count > 0 {
+        llvm_emit_shape_init_run(alloc_reg, run_start, run_kinds, run_values, run_items, run_regs, run_count)
     }
     give back alloc_reg
 }
@@ -4581,6 +4626,7 @@ task llvm_emit_runtime_decls() -> void {
     ir_declare("void", "@freak_v3_array_release", 1)
     ir_declare("i64", "@freak_v3_shape_new", 1)
     ir_declare("void", "@freak_v3_shape_init", 4)
+    ir_declare("void", "@freak_v3_shape_init_run", 12)
     ir_declare("i64", "@freak_v3_shape_retain", 1)
     ir_declare("void", "@freak_v3_shape_release", 1)
     ir_declare("i64", "@freak_v3_shape_take", 2)
