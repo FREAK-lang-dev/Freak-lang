@@ -3820,22 +3820,12 @@ int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
 
 int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
     if (a == b) return 1;
-    /* Every word is terminated at its length, so a byte that differs before
-       either word shows a zero byte lies inside both words: they differ.
-       Only a shared prefix that reaches a zero byte needs the registered
-       lengths (a word may hold embedded zero bytes). A null word reads as
-       "", whose first byte is the terminator. */
-    const unsigned char* pa = a ? (const unsigned char*)a : (const unsigned char*)"";
-    const unsigned char* pb = b ? (const unsigned char*)b : (const unsigned char*)"";
-    for (;;) {
-        unsigned char ca = *pa, cb = *pb;
-        if (ca != cb) {
-            if (ca && cb) return 0;
-            break;
-        }
-        if (!ca) break;
-        pa++; pb++;
-    }
+    /* Different first bytes decide it without two registry lookups. A null
+       word reads as "", whose first byte is the terminator. Most compares
+       that share a first byte are equal, so the lengths decide the rest. */
+    unsigned char fa = a ? *(const unsigned char*)a : 0;
+    unsigned char fb = b ? *(const unsigned char*)b : 0;
+    if (fa != fb) return 0;
     return freak_word_eq(freak_llvm_word_view(a), freak_llvm_word_view(b)) ? 1 : 0;
 }
 
@@ -6986,6 +6976,27 @@ void freak_v3_shape_init(int64_t h, int64_t i, int64_t kind, int64_t value) {
     if (p->kinds[i] != 255) freak_v3_fail("shape field initialized twice");
     if (kind <= FREAK_V3_NUM) { p->data[i] = value; p->kinds[i] = (unsigned char)kind; return; }
     freak_v3_shape_init_owned(p, h, i, kind, value);
+}
+/* Constructor runs: up to eight consecutive fields of one shape, with kind
+   codes '0'..'4' in a terminated string. Every field keeps the checks of
+   freak_v3_shape_init; the handle is validated once because nothing in a
+   field initialisation can create or release a container slot. */
+void freak_v3_shape_init_run(int64_t h, int64_t start, int64_t kinds, int64_t count,
+        int64_t v0, int64_t v1, int64_t v2, int64_t v3,
+        int64_t v4, int64_t v5, int64_t v6, int64_t v7) {
+    int64_t values[8] = {v0, v1, v2, v3, v4, v5, v6, v7};
+    if (!kinds || (uint64_t)count > 8) freak_v3_fail("invalid shape field run");
+    const unsigned char *codes = (const unsigned char *)(intptr_t)kinds;
+    freak_v3_container *p = freak_v3_object(h, true);
+    for (int64_t j = 0; j < count; j++) {
+        int64_t kind = (int64_t)codes[j] - '0';
+        freak_v3_kind(kind);
+        int64_t i = (int64_t)((uint64_t)start + (uint64_t)j);
+        freak_v3_index(p, i);
+        if (p->kinds[i] != 255) freak_v3_fail("shape field initialized twice");
+        if (kind <= FREAK_V3_NUM) { p->data[i] = values[j]; p->kinds[i] = (unsigned char)kind; }
+        else freak_v3_shape_init_owned(p, h, i, kind, values[j]);
+    }
 }
 int64_t freak_v3_shape_get(int64_t h, int64_t i) { return freak_v3_field(h, i)->data[i]; }
 __attribute__((noinline)) static void freak_v3_shape_set_owned_kind(
