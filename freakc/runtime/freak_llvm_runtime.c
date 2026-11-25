@@ -74,6 +74,22 @@ int64_t freak_llvm_fs_delete_native(int64_t path) {
 }
 
 int64_t freak_llvm_word_compare(int64_t left,int64_t right) {
+    /* Words end in a zero byte at their length: the first differing byte
+       before either word shows a zero byte decides the byte order without
+       the registry lookups for both lengths. */
+    const unsigned char* a = left ? (const unsigned char*)left : (const unsigned char*)"";
+    const unsigned char* b = right ? (const unsigned char*)right : (const unsigned char*)"";
+    if (a != b) {
+        for (;;) {
+            unsigned char ca = *a, cb = *b;
+            if (ca != cb) {
+                if (ca && cb) return ca < cb ? -1 : 1;
+                break;
+            }
+            if (!ca) break;
+            a++; b++;
+        }
+    }
     return freak_word_compare(freak_llvm_word_view(left),freak_llvm_word_view(right));
 }
 
