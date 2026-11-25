@@ -3818,7 +3818,7 @@ int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
     return freak_llvm_word_adopt_sized((int64_t)buffer, length);
 }
 
-int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
+static inline int64_t freak_llvm_word_eq_inline(int64_t a, int64_t b) {
     if (a == b) return 1;
     /* Different first bytes decide it without two registry lookups. A null
        word reads as "", whose first byte is the terminator. Most compares
@@ -3829,8 +3829,12 @@ int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
     return freak_word_eq(freak_llvm_word_view(a), freak_llvm_word_view(b)) ? 1 : 0;
 }
 
+int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
+    return freak_llvm_word_eq_inline(a, b);
+}
+
 int64_t freak_llvm_word_neq(int64_t a, int64_t b) {
-    return 1 - freak_llvm_word_eq(a, b);
+    return 1 - freak_llvm_word_eq_inline(a, b);
 }
 
 int64_t freak_llvm_word_length(int64_t a) {
@@ -4631,7 +4635,20 @@ static void freak_byte_buffer_append_bytes(
 static bool freak_byte_buffer_utf8_valid(const uint8_t* data, size_t length) {
     size_t i = 0;
     while (i < length) {
-        /* ASCII fast path: eight bytes with no high bit and no NUL. */
+        /* ASCII fast path: 32 bytes with no high bit and no NUL. */
+        while (i + 32 <= length) {
+            uint64_t c0, c1, c2, c3;
+            memcpy(&c0, data + i, 8); memcpy(&c1, data + i + 8, 8);
+            memcpy(&c2, data + i + 16, 8); memcpy(&c3, data + i + 24, 8);
+            const uint64_t ones = UINT64_C(0x0101010101010101);
+            const uint64_t highs = UINT64_C(0x8080808080808080);
+            uint64_t high = (c0 | c1 | c2 | c3) & highs;
+            uint64_t zero = ((c0 - ones) & ~c0) | ((c1 - ones) & ~c1) |
+                            ((c2 - ones) & ~c2) | ((c3 - ones) & ~c3);
+            if (high | (zero & highs)) break;
+            i += 32;
+        }
+        /* Then eight bytes with no high bit and no NUL. */
         while (i + 8 <= length) {
             uint64_t chunk;
             memcpy(&chunk, data + i, 8);
