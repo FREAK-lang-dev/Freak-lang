@@ -4076,7 +4076,11 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         -- its list alive for the whole store: no reference around it.
         pilot plain = tc_index_is_plain(receiver_id, index_id) and tc_expr_is_plain_scalar(rhs_w)
         pilot receiver = llvm_emit_expr(receiver_id)
-        if not plain and not llvm_v3_temporary(receiver_id) { receiver = llvm_v3_retain(receiver, llvm_infer_expr_type(receiver_id)) }
+        -- Hold a borrowed list only when the index or value can run code
+        -- that might replace the binding.
+        pilot hold_list = not plain and not llvm_v3_temporary(receiver_id) and not (llvm_expr_runs_no_code(index_id) and llvm_expr_runs_no_code(rhs_w))
+        if hold_list { receiver = llvm_v3_retain(receiver, llvm_infer_expr_type(receiver_id)) }
+        pilot release_list = hold_list or (not plain and llvm_v3_temporary(receiver_id))
         pilot offset = llvm_emit_expr(index_id)
         pilot element_type = llvm_infer_expr_type(expr_id_w)
         pilot site = llvm_index_site(expr_id_w)
@@ -4110,7 +4114,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             ir_call_void_2("@freak_llvm_word_release_replaced", previous, "0")
             ir_call_void_2("@freak_llvm_word_release_replaced", stored, "0")
         }
-        if not plain { llvm_v3_release(receiver, llvm_infer_expr_type(receiver_id)) }
+        if release_list { llvm_v3_release(receiver, llvm_infer_expr_type(receiver_id)) }
         give back
     }
 
@@ -4122,10 +4126,17 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         pilot recv_id: word = array_get(ast_expr_lefts, lhs_idx)
         pilot recv_reg = llvm_emit_expr(recv_id)
         pilot recv_type = llvm_infer_expr_type(recv_id)
-        if not llvm_v3_temporary(recv_id) { recv_reg = llvm_v3_retain(recv_reg, recv_type) }
+        -- Hold a borrowed receiver only when the value can run code that
+        -- might replace the binding.
+        pilot hold_recv = not llvm_v3_temporary(recv_id) and not llvm_expr_runs_no_code(rhs_w)
+        if hold_recv { recv_reg = llvm_v3_retain(recv_reg, recv_type) }
+        pilot release_recv = hold_recv or llvm_v3_temporary(recv_id)
 
         pilot fidx = llvm_infer_field_index(recv_id, field_name)
-        if fidx < 0 { llvm_v3_release(recv_reg, recv_type) give back }
+        if fidx < 0 {
+            if release_recv { llvm_v3_release(recv_reg, recv_type) }
+            give back
+        }
 
         pilot fidx_w = word_from_int(fidx)
         pilot field_type = llvm_infer_field_type(recv_id, field_name)
@@ -4167,7 +4178,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
                             pilot appended_field = next_reg()
                             ir_call_3(appended_field, "@freak_llvm_word_append_owned", previous_field, suffix_reg, release_suffix)
                             ir_call_void_3("@freak_v3_shape_set_owned", recv_reg, fidx_w, appended_field)
-                            llvm_v3_release(recv_reg, recv_type)
+                            if release_recv { llvm_v3_release(recv_reg, recv_type) }
                             give back
                         }
                     }
@@ -4188,7 +4199,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             if field_type.starts_with("n") { stored_field = llvm_coerce_num_bits(rhs_reg, rhs_w) }
             ir_call_void_3("@freak_v3_shape_set", recv_reg, fidx_w, stored_field)
             llvm_v3_cleanup_temp(rhs_w, rhs_reg)
-            llvm_v3_release(recv_reg, recv_type)
+            if release_recv { llvm_v3_release(recv_reg, recv_type) }
             give back
         }
 
@@ -4212,7 +4223,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             ir_call_void_2("@freak_llvm_word_release_replaced", op_reg, "0")
         }
         llvm_v3_cleanup_temp(rhs_w, rhs_reg)
-        llvm_v3_release(recv_reg, recv_type)
+        if release_recv { llvm_v3_release(recv_reg, recv_type) }
         give back
     }
 
