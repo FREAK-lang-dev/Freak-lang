@@ -2718,6 +2718,15 @@ task llvm_emit_add(l_reg: word, r_reg: word, res_reg: word, left: word, right: w
             rw = next_reg()
             ir_call_1(rw, "@freak_llvm_word_from_int", r_reg)
         }
+        if lt.starts_with("w") and llvm_word_expr_needs_release(left) {
+            -- The left operand is an owned temporary (often the previous link
+            -- of an a + b + c chain): append into it instead of copying both
+            -- sides into a fresh word. A shared buffer is copied first.
+            pilot release_right = "0"
+            if llvm_word_expr_needs_release(right) or not rt.starts_with("w") { release_right = "1" }
+            ir_call_3(res_reg, "@freak_llvm_word_append_owned", lw, rw, release_right)
+            give back res_reg
+        }
         ir_call_2(res_reg, "@freak_llvm_word_concat", lw, rw)
         -- Concatenation copies both operands.  Release only owned temporaries;
         -- identifiers, fields, and array_get remain borrowed from their slot.
