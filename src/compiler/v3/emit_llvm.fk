@@ -24,6 +24,10 @@ pilot llvm_int_fail_ops_wb = 0
 -- "@g_x", "@.str.2", integer or float literals. The bridge resolves them in a
 -- per-function value table, so no textual IR is ever parsed.
 
+-- The word + expression whose result the enclosing + appends to next.
+pilot llvm_word_chain_link = ""
+-- Bytes the later links of that chain are expected to append.
+pilot llvm_word_chain_extra = 0
 pilot llvm_builder_active = false
 pilot llvm_builder_fallback = false
 pilot llvm_builder_fallback_line = ""
@@ -2621,6 +2625,13 @@ task llvm_emit_short_circuit(val: word, left: word, right: word) -> word {
 
 task llvm_emit_binop(val: word, left: word, right: word, id: word) -> word {
     if val == "and" or val == "or" { give back llvm_emit_short_circuit(val, left, right) }
+    if val == "+" and llvm_infer_expr_type(id).starts_with("w") {
+        pilot left_idx = word_to_int(left)
+        if array_get(ast_expr_kinds, left_idx) == EXPR_BINOP and array_get(ast_expr_vals, left_idx) == "+" {
+            if llvm_word_chain_link != id { llvm_word_chain_extra = llvm_word_chain_tail_bytes(id) }
+            llvm_word_chain_link = left
+        }
+    }
     pilot l_reg = llvm_emit_expr(left)
     pilot left_type = llvm_infer_expr_type(left)
     if (val == "==" or val == "!=") and left_type.starts_with("a:") {
@@ -2703,6 +2714,33 @@ task llvm_emit_binop(val: word, left: word, right: word, id: word) -> word {
     give back res_reg
 }
 
+-- Expected bytes appended by the links of a word + chain above its first
+-- link: literal lengths, and 16 for any other operand.
+task llvm_word_chain_tail_bytes(id: word) -> int {
+    pilot total = 0
+    pilot node = id
+    pilot walking = true
+    repeat until not walking {
+        pilot idx = word_to_int(node)
+        pilot node_left: word = array_get(ast_expr_lefts, idx)
+        pilot left_idx = word_to_int(node_left)
+        if array_get(ast_expr_kinds, idx) == EXPR_BINOP and array_get(ast_expr_vals, idx) == "+" and array_get(ast_expr_kinds, left_idx) == EXPR_BINOP and array_get(ast_expr_vals, left_idx) == "+" {
+            pilot node_right: word = array_get(ast_expr_rights, idx)
+            pilot right_idx = word_to_int(node_right)
+            if array_get(ast_expr_kinds, right_idx) == EXPR_STR {
+                total += llvm_string_byte_len(array_get(ast_expr_vals, right_idx))
+            } else {
+                total += 16
+            }
+            if total > 4096 { walking = false }
+            node = node_left
+        } else {
+            walking = false
+        }
+    }
+    give back total
+}
+
 task llvm_emit_add(l_reg: word, r_reg: word, res_reg: word, left: word, right: word, id: word, is_num_op: bool) -> word {
     pilot vtype = llvm_infer_expr_type(id)
     if vtype.starts_with("w") {
@@ -2727,7 +2765,12 @@ task llvm_emit_add(l_reg: word, r_reg: word, res_reg: word, left: word, right: w
             ir_call_3(res_reg, "@freak_llvm_word_append_owned", lw, rw, release_right)
             give back res_reg
         }
-        ir_call_2(res_reg, "@freak_llvm_word_concat", lw, rw)
+        if llvm_word_chain_link == id {
+            -- The first link of a chain gets append headroom for the next links.
+            ir_call_3(res_reg, "@freak_llvm_word_concat_growable", lw, rw, word_from_int(llvm_word_chain_extra))
+        } else {
+            ir_call_2(res_reg, "@freak_llvm_word_concat", lw, rw)
+        }
         -- Concatenation copies both operands.  Release only owned temporaries;
         -- identifiers, fields, and array_get remain borrowed from their slot.
         if llvm_word_expr_needs_release(left) or not lt.starts_with("w") {
@@ -4648,6 +4691,7 @@ task llvm_emit_runtime_decls() -> void {
     ir_declare("i64", "@freak_v3_shape_new", 1)
     ir_declare("void", "@freak_v3_shape_init", 4)
     ir_declare("void", "@freak_v3_shape_init_run", 12)
+    ir_declare("i64", "@freak_llvm_word_concat_growable", 3)
     ir_declare("i64", "@freak_v3_shape_retain", 1)
     ir_declare("void", "@freak_v3_shape_release", 1)
     ir_declare("i64", "@freak_v3_shape_take", 2)
