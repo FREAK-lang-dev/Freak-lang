@@ -3481,13 +3481,10 @@ static void freak_llvm_ownership_audit_at_exit(void) {
 }
 #endif
 
-int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
-    if (length > (size_t)INT64_MAX || length == SIZE_MAX || (!pointer && length)) return 0;
-    if (!pointer) return pointer;
-    freak_llvm_owned_word* existing = freak_llvm_owned_find((void*)pointer, NULL);
-    if (existing) {
-        return existing->length == length ? pointer : 0;
-    }
+/* Registers pointer (non-null, length already validated) in one bucket walk.
+   Returns its record, the existing record when it is already registered with
+   this length, or NULL on a length conflict or when memory runs out. */
+static freak_llvm_owned_word* freak_llvm_owned_adopt_record(int64_t pointer, size_t length) {
 #ifdef FREAK_RUNTIME_OWNERSHIP_AUDIT
     if (!freak_llvm_ownership_audit_registered) {
         if (atexit(freak_llvm_ownership_audit_at_exit) != 0) {
@@ -3497,10 +3494,18 @@ int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
         freak_llvm_ownership_audit_registered = true;
     }
 #endif
-    if (!freak_llvm_owned_ensure_capacity()) return 0;
+    /* Grow first (at most one entry early) so one hash serves the lookup and
+       the insertion. */
+    if (!freak_llvm_owned_ensure_capacity()) {
+        freak_llvm_owned_word* existing = freak_llvm_owned_find((void*)pointer, NULL);
+        return existing && existing->length == length ? existing : NULL;
+    }
     size_t bucket = freak_llvm_owned_bucket((void*)pointer, freak_llvm_owned_bucket_count);
+    for (freak_llvm_owned_word* existing = freak_llvm_owned_buckets[bucket]; existing; existing = existing->next) {
+        if (existing->pointer == (void*)pointer) return existing->length == length ? existing : NULL;
+    }
     freak_llvm_owned_word* owned = freak_llvm_owned_record_new();
-    if (!owned) return 0;
+    if (!owned) return NULL;
     owned->pointer = (void*)pointer;
     owned->length = length;
     owned->capacity = owned->length + 1;
@@ -3510,7 +3515,13 @@ int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
     owned->next = freak_llvm_owned_buckets[bucket];
     freak_llvm_owned_buckets[bucket] = owned;
     freak_llvm_owned_count += 1;
-    return pointer;
+    return owned;
+}
+
+int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
+    if (length > (size_t)INT64_MAX || length == SIZE_MAX || (!pointer && length)) return 0;
+    if (!pointer) return pointer;
+    return freak_llvm_owned_adopt_record(pointer, length) ? pointer : 0;
 }
 
 int64_t freak_llvm_word_adopt_sized(int64_t pointer, size_t length) {
@@ -3804,6 +3815,33 @@ int64_t freak_llvm_word_concat(int64_t a, int64_t b) {
     memcpy(buf + a_len, sb, b_len);
     buf[a_len + b_len] = '\0';
     return freak_llvm_word_adopt_sized((int64_t)buf, a_len + b_len);
+}
+
+/* Concatenation whose result is appended to next (the first link of an
+   a + b + c chain): the buffer gets headroom for the extra bytes the later
+   links are expected to add, so they grow it in place. */
+int64_t freak_llvm_word_concat_growable(int64_t a, int64_t b, int64_t extra) {
+    const char* sa = (const char*)a;
+    const char* sb = (const char*)b;
+    if (!sa) sa = "";
+    if (!sb) sb = "";
+    size_t a_len = freak_llvm_word_size(a);
+    size_t b_len = freak_llvm_word_size(b);
+    size_t required = freak_word_concat_required(
+        a_len, b_len, "LLVM word concatenation");
+    freak_concat_audit_concat(a_len + b_len);
+    size_t headroom = extra > 0 && extra <= 4096 ? (size_t)extra : 0;
+    size_t capacity = freak_word_append_capacity(
+        required <= SIZE_MAX - headroom ? required + headroom : required);
+    char* buf = (char*)malloc(capacity);
+    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    memcpy(buf, sa, a_len);
+    memcpy(buf + a_len, sb, b_len);
+    buf[a_len + b_len] = '\0';
+    int64_t result = freak_llvm_word_adopt_sized((int64_t)buf, a_len + b_len);
+    freak_llvm_owned_word* owned = freak_llvm_owned_find(buf, NULL);
+    if (owned) owned->capacity = capacity;
+    return result;
 }
 
 int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
