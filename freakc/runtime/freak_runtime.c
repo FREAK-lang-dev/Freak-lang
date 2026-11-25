@@ -3820,11 +3820,22 @@ int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
 
 int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
     if (a == b) return 1;
-    /* Different first bytes decide it without two registry lookups. A null
-       word reads as "", whose first byte is the terminator. */
-    unsigned char fa = a ? *(const unsigned char*)a : 0;
-    unsigned char fb = b ? *(const unsigned char*)b : 0;
-    if (fa != fb) return 0;
+    /* Every word is terminated at its length, so a byte that differs before
+       either word shows a zero byte lies inside both words: they differ.
+       Only a shared prefix that reaches a zero byte needs the registered
+       lengths (a word may hold embedded zero bytes). A null word reads as
+       "", whose first byte is the terminator. */
+    const unsigned char* pa = a ? (const unsigned char*)a : (const unsigned char*)"";
+    const unsigned char* pb = b ? (const unsigned char*)b : (const unsigned char*)"";
+    for (;;) {
+        unsigned char ca = *pa, cb = *pb;
+        if (ca != cb) {
+            if (ca && cb) return 0;
+            break;
+        }
+        if (!ca) break;
+        pa++; pb++;
+    }
     return freak_word_eq(freak_llvm_word_view(a), freak_llvm_word_view(b)) ? 1 : 0;
 }
 
@@ -6560,8 +6571,8 @@ static void *freak_v3_alloc(size_t count, size_t size) {
     if (!p) freak_v3_fail("out of memory allocating container");
     return p;
 }
-static void freak_v3_kind(int64_t kind) {
-    if (kind < FREAK_V3_INT || kind > FREAK_V3_C_WORD) freak_v3_fail("invalid array element kind");
+FREAK_V3_HOT void freak_v3_kind(int64_t kind) {
+    if ((uint64_t)kind > (uint64_t)FREAK_V3_C_WORD) freak_v3_fail("invalid array element kind");
 }
 FREAK_V3_HOT freak_v3_container *freak_v3_object(int64_t handle, bool shape) {
     uint64_t raw = (uint64_t)handle;
@@ -6580,7 +6591,8 @@ FREAK_V3_COLD static void freak_v3_index_fail(freak_v3_container *p, int64_t ind
     exit(1);
 }
 FREAK_V3_HOT void freak_v3_index(freak_v3_container *p, int64_t index) {
-    if (index < 0 || index >= p->length) freak_v3_index_fail(p, index);
+    /* length is never negative, so one unsigned compare covers index < 0. */
+    if ((uint64_t)index >= (uint64_t)p->length) freak_v3_index_fail(p, index);
 }
 
 /* Array index failures. `site` is the static text the V3.5 emitters build for
@@ -6802,10 +6814,14 @@ static void freak_v3_destroy(int64_t handle) {
     while (used) {
         int64_t slot = pending[--used];
         p = &freak_v3_objects[slot];
-        for (int64_t i = 0; i < p->length; i++) {
-            int64_t kind = p->shape ? p->kinds[i] : p->kind;
+        bool shape_object = p->shape;
+        int64_t length = p->length;
+        for (int64_t i = 0; i < length; i++) {
             int64_t value = p->data[i];
-            if (kind == FREAK_V3_SHAPE && value) {
+            if (!value) continue;
+            int64_t kind = shape_object ? p->kinds[i] : p->kind;
+            if (kind <= FREAK_V3_NUM) continue;
+            if (kind == FREAK_V3_SHAPE) {
                 freak_v3_container *child = freak_v3_object(value, true);
                 if (--child->refs) continue;
                 if (used == capacity) {
@@ -6958,19 +6974,30 @@ FREAK_V3_HOT freak_v3_container *freak_v3_field(int64_t h, int64_t i) {
     if (p->kinds[i] == 255) freak_v3_fail("uninitialized shape field");
     return p;
 }
+/* Owned-value halves of init and set. The scalar paths stay leaf code. */
+__attribute__((noinline)) static void freak_v3_shape_init_owned(
+        freak_v3_container *p, int64_t h, int64_t i, int64_t kind, int64_t value) {
+    if (kind == FREAK_V3_SHAPE) { freak_v3_no_cycle(h, value); p->shape_fields++; }
+    p->data[i] = freak_v3_copy(kind, value); p->kinds[i] = (unsigned char)kind;
+}
 void freak_v3_shape_init(int64_t h, int64_t i, int64_t kind, int64_t value) {
     freak_v3_kind(kind);
     freak_v3_container *p = freak_v3_object(h, true); freak_v3_index(p, i);
     if (p->kinds[i] != 255) freak_v3_fail("shape field initialized twice");
-    if (kind == FREAK_V3_SHAPE) { freak_v3_no_cycle(h, value); p->shape_fields++; }
-    p->data[i] = freak_v3_copy(kind, value); p->kinds[i] = (unsigned char)kind;
+    if (kind <= FREAK_V3_NUM) { p->data[i] = value; p->kinds[i] = (unsigned char)kind; return; }
+    freak_v3_shape_init_owned(p, h, i, kind, value);
 }
 int64_t freak_v3_shape_get(int64_t h, int64_t i) { return freak_v3_field(h, i)->data[i]; }
-void freak_v3_shape_set(int64_t h, int64_t i, int64_t value) {
-    freak_v3_container *p = freak_v3_field(h, i); int64_t kind = p->kinds[i];
+__attribute__((noinline)) static void freak_v3_shape_set_owned_kind(
+        freak_v3_container *p, int64_t h, int64_t i, int64_t kind, int64_t value) {
     if (kind == FREAK_V3_SHAPE) freak_v3_no_cycle(h, value);
     int64_t copy = freak_v3_copy(kind, value);
     freak_v3_drop(kind, p->data[i]); p->data[i] = copy;
+}
+void freak_v3_shape_set(int64_t h, int64_t i, int64_t value) {
+    freak_v3_container *p = freak_v3_field(h, i); int64_t kind = p->kinds[i];
+    if (kind <= FREAK_V3_NUM) { p->data[i] = value; return; }
+    freak_v3_shape_set_owned_kind(p, h, i, kind, value);
 }
 int64_t freak_v3_shape_take(int64_t h, int64_t i) {
     freak_v3_container *p = freak_v3_field(h, i); int64_t value = p->data[i]; p->data[i] = 0;
