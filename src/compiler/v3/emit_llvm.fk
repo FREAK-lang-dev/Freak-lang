@@ -1749,6 +1749,44 @@ task llvm_word_expr_is_literal(expr_id: word) -> bool {
     give back kind == EXPR_STR
 }
 
+-- A scalar operand: no word, container or shape value (so no user
+-- operator doctrine can run when it is combined).
+task llvm_scalar_operand(expr_id: word) -> bool {
+    pilot vtype = llvm_infer_expr_type(expr_id)
+    if vtype == "" or vtype.starts_with("w") { give back false }
+    give back not llvm_v3_owned_type(vtype)
+}
+
+-- True when evaluating the expression cannot run user code or assign:
+-- literals, bindings, field reads, typed list reads and scalar operators
+-- over those. A borrowed word or container loaded before such an
+-- expression is still the binding's value after it, so it needs no
+-- snapshot or retain to survive the evaluation.
+task llvm_expr_runs_no_code(expr_id: word) -> bool {
+    if expr_id == "" or expr_id.starts_with("-") { give back false }
+    if ast_expr_is_inert(expr_id) { give back true }
+    pilot idx = word_to_int(expr_id)
+    pilot kind: word = array_get(ast_expr_kinds, idx)
+    pilot lhs: word = array_get(ast_expr_lefts, idx)
+    if kind == EXPR_FIELD { give back llvm_expr_runs_no_code(lhs) }
+    if kind == EXPR_INDEX {
+        if not llvm_infer_expr_type(lhs).starts_with("a:") { give back false }
+        if not llvm_expr_runs_no_code(lhs) { give back false }
+        give back llvm_expr_runs_no_code(array_get(ast_expr_rights, idx))
+    }
+    if kind == EXPR_UNARYOP {
+        if not llvm_scalar_operand(lhs) { give back false }
+        give back llvm_expr_runs_no_code(lhs)
+    }
+    if kind == EXPR_BINOP {
+        pilot rhs: word = array_get(ast_expr_rights, idx)
+        if not llvm_scalar_operand(lhs) or not llvm_scalar_operand(rhs) { give back false }
+        if not llvm_expr_runs_no_code(lhs) { give back false }
+        give back llvm_expr_runs_no_code(rhs)
+    }
+    give back false
+}
+
 task llvm_word_expr_needs_release(expr_id: word) -> bool {
     if not llvm_word_expr_is_owned_temporary(expr_id) { give back false }
     give back not llvm_word_expr_is_literal(expr_id)
@@ -1959,25 +1997,33 @@ task llvm_emit_expr(id: word) -> word {
             -- the whole read: no reference is taken or dropped around it.
             pilot plain = tc_index_is_plain(left, right)
             pilot obj = llvm_emit_expr(left)
-            if not plain and not llvm_v3_temporary(left) { obj = llvm_v3_retain(obj, llvm_infer_expr_type(left)) }
+            -- Hold a borrowed list while the index runs only when the index
+            -- can run code that might replace the binding.
+            pilot hold_list = false
+            if not plain and not llvm_v3_temporary(left) and not llvm_expr_runs_no_code(right) {
+                obj = llvm_v3_retain(obj, llvm_infer_expr_type(left))
+                hold_list = true
+            }
             pilot offset = llvm_emit_expr(right)
             pilot site = llvm_index_site(id)
             pilot value = next_reg()
             ir_call_3(value, "@freak_v3_array_get_at", obj, offset, site)
             value = llvm_v3_preserve_element(value, llvm_infer_expr_type(id))
-            if not plain { llvm_v3_release(obj, llvm_infer_expr_type(left)) }
+            if hold_list or (not plain and llvm_v3_temporary(left)) { llvm_v3_release(obj, llvm_infer_expr_type(left)) }
             give back value
         }
         pilot obj_reg = llvm_emit_expr(left)
-        if not llvm_word_expr_is_owned_temporary(left) {
+        pilot release_word = llvm_word_expr_needs_release(left)
+        if not llvm_word_expr_is_owned_temporary(left) and not llvm_expr_runs_no_code(right) {
             pilot snapshot = next_reg()
             ir_call_1(snapshot, "@freak_llvm_word_share_or_clone", obj_reg)
             obj_reg = snapshot
+            release_word = true
         }
         pilot idx_reg = llvm_emit_expr(right)
         pilot res_reg = next_reg()
         ir_call_2(res_reg, "@freak_llvm_word_index_checked", obj_reg, idx_reg)
-        if not llvm_word_expr_is_literal(left) { ir_call_void_2("@freak_llvm_word_release_replaced", obj_reg, "0") }
+        if release_word { ir_call_void_2("@freak_llvm_word_release_replaced", obj_reg, "0") }
         give back res_reg
     }
     if kind == EXPR_ARRAY_LIT {
@@ -2547,17 +2593,33 @@ task llvm_emit_binop(val: word, left: word, right: word, id: word) -> word {
         give back list_res
     }
     pilot word_order = (val == "<" or val == ">" or val == "<=" or val == ">=") and left_type.starts_with("w")
-    if word_order and not llvm_word_expr_is_owned_temporary(left) {
-        pilot snapshot = next_reg()
-        ir_call(snapshot, "@freak_llvm_word_share_or_clone", l_reg + "|")
-        l_reg = snapshot
+    if word_order {
+        -- A borrowed left word is held across the right operand only when
+        -- that operand can run code that might replace the binding. The
+        -- right operand is compared at once, so it is never held.
+        pilot release_left = llvm_word_expr_needs_release(left)
+        if not llvm_word_expr_is_owned_temporary(left) and not llvm_expr_runs_no_code(right) {
+            pilot snapshot = next_reg()
+            ir_call(snapshot, "@freak_llvm_word_share_or_clone", l_reg + "|")
+            l_reg = snapshot
+            release_left = true
+        }
+        pilot order_r_reg = llvm_emit_expr(right)
+        pilot order_res = next_reg()
+        pilot ordering = next_reg()
+        pilot compared = next_reg()
+        pilot order_predicate = "slt"
+        if val == ">" { order_predicate = "sgt" }
+        if val == "<=" { order_predicate = "sle" }
+        if val == ">=" { order_predicate = "sge" }
+        ir_call(ordering, "@freak_llvm_word_compare", l_reg + "|" + order_r_reg + "|")
+        ir_icmp(compared, order_predicate, ordering, "0")
+        ir_zext(order_res, compared)
+        if release_left { ir_call_void("@freak_llvm_word_release_replaced", l_reg + "|" + "0" + "|") }
+        if llvm_word_expr_needs_release(right) { ir_call_void("@freak_llvm_word_release_replaced", order_r_reg + "|" + "0" + "|") }
+        give back order_res
     }
     pilot r_reg = llvm_emit_expr(right)
-    if word_order and not llvm_word_expr_is_owned_temporary(right) {
-        pilot snapshot = next_reg()
-        ir_call(snapshot, "@freak_llvm_word_share_or_clone", r_reg + "|")
-        r_reg = snapshot
-    }
     pilot res_reg = next_reg()
     pilot is_num_op = llvm_is_num_expr(left) or llvm_is_num_expr(right)
 
