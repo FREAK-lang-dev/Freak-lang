@@ -849,7 +849,9 @@ points at a heap box the value owns:
 - **By-value `self`.** The vtable slot of a by-value `self` method is a
   private shim `freak.dyn.self.T::m(ptr data, ...)`: it hands the boxed
   value to the impl (by address for aggregates, loaded for scalars) and
-  frees the box. MIR refuses such a call through a loan.
+  frees the box. MIR refuses such a call through a loan. The shim declares
+  libc `free` itself, so a module that only borrows dyn values of such a
+  doctrine still links, and may not declare `free` of its own.
 - **Loans.** An owned dyn local, field or list element lends onward as the
   pair itself (`lend a`, `lend mut h.u`, `xs[i].m()`), and type-form
   `pilot w: lend dyn D = lend a` locals hold the loan.
@@ -863,7 +865,7 @@ and drops like a local. Program:
 `check_v4_native_shapes` with the layout, ABI and vtable oracles (shim slots
 included) and Clang assembly on four targets plus 11 named rejections; it is
 also pinned by `tests/v4_owned_word_codegen.py`, and
-`tests/v4_safety/cases/dyn` holds 23 safety cases.
+`tests/v4_safety/cases/dyn` holds 27 safety cases.
 
 ### Native lists
 

@@ -1,0 +1,29 @@
+-- A module that only borrows dyn values still emits the by-value self
+-- shim of its doctrine's consuming method; the shim frees the box, so the
+-- module declares libc free on its own (no owned dyn, no list runtime).
+-- bible: 1.6
+-- expect: run
+-- stdout: 7
+-- stdout: 7
+
+doctrine Unit {
+    task power(lend self) -> int
+    task retire(self) -> int
+}
+
+shape Pilot { hp: int }
+
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+    task retire(self) -> int { give back self.hp + 1 }
+}
+
+task show(lend w: dyn Unit) -> int { give back w.power() }
+
+task main() -> int {
+    pilot p = Pilot { hp: 7 }
+    pilot view: lend dyn Unit = lend p
+    say view.power()
+    say show(lend p)
+    give back 0
+}

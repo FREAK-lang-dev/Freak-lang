@@ -5615,11 +5615,14 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         -- only drop of a list-holding type.
         pilot dyn_lines = ""
         if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id, runtime + global_lines) }
+        -- By-value self shims free the box even when no owned dyn value (and
+        -- so no list runtime) is in the module: they reserve libc free too.
+        if native_error == "" and not v4_codegen_llvm_list_used and dyn_lines.contains("call void @free(") { native_error = v4_codegen_llvm_dyn_symbol_error(codegen_id) }
         if v4_codegen_llvm_list_used { runtime = runtime + v4_codegen_llvm_list_runtime_lines(mir_id) }
         if maps_used { runtime = runtime + v4_codegen_llvm_map_runtime_lines(mir_id, runtime) }
         if raw_alloc_used or raw_free_used { runtime = runtime + v4_codegen_llvm_raw_runtime_lines(raw_alloc_used, raw_free_used, runtime) }
         if native_error == "" { native_error = v4_codegen_llvm_numeric_runtime_symbol_error(codegen_id) }
-        runtime = runtime + global_lines + dyn_lines
+        runtime = runtime + v4_codegen_llvm_dyn_allocator_declarations(runtime, dyn_lines) + global_lines + dyn_lines
         array_set(v4_codegen_llvm_word_runtime_lines, codegen_id, runtime)
         if owned_words { array_set(v4_codegen_llvm_shape_lines, codegen_id, v4_codegen_llvm_shape_records(mir_id)) }
         pilot globals = v4_codegen_llvm_word_globals(mir_id)
@@ -7088,6 +7091,31 @@ task v4_codegen_llvm_list_symbol_error(codegen_id: int) -> word {
     repeat until decl >= v4_codegen_llvm_decl_count(codegen_id) {
         pilot symbol = v4_codegen_llvm_decl_symbol(codegen_id, decl)
         if reserved.contains("," + symbol + ",") or symbol.starts_with("@freak.list.") or symbol.starts_with("@\"freak.list.") { give back "native list runtime symbol conflict: " + symbol }
+        decl += 1
+    }
+    give back ""
+}
+
+-- The libc allocator entries the dyn lines call (box helpers, by-value
+-- self shims) that no other runtime of the module already declares.
+task v4_codegen_llvm_dyn_allocator_declarations(runtime: word, dyn_lines: word) -> word {
+    pilot out = ""
+    if dyn_lines.contains("call ptr @realloc(") and not runtime.contains("declare ptr @realloc(ptr, i64)") { out = out + "declare ptr @realloc(ptr, i64)\n" }
+    if dyn_lines.contains("call void @free(") and not runtime.contains("declare void @free(ptr)") { out = out + "declare void @free(ptr)\n" }
+    give back out
+}
+
+-- A module whose dyn shims free boxes links libc free under its C name, so
+-- it may not declare or define that symbol itself.
+task v4_codegen_llvm_dyn_symbol_error(codegen_id: int) -> word {
+    pilot body = 0
+    repeat until body >= v4_codegen_llvm_body_count(codegen_id) {
+        if v4_codegen_llvm_body_symbol(codegen_id, body) == "@free" { give back "native dyn runtime symbol conflict: @free" }
+        body += 1
+    }
+    pilot decl = 0
+    repeat until decl >= v4_codegen_llvm_decl_count(codegen_id) {
+        if v4_codegen_llvm_decl_symbol(codegen_id, decl) == "@free" { give back "native dyn runtime symbol conflict: @free" }
         decl += 1
     }
     give back ""

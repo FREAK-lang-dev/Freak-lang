@@ -1,0 +1,28 @@
+-- The by-value self shim links libc free under its C name, so a module
+-- that only borrows dyn values may not declare free itself.
+-- bible: 1.6
+-- expect: reject codegen
+-- error: native dyn runtime symbol conflict: @free
+
+extern [C] {
+    task free(value: *mut tiny) -> void
+}
+
+doctrine Unit {
+    task power(lend self) -> int
+    task retire(self) -> int
+}
+
+shape Pilot { hp: int }
+
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+    task retire(self) -> int { give back self.hp + 1 }
+}
+
+task main() -> int {
+    pilot p = Pilot { hp: 7 }
+    pilot view: lend dyn Unit = lend p
+    say view.power()
+    give back 0
+}
