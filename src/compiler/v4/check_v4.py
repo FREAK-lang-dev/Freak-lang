@@ -19832,6 +19832,17 @@ NATIVE_DYN_DISPATCH_ONLY = ("doctrine Unit {\n    task power(lend self) -> int\n
                             "task report(lend u: dyn Unit) -> int { give back u.power() }\n"
                             "task drill(lend mut u: dyn Unit) -> int {\n    u.train(1)\n    give back report(lend u)\n}\n"
                             "task main() -> int { give back 7 }\n", 7)
+# Borrowed dyn values only (a type-form lend dyn local and a lend dyn
+# parameter), but the doctrine has a by-value self method: its vtable slot
+# is a shim that frees the box, so the module declares libc free once even
+# with no owned dyn value and no list runtime, and has no box helpers.
+NATIVE_DYN_BORROWED_CONSUMING = ("doctrine Unit {\n    task power(lend self) -> int\n    task retire(self) -> int\n}\n"
+                                 "shape Pilot { hp: int }\n"
+                                 "impl Unit for Pilot {\n    task power(lend self) -> int { give back self.hp }\n"
+                                 "    task retire(self) -> int { give back self.hp + 1 }\n}\n"
+                                 "task show(lend w: dyn Unit) -> int { give back w.power() }\n"
+                                 "task main() -> int {\n    pilot p = Pilot { hp: 7 }\n    pilot view: lend dyn Unit = lend p\n"
+                                 "    give back view.power() + show(lend p)\n}\n", 14)
 # Meiya's refusal of an exclusive loan rooted at a shared lend parameter
 # (#262); the dyn lowering's own refusal stands behind it.
 NATIVE_DYN_MEIYA_SHARED_MUT = "Meiya refuses an exclusive lend of an immutable lend parameter"
@@ -20054,6 +20065,40 @@ def check_v4_native_dyn() -> None:
         )
         if assembled.returncode != 0:
             raise RuntimeError(f"Clang rejected the dispatch-only dyn module for {triple}:\n{assembled.stderr}")
+        objects += 1
+    consuming_source = RUNTIME_BUILD_ROOT / "tier3_dyn_borrowed_consuming.fk"
+    consuming_source.write_text(NATIVE_DYN_BORROWED_CONSUMING[0], encoding="utf-8")
+    consuming_exe = RUNTIME_BUILD_ROOT / ("tier3_dyn_borrowed_consuming.exe" if sys.platform == "win32" else "tier3_dyn_borrowed_consuming.native")
+    consuming_exe.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(consuming_source), "-o", str(consuming_exe)],
+        label="V4 build command: dyn borrowed consuming", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not consuming_exe.exists():
+        raise RuntimeError(f"V4 rejected the borrowed-only dyn module with a consuming method:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(consuming_exe)], label="V4 dyn borrowed consuming execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != NATIVE_DYN_BORROWED_CONSUMING[1] or ran.stdout != "":
+        raise RuntimeError(f"V4 borrowed-only dyn module ran wrong: exit={ran.returncode} stdout={ran.stdout!r}")
+    for triple in NATIVE_LAYOUT_TRIPLES:
+        module_path = RUNTIME_BUILD_ROOT / f"tier3_dyn_borrowed_consuming_{triple}.ll"
+        module_path.unlink(missing_ok=True)
+        emitted = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(consuming_source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            label=f"V4 dyn borrowed consuming module {triple}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if emitted.returncode != 0 or not module_path.exists():
+            raise RuntimeError(f"V4 could not emit the borrowed-only dyn module for {triple}:\n{emitted.stdout}{emitted.stderr}")
+        consuming_text = module_path.read_text(encoding="utf-8")
+        if (not re.search(r'^define internal ccc i64 @"freak\.dyn\.self\.Pilot::retire"\(ptr %data\)', consuming_text, re.MULTILINE)
+                or len(re.findall(r"^declare void @free\(ptr\)$", consuming_text, re.MULTILINE)) != 1
+                or "@freak.dyn.alloc" in consuming_text or "@freak.dyn.release" in consuming_text):
+            raise RuntimeError(f"V4 borrowed-only dyn module for {triple} lacks its shim or does not declare free exactly once")
+        assembled = run_with_heartbeat(
+            [shutil.which("clang"), f"--target={triple}", "-c", "-w", str(module_path), "-o", str(module_path.with_suffix(".o"))],
+            label=f"V4 dyn borrowed consuming object {triple}", timeout_seconds=60, memory_limit_mb=512,
+        )
+        if assembled.returncode != 0:
+            raise RuntimeError(f"Clang rejected the borrowed-only dyn module for {triple}:\n{assembled.stderr}")
         objects += 1
     for stem, text, exit_status in NATIVE_DYN_NOW_NATIVE:
         native_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
