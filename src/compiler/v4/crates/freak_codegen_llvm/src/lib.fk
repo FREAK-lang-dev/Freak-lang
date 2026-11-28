@@ -8883,7 +8883,13 @@ task v4_codegen_llvm_mir_uses_owned_dyn_scan(mir_id: int) -> bool {
         }
         pilot value = 0
         repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
-            if v4_codegen_llvm_type_holds_dyn(mir_id, v4_mir_rvalue_ty(mir_id, body, value), 0) { give back true }
+            -- A read of a lend w: dyn D parameter is the caller's loan; it owns no box.
+            pilot lent_read: bool = false
+            if v4_mir_rvalue_kind(mir_id, body, value) == v4_mir_rvalue_use_local {
+                pilot read_local = v4_mir_rvalue_local_id(mir_id, body, value)
+                lent_read = read_local >= 0 and read_local < v4_mir_body_local_count(mir_id, body) and v4_mir_local_mode(mir_id, body, read_local) != v4_ty_param_mode_value
+            }
+            if not lent_read and v4_codegen_llvm_type_holds_dyn(mir_id, v4_mir_rvalue_ty(mir_id, body, value), 0) { give back true }
             value += 1
         }
         body = v4_codegen_llvm_next_emitted_body(mir_id, body + 1)
