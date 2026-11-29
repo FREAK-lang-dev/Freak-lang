@@ -8803,11 +8803,13 @@ task v4_codegen_llvm_dyn_memo_reset() -> void {
 -- Breadth first, so each type is expanded once and at its smallest depth:
 -- a type holding lists of itself (`shape Branch { left: List<Branch>,
 -- right: List<Branch> }`) is walked in linear time, and a dyn leaf within
--- the depth cap is still found by its shortest path.
+-- the depth cap is still found by its shortest path. Visited types sit in
+-- a hashed symbol index that doubles as it fills.
 task v4_codegen_llvm_type_holds_dyn_walk(mir_id: int, type_text: word, depth: int) -> bool {
     pilot frontier = array_new()
     array_push(frontier, type_text)
-    pilot seen = "\n"
+    pilot seen_keys = array_new()
+    pilot seen = v4_codegen_llvm_body_symbol_index_empty_new(8)
     pilot level = depth
     pilot found: bool = false
     repeat until found or level > 32 or array_len(frontier) == 0 {
@@ -8815,8 +8817,10 @@ task v4_codegen_llvm_type_holds_dyn_walk(mir_id: int, type_text: word, depth: in
         pilot item = 0
         repeat until found or item >= array_len(frontier) {
             pilot current: word = array_get(frontier, item)
-            if not seen.contains("\n" + current + "\n") {
-                seen = seen + current + "\n"
+            if not v4_codegen_llvm_symbol_index_contains(seen, current) {
+                array_push(seen_keys, current)
+                seen = v4_codegen_llvm_symbol_set_reserve(seen, seen_keys)
+                if seen >= 0 { v4_codegen_llvm_symbol_index_insert(seen, current) }
                 found = v4_codegen_llvm_type_dyn_children(mir_id, current, next)
             }
             item += 1
@@ -8826,7 +8830,27 @@ task v4_codegen_llvm_type_holds_dyn_walk(mir_id: int, type_text: word, depth: in
         level += 1
     }
     array_release(frontier)
+    array_release(seen_keys)
+    if seen >= 0 { array_release(seen) }
     give back found
+}
+
+-- Keep a symbol index at most half full: past that, rebuild it twice as
+-- large from every key. A failed rebuild leaves no index, and the walk
+-- then expands repeats again, still bounded by its depth cap.
+task v4_codegen_llvm_symbol_set_reserve(index: int, keys: int) -> int {
+    pilot count = array_len(keys)
+    if index >= 0 and count * 2 < array_len(index) { give back index }
+    if index >= 0 { array_release(index) }
+    pilot grown = v4_codegen_llvm_body_symbol_index_empty_new(count)
+    if grown < 0 { give back 0 - 1 }
+    pilot key = 0
+    repeat until key >= count {
+        pilot text: word = array_get(keys, key)
+        v4_codegen_llvm_symbol_index_insert(grown, text)
+        key += 1
+    }
+    give back grown
 }
 
 -- Whether this type is itself an owned dyn (or a surface named with one);
@@ -10545,6 +10569,11 @@ task v4_codegen_llvm_body_symbol_index_new(codegen_id: int) -> int {
 }
 
 task v4_codegen_llvm_body_symbol_index_contains(codegen_id: int, index: int, symbol: word) -> bool {
+    give back v4_codegen_llvm_symbol_index_contains(index, symbol)
+}
+
+task v4_codegen_llvm_symbol_index_contains(index: int, symbol: word) -> bool {
+    if index < 0 { give back false }
     pilot capacity = array_len(index)
     if capacity <= 0 { give back false }
     pilot bucket = symbol.checksum() % capacity
