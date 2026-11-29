@@ -74,9 +74,10 @@ task tally(x: int) -> void {
 }
 
 task main() -> void {
-    oni::summon("sleeper", 30)
-    oni::summon("sleeper", 10)
-    oni::summon("sleeper", 20)
+    -- 100 ms apart, so a late first run of one sleeper cannot swap two deadlines
+    oni::summon("sleeper", 300)
+    oni::summon("sleeper", 100)
+    oni::summon("sleeper", 200)
     parade()
     say log
     log = ""
@@ -112,7 +113,7 @@ task main() -> void {
 }
 '''
 
-SCHEDULER_EXPECTED = """s10 s20 s30\x20
+SCHEDULER_EXPECTED = """s100 s200 s300\x20
 10 20 11 21 12 22\x20
 1
 144
@@ -243,7 +244,7 @@ task client(i: int) -> void {
         pilot n = tcp::socket_receive(sock, inbox, 4096)
         if n == 0 { break }
     }
-    if inbox.length() == out.length() { replies += 1 }
+    if inbox.to_word() == out.to_word() { replies += 1 }
     out.release()
     inbox.release()
     tcp::socket_close(sock)
@@ -258,7 +259,9 @@ task big(x: int) -> void {
     repeat 256 times {
         out.write_word("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
     }
+    pilot out_text = out.to_word()
     pilot sent = 0
+    pilot same = 1
     pilot inbox = ByteBuffer::with_capacity(4194304)
     repeat 256 times {
         sent += tcp::socket_send_all(sock, out, 0, out.length())
@@ -266,8 +269,16 @@ task big(x: int) -> void {
             pilot n = tcp::socket_receive(sock, inbox, 65536)
             if n == 0 { break }
         }
+        -- the echo of this round must be the very bytes sent, not just as many
+        if inbox.length() == sent {
+            pilot piece = inbox.slice(sent - out.length(), out.length())
+            if piece.to_word() != out_text { same = 0 }
+            piece.release()
+        } else {
+            same = 0
+        }
     }
-    if sent == 4194304 and inbox.length() == sent { big_ok = 1 }
+    if sent == 4194304 and inbox.length() == sent and same == 1 { big_ok = 1 }
     out.release()
     inbox.release()
     tcp::socket_close(sock)
@@ -296,16 +307,30 @@ task silent_server(x: int) -> void {
 }
 
 pilot doomed = 0
+pilot doomed_handle = 0
+pilot parked_at_close = 0
 task doomed_reader(x: int) -> void {
     pilot inbox = ByteBuffer::new()
     pilot n = tcp::socket_receive(doomed, inbox, 16)
-    if n == 0 { closed_ok = 1 }
+    -- a close wake is not a timeout
+    if n == 0 and not oni::timed_out() { closed_ok = 1 }
     inbox.release()
 }
 
 task closer(x: int) -> void {
     time::sleep(5)
+    -- the reader must still be parked here, or the close woke nothing
+    if oni::state(doomed_handle) == 3 and closed_ok == 0 { parked_at_close = 1 }
     tcp::socket_close(doomed)
+}
+
+-- Two oni accept on one listener; cancelling one must not poison it.
+pilot share_listener = 0
+pilot share_ok = 0
+task share_acceptor(x: int) -> void {
+    pilot conn = tcp::socket_accept(share_listener)
+    if x == 2 and tcp::socket_status(conn) == 0 { share_ok = 1 }
+    tcp::socket_close(conn)
 }
 
 -- A reader whose data is always there must still let others run.
@@ -377,14 +402,29 @@ SOCKETS.append(("sockets_close", SOCKET_TASKS + r'''task main() -> void {
     pilot l2 = tcp::socket_listen("127.0.0.1", 0, 4)
     doomed = tcp::socket_connect("127.0.0.1", tcp::socket_local_port(l2))
     pilot peer = tcp::socket_accept(l2)
-    oni::summon("doomed_reader", 0)
+    doomed_handle = oni::summon("doomed_reader", 0)
     oni::summon("closer", 0)
     parade()
     say closed_ok
+    say parked_at_close
     tcp::socket_close(peer)
     tcp::socket_close(l2)
+
+    share_listener = tcp::socket_listen("127.0.0.1", 0, 4)
+    pilot first = oni::summon("share_acceptor", 1)
+    oni::summon("share_acceptor", 2)
+    oni::resume(oni::next_ready())
+    oni::resume(oni::next_ready())
+    oni::cancel(first)
+    oni::resume(oni::next_ready())
+    pilot guest = tcp::socket_connect("127.0.0.1", tcp::socket_local_port(share_listener))
+    parade()
+    say share_ok
+    say tcp::socket_status(share_listener)
+    tcp::socket_close(guest)
+    tcp::socket_close(share_listener)
 }
-''', '1\n'))
+''', '1\n1\n1\n0\n'))
 SOCKETS.append(("sockets_hog", SOCKET_TASKS + r'''task main() -> void {
     pilot l3 = tcp::socket_listen("127.0.0.1", 0, 4)
     pilot writer = tcp::socket_connect("127.0.0.1", tcp::socket_local_port(l3))
@@ -409,7 +449,8 @@ SOCKETS.append(("sockets_refused", SOCKET_TASKS + r'''task main() -> void {
     oni::summon("refused", 0)
     oni::summon("bystander", 0)
     parade()
-    if refused_ok == 1 and bystander_ticks >= 1 { say "refused" } else { say "connect stuck" }
+    -- a refusal may come back at once (no park) or after a wait: both are right
+    if refused_ok == 1 { say "refused" } else { say "connect stuck" }
 }
 ''', 'refused\n'))
 
@@ -513,6 +554,7 @@ task slow_reader(x: int) -> void {
 
 pilot stuck = 0
 pilot stuck_sent = 0
+pilot stuck_status = 0
 task stuffer(x: int) -> void {
     -- 64 KiB at a time: Windows takes one oversized send whole, so a
     -- single 8 MiB send never fills the buffer there
@@ -523,6 +565,7 @@ task stuffer(x: int) -> void {
             stuck_sent += tcp::socket_send_all(stuck, blob, 0, blob.length())
         }
     }
+    stuck_status = tcp::socket_status(stuck)
     blob.release()
 }
 
@@ -622,7 +665,8 @@ task main() -> void {
         if oni::state(st) != 4 { oni::resume(oni::next_ready()) }
     }
     parade()
-    if time::now_ms() - t4 < 120 and stuck_sent < 8388608 { say "send deadline kept" } else { say "send deadline stretched" }
+    -- it must end by the send timeout (status 10), not by some other failure
+    if time::now_ms() - t4 < 120 and stuck_sent < 8388608 and stuck_status == 10 { say "send deadline kept" } else { say "send deadline stretched" }
     tcp::socket_close(stuck)
     tcp::socket_close(sink)
     tcp::socket_close(w2)
@@ -709,10 +753,18 @@ def text_of(data) -> str:
     return data.decode("utf-8", "replace") if isinstance(data, bytes) else data
 
 
+def run_or_hang(command: list[str], timeout: int):
+    """Run a command; on a timeout give back a result whose returncode is None."""
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as hung:
+        return subprocess.CompletedProcess(
+            command, None, text_of(hung.stdout),
+            f"still running after {timeout} s\n{text_of(hung.stderr)}")
+
+
 def build(freak: Path, source: Path, output: Path, flags: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [str(freak), "build", str(source), "-o", str(output), *flags],
-        capture_output=True, text=True, timeout=600)
+    return run_or_hang([str(freak), "build", str(source), "-o", str(output), *flags], 600)
 
 
 def main() -> int:
@@ -743,11 +795,9 @@ def main() -> int:
                     print(f"FAIL {label}: build failed\n{plain(built.stdout)}{plain(built.stderr)}")
                     failures += 1
                     continue
-                try:
-                    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
-                except subprocess.TimeoutExpired as hung:
-                    print(f"FAIL {label}: still running after 120 s\n--- output so far\n"
-                          f"{text_of(hung.stdout)}{text_of(hung.stderr)}")
+                ran = run_or_hang([str(binary)], 120)
+                if ran.returncode is None:
+                    print(f"FAIL {label}: {ran.stderr}--- output so far\n{ran.stdout}")
                     failures += 1
                     continue
                 got = ran.stdout.replace("\r\n", "\n")
@@ -759,8 +809,7 @@ def main() -> int:
         for name, program, needle in DIAGNOSTICS:
             source = root / f"diag_{name}.fk"
             source.write_text(program, encoding="utf-8")
-            checked = subprocess.run([str(freak), "check", str(source)],
-                                     capture_output=True, text=True, timeout=120)
+            checked = run_or_hang([str(freak), "check", str(source)], 120)
             text = plain(checked.stdout + checked.stderr)
             if checked.returncode == 0 or needle not in text:
                 print(f"FAIL diagnostic {name}: exit {checked.returncode}, wanted {needle!r}\n{text}")
@@ -772,8 +821,7 @@ def main() -> int:
         for flags in (["--llvm"], ["--c"]):
             binary = root / f"nested{exe}"
             built = build(freak, source, binary, flags)
-            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60) \
-                if built.returncode == 0 else None
+            ran = run_or_hang([str(binary)], 60) if built.returncode == 0 else None
             if ran is None or ran.returncode != 1 or "resume is only allowed from the main stack" not in ran.stderr:
                 print(f"FAIL nested resume {' '.join(flags)}: {ran and ran.returncode} {ran and ran.stderr}")
                 failures += 1

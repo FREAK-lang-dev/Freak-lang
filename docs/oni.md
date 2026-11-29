@@ -8,8 +8,10 @@ Rust-style futures: your code stays ordinary straight-line FREAK, with no
 
 `std` ships only the hook: making stacks, switching between them, and
 waiting on sockets and deadlines. The scheduler loop, joins, channels,
-select and semaphores live in the **hyakki** Hangar package. Most programs
-should `use hyakki` rather than drive `oni::*` by hand.
+select and semaphores live in the **hyakki** Hangar package. hyakki is not
+on Hangar yet: it is published once a FREAK release with this hook is out.
+Until then, drive `oni::*` yourself as in the parade below; after that,
+most programs should `use hyakki` instead.
 
 Available from the first release after 0.15.2, on the V3.5 compiler, LLVM and C backends.
 
@@ -58,8 +60,12 @@ Inside an oni, these calls park instead of blocking the thread:
 | `oni::suspend()` / `oni::suspend_for(ms)` | `oni::wake(h)` (or the timeout) |
 
 `tcp::socket_set_timeout` still applies. Inside an oni a receive or send
-timeout becomes a park deadline and ends with the usual timeout status.
-Closing a socket wakes any oni parked on it.
+timeout becomes a park deadline and ends with the usual timeout status,
+which the socket keeps (as a blocking call would). Cancelling an oni or
+reaching its curfew ends only that oni's call: the call reports a timeout
+but the socket keeps its status, so other oni sharing a listener or stream
+carry on. Closing a socket wakes any oni parked on it; that wake is not a
+timeout, so `oni::timed_out()` stays `false`.
 
 Outside an oni (on the main stack) nothing changes: every call blocks as before.
 
