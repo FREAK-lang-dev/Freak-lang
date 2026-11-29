@@ -1,0 +1,21 @@
+-- A diverging push argument keeps its never type, so a List<dyn D> push
+-- of panic(..) reads exactly as a List<int> one does (named here), rather
+-- than being retyped to dyn D and losing its unreachable terminator.
+-- bible: 4.1
+-- expect: reject mir
+-- error: borrowed argument across control flow is not yet supported
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Pilot { hp: int }
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+}
+task main() -> int {
+    pilot mut xs: List<dyn Unit> = []
+    xs.push(Pilot { hp: 1 })
+    say xs.length()
+    xs.push(panic("stop"))
+    give back 0
+}

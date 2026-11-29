@@ -1,0 +1,25 @@
+-- A lend-bearing value cannot hide inside the box of a List<dyn D>
+-- literal element: the erasure is checked before the element is boxed.
+-- bible: 4.1
+-- expect: reject mir
+-- error: dyn doctrine erasure cannot hide stored lends
+
+shape Ship {
+    hp: int
+}
+shape View<'a> {
+    view: lend 'a Ship
+}
+doctrine Widget {
+    task draw(lend self) -> int
+}
+impl Widget for View<'a> {
+    task draw(lend self) -> int { give back self.view.hp }
+}
+task main() -> int {
+    pilot first = Ship { hp: 1 }
+    pilot view = View<'_> { view: lend first }
+    pilot xs: List<dyn Widget> = [view]
+    first.hp = 9
+    give back xs[0].draw()
+}
