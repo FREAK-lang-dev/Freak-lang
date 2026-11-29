@@ -654,7 +654,10 @@ static int freak_tls_conn_read(freak_tls_conn *conn, unsigned char *out, size_t 
     if (count > (size_t)INT_MAX) count = (size_t)INT_MAX;
     for (;;) {
         int code = mbedtls_ssl_read(&conn->ssl, out, count);
-        if (code > 0) { if (conn->pending_write == 0) conn->status = 0; if (!conn->handshake_done) conn->handshake_done = mbedtls_ssl_is_handshake_over(&conn->ssl); return code; }
+        /* A read can finish the handshake and still return WANT_READ when
+           no application data came with it. */
+        if (!conn->handshake_done) conn->handshake_done = mbedtls_ssl_is_handshake_over(&conn->ssl);
+        if (code > 0) { if (conn->pending_write == 0) conn->status = 0; return code; }
         if (code == 0) {
             conn->read_closed = 1;
             conn->status = FREAK_TLS_CLOSED;

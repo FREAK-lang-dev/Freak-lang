@@ -441,6 +441,40 @@ task receive_retry() -> word {
     give back outcome
 }
 
+-- A client that only ever calls tls_receive still finishes the handshake
+-- inside it: the session must then report itself as established.
+task receive_handshake() -> word {
+    pilot server_config = tls_server_config(test_cert(), test_key(), "")
+    pilot client_config = tls_client_config("", 2, test_ca())
+    pilot listener = tcp::socket_listen("127.0.0.1", 0, 8)
+    pilot client_tcp = tcp::socket_connect("127.0.0.1", tcp::socket_local_port(listener))
+    pilot server_tcp = tcp::socket_accept(listener)
+    pilot client = tls_client(client_config, client_tcp, "localhost")
+    pilot server = tls_server(server_config, server_tcp)
+    tls_set_nonblocking(client, true)
+    tls_set_nonblocking(server, true)
+    pilot mut s = 1
+    pilot mut n = -1
+    pilot mut rounds = 0
+    repeat while (s != 0 or tls_version(client) == "") and n < 0 and n > -3 and rounds < 5000 {
+        pilot mut part = ByteBuffer::new()
+        n = tls_receive(client, part, 64)
+        part.release()
+        if s != 0 and s > -3 { s = tls_handshake(server) }
+        if s != 0 or tls_version(client) == "" { time::sleep(1) }
+        rounds = rounds + 1
+    }
+    pilot outcome = "server " + word_from_int(s) + " client " + word_from_int(n) + " verified " + tls_verified(client).to_word() + " " + tls_version(client)
+    tls_release(client)
+    tls_release(server)
+    tcp::socket_close(client_tcp)
+    tcp::socket_close(server_tcp)
+    tcp::socket_close(listener)
+    tls_config_release(client_config)
+    tls_config_release(server_config)
+    give back outcome
+}
+
 task main() {
     say "full: " + run_case("localhost", 2, "http/1.1")
     say "ip: " + run_case("127.0.0.1", 2, "")
@@ -452,6 +486,7 @@ task main() {
     say "close backpressure: " + close_backpressure()
     say "early close: " + early_close()
     say "receive retry: " + receive_retry()
+    say "receive handshake: " + receive_handshake()
     pilot bad = tls_server_config(test_cert(), test_other_key(), "")
     say "mismatched key: " + word_from_int(bad) + " " + tls_last_error()
     pilot mut huge_chain = ""
