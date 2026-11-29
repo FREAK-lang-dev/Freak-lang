@@ -1,0 +1,20 @@
+-- A dyn element read through a type-form lend holder (pilot q = lend xs)
+-- would copy the element out from behind the loan: Meiya refuses it, and
+-- the codegen list-element fence reads the holder's referent type too.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses to move out through a lend holder
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Pilot { hp: int }
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+}
+task main() -> int {
+    pilot xs: List<dyn Unit> = [Pilot { hp: 3 }]
+    pilot q = lend xs
+    pilot y = q[0]
+    give back y.power()
+}

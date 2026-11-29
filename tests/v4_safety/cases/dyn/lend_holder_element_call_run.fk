@@ -1,0 +1,18 @@
+-- Calls on a dyn element through a type-form lend holder lend the element.
+-- bible: 4.1
+-- expect: run
+-- stdout: 3
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Pilot { hp: int }
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+}
+task main() -> int {
+    pilot xs: List<dyn Unit> = [Pilot { hp: 3 }]
+    pilot q = lend xs
+    say q[0].power()
+    give back 0
+}
