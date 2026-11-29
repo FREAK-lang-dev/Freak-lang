@@ -4770,7 +4770,7 @@ task v4_mir_check_shape_ctor_fields(mir_id: int, body_id: int, stream_id: int, e
                     pilot actual_ty = v4_mir_rvalue_ty(mir_id, body_id, value_rvalue)
                     -- A concrete value in an owned dyn field (a generic field
                     -- instantiated with dyn D among them) is erased into it.
-                    if v4_ty_is_dyn_type(expected_ty) and actual_ty != expected_ty and v4_mir_types_compatible(mir_id, body_id, expected_ty, actual_ty) {
+                    if v4_ty_is_dyn_type(expected_ty) and actual_ty != expected_ty and actual_ty != v4_ty_never and v4_mir_types_compatible(mir_id, body_id, expected_ty, actual_ty) {
                         value_rvalue = v4_mir_build_coerce_rvalue(mir_id, body_id, value_rvalue, expected_ty)
                         actual_ty = expected_ty
                     }
@@ -5232,7 +5232,10 @@ task v4_mir_try_lower_expected_list_literal(mir_id: int, body_id: int, stream_id
         pilot element_end = v4_mir_list_element_end(stream_id, element_start, last)
         pilot element_rvalue = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, element_start, element_end, element_ty)
         pilot actual_ty = v4_mir_rvalue_ty(mir_id, body_id, element_rvalue)
-        if v4_ty_is_dyn_type(element_ty) and actual_ty != element_ty and v4_mir_types_compatible(mir_id, body_id, element_ty, actual_ty) {
+        -- A diverging element keeps its never type (its block ends there).
+        if v4_ty_is_dyn_type(element_ty) and actual_ty != element_ty and actual_ty != v4_ty_never and v4_mir_types_compatible(mir_id, body_id, element_ty, actual_ty) {
+            -- The concrete element, before it is boxed, must not hide a stored lend.
+            v4_mir_check_dyn_lend_erasure_rvalue(mir_id, body_id, element_ty, element_rvalue, "list element " + word_from_int(element_idx + 1))
             element_rvalue = v4_mir_build_coerce_rvalue(mir_id, body_id, element_rvalue, element_ty)
             actual_ty = element_ty
         }
@@ -5756,7 +5759,7 @@ task v4_mir_check_route_ctor_fields(mir_id: int, body_id: int, stream_id: int, e
                     pilot actual_ty = v4_mir_rvalue_ty(mir_id, body_id, value_rvalue)
                     -- A concrete value in an owned dyn field (a generic field
                     -- instantiated with dyn D among them) is erased into it.
-                    if v4_ty_is_dyn_type(expected_ty) and actual_ty != expected_ty and v4_mir_types_compatible(mir_id, body_id, expected_ty, actual_ty) {
+                    if v4_ty_is_dyn_type(expected_ty) and actual_ty != expected_ty and actual_ty != v4_ty_never and v4_mir_types_compatible(mir_id, body_id, expected_ty, actual_ty) {
                         value_rvalue = v4_mir_build_coerce_rvalue(mir_id, body_id, value_rvalue, expected_ty)
                         actual_ty = expected_ty
                     }
@@ -12541,7 +12544,10 @@ task v4_mir_try_lower_list_method(mir_id: int, body_id: int, stream_id: int, fir
     pilot loan = v4_mir_list_receiver_loan(mir_id, body_id, receiver, true, method, span)
     pilot value = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, value_start, arg_end, element_ty)
     pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, value)
-    if v4_ty_is_dyn_type(element_ty) and value_ty != element_ty and v4_mir_types_compatible(mir_id, body_id, element_ty, value_ty) {
+    -- A diverging argument (`xs.push(panic(..))`) keeps its never type.
+    if v4_ty_is_dyn_type(element_ty) and value_ty != element_ty and value_ty != v4_ty_never and v4_mir_types_compatible(mir_id, body_id, element_ty, value_ty) {
+        -- The concrete value, before it is boxed, must not hide a stored lend.
+        v4_mir_check_dyn_lend_erasure_rvalue(mir_id, body_id, element_ty, value, list_ty + ".push argument")
         value = v4_mir_build_coerce_rvalue(mir_id, body_id, value, element_ty)
         value_ty = element_ty
     }
