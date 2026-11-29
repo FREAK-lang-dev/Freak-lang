@@ -88,6 +88,12 @@ pilot v4_codegen_llvm_dyn_memo_ready: bool = false
 pilot v4_codegen_llvm_dyn_memo_types = 0 - 1
 pilot v4_codegen_llvm_dyn_memo_answers = 0 - 1
 pilot v4_codegen_llvm_dyn_uses_memo = 0 - 1
+-- Runtime symbols the emitted dyn code called, recorded as it is generated
+-- (bodies, vtable drop entries, list and Shared helpers), so module
+-- assembly defines exactly the box helpers and declarations they reach.
+pilot v4_codegen_llvm_dyn_alloc_used: bool = false
+pilot v4_codegen_llvm_dyn_release_used: bool = false
+pilot v4_codegen_llvm_dyn_word_drop_used: bool = false
 pilot v4_codegen_llvm_supplied_borrow = 0 - 1
 pilot v4_codegen_llvm_active_word_borrow = 0 - 1
 pilot v4_codegen_llvm_native_errors = 0
@@ -5582,13 +5588,18 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         pilot maps_used: bool = v4_codegen_llvm_map_types != "\n"
         -- A map's entry buffer grows through the list helpers.
         -- An owned dyn box comes from the same libc allocator.
-        v4_codegen_llvm_list_used = owned_words and (v4_codegen_llvm_mir_uses_lists(mir_id) or maps_used or v4_codegen_llvm_mir_uses_owned_dyn(mir_id))
+        v4_codegen_llvm_list_used = owned_words and (v4_codegen_llvm_mir_uses_lists(mir_id) or maps_used or v4_codegen_llvm_mir_uses_owned_dyn(mir_id) or v4_codegen_llvm_dyn_alloc_used)
         v4_codegen_llvm_shared_used = owned_words and v4_codegen_llvm_mir_uses_shared(mir_id)
         if native_error == "" and v4_codegen_llvm_shared_used { native_error = v4_codegen_llvm_shared_symbol_error(codegen_id) }
         -- Shared drop helpers are generated first: a list payload's drop
         -- helper must then be among the list helpers this module defines.
         pilot shared_runtime = ""
         if v4_codegen_llvm_shared_used { shared_runtime = v4_codegen_llvm_shared_runtime_lines(mir_id) }
+        -- Dyn vtable constants and their drop entries, one per sealed vtable,
+        -- also before the list gate: a vtable drop entry may be the only
+        -- drop of a list-holding type, and records its list helpers.
+        pilot dyn_lines = ""
+        if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id) }
         if v4_codegen_llvm_list_drop_types != "\n" { v4_codegen_llvm_list_used = true }
         if native_error == "" and v4_codegen_llvm_list_used { native_error = v4_codegen_llvm_list_symbol_error(codegen_id) }
         if native_error == "" and maps_used { native_error = v4_codegen_llvm_map_symbol_error(codegen_id) }
@@ -5610,19 +5621,16 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         runtime = runtime + shared_runtime
         -- Global definitions are sealed with the bodies that read them.
         pilot global_lines = v4_codegen_llvm_global_definition_lines(mir_id)
-        -- Dyn vtable constants and their drop entries, one per sealed vtable.
-        -- They come before the list helpers: a vtable drop entry may be the
-        -- only drop of a list-holding type.
-        pilot dyn_lines = ""
-        if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id, runtime + global_lines) }
-        -- By-value self shims, and the release a vtable drop entry calls,
-        -- free boxes even when no owned dyn value (and so no list runtime)
-        -- is in the module: they reserve libc free too.
-        if native_error == "" and not v4_codegen_llvm_list_used and dyn_lines.contains("call void @free(") { native_error = v4_codegen_llvm_dyn_symbol_error(codegen_id) }
         if v4_codegen_llvm_list_used { runtime = runtime + v4_codegen_llvm_list_runtime_lines(mir_id) }
         if maps_used { runtime = runtime + v4_codegen_llvm_map_runtime_lines(mir_id, runtime) }
         if raw_alloc_used or raw_free_used { runtime = runtime + v4_codegen_llvm_raw_runtime_lines(raw_alloc_used, raw_free_used, runtime) }
         if native_error == "" { native_error = v4_codegen_llvm_numeric_runtime_symbol_error(codegen_id) }
+        -- All glue now exists, so the dyn helpers come from what it recorded.
+        if owned_words { dyn_lines = v4_codegen_llvm_dyn_runtime_lines(runtime + global_lines) + dyn_lines }
+        -- By-value self shims and the release free boxes even when no owned
+        -- dyn value (and so no list runtime) is in the module: they reserve
+        -- libc free too.
+        if native_error == "" and not v4_codegen_llvm_list_used and dyn_lines.contains("call void @free(") { native_error = v4_codegen_llvm_dyn_symbol_error(codegen_id) }
         runtime = runtime + v4_codegen_llvm_dyn_allocator_declarations(runtime, dyn_lines) + global_lines + dyn_lines
         array_set(v4_codegen_llvm_word_runtime_lines, codegen_id, runtime)
         if owned_words { array_set(v4_codegen_llvm_shape_lines, codegen_id, v4_codegen_llvm_shape_records(mir_id)) }
@@ -8800,6 +8808,9 @@ task v4_codegen_llvm_dyn_memo_reset() -> void {
     }
     v4_codegen_llvm_dyn_memo_ready = false
     v4_codegen_llvm_dyn_uses_memo = 0 - 1
+    v4_codegen_llvm_dyn_alloc_used = false
+    v4_codegen_llvm_dyn_release_used = false
+    v4_codegen_llvm_dyn_word_drop_used = false
 }
 
 -- Breadth first, so each type is expanded once and at its smallest depth:
@@ -8901,6 +8912,7 @@ task v4_codegen_llvm_dyn_value_drop_lines(value: word, cond: word, temp: word) -
         data = temp + ".dyn.live"
         out = out + "  " + data + " = select i1 " + cond + ", ptr " + temp + ".dyn.data, ptr null\n"
     }
+    v4_codegen_llvm_dyn_release_used = true
     give back out + "  call void @freak.dyn.release(ptr " + data + ", ptr " + temp + ".dyn.vt)\n"
 }
 
@@ -8922,6 +8934,7 @@ task v4_codegen_llvm_collect_dyn_lines(parts: int, mir_id: int, body_id: int, rv
     pilot llvm_ty = v4_codegen_llvm_type(concrete)
     pilot pair = v4_codegen_llvm_dyn_ref_type()
     v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, child, concrete, target + ".v"))
+    v4_codegen_llvm_dyn_alloc_used = true
     v4_codegen_llvm_fragment_push(parts, "  " + target + ".box = call ptr @freak.dyn.alloc(i64 ptrtoint (ptr getelementptr (" + llvm_ty + ", ptr null, i32 1) to i64))\n")
     v4_codegen_llvm_fragment_push(parts, "  store " + llvm_ty + " " + v4_codegen_llvm_expected_value(mir_id, body_id, child, concrete, target + ".v") + ", ptr " + target + ".box\n")
     v4_codegen_llvm_fragment_push(parts, "  " + target + ".data = insertvalue " + pair + " undef, ptr " + target + ".box, 0\n")
@@ -8965,9 +8978,9 @@ task v4_codegen_llvm_mir_uses_owned_dyn_scan(mir_id: int) -> bool {
     give back false
 }
 
--- The box helpers: allocation (a failed one panics through the module's
--- panic policy) and release through the vtable's drop entry.
-task v4_codegen_llvm_dyn_box_runtime_lines() -> word {
+-- The box allocation helper: a failed allocation panics through the
+-- module's panic policy.
+task v4_codegen_llvm_dyn_alloc_lines() -> word {
     pilot open = "{" + "\nentry:\n"
     pilot out = "@freak.dyn.oom = private unnamed_addr constant [22 x i8] c\"dyn allocation failed\\00\", align 1\n"
     out = out + "define internal ptr @freak.dyn.alloc(i64 %size) " + open
@@ -8975,12 +8988,12 @@ task v4_codegen_llvm_dyn_box_runtime_lines() -> word {
     out = out + "  %data = call ptr @realloc(ptr null, i64 %ask)\n  %lost = icmp eq ptr %data, null\n"
     out = out + "  br i1 %lost, label %fail, label %ok\nok:\n  ret ptr %data\n"
     out = out + "fail:\n  %msg = call i64 @freak_v4_word_from_bytes(i64 ptrtoint (ptr @freak.dyn.oom to i64), i64 21)\n"
-    out = out + "  call void " + v4_codegen_llvm_panic_symbol() + "(i64 %msg) noreturn\n  unreachable\n" + "}" + "\n"
-    give back out + v4_codegen_llvm_dyn_release_lines()
+    give back out + "  call void " + v4_codegen_llvm_panic_symbol() + "(i64 %msg) noreturn\n  unreachable\n" + "}" + "\n"
 }
 
--- The release alone: a vtable drop entry of a type holding an owned dyn
--- calls it even in a module that only lends that type and allocates no box.
+-- The release: skip a null box, run the vtable's drop entry, free the box.
+-- Any drop glue may call it, a vtable drop entry or a list element helper
+-- among them, even in a module that only lends dyn-holding types.
 task v4_codegen_llvm_dyn_release_lines() -> word {
     pilot open = "{" + "\nentry:\n"
     pilot out = "define internal void @freak.dyn.release(ptr %data, ptr %vt) " + open
@@ -9487,15 +9500,12 @@ task v4_codegen_llvm_dyn_vtable_is_used(mir_id: int, vtable: int) -> bool {
     give back false
 }
 
-task v4_codegen_llvm_dyn_module_lines(mir_id: int, runtime: word) -> word {
+task v4_codegen_llvm_dyn_module_lines(mir_id: int) -> word {
     pilot count = v4_mir_dyn_vtable_count(mir_id)
-    pilot box_lines = ""
-    if v4_codegen_llvm_mir_uses_owned_dyn(mir_id) { box_lines = v4_codegen_llvm_dyn_box_runtime_lines() }
-    if count <= 0 { give back box_lines }
+    if count <= 0 { give back "" }
     pilot parts = v4_codegen_llvm_fragment_new()
     pilot shims = ","
     pilot shim_lines = ""
-    pilot needs_word_drop: bool = false
     pilot used = ""
     pilot vtable = 0
     repeat until vtable >= count {
@@ -9513,7 +9523,7 @@ task v4_codegen_llvm_dyn_module_lines(mir_id: int, runtime: word) -> word {
             repeat until first >= vtable or (used.char_at(first) == "1" and v4_mir_dyn_vtable_concrete(mir_id, first) == concrete) { first += 1 }
             if first == vtable {
                 pilot glue = v4_codegen_llvm_drop_glue_at(mir_id, concrete, "%self", "", "%drop", 0)
-                if glue != "" { needs_word_drop = true }
+                if glue.contains("@freak_v4_word_drop(") { v4_codegen_llvm_dyn_word_drop_used = true }
                 v4_codegen_llvm_fragment_push(parts, "define internal void " + drop_symbol + "(ptr %self) " + "{" + "\nentry:\n" + glue + "  ret void\n" + "}" + "\n")
             }
             pilot symbol = v4_codegen_llvm_dyn_vtable_symbol(mir_id, vtable)
@@ -9538,10 +9548,16 @@ task v4_codegen_llvm_dyn_module_lines(mir_id: int, runtime: word) -> word {
         }
         vtable += 1
     }
-    pilot vtable_lines = v4_codegen_llvm_fragment_finish(parts)
-    if box_lines == "" and vtable_lines.contains("call void @freak.dyn.release(") { box_lines = v4_codegen_llvm_dyn_release_lines() }
-    pilot out = box_lines + vtable_lines + shim_lines
-    if needs_word_drop and not runtime.contains("@freak_v4_word_drop(") { give back "declare void @freak_v4_word_drop(i64)\n" + out }
+    give back v4_codegen_llvm_fragment_finish(parts) + shim_lines
+}
+
+-- The box helpers and word drop declaration the emitted code recorded,
+-- asked once every body, vtable drop entry and runtime helper exists.
+task v4_codegen_llvm_dyn_runtime_lines(runtime: word) -> word {
+    pilot out = ""
+    if v4_codegen_llvm_dyn_word_drop_used and not runtime.contains("@freak_v4_word_drop(") { out = "declare void @freak_v4_word_drop(i64)\n" }
+    if v4_codegen_llvm_dyn_alloc_used { out = out + v4_codegen_llvm_dyn_alloc_lines() }
+    if v4_codegen_llvm_dyn_release_used { out = out + v4_codegen_llvm_dyn_release_lines() }
     give back out
 }
 
