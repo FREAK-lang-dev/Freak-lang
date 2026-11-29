@@ -5615,8 +5615,9 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         -- only drop of a list-holding type.
         pilot dyn_lines = ""
         if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id, runtime + global_lines) }
-        -- By-value self shims free the box even when no owned dyn value (and
-        -- so no list runtime) is in the module: they reserve libc free too.
+        -- By-value self shims, and the release a vtable drop entry calls,
+        -- free boxes even when no owned dyn value (and so no list runtime)
+        -- is in the module: they reserve libc free too.
         if native_error == "" and not v4_codegen_llvm_list_used and dyn_lines.contains("call void @free(") { native_error = v4_codegen_llvm_dyn_symbol_error(codegen_id) }
         if v4_codegen_llvm_list_used { runtime = runtime + v4_codegen_llvm_list_runtime_lines(mir_id) }
         if maps_used { runtime = runtime + v4_codegen_llvm_map_runtime_lines(mir_id, runtime) }
@@ -8949,7 +8950,14 @@ task v4_codegen_llvm_dyn_box_runtime_lines() -> word {
     out = out + "  br i1 %lost, label %fail, label %ok\nok:\n  ret ptr %data\n"
     out = out + "fail:\n  %msg = call i64 @freak_v4_word_from_bytes(i64 ptrtoint (ptr @freak.dyn.oom to i64), i64 21)\n"
     out = out + "  call void " + v4_codegen_llvm_panic_symbol() + "(i64 %msg) noreturn\n  unreachable\n" + "}" + "\n"
-    out = out + "define internal void @freak.dyn.release(ptr %data, ptr %vt) " + open
+    give back out + v4_codegen_llvm_dyn_release_lines()
+}
+
+-- The release alone: a vtable drop entry of a type holding an owned dyn
+-- calls it even in a module that only lends that type and allocates no box.
+task v4_codegen_llvm_dyn_release_lines() -> word {
+    pilot open = "{" + "\nentry:\n"
+    pilot out = "define internal void @freak.dyn.release(ptr %data, ptr %vt) " + open
     out = out + "  %none = icmp eq ptr %data, null\n  br i1 %none, label %done, label %drop\ndrop:\n"
     out = out + "  %slot = getelementptr inbounds " + "{" + " i64, i64, i64, ptr, ptr " + "}" + ", ptr %vt, i32 0, i32 3\n"
     out = out + "  %fn = load ptr, ptr %slot\n  call void %fn(ptr %data)\n  call void @free(ptr %data)\n"
@@ -9504,7 +9512,9 @@ task v4_codegen_llvm_dyn_module_lines(mir_id: int, runtime: word) -> word {
         }
         vtable += 1
     }
-    pilot out = box_lines + v4_codegen_llvm_fragment_finish(parts) + shim_lines
+    pilot vtable_lines = v4_codegen_llvm_fragment_finish(parts)
+    if box_lines == "" and vtable_lines.contains("call void @freak.dyn.release(") { box_lines = v4_codegen_llvm_dyn_release_lines() }
+    pilot out = box_lines + vtable_lines + shim_lines
     if needs_word_drop and not runtime.contains("@freak_v4_word_drop(") { give back "declare void @freak_v4_word_drop(i64)\n" + out }
     give back out
 }

@@ -1,0 +1,36 @@
+-- A module that only lends a shape holding an owned dyn field still emits
+-- that shape's vtable drop entry, which releases the field's box, so it
+-- defines the box runtime even though no emitted body owns a box.
+-- bible: 1.6
+-- expect: run
+-- stdout: 3
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+
+doctrine Show {
+    task tag(lend self) -> int
+}
+
+shape Pilot { hp: int }
+
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+}
+
+shape Crew { lead: dyn Unit, size: int }
+
+impl Show for Crew {
+    task tag(lend self) -> int { give back self.size }
+}
+
+task tag_of(lend c: Crew) -> int {
+    pilot view: lend dyn Show = lend c
+    give back view.tag()
+}
+
+task main() -> int {
+    say 3
+    give back 0
+}
