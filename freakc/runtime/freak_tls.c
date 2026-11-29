@@ -570,6 +570,8 @@ static void freak_tls_conn_destroy(freak_tls_conn *conn) {
 
 /* An mbedTLS result as a FREAK_TLS_* code, keeping the reason. */
 static int freak_tls_conn_fail(freak_tls_conn *conn, int code, const char *what) {
+    /* FAILED is terminal: a later WANT_* or timeout must not revive it. */
+    if (conn->status == FREAK_TLS_FAILED) return FREAK_TLS_FAILED;
     switch (code) {
     case MBEDTLS_ERR_SSL_WANT_READ: conn->status = FREAK_TLS_WANT_READ; return FREAK_TLS_WANT_READ;
     case MBEDTLS_ERR_SSL_WANT_WRITE: conn->status = FREAK_TLS_WANT_WRITE; return FREAK_TLS_WANT_WRITE;
@@ -657,6 +659,9 @@ static int freak_tls_conn_read(freak_tls_conn *conn, unsigned char *out, size_t 
 }
 
 static int freak_tls_conn_flush(freak_tls_conn *conn) {
+    /* A failed session's queued bytes belong to a record that can't be
+       finished, so they must never reach the peer. */
+    if (conn->status == FREAK_TLS_FAILED) return FREAK_TLS_FAILED;
     if (conn->pending_write == 0) {
         /* Handshake or close_notify records can be queued too. */
         if (conn->ssl.MBEDTLS_PRIVATE(out_left) == 0) return 0;
