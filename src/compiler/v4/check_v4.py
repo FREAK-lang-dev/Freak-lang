@@ -19843,6 +19843,18 @@ NATIVE_DYN_BORROWED_CONSUMING = ("doctrine Unit {\n    task power(lend self) -> 
                                  "task show(lend w: dyn Unit) -> int { give back w.power() }\n"
                                  "task main() -> int {\n    pilot p = Pilot { hp: 7 }\n    pilot view: lend dyn Unit = lend p\n"
                                  "    give back view.power() + show(lend p)\n}\n", 14)
+# A module that only lends a shape holding an owned dyn field: no emitted
+# body owns a box, so there is no allocator, but the shape's vtable drop
+# entry releases the field, so the module defines @freak.dyn.release and
+# declares libc free once.
+NATIVE_DYN_LEND_ONLY_FIELD = ("doctrine Unit {\n    task power(lend self) -> int\n}\n"
+                              "doctrine Show {\n    task tag(lend self) -> int\n}\n"
+                              "shape Pilot { hp: int }\n"
+                              "impl Unit for Pilot {\n    task power(lend self) -> int { give back self.hp }\n}\n"
+                              "shape Crew { lead: dyn Unit, size: int }\n"
+                              "impl Show for Crew {\n    task tag(lend self) -> int { give back self.size }\n}\n"
+                              "task tag_of(lend c: Crew) -> int {\n    pilot view: lend dyn Show = lend c\n    give back view.tag()\n}\n"
+                              "task main() -> int { give back 3 }\n", 3)
 # Meiya's refusal of an exclusive loan rooted at a shared lend parameter
 # (#262); the dyn lowering's own refusal stands behind it.
 NATIVE_DYN_MEIYA_SHARED_MUT = "Meiya refuses an exclusive lend of an immutable lend parameter"
@@ -20099,6 +20111,41 @@ def check_v4_native_dyn() -> None:
         )
         if assembled.returncode != 0:
             raise RuntimeError(f"Clang rejected the borrowed-only dyn module for {triple}:\n{assembled.stderr}")
+        objects += 1
+    lend_only_source = RUNTIME_BUILD_ROOT / "tier3_dyn_lend_only_field.fk"
+    lend_only_source.write_text(NATIVE_DYN_LEND_ONLY_FIELD[0], encoding="utf-8")
+    lend_only_exe = RUNTIME_BUILD_ROOT / ("tier3_dyn_lend_only_field.exe" if sys.platform == "win32" else "tier3_dyn_lend_only_field.native")
+    lend_only_exe.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(lend_only_source), "-o", str(lend_only_exe)],
+        label="V4 build command: dyn lend-only field", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not lend_only_exe.exists():
+        raise RuntimeError(f"V4 rejected the lend-only dyn field module:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(lend_only_exe)], label="V4 dyn lend-only field execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != NATIVE_DYN_LEND_ONLY_FIELD[1] or ran.stdout != "":
+        raise RuntimeError(f"V4 lend-only dyn field module ran wrong: exit={ran.returncode} stdout={ran.stdout!r}")
+    for triple in NATIVE_LAYOUT_TRIPLES:
+        module_path = RUNTIME_BUILD_ROOT / f"tier3_dyn_lend_only_field_{triple}.ll"
+        module_path.unlink(missing_ok=True)
+        emitted = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(lend_only_source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            label=f"V4 dyn lend-only field module {triple}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if emitted.returncode != 0 or not module_path.exists():
+            raise RuntimeError(f"V4 could not emit the lend-only dyn field module for {triple}:\n{emitted.stdout}{emitted.stderr}")
+        lend_only_text = module_path.read_text(encoding="utf-8")
+        if (len(re.findall(r"^define internal void @freak\.dyn\.release\(ptr %data, ptr %vt\)", lend_only_text, re.MULTILINE)) != 1
+                or "call void @freak.dyn.release(" not in lend_only_text
+                or len(re.findall(r"^declare void @free\(ptr\)$", lend_only_text, re.MULTILINE)) != 1
+                or "@freak.dyn.alloc" in lend_only_text):
+            raise RuntimeError(f"V4 lend-only dyn field module for {triple} does not define the release once and declare free once without the allocator")
+        assembled = run_with_heartbeat(
+            [shutil.which("clang"), f"--target={triple}", "-c", "-w", str(module_path), "-o", str(module_path.with_suffix(".o"))],
+            label=f"V4 dyn lend-only field object {triple}", timeout_seconds=60, memory_limit_mb=512,
+        )
+        if assembled.returncode != 0:
+            raise RuntimeError(f"Clang rejected the lend-only dyn field module for {triple}:\n{assembled.stderr}")
         objects += 1
     for stem, text, exit_status in NATIVE_DYN_NOW_NATIVE:
         native_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
