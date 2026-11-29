@@ -1,0 +1,38 @@
+-- A lend-only module whose erased shape reaches owned dyn values through
+-- a nested shape, a list of shapes and a list of lists: the vtable drop
+-- entry reaches the release only through list element helpers.
+-- bible: 1.6
+-- expect: run
+-- stdout: 3
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+
+doctrine Show {
+    task tag(lend self) -> int
+}
+
+shape Pilot { hp: int }
+
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+}
+
+shape Wing { lead: dyn Unit }
+shape Squad { wings: List<Wing> }
+shape Crew { squad: Squad, rows: List<List<dyn Unit>>, size: int }
+
+impl Show for Crew {
+    task tag(lend self) -> int { give back 4 }
+}
+
+task tag_of(lend c: Crew) -> int {
+    pilot view: lend dyn Show = lend c
+    give back view.tag()
+}
+
+task main() -> int {
+    say 3
+    give back 0
+}

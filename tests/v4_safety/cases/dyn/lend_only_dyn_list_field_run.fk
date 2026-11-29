@@ -1,0 +1,38 @@
+-- A lend-only module whose erased shape holds a List<dyn Unit>, with a
+-- list used in a body: the vtable drop entry calls the list element
+-- helper, which releases each box, so the module defines the release.
+-- bible: 1.6
+-- expect: run
+-- stdout: 3
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+
+doctrine Show {
+    task tag(lend self) -> int
+}
+
+shape Pilot { hp: int }
+
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+}
+
+shape Crew { pilots: List<dyn Unit>, size: int }
+
+impl Show for Crew {
+    task tag(lend self) -> int { give back 4 }
+}
+
+task tag_of(lend c: Crew) -> int {
+    pilot view: lend dyn Show = lend c
+    give back view.tag()
+}
+
+task main() -> int {
+    pilot xs: List<int> = [1, 2]
+    xs.push(3)
+    say xs[2]
+    give back 0
+}
