@@ -457,9 +457,11 @@ leaf exactly once; stores into word slots, and whole replacement through a
 error word to the caller and the continuing edge takes the value, so neither
 edge drops the carrier. Codegen fails
 closed when the plan does not cover an owned local. A discarded value that
-is not a call result and owns words or dyn values (a route literal, a shape
-literal holding a `dyn D`) spills to an entry-block slot (`%discard.B.R`) and
-drops there; a scalar slot projected out of a word-owning call result
+is not a call result and whose drop glue reads memory, an aggregate holding
+route words or an owned `dyn D` (a route literal, a shape literal holding a
+`dyn D`), spills to an entry-block slot (`%discard.B.R`) and drops there;
+other discarded word-owning values (a plain `(word, int)` tuple) are
+released straight from the SSA value; a scalar slot projected out of a word-owning call result
 (`make("x", 4).n`) is read, then the call's result slot releases the whole
 temporary (`examples/drops_temporaries_native.fk`). Still refused by name:
 projections of word, list or dyn slots out of temporaries and chains through
@@ -849,8 +851,9 @@ points at a heap box the value owns:
 - **By-value `self`.** The vtable slot of a by-value `self` method is a
   private shim `freak.dyn.self.T::m(ptr data, ...)`: it hands the boxed
   value to the impl (by address for aggregates, loaded for scalars) and
-  frees the box. MIR refuses such a call through a loan. The shim declares
-  libc `free` itself, so a module that only borrows dyn values of such a
+  frees the box. MIR refuses such a call through a loan. The shim calls
+  libc `free`; module assembly declares it when no other runtime of the
+  module already has, so a module that only borrows dyn values of such a
   doctrine still links, and may not declare `free` of its own.
 - **Loans.** An owned dyn local, field or list element lends onward as the
   pair itself (`lend a`, `lend mut h.u`, `xs[i].m()`), and type-form
@@ -865,7 +868,7 @@ and drops like a local. Program:
 `check_v4_native_shapes` with the layout, ABI and vtable oracles (shim slots
 included) and Clang assembly on four targets plus 11 named rejections; it is
 also pinned by `tests/v4_owned_word_codegen.py`, and
-`tests/v4_safety/cases/dyn` holds 27 safety cases.
+`tests/v4_safety/cases/dyn` holds 33 safety cases.
 
 ### Native lists
 
