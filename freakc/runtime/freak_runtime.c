@@ -5250,6 +5250,30 @@ static void freak_tcp_socket_configure_no_sigpipe(freak_native_socket socket_val
 #endif
 }
 
+/* Has a nonblocking connect finished? 1 connected, -1 failed, 0 still in
+   progress. Winsock's getpeername succeeds while the handshake is still
+   running, so Windows asks select: writable = connected, except = failed. */
+static int freak_tcp_socket_connect_progress(freak_native_socket socket_value) {
+#ifdef _WIN32
+    fd_set writable;
+    fd_set failed;
+    FD_ZERO(&writable);
+    FD_ZERO(&failed);
+    FD_SET(socket_value, &writable);
+    FD_SET(socket_value, &failed);
+    struct timeval now = {0, 0};
+    int ready = select(0, NULL, &writable, &failed, &now);
+    if (ready == SOCKET_ERROR) return -1;
+    if (FD_ISSET(socket_value, &failed)) return -1;
+    if (FD_ISSET(socket_value, &writable)) return 1;
+    return 0;
+#else
+    struct sockaddr_storage peer;
+    socklen_t peer_length = (socklen_t)sizeof(peer);
+    return getpeername(socket_value, (struct sockaddr*)&peer, &peer_length) == 0 ? 1 : 0;
+#endif
+}
+
 /* Client streams send each request as soon as it is written, as libpq and
    Go's net package do: with Nagle on, a second small write waits for the
    peer's delayed ACK (about 40 ms on Linux) when the peer has nothing to
@@ -5332,9 +5356,9 @@ freak_tcp_socket_handle freak_tcp_socket_connect(freak_word host, int64_t port) 
                     socklen_t error_length = (socklen_t)sizeof(error);
                     if (getsockopt(native_socket, SOL_SOCKET, SO_ERROR,
                                    (char*)&error, &error_length) != 0 || error != 0) break;
-                    struct sockaddr_storage peer;
-                    socklen_t peer_length = (socklen_t)sizeof(peer);
-                    if (getpeername(native_socket, (struct sockaddr*)&peer, &peer_length) == 0) {
+                    int progress = freak_tcp_socket_connect_progress(native_socket);
+                    if (progress < 0) break;
+                    if (progress > 0) {
                         connected = true;
                         break;
                     }
