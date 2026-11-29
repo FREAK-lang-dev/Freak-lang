@@ -838,12 +838,16 @@ points at a heap box the value owns:
   `realloc`; failure panics with `dyn allocation failed`) and moves the
   value in.
 - **Moves and drops.** Meiya treats owned dyn values, and shapes, tuples,
-  arrays, routes and lists that hold them, as owned storage, so the sealed
-  drop plan places every drop: `Drop`, `DropIf` under a runtime flag,
+  arrays, routes and lists that hold them, as owned storage. The sealed
+  drop plan places local drops (`Drop`, `DropIf` under a runtime flag),
   replacement drops and `DropSlot` stores into dyn fields and list
-  elements. A drop calls `@freak.dyn.release`, which skips a null box,
-  calls the vtable's drop entry (header slot 3) on the box and frees it. A
-  partial move out of a dyn field nulls the pair in place.
+  elements. A discarded `DynBox` temporary has no local drop row; codegen
+  places its cleanup at the expression statement. A drop calls
+  `@freak.dyn.release`, which skips a null box, calls the vtable's drop
+  entry (header slot 3) on the box and frees it. A module that only lends
+  a type holding an owned dyn still defines the release, because that
+  type's vtable drop entry calls it. A partial move out of a dyn field
+  nulls the pair in place.
 - **Where they live.** Locals, by-value parameters, results, shape, tuple,
   fixed array and route payload slots, `List<dyn D>` elements and generic
   instances. The bible has no `Box`: an owned dyn is itself the box, and a
@@ -868,7 +872,7 @@ and drops like a local. Program:
 `check_v4_native_shapes` with the layout, ABI and vtable oracles (shim slots
 included) and Clang assembly on four targets plus 11 named rejections; it is
 also pinned by `tests/v4_owned_word_codegen.py`, and
-`tests/v4_safety/cases/dyn` holds 33 safety cases.
+`tests/v4_safety/cases/dyn` holds 34 safety cases.
 
 ### Native lists
 
