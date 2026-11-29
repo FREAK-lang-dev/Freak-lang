@@ -273,6 +273,9 @@ task send_timeout() -> word {
             if last > 0 { sent = sent + last }
         }
         outcome = "first " + word_from_int(last)
+        -- A flush that meets backpressure must not revive the session.
+        tls_set_nonblocking(client, true)
+        outcome = outcome + " flush " + word_from_int(tls_flush(client))
         -- Let the server drain the socket so a retry could go through.
         pilot mut drained = 0
         pilot mut idle = 0
