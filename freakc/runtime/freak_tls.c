@@ -224,6 +224,10 @@ static void freak_tls_config_unref(freak_tls_config *config) {
 /* "h2,http/1.1" -> a NULL-terminated list mbedTLS can keep pointing at. */
 static int freak_tls_config_set_alpn(freak_tls_config *config, const unsigned char *text, size_t length) {
     if (length == 0) return 1;
+    if (memchr(text, 0, length)) {
+        freak_tls_set_global_error("an ALPN protocol name can't contain a NUL byte");
+        return 0;
+    }
     size_t count = 1;
     for (size_t i = 0; i < length; i++) if (text[i] == ',') count++;
     config->alpn_text = (char *)malloc(length + 1);
@@ -625,6 +629,12 @@ static int freak_tls_conn_write_fail(freak_tls_conn *conn, int code, const char 
 static int freak_tls_conn_handshake(freak_tls_conn *conn) {
     if (conn->handshake_done) return 0;
     if (conn->status == FREAK_TLS_FAILED) return FREAK_TLS_FAILED;
+    /* A close before the handshake finished cancels the session; it must
+       not go on to establish one the caller already closed. */
+    if (conn->close_started) {
+        snprintf(conn->message, sizeof(conn->message), "TLS handshake: the session was closed");
+        return FREAK_TLS_CLOSED;
+    }
     if (conn->read_closed) return FREAK_TLS_CLOSED;
     for (;;) {
         int code = mbedtls_ssl_handshake(&conn->ssl);
@@ -639,11 +649,12 @@ static int freak_tls_conn_handshake(freak_tls_conn *conn) {
 static int freak_tls_conn_read(freak_tls_conn *conn, unsigned char *out, size_t count) {
     if (conn->status == FREAK_TLS_FAILED) return FREAK_TLS_FAILED;
     if (conn->read_closed) return 0;
+    if (conn->close_started && !conn->handshake_done) return 0;
     if (count == 0) return 0;
     if (count > (size_t)INT_MAX) count = (size_t)INT_MAX;
     for (;;) {
         int code = mbedtls_ssl_read(&conn->ssl, out, count);
-        if (code > 0) { conn->status = 0; if (!conn->handshake_done) conn->handshake_done = mbedtls_ssl_is_handshake_over(&conn->ssl); return code; }
+        if (code > 0) { if (conn->pending_write == 0) conn->status = 0; if (!conn->handshake_done) conn->handshake_done = mbedtls_ssl_is_handshake_over(&conn->ssl); return code; }
         if (code == 0) {
             conn->read_closed = 1;
             conn->status = FREAK_TLS_CLOSED;
@@ -920,6 +931,11 @@ int64_t freak_tls_client_config_new(int64_t alpn, int64_t verify_mode, int64_t c
     const unsigned char *alpn_bytes = freak_tls_view(alpn, &alpn_length);
     const unsigned char *ca_bytes = freak_tls_view(ca_pem, &ca_length);
     if (!alpn_bytes || !ca_bytes) { freak_tls_set_global_error("a TLS config argument buffer has a failed status"); return 0; }
+    /* Range-check the full value: narrowing first could turn 2^32 into 0. */
+    if (verify_mode < FREAK_TLS_VERIFY_NONE || verify_mode > FREAK_TLS_VERIFY_FULL) {
+        freak_tls_set_global_error("verify mode must be 0 (none), 1 (chain) or 2 (chain and hostname)");
+        return 0;
+    }
     return freak_tls_register_config(freak_tls_make_client_config(alpn_bytes, alpn_length, (int)verify_mode, ca_bytes, ca_length));
 }
 
@@ -1003,12 +1019,19 @@ void freak_tls_set_nonblocking(int64_t session, int64_t on) {
     conn->nonblocking = on != 0;
 }
 
+/* tls_error describes the last call: a new call on a session that is still
+   usable starts with no message. Timeouts, failures and closes keep theirs. */
+static freak_tls_conn *freak_tls_begin(freak_tls_conn *conn) {
+    if (conn->status == 0 || conn->status == FREAK_TLS_WANT_READ || conn->status == FREAK_TLS_WANT_WRITE) conn->message[0] = 0;
+    return conn;
+}
+
 int64_t freak_tls_handshake(int64_t session) {
-    return freak_tls_conn_handshake(freak_tls_session_require(session, "tls_handshake"));
+    return freak_tls_conn_handshake(freak_tls_begin(freak_tls_session_require(session, "tls_handshake")));
 }
 
 int64_t freak_tls_send(int64_t session, int64_t data, int64_t offset, int64_t count) {
-    freak_tls_conn *conn = freak_tls_session_require(session, "tls_send");
+    freak_tls_conn *conn = freak_tls_begin(freak_tls_session_require(session, "tls_send"));
     size_t length = 0;
     const unsigned char *bytes = freak_tls_bridge_bytes(data, &length);
     if (!bytes || offset < 0 || count < 0 || (uint64_t)offset > length || (uint64_t)count > length - (uint64_t)offset) {
@@ -1020,11 +1043,11 @@ int64_t freak_tls_send(int64_t session, int64_t data, int64_t offset, int64_t co
 }
 
 int64_t freak_tls_flush(int64_t session) {
-    return freak_tls_conn_flush(freak_tls_session_require(session, "tls_flush"));
+    return freak_tls_conn_flush(freak_tls_begin(freak_tls_session_require(session, "tls_flush")));
 }
 
 int64_t freak_tls_receive(int64_t session, int64_t out, int64_t max_bytes) {
-    freak_tls_conn *conn = freak_tls_session_require(session, "tls_receive");
+    freak_tls_conn *conn = freak_tls_begin(freak_tls_session_require(session, "tls_receive"));
     if (max_bytes <= 0) return 0;
     size_t want = (uint64_t)max_bytes > (uint64_t)INT_MAX ? (size_t)INT_MAX : (size_t)max_bytes;
     size_t avail = mbedtls_ssl_get_bytes_avail(&conn->ssl);
@@ -1089,7 +1112,7 @@ int64_t freak_tls_info(int64_t session, int64_t what, int64_t out) {
         if (!peer) return 0;
         mbedtls_md_type_t md = peer->MBEDTLS_PRIVATE(sig_md);
         if (md == MBEDTLS_MD_MD5 || md == MBEDTLS_MD_SHA1) md = MBEDTLS_MD_SHA256;
-        if (md != MBEDTLS_MD_SHA256 && md != MBEDTLS_MD_SHA384 && md != MBEDTLS_MD_SHA512) return 0;
+        if (md != MBEDTLS_MD_SHA224 && md != MBEDTLS_MD_SHA256 && md != MBEDTLS_MD_SHA384 && md != MBEDTLS_MD_SHA512) return 0;
         const mbedtls_md_info_t *info = mbedtls_md_info_from_type(md);
         unsigned char digest[64];
         if (!info || mbedtls_md(info, peer->raw.p, peer->raw.len, digest) != 0) return 0;

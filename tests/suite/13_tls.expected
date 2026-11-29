@@ -6,7 +6,9 @@ no verify: early-send-waits TLSv1.3 alpn=/ peer-cert end-point no-client-cert ec
 backpressure: queued drained status-0 send-after-ok truncation-seen
 send timeout: first -5 flush -4 drained then refused
 close backpressure: close -2 send-refused closed exact clean-end
+early close: close 0 handshake -3
 mismatched key: 0 the private key doesn't belong to the certificate
 huge chain: 0 true
 bad ca: 0 true
+wide verify: 0 true
 live sessions: 0

@@ -126,6 +126,7 @@ task tls_flush(session: int) -> int { give back freak_tls_flush(session) }
 
 -- Everything in `data`, for blocking sockets. False on any failure.
 task tls_send_all(session: int, data: ByteBuffer) -> bool {
+    if data.status() != 0 { give back false }
     pilot total = data.length()
     pilot mut sent = 0
     repeat while sent < total {

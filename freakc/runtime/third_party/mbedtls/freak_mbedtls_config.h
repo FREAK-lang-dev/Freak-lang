@@ -6,7 +6,9 @@
    PSK and static-RSA/DH key exchanges, legacy ciphers, X.509 writing and
    persistent PSA key storage. Hardware AES (AES-NI, Armv8 crypto), AES-GCM,
    ChaCha20-Poly1305, ECDHE over X25519/P-256/P-384/P-521, ECDSA and RSA
-   certificates, SNI, ALPN and session tickets stay on. */
+   certificates, SNI, ALPN and session tickets stay on. Tickets resume TLS 1.2
+   sessions only: TLS 1.3 resumption needs a PSK key exchange mode, and both
+   are off, so a returning TLS 1.3 client does a full handshake. */
 #include "mbedtls/mbedtls_config.h"
 
 #undef MBEDTLS_SELF_TEST

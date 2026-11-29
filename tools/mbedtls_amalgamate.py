@@ -448,8 +448,9 @@ def main():
     license_text = (root / "LICENSE").read_text(encoding="utf-8")
     (VENDOR / "LICENSE").write_text(license_text, encoding="utf-8", newline="\n")
     sums.append(f"{hashlib.sha256(license_text.encode('utf-8')).hexdigest()}  LICENSE")
-    config_text = CONFIG.read_text(encoding="utf-8")
-    sums.append(f"{hashlib.sha256(config_text.encode('utf-8')).hexdigest()}  freak_mbedtls_config.h")
+    # Hash the bytes on disk: .gitattributes keeps the config as written, so
+    # a CRLF save must not be normalized away here.
+    sums.append(f"{hashlib.sha256(CONFIG.read_bytes()).hexdigest()}  freak_mbedtls_config.h")
     (VENDOR / "SHA256SUMS").write_text("\n".join(sorted(sums, key=lambda l: l.split()[1])) + "\n", encoding="utf-8", newline="\n")
     print(f"mbedTLS {version}: wrote " + ", ".join(f"mbedtls_{u}.inc" for u in outputs))
 
