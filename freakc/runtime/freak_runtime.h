@@ -467,7 +467,8 @@ typedef struct freak_tls_conn freak_tls_conn;
 typedef struct {
     int version; /* 1 */
     /* The server config behind a std::tls config handle, or NULL. Borrowed:
-       it lives until the last connection made from it is freed. */
+       keep the handle alive until conn_new returns. Each connection made
+       from it then holds its own reference until conn_free. */
     freak_tls_config *(*server_config)(int64_t config_handle);
     /* A server-side connection on a non-blocking socket the caller owns. */
     freak_tls_conn *(*conn_new)(freak_tls_config *config, uintptr_t native_socket);

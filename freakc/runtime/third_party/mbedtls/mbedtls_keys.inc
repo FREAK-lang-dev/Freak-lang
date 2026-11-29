@@ -13,6 +13,8 @@
 \
 \
 \
+\
+\
 
 #line 1 "include/mbedtls/mbedtls_config.h"
  \
@@ -4486,7 +4488,7 @@
 
 
  
-#line 11 "freak_mbedtls_config.h"
+#line 13 "freak_mbedtls_config.h"
 
 #undef MBEDTLS_SELF_TEST
 #undef MBEDTLS_DEBUG_C

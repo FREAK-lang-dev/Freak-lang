@@ -31,9 +31,9 @@ programs don't carry Mbed TLS.
 ## Updating
 
 1. Download the release archive and check its SHA-256 against the release notes.
-2. Extract it to an empty directory and run (Clang must be on `PATH`, or
-   pass its path with `--clang`; the generator needs it even without
-   `--verify`):
+2. Extract it to an empty directory and run (Python 3.10 or later; Clang
+   must be on `PATH`, or pass its path with `--clang`; the generator needs it
+   even without `--verify`):
 
    ```sh
    python -u tools/mbedtls_amalgamate.py "./mbedtls-3.6.8" --verify
