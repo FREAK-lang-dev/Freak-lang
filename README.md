@@ -36,7 +36,16 @@ That's it. That's the whole vibe.
 
 ---
 
-Release 0.15.2: read the [release notes](docs/releases/v0.15.2.md). Upgrading from 0.14.2? Read the [0.15.0 breaking changes](docs/releases/v0.15.0.md#breaking-changes) first.
+Release 0.16.0 "Afterburner": read the [release notes](docs/releases/v0.16.0.md). Upgrading from 0.14.2? Read the [0.15.0 breaking changes](docs/releases/v0.15.0.md#breaking-changes) first.
+
+### FREAK™ Product Certifications
+
+- **SuperSimple™** — Architectural complexity.
+- **SuperSpecial™** — Compiler architecture.
+- **SuperFast™** — Pending aggressive benchmaxxing.
+- **Soon™** — Release schedule.
+
+*All certifications are self-issued. No CI runners were consulted.*
 
 ## Features
 
