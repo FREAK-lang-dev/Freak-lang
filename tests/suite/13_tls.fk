@@ -393,6 +393,54 @@ task early_close() -> word {
     give back "close " + word_from_int(closed) + " handshake " + word_from_int(shaken)
 }
 
+-- A blocking receive that times out can be retried: once a later receive
+-- gets data, tls_error must not still report the old timeout.
+task receive_retry() -> word {
+    pilot server_config = tls_server_config(test_cert(), test_key(), "")
+    pilot client_config = tls_client_config("", 2, test_ca())
+    pilot listener = tcp::socket_listen("127.0.0.1", 0, 8)
+    pilot client_tcp = tcp::socket_connect("127.0.0.1", tcp::socket_local_port(listener))
+    pilot server_tcp = tcp::socket_accept(listener)
+    pilot client = tls_client(client_config, client_tcp, "localhost")
+    pilot server = tls_server(server_config, server_tcp)
+    tls_set_nonblocking(client, true)
+    tls_set_nonblocking(server, true)
+    pilot mut outcome = ""
+    if both_handshakes(client, server) != 0 {
+        outcome = "handshake failed"
+    } else {
+        tls_set_nonblocking(server, false)
+        tcp::socket_set_timeout(server_tcp, 50, 2000)
+        pilot mut first = ByteBuffer::new()
+        pilot timed = tls_receive(server, first, 64)
+        first.release()
+        outcome = "first " + word_from_int(timed) + " " + tls_error(server).contains("timed out").to_word()
+        pilot mut hello = ByteBuffer::new()
+        hello.write_byte(104)
+        hello.write_byte(105)
+        pilot mut wrote = 0
+        pilot mut spins = 0
+        repeat while wrote <= 0 and spins < 200 {
+            wrote = tls_send(client, hello, 0, 2)
+            spins = spins + 1
+        }
+        hello.release()
+        tcp::socket_set_timeout(server_tcp, 2000, 2000)
+        pilot mut second = ByteBuffer::new()
+        pilot later = tls_receive(server, second, 64)
+        second.release()
+        outcome = outcome + " then " + word_from_int(later) + " error '" + tls_error(server) + "'"
+    }
+    tls_release(client)
+    tls_release(server)
+    tcp::socket_close(client_tcp)
+    tcp::socket_close(server_tcp)
+    tcp::socket_close(listener)
+    tls_config_release(client_config)
+    tls_config_release(server_config)
+    give back outcome
+}
+
 task main() {
     say "full: " + run_case("localhost", 2, "http/1.1")
     say "ip: " + run_case("127.0.0.1", 2, "")
@@ -403,6 +451,7 @@ task main() {
     say "send timeout: " + send_timeout()
     say "close backpressure: " + close_backpressure()
     say "early close: " + early_close()
+    say "receive retry: " + receive_retry()
     pilot bad = tls_server_config(test_cert(), test_other_key(), "")
     say "mismatched key: " + word_from_int(bad) + " " + tls_last_error()
     pilot mut huge_chain = ""

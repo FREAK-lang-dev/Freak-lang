@@ -1020,9 +1020,11 @@ void freak_tls_set_nonblocking(int64_t session, int64_t on) {
 }
 
 /* tls_error describes the last call: a new call on a session that is still
-   usable starts with no message. Timeouts, failures and closes keep theirs. */
+   usable starts with no message. A timeout can be retried, so the next call
+   clears it too; a partial send's deferred error stays readable until then.
+   Failures and closes keep theirs. */
 static freak_tls_conn *freak_tls_begin(freak_tls_conn *conn) {
-    if (conn->status == 0 || conn->status == FREAK_TLS_WANT_READ || conn->status == FREAK_TLS_WANT_WRITE) conn->message[0] = 0;
+    if (conn->status == 0 || conn->status == FREAK_TLS_WANT_READ || conn->status == FREAK_TLS_WANT_WRITE || conn->status == FREAK_TLS_TIMED_OUT) conn->message[0] = 0;
     return conn;
 }
 
