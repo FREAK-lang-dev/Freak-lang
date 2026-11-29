@@ -8714,9 +8714,12 @@ task v4_codegen_llvm_native_closure_use_error(mir_id: int, body_id: int) -> word
 -- doctrine's k-th method in declaration order. A dyn call loads slot k and
 -- calls it with the data pointer as the receiver, which is exactly what a
 -- `lend self` / `lend mut self` impl body takes (the lend ABI). Owned dyn
--- values (locals, by-value parameters, results, `List<dyn D>`, `Shared<dyn
--- D>`), lend-typed dyn values (`w: lend dyn D`), generic doctrines, by-value
--- self methods and C boundaries are refused by name.
+-- values (locals, by-value parameters, results, aggregate slots and
+-- `List<dyn D>` elements), type-form `lend dyn D` locals and by-value self
+-- methods (through a shim slot) are native: see the owned dyn section
+-- below. `Shared<dyn D>`, dyn values in maybe/result carriers, maps, sets,
+-- closures and task values, type-form `w: lend dyn D` parameters, generic
+-- doctrines and C boundaries are refused by name.
 pilot v4_codegen_llvm_dyn_header_slots = 5
 
 task v4_codegen_llvm_dyn_ref_type() -> word {
@@ -8796,15 +8799,53 @@ task v4_codegen_llvm_dyn_memo_reset() -> void {
     v4_codegen_llvm_dyn_uses_memo = 0 - 1
 }
 
+-- Breadth first, so each type is expanded once and at its smallest depth:
+-- a type holding lists of itself (`shape Branch { left: List<Branch>,
+-- right: List<Branch> }`) is walked in linear time, and a dyn leaf within
+-- the depth cap is still found by its shortest path.
 task v4_codegen_llvm_type_holds_dyn_walk(mir_id: int, type_text: word, depth: int) -> bool {
+    pilot frontier = array_new()
+    array_push(frontier, type_text)
+    pilot seen = "\n"
+    pilot level = depth
+    pilot found: bool = false
+    repeat until found or level > 32 or array_len(frontier) == 0 {
+        pilot next = array_new()
+        pilot item = 0
+        repeat until found or item >= array_len(frontier) {
+            pilot current: word = array_get(frontier, item)
+            if not seen.contains("\n" + current + "\n") {
+                seen = seen + current + "\n"
+                found = v4_codegen_llvm_type_dyn_children(mir_id, current, next)
+            }
+            item += 1
+        }
+        array_release(frontier)
+        frontier = next
+        level += 1
+    }
+    array_release(frontier)
+    give back found
+}
+
+-- Whether this type is itself an owned dyn (or a surface named with one);
+-- otherwise push the types it holds onto `next`.
+task v4_codegen_llvm_type_dyn_children(mir_id: int, type_text: word, next: int) -> bool {
+    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
     if v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back true }
-    if v4_codegen_llvm_is_list(mir_id, type_text) { give back v4_codegen_llvm_type_holds_dyn(mir_id, v4_codegen_llvm_list_element(mir_id, type_text), depth + 1) }
+    if v4_codegen_llvm_is_list(mir_id, type_text) {
+        array_push(next, v4_codegen_llvm_list_element(mir_id, type_text))
+        give back false
+    }
     pilot kind = v4_codegen_llvm_aggregate_kind(mir_id, type_text)
-    if kind == "array" { give back v4_codegen_llvm_type_holds_dyn(mir_id, v4_ty_fixed_array_element_type(type_text), depth + 1) }
+    if kind == "array" {
+        array_push(next, v4_ty_fixed_array_element_type(type_text))
+        give back false
+    }
     if kind != "" {
         pilot slot = 0
         repeat until slot >= v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) {
-            if v4_codegen_llvm_type_holds_dyn(mir_id, v4_codegen_llvm_aggregate_slot_type(mir_id, type_text, slot), depth + 1) { give back true }
+            array_push(next, v4_codegen_llvm_aggregate_slot_type(mir_id, type_text, slot))
             slot += 1
         }
         give back false
@@ -8815,7 +8856,7 @@ task v4_codegen_llvm_type_holds_dyn_walk(mir_id: int, type_text: word, depth: in
     repeat until case_id >= v4_ty_route_case_count(v4_mir_ty_id(mir_id), v4_codegen_llvm_route_sig(mir_id, sig)) {
         pilot field = 0
         repeat until field >= v4_codegen_llvm_route_field_count(mir_id, sig, case_id) {
-            if v4_codegen_llvm_type_holds_dyn(mir_id, v4_codegen_llvm_route_field_type(mir_id, sig, case_id, field), depth + 1) { give back true }
+            array_push(next, v4_codegen_llvm_route_field_type(mir_id, sig, case_id, field))
             field += 1
         }
         case_id += 1
@@ -9291,7 +9332,9 @@ task v4_codegen_llvm_place_through_list(mir_id: int, body_id: int, place_id: int
         pilot kind = v4_mir_place_kind(mir_id, body_id, place)
         if kind != v4_mir_place_field and kind != v4_mir_place_index { give back false }
         pilot base = v4_mir_place_base(mir_id, body_id, place)
-        if kind == v4_mir_place_index and base >= 0 and v4_codegen_llvm_is_list(mir_id, v4_mir_place_ty(mir_id, body_id, base)) { give back true }
+        -- The referent, as address emission reads it: `pilot q = lend xs` stores
+        -- a lend List<dyn D>, and q[i] is still a list element.
+        if kind == v4_mir_place_index and base >= 0 and v4_codegen_llvm_is_list(mir_id, v4_codegen_llvm_place_referent_ty(mir_id, body_id, base)) { give back true }
         place = base
         steps += 1
     }

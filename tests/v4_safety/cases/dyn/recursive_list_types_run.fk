@@ -1,0 +1,27 @@
+-- Types that hold lists of themselves twice compile in linear time: the
+-- owned dyn containment walk expands each type once (breadth first), and
+-- still finds a dyn reached through the recursive lists. Before, the walk
+-- doubled per level up to its depth cap and ran past the case timeout.
+-- bible: 1.6
+-- expect: run
+-- stdout: 5
+-- stdout: 7
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Pilot { hp: int }
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+}
+shape Branch { left: List<Branch>, right: List<Branch>, n: int }
+shape Grove { left: List<Grove>, right: List<Grove>, units: List<dyn Unit> }
+task main() -> int {
+    pilot b = Branch { left: [Branch { left: [], right: [], n: 1 }], right: [], n: 4 }
+    say b.n + b.left[0].n
+    pilot mut g = Grove { left: [], right: [], units: [] }
+    g.units.push(Pilot { hp: 6 })
+    g.left.push(Grove { left: [], right: [], units: [] })
+    say g.units[0].power() + g.left.length()
+    give back 0
+}
