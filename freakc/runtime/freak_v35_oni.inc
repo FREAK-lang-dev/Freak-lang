@@ -75,7 +75,8 @@ enum {
     FREAK_ONI_WOKE_NONE = 0,
     FREAK_ONI_WOKE_READY = 1,     /* the socket became ready, or oni::wake */
     FREAK_ONI_WOKE_TIMEOUT = 2,   /* the deadline passed */
-    FREAK_ONI_WOKE_CANCELLED = 3  /* oni::cancel */
+    FREAK_ONI_WOKE_CANCELLED = 3, /* oni::cancel */
+    FREAK_ONI_WOKE_CLOSED = 4     /* the socket it waited on was closed */
 };
 
 typedef struct {
@@ -683,7 +684,11 @@ static int freak_oni_park(int kind, uint64_t socket, int64_t timeout_ms) {
     if (oni->curfew_ms != 0) {
         if (deadline == 0 || oni->curfew_ms < deadline) { deadline = oni->curfew_ms; curfew_cut = true; }
         if (now == 0) now = freak_oni_now_ms();
-        if (deadline <= now) { oni->woke = FREAK_ONI_WOKE_TIMEOUT; return oni->woke; }
+        if (deadline <= now) {
+            oni->curfew_cut = true;
+            oni->woke = FREAK_ONI_WOKE_TIMEOUT;
+            return oni->woke;
+        }
     }
     oni->park_kind = kind;
     oni->socket = socket;
@@ -707,11 +712,16 @@ static int freak_oni_park(int kind, uint64_t socket, int64_t timeout_ms) {
 /* true when inside an oni: the caller should use the parking path. */
 static bool freak_oni_hooked(void) { return freak_oni_inside(); }
 
-/* Wait for a socket inside an oni. 1 ready, 0 timed out or cancelled. */
+/* Wait for a socket inside an oni. 1 ready; 0 the socket's own deadline
+   passed; -1 this oni must stop (cancelled, curfew, or the socket closed).
+   Only 0 belongs to the socket: -1 is about this one oni, so callers must
+   not mark a shared socket timed out for it. */
 static int freak_oni_wait_socket(uint64_t socket, bool for_write, int64_t timeout_ms) {
     int woke = freak_oni_park(
         for_write ? FREAK_ONI_PARK_WRITE : FREAK_ONI_PARK_READ, socket, timeout_ms);
-    return woke == FREAK_ONI_WOKE_READY ? 1 : 0;
+    if (woke == FREAK_ONI_WOKE_READY) return 1;
+    if (woke == FREAK_ONI_WOKE_TIMEOUT && !freak_onis[freak_oni_current_slot].curfew_cut) return 0;
+    return -1;
 }
 
 /* Cooperative budget: an oni whose socket calls keep succeeding without
@@ -748,15 +758,15 @@ static void freak_oni_socket_closing(uint64_t socket) {
     /* the per-fd lists hold exactly the oni parked on this socket */
     int fd = (int)socket;
     if (fd >= 0 && (int64_t)fd < freak_oni_fd_capacity) {
-        (void)freak_oni_wake_list(freak_oni_fds[fd].reader, FREAK_ONI_WOKE_TIMEOUT);
-        (void)freak_oni_wake_list(freak_oni_fds[fd].writer, FREAK_ONI_WOKE_TIMEOUT);
+        (void)freak_oni_wake_list(freak_oni_fds[fd].reader, FREAK_ONI_WOKE_CLOSED);
+        (void)freak_oni_wake_list(freak_oni_fds[fd].writer, FREAK_ONI_WOKE_CLOSED);
     }
     freak_oni_epoll_forget(fd);
 #else
     for (int64_t i = freak_oni_io_count - 1; i >= 0; i--) {
         if (i >= freak_oni_io_count) continue;
         int64_t slot = freak_oni_io_slots[i];
-        if (freak_onis[slot].socket == socket) freak_oni_unpark(slot, FREAK_ONI_WOKE_TIMEOUT);
+        if (freak_onis[slot].socket == socket) freak_oni_unpark(slot, FREAK_ONI_WOKE_CLOSED);
     }
 #endif
 }
@@ -987,6 +997,7 @@ int64_t freak_oni_poll(int64_t timeout_ms) {
         /* a signal (EINTR) ends this wait early; the deadlines below run and
            the caller polls again with the remaining time */
         ready = epoll_wait(freak_oni_epoll, events, 256, wait);
+        if (ready < 0 && errno != EINTR) freak_oni_fail("the socket poller failed (epoll_wait)");
         for (int i = 0; i < ready; i++) {
             int fd = (int)events[i].data.u64;
             freak_oni_fd_interest* entry = freak_oni_fd_entry(fd);
@@ -1017,8 +1028,10 @@ int64_t freak_oni_poll(int64_t timeout_ms) {
         int ready;
 #ifdef _WIN32
         ready = WSAPoll(fds, (ULONG)count, wait);
+        if (ready == SOCKET_ERROR) freak_oni_fail("the socket poller failed (WSAPoll)");
 #else
         ready = poll(fds, (nfds_t)count, wait); /* EINTR: see the epoll branch */
+        if (ready < 0 && errno != EINTR) freak_oni_fail("the socket poller failed (poll)");
 #endif
         if (ready > 0) {
             for (int64_t i = 0; i < count; i++) {

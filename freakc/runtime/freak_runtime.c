@@ -5233,10 +5233,13 @@ static int freak_tcp_socket_recv_now(
 #endif
 }
 
-/* Inside an oni: park until the socket is ready. false = timed out or cancelled. */
-static bool freak_tcp_socket_oni_wait(
+/* Inside an oni: park until the socket is ready. 1 ready; 0 the socket's
+   own timeout passed (callers mark the socket timed out, as a blocking call
+   would); -1 only this oni must stop (cancelled, curfew, socket closed), so
+   the socket itself keeps its status for the other oni sharing it. */
+static int freak_tcp_socket_oni_wait(
         freak_native_socket socket_value, bool for_write, int64_t timeout_ms) {
-    return freak_oni_wait_socket((uint64_t)socket_value, for_write, timeout_ms) == 1;
+    return freak_oni_wait_socket((uint64_t)socket_value, for_write, timeout_ms);
 }
 
 static void freak_tcp_socket_configure_no_sigpipe(freak_native_socket socket_value) {
@@ -5328,7 +5331,8 @@ freak_tcp_socket_handle freak_tcp_socket_connect(freak_word host, int64_t port) 
     }
     free(host_text);
     bool opened = false;
-    for (struct addrinfo* address = addresses; address; address = address->ai_next) {
+    bool stopped = false; /* the oni was cancelled or hit its curfew mid-connect */
+    for (struct addrinfo* address = addresses; address && !stopped; address = address->ai_next) {
         freak_native_socket native_socket = socket(
             address->ai_family, address->ai_socktype, address->ai_protocol);
         if (native_socket == FREAK_INVALID_NATIVE_SOCKET) continue;
@@ -5350,8 +5354,12 @@ freak_tcp_socket_handle freak_tcp_socket_connect(freak_word host, int64_t port) 
                 const int64_t slice_ms = 0;
 #endif
                 for (;;) {
-                    bool woke = freak_tcp_socket_oni_wait(native_socket, true, slice_ms);
-                    if (!woke && (slice_ms == 0 || freak_oni_must_stop())) break;
+                    int woke = freak_tcp_socket_oni_wait(native_socket, true, slice_ms);
+                    if (woke < 0 || (woke == 0 && freak_oni_must_stop())) {
+                        stopped = true; /* do not dial the next address */
+                        break;
+                    }
+                    if (woke == 0 && slice_ms == 0) break;
                     int error = 0;
                     socklen_t error_length = (socklen_t)sizeof(error);
                     if (getsockopt(native_socket, SOL_SOCKET, SO_ERROR,
@@ -5511,11 +5519,12 @@ freak_tcp_socket_handle freak_tcp_socket_accept(freak_tcp_socket_handle listener
                 wait_ms = deadline - freak_time_monotonic_ns() / 1000000;
                 if (wait_ms <= 0) wait_ms = -1;
             }
-            bool ready = wait_ms >= 0 && freak_tcp_socket_oni_wait(
-                listener_record->native_socket, false, wait_ms);
+            int ready = wait_ms >= 0 ? freak_tcp_socket_oni_wait(
+                listener_record->native_socket, false, wait_ms) : 0;
             listener_record = freak_tcp_socket_lookup(listener);
             if (!listener_record) return freak_tcp_socket_create(FREAK_TCP_SOCKET_ACCEPT_FAILED);
-            if (!ready) {
+            if (ready < 0) return freak_tcp_socket_create(FREAK_TCP_SOCKET_TIMED_OUT);
+            if (ready == 0) {
                 freak_tcp_socket_set_error(listener_record, FREAK_TCP_SOCKET_TIMED_OUT);
                 return freak_tcp_socket_create(FREAK_TCP_SOCKET_TIMED_OUT);
             }
@@ -5690,8 +5699,10 @@ static int64_t freak_tcp_socket_oni_send(
             wait_ms = deadline - freak_time_monotonic_ns() / 1000000;
             if (wait_ms <= 0) wait_ms = -1;
         }
-        if (wait_ms < 0 || !freak_tcp_socket_oni_wait(
-                socket_record->native_socket, true, wait_ms)) {
+        int ready = wait_ms >= 0 ? freak_tcp_socket_oni_wait(
+            socket_record->native_socket, true, wait_ms) : 0;
+        if (ready < 0) return total; /* stopped: the bytes already sent stay counted */
+        if (ready == 0) {
             socket_record = freak_tcp_socket_lookup(handle);
             if (socket_record) freak_tcp_socket_set_error(socket_record, FREAK_TCP_SOCKET_TIMED_OUT);
             return total;
@@ -5790,11 +5801,12 @@ int64_t freak_tcp_socket_receive(
             wait_ms = oni_deadline - freak_time_monotonic_ns() / 1000000;
             if (wait_ms <= 0) wait_ms = -1;
         }
-        bool ready = wait_ms >= 0 && freak_tcp_socket_oni_wait(
-            socket_record->native_socket, false, wait_ms);
+        int ready = wait_ms >= 0 ? freak_tcp_socket_oni_wait(
+            socket_record->native_socket, false, wait_ms) : 0;
         socket_record = freak_tcp_socket_lookup(handle);
         if (!socket_record) return 0;
-        if (!ready) {
+        if (ready < 0) return 0;
+        if (ready == 0) {
             freak_tcp_socket_set_error(socket_record, FREAK_TCP_SOCKET_TIMED_OUT);
             return 0;
         }
