@@ -27,6 +27,63 @@ def tracked_inputs(repo: Path) -> dict[str, str]:
             for name in names.split(b"\0") if name}
 
 
+DEVELOPMENT_SMOKE = """shape Pilot { name: word, kills: int }
+
+task total(lend xs: List<int>) -> int {
+    pilot acc = 0
+    for each x in xs {
+        acc += x
+    }
+    give back acc
+}
+
+task main() -> int {
+    pilot ace = Pilot { name: "V4_BUNDLE_OK", kills: 7 }
+    pilot kills: List<int> = [3, 4, 5]
+    kills.push(ace.kills)
+    say ace.name
+    say word_from_int(total(lend kills))
+    give back 0
+}
+"""
+
+
+def development_bundle(cli: Path, repo: Path, output: Path) -> dict:
+    """Bootstrap the current V4 tree unlocked, as release.yml does, and run it."""
+    root = output / "development-bundle"
+    root.mkdir(mode=0o700)
+    source = root / "v4-source"
+    shutil.copytree(repo / "src/compiler/v4", source)
+    # Same installed shape the bootstrap contracts use: freak beside runtime/ and std/.
+    payload = root / "installed"
+    shutil.copytree(repo / "freakc/runtime", payload / "runtime")
+    vendor = repo / "third_party/llhttp"
+    if vendor.exists():
+        shutil.copytree(vendor, payload / "runtime/third_party/llhttp", dirs_exist_ok=True)
+    shutil.copytree(repo / "std", payload / "std")
+    installed = payload / cli.name
+    shutil.copy2(cli, installed)
+    env = {**os.environ, "FREAK_HOME": str(payload)}
+    print("Verifying unlocked development V4 bundle (release path)", flush=True)
+    built = root / "v4"
+    result = subprocess.run([str(installed), "bootstrap-v4", f"--source={source}", f"--output={built}"],
+                            cwd=root, env=env, timeout=900, capture_output=True, text=True)
+    assert result.returncode == 0, ("unlocked bootstrap-v4 failed", result.stdout[-4000:], result.stderr[-4000:])
+    for name in ("freak-v4", "freak-v4-engine", "bootstrap-report.json", "runtime-sha256.manifest"):
+        assert (built / name).is_file(), f"bootstrap-v4 produced no {name}"
+    smoke = root / "v4_smoke.fk"
+    smoke.write_text(DEVELOPMENT_SMOKE)
+    binary = root / "v4_smoke"
+    compiled = subprocess.run([str(built / "freak-v4"), "build", str(smoke), f"--output={binary}"],
+                              cwd=root, env=env, timeout=300, capture_output=True, text=True)
+    assert compiled.returncode == 0, ("bundled V4 build failed", compiled.stdout[-4000:], compiled.stderr[-4000:])
+    ran = subprocess.run([str(binary)], cwd=root, timeout=60, capture_output=True, text=True)
+    printed = ran.stdout.replace("\r", "").split()
+    assert ran.returncode == 0 and printed == ["V4_BUNDLE_OK", "19"], (ran.returncode, ran.stdout, ran.stderr)
+    crates = [line for line in (repo / "src/compiler/v4/crate-sources.manifest").read_text().splitlines() if line.strip()]
+    return {"status": "pass", "crates": len(crates)}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
@@ -76,6 +133,11 @@ def main() -> int:
         report["commands"].append({"argv": command, "cwd": str(output), "returncode": result.returncode})
         if result.returncode:
             raise RuntimeError("installed public bootstrap contracts failed")
+        if platform.system() != "Windows":
+            # The release bundles today's V4 with an unlocked bootstrap-v4 run,
+            # so the development crate order must keep building end to end.
+            # (Windows bundle directories need the release job's ACL setup.)
+            report["development_bundle"] = development_bundle(cli, repo, output)
         report["status"] = "pass"
     except BaseException as error:
         report["status"] = "fail"

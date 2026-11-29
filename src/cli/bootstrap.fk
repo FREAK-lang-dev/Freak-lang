@@ -174,7 +174,13 @@ task cli_bootstrap_add_path(paths: int, path: word) -> bool {
     give back true
 }
 
-task cli_bootstrap_sources(content: word) -> bool {
+-- The locked public bootstrap stays on its frozen 22-crate order. An unlocked
+-- development run builds today's tree, whose crate order (crate-sources.manifest)
+-- can name crates added after the pin.
+pilot CLI_BOOTSTRAP_LOCKED_CRATES = 22
+pilot CLI_BOOTSTRAP_MAX_CRATES = 64
+
+task cli_bootstrap_sources(content: word, locked: bool) -> bool {
     pilot mut index = 0
     repeat until index >= content.length() {
         pilot line = toml_get_line(content, index).trim()
@@ -184,7 +190,9 @@ task cli_bootstrap_sources(content: word) -> bool {
             if not cli_bootstrap_add_path(cli_bootstrap_source_paths, line) { give back false }
         }
     }
-    if array_len(cli_bootstrap_source_paths) != 22 { give back cli_bootstrap_fail("the supported bootstrap source order requires exactly 22 compiler crates") }
+    pilot crates = array_len(cli_bootstrap_source_paths)
+    if locked and crates != CLI_BOOTSTRAP_LOCKED_CRATES { give back cli_bootstrap_fail("the locked bootstrap source order requires exactly 22 compiler crates") }
+    if crates < CLI_BOOTSTRAP_LOCKED_CRATES or crates > CLI_BOOTSTRAP_MAX_CRATES { give back cli_bootstrap_fail("the bootstrap source order requires 22 to 64 compiler crates") }
     give back cli_bootstrap_add_path(cli_bootstrap_source_paths, "tools/build_llvm.fk")
 }
 
@@ -262,6 +270,15 @@ task cli_bootstrap_locked_hash(path: word, role: word) -> word {
     give back ""
 }
 
+task cli_bootstrap_lock_has(path: word) -> bool {
+    pilot mut index = 0
+    repeat until index >= array_len(cli_bootstrap_lock_paths) {
+        if array_get(cli_bootstrap_lock_paths, index) == path { give back true }
+        index += 1
+    }
+    give back false
+}
+
 task cli_bootstrap_check_locked(path: word, role: word, content: word) -> bool {
     pilot expected = cli_bootstrap_locked_hash(path, role)
     if cli_bootstrap_error != "" { give back false }
@@ -302,8 +319,12 @@ task cli_bootstrap_stage(stage_root: word, nonce: word) -> bool {
         give back cli_bootstrap_fail("invalid private bootstrap stage metadata")
     }
     pilot action = toml_get("action")
-    pilot mut count = 23
-    if action == "launcher" { count = 2 }
+    pilot mut count = 2
+    if action == "engine" {
+        count = toml_get("source_count").to_int()
+        if count <= CLI_BOOTSTRAP_LOCKED_CRATES or count > CLI_BOOTSTRAP_MAX_CRATES + 1 { fs::result_release(directory)
+            give back cli_bootstrap_fail("private stage metadata does not describe a supported owned compilation") }
+    }
     pilot expected = toml_get("aggregate_sha256")
     pilot identity = toml_get("owner_identity")
     pilot compatibility = toml_get("compatibility")
@@ -531,10 +552,11 @@ task cli_bootstrap_read_sources(directory: int, locked: bool) -> bool {
         pilot source = cli_bootstrap_text(directory, path, CLI_BOOTSTRAP_FILE_LIMIT)
         pilot hash = cli_bootstrap_hash_text(source)
         pilot mut role = "source"
-        if index == 22 { role = "entry" }
+        if index == array_len(cli_bootstrap_source_paths) - 1 { role = "entry" }
         if locked and cli_bootstrap_error == "" { cli_bootstrap_check_locked(path, role, source) }
-        -- Require every selected path and role even for an unlocked development run.
-        if not locked and cli_bootstrap_error == "" { cli_bootstrap_locked_hash(path, role) }
+        -- An unlocked development run still requires the lock's role for every
+        -- pinned path; only crates added after the pin have no lock row.
+        if not locked and cli_bootstrap_error == "" and (role == "entry" or cli_bootstrap_lock_has(path)) { cli_bootstrap_locked_hash(path, role) }
         size += source.length()
         if size > CLI_BOOTSTRAP_TOTAL_LIMIT { cli_bootstrap_fail("bootstrap source inventory exceeds 64 MiB") }
         array_push(cli_bootstrap_source_words, source)
@@ -700,7 +722,7 @@ task cli_bootstrap_prepare_stage(owned: int, source_root: word, action: word, no
         give back cli_bootstrap_fail("cannot identify parent-owned bootstrap directory") }
     pilot identity = fs::result_word(identity_result)
     fs::result_release(identity_result)
-    pilot mut count = 23
+    pilot mut count = array_len(cli_bootstrap_source_paths)
     pilot mut compatibility = "v4-host-bootstrap-v1"
     if action == "launcher" { count = 2; compatibility = "ordinary-v3" }
     pilot mut names = "\n[source]\n"
@@ -725,7 +747,7 @@ task cli_bootstrap_prepare_stage(owned: int, source_root: word, action: word, no
         names = names + key + " = " + cli_bootstrap_quote(path) + "\n"
         origins = origins + key + " = " + cli_bootstrap_quote(origin) + "\n"
         hashes = hashes + key + " = " + cli_bootstrap_quote(cli_bootstrap_hash_text(contents)) + "\n"
-        if action == "engine" and index == 22 { contents = cli_bootstrap_entry_source(contents) }
+        if action == "engine" and index == count - 1 { contents = cli_bootstrap_entry_source(contents) }
         word_builder::append(builder, contents + "\n")
         index += 1
     }
@@ -982,7 +1004,14 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
     pilot lock = cli_bootstrap_text(source, "bootstrap.lock", 1048576)
     if cli_bootstrap_error == "" { cli_bootstrap_lock(lock) }
     pilot order = cli_bootstrap_text(source, "bootstrap-sources.manifest", 65536)
-    if cli_bootstrap_error == "" { cli_bootstrap_check_locked("bootstrap-sources.manifest", "source_order", order); cli_bootstrap_sources(order) }
+    if cli_bootstrap_error == "" { cli_bootstrap_check_locked("bootstrap-sources.manifest", "source_order", order) }
+    pilot mut selected_order = order
+    -- Unlocked runs build the tree as it is today, so they follow the
+    -- development crate order when the tree has one (trees from the pin don't).
+    if cli_bootstrap_error == "" and not locked and fs::exists(cli_host_path_join(source_path, "crate-sources.manifest")) {
+        selected_order = cli_bootstrap_text(source, "crate-sources.manifest", 65536)
+    }
+    if cli_bootstrap_error == "" { cli_bootstrap_sources(selected_order, locked) }
     pilot runtime_manifest = cli_bootstrap_text(source, "native-runtime.manifest", 65536)
     if cli_bootstrap_error == "" { cli_bootstrap_check_locked("native-runtime.manifest", "metadata", runtime_manifest); cli_bootstrap_runtime(runtime_manifest) }
     pilot launcher_template = cli_bootstrap_text(source, "tools/preview_launcher.fk", CLI_BOOTSTRAP_FILE_LIMIT)
