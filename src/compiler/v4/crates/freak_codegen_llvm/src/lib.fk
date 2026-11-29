@@ -8758,8 +8758,10 @@ task v4_codegen_llvm_dyn_drop_symbol(concrete: word) -> word {
 -- generic instances (`Box<dyn D>` for a user `shape Box<T>`) and list
 -- elements, and lend onward as the pair itself. A by-value `self` method
 -- reaches its vtable slot through a private shim that moves the value out
--- of the box, frees the box and calls the impl. Meiya's drop plan owns
--- every move and drop; codegen only owns the drop glue.
+-- of the box, frees the box and calls the impl. Meiya's drop plan places
+-- every move, the local and replacement drops and the DropSlot stores;
+-- codegen owns the drop glue and the cleanup of a discarded DynBox
+-- temporary at its expression statement.
 task v4_codegen_llvm_is_owned_dyn(mir_id: int, type_text: word) -> bool {
     if mir_id < 0 or v4_codegen_llvm_active_owned_mir != mir_id or type_text == "" or type_text == v4_ty_unknown { give back false }
     give back v4_ty_is_dyn_type(type_text)
