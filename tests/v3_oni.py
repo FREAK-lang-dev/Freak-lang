@@ -199,7 +199,7 @@ woken late timed_out cancelled early curfew lifted\x20
 0
 """
 
-SOCKETS = PARADE + r'''
+SOCKET_TASKS = PARADE + r'''
 pilot port = 0
 pilot clients = 200
 pilot replies = 0
@@ -350,7 +350,11 @@ task bystander(x: int) -> void {
     }
 }
 
-task main() -> void {
+'''
+
+# One program per section, so a hang names its section.
+SOCKETS = []
+SOCKETS.append(("sockets_echo", SOCKET_TASKS + r'''task main() -> void {
     pilot listener = tcp::socket_listen("127.0.0.1", 0, 256)
     port = tcp::socket_local_port(listener)
     oni::summon("gate", listener)
@@ -367,7 +371,9 @@ task main() -> void {
     say big_ok
     if ticks > 10 { say "ticked" } else { say "starved" }
     say timed_out_ok
-
+}
+''', '200\n1\nticked\n1\n'))
+SOCKETS.append(("sockets_close", SOCKET_TASKS + r'''task main() -> void {
     pilot l2 = tcp::socket_listen("127.0.0.1", 0, 4)
     doomed = tcp::socket_connect("127.0.0.1", tcp::socket_local_port(l2))
     pilot peer = tcp::socket_accept(l2)
@@ -377,7 +383,9 @@ task main() -> void {
     say closed_ok
     tcp::socket_close(peer)
     tcp::socket_close(l2)
-
+}
+''', '1\n'))
+SOCKETS.append(("sockets_hog", SOCKET_TASKS + r'''task main() -> void {
     pilot l3 = tcp::socket_listen("127.0.0.1", 0, 4)
     pilot writer = tcp::socket_connect("127.0.0.1", tcp::socket_local_port(l3))
     hog_sock = tcp::socket_accept(l3)
@@ -392,7 +400,9 @@ task main() -> void {
     if witnessed >= 8 { say "shared" } else { say "hogged" }
     tcp::socket_close(hog_sock)
     tcp::socket_close(l3)
-
+}
+''', 'shared\n'))
+SOCKETS.append(("sockets_refused", SOCKET_TASKS + r'''task main() -> void {
     pilot l4 = tcp::socket_listen("127.0.0.1", 0, 4)
     dead_port = tcp::socket_local_port(l4)
     tcp::socket_close(l4)
@@ -401,16 +411,7 @@ task main() -> void {
     parade()
     if refused_ok == 1 and bystander_ticks >= 1 { say "refused" } else { say "connect stuck" }
 }
-'''
-
-SOCKETS_EXPECTED = """200
-1
-ticked
-1
-1
-shared
-refused
-"""
+''', 'refused\n'))
 
 DIAGNOSTICS = [
     ("not_literal", 'task w(x: int) -> void { }\ntask main() -> void {\n    pilot name = "w"\n    oni::summon(name, 0)\n}\n',
@@ -702,6 +703,12 @@ def plain(text: str) -> str:
     return re.sub(r"\x1b\[[0-9;]*m", "", text)
 
 
+def text_of(data) -> str:
+    if data is None:
+        return ""
+    return data.decode("utf-8", "replace") if isinstance(data, bytes) else data
+
+
 def build(freak: Path, source: Path, output: Path, flags: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(freak), "build", str(source), "-o", str(output), *flags],
@@ -724,7 +731,7 @@ def main() -> int:
         for name, program, expected in (
                 ("scheduler", SCHEDULER, SCHEDULER_EXPECTED),
                 ("waits", WAITS, WAITS_EXPECTED),
-                ("sockets", SOCKETS, SOCKETS_EXPECTED),
+                *SOCKETS,
                 ("review", REVIEW, REVIEW_EXPECTED)):
             source = root / f"{name}.fk"
             source.write_text(program, encoding="utf-8")
@@ -736,7 +743,13 @@ def main() -> int:
                     print(f"FAIL {label}: build failed\n{plain(built.stdout)}{plain(built.stderr)}")
                     failures += 1
                     continue
-                ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+                try:
+                    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+                except subprocess.TimeoutExpired as hung:
+                    print(f"FAIL {label}: still running after 120 s\n--- output so far\n"
+                          f"{text_of(hung.stdout)}{text_of(hung.stderr)}")
+                    failures += 1
+                    continue
                 got = ran.stdout.replace("\r\n", "\n")
                 if ran.returncode != 0 or got != expected:
                     print(f"FAIL {label}: exit {ran.returncode}\n--- expected\n{expected}--- got\n{got}{ran.stderr}")
