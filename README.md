@@ -44,6 +44,8 @@ Release 0.16.0 "Afterburner": read the [release notes](docs/releases/v0.16.0.md)
 - **SuperSpecial™** — Compiler architecture.
 - **SuperFast™** — Pending aggressive benchmaxxing.
 - **Soon™** — Release schedule.
+- **Now™** — The release actually happened.
+  *Valid exclusively for the duration of the release celebrations, after which the project returns to its natural state of Soon™.*
 
 *All certifications are self-issued. No CI runners were consulted.*
 
