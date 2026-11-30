@@ -515,7 +515,7 @@ jobs:
         run: choco install llvm -y
 
       - name: Cache pinned LLVM
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .llvm-irbuilder
           key: irbuilder-llvm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock', 'tools/irbuilder_cli.py') }}
