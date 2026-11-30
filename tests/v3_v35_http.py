@@ -1156,7 +1156,15 @@ def workers_corpus(exe:Path,env,progress:HttpProgress|None=None):
         for thread in threads:thread.start()
         for thread in threads:thread.join(35)
         assert stopped.is_set(),('the first process never answered /stop',errors[-3:])
-        out,err=s.process.communicate(timeout=10)
+        try:out,err=s.process.communicate(timeout=10)
+        except subprocess.TimeoutExpired as error:
+            # Name what is still holding the server's pipes (#336).
+            listing=b''
+            if os.name!='nt':
+                try:listing=subprocess.run(['ps','-ax','-o','pid,ppid,stat,command'],capture_output=True,timeout=10).stdout
+                except Exception as ps_error:listing=repr(ps_error).encode()
+            survivors=[line for line in listing.decode(errors='replace').splitlines() if str(exe) in line]
+            raise AssertionError(('the first process answered /stop but did not exit',s.process.pid,survivors)) from error
         assert s.process.returncode==0 and not err and out.startswith(b'REPORT '),(s.process.returncode,out,err)
         # No worker may outlive the first process: the port must be closed.
         deadline=time.monotonic()+3
