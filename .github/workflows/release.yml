@@ -368,11 +368,15 @@ jobs:
           : > SHA256SUMS
           # Release downloads are flattened to their basenames by GitHub.
           # Record those exact public asset names, not artifact-directory paths.
+          # Release assets sit at most one directory deep (archives here,
+          # standalone binaries and editor packages in their artifact folder).
+          # Deeper files are archive payload (freak/v4/freak-v4, ...) or
+          # gate evidence, which are not assets and repeat per platform.
           while IFS= read -r -d '' file; do
             hash=$(sha256sum "$file" | awk '{print $1}')
             printf '%s  %s\n' "$hash" "$(basename "$file")" >> SHA256SUMS
-          done < <(find . -type f \( -name "freak-*" -o -name "hangar-*" \) \
-            ! -name "*.tested.sha256" -print0)
+          done < <(find . -maxdepth 2 -type f \( -name "freak-*" -o -name "hangar-*" \) \
+            ! -name "*.tested.sha256" ! -path "./v35-http-release-*" -print0)
 
           # The standalone compatibility path downloads the tagged manifest
           # and its raw payload files.  Bind those bytes to this release too.
