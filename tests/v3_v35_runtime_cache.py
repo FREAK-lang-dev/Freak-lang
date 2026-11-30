@@ -575,8 +575,18 @@ def native_gate(args: argparse.Namespace, evidence: Evidence) -> None:
             assert actual_count == compile_count, (label, actual_count, compile_count, output, trace)
         assert sum(event == "compile" for event, _, _ in found) == actual_count, (label, found, actual_count)
         binary = source.with_suffix("")
-        generated = str(source) + (".ll" if target == "llvm" else ".c")
-        links = [row for row in trace.splitlines() if "execve(" in row and "= 0" in row and json.dumps(generated) in row and json.dumps(str(binary)) in row and '"-E"' not in row and '"-###"' not in row]
+        generated = [str(source) + (".ll" if target == "llvm" else ".c")]
+        if target == "llvm":
+            # A release freak links the IRBuilder, which hands Clang the object
+            # it emitted in process (<stem>.obj.ib.o) instead of the textual module.
+            generated.append(str(binary) + ".obj.ib.o")
+
+        def driver_row(row: str) -> bool:
+            # An object input also reaches the system linker's argv; count the Clang driver only.
+            program = row.split('execve("', 1)[1].split('"', 1)[0]
+            return "clang" in Path(program).name
+
+        links = [row for row in trace.splitlines() if "execve(" in row and "= 0" in row and any(json.dumps(item) in row for item in generated) and json.dumps(str(binary)) in row and '"-E"' not in row and '"-###"' not in row and driver_row(row)]
         assert len(links) == 1, (label, "user code was not freshly compiled/linked", links)
         assert "/freak/runtime-v1/" not in links[0], "linked a live persistent-cache pathname"
         evidence.case(label, events=found, actual_runtime_compiles=actual_count, binary_sha256=sha(binary))

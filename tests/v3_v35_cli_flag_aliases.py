@@ -117,7 +117,13 @@ def assert_profile(result, entries: list[list[str]], level: int, lto: str,
     assert entries, "the actual selected Clang saw no compilation"
     arguments = [argument for row in entries for argument in row]
     optimization = {argument for argument in arguments if re.fullmatch(r"-O[0-3]", argument)}
-    assert optimization == {f"-O{level}"}, (optimization, entries)
+    # A release freak links the IRBuilder: the program object (<stem>.obj.ib.o) is
+    # optimized in process, and with packaged Windows runtime objects Clang only
+    # links. The "Profile: O<level>" line below still pins the selected level.
+    in_process = (lto == "off" and not optimization and
+                  all(any(argument.endswith(".obj.ib.o") for argument in row) for row in entries))
+    if not in_process:
+        assert optimization == {f"-O{level}"}, (optimization, entries)
     actual_lto = {argument for argument in arguments if argument.startswith("-flto")}
     expected_lto = {"thin": {"-flto=thin"}, "full": {"-flto"}, "off": set()}[lto]
     assert actual_lto == expected_lto, (actual_lto, expected_lto, entries)
