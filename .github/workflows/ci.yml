@@ -498,7 +498,7 @@ jobs:
         # the merge queue group and manual runs add macOS and Windows.
         os: ${{ fromJSON(needs.scope.outputs.windows == 'true' && '["ubuntu-latest","macos-latest","windows-latest"]' || needs.scope.outputs.v3_os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -508,7 +508,7 @@ jobs:
 
       - name: Install Clang (Ubuntu)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld strace
 
       - name: Install Clang (Windows)
         if: runner.os == 'Windows'
@@ -584,6 +584,28 @@ jobs:
           EXT=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
           python -u tests/v3_ffi.py ./build/freak$EXT
+
+      # The release links the IRBuilder, and the other lanes run this gate on a
+      # freak without it. Run it here too, so a tag is not the first time the
+      # gate meets the binary that ships.
+      - name: Release gate on the IRBuilder-linked freak
+        shell: bash
+        run: |
+          EXT=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
+          cp build/freak$EXT build/hangar$EXT
+          python -u tests/v3_final_release_gate.py \
+            ./build/freak$EXT ./build/hangar$EXT \
+            --freakc ./build/freakc_v3_stage2$EXT \
+            --evidence-dir "${{ runner.temp }}/v35-irbuilder-release"
+
+      - name: Upload IRBuilder release gate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v35-irbuilder-release-${{ runner.os }}
+          path: ${{ runner.temp }}/v35-irbuilder-release/
+          if-no-files-found: ignore
 
   # The ruleset requires "build-and-test (<os>)". This gate reports under
   # that name so a pull request can merge when scope skipped lanes (V4-only
