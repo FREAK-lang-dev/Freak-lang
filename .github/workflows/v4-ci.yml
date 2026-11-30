@@ -232,7 +232,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang lld libzstd-dev
 
       - name: Restore the trimmed pinned LLVM
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/llvm/llvm-*-linux-x86_64
           key: freak-llvm-${{ runner.os }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}
