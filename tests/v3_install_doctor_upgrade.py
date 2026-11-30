@@ -412,6 +412,77 @@ def check_static_contracts(repo: Path) -> None:
         assert parsed.returncode == 0, parsed.stdout + parsed.stderr
 
 
+def workflow_step_script(workflow_text: str, step_name: str) -> str:
+    """Return the dedented `run: |` body of the named workflow step."""
+    lines = workflow_text.splitlines()
+    start = lines.index(f"      - name: {step_name}")
+    run_at = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "run: |")
+    body = []
+    for line in lines[run_at + 1:]:
+        if line.strip() and not line.startswith(" " * 10):
+            break
+        body.append(line[10:])
+    return "\n".join(body) + "\n"
+
+
+def check_release_checksum_names(repo: Path, root: Path) -> None:
+    """
+    Run the release workflow's collect and checksum steps on a fake artifact
+    download. Archive payload (freak/v4/freak-v4 on every POSIX target) and
+    gate evidence repeat per platform and must not become checksum entries,
+    or publish refuses the release as duplicate assets (v0.16.0 run 1 publish).
+    """
+    bash, sha256sum = shutil.which("bash"), shutil.which("sha256sum")
+    if sys.platform == "win32" or bash is None or sha256sum is None:
+        print("release checksum names: skipped (needs bash and sha256sum)")
+        return
+    workflow = (repo / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    script = "".join(
+        f"(\n{workflow_step_script(workflow, name)})\n"
+        for name in ("Collect finalized release archives", "Generate checksums")
+    )
+    work = root / "release-checksums"
+    artifacts = work / "artifacts"
+    targets = ("linux-x64", "linux-arm64", "macos-arm64", "windows-x64")
+    expected = set()
+    for target in targets:
+        folder = artifacts / f"freak-{target}"
+        windows = target.startswith("windows")
+        ext = ".exe" if windows else ""
+        archive = f"freak-{target}.zip" if windows else f"freak-{target}.tar.gz"
+        payload = folder / "freak"
+        (payload / "v4").mkdir(parents=True)
+        (payload / "v4" / f"freak-v4{ext}").write_bytes(b"v4 " + target.encode())
+        (payload / "v4" / f"freak-v4-engine{ext}").write_bytes(b"engine " + target.encode())
+        (payload / "readme.txt").write_text("payload\n", encoding="utf-8")
+        (payload / "distribution-files.manifest").write_text(
+            "# source|destination\nREADME.md|readme.txt\n", encoding="utf-8"
+        )
+        for name in (f"freak-{target}{ext}", f"hangar-{target}{ext}", archive):
+            (folder / name).write_bytes(name.encode())
+            expected.add(name)
+        digest = hashlib.sha256((folder / archive).read_bytes()).hexdigest()
+        (folder / f"{archive}.tested.sha256").write_text(f"{digest}  {archive}\n", encoding="utf-8")
+    evidence = artifacts / "v35-http-release-linux-x64" / "runtime-cache" / "work" / "payload" / "v4"
+    evidence.mkdir(parents=True)
+    (evidence / "freak-v4").write_bytes(b"evidence")
+    editors = artifacts / "editor-packages"
+    editors.mkdir()
+    for name in ("freak-vscode-9.9.9.vsix", "freak-zed-9.9.9.zip"):
+        (editors / name).write_bytes(name.encode())
+        expected.add(name)
+    result = subprocess.run(
+        [bash, "-e", "-c", script], cwd=work, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    names = [line.split("  ", 1)[1] for line in
+             (artifacts / "SHA256SUMS").read_text(encoding="utf-8").splitlines()]
+    assets = {name for name in names if not name.startswith("raw/")}
+    assert assets == expected, sorted(assets ^ expected)
+    assert "raw/README.md" in names, names
+    print("release checksum names: OK")
+
+
 def create_distribution(
     repo: Path, root: Path, entries: list[tuple[str, str]], *, windows: bool
 ) -> Path:
@@ -2916,6 +2987,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="freak-v3-install-doctor-") as tmp:
         root = Path(tmp).resolve(strict=True)
         check_installer_manifest_validation(repo, root)
+        check_release_checksum_names(repo, root)
         archive = create_distribution(
             repo, root, entries, windows=sys.platform == "win32"
         )
