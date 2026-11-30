@@ -597,7 +597,7 @@ static void workers(void) {
         __auto_type path=H(request_path)(request);freak_word p=view(path);bool quit=false;
         if(eq(p,"/worker")||eq(p,"/worker-hold")) { if(eq(p,"/worker-hold")) hold_worker();char body[64];snprintf(body,sizeof(body),"%lld %ld",(long long)index,process_id());REQUIRE(H(send_text)(request,W(body))); }
         else if(eq(p,"/crash")&&index) { char body[32];snprintf(body,sizeof(body),"bye %lld",(long long)index);REQUIRE(H(send_text)(request,W(body)));drop(path);H(request_release)(request);fflush(stdout);_exit(3); }
-        else if(eq(p,"/stop")) { REQUIRE(H(send_text)(request,W(index?"child":"stopped")));quit=!index; }
+        else if(eq(p,"/stop")) { if(index) hold_worker();REQUIRE(H(send_text)(request,W(index?"child":"stopped")));quit=!index; }
         else { REQUIRE(H(response_status)(request,404));REQUIRE(H(send_text)(request,W("missing"))); }
         drop(path);H(request_release)(request);requests++;
         if(quit)break;
@@ -1140,8 +1140,22 @@ def workers_corpus(exe:Path,env,progress:HttpProgress|None=None):
             fresh[index]=pid
         assert replaced,(seen,fresh)
         s.checkpoint('workers','stop-all')
-        for _ in range(3000):
-            if http_get(s.port,'/stop')[2]==b'stopped':break
+        # /stop must reach the first process, and kqueue can hand every
+        # sequential connection to the two children. Children hold /stop like
+        # /worker-hold, so concurrent requests reach the first process too.
+        stopped=threading.Event();deadline=time.monotonic()+30;errors=[]
+        def stop_first():
+            while not stopped.is_set() and time.monotonic()<deadline:
+                try:
+                    if http_get(s.port,'/stop')[2]==b'stopped':stopped.set()
+                except Exception as error:
+                    # Once the first process closes, the others' requests fail.
+                    errors.append(error)
+                    time.sleep(.02)
+        threads=[threading.Thread(target=stop_first,daemon=True) for _ in range(6)]
+        for thread in threads:thread.start()
+        for thread in threads:thread.join(35)
+        assert stopped.is_set(),('the first process never answered /stop',errors[-3:])
         out,err=s.process.communicate(timeout=10)
         assert s.process.returncode==0 and not err and out.startswith(b'REPORT '),(s.process.returncode,out,err)
         # No worker may outlive the first process: the port must be closed.
