@@ -30,6 +30,10 @@ extern int accept4(int,struct sockaddr *,socklen_t *,int);
 #if defined(__APPLE__) && !defined(FREAK_HTTP_NO_SENDFILE)
 #include <sys/uio.h>
 #define FREAK_HTTP_BSD_SENDFILE 1
+/* <sys/socket.h> hides sendfile when an earlier include fixed strict POSIX
+   without _DARWIN_C_SOURCE; the symbol is always in libSystem. */
+struct sf_hdtr;
+extern int sendfile(int,int,off_t,off_t *,struct sf_hdtr *,int);
 #endif
 #else
 #define FREAK_HTTP_POLL 1
