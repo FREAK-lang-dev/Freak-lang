@@ -25,7 +25,6 @@ import json
 import re
 import subprocess
 import sys
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -134,7 +133,8 @@ def parse_fragment(path: Path) -> Fragment:
     return frag
 
 
-def load_fragments(directory: Path = FRAGMENT_DIR) -> list[Fragment]:
+def load_fragments(directory: Path | None = None) -> list[Fragment]:
+    directory = directory or FRAGMENT_DIR
     if not directory.is_dir():
         return []
     return [parse_fragment(p) for p in sorted(directory.glob("*.md")) if p.name.lower() != "readme.md"]
@@ -259,14 +259,14 @@ def merged_prs_in_range(base: str, head: str) -> list[dict]:
 GITHUB_PR_FILES_LIMIT = 3000  # GitHub lists at most this many files per PR
 
 
-def pr_files(number: int) -> list[str]:
+def pr_files(number: int, include_removed: bool = True) -> list[str]:
     """Every file a PR changed; raises SystemExit if GitHub's listing limit truncates it."""
     files: list[str] = []
     page = 0
     while True:
         page += 1
         batch = _gh_json(f"repos/{REPO}/pulls/{number}/files?per_page=100&page={page}")
-        files += [f["filename"] for f in batch]
+        files += [f["filename"] for f in batch if include_removed or f.get("status") != "removed"]
         if len(batch) < 100:
             return files
         if len(files) >= GITHUB_PR_FILES_LIMIT:
@@ -295,7 +295,8 @@ def cmd_check(args) -> int:
     labels = {s.strip() for s in (args.labels or "").split(",") if s.strip()}
     if args.files and Path(args.files).is_file():
         changed = [ln.strip() for ln in Path(args.files).read_text(encoding="utf-8").splitlines() if ln.strip()]
-        has_fragment = any(is_fragment_path(p) for p in changed)
+        # A fragment the PR deleted doesn't count: it must still be in the checkout.
+        has_fragment = any(is_fragment_path(p) and (ROOT / p).is_file() for p in changed)
         shipped = needs_fragment(changed)
         if shipped and not has_fragment and NO_CHANGELOG_LABEL not in labels:
             problems += 1
@@ -311,7 +312,14 @@ def _load_plan() -> dict:
     plan_file = FRAGMENT_DIR / "next.toml"
     if not plan_file.is_file():
         return {}
-    return tomllib.loads(plan_file.read_text(encoding="utf-8"))
+    try:  # stdlib from Python 3.11; only `status` needs it
+        import tomllib as toml_reader
+    except ModuleNotFoundError:
+        try:
+            import tomli as toml_reader  # type: ignore[no-redef]
+        except ModuleNotFoundError:
+            raise SystemExit("reading changelog.d/next.toml needs Python 3.11+ or the tomli package")
+    return toml_reader.loads(plan_file.read_text(encoding="utf-8"))
 
 
 def _plan_lines(items: list[dict]) -> list[str]:
@@ -341,7 +349,7 @@ def cmd_status(args) -> int:
     in_progress = list(plan.get("in_progress", []))
     if args.open:
         for pr in _gh_json(f"repos/{REPO}/pulls?state=open&per_page=100"):
-            frags = [f for f in pr_files(pr["number"]) if is_fragment_path(f)]
+            frags = [f for f in pr_files(pr["number"], include_removed=False) if is_fragment_path(f)]
             if frags:
                 in_progress.append({"title": pr["title"], "refs": [f"#{pr['number']}"],
                                     "note": f"Adds {len(frags)} fragment(s)."})
@@ -363,7 +371,8 @@ def cmd_audit(args) -> int:
         if NO_CHANGELOG_LABEL in labels:
             continue
         files = pr_files(pr["number"])
-        if any(is_fragment_path(f) for f in files) or not needs_fragment(files):
+        kept = pr_files(pr["number"], include_removed=False)
+        if any(is_fragment_path(f) for f in kept) or not needs_fragment(files):
             continue
         missing += 1
         print(f"#{pr['number']}\t{pr['title']}")
