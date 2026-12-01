@@ -1484,21 +1484,48 @@ invalid:
    1 means the complete response was accepted for delivery. */
 /* Queue the status line and headers, detach the request and put its
    connection in WRITE. *omit: the body must not be sent (HEAD, 204, 205, 304). */
+static size_t freak_http_decimal(char *out,uint64_t value) {
+    char digits[24]; size_t count=0;
+    do { digits[count++]=(char)('0'+(int)(value%10)); value/=10; } while(value);
+    for(size_t i=0;i<count;i++) out[i]=digits[count-1-i];
+    return count;
+}
+static size_t freak_http_put(char *out,size_t at,const char *text,size_t length) { memcpy(out+at,text,length); return at+length; }
 static freak_http_conn *freak_http_begin_response(freak_http_request *request,uint64_t length,const char *type,bool *omit_body) {
     freak_http_conn *conn=request->conn; freak_http_server *server=conn->server;
     bool keep=server->keep_alive_requests>0 && request->persistent && conn->served+1<server->keep_alive_requests && !freak_http_stopping(server);
-    freak_http_text wire={0}; char first[256]; size_t limit=request->limits.headers+1024;
-    int count=snprintf(first,sizeof(first),"HTTP/1.1 %d %s\r\nConnection: %s\r\n",request->response_status,freak_http_reason(request->response_status),keep?"keep-alive":"close");
-    freak_http_text_append(&wire,first,(size_t)count,limit);
-    if(request->response_status!=204) { count=snprintf(first,sizeof(first),"Content-Length: %llu\r\n",(unsigned long long)(request->response_status==205?0:length)); freak_http_text_append(&wire,first,(size_t)count,limit); }
-    bool content_type=false;
+    size_t limit=request->limits.headers+1024;
+    /* The status line and framing headers are formatted by hand and the
+       whole head goes straight into the connection's queue, which keeps its
+       buffer between responses: no printf and no allocation per response. */
+    const char *reason=freak_http_reason(request->response_status);
+    char first[192]; size_t used=0;
+    used=freak_http_put(first,used,"HTTP/1.1 ",9);
+    used+=freak_http_decimal(first+used,(uint64_t)request->response_status);
+    first[used++]=' ';
+    used=freak_http_put(first,used,reason,strlen(reason));
+    used=keep?freak_http_put(first,used,"\r\nConnection: keep-alive\r\n",26):freak_http_put(first,used,"\r\nConnection: close\r\n",21);
+    if(request->response_status!=204) {
+        used=freak_http_put(first,used,"Content-Length: ",16);
+        used+=freak_http_decimal(first+used,request->response_status==205?0:length);
+        used=freak_http_put(first,used,"\r\n",2);
+    }
+    bool content_type=false; size_t total=used+2;
     for(size_t i=0;i<request->response_count;i++) {
         freak_http_header *header=&request->response_headers[i]; if(freak_http_equal(header->name.data,header->name.length,"content-type")) content_type=true;
-        freak_http_text_append(&wire,header->name.data,header->name.length,limit); freak_http_text_append(&wire,": ",2,limit);
-        freak_http_text_append(&wire,header->value.data,header->value.length,limit); freak_http_text_append(&wire,"\r\n",2,limit);
+        total+=header->name.length+header->value.length+4;
     }
-    if(!content_type) { freak_http_text_append(&wire,"Content-Type: ",14,limit); freak_http_text_append(&wire,type,strlen(type),limit); freak_http_text_append(&wire,"\r\n",2,limit); }
-    freak_http_text_append(&wire,"\r\n",2,limit);
+    size_t type_length=content_type?0:strlen(type);
+    if(!content_type) total+=type_length+16;
+    if(total>limit) freak_http_fail("internal bounded text admission failed");
+    freak_http_queue_out(conn,first,used);
+    for(size_t i=0;i<request->response_count;i++) {
+        freak_http_header *header=&request->response_headers[i];
+        freak_http_queue_out(conn,header->name.data,header->name.length); freak_http_queue_out(conn,": ",2);
+        freak_http_queue_out(conn,header->value.data,header->value.length); freak_http_queue_out(conn,"\r\n",2);
+    }
+    if(!content_type) { freak_http_queue_out(conn,"Content-Type: ",14); freak_http_queue_out(conn,type,type_length); freak_http_queue_out(conn,"\r\n",2); }
+    freak_http_queue_out(conn,"\r\n",2);
     bool omit=request->response_status==204 || request->response_status==205 || request->response_status==304 || freak_http_equal(request->method.data,request->method.length,"head");
     *omit_body=omit;
     request->responded=true; conn->request=NULL; request->conn=NULL; request->socket=FREAK_INVALID_NATIVE_SOCKET;
@@ -1507,7 +1534,6 @@ static freak_http_conn *freak_http_begin_response(freak_http_request *request,ui
        unread can reset the connection before the last response is read. */
     conn->state=FREAK_HTTP_CONN_WRITE; conn->close_after_write=!keep; conn->drain_after_write=!keep && request->persistent;
     conn->write_deadline=now+request->limits.body_ms; conn->write_idle=now+request->limits.idle_ms;
-    freak_http_queue_out(conn,wire.data,wire.length); freak_http_free(wire.data);
     return conn;
 }
 static int64_t freak_http_send(freak_http_request *request,const unsigned char *body,size_t length,const char *type) {
