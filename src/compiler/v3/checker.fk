@@ -2213,10 +2213,17 @@ task tc_validate_expr(expr_id: int, line: int) -> void {
         pilot segment_index = 0
         repeat segment_count times {
             pilot segment_id = tc_arg_at(left, segment_index)
-            if array_get(ast_expr_kinds, segment_id) != EXPR_STR {
+            pilot segment_kind: word = array_get(ast_expr_kinds, segment_id)
+            if segment_kind == EXPR_IDENT or segment_kind == EXPR_FIELD {
                 pilot terminal_type = tc_validate_interp_path(segment_id, line, source_file)
                 if terminal_type != "" and terminal_type != "word" and terminal_type != "int" and terminal_type != "num" and terminal_type != "bool" {
                     tc_diag("interpolation path must end in word, int, num, or bool, got " + terminal_type, line, source_file)
+                }
+            } else if segment_kind != EXPR_STR {
+                tc_validate_expr(segment_id, line)
+                pilot value_type = tc_expr_type(segment_id)
+                if value_type != "" and not tc_is_scalar(value_type) {
+                    tc_diag("an interpolated {...} must be a word, int, num, or bool, got " + value_type, line, source_file)
                 }
             }
             segment_index += 1

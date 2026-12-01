@@ -170,8 +170,9 @@ task parser_alloc_interp_path(path: word, origin_file: word, origin_line: word) 
 }
 
 task parser_interp_expression_like(body: word) -> bool {
-    -- Object/JSON-like brace text has an established literal contract.
-    if body.contains(":") { give back false }
+    -- Object/JSON-like brace text has an established literal contract; a
+    -- path separator (fs::exists) is not such a colon.
+    if body.replace("::", "").contains(":") { give back false }
     pilot text = body.trim()
     if text == "" { give back false }
     pilot first = text.char_at(0)
@@ -182,6 +183,63 @@ task parser_interp_unclosed_expression_like(body: word) -> bool {
     if not parser_interp_expression_like(body) { give back false }
     if parser_interp_path_valid(body.trim()) { give back true }
     give back body.contains("(") or body.contains("+") or body.contains("-") or body.contains("*") or body.contains("/") or body.contains("=")
+}
+
+-- `{expr}` inside a string: lex the brace body on its own token stream,
+-- parse one expression from it, and put the outer stream back. Every token
+-- reports the string's own file and line.
+task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin_column: int) -> int {
+    pilot saved_types = tok_types
+    pilot saved_vals = tok_vals
+    pilot saved_lines = tok_lines
+    pilot saved_cols = tok_cols
+    pilot saved_files = tok_origin_files
+    pilot saved_origin_lines = tok_origin_lines
+    pilot saved_count = tokens_count
+    pilot saved_idx = parse_idx
+    pilot saved_source = lex_source
+    pilot saved_len = lex_len
+    pilot saved_pos = lex_pos
+    pilot saved_lex_line = lex_line
+    pilot saved_lex_col = lex_col
+    tok_types = array_new()
+    tok_vals = array_new()
+    tok_lines = array_new()
+    tok_cols = array_new()
+    tok_origin_files = array_new()
+    tok_origin_lines = array_new()
+    tokenize(body)
+    pilot k = 0
+    repeat tokens_count times {
+        array_set(tok_origin_files, k, origin_file)
+        array_set(tok_origin_lines, k, origin_line)
+        k += 1
+    }
+    parse_idx = 0
+    pilot expr_id = parse_expr()
+    if not parser_at_eof() {
+        diag_error_at("unexpected " + friendly_tok(cur_tok_type(), cur_tok_val()) + " inside interpolation", "an interpolation holds one expression; write \\\{ for a literal brace", origin_file, word_to_int(origin_line), origin_column)
+    }
+    array_release(tok_types)
+    array_release(tok_vals)
+    array_release(tok_lines)
+    array_release(tok_cols)
+    array_release(tok_origin_files)
+    array_release(tok_origin_lines)
+    tok_types = saved_types
+    tok_vals = saved_vals
+    tok_lines = saved_lines
+    tok_cols = saved_cols
+    tok_origin_files = saved_files
+    tok_origin_lines = saved_origin_lines
+    tokens_count = saved_count
+    parse_idx = saved_idx
+    lex_source = saved_source
+    lex_len = saved_len
+    lex_pos = saved_pos
+    lex_line = saved_lex_line
+    lex_col = saved_lex_col
+    give back expr_id
 }
 
 task parser_alloc_string_expr(value: word, origin_file: word, origin_line: word, origin_column: int) -> int {
@@ -206,10 +264,17 @@ task parser_alloc_string_expr(value: word, origin_file: word, origin_line: word,
                     segments = parser_interp_append(segments, path_id)
                     has_path = true
                     i = close + 1
-                } else {
-                    if parser_interp_expression_like(body) {
-                        diag_error_at("unsupported interpolation expression", "use a binding or field path, or escape literal braces", origin_file, word_to_int(origin_line), origin_column)
+                } else if parser_interp_expression_like(body) {
+                    if literal != "" {
+                        pilot literal_id = alloc_expr_at(EXPR_STR, literal, "", "", origin_file, origin_line)
+                        segments = parser_interp_append(segments, literal_id)
+                        literal = ""
                     }
+                    pilot interp_id = parser_interp_expr(body, origin_file, origin_line, origin_column)
+                    segments = parser_interp_append(segments, interp_id)
+                    has_path = true
+                    i = close + 1
+                } else {
                     literal = literal + value.substring(i, close - i + 1)
                     i = close + 1
                 }
