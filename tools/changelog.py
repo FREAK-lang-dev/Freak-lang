@@ -256,14 +256,22 @@ def merged_prs_in_range(base: str, head: str) -> list[dict]:
     return sorted(found, key=lambda p: p["number"])
 
 
+GITHUB_PR_FILES_LIMIT = 3000  # GitHub lists at most this many files per PR
+
+
 def pr_files(number: int) -> list[str]:
+    """Every file a PR changed; raises SystemExit if GitHub's listing limit truncates it."""
     files: list[str] = []
-    for page in range(1, 11):
+    page = 0
+    while True:
+        page += 1
         batch = _gh_json(f"repos/{REPO}/pulls/{number}/files?per_page=100&page={page}")
         files += [f["filename"] for f in batch]
         if len(batch) < 100:
-            break
-    return files
+            return files
+        if len(files) >= GITHUB_PR_FILES_LIMIT:
+            raise SystemExit(f"cannot audit #{number}: GitHub lists only its first "
+                             f"{GITHUB_PR_FILES_LIMIT} files; check it by hand")
 
 
 def is_fragment_path(path: str) -> bool:
