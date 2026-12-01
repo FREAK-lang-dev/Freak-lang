@@ -148,8 +148,9 @@ POSITIVE = {
     "interpolated_expressions": (
         'task luck(n: int) -> word { give back "lucky" + n.to_word(); }\n'
         'task main() { pilot n = 7; pilot total = 20; '
-        'say "{n * 100 / total}% {luck(n)} {n > 3} {(2.5).to_fixed(1)} {a: 1} \\{n\\}"; }\n',
-        "35% lucky7 true 2.5 {a: 1} {n}\n",
+        'say "{n * 100 / total}% {luck(n)} {n > 3} {(2.5).to_fixed(1)} {a: 1} \\{n\\}"; '
+        'say "{process::args_count() > 0} & { param([string]$u); [Net]::Tls12 }"; }\n',
+        "35% lucky7 true 2.5 {a: 1} {n}\ntrue & { param([string]$u); [Net]::Tls12 }\n",
     ),
 }
 
