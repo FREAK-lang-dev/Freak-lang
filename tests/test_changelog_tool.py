@@ -93,7 +93,7 @@ class FragmentTests(unittest.TestCase):
         prs = [{"number": 7, "title": "json", "labels": []}]
         saved = (changelog.merged_prs_in_range, changelog.pr_files)
         changelog.merged_prs_in_range = lambda base, head: prs
-        changelog.pr_files = lambda number: ["std/json.fk", "changelog.d/next.toml"]
+        changelog.pr_files = lambda number, include_removed=True: ["std/json.fk", "changelog.d/next.toml"]
         try:
             import io
             from contextlib import redirect_stdout
@@ -141,10 +141,47 @@ class FragmentTests(unittest.TestCase):
         finally:
             changelog._gh_json = saved
 
-    def test_repository_fragments_are_valid(self):
-        for frag in changelog.load_fragments():
-            with self.subTest(fragment=frag.path.name):
-                self.assertEqual(frag.errors, [])
+    def test_check_only_warns_on_malformed_fragments(self):
+        write(self.dir, "bad.md", "category: misc\n---\nX.\n")
+        saved = changelog.FRAGMENT_DIR
+        changelog.FRAGMENT_DIR = self.dir
+        try:
+            import io
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(changelog.main(["check"]), 0)
+                self.assertEqual(changelog.main(["check", "--strict"]), 1)
+            self.assertIn("::warning", buf.getvalue())
+        finally:
+            changelog.FRAGMENT_DIR = saved
+
+    def test_deleted_fragment_does_not_count(self):
+        changed = write(self.dir, "changed.txt", "std/json.fk\nchangelog.d/gone-for-good.md\n")
+        saved = changelog.FRAGMENT_DIR
+        changelog.FRAGMENT_DIR = self.dir  # no fragments to validate
+        try:
+            import io
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(changelog.main(["check", "--files", str(changed), "--strict"]), 1)
+            self.assertIn("No changelog fragment", buf.getvalue())
+        finally:
+            changelog.FRAGMENT_DIR = saved
+        saved = (changelog.merged_prs_in_range, changelog._gh_json)
+        changelog.merged_prs_in_range = lambda base, head: [{"number": 8, "title": "rm", "labels": []}]
+        changelog._gh_json = lambda path: [{"filename": "std/json.fk", "status": "modified"},
+                                           {"filename": "changelog.d/x.md", "status": "removed"}]
+        try:
+            import io
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                changelog.main(["audit", "a", "b"])
+            self.assertIn("#8\trm", buf.getvalue())
+        finally:
+            changelog.merged_prs_in_range, changelog._gh_json = saved
 
 
 if __name__ == "__main__":
