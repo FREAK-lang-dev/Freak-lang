@@ -261,6 +261,7 @@ compiler or conformance surface.
 4. **Do not update `CLAUDE.md`** — that file is maintained separately as a session continuity guide.
 5. **CI must pass.** The pipeline runs on Linux, macOS, and Windows. A PR that breaks any platform will not be merged.
 6. **Keep the diff readable.** Reformat sparingly and only in files you're already touching.
+7. **Add a changelog fragment** for each change users can notice: a small `changelog.d/<slug>.md` file, described in [`changelog.d/README.md`](changelog.d/README.md). If nobody will notice the change, label the PR `no-changelog`. CI only warns about a missing fragment.
 
 ### PR Title Format
 

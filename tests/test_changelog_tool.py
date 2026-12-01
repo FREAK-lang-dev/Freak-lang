@@ -1,0 +1,84 @@
+"""Unit tests for tools/changelog.py (no network, no git)."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import changelog  # noqa: E402
+
+
+def write(directory: Path, name: str, text: str) -> Path:
+    path = directory / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+class FragmentTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_parses_header_and_body(self):
+        frag = changelog.parse_fragment(write(self.dir, "a.md", (
+            "category: std\npr: 297\nissues: 193, freak-editors#4\n"
+            "compat: `x` changed.\nperf: 400x at 20k items ([bench](https://example.invalid))\n"
+            "---\nFaster sorts.\n")))
+        self.assertEqual(frag.errors, [])
+        self.assertEqual((frag.category, frag.pr), ("std", 297))
+        self.assertEqual(frag.issues, ["#193", "freak-editors#4"])
+        self.assertEqual(frag.body, "Faster sorts.")
+
+    def test_rejects_bad_fragments(self):
+        cases = {
+            "no-sep.md": "category: std\nFaster.\n",
+            "bad-cat.md": "category: misc\n---\nX.\n",
+            "compat-cat.md": "category: compat\n---\nX.\n",
+            "empty.md": "category: std\n---\n\n",
+            "perf.md": "category: perf\nperf: 2x faster\n---\nX.\n",
+            "key.md": "category: std\nauthor: me\n---\nX.\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertTrue(changelog.parse_fragment(write(self.dir, name, text)).errors)
+
+    def test_render_orders_sections_omits_empty_and_copies_compat(self):
+        frags = [
+            changelog.parse_fragment(write(self.dir, "b.md", "category: fixes\npr: 2\n---\nFixed b.\n")),
+            changelog.parse_fragment(write(self.dir, "a.md",
+                                           "category: language\npr: 1\ncompat: Rename x.\n---\nNew a.\n")),
+        ]
+        text = changelog.render_section("9.9.9", frags, "Test", "2026-01-01", "docs/releases/v9.9.9.md")
+        self.assertTrue(text.startswith('## 9.9.9 "Test"\n'))
+        lang, fixes, compat = (text.index("### Language and syntax"), text.index("### Bug fixes"),
+                               text.index("### Compatibility and migration"))
+        self.assertLess(lang, fixes)
+        self.assertLess(fixes, compat)
+        self.assertNotIn("### Runtime", text)
+        self.assertIn("- Rename x. ([#1](https://github.com/FREAK-lang-dev/Freak-lang/pull/1))", text)
+
+    def test_insert_section_goes_above_previous_release(self):
+        base = "# Changelog\n\nIntro.\n\n## 0.16.0\n\nOld.\n"
+        out = changelog.insert_section(base, "## 0.16.1\n\nNew.\n", "0.16.1")
+        self.assertLess(out.index("## 0.16.1"), out.index("## 0.16.0"))
+        with self.assertRaises(SystemExit):
+            changelog.insert_section(out, "## 0.16.1\n", "0.16.1")
+
+    def test_needs_fragment_paths(self):
+        self.assertEqual(changelog.needs_fragment([".github/workflows/ci.yml", "tests/x.py"]), [])
+        self.assertEqual(changelog.needs_fragment(["std/json.fk", "docs/a.md"]), ["std/json.fk"])
+
+    def test_repository_fragments_are_valid(self):
+        for frag in changelog.load_fragments():
+            with self.subTest(fragment=frag.path.name):
+                self.assertEqual(frag.errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

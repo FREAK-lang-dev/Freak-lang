@@ -48,7 +48,7 @@ jobs:
       # Pins that nothing ci.yml runs reads a V4-only path.
       - name: Scope rules regression tests
         shell: bash
-        run: python3 -B -u -m unittest tests/test_ci_scope.py -v
+        run: python3 -B -u -m unittest tests/test_ci_scope.py tests/test_changelog_tool.py -v
 
       - name: List changed files
         if: github.event_name == 'pull_request'
@@ -60,6 +60,16 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files.txt" \
             || rm -f "$RUNNER_TEMP/changed-files.txt"
+
+      # Warning only: a PR that changes shipped files should carry a
+      # changelog.d/ fragment or the no-changelog label (changelog.d/README.md).
+      - name: Changelog fragment check (warning only)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        shell: bash
+        run: python3 -B -u tools/changelog.py check --files "$RUNNER_TEMP/changed-files.txt" --labels "$PR_LABELS"
 
       # The group's own change: its head against the commit it was built on
       # (main, or the group ahead of it in the queue). Two tree objects diff
