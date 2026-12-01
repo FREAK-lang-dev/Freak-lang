@@ -160,6 +160,11 @@ NEGATIVE = {
         "'done' is a FREAK keyword (it can close a block)",
         "done",
     ),
+    "nested_list_is_v4": (
+        'task main() { pilot xs: List<List<word>> = []; say "x"; }\n',
+        "nested lists (List<List<...>>) are not in V3.5",
+        "<word",
+    ),
     "bitwise_needs_int": (
         'task main() { say 1.5 & 1; }\n',
         "bitwise operator '&' works on int values",
