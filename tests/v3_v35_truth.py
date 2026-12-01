@@ -58,7 +58,7 @@ def main() -> int:
                 artifact = Path(str(source) + suffix)
                 artifact.write_text('stale truth output')
                 result = run([str(compiler), str(source), '--' + backend], root)
-                assert result.returncode != 0 and 'expected an identifier for binding name' in result.stdout + result.stderr, (backend, name, result)
+                assert result.returncode != 0 and 'is a FREAK keyword' in result.stdout + result.stderr, (backend, name, result)
                 assert not artifact.exists(), (backend, name, 'stale artifact survived')
             print(f'PASS {backend}: all {len(SPELLINGS)} truth spellings, inferred bool copies and give/back reservation', flush=True)
     print('V3.5 truth contracts: PASS (14 programs, 76 truth spellings per backend)', flush=True)

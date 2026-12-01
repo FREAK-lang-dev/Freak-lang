@@ -33,11 +33,43 @@ task parser_diag_unclosed_at(context: word, closer: word, opener_file: word, ope
     )
 }
 
+-- What a reserved word does, for the "is a keyword" diagnostic.
+task parser_keyword_role(kw: word) -> word {
+    if kw == "done" { give back "it can close a block" }
+    if kw == "result" or kw == "check" or kw == "got" { give back "it belongs to 'check result'" }
+    if kw == "ok" or kw == "err" or kw == "some" or kw == "nobody" { give back "it is a result or maybe value" }
+    if kw == "yes" or kw == "no" or kw == "hai" or kw == "iie" or kw == "true" or kw == "false" { give back "it is a bool literal" }
+    if kw == "times" or kw == "until" or kw == "repeat" { give back "it belongs to 'repeat'" }
+    if kw == "for" or kw == "each" or kw == "in" { give back "it belongs to 'for each ... in'" }
+    if kw == "give" or kw == "back" { give back "it belongs to 'give back'" }
+    if kw == "move" or kw == "copy" or kw == "lend" or kw == "mut" { give back "it marks ownership" }
+    if kw == "fixed" or kw == "pilot" { give back "it declares a binding" }
+    if kw == "and" or kw == "or" or kw == "not" { give back "it is a logic operator" }
+    give back ""
+}
+
+-- Common words are reserved; say so instead of a bare "expected identifier".
+task parser_diag_keyword_name(kw: word, context: word) -> void {
+    pilot role = parser_keyword_role(kw)
+    pilot why = ""
+    if role != "" { why = " (" + role + ")" }
+    diag_error(
+        "'" + kw + "' is a FREAK keyword" + why + ", so it can't be used as a " + context,
+        "rename it, for example '" + kw + "_' or a longer name"
+    )
+}
+
 task parser_take_ident(context: word) -> word {
     if cur_tok_type() == TOK_IDENT {
         pilot value = cur_tok_val()
         advance_tok()
         give back value
+    }
+    if cur_tok_type() == TOK_KW and not cur_tok_val().contains(" ") {
+        parser_diag_keyword_name(cur_tok_val(), context)
+        pilot kw_value = cur_tok_val()
+        advance_tok()
+        give back kw_value
     }
     diag_error(
         "expected an identifier for " + context + ", found " + friendly_tok(cur_tok_type(), cur_tok_val()),
@@ -486,6 +518,11 @@ task parse_primary() -> int {
         give back alloc_expr_at(EXPR_ARRAY_LIT, "", elem_ids, "", expr_file, expr_line)
     }
 
+    if ttype == TOK_KW and parser_keyword_role(tval) != "" {
+        parser_diag_keyword_name(tval, "value name")
+        advance_tok()
+        give back 0 - 1
+    }
     diag_error("unexpected " + friendly_tok(ttype, tval) + " — this token cannot start an expression", "")
     if ttype != TOK_EOF and ttype != "" { advance_tok() }
     give back 0 - 1
