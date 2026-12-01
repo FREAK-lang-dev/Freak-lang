@@ -85,6 +85,19 @@ task parser_take_type(context: word) -> word {
     if name == "List" and cur_tok_val() == "<" {
         advance_tok()
         pilot element = parser_take_ident("list element type")
+        if element == "List" and cur_tok_val() == "<" {
+            diag_error(
+                "nested lists (List<List<...>>) are not in V3.5; they ship with V4",
+                "flatten into one List<T> with an index scheme, or keep parallel lists"
+            )
+            pilot depth = 1
+            repeat until parser_at_eof() or depth == 0 {
+                if cur_tok_val() == "<" { depth = depth + 1 }
+                if cur_tok_val() == ">" { depth = depth - 1 }
+                advance_tok()
+            }
+            give back "List<List>"
+        }
         if cur_tok_val() == ">" { advance_tok() }
         else { diag_error("expected '>' after list element type", "use List<int>, List<num>, List<bool>, List<word>, or List<Shape>") }
         give back "List<" + element + ">"
