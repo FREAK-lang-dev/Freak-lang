@@ -17,6 +17,12 @@
 \
 \
 \
+\
+\
+\
+\
+\
+\
 
 #line 1 "include/mbedtls/mbedtls_config.h"
  \
@@ -4490,7 +4496,7 @@
 
 
  
-#line 13 "freak_mbedtls_config.h"
+#line 19 "freak_mbedtls_config.h"
 
 #undef MBEDTLS_SELF_TEST
 #undef MBEDTLS_DEBUG_C
@@ -4545,7 +4551,6 @@
 #undef MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED
 #undef MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED
 #undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED
-#undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED
 
  \
 \

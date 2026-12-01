@@ -6,9 +6,15 @@
    PSK and static-RSA/DH key exchanges, legacy ciphers, X.509 writing and
    persistent PSA key storage. Hardware AES (AES-NI, Armv8 crypto), AES-GCM,
    ChaCha20-Poly1305, ECDHE over X25519/P-256/P-384/P-521, ECDSA and RSA
-   certificates, SNI, ALPN and session tickets stay on. Tickets resume TLS 1.2
-   sessions only: TLS 1.3 resumption needs a PSK key exchange mode, and both
-   are off, so a returning TLS 1.3 client does a full handshake. */
+   certificates, SNI, ALPN and session tickets stay on.
+
+   TLS 1.3 resumption stays on in its PSK-with-(EC)DHE mode only
+   (MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED, upstream's
+   default): a returning client presents its session ticket and skips the
+   certificate and its signature, while every connection still does a fresh
+   ECDHE, so resumed sessions keep forward secrecy. The plain-PSK mode (no
+   ECDHE), external PSKs and 0-RTT early data stay off. Ticket keys live in
+   memory only and rotate with the ticket lifetime (freak_tls.c). */
 #include "mbedtls/mbedtls_config.h"
 
 #undef MBEDTLS_SELF_TEST
@@ -64,7 +70,6 @@
 #undef MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED
 #undef MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED
 #undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED
-#undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED
 
 /* X25519 key agreement through Project Everest's formally verified
    Curve25519 (HACL*), which upstream ships in 3rdparty/everest and documents

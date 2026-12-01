@@ -21,7 +21,9 @@ empty, so the `.inc` files are exactly upstream. A patch (source in
 The build configuration is `freak_mbedtls_config.h`, which is the upstream
 default with DTLS, the BSD socket and timing modules, self tests, debug output,
 PSK and static-RSA/DH key exchanges, legacy ciphers, X.509 writing and PSA key
-storage removed.
+storage removed. Session tickets resume TLS 1.2 sessions and TLS 1.3 sessions
+in TLS 1.3's PSK-with-ECDHE mode only, so resumed sessions still run a fresh
+ECDHE; ticket keys stay in memory and rotate every 12 hours.
 
 X25519 key agreement uses Project Everest's formally verified Curve25519
 (HACL*), which upstream ships in `3rdparty/everest` behind
