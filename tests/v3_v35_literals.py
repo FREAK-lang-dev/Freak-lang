@@ -12,6 +12,10 @@ from v3_checked_parsing import build_stage2, run, sanitizer_env
 from v3_v35_language import require_ok
 
 POSITIVE = {
+ 'expression_interpolation': ('''task main() { pilot guess = 2; say "{guess * 2}"; }''', '4\n'),
+ 'call_interpolation': ('''task f(value: int) -> int { give back value; } task main() { pilot x = 2; say "{f(x)}"; }''', '2\n'),
+ 'spaced_interpolation': ('''task main() { pilot x = 2; say "{ x }"; }''', '2\n'),
+ 'literal_value_interpolation': ('''task main() { say "{true} {1 + 2}"; }''', 'true 3\n'),
  'repeated_when_semicolons': ('''task main() { when 1 { ;;; 1 -> say "one";;; 2 -> say "two";;; }; }''', 'one\n'),
  'escapes': (r'''task main() { say "a\nb\tc\rd\"e\\f"; say "\x419"; say "\\x41"; }''', 'a\nb\tc\rd"e\\f\nA9\n\\x41\n'),
  'escaped_expression_braces': (r'''task main() { say "\{guess * 2\}"; say "\{f(x)\}"; say "\{missing\}"; }''', '{guess * 2}\n{f(x)}\n{missing}\n'),
@@ -37,11 +41,8 @@ NEGATIVE = {
 }''', 'unknown string escape'),
  'unsupported_unicode_escape': (r'''task main() { say "\u0041"; }''', 'unknown string escape'),
  'unsupported_zero_escape': (r'''task main() { say "\0"; }''', 'unknown string escape'),
- 'expression_interpolation': ('''task main() { pilot guess = 2; say "{guess * 2}"; }''', 'unsupported interpolation expression'),
- 'call_interpolation': ('''task f(value: int) -> int { give back value; } task main() { pilot x = 2; say "{f(x)}"; }''', 'unsupported interpolation expression'),
- 'spaced_interpolation': ('''task main() { pilot x = 2; say "{ x }"; }''', 'unsupported interpolation expression'),
+ 'keyword_interpolation': ('''task main() { say "{if}"; }''', 'unsupported interpolation expression'),
  'unclosed_interpolation': ('''task main() { pilot x = 2; say "{x"; }''', 'unterminated interpolation expression'),
- 'reserved_interpolation': ('''task main() { say "{true}"; }''', 'unsupported interpolation expression'),
  'fixed_scalar': ('''task main() { fixed pilot x = 1; x = 2; }''', 'fixed pilot cannot be modified'),
  'fixed_compound': ('''task main() { fixed pilot x = 1; x += 2; }''', 'fixed pilot cannot be modified'),
  'fixed_global': ('''fixed pilot x = 1

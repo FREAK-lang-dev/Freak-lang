@@ -169,14 +169,10 @@ NEGATIVE_LINES = {
     "unsupported_terminal": 4,
 }
 
-# Preserve the original unescaped literal cases as strict FIX-05 rejection
-# controls. Their escaped counterparts above retain every original output.
+# Unescaped brace text that reads like an expression but does not parse as
+# one is rejected. Bodies that do parse ({score + 1}, {true}) are values now.
 SYNTAX_PROGRAMS = {
     "literal_code": 'task main() {\n    say "code { if (x) { y } }"\n}\n',
-    "literal_expression": 'task main() {\n    say "{score + 1}"\n}\n',
-    "literal_spaced": 'task main() {\n    say "{ name }"\n}\n',
-    "literal_true": 'task main() {\n    say "{true}"\n}\n',
-    "literal_upper_true": 'task main() {\n    say "{TRUE}"\n}\n',
     "literal_if": 'task main() {\n    say "{if}"\n}\n',
     "literal_task": 'task main() {\n    say "{Task}"\n}\n',
     "literal_unclosed": 'task main() {\n    say "unmatched {name"\n}\n',
