@@ -6707,11 +6707,20 @@ FREAK_V3_HOT int64_t freak_v3_retain(int64_t handle, bool shape) {
 }
 int64_t freak_v3_array_retain(int64_t h) { return freak_v3_retain(h, false); }
 int64_t freak_v3_shape_retain(int64_t h) { return freak_v3_retain(h, true); }
+/* Every empty untracked word a container stores points here. Releases ignore
+   untracked pointers and writers never grow one in place, so the slot needs
+   no allocation of its own. */
+static const char freak_v3_empty_word[1] = "";
 static int64_t freak_v3_copy(int64_t kind, int64_t value) {
     if (kind == FREAK_V3_WORD && value) {
         /* Tracked words are immutable while shared (writers copy first), so
            a container slot takes a reference instead of a byte copy. */
-        value = freak_llvm_word_share_or_clone(value);
+        int64_t shared = freak_llvm_word_share(value);
+        if (shared) value = shared;
+        else if (*(const char *)(intptr_t)value == '\0' &&
+                 (const char *)(intptr_t)value != freak_word_byte_literal(0))
+            value = (int64_t)(intptr_t)freak_v3_empty_word;
+        else value = freak_llvm_word_clone(value);
         freak_v3_words_live++;
     } else if (kind == FREAK_V3_C_WORD && value) {
         freak_word *copy = freak_v3_alloc(1, sizeof(freak_word));
