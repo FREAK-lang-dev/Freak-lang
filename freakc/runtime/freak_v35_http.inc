@@ -118,6 +118,8 @@ typedef struct freak_http_server {
 struct freak_http_request {
     uint32_t slot;
     bool headers_done,message_done,line_done,chunk_line,expect_continue,responded,head_method,started,persistent;
+    /* Queued complete, then its client left: skipped at dispatch, never handed out. */
+    bool abandoned;
     freak_native_socket socket;
     int status,response_status;
     int64_t server,body;
@@ -480,9 +482,14 @@ static void freak_http_conn_destroy(freak_http_conn *conn) {
     freak_http_close_socket(&conn->socket); freak_http_close_file(conn);
     if(conn->request) {
         freak_http_request *request=conn->request; conn->request=NULL; request->conn=NULL; request->socket=FREAK_INVALID_NATIVE_SOCKET;
-        /* An internal parse state belongs to the connection; a queued one is
-           still delivered, as a failed request, so the queue stays valid. */
-        if(conn->state==FREAK_HTTP_CONN_QUEUED) { if(!request->status) freak_http_error(request,503,"HTTP connection closed"); server->detached_queued++; }
+        /* An internal parse state belongs to the connection. A queued one
+           stays in the queue (it is singly linked) until dispatch reaches it.
+           A failure keeps its own status and is still delivered. A complete
+           request whose client left (a peer reset while earlier responses
+           were still going out) is abandoned and skipped at dispatch: no one
+           can read its answer, and it must not come back as a 503, which
+           callers take to mean the server itself stopped. */
+        if(conn->state==FREAK_HTTP_CONN_QUEUED) { if(!request->status) request->abandoned=true; server->detached_queued++; }
         else if(!request->slot) freak_http_free_request(request);
     }
     size_t last=server->conn_count-1;
@@ -1601,9 +1608,10 @@ int64_t freak_http_server_next_request(int64_t server_ticket) {
             freak_http_error(failed,503,server->status?"HTTP server is stopped or failed":"HTTP server stopped"); return ticket;
         }
         if(server->ready_head && (polled || (oni && server->dispatch_credit>0))) {
-            if(!polled) server->dispatch_credit--;
             freak_http_request *request=server->ready_head; server->ready_head=request->ready_next; if(!server->ready_head) server->ready_tail=NULL;
             if(!request->conn && server->detached_queued) server->detached_queued--;
+            if(request->abandoned) { freak_http_free_request(request); continue; }
+            if(!polled) server->dispatch_credit--;
             int64_t ticket=freak_http_ticket_for(request); if(!oni) server->active=ticket;
             if(request->conn) { request->conn->state=FREAK_HTTP_CONN_APP; request->socket=request->conn->socket; }
             return ticket;

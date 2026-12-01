@@ -12,6 +12,10 @@ then attacks the three fixed paths on both backends:
 * pipelining: requests already buffered behind another must be answered
   without waiting for another socket event, in order, including a partial
   trailing request;
+* pipelined resets: clients that reset mid-stream, with responses still held
+  for them and later requests queued, must not stop the server (a dead
+  connection's queued request used to come back as a 503, the server-stopped
+  status, so the acceptor quit);
 * disconnects: http_request_gone must report a client that hung up, and must
   not report one that is still there.
 """
@@ -22,6 +26,7 @@ import os
 import random
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -282,6 +287,29 @@ def pipelining(s: Server, rng: random.Random):
         assert r.response() == (200, b"p /p3")
 
 
+def pipelined_resets(s: Server):
+    # Each client pipelines 256 requests, reads the start of the first answer
+    # (so the server is mid-stream: responses held for the rest of the batch,
+    # the next request queued) and resets. The server must keep serving.
+    batch = b"".join(get(f"/r{i}") for i in range(256))
+    for trial in range(40):
+        clients = []
+        for _ in range(8):
+            c = s.conn(); c.sendall(batch); clients.append(c)
+        for c in clients:
+            try:
+                c.recv(1)
+            except OSError:
+                pass
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            c.close()
+        try:
+            got = s.one(get("/alive", close=True))
+        except OSError as e:
+            raise AssertionError(f"server stopped serving after pipelined resets (trial {trial}): {e!r}, exit {s.proc.poll()}")
+        assert got == (200, b"p /alive"), (trial, got)
+
+
 def disconnects(s: Server):
     for _ in range(5):
         c = s.conn(); c.sendall(get("/gone")); time.sleep(0.02); c.close()
@@ -315,7 +343,7 @@ def main() -> int:
             s = Server(exe)
             try:
                 rng = random.Random(20261125)
-                uploads(s, rng); pipelining(s, rng); disconnects(s)
+                uploads(s, rng); pipelining(s, rng); pipelined_resets(s); disconnects(s)
                 last = s.finish()
                 assert re.fullmatch(r"served \d+ gone 5 present 3", last), last
                 print(f"ok   {label}: {last}")
