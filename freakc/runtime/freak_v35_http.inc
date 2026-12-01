@@ -95,7 +95,9 @@ typedef struct freak_http_server {
     int poller;
 #endif
     bool listener_armed;
-    uint64_t accept_pause_until,next_sweep;
+    /* next_sweep: the earliest deadline any connection may have reached;
+       every place that sets an earlier one lowers it (freak_http_due). */
+    uint64_t accept_pause_until,next_sweep,last_sweep;
     freak_http_conn **conns; size_t conn_count,conn_capacity;
     freak_http_conn *graveyard,*hot;
     /* Connections holding back the output of pipelined responses. */
@@ -241,6 +243,7 @@ static freak_http_server *freak_http_find_server(int64_t ticket) {
     freak_http_server *server=freak_http_servers[slot-1];
     return server->in_use && server->generation==((bits>>32)&FREAK_HTTP_GENERATION_MAX) ? server : NULL;
 }
+static inline void freak_http_due(freak_http_server *server,uint64_t at) { if(at<server->next_sweep) server->next_sweep=at; }
 static bool freak_http_stopping(const freak_http_server *server) { return atomic_load_explicit(&((freak_http_server *)server)->stopping,memory_order_acquire); }
 static void freak_http_error(freak_http_request *request,int status,const char *message) {
     if(!request->status) {
@@ -611,7 +614,7 @@ int64_t freak_http_server_open(int64_t port) { return freak_http_server_bind(fre
 int64_t freak_http_server_status(int64_t ticket) { freak_http_server *server=freak_http_require_server(ticket); return freak_http_stopping(server)?1:server->status; }
 freak_word freak_http_server_error(int64_t ticket) { return freak_word_copy_cstr(freak_http_require_server(ticket)->error); }
 int64_t freak_http_server_local_port(int64_t ticket) { return freak_http_require_server(ticket)->port; }
-static freak_http_server *freak_http_configurable(int64_t ticket) { freak_http_server *server=freak_http_require_server(ticket); if(server->active) freak_http_fail("cannot change options while a request is active"); return server; }
+static freak_http_server *freak_http_configurable(int64_t ticket) { freak_http_server *server=freak_http_require_server(ticket); if(server->active) freak_http_fail("cannot change options while a request is active"); server->next_sweep=0; /* deadlines may move earlier */ return server; }
 void freak_http_server_set_limits(int64_t ticket,int64_t line,int64_t headers,int64_t count,int64_t body) {
     freak_http_server *server=freak_http_configurable(ticket);
     if(line<16 || line>65536 || headers<16 || headers>1048576 || count<1 || count>4096 || body<0 || body>67108864) freak_http_fail("invalid HTTP size limits");
@@ -1026,6 +1029,8 @@ static void freak_http_queue_out(freak_http_conn *conn,const void *bytes,size_t 
 static void freak_http_begin_read(freak_http_conn *conn,uint64_t now) {
     conn->request=freak_http_new_request(conn->server,conn); conn->state=FREAK_HTTP_CONN_READ;
     conn->idle_deadline=now+(conn->served?conn->server->keep_alive_ms:conn->server->limits.idle_ms);
+    freak_http_due(conn->server,conn->idle_deadline);
+    if(!conn->served) freak_http_due(conn->server,conn->accepted_at+conn->server->limits.header_ms);
 }
 static void freak_http_reject(freak_http_conn *conn) {
     freak_http_server *server=conn->server; freak_http_request *request=conn->request;
@@ -1038,7 +1043,7 @@ static void freak_http_reject(freak_http_conn *conn) {
     conn->in_length=conn->in_offset=0;
     uint64_t now=freak_command_now_ms();
     freak_http_queue_out(conn,response,(size_t)size); conn->close_after_write=true; conn->drain_after_write=true;
-    conn->state=FREAK_HTTP_CONN_WRITE; conn->write_deadline=now+request->limits.idle_ms; conn->write_idle=now+request->limits.idle_ms;
+    conn->state=FREAK_HTTP_CONN_WRITE; conn->write_deadline=now+request->limits.idle_ms; conn->write_idle=now+request->limits.idle_ms; freak_http_due(server,conn->write_idle);
 }
 /* Feed bytes one at a time so every wire budget is exact. Returns consumed. */
 static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,size_t length,uint64_t tick) {
@@ -1049,8 +1054,9 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
            header budget runs from acceptance; later ones from their first byte. */
         request->started=true; request->limits=conn->server->limits;
         request->header_deadline=(conn->served?tick:conn->accepted_at)+request->limits.header_ms;
+        freak_http_due(conn->server,request->header_deadline);
     }
-    request->idle_deadline=tick+request->limits.idle_ms;
+    request->idle_deadline=tick+request->limits.idle_ms; freak_http_due(conn->server,request->idle_deadline);
     size_t i=0,n=1;
     for(;i<length && !request->status && !request->message_done;i+=n) {
         if(tick>=(request->headers_done?request->body_deadline:request->header_deadline)) { freak_http_error(request,408,"absolute HTTP request deadline exceeded"); break; }
@@ -1110,7 +1116,7 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
         if(failed) { if(!request->status) freak_http_error(request,400,"malformed HTTP request framing"); break; }
         if(in_line && bytes[i+n-1]=='\n') request->line_done=true;
         if(!was_headers && request->headers_done) {
-            request->body_deadline=tick+request->limits.body_ms;
+            request->body_deadline=tick+request->limits.body_ms; freak_http_due(conn->server,request->body_deadline);
             if(request->expect_continue && !request->message_done && ((request->parser.flags&F_CHUNKED)||request->parser.content_length)) {
                 static const char interim[]="HTTP/1.1 100 Continue\r\n\r\n";
                 freak_http_queue_out(conn,interim,sizeof(interim)-1);
@@ -1240,7 +1246,7 @@ static void freak_http_after_write(freak_http_conn *conn,uint64_t now) {
         /* Flush the complete reply before closing with unread trickle input.
            A peer cannot extend this fixed grace period or the discard budget. */
         uint64_t grace=conn->server->limits.idle_ms<50?conn->server->limits.idle_ms:50;
-        conn->state=FREAK_HTTP_CONN_DRAIN; conn->drain_deadline=now+grace; conn->drained=0; return;
+        conn->state=FREAK_HTTP_CONN_DRAIN; conn->drain_deadline=now+grace; conn->drained=0; freak_http_due(conn->server,conn->drain_deadline); return;
     }
     freak_http_conn_destroy(conn);
 }
@@ -1386,23 +1392,36 @@ static void freak_http_accept(freak_http_server *server) {
        is level-triggered and raises no new edge for them, so poll again. */
     server->drained=false;
 }
+/* Expire what is due, and set next_sweep to the earliest deadline left:
+   with thousands of idle keep-alive connections the loop runs when one can
+   expire, not every FREAK_HTTP_SWEEP_MS. */
 static void freak_http_sweep(freak_http_server *server,uint64_t now) {
+    server->next_sweep=UINT64_MAX;
     for(size_t i=server->conn_count;i>0;i--) {
+        if(i>server->conn_count) continue; /* a destroy moved the tail */
         freak_http_conn *conn=server->conns[i-1];
         switch(conn->state) {
         case FREAK_HTTP_CONN_READ: {
             int expired=freak_http_read_expired(conn,now);
-            if(expired==1) freak_http_conn_destroy(conn);
-            else if(expired==2) { freak_http_error(conn->request,408,"HTTP request deadline exceeded"); freak_http_reject(conn); if(!conn->dead) freak_http_service(conn); }
+            if(expired==1) { freak_http_conn_destroy(conn); break; }
+            if(expired==2) { freak_http_error(conn->request,408,"HTTP request deadline exceeded"); freak_http_reject(conn); if(!conn->dead) freak_http_service(conn); break; }
+            freak_http_request *request=conn->request;
+            if(!request->started) { freak_http_due(server,conn->idle_deadline); if(!conn->served) freak_http_due(server,conn->accepted_at+server->limits.header_ms); }
+            else { freak_http_due(server,request->headers_done?request->body_deadline:request->header_deadline); freak_http_due(server,request->idle_deadline); }
             break;
         }
-        case FREAK_HTTP_CONN_WRITE: if(now>=conn->write_deadline || now>=conn->write_idle) freak_http_conn_destroy(conn); break;
-        case FREAK_HTTP_CONN_DRAIN: if(now>=conn->drain_deadline) freak_http_conn_destroy(conn); break;
+        case FREAK_HTTP_CONN_WRITE:
+            if(now>=conn->write_deadline || now>=conn->write_idle) freak_http_conn_destroy(conn);
+            else { freak_http_due(server,conn->write_deadline); freak_http_due(server,conn->write_idle); }
+            break;
+        case FREAK_HTTP_CONN_DRAIN: if(now>=conn->drain_deadline) freak_http_conn_destroy(conn); else freak_http_due(server,conn->drain_deadline); break;
         default: break;
         }
     }
     if(!server->listener_armed && now>=server->accept_pause_until && server->conn_count+server->detached_queued<server->max_connections) freak_http_listener_arm(server,true);
     freak_http_supervise(server,now);
+    /* A paused listener and worker supervision keep the old cadence. */
+    if(!server->listener_armed || server->worker_index || server->workers>1) freak_http_due(server,now+FREAK_HTTP_SWEEP_MS);
 }
 /* End every hold: the held output goes out (or waits for the socket like
    any other output) and each connection's state machine moves on. */
@@ -1500,7 +1519,7 @@ static bool freak_http_poll_once(freak_http_server *server,bool nowait) {
     freak_http_conn *hot=server->hot; server->hot=NULL;
     while(hot) { freak_http_conn *conn=hot; hot=conn->hot_next; conn->hot=false; if(!conn->dead) freak_http_service(conn); }
     now=freak_command_now_ms();
-    if(now>=server->next_sweep) { server->next_sweep=now+FREAK_HTTP_SWEEP_MS; freak_http_sweep(server,now); }
+    if(now>=server->next_sweep && now-server->last_sweep>=FREAK_HTTP_SWEEP_MS) { server->last_sweep=now; freak_http_sweep(server,now); }
     freak_http_bury(server);
     return true;
 }
@@ -1710,6 +1729,7 @@ static freak_http_conn *freak_http_begin_response(freak_http_request *request,ui
        unread can reset the connection before the last response is read. */
     conn->state=FREAK_HTTP_CONN_WRITE; conn->close_after_write=!keep; conn->drain_after_write=!keep && request->persistent;
     conn->write_deadline=now+request->limits.body_ms; conn->write_idle=now+request->limits.idle_ms;
+    freak_http_due(server,conn->write_deadline<conn->write_idle?conn->write_deadline:conn->write_idle);
     return conn;
 }
 static int64_t freak_http_send(freak_http_request *request,const unsigned char *body,size_t length,const char *type) {
