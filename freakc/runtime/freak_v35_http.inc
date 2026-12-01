@@ -224,6 +224,20 @@ static inline bool freak_http_equal(const unsigned char *a,size_t length,const c
 }
 /* A stored request header name is already lowercase: compare exactly. */
 #define FREAK_HTTP_NAME_IS(text,literal) ((text)->length==sizeof(literal)-1 && memcmp((text)->data,literal,sizeof(literal)-1)==0)
+/* A response field value: no control byte but HTAB, no DEL. Eight bytes
+   at a time while none is below 0x20 or equal to 0x7f; any hit (a tab, say)
+   is settled byte by byte. */
+static bool freak_http_field_value_ok(const unsigned char *bytes,size_t length) {
+    const uint64_t ones=UINT64_C(0x0101010101010101),highs=UINT64_C(0x8080808080808080);
+    size_t i=0;
+    for(;i+8<=length;i+=8) {
+        uint64_t v; memcpy(&v,bytes+i,8);
+        uint64_t below=(v-ones*0x20)&~v&highs, del=((v^(ones*0x7f))-ones)&~(v^(ones*0x7f))&highs;
+        if(below|del) break;
+    }
+    for(;i<length;i++) { unsigned char c=bytes[i]; if((c<32 && c!='\t') || c==127) return false; }
+    return true;
+}
 /* RFC 9110 tchar: DIGIT / ALPHA / "!#$%&'*+-.^_`|~", as a bit per ASCII code. */
 static bool freak_http_token(unsigned char c) {
     static const uint64_t tchar[2]={UINT64_C(0x03ff6cfa00000000),UINT64_C(0x57ffffffc7fffffe)};
@@ -868,13 +882,16 @@ static bool freak_http_valid_host(const unsigned char *value,size_t length) {
         if(inet_pton(AF_INET6,address,&parsed)!=1) return false;
         if(end+1<length) { if(value[end+1]!=':') return false; port_start=end+2; }
     } else {
-        for(size_t i=0;i<length;i++) if(value[i]==':') { host_length=i; port_start=i+1; break; }
+        const unsigned char *colon=memchr(value,':',length);
+        if(colon) { host_length=(size_t)(colon-value); port_start=host_length+1; }
         if(!host_length || host_length>253) return false;
+        /* ALPHA / DIGIT / "-" / "_", a bit per ASCII code. */
+        static const uint64_t label_char[2]={UINT64_C(0x03ff200000000000),UINT64_C(0x07fffffe87fffffe)};
         size_t label=0;
         for(size_t i=0;i<host_length;i++) {
             unsigned char c=value[i];
             if(c=='.') { if(!label || value[i-1]=='-') return false; label=0; }
-            else { if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_') || (!label && c=='-') || ++label>63) return false; }
+            else { if(c>=128 || !((label_char[c>>6]>>(c&63))&1) || (!label && c=='-') || ++label>63) return false; }
         }
         if(value[host_length-1]=='-') return false;
     }
@@ -1668,7 +1685,7 @@ int64_t freak_http_server_response_header(int64_t ticket,freak_word name,freak_w
 static int64_t freak_http_add_response_header(freak_http_request *request,freak_word name,freak_word value) {
     if(!name.length || !name.data || name.length>127 || (value.length&&!value.data) || value.length>request->limits.headers) goto invalid;
     for(size_t i=0;i<name.length;i++) if(!freak_http_token((unsigned char)name.data[i])) goto invalid;
-    for(size_t i=0;i<value.length;i++) if((unsigned char)value.data[i]<32 && value.data[i]!='\t' || (unsigned char)value.data[i]==127) goto invalid;
+    if(!freak_http_field_value_ok((const unsigned char *)value.data,value.length)) goto invalid;
     static const struct { const char *name; size_t length; } blocked[]={{"content-length",14},{"transfer-encoding",17},{"connection",10},{"trailer",7},{"upgrade",7},{"keep-alive",10},{"proxy-connection",16}};
     for(size_t i=0;i<sizeof(blocked)/sizeof(*blocked);i++) if(blocked[i].length==name.length && freak_http_equal((const unsigned char *)name.data,name.length,blocked[i].name)) goto invalid;
     if(request->response_count>=request->limits.count || name.length+value.length+4>request->limits.headers-request->response_wire) goto invalid;
