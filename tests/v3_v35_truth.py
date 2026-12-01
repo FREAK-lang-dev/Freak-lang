@@ -23,7 +23,9 @@ PROGRAM = 'task main() {\n' + ''.join(f'    say {literal};\n' for literal, _ in 
 EXPECTED = ''.join(('true' if value else 'false') + '\n' for _, value in SPELLINGS)
 PLATFORM_PROGRAM = 'task inspect(value: bool) -> bool { give back value; } task main() { pilot windows = process::platform_is_windows(); say inspect(windows); say windows; }\n'
 COPY_PROGRAM = 'task inspect(value: bool) -> bool { give back value; } task main() { pilot truth = TrUe; say inspect(truth); say inspect(truth); say truth; when truth { HaI -> say "alias"; _ -> say "wrong"; } give\nback; }\n'
-NEGATIVE = {f'reserved_{name}': f'task main() {{ pilot {name} = 1; }}\n' for name in ('give', 'back', 'Give', 'BACK')}
+# Standalone `give` and `back` are ordinary names (std/string.fk binds `back`);
+# only the two-word `give back` is a keyword. These single words are reserved.
+NEGATIVE = {f'reserved_{name}': f'task main() {{ pilot {name} = 1; }}\n' for name in ('done', 'Done', 'NOBODY', 'check')}
 
 
 def main() -> int:
@@ -60,7 +62,7 @@ def main() -> int:
                 result = run([str(compiler), str(source), '--' + backend], root)
                 assert result.returncode != 0 and 'is a FREAK keyword' in result.stdout + result.stderr, (backend, name, result)
                 assert not artifact.exists(), (backend, name, 'stale artifact survived')
-            print(f'PASS {backend}: all {len(SPELLINGS)} truth spellings, inferred bool copies and give/back reservation', flush=True)
+            print(f'PASS {backend}: all {len(SPELLINGS)} truth spellings, inferred bool copies and keyword reservation', flush=True)
     print('V3.5 truth contracts: PASS (14 programs, 76 truth spellings per backend)', flush=True)
     return 0
 
