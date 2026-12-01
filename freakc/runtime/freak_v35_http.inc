@@ -287,6 +287,10 @@ static freak_word freak_http_word(const unsigned char *bytes,size_t length) {
     if(!freak_byte_buffer_utf8_valid(bytes,length)) freak_http_fail("header value is binary; use the bytes getter");
     char *copy=freak_command_allocate(length+1,1); if(length) memcpy(copy,bytes,length); return freak_word_own(copy,length);
 }
+/* Bytes the parser already admitted as visible ASCII (target, method). */
+static freak_word freak_http_ascii_word(const unsigned char *bytes,size_t length) {
+    char *copy=freak_command_allocate(length+1,1); if(length) memcpy(copy,bytes,length); return freak_word_own(copy,length);
+}
 static int64_t freak_http_bytes(const unsigned char *bytes,size_t length) {
     int64_t ticket=freak_byte_buffer_with_capacity((int64_t)length);
     freak_byte_buffer_record *buffer=freak_byte_buffer_require(ticket,"HTTP bytes getter");
@@ -1065,8 +1069,19 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
                 n=length-i; if((uint64_t)n>request->parser.content_length) n=(size_t)request->parser.content_length;
             }
         } else if(request->line_done) {
+            /* All header lines up to the empty line that ends them go in one
+               span when they fit the header budget; otherwise one line. */
             const unsigned char *lf=memchr(bytes+i,'\n',length-i);
             n=lf?(size_t)(lf-(bytes+i))+1:length-i;
+            if(lf && n>2 && bytes[i]!='\n') {
+                const unsigned char *scan=lf,*end=bytes+length;
+                while(scan) {
+                    if(scan+1<end && scan[1]=='\n') { scan+=2; break; }
+                    if(scan+2<end && scan[1]=='\r' && scan[2]=='\n') { scan+=3; break; }
+                    scan=memchr(scan+1,'\n',(size_t)(end-(scan+1)));
+                }
+                if(scan) { size_t block=(size_t)(scan-(bytes+i)); if(request->header_wire+block<=request->limits.headers) n=block; }
+            }
             if(request->header_wire+n>request->limits.headers) n=1;
         }
         if(n>1 && request->raw_wire+n>raw_limit) n=1;
@@ -1580,12 +1595,14 @@ int64_t freak_http_server_request_gone(int64_t ticket) {
 int64_t freak_http_server_request_status(int64_t ticket) { return freak_http_require_request(ticket)->status; }
 freak_word freak_http_server_request_error(int64_t ticket) { return freak_word_copy_cstr(freak_http_require_request(ticket)->error); }
 static freak_http_request *freak_http_parsed(int64_t ticket) { freak_http_request *request=freak_http_require_request(ticket); if(!request->message_done || request->status) freak_http_fail("request metadata requires a successfully parsed request"); return request; }
-freak_word freak_http_server_request_method(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); return freak_http_word(request->method.data,request->method.length); }
+/* A parsed request's method is an llhttp token and its target passed the
+   visible-ASCII check in on_headers: both are valid UTF-8 already. */
+freak_word freak_http_server_request_method(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); return freak_http_ascii_word(request->method.data,request->method.length); }
+freak_word freak_http_server_request_target(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); return freak_http_ascii_word(request->target.data,request->target.length); }
+freak_word freak_http_server_request_path(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); const unsigned char *mark=request->target.length?memchr(request->target.data,'?',request->target.length):NULL; size_t end=mark?(size_t)(mark-request->target.data):request->target.length; return freak_http_ascii_word(request->target.data,end); }
+freak_word freak_http_server_request_query(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); const unsigned char *mark=request->target.length?memchr(request->target.data,'?',request->target.length):NULL; size_t begin=mark?(size_t)(mark-request->target.data)+1:request->target.length; return freak_http_ascii_word(request->target.data+begin,request->target.length-begin); }
 freak_word freak_http_server_request_peer_ip(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); return freak_http_word((const unsigned char *)request->peer_ip,strlen(request->peer_ip)); }
 int64_t freak_http_server_request_peer_port(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); return request->peer_port; }
-freak_word freak_http_server_request_target(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); return freak_http_word(request->target.data,request->target.length); }
-freak_word freak_http_server_request_path(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); size_t end=0; while(end<request->target.length && request->target.data[end]!='?') end++; return freak_http_word(request->target.data,end); }
-freak_word freak_http_server_request_query(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); size_t begin=0; while(begin<request->target.length && request->target.data[begin]!='?') begin++; if(begin<request->target.length) begin++; return freak_http_word(request->target.data+begin,request->target.length-begin); }
 int64_t freak_http_server_request_header_count(int64_t ticket) { return (int64_t)freak_http_parsed(ticket)->header_count; }
 static freak_http_header *freak_http_header_at(int64_t ticket,int64_t index) { freak_http_request *request=freak_http_parsed(ticket); if(index<0 || (uint64_t)index>=request->header_count) freak_http_fail("request header index out of bounds"); return &request->headers[index]; }
 freak_word freak_http_server_request_header_name(int64_t ticket,int64_t index) { freak_http_header *header=freak_http_header_at(ticket,index); return freak_http_word(header->name.data,header->name.length); }
