@@ -942,19 +942,34 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
         request->header_deadline=(conn->served?tick:conn->accepted_at)+request->limits.header_ms;
     }
     request->idle_deadline=tick+request->limits.idle_ms;
-    size_t i=0;
-    for(;i<length && !request->status && !request->message_done;i++) {
+    size_t i=0,n=1;
+    for(;i<length && !request->status && !request->message_done;i+=n) {
         if(tick>=(request->headers_done?request->body_deadline:request->header_deadline)) { freak_http_error(request,408,"absolute HTTP request deadline exceeded"); break; }
         size_t raw_limit=request->limits.body*16+request->limits.line+request->limits.headers+request->limits.chunk_metadata+request->limits.trailers;
-        if(++request->raw_wire>raw_limit) { freak_http_error(request,413,"raw HTTP request exceeds framing budget"); break; }
+        /* Run llhttp over whole spans where the per-byte bookkeeping can't
+           change mid-span: a content-length body up to its end, and a header
+           line up to its LF. Anything that could cross a limit, the request
+           line, chunked framing and trailers go a byte at a time as before. */
+        n=1;
+        if(request->headers_done) {
+            if(!(request->parser.flags&(F_CHUNKED|F_TRAILING)) && !request->chunk_line && request->parser.content_length>1) {
+                n=length-i; if((uint64_t)n>request->parser.content_length) n=(size_t)request->parser.content_length;
+            }
+        } else if(request->line_done) {
+            const unsigned char *lf=memchr(bytes+i,'\n',length-i);
+            n=lf?(size_t)(lf-(bytes+i))+1:length-i;
+            if(request->header_wire+n>request->limits.headers) n=1;
+        }
+        if(n>1 && request->raw_wire+n>raw_limit) n=1;
+        if((request->raw_wire+=n)>raw_limit) { freak_http_error(request,413,"raw HTTP request exceeds framing budget"); break; }
         bool was_headers=request->headers_done;
         if(!was_headers) {
             if(!request->line_done) { if(++request->line_wire>request->limits.line) { freak_http_error(request,414,"request line exceeds limit"); break; } }
-            else if(++request->header_wire>request->limits.headers) { freak_http_error(request,431,"request headers exceed limit"); break; }
+            else if((request->header_wire+=n)>request->limits.headers) { freak_http_error(request,431,"request headers exceed limit"); break; }
         } else if(request->parser.flags&F_TRAILING) {
             if(++request->trailer_wire>request->limits.trailers) { freak_http_error(request,431,"request trailers exceed limit"); break; }
         } else if(request->chunk_line && ++request->chunk_wire>request->limits.chunk_metadata) { freak_http_error(request,413,"chunk framing/extensions exceed metadata limit"); break; }
-        llhttp_errno_t parsed=llhttp_execute(&request->parser,(const char *)bytes+i,1);
+        llhttp_errno_t parsed=llhttp_execute(&request->parser,(const char *)bytes+i,n);
         if(parsed!=HPE_OK && !(parsed==HPE_PAUSED && request->message_done)) { if(!request->status) freak_http_error(request,400,"malformed HTTP request framing"); break; }
         /* llhttp can recognize HEAD before its token ends. Only an accepted
            space confirms the method for a later parse/deadline rejection. */
@@ -1097,6 +1112,7 @@ static void freak_http_after_write(freak_http_conn *conn,uint64_t now) {
 }
 static void freak_http_mark_hot(freak_http_conn *conn) {
     if(conn->hot || conn->dead) return; conn->hot=true; conn->hot_next=conn->server->hot; conn->server->hot=conn;
+    freak_http_kick_acceptor(conn->server);
 }
 static void freak_http_service(freak_http_conn *conn) {
     int round=0;
@@ -1379,6 +1395,27 @@ int64_t freak_http_server_next_request(int64_t server_ticket) {
     }
 }
 
+/* 1 when the client behind a request is gone: its connection was torn down,
+   or the peer closed its side (a peeked read sees EOF or a hard error).
+   Lets a handler skip expensive work nobody will read, like Go's request
+   context or a dropped Rust future. Pipelined bytes count as still there. */
+int64_t freak_http_server_request_gone(int64_t ticket) {
+    freak_http_request *request=freak_http_require_request(ticket);
+    freak_http_conn *conn=request->conn;
+    if(!conn || conn->dead) return 1;
+    unsigned char probe;
+    for(;;) {
+#ifdef _WIN32
+        int got=recv(conn->socket,(char *)&probe,1,MSG_PEEK);
+#else
+        ssize_t got=recv(conn->socket,&probe,1,MSG_PEEK|MSG_DONTWAIT);
+#endif
+        if(got>0) return 0;
+        if(got==0) return 1;
+        if(freak_tcp_socket_error_is_interrupted()) continue;
+        return freak_http_would_block()?0:1;
+    }
+}
 int64_t freak_http_server_request_status(int64_t ticket) { return freak_http_require_request(ticket)->status; }
 freak_word freak_http_server_request_error(int64_t ticket) { return freak_word_copy_cstr(freak_http_require_request(ticket)->error); }
 static freak_http_request *freak_http_parsed(int64_t ticket) { freak_http_request *request=freak_http_require_request(ticket); if(!request->message_done || request->status) freak_http_fail("request metadata requires a successfully parsed request"); return request; }

@@ -1834,6 +1834,8 @@ static bool freak_oni_hooked(void);
 static int freak_oni_wait_socket(uint64_t socket, bool for_write, int64_t timeout_ms);
 static bool freak_oni_must_stop(void);
 static void freak_oni_sleep(int64_t ms);
+static int64_t freak_oni_self(void);
+static void freak_oni_kick(int64_t slot);
 static void freak_oni_socket_closing(uint64_t socket);
 static void freak_oni_spend(void);
 static void freak_oni_after_fork(void);
