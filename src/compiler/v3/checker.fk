@@ -1086,6 +1086,7 @@ task tc_reserved_builtin_namespace_owner(name: word) -> bool {
     if name == "http_server" { give back true }
     if name == "json_document" { give back true }
     if name == "oni" { give back true }
+    if name == "io" { give back true }
     give back name == "ByteBuffer" or name == "List" or name == "fs" or name == "math" or name == "process" or name == "shape" or name == "tcp" or name == "time" or name == "ui" or name == "word_builder"
 }
 
@@ -1149,7 +1150,8 @@ task tc_io_builtin(name: word) -> bool {
 }
 
 task tc_builtin_call_type(name: word) -> word {
-    if tc_io_builtin(name) { give back "void" }
+    if name == "io::write" or name == "io::write_err" or name == "io::say_err" { give back "void" }
+    if name == "say_err" and tc_callable_entry(name) < 0 { give back "void" }
     if name.starts_with("ffi::") { give back ffi_builtin_ret(name) }
     if name == "oni::summon" { give back "int" }
     if name == "oni::resume" { give back "int" }
@@ -1360,7 +1362,8 @@ task tc_builtin_call_type(name: word) -> word {
 -- callers first use tc_builtin_call_type() to distinguish zero-arity builtins
 -- from unknown names.
 task tc_builtin_call_params(name: word) -> word {
-    if tc_io_builtin(name) { give back "word" }
+    if name == "io::write" or name == "io::write_err" or name == "io::say_err" { give back "word" }
+    if name == "say_err" and tc_callable_entry(name) < 0 { give back "word" }
     if name.starts_with("ffi::") and ffi_builtin_ret(name) != "" { give back ffi_builtin_params(name) }
     if name == "oni::summon" { give back "word,int" }
     if name == "oni::resume" { give back "int" }

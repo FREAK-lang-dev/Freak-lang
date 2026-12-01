@@ -728,7 +728,7 @@ task c_map_call(val: word) -> word {
     if tc_io_builtin(val) {
         if val == "io::write" { give back "freak_io_write" }
         if val == "io::write_err" { give back "freak_io_write_err" }
-        give back "freak_say_err"
+        if val == "io::say_err" or val == "say_err" { give back "freak_say_err" }
     }
     if val == "fs::read_checked" { give back "freak_fs_read_source_ticket" }
     if val.starts_with("fs::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
