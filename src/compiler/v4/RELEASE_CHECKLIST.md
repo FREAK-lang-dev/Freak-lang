@@ -763,6 +763,8 @@ Language surface V3 has:
 - [ ] **M** `foreshadow` / `payoff`
 - [ ] **S** `knowing this will hurt,` / `sadly` / `for science,` prefixes
 - [ ] **M** Anime operators `PLUS ULTRA`, `NAKAMA`, `FINAL FORM`, `TSUNDERE` (combined-token lexing open)
+- [ ] **M** Bitwise operators V3.5 gained after 0.16.0: `&`, `|`, `^`, `~`, `<<`, `>>` on int (Rust precedence: shifts below `+`/`-`, then `&`, `^`, `|`, all above comparisons; shift counts use the low six bits; `>>` is arithmetic), `&=` `|=` `^=` `<<=` `>>=`, and `0x` / `0b` integer literals with `_` separators. Infix `|` must not collide with closure pipes or `|>`, and `&&` / `||` keep the 'spelled and / or' diagnostic. V3.5 reference: `tests/v3_v35_language.py` case `bitwise_operators`
+- [ ] **S** Other V3.5 additions after 0.16.0: `{expr}` interpolation (V4 takes paths only), `word.byte_at(i)`, `word.code()`, `chr(code)`, `word.clone()`, `num.to_fixed(d)`, `io::write` / `io::write_err`, `fs::result_modified_ms`, and the "'x' is a FREAK keyword" diagnostic
 - [ ] **M** Annotations carried to codegen where V3 does
 - [ ] **M** `use module::{items}`, glob imports across files
 - [ ] **M** `launch` visibility in generated symbols
