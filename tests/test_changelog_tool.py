@@ -104,6 +104,31 @@ class FragmentTests(unittest.TestCase):
         finally:
             changelog.merged_prs_in_range, changelog.pr_files = saved
 
+    def test_infer_pr_uses_latest_addition_of_a_reused_slug(self):
+        frag = changelog.Fragment(path=changelog.FRAGMENT_DIR / "reused.md")
+        asked = []
+        saved = (changelog._run, changelog._gh_json)
+        changelog._run = lambda args: "newsha\noldsha\n"  # git log: newest first
+        changelog._gh_json = lambda path: asked.append(path) or [{"number": 9, "merged_at": "x"}]
+        try:
+            self.assertEqual(changelog.infer_pr(frag), 9)
+            self.assertIn("/commits/newsha/pulls", asked[0])
+        finally:
+            changelog._run, changelog._gh_json = saved
+
+    def test_audit_reads_every_page(self):
+        head = changelog._run(["git", "rev-parse", "HEAD"]).strip()
+        pages = [[{"number": n, "merged_at": None}] * 100 for n in range(6)]
+        pages.append([{"number": 77, "merged_at": "x", "merge_commit_sha": head}])
+        pages.append([])
+        saved = (changelog._gh_json, changelog._is_ancestor)
+        changelog._gh_json = lambda path: pages[int(path.rsplit("page=", 1)[1]) - 1]
+        changelog._is_ancestor = lambda sha, ref: ref == "HEAD"
+        try:
+            self.assertEqual([p["number"] for p in changelog.merged_prs_in_range(head, "HEAD")], [77])
+        finally:
+            changelog._gh_json, changelog._is_ancestor = saved
+
     def test_repository_fragments_are_valid(self):
         for frag in changelog.load_fragments():
             with self.subTest(fragment=frag.path.name):

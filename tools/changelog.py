@@ -209,13 +209,14 @@ def _gh_json(path: str):
 
 
 def infer_pr(frag: Fragment) -> int | None:
-    """PR that added the fragment: first commit adding it, then GitHub's commit->PR link."""
+    """PR that added the fragment: latest commit adding it, then GitHub's commit->PR link."""
     try:
         rel = frag.path.relative_to(ROOT).as_posix()
         shas = _run(["git", "log", "--diff-filter=A", "--format=%H", "--", rel]).split()
         if not shas:
             return None
-        pulls = _gh_json(f"repos/{REPO}/commits/{shas[-1]}/pulls")
+        # git log is newest first; a reused slug must map to its latest addition.
+        pulls = _gh_json(f"repos/{REPO}/commits/{shas[0]}/pulls")
         merged = [p["number"] for p in pulls if p.get("merged_at")]
         return merged[0] if merged else (pulls[0]["number"] if pulls else None)
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError):
@@ -233,13 +234,15 @@ def _is_ancestor(commit: str, ref: str) -> bool:
                      "(git fetch --unshallow origin) and try again.")
 
 
-def merged_prs_in_range(base: str, head: str, pages: int = 5) -> list[dict]:
+def merged_prs_in_range(base: str, head: str) -> list[dict]:
     for ref in (base, head):
         if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=ROOT,
                           capture_output=True).returncode != 0:
             raise SystemExit(f"cannot audit: {ref!r} is not a commit in this checkout")
     found = []
-    for page in range(1, pages + 1):
+    page = 0
+    while True:  # every closed PR: update order says nothing about the commit range
+        page += 1
         batch = _gh_json(f"repos/{REPO}/pulls?state=closed&base=main&sort=updated"
                          f"&direction=desc&per_page=100&page={page}")
         if not batch:
