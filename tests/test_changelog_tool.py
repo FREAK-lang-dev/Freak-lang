@@ -74,6 +74,27 @@ class FragmentTests(unittest.TestCase):
         self.assertEqual(changelog.needs_fragment([".github/workflows/ci.yml", "tests/x.py"]), [])
         self.assertEqual(changelog.needs_fragment(["std/json.fk", "docs/a.md"]), ["std/json.fk"])
 
+    def test_only_fragment_files_count_as_fragments(self):
+        self.assertTrue(changelog.is_fragment_path("changelog.d/bitwise.md"))
+        for path in ("changelog.d/README.md", "changelog.d/next.toml", "changelog.d/old/x.md", "docs/x.md"):
+            with self.subTest(path=path):
+                self.assertFalse(changelog.is_fragment_path(path))
+
+    def test_audit_ignores_planning_files(self):
+        prs = [{"number": 7, "title": "json", "labels": []}]
+        saved = (changelog.merged_prs_in_range, changelog.pr_files)
+        changelog.merged_prs_in_range = lambda base, head: prs
+        changelog.pr_files = lambda number: ["std/json.fk", "changelog.d/next.toml"]
+        try:
+            import io
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                changelog.main(["audit", "a", "b"])
+            self.assertIn("#7\tjson", buf.getvalue())
+        finally:
+            changelog.merged_prs_in_range, changelog.pr_files = saved
+
     def test_repository_fragments_are_valid(self):
         for frag in changelog.load_fragments():
             with self.subTest(fragment=frag.path.name):
