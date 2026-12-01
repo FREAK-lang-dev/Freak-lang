@@ -1570,13 +1570,13 @@ int64_t freak_http_server_next_request(int64_t server_ticket) {
     if(!oni && server->active) freak_http_fail("release the active request before accepting another");
     bool usable=!server->status && !freak_http_stopping(server);
     if(usable && !server->started && !freak_http_start(server)) { freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); if(!oni) server->active=ticket; freak_http_error(failed,500,"could not wait for HTTP connection"); return ticket; }
-    /* Poll (without waiting when work is queued) before every dispatch, so a
+    /* Poll (without waiting when work is queued) between dispatches, so a
        pipelining client cannot keep other connections from being accepted,
-       read, written or swept while its own requests keep the queue full. */
-    /* Inside an oni a dispatch only hands the request to another oni, so
-       requests queued since the last poll go out on credit: at most
-       FREAK_HTTP_DISPATCH_CREDIT of them before the next poll. A blocking
-       caller may spend any time on each request: it polls before every one. */
+       read, written or swept while its own requests keep the queue full.
+       A blocking caller may spend any time on each request: it polls before
+       every one. Inside an oni a dispatch only hands the request to another
+       oni, so requests queued since the last poll go out on credit: at most
+       FREAK_HTTP_DISPATCH_CREDIT of them before the next poll. */
     bool polled=false;
     for(;;) {
         if(server->status || freak_http_stopping(server)) {
@@ -1597,6 +1597,10 @@ int64_t freak_http_server_next_request(int64_t server_ticket) {
             if(!go_on) return freak_http_oni_cut_short(server);
             polled=false; continue;
         }
+        /* Credit spent with requests still queued: let the onis just handed
+           requests run first, so under load only about a credit's worth of
+           them (and their stacks) is alive at once. */
+        if(oni && server->ready_head && !server->dispatch_credit) { server->dispatch_credit=-1; freak_oni_sleep(0); if(freak_http_find_server(server_ticket)!=server) return freak_http_oni_server_gone(server_ticket); continue; }
 #if defined(FREAK_HTTP_EPOLL)
         /* Nothing queued, nothing to revisit, and no oni::poll since the
            poller was read to empty: any new readiness is still pending as
