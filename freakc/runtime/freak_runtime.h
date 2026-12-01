@@ -1346,6 +1346,7 @@ void freak_llvm_http_server_close(int64_t server);
 int64_t freak_http_server_next_request(int64_t server);
 int64_t freak_llvm_http_server_next_request(int64_t server);
 int64_t freak_http_server_request_status(int64_t request);
+int64_t freak_http_server_request_gone(int64_t request);
 int64_t freak_llvm_http_server_request_status(int64_t request);
 freak_word freak_http_server_request_error(int64_t request);
 int64_t freak_llvm_http_server_request_error(int64_t request);
