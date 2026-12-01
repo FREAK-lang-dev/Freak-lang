@@ -1148,6 +1148,8 @@ static int64_t freak_oni_fire_deadlines(int64_t now) {
 int64_t freak_oni_poll(int64_t timeout_ms) {
     if (freak_oni_inside()) freak_oni_fail("poll is only allowed from the main stack (the parade loop)");
     freak_oni_picks_since_poll = 0;
+    if (freak_oni_poll_hook) freak_oni_poll_hook();
+    freak_oni_poll_epoch += 1;
     int64_t now = freak_oni_now_ms();
     int64_t woken = freak_oni_fire_deadlines(now);
     if (woken > 0 || freak_oni_ready_live > 0) timeout_ms = 0;

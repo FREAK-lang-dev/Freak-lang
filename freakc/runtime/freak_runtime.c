@@ -1842,6 +1842,10 @@ static void freak_oni_after_fork(void);
 static int64_t freak_oni_self(void);
 static bool freak_oni_kick(int64_t slot);
 static bool freak_oni_cut_by_cancel(void);
+/* Bumped on every oni::poll; the hook runs first (the HTTP server sends the
+   output it held back for pipelined responses before the parade waits). */
+static uint64_t freak_oni_poll_epoch;
+static void (*freak_oni_poll_hook)(void);
 
 static _Noreturn void freak_system_runtime_fail(const char* message) {
     fprintf(stderr, "FREAK: %s\n", message);
