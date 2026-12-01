@@ -113,6 +113,12 @@ jobs:
             echo "LINK_FLAGS=" >> "$GITHUB_ENV"
           fi
 
+      - name: Stamp the exact release version into the build
+        shell: bash
+        # Sources between releases report the next patch as a prerelease
+        # (e.g. 0.16.1-dev); only the tagged build reports the release itself.
+        run: python -u tools/release_version.py stamp --tag "${RELEASE_TAG}"
+
       - name: Build V3 compiler (two current-source generations)
         shell: bash
         run: |
