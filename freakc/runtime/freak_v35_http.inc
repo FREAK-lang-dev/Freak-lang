@@ -69,6 +69,7 @@ typedef struct freak_http_server {
     freak_native_socket listener;
     int status,port,family,requested_port;
     int64_t active,ticket;
+    int last_ready; /* events the last epoll_wait returned (oni mode re-polls a full batch) */
     freak_http_limits limits;
     uint64_t keep_alive_ms; size_t keep_alive_requests,max_connections;
     /* Queued requests whose connection is gone (rejections, closed peers):
@@ -626,6 +627,7 @@ static void freak_http_become_child(freak_http_server *server,int index,pid_t pa
     server->listener_armed=false;
     /* A respawned worker resumes inside a running loop: give it its own. */
     if(!freak_http_poller_open(server) || !freak_http_listener_arm(server,true)) _exit(1); /* the parent respawns it */
+    freak_oni_after_fork();
 }
 static bool freak_http_spawn_worker(freak_http_server *server,int index) {
     fflush(NULL); pid_t parent=getpid(); pid_t child=fork();
@@ -1188,14 +1190,15 @@ static void freak_http_sweep(freak_http_server *server,uint64_t now) {
     freak_http_supervise(server,now);
 }
 /* One wait for readiness plus the resulting work. false: the poller failed. */
-static bool freak_http_poll_once(freak_http_server *server) {
+static bool freak_http_poll_once(freak_http_server *server,bool nowait) {
     uint64_t now=freak_command_now_ms();
     int timeout=server->conn_count?FREAK_HTTP_SWEEP_MS:50;
-    if(server->ready_head || server->hot) timeout=0;
+    if(server->ready_head || server->hot || nowait) timeout=0;
 #if defined(FREAK_HTTP_EPOLL)
     struct epoll_event events[FREAK_HTTP_EVENTS];
     int ready=epoll_wait(server->poller,events,FREAK_HTTP_EVENTS,timeout);
     if(ready<0 && errno!=EINTR) return false;
+    server->last_ready=ready;
     for(int i=0;i<ready;i++) {
         freak_http_conn *conn=events[i].data.ptr;
         if(!conn) { freak_http_accept(server); continue; }
@@ -1262,28 +1265,46 @@ static bool freak_http_poll_once(freak_http_server *server) {
     freak_http_bury(server);
     return true;
 }
+/* Inside an oni (hyakki), next_request parks the calling oni instead of
+   blocking the thread, and any number of requests may be out at once: each
+   can be answered from its own oni while this one accepts the next. */
+static bool freak_http_oni_wait(freak_http_server *server) {
+    if(server->ready_head || server->hot) return true;
+#if defined(FREAK_HTTP_EPOLL)
+    if(server->last_ready>=FREAK_HTTP_EVENTS) return true; /* more may be pending */
+    freak_oni_wait_socket((uint64_t)server->poller,false,server->conn_count?FREAK_HTTP_SWEEP_MS:50);
+#elif defined(FREAK_HTTP_KQUEUE)
+    freak_oni_wait_socket((uint64_t)server->poller,false,server->conn_count?FREAK_HTTP_SWEEP_MS:50);
+#else
+    freak_oni_sleep(1);
+#endif
+    return true;
+}
 int64_t freak_http_server_next_request(int64_t server_ticket) {
-    freak_http_server *server=freak_http_require_server(server_ticket); if(server->active) freak_http_fail("release the active request before accepting another");
+    freak_http_server *server=freak_http_require_server(server_ticket);
+    bool oni=freak_oni_hooked();
+    if(!oni && server->active) freak_http_fail("release the active request before accepting another");
     bool usable=!server->status && !freak_http_stopping(server);
-    if(usable && !server->started && !freak_http_start(server)) { freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); server->active=ticket; freak_http_error(failed,500,"could not wait for HTTP connection"); return ticket; }
+    if(usable && !server->started && !freak_http_start(server)) { freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); if(!oni) server->active=ticket; freak_http_error(failed,500,"could not wait for HTTP connection"); return ticket; }
     /* Poll (without waiting when work is queued) before every dispatch, so a
        pipelining client cannot keep other connections from being accepted,
        read, written or swept while its own requests keep the queue full. */
     bool polled=false;
     for(;;) {
         if(server->status || freak_http_stopping(server)) {
-            freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); server->active=ticket;
+            freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); if(!oni) server->active=ticket;
             freak_http_error(failed,503,server->status?"HTTP server is stopped or failed":"HTTP server stopped"); return ticket;
         }
         if(server->ready_head && polled) {
             freak_http_request *request=server->ready_head; server->ready_head=request->ready_next; if(!server->ready_head) server->ready_tail=NULL;
             if(!request->conn && server->detached_queued) server->detached_queued--;
-            int64_t ticket=freak_http_ticket_for(request); server->active=ticket;
+            int64_t ticket=freak_http_ticket_for(request); if(!oni) server->active=ticket;
             if(request->conn) { request->conn->state=FREAK_HTTP_CONN_APP; request->socket=request->conn->socket; }
             return ticket;
         }
-        if(!freak_http_poll_once(server)) {
-            freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); server->active=ticket;
+        if(oni && polled) freak_http_oni_wait(server);
+        if(!freak_http_poll_once(server,oni)) {
+            freak_http_request *failed=freak_http_new_request(server,NULL); int64_t ticket=freak_http_ticket_for(failed); if(!oni) server->active=ticket;
             freak_http_error(failed,500,"could not wait for HTTP connection"); return ticket;
         }
         polled=true;

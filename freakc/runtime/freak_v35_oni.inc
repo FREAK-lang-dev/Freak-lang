@@ -707,6 +707,26 @@ static int freak_oni_park(int kind, uint64_t socket, int64_t timeout_ms) {
     return oni->woke;
 }
 
+/* A forked child (an http_server worker) must not share the parent's
+   poller or run the parent's parked or queued oni: they wait on the parent's
+   sockets. Drop them all; only the running oni carries on. */
+static void freak_oni_after_fork(void) {
+#ifdef FREAK_ONI_EPOLL
+    if (freak_oni_epoll >= 0) { close(freak_oni_epoll); freak_oni_epoll = -1; }
+    for (int64_t i = 0; i < freak_oni_fd_capacity; i++) {
+        freak_oni_fds[i].reader = -1;
+        freak_oni_fds[i].writer = -1;
+        freak_oni_fds[i].events = 0;
+    }
+#endif
+    freak_oni_io_count = 0;
+    freak_oni_timer_count = 0;
+    freak_oni_deadline_parks = 0;
+    freak_oni_ready_head = 0;
+    freak_oni_ready_length = 0;
+    freak_oni_ready_live = 0;
+}
+
 /* ---- hooks used by tcp and time --------------------------------- */
 
 /* true when inside an oni: the caller should use the parking path. */

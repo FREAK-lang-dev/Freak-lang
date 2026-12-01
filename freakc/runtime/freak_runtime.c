@@ -1595,6 +1595,7 @@ static bool freak_oni_must_stop(void);
 static void freak_oni_sleep(int64_t ms);
 static void freak_oni_socket_closing(uint64_t socket);
 static void freak_oni_spend(void);
+static void freak_oni_after_fork(void);
 
 static _Noreturn void freak_system_runtime_fail(const char* message) {
     fprintf(stderr, "FREAK: %s\n", message);
