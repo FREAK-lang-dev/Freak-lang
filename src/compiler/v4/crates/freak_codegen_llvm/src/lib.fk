@@ -94,9 +94,16 @@ pilot v4_codegen_llvm_dyn_uses_memo = 0 - 1
 pilot v4_codegen_llvm_dyn_alloc_used: bool = false
 pilot v4_codegen_llvm_dyn_release_used: bool = false
 pilot v4_codegen_llvm_dyn_word_drop_used: bool = false
+-- The target triple while the C surface walker re-runs for a 32-bit target
+-- (v4_codegen_llvm_pointer_sized_target_error); "" otherwise.
+pilot v4_codegen_llvm_ptrsize_fence_triple = ""
+-- Shapes whose fields the pointer-sized fence already searched (",S,T,").
+pilot v4_codegen_llvm_ptrsize_shapes_seen = ","
 pilot v4_codegen_llvm_supplied_borrow = 0 - 1
 pilot v4_codegen_llvm_active_word_borrow = 0 - 1
 pilot v4_codegen_llvm_native_errors = 0
+-- Pointer-width facts sealed with the plan (see v4_codegen_llvm_ptrsize_seal).
+pilot v4_codegen_llvm_ptrsize_facts = 0
 pilot v4_codegen_llvm_diags = 0
 pilot v4_codegen_llvm_ready = 0
 
@@ -159,8 +166,9 @@ task v4_codegen_llvm_init() -> void {
     v4_codegen_llvm_word_runtime_lines = array_new()
     v4_codegen_llvm_shape_lines = array_new()
     v4_codegen_llvm_native_errors = array_new()
+    v4_codegen_llvm_ptrsize_facts = array_new()
     v4_codegen_llvm_diags = array_new()
-    if v4_codegen_llvm_files < 0 or v4_codegen_llvm_mirs < 0 or v4_codegen_llvm_panic_policies < 0 or v4_codegen_llvm_decl_names < 0 or v4_codegen_llvm_decl_symbols < 0 or v4_codegen_llvm_decl_links < 0 or v4_codegen_llvm_decl_abis < 0 or v4_codegen_llvm_decl_ccs < 0 or v4_codegen_llvm_decl_returns < 0 or v4_codegen_llvm_decl_params < 0 or v4_codegen_llvm_decl_lines < 0 or v4_codegen_llvm_call_bodies < 0 or v4_codegen_llvm_call_names < 0 or v4_codegen_llvm_call_symbols < 0 or v4_codegen_llvm_call_links < 0 or v4_codegen_llvm_call_abis < 0 or v4_codegen_llvm_call_ccs < 0 or v4_codegen_llvm_call_returns < 0 or v4_codegen_llvm_call_exprs < 0 or v4_codegen_llvm_call_lines < 0 or v4_codegen_llvm_body_names < 0 or v4_codegen_llvm_body_symbols < 0 or v4_codegen_llvm_body_lines < 0 or v4_codegen_llvm_word_global_lines < 0 or v4_codegen_llvm_native_entry_lines < 0 or v4_codegen_llvm_word_runtime_lines < 0 or v4_codegen_llvm_shape_lines < 0 or v4_codegen_llvm_native_errors < 0 or v4_codegen_llvm_diags < 0 {
+    if v4_codegen_llvm_files < 0 or v4_codegen_llvm_mirs < 0 or v4_codegen_llvm_panic_policies < 0 or v4_codegen_llvm_decl_names < 0 or v4_codegen_llvm_decl_symbols < 0 or v4_codegen_llvm_decl_links < 0 or v4_codegen_llvm_decl_abis < 0 or v4_codegen_llvm_decl_ccs < 0 or v4_codegen_llvm_decl_returns < 0 or v4_codegen_llvm_decl_params < 0 or v4_codegen_llvm_decl_lines < 0 or v4_codegen_llvm_call_bodies < 0 or v4_codegen_llvm_call_names < 0 or v4_codegen_llvm_call_symbols < 0 or v4_codegen_llvm_call_links < 0 or v4_codegen_llvm_call_abis < 0 or v4_codegen_llvm_call_ccs < 0 or v4_codegen_llvm_call_returns < 0 or v4_codegen_llvm_call_exprs < 0 or v4_codegen_llvm_call_lines < 0 or v4_codegen_llvm_body_names < 0 or v4_codegen_llvm_body_symbols < 0 or v4_codegen_llvm_body_lines < 0 or v4_codegen_llvm_word_global_lines < 0 or v4_codegen_llvm_native_entry_lines < 0 or v4_codegen_llvm_word_runtime_lines < 0 or v4_codegen_llvm_shape_lines < 0 or v4_codegen_llvm_native_errors < 0 or v4_codegen_llvm_ptrsize_facts < 0 or v4_codegen_llvm_diags < 0 {
         array_release(v4_codegen_llvm_files)
         v4_codegen_llvm_files = -1
         array_release(v4_codegen_llvm_mirs)
@@ -217,6 +225,8 @@ task v4_codegen_llvm_init() -> void {
         v4_codegen_llvm_shape_lines = -1
         array_release(v4_codegen_llvm_native_errors)
         v4_codegen_llvm_native_errors = -1
+        array_release(v4_codegen_llvm_ptrsize_facts)
+        v4_codegen_llvm_ptrsize_facts = -1
         array_release(v4_codegen_llvm_diags)
         v4_codegen_llvm_diags = -1
         give back
@@ -323,8 +333,9 @@ task v4_codegen_llvm_file_new_with_panic(file_id: int, mir_id: int, policy: word
     pilot staged_word_runtime_lines = v4_codegen_llvm_stage_column(v4_codegen_llvm_word_runtime_lines, "")
     pilot staged_shape_lines = v4_codegen_llvm_stage_column(v4_codegen_llvm_shape_lines, "")
     pilot staged_native_errors = v4_codegen_llvm_stage_column(v4_codegen_llvm_native_errors, "")
+    pilot staged_ptrsize_facts = v4_codegen_llvm_stage_column(v4_codegen_llvm_ptrsize_facts, "")
     pilot staged_diags = v4_codegen_llvm_stage_column(v4_codegen_llvm_diags, word_from_int(child_diags))
-    if staged_files < 0 or staged_mirs < 0 or staged_panic_policies < 0 or staged_decl_names < 0 or staged_decl_symbols < 0 or staged_decl_links < 0 or staged_decl_abis < 0 or staged_decl_ccs < 0 or staged_decl_returns < 0 or staged_decl_params < 0 or staged_decl_lines < 0 or staged_call_bodies < 0 or staged_call_names < 0 or staged_call_symbols < 0 or staged_call_links < 0 or staged_call_abis < 0 or staged_call_ccs < 0 or staged_call_returns < 0 or staged_call_exprs < 0 or staged_call_lines < 0 or staged_body_names < 0 or staged_body_symbols < 0 or staged_body_lines < 0 or staged_word_global_lines < 0 or staged_native_entry_lines < 0 or staged_word_runtime_lines < 0 or staged_shape_lines < 0 or staged_native_errors < 0 or staged_diags < 0 {
+    if staged_files < 0 or staged_mirs < 0 or staged_panic_policies < 0 or staged_decl_names < 0 or staged_decl_symbols < 0 or staged_decl_links < 0 or staged_decl_abis < 0 or staged_decl_ccs < 0 or staged_decl_returns < 0 or staged_decl_params < 0 or staged_decl_lines < 0 or staged_call_bodies < 0 or staged_call_names < 0 or staged_call_symbols < 0 or staged_call_links < 0 or staged_call_abis < 0 or staged_call_ccs < 0 or staged_call_returns < 0 or staged_call_exprs < 0 or staged_call_lines < 0 or staged_body_names < 0 or staged_body_symbols < 0 or staged_body_lines < 0 or staged_word_global_lines < 0 or staged_native_entry_lines < 0 or staged_word_runtime_lines < 0 or staged_shape_lines < 0 or staged_native_errors < 0 or staged_ptrsize_facts < 0 or staged_diags < 0 {
         array_release(staged_files)
         array_release(staged_mirs)
         array_release(staged_panic_policies)
@@ -353,6 +364,7 @@ task v4_codegen_llvm_file_new_with_panic(file_id: int, mir_id: int, policy: word
         array_release(staged_word_runtime_lines)
         array_release(staged_shape_lines)
         array_release(staged_native_errors)
+        array_release(staged_ptrsize_facts)
         array_release(staged_diags)
         array_release(child_decl_names)
         array_release(child_decl_symbols)
@@ -433,6 +445,8 @@ task v4_codegen_llvm_file_new_with_panic(file_id: int, mir_id: int, policy: word
     v4_codegen_llvm_shape_lines = staged_shape_lines
     pilot old_native_errors = v4_codegen_llvm_native_errors
     v4_codegen_llvm_native_errors = staged_native_errors
+    pilot old_ptrsize_facts = v4_codegen_llvm_ptrsize_facts
+    v4_codegen_llvm_ptrsize_facts = staged_ptrsize_facts
     pilot old_diags = v4_codegen_llvm_diags
     v4_codegen_llvm_diags = staged_diags
     array_release(old_files)
@@ -463,6 +477,7 @@ task v4_codegen_llvm_file_new_with_panic(file_id: int, mir_id: int, policy: word
     array_release(old_word_runtime_lines)
     array_release(old_shape_lines)
     array_release(old_native_errors)
+    array_release(old_ptrsize_facts)
     array_release(old_diags)
     give back codegen_id
 }
@@ -1218,10 +1233,12 @@ task v4_codegen_llvm_c_width_target_error(codegen_id: int, target_spec: word) ->
 -- FREAK call sites use. Narrowing goes through the checked runtime helpers;
 -- the C result widens by the C type's signedness.
 task v4_codegen_llvm_c_width_module_lines(codegen_id: int, decl_id: int, target_spec: word) -> word {
+    give back v4_codegen_llvm_c_width_module_lines_for(codegen_id, decl_id, target_spec, v4_codegen_llvm_decl_return(codegen_id, decl_id), v4_codegen_llvm_decl_params(codegen_id, decl_id))
+}
+
+task v4_codegen_llvm_c_width_module_lines_for(codegen_id: int, decl_id: int, target_spec: word, ret: word, params_text: word) -> word {
     pilot cc = v4_codegen_llvm_decl_cc(codegen_id, decl_id)
     pilot symbol = v4_codegen_llvm_decl_symbol(codegen_id, decl_id)
-    pilot ret = v4_codegen_llvm_decl_return(codegen_id, decl_id)
-    pilot params_text = v4_codegen_llvm_decl_params(codegen_id, decl_id)
     pilot suffix = v4_codegen_llvm_ffi_call_suffix(v4_codegen_llvm_decl_abi(codegen_id, decl_id))
     pilot line = v4_codegen_llvm_decl_line(codegen_id, decl_id)
     pilot noreturn: bool = v4_slice(line, line.length() - 9, line.length()) == " noreturn"
@@ -4605,6 +4622,11 @@ task v4_codegen_llvm_c_surface_is_hash_collection(ty_id: int, surface: word) -> 
 
 task v4_codegen_llvm_native_c_surface_error_depth(ty_id: int, surface: word, c_boundary: bool, direct: bool, depth: int) -> word {
     if depth > 32 { give back "native C ABI surface nesting exceeds supported depth" }
+    -- On a 32-bit target only a pointer-sized alias spelled at the top of a
+    -- position has a target-width lowering (the declaration shim); behind a
+    -- raw pointer, a user alias, an aggregate or a function type it would
+    -- keep TY's 64-bit carrier (a pointee would load and store 8 bytes).
+    if v4_codegen_llvm_ptrsize_fence_triple != "" and depth > 0 and v4_codegen_llvm_ptrsize_key(surface) != "" { give back "pointer-sized C integers behind a pointer, alias or aggregate are not yet supported on " + v4_codegen_llvm_ptrsize_fence_triple + ": " + surface }
     pilot alias_name = v4_ty_surface_ffi_alias_name(surface)
     -- Inside an extern function pointer type, a C width spelled directly
     -- (not through an alias or a pointee) is lowered by the C call plan and
@@ -4647,6 +4669,12 @@ task v4_codegen_llvm_native_c_surface_error_depth(ty_id: int, surface: word, c_b
         }
         give back ""
     }
+    -- A shape behind a pointer is laid out by C too: on a 32-bit target its
+    -- pointer-sized fields would keep TY's 64-bit carrier.
+    if v4_codegen_llvm_ptrsize_fence_triple != "" and depth > 0 {
+        pilot found = v4_codegen_llvm_ptrsize_shape_field_used(ty_id, surface, depth)
+        if found != "" { give back "pointer-sized C integers behind a pointer, alias or aggregate are not yet supported on " + v4_codegen_llvm_ptrsize_fence_triple + ": " + found }
+    }
     pilot alias_lookup = v4_ty_alias_lookup_type_from_surface_type(ty_id, surface)
     if alias_lookup != "" {
         pilot target = v4_ty_alias_target_type(ty_id, alias_lookup)
@@ -4655,6 +4683,45 @@ task v4_codegen_llvm_native_c_surface_error_depth(ty_id: int, surface: word, c_b
         give back v4_codegen_llvm_native_c_surface_error_depth(ty_id, target, c_boundary, false, depth + 1)
     }
     give back ""
+}
+
+-- The first pointer-sized alias spelled in a field of the shape named by
+-- surface (through tuples, fixed arrays, raw pointers, aliases and nested
+-- shapes), or "". Each shape is searched once per fenced walk, which also
+-- ends self-referential shapes.
+task v4_codegen_llvm_ptrsize_shape_field_used(ty_id: int, surface: word, depth: int) -> word {
+    pilot canonical = v4_ty_canonical_type(ty_id, surface)
+    pilot sig = v4_ty_shape_signature_id_for_name(ty_id, canonical)
+    if sig < 0 { give back "" }
+    if v4_codegen_llvm_ptrsize_shapes_seen.contains("," + canonical + ",") { give back "" }
+    v4_codegen_llvm_ptrsize_shapes_seen = v4_codegen_llvm_ptrsize_shapes_seen + canonical + ","
+    pilot field = 0
+    repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
+        pilot found = v4_codegen_llvm_ptrsize_surface_used(ty_id, v4_ty_shape_field_surface_type(ty_id, sig, field), depth + 1)
+        if found != "" { give back found }
+        field += 1
+    }
+    give back ""
+}
+
+task v4_codegen_llvm_ptrsize_surface_used(ty_id: int, surface: word, depth: int) -> word {
+    if depth > 32 or surface == "" or surface == v4_ty_unknown { give back "" }
+    if v4_codegen_llvm_ptrsize_key(surface) != "" { give back surface }
+    if v4_ty_is_surface_ffi_alias_type(surface) { give back "" }
+    if v4_ty_is_raw_pointer_type(surface) { give back v4_codegen_llvm_ptrsize_surface_used(ty_id, v4_ty_raw_pointer_target_type(surface), depth + 1) }
+    if v4_ty_is_fixed_array_type(surface) { give back v4_codegen_llvm_ptrsize_surface_used(ty_id, v4_ty_fixed_array_element_type(surface), depth + 1) }
+    if v4_ty_is_tuple_type(surface) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(surface) {
+            pilot found = v4_codegen_llvm_ptrsize_surface_used(ty_id, v4_ty_tuple_slot_type(surface, slot), depth + 1)
+            if found != "" { give back found }
+            slot += 1
+        }
+        give back ""
+    }
+    pilot alias_lookup = v4_ty_alias_lookup_type_from_surface_type(ty_id, surface)
+    if alias_lookup != "" { give back v4_codegen_llvm_ptrsize_surface_used(ty_id, v4_ty_alias_target_type(ty_id, alias_lookup), depth + 1) }
+    give back v4_codegen_llvm_ptrsize_shape_field_used(ty_id, surface, depth)
 }
 
 task v4_codegen_llvm_native_c_surface_error(ty_id: int, surface: word, c_boundary: bool) -> word {
@@ -4738,6 +4805,10 @@ task v4_codegen_llvm_native_c_width_error(mir_id: int, ty_id: int) -> word {
             if v4_mir_rvalue_kind(mir_id, body, rvalue) == v4_mir_rvalue_unary and v4_codegen_llvm_raw_mem_has_type_arg(v4_mir_rvalue_op(mir_id, body, rvalue)) {
                 pilot arg_surface = v4_ty_raw_mem_type_arg_surface(v4_mir_rvalue_text(mir_id, body, rvalue))
                 if arg_surface == v4_ty_unknown { give back "native raw memory type argument surface is unresolved" }
+                -- size_of/align_of/zeroed/null_ptr of a pointer-sized alias
+                -- would answer with TY's 64-bit carrier, not the target's C
+                -- layout, so a 32-bit target rejects it at the top level too.
+                if v4_codegen_llvm_ptrsize_fence_triple != "" and v4_codegen_llvm_ptrsize_key(arg_surface) != "" { give back "pointer-sized C integers as a raw memory type argument are not yet supported on " + v4_codegen_llvm_ptrsize_fence_triple + ": " + arg_surface }
                 pilot error = v4_codegen_llvm_native_c_surface_error(ty_id, arg_surface, false)
                 if error != "" { give back error }
             }
@@ -5582,6 +5653,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         if native_error == "" { native_error = v4_codegen_llvm_native_literal_symbol_error(codegen_id, mir_id) }
         if native_error == "" { native_error = v4_codegen_llvm_native_global_symbol_error(codegen_id, mir_id) }
         if native_error == "" { native_error = v4_codegen_llvm_native_c_width_error(mir_id, ty_id) }
+        if native_error == "" { array_set(v4_codegen_llvm_ptrsize_facts, codegen_id, v4_codegen_llvm_ptrsize_seal(codegen_id, mir_id, ty_id)) }
         pilot runtime = ""
         if owned_words { v4_codegen_llvm_map_types = v4_codegen_llvm_mir_map_types(mir_id, false) }
         if owned_words { v4_codegen_llvm_map_get_types = v4_codegen_llvm_mir_map_types(mir_id, true) }
@@ -7089,7 +7161,7 @@ task v4_codegen_llvm_list_globals() -> word {
 -- The helpers link libc's allocator under its C names, so a module with
 -- lists may not declare or define those symbols itself.
 task v4_codegen_llvm_list_symbol_error(codegen_id: int) -> word {
-    pilot reserved = ",@realloc,@free,@llvm.umul.with.overflow.i64,@\"llvm.umul.with.overflow.i64\","
+    pilot reserved = ",@realloc,@free,@llvm.umul.with.overflow.i64,@\"llvm.umul.with.overflow.i64\",@freak.libc.realloc,@\"freak.libc.realloc\","
     pilot body = 0
     repeat until body >= v4_codegen_llvm_body_count(codegen_id) {
         pilot symbol = v4_codegen_llvm_body_symbol(codegen_id, body)
@@ -7309,7 +7381,7 @@ task v4_codegen_llvm_raw_globals() -> word {
 -- allocates or frees raw memory may not declare or define those symbols.
 task v4_codegen_llvm_raw_symbol_error(codegen_id: int, alloc_used: bool) -> word {
     pilot reserved = ",@free,"
-    if alloc_used { reserved = ",@free,@calloc," }
+    if alloc_used { reserved = ",@free,@calloc,@freak.libc.calloc,@\"freak.libc.calloc\"," }
     pilot body = 0
     repeat until body >= v4_codegen_llvm_body_count(codegen_id) {
         pilot symbol = v4_codegen_llvm_body_symbol(codegen_id, body)
@@ -10894,9 +10966,278 @@ task v4_codegen_llvm_native_target_error(codegen_id: int, target_spec: word) -> 
     }
     native_error = v4_codegen_llvm_c_width_target_error(codegen_id, target_spec)
     if native_error != "" { give back native_error }
+    native_error = v4_codegen_llvm_pointer_sized_target_error(codegen_id, target_spec)
+    if native_error != "" { give back native_error }
     native_error = v4_codegen_llvm_c_call_target_error(codegen_id, target_spec)
     if native_error != "" { give back native_error }
     give back v4_codegen_llvm_shape_layout_error(array_get(v4_codegen_llvm_shape_lines, codegen_id), target_spec)
+}
+
+-- Pointer-sized std::ffi aliases (c_size, c_isize, usize, isize). TY carries
+-- them as 64-bit uint/int, which is the C width only where pointers are 64
+-- bits, so the target-neutral plan spells them as plain i64. On a 32-bit
+-- target (wasm32) module_text marks those plan positions with the c_size /
+-- c_isize C-width keys and the ordinary C-width shim narrows them (checked)
+-- and widens the result; FREAK call sites are pointed at the shim. Positions
+-- the shim cannot cover (variadic declarations, @extern_callback exports and
+-- references that are not direct calls) fail closed.
+task v4_codegen_llvm_ptrsize_key(surface: word) -> word {
+    pilot name = v4_ty_surface_ffi_alias_name(surface)
+    if name == "c_size" or name == "usize" { give back "c_size" }
+    if name == "c_isize" or name == "isize" { give back "c_isize" }
+    give back ""
+}
+
+-- Seal time only (MIR and TY are live): the extern declaration behind a
+-- plan row. A FREAK task spelling the same aliases keeps its own plan and
+-- may be used as a task value.
+task v4_codegen_llvm_ptrsize_signature(codegen_id: int, decl_id: int) -> int {
+    pilot mir_id = v4_codegen_llvm_file_mir_id(codegen_id)
+    if mir_id < 0 { give back 0 - 1 }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot sig = v4_ty_task_signature_id_for_name(ty_id, v4_codegen_llvm_decl_name(codegen_id, decl_id))
+    if sig < 0 or not v4_codegen_llvm_signature_is_extern_decl(ty_id, sig) { give back 0 - 1 }
+    give back sig
+}
+
+-- An extern function pointer type that spells a pointer-sized alias in its
+-- own signature, at any depth. Calls through such a pointer take the C call
+-- plan, which has no pointer-sized key, so they would keep the 64-bit plan
+-- type and trap on a 32-bit target.
+task v4_codegen_llvm_ptrsize_fn_type_used(type_text: word) -> bool {
+    if not v4_ty_is_surface_extern_function_pointer_type(type_text) { give back false }
+    pilot ret = v4_ty_function_type_return_text(type_text)
+    if v4_codegen_llvm_ptrsize_key(ret) != "" or v4_codegen_llvm_ptrsize_fn_type_used(ret) { give back true }
+    pilot param = 0
+    repeat until param >= v4_ty_function_type_fixed_param_count(type_text) {
+        pilot surface = v4_ty_function_type_param_surface(type_text, param)
+        if v4_codegen_llvm_ptrsize_key(surface) != "" or v4_codegen_llvm_ptrsize_fn_type_used(surface) { give back true }
+        param += 1
+    }
+    give back false
+}
+
+task v4_codegen_llvm_ptrsize_signature_fn_type_used(ty_id: int, sig: int) -> bool {
+    if v4_codegen_llvm_ptrsize_fn_type_used(v4_ty_signature_return_surface_type(ty_id, sig)) { give back true }
+    pilot param = 0
+    repeat until param >= v4_ty_signature_fixed_param_count(ty_id, sig) {
+        if v4_codegen_llvm_ptrsize_fn_type_used(v4_ty_signature_param_surface_type(ty_id, sig, param)) { give back true }
+        param += 1
+    }
+    give back false
+}
+
+task v4_codegen_llvm_ptrsize_signature_used(ty_id: int, sig: int) -> bool {
+    if v4_codegen_llvm_ptrsize_key(v4_ty_signature_return_surface_type(ty_id, sig)) != "" { give back true }
+    pilot param = 0
+    repeat until param >= v4_ty_signature_fixed_param_count(ty_id, sig) {
+        if v4_codegen_llvm_ptrsize_key(v4_ty_signature_param_surface_type(ty_id, sig, param)) != "" { give back true }
+        param += 1
+    }
+    give back false
+}
+
+-- The plan return with a virtual marker, or "" when it stays as planned.
+task v4_codegen_llvm_ptrsize_seal_return(codegen_id: int, decl_id: int) -> word {
+    pilot sig = v4_codegen_llvm_ptrsize_signature(codegen_id, decl_id)
+    if sig < 0 { give back "" }
+    pilot ty_id = v4_mir_ty_id(v4_codegen_llvm_file_mir_id(codegen_id))
+    pilot key = v4_codegen_llvm_ptrsize_key(v4_ty_signature_return_surface_type(ty_id, sig))
+    if key == "" or v4_codegen_llvm_decl_return(codegen_id, decl_id) != "i64" { give back "" }
+    give back "$R." + key + "$"
+}
+
+-- The plan parameter list with virtual markers, or "" when none applies.
+task v4_codegen_llvm_ptrsize_seal_params(codegen_id: int, decl_id: int) -> word {
+    pilot sig = v4_codegen_llvm_ptrsize_signature(codegen_id, decl_id)
+    if sig < 0 { give back "" }
+    pilot ty_id = v4_mir_ty_id(v4_codegen_llvm_file_mir_id(codegen_id))
+    pilot params_text = v4_codegen_llvm_decl_params(codegen_id, decl_id)
+    pilot out = ""
+    pilot changed: bool = false
+    pilot index = 0
+    pilot start = 0
+    repeat until start >= params_text.length() {
+        pilot stop = v4_codegen_llvm_c_width_part_end(params_text, start)
+        pilot part = v4_slice(params_text, start, stop)
+        if index < v4_ty_signature_fixed_param_count(ty_id, sig) {
+            pilot key = v4_codegen_llvm_ptrsize_key(v4_ty_signature_param_surface_type(ty_id, sig, index))
+            if key != "" and part == "i64" {
+                part = "$P." + key + "$"
+                changed = true
+            }
+        }
+        if index > 0 { out = out + ", " }
+        out = out + part
+        index += 1
+        start = stop + 2
+    }
+    if not changed { give back "" }
+    give back out
+}
+
+task v4_codegen_llvm_ptrsize_symbol_char(ch: word) -> bool {
+    give back ch != "" and ch != "(" and (v4_codegen_llvm_is_symbol_char(ch) or ch == "\"")
+}
+
+-- A shimmed declaration may only be called directly: any other reference
+-- to its symbol would still see the 64-bit plan type.
+task v4_codegen_llvm_ptrsize_reference_error(codegen_id: int, symbol: word) -> word {
+    pilot body_id = 0
+    repeat until body_id >= v4_codegen_llvm_body_count(codegen_id) {
+        pilot text = v4_codegen_llvm_body_line(codegen_id, body_id)
+        pilot at = v4_index_of_from(text, "@", 0)
+        repeat until at < 0 {
+            if v4_slice(text, at, at + symbol.length()) == symbol {
+                pilot next = text.char_at(at + symbol.length())
+                if next != "(" and not v4_codegen_llvm_ptrsize_symbol_char(next) { give back "pointer-sized C integers at a C boundary need a direct call on this target: " + symbol }
+            }
+            at = v4_index_of_from(text, "@", at + 1)
+        }
+        body_id += 1
+    }
+    give back ""
+}
+
+-- The first error a 32-bit target raises for this module, with triple in
+-- its text; seal time only.
+task v4_codegen_llvm_ptrsize_seal_error(codegen_id: int, mir_id: int, ty_id: int, triple: word) -> word {
+    pilot sig = 0
+    repeat until sig >= v4_ty_signature_count(ty_id) {
+        if v4_ty_signature_call_abi(ty_id, sig) != "" or v4_ty_signature_has_extern_callback(ty_id, sig) {
+            if v4_codegen_llvm_ptrsize_signature_used(ty_id, sig) {
+                pilot direct: bool = v4_codegen_llvm_signature_is_extern_decl(ty_id, sig) and not v4_ty_signature_is_variadic(ty_id, sig)
+                if not direct { give back "pointer-sized C integers at this C boundary are not yet supported on " + triple + ": " + v4_ty_signature_name(ty_id, sig) }
+            }
+        }
+        if v4_codegen_llvm_ptrsize_signature_fn_type_used(ty_id, sig) { give back "pointer-sized C integers in a C function pointer type are not yet supported on " + triple + ": " + v4_ty_signature_name(ty_id, sig) }
+        sig += 1
+    }
+    pilot body_id = 0
+    repeat until body_id >= v4_mir_body_count(mir_id) {
+        pilot found: bool = false
+        pilot local_id = 0
+        repeat until found or local_id >= v4_mir_body_local_count(mir_id, body_id) {
+            found = v4_codegen_llvm_ptrsize_fn_type_used(v4_mir_local_ty(mir_id, body_id, local_id))
+            local_id += 1
+        }
+        pilot rvalue_id = 0
+        repeat until found or rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) {
+            found = v4_codegen_llvm_ptrsize_fn_type_used(v4_mir_rvalue_ty(mir_id, body_id, rvalue_id))
+            rvalue_id += 1
+        }
+        if found { give back "pointer-sized C integers in a C function pointer type are not yet supported on " + triple + ": " + v4_mir_body_name(mir_id, body_id) }
+        body_id += 1
+    }
+    -- Re-walk every spelled surface (signatures, impl methods, local
+    -- annotations, pointer casts) with the pointer-sized fence on.
+    v4_codegen_llvm_ptrsize_fence_triple = triple
+    v4_codegen_llvm_ptrsize_shapes_seen = ","
+    pilot surface_error = v4_codegen_llvm_native_c_width_error(mir_id, ty_id)
+    v4_codegen_llvm_ptrsize_fence_triple = ""
+    if surface_error != "" { give back surface_error }
+    pilot decl_id = 0
+    repeat until decl_id >= v4_codegen_llvm_decl_count(codegen_id) {
+        if v4_codegen_llvm_ptrsize_seal_params(codegen_id, decl_id) != "" or v4_codegen_llvm_ptrsize_seal_return(codegen_id, decl_id) != "" {
+            pilot error = v4_codegen_llvm_ptrsize_reference_error(codegen_id, v4_codegen_llvm_decl_symbol(codegen_id, decl_id))
+            if error != "" { give back error }
+        }
+        decl_id += 1
+    }
+    give back ""
+}
+
+-- Pointer-width facts are sealed with the plan, because module queries
+-- must not consult MIR or TY (their IDs may be reused). The facts are target
+-- independent: line 0 is the 32-bit error with "$TARGET$" for the triple,
+-- then "<decl>|<params>|<return>" for each declaration that gets markers.
+task v4_codegen_llvm_ptrsize_seal(codegen_id: int, mir_id: int, ty_id: int) -> word {
+    pilot out = v4_codegen_llvm_ptrsize_seal_error(codegen_id, mir_id, ty_id, "$TARGET$")
+    pilot decl_id = 0
+    repeat until decl_id >= v4_codegen_llvm_decl_count(codegen_id) {
+        pilot params = v4_codegen_llvm_ptrsize_seal_params(codegen_id, decl_id)
+        pilot ret = v4_codegen_llvm_ptrsize_seal_return(codegen_id, decl_id)
+        if params != "" or ret != "" { out = out + "\n" + word_from_int(decl_id) + "|" + params + "|" + ret }
+        decl_id += 1
+    }
+    give back out
+}
+
+task v4_codegen_llvm_ptrsize_fact(codegen_id: int, decl_id: int, part: int) -> word {
+    if codegen_id < 0 or codegen_id >= array_len(v4_codegen_llvm_ptrsize_facts) { give back "" }
+    pilot facts: word = array_get(v4_codegen_llvm_ptrsize_facts, codegen_id)
+    pilot key = word_from_int(decl_id) + "|"
+    pilot at = v4_index_of_from(facts, "\n", 0)
+    repeat until at < 0 {
+        pilot start = at + 1
+        pilot stop = v4_index_of_from(facts, "\n", start)
+        pilot line_end = stop
+        if line_end < 0 { line_end = facts.length() }
+        if v4_slice(facts, start, start + key.length()) == key {
+            pilot bar = v4_index_of_from(facts, "|", start + key.length())
+            if part == 0 { give back v4_slice(facts, start + key.length(), bar) }
+            give back v4_slice(facts, bar + 1, line_end)
+        }
+        at = stop
+    }
+    give back ""
+}
+
+-- The sealed plan parameter list with virtual markers, or "".
+task v4_codegen_llvm_ptrsize_params(codegen_id: int, decl_id: int) -> word {
+    give back v4_codegen_llvm_ptrsize_fact(codegen_id, decl_id, 0)
+}
+
+-- The sealed plan return with a virtual marker, or "".
+task v4_codegen_llvm_ptrsize_return(codegen_id: int, decl_id: int) -> word {
+    give back v4_codegen_llvm_ptrsize_fact(codegen_id, decl_id, 1)
+}
+
+task v4_codegen_llvm_pointer_sized_target_error(codegen_id: int, target_spec: word) -> word {
+    if v4_target_spec_pointer_width(target_spec) == 64 { give back "" }
+    if codegen_id < 0 or codegen_id >= array_len(v4_codegen_llvm_ptrsize_facts) { give back "" }
+    pilot facts: word = array_get(v4_codegen_llvm_ptrsize_facts, codegen_id)
+    pilot stop = v4_index_of_from(facts, "\n", 0)
+    if stop < 0 { stop = facts.length() }
+    pilot error = v4_slice(facts, 0, stop)
+    if error != "" { give back v4_codegen_llvm_replace_all(error, "$TARGET$", v4_target_spec_triple(target_spec)) }
+    -- No declaration carries a marker: every duplicate already matched.
+    if stop >= facts.length() { give back "" }
+    give back v4_codegen_llvm_ptrsize_duplicate_error(codegen_id, target_spec)
+}
+
+-- The parameter list or return a declaration lowers to on a 32-bit target.
+task v4_codegen_llvm_ptrsize_effective(codegen_id: int, decl_id: int, part: int) -> word {
+    pilot params = v4_codegen_llvm_decl_params(codegen_id, decl_id)
+    pilot sealed = ""
+    if not params.contains("...") { sealed = v4_codegen_llvm_ptrsize_fact(codegen_id, decl_id, part) }
+    if sealed != "" { give back sealed }
+    if part == 0 { give back params }
+    give back v4_codegen_llvm_decl_return(codegen_id, decl_id)
+}
+
+-- Module output keeps only the first declaration of a symbol, so every
+-- duplicate must agree with it at the target's pointer width too. The
+-- generic symbol check already compared the 64-bit spellings.
+task v4_codegen_llvm_ptrsize_duplicate_error(codegen_id: int, target_spec: word) -> word {
+    pilot index = v4_codegen_llvm_decl_symbol_index_new(codegen_id)
+    pilot error = ""
+    pilot decl_id = 0
+    repeat until decl_id >= v4_codegen_llvm_decl_count(codegen_id) or error != "" {
+        if v4_codegen_llvm_decl_line(codegen_id, decl_id).starts_with("declare ") {
+            pilot symbol = v4_codegen_llvm_decl_symbol(codegen_id, decl_id)
+            pilot first = 0 - 1
+            if index >= 0 { first = v4_codegen_llvm_decl_symbol_index_lookup(codegen_id, index, symbol) } else { first = v4_codegen_llvm_decl_symbol_previous(codegen_id, decl_id) }
+            if first >= 0 and first != decl_id {
+                if v4_codegen_llvm_ptrsize_effective(codegen_id, first, 0) != v4_codegen_llvm_ptrsize_effective(codegen_id, decl_id, 0) or v4_codegen_llvm_ptrsize_effective(codegen_id, first, 1) != v4_codegen_llvm_ptrsize_effective(codegen_id, decl_id, 1) {
+                    error = "native declaration symbol has incompatible signatures on " + v4_target_spec_triple(target_spec) + ": " + symbol
+                }
+            }
+        }
+        decl_id += 1
+    }
+    if index >= 0 { array_release(index) }
+    give back error
 }
 
 task v4_codegen_llvm_runtime_symbol_error(codegen_id: int, symbol: word, params: word) -> word {
@@ -10970,6 +11311,75 @@ task v4_codegen_llvm_global_release_lines(mir_id: int) -> word {
     give back out
 }
 
+-- Direct calls to a declaration that got a pointer-width shim call the shim.
+task v4_codegen_llvm_ptrsize_redirect(text: word, symbols: word) -> word {
+    if symbols == "" { give back text }
+    pilot out = text
+    pilot start = 0
+    repeat until start >= symbols.length() {
+        pilot stop = v4_index_of_from(symbols, "\n", start)
+        pilot symbol = v4_slice(symbols, start, stop)
+        out = v4_codegen_llvm_replace_all(out, " " + symbol + "(", " " + v4_codegen_llvm_c_width_shim_symbol(symbol) + "(")
+        start = stop + 1
+    }
+    give back out
+}
+
+-- The list helpers call libc realloc with an i64 size, which is size_t on
+-- every 64-bit target. A 32-bit target declares realloc with its own size_t
+-- and reaches it through a private helper that answers null (the helpers'
+-- out-of-memory panic) for a request size_t cannot hold, so a large i64
+-- size never wraps into a small allocation.
+task v4_codegen_llvm_size_t_resolve(text: word, target_spec: word) -> word {
+    pilot width = v4_target_spec_pointer_width(target_spec)
+    if width == 64 { give back text }
+    pilot size_t = "i" + word_from_int(width)
+    pilot limit = "4294967295"
+    pilot out = text
+    pilot decl = "declare ptr @realloc(ptr, i64)\n"
+    if out.contains(decl) {
+        pilot helper = "declare ptr @realloc(ptr, " + size_t + ")\n"
+        helper = helper + "define internal ptr @freak.libc.realloc(ptr %p, i64 %n) " + "{" + "\nentry:\n"
+        helper = helper + "  %big = icmp ugt i64 %n, " + limit + "\n  br i1 %big, label %none, label %ask\nnone:\n  ret ptr null\nask:\n"
+        helper = helper + "  %size = trunc i64 %n to " + size_t + "\n  %got = call ptr @realloc(ptr %p, " + size_t + " %size)\n  ret ptr %got\n" + "}" + "\n"
+        -- Calls first: the helper's own call must keep reaching libc.
+        out = v4_codegen_llvm_replace_all(v4_codegen_llvm_replace_all(out, "call ptr @realloc(ptr ", "call ptr @freak.libc.realloc(ptr "), decl, helper)
+    }
+    -- Raw alloc asks calloc(1, bytes); a count or size size_t cannot hold
+    -- answers null, which the alloc helper reports as a failed allocation.
+    decl = "declare ptr @calloc(i64, i64)\n"
+    if out.contains(decl) {
+        pilot helper = "declare ptr @calloc(" + size_t + ", " + size_t + ")\n"
+        helper = helper + "define internal ptr @freak.libc.calloc(i64 %c, i64 %n) " + "{" + "\nentry:\n"
+        helper = helper + "  %bigc = icmp ugt i64 %c, " + limit + "\n  %bign = icmp ugt i64 %n, " + limit + "\n  %big = or i1 %bigc, %bign\n"
+        helper = helper + "  br i1 %big, label %none, label %ask\nnone:\n  ret ptr null\nask:\n"
+        helper = helper + "  %count = trunc i64 %c to " + size_t + "\n  %size = trunc i64 %n to " + size_t + "\n"
+        helper = helper + "  %got = call ptr @calloc(" + size_t + " %count, " + size_t + " %size)\n  ret ptr %got\n" + "}" + "\n"
+        out = v4_codegen_llvm_replace_all(v4_codegen_llvm_replace_all(out, "call ptr @calloc(i64 ", "call ptr @freak.libc.calloc(i64 "), decl, helper)
+    }
+    give back out
+}
+
+task v4_codegen_llvm_replace_all(text: word, needle: word, replacement: word) -> word {
+    if needle == "" or not text.contains(needle) { give back text }
+    pilot first = needle.char_at(0)
+    pilot parts = v4_codegen_llvm_fragment_new()
+    pilot emitted = 0
+    pilot at = v4_index_of_from(text, first, 0)
+    repeat until at < 0 {
+        if v4_slice(text, at, at + needle.length()) == needle {
+            v4_codegen_llvm_fragment_push(parts, v4_slice(text, emitted, at))
+            v4_codegen_llvm_fragment_push(parts, replacement)
+            emitted = at + needle.length()
+            at = v4_index_of_from(text, first, emitted)
+        } else {
+            at = v4_index_of_from(text, first, at + 1)
+        }
+    }
+    v4_codegen_llvm_fragment_push(parts, v4_slice(text, emitted, text.length()))
+    give back v4_codegen_llvm_fragment_finish(parts)
+}
+
 -- Target selection stays explicit. Definition headers in the declaration plan
 -- are metadata; only external declarations and complete bodies enter a module.
 task v4_codegen_llvm_module_text(codegen_id: int, target_spec: word) -> word {
@@ -10987,9 +11397,11 @@ task v4_codegen_llvm_module_text(codegen_id: int, target_spec: word) -> word {
         v4_codegen_llvm_fragment_push(parts, globals)
     }
     v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_shape_module_lines(array_get(v4_codegen_llvm_shape_lines, codegen_id), target_spec))
-    v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_runtime_attributes(v4_codegen_llvm_dyn_resolve(array_get(v4_codegen_llvm_word_runtime_lines, codegen_id), array_get(v4_codegen_llvm_shape_lines, codegen_id), target_spec)))
+    v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_size_t_resolve(v4_codegen_llvm_runtime_attributes(v4_codegen_llvm_dyn_resolve(array_get(v4_codegen_llvm_word_runtime_lines, codegen_id), array_get(v4_codegen_llvm_shape_lines, codegen_id), target_spec)), target_spec))
     pilot declaration_index = v4_codegen_llvm_decl_symbol_index_new(codegen_id)
     pilot c_width_used: bool = false
+    pilot narrow_pointers: bool = v4_target_spec_pointer_width(target_spec) != 64
+    pilot redirected = ""
     pilot word_bytes_declared: bool = false
     pilot decl_id = 0
     repeat until decl_id >= v4_codegen_llvm_decl_count(codegen_id) {
@@ -11004,7 +11416,26 @@ task v4_codegen_llvm_module_text(codegen_id: int, target_spec: word) -> word {
             }
         }
         if v4_codegen_llvm_starts_with(line, "declare ") and not supplied and first == decl_id {
-            if v4_codegen_llvm_decl_has_c_width(codegen_id, decl_id) and v4_codegen_llvm_decl_params(codegen_id, decl_id).contains("...") {
+            pilot ptr_params = ""
+            pilot ptr_ret = ""
+            if narrow_pointers and not v4_codegen_llvm_decl_params(codegen_id, decl_id).contains("...") {
+                ptr_params = v4_codegen_llvm_ptrsize_params(codegen_id, decl_id)
+                ptr_ret = v4_codegen_llvm_ptrsize_return(codegen_id, decl_id)
+            }
+            if ptr_params != "" or ptr_ret != "" {
+                if ptr_params == "" { ptr_params = v4_codegen_llvm_decl_params(codegen_id, decl_id) }
+                if ptr_ret == "" { ptr_ret = v4_codegen_llvm_decl_return(codegen_id, decl_id) }
+                if not c_width_used { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_c_width_runtime_declarations()) }
+                c_width_used = true
+                pilot ptr_runtime_lines: word = array_get(v4_codegen_llvm_word_runtime_lines, codegen_id)
+                if not word_bytes_declared and ptr_params.contains("$W$") and not ptr_runtime_lines.contains("@freak_v4_word_bytes(") {
+                    v4_codegen_llvm_fragment_push(parts, "declare i64 @freak_v4_word_bytes(i64) readonly nounwind\n")
+                    word_bytes_declared = true
+                }
+                v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_c_width_module_lines_for(codegen_id, decl_id, target_spec, ptr_ret, ptr_params))
+                -- A C-width declaration's call sites already call its shim.
+                if not v4_codegen_llvm_decl_has_c_width(codegen_id, decl_id) { redirected = redirected + v4_codegen_llvm_decl_symbol(codegen_id, decl_id) + "\n" }
+            } else if v4_codegen_llvm_decl_has_c_width(codegen_id, decl_id) and v4_codegen_llvm_decl_params(codegen_id, decl_id).contains("...") {
                 -- Variadic: no shim; call sites use the C call plan.
                 v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_c_width_resolve_text(line, target_spec))
                 v4_codegen_llvm_fragment_push(parts, "\n")
@@ -11029,7 +11460,7 @@ task v4_codegen_llvm_module_text(codegen_id: int, target_spec: word) -> word {
     pilot helpers_used: bool = false
     pilot body_id = 0
     repeat until body_id >= v4_codegen_llvm_body_count(codegen_id) {
-        pilot body_text = v4_codegen_llvm_body_line(codegen_id, body_id)
+        pilot body_text = v4_codegen_llvm_ptrsize_redirect(v4_codegen_llvm_body_line(codegen_id, body_id), redirected)
         if body_text.contains("@freak.cabi.narrow.") or body_text.contains("@freak.cabi.widen.") { helpers_used = true }
         v4_codegen_llvm_fragment_push(parts, "\n")
         v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_abi_resolve(v4_codegen_llvm_c_width_resolve_text(body_text, target_spec), array_get(v4_codegen_llvm_shape_lines, codegen_id), target_spec))
