@@ -1076,7 +1076,7 @@ task llvm_map_call_name(val: word) -> word {
     if tc_io_builtin(val) {
         if val == "io::write" { give back "@freak_llvm_io_write" }
         if val == "io::write_err" { give back "@freak_llvm_io_write_err" }
-        give back "@freak_llvm_say_err"
+        if val == "io::say_err" or val == "say_err" { give back "@freak_llvm_say_err" }
     }
     if val == "freak_word_compare" and emt_is_extern(val) { give back "@freak_llvm_word_compare" }
     if val == "fs::read" { give back "@freak_llvm_fs_read_native" }
