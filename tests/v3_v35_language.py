@@ -128,9 +128,42 @@ POSITIVE = {
         'task main() { pilot total = 0; repeat 2000000 times with i { total += 1; } say total; }\n',
         "2000000\n",
     ),
+    "bitwise_operators": (
+        'task main() {\n'
+        '    pilot a = 12; pilot b = 0b1010;\n'
+        '    say a & b; say a | b; say a ^ b; say ~a;\n'
+        '    say 1 << 4; say 0 - 16 >> 2; say 1 << 65;\n'
+        '    say a & 1 == 0; say 1 + 2 << 1; say 0xFF_FF;\n'
+        '    pilot mut crc = 255; crc ^= 15; crc <<= 2; crc >>= 1; crc &= 0xFF; crc |= 1; say crc;\n'
+        '    pilot xs: List<int> = [1, 2]; say xs[0] | xs[1];\n'
+        '    if a > b and a & 4 == 4 { say "and"; }\n'
+        '}\n',
+        "8\n14\n6\n-13\n16\n-4\n2\ntrue\n6\n65535\n225\n3\nand\n",
+    ),
+    "byte_values_and_codes": (
+        'task main() { pilot s = "A\u00e9"; say s.byte_at(0); say s.byte_at(1); say s.byte_at(9); '
+        'say "\u263a".code(); say "".code(); say chr(65) + chr(0x263A); }\n',
+        "65\n195\n-1\n9786\n-1\nA\u263a\n",
+    ),
+    "interpolated_expressions": (
+        'task luck(n: int) -> word { give back "lucky" + n.to_word(); }\n'
+        'task main() { pilot n = 7; pilot total = 20; '
+        'say "{n * 100 / total}% {luck(n)} {n > 3} {(2.5).to_fixed(1)} {a: 1} \\{n\\}"; }\n',
+        "35% lucky7 true 2.5 {a: 1} {n}\n",
+    ),
 }
 
 NEGATIVE = {
+    "keyword_as_name": (
+        'task main() { pilot mut done = false; }\n',
+        "'done' is a FREAK keyword (it can close a block)",
+        "done",
+    ),
+    "bitwise_needs_int": (
+        'task main() { say 1.5 & 1; }\n',
+        "bitwise operator '&' works on int values",
+        "",
+    ),
     "semicolon_missing_rhs": (
         'task main() { say 1 + ; }\n',
         "unexpected ';'",
@@ -143,7 +176,7 @@ NEGATIVE = {
     ),
     "while_reserved_identifier": (
         'task main() { pilot while = 1; }\n',
-        "expected an identifier for binding name",
+        "'while' is a FREAK keyword",
         "while",
     ),
     "while_condition_type": (
