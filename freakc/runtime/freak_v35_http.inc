@@ -955,7 +955,10 @@ static int freak_http_on_body(llhttp_t *parser,const char *bytes,size_t length) 
     freak_http_request *request=parser->data;
     if(length>request->limits.body-freak_http_body_length(request)) { freak_http_error(request,413,"decoded request body exceeds limit"); return -1; }
     if(!request->body) request->body=freak_byte_buffer_new();
-    freak_byte_buffer_append_bytes(freak_byte_buffer_require(request->body,"HTTP decoded body"),(const uint8_t *)bytes,length); return 0;
+    freak_byte_buffer_record *body=freak_byte_buffer_require(request->body,"HTTP decoded body");
+    /* Read in place (see the READ state): the bytes are already there. */
+    if(body->status==FREAK_BYTE_BUFFER_OK && (const uint8_t *)bytes==body->data+body->length && length<=body->capacity-body->length) { body->length+=length; return 0; }
+    freak_byte_buffer_append_bytes(body,(const uint8_t *)bytes,length); return 0;
 }
 static int freak_http_on_chunk(llhttp_t *parser) {
     freak_http_request *request=parser->data;
@@ -1279,7 +1282,20 @@ static void freak_http_service(freak_http_conn *conn) {
             /* The buffered requests are all answered: what was held goes now. */
             if(conn->held) { conn->held=false; continue; }
             if(!conn->readable) return;
-            long received=freak_http_conn_recv(conn,freak_http_scratch,sizeof(freak_http_scratch));
+            /* A declared body reads straight into its buffer, which on_headers
+               sized for all of it: llhttp then hands back spans already in place. */
+            unsigned char *into=freak_http_scratch; size_t room=sizeof(freak_http_scratch);
+            freak_http_request *reading=conn->request;
+            if(reading->headers_done && !reading->message_done && !reading->status && reading->body && !reading->chunk_line && !(reading->parser.flags&(F_CHUNKED|F_TRAILING)) && reading->parser.content_length>0) {
+                freak_byte_buffer_record *body=freak_byte_buffer_require(reading->body,"HTTP decoded body");
+                size_t free_room=body->capacity-body->length;
+                if(body->status==FREAK_BYTE_BUFFER_OK && free_room>0) {
+                    into=body->data+body->length; room=free_room;
+                    if((uint64_t)room>reading->parser.content_length) room=(size_t)reading->parser.content_length;
+                    if(room>((size_t)1<<30)) room=(size_t)1<<30;
+                }
+            }
+            long received=freak_http_conn_recv(conn,into,room);
             if(received==-2) { conn->readable=false; return; }
             if(received<=0) {
                 conn->readable=false;
@@ -1290,9 +1306,9 @@ static void freak_http_service(freak_http_conn *conn) {
             /* A short plain read emptied the socket's queue: anything later
                raises a new edge, so skip the read that would only say EAGAIN. */
             /* After a reported hangup the EOF raises no new edge: read on to it. */
-            if(!conn->peer_closed && (size_t)received<sizeof(freak_http_scratch)) conn->readable=false;
-            size_t used=freak_http_feed(conn,freak_http_scratch,(size_t)received,now);
-            if(used<(size_t)received && !conn->request->status) freak_http_queue_append(&conn->in,&conn->in_length,&conn->in_offset,freak_http_scratch+used,(size_t)received-used);
+            if(!conn->peer_closed && (size_t)received<room) conn->readable=false;
+            size_t used=freak_http_feed(conn,into,(size_t)received,now);
+            if(used<(size_t)received && !conn->request->status) freak_http_queue_append(&conn->in,&conn->in_length,&conn->in_offset,into+used,(size_t)received-used);
             if(conn->request->status || conn->request->message_done) freak_http_conclude(conn);
             continue;
         }
