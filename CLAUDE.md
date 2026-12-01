@@ -42,6 +42,7 @@ If a session starts you on a `claude/...` branch, develop and push there. If you
 3. Open a PR targeting `main` only when the user asks for one. Use the template that auto-populates.
 4. CI must pass on Linux, macOS, and Windows before merge.
 5. Squash-merge (linear history is enforced). Branch is deleted on merge.
+6. **Changelog fragment.** Every user-visible change adds a `changelog.d/<slug>.md` fragment (format: `changelog.d/README.md`). PRs with nothing users can notice (CI, tests, internal refactors) get the `no-changelog` label instead. Release prep turns fragments into the `## X.Y.Z` section of the root `CHANGELOG.md` with `tools/changelog.py build`; the short announcement in `docs/releases/vX.Y.Z.md` stays hand-written.
 
 ### Worktrees (for parallel and risky work)
 

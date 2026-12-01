@@ -21,6 +21,12 @@
 - LLVM backend impact?
 - Ownership/drop behavior impact?
 
+## Changelog
+
+<!-- One changelog.d/<slug>.md fragment per user-visible change (see changelog.d/README.md), or the `no-changelog` label. CI only warns. -->
+
+- [ ] Fragment(s) added, or the PR is labeled `no-changelog`
+
 ## Checklist
 
 - [ ] One concern per PR (no mixing a fix with a feature)

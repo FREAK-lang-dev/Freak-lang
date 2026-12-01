@@ -177,6 +177,9 @@ The PR body must state:
 - CI or platform validation still pending
 - known conservative boundaries or follow-up work
 
+A PR with user-visible changes adds one `changelog.d/<slug>.md` fragment per
+change (`changelog.d/README.md`); one with none gets the `no-changelog` label.
+
 Agents do not merge unless the user explicitly requests it. Before updating or
 declaring a PR ready, fetch its live merge state, checks, reviews, issue
 comments, and inline review threads.

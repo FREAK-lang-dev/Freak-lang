@@ -129,6 +129,10 @@ def check_version(version: str, tag: str | None = None) -> None:
         notes_text = release_notes.read_text(encoding="utf-8")
         require(notes_text.startswith(f"# FREAK {version}\n"),
                 "release notes title differs from VERSION", errors)
+        changelog = ROOT / "CHANGELOG.md"
+        changelog_text = changelog.read_text(encoding="utf-8") if changelog.is_file() else ""
+        require(re.search(rf"^## {re.escape(version)}(\s|$)", changelog_text, re.M) is not None,
+                f"CHANGELOG.md has no ## {version} section (tools/changelog.py build)", errors)
         require(f"{version} development candidate" not in readme_text,
                 "README.md still calls the release a development candidate", errors)
         prerelease_notes = ROOT / "docs" / "v015-prerelease-notes.md"
