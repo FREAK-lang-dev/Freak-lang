@@ -61,7 +61,6 @@ HEADER_KEYS = {"category", "pr", "issues", "refs", "compat", "perf"}
 # tests, benchmarks, docs owned by Freak-docs, planning files) needs no
 # fragment. ``check`` only warns, so this list errs on the side of asking.
 SHIPPED_PREFIXES = ("src/", "freakc/", "std/", "packaging/", "install.sh", "install.ps1")
-EXEMPT_PREFIXES = ("src/compiler/v4/tools/",)
 
 REF = re.compile(r"^(?:([A-Za-z0-9_.-]+))?#([0-9]+)$")
 LINK = re.compile(r"\]\(|https?://|`[^`]*\.(?:md|py|json)`")
@@ -223,7 +222,22 @@ def infer_pr(frag: Fragment) -> int | None:
         return None
 
 
+def _is_ancestor(commit: str, ref: str) -> bool:
+    """git merge-base --is-ancestor, but a missing object aborts instead of reading as 'no'."""
+    probe = subprocess.run(["git", "merge-base", "--is-ancestor", commit, ref], cwd=ROOT,
+                           capture_output=True, text=True)
+    if probe.returncode in (0, 1):
+        return probe.returncode == 0
+    raise SystemExit(f"cannot audit: git could not compare {commit} with {ref} "
+                     f"({probe.stderr.strip() or probe.returncode}). Fetch full history "
+                     "(git fetch --unshallow origin) and try again.")
+
+
 def merged_prs_in_range(base: str, head: str, pages: int = 5) -> list[dict]:
+    for ref in (base, head):
+        if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=ROOT,
+                          capture_output=True).returncode != 0:
+            raise SystemExit(f"cannot audit: {ref!r} is not a commit in this checkout")
     found = []
     for page in range(1, pages + 1):
         batch = _gh_json(f"repos/{REPO}/pulls?state=closed&base=main&sort=updated"
@@ -234,9 +248,7 @@ def merged_prs_in_range(base: str, head: str, pages: int = 5) -> list[dict]:
             sha = pr.get("merge_commit_sha")
             if not pr.get("merged_at") or not sha:
                 continue
-            in_head = subprocess.run(["git", "merge-base", "--is-ancestor", sha, head], cwd=ROOT).returncode == 0
-            in_base = subprocess.run(["git", "merge-base", "--is-ancestor", sha, base], cwd=ROOT).returncode == 0
-            if in_head and not in_base:
+            if _is_ancestor(sha, head) and not _is_ancestor(sha, base):
                 found.append(pr)
     return sorted(found, key=lambda p: p["number"])
 
@@ -258,7 +270,7 @@ def is_fragment_path(path: str) -> bool:
 
 
 def needs_fragment(paths: list[str]) -> list[str]:
-    return [p for p in paths if p.startswith(SHIPPED_PREFIXES) and not p.startswith(EXEMPT_PREFIXES)]
+    return [p for p in paths if p.startswith(SHIPPED_PREFIXES)]
 
 
 # --- commands ---------------------------------------------------------------

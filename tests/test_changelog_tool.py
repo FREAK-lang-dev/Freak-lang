@@ -73,6 +73,15 @@ class FragmentTests(unittest.TestCase):
     def test_needs_fragment_paths(self):
         self.assertEqual(changelog.needs_fragment([".github/workflows/ci.yml", "tests/x.py"]), [])
         self.assertEqual(changelog.needs_fragment(["std/json.fk", "docs/a.md"]), ["std/json.fk"])
+        # Shipped V4 preview tooling (CLI manifest, preview launcher) needs a fragment too.
+        shipped = ["src/compiler/v4/tools/preview_protocol.fk", "src/compiler/v4/tools/preview_launcher.fk"]
+        self.assertEqual(changelog.needs_fragment(shipped), shipped)
+
+    def test_audit_aborts_on_unknown_refs(self):
+        with self.assertRaises(SystemExit):
+            changelog.merged_prs_in_range("no-such-ref-for-audit", "HEAD")
+        with self.assertRaises(SystemExit):
+            changelog._is_ancestor("0" * 40, "HEAD")
 
     def test_only_fragment_files_count_as_fragments(self):
         self.assertTrue(changelog.is_fragment_path("changelog.d/bitwise.md"))
