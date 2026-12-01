@@ -787,7 +787,8 @@ double strtod(const char *s, char **end) {
             if (!fraction) scale++;
         }
     }
-    if (!any) { if (end) *end = (char *)s; return negative ? -0.0 : 0.0; }
+    /* No conversion: +0 like glibc, whatever sign came before. */
+    if (!any) { if (end) *end = (char *)s; return 0.0; }
     p = freak_pal_exponent(p, 'e', &scale);
     if (end) *end = (char *)p;
     if (dropped) { freak_pal_sbig_mul_add(&num, 10, 1); scale--; }

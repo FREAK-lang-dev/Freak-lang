@@ -128,6 +128,16 @@ task main() -> int {
     give back 0
 }
 """, "native declaration symbol has incompatible signatures on wasm32-unknown-wasip1: @ps_count"),
+    "ptrsize_size_of_shape": ("""@layout(C)
+shape Buf {
+    n: std::ffi::c_size
+}
+
+task main() -> int {
+    say size_of<Buf>()
+    give back 0
+}
+""", "pointer-sized C integers as a raw memory type argument are not yet supported on wasm32-unknown-wasip1: std::ffi::c_size"),
     "ptrsize_size_of": ("""task main() -> int {
     say size_of<std::ffi::c_size>()
     give back 0
@@ -164,6 +174,9 @@ WORD_TO_NUM_SOURCE = """task main() -> int {
     say word_to_num("1e")
     say word_to_num(".5")
     say word_to_num("abc")
+    say word_to_num("-abc")
+    say word_to_num("-.")
+    say word_to_num("-")
     say word_to_num("-0")
     say word_to_num("inf")
     say word_to_num("-Infinity")

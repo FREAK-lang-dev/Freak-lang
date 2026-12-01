@@ -1154,7 +1154,7 @@ signature disagrees with the runtime fails to link instead of trapping.
 and as wasm and requires the same exit status, stdout and stderr under Node,
 plus generated number-formatting, `word_to_num` (decimal and hex) and FREAK task value programs; `indirect_calls` and
 `literal_say` are pinned fences (ssize_t callbacks, runtime helpers declared
-as `c_isize`), and eight compile-only programs pin the function pointer, user alias, raw pointee, shape field, layout query (`size_of`/`align_of` of `c_size`/`c_isize`) and duplicate `@link_name` (`c_isize` vs `c_size`, one symbol) fences; a pinned output line covers the one
+as `c_isize`), and nine compile-only programs pin the function pointer, user alias, raw pointee, shape field, layout query (`size_of`/`align_of` of `c_size`/`c_isize` and of a shape holding one) and duplicate `@link_name` (`c_isize` vs `c_size`, one symbol) fences; a pinned output line covers the one
 right difference, `size_of` of a pointer in `raw_alloc_native`. The layout and ABI oracles ask Clang about wasm32 on every
 host whose Clang has the WebAssembly backend (all but Apple's).
 

@@ -4816,7 +4816,13 @@ task v4_codegen_llvm_native_c_width_error(mir_id: int, ty_id: int) -> word {
                 -- size_of/align_of/zeroed/null_ptr of a pointer-sized alias
                 -- would answer with TY's 64-bit carrier, not the target's C
                 -- layout, so a 32-bit target rejects it at the top level too.
-                if v4_codegen_llvm_ptrsize_fence_triple != "" and v4_codegen_llvm_ptrsize_key(arg_surface) != "" { give back "pointer-sized C integers as a raw memory type argument are not yet supported on " + v4_codegen_llvm_ptrsize_fence_triple + ": " + arg_surface }
+                -- The walk also reaches shape fields, tuples and arrays, so
+                -- size_of<Buf>() of a shape holding c_size is refused too.
+                if v4_codegen_llvm_ptrsize_fence_triple != "" {
+                    v4_codegen_llvm_ptrsize_shapes_seen = ","
+                    pilot ptr_used = v4_codegen_llvm_ptrsize_surface_used(ty_id, arg_surface, 0)
+                    if ptr_used != "" { give back "pointer-sized C integers as a raw memory type argument are not yet supported on " + v4_codegen_llvm_ptrsize_fence_triple + ": " + ptr_used }
+                }
                 pilot error = v4_codegen_llvm_native_c_surface_error(ty_id, arg_surface, false)
                 if error != "" { give back error }
             }
