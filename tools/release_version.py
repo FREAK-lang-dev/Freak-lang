@@ -21,6 +21,24 @@ def read_version() -> str:
     return version
 
 
+BUILD_VERSION = re.compile(r'pilot FREAK_BUILD_VERSION = "([^"]*)"')
+
+
+def dev_version(version: str) -> str:
+    """Return what a build between `version` and the next release reports."""
+    major, minor, patch = (int(part) for part in version.split("."))
+    return f"{major}.{minor}.{patch + 1}-dev"
+
+
+def globals_path() -> Path:
+    return ROOT / "src" / "compiler" / "v3" / "globals.fk"
+
+
+def build_version() -> str | None:
+    match = BUILD_VERSION.search(globals_path().read_text(encoding="utf-8"))
+    return match.group(1) if match else None
+
+
 def replace_exact(path: Path, pattern: str, replacement: str) -> None:
     original = path.read_text(encoding="utf-8")
     updated, count = re.subn(pattern, replacement, original)
@@ -38,6 +56,11 @@ def set_version(version: str) -> None:
         ROOT / "src" / "compiler" / "v3" / "globals.fk",
         r'pilot FREAK_VERSION = "[0-9]+\.[0-9]+\.[0-9]+"',
         f'pilot FREAK_VERSION = "{version}"',
+    )
+    replace_exact(
+        globals_path(),
+        r'pilot FREAK_BUILD_VERSION = "[^"]*"',
+        f'pilot FREAK_BUILD_VERSION = "{dev_version(version)}"',
     )
     replace_exact(
         ROOT / "packaging" / "homebrew" / "freak.rb",
@@ -93,8 +116,16 @@ def check_version(version: str, tag: str | None = None) -> None:
     globals_text = (ROOT / "src" / "compiler" / "v3" / "globals.fk").read_text(encoding="utf-8")
     cli_text = (ROOT / "src" / "cli" / "version.fk").read_text(encoding="utf-8")
     require(f'pilot FREAK_VERSION = "{version}"' in globals_text, "FREAK_VERSION differs from VERSION", errors)
-    require("pilot FREAKC_VERSION = FREAK_VERSION" in globals_text, "FREAKC_VERSION does not derive from FREAK_VERSION", errors)
-    require("pilot CLI_VERSION = FREAK_VERSION" in cli_text, "CLI_VERSION does not derive from FREAK_VERSION", errors)
+    reported = build_version()
+    # Unstamped sources report the next patch as a prerelease; only the tagged
+    # release workflow stamps the exact release number (see `stamp`).
+    allowed = {dev_version(version)} | ({version} if tag is not None else set())
+    require(reported in allowed,
+            f"FREAK_BUILD_VERSION is {reported!r}; expected {' or '.join(sorted(allowed))}", errors)
+    require("pilot FREAKC_VERSION = FREAK_BUILD_VERSION" in globals_text,
+            "FREAKC_VERSION does not derive from FREAK_BUILD_VERSION", errors)
+    require("pilot CLI_VERSION = FREAK_BUILD_VERSION" in cli_text,
+            "CLI_VERSION does not derive from FREAK_BUILD_VERSION", errors)
 
     homebrew = (ROOT / "packaging" / "homebrew" / "freak.rb").read_text(encoding="utf-8")
     require(f'version "{version}"' in homebrew, "Homebrew version differs from VERSION", errors)
@@ -164,6 +195,19 @@ def check_version(version: str, tag: str | None = None) -> None:
         raise SystemExit("release version invariant failed:\n- " + "\n- ".join(errors))
 
 
+def stamp_release(tag: str) -> None:
+    """Make this checkout's build report exactly the tagged release version."""
+    version = read_version()
+    check_version(version, tag)
+    replace_exact(
+        globals_path(),
+        r'pilot FREAK_BUILD_VERSION = "[^"]*"',
+        f'pilot FREAK_BUILD_VERSION = "{version}"',
+    )
+    check_version(version, tag)
+    print(f"FREAK release build stamped: {version}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -171,9 +215,13 @@ def main() -> int:
     check.add_argument("--tag")
     set_parser = subparsers.add_parser("set")
     set_parser.add_argument("version")
+    stamp = subparsers.add_parser("stamp")
+    stamp.add_argument("--tag", required=True)
     args = parser.parse_args()
     if args.command == "set":
         set_version(args.version)
+    elif args.command == "stamp":
+        stamp_release(args.tag)
     else:
         version = read_version()
         check_version(version, args.tag)
