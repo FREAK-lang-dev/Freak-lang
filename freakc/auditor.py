@@ -2176,8 +2176,8 @@ def audit_conformance(paths: List[Path]) -> int:
     interpolation_sources = {
         "bible": (
             bible,
-            ("String path interpolation", "`{path}`", "Unsupported expression-like",
-             "object/JSON-like literal text", "Use `\\{` and `\\}`"),
+            ("String interpolation", "`{expr}`", "reads like an expression",
+             "object/JSON-like", "Use `\\{` and `\\}`"),
         ),
         "audit": (
             audit_doc,

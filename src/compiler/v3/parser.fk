@@ -220,7 +220,8 @@ task parser_interp_unclosed_expression_like(body: word) -> bool {
 -- `{expr}` inside a string: lex the brace body on its own token stream,
 -- parse one expression from it, and put the outer stream back. Every token
 -- reports the string's own file and line.
-task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin_column: int) -> int {
+task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin_column: int, body_offset: int) -> int {
+    pilot errors_before = error_count
     pilot saved_types = tok_types
     pilot saved_vals = tok_vals
     pilot saved_lines = tok_lines
@@ -245,12 +246,18 @@ task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin
     repeat tokens_count times {
         array_set(tok_origin_files, k, origin_file)
         array_set(tok_origin_lines, k, origin_line)
+        -- Columns stay relative to each other (shift operators read
+        -- adjacency) and land near the body inside the string.
+        array_set(tok_cols, k, word_from_int(origin_column + body_offset + word_to_int(array_get(tok_cols, k))))
         k += 1
     }
     parse_idx = 0
     pilot expr_id = parse_expr()
-    if not parser_at_eof() {
-        diag_error_at("unexpected " + friendly_tok(cur_tok_type(), cur_tok_val()) + " inside interpolation", "an interpolation holds one expression; write \\\{ for a literal brace", origin_file, word_to_int(origin_line), origin_column)
+    if not parser_at_eof() and error_count == errors_before {
+        diag_error("unexpected " + friendly_tok(cur_tok_type(), cur_tok_val()) + " inside interpolation", "an interpolation holds one expression")
+    }
+    if error_count != errors_before {
+        diag_error_at("unsupported interpolation expression", "write \\\{ and \\\} for literal braces", origin_file, word_to_int(origin_line), origin_column)
     }
     array_release(tok_types)
     array_release(tok_vals)
@@ -302,7 +309,7 @@ task parser_alloc_string_expr(value: word, origin_file: word, origin_line: word,
                         segments = parser_interp_append(segments, literal_id)
                         literal = ""
                     }
-                    pilot interp_id = parser_interp_expr(body, origin_file, origin_line, origin_column)
+                    pilot interp_id = parser_interp_expr(body, origin_file, origin_line, origin_column, i + 1)
                     segments = parser_interp_append(segments, interp_id)
                     has_path = true
                     i = close + 1
