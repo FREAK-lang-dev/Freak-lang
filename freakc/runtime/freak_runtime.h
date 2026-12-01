@@ -349,6 +349,13 @@ void freak_say(freak_word msg);
 
 /* Print word to stderr with trailing newline. */
 void freak_say_err(freak_word msg);
+/* io::write / io::write_err: no trailing newline; stdout is flushed so a
+   prompt shows before input is read. */
+void freak_io_write(freak_word msg);
+void freak_io_write_err(freak_word msg);
+void freak_llvm_say_err(int64_t msg);
+void freak_llvm_io_write(int64_t msg);
+void freak_llvm_io_write_err(int64_t msg);
 
 /* Prompt on stdout, read a line from stdin, return as word. */
 freak_word freak_ask(freak_word prompt);
@@ -641,6 +648,7 @@ int64_t freak_fs_result_bytes(int64_t ticket);
 int64_t freak_fs_result_kind(int64_t ticket);
 int64_t freak_fs_result_size(int64_t ticket);
 int64_t freak_fs_result_mode(int64_t ticket);
+int64_t freak_fs_result_modified_ms(int64_t ticket);
 int64_t freak_fs_result_count(int64_t ticket);
 freak_word freak_fs_result_entry(int64_t ticket, int64_t index);
 void freak_fs_result_release(int64_t ticket);
@@ -669,6 +677,7 @@ int64_t freak_llvm_fs_result_error(int64_t ticket);
 int64_t freak_llvm_fs_result_bytes(int64_t ticket);
 int64_t freak_llvm_fs_result_kind(int64_t ticket);
 int64_t freak_llvm_fs_result_size(int64_t ticket);
+int64_t freak_llvm_fs_result_modified_ms(int64_t ticket);
 int64_t freak_llvm_fs_result_mode(int64_t ticket);
 int64_t freak_llvm_fs_result_count(int64_t ticket);
 int64_t freak_llvm_fs_result_entry(int64_t ticket, int64_t index);
@@ -716,6 +725,14 @@ int64_t freak_llvm_process_executable_path(void);
 
 /* Stable, allocation-free FNV-1a checksum for persisted compiler data. */
 int64_t freak_word_checksum(freak_word w);
+/* text.byte_at(i): the byte at byte index i (0-255), or -1 outside the word. */
+int64_t freak_word_byte_at(freak_word w, int64_t index);
+/* ch.code(): the Unicode scalar value of the first character, or -1 when the
+   word is empty or does not start with valid UTF-8. chr(code) is its inverse. */
+int64_t freak_word_code(freak_word w);
+/* n.to_fixed(digits): n with exactly `digits` decimals (0-20), rounded. */
+freak_word freak_num_to_fixed(double n, int64_t digits);
+int64_t freak_llvm_num_to_fixed(int64_t bits, int64_t digits);
 int64_t freak_word_byte_length(freak_word w);
 
 /* Linear-time wire-format helpers used by compiler snapshots. Each returned
