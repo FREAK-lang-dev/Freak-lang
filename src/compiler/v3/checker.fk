@@ -1635,7 +1635,7 @@ task tc_builtin_method_allowed(receiver_type: word, name: word) -> bool {
         if name == "snapshot_lines" { give back true }
         if name == "snapshot_field_count" or name == "snapshot_field_raw" { give back true }
         if name == "repeated" or name == "split" { give back true }
-        if name == "byte_at" or name == "code" { give back true }
+        if name == "byte_at" or name == "code" or name == "clone" { give back true }
     }
     if receiver_type == "int" and (name == "to_num" or name == "to_word") { give back true }
     if receiver_type == "num" and (name == "to_int" or name == "to_word" or name == "to_fixed") { give back true }

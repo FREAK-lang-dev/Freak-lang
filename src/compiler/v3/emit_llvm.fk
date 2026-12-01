@@ -2394,6 +2394,10 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         ir_call(res_reg, "@freak_llvm_word_checksum", obj_reg + "|")
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
+    if val == "clone" {
+        ir_call(res_reg, "@freak_llvm_word_clone", obj_reg + "|")
+        give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
+    }
     if val == "code" {
         ir_call(res_reg, "@freak_llvm_word_code", obj_reg + "|")
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
