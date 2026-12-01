@@ -49,6 +49,8 @@ extern int sendfile(int,int,off_t,off_t *,struct sf_hdtr *,int);
 #define FREAK_HTTP_MAX_WORKERS 256
 #define FREAK_HTTP_EVENTS 256
 #define FREAK_HTTP_SWEEP_MS 10
+#define FREAK_HTTP_INLINE_HEADERS 8
+#define FREAK_HTTP_INLINE_ARENA 384
 #ifdef _WIN32
 #define FREAK_HTTP_POLL_IN POLLRDNORM
 #define FREAK_HTTP_POLL_OUT POLLWRNORM
@@ -58,7 +60,9 @@ extern int sendfile(int,int,off_t,off_t *,struct sf_hdtr *,int);
 #endif
 enum { FREAK_HTTP_CONN_READ=1, FREAK_HTTP_CONN_QUEUED, FREAK_HTTP_CONN_APP, FREAK_HTTP_CONN_WRITE, FREAK_HTTP_CONN_DRAIN };
 typedef struct { size_t line,headers,count,body,chunk_metadata,trailers; uint64_t header_ms,body_ms,idle_ms; } freak_http_limits;
-typedef struct { unsigned char *data; size_t length,capacity; } freak_http_text;
+/* A parsed field: a span in its request's arena (method, target, header
+   names and values, response headers), never an allocation of its own. */
+typedef struct { unsigned char *data; size_t length; } freak_http_text;
 typedef struct { freak_http_text name,value; bool trailer; } freak_http_header;
 typedef struct freak_http_conn freak_http_conn;
 typedef struct freak_http_request freak_http_request;
@@ -116,9 +120,14 @@ struct freak_http_request {
     llhttp_t parser;
     freak_http_conn *conn;
     freak_http_request *ready_next;
+    /* Every field's bytes, back to back. A typical request and its response
+       headers fit the inline space; a bigger one moves to one heap block. */
+    unsigned char *arena; size_t arena_length,arena_capacity;
     char error[192];
     /* The TCP peer of the connection the request arrived on. */
     char peer_ip[48]; int peer_port;
+    freak_http_header header_inline[FREAK_HTTP_INLINE_HEADERS],response_inline[FREAK_HTTP_INLINE_HEADERS];
+    unsigned char arena_inline[FREAK_HTTP_INLINE_ARENA];
 };
 struct freak_http_conn {
     freak_native_socket socket;
@@ -140,6 +149,9 @@ static size_t freak_http_owned_bytes, freak_http_server_live, freak_http_request
 static freak_http_server **freak_http_servers;
 static freak_http_ticket *freak_http_requests;
 static size_t freak_http_server_slots,freak_http_server_capacity,freak_http_request_slots,freak_http_request_capacity;
+/* No request ticket slot below this one is free: the scan for a free slot
+   starts here instead of at 0. */
+static size_t freak_http_request_free_hint;
 static bool freak_http_cleanup_registered,freak_http_settings_ready;
 static llhttp_settings_t freak_http_settings;
 static unsigned char freak_http_scratch[65536];
@@ -175,13 +187,16 @@ static bool freak_http_nonblocking(freak_native_socket socket) {
 #endif
 }
 static unsigned char freak_http_lower(unsigned char c) { return c>='A'&&c<='Z' ? (unsigned char)(c+('a'-'A')) : c; }
-static bool freak_http_equal(const unsigned char *a,size_t length,const char *b) {
+static inline bool freak_http_equal(const unsigned char *a,size_t length,const char *b) {
     if(strlen(b)!=length) return false;
     for(size_t i=0;i<length;i++) if(freak_http_lower(a[i])!=(unsigned char)b[i]) return false;
     return true;
 }
+/* A stored request header name is already lowercase: compare exactly. */
+#define FREAK_HTTP_NAME_IS(text,literal) ((text)->length==sizeof(literal)-1 && memcmp((text)->data,literal,sizeof(literal)-1)==0)
 static bool freak_http_token(unsigned char c) {
-    return c!=0 && ((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||strchr("!#$%&'*+-.^_`|~",c)!=NULL);
+    if((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')) return true;
+    switch(c) { case '!':case '#':case '$':case '%':case '&':case '\'':case '*':case '+':case '-':case '.':case '^':case '_':case '`':case '|':case '~': return true; default: return false; }
 }
 static bool freak_http_hex(unsigned char c) { return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F'); }
 static freak_http_server *freak_http_require_server(int64_t ticket) {
@@ -212,15 +227,37 @@ static void freak_http_error(freak_http_request *request,int status,const char *
         if(request->body) { freak_byte_buffer_release(request->body); request->body=0; }
     }
 }
-static void freak_http_text_append(freak_http_text *text,const void *bytes,size_t length,size_t limit) {
+static void freak_http_rebase(freak_http_text *text,const unsigned char *from,unsigned char *to) { if(text->data) text->data=to+(text->data-from); }
+/* Append to a field of the request. Fields are written one after another,
+   so the growing field is normally the arena's tail and the bytes land in
+   place; a field that is not the tail moves there first. */
+static void freak_http_field_append(freak_http_request *request,freak_http_text *text,const void *bytes,size_t length,size_t limit) {
     if(length>limit-text->length) freak_http_fail("internal bounded text admission failed");
-    size_t required=text->length+length+1;
-    if(required>text->capacity) {
-        size_t capacity=text->capacity?text->capacity:32;
-        while(capacity<required) { if(capacity>(limit+1)/2) { capacity=limit+1; break; } capacity*=2; }
-        text->data=freak_http_grow(text->data,capacity); text->capacity=capacity;
+    bool at_tail=text->data && text->data+text->length==request->arena+request->arena_length;
+    size_t moving=at_tail?0:text->length;
+    if(length>SIZE_MAX-moving || length+moving>SIZE_MAX-request->arena_length) freak_http_fail("allocation overflow");
+    size_t required=request->arena_length+moving+length;
+    if(required>request->arena_capacity) {
+        size_t capacity=request->arena_capacity?request->arena_capacity:FREAK_HTTP_INLINE_ARENA;
+        while(capacity<required) { if(capacity>SIZE_MAX/2) freak_http_fail("allocation overflow"); capacity*=2; }
+        unsigned char *from=request->arena,*to=freak_http_allocate(capacity);
+        if(request->arena_length) memcpy(to,from,request->arena_length);
+        freak_http_rebase(&request->method,from,to); freak_http_rebase(&request->target,from,to);
+        for(size_t i=0;i<request->header_count;i++) { freak_http_rebase(&request->headers[i].name,from,to); freak_http_rebase(&request->headers[i].value,from,to); }
+        for(size_t i=0;i<request->response_count;i++) { freak_http_rebase(&request->response_headers[i].name,from,to); freak_http_rebase(&request->response_headers[i].value,from,to); }
+        if(from!=request->arena_inline) freak_http_free(from);
+        request->arena=to; request->arena_capacity=capacity;
     }
-    if(length) memcpy(text->data+text->length,bytes,length); text->length+=length; text->data[text->length]=0;
+    unsigned char *tail=request->arena+request->arena_length;
+    if(!at_tail) { if(moving) memmove(tail,text->data,moving); text->data=tail; request->arena_length+=moving; }
+    if(length) memcpy(request->arena+request->arena_length,bytes,length);
+    request->arena_length+=length; text->length+=length;
+}
+static freak_http_header *freak_http_grow_headers(freak_http_header *headers,const freak_http_header *inline_headers,size_t count,size_t capacity) {
+    freak_http_header *grown=freak_http_allocate(capacity*sizeof(*grown));
+    if(count) memcpy(grown,headers,count*sizeof(*grown));
+    if(headers!=inline_headers) freak_http_free(headers);
+    return grown;
 }
 static freak_word freak_http_word(const unsigned char *bytes,size_t length) {
     if(!freak_byte_buffer_utf8_valid(bytes,length)) freak_http_fail("header value is binary; use the bytes getter");
@@ -231,9 +268,6 @@ static int64_t freak_http_bytes(const unsigned char *bytes,size_t length) {
     freak_byte_buffer_record *buffer=freak_byte_buffer_require(ticket,"HTTP bytes getter");
     if(length) memcpy(buffer->data,bytes,length); buffer->length=length; return ticket;
 }
-static void freak_http_release_headers(freak_http_header *headers,size_t count) {
-    for(size_t i=0;i<count;i++) { freak_http_free(headers[i].name.data); freak_http_free(headers[i].value.data); } freak_http_free(headers);
-}
 /* Growable byte queue: the unread pipelined input or unsent output of a
    connection. Offsets keep partial progress without memmove per write. */
 /* An emptied queue keeps at most 64 KiB, so one large download or upload
@@ -243,8 +277,9 @@ static void freak_http_queue_trim(unsigned char **queue,size_t *length,size_t *o
     *offset=*length=0;
     if(freak_http_size(*queue)>65536) { freak_http_free(*queue); *queue=NULL; }
 }
-static void freak_http_queue_append(unsigned char **queue,size_t *length,size_t *offset,const void *bytes,size_t count) {
-    if(!count) return;
+/* Room for count more bytes at the queue's end; the caller writes them and
+   adds count to *length. */
+static unsigned char *freak_http_queue_reserve(unsigned char **queue,size_t *length,size_t *offset,size_t count) {
     if(*offset && *offset==*length) { *offset=0; *length=0; }
     size_t capacity=freak_http_size(*queue);
     if(*length+count>capacity) {
@@ -256,15 +291,20 @@ static void freak_http_queue_append(unsigned char **queue,size_t *length,size_t 
         }
         *length=live; *offset=0;
     }
-    memcpy(*queue+*length,bytes,count); *length+=count;
+    return *queue+*length;
+}
+static void freak_http_queue_append(unsigned char **queue,size_t *length,size_t *offset,const void *bytes,size_t count) {
+    if(!count) return;
+    memcpy(freak_http_queue_reserve(queue,length,offset,count),bytes,count); *length+=count;
 }
 static void freak_http_free_request(freak_http_request *request) {
-    freak_http_free(request->method.data); freak_http_free(request->target.data);
-    freak_http_release_headers(request->headers,request->header_count);
-    freak_http_release_headers(request->response_headers,request->response_count);
+    if(request->arena!=request->arena_inline) freak_http_free(request->arena);
+    if(request->headers!=request->header_inline) freak_http_free(request->headers);
+    if(request->response_headers!=request->response_inline) freak_http_free(request->response_headers);
     if(request->body) freak_byte_buffer_release(request->body);
     if(request->slot) {
         freak_http_ticket *entry=&freak_http_requests[request->slot-1]; entry->request=NULL; freak_http_request_live--;
+        if(request->slot-1<freak_http_request_free_hint) freak_http_request_free_hint=request->slot-1;
     }
     freak_http_free(request);
 }
@@ -288,12 +328,16 @@ static freak_http_request *freak_http_new_request(freak_http_server *server,frea
     request->socket=FREAK_INVALID_NATIVE_SOCKET; request->server=server->ticket; request->limits=server->limits;
     request->current_header=-1; request->response_status=200; request->conn=conn;
     if(conn) { memcpy(request->peer_ip,conn->peer_ip,sizeof(request->peer_ip)); request->peer_port=conn->peer_port; }
+    request->arena=request->arena_inline; request->arena_capacity=FREAK_HTTP_INLINE_ARENA;
+    request->headers=request->header_inline; request->header_capacity=FREAK_HTTP_INLINE_HEADERS;
+    request->response_headers=request->response_inline; request->response_capacity=FREAK_HTTP_INLINE_HEADERS;
     freak_http_init_settings(); llhttp_init(&request->parser,HTTP_REQUEST,&freak_http_settings); request->parser.data=request;
     return request;
 }
 static int64_t freak_http_ticket_for(freak_http_request *request) {
-    size_t slot=0;
+    size_t slot=freak_http_request_free_hint;
     while(slot<freak_http_request_slots && (freak_http_requests[slot].request || freak_http_requests[slot].generation==FREAK_HTTP_GENERATION_MAX)) slot++;
+    freak_http_request_free_hint=slot+1;
     if(slot==freak_http_request_slots) {
         if(slot>=UINT32_MAX-1) freak_http_fail("request ticket table exhausted");
         if(slot==freak_http_request_capacity) { size_t next=freak_http_request_capacity?freak_http_request_capacity*2:16; freak_http_requests=freak_http_grow(freak_http_requests,next*sizeof(*freak_http_requests)); freak_http_request_capacity=next; }
@@ -301,7 +345,6 @@ static int64_t freak_http_ticket_for(freak_http_request *request) {
     }
     freak_http_ticket *entry=&freak_http_requests[slot]; entry->generation++; entry->request=request;
     request->slot=(uint32_t)(slot+1); freak_http_request_live++;
-    if(!request->status && !request->body) request->body=freak_byte_buffer_new();
     return (int64_t)(FREAK_HTTP_REQUEST_DOMAIN|((uint64_t)entry->generation<<32)|(slot+1));
 }
 
@@ -806,30 +849,30 @@ static void freak_http_trim(const freak_http_text *text,const unsigned char **by
 static int freak_http_on_method(llhttp_t *parser,const char *bytes,size_t length) {
     freak_http_request *request=parser->data;
     if(length>request->limits.line-request->method.length) { freak_http_error(request,414,"request line exceeds limit"); return -1; }
-    freak_http_text_append(&request->method,bytes,length,request->limits.line); return 0;
+    freak_http_field_append(request,&request->method,bytes,length,request->limits.line); return 0;
 }
 static int freak_http_on_target(llhttp_t *parser,const char *bytes,size_t length) {
     freak_http_request *request=parser->data;
     if(length>request->limits.line-request->target.length) { freak_http_error(request,414,"request target exceeds limit"); return -1; }
-    freak_http_text_append(&request->target,bytes,length,request->limits.line); return 0;
+    freak_http_field_append(request,&request->target,bytes,length,request->limits.line); return 0;
 }
 static int freak_http_on_field(llhttp_t *parser,const char *bytes,size_t length) {
     freak_http_request *request=parser->data;
     if(request->current_header<0) {
         if(request->header_count>=request->limits.count) { freak_http_error(request,431,"request has too many header fields"); return -1; }
-        if(request->header_count==request->header_capacity) { size_t capacity=request->header_capacity?request->header_capacity*2:16; if(capacity>request->limits.count) capacity=request->limits.count; request->headers=freak_http_grow(request->headers,capacity*sizeof(*request->headers)); request->header_capacity=capacity; }
+        if(request->header_count==request->header_capacity) { size_t capacity=request->header_capacity?request->header_capacity*2:16; if(capacity>request->limits.count) capacity=request->limits.count; request->headers=freak_http_grow_headers(request->headers,request->header_inline,request->header_count,capacity); request->header_capacity=capacity; }
         request->current_header=(int)request->header_count++; request->headers[request->current_header].trailer=(parser->flags&F_TRAILING)!=0;
     }
     freak_http_text *name=&request->headers[request->current_header].name;
     if(length>request->limits.headers-name->length) { freak_http_error(request,431,"request header exceeds limit"); return -1; }
-    freak_http_text_append(name,bytes,length,request->limits.headers);
+    freak_http_field_append(request,name,bytes,length,request->limits.headers);
     for(size_t i=name->length-length;i<name->length;i++) name->data[i]=freak_http_lower(name->data[i]); return 0;
 }
 static int freak_http_on_value(llhttp_t *parser,const char *bytes,size_t length) {
     freak_http_request *request=parser->data; if(request->current_header<0) { freak_http_error(request,400,"invalid header event"); return -1; }
     freak_http_text *value=&request->headers[request->current_header].value;
     if(length>request->limits.headers-value->length) { freak_http_error(request,431,"request header value exceeds limit"); return -1; }
-    freak_http_text_append(value,bytes,length,request->limits.headers); return 0;
+    freak_http_field_append(request,value,bytes,length,request->limits.headers); return 0;
 }
 static bool freak_http_sensitive(const freak_http_text *name) {
     const char *blocked[]={"host","content-length","transfer-encoding","content-encoding","connection","expect","upgrade","authorization","proxy-authorization","cookie","trailer"};
@@ -852,12 +895,15 @@ static int freak_http_on_headers(llhttp_t *parser) {
     }
     size_t hosts=0,lengths=0,transfers=0,expects=0;
     for(size_t i=0;i<request->header_count;i++) {
-        freak_http_header *header=&request->headers[i]; const unsigned char *value; size_t length; freak_http_trim(&header->value,&value,&length);
-        if(freak_http_equal(header->name.data,header->name.length,"host")) { hosts++; if(!freak_http_valid_host(value,length)) { freak_http_error(request,400,"invalid Host header"); return -1; } }
-        if(freak_http_equal(header->name.data,header->name.length,"content-length")) lengths++;
-        if(freak_http_equal(header->name.data,header->name.length,"transfer-encoding")) { transfers++; if(!freak_http_equal(value,length,"chunked")) { freak_http_error(request,501,"unsupported transfer coding"); return -1; } }
-        if(freak_http_equal(header->name.data,header->name.length,"content-encoding") && !freak_http_equal(value,length,"identity")) { freak_http_error(request,501,"unsupported content coding"); return -1; }
-        if(freak_http_equal(header->name.data,header->name.length,"expect")) { expects++; if(!freak_http_equal(value,length,"100-continue")) { freak_http_error(request,417,"unsupported expectation"); return -1; } request->expect_continue=true; }
+        freak_http_header *header=&request->headers[i]; const freak_http_text *name=&header->name;
+        /* Only these five names matter here; their lengths tell them apart. */
+        if(name->length!=4 && name->length!=6 && name->length!=14 && name->length!=16 && name->length!=17) continue;
+        const unsigned char *value; size_t length; freak_http_trim(&header->value,&value,&length);
+        if(FREAK_HTTP_NAME_IS(name,"host")) { hosts++; if(!freak_http_valid_host(value,length)) { freak_http_error(request,400,"invalid Host header"); return -1; } }
+        else if(FREAK_HTTP_NAME_IS(name,"content-length")) lengths++;
+        else if(FREAK_HTTP_NAME_IS(name,"transfer-encoding")) { transfers++; if(!freak_http_equal(value,length,"chunked")) { freak_http_error(request,501,"unsupported transfer coding"); return -1; } }
+        else if(FREAK_HTTP_NAME_IS(name,"content-encoding")) { if(!freak_http_equal(value,length,"identity")) { freak_http_error(request,501,"unsupported content coding"); return -1; } }
+        else if(FREAK_HTTP_NAME_IS(name,"expect")) { expects++; if(!freak_http_equal(value,length,"100-continue")) { freak_http_error(request,417,"unsupported expectation"); return -1; } request->expect_continue=true; }
     }
     if(hosts>1 || (parser->http_minor==1 && hosts!=1)) { freak_http_error(request,400,"HTTP/1.1 requires exactly one Host header"); return -1; }
     if(lengths>1 || transfers>1 || (lengths && transfers)) { freak_http_error(request,400,"ambiguous request framing"); return -1; }
@@ -973,7 +1019,14 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
            line up to its LF. Anything that could cross a limit, the request
            line, chunked framing and trailers go a byte at a time as before. */
         n=1;
-        if(request->headers_done) {
+        if(!request->line_done && !request->headers_done) {
+            /* The request line runs in one span up to its LF, cut where the
+               line budget ends so the byte past it still meets the 414. */
+            size_t budget=request->limits.line-request->line_wire;
+            const unsigned char *lf=memchr(bytes+i,'\n',length-i);
+            n=lf?(size_t)(lf-(bytes+i))+1:length-i;
+            if(n>budget) n=budget?budget:1;
+        } else if(request->headers_done) {
             if(!(request->parser.flags&(F_CHUNKED|F_TRAILING)) && !request->chunk_line && request->parser.content_length>1) {
                 n=length-i; if((uint64_t)n>request->parser.content_length) n=(size_t)request->parser.content_length;
             }
@@ -986,17 +1039,24 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
         if((request->raw_wire+=n)>raw_limit) { freak_http_error(request,413,"raw HTTP request exceeds framing budget"); break; }
         bool was_headers=request->headers_done;
         if(!was_headers) {
-            if(!request->line_done) { if(++request->line_wire>request->limits.line) { freak_http_error(request,414,"request line exceeds limit"); break; } }
+            if(!request->line_done) { if((request->line_wire+=n)>request->limits.line) { freak_http_error(request,414,"request line exceeds limit"); break; } }
             else if((request->header_wire+=n)>request->limits.headers) { freak_http_error(request,431,"request headers exceed limit"); break; }
         } else if(request->parser.flags&F_TRAILING) {
             if(++request->trailer_wire>request->limits.trailers) { freak_http_error(request,431,"request trailers exceed limit"); break; }
         } else if(request->chunk_line && ++request->chunk_wire>request->limits.chunk_metadata) { freak_http_error(request,413,"chunk framing/extensions exceed metadata limit"); break; }
+        bool in_line=!was_headers && !request->line_done;
         llhttp_errno_t parsed=llhttp_execute(&request->parser,(const char *)bytes+i,n);
-        if(parsed!=HPE_OK && !(parsed==HPE_PAUSED && request->message_done)) { if(!request->status) freak_http_error(request,400,"malformed HTTP request framing"); break; }
+        bool failed=parsed!=HPE_OK && !(parsed==HPE_PAUSED && request->message_done);
         /* llhttp can recognize HEAD before its token ends. Only an accepted
-           space confirms the method for a later parse/deadline rejection. */
-        if(bytes[i]==' ' && llhttp_get_method(&request->parser)==HTTP_HEAD) request->head_method=true;
-        if(!request->line_done && bytes[i]=='\n') request->line_done=true;
+           space confirms the method for a later parse/deadline rejection:
+           within a span, a space before the byte llhttp stopped at. */
+        if(in_line && !request->head_method && llhttp_get_method(&request->parser)==HTTP_HEAD) {
+            size_t accepted=n;
+            if(failed) { const char *at=llhttp_get_error_pos(&request->parser); accepted=at && at>=(const char *)bytes+i && at<=(const char *)bytes+i+n ? (size_t)(at-((const char *)bytes+i)) : 0; }
+            if(accepted && memchr(bytes+i,' ',accepted)) request->head_method=true;
+        }
+        if(failed) { if(!request->status) freak_http_error(request,400,"malformed HTTP request framing"); break; }
+        if(in_line && bytes[i+n-1]=='\n') request->line_done=true;
         if(!was_headers && request->headers_done) {
             request->body_deadline=tick+request->limits.body_ms;
             if(request->expect_continue && !request->message_done && ((request->parser.flags&F_CHUNKED)||request->parser.content_length)) {
@@ -1457,7 +1517,7 @@ int64_t freak_http_server_request_header_find(int64_t ticket,freak_word name,int
     freak_http_request *request=freak_http_parsed(ticket); if(start<0 || name.length>request->limits.headers || (name.length&&!name.data)) freak_http_fail("invalid request header lookup");
     for(size_t i=(size_t)start;i<request->header_count;i++) { freak_http_text *candidate=&request->headers[i].name; if(candidate->length!=name.length) continue; bool match=true; for(size_t j=0;j<name.length;j++) if(candidate->data[j]!=freak_http_lower((unsigned char)name.data[j])) { match=false; break; } if(match) return (int64_t)i; } return -1;
 }
-int64_t freak_http_server_request_body(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); freak_byte_buffer_record *body=freak_byte_buffer_require(request->body,"HTTP body getter"); const unsigned char *data=body->data; size_t length=body->length; return freak_http_bytes(data,length); }
+int64_t freak_http_server_request_body(int64_t ticket) { freak_http_request *request=freak_http_parsed(ticket); if(!request->body) return freak_http_bytes(NULL,0); /* no body bytes arrived */ freak_byte_buffer_record *body=freak_byte_buffer_require(request->body,"HTTP body getter"); const unsigned char *data=body->data; size_t length=body->length; return freak_http_bytes(data,length); }
 static bool freak_http_respondable(freak_http_request *request) { if(!request->message_done || request->status || request->responded || !request->conn) { snprintf(request->error,sizeof(request->error),"request cannot receive another response"); return false; } return true; }
 int64_t freak_http_server_response_status(int64_t ticket,int64_t status) { freak_http_request *request=freak_http_require_request(ticket); if(!freak_http_respondable(request) || status<200 || status>599) { snprintf(request->error,sizeof(request->error),"response status must be 200 through 599"); return 0; } request->response_status=(int)status; return 1; }
 static int64_t freak_http_add_response_header(freak_http_request *request,freak_word name,freak_word value);
@@ -1469,12 +1529,13 @@ static int64_t freak_http_add_response_header(freak_http_request *request,freak_
     if(!name.length || !name.data || name.length>127 || (value.length&&!value.data) || value.length>request->limits.headers) goto invalid;
     for(size_t i=0;i<name.length;i++) if(!freak_http_token((unsigned char)name.data[i])) goto invalid;
     for(size_t i=0;i<value.length;i++) if((unsigned char)value.data[i]<32 && value.data[i]!='\t' || (unsigned char)value.data[i]==127) goto invalid;
-    const char *blocked[]={"content-length","transfer-encoding","connection","trailer","upgrade","keep-alive","proxy-connection"};
-    for(size_t i=0;i<sizeof(blocked)/sizeof(*blocked);i++) if(freak_http_equal((const unsigned char *)name.data,name.length,blocked[i])) goto invalid;
+    static const struct { const char *name; size_t length; } blocked[]={{"content-length",14},{"transfer-encoding",17},{"connection",10},{"trailer",7},{"upgrade",7},{"keep-alive",10},{"proxy-connection",16}};
+    for(size_t i=0;i<sizeof(blocked)/sizeof(*blocked);i++) if(blocked[i].length==name.length && freak_http_equal((const unsigned char *)name.data,name.length,blocked[i].name)) goto invalid;
     if(request->response_count>=request->limits.count || name.length+value.length+4>request->limits.headers-request->response_wire) goto invalid;
-    if(request->response_count==request->response_capacity) { size_t capacity=request->response_capacity?request->response_capacity*2:16; if(capacity>request->limits.count) capacity=request->limits.count; request->response_headers=freak_http_grow(request->response_headers,capacity*sizeof(*request->response_headers)); request->response_capacity=capacity; }
+    if(request->response_count==request->response_capacity) { size_t capacity=request->response_capacity?request->response_capacity*2:16; if(capacity>request->limits.count) capacity=request->limits.count; request->response_headers=freak_http_grow_headers(request->response_headers,request->response_inline,request->response_count,capacity); request->response_capacity=capacity; }
     freak_http_header *header=&request->response_headers[request->response_count++];
-    freak_http_text_append(&header->name,name.data,name.length,request->limits.headers); freak_http_text_append(&header->value,value.data,value.length,request->limits.headers);
+    header->name=(freak_http_text){0}; header->value=(freak_http_text){0}; header->trailer=false;
+    freak_http_field_append(request,&header->name,name.data,name.length,request->limits.headers); freak_http_field_append(request,&header->value,value.data,value.length,request->limits.headers);
     request->response_wire+=name.length+value.length+4; return 1;
 invalid:
     snprintf(request->error,sizeof(request->error),"invalid, framing-owned, or oversized response header"); return 0;
@@ -1518,14 +1579,17 @@ static freak_http_conn *freak_http_begin_response(freak_http_request *request,ui
     size_t type_length=content_type?0:strlen(type);
     if(!content_type) total+=type_length+16;
     if(total>limit) freak_http_fail("internal bounded text admission failed");
-    freak_http_queue_out(conn,first,used);
+    char *head=(char *)freak_http_queue_reserve(&conn->out,&conn->out_length,&conn->out_offset,total); size_t at=0;
+    at=freak_http_put(head,at,first,used);
     for(size_t i=0;i<request->response_count;i++) {
         freak_http_header *header=&request->response_headers[i];
-        freak_http_queue_out(conn,header->name.data,header->name.length); freak_http_queue_out(conn,": ",2);
-        freak_http_queue_out(conn,header->value.data,header->value.length); freak_http_queue_out(conn,"\r\n",2);
+        at=freak_http_put(head,at,(const char *)header->name.data,header->name.length); at=freak_http_put(head,at,": ",2);
+        at=freak_http_put(head,at,(const char *)header->value.data,header->value.length); at=freak_http_put(head,at,"\r\n",2);
     }
-    if(!content_type) { freak_http_queue_out(conn,"Content-Type: ",14); freak_http_queue_out(conn,type,type_length); freak_http_queue_out(conn,"\r\n",2); }
-    freak_http_queue_out(conn,"\r\n",2);
+    if(!content_type) { at=freak_http_put(head,at,"Content-Type: ",14); at=freak_http_put(head,at,type,type_length); at=freak_http_put(head,at,"\r\n",2); }
+    at=freak_http_put(head,at,"\r\n",2);
+    if(at!=total) freak_http_fail("internal response head size mismatch");
+    conn->out_length+=total;
     bool omit=request->response_status==204 || request->response_status==205 || request->response_status==304 || freak_http_equal(request->method.data,request->method.length,"head");
     *omit_body=omit;
     request->responded=true; conn->request=NULL; request->conn=NULL; request->socket=FREAK_INVALID_NATIVE_SOCKET;
