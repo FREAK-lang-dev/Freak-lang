@@ -66,6 +66,15 @@
 #undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED
 #undef MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED
 
+/* X25519 key agreement through Project Everest's formally verified
+   Curve25519 (HACL*), which upstream ships in 3rdparty/everest and documents
+   as much faster than the generic Montgomery ladder in ecp.c. It covers the
+   ECDH shared secret (and, in TLS 1.2, the ephemeral key too); the TLS 1.3
+   ephemeral public key still comes from ecp.c through PSA. Everest is
+   Apache-2.0 only, which fits FREAK's MIT runtime. Clang on the MSVC runtime
+   needs the __SIZEOF_INT128__ line at the end of this file. */
+#define MBEDTLS_ECDH_VARIANT_EVEREST_ENABLED
+
 /* Armv8 SHA-256 instructions when the CPU has them (checked at run time). */
 #define MBEDTLS_SHA256_USE_ARMV8_A_CRYPTO_IF_PRESENT
 
@@ -83,4 +92,15 @@
    must not divide 128-bit values there (it uses its portable path). */
 #if defined(_MSC_VER)
 #define MBEDTLS_NO_UDBL_DIVISION
+#endif
+
+/* Clang on the MSVC runtime defines both _MSC_VER and __SIZEOF_INT128__,
+   a mix upstream's Everest doesn't build with: Hacl_Curve25519.c then does
+   native 128-bit arithmetic on kremlin's uint128_t, which _MSC_VER makes an
+   __m128i (x64) or a struct (Arm64). Without the macro Everest takes the
+   portable path that MSVC itself gets: the verified two-limb uint128
+   (kremlib/FStar_UInt128_extracted.c) with legacy/Hacl_Curve25519.c. No
+   other mbedTLS file reads this macro. */
+#if defined(_MSC_VER) && defined(__SIZEOF_INT128__)
+#undef __SIZEOF_INT128__
 #endif

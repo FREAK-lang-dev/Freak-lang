@@ -5,7 +5,7 @@ translation units, not as the upstream tree:
 
 | File | Contents |
 |---|---|
-| `mbedtls_core.inc` | crypto, X.509 and the TLS client (compiled by `freak_tls_core.c`) |
+| `mbedtls_core.inc` | crypto, X.509, the TLS client and upstream's `3rdparty/everest` Curve25519 (compiled by `freak_tls_core.c`) |
 | `mbedtls_extra.inc` | the TLS server and PSA operations (compiled by `freak_tls_extra.c`) |
 | `mbedtls_keys.inc` | the TLS 1.3 key schedule and the public headers (included by `freak_tls.c`) |
 
@@ -21,7 +21,19 @@ empty, so the `.inc` files are exactly upstream. A patch (source in
 The build configuration is `freak_mbedtls_config.h`, which is the upstream
 default with DTLS, the BSD socket and timing modules, self tests, debug output,
 PSK and static-RSA/DH key exchanges, legacy ciphers, X.509 writing and PSA key
-storage removed. Entropy comes from the FREAK runtime's OS generator
+storage removed.
+
+X25519 key agreement uses Project Everest's formally verified Curve25519
+(HACL*), which upstream ships in `3rdparty/everest` behind
+`MBEDTLS_ECDH_VARIANT_EVEREST_ENABLED`. The Everest files are Apache-2.0 only
+(not GPL-2.0-or-later), which FREAK's MIT runtime is fine with. Everest picks
+its 128-bit arithmetic from `__SIZEOF_INT128__`: native `__int128` on Linux,
+macOS, MinGW and FreeBSD; on Clang for the MSVC runtime, which defines that
+macro alongside `_MSC_VER` (a mix upstream doesn't build with), the config
+undefines it so Everest takes its portable path (verified two-limb uint128 and
+`legacy/Hacl_Curve25519.c`), as MSVC itself would.
+
+Entropy comes from the FREAK runtime's OS generator
 (`mbedtls_hardware_poll` in `freak_tls.c`), so no bcrypt or crypt32 import
 library is needed on Windows.
 
