@@ -171,6 +171,11 @@ static size_t freak_http_request_free_hint;
 static bool freak_http_cleanup_registered,freak_http_settings_ready;
 static llhttp_settings_t freak_http_settings;
 static unsigned char freak_http_scratch[65536];
+/* One output buffer the process lends to a connection with nothing queued
+   while it formats and sends a response; only bytes the socket did not
+   take move to the connection's own queue. Thousands of keep-alive
+   connections then hold no output buffer each. */
+static unsigned char *freak_http_shared_out;
 
 static void freak_http_poll_hook(void); static bool freak_http_flush(freak_http_conn *conn);
 static _Noreturn void freak_http_fail(const char *message) { fprintf(stderr,"FREAK: HTTP floor: %s\n",message); exit(1); }
@@ -517,7 +522,7 @@ static void freak_http_cleanup(void) {
         freak_http_free(server);
     }
     for(size_t i=0;i<freak_http_request_slots;i++) if(freak_http_requests[i].request) { freak_http_request *request=freak_http_requests[i].request; request->conn=NULL; freak_http_free_request(request); }
-    freak_http_free(freak_http_requests); freak_http_free(freak_http_servers);
+    freak_http_free(freak_http_requests); freak_http_free(freak_http_servers); freak_http_free(freak_http_shared_out); freak_http_shared_out=NULL;
 }
 static void freak_http_register(void) {
     if(!freak_http_cleanup_registered) { if(atexit(freak_http_cleanup)) freak_http_fail("cannot register cleanup"); freak_http_cleanup_registered=true; }
@@ -1735,7 +1740,16 @@ static freak_http_conn *freak_http_begin_response(freak_http_request *request,ui
 static int64_t freak_http_send(freak_http_request *request,const unsigned char *body,size_t length,const char *type) {
     if(!freak_http_respondable(request)) return 0;
     if(request->response_status!=205 && length>request->limits.body) { snprintf(request->error,sizeof(request->error),"response body exceeds configured limit"); return 0; }
-    bool omit=false; freak_http_conn *conn=freak_http_begin_response(request,length,type,&omit); freak_http_server *server=conn->server;
+    freak_http_conn *conn=request->conn;
+    /* Pipelined input behind this request means the response is likely held:
+       it stays in the connection's own queue then. */
+    unsigned char *own=NULL; bool borrowed=conn->out_offset==conn->out_length && conn->in_offset==conn->in_length;
+    if(borrowed) {
+        if(!freak_http_shared_out) freak_http_shared_out=freak_http_allocate(65536);
+        if(conn->out) { freak_http_free(conn->out); conn->out=NULL; } /* empty: give it back */
+        conn->out=freak_http_shared_out; conn->out_length=conn->out_offset=0;
+    }
+    bool omit=false; freak_http_begin_response(request,length,type,&omit); freak_http_server *server=conn->server;
     if(omit) length=0;
     /* Small bodies travel in the header's segment; large ones are written in
        place and only their unsent tail is copied. */
@@ -1758,6 +1772,14 @@ static int64_t freak_http_send(freak_http_request *request,const unsigned char *
             if(sent<0) failed=true; else if(sent==0) conn->writable=false; else offset+=(size_t)sent;
         }
         if(!failed && offset<length) freak_http_queue_out(conn,body+offset,length-offset);
+    }
+    if(borrowed) {
+        /* Return the lent buffer; what the socket did not take moves to the
+           connection's own queue. A grow or trim replaced the lent buffer. */
+        unsigned char *used=conn->out; size_t from=conn->out_offset,left=conn->out_length-conn->out_offset;
+        conn->out=own; conn->out_length=conn->out_offset=0;
+        if(left) freak_http_queue_append(&conn->out,&conn->out_length,&conn->out_offset,used+from,left);
+        if(used!=freak_http_shared_out) { freak_http_shared_out=NULL; freak_http_free(used); }
     }
     if(failed) { freak_http_conn_destroy(conn); freak_http_bury(server); snprintf(request->error,sizeof(request->error),"could not send complete HTTP response"); return 0; }
     freak_http_service(conn); freak_http_bury(server);
