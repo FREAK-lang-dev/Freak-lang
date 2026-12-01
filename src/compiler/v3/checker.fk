@@ -1149,6 +1149,19 @@ task tc_io_builtin(name: word) -> bool {
     give back name == "say_err" and tc_callable_entry(name) < 0
 }
 
+-- A binding or a field chain rooted at one; `{make(x).hp}` is not a path
+-- and is validated as an ordinary expression.
+task tc_interp_segment_is_path(expr_id: int) -> bool {
+    pilot current = expr_id
+    repeat until current < 0 {
+        pilot kind: word = array_get(ast_expr_kinds, current)
+        if kind == EXPR_IDENT { give back true }
+        if kind != EXPR_FIELD { give back false }
+        current = word_to_int(array_get(ast_expr_lefts, current))
+    }
+    give back false
+}
+
 task tc_builtin_call_type(name: word) -> word {
     if name == "io::write" or name == "io::write_err" or name == "io::say_err" { give back "void" }
     if name == "say_err" and tc_callable_entry(name) < 0 { give back "void" }
@@ -2217,7 +2230,7 @@ task tc_validate_expr(expr_id: int, line: int) -> void {
         repeat segment_count times {
             pilot segment_id = tc_arg_at(left, segment_index)
             pilot segment_kind: word = array_get(ast_expr_kinds, segment_id)
-            if segment_kind == EXPR_IDENT or segment_kind == EXPR_FIELD {
+            if tc_interp_segment_is_path(segment_id) {
                 pilot terminal_type = tc_validate_interp_path(segment_id, line, source_file)
                 if terminal_type != "" and terminal_type != "word" and terminal_type != "int" and terminal_type != "num" and terminal_type != "bool" {
                     tc_diag("interpolation path must end in word, int, num, or bool, got " + terminal_type, line, source_file)
