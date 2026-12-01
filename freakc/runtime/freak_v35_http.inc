@@ -699,6 +699,22 @@ static void freak_http_supervise(freak_http_server *server,uint64_t now) {
 #endif
     }
 }
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+/* glibc gives every allocation of 128 KiB and up its own mmap and trims the
+   heap top eagerly, so a server holding many request bodies at once faults
+   in fresh pages for each one (128 KiB uploads ran at half speed). Serve
+   them from the heap and keep up to 64 MiB of freed heap for reuse, unless
+   the user tuned malloc through the environment. */
+static void freak_http_tune_malloc(void) {
+#if defined(__GLIBC__) && defined(M_MMAP_THRESHOLD) && defined(M_TRIM_THRESHOLD)
+    static bool tuned=false; if(tuned) return; tuned=true;
+    const char *tunables=getenv("GLIBC_TUNABLES");
+    if((tunables && strstr(tunables,"malloc.")) || getenv("MALLOC_MMAP_THRESHOLD_") || getenv("MALLOC_TRIM_THRESHOLD_")) return;
+    mallopt(M_MMAP_THRESHOLD,4*1024*1024); mallopt(M_TRIM_THRESHOLD,64*1024*1024);
+#endif
+}
 static bool freak_http_start(freak_http_server *server) {
 #ifndef _WIN32
     /* A peer that vanishes mid-reply must cost one connection, not the
@@ -708,6 +724,7 @@ static bool freak_http_start(freak_http_server *server) {
     struct sigaction pipe_action;
     if(sigaction(SIGPIPE,NULL,&pipe_action)==0 && !(pipe_action.sa_flags&SA_SIGINFO) && pipe_action.sa_handler==SIG_DFL) signal(SIGPIPE,SIG_IGN);
 #endif
+    freak_http_tune_malloc();
     /* Workers spawn once. Startup is committed only when the poller and the
        listener registration are ready, so a failed start can be retried. */
     if(!server->spawned) {
@@ -846,6 +863,11 @@ static int freak_http_on_headers(llhttp_t *parser) {
     if(lengths>1 || transfers>1 || (lengths && transfers)) { freak_http_error(request,400,"ambiguous request framing"); return -1; }
     if(expects>1) { freak_http_error(request,417,"duplicate expectation"); return -1; }
     if((parser->flags&F_CONTENT_LENGTH) && parser->content_length>request->limits.body) { freak_http_error(request,413,"request body exceeds limit"); return -1; }
+    /* A declared body is buffered in one allocation, not grown by doubling. */
+    if((parser->flags&F_CONTENT_LENGTH) && parser->content_length>0) {
+        if(!request->body) request->body=freak_byte_buffer_with_capacity((int64_t)parser->content_length);
+        else { freak_byte_buffer_record *body=freak_byte_buffer_require(request->body,"HTTP decoded body"); if(body->capacity<body->length+parser->content_length) freak_byte_buffer_reserve_exact(body,body->length+(size_t)parser->content_length,true); }
+    }
     request->headers_done=true; request->chunk_line=(parser->flags&F_CHUNKED)!=0; request->persistent=llhttp_should_keep_alive(parser)!=0; return 0;
 }
 static size_t freak_http_body_length(freak_http_request *request) { return request->body?freak_byte_buffer_require(request->body,"HTTP decoded body")->length:0; }
