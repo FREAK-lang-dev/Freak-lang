@@ -32,11 +32,19 @@ KEYS = ["ssl_tls13_keys.c"]
 EXTRA = ["cipher.c", "psa_crypto_aead.c", "psa_crypto_cipher.c", "psa_crypto_mac.c",
          "psa_crypto_slot_management.c", "sha512.c", "ssl_tls12_server.c",
          "ssl_tls13_generic.c", "ssl_tls13_server.c"]
+# Project Everest's formally verified Curve25519 (upstream's 3rdparty/everest,
+# MBEDTLS_ECDH_VARIANT_EVEREST_ENABLED): built with the core unit, which holds
+# ecdh.c, from the same files and include directories as upstream's
+# 3rdparty/everest/CMakeLists.txt and Makefile.inc.
+EVEREST = ["3rdparty/everest/library/everest.c", "3rdparty/everest/library/x25519.c",
+           "3rdparty/everest/library/Hacl_Curve25519_joined.c"]
+THIRDPARTY_INCLUDES = ["3rdparty/everest/include", "3rdparty/everest/include/everest",
+                       "3rdparty/everest/include/everest/kremlib"]
 # The public headers freak_tls.c uses, brought in with the keys unit.
 GLUE_HEADERS = ["mbedtls/ssl.h", "mbedtls/ssl_ticket.h", "mbedtls/x509_crt.h", "mbedtls/pk.h",
                 "mbedtls/error.h", "mbedtls/net_sockets.h", "mbedtls/platform_util.h", "psa/crypto.h"]
 
-INCLUDE = re.compile(r'^\s*#\s*include\s*(?:"([^"]+)"|<((?:mbedtls|psa)/[^>]+)>)')
+INCLUDE = re.compile(r'^\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)')
 CONFIG_INCLUDE = re.compile(r'^\s*#\s*include\s+MBEDTLS_CONFIG_FILE\b')
 
 
@@ -110,8 +118,17 @@ class Amalgamator:
         self.done = set()
         self.out = []
 
-    def resolve(self, name: str, here: Path):
-        for base in (here, self.root / "include", self.root / "library"):
+    def resolve(self, name: str, here: Path, angle=False):
+        # Angle includes skip the including file's directory, like the
+        # compiler; only mbedtls/, psa/ and Everest's own headers are inlined
+        # from them, so system headers stay #include lines.
+        bases = [self.root / "include", self.root / "library"] + [self.root / d for d in THIRDPARTY_INCLUDES]
+        if angle:
+            if not (name.startswith("mbedtls/") or name.startswith("psa/")):
+                bases = [self.root / d for d in THIRDPARTY_INCLUDES]
+        else:
+            bases = [here] + bases
+        for base in bases:
             candidate = (base / name).resolve()
             if candidate.is_file() and self.root.resolve() in candidate.parents:
                 return candidate
@@ -235,7 +252,7 @@ class Amalgamator:
                 if name == "mbedtls/mbedtls_config.h" and path == CONFIG.resolve():
                     target = self.root / "include" / "mbedtls" / "mbedtls_config.h"
                 else:
-                    target = self.resolve(name, path.parent)
+                    target = self.resolve(name, path.parent, angle=match.group(2) is not None)
                 if target is not None:
                     states = [frame[0] for frame in stack]
                     if FALSE in states:
@@ -290,15 +307,20 @@ def patched_tree(root: Path, temp: Path) -> Path:
 
 
 def unit_files(root: Path):
+    """Each unit's source files, relative to the release root."""
     library = sorted(p.name for p in (root / "library").glob("*.c"))
-    core = [f for f in library if f not in EXTRA and f not in KEYS]
-    return {"core": core, "extra": EXTRA, "keys": KEYS}
+    core = ["library/" + f for f in library if f not in EXTRA and f not in KEYS] + EVEREST
+    return {"core": core, "extra": ["library/" + f for f in EXTRA], "keys": ["library/" + f for f in KEYS]}
+
+
+def include_dirs(root: Path):
+    return [root, root / "include", root / "library"] + [root / d for d in THIRDPARTY_INCLUDES]
 
 
 def entry_text(root: Path, unit: str, files):
     """The upstream-tree form of a unit: what the amalgamation must match."""
     lines = ['#define MBEDTLS_CONFIG_FILE "freak_mbedtls_config.h"\n']
-    lines += [f'#include "library/{f}"\n' for f in files]
+    lines += [f'#include "{f}"\n' for f in files]
     if unit == "keys":
         lines += [f'#include "{h}"\n' for h in GLUE_HEADERS]
     return "".join(lines)
@@ -317,9 +339,10 @@ def static_macros(root: Path, clang: str, stubs: Path, config_dir: Path, unit: s
     probe.write_text(entry_text(root, unit, files))
     dumps = []
     for target in TARGETS:
-        command = [clang, "-E", "-dM", "-nostdinc", "-isystem", str(stubs), "--target=" + target,
-                   "-I", str(root), "-I", str(root / "include"), "-I", str(root / "library"),
-                   "-I", str(config_dir), str(probe)]
+        command = [clang, "-E", "-dM", "-nostdinc", "-isystem", str(stubs), "--target=" + target]
+        for include in include_dirs(root) + [config_dir]:
+            command += ["-I", str(include)]
+        command.append(str(probe))
         result = subprocess.run(command, capture_output=True, text=True)
         macros = {}
         for line in result.stdout.splitlines():
@@ -347,7 +370,7 @@ def build(root: Path, version: str, clang: str, stubs: Path, config_dir: Path):
         amalgamator.out.append("")  # the banner, once the notices are known
         amalgamator.emit_file(CONFIG.resolve(), "freak_mbedtls_config.h")
         for name in files:
-            amalgamator.emit_file((root / "library" / name).resolve(), "library/" + name)
+            amalgamator.emit_file((root / name).resolve(), name)
         if unit == "keys":
             # After the library file, whose common.h opens private fields.
             for header in GLUE_HEADERS:
@@ -394,7 +417,8 @@ def preprocess(clang: str, source: Path, includes, target: str, stubs: Path) -> 
     if not result.stdout.strip():
         raise SystemExit(f"preprocessing {source} for {target} failed:\n{result.stderr[:2000]}")
     errors = sorted(set(re.findall(r'error: (.*)', result.stderr)))
-    text = re.sub(r'"[^"\n]*?/((?:library|include)/[\w./]+)"', r'"\1"', result.stdout)
+    # Absolute upstream paths become release-relative, as the .inc spells them.
+    text = re.sub(r'"(?:/|[A-Za-z]:)[^"\n]*?/((?:library|include|3rdparty)/[\w./]+)"', r'"\1"', result.stdout)
     text = re.sub(r'"[^"\n]*?/(freak_mbedtls_config\.h)"', r'"\1"', text)
     # Whitespace between tokens doesn't matter; inside string and character
     # literals it does, so those are kept whole.
@@ -418,7 +442,7 @@ def verify(root: Path, outputs, clang: str, stubs: Path, config_dir: Path):
         amalgamated = temp / f"amalgamated_{unit}.c"
         amalgamated.write_text(outputs[unit])
         for target in TARGETS:
-            a = preprocess(clang, upstream, [root, root / "include", root / "library", config_dir], target, stubs)
+            a = preprocess(clang, upstream, include_dirs(root) + [config_dir], target, stubs)
             b = preprocess(clang, amalgamated, [], target, stubs)
             if a != b:
                 raise SystemExit(f"{unit} unit differs from upstream for {target}")
