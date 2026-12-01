@@ -129,6 +129,18 @@ class FragmentTests(unittest.TestCase):
         finally:
             changelog._gh_json, changelog._is_ancestor = saved
 
+    def test_pr_files_reads_past_ten_pages_and_refuses_truncation(self):
+        saved = changelog._gh_json
+        pages = [[{"filename": f"docs/{n}.md"}] * 100 for n in range(10)] + [[{"filename": "std/json.fk"}]]
+        changelog._gh_json = lambda path: pages[int(path.rsplit("page=", 1)[1]) - 1]
+        try:
+            self.assertEqual(changelog.pr_files(1)[-1], "std/json.fk")
+            pages[:] = [[{"filename": "docs/x.md"}] * 100] * 31
+            with self.assertRaises(SystemExit):
+                changelog.pr_files(1)
+        finally:
+            changelog._gh_json = saved
+
     def test_repository_fragments_are_valid(self):
         for frag in changelog.load_fragments():
             with self.subTest(fragment=frag.path.name):
