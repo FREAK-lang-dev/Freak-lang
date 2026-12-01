@@ -109,6 +109,7 @@ holds per-contract verdicts and triage. When a 🔜 V4 row promotes to
 | §1.13 Modules | ⚠️ Partial — see §6 |
 | §1.14 Variants & aliases | ⚠️ Partial — V4 parses aliases and `variant` declarations through the route-family sum-type representation. Alias targets and route/variant declaration form, ordered case inventory, and payload-field names/types/spans are stored and snapshotted in HIR; TY/editor declaration readers consume these facts without reconstructing tokens. Discriminant evaluation, remaining signature/type families, and MIR bodies retain separately bounded syntax-facing adapters. Payload constructors, exhaustive `when`, alias-backed and alias-nominality diagnostics, recursion checks, import expansion, phantom generic alias erasure, bounded recursive generic walks, and editor/query facts are covered; final backend layout still expands |
 | §1.15 Literals | ⚠️ Partial — fixed-array `[T;N]` literals, repeat-fill `[0; 100]`, numeric suffixes, integer root-constant arithmetic for array lengths, and root-const tuple/list/repeat-fill plus generic shape/route-constructor and const-task-call type inference with constructor-payload and declared-initializer diagnostics work in V4; full const-expression evaluation remains 🔜 V4 |
+| §1.16 Bitwise operators, `0x`/`0b` literals | ⚠️ Partial — V3.5 ships them (0.16.1); V4 is tier 4 work |
 
 ### 1.1 Variables
 
@@ -171,16 +172,18 @@ connect(host: "localhost", port: 8080, timeout: 30)
 - `task` — function keyword
 - `give back` — return keyword
 - `say` — print keyword (always available, no import)
-- String path interpolation: `{path}` inside double-quoted strings, where a
-  path is an identifier followed by zero or more `.field` hops. The path must
-  resolve to `word`, `int`, `num`, or `bool`. Unsupported expression-like
-  bodies are errors: after trimming whitespace, a matched non-path body that
-  starts with an identifier/keyword, digit, `(`, `+`, `-`, or `!` is rejected
-  unless it contains `:` (object/JSON-like literal text). An unclosed such body
-  is rejected when its trimmed text is a valid path or it contains one of `(`,
-  `+`, `-`, `*`, `/`, `=`. Other unmatched braces, empty braces and other
-  non-expression brace text remain literal. Use `\{` and `\}` to
-  spell literal braces, for example `"\{score + 1\}"`.
+- String interpolation: `{expr}` inside double-quoted strings. A body that
+  is a path (an identifier followed by zero or more `.field` hops) or that
+  reads like an expression is evaluated, and its value must be `word`, `int`,
+  `num`, or `bool`: `"{name}"`, `"{n * 100 / total}%"`, `"{luck(n)}"`,
+  `"{p.hp + 1}"`. A body reads like an expression when, after trimming
+  whitespace, it starts with an identifier/keyword, digit, `(`, `+`, `-`, or
+  `!` and contains no single `:` (`::` paths are fine; `{a: 1}` stays literal
+  object/JSON-like text). Inside a body, write string literals with escaped
+  quotes: `"{fs::exists(\"a.txt\")}"`. An unclosed expression-like body is an
+  error. Other unmatched braces, empty braces and other brace text remain
+  literal. Use `\{` and `\}` to spell literal braces, for example
+  `"\{score + 1\}"`. (V3.5 since 0.16.1; V4 takes paths only so far.)
 - `{}` and `done` are identical block delimiters
 
 ### 1.3 Types — Primitive
@@ -833,6 +836,35 @@ Rules:
 - Block lambdas follow the same rule as tasks. Arrow lambdas return their expression.
 - A bare expression at the end of a block is evaluated for side effects and discarded unless the grammar explicitly defines that construct as an expression, such as `when` used in expression position.
 - `panic(...)`, `process::exit(...)`, and provably infinite loops have type `never` and satisfy any required return type because they do not return.
+
+### 1.16 Bitwise Operators and Integer Literals
+
+```
+pilot flags = 0b1010_0001          -- binary literal, _ separates digits
+pilot mask  = 0xFF                 -- hex literal
+pilot low   = flags & mask         -- AND
+pilot any   = flags | 0x100        -- OR
+pilot flip  = flags ^ mask         -- XOR
+pilot inv   = ~flags               -- NOT (bitwise complement)
+pilot up    = 1 << 12              -- shift left
+pilot down  = flags >> 4           -- arithmetic shift right
+crc ^= byte                        -- also &=, |=, <<=, >>=
+pilot code  = "A".code()           -- 65; chr(65) gives back "A"
+pilot first = text.byte_at(0)      -- 0-255, or -1 past the end
+```
+
+- Bitwise operators take `int` on both sides and give back `int` (two's
+  complement over 64 bits).
+- Precedence follows Rust, so `x & 1 == 0` means `(x & 1) == 0`. From
+  tightest to loosest: unary (`-`, `~`, `not`), `* / %`, `+ -`, `<< >>`,
+  `&`, `^`, `|`, comparisons, `and`, `or`, then `|>`.
+- Shift counts use their low six bits (`1 << 65` is `2`). `>>` keeps the
+  sign. Nothing about a shift is undefined.
+- Logic stays spelled with words. `&&`, `||` and prefix `!` are not FREAK
+  and get a "spelled `and` / `or` / `not`" diagnostic. An infix `|` is
+  bitwise OR; closures `|x| => ...` and the pipe `|>` are separate tokens.
+- `0x` / `0b` literals must fit in `int` (largest `0x7FFF_FFFF_FFFF_FFFF`).
+- Status: V3.5 since 0.16.1. V4 tracks the same surface in its tier 4 list.
 
 ---
 
@@ -2133,7 +2165,9 @@ Collection rules:
 ```
 use std::io::{ask, say_err, say_fmt, stdout, stdin}
 
-say_err(msg)             -- stderr
+say_err(msg)             -- stderr, with a newline
+io::write(msg)           -- stdout, no newline (flushed, so prompts show)
+io::write_err(msg)       -- stderr, no newline
 ask(prompt)              -- read stdin line (also in prelude)
 ask_secret(prompt)       -- no-echo input
 stdout() / stderr()      -- raw Writer handles
@@ -3135,6 +3169,7 @@ wingman Name { on msg(...) { } }
 +  -  *  /  %  **
 ==  !=  <  >  <=  >=
 and  or  not
+&  |  ^  ~  <<  >>        -- bitwise, int only (§1.16)
 |>  ?  !  ->  =>  ||
 *ptr  *ptr = value  ptr.read()  ptr.write(value)
 PLUS ULTRA / NAKAMA / FINAL FORM / TSUNDERE
