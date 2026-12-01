@@ -9397,6 +9397,18 @@ task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
         if error != "" { give back error }
         local_id += 1
     }
+    -- A dyn loan passes the (data, vtable) pair by value, so replacing the
+    -- whole value through it would never reach the caller's owning storage.
+    pilot stmt_id = 0
+    repeat until stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) {
+        pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
+        if place >= 0 and v4_mir_stmt_kind(mir_id, body_id, stmt_id) == v4_mir_stmt_assign and v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local {
+            pilot target = v4_mir_place_base(mir_id, body_id, place)
+            pilot target_ty = v4_mir_local_ty(mir_id, body_id, target)
+            if v4_codegen_llvm_local_is_dyn_param(mir_id, body_id, target) or (v4_ty_is_lend_type(target_ty) and v4_ty_is_dyn_type(v4_ty_lend_target_type(target_ty))) { give back "native whole-value writes through dyn loans are not yet supported: " + v4_mir_place_text(mir_id, body_id, place) }
+        }
+        stmt_id += 1
+    }
     pilot count = v4_mir_body_rvalue_count(mir_id, body_id)
     pilot value = 0
     repeat until value >= count {
