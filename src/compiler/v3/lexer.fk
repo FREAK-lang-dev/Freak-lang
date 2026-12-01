@@ -100,7 +100,81 @@ task is_alnum_ext(c: word) -> bool {
     give back false
 }
 
+task lex_digit_value(c: word) -> int {
+    pilot digits = "0123456789abcdef"
+    pilot lower = c.to_lower()
+    pilot i = 0
+    repeat 16 times {
+        if digits.char_at(i) == lower { give back i }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+-- 0x / 0b integer literals (underscores allowed between digits). The token
+-- carries the decimal spelling, so nothing after the lexer changes.
+task lex_radix_number() -> void {
+    pilot prefix = lex_ch_at(1).to_lower()
+    pilot radix = 16
+    if prefix == "b" { radix = 2 }
+    pilot spelling = "0" + lex_ch_at(1)
+    lex_advance()
+    lex_advance()
+    pilot limit = 9223372036854775807
+    pilot value = 0
+    pilot digits = 0
+    pilot too_big = false
+    pilot bad = false
+    pilot fin = false
+    repeat until fin {
+        pilot c = lex_cur_ch()
+        pilot d = lex_digit_value(c)
+        if c == "_" {
+            spelling = spelling + c
+            lex_advance()
+        } else if d >= 0 and d < radix {
+            spelling = spelling + c
+            lex_advance()
+            digits += 1
+            if not too_big {
+                if value > (limit - d) / radix { too_big = true }
+                else { value = value * radix + d }
+            }
+        } else if is_alnum_ext(c) {
+            bad = true
+            spelling = spelling + c
+            lex_advance()
+        } else {
+            fin = true
+        }
+    }
+    push_token(TOK_NUM, word_from_int(value))
+    pilot problem = ""
+    if digits == 0 or bad {
+        problem = "a 0x literal uses digits 0-9 and a-f; a 0b literal uses 0 and 1"
+    } else if too_big {
+        problem = "the largest int literal is 0x7FFF_FFFF_FFFF_FFFF; write larger bit patterns with ~ or <<"
+    }
+    if problem != "" {
+        diag_error_at_code(
+            "E0007",
+            "malformed numeric literal '" + spelling + "'",
+            problem,
+            source_map_file(cur_tok_line),
+            source_map_local_line(cur_tok_line),
+            cur_tok_col
+        )
+    }
+}
+
 task lex_number() -> void {
+    if lex_cur_ch() == "0" {
+        pilot radix_mark = lex_ch_at(1)
+        if radix_mark == "x" or radix_mark == "X" or radix_mark == "b" or radix_mark == "B" {
+            lex_radix_number()
+            give back
+        }
+    }
     pilot res = ""
     pilot fin = false
     pilot dot_count = 0

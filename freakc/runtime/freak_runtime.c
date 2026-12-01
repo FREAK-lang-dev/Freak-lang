@@ -970,6 +970,8 @@ freak_word freak_char_to_word(int64_t code) {
     char* buf = (char*)malloc(5);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     size_t len = 0;
+    /* Not a Unicode scalar value: U+FFFD, the replacement character. */
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
     uint32_t c = (uint32_t)code;
     if (c <= 0x7F) {
         buf[0] = (char)c; len = 1;
@@ -1094,6 +1096,38 @@ void freak_say_err(freak_word msg) {
 #else
     freak_write_stream_utf8(stderr, msg.data, msg.length, true);
 #endif
+}
+
+void freak_io_write(freak_word msg) {
+#ifdef _WIN32
+    freak_write_stream_utf8(stdout, GetStdHandle(STD_OUTPUT_HANDLE), msg.data, msg.length, false);
+#else
+    freak_write_stream_utf8(stdout, msg.data, msg.length, false);
+#endif
+    fflush(stdout);
+}
+
+void freak_io_write_err(freak_word msg) {
+#ifdef _WIN32
+    freak_write_stream_utf8(stderr, GetStdHandle(STD_ERROR_HANDLE), msg.data, msg.length, false);
+#else
+    freak_write_stream_utf8(stderr, msg.data, msg.length, false);
+#endif
+}
+
+void freak_llvm_say_err(int64_t msg) {
+    if (!msg) { freak_say_err(freak_word_lit("")); return; }
+    freak_say_err(freak_llvm_word_view(msg));
+}
+
+void freak_llvm_io_write(int64_t msg) {
+    if (!msg) return;
+    freak_io_write(freak_llvm_word_view(msg));
+}
+
+void freak_llvm_io_write_err(int64_t msg) {
+    if (!msg) return;
+    freak_io_write_err(freak_llvm_word_view(msg));
 }
 
 freak_word freak_ask(freak_word prompt) {
@@ -2101,6 +2135,31 @@ int64_t freak_word_byte_length(freak_word w) {
     return (int64_t)w.length;
 }
 
+int64_t freak_word_byte_at(freak_word w, int64_t index) {
+    if (!w.data || index < 0 || (uint64_t)index >= w.length) return -1;
+    return (int64_t)(unsigned char)w.data[index];
+}
+
+int64_t freak_word_code(freak_word w) {
+    if (!w.data || w.length == 0) return -1;
+    const unsigned char *s = (const unsigned char *)w.data;
+    unsigned char b0 = s[0];
+    if (b0 < 0x80) return b0;
+    size_t need;
+    int64_t cp, min;
+    if ((b0 & 0xE0) == 0xC0) { need = 1; cp = b0 & 0x1F; min = 0x80; }
+    else if ((b0 & 0xF0) == 0xE0) { need = 2; cp = b0 & 0x0F; min = 0x800; }
+    else if ((b0 & 0xF8) == 0xF0) { need = 3; cp = b0 & 0x07; min = 0x10000; }
+    else return -1;
+    if (w.length < need + 1) return -1;
+    for (size_t i = 1; i <= need; i++) {
+        if ((s[i] & 0xC0) != 0x80) return -1;
+        cp = (cp << 6) | (s[i] & 0x3F);
+    }
+    if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return -1;
+    return cp;
+}
+
 int64_t freak_word_checksum(freak_word w) {
     if (!w.data || w.length == 0) {
         return freak_stable_checksum_bytes((const unsigned char*)"", 0);
@@ -2426,6 +2485,17 @@ double freak_parse_num(freak_word w) {
  * @param n Number to format.
  * @return The formatted number.
  */
+freak_word freak_num_to_fixed(double n, int64_t digits) {
+    if (digits < 0) digits = 0;
+    if (digits > 20) digits = 20;
+    int len = snprintf(NULL, 0, "%.*f", (int)digits, n);
+    if (len < 0) len = 0;
+    char* buf = (char*)malloc((size_t)len + 1);
+    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    snprintf(buf, (size_t)len + 1, "%.*f", (int)digits, n);
+    return freak_word_own(buf, (size_t)len);
+}
+
 freak_word freak_format_num(double n) {
     char* buf = (char*)malloc(64);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
@@ -3496,6 +3566,22 @@ int64_t freak_llvm_word_snapshot_field_count(int64_t a) {
 
 int64_t freak_llvm_word_snapshot_field_raw(int64_t a, int64_t wanted) {
     return freak_llvm_word_take(freak_word_snapshot_field_raw(freak_llvm_word_view(a), wanted));
+}
+
+int64_t freak_llvm_word_byte_at(int64_t a, int64_t idx) {
+    if (!a) return -1;
+    return freak_word_byte_at(freak_llvm_word_view(a), idx);
+}
+
+int64_t freak_llvm_word_code(int64_t a) {
+    if (!a) return -1;
+    return freak_word_code(freak_llvm_word_view(a));
+}
+
+int64_t freak_llvm_num_to_fixed(int64_t bits, int64_t digits) {
+    double n;
+    memcpy(&n, &bits, sizeof n);
+    return freak_llvm_word_take(freak_num_to_fixed(n, digits));
 }
 
 int64_t freak_llvm_word_char_at(int64_t a, int64_t idx) {

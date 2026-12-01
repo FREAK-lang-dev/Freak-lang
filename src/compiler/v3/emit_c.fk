@@ -61,7 +61,7 @@ task c_word_observer_expr_inner(expr_id: int) -> bool {
         -- Do not extend this list to replace: its empty-pattern identity path
         -- clones the receiver and could let a borrowed input escape.
         -- Scalar-returning reads never hand back their receiver either.
-        pilot scalar_read = val == "byte_length" or val == "checksum" or val == "to_int" or val == "to_num" or val == "parse_int" or val == "parse_num"
+        pilot scalar_read = val == "byte_length" or val == "checksum" or val == "byte_at" or val == "code" or val == "to_int" or val == "to_num" or val == "parse_int" or val == "parse_num"
         if val != "length" and val != "char_at" and val != "contains" and val != "starts_with" and val != "ends_with" and not scalar_read { give back false }
         give back c_word_observer_expr(word_to_int(left)) and c_word_observer_args(right)
     }
@@ -725,6 +725,11 @@ task c_map_call(val: word) -> word {
     if tc_profile_helper_allowed(val) and val == "word_to_num" { give back "freak_word_to_num" }
     if val.starts_with("json_document::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
     if val == "time::sleep" { give back "freak_time_sleep" }
+    if tc_io_builtin(val) {
+        if val == "io::write" { give back "freak_io_write" }
+        if val == "io::write_err" { give back "freak_io_write_err" }
+        give back "freak_say_err"
+    }
     if val == "fs::read_checked" { give back "freak_fs_read_source_ticket" }
     if val.starts_with("fs::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
     if val == "ByteBuffer::new" { give back "freak_byte_buffer_new" }
@@ -1231,6 +1236,14 @@ task emit_c_method(expr_id: word, val: word, left: word, right: word) -> void {
         else { emit("))") }
         give back
     }
+    if val == "to_fixed" {
+        emit("freak_num_to_fixed((double)(")
+        emit_expr(left)
+        emit("), (int64_t)(")
+        emit_expr(right)
+        emit("))")
+        give back
+    }
     if val == "to_word" {
         if receiver_type == "d" { emit("freak_format_num(") }
         else if receiver_type == "b" { emit("freak_word_from_bool(") }
@@ -1360,6 +1373,20 @@ task emit_c_checked_integer_binary(operation: word, left: word, right: word) -> 
 }
 
 task emit_c_binop(expr_id: word, val: word, left: word, right: word) -> void {
+    if val == "&" or val == "|" or val == "^" {
+        emit("((int64_t)(") emit_expr(left) emit(") " + val + " (int64_t)(") emit_expr(right) emit("))")
+        give back
+    }
+    -- Shift counts use the low six bits (like C#, Java and Rust's wrapping
+    -- shifts). << works on the unsigned pattern; >> is arithmetic on int.
+    if val == "<<" {
+        emit("((int64_t)((uint64_t)(int64_t)(") emit_expr(left) emit(") << ((int64_t)(") emit_expr(right) emit(") & 63)))")
+        give back
+    }
+    if val == ">>" {
+        emit("((int64_t)(") emit_expr(left) emit(") >> ((int64_t)(") emit_expr(right) emit(") & 63))")
+        give back
+    }
     pilot integer_symbol = v35_integer_arithmetic_symbol(val)
     if integer_symbol != "" and emt_expr_type_code(expr_id) == "i" {
         emit_c_checked_integer_binary(val, left, right)
@@ -1478,6 +1505,7 @@ task emit_c_unaryop(val: word, left: word) -> void {
         give back
     }
     if val == "not" { emit("(!") emit_expr(left) emit(")") give back }
+    if val == "~" { emit("(~(int64_t)(") emit_expr(left) emit("))") give back }
     if val == "-" { emit("(-") emit_expr(left) emit(")") give back }
     if val == "PLUS ULTRA" { emit("(") emit_expr(left) emit(" * 2)") give back }
     if val == "FINAL FORM" { emit("(") emit_expr(left) emit(" * ") emit_expr(left) emit(")") give back }

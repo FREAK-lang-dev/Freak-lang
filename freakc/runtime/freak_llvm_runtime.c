@@ -714,6 +714,8 @@ int64_t freak_llvm_char_to_word(int64_t code) {
     char* buf = (char*)malloc(5);
     if (!buf) return (int64_t)"";
     size_t len = 0;
+    /* Not a Unicode scalar value: U+FFFD, the replacement character. */
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
     uint32_t c = (uint32_t)code;
     if (c <= 0x7F) {
         buf[0] = (char)c; len = 1;
@@ -1054,6 +1056,9 @@ int64_t freak_llvm_fs_result_bytes(int64_t argument0) {
 }
 int64_t freak_llvm_fs_result_kind(int64_t argument0) {
     return freak_fs_result_kind(argument0);
+}
+int64_t freak_llvm_fs_result_modified_ms(int64_t argument0) {
+    return freak_fs_result_modified_ms(argument0);
 }
 int64_t freak_llvm_fs_result_size(int64_t argument0) {
     return freak_fs_result_size(argument0);

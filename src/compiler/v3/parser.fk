@@ -534,6 +534,10 @@ task parse_unary() -> int {
         pilot op = parse_unary()
         give back alloc_expr_at(EXPR_UNARYOP, "-", word_from_int(op), "", unary_file, unary_line)
     }
+    if match_tok(TOK_PUNCT, "~") {
+        pilot op = parse_unary()
+        give back alloc_expr_at(EXPR_UNARYOP, "~", word_from_int(op), "", unary_file, unary_line)
+    }
     if match_tok(TOK_KW, "PLUS ULTRA") {
         pilot op = parse_unary()
         give back alloc_expr_at(EXPR_UNARYOP, "PLUS ULTRA", word_from_int(op), "", unary_file, unary_line)
@@ -549,7 +553,7 @@ task parse_unary() -> int {
     give back parse_postfix()
 }
 
--- Precedence: or < and < comparison < add < mul < unary < postfix
+-- Precedence: or < and < comparison < | < ^ < & < shift < add < mul < unary < postfix
 
 task parse_mul() -> int {
     pilot left = parse_unary()
@@ -587,16 +591,91 @@ task parse_add() -> int {
     give back left
 }
 
-task parse_comparison() -> int {
-    pilot left = parse_add()
+-- Bitwise operators use Rust's precedence, which keeps C's trap away:
+-- `x & 1 == 0` reads as `(x & 1) == 0`.
+--   * / %  >  + -  >  << >>  >  &  >  ^  >  |  >  comparisons  >  and  >  or
+-- The lexer emits `<` `<` and `>` `>` as separate tokens (List<List<T>> keeps
+-- working); two touching angle tokens in operator position are one shift.
+task parser_tok_touches_next(idx: int) -> bool {
+    if idx + 1 >= tokens_count { give back false }
+    if word_to_int(array_get(tok_lines, idx)) != word_to_int(array_get(tok_lines, idx + 1)) { give back false }
+    give back word_to_int(array_get(tok_cols, idx)) + 1 == word_to_int(array_get(tok_cols, idx + 1))
+}
+
+task parser_next_punct_is(val: word) -> bool {
+    if parse_idx + 1 >= tokens_count { give back false }
+    give back array_get(tok_types, parse_idx + 1) == TOK_PUNCT and array_get(tok_vals, parse_idx + 1) == val
+}
+
+-- The bitwise operator at the cursor, or "" (also "" for a compound
+-- assignment such as `x ^= y`, which the statement parser takes).
+task parser_bit_op() -> word {
+    if cur_tok_type() != TOK_PUNCT { give back "" }
+    pilot tval = cur_tok_val()
+    pilot touches = parser_tok_touches_next(parse_idx)
+    if tval == "&" or tval == "|" or tval == "^" {
+        if tval == "&" and parser_next_punct_is("&") { give back "" }
+        if touches and parser_next_punct_is("=") { give back "" }
+        give back tval
+    }
+    if (tval == "<" or tval == ">") and touches and parser_next_punct_is(tval) {
+        give back tval + tval
+    }
+    give back ""
+}
+
+-- `x &= y`, `x |= y`, `x ^= y`, `x <<= n`, `x >>= n`: the operator, or "".
+task parser_bit_assign_op() -> word {
+    if cur_tok_type() != TOK_PUNCT { give back "" }
+    pilot tval = cur_tok_val()
+    if not parser_tok_touches_next(parse_idx) { give back "" }
+    if (tval == "&" or tval == "|" or tval == "^") and parser_next_punct_is("=") { give back tval }
+    if tval == "<" and parser_next_punct_is("<=") { give back "<<" }
+    if tval == ">" and parser_next_punct_is(">=") { give back ">>" }
+    give back ""
+}
+
+task parse_bit_level(level: int) -> int {
+    if level >= 4 { give back parse_add() }
+    pilot left = parse_bit_level(level + 1)
     pilot fin = false
     repeat until fin {
-        pilot tval = cur_tok_val()
-        if tval == "==" or tval == "!=" or tval == "<" or tval == ">" or tval == "<=" or tval == ">=" {
+        pilot op = parser_bit_op()
+        pilot mine = false
+        if level == 0 and op == "|" { mine = true }
+        if level == 1 and op == "^" { mine = true }
+        if level == 2 and op == "&" { mine = true }
+        if level == 3 and (op == "<<" or op == ">>") { mine = true }
+        if mine {
             pilot op_file = current_source_file()
             pilot op_line = current_source_line()
             advance_tok()
-            pilot right = parse_add()
+            if op == "<<" or op == ">>" { advance_tok() }
+            pilot right = parse_bit_level(level + 1)
+            left = alloc_expr_at(EXPR_BINOP, op, word_from_int(left), word_from_int(right), op_file, op_line)
+        } else {
+            fin = true
+        }
+    }
+    give back left
+}
+
+task parse_bitor() -> int {
+    give back parse_bit_level(0)
+}
+
+task parse_comparison() -> int {
+    pilot left = parse_bitor()
+    pilot fin = false
+    repeat until fin {
+        pilot tval = cur_tok_val()
+        pilot is_cmp = tval == "==" or tval == "!=" or tval == "<" or tval == ">" or tval == "<=" or tval == ">="
+        if is_cmp and parser_bit_assign_op() != "" { is_cmp = false }
+        if is_cmp {
+            pilot op_file = current_source_file()
+            pilot op_line = current_source_line()
+            advance_tok()
+            pilot right = parse_bitor()
             left = alloc_expr_at(EXPR_BINOP, tval, word_from_int(left), word_from_int(right), op_file, op_line)
         } else {
             fin = true
@@ -947,8 +1026,39 @@ task parse_stmt() -> int {
         pilot rhs = parse_expr()
         give back alloc_stmt(STMT_ASSIGN, "%=", word_from_int(expr_id), word_from_int(rhs), "", "", "", "", stmt_line)
     }
+    pilot bit_assign = parser_bit_assign_op()
+    if bit_assign != "" {
+        advance_tok()
+        advance_tok()
+        pilot bit_rhs = parse_expr()
+        -- `x ^= y` is `x = x ^ y`; the target is re-read through a fresh copy
+        -- of its name or field path, so only those targets are accepted.
+        pilot target_copy = parser_copy_place(expr_id)
+        if target_copy < 0 {
+            diag_error("'" + bit_assign + "=' needs a variable or field on its left", "write it out: target = target " + bit_assign + " value")
+            give back alloc_stmt(STMT_EXPR, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
+        }
+        pilot combined = alloc_expr_at(EXPR_BINOP, bit_assign, word_from_int(target_copy), word_from_int(bit_rhs), current_source_file(), current_source_line())
+        give back alloc_stmt(STMT_ASSIGN, "=", word_from_int(expr_id), word_from_int(combined), "", "", "", "", stmt_line)
+    }
 
     give back alloc_stmt(STMT_EXPR, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
+}
+
+-- A fresh copy of a name or field-path expression, or -1 for anything else.
+task parser_copy_place(expr_id: int) -> int {
+    if expr_id < 0 { give back 0 - 1 }
+    pilot kind: word = array_get(ast_expr_kinds, expr_id)
+    pilot val: word = array_get(ast_expr_vals, expr_id)
+    pilot origin_file: word = array_get(ast_expr_files, expr_id)
+    pilot origin_line: word = array_get(ast_expr_lines, expr_id)
+    if kind == EXPR_IDENT { give back alloc_expr_at(EXPR_IDENT, val, "", "", origin_file, origin_line) }
+    if kind == EXPR_FIELD {
+        pilot base = parser_copy_place(word_to_int(array_get(ast_expr_lefts, expr_id)))
+        if base < 0 { give back 0 - 1 }
+        give back alloc_expr_at(EXPR_FIELD, val, word_from_int(base), "", origin_file, origin_line)
+    }
+    give back 0 - 1
 }
 
 -- ===================== HELPER PARSE TASKS ============================

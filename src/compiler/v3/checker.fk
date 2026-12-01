@@ -1133,13 +1133,23 @@ task tc_task_return_shape(task_name: word) -> word {
 }
 
 task tc_profile_helper_allowed(name: word) -> bool {
-    if not v35_bootstrap_compat { give back false }
+    -- chr(code) is the inverse of word.code() for every program; word_to_num
+    -- stays a bootstrap-profile alias.
+    if not v35_bootstrap_compat and name != "chr" { give back false }
     if name != "chr" and name != "word_to_num" { give back false }
     -- Explicit source task signatures retain ordinary resolution precedence.
     give back tc_callable_entry(name) < 0
 }
 
+-- Output without a newline, and to stderr (bible 7.6). say_err is the bible
+-- and V4 spelling; a source task named say_err still wins over it.
+task tc_io_builtin(name: word) -> bool {
+    if name == "io::write" or name == "io::write_err" or name == "io::say_err" { give back true }
+    give back name == "say_err" and tc_callable_entry(name) < 0
+}
+
 task tc_builtin_call_type(name: word) -> word {
+    if tc_io_builtin(name) { give back "void" }
     if name.starts_with("ffi::") { give back ffi_builtin_ret(name) }
     if name == "oni::summon" { give back "int" }
     if name == "oni::resume" { give back "int" }
@@ -1287,6 +1297,7 @@ task tc_builtin_call_type(name: word) -> word {
     if name == "fs::result_kind" { give back "int" }
     if name == "fs::result_size" { give back "int" }
     if name == "fs::result_mode" { give back "int" }
+    if name == "fs::result_modified_ms" { give back "int" }
     if name == "fs::result_count" { give back "int" }
     if name == "fs::result_entry" { give back "word" }
     if name == "fs::result_release" { give back "void" }
@@ -1349,6 +1360,7 @@ task tc_builtin_call_type(name: word) -> word {
 -- callers first use tc_builtin_call_type() to distinguish zero-arity builtins
 -- from unknown names.
 task tc_builtin_call_params(name: word) -> word {
+    if tc_io_builtin(name) { give back "word" }
     if name.starts_with("ffi::") and ffi_builtin_ret(name) != "" { give back ffi_builtin_params(name) }
     if name == "oni::summon" { give back "word,int" }
     if name == "oni::resume" { give back "int" }
@@ -1495,6 +1507,7 @@ task tc_builtin_call_params(name: word) -> word {
     if name == "fs::result_kind" { give back "int" }
     if name == "fs::result_size" { give back "int" }
     if name == "fs::result_mode" { give back "int" }
+    if name == "fs::result_modified_ms" { give back "int" }
     if name == "fs::result_count" { give back "int" }
     if name == "fs::result_entry" { give back "int,int" }
     if name == "fs::result_release" { give back "int" }
@@ -1590,6 +1603,7 @@ task tc_internal_runtime_task_name(name: word) -> bool {
 task tc_reserved_builtin_call(name: word) -> bool {
     -- Bootstrap aliases are fallback helpers, never reserved source tasks.
     if v35_bootstrap_compat and (name == "chr" or name == "word_to_num") { give back false }
+    if name == "say_err" or name == "chr" { give back false }
     give back tc_builtin_call_type(name) != "" or name == "process::args" or name == "List::filled" or name == "List::new" or name == "List::with_capacity"
 }
 
@@ -1621,9 +1635,10 @@ task tc_builtin_method_allowed(receiver_type: word, name: word) -> bool {
         if name == "snapshot_lines" { give back true }
         if name == "snapshot_field_count" or name == "snapshot_field_raw" { give back true }
         if name == "repeated" or name == "split" { give back true }
+        if name == "byte_at" or name == "code" { give back true }
     }
     if receiver_type == "int" and (name == "to_num" or name == "to_word") { give back true }
-    if receiver_type == "num" and (name == "to_int" or name == "to_word") { give back true }
+    if receiver_type == "num" and (name == "to_int" or name == "to_word" or name == "to_fixed") { give back true }
     if receiver_type == "bool" and name == "to_word" { give back true }
     give back false
 }
@@ -1646,6 +1661,8 @@ task tc_builtin_method_return_type(receiver_type: word, name: word) -> word {
     }
     if name == "snapshot_lines" { give back "int" }
     if name == "split" { give back "List<word>" }
+    if name == "byte_at" or name == "code" { give back "int" }
+    if name == "to_fixed" { give back "word" }
     if name == "to_int" or name == "parse_int" or name == "length" or name == "byte_length" or name == "checksum" or name == "snapshot_line_count" or name == "snapshot_field_count" { give back "int" }
     if name == "contains" or name == "starts_with" or name == "ends_with" { give back "bool" }
     if name == "to_num" or name == "parse_num" { give back "num" }
@@ -1666,8 +1683,9 @@ task tc_builtin_method_params(receiver_type: word, name: word) -> word {
         if name == "slice" { give back "int,int" }
         give back ""
     }
+    if receiver_type == "num" and name == "to_fixed" { give back "int" }
     if receiver_type == "word" {
-        if name == "char_at" or name == "snapshot_line" or name == "snapshot_field_raw" { give back "int" }
+        if name == "char_at" or name == "byte_at" or name == "snapshot_line" or name == "snapshot_field_raw" { give back "int" }
         if name == "contains" or name == "starts_with" or name == "ends_with" or name == "split" { give back "word" }
         if name == "substring" { give back "int,int" }
         if name == "replace" { give back "word,word" }
@@ -1689,7 +1707,7 @@ task tc_arg_count(args: word) -> int {
 
 task tc_builtin_method_arity(name: word) -> int {
     if name == "push" { give back 1 }
-    if name == "char_at" or name == "contains" or name == "starts_with" or name == "ends_with" or name == "repeated" or name == "split" or name == "join" { give back 1 }
+    if name == "char_at" or name == "byte_at" or name == "to_fixed" or name == "contains" or name == "starts_with" or name == "ends_with" or name == "repeated" or name == "split" or name == "join" { give back 1 }
     if name == "reserve" or name == "truncate" or name == "seek" or name == "write_byte" or name == "write_int" or name == "write_int_be" or name == "write_word" or name == "read_word" { give back 1 }
     if name == "slice" { give back 2 }
     if name == "snapshot_line" or name == "snapshot_field_raw" { give back 1 }
@@ -2072,6 +2090,13 @@ task tc_validate_binop(op: word, left_id: int, right_id: int, line: int, source_
     } else if op == "%" or op == "NAKAMA" {
         -- V3's remainder and anime-synergy emitters are integer-only.
         valid = left_type == "int" and right_type == "int"
+    } else if op == "&" or op == "|" or op == "^" or op == "<<" or op == ">>" {
+        -- Bitwise operators work on int bit patterns (two's complement).
+        if left_type != "int" or right_type != "int" {
+            tc_diag("bitwise operator '" + op + "' works on int values, not " + left_type + " and " + right_type, line, source_file)
+            give back
+        }
+        valid = true
     } else if op == "and" or op == "or" {
         valid = left_type == "bool" and right_type == "bool"
     } else if op == "==" or op == "!=" {
@@ -2095,6 +2120,7 @@ task tc_validate_unary(op: word, operand_id: int, line: int, source_file: word) 
     pilot valid = false
     if op == "not" { valid = operand_type == "bool" }
     else if op == "-" { valid = tc_is_numeric(operand_type) }
+    else if op == "~" { valid = operand_type == "int" }
     else if op == "PLUS ULTRA" or op == "FINAL FORM" or op == "TSUNDERE" { valid = operand_type == "int" }
     if not valid { tc_diag("operator '" + op + "' does not accept " + operand_type, line, source_file) }
 }
