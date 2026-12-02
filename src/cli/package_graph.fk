@@ -280,6 +280,7 @@ task hangar_graph_add_manifest(identity: word, origin: word, content: word, requ
         i += 1
     }
     pilot dependencies = toml_dep_names_arr()
+    pilot seen_aliases = "|"
     i = 0
     repeat until i >= array_len(dependencies) {
         pilot key = array_get(dependencies, i)
@@ -291,6 +292,13 @@ task hangar_graph_add_manifest(identity: word, origin: word, content: word, requ
             array_release(dependencies)
             give back 0 - 1
         }
+        -- `foo-bar` and `foo_bar` would both import as `foo_bar`.
+        if seen_aliases.contains("|" + alias + "|") {
+            hangar_graph_fail("dependencies in " + origin + " collide: '" + key + "' imports as '" + alias + "', like an earlier entry; rename one of them")
+            array_release(dependencies)
+            give back 0 - 1
+        }
+        seen_aliases = seen_aliases + alias + "|"
         if hangar_graph_edge_count >= hangar_graph_edge_limit {
             hangar_graph_fail("dependency edge limit exceeded along " + request_path)
             array_release(dependencies)

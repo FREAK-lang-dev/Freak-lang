@@ -1,6 +1,8 @@
 -- Source admission and immutable source-only graph publication. Package roots
 -- are held directory tickets; diagnostic paths never authorize reads/cleanup.
 pilot package_source_roots = 0
+-- An explicit `hangar update <name>` found an edge or package with that name.
+pilot package_update_matched = false
 pilot package_source_original_roots = 0
 pilot package_source_origins = 0
 pilot package_source_tickets = 0
@@ -196,6 +198,7 @@ task package_sources_release() -> void {
 
 task package_sources_clear() -> void {
     package_sources_release()
+    package_update_matched = false
     hangar_graph_clear()
     package_inputs_clear()
     package_source_roots = array_new()
@@ -1214,6 +1217,7 @@ task package_admit_git(edge: int, offline: bool, update_name: word) -> int {
     pilot pin = package_git_pin(edge)
     pilot update = update_name == "*" or update_name == alias
     if pin >= 0 { if update_name == package_lock_field("node." + word_from_int(pin) + ".name") { update = true } }
+    if update and update_name != "*" { package_update_matched = true }
     pilot commit = ""
     pilot expected_tree = ""
     pilot expected_manifest = ""
@@ -1571,6 +1575,7 @@ task package_admit_registry(edge: int, offline: bool, update_name: word) -> int 
     pilot base = hangar_registry_base()
     pilot pin = package_git_pin(edge)
     pilot update = update_name == "*" or update_name == alias or update_name == name
+    if update and update_name != "*" { package_update_matched = true }
     pilot version = ""
     pilot digest = ""
     pilot tree = ""
