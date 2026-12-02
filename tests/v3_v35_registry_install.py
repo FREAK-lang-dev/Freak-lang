@@ -242,6 +242,15 @@ def main() -> int:
             output = run([hangar, "outdated"], clone, env, "outdated on a fresh clone")
             if "latest 0.2.0 is outside ^0.1.0" not in output or "-> 0.2.0" in output:
                 raise AssertionError(f"outdated offered an update its constraint forbids:\n{output}")
+            if "hangar.toml changed since hangar.lock" in output:
+                raise AssertionError(f"outdated called an unchanged hangar.toml stale:\n{output}")
+            # An edited hangar.toml is reported: the lock's constraints are not current.
+            manifest_text = (clone / "hangar.toml").read_text(encoding="utf-8")
+            (clone / "hangar.toml").write_text(manifest_text + "\n", encoding="utf-8")
+            output = run([hangar, "outdated"], clone, env, "outdated after a hangar.toml edit")
+            if "hangar.toml changed since hangar.lock" not in output:
+                raise AssertionError(f"outdated hid that hangar.toml changed since the lock:\n{output}")
+            (clone / "hangar.toml").write_text(manifest_text, encoding="utf-8")
             # A failed constrained lookup is a failure, not a held-back package.
             Registry.listing_budget = 1
             output = run([hangar, "outdated"], clone, env, "outdated with a failing second lookup", expect=1)

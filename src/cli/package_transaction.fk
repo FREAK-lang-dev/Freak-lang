@@ -266,6 +266,7 @@ task package_recover_transaction_impl(project: int, private: int, force_abort: b
         -- directory whose owner or an admin has since opened it to others.
         pilot mut privacy = fs::private_dir_checked(history)
         valid = fs::result_ok(privacy)
+        if not valid { hangar_graph_fail("package transaction history is not private: " + fs::result_error(privacy)) }
         fs::result_release(privacy)
     }
     if valid {

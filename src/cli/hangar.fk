@@ -2531,9 +2531,23 @@ task hangar_graph_outdated(project_dir: word) -> int {
         package_lock_release()
         give back 1
     }
+    -- The lock records the constraints it was resolved under; say so when
+    -- hangar.toml has changed since, instead of presenting them as current.
+    pilot stale = false
+    pilot manifest_read = fs::read_bytes_limit_ticket(manifest, hangar_graph_manifest_limit)
+    if fs::result_ok(manifest_read) {
+        pilot manifest_bytes: ByteBuffer = fs::result_bytes(manifest_read)
+        stale = fs::sha256_bytes(manifest_bytes) != package_lock_field("lock.manifest_sha256")
+        manifest_bytes.release()
+    }
+    fs::result_release(manifest_read)
     say ""
     say C_BMAGENTA + "  HANGAR OUTDATED" + C_RESET
     say ""
+    if stale {
+        say "  " + C_BYELLOW + "hangar.toml changed since hangar.lock was written; this report uses the constraints recorded in hangar.lock. Run: hangar install" + C_RESET
+        say ""
+    }
     pilot newer = 0
     pilot held_back = 0
     pilot failed = false
