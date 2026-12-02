@@ -268,7 +268,7 @@ def main() -> int:
             # and leaves hangar.lock untouched.
             lock_before = (project / "hangar.lock").read_bytes()
             refused([hangar, "update", "beacon-kti"], project, env, "update with a typo",
-                    "no registry or git dependency is named 'beacon-kti'")
+                    "no dependency is named 'beacon-kti'")
             if (project / "hangar.lock").read_bytes() != lock_before:
                 raise AssertionError("a rejected update rewrote hangar.lock")
             run([hangar, "update", "beacon-kit"], project, env, "update a named dependency")
