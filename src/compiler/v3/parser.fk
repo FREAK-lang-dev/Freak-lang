@@ -150,6 +150,15 @@ task current_source_file() -> word {
     give back array_get(tok_origin_files, parse_idx)
 }
 
+-- "start_line,start_col,open_line,open_col,close_line,close_col" for an
+-- index expression; columns are 1-based bytes, 0 when unknown.
+task parser_record_index_span(id: int, start_tok: int, open_line: int, open_col: int, close_line: int, close_col: int) -> void {
+    if start_tok < 0 or start_tok >= tokens_count { give back }
+    pilot start_line = word_to_int(array_get(tok_origin_lines, start_tok))
+    pilot start_col = word_to_int(array_get(tok_cols, start_tok))
+    array_set(ast_expr_spans, id, word_from_int(start_line) + "," + word_from_int(start_col) + "," + word_from_int(open_line) + "," + word_from_int(open_col) + "," + word_from_int(close_line) + "," + word_from_int(close_col))
+}
+
 task current_source_location() -> word {
     pilot location_id = array_len(source_location_lines)
     array_push(source_location_lines, current_source_line())
@@ -593,6 +602,9 @@ task parse_primary() -> int {
 }
 
 task parse_postfix() -> int {
+    -- Index expressions remember where their receiver starts so runtime
+    -- bounds failures can underline the whole access (see index_site_payload).
+    pilot start_tok = parse_idx
     pilot left = parse_primary()
     pilot fin = false
     repeat until fin {
@@ -641,12 +653,17 @@ task parse_postfix() -> int {
             pilot index_col = current_source_col()
             advance_tok()
             pilot idx_expr = parse_expr()
+            pilot close_line = 0
+            pilot close_col = 0
             if parser_at_eof() {
                 parser_diag_unclosed_at("index expression", "]", index_file, index_line, index_col)
             } else {
+                close_line = word_to_int(current_source_line())
+                close_col = current_source_col()
                 expect_tok(TOK_PUNCT, "]")
             }
             left = alloc_expr_at(EXPR_INDEX, "", word_from_int(left), word_from_int(idx_expr), postfix_file, postfix_line)
+            parser_record_index_span(left, start_tok, index_line, index_col, close_line, close_col)
         } else if match_tok(TOK_PUNCT, "|>") {
             -- Pipe: a |> f(args) => f(a, args)
             pilot fname = parser_take_ident("pipe target")

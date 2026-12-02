@@ -221,13 +221,40 @@ task emit_c_slot(value_name: word, code: word) -> void {
     else { emit(value_name) }
 }
 
-task emit_c_get_named(receiver: word, index: word, code: word, is_shape: bool) -> void {
+-- C argument carrying an index expression's runtime failure site.
+task c_index_site(expr_id: word) -> word {
+    pilot raw = index_site_payload(expr_id)
+    pilot out = "(int64_t)(intptr_t)\""
+    pilot i = 0
+    repeat until i >= raw.length() {
+        pilot ch = raw.char_at(i)
+        if ch == "\\" { out = out + "\\\\" }
+        else if ch == "\"" { out = out + "\\\"" }
+        else if ch == "\n" { out = out + "\\n" }
+        else if ch == "\r" { out = out + "\\r" }
+        else if ch == "\t" { out = out + "\\t" }
+        else if ch == "?" { out = out + "\\?" }
+        else { out = out + ch }
+        i += 1
+    }
+    give back out + "\""
+}
+
+-- `site` is a c_index_site argument for array reads, "" for shapes and
+-- reads that cannot fail.
+task emit_c_get_named(receiver: word, index: word, code: word, is_shape: bool, site: word) -> void {
     pilot prefix = "freak_v3_array_get"
     if is_shape { prefix = "freak_v3_shape_get" }
-    if code == "w" { emit("freak_word_clone(" + prefix + "_word(" + receiver + ", " + index + "))") give back }
+    pilot suffix = ""
+    pilot site_arg = ""
+    if site != "" and not is_shape {
+        suffix = "_at"
+        site_arg = ", " + site
+    }
+    if code == "w" { emit("freak_word_clone(" + prefix + "_word" + suffix + "(" + receiver + ", " + index + site_arg + "))") give back }
     if code == "d" { emit("freak_v3_bits_num(") }
     if code.starts_with("s:") { emit("freak_v3_shape_retain(") }
-    emit(prefix + "(" + receiver + ", " + index + ")")
+    emit(prefix + suffix + "(" + receiver + ", " + index + site_arg + ")")
     if code == "d" or code.starts_with("s:") { emit(")") }
 }
 
@@ -238,7 +265,9 @@ task emit_c_container_get(id: word, receiver: word, index: word, code: word, is_
     if is_shape { emit(index) } else { emit_expr(index) }
     emit_line(";")
     emit(c_value_type(code) + " __freak_value = ")
-    emit_c_get_named("__freak_recv", "__freak_index", code, is_shape)
+    pilot site = ""
+    if not is_shape { site = c_index_site(id) }
+    emit_c_get_named("__freak_recv", "__freak_index", code, is_shape, site)
     emit("; __freak_value; \})")
 }
 
@@ -345,7 +374,13 @@ task emit_c_projection_assign(lhs: word, rhs: word, op: word) -> void {
     pilot is_shape = array_get(ast_expr_kinds, lid) == EXPR_FIELD
     pilot code = emt_expr_type_code(lhs)
     pilot prefix = "freak_v3_array_set"
+    pilot site = ""
+    pilot site_arg = ""
     if is_shape { prefix = "freak_v3_shape_set" }
+    else {
+        site = c_index_site(lhs)
+        site_arg = ", " + site
+    }
     emit("\{ ")
     emit_c_value_decl(receiver, "__freak_recv")
     emit("int64_t __freak_index = ")
@@ -354,7 +389,7 @@ task emit_c_projection_assign(lhs: word, rhs: word, op: word) -> void {
     emit_line(";")
     if op != "=" {
         emit(c_value_type(code) + " __freak_old = ")
-        emit_c_get_named("__freak_recv", "__freak_index", code, is_shape)
+        emit_c_get_named("__freak_recv", "__freak_index", code, is_shape, site)
         emit_line(";")
     }
     emit_c_value_decl(rhs, "__freak_rhs")
@@ -369,8 +404,10 @@ task emit_c_projection_assign(lhs: word, rhs: word, op: word) -> void {
     }
     pilot value = "__freak_rhs"
     if op != "=" { value = "__freak_new" }
-    if code == "w" { emit_line(prefix + "_word(__freak_recv, __freak_index, " + value + ");") }
-    else { emit(prefix + "(__freak_recv, __freak_index, ") emit_c_slot(value, code) emit_line(");") }
+    pilot suffix = ""
+    if site_arg != "" { suffix = "_at" }
+    if code == "w" { emit_line(prefix + "_word" + suffix + "(__freak_recv, __freak_index, " + value + site_arg + ");") }
+    else { emit(prefix + suffix + "(__freak_recv, __freak_index, ") emit_c_slot(value, code) emit_line(site_arg + ");") }
     emit_c_word_drop(rhs, "__freak_rhs")
     if op != "=" and code == "w" { emit_line("freak_word_release_owned(&__freak_old); freak_word_release_owned(&__freak_new);") }
     emit_line("\}")
@@ -389,7 +426,7 @@ task emit_c_foreach(id: word, name: word, receiver: word, body: word) -> void {
     emit_c_value_decl(receiver, recv)
     emit_line("for (int64_t " + index + " = 0; " + index + " < freak_v3_array_len(" + recv + "); ++" + index + ") \{")
     emit(c_value_type(code) + " " + binder + c_cleanup_attr(code) + " = ")
-    emit_c_get_named(recv, index, code, false)
+    emit_c_get_named(recv, index, code, false, "")
     emit_line(";")
     emt_loop_word_cleanup_base = saved_vars
     emt_set_var_type_named(name, code, binder)
@@ -2268,6 +2305,7 @@ task emit_task(eid: word) -> void {
     pilot returns_w: word = array_get(ast_task_returns, i)
     emt_current_word_params = ""
     emt_current_return_type = returns_w
+    emit_site_task = index_site_task_name(i)
     emt_loop_word_cleanup_base = 0 - 1
 
     pilot c_ret = c_ret_type(returns_w)
@@ -2622,6 +2660,7 @@ task emit_c_program() -> void {
         i += 1
     }
 
+    emit_site_task = "(top level)"
     -- Pass 3: Global init + top-level wrapper. Generated symbols live in the
     -- checker-reserved __freak_ namespace so legal extern names cannot collide.
     if has_user_main {

@@ -623,6 +623,34 @@ task llvm_string_byte_len(val: word) -> int {
     give back byte_len
 }
 
+-- An index expression's runtime failure site (index_site_payload) as an
+-- i64 pointer argument. The payload is raw bytes, so every byte the c"..."
+-- syntax cares about is escaped here rather than by llvm_escape_str.
+task llvm_index_site(expr_id: word) -> word {
+    pilot raw = index_site_payload(expr_id)
+    pilot escaped = ""
+    pilot i = 0
+    repeat until i >= raw.length() {
+        pilot ch = raw.char_at(i)
+        if ch == "\\" { escaped = escaped + "\\5C" }
+        else if ch == "\"" { escaped = escaped + "\\22" }
+        else if ch == "\n" { escaped = escaped + "\\0A" }
+        else if ch == "\r" { escaped = escaped + "\\0D" }
+        else if ch == "\t" { escaped = escaped + "\\09" }
+        else { escaped = escaped + ch }
+        i += 1
+    }
+    pilot id = "@.str." + word_from_int(string_literals_count)
+    string_literals_count += 1
+    pilot size = word_from_int(raw.length() + 1)
+    ir_string_literal(id, escaped, id + " = private unnamed_addr constant [" + size + " x i8] c\"" + escaped + "\\00\", align 1\n")
+    pilot pointer = next_reg()
+    ir_string_pointer(pointer, size, id)
+    pilot site = next_reg()
+    ir_ptrtoint(site, pointer)
+    give back site
+}
+
 task register_string_literal(val: word) -> word {
     pilot id = "@.str." + word_from_int(string_literals_count)
     string_literals_count += 1
@@ -1561,8 +1589,9 @@ task llvm_emit_expr(id: word) -> word {
             pilot obj = llvm_emit_expr(left)
             if not llvm_v3_temporary(left) { obj = llvm_v3_retain(obj, llvm_infer_expr_type(left)) }
             pilot offset = llvm_emit_expr(right)
+            pilot site = llvm_index_site(id)
             pilot value = next_reg()
-            ir_call(value, "@freak_v3_array_get", obj + "|" + offset + "|")
+            ir_call(value, "@freak_v3_array_get_at", obj + "|" + offset + "|" + site + "|")
             value = llvm_v3_preserve_element(value, llvm_infer_expr_type(id))
             llvm_v3_release(obj, llvm_infer_expr_type(left))
             give back value
@@ -3392,10 +3421,11 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         if not llvm_v3_temporary(receiver_id) { receiver = llvm_v3_retain(receiver, llvm_infer_expr_type(receiver_id)) }
         pilot offset = llvm_emit_expr(index_id)
         pilot element_type = llvm_infer_expr_type(expr_id_w)
+        pilot site = llvm_index_site(expr_id_w)
         pilot previous = ""
         if name_w != "=" {
             previous = next_reg()
-            ir_call(previous, "@freak_v3_array_get", receiver + "|" + offset + "|")
+            ir_call(previous, "@freak_v3_array_get_at", receiver + "|" + offset + "|" + site + "|")
             if element_type == "w" { previous = llvm_v3_preserve_element(previous, "w") }
         }
         pilot value = llvm_emit_expr(rhs_w)
@@ -3416,7 +3446,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
                 llvm_emit_checked_integer(previous, value, stored, name_w, rhs_w)
             }
         }
-        ir_call_void("@freak_v3_array_set", receiver + "|" + offset + "|" + stored + "|")
+        ir_call_void("@freak_v3_array_set_at", receiver + "|" + offset + "|" + stored + "|" + site + "|")
         llvm_v3_cleanup_temp(rhs_w, value)
         if name_w != "=" and element_type == "w" {
             ir_call_void("@freak_llvm_word_release_replaced", previous + "|" + "0" + "|")
@@ -3775,6 +3805,7 @@ task llvm_emit_task(eid: word) -> void {
     pilot params_w: word = array_get(ast_task_params, i)
     pilot returns_w: word = array_get(ast_task_returns, i)
     llvm_current_word_params = ""
+    emit_site_task = index_site_task_name(i)
     pilot line_no = word_to_int(array_get(ast_stmt_lines, i))
 
     pilot ret_type = "i64"
@@ -3930,6 +3961,8 @@ task llvm_emit_runtime_decls() -> void {
     ir_declare("i64", "@freak_v3_array_capacity", 1)
     ir_declare("i64", "@freak_v3_array_get", 2)
     ir_declare("void", "@freak_v3_array_set", 3)
+    ir_declare("i64", "@freak_v3_array_get_at", 3)
+    ir_declare("void", "@freak_v3_array_set_at", 4)
     ir_declare("i64", "@freak_v3_array_len", 1)
     ir_declare("i64", "@freak_v3_array_retain", 1)
     ir_declare("void", "@freak_v3_array_release", 1)
@@ -4341,6 +4374,7 @@ task emit_llvm_program() -> void {
         i += 1
     }
 
+    emit_site_task = "(top level)"
     -- Emit the global initializer for programs with task main(). Compiler
     -- wrappers use the checker-reserved __freak_ namespace so source externs
     -- such as freak_init_globals cannot collide with generated definitions.

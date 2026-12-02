@@ -6171,6 +6171,104 @@ FREAK_V3_COLD static void freak_v3_index_fail(freak_v3_container *p, int64_t ind
 FREAK_V3_HOT void freak_v3_index(freak_v3_container *p, int64_t index) {
     if (index < 0 || index >= p->length) freak_v3_index_fail(p, index);
 }
+
+/* Array index failures. `site` is the static text the V3.5 emitters build for
+   each indexing expression: seven newline-separated fields (file, line, byte
+   column, byte span, task, collection text, source line). It is read only
+   here, on the failure path; a NULL site still reports index and length. */
+typedef struct { const char *text; size_t length; } freak_v3_site_field;
+enum { FREAK_V3_SITE_FILE, FREAK_V3_SITE_LINE, FREAK_V3_SITE_COLUMN, FREAK_V3_SITE_SPAN,
+       FREAK_V3_SITE_TASK, FREAK_V3_SITE_SUBJECT, FREAK_V3_SITE_SOURCE, FREAK_V3_SITE_FIELDS };
+static int64_t freak_v3_site_number(freak_v3_site_field field) {
+    int64_t value = 0;
+    for (size_t i = 0; i < field.length && field.text[i] >= '0' && field.text[i] <= '9' && value < 100000000; i++)
+        value = value * 10 + (field.text[i] - '0');
+    return value;
+}
+static size_t freak_v3_utf8_chars(const char *text, size_t length) {
+    size_t chars = 0;
+    for (size_t i = 0; i < length; i++) if (((unsigned char)text[i] & 0xC0) != 0x80) chars++;
+    return chars;
+}
+static void freak_v3_site_put(freak_v3_site_field field) {
+    if (field.length) fwrite(field.text, 1, field.length, stderr);
+}
+FREAK_V3_COLD static void freak_v3_array_index_fail_at(freak_v3_container *p, int64_t index, const char *site) {
+    freak_v3_site_field f[FREAK_V3_SITE_FIELDS];
+    memset(f, 0, sizeof f);
+    if (site) {
+        int field = 0;
+        f[0].text = site;
+        for (const char *c = site; *c && field < FREAK_V3_SITE_FIELDS; c++) {
+            if (*c != '\n') { f[field].length++; continue; }
+            if (++field < FREAK_V3_SITE_FIELDS) f[field].text = c + 1;
+        }
+    }
+    fflush(stdout);
+    fputs("Runtime error: array index out of bounds\n", stderr);
+    int64_t line = freak_v3_site_number(f[FREAK_V3_SITE_LINE]);
+    if (f[FREAK_V3_SITE_FILE].length && line > 0) {
+        char gutter[24];
+        int width = snprintf(gutter, sizeof gutter, "%lld", (long long)line);
+        if (width < 1 || width >= (int)sizeof gutter) width = 1;
+        freak_v3_site_field source = f[FREAK_V3_SITE_SOURCE];
+        size_t column = (size_t)freak_v3_site_number(f[FREAK_V3_SITE_COLUMN]);
+        size_t start = column > 0 ? column - 1 : 0;
+        if (start > source.length) start = source.length;
+        size_t span = (size_t)freak_v3_site_number(f[FREAK_V3_SITE_SPAN]);
+        if (span > source.length - start) span = source.length - start;
+        /* Columns arrive as bytes; report and underline characters. */
+        size_t shown_column = source.length ? freak_v3_utf8_chars(source.text, start) + 1 : column;
+        fprintf(stderr, "\n%*s--> ", width, "");
+        freak_v3_site_put(f[FREAK_V3_SITE_FILE]);
+        fprintf(stderr, ":%lld:%llu\n", (long long)line, (unsigned long long)(shown_column ? shown_column : 1));
+        if (source.length) {
+            size_t indent = 0;
+            while (indent < start && (source.text[indent] == ' ' || source.text[indent] == '\t')) indent++;
+            freak_v3_site_field shown = { source.text + indent, source.length - indent };
+            fprintf(stderr, "%*s|\n%s | ", width + 1, "", gutter);
+            freak_v3_site_put(shown);
+            fprintf(stderr, "\n%*s| ", width + 1, "");
+            for (size_t i = indent; i < start; i++) {
+                unsigned char byte = (unsigned char)source.text[i];
+                if ((byte & 0xC0) != 0x80) fputc(byte == '\t' ? '\t' : ' ', stderr);
+            }
+            size_t carets = freak_v3_utf8_chars(source.text + start, span);
+            if (carets == 0) carets = 1;
+            for (size_t i = 0; i < carets; i++) fputc('^', stderr);
+            fprintf(stderr, "\n%*s|\n", width + 1, "");
+        } else {
+            fprintf(stderr, "%*s|\n", width + 1, "");
+        }
+        if (f[FREAK_V3_SITE_SUBJECT].length) {
+            fprintf(stderr, "%*s= Array: ", width + 1, "");
+            freak_v3_site_put(f[FREAK_V3_SITE_SUBJECT]);
+            fputc('\n', stderr);
+        }
+        fprintf(stderr, "%*s= Index: %lld\n", width + 1, "", (long long)index);
+        fprintf(stderr, "%*s= Length: %lld\n", width + 1, "", (long long)p->length);
+        if (p->length > 0)
+            fprintf(stderr, "%*s= Valid indices: 0..%lld\n", width + 1, "", (long long)(p->length - 1));
+        else
+            fprintf(stderr, "%*s= Valid indices: none (the array is empty)\n", width + 1, "");
+        if (index < 0)
+            fprintf(stderr, "%*s= Note: negative indices do not count from the end\n", width + 1, "");
+        if (f[FREAK_V3_SITE_TASK].length) {
+            fprintf(stderr, "%*s= Task: ", width + 1, "");
+            freak_v3_site_put(f[FREAK_V3_SITE_TASK]);
+            fputc('\n', stderr);
+        }
+    } else {
+        fprintf(stderr, "  = Index: %lld\n  = Length: %lld\n", (long long)index, (long long)p->length);
+        if (p->length > 0) fprintf(stderr, "  = Valid indices: 0..%lld\n", (long long)(p->length - 1));
+        else fputs("  = Valid indices: none (the array is empty)\n", stderr);
+        if (index < 0) fputs("  = Note: negative indices do not count from the end\n", stderr);
+    }
+    exit(1);
+}
+FREAK_V3_HOT void freak_v3_array_index(freak_v3_container *p, int64_t index, const char *site) {
+    if (index < 0 || index >= p->length) freak_v3_array_index_fail_at(p, index, site);
+}
 static int64_t freak_v3_new(bool shape, int64_t kind, int64_t count) {
     freak_v3_kind(kind);
     if (count < 0 || (uint64_t)count > SIZE_MAX / sizeof(int64_t))
@@ -6316,7 +6414,12 @@ int64_t freak_v3_array_pop(int64_t h) {
     return value;
 }
 int64_t freak_v3_array_get(int64_t h, int64_t i) {
-    freak_v3_container *p = freak_v3_object(h, false); freak_v3_index(p, i);
+    freak_v3_container *p = freak_v3_object(h, false); freak_v3_array_index(p, i, NULL);
+    return p->data[i];
+}
+int64_t freak_v3_array_get_at(int64_t h, int64_t i, int64_t site) {
+    freak_v3_container *p = freak_v3_object(h, false);
+    freak_v3_array_index(p, i, (const char *)(intptr_t)site);
     return p->data[i];
 }
 void freak_v3_array_push(int64_t h, int64_t value) {
@@ -6331,11 +6434,13 @@ void freak_v3_array_push(int64_t h, int64_t value) {
     }
     p->data[p->length++] = freak_v3_copy(p->kind, value);
 }
-void freak_v3_array_set(int64_t h, int64_t i, int64_t value) {
-    freak_v3_container *p = freak_v3_object(h, false); freak_v3_index(p, i);
+void freak_v3_array_set_at(int64_t h, int64_t i, int64_t value, int64_t site) {
+    freak_v3_container *p = freak_v3_object(h, false);
+    freak_v3_array_index(p, i, (const char *)(intptr_t)site);
     int64_t copy = freak_v3_copy(p->kind, value);
     freak_v3_drop(p->kind, p->data[i]); p->data[i] = copy;
 }
+void freak_v3_array_set(int64_t h, int64_t i, int64_t value) { freak_v3_array_set_at(h, i, value, 0); }
 int64_t freak_v3_array_filled(int64_t kind, int64_t count, int64_t value) {
     int64_t h = freak_v3_new(false, kind, count);
     freak_v3_container *p = freak_v3_object(h, false);
@@ -6417,16 +6522,18 @@ void freak_v3_array_push_word(int64_t h, freak_word v) {
     freak_v3_container *p = freak_v3_object(h, false); freak_v3_word_kind(p, p->kind);
     freak_v3_array_push(h, (int64_t)(intptr_t)&v);
 }
-freak_word freak_v3_array_get_word(int64_t h, int64_t i) {
+freak_word freak_v3_array_get_word_at(int64_t h, int64_t i, int64_t site) {
     freak_v3_container *p = freak_v3_object(h, false); freak_v3_word_kind(p, p->kind);
-    int64_t v = freak_v3_array_get(h, i);
+    int64_t v = freak_v3_array_get_at(h, i, site);
     freak_word result = v ? *(freak_word *)(intptr_t)v : freak_word_lit("");
     return result;
 }
-void freak_v3_array_set_word(int64_t h, int64_t i, freak_word v) {
+freak_word freak_v3_array_get_word(int64_t h, int64_t i) { return freak_v3_array_get_word_at(h, i, 0); }
+void freak_v3_array_set_word_at(int64_t h, int64_t i, freak_word v, int64_t site) {
     freak_v3_container *p = freak_v3_object(h, false); freak_v3_word_kind(p, p->kind);
-    freak_v3_array_set(h, i, (int64_t)(intptr_t)&v);
+    freak_v3_array_set_at(h, i, (int64_t)(intptr_t)&v, site);
 }
+void freak_v3_array_set_word(int64_t h, int64_t i, freak_word v) { freak_v3_array_set_word_at(h, i, v, 0); }
 freak_word freak_v3_array_pop_word(int64_t h) {
     freak_v3_container *p = freak_v3_object(h, false); freak_v3_word_kind(p, p->kind);
     if (p->length <= 0) freak_v3_index(p, 0);

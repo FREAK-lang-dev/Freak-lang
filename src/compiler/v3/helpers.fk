@@ -27,6 +27,10 @@ task init_arrays() -> void {
     ast_expr_files = array_new()
     ast_expr_lines = array_new()
     ast_expr_labels = array_new()
+    ast_expr_spans = array_new()
+    emit_site_task = ""
+    site_lex_lines = 0
+    site_diag_lines = 0
     ast_stmt_kinds = array_new()
     ast_stmt_names = array_new()
     ast_stmt_exprs = array_new()
@@ -91,6 +95,7 @@ task alloc_expr_at(kind: word, val: word, left: word, right: word, origin_file: 
     array_push(ast_expr_files, origin_file)
     array_push(ast_expr_lines, origin_line)
     array_push(ast_expr_labels, "")
+    array_push(ast_expr_spans, "")
     give back id
 }
 
@@ -771,3 +776,126 @@ task diag_error_code(code: word, msg: word, hint: word) -> void {
 }
 
 task diag_error(msg: word, hint: word) -> void { diag_error_code("", msg, hint) }
+
+-- ===================== RUNTIME FAILURE SITES =======================
+-- Index expressions pass the runtime a static site text so a bounds failure
+-- can say where it happened. Fields are newline-separated: file, line, byte
+-- column, byte span, task, collection text, source line. The runtime reads
+-- it only when the access fails (freak_v3_array_index_fail_at).
+
+task index_site_split_lines(text: word) -> int {
+    pilot lines = array_new()
+    pilot text_bytes = text.length()
+    pilot line_start = 0
+    pilot cursor = 0
+    repeat until cursor >= text_bytes {
+        if text.char_at(cursor) == "\n" {
+            pilot line_bytes = cursor - line_start
+            if line_bytes > 0 and text.char_at(cursor - 1) == "\r" { line_bytes -= 1 }
+            array_push(lines, text.substring(line_start, line_bytes))
+            line_start = cursor + 1
+        }
+        cursor += 1
+    }
+    pilot last_bytes = text_bytes - line_start
+    if last_bytes > 0 and text.char_at(text_bytes - 1) == "\r" { last_bytes -= 1 }
+    array_push(lines, text.substring(line_start, last_bytes))
+    give back lines
+}
+
+task index_site_line_at(lines: int, n: int) -> word {
+    if n <= 0 or n > array_len(lines) { give back "" }
+    give back array_get(lines, n - 1)
+}
+
+-- Same lookup as get_file_source_line, but each source is split once.
+task index_site_source_line(path: word, n: int) -> word {
+    if n <= 0 { give back "" }
+    pilot map_index = 0
+    repeat source_map_count times {
+        if array_get(source_map_paths, map_index) == path {
+            pilot start = word_to_int(array_get(source_map_starts, map_index))
+            pilot ending = word_to_int(array_get(source_map_ends, map_index))
+            if n <= ending - start + 1 {
+                if site_lex_lines == 0 { site_lex_lines = index_site_split_lines(lex_source) }
+                give back index_site_line_at(site_lex_lines, start + n - 1)
+            }
+        }
+        map_index += 1
+    }
+    if path != input_file { give back "" }
+    if site_diag_lines == 0 {
+        if diagnostic_source == "" { site_diag_lines = index_site_split_lines(lex_source) }
+        else { site_diag_lines = index_site_split_lines(diagnostic_source) }
+    }
+    give back index_site_line_at(site_diag_lines, n)
+}
+
+task index_site_span_field(spans: word, wanted: int) -> int {
+    pilot field = 0
+    pilot value = ""
+    pilot cursor = 0
+    repeat until cursor >= spans.length() {
+        pilot ch = spans.char_at(cursor)
+        if ch == "," {
+            if field == wanted { give back word_to_int(value) }
+            field += 1
+            value = ""
+        } else { value = value + ch }
+        cursor += 1
+    }
+    if field == wanted and value != "" { give back word_to_int(value) }
+    give back 0
+}
+
+-- The display name of a task for runtime failures: `solve()`, or
+-- `Shape.method()` for impl methods.
+task index_site_task_name(stmt_id: int) -> word {
+    -- Package binding renames declarations; show the names the user wrote.
+    pilot name = tc_diag_source_name(array_get(ast_stmt_names, stmt_id))
+    pilot extra: word = array_get(ast_stmt_extras, stmt_id)
+    if extra.starts_with("impl:") {
+        pilot owner = tc_diag_source_name(extra.substring(5, extra.length() - 5))
+        if name.starts_with(owner + "_") {
+            give back owner + "." + name.substring(owner.length() + 1, name.length() - owner.length() - 1) + "()"
+        }
+    }
+    give back name + "()"
+}
+
+task index_site_payload(expr_id: word) -> word {
+    pilot id = word_to_int(expr_id)
+    pilot file = input_file
+    pilot line = 0
+    pilot spans = ""
+    if id >= 0 and id < array_len(ast_expr_spans) {
+        file = array_get(ast_expr_files, id)
+        line = word_to_int(array_get(ast_expr_lines, id))
+        spans = array_get(ast_expr_spans, id)
+    }
+    pilot column = 0
+    pilot span = 0
+    pilot subject = ""
+    pilot source = ""
+    if spans != "" {
+        pilot start_line = index_site_span_field(spans, 0)
+        pilot start_col = index_site_span_field(spans, 1)
+        pilot open_line = index_site_span_field(spans, 2)
+        pilot open_col = index_site_span_field(spans, 3)
+        pilot close_line = index_site_span_field(spans, 4)
+        pilot close_col = index_site_span_field(spans, 5)
+        if start_line > 0 and start_col > 0 {
+            line = start_line
+            column = start_col
+            source = index_site_source_line(file, line)
+            -- Very long lines keep their location but not their text.
+            if source.length() > 400 or source.contains("\n") { source = "" }
+            if source != "" and open_line == start_line and open_col > start_col {
+                subject = source.substring(start_col - 1, open_col - start_col).trim()
+            }
+            if close_line == start_line and close_col >= start_col { span = close_col - start_col + 1 }
+            else if source.length() >= start_col { span = source.length() - start_col + 1 }
+        }
+    }
+    give back file + "\n" + word_from_int(line) + "\n" + word_from_int(column) + "\n" + word_from_int(span) + "\n" + emit_site_task + "\n" + subject + "\n" + source
+}
