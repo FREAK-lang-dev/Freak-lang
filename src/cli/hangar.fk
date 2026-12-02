@@ -2882,7 +2882,7 @@ task hangar_dispatch(args_cnt: int) -> int {
         say C_BCYAN + "    auth login" + C_RESET + "                   " + C_DIM + "Sign in to the registry (opens a device code)" + C_RESET
         say C_BCYAN + "    auth status" + C_RESET + "                  " + C_DIM + "Show who you're signed in as" + C_RESET
         say C_BCYAN + "    auth logout [--local]" + C_RESET + "        " + C_DIM + "Revoke this machine's session (--local: forget it without asking)" + C_RESET
-        say C_BCYAN + "    publish" + C_RESET + " [--dry-run]          " + C_DIM + "Publish to registry" + C_RESET
+        say C_BCYAN + "    publish" + C_RESET + " [--dry-run]          " + C_DIM + "Publish to registry (--ai-review / --no-ai-review: allow or decline AI-assisted review)" + C_RESET
         say ""
         say C_DIM + "  Registry: " + hangar_registry_base() + "  (set HANGAR_REGISTRY to change)" + C_RESET
         say ""
@@ -3021,22 +3021,34 @@ task hangar_dispatch(args_cnt: int) -> int {
         -- A publish can't be undone, so anything but the exact dry-run flag
         -- stops here instead of being ignored.
         pilot dry_run = false
+        pilot ai_review = 0 - 1
+        pilot usage = "Usage: hangar publish [--dry-run] [--ai-review | --no-ai-review]"
         pilot index = 3
         repeat until index >= args_cnt {
             pilot option: word = hangar_arg(index)
             if option == "--dry-run" {
                 dry_run = true
+            } else if option == "--ai-review" or option == "--no-ai-review" {
+                pilot answer = 0
+                if option == "--ai-review" { answer = 1 }
+                if ai_review >= 0 and ai_review != answer {
+                    say "  Pass --ai-review or --no-ai-review, not both. Nothing was published."
+                    give back 1
+                }
+                ai_review = answer
             } else if option == "--help" or option == "-h" {
-                say "Usage: hangar publish [--dry-run]"
+                say usage
+                say "  --ai-review     allow an AI model to read this package during its security review"
+                say "  --no-ai-review  decline that; a person reviews the version instead (slower)"
                 give back 0
             } else {
                 say "  Unknown publish option '" + option + "'. Nothing was published."
-                say "  Usage: hangar publish [--dry-run]"
+                say "  " + usage
                 give back 1
             }
             index += 1
         }
-        give back hangar_registry_publish(project_dir, dry_run)
+        give back hangar_registry_publish(project_dir, dry_run, ai_review)
     } else {
         pilot msg = "Unknown hangar command: " + subcmd
         say msg
