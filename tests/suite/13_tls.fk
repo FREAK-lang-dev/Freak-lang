@@ -185,6 +185,18 @@ task backpressure() -> word {
     if both_handshakes(client, server) != 0 {
         outcome = "handshake failed"
     } else {
+        -- A TLS 1.3 server sends its session ticket right after the
+        -- handshake. Have the client read a greeting sent after it, as a
+        -- real client would, so the ticket is consumed: closing a socket
+        -- with unread data resets the connection instead of ending it.
+        pilot mut hello = ByteBuffer::new()
+        hello.write_byte(104)
+        hello.write_byte(105)
+        tls_send(server, hello, 0, 2)
+        hello.release()
+        pilot mut greeting = ByteBuffer::new()
+        read_some(client, greeting, 2)
+        greeting.release()
         pilot mut chunk = ByteBuffer::new()
         pilot mut i = 0
         repeat while i < 16384 {
@@ -229,7 +241,11 @@ task backpressure() -> word {
             part.release()
             spins = spins + 1
         }
-        if end == 0 and not tls_closed_cleanly(server) { outcome = outcome + " truncation-seen" }
+        if end == 0 and not tls_closed_cleanly(server) {
+            outcome = outcome + " truncation-seen"
+        } else {
+            outcome = outcome + " end " + word_from_int(end) + " " + tls_error(server)
+        }
     }
     tls_release(client)
     tls_release(server)
