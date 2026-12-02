@@ -58,6 +58,13 @@ pilot ast_expr_lines = 0
 -- Shape-constructor source labels, comma-separated and aligned with `left`.
 -- Other expression kinds store an empty string at the same expression id.
 pilot ast_expr_labels = 0
+-- Index-expression source spans (parser_record_index_span); "" elsewhere.
+pilot ast_expr_spans = 0
+-- Display name of the task being emitted, for runtime failure sites.
+pilot emit_site_task = ""
+-- Per-source line caches for runtime failure sites (index_site_source_line).
+pilot site_lex_lines = 0
+pilot site_diag_lines = 0
 
 -- ===================== AST STATEMENT KINDS =========================
 pilot STMT_PILOT = "1"

@@ -63,6 +63,13 @@ void freak_v3_array_push_word(int64_t handle, freak_word value);
 freak_word freak_v3_array_get_word(int64_t handle, int64_t index);
 void freak_v3_array_set_word(int64_t handle, int64_t index, freak_word value);
 freak_word freak_v3_array_pop_word(int64_t handle);
+/* Indexing with a source site (static text from the V3.5 emitters) so an
+   out-of-bounds failure names the file, line, column, task and collection.
+   The site is only read when the access fails. */
+int64_t freak_v3_array_get_at(int64_t handle, int64_t index, int64_t site);
+void freak_v3_array_set_at(int64_t handle, int64_t index, int64_t value, int64_t site);
+freak_word freak_v3_array_get_word_at(int64_t handle, int64_t index, int64_t site);
+void freak_v3_array_set_word_at(int64_t handle, int64_t index, freak_word value, int64_t site);
 int64_t freak_v3_array_filled_word(int64_t count, freak_word value);
 int64_t freak_v3_array_equals(int64_t left, int64_t right);
 int64_t freak_v3_array_contains(int64_t handle, int64_t value);
