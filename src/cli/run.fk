@@ -516,6 +516,28 @@ task cli_run_program(run_path: word, program_arg_start: int) -> int {
     give back run_code
 }
 
+-- The launch check refused. Say which side moved and, when the output did,
+-- how to keep concurrent builds apart.
+task cli_run_report_launch_conflict(src_file: word, binary: word, target: word, inputs_changed: bool) -> void {
+    say ""
+    if inputs_changed {
+        say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " Build inputs changed before launch: " + C_BWHITE + src_file + C_RESET + " or its packages, std, or toolchain."
+        say "  " + C_DIM + "Run the command again after the files stop changing." + C_RESET
+        give back
+    }
+    say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " The output was replaced before launch: " + C_BWHITE + binary + C_RESET
+    say "  " + C_DIM + "Another freak build or freak run wrote the same file while this one finished, for example" + C_RESET
+    say "  " + C_DIM + "'freak run x.fk' and 'freak run x.fk --c' at the same time. Both backends use the same output name," + C_RESET
+    say "  " + C_DIM + "and FREAK never launches a binary it did not just verify." + C_RESET
+    pilot other = "c"
+    if target == "c" { other = "llvm" }
+    say "  To run builds side by side, give each its own output:"
+    pilot separate = cli_strip_fk(src_file) + "-" + other
+    if cli_is_windows() { separate = separate + ".exe" }
+    say "    " + C_CYAN + "freak run " + src_file + " --" + other + " -o " + separate + C_RESET
+    say "  " + C_DIM + "or build in separate directories. Running the same command again also works once the other build is done." + C_RESET
+}
+
 task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, runtime_policy: word, runtime_stats: word, cross: word, program_arg_start: int) -> int {
     -- Every run needs Clang (cache lookups hash it too). Report a missing or
     -- unusable toolchain before anything else touches it.
@@ -585,7 +607,8 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
         pilot confirmed = cli_run_fingerprint(src_file, target, profile, opt, lto, runtime_policy, runtime_stats, cross)
         if confirmed == "" or confirmed != fingerprint {
             say ""
-            say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " Build inputs changed while compiling."
+            say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " Build inputs changed while compiling " + C_BWHITE + src_file + C_RESET + "."
+            say "  " + C_DIM + "The source, its packages, std, or the toolchain changed during the build." + C_RESET
             say "  " + C_DIM + "Run the command again after the files stop changing." + C_RESET
             give back 1
         }
@@ -606,8 +629,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
     if launch_fingerprint == "" or launch_record == "" or launch_fingerprint != fingerprint or not fs::exists(cache_file) or fs::read(cache_file) != launch_record {
         if fs::exists(cache_file) { fs::delete(cache_file) }
         say ""
-        say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " Build inputs or output changed before launch."
-        say "  " + C_DIM + "Run the command again after competing writers stop." + C_RESET
+        cli_run_report_launch_conflict(src_file, binary, target, launch_fingerprint == "" or launch_fingerprint != fingerprint)
         give back 1
     }
     if not cli_build_environment_ready() {
