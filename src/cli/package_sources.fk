@@ -817,6 +817,12 @@ task package_prepare_graph_impl(manifest_path: word, locked: bool, offline: bool
         if snapshot_reader { valid = package_open_snapshot_source_node(index, store, store_path) } else { valid = package_publish_source_node(index, store, store_path) }
         index += 1
     }
+    if valid and update_name != "" and update_name != "*" and not package_update_matched {
+        -- A typo must not look like a successful update, and must not
+        -- rewrite hangar.lock on its way out.
+        hangar_graph_fail("no registry or git dependency is named '" + update_name + "'. Check the names in hangar.toml.")
+        valid = false
+    }
     if valid and (locked or frozen) { valid = package_lock_matches_graph(frozen) }
     if valid and not snapshot_reader { valid = package_finish_git_staging() }
     if valid and not snapshot_reader {

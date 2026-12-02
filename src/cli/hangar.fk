@@ -2358,12 +2358,6 @@ task hangar_graph_install(project_dir: word, update_name: word) -> int {
         if update_name == "" { give back hangar_graph_failed("Install") }
         give back hangar_graph_failed("Update")
     }
-    if update_name != "" and update_name != "*" and not package_update_matched {
-        -- A typo must not look like a successful update.
-        package_release_graph()
-        say "  Update failed: no registry or git dependency is named '" + update_name + "'. Check the names in hangar.toml."
-        give back 1
-    }
     pilot verb = "INSTALL"
     if update_name != "" { verb = "UPDATE" }
     pilot status = hangar_graph_summary(verb)
@@ -2550,12 +2544,21 @@ task hangar_graph_outdated(project_dir: word) -> int {
         pilot name = package_lock_field(prefix + "name")
         pilot locked = package_lock_field(prefix + "version")
         pilot kind = package_lock_field(prefix + "kind")
-        if kind == "registry" {
+        pilot origin = package_lock_field(prefix + "origin")
+        if kind == "registry" and origin != hangar_registry_base() {
+            -- Never ask another registry about a package locked from this one.
+            say "  " + C_BRED + SYM_CROSS + C_RESET + " " + name + " " + locked + C_DIM + "  locked from " + origin + ", not the active registry " + hangar_registry_base() + C_RESET
+            failed = true
+        } else if kind == "registry" {
             pilot constraint = hangar_outdated_constraints(index)
             pilot latest = hangar_outdated_lookup(name, "*")
             pilot allowed = latest
-            if latest != "" and constraint != "*" { allowed = hangar_outdated_lookup(name, constraint) }
-            if latest == "" {
+            pilot lookup_failed = latest == ""
+            if not lookup_failed and constraint != "*" {
+                allowed = hangar_outdated_lookup(name, constraint)
+                lookup_failed = allowed == ""
+            }
+            if lookup_failed {
                 say "  " + C_BRED + SYM_CROSS + C_RESET + " " + name + " " + locked + C_DIM + "  " + hangar_registry_error + C_RESET
                 failed = true
             } else if latest == locked {

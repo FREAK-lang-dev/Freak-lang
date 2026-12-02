@@ -102,6 +102,8 @@ class Registry(BaseHTTPRequestHandler):
     published: list[dict] = []
     logout_status = 500
     extra_versions: dict[str, list[str]] = {}
+    # When set, only this many more version listings succeed; later ones get 500.
+    listing_budget: int | None = None
 
     def log_message(self, *args) -> None:
         pass
@@ -120,7 +122,11 @@ class Registry(BaseHTTPRequestHandler):
         parts = self.path.split("/")
         # /api/v1/units/<name> and /api/v1/units/<name>/0.1.0/download
         name = parts[4] if len(parts) > 4 else ""
-        if name in Registry.payloads and len(parts) == 5:
+        if name in Registry.payloads and len(parts) == 5 and Registry.listing_budget == 0:
+            self.reply(500, b'{"error":"listing unavailable"}', "application/json")
+        elif name in Registry.payloads and len(parts) == 5:
+            if Registry.listing_budget is not None:
+                Registry.listing_budget -= 1
             versions = ["0.1.0", *Registry.extra_versions.get(name, [])]
             body = {"name": name, "versions": [{"version": v} for v in versions]}
             self.reply(200, json.dumps(body).encode(), "application/json")
@@ -236,10 +242,26 @@ def main() -> int:
             output = run([hangar, "outdated"], clone, env, "outdated on a fresh clone")
             if "latest 0.2.0 is outside ^0.1.0" not in output or "-> 0.2.0" in output:
                 raise AssertionError(f"outdated offered an update its constraint forbids:\n{output}")
+            # A failed constrained lookup is a failure, not a held-back package.
+            Registry.listing_budget = 1
+            output = run([hangar, "outdated"], clone, env, "outdated with a failing second lookup", expect=1)
+            Registry.listing_budget = None
+            if "outside ^0.1.0" in output:
+                raise AssertionError(f"outdated hid a failed lookup as held back:\n{output}")
+            # A lock from another registry is never looked up on the active one.
+            asked = len(Registry.requests)
+            elsewhere = dict(env, HANGAR_REGISTRY="http://127.0.0.1:9/api/v1")
+            refused([hangar, "outdated"], clone, elsewhere, "outdated against another registry", "not the active registry")
+            if len(Registry.requests) != asked:
+                raise AssertionError("outdated queried a registry the lock did not come from")
             Registry.extra_versions = {}
-            # #203: a mistyped update target fails instead of reporting success.
+            # #203: a mistyped update target fails instead of reporting success,
+            # and leaves hangar.lock untouched.
+            lock_before = (project / "hangar.lock").read_bytes()
             refused([hangar, "update", "beacon-kti"], project, env, "update with a typo",
                     "no registry or git dependency is named 'beacon-kti'")
+            if (project / "hangar.lock").read_bytes() != lock_before:
+                raise AssertionError("a rejected update rewrote hangar.lock")
             run([hangar, "update", "beacon-kit"], project, env, "update a named dependency")
             # #198: two keys that import under the same alias are refused.
             manifest = (project / "hangar.toml").read_text(encoding="utf-8")
