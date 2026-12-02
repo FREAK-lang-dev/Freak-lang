@@ -22,6 +22,7 @@ POSITIVE = {
  'json_literal': (r'''task main() { say "{\"guess\":2}"; say "{key: value}"; say "{}"; }''', '{"guess":2}\n{key: value}\n{}\n'),
  'backslash_before_interpolation': (r'''task main() { pilot number = 7; say "\\{number}"; say "\x7Bnumber\x7D"; }''', '\\7\n{number}\n'),
  'field_interpolation': ('''shape Person { age: int, name: word } task main() { pilot person = Person { age: 7, name: "owner" + " word" }; say "{person.age}:{person.name}"; }''', '7:owner word\n'),
+ 'unclosed_prose_stays_literal': ('''task main() { say "{see notes"; say "{wow!"; }''', '{see notes\n{wow!\n'),
  'grounded_context': ('task grounded() -> int { give back 7; } task main() { pilot grounded = 2; grounded += 1; say grounded; if true { grounded pilot x = 4; say x; } }', '3\n4\n'),
  'grounded_root': ('grounded pilot value = 4; task main() { say value; }', '4\n'),
  'default_mutability': ('task main() { pilot x = 1; x += 2; pilot mut y = 3; y = 4; pilot xs: List<int> = [1]; xs[0] = 2; say x + y + xs[0]; }', '9\n'),
@@ -43,6 +44,8 @@ NEGATIVE = {
  'unsupported_zero_escape': (r'''task main() { say "\0"; }''', 'unknown string escape'),
  'keyword_interpolation': ('''task main() { say "{if}"; }''', 'unsupported interpolation expression'),
  'unclosed_interpolation': ('''task main() { pilot x = 2; say "{x"; }''', 'unterminated interpolation expression'),
+ 'unclosed_bool_interpolation': ('''task main() { say "{true"; }''', 'unterminated interpolation expression'),
+ 'unclosed_shift_interpolation': ('''task main() { say "{1 << 2"; }''', 'unterminated interpolation expression'),
  'fixed_scalar': ('''task main() { fixed pilot x = 1; x = 2; }''', 'fixed pilot cannot be modified'),
  'fixed_compound': ('''task main() { fixed pilot x = 1; x += 2; }''', 'fixed pilot cannot be modified'),
  'fixed_global': ('''fixed pilot x = 1
