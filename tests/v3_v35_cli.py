@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from v3_final_release_gate import manifest_entries
@@ -432,6 +433,53 @@ def check_windows_forwarder(clang: Path, wrapper: Path, wrapper_source: Path,
     print("windows/forwarder: " + json.dumps(report, ensure_ascii=True), flush=True)
 
 
+def check_toolchain(freak: Path, root: Path, env: dict[str, str]) -> None:
+    """freak run, build and doctor report one classified toolchain problem."""
+    program = root / "toolchain hello.fk"
+    program.write_text('task main() {\n    say "hello"\n}\n', encoding="utf-8")
+    posix = os.name == "posix"
+
+    def expect(name: str, case_env: dict[str, str], needles: tuple[str, ...]) -> None:
+        for command in (["run", str(program)], ["build", str(program)], ["build", str(program), "--c"], ["doctor"]):
+            result = run([str(freak), *command], root, case_env)
+            output = result.stdout + result.stderr
+            assert result.returncode != 0, (name, command, output)
+            assert "process command:" not in output, (name, command, output)
+            assert "Install Clang:" in output, (name, command, output)
+            for needle in needles:
+                assert needle in output, (name, command, needle, output)
+        print(f"toolchain/{name}: run, build and doctor agree OK", flush=True)
+
+    expect("override-missing", {**env, "FREAK_CLANG": str(root / "no such clang")},
+           ("FREAK_CLANG is set to", "that file does not exist"))
+    if not posix:
+        return
+    inaccessible = root / "clang not executable"
+    inaccessible.write_text("#!/bin/sh\necho 'clang version 19.1.7'\n", encoding="utf-8")
+    inaccessible.chmod(0o600)
+    expect("inaccessible", {**env, "FREAK_CLANG": str(inaccessible)},
+           ("is not usable", "could not be started"))
+    old = root / "clang eleven"
+    old.write_text("#!/bin/sh\necho 'clang version 11.0.1'\n", encoding="utf-8")
+    old.chmod(0o700)
+    expect("too-old", {**env, "FREAK_CLANG": str(old)}, ("is too old", "Minimum supported Clang"))
+    odd = root / "not a clang"
+    odd.write_text("#!/bin/sh\necho 'gcc (GCC) 13.2.0'\n", encoding="utf-8")
+    odd.chmod(0o700)
+    expect("malformed", {**env, "FREAK_CLANG": str(odd)}, ("did not report a Clang version",))
+    failing = root / "clang exits"
+    failing.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+    failing.chmod(0o700)
+    expect("exec-failed", {**env, "FREAK_CLANG": str(failing)}, ("exited with status 3",))
+    homebrew = ("/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm/bin/clang")
+    if sys.platform.startswith("linux") and not any(Path(path).exists() for path in homebrew):
+        empty_path = root / "no compilers here"
+        empty_path.mkdir()
+        bare_env = {**env, "PATH": str(empty_path)}
+        bare_env.pop("FREAK_CLANG", None)
+        expect("missing", bare_env, ("Clang was not found", "Looked for:"))
+
+
 def check_doctor(freak: Path, clang: Path, root: Path, env: dict[str, str]) -> None:
     source = root / "clang-wrapper.c"
     wrapper = root / ("clang wrapper.exe" if os.name == "nt" else "clang wrapper")
@@ -481,7 +529,10 @@ def check_doctor(freak: Path, clang: Path, root: Path, env: dict[str, str]) -> N
         if name.startswith("apple"):
             assert check["vendor"] == "apple" and check["minimum_major"] == 15, check
         if name in ("old", "apple-old"):
-            assert "older than the supported minimum" in human.stdout, human.stdout
+            assert "is too old. FREAK needs Clang" in human.stdout, human.stdout
+        if name in ("unknown", "malformed", "empty", "unknown-controls"):
+            assert "did not report a Clang version" in human.stdout or "printed nothing FREAK recognizes" in human.stdout, human.stdout
+            assert "\x01" not in human.stdout, human.stdout
         print(f"doctor/{name}: version and exit status OK", flush=True)
 
     broken_env = env.copy()
@@ -550,7 +601,7 @@ def main() -> int:
     parser.add_argument("--clang", type=Path, required=True,
                         help="exact native Clang used for fixture builds")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--section", choices=("all", "run", "doctor"), default="all")
+    parser.add_argument("--section", choices=("all", "run", "toolchain", "doctor"), default="all")
     args = parser.parse_args()
     freak, clang, repo = args.freak.resolve(), resolve_selected_clang(args.clang), args.repo.resolve()
     assert freak.is_file() and clang.is_file(), "native candidate and Clang are required"
@@ -572,6 +623,8 @@ def main() -> int:
                    TEMP=str(root), TMP=str(root))
         if args.section in ("all", "run"):
             check_run(freak, root, env)
+        if args.section in ("all", "toolchain"):
+            check_toolchain(freak, root, env)
         if args.section in ("all", "doctor"):
             check_doctor(freak, clang, root, env)
     print("V3.5 CLI: OK", flush=True)

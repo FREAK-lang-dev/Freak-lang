@@ -269,7 +269,8 @@ def main() -> int:
         logfile.unlink(missing_ok=True)
         process = run_build(candidate, source, str(output), 'c', 0, {**env, 'FREAK_CLANG': str(root / 'missing authoritative compiler')}, entry_probe=args.entry_probe)
         assert_failed(process, output)
-        assert b'Clang version probe failed' in process.stdout, process
+        assert b'FREAK_CLANG is set to' in process.stdout and b'that file does not exist' in process.stdout, process
+        assert b'Install Clang:' in process.stdout, process
         assert not logs(logfile), 'broken authoritative override fell back to installed Clang'
         checks.append('authoritative-missing-driver-no-fallback')
         if os.name == 'nt':
@@ -278,7 +279,7 @@ def main() -> int:
             output.write_bytes(b'stale binary')
             process = run_build(candidate, source, str(output), 'c', 0, {**env, 'FREAK_CLANG': str(script)}, entry_probe=args.entry_probe)
             assert_failed(process, output)
-            assert b'Clang version probe failed' in process.stdout and not project.joinpath('AMBIENT_CMD_FALLBACK').exists(), process
+            assert b'is not usable' in process.stdout and not project.joinpath('AMBIENT_CMD_FALLBACK').exists(), process
             checks.append('cmd-override-unsupported-spawn-no-ambient-shell')
 
         for destination in (str(source), 'relative-output'):

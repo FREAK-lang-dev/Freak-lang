@@ -1047,7 +1047,7 @@ task cli_find_clang_executable() -> word {
         if fs::exists(brew_arm) { give back brew_arm }
         pilot brew_x64 = "/usr/local/opt/llvm/bin/clang"
         if fs::exists(brew_x64) { give back brew_x64 }
-        pilot version = 21
+        pilot version = 22
         repeat until version < 15 {
             pilot executable = "clang-" + word_from_int(version)
             if cli_clang_executable_works(executable) { give back executable }
@@ -1071,6 +1071,164 @@ task cli_find_clang_command() -> word {
     }
     if plain { give back executable }
     give back cli_quote_cmd_path(executable)
+}
+
+-- ── Toolchain preflight ──────────────────────────────────────────────
+-- One classification of the selected Clang, shared by freak build, freak run
+-- and freak doctor, so all three say the same thing about the same machine.
+--   ""                  usable
+--   "missing"           no Clang found (FREAK_CLANG unset)
+--   "override-missing"  FREAK_CLANG names a path that does not exist
+--   "exec-failed"       the executable could not be started or --version failed
+--   "malformed"         --version ran but did not report a Clang version
+--   "too-old"           a Clang older than the supported minimum
+pilot mut cli_clang_problem_kind: word = ""
+pilot mut cli_clang_problem_detail: word = ""
+
+task cli_clang_classify(executable: word) -> word {
+    -- Returns the version line; sets cli_clang_problem_kind/detail.
+    cli_clang_problem_kind = ""
+    cli_clang_problem_detail = ""
+    if executable == "" {
+        cli_clang_problem_kind = "missing"
+        give back ""
+    }
+    if process::env("FREAK_CLANG") != "" and (executable.contains("/") or executable.contains("\\")) and not fs::exists(executable) {
+        cli_clang_problem_kind = "override-missing"
+        give back ""
+    }
+    pilot command = process::command_new(executable)
+    process::command_arg(command, "--version")
+    pilot state = process::command_run(command, 10000, 65536, 65536)
+    pilot exit_code = process::command_exit_code(command)
+    pilot error = process::command_error(command)
+    pilot output = ""
+    if state == 2 and exit_code == 0 { output = process::command_stdout(command) }
+    process::command_release(command)
+    if state != 2 {
+        cli_clang_problem_kind = "exec-failed"
+        cli_clang_problem_detail = "it could not be started"
+        if error != "" { cli_clang_problem_detail = cli_clang_problem_detail + " (" + error + ")" }
+        give back ""
+    }
+    if exit_code != 0 {
+        cli_clang_problem_kind = "exec-failed"
+        cli_clang_problem_detail = "'--version' exited with status " + word_from_int(exit_code)
+        give back ""
+    }
+    pilot version = cli_first_line(output).trim()
+    if cli_doctor_clang_version_major(version) == 0 {
+        cli_clang_problem_kind = "malformed"
+        give back version
+    }
+    if not cli_doctor_clang_version_supported(version) {
+        cli_clang_problem_kind = "too-old"
+        give back version
+    }
+    give back version
+}
+
+-- Tool output is untrusted: keep printable text only, and not too much of it.
+task cli_clang_printable(text: word) -> word {
+    pilot bytes: ByteBuffer = ByteBuffer::with_capacity(text.length())
+    bytes.write_word(text)
+    bytes.seek(0)
+    pilot out = ""
+    pilot i = 0
+    repeat until i >= text.length() or i >= 160 {
+        pilot byte = bytes.read_byte()
+        if byte >= 32 and byte != 127 { out = out + text.char_at(i) } else { out = out + "?" }
+        i += 1
+    }
+    bytes.release()
+    give back out
+}
+
+task cli_clang_problem_headline(executable: word, raw_version: word) -> word {
+    pilot version = cli_clang_printable(raw_version)
+    pilot kind = cli_clang_problem_kind
+    if kind == "missing" { give back "Clang was not found. FREAK needs Clang " + word_from_int(CLI_DOCTOR_MINIMUM_CLANG_MAJOR) + " or newer to build native programs." }
+    if kind == "override-missing" { give back "FREAK_CLANG is set to " + executable + ", but that file does not exist." }
+    if kind == "exec-failed" { give back "Clang at " + executable + " is not usable: " + cli_clang_problem_detail + "." }
+    if kind == "malformed" {
+        if version == "" { give back executable + " --version printed nothing FREAK recognizes as a Clang version." }
+        give back executable + " --version did not report a Clang version: " + version
+    }
+    if kind == "too-old" { give back version + " is too old. FREAK needs Clang " + word_from_int(cli_doctor_clang_minimum_major(version)) + " or newer." }
+    give back ""
+}
+
+-- Install commands for this platform. FREAK never installs them by itself.
+task cli_clang_install_lines() -> word {
+    if cli_is_windows() {
+        give back "winget install --id MartinStorsjo.LLVM-MinGW.UCRT -e\n(then open a new terminal so PATH refreshes)"
+    }
+    if cli_is_macos() {
+        give back "xcode-select --install\nor: brew install llvm"
+    }
+    pilot os_release = ""
+    if fs::exists("/etc/os-release") { os_release = fs::read("/etc/os-release") }
+    if os_release.contains("ID=debian") or os_release.contains("ID=ubuntu") or os_release.contains("ID_LIKE=debian") or os_release.contains("ID_LIKE=ubuntu") or os_release.contains("ID_LIKE=\"ubuntu") {
+        give back "sudo apt install clang lld"
+    }
+    if os_release.contains("ID=fedora") or os_release.contains("ID_LIKE=\"fedora") or os_release.contains("rhel") {
+        give back "sudo dnf install clang lld"
+    }
+    if os_release.contains("ID=arch") or os_release.contains("ID_LIKE=arch") {
+        give back "sudo pacman -S clang lld"
+    }
+    if os_release.contains("ID=alpine") { give back "sudo apk add clang lld musl-dev" }
+    if os_release.contains("suse") { give back "sudo zypper install clang lld" }
+    give back "sudo apt install clang lld   (Debian/Ubuntu)\nsudo dnf install clang lld   (Fedora)\nsudo pacman -S clang lld     (Arch)"
+}
+
+-- Prints the shared toolchain report. `indent` lets doctor nest it.
+task cli_clang_report_problem(executable: word, version: word, indent: word, from_doctor: bool) -> void {
+    say indent + C_BRED + SYM_CROSS + " " + cli_clang_problem_headline(executable, version) + C_RESET
+    if cli_clang_problem_kind == "missing" {
+        if cli_is_windows() {
+            say indent + C_DIM + "Looked for: llvm-mingw, clang on PATH, %LLVM_HOME%, Program Files\\LLVM, %LOCALAPPDATA%\\Programs\\LLVM" + C_RESET
+        } else {
+            say indent + C_DIM + "Looked for: clang on PATH, clang-22 down to clang-15, Homebrew LLVM" + C_RESET
+        }
+    }
+    if cli_clang_problem_kind == "exec-failed" {
+        say indent + C_DIM + "Check that the file exists, is executable for your user, and runs on its own: " + executable + " --version" + C_RESET
+    }
+    if cli_clang_problem_kind == "malformed" or cli_clang_problem_kind == "too-old" {
+        say indent + C_DIM + cli_doctor_clang_minimum_line() + C_RESET
+    }
+    say indent + "Install Clang:"
+    pilot lines = cli_clang_install_lines()
+    pilot line = ""
+    pilot i = 0
+    repeat until i > lines.length() {
+        if i == lines.length() or lines.char_at(i) == "\n" {
+            say indent + "  " + C_CYAN + line + C_RESET
+            line = ""
+        } else {
+            line = line + lines.char_at(i)
+        }
+        i += 1
+    }
+    if from_doctor {
+        say indent + C_DIM + "Or point FREAK_CLANG at a Clang " + word_from_int(CLI_DOCTOR_MINIMUM_CLANG_MAJOR) + "+ executable, or let doctor install it: freak doctor --fix" + C_RESET
+    } else {
+        say indent + C_DIM + "Or point FREAK_CLANG at a Clang " + word_from_int(CLI_DOCTOR_MINIMUM_CLANG_MAJOR) + "+ executable. Then run 'freak doctor' to check the whole toolchain." + C_RESET
+        say indent + C_DIM + "'freak check' and 'freak transpile' work without Clang." + C_RESET
+    }
+}
+
+-- Run before any build work. Returns the executable, or "" after printing
+-- the report.
+task cli_clang_preflight() -> word {
+    pilot executable = cli_find_clang_executable()
+    pilot version = cli_clang_classify(executable)
+    if cli_clang_problem_kind == "" { give back executable }
+    say ""
+    cli_clang_report_problem(executable, version, "  ", false)
+    say ""
+    give back ""
 }
 
 task cli_clang_version_line(clang_cmd: word) -> word {
@@ -1632,27 +1790,7 @@ task cli_build_regular_output(path: word) -> bool {
 }
 
 task cli_build_selected_clang() -> word {
-    pilot executable = cli_find_clang_executable()
-    if executable == "" {
-        say C_BRED + "  MISSION FAILED" + C_RESET + " -- supported Clang executable was not found"
-        give back ""
-    }
-    pilot version_command = process::command_new(executable)
-    process::command_arg(version_command, "--version")
-    pilot version = cli_first_line(cli_tool_capture(version_command, false))
-    if cli_tool_capture_problem != "" {
-        say C_BRED + "  MISSION FAILED" + C_RESET + " -- Clang version probe failed: " + cli_tool_capture_problem
-        say "  Selected executable: " + executable
-        say "  " + cli_doctor_clang_minimum_line()
-        give back ""
-    }
-    if not cli_doctor_clang_version_supported(version) {
-        say C_BRED + "  MISSION FAILED" + C_RESET + " -- " + cli_doctor_clang_version_problem(version)
-        say "  Selected executable: " + executable
-        say "  " + cli_doctor_clang_minimum_line()
-        give back ""
-    }
-    give back executable
+    give back cli_clang_preflight()
 }
 
 task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: word, lto: word, cross: word) -> word {
@@ -1825,12 +1963,9 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
             say C_DIM + "  No non-LTO fallback was attempted. Use --lto=off explicitly or repair the LLVM linker." + C_RESET
         }
         say ""
-        say C_DIM + "  Make sure clang is installed and in your PATH:" + C_RESET
-        say "    Windows: " + C_CYAN + "winget install --id MartinStorsjo.LLVM-MinGW.UCRT -e" + C_RESET
-        say "    macOS:   " + C_CYAN + "xcode-select --install" + C_RESET + "  or  " + C_CYAN + "brew install llvm" + C_RESET
-        say "    Linux:   " + C_CYAN + "sudo apt install clang" + C_RESET + "  or  " + C_CYAN + "sudo dnf install clang" + C_RESET
-        say ""
-        say C_DIM + "  Run '" + C_RESET + "freak doctor" + C_DIM + "' to diagnose your setup." + C_RESET
+        -- Clang itself passed the preflight, so this is not an install problem.
+        say C_DIM + "  Clang ran and reported the errors above (C headers, the linker, or the generated code)." + C_RESET
+        say C_DIM + "  Run '" + C_RESET + "freak doctor" + C_DIM + "' to check the toolchain end to end; if it passes, please report this build failure." + C_RESET
         give back ""
     }
 
@@ -2144,6 +2279,11 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     -- the source does not end in .fk, so never apply binary cleanup there.
     if not cli_invalidate_backend_output(src_file, target) { give back "" }
     if not cli_invalidate_build_outputs(src_file) { give back "" }
+    -- No Clang means no native binary. Say so before parsing anything.
+    if cli_clang_preflight() == "" {
+        cli_build_report_failure(owns_clock)
+        give back ""
+    }
 
     if not cli_build_environment_ready() { give back "" }
 
