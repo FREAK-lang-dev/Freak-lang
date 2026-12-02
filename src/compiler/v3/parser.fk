@@ -50,10 +50,10 @@ task parser_keyword_role(kw: word) -> word {
 
 -- Reserved words already rejected as a declared name. A later use of the
 -- same word is a consequence of that one mistake, so it is not reported again.
-pilot mut parser_rejected_keyword_names: word = "|"
+pilot parser_rejected_keyword_names = "|"
 -- Keyword-name diagnostics so far; an interpolation whose only errors are
 -- these does not add a second "unsupported interpolation" error.
-pilot mut parser_keyword_name_diags: int = 0
+pilot parser_keyword_name_diags = 0
 
 -- Common words are reserved; say so instead of a bare "expected identifier".
 task parser_diag_keyword_name(kw: word, context: word) -> void {

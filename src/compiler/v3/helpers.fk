@@ -550,8 +550,8 @@ task source_map_local_line(combined_line: int) -> int {
 
 -- While an interpolation body is parsed on its own token stream, lex_source
 -- holds only that body; diagnostics still quote the enclosing source line.
-pilot mut diag_outer_source: word = ""
-pilot mut diag_outer_source_active: bool = false
+pilot diag_outer_source = ""
+pilot diag_outer_source_active = false
 
 task get_file_source_line(path: word, n: int) -> word {
     if n <= 0 { give back "" }
