@@ -149,6 +149,18 @@ POSITIVE = {
         'say "{(process::args_count() > 0)} {1 + process::args_count() > 1}"; }\n',
         "L\nR\n7\nL\nR\n48\nL\nR\n2\n6\n5\ntrue true\n",
     ),
+    "method_receiver_before_arguments": (
+        'pilot mut value: num = 1.25\n'
+        'pilot mut text: word = "old bytes"\n'
+        'task digits() -> int { value = 9.25; give back 1; }\n'
+        'task index() -> int { text = "new"; give back 1; }\n'
+        'task cut() -> int { text = "zz"; give back 2; }\n'
+        'task main() { say value.to_fixed(digits()); say text.byte_at(index()); '
+        'text = "hello world"; say text.substring(0, cut()); say text; '
+        'pilot n = 3; say "abcdef".substring(1, n - 1); '
+        'say "{fs::exists(\\"a:b\\")}"; }\n',
+        "1.2\n108\nhe\nzz\nbc\nfalse\n",
+    ),
     "byte_values_and_codes": (
         'task main() { pilot s = "A\u00e9"; say s.byte_at(0); say s.byte_at(1); say s.byte_at(9); '
         'say "\u263a".code(); say "".code(); say chr(65) + chr(0x263A); }\n',
@@ -173,6 +185,11 @@ NEGATIVE = {
         'task main() { pilot xs: List<List<word>> = []; say "x"; }\n',
         "nested lists (List<List<...>>) are not in V3.5",
         "<word",
+    ),
+    "interpolation_type_unknown": (
+        'task main() { say "{List::new()}"; }\n',
+        "an interpolated {...} must be a word, int, num, or bool, but its type is not known here",
+        "",
     ),
     "bitwise_needs_int": (
         'task main() { say 1.5 & 1; }\n',

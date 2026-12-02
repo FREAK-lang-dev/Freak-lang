@@ -2236,9 +2236,15 @@ task tc_validate_expr(expr_id: int, line: int) -> void {
                     tc_diag("interpolation path must end in word, int, num, or bool, got " + terminal_type, line, source_file)
                 }
             } else if segment_kind != EXPR_STR {
+                pilot errors_before = error_count
                 tc_validate_expr(segment_id, line)
                 pilot value_type = tc_expr_type(segment_id)
-                if value_type != "" and not tc_is_scalar(value_type) {
+                if value_type == "" and error_count == errors_before and segment_kind != EXPR_IDENT {
+                    -- A segment with no known type (`{List::new()}`) cannot
+                    -- be shown; unknown names were already reported above.
+                    -- Plain `{name}` keeps its pre-0.16.1 behavior.
+                    tc_diag("an interpolated {...} must be a word, int, num, or bool, but its type is not known here", line, source_file)
+                } else if value_type != "" and not tc_is_scalar(value_type) {
                     tc_diag("an interpolated {...} must be a word, int, num, or bool, got " + value_type, line, source_file)
                 }
             }
