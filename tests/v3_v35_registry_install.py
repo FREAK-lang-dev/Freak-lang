@@ -331,6 +331,13 @@ def main() -> int:
             write_project(plain, '[project]\nname = "plain-http"\nversion = "0.1.0"\nkind = "app"\nentry = "src/main.fk"\n\n[dependencies]\n', private)
             refused([hangar, "add", "zou", "^0.5.0"], plain, remote, "add from a plain-http registry",
                     "without https")
+            # The loopback exception reads the real host: userinfo that looks
+            # like localhost (curl would connect to registry.invalid) is refused.
+            for disguised in ("http://localhost:80@registry.invalid/api/v1",
+                              "http://127.0.0.1@registry.invalid/api/v1",
+                              "http://localhost.registry.invalid/api/v1"):
+                refused([hangar, "add", "zou", "^0.5.0"], plain, dict(env, HANGAR_REGISTRY=disguised),
+                        f"add from {disguised}", "without https")
 
             # #197: a mistyped publish option never publishes.
             requests = len(Registry.requests)
