@@ -109,7 +109,7 @@ def main() -> int:
             leaf.mkdir()
             source = leaf / "v35_std_library.fk"
             shutil.copyfile(ROOT / "tests" / "v35_std_library.fk", source)
-            run(build(freak, source, backend), expected=152)
+            run(build(freak, source, backend), expected=156)
         if "llvm" in args.backends:
             leaf = work / "http"
             leaf.mkdir()

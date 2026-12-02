@@ -2670,7 +2670,7 @@ task hangar_dispatch(args_cnt: int) -> int {
         say C_BCYAN + "    std" + C_RESET + " [update|use|rollback|pin]  " + C_DIM + "Update the standard library (hangar std help)" + C_RESET
         say C_BCYAN + "    auth login" + C_RESET + "                   " + C_DIM + "Sign in to the registry (opens a device code)" + C_RESET
         say C_BCYAN + "    auth status" + C_RESET + "                  " + C_DIM + "Show who you're signed in as" + C_RESET
-        say C_BCYAN + "    auth logout" + C_RESET + "                  " + C_DIM + "Revoke this machine's session" + C_RESET
+        say C_BCYAN + "    auth logout [--local]" + C_RESET + "        " + C_DIM + "Revoke this machine's session (--local: forget it without asking)" + C_RESET
         say C_BCYAN + "    publish" + C_RESET + " [--dry-run]          " + C_DIM + "Publish to registry" + C_RESET
         say ""
         say C_DIM + "  Registry: " + hangar_registry_base() + "  (set HANGAR_REGISTRY to change)" + C_RESET
@@ -2776,14 +2776,20 @@ task hangar_dispatch(args_cnt: int) -> int {
         pilot action = "status"
         if args_cnt >= 4 { action = hangar_arg(3) }
         if action == "login" { give back hangar_auth_login() }
-        if action == "logout" { give back hangar_auth_logout() }
+        if action == "logout" {
+            pilot local_only = false
+            if args_cnt >= 5 { local_only = hangar_arg(4) == "--local" }
+            give back hangar_auth_logout(local_only)
+        }
         if action == "status" or action == "whoami" { give back hangar_auth_status() }
         say "Usage: hangar auth login|status|logout"
         give back 1
     } else if subcmd == "login" {
         give back hangar_auth_login()
     } else if subcmd == "logout" {
-        give back hangar_auth_logout()
+        pilot local_only = false
+        if args_cnt >= 4 { local_only = hangar_arg(3) == "--local" }
+        give back hangar_auth_logout(local_only)
     } else if subcmd == "whoami" {
         give back hangar_auth_status()
     } else if subcmd == "publish" {

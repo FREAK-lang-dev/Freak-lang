@@ -205,29 +205,44 @@ task hangar_auth_status() -> int {
     give back 0
 }
 
-task hangar_auth_logout() -> int {
+-- Revoke this machine's registry session. The local credential is only
+-- forgotten once the registry confirms (or says the session is already gone),
+-- so a failed revocation never strands a live token with no way to retry.
+-- local_only forgets the credential without asking the registry.
+task hangar_auth_logout(local_only: bool) -> int {
     if hangar_registry_credential("session") == "" {
         say "  Not signed in."
         give back 0
     }
     pilot revoked = false
-    pilot scratch = hangar_registry_scratch(".auth-")
-    if scratch != 0 {
-        if hangar_registry_request("POST", hangar_registry_base() + "/auth/logout", fs::result_word(scratch), "", "", true) {
-            revoked = hangar_registry_status >= 200 and hangar_registry_status < 300
-            if not revoked { hangar_registry_error = "HTTP " + word_from_int(hangar_registry_status) }
+    pilot already_gone = false
+    if not local_only {
+        pilot scratch = hangar_registry_scratch(".auth-")
+        if scratch != 0 {
+            if hangar_registry_request("POST", hangar_registry_base() + "/auth/logout", fs::result_word(scratch), "", "", true) {
+                revoked = hangar_registry_status >= 200 and hangar_registry_status < 300
+                -- 401: the registry no longer knows this session.
+                already_gone = hangar_registry_status == 401
+                if not revoked and not already_gone { hangar_registry_error = "HTTP " + word_from_int(hangar_registry_status) }
+            }
+            hangar_registry_discard(scratch)
         }
-        hangar_registry_discard(scratch)
     }
-    hangar_registry_forget_credentials()
-    if revoked {
-        say "  Signed out. This machine's session was revoked."
-    } else {
-        -- The local credentials are gone either way; say when the server copy may still be live.
-        say "  Signed out on this machine, but the registry did not confirm the session was revoked."
-        if hangar_registry_error != "" { say C_DIM + "  " + hangar_registry_error + C_RESET }
+    if revoked or already_gone or local_only {
+        hangar_registry_forget_credentials()
+        if revoked {
+            say "  Signed out. This machine's session was revoked."
+        } else if already_gone {
+            say "  Signed out. The registry had already ended this session."
+        } else {
+            say "  Forgot this machine's sign-in. The registry was not asked, so the session stays valid there until it expires."
+        }
+        give back 0
     }
-    give back 0
+    say "  Couldn't revoke this machine's session, so you're still signed in here. Try again when the registry is reachable."
+    if hangar_registry_error != "" { say C_DIM + "  " + hangar_registry_error + C_RESET }
+    say C_DIM + "  To forget the sign-in on this machine anyway: hangar auth logout --local" + C_RESET
+    give back 1
 }
 
 -- ===================== hangar publish =====================
@@ -483,7 +498,7 @@ task hangar_registry_publish(project_dir: word, dry_run: bool) -> int {
         say "  Package name '" + name + "' can't be published: registry names are lowercase letters, digits, '-' and '_' (2-64 characters, starting with a letter or digit)."
         give back 1
     }
-    if version == "" or version != ver_to_string(ver_parse(version)) {
+    if not ver_valid_strict(version) {
         say "  project.version must be strict semver (like 0.1.0); got '" + version + "'."
         give back 1
     }

@@ -363,22 +363,113 @@ task ver_is_digit(c: word) -> bool {
     give back false
 }
 
+-- One dot-separated SemVer identifier: non-empty, [0-9A-Za-z-] only, and a
+-- numeric one (when numeric_rule is true) has no leading zero.
+task ver_ident_ok(ident: word, numeric_only: bool, numeric_rule: bool) -> bool {
+    if ident.length() == 0 { give back false }
+    pilot allowed = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-"
+    pilot all_digits = true
+    pilot i = 0
+    repeat ident.length() times {
+        pilot c: word = ident.char_at(i)
+        if not allowed.contains(c + "") { give back false }
+        if not ver_is_digit(c + "") { all_digits = false }
+        i += 1
+    }
+    if numeric_only and not all_digits { give back false }
+    if all_digits and numeric_rule and ident.length() > 1 and ident.char_at(0) == "0" { give back false }
+    give back true
+}
+
+task ver_idents_ok(text: word, numeric_only: bool, numeric_rule: bool, want: int) -> bool {
+    pilot count = 0
+    pilot ident = ""
+    pilot i = 0
+    repeat text.length() + 1 times {
+        if i == text.length() or text.char_at(i) == "." {
+            if not ver_ident_ok(ident + "", numeric_only, numeric_rule) { give back false }
+            count += 1
+            ident = ""
+        } else {
+            ident = ident + text.char_at(i)
+        }
+        i += 1
+    }
+    give back want == 0 or count == want
+}
+
+task ver_find_char(text: word, wanted: word) -> int {
+    pilot i = 0
+    repeat text.length() times {
+        if text.char_at(i) == wanted { give back i }
+        i += 1
+    }
+    give back -1
+}
+
+-- Strict SemVer 2.0.0: MAJOR.MINOR.PATCH with no leading zeros, then an
+-- optional -prerelease and +build. No "v" prefix, no shortened forms.
+task ver_valid_strict(version: word) -> bool {
+    pilot core = version + ""
+    pilot pre = ""
+    pilot bld = ""
+    pilot has_pre = false
+    pilot has_build = false
+    pilot plus = ver_find_char(version + "", "+")
+    if plus >= 0 {
+        has_build = true
+        bld = version.substring(plus + 1, version.length() - plus - 1)
+        core = version.substring(0, plus)
+    }
+    pilot dash = ver_find_char(core + "", "-")
+    if dash >= 0 {
+        has_pre = true
+        pre = core.substring(dash + 1, core.length() - dash - 1)
+        core = core.substring(0, dash)
+    }
+    if not ver_idents_ok(core + "", true, true, 3) { give back false }
+    if has_pre and not ver_idents_ok(pre + "", false, true, 0) { give back false }
+    if has_build and not ver_idents_ok(bld + "", false, false, 0) { give back false }
+    give back true
+}
+
 -- Check a single constraint (no spaces) against a parsed version
+-- How many of major.minor.patch a constraint spells out ("0" is 1, "0.2"
+-- is 2, "1.2.3-rc" is 3). Omitted parts are wildcards, not pinned zeros.
+task ver_core_parts(text: word) -> int {
+    pilot parts = 1
+    pilot i = 0
+    pilot past_core = false
+    repeat text.length() times {
+        pilot c: word = text.char_at(i)
+        if c == "-" or c == "+" { past_core = true }
+        if not past_core and c == "." { parts += 1 }
+        i += 1
+    }
+    give back parts
+}
+
+-- Caret (and bare versions, which mean the same): the leftmost non-zero
+-- spelled-out component stays fixed, as in Cargo and npm. ^1.2.3 is <2.0.0,
+-- ^0.2.3 is <0.3.0, ^0.0.3 is only 0.0.3, ^0.0 is <0.1.0 and ^0 is <1.0.0.
+task ver_caret_satisfies(v: word, text: word) -> bool {
+    pilot c: word = ver_parse(text + "")
+    pilot parts = ver_core_parts(text.trim())
+    if ver_major(v + "") != ver_major(c + "") { give back false }
+    if ver_major(c + "") == 0 and parts >= 2 {
+        if ver_minor(v + "") != ver_minor(c + "") { give back false }
+        if ver_minor(c + "") == 0 and parts >= 3 and ver_patch(v + "") != ver_patch(c + "") { give back false }
+    }
+    give back ver_gte(v, c)
+}
+
 task ver_satisfies_single(v: word, constraint: word) -> bool {
     if constraint == "*" or constraint == "latest" {
         give back true
     }
 
     if constraint.starts_with("^") {
-        -- Caret keeps the leftmost non-zero component fixed, as Cargo and
-        -- npm do: ^1.2.3 is <2.0.0, ^0.2.3 is <0.3.0, ^0.0.3 is only 0.0.3.
-        pilot c: word = ver_parse(ver_strip_prefix(constraint, 1))
-        if ver_major(v + "") != ver_major(c + "") { give back false }
-        if ver_major(c + "") == 0 {
-            if ver_minor(v + "") != ver_minor(c + "") { give back false }
-            if ver_minor(c + "") == 0 and ver_patch(v + "") != ver_patch(c + "") { give back false }
-        }
-        give back ver_gte(v, c)
+        give back ver_caret_satisfies(v, ver_strip_prefix(constraint, 1))
     }
 
     if constraint.starts_with("~") {
@@ -412,9 +503,7 @@ task ver_satisfies_single(v: word, constraint: word) -> bool {
     if constraint.length() > 0 {
         pilot fc: word = constraint.char_at(0)
         if ver_is_digit(fc) {
-            pilot c: word = ver_parse(constraint)
-            if ver_major(v + "") != ver_major(c + "") { give back false }
-            give back ver_gte(v, c)
+            give back ver_caret_satisfies(v, constraint)
         }
     }
 
