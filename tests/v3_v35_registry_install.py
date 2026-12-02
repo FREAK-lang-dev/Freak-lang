@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -100,6 +101,7 @@ class Registry(BaseHTTPRequestHandler):
     authorized: list[str] = []
     published: list[dict] = []
     logout_status = 500
+    extra_versions: dict[str, list[str]] = {}
 
     def log_message(self, *args) -> None:
         pass
@@ -119,7 +121,8 @@ class Registry(BaseHTTPRequestHandler):
         # /api/v1/units/<name> and /api/v1/units/<name>/0.1.0/download
         name = parts[4] if len(parts) > 4 else ""
         if name in Registry.payloads and len(parts) == 5:
-            body = {"name": name, "versions": [{"version": "0.1.0"}]}
+            versions = ["0.1.0", *Registry.extra_versions.get(name, [])]
+            body = {"name": name, "versions": [{"version": v} for v in versions]}
             self.reply(200, json.dumps(body).encode(), "application/json")
         elif name in Registry.payloads and parts[5:] == ["0.1.0", "download"]:
             self.reply(200, Registry.payloads[name], "application/gzip")
@@ -220,6 +223,29 @@ def main() -> int:
                 raise AssertionError(f"registry staging was not cleaned: {leftovers}")
             # A fresh install from the lock must reuse the cache offline.
             run([hangar, "install", "--offline"], project, env, "hangar install --offline")
+
+            # #201, #202: outdated reads the lock, so a fresh clone with no
+            # package cache works, and a release the constraint excludes is
+            # not offered as an update.
+            Registry.extra_versions = {"beacon-kit": ["0.2.0"]}
+            clone = root / "clone"
+            clone.mkdir()
+            private.claim_fresh_directories(clone)
+            for item in ("hangar.toml", "hangar.lock"):
+                shutil.copyfile(project / item, clone / item)
+            output = run([hangar, "outdated"], clone, env, "outdated on a fresh clone")
+            if "latest 0.2.0 is outside ^0.1.0" not in output or "-> 0.2.0" in output:
+                raise AssertionError(f"outdated offered an update its constraint forbids:\n{output}")
+            Registry.extra_versions = {}
+            # #203: a mistyped update target fails instead of reporting success.
+            refused([hangar, "update", "beacon-kti"], project, env, "update with a typo",
+                    "no registry or git dependency is named 'beacon-kti'")
+            run([hangar, "update", "beacon-kit"], project, env, "update a named dependency")
+            # #198: two keys that import under the same alias are refused.
+            manifest = (project / "hangar.toml").read_text(encoding="utf-8")
+            collide = root / "collide"
+            write_project(collide, manifest.replace("beacon-kit", "beacon_kit") + "beacon-kit = \"^0.1.0\"\n", private)
+            refused([hangar, "install"], collide, env, "install with colliding aliases", "imports as 'beacon_kit', like an earlier entry")
 
             # #193 and links: hostile archives are refused before unpacking.
             refused([hangar, "add", "linky", "^0.1.0"], project, env, "add archive with a link", "link or special file")
