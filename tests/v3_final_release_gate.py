@@ -670,6 +670,69 @@ def assert_exact_installed_discovery(
     print("PASS exact installed binary + executable-adjacent Doctor discovery")
 
 
+FIRST_HOUR_HELLO = 'task main() {\n    say "Hello, FREAK!"\n}\n'
+
+FIRST_HOUR_LIST = """task total(xs: List<int>) -> int {
+    pilot mut sum = 0
+    for each x in xs {
+        sum += x
+    }
+    give back sum
+}
+
+task main() {
+    pilot mut squad: List<int> = [3, 4, 5]
+    squad.push(7)
+    say "kills: {total(squad)}"
+}
+"""
+
+FIRST_HOUR_KEYWORD = 'task main() {\n    pilot result = 1\n    say "{result}"\n}\n'
+
+
+def assert_installed_first_hour(
+    *, freak: Path, hangar: Path, root: Path, env: dict[str, str]
+) -> None:
+    """
+    Walk the first hour a new user has with the installed archive: the
+    documented hello world through ``freak run``, a Hangar starter project, a
+    small typed-list program, one representative diagnostic, and a missing
+    toolchain. Each step reuses the installed payload; nothing is rebuilt.
+    """
+    work = root / "first hour"
+    work.mkdir()
+    (work / "hello.fk").write_text(FIRST_HOUR_HELLO, encoding="utf-8")
+    hello = run([str(freak), "run", "hello.fk"], work, env, timeout=300)
+    require_ok(hello, "first hour: freak run hello.fk")
+    assert "Hello, FREAK!" in hello.stdout, show_output(hello)
+
+    scaffold = run([str(hangar), "init", "starter"], work, env)
+    require_ok(scaffold, "first hour: hangar init")
+    starter = run([str(freak), "run", "src/main.fk"], work / "starter", env, timeout=300)
+    require_ok(starter, "first hour: freak run the Hangar starter")
+
+    (work / "squad.fk").write_text(FIRST_HOUR_LIST, encoding="utf-8")
+    for backend in ("--llvm", "--c"):
+        squad = run([str(freak), "run", "squad.fk", backend], work, env, timeout=300)
+        require_ok(squad, f"first hour: typed list {backend}")
+        assert "kills: 19" in squad.stdout, show_output(squad)
+
+    (work / "keyword.fk").write_text(FIRST_HOUR_KEYWORD, encoding="utf-8")
+    keyword = run([str(freak), "check", "keyword.fk"], work, env)
+    output = show_output(keyword)
+    assert keyword.returncode != 0, output
+    assert output.count("'result' is a FREAK keyword") == 1, output
+    assert "unsupported interpolation expression" not in output, output
+
+    missing_env = {**env, "FREAK_CLANG": str(work / "no clang here")}
+    missing = run([str(freak), "run", "hello.fk"], work, missing_env)
+    output = show_output(missing)
+    assert missing.returncode != 0, output
+    assert "FREAK_CLANG is set to" in output and "Install Clang:" in output, output
+    assert "process command:" not in output, output
+    print("PASS first hour: run, Hangar starter, typed list, diagnostic, missing Clang")
+
+
 V4_SMOKE_PROGRAM = """shape Pilot { name: word, kills: int }
 
 task total(lend xs: List<int>) -> int {
@@ -1142,6 +1205,12 @@ def main() -> int:
             freak=installed_freak,
             hangar=installed_hangar,
             install_home=install_home,
+            root=root,
+            env=isolated_env,
+        )
+        assert_installed_first_hour(
+            freak=installed_freak,
+            hangar=installed_hangar,
             root=root,
             env=isolated_env,
         )
