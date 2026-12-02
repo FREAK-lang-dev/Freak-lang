@@ -784,6 +784,9 @@ task package_prepare_graph_impl(manifest_path: word, locked: bool, offline: bool
                 if array_get(hangar_graph_edge_versions, edge) == "" { hangar_graph_fail("registry package declares a path-only dependency without a version: " + request) give back false }
                 target = package_admit_registry(edge, offline, update_name)
             } else {
+                -- Local path dependencies are always read fresh, but naming one
+                -- (hangar add <name> --path, hangar update <name>) is valid.
+                if update_name == alias { package_update_matched = true }
                 pilot path = package_local_path(array_get(package_source_original_roots, parent), array_get(hangar_graph_edge_sources, edge))
                 if path == "" { give back false }
                 target = package_admit_local(path, "hangar.toml", request)
@@ -820,7 +823,7 @@ task package_prepare_graph_impl(manifest_path: word, locked: bool, offline: bool
     if valid and update_name != "" and update_name != "*" and not package_update_matched {
         -- A typo must not look like a successful update, and must not
         -- rewrite hangar.lock on its way out.
-        hangar_graph_fail("no registry or git dependency is named '" + update_name + "'. Check the names in hangar.toml.")
+        hangar_graph_fail("no dependency is named '" + update_name + "'. Check the names in hangar.toml.")
         valid = false
     }
     if valid and (locked or frozen) { valid = package_lock_matches_graph(frozen) }
