@@ -178,11 +178,14 @@ connect(host: "localhost", port: 8080, timeout: 30)
   `num`, or `bool`: `"{name}"`, `"{n * 100 / total}%"`, `"{luck(n)}"`,
   `"{p.hp + 1}"`. A body reads like an expression when, after trimming
   whitespace, it starts with an identifier/keyword, digit, `(`, `+`, `-`, or
-  `!` and contains no single `:` (`::` paths are fine; `{a: 1}` stays literal
+  `!` and every `:` in it is part of a `::` between two names
+  (`{1 + process::args_count()}` is fine; `{a: 1}` stays literal
   object/JSON-like text). Inside a body, write string literals with escaped
-  quotes: `"{fs::exists(\"a.txt\")}"`. An unclosed expression-like body is an
-  error. Other unmatched braces, empty braces and other brace text remain
-  literal. Use `\{` and `\}` to spell literal braces, for example
+  quotes: `"{fs::exists(\"a.txt\")}"`. A missing `}` is an error when the
+  body could only be code: a path, a single word or number (`"{name"`,
+  `"{true"`), or an expression-like body holding `(`, `)` or an operator
+  symbol (`+ - * / % = < > & | ^ ~`). Other unmatched braces, empty braces
+  and other brace text remain literal (`"{see notes"`). Use `\{` and `\}` to spell literal braces, for example
   `"\{score + 1\}"`. (V3.5 since 0.16.1; V4 takes paths only so far.)
 - `{}` and `done` are identical block delimiters
 
@@ -857,7 +860,10 @@ pilot first = text.byte_at(0)      -- 0-255, or -1 past the end
   complement over 64 bits).
 - Precedence follows Rust, so `x & 1 == 0` means `(x & 1) == 0`. From
   tightest to loosest: unary (`-`, `~`, `not`), `* / %`, `+ -`, `<< >>`,
-  `&`, `^`, `|`, comparisons, `and`, `or`, then `|>`.
+  `&`, `^`, `|`, comparisons, `and`, `or`.
+- In V3.5 the pipe `|>` binds to the operand right before it, like a
+  method call, so `1 | 2 |> f()` is `1 | f(2)`. Write `(a | b) |> f()` to
+  pipe the whole result. (V4 makes `|>` the loosest operator.)
 - Shift counts use their low six bits (`1 << 65` is `2`). `>>` keeps the
   sign. Nothing about a shift is undefined.
 - Logic stays spelled with words. `&&`, `||` and prefix `!` are not FREAK

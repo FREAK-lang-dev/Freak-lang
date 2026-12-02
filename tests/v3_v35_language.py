@@ -140,6 +140,15 @@ POSITIVE = {
         '}\n',
         "8\n14\n6\n-13\n16\n-4\n2\ntrue\n6\n65535\n225\n3\nand\n",
     ),
+    "bitwise_operand_order_and_pipe": (
+        'task l() -> int { say "L"; give back 6; }\n'
+        'task r() -> int { say "R"; give back 3; }\n'
+        'task twice(n: int) -> int { give back n * 2; }\n'
+        'task main() { say l() | r(); say l() << r(); say l() & r(); '
+        'say (1 | 2) |> twice(); say 1 | 2 |> twice(); '
+        'say "{(process::args_count() > 0)} {1 + process::args_count() > 1}"; }\n',
+        "L\nR\n7\nL\nR\n48\nL\nR\n2\n6\n5\ntrue true\n",
+    ),
     "byte_values_and_codes": (
         'task main() { pilot s = "A\u00e9"; say s.byte_at(0); say s.byte_at(1); say s.byte_at(9); '
         'say "\u263a".code(); say "".code(); say chr(65) + chr(0x263A); }\n',

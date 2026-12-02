@@ -1373,18 +1373,23 @@ task emit_c_checked_integer_binary(operation: word, left: word, right: word) -> 
 }
 
 task emit_c_binop(expr_id: word, val: word, left: word, right: word) -> void {
-    if val == "&" or val == "|" or val == "^" {
-        emit("((int64_t)(") emit_expr(left) emit(") " + val + " (int64_t)(") emit_expr(right) emit("))")
-        give back
-    }
-    -- Shift counts use the low six bits (like C#, Java and Rust's wrapping
-    -- shifts). << works on the unsigned pattern; >> is arithmetic on int.
-    if val == "<<" {
-        emit("((int64_t)((uint64_t)(int64_t)(") emit_expr(left) emit(") << ((int64_t)(") emit_expr(right) emit(") & 63)))")
-        give back
-    }
-    if val == ">>" {
-        emit("((int64_t)(") emit_expr(left) emit(") >> ((int64_t)(") emit_expr(right) emit(") & 63))")
+    if val == "&" or val == "|" or val == "^" or val == "<<" or val == ">>" {
+        -- Capture both operands in source order first; a bare C operator
+        -- leaves the order to the C compiler (GCC and Clang disagree).
+        emit("(\{ int64_t __freak_bit_left = (int64_t)(") emit_expr(left) emit_line(");")
+        emit("int64_t __freak_bit_right = (int64_t)(") emit_expr(right) emit_line(");")
+        if val == "<<" {
+            -- Shift counts use the low six bits (like C#, Java and Rust's
+            -- wrapping shifts). << works on the unsigned pattern.
+            emit("(int64_t)((uint64_t)__freak_bit_left << (__freak_bit_right & 63)); \})")
+            give back
+        }
+        if val == ">>" {
+            -- >> is arithmetic on int.
+            emit("__freak_bit_left >> (__freak_bit_right & 63); \})")
+            give back
+        }
+        emit("__freak_bit_left " + val + " __freak_bit_right; \})")
         give back
     }
     pilot integer_symbol = v35_integer_arithmetic_symbol(val)

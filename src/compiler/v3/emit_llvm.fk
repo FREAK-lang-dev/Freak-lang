@@ -2435,10 +2435,27 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "snapshot_line" or val == "snapshot_field_raw" or val == "char_at" or val == "byte_at" or val == "substring" or val == "contains" or val == "starts_with" or val == "ends_with" or val == "replace" or val == "repeated" {
+        pilot pinned = false
+        pilot arg_count = tc_arg_count(right)
+        pilot inert_args = true
+        pilot ai = 0
+        repeat arg_count times {
+            if not ast_expr_is_inert(word_from_int(tc_arg_at(right, ai))) { inert_args = false }
+            ai += 1
+        }
+        if not inert_args and not llvm_word_expr_is_owned_temporary(left) {
+            -- An argument may call a task that replaces a borrowed receiver
+            -- (`text.byte_at(next(text))`); keep the receiver alive.
+            pilot pin_reg = next_reg()
+            ir_call(pin_reg, "@freak_llvm_word_share_or_clone", obj_reg + "|")
+            obj_reg = pin_reg
+            pinned = true
+        }
         pilot args = llvm_emit_borrowed_args(right, "", 0)
         pilot arg_cleanup = llvm_last_borrowed_cleanup
         pilot runtime_name = "@freak_llvm_word_" + val
         ir_call(res_reg, runtime_name, obj_reg + "|" + args)
+        if pinned { ir_call_void("@freak_llvm_word_release_replaced", obj_reg + "|" + "0" + "|") }
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, arg_cleanup, res_reg)
     }
     -- to_int / to_num / to_word — receiver-type-dispatched primitive
