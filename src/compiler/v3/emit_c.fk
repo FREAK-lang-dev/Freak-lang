@@ -694,6 +694,55 @@ task emit_c_borrowed_arg_cleanup(args: word, owner_id: word, word_result_name: w
     }
 }
 
+-- True when evaluating the expression may run a task (and so replace a
+-- binding). Literals, bindings and primitive operators run no code.
+task emt_expr_may_run_code(id: word) -> bool {
+    if ast_expr_is_inert(id) { give back false }
+    pilot i = word_to_int(id)
+    pilot kind: word = array_get(ast_expr_kinds, i)
+    if kind == EXPR_BINOP or kind == EXPR_UNARYOP {
+        pilot left: word = array_get(ast_expr_lefts, i)
+        if is_shape_name(tc_expr_type(word_to_int(left))) { give back true }
+        if emt_expr_may_run_code(left) { give back true }
+        if kind == EXPR_BINOP { give back emt_expr_may_run_code(array_get(ast_expr_rights, i)) }
+        give back false
+    }
+    give back true
+}
+
+task emt_args_may_run_code(args: word) -> bool {
+    pilot index = 0
+    repeat tc_arg_count(args) times {
+        if emt_expr_may_run_code(word_from_int(tc_arg_at(args, index))) { give back true }
+        index += 1
+    }
+    give back false
+}
+
+-- A word method whose arguments may run code: the receiver is owned before
+-- the arguments run (a task may replace a borrowed receiver), then the
+-- arguments are captured in source order.
+task emit_c_ordered_word_method(expr_id: word, func_name: word, left: word, right: word) -> void {
+    pilot recv = "__freak_recv_" + expr_id
+    emit("(\{ ")
+    emit_c_value_decl(left, recv)
+    emit_c_borrowed_arg_decls(right, expr_id)
+    pilot is_void = tc_expr_type(word_to_int(expr_id)) == "void"
+    pilot result_name = "__freak_borrow_result_" + expr_id
+    if not is_void { emit(emt_expr_c_type(expr_id) + " " + result_name + " = ") }
+    emit(func_name + "(" + recv + ", ")
+    emit_c_borrowed_arg_names(right, expr_id)
+    emit_line(");")
+    pilot word_result_name = ""
+    if not is_void and emt_expr_type_code(expr_id) == "w" { word_result_name = result_name }
+    if word_result_name != "" {
+        emit_line("if (" + recv + ".data != " + word_result_name + ".data) \{ freak_word_release_owned(&" + recv + "); \}")
+    } else { emit_line("freak_word_release_owned(&" + recv + ");") }
+    emit_c_borrowed_arg_cleanup(right, expr_id, word_result_name)
+    if is_void { emit("((void)0); \})") }
+    else { emit(result_name + "; \})") }
+}
+
 task emit_c_borrowing_call(expr_id: word, func_name: word, args: word) -> void {
     emit("(\{ ")
     emit_c_borrowed_arg_decls(args, expr_id)
@@ -1237,11 +1286,15 @@ task emit_c_method(expr_id: word, val: word, left: word, right: word) -> void {
         give back
     }
     if val == "to_fixed" {
-        emit("freak_num_to_fixed((double)(")
+        -- The digits may call a task that changes the receiver, so the
+        -- receiver is read first, like the LLVM backend does.
+        emit("(\{ double __freak_fixed_value = (double)(")
         emit_expr(left)
-        emit("), (int64_t)(")
+        emit_line(");")
+        emit("int64_t __freak_fixed_digits = (int64_t)(")
         emit_expr(right)
-        emit("))")
+        emit_line(");")
+        emit("freak_num_to_fixed(__freak_fixed_value, __freak_fixed_digits); \})")
         give back
     }
     if val == "to_word" {
@@ -1275,6 +1328,10 @@ task emit_c_method(expr_id: word, val: word, left: word, right: word) -> void {
         give back
     }
     -- Generic word method: freak_word_METHOD(obj, args...)
+    if receiver_type == "w" and right != "" and emt_args_may_run_code(right) {
+        emit_c_ordered_word_method(expr_id, "freak_word_" + val, left, right)
+        give back
+    }
     if emt_args_have_owned_word_temporary(method_args) {
         emit_c_borrowing_call(expr_id, "freak_word_" + val, method_args)
         give back
