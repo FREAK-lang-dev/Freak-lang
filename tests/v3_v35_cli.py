@@ -433,6 +433,49 @@ def check_windows_forwarder(clang: Path, wrapper: Path, wrapper_source: Path,
     print("windows/forwarder: " + json.dumps(report, ensure_ascii=True), flush=True)
 
 
+def check_shared_output(freak: Path, root: Path, env: dict[str, str]) -> None:
+    """A run whose output another build replaces refuses, names it, and shows -o."""
+    import threading
+    import time
+
+    folder = root / "shared output"
+    folder.mkdir()
+    source = folder / "care.fk"
+    source.write_text('task main() {\n    say "care"\n}\n', encoding="utf-8")
+    proof = folder / ("care.exe.freak-run-cache" if os.name == "nt" else "care.freak-run-cache")
+    for attempt in range(3):
+        stop = threading.Event()
+
+        def rival() -> None:
+            # Stands in for a second `freak run` writing the same output.
+            while not stop.is_set():
+                try:
+                    proof.write_text("another build's proof", encoding="utf-8")
+                except OSError:
+                    pass
+                time.sleep(0.001)
+
+        writer = threading.Thread(target=rival)
+        writer.start()
+        try:
+            result = run([str(freak), "run", "care.fk", "--opt=0"], folder, env)
+        finally:
+            stop.set()
+            writer.join()
+        output = result.stdout + result.stderr
+        if "The output was replaced before launch" not in output:
+            continue
+        assert result.returncode != 0, output
+        assert "care" in output.split("The output was replaced before launch", 1)[1].splitlines()[0], output
+        assert " --c -o care-c" in output, output
+        assert "\ncare\n" not in result.stdout, output
+        isolated = run([str(freak), "run", "care.fk", "--c", "--opt=0", "-o", "care-c.exe" if os.name == "nt" else "care-c"], folder, env)
+        assert isolated.returncode == 0 and "care" in isolated.stdout, isolated.stdout + isolated.stderr
+        print("run/shared-output: conflict names the output and -o isolates it OK", flush=True)
+        return
+    raise AssertionError("the rival writer never replaced the run proof in 3 attempts")
+
+
 def check_toolchain(freak: Path, root: Path, env: dict[str, str]) -> None:
     """freak run, build and doctor report one classified toolchain problem."""
     program = root / "toolchain hello.fk"
@@ -623,6 +666,7 @@ def main() -> int:
                    TEMP=str(root), TMP=str(root))
         if args.section in ("all", "run"):
             check_run(freak, root, env)
+            check_shared_output(freak, root, env)
         if args.section in ("all", "toolchain"):
             check_toolchain(freak, root, env)
         if args.section in ("all", "doctor"):
