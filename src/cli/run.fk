@@ -517,6 +517,14 @@ task cli_run_program(run_path: word, program_arg_start: int) -> int {
 }
 
 task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, runtime_policy: word, runtime_stats: word, cross: word, program_arg_start: int) -> int {
+    -- Every run needs Clang (cache lookups hash it too). Report a missing or
+    -- unusable toolchain before anything else touches it.
+    if cli_clang_preflight() == "" {
+        -- A run that cannot rebuild must not leave freshness proof behind.
+        pilot stale_proof = cli_binary_path(src_file) + ".freak-run-cache"
+        if fs::exists(stale_proof) { fs::delete(stale_proof) }
+        give back 1
+    }
     -- Cross-compiled binaries cannot run on this host. Refuse before any
     -- build artifact or cache entry changes; freak build stays the
     -- cross-compile path.

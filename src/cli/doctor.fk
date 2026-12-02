@@ -661,12 +661,17 @@ task cli_doctor(fix_mode: bool) -> int {
         }
         checks_passed += 1
     } else {
-        say "        " + C_BRED + SYM_CROSS + C_RESET + " clang toolchain " + C_RED + "unusable" + C_RESET
-        if not cli_doctor_clang_version_supported(clang_version) {
-            say "        " + C_DIM + cli_doctor_clang_version_problem(clang_version) + C_RESET
-            if clang_version != "" { say "        " + C_DIM + "Reported: " + clang_version + C_RESET }
+        -- Same classification and wording as freak build / freak run.
+        pilot clang_seen = cli_clang_classify(clang_executable)
+        pilot clang_reported = cli_clang_problem_kind != ""
+        if not clang_reported or fix_mode {
+            say "        " + C_BRED + SYM_CROSS + C_RESET + " clang toolchain " + C_RED + "unusable" + C_RESET
+        }
+        if clang_reported {
+            if not fix_mode { cli_clang_report_problem(clang_executable, clang_seen, "        ", true) }
+            else { say "        " + C_DIM + cli_clang_problem_headline(clang_executable, clang_seen) + C_RESET }
         } else {
-            say "        " + C_DIM + "The C headers, linker, or generated executable probe failed." + C_RESET
+            say "        " + C_DIM + clang_seen + " runs, but compiling and running a tiny C program failed (C headers, linker, or the result)." + C_RESET
         }
         if fix_mode {
             say "        " + C_DIM + "Attempting auto-install..." + C_RESET
@@ -689,7 +694,7 @@ task cli_doctor(fix_mode: bool) -> int {
                     all_ok = false
                 }
             }
-        } else {
+        } else if not clang_reported {
             say "        " + C_DIM + "Fix: " + C_RESET + "run " + C_BWHITE + "freak doctor --fix" + C_RESET
             if is_win {
                 say "         or: " + C_CYAN + "winget install --id MartinStorsjo.LLVM-MinGW.UCRT -e" + C_RESET
@@ -1080,11 +1085,11 @@ task cli_doctor_target_report(raw: word, triple: word, json_mode: bool) -> int {
         say "  " + C_BGREEN + SYM_CHECK + C_RESET + " clang usable: " + C_DIM + clang_version + C_RESET
     } else {
         say "  " + C_BRED + SYM_CROSS + C_RESET + " clang toolchain " + C_RED + "unusable" + C_RESET
-        if not cli_doctor_clang_version_supported(clang_version) {
-            say "        " + C_DIM + cli_doctor_clang_version_problem(clang_version) + C_RESET
-            if clang_version != "" { say "        " + C_DIM + "Reported: " + clang_version + C_RESET }
+        pilot target_clang_seen = cli_clang_classify(clang_executable)
+        if cli_clang_problem_kind != "" {
+            cli_clang_report_problem(clang_executable, target_clang_seen, "        ", true)
         }
-        say "        " + C_DIM + "Fix: run freak doctor --fix, then retry freak doctor --target=" + triple + C_RESET
+        say "        " + C_DIM + "Then retry freak doctor --target=" + triple + C_RESET
         all_ok = false
     }
     pilot linker_cmd = cli_selected_linker_command(cli_quote_cmd_path(clang_executable), "off", cli_canonical_target_triple(triple))
