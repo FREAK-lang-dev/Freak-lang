@@ -248,7 +248,7 @@ def main() -> int:
             manifest_text = (clone / "hangar.toml").read_text(encoding="utf-8")
             (clone / "hangar.toml").write_text(manifest_text + "\n", encoding="utf-8")
             output = run([hangar, "outdated"], clone, env, "outdated after a hangar.toml edit")
-            if "hangar.toml changed since hangar.lock" not in output:
+            if "hangar.toml changed since hangar.lock" not in output or "change hangar.toml to take it" in output:
                 raise AssertionError(f"outdated hid that hangar.toml changed since the lock:\n{output}")
             (clone / "hangar.toml").write_text(manifest_text, encoding="utf-8")
             # A failed constrained lookup is a failure, not a held-back package.
