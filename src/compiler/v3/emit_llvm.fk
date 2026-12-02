@@ -1412,9 +1412,19 @@ task llvm_emit_args(args: word, clone_borrowed_words: bool, param_types: word, p
     give back res
 }
 
+task llvm_pin_word_arg(arg_id: word, reg: word) -> word {
+    if tc_expr_type(word_to_int(arg_id)) != "word" { give back "" }
+    if llvm_word_expr_is_owned_temporary(arg_id) { give back "" }
+    pilot pin_reg = next_reg()
+    ir_call(pin_reg, "@freak_llvm_word_share_or_clone", reg + "|")
+    give back pin_reg
+}
+
 task llvm_emit_borrowed_args(args: word, param_types: word, param_offset: int) -> word {
     pilot res = ""
     pilot cleanup = ""
+    pilot pin_here = llvm_pin_word_args
+    llvm_pin_word_args = false
     pilot i = 0
     pilot cur_id = ""
     pilot first = true
@@ -1434,6 +1444,13 @@ task llvm_emit_borrowed_args(args: word, param_types: word, param_offset: int) -
                     cleanup = cleanup + cleanup_tag + reg + "|"
                 }
                 if llvm_word_expr_is_owned_temporary(cur_id) { cleanup = cleanup + reg + "|" }
+                if pin_here {
+                    pilot pinned_reg = llvm_pin_word_arg(cur_id, reg)
+                    if pinned_reg != "" {
+                        reg = pinned_reg
+                        cleanup = cleanup + reg + "|"
+                    }
+                }
                 res = res + reg + "|"
                 first = false
                 arg_index += 1
@@ -1454,6 +1471,13 @@ task llvm_emit_borrowed_args(args: word, param_types: word, param_offset: int) -
             cleanup = cleanup + cleanup_tag + reg + "|"
         }
         if llvm_word_expr_is_owned_temporary(cur_id) { cleanup = cleanup + reg + "|" }
+        if pin_here {
+            pilot pinned_reg = llvm_pin_word_arg(cur_id, reg)
+            if pinned_reg != "" {
+                reg = pinned_reg
+                cleanup = cleanup + reg + "|"
+            }
+        }
         res = res + reg + "|"
     }
     llvm_last_borrowed_cleanup = cleanup
@@ -2451,7 +2475,11 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
             obj_reg = pin_reg
             pinned = true
         }
+        -- Borrowed word arguments are pinned the same way (`s.replace(p, f())`
+        -- where f replaces p).
+        llvm_pin_word_args = not inert_args
         pilot args = llvm_emit_borrowed_args(right, "", 0)
+        llvm_pin_word_args = false
         pilot arg_cleanup = llvm_last_borrowed_cleanup
         pilot runtime_name = "@freak_llvm_word_" + val
         ir_call(res_reg, runtime_name, obj_reg + "|" + args)

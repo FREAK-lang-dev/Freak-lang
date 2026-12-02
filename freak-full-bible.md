@@ -177,8 +177,8 @@ connect(host: "localhost", port: 8080, timeout: 30)
   reads like an expression is evaluated, and its value must be `word`, `int`,
   `num`, or `bool`: `"{name}"`, `"{n * 100 / total}%"`, `"{luck(n)}"`,
   `"{p.hp + 1}"`. A body reads like an expression when, after trimming
-  whitespace, it starts with an identifier/keyword, digit, `(`, `+`, `-`, or
-  `!` and every `:` in it is part of a `::` between two names
+  whitespace, it starts with an identifier/keyword, digit, `(`, `+`, `-`,
+  `!`, or `~` and every `:` in it is part of a `::` between two names
   (`{1 + process::args_count()}` is fine; `{a: 1}` stays literal
   object/JSON-like text). Inside a body, write string literals with escaped
   quotes: `"{fs::exists(\"a.txt\")}"`. In V3.5 such an inner string cannot
