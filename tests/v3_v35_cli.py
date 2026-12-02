@@ -452,6 +452,8 @@ def check_shared_output(freak: Path, root: Path, env: dict[str, str]) -> None:
                 try:
                     proof.write_text("another build's proof", encoding="utf-8")
                 except OSError:
+                    # The run may hold or replace the file this instant;
+                    # the rival just tries again on the next tick.
                     pass
                 time.sleep(0.001)
 
