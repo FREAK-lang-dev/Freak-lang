@@ -155,11 +155,14 @@ POSITIVE = {
         'task digits() -> int { value = 9.25; give back 1; }\n'
         'task index() -> int { text = "new"; give back 1; }\n'
         'task cut() -> int { text = "zz"; give back 2; }\n'
+        'pilot mut pattern: word = "ol" + "d"\n'
+        'task swap() -> word { pattern = "zz" + "z"; give back "X"; }\n'
         'task main() { say value.to_fixed(digits()); say text.byte_at(index()); '
         'text = "hello world"; say text.substring(0, cut()); say text; '
         'pilot n = 3; say "abcdef".substring(1, n - 1); '
-        'say "{fs::exists(\\"a:b\\")}"; }\n',
-        "1.2\n108\nhe\nzz\nbc\nfalse\n",
+        'say "{fs::exists(\\"a:b\\")}"; say "old bytes".replace(pattern, swap()); say pattern; '
+        'say "{~1}"; }\n',
+        "1.2\n108\nhe\nzz\nbc\nfalse\nX bytes\nzzz\n-2\n",
     ),
     "byte_values_and_codes": (
         'task main() { pilot s = "A\u00e9"; say s.byte_at(0); say s.byte_at(1); say s.byte_at(9); '

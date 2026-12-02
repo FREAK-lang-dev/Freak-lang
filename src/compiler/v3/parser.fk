@@ -248,7 +248,7 @@ task parser_interp_expression_like(body: word) -> bool {
     pilot text = body.trim()
     if text == "" { give back false }
     pilot first = text.char_at(0)
-    give back is_alphabetic(first) or is_numeric(first) or first == "(" or first == "+" or first == "-" or first == "!"
+    give back is_alphabetic(first) or is_numeric(first) or first == "(" or first == "+" or first == "-" or first == "!" or first == "~"
 }
 
 -- A missing `}` is an error when the body could only be code: a path or a

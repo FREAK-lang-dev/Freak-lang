@@ -719,28 +719,46 @@ task emt_args_may_run_code(args: word) -> bool {
     give back false
 }
 
--- A word method whose arguments may run code: the receiver is owned before
--- the arguments run (a task may replace a borrowed receiver), then the
--- arguments are captured in source order.
+-- A word method whose arguments may run code: the receiver and every
+-- argument are owned snapshots taken in source order (a later argument may
+-- replace a borrowed word), and the word snapshots are released after the call.
 task emit_c_ordered_word_method(expr_id: word, func_name: word, left: word, right: word) -> void {
     pilot recv = "__freak_recv_" + expr_id
+    pilot arg_prefix = "__freak_ord_arg_" + expr_id + "_"
+    pilot arg_count = tc_arg_count(right)
     emit("(\{ ")
     emit_c_value_decl(left, recv)
-    emit_c_borrowed_arg_decls(right, expr_id)
+    pilot index = 0
+    repeat arg_count times {
+        emit_c_value_decl(word_from_int(tc_arg_at(right, index)), arg_prefix + word_from_int(index))
+        index += 1
+    }
     pilot is_void = tc_expr_type(word_to_int(expr_id)) == "void"
     pilot result_name = "__freak_borrow_result_" + expr_id
     if not is_void { emit(emt_expr_c_type(expr_id) + " " + result_name + " = ") }
-    emit(func_name + "(" + recv + ", ")
-    emit_c_borrowed_arg_names(right, expr_id)
+    emit(func_name + "(" + recv)
+    index = 0
+    repeat arg_count times {
+        emit(", " + arg_prefix + word_from_int(index))
+        index += 1
+    }
     emit_line(");")
-    pilot word_result_name = ""
-    if not is_void and emt_expr_type_code(expr_id) == "w" { word_result_name = result_name }
-    if word_result_name != "" {
-        emit_line("if (" + recv + ".data != " + word_result_name + ".data) \{ freak_word_release_owned(&" + recv + "); \}")
-    } else { emit_line("freak_word_release_owned(&" + recv + ");") }
-    emit_c_borrowed_arg_cleanup(right, expr_id, word_result_name)
+    pilot word_result = not is_void and emt_expr_type_code(expr_id) == "w"
+    emit_c_ordered_word_release(left, recv, word_result, result_name)
+    index = 0
+    repeat arg_count times {
+        emit_c_ordered_word_release(word_from_int(tc_arg_at(right, index)), arg_prefix + word_from_int(index), word_result, result_name)
+        index += 1
+    }
     if is_void { emit("((void)0); \})") }
     else { emit(result_name + "; \})") }
+}
+
+task emit_c_ordered_word_release(id: word, name: word, word_result: bool, result_name: word) -> void {
+    if emt_expr_type_code(id) != "w" { give back }
+    if word_result {
+        emit_line("if (" + name + ".data != " + result_name + ".data) \{ freak_word_release_owned(&" + name + "); \}")
+    } else { emit_line("freak_word_release_owned(&" + name + ");") }
 }
 
 task emit_c_borrowing_call(expr_id: word, func_name: word, args: word) -> void {
