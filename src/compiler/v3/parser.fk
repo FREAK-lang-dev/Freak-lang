@@ -48,8 +48,16 @@ task parser_keyword_role(kw: word) -> word {
     give back ""
 }
 
+-- Reserved words already rejected as a declared name. A later use of the
+-- same word is a consequence of that one mistake, so it is not reported again.
+pilot mut parser_rejected_keyword_names: word = "|"
+-- Keyword-name diagnostics so far; an interpolation whose only errors are
+-- these does not add a second "unsupported interpolation" error.
+pilot mut parser_keyword_name_diags: int = 0
+
 -- Common words are reserved; say so instead of a bare "expected identifier".
 task parser_diag_keyword_name(kw: word, context: word) -> void {
+    parser_keyword_name_diags += 1
     pilot role = parser_keyword_role(kw)
     pilot why = ""
     if role != "" { why = " (" + role + ")" }
@@ -68,6 +76,9 @@ task parser_take_ident(context: word) -> word {
     if cur_tok_type() == TOK_KW and not cur_tok_val().contains(" ") {
         parser_diag_keyword_name(cur_tok_val(), context)
         pilot kw_value = cur_tok_val()
+        if not parser_rejected_keyword_names.contains("|" + kw_value + "|") {
+            parser_rejected_keyword_names = parser_rejected_keyword_names + kw_value + "|"
+        }
         advance_tok()
         give back kw_value
     }
@@ -288,6 +299,8 @@ task parser_interp_unclosed_expression_like(body: word) -> bool {
 -- reports the string's own file and line.
 task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin_column: int, body_offset: int) -> int {
     pilot errors_before = error_count
+    pilot keyword_diags_before = parser_keyword_name_diags
+    pilot interp_rejected = false
     pilot saved_types = tok_types
     pilot saved_vals = tok_vals
     pilot saved_lines = tok_lines
@@ -307,6 +320,9 @@ task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin
     tok_cols = array_new()
     tok_origin_files = array_new()
     tok_origin_lines = array_new()
+    -- Diagnostics inside the body quote the string's own source line.
+    diag_outer_source = saved_source
+    diag_outer_source_active = true
     tokenize(body)
     pilot k = 0
     repeat tokens_count times {
@@ -319,12 +335,18 @@ task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin
     }
     parse_idx = 0
     pilot expr_id = parse_expr()
-    if not parser_at_eof() and error_count == errors_before {
+    if expr_id < 0 { interp_rejected = true }
+    if not parser_at_eof() and error_count == errors_before and not interp_rejected {
         diag_error("unexpected " + friendly_tok(cur_tok_type(), cur_tok_val()) + " inside interpolation", "an interpolation holds one expression")
     }
-    if error_count != errors_before {
+    -- A reserved name inside the braces already has its own diagnostic;
+    -- calling the whole interpolation unsupported would only mislead.
+    pilot keyword_only = error_count - errors_before == parser_keyword_name_diags - keyword_diags_before
+    if error_count != errors_before and not keyword_only {
         diag_error_at("unsupported interpolation expression", "write \\\{ and \\\} for literal braces", origin_file, word_to_int(origin_line), origin_column)
     }
+    diag_outer_source_active = false
+    diag_outer_source = ""
     array_release(tok_types)
     array_release(tok_vals)
     array_release(tok_lines)
@@ -592,7 +614,10 @@ task parse_primary() -> int {
     }
 
     if ttype == TOK_KW and parser_keyword_role(tval) != "" {
-        parser_diag_keyword_name(tval, "value name")
+        -- `pilot result = 1` was already reported; its uses are not new mistakes.
+        if not parser_rejected_keyword_names.contains("|" + tval + "|") {
+            parser_diag_keyword_name(tval, "value name")
+        }
         advance_tok()
         give back 0 - 1
     }
