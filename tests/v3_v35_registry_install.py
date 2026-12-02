@@ -107,6 +107,8 @@ class Registry(BaseHTTPRequestHandler):
     listing_budget: int | None = None
     # name -> sha256 the version detail publishes, when it isn't the payload's.
     published_digests: dict[str, str] = {}
+    # name -> raw version-detail body, for registries that answer with garbage.
+    detail_bodies: dict[str, bytes] = {}
     publish_reply: tuple[int, dict] | None = None
 
     def log_message(self, *args) -> None:
@@ -137,6 +139,9 @@ class Registry(BaseHTTPRequestHandler):
         elif name in Registry.payloads and parts[5:] == ["0.1.0"] and name != "beacon-kit":
             # Version detail with the archive digest (beacon-kit plays a
             # registry from before digests and has no detail route).
+            if name in Registry.detail_bodies:
+                self.reply(200, Registry.detail_bodies[name], "application/json")
+                return
             digest = Registry.published_digests.get(name, hashlib.sha256(Registry.payloads[name]).hexdigest())
             body = {"name": name, "version": "0.1.0", "sha256": digest}
             self.reply(200, json.dumps(body).encode(), "application/json")
@@ -198,8 +203,10 @@ def main() -> int:
 
     Registry.payloads = {"beacon-kit": archive(), "linky": archive("linky"), "bomb": archive("bomb"),
                         "badname": archive("badname"), "digested": archive("digested"),
-                        "swapped": archive("swapped")}
+                        "swapped": archive("swapped"), "garbled": archive("garbled"),
+                        "numbered": archive("numbered")}
     Registry.published_digests = {"swapped": "0" * 64}
+    Registry.detail_bodies = {"garbled": b'{"name": "garbled", "sha256": "ab', "numbered": b'{"sha256": 42}'}
     server = ThreadingHTTPServer(("127.0.0.1", 0), Registry)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -308,6 +315,15 @@ def main() -> int:
                 raise AssertionError(f"the published digest was never read: {Registry.requests}")
             refused([hangar, "add", "swapped", "^0.1.0"], project, env, "add an archive that doesn't match its digest",
                     "does not match the sha256 the registry published")
+            # Version detail that isn't valid JSON, or whose sha256 isn't a
+            # string, is a failed lookup, not a registry without digests.
+            refused([hangar, "add", "garbled", "^0.1.0"], project, env, "add with malformed version detail",
+                    "malformed version detail")
+            refused([hangar, "add", "numbered", "^0.1.0"], project, env, "add with a non-string sha256",
+                    "malformed sha256")
+            for name in ("garbled", "numbered"):
+                if f"/api/v1/units/{name}/0.1.0/download" in Registry.requests:
+                    raise AssertionError(f"{name} was downloaded after a failed digest lookup")
 
             # Plain http only reaches a registry on this machine, unless asked.
             remote = dict(env, HANGAR_REGISTRY="http://registry.invalid/api/v1")

@@ -449,8 +449,24 @@ task hangar_registry_published_digest(name: word, version: word, scratch_dir: wo
         hangar_registry_error = "registry lookup for " + name + "@" + version + " failed: " + hangar_registry_error_text()
         give back "?"
     }
-    pilot digest = hangar_registry_field("sha256")
-    if digest == "" { give back "" }
+    -- The detail must be a JSON object; only a valid reply without a sha256
+    -- field counts as a registry that publishes no digest.
+    pilot doc = json_document::parse(hangar_registry_body)
+    pilot kind = 0
+    pilot digest = ""
+    if json_document::ok(doc) != 0 and json_document::kind(doc, json_document::root(doc)) == 6 {
+        pilot node = json_document::object_get(doc, json_document::root(doc), "sha256")
+        kind = json_document::kind(doc, node)
+        if kind == 4 { digest = json_document::string_word(doc, node) }
+    } else {
+        kind = -1
+    }
+    json_document::release(doc)
+    if kind == -1 {
+        hangar_registry_error = "registry returned malformed version detail for " + name + "@" + version
+        give back "?"
+    }
+    if kind == 0 { give back "" }
     pilot hex = "0123456789abcdef"
     pilot valid = digest.length() == 64
     pilot i = 0
