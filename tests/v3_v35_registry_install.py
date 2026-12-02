@@ -9,6 +9,7 @@ must be able to enter Hangar's private staging folder.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -104,6 +105,9 @@ class Registry(BaseHTTPRequestHandler):
     extra_versions: dict[str, list[str]] = {}
     # When set, only this many more version listings succeed; later ones get 500.
     listing_budget: int | None = None
+    # name -> sha256 the version detail publishes, when it isn't the payload's.
+    published_digests: dict[str, str] = {}
+    publish_reply: tuple[int, dict] | None = None
 
     def log_message(self, *args) -> None:
         pass
@@ -130,6 +134,12 @@ class Registry(BaseHTTPRequestHandler):
             versions = ["0.1.0", *Registry.extra_versions.get(name, [])]
             body = {"name": name, "versions": [{"version": v} for v in versions]}
             self.reply(200, json.dumps(body).encode(), "application/json")
+        elif name in Registry.payloads and parts[5:] == ["0.1.0"] and name != "beacon-kit":
+            # Version detail with the archive digest (beacon-kit plays a
+            # registry from before digests and has no detail route).
+            digest = Registry.published_digests.get(name, hashlib.sha256(Registry.payloads[name]).hexdigest())
+            body = {"name": name, "version": "0.1.0", "sha256": digest}
+            self.reply(200, json.dumps(body).encode(), "application/json")
         elif name in Registry.payloads and parts[5:] == ["0.1.0", "download"]:
             self.reply(200, Registry.payloads[name], "application/gzip")
         elif self.path == "/api/v1/auth/logout" and self.command == "POST":
@@ -147,6 +157,10 @@ class Registry(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
         Registry.published.append(body)
+        if Registry.publish_reply is not None:
+            status, reply = Registry.publish_reply
+            self.reply(status, json.dumps(reply).encode(), "application/json")
+            return
         reply = {"name": body.get("name"), "version": body.get("version"), "published_by": "tester"}
         self.reply(201, json.dumps(reply).encode(), "application/json")
 
@@ -183,7 +197,9 @@ def main() -> int:
     hangar = str(args.hangar.resolve())
 
     Registry.payloads = {"beacon-kit": archive(), "linky": archive("linky"), "bomb": archive("bomb"),
-                        "badname": archive("badname")}
+                        "badname": archive("badname"), "digested": archive("digested"),
+                        "swapped": archive("swapped")}
+    Registry.published_digests = {"swapped": "0" * 64}
     server = ThreadingHTTPServer(("127.0.0.1", 0), Registry)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -284,6 +300,21 @@ def main() -> int:
             run([hangar, "add", "badname", "^0.1.0"], project, env, "add archive with a non-UTF-8 name", expect=1)
             if any(root.rglob("filler*")) or (root / "outside.fk").exists():
                 raise AssertionError("a refused archive was unpacked")
+
+            # The first fetch checks the archive against the sha256 the
+            # registry published for that version, before the lock pins it.
+            run([hangar, "add", "digested", "^0.1.0"], project, env, "add an archive whose digest matches")
+            if "/api/v1/units/digested/0.1.0" not in Registry.requests:
+                raise AssertionError(f"the published digest was never read: {Registry.requests}")
+            refused([hangar, "add", "swapped", "^0.1.0"], project, env, "add an archive that doesn't match its digest",
+                    "does not match the sha256 the registry published")
+
+            # Plain http only reaches a registry on this machine, unless asked.
+            remote = dict(env, HANGAR_REGISTRY="http://registry.invalid/api/v1")
+            plain = root / "plain-http"
+            write_project(plain, '[project]\nname = "plain-http"\nversion = "0.1.0"\nkind = "app"\nentry = "src/main.fk"\n\n[dependencies]\n', private)
+            refused([hangar, "add", "zou", "^0.5.0"], plain, remote, "add from a plain-http registry",
+                    "without https")
 
             # #197: a mistyped publish option never publishes.
             requests = len(Registry.requests)
@@ -392,6 +423,33 @@ def main() -> int:
             listing = run([hangar, "publish", "--dry-run"], changed, env, "publish --dry-run with the changelog also an asset")
             if "docs/HISTORY.md" not in listing:
                 raise AssertionError(f"the changelog asset is not packed:\n{listing}")
+
+            # AI review consent is sent only when the publisher states it.
+            signed_in = dict(env, HANGAR_TOKEN="test-session")
+            refused([hangar, "publish", "--ai-review", "--no-ai-review"], changed, signed_in,
+                    "publish with both review flags", "not both")
+            for flags, expected in (([], None), (["--ai-review"], True), (["--no-ai-review"], False)):
+                run([hangar, "publish", *flags], changed, signed_in, f"publish {' '.join(flags) or 'without a review flag'}")
+                sent = Registry.published[-1]
+                if sent.get("ai_review") is not expected or (expected is None and "ai_review" in sent):
+                    raise AssertionError(f"publish {flags}: sent ai_review={sent.get('ai_review', 'absent')!r}")
+            # A registry that holds versions for review answers 202.
+            digest = "ab" * 32
+            Registry.publish_reply = (202, {"status": "submitted", "sha256": digest,
+                                            "status_url": "/api/v1/submissions/7"})
+            output = run([hangar, "publish"], changed, signed_in, "publish held for review")
+            if "for review" not in output or digest not in output or "/api/v1/submissions/7" not in output:
+                raise AssertionError(f"a held publish did not say where to follow it:\n{output}")
+            # A refused archive lists every reason.
+            Registry.publish_reply = (422, {"error": "archive refused: 2 problem(s)", "problems": [
+                {"code": "path.dot_segment", "message": "src/../x.fk climbs out of the package"},
+                {"code": "entries.link", "message": "src/l is a link"}]})
+            refused([hangar, "publish"], changed, signed_in, "publish refused by the archive checks",
+                    "src/../x.fk climbs out of the package")
+            output = run([hangar, "publish"], changed, signed_in, "publish refused again", expect=1)
+            if "Publish refused" not in output or "src/l is a link" not in output:
+                raise AssertionError(f"a refused publish hid its problems:\n{output}")
+            Registry.publish_reply = None
     finally:
         server.shutdown()
     print("registry install: passed")

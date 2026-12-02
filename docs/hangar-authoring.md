@@ -90,6 +90,11 @@ freak hangar audit     # verifies installed trees against hangar.lock
 
 `hangar.lock` pins each package (`[[package]]` with `name`, `version`,
 `source`, `sha256`) — commit it so every checkout resolves identically.
+The first time Hangar fetches a registry version it checks the archive
+against the sha256 the registry published for it, and refuses one that
+doesn't match. Registries are reached over https only; plain http works for
+a registry on this machine (`localhost`, `127.0.0.1`, `[::1]`) or with
+`HANGAR_ALLOW_HTTP=1`, which is meant for test registries.
 `hangar update [name]` re-resolves to the newest matching version;
 `hangar outdated` reports drift without changing anything.
 
@@ -118,7 +123,13 @@ newest release. Prefer `^` ranges in libraries and exact pins in applications.
    (`changelog = "CHANGELOG.md"`) so the registry finds it in the archive.
 3. `freak hangar publish --dry-run` is clean.
 4. `freak hangar publish` uploads; `hangar.lock` consumers re-resolve on
-   their next `hangar update`.
+   their next `hangar update`. The registry runs its archive checks first
+   and refuses an archive that breaks them (links, paths that climb out of
+   the package, oversized or malformed archives), listing every problem.
+   A registry that reviews new versions answers "submitted for review" with
+   the archive's sha256 and a status link; the version appears once the
+   review passes. `--ai-review` allows AI-assisted review of the package,
+   and `--no-ai-review` declines it (a person reviews it instead).
 5. Tag the release in Git so `git`-form consumers can pin it.
 
 Login once with `freak hangar login` before publishing. Transitive

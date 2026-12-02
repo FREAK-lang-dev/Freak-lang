@@ -8,6 +8,8 @@
 --
 -- Environment:
 --   HANGAR_REGISTRY    registry API base, default https://hangar.freaklang.dev/api/v1
+--   HANGAR_ALLOW_HTTP  "1" lets a non-loopback registry use plain http (tests
+--                      only: archives and sessions would cross in the clear)
 --   HANGAR_TOKEN       session secret; overrides the stored credentials (CI)
 --   HANGAR_CONFIG_DIR  where credentials live, default ~/.hangar
 --   FREAK_CURL / FREAK_TAR  explicit curl / tar executables
@@ -140,6 +142,21 @@ task hangar_registry_write_file(dir: word, name: word, content: word) -> bool {
     give back succeeded
 }
 
+-- Does an authority-and-path ("host:port/path") start with exactly this host?
+task hangar_registry_host_is(rest: word, host: word) -> bool {
+    give back rest == host or rest.starts_with(host + ":") or rest.starts_with(host + "/")
+}
+
+-- Registries are reached over https. Plain http is allowed only for a
+-- registry on this machine (127.0.0.1, localhost, [::1]), as tests run one,
+-- or when HANGAR_ALLOW_HTTP=1 says so on purpose.
+task hangar_registry_http_allowed(url: word) -> bool {
+    if not url.starts_with("http://") { give back false }
+    pilot rest = url.substring(7, url.length() - 7)
+    if hangar_registry_host_is(rest, "127.0.0.1") or hangar_registry_host_is(rest, "localhost") or hangar_registry_host_is(rest, "[::1]") { give back true }
+    give back process::env("HANGAR_ALLOW_HTTP") == "1"
+}
+
 -- One HTTP request. body_file and out_file are paths inside a scratch
 -- directory ("" for none). Sets hangar_registry_status (0 on transport
 -- failure) and hangar_registry_body (response text, when no out_file).
@@ -148,6 +165,14 @@ task hangar_registry_request(method: word, url: word, scratch_dir: word, body_fi
     hangar_registry_status = 0
     hangar_registry_body = ""
     hangar_registry_error = ""
+    pilot protocols = "=https"
+    if not url.starts_with("https://") {
+        if not hangar_registry_http_allowed(url) {
+            hangar_registry_error = "refusing to reach " + url + " without https (set HANGAR_ALLOW_HTTP=1 only for a test registry)"
+            give back false
+        }
+        protocols = "=http"
+    }
     pilot curl = hangar_registry_tool("curl", "FREAK_CURL")
     if curl == "" {
         hangar_registry_error = "curl was not found on PATH (set FREAK_CURL to choose one)"
@@ -158,7 +183,7 @@ task hangar_registry_request(method: word, url: word, scratch_dir: word, body_fi
     pilot command = process::command_new(curl)
     process::command_arg(command, "-sS")
     process::command_arg(command, "--proto")
-    process::command_arg(command, "=https,http")
+    process::command_arg(command, protocols)
     process::command_arg(command, "--max-time")
     process::command_arg(command, "300")
     process::command_arg(command, "--max-filesize")
@@ -412,10 +437,45 @@ task hangar_registry_inventory(tar: word, archive: word, label: word) -> bool {
     give back true
 }
 
+-- The sha256 the registry published for name@version, "" when it publishes
+-- none (a registry from before digests, or one without version detail), or "?" with hangar_registry_error
+-- set when the lookup itself failed.
+task hangar_registry_published_digest(name: word, version: word, scratch_dir: word) -> word {
+    if not hangar_registry_request("GET", hangar_registry_base() + "/units/" + name + "/" + version, scratch_dir, "", "", false) { give back "?" }
+    -- A registry without per-version detail publishes no digest; the download
+    -- then answers for itself, and the lock pins what arrived.
+    if hangar_registry_status == 404 { give back "" }
+    if hangar_registry_status != 200 {
+        hangar_registry_error = "registry lookup for " + name + "@" + version + " failed: " + hangar_registry_error_text()
+        give back "?"
+    }
+    pilot digest = hangar_registry_field("sha256")
+    if digest == "" { give back "" }
+    pilot hex = "0123456789abcdef"
+    pilot valid = digest.length() == 64
+    pilot i = 0
+    repeat until i >= digest.length() or not valid {
+        if not hex.contains(digest.char_at(i)) { valid = false }
+        i += 1
+    }
+    if not valid {
+        hangar_registry_error = "registry returned a malformed sha256 for " + name + "@" + version
+        give back "?"
+    }
+    give back digest
+}
+
 -- Download name@version into download_dir/archive and extract it into
 -- extract_dir. A nonempty expected digest (from the lock) must match before
--- anything is extracted. Returns the archive SHA-256 or "".
+-- anything is extracted. Without one (the first fetch), the archive must
+-- match the sha256 the registry published for that version, when it
+-- publishes one. Returns the archive SHA-256 or "".
 task hangar_registry_fetch_archive(name: word, version: word, download_dir: word, extract_dir: word, expected: word) -> word {
+    pilot published = ""
+    if expected == "" {
+        published = hangar_registry_published_digest(name, version, download_dir)
+        if published == "?" { give back "" }
+    }
     pilot archive = cli_host_path_join(download_dir, "archive")
     pilot url = hangar_registry_base() + "/units/" + name + "/" + version + "/download"
     if not hangar_registry_request("GET", url, download_dir, "", archive, false) { give back "" }
@@ -444,6 +504,10 @@ task hangar_registry_fetch_archive(name: word, version: word, download_dir: word
     bytes.release()
     if expected != "" and digest != expected {
         hangar_registry_error = "registry archive for " + name + "@" + version + " changed since it was locked (expected sha256 " + expected + ", got " + digest + ")"
+        give back ""
+    }
+    if published != "" and digest != published {
+        hangar_registry_error = "registry archive for " + name + "@" + version + " does not match the sha256 the registry published for it (expected " + published + ", got " + digest + ")"
         give back ""
     }
     -- gzip (1f 8b) or zip (50 4b). bsdtar reads both; GNU tar reads gzip.

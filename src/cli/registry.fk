@@ -474,7 +474,29 @@ task hangar_changelog_has_entry(text: word, version: word) -> bool {
     give back false
 }
 
-task hangar_registry_publish(project_dir: word, dry_run: bool) -> int {
+-- ai_review: 1 when the publisher allows AI-assisted review (--ai-review),
+-- 0 when they decline it (--no-ai-review: the version goes to a person
+-- instead), -1 when they said neither (the registry treats that as no).
+-- The "problems" list of a refused publish, one per line, after the first
+-- (which hangar_registry_error_text already printed).
+task hangar_registry_print_problems() -> void {
+    pilot doc = json_document::parse(hangar_registry_body)
+    if json_document::ok(doc) != 0 {
+        pilot problems = json_document::object_get(doc, json_document::root(doc), "problems")
+        if json_document::kind(doc, problems) == 5 {
+            pilot count = json_document::count(doc, problems)
+            pilot i = 0
+            repeat until i >= count {
+                pilot message = json_document::object_get(doc, json_document::array_get(doc, problems, i), "message")
+                if json_document::kind(doc, message) == 4 { say "    - " + json_document::string_word(doc, message) }
+                i += 1
+            }
+        }
+    }
+    json_document::release(doc)
+}
+
+task hangar_registry_publish(project_dir: word, dry_run: bool, ai_review: int) -> int {
     pilot manifest = cli_host_path_join(project_dir, "hangar.toml")
     if fs::exists(manifest) == false {
         say "  No hangar.toml found. Cannot publish."
@@ -546,6 +568,14 @@ task hangar_registry_publish(project_dir: word, dry_run: bool) -> int {
         index += 1
     }
     say ""
+    if ai_review == 1 {
+        say C_DIM + "  AI-assisted review: allowed. Automated checks run first; an AI model may then read this package's files." + C_RESET
+    } else if ai_review == 0 {
+        say C_DIM + "  AI-assisted review: declined. A person reviews this version instead, which can take longer." + C_RESET
+    } else {
+        say C_DIM + "  AI-assisted review: not requested. Pass --ai-review to allow it, or --no-ai-review to decline it." + C_RESET
+    }
+    say ""
     if dry_run {
         say "  Dry run: " + word_from_int(array_len(files)) + " files would be published. Nothing was uploaded."
         array_release(files)
@@ -593,6 +623,9 @@ task hangar_registry_publish(project_dir: word, dry_run: bool) -> int {
     json_document::object_insert(doc, object, "repository", json_document::make_string(doc, repository))
     json_document::object_insert(doc, object, "readme", json_document::make_string(doc, hangar_publish_read_text(project_dir, readme_file)))
     json_document::object_insert(doc, object, "changelog", json_document::make_string(doc, changelog))
+    -- Only an explicit answer is sent; a registry that predates review
+    -- ignores the field.
+    if ai_review >= 0 { json_document::object_insert(doc, object, "ai_review", json_document::make_bool(doc, ai_review)) }
     json_document::set_root(doc, object)
     pilot metadata = json_document::serialize_word(doc)
     pilot metadata_ok = json_document::ok(doc) != 0
@@ -616,9 +649,28 @@ task hangar_registry_publish(project_dir: word, dry_run: bool) -> int {
     }
     if hangar_registry_status == 201 {
         say C_BGREEN + "  PUBLISHED" + C_RESET + " " + name + "@" + version + " as " + hangar_registry_field("published_by")
+        pilot digest = hangar_registry_field("sha256")
+        if digest != "" { say C_DIM + "  sha256 " + digest + C_RESET }
         say C_DIM + "  Add it with: hangar add " + name + " ^" + version + C_RESET
         say ""
         give back 0
+    }
+    -- 202: the registry holds the version for review before anyone can
+    -- install it.
+    if hangar_registry_status == 202 {
+        say C_BYELLOW + "  SUBMITTED" + C_RESET + " " + name + "@" + version + " for review. It can be installed once the review approves it."
+        pilot digest = hangar_registry_field("sha256")
+        if digest != "" { say C_DIM + "  sha256 " + digest + C_RESET }
+        pilot status_url = hangar_registry_field("status_url")
+        if status_url != "" { say C_DIM + "  Review status: " + status_url + C_RESET }
+        say ""
+        give back 0
+    }
+    -- 422: the archive failed the registry's mandatory checks. List them all.
+    if hangar_registry_status == 422 {
+        say "  Publish refused: " + hangar_registry_error_text()
+        hangar_registry_print_problems()
+        give back 1
     }
     if hangar_registry_status == 409 {
         say "  " + name + "@" + version + " is already published. Versions are immutable; bump with: hangar version patch"
