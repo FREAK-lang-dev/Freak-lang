@@ -122,7 +122,13 @@ class Registry(BaseHTTPRequestHandler):
         parts = self.path.split("/")
         # /api/v1/units/<name> and /api/v1/units/<name>/0.1.0/download
         name = parts[4] if len(parts) > 4 else ""
-        if name in Registry.payloads and len(parts) == 5 and Registry.listing_budget == 0:
+        if self.path.startswith("/api/v1/units?"):
+            from urllib.parse import parse_qs, urlsplit
+            query = parse_qs(urlsplit(self.path).query).get("query", [""])[0]
+            units = [{"name": n, "latest_version": "0.1.0", "description": f"{n} test unit"}
+                     for n in sorted(Registry.payloads) if query in n]
+            self.reply(200, json.dumps({"units": units, "total": len(units)}).encode(), "application/json")
+        elif name in Registry.payloads and len(parts) == 5 and Registry.listing_budget == 0:
             self.reply(500, b'{"error":"listing unavailable"}', "application/json")
         elif name in Registry.payloads and len(parts) == 5:
             if Registry.listing_budget is not None:
@@ -229,6 +235,18 @@ def main() -> int:
                 raise AssertionError(f"registry staging was not cleaned: {leftovers}")
             # A fresh install from the lock must reuse the cache offline.
             run([hangar, "install", "--offline"], project, env, "hangar install --offline")
+
+            # hangar tree draws the locked graph; hangar search queries the registry.
+            output = run([hangar, "tree"], project, env, "hangar tree")
+            if "beacon" not in output or "0.1.0" not in output:
+                raise AssertionError(f"hangar tree did not draw the locked dependency:\n{output}")
+            asked = len(Registry.requests)
+            output = run([hangar, "search", "beacon", "kit"], project, env, "hangar search")
+            if Registry.requests[asked:] != ["/api/v1/units?per_page=20&query=beacon%20kit"]:
+                raise AssertionError(f"hangar search sent {Registry.requests[asked:]}")
+            output = run([hangar, "search", "bea"], project, env, "hangar search match")
+            if "beacon" not in output:
+                raise AssertionError(f"hangar search lost the matching unit:\n{output}")
 
             # #201, #202: outdated reads the lock, so a fresh clone with no
             # package cache works, and a release the constraint excludes is

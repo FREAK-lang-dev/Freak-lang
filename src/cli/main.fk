@@ -491,6 +491,7 @@ task freakc_cli_main() -> void {
     }
 
     if subcmd == "v4" { process::exit(cli_v4_forward(2)) }
+    if subcmd == "lsp" { process::exit(cli_lsp_forward(2)) }
 
     if subcmd == "bootstrap-v4" or subcmd == "bootstrap" {
         pilot source_root = ""

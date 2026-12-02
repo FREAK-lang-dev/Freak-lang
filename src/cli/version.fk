@@ -223,8 +223,17 @@ task cli_fail_quote(seed: int) -> word {
 }
 
 -- ── Version Display ──────────────────────────────────
+-- Release builds are stamped "release-v<version>" by release.yml; any other
+-- build says it is a development build, so "tested on 0.16.0" means a release.
+-- A builder may stamp "dev-<sha>" to show which commit it came from.
+task cli_version_display() -> word {
+    if FREAK_V35_BUILD_ID == "release-v" + CLI_VERSION { give back CLI_VERSION }
+    if FREAK_V35_BUILD_ID.starts_with("dev-") { give back CLI_VERSION + "-dev+" + FREAK_V35_BUILD_ID.substring(4, FREAK_V35_BUILD_ID.length() - 4) }
+    give back CLI_VERSION + "-dev"
+}
+
 task cli_show_version() -> void {
-    pilot ver = C_G1 + "freak" + C_RESET + " " + C_BWHITE + CLI_VERSION + C_RESET + " " + C_DIM + "(" + CLI_CODENAME + ")" + C_RESET
+    pilot ver = C_G1 + "freak" + C_RESET + " " + C_BWHITE + cli_version_display() + C_RESET + " " + C_DIM + "(" + CLI_CODENAME + ")" + C_RESET
     say ver
 }
 
@@ -238,7 +247,7 @@ task cli_show_banner() -> void {
         say "  " + C_G4 + "F       R   R   E      A   A  K  K " + C_RESET
         say "  " + C_G5 + "F       R    R  EEEEE  A   A  K   K" + C_RESET
         say ""
-        pilot ascii_tag = "  " + C_DIM + "v" + CLI_VERSION + C_RESET + " " + C_G1 + CLI_CODENAME + C_RESET + C_DIM + " " + BOX_V + " self-hosting compiler " + BOX_V + " LLVM backend" + C_RESET
+        pilot ascii_tag = "  " + C_DIM + "v" + cli_version_display() + C_RESET + " " + C_G1 + CLI_CODENAME + C_RESET + C_DIM + " " + BOX_V + " self-hosting compiler " + BOX_V + " LLVM backend" + C_RESET
         say ascii_tag
         say ""
         give back
@@ -252,7 +261,7 @@ task cli_show_banner() -> void {
     say "  " + C_G3 + "\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91     " + C_G4 + "\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x91" + C_G5 + "\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97" + C_G5 + "\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x91" + C_G6 + "\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x97" + C_RESET
     say "  " + C_G4 + "\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d     " + C_G5 + "\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d  \xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d" + C_G5 + "\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x9d" + C_G5 + "\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d  \xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d" + C_G6 + "\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d  \xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d" + C_RESET
     say ""
-    pilot tag = "  " + C_DIM + "v" + CLI_VERSION + C_RESET + " " + C_G1 + CLI_CODENAME + C_RESET + C_DIM + " " + BOX_V + " self-hosting compiler " + BOX_V + " LLVM backend" + C_RESET
+    pilot tag = "  " + C_DIM + "v" + cli_version_display() + C_RESET + " " + C_G1 + CLI_CODENAME + C_RESET + C_DIM + " " + BOX_V + " self-hosting compiler " + BOX_V + " LLVM backend" + C_RESET
     say tag
     say ""
 }
@@ -283,6 +292,7 @@ task cli_show_help() -> void {
     say "  Bootstrap: freak bootstrap-v4 --source=V4_ROOT --output=NEW_DIRECTORY [--locked]"
     say "  Alias: freak bootstrap --v4 (same options); host target only."
     say "  V4 preview: freak v4 check|emit|build FILE.fk [--output=ABS] (bundled in release archives)."
+    say "  Language server: freak lsp (stdio; runs the bundled v4/freak-lsp)."
     say ""
 
     say cli_box_top(45)
