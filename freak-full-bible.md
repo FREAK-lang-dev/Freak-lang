@@ -181,7 +181,9 @@ connect(host: "localhost", port: 8080, timeout: 30)
   `!` and every `:` in it is part of a `::` between two names
   (`{1 + process::args_count()}` is fine; `{a: 1}` stays literal
   object/JSON-like text). Inside a body, write string literals with escaped
-  quotes: `"{fs::exists(\"a.txt\")}"`. A missing `}` is an error when the
+  quotes: `"{fs::exists(\"a.txt\")}"`. In V3.5 such an inner string cannot
+  hold its own `{...}` or an escaped quote; bind it to a name first
+  (`pilot q = "a\"b"` then `"{echo(q)}"`). A missing `}` is an error when the
   body could only be code: a path, a single word or number (`"{name"`,
   `"{true"`), or an expression-like body holding `(`, `)` or an operator
   symbol (`+ - * / % = < > & | ^ ~`). Other unmatched braces, empty braces
