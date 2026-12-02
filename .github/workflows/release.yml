@@ -136,6 +136,16 @@ jobs:
           while IFS= read -r source; do
             cat "$source" >> build/freakc_cli.fk
           done < packaging/cli-sources.manifest
+          # Stamp the release identity; unstamped source builds say "-dev".
+          python - <<'PY'
+          import pathlib
+          cli = pathlib.Path("build/freakc_cli.fk")
+          version = pathlib.Path("VERSION").read_text().strip()
+          text = cli.read_text(encoding="utf-8")
+          marker = 'pilot FREAK_V35_BUILD_ID = "unversioned-development"'
+          assert text.count(marker) == 1, "build identity marker not found once"
+          cli.write_text(text.replace(marker, f'pilot FREAK_V35_BUILD_ID = "release-v{version}"'), encoding="utf-8")
+          PY
           ./build/freakc_v3_stage2${{ matrix.ext }} build/freakc_cli.fk --c
           # 0.16.0: the released freak lowers V3.5 programs through the
           # in-process LLVM IRBuilder (static LLVM; LLVM-C.dll on Windows).
@@ -289,6 +299,16 @@ jobs:
           output=$("$smoke/v4_smoke$ext" | tr -d '\r' | tr '\n' ' ')
           test "$output" = "V4_BUNDLE_OK 19 " || { echo "::error::bundled V4 smoke printed: $output"; exit 1; }
           echo "Bundled V4 preview verified for ${{ matrix.target }}"
+
+      # freak-lsp, the V4 language server, ships in v4/ and starts with
+      # `freak lsp`. Its JSON-RPC contracts run against the shipped binary.
+      - name: Build and smoke bundled freak-lsp
+        shell: bash
+        run: |
+          ext="${{ matrix.ext }}"
+          python -u src/compiler/v4/build_lsp.py -o "dist/freak/v4/freak-lsp$ext"
+          if [[ "$RUNNER_OS" != "Windows" ]]; then chmod 755 "dist/freak/v4/freak-lsp$ext"; fi
+          python -u tests/v4_lsp_server.py "dist/freak/v4/freak-lsp$ext"
 
       - name: Finalize and smoke exact release archive
         shell: bash

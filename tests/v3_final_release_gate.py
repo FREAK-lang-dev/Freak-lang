@@ -461,6 +461,11 @@ def assert_archive_contract(
     # Release archives must carry it; a PR-built CLI without LLVM may not.
     if sys.platform == "win32" and (release or "freak/runtime/LLVM-C.dll" in files):
         expected.add("freak/runtime/LLVM-C.dll")
+    # 0.16.1: release archives ship the freak-lsp language server next to the
+    # V4 preview (run as `freak lsp`). PR-built bundles may not carry it.
+    lsp = f"freak/v4/freak-lsp{extension}"
+    if expect_v4 and (release or lsp in files):
+        expected.add(lsp)
     assert set(files) == expected, (
         f"release archive closure mismatch: missing={sorted(expected - set(files))} "
         f"extra={sorted(set(files) - expected)}"

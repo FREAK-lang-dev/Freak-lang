@@ -2604,6 +2604,149 @@ task hangar_graph_outdated(project_dir: word) -> int {
     give back 0
 }
 
+-- Percent-encode a query string for a registry URL.
+task hangar_url_query(text: word) -> word {
+    pilot out = ""
+    pilot hex = "0123456789ABCDEF"
+    pilot i = 0
+    repeat until i >= text.byte_length() {
+        pilot b = text.byte_at(i)
+        pilot ch = chr(b)
+        if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or ch == "-" or ch == "_" or ch == "." {
+            out = out + ch
+        } else {
+            out = out + "%" + hex.char_at(b / 16) + hex.char_at(b % 16)
+        }
+        i += 1
+    }
+    give back out
+}
+
+-- hangar search <words>: registry units whose name or description match.
+task hangar_search(query: word) -> int {
+    pilot scratch = hangar_registry_scratch(".search-")
+    if scratch == 0 {
+        say "  Search failed: " + hangar_registry_error
+        give back 1
+    }
+    pilot url = hangar_registry_base() + "/units?per_page=20&query=" + hangar_url_query(query)
+    pilot reached = hangar_registry_request("GET", url, fs::result_word(scratch), "", "", false)
+    hangar_registry_discard(scratch)
+    if not reached {
+        say "  Search failed: " + hangar_registry_error
+        give back 1
+    }
+    if hangar_registry_status != 200 {
+        say "  Search failed: " + hangar_registry_error_text()
+        give back 1
+    }
+    pilot doc = json_document::parse(hangar_registry_body)
+    if json_document::ok(doc) == 0 {
+        json_document::release(doc)
+        say "  Search failed: the registry returned malformed JSON"
+        give back 1
+    }
+    pilot units = json_document::object_get(doc, json_document::root(doc), "units")
+    pilot count = 0
+    if json_document::kind(doc, units) == 5 { count = json_document::count(doc, units) }
+    say ""
+    pilot i = 0
+    repeat until i >= count {
+        pilot unit = json_document::array_get(doc, units, i)
+        pilot name = ""
+        pilot latest = ""
+        pilot about = ""
+        pilot field = json_document::object_get(doc, unit, "name")
+        if json_document::kind(doc, field) == 4 { name = json_document::string_word(doc, field) }
+        field = json_document::object_get(doc, unit, "latest_version")
+        if json_document::kind(doc, field) == 4 { latest = json_document::string_word(doc, field) }
+        field = json_document::object_get(doc, unit, "description")
+        if json_document::kind(doc, field) == 4 { about = json_document::string_word(doc, field) }
+        if about.length() > 72 { about = about.substring(0, 69) + "..." }
+        say "  " + C_BWHITE + name + C_RESET + " " + C_BCYAN + latest + C_RESET
+        if about != "" { say "    " + C_DIM + about + C_RESET }
+        i += 1
+    }
+    pilot total = count
+    pilot total_node = json_document::object_get(doc, json_document::root(doc), "total")
+    if json_document::kind(doc, total_node) == 3 { total = word_to_int(json_document::number_text(doc, total_node)) }
+    json_document::release(doc)
+    if count == 0 {
+        say "  No packages match '" + query + "' on " + hangar_registry_base()
+    } else if total > count {
+        say ""
+        say C_DIM + "  Showing " + word_from_int(count) + " of " + word_from_int(total) + ". Add words to narrow it down." + C_RESET
+    }
+    say ""
+    give back 0
+}
+
+pilot hangar_tree_expanded = ""
+
+-- Children of one lock node, drawn as a tree. A package already drawn is
+-- marked (*) instead of being expanded again.
+task hangar_tree_children(parent: int, lead: word) -> void {
+    pilot edges = word_to_int(package_lock_field("lock.edge_count"))
+    pilot last = 0 - 1
+    pilot edge = 0
+    repeat until edge >= edges {
+        if word_to_int(package_lock_field("edge." + word_from_int(edge) + ".parent")) == parent { last = edge }
+        edge += 1
+    }
+    edge = 0
+    repeat until edge > last {
+        pilot prefix = "edge." + word_from_int(edge) + "."
+        if word_to_int(package_lock_field(prefix + "parent")) == parent {
+            pilot target = word_to_int(package_lock_field(prefix + "target"))
+            pilot node = "node." + word_from_int(target) + "."
+            pilot alias = package_lock_field(prefix + "alias")
+            pilot name = package_lock_field(node + "name")
+            pilot label = alias
+            if name != alias { label = alias + " (" + name + ")" }
+            pilot kind = package_lock_field(node + "kind")
+            pilot branch = "\xe2\x94\x9c\xe2\x94\x80\xe2\x94\x80 "
+            pilot next_lead = lead + "\xe2\x94\x82   "
+            if edge == last {
+                branch = "\xe2\x94\x94\xe2\x94\x80\xe2\x94\x80 "
+                next_lead = lead + "    "
+            }
+            pilot key = "|" + word_from_int(target) + "|"
+            pilot seen = hangar_tree_expanded.contains(key)
+            pilot line = "  " + lead + branch + C_BWHITE + label + C_RESET + " " + C_BCYAN + package_lock_field(node + "version") + C_RESET
+            if kind != "registry" { line = line + C_DIM + " (" + kind + ")" + C_RESET }
+            if seen { line = line + C_DIM + " (*)" + C_RESET }
+            say line
+            if not seen {
+                hangar_tree_expanded = hangar_tree_expanded + key
+                hangar_tree_children(target, next_lead)
+            }
+        }
+        edge += 1
+    }
+}
+
+-- hangar tree: the locked dependency graph, read from hangar.lock.
+task hangar_graph_tree(project_dir: word) -> int {
+    pilot lock_path = cli_host_path_join(project_dir, "hangar.lock")
+    if not fs::exists(lock_path) {
+        say "  No hangar.lock yet. Run: hangar install"
+        give back 1
+    }
+    if not package_lock_parse(fs::read(lock_path)) {
+        say "  Tree failed: " + package_lock_error
+        package_lock_release()
+        give back 1
+    }
+    say ""
+    say "  " + C_BMAGENTA + package_lock_field("node.0.name") + C_RESET + " " + package_lock_field("node.0.version")
+    hangar_tree_expanded = "|0|"
+    hangar_tree_children(0, "")
+    if word_to_int(package_lock_field("lock.edge_count")) == 0 { say "  No dependencies." }
+    say ""
+    package_lock_release()
+    give back 0
+}
+
 -- hangar add <name> [constraint] | <name> --path <dir> | <name> <git-url> [rev]
 task hangar_graph_add(project_dir: word, key: word, source: word, extra: word) -> int {
     if not hangar_valid_package_name(key) {
@@ -2728,6 +2871,8 @@ task hangar_dispatch(args_cnt: int) -> int {
         say C_BCYAN + "    install freak" + C_RESET + "                " + C_DIM + "Install FREAK compiler" + C_RESET
         say C_BCYAN + "    update" + C_RESET + " [package]              " + C_DIM + "Re-resolve and update lockfile" + C_RESET
         say C_BCYAN + "    outdated" + C_RESET + "                     " + C_DIM + "Check for outdated packages" + C_RESET
+        say C_BCYAN + "    tree" + C_RESET + "                         " + C_DIM + "Show the locked dependency tree" + C_RESET
+        say C_BCYAN + "    search" + C_RESET + " <words>               " + C_DIM + "Search the registry" + C_RESET
         say C_BCYAN + "    version" + C_RESET + "                      " + C_DIM + "Show project version" + C_RESET
         say C_BCYAN + "    version" + C_RESET + " patch|minor|major    " + C_DIM + "Bump version" + C_RESET
         say ""
@@ -2818,6 +2963,20 @@ task hangar_dispatch(args_cnt: int) -> int {
             give back hangar_graph_install(project_dir, update_pkg)
         }
         give back hangar_update(project_dir, update_pkg)
+    } else if subcmd == "search" {
+        if args_cnt < 4 {
+            say "Usage: hangar search <words>"
+            give back 1
+        }
+        pilot query = hangar_arg(3)
+        pilot index = 4
+        repeat until index >= args_cnt {
+            query = query + " " + hangar_arg(index)
+            index += 1
+        }
+        give back hangar_search(query)
+    } else if subcmd == "tree" {
+        give back hangar_graph_tree(project_dir)
     } else if subcmd == "outdated" {
         if hangar_project_reads_graph(project_dir) { give back hangar_graph_outdated(project_dir) }
         give back hangar_outdated(project_dir)
