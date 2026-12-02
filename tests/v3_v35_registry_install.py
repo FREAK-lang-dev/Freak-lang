@@ -99,6 +99,7 @@ class Registry(BaseHTTPRequestHandler):
     requests: list[str] = []
     authorized: list[str] = []
     published: list[dict] = []
+    logout_status = 500
 
     def log_message(self, *args) -> None:
         pass
@@ -122,6 +123,8 @@ class Registry(BaseHTTPRequestHandler):
             self.reply(200, json.dumps(body).encode(), "application/json")
         elif name in Registry.payloads and parts[5:] == ["0.1.0", "download"]:
             self.reply(200, Registry.payloads[name], "application/gzip")
+        elif self.path == "/api/v1/auth/logout" and self.command == "POST":
+            self.reply(Registry.logout_status, b'{}', "application/json")
         elif self.path == "/api/v1/auth/whoami":
             self.reply(401, b'{"error":"unauthorized"}', "application/json")
         else:
@@ -238,6 +241,22 @@ def main() -> int:
             if Registry.authorized:
                 raise AssertionError(f"legacy token was sent to a custom registry: {Registry.authorized}")
             (home / ".hangar" / "credentials").unlink()
+
+            # A logout the registry doesn't confirm keeps the sign-in so it can
+            # be retried; --local forgets it anyway; 2xx and 401 both forget it.
+            credentials = home / ".hangar" / "credentials"
+            stored = f"session=logout-token\nusername=tester\nregistry={env['HANGAR_REGISTRY']}\n"
+            for status, argv, code, kept in ((500, ["auth", "logout"], 1, True),
+                                             (500, ["auth", "logout", "--local"], 0, False),
+                                             (200, ["logout"], 0, False),
+                                             (401, ["auth", "logout"], 0, False)):
+                credentials.write_text(stored, encoding="utf-8")
+                Registry.logout_status = status
+                run([hangar, *argv], project, env, f"{' '.join(argv)} with HTTP {status}", expect=code)
+                if credentials.exists() != kept:
+                    raise AssertionError(f"{' '.join(argv)} with HTTP {status}: credentials kept={credentials.exists()}")
+            if credentials.exists():
+                credentials.unlink()
 
             # #195: a lockless project from the old hangar init still installs.
             legacy = root / "legacy"
