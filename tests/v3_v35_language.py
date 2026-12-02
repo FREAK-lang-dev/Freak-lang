@@ -294,6 +294,33 @@ NEGATIVE = {
     ),
 }
 
+# One mistake, one error: uses of a reserved word that was already rejected
+# as a declared name are not reported again, and an interpolation whose only
+# problem is a reserved name gets no extra "unsupported interpolation" error.
+# Each case: program, diagnostics that must appear (each exactly once), text
+# that must not appear, and the total number of errors.
+CASCADE = {
+    "keyword_binding_then_interpolation": (
+        'task main() {\n    pilot result = 1\n    say "{result}"\n}\n',
+        ("'result' is a FREAK keyword (it belongs to 'check result'), so it can't be used as a binding name",
+         ":2:11"),
+        ("unsupported interpolation expression", "used as a value name"),
+        1,
+    ),
+    "keyword_value_in_interpolation": (
+        'task main() {\n    say "{result}"\n}\n',
+        ("so it can't be used as a value name", ":2:11", '2 |     say "{result}"'),
+        ("unsupported interpolation expression",),
+        1,
+    ),
+    "keyword_cascade_keeps_independent_errors": (
+        'task main() {\n    pilot result = 1\n    say result + 1\n    say "{(1 +}"\n}\n',
+        ("so it can't be used as a binding name", "unsupported interpolation expression", ":4:9"),
+        ("used as a value name",),
+        4,
+    ),
+}
+
 FAULT = {
     "range_dynamic_zero_step": 'task main() { pilot step = 0; for each i in 0..3 step step { say i; } say "after"; }\n',
     "range_dynamic_negative_step": 'task main() { pilot step = -2; for each i in 0..3 step step { say i; } say "after"; }\n',
@@ -322,7 +349,7 @@ def main() -> int:
     parser.add_argument("--clang", default=os.environ.get("FREAK_CLANG") or shutil.which("clang"))
     parser.add_argument("--backend", choices=("c", "llvm"))
     parser.add_argument("--optimization", choices=("O0", "O2", "O3"), default="O2")
-    parser.add_argument("--case", choices=tuple(POSITIVE) + tuple(NEGATIVE) + tuple(FAULT))
+    parser.add_argument("--case", choices=tuple(POSITIVE) + tuple(NEGATIVE) + tuple(CASCADE) + tuple(FAULT))
     args = parser.parse_args()
     assert args.clang, "Clang is required; Python transpilation is not a fallback"
     repo = Path(__file__).resolve().parents[1]
@@ -373,6 +400,21 @@ def main() -> int:
                 assert not artifact.exists(), (name, backend, "stale output survived")
                 executed_cases.append((backend, name))
                 print(f"PASS {backend} {name}", flush=True)
+            for name, (program, required, forbidden, errors) in CASCADE.items():
+                if args.case and args.case != name:
+                    continue
+                source = root / f"{name}_{backend}.fk"
+                source.write_text(program, encoding="utf-8")
+                rejected = run([str(compiler), str(source), f"--{backend}"], root)
+                output = rejected.stdout + rejected.stderr
+                assert rejected.returncode != 0, (name, backend, output)
+                for text in required:
+                    assert output.count(text) == 1, (name, backend, text, output)
+                for text in forbidden:
+                    assert text not in output, (name, backend, text, output)
+                assert output.count("error\x1b[0m: ") == errors, (name, backend, errors, output)
+                executed_cases.append((backend, name))
+                print(f"PASS {backend} {name}", flush=True)
             for name, program in FAULT.items():
                 if args.case and args.case != name:
                     continue
@@ -393,7 +435,7 @@ def main() -> int:
                 assert "PANIC: range step must be positive" in executed.stderr, (name, backend, executed.stderr)
                 executed_cases.append((backend, name))
                 print(f"PASS {backend} {name}", flush=True)
-    expected_names = [args.case] if args.case else list(POSITIVE) + list(NEGATIVE) + list(FAULT)
+    expected_names = [args.case] if args.case else list(POSITIVE) + list(NEGATIVE) + list(CASCADE) + list(FAULT)
     expected_inventory = {(backend, name) for backend in backends for name in expected_names}
     assert len(executed_cases) == len(expected_inventory)
     assert set(executed_cases) == expected_inventory
