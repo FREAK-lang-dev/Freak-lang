@@ -1474,6 +1474,23 @@ int64_t freak_fs_remove_relative_file_checked(int64_t root_handle,freak_word rel
     else freak_fs_ticket_error(result,removed ? "file removal completed but directory synchronization failed" : "could not remove anchored file entry");
     freak_fs_anchor_close(parent); free(name); return handle;
 }
+/* A held directory is still private: owned by this account with no group or
+   other access (POSIX), or an owner-only DACL (Windows). Callers re-check a
+   retained directory they reopen before creating children in it. */
+int64_t freak_fs_private_dir_checked(int64_t root_handle) {
+    int64_t handle=freak_fs_ticket_new(); freak_fs_ticket *result=freak_fs_ticket_require(handle);
+    freak_fs_ticket *root=freak_fs_directory_require(root_handle);
+#ifdef _WIN32
+    freak_fs_windows_parent_diagnostic diagnostic={"not-examined",0,-1};
+    bool private_dir=freak_fs_windows_parent_private(root->directory,&diagnostic);
+#else
+    struct stat info;
+    bool private_dir=fstat(root->directory,&info) == 0 && S_ISDIR(info.st_mode) && info.st_uid == geteuid() && !(info.st_mode & 0077);
+#endif
+    if (private_dir) result->ok=true;
+    else freak_fs_ticket_error(result,"directory is no longer private to its owner");
+    return handle;
+}
 int64_t freak_fs_lock_dir_ticket(int64_t root_handle,freak_word lock_name) {
     int64_t handle=freak_fs_ticket_new(); freak_fs_ticket *result=freak_fs_ticket_require(handle);
     freak_fs_ticket *root=freak_fs_directory_require(root_handle);
@@ -2217,6 +2234,7 @@ int64_t freak_llvm_fs_remove_temp_dir_checked(int64_t temp) { return freak_fs_re
 int64_t freak_llvm_fs_publish_temp_dir_checked(int64_t temp,int64_t parent,int64_t path) { return freak_fs_publish_temp_dir_checked(temp,parent,freak_llvm_word_view(path)); }
 int64_t freak_llvm_fs_result_completed(int64_t result) { return freak_fs_result_completed(result) ? 1 : 0; }
 int64_t freak_llvm_fs_lock_dir_ticket(int64_t root,int64_t name) { return freak_fs_lock_dir_ticket(root,freak_llvm_word_view(name)); }
+int64_t freak_llvm_fs_private_dir_checked(int64_t root) { return freak_fs_private_dir_checked(root); }
 int64_t freak_llvm_fs_lock_dir_new_ticket(int64_t root,int64_t name) { return freak_fs_lock_dir_new_ticket(root,freak_llvm_word_view(name)); }
 int64_t freak_llvm_fs_abort_new_lock_checked(int64_t lock) { return freak_fs_abort_new_lock_checked(lock); }
 int64_t freak_llvm_fs_temp_dir_ticket(int64_t root,int64_t prefix) { return freak_fs_temp_dir_ticket(root,freak_llvm_word_view(prefix)); }

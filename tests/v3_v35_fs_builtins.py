@@ -33,6 +33,7 @@ PROGRAM = '''task main() {
     pilot retained_publish = fs::publish_temp_dir_checked(held, held, "stage")
     pilot completed: bool = fs::result_completed(held)
     pilot locked = fs::lock_dir_ticket(held, "simple")
+    pilot held_private = fs::private_dir_checked(held)
     pilot fresh_locked = fs::lock_dir_new_ticket(held, "fresh")
     pilot fresh_aborted = fs::abort_new_lock_checked(fresh_locked)
     pilot anchored_temporary = fs::temp_dir_ticket(held, "prefix")
@@ -93,6 +94,7 @@ OPERATIONS = (
     "publish_temp_dir_checked",
     "result_completed",
     "lock_dir_ticket",
+    "private_dir_checked",
     "lock_dir_new_ticket",
     "abort_new_lock_checked",
     "temp_dir_ticket",

@@ -1243,6 +1243,7 @@ task tc_builtin_call_type(name: word) -> word {
     if name == "fs::publish_temp_dir_checked" { give back "int" }
     if name == "fs::result_completed" { give back "bool" }
     if name == "fs::lock_dir_ticket" { give back "int" }
+    if name == "fs::private_dir_checked" { give back "int" }
     if name == "fs::lock_dir_new_ticket" { give back "int" }
     if name == "fs::abort_new_lock_checked" { give back "int" }
     if name == "fs::temp_dir_ticket" { give back "int" }
@@ -1455,6 +1456,7 @@ task tc_builtin_call_params(name: word) -> word {
     if name == "fs::publish_temp_dir_checked" { give back "int,int,word" }
     if name == "fs::result_completed" { give back "int" }
     if name == "fs::lock_dir_ticket" { give back "int,word" }
+    if name == "fs::private_dir_checked" { give back "int" }
     if name == "fs::lock_dir_new_ticket" { give back "int,word" }
     if name == "fs::abort_new_lock_checked" { give back "int" }
     if name == "fs::temp_dir_ticket" { give back "int,word" }
