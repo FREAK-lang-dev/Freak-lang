@@ -290,8 +290,12 @@ def create_release_archive(
         arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
         target = "macos" if sys.platform == "darwin" else "linux"
         archive = root / f"freak-{target}-{arch}.tar.gz"
-        with tarfile.open(archive, "w:gz") as output:
-            output.add(payload, arcname="freak")
+        if target == "linux":
+            require_ok(run([sys.executable, "-u", str(repo / "packaging/create_release_tar.py"),
+                            str(payload), str(archive)], repo, env), "package Linux release TAR")
+        else:
+            with tarfile.open(archive, "w:gz") as output:
+                output.add(payload, arcname="freak")
     assert archive.is_file() and archive.stat().st_size > 0, archive
     return archive
 
@@ -351,12 +355,20 @@ def archive_files(archive: Path) -> tuple[dict[str, bytes], set[str]]:
                     assert name not in directories and name not in files, name
                     directories.add(name)
                     continue
-                assert member.isfile(), f"release archive contains non-file member: {name}"
-                handle = source.extractfile(member)
-                assert handle is not None, name
                 assert name not in files, name
                 assert name not in directories, name
-                files[name] = handle.read()
+                if member.islnk():
+                    # Check the literal names and copy the already validated
+                    # bytes. Never let tarfile resolve a link on our behalf.
+                    assert member.name == "freak/bin/hangar", name
+                    assert member.linkname == "freak/bin/freak", member.linkname
+                    assert member.linkname in files and member.size == 0, name
+                    files[name] = files[member.linkname]
+                else:
+                    assert member.isfile(), f"release archive contains non-file member: {name}"
+                    handle = source.extractfile(member)
+                    assert handle is not None, name
+                    files[name] = handle.read()
     return files, directories
 
 
@@ -395,7 +407,7 @@ def assert_archive_directory_closure(
     )
 
 
-def assert_archive_safety_controls(root: Path) -> None:
+def assert_archive_safety_controls(root: Path, repo: Path, env: dict[str, str]) -> None:
     """
     Verify that archive safety checks reject traversal paths and unexpected directories.
     """
@@ -419,6 +431,42 @@ def assert_archive_safety_controls(root: Path) -> None:
         pass
     else:
         raise AssertionError("unexpected archive directory was accepted")
+
+    if sys.platform == "win32":
+        return
+    compiler, hangar = "freak/bin/freak", "freak/bin/hangar"
+    for label, alias_name, target, forward, duplicate in (
+        ("unexpected-link", "freak/bin/extra", compiler, False, False),
+        ("wrong-target", hangar, "freak/bin/other", False, False),
+        ("parent-target", hangar, "../freak/bin/freak", False, False),
+        ("absolute-target", hangar, "/freak/bin/freak", False, False),
+        ("target-suffix", hangar, f"{hangar} link to {compiler}", False, False),
+        ("forward-link", hangar, compiler, True, False),
+        ("duplicate-target", hangar, compiler, False, True),
+    ):
+        archive = root / f"{label}.tar.gz"
+        alias = tarfile.TarInfo(alias_name)
+        alias.type, alias.linkname = tarfile.LNKTYPE, target
+        member = tarfile.TarInfo(compiler)
+        with tarfile.open(archive, "w:gz") as output:
+            for entry in ([alias, member] if forward else [member, alias]):
+                output.addfile(entry)
+            if duplicate:
+                output.addfile(member)
+        try:
+            archive_files(archive)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError(f"release gate accepted {label}")
+        home = root / "unsafe-archive-home"
+        rejected = run(installer_command(repo), root, {
+            **env, "FREAK_HOME": str(home), "FREAK_INSTALL_ARCHIVE": str(archive),
+            "FREAK_RELEASE_TAG": "vunsafe", "FREAK_INSTALL_DEPS": "0", "FREAK_SKIP_PATH_UPDATE": "1",
+        })
+        assert rejected.returncode != 0 and "unsafe distribution" in show_output(rejected), (
+            label, show_output(rejected))
+        assert not (home / "bin/freak").exists(), label
 
 
 def assert_archive_contract(
@@ -457,6 +505,10 @@ def assert_archive_contract(
     if expect_v4:
         expected.update(f"freak/{name}" for name in v4_bundle_files(repo))
     files, directories = archive_files(archive)
+    if sys.platform.startswith("linux") and archive.suffix == ".gz":
+        with tarfile.open(archive, "r:gz") as source:
+            hangar = source.getmember("freak/bin/hangar")
+            assert hangar.islnk() and hangar.linkname == "freak/bin/freak", "Linux release alias is absent"
     # 0.16.0: the Windows IRBuilder binds runtime/LLVM-C.dll at run time.
     # Release archives must carry it; a PR-built CLI without LLVM may not.
     if sys.platform == "win32" and (release or "freak/runtime/LLVM-C.dll" in files):
@@ -559,6 +611,8 @@ def assert_installed_payload(
     hangar = install_home / "bin" / f"hangar{extension}"
     assert freak.read_bytes() == archive_files_by_name[f"freak/bin/freak{extension}"]
     assert hangar.read_bytes() == archive_files_by_name[f"freak/bin/hangar{extension}"]
+    if sys.platform != "win32":
+        assert not freak.samefile(hangar), "the installed commands must remain independent files"
     assert (install_home / "distribution-files.manifest").read_bytes() == (
         archive_files_by_name["freak/distribution-files.manifest"]
     )
@@ -1105,7 +1159,7 @@ def main() -> int:
         root = Path(temporary).resolve(strict=True)
         evidence = args.evidence_dir.resolve() if args.evidence_dir else root / "http-evidence"
         evidence.mkdir(parents=True, exist_ok=True)
-        assert_archive_safety_controls(root)
+        assert_archive_safety_controls(root, repo, base_env)
         archive = supplied_archive or create_release_archive(
             repo=repo,
             root=root,

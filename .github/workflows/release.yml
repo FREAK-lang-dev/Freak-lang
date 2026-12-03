@@ -327,7 +327,11 @@ jobs:
             archive="dist/freak-${{ matrix.target }}.zip"
           else
             archive="dist/freak-${{ matrix.target }}.tar.gz"
-            (cd dist && tar czf "$(basename "$archive")" freak/)
+            if [[ "$RUNNER_OS" == "Linux" ]]; then
+              python -u packaging/create_release_tar.py dist/freak "$archive"
+            else
+              (cd dist && tar czf "$(basename "$archive")" freak/)
+            fi
           fi
           python -u tests/v3_final_release_gate.py \
             --archive "$archive" \
