@@ -433,7 +433,8 @@ def check_strict_transpile_compatibility(
         code, output = invoke(freak, root, args, env)
         assert code != 0, output
         assert "only valid for build" not in output, output
-        assert "sworn to silence" in output.lower(), output
+        assert output.lower().count("fixed pilot cannot be modified") == 1, output
+        assert "sworn to silence" not in output.lower(), output
         assert not generated.exists(), (args, output)
 
 

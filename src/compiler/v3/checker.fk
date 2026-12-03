@@ -123,22 +123,20 @@ task bc_expr_is_byte_buffer(expr_id: int) -> bool {
 
 -- ---------- Symbol-table helpers ------------------------------------
 
-task bc_push_sym(name: word, kind: word, is_mut: word, line: int) -> void {
+task bc_push_sym(name: word, kind: word, is_mut: word) -> void {
     pilot phys_len = array_len(bc_sym_names)
     if bc_sym_count < phys_len {
         array_set(bc_sym_names,  bc_sym_count, name)
         array_set(bc_sym_kinds,  bc_sym_count, kind)
         array_set(bc_sym_is_mut, bc_sym_count, is_mut)
-        array_set(bc_sym_state,  bc_sym_count, "live")
+        array_set(bc_sym_moves,  bc_sym_count, "-")
         array_set(bc_sym_scopes, bc_sym_count, word_from_int(bc_scope_depth))
-        array_set(bc_sym_lines,  bc_sym_count, word_from_int(line))
     } else {
         array_push(bc_sym_names,  name)
         array_push(bc_sym_kinds,  kind)
         array_push(bc_sym_is_mut, is_mut)
-        array_push(bc_sym_state,  "live")
+        array_push(bc_sym_moves,  "-")
         array_push(bc_sym_scopes, word_from_int(bc_scope_depth))
-        array_push(bc_sym_lines,  word_from_int(line))
     }
     bc_sym_count += 1
 }
@@ -174,24 +172,32 @@ task bc_leave_scope() -> void {
 
 -- Branches begin with the same outer owners. Only routes that continue
 -- contribute moves to the join; a returned route cannot poison its sibling.
+-- Each route snapshot stores a comma-terminated move site for every outer
+-- binding. A live binding uses "-", never a site from a dead sibling route.
 task bc_capture_states(count: int) -> word {
     pilot states = ""
     pilot index = 0
     repeat count times {
-        if array_get(bc_sym_state, index) == "moved" { states = states + "1" }
-        else { states = states + "0" }
+        states = states + array_get(bc_sym_moves, index) + ","
         index += 1
     }
     give back states
 }
 
+task bc_state_end(states: word, start: int) -> int {
+    pilot finish = start
+    repeat until finish >= states.length() or states.char_at(finish) == "," { finish += 1 }
+    give back finish
+}
+
 task bc_restore_states(states: word, count: int) -> void {
     pilot index = 0
+    pilot start = 0
     repeat count times {
-        pilot state = "live"
-        if states.char_at(index) == "1" { state = "moved" }
-        array_set(bc_sym_state, index, state)
+        pilot finish = bc_state_end(states, start)
+        array_set(bc_sym_moves, index, states.substring(start, finish - start))
         index += 1
+        start = finish + 1
     }
 }
 
@@ -244,11 +250,20 @@ task bc_at_most_one_iteration(expr_id: int) -> bool {
 -- The initial state also contributes: an ordinary loop may execute zero times.
 task bc_union_states(left: word, right: word, count: int) -> word {
     pilot states = ""
-    pilot index = 0
+    pilot left_start = 0
+    pilot right_start = 0
     repeat count times {
-        if left.char_at(index) == "1" or right.char_at(index) == "1" { states = states + "1" }
-        else { states = states + "0" }
-        index += 1
+        pilot left_end = bc_state_end(left, left_start)
+        pilot right_end = bc_state_end(right, right_start)
+        -- When both routes moved the owner, keep one real site, in route
+        -- order, without pretending that this transfer happened on all paths.
+        if left.char_at(left_start) == "-" {
+            states = states + right.substring(right_start, right_end - right_start) + ","
+        } else {
+            states = states + left.substring(left_start, left_end - left_start) + ","
+        }
+        left_start = left_end + 1
+        right_start = right_end + 1
     }
     give back states
 }
@@ -266,9 +281,9 @@ task bc_record_loop_backedge() -> void {
     bc_loop_backedge_seen = true
 }
 
-task bc_walk_loop_route(body: word, binder: word, binder_kind: word, line: int, step_id: int) -> void {
+task bc_walk_loop_route(body: word, binder: word, binder_kind: word, step_id: int) -> void {
     bc_enter_scope()
-    if binder != "" { bc_push_sym(binder, binder_kind, "0", line) }
+    if binder != "" { bc_push_sym(binder, binder_kind, "0") }
     bc_walk_block(body)
     bc_leave_scope()
     if bc_block_falls_through(body) { bc_record_loop_backedge() }
@@ -292,7 +307,7 @@ task bc_walk_loop(body: word, binder: word, binder_kind: word, line: int, step_i
     bc_loop_exit_states = bc_capture_states(outer_count)
     bc_loop_backedge_states = ""
     bc_loop_backedge_seen = false
-    bc_walk_loop_route(body, binder, binder_kind, line, step_id)
+    bc_walk_loop_route(body, binder, binder_kind, step_id)
     pilot first_backedges = bc_loop_backedge_states
     pilot first_seen = bc_loop_backedge_seen
     if repeats and first_seen and not bc_backedge_rechecking {
@@ -307,7 +322,7 @@ task bc_walk_loop(body: word, binder: word, binder_kind: word, line: int, step_i
             bc_walk_expr(recheck_expr, false, line)
             bc_record_loop_exit()
         }
-        bc_walk_loop_route(body, binder, binder_kind, line, step_id)
+        bc_walk_loop_route(body, binder, binder_kind, step_id)
         bc_backedge_rechecking = false
     }
     pilot states = bc_loop_exit_states
@@ -321,37 +336,34 @@ task bc_walk_loop(body: word, binder: word, binder_kind: word, line: int, step_i
     bc_loop_backedge_seen = saved_seen
 }
 
-task bc_walk_branches(then_body: word, else_body: word, then_name: word, else_name: word, line: int) -> void {
+task bc_walk_branches(then_body: word, else_body: word, then_name: word, else_name: word) -> void {
     pilot outer_count = bc_sym_count
     pilot initial_states = bc_capture_states(outer_count)
     bc_enter_scope()
-    if then_name != "" { bc_push_sym(then_name, "owned", "0", line) }
+    if then_name != "" { bc_push_sym(then_name, "owned", "0") }
     bc_walk_block(then_body)
     bc_leave_scope()
     pilot then_states = bc_capture_states(outer_count)
     bc_restore_states(initial_states, outer_count)
     bc_enter_scope()
-    if else_name != "" { bc_push_sym(else_name, "owned", "0", line) }
+    if else_name != "" { bc_push_sym(else_name, "owned", "0") }
     bc_walk_block(else_body)
     bc_leave_scope()
     pilot else_states = bc_capture_states(outer_count)
     pilot then_terminal = not bc_block_falls_through(then_body)
     pilot else_terminal = not bc_block_falls_through(else_body)
-    pilot index = 0
-    repeat outer_count times {
-        pilot moved = false
-        if not then_terminal and then_states.char_at(index) == "1" { moved = true }
-        if not else_terminal and else_states.char_at(index) == "1" { moved = true }
-        pilot state = "live"
-        if moved { state = "moved" }
-        array_set(bc_sym_state, index, state)
-        index += 1
+    if not then_terminal and not else_terminal {
+        bc_restore_states(bc_union_states(then_states, else_states, outer_count), outer_count)
+    } else if not then_terminal {
+        bc_restore_states(then_states, outer_count)
+    } else if else_terminal {
+        bc_restore_states(initial_states, outer_count)
     }
 }
 
 -- Each when arm begins with the same owners, like an if branch. A missing
 -- wildcard keeps the no-match route; function-terminal arms do not join.
-task bc_walk_when(cases: word, line: int) -> void {
+task bc_walk_when(cases: word) -> void {
     pilot outer_count = bc_sym_count
     pilot initial_states = bc_capture_states(outer_count)
     pilot joined_states = initial_states
@@ -385,30 +397,82 @@ task bc_walk_when(cases: word, line: int) -> void {
 -- The borrow checker runs after parsing, so diagnostics use the current
 -- statement's stored source provenance rather than the exhausted token cursor.
 
-task bc_diag_code(code: word, msg: word, name: word, line: int) -> void {
+task bc_ident_column(expr_id: int) -> int {
+    if expr_id < 0 { give back 1 }
+    pilot column = word_to_int(array_get(ast_ident_columns, expr_id))
+    if column < 1 { give back 1 }
+    give back column
+}
+
+task bc_emit_location(source_file: word, line: int, column: int) -> void {
+    pilot line_word = word_from_int(line)
+    say " --> " + source_file + ":" + line_word + ":" + word_from_int(column)
+    pilot source = get_file_source_line(source_file, line)
+    say line_word + " | " + source
+    pilot prefix = ""
+    pilot index = 0
+    repeat until index >= column - 1 or index >= source.length() {
+        if source.char_at(index) == "\t" { prefix = prefix + "\t" }
+        else { prefix = prefix + " " }
+        index += 1
+    }
+    pilot gutter = "  "
+    repeat until gutter.length() > line_word.length() { gutter = gutter + " " }
+    say gutter + "| " + prefix + "^"
+}
+
+task bc_diag_code(code: word, msg: word, hint: word, name: word, line: int, column: int, source_file: word) -> void {
     error_count += 1
     if line <= 0 { line = 1 }
-    pilot source_file = bc_current_source_file
     if source_file == "" { source_file = input_file }
     pilot at_name: word = ""
     if name != "" { at_name = " '" + name + "'" }
-    pilot line_word = word_from_int(line)
-    diag_record_fact(code, msg + at_name, "", source_file, line, 1)
-    say "\x1b[1;31mborrowck\x1b[0m: " + msg + at_name + " (line " + line_word + ")"
-    say " --> " + source_file + ":" + line_word + ":1"
-    say line_word + " | " + get_file_source_line(source_file, line)
-    say "  | ^"
+    diag_record_fact(code, msg + at_name, hint, source_file, line, column)
+    say "\x1b[1;31mborrowck\x1b[0m: " + msg + at_name + " (line " + word_from_int(line) + ")"
+    bc_emit_location(source_file, line, column)
 }
 
--- Anime-voiced canonical messages from Bible §4.1, §4.2.
-task bc_err_use_after_move(name: word, line: int) -> void {
-    bc_diag_code("E0003", "Shirogane. You gave this away. It no longer belongs to you.", name, line)
+task bc_mark_move(symbol: int, expr_id: int) -> void {
+    if array_get(bc_sym_moves, symbol) == "-" {
+        array_set(bc_sym_moves, symbol, word_from_int(expr_id))
+    }
 }
 
-task bc_diag(msg: word, name: word, line: int) -> void { bc_diag_code("", msg, name, line) }
+-- Preserve the published E0003 text, while attaching an exact secondary
+-- source location. The note is not a second error or a second diagnostic fact.
+task bc_err_use_after_move(symbol: int, use_id: int, use_line: int) -> void {
+    pilot name: word = tc_diag_source_name(array_get(bc_sym_names, symbol))
+    pilot move_id = word_to_int(array_get(bc_sym_moves, symbol))
+    pilot use_file = tc_expr_diag_file(use_id, bc_current_source_file)
+    pilot line = tc_expr_diag_line(use_id, use_line)
+    pilot move_file = tc_expr_diag_file(move_id, input_file)
+    pilot move_line = tc_expr_diag_line(move_id, line)
+    pilot move_column = bc_ident_column(move_id)
+    pilot note = "ownership of '" + name + "' was transferred here on a path"
+    pilot hint = note + ": " + move_file + ":" + word_from_int(move_line) + ":" + word_from_int(move_column)
+    bc_diag_code("E0003", "Shirogane. You gave this away. It no longer belongs to you.", hint, name, line, bc_ident_column(use_id), use_file)
+    say "note: " + note
+    bc_emit_location(move_file, move_line, move_column)
+}
+
+task bc_diag(msg: word, name: word, line: int) -> void {
+    bc_diag_code("", msg, "", name, line, 1, bc_current_source_file)
+}
 
 task bc_err_assign_immut(name: word, line: int) -> void {
-    bc_diag_code("E0004", "This binding was sworn to silence. It cannot be reassigned.", name, line)
+    bc_diag_code("E0004", "This binding was sworn to silence. It cannot be reassigned.", "", name, line, 1, bc_current_source_file)
+}
+
+-- The type pass records the exact statement, not the wording or line number.
+-- Distinct assignments on the same line and unrelated type errors survive.
+task bc_type_reported_immutable_assignment(stmt_id: int) -> bool {
+    pilot encoded = word_from_int(stmt_id)
+    pilot i = 0
+    repeat array_len(tc_immutable_assignment_stmts) times {
+        if array_get(tc_immutable_assignment_stmts, i) == encoded { give back true }
+        i += 1
+    }
+    give back false
 }
 
 -- ---------- Expression walk -----------------------------------------
@@ -439,14 +503,14 @@ task bc_walk_expr(expr_id: int, consume: bool, use_line: int) -> void {
         pilot name: word = array_get(ast_expr_vals, expr_id)
         pilot idx = bc_lookup_idx(name)
         if idx < 0 { give back }
-        pilot state: word = array_get(bc_sym_state, idx)
+        pilot move_site: word = array_get(bc_sym_moves, idx)
         pilot kind: word  = array_get(bc_sym_kinds, idx)
-        if state == "moved" {
-            bc_err_use_after_move(name, use_line)
+        if move_site != "-" {
+            bc_err_use_after_move(idx, expr_id, use_line)
             give back
         }
         if consume and kind != "copy" {
-            array_set(bc_sym_state, idx, "moved")
+            bc_mark_move(idx, expr_id)
         }
         give back
     }
@@ -499,7 +563,7 @@ task bc_walk_expr(expr_id: int, consume: bool, use_line: int) -> void {
         }
         bc_walk_expr(word_to_int(recv), consume_receiver, use_line)
         bc_walk_call_args(margs, use_line, borrow_args, false)
-        bc_check_borrow_alive(borrowed_receiver, use_line)
+        bc_check_borrow_alive(borrowed_receiver, word_to_int(recv), use_line)
         give back
     }
 
@@ -535,19 +599,19 @@ task bc_live_borrow_ident(expr_id: int) -> int {
     if array_get(ast_expr_kinds, expr_id) != EXPR_IDENT { give back 0 - 1 }
     pilot symbol: int = bc_lookup_idx(array_get(ast_expr_vals, expr_id))
     if symbol < 0 { give back 0 - 1 }
-    if array_get(bc_sym_state, symbol) != "live" { give back 0 - 1 }
+    if array_get(bc_sym_moves, symbol) != "-" { give back 0 - 1 }
     give back symbol
 }
 
-task bc_check_borrow_alive(symbol: int, use_line: int) -> void {
+task bc_check_borrow_alive(symbol: int, use_id: int, use_line: int) -> void {
     if symbol < 0 { give back }
-    if array_get(bc_sym_state, symbol) == "moved" {
-        bc_err_use_after_move(array_get(bc_sym_names, symbol), use_line)
+    if array_get(bc_sym_moves, symbol) != "-" {
+        bc_err_use_after_move(symbol, use_id, use_line)
     }
 }
 
 task bc_walk_call_args(args: word, use_line: int, borrow_args: bool, consume_first: bool) -> void {
-    pilot borrowed_symbols: word = ""
+    pilot borrowed_args: word = ""
     pilot index = 0
     repeat tc_arg_count(args) times {
         pilot arg = tc_arg_at(args, index)
@@ -555,8 +619,8 @@ task bc_walk_call_args(args: word, use_line: int, borrow_args: bool, consume_fir
         if borrow_args and not consumes_handle {
             pilot borrowed: int = bc_live_borrow_ident(arg)
             if borrowed >= 0 {
-                if borrowed_symbols != "" { borrowed_symbols = borrowed_symbols + "," }
-                borrowed_symbols = borrowed_symbols + word_from_int(borrowed)
+                if borrowed_args != "" { borrowed_args = borrowed_args + "," }
+                borrowed_args = borrowed_args + word_from_int(arg)
             }
         }
         bc_walk_expr(arg, not borrow_args or consumes_handle, use_line)
@@ -564,15 +628,16 @@ task bc_walk_call_args(args: word, use_line: int, borrow_args: bool, consume_fir
         -- bindings are also dead after a consuming builtin call.
         if consumes_handle and array_get(ast_expr_kinds, arg) == EXPR_IDENT {
             pilot symbol = bc_lookup_idx(array_get(ast_expr_vals, arg))
-            if symbol >= 0 { array_set(bc_sym_state, symbol, "moved") }
+            if symbol >= 0 { bc_mark_move(symbol, arg) }
         }
         index += 1
     }
     -- Later argument calls can consume an earlier borrowed handle before the
     -- outer call begins. Recheck its state without evaluating arguments again.
     index = 0
-    repeat tc_arg_count(borrowed_symbols) times {
-        bc_check_borrow_alive(tc_arg_at(borrowed_symbols, index), use_line)
+    repeat tc_arg_count(borrowed_args) times {
+        pilot use_id = tc_arg_at(borrowed_args, index)
+        bc_check_borrow_alive(bc_lookup_idx(array_get(ast_expr_vals, use_id)), use_id, use_line)
         index += 1
     }
 }
@@ -598,7 +663,7 @@ task bc_walk_stmt(stmt_id: int) -> void {
         bc_walk_expr(expr_id, true, line)
         pilot k: word = bc_classify_binding(type_ann, expr_id)
         pilot is_mut: word = array_get(ast_pilot_is_mut, stmt_id)
-        bc_push_sym(name, k, is_mut, line)
+        bc_push_sym(name, k, is_mut)
         give back
     }
 
@@ -619,11 +684,11 @@ task bc_walk_stmt(stmt_id: int) -> void {
             pilot idx = bc_lookup_idx(lname)
             if idx >= 0 {
                 pilot is_mut: word = array_get(bc_sym_is_mut, idx)
-                if is_mut != "1" {
+                if is_mut != "1" and not bc_type_reported_immutable_assignment(stmt_id) {
                     bc_err_assign_immut(lname, line)
                 }
                 -- Reassignment re-establishes liveness for the binding.
-                array_set(bc_sym_state, idx, "live")
+                array_set(bc_sym_moves, idx, "-")
             }
         } else {
             -- Non-ident LHS: walk as a read for now.
@@ -653,7 +718,7 @@ task bc_walk_stmt(stmt_id: int) -> void {
 
     if kind == STMT_CHECK_RESULT {
         bc_walk_expr(word_to_int(array_get(ast_stmt_exprs, stmt_id)), false, line)
-        bc_walk_branches(array_get(ast_stmt_bodies, stmt_id), array_get(ast_stmt_else_bodies, stmt_id), array_get(ast_task_params, stmt_id), array_get(ast_task_returns, stmt_id), line)
+        bc_walk_branches(array_get(ast_stmt_bodies, stmt_id), array_get(ast_stmt_else_bodies, stmt_id), array_get(ast_task_params, stmt_id), array_get(ast_task_returns, stmt_id))
         give back
     }
     if kind == STMT_IF {
@@ -661,7 +726,7 @@ task bc_walk_stmt(stmt_id: int) -> void {
         pilot then_w: word = array_get(ast_stmt_bodies, stmt_id)
         pilot else_w: word = array_get(ast_stmt_else_bodies, stmt_id)
         bc_walk_expr(word_to_int(cond_w), false, line)
-        bc_walk_branches(then_w, else_w, "", "", line)
+        bc_walk_branches(then_w, else_w, "", "")
         give back
     }
 
@@ -735,7 +800,7 @@ task bc_walk_stmt(stmt_id: int) -> void {
         pilot body_w: word = array_get(ast_stmt_bodies, stmt_id)
         pilot params: word = array_get(ast_task_params, stmt_id)
         bc_enter_scope()
-        bc_register_task_params(params, line)
+        bc_register_task_params(params)
         bc_walk_block(body_w)
         bc_leave_scope()
         give back
@@ -747,7 +812,7 @@ task bc_walk_stmt(stmt_id: int) -> void {
     if kind == STMT_EXTERN       { give back }
     if kind == STMT_WHEN {
         bc_walk_expr(word_to_int(array_get(ast_stmt_exprs, stmt_id)), false, line)
-        bc_walk_when(array_get(ast_stmt_bodies, stmt_id), line)
+        bc_walk_when(array_get(ast_stmt_bodies, stmt_id))
         give back
     }
 }
@@ -805,7 +870,7 @@ task bc_walk_block(block_str: word) -> void {
 -- Param string format used by the v3 parser is "name:type,name:type,...".
 -- Each param becomes a fresh, live, mutable binding for the body.
 -- (Param immutability is a Phase 2 feature alongside `lend`.)
-task bc_register_task_params(params: word, line: int) -> void {
+task bc_register_task_params(params: word) -> void {
     if params == "" { give back }
     pilot cur_name: word = ""
     pilot cur_type: word = ""
@@ -819,7 +884,7 @@ task bc_register_task_params(params: word, line: int) -> void {
                 pilot k: word = "owned"
                 if bc_is_copy_type(cur_type) { k = "copy" }
                 else if cur_type == "ByteBuffer" { k = "byte_buffer" }
-                bc_push_sym(cur_name, k, "1", line)
+                bc_push_sym(cur_name, k, "1")
             }
             cur_name = ""
             cur_type = ""
@@ -835,7 +900,7 @@ task bc_register_task_params(params: word, line: int) -> void {
         pilot k2: word = "owned"
         if bc_is_copy_type(cur_type) { k2 = "copy" }
         else if cur_type == "ByteBuffer" { k2 = "byte_buffer" }
-        bc_push_sym(cur_name, k2, "1", line)
+        bc_push_sym(cur_name, k2, "1")
     }
 }
 
@@ -3502,16 +3567,23 @@ task tc_validate_stmt(stmt_id: int) -> void {
         tc_validate_expr(left_id, line)
         tc_validate_expr(right_id, line)
         pilot root_mode = tc_assignment_root_mode(left_id)
-        if root_mode == "fixed" or root_mode == "grounded" {
-            tc_diag_code("E0004", root_mode + " pilot cannot be modified", line, source_file)
+        pilot left_kind: word = array_get(ast_expr_kinds, left_id)
+        pilot fixed_root = root_mode == "fixed" or root_mode == "grounded"
+        if fixed_root {
+            if left_kind == EXPR_INDEX { tc_diag_mutable_list_root(left_id, line, source_file) }
+            else { tc_diag_code("E0004", root_mode + " pilot cannot be modified", line, source_file) }
+            if left_kind == EXPR_IDENT { array_push(tc_immutable_assignment_stmts, word_from_int(stmt_id)) }
         }
-        if array_get(ast_expr_kinds, left_id) == EXPR_IDENT {
+        if left_kind == EXPR_IDENT {
             pilot name: word = array_get(ast_expr_vals, left_id)
             pilot index = tc_local_count - 1
             pilot found = false
             repeat until index < 0 or found {
                 if array_get(tc_local_names, index) == name {
-                    if array_get(tc_local_mut, index) == "loop" { tc_diag_code("E0004", "iteration binding '" + name + "' is immutable", line, source_file) }
+                    if array_get(tc_local_mut, index) == "loop" {
+                        tc_diag_code("E0004", "iteration binding '" + name + "' is immutable", line, source_file)
+                        array_push(tc_immutable_assignment_stmts, word_from_int(stmt_id))
+                    }
                     found = true
                 }
                 index -= 1
@@ -3521,7 +3593,7 @@ task tc_validate_stmt(stmt_id: int) -> void {
             tc_diag("assignment target is not an assignable binding, shape field, or list element", line, source_file)
             give back
         }
-        if array_get(ast_expr_kinds, left_id) == EXPR_INDEX and not tc_list_root_mutable(left_id) {
+        if left_kind == EXPR_INDEX and not fixed_root and not tc_list_root_mutable(left_id) {
             tc_diag_mutable_list_root(left_id, line, source_file)
         }
         pilot left_type = tc_expr_type(left_id)

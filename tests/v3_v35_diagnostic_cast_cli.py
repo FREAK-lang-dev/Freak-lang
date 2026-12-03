@@ -31,7 +31,7 @@ CASES = {
     "unbound": ('task main() { say missing; }\n', ("E0001",)),
     "type": ('task main() { pilot x: int = "word"; }\n', ("E0002",)),
     "move": ('task take(text: word) {} task main() { pilot text = "owner" + " word"; take(text); say text; }\n', ("E0003",)),
-    "immutable": ('task main() { fixed pilot x = 1; x = 2; }\n', ("E0004", "E0004")),
+    "immutable": ('task main() { fixed pilot x = 1; x = 2; }\n', ("E0004",)),
     "call": ('task choose(value: int) {} task main() { choose(); }\n', ("E0005",)),
     "numeric_parse": ('task main() { say 1.2.3; }\n', ("E0007",)),
     "overflow": ('task main() { say 99999999999999999999999; }\n', ("E0008",)),
