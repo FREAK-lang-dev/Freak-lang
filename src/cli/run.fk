@@ -201,6 +201,7 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
         material = material + "|graph-snapshot=" + cli_run_file_fingerprint(package_graph_snapshot_path)
     }
     material = material + "|target=" + target + "|profile=" + profile + "|clang-opt=" + opt + "|lto=" + lto
+    if cli_size_sections { material = material + "|size-sections=1" }
     material = material + "|runtime-policy=" + runtime_policy + "|runtime-stats=" + runtime_stats + "|cross=" + cross + "|strict=" + strict_label
     -- --llvm-text / FREAK_IRBUILDER=off must rebuild rather than reuse a
     -- binary the IRBuilder emitted (they are the miscompile escape hatch).

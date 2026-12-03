@@ -549,6 +549,13 @@ and `--tlto` for thin LTO. The existing `--opt=0..3` and `--lto=off/thin/full`
 flags remain supported. The LLVM IR path supports cross-compilation
 (`--target=`); cross builds require `--lto=off`.
 
+On native Linux, `freak build --size-sections` and `freak run --size-sections`
+request function and data sections from Clang and let the ELF linker discard
+unreferenced sections. The option works with C, textual LLVM, and IRBuilder.
+IRBuilder objects retain their native section layout. Runtime objects built for
+this profile have a distinct cache identity. The profile keeps debug information
+and requires LTO to be off.
+
 Source builds can reuse verified runtime object files across programs while
 compiling user code and linking afresh. Reuse requires a complete compiler,
 support-library, runtime, and header context, and a private cache directory.
