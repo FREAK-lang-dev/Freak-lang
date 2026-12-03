@@ -31,28 +31,35 @@ static unsigned long peak_rss_kib(void) {
     return peak;
 }
 
-static void compare(int use_big_endian, unsigned items, unsigned rounds) {
-    /* Select the path outside the hot loop. Public runtime APIs are in a
-       separate TU in both lanes, as they are for actual linked consumers. */
-    void (*write_value)(freak_byte_buffer_handle, int64_t) = use_big_endian
-        ? freak_byte_buffer_write_int_be : freak_byte_buffer_write_int;
-    int64_t (*read_value)(freak_byte_buffer_handle) = use_big_endian
-        ? freak_byte_buffer_read_int_be : freak_byte_buffer_read_int;
-    const freak_byte_buffer_handle b = freak_byte_buffer_with_capacity(8 * items + 1);
-    uint64_t pattern = UINT64_C(0x0123456789abcdef), checksum = 0;
-    uint64_t begin = ticks();
-    for (unsigned j = 0; j < rounds; ++j) {
-        freak_byte_buffer_clear(b);
-        freak_byte_buffer_write_byte(b, 0xA7);
-        for (unsigned k = 0; k < items; ++k) {
-            pattern = pattern * UINT64_C(6364136223846793005) + 1;
-            int64_t value;
-            memcpy(&value, &pattern, sizeof(value));
-            write_value(b, value);
-        }
-        freak_byte_buffer_seek(b, 1);
-        for (unsigned k = 0; k < items; ++k) checksum += (uint64_t)read_value(b);
+/* Instantiate the same transfer loop for each byte order, with direct calls
+   to the separate-TU public runtime APIs, as in actual linked consumers. */
+#define DEFINE_TRANSFER(name, write_value, read_value)                        \
+    static uint64_t name(freak_byte_buffer_handle b, unsigned items,           \
+                         unsigned rounds) {                                   \
+        uint64_t pattern = UINT64_C(0x0123456789abcdef), checksum = 0;           \
+        for (unsigned j = 0; j < rounds; ++j) {                                 \
+            freak_byte_buffer_clear(b);                                        \
+            freak_byte_buffer_write_byte(b, 0xA7);                              \
+            for (unsigned k = 0; k < items; ++k) {                              \
+                pattern = pattern * UINT64_C(6364136223846793005) + 1;          \
+                int64_t value;                                                  \
+                memcpy(&value, &pattern, sizeof(value));                        \
+                write_value(b, value);                                          \
+            }                                                                   \
+            freak_byte_buffer_seek(b, 1);                                       \
+            for (unsigned k = 0; k < items; ++k) checksum += (uint64_t)read_value(b); \
+        }                                                                       \
+        return checksum;                                                        \
     }
+
+DEFINE_TRANSFER(transfer_le, freak_byte_buffer_write_int, freak_byte_buffer_read_int)
+DEFINE_TRANSFER(transfer_be, freak_byte_buffer_write_int_be, freak_byte_buffer_read_int_be)
+#undef DEFINE_TRANSFER
+
+static void compare(int use_big_endian, unsigned items, unsigned rounds) {
+    const freak_byte_buffer_handle b = freak_byte_buffer_with_capacity(8 * items + 1);
+    uint64_t begin = ticks();
+    uint64_t checksum = use_big_endian ? transfer_be(b, items, rounds) : transfer_le(b, items, rounds);
     uint64_t elapsed = ticks() - begin;
     if (freak_byte_buffer_status(b) != FREAK_BYTE_BUFFER_STATUS_OK ||
         freak_byte_buffer_remaining(b) != 0) exit(3);
