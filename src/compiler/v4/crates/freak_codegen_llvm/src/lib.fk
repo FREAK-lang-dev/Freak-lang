@@ -2941,8 +2941,16 @@ task v4_codegen_llvm_block_terminator_line(mir_id: int, body_id: int, block_id: 
     pilot term = v4_mir_block_terminator(block_record)
     if term == v4_mir_term_goto {
         pilot cleanup = ""
-        if v4_codegen_llvm_active_owned_mir == mir_id { cleanup = v4_codegen_llvm_drop_site_lines(mir_id, body_id, v4_mir_drop_site_edge_true, block_id, "edge." + word_from_int(block_id) + ".0") }
-        give back cleanup + "  br label %bb" + word_from_int(v4_mir_block_target(block_record)) + "\n"
+        pilot target = v4_mir_block_target(block_record)
+        if v4_codegen_llvm_active_owned_mir == mir_id {
+            pilot cleanup_target = v4_mir_runtime_cleanup_edge_target(mir_id, body_id, block_id, 0)
+            if cleanup_target >= 0 {
+                -- A Goto always takes its cleanup edge, so emit it inline.
+                cleanup = v4_codegen_llvm_cleanup_edge_lines(mir_id, body_id, block_id, 0)
+                target = cleanup_target
+            }
+        }
+        give back cleanup + "  br label %bb" + word_from_int(target) + "\n"
     }
     if term == v4_mir_term_if {
         pilot stmt_id = v4_mir_block_first_stmt(mir_id, body_id, block_id)
@@ -2956,15 +2964,15 @@ task v4_codegen_llvm_block_terminator_line(mir_id: int, body_id: int, block_id: 
                 pilot false_name = "bb" + word_from_int(false_target)
                 pilot edges = ""
                 if v4_codegen_llvm_active_owned_mir == mir_id {
-                    pilot true_drop = v4_codegen_llvm_drop_site_lines(mir_id, body_id, v4_mir_drop_site_edge_true, block_id, "edge." + word_from_int(block_id) + ".0")
-                    pilot false_drop = v4_codegen_llvm_drop_site_lines(mir_id, body_id, v4_mir_drop_site_edge_false, block_id, "edge." + word_from_int(block_id) + ".1")
-                    if true_drop != "" {
+                    pilot true_cleanup = v4_mir_runtime_cleanup_edge_target(mir_id, body_id, block_id, 0)
+                    pilot false_cleanup = v4_mir_runtime_cleanup_edge_target(mir_id, body_id, block_id, 1)
+                    if true_cleanup >= 0 {
                         true_name = "word.edge." + word_from_int(block_id) + ".0"
-                        edges = edges + true_name + ":\n" + true_drop + "  br label %bb" + word_from_int(true_target) + "\n"
+                        edges = edges + true_name + ":\n" + v4_codegen_llvm_cleanup_edge_lines(mir_id, body_id, block_id, 0) + "  br label %bb" + word_from_int(true_cleanup) + "\n"
                     }
-                    if false_drop != "" {
+                    if false_cleanup >= 0 {
                         false_name = "word.edge." + word_from_int(block_id) + ".1"
-                        edges = edges + false_name + ":\n" + false_drop + "  br label %bb" + word_from_int(false_target) + "\n"
+                        edges = edges + false_name + ":\n" + v4_codegen_llvm_cleanup_edge_lines(mir_id, body_id, block_id, 1) + "  br label %bb" + word_from_int(false_cleanup) + "\n"
                     }
                 }
                 give back "  br i1 " + condition + ", label %" + true_name + ", label %" + false_name + "\n" + edges
@@ -5647,7 +5655,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         array_set(v4_codegen_llvm_native_entry_lines, codegen_id, entry)
         if native_error == "" and v4_codegen_llvm_fragment_error != "" { native_error = v4_codegen_llvm_fragment_error }
         array_set(v4_codegen_llvm_native_errors, codegen_id, native_error)
-    }
+    } else if owned_words { v4_mir_transform_release() }
     v4_codegen_llvm_active_owned_mir = 0 - 1
     v4_codegen_llvm_active_word_borrow = 0 - 1
     give back codegen_id
@@ -9837,9 +9845,18 @@ task v4_codegen_llvm_word_drop_local_lines(mir_id: int, body_id: int, local: int
 -- Every Drop and DropIf row of one plan site, in the plan's order (reverse
 -- declaration order). DropSlot rows belong to the store that owns the site.
 task v4_codegen_llvm_drop_site_lines(mir_id: int, body_id: int, site: int, index: int, label: word) -> word {
+    give back v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_drop_site_first(mir_id, body_id, site, index), label)
+}
+
+task v4_codegen_llvm_cleanup_edge_lines(mir_id: int, body_id: int, block_id: int, arm: int) -> word {
+    pilot first = v4_mir_runtime_cleanup_edge_first(mir_id, body_id, block_id, arm)
+    give back v4_codegen_llvm_drop_rows_lines(mir_id, body_id, first, "edge." + word_from_int(block_id) + "." + word_from_int(arm))
+}
+
+task v4_codegen_llvm_drop_rows_lines(mir_id: int, body_id: int, first: int, label: word) -> word {
     pilot parts = v4_codegen_llvm_cleanup_fragment_new()
     if parts < 0 { give back "" }
-    pilot row = v4_mir_drop_site_first(mir_id, body_id, site, index)
+    pilot row = first
     repeat until row < 0 {
         pilot mode = v4_mir_drop_row_mode(row)
         if mode != v4_mir_drop_mode_slot { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_word_drop_local_lines(mir_id, body_id, v4_mir_drop_row_local(row), label, mode)) }

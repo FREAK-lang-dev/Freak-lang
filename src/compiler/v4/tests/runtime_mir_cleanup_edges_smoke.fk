@@ -1,0 +1,65 @@
+-- Drive the edge descriptor directly from a sealed drop plan so both
+-- conditional arms and invalid plan facts can be exercised independently.
+task v4_runtime_cleanup_test_graph() -> int {
+    pilot mir = v4_mir_file_new(41, -1)
+    pilot body = v4_mir_add_body(mir, "edges", "edges", "task edges() -> void")
+    v4_mir_add_local_at_scope(mir, body, "first", v4_ty_word, V4_NO_SPAN, V4_NO_SPAN)
+    v4_mir_add_local_at_scope(mir, body, "second", v4_ty_word, V4_NO_SPAN, V4_NO_SPAN)
+    v4_mir_add_block(mir, body, v4_mir_term_goto, 2, -1, "")
+    v4_mir_add_block(mir, body, v4_mir_term_return, -1, -1, "")
+    v4_mir_set_body_block(mir, body, 0, v4_mir_block_new_full(0, v4_mir_term_if, 1, 2, "true"))
+    pilot condition = v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_bool, "true", "", -1, -1, V4_NO_SPAN, v4_ty_bool)
+    v4_mir_add_stmt(mir, body, 0, v4_mir_stmt_branch, "true", "then#1 else#2", V4_NO_SPAN, -1, condition)
+    give back mir
+}
+
+task v4_runtime_cleanup_test_seed(mir: int) -> bool {
+    give back v4_mir_drop_plan_begin(mir) and v4_mir_drop_plan_add_owned(mir, 0, 0, false) and v4_mir_drop_plan_add_owned(mir, 0, 1, true)
+}
+
+task v4_runtime_cleanup_test_good() -> word {
+    pilot mir = v4_runtime_cleanup_test_graph()
+    pilot branch = v4_mir_body_block(mir, 0, 0)
+    if not v4_runtime_cleanup_test_seed(mir) { give back "seed failed" }
+    if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_edge_true, 0, 1, v4_mir_drop_mode_drop_if) { give back "true DropIf failed" }
+    if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_edge_true, 0, 0, v4_mir_drop_mode_drop) { give back "true Drop failed" }
+    if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_edge_false, 0, 0, v4_mir_drop_mode_drop) { give back "false Drop failed" }
+    if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_edge_true, 1, 1, v4_mir_drop_mode_drop_if) { give back "Goto DropIf failed" }
+    if v4_mir_drop_plan_seal(mir) != "" { give back "drop plan did not seal" }
+    if v4_mir_runtime_cleanup_edge_target(mir, 0, 0, 0) >= 0 { give back "cleanup published before Runtime MIR" }
+    if v4_mir_runtime_cleanup_edges_seal(mir) != "" { give back "cleanup edges did not seal" }
+    if v4_mir_body_block_count(mir, 0) != 3 or v4_mir_body_stmt_count(mir, 0) != 1 or v4_mir_body_block(mir, 0, 0) != branch { give back "Built MIR changed" }
+    if v4_mir_runtime_cleanup_edge_target(mir, 0, 0, 0) != 1 or v4_mir_runtime_cleanup_edge_target(mir, 0, 0, 1) != 2 or v4_mir_runtime_cleanup_edge_target(mir, 0, 1, 0) != 2 { give back "wrong cleanup successor" }
+    if v4_mir_runtime_cleanup_edge_target(mir, 0, 1, 1) >= 0 or v4_mir_runtime_cleanup_edge_first(mir, 0, 0, 2) >= 0 or v4_mir_runtime_cleanup_edge_first(mir, 0, 3, 0) >= 0 { give back "unexpected cleanup block" }
+    pilot first = v4_mir_runtime_cleanup_edge_first(mir, 0, 0, 0)
+    pilot second = v4_mir_drop_row_next(first)
+    if v4_mir_drop_row_mode(first) != v4_mir_drop_mode_drop_if or v4_mir_drop_row_local(first) != 1 or v4_mir_drop_row_mode(second) != v4_mir_drop_mode_drop or v4_mir_drop_row_local(second) != 0 or v4_mir_drop_row_next(second) >= 0 { give back "wrong cleanup statement order" }
+    v4_codegen_llvm_active_owned_mir = mir
+    pilot llvm = v4_codegen_llvm_block_terminator_line(mir, 0, 0)
+    pilot inline_edge = v4_codegen_llvm_block_terminator_line(mir, 0, 1)
+    v4_codegen_llvm_active_owned_mir = -1
+    if not llvm.starts_with("  br i1 true, label %word.edge.0.0, label %word.edge.0.1\nword.edge.0.0:\n") or not llvm.contains("  br label %bb1\nword.edge.0.1:\n") or not llvm.ends_with("  br label %bb2\n") { give back "wrong LLVM cleanup branches" }
+    if not llvm.contains("select i1 %word.drop.edge.0.0.1.live") or not llvm.contains("call void @freak_v4_word_drop(i64 %word.drop.edge.0.1.0.value)") { give back "wrong LLVM cleanup statements" }
+    if not inline_edge.contains("%word.drop.edge.1.0.1.live") or not inline_edge.ends_with("  br label %bb2\n") { give back "wrong LLVM inline cleanup" }
+    v4_mir_set_body_block(mir, 0, 0, v4_mir_block_new_full(0, v4_mir_term_if, 2, 1, "true"))
+    if v4_mir_runtime_cleanup_edges_ready(mir) or v4_mir_runtime_cleanup_edge_first(mir, 0, 0, 0) >= 0 { give back "stale cleanup survived an edge edit" }
+    give back "ok"
+}
+
+task v4_runtime_cleanup_test_bad(target: int, expected: word) -> word {
+    pilot mir = v4_runtime_cleanup_test_graph()
+    v4_mir_set_body_block(mir, 0, 1, v4_mir_block_new(1, v4_mir_term_goto, target))
+    if not v4_runtime_cleanup_test_seed(mir) { give back "seed failed" }
+    -- Seal a valid block first, then fail while materializing a later block.
+    pilot site = v4_mir_drop_site_edge_false
+    if target >= 3 { site = v4_mir_drop_site_edge_true }
+    if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_edge_true, 0, 0, v4_mir_drop_mode_drop) or not v4_mir_drop_plan_add_drop(mir, 0, site, 1, 0, v4_mir_drop_mode_drop) or v4_mir_drop_plan_seal(mir) != "" { give back "drop plan did not seal" }
+    pilot error = v4_mir_runtime_cleanup_edges_seal(mir)
+    if error != expected { give back "unexpected error: " + error }
+    if v4_mir_drop_plan_ready(mir) or v4_mir_runtime_cleanup_edges_ready(mir) or v4_mir_runtime_cleanup_edge_target(mir, 0, 0, 0) >= 0 { give back "failed plan left published cleanup" }
+    give back "ok"
+}
+
+say "cleanup-edges=" + v4_runtime_cleanup_test_good()
+say "cleanup-invalid-edge=" + v4_runtime_cleanup_test_bad(1, "native Runtime MIR cleanup has no matching branch edge")
+say "cleanup-invalid-target=" + v4_runtime_cleanup_test_bad(9, "native Runtime MIR cleanup target is out of range")
