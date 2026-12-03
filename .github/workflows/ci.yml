@@ -602,6 +602,13 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
           python -u tests/v3_irbuilder_differential.py --freak ./build/freak$EXT --jobs 3
 
+      - name: LLVM debug definition order and shadow parity
+        shell: bash
+        run: |
+          EXT=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
+          python -u tests/v3_llvm_debug_metadata.py ./build/freak$EXT --require-irbuilder
+
       - name: Array bounds diagnostics through the IRBuilder
         shell: bash
         run: |
