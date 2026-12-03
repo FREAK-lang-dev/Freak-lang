@@ -17,6 +17,12 @@ task v4_runtime_cleanup_test_seed(mir: int) -> bool {
     give back v4_mir_drop_plan_begin(mir) and v4_mir_drop_plan_add_owned(mir, 0, 0, false) and v4_mir_drop_plan_add_owned(mir, 0, 1, true)
 }
 
+task v4_runtime_cleanup_test_publish_one_edge(mir: int) -> bool {
+    if not v4_runtime_cleanup_test_seed(mir) { give back false }
+    if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_edge_true, 0, 0, v4_mir_drop_mode_drop) { give back false }
+    give back v4_mir_drop_plan_seal(mir) == "" and v4_mir_runtime_cleanup_edges_seal(mir) == "" and v4_mir_runtime_cleanup_edge_target(mir, 0, 0, 0) == 1
+}
+
 task v4_runtime_cleanup_test_good() -> word {
     pilot mir = v4_runtime_cleanup_test_graph()
     pilot branch = v4_mir_body_block(mir, 0, 0)
@@ -41,6 +47,17 @@ task v4_runtime_cleanup_test_good() -> word {
     if not llvm.starts_with("  br i1 true, label %word.edge.0.0, label %word.edge.0.1\nword.edge.0.0:\n") or not llvm.contains("  br label %bb1\nword.edge.0.1:\n") or not llvm.ends_with("  br label %bb2\n") { give back "wrong LLVM cleanup branches" }
     if not llvm.contains("select i1 %word.drop.edge.0.0.1.live") or not llvm.contains("call void @freak_v4_word_drop(i64 %word.drop.edge.0.1.0.value)") { give back "wrong LLVM cleanup statements" }
     if not inline_edge.contains("%word.drop.edge.1.0.1.live") or not inline_edge.ends_with("  br label %bb2\n") { give back "wrong LLVM inline cleanup" }
+    -- Growing statements shifts the dense edge sites. The old first true
+    -- arm would alias the Goto cleanup target if the plan stayed published.
+    pilot appended = v4_mir_add_stmt(mir, 0, 2, v4_mir_stmt_expr, "", "", V4_NO_SPAN, -1, -1)
+    if v4_mir_runtime_cleanup_edges_ready(mir) or v4_mir_runtime_cleanup_edge_target(mir, 0, 0, 0) >= 0 { give back "stale cleanup survived a statement append" }
+    if not v4_runtime_cleanup_test_publish_one_edge(mir) { give back "cleanup did not reseal after append" }
+    v4_mir_set_stmt_scope_span(mir, 0, appended, v4_span_new("41", 1, 2))
+    if v4_mir_runtime_cleanup_edges_ready(mir) { give back "stale cleanup survived a statement scope edit" }
+    if not v4_runtime_cleanup_test_publish_one_edge(mir) { give back "cleanup did not reseal after scope edit" }
+    if v4_mir_restore_stmt_slot(mir, 0, appended, v4_mir_stmt_expr, "", "", V4_NO_SPAN, 1, -1, -1) != 1 { give back "statement restore failed" }
+    if v4_mir_runtime_cleanup_edges_ready(mir) { give back "stale cleanup survived a statement restore" }
+    if not v4_runtime_cleanup_test_publish_one_edge(mir) { give back "cleanup did not reseal after restore" }
     v4_mir_set_body_block(mir, 0, 0, v4_mir_block_new_full(0, v4_mir_term_if, 2, 1, "true"))
     if v4_mir_runtime_cleanup_edges_ready(mir) or v4_mir_runtime_cleanup_edge_first(mir, 0, 0, 0) >= 0 { give back "stale cleanup survived an edge edit" }
     give back "ok"

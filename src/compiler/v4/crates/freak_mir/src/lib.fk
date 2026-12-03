@@ -1296,6 +1296,7 @@ task v4_mir_local_binding_prefix(mir_id: int, body_id: int, local_id: int) -> wo
 
 task v4_mir_set_local_binding_prefix(mir_id: int, body_id: int, local_id: int, prefix: word) -> void {
     if local_id < 0 or local_id >= v4_mir_body_local_count(mir_id, body_id) { give back }
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_local_binding_prefixes_handle(mir_id, body_id), local_id, prefix)
 }
 
@@ -1566,6 +1567,7 @@ task v4_mir_set_rvalue_ty(mir_id: int, body_id: int, rvalue_id: int, rvalue_ty: 
     if rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) {
         give back
     }
+    v4_mir_drop_plan_invalidate(mir_id)
     pilot never_count = v4_mir_body_never_summary_begin_write(mir_id, body_id)
     if never_count >= 0 and v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) == v4_ty_never { never_count -= 1 }
     array_set(v4_mir_body_rvalue_tys_handle(mir_id, body_id), rvalue_id, rvalue_ty)
@@ -1576,6 +1578,7 @@ task v4_mir_set_rvalue_ty(mir_id: int, body_id: int, rvalue_id: int, rvalue_ty: 
 }
 
 task v4_mir_set_rvalue_children(mir_id: int, body_id: int, rvalue_id: int, lhs: int, rhs: int) -> void {
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_rvalue_lhs_handle(mir_id, body_id), rvalue_id, word_from_int(lhs))
     array_set(v4_mir_body_rvalue_rhs_handle(mir_id, body_id), rvalue_id, word_from_int(rhs))
 }
@@ -1606,6 +1609,7 @@ task v4_mir_diag(mir_id: int, diag_id: int) -> word {
 }
 
 task v4_mir_add_diag(mir_id: int, diag: word) -> void {
+    v4_mir_drop_plan_invalidate(mir_id)
     array_push(v4_mir_diags_handle(mir_id), diag)
 }
 
@@ -1721,14 +1725,14 @@ task v4_mir_set_body_block(mir_id: int, body_id: int, block_id: int, block_recor
         block_record = v4_mir_block_with_scope(block_record, old_scope)
     }
     array_set(v4_mir_body_blocks_handle(mir_id, body_id), block_id, block_record)
-    if v4_mir_drop_plan_ready(mir_id) { v4_mir_drop_plan_release() }
+    v4_mir_drop_plan_invalidate(mir_id)
 }
 
 task v4_mir_add_block(mir_id: int, body_id: int, terminator: word, target: int, else_target: int, condition: word) -> int {
     pilot block_id = v4_mir_body_block_count(mir_id, body_id)
     array_push(v4_mir_body_blocks_handle(mir_id, body_id), v4_mir_block_new_full(block_id, terminator, target, else_target, condition))
     v4_mir_block_index_added(mir_id, body_id, block_id)
-    if v4_mir_drop_plan_ready(mir_id) { v4_mir_drop_plan_release() }
+    v4_mir_drop_plan_invalidate(mir_id)
     give back block_id
 }
 
@@ -2074,6 +2078,7 @@ task v4_mir_set_local_ty(mir_id: int, body_id: int, local_id: int, local_ty: wor
     if local_id < 0 {
         give back
     }
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_local_tys_handle(mir_id, body_id), local_id, local_ty)
 }
 
@@ -2084,11 +2089,13 @@ task v4_mir_set_local_mode(mir_id: int, body_id: int, local_id: int, local_mode:
     if local_mode == "" {
         local_mode = v4_ty_param_mode_value
     }
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_local_modes_handle(mir_id, body_id), local_id, local_mode)
 }
 
 task v4_mir_add_place(mir_id: int, body_id: int, place_kind: word, text: word, base: int, field: word, index: int, span: word, place_ty: word) -> int {
     pilot place_id = array_len(v4_mir_body_place_kinds_handle(mir_id, body_id))
+    v4_mir_drop_plan_invalidate(mir_id)
     array_push(v4_mir_body_place_kinds_handle(mir_id, body_id), place_kind)
     array_push(v4_mir_body_place_texts_handle(mir_id, body_id), text)
     array_push(v4_mir_body_place_bases_handle(mir_id, body_id), word_from_int(base))
@@ -2111,6 +2118,7 @@ task v4_mir_add_rvalue(mir_id: int, body_id: int, rvalue_kind: word, text: word,
     pilot args_handle: int = v4_mir_body_rvalue_args_handle(mir_id, body_id)
     pilot builtin_methods_handle: int = v4_mir_body_rvalue_builtin_methods_handle(mir_id, body_id)
     pilot rvalue_id = array_len(kinds_handle)
+    v4_mir_drop_plan_invalidate(mir_id)
     pilot never_count = v4_mir_body_never_summary_begin_write(mir_id, body_id)
     array_push(kinds_handle, rvalue_kind)
     array_push(texts_handle, text)
@@ -2138,6 +2146,7 @@ task v4_mir_set_rvalue_abi(mir_id: int, body_id: int, rvalue_id: int, abi: word)
     if rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) {
         give back
     }
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_rvalue_abis_handle(mir_id, body_id), rvalue_id, abi)
 }
 
@@ -2148,6 +2157,7 @@ task v4_mir_set_rvalue_args_payload(mir_id: int, body_id: int, rvalue_id: int, a
     if rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) {
         give back
     }
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_rvalue_args_handle(mir_id, body_id), rvalue_id, args_payload)
 }
 
@@ -2158,11 +2168,13 @@ task v4_mir_set_rvalue_builtin_method(mir_id: int, body_id: int, rvalue_id: int,
     if rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) {
         give back
     }
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_rvalue_builtin_methods_handle(mir_id, body_id), rvalue_id, builtin_method)
 }
 
 task v4_mir_add_local_at_scope(mir_id: int, body_id: int, local_name: word, local_ty: word, span: word, scope_span: word) -> int {
     pilot local_id = array_len(v4_mir_body_local_names_handle(mir_id, body_id))
+    v4_mir_drop_plan_invalidate(mir_id)
     array_push(v4_mir_body_local_names_handle(mir_id, body_id), local_name)
     array_push(v4_mir_body_local_tys_handle(mir_id, body_id), local_ty)
     array_push(v4_mir_body_local_modes_handle(mir_id, body_id), v4_ty_param_mode_value)
@@ -2174,6 +2186,7 @@ task v4_mir_add_local_at_scope(mir_id: int, body_id: int, local_name: word, loca
 
 task v4_mir_add_stmt(mir_id: int, body_id: int, block_id: int, stmt_kind: word, lhs: word, rhs: word, span: word, place_id: int, rvalue_id: int) -> int {
     pilot stmt_id = array_len(v4_mir_body_stmt_kinds_handle(mir_id, body_id))
+    v4_mir_drop_plan_invalidate(mir_id)
     array_push(v4_mir_body_stmt_kinds_handle(mir_id, body_id), stmt_kind)
     array_push(v4_mir_body_stmt_lhs_handle(mir_id, body_id), lhs)
     array_push(v4_mir_body_stmt_rhs_handle(mir_id, body_id), rhs)
@@ -2259,6 +2272,7 @@ task v4_mir_add_body(mir_id: int, def_id: word, body_name: word, signature: word
     if not v4_mir_restore_building {
         array_push(blocks_handle, v4_mir_block_new(0, v4_mir_term_return, 0 - 1))
     }
+    v4_mir_drop_plan_invalidate(mir_id)
     array_push(v4_mir_defs_handle(mir_id), def_id)
     array_push(v4_mir_names_handle(mir_id), body_name)
     array_push(v4_mir_sigs_handle(mir_id), signature)
@@ -2662,6 +2676,7 @@ task v4_mir_dyn_facts_clear(mir_id: int) -> void {
     repeat until idx >= array_len(v4_mir_dyn_facts) {
         pilot record: word = array_get(v4_mir_dyn_facts, idx)
         if v4_slice(record, 1, 1 + key.length()) == key {
+            v4_mir_drop_plan_invalidate(mir_id)
             array_set(v4_mir_dyn_facts, idx, "")
             if idx < v4_mir_dyn_free_hint { v4_mir_dyn_free_hint = idx }
         }
@@ -2688,9 +2703,10 @@ task v4_mir_dyn_facts_present(mir_id: int) -> bool {
     give back false
 }
 
-task v4_mir_dyn_add_record(record: word) -> bool {
+task v4_mir_dyn_add_record(mir_id: int, record: word) -> bool {
     if v4_mir_dyn_facts < 0 { v4_mir_dyn_facts = array_new() }
     if v4_mir_dyn_facts < 0 { give back false }
+    v4_mir_drop_plan_invalidate(mir_id)
     -- Reuse the first tombstone at or after the hint, so reseals do not grow
     -- the table.
     pilot idx = v4_mir_dyn_free_hint
@@ -2775,7 +2791,7 @@ task v4_mir_dyn_add_vtable(mir_id: int, concrete: word, doctrine_name: word, typ
     pilot vtable_id = v4_mir_dyn_vtable_count(mir_id)
     pilot record = "V\t" + word_from_int(mir_id) + "\t" + word_from_int(vtable_id) + "\t" + concrete + "\t" + doctrine_name + "\t" + word_from_int(type_id)
     if slot_bodies != "" { record = record + "\t" + slot_bodies }
-    if not v4_mir_dyn_add_record(record) { give back 0 - 1 }
+    if not v4_mir_dyn_add_record(mir_id, record) { give back 0 - 1 }
     give back vtable_id
 }
 
@@ -2810,7 +2826,7 @@ task v4_mir_dyn_add_doctrine(mir_id: int, doctrine_name: word, slots: int) -> in
         if v4_mir_dyn_doctrine_name(mir_id, index) == doctrine_name { give back index }
         index += 1
     }
-    if not v4_mir_dyn_add_record("D\t" + word_from_int(mir_id) + "\t" + word_from_int(count) + "\t" + doctrine_name + "\t" + word_from_int(slots)) { give back 0 - 1 }
+    if not v4_mir_dyn_add_record(mir_id, "D\t" + word_from_int(mir_id) + "\t" + word_from_int(count) + "\t" + doctrine_name + "\t" + word_from_int(slots)) { give back 0 - 1 }
     give back count
 }
 
@@ -2837,11 +2853,11 @@ task v4_mir_dyn_rvalue_key(kind: word, mir_id: int, body_id: int, rvalue_id: int
 }
 
 task v4_mir_dyn_add_erase(mir_id: int, body_id: int, rvalue_id: int, vtable_id: int) -> bool {
-    give back v4_mir_dyn_add_record(v4_mir_dyn_rvalue_key("E", mir_id, body_id, rvalue_id) + word_from_int(vtable_id))
+    give back v4_mir_dyn_add_record(mir_id, v4_mir_dyn_rvalue_key("E", mir_id, body_id, rvalue_id) + word_from_int(vtable_id))
 }
 
 task v4_mir_dyn_add_call(mir_id: int, body_id: int, rvalue_id: int, slot: int) -> bool {
-    give back v4_mir_dyn_add_record(v4_mir_dyn_rvalue_key("C", mir_id, body_id, rvalue_id) + word_from_int(slot))
+    give back v4_mir_dyn_add_record(mir_id, v4_mir_dyn_rvalue_key("C", mir_id, body_id, rvalue_id) + word_from_int(slot))
 }
 
 -- The vtable a Lend/LendMut erases its concrete place through, or -1.
@@ -3047,6 +3063,7 @@ task v4_mir_rvalue_generic_env(mir_id: int, body_id: int, rvalue_id: int) -> wor
 
 task v4_mir_set_body_signature(mir_id: int, body_id: int, signature: word) -> void {
     if not v4_mir_file_exists(mir_id) or body_id < 0 or body_id >= v4_mir_body_count(mir_id) { give back }
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_sigs_handle(mir_id), body_id, signature)
 }
 
@@ -4927,6 +4944,7 @@ task v4_mir_restore_file_slot(mir_id: int, file_id: int, ty_id: int) -> int {
     }
     v4_mir_restore_building = previous_mode
 
+    v4_mir_drop_plan_invalidate(mir_id)
     v4_mir_release_lookup_indexes(mir_id)
     array_set(v4_mir_files, mir_id, word_from_int(file_id))
     array_set(v4_mir_tys, mir_id, word_from_int(ty_id))
@@ -5002,6 +5020,7 @@ task v4_mir_restore_body_slot(mir_id: int, body_id: int, def_id: word, body_name
     }
     v4_mir_restore_building = previous_mode
 
+    v4_mir_drop_plan_invalidate(mir_id)
     v4_mir_invalidate_body_lookup_index(mir_id)
     v4_mir_invalidate_block_stmt_index(mir_id, body_id)
     v4_mir_invalidate_body_never_summary(mir_id, body_id)
@@ -5061,7 +5080,7 @@ task v4_mir_restore_block_slot(mir_id: int, body_id: int, block_id: int, block_r
     }
     v4_mir_invalidate_block_stmt_index(mir_id, body_id)
     if v4_mir_body_blocks_handle(mir_id, body_id) < 0 { give back 0 }
-    if v4_mir_drop_plan_ready(mir_id) { v4_mir_drop_plan_release() }
+    v4_mir_drop_plan_invalidate(mir_id)
     repeat until v4_mir_body_block_count(mir_id, body_id) > block_id {
         pilot previous = v4_mir_body_block_count(mir_id, body_id)
         pilot next_block = v4_mir_body_block_count(mir_id, body_id)
@@ -5082,6 +5101,7 @@ task v4_mir_restore_local_slot(mir_id: int, body_id: int, local_id: int, local_n
         local_mode = v4_ty_param_mode_value
     }
     if v4_mir_body_local_spans_handle(mir_id, body_id) < 0 or v4_mir_body_local_scope_spans_handle(mir_id, body_id) < 0 or v4_mir_body_local_names_handle(mir_id, body_id) < 0 or v4_mir_body_local_modes_handle(mir_id, body_id) < 0 or v4_mir_body_local_binding_prefixes_handle(mir_id, body_id) < 0 or v4_mir_body_local_tys_handle(mir_id, body_id) < 0 { give back 0 }
+    v4_mir_drop_plan_invalidate(mir_id)
     repeat until v4_mir_body_local_count(mir_id, body_id) > local_id {
         pilot previous = v4_mir_body_local_count(mir_id, body_id)
         array_push(v4_mir_body_local_names_handle(mir_id, body_id), "")
@@ -5114,6 +5134,7 @@ task v4_mir_restore_stmt_slot(mir_id: int, body_id: int, stmt_id: int, stmt_kind
     }
     v4_mir_invalidate_block_stmt_index(mir_id, body_id)
     if v4_mir_body_stmt_kinds_handle(mir_id, body_id) < 0 or v4_mir_body_stmt_rhs_handle(mir_id, body_id) < 0 or v4_mir_body_stmt_places_handle(mir_id, body_id) < 0 or v4_mir_body_stmt_rvalues_handle(mir_id, body_id) < 0 or v4_mir_body_stmt_blocks_handle(mir_id, body_id) < 0 or v4_mir_body_stmt_lhs_handle(mir_id, body_id) < 0 or v4_mir_body_stmt_spans_handle(mir_id, body_id) < 0 or v4_mir_body_stmt_scope_spans_handle(mir_id, body_id) < 0 { give back 0 }
+    v4_mir_drop_plan_invalidate(mir_id)
     repeat until v4_mir_body_stmt_count(mir_id, body_id) > stmt_id {
         pilot previous = v4_mir_body_stmt_count(mir_id, body_id)
         array_push(v4_mir_body_stmt_kinds_handle(mir_id, body_id), "")
@@ -5150,6 +5171,7 @@ task v4_mir_restore_place_slot(mir_id: int, body_id: int, place_id: int, place_k
         give back 0
     }
     if v4_mir_body_place_tys_handle(mir_id, body_id) < 0 or v4_mir_body_place_kinds_handle(mir_id, body_id) < 0 or v4_mir_body_place_fields_handle(mir_id, body_id) < 0 or v4_mir_body_place_texts_handle(mir_id, body_id) < 0 or v4_mir_body_place_bases_handle(mir_id, body_id) < 0 or v4_mir_body_place_indices_handle(mir_id, body_id) < 0 or v4_mir_body_place_spans_handle(mir_id, body_id) < 0 { give back 0 }
+    v4_mir_drop_plan_invalidate(mir_id)
     repeat until v4_mir_body_place_count(mir_id, body_id) > place_id {
         pilot previous = v4_mir_body_place_count(mir_id, body_id)
         array_push(v4_mir_body_place_kinds_handle(mir_id, body_id), v4_mir_place_unknown)
@@ -5190,6 +5212,7 @@ task v4_mir_restore_rvalue_slot(mir_id: int, body_id: int, rvalue_id: int, rvalu
     if never_count >= 0 and rvalue_id < v4_mir_body_rvalue_count(mir_id, body_id) {
         if v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) == v4_ty_never { never_count -= 1 }
     }
+    v4_mir_drop_plan_invalidate(mir_id)
     repeat until v4_mir_body_rvalue_count(mir_id, body_id) > rvalue_id {
         pilot previous = v4_mir_body_rvalue_count(mir_id, body_id)
         array_push(v4_mir_body_rvalue_kinds_handle(mir_id, body_id), v4_mir_rvalue_unknown)
@@ -5256,6 +5279,7 @@ task v4_mir_restore_diag_slot(mir_id: int, diag_id: int, diag: word) -> int {
         give back 0
     }
     if v4_mir_diags_handle(mir_id) < 0 { give back 0 }
+    v4_mir_drop_plan_invalidate(mir_id)
     repeat until v4_mir_diag_count(mir_id) > diag_id {
         pilot previous = v4_mir_diag_count(mir_id)
         array_push(v4_mir_diags_handle(mir_id), "")
@@ -5510,6 +5534,7 @@ task v4_mir_block_scope_span(mir_id: int, body_id: int, block_id: int) -> word {
 }
 
 task v4_mir_set_block_scope_span(mir_id: int, body_id: int, block_id: int, scope: word) -> void {
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_blocks_handle(mir_id, body_id), block_id, v4_mir_block_with_scope(v4_mir_body_block(mir_id, body_id, block_id), scope))
 }
 
@@ -5519,6 +5544,7 @@ task v4_mir_stmt_scope_span(mir_id: int, body_id: int, stmt_id: int) -> word {
 }
 
 task v4_mir_set_stmt_scope_span(mir_id: int, body_id: int, stmt_id: int, scope: word) -> void {
+    v4_mir_drop_plan_invalidate(mir_id)
     array_set(v4_mir_body_stmt_scope_spans_handle(mir_id, body_id), stmt_id, scope)
 }
 
@@ -6138,6 +6164,7 @@ task v4_mir_span_fact_is_valid(span: word) -> bool {
 -- Snapshot commit retires replaced private arrays. Generation-tagged old
 -- handles become stale; immutable Word values and omitted MIR owners survive.
 task v4_mir_restore_release_body_raw(mir_id: int, body_id: int) -> void {
+    v4_mir_drop_plan_invalidate(mir_id)
     array_release(word_to_int(array_get(v4_mir_blocks_handle(mir_id), body_id)))
     array_set(v4_mir_blocks_handle(mir_id), body_id, "-1")
     array_release(word_to_int(array_get(v4_mir_local_names_index_handle(mir_id), body_id)))
@@ -6205,7 +6232,7 @@ task v4_mir_restore_release_body_raw(mir_id: int, body_id: int) -> void {
 }
 
 task v4_mir_restore_release_file_raw(mir_id: int) -> void {
-    if v4_mir_drop_plan_ready(mir_id) { v4_mir_drop_plan_release() }
+    v4_mir_drop_plan_invalidate(mir_id)
     pilot body_id = 0
     pilot count = v4_mir_body_count(mir_id)
     repeat until body_id >= count {
@@ -7331,6 +7358,7 @@ task v4_mir_compact_body_rvalue_roots(mir: int, body: int) -> word {
     pilot old_local_binding_prefixes = v4_mir_body_local_binding_prefixes_handle(mir, body)
     pilot old_local_spans = v4_mir_body_local_spans_handle(mir, body)
     pilot old_local_scope_spans = v4_mir_body_local_scope_spans_handle(mir, body)
+    v4_mir_drop_plan_invalidate(mir)
     array_set(v4_mir_rvalue_kinds_index_handle(mir), body, word_from_int(staged_rvalue_kinds))
     array_set(v4_mir_rvalue_texts_index_handle(mir), body, word_from_int(staged_rvalue_texts))
     array_set(v4_mir_rvalue_ops_index_handle(mir), body, word_from_int(staged_rvalue_ops))
@@ -8429,6 +8457,12 @@ task v4_mir_drop_plan_release() -> void {
     v4_mir_drop_plan_sealed = false
     v4_mir_runtime_cleanup_edges_sealed = false
     v4_mir_drop_plan_failed = ""
+}
+
+-- Ownership facts are transient and tied to the exact Built MIR they read.
+-- Invalidate before changing an input or changing the plan's index layout.
+task v4_mir_drop_plan_invalidate(mir_id: int) -> void {
+    if mir_id >= 0 and mir_id == v4_mir_drop_plan_mir { v4_mir_drop_plan_release() }
 }
 
 task v4_mir_drop_plan_fill(cells: int, count: int, value: word) -> bool {
