@@ -3485,7 +3485,9 @@ task tc_validate_stmt(stmt_id: int) -> void {
     if kind == STMT_GIVE_BACK {
         pilot return_id = word_to_int(expr)
         if return_id >= 0 { tc_validate_expr(return_id, line) }
-        if tc_current_task_name == "" {
+        if tc_eventually_loop_floor >= 0 {
+            tc_diag("'give back' cannot leave an eventually block; it runs while its scope is already exiting", line, source_file)
+        } else if tc_current_task_name == "" {
             tc_diag("give back is valid only inside a task", line, source_file)
         } else if tc_current_return_type == "void" {
             if return_id >= 0 { tc_diag("void task '" + tc_current_task_name + "' cannot give back a value", line, source_file) }
@@ -3654,15 +3656,26 @@ task tc_validate_stmt(stmt_id: int) -> void {
         tc_validate_when_cases(array_get(ast_stmt_bodies, stmt_id), target_type, line, source_file)
         give back
     }
-    if kind == STMT_BLOCK or kind == STMT_EVENTUALLY {
+    if kind == STMT_BLOCK {
         tc_validate_block(array_get(ast_stmt_bodies, stmt_id))
         give back
     }
+    if kind == STMT_EVENTUALLY {
+        -- The body runs while its scope is already being left, so it cannot
+        -- redirect control flow out of itself.
+        pilot saved_eventually_floor = tc_eventually_loop_floor
+        tc_eventually_loop_floor = tc_loop_depth
+        tc_validate_block(array_get(ast_stmt_bodies, stmt_id))
+        tc_eventually_loop_floor = saved_eventually_floor
+        give back
+    }
     if kind == STMT_BREAK or kind == STMT_CONTINUE {
+        pilot control_name = "continue"
+        if kind == STMT_BREAK { control_name = "break" }
         if tc_loop_depth <= 0 {
-            pilot control_name = "continue"
-            if kind == STMT_BREAK { control_name = "break" }
             tc_diag("'" + control_name + "' is valid only inside a loop", line, source_file)
+        } else if tc_eventually_loop_floor >= 0 and tc_loop_depth <= tc_eventually_loop_floor {
+            tc_diag("'" + control_name + "' cannot leave an eventually block; it runs while its scope is already exiting", line, source_file)
         }
         give back
     }
@@ -3677,6 +3690,7 @@ task tc_run_program() -> void {
     tc_current_task_name = ""
     tc_current_return_type = ""
     tc_loop_depth = 0
+    tc_eventually_loop_floor = 0 - 1
     tc_direct_top_stmt = false
     tc_global_visibility_count = 0 - 1
     pilot top_count = array_len(ast_top_stmts)
@@ -3766,6 +3780,7 @@ task tc_run_program() -> void {
             tc_current_task_name = array_get(ast_stmt_names, sid)
             tc_current_return_type = array_get(ast_task_returns, sid)
             tc_loop_depth = 0
+            tc_eventually_loop_floor = 0 - 1
             tc_direct_top_stmt = false
             tc_register_params(array_get(ast_task_params, sid))
             tc_validate_task_body(array_get(ast_stmt_bodies, sid))
@@ -3783,6 +3798,7 @@ task tc_run_program() -> void {
             tc_current_task_name = ""
             tc_current_return_type = ""
             tc_loop_depth = 0
+            tc_eventually_loop_floor = 0 - 1
             tc_direct_top_stmt = true
             if kind == STMT_PILOT {
                 tc_global_visibility_count = tc_global_index(array_get(ast_stmt_names, sid))

@@ -2060,7 +2060,7 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
             if token_type == v4_tok_keyword {
                 if value == "eventually" {
                     form = "eventually blocks are"
-                    help = "V3 runs an eventually block inline where it is written; move the statements there until V4 lowers deferred blocks"
+                    help = "V3.5 runs eventually blocks when their scope exits, newest first; until V4 lowers them, run the cleanup on each exit path"
                 } else if value == "isekai" {
                     form = "isekai blocks are"
                     help = "declare the values you would bring back with pilot in the enclosing scope"

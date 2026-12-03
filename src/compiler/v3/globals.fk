@@ -153,6 +153,8 @@ pilot tc_local_scope_start = 0
 pilot tc_current_task_name = ""
 pilot tc_current_return_type = ""
 pilot tc_loop_depth = 0
+-- Loop depth at the innermost enclosing `eventually` body, or -1 outside one.
+pilot tc_eventually_loop_floor = 0 - 1
 pilot tc_direct_top_stmt = false
 -- Hash-indexed callable signatures for the always-on checker. Keeping these
 -- separate from the AST avoids rescanning every top-level statement for each
@@ -223,6 +225,10 @@ pilot emt_current_word_params = ""
 pilot emt_current_return_type = ""
 pilot emt_current_word_local_base = 0
 pilot emt_loop_word_cleanup_base = 0 - 1
+-- Pending `eventually` bodies ("stmt_id|" entries, oldest first) and the
+-- stack depth at the innermost loop entry, for break/continue.
+pilot emt_eventually_stack = ""
+pilot emt_loop_eventually_prefix = ""
 
 -- LLVM emitter state
 pilot llvm_line_count = 0
@@ -239,6 +245,8 @@ pilot llvm_cur_func_returns_word = false
 pilot llvm_current_word_params = ""
 pilot llvm_word_local_slots = ""
 pilot llvm_loop_word_cleanup_prefix = ""
+pilot llvm_eventually_stack = ""
+pilot llvm_loop_eventually_prefix = ""
 pilot llvm_last_borrowed_cleanup = ""
 -- Set by a caller whose later arguments may run code: borrowed word
 -- arguments are then pinned until the call returns.

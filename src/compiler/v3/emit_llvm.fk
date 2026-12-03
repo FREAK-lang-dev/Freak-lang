@@ -2635,18 +2635,30 @@ task llvm_emit_block(block: word) -> void {
     pilot saved_var_types = llvm_var_types
     pilot saved_var_map = llvm_var_reg_map
     pilot saved_word_local_slots = llvm_word_local_slots
+    pilot saved_eventually = llvm_eventually_stack
     pilot i = 0
     pilot slen = block.length()
     pilot cur_id = ""
+    pilot last_id = ""
     repeat slen times {
         pilot c = block.char_at(i)
         if c == "," {
-            if cur_id.length() > 0 { llvm_emit_stmt(cur_id) }
+            if cur_id.length() > 0 {
+                llvm_emit_stmt(cur_id)
+                last_id = cur_id
+            }
             cur_id = ""
         } else { cur_id = cur_id + c }
         i += 1
     }
-    if cur_id.length() > 0 { llvm_emit_stmt(cur_id) }
+    if cur_id.length() > 0 {
+        llvm_emit_stmt(cur_id)
+        last_id = cur_id
+    }
+    -- Falling off the end leaves the scope: run its pending eventually bodies
+    -- before its locals are released.
+    if not eventually_stmt_leaves_scope(last_id) { llvm_emit_eventually_since(saved_eventually) }
+    llvm_eventually_stack = saved_eventually
     llvm_emit_word_local_cleanup_since(saved_word_local_slots, "")
     llvm_var_names = saved_var_names
     llvm_var_types = saved_var_types
@@ -2697,6 +2709,40 @@ task llvm_register_word_local_slot(slot_name: word) -> void {
 
 task llvm_register_owned_word_value(value_reg: word) -> void {
     llvm_word_local_slots = llvm_word_local_slots + "ssa:" + value_reg + "|"
+}
+
+-- Emit the eventually bodies registered after `prefix`, newest first. Same
+-- contract as emit_c_eventually_since: called at block fall-through, give back
+-- (after the return value is computed) and break/continue.
+task llvm_emit_eventually_since(prefix: word) -> void {
+    pilot pending: word = llvm_eventually_stack.substring(prefix.length(), llvm_eventually_stack.length() - prefix.length())
+    pilot newest_first = ""
+    pilot current = ""
+    pilot i = 0
+    repeat pending.length() times {
+        pilot ch = pending.char_at(i)
+        if ch == "|" {
+            if current != "" { newest_first = current + "|" + newest_first }
+            current = ""
+        } else { current = current + ch }
+        i += 1
+    }
+    current = ""
+    i = 0
+    repeat newest_first.length() times {
+        pilot ch = newest_first.char_at(i)
+        if ch == "|" {
+            if current != "" {
+                pilot body: word = array_get(ast_stmt_bodies, word_to_int(current))
+                if body.length() > 0 {
+                    ir_comment("eventually block")
+                    llvm_emit_block(body)
+                }
+            }
+            current = ""
+        } else { current = current + ch }
+        i += 1
+    }
 }
 
 task llvm_emit_word_local_cleanup_since(prefix: word, skip_slot: word) -> void {
@@ -2787,6 +2833,7 @@ task llvm_emit_stmt(eid: word) -> void {
     }
     if kind == STMT_GIVE_BACK {
         if llvm_cur_func_is_void {
+            llvm_emit_eventually_since("")
             llvm_emit_word_local_cleanup_since("", "")
             llvm_emit_current_word_param_cleanup("")
             ir_ret_void()
@@ -2811,11 +2858,13 @@ task llvm_emit_stmt(eid: word) -> void {
             if llvm_cur_func_returns_word and return_kind == EXPR_IDENT and not llvm_active_binding_is_word_param(return_name) and not llvm_active_binding_is_global(return_name) {
                 skip_local_slot = llvm_get_llvm_name(return_name)
             }
+            llvm_emit_eventually_since("")
             llvm_emit_word_local_cleanup_since("", skip_local_slot)
             llvm_emit_current_word_param_cleanup(skip_name)
             ir_ret(reg)
             llvm_emit_return_dead_block("return.dead.")
         } else {
+            llvm_emit_eventually_since("")
             llvm_emit_word_local_cleanup_since("", "")
             llvm_emit_current_word_param_cleanup("")
             ir_ret("0")
@@ -2833,6 +2882,7 @@ task llvm_emit_stmt(eid: word) -> void {
     if kind == STMT_BLOCK { llvm_emit_block(array_get(ast_stmt_bodies, i)) give back }
     if kind == STMT_ASSIGN { llvm_emit_stmt_assign(eid) give back }
     if kind == STMT_BREAK {
+        llvm_emit_eventually_since(llvm_loop_eventually_prefix)
         llvm_emit_word_local_cleanup_since(llvm_loop_word_cleanup_prefix, "")
         ir_br(llvm_loop_end_label)
         pilot dead = "break.dead." + word_from_int(temp_reg_counter)
@@ -2841,6 +2891,7 @@ task llvm_emit_stmt(eid: word) -> void {
         give back
     }
     if kind == STMT_CONTINUE {
+        llvm_emit_eventually_since(llvm_loop_eventually_prefix)
         llvm_emit_word_local_cleanup_since(llvm_loop_word_cleanup_prefix, "")
         ir_br(llvm_loop_cond_label)
         pilot dead = "cont.dead." + word_from_int(temp_reg_counter)
@@ -2853,9 +2904,8 @@ task llvm_emit_stmt(eid: word) -> void {
         give back
     }
     if kind == STMT_EVENTUALLY {
-        ir_comment("eventually block")
-        pilot ev_body: word = array_get(ast_stmt_bodies, i)
-        if ev_body.length() > 0 { llvm_emit_block(ev_body) }
+        -- Deferred: emitted at each exit from the enclosing scope.
+        llvm_eventually_stack = llvm_eventually_stack + eid + "|"
         give back
     }
 }
@@ -3107,8 +3157,10 @@ task llvm_emit_stmt_repeat(eid: word) -> void {
     pilot save_end = llvm_loop_end_label
     pilot save_cond = llvm_loop_cond_label
     pilot save_cleanup_prefix = llvm_loop_word_cleanup_prefix
+    pilot saved_loop_eventually = llvm_loop_eventually_prefix
     llvm_loop_end_label = l_end
     llvm_loop_word_cleanup_prefix = llvm_word_local_slots
+    llvm_loop_eventually_prefix = llvm_eventually_stack
 
     if name_w == "until" or name_w == "while" {
         llvm_loop_cond_label = l_cond
@@ -3163,6 +3215,7 @@ task llvm_emit_stmt_repeat(eid: word) -> void {
     llvm_loop_end_label = save_end
     llvm_loop_cond_label = save_cond
     llvm_loop_word_cleanup_prefix = save_cleanup_prefix
+    llvm_loop_eventually_prefix = saved_loop_eventually
     llvm_var_names = saved_names
     llvm_var_types = saved_types
     llvm_var_reg_map = saved_map
@@ -3187,6 +3240,7 @@ task llvm_emit_stmt_range(eid: word) -> void {
     pilot saved_end = llvm_loop_end_label
     pilot saved_cond = llvm_loop_cond_label
     pilot saved_prefix = llvm_loop_word_cleanup_prefix
+    pilot saved_loop_eventually = llvm_loop_eventually_prefix
     pilot lower = llvm_emit_expr(array_get(ast_stmt_exprs, sid))
     pilot upper = llvm_emit_expr(array_get(ast_stmt_else_bodies, sid))
     pilot step = llvm_emit_expr(array_get(ast_stmt_extras, sid))
@@ -3225,6 +3279,7 @@ task llvm_emit_stmt_range(eid: word) -> void {
     llvm_loop_end_label = finish
     llvm_loop_cond_label = increment
     llvm_loop_word_cleanup_prefix = llvm_word_local_slots
+    llvm_loop_eventually_prefix = llvm_eventually_stack
     llvm_emit_block(array_get(ast_stmt_bodies, sid))
     ir_br(increment)
     ir_label(increment)
@@ -3245,6 +3300,7 @@ task llvm_emit_stmt_range(eid: word) -> void {
     llvm_loop_end_label = saved_end
     llvm_loop_cond_label = saved_cond
     llvm_loop_word_cleanup_prefix = saved_prefix
+    llvm_loop_eventually_prefix = saved_loop_eventually
 }
 
 task llvm_emit_stmt_counted_for(eid: word) -> void {
@@ -3255,6 +3311,7 @@ task llvm_emit_stmt_counted_for(eid: word) -> void {
     pilot saved_end = llvm_loop_end_label
     pilot saved_cond = llvm_loop_cond_label
     pilot saved_prefix = llvm_loop_word_cleanup_prefix
+    pilot saved_loop_eventually = llvm_loop_eventually_prefix
     llvm_emit_stmt(array_get(ast_stmt_else_bodies, sid))
     pilot serial = word_from_int(temp_reg_counter)
     temp_reg_counter += 1
@@ -3272,6 +3329,7 @@ task llvm_emit_stmt_counted_for(eid: word) -> void {
     llvm_loop_end_label = finish
     llvm_loop_cond_label = increment
     llvm_loop_word_cleanup_prefix = llvm_word_local_slots
+    llvm_loop_eventually_prefix = llvm_eventually_stack
     llvm_emit_block(array_get(ast_stmt_bodies, sid))
     ir_br(increment)
     ir_label(increment)
@@ -3284,6 +3342,7 @@ task llvm_emit_stmt_counted_for(eid: word) -> void {
     llvm_loop_end_label = saved_end
     llvm_loop_cond_label = saved_cond
     llvm_loop_word_cleanup_prefix = saved_prefix
+    llvm_loop_eventually_prefix = saved_loop_eventually
 }
 
 task llvm_emit_stmt_foreach(eid: word) -> void {
@@ -3297,6 +3356,7 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     pilot saved_end = llvm_loop_end_label
     pilot saved_cond = llvm_loop_cond_label
     pilot saved_prefix = llvm_loop_word_cleanup_prefix
+    pilot saved_loop_eventually = llvm_loop_eventually_prefix
     pilot receiver = llvm_emit_expr(receiver_id)
     pilot array_type = llvm_infer_expr_type(receiver_id)
     pilot element_type = array_type.substring(2, array_type.length() - 2)
@@ -3336,6 +3396,7 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     llvm_loop_end_label = finish
     llvm_loop_cond_label = increment
     llvm_loop_word_cleanup_prefix = iteration_prefix
+    llvm_loop_eventually_prefix = llvm_eventually_stack
     llvm_emit_block(array_get(ast_stmt_bodies, i))
     llvm_emit_word_local_cleanup_since(iteration_prefix, "")
     ir_br(increment)
@@ -3354,6 +3415,7 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     llvm_loop_end_label = saved_end
     llvm_loop_cond_label = saved_cond
     llvm_loop_word_cleanup_prefix = saved_prefix
+    llvm_loop_eventually_prefix = saved_loop_eventually
 }
 
 task llvm_emit_stmt_training_arc(eid: word) -> void {
@@ -3393,9 +3455,11 @@ task llvm_emit_stmt_training_arc(eid: word) -> void {
     pilot save_end = llvm_loop_end_label
     pilot save_cond = llvm_loop_cond_label
     pilot save_cleanup_prefix = llvm_loop_word_cleanup_prefix
+    pilot saved_loop_eventually = llvm_loop_eventually_prefix
     llvm_loop_end_label = l_end
     llvm_loop_cond_label = l_inc
     llvm_loop_word_cleanup_prefix = llvm_word_local_slots
+    llvm_loop_eventually_prefix = llvm_eventually_stack
 
     ir_label(l_body)
     llvm_emit_block(array_get(ast_stmt_bodies, i))
@@ -3413,6 +3477,7 @@ task llvm_emit_stmt_training_arc(eid: word) -> void {
     llvm_loop_end_label = save_end
     llvm_loop_cond_label = save_cond
     llvm_loop_word_cleanup_prefix = save_cleanup_prefix
+    llvm_loop_eventually_prefix = saved_loop_eventually
 }
 
 task llvm_emit_stmt_assign(eid: word) -> void {
@@ -3751,7 +3816,10 @@ task llvm_emit_stmt_when(eid: word) -> void {
                 pilot saved_case_types = llvm_var_types
                 pilot saved_case_map = llvm_var_reg_map
                 pilot saved_case_word_slots = llvm_word_local_slots
+                pilot saved_case_eventually = llvm_eventually_stack
                 llvm_emit_stmt(c_stmt)
+                if not eventually_stmt_leaves_scope(c_stmt) { llvm_emit_eventually_since(saved_case_eventually) }
+                llvm_eventually_stack = saved_case_eventually
                 llvm_emit_word_local_cleanup_since(saved_case_word_slots, "")
                 llvm_var_names = saved_case_names
                 llvm_var_types = saved_case_types
@@ -3808,6 +3876,8 @@ task llvm_emit_task(eid: word) -> void {
     llvm_var_reg_map = ""
     llvm_word_local_slots = ""
     llvm_loop_word_cleanup_prefix = ""
+    llvm_eventually_stack = ""
+    llvm_loop_eventually_prefix = ""
     pilot i = word_to_int(eid)
     pilot name_w: word = array_get(ast_stmt_names, i)
     pilot body_id_w: word = array_get(ast_stmt_bodies, i)
@@ -4397,6 +4467,8 @@ task emit_llvm_program() -> void {
         llvm_word_local_slots = ""
         llvm_current_word_params = ""
         llvm_loop_word_cleanup_prefix = ""
+        llvm_eventually_stack = ""
+        llvm_loop_eventually_prefix = ""
         llvm_cur_func_is_void = true
         ir_begin_function("void", "@__freak_generated_init_globals", 0, "__freak_generated_init_globals", 1)
         ir_label("entry")
@@ -4418,6 +4490,9 @@ task emit_llvm_program() -> void {
             }
             i += 1
         }
+        -- Top-level eventually bodies run when the script body finishes.
+        llvm_emit_eventually_since("")
+        llvm_eventually_stack = ""
         ir_ret_void()
         llvm_emit_integer_failure_block()
         ir_end_function()
@@ -4434,6 +4509,8 @@ task emit_llvm_program() -> void {
         llvm_word_local_slots = ""
         llvm_current_word_params = ""
         llvm_loop_word_cleanup_prefix = ""
+        llvm_eventually_stack = ""
+        llvm_loop_eventually_prefix = ""
         llvm_cur_func_is_void = true
         ir_begin_function("void", "@__freak_generated_top_level", 0, "__freak_generated_top_level", 1)
         ir_label("entry")
@@ -4453,6 +4530,9 @@ task emit_llvm_program() -> void {
             }
             i += 1
         }
+        -- Top-level eventually bodies run when the script body finishes.
+        llvm_emit_eventually_since("")
+        llvm_eventually_stack = ""
         ir_ret_void()
         llvm_emit_integer_failure_block()
         ir_end_function()

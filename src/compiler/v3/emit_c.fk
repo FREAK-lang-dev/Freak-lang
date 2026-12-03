@@ -417,6 +417,7 @@ task emit_c_foreach(id: word, name: word, receiver: word, body: word) -> void {
     pilot saved_vars = emt_var_count
     pilot saved_locals = tc_local_count
     pilot saved_loop = emt_loop_word_cleanup_base
+    pilot saved_loop_eventually = emt_loop_eventually_prefix
     pilot element_type = tc_list_element(tc_expr_type(word_to_int(receiver)))
     pilot code = emt_raw_type_code(element_type)
     pilot binder = "__freak_each_value_" + id
@@ -429,6 +430,7 @@ task emit_c_foreach(id: word, name: word, receiver: word, body: word) -> void {
     emit_c_get_named(recv, index, code, false, "")
     emit_line(";")
     emt_loop_word_cleanup_base = saved_vars
+    emt_loop_eventually_prefix = emt_eventually_stack
     emt_set_var_type_named(name, code, binder)
     tc_set_local(name, element_type)
     emit_block(body)
@@ -437,6 +439,7 @@ task emit_c_foreach(id: word, name: word, receiver: word, body: word) -> void {
     emt_var_count = saved_vars
     tc_local_count = saved_locals
     emt_loop_word_cleanup_base = saved_loop
+    emt_loop_eventually_prefix = saved_loop_eventually
 }
 
 -- Extern arguments borrow the values passed to them. Snapshot managed
@@ -446,6 +449,7 @@ task emit_c_range(id: word) -> void {
     pilot saved_vars = emt_var_count
     pilot saved_locals = tc_local_count
     pilot saved_loop = emt_loop_word_cleanup_base
+    pilot saved_loop_eventually = emt_loop_eventually_prefix
     pilot lower = "__freak_range_start_" + id
     pilot upper = "__freak_range_end_" + id
     pilot step = "__freak_range_step_" + id
@@ -467,11 +471,13 @@ task emit_c_range(id: word) -> void {
     emt_set_var_type_named(name, "i", binder)
     tc_set_local(name, "int")
     emt_loop_word_cleanup_base = saved_vars
+    emt_loop_eventually_prefix = emt_eventually_stack
     emit_block(array_get(ast_stmt_bodies, sid))
     emit_line("\} \}")
     emt_var_count = saved_vars
     tc_local_count = saved_locals
     emt_loop_word_cleanup_base = saved_loop
+    emt_loop_eventually_prefix = saved_loop_eventually
 }
 
 task emit_c_counted_for(id: word) -> void {
@@ -479,6 +485,7 @@ task emit_c_counted_for(id: word) -> void {
     pilot saved_vars = emt_var_count
     pilot saved_locals = tc_local_count
     pilot saved_loop = emt_loop_word_cleanup_base
+    pilot saved_loop_eventually = emt_loop_eventually_prefix
     emit_line("\{")
     emit_stmt(array_get(ast_stmt_else_bodies, sid))
     emit("for (; ") emit_expr(array_get(ast_stmt_exprs, sid)) emit("; ")
@@ -487,11 +494,13 @@ task emit_c_counted_for(id: word) -> void {
     emit("(\{ ") emit_stmt(array_get(ast_stmt_extras, sid)) emit("\})")
     emit_line(") \{")
     emt_loop_word_cleanup_base = emt_var_count
+    emt_loop_eventually_prefix = emt_eventually_stack
     emit_block(array_get(ast_stmt_bodies, sid))
     emit_line("\} \}")
     emt_var_count = saved_vars
     tc_local_count = saved_locals
     emt_loop_word_cleanup_base = saved_loop
+    emt_loop_eventually_prefix = saved_loop_eventually
 }
 
 task c_args_have_handles(args: word) -> bool {
@@ -1644,20 +1653,32 @@ task emit_c_unaryop(val: word, left: word) -> void {
 task emit_block(block: word) -> void {
     pilot saved_var_count = emt_var_count
     pilot saved_tc_local_count = tc_local_count
+    pilot saved_eventually = emt_eventually_stack
     pilot i = 0
     pilot slen = block.length()
     pilot cur_id = ""
+    pilot last_id = ""
     repeat slen times {
         pilot c = block.char_at(i)
         if c == "," {
-            if cur_id != "" { emit_stmt(cur_id) }
+            if cur_id != "" {
+                emit_stmt(cur_id)
+                last_id = cur_id
+            }
             cur_id = ""
         } else {
             cur_id = cur_id + c
         }
         i += 1
     }
-    if cur_id != "" { emit_stmt(cur_id) }
+    if cur_id != "" {
+        emit_stmt(cur_id)
+        last_id = cur_id
+    }
+    -- Falling off the end of the block leaves its scope: run its pending
+    -- eventually bodies before its locals are released.
+    if not eventually_stmt_leaves_scope(last_id) { emit_c_eventually_since(saved_eventually) }
+    emt_eventually_stack = saved_eventually
     emit_word_local_cleanup_range(saved_var_count, "")
     emt_var_count = saved_var_count
     tc_local_count = saved_tc_local_count
@@ -1739,6 +1760,51 @@ task emit_current_word_param_cleanup(skip_name: word) -> void {
     }
 }
 
+-- True when control cannot fall off the end of this statement, so the
+-- enclosing scope's eventually bodies were already emitted on its exit path.
+task eventually_stmt_leaves_scope(stmt_id: word) -> bool {
+    if stmt_id == "" or stmt_id.starts_with("-") { give back false }
+    pilot kind: word = array_get(ast_stmt_kinds, word_to_int(stmt_id))
+    give back kind == STMT_GIVE_BACK or kind == STMT_BREAK or kind == STMT_CONTINUE
+}
+
+-- `eventually` bodies are registered where they are written and emitted at
+-- every exit from their scope: block fall-through, give back (after the return
+-- value is computed), and break/continue out of an enclosing loop. Bodies run
+-- newest first. The checker rejects give back/break/continue that would leave
+-- an eventually body, so emitting a body never re-enters this stack.
+task emit_c_eventually_since(prefix: word) -> void {
+    pilot pending: word = emt_eventually_stack.substring(prefix.length(), emt_eventually_stack.length() - prefix.length())
+    pilot newest_first = ""
+    pilot current = ""
+    pilot i = 0
+    repeat pending.length() times {
+        pilot ch = pending.char_at(i)
+        if ch == "|" {
+            if current != "" { newest_first = current + "|" + newest_first }
+            current = ""
+        } else { current = current + ch }
+        i += 1
+    }
+    current = ""
+    i = 0
+    repeat newest_first.length() times {
+        pilot ch = newest_first.char_at(i)
+        if ch == "|" {
+            if current != "" {
+                pilot body: word = array_get(ast_stmt_bodies, word_to_int(current))
+                if body.length() > 0 {
+                    emit_line("\{ /* eventually */")
+                    emit_block(body)
+                    emit_line("\}")
+                }
+            }
+            current = ""
+        } else { current = current + ch }
+        i += 1
+    }
+}
+
 task emit_word_local_cleanup_range(start_index: int, skip_c_name: word) -> void {
     pilot i = emt_var_count - 1
     repeat until i < start_index {
@@ -1802,6 +1868,7 @@ task emit_stmt(eid: word) -> void {
             emit("\{ int64_t __freak_return_value = ")
             emit_c_owned(expr_id_w)
             emit_line(";")
+            emit_c_eventually_since("")
             emit_word_local_cleanup_range(emt_current_word_local_base, "")
             emit_current_word_param_cleanup("")
             emit_line("return __freak_return_value; \}")
@@ -1825,6 +1892,7 @@ task emit_stmt(eid: word) -> void {
             if return_kind == EXPR_IDENT and not emt_active_binding_is_word_param(return_name) and not emt_active_binding_is_global(return_name) {
                 skip_local_c_name = emt_get_var_c_name(return_name)
             }
+            emit_c_eventually_since("")
             emit_word_local_cleanup_range(emt_current_word_local_base, skip_local_c_name)
             emit_current_word_param_cleanup(skip_name)
             emit_line("return __freak_return_value; \}")
@@ -1835,10 +1903,12 @@ task emit_stmt(eid: word) -> void {
             emit("\{ " + return_ctype + " __freak_return_value = ")
             emit_expr(expr_id_w)
             emit_line(";")
+            emit_c_eventually_since("")
             emit_word_local_cleanup_range(emt_current_word_local_base, "")
             emit_current_word_param_cleanup("")
             emit_line("return __freak_return_value; \}")
         } else {
+            emit_c_eventually_since("")
             emit_word_local_cleanup_range(emt_current_word_local_base, "")
             emit_current_word_param_cleanup("")
             emit_line("return;")
@@ -1864,7 +1934,9 @@ task emit_stmt(eid: word) -> void {
     if kind == STMT_FOR { emit_c_counted_for(eid) give back }
     if kind == STMT_REPEAT {
         pilot saved_loop_cleanup_base = emt_loop_word_cleanup_base
+        pilot saved_loop_eventually = emt_loop_eventually_prefix
         emt_loop_word_cleanup_base = emt_var_count
+        emt_loop_eventually_prefix = emt_eventually_stack
         if name_w == "until" or name_w == "while" {
             if name_w == "until" { emit("while (!(") }
             else { emit("while ((") }
@@ -1895,11 +1967,14 @@ task emit_stmt(eid: word) -> void {
             emit_line("\}")
         }
         emt_loop_word_cleanup_base = saved_loop_cleanup_base
+        emt_loop_eventually_prefix = saved_loop_eventually
         give back
     }
     if kind == STMT_TRAINING_ARC {
         pilot saved_loop_cleanup_base = emt_loop_word_cleanup_base
+        pilot saved_loop_eventually = emt_loop_eventually_prefix
         emt_loop_word_cleanup_base = emt_var_count
+        emt_loop_eventually_prefix = emt_eventually_stack
         pilot max_id_w: word = array_get(ast_stmt_extras, i)
         pilot arc_limit = "__freak_arc_limit_" + eid
         emit("\{ int64_t " + arc_limit + " = ")
@@ -1914,6 +1989,7 @@ task emit_stmt(eid: word) -> void {
         emit_line("\}")
         emit_line("\}")
         emt_loop_word_cleanup_base = saved_loop_cleanup_base
+        emt_loop_eventually_prefix = saved_loop_eventually
         give back
     }
     if kind == STMT_WHEN {
@@ -2037,19 +2113,20 @@ task emit_stmt(eid: word) -> void {
         give back
     }
     if kind == STMT_BREAK {
+        emit_c_eventually_since(emt_loop_eventually_prefix)
         if emt_loop_word_cleanup_base >= 0 { emit_word_local_cleanup_range(emt_loop_word_cleanup_base, "") }
         emit_line("break;")
         give back
     }
     if kind == STMT_CONTINUE {
+        emit_c_eventually_since(emt_loop_eventually_prefix)
         if emt_loop_word_cleanup_base >= 0 { emit_word_local_cleanup_range(emt_loop_word_cleanup_base, "") }
         emit_line("continue;")
         give back
     }
     if kind == STMT_EVENTUALLY {
-        emit_line("/* eventually */")
-        pilot ev_body_w: word = array_get(ast_stmt_bodies, i)
-        if ev_body_w.length() > 0 { emit_block(ev_body_w) }
+        -- Deferred: emitted at each exit from the enclosing scope.
+        emt_eventually_stack = emt_eventually_stack + eid + "|"
         give back
     }
 }
@@ -2206,7 +2283,10 @@ task emit_stmt_when(eid: word) -> void {
                     emit_line("\{")
                     pilot saved_case_vars = emt_var_count
                     pilot saved_case_tc_locals = tc_local_count
+                    pilot saved_case_eventually = emt_eventually_stack
                     emit_stmt(c_stmt)
+                    if not eventually_stmt_leaves_scope(c_stmt) { emit_c_eventually_since(saved_case_eventually) }
+                    emt_eventually_stack = saved_case_eventually
                     emit_word_local_cleanup_range(saved_case_vars, "")
                     emt_var_count = saved_case_vars
                     tc_local_count = saved_case_tc_locals
@@ -2234,7 +2314,10 @@ task emit_stmt_when(eid: word) -> void {
                     }
                     pilot saved_case_vars = emt_var_count
                     pilot saved_case_tc_locals = tc_local_count
+                    pilot saved_case_eventually = emt_eventually_stack
                     emit_stmt(c_stmt)
+                    if not eventually_stmt_leaves_scope(c_stmt) { emit_c_eventually_since(saved_case_eventually) }
+                    emt_eventually_stack = saved_case_eventually
                     emit_word_local_cleanup_range(saved_case_vars, "")
                     emt_var_count = saved_case_vars
                     tc_local_count = saved_case_tc_locals
@@ -2317,6 +2400,8 @@ task emit_task(eid: word) -> void {
     emt_current_return_type = returns_w
     emit_site_task = index_site_task_name(i)
     emt_loop_word_cleanup_base = 0 - 1
+    emt_eventually_stack = ""
+    emt_loop_eventually_prefix = ""
 
     pilot c_ret = c_ret_type(returns_w)
     pilot c_params = "void"
@@ -2680,6 +2765,8 @@ task emit_c_program() -> void {
         emit_line("void __freak_generated_top_level(void) \{")
     }
     emt_reset_local_types()
+    emt_eventually_stack = ""
+    emt_loop_eventually_prefix = ""
     tc_reset_locals()
 
     -- Script programs execute root statements in source order. Programs with
@@ -2692,6 +2779,9 @@ task emit_c_program() -> void {
         else if (not has_user_main or v35_bootstrap_compat) and kind != STMT_TASK and kind != STMT_SHAPE and kind != STMT_IMPL and kind != STMT_EXTERN { emit_stmt(cur_id) }
         i += 1
     }
+    -- Top-level eventually bodies run when the script body finishes.
+    emit_c_eventually_since("")
+    emt_eventually_stack = ""
     emit_line("\}")
 
     -- C main entry point
