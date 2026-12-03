@@ -2798,12 +2798,60 @@ task tc_when_case_shadowed(previous: int, current: int, target_type: word) -> bo
     give back previous_number == current_number
 }
 
-task tc_validate_when_cases(cases: word, target_type: word, line: int, source_file: word) -> void {
-    pilot count = tc_arg_count(cases)
-    pilot wildcard_seen = false
+-- Record exact-equality literals in a local open-addressed table. A full
+-- key comparison resolves checksum collisions. Returning the previous count
+-- preserves one diagnostic for each matching earlier arm.
+task tc_when_record_exact(keys: int, counts: int, key: word, capacity: int) -> int {
+    pilot hash: int = key.checksum()
+    pilot at = hash % capacity
+    if at < 0 { at += capacity }
+    repeat until false {
+        pilot existing: word = array_get(keys, at)
+        if existing == "" {
+            array_set(keys, at, key)
+            array_set(counts, at, "1")
+            give back 0
+        }
+        if existing == key {
+            pilot previous = word_to_int(array_get(counts, at))
+            array_set(counts, at, word_from_int(previous + 1))
+            give back previous
+        }
+        at = (at + 1) % capacity
+    }
+    give back 0
+}
+
+task tc_when_shadow_count(prior_ids: int, case_id: int, target_type: word) -> int {
+    pilot duplicates = 0
     pilot i = 0
-    repeat count times {
-        pilot item = tc_list_item(cases, i)
+    repeat array_len(prior_ids) times {
+        if tc_when_case_shadowed(word_to_int(array_get(prior_ids, i)), case_id, target_type) { duplicates += 1 }
+        i += 1
+    }
+    give back duplicates
+}
+
+task tc_validate_when_cases(cases: word, target_type: word, line: int, source_file: word) -> void {
+    if cases == "" { give back }
+    pilot wildcard_seen = false
+    -- At most one unique key per arm, keeping the table below half full.
+    pilot capacity = tc_arg_count(cases) * 2 + 1
+    pilot keys = array_new()
+    pilot counts = array_new()
+    pilot numeric_ids = array_new()
+    pilot float_ids = array_new()
+    repeat capacity times {
+        array_push(keys, "")
+        array_push(counts, "0")
+    }
+    pilot end = cases.length()
+    pilot at = 0
+    repeat until at >= end {
+        pilot start = at
+        repeat until at >= end or cases.char_at(at) == "," { at += 1 }
+        pilot item = cases.substring(start, at - start)
+        at += 1
         pilot case_expr = tc_case_expr_part(item)
         pilot stmt_text = tc_case_stmt_part(item)
         pilot saved_local_count = tc_local_count
@@ -2821,27 +2869,44 @@ task tc_validate_when_cases(cases: word, target_type: word, line: int, source_fi
             case_line = word_to_int(array_get(ast_expr_lines, case_id))
             pilot case_file: word = array_get(ast_expr_files, case_id)
             pilot case_type = tc_expr_type(case_id)
-            if not tc_when_case_is_literal(case_id) {
+            pilot is_literal = tc_when_case_is_literal(case_id)
+            if not is_literal {
                 tc_diag("when case must be a literal or '_'", case_line, case_file)
             }
             if target_type != "" and case_type != "" and not tc_types_equality_compatible(target_type, case_type) {
                 tc_diag("when case type " + case_type + " does not match target type " + target_type, case_line, case_file)
             }
-            pilot previous_index = 0
-            repeat i times {
-                pilot previous_expr = tc_case_expr_part(tc_list_item(cases, previous_index))
-                if previous_expr != "" and previous_expr != "-1" and tc_when_case_shadowed(word_to_int(previous_expr), case_id, target_type) {
+            if is_literal {
+                pilot duplicates = 0
+                if case_type == "word" {
+                    duplicates = tc_when_record_exact(keys, counts, "w:" + tc_when_word_key(array_get(ast_expr_vals, case_id)), capacity)
+                } else if case_type == "bool" {
+                    duplicates = tc_when_record_exact(keys, counts, "b:" + array_get(ast_expr_vals, case_id), capacity)
+                } else if case_type == "int" and target_type != "num" {
+                    duplicates = tc_when_record_exact(keys, counts, "i:" + tc_when_integer_key(case_id), capacity)
+                    -- An earlier float can still cover this exact integer.
+                    duplicates += tc_when_shadow_count(float_ids, case_id, target_type)
+                } else if tc_is_numeric(case_type) {
+                    -- Keep the original directional comparison for floats
+                    -- and for integer arms compared against a num target.
+                    duplicates = tc_when_shadow_count(numeric_ids, case_id, target_type)
+                }
+                if tc_is_numeric(case_type) { array_push(numeric_ids, case_expr) }
+                if case_type == "num" { array_push(float_ids, case_expr) }
+                repeat duplicates times {
                     tc_diag("when arm duplicates or is shadowed by an earlier literal", case_line, case_file)
                 }
-                previous_index += 1
             }
         }
         if stmt_text != "" { tc_validate_stmt(word_to_int(stmt_text)) }
         tc_direct_top_stmt = saved_top
         tc_local_count = saved_local_count
         tc_local_scope_start = saved_scope_start
-        i += 1
     }
+    array_release(float_ids)
+    array_release(numeric_ids)
+    array_release(counts)
+    array_release(keys)
 }
 
 task tc_validate_block_scoped(block: word, nested_scope: bool) -> void {

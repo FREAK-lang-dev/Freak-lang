@@ -941,12 +941,19 @@ task pb_bind_stmt(unit: int, stmt: int, top: bool) -> void {
         pb_local(array_get(ast_task_returns, stmt)) pb_bind_block(unit, otherwise) pb_local_count = saved
     } else if kind == STMT_WHEN {
         pb_bind_expr(unit, word_to_int(expr))
-        pilot i = 0
-        repeat until i >= tc_arg_count(body) {
-            pilot item = tc_list_item(body, i) pilot split = pb_find(item, ":")
+        -- The parser encodes each arm as expr:stmt with one comma separator.
+        -- Bind in order without recounting and indexing the whole arm list.
+        pilot end = body.length()
+        pilot at = 0
+        repeat until at >= end {
+            pilot start = at
+            repeat until at >= end or body.char_at(at) == "," { at += 1 }
+            pilot item = body.substring(start, at - start)
+            pilot split = pb_find(item, ":")
             pb_bind_expr(unit, word_to_int(item.substring(0, split)))
             pb_bind_stmt(unit, word_to_int(item.substring(split + 1, item.length() - split - 1)), false)
-            pb_local_count = saved i += 1
+            pb_local_count = saved
+            at += 1
         }
     } else {
         if expr != "" { pb_bind_expr(unit, word_to_int(expr)) }
