@@ -162,11 +162,11 @@ task cli_ib_prepare(src_file: word, target: word, opt: word, lto: word, cross: w
 
 -- Emit the LLVM module for the current compilation. The shadow .ll at
 -- out_file is always written; the object is produced when requested.
-task cli_ib_emit() -> void {
+task cli_ib_emit() -> bool {
     if not cli_ib_request {
-        emit_llvm_program()
+        if not emit_llvm_program() { give back false }
         cli_ib_trace()
-        give back
+        give back true
     }
     cli_ib_request = false
     pilot status = emit_llvm_program_builder(cli_ib_request_path, 0, cli_ib_target_spec, cli_ib_opt)
@@ -174,19 +174,21 @@ task cli_ib_emit() -> void {
         cli_ib_object = cli_ib_request_path
         cli_ib_last = "irbuilder"
         cli_ib_trace()
-        give back
+        give back true
     }
+    if status == 0 - 2 { give back false }
     cli_delete_derived_artifact(cli_ib_request_path)
     if status == 0 {
         cli_ib_last = "text (lowering without a builder form: " + llvm_builder_fallback_line.trim() + ")"
         cli_ib_trace()
-        give back
+        give back true
     }
     pilot reason = freak_ib2_error()
     cli_ib_last = "text (IRBuilder: " + reason + ")"
     -- Trace here too, so the differential gate sees a bridge error as one.
     cli_ib_trace()
     say "  " + C_BYELLOW + SYM_RING + C_RESET + C_DIM + " IRBuilder stumbled, building from textual IR instead: " + reason + C_RESET
+    give back true
 }
 
 -- Label for the emit step: shows which LLVM path produced the module.
