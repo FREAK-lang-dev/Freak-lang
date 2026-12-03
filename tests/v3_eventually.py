@@ -118,7 +118,10 @@ task swap_word() -> word {
 }
 
 task swap_param(p: word) -> word {
-    eventually { say "param was {p}" }
+    eventually {
+        say "param was {p}"
+        p = "changed" + "!"
+    }
     give back p
 }
 
