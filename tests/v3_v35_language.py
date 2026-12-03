@@ -326,6 +326,27 @@ CASCADE = {
         ("used as a value name",),
         3,
     ),
+    # A first use inside braces is reported, and so is what follows it.
+    "keyword_interpolation_fresh_suffix_error": (
+        'task main() {\n    say "{result 123}"\n}\n',
+        ("so it can't be used as a value name", "unexpected number '123' inside interpolation"),
+        (),
+        3,
+    ),
+    # A rejected task name used as a call: its arguments are read, not stray.
+    "keyword_call_in_interpolation": (
+        'task result() -> int {\n    give back 1\n}\ntask main() {\n    say "{result()}"\n}\n',
+        ("so it can't be used as a task name",),
+        ("inside interpolation", "unsupported interpolation expression", "used as a value name"),
+        1,
+    ),
+    # A local rejected in one task does not hide a mistake in another.
+    "keyword_suppression_is_scoped": (
+        'task first() {\n    pilot result = 1\n}\ntask main() {\n    say result\n}\n',
+        ("so it can't be used as a binding name", "so it can't be used as a value name"),
+        (),
+        2,
+    ),
 }
 
 FAULT = {

@@ -334,9 +334,10 @@ task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin
     }
     parse_idx = 0
     pilot expr_id = parse_expr()
-    -- A rejected name that was already reported consumes silently; anything
-    -- left after it still gets its own diagnostic.
-    if not parser_at_eof() and error_count == errors_before {
+    -- A reserved name inside the braces has its own diagnostic (or had one
+    -- already); anything left after it still gets its own.
+    pilot keyword_errors_only = error_count - errors_before == parser_keyword_name_diags - keyword_diags_before
+    if not parser_at_eof() and keyword_errors_only {
         diag_error("unexpected " + friendly_tok(cur_tok_type(), cur_tok_val()) + " inside interpolation", "an interpolation holds one expression")
     }
     -- A reserved name inside the braces already has its own diagnostic;
@@ -619,6 +620,19 @@ task parse_primary() -> int {
             parser_diag_keyword_name(tval, "value name")
         }
         advance_tok()
+        -- `result(...)`: the name is the mistake; read its arguments so they
+        -- are not reported as stray tokens, and still check each one.
+        if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "(" {
+            advance_tok()
+            pilot cfin = false
+            if match_tok(TOK_PUNCT, ")") { cfin = true }
+            repeat until cfin {
+                pilot ignored_arg = parse_expr()
+                if match_tok(TOK_PUNCT, ")") { cfin = true }
+                else if parser_at_eof() { cfin = true }
+                else { expect_tok(TOK_PUNCT, ",") }
+            }
+        }
         give back 0 - 1
     }
     diag_error("unexpected " + friendly_tok(ttype, tval) + " — this token cannot start an expression", "")
@@ -976,6 +990,8 @@ task parse_block() -> word {
     pilot opener_col = 1
     if parse_idx >= 0 and parse_idx < tokens_count { opener_col = word_to_int(array_get(tok_cols, parse_idx)) }
     expect_tok(TOK_PUNCT, "{")
+    -- A name rejected inside this block stops being suppressed when it ends.
+    pilot outer_rejected_names = parser_rejected_keyword_names
     pilot block = ""
     pilot fin = false
     pilot is_first = true
@@ -997,6 +1013,7 @@ task parse_block() -> word {
             if match_tok(TOK_PUNCT, "}") { fin = true }
         }
     }
+    parser_rejected_keyword_names = outer_rejected_names
     give back block
 }
 
@@ -1967,6 +1984,8 @@ task parse_extern() -> int {
 task parse_task_def() -> int {
     pilot stmt_line = current_source_location()
     pilot name = parser_take_ident("task name")
+    -- Rejected parameter names belong to this task only.
+    pilot outer_rejected_names = parser_rejected_keyword_names
     pilot params_file = current_source_file()
     pilot params_line = word_to_int(current_source_line())
     pilot params_col = current_source_col()
@@ -1977,6 +1996,7 @@ task parse_task_def() -> int {
         ret_type = parser_take_type("task return type")
     }
     pilot body_id = parse_block()
+    parser_rejected_keyword_names = outer_rejected_names
     give back alloc_stmt(STMT_TASK, name, "", body_id, "", "", params, ret_type, stmt_line)
 }
 
