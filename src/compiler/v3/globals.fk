@@ -13,6 +13,10 @@ pilot FREAK_V3_ABI = "freak-v3-abi-1"
 pilot FREAK_V3_RUNTIME_API = "freak-v3-runtime-api-8"
 pilot FREAK_V3_STD_API = "freak-v3-std-api-1"
 
+-- Explicit standalone runtime producer only. Application paths never set it.
+pilot runtime_library_mode = false
+pilot r2f_module_checked = false
+
 -- ===================== TOKENS ======================================
 pilot TOK_EOF = "0"
 pilot TOK_IDENT = "1"

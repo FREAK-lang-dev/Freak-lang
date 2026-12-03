@@ -1,0 +1,74 @@
+-- Public standalone ABI-1 driver. Neither payload lookup nor tool execution
+-- consults the current project's build configuration.
+task cli_runtime_library() -> int {
+    pilot count = process::args_count()
+    pilot verb = process::arg(2)
+    if count == 2 or verb == "help" or verb == "--help" or verb == "-h" {
+        say "Usage: freak runtime compile -o OUTPUT.o|OUTPUT.a [options] INPUT.fk ..."
+        say "Checked standalone Linux x86-64 objects and static libraries (ABI-1)."
+        say "Requires system Python 3; run 'freak runtime compile --help' for backend options."
+        give back 0
+    }
+    if verb != "compile" {
+        say "Unknown runtime command: " + verb + " (see: freak runtime --help)"
+        give back 2
+    }
+    if process::platform_name() != "linux" {
+        say "freak runtime compile supports Linux x86-64 only."
+        give back 2
+    }
+
+    -- Match runtime payload precedence, without a current-directory fallback
+    -- for executable helpers. An explicit or adjacent root is authoritative.
+    pilot runtime_dir = ""
+    pilot install_home = process::env("FREAK_HOME")
+    if install_home != "" {
+        runtime_dir = cli_host_path_join(install_home, "runtime")
+    } else {
+        pilot repo = cli_executable_repo_root()
+        if repo != "" {
+            runtime_dir = cli_host_path_join(repo, "freakc/runtime")
+        } else {
+            install_home = cli_executable_payload_home()
+            if install_home == "" { install_home = cli_default_payload_home() }
+            if install_home != "" { runtime_dir = cli_host_path_join(install_home, "runtime") }
+        }
+    }
+    if runtime_dir == "" {
+        say "freak runtime compile: no trusted runtime payload found beside the compiler or in FREAK_HOME."
+        give back 2
+    }
+    pilot script = cli_host_path_join(runtime_dir, "runtime2freak/runtime_library.py")
+    if not fs::exists(script) or not fs::exists(cli_host_path_join(runtime_dir, "runtime2freak/admit.py")) {
+        say "freak runtime compile: standalone support files are missing from " + runtime_dir
+        give back 2
+    }
+    pilot python = "/usr/bin/python3"
+    if not fs::exists(python) {
+        say "freak runtime compile: system Python 3.10+ is required at /usr/bin/python3."
+        give back 2
+    }
+    pilot executable = cli_executable_path()
+    if executable == "" {
+        say "freak runtime compile: could not resolve the running compiler."
+        give back 2
+    }
+    pilot command = process::command_new(python)
+    process::command_arg(command, "-I")
+    process::command_arg(command, "-S")
+    process::command_arg(command, "-B")
+    process::command_arg(command, script)
+    process::command_arg(command, executable)
+    pilot index = 3
+    repeat until index >= count {
+        process::command_arg(command, process::arg(index))
+        index += 1
+    }
+    pilot status = process::command_run_inherit(command, 0)
+    pilot code = 2
+    if status == 2 { code = process::command_exit_code(command) }
+    else if status == 4 { code = 128 + process::command_signal(command) }
+    else { say "freak runtime compile: could not launch system Python: " + process::command_error(command) }
+    process::command_release(command)
+    give back code
+}

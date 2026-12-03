@@ -264,6 +264,10 @@ Hello, world!
 Your mission has begun.
 ```
 
+For standalone Linux x86-64 objects and static libraries, see
+[`freak runtime compile`](docs/runtime-library.md). This opt-in command does not
+change normal application builds.
+
 ### Something real: typed lists
 
 ```rust

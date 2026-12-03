@@ -2737,7 +2737,75 @@ task emit_extern_decl(eid: word) -> void {
 
 -- ===================== PROGRAM EMIT ==================================
 
+-- Standalone ABI-1 uses only approved declarations and expressions. Do not
+-- route its pointers through the ordinary V3 raw-i64 extern bridge.
+task r2f_c_params(params: word) -> word {
+    if params == "" { give back "void" }
+    pilot rendered = ""
+    pilot i = 0
+    repeat tc_arg_count(params) times {
+        if i > 0 { rendered = rendered + ", " }
+        if r2f_param_abi(tc_param_type_at(params, i)) == "opaque_const_ptr" {
+            rendered = rendered + "const void *"
+        } else { rendered = rendered + "int64_t " }
+        rendered = rendered + "__freak_r2f_p" + word_from_int(i)
+        i += 1
+    }
+    give back rendered
+}
+
+task r2f_c_expr(eid: int, params: word) -> word {
+    pilot kind: word = array_get(ast_expr_kinds, eid)
+    pilot value: word = array_get(ast_expr_vals, eid)
+    if kind == EXPR_INT { give back "INT64_C(" + value + ")" }
+    if kind == EXPR_IDENT { give back "__freak_r2f_p" + word_from_int(r2f_parameter_index(params, value)) }
+    if kind == EXPR_CALL {
+        pilot args: word = array_get(ast_expr_lefts, eid)
+        pilot rendered = value + "("
+        pilot i = 0
+        repeat tc_arg_count(args) times {
+            if i > 0 { rendered = rendered + ", " }
+            rendered = rendered + r2f_c_expr(tc_arg_at(args, i), params)
+            i += 1
+        }
+        give back rendered + ")"
+    }
+    -- Only a validated, pure int bitwise expression can reach this branch.
+    -- No operand has side effects. Preserve V3's low-six-bit shift count and
+    -- SysV x86-64 GCC/Clang's two's-complement arithmetic right shift.
+    pilot left = r2f_c_expr(word_to_int(array_get(ast_expr_lefts, eid)), params)
+    pilot right = r2f_c_expr(word_to_int(array_get(ast_expr_rights, eid)), params)
+    if value == "<<" { give back "((int64_t)((uint64_t)(" + left + ") << ((" + right + ") & 63)))" }
+    if value == ">>" { give back "((" + left + ") >> ((" + right + ") & 63))" }
+    give back "(" + left + " " + value + " " + right + ")"
+}
+
+task r2f_emit_c_module() -> void {
+    if not r2f_module_checked { process::exit(1) }
+    pilot text = "#include <stdint.h>\n\n"
+    pilot i = 0
+    repeat array_len(ast_top_stmts) times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if array_get(ast_stmt_kinds, sid) == STMT_EXTERN {
+            text = text + "extern int64_t " + array_get(ast_stmt_names, sid) + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n"
+        }
+        i += 1
+    }
+    i = 0
+    repeat array_len(ast_top_stmts) times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if array_get(ast_stmt_kinds, sid) == STMT_TASK {
+            pilot params: word = array_get(ast_task_params, sid)
+            text = text + "\nint64_t " + array_get(ast_stmt_names, sid) + "(" + r2f_c_params(params) + ") \{\n"
+            text = text + "    return " + r2f_c_expr(r2f_return_expr(sid), params) + ";\n\}\n"
+        }
+        i += 1
+    }
+    fs::write(out_file, text)
+}
+
 task emit_c_program() -> void {
+    if runtime_library_mode { r2f_emit_c_module() give back }
     if v35_bootstrap_compat { emit_c_batch_begin() }
     array_release(emt_c_word_observer_states)
     emt_c_word_observer_states = array_new()

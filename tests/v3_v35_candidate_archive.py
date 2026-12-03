@@ -112,7 +112,9 @@ def main() -> int:
             for line in files["SHA256SUMS"].decode().splitlines():
                 expected, name = line.split("  ", 1)
                 assert digest(files[name]) == expected
-            assert not any(name.endswith((".py", ".pyc", ".pyo")) or ".git/" in name for name in files)
+            helpers = {"runtime/runtime2freak/admit.py", "runtime/runtime2freak/runtime_library.py"}
+            assert {name for name in files if name.lower().endswith((".py", ".pyc", ".pyo"))} == helpers
+            assert not any(".git/" in name for name in files)
             checks.append("deterministic exact-manifest " + suffix[1:] + " with reviewable byte provenance")
             env = {**os.environ, "FREAK_HOME": str(extracted), "FREAK_CLANG": str(clang), "NO_COLOR": "1"}
             env.pop("FREAK_DOCTOR_INSTALL_COMMAND", None)
@@ -213,6 +215,7 @@ def main() -> int:
             ("casefold metadata alias", b"VERSION|BUILD-INFO.JSON\n", b"aliases candidate metadata"),
             ("file-directory conflict", b"VERSION|runtime\n", b"both a file and a directory"),
             ("hidden Python compiler", b"VERSION|runtime/compiler.py\n", b"Python compiler/runtime"),
+            ("extra standalone Python helper", b"VERSION|runtime/runtime2freak/other.py\n", b"Python compiler/runtime"),
         ):
             distribution.write_bytes(original_manifest + row)
             bad = dict(fixture_record, all_inputs_before=dict(fixture_record["all_inputs_before"]),

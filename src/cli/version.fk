@@ -291,6 +291,7 @@ task cli_show_help() -> void {
 
     say "  Bootstrap: freak bootstrap-v4 --source=V4_ROOT --output=NEW_DIRECTORY [--locked]"
     say "  Alias: freak bootstrap --v4 (same options); host target only."
+    say "  Standalone libraries: freak runtime compile --help (Linux x86-64)."
     say "  V4 preview: freak v4 check|emit|build FILE.fk [--output=ABS] (bundled in release archives)."
     say "  Language server: freak lsp (stdio; runs the bundled v4/freak-lsp)."
     say ""

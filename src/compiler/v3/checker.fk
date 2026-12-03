@@ -882,7 +882,7 @@ task bc_register_task_params(params: word) -> void {
         if c == "," {
             if cur_name != "" {
                 pilot k: word = "owned"
-                if bc_is_copy_type(cur_type) { k = "copy" }
+                if bc_is_copy_type(cur_type) or (runtime_library_mode and cur_type == "opaque_const_ptr") { k = "copy" }
                 else if cur_type == "ByteBuffer" { k = "byte_buffer" }
                 bc_push_sym(cur_name, k, "1")
             }
@@ -898,7 +898,7 @@ task bc_register_task_params(params: word) -> void {
     }
     if cur_name != "" {
         pilot k2: word = "owned"
-        if bc_is_copy_type(cur_type) { k2 = "copy" }
+        if bc_is_copy_type(cur_type) or (runtime_library_mode and cur_type == "opaque_const_ptr") { k2 = "copy" }
         else if cur_type == "ByteBuffer" { k2 = "byte_buffer" }
         bc_push_sym(cur_name, k2, "1")
     }
@@ -2582,7 +2582,7 @@ task tc_validate_callable_signature(stmt_id: int) -> void {
     repeat param_count times {
         pilot param_name = tc_param_name_at(params, i)
         pilot param_type = tc_param_type_at(params, i)
-        if not tc_is_known_value_type(param_type) {
+        if not tc_is_known_value_type(param_type) and not (runtime_library_mode and param_type == "opaque_const_ptr") {
             tc_diag("parameter '" + param_name + "' of '" + name + "' has unknown or non-value type '" + param_type + "'", line, source_file)
         }
         pilot prior = 0
@@ -3839,7 +3839,325 @@ task tc_validate_stmt(stmt_id: int) -> void {
     }
 }
 
+-- ===================== STANDALONE RUNTIME ABI-1 ==========================
+-- This deliberately closed subset is checked *before* general semantic
+-- validation. An opaque const pointer has no expression type conversion,
+-- construction or storage path here: only an original parameter identifier
+-- can occupy a pointer operand of an exact direct extern call. Neither source
+-- type nor ABI carrier is exposed to ordinary application codegen.
+
+task r2f_param_abi(source_type: word) -> word {
+    if source_type == "int" { give back "i64" }
+    if source_type == "opaque_const_ptr" { give back "opaque_const_ptr" }
+    give back ""
+}
+
+task r2f_parameter_index(params: word, name: word) -> int {
+    pilot i = 0
+    repeat tc_arg_count(params) times {
+        if tc_param_name_at(params, i) == name { give back i }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+task r2f_symbol_allowed(name: word) -> bool {
+    if not name.starts_with("r2f_") or name.length() <= 4 or name.length() > 80 { give back false }
+    pilot i = 4
+    repeat until i >= name.length() {
+        if not is_alnum_ext(name.char_at(i)) { give back false }
+        i += 1
+    }
+    give back true
+}
+
+task r2f_module_find(name: word) -> int {
+    pilot i = 0
+    repeat array_len(ast_top_stmts) times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if array_get(ast_stmt_names, sid) == name { give back sid }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+task r2f_return_expr(sid: int) -> int {
+    pilot body: word = array_get(ast_stmt_bodies, sid)
+    if tc_arg_count(body) != 1 { give back 0 - 1 }
+    pilot item = tc_arg_at(body, 0)
+    if array_get(ast_stmt_kinds, item) != STMT_GIVE_BACK { give back 0 - 1 }
+    pilot expr: word = array_get(ast_stmt_exprs, item)
+    if expr == "" { give back 0 - 1 }
+    give back word_to_int(expr)
+}
+
+task r2f_scalar_expr(eid: int, params: word, depth: int) -> bool {
+    if eid < 0 or depth > 64 { give back false }
+    pilot kind: word = array_get(ast_expr_kinds, eid)
+    pilot value: word = array_get(ast_expr_vals, eid)
+    if kind == EXPR_INT { give back tc_integer_literal_legal(value) }
+    if kind == EXPR_IDENT {
+        pilot p = r2f_parameter_index(params, value)
+        give back p >= 0 and tc_param_type_at(params, p) == "int"
+    }
+    if kind != EXPR_BINOP { give back false }
+    if value != "&" and value != "|" and value != "^" and value != "<<" and value != ">>" { give back false }
+    give back r2f_scalar_expr(word_to_int(array_get(ast_expr_lefts, eid)), params, depth + 1)
+        and r2f_scalar_expr(word_to_int(array_get(ast_expr_rights, eid)), params, depth + 1)
+}
+
+task r2f_validate_signature(sid: int) -> bool {
+    pilot kind: word = array_get(ast_stmt_kinds, sid)
+    pilot name: word = array_get(ast_stmt_names, sid)
+    pilot file: word = array_get(ast_stmt_files, sid)
+    pilot line = word_to_int(array_get(ast_stmt_lines, sid))
+    if (kind != STMT_TASK and kind != STMT_EXTERN) or array_get(ast_stmt_extras, sid) != "" {
+        tc_diag_code("E0005", "standalone runtime modules allow only top-level task exports and bare extern task imports", line, file)
+        give back false
+    }
+    if not r2f_symbol_allowed(name) {
+        tc_diag_code("E0005", "standalone runtime symbols must be ASCII r2f_ identifiers of at most 80 characters", line, file)
+        give back false
+    }
+    if r2f_module_find(name) != sid {
+        tc_diag_code("E0005", "duplicate standalone runtime symbol '" + name + "'", line, file)
+        give back false
+    }
+    if array_get(ast_task_returns, sid) != "int" {
+        tc_diag_code("E0002", "standalone runtime ABI-1 requires an int result; opaque_const_ptr is a borrowed parameter only", line, file)
+        give back false
+    }
+    pilot params: word = array_get(ast_task_params, sid)
+    pilot count = tc_arg_count(params)
+    if count > 6 {
+        tc_diag_code("E0005", "standalone runtime ABI-1 allows at most 6 fixed parameters", line, file)
+        give back false
+    }
+    pilot index = 0
+    repeat count times {
+        pilot pname = tc_param_name_at(params, index)
+        if pname == "" or pname == "self" or r2f_parameter_index(params, pname) != index {
+            tc_diag_code("E0005", "standalone runtime parameters require unique names and cannot use self", line, file)
+            give back false
+        }
+        if r2f_param_abi(tc_param_type_at(params, index)) == "" {
+            tc_diag_code("E0002", "standalone runtime parameters require int or borrowed opaque_const_ptr", line, file)
+            give back false
+        }
+        index += 1
+    }
+    give back true
+}
+
+task r2f_validate_import_call(eid: int, params: word, line: int, file: word) -> int {
+    pilot name: word = array_get(ast_expr_vals, eid)
+    pilot target = r2f_module_find(name)
+    if target < 0 or array_get(ast_stmt_kinds, target) != STMT_EXTERN {
+        tc_diag_code("E0005", "standalone runtime call to '" + name + "' requires a declared bare extern task import", line, file)
+        give back 0 - 1
+    }
+    pilot expected: word = array_get(ast_task_params, target)
+    pilot args: word = array_get(ast_expr_lefts, eid)
+    if array_get(ast_expr_labels, eid) != "" or tc_arg_count(args) != tc_arg_count(expected) {
+        tc_diag_code("E0005", "standalone runtime import '" + name + "' requires its exact positional argument list", line, file)
+        give back 0 - 1
+    }
+    pilot i = 0
+    repeat tc_arg_count(args) times {
+        pilot operand = tc_arg_at(args, i)
+        pilot expected_type = tc_param_type_at(expected, i)
+        if expected_type == "opaque_const_ptr" {
+            pilot p = r2f_parameter_index(params, array_get(ast_expr_vals, operand))
+            if array_get(ast_expr_kinds, operand) != EXPR_IDENT or p < 0 or tc_param_type_at(params, p) != expected_type {
+                tc_diag_code("E0002", "opaque_const_ptr argument to '" + name + "' must be an original opaque_const_ptr parameter", line, file)
+                give back 0 - 1
+            }
+        } else if not r2f_scalar_expr(operand, params, 0) {
+            tc_diag_code("E0002", "int argument to '" + name + "' must be an int parameter or pure int bitwise expression", line, file)
+            give back 0 - 1
+        }
+        i += 1
+    }
+    give back target
+}
+
+task r2f_validate_module() -> void {
+    pilot count = array_len(ast_top_stmts)
+    if count == 0 or count > 64 {
+        tc_diag_code("E0005", "standalone runtime modules require 1 to 64 import/export declarations", 1, input_file)
+        give back
+    }
+    pilot i = 0
+    pilot imports = 0
+    pilot exports = 0
+    repeat count times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if not r2f_validate_signature(sid) { give back }
+        if array_get(ast_stmt_kinds, sid) == STMT_EXTERN { imports += 1 }
+        else { exports += 1 }
+        i += 1
+    }
+    if imports > 32 or exports > 32 {
+        tc_diag_code("E0005", "standalone runtime ABI-1 allows at most 32 imports and 32 exports per module", 1, input_file)
+        give back
+    }
+    if exports == 0 {
+        tc_diag_code("E0005", "standalone runtime module requires at least one task export", 1, input_file)
+        give back
+    }
+    pilot used_imports = "|"
+    i = 0
+    repeat count times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if array_get(ast_stmt_kinds, sid) == STMT_TASK {
+            pilot line = word_to_int(array_get(ast_stmt_lines, sid))
+            pilot file: word = array_get(ast_stmt_files, sid)
+            pilot params: word = array_get(ast_task_params, sid)
+            pilot eid = r2f_return_expr(sid)
+            if eid < 0 {
+                tc_diag_code("E0005", "standalone runtime export requires exactly one give back expression; local storage and ownership operations are unsupported", line, file)
+                give back
+            }
+            if array_get(ast_expr_kinds, eid) == EXPR_CALL {
+                pilot target = r2f_validate_import_call(eid, params, line, file)
+                if target < 0 { give back }
+                used_imports = used_imports + array_get(ast_stmt_names, target) + "|"
+            } else if not r2f_scalar_expr(eid, params, 0) {
+                tc_diag_code("E0002", "standalone runtime export must return an int bitwise expression or one direct import call", line, file)
+                give back
+            }
+        }
+        i += 1
+    }
+    i = 0
+    repeat count times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if array_get(ast_stmt_kinds, sid) == STMT_EXTERN {
+            pilot name: word = array_get(ast_stmt_names, sid)
+            if not used_imports.contains("|" + name + "|") {
+                tc_diag_code("E0005", "unused standalone runtime import '" + name + "'", word_to_int(array_get(ast_stmt_lines, sid)), array_get(ast_stmt_files, sid))
+                give back
+            }
+        }
+        i += 1
+    }
+}
+
+task r2f_emit_abi_sidecar(path: word) -> bool {
+    if not runtime_library_mode or not r2f_module_checked { give back false }
+    pilot facts = "FREAK-RUNTIME-LIBRARY-ABI-1\n"
+    pilot i = 0
+    repeat array_len(ast_top_stmts) times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        pilot role = "export"
+        if array_get(ast_stmt_kinds, sid) == STMT_EXTERN { role = "import" }
+        facts = facts + role + "|" + array_get(ast_stmt_names, sid) + "|i64|"
+        pilot params: word = array_get(ast_task_params, sid)
+        pilot j = 0
+        repeat tc_arg_count(params) times {
+            if j > 0 { facts = facts + "," }
+            facts = facts + r2f_param_abi(tc_param_type_at(params, j))
+            j += 1
+        }
+        facts = facts + "\n"
+        i += 1
+    }
+    pilot publication = fs::write_checked(path, facts)
+    pilot written = fs::result_ok(publication)
+    fs::result_release(publication)
+    give back written
+}
+
+-- Shared by the raw compiler's internal protocol and the installed freak
+-- executable. Public builds run this only on private, snapshotted sources.
+task r2f_compile_stage(arg_start: int) -> int {
+    input_file = process::arg(arg_start)
+    if not input_file.ends_with(".fk") {
+        say "Error: standalone source path must end in .fk"
+        give back 1
+    }
+    pilot index = arg_start + 1
+    pilot count = process::args_count()
+    pilot backends = 0
+    pilot targets = 0
+    pilot modes = 0
+    pilot borrows = 0
+    pilot checks = 0
+    pilot invalid = false
+    emit_target = "llvm"
+    repeat until index >= count {
+        pilot flag = process::arg(index)
+        if flag == "--c" or flag == "--llvm" {
+            backends += 1
+            if flag == "--c" { emit_target = "c" }
+            else { emit_target = "llvm" }
+        } else if flag == "--target=x86_64-unknown-linux-gnu" { targets += 1 }
+        else if flag == "--runtime-library-r15" { modes += 1 }
+        else if flag == "--strict-borrow" { borrows += 1 }
+        else if flag == "--runtime-check-only" { checks += 1 }
+        else { invalid = true }
+        index += 1
+    }
+    pilot facts_path = input_file + ".r2f-abi"
+    pilot code_path = input_file + ".ll"
+    if emit_target == "c" { code_path = input_file + ".c" }
+    if not fs::delete(facts_path) or fs::exists(facts_path) {
+        say "Error: cannot invalidate previous standalone runtime facts"
+        give back 1
+    }
+    if checks == 0 and (not fs::delete(code_path) or fs::exists(code_path)) {
+        say "Error: cannot invalidate previous standalone runtime output"
+        give back 1
+    }
+    if invalid or backends != 1 or targets != 1 or modes != 1 or borrows != 1 or checks > 1 {
+        say "Error: standalone compilation requires one explicit C or LLVM backend, strict borrowing and the Linux x64 target"
+        give back 1
+    }
+    runtime_library_mode = true
+    strict_borrow = true
+    cross_target = "x86_64-unknown-linux-gnu"
+    pilot source = fs::read(input_file)
+    if source == "" {
+        say "Error: standalone runtime source is empty or unreadable"
+        give back 1
+    }
+    error_count = 0
+    init_arrays()
+    diagnostic_source = source
+    source_map_reset()
+    source_map_register(input_file, source)
+    tokenize(source)
+    parse_program()
+    if error_count > 0 { give back 1 }
+    check_program()
+    if error_count > 0 { give back 1 }
+    if checks == 0 {
+        out_file = code_path
+        if emit_target == "llvm" { emit_llvm_program() }
+        else {
+            fs::write(out_file, "")
+            emit_c_program()
+        }
+        if fs::read(code_path) == "" {
+            fs::delete(code_path)
+            say "Error: standalone runtime output could not be emitted"
+            give back 1
+        }
+    }
+    if not r2f_emit_abi_sidecar(facts_path) {
+        if checks == 0 { fs::delete(code_path) }
+        fs::delete(facts_path)
+        say "Error: standalone runtime ABI facts could not be emitted"
+        give back 1
+    }
+    give back 0
+}
+
 task tc_run_program() -> void {
+    if runtime_library_mode {
+        r2f_validate_module()
+        if error_count > 0 { give back }
+    }
     tc_global_count = 0
     tc_local_count = 0
     tc_current_task_name = ""
@@ -3895,7 +4213,7 @@ task tc_run_program() -> void {
         if kind != STMT_TASK and kind != STMT_PILOT and kind != STMT_SHAPE and kind != STMT_IMPL and kind != STMT_EXTERN { has_script_statement = true }
         i += 1
     }
-    if not v35_bootstrap_compat and not has_main and not has_script_statement {
+    if not runtime_library_mode and not v35_bootstrap_compat and not has_main and not has_script_statement {
         tc_diag_code("E0005", "program requires a usable task main() entry or executable script statements", 1, input_file)
     }
     i = 0

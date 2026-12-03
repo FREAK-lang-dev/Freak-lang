@@ -11,6 +11,8 @@ freakc/runtime/ui/win32_backend.c|runtime/ui/win32_backend.c
 freakc/runtime/ui/freak_ui_platform.h|runtime/ui/freak_ui_platform.h
 freakc/runtime/freak_abi|runtime/freak_abi
 freakc/runtime/freak_runtime_api|runtime/freak_runtime_api
+freakc/runtime/runtime2freak/admit.py|runtime/runtime2freak/admit.py
+freakc/runtime/runtime2freak/runtime_library.py|runtime/runtime2freak/runtime_library.py
 std/math.fk|std/math.fk
 std/math3d.fk|std/math3d.fk
 std/zip.fk|std/zip.fk

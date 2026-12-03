@@ -37,6 +37,14 @@ task freakc_v3_main() -> void {
         process::exit(1)
     }
 
+    pilot runtime_index = 2
+    repeat until runtime_index >= args_cnt {
+        if process::arg(runtime_index) == "--runtime-library-r15" {
+            process::exit(r2f_compile_stage(1))
+        }
+        runtime_index += 1
+    }
+
     input_file = process::arg(1)
 
     -- Parse flags

@@ -502,6 +502,9 @@ task freakc_cli_main() -> void {
         give back
     }
 
+    if subcmd == "runtime" { process::exit(cli_runtime_library()) }
+    if subcmd == "__runtime-library-stage" { process::exit(r2f_compile_stage(2)) }
+
     if subcmd == "v4" { process::exit(cli_v4_forward(2)) }
     if subcmd == "lsp" { process::exit(cli_lsp_forward(2)) }
 
