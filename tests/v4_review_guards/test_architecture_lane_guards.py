@@ -268,6 +268,13 @@ class ArchitectureLaneGuards(unittest.TestCase):
         )
         self.assertIn("boundary missing: freak_codegen_llvm Runtime MIR handoff", found)
 
+    def test_codegen_cannot_query_analysis_drop_edges(self):
+        found = self.boundary_violations(
+            "freak_codegen_llvm",
+            lambda text: text + "\npilot v4_arch_lane_probe = v4_mir_drop_site_edge_true\n",
+        )
+        self.assertIn("boundary violation: freak_codegen_llvm owns analysis drop edge access", found)
+
     def test_transform_llvm_emission_is_rejected(self):
         found = self.boundary_violations(
             "freak_mir_transform",

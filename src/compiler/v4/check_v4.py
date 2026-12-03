@@ -334,10 +334,12 @@ CRATE_BOUNDARY_REQUIRED = {
         ("Runtime MIR entry", "task v4_mir_transform_runtime(file_id: int, mir_id: int, borrow_id: int) -> word {"),
         ("Meiya result validation", "task v4_mir_transform_meiya_error(borrow_id: int, mir_id: int) -> word {"),
         ("drop plan publication", "v4_borrowck_publish_drop_plan(borrow, mir_id)"),
+        ("Runtime MIR cleanup edge sealing", "v4_mir_runtime_cleanup_edges_seal(mir_id)"),
         ("Runtime MIR release", "task v4_mir_transform_release() -> void {"),
     ],
     "freak_codegen_llvm": [
         ("Runtime MIR handoff", "error = v4_mir_transform_runtime(file_id, mir_id, borrow_id)"),
+        ("Runtime MIR cleanup edge lowering", "v4_mir_runtime_cleanup_edge_target("),
         ("Runtime MIR release after bodies", "v4_mir_transform_release()"),
     ],
     "freak_macro_api": [
@@ -497,6 +499,7 @@ CRATE_BOUNDARY_FORBIDDEN = {
         ("resolve access", "v4_resolve_"),
         # A4: Runtime MIR consumers never ask Meiya; freak_mir_transform does.
         ("Meiya access", "v4_borrowck_"),
+        ("analysis drop edge access", "v4_mir_drop_site_edge_"),
     ],
     # Architecture lane A4: the Runtime MIR stage reads Built MIR, Meiya and
     # TY facts. No syntax, HIR or Resolve, and no LLVM emission.
@@ -10987,6 +10990,15 @@ EXECUTABLE_SMOKES = [
             "partial-move-cycle-message=Meiya remembers the field you already moved",
             "partial-move-cross-message=Meiya carries that partial move across the CFG",
             "partial-move-cross-help=ship.callsign was moved in block 0 at statement 0, so block 2 statement 3 cannot use ship yet",
+        ],
+    },
+    {
+        "name": "Runtime MIR cleanup edges",
+        "fixture": "runtime_mir_cleanup_edges_smoke.fk",
+        "expect": [
+            "cleanup-edges=ok",
+            "cleanup-invalid-edge=ok",
+            "cleanup-invalid-target=ok",
         ],
     },
     {

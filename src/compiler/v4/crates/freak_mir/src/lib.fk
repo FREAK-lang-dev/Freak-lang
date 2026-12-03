@@ -1721,12 +1721,14 @@ task v4_mir_set_body_block(mir_id: int, body_id: int, block_id: int, block_recor
         block_record = v4_mir_block_with_scope(block_record, old_scope)
     }
     array_set(v4_mir_body_blocks_handle(mir_id, body_id), block_id, block_record)
+    if v4_mir_drop_plan_ready(mir_id) { v4_mir_drop_plan_release() }
 }
 
 task v4_mir_add_block(mir_id: int, body_id: int, terminator: word, target: int, else_target: int, condition: word) -> int {
     pilot block_id = v4_mir_body_block_count(mir_id, body_id)
     array_push(v4_mir_body_blocks_handle(mir_id, body_id), v4_mir_block_new_full(block_id, terminator, target, else_target, condition))
     v4_mir_block_index_added(mir_id, body_id, block_id)
+    if v4_mir_drop_plan_ready(mir_id) { v4_mir_drop_plan_release() }
     give back block_id
 }
 
@@ -5059,6 +5061,7 @@ task v4_mir_restore_block_slot(mir_id: int, body_id: int, block_id: int, block_r
     }
     v4_mir_invalidate_block_stmt_index(mir_id, body_id)
     if v4_mir_body_blocks_handle(mir_id, body_id) < 0 { give back 0 }
+    if v4_mir_drop_plan_ready(mir_id) { v4_mir_drop_plan_release() }
     repeat until v4_mir_body_block_count(mir_id, body_id) > block_id {
         pilot previous = v4_mir_body_block_count(mir_id, body_id)
         pilot next_block = v4_mir_body_block_count(mir_id, body_id)
@@ -6202,6 +6205,7 @@ task v4_mir_restore_release_body_raw(mir_id: int, body_id: int) -> void {
 }
 
 task v4_mir_restore_release_file_raw(mir_id: int) -> void {
+    if v4_mir_drop_plan_ready(mir_id) { v4_mir_drop_plan_release() }
     pilot body_id = 0
     pilot count = v4_mir_body_count(mir_id)
     repeat until body_id >= count {
@@ -8396,11 +8400,15 @@ pilot v4_mir_drop_site_default = 5
 
 pilot v4_mir_drop_plan_mir = 0 - 1
 pilot v4_mir_drop_plan_sealed: bool = false
+pilot v4_mir_runtime_cleanup_edges_sealed: bool = false
 pilot v4_mir_drop_plan_failed = ""
 -- Two arrays hold the whole plan, so it costs two handles whatever the
 -- program size (codegen's admission contracts count handles). The table is
 -- [3 bases per body][a flag per local][move, partial per rvalue][head, tail
--- per site]; rows are [body, local, mode, next] four cells each.
+-- per site]; rows are [body, local, mode, next] four cells each. Once the
+-- transform seals a cleanup edge, its pair is [first statement, Goto target].
+-- The builder's tail is dead by then and can hold the target without adding
+-- a handle or changing the IDs of Built MIR blocks and statements.
 pilot v4_mir_drop_plan_table = 0 - 1
 pilot v4_mir_drop_plan_rows = 0 - 1
 pilot v4_mir_drop_plan_body_total = 0
@@ -8419,6 +8427,7 @@ task v4_mir_drop_plan_release() -> void {
     v4_mir_drop_plan_site_at = 0
     v4_mir_drop_plan_mir = 0 - 1
     v4_mir_drop_plan_sealed = false
+    v4_mir_runtime_cleanup_edges_sealed = false
     v4_mir_drop_plan_failed = ""
 }
 
@@ -8547,6 +8556,7 @@ task v4_mir_drop_plan_add_drop(mir_id: int, body_id: int, site: int, index: int,
     pilot cell = v4_mir_drop_site_cell(mir_id, body_id, site, index)
     if cell < 0 or v4_mir_drop_local_cell(mir_id, body_id, local_id) < 0 { give back v4_mir_drop_plan_fail("drop plan site is out of range") }
     if mode != v4_mir_drop_mode_drop and mode != v4_mir_drop_mode_drop_if and mode != v4_mir_drop_mode_slot { give back v4_mir_drop_plan_fail("drop plan mode is invalid: " + mode) }
+    if mode == v4_mir_drop_mode_slot and site != v4_mir_drop_site_replace { give back v4_mir_drop_plan_fail("drop plan DropSlot needs a replacement site") }
     pilot row = array_len(v4_mir_drop_plan_rows) / 4
     pilot tail = word_to_int(array_get(v4_mir_drop_plan_table, cell + 1))
     if tail >= 0 and tail != row - 1 { give back v4_mir_drop_plan_fail("drop plan site rows are not contiguous") }
@@ -8592,6 +8602,65 @@ task v4_mir_drop_plan_seal(mir_id: int) -> word {
     }
     v4_mir_drop_plan_sealed = true
     give back ""
+}
+
+-- A cleanup block is keyed by its source block and successor arm. Empty
+-- edges have no cleanup block. The ordered Drop/DropIf rows become its
+-- statements, followed by a Goto to the original successor in this body.
+task v4_mir_runtime_cleanup_edge_materialize(mir_id: int, body_id: int, block_id: int, arm: int) -> word {
+    pilot cell = v4_mir_drop_site_cell(mir_id, body_id, v4_mir_drop_site_edge_true + arm, block_id)
+    if cell < 0 { give back "native Runtime MIR cleanup site is out of range" }
+    if word_to_int(array_get(v4_mir_drop_plan_table, cell)) < 0 { give back "" }
+    pilot record = v4_mir_body_block(mir_id, body_id, block_id)
+    pilot term = v4_mir_block_terminator(record)
+    if term != v4_mir_term_if and (arm != 0 or term != v4_mir_term_goto) { give back "native Runtime MIR cleanup has no matching branch edge" }
+    pilot target = 0 - 1
+    if arm == 0 { target = v4_mir_block_target(record) } else { target = v4_mir_block_else_target(record) }
+    if not v4_mir_block_target_is_valid(mir_id, body_id, target) { give back "native Runtime MIR cleanup target is out of range" }
+    array_set(v4_mir_drop_plan_table, cell + 1, word_from_int(target))
+    give back ""
+}
+
+task v4_mir_runtime_cleanup_edges_seal(mir_id: int) -> word {
+    if not v4_mir_drop_plan_ready(mir_id) { give back "native drop plan is not sealed for this MIR" }
+    if v4_mir_runtime_cleanup_edges_sealed { give back "" }
+    pilot body = 0
+    repeat until body >= v4_mir_body_count(mir_id) {
+        pilot block = 0
+        pilot blocks = v4_mir_body_block_count(mir_id, body)
+        repeat until block >= blocks {
+            pilot error = v4_mir_runtime_cleanup_edge_materialize(mir_id, body, block, 0)
+            if error == "" { error = v4_mir_runtime_cleanup_edge_materialize(mir_id, body, block, 1) }
+            if error != "" { v4_mir_drop_plan_release(); give back error }
+            block += 1
+        }
+        body += 1
+    }
+    v4_mir_runtime_cleanup_edges_sealed = true
+    give back ""
+}
+
+task v4_mir_runtime_cleanup_edges_ready(mir_id: int) -> bool {
+    give back v4_mir_drop_plan_ready(mir_id) and v4_mir_runtime_cleanup_edges_sealed
+}
+
+task v4_mir_runtime_cleanup_edge_cell(mir_id: int, body_id: int, block_id: int, arm: int) -> int {
+    if not v4_mir_runtime_cleanup_edges_ready(mir_id) or arm < 0 or arm > 1 { give back 0 - 1 }
+    pilot cell = v4_mir_drop_site_cell(mir_id, body_id, v4_mir_drop_site_edge_true + arm, block_id)
+    if cell < 0 or word_to_int(array_get(v4_mir_drop_plan_table, cell)) < 0 { give back 0 - 1 }
+    give back cell
+}
+
+task v4_mir_runtime_cleanup_edge_target(mir_id: int, body_id: int, block_id: int, arm: int) -> int {
+    pilot cell = v4_mir_runtime_cleanup_edge_cell(mir_id, body_id, block_id, arm)
+    if cell < 0 { give back 0 - 1 }
+    give back word_to_int(array_get(v4_mir_drop_plan_table, cell + 1))
+}
+
+task v4_mir_runtime_cleanup_edge_first(mir_id: int, body_id: int, block_id: int, arm: int) -> int {
+    pilot cell = v4_mir_runtime_cleanup_edge_cell(mir_id, body_id, block_id, arm)
+    if cell < 0 { give back 0 - 1 }
+    give back word_to_int(array_get(v4_mir_drop_plan_table, cell))
 }
 
 task v4_mir_drop_local_owned(mir_id: int, body_id: int, local_id: int) -> bool {

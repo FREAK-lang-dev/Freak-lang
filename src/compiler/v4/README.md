@@ -185,12 +185,13 @@ one), panic-path cleanup (waits for unwinding) and generic ownership before
 monomorphization.
 
 **Transition.** The sealed drop plan (`v4_mir_drop_plan_*`) already carries
-the drop rows above for owned locals, as a side table read by codegen. The
-first transform slice created `freak_mir_transform` and moved the Meiya
-handoff into it (check or reuse, result validation, drop plan publication),
-so codegen asks the transform and never Meiya. The next slice turns the
-drop plan rows into statements and cleanup blocks with byte-identical LLVM
-output, then removes the side-table reads from codegen.
+the drop rows above for owned locals. `freak_mir_transform` owns the Meiya
+handoff and turns nonempty control-flow edges into Runtime MIR cleanup
+blocks. Each block contains an ordered list of `Drop` and `DropIf`
+statements and a `Goto` to the original successor. LLVM emits a block for
+each conditional cleanup arm and inlines cleanup on unconditional edges.
+Built MIR retains its original block and statement IDs. Returns, statement
+sites, and replacements still use the sealed drop plan during this transition.
 
 ## Runnable LLVM Scalar Checkpoint
 
