@@ -26,6 +26,8 @@ Linux only. Native monotonic-clock stage timings and cumulative Linux VmHWM
 peak RSS are captured from a frozen, instrumented bootstrap compiler. Child
 jobs use the V4 process-group, time, memory and output guards. Failures exit
 nonzero; raw evidence and source/runtime/toolchain provenance are retained.
+Codegen time excludes the separately measured Runtime MIR transform. Frozen
+tools built before this split still report their original inclusive codegen.
 """
 from __future__ import annotations
 
@@ -45,7 +47,9 @@ import tempfile
 import time
 from pathlib import Path
 
-STAGES = ["lex", "parse", "hir", "resolve", "ty", "mir", "borrowck", "codegen", "module"]
+BUILD_STAGES = ["lex", "parse", "hir", "resolve", "ty", "mir", "borrowck", "codegen"]
+LEGACY_STAGES = [*BUILD_STAGES, "module"]
+STAGES = [*BUILD_STAGES[:-1], "transform", "codegen", "module"]
 
 
 # ---------------------------------------------------------------- generators
@@ -231,8 +235,9 @@ def require_success(result, label):
 
 
 # The compiler is the V3.5-generated C for the crates plus tools/build_llvm.fk
-# (src/compiler/v4/v35_seed.py). Each stage is one call inside
-# v4_build_llvm_source; the diagnostics expression reads that call's result.
+# (src/compiler/v4/v35_seed.py). Build stages are calls in v4_build_llvm_source.
+# The Runtime MIR transform is a call nested inside codegen.
+RUNTIME_HEADER = '#include "freak_runtime.h"\n'
 SOURCE_ENTRY = "void __freak_user_v4_build_llvm_source(freak_word __freak_param_0) {"
 RUN_ENTRY = "void __freak_user_v4_build_llvm_run(void) {"
 INSTRUMENTATION_POINTS = [
@@ -259,6 +264,7 @@ NATIVE_MEASUREMENT = r'''
 #include <time.h>
 #include <sys/resource.h>
 #include <unistd.h>
+static double v4_bench_transform_span;
 static double v4_bench_clock(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now)) abort();
@@ -283,8 +289,7 @@ static long long v4_bench_peak(void) {
 static void v4_bench_final(void) {
     fprintf(stderr, "V4BENCH final peak_bytes=%lld\n", v4_bench_peak());
 }
-static void v4_bench_report(const char *stage, double started, long long diagnostics) {
-    double elapsed = v4_bench_clock() - started;
+static void v4_bench_report(const char *stage, double elapsed, long long diagnostics) {
     long pages = 0, resident = 0;
     FILE *statm = fopen("/proc/self/statm", "r");
     if (!statm || fscanf(statm, "%ld %ld", &pages, &resident) != 2) abort();
@@ -298,7 +303,7 @@ static void v4_bench_report(const char *stage, double started, long long diagnos
 
 
 def instrument(source: str) -> str:
-    if source.count(SOURCE_ENTRY) != 1 or source.count(RUN_ENTRY) != 1:
+    if source.count(RUNTIME_HEADER) != 1 or source.count(SOURCE_ENTRY) != 1 or source.count(RUN_ENTRY) != 1:
         raise RuntimeError("generated C entrypoint changed; update benchmark instrumentation")
     start = source.index(SOURCE_ENTRY)
     end = source.index(RUN_ENTRY)
@@ -309,10 +314,26 @@ def instrument(source: str) -> str:
         matches = stage_call(callee).findall(body)
         if len(matches) != 1:
             raise RuntimeError(f"generated C {stage} boundary changed; update instrumentation")
+        reset = ""
+        elapsed = f"v4_bench_clock() - v4_bench_{stage}_started"
+        if stage == "codegen":
+            reset = "v4_bench_transform_span = 0;\n"
+            elapsed += " - v4_bench_transform_span"
         body = body.replace(matches[0],
-            f"double v4_bench_{stage}_started = v4_bench_clock();\n{matches[0]}\n"
-            f'v4_bench_report("{stage}", v4_bench_{stage}_started, {diagnostics});')
-    source = source[:start] + NATIVE_MEASUREMENT + "\n" + body + source[end:]
+            f"{reset}double v4_bench_{stage}_started = v4_bench_clock();\n{matches[0]}\n"
+            f'v4_bench_report("{stage}", {elapsed}, {diagnostics});')
+    source = source[:start] + body + source[end:]
+    matches = stage_call("v4_mir_transform_runtime").findall(source)
+    if len(matches) != 1:
+        raise RuntimeError("generated C transform boundary changed; update instrumentation")
+    call = matches[0]
+    source = source.replace(call,
+        f"double v4_bench_transform_started = v4_bench_clock();\n{call}\n"
+        'v4_bench_report("transform", v4_bench_clock() - v4_bench_transform_started,\n'
+        "    __freak_result.length != 0);\n"
+        # Exclude both the nested call and its memory sampling/reporting from codegen time.
+        "v4_bench_transform_span = v4_bench_clock() - v4_bench_transform_started;")
+    source = source.replace(RUNTIME_HEADER, RUNTIME_HEADER + NATIVE_MEASUREMENT)
     return source.replace(RUN_ENTRY, RUN_ENTRY + "\n    atexit(v4_bench_final);")
 
 
@@ -883,12 +904,13 @@ def build_tool(repo, work, profile, timeout, build):
                 "runtime_objects": [str(obj) for obj in runtime_objects],
                 "runtime_object_hashes": {str(obj): sha256(obj) for obj in runtime_objects},
                 "runtime_symbols": sorted(counts), "runtime_collisions": duplicates,
+                "measurement_stages": STAGES,
                 "stage_peak_scope": "cumulative native Linux VmHWM; current RSS sampled inside compiler"}
     save_json(tool.with_suffix(".manifest.json"), manifest)
     return tool, manifest
 
 
-def measure(build, tool, source, triple, timeout, memory, output, directory, profile):
+def measure(build, tool, source, triple, timeout, memory, output, directory, profile, measurement_stages):
     started = time.perf_counter()
     previous = os.environ.get("GMON_OUT_PREFIX")
     if profile:
@@ -918,7 +940,7 @@ def measure(build, tool, source, triple, timeout, memory, output, directory, pro
         error = f"compiler-exit-{result.returncode}"
     elif any(value["diagnostics"] for value in stages.values()) or any(int(d) for _, d in emitted):
         error = "diagnostics"
-    elif stage_names != STAGES or [name for name, _ in emitted] != STAGES[:-1]:
+    elif stage_names != measurement_stages or [name for name, _ in emitted] != BUILD_STAGES:
         error = "incomplete-or-unordered-stages"
     elif len(peaks) != 1 or not marker or "@@V4-MODULE" in module or not module.startswith("target triple = "):
         error = "invalid-module-or-peak-record"
@@ -993,10 +1015,13 @@ def main() -> int:
                     raise RuntimeError("frozen native runtime object changed")
         else:
             tool, manifest = build_tool(repo, work, args.profile, args.build_timeout, build)
+        measurement_stages = manifest.get("measurement_stages", LEGACY_STAGES)
+        if measurement_stages not in (STAGES, LEGACY_STAGES):
+            raise RuntimeError("unknown V4 benchmark measurement stages in compiler manifest")
         triple = build.host_target()
         for shape in args.shapes:
             print(f"\n== {shape} ==", flush=True)
-            print("  size   lines    total peak MiB " + " ".join(f"{stage:>8}" for stage in STAGES) + "  check", flush=True)
+            print("  size   lines    total peak MiB " + " ".join(f"{stage:>9}" for stage in measurement_stages) + "  check", flush=True)
             previous = None
             for size in args.sizes:
                 directory = work / f"{shape}_{size}_{time.time_ns()}"
@@ -1013,7 +1038,7 @@ def main() -> int:
                        "expected_exit": expect_exit, "expected_stdout": expect_stdout, "profile": args.profile}
                 try:
                     row.update(measure(build, tool, source, triple, args.timeout, args.mem_limit_mb,
-                                       args.output_limit_mb, directory, args.profile))
+                                       args.output_limit_mb, directory, args.profile, measurement_stages))
                     if row["status"] == "ok" and args.check:
                         row["check"] = check_program(build, manifest, directory, expect_exit, expect_stdout, args.build_timeout)
                         if row["check"] != "pass":
@@ -1032,7 +1057,8 @@ def main() -> int:
                 save_json(directory / "result.json", row)
                 save_json(args.json or work / "results.json", results)
                 failed |= row["status"] != "ok"
-                cells = " ".join(f"{row.get('stages', {}).get(stage, {}).get('seconds', float('nan')):8.3f}" for stage in STAGES)
+                cells = " ".join(f"{row.get('stages', {}).get(stage, {}).get('seconds', float('nan')):9.3f}"
+                                 for stage in measurement_stages)
                 peak = row.get("peak_rss_mb")
                 print(f"{size:6} {row['lines']:7} {row.get('total', float('nan')):8.3f} "
                       f"{peak if peak is not None else float('nan'):8.1f} {cells}  {row.get('check', row['status'])}", flush=True)
@@ -1041,8 +1067,9 @@ def main() -> int:
                     break
                 if previous:
                     ratio = row["lines"] / previous["lines"]
-                    growth = [f"{row['stages'][stage]['seconds'] / previous['stages'][stage]['seconds']:7.2f}x"
-                              if previous["stages"][stage]["seconds"] > 0.02 else "       -" for stage in STAGES]
+                    growth = [f"{row['stages'][stage]['seconds'] / previous['stages'][stage]['seconds']:8.2f}x"
+                              if previous["stages"][stage]["seconds"] > 0.02 else "        -"
+                              for stage in measurement_stages]
                     print(f"       {ratio:6.2f}x {row['total']/previous['total']:7.2f}x "
                           f"{row['peak_rss_mb']/previous['peak_rss_mb']:7.2f}x " + " ".join(growth), flush=True)
                 previous = row

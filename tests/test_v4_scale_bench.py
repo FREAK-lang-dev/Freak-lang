@@ -24,7 +24,9 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-STAGES = ["lex", "parse", "hir", "resolve", "ty", "mir", "borrowck", "codegen", "module"]
+BUILD_STAGES = ["lex", "parse", "hir", "resolve", "ty", "mir", "borrowck", "codegen"]
+LEGACY_STAGES = [*BUILD_STAGES, "module"]
+STAGES = [*BUILD_STAGES[:-1], "transform", "codegen", "module"]
 LLVM_VERSION = "llvm-nm, compatible with GNU nm\nLLVM version 19.1.7\n"
 
 
@@ -2005,6 +2007,7 @@ class FrozenRuntimeInventory(unittest.TestCase):
         self.assertEqual(manifest["runtime_symbols"], [f"unique_{i}" for i in range(len(self.sources))])
         self.assertEqual(manifest["runtime_collisions"], [])
         self.assertEqual(manifest["symbol_tool"], self.symbol_tool)
+        self.assertEqual(manifest["measurement_stages"], STAGES)
         for name, digest in manifest["runtime_hashes"].items():
             frozen = tool.parent / "runtime" / name
             self.assertEqual(digest, hashlib.sha256(frozen.read_bytes()).hexdigest())
@@ -2068,7 +2071,7 @@ class BenchmarkFailures(unittest.TestCase):
                 getattr(self, name)()
             run.assert_not_called()
 
-    def fake_tool(self, body: str, objects=(), symbols=()):
+    def fake_tool(self, body: str, objects=(), symbols=(), *, legacy=False):
         tool = self.work / "compiler"
         tool.write_text(f"#!{sys.executable}\n" + body)
         tool.chmod(0o755)
@@ -2078,11 +2081,13 @@ class BenchmarkFailures(unittest.TestCase):
                     "runtime_object_hashes": {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
                                               for path in objects},
                     "runtime_symbols": list(symbols)}
+        if not legacy:
+            manifest["measurement_stages"] = STAGES
         tool.with_suffix(".manifest.json").write_text(json.dumps(manifest))
         return tool
 
-    def emitted_program(self, exit_code=6, collision=False):
-        prefix = "".join(f"v4-build-stage={stage} diagnostics=0\n" for stage in STAGES[:-1])
+    def emitted_program(self, exit_code=6, collision=False, *, stages=STAGES, transform_errors=0):
+        prefix = "".join(f"v4-build-stage={stage} diagnostics=0\n" for stage in BUILD_STAGES)
         prefix += "v4-errors=0\n@@V4-MODULE\n"
         triple = "aarch64-unknown-linux-gnu" if platform.machine().lower() in ("aarch64", "arm64") else "x86_64-unknown-linux-gnu"
         module = (f'target triple = "{triple}"\n'
@@ -2090,7 +2095,8 @@ class BenchmarkFailures(unittest.TestCase):
         if collision:
             module += "define i64 @bench_collision() { ret i64 1 }\n"
         stderr = "".join(f"V4BENCH stage={stage} seconds=0.001 rss_bytes=4096 "
-                         "peak_bytes=4096 diagnostics=0\n" for stage in STAGES)
+                         f"peak_bytes=4096 diagnostics={transform_errors if stage == 'transform' else 0}\n"
+                         for stage in stages)
         stderr += "V4BENCH final peak_bytes=4096\n"
         return f"import sys\nprint({prefix + module!r}, end='')\nprint({stderr!r}, end='', file=sys.stderr)\n"
 
@@ -2106,27 +2112,35 @@ class BenchmarkFailures(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("v4_benchmark", ROOT / "v4_scale_bench.py")
         benchmark = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(benchmark)
-        declarations = """
-#include <stdint.h>
-typedef struct { const char *data; int64_t len; } freak_word;
-static freak_word freak_word_lit(const char *text) { return (freak_word){text, 0}; }
+        declarations = """#include "freak_runtime.h"
+static freak_word __freak_user_v4_mir_transform_runtime(int64_t id) {
+    return (freak_word){0};
+}
 """
         calls = []
         for stage, callee, _ in benchmark.INSTRUMENTATION_POINTS:
             result = "freak_word" if stage == "module" else "int64_t"
-            declarations += f"static {result} __freak_user_{callee}(int64_t id) {{ return ({result}){{0}}; }}\n"
+            declarations += f"static {result} __freak_user_{callee}(int64_t id) {{\n"
+            if stage == "codegen":
+                declarations += ("freak_word __freak_result = __freak_user_v4_mir_transform_runtime(id);\n"
+                                 "(void)__freak_result;\n")
+            declarations += f"return ({result}){{0}}; }}\n"
             calls.append(f"{{ int64_t __freak_call_arg_0 = 0;\n{result} __freak_result = "
                          f"__freak_user_{callee}(__freak_call_arg_0);\n(void)__freak_result; }}")
-        for stage in STAGES[:-1]:
+        for stage in BUILD_STAGES:
             prefix = "codegen_llvm" if stage == "codegen" else stage
             declarations += f"static int64_t __freak_user_v4_{prefix}_diag_count(int64_t id) {{ return 0; }}\n"
         source = declarations + benchmark.SOURCE_ENTRY + "\n" + "\n".join(calls) + "\n}\n"
         source += benchmark.RUN_ENTRY + "\n__freak_user_v4_build_llvm_source((freak_word){0});\n}\n"
         source += "int main(void) { __freak_user_v4_build_llvm_run(); return 0; }\n"
         c_path, binary = self.work / "measured.c", self.work / "measured"
-        c_path.write_text(benchmark.instrument(source))
+        measured = benchmark.instrument(source)
+        clock = "return (double)now.tv_sec + (double)now.tv_nsec / 1000000000.0;"
+        self.assertIn(clock, measured)
+        c_path.write_text(measured.replace(clock, "static double ticks; return ++ticks;"))
         compiled = subprocess.run([
             tools["clang"], "-std=c11", "-D_POSIX_C_SOURCE=200809L",
+            "-I", str(ROOT / "freakc/runtime"),
             "-Werror=implicit-function-declaration", str(c_path), "-o", str(binary),
         ], capture_output=True, text=True, timeout=15)
         self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
@@ -2135,6 +2149,8 @@ static freak_word freak_word_lit(const char *text) { return (freak_word){text, 0
         records = executed.stderr.splitlines()
         self.assertEqual([line.split()[1] for line in records[:-1]],
                          [f"stage={stage}" for stage in STAGES])
+        self.assertIn("stage=transform seconds=1.000000000", records[-4])
+        self.assertIn("stage=codegen seconds=2.000000000", records[-3])
         self.assertRegex(records[-1], r"^V4BENCH final peak_bytes=[1-9][0-9]*$")
 
     def test_instrumentation_matches_the_production_bootstrap(self):
@@ -2156,6 +2172,25 @@ static freak_word freak_word_lit(const char *text) { return (freak_word){text, 0
         with self.assertRaisesRegex(RuntimeError, "generated C module boundary changed"):
             benchmark.instrument(generated.replace("freak_word __freak_result = " + module_call,
                                                    "freak_word __freak_result = __freak_user_v4_changed("))
+        transform_call = "freak_word __freak_result = __freak_user_v4_mir_transform_runtime("
+        self.assertEqual(generated.count(transform_call), 1)
+        with self.assertRaisesRegex(RuntimeError, "generated C transform boundary changed"):
+            benchmark.instrument(generated.replace(transform_call, "freak_word __freak_result = __freak_user_v4_changed("))
+
+    def test_transform_is_required_for_new_tools_but_not_for_frozen_legacy_tools(self):
+        for legacy, expected in ((False, "incomplete-or-unordered-stages"), (True, "ok")):
+            with self.subTest(legacy=legacy):
+                tool = self.fake_tool(self.emitted_program(stages=LEGACY_STAGES), legacy=legacy)
+                result, rows = self.run_bench(tool)
+                self.assertEqual(result.returncode, int(not legacy), result.stdout + result.stderr)
+                self.assertEqual(rows[0]["status"], expected)
+
+    def test_transform_reported_error_fails_even_with_zero_build_diagnostics(self):
+        tool = self.fake_tool(self.emitted_program(transform_errors=1))
+        result, rows = self.run_bench(tool)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(rows[0]["status"], "diagnostics")
+        self.assertEqual(rows[0]["stages"]["transform"]["diagnostics"], 1)
 
 
     def test_diagnostics_fail_even_with_zero_compiler_exit(self):
