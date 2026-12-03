@@ -5,6 +5,7 @@ pilot CLI_RUNTIME_CACHE_SCHEMA = "freak-runtime-object-v1"
 pilot CLI_RUNTIME_CACHE_FILE_LIMIT = 67108864
 pilot CLI_RUNTIME_CACHE_META_LIMIT = 1048576
 pilot CLI_RUNTIME_CACHE_DEP_LIMIT = 4096
+pilot CLI_RUNTIME_CACHE_HASH_BATCH_LIMIT = 65536
 pilot mut cli_runtime_cache_profile = "o0"
 -- Set by cli_load_std when the program (or a package) uses std::tls: the
 -- build then compiles and links the optional TLS runtime units (mbedTLS).
@@ -155,17 +156,77 @@ task cli_runtime_cache_support_pin(path: word, hash_tool: word, use_shasum: bool
     give back cli_runtime_cache_field(canonical) + cli_runtime_cache_field(digest)
 }
 
-task cli_runtime_cache_linux_support(executable: word, hash_tool: word, use_shasum: bool) -> word {
+-- Parse GNU sha256sum --binary --zero output, in argv order. The exact
+-- echoed filename is part of every record; neither a partial digest set nor
+-- unexpected extra output is admissible. Read bytes so filename whitespace
+-- and escapes do not serve as delimiters.
+task cli_runtime_cache_hash_batch_pins(output: ByteBuffer, paths: int) -> word {
+    if output.status() != 0 { give back "" }
+    pilot material = ""
+    pilot index = 0
+    repeat until index >= array_len(paths) {
+        pilot path = array_get(paths, index)
+        if output.remaining() < 67 + path.byte_length() { give back "" }
+        pilot digest = output.read_word(64)
+        if not cli_run_valid_sha256(digest) { give back "" }
+        if output.read_byte() != 32 or output.read_byte() != 42 { give back "" }
+        if output.read_word(path.byte_length()) != path or output.read_byte() != 0 { give back "" }
+        material = material + cli_runtime_cache_field(path) + cli_runtime_cache_field(digest.to_lower())
+        index += 1
+    }
+    if output.remaining() != 0 or output.status() != 0 { give back "" }
+    give back material
+}
+
+task cli_runtime_cache_linux_batch(logical: int, canonical: int, hash_tool: word) -> word {
+    pilot bytes = 0
+    pilot index = 0
+    repeat until index >= array_len(logical) {
+        pilot path = cli_runtime_cache_canonical(array_get(logical, index))
+        if path == "" { give back "" }
+        bytes += 67 + path.byte_length()
+        if bytes > CLI_RUNTIME_CACHE_HASH_BATCH_LIMIT { give back "" }
+        array_push(canonical, path)
+        index += 1
+    }
+    pilot command = process::command_new(hash_tool)
+    process::command_arg(command, "--binary")
+    process::command_arg(command, "--zero")
+    process::command_arg(command, "--")
+    index = 0
+    repeat until index >= array_len(canonical) {
+        process::command_arg(command, array_get(canonical, index))
+        index += 1
+    }
+    pilot state = cli_view_run_command(command, "toolchain probe", 10000, CLI_RUNTIME_CACHE_HASH_BATCH_LIMIT, 65536)
+    pilot material = ""
+    if state == 2 and process::command_exit_code(command) == 0 {
+        pilot output: ByteBuffer = process::command_stdout_bytes(command)
+        material = cli_runtime_cache_hash_batch_pins(output, canonical)
+        output.release()
+    }
+    process::command_release(command)
+    -- All files were read afresh. Check each original spelling still resolves
+    -- to the path hashed for this pass; later checkpoints redo the full pass.
+    if material == "" { give back "" }
+    index = 0
+    repeat until index >= array_len(logical) {
+        if cli_runtime_cache_canonical(array_get(logical, index)) != array_get(canonical, index) { give back "" }
+        index += 1
+    }
+    give back material
+}
+
+task cli_runtime_cache_linux_paths(executable: word, paths: int) -> bool {
     -- ldd reports the selected ELF loader's transitive closure. Reject every
     -- unresolved/unrecognized row, injected preload/audit code, or failed probe.
-    if process::env("LD_PRELOAD") != "" or process::env("LD_AUDIT") != "" { give back "" }
+    if process::env("LD_PRELOAD") != "" or process::env("LD_AUDIT") != "" { give back false }
     pilot utility = cli_run_resolve_program("ldd")
-    if utility == "" { give back "" }
+    if utility == "" { give back false }
     pilot command = process::command_new(utility)
     process::command_arg(command, executable)
     pilot text = cli_tool_capture(command, false)
-    if text == "" or cli_tool_capture_problem != "" { give back "" }
-    pilot material = ""
+    if text == "" or cli_tool_capture_problem != "" { give back false }
     pilot line = ""
     pilot count = 0
     pilot index = 0
@@ -182,21 +243,49 @@ task cli_runtime_cache_linux_support(executable: word, hash_tool: word, use_shas
                     pilot arrow = cli_runtime_cache_find(row, " => ")
                     if arrow >= 0 { path = row.substring(arrow + 4, row.length() - arrow - 4) }
                     pilot end = cli_runtime_cache_find(path, " (")
-                    if end < 0 { give back "" }
+                    if end < 0 { give back false }
                     path = path.substring(0, end).trim()
-                    if not path.starts_with("/") { give back "" }
-                    pilot pin = cli_runtime_cache_support_pin(path, hash_tool, use_shasum)
-                    if pin == "" { give back "" }
-                    material = material + pin
+                    if not path.starts_with("/") { give back false }
+                    array_push(paths, path)
                     count += 1
-                    if count > 512 { give back "" }
+                    if count > 512 { give back false }
                 }
             }
             line = ""
         } else { line = line + ch }
         index += 1
     }
-    if count == 0 { give back "" }
+    if count == 0 { give back false }
+    give back true
+}
+
+task cli_runtime_cache_linux_support(executable: word, hash_tool: word, use_shasum: bool) -> word {
+    pilot paths = array_new()
+    if not cli_runtime_cache_linux_paths(executable, paths) { array_release(paths) give back "" }
+    pilot material = ""
+    if not use_shasum and array_len(paths) > 1 {
+        pilot canonical = array_new()
+        material = cli_runtime_cache_linux_batch(paths, canonical, hash_tool)
+        array_release(canonical)
+        -- BusyBox and other providers need not support GNU's NUL-record
+        -- mode. Restart closure discovery and take the complete serial proof
+        -- (also used for unusually large closures); keep no partial batch.
+        if material == "" {
+            array_release(paths)
+            paths = array_new()
+            if not cli_runtime_cache_linux_paths(executable, paths) { array_release(paths) give back "" }
+        }
+    }
+    if material == "" {
+        pilot index = 0
+        repeat until index >= array_len(paths) {
+            pilot pin = cli_runtime_cache_support_pin(array_get(paths, index), hash_tool, use_shasum)
+            if pin == "" { array_release(paths) give back "" }
+            material = material + pin
+            index += 1
+        }
+    }
+    array_release(paths)
     give back material
 }
 
