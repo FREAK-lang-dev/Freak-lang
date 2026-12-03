@@ -256,6 +256,10 @@ jobs:
         shell: bash
         run: python -u tests/v3_eventually.py ./build/freak$EXT
 
+      - name: V3 package block binding scopes and spans
+        shell: bash
+        run: python -u tests/v3_v35_package_block_binding.py ./build/freak$EXT --size 16 --checks-only
+
       - name: V3 native FFI (C shared libraries)
         shell: bash
         run: python -u tests/v3_ffi.py ./build/freak$EXT
