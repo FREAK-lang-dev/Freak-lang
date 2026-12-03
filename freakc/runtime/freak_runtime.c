@@ -6613,6 +6613,40 @@ int64_t freak_v3_array_contains_word(int64_t h, freak_word value) {
     freak_v3_container *p = freak_v3_object(h, false); freak_v3_word_kind(p, p->kind);
     return freak_v3_array_contains(h, (int64_t)(intptr_t)&value);
 }
+
+int64_t freak_v3_array_extremum_by(int64_t h, int64_t field_index, int64_t want_max) {
+    freak_v3_container *list = freak_v3_object(h, false);
+    if (list->kind != FREAK_V3_SHAPE) freak_v3_fail("min_by and max_by require a list of shapes");
+    if (list->length == 0) {
+        freak_v3_fail(want_max ? "max_by on an empty list" : "min_by on an empty list");
+    }
+
+    int64_t winner = list->data[0];
+    freak_v3_container *first = freak_v3_field(winner, field_index);
+    unsigned char kind = first->kinds[field_index];
+    if (kind != FREAK_V3_INT && kind != FREAK_V3_NUM) freak_v3_fail("min_by and max_by require a numeric field");
+    int64_t best = first->data[field_index];
+
+    for (int64_t i = 1; i < list->length; i++) {
+        freak_v3_container *shape = freak_v3_field(list->data[i], field_index);
+        if (shape->kinds[field_index] != kind) freak_v3_fail("min_by or max_by field kind mismatch");
+        int64_t candidate = shape->data[field_index];
+        bool better;
+        if (kind == FREAK_V3_NUM) {
+            double key = freak_v3_bits_num(candidate);
+            double best_key = freak_v3_bits_num(best);
+            better = !isnan(key) && (isnan(best_key) || (want_max ? key > best_key : key < best_key));
+        } else {
+            better = want_max ? candidate > best : candidate < best;
+        }
+        if (better) {
+            best = candidate;
+            winner = list->data[i];
+        }
+    }
+    return freak_v3_shape_retain(winner);
+}
+
 /* Separator bytes for one element; `tag` says how int-kind slots print
    (0 int, 1 num, 2 bool, 3 word). Returns an owned or literal C word. */
 static freak_word freak_v3_join_piece(freak_v3_container *p, int64_t x, int64_t tag) {

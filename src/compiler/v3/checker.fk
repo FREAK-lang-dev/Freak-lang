@@ -1629,8 +1629,17 @@ task tc_internal_runtime_source(source_file: word) -> bool {
     give back trusted_internal_runtime_source_file != "" and source_file == trusted_internal_runtime_source_file
 }
 
+task tc_list_extremum_method(name: word) -> bool {
+    give back name == "min_by" or name == "max_by"
+}
+
+task tc_list_extremum_field_index(shape_name: word, args: word) -> int {
+    give back get_shape_field_index(shape_name, array_get(ast_expr_vals, tc_arg_at(args, 0)))
+}
+
 task tc_builtin_method_allowed(receiver_type: word, name: word) -> bool {
     if tc_is_list(receiver_type) and (name == "length" or name == "push" or name == "pop" or name == "clear" or name == "reserve" or name == "capacity") { give back true }
+    if tc_is_list(receiver_type) and tc_list_extremum_method(name) { give back is_shape_name(tc_list_element(receiver_type)) }
     -- join/contains read scalar or word elements; V3.5 shapes have no == or text form.
     if tc_is_list(receiver_type) and (name == "join" or name == "contains") { give back not is_shape_name(tc_list_element(receiver_type)) }
     if receiver_type == "ByteBuffer" {
@@ -1665,7 +1674,7 @@ task tc_builtin_method_return_type(receiver_type: word, name: word) -> word {
     if not tc_builtin_method_allowed(receiver_type, name) { give back "" }
     if tc_is_list(receiver_type) {
         if name == "push" or name == "clear" or name == "reserve" { give back "void" }
-        if name == "pop" { give back tc_list_element(receiver_type) }
+        if name == "pop" or tc_list_extremum_method(name) { give back tc_list_element(receiver_type) }
         if name == "capacity" or name == "length" { give back "int" }
         if name == "join" { give back "word" }
         if name == "contains" { give back "bool" }
@@ -2067,6 +2076,33 @@ task tc_validate_oni_summon(left: word, line: int, source_file: word) -> void {
     }
 }
 
+task tc_validate_list_extremum(receiver_type: word, name: word, args: word, line: int, source_file: word) -> void {
+    pilot shape_name = tc_list_element(receiver_type)
+    if not is_shape_name(shape_name) {
+        tc_diag_code("E0002", "method '" + name + "' requires a list of shapes", line, source_file)
+        give back
+    }
+    pilot count = tc_arg_count(args)
+    if count != 1 {
+        tc_diag_code("E0005", "method '" + name + "' expects 1 argument, got " + word_from_int(count), line, source_file)
+        give back
+    }
+    pilot arg = tc_arg_at(args, 0)
+    line = tc_expr_diag_line(arg, line)
+    source_file = tc_expr_diag_file(arg, source_file)
+    if array_get(ast_expr_kinds, arg) != EXPR_STR {
+        tc_diag_code("E0002", "method '" + name + "' needs a field name as a plain string literal", line, source_file)
+        give back
+    }
+    pilot field_name: word = array_get(ast_expr_vals, arg)
+    pilot field_type = get_shape_field_type(shape_name, field_name)
+    if field_type == "" {
+        tc_diag_member(shape_name, "field", field_name, line, source_file)
+    } else if field_type != "int" and field_type != "num" {
+        tc_diag_code("E0002", "method '" + name + "' requires an int or num field, got '" + tc_diag_source_name(field_type) + "' for '" + field_name + "'", line, source_file)
+    }
+}
+
 task tc_validate_param_args(label: word, args: word, params: word, offset: int, line: int, source_file: word, raw_i64_abi: bool) -> void {
     pilot actual_count = tc_arg_count(args)
     pilot expected_count = tc_arg_count(params) - offset
@@ -2274,6 +2310,10 @@ task tc_validate_expr(expr_id: int, line: int) -> void {
         tc_validate_expr(word_to_int(left), line)
         tc_validate_args(right, line)
         pilot receiver_type = tc_expr_type(word_to_int(left))
+        if tc_is_list(receiver_type) and tc_list_extremum_method(val) {
+            tc_validate_list_extremum(receiver_type, val, right, line, source_file)
+            give back
+        }
         if is_shape_name(receiver_type) and not tc_has_impl_method(receiver_type, val) {
             tc_diag_member(receiver_type, "method", val, line, source_file)
         } else if is_shape_name(receiver_type) {
