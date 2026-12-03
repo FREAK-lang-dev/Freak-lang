@@ -150,15 +150,21 @@ def artifact_roles(profile):
 def manifest_bytes(request, pack_version, records, producer_manifest_sha256):
     """Canonical producer serialization. The verifier applies the same strict schema."""
     _validate_request(request)
+    return _manifest_bytes(request, pack_version, records, producer_manifest_sha256)
+
+
+def _manifest_bytes(request, pack_version, records, producer_manifest_sha256, variant=None):
     doc = {
-        "schema": SCHEMA,
+        "schema": SCHEMA if variant is None else variant.schema,
         "pack_version": pack_version,
         "qualification": asdict(request),
         "codegen_contract": dict(CODEGEN_CONTRACT),
         "producer_manifest_sha256": producer_manifest_sha256,
         "artifacts": [asdict(record) for record in records],
     }
-    _validate_manifest(doc, request, pack_version)
+    if variant is not None:
+        doc["standalone"] = variant.qualification()
+    _validate_manifest(doc, request, pack_version, variant)
     return canonical_json(doc)
 
 
@@ -296,9 +302,13 @@ def _parse_manifest(raw):
         raise PackError("malformed signed runtime-pack manifest") from err
 
 
-def _validate_manifest(doc, request, version):
-    require(type(doc) is dict and set(doc) == {"schema", "pack_version", "qualification",
-            "codegen_contract", "producer_manifest_sha256", "artifacts"} and doc["schema"] == SCHEMA,
+def _validate_manifest(doc, request, version, variant=None):
+    fields = {"schema", "pack_version", "qualification", "codegen_contract",
+              "producer_manifest_sha256", "artifacts"}
+    if variant is not None:
+        fields.add("standalone")
+    require(type(doc) is dict and set(doc) == fields and
+            doc["schema"] == (SCHEMA if variant is None else variant.schema),
             "unsupported runtime-pack manifest schema")
     require(_version(version) and _version(doc["pack_version"]) and doc["pack_version"] == version,
             "runtime-pack version does not match the pinned policy")
@@ -310,28 +320,33 @@ def _validate_manifest(doc, request, version):
                 f"runtime-pack qualification mismatch: {name}")
     require(doc["codegen_contract"] == dict(CODEGEN_CONTRACT), "runtime-pack codegen contract mismatch")
     require(valid_sha(doc["producer_manifest_sha256"]), "invalid producer provenance digest")
-    expected = artifact_roles(request.profile)
+    expected = tuple((role, path, OBJECT_LIMIT if index < len(OBJECTS) else LICENSE_LIMIT)
+                     for index, (role, path) in enumerate(artifact_roles(request.profile)))
+    if variant is not None:
+        require(doc["standalone"] == variant.qualification() and
+                doc["producer_manifest_sha256"] == variant.producer_manifest_sha256,
+                "standalone pack does not match the independent consumer pins")
+        expected += variant.artifact_specs(request.profile)
     entries = doc["artifacts"]
     require(type(entries) is list and len(entries) == len(expected), "wrong runtime-pack artifact count")
     records = []
-    for index, ((role, path), record) in enumerate(zip(expected, entries, strict=True)):
+    for (role, path, limit), record in zip(expected, entries, strict=True):
         require(type(record) is dict and set(record) == {"role", "path", "size", "sha256"} and
                 record["role"] == role and record["path"] == path,
                 f"unexpected runtime-pack artifact identity or order: {role}")
-        limit = OBJECT_LIMIT if index < len(OBJECTS) else LICENSE_LIMIT
         require(type(record["size"]) is int and 0 < record["size"] <= limit and valid_sha(record["sha256"]),
                 f"invalid runtime-pack artifact size or digest: {role}")
         records.append(Artifact(**record))
     return tuple(records)
 
 
-def _authenticate(raw, signature, key_der, stage):
+def _authenticate(raw, signature, key_der, stage, context=SIGNATURE_CONTEXT):
     require(len(signature) == SIGNATURE_SIZE, "invalid Ed25519 signature length")
     # The bytes checked here are the same in-memory bytes parsed afterwards.
     # Anonymous, inherited, seekable FDs accommodate OpenSSL's Ed25519 one-shot input.
     with ExitStack() as stack:
         files = [stack.enter_context(tempfile.TemporaryFile(dir=stage)) for _ in range(3)]
-        for f, data in zip(files, (key_der, signature, SIGNATURE_CONTEXT + raw), strict=True):
+        for f, data in zip(files, (key_der, signature, context + raw), strict=True):
             f.write(data)
             f.flush()
             f.seek(0)
@@ -373,11 +388,19 @@ class VerifiedPack:
     _artifacts: tuple[Artifact, ...]
     _stage: Path
     _staged_identities: tuple[tuple, ...]
+    _variant: object = None
 
     @property
     def runtime_paths(self):
         """Link in this order; paths are live only inside the staging context."""
         return tuple(self._stage / r.path for r in self._artifacts[:len(OBJECTS)])
+
+    @property
+    def standalone_path(self):
+        """One separately qualified R1.5 link input, or None for the core lane."""
+        if self._variant is None:
+            return None
+        return self._stage / self._artifacts[len(artifact_roles(self.request.profile))].path
 
     def recheck(self):
         """Re-read every actual staged file and require the original file identities."""
@@ -395,9 +418,9 @@ class VerifiedPack:
 
     def cache_identity(self):
         """JSON-ready pack component of a new cache namespace, not a cache receipt."""
-        return {
-            "lane": CACHE_LANE,
-            "manifest_schema": SCHEMA,
+        identity = {
+            "lane": CACHE_LANE if self._variant is None else self._variant.cache_lane,
+            "manifest_schema": SCHEMA if self._variant is None else self._variant.schema,
             "pack_version": self.pack_version,
             "public_key_sha256": self.public_key_sha256,
             "manifest_sha256": self.manifest_sha256,
@@ -406,9 +429,11 @@ class VerifiedPack:
             "codegen_contract": dict(CODEGEN_CONTRACT),
             "artifacts": [asdict(record) for record in self._artifacts],
         }
+        if self._variant is not None:
+            identity["standalone"] = self._variant.qualification()
+        return identity
 
 
-@contextmanager
 def verify_and_stage(pack_root, request, trust, *, staging_parent=None):
     """Authenticate a qualified pack and yield staged immutable-by-policy snapshots.
 
@@ -416,6 +441,11 @@ def verify_and_stage(pack_root, request, trust, *, staging_parent=None):
     and call recheck when admitting a cache hit and immediately before linking. An
     OSError in the consumer's with body propagates as a consumer error, not PackError.
     """
+    return _verify_and_stage(pack_root, request, trust, staging_parent=staging_parent)
+
+
+@contextmanager
+def _verify_and_stage(pack_root, request, trust, *, staging_parent=None, variant=None):
     _validate_request(request)
     _validate_trust(trust)
     parent = _absolute("/tmp" if staging_parent is None else staging_parent)
@@ -428,27 +458,35 @@ def verify_and_stage(pack_root, request, trust, *, staging_parent=None):
             with _directory(pack_root) as source_fd:
                 raw = _read_bounded_at(source_fd, "manifest.json", MANIFEST_LIMIT)
                 signature = _read_bounded_at(source_fd, "manifest.sig", SIGNATURE_SIZE)
-                _authenticate(raw, signature, trust.public_key_der, stage)
+                _authenticate(raw, signature, trust.public_key_der, stage,
+                              SIGNATURE_CONTEXT if variant is None else variant.signature_context)
                 doc = _parse_manifest(raw)
-                records = _validate_manifest(doc, request, trust.required_pack_version)
+                records = _validate_manifest(doc, request, trust.required_pack_version, variant)
+                extra = {} if variant is None else variant.preflight(source_fd, records, request)
                 (stage / "runtime").mkdir(mode=0o700)
                 (stage / "runtime" / request.profile).mkdir(mode=0o700)
                 (stage / "licenses").mkdir(mode=0o700)
+                if extra:
+                    (stage / "admission").mkdir(mode=0o700)
                 identities = []
                 for index, record in enumerate(records):
                     destination = stage / record.path
-                    with _regular_at(source_fd, record.path) as (source, info):
-                        with destination.open("xb") as out:
-                            _match(source, info, record, object_file=index < len(OBJECTS), dest=out)
-                            out.flush()
-                            os.fchmod(out.fileno(), 0o400)
+                    with destination.open("xb") as out:
+                        if record.path in extra:
+                            # These are the exact in-memory snapshots already re-admitted.
+                            out.write(extra[record.path])
+                        else:
+                            with _regular_at(source_fd, record.path) as (source, info):
+                                _match(source, info, record, object_file=index < len(OBJECTS), dest=out)
+                        out.flush()
+                        os.fchmod(out.fileno(), 0o400)
                     with _directory(stage) as stage_fd:
                         with _regular_at(stage_fd, record.path) as (fd, info):
                             identities.append(_match(fd, info, record, staged=True, object_file=index < len(OBJECTS)))
         except OSError as err:
             raise PackError(f"cannot read or stage runtime pack: {err.strerror}") from err
         staged = VerifiedPack(request, doc["pack_version"], sha256(raw), trust.public_key_sha256,
-                              doc["producer_manifest_sha256"], records, stage, tuple(identities))
+                              doc["producer_manifest_sha256"], records, stage, tuple(identities), variant)
         yield staged
 
 
