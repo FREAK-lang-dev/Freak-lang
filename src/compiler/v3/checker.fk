@@ -2641,84 +2641,71 @@ task tc_expr_is_terminal(expr_id: int) -> bool {
     give back name == "panic" or name == "process::exit"
 }
 
--- Loop exits leave their surrounding body even if unreachable returns follow.
--- Nested loops establish a new control target and do not exit this body.
-task tc_block_may_exit_loop(block: word) -> bool {
-    pilot count = tc_arg_count(block)
-    pilot index = 0
-    repeat count times {
-        pilot statement = word_to_int(tc_list_item(block, index))
-        if tc_stmt_may_exit_loop(statement) { give back true }
-        if tc_stmt_definitely_returns(statement) { give back false }
-        index += 1
-    }
-    give back false
-}
+-- Return checking needs three mutually exclusive facts for a statement or
+-- block. Keep them together so an enclosing branch never asks the same
+-- subtree first about loop exit and then again about definite return.
+pilot TC_FLOW_FALLTHROUGH = 0
+pilot TC_FLOW_RETURNS = 1
+pilot TC_FLOW_LOOP_EXIT = 2
 
-task tc_stmt_may_exit_loop(stmt_id: int) -> bool {
-    if stmt_id < 0 { give back false }
-    pilot kind: word = array_get(ast_stmt_kinds, stmt_id)
-    if kind == STMT_BREAK or kind == STMT_CONTINUE { give back true }
-    if kind == STMT_BLOCK or kind == STMT_EVENTUALLY { give back tc_block_may_exit_loop(array_get(ast_stmt_bodies, stmt_id)) }
-    if kind == STMT_IF or kind == STMT_CHECK_RESULT {
-        give back tc_block_may_exit_loop(array_get(ast_stmt_bodies, stmt_id)) or tc_block_may_exit_loop(array_get(ast_stmt_else_bodies, stmt_id))
-    }
-    if kind == STMT_WHEN {
-        pilot cases: word = array_get(ast_stmt_bodies, stmt_id)
-        pilot index = 0
-        repeat tc_arg_count(cases) times {
-            pilot statement = tc_case_stmt_part(tc_list_item(cases, index))
-            if statement != "" and tc_stmt_may_exit_loop(word_to_int(statement)) { give back true }
-            index += 1
+task tc_block_flow(block: word) -> int {
+    -- parse_block supplies comma-separated decimal statement IDs. Walk the
+    -- encoded list once rather than re-reading its prefix for each statement.
+    pilot end = block.length()
+    pilot at = 0
+    repeat until at >= end {
+        pilot start = at
+        repeat until at >= end or block.char_at(at) == "," { at += 1 }
+        if at > start {
+            pilot flow = tc_stmt_flow(word_to_int(block.substring(start, at - start)))
+            if flow != TC_FLOW_FALLTHROUGH { give back flow }
         }
+        at += 1
     }
-    give back false
+    give back TC_FLOW_FALLTHROUGH
 }
 
-task tc_block_definitely_returns(block: word) -> bool {
-    pilot count = tc_arg_count(block)
-    pilot i = 0
-    repeat count times {
-        pilot stmt_text = tc_list_item(block, i)
-        if stmt_text != "" {
-            pilot statement = word_to_int(stmt_text)
-            if tc_stmt_may_exit_loop(statement) { give back false }
-            if tc_stmt_definitely_returns(statement) { give back true }
-        }
-        i += 1
-    }
-    give back false
-}
-
-task tc_when_definitely_returns(cases: word) -> bool {
-    pilot count = tc_arg_count(cases)
-    if count == 0 { give back false }
+task tc_when_flow(cases: word) -> int {
     pilot has_wildcard = false
     pilot all_return = true
-    pilot i = 0
-    repeat count times {
-        pilot item = tc_list_item(cases, i)
+    pilot end = cases.length()
+    pilot at = 0
+    repeat until at >= end {
+        pilot start = at
+        repeat until at >= end or cases.char_at(at) == "," { at += 1 }
+        pilot item = cases.substring(start, at - start)
         if tc_case_expr_part(item) == "-1" { has_wildcard = true }
-        pilot stmt_text = tc_case_stmt_part(item)
-        if stmt_text == "" or not tc_stmt_definitely_returns(word_to_int(stmt_text)) { all_return = false }
-        i += 1
+        pilot statement = tc_case_stmt_part(item)
+        if statement == "" { all_return = false }
+        else {
+            pilot flow = tc_stmt_flow(word_to_int(statement))
+            if flow == TC_FLOW_LOOP_EXIT { give back TC_FLOW_LOOP_EXIT }
+            if flow != TC_FLOW_RETURNS { all_return = false }
+        }
+        at += 1
     }
-    give back has_wildcard and all_return
+    if has_wildcard and all_return { give back TC_FLOW_RETURNS }
+    give back TC_FLOW_FALLTHROUGH
 }
 
-task tc_stmt_definitely_returns(stmt_id: int) -> bool {
-    if stmt_id < 0 { give back false }
+task tc_stmt_flow(stmt_id: int) -> int {
+    if stmt_id < 0 { give back TC_FLOW_FALLTHROUGH }
     pilot kind: word = array_get(ast_stmt_kinds, stmt_id)
-    if kind == STMT_GIVE_BACK { give back true }
-    if kind == STMT_EXPR and tc_expr_is_terminal(word_to_int(array_get(ast_stmt_exprs, stmt_id))) { give back true }
-    if kind == STMT_BLOCK or kind == STMT_EVENTUALLY { give back tc_block_definitely_returns(array_get(ast_stmt_bodies, stmt_id)) }
-    if kind == STMT_IF {
-        pilot else_body: word = array_get(ast_stmt_else_bodies, stmt_id)
-        give back else_body != "" and tc_block_definitely_returns(array_get(ast_stmt_bodies, stmt_id)) and tc_block_definitely_returns(else_body)
+    if kind == STMT_GIVE_BACK { give back TC_FLOW_RETURNS }
+    if kind == STMT_BREAK or kind == STMT_CONTINUE { give back TC_FLOW_LOOP_EXIT }
+    if kind == STMT_EXPR and tc_expr_is_terminal(word_to_int(array_get(ast_stmt_exprs, stmt_id))) { give back TC_FLOW_RETURNS }
+    if kind == STMT_BLOCK or kind == STMT_EVENTUALLY { give back tc_block_flow(array_get(ast_stmt_bodies, stmt_id)) }
+    if kind == STMT_IF or kind == STMT_CHECK_RESULT {
+        pilot left = tc_block_flow(array_get(ast_stmt_bodies, stmt_id))
+        if left == TC_FLOW_LOOP_EXIT { give back TC_FLOW_LOOP_EXIT }
+        pilot right = tc_block_flow(array_get(ast_stmt_else_bodies, stmt_id))
+        if right == TC_FLOW_LOOP_EXIT { give back TC_FLOW_LOOP_EXIT }
+        if left == TC_FLOW_RETURNS and right == TC_FLOW_RETURNS { give back TC_FLOW_RETURNS }
     }
-    if kind == STMT_CHECK_RESULT { give back tc_block_definitely_returns(array_get(ast_stmt_bodies, stmt_id)) and tc_block_definitely_returns(array_get(ast_stmt_else_bodies, stmt_id)) }
-    if kind == STMT_WHEN { give back tc_when_definitely_returns(array_get(ast_stmt_bodies, stmt_id)) }
-    give back false
+    if kind == STMT_WHEN { give back tc_when_flow(array_get(ast_stmt_bodies, stmt_id)) }
+    -- Loops establish their own control target; this checker does not
+    -- propagate a loop body's breaks, continues, or returns out of that loop.
+    give back TC_FLOW_FALLTHROUGH
 }
 
 task tc_when_case_is_literal(expr_id: int) -> bool {
@@ -3811,7 +3798,7 @@ task tc_run_program() -> void {
             tc_direct_top_stmt = false
             tc_register_params(array_get(ast_task_params, sid))
             tc_validate_task_body(array_get(ast_stmt_bodies, sid))
-            if tc_current_return_type != "void" and tc_is_known_return_type(tc_current_return_type) and not tc_block_definitely_returns(array_get(ast_stmt_bodies, sid)) {
+            if tc_current_return_type != "void" and tc_is_known_return_type(tc_current_return_type) and tc_block_flow(array_get(ast_stmt_bodies, sid)) != TC_FLOW_RETURNS {
                 tc_diag("task '" + tc_current_task_name + "' may finish without giving back " + tc_current_return_type, word_to_int(array_get(ast_stmt_lines, sid)), array_get(ast_stmt_files, sid))
             }
             tc_reset_locals()
