@@ -2,7 +2,7 @@
 -- FREAK v3 COMPILER — LLVM IR BACKEND EMITTER
 -- ===================================================================
 -- v3 KEY CHANGES:
--- 1. Streaming emit via fs::append (no buffer, no flush, no O(n^2))
+-- 1. Streaming emit through the shared compiler output
 -- 2. Flat if + early return for call mapping (never truncated)
 -- 3. Proper reserved global-init wrapper emitted (no Python post-processing)
 -- 4. Split into modular tasks (each <100 lines)
@@ -79,7 +79,7 @@ task llvm_emit(s: word) -> void {
         }
         if not llvm_builder_shadow_text { give back }
     }
-    fs::append(out_file, s)
+    freak_compiler_output_append(s)
 }
 
 -- Text-sink argument list: "a|b|" -> "i64 a, i64 b"
@@ -470,7 +470,7 @@ task ir_text(s: word) -> void {
             out = s + ", !dbg !" + word_from_int(loc_id)
         }
     }
-    fs::append(out_file, out + "\n")
+    freak_compiler_output_append(out + "\n")
 }
 
 task next_reg() -> word {
@@ -4467,17 +4467,18 @@ task r2f_emit_llvm_module() -> void {
     fs::write(out_file, word_builder::finish(output))
 }
 
-task emit_llvm_program() -> void {
-    if runtime_library_mode { r2f_emit_llvm_module() give back }
+task emit_llvm_program() -> bool {
+    if runtime_library_mode {
+        r2f_emit_llvm_module()
+        give back true
+    }
+    pilot writes_text = not llvm_builder_active or llvm_builder_shadow_text
+    if writes_text and not emit_open() { give back false }
     temp_reg_counter = 0
-    pilot writes_literal_text = not llvm_builder_active or llvm_builder_shadow_text
-    if writes_literal_text { string_literals_builder = word_builder::new() }
+    if writes_text { string_literals_builder = word_builder::new() }
     string_literals_count = 0
     llvm_dbg_init()
     if llvm_builder_active { freak_ib2_open(input_file, llvm_dbg_current_file, llvm_dbg_current_dir) }
-
-    -- Write empty file (streaming appends from here)
-    if not llvm_builder_active or llvm_builder_shadow_text { fs::write(out_file, "") }
 
     llvm_emit_line("; FREAK LLVM IR Generator (v3)")
     llvm_emit_line("")
@@ -4738,11 +4739,13 @@ task emit_llvm_program() -> void {
     -- Append string literals at end
     ir_text("")
     ir_text("; String Literals")
-    if writes_literal_text {
+    if writes_text {
         ir_text(word_builder::finish(string_literals_builder))
         string_literals_builder = 0
     }
     llvm_dbg_write_definitions()
+    if writes_text { give back emit_finish() }
+    give back true
 }
 
 -- Lower the program through the LLVM IRBuilder bridge and write `output`
@@ -4752,14 +4755,19 @@ task emit_llvm_program() -> void {
 -- the module needed a lowering that has no builder form yet (the shadow .ll
 -- is complete), and -1 when the bridge reported an error
 -- (freak_ib2_error() says why; the shadow .ll is still complete).
+-- Returns -2 when the shadow could not be published.
 task emit_llvm_program_builder(output: word, kind: int, triple: word, optimization: int) -> int {
     if runtime_library_mode { give back 0 - 1 }
     if freak_ib2_available() == 0 { give back 0 }
     llvm_builder_active = true
     llvm_builder_fallback = false
     llvm_builder_fallback_line = ""
-    emit_llvm_program()
+    pilot emitted = emit_llvm_program()
     llvm_builder_active = false
+    if not emitted {
+        freak_ib2_close()
+        give back 0 - 2
+    }
     if llvm_builder_fallback {
         freak_ib2_close()
         give back 0

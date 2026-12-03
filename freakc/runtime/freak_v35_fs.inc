@@ -1734,6 +1734,220 @@ int64_t freak_fs_temp_dir_ticket(int64_t parent_handle,freak_word prefix) {
     }
     free(directory); free(name); free(temporary); return handle;
 }
+
+/* The V3 compiler is process-global and emits one text artifact at a time.
+   Keep its file private until every buffered byte has been checked and closed. */
+static struct {
+    freak_fs_anchor parent, stage;
+    char *path, *stage_name, *buffer;
+    const char *leaf;
+    FILE *stream;
+    bool failed;
+} freak_compiler_output = {
+    .parent = FREAK_FS_INVALID_ANCHOR, .stage = FREAK_FS_INVALID_ANCHOR
+};
+
+static void freak_compiler_output_cleanup(void) {
+    if (freak_compiler_output.stream) {
+        fclose(freak_compiler_output.stream);
+        freak_compiler_output.stream = NULL;
+    }
+    if (freak_compiler_output.stage != FREAK_FS_INVALID_ANCHOR) {
+#ifdef _WIN32
+        freak_fs_anchor_delete_handle(freak_compiler_output.stage);
+#else
+        freak_fs_anchor_delete(freak_compiler_output.stage, "output", false);
+        freak_fs_anchor current = freak_fs_anchor_child(freak_compiler_output.parent,
+                freak_compiler_output.stage_name, true, false, false);
+        if (current != FREAK_FS_INVALID_ANCHOR &&
+            freak_fs_anchor_same(freak_compiler_output.stage, current))
+            freak_fs_anchor_delete(freak_compiler_output.parent, freak_compiler_output.stage_name, true);
+        freak_fs_anchor_close(current);
+#endif
+    }
+    freak_fs_anchor_close(freak_compiler_output.stage);
+    freak_fs_anchor_close(freak_compiler_output.parent);
+    free(freak_compiler_output.stage_name);
+    free(freak_compiler_output.path);
+    free(freak_compiler_output.buffer);
+    freak_compiler_output.stage = FREAK_FS_INVALID_ANCHOR;
+    freak_compiler_output.parent = FREAK_FS_INVALID_ANCHOR;
+    freak_compiler_output.stage_name = NULL;
+    freak_compiler_output.path = NULL;
+    freak_compiler_output.buffer = NULL;
+    freak_compiler_output.leaf = NULL;
+    freak_compiler_output.failed = false;
+}
+
+static freak_fs_anchor freak_compiler_output_parent(const char *path) {
+#ifdef _WIN32
+    wchar_t *wide = freak_fs_windows_filename(freak_command_wide(path));
+    if (!wide) return FREAK_FS_INVALID_ANCHOR;
+    HANDLE parent = CreateFileW(wide, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES |
+        SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(wide);
+    return parent;
+#elif defined(O_SEARCH)
+    return open(path, O_SEARCH | O_DIRECTORY | O_CLOEXEC);
+#elif defined(O_PATH)
+    return open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+#elif defined(__linux__) && defined(__O_PATH)
+    return open(path, __O_PATH | O_DIRECTORY | O_CLOEXEC);
+#else
+    return open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+#endif
+}
+
+int64_t freak_compiler_output_begin(freak_word path) {
+    static bool registered = false;
+    if (freak_compiler_output.path) freak_command_fail("compiler output already open");
+    if (!registered) {
+        if (atexit(freak_compiler_output_cleanup) != 0) {
+            fputs("FREAK: could not register compiler output cleanup\n", stderr);
+            return 0;
+        }
+        registered = true;
+    }
+    freak_fs_ticket validation = {0};
+    char *name = freak_fs_checked_path(&validation, path);
+    if (!name) {
+        fprintf(stderr, "FREAK: cannot open compiler output: %s\n", validation.error);
+        return 0;
+    }
+    freak_compiler_output.path = name;
+    const char *last = strrchr(name, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(name, '\\');
+    if (backslash && (!last || backslash > last)) last = backslash;
+    bool drive_relative = !last && name[0] && name[1] == ':';
+#endif
+    freak_compiler_output.leaf = last ? last + 1 : name;
+    size_t parent_length = last ? (size_t)(last - name) + 1 : 0;
+#ifdef _WIN32
+    /* CreateFileW accepts the trailing delimiter of a drive root. */
+    if (parent_length > 1 && name[parent_length - 2] != ':') parent_length--;
+    if (drive_relative) freak_compiler_output.leaf += 2;
+#endif
+    char *parent = NULL;
+    if (parent_length) {
+        parent = freak_command_allocate(parent_length + 1, 1);
+        memcpy(parent, name, parent_length);
+    }
+    const char *directory = parent ? parent : ".";
+#ifdef _WIN32
+    char drive_directory[] = {name[0], ':', '.', 0};
+    if (drive_relative) directory = drive_directory;
+    bool safe_leaf = strchr(freak_compiler_output.leaf, ':') == NULL;
+#else
+    bool safe_leaf = true;
+#endif
+    if (safe_leaf && *freak_compiler_output.leaf)
+        freak_compiler_output.parent = freak_compiler_output_parent(directory);
+    free(parent);
+    if (freak_compiler_output.parent != FREAK_FS_INVALID_ANCHOR) {
+        for (int attempt = 0; attempt < 128; attempt++) {
+            free(freak_compiler_output.stage_name);
+            freak_compiler_output.stage_name = NULL;
+            freak_compiler_output.stage_name = freak_fs_temporary_name(".freak-emit");
+            const char *stage = freak_compiler_output.stage_name;
+#ifdef _WIN32
+            /* Pin the same file through checked close and final rename. The
+               exclusive share mode keeps the unfinished bytes inaccessible. */
+            freak_compiler_output.stage = freak_fs_anchor_child_mode(freak_compiler_output.parent,
+                stage, false, true, true, false, true);
+            DWORD error = GetLastError();
+            bool retryable = error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS;
+#else
+            /* Emission is single-threaded. Use a private staging mode even
+               with a restrictive caller umask, and restore it for the output. */
+            mode_t mask = umask(0077);
+            int created = mkdirat(freak_compiler_output.parent, stage, 0700);
+            int error = errno;
+            umask(mask);
+            bool retryable = created != 0 && error == EEXIST;
+            if (created == 0) {
+                freak_fs_anchor held = freak_fs_anchor_child(freak_compiler_output.parent, stage, true, false, false);
+                struct stat metadata;
+                if (held != FREAK_FS_INVALID_ANCHOR && fstat(held, &metadata) == 0 &&
+                    metadata.st_uid == geteuid() && !(metadata.st_mode & 0077))
+                    freak_compiler_output.stage = held;
+                else freak_fs_anchor_close(held);
+            }
+#endif
+            if (freak_compiler_output.stage != FREAK_FS_INVALID_ANCHOR || !retryable) break;
+        }
+    }
+    if (freak_compiler_output.stage != FREAK_FS_INVALID_ANCHOR) {
+#ifdef _WIN32
+        freak_fs_anchor file = freak_fs_anchor_dup(freak_compiler_output.stage);
+        int descriptor = file == FREAK_FS_INVALID_ANCHOR ? -1 : freak_fs_anchor_file_descriptor(file, true);
+#else
+        int descriptor = openat(freak_compiler_output.stage, "output",
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0666);
+#endif
+        if (descriptor >= 0) {
+#ifdef _WIN32
+            freak_compiler_output.stream = _fdopen(descriptor, "wb");
+#else
+            freak_compiler_output.stream = fdopen(descriptor, "wb");
+#endif
+            if (!freak_compiler_output.stream) freak_fs_close_descriptor(descriptor);
+        }
+    }
+    const size_t buffer_size = 64 * 1024;
+    if (freak_compiler_output.stream) {
+        freak_compiler_output.buffer = malloc(buffer_size);
+        if (freak_compiler_output.buffer && setvbuf(freak_compiler_output.stream,
+                freak_compiler_output.buffer, _IOFBF, buffer_size) == 0) return 1;
+    }
+    fprintf(stderr, "FREAK: cannot open compiler output '%s'\n", name);
+    freak_compiler_output_cleanup();
+    return 0;
+}
+
+void freak_compiler_output_append(freak_word text) {
+    FILE *stream = freak_compiler_output.stream;
+    if (!stream) freak_command_fail("compiler output is not open");
+    if (freak_compiler_output.failed || !text.length) return;
+    if (fwrite(text.data, 1, text.length, stream) != text.length || ferror(stream))
+        freak_compiler_output.failed = true;
+}
+
+int64_t freak_compiler_output_finish(void) {
+    FILE *stream = freak_compiler_output.stream;
+    if (!stream) freak_command_fail("compiler output is not open");
+    const char *error = freak_compiler_output.failed ? "write" : NULL;
+    if ((fflush(stream) != 0 || ferror(stream)) && !error) error = "flush";
+    if (!error) {
+#ifdef _WIN32
+        if (_commit(_fileno(stream)) != 0) error = "sync";
+#else
+        if (fsync(fileno(stream)) != 0) error = "sync";
+#endif
+    }
+    if (fclose(stream) != 0 && !error) error = "close";
+    freak_compiler_output.stream = NULL;
+    if (!error) {
+#ifdef _WIN32
+        bool complete = freak_fs_anchor_rename_handle(freak_compiler_output.stage,
+            freak_compiler_output.parent, freak_compiler_output.leaf, true);
+        if (complete) {
+            freak_fs_anchor_close(freak_compiler_output.stage);
+            freak_compiler_output.stage = FREAK_FS_INVALID_ANCHOR;
+        }
+#else
+        bool complete = freak_fs_anchor_rename(freak_compiler_output.stage, "output",
+            freak_compiler_output.parent, freak_compiler_output.leaf, true);
+#endif
+        if (!complete) error = "publish";
+    }
+    if (error) fprintf(stderr, "FREAK: could not %s complete compiler output '%s'\n",
+        error, freak_compiler_output.path);
+    freak_compiler_output_cleanup();
+    return error == NULL;
+}
+
 /* Enumerate/decrement a bounded tree through admitted directory handles. A
    link is removed as an entry; its target is never opened or enumerated. */
 static bool freak_fs_anchor_clear(freak_fs_anchor directory,size_t depth,size_t *remaining) {
