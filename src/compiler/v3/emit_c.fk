@@ -1791,17 +1791,69 @@ task emit_c_eventually_since(prefix: word) -> void {
     repeat newest_first.length() times {
         pilot ch = newest_first.char_at(i)
         if ch == "|" {
-            if current != "" {
-                pilot body: word = array_get(ast_stmt_bodies, word_to_int(current))
-                if body.length() > 0 {
-                    emit_line("\{ /* eventually */")
-                    emit_block(body)
-                    emit_line("\}")
-                }
-            }
+            if current != "" { emit_c_eventually_body(current) }
             current = ""
         } else { current = current + ch }
         i += 1
+    }
+}
+
+-- Field `index` (0-based) of a colon-separated eventually stack entry.
+task eventually_entry_field(entry: word, index: int) -> word {
+    pilot field = 0
+    pilot current = ""
+    pilot i = 0
+    repeat entry.length() times {
+        pilot ch = entry.char_at(i)
+        if ch == ":" {
+            if field == index { give back current }
+            field += 1
+            current = ""
+        } else { current = current + ch }
+        i += 1
+    }
+    if field == index { give back current }
+    give back ""
+}
+
+-- Emit one registered body. Bindings declared after the eventually statement
+-- (for example a shadowing `pilot` in the block a give back leaves) must not
+-- capture its names, so the bindings visible at registration are pushed
+-- again on top of the binding stack while the body is emitted.
+task emit_c_eventually_body(entry: word) -> void {
+    pilot body: word = array_get(ast_stmt_bodies, word_to_int(eventually_entry_field(entry, 0)))
+    if body.length() == 0 { give back }
+    pilot visible_vars = word_to_int(eventually_entry_field(entry, 1))
+    pilot visible_locals = word_to_int(eventually_entry_field(entry, 2))
+    pilot saved_vars = emt_var_count
+    pilot saved_locals = tc_local_count
+    eventually_expose_tc_locals(visible_locals)
+    pilot j = 0
+    repeat visible_vars times {
+        pilot name: word = array_get(emt_var_names, j)
+        pilot vtype: word = array_get(emt_var_types, j)
+        pilot c_name: word = array_get(emt_var_c_names, j)
+        emt_set_var_type_named(name, vtype, c_name)
+        j += 1
+    }
+    emit_line("\{ /* eventually */")
+    emit_block(body)
+    emit_line("\}")
+    emt_var_count = saved_vars
+    tc_local_count = saved_locals
+}
+
+-- Push the first `count` checker locals again so name lookups inside a
+-- replayed eventually body find the bindings visible where it was written.
+task eventually_expose_tc_locals(count: int) -> void {
+    pilot j = 0
+    repeat count times {
+        pilot name: word = array_get(tc_local_names, j)
+        pilot shape_name: word = array_get(tc_local_types, j)
+        pilot mutable: word = array_get(tc_local_mut, j)
+        tc_set_local(name, shape_name)
+        array_set(tc_local_mut, tc_local_count - 1, mutable)
+        j += 1
     }
 }
 
@@ -1881,6 +1933,10 @@ task emit_stmt(eid: word) -> void {
             pilot clone_return = false
             if return_kind == EXPR_IDENT and emt_active_binding_is_global(return_name) { clone_return = true }
             if return_kind == EXPR_CALL and return_name == "array_get" { clone_return = emt_word_expr_needs_clone(expr_id_w) }
+            -- A pending eventually body may reassign the returned binding, so
+            -- return an owned copy and release the binding normally.
+            pilot eventually_pending = emt_eventually_stack != "" and return_kind == EXPR_IDENT
+            if eventually_pending { clone_return = true }
             emit("\{ freak_word __freak_return_value = ")
             if clone_return { emit("freak_word_clone(") }
             emit_expr(expr_id_w)
@@ -1888,8 +1944,8 @@ task emit_stmt(eid: word) -> void {
             emit_line(";")
             pilot skip_name = ""
             pilot skip_local_c_name = ""
-            if return_kind == EXPR_IDENT and emt_active_binding_is_word_param(return_name) { skip_name = return_name }
-            if return_kind == EXPR_IDENT and not emt_active_binding_is_word_param(return_name) and not emt_active_binding_is_global(return_name) {
+            if not eventually_pending and return_kind == EXPR_IDENT and emt_active_binding_is_word_param(return_name) { skip_name = return_name }
+            if not eventually_pending and return_kind == EXPR_IDENT and not emt_active_binding_is_word_param(return_name) and not emt_active_binding_is_global(return_name) {
                 skip_local_c_name = emt_get_var_c_name(return_name)
             }
             emit_c_eventually_since("")
@@ -2125,8 +2181,9 @@ task emit_stmt(eid: word) -> void {
         give back
     }
     if kind == STMT_EVENTUALLY {
-        -- Deferred: emitted at each exit from the enclosing scope.
-        emt_eventually_stack = emt_eventually_stack + eid + "|"
+        -- Deferred: emitted at each exit from the enclosing scope. Record how
+        -- many bindings are visible here so the body resolves names lexically.
+        emt_eventually_stack = emt_eventually_stack + eid + ":" + word_from_int(emt_var_count) + ":" + word_from_int(tc_local_count) + "|"
         give back
     }
 }

@@ -2732,17 +2732,34 @@ task llvm_emit_eventually_since(prefix: word) -> void {
     repeat newest_first.length() times {
         pilot ch = newest_first.char_at(i)
         if ch == "|" {
-            if current != "" {
-                pilot body: word = array_get(ast_stmt_bodies, word_to_int(current))
-                if body.length() > 0 {
-                    ir_comment("eventually block")
-                    llvm_emit_block(body)
-                }
-            }
+            if current != "" { llvm_emit_eventually_body(current) }
             current = ""
         } else { current = current + ch }
         i += 1
     }
+}
+
+-- Emit one registered body with the bindings that were visible where it was
+-- written, so a later shadowing binding cannot capture its names.
+task llvm_emit_eventually_body(entry: word) -> void {
+    pilot body: word = array_get(ast_stmt_bodies, word_to_int(eventually_entry_field(entry, 0)))
+    if body.length() == 0 { give back }
+    pilot scope_index = word_to_int(eventually_entry_field(entry, 1))
+    pilot visible_locals = word_to_int(eventually_entry_field(entry, 2))
+    pilot saved_names = llvm_var_names
+    pilot saved_types = llvm_var_types
+    pilot saved_map = llvm_var_reg_map
+    pilot saved_locals = tc_local_count
+    llvm_var_names = array_get(llvm_eventually_scopes, scope_index)
+    llvm_var_types = array_get(llvm_eventually_scopes, scope_index + 1)
+    llvm_var_reg_map = array_get(llvm_eventually_scopes, scope_index + 2)
+    eventually_expose_tc_locals(visible_locals)
+    ir_comment("eventually block")
+    llvm_emit_block(body)
+    llvm_var_names = saved_names
+    llvm_var_types = saved_types
+    llvm_var_reg_map = saved_map
+    tc_local_count = saved_locals
 }
 
 task llvm_emit_word_local_cleanup_since(prefix: word, skip_slot: word) -> void {
@@ -2846,7 +2863,10 @@ task llvm_emit_stmt(eid: word) -> void {
             pilot return_idx = word_to_int(expr_id_w)
             pilot return_kind: word = array_get(ast_expr_kinds, return_idx)
             pilot return_name: word = array_get(ast_expr_vals, return_idx)
-            if llvm_cur_func_returns_word and llvm_word_expr_needs_clone(expr_id_w) and (return_kind == EXPR_FIELD or return_kind == EXPR_INDEX or (return_kind == EXPR_CALL and return_name == "array_get") or (return_kind == EXPR_IDENT and llvm_active_binding_is_global(return_name))) {
+            -- A pending eventually body may reassign the returned binding, so
+            -- return an owned copy and release the binding normally.
+            pilot eventually_pending = llvm_eventually_stack != "" and llvm_cur_func_returns_word and return_kind == EXPR_IDENT
+            if eventually_pending or (llvm_cur_func_returns_word and llvm_word_expr_needs_clone(expr_id_w) and (return_kind == EXPR_FIELD or return_kind == EXPR_INDEX or (return_kind == EXPR_CALL and return_name == "array_get") or (return_kind == EXPR_IDENT and llvm_active_binding_is_global(return_name)))) {
                 pilot clone_reg = next_reg()
                 ir_call(clone_reg, "@freak_llvm_word_clone", reg + "|")
                 reg = clone_reg
@@ -2854,8 +2874,8 @@ task llvm_emit_stmt(eid: word) -> void {
             if llvm_v3_owned_type(llvm_infer_expr_type(expr_id_w)) and not llvm_v3_temporary(expr_id_w) { reg = llvm_v3_retain(reg, llvm_infer_expr_type(expr_id_w)) }
             pilot skip_name = ""
             pilot skip_local_slot = ""
-            if llvm_cur_func_returns_word and return_kind == EXPR_IDENT and llvm_active_binding_is_word_param(return_name) { skip_name = llvm_get_llvm_name(return_name) }
-            if llvm_cur_func_returns_word and return_kind == EXPR_IDENT and not llvm_active_binding_is_word_param(return_name) and not llvm_active_binding_is_global(return_name) {
+            if not eventually_pending and llvm_cur_func_returns_word and return_kind == EXPR_IDENT and llvm_active_binding_is_word_param(return_name) { skip_name = llvm_get_llvm_name(return_name) }
+            if not eventually_pending and llvm_cur_func_returns_word and return_kind == EXPR_IDENT and not llvm_active_binding_is_word_param(return_name) and not llvm_active_binding_is_global(return_name) {
                 skip_local_slot = llvm_get_llvm_name(return_name)
             }
             llvm_emit_eventually_since("")
@@ -2904,8 +2924,14 @@ task llvm_emit_stmt(eid: word) -> void {
         give back
     }
     if kind == STMT_EVENTUALLY {
-        -- Deferred: emitted at each exit from the enclosing scope.
-        llvm_eventually_stack = llvm_eventually_stack + eid + "|"
+        -- Deferred: emitted at each exit from the enclosing scope. Snapshot
+        -- the visible bindings so the body resolves names lexically.
+        if llvm_eventually_scopes == 0 { llvm_eventually_scopes = array_new() }
+        pilot scope_index = array_len(llvm_eventually_scopes)
+        array_push(llvm_eventually_scopes, llvm_var_names)
+        array_push(llvm_eventually_scopes, llvm_var_types)
+        array_push(llvm_eventually_scopes, llvm_var_reg_map)
+        llvm_eventually_stack = llvm_eventually_stack + eid + ":" + word_from_int(scope_index) + ":" + word_from_int(tc_local_count) + "|"
         give back
     }
 }
@@ -3089,9 +3115,13 @@ task llvm_emit_check_result(eid: word) -> void {
     }
     pilot state = next_reg()
     pilot condition = next_reg()
-    pilot ok_label = "checked.ok." + eid
-    pilot err_label = "checked.err." + eid
-    pilot end_label = "checked.end." + eid
+    -- An eventually body can be emitted on several exit paths, so labels get
+    -- a per-emission suffix; the storage slots stay per statement.
+    pilot label_suffix = eid + "." + word_from_int(temp_reg_counter)
+    temp_reg_counter += 1
+    pilot ok_label = "checked.ok." + label_suffix
+    pilot err_label = "checked.err." + label_suffix
+    pilot end_label = "checked.end." + label_suffix
     ir_call(state, "@freak_llvm_fs_result_ok", owner + "|")
     ir_icmp(condition, "ne", state, "0")
     ir_cond_br(condition, ok_label, err_label)

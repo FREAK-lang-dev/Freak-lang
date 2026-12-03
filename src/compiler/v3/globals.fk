@@ -247,6 +247,8 @@ pilot llvm_word_local_slots = ""
 pilot llvm_loop_word_cleanup_prefix = ""
 pilot llvm_eventually_stack = ""
 pilot llvm_loop_eventually_prefix = ""
+-- Binding snapshots (names, types, reg map) for registered eventually bodies.
+pilot llvm_eventually_scopes = 0
 pilot llvm_last_borrowed_cleanup = ""
 -- Set by a caller whose later arguments may run code: borrowed word
 -- arguments are then pinned until the call returns.

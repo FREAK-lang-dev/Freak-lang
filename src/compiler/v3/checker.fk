@@ -755,6 +755,9 @@ task bc_walk_stmt(stmt_id: int) -> void {
 -- Walk a comma-separated list of stmt ids, in order.
 task bc_walk_block(block_str: word) -> void {
     if block_str == "" { give back }
+    -- eventually bodies run when the block exits, so their moves and uses
+    -- are checked there (newest first), not where they are written.
+    pilot deferred: word = ""
     pilot cur: word = ""
     pilot i = 0
     pilot n = block_str.length()
@@ -763,8 +766,12 @@ task bc_walk_block(block_str: word) -> void {
         if c == "," {
             if cur != "" {
                 pilot statement = word_to_int(cur)
-                bc_walk_stmt(statement)
-                if not bc_stmt_falls_through(statement) { give back }
+                if array_get(ast_stmt_kinds, statement) == STMT_EVENTUALLY {
+                    deferred = cur + "," + deferred
+                } else {
+                    bc_walk_stmt(statement)
+                    if not bc_stmt_falls_through(statement) { give back }
+                }
             }
             cur = ""
         } else {
@@ -772,7 +779,27 @@ task bc_walk_block(block_str: word) -> void {
         }
         i += 1
     }
-    if cur != "" { bc_walk_stmt(word_to_int(cur)) }
+    if cur != "" {
+        pilot last = word_to_int(cur)
+        if array_get(ast_stmt_kinds, last) == STMT_EVENTUALLY {
+            deferred = cur + "," + deferred
+        } else {
+            bc_walk_stmt(last)
+            if not bc_stmt_falls_through(last) { give back }
+        }
+    }
+    cur = ""
+    i = 0
+    repeat deferred.length() times {
+        pilot c: word = deferred.char_at(i)
+        if c == "," {
+            if cur != "" { bc_walk_stmt(word_to_int(cur)) }
+            cur = ""
+        } else {
+            cur = cur + c
+        }
+        i += 1
+    }
 }
 
 -- Param string format used by the v3 parser is "name:type,name:type,...".

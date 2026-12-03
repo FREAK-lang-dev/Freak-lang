@@ -3,9 +3,10 @@
 
 Covers block fall-through, early `give back`, several deferred bodies in one
 scope (LIFO), `break`/`continue` out of loops, `when` arms, nested deferred
-bodies, word locals read by a deferred body after the return value is
-computed, and the checker diagnostics for control flow that would leave an
-`eventually` body.
+bodies, lexical name resolution when a later binding shadows a name the body
+reads, returned words a body reassigns, bodies emitted on several exit
+paths, the checker diagnostics for control flow that would leave an
+`eventually` body, and `--strict-borrow` moves inside a body.
 """
 
 from __future__ import annotations
@@ -100,6 +101,38 @@ task nested() {
     say "nested body"
 }
 
+task shadow() {
+    pilot x = 1
+    eventually { say "outer x {x}" }
+    if true {
+        pilot x = 2
+        say "inner x {x}"
+        give back
+    }
+}
+
+task swap_word() -> word {
+    pilot mut w = "first" + "!"
+    eventually { w = "second" + "!" }
+    give back w
+}
+
+task swap_param(p: word) -> word {
+    eventually { say "param was {p}" }
+    give back p
+}
+
+task checked(flag: bool) {
+    eventually {
+        check result fs::read_checked("definitely-missing-eventually.txt") {
+            ok(text) -> { say "read {text}" }
+            err(why) -> { say "missing file" }
+        }
+    }
+    if flag { give back }
+    say "fell through"
+}
+
 task main() {
     say "== early return"
     say countdown(0)
@@ -120,6 +153,14 @@ task main() {
     say pick(2)
     say "== nested"
     nested()
+    say "== lexical names"
+    shadow()
+    say "== returned words"
+    say swap_word()
+    say swap_param("hi" + "!")
+    say "== emitted twice"
+    checked(true)
+    checked(false)
     say freak_v3_live_words()
 }
 '''
@@ -139,6 +180,9 @@ EXPECTED = [
     "after loops", "task close",
     "== when", "arm one", "arm close", "1", "arm other", "2",
     "== nested", "nested body", "outer defer body", "defer inside defer",
+    "== lexical names", "inner x 2", "outer x 1",
+    "== returned words", "first!", "param was hi!", "hi!",
+    "== emitted twice", "missing file", "fell through", "missing file",
     "0",
 ]
 
@@ -161,6 +205,26 @@ DIAGNOSTICS = {
 # A loop that lives entirely inside the deferred body may still use break and
 # continue.
 ACCEPTED = "task f() {\n    eventually {\n        repeat 2 times { continue }\n        repeat 2 times { break }\n    }\n}\ntask main() { f() }\n"
+
+# Under --strict-borrow a deferred body's moves happen at scope exit: a release
+# in the body does not poison later uses in the scope, but a use in the body
+# of something the scope already gave away is still caught.
+BORROW_ACCEPTED = """task f() {
+    pilot a = array_new()
+    eventually { array_release(a) }
+    array_push(a, "x")
+    say array_len(a)
+}
+task main() { f() }
+"""
+
+BORROW_REJECTED = """task f() {
+    pilot a = array_new()
+    eventually { say array_len(a) }
+    array_release(a)
+}
+task main() { f() }
+"""
 
 
 def run(command: list[str], cwd: Path, *, trace: bool = False) -> subprocess.CompletedProcess[str]:
@@ -200,6 +264,13 @@ def check_diagnostics(freak: Path, root: Path) -> None:
     fixture.write_text(ACCEPTED, encoding="utf-8")
     result = run([str(freak), "check", fixture.name], root)
     assert result.returncode == 0, f"loop inside eventually body was rejected\n{result.stdout}{result.stderr}"
+    fixture.write_text(BORROW_ACCEPTED, encoding="utf-8")
+    result = run([str(freak), "check", fixture.name, "--strict-borrow"], root)
+    assert result.returncode == 0, f"release inside eventually poisoned later uses\n{result.stdout}{result.stderr}"
+    fixture.write_text(BORROW_REJECTED, encoding="utf-8")
+    result = run([str(freak), "check", fixture.name, "--strict-borrow"], root)
+    output = result.stdout + result.stderr
+    assert result.returncode != 0 and "You gave this away" in output, f"use after move in eventually body missed\n{output}"
 
 
 def main() -> int:
@@ -221,7 +292,7 @@ def main() -> int:
             build_and_run(freak, root, "script", SCRIPT, backend, flags, traces, SCRIPT_EXPECTED)
             print(f"PASS eventually/{backend}", flush=True)
         check_diagnostics(freak, root)
-        print(f"PASS eventually/{len(DIAGNOSTICS) + 1} checker cases", flush=True)
+        print(f"PASS eventually/{len(DIAGNOSTICS) + 3} checker cases", flush=True)
     return 0
 
 
