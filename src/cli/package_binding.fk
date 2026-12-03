@@ -899,8 +899,19 @@ task pb_namespace_declared(unit: int, alias: word) -> bool {
 
 task pb_bind_block(unit: int, body: word) -> void {
     pilot saved = pb_local_count
-    pilot i = 0
-    repeat until i >= tc_arg_count(body) { pb_bind_stmt(unit, tc_arg_at(body, i), false) i += 1 }
+    -- parse_block encodes decimal statement IDs separated by commas. Keep a
+    -- cursor local to this block: counting and indexing the list would scan
+    -- the same prefixes again for each statement, including in nested blocks.
+    pilot end = body.length()
+    pilot cursor = 0
+    repeat until cursor == end {
+        pilot start = cursor
+        repeat until cursor == end or body.char_at(cursor) == "," { cursor += 1 }
+        -- An empty item used to yield -1 from tc_arg_at and was ignored.
+        -- Pass other items through the original conversion and stmt guard.
+        if cursor > start { pb_bind_stmt(unit, word_to_int(body.substring(start, cursor - start)), false) }
+        if cursor < end { cursor += 1 }
+    }
     pb_local_count = saved
 }
 

@@ -118,10 +118,27 @@ task cli_load_std(source: word, target: word) -> word {
     probe_result = probe_append(probe_result, root + "/version.fk")
     give back probe_result
 }
+task probe_block_cursor() -> void {
+    pb_reset()
+    pilot first = alloc_stmt(STMT_PILOT, "first", "-1", "", "", "int", "", "", "1")
+    pilot second = alloc_stmt(STMT_PILOT, "second", "-1", "", "", "int", "", "", "2")
+    pb_local("outer")
+    -- Parser output does not contain empty fields. Seed them directly to
+    -- verify legacy skipping behavior, including the negative sentinel.
+    pb_bind_block(-1, ",,-1," + word_from_int(second) + ",," + word_from_int(first) + ",")
+    if pb_local_count != 1 or array_len(pb_locals) != 3 { process::exit(90) }
+    if array_get(pb_locals, 0) != "outer" or array_get(pb_locals, 1) != "second" or array_get(pb_locals, 2) != "first" { process::exit(91) }
+    pb_bind_block(-1, "")
+    pb_bind_block(-1, ",,")
+    if pb_local_count != 1 or array_get(pb_locals, 1) != "second" or array_get(pb_locals, 2) != "first" { process::exit(92) }
+    cli_project_binding_release()
+    say "BLOCK_CURSOR_OK"
+}
 task main() -> void {
     init_arrays()
     if process::arg(5) != "" and not v35_set_bootstrap_compat(process::arg(5)) { process::exit(80) }
     pilot root = process::arg(1)
+    if root == "block-cursor" { probe_block_cursor() give back }
     if root != "standalone" { probe_prepare(root) } else { hangar_graph_clear() }
     input_file = process::arg(2)
     emit_target = process::arg(3)
@@ -277,6 +294,10 @@ def main() -> None:
             raise RuntimeError(f'native probe link failed: {work / "probe-link.log"}')
     unrelated = work / 'unrelated-cwd'
     unrelated.mkdir(exist_ok=True)
+    cursor = run([str(probe), 'block-cursor'], cwd=unrelated, env=env)
+    if cursor.returncode or cursor.stdout.splitlines() != [b'BLOCK_CURSOR_OK']:
+        raise RuntimeError(f'empty or malformed block cursor semantics changed: {cursor!r}')
+    records.append({'case': 'block-cursor-empty-and-malformed', 'backend': 'c', 'status': 'accepted'})
     app, expected = fixture(work / 'positive')
     for backend in ('c', 'llvm'):
         generated = work / f'consumer.{"c" if backend == "c" else "ll"}'
