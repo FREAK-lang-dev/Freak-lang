@@ -193,6 +193,12 @@ each conditional cleanup arm and inlines cleanup on unconditional edges.
 Built MIR retains its original block and statement IDs. Returns, statement
 sites, and replacements still use the sealed drop plan during this transition.
 
+`v4_scale_bench.py` reports `transform` at the `v4_mir_transform_runtime`
+call in the native build path, where it reuses the already measured Meiya
+result. The `codegen` timing excludes that call and its measurement overhead.
+Stage memory readings are cumulative within the compiler process. Older
+frozen benchmark tools still report their original inclusive `codegen` timing.
+
 ## Runnable LLVM Scalar Checkpoint
 
 `freak_codegen_llvm` now emits entry-block storage per MIR local identity,
