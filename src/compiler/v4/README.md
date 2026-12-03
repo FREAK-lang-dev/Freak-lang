@@ -195,8 +195,9 @@ output, then removes the side-table reads from codegen.
 `v4_scale_bench.py` reports `transform` at the `v4_mir_transform_runtime`
 call in the native build path, where it reuses the already measured Meiya
 result. The `codegen` timing excludes that call and its measurement overhead.
-Stage memory readings are cumulative within the compiler process. Older
-frozen benchmark tools still report their original inclusive `codegen` timing.
+Stage rows report current RSS and the cumulative peak within the compiler
+process. Older checkouts without the transform and older frozen benchmark
+tools still report their original inclusive `codegen` timing.
 
 ## Runnable LLVM Scalar Checkpoint
 
