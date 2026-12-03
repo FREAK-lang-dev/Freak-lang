@@ -7,7 +7,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shlex\nimport shutil
+import shlex
+import shutil
 import subprocess
 import tempfile
 
@@ -139,7 +140,6 @@ def object_checks(root, cli, env):
     print("linked standalone object; verified raced, existing and symlink destinations", flush=True)
 
 
-
 def preflight_precedes_driver(root, cli, env):
     sources = put(root, {"forward": SOURCES["forward"]})
     marker = root / "driver-ran"
@@ -151,6 +151,7 @@ def preflight_precedes_driver(root, cli, env):
          "-o", "never.a", *sources], root, env, reject="unresolved declared import")
     assert not marker.exists() and not (root / "never.a").exists()
     print("typed graph refusal preceded external driver invocation", flush=True)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
