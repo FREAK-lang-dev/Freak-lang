@@ -1779,6 +1779,8 @@ task cli_build_lto_args(command: int, lto: word) -> void {
     if cli_is_macos() { process::command_arg(command, "-fuse-ld=ld") } else { process::command_arg(command, "-fuse-ld=lld") }
 }
 
+pilot cli_size_sections = false
+
 task cli_build_common_args(command: int, output: word, input: word, runtime_dir: word, opt: word, cross: word) -> void {
     process::command_arg(command, "-g")
     process::command_arg(command, "-o")
@@ -1787,6 +1789,10 @@ task cli_build_common_args(command: int, output: word, input: word, runtime_dir:
     process::command_arg(command, "-I")
     process::command_arg(command, runtime_dir)
     process::command_arg(command, "-O" + opt)
+    if cli_size_sections {
+        process::command_arg(command, "-ffunction-sections")
+        process::command_arg(command, "-fdata-sections")
+    }
     process::command_arg(command, "-w")
     process::command_arg(command, "-D_CRT_SECURE_NO_WARNINGS")
     if cross != "" { process::command_arg(command, "--target=" + cross) }
@@ -1925,6 +1931,7 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
         -- and freak_llvm_runtime.c (math/tcp/time bridge functions)
         pilot command = process::command_new(clang_executable)
         cli_build_common_args(command, out_bin, link_input, runtime_dir, opt, cross)
+        if cli_size_sections { process::command_arg(command, "-Wl,--gc-sections") }
         if target == "llvm" {
             -- llvm_runtime first (libc wrappers + LLVM bridge), then freak_runtime (word/array fns)
             -- -z muldefs on Linux allows duplicate symbols (freak_word_length, freak_llvm_fs_*)

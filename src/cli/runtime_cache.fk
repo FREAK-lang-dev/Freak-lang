@@ -599,6 +599,7 @@ task cli_runtime_cache_prepare(executable: word, tool: word, unit: word, stage: 
     pilot material = CLI_RUNTIME_CACHE_SCHEMA + cli_runtime_cache_field(unit) + cli_runtime_cache_field(runtime_dir) + cli_runtime_cache_field(FREAK_V3_ABI) + cli_runtime_cache_field(FREAK_V3_RUNTIME_API)
     material = material + cli_runtime_cache_field(CLI_VERSION) + cli_runtime_cache_field(FREAKC_VERSION) + cli_runtime_cache_field(cli_runtime_cache_profile) + cli_runtime_cache_field(cli_runtime_cache_policy) + cli_runtime_cache_field(cli_runtime_cache_stats)
     material = material + cli_runtime_cache_field(tool) + cli_runtime_cache_field(opt) + cli_runtime_cache_field(lto) + cli_runtime_cache_field(cross) + cli_runtime_cache_field(word_from_bool(ui)) + cli_runtime_cache_field(trace) + cli_runtime_cache_field(hash) + cli_runtime_cache_field(deps)
+    if cli_size_sections { material = material + cli_runtime_cache_field("section-gc") }
     if material.length() > CLI_RUNTIME_CACHE_META_LIMIT { give back "" }
     give back cli_runtime_cache_digest(material)
 }
@@ -680,6 +681,7 @@ pilot cli_runtime_cache_ffi_source = ""
 task cli_runtime_cache_link(executable: word, stage: int, units: int, transpiled: word, output: word, runtime_dir: word, opt: word, lto: word, cross: word, ui: bool) -> bool {
     pilot command = process::command_new(executable)
     cli_build_common_args(command, output, transpiled, runtime_dir, opt, cross)
+    if cli_size_sections { process::command_arg(command, "-Wl,--gc-sections") }
     pilot index = 0
     repeat until index >= array_len(units) {
         process::command_arg(command, cli_host_path_join(fs::result_word(stage), cli_runtime_cache_stem(array_get(units, index)) + ".o"))

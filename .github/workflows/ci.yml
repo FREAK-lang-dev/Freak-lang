@@ -639,6 +639,10 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
           python -u tests/v3_ffi.py ./build/freak$EXT
 
+      - name: Linux size profile through all native backends
+        if: runner.os == 'Linux'
+        run: python -u tests/v3_size_sections.py ./build/freak
+
       # The release links the IRBuilder, and the other lanes run this gate on a
       # freak without it. Run it here too, so a tag is not the first time the
       # gate meets the binary that ships.

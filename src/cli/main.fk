@@ -50,6 +50,7 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
     pilot plus03_seen = false
     pilot strict_seen = false
     pilot llvm_text_seen = false
+    pilot size_sections_requested = false
     pilot output_requested = ""
     pilot graph_requested = ""
     pilot manifest_requested = ""
@@ -170,6 +171,9 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
             }
             opt = oval
             opt_seen = oval
+        } else if flag == "--size-sections" {
+            if not allow_build_profile { give back cli_flag_error("--size-sections is only valid for build and run") }
+            size_sections_requested = true
         } else if flag == "--lto" or flag == "--flto" or flag == "--tlto" {
             if not allow_build_profile {
                 give back cli_flag_error(flag + " is only valid for build and run")
@@ -234,6 +238,14 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
         give back cli_flag_error("LTO is not supported with --target; use --lto=off")
     }
 
+    if size_sections_requested {
+        if process::platform_name() != "linux" or cross != "" {
+            give back cli_flag_error("--size-sections requires a native Linux build")
+        }
+        if lto != "off" { give back cli_flag_error("--size-sections requires --lto=off") }
+    }
+
+    cli_size_sections = size_sections_requested
     strict_borrow = strict_seen
     if llvm_text_seen { cli_ib_mode = "off" } else { cli_ib_mode = "auto" }
     cli_requested_output = output_requested
