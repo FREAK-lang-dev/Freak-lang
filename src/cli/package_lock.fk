@@ -82,6 +82,105 @@ task package_lock_hex(text: word, length: int) -> bool {
     give back true
 }
 
+-- Return the record index at which an exact key first repeats. Stable
+-- bottom-up merge sorting keeps the original order of equal keys; choosing
+-- the lowest repeated record index preserves the old rejection order.
+-- Use a deterministic bound instead of trusting hash distribution for a lock
+-- document supplied by a project. No file or digest admission is reused.
+task package_lock_first_duplicate(keys: int) -> int {
+    pilot count = array_len(keys)
+    if count < 2 { give back 0 - 1 }
+    pilot order = array_new()
+    pilot spare = array_new()
+    pilot i = 0
+    repeat until i >= count {
+        array_push(order, word_from_int(i))
+        array_push(spare, "")
+        i += 1
+    }
+    pilot width = 1
+    repeat until width >= count {
+        pilot begin = 0
+        repeat until begin >= count {
+            pilot middle = begin + width
+            if middle > count { middle = count }
+            pilot end = middle + width
+            if end > count { end = count }
+            pilot left = begin
+            pilot right = middle
+            pilot target = begin
+            repeat until target >= end {
+                pilot take_right = left >= middle
+                if left < middle and right < end {
+                    pilot a = word_to_int(array_get(order, left))
+                    pilot b = word_to_int(array_get(order, right))
+                    take_right = array_get(keys, b) < array_get(keys, a)
+                }
+                if take_right {
+                    array_set(spare, target, array_get(order, right))
+                    right += 1
+                } else {
+                    array_set(spare, target, array_get(order, left))
+                    left += 1
+                }
+                target += 1
+            }
+            begin = end
+        }
+        pilot old_order = order
+        order = spare
+        spare = old_order
+        width *= 2
+    }
+    pilot first = 0 - 1
+    i = 1
+    repeat until i >= count {
+        pilot preceding = word_to_int(array_get(order, i - 1))
+        pilot current = word_to_int(array_get(order, i))
+        if array_get(keys, preceding) == array_get(keys, current) and (first < 0 or current < first) {
+            first = current
+        }
+        i += 1
+    }
+    array_release(order)
+    array_release(spare)
+    give back first
+}
+
+task package_lock_validate_facts(nodes: int, facts: int) -> bool {
+    pilot keys = array_new()
+    pilot first_error = facts
+    if package_lock_error != "" { first_error = 0 }
+    pilot valid = true
+    pilot index = 0
+    repeat until index >= facts or not valid {
+        pilot prefix = "fact." + word_from_int(index) + "."
+        pilot node = package_lock_count(prefix + "node", nodes - 1)
+        pilot key = package_lock_take(prefix + "key", false)
+        package_lock_take(prefix + "value", false)
+        if node < 0 or not toml_valid_key(key) {
+            package_lock_fail("lock v2 contains an invalid manifest fact: " + prefix)
+            valid = false
+        } else {
+            -- The canonical node is a decimal integer; a TOML key cannot
+            -- contain ':'. Values are validated independently, not compared.
+            array_push(keys, word_from_int(node) + ":" + key)
+        }
+        if package_lock_error != "" and first_error == facts { first_error = index }
+        index += 1
+    }
+    pilot duplicate = package_lock_first_duplicate(keys)
+    if duplicate >= 0 {
+        if duplicate < first_error {
+            pilot key = toml_get("fact." + word_from_int(duplicate) + ".key")
+            package_lock_error = "lock v2 contains duplicate manifest facts: " + key
+        }
+        valid = false
+    }
+    array_release(keys)
+    give back valid
+}
+
 task package_lock_validate() -> bool {
     if package_lock_count("lock.schema", 2) != 2 or package_lock_take("lock.profile", false) != "source-only-v2" {
         package_lock_fail("unsupported lock schema/profile; explicitly regenerate legacy locks with hangar update")
@@ -218,21 +317,7 @@ task package_lock_validate() -> bool {
         }
         index += 1
     }
-    index = 0
-    repeat until index >= facts {
-        pilot prefix = "fact." + word_from_int(index) + "."
-        pilot node = package_lock_count(prefix + "node", nodes - 1)
-        pilot key = package_lock_take(prefix + "key", false)
-        package_lock_take(prefix + "value", false)
-        if node < 0 or not toml_valid_key(key) { package_lock_fail("lock v2 contains an invalid manifest fact: " + prefix) give back false }
-        pilot previous = 0
-        repeat until previous >= index {
-            pilot other = "fact." + word_from_int(previous) + "."
-            if toml_get(other + "node") == word_from_int(node) and toml_get(other + "key") == key { package_lock_fail("lock v2 contains duplicate manifest facts: " + key) give back false }
-            previous += 1
-        }
-        index += 1
-    }
+    if not package_lock_validate_facts(nodes, facts) { give back false }
     if array_len(package_lock_seen) != toml_count {
         package_lock_fail("lock v2 contains unknown or uncounted fields")
         give back false
