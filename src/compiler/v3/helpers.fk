@@ -26,6 +26,7 @@ task init_arrays() -> void {
     ast_expr_rights = array_new()
     ast_expr_files = array_new()
     ast_expr_lines = array_new()
+    ast_ident_columns = array_new()
     ast_expr_labels = array_new()
     ast_expr_spans = array_new()
     emit_site_task = ""
@@ -48,9 +49,9 @@ task init_arrays() -> void {
     bc_sym_names  = array_new()
     bc_sym_kinds  = array_new()
     bc_sym_is_mut = array_new()
-    bc_sym_state  = array_new()
+    bc_sym_moves  = array_new()
     bc_sym_scopes = array_new()
-    bc_sym_lines  = array_new()
+    tc_immutable_assignment_stmts = array_new()
     tc_global_names = array_new()
     tc_global_types = array_new()
     tc_local_names = array_new()
@@ -94,6 +95,7 @@ task alloc_expr_at(kind: word, val: word, left: word, right: word, origin_file: 
     if origin_line == "" { origin_line = "1" }
     array_push(ast_expr_files, origin_file)
     array_push(ast_expr_lines, origin_line)
+    array_push(ast_ident_columns, "")
     array_push(ast_expr_labels, "")
     array_push(ast_expr_spans, "")
     give back id

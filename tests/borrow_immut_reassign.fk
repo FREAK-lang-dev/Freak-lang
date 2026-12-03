@@ -1,6 +1,6 @@
 -- Phase-1 borrow checker: `fixed pilot` is immutable.
 -- Expected under --strict-borrow:
---   borrowck: This binding was sworn to silence... 'counter'
+--   type error: fixed pilot cannot be modified
 
 task main() -> int {
     fixed pilot counter = 0

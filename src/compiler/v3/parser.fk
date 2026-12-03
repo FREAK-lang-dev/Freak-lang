@@ -537,7 +537,9 @@ task parse_primary() -> int {
             give back alloc_expr_at(EXPR_CALL, tval, args, "", expr_file, expr_line)
         }
 
-        give back alloc_expr_at(EXPR_IDENT, tval, "", "", expr_file, expr_line)
+        pilot id = alloc_expr_at(EXPR_IDENT, tval, "", "", expr_file, expr_line)
+        array_set(ast_ident_columns, id, word_from_int(expr_column))
+        give back id
     }
 
     -- Parenthesized expression
@@ -1235,7 +1237,11 @@ task parser_copy_place(expr_id: int) -> int {
     pilot val: word = array_get(ast_expr_vals, expr_id)
     pilot origin_file: word = array_get(ast_expr_files, expr_id)
     pilot origin_line: word = array_get(ast_expr_lines, expr_id)
-    if kind == EXPR_IDENT { give back alloc_expr_at(EXPR_IDENT, val, "", "", origin_file, origin_line) }
+    if kind == EXPR_IDENT {
+        pilot copy_id = alloc_expr_at(EXPR_IDENT, val, "", "", origin_file, origin_line)
+        array_set(ast_ident_columns, copy_id, array_get(ast_ident_columns, expr_id))
+        give back copy_id
+    }
     if kind == EXPR_FIELD {
         pilot base = parser_copy_place(word_to_int(array_get(ast_expr_lefts, expr_id)))
         if base < 0 { give back 0 - 1 }

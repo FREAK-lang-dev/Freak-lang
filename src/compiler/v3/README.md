@@ -259,6 +259,12 @@ Phase-1 checker selected with `--strict-borrow`. Fatal frontend diagnostics
 must stop before emission; preservation tests treat successful bogus output as
 a compiler defect, not as compatibility.
 
+A strict move diagnostic keeps its E0003 code and points to both the invalid
+use and one real transfer on a route that can reach it. At a join, the note
+does not claim every route moved the value. Direct identifier tokens supply
+one-based byte columns. Type checking still runs in both modes; an immutable
+assignment it has already reported is not emitted again by the borrow pass.
+
 The permanent positive corpus is under `tests/v3_legacy/golden/` and is run by:
 
 ```text

@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import subprocess
 from pathlib import Path
 import shutil
 import sys
@@ -30,6 +32,98 @@ READING = '''shape Reading {
     value: num
 }
 '''
+
+OWNERSHIP_CHURN = COUNTERS + READING + '''
+task work(index: int) -> int {
+    pilot mut records: List<Reading> = [Reading { label: "first" + word_from_int(index), value: 1.0 }]
+    records.push(Reading { label: "second" + word_from_int(index), value: 2.0 })
+    pilot scratch = array_new()
+    array_push(scratch, records[1].label)
+    pilot builder = word_builder::new()
+    word_builder::append(builder, array_get(scratch, 0))
+    pilot stored = word_builder::finish(builder)
+    array_release(scratch)
+    if stored != records[1].label { panic("manual handle round trip failed") }
+    if freak_v3_live_arrays() < 1 or freak_v3_live_shapes() < 1 or freak_v3_live_words() < 1 {
+        panic("live allocation counters did not observe owned values")
+    }
+    if index % 2 == 0 { give back 3 }
+    records[0].label = "replacement" + word_from_int(index)
+    give back records.length()
+}
+task main() {
+    pilot mut total = 0
+    repeat 512 times with index {
+        total += work(index)
+        if freak_v3_live_arrays() != 0 or freak_v3_live_shapes() != 0 or freak_v3_live_words() != 0 {
+            panic("an owned value escaped its task")
+        }
+    }
+    say total
+}
+'''
+
+# These fixtures are compile rejection checks only; no rejected binary runs.
+# The fragments mark the exact identifier columns on the move and use sites.
+MOVE_SPANS = {
+    "assignment": (
+        '''task main() {
+    pilot text = "owner"
+    pilot other = text
+    say text
+}
+''', (3, 19), (4, 9),
+    ),
+    "same_line_call": (
+        '''task take(value: word) {}
+task main() {
+    pilot text = "owner"
+    take(text); say text
+}
+''', (4, 10), (4, 21),
+    ),
+    "live_branch_only": (
+        '''task take(value: word) {}
+task choose(first: bool) {
+    pilot text = "owner"
+    if first {
+        take(text)
+        give back
+    } else {
+        take(text)
+    }
+    say text
+}
+task main() { choose(false) }
+''', (8, 14), (10, 9),
+    ),
+    "loop_exit": (
+        '''task take(value: word) {}
+task main() {
+    pilot text = "owner"
+    repeat 1 times {
+        take(text)
+        break
+    }
+    say text
+}
+''', (5, 14), (8, 9),
+    ),
+}
+
+IMMUTABILITY_DIAGNOSTICS = (
+    ('''task main() {
+    fixed pilot x: int = 1
+    x = "wrong"; x = 2
+}
+''', 2, "cannot assign word to int"),
+    ('''task main() {
+    fixed pilot values: List<int> = [1]
+    values[0] = 2
+}
+''', 1, "indexed assignment requires a mutable list binding"),
+)
+
 
 POSITIVE = {
     "explicit_parameter_release": (COUNTERS + '''task dispose(items: List<word>) {
@@ -247,19 +341,30 @@ def expect_rejected(compiler: Path, root: Path, backend: str, name: str, source:
     return {"case": name, "backend": backend, "kind": "diagnostic", "strict": strict}
 
 
-def native_run(repo: Path, root: Path, backend: str, name: str, generated: Path):
+def native_run(repo: Path, root: Path, backend: str, name: str, generated: Path,
+               *, ownership_audit: bool = False):
     assert generated.is_file(), f"missing generated artifact {generated}"
     binary = root / (name + "_" + backend + (".exe" if sys.platform == "win32" else ""))
     runtime = repo / "freakc/runtime"
     clang = shutil.which(os.environ.get("FREAK_CLANG", "clang"))
     assert clang, "Clang is required"
     flags = ["-O2", "-I", str(runtime)]
+    if ownership_audit:
+        audit = "FREAK_RUNTIME_OWNERSHIP_AUDIT" if backend == "llvm" else "FREAK_C_RUNTIME_OWNERSHIP_AUDIT"
+        flags.extend(["-g", f"-D{audit}=1"])
     flags += ["-D_CRT_SECURE_NO_WARNINGS"] if sys.platform == "win32" else ["-fsanitize=address", "-fno-omit-frame-pointer"]
     sources = [runtime / "freak_runtime.c"] + ([runtime / "freak_llvm_runtime.c"] if backend == "llvm" else [])
     command = [clang, *flags, str(generated), *runtime_objects(clang, sources, flags, root), "-o", str(binary)]
     command += ["-lws2_32"] if sys.platform == "win32" else ["-lm"]
     require_ok(run(command, root, 120), f"{name}/{backend} native link")
-    return run([str(binary)], root)
+    if not ownership_audit:
+        return run([str(binary)], root)
+    env = os.environ.copy()
+    if sys.platform.startswith("linux"):
+        env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1:exitcode=86"
+        env["LSAN_OPTIONS"] = "exitcode=87"
+    return subprocess.run([str(binary)], cwd=root, env=env, text=True, encoding="utf-8",
+                          capture_output=True, timeout=60)
 
 
 def expect_panic(compiler: Path, repo: Path, root: Path, backend: str, name: str, source: str, diagnostic: str):
@@ -273,11 +378,54 @@ def expect_panic(compiler: Path, repo: Path, root: Path, backend: str, name: str
     return {"case": name, "backend": backend, "kind": "checked-panic"}
 
 
+def ownership_churn(compiler: Path, repo: Path, root: Path, backend: str, strict: bool) -> dict:
+    name = "ownership_churn_strict" if strict else "ownership_churn_default"
+    compiled, generated = emission(compiler, root, backend, name, OWNERSHIP_CHURN, strict)
+    require_ok(compiled, f"{name}/{backend} emission")
+    executed = native_run(repo, root, backend, name, generated, ownership_audit=True)
+    require_ok(executed, f"{name}/{backend} execution")
+    assert executed.stdout.splitlines() == ["1280"] and not executed.stderr, executed
+    return {"case": name, "backend": backend, "kind": "allocation-counters", "strict": strict,
+            "address_sanitizer": sys.platform != "win32", "leak_sanitizer": sys.platform.startswith("linux")}
+
+
+def ownership_diagnostics(compiler: Path, root: Path, backend: str) -> list[dict]:
+    records = []
+    for case, (source, move, use) in MOVE_SPANS.items():
+        name = "ownership_" + case
+        compiled, generated = emission(compiler, root, backend, name, source, True)
+        output = compiled.stdout + compiled.stderr
+        anchors = re.findall(r"^ --> (.+):(\d+):(\d+)\r?$", output, re.M)
+        assert all(Path(file).name == f"{name}_{backend}.fk" for file, _, _ in anchors), (name, output)
+        locations = [(int(line), int(column)) for _, line, column in anchors]
+        assert compiled.returncode == 1 and not generated.exists(), (name, output)
+        assert output.count("Shirogane. You gave this away.") == 1, (name, output)
+        assert output.count("note: ownership of 'text' was transferred here on a path") == 1, (name, output)
+        assert locations == [use, move], (name, locations, output)
+        frames = re.findall(r"^([0-9]+ \| [^\r\n]*)\r?\n( +\| [ 	]*\^)\r?$", output, re.M)
+        assert len(frames) == len(locations), (name, output)
+        for (frame, caret), (_, column) in zip(frames, locations):
+            assert caret.index("^") == frame.index("|") + 1 + column, (name, output)
+        records.append({"case": name, "backend": backend, "kind": "move-spans", "strict": True})
+    for strict in (False, True):
+        for index, (source, count, other) in enumerate(IMMUTABILITY_DIAGNOSTICS):
+            name = f"ownership_immutable_{index}_{strict}"
+            compiled, generated = emission(compiler, root, backend, name, source, strict)
+            output = compiled.stdout + compiled.stderr
+            assert compiled.returncode == 1 and not generated.exists(), (name, output)
+            assert output.count("fixed pilot cannot be modified") == count and "sworn to silence" not in output, (name, output)
+            assert other in output, (name, output)
+            records.append({"case": name, "backend": backend, "kind": "deduplicated-immutable", "strict": strict})
+    return records
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--backend", choices=("c", "llvm"))
-    parser.add_argument("--case", choices=sorted(POSITIVE | NEGATIVE | PANIC | {"strict_immutable": None, "strict_primitive": None}))
+    parser.add_argument("--case", choices=sorted(POSITIVE | NEGATIVE | PANIC | {
+        "strict_immutable": None, "strict_primitive": None, "ownership_churn": None, "ownership_diagnostics": None,
+    }))
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     compiler = args.compiler.resolve()
@@ -286,6 +434,13 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="freak-v3-array-torture-") as temporary:
         root = Path(temporary)
         for backend in ([args.backend] if args.backend else ["c", "llvm"]):
+            if not args.case or args.case == "ownership_diagnostics":
+                records.extend(ownership_diagnostics(compiler, root, backend))
+                print(f"PASS ownership_diagnostics/{backend}", flush=True)
+            if not args.case or args.case == "ownership_churn":
+                for strict in (False, True):
+                    records.append(ownership_churn(compiler, repo, root, backend, strict))
+                print(f"PASS ownership_churn/{backend}: default and strict", flush=True)
             for name, (source, expected) in POSITIVE.items():
                 if args.case and args.case != name:
                     continue

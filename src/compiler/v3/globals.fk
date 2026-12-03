@@ -55,6 +55,7 @@ pilot ast_expr_lefts = 0
 pilot ast_expr_rights = 0
 pilot ast_expr_files = 0
 pilot ast_expr_lines = 0
+pilot ast_ident_columns = 0
 -- Shape-constructor source labels, comma-separated and aligned with `left`.
 -- Other expression kinds store an empty string at the same expression id.
 pilot ast_expr_labels = 0
@@ -118,13 +119,14 @@ pilot v35_bootstrap_compat = false
 
 -- Symbol table (parallel arrays, scope-stack discipline).
 -- bc_sym_kinds: "copy" | "owned"
--- bc_sym_state: "live" | "moved"
+-- bc_sym_moves: "-" (live) or the AST identifier id that moved the binding.
 pilot bc_sym_names  = 0
 pilot bc_sym_kinds  = 0
 pilot bc_sym_is_mut = 0
-pilot bc_sym_state  = 0
+pilot bc_sym_moves  = 0
 pilot bc_sym_scopes = 0
-pilot bc_sym_lines  = 0
+-- Statement ids whose immutable assignment was already reported by the type pass.
+pilot tc_immutable_assignment_stmts = 0
 pilot bc_sym_count  = 0
 pilot bc_scope_depth = 0
 pilot bc_loop_active = false
