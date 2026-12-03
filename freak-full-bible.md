@@ -2154,9 +2154,13 @@ Collection rules:
 **V3.5 shape-list extrema.** `list.min_by("field")` and `list.max_by("field")`
 select a whole element from a `List<Shape>`. The argument must be a plain
 string literal naming a direct `int` or `num` field of the element shape. The
-compiler resolves the field at compile time. Each method scans once in list
-order, takes O(n) time and O(1) auxiliary space, and keeps the first element
-among equal keys. For `num` keys, the scan skips NaNs when an ordered key
+compiler resolves the field at compile time. This literal selector form is
+specific to V3.5. V4 may use a callable key selector, such as
+`routes.min_by_key(|r| => r.cost)`. Its spelling and result ownership are open.
+
+Each method scans once in list order, takes O(n) time and O(1) auxiliary
+space, and keeps the first element among equal keys. For `num` keys, the scan
+skips NaNs when an ordered key
 exists and selects the first element if every key is NaN. Positive and
 negative zero compare equal.
 
