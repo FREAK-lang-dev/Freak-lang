@@ -487,55 +487,54 @@ task cli_load_project_source(src: word, source: word, target: word) -> word {
     if cli_project_source_error != "" { give back "" }
     pb_visit(pb_entry_unit, 0)
     if cli_project_source_error != "" { give back "" }
-    pilot merged = "" cursor = 0
-    repeat until cursor >= array_len(pb_order) {
-        merged = merged + array_get(pb_sources, word_to_int(array_get(pb_order, cursor))) + "\n"
-        cursor += 1
-    }
     source_map_reset()
-    -- The legacy standard loader receives selectors produced by real import
-    -- tokens; strings and comments cannot request optional modules.
-    pilot bound_source = cli_load_std(pb_std_selectors, target)
-    if cli_std_error != "" { pb_fail("standard library: " + cli_std_error) give back "" }
+    -- The standard loader receives selectors from real import tokens.
+    pilot builder = word_builder::with_capacity(source.length())
+    cli_load_std(pb_std_selectors, target, builder)
+    if cli_std_error != "" {
+        word_builder::discard(builder)
+        pb_fail("standard library: " + cli_std_error)
+        give back ""
+    }
     cursor = 0
     repeat until cursor >= array_len(pb_order) {
         pilot unit = word_to_int(array_get(pb_order, cursor))
-        source_map_register(array_get(pb_paths, unit), array_get(pb_sources, unit))
-        bound_source = bound_source + array_get(pb_sources, unit) + "\n"
+        cli_append_mapped_source(builder, array_get(pb_paths, unit), array_get(pb_sources, unit))
         cursor += 1
     }
+    pilot bound_source = word_builder::finish(builder)
     source_line_offset = 0 diagnostic_source = bound_source
     give back bound_source
 }
 
+
 task cli_project_bind_tokens() -> bool {
     if not pb_active { give back true }
-    pilot keep = array_new() pilot i = 0
-    repeat until i >= tokens_count {
-        if pb_kind(i) == TOK_KW and pb_value(i) == "use" {
-            pilot unit = pb_path_unit(array_get(tok_origin_files, i))
-            if unit < 0 { pb_token_error(i, "imports in trusted standard payload are unsupported") break }
-            pb_parse_use(unit, i, false)
+    pilot read = 0
+    pilot write = 0
+    repeat until read >= tokens_count {
+        if pb_kind(read) == TOK_KW and pb_value(read) == "use" {
+            pilot unit = pb_path_unit(array_get(tok_origin_files, read))
+            if unit < 0 { pb_token_error(read, "imports in trusted standard payload are unsupported") break }
+            pb_parse_use(unit, read, false)
             if cli_project_source_error != "" { break }
-            i = pb_scan_end
-        } else { array_push(keep, word_from_int(i)) i += 1 }
-    }
-    if cli_project_source_error == "" {
-        i = 0
-        repeat until i >= array_len(keep) {
-            pilot from = word_to_int(array_get(keep, i))
-            array_set(tok_types, i, pb_kind(from)) array_set(tok_vals, i, pb_value(from))
-            array_set(tok_lines, i, array_get(tok_lines, from)) array_set(tok_cols, i, array_get(tok_cols, from))
-            array_set(tok_origin_files, i, array_get(tok_origin_files, from)) array_set(tok_origin_lines, i, array_get(tok_origin_lines, from))
-            i += 1
+            read = pb_scan_end
+        } else {
+            -- Most of the stream precedes the first import. Preserve those
+            -- tokens in place, and never write over an unread token.
+            if write != read {
+                array_set(tok_types, write, pb_kind(read)) array_set(tok_vals, write, pb_value(read))
+                array_set(tok_lines, write, array_get(tok_lines, read)) array_set(tok_cols, write, array_get(tok_cols, read))
+                array_set(tok_origin_files, write, array_get(tok_origin_files, read)) array_set(tok_origin_lines, write, array_get(tok_origin_lines, read))
+            }
+            write += 1 read += 1
         }
-        tokens_count = array_len(keep)
     }
-    array_release(keep)
+    if cli_project_source_error == "" { tokens_count = write }
     -- Constructors may use an exported alias or a forward declared shape.
     -- Only the recognition predicate is needed during parse; the exact nominal
     -- field registry is rebuilt from bound declarations before type checking.
-    i = 0
+    pilot i = 0
     repeat until i >= tokens_count - 1 {
         if pb_kind(i) == TOK_KW and pb_value(i) == "shape" { register_shape(pb_value(i + 1), "") }
         i += 1

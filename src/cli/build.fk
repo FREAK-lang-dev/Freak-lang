@@ -2240,22 +2240,19 @@ task cli_build_environment_ready() -> bool {
     give back true
 }
 
-task cli_append_mapped_source(current: word, path: word) -> word {
-    if not fs::exists(path) { give back current }
-    pilot contents = fs::read(path)
+task cli_append_mapped_source(builder: int, path: word, contents: word) -> void {
     source_map_register(path, contents)
-    give back current + contents + "\n"
+    word_builder::append(builder, contents)
+    word_builder::append(builder, "\n")
 }
 
-task cli_load_std(source: word, target: word) -> word {
-    -- Load the standard library source files in manifest order (std.toml).
-    -- Returns concatenated source, or "" if std not found. Updated std
-    -- bundles replace only unpinned modules; see std_store.fk.
+task cli_load_std(source: word, target: word, builder: int) -> void {
+    -- Append libraries in manifest order. Updated bundles replace only
+    -- unpinned modules (see std_store.fk).
     pilot std_dir: word = cli_find_std_dir()
     cli_link_tls = false
-    if std_dir == "" { give back "" }
-    if not cli_std_plan() { give back "" }
-    pilot std_src = ""
+    if std_dir == "" { give back }
+    if not cli_std_plan() { give back }
     pilot mut i = 0
     repeat until i >= array_len(cli_std_plan_names) {
         pilot name: word = array_get(cli_std_plan_names, i)
@@ -2268,11 +2265,10 @@ task cli_load_std(source: word, target: word) -> word {
         if wanted and fs::exists(path) {
             if name == "runtime" { trusted_internal_runtime_source_file = path }
             if name == "tls" { cli_link_tls = true }
-            std_src = cli_append_mapped_source(std_src, path)
+            cli_append_mapped_source(builder, path, fs::read(path))
         }
         i += 1
     }
-    give back std_src
 }
 
 task cli_build_profile(src_file: word, target: word, profile: word, opt: word, lto: word, runtime_policy: word, runtime_stats: word, cross: word) -> word {
