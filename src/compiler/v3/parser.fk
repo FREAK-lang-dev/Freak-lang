@@ -300,7 +300,6 @@ task parser_interp_unclosed_expression_like(body: word) -> bool {
 task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin_column: int, body_offset: int) -> int {
     pilot errors_before = error_count
     pilot keyword_diags_before = parser_keyword_name_diags
-    pilot interp_rejected = false
     pilot saved_types = tok_types
     pilot saved_vals = tok_vals
     pilot saved_lines = tok_lines
@@ -335,8 +334,9 @@ task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin
     }
     parse_idx = 0
     pilot expr_id = parse_expr()
-    if expr_id < 0 { interp_rejected = true }
-    if not parser_at_eof() and error_count == errors_before and not interp_rejected {
+    -- A rejected name that was already reported consumes silently; anything
+    -- left after it still gets its own diagnostic.
+    if not parser_at_eof() and error_count == errors_before {
         diag_error("unexpected " + friendly_tok(cur_tok_type(), cur_tok_val()) + " inside interpolation", "an interpolation holds one expression")
     }
     -- A reserved name inside the braces already has its own diagnostic;
@@ -1985,6 +1985,9 @@ task parse_task_def() -> int {
 task parse_program() -> void {
     ffi_link_libs = ""
     ffi_uses_load = false
+    -- A later compilation in the same process starts with no rejected names.
+    parser_rejected_keyword_names = "|"
+    parser_keyword_name_diags = 0
     parse_idx = 0
     tok_total = tokens_count
     parse_error_count = 0

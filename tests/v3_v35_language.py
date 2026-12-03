@@ -319,6 +319,13 @@ CASCADE = {
         ("used as a value name",),
         4,
     ),
+    # A reported name consumes silently; what follows it is still an error.
+    "keyword_interpolation_keeps_suffix_error": (
+        'task main() {\n    pilot result = 1\n    say "{result 123}"\n    say "{result}"\n}\n',
+        ("so it can't be used as a binding name", "unexpected number '123' inside interpolation"),
+        ("used as a value name",),
+        3,
+    ),
 }
 
 FAULT = {
