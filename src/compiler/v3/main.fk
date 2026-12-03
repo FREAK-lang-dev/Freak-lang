@@ -127,13 +127,11 @@ task freakc_v3_main() -> void {
     say "[4/4] Emitting..."
     if emit_target == "llvm" {
         out_file = selected_output
-        emit_llvm_program()
+        if not emit_llvm_program() { process::exit(1) }
         say "Generated LLVM IR at " + out_file
     } else {
         out_file = selected_output
-        -- Clear the output file before streaming
-        fs::write(out_file, "")
-        emit_c_program()
+        if not emit_c_program() { process::exit(1) }
         say "Generated C code at " + out_file
     }
 

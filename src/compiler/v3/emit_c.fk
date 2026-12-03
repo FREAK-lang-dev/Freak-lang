@@ -1,7 +1,7 @@
 -- ===================================================================
 -- FREAK v3 COMPILER — C BACKEND EMITTER
 -- ===================================================================
--- Streaming emit via fs::append. Flat if chains. No nesting limits.
+-- Streaming emit through the shared compiler output.
 
 -- A word view is legal only for a closed, observation-only user task. The
 -- owning task ABI stays unchanged: heap=false already denotes borrowed word
@@ -2737,8 +2737,8 @@ task emit_extern_decl(eid: word) -> void {
 
 -- ===================== PROGRAM EMIT ==================================
 
-task emit_c_program() -> void {
-    if v35_bootstrap_compat { emit_c_batch_begin() }
+task emit_c_program() -> bool {
+    if not emit_open() { give back false }
     array_release(emt_c_word_observer_states)
     emt_c_word_observer_states = array_new()
     emt_c_word_observer_depth = 0
@@ -2876,5 +2876,5 @@ task emit_c_program() -> void {
         emit_line("    return 0;")
     }
     emit_line("\}")
-    if v35_bootstrap_compat { emit_c_batch_finish() }
+    give back emit_finish()
 }

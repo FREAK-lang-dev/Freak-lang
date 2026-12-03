@@ -360,25 +360,24 @@ task cli_transpile(src_file: word, source: word, target: word) -> word {
     pilot emit_label = "Emit C"
     if target == "llvm" { emit_label = "Emit LLVM IR" }
     pilot emit_lap = cli_view_step_begin(emit_label, true)
+    pilot output = cli_backend_output_path(src_file, target)
+    out_file = output
+    pilot emitted = false
     if target == "llvm" {
-        pilot out_ll = cli_backend_output_path(src_file, target)
-        out_file = out_ll
-        fs::write(out_ll, "")
-        cli_ib_emit()
-        out_file = ""
-        cli_view_step_end(emit_lap, cli_ib_step_label())
-        cli_project_binding_release()
-        give back out_ll
+        emitted = cli_ib_emit()
+        emit_label = cli_ib_step_label()
     } else {
-        pilot out_c = cli_backend_output_path(src_file, target)
-        out_file = out_c
-        fs::write(out_c, "")
-        emit_c_program()
-        out_file = ""
-        cli_view_step_end(emit_lap, emit_label)
-        cli_project_binding_release()
-        give back out_c
+        emitted = emit_c_program()
     }
+    out_file = ""
+    if not emitted {
+        cli_view_step_fail(emit_lap, emit_label)
+        cli_project_binding_release()
+        give back ""
+    }
+    cli_view_step_end(emit_lap, emit_label)
+    cli_project_binding_release()
+    give back output
 }
 
 task cli_has_runtime(dir: word) -> bool {
