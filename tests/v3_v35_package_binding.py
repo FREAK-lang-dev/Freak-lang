@@ -95,28 +95,29 @@ task probe_prepare(root: word) -> void {
     }
     if not hangar_graph_complete(0) { say hangar_graph_error process::exit(84) }
 }
-task probe_append(current: word, path: word) -> word {
-    pilot source = fs::read(path)
-    source_map_register(path, source)
-    give back current + source + "\n"
+task cli_append_mapped_source(builder: int, path: word, contents: word) -> void {
+    source_map_register(path, contents)
+    word_builder::append(builder, contents)
+    word_builder::append(builder, "\n")
+}
+task probe_append(builder: int, path: word) -> void {
+    cli_append_mapped_source(builder, path, fs::read(path))
 }
 pilot cli_std_error = ""
 task cli_std_module_known(module: word) -> bool {
     give back module == "math" or module == "string" or module == "convert" or module == "algorithm" or module == "json" or module == "json_document" or module == "version" or module == "test" or module == "math3d" or module == "zip" or module == "ui" or module == "http" or module == "http_server"
 }
-task cli_load_std(source: word, target: word) -> word {
+task cli_load_std(source: word, target: word, builder: int) -> void {
     pilot root = process::env("FREAK_BINDING_TEST_STD")
-    pilot probe_result = ""
     if target == "llvm" {
         trusted_internal_runtime_source_file = root + "/runtime.fk"
-        probe_result = probe_append(probe_result, root + "/runtime.fk")
+        probe_append(builder, root + "/runtime.fk")
     }
-    probe_result = probe_append(probe_result, root + "/math.fk")
-    probe_result = probe_append(probe_result, root + "/string.fk")
-    probe_result = probe_append(probe_result, root + "/convert.fk")
-    probe_result = probe_append(probe_result, root + "/algorithm.fk")
-    probe_result = probe_append(probe_result, root + "/version.fk")
-    give back probe_result
+    probe_append(builder, root + "/math.fk")
+    probe_append(builder, root + "/string.fk")
+    probe_append(builder, root + "/convert.fk")
+    probe_append(builder, root + "/algorithm.fk")
+    probe_append(builder, root + "/version.fk")
 }
 task main() -> void {
     init_arrays()
