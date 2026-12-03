@@ -1102,8 +1102,16 @@ task cli_clang_classify(executable: word) -> word {
     pilot state = process::command_run(command, 10000, 65536, 65536)
     pilot exit_code = process::command_exit_code(command)
     pilot error = process::command_error(command)
-    pilot output = ""
-    if state == 2 and exit_code == 0 { output = process::command_stdout(command) }
+    pilot mut output = ""
+    pilot mut output_valid = true
+    if state == 2 and exit_code == 0 {
+        -- Read bytes: a text getter would stop the CLI on non-UTF-8 or NUL
+        -- output before this check can call the executable malformed.
+        pilot bytes: ByteBuffer = process::command_stdout_bytes(command)
+        output = bytes.to_word()
+        output_valid = bytes.status() == 0
+        bytes.release()
+    }
     process::command_release(command)
     if state != 2 {
         cli_clang_problem_kind = "exec-failed"
@@ -1114,6 +1122,11 @@ task cli_clang_classify(executable: word) -> word {
     if exit_code != 0 {
         cli_clang_problem_kind = "exec-failed"
         cli_clang_problem_detail = "'--version' exited with status " + word_from_int(exit_code)
+        give back ""
+    }
+    if not output_valid {
+        cli_clang_problem_kind = "malformed"
+        cli_clang_problem_detail = "'--version' printed bytes that are not NUL-free UTF-8"
         give back ""
     }
     pilot version = cli_first_line(output).trim()
