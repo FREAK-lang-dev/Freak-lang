@@ -61,7 +61,7 @@ Release 0.16.0 "Afterburner": read the [release notes](docs/releases/v0.16.0.md)
 - **`fixed pilot`** — immutable binding. The pilot cannot be reassigned.
 - **`trust me`** — unsafe blocks, Python bootstrap only (not in shipping V3). You asked for this.
 - **`training arc`** — bounded loop with a session cap. Compiles to a counted while.
-- **`eventually`** — block that runs at the end of the current scope.
+- **`eventually`** — block that runs when the current scope exits: at the end of the block, on `give back`, `break` or `continue`. Several run newest first. They do not run on `process::exit` or a panic (V3.5).
 - **`isekai`** — nested scope with explicit `bringing back { ... }` exports (Python bootstrap; not in shipping V3).
 
 Native `extern task` names beginning with `__freak_` are reserved for compiler
