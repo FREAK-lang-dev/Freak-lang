@@ -260,6 +260,10 @@ jobs:
         shell: bash
         run: python -u tests/v3_legacy_golden.py ./build/freak$EXT
 
+      - name: V3.5 nested return flow and diagnostics
+        shell: bash
+        run: python -u tests/v3_return_flow.py ./build/freak$EXT --check-only
+
       - name: V3.5 native statement separators
         shell: bash
         run: python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
