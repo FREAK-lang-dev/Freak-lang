@@ -26,8 +26,8 @@ Linux only. Native monotonic-clock stage timings and cumulative Linux VmHWM
 peak RSS are captured from a frozen, instrumented bootstrap compiler. Child
 jobs use the V4 process-group, time, memory and output guards. Failures exit
 nonzero; raw evidence and source/runtime/toolchain provenance are retained.
-Codegen time excludes the separately measured Runtime MIR transform. Frozen
-tools built before this split still report their original inclusive codegen.
+Codegen time excludes the separately measured Runtime MIR transform. Older
+checkouts without the transform and older frozen tools report inclusive codegen.
 """
 from __future__ import annotations
 
@@ -302,7 +302,7 @@ static void v4_bench_report(const char *stage, double elapsed, long long diagnos
 '''
 
 
-def instrument(source: str) -> str:
+def instrument(source: str, *, include_transform: bool = True) -> str:
     if source.count(RUNTIME_HEADER) != 1 or source.count(SOURCE_ENTRY) != 1 or source.count(RUN_ENTRY) != 1:
         raise RuntimeError("generated C entrypoint changed; update benchmark instrumentation")
     start = source.index(SOURCE_ENTRY)
@@ -316,23 +316,24 @@ def instrument(source: str) -> str:
             raise RuntimeError(f"generated C {stage} boundary changed; update instrumentation")
         reset = ""
         elapsed = f"v4_bench_clock() - v4_bench_{stage}_started"
-        if stage == "codegen":
+        if stage == "codegen" and include_transform:
             reset = "v4_bench_transform_span = 0;\n"
             elapsed += " - v4_bench_transform_span"
         body = body.replace(matches[0],
             f"{reset}double v4_bench_{stage}_started = v4_bench_clock();\n{matches[0]}\n"
             f'v4_bench_report("{stage}", {elapsed}, {diagnostics});')
     source = source[:start] + body + source[end:]
-    matches = stage_call("v4_mir_transform_runtime").findall(source)
-    if len(matches) != 1:
-        raise RuntimeError("generated C transform boundary changed; update instrumentation")
-    call = matches[0]
-    source = source.replace(call,
-        f"double v4_bench_transform_started = v4_bench_clock();\n{call}\n"
-        'v4_bench_report("transform", v4_bench_clock() - v4_bench_transform_started,\n'
-        "    __freak_result.length != 0);\n"
-        # Exclude both the nested call and its memory sampling/reporting from codegen time.
-        "v4_bench_transform_span = v4_bench_clock() - v4_bench_transform_started;")
+    if include_transform:
+        matches = stage_call("v4_mir_transform_runtime").findall(source)
+        if len(matches) != 1:
+            raise RuntimeError("generated C transform boundary changed; update instrumentation")
+        call = matches[0]
+        source = source.replace(call,
+            f"double v4_bench_transform_started = v4_bench_clock();\n{call}\n"
+            'v4_bench_report("transform", v4_bench_clock() - v4_bench_transform_started,\n'
+            "    __freak_result.length != 0);\n"
+            # Exclude the nested call and its memory sampling/reporting from codegen time.
+            "v4_bench_transform_span = v4_bench_clock() - v4_bench_transform_started;")
     source = source.replace(RUNTIME_HEADER, RUNTIME_HEADER + NATIVE_MEASUREMENT)
     return source.replace(RUN_ENTRY, RUN_ENTRY + "\n    atexit(v4_bench_final);")
 
@@ -857,7 +858,11 @@ def build_tool(repo, work, profile, timeout, build):
     frozen = compiler_dir / "compiler-original.c"
     frozen.write_bytes(original.read_bytes())
     measured = compiler_dir / "compiler-measured.c"
-    measured.write_text(instrument(frozen.read_text()), encoding="utf-8")
+    # Alternate checkouts can predate the transform. Require its hook on the
+    # current checkout and on any alternate checkout that has the crate.
+    transform_crate = repo / "src/compiler/v4/crates/freak_mir_transform/src/lib.fk"
+    include_transform = repo == Path(__file__).resolve().parent or transform_crate.is_file()
+    measured.write_text(instrument(frozen.read_text(), include_transform=include_transform), encoding="utf-8")
     runtime = compiler_dir / "runtime"
     runtime.mkdir(exist_ok=True)
     from freakc.v4_native_runtime import SOURCE_NAMES, RUNTIME_FILE_NAMES, runtime_file
@@ -904,7 +909,7 @@ def build_tool(repo, work, profile, timeout, build):
                 "runtime_objects": [str(obj) for obj in runtime_objects],
                 "runtime_object_hashes": {str(obj): sha256(obj) for obj in runtime_objects},
                 "runtime_symbols": sorted(counts), "runtime_collisions": duplicates,
-                "measurement_stages": STAGES,
+                "measurement_stages": STAGES if include_transform else LEGACY_STAGES,
                 "stage_peak_scope": "cumulative native Linux VmHWM; current RSS sampled inside compiler"}
     save_json(tool.with_suffix(".manifest.json"), manifest)
     return tool, manifest

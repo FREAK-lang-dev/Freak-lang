@@ -1954,6 +1954,9 @@ class FrozenRuntimeInventory(unittest.TestCase):
         self.repo = self.work / "repo"
         from freakc.v4_native_runtime import SOURCE_NAMES, RUNTIME_FILE_NAMES
         self.sources, self.runtime_names = SOURCE_NAMES, RUNTIME_FILE_NAMES
+        self.transform_crate = self.repo / "src/compiler/v4/crates/freak_mir_transform/src/lib.fk"
+        self.transform_crate.parent.mkdir(parents=True)
+        self.transform_crate.touch()
         runtime = self.repo / "freakc/runtime"
         runtime.mkdir(parents=True)
         self.expected_runtime_hashes = {}
@@ -2030,6 +2033,14 @@ class FrozenRuntimeInventory(unittest.TestCase):
         for name in self.runtime_names:
             self.assertEqual(hashlib.sha256((tool.parent / "runtime" / name).read_bytes()).hexdigest(),
                              self.expected_runtime_hashes[name])
+
+    def test_pre_transform_checkout_uses_legacy_measurements(self):
+        self.transform_crate.unlink()
+        exports = [{f"unique_{i}"} for i in range(len(self.sources))]
+        with patch.object(self.benchmark, "defined_symbols", side_effect=exports):
+            _, manifest = self.benchmark.build_tool(self.repo, self.work / "runs", False, 30, self.build)
+        self.benchmark.instrument.assert_called_once_with("original compiler\n", include_transform=False)
+        self.assertEqual(manifest["measurement_stages"], LEGACY_STAGES)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux benchmark")
@@ -2174,8 +2185,12 @@ static freak_word __freak_user_v4_mir_transform_runtime(int64_t id) {
                                                    "freak_word __freak_result = __freak_user_v4_changed("))
         transform_call = "freak_word __freak_result = __freak_user_v4_mir_transform_runtime("
         self.assertEqual(generated.count(transform_call), 1)
+        without_transform = generated.replace(transform_call, "freak_word __freak_result = __freak_user_v4_changed(")
         with self.assertRaisesRegex(RuntimeError, "generated C transform boundary changed"):
-            benchmark.instrument(generated.replace(transform_call, "freak_word __freak_result = __freak_user_v4_changed("))
+            benchmark.instrument(without_transform)
+        legacy = benchmark.instrument(without_transform, include_transform=False)
+        self.assertNotIn('v4_bench_report("transform",', legacy)
+        self.assertNotIn(" - v4_bench_transform_span", legacy)
 
     def test_transform_is_required_for_new_tools_but_not_for_frozen_legacy_tools(self):
         for legacy, expected in ((False, "incomplete-or-unordered-stages"), (True, "ok")):
