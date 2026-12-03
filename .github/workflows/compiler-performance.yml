@@ -1,0 +1,110 @@
+name: Compiler performance report
+
+# Deliberately separate from PR, merge_group, and nightly-report triggers.
+# Timing drift never fails a run; invalid or missing benchmark evidence does.
+on:
+  schedule:
+    - cron: '37 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      smoke:
+        description: Run one sample of the representative smoke matrix
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-compile-performance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux-v3-compile-scaling:
+    name: Linux V3.5 compile scaling (report only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Test harness contracts
+        run: python -B -u -m unittest discover -s tests -p test_v3_compile_scaling.py -v
+
+      - name: Install Linux toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang lld zlib1g-dev
+
+      - name: Cache pinned LLVM SDK
+        uses: actions/cache@v4
+        with:
+          path: .llvm-irbuilder
+          key: irbuilder-llvm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock', 'tools/irbuilder_cli.py') }}
+
+      - name: Fetch pinned LLVM SDK
+        run: python -u tools/irbuilder_cli.py fetch --dest .llvm-irbuilder
+
+      - name: Bootstrap the current V3.5 compiler and link the native CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Same two C self-host generations as CI's IRBuilder lane. Keep
+          # generated files away from tracked seed files and time only the
+          # separately sampled stage2 emission, not this setup.
+          boot="$RUNNER_TEMP/freak-bootstrap"
+          mkdir "$boot"
+          for part in globals helpers lexer parser checker emit_c emit_llvm main; do
+            cat "src/compiler/v3/$part.fk"
+          done > "$boot/freakc_v3.fk"
+          while IFS= read -r source; do
+            cat "$source"
+          done < packaging/cli-sources.manifest > "$boot/freakc_cli.fk"
+          rt="$PWD/freakc/runtime"
+          cflags=(-O2 -w "-I$rt")
+          clang "${cflags[@]}" build/freakc_v3.fk.c "$rt/freak_runtime.c" -lm -o "$boot/seed"
+          (cd "$boot"; ./seed "$boot/freakc_v3.fk" --c)
+          clang "${cflags[@]}" "$boot/freakc_v3.fk.c" "$rt/freak_runtime.c" -lm -o "$boot/stage1"
+          (cd "$boot"; ./stage1 "$boot/freakc_v3.fk" --c)
+          clang "${cflags[@]}" "$boot/freakc_v3.fk.c" "$rt/freak_runtime.c" -lm -o "$boot/stage2"
+          (cd "$boot"; ./stage2 "$boot/freakc_cli.fk" --c)
+          # Link into build/ so the CLI finds the matching checkout std/runtime.
+          python -u tools/irbuilder_cli.py link --llvm .llvm-irbuilder \
+            --cli-c "$boot/freakc_cli.fk.c" --out build/freak-performance
+
+      - name: Collect verified compile samples
+        shell: bash
+        env:
+          SMOKE: ${{ inputs.smoke }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$SMOKE" == true ]]; then args=(--smoke --samples 1); fi
+          boot="$RUNNER_TEMP/freak-bootstrap"
+          # Serialize rounds on one permitted logical CPU. The CPU identity
+          # and OS-page-cache limits are recorded; runner contention is not controlled.
+          cpu=$(python -c 'import os; print(min(os.sched_getaffinity(0)))')
+          taskset -c "$cpu" python -B -u tools/v3_compile_scaling.py \
+            --cli build/freak-performance --clang "$(command -v clang)" \
+            --stage2 "$boot/stage2" --stage2-reference-c "$boot/freakc_v3.fk.c" \
+            --out "$RUNNER_TEMP/freak-compile-report" "${args[@]}"
+
+      - name: Publish job summary
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/freak-compile-report/summary.md" ]]; then
+            cat "$RUNNER_TEMP/freak-compile-report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Preserve compiler scaling evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v3-compile-scaling-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/freak-compile-report/
+          if-no-files-found: warn
+          retention-days: 30
