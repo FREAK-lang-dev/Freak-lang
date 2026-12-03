@@ -185,6 +185,15 @@ jobs:
           # Create hangar binary (BusyBox pattern)
           cp build/freak$EXT build/hangar$EXT
 
+      - name: Linux x86-64 standalone runtime ABI-1
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          clang_path="$(command -v clang)"
+          python -B -u tests/r2f_runtime_admission.py -v
+          python -B -u tests/r2f_runtime_pointer_abi.py --compiler ./build/freakc_v3_stage2 --clang "$clang_path" --gcc /usr/bin/gcc
+          python -B -u tests/r2f_runtime_cli.py --cli ./build/freak --llvm-driver "$clang_path" --matrix
+
       - name: Pre-compile Windows runtime objects
         if: runner.os == 'Windows'
         shell: bash

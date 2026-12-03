@@ -143,6 +143,14 @@ def native_identity(data: bytes) -> dict[str, str]:
     raise ArchiveError("supplied product executable is not a native ELF, PE, or Mach-O image")
 
 
+# Only the explicit, opt-in standalone library coordinator is Python. The
+# native compiler/application path and all other Python inventory rules remain.
+STANDALONE_HELPERS = frozenset(
+    (f"freakc/runtime/runtime2freak/{name}", f"runtime/runtime2freak/{name}")
+    for name in ("admit.py", "runtime_library.py")
+)
+
+
 def manifest(data: bytes) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     names: set[str] = set()
@@ -159,7 +167,9 @@ def manifest(data: bytes) -> list[tuple[str, str]]:
         require(folded not in reserved_paths
                 and not any(folded.startswith(reserved + "/") for reserved in reserved_paths),
                 "distribution destination aliases candidate metadata or executable")
-        require(not destination.lower().endswith((".py", ".pyc", ".pyo")), "Python compiler/runtime files are not candidate payload")
+        require((source, destination) in STANDALONE_HELPERS or
+                not destination.lower().endswith((".py", ".pyc", ".pyo")),
+                "Python compiler/runtime files are not candidate payload")
         names.add(folded)
         sources.add(source)
         rows.append((source, destination))

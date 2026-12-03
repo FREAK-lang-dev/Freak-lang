@@ -1,0 +1,16 @@
+-- ABI-1 calls native directly. Deliberately reorder all slots, including the
+-- two pointer values, so a scalar-only or stale call signature cannot pass.
+extern task r2f_native_observe(other: opaque_const_ptr, hi: int, lo: int, mask: int, guard: int, anchor: opaque_const_ptr) -> int
+extern task r2f_native_tag(pointer: opaque_const_ptr) -> int
+
+task r2f_pointer_dispatch(hi: int, anchor: opaque_const_ptr, mask: int, guard: int, lo: int, other: opaque_const_ptr) -> int {
+    give back r2f_native_observe(other, hi, lo, mask ^ 255, guard, anchor)
+}
+
+task r2f_pointer_dispatch_tag(pointer: opaque_const_ptr) -> int {
+    give back r2f_native_tag(pointer)
+}
+
+task r2f_pointer_constant(pointer: opaque_const_ptr) -> int {
+    give back 42
+}

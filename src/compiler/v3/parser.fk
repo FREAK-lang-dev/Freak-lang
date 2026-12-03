@@ -1972,6 +1972,10 @@ task parse_program() -> void {
             say "\x1b[1;31merror\x1b[0m: too many errors, giving up (>100 syntax errors in " + input_file + ")"
             pfin = true
         } else if cur_tok_type() == TOK_KW and cur_tok_val() == "extern" and array_get(tok_types, parse_idx + 1) == TOK_PUNCT and array_get(tok_vals, parse_idx + 1) == "[" {
+            if runtime_library_mode {
+                diag_error("standalone runtime mode accepts only bare extern task declarations", "use extern task r2f_name(...) -> int")
+                give back
+            }
             advance_tok()
             parse_extern_block()
         } else {
@@ -1982,11 +1986,12 @@ task parse_program() -> void {
 }
 
 task check_program() -> void {
+    r2f_module_checked = false
     tc_run_program()
-    -- v3 has no full type checker yet. The borrow checker (Bible §4.1)
     -- Nominal member validation always runs; broader borrow checking
     -- remains behind --strict-borrow.
-    if strict_borrow {
+    if strict_borrow and (not runtime_library_mode or error_count == 0) {
         bc_run_program()
     }
+    if runtime_library_mode and error_count == 0 { r2f_module_checked = true }
 }
