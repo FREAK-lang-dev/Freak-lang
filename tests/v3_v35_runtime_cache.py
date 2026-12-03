@@ -859,8 +859,8 @@ def native_gate(args: argparse.Namespace, evidence: Evidence) -> None:
     hash_source = work / "hash-resolution-controls.fk"
     hash_source.write_text(hash_resolution_harness())
     build(hash_source, "hash-resolution-control-build", compile_count=0)
-    execute(hash_source, "runtime hash resolution controls passed (12 cases)\n", "hash-resolution-control-execute")
-    evidence.case("actual-freak-hash-resolution", controls=12)
+    execute(hash_source, "runtime hash resolution controls passed (17 cases)\n", "hash-resolution-control-execute")
+    evidence.case("actual-freak-hash-resolution", controls=17)
     for name in ("DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "DYLD_VERSIONED_LIBRARY_PATH", "DYLD_ROOT_PATH"):
         dyld_env = dict(env, **{name: str(foreign)}, CACHE_CONTROL_DYLD_REJECT="1")
         code, output, _ = evidence.invoke([str(parser_source.with_suffix(""))], work, dyld_env, "dyld-refusal-" + name.lower())
