@@ -2151,6 +2151,36 @@ Collection rules:
 - Lending `map[key]` borrows the map: it cannot be changed or moved while that loan is live.
 - Iteration order of `Map` and `Set` is not specified, so `for each` over them is V4 work (🔜). Maverick's native maps store entries densely and reorder them on removal.
 
+**V3.5 shape-list extrema.** `list.min_by("field")` and `list.max_by("field")`
+select a whole element from a `List<Shape>`. The argument must be a plain
+string literal naming a direct `int` or `num` field of the element shape. The
+compiler resolves the field at compile time. Each method scans once in list
+order, takes O(n) time and O(1) auxiliary space, and keeps the first element
+among equal keys. For `num` keys, the scan skips NaNs when an ordered key
+exists and selects the first element if every key is NaN. Positive and
+negative zero compare equal.
+
+The methods read the list and return an owned reference to the selected shape,
+with the same ownership as `list[i]` in V3.5. The reference stays valid if the
+list is cleared or dropped. An empty list panics with `min_by on an empty list`
+or `max_by on an empty list`. Use `length()` to handle the empty case yourself.
+
+```freak
+shape RouteOption { name: word, cost: int, distance: num }
+
+pilot routes = [
+    RouteOption { name: "North", cost: 9, distance: 18.5 },
+    RouteOption { name: "South", cost: 4, distance: 12.0 },
+    RouteOption { name: "West", cost: 4, distance: 17.0 }
+]
+if routes.length() > 0 {
+    pilot cheapest = routes.min_by("cost")
+    pilot farthest = routes.max_by("distance")
+    say cheapest.name  -- South, the first route with cost 4
+    say farthest.name  -- North
+}
+```
+
 ### 7.5 std::iter (lazy, all collections)
 
 ```

@@ -248,6 +248,10 @@ jobs:
         shell: bash
         run: python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT
 
+      - name: V3 shape-list extrema
+        shell: bash
+        run: python -u tests/v3_list_extrema.py ./build/freak$EXT
+
       - name: V3 native FFI (C shared libraries)
         shell: bash
         run: python -u tests/v3_ffi.py ./build/freak$EXT
@@ -597,6 +601,13 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
           python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT --require-irbuilder
 
+      - name: Shape-list extrema through the IRBuilder
+        shell: bash
+        run: |
+          EXT=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
+          python -u tests/v3_list_extrema.py ./build/freak$EXT --require-irbuilder
+
       - name: Native FFI through the IRBuilder
         shell: bash
         env:
@@ -902,6 +913,10 @@ jobs:
       - name: V3 array bounds diagnostics (C and LLVM text, --opt=0/3)
         shell: bash
         run: python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT
+
+      - name: V3 shape-list extrema
+        shell: bash
+        run: python -u tests/v3_list_extrema.py ./build/freak$EXT
 
       - name: V3 native FFI (C shared libraries)
         shell: bash

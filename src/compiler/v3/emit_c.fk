@@ -1176,7 +1176,17 @@ task emt_expr_type_code(id: word) -> word {
 }
 
 task emit_c_method(expr_id: word, val: word, left: word, right: word) -> void {
-    if tc_is_list(tc_expr_type(word_to_int(left))) {
+    pilot list_type = tc_expr_type(word_to_int(left))
+    if tc_is_list(list_type) {
+        if tc_list_extremum_method(val) {
+            pilot field_index = tc_list_extremum_field_index(tc_list_element(list_type), right)
+            pilot want_max = "0"
+            if val == "max_by" { want_max = "1" }
+            emit("(\{ ")
+            emit_c_value_decl(left, "__freak_recv")
+            emit("freak_v3_array_extremum_by(__freak_recv, " + word_from_int(field_index) + ", " + want_max + "); \})")
+            give back
+        }
         if val == "length" {
             emit("(\{ ")
             emit_c_value_decl(left, "__freak_recv")

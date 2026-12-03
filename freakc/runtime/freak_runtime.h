@@ -74,6 +74,8 @@ int64_t freak_v3_array_filled_word(int64_t count, freak_word value);
 int64_t freak_v3_array_equals(int64_t left, int64_t right);
 int64_t freak_v3_array_contains(int64_t handle, int64_t value);
 int64_t freak_v3_array_contains_word(int64_t handle, freak_word value);
+/* Scan a list of shapes by a numeric field slot and retain the winner. */
+int64_t freak_v3_array_extremum_by(int64_t handle, int64_t field_index, int64_t want_max);
 freak_word freak_v3_array_join(int64_t handle, freak_word separator, int64_t tag);
 int64_t freak_llvm_v3_array_join(int64_t handle, int64_t separator, int64_t tag);
 int64_t freak_word_split(freak_word value, freak_word separator);
