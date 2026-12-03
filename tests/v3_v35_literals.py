@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -33,6 +34,13 @@ task main() { say value; say box.value; if true { pilot mut value = 2; value += 
  'fixed_nested_read': ('''shape Inner { value: int } shape Outer { inner: Inner }
 task main() { fixed pilot outer = Outer { inner: Inner { value: 7 } }; say outer.inner.value; }''', '7\n'),
  'unique_when': ('''task main() { when 2 { 1 -> say "one"; 2 -> say "two"; _ -> say "other"; }; when true { false -> say "false"; true -> say "true"; }; when "B" { "A" -> say "a"; "B" -> say "b"; }; }''', 'two\ntrue\nb\n'),
+ 'when_hash_bucket_and_nested_scope': ('''task main() {
+    when 4 {
+        3 -> say "wrong"
+        4 -> { when 4 { 4 -> say "nested" }; say "outer" }
+    }
+    when 4 { 4 -> say "fresh" }
+}''', 'nested\nouter\nfresh\n'),
  'distinct_large_integers': ('''task main() { when 9223372036854775807 { 9223372036854775806 -> say "lower"; 9223372036854775807 -> say "upper"; }; }''', 'upper\n'),
  'large_integer_then_float_bucket': ('''task main() { when 9223372036854775807 { 9223372036854775806 -> say "lower"; 9223372036854775807.0 -> say "bucket"; }; }''', 'bucket\n'),
 }
@@ -68,6 +76,15 @@ task main() { x += 2; }''', 'fixed pilot cannot be modified'),
  'when_unicode_hex_alias': (r'''task main() { when "é" { "é" -> say "first"; "\xC3\xA9" -> say "second"; }; }''', 'when arm duplicates'),
  'when_raw_byte_hex_alias': (r'''task main() { when "\xFF" { "\xFF" -> say "first"; "\xff" -> say "second"; }; }''', 'when arm duplicates'),
  'when_escaped_brace_alias': (r'''task main() { when "\{x\}" { "\{x\}" -> say "first"; "\x7Bx\x7D" -> say "second"; }; }''', 'when arm duplicates'),
+ 'when_duplicate_multiplicity': ('''task main() {
+    when 1 {
+        1 -> say "first"
+        1.0 -> say "second"
+        01 -> say "third"
+        _ -> say "wildcard"
+        1 -> say "last"
+    }
+}''', 'when arm duplicates'),
  'when_after_wildcard': ('''task main() { when 1 { _ -> say "first"; 1 -> say "second"; }; }''', "when arm is unreachable after '_'"),
  'when_repeated_wildcard': ('''task main() { when 1 { _ -> say "first"; _ -> say "second"; }; }''', "when arm is unreachable after '_'"),
 }
@@ -109,6 +126,10 @@ def main() -> int:
      command=[str(compiler),str(source),'--'+backend]
      if strict:command.append('--strict-borrow')
      result=run(command,root);assert result.returncode!=0 and diagnostic in result.stdout and not artifact.exists(),(backend,strict,name,result)
+     if name == 'when_duplicate_multiplicity':
+      duplicates = [int(n) for n in re.findall(r'when arm duplicates[^\n]*\(line (\d+)\)', result.stdout)]
+      assert duplicates == [4, 5, 5, 7, 7, 7], result.stdout
+      assert result.stdout.index("unreachable after '_'") < result.stdout.index("duplicate", result.stdout.index("unreachable after '_'")), result.stdout
      if name=='unknown_escape':assert ':2:11' in result.stdout,result
    print(f'PASS {backend} O{args.optimization}: {len(POSITIVE)} native literal programs, {len(NEGATIVE)*2} strict/default rejection controls',flush=True)
  print(f'V3.5 literal contracts: PASS ({2*(len(POSITIVE)+2*len(NEGATIVE))} contracts)',flush=True)
