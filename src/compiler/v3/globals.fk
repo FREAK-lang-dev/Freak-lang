@@ -239,7 +239,7 @@ pilot emt_loop_eventually_prefix = ""
 -- LLVM emitter state
 pilot llvm_line_count = 0
 pilot temp_reg_counter = 0
-pilot string_literals = ""
+pilot string_literals_builder = 0
 pilot string_literals_count = 0
 pilot llvm_var_names = ""
 pilot llvm_var_types = ""
