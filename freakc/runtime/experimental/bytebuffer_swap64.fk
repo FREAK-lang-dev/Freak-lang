@@ -1,0 +1,12 @@
+-- Private Runtime2Freak R1.5 SysV ABI: signed int64 carries all 64 bits.
+-- Mask each arithmetic right shift to discard sign fill before placement.
+task r2f_bb_bswap64(v: int) -> int {
+    give back ((v & 255) << 56)
+        | (((v >> 8) & 255) << 48)
+        | (((v >> 16) & 255) << 40)
+        | (((v >> 24) & 255) << 32)
+        | (((v >> 32) & 255) << 24)
+        | (((v >> 40) & 255) << 16)
+        | (((v >> 48) & 255) << 8)
+        | ((v >> 56) & 255)
+}

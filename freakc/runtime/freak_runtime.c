@@ -4509,10 +4509,27 @@ void freak_byte_buffer_write_byte(freak_byte_buffer_handle handle, int64_t value
     freak_byte_buffer_append_bytes(buffer, &byte, 1);
 }
 
+/* The experimental pack opts into this strong reference. The default C
+   runtime neither defines nor requires the private FREAK runtime symbol. */
+#ifdef FREAK_RUNTIME2FREAK_BYTEBUFFER
+#if FREAK_RUNTIME2FREAK_BYTEBUFFER != 0 && FREAK_RUNTIME2FREAK_BYTEBUFFER != 1
+#error "FREAK_RUNTIME2FREAK_BYTEBUFFER must be 0 or 1"
+#endif
+#if FREAK_RUNTIME2FREAK_BYTEBUFFER == 1
+extern int64_t r2f_bb_bswap64(int64_t);
+#endif
+#endif
+
 /* 8-byte loads and stores: one unaligned memcpy plus a byte swap when the
    wanted order isn't the host's, instead of a byte-at-a-time loop. */
 static inline uint64_t freak_byte_buffer_swap64(uint64_t v) {
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(FREAK_RUNTIME2FREAK_BYTEBUFFER) && FREAK_RUNTIME2FREAK_BYTEBUFFER == 1
+    int64_t bits;
+    memcpy(&bits, &v, sizeof(bits));
+    bits = r2f_bb_bswap64(bits);
+    memcpy(&v, &bits, sizeof(v));
+    return v;
+#elif defined(__GNUC__) || defined(__clang__)
     return __builtin_bswap64(v);
 #else
     v = ((v & UINT64_C(0x00ff00ff00ff00ff)) << 8) | ((v >> 8) & UINT64_C(0x00ff00ff00ff00ff));
