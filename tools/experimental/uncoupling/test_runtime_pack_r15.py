@@ -145,6 +145,23 @@ class VariantTests(unittest.TestCase):
                 self.fail("an absent receipt cannot be staged")
         self.assertFalse(list(self.temp.glob("freak-runtime-pack-*")))
 
+    def test_embedded_producer_routes_remain_separately_pinned(self):
+        artifact, plan, receipt, raw_provenance = self.witness("object")
+        p = json.loads(raw_provenance)
+        p["standalone"]["tool_sha256"] = None
+        pins = {}
+        for backend in ("embedded-llvm", "native-irbuilder"):
+            p["standalone"]["backend"] = backend
+            pins[backend] = r15.admit_snapshots(
+                "additive", "object", self.req, self.checker, self.checker_sha,
+                artifact, plan, receipt, core.canonical_json(p))
+        self.assertNotEqual(pins["embedded-llvm"].producer_manifest_sha256,
+                            pins["native-irbuilder"].producer_manifest_sha256)
+        p["standalone"]["tool_sha256"] = "6" * 64
+        with self.assertRaisesRegex(core.PackError, "producer backend or tool pin"):
+            r15.admit_snapshots("additive", "object", self.req, self.checker, self.checker_sha,
+                                artifact, plan, receipt, core.canonical_json(p))
+
     def test_ordinary_fixture_is_not_the_bytebuffer_contract(self):
         witness = self.witness("object")
         with self.assertRaisesRegex(core.PackError, "ByteBuffer"):
