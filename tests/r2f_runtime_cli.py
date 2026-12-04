@@ -5,7 +5,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
-import os
 from pathlib import Path
 import shlex
 import shutil
@@ -206,7 +205,7 @@ def main():
         for name in ("admit.py", "runtime_library.py"):
             (normal_cli.parents[1] / "runtime/runtime2freak" / name).unlink()
         normal = run([normal_cli, "run", "app.fk", "--c"], root, env)
-        assert "ordinary path" in normal and not (root / "app.fk.r2f-abi").exists()
+        assert "ordinary path" in normal and not list(root.glob("app.fk.r2f-*"))
         print("ordinary application built and ran without standalone helpers", flush=True)
 
 
