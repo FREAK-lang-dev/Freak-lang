@@ -112,8 +112,25 @@ task cli_run_windows_file_sha256(path: word) -> word {
     give back digest
 }
 
+task cli_run_inproc_file_sha256(path: word) -> word {
+    pilot read = fs::read_bytes_limit_ticket(path, 67108864)
+    if not fs::result_ok(read) {
+        fs::result_release(read)
+        give back ""
+    }
+    pilot bytes: ByteBuffer = fs::result_bytes(read)
+    fs::result_release(read)
+    pilot digest = ""
+    if bytes.status() == 0 { digest = fs::sha256_bytes(bytes) }
+    bytes.release()
+    if not cli_run_valid_sha256(digest) { give back "" }
+    give back digest.to_lower()
+}
+
 task cli_run_file_sha256(path: word) -> word {
     if path == "" or not fs::exists(path) { give back "" }
+    pilot inproc = cli_run_inproc_file_sha256(path)
+    if inproc != "" { give back inproc }
     pilot output = ""
     if cli_is_windows() {
         give back cli_run_windows_file_sha256(path)

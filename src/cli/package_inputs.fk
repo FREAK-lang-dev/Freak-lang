@@ -55,42 +55,81 @@ task package_inputs_clear() -> void {
     package_input_total_bytes = 0
 }
 
-task package_path_bytes_before(left: word, right: word) -> bool {
-    pilot a: ByteBuffer = ByteBuffer::new()
-    pilot b: ByteBuffer = ByteBuffer::new()
-    a.write_word(left)
-    b.write_word(right)
-    a.seek(0)
-    b.seek(0)
-    pilot before = a.length() < b.length()
-    pilot finished = false
-    repeat until a.remaining() == 0 or b.remaining() == 0 or finished {
-        pilot first = a.read_byte()
-        pilot second = b.read_byte()
-        if first != second { before = first < second
-            finished = true }
+task package_inputs_truncate(saved_count: int, saved_total_bytes: int) -> void {
+    pilot cur_len = array_len(package_input_paths)
+    if saved_count < 0 { saved_count = 0 }
+    if saved_count >= cur_len {
+        package_input_total_bytes = saved_total_bytes
+        give back
     }
-    a.release()
-    b.release()
-    give back before
+    pilot new_nodes = array_new()
+    pilot new_paths = array_new()
+    pilot new_hashes = array_new()
+    pilot new_lengths = array_new()
+    pilot new_roles = array_new()
+    pilot idx = 0
+    repeat until idx >= saved_count {
+        pilot v_node: word = array_get(package_input_nodes, idx)
+        pilot v_path: word = array_get(package_input_paths, idx)
+        pilot v_hash: word = array_get(package_input_hashes, idx)
+        pilot v_len: word = array_get(package_input_lengths, idx)
+        pilot v_role: word = array_get(package_input_roles, idx)
+        array_push(new_nodes, v_node)
+        array_push(new_paths, v_path)
+        array_push(new_hashes, v_hash)
+        array_push(new_lengths, v_len)
+        array_push(new_roles, v_role)
+        idx += 1
+    }
+    array_release(package_input_nodes)
+    array_release(package_input_paths)
+    array_release(package_input_hashes)
+    array_release(package_input_lengths)
+    array_release(package_input_roles)
+    package_input_nodes = new_nodes
+    package_input_paths = new_paths
+    package_input_hashes = new_hashes
+    package_input_lengths = new_lengths
+    package_input_roles = new_roles
+    package_input_total_bytes = saved_total_bytes
+}
+
+task package_path_bytes_before(left: word, right: word) -> bool {
+    pilot llen = left.length()
+    pilot rlen = right.length()
+    pilot limit = llen
+    if rlen < limit { limit = rlen }
+    pilot idx = 0
+    repeat until idx >= limit {
+        pilot lb: int = left.byte_at(idx)
+        pilot rb: int = right.byte_at(idx)
+        if lb != rb { give back lb < rb }
+        idx += 1
+    }
+    give back llen < rlen
 }
 
 task package_input_allowed(path: word) -> bool {
     if not package_relative_file(path) { give back false }
+    pilot plen = path.length()
+    pilot seg_start = 0
     pilot index = 0
-    pilot component = ""
-    repeat until index > path.length() {
-        pilot boundary = index == path.length()
-        if not boundary { boundary = path.char_at(index) == "/" }
+    repeat until index > plen {
+        pilot boundary = index == plen
+        if not boundary {
+            pilot pb: int = path.byte_at(index)
+            boundary = pb == 47
+        }
         if boundary {
+            pilot component = path.substring(seg_start, index - seg_start)
             -- Explicit declarations cannot smuggle normal secret/cache inputs
             -- into an archive or a source package generation.
             pilot portable = component.to_lower()
             if component.ends_with(".") or component.ends_with(" ") or portable == ".git" or portable == ".env" or portable.starts_with(".env.") or portable == ".freak" or portable == "hangar_modules" or portable == "node_modules" or portable == "__pycache__" or portable == "secrets" or portable == "target" or portable == "build" {
                 give back false
             }
-            component = ""
-        } else { component = component + path.char_at(index) }
+            seg_start = index + 1
+        }
         index += 1
     }
     give back true

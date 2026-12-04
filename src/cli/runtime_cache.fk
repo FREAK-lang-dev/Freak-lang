@@ -61,8 +61,10 @@ task cli_runtime_cache_release() -> void {
 }
 
 task cli_runtime_cache_hash_file(path: word, hash_tool: word, use_shasum: bool) -> word {
-    -- Large compiler support images are streamed by the platform hash tool;
-    -- dependency/snapshot/object reads below retain explicit byte bounds.
+    -- Hash bounded support files in-process; large compiler images (> 64 MiB)
+    -- fall back to the platform hash tool below.
+    pilot inproc = cli_run_inproc_file_sha256(path)
+    if inproc != "" { give back inproc }
     if cli_is_windows() { give back cli_run_windows_file_sha256(path) }
     if hash_tool == "" { give back "" }
     pilot command = process::command_new(hash_tool)

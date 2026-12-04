@@ -501,15 +501,53 @@ task package_verify_recorded_inputs(node: int, directory: int) -> bool {
 
 task package_publish_source_node(node: int, store: int, store_path: word) -> bool {
     pilot original = word_to_int(array_get(package_source_original_tickets, node))
+    pilot expected_tree: word = array_get(package_source_hashes, node)
+    pilot manifest_file: word = array_get(package_source_manifest_files, node)
+    pilot node_kind: word = array_get(package_source_kinds, node)
+
+    -- Fast path: compute canonical tree hash in-memory first (stage=0) and reuse
+    -- an already-published immutable store directory after full digest verification.
+    pilot saved_inputs_count = array_len(package_input_paths)
+    pilot saved_total_bytes = package_input_total_bytes
+    pilot probe_hash = package_hash_declared_inputs_rooted(node, original, manifest_file, 0)
+    if node_kind == "git" and expected_tree != "" and probe_hash != "" and probe_hash != expected_tree {
+        hangar_graph_fail("Git raw input tree disagrees with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
+        probe_hash = ""
+    }
+    if node_kind == "registry" and expected_tree != "" and probe_hash != "" and probe_hash != expected_tree {
+        hangar_graph_fail("registry package inputs disagree with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
+        probe_hash = ""
+    }
+    if probe_hash == "" { give back false }
+    pilot probe_cached = fs::open_relative_dir_ticket(store, probe_hash)
+    if fs::result_ok(probe_cached) {
+        pilot valid_cached = package_verify_recorded_inputs(node, probe_cached)
+        if not valid_cached {
+            fs::result_release(probe_cached)
+            give back false
+        }
+        array_set(package_source_tickets, node, word_from_int(probe_cached))
+        array_set(package_source_roots, node, package_join_host(store_path, probe_hash))
+        array_set(package_source_hashes, node, probe_hash)
+        give back true
+    }
+    pilot probe_missing = fs::result_missing(probe_cached)
+    pilot probe_error = fs::result_error(probe_cached)
+    fs::result_release(probe_cached)
+    if not probe_missing {
+        hangar_graph_fail("immutable source cache entry is unsafe: " + probe_error)
+        give back false
+    }
+    package_inputs_truncate(saved_inputs_count, saved_total_bytes)
+
     pilot stage = fs::temp_dir(store_path, ".input-")
     if not fs::result_ok(stage) { hangar_graph_fail("cannot create private source staging: " + fs::result_error(stage))
         fs::result_release(stage)
         give back false }
-    pilot expected_tree = array_get(package_source_hashes, node)
-    pilot hash = package_hash_declared_inputs_rooted(node, original, array_get(package_source_manifest_files, node), stage)
-    if array_get(package_source_kinds, node) == "git" and expected_tree != "" and hash != "" and hash != expected_tree { hangar_graph_fail("Git raw input tree disagrees with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
+    pilot hash = package_hash_declared_inputs_rooted(node, original, manifest_file, stage)
+    if node_kind == "git" and expected_tree != "" and hash != "" and hash != expected_tree { hangar_graph_fail("Git raw input tree disagrees with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
         hash = "" }
-    if array_get(package_source_kinds, node) == "registry" and expected_tree != "" and hash != "" and hash != expected_tree { hangar_graph_fail("registry package inputs disagree with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
+    if node_kind == "registry" and expected_tree != "" and hash != "" and hash != expected_tree { hangar_graph_fail("registry package inputs disagree with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
         hash = "" }
     if hash == "" {
         hangar_checked_fs(fs::remove_temp_dir_checked(stage), "Could not clean owned source staging")
