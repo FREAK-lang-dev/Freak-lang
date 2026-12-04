@@ -289,6 +289,72 @@ verify_downloaded_asset() {
     ok "Verified SHA-256 for $asset"
 }
 
+inspect_distribution_tar() (
+    # Match the pathname listing to the typed listing in archive order.
+    # Release paths use a portable ASCII alphabet and have no whitespace.
+    unset TAR_OPTIONS
+    export LC_ALL=C
+    # Preserve literal names while listing. Some tar implementations otherwise
+    # normalize an unsafe target into the spelled name of the allowed target.
+    # Extraction below uses tar's normal path safety checks.
+    listing_options=(-z -f "$1")
+    if [ "$2" != busybox ]; then listing_options+=(-P); fi
+    if ! tar -t "${listing_options[@]}" > "$TMPDIR_INSTALL/archive.names" 2> "$TMPDIR_INSTALL/archive.warn" ||
+            ! tar -tv "${listing_options[@]}" > "$TMPDIR_INSTALL/archive.types" 2>> "$TMPDIR_INSTALL/archive.warn" ||
+            [ -s "$TMPDIR_INSTALL/archive.warn" ]; then
+        cat "$TMPDIR_INSTALL/archive.warn" >&2
+        err "unsafe distribution archive listing"
+    fi
+    awk -v tar_style="$2" '
+        function unsafe(reason) { print "unsafe distribution " reason > "/dev/stderr"; invalid = 1; exit 1 }
+        NR == FNR {
+            entry[FNR] = $0
+            count = FNR
+            next
+        }
+        {
+            raw = entry[FNR]
+            name = raw
+            sub(/^\.\//, "", name)
+            sub(/\/$/, "", name)
+            if (name !~ /^freak(\/[A-Za-z0-9_.+@-]+)*$/ || name ~ /(^|\/)\.\.?($|\/)/ || name in seen)
+                unsafe("archive path: " raw)
+            type = substr($0, 1, 1)
+            suffix = " " raw
+            if (type == "l") unsafe("payload symlink: " raw)
+            arrow = " link to "
+            if (tar_style == "busybox") {
+                arrow = " -> "
+                if (type == "-" && index($0, arrow)) type = "h"
+            }
+            if (type == "h") {
+                if (raw != "freak/bin/hangar" || seen["freak/bin/freak"] != "-")
+                    unsafe("archive hardlink: " raw)
+                if (split($0, link, arrow) != 2 || link[2] != "freak/bin/freak" ||
+                        substr(link[1], length(link[1]) - length(suffix) + 1) != suffix)
+                    unsafe("archive hardlink target: " raw)
+                suffix = suffix arrow link[2]
+                alias = 1
+            } else if (type != "-" && type != "d") unsafe("archive entry type: " raw)
+            if (length($0) <= length(suffix) || substr($0, length($0) - length(suffix) + 1) != suffix)
+                unsafe("archive entry or link target: " raw)
+            seen[name] = type
+        }
+        END {
+            if (invalid) exit 1
+            if (FNR != count || seen["freak/bin/freak"] != "-" ||
+                    (seen["freak/bin/hangar"] != "-" && seen["freak/bin/hangar"] != "h"))
+                unsafe("archive compiler or Hangar entry")
+            for (name in seen) {
+                parent = name
+                while (sub(/\/[^/]+$/, "", parent))
+                    if (parent in seen && seen[parent] != "d") unsafe("archive file used as directory: " parent)
+            }
+            if (alias) print "hangar-alias"
+        }
+    ' "$TMPDIR_INSTALL/archive.names" "$TMPDIR_INSTALL/archive.types"
+)
+
 write_legacy_v014_manifest() {
     : > "$STAGE_MANIFEST"
     local path relative
@@ -696,25 +762,45 @@ fi
 
 if [ "$ARCHIVE_OK" = true ]; then
     info "Extracting distribution..."
-    if ! tar xzf "$ARCHIVE_PATH" -C "$TMPDIR_INSTALL"; then
+    tar_style=standard
+    tar_help=$(tar --help 2>&1 || true)
+    if [[ "$tar_help" == BusyBox\ * ]]; then tar_style=busybox; fi
+    archive_alias=$(inspect_distribution_tar "$ARCHIVE_PATH" "$tar_style") || err "Could not validate distribution archive"
+    archive_root="$TMPDIR_INSTALL/extracted"
+    mkdir -- "$archive_root"
+    archive_options=(-C "$archive_root")
+    if [ "$archive_alias" = hangar-alias ] && [ "$tar_style" != busybox ]; then
+        archive_options+=(--exclude=freak/bin/hangar)
+    fi
+    if ! (unset TAR_OPTIONS; tar xzf "$ARCHIVE_PATH" "${archive_options[@]}"); then
         [ -z "$LOCAL_ARCHIVE" ] || err "Could not extract local distribution archive"
         stage_fallback_payload
     else
-        [ -d "$TMPDIR_INSTALL/freak" ] || err "Distribution archive has no freak/ root"
-        assert_no_payload_symlinks "$TMPDIR_INSTALL/freak"
-        cp "$TMPDIR_INSTALL/freak/bin/freak" "$STAGE_BIN/freak"
-        [ -s "$TMPDIR_INSTALL/freak/bin/hangar" ] || err "Distribution archive is missing Hangar"
-        cp "$TMPDIR_INSTALL/freak/bin/hangar" "$STAGE_BIN/hangar"
-        cp -R "$TMPDIR_INSTALL/freak/runtime/." "$STAGE_RUNTIME/"
-        cp -R "$TMPDIR_INSTALL/freak/std/." "$STAGE_STD/"
-        if [ -d "$TMPDIR_INSTALL/freak/templates" ]; then
-            cp -R "$TMPDIR_INSTALL/freak/templates/." "$STAGE_TEMPLATES/"
+        payload="$archive_root/freak"
+        [ -d "$payload" ] || err "Distribution archive has no freak/ root"
+        assert_no_payload_symlinks "$payload"
+        cp "$payload/bin/freak" "$STAGE_BIN/freak"
+        if [ "$archive_alias" = hangar-alias ]; then
+            # BusyBox tar can materialize the one prevalidated link. GNU and
+            # BSD tar skip it, so their extraction works without hardlinks.
+            if [ "$tar_style" = busybox ] && ! [ "$payload/bin/freak" -ef "$payload/bin/hangar" ]; then
+                err "Unsafe distribution Hangar alias after extraction"
+            fi
+            cp "$STAGE_BIN/freak" "$STAGE_BIN/hangar"
+        else
+            [ -s "$payload/bin/hangar" ] || err "Distribution archive is missing Hangar"
+            cp "$payload/bin/hangar" "$STAGE_BIN/hangar"
         fi
-        if [ -d "$TMPDIR_INSTALL/freak/v4" ]; then
-            cp -R "$TMPDIR_INSTALL/freak/v4" "$STAGE_V4"
+        cp -R "$payload/runtime/." "$STAGE_RUNTIME/"
+        cp -R "$payload/std/." "$STAGE_STD/"
+        if [ -d "$payload/templates" ]; then
+            cp -R "$payload/templates/." "$STAGE_TEMPLATES/"
         fi
-        if [ -s "$TMPDIR_INSTALL/freak/distribution-files.manifest" ]; then
-            cp "$TMPDIR_INSTALL/freak/distribution-files.manifest" "$STAGE_MANIFEST"
+        if [ -d "$payload/v4" ]; then
+            cp -R "$payload/v4" "$STAGE_V4"
+        fi
+        if [ -s "$payload/distribution-files.manifest" ]; then
+            cp "$payload/distribution-files.manifest" "$STAGE_MANIFEST"
         elif [ "$LEGACY_V014_ARCHIVE" = true ]; then
             write_legacy_v014_manifest
         else
