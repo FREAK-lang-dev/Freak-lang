@@ -214,6 +214,12 @@ jobs:
         shell: bash
         run: python -u tests/v3_std_bundles.py ./build/freak$EXT
 
+      - name: V3 selective stdlib lowering in an installed payload
+        if: runner.os == 'Linux'
+        env:
+          FREAK_RUNTIME_CACHE: "off"
+        run: python -u tests/v3_selective_stdlib.py ./build/freak --backend c --backend llvm-text --smoke
+
       - name: V3 word replacement ownership
         shell: bash
         run: python -u tests/v3_word_ownership.py ./build/freak$EXT
@@ -594,6 +600,12 @@ jobs:
           grep -q "irbuilder: irbuilder" "$RUNNER_TEMP/ib-run-1.log"
           (cd "$RUNNER_TEMP/ib-run" && FREAK_IRBUILDER_TRACE=1 "$FREAK" run hello.fk --llvm-text) | tee "$RUNNER_TEMP/ib-run-2.log"
           grep -q "irbuilder: text (--llvm-text)" "$RUNNER_TEMP/ib-run-2.log"
+
+      - name: V3 selective stdlib lowering through the IRBuilder
+        if: runner.os == 'Linux'
+        env:
+          FREAK_RUNTIME_CACHE: "off"
+        run: python -u tests/v3_selective_stdlib.py ./build/freak --backend llvm --require-irbuilder --smoke
 
       - name: Text vs IRBuilder differential
         shell: bash
