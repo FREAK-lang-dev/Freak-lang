@@ -4470,8 +4470,8 @@ task r2f_emit_llvm_module() -> void {
 task emit_llvm_program() -> void {
     if runtime_library_mode { r2f_emit_llvm_module() give back }
     temp_reg_counter = 0
-    pilot writes_text = not llvm_builder_active or llvm_builder_shadow_text
-    if writes_text { string_literals_builder = word_builder::new() }
+    pilot writes_literal_text = not llvm_builder_active or llvm_builder_shadow_text
+    if writes_literal_text { string_literals_builder = word_builder::new() }
     string_literals_count = 0
     llvm_dbg_init()
     if llvm_builder_active { freak_ib2_open(input_file, llvm_dbg_current_file, llvm_dbg_current_dir) }
@@ -4738,7 +4738,7 @@ task emit_llvm_program() -> void {
     -- Append string literals at end
     ir_text("")
     ir_text("; String Literals")
-    if writes_text {
+    if writes_literal_text {
         ir_text(word_builder::finish(string_literals_builder))
         string_literals_builder = 0
     }
