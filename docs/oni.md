@@ -8,12 +8,12 @@ Rust-style futures: your code stays ordinary straight-line FREAK, with no
 
 `std` ships only the hook: making stacks, switching between them, and
 waiting on sockets and deadlines. The scheduler loop, joins, channels,
-select and semaphores live in the **hyakki** Hangar package. hyakki is not
-on Hangar yet: it is published once a FREAK release with this hook is out.
-Until then, drive `oni::*` yourself as in the parade below; after that,
-most programs should `use hyakki` instead.
+select and semaphores live in the **hyakki** Hangar package
+([wiki](https://hangar.freaklang.dev/units/hyakki/wiki/home)). Most programs
+should `use hyakki`; drive `oni::*` yourself, as in the parade below, only
+to build a scheduler of your own.
 
-Available from the first release after 0.15.2, on the V3.5 compiler, LLVM and C backends.
+Available since 0.16.0, on the V3.5 compiler, LLVM and C backends.
 
 ## The smallest parade
 
@@ -57,6 +57,7 @@ Inside an oni, these calls park instead of blocking the thread:
 | `tcp::socket_accept` | a client is waiting |
 | `tcp::socket_receive` | bytes, EOF or an error |
 | `tcp::socket_send` / `socket_send_all` | the kernel takes more bytes |
+| `http_server::next_request` | a request is ready (see below) |
 | `oni::suspend()` / `oni::suspend_for(ms)` | `oni::wake(h)` (or the timeout) |
 
 `tcp::socket_set_timeout` still applies. Inside an oni a receive or send
@@ -68,6 +69,37 @@ carry on. Closing a socket wakes any oni parked on it; that wake is not a
 timeout, so `oni::timed_out()` stays `false`.
 
 Outside an oni (on the main stack) nothing changes: every call blocks as before.
+
+### HTTP servers
+
+Inside an oni, `http_server::next_request` parks the calling oni (the
+acceptor) until a request is ready, and the one-active-request rule is
+lifted: any number of requests may be out at once, each answered and
+released from its own oni while the acceptor waits for the next:
+
+```fk
+task handle(request: int) -> void {
+    time::sleep(100)                 -- parks only this request's oni
+    http_server::response_status(request, 200)
+    http_server::send_text(request, "hello")
+    http_server::request_release(request)
+}
+
+task gate(server: int) -> void {
+    repeat until false {
+        pilot r = http_server::next_request(server)
+        if http_server::request_status(r) != 0 {
+            http_server::request_release(r)
+            break
+        }
+        oni::summon("handle", r)     -- with hyakki: detach(oni::summon("handle", r))
+    }
+}
+```
+
+If the acceptor is cancelled while it waits, `next_request` gives back a
+failed request with status 503; if its curfew passes, status 408. On the
+main stack `next_request` blocks as before.
 
 ## API
 
@@ -101,13 +133,21 @@ Handles are generation-checked, so a released handle never aliases a new oni.
   that never parks starves the others. Call `time::sleep(0)` to bow out.
 - **Stack size.** Each oni gets a fixed stack (256 KiB by default) with a
   guard page. Deep recursion inside an oni needs `oni::stack_kib(...)`
-  first. An overflow crashes the process, the same way an overflow on the
-  main stack does.
+  first. An overflow still crashes the process, but on Linux and macOS it
+  first prints `FREAK: oni: stack overflow in an oni (its stack is N KiB)`.
+- **How many at once.** Each live oni's stack is two memory mappings (the
+  stack and its guard page). Linux caps a process at `vm.max_map_count`
+  mappings (65530 by default), so about 32,000 oni can be alive at once;
+  past that, summon stops the program with a message saying so. Cap live
+  oni (a hyakki torii in front of summon) or raise the limit.
+- **Stacks are reused.** A finished oni's stack goes to a small cache (up to
+  256 stacks) and the next summon of the same size takes it, so a summon
+  that reuses a stack makes no system calls.
 - **Resume and poll only from the main stack.** Nesting a resume inside an
   oni fails with `FREAK: oni: resume is only allowed from the main stack`.
-- **Blocking calls still block.** `fs::*`, `process::*`, `http::*` (the
-  client) and `http_server::*` are unchanged and block the whole parade.
-  An async `http_server` lands after the event-loop poller is shared.
+- **Blocking calls still block.** `fs::*`, `process::*` and `http::*` (the
+  client) are unchanged and block the whole parade. Of `http_server`, only
+  `next_request` parks; the send calls queue output and never wait.
 - **Platforms.** x86-64 and AArch64 on Linux (epoll) and macOS (poll), and
   Windows x64 (Fibers + WSAPoll).
 
