@@ -34,6 +34,7 @@ SOURCE_LIMIT = 128 * 1024
 FACTS_LIMIT = 32 * 1024
 ABI = {"i64": "i64", "opaque_const_ptr": "opaque-const*"}
 C_COMPILER = Path("/usr/bin/gcc")
+EMBEDDED = {"llvm": "embedded-text", "irbuilder": "native-irbuilder"}
 
 
 class BuildError(ValueError):
@@ -126,7 +127,8 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
          "standalone runtime compilation supports Linux x86-64 only")
     need(1 <= len(sources) <= 32 and all(MODULE.fullmatch(name) for name in sources),
          "expected 1..32 canonical module names")
-    need(backend in ("c", "llvm-text") and opt in ("0", "2", "3"), "unsupported backend or profile")
+    need(backend in ("c", "llvm-text", *EMBEDDED) and opt in ("0", "2", "3"),
+         "unsupported backend or profile")
     need((backend == "llvm-text") == (llvm_driver is not None),
          "--backend llvm-text requires --llvm-driver /absolute/path/to/clang; other backends do not use it")
     if backend == "c":
@@ -150,13 +152,14 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
             source = work / (module+".fk")
             source.write_bytes(bounded_bytes(path, SOURCE_LIMIT))
             staged[module] = source
+        native_route = EMBEDDED.get(backend)
         if backend == "llvm-text":
             # Use a caller-qualified LLVM driver; fail rather than discover a fallback.
             tool = llvm_driver
             code_ext = ".ll"
             flags = [f"--target={TARGET}", f"-O{opt}", "-g0", "-fPIC",
                      "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-addrsig"]
-        else:
+        elif backend == "c":
             tool = C_COMPILER
             code_ext = ".c"
             # ABI-1 is baseline x86-64, not a CET-marked or LTO object.
@@ -179,13 +182,18 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
         objects = {}
         for module, source in staged.items():
             stem = module + ".o"
-            run([*stage, source.name, *mode], work, env)
+            object_args = [f"--runtime-object={native_route}", f"--runtime-opt={opt}"] if native_route else []
+            run([*stage, source.name, *mode, *object_args], work, env)
             emitted_dir = Path(source.name + ".r2f-emit")
             contract_file = work / emitted_dir / "abi"
             need(bounded_bytes(contract_file, FACTS_LIMIT) == checked[module],
                  f"{module}: ABI facts changed after preflight")
-            run([tool, *flags, "-c", emitted_dir / (source.name + code_ext), "-o", stem], work, env)
-            objects[stem] = bounded_bytes(work / stem, admit.MAX_OBJECT)
+            if native_route:
+                object_path = work / emitted_dir / "lowered.o"
+            else:
+                run([tool, *flags, "-c", emitted_dir / (source.name + code_ext), "-o", stem], work, env)
+                object_path = work / stem
+            objects[stem] = bounded_bytes(object_path, admit.MAX_OBJECT)
         publish = admit.publish_object if output.suffix == ".o" else admit.publish_archive
         return plan, publish(plan, objects, output)
 
@@ -196,8 +204,9 @@ def main(compiler, argv):
         description="Build a checked standalone Linux x86-64 object or static library (ABI-1).",
     )
     parser.add_argument("-o", "--output", required=True, type=Path, help="new .o or .a path")
-    parser.add_argument("--backend", choices=("c", "llvm-text"), default="c",
-                        help="C via /usr/bin/gcc (default), or textual LLVM via explicit Clang")
+    parser.add_argument("--backend", choices=("c", "llvm-text", *EMBEDDED), default="c",
+                        help="C via /usr/bin/gcc (default); llvm-text via explicit Clang; "
+                             "llvm and irbuilder via opt-in embedded LLVM")
     parser.add_argument("--llvm-driver", type=Path, metavar="CLANG",
                         help="absolute Clang path (required for llvm-text; no PATH fallback)")
     profile = parser.add_mutually_exclusive_group()

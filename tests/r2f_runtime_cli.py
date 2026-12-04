@@ -81,7 +81,10 @@ def fresh_output(root, cli, env, backend, opt, driver, *, reverse=False):
     if backend == "llvm-text":
         argv += ["--llvm-driver", driver]
     archive = root / "lib r2f.a"
-    report = json.loads(run([*argv, *source_files], root, env))
+    # For embedded backends a hostile/broken app toolchain selection cannot
+    # redirect standalone codegen or turn this run into an external fallback.
+    compile_env = {**env, "FREAK_CLANG": "/no/external/clang"} if backend in ("llvm", "irbuilder") else env
+    report = json.loads(run([*argv, *source_files], root, compile_env))
     modules = {m["object"]: m for m in report["plan"]["modules"]}
     assert modules["forward.o"]["imports"] == {"r2f_tag": {"provider": "provider.o", "abi": "i64(opaque-const*)"}}
     assert modules["provider.o"]["exports"] == {"r2f_tag": "i64(opaque-const*)"}
@@ -157,6 +160,8 @@ def main():
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--llvm-driver", required=True, type=Path)
     parser.add_argument("--matrix", action="store_true", help="also test -O0 and -O3")
+    parser.add_argument("--embedded", action="store_true", help="exercise embedded LLVM and native IRBuilder too")
+    parser.add_argument("--expect-no-embedded", action="store_true", help="check the default build rejects embedded options")
     args = parser.parse_args()
     driver = args.llvm_driver.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="r2f-public-") as path:
@@ -173,7 +178,14 @@ def main():
         assert "--backend" in run([cli, "runtime", "compile", "--help"], root, env)
         run([cli, "runtime", "compile", "--help"], root, {**env, "FREAK_HOME": str(root)},
             reject="standalone support files are missing")
-        for backend in ("c", "llvm-text"):
+        backends = ("c", "llvm-text", "llvm", "irbuilder") if args.embedded else ("c", "llvm-text")
+        if args.expect_no_embedded:
+            (root / "plain.fk").write_text(SOURCES["scalar"])
+            for name in ("llvm", "irbuilder"):
+                run([cli, "runtime", "compile", "--backend", name, "-o", "disabled.o", "plain.fk"],
+                    root, env, reject="standalone embedded LLVM is unavailable")
+                assert not (root / "disabled.o").exists()
+        for backend in backends:
             for opt in (("0", "2", "3") if args.matrix else ("2",)):
                 first = fresh_output(root / f"clean first {backend}-{opt}", cli, env, backend, opt, driver)
                 second = fresh_output(root / f"clean second {backend}-{opt}", cli, env,
