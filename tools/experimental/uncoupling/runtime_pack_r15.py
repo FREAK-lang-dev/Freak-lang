@@ -86,7 +86,7 @@ def _validate_producer(doc, request, flavor, plan, checker_sha256):
                  doc["admitter_sha256"] == checker_sha256 and
                  doc["profile"] == request.profile and doc["target"] == request.target,
                  "R1.5 producer compiler, admission, profile or target mismatch")
-    pack.require((doc["backend"] == "embedded-llvm" and doc["tool_sha256"] is None) or
+    pack.require((doc["backend"] in ("embedded-llvm", "native-irbuilder") and doc["tool_sha256"] is None) or
                  (doc["backend"] in ("c", "llvm") and pack.valid_sha(doc["tool_sha256"])),
                  "unsupported R1.5 producer backend or tool pin")
     sources = doc["sources"]

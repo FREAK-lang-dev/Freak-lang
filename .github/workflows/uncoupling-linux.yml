@@ -37,6 +37,11 @@ jobs:
         run: |
           /usr/bin/python3 -B tools/experimental/uncoupling/test_elf_planner.py -v
           /usr/bin/python3 -B tools/experimental/uncoupling/test_runtime_pack.py -v
+          if test -f freakc/runtime/runtime2freak/admit.py; then
+            /usr/bin/python3 -B tools/experimental/uncoupling/test_runtime_pack_r15.py -v
+          else
+            echo "R1.5 pack gate requires the standalone compiler stack."
+          fi
       - name: Build and verify in a compiler-absent root
         # The hosted Ubuntu image restricts unprivileged user namespaces.
         # This PR job receives no secrets and checks out without credentials.
