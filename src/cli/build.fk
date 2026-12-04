@@ -2261,9 +2261,10 @@ task cli_load_std(source: word, target: word) -> word {
     cli_link_tls = false
     if std_dir == "" { give back "" }
     if not cli_std_plan() { give back "" }
-    -- Eligibility is limited to modules shipped with this compiler. Updated
-    -- bundles keep their full lowering and compiler compatibility contract.
-    if cli_requested_selective_std and cli_std_active_dir == std_dir and cli_requested_link_libs == "" and cli_requested_lib_dirs == "" {
+    -- Only the runtime installed with this executable can use selective
+    -- lowering. A custom runtime can reference task symbols from native code
+    -- without an extern declaration in the program.
+    if cli_requested_selective_std and process::env("FREAK_HOME") == "" and cli_executable_payload_home() != "" and cli_std_active_dir == std_dir and cli_requested_link_libs == "" and cli_requested_lib_dirs == "" {
         sl_sources = array_new()
     }
     pilot std_src = ""
