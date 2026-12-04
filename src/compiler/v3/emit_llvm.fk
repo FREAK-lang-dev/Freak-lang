@@ -782,10 +782,10 @@ task llvm_get_task_ret_type(name: word) -> word {
     -- and externs use the same checked index without rebuilding a registry.
     if name.contains("::") {
         pilot associated = tc_associated_callable_entry(name)
-        if associated >= 0 { give back llvm_type_code(array_get(tc_callable_returns, associated)) }
+        if associated >= 0 { give back array_get(llvm_task_return_types, associated) }
     }
     pilot entry = tc_callable_entry(name)
-    if entry >= 0 { give back llvm_type_code(array_get(tc_callable_returns, entry)) }
+    if entry >= 0 { give back array_get(llvm_task_return_types, entry) }
     give back ""
 }
 
@@ -4506,6 +4506,15 @@ task emit_llvm_program() -> bool {
 
     pilot top_count = array_len(ast_top_stmts)
 
+    -- Normalize each checked return once. Resolving a nominal return type
+    -- may scan the shape table, so keep that work out of call-site lowering.
+    llvm_task_return_types = array_new()
+    pilot callable = 0
+    repeat tc_callable_count times {
+        array_push(llvm_task_return_types, llvm_type_code(array_get(tc_callable_returns, callable)))
+        callable += 1
+    }
+
     -- Register externs for the shared native symbol mapping.
     pilot prescan_i = 0
     repeat top_count times {
@@ -4744,6 +4753,8 @@ task emit_llvm_program() -> bool {
     ir_end_function()
     llvm_dbg_current_scope_id = 0
     llvm_dbg_current_line = 0
+
+    array_release(llvm_task_return_types)
 
     -- Append string literals at end
     ir_text("")
