@@ -51,8 +51,14 @@ class Client:
         self.stderr = self.proc.stderr.read()
 
     def send(self, payload: dict) -> None:
-        body = json.dumps(payload).encode("utf-8")
-        self.proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.send_many([payload])
+
+    def send_many(self, payloads: list[dict]) -> None:
+        frames = []
+        for payload in payloads:
+            body = json.dumps(payload).encode("utf-8")
+            frames.append(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.proc.stdin.write(b"".join(frames))
         self.proc.stdin.flush()
 
     def read(self) -> dict:
@@ -136,6 +142,7 @@ def run(server: Path) -> None:
     client.notify("textDocument/didOpen", {"textDocument": {**doc, "languageId": "freak", "version": 1, "text": SOURCE}})
     published = client.wait_notification("textDocument/publishDiagnostics")["params"]
     check(published["uri"] == URI, "didOpen publishes diagnostics for the document", published)
+    check(published["version"] == 1, "didOpen attaches the editor version", published)
     check(published["diagnostics"] == [], "valid program has no diagnostics", published["diagnostics"])
 
     hover = client.request("textDocument/hover", {"textDocument": doc, "position": position_of(SOURCE, "greet", 1, 1)})
@@ -161,7 +168,7 @@ def run(server: Path) -> None:
     broken = SOURCE.replace("give back 0", 'give back "zero"')
     client.notify("textDocument/didChange", {"textDocument": {**doc, "version": 2}, "contentChanges": [{"text": broken}]})
     published = client.wait_notification("textDocument/publishDiagnostics")["params"]
-    check(len(published["diagnostics"]) >= 1 and published["diagnostics"][0]["severity"] == 1,
+    check(published["version"] == 2 and published["diagnostics"] and published["diagnostics"][0]["severity"] == 1,
           "didChange re-checks live and reports the type error", published)
     first = published["diagnostics"][0]
     check(first["source"] == "maverick" and first["message"], "diagnostics carry source and message", first)
@@ -175,12 +182,32 @@ def run(server: Path) -> None:
     unknown = client.request("freak/doesNotExist", {})
     check(unknown.get("error", {}).get("code") == -32601, "unknown requests get MethodNotFound", unknown)
 
-    client.notify("textDocument/didClose", {"textDocument": doc})
-    closed = client.wait_notification("textDocument/publishDiagnostics")["params"]
-    check(closed["diagnostics"] == [], "didClose clears diagnostics", closed)
+    def change(version: int, text: str) -> dict:
+        return {
+            "jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {**doc, "version": version}, "contentChanges": [{"text": text}]},
+        }
 
+    newest = SOURCE.replace("greet", "greet_latest")
+    client.send_many([change(4, broken), change(5, broken), change(6, newest), change(5, broken)])
+    symbols = client.request("textDocument/documentSymbol", {"textDocument": doc})["result"]
+    check("greet_latest" in {item["name"] for item in symbols},
+          "editor requests see the latest text during debounce", symbols)
+    published = client.wait_notification("textDocument/publishDiagnostics")["params"]
+    check(published["version"] == 6 and published["diagnostics"] == [],
+          "rapid changes publish only the newest version and reject late older edits", published)
+
+    client.send_many([change(7, broken), {
+        "jsonrpc": "2.0", "method": "textDocument/didClose", "params": {"textDocument": doc},
+    }])
+    closed = client.wait_notification("textDocument/publishDiagnostics")["params"]
+    check(closed["version"] == 7 and closed["diagnostics"] == [],
+          "didClose clears diagnostics and discards queued analysis", closed)
+
+    client.notify("textDocument/didOpen", {"textDocument": {**doc, "languageId": "freak", "version": 1, "text": SOURCE}})
+    client.wait_notification("textDocument/publishDiagnostics")
     started = time.monotonic()
-    for version in range(4, 54):
+    for version in range(2, 52):
         edited = SOURCE.replace("Takeru", "Takeru" + str(version))
         client.notify("textDocument/didChange", {"textDocument": {**doc, "version": version}, "contentChanges": [{"text": edited}]})
         client.wait_notification("textDocument/publishDiagnostics")
@@ -219,7 +246,8 @@ def run_worker_recycling(server: Path) -> None:
     for version in range(2, 6):
         edited = SOURCE.replace("Takeru", "Sumika" * version)
         client.notify("textDocument/didChange", {"textDocument": {**doc, "version": version}, "contentChanges": [{"text": edited}]})
-        client.wait_notification("textDocument/publishDiagnostics")
+        published = client.wait_notification("textDocument/publishDiagnostics")["params"]
+        check(published["version"] == version, f"worker replacement preserves diagnostic version {version}", published)
         hover = client.request("textDocument/hover", {"textDocument": doc, "position": position_of(edited, "greet", 1, 1)})
         check("greet" in ((hover.get("result") or {}).get("contents", {}).get("value", "")),
               f"hover survives worker replacement (edit {version})", hover)
@@ -261,12 +289,52 @@ def run_compiler_checks(server: Path, compiler: Path) -> None:
         check(found[1]["range"]["start"] == {"line": 2, "character": 4}, "checker range underlines the statement", found[1])
 
         fixed = bad.replace("    say undefined_thing\n", "")
-        path.write_text(fixed, encoding="utf-8")
         client.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": fixed}]})
+        cleared = client.wait_notification("textDocument/publishDiagnostics")["params"]
+        check(cleared["version"] == 2 and cleared["diagnostics"] == [],
+              "an unsaved edit clears obsolete shipping compiler errors", cleared)
+        check(path.read_text(encoding="utf-8") == bad, "the language server preserves the saved source")
+        client.notify("textDocument/didSave", {"textDocument": {"uri": uri}})
+        stale_save = client.wait_notification("textDocument/publishDiagnostics")["params"]
+        check(stale_save["version"] == 2 and stale_save["diagnostics"] == [],
+              "the shipping compiler report requires matching disk and editor contents", stale_save)
+
+        path.write_bytes(fixed.replace("\n", "\r\n").encode())
+        client.notify("textDocument/didSave", {"textDocument": {"uri": uri}})
+        published = client.wait_notification("textDocument/publishDiagnostics")["params"]
+        check(published["version"] == 2 and len(published["diagnostics"]) == 1,
+              "didSave checks matching CRLF disk contents", published)
+
+        syntax_error = 'task main() {\n    say "😀"; pilot done = 1\n}\n'
+        path.write_text(syntax_error, encoding="utf-8")
+        client.notify("textDocument/didChange", {
+            "textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"text": syntax_error}],
+        })
         client.wait_notification("textDocument/publishDiagnostics")
         client.notify("textDocument/didSave", {"textDocument": {"uri": uri}})
         found = client.wait_notification("textDocument/publishDiagnostics")["params"]["diagnostics"]
-        check(len(found) == 1, "didSave re-runs freak check", found)
+        check(len(found) == 1 and "help:" in found[0]["message"] and "identifier" in found[0]["message"],
+              "parser diagnostics include the compiler's suggestion", found)
+        check(found[0]["range"] == {"start": {"line": 1, "character": 20}, "end": {"line": 1, "character": 24}},
+              "parser diagnostics underline the token after a non-BMP character", found[0])
+        close(client)
+
+        # A check for the opened on-disk buffer can finish after a replacement
+        # is already queued. Its result should never get to the client.
+        client = initialized(server, {"compilerPath": str(compiler)})
+        client.send_many([
+            {
+                "jsonrpc": "2.0", "method": "textDocument/didOpen",
+                "params": {"textDocument": {"uri": uri, "languageId": "freak", "version": 1, "text": syntax_error}},
+            },
+            {
+                "jsonrpc": "2.0", "method": "textDocument/didChange",
+                "params": {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": SOURCE}]},
+            },
+        ])
+        published = client.wait_notification("textDocument/publishDiagnostics")["params"]
+        check(published["version"] == 2 and published["diagnostics"] == [],
+              "a queued edit prevents older in-flight checker results from reaching the client", published)
         close(client)
 
     client = initialized(server, {"compilerPath": str(Path(tempfile.gettempdir()) / "no-such-freak")})

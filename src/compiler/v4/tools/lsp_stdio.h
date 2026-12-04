@@ -10,6 +10,9 @@
 #include "freak_runtime.h"
 
 void lspio_init(void);
+void lspio_client_init(void);
+int64_t lspio_monotonic_ms(void);
+bool lspio_client_ready(int64_t timeout_ms);
 bool lspio_at_eof(void);
 freak_word lspio_read_line(void);
 freak_word lspio_read_exact(int64_t count);
@@ -22,7 +25,6 @@ freak_word lspio_json_unescape(freak_word text, int64_t start);
 freak_word lspio_json_escape(freak_word text);
 bool lspio_is_windows(void);
 freak_word lspio_uri_to_path(freak_word uri);
-bool lspio_file_exists(freak_word path);
 freak_word lspio_run_capture(freak_word command);
 
 bool lspio_is_worker(void);

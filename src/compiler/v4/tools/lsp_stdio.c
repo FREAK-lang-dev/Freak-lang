@@ -10,9 +10,12 @@
 #include <windows.h>
 #include <psapi.h>
 #else
+#include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 #ifdef __APPLE__
@@ -35,6 +38,51 @@ void lspio_init(void) {
     /* Text mode would rewrite \n as \r\n and break Content-Length. */
     (void)_setmode(_fileno(stdin), _O_BINARY);
     (void)_setmode(_fileno(stdout), _O_BINARY);
+#endif
+}
+
+void lspio_client_init(void) {
+    lspio_init();
+    /* Poll the client pipe between whole frames. Stdio read-ahead would
+       hide a queued frame from the pipe readiness check. */
+    setvbuf(stdin, NULL, _IONBF, 0);
+}
+
+int64_t lspio_monotonic_ms(void) {
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec now = {0};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+#endif
+}
+
+bool lspio_client_ready(int64_t timeout_ms) {
+#ifdef _WIN32
+    HANDLE input = (HANDLE)_get_osfhandle(_fileno(stdin));
+    if (GetFileType(input) != FILE_TYPE_PIPE) return true;
+    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)timeout_ms;
+    /* Anonymous stdio pipes cannot be waited on for readability. Poll at
+       this interval so client requests can interrupt the diagnostic wait. */
+    const DWORD pipe_poll_interval_ms = 10;
+    for (;;) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(input, NULL, 0, NULL, &available, NULL) || available)
+            return true; /* EOF/error also needs to wake the reader. */
+        ULONGLONG now = GetTickCount64();
+        if (now >= deadline) return false;
+        ULONGLONG remaining = deadline - now;
+        Sleep(remaining < pipe_poll_interval_ms ? (DWORD)remaining : pipe_poll_interval_ms);
+    }
+#else
+    struct pollfd input = { .fd = fileno(stdin), .events = POLLIN };
+    /* HUP and errors also wake the reader, which handles EOF itself. */
+    int status;
+    do {
+        status = poll(&input, 1, (int)timeout_ms);
+    } while (status < 0 && errno == EINTR);
+    return status != 0;
 #endif
 }
 
@@ -252,14 +300,6 @@ freak_word lspio_uri_to_path(freak_word uri) {
     for (size_t k = 0; k < n; k++) if (out[k] == '/') out[k] = '\\';
 #endif
     return freak_word_own(out, n);
-}
-
-bool lspio_file_exists(freak_word path) {
-    const char* cpath = freak_word_to_cstr(path);
-    FILE* f = fopen(cpath, "rb");
-    if (!f) return false;
-    fclose(f);
-    return true;
 }
 
 /* Runs a shell command line and returns its combined output. The caller
