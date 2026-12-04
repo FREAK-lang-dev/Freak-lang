@@ -19,8 +19,10 @@ def main():
     parser.add_argument("freak", type=Path)
     parser.add_argument("--backend", choices=("c", "llvm-text", "llvm"), action="append")
     parser.add_argument("--require-irbuilder", action="store_true")
+    parser.add_argument("--smoke", action="store_true", help="Run the short installed-payload CI checks")
     args = parser.parse_args()
     freak = args.freak.resolve()
+    backends = args.backend or ("c", "llvm-text", "llvm")
     with tempfile.TemporaryDirectory(prefix="freak-selective-stdlib-") as directory:
         work = Path(directory).resolve()
         payload = work / "payload"
@@ -75,7 +77,7 @@ def main():
 
         package = work / "diamond"
         shutil.copytree(ROOT / "examples/v35/package-consumer", package)
-        for backend in args.backend or ("c", "llvm-text", "llvm"):
+        for backend in backends:
             source.write_text(
                 'pilot parsed = json_parse("[42]")\n'
                 'task main() {\n'
@@ -89,6 +91,9 @@ def main():
                              retained=(b"__freak_user_json_parse", b"__freak_user_std_factorial"),
                              omitted=(b"__freak_user_json_stringify", b"__freak_user_std_is_even"))
             assert stdout.splitlines() == [b"42", b"120"], (backend, stdout)
+            if args.smoke:
+                print(f"{backend}: implicit JSON initializer and callable address", flush=True)
+                continue
 
             source.write_text('use std::string::{string_repeat as echo}\nsay echo("x", 3)\n',
                               encoding="utf-8")
@@ -123,7 +128,7 @@ def main():
             math.write_text(original, encoding="utf-8")
             print(f"{backend}: implicit JSON, callable address, alias, package, FFI and diagnostics", flush=True)
 
-        if sys.platform.startswith("linux"):
+        if "c" in backends and sys.platform.startswith("linux"):
             # Native references need no extern declaration in the FREAK source.
             runtime = payload / "runtime/freak_runtime.c"
             with runtime.open("a", encoding="utf-8") as handle:
