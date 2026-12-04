@@ -573,7 +573,11 @@ task llvm_dbg_init() -> void {
 
 task llvm_dbg_write_definitions() -> void {
     ir_text("!llvm.dbg.cu = !\{!" + word_from_int(llvm_dbg_cu_id) + "\}")
-    ir_text("!llvm.module.flags = !\{!" + word_from_int(llvm_dbg_append("!\{i32 7, !\"Dwarf Version\", i32 4\}")) + ", !" + word_from_int(llvm_dbg_append("!\{i32 2, !\"Debug Info Version\", i32 3\}")) + "\}")
+    -- Append each flag in its own statement: the C backend lowers `+` to nested
+    -- calls, and C leaves argument order unspecified (right to left on Windows).
+    pilot dwarf_flag = llvm_dbg_append("!\{i32 7, !\"Dwarf Version\", i32 4\}")
+    pilot info_flag = llvm_dbg_append("!\{i32 2, !\"Debug Info Version\", i32 3\}")
+    ir_text("!llvm.module.flags = !\{!" + word_from_int(dwarf_flag) + ", !" + word_from_int(info_flag) + "\}")
     -- Consume the buffer before any IRBuilder finish/error/fallback handling.
     pilot definitions: word = word_builder::finish(llvm_dbg_definitions)
     llvm_dbg_definitions = 0
