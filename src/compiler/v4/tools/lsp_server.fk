@@ -53,6 +53,7 @@ pilot lsp_compiler_path = "freak"
 pilot lsp_compiler_enabled = true
 pilot lsp_compiler_state = 0
 pilot lsp_maverick_diagnostics = false
+pilot lsp_preview_completion = false
 pilot lsp_check_uris = 0
 pilot lsp_check_items = 0
 
@@ -346,7 +347,7 @@ task lsp_completion_kind(kind: word) -> int {
     if k == "keyword" { give back 14 }
     if k == "type" { give back 7 }
     if k == "task" or k == "extern task" or k == "extern" { give back 3 }
-    if k == "method" { give back 2 }
+    if k == "method" or k == "method-v4" { give back 2 }
     if k == "shape" { give back 22 }
     if k == "route" or k == "variant" { give back 13 }
     if k == "case" or k == "route case" { give back 20 }
@@ -720,7 +721,7 @@ task lsp_initialize_result() -> word {
 }
 
 -- initializationOptions, shared with the bundled Python server:
--- compilerPath, compilerDiagnostics, plus maverickDiagnostics.
+-- compilerPath, compilerDiagnostics, plus maverickDiagnostics and languageVersion.
 task lsp_read_options(body: word, options: int) -> void {
     pilot path = lsp_json_string_at(body, lsp_json_member(body, options, "compilerPath"))
     if path != "" {
@@ -732,6 +733,7 @@ task lsp_read_options(body: word, options: int) -> void {
     if lsp_json_raw(body, lsp_json_member(body, options, "maverickDiagnostics")) == "true" {
         lsp_maverick_diagnostics = true
     }
+    lsp_preview_completion = lsp_json_string_at(body, lsp_json_member(body, options, "languageVersion")) == "v4"
 }
 
 -- Target document text and byte offset for a TextDocumentPositionParams request.
@@ -812,16 +814,23 @@ task lsp_completion(body: word, params: int) -> word {
     pilot offset = lsp_request_offset(body, params, text)
     pilot completion_id = v4_completion_text_cached(uri, text, offset)
     if completion_id < 0 { give back "[]" }
+    pilot only_members = v4_completion_is_member_request(uri, text, offset)
     pilot out = ""
     pilot count = v4_completion_count(completion_id)
     pilot i = 0
     repeat until i >= count {
         pilot label = v4_completion_label(completion_id, i)
-        if out != "" { out = out + "," }
-        out = out + (lsp_lb + "\"label\":") + lsp_json_str(label)
-        out = out + ",\"kind\":" + word_from_int(lsp_completion_kind(v4_completion_kind(completion_id, i)))
-        out = out + ",\"detail\":" + lsp_json_str(v4_completion_detail(completion_id, i))
-        out = out + ",\"insertText\":" + lsp_json_str(v4_completion_insert_text(completion_id, i)) + "}"
+        pilot kind = v4_completion_kind(completion_id, i)
+        pilot right_context = not only_members or v4_completion_kind_is_member(kind)
+        if right_context and v4_completion_item_is_available(kind, label, lsp_preview_completion) {
+            if out != "" { out = out + "," }
+            out = out + (lsp_lb + "\"label\":") + lsp_json_str(label)
+            out = out + ",\"kind\":" + word_from_int(lsp_completion_kind(kind))
+            pilot detail = v4_completion_detail(completion_id, i)
+            if v4_completion_item_needs_preview(kind, label) { detail = detail + " (V4 preview)" }
+            out = out + ",\"detail\":" + lsp_json_str(detail)
+            out = out + ",\"insertText\":" + lsp_json_str(v4_completion_insert_text(completion_id, i)) + "}"
+        }
         i += 1
     }
     give back (lsp_lb + "\"isIncomplete\":false,\"items\":[") + out + "]}"

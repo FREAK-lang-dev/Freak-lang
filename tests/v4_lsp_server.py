@@ -208,6 +208,87 @@ def close(client: Client) -> None:
     client.proc.wait(timeout=10)
 
 
+def run_member_completion(server: Path) -> None:
+    options = {"compilerDiagnostics": False}
+    for preview in (False, True):
+        client = initialized(server, {**options, "languageVersion": "v4"} if preview else options)
+        doc = {"uri": URI}
+        fixture = """shape Jet { speed: int }
+
+impl Jet {
+    task fly(self) -> int { give back self.speed }
+    task create() -> int { give back 0 }
+}
+
+task call_sign(name: word, rank: int) -> word { give back name }
+
+task members(param: Jet) -> void {
+    pilot jet = Jet { speed: 10 }
+    pilot callsign: word = "Takeru"
+    pilot mut items: List<int> = [1, 2]
+    fixed pilot fixed_items: List<int> = [3]
+    pilot calls: Map<int, word> = Map::new()
+    pilot seen: Set<int> = Set::new()
+    pilot unrelated = 0
+    SUBJECT
+}
+"""
+
+        def complete(expression: str, version: int, cursor: int | None = None) -> dict:
+            source = fixture.replace("SUBJECT", expression)
+            if version == 1:
+                client.notify("textDocument/didOpen", {
+                    "textDocument": {**doc, "languageId": "freak", "version": version, "text": source},
+                })
+            else:
+                client.notify("textDocument/didChange", {
+                    "textDocument": {**doc, "version": version}, "contentChanges": [{"text": source}],
+                })
+            position = position_of(source, expression, delta=len(expression) if cursor is None else cursor)
+            result = client.request("textDocument/completion", {"textDocument": doc, "position": position})["result"]
+            return {item["label"]: item for item in result["items"]}
+
+        try:
+            shape = complete("jet.", 1)
+            check(set(shape) == {"fly", "speed"} and shape["speed"]["detail"] == "int",
+                  "incomplete shape member access offers only instance methods and typed fields", shape)
+            check(shape["speed"]["kind"] == 5 and shape["fly"]["kind"] == 2,
+                  "shape fields and methods carry LSP kinds", shape)
+
+            word = complete("callsign.st", 2)
+            check("starts_with" in word and "word.starts_with(word) -> bool" in word["starts_with"]["detail"],
+                  "partial word member access provides compiler signatures", word)
+            check(("bytes" in word and "slice" in word) if preview else ("bytes" not in word and "slice" not in word),
+                  "word preview methods require V4 mode", word)
+
+            members = complete("items.", 3)
+            check(set(members) == ({"get", "length", "push"} if preview else {"length", "push"}),
+                  "list completion matches the requested language generation", members)
+            check("push" not in complete("fixed_items.", 4), "fixed list omits the mutating method")
+            check(not complete("missing.", 5), "unknown receivers omit unrelated suggestions")
+            scoped = complete("say unrelated", 6)
+            preview_only = {"alias", "doctrine", "dyn", "route", "variant", "uint", "tiny", "float", "float32", "char", "never"}
+            check(set(scoped) & preview_only == (preview_only if preview else set()) and "unrelated" in scoped,
+                  "scope completion keeps locals and gates preview declarations and types", scoped)
+            check("big" not in scoped, "unfinished arbitrary precision is hidden in both modes", scoped)
+            literal = complete('"Takeru".', 7)
+            check("length" in literal, "word literals offer the same string methods as bindings", literal)
+            check(set(complete("param.", 8)) == set(shape), "parameter receivers use their declared type")
+            map_members = complete("calls.", 9)
+            check(set(map_members) == ({"get", "length", "remove", "set"} if preview else set()),
+                  "V4 Map members are distinct from Set and hidden in V3.5 mode", map_members)
+            set_members = complete("seen.", 10)
+            check(set(set_members) == ({"add", "contains", "length", "remove"} if preview else set()),
+                  "V4 Set members are distinct from Map and hidden in V3.5 mode", set_members)
+            named = complete('say call_sign("Takeru", 2)', 11, cursor=len('say call_sign("Takeru", '))
+            check(("rank:" in named) == preview, "named argument completion requires V4 mode", named)
+            if preview:
+                check(members["get"]["detail"].endswith("(V4 preview)"),
+                      "preview-only completion is labeled", members["get"])
+        finally:
+            close(client)
+
+
 def run_worker_recycling(server: Path) -> None:
     # A 1 MB budget replaces the analysis worker after every message, so each
     # answer below comes from a worker rebuilt by replaying initialize/didOpen.
@@ -289,6 +370,7 @@ def main() -> int:
         subprocess.run([sys.executable, str(ROOT / "src" / "compiler" / "v4" / "build_lsp.py")], check=True)
         server = ROOT / "build" / ("freak-lsp.exe" if sys.platform.startswith("win") else "freak-lsp")
     run(server)
+    run_member_completion(server)
     run_worker_recycling(server)
     if compiler is not None:
         run_compiler_checks(server, compiler)
