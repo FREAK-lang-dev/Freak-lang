@@ -69,6 +69,8 @@ def check_manifest(repo: Path, entries: list[tuple[str, str]]) -> None:
             "freakc/runtime/ui/freak_ui_platform.h",
             "freakc/runtime/freak_abi",
             "freakc/runtime/freak_runtime_api",
+            "freakc/runtime/runtime2freak/admit.py",
+            "freakc/runtime/runtime2freak/runtime_library.py",
             "std/freak_abi",
             "std/freak_std_api",
             "std/std.toml",
@@ -1825,6 +1827,21 @@ def check_doctor(
         "runtime": "freak-v3-runtime-api-8",
     }
     assert report["checks"]["upgrade"]["pending"] is False
+
+    # Both standalone helpers are part of the maintained distribution.
+    # An incomplete install must name the exact missing file.
+    for helper in ("admit.py", "runtime_library.py"):
+        relative = f"runtime2freak/{helper}"
+        installed = payload / "runtime" / relative
+        installed.unlink()
+        try:
+            diagnosis = run_cli(compiler, cwd, env, "doctor", "--json")
+            assert diagnosis.returncode != 0, diagnosis.stdout + diagnosis.stderr
+            runtime_check = json.loads(diagnosis.stdout)["checks"]["runtime"]
+            assert runtime_check["ok"] is False
+            assert runtime_check["missing"] == relative
+        finally:
+            shutil.copy2(repo / "freakc" / "runtime" / relative, installed)
 
     # A complete-looking but mixed payload must fail before either backend
     # emits or links anything.
