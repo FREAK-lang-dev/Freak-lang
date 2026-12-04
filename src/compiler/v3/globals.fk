@@ -306,6 +306,10 @@ pilot source_map_contents = 0
 pilot source_map_count = 0
 pilot source_map_next_line = 1
 pilot source_map_initialized = false
+pilot source_map_last_idx = 0
+pilot source_map_last_start = 0
+pilot source_map_last_end = 0
+pilot source_map_last_path = ""
 -- Exact source-map path of the installed std/runtime.fk module for the active
 -- compilation. Reserved native bridge task names are trusted only from this
 -- registered module, never from a user-controlled path suffix.

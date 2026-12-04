@@ -1,8 +1,32 @@
 -- ===================================================================
 -- FREAK v3 COMPILER — LEXER
 -- ===================================================================
--- Character-by-character tokenizer. Reused from v2 with no changes.
--- The v2 lexer works correctly; no architectural issues here.
+-- Byte-indexed tokenizer using word.byte_at() + slice extraction.
+
+task lex_byte() -> int {
+    if lex_pos >= lex_len { give back 0 - 1 }
+    pilot b: int = lex_source.byte_at(lex_pos)
+    give back b
+}
+
+task lex_byte_at(offset: int) -> int {
+    if lex_pos + offset >= lex_len { give back 0 - 1 }
+    pilot b: int = lex_source.byte_at(lex_pos + offset)
+    give back b
+}
+
+task lex_advance_byte() -> int {
+    if lex_pos >= lex_len { give back 0 - 1 }
+    pilot b: int = lex_source.byte_at(lex_pos)
+    lex_pos += 1
+    if b == 10 {
+        lex_line += 1
+        lex_col = 1
+    } else {
+        lex_col += 1
+    }
+    give back b
+}
 
 task lex_cur_ch() -> word {
     if lex_pos >= lex_len { give back "" }
@@ -40,24 +64,20 @@ task push_token(kind: word, val: word) -> void {
 task lex_skip_ws() -> void {
     pilot fin = false
     repeat until fin {
-        pilot c = lex_cur_ch()
-        if c == " " or c == "\n" or c == "\r" or c == "\t" {
-            lex_advance()
-        } else if c == "-" {
-            if lex_ch_at(1) == "-" {
-                lex_advance()
-                lex_advance()
-                pilot cline_fin = false
-                repeat until cline_fin {
-                    pilot cc = lex_cur_ch()
-                    if cc == "" or cc == "\n" {
-                        cline_fin = true
-                    } else {
-                        lex_advance()
-                    }
+        pilot b = lex_byte()
+        if b == 32 or b == 10 or b == 13 or b == 9 {
+            lex_advance_byte()
+        } else if b == 45 and lex_byte_at(1) == 45 {
+            lex_advance_byte()
+            lex_advance_byte()
+            pilot cline_fin = false
+            repeat until cline_fin {
+                pilot cb = lex_byte()
+                if cb < 0 or cb == 10 {
+                    cline_fin = true
+                } else {
+                    lex_advance_byte()
                 }
-            } else {
-                fin = true
             }
         } else {
             fin = true
@@ -65,61 +85,59 @@ task lex_skip_ws() -> void {
     }
 }
 
+task is_digit_byte(b: int) -> bool {
+    give back b >= 48 and b <= 57
+}
+
+task is_alpha_byte(b: int) -> bool {
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95
+}
+
+task is_alnum_byte(b: int) -> bool {
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+}
+
+task lex_hex_val_byte(b: int) -> int {
+    if b >= 48 and b <= 57 { give back b - 48 }
+    if b >= 97 and b <= 102 { give back b - 87 }
+    if b >= 65 and b <= 70 { give back b - 55 }
+    give back 0 - 1
+}
+
 task is_numeric(c: word) -> bool {
-    if c == "0" or c == "1" or c == "2" or c == "3" or c == "4" { give back true }
-    if c == "5" or c == "6" or c == "7" or c == "8" or c == "9" { give back true }
-    give back false
+    if c.length() != 1 { give back false }
+    give back is_digit_byte(c.byte_at(0))
 }
 
 task is_hex_digit(c: word) -> bool {
-    if is_numeric(c) { give back true }
-    pilot lower = c.to_lower()
-    if lower == "a" or lower == "b" or lower == "c" { give back true }
-    if lower == "d" or lower == "e" or lower == "f" { give back true }
-    give back false
+    if c.length() != 1 { give back false }
+    give back lex_hex_val_byte(c.byte_at(0)) >= 0
 }
 
 task is_alphabetic(c: word) -> bool {
-    if c == "_" { give back true }
-    if c == "a" or c == "b" or c == "c" or c == "d" or c == "e" { give back true }
-    if c == "f" or c == "g" or c == "h" or c == "i" or c == "j" { give back true }
-    if c == "k" or c == "l" or c == "m" or c == "n" or c == "o" { give back true }
-    if c == "p" or c == "q" or c == "r" or c == "s" or c == "t" { give back true }
-    if c == "u" or c == "v" or c == "w" or c == "x" or c == "y" or c == "z" { give back true }
-    if c == "A" or c == "B" or c == "C" or c == "D" or c == "E" { give back true }
-    if c == "F" or c == "G" or c == "H" or c == "I" or c == "J" { give back true }
-    if c == "K" or c == "L" or c == "M" or c == "N" or c == "O" { give back true }
-    if c == "P" or c == "Q" or c == "R" or c == "S" or c == "T" { give back true }
-    if c == "U" or c == "V" or c == "W" or c == "X" or c == "Y" or c == "Z" { give back true }
-    give back false
+    if c.length() != 1 { give back false }
+    give back is_alpha_byte(c.byte_at(0))
 }
 
 task is_alnum_ext(c: word) -> bool {
-    if is_alphabetic(c) { give back true }
-    if is_numeric(c) { give back true }
-    give back false
+    if c.length() != 1 { give back false }
+    give back is_alnum_byte(c.byte_at(0))
 }
 
 task lex_digit_value(c: word) -> int {
-    pilot digits = "0123456789abcdef"
-    pilot lower = c.to_lower()
-    pilot i = 0
-    repeat 16 times {
-        if digits.char_at(i) == lower { give back i }
-        i += 1
-    }
-    give back 0 - 1
+    if c.length() != 1 { give back 0 - 1 }
+    give back lex_hex_val_byte(c.byte_at(0))
 }
 
 -- 0x / 0b integer literals (underscores allowed between digits). The token
 -- carries the decimal spelling, so nothing after the lexer changes.
 task lex_radix_number() -> void {
-    pilot prefix = lex_ch_at(1).to_lower()
+    pilot start = lex_pos
+    pilot mark = lex_byte_at(1)
     pilot radix = 16
-    if prefix == "b" { radix = 2 }
-    pilot spelling = "0" + lex_ch_at(1)
-    lex_advance()
-    lex_advance()
+    if mark == 98 or mark == 66 { radix = 2 }
+    lex_advance_byte()
+    lex_advance_byte()
     pilot limit = 9223372036854775807
     pilot value = 0
     pilot digits = 0
@@ -127,23 +145,20 @@ task lex_radix_number() -> void {
     pilot bad = false
     pilot fin = false
     repeat until fin {
-        pilot c = lex_cur_ch()
-        pilot d = lex_digit_value(c)
-        if c == "_" {
-            spelling = spelling + c
-            lex_advance()
+        pilot b = lex_byte()
+        pilot d = lex_hex_val_byte(b)
+        if b == 95 {
+            lex_advance_byte()
         } else if d >= 0 and d < radix {
-            spelling = spelling + c
-            lex_advance()
+            lex_advance_byte()
             digits += 1
             if not too_big {
                 if value > (limit - d) / radix { too_big = true }
                 else { value = value * radix + d }
             }
-        } else if is_alnum_ext(c) {
+        } else if is_alnum_byte(b) {
             bad = true
-            spelling = spelling + c
-            lex_advance()
+            lex_advance_byte()
         } else {
             fin = true
         }
@@ -156,6 +171,7 @@ task lex_radix_number() -> void {
         problem = "the largest int literal is 0x7FFF_FFFF_FFFF_FFFF; write larger bit patterns with ~ or <<"
     }
     if problem != "" {
+        pilot spelling = lex_source.substring(start, lex_pos - start)
         diag_error_at_code(
             "E0007",
             "malformed numeric literal '" + spelling + "'",
@@ -168,28 +184,28 @@ task lex_radix_number() -> void {
 }
 
 task lex_number() -> void {
-    if lex_cur_ch() == "0" {
-        pilot radix_mark = lex_ch_at(1)
-        if radix_mark == "x" or radix_mark == "X" or radix_mark == "b" or radix_mark == "B" {
+    if lex_byte() == 48 {
+        pilot rb = lex_byte_at(1)
+        if rb == 120 or rb == 88 or rb == 98 or rb == 66 {
             lex_radix_number()
             give back
         }
     }
-    pilot res = ""
+    pilot start = lex_pos
     pilot fin = false
     pilot dot_count = 0
     repeat until fin {
-        pilot c = lex_cur_ch()
-        if c == "." and lex_ch_at(1) == "." {
+        pilot b = lex_byte()
+        if b == 46 and lex_byte_at(1) == 46 {
             fin = true
-        } else if is_numeric(c) or c == "." {
-            if c == "." { dot_count += 1 }
-            res = res + c
-            lex_advance()
+        } else if is_digit_byte(b) or b == 46 {
+            if b == 46 { dot_count += 1 }
+            lex_advance_byte()
         } else {
             fin = true
         }
     }
+    pilot res = lex_source.substring(start, lex_pos - start)
     push_token(TOK_NUM, res)
     if dot_count > 1 {
         diag_error_at_code(
@@ -208,19 +224,19 @@ task try_consume_word(target: word) -> bool {
     pilot s_line = lex_line
     pilot s_col = lex_col
     lex_skip_ws()
-    pilot res = ""
-    pilot fin = false
-    repeat until fin {
-        pilot c = lex_cur_ch()
-        if is_alnum_ext(c) {
-            res = res + c
-            lex_advance()
-        } else {
-            fin = true
-        }
+    pilot start = lex_pos
+    pilot has_upper = false
+    pilot b = lex_byte()
+    repeat until not is_alnum_byte(b) {
+        if b >= 65 and b <= 90 { has_upper = true }
+        lex_advance_byte()
+        b = lex_byte()
     }
-    if res.to_lower() == target.to_lower() {
-        give back true
+    if lex_pos - start == target.length() {
+        pilot res = lex_source.substring(start, lex_pos - start)
+        pilot lower = res
+        if has_upper { lower = res.to_lower() }
+        if lower == target.to_lower() { give back true }
     }
     lex_pos = s_pos
     lex_line = s_line
@@ -232,17 +248,30 @@ task try_consume_word(target: word) -> bool {
 task try_consume_same_line_word(target: word) -> bool {
     pilot saved_pos = lex_pos
     pilot saved_col = lex_col
-    repeat until lex_cur_ch() != " " and lex_cur_ch() != "\t" { lex_advance() }
-    pilot value = ""
-    repeat until not is_alnum_ext(lex_cur_ch()) { value = value + lex_advance() }
-    if value.to_lower() == target.to_lower() { give back true }
+    pilot b = lex_byte()
+    repeat until b != 32 and b != 9 {
+        lex_advance_byte()
+        b = lex_byte()
+    }
+    pilot start = lex_pos
+    pilot has_upper = false
+    repeat until not is_alnum_byte(b) {
+        if b >= 65 and b <= 90 { has_upper = true }
+        lex_advance_byte()
+        b = lex_byte()
+    }
+    if lex_pos - start == target.length() {
+        pilot value = lex_source.substring(start, lex_pos - start)
+        pilot lower = value
+        if has_upper { lower = value.to_lower() }
+        if lower == target.to_lower() { give back true }
+    }
     lex_pos = saved_pos
     lex_col = saved_col
     give back false
 }
 
-task lex_ident_token_type(value: word) -> word {
-    pilot lower = value.to_lower()
+task lex_ident_token_type_lower(lower: word) -> word {
     if lower == "pilot" or lower == "fixed" or lower == "task" or lower == "say" or lower == "shape" or lower == "impl" or lower == "doctrine" or lower == "launch" or lower == "use" or lower == "as" or lower == "in" or lower == "lend" or lower == "mut" or lower == "move" or lower == "copy" or lower == "break" or lower == "continue" or lower == "if" or lower == "else" or lower == "when" or lower == "repeat" or lower == "times" or lower == "until" or lower == "done" or lower == "for" or lower == "each" or lower == "check" or lower == "result" or lower == "got" or lower == "nobody" or lower == "some" or lower == "ok" or lower == "err" or lower == "sessions" or lower == "max" or lower == "foreshadow" or lower == "payoff" or lower == "route" or lower == "sadly" or lower == "deus_ex_machina" or lower == "isekai" or lower == "eventually" or lower == "and" or lower == "or" or lower == "not" or lower == "nakama" or lower == "tsundere" or lower == "extern" {
         give back TOK_KW
     }
@@ -253,19 +282,22 @@ task lex_ident_token_type(value: word) -> word {
     give back TOK_IDENT
 }
 
+task lex_ident_token_type(value: word) -> word {
+    give back lex_ident_token_type_lower(value.to_lower())
+}
+
 task lex_ident() -> void {
-    pilot res = ""
-    pilot fin = false
-    repeat until fin {
-        pilot c = lex_cur_ch()
-        if is_alnum_ext(c) {
-            res = res + c
-            lex_advance()
-        } else {
-            fin = true
-        }
+    pilot start = lex_pos
+    pilot has_upper = false
+    pilot b = lex_byte()
+    repeat until not is_alnum_byte(b) {
+        if b >= 65 and b <= 90 { has_upper = true }
+        lex_advance_byte()
+        b = lex_byte()
     }
-    pilot lower = res.to_lower()
+    pilot res = lex_source.substring(start, lex_pos - start)
+    pilot lower = res
+    if has_upper { lower = res.to_lower() }
     -- Multi-word keywords
     if lower == "give" {
         if try_consume_same_line_word("back") { push_token(TOK_KW, "give back") give back }
@@ -298,72 +330,129 @@ task lex_ident() -> void {
     if lower == "final" {
         if try_consume_word("form") { push_token(TOK_KW, "FINAL FORM") give back }
     }
-    push_token(lex_ident_token_type(res), res)
+    push_token(lex_ident_token_type_lower(lower), res)
+}
+
+task lex_emit_string_escape(wb: int, escape_line: int, escape_column: int) -> void {
+    pilot esc = lex_advance_byte()
+    if esc == 110 { word_builder::append(wb, "\n") }
+    else if esc == 114 { word_builder::append(wb, "\r") }
+    else if esc == 116 { word_builder::append(wb, "\t") }
+    else if esc == 120 {
+        -- Hex escape \xNN: store as \\xNN so C emitter passes it through
+        pilot hex_hi = lex_byte()
+        pilot hex_lo = lex_byte_at(1)
+        if lex_hex_val_byte(hex_hi) >= 0 and lex_hex_val_byte(hex_lo) >= 0 {
+            lex_advance_byte()
+            lex_advance_byte()
+            if hex_hi == 48 and hex_lo == 48 {
+                diag_error_at(
+                    "embedded NUL escape is not supported",
+                    "V3 words use a NUL-terminated runtime representation",
+                    source_map_file(lex_line),
+                    source_map_local_line(lex_line),
+                    lex_col
+                )
+            }
+            word_builder::append(wb, "\\x" + lex_source.substring(lex_pos - 2, 2))
+        } else {
+            diag_error_at(
+                "malformed hex escape",
+                "use exactly two hexadecimal digits after '\\x'",
+                source_map_file(lex_line),
+                source_map_local_line(lex_line),
+                lex_col
+            )
+            word_builder::append(wb, "\\x")
+        }
+    } else if esc == 34 { word_builder::append(wb, "\"") }
+    else if esc == 92 {
+        word_builder::append(wb, "\\")
+        word_builder::append(wb, "x5C")
+    }
+    else if esc == 123 {
+        word_builder::append(wb, "\\")
+        word_builder::append(wb, "x7B")
+    }
+    else if esc == 125 {
+        word_builder::append(wb, "\\")
+        word_builder::append(wb, "x7D")
+    }
+    else if esc < 0 {
+        diag_error_at(
+            "unknown string escape",
+            "use n, r, t, quote, backslash, a brace, or x with two hexadecimal digits",
+            source_map_file(escape_line),
+            source_map_local_line(escape_line),
+            escape_column
+        )
+    } else {
+        diag_error_at(
+            "unknown string escape",
+            "use n, r, t, quote, backslash, a brace, or x with two hexadecimal digits",
+            source_map_file(escape_line),
+            source_map_local_line(escape_line),
+            escape_column
+        )
+        word_builder::append(wb, lex_source.substring(lex_pos - 1, 1))
+    }
 }
 
 task lex_string() -> void {
-    lex_advance()
-    pilot res = ""
+    lex_advance_byte()
+    pilot content_start = lex_pos
     pilot fin = false
     pilot closed = false
+    pilot has_escape = false
     repeat until fin {
-        pilot c = lex_advance()
-        if c == "\"" {
+        pilot b = lex_advance_byte()
+        if b == 34 {
             closed = true
             fin = true
-        } else if c == "" {
+        } else if b < 0 {
             fin = true
-        } else if c == "\\" {
-            pilot escape_line = lex_line
-            pilot escape_column = lex_col - 1
-            pilot esc = lex_advance()
-            if esc == "n" { res = res + "\n" }
-            else if esc == "r" { res = res + "\r" }
-            else if esc == "t" { res = res + "\t" }
-            else if esc == "x" {
-                -- Hex escape \xNN: store as \\xNN so C emitter passes it through
-                pilot hex_hi = lex_cur_ch()
-                pilot hex_lo = lex_ch_at(1)
-                if is_hex_digit(hex_hi) and is_hex_digit(hex_lo) {
-                    lex_advance()
-                    lex_advance()
-                    if hex_hi == "0" and hex_lo == "0" {
-                        diag_error_at(
-                            "embedded NUL escape is not supported",
-                            "V3 words use a NUL-terminated runtime representation",
-                            source_map_file(lex_line),
-                            source_map_local_line(lex_line),
-                            lex_col
-                        )
-                    }
-                    res = res + "\\x" + hex_hi + hex_lo
-                } else {
-                    diag_error_at(
-                        "malformed hex escape",
-                        "use exactly two hexadecimal digits after '\\x'",
-                        source_map_file(lex_line),
-                        source_map_local_line(lex_line),
-                        lex_col
-                    )
-                    res = res + "\\x"
-                }
-            } else if esc == "\"" { res = res + esc }
-            else if esc == "\\" { res = res + "\\" + "x5C" }
-            else if esc == "{" { res = res + "\\" + "x7B" }
-            else if esc == "}" { res = res + "\\" + "x7D" }
-            else {
-                diag_error_at(
-                    "unknown string escape",
-                    "use n, r, t, quote, backslash, a brace, or x with two hexadecimal digits",
-                    source_map_file(escape_line),
-                    source_map_local_line(escape_line),
-                    escape_column
-                )
-                res = res + esc
-            }
-        } else {
-            res = res + c
+        } else if b == 92 {
+            has_escape = true
+            fin = true
         }
+    }
+    pilot res = ""
+    if not has_escape {
+        if closed {
+            res = lex_source.substring(content_start, lex_pos - 1 - content_start)
+        } else {
+            res = lex_source.substring(content_start, lex_pos - content_start)
+        }
+    } else {
+        pilot wb = word_builder::new()
+        if lex_pos - 1 > content_start {
+            word_builder::append(wb, lex_source.substring(content_start, lex_pos - 1 - content_start))
+        }
+        lex_emit_string_escape(wb, lex_line, lex_col - 1)
+        pilot seg_start = lex_pos
+        pilot efin = false
+        repeat until efin {
+            pilot eb = lex_advance_byte()
+            if eb == 34 {
+                if lex_pos - 1 > seg_start {
+                    word_builder::append(wb, lex_source.substring(seg_start, lex_pos - 1 - seg_start))
+                }
+                closed = true
+                efin = true
+            } else if eb < 0 {
+                if lex_pos > seg_start {
+                    word_builder::append(wb, lex_source.substring(seg_start, lex_pos - seg_start))
+                }
+                efin = true
+            } else if eb == 92 {
+                if lex_pos - 1 > seg_start {
+                    word_builder::append(wb, lex_source.substring(seg_start, lex_pos - 1 - seg_start))
+                }
+                lex_emit_string_escape(wb, lex_line, lex_col - 1)
+                seg_start = lex_pos
+            }
+        }
+        res = word_builder::finish(wb)
     }
     push_token(TOK_STR, res)
     if not closed {
@@ -378,31 +467,59 @@ task lex_string() -> void {
 }
 
 task lex_operators() -> void {
-    pilot c = lex_cur_ch()
-    pilot op = c
-    lex_advance()
-    pilot next_c = lex_cur_ch()
-    pilot is_double = false
-    if op == "=" and next_c == "=" { is_double = true }
-    if op == "!" and next_c == "=" { is_double = true }
-    if op == "<" and next_c == "=" { is_double = true }
-    if op == ">" and next_c == "=" { is_double = true }
-    if op == "+" and next_c == "=" { is_double = true }
-    if op == "-" and next_c == "=" { is_double = true }
-    if op == "*" and next_c == "=" { is_double = true }
-    if op == "/" and next_c == "=" { is_double = true }
-    if op == "%" and next_c == "=" { is_double = true }
-    if op == "-" and next_c == ">" { is_double = true }
-    if op == "=" and next_c == ">" { is_double = true }
-    if op == "*" and next_c == "*" { is_double = true }
-    if op == "|" and next_c == ">" { is_double = true }
-    if op == "|" and next_c == "|" { is_double = true }
-    if op == ":" and next_c == ":" { is_double = true }
-    if is_double {
-        op = op + next_c
-        lex_advance()
+    pilot b = lex_advance_byte()
+    pilot nb = lex_byte()
+    if b == 61 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, "==") give back }
+        if nb == 62 { lex_advance_byte() push_token(TOK_PUNCT, "=>") give back }
+        push_token(TOK_PUNCT, "=") give back
     }
-    push_token(TOK_PUNCT, op)
+    if b == 33 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, "!=") give back }
+        push_token(TOK_PUNCT, "!") give back
+    }
+    if b == 60 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, "<=") give back }
+        push_token(TOK_PUNCT, "<") give back
+    }
+    if b == 62 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, ">=") give back }
+        push_token(TOK_PUNCT, ">") give back
+    }
+    if b == 43 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, "+=") give back }
+        push_token(TOK_PUNCT, "+") give back
+    }
+    if b == 45 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, "-=") give back }
+        if nb == 62 { lex_advance_byte() push_token(TOK_PUNCT, "->") give back }
+        push_token(TOK_PUNCT, "-") give back
+    }
+    if b == 42 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, "*=") give back }
+        if nb == 42 { lex_advance_byte() push_token(TOK_PUNCT, "**") give back }
+        push_token(TOK_PUNCT, "*") give back
+    }
+    if b == 47 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, "/=") give back }
+        push_token(TOK_PUNCT, "/") give back
+    }
+    if b == 37 {
+        if nb == 61 { lex_advance_byte() push_token(TOK_PUNCT, "%=") give back }
+        push_token(TOK_PUNCT, "%") give back
+    }
+    if b == 124 {
+        if nb == 62 { lex_advance_byte() push_token(TOK_PUNCT, "|>") give back }
+        if nb == 124 { lex_advance_byte() push_token(TOK_PUNCT, "||") give back }
+        push_token(TOK_PUNCT, "|") give back
+    }
+    if b == 58 {
+        if nb == 58 { lex_advance_byte() push_token(TOK_PUNCT, "::") give back }
+        push_token(TOK_PUNCT, ":") give back
+    }
+    if b == 64 { push_token(TOK_PUNCT, "@") give back }
+    if b == 63 { push_token(TOK_PUNCT, "?") give back }
+    push_token(TOK_PUNCT, lex_source.substring(lex_pos - 1, 1))
 }
 
 task tokenize(source: word) -> void {
@@ -420,27 +537,32 @@ task tokenize(source: word) -> void {
         if lex_pos >= lex_len {
             fin = true
         } else {
-            pilot c = lex_cur_ch()
-            if is_numeric(c) {
+            pilot b = lex_byte()
+            if is_digit_byte(b) {
                 lex_number()
-            } else if is_alphabetic(c) {
+            } else if is_alpha_byte(b) {
                 lex_ident()
-            } else if c == "\"" {
+            } else if b == 34 {
                 lex_string()
-            } else if c == "=" or c == "+" or c == "-" or c == "*" or c == "/" or c == "<" or c == ">" or c == "!" or c == ":" or c == "|" or c == "%" or c == "@" or c == "?" {
+            } else if b == 61 or b == 43 or b == 45 or b == 42 or b == 47 or b == 60 or b == 62 or b == 33 or b == 58 or b == 124 or b == 37 or b == 64 or b == 63 {
                 lex_operators()
-            } else if c == "." and lex_ch_at(1) == "." {
-                lex_advance()
-                lex_advance()
+            } else if b == 46 and lex_byte_at(1) == 46 {
+                lex_advance_byte()
+                lex_advance_byte()
                 pilot range_token = ".."
-                if lex_cur_ch() == "=" { lex_advance() range_token = "..=" }
+                if lex_byte() == 61 { lex_advance_byte() range_token = "..=" }
                 push_token(TOK_PUNCT, range_token)
-            } else if c == "{" or c == "}" or c == "(" or c == ")" or c == "[" or c == "]" or c == "," or c == "." {
-                push_token(TOK_PUNCT, c)
-                lex_advance()
-            } else {
-                push_token(TOK_PUNCT, c)
-                lex_advance()
+            } else if b == 123 { push_token(TOK_PUNCT, "\{") lex_advance_byte() }
+            else if b == 125 { push_token(TOK_PUNCT, "\}") lex_advance_byte() }
+            else if b == 40 { push_token(TOK_PUNCT, "(") lex_advance_byte() }
+            else if b == 41 { push_token(TOK_PUNCT, ")") lex_advance_byte() }
+            else if b == 91 { push_token(TOK_PUNCT, "[") lex_advance_byte() }
+            else if b == 93 { push_token(TOK_PUNCT, "]") lex_advance_byte() }
+            else if b == 44 { push_token(TOK_PUNCT, ",") lex_advance_byte() }
+            else if b == 46 { push_token(TOK_PUNCT, ".") lex_advance_byte() }
+            else {
+                push_token(TOK_PUNCT, lex_source.substring(lex_pos, 1))
+                lex_advance_byte()
             }
         }
     }
