@@ -308,7 +308,7 @@ jobs:
           ext="${{ matrix.ext }}"
           python -u src/compiler/v4/build_lsp.py -o "dist/freak/v4/freak-lsp$ext"
           if [[ "$RUNNER_OS" != "Windows" ]]; then chmod 755 "dist/freak/v4/freak-lsp$ext"; fi
-          python -u tests/v4_lsp_server.py "dist/freak/v4/freak-lsp$ext"
+          env -u FREAK_HOME python -u tests/v4_lsp_server.py "dist/freak/v4/freak-lsp$ext" --launcher "$PWD/dist/freak/bin/freak$ext"
 
       - name: Finalize and smoke exact release archive
         shell: bash
