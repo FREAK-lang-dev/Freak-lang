@@ -8,7 +8,7 @@ name: CI
 # lanes entirely (see tools/ci_scope.py); the nightly run always has them.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/r15-standalone-runtime-command]
   merge_group:
   schedule:
     - cron: "17 1 * * *"
@@ -192,7 +192,7 @@ jobs:
           clang_path="$(command -v clang)"
           python -B -u tests/r2f_runtime_admission.py -v
           python -B -u tests/r2f_runtime_pointer_abi.py --compiler ./build/freakc_v3_stage2 --clang "$clang_path" --gcc /usr/bin/gcc
-          python -B -u tests/r2f_runtime_cli.py --cli ./build/freak --llvm-driver "$clang_path" --matrix
+          python -B -u tests/r2f_runtime_cli.py --cli ./build/freak --llvm-driver "$clang_path" --matrix --expect-no-embedded
 
       - name: Pre-compile Windows runtime objects
         if: runner.os == 'Windows'
@@ -591,6 +591,18 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             cp .llvm-irbuilder/bin/LLVM-C.dll freakc/runtime/LLVM-C.dll
           fi
+
+      - name: Opt-in standalone object emission (embedded LLVM and IRBuilder)
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          clang_path="$(command -v clang)"
+          python -B -u tools/irbuilder_cli.py link --llvm .llvm-irbuilder \
+            --cli-c build/freakc_cli.fk.c --out build/freak-runtime-llvm --cc "$clang_path" --embedded-object
+          python -B -u tests/r2f_embedded_llvm.py --compiler ./build/freak-runtime-llvm \
+            --cli-stage --disabled-compiler ./build/freak --strace "$(command -v strace)"
+          python -B -u tests/r2f_runtime_cli.py --cli ./build/freak-runtime-llvm \
+            --llvm-driver "$clang_path" --matrix --embedded
 
       - name: IRBuilder is live
         shell: bash

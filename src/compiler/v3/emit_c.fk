@@ -2956,7 +2956,7 @@ task r2f_stage_problem(ticket: int, message: word) -> int {
     give back 1
 }
 
-task r2f_stage_publish(parent: int, directory: word, code_name: word) -> int {
+task r2f_stage_publish(parent: int, directory: word, code_name: word, object_route: word, optimization: int) -> int {
     pilot staged = fs::temp_dir_ticket(parent, "freak-r2f-stage-")
     if not fs::result_ok(staged) {
         give back r2f_stage_problem(staged, "cannot create owned standalone staging")
@@ -2965,13 +2965,17 @@ task r2f_stage_publish(parent: int, directory: word, code_name: word) -> int {
     pilot code_ok = true
     if code_name != "" {
         out_file = path + "/" + code_name
-        if emit_target == "llvm" { emit_llvm_program() }
-        else {
-            fs::write(out_file, "")
-            emit_c_program()
+        if object_route != "" {
+            code_ok = r2f_emit_llvm_object(out_file, object_route, optimization)
+        } else {
+            if emit_target == "llvm" { emit_llvm_program() }
+            else {
+                fs::write(out_file, "")
+                emit_c_program()
+            }
+            code_ok = fs::read(out_file) != ""
+            if not code_ok { say "Error: standalone runtime output could not be emitted" }
         }
-        code_ok = fs::read(out_file) != ""
-        if not code_ok { say "Error: standalone runtime output could not be emitted" }
     }
     pilot success = false
     if code_ok {
@@ -2992,13 +2996,14 @@ task r2f_stage_publish(parent: int, directory: word, code_name: word) -> int {
     give back 1
 }
 
-task r2f_stage_run(parent: int, leaf: word, checks: int) -> int {
+task r2f_stage_run(parent: int, leaf: word, checks: int, object_route: word, optimization: int) -> int {
     pilot generation = leaf + ".r2f-check"
     pilot code_name = ""
     if checks == 0 {
         generation = leaf + ".r2f-emit"
         code_name = leaf + ".ll"
         if emit_target == "c" { code_name = leaf + ".c" }
+        if object_route != "" { code_name = "lowered.o" }
     }
     -- Only a known-missing entry may be emitted. Directory publication also
     -- refuses replacement if the destination appears after this probe.
@@ -3030,7 +3035,7 @@ task r2f_stage_run(parent: int, leaf: word, checks: int) -> int {
     if error_count > 0 { give back 1 }
     check_program()
     if error_count > 0 { give back 1 }
-    give back r2f_stage_publish(parent, generation, code_name)
+    give back r2f_stage_publish(parent, generation, code_name, object_route, optimization)
 }
 
 task r2f_compile_stage(arg_start: int) -> int {
@@ -3046,6 +3051,10 @@ task r2f_compile_stage(arg_start: int) -> int {
     pilot modes = 0
     pilot borrows = 0
     pilot checks = 0
+    pilot object_flags = 0
+    pilot optimization_flags = 0
+    pilot object_route = ""
+    pilot optimization = 0
     pilot invalid = false
     emit_target = "llvm"
     repeat until index >= count {
@@ -3058,6 +3067,18 @@ task r2f_compile_stage(arg_start: int) -> int {
         else if flag == "--runtime-library-r15" { modes += 1 }
         else if flag == "--strict-borrow" { borrows += 1 }
         else if flag == "--runtime-check-only" { checks += 1 }
+        else if flag.starts_with("--runtime-object=") {
+            object_flags += 1
+            if flag == "--runtime-object=embedded-text" { object_route = "embedded-text" }
+            else if flag == "--runtime-object=native-irbuilder" { object_route = "native-irbuilder" }
+            else { invalid = true }
+        } else if flag.starts_with("--runtime-opt=") {
+            optimization_flags += 1
+            if flag == "--runtime-opt=0" { optimization = 0 }
+            else if flag == "--runtime-opt=2" { optimization = 2 }
+            else if flag == "--runtime-opt=3" { optimization = 3 }
+            else { invalid = true }
+        }
         else { invalid = true }
         index += 1
     }
@@ -3066,6 +3087,11 @@ task r2f_compile_stage(arg_start: int) -> int {
         give back 1
     }
 
+    if object_flags > 1 or optimization_flags != object_flags
+        or (object_flags == 1 and (emit_target != "llvm" or checks != 0)) {
+        say "Error: standalone object mode requires one LLVM route and one explicit O0, O2 or O3 profile"
+        give back 1
+    }
     pilot split = input_file.length() - 1
     repeat until split < 0 {
         if input_file.char_at(split) == "/" { break }
@@ -3077,7 +3103,7 @@ task r2f_compile_stage(arg_start: int) -> int {
     pilot leaf = input_file.substring(split + 1, input_file.length() - split - 1)
     pilot parent = fs::open_dir_ticket(parent_name)
     if not fs::result_ok(parent) { give back r2f_stage_problem(parent, "cannot anchor standalone source directory") }
-    pilot stage_code = r2f_stage_run(parent, leaf, checks)
+    pilot stage_code = r2f_stage_run(parent, leaf, checks, object_route, optimization)
     fs::result_release(parent)
     give back stage_code
 }
