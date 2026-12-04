@@ -159,7 +159,10 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
         else:
             tool = C_COMPILER
             code_ext = ".c"
-            flags = ["-m64", "-std=c11", f"-O{opt}", "-g0", "-fPIC", "-fno-stack-protector",
+            # ABI-1 is baseline x86-64, not a CET-marked or LTO object.
+            # Some GCC distributions enable control-flow protection by default.
+            flags = ["-m64", "-march=x86-64", "-mtune=generic", "-std=c11", f"-O{opt}",
+                     "-g0", "-fPIC", "-fno-lto", "-fcf-protection=none", "-fno-stack-protector",
                      "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-ident"]
         stage = [compiler, *compiler_args]
         raw_backend = "--c" if backend == "c" else "--llvm"
@@ -167,7 +170,7 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
         contracts, checked = {}, {}
         for module, source in staged.items():
             run([*stage, source.name, *mode, "--runtime-check-only"], work, env)
-            contract_file = work / (source.name + ".r2f-abi")
+            contract_file = work / (source.name + ".r2f-check") / "abi"
             raw = bounded_bytes(contract_file, FACTS_LIMIT)
             checked[module] = raw
             contracts[module + ".o"] = facts(raw)
@@ -177,10 +180,11 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
         for module, source in staged.items():
             stem = module + ".o"
             run([*stage, source.name, *mode], work, env)
-            contract_file = work / (source.name + ".r2f-abi")
+            emitted_dir = Path(source.name + ".r2f-emit")
+            contract_file = work / emitted_dir / "abi"
             need(bounded_bytes(contract_file, FACTS_LIMIT) == checked[module],
                  f"{module}: ABI facts changed after preflight")
-            run([tool, *flags, "-c", source.name + code_ext, "-o", stem], work, env)
+            run([tool, *flags, "-c", emitted_dir / (source.name + code_ext), "-o", stem], work, env)
             objects[stem] = bounded_bytes(work / stem, admit.MAX_OBJECT)
         publish = admit.publish_object if output.suffix == ".o" else admit.publish_archive
         return plan, publish(plan, objects, output)

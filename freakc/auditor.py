@@ -2286,6 +2286,7 @@ def audit_conformance(paths: List[Path]) -> int:
     dist_manifest = repo / "packaging" / "distribution-files.manifest"
     manifest_sources: set[str] = set()
     manifest_destinations: set[str] = set()
+    manifest_mappings: dict[str, str] = {}
     if not dist_manifest.exists():
         distribution_missing.append("distribution manifest missing")
     else:
@@ -2328,6 +2329,7 @@ def audit_conformance(paths: List[Path]) -> int:
                 )
             manifest_sources.add(source)
             manifest_destinations.add(destination)
+            manifest_mappings[source] = destination
             if not (repo / source).is_file():
                 distribution_missing.append(f"manifest source missing: {source}")
 
@@ -2354,6 +2356,15 @@ def audit_conformance(paths: List[Path]) -> int:
                 "std/std.toml",
             }
         )
+        # Pin the exact installed ABI-1 helpers, not their parent directory.
+        for helper in ("admit.py", "runtime_library.py"):
+            destination = f"runtime/runtime2freak/{helper}"
+            source = f"freakc/{destination}"
+            expected_sources.add(source)
+            if source in manifest_mappings and manifest_mappings[source] != destination:
+                distribution_missing.append(
+                    f"required manifest mapping absent: {source}|{destination}"
+                )
         expected_sources.update(path.relative_to(repo).as_posix()
                                 for path in (repo / "third_party" / "llhttp").rglob("*")
                                 if path.is_file())

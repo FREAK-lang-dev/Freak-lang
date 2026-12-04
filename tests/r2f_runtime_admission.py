@@ -16,7 +16,9 @@ sys.path.insert(0, str(HELPERS))
 import admit
 SCALAR = "i64(i64)"
 POINTER = "opaque-const*(opaque-const*)"
-C_FLAGS = ("-std=c11", "-O2", "-fPIC", "-fno-lto", "-fno-stack-protector", "-g0",
+# Neutralize distro defaults; these fixtures model baseline ABI-1 objects.
+C_FLAGS = ("-m64", "-march=x86-64", "-mtune=generic", "-std=c11", "-O2", "-fPIC",
+           "-fno-lto", "-fcf-protection=none", "-fno-stack-protector", "-g0",
            "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-fno-ident")
 CC = shutil.which("cc")
 HAS_NATIVE_TOOLS = CC and sys.platform == "linux" and platform.machine() == "x86_64"
@@ -194,6 +196,14 @@ class NativeAdmissionTests(unittest.TestCase):
         with self.assertRaisesRegex(admit.Reject, "one self-contained module"):
             admit.publish_object(graph_plan(), objects, self.root / "not_closed.o")
         self.assertFalse((self.root / "not_closed.o").exists())
+
+    def test_cet_marked_object_remains_outside_abi_1(self):
+        obj = self.compile(self.root, "base.o",
+                           "int64_t scalar_base(int64_t x) { return x ^ 29; }",
+                           "-fcf-protection=full")
+        self.assertIn(b".note.gnu.property", obj)
+        with self.assertRaisesRegex(admit.Reject, "forbidden or unsupported ELF section.*gnu.property"):
+            admit.elf_symbols(obj)
 
     def test_real_cycle_is_detected_even_if_declared_edges_are_omitted(self):
         a = self.compile(self.root, "a.o", """extern int64_t scalar_b(int64_t);

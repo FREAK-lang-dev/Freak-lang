@@ -15,6 +15,10 @@ separate textual LLVM fallback, explicitly choose a trusted Clang executable:
     freak runtime compile --backend llvm-text --llvm-driver /usr/bin/clang \
         -O3 -o libtag.a tag.fk forward.fk
 
+The C backend emits baseline x86-64 ELF, regardless of optional compiler
+defaults such as CET markings. This ABI-1 profile does not admit CET-marked
+or LTO objects, and these options do not affect ordinary application builds.
+
 Supported optimization levels are -O0, -O2 (default) and -O3. All inputs
 must be regular .fk files with unique module names: 1 to 12 lowercase ASCII
 letters, digits or underscores, starting with a letter. A library may include

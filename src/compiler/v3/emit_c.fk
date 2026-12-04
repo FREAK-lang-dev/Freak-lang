@@ -2946,3 +2946,138 @@ task emit_c_program() -> void {
     emit_line("\}")
     if v35_bootstrap_compat { emit_c_batch_finish() }
 }
+
+-- =================== SHARED RUNTIME LIBRARY STAGE ==================
+-- Shared by the raw compiler's internal protocol and the installed freak
+-- executable. Public builds run this only on private, snapshotted sources.
+task r2f_stage_problem(ticket: int, message: word) -> int {
+    say "Error: " + message + ": " + fs::result_error(ticket)
+    fs::result_release(ticket)
+    give back 1
+}
+
+task r2f_stage_publish(parent: int, directory: word, code_name: word) -> int {
+    pilot staged = fs::temp_dir_ticket(parent, "freak-r2f-stage-")
+    if not fs::result_ok(staged) {
+        give back r2f_stage_problem(staged, "cannot create owned standalone staging")
+    }
+    pilot path: word = fs::result_word(staged)
+    pilot code_ok = true
+    if code_name != "" {
+        out_file = path + "/" + code_name
+        if emit_target == "llvm" { emit_llvm_program() }
+        else {
+            fs::write(out_file, "")
+            emit_c_program()
+        }
+        code_ok = fs::read(out_file) != ""
+        if not code_ok { say "Error: standalone runtime output could not be emitted" }
+    }
+    pilot success = false
+    if code_ok {
+        if r2f_emit_abi_sidecar(path + "/abi") {
+            pilot publication = fs::publish_temp_dir_checked(staged, parent, directory)
+            success = fs::result_ok(publication)
+            if not success { r2f_stage_problem(publication, "cannot publish standalone stage without replacement") }
+            else { fs::result_release(publication) }
+        } else { say "Error: standalone runtime ABI facts could not be emitted" }
+    }
+    if not success {
+        pilot cleanup = fs::remove_temp_dir_checked(staged)
+        if not fs::result_ok(cleanup) { r2f_stage_problem(cleanup, "cannot clean owned standalone staging") }
+        else { fs::result_release(cleanup) }
+    }
+    fs::result_release(staged)
+    if success { give back 0 }
+    give back 1
+}
+
+task r2f_stage_run(parent: int, leaf: word, checks: int) -> int {
+    pilot generation = leaf + ".r2f-check"
+    pilot code_name = ""
+    if checks == 0 {
+        generation = leaf + ".r2f-emit"
+        code_name = leaf + ".ll"
+        if emit_target == "c" { code_name = leaf + ".c" }
+    }
+    -- Only a known-missing entry may be emitted. Directory publication also
+    -- refuses replacement if the destination appears after this probe.
+    pilot previous = fs::read_relative_bytes_limit_ticket(parent, generation, 1)
+    pilot absent = fs::result_missing(previous)
+    fs::result_release(previous)
+    if not absent {
+        say "Error: standalone stage destination already exists or could not be verified absent"
+        give back 1
+    }
+    pilot source_read = fs::read_source_relative_ticket(parent, leaf)
+    if not fs::result_ok(source_read) { give back r2f_stage_problem(source_read, "cannot read standalone source") }
+    pilot source: word = fs::result_word(source_read)
+    fs::result_release(source_read)
+    if source == "" {
+        say "Error: standalone runtime source is empty or unreadable"
+        give back 1
+    }
+    runtime_library_mode = true
+    strict_borrow = true
+    cross_target = "x86_64-unknown-linux-gnu"
+    error_count = 0
+    init_arrays()
+    diagnostic_source = source
+    source_map_reset()
+    source_map_register(input_file, source)
+    tokenize(source)
+    parse_program()
+    if error_count > 0 { give back 1 }
+    check_program()
+    if error_count > 0 { give back 1 }
+    give back r2f_stage_publish(parent, generation, code_name)
+}
+
+task r2f_compile_stage(arg_start: int) -> int {
+    input_file = process::arg(arg_start)
+    if not input_file.ends_with(".fk") {
+        say "Error: standalone source path must end in .fk"
+        give back 1
+    }
+    pilot index = arg_start + 1
+    pilot count = process::args_count()
+    pilot backends = 0
+    pilot targets = 0
+    pilot modes = 0
+    pilot borrows = 0
+    pilot checks = 0
+    pilot invalid = false
+    emit_target = "llvm"
+    repeat until index >= count {
+        pilot flag = process::arg(index)
+        if flag == "--c" or flag == "--llvm" {
+            backends += 1
+            if flag == "--c" { emit_target = "c" }
+            else { emit_target = "llvm" }
+        } else if flag == "--target=x86_64-unknown-linux-gnu" { targets += 1 }
+        else if flag == "--runtime-library-r15" { modes += 1 }
+        else if flag == "--strict-borrow" { borrows += 1 }
+        else if flag == "--runtime-check-only" { checks += 1 }
+        else { invalid = true }
+        index += 1
+    }
+    if invalid or backends != 1 or targets != 1 or modes != 1 or borrows != 1 or checks > 1 {
+        say "Error: standalone compilation requires one explicit C or LLVM backend, strict borrowing and the Linux x64 target"
+        give back 1
+    }
+
+    pilot split = input_file.length() - 1
+    repeat until split < 0 {
+        if input_file.char_at(split) == "/" { break }
+        split -= 1
+    }
+    pilot parent_name = "."
+    if split == 0 { parent_name = "/" }
+    if split > 0 { parent_name = input_file.substring(0, split) }
+    pilot leaf = input_file.substring(split + 1, input_file.length() - split - 1)
+    pilot parent = fs::open_dir_ticket(parent_name)
+    if not fs::result_ok(parent) { give back r2f_stage_problem(parent, "cannot anchor standalone source directory") }
+    pilot stage_code = r2f_stage_run(parent, leaf, checks)
+    fs::result_release(parent)
+    give back stage_code
+}
