@@ -2245,29 +2245,421 @@ task cli_append_mapped_source(builder: int, path: word, contents: word) -> void 
     word_builder::append(builder, "\n")
 }
 
-task cli_load_std(source: word, target: word, builder: int) -> void {
-    -- Append libraries in manifest order. Updated bundles replace only
-    -- unpinned modules (see std_store.fk).
+pilot cli_std_exp_ready = false
+pilot cli_std_exp_heads = 0
+pilot cli_std_exp_names = 0
+pilot cli_std_exp_mods = 0
+pilot cli_std_exp_nexts = 0
+
+task cli_std_export_hash(s: word) -> int {
+    pilot mut h = 0
+    pilot mut i = 0
+    pilot n = s.length()
+    repeat until i >= n {
+        pilot b: int = s.byte_at(i)
+        h = (h * 33 + b) % 512
+        i += 1
+    }
+    give back h
+}
+
+task cli_std_export_reg(name: word, mod_idx: int) -> void {
+    pilot h = cli_std_export_hash(name)
+    pilot entry = array_len(cli_std_exp_names)
+    pilot head: word = array_get(cli_std_exp_heads, h)
+    array_push(cli_std_exp_names, name)
+    array_push(cli_std_exp_mods, word_from_int(mod_idx))
+    array_push(cli_std_exp_nexts, head)
+    array_set(cli_std_exp_heads, h, word_from_int(entry))
+}
+
+task cli_std_export_init() -> void {
+    if cli_std_exp_ready { give back }
+    cli_std_exp_heads = array_new()
+    cli_std_exp_names = array_new()
+    cli_std_exp_mods = array_new()
+    cli_std_exp_nexts = array_new()
+    pilot mut k = 0
+    repeat 512 times {
+        array_push(cli_std_exp_heads, "-1")
+        k += 1
+    }
+    -- math (13)
+    cli_std_export_reg("int_to_word", 0)
+    cli_std_export_reg("std_abs", 0)
+    cli_std_export_reg("std_clamp", 0)
+    cli_std_export_reg("std_factorial", 0)
+    cli_std_export_reg("std_fibonacci", 0)
+    cli_std_export_reg("std_gcd", 0)
+    cli_std_export_reg("std_is_even", 0)
+    cli_std_export_reg("std_is_odd", 0)
+    cli_std_export_reg("std_lcm", 0)
+    cli_std_export_reg("std_max", 0)
+    cli_std_export_reg("std_min", 0)
+    cli_std_export_reg("std_pow", 0)
+    cli_std_export_reg("std_sign", 0)
+    -- string (27)
+    cli_std_export_reg("is_alpha", 1)
+    cli_std_export_reg("is_digit", 1)
+    cli_std_export_reg("is_whitespace", 1)
+    cli_std_export_reg("string_center", 1)
+    cli_std_export_reg("string_char_count", 1)
+    cli_std_export_reg("string_contains", 1)
+    cli_std_export_reg("string_count", 1)
+    cli_std_export_reg("string_ends_with", 1)
+    cli_std_export_reg("string_index_of", 1)
+    cli_std_export_reg("string_index_of_from", 1)
+    cli_std_export_reg("string_is_blank", 1)
+    cli_std_export_reg("string_join", 1)
+    cli_std_export_reg("string_last_index_of", 1)
+    cli_std_export_reg("string_pad_left", 1)
+    cli_std_export_reg("string_pad_right", 1)
+    cli_std_export_reg("string_repeat", 1)
+    cli_std_export_reg("string_replace", 1)
+    cli_std_export_reg("string_reverse", 1)
+    cli_std_export_reg("string_split", 1)
+    cli_std_export_reg("string_starts_with", 1)
+    cli_std_export_reg("string_strip_prefix", 1)
+    cli_std_export_reg("string_strip_suffix", 1)
+    cli_std_export_reg("string_substring", 1)
+    cli_std_export_reg("string_trim", 1)
+    cli_std_export_reg("string_trim_end", 1)
+    cli_std_export_reg("string_trim_left", 1)
+    cli_std_export_reg("string_trim_right", 1)
+    -- convert (13)
+    cli_std_export_reg("base_to_int", 2)
+    cli_std_export_reg("bin_to_int", 2)
+    cli_std_export_reg("bool_to_word", 2)
+    cli_std_export_reg("char_to_base_digit", 2)
+    cli_std_export_reg("char_to_digit", 2)
+    cli_std_export_reg("hex_to_int", 2)
+    cli_std_export_reg("int_to_base", 2)
+    cli_std_export_reg("int_to_bin", 2)
+    cli_std_export_reg("int_to_hex", 2)
+    cli_std_export_reg("int_to_oct", 2)
+    cli_std_export_reg("oct_to_int", 2)
+    cli_std_export_reg("word_to_bool", 2)
+    cli_std_export_reg("word_to_int_safe", 2)
+    -- algorithm (16)
+    cli_std_export_reg("array_binary_search_int", 3)
+    cli_std_export_reg("array_contains", 3)
+    cli_std_export_reg("array_copy", 3)
+    cli_std_export_reg("array_count", 3)
+    cli_std_export_reg("array_find", 3)
+    cli_std_export_reg("array_join", 3)
+    cli_std_export_reg("array_max_int", 3)
+    cli_std_export_reg("array_min_int", 3)
+    cli_std_export_reg("array_reverse", 3)
+    cli_std_export_reg("array_sort_int", 3)
+    cli_std_export_reg("array_sort_word", 3)
+    cli_std_export_reg("array_sum_int", 3)
+    cli_std_export_reg("array_unique", 3)
+    cli_std_export_reg("freak_word_compare", 3)
+    cli_std_export_reg("list_sort_int", 3)
+    cli_std_export_reg("list_sort_word", 3)
+    -- json (53)
+    cli_std_export_reg("json_alloc", 4)
+    cli_std_export_reg("json_arr_get", 4)
+    cli_std_export_reg("json_arr_len", 4)
+    cli_std_export_reg("json_arr_push", 4)
+    cli_std_export_reg("json_cap", 4)
+    cli_std_export_reg("json_count", 4)
+    cli_std_export_reg("json_depth", 4)
+    cli_std_export_reg("json_edge_keys", 4)
+    cli_std_export_reg("json_edges", 4)
+    cli_std_export_reg("json_err", 4)
+    cli_std_export_reg("json_err_at", 4)
+    cli_std_export_reg("json_error_pos", 4)
+    cli_std_export_reg("json_fail", 4)
+    cli_std_export_reg("json_fail_expected", 4)
+    cli_std_export_reg("json_get_bool", 4)
+    cli_std_export_reg("json_get_int", 4)
+    cli_std_export_reg("json_get_num", 4)
+    cli_std_export_reg("json_get_str", 4)
+    cli_std_export_reg("json_get_type", 4)
+    cli_std_export_reg("json_grow", 4)
+    cli_std_export_reg("json_i", 4)
+    cli_std_export_reg("json_init", 4)
+    cli_std_export_reg("json_inited", 4)
+    cli_std_export_reg("json_is_null", 4)
+    cli_std_export_reg("json_last_error", 4)
+    cli_std_export_reg("json_len", 4)
+    cli_std_export_reg("json_new_array", 4)
+    cli_std_export_reg("json_new_bool", 4)
+    cli_std_export_reg("json_new_int", 4)
+    cli_std_export_reg("json_new_null", 4)
+    cli_std_export_reg("json_new_num", 4)
+    cli_std_export_reg("json_new_object", 4)
+    cli_std_export_reg("json_new_str", 4)
+    cli_std_export_reg("json_num_word", 4)
+    cli_std_export_reg("json_obj_get", 4)
+    cli_std_export_reg("json_obj_has", 4)
+    cli_std_export_reg("json_obj_key_at", 4)
+    cli_std_export_reg("json_obj_len", 4)
+    cli_std_export_reg("json_obj_set", 4)
+    cli_std_export_reg("json_ok", 4)
+    cli_std_export_reg("json_parse", 4)
+    cli_std_export_reg("json_pos", 4)
+    cli_std_export_reg("json_reset", 4)
+    cli_std_export_reg("json_seti", 4)
+    cli_std_export_reg("json_size", 4)
+    cli_std_export_reg("json_src", 4)
+    cli_std_export_reg("json_start", 4)
+    cli_std_export_reg("json_stringify", 4)
+    cli_std_export_reg("json_stringify_pretty", 4)
+    cli_std_export_reg("json_types", 4)
+    cli_std_export_reg("json_vals", 4)
+    cli_std_export_reg("json_write_quoted", 4)
+    cli_std_export_reg("json_write_value", 4)
+    -- version (35)
+    cli_std_export_reg("ver_build", 5)
+    cli_std_export_reg("ver_bump_major", 5)
+    cli_std_export_reg("ver_bump_minor", 5)
+    cli_std_export_reg("ver_bump_patch", 5)
+    cli_std_export_reg("ver_caret_satisfies", 5)
+    cli_std_export_reg("ver_cmp_ident", 5)
+    cli_std_export_reg("ver_compare", 5)
+    cli_std_export_reg("ver_compare_pre", 5)
+    cli_std_export_reg("ver_core_parts", 5)
+    cli_std_export_reg("ver_eq", 5)
+    cli_std_export_reg("ver_field", 5)
+    cli_std_export_reg("ver_find_char", 5)
+    cli_std_export_reg("ver_get_pos", 5)
+    cli_std_export_reg("ver_get_val", 5)
+    cli_std_export_reg("ver_gt", 5)
+    cli_std_export_reg("ver_gte", 5)
+    cli_std_export_reg("ver_ident_ok", 5)
+    cli_std_export_reg("ver_idents_ok", 5)
+    cli_std_export_reg("ver_is_digit", 5)
+    cli_std_export_reg("ver_lt", 5)
+    cli_std_export_reg("ver_lte", 5)
+    cli_std_export_reg("ver_major", 5)
+    cli_std_export_reg("ver_minor", 5)
+    cli_std_export_reg("ver_parse", 5)
+    cli_std_export_reg("ver_parse_build", 5)
+    cli_std_export_reg("ver_parse_num", 5)
+    cli_std_export_reg("ver_parse_pre", 5)
+    cli_std_export_reg("ver_patch", 5)
+    cli_std_export_reg("ver_pre", 5)
+    cli_std_export_reg("ver_satisfies", 5)
+    cli_std_export_reg("ver_satisfies_single", 5)
+    cli_std_export_reg("ver_strip_prefix", 5)
+    cli_std_export_reg("ver_to_string", 5)
+    cli_std_export_reg("ver_valid_strict", 5)
+    cli_std_export_reg("version_matches_constraint", 5)
+    -- http (24)
+    cli_std_export_reg("http_alloc_resp", 6)
+    cli_std_export_reg("http_decode_chunked", 6)
+    cli_std_export_reg("http_delete", 6)
+    cli_std_export_reg("http_get", 6)
+    cli_std_export_reg("http_init", 6)
+    cli_std_export_reg("http_inited", 6)
+    cli_std_export_reg("http_max_response", 6)
+    cli_std_export_reg("http_parse_status", 6)
+    cli_std_export_reg("http_patch", 6)
+    cli_std_export_reg("http_post", 6)
+    cli_std_export_reg("http_put", 6)
+    cli_std_export_reg("http_raw_header_value", 6)
+    cli_std_export_reg("http_request", 6)
+    cli_std_export_reg("http_resp_bodies", 6)
+    cli_std_export_reg("http_resp_body", 6)
+    cli_std_export_reg("http_resp_count", 6)
+    cli_std_export_reg("http_resp_header", 6)
+    cli_std_export_reg("http_resp_headers", 6)
+    cli_std_export_reg("http_resp_headers_raw", 6)
+    cli_std_export_reg("http_resp_status", 6)
+    cli_std_export_reg("http_resp_statuses", 6)
+    cli_std_export_reg("http_send", 6)
+    cli_std_export_reg("http_set_max_response", 6)
+    cli_std_export_reg("http_split_response", 6)
+    -- runtime (22)
+    cli_std_export_reg("freak_calloc", 7)
+    cli_std_export_reg("freak_fclose", 7)
+    cli_std_export_reg("freak_ferror", 7)
+    cli_std_export_reg("freak_fopen", 7)
+    cli_std_export_reg("freak_fread", 7)
+    cli_std_export_reg("freak_fseek", 7)
+    cli_std_export_reg("freak_ftell", 7)
+    cli_std_export_reg("freak_fwrite", 7)
+    cli_std_export_reg("freak_llvm_fs_read_source_ticket", 7)
+    cli_std_export_reg("freak_llvm_fs_result_ok", 7)
+    cli_std_export_reg("freak_llvm_fs_result_release", 7)
+    cli_std_export_reg("freak_llvm_fs_result_word", 7)
+    cli_std_export_reg("freak_llvm_word_adopt", 7)
+    cli_std_export_reg("freak_llvm_word_adopt_sized", 7)
+    cli_std_export_reg("freak_llvm_word_length", 7)
+    cli_std_export_reg("freak_path_exists", 7)
+    cli_std_export_reg("freak_remove", 7)
+    cli_std_export_reg("llvm_fs_append", 7)
+    cli_std_export_reg("llvm_fs_delete", 7)
+    cli_std_export_reg("llvm_fs_exists", 7)
+    cli_std_export_reg("llvm_fs_read", 7)
+    cli_std_export_reg("llvm_fs_write", 7)
+    cli_std_exp_ready = true
+}
+
+task cli_std_mod_index(name: word) -> int {
+    if name == "math" { give back 0 }
+    if name == "string" { give back 1 }
+    if name == "convert" { give back 2 }
+    if name == "algorithm" { give back 3 }
+    if name == "json" { give back 4 }
+    if name == "version" { give back 5 }
+    if name == "http" { give back 6 }
+    if name == "runtime" { give back 7 }
+    give back 0 - 1
+}
+
+task cli_std_scan_source_refs(text: word, needed: int) -> void {
+    pilot n = text.length()
+    pilot mut i = 0
+    repeat until i >= n {
+        pilot b: int = text.byte_at(i)
+        if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95 {
+            if b == 102 and i + 3 < n {
+                pilot b1: int = text.byte_at(i + 1)
+                pilot b2: int = text.byte_at(i + 2)
+                pilot b3: int = text.byte_at(i + 3)
+                if b1 == 115 and b2 == 58 and b3 == 58 { array_set(needed, 7, "1") }
+            }
+            pilot start = i
+            pilot mut h = b % 512
+            i += 1
+            repeat until i >= n {
+                pilot cb: int = text.byte_at(i)
+                if (cb >= 97 and cb <= 122) or (cb >= 65 and cb <= 90) or (cb >= 48 and cb <= 57) or cb == 95 {
+                    h = (h * 33 + cb) % 512
+                    i += 1
+                } else { break }
+            }
+            pilot mut cur = word_to_int(array_get(cli_std_exp_heads, h))
+            if cur >= 0 {
+                pilot ident = text.substring(start, i - start)
+                repeat until cur < 0 {
+                    pilot cand: word = array_get(cli_std_exp_names, cur)
+                    if cand == ident {
+                        array_set(needed, word_to_int(array_get(cli_std_exp_mods, cur)), "1")
+                        break
+                    }
+                    cur = word_to_int(array_get(cli_std_exp_nexts, cur))
+                }
+            }
+        } else {
+            i += 1
+        }
+    }
+}
+
+task cli_load_std_selective(selectors: word, user_sources_arr: int, user_order_arr: int, target: word, builder: int) -> void {
+    -- Append needed standard libraries in manifest order. Updated bundles replace
+    -- only unpinned modules (see std_store.fk) and retain full unconditional loading.
     pilot std_dir: word = cli_find_std_dir()
     cli_link_tls = false
+    trusted_internal_runtime_source_file = ""
     if std_dir == "" { give back }
     if not cli_std_plan() { give back }
+    pilot force_all = process::env("FREAK_STD_LOAD_ALL") == "1"
+    if not force_all and cli_std_active_source != "bundled" and cli_std_active_source != "checkout" and cli_std_active_source != "override" {
+        force_all = true
+    }
+    pilot sel_padded = "\n" + selectors + "\n"
+    if force_all {
+        pilot mut i = 0
+        repeat until i >= array_len(cli_std_plan_names) {
+            pilot name: word = array_get(cli_std_plan_names, i)
+            pilot mode: word = array_get(cli_std_plan_modes, i)
+            pilot path: word = array_get(cli_std_plan_paths, i)
+            pilot mut wanted = mode == "always"
+            if mode == "llvm" { wanted = target == "llvm" }
+            if mode == "use" { wanted = sel_padded.contains("\nuse std::" + name + "\n") }
+            if wanted and fs::exists(path) {
+                if name == "runtime" { trusted_internal_runtime_source_file = path }
+                if name == "tls" { cli_link_tls = true }
+                cli_append_mapped_source(builder, path, fs::read(path))
+            }
+            i += 1
+        }
+        give back
+    }
+    cli_std_export_init()
+    pilot needed = array_new()
+    pilot mut mi = 0
+    repeat 8 times {
+        array_push(needed, "0")
+        mi += 1
+    }
+    if user_sources_arr != 0 and user_order_arr != 0 {
+        pilot mut ui = 0
+        pilot ulen = array_len(user_order_arr)
+        repeat until ui >= ulen {
+            pilot unit = word_to_int(array_get(user_order_arr, ui))
+            pilot usrc: word = array_get(user_sources_arr, unit)
+            cli_std_scan_source_refs(usrc, needed)
+            ui += 1
+        }
+    } else if selectors != "" {
+        cli_std_scan_source_refs(selectors, needed)
+    }
+    -- Read and scan matched `use`-mode modules once so transitive prelude deps
+    -- (for example std::zip using json + fs::) are admitted too.
+    pilot use_cache_mods = array_new()
+    pilot use_cache_texts = array_new()
     pilot mut i = 0
-    repeat until i >= array_len(cli_std_plan_names) {
+    pilot plen = array_len(cli_std_plan_names)
+    repeat until i >= plen {
         pilot name: word = array_get(cli_std_plan_names, i)
         pilot mode: word = array_get(cli_std_plan_modes, i)
         pilot path: word = array_get(cli_std_plan_paths, i)
-        pilot mut wanted = mode == "always"
-        if mode == "llvm" { wanted = target == "llvm" }
-        -- `use std::ui` also matches `use std::ui::{...}`, as before.
-        if mode == "use" { wanted = source.contains("use std::" + name) }
-        if wanted and fs::exists(path) {
-            if name == "runtime" { trusted_internal_runtime_source_file = path }
-            if name == "tls" { cli_link_tls = true }
-            cli_append_mapped_source(builder, path, fs::read(path))
+        if mode == "use" and sel_padded.contains("\nuse std::" + name + "\n") and fs::exists(path) {
+            pilot utext = fs::read(path)
+            cli_std_scan_source_refs(utext, needed)
+            array_push(use_cache_mods, word_from_int(i))
+            array_push(use_cache_texts, utext)
         }
         i += 1
     }
+    i = 0
+    repeat until i >= plen {
+        pilot name: word = array_get(cli_std_plan_names, i)
+        pilot mode: word = array_get(cli_std_plan_modes, i)
+        pilot path: word = array_get(cli_std_plan_paths, i)
+        if mode == "use" {
+            pilot mut ui = 0
+            pilot ucn = array_len(use_cache_mods)
+            repeat until ui >= ucn {
+                if word_to_int(array_get(use_cache_mods, ui)) == i {
+                    if name == "tls" { cli_link_tls = true }
+                    pilot utext: word = array_get(use_cache_texts, ui)
+                    cli_append_mapped_source(builder, path, utext)
+                    break
+                }
+                ui += 1
+            }
+        } else {
+            pilot mut wanted = mode == "always"
+            if mode == "llvm" { wanted = target == "llvm" }
+            if wanted {
+                pilot midx = cli_std_mod_index(name)
+                pilot mut load_mod = midx < 0
+                if not load_mod {
+                    if array_get(needed, midx) == "1" { load_mod = true }
+                    else if sel_padded.contains("\nuse std::" + name + "\n") { load_mod = true }
+                }
+                if load_mod and fs::exists(path) {
+                    if name == "runtime" { trusted_internal_runtime_source_file = path }
+                    cli_append_mapped_source(builder, path, fs::read(path))
+                }
+            }
+        }
+        i += 1
+    }
+    array_release(needed)
+    array_release(use_cache_mods)
+    array_release(use_cache_texts)
+}
+
+task cli_load_std(source: word, target: word, builder: int) -> void {
+    cli_load_std_selective(source, 0, 0, target, builder)
 }
 
 task cli_build_profile(src_file: word, target: word, profile: word, opt: word, lto: word, runtime_policy: word, runtime_stats: word, cross: word) -> word {

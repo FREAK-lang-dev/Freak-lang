@@ -513,9 +513,10 @@ task cli_load_project_source(src: word, source: word, target: word) -> word {
     pb_visit(pb_entry_unit, 0)
     if cli_project_source_error != "" { give back "" }
     source_map_reset()
-    -- The standard loader receives selectors from real import tokens.
+    -- The standard loader receives selectors from real import tokens plus all
+    -- bound unit sources so only referenced prelude modules are included.
     pilot builder = word_builder::with_capacity(source.length())
-    cli_load_std(pb_std_selectors, target, builder)
+    cli_load_std_selective(pb_std_selectors, pb_sources, pb_order, target, builder)
     if cli_std_error != "" {
         word_builder::discard(builder)
         pb_fail("standard library: " + cli_std_error)
