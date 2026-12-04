@@ -6,6 +6,7 @@ Usage:
 
 Without a server path it is built first with src/compiler/v4/build_lsp.py.
 With --compiler, `freak check` diagnostics are exercised too.
+With --launcher, exercise `freak lsp` in the installed layout.
 """
 
 from __future__ import annotations
@@ -417,12 +418,34 @@ def run_compiler_checks(server: Path, compiler: Path) -> None:
     close(client)
 
 
+def run_launcher(launcher: Path) -> None:
+    expected = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    command = [str(launcher), "lsp"]
+    version = subprocess.check_output([*command, "--version"], text=True, timeout=15).strip()
+    check(version == f"freak-lsp {expected}", "the bundled server reports the release version", version)
+    client = Client(command)
+    try:
+        init = client.request("initialize", {"capabilities": {}})
+        check(init["result"]["serverInfo"] == {"name": "freak-lsp", "version": expected},
+              "the compiler forwards stdio to its bundled server", init)
+        close(client)
+    finally:
+        if client.proc.poll() is None:
+            client.proc.kill()
+            client.proc.wait()
+
+
 def main() -> int:
     args = sys.argv[1:]
     compiler = None
     if "--compiler" in args:
         at = args.index("--compiler")
         compiler = Path(args[at + 1])
+        del args[at:at + 2]
+    launcher = None
+    if "--launcher" in args:
+        at = args.index("--launcher")
+        launcher = Path(args[at + 1])
         del args[at:at + 2]
     if args:
         server = Path(args[0])
@@ -434,6 +457,8 @@ def main() -> int:
     run_worker_recycling(server)
     if compiler is not None:
         run_compiler_checks(server, compiler)
+    if launcher is not None:
+        run_launcher(launcher)
     print("freak-lsp contracts passed")
     return 0
 

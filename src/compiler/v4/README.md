@@ -61,6 +61,10 @@ python tests/v4_lsp_server.py                # builds, then runs the contracts
 python tests/v4_lsp_server.py build/freak-lsp --compiler path/to/freak
 ```
 
+Compiler archives containing `v4/freak-lsp` expose it as `freak lsp`. Run
+`freak lsp --version` to identify the bundled server without opening an LSP
+session. The server reports the same release version in `initialize`.
+
 - Requests: `initialize`, `shutdown`, `textDocument/hover`, `definition`,
   `documentSymbol` and `completion` (trigger characters `.` and `:`).
 - Documents: full sync via `didOpen`, `didChange`, `didSave` and `didClose`.

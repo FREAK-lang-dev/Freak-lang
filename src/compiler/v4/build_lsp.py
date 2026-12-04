@@ -16,6 +16,9 @@ from pathlib import Path
 import check_v4 as checks
 import v35_seed
 
+sys.path.insert(0, str(checks.ROOT / "tools"))
+from release_version import read_version
+
 SERVER = checks.V4_ROOT / "tools" / "lsp_server.fk"
 STDIO_C = checks.V4_ROOT / "tools" / "lsp_stdio.c"
 STDIO_H = checks.V4_ROOT / "tools" / "lsp_stdio.h"
@@ -27,8 +30,11 @@ def default_output() -> Path:
 
 
 def build(clang: str, output: Path, opt: int) -> None:
+    # Use the same release version as the installed compiler. This source is
+    # also part of the tool's cache key, so a version bump rebuilds the server.
+    source = f'pilot lsp_release_version = "{read_version()}"\n' + v35_seed.tool_source(SERVER)
     built = v35_seed.build_tool(
-        clang, SERVER, "freak-lsp", opt=opt,
+        clang, SERVER, "freak-lsp", opt=opt, source=source,
         extra=("-include", str(STDIO_H)), extra_sources=(STDIO_C,), key_files=(STDIO_H,),
         libraries=("-lpsapi",) if sys.platform.startswith("win") else (),
     )
