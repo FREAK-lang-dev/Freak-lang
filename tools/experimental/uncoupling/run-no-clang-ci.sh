@@ -65,7 +65,11 @@ wait "$p1"; wait "$p2"; wait "$p3"
 g++ -o "$work/install/bin/freak" cli.o cli-runtime.o ib_bridge.o zstd_unavailable.o -L"$sdk/lib" "${llvm_libs[@]}" -lz -lpthread -ldl -lrt -lm -static-libstdc++ -static-libgcc -Wl,--gc-sections -s
 "$work/install/bin/freak" --version
 /usr/bin/python3 -B "$here/prepare-ci-install.py" "$source" "$work/install" "$lld" "$revision"
-/usr/bin/python3 -B "$here/verify-integration.py" "$work/install" "$work/matrix" --namespace
+legacy_preflight=()
+if grep -Fq 'task cli_clang_preflight() -> word {' "$source/src/cli/build.fk"; then
+    legacy_preflight=(--legacy-preflight)
+fi
+/usr/bin/python3 -B "$here/verify-integration.py" "$work/install" "$work/matrix" --namespace "${legacy_preflight[@]}"
 /usr/bin/python3 -B "$here/verify-switches.py" "$work/install" "$work/switches"
 
 # This PR stays independent of the standalone and ByteBuffer PRs. When the

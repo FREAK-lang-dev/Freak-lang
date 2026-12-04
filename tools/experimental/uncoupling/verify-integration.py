@@ -70,9 +70,44 @@ def job(pair):
     (cwd/'evidence.json').write_text(json.dumps(r,indent=2))
     print(mode,opt,"verified build cold hit edit miss hit, exact outputs",flush=True)
     return (mode,opt)
+def legacy_control(preflight):
+    legacy=root/'legacy-without-clang'
+    legacy.mkdir(mode=0o700)
+    legacy_environment={k:v for k,v in env.items() if k!='FREAK_EXPERIMENTAL_ELF'}
+    for action in ('build','run'):
+        directory=legacy/action
+        directory.mkdir(mode=0o700)
+        (directory/'probe.fk').write_text(base)
+        legacy_world=prefix(install,directory,legacy_environment,mounts)
+        result=subprocess.run([*legacy_world,freak,action,'probe.fk','--llvm-text',
+                               '--opt=0','--lto=off'], cwd=directory, text=True,
+                              capture_output=True, timeout=30)
+        diagnostic=result.stdout+result.stderr
+        assert result.returncode!=0, result
+        entries={x.name for x in directory.iterdir()}
+        if preflight:
+            assert 'Clang was not found' in diagnostic, result
+            assert entries=={'probe.fk'}, entries
+        else:
+            # The older stacked base has no early preflight: build can
+            # leave textual IR and run reports an empty compiler command.
+            # Both still must refuse and produce no binary or receipt.
+            assert ('supported Clang executable was not found' in diagnostic
+                    or (action=='run' and 'empty or NUL-containing OS argument' in diagnostic)), result
+            assert entries in ({'probe.fk'}, {'probe.fk','probe.fk.ll'}), entries
+            if 'probe.fk.ll' in entries:
+                ir=directory/'probe.fk.ll'
+                assert ir.is_file() and not ir.is_symlink() and ir.stat().st_mode & 0o111==0
+    print('Ordinary build/run remain on the legacy Clang-required route.',flush=True)
+
+
 if __name__=='__main__':
     pairs=[(mode,opt) for mode in ('native','text') for opt in ('0','2','3')]
-    wanted=[x for x in sys.argv[3:] if x!='--namespace']
+    if '--legacy-control-only' in sys.argv:
+        assert namespaced
+        legacy_control('--legacy-preflight' in sys.argv)
+        sys.exit(0)
+    wanted=[x for x in sys.argv[3:] if x not in ('--namespace','--legacy-preflight')]
     if wanted: pairs=[tuple(x.split(':')) for x in wanted]
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         completed=list(pool.map(job,pairs))
@@ -87,15 +122,4 @@ if __name__=='__main__':
             assert result.returncode!=0 and 'Phase 2 ELF' in result.stdout+result.stderr, result
             assert sorted(x.name for x in refused.iterdir())==['probe.fk']
         print('Unsupported code generation is refused without output or fallback.')
-        legacy=root/'legacy-without-clang'
-        legacy.mkdir(mode=0o700)
-        (legacy/'probe.fk').write_text(base)
-        legacy_environment={k:v for k,v in env.items() if k!='FREAK_EXPERIMENTAL_ELF'}
-        legacy_world=prefix(install,legacy,legacy_environment,mounts)
-        for action in ('build','run'):
-            result=subprocess.run([*legacy_world,freak,action,'probe.fk','--llvm-text',
-                                   '--opt=0','--lto=off'], cwd=legacy, text=True,
-                                  capture_output=True, timeout=30)
-            assert result.returncode!=0 and 'clang' in (result.stdout+result.stderr).lower(), result
-            assert sorted(x.name for x in legacy.iterdir())==['probe.fk']
-        print('Ordinary build/run remain on the legacy Clang-required route.')
+        legacy_control("--legacy-preflight" in sys.argv)
