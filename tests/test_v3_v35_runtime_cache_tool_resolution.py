@@ -65,6 +65,7 @@ pilot FREAKC_VERSION = "control-compiler"
 pilot cli_runtime_cache_profile = "o2"
 pilot cli_runtime_cache_policy = "default"
 pilot cli_runtime_cache_stats = "off"
+pilot cli_size_sections = false
 pilot mut cli_runtime_cache_tool_complete = false
 pilot mut cli_tool_capture_problem = ""
 pilot mut control_windows = false
