@@ -70,6 +70,11 @@ extern task freak_ib2_begin_function_typed(symbol: word, ret: word, params: word
 extern task freak_ib2_call_typed(dest: word, callee: word, ret: word, arguments: word) -> int
 extern task freak_ib2_convert(dest: word, operation: word, from_type: word, value: word, to_type: word) -> int
 extern task freak_ib2_ret_typed(type_name: word, value: word) -> int
+extern task freak_ib2_r2f_available() -> int
+extern task freak_ib2_r2f_open() -> int
+extern task freak_ib2_r2f_begin_export(symbol: word, params: word) -> int
+extern task freak_ib2_r2f_finish(output: word, target_spec: word, optimization: int) -> int
+extern task freak_ib2_emit_text_word(input: word, output: word, target_spec: word, optimization: int) -> int
 
 task llvm_emit(s: word) -> void {
     if llvm_builder_active {
@@ -4384,26 +4389,34 @@ task llvm_emit_result_drop_helper() -> void {
     ir_result_drop_helper()
 }
 
--- Standalone ABI-1 emits textual IR with pointer parameters in SSA. There is
--- no alloca, load, store, ptrtoint, inttoptr, nonnull, or alignment attribute.
+-- Standalone ABI-1 has no general application prelude or startup. Both
+-- sinks walk the checked module and pass opaque pointer parameters in SSA.
+-- There is no storage, cast, dereference, nonnull, or alignment attribute.
 task r2f_llvm_param_type(source_type: word) -> word {
     if r2f_param_abi(source_type) == "opaque_const_ptr" { give back "ptr" }
     give back "i64"
 }
 
 task r2f_llvm_params(params: word, named: bool) -> word {
-    pilot rendered = ""
+    pilot typed = ""
     pilot i = 0
     repeat tc_arg_count(params) times {
-        if i > 0 { rendered = rendered + ", " }
-        rendered = rendered + r2f_llvm_param_type(tc_param_type_at(params, i))
-        if named { rendered = rendered + " %p" + word_from_int(i) }
+        typed = typed + r2f_llvm_param_type(tc_param_type_at(params, i))
+        if named { typed = typed + " %p" + word_from_int(i) }
+        typed = typed + "|"
         i += 1
     }
+    give back typed
+}
+
+task r2f_llvm_int(output: int, native: bool, opcode: word, left: word, right: word) -> word {
+    pilot rendered = next_reg()
+    if native { freak_ib2_int(rendered, opcode, left, right) }
+    else { word_builder::append(output, "    " + rendered + " = " + opcode + " i64 " + left + ", " + right + "\n") }
     give back rendered
 }
 
-task r2f_llvm_expr(eid: int, params: word, output: int) -> word {
+task r2f_llvm_expr(eid: int, params: word, output: int, native: bool) -> word {
     pilot kind: word = array_get(ast_expr_kinds, eid)
     pilot value: word = array_get(ast_expr_vals, eid)
     if kind == EXPR_INT { give back value }
@@ -4415,41 +4428,38 @@ task r2f_llvm_expr(eid: int, params: word, output: int) -> word {
         pilot operands = ""
         pilot i = 0
         repeat tc_arg_count(args) times {
-            if i > 0 { operands = operands + ", " }
-            operands = operands + r2f_llvm_param_type(tc_param_type_at(expected, i)) + " " + r2f_llvm_expr(tc_arg_at(args, i), params, output)
+            pilot operand = r2f_llvm_expr(tc_arg_at(args, i), params, output, native)
+            operands = operands + r2f_llvm_param_type(tc_param_type_at(expected, i)) + " " + operand + "|"
             i += 1
         }
         pilot rendered = next_reg()
-        word_builder::append(output, "    " + rendered + " = call i64 @" + value + "(" + operands + ")\n")
+        if native { freak_ib2_call_typed(rendered, "@" + value, "i64", operands) }
+        else { word_builder::append(output, "    " + rendered + " = call i64 @" + value + "(" + ir_typed_list_text(operands) + ")\n") }
         give back rendered
     }
-    pilot left = r2f_llvm_expr(word_to_int(array_get(ast_expr_lefts, eid)), params, output)
-    pilot right = r2f_llvm_expr(word_to_int(array_get(ast_expr_rights, eid)), params, output)
+    pilot left = r2f_llvm_expr(word_to_int(array_get(ast_expr_lefts, eid)), params, output, native)
+    pilot right = r2f_llvm_expr(word_to_int(array_get(ast_expr_rights, eid)), params, output, native)
     pilot opcode = "and"
     if value == "|" { opcode = "or" }
     if value == "^" { opcode = "xor" }
     if value == "<<" or value == ">>" {
-        pilot masked = next_reg()
-        word_builder::append(output, "    " + masked + " = and i64 " + right + ", 63\n")
-        right = masked
+        right = r2f_llvm_int(output, native, "and", right, "63")
         opcode = "shl"
         if value == ">>" { opcode = "ashr" }
     }
-    pilot rendered = next_reg()
-    word_builder::append(output, "    " + rendered + " = " + opcode + " i64 " + left + ", " + right + "\n")
-    give back rendered
+    give back r2f_llvm_int(output, native, opcode, left, right)
 }
 
-task r2f_emit_llvm_module() -> void {
-    if not r2f_module_checked or llvm_builder_active { process::exit(1) }
+task r2f_lower_llvm_module(output: int, native: bool) -> void {
     temp_reg_counter = 0
-    pilot output = word_builder::new()
-    word_builder::append(output, "target triple = \"x86_64-unknown-linux-gnu\"\n")
     pilot i = 0
     repeat array_len(ast_top_stmts) times {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
         if array_get(ast_stmt_kinds, sid) == STMT_EXTERN {
-            word_builder::append(output, "\ndeclare i64 @" + array_get(ast_stmt_names, sid) + "(" + r2f_llvm_params(array_get(ast_task_params, sid), false) + ")\n")
+            pilot symbol = "@" + array_get(ast_stmt_names, sid)
+            pilot params = r2f_llvm_params(array_get(ast_task_params, sid), false)
+            if native { freak_ib2_declare_typed(symbol, "i64", params) }
+            else { word_builder::append(output, "\ndeclare i64 " + symbol + "(" + ir_typed_list_text(params) + ")\n") }
         }
         i += 1
     }
@@ -4457,14 +4467,61 @@ task r2f_emit_llvm_module() -> void {
     repeat array_len(ast_top_stmts) times {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
         if array_get(ast_stmt_kinds, sid) == STMT_TASK {
+            pilot symbol = "@" + array_get(ast_stmt_names, sid)
             pilot params: word = array_get(ast_task_params, sid)
-            word_builder::append(output, "\ndefine i64 @" + array_get(ast_stmt_names, sid) + "(" + r2f_llvm_params(params, true) + ") \{\nentry:\n")
-            pilot rendered = r2f_llvm_expr(r2f_return_expr(sid), params, output)
-            word_builder::append(output, "    ret i64 " + rendered + "\n\}\n")
+            pilot signature = r2f_llvm_params(params, true)
+            if native {
+                freak_ib2_r2f_begin_export(symbol, signature)
+                freak_ib2_label("entry")
+            } else {
+                word_builder::append(output, "\ndefine i64 " + symbol + "(" + ir_typed_list_text(signature) + ") \{\nentry:\n")
+            }
+            pilot rendered = r2f_llvm_expr(r2f_return_expr(sid), params, output, native)
+            if native {
+                freak_ib2_ret_typed("i64", rendered)
+                freak_ib2_end_function()
+            } else {
+                word_builder::append(output, "    ret i64 " + rendered + "\n\}\n")
+            }
         }
         i += 1
     }
-    fs::write(out_file, word_builder::finish(output))
+}
+
+task r2f_llvm_text() -> word {
+    pilot output = word_builder::new()
+    word_builder::append(output, "; FREAK LLVM IR Generator (v3)\nsource_filename = \"freak-runtime-abi-1\"\n")
+    word_builder::append(output, "target triple = \"x86_64-unknown-linux-gnu\"\n")
+    r2f_lower_llvm_module(output, false)
+    give back word_builder::finish(output)
+}
+
+task r2f_emit_llvm_module() -> void {
+    if not r2f_module_checked or llvm_builder_active { process::exit(1) }
+    fs::write(out_file, r2f_llvm_text())
+}
+
+-- The in-process native branch never enters the text sink, never opens a
+-- shadow IR file, and never invokes the parser or general application fallback.
+task r2f_emit_llvm_object(output: word, object_route: word, optimization: int) -> bool {
+    if not runtime_library_mode or not r2f_module_checked or llvm_builder_active { give back false }
+    if freak_ib2_r2f_available() == 0 {
+        say "Error: standalone embedded LLVM is unavailable in this compiler build"
+        give back false
+    }
+    pilot target_spec = "x86_64-unknown-linux-gnu;x86-64;;pic"
+    pilot status = 0
+    if object_route == "embedded-text" {
+        status = freak_ib2_emit_text_word(r2f_llvm_text(), output, target_spec, optimization)
+    } else if object_route == "native-irbuilder" and freak_ib2_r2f_open() == 1 {
+        r2f_lower_llvm_module(0, true)
+        status = freak_ib2_r2f_finish(output, target_spec, optimization)
+    }
+    if status != 1 {
+        say "Error: standalone LLVM object emission failed: " + freak_ib2_error()
+        give back false
+    }
+    give back true
 }
 
 task emit_llvm_program() -> void {

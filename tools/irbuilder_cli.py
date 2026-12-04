@@ -14,6 +14,10 @@ Linux and macOS link the LLVM static libraries into freak (no runtime LLVM
 dependency; zstd is replaced by zstd_unavailable.c). On Windows freak.exe
 binds the official LLVM-C.dll at run time (LoadLibrary), so the DLL ships
 as runtime/LLVM-C.dll and a missing DLL only means the text IR path.
+
+Linux x86-64 opt-in builds may add --embedded-object to link both standalone
+runtime object routes (generated LLVM text and native IRBuilder). Other builds
+do not enable them implicitly.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ BRIDGE = ROOT / "src/compiler/v3/llvm_builder/ib_bridge.c"
 ZSTD_STUBS = ROOT / "src/compiler/v3/llvm_builder/zstd_unavailable.c"
 RUNTIME = ROOT / "freakc/runtime"
 COMPONENTS = ["core", "analysis", "passes", "target", "x86", "aarch64"]
+EMBEDDED_COMPONENTS = [*COMPONENTS, "irreader"]
 
 
 def host_key() -> str:
@@ -163,7 +168,8 @@ def fetch(dest: Path, key: str) -> None:
         if not windows:
             # Keep only the static libraries the IRBuilder components need.
             config = staging / "bin/llvm-config"
-            names = subprocess.run([str(config), "--link-static", "--libnames", *COMPONENTS],
+            components = EMBEDDED_COMPONENTS if key == "linux-x86_64" else COMPONENTS
+            names = subprocess.run([str(config), "--link-static", "--libnames", *components],
                                    check=True, capture_output=True, text=True).stdout.split()
             keep = set(names)
             for lib in (staging / "lib").glob("libLLVM*.a"):
@@ -234,23 +240,35 @@ def run(command: list[str]) -> None:
     subprocess.run(command, check=True)
 
 
-def link(llvm: Path, cli_c: Path, out: Path, cc: str, extra: list[str]) -> None:
+def link(llvm: Path, cli_c: Path, out: Path, cc: str, extra: list[str],
+         embedded_object: bool = False) -> None:
     key = host_key()
     windows = key.startswith("windows-")
+    if embedded_object and (key != "linux-x86_64" or platform.machine().lower() not in ("x86_64", "amd64")):
+        raise SystemExit("irbuilder_cli: --embedded-object requires a Linux x86-64 host")
     include = llvm / "include"
     if not (include / "llvm-c/Core.h").exists():
         raise SystemExit(f"irbuilder_cli: {llvm} has no LLVM headers; run fetch first")
+    config = str(llvm / "bin/llvm-config")
+    if embedded_object:
+        pinned, _, _ = read_lock()
+        linked = subprocess.check_output([config, "--version"], text=True).strip()
+        if linked != pinned:
+            raise SystemExit(f"irbuilder_cli: embedded object emission requires LLVM {pinned}, got {linked}")
     work = Path(tempfile.mkdtemp(prefix="freak-ib-link-"))
     try:
         flags = ["-O2", "-w", "-D_CRT_SECURE_NO_WARNINGS", f"-I{RUNTIME}"]
-        bridge_flags = ["-DFREAK_IB2_LINKED", f"-I{include}"]
+        runtime_flags = ["-DFREAK_IB2_LINKED"]
+        if embedded_object:
+            runtime_flags += ["-DFREAK_IB2_EMBEDDED_OBJECT"]
+        bridge_flags = [*runtime_flags, f"-I{include}"]
         if windows:
             write_dynamic_header(include, work / "ib_llvm_dynamic.h")
             bridge_flags += ["-DFREAK_IB2_DYNAMIC", f"-I{work}"]
         objects = []
         for source, defines, name in (
             (cli_c, [], "cli"),
-            (RUNTIME / "freak_runtime.c", ["-DFREAK_IB2_LINKED"], "runtime"),
+            (RUNTIME / "freak_runtime.c", runtime_flags, "runtime"),
             (BRIDGE, bridge_flags, "ib_bridge"),
         ):
             obj = work / f"{name}.o"
@@ -262,8 +280,8 @@ def link(llvm: Path, cli_c: Path, out: Path, cc: str, extra: list[str]) -> None:
         zstd = work / "zstd_unavailable.o"
         run([cc, "-c", "-O2", str(ZSTD_STUBS), "-o", str(zstd)])
         objects.append(str(zstd))
-        config = str(llvm / "bin/llvm-config")
-        libs = subprocess.run([config, "--link-static", "--libs", *COMPONENTS],
+        components = EMBEDDED_COMPONENTS if embedded_object else COMPONENTS
+        libs = subprocess.run([config, "--link-static", "--libs", *components],
                               check=True, capture_output=True, text=True).stdout.split()
         # LLVM is C++: link through the matching C++ driver.
         cxx = cc
@@ -273,6 +291,9 @@ def link(llvm: Path, cli_c: Path, out: Path, cc: str, extra: list[str]) -> None:
         elif re.fullmatch(r"clang-[0-9][0-9.]*", Path(cc).name):
             # Version-suffixed drivers (clang-20) have no fixed ++ sibling name.
             driver = ["--driver-mode=g++"]
+        elif re.fullmatch(r"gcc(?:-[0-9][0-9.]*)?", Path(cc).name):
+            name = Path(cc).name.replace("gcc", "g++", 1)
+            cxx = str(Path(cc).with_name(name)) if os.sep in cc else name
         command = [cxx, *driver, "-o", str(out), *objects, f"-L{llvm / 'lib'}", *libs]
         if key.startswith("linux-"):
             command += ["-lz", "-lpthread", "-ldl", "-lrt", "-lm",
@@ -298,12 +319,15 @@ def main() -> int:
     link_parser.add_argument("--cli-c", required=True)
     link_parser.add_argument("--out", required=True)
     link_parser.add_argument("--cc", default=os.environ.get("FREAK_CLANG", "clang"))
+    link_parser.add_argument("--embedded-object", action="store_true",
+                             help="opt in to standalone embedded LLVM object emission (Linux x86-64 only)")
     link_parser.add_argument("extra", nargs="*", help="extra linker arguments")
     args = parser.parse_args()
     if args.command == "fetch":
         fetch(Path(args.dest).resolve(), args.platform or host_key())
     else:
-        link(Path(args.llvm).resolve(), Path(args.cli_c).resolve(), Path(args.out).resolve(), args.cc, args.extra)
+        link(Path(args.llvm).resolve(), Path(args.cli_c).resolve(), Path(args.out).resolve(), args.cc, args.extra,
+             embedded_object=args.embedded_object)
     return 0
 
 

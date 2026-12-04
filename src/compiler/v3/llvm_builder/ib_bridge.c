@@ -57,6 +57,7 @@ typedef struct {
 
 static struct {
     int open;
+    int standalone;
     char error[2048];
     LLVMContextRef context;
     LLVMModuleRef module;
@@ -221,6 +222,8 @@ static LLVMValueRef ib2_value(const char *name, LLVMTypeRef type) {
     if (name[0] == '%') {
         LLVMValueRef v = ib2_table_get(&ib2.values, name);
         if (!v) ib2_fail("IRBuilder: use of undefined value %s", name);
+        else if (ib2.standalone && LLVMTypeOf(v) != type)
+            ib2_fail("Standalone native IRBuilder: operand %s disagrees with the checked ABI type", name);
         return v;
     }
     if (name[0] == '@') {
@@ -366,6 +369,7 @@ static void ib2_dispose(void) {
     ib2.function = NULL;
     ib2.di_scope = NULL;
     ib2.open = 0;
+    ib2.standalone = 0;
 }
 
 static int ib2_loaded = 0;
@@ -407,7 +411,7 @@ freak_word freak_ib2_error(void) {
     return freak_word_lit(copy);
 }
 
-int64_t freak_ib2_open(freak_word module_name, freak_word source_file, freak_word source_dir) {
+static void ib2_open_module(freak_word module_name) {
     ib2_dispose();
     ib2.error[0] = '\0';
     ib2.context = LLVMContextCreate();
@@ -430,6 +434,14 @@ int64_t freak_ib2_open(freak_word module_name, freak_word source_file, freak_wor
     };
     ib2.cold_weights = LLVMMetadataAsValue(ib2.context, LLVMMDNodeInContext2(ib2.context, weights, 3));
 
+    ib2.di_scope = NULL;
+    ib2.line = 0;
+    ib2.dead_blocks = 0;
+    ib2.open = 1;
+}
+
+int64_t freak_ib2_open(freak_word module_name, freak_word source_file, freak_word source_dir) {
+    ib2_open_module(module_name);
     const char *file = ib2_cstr(source_file);
     const char *dir = ib2_cstr(source_dir);
     ib2.di = LLVMCreateDIBuilder(ib2.module);
@@ -442,11 +454,6 @@ int64_t freak_ib2_open(freak_word module_name, freak_word source_file, freak_wor
                       LLVMValueAsMetadata(LLVMConstInt(ib2.i32, 4, 0)));
     LLVMAddModuleFlag(ib2.module, LLVMModuleFlagBehaviorWarning, "Debug Info Version", 18,
                       LLVMValueAsMetadata(LLVMConstInt(ib2.i32, LLVMDebugMetadataVersion(), 0)));
-    ib2.function = NULL;
-    ib2.di_scope = NULL;
-    ib2.line = 0;
-    ib2.dead_blocks = 0;
-    ib2.open = 1;
     return 1;
 }
 
@@ -1123,8 +1130,9 @@ int64_t freak_ib2_global_pointer(freak_word name) {
     return 1;
 }
 
-/* `define internal RET @symbol(TYPE ATTR %name, ...)`, no debug scope. */
-int64_t freak_ib2_begin_function_typed(freak_word symbol, freak_word ret, freak_word params) {
+/* `define RET @symbol(TYPE ATTR %name, ...)`, no debug scope. */
+static int64_t ib2_begin_function_typed(freak_word symbol, freak_word ret, freak_word params,
+                                        LLVMLinkage linkage) {
     if (ib2_failed()) return 0;
     const char *sym = ib2_bare(ib2_cstr(symbol));
     ib2_signature sig;
@@ -1132,7 +1140,7 @@ int64_t freak_ib2_begin_function_typed(freak_word symbol, freak_word ret, freak_
     LLVMValueRef fn = LLVMGetNamedFunction(ib2.module, sym);
     if (fn) { ib2_fail("IRBuilder: @%s defined twice", sym); free(sig.copy); return 0; }
     fn = LLVMAddFunction(ib2.module, sym, sig.type);
-    LLVMSetLinkage(fn, LLVMInternalLinkage);
+    LLVMSetLinkage(fn, linkage);
     ib2_table_clear(&ib2.values);
     ib2_table_clear(&ib2.blocks);
     ib2.function = fn;
@@ -1153,6 +1161,10 @@ int64_t freak_ib2_begin_function_typed(freak_word symbol, freak_word ret, freak_
     return 1;
 }
 
+int64_t freak_ib2_begin_function_typed(freak_word symbol, freak_word ret, freak_word params) {
+    return ib2_begin_function_typed(symbol, ret, params, LLVMInternalLinkage);
+}
+
 /* `call RET CALLEE(TYPE ATTR VALUE, ...)`; CALLEE is @symbol or a local
  * function pointer. The call carries its own function type. */
 int64_t freak_ib2_call_typed(freak_word dest, freak_word callee, freak_word ret, freak_word arguments) {
@@ -1162,7 +1174,14 @@ int64_t freak_ib2_call_typed(freak_word dest, freak_word callee, freak_word ret,
     ib2_signature sig;
     if (!ib2_signature_parse(&sig, ib2_cstr(ret), ib2_cstr(arguments), 1)) { free(sig.copy); return 0; }
     LLVMValueRef fn;
-    if (name[0] == '%') {
+    if (ib2.standalone) {
+        fn = LLVMGetNamedFunction(ib2.module, ib2_bare(name));
+        if (!fn || LLVMGlobalGetValueType(fn) != sig.type) {
+            ib2_fail("Standalone native IRBuilder: %s disagrees with the checked import signature", name);
+            free(sig.copy);
+            return 0;
+        }
+    } else if (name[0] == '%') {
         fn = ib2_value(name, ib2.ptr);
     } else {
         fn = ib2_global_value(name);
@@ -1298,6 +1317,36 @@ static void ib2_init_targets(void) {
     ib2_targets_ready = 1;
 }
 
+static LLVMCodeGenOptLevel ib2_codegen_level(int64_t optimization) {
+    return optimization == 0 ? LLVMCodeGenLevelNone
+         : optimization == 1 ? LLVMCodeGenLevelLess
+         : optimization == 2 ? LLVMCodeGenLevelDefault
+                             : LLVMCodeGenLevelAggressive;
+}
+
+static int ib2_verify_module(LLVMModuleRef module, const char *route) {
+    char *message = NULL;
+    int bad = LLVMVerifyModule(module, LLVMReturnStatusAction, &message);
+    if (bad) ib2_fail("%s: module failed verification: %s", route, message ? message : "(no detail)");
+    if (message) LLVMDisposeMessage(message);
+    return !bad;
+}
+
+static int ib2_optimize_module(LLVMModuleRef module, LLVMTargetMachineRef tm,
+                               int64_t optimization, const char *route) {
+    if (optimization == 0) return 1;
+    char pipeline[32];
+    snprintf(pipeline, sizeof(pipeline), "default<O%lld>", (long long)optimization);
+    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    LLVMErrorRef err = LLVMRunPasses(module, pipeline, tm, options);
+    LLVMDisposePassBuilderOptions(options);
+    if (!err) return 1;
+    char *text = LLVMGetErrorMessage(err);
+    ib2_fail("%s: optimization failed: %s", route, text);
+    LLVMDisposeErrorMessage(text);
+    return 0;
+}
+
 /* kind 0 = object file, 1 = textual IR, 2 = bitcode. */
 int64_t freak_ib2_finish(freak_word output, int64_t kind, freak_word triple, int64_t optimization) {
     if (ib2_failed()) { if (!ib2.error[0]) ib2_fail("IRBuilder: no open module"); ib2_dispose(); return 0; }
@@ -1324,11 +1373,7 @@ int64_t freak_ib2_finish(freak_word output, int64_t kind, freak_word triple, int
     LLVMDIBuilderFinalize(ib2.di);
 
     char *message = NULL;
-    if (LLVMVerifyModule(ib2.module, LLVMReturnStatusAction, &message)) {
-        ib2_fail("IRBuilder: module failed verification: %s", message ? message : "(no detail)");
-        goto done;
-    }
-    if (message) { LLVMDisposeMessage(message); message = NULL; }
+    if (!ib2_verify_module(ib2.module, "IRBuilder")) goto done;
 
     ib2_init_targets();
     LLVMTargetRef target = NULL;
@@ -1339,10 +1384,7 @@ int64_t freak_ib2_finish(freak_word output, int64_t kind, freak_word triple, int
     if (message) { LLVMDisposeMessage(message); message = NULL; }
     if (optimization < 0) optimization = 0;
     if (optimization > 3) optimization = 3;
-    LLVMCodeGenOptLevel level = optimization == 0 ? LLVMCodeGenLevelNone
-                              : optimization == 1 ? LLVMCodeGenLevelLess
-                              : optimization == 2 ? LLVMCodeGenLevelDefault
-                              : LLVMCodeGenLevelAggressive;
+    LLVMCodeGenOptLevel level = ib2_codegen_level(optimization);
     int is_windows = strstr(target_triple, "windows") != NULL || strstr(target_triple, "mingw") != NULL;
     LLVMRelocMode reloc = is_windows ? LLVMRelocDefault : LLVMRelocPIC;
     if (strcmp(reloc_name, "pic") == 0) reloc = LLVMRelocPIC;
@@ -1355,19 +1397,7 @@ int64_t freak_ib2_finish(freak_word output, int64_t kind, freak_word triple, int
     LLVMSetModuleDataLayout(ib2.module, layout);
     LLVMDisposeTargetData(layout);
 
-    if (optimization > 0) {
-        char pipeline[32];
-        snprintf(pipeline, sizeof(pipeline), "default<O%lld>", (long long)optimization);
-        LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
-        LLVMErrorRef err = LLVMRunPasses(ib2.module, pipeline, tm, options);
-        LLVMDisposePassBuilderOptions(options);
-        if (err) {
-            char *text = LLVMGetErrorMessage(err);
-            ib2_fail("IRBuilder: optimization failed: %s", text);
-            LLVMDisposeErrorMessage(text);
-            goto done;
-        }
-    }
+    if (!ib2_optimize_module(ib2.module, tm, optimization, "IRBuilder")) goto done;
 
     if (kind == 1) {
         if (LLVMPrintModuleToFile(ib2.module, path, &message)) {
@@ -1396,3 +1426,10 @@ done:
     ib2_dispose();
     return ok;
 }
+
+#ifdef FREAK_IB2_EMBEDDED_OBJECT
+#if !defined(__linux__) || !defined(__x86_64__) || defined(FREAK_IB2_DYNAMIC)
+#error "Embedded object generation requires static Linux x86-64 LLVM"
+#endif
+#include "ib_linux_x64_object.inc"
+#endif

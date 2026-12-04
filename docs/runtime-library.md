@@ -19,6 +19,25 @@ The C backend emits baseline x86-64 ELF, regardless of optional compiler
 defaults such as CET markings. This ABI-1 profile does not admit CET-marked
 or LTO objects, and these options do not affect ordinary application builds.
 
+A Linux x86-64 compiler explicitly linked with embedded object support also
+supports two in-process routes, without a Clang driver at runtime:
+
+    freak runtime compile --backend llvm -o libtag.a tag.fk forward.fk
+    freak runtime compile --backend irbuilder -o libtag.a tag.fk forward.fk
+
+The first assembles the compiler's generated LLVM IR inside the embedded
+LLVM library. The second lowers checked FREAK directly through LLVM's
+IRBuilder. Both use the same ABI preflight and native ELF validation as the
+other backends. A compiler built without this capability rejects either
+selection, without trying an external driver or another backend.
+
+To opt in when building the compiler, use the normal V3 CLI C build step,
+then fetch the pinned SDK and link with the additional flag:
+
+    python3 tools/irbuilder_cli.py fetch --dest .llvm-irbuilder
+    python3 tools/irbuilder_cli.py link --llvm .llvm-irbuilder \
+        --cli-c build/freakc_cli.fk.c --out build/freak --embedded-object
+
 Supported optimization levels are -O0, -O2 (default) and -O3. All inputs
 must be regular .fk files with unique module names: 1 to 12 lowercase ASCII
 letters, digits or underscores, starting with a letter. A library may include

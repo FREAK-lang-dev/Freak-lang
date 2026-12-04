@@ -7061,6 +7061,17 @@ int64_t freak_ib2_convert(freak_word d, freak_word o, freak_word f, freak_word v
 int64_t freak_ib2_ret_typed(freak_word t, freak_word v) { (void)t; (void)v; return 0; }
 #endif
 
+/* The standalone object bridge is an explicit static Linux x86-64 opt-in,
+ * even when a normal application IRBuilder is linked on this platform. */
+#ifndef FREAK_IB2_EMBEDDED_OBJECT
+int64_t freak_ib2_r2f_available(void) { return 0; }
+int64_t freak_ib2_r2f_open(void) { return 0; }
+int64_t freak_ib2_r2f_begin_export(freak_word s, freak_word p) { (void)s; (void)p; return 0; }
+int64_t freak_ib2_r2f_finish(freak_word o, freak_word t, int64_t n) { (void)o; (void)t; (void)n; return 0; }
+int64_t freak_ib2_emit_text_word(freak_word i, freak_word o, freak_word t, int64_t n) { (void)i; (void)o; (void)t; (void)n; return 0; }
+int64_t freak_ib2_emit_text_object(freak_word i, freak_word o, freak_word t, int64_t n) { (void)i; (void)o; (void)t; (void)n; return 0; }
+#endif
+
 /* ===================================================================
  * Native FFI (bible section 16): dynamic loading and std::ffi helpers.
  *
