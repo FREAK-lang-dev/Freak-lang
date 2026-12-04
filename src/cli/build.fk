@@ -346,6 +346,7 @@ task cli_transpile(src_file: word, source: word, target: word) -> word {
     pilot check_label = "Type checking"
     if strict_borrow { check_label = "Borrow checking" }
     pilot check_lap = cli_view_step_begin(check_label, false)
+    sl_prepare()
     check_program()
     if error_count > 0 {
         cli_view_step_fail(check_lap, check_label)
@@ -354,12 +355,14 @@ task cli_transpile(src_file: word, source: word, target: word) -> word {
     }
     if error_count > 0 {
         say "  " + C_BRED + SYM_CROSS + " " + word_from_int(error_count) + " type/borrow error(s) -- code generation skipped" + C_RESET
+        sl_reset()
         give back ""
     }
 
     pilot emit_label = "Emit C"
     if target == "llvm" { emit_label = "Emit LLVM IR" }
     pilot emit_lap = cli_view_step_begin(emit_label, true)
+    sl_finish()
     pilot output = cli_backend_output_path(src_file, target)
     out_file = output
     pilot emitted = false
@@ -369,6 +372,7 @@ task cli_transpile(src_file: word, source: word, target: word) -> word {
     } else {
         emitted = emit_c_program()
     }
+    sl_reset()
     out_file = ""
     if not emitted {
         cli_view_step_fail(emit_lap, emit_label)
@@ -2256,9 +2260,15 @@ task cli_load_std(source: word, target: word, builder: int) -> void {
     -- Append libraries in manifest order. Updated bundles replace only
     -- unpinned modules (see std_store.fk).
     pilot std_dir: word = cli_find_std_dir()
+    sl_reset()
     cli_link_tls = false
     if std_dir == "" { give back }
     if not cli_std_plan() { give back }
+    -- Eligibility is limited to modules shipped with this compiler. Updated
+    -- bundles keep their full lowering and compiler compatibility contract.
+    if cli_requested_selective_std and cli_std_active_dir == std_dir and cli_requested_link_libs == "" and cli_requested_lib_dirs == "" {
+        sl_sources = array_new()
+    }
     pilot mut i = 0
     repeat until i >= array_len(cli_std_plan_names) {
         pilot name: word = array_get(cli_std_plan_names, i)
@@ -2271,6 +2281,16 @@ task cli_load_std(source: word, target: word, builder: int) -> void {
         if wanted and fs::exists(path) {
             if name == "runtime" { trusted_internal_runtime_source_file = path }
             if name == "tls" { cli_link_tls = true }
+            if sl_sources != 0 {
+                if name == "algorithm" { sl_algorithm_source = path }
+                -- Optional, explicitly requested and runtime modules keep
+                -- all definitions. Only the reviewed automatic modules are
+                -- eligible for selective lowering.
+                pilot reviewed = name == "math" or name == "string" or name == "convert" or name == "algorithm" or name == "json" or name == "version" or name == "http"
+                if reviewed and mode != "use" and not source.contains("use std::" + name + "\n") {
+                    array_push(sl_sources, path)
+                }
+            }
             cli_append_mapped_source(builder, path, fs::read(path))
         }
         i += 1

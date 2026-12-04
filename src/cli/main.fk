@@ -15,6 +15,7 @@ pilot cli_requested_manifest = ""
 pilot cli_requested_locked = false
 pilot cli_requested_offline = false
 pilot cli_requested_frozen = false
+pilot cli_requested_selective_std = false
 
 task cli_flag_value(flag: word, start_idx: int) -> word {
     pilot value = ""
@@ -51,6 +52,7 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
     pilot strict_seen = false
     pilot llvm_text_seen = false
     pilot size_sections_requested = false
+    pilot selective_std_requested = false
     pilot output_requested = ""
     pilot graph_requested = ""
     pilot manifest_requested = ""
@@ -141,6 +143,9 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
                 if lib_dirs_requested == "" { lib_dirs_requested = "|" }
                 lib_dirs_requested = lib_dirs_requested + fvalue + "|"
             }
+        } else if flag == "--selective-stdlib" {
+            if subcommand_mode != "build" { give back cli_flag_error("--selective-stdlib is only valid for build") }
+            selective_std_requested = true
         } else if flag == "--locked" {
             locked_requested = true
         } else if flag == "--offline" {
@@ -256,6 +261,7 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
     cli_requested_locked = locked_requested
     cli_requested_offline = offline_requested
     cli_requested_frozen = frozen_requested
+    cli_requested_selective_std = selective_std_requested
     cli_requested_diagnostic_cast = diagnostic_cast_requested
     give back "ok:" + target + ":" + profile + ":" + opt + ":" + lto + ":" + runtime_policy + ":" + runtime_stats + ":" + cross
 }

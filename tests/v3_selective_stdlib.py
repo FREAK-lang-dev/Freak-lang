@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Verify build-only selective stdlib lowering with an installed native CLI."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FLAG = "--selective-stdlib"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("freak", type=Path)
+    parser.add_argument("--backend", choices=("c", "llvm-text", "llvm"), action="append")
+    parser.add_argument("--require-irbuilder", action="store_true")
+    args = parser.parse_args()
+    freak = args.freak.resolve()
+    with tempfile.TemporaryDirectory(prefix="freak-selective-stdlib-") as directory:
+        work = Path(directory).resolve()
+        payload = work / "payload"
+        shutil.copytree(ROOT / "freakc/runtime", payload / "runtime")
+        shutil.copytree(ROOT / "third_party/llhttp", payload / "runtime/third_party/llhttp")
+        shutil.copytree(ROOT / "std", payload / "std")
+        env = dict(os.environ, FREAK_HOME=str(payload), FREAK_STD="bundled",
+                   FREAK_IRBUILDER_TRACE="1", FREAK_PLAIN="1")
+        source = work / "entry.fk"
+        output = work / ("app.exe" if os.name == "nt" else "app")
+
+        def invoke(*arguments, cwd=work):
+            return subprocess.run([str(freak), *arguments], cwd=cwd, env=env,
+                                  capture_output=True, timeout=180)
+
+        def build(backend, entry, selective):
+            options = [FLAG] if selective else []
+            extension = ".c" if backend == "c" else ".ll"
+            artifact = output.with_name(output.name + extension)
+            artifact.unlink(missing_ok=True)
+            result = invoke("build", str(entry), "--" + backend, "--O0", "-o",
+                            str(output), *options, cwd=entry.parent)
+            return result, artifact
+
+        def compare(backend, entry, retained=(), omitted=(), fallback=False):
+            outcomes = []
+            artifacts = []
+            for selective in (False, True):
+                result, artifact = build(backend, entry, selective)
+                assert result.returncode == 0, (entry, backend, result.stdout, result.stderr)
+                if backend == "llvm" and args.require_irbuilder:
+                    assert b"irbuilder: irbuilder" in result.stdout, result.stdout
+                binary = subprocess.run([str(output)], cwd=entry.parent, capture_output=True,
+                                        timeout=20)
+                assert binary.returncode == 0, (entry, backend, binary.stdout, binary.stderr)
+                outcomes.append((binary.stdout, binary.stderr))
+                artifacts.append(artifact.read_bytes())
+            assert outcomes[0] == outcomes[1], (entry, backend, outcomes)
+            baseline, selective = artifacts
+            if fallback:
+                assert selective == baseline, (entry, backend, "fallback changed the artifact")
+            else:
+                assert len(selective) < len(baseline), (entry, backend, len(selective))
+            for symbol in retained:
+                assert symbol in baseline and symbol in selective, (entry, backend, symbol)
+            for symbol in omitted:
+                assert symbol in baseline and symbol not in selective, (entry, backend, symbol)
+            return outcomes[0][0]
+
+        package = work / "diamond"
+        shutil.copytree(ROOT / "examples/v35/package-consumer", package)
+        for backend in args.backend or ("c", "llvm-text", "llvm"):
+            source.write_text(
+                'pilot parsed = json_parse("[42]")\n'
+                'task main() {\n'
+                '    say json_get_int(json_arr_get(parsed, 0))\n'
+                '    pilot handle = oni::summon("std_factorial", 5)\n'
+                '    pilot resumed = oni::resume(handle)\n'
+                '    say oni::returned(handle)\n'
+                '    oni::release(handle)\n'
+                '}\n', encoding="utf-8")
+            stdout = compare(backend, source,
+                             retained=(b"__freak_user_json_parse", b"__freak_user_std_factorial"),
+                             omitted=(b"__freak_user_json_stringify", b"__freak_user_std_is_even"))
+            assert stdout.splitlines() == [b"42", b"120"], (backend, stdout)
+
+            source.write_text('use std::string::{string_repeat as echo}\nsay echo("x", 3)\n',
+                              encoding="utf-8")
+            stdout = compare(backend, source, retained=(b"__freak_user_string_reverse",),
+                             omitted=(b"__freak_user_json_parse",))
+            assert stdout.splitlines() == [b"xxx"], (backend, stdout)
+
+            compare(backend, package / "src/main.fk", omitted=(b"__freak_user_json_parse",))
+
+            source.write_text(
+                'use std::ffi\nextern [C] { task abs(value: c_int) -> c_int }\n'
+                'say abs(0 - 42)\n', encoding="utf-8")
+            stdout = compare(backend, source, fallback=True)
+            assert stdout.splitlines() == [b"42"], (backend, stdout)
+
+            source.write_text(
+                'use std::ffi\npilot message = ffi::last_error()\nsay "ffi"\n',
+                encoding="utf-8")
+            stdout = compare(backend, source, fallback=True)
+            assert stdout.splitlines() == [b"ffi"], (backend, stdout)
+
+            math = payload / "std/math.fk"
+            original = math.read_text(encoding="utf-8")
+            math.write_text(original + '\ntask unused_std_error() { missing_std_dependency() }\n',
+                            encoding="utf-8")
+            source.write_text('say "hello"\n', encoding="utf-8")
+            for selective in (False, True):
+                result, artifact = build(backend, source, selective)
+                diagnostics = result.stdout + result.stderr
+                assert result.returncode != 0 and not artifact.exists(), diagnostics
+                assert b"missing_std_dependency" in diagnostics and b"math.fk" in diagnostics, diagnostics
+            math.write_text(original, encoding="utf-8")
+            print(f"{backend}: implicit JSON, callable address, alias, package, FFI and diagnostics", flush=True)
+
+        rejected = invoke("run", str(source), FLAG)
+        assert rejected.returncode != 0 and b"only valid for build" in rejected.stdout, rejected.stdout
+
+
+if __name__ == "__main__":
+    main()
