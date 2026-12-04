@@ -55,6 +55,19 @@ Single short-lived agents on a single branch can run in the normal checkout — 
 
 ---
 
+## Hardcoded Values
+
+Hardcoding is not forbidden. Unexplained hardcoding is. The full rules (maintainer directive, 2026-12-04) are in [AGENTS.md "Hardcoded Values"](AGENTS.md#hardcoded-values) and [CONTRIBUTING.md](CONTRIBUTING.md#hardcoded-values). In short:
+
+- Derive inventory counts, versions, package lists and platform capabilities from their authoritative source (e.g. `VERSION` via `tools/release_version.py`).
+- Centralize shared constants; give intentional ones descriptive names.
+- Document why each hardcoded value exists, the invariant it represents, and when it must change.
+- Keep security pins, ABI values and deterministic test expectations literal. Never derive a test's expected result from the implementation under test.
+- When changing a shared invariant, audit every dependent consumer and CI check.
+- Apply to new changes only; fix existing violations incrementally. No repository-wide refactor.
+
+---
+
 ## What Is FREAK?
 
 **FREAK** is a compiled, statically-typed, memory-safe systems programming language with syntax and aesthetics inspired by anime and visual novels. It is intentionally weird and the weirdness is load-bearing — the naming, the keywords, the error system, the themes — all of it is part of the design, not decoration.

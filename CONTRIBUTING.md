@@ -15,6 +15,7 @@ This document explains how to contribute to the FREAK compiler, standard library
 - [Getting Started](#getting-started)
 - [Project Structure](#project-structure)
 - [Making Changes](#making-changes)
+- [Hardcoded Values](#hardcoded-values)
 - [Commit Policy](#commit-policy)
 - [Branching Model](#branching-model)
 - [Pull Request Guidelines](#pull-request-guidelines)
@@ -154,6 +155,21 @@ The C runtime (`freak_runtime.c` / `freak_llvm_runtime.c`) backs stdlib function
 
 ---
 
+## Hardcoded Values
+
+Hardcoding is not forbidden. Unexplained hardcoding is. These rules apply to every new change:
+
+- **Derive from the authoritative source.** Inventory counts, version information, package lists, and platform capabilities should be read from where they are defined (for example the root `VERSION` file through `tools/release_version.py`, the files present in `std/`, or the release workflow matrix), not restated as literals.
+- **Centralize shared constants.** If two components need the same value, define it once and have both read it. Do not duplicate it.
+- **Name intentional constants.** `LAUNCHER_BUILD_TIMEOUT_SECONDS = 300.0`, not a bare `300` at the call site.
+- **Explain the value.** Next to a hardcoded value, document why it exists, what invariant it represents, and when it must change. `src/compiler/v4/llvm.lock` is a good model.
+- **Keep deliberate pins pinned.** Security requirements (checksums, minimum versions, permissions), ABI values (layouts, sizes, wire and snapshot formats), and deterministic test expectations stay literal on purpose. Never compute a test's expected result from the implementation being tested.
+- **Audit consumers when an invariant changes.** Before changing a shared value, find every consumer, mirror, document, and CI check that depends on it, and update them in the same PR (or say in the PR why one is left).
+
+This is not a call for a repository-wide cleanup. Apply the rules to the code you add or change, and fix existing violations incrementally: when you are already touching that code, or in a small follow-up PR of their own.
+
+---
+
 ## Commit Policy
 
 **Commit often.** The project has lost work before by not committing enough. The cost of an extra commit is zero.
@@ -262,6 +278,7 @@ compiler or conformance surface.
 5. **CI must pass.** The pipeline runs on Linux, macOS, and Windows. A PR that breaks any platform will not be merged.
 6. **Keep the diff readable.** Reformat sparingly and only in files you're already touching.
 7. **Add a changelog fragment** for each change users can notice: a small `changelog.d/<slug>.md` file, described in [`changelog.d/README.md`](changelog.d/README.md). If nobody will notice the change, label the PR `no-changelog`. CI only warns about a missing fragment.
+8. **No unexplained hardcoded values.** New constants are named, documented, and derived from their authority where possible. See [Hardcoded Values](#hardcoded-values).
 
 ### PR Title Format
 
