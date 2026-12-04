@@ -2772,7 +2772,7 @@ task emit_c_program() -> void {
     repeat top_count times {
         pilot cur_id: word = array_get(ast_top_stmts, i)
         pilot kind: word = array_get(ast_stmt_kinds, word_to_int(cur_id))
-        if kind == STMT_TASK { emit_fwd_decl(cur_id) }
+        if kind == STMT_TASK and sl_emit_task(word_to_int(cur_id)) { emit_fwd_decl(cur_id) }
         if kind == STMT_EXTERN { emit_extern_decl(cur_id) }
         i += 1
     }
@@ -2791,7 +2791,7 @@ task emit_c_program() -> void {
     repeat top_count times {
         pilot cur_id: word = array_get(ast_top_stmts, i)
         pilot kind: word = array_get(ast_stmt_kinds, word_to_int(cur_id))
-        if kind == STMT_TASK { emit_task(cur_id) }
+        if kind == STMT_TASK and sl_emit_task(word_to_int(cur_id)) { emit_task(cur_id) }
         i += 1
     }
 
