@@ -15,8 +15,10 @@ and two distinct live addresses in all nine ordered pairs, mixed with exact
 signed 64-bit arguments. No FREAK application runtime is linked. The C
 prototype is checked against an independently authored header; textual LLVM
 must pass and receive these operands as `ptr` without doing memory operations
-or converting to an integer. Rejection cases verify that the failed mode does
-not leave stale selected output or ABI facts.
+or converting to an integer. The separate one-shot check and emit stages
+publish without replacement. Rejected options, repeat invocations, and
+rejected language inputs must not overwrite previous output or ABI facts,
+publish a new emit generation, or leave a temporary stage behind.
 
 `opaque_const_ptr` is a private ABI-1 parameter carrier, not a new general
 memory type. On Linux x86-64 SysV its C type is `const void *` and its LLVM

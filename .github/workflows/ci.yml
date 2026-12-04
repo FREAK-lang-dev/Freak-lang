@@ -8,7 +8,7 @@ name: CI
 # lanes entirely (see tools/ci_scope.py); the nightly run always has them.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/r15-standalone-runtime-command]
   merge_group:
   schedule:
     - cron: "17 1 * * *"

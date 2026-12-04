@@ -15,6 +15,10 @@ separate textual LLVM fallback, explicitly choose a trusted Clang executable:
     freak runtime compile --backend llvm-text --llvm-driver /usr/bin/clang \
         -O3 -o libtag.a tag.fk forward.fk
 
+The C backend emits baseline x86-64 ELF, regardless of optional compiler
+defaults such as CET markings. This ABI-1 profile does not admit CET-marked
+or LTO objects, and these options do not affect ordinary application builds.
+
 A Linux x86-64 compiler explicitly linked with embedded object support also
 supports two in-process routes, without a Clang driver at runtime:
 

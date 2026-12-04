@@ -92,14 +92,28 @@ def exercise(compiler, gcc, clang, work, backend):
     for name in ("pointer.fk", "abi.h", "consumer.c"):
         shutil.copyfile(HERE / name, work / name)
     source = "pointer.fk"
-    output = work / f"{source}.{ext}"
-    facts = work / f"{source}.r2f-abi"
-    run([compiler, source, f"--{backend}", *MODE, "--runtime-check-only"], work)
-    assert not output.exists()
-    assert facts.read_text() == EXPECTED_FACTS
-    run([compiler, source, f"--{backend}", *MODE], work)
+    checked = work / f"{source}.r2f-check"
+    emitted = work / f"{source}.r2f-emit"
+    output = emitted / f"{source}.{ext}"
+    facts = emitted / "abi"
+    command = [compiler, source, f"--{backend}", *MODE]
+    run([*command, "--runtime-check-only"], work)
+    assert not emitted.exists()
+    assert (checked / "abi").read_text() == EXPECTED_FACTS
+    run(command, work)
     text = output.read_text()
     assert facts.read_text() == EXPECTED_FACTS
+    assert (checked / "abi").read_text() == EXPECTED_FACTS
+    old_c = work / f"{source}.c"
+    old_c.write_text("unrelated neighboring file")
+    run([*command, "--invalid-option"], work, expect="requires one explicit")
+    run(command, work, expect="destination already exists")
+    run([*command, "--runtime-check-only"], work, expect="destination already exists")
+    assert output.read_text() == text
+    assert facts.read_text() == EXPECTED_FACTS
+    assert (checked / "abi").read_text() == EXPECTED_FACTS
+    assert old_c.read_text() == "unrelated neighboring file"
+    assert not list(work.glob("freak-r2f-stage-*"))
     assert "main(" not in text and "freak_runtime.h" not in text
     if backend == "llvm":
         assert f'target triple = "{TARGET}"' in text
@@ -129,10 +143,13 @@ def exercise(compiler, gcc, clang, work, backend):
         (work / name).write_text(bad + "\n")
         stale_code = work / f"{name}.{ext}"
         stale_facts = work / f"{name}.r2f-abi"
-        stale_code.write_text("stale emitter output")
+        stale_code.write_text("previous emitter output")
         stale_facts.write_text(EXPECTED_FACTS)
         run([compiler, name, f"--{backend}", *MODE], work, expect=expected)
-        assert not stale_code.exists() and not stale_facts.exists(), label
+        assert not (work / f"{name}.r2f-emit").exists(), label
+        assert not (work / f"{name}.r2f-check").exists(), label
+        assert stale_code.read_text() == "previous emitter output", label
+        assert stale_facts.read_text() == EXPECTED_FACTS, label
 
     # The parameter name is not a new scalar or pointer type in application builds.
     name = "application-pointer.fk"

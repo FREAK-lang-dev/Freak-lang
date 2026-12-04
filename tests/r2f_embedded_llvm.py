@@ -70,12 +70,15 @@ def exercise(producer, gcc, nm, tracer, work, backend):
             build.mkdir()
             source = build / filename
             source.write_text(test_source)
-            obj = source.with_suffix(".o")
-            abi = source.with_suffix(".fk.r2f-abi")
+            generation = build / (source.name + ".r2f-emit")
+            obj = generation / "lowered.o"
+            abi = generation / "abi"
+            checked = build / (source.name + ".r2f-check")
             if index == 0:
                 run([*producer, source.name, "--llvm", *MODE, "--runtime-check-only"], build, stage=True)
-                assert {p.name for p in build.iterdir()} == {source.name, abi.name}
-                assert abi.read_bytes() == FACTS
+                assert {p.name for p in build.iterdir()} == {source.name, checked.name}
+                assert {p.name for p in checked.iterdir()} == {"abi"}
+                assert (checked / "abi").read_bytes() == FACTS
             trace = build / "strace.log"
             cmd = stage_command(producer, source.name, backend, opt)
             if tracer and index == 0:
@@ -84,7 +87,9 @@ def exercise(producer, gcc, nm, tracer, work, backend):
             if trace.exists():
                 check_trace(trace)
                 trace.unlink()
-            assert {p.name for p in build.iterdir()} == {source.name, obj.name, abi.name}
+            expected = {source.name, generation.name} | ({checked.name} if index == 0 else set())
+            assert {p.name for p in build.iterdir()} == expected
+            assert {p.name for p in generation.iterdir()} == {"abi", "lowered.o"}
             assert obj.stat().st_nlink == 1 and stat.S_ISREG(obj.stat().st_mode)
             data = obj.read_bytes()
             assert data[:7] == b"\x7fELF\x02\x01\x01" and data[16:20] == b"\x01\x00\x3e\x00"
@@ -116,14 +121,15 @@ def exercise(producer, gcc, nm, tracer, work, backend):
         obj.write_text("stale object")
         abi.write_bytes(FACTS)
         run(stage_command(producer, source.name, backend, "0"), negatives, error=expected, stage=True)
-        assert not obj.exists() and not abi.exists()
+        assert obj.read_text() == "stale object" and abi.read_bytes() == FACTS
+        assert not (negatives / (source.name + ".r2f-emit")).exists()
     for opt in ("1", "02", "9", "2 --runtime-opt=3"):
         source = negatives / "bad-profile.fk"
         source.write_text(SCALARS)
         run(stage_command(producer, source.name, backend, opt), negatives,
             error="standalone compilation requires", stage=True)
         assert not source.with_suffix(".o").exists()
-        assert not source.with_suffix(".fk.r2f-abi").exists()
+        assert not (negatives / (source.name + ".r2f-emit")).exists()
 
 
 def main():
