@@ -28,7 +28,14 @@ while IFS='|' read -r from to || [[ -n "$from$to" ]]; do
 done < packaging/distribution-files.manifest
 mkdir -p "$work/install/bin"
 /usr/bin/python3 -B "$here/patch_sources.py" "$source"
-/usr/bin/python3 -B "$here/apply-overlay.py" "$source"
+# The older app-only stack needs its experimental text bridge overlay.
+# Once the maintained standalone LLVM bridge exists, both callers share it.
+bridge_flag=-DFREAK_IB2_PHASE2_TEXT
+if [[ -f "$bridge/ib_linux_x64_object.inc" ]]; then
+    bridge_flag=-DFREAK_IB2_EMBEDDED_OBJECT
+else
+    /usr/bin/python3 -B "$here/apply-overlay.py" "$source"
+fi
 flags=(-O2 -w -D_CRT_SECURE_NO_WARNINGS -I"$rt")
 if [[ ${FREAK_LAB_REUSE_SEED:-} != "" ]]; then
     # For local iteration only. CI never sets this override.
@@ -49,9 +56,9 @@ cd "$build"
 "$seed" "$build/freakc-cli.fk" --c
 gcc -c "${flags[@]}" freakc-cli.fk.c -o cli.o &
 p1=$!
-gcc -c "${flags[@]}" -DFREAK_IB2_LINKED -DFREAK_IB2_PHASE2_TEXT "$rt/freak_runtime.c" -o cli-runtime.o &
+gcc -c "${flags[@]}" -DFREAK_IB2_LINKED "$bridge_flag" "$rt/freak_runtime.c" -o cli-runtime.o &
 p2=$!
-gcc -c "${flags[@]}" -DFREAK_IB2_LINKED -DFREAK_IB2_PHASE2_TEXT -I"$sdk/include" "$bridge/ib_bridge.c" -o ib_bridge.o &
+gcc -c "${flags[@]}" -DFREAK_IB2_LINKED "$bridge_flag" -I"$sdk/include" "$bridge/ib_bridge.c" -o ib_bridge.o &
 p3=$!
 gcc -c -O2 "$bridge/zstd_unavailable.c" -o zstd_unavailable.o
 wait "$p1"; wait "$p2"; wait "$p3"
