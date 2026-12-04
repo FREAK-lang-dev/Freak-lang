@@ -228,6 +228,15 @@ def main() -> int:
         h.expect("same bundle reinstalls cleanly", h.hangar("std", "install", str(one)), 0, "installed and selected")
         h.expect("LLVM build uses 0.16.1", h.run("run", "p.fk"), 0, "std 0.16.1 (updated)", "marker=bundle-one")
         h.expect("C build uses 0.16.1", h.run("run", "p.fk", "--c"), 0, "marker=bundle-one")
+        output = "selective.exe" if os.name == "nt" else "selective"
+        artifact = work / (output + ".c")
+        build = ("build", "uses_std.fk", "--c", "--O0", "-o", output)
+        h.expect("selected bundle baseline", h.run(*build), 0, "std 0.16.1 (updated)")
+        baseline = artifact.read_bytes()
+        assert b"__freak_user_std_bundle_marker" in baseline
+        h.expect("selected bundle keeps full lowering", h.run(*build, "--selective-stdlib"),
+                 0, "std 0.16.1 (updated)")
+        assert artifact.read_bytes() == baseline
 
         two = pack(work, make_std(work, "std-b", "bundle-two"), "0.16.2")
         h.expect("install 0.16.2", h.hangar("std", "install", str(two)), 0, "std 0.16.2 installed")

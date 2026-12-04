@@ -4600,7 +4600,7 @@ task emit_llvm_program() -> bool {
     repeat top_count times {
         pilot cur_id: word = array_get(ast_top_stmts, i)
         pilot kind: word = array_get(ast_stmt_kinds, word_to_int(cur_id))
-        if kind == STMT_TASK { llvm_emit_task(cur_id) }
+        if kind == STMT_TASK and sl_emit_task(word_to_int(cur_id)) { llvm_emit_task(cur_id) }
         i += 1
     }
 
