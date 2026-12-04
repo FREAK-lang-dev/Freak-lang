@@ -241,7 +241,9 @@ def main() -> int:
             checked = invoke([cli, "check", str(repo / "tests" / (name + ".fk")), "--strict-borrow"], repo)
             assert (checked.returncode == 0) == should_pass, (name, checked.stdout, checked.stderr)
             if not should_pass:
-                assert "borrowck" in checked.stdout + checked.stderr, (name, checked.stdout, checked.stderr)
+                # Reassigning a `fixed pilot` is reported by the type checker, not borrowck.
+                marker = "fixed pilot cannot be modified" if name == "borrow_immut_reassign" else "borrowck"
+                assert marker in checked.stdout + checked.stderr, (name, checked.stdout, checked.stderr)
     print("PASS strict handle borrowing, consuming calls, and existing ownership corpus")
     return 0
 
