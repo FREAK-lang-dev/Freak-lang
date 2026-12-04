@@ -4688,8 +4688,16 @@ task v4_codegen_llvm_native_c_surface_error_depth(ty_id: int, surface: word, c_b
 -- The first pointer-sized alias spelled in a field of the shape named by
 -- surface (through tuples, fixed arrays, raw pointers, aliases and nested
 -- shapes), or "". Each shape is searched once per fenced walk, which also
--- ends self-referential shapes.
+-- ends self-referential shapes. Generic arguments are searched first: the
+-- field surfaces below are the template's, so `Box<c_size>` would otherwise
+-- read `T` and pass.
 task v4_codegen_llvm_ptrsize_shape_field_used(ty_id: int, surface: word, depth: int) -> word {
+    pilot arg = 0
+    repeat until arg >= v4_ty_generic_arg_count(surface) {
+        pilot arg_found = v4_codegen_llvm_ptrsize_surface_used(ty_id, v4_ty_generic_arg(surface, arg), depth + 1)
+        if arg_found != "" { give back arg_found }
+        arg += 1
+    }
     pilot canonical = v4_ty_canonical_type(ty_id, surface)
     pilot sig = v4_ty_shape_signature_id_for_name(ty_id, canonical)
     if sig < 0 { give back "" }
@@ -4705,7 +4713,9 @@ task v4_codegen_llvm_ptrsize_shape_field_used(ty_id: int, surface: word, depth: 
 }
 
 task v4_codegen_llvm_ptrsize_surface_used(ty_id: int, surface: word, depth: int) -> word {
-    if depth > 32 or surface == "" or surface == v4_ty_unknown { give back "" }
+    -- Too deep to prove clean: refuse rather than let the layout through.
+    if depth > 32 { give back "type nesting deeper than 32 levels in " + surface }
+    if surface == "" or surface == v4_ty_unknown { give back "" }
     if v4_codegen_llvm_ptrsize_key(surface) != "" { give back surface }
     if v4_ty_is_surface_ffi_alias_type(surface) { give back "" }
     if v4_ty_is_raw_pointer_type(surface) { give back v4_codegen_llvm_ptrsize_surface_used(ty_id, v4_ty_raw_pointer_target_type(surface), depth + 1) }
