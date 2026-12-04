@@ -35,9 +35,11 @@ recompiled or rebuilt by the pack producer. In the same directory supply
 - `compiler_commit`: full source revision of the standalone producer
 - `compiler_sha256`, `coordinator_sha256`, `admitter_sha256`: digests of the
   actual compiler binary, coordinator, and admission implementation
-- `backend`: `c`, `llvm` (external LLVM driver), or `embedded-llvm`
+- `backend`: `c`, `llvm` (external LLVM driver), `embedded-llvm` (text),
+  or `native-irbuilder`
 - `tool_sha256`: external C or LLVM code-generation tool digest; null for
-  embedded LLVM
+  both built-in LLVM routes. Their producer pins remain distinct even when
+  their final objects are byte-identical.
 - `profile`: `O0`, `O2`, or `O3`; `target`: `x86_64-unknown-linux-gnu`
 - `sources`: map of planned object basenames to the source input digests
 
@@ -75,7 +77,9 @@ configured key, verifies compatibility pins, checks the exact declared
 artifact and evidence digests, and runs the pinned R1.5 admission implementation
 on those snapshots. A bounded archive walk recovers members only in memory;
 the actual R1.5 module graph, ELF relocations and GNU archive index are
-rechecked. Typed declarations are not inferred from ELF. The same snapshots
+rechecked. Typed declarations are not inferred from ELF. The compiler producer accepts
+i64 results only; opaque borrowed pointers are input-only. Native laboratory
+witnesses with other result types are not compiler producer evidence. The same snapshots
 are staged privately, including the evidence, and rechecked with the core
 pack on cache hits and around linking. The existing ELF link planner admits
 the one extra typed input after the legacy engine; there are no new generic
@@ -89,3 +93,25 @@ available in the same checkout (or set `FREAK_R15_ADMIT` to its reviewed path):
 cd tools/experimental/uncoupling
 /usr/bin/python3 -m unittest -v test_runtime_pack test_runtime_pack_r15 test_elf_planner
 ```
+
+
+### Hosted integration and release boundary
+
+The core-only hosted lane must pass without the standalone sources. Once the
+maintained LLVM routes and ByteBuffer source are present, the same driver runs
+the convergence gate automatically; set `FREAK_UNCOUPLING_REQUIRE_R15=1` for
+a composite acceptance run to refuse missing prerequisites. The gate builds
+real embedded-text archives and native IRBuilder objects at O0/O2/O3, checks
+two-root artifact/provenance equality, signs lab packs, and exercises both
+application backends and C → selected → C cache transitions in a
+compiler-absent namespace. The unit test with relabeled provenance only
+checks policy identity and does not replace this gate.
+
+A lab qualification file is not independent release trust: the base worker
+and its base Python imports belong to the already trusted compiler
+installation; a self-check after import is not that trust boundary. Before
+distribution, require independently authenticated compiler/worker install
+metadata, separate release-signer authorization, pinned reviewed producer
+and build recipe, reproducible rebuild evidence, and a rotation/revocation
+and minimum-version policy. Admission and content validation stay in place
+after release authentication. The C runtime provider remains the default.
