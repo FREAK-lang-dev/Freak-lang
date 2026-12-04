@@ -222,7 +222,7 @@
       "name": "immutable_reassignment",
       "kind": "borrow",
       "file": "immutable_reassignment.fk",
-      "diagnostic": "cannot be reassigned",
+      "diagnostic": "pilot cannot be modified",
       "flags": [
         "--strict-borrow"
       ],
