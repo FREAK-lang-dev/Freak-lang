@@ -15,6 +15,9 @@
 -- Build with: python src/compiler/v4/build_lsp.py
 
 extern task lspio_init() -> void
+extern task lspio_client_init() -> void
+extern task lspio_monotonic_ms() -> int
+extern task lspio_client_ready(timeout_ms: int) -> bool
 extern task lspio_at_eof() -> bool
 extern task lspio_read_line() -> word
 extern task lspio_read_exact(count: int) -> word
@@ -27,7 +30,6 @@ extern task lspio_json_unescape(text: word, start: int) -> word
 extern task lspio_json_escape(text: word) -> word
 extern task lspio_is_windows() -> bool
 extern task lspio_uri_to_path(uri: word) -> word
-extern task lspio_file_exists(path: word) -> bool
 extern task lspio_run_capture(command: word) -> word
 extern task lspio_is_worker() -> bool
 extern task lspio_env_int(name: word, fallback: int) -> int
@@ -47,14 +49,13 @@ pilot lsp_server_running = true
 
 -- Diagnostics come from two places, like rust-analyzer's live analysis plus
 -- `cargo check`: the shipping compiler's `freak check` on open/save, and the
--- live Maverick (V4) front end on every edit. Maverick is strict V4, so it
+-- live Maverick (V4) front end once edits settle. Maverick is strict V4, so it
 -- flags V3-only forms such as root statements; it is opt-in until V4 ships.
 pilot lsp_compiler_path = "freak"
 pilot lsp_compiler_enabled = true
 pilot lsp_compiler_state = 0
 pilot lsp_maverick_diagnostics = false
-pilot lsp_check_uris = 0
-pilot lsp_check_items = 0
+pilot lsp_document_versions = 0
 
 -- -------------------------------------------------------------------
 -- JSON reading. Values are addressed by their byte offset in the body.
@@ -402,32 +403,33 @@ task lsp_maverick_items(uri: word, text: word) -> word {
     give back items
 }
 
-task lsp_check_slot(uri: word) -> int {
-    if lsp_check_uris == 0 {
-        lsp_check_uris = array_new()
-        lsp_check_items = array_new()
+task lsp_document_version(doc_id: int) -> word {
+    if doc_id < 0 or lsp_document_versions == 0 or doc_id >= array_len(lsp_document_versions) {
+        give back ""
     }
-    pilot i = 0
-    pilot count = array_len(lsp_check_uris)
-    repeat until i >= count {
-        pilot known: word = array_get(lsp_check_uris, i)
-        if known == uri {
-            give back i
-        }
-        i += 1
-    }
-    array_push(lsp_check_uris, uri)
-    array_push(lsp_check_items, "")
-    give back count
+    give back array_get(lsp_document_versions, doc_id)
 }
 
-task lsp_publish_diagnostics(uri: word) -> void {
-    pilot doc_id = v4_lsp_document_id_or_missing(uri)
-    if doc_id < 0 {
-        give back
+task lsp_set_document_version(doc_id: int, version: word) -> void {
+    if lsp_document_versions == 0 { lsp_document_versions = array_new() }
+    repeat until array_len(lsp_document_versions) > doc_id {
+        array_push(lsp_document_versions, "")
     }
+    array_set(lsp_document_versions, doc_id, version)
+}
+
+task lsp_push_diagnostics(uri: word, version: word, items: word) -> void {
+    lsp_notify("textDocument/publishDiagnostics", lsp_lb + "\"uri\":" + lsp_json_str(uri)
+        + ",\"version\":" + version + ",\"diagnostics\":[" + items + "]}")
+}
+
+task lsp_publish_diagnostics(uri: word, check_saved: bool) -> void {
+    pilot doc_id = v4_lsp_document_id_or_missing(uri)
+    pilot version = lsp_document_version(doc_id)
+    if version == "" { give back }
     pilot text = v4_lsp_document_text(doc_id)
-    pilot items: word = array_get(lsp_check_items, lsp_check_slot(uri))
+    pilot items = ""
+    if check_saved { items = lsp_run_check(uri, text) }
     if lsp_maverick_diagnostics {
         pilot live = lsp_maverick_items(uri, text)
         if live != "" {
@@ -437,7 +439,7 @@ task lsp_publish_diagnostics(uri: word) -> void {
             items = items + live
         }
     }
-    lsp_notify("textDocument/publishDiagnostics", "{\"uri\":" + lsp_json_str(uri) + ",\"diagnostics\":[" + items + "]}")
+    lsp_push_diagnostics(uri, version, items)
 }
 
 -- -------------------------------------------------------------------
@@ -538,10 +540,30 @@ task lsp_check_head_message(line: word) -> word {
     give back message
 }
 
+-- A V3.5 parser suggestion follows the caret in the source excerpt.
+task lsp_check_caret_hint(output: word, start: int) -> word {
+    pilot at = start
+    repeat until at >= output.length() {
+        pilot nl = lspio_find_byte(output, 10, at)
+        if nl < 0 { nl = output.length() }
+        pilot line = lsp_strip_ansi(output.substring(at, nl - at)).trim()
+        if line.starts_with("|") {
+            pilot marker = line.substring(1, line.length() - 1).trim()
+            if marker == "^" { give back "" }
+            if marker.starts_with("^ ") { give back marker.substring(2, marker.length() - 2).trim() }
+        } else if not (v4_lex_is_digit(line.char_at(0)) and line.contains(" |")) {
+            give back ""
+        }
+        at = nl + 1
+    }
+    give back ""
+}
+
 task lsp_check_items_from(output: word, text: word, base: word) -> word {
     pilot items = ""
     pilot pending = ""
     pilot pending_severity = 1
+    pilot pending_statement = false
     pilot start = 0
     repeat until start >= output.length() {
         pilot nl = lspio_find_byte(output, 10, start)
@@ -558,37 +580,49 @@ task lsp_check_items_from(output: word, text: word, base: word) -> word {
             -- " --> file.fk:2:1"
             pilot where = trimmed.substring(4, trimmed.length() - 4)
             pilot col_sep = lsp_last_colon(where)
-            pilot line_sep = lsp_last_colon(where.substring(0, col_sep))
+            pilot line_sep = 0 - 1
+            if col_sep > 0 { line_sep = lsp_last_colon(where.substring(0, col_sep)) }
             if col_sep > 0 and line_sep > 0 {
                 pilot file = where.substring(0, line_sep)
                 pilot line_no = lsp_json_int_at(where, line_sep + 1) - 1
                 pilot col_no = lsp_json_int_at(where, col_sep + 1) - 1
                 pilot message = pending
+                pilot hint = lsp_check_caret_hint(output, start)
+                if hint != "" { message = message + "\nhelp: " + hint }
+                pilot first = 0
+                pilot last = 0
                 if file != base {
                     message = where + ": " + message
-                    line_no = 0
-                    col_no = 0
-                }
-                if line_no < 0 { line_no = 0 }
-                if col_no < 0 { col_no = 0 }
-                pilot line_start = lsp_offset_from_position(text, line_no, 0)
-                pilot line_end = line_start
-                repeat until line_end >= text.length() or lspio_byte_at(text, line_end) == 10 or lspio_byte_at(text, line_end) == 13 {
-                    line_end += 1
-                }
-                -- The checker points at column 1; underline the statement.
-                pilot first = line_start + col_no
-                if col_no == 0 {
-                    repeat until first >= line_end or (lspio_byte_at(text, first) != 32 and lspio_byte_at(text, first) != 9) {
-                        first += 1
+                } else {
+                    if line_no < 0 { line_no = 0 }
+                    if col_no < 0 { col_no = 0 }
+                    pilot line_start = lsp_offset_from_position(text, line_no, 0)
+                    pilot line_end = line_start
+                    repeat until line_end >= text.length() or lspio_byte_at(text, line_end) == 10 or lspio_byte_at(text, line_end) == 13 {
+                        line_end += 1
+                    }
+                    first = line_start + col_no
+                    if first > line_end { first = line_end }
+                    last = first
+                    if pending_statement and col_no == 0 {
+                        -- The type checker supplies a statement location.
+                        repeat until first >= line_end or (lspio_byte_at(text, first) != 32 and lspio_byte_at(text, first) != 9) {
+                            first += 1
+                        }
+                        last = line_end
+                        repeat until last <= first or (lspio_byte_at(text, last - 1) != 32 and lspio_byte_at(text, last - 1) != 9) {
+                            last -= 1
+                        }
+                    } else if first < line_end {
+                        -- Parser columns are byte offsets. Highlight an identifier
+                        -- from that offset, or one complete UTF-8 character.
+                        repeat until last >= line_end or not v4_lex_is_ident_continue(text.char_at(last)) {
+                            last += 1
+                        }
+                        if last == first { last += lsp_utf8_width(lspio_byte_at(text, first)) }
+                        if last > line_end { last = line_end }
                     }
                 }
-                pilot last = line_end
-                repeat until last <= first or (lspio_byte_at(text, last - 1) != 32 and lspio_byte_at(text, last - 1) != 9) {
-                    last -= 1
-                }
-                if first > line_end { first = line_end }
-                if last <= first { last = first }
                 if items != "" { items = items + "," }
                 items = items + "{\"range\":" + lsp_range_json(text, first, last)
                 items = items + ",\"severity\":" + word_from_int(pending_severity)
@@ -601,7 +635,9 @@ task lsp_check_items_from(output: word, text: word, base: word) -> word {
             if message != "" {
                 pending = message
                 pending_severity = 1
-                if trimmed.substring(0, v4_index_of_from(trimmed, ":", 0)).ends_with("warning") {
+                pilot head = trimmed.substring(0, v4_index_of_from(trimmed, ":", 0))
+                pending_statement = head == "type error" or head == "type warning"
+                if head.ends_with("warning") {
                     pending_severity = 2
                 }
             }
@@ -632,14 +668,21 @@ task lsp_last_colon(text: word) -> int {
     give back 0 - 1
 }
 
-task lsp_run_check(uri: word) -> void {
-    pilot slot = lsp_check_slot(uri)
+task lsp_run_check(uri: word, text: word) -> word {
     if not lsp_compiler_ready() {
-        give back
+        give back ""
     }
     pilot path: word = lspio_uri_to_path(uri)
-    if path == "" or not lspio_file_exists(path) {
-        give back
+    if path == "" { give back "" }
+    pilot before = fs::read_checked(path)
+    pilot saved = ""
+    check result before {
+        ok(contents) -> { saved = contents }
+        err(error) -> { give back "" }
+    }
+    -- Editors can normalize line endings before sending their buffer.
+    if text != saved and text.replace("\r\n", "\n") != saved.replace("\r\n", "\n") {
+        give back ""
     }
     pilot sep = lsp_last_separator(path)
     pilot dir = ""
@@ -649,60 +692,81 @@ task lsp_run_check(uri: word) -> void {
         base = path.substring(sep + 1, path.length() - sep - 1)
     }
     pilot output: word = lspio_run_capture(lsp_compiler_command(dir, "check " + lsp_shell_quote(base)))
-    pilot saved = fs::read(path)
-    array_set(lsp_check_items, slot, lsp_check_items_from(output, saved, base))
+    pilot after = fs::read_checked(path)
+    check result after {
+        ok(contents) -> {
+            if contents == saved { give back lsp_check_items_from(output, text, base) }
+        }
+        err(error) -> {}
+    }
+    give back ""
 }
 
 task lsp_did_open(body: word, params: int) -> void {
     pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
     pilot text = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.text"))
-    if v4_lsp_document_id_or_missing(uri) >= 0 {
-        v4_lsp_change_document(uri, text)
-    } else {
-        v4_lsp_open_document(uri, text)
+    pilot version = lsp_client_document_version(body, params)
+    if uri == "" or version == "" { give back }
+    pilot doc_id = v4_lsp_change_document(uri, text)
+    lsp_set_document_version(doc_id, version)
+    if lsp_json_raw(body, lsp_json_member(body, params, "freakReplay")) != "true" {
+        lsp_publish_diagnostics(uri, true)
     }
-    lsp_run_check(uri)
-    lsp_publish_diagnostics(uri)
 }
 
-task lsp_did_change(body: word, params: int) -> void {
-    pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
+task lsp_client_document_version(body: word, params: int) -> word {
+    pilot at = lsp_json_path(body, params, "textDocument.version")
+    if at < 0 { give back "" }
+    give back word_from_int(lsp_json_int_at(body, at))
+}
+
+task lsp_change_text_at(body: word, params: int) -> int {
     pilot changes = lsp_json_member(body, params, "contentChanges")
-    if changes < 0 {
-        give back
-    }
+    if changes < 0 { give back 0 - 1 }
     -- Full sync: the last change carries the whole document.
-    pilot text = ""
-    pilot found = false
+    pilot last = 0 - 1
     pilot i = lsp_json_skip_ws(body, changes + 1)
     repeat until i >= body.length() or lspio_byte_at(body, i) != 123 {
         pilot text_at = lsp_json_member(body, i, "text")
         if text_at >= 0 {
-            text = lsp_json_string_at(body, text_at)
-            found = true
+            last = text_at
         }
         i = lsp_json_skip_ws(body, lsp_json_value_end(body, i))
         if lspio_byte_at(body, i) == 44 {
             i = lsp_json_skip_ws(body, i + 1)
         }
     }
-    if not found {
-        give back
+    give back last
+}
+
+task lsp_did_change(body: word, params: int) -> void {
+    pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
+    pilot doc_id = v4_lsp_document_id_or_missing(uri)
+    pilot before = lsp_document_version(doc_id)
+    pilot version = lsp_client_document_version(body, params)
+    if before == "" or version == "" or word_to_int(version) <= word_to_int(before) { give back }
+    pilot at = lsp_change_text_at(body, params)
+    if at < 0 { give back }
+    v4_lsp_change_document(uri, lsp_json_string_at(body, at))
+    lsp_set_document_version(doc_id, version)
+    if not lsp_maverick_diagnostics {
+        lsp_push_diagnostics(uri, version, "")
     }
-    v4_lsp_change_document(uri, text)
-    lsp_publish_diagnostics(uri)
 }
 
 task lsp_did_save(body: word, params: int) -> void {
     pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
-    lsp_run_check(uri)
-    lsp_publish_diagnostics(uri)
+    lsp_publish_diagnostics(uri, true)
 }
 
 task lsp_did_close(body: word, params: int) -> void {
     pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
-    array_set(lsp_check_items, lsp_check_slot(uri), "")
-    lsp_notify("textDocument/publishDiagnostics", (lsp_lb + "\"uri\":") + lsp_json_str(uri) + ",\"diagnostics\":[]}")
+    pilot doc_id = v4_lsp_document_id_or_missing(uri)
+    pilot version = lsp_document_version(doc_id)
+    if version != "" {
+        lsp_set_document_version(doc_id, "")
+        lsp_push_diagnostics(uri, version, "")
+    }
 }
 
 -- -------------------------------------------------------------------
@@ -903,6 +967,11 @@ task lsp_handle_notification(body: word, method: word, params: int) -> void {
         lsp_did_close(body, params)
         give back
     }
+    if method == "freak/publishPendingDiagnostics" {
+        pilot uri = lsp_json_string_at(body, lsp_json_member(body, params, "uri"))
+        lsp_publish_diagnostics(uri, false)
+        give back
+    }
     -- initialized, $/cancelRequest, $/setTrace and friends need no answer.
 }
 
@@ -977,6 +1046,16 @@ pilot sup_client_initialized = false
 pilot sup_shutdown = false
 pilot sup_doc_uris = 0
 pilot sup_doc_texts = 0
+pilot sup_doc_versions = 0
+pilot sup_doc_pending = 0
+pilot sup_doc_publications = 0
+pilot sup_diagnostics_queued = false
+pilot sup_publications_queued = false
+pilot sup_diagnostics_due = 0
+pilot sup_live_diagnostics = false
+-- Leave a short quiet window for typing to settle before running V4 queries.
+-- This only controls push diagnostics; hover and completion run immediately.
+pilot sup_diagnostics_debounce_ms = 120
 pilot sup_sync_count = 0
 pilot sup_pending_answered = false
 pilot sup_failures = 0
@@ -985,6 +1064,9 @@ task sup_doc_slot(uri: word) -> int {
     if sup_doc_uris == 0 {
         sup_doc_uris = array_new()
         sup_doc_texts = array_new()
+        sup_doc_versions = array_new()
+        sup_doc_pending = array_new()
+        sup_doc_publications = array_new()
     }
     pilot i = 0
     pilot count = array_len(sup_doc_uris)
@@ -998,7 +1080,7 @@ task sup_doc_slot(uri: word) -> int {
     give back 0 - 1
 }
 
-task sup_doc_store(uri: word, text: word) -> void {
+task sup_doc_open(uri: word, text: word, version: word) -> void {
     pilot slot = sup_doc_slot(uri)
     if slot < 0 {
         slot = sup_doc_slot("")
@@ -1009,10 +1091,15 @@ task sup_doc_store(uri: word, text: word) -> void {
     if slot < 0 {
         array_push(sup_doc_uris, uri)
         array_push(sup_doc_texts, text)
+        array_push(sup_doc_versions, version)
+        array_push(sup_doc_pending, "")
+        array_push(sup_doc_publications, "")
         give back
     }
-    pilot old: word = array_get(sup_doc_texts, slot)
     array_set(sup_doc_texts, slot, text)
+    array_set(sup_doc_versions, slot, version)
+    array_set(sup_doc_pending, slot, "")
+    array_set(sup_doc_publications, slot, "")
 }
 
 task sup_doc_forget(uri: word) -> void {
@@ -1021,9 +1108,11 @@ task sup_doc_forget(uri: word) -> void {
         give back
     }
     -- Closed slots keep an empty uri and are reused by the next open.
-    pilot old: word = array_get(sup_doc_texts, slot)
     array_set(sup_doc_uris, slot, "")
     array_set(sup_doc_texts, slot, "")
+    array_set(sup_doc_versions, slot, "")
+    array_set(sup_doc_pending, slot, "")
+    array_set(sup_doc_publications, slot, "")
 }
 
 -- Mirrors document state from client traffic.
@@ -1031,6 +1120,7 @@ task sup_track(body: word, root: int, method: word) -> void {
     pilot params = lsp_json_member(body, root, "params")
     if method == "initialize" {
         sup_init_params = lsp_json_raw(body, params)
+        sup_live_diagnostics = lsp_json_raw(body, lsp_json_path(body, params, "initializationOptions.maverickDiagnostics")) == "true"
         give back
     }
     if method == "initialized" {
@@ -1043,34 +1133,76 @@ task sup_track(body: word, root: int, method: word) -> void {
     }
     if method == "textDocument/didOpen" {
         pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
-        sup_doc_store(uri, lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.text")))
+        pilot version = lsp_client_document_version(body, params)
+        if uri != "" and version != "" {
+            sup_doc_open(uri, lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.text")), version)
+        }
         give back
     }
     if method == "textDocument/didChange" {
         pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
-        pilot changes = lsp_json_member(body, params, "contentChanges")
-        if changes < 0 {
-            give back
-        }
-        pilot last = 0 - 1
-        pilot i = lsp_json_skip_ws(body, changes + 1)
-        repeat until i >= body.length() or lspio_byte_at(body, i) != 123 {
-            pilot text_at = lsp_json_member(body, i, "text")
-            if text_at >= 0 {
-                last = text_at
+        pilot slot = sup_doc_slot(uri)
+        if uri == "" or slot < 0 { give back }
+        pilot version = lsp_client_document_version(body, params)
+        pilot before: word = array_get(sup_doc_versions, slot)
+        if version == "" or word_to_int(version) <= word_to_int(before) { give back }
+        pilot at = lsp_change_text_at(body, params)
+        if at >= 0 {
+            array_set(sup_doc_texts, slot, lsp_json_string_at(body, at))
+            array_set(sup_doc_versions, slot, version)
+            array_set(sup_doc_publications, slot, "")
+            if sup_live_diagnostics {
+                array_set(sup_doc_pending, slot, "1")
+                sup_diagnostics_queued = true
+                sup_diagnostics_due = lspio_monotonic_ms() + sup_diagnostics_debounce_ms
             }
-            i = lsp_json_skip_ws(body, lsp_json_value_end(body, i))
-            if lspio_byte_at(body, i) == 44 {
-                i = lsp_json_skip_ws(body, i + 1)
-            }
         }
-        if last >= 0 {
-            sup_doc_store(uri, lsp_json_string_at(body, last))
+        give back
+    }
+    if method == "textDocument/didSave" {
+        pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
+        pilot slot = sup_doc_slot(uri)
+        if slot >= 0 {
+            array_set(sup_doc_pending, slot, "")
+            array_set(sup_doc_publications, slot, "")
         }
         give back
     }
     if method == "textDocument/didClose" {
         sup_doc_forget(lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri")))
+    }
+}
+
+-- A newer edit may have arrived while the synchronous worker was busy.
+-- Give the client input queue priority. Its next edit or close clears this
+-- publication before it can reach clients that do not track versions.
+task sup_forward_worker_notification(body: word, root: int, method_at: int) -> void {
+    if lsp_json_string_at(body, method_at) == "textDocument/publishDiagnostics" and lspio_client_ready(0) {
+        pilot uri = lsp_json_string_at(body, lsp_json_path(body, root, "params.uri"))
+        pilot slot = sup_doc_slot(uri)
+        if uri != "" and slot >= 0 {
+            array_set(sup_doc_publications, slot, body)
+            sup_publications_queued = true
+            give back
+        }
+    }
+    lspio_write_message(body)
+}
+
+task sup_forward_pending_publications() -> void {
+    sup_publications_queued = false
+    pilot i = 0
+    repeat until i >= array_len(sup_doc_uris) {
+        pilot body: word = array_get(sup_doc_publications, i)
+        if body != "" {
+            if lspio_client_ready(0) {
+                sup_publications_queued = true
+                give back
+            }
+            array_set(sup_doc_publications, i, "")
+            lspio_write_message(body)
+        }
+        i += 1
     }
 }
 
@@ -1084,7 +1216,8 @@ task sup_drain(marker: word, pending_id: word) -> int {
         }
         pilot root = lsp_json_skip_ws(body, 0)
         pilot id_raw = "null"
-        pilot has_method: bool = lsp_json_member(body, root, "method") >= 0
+        pilot method_at = lsp_json_member(body, root, "method")
+        pilot has_method: bool = method_at >= 0
         pilot id_at = lsp_json_member(body, root, "id")
         if id_at >= 0 {
             id_raw = lsp_json_raw(body, id_at)
@@ -1101,7 +1234,11 @@ task sup_drain(marker: word, pending_id: word) -> int {
             if not has_method and id_raw == pending_id {
                 sup_pending_answered = true
             }
-            lspio_write_message(body)
+            if has_method {
+                sup_forward_worker_notification(body, root, method_at)
+            } else {
+                lspio_write_message(body)
+            }
         }
     }
     give back 2
@@ -1114,9 +1251,9 @@ task sup_sync(pending_id: word) -> int {
     give back sup_drain(marker, pending_id)
 }
 
-task sup_replay_open(uri: word, text: word) -> void {
-    pilot open = lsp_lb + "\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":" + lsp_lb + "\"textDocument\":" + lsp_lb + "\"uri\":" + lsp_json_str(uri)
-    open = open + ",\"languageId\":\"freak\",\"version\":0,\"text\":" + lsp_json_str(text) + "}}}"
+task sup_replay_open(uri: word, text: word, version: word) -> void {
+    pilot open = lsp_lb + "\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":" + lsp_lb + "\"freakReplay\":true,\"textDocument\":" + lsp_lb + "\"uri\":" + lsp_json_str(uri)
+    open = open + ",\"languageId\":\"freak\",\"version\":" + version + ",\"text\":" + lsp_json_str(text) + "}}}"
     lspio_worker_send(open)
 }
 
@@ -1139,7 +1276,7 @@ task sup_start_worker(replay_documents: bool) -> bool {
             pilot uri: word = array_get(sup_doc_uris, i)
             pilot text: word = array_get(sup_doc_texts, i)
             if uri != "" {
-                sup_replay_open(uri, text)
+                sup_replay_open(uri, text, array_get(sup_doc_versions, i))
             }
             i += 1
         }
@@ -1172,12 +1309,49 @@ task sup_restart(reason: word) -> bool {
     give back true
 }
 
+task sup_publish_pending_diagnostics() -> bool {
+    sup_diagnostics_queued = false
+    pilot i = 0
+    repeat until i >= array_len(sup_doc_uris) {
+        if array_get(sup_doc_pending, i) != "" {
+            if lspio_client_ready(0) {
+                sup_diagnostics_queued = true
+                give back true
+            }
+            array_set(sup_doc_pending, i, "")
+            pilot uri: word = array_get(sup_doc_uris, i)
+            lspio_worker_send(lsp_lb + "\"jsonrpc\":\"2.0\",\"method\":\"freak/publishPendingDiagnostics\",\"params\":" + lsp_lb + "\"uri\":" + lsp_json_str(uri) + "}}")
+            pilot synced = sup_sync("")
+            if synced == 2 {
+                if not sup_restart("worker exited during live diagnostics") { give back false }
+            } else if synced == 1 {
+                if not sup_restart("memory budget reached during live diagnostics") { give back false }
+                sup_failures = 0
+            }
+        }
+        i += 1
+    }
+    give back true
+}
+
 task sup_main() -> int {
-    lspio_init()
+    lspio_client_init()
     if not sup_start_worker(false) {
         give back 1
     }
     repeat until false {
+        if sup_publications_queued and not sup_shutdown {
+            sup_forward_pending_publications()
+        }
+        -- Wait only until the edit deadline. Incoming requests wake the
+        -- supervisor immediately and do not reset that deadline.
+        if sup_diagnostics_queued and not sup_shutdown {
+            pilot wait_ms = sup_diagnostics_due - lspio_monotonic_ms()
+            if wait_ms < 0 { wait_ms = 0 }
+            if not lspio_client_ready(wait_ms) and not sup_publish_pending_diagnostics() {
+                give back 1
+            }
+        }
         pilot body = lsp_read_message()
         if body == "" {
             lspio_worker_wait()
