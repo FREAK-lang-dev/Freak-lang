@@ -1,0 +1,4 @@
+{
+    global: freak_ed25519_verify_raw_test;
+    local: *;
+};

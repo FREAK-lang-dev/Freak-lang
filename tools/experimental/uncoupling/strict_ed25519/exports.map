@@ -1,0 +1,4 @@
+{
+    global: freak_lab_verify_ed25519; freak_ed25519_public_key_admit;
+    local: *;
+};

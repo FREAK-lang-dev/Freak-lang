@@ -1,0 +1,3 @@
+# Isolated hosted signature qualification
+
+This branch is for running the strict signature qualification only. Do not merge it to main or deploy it. It carries the exact reviewed Round 5 adapter, gate, and trust-test sources atop a public repository anchor, without the unrelated pending compiler, packaging, or Uncoupling stack. The reviewed R1.5 admission helper is copied verbatim into fixtures and digest-checked; it is not installed. The only workflow changes are this branch’s push trigger and pointing the job at that pinned fixture. A green run qualifies all published vectors and the attached trust regression tests, not the full no-Clang application path, protected-platform D0, or a required ruleset. Historical recovery and production trust remain disabled.

@@ -1,0 +1,29 @@
+name: Strict signature policy
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [ci/reclamation-strict-signature-only]
+
+permissions:
+  contents: read
+
+jobs:
+  strict-signature-linux-x64:
+    # Stable check name. Require this GitHub Actions check on the qualified lane;
+    # never mark a skipped build as passed or use a workflow path filter.
+    name: Strict signature policy (Linux x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout the candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require strict primitive and trust-role decisions
+        shell: bash
+        run: |
+          tools="$GITHUB_WORKSPACE/tools/experimental/uncoupling"
+          bash "$tools/signature_ci/run_gate.sh" "$RUNNER_TEMP/freak-strict-signature" \
+            "$tools/strict_ed25519/build-static-adapter.sh" \
+            "$tools/signature_ci/fixtures/reviewed-r15-admit.py"
