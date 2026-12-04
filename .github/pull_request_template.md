@@ -36,6 +36,7 @@
 - [ ] CI is green on Linux, macOS, and Windows
 - [ ] Branch is short-lived and rebased on current `main`
 - [ ] No unrelated files in the diff
+- [ ] New hardcoded values are named, documented (why, invariant, when to change), and derived from their authority where possible; consumers of any changed shared invariant were audited
 - [ ] `git diff --check` clean
 
 ## Notes for reviewers
