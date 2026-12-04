@@ -72,6 +72,18 @@ language to match an implementation shortcut.
 11. Do not weaken tests, diagnostics, or contracts merely to make CI green.
 12. Leave the branch clean, documented, and reproducibly verifiable.
 
+## Authoritative Values and Intentional Constants
+
+Follow the [contributor policy](CONTRIBUTING.md#authoritative-values-and-intentional-constants)
+on new changes. Derive counts, versions, package lists, and platform capabilities
+from their authoritative sources rather than duplicating them. Centralize shared
+constants at their owner; give intentional constants descriptive names and
+document their purpose, invariant, and change trigger. Keep deliberate security
+and ABI pins and deterministic expectations; never compute expected results from
+the implementation under test. When a shared invariant changes, audit every
+dependent consumer and CI check. Fix existing violations incrementally, not with
+a repository-wide refactor.
+
 ## Starting A Task
 
 1. Inspect `git status --short --branch`, current worktrees, and recent history.

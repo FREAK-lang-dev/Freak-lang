@@ -15,6 +15,7 @@ This document explains how to contribute to the FREAK compiler, standard library
 - [Getting Started](#getting-started)
 - [Project Structure](#project-structure)
 - [Making Changes](#making-changes)
+  - [Authoritative Values and Intentional Constants](#authoritative-values-and-intentional-constants)
 - [Commit Policy](#commit-policy)
 - [Branching Model](#branching-model)
 - [Pull Request Guidelines](#pull-request-guidelines)
@@ -123,6 +124,28 @@ The authoritative language specification is `freak-full-bible.md`. If the compil
 ---
 
 ## Making Changes
+
+### Authoritative Values and Intentional Constants
+
+Hardcoding is not forbidden. Unexplained hardcoding is.
+
+- Derive inventory counts, version information, package lists, and platform
+  capabilities from their authoritative sources wherever possible. For example,
+  use the relevant manifest for inventory, the release-version authority for
+  versions, and the target capability definition or probe for platform support.
+  Do not maintain a second handwritten copy of the same fact.
+- Define shared constants once at the component that owns the invariant, and
+  have callers consume that definition. Give intentional constants descriptive
+  names. Next to the definition, document why the value is fixed, what invariant
+  it represents, and when it must change.
+- Preserve deliberately pinned security requirements, ABI values, and
+  deterministic test expectations. Keep expected results independent: use the
+  contract or an independently authored fixture, not the implementation under
+  test, to determine the expected result.
+- When changing a shared invariant, audit all dependent consumers and CI checks,
+  including any generated mirrors and cross-platform checks.
+- Apply these rules to new changes. Fix existing violations incrementally in
+  focused changes; do not start a repository-wide cleanup.
 
 ### Compiler Changes (Python backend — `freakc/`)
 
