@@ -71,6 +71,7 @@ if grep -Fq 'task cli_clang_preflight() -> word {' "$source/src/cli/build.fk"; t
 fi
 /usr/bin/python3 -B "$here/verify-integration.py" "$work/install" "$work/matrix" --namespace "${legacy_preflight[@]}"
 /usr/bin/python3 -B "$here/verify-switches.py" "$work/install" "$work/switches"
+/usr/bin/python3 -B "$here/verify-frozen-hangar.py" "$work/install" "$work/frozen-hangar"
 
 # This PR stays independent of the standalone and ByteBuffer PRs. When the
 # combined stack is present, exercise real LLVM artifacts, not metadata relabels.

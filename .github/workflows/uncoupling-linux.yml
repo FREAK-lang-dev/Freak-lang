@@ -2,7 +2,7 @@ name: Uncoupling Linux
 
 on:
   pull_request:
-    branches: [main, feat/uncoupling-linux-x64-ci]
+    branches: [main, feat/uncoupling-linux-x64-ci, feat/r15-authenticated-runtime-pack]
   merge_group:
   workflow_dispatch:
     inputs:
