@@ -19430,8 +19430,14 @@ def check_v4_native_dyn_owned_module(module_text: str, triple: str) -> int:
     probes = check_native_vtable_oracle(module_text, triple, NATIVE_DYN_OWNED_DOCTRINES)
     alloc = re.search(r"^define internal ptr @freak\.dyn\.alloc\(i64 %size\) \{\n(.*?)^\}$", module_text, re.MULTILINE | re.DOTALL)
     release = re.search(r"^define internal void @freak\.dyn\.release\(ptr %data, ptr %vt\) \{\n(.*?)^\}$", module_text, re.MULTILINE | re.DOTALL)
-    if alloc is None or "call ptr @realloc(ptr null, i64 %ask)" not in alloc.group(1) or "noreturn" not in alloc.group(1):
+    # 32-bit size_t: realloc is declared at i32 and reached through the
+    # checked helper (a request size_t cannot hold answers null).
+    realloc_call = "call ptr @freak.libc.realloc(ptr null, i64 %ask)" if triple.startswith("wasm32-") else "call ptr @realloc(ptr null, i64 %ask)"
+    if alloc is None or realloc_call not in alloc.group(1) or "noreturn" not in alloc.group(1):
         raise RuntimeError(f"V4 owned dyn module for {triple} has no checked box allocation helper")
+    if triple.startswith("wasm32-") and not re.search(r"^define internal ptr @freak\.libc\.realloc\(ptr %p, i64 %n\) \{\n(?:.*\n)*?  %got = call ptr @realloc\(ptr %p, i32 %size\)$",
+                                                     module_text, re.MULTILINE):
+        raise RuntimeError(f"V4 owned dyn module for {triple} does not narrow realloc to the target's size_t")
     # Release skips a moved-out (null) box, runs the vtable's drop entry
     # (header slot 3) on the box, then frees it.
     if release is None or not re.search(r"icmp eq ptr %data, null.*getelementptr inbounds \{ i64, i64, i64, ptr, ptr \}, ptr %vt, i32 0, i32 3"
