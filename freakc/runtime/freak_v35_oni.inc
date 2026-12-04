@@ -452,6 +452,14 @@ static void freak_oni_unpark(int64_t slot, int woke) {
     freak_oni_queue_ready(slot);
 }
 
+/* The running oni's slot (-1 outside an oni), and an early wake for a
+   parked one: the HTTP server uses it when work queues up behind a parked
+   acceptor without any socket becoming readable (pipelined requests). */
+static int64_t freak_oni_self(void) { return freak_oni_current_slot; }
+static void freak_oni_kick(int64_t slot) {
+    if (slot >= 0 && slot < freak_oni_count && freak_onis[slot].state == FREAK_ONI_PARKED) freak_oni_unpark(slot, FREAK_ONI_WOKE_READY);
+}
+
 /* ---- stacks and switching --------------------------------------- */
 
 static void freak_oni_run_current(void);
@@ -552,13 +560,123 @@ static size_t freak_oni_page(void) {
     return page > 0 ? (size_t)page : 4096;
 }
 
+/* Finished oni hand their stacks to a small cache instead of unmapping
+   them: the next summon of the same size reuses one (warm, no mmap,
+   mprotect or munmap), which is most of what a summon used to cost. */
+#define FREAK_ONI_STACK_CACHE 256
+typedef struct { void* base; size_t mapped; } freak_oni_cached_stack;
+static freak_oni_cached_stack freak_oni_stack_cache[FREAK_ONI_STACK_CACHE];
+static int freak_oni_stack_cached = 0;
+
+/* Each stack is two mappings (the guard page and the stack), and Linux caps
+   a process at vm.max_map_count mappings (65530 by default), so roughly
+   32,000 oni can be alive at once there. Say so instead of a bare errno. */
+static _Noreturn void freak_oni_stack_exhausted(const char* what) {
+    fprintf(stderr,
+        "FREAK: oni: %s for oni number %lld still alive.\n"
+        "  Every live oni holds its own stack (two memory mappings with its guard page).\n"
+        "  Cap how many run at once (a hyakki torii in front of summon), or raise\n"
+        "  the system limit (Linux: sysctl vm.max_map_count).\n",
+        what, (long long)freak_oni_live + 1);
+    exit(1);
+}
+
+/* ---- overflow: a fault in the running oni's guard page --------------- */
+
+#if !defined(SA_ONSTACK) && defined(__linux__)
+/* _POSIX_C_SOURCE hides these on glibc; same values on every Linux arch we build */
+#define SA_ONSTACK 0x08000000
+int sigaltstack(const stack_t* stack, stack_t* old);
+#endif
+
+static bool freak_oni_guard_installed = false;
+static struct sigaction freak_oni_previous_segv;
+static struct sigaction freak_oni_previous_bus;
+
+static void freak_oni_fault_write(const char* text) {
+    size_t length = strlen(text);
+    while (length > 0) {
+        ssize_t wrote = write(2, text, length);
+        if (wrote <= 0) return;
+        text += wrote;
+        length -= (size_t)wrote;
+    }
+}
+
+static void freak_oni_on_fault(int signal_number, siginfo_t* info, void* context) {
+    (void)context;
+    int64_t slot = freak_oni_current_slot;
+    if (slot >= 0 && slot < freak_oni_count && info) {
+        freak_oni_record* oni = &freak_onis[slot];
+        uintptr_t at = (uintptr_t)info->si_addr;
+        uintptr_t guard = (uintptr_t)oni->stack_base;
+        size_t page = freak_oni_page();
+        /* the guard page, or a frame big enough to land just below it */
+        if (guard != 0 && at < guard + page && at + 64 * 1024 >= guard) {
+            char size_text[32];
+            size_t kib = oni->stack_size / 1024, n = 0;
+            char digits[32];
+            do { digits[n++] = (char)('0' + kib % 10); kib /= 10; } while (kib > 0 && n < sizeof(digits));
+            size_t k = 0;
+            while (n > 0) size_text[k++] = digits[--n];
+            size_text[k] = 0;
+            freak_oni_fault_write("FREAK: oni: stack overflow in an oni (its stack is ");
+            freak_oni_fault_write(size_text);
+            freak_oni_fault_write(" KiB). Deep recursion or big locals need more: call oni::stack_kib(n) before summoning it.\n");
+        }
+    }
+    /* hand the fault to whoever had it before (normally: crash as usual) */
+    struct sigaction* previous = signal_number == SIGBUS ? &freak_oni_previous_bus : &freak_oni_previous_segv;
+    sigaction(signal_number, previous, NULL);
+}
+
+/* Lazily, at the first summon: an alternate signal stack (the overflowing
+   one is unusable) and a SIGSEGV/SIGBUS handler, unless the program already
+   installed its own. */
+static void freak_oni_guard_install(void) {
+    if (freak_oni_guard_installed) return;
+    freak_oni_guard_installed = true;
+    struct sigaction current;
+    if (sigaction(SIGSEGV, NULL, &current) != 0 || (current.sa_flags & SA_SIGINFO) || current.sa_handler != SIG_DFL) return;
+    size_t size = 64 * 1024;
+    void* alternate = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (alternate == MAP_FAILED) return;
+    stack_t stack;
+    memset(&stack, 0, sizeof(stack));
+    stack.ss_sp = alternate;
+    stack.ss_size = size;
+    if (sigaltstack(&stack, NULL) != 0) { munmap(alternate, size); return; }
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = freak_oni_on_fault;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGSEGV, &action, &freak_oni_previous_segv);
+    struct sigaction bus;
+    if (sigaction(SIGBUS, NULL, &bus) == 0 && !(bus.sa_flags & SA_SIGINFO) && bus.sa_handler == SIG_DFL)
+        sigaction(SIGBUS, &action, &freak_oni_previous_bus);
+}
+
 static void freak_oni_stack_make(freak_oni_record* oni) {
     size_t page = freak_oni_page();
     size_t usable = (oni->stack_size + page - 1) / page * page;
     size_t mapped = usable + page;
-    void* base = mmap(NULL, mapped, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (base == MAP_FAILED) freak_oni_fail("out of memory for an oni stack");
-    if (mprotect(base, page, PROT_NONE) != 0) freak_oni_fail("cannot protect an oni stack guard page");
+    void* base = NULL;
+    for (int i = freak_oni_stack_cached - 1; i >= 0; i--) {
+        if (freak_oni_stack_cache[i].mapped != mapped) continue;
+        base = freak_oni_stack_cache[i].base;
+        freak_oni_stack_cache[i] = freak_oni_stack_cache[--freak_oni_stack_cached];
+        break;
+    }
+    if (!base) {
+        freak_oni_guard_install();
+        base = mmap(NULL, mapped, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (base == MAP_FAILED) freak_oni_stack_exhausted("cannot map a stack");
+        if (mprotect(base, page, PROT_NONE) != 0) {
+            munmap(base, mapped);
+            freak_oni_stack_exhausted("cannot protect a stack guard page");
+        }
+    }
     oni->stack_base = base;
     oni->stack_mapped = mapped;
     uintptr_t top = ((uintptr_t)base + mapped) & ~(uintptr_t)15;
@@ -582,7 +700,15 @@ static void freak_oni_stack_make(freak_oni_record* oni) {
 }
 
 static void freak_oni_stack_free(freak_oni_record* oni) {
-    if (oni->stack_base) munmap(oni->stack_base, oni->stack_mapped);
+    if (oni->stack_base) {
+        if (freak_oni_stack_cached < FREAK_ONI_STACK_CACHE) {
+            freak_oni_stack_cache[freak_oni_stack_cached].base = oni->stack_base;
+            freak_oni_stack_cache[freak_oni_stack_cached].mapped = oni->stack_mapped;
+            freak_oni_stack_cached += 1;
+        } else {
+            munmap(oni->stack_base, oni->stack_mapped);
+        }
+    }
     oni->stack_base = NULL;
     oni->sp = NULL;
 }
@@ -797,6 +923,12 @@ static bool freak_oni_must_stop(void) {
     if (!freak_oni_inside()) return false;
     freak_oni_record* oni = &freak_onis[freak_oni_current_slot];
     return oni->cancelled || (oni->curfew_ms != 0 && oni->curfew_ms <= freak_oni_now_ms());
+}
+
+/* Did the running oni's last wait end because it was cancelled (rather
+   than by its curfew)? */
+static bool freak_oni_cut_by_cancel(void) {
+    return freak_oni_inside() && freak_onis[freak_oni_current_slot].cancelled;
 }
 
 /* ---- the FREAK-facing API --------------------------------------- */

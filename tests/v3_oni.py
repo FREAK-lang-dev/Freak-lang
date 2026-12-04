@@ -454,6 +454,107 @@ SOCKETS.append(("sockets_refused", SOCKET_TASKS + r'''task main() -> void {
 }
 ''', 'refused\n'))
 
+# std::http_server inside an oni: next_request parks the acceptor, several
+# requests are out at once (each answered from its own oni), and an acceptor
+# that is exorcised or misses its curfew gets a failed request instead of
+# spinning.
+SOCKETS.append(("http_server_parks", PARADE + r'''
+pilot server = 0
+pilot port = 0
+pilot ticks = 0
+pilot answered = 0
+pilot clients_ok = 0
+pilot gate_status = 0 - 1
+
+task ticker(n: int) -> void {
+    repeat n times {
+        time::sleep(5)
+        ticks += 1
+    }
+}
+
+task handle(request: int) -> void {
+    time::sleep(100)
+    http_server::response_status(request, 200)
+    http_server::send_text(request, "hi " + http_server::request_path(request))
+    http_server::request_release(request)
+    answered += 1
+}
+
+task gate(n: int) -> void {
+    repeat n times {
+        pilot r = http_server::next_request(server)
+        if http_server::request_status(r) != 0 {
+            http_server::request_release(r)
+            break
+        }
+        oni::summon("handle", r)
+    }
+}
+
+task fetch(path: word) -> word {
+    pilot s = tcp::socket_connect("127.0.0.1", port)
+    pilot out = ByteBuffer::new()
+    out.write_word("GET " + path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    tcp::socket_send_all(s, out, 0, out.length())
+    pilot inb = ByteBuffer::new()
+    repeat until tcp::socket_receive(s, inb, 4096) == 0 { }
+    pilot text = inb.to_word()
+    out.release()
+    inb.release()
+    tcp::socket_close(s)
+    give back text
+}
+
+task client(i: int) -> void {
+    pilot text = fetch("/c" + word_from_int(i))
+    if text.ends_with("hi /c" + word_from_int(i)) { clients_ok += 1 }
+}
+
+task waiter(mode: int) -> void {
+    if mode == 1 { oni::curfew(30) }
+    pilot r = http_server::next_request(server)
+    gate_status = http_server::request_status(r)
+    http_server::request_release(r)
+}
+
+task main() -> void {
+    server = http_server::open(0)
+    port = http_server::local_port(server)
+    pilot t0 = time::now_ms()
+    oni::summon("ticker", 10)
+    oni::summon("gate", 5)
+    pilot i = 0
+    repeat 5 times {
+        oni::summon("client", i)
+        i += 1
+    }
+    parade()
+    pilot took = time::now_ms() - t0
+    say "answered " + word_from_int(answered) + ", clients ok " + word_from_int(clients_ok)
+    if ticks == 10 { say "ticker kept ticking" } else { say "ticker starved" }
+    if took < 400 { say "handlers overlapped" } else { say "handlers ran one by one" }
+
+    -- an exorcised acceptor gets a failed request at once (503)
+    pilot w = oni::summon("waiter", 0)
+    oni::resume(oni::next_ready())
+    oni::cancel(w)
+    parade()
+    say "exorcised next_request status " + word_from_int(gate_status)
+
+    -- an acceptor past its curfew gets a failed request (408)
+    oni::summon("waiter", 1)
+    parade()
+    say "curfew next_request status " + word_from_int(gate_status)
+    http_server::close(server)
+}
+''', """answered 5, clients ok 5
+ticker kept ticking
+handlers overlapped
+exorcised next_request status 503
+curfew next_request status 408
+"""))
+
 DIAGNOSTICS = [
     ("not_literal", 'task w(x: int) -> void { }\ntask main() -> void {\n    pilot name = "w"\n    oni::summon(name, 0)\n}\n',
      "needs the task name as a plain string literal"),
@@ -480,6 +581,21 @@ task nested(x: int) -> void {
 task main() -> void {
     pilot h = oni::summon("nested", 0)
     oni::resume(h)
+}
+'''
+
+# An oni that runs off its stack names the problem before the crash.
+OVERFLOW = PARADE + r'''
+task depth(n: int) -> int {
+    if n == 0 { give back 0 }
+    give back 1 + depth(n - 1)
+}
+task deep(n: int) -> int { give back depth(n) }
+task main() -> void {
+    oni::stack_kib(64)
+    oni::summon("deep", 1000000)
+    parade()
+    say "unreachable"
 }
 '''
 
@@ -827,6 +943,19 @@ def main() -> int:
                 failures += 1
             else:
                 print(f"ok   nested resume {' '.join(flags)}")
+        if os.name != "nt":  # Fibers on Windows: the OS reports the overflow
+            source = root / "overflow.fk"
+            source.write_text(OVERFLOW, encoding="utf-8")
+            for flags in (["--llvm"], ["--c"]):
+                binary = root / f"overflow{exe}"
+                built = build(freak, source, binary, flags)
+                ran = run_or_hang([str(binary)], 60) if built.returncode == 0 else None
+                if (ran is None or ran.returncode in (0, None) or "unreachable" in ran.stdout
+                        or "stack overflow in an oni (its stack is 64 KiB)" not in ran.stderr):
+                    print(f"FAIL oni stack overflow {' '.join(flags)}: {ran and ran.returncode} {ran and ran.stderr}")
+                    failures += 1
+                else:
+                    print(f"ok   oni stack overflow {' '.join(flags)}")
     if failures:
         print(f"{failures} oni check(s) failed")
         return 1
