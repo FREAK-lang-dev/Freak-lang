@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -26,13 +27,16 @@ def main():
         shutil.copytree(ROOT / "freakc/runtime", payload / "runtime")
         shutil.copytree(ROOT / "third_party/llhttp", payload / "runtime/third_party/llhttp")
         shutil.copytree(ROOT / "std", payload / "std")
-        env = dict(os.environ, FREAK_HOME=str(payload), FREAK_STD="bundled",
-                   FREAK_IRBUILDER_TRACE="1", FREAK_PLAIN="1")
+        installed = payload / "bin" / ("freak.exe" if os.name == "nt" else "freak")
+        installed.parent.mkdir()
+        shutil.copy2(freak, installed)
+        env = dict(os.environ, FREAK_STD="bundled", FREAK_IRBUILDER_TRACE="1", FREAK_PLAIN="1")
+        env.pop("FREAK_HOME", None)
         source = work / "entry.fk"
         output = work / ("app.exe" if os.name == "nt" else "app")
 
         def invoke(*arguments, cwd=work):
-            return subprocess.run([str(freak), *arguments], cwd=cwd, env=env,
+            return subprocess.run([str(installed), *arguments], cwd=cwd, env=env,
                                   capture_output=True, timeout=180)
 
         def build(backend, entry, selective):
@@ -118,6 +122,22 @@ def main():
                 assert b"missing_std_dependency" in diagnostics and b"math.fk" in diagnostics, diagnostics
             math.write_text(original, encoding="utf-8")
             print(f"{backend}: implicit JSON, callable address, alias, package, FFI and diagnostics", flush=True)
+
+        if sys.platform.startswith("linux"):
+            # Native references need no extern declaration in the FREAK source.
+            runtime = payload / "runtime/freak_runtime.c"
+            with runtime.open("a", encoding="utf-8") as handle:
+                handle.write(
+                    "\nextern int64_t __freak_user_std_factorial(int64_t);\n"
+                    "__attribute__((constructor)) static void selective_test_init(void) {\n"
+                    "    if (__freak_user_std_factorial(4) != 24) abort();\n"
+                    "}\n"
+                )
+            env["FREAK_HOME"] = str(payload)
+            source.write_text('say "custom runtime"\n', encoding="utf-8")
+            stdout = compare("c", source, retained=(b"__freak_user_std_factorial",), fallback=True)
+            assert stdout.splitlines() == [b"custom runtime"], stdout
+            print("c: custom FREAK_HOME constructor retains implicit standard task", flush=True)
 
         rejected = invoke("run", str(source), FLAG)
         assert rejected.returncode != 0 and b"only valid for build" in rejected.stdout, rejected.stdout
