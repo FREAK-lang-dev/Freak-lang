@@ -301,6 +301,7 @@ task cli_show_help() -> void {
     say cli_box_mid("  " + C_BYELLOW + "--llvm" + C_RESET + "            " + C_DIM + "LLVM IR backend (default)" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--llvm-text" + C_RESET + "       " + C_DIM + "LLVM via textual IR, no IRBuilder" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--c" + C_RESET + "               " + C_DIM + "C backend" + C_RESET, 45)
+    say cli_box_mid("  " + C_BYELLOW + "--selective-stdlib" + C_RESET + "  " + C_DIM + "Experimental build flag" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--diagnostic-cast=MODE" + C_RESET + " " + C_DIM + "off|minimal|normal" + C_RESET, 45)
     say cli_box_mid("  " + C_DIM + "Compiler voice lines (default: off)" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--timings[=json]" + C_RESET + "  " + C_DIM + "Per-phase ms table (any build," + C_RESET, 45)
