@@ -54,13 +54,13 @@ class _LabKey:
     def trust(self, required_pack_version=LAB_PACK_VERSION):
         return pack.PackTrust(self.public_key_der, pack.sha256(self.public_key_der), required_pack_version)
 
-    def sign(self, raw_manifest):
+    def sign(self, raw_manifest, *, signature_context=pack.SIGNATURE_CONTEXT):
         """Sign locally, only while the generated lab key is live."""
         pack.require(type(raw_manifest) is bytes and 0 < len(raw_manifest) <= pack.MANIFEST_LIMIT,
                      "lab signer only accepts bounded manifest bytes")
         pack.require(self._fd >= 0 and 0 < os.fstat(self._fd).st_size <= 256,
                      "ephemeral lab key is not active")
-        message = pack.SIGNATURE_CONTEXT + raw_manifest
+        message = signature_context + raw_manifest
         with _memfd("uncoupling-lab-manifest") as message_fd:
             pack.require(os.write(message_fd, message) == len(message), "short write to lab manifest")
             _seal(message_fd)

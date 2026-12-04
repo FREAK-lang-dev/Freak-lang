@@ -2,9 +2,14 @@ name: Uncoupling Linux
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/uncoupling-linux-x64-ci]
   merge_group:
   workflow_dispatch:
+    inputs:
+      require_r15:
+        description: Require the composed R1.5 convergence gate, without skips
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,9 +42,17 @@ jobs:
         run: |
           /usr/bin/python3 -B tools/experimental/uncoupling/test_elf_planner.py -v
           /usr/bin/python3 -B tools/experimental/uncoupling/test_runtime_pack.py -v
+          if test -f freakc/runtime/runtime2freak/admit.py; then
+            /usr/bin/python3 -B tools/experimental/uncoupling/test_runtime_pack_r15.py -v
+          else
+            echo "R1.5 pack gate requires the standalone compiler stack."
+          fi
       - name: Build and verify in a compiler-absent root
         # The hosted Ubuntu image restricts unprivileged user namespaces.
         # This PR job receives no secrets and checks out without credentials.
+        env:
+          REQUIRE_R15: ${{ inputs.require_r15 && '1' || '0' }}
         run: |
-          sudo /bin/bash tools/experimental/uncoupling/run-no-clang-ci.sh \
+          sudo env FREAK_UNCOUPLING_REQUIRE_R15="$REQUIRE_R15" \
+            /bin/bash tools/experimental/uncoupling/run-no-clang-ci.sh \
             "$RUNNER_TEMP/uncoupling-llvm" /usr/bin/ld.lld-19 "$RUNNER_TEMP/uncoupling-linux-x64"

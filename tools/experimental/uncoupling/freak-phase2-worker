@@ -2,6 +2,7 @@
 """Local Phase 2 standalone GNU/ELF integration worker, not a released trust root."""
 from contextlib import contextmanager
 import hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
+from types import ModuleType
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
@@ -37,6 +38,29 @@ def examine(path, *, data=False, limit=LIMIT):
                 (b.st_dev,b.st_ino,b.st_size,b.st_mtime_ns,b.st_ctime_ns),f"read changed: {path.name}")
     return value if data else {"sha256":value,"size":a.st_size}
 def readjson(p): return json.loads(examine(p,data=True,limit=1<<20))
+def load_pinned_module(path,pin):
+    # Compile the same bytes just hashed; never consult a stale .pyc or the pack.
+    raw=examine(path,data=True,limit=1<<20)
+    require({"sha256":hexid(raw),"size":len(raw)}==pin,"qualified verifier changed: "+path.name)
+    module=ModuleType(path.stem)
+    module.__file__=str(path)
+    sys.modules[module.__name__]=module
+    exec(compile(raw,str(path),"exec"),module.__dict__)
+    return module
+
+def select_pack(cwd,config,request,key):
+    if "r15" not in config:
+        return pack.verify_and_stage(HERE/("pack-"+request.profile),request,key,staging_parent=cwd)
+    pins=config["r15"]
+    require(type(pins) is dict and pins.keys() <= {"O0","O2","O3"} and request.profile in pins,
+            "no R1.5 pack is qualified for the requested profile")
+    modules=config["modules"]
+    require({"runtime_pack_r15.py","r15_admit.py"} <= modules.keys(),"incomplete R1.5 verifier qualification")
+    variant=load_pinned_module(HERE/"runtime_pack_r15.py",modules["runtime_pack_r15.py"])
+    checker=load_pinned_module(HERE/"r15_admit.py",modules["r15_admit.py"])
+    return variant.verify_and_stage(HERE/("pack-r15-"+request.profile),request,key,variant.Pin(**pins[request.profile]),
+                                    checker=checker,checker_sha256=modules["r15_admit.py"]["sha256"],staging_parent=cwd)
+
 def host_path(item):
     p=Path(item['path']).resolve(strict=True)
     require(str(p)==item['resolved'] and examine(p)=={k:item[k] for k in ('size','sha256')},
@@ -105,7 +129,11 @@ def qualified(src,opt,mode,borrow):
                 "unsupported environment selector "+k)
     for p in (cwd,*cwd.parents):
         require(not any(os.path.lexists(p/n) for n in ("hangar.toml","std.lock")),"package/std overrides are not qualified")
-    config=readjson(HERE/'lab-qualification.json')
+    raw_config=examine(HERE/'lab-qualification.json',data=True,limit=1<<20)
+    config=json.loads(raw_config)
+    require(type(config) is dict,"invalid local qualification")
+    if "r15" in config:
+        config=pack._parse_manifest(raw_config)
     require(config.get("schema")==LANE,"invalid local qualification")
     require(examine(INSTALL/'bin/freak')==config['compiler'] and tree(INSTALL/'std')==config['std'] and
             tree(INSTALL/'runtime')==config['runtime'],"compiler or selected payload changed")
@@ -130,7 +158,7 @@ def qualified(src,opt,mode,borrow):
     require(hexid(text)==source_bytes['sha256'],"source changed before qualification")
     require(re.search(rb"\b(?:extern|load_library|dynamic_library|tls)\b",text) is None,
             "native libraries or TLS are outside this first integrated proof")
-    with pack.verify_and_stage(HERE/("pack-O"+opt),request,key,staging_parent=cwd) as selected:
+    with select_pack(cwd,config,request,key) as selected:
         selected.recheck()
         selection=selected.cache_identity()
         fpr=LANE+":"+hexid(enc({"config":hexid(enc(config)),"source_path":str(source),"source":source_bytes,
@@ -172,7 +200,14 @@ def run(command, src,opt,mode,borrow,*extra):
                 loader=host['sysroot']['ld-linux-x86-64.so.2']
                 loader_resolution_path=loader_bindings(loader,stage/'ld.lld',host['lld']['loader_dependencies'],libs=libs)
                 pending=stage/'application'
-                linked=plan.build_plan([obj],inputs,runtime_pack_id=selected.manifest_sha256,output=pending)
+                ordered=[obj]
+                standalone=selected.standalone_path
+                if standalone is not None:
+                    if standalone.suffix==".o":
+                        ordered.append(plan.inspect_relocatable(standalone))
+                    else:
+                        ordered.append(plan.inspect_native(standalone,"static"))
+                linked=plan.build_plan(ordered,inputs,runtime_pack_id=selected.manifest_sha256,output=pending)
                 linked.verify(); selected.recheck()
                 child([host_path(loader),"--inhibit-cache","--library-path",libs,*linked.argv])
                 output=linked.verify_output()
@@ -192,7 +227,7 @@ def run(command, src,opt,mode,borrow,*extra):
                 require(audit['artifact']['sha256']==output.sha256,"candidate bytes changed")
                 os.replace(candidate,path)
                 atomic(proof,enc(audit))
-                print("Phase 2 ELF authenticated runtime pack linked")
+                print("Phase 2 ELF authenticated " + ("R1.5 " if standalone is not None else "") + "runtime pack linked")
                 return
         require(command in ("artifact","receipt-check","receipt-write") and len(extra)==2 and
                 Path(extra[0])==path and extra[1]==fpr,"phase2 fingerprint mismatch")
@@ -217,6 +252,6 @@ if __name__=="__main__":
     try:
         require(len(sys.argv)>=6,"missing typed helper arguments")
         run(*sys.argv[1:])
-    except (Refused,ValueError,OSError,pack.PackError,plan.AdmissionError,subprocess.TimeoutExpired) as e:
+    except (ValueError,TypeError,KeyError,OSError,pack.PackError,subprocess.TimeoutExpired) as e:
         print("Phase 2 ELF: "+str(e),file=sys.stderr)
         sys.exit(1)
