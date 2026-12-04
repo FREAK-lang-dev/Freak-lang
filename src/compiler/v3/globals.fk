@@ -237,6 +237,7 @@ pilot string_literals = ""
 pilot string_literals_count = 0
 pilot llvm_var_names = ""
 pilot llvm_var_types = ""
+pilot llvm_task_return_types = 0
 pilot llvm_cur_func_is_void = false
 pilot llvm_cur_func_returns_word = false
 pilot llvm_current_word_params = ""
