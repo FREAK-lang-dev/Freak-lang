@@ -1457,7 +1457,9 @@ task cli_selected_linker_command(clang_cmd: word, lto: word, cross: word) -> wor
     give back cli_linker_command_from_trace(cli_selected_linker_trace(executable, lto, cross))
 }
 
-task cli_runtime_link_plan(runtime_dir: word, lto: word, cross: word) -> word {
+task cli_runtime_link_plan(runtime_dir: word, lto: word, cross: word, runtime_policy: word, runtime_stats: word) -> word {
+    if process::env("FREAK_RUNTIME_BUNDLE") == "off" { give back "source" }
+    if runtime_policy != "default" or runtime_stats != "off" { give back "source" }
     pilot runtime_obj_ext = cli_precompiled_runtime_extension(runtime_dir)
     -- The packaged Windows objects don't include the optional TLS units.
     if cli_link_is_windows(cross) and cross == "" and lto == "off" and runtime_obj_ext != "" and not cli_link_tls {
@@ -1466,13 +1468,22 @@ task cli_runtime_link_plan(runtime_dir: word, lto: word, cross: word) -> word {
     give back "source"
 }
 
+task cli_precompiled_runtime_has_ext(runtime_dir: word, ext: word) -> bool {
+    if not fs::exists(runtime_dir + "/freak_runtime" + ext) { give back false }
+    if cli_link_ui {
+        give back fs::exists(runtime_dir + "/freak_llvm_runtime" + ext) and fs::exists(runtime_dir + "/freak_ui_win32" + ext)
+    }
+    if fs::exists(runtime_dir + "/freak_llvm_runtime_noui" + ext) { give back true }
+    give back fs::exists(runtime_dir + "/freak_llvm_runtime" + ext) and fs::exists(runtime_dir + "/freak_ui_win32" + ext)
+}
+
 task cli_precompiled_runtime_extension(runtime_dir: word) -> word {
-    -- Current Windows archives use .obj. Accept the older COFF .o spelling so
-    -- v0.14 installations can take the same driver-linked fast path.
-    if fs::exists(runtime_dir + "/freak_runtime.obj") and fs::exists(runtime_dir + "/freak_llvm_runtime.obj") and fs::exists(runtime_dir + "/freak_ui_win32.obj") {
+    -- Current Windows archives use .obj. Accept COFF .o bundles built locally
+    -- or by v0.14 installations so they can take the same driver-linked fast path.
+    if cli_precompiled_runtime_has_ext(runtime_dir, ".obj") {
         give back ".obj"
     }
-    if fs::exists(runtime_dir + "/freak_runtime.o") and fs::exists(runtime_dir + "/freak_llvm_runtime.o") and fs::exists(runtime_dir + "/freak_ui_win32.o") {
+    if cli_precompiled_runtime_has_ext(runtime_dir, ".o") {
         give back ".o"
     }
     give back ""
@@ -1842,7 +1853,7 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
     -- only for a native Windows build and keep final CRT/SDK selection under
     -- the same Clang driver that links source fallback builds. POSIX and cross
     -- builds continue through sources; raw ld.lld linking stays disabled.
-    pilot use_bundle = cli_runtime_link_plan(runtime_dir, lto, cross) == "bundle"
+    pilot use_bundle = cli_runtime_link_plan(runtime_dir, lto, cross, cli_runtime_cache_policy, cli_runtime_cache_stats) == "bundle"
 
     if not cli_cross_target_is_safe(cross) {
         say C_BRED + "  MISSION FAILED" + C_RESET + C_RED + " -- invalid target triple" + C_RESET
@@ -1873,8 +1884,22 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
 
         -- Step 2: link through Clang, not raw lld-link. This preserves the
         -- selected Windows CRT, SDK, startup objects, and MinGW/MSVC policy.
-        pilot rt_obj = runtime_dir + "/freak_runtime" + runtime_obj_ext
-        pilot llvm_rt_obj = runtime_dir + "/freak_llvm_runtime" + runtime_obj_ext
+        pilot want_o2 = opt == "2" or opt == "3"
+        pilot mut rt_obj = runtime_dir + "/freak_runtime" + runtime_obj_ext
+        if want_o2 and fs::exists(runtime_dir + "/freak_runtime_o2" + runtime_obj_ext) {
+            rt_obj = runtime_dir + "/freak_runtime_o2" + runtime_obj_ext
+        }
+        pilot has_noui_llvm = fs::exists(runtime_dir + "/freak_llvm_runtime_noui" + runtime_obj_ext)
+        pilot need_ui_link = cli_link_ui or (target == "llvm" and not has_noui_llvm)
+        pilot mut llvm_rt_obj = runtime_dir + "/freak_llvm_runtime" + runtime_obj_ext
+        if not need_ui_link {
+            llvm_rt_obj = runtime_dir + "/freak_llvm_runtime_noui" + runtime_obj_ext
+            if want_o2 and fs::exists(runtime_dir + "/freak_llvm_runtime_noui_o2" + runtime_obj_ext) {
+                llvm_rt_obj = runtime_dir + "/freak_llvm_runtime_noui_o2" + runtime_obj_ext
+            }
+        } else if want_o2 and fs::exists(runtime_dir + "/freak_llvm_runtime_o2" + runtime_obj_ext) {
+            llvm_rt_obj = runtime_dir + "/freak_llvm_runtime_o2" + runtime_obj_ext
+        }
         pilot ui_obj = runtime_dir + "/freak_ui_win32" + runtime_obj_ext
         pilot link_command = process::command_new(clang_executable)
         process::command_arg(link_command, "-g")
@@ -1886,10 +1911,12 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
         }
         process::command_arg(link_command, rt_obj)
         process::command_arg(link_command, "-lws2_32")
-        process::command_arg(link_command, ui_obj)
-        process::command_arg(link_command, "-luser32")
-        process::command_arg(link_command, "-lgdi32")
-        process::command_arg(link_command, "-lmsimg32")
+        if need_ui_link {
+            process::command_arg(link_command, ui_obj)
+            process::command_arg(link_command, "-luser32")
+            process::command_arg(link_command, "-lgdi32")
+            process::command_arg(link_command, "-lmsimg32")
+        }
         cli_ffi_link_args(link_command, src_file, cross)
         cli_view_activity("Linking packaged Windows runtime objects", "linking packaged runtime")
         pilot link_ok = cli_build_command(link_command, "packaged runtime link")
@@ -2555,6 +2582,8 @@ task cli_load_std_selective(selectors: word, user_sources_arr: int, user_order_a
     -- only unpinned modules (see std_store.fk) and retain full unconditional loading.
     pilot std_dir: word = cli_find_std_dir()
     cli_link_tls = false
+    cli_link_tls = false
+    cli_link_ui = selectors.contains("ui::")
     trusted_internal_runtime_source_file = ""
     if std_dir == "" { give back }
     if not cli_std_plan() { give back }
@@ -2575,6 +2604,7 @@ task cli_load_std_selective(selectors: word, user_sources_arr: int, user_order_a
             if wanted and fs::exists(path) {
                 if name == "runtime" { trusted_internal_runtime_source_file = path }
                 if name == "tls" { cli_link_tls = true }
+                if name == "ui" { cli_link_ui = true }
                 cli_append_mapped_source(builder, path, fs::read(path))
             }
             i += 1
@@ -2594,6 +2624,7 @@ task cli_load_std_selective(selectors: word, user_sources_arr: int, user_order_a
         repeat until ui >= ulen {
             pilot unit = word_to_int(array_get(user_order_arr, ui))
             pilot usrc: word = array_get(user_sources_arr, unit)
+            if not cli_link_ui and usrc.contains("ui::") { cli_link_ui = true }
             cli_std_scan_source_refs(usrc, needed)
             ui += 1
         }
@@ -2629,6 +2660,7 @@ task cli_load_std_selective(selectors: word, user_sources_arr: int, user_order_a
             repeat until ui >= ucn {
                 if word_to_int(array_get(use_cache_mods, ui)) == i {
                     if name == "tls" { cli_link_tls = true }
+                    if name == "ui" { cli_link_ui = true }
                     pilot utext: word = array_get(use_cache_texts, ui)
                     cli_append_mapped_source(builder, path, utext)
                     break

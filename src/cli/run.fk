@@ -202,7 +202,7 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     pilot pending_marker: word = cli_pending_upgrade_marker()
     -- Tool identity uses the same raw executable selected for native argv.
     pilot clang_cmd = cli_find_clang_executable()
-    pilot link_plan = cli_runtime_link_plan(runtime_dir, lto, cross)
+    pilot link_plan = cli_runtime_link_plan(runtime_dir, lto, cross, runtime_policy, runtime_stats)
     pilot strict_label = "0"
     if strict_borrow { strict_label = "1" }
 
@@ -268,10 +268,23 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
         material = material + "|" + cli_run_file_fingerprint(http_vendor + "/src/http.c")
         material = material + "|" + cli_run_file_fingerprint(http_vendor + "/src/llhttp.c")
         material = material + "|" + cli_run_file_fingerprint(http_vendor + "/src/llhttp.h")
+        if cli_link_ui {
+            material = material + "|ui-link=1"
+        } else {
+            material = material + "|ui-link=0"
+        }
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime_o2.o")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_o2.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui_o2.o")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime.obj")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime_o2.obj")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime.obj")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_o2.obj")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui.obj")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui_o2.obj")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_ui_win32.obj")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_ui_win32.o")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/ui/win32_backend.c")

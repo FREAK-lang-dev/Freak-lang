@@ -10,6 +10,7 @@ pilot mut cli_runtime_cache_profile = "o0"
 -- Set by cli_load_std when the program (or a package) uses std::tls: the
 -- build then compiles and links the optional TLS runtime units (mbedTLS).
 pilot mut cli_link_tls = false
+pilot mut cli_link_ui = false
 pilot mut cli_runtime_cache_policy = "default"
 pilot mut cli_runtime_cache_stats = "off"
 pilot mut cli_runtime_cache_context_ready = false

@@ -525,7 +525,9 @@ task cli_load_project_source(src: word, source: word, target: word) -> word {
     cursor = 0
     repeat until cursor >= array_len(pb_order) {
         pilot unit = word_to_int(array_get(pb_order, cursor))
-        cli_append_mapped_source(builder, array_get(pb_paths, unit), array_get(pb_sources, unit))
+        pilot unit_src: word = array_get(pb_sources, unit)
+        if not cli_link_ui and unit_src.contains("ui::") { cli_link_ui = true }
+        cli_append_mapped_source(builder, array_get(pb_paths, unit), unit_src)
         cursor += 1
     }
     pilot bound_source = word_builder::finish(builder)
