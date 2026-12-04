@@ -18,6 +18,7 @@
 
 #include "freak_runtime.h"
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2114,7 +2115,17 @@ freak_word freak_word_char_at(freak_word w, int64_t index) {
 
 freak_word freak_word_index_checked(freak_word w, int64_t index) {
     if (index < 0 || (uint64_t)index >= w.length || !w.data) {
-        fprintf(stderr, "FREAK: word index out of range\n");
+        const char *reason = "FREAK: word index out of range";
+        if (!w.data && w.length != 0) {
+            fprintf(stderr, "%s: byte index %" PRId64 ", byte length %zu (word data unavailable)\n",
+                    reason, index, w.length);
+        } else if (w.length == 0) {
+            fprintf(stderr, "%s: byte index %" PRId64 ", empty word (no valid byte indexes)\n",
+                    reason, index);
+        } else {
+            fprintf(stderr, "%s: byte index %" PRId64 ", byte length %zu (valid indexes: 0 through %zu)\n",
+                    reason, index, w.length, w.length - 1);
+        }
         exit(1);
     }
     char *byte = (char *)malloc(2);
