@@ -58,7 +58,7 @@ class VariantTests(unittest.TestCase):
         for name, program in assembly.items():
             raw = program.encode("ascii")
             subprocess.run([gcc, "-x", "c", "-c", "-O2", "-fPIC", "-fno-asynchronous-unwind-tables",
-                            "-fno-unwind-tables", "-fno-stack-protector", "-o", root / name, "-"],
+                            "-fno-unwind-tables", "-fno-stack-protector", "-fcf-protection=none", "-o", root / name, "-"],
                            input=raw, check=True, timeout=15)
             objects[name] = (root / name).read_bytes()
             sources[name] = core.sha256(raw)
@@ -124,6 +124,15 @@ class VariantTests(unittest.TestCase):
             self.assertFalse(staged.exists())
         self.assertNotEqual(core.CACHE_LANE, r15.CACHE_LANE)
         self.assertNotEqual(identities["object"], identities["archive"])
+
+    def test_compiler_provenance_requires_i64_results(self):
+        _, raw_plan, _, raw_provenance = self.witness("object")
+        plan = json.loads(raw_plan)
+        plan["modules"][0]["exports"]["fixture_leaf"] = "opaque-const*(i64)"
+        validated = self.checker.validate_plan(plan)
+        doc = json.loads(raw_provenance)["standalone"]
+        with self.assertRaisesRegex(core.PackError, "requires i64 results"):
+            r15._validate_producer(doc, self.req, "additive", validated, self.checker_sha)
 
     def test_core_verifier_has_no_r15_opt_in_and_profile_cannot_fallback(self):
         root, pin = self.issue("object", self.witness("object"))

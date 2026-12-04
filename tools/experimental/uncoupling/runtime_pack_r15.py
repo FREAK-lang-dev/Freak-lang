@@ -89,6 +89,11 @@ def _validate_producer(doc, request, flavor, plan, checker_sha256):
     pack.require((doc["backend"] in ("embedded-llvm", "native-irbuilder") and doc["tool_sha256"] is None) or
                  (doc["backend"] in ("c", "llvm") and pack.valid_sha(doc["tool_sha256"])),
                  "unsupported R1.5 producer backend or tool pin")
+    # The generic ELF witness validator permits more SysV signatures than
+    # the supported compiler producer. Do not attest a native-only witness
+    # as a compiler-emittable runtime plan. Imports match these providers.
+    pack.require(all(abi.startswith("i64(") for _, abi in plan.providers.values()),
+                 "standalone compiler producer requires i64 results")
     sources = doc["sources"]
     pack.require(type(sources) is dict and set(sources) == set(plan.dependencies) and
                  all(pack.valid_sha(value) for value in sources.values()),

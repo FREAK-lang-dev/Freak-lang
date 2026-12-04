@@ -67,3 +67,16 @@ g++ -o "$work/install/bin/freak" cli.o cli-runtime.o ib_bridge.o zstd_unavailabl
 /usr/bin/python3 -B "$here/prepare-ci-install.py" "$source" "$work/install" "$lld" "$revision"
 /usr/bin/python3 -B "$here/verify-integration.py" "$work/install" "$work/matrix" --namespace
 /usr/bin/python3 -B "$here/verify-switches.py" "$work/install" "$work/switches"
+
+# This PR stays independent of the standalone and ByteBuffer PRs. When the
+# combined stack is present, exercise real LLVM artifacts, not metadata relabels.
+if [[ -f "$bridge/ib_linux_x64_object.inc" && -f "$rt/experimental/bytebuffer_swap64.fk" \
+      && -f "$rt/runtime2freak/admit.py" ]]; then
+    /usr/bin/python3 -B "$here/verify-r15-convergence.py" "$source" "$work/install" "$lld" \
+        "$work/r15-convergence" "$revision"
+elif [[ ${FREAK_UNCOUPLING_REQUIRE_R15:-0} == 1 ]]; then
+    echo "Required R1.5 convergence prerequisites missing from the candidate" >&2
+    exit 1
+else
+    echo "R1.5 convergence not assessed: standalone LLVM and ByteBuffer PRs are separate."
+fi
