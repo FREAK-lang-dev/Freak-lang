@@ -71,6 +71,44 @@ language to match an implementation shortcut.
 10. Passing tests do not override an unresolved correctness finding.
 11. Do not weaken tests, diagnostics, or contracts merely to make CI green.
 12. Leave the branch clean, documented, and reproducibly verifiable.
+13. Do not add unexplained hardcoded values; see
+    [Hardcoded Values](#hardcoded-values).
+
+## Hardcoded Values
+
+Engineering directive from the maintainer, effective 2026-12-04. Hardcoding is
+not forbidden. Unexplained hardcoding is.
+
+1. **Derive from the authority.** Read inventory counts, version information,
+   package lists, and platform capabilities from their authoritative source
+   wherever possible (for example `VERSION` through
+   `tools/release_version.py`, the V4 crate order in `check_v4.py`, the files
+   actually present in `std/`, or the release workflow matrix) instead of
+   restating them as literals.
+2. **Centralize shared constants.** A value used by more than one component
+   lives in one place and the others import or read it. Do not copy it.
+3. **Name intentional constants.** Use a descriptive name such as
+   `LAUNCHER_BUILD_TIMEOUT_SECONDS`, not a bare `300` at the call site.
+4. **Document every hardcoded value.** Next to the value, say why it exists,
+   what invariant it represents, and when it must change.
+   `src/compiler/v4/llvm.lock` is the model: it states its policy, the
+   invariant (every asset line moves with the version), and the check that
+   enforces it.
+5. **Keep deliberate pins pinned.** Security requirements (checksums, minimum
+   versions, permission modes), ABI values (layouts, sizes, calling
+   conventions, wire and snapshot formats), and deterministic test
+   expectations stay literal on purpose. Never derive an expected result from
+   the implementation under test; a test that asks the code what the answer
+   should be proves nothing.
+6. **Audit consumers when an invariant changes.** Before changing a shared
+   invariant, find every dependent consumer, mirror, document, and CI check
+   (`git grep` the value and its name), and update them in the same change or
+   say in the PR why one is left.
+
+Scope: apply these rules to new and changed code. Do not start a
+repository-wide hardcoding refactor. Fix an existing violation when you touch
+that code anyway, or file an issue for it; keep such fixes in their own small
+commits so they review separately from the behavior change.
 
 ## Starting A Task
 
