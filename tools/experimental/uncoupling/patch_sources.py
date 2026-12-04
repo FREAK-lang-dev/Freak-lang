@@ -54,6 +54,14 @@ replace('build.fk','''    pilot binary: word = cli_build_binary(transpiled, src_
         binary = cli_build_binary(transpiled, src_file, target, opt, lto, cross)
     }
 ''')
+# Current main requires the legacy Clang preflight at both entry points.
+# Only the separately selected/admitted ELF route uses qualified embedded
+# toolchain and pack evidence instead. Preserve ordinary build/run/doctor.
+if "task cli_clang_preflight() -> word {" in (src/"build.fk").read_text():
+    replace("build.fk", '    if cli_clang_preflight() == "" {\n',
+            '    if not cli_elf2 and cli_clang_preflight() == "" {\n')
+    replace("run.fk", '    if cli_clang_preflight() == "" { give back 1 }\n',
+            '    if not cli_elf2 and cli_clang_preflight() == "" { give back 1 }\n')
 replace('run.fk','''    -- Every decision admits live inputs again, including locked/frozen modes.
 ''','''    if cli_elf2 {
         cli_run_fingerprint_failure = "phase 2 qualified inputs"

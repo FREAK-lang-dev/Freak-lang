@@ -87,3 +87,15 @@ if __name__=='__main__':
             assert result.returncode!=0 and 'Phase 2 ELF' in result.stdout+result.stderr, result
             assert sorted(x.name for x in refused.iterdir())==['probe.fk']
         print('Unsupported code generation is refused without output or fallback.')
+        legacy=root/'legacy-without-clang'
+        legacy.mkdir(mode=0o700)
+        (legacy/'probe.fk').write_text(base)
+        legacy_environment={k:v for k,v in env.items() if k!='FREAK_EXPERIMENTAL_ELF'}
+        legacy_world=prefix(install,legacy,legacy_environment,mounts)
+        for action in ('build','run'):
+            result=subprocess.run([*legacy_world,freak,action,'probe.fk','--llvm-text',
+                                   '--opt=0','--lto=off'], cwd=legacy, text=True,
+                                  capture_output=True, timeout=30)
+            assert result.returncode!=0 and 'clang' in (result.stdout+result.stderr).lower(), result
+            assert sorted(x.name for x in legacy.iterdir())==['probe.fk']
+        print('Ordinary build/run remain on the legacy Clang-required route.')
