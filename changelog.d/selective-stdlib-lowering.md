@@ -1,3 +1,3 @@
 category: perf
 ---
-V3.5 `freak build --selective-stdlib` can omit unreachable tasks from automatically loaded standard modules in an adjacent packaged installation after checking the whole program. Explicitly imported modules, updated bundles, explicit `FREAK_HOME` overrides, initialization, and native linking keep their existing behavior.
+V3.5 `freak build --selective-stdlib` experimentally omits unreachable tasks from implicitly loaded standard modules after full type checking in stock installations with the packaged payload beside the executable. Explicit `FREAK_HOME` overrides and updated std bundles keep full lowering. The install-layout check does not authenticate payload files.
