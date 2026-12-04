@@ -17,6 +17,7 @@ LIMIT=256 << 20
 RUN_ENV={"PATH":"","LANG":"C","LC_ALL":"C"}
 NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.fk\Z")
 SHA=re.compile(r"[a-f0-9]{64}\Z")
+GRAPH=re.compile(r"\.freak/graphs/[a-f0-9]{64}\.lock\Z")
 class Refused(ValueError): pass
 def require(v,message):
     if not v: raise Refused(message)
@@ -70,10 +71,19 @@ def gooddir(p):
     s=p.stat()
     require(p.is_dir() and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==0o700,
             "standalone lane needs an owned 0700 working directory")
-def child(argv):
-    r=subprocess.run([str(x) for x in argv],env=RUN_ENV,stdin=subprocess.DEVNULL,
+def child(argv, *, env=RUN_ENV, compiler_diagnostics=False):
+    r=subprocess.run([str(x) for x in argv],env=env,stdin=subprocess.DEVNULL,
                      capture_output=True,text=True,timeout=35)
-    require(r.returncode==0,f"{Path(argv[0]).name} failed: {r.stderr[:1500]}")
+    if r.returncode != 0:
+        details=r.stderr[:1500].strip()
+        if compiler_diagnostics:
+            # FREAK graph admission reports ordinary diagnostics on stdout.
+            # Keep its first relevant reason, not the unbounded output stream.
+            reason=next((x for x in r.stdout.splitlines()
+                         if x.startswith(("Package error: ","Package binding error: "))),"")
+            if reason:
+                details=reason[:1000] + ("; " + details[:400] if details else "")
+        raise Refused(f"{Path(argv[0]).name} failed: {details}")
     return r.stdout
 def atomic(path, raw):
     fd,tmp=tempfile.mkstemp(prefix=".uncoupling-receipt-",dir=path.parent)
@@ -116,8 +126,20 @@ def loader_bindings(loader, program, pins, *, libs=None):
     else: require("libc.so.6" in entries,"incomplete application libc closure")
     return entries
 
+def package_facts(src, snapshot):
+    if not snapshot:
+        return None
+    require(GRAPH.fullmatch(snapshot) is not None, "invalid named local frozen package snapshot")
+    # Call the same pinned compiler's existing immutable graph verifier/binder.
+    # This is not a second solver and cannot refresh a lock or package.
+    env={**RUN_ENV,"FREAK_EXPERIMENTAL_ELF":"phase2","FREAK_STD":"bundled",
+         "FREAK_PLAIN":"1","NO_COLOR":"1"}
+    raw=child([INSTALL/'bin/freak',"__uncoupling-package-proof",src,snapshot],env=env,compiler_diagnostics=True).strip()
+    require(SHA.fullmatch(raw) is not None,"pinned compiler did not qualify the exact local frozen package")
+    return {"graph_snapshot":snapshot,"compiled_graph_and_source":raw,"policy":"frozen-local-path-v1"}
+
 @contextmanager
-def qualified(src,opt,mode,borrow):
+def qualified(src,opt,mode,borrow,snapshot_path):
     cwd=Path.cwd()
     gooddir(cwd);gooddir(HERE)
     require(NAME.fullmatch(src) is not None and src.count('/')==0,"explicit standalone .fk basename required")
@@ -128,7 +150,9 @@ def qualified(src,opt,mode,borrow):
                 {"GLIBC_TUNABLES","FREAK_HOME","FREAK_STD_STORE","FREAK_STD_SOURCE","FREAK_STD_TRUSTED_KEY","FREAK_CLANG","FREAK_GIT"}),
                 "unsupported environment selector "+k)
     for p in (cwd,*cwd.parents):
-        require(not any(os.path.lexists(p/n) for n in ("hangar.toml","std.lock")),"package/std overrides are not qualified")
+        require(not os.path.lexists(p/"std.lock") and
+                ((snapshot_path and p==cwd) or not os.path.lexists(p/"hangar.toml")),
+                "package/std overrides outside a frozen local graph are not qualified")
     raw_config=examine(HERE/'lab-qualification.json',data=True,limit=1<<20)
     config=json.loads(raw_config)
     require(type(config) is dict,"invalid local qualification")
@@ -150,20 +174,22 @@ def qualified(src,opt,mode,borrow):
                              pack.sysroot_identity(host['sysroot']))
     source=cwd/src
     source_bytes=examine(source,limit=16<<20)
-    # This first slice admits no multi-file package or ffi::load/link inputs.
-    # Require the established lexer to run for build and recheck actual parsed
-    # native-link requests inside the FREAK frontend; this lexical screen only
-    # conservatively excludes syntax outside the proof closure.
+    # Keep the existing conservative standalone source screen. The compiler
+    # also checks tokens belonging to bound package modules before emittance.
     text=examine(source,data=True,limit=16<<20)
     require(hexid(text)==source_bytes['sha256'],"source changed before qualification")
     require(re.search(rb"\b(?:extern|load_library|dynamic_library|tls)\b",text) is None,
             "native libraries or TLS are outside this first integrated proof")
+    package=package_facts(src,snapshot_path)
     with select_pack(cwd,config,request,key) as selected:
         selected.recheck()
         selection=selected.cache_identity()
-        fpr=LANE+":"+hexid(enc({"config":hexid(enc(config)),"source_path":str(source),"source":source_bytes,
-                            "profile":"O"+opt,"route":mode,"borrow":borrow,"plan":1,"pack":selection}))
-        yield cwd, host, selected, fpr, source_bytes
+        material={"config":hexid(enc(config)),"source_path":str(source),"source":source_bytes,
+                  "profile":"O"+opt,"route":mode,"borrow":borrow,"plan":1,"pack":selection}
+        if package is not None:
+            material["package"]=package
+        fpr=LANE+":"+hexid(enc(material))
+        yield cwd, host, selected, fpr, source_bytes, package
 
 def snapshot(src,dst,expect, *, executable=False):
     require(examine(src)==expect,f"unqualified source staging bytes: {src.name}")
@@ -172,7 +198,12 @@ def snapshot(src,dst,expect, *, executable=False):
     require(examine(dst)==expect,f"unqualified staged bytes: {dst.name}")
 
 def run(command, src,opt,mode,borrow,*extra):
-    with qualified(src,opt,mode,borrow) as (cwd,host,selected,fpr,source_pin):
+    snapshot_path=""
+    if extra and extra[0].startswith("--frozen-local="):
+        snapshot_path=extra[0].split("=",1)[1]
+        require(GRAPH.fullmatch(snapshot_path) is not None, "invalid named local frozen package snapshot")
+        extra=extra[1:]
+    with qualified(src,opt,mode,borrow,snapshot_path) as (cwd,host,selected,fpr,source_pin,package):
         path=cwd/(Path(src).stem+".phase2")
         proof=path.with_suffix(".phase2.link.json")
         receipt=path.with_suffix(".phase2.freak-phase2-receipt")
@@ -181,7 +212,11 @@ def run(command, src,opt,mode,borrow,*extra):
             print("ok" if command=="admit" else fpr.split(':')[1])
             return
         if command=="link":
-            require(len(extra)==3 and Path(extra[1])==path and extra[2]==fpr,"source or authenticated inputs changed after build admission")
+            require(len(extra)==(4 if package is not None else 3) and Path(extra[1])==path and extra[2]==fpr,
+                    "source or authenticated inputs changed after build admission")
+            if package is not None:
+                require(extra[3]==package["compiled_graph_and_source"],
+                        "actual compiler inputs did not match the freshly admitted package")
             want=path.with_suffix(".phase2.obj."+("ib.o" if mode=="native" else "p2text.o"))
             require(Path(extra[0])==want,"unexpected generated object path")
             with tempfile.TemporaryDirectory(prefix=".uncoupling-link-",dir=cwd) as temp:
@@ -225,6 +260,10 @@ def run(command, src,opt,mode,borrow,*extra):
                        "plan_argv":[str(x).replace(str(stage),"<stage>").replace(str(selected.runtime_paths[0].parents[2]),"<pack>") for x in linked.argv],
                        "runtime_providers":app_loader,"linker_support":sorted(loader_resolution_path)}
                 require(audit['artifact']['sha256']==output.sha256,"candidate bytes changed")
+                if package is not None:
+                    require(package_facts(src,snapshot_path)==package,
+                            "frozen local package changed before publication")
+                    audit["package"]=package
                 os.replace(candidate,path)
                 atomic(proof,enc(audit))
                 print("Phase 2 ELF authenticated " + ("R1.5 " if standalone is not None else "") + "runtime pack linked")
@@ -234,7 +273,8 @@ def run(command, src,opt,mode,borrow,*extra):
         e=examine(path)
         doc=readjson(proof)
         require(doc.get('lane')==LANE and doc.get('fingerprint')==fpr and doc.get('artifact')==e and
-                doc.get('native_pack')==selected.cache_identity(),"no matching phase2 link proof")
+                doc.get('native_pack')==selected.cache_identity() and doc.get('package')==package,
+                "no matching phase2 link proof")
         selected.recheck()
         actual=loader_bindings(host['sysroot']['ld-linux-x86-64.so.2'],path,
                                {**host['lld']['loader_dependencies'],**host['sysroot']})

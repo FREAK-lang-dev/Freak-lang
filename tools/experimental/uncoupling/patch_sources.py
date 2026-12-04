@@ -7,7 +7,15 @@ def replace(file,old,new):
  p=src/file;s=p.read_text()
  assert s.count(old)==1,(file,old,s.count(old))
  p.write_text(s.replace(old,new))
-replace('main.fk','    -- Subcommands that require a file argument\n','''    if process::env("FREAK_EXPERIMENTAL_ELF") != "" {
+replace('main.fk','    -- Subcommands that require a file argument\n','''    if subcmd == "__uncoupling-package-proof" {
+        if args_cnt != 4 or not cli_elf2_package_probe(process::arg(2), process::arg(3)) {
+            say "Phase 2 ELF: immutable local package proof was refused"
+            process::exit(1)
+        }
+        give back
+    }
+
+    if process::env("FREAK_EXPERIMENTAL_ELF") != "" {
         if process::env("FREAK_EXPERIMENTAL_ELF") != "phase2" or (subcmd != "build" and subcmd != "run") {
             say "Phase 2 ELF: only the explicit phase2 build and run routes are supported"
             process::exit(1)
@@ -104,4 +112,42 @@ replace('run.fk','''    pilot launch_record = cli_run_cache_record(launch_finger
         launch_ok = launch_fingerprint != "" and launch_record != "" and launch_fingerprint == fingerprint and fs::exists(cache_file) and fs::read(cache_file) == launch_record
     }
     if not launch_ok {
+''')
+
+replace("package_sources.fk", 'pilot package_snapshot_override = ""\n',
+'''pilot package_snapshot_override = ""
+-- Empty for every ordinary Hangar operation, including registry/Git.
+pilot mut package_uncoupling_local_root = ""
+''')
+replace("package_sources.fk", '        pilot edge_kind = array_get(hangar_graph_edge_kinds, edge)\n',
+'''        pilot edge_kind = array_get(hangar_graph_edge_kinds, edge)
+        if package_uncoupling_local_root != "" and edge_kind != "path" {
+            hangar_graph_fail("Phase 2 ELF requires local-path-only package dependencies")
+            give back false
+        }
+''')
+replace("package_sources.fk", '                target = package_admit_local(path, "hangar.toml", request)\n',
+'''                if package_uncoupling_local_root != "" and not path.starts_with(package_uncoupling_local_root + "/") {
+                    hangar_graph_fail("Phase 2 ELF local package dependencies must remain under the project root")
+                    give back false
+                }
+                target = package_admit_local(path, "hangar.toml", request)
+''')
+replace("build.fk", '    adjust_token_lines(source_line_offset)\n    if not cli_project_bind_tokens() {\n',
+'''    adjust_token_lines(source_line_offset)
+    if not cli_elf2_package_tokens_allowed() or not cli_project_bind_tokens() {
+''')
+replace("build.fk", '    cli_view_step_end(sources_lap, "Sources & packages")\n    cli_std_say_build_line()\n',
+'''    if cli_elf2_graph_snapshot != "" {
+        cli_elf2_compiled_package = cli_elf2_package_facts(src_file, source, cli_elf2_graph_snapshot)
+        if not cli_run_valid_sha256(cli_elf2_compiled_package) {
+            say "Phase 2 ELF: exact compiler inputs did not match a frozen local package"
+            cli_project_binding_release()
+            cli_view_step_fail(sources_lap, "Sources & packages")
+            cli_build_report_failure(owns_clock)
+            give back ""
+        }
+    }
+    cli_view_step_end(sources_lap, "Sources & packages")
+    cli_std_say_build_line()
 ''')
