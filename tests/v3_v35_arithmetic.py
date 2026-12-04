@@ -67,6 +67,8 @@ FATAL = {
     'word_equal_length': ('say "abc"[3];', 'word index out of range'),
     'word_empty': ('say ""[0];', 'word index out of range'),
     'word_huge': (f'say "abc"[{HIGH}];', 'word index out of range'),
+    'word_minimum': (f'say "abc"[{LOW}];', 'word index out of range'),
+    'word_utf8': ('say "é"[2];', 'word index out of range'),
     'num_nan': ('say math::sqrt(-1.0).to_int();', 'num to int conversion out of range'),
     'num_infinity': ('say math::pow(2.0, 1024.0).to_int();', 'num to int conversion out of range'),
     'num_negative_infinity': ('say (-math::pow(2.0, 1024.0)).to_int();', 'num to int conversion out of range'),
@@ -94,6 +96,16 @@ EXACT_INTEGER_FATAL = {
     'compound_remainder': ('overflow', 'remainder'),
     'array_compound': ('overflow', 'addition'),
     'field_compound': ('overflow', 'addition'),
+}
+# Exact, independent diagnostic expectations, including UTF-8 byte rather
+# than character length, signed boundaries, and the empty-word special case.
+EXACT_WORD_FATAL = {
+    'word_negative': 'byte index -1, byte length 3 (valid indexes: 0 through 2)',
+    'word_equal_length': 'byte index 3, byte length 3 (valid indexes: 0 through 2)',
+    'word_empty': 'byte index 0, empty word (no valid byte indexes)',
+    'word_huge': f'byte index {HIGH}, byte length 3 (valid indexes: 0 through 2)',
+    'word_minimum': f'byte index {LOW}, byte length 3 (valid indexes: 0 through 2)',
+    'word_utf8': 'byte index 2, byte length 2 (valid indexes: 0 through 1)',
 }
 NEGATIVE = {
     'positive_oversized': f'say {HIGH + 1};',
@@ -167,6 +179,9 @@ def main() -> int:
                     require_ok(run([args.clang, '-' + optimization, *flags, str(sources[(backend, name)]), *objects, *link_flags, '-o', str(binary)], root), 'fatal link ' + name)
                     executed = run([str(binary)], root, env=sanitizer_env())
                     assert executed.returncode > 0 and diagnostic in executed.stderr and executed.stdout == '', (backend, optimization, name, executed)
+                    if name in EXACT_WORD_FATAL:
+                        expected = f'FREAK: word index out of range: {EXACT_WORD_FATAL[name]}\n'
+                        assert executed.returncode == 1 and executed.stderr == expected, (backend, optimization, name, executed)
                     if name in EXACT_INTEGER_FATAL:
                         reason, operation = EXACT_INTEGER_FATAL[name]
                         assert executed.returncode == 1 and executed.stderr == f'FREAK: integer {reason} in {operation}\n', (backend, optimization, name, executed)
