@@ -7,6 +7,76 @@
 pilot toml_keys_arr = 0
 pilot toml_vals_arr = 0
 pilot toml_count = 0
+pilot toml_key_heads = 0
+pilot toml_key_next = 0
+pilot toml_key_buckets = 0
+pilot toml_prefix_heads = 0
+pilot toml_prefix_names = 0
+pilot toml_prefix_next = 0
+pilot toml_prefix_buckets = 0
+
+task toml_bucket(key: word, buckets: int) -> int {
+    pilot h = key.checksum() % buckets
+    if h < 0 { h += buckets }
+    give back h
+}
+
+task toml_init_heads(heads: int, buckets: int) -> void {
+    pilot neg1 = word_from_int(0 - 1)
+    repeat buckets times { array_push(heads, neg1) }
+}
+
+task toml_key_index(key: word) -> int {
+    if toml_count <= 0 { give back 0 - 1 }
+    if toml_key_heads == 0 or toml_key_buckets <= 0 {
+        pilot i = 0
+        repeat until i >= toml_count {
+            if array_get(toml_keys_arr, i) == key { give back i }
+            i += 1
+        }
+        give back 0 - 1
+    }
+    pilot entry = word_to_int(array_get(toml_key_heads, toml_bucket(key, toml_key_buckets)))
+    repeat until entry < 0 {
+        if array_get(toml_keys_arr, entry) == key { give back entry }
+        entry = word_to_int(array_get(toml_key_next, entry))
+    }
+    give back 0 - 1
+}
+
+task toml_prefix_has(name: word) -> bool {
+    if toml_prefix_heads == 0 or toml_prefix_buckets <= 0 { give back false }
+    pilot entry = word_to_int(array_get(toml_prefix_heads, toml_bucket(name, toml_prefix_buckets)))
+    repeat until entry < 0 {
+        if array_get(toml_prefix_names, entry) == name { give back true }
+        entry = word_to_int(array_get(toml_prefix_next, entry))
+    }
+    give back false
+}
+
+task toml_index_key(key: word, idx: int) -> void {
+    if toml_key_heads != 0 and toml_key_buckets > 0 {
+        pilot b = toml_bucket(key, toml_key_buckets)
+        array_push(toml_key_next, array_get(toml_key_heads, b))
+        array_set(toml_key_heads, b, word_from_int(idx))
+    }
+    if toml_prefix_heads != 0 and toml_prefix_buckets > 0 {
+        pilot i = 0
+        pilot klen = key.length()
+        repeat until i >= klen {
+            if key.byte_at(i) == 46 and i > 0 {
+                pilot pfx = key.substring(0, i)
+                if not toml_prefix_has(pfx) {
+                    pilot pb = toml_bucket(pfx, toml_prefix_buckets)
+                    array_push(toml_prefix_next, array_get(toml_prefix_heads, pb))
+                    array_push(toml_prefix_names, pfx)
+                    array_set(toml_prefix_heads, pb, word_from_int(array_len(toml_prefix_names) - 1))
+                }
+            }
+            i += 1
+        }
+    }
+}
 
 task toml_release() -> void {
     if toml_keys_arr != 0 {
@@ -15,65 +85,125 @@ task toml_release() -> void {
         array_release(toml_types_arr)
         array_release(toml_sections_arr)
     }
+    if toml_key_heads != 0 {
+        array_release(toml_key_heads)
+        array_release(toml_key_next)
+    }
+    if toml_prefix_heads != 0 {
+        array_release(toml_prefix_heads)
+        array_release(toml_prefix_names)
+        array_release(toml_prefix_next)
+    }
     toml_keys_arr = 0
     toml_vals_arr = 0
     toml_types_arr = 0
     toml_sections_arr = 0
+    toml_key_heads = 0
+    toml_key_next = 0
+    toml_key_buckets = 0
+    toml_prefix_heads = 0
+    toml_prefix_names = 0
+    toml_prefix_next = 0
+    toml_prefix_buckets = 0
     toml_count = 0
     toml_error = ""
     toml_error_line = 0
 }
 
-task toml_clear() -> void {
+task toml_clear_with_buckets(buckets: int) -> void {
     toml_release()
     toml_keys_arr = array_new()
     toml_vals_arr = array_new()
     toml_count = 0
     toml_types_arr = array_new()
     toml_sections_arr = array_new()
+    if buckets < 31 { buckets = 31 }
+    toml_key_buckets = buckets
+    toml_prefix_buckets = buckets
+    toml_key_heads = array_new()
+    toml_key_next = array_new()
+    toml_prefix_heads = array_new()
+    toml_prefix_names = array_new()
+    toml_prefix_next = array_new()
+    toml_init_heads(toml_key_heads, toml_key_buckets)
+    toml_init_heads(toml_prefix_heads, toml_prefix_buckets)
     toml_error = ""
     toml_error_line = 0
 }
 
+task toml_clear() -> void {
+    toml_clear_with_buckets(67)
+}
+
+task toml_save_state() -> int {
+    pilot st = array_new()
+    array_push(st, word_from_int(toml_keys_arr))
+    array_push(st, word_from_int(toml_vals_arr))
+    array_push(st, word_from_int(toml_types_arr))
+    array_push(st, word_from_int(toml_sections_arr))
+    array_push(st, word_from_int(toml_count))
+    array_push(st, word_from_int(toml_key_heads))
+    array_push(st, word_from_int(toml_key_next))
+    array_push(st, word_from_int(toml_key_buckets))
+    array_push(st, word_from_int(toml_prefix_heads))
+    array_push(st, word_from_int(toml_prefix_names))
+    array_push(st, word_from_int(toml_prefix_next))
+    array_push(st, word_from_int(toml_prefix_buckets))
+    toml_keys_arr = 0
+    toml_vals_arr = 0
+    toml_types_arr = 0
+    toml_sections_arr = 0
+    toml_key_heads = 0
+    toml_key_next = 0
+    toml_key_buckets = 0
+    toml_prefix_heads = 0
+    toml_prefix_names = 0
+    toml_prefix_next = 0
+    toml_prefix_buckets = 0
+    toml_count = 0
+    give back st
+}
+
+task toml_restore_state(st: int) -> void {
+    toml_release()
+    toml_keys_arr = word_to_int(array_get(st, 0))
+    toml_vals_arr = word_to_int(array_get(st, 1))
+    toml_types_arr = word_to_int(array_get(st, 2))
+    toml_sections_arr = word_to_int(array_get(st, 3))
+    toml_count = word_to_int(array_get(st, 4))
+    toml_key_heads = word_to_int(array_get(st, 5))
+    toml_key_next = word_to_int(array_get(st, 6))
+    toml_key_buckets = word_to_int(array_get(st, 7))
+    toml_prefix_heads = word_to_int(array_get(st, 8))
+    toml_prefix_names = word_to_int(array_get(st, 9))
+    toml_prefix_next = word_to_int(array_get(st, 10))
+    toml_prefix_buckets = word_to_int(array_get(st, 11))
+    array_release(st)
+}
+
 task toml_set(key: word, val: word) -> void {
-    pilot i = 0
-    repeat until i >= toml_count {
-        pilot k: word = array_get(toml_keys_arr, i)
-        if k == key {
-            array_set(toml_vals_arr, i, val)
-            array_set(toml_types_arr, i, "string")
-            give back
-        }
-        i += 1
+    pilot existing = toml_key_index(key)
+    if existing >= 0 {
+        array_set(toml_vals_arr, existing, val)
+        array_set(toml_types_arr, existing, "string")
+        give back
     }
+    pilot idx = toml_count
     array_push(toml_keys_arr, key)
     array_push(toml_vals_arr, val)
     array_push(toml_types_arr, "string")
     toml_count += 1
+    toml_index_key(key, idx)
 }
 
 task toml_get(key: word) -> word {
-    pilot i = 0
-    repeat until i >= toml_count {
-        pilot k: word = array_get(toml_keys_arr, i)
-        if k == key {
-            give back array_get(toml_vals_arr, i)
-        }
-        i += 1
-    }
+    pilot idx = toml_key_index(key)
+    if idx >= 0 { give back array_get(toml_vals_arr, idx) }
     give back ""
 }
 
 task toml_has(key: word) -> bool {
-    pilot i = 0
-    repeat until i >= toml_count {
-        pilot k: word = array_get(toml_keys_arr, i)
-        if k == key {
-            give back true
-        }
-        i += 1
-    }
-    give back false
+    give back toml_key_index(key) >= 0
 }
 
 task toml_remove_prefix(prefix: word) -> void {
@@ -100,33 +230,43 @@ task toml_remove_prefix(prefix: word) -> void {
         if section != prefix and not section.starts_with(prefix + ".") { array_push(new_sections, section) }
         i += 1
     }
-    array_release(toml_keys_arr)
-    array_release(toml_vals_arr)
-    array_release(toml_types_arr)
-    array_release(toml_sections_arr)
+    toml_release()
     toml_keys_arr = new_keys
     toml_vals_arr = new_vals
     toml_types_arr = new_types
     toml_sections_arr = new_sections
     toml_count = new_count
+    pilot buckets = new_count * 2 + 1
+    if buckets < 67 { buckets = 67 }
+    toml_key_buckets = buckets
+    toml_prefix_buckets = buckets
+    toml_key_heads = array_new()
+    toml_key_next = array_new()
+    toml_prefix_heads = array_new()
+    toml_prefix_names = array_new()
+    toml_prefix_next = array_new()
+    toml_init_heads(toml_key_heads, toml_key_buckets)
+    toml_init_heads(toml_prefix_heads, toml_prefix_buckets)
+    i = 0
+    repeat until i >= new_count {
+        toml_index_key(array_get(new_keys, i), i)
+        i += 1
+    }
 }
 
 -- ===================== LINE EXTRACTION ==============================
 
 task toml_get_line(content: word, start: int) -> word {
-    -- Extract one line from content starting at start, up to \n
-    pilot line = ""
+    -- Extract one line from content starting at start, up to \n (byte 10)
     pilot i = start
     pilot clen = content.length()
     repeat until i >= clen {
-        pilot c: word = content.char_at(i)
-        if c == "\n" {
-            give back line
+        if content.byte_at(i) == 10 {
+            give back content.substring(start, i - start)
         }
-        line = line + c
         i += 1
     }
-    give back line
+    give back content.substring(start, clen - start)
 }
 
 task toml_line_end(content: word, start: int) -> int {
@@ -134,9 +274,9 @@ task toml_line_end(content: word, start: int) -> int {
     pilot i = start
     pilot clen = content.length()
     repeat until i >= clen {
-        pilot c: word = content.char_at(i)
+        pilot b = content.byte_at(i)
         i += 1
-        if c == "\n" {
+        if b == 10 {
             give back i
         }
     }
@@ -164,64 +304,100 @@ task toml_fail(message: word) -> void {
 }
 
 task toml_valid_key(key: word) -> bool {
-    if key == "" or key.starts_with(".") or key.ends_with(".") { give back false }
-    pilot allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-."
+    pilot klen = key.length()
+    if klen == 0 or key.starts_with(".") or key.ends_with(".") { give back false }
     pilot previous_dot = false
     pilot i = 0
-    repeat until i >= key.length() {
-        pilot ch = key.char_at(i)
-        if not allowed.contains(ch) { give back false }
-        if ch == "." and previous_dot { give back false }
-        previous_dot = ch == "."
+    repeat until i >= klen {
+        pilot b = key.byte_at(i)
+        pilot key_ok = (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95 or b == 45 or b == 46
+        if not key_ok { give back false }
+        if b == 46 and previous_dot { give back false }
+        previous_dot = b == 46
         i += 1
     }
     give back true
 }
 
 task toml_strip_comment(line: word) -> word {
-    pilot out = ""
-    pilot quote = ""
+    -- Byte 34='"', 35='#', 39='\'', 92='\\'
+    pilot quote_b = 0
     pilot escaped = false
     pilot i = 0
-    repeat until i >= line.length() {
-        pilot ch = line.char_at(i)
-        if quote == "" {
-            if ch == "#" { give back out.trim() }
-            if ch == "\"" or ch == "'" { quote = ch }
+    pilot n = line.length()
+    repeat until i >= n {
+        pilot b = line.byte_at(i)
+        if quote_b == 0 {
+            if b == 35 { give back line.substring(0, i).trim() }
+            if b == 34 or b == 39 { quote_b = b }
         } else if escaped {
             escaped = false
-        } else if quote == "\"" and ch == "\\" {
+        } else if quote_b == 34 and b == 92 {
             escaped = true
-        } else if ch == quote {
-            quote = ""
+        } else if b == quote_b {
+            quote_b = 0
         }
-        out = out + ch
         i += 1
     }
-    if quote != "" { toml_fail("unterminated quoted value") }
-    give back out.trim()
+    if quote_b != 0 { toml_fail("unterminated quoted value") }
+    give back line.trim()
 }
 
 task toml_unquote(value: word) -> word {
-    pilot out = ""
-    pilot quote = value.char_at(0)
-    pilot escaped = false
+    pilot n = value.length()
+    if n < 2 { toml_fail("unterminated quoted value") give back "" }
+    pilot quote_b = value.byte_at(0)
+    -- Fast path for strings without escapes (literal strings always, basic strings when no backslash)
     pilot i = 1
-    repeat until i >= value.length() {
-        pilot ch = value.char_at(i)
-        if escaped {
-            if ch == "n" { out = out + "\n" } else if ch == "r" { out = out + "\r" } else if ch == "t" { out = out + "\t" } else if ch == "\\" or ch == "\"" { out = out + ch } else { toml_fail("unsupported escape in manifest string") }
-            escaped = false
-        } else if quote == "\"" and ch == "\\" {
-            escaped = true
-        } else if ch == quote {
-            if i != value.length() - 1 { toml_fail("unexpected data after quoted value") }
-            give back out
-        } else {
-            out = out + ch
+    pilot has_escape = false
+    repeat until i >= n {
+        pilot b = value.byte_at(i)
+        if quote_b == 34 and b == 92 {
+            has_escape = true
+            break
+        } else if b == quote_b {
+            if i != n - 1 {
+                toml_fail("unexpected data after quoted value")
+                give back ""
+            }
+            give back value.substring(1, n - 2)
         }
         i += 1
     }
+    if not has_escape {
+        toml_fail("unterminated quoted value")
+        give back ""
+    }
+    pilot wb = word_builder::with_capacity(n)
+    pilot escaped = false
+    pilot seg_start = 1
+    i = 1
+    repeat until i >= n {
+        pilot b = value.byte_at(i)
+        if escaped {
+            if b == 110 { word_builder::append(wb, "\n") }
+            else if b == 114 { word_builder::append(wb, "\r") }
+            else if b == 116 { word_builder::append(wb, "\t") }
+            else if b == 92 { word_builder::append(wb, "\\") }
+            else if b == 34 { word_builder::append(wb, "\"") }
+            else { toml_fail("unsupported escape in manifest string") }
+            seg_start = i + 1
+            escaped = false
+        } else if b == 92 {
+            if i > seg_start { word_builder::append(wb, value.substring(seg_start, i - seg_start)) }
+            escaped = true
+        } else if b == 34 {
+            if i != n - 1 {
+                word_builder::discard(wb)
+                toml_fail("unexpected data after quoted value")
+                give back ""
+            }
+            if i > seg_start { word_builder::append(wb, value.substring(seg_start, i - seg_start)) }
+            give back word_builder::finish(wb)
+        }
+        i += 1
+    }
+    word_builder::discard(wb)
     toml_fail("unterminated quoted value")
     give back ""
 }
@@ -240,24 +416,31 @@ task toml_parse_scalar(value: word) -> word {
     if start == value.length() { toml_fail("invalid decimal value") give back "" }
     pilot i = start
     repeat until i >= value.length() {
-        if not "0123456789".contains(value.char_at(i)) {
+        pilot b = value.byte_at(i)
+        if b < 48 or b > 57 {
             toml_fail("unsupported manifest value; use a quoted string or a flat inline table")
             give back ""
         }
         i += 1
     }
-    if value.length() - start > 1 and value.char_at(start) == "0" { toml_fail("leading zeros in decimal value") }
+    if value.length() - start > 1 and value.byte_at(start) == 48 { toml_fail("leading zeros in decimal value") }
     give back value
 }
 
 task toml_insert(key: word, value: word) -> void {
     if toml_has(key) { toml_fail("duplicate manifest key: " + key) give back }
+    if toml_prefix_has(key) {
+        toml_fail("scalar/table conflict at manifest key: " + key)
+        give back
+    }
     pilot i = 0
-    repeat until i >= toml_count {
-        pilot existing = array_get(toml_keys_arr, i)
-        if existing.starts_with(key + ".") or key.starts_with(existing + ".") {
-            toml_fail("scalar/table conflict at manifest key: " + key)
-            give back
+    pilot klen = key.length()
+    repeat until i >= klen {
+        if key.byte_at(i) == 46 and i > 0 {
+            if toml_has(key.substring(0, i)) {
+                toml_fail("scalar/table conflict at manifest key: " + key)
+                give back
+            }
         }
         i += 1
     }
@@ -267,8 +450,9 @@ task toml_insert(key: word, value: word) -> void {
 
 task toml_find_equals(line: word) -> int {
     pilot i = 0
-    repeat until i >= line.length() {
-        if line.char_at(i) == "=" { give back i }
+    pilot n = line.length()
+    repeat until i >= n {
+        if line.byte_at(i) == 61 { give back i }
         i += 1
     }
     give back 0 - 1
@@ -350,14 +534,22 @@ task toml_extract_section(line: word) -> word {
 }
 
 task toml_parse(content: word) -> bool {
-    toml_clear()
+    pilot clen = content.length()
+    pilot buckets = 67
+    if clen > 20000 { buckets = 2053 }
+    else if clen > 4000 { buckets = 521 }
+    else if clen > 1000 { buckets = 127 }
+    toml_clear_with_buckets(buckets)
     pilot section = ""
     pilot pos = 0
     toml_error_line = 0
-    repeat until pos >= content.length() {
+    repeat until pos >= clen {
         toml_error_line += 1
-        pilot raw = toml_get_line(content, pos)
-        pos = toml_line_end(content, pos)
+        pilot next_pos = toml_line_end(content, pos)
+        pilot raw_end = next_pos
+        if raw_end > pos and content.byte_at(raw_end - 1) == 10 { raw_end -= 1 }
+        pilot raw = content.substring(pos, raw_end - pos)
+        pos = next_pos
         pilot line = toml_strip_comment(raw)
         if toml_error != "" { give back false }
         if line != "" {
@@ -373,14 +565,31 @@ task toml_parse(content: word) -> bool {
 -- metadata. Dotted keys are ordinary TOML and preserve nested table ownership.
 
 task toml_quote(value: word) -> word {
-    pilot out = "\""
+    pilot n = value.length()
+    pilot seg_start = 0
+    pilot wb = 0
     pilot i = 0
-    repeat until i >= value.length() {
-        pilot ch = value.char_at(i)
-        if ch == "\\" { out = out + "\\\\" } else if ch == "\"" { out = out + "\\\"" } else if ch == "\n" { out = out + "\\n" } else if ch == "\r" { out = out + "\\r" } else if ch == "\t" { out = out + "\\t" } else { out = out + ch }
+    repeat until i >= n {
+        pilot b = value.byte_at(i)
+        if b == 92 or b == 34 or b == 10 or b == 13 or b == 9 {
+            if wb == 0 {
+                wb = word_builder::with_capacity(n + 8)
+                word_builder::append(wb, "\"")
+            }
+            if i > seg_start { word_builder::append(wb, value.substring(seg_start, i - seg_start)) }
+            if b == 92 { word_builder::append(wb, "\\\\") }
+            else if b == 34 { word_builder::append(wb, "\\\"") }
+            else if b == 10 { word_builder::append(wb, "\\n") }
+            else if b == 13 { word_builder::append(wb, "\\r") }
+            else { word_builder::append(wb, "\\t") }
+            seg_start = i + 1
+        }
         i += 1
     }
-    give back out + "\""
+    if wb == 0 { give back "\"" + value + "\"" }
+    if n > seg_start { word_builder::append(wb, value.substring(seg_start, n - seg_start)) }
+    word_builder::append(wb, "\"")
+    give back word_builder::finish(wb)
 }
 
 task toml_key_char_rank(ch: word) -> int {
@@ -423,13 +632,16 @@ task toml_render() -> word {
         }
         i += 1
     }
-    pilot out = ""
+    pilot wb = word_builder::new()
     i = 0
     repeat until i >= toml_count {
         pilot item = word_to_int(array_get(order, i))
         pilot value = array_get(toml_vals_arr, item)
         if array_get(toml_types_arr, item) != "bare" { value = toml_quote(value) }
-        out = out + array_get(toml_keys_arr, item) + " = " + value + "\n"
+        word_builder::append(wb, array_get(toml_keys_arr, item))
+        word_builder::append(wb, " = ")
+        word_builder::append(wb, value)
+        word_builder::append(wb, "\n")
         i += 1
     }
     array_release(order)
@@ -445,10 +657,14 @@ task toml_render() -> word {
             if key == section or key.starts_with(section + ".") { populated = true }
             item += 1
         }
-        if not populated { out = out + "[" + section + "]\n" }
+        if not populated {
+            word_builder::append(wb, "[")
+            word_builder::append(wb, section)
+            word_builder::append(wb, "]\n")
+        }
         i += 1
     }
-    give back out
+    give back word_builder::finish(wb)
 }
 
 task toml_write_file(path: word) -> void {
@@ -458,18 +674,15 @@ task toml_write_file(path: word) -> void {
 task toml_extract_dep_name(key: word) -> word {
     -- From "dependencies.muvluv.git" extract "muvluv"
     pilot prefix_len = 13
-    pilot rest = ""
     pilot i = prefix_len
     pilot klen = key.length()
     repeat until i >= klen {
-        pilot c: word = key.char_at(i)
-        if c == "." {
-            give back rest
+        if key.byte_at(i) == 46 {
+            give back key.substring(prefix_len, i - prefix_len)
         }
-        rest = rest + c
         i += 1
     }
-    give back rest
+    give back key.substring(prefix_len, klen - prefix_len)
 }
 
 task toml_arr_contains(arr: int, count: int, item: word) -> bool {

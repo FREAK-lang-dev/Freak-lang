@@ -34,6 +34,9 @@ pilot pb_std_selectors = ""
 pilot pb_surface_keys = 0
 pilot pb_surface_names = 0
 pilot pb_surface_supported = 0
+pilot pb_path_heads = 0
+pilot pb_path_next = 0
+pilot pb_path_buckets = 127
 
 task cli_project_binding_release() -> void {
     tc_diag_labels_clear()
@@ -47,8 +50,9 @@ task cli_project_binding_release() -> void {
         array_release(pb_decl_generated) array_release(pb_decl_stmts)
         array_release(pb_fixed_units) array_release(pb_fixed_names) array_release(pb_locals)
         array_release(pb_surface_keys) array_release(pb_surface_names) array_release(pb_surface_supported)
+        array_release(pb_path_heads) array_release(pb_path_next)
     }
-    pb_units = 0 pb_modules = 0 pb_paths = 0 pb_sources = 0 pb_prefixes = 0 pb_order = 0 pb_colors = 0 pb_import_units = 0 pb_import_names = 0 pb_import_targets = 0 pb_import_symbols = 0 pb_import_nodes = 0 pb_import_modules = 0 pb_import_files = 0 pb_import_lines = 0 pb_import_cols = 0 pb_decl_units = 0 pb_decl_names = 0 pb_decl_kinds = 0 pb_decl_generated = 0 pb_decl_stmts = 0 pb_fixed_units = 0 pb_fixed_names = 0 pb_locals = 0 pb_surface_keys = 0 pb_surface_names = 0 pb_surface_supported = 0
+    pb_units = 0 pb_modules = 0 pb_paths = 0 pb_sources = 0 pb_prefixes = 0 pb_order = 0 pb_colors = 0 pb_import_units = 0 pb_import_names = 0 pb_import_targets = 0 pb_import_symbols = 0 pb_import_nodes = 0 pb_import_modules = 0 pb_import_files = 0 pb_import_lines = 0 pb_import_cols = 0 pb_decl_units = 0 pb_decl_names = 0 pb_decl_kinds = 0 pb_decl_generated = 0 pb_decl_stmts = 0 pb_fixed_units = 0 pb_fixed_names = 0 pb_locals = 0 pb_surface_keys = 0 pb_surface_names = 0 pb_surface_supported = 0 pb_path_heads = 0 pb_path_next = 0
     pb_active = false
 }
 
@@ -63,6 +67,9 @@ task pb_reset() -> void {
     pb_decl_generated = array_new() pb_decl_stmts = array_new()
     pb_fixed_units = array_new() pb_fixed_names = array_new() pb_locals = array_new()
     pb_surface_keys = array_new() pb_surface_names = array_new() pb_surface_supported = array_new()
+    pb_path_heads = array_new() pb_path_next = array_new()
+    pilot neg1 = word_from_int(0 - 1)
+    repeat pb_path_buckets times { array_push(pb_path_heads, neg1) }
     pb_local_count = 0 pb_entry_unit = 0 - 1 pb_active = true
     cli_project_source_error = ""
     pb_std_selectors = ""
@@ -105,7 +112,21 @@ task pb_import_error(index: int, message: word) -> void {
     diag_error_at(message, "", array_get(pb_import_files, index), word_to_int(array_get(pb_import_lines, index)), word_to_int(array_get(pb_import_cols, index)))
 }
 
+task pb_path_bucket(path: word) -> int {
+    pilot h = path.checksum() % pb_path_buckets
+    if h < 0 { h += pb_path_buckets }
+    give back h
+}
+
 task pb_path_unit(path: word) -> int {
+    if pb_path_heads != 0 {
+        pilot entry = word_to_int(array_get(pb_path_heads, pb_path_bucket(path)))
+        repeat until entry < 0 {
+            if array_get(pb_paths, entry) == path { give back entry }
+            entry = word_to_int(array_get(pb_path_next, entry))
+        }
+        give back 0 - 1
+    }
     pilot i = 0
     repeat until i >= array_len(pb_paths) {
         if array_get(pb_paths, i) == path { give back i }
@@ -132,10 +153,14 @@ task pb_add_unit(node: int, module: word, relative: word, path: word, source: wo
         i += 1
     }
     if array_len(pb_units) >= 4096 { pb_fail("package source closure exceeds 4096 modules") give back 0 - 1 }
+    pilot uidx = array_len(pb_units)
     array_push(pb_units, word_from_int(node)) array_push(pb_modules, module)
     array_push(pb_paths, path) array_push(pb_sources, source)
     array_push(pb_prefixes, pb_prefix(node, module)) array_push(pb_colors, "0")
-    give back array_len(pb_units) - 1
+    pilot pbucket = pb_path_bucket(path)
+    array_push(pb_path_next, array_get(pb_path_heads, pbucket))
+    array_set(pb_path_heads, pbucket, word_from_int(uidx))
+    give back uidx
 }
 
 task pb_load_module(node: int, module: word) -> int {
@@ -534,18 +559,27 @@ task cli_project_bind_tokens() -> bool {
     -- Constructors may use an exported alias or a forward declared shape.
     -- Only the recognition predicate is needed during parse; the exact nominal
     -- field registry is rebuilt from bound declarations before type checking.
+    pilot shape_units = array_new()
+    pilot shape_names = array_new()
     pilot i = 0
     repeat until i >= tokens_count - 1 {
-        if pb_kind(i) == TOK_KW and pb_value(i) == "shape" { register_shape(pb_value(i + 1), "") }
+        if pb_kind(i) == TOK_KW and pb_value(i) == "shape" {
+            pilot sname = pb_value(i + 1)
+            register_shape(sname, "")
+            array_push(shape_units, word_from_int(pb_path_unit(array_get(tok_origin_files, i))))
+            array_push(shape_names, sname)
+        }
         i += 1
     }
+    pilot shape_count = array_len(shape_units)
     i = 0
     repeat until i >= array_len(pb_import_names) {
         pilot target = word_to_int(array_get(pb_import_targets, i))
         if target >= 0 or target == 0 - 1 {
+            pilot wanted_sym = array_get(pb_import_symbols, i)
             pilot j = 0
-            repeat until j >= tokens_count - 1 {
-                if pb_value(j) == "shape" and pb_kind(j) == TOK_KW and pb_path_unit(array_get(tok_origin_files, j)) == target and pb_value(j + 1) == array_get(pb_import_symbols, i) {
+            repeat until j >= shape_count {
+                if word_to_int(array_get(shape_units, j)) == target and array_get(shape_names, j) == wanted_sym {
                     register_shape(array_get(pb_import_names, i), "")
                 }
                 j += 1
@@ -561,9 +595,9 @@ task cli_project_bind_tokens() -> bool {
                     pilot symbol = spec.substring(split + 2, spec.length() - split - 2)
                     pilot module = spec.substring(0, split)
                     pilot t = 0
-                    repeat until t >= tokens_count - 1 {
-                        pilot owner = pb_path_unit(array_get(tok_origin_files, t))
-                        if owner >= 0 and word_to_int(array_get(pb_units, owner)) == node and array_get(pb_modules, owner) == module and pb_value(t) == "shape" and pb_kind(t) == TOK_KW and pb_value(t + 1) == symbol {
+                    repeat until t >= shape_count {
+                        pilot owner = word_to_int(array_get(shape_units, t))
+                        if owner >= 0 and word_to_int(array_get(pb_units, owner)) == node and array_get(pb_modules, owner) == module and array_get(shape_names, t) == symbol {
                             register_shape(array_get(pb_import_names, i) + "::" + public, "")
                         }
                         t += 1
@@ -574,6 +608,8 @@ task cli_project_bind_tokens() -> bool {
         }
         i += 1
     }
+    array_release(shape_units)
+    array_release(shape_names)
     give back cli_project_source_error == ""
 }
 
