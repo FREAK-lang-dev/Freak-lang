@@ -706,43 +706,30 @@ task llvm_set_var_type(name: word, vtype: word) -> void {
     llvm_var_types = llvm_var_types + vtype + "|"
 }
 
-task llvm_type_at(types: word, wanted: int) -> word {
-    pilot i = 0
-    pilot idx = 0
-    pilot current = ""
-    repeat until i >= types.length() {
-        pilot c = types.char_at(i)
-        if c == "|" {
-            if idx == wanted { give back current }
-            idx += 1
-            current = ""
-        } else {
-            current = current + c
+-- Names and types are parallel, pipe-terminated ASCII records. Walk them
+-- back from the newest binding without constructing words for skipped entries.
+task llvm_lookup_type(names: word, types: word, name: word) -> word {
+    pilot name_length = name.length()
+    pilot name_end = names.length() - 1
+    pilot type_end = types.length() - 1
+    repeat until name_end < 0 {
+        pilot name_start = name_end - 1
+        repeat until name_start < 0 or names.char_at(name_start) == "|" { name_start -= 1 }
+        pilot type_start = type_end - 1
+        repeat until type_start < 0 or types.char_at(type_start) == "|" { type_start -= 1 }
+        if name_end - name_start - 1 == name_length {
+            pilot offset = 0
+            repeat until offset >= name_length or names.char_at(name_start + 1 + offset) != name.char_at(offset) {
+                offset += 1
+            }
+            if offset == name_length {
+                give back types.substring(type_start + 1, type_end - type_start - 1)
+            }
         }
-        i += 1
+        name_end = name_start
+        type_end = type_start
     }
     give back ""
-}
-
-task llvm_lookup_type(names: word, types: word, name: word) -> word {
-    pilot nlen = names.length()
-    pilot i = 0
-    pilot cur_name = ""
-    pilot idx = 0
-    pilot found = ""
-    repeat until i >= nlen {
-        pilot c = names.char_at(i)
-        if c == "|" {
-            if cur_name == name {
-                -- Keep scanning so the newest same-scope binding wins.
-                found = llvm_type_at(types, idx)
-            }
-            idx += 1
-            cur_name = ""
-        } else { cur_name = cur_name + c }
-        i += 1
-    }
-    give back found
 }
 
 task llvm_get_var_type(name: word) -> word {
@@ -774,45 +761,15 @@ task llvm_shape_name_from_type(vtype: word) -> word {
     give back ""
 }
 
-task llvm_register_task(name: word, ret_type: word) -> void {
-    pilot t = llvm_type_code(ret_type)
-    llvm_task_reg_names = llvm_task_reg_names + name + "|"
-    llvm_task_reg_types = llvm_task_reg_types + t + "|"
-    llvm_task_reg_count += 1
-}
-
 task llvm_get_task_ret_type(name: word) -> word {
-    -- Source-associated names retain the checker's impl provenance. Their
-    -- registry spelling uses underscores, but callers still use Owner::task.
-    pilot associated_entry = tc_associated_callable_entry(name)
-    if associated_entry >= 0 { give back llvm_type_code(array_get(tc_callable_returns, associated_entry)) }
-    pilot nlen = llvm_task_reg_names.length()
-    pilot i = 0
-    pilot cur_name = ""
-    pilot idx = 0
-    repeat until i >= nlen {
-        pilot c = llvm_task_reg_names.char_at(i)
-        if c == "|" {
-            if cur_name == name {
-                pilot ti = 0
-                pilot cur_type = ""
-                pilot tidx = 0
-                pilot tlen = llvm_task_reg_types.length()
-                repeat until ti >= tlen {
-                    pilot tc = llvm_task_reg_types.char_at(ti)
-                    if tc == "|" {
-                        if tidx == idx { give back cur_type }
-                        tidx += 1
-                        cur_type = ""
-                    } else { cur_type = cur_type + tc }
-                    ti += 1
-                }
-            }
-            idx += 1
-            cur_name = ""
-        } else { cur_name = cur_name + c }
-        i += 1
+    -- Associated names require the checker's impl provenance. Ordinary tasks
+    -- and externs use the same checked index without rebuilding a registry.
+    if name.contains("::") {
+        pilot associated = tc_associated_callable_entry(name)
+        if associated >= 0 { give back array_get(llvm_task_return_types, associated) }
     }
+    pilot entry = tc_callable_entry(name)
+    if entry >= 0 { give back array_get(llvm_task_return_types, entry) }
     give back ""
 }
 
@@ -4391,21 +4348,21 @@ task emit_llvm_program() -> void {
 
     pilot top_count = array_len(ast_top_stmts)
 
-    -- Pre-scan: register task return types + externs
+    -- Normalize each checked return once. Resolving a nominal return type
+    -- may scan the shape table, so keep that work out of call-site lowering.
+    llvm_task_return_types = array_new()
+    pilot callable = 0
+    repeat tc_callable_count times {
+        array_push(llvm_task_return_types, llvm_type_code(array_get(tc_callable_returns, callable)))
+        callable += 1
+    }
+
+    -- Register externs for the shared native symbol mapping.
     pilot prescan_i = 0
     repeat top_count times {
-        pilot pid: word = array_get(ast_top_stmts, prescan_i)
-        pilot pk: word = array_get(ast_stmt_kinds, word_to_int(pid))
-        if pk == STMT_TASK {
-            pilot pn: word = array_get(ast_stmt_names, word_to_int(pid))
-            pilot pr: word = array_get(ast_task_returns, word_to_int(pid))
-            llvm_register_task(pn, pr)
-        }
-        if pk == STMT_EXTERN {
-            pilot en: word = array_get(ast_stmt_names, word_to_int(pid))
-            pilot er: word = array_get(ast_task_returns, word_to_int(pid))
-            llvm_register_task(en, er)
-            emt_register_extern(en, er)
+        pilot pid = word_to_int(array_get(ast_top_stmts, prescan_i))
+        if array_get(ast_stmt_kinds, pid) == STMT_EXTERN {
+            emt_register_extern(array_get(ast_stmt_names, pid), array_get(ast_task_returns, pid))
         }
         prescan_i += 1
     }
@@ -4638,6 +4595,8 @@ task emit_llvm_program() -> void {
     ir_end_function()
     llvm_dbg_current_scope_id = 0
     llvm_dbg_current_line = 0
+
+    array_release(llvm_task_return_types)
 
     -- Append string literals at end
     ir_text("")
