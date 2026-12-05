@@ -1,0 +1,17 @@
+-- V3.5's bare extern task names a runtime bridge: ints travel as i64, the
+-- call needs no trust me, and a void result is a statement.
+-- bible: 16
+-- expect: run
+-- stdout: 42
+-- stdout: differ
+
+extern task labs(x: int) -> int
+extern task srand(seed: int) -> void
+extern task freak_os_random_u64() -> int
+
+task main() -> int {
+    srand(7)
+    say labs(0 - 42)
+    if freak_os_random_u64() != freak_os_random_u64() { say "differ" }
+    give back 0
+}
