@@ -193,8 +193,9 @@ pilot v4_module_origins = 0
 pilot v4_module_starts = 0
 pilot v4_module_ends = 0
 pilot v4_module_ready = 0
--- File id of the joined compilation input; module discovery lexes each
--- module file alone under its own id (row + 1).
+-- File id of the joined compilation input. Module discovery lexes each
+-- module file alone under this id plus its row, so the entry (row 0) is
+-- lexed exactly as a one-file build lexes it.
 pilot v4_module_input_file_id = 0
 -- One row per `use` the graph resolved to a module file: the import item's
 -- start offset in the joined input and the module row it names.

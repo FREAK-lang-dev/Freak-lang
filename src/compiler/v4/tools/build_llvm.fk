@@ -51,7 +51,11 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
     pilot errors = 0
     if not v4_build_llvm_modules(path, entry) { give back }
     pilot source = v4_module_graph_input
-    pilot stream = v4_lex_text(0, source)
+    -- One module: the joined input is the entry, already lexed, parsed and
+    -- lowered by discovery under file id 0 and this root mode.
+    pilot reuse: bool = not v4_module_build_active() and v4_module_graph_entry_hir >= 0
+    pilot stream = v4_module_graph_entry_stream
+    if not reuse { stream = v4_lex_text(0, source) }
     say "v4-build-stage=lex diagnostics=" + word_from_int(v4_lex_diag_count(stream))
     pilot diag_stream = 0
     repeat until diag_stream >= v4_lex_diag_count(stream) {
@@ -60,7 +64,8 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         diag_stream += 1
     }
     if v4_build_llvm_abort(errors, "lex") { give back }
-    pilot tree = v4_parse_stream_mode(0, stream, v4_build_llvm_root_mode())
+    pilot tree = v4_module_graph_entry_tree
+    if not reuse { tree = v4_parse_stream_mode(0, stream, v4_build_llvm_root_mode()) }
     say "v4-build-stage=parse diagnostics=" + word_from_int(v4_parse_diag_count(tree))
     pilot diag_tree = 0
     repeat until diag_tree >= v4_parse_diag_count(tree) {
@@ -69,7 +74,8 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         diag_tree += 1
     }
     if v4_build_llvm_abort(errors, "parse") { give back }
-    pilot hir = v4_hir_lower_tree(0, tree)
+    pilot hir = v4_module_graph_entry_hir
+    if not reuse { hir = v4_hir_lower_tree(0, tree) }
     say "v4-build-stage=hir diagnostics=" + word_from_int(v4_hir_diag_count(hir))
     pilot diag_hir = 0
     repeat until diag_hir >= v4_hir_diag_count(hir) {
