@@ -1,0 +1,16 @@
+-- A binary result ends only its own temporary loans: a named loan of g
+-- used after the rewrite still refuses it.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses this rewrite while the value is borrowed
+
+task size(lend w: word) -> int {
+    give back w.length()
+}
+task main() -> int {
+    pilot mut g = "ab"
+    pilot r = lend g
+    pilot m = size(r) + 1
+    g = g + "x"
+    give back m + size(r)
+}

@@ -1,0 +1,15 @@
+-- `say h.m()` with a by-value self method moves h into the call and lends
+-- the word it returns; that loan is of a temporary, not of h.
+-- bible: 4.1
+-- expect: run
+-- stdout: Meiya!
+
+shape H { n: word }
+impl H {
+    task shout(self) -> word { give back self.n + "!" }
+}
+task main() -> int {
+    pilot h = H { n: "Meiya" }
+    say h.shout()
+    give back 0
+}
