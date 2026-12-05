@@ -21136,21 +21136,21 @@ def check_v4_native_packages() -> None:
 # Tier 4 standard library through V4. Each program imports std modules
 # through the module graph and must print exactly what V3.5 prints for the
 # same source (outputs recorded from V3.5 0.16.0 builds of these programs,
-# never from V4). (example, std modules the graph must join, stdout).
+# never from V4). (example, std modules the graph must join, stdout, exit).
 NATIVE_STD_PROGRAMS = (
     ("std_math_native.fk", ("math.fk",), (
-    'abs 42 7 0\n'
-    'clamp 10 0 4\n'
-    'pow 1024 -8 0\n'
-    'max min 42 17 -1\n'
-    'word -9001\n'
-    'sign -1 0 1\n'
-    'gcd 6 6 0\n'
-    'lcm 12 0 15\n'
-    'factorial 1 2432902008176640000 1\n'
-    'fibonacci 1 55 2880067194370816120\n'
-    'even odd 5 6 11\n'
-)),
+        'abs 42 7 0\n'
+        'clamp 10 0 4\n'
+        'pow 1024 -8 0\n'
+        'max min 42 17 -1\n'
+        'word -9001\n'
+        'sign -1 0 1\n'
+        'gcd 6 6 0\n'
+        'lcm 12 0 15\n'
+        'factorial 1 2432902008176640000 1\n'
+        'fibonacci 1 55 2880067194370816120\n'
+        'even odd 5 6 11\n'
+    ), 0),
     ("std_math3d_native.fk", ("math3d.fk",), (
         'vec2 4 6 magnitude 5\n'
         'dot 32\n'
@@ -21166,40 +21166,55 @@ NATIVE_STD_PROGRAMS = (
         'perspective ok -2 -3 -1\n'
         'transform 12 4 6\n'
         'sqrt 1.5 floor -3 ceil 3 pow 1024\n'
-    )),
+    ), 0),
     ("std_text_native.fk", ("convert.fk", "version.fk"), (
-    'apple <<= banana\n'
-    'app <<= apple\n'
-    'same <=>= same\n'
-    'Zebra <<= apple\n'
-    'z <<= é\n'
-    '[padded]\n'
-    '[]\n'
-    'mission / alpha / beta\n'
-    'bb abc abc\n'
-    '============|||\n'
-    'ff 1010 100 -z\n'
-    '-8000000000000000 \n'
-    '7 -1 15\n'
-    '-1234 0 0\n'
-    '255 170 -15 1295\n'
-    'true true false\n'
-    '1.4.2 pre=beta.3 build=build.9\n'
-    '1.4.2-beta.3+build.9 -> 1.4.3 1.5.0 2.0.0\n'
-    '-1 1 0\n'
-    'yes no\n'
-    'yes no no\n'
-    'satisfies 1.5.0 [^1.2.0] yes\n'
-    'satisfies 2.0.0 [^1.2.0] no\n'
-    'satisfies 0.2.5 [^0.2.1] yes\n'
-    'satisfies 0.3.0 [^0.2.1] no\n'
-    'satisfies 2.4.9 [~2.4.0] yes\n'
-    'satisfies 1.9.0 [>=1.0.0 <2.0.0] yes\n'
-    'satisfies 2.0.0 [>=1.0.0 <2.0.0] no\n'
-    'satisfies 0.9.1 [=0.9.1] yes\n'
-    'satisfies 3.0.0 [*] yes\n'
-    'matches yes\n'
-)),
+        'apple <<= banana\n'
+        'app <<= apple\n'
+        'same <=>= same\n'
+        'Zebra <<= apple\n'
+        'z <<= é\n'
+        '[padded]\n'
+        '[]\n'
+        'mission / alpha / beta\n'
+        'bb abc abc\n'
+        '============|||\n'
+        'ff 1010 100 -z\n'
+        '-8000000000000000 \n'
+        '7 -1 15\n'
+        '-1234 0 0\n'
+        '255 170 -15 1295\n'
+        'true true false\n'
+        '1.4.2 pre=beta.3 build=build.9\n'
+        '1.4.2-beta.3+build.9 -> 1.4.3 1.5.0 2.0.0\n'
+        '-1 1 0\n'
+        'yes no\n'
+        'yes no no\n'
+        'satisfies 1.5.0 [^1.2.0] yes\n'
+        'satisfies 2.0.0 [^1.2.0] no\n'
+        'satisfies 0.2.5 [^0.2.1] yes\n'
+        'satisfies 0.3.0 [^0.2.1] no\n'
+        'satisfies 2.4.9 [~2.4.0] yes\n'
+        'satisfies 1.9.0 [>=1.0.0 <2.0.0] yes\n'
+        'satisfies 2.0.0 [>=1.0.0 <2.0.0] no\n'
+        'satisfies 0.9.1 [=0.9.1] yes\n'
+        'satisfies 3.0.0 [*] yes\n'
+        'matches yes\n'
+    ), 0),
+    # The first failing assertion names itself and exits with status 1.
+    ("std_test_native.fk", ("test.fk",), (
+        'three passed\n'
+        'TEST FAILED [callsign] expected "Valkyrie", got "Valkyrie 2"\n'
+    ), 1),
+    # V3.5 time::, process:: and fs:: builtins; ends through process::exit(3).
+    ("std_system_native.fk", (), (
+        'clock yes yes\n'
+        'pid yes\n'
+        'platform yes\n'
+        'unset []\n'
+        'exists yes\n'
+        'delete yes\n'
+        'exists no\n'
+    ), 3),
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
@@ -21211,10 +21226,12 @@ NATIVE_STD_REJECTED = (
      "word intrinsic argument type mismatch|repeated wants int, got word"),
     ("tier4_std_unselected_item", "use std::math::{std_abs}\n\ntask main() -> int {\n    give back std_gcd(4, 6)\n}\n",
      "name of another module is not imported|'std_gcd' belongs to std::math"),
-    ("tier4_std_system_builtin", "task main() -> int {\n    pilot t = time::now_ms()\n    give back 0\n}\n",
-     "V3.5 system builtin is not native in V4 yet|time::now_ms has no V4 contract"),
+    ("tier4_std_system_builtin", "task main() -> int {\n    pilot listing = fs::list_dir(\".\")\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|fs::list_dir has no V4 contract yet"),
     ("tier4_std_math_unknown", "task main() -> int {\n    say math::cbrt(8.0)\n    give back 0\n}\n",
      "V3.5 system builtin is not native in V4 yet|math::cbrt has no V4 contract"),
+    ("tier4_std_sleep_argument", "task main() -> int {\n    time::sleep(\"1\")\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|time_sleep wants int, got word"),
     ("tier4_std_math_arguments", "task main() -> int {\n    say math::pow(2.0)\n    give back 0\n}\n",
      "word intrinsic argument count mismatch|math_pow expects 2 arguments, got 1"),
 )
@@ -21222,7 +21239,7 @@ NATIVE_STD_REJECTED = (
 
 def check_v4_native_std() -> None:
     """Tier 4 std through V4: std modules run with V3.5's exact output; the word surface they need is refused by name elsewhere."""
-    for name, std_files, expected in NATIVE_STD_PROGRAMS:
+    for name, std_files, expected, expected_exit in NATIVE_STD_PROGRAMS:
         source = V4_ROOT / "examples" / name
         stem = "tier4_" + name[:-3]
         executable = RUNTIME_BUILD_ROOT / (stem + (".exe" if sys.platform == "win32" else ".native"))
@@ -21238,7 +21255,7 @@ def check_v4_native_std() -> None:
         if joined != std_files:
             raise RuntimeError(f"V4 std program {name} joined std modules {joined}, expected {std_files}")
         ran = run_with_heartbeat([str(executable)], label=f"V4 std execute: {name}", timeout_seconds=10, memory_limit_mb=128)
-        if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != expected:
+        if ran.returncode != expected_exit or ran.stdout.replace("\r\n", "\n") != expected:
             raise RuntimeError(f"V4 std program {name} printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     for stem, text, reason in NATIVE_STD_REJECTED:
         source = RUNTIME_BUILD_ROOT / f"{stem}.fk"

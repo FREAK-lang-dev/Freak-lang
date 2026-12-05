@@ -1631,11 +1631,20 @@ V3.5 still accepts (`tests/v3_std_library.py` keeps V3.5 honest).
 Native today, with V3.5's exact output (`check_v4_native_std`):
 `std::math` (`examples/std_math_native.fk`), `std::math3d`
 (`examples/std_math3d_native.fk`), `std::convert` and `std::version`
-(`examples/std_text_native.fk`). They rest on V3.5 builtins added as closed
-intrinsics (MIR identities 127 to 140): V3.5's `math::sqrt`, `pow`, `sin`,
-`cos`, `tan`, `floor` and `ceil` (num in, num out, the C library's functions
-in `freak_v4_numeric_runtime.c`) and the word surface (runtime in
-`freak_v4_word_runtime.c`):
+(`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`)
+and V3.5's system builtins (`examples/std_system_native.fk`). They rest on
+V3.5 builtins added as closed intrinsics (MIR identities 127 to 151):
+
+- `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
+  out, the C library's functions (`freak_v4_numeric_runtime.c`).
+- `time::now_ms()`, `time::monotonic_ns()`, `time::sleep(ms)`,
+  `process::pid()`, `process::exit(code)`, `process::platform_name()`,
+  `process::env(name)` (`""` when unset), `fs::write(path, text)`,
+  `fs::append(path, text)`, `fs::exists(path)`, `fs::delete(path)`: the
+  runtime calls V3.5's LLVM backend makes, wrapped in
+  `freak_v4_system_runtime.c` so word results are fresh V4 owners. V4's
+  `fs::read` keeps its `result<word, word>` (V3.5 gives back the word).
+- the word surface (`freak_v4_word_runtime.c`):
 
 | Source | Meaning |
 |---|---|
@@ -1659,8 +1668,7 @@ Not native yet, by module (first V4 error):
 | `std::algorithm` | bare `extern task freak_word_compare`, V3 array handles (`array_new`, bootstrap mode only) |
 | `std::json`, `std::http`, `std::zip` | root `pilot mut` module state (strict root mode refuses it), array handles, `ByteBuffer`, `to_num` |
 | `std::crypto`, `std::tls`, `std::json_document`, `std::http_server` | bare `extern task` and `ByteBuffer` |
-| `std::test` | `process::exit` (see the builtins row) |
-| `fs::`, `time::`, `process::`, `tcp::` builtins | only `fs::read`, `process::arg` and `process::args_count` are typed; the rest are refused in MIR as `V3.5 system builtin is not native in V4 yet` |
+| other `fs::`, `time::`, `process::`, `tcp::`, `math::` builtins | refused in MIR as `V3.5 system builtin is not native in V4 yet` (`fs::list_dir`, `fs::make_dir`, `process::exec`, `process::exec_capture`, `process::set_env`, `process::input`, `tcp::*`, ...) |
 
 `std/math3d.fk` now writes `math3d_mat4`'s sixteen parameters on one line:
 V4 does not continue a task header over several lines yet (parse: `expected
