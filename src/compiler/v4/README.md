@@ -1409,10 +1409,12 @@ import cycles end where they began (bible 17.4). Paths:
 | `use std::m`, `use std::m::{x}` | the file `std.toml` lists for `m` under the std root |
 | `use std::mem`, `use std::ffi` | compiler facades, no file |
 
-`tools/build_llvm.fk` takes the std root as its fifth argument after the
-panic policy and root mode; `build_v4.py` passes `FREAK_HOME/std` when
-FREAK_HOME is set, else this checkout's `std/` (V3.5's `cli_find_std_dir`
-order). A path with no file stays allowed only when the importing file
+`tools/build_llvm.fk` takes the std root as a named `std=<root>` argument
+after the target, so a default build still spells no panic policy or root
+mode (V4 cannot read FREAK_HOME or its own path, so the caller names it);
+`build_v4.py` passes `FREAK_HOME/std` when FREAK_HOME is set, else this
+checkout's `std/` (V3.5's `cli_find_std_dir` order). Without it only the
+`std::mem` and `std::ffi` facades exist. A path with no file stays allowed only when the importing file
 declares file-local `a::` items, as before.
 
 The files are joined into one compilation input, each after one newline,
