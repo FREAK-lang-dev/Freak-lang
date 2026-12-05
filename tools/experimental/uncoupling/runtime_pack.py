@@ -34,7 +34,7 @@ X86_64_TARGET = "x86_64-unknown-linux-gnu"
 X86_64_ABI = "System V AMD64 GNU LP64"
 PHASE1_BASE = "78fa79c1fca71275899ddabf44aef94b59d9764c"
 FREAK_ABI = "freak-v3-abi-1"
-RUNTIME_API = "freak-v3-runtime-api-8"
+RUNTIME_API = "freak-v3-runtime-api-9"
 CODEGEN_CONTRACT = (
     ("llvm", "22.1.8"),
     ("format", "ELF64-LE-AMD64-ET_REL"),
