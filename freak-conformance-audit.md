@@ -807,7 +807,7 @@ completion remain open.
 | Contract | Status | Verdict |
 |---|---|---|
 | `isekai { } bringing back { vars }` parsed | ✅ | ✅ | [freakc/parser.py:1024-1041](freakc/parser.py) |
-| Isekai exports strictly enforced | ❌ | 📖 V4 | currently emitted as nested C scope only |
+| Isekai exports strictly enforced | ⚠️ | ✅ V4 | V3.5 does not accept `isekai`. V4 hides every enclosing local inside the body (named), moves each brought-back name into a new enclosing local, and names an undeclared, duplicated or already-existing export and a give back, break or continue that would leave the body — [src/compiler/v4/examples/isekai_native.fk](src/compiler/v4/examples/isekai_native.fk) in `check_v4_native_isekai` |
 | `eventually { }` parsed | ✅ | ✅ | [freakc/parser.py:1043-1049](freakc/parser.py) |
 | `eventually` deferred execution on scope exit (block end, `give back`, `break`, `continue`) | ✅ | ✅ | V3.5 since 0.16.1, C and LLVM — [tests/v3_eventually.py](tests/v3_eventually.py). V4 lowers the same order natively — [src/compiler/v4/examples/eventually_native.fk](src/compiler/v4/examples/eventually_native.fk) in `check_v4_native_eventually`. The legacy Python `freakc` still runs it inline (`tests/suite/test_eventually.fk`) |
 | `eventually` runs on panic / `process::exit` | ❌ | 📖 V4 |

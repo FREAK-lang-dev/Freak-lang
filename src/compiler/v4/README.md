@@ -1348,6 +1348,26 @@ Evidence: `examples/done_blocks_native.fk` in `check_v4_native_done_blocks`
 (exact output, 2 `NATIVE_DONE_BLOCKS_REJECTED` cases) and two
 `tests/v4_safety` diagnostics cases.
 
+### `isekai` (tier 4)
+
+`isekai { body } bringing back { a, b }` (bible 5.7) starts a fresh world.
+MIR Build lowers the body in its own scope with an isekai window
+(`v4_mir_set_isekai_window`): locals declared before the block are hidden
+from lookups inside its source range, and reading one is `an isekai body
+cannot see x from the world it left`. At the body's closing brace, before
+its own eventually blocks run, each brought-back name moves into a new local
+of the enclosing scope whose definition is its token in the list, so it is
+visible from there on. `bringing back` may be left out. An export the body
+does not declare, a repeated one, one that already exists outside, a list
+that is not a braced name list, and a `give back`, `break` or `continue`
+that would leave the body are named; loops wholly inside the body may break.
+Closure bodies written inside one are their own bodies and see their
+captures as usual.
+
+Evidence: `examples/isekai_native.fk` in `check_v4_native_isekai` (exact
+stdout, valgrind clean, 8 `NATIVE_ISEKAI_REJECTED` cases) and two
+`tests/v4_safety` cases.
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session

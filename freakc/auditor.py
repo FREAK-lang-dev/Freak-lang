@@ -2368,6 +2368,36 @@ def audit_conformance(paths: List[Path]) -> int:
     if done_missing:
         failures.append("done block delimiter contract regressed: " + "; ".join(done_missing))
 
+    # Check 6g: isekai (bible 5.7) is a fresh scope with explicit exports in V4.
+    isekai_missing: List[str] = []
+    isekai_sources = {
+        "bible": (bible, ("Each name brought back moves out of the body",)),
+        "audit": (audit_doc, ("check_v4_native_isekai",)),
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_lower_isekai_stmt", "v4_mir_isekai_bring_back", "'give back' cannot leave an isekai block"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_ISEKAI_EXPECTED", "NATIVE_ISEKAI_REJECTED", "check_v4_native_isekai()"),
+        ),
+    }
+    for label, (source_path, needles) in isekai_sources.items():
+        if not source_path.exists():
+            isekai_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                isekai_missing.append(f"{label}: {needle}")
+    add(
+        "isekai fresh scope",
+        not isekai_missing,
+        "V4 fresh scope + exports + gate" if not isekai_missing else f"{len(isekai_missing)} gap(s)",
+    )
+    if isekai_missing:
+        failures.append("isekai contract regressed: " + "; ".join(isekai_missing))
+
     lite_suite = repo / "tests" / "suite" / "run_tests.py"
     bible_path = repo / "freak-full-bible.md"
     bible_text = (
