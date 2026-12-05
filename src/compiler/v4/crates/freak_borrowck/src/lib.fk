@@ -5231,11 +5231,16 @@ task v4_borrowck_add_place_path(borrow_id: int, result_id: int, mir_id: int, bod
 
 -- A lent literal names no place. Its text is the literal's value (a word
 -- literal "read " reads as read), so it must not become a loan path.
+-- The same holds for a call's owned word result: `say h.m()` lends the
+-- temporary word the call returns, whose text "h.m()" is not a
+-- place, so it must not become a loan path that overlaps h (the call's own
+-- moves and returned loans are collected from the call itself).
 task v4_borrowck_lend_of_literal(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if rvalue_id < 0 { give back false }
     pilot source_id = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
     if source_id < 0 { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, source_id)
+    if kind == v4_mir_rvalue_call { give back v4_mir_rvalue_ty(mir_id, body_id, source_id) == v4_ty_word }
     give back kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_const_int or kind == v4_mir_rvalue_const_float or kind == v4_mir_rvalue_const_bool or kind == v4_mir_rvalue_const_char
 }
 
@@ -5422,7 +5427,19 @@ task v4_borrowck_explicit_loan_holder(mir_id: int, body_id: int, loan_stmt: int,
     if rvalue_id >= 0 and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_call {
         give back "@temporary"
     }
+    -- An arithmetic, comparison or concatenation result is a fresh value
+    -- (`pilot m = g.length() + 1`): a loan its operands took ends with the
+    -- statement, exactly as for a bare call. Unknown shapes stay live.
+    if rvalue_id >= 0 and v4_borrowck_rvalue_is_fresh_binary(mir_id, body_id, rvalue_id) {
+        give back "@temporary"
+    }
     give back ""
+}
+
+task v4_borrowck_rvalue_is_fresh_binary(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_binary { give back false }
+    pilot result_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    give back v4_ty_is_known(result_ty) and not v4_ty_is_lend_type(result_ty)
 }
 
 task v4_borrowck_rvalue_uses_holder(mir_id: int, body_id: int, rvalue_id: int, holder: word) -> bool {
