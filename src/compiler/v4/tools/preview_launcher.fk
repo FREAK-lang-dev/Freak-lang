@@ -14,6 +14,15 @@ pilot mut preview_home = ""
 pilot mut preview_directory = 0
 pilot mut preview_engine = ""
 pilot mut preview_output_existing = false
+-- Per-invocation options. The selected target starts as the host target; the
+-- root mode stays empty for strict (bible 17.4), so the engine call keeps its
+-- historical four-argument shape unless --bootstrap-root asks for V3 scripts.
+pilot mut preview_selected_target = preview_target
+pilot mut preview_opt = "0"
+pilot mut preview_root_mode = ""
+-- Diagnostic rendering reads the user's source once, only to quote it.
+pilot mut preview_source_text = ""
+pilot mut preview_source_loaded = false
 
 task preview_fail(message: word) -> bool {
     if preview_error == "" { preview_error = message }
@@ -160,14 +169,174 @@ task preview_capture(command: int, stage: word, timeout_ms: int, limit: int) -> 
 task preview_module(source: word) -> word {
     pilot command = process::command_new(preview_engine)
     process::command_arg(command, source)
-    process::command_arg(command, preview_target)
+    process::command_arg(command, preview_selected_target)
     process::command_arg(command, "abort")
+    if preview_root_mode != "" { process::command_arg(command, preview_root_mode) }
     pilot output = preview_capture(command, "V4 frontend/codegen", 120000, 33554432)
     if preview_error != "" { give back "" }
     pilot module = preview_protocol_module(output)
-    if preview_protocol_error != "" { if output != "" { say output }
-        preview_fail(preview_protocol_error) }
+    -- Warnings of a successful build and every failure record are rendered;
+    -- the raw protocol lines stay internal to the launcher.
+    pilot summary = preview_render_output(output, source)
+    if preview_protocol_error != "" {
+        if summary != "" { preview_fail(summary) } else {
+            if output != "" { say output }
+            preview_fail(preview_protocol_error)
+        }
+    }
     give back module
+}
+
+-- ---------------------------------------------------------------------
+-- Engine diagnostics. Each record is SEVERITY|FILE@START:END|MESSAGE|HELP
+-- (freak_diag over freak_span) with byte offsets into the one source file.
+-- They render as V3 renders its own: a header, an arrow with
+-- path:line:column, the source line, and carets under the span.
+-- ---------------------------------------------------------------------
+task preview_source_for(source: word) -> word {
+    if not preview_source_loaded {
+        preview_source_loaded = true
+        if fs::exists(source) { preview_source_text = fs::read(source) }
+    }
+    give back preview_source_text
+}
+
+task preview_digits(text: word) -> bool {
+    if text == "" { give back false }
+    pilot mut index = 0
+    repeat until index >= text.length() {
+        if not "0123456789".contains(text.char_at(index)) { give back false }
+        index += 1
+    }
+    give back true
+}
+
+-- Field WANTED of a pipe-separated record; HELP is everything after the third.
+task preview_record_field(record: word, wanted: int) -> word {
+    pilot mut part = 0
+    pilot mut start = 0
+    pilot mut index = 0
+    repeat until index >= record.length() {
+        if record.char_at(index) == "|" and part < 3 {
+            if part == wanted { give back record.substring(start, index - start) }
+            part += 1
+            start = index + 1
+        }
+        index += 1
+    }
+    if part == wanted { give back record.substring(start, record.length() - start) }
+    give back ""
+}
+
+task preview_severity_name(code: word) -> word {
+    if code == "0" { give back "note" }
+    if code == "1" { give back "warning" }
+    if code == "2" { give back "error" }
+    if code == "3" { give back "fatal" }
+    give back ""
+}
+
+task preview_spaces(count: int) -> word {
+    pilot builder = word_builder::with_capacity(count + 1)
+    pilot mut index = 0
+    repeat until index >= count {
+        word_builder::append(builder, " ")
+        index += 1
+    }
+    give back word_builder::finish(builder)
+}
+
+-- Returns false when LINE is not a diagnostic record.
+task preview_render_record(line: word, source: word) -> bool {
+    pilot severity = preview_severity_name(preview_record_field(line, 0))
+    pilot span = preview_record_field(line, 1)
+    pilot message = preview_record_field(line, 2)
+    pilot help = preview_record_field(line, 3)
+    if severity == "" or not line.contains("|") { give back false }
+    pilot mut at = -1
+    pilot mut colon = -1
+    pilot mut index = 0
+    repeat until index >= span.length() {
+        if span.char_at(index) == "@" and at < 0 { at = index }
+        if span.char_at(index) == ":" and at >= 0 and colon < 0 { colon = index }
+        index += 1
+    }
+    if at < 0 or colon < 0 { give back false }
+    pilot start_text = span.substring(at + 1, colon - at - 1)
+    pilot end_text = span.substring(colon + 1, span.length() - colon - 1)
+    if not preview_digits(start_text) or not preview_digits(end_text) { give back false }
+    pilot text = preview_source_for(source)
+    pilot mut start = word_to_int(start_text)
+    if start > text.length() { start = text.length() }
+    pilot mut line_number = 1
+    pilot mut line_start = 0
+    index = 0
+    repeat until index >= start {
+        if text.char_at(index) == "\n" { line_number += 1; line_start = index + 1 }
+        index += 1
+    }
+    pilot mut line_end = line_start
+    repeat until line_end >= text.length() or text.char_at(line_end) == "\n" { line_end += 1 }
+    if line_end > line_start and text.char_at(line_end - 1) == "\r" { line_end -= 1 }
+    pilot mut stop = word_to_int(end_text)
+    if stop > line_end { stop = line_end }
+    pilot mut width = stop - start
+    if width < 1 { width = 1 }
+    pilot number = word_from_int(line_number)
+    pilot gutter = preview_spaces(number.length())
+    say severity + ": " + message
+    say gutter + "--> " + source + ":" + number + ":" + word_from_int(start - line_start + 1)
+    say gutter + " |"
+    say number + " | " + text.substring(line_start, line_end - line_start)
+    pilot caret = word_builder::with_capacity(start - line_start + width + help.length() + 8)
+    word_builder::append(caret, gutter + " | ")
+    index = line_start
+    repeat until index >= start {
+        if text.char_at(index) == "\t" { word_builder::append(caret, "\t") } else { word_builder::append(caret, " ") }
+        index += 1
+    }
+    index = 0
+    repeat until index >= width {
+        word_builder::append(caret, "^")
+        index += 1
+    }
+    if help != "" { word_builder::append(caret, " " + help) }
+    say word_builder::finish(caret)
+    say ""
+    give back true
+}
+
+-- Renders every record before the module marker and returns a one-line
+-- failure summary ("" when the engine reported no error count).
+task preview_render_output(output: word, source: word) -> word {
+    pilot mut index = 0
+    pilot mut errors = ""
+    pilot mut stage = ""
+    pilot mut root_syntax = false
+    repeat until index >= output.length() {
+        pilot mut line = preview_protocol_line(output, index)
+        index += line.length() + 1
+        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        if line == "@@V4-MODULE" { break }
+        if line.starts_with("v4-errors=") { errors = line.substring(10, line.length() - 10) }
+        else if line.starts_with("v4-aborted-after=") { stage = line.substring(17, line.length() - 17) }
+        else if line.starts_with("v4-native-contract-error=") { say "error: " + line.substring(25, line.length() - 25); say "" }
+        else if line.starts_with("v4-source-read-error=") { say "error: cannot read source " + line.substring(21, line.length() - 21); say "" }
+        else if preview_render_record(line, source) {
+            pilot message = preview_record_field(line, 2)
+            if message == "root pilot needs bootstrap mode" or message == "unexpected token at top level" { root_syntax = true }
+        }
+    }
+    if root_syntax and preview_root_mode == "" {
+        say "note: V4 builds use the strict root scope (bible 17.4): only declarations and fixed pilot constants sit at top level."
+        say "      A V3-style script runs root statements; move them into task main(), or pass --bootstrap-root to run them in source order."
+        say ""
+    }
+    if errors == "" or errors == "0" { give back "" }
+    pilot mut noun = " errors"
+    if errors == "1" { noun = " error" }
+    if stage == "" { give back errors + noun + "; no program was produced" }
+    give back errors + noun + " after the " + stage + " stage; no program was produced"
 }
 
 task preview_mkdirs(directory: int, relative: word) -> bool {
@@ -337,7 +506,7 @@ task preview_compile(stage_root: word) -> bool {
     pilot executable = preview_clang()
     if executable == "" { give back false }
     pilot command = process::command_new(executable)
-    process::command_arg(command, "-O0")
+    process::command_arg(command, "-O" + preview_opt)
     process::command_arg(command, "--target=" + preview_target)
     process::command_arg(command, preview_clang_path(preview_join(stage_root, "module.ll")))
     pilot mut index = 0
@@ -410,28 +579,73 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
     give back valid and cleaned
 }
 
+-- Trailing options after the fixed positions. Each may appear once.
+-- --opt=N is the Clang level for build; --target=TRIPLE selects the module
+-- target (native linking stays host-only); --bootstrap-root admits V3-style
+-- root pilots and root statements for this one file.
+task preview_options(command: word, first: int) -> bool {
+    pilot argc = process::args_count()
+    pilot mut index = first
+    pilot mut opt_seen = false
+    pilot mut target_seen = false
+    repeat until index >= argc {
+        pilot option = process::arg(index)
+        if option.starts_with("--opt=") and command == "build" and not opt_seen {
+            preview_opt = option.substring(6, option.length() - 6)
+            if preview_opt != "0" and preview_opt != "1" and preview_opt != "2" and preview_opt != "3" { give back false }
+            opt_seen = true
+        } else if option.starts_with("--target=") and not target_seen {
+            preview_selected_target = option.substring(9, option.length() - 9)
+            if preview_selected_target == "" { give back false }
+            pilot mut char_index = 0
+            repeat until char_index >= preview_selected_target.length() {
+                if not "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-".contains(preview_selected_target.char_at(char_index)) { give back false }
+                char_index += 1
+            }
+            target_seen = true
+        } else if option == "--bootstrap-root" and preview_root_mode == "" {
+            preview_root_mode = "bootstrap"
+        } else {
+            give back false
+        }
+        index += 1
+    }
+    give back true
+}
+
 task preview_main() -> void {
     pilot argc = process::args_count()
     if argc < 2 or process::arg(1) == "--help" {
-        say "FREAK V4 native preview (host target, task main, panic abort)"
+        say "FREAK V4 native preview (task main, panic abort)"
         say "  freak-v4 --version"
-        say "  freak-v4 check SOURCE.fk"
-        say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll"
-        say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY"
+        say "  freak-v4 check SOURCE.fk [--target=TRIPLE] [--bootstrap-root]"
+        say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [--target=TRIPLE] [--bootstrap-root]"
+        say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--bootstrap-root]"
         give back
     }
     pilot command = process::arg(1)
     pilot mut valid = command == "--version" and argc == 2
     pilot mut source = ""
     pilot mut output = ""
-    if command == "check" and argc == 3 { valid = true; source = process::arg(2) }
-    if (command == "emit" or command == "build") and argc == 4 and process::arg(3).starts_with("--output=") {
-        valid = true
+    if command == "check" and argc >= 3 { valid = preview_options(command, 3); source = process::arg(2) }
+    if (command == "emit" or command == "build") and argc >= 4 and process::arg(3).starts_with("--output=") {
+        valid = preview_options(command, 4)
         source = process::arg(2)
         output = process::arg(3).substring(9, process::arg(3).length() - 9)
     }
     if source != "" and not source.to_lower().ends_with(".fk") { valid = false }
     if not valid { say "FREAK V4 preview: invalid arguments; use --help"; process::exit(1) }
+    -- Native linking uses the host runtime and host link libraries only.
+    if command == "build" and preview_selected_target != preview_target {
+        say "FREAK V4 preview: native V4 builds link for the host target " + preview_target + " only; emit LLVM for " + preview_selected_target + " instead"
+        process::exit(1)
+    }
+    -- A byte-verified bundle runs the engine frozen at the bootstrap.lock
+    -- commit, which predates root modes and would ignore the extra argument.
+    if preview_root_mode != "" and preview_locked_source == "byte-verified" {
+        say "FREAK V4 preview: --bootstrap-root needs an unlocked-development V4 bundle; the byte-verified engine predates root modes"
+        process::exit(1)
+    }
     if preview_admit() {
         if command == "--version" {
             say "FREAK V4 native preview"
