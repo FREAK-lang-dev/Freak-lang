@@ -109,7 +109,7 @@ holds per-contract verdicts and triage. When a 🔜 V4 row promotes to
 | §1.13 Modules | ⚠️ Partial — see §6 |
 | §1.14 Variants & aliases | ⚠️ Partial — V4 parses aliases and `variant` declarations through the route-family sum-type representation. Alias targets and route/variant declaration form, ordered case inventory, and payload-field names/types/spans are stored and snapshotted in HIR; TY/editor declaration readers consume these facts without reconstructing tokens. Discriminant evaluation, remaining signature/type families, and MIR bodies retain separately bounded syntax-facing adapters. Payload constructors, exhaustive `when`, alias-backed and alias-nominality diagnostics, recursion checks, import expansion, phantom generic alias erasure, bounded recursive generic walks, and editor/query facts are covered; final backend layout still expands |
 | §1.15 Literals | ⚠️ Partial — fixed-array `[T;N]` literals, repeat-fill `[0; 100]`, numeric suffixes, integer root-constant arithmetic for array lengths, and root-const tuple/list/repeat-fill plus generic shape/route-constructor and const-task-call type inference with constructor-payload and declared-initializer diagnostics work in V4; full const-expression evaluation remains 🔜 V4 |
-| §1.16 Bitwise operators, `0x`/`0b` literals | ⚠️ Partial — V3.5 ships them (0.16.1); V4 is tier 4 work |
+| §1.16 Bitwise operators, `0x`/`0b` literals | ✅ Implemented — V3.5 since 0.16.1; V4 lowers the same operators, compound forms and literals natively (`examples/bitwise_native.fk`), with `\|>` as its loosest operator |
 
 ### 1.1 Variables
 
@@ -872,7 +872,9 @@ pilot first = text.byte_at(0)      -- 0-255, or -1 past the end
   and get a "spelled `and` / `or` / `not`" diagnostic. An infix `|` is
   bitwise OR; closures `|x| => ...` and the pipe `|>` are separate tokens.
 - `0x` / `0b` literals must fit in `int` (largest `0x7FFF_FFFF_FFFF_FFFF`).
-- Status: V3.5 since 0.16.1. V4 tracks the same surface in its tier 4 list.
+- Status: V3.5 since 0.16.1. V4 lowers the same surface natively
+  (`src/compiler/v4/examples/bitwise_native.fk`); the one difference is
+  the pipe's precedence above.
 
 ---
 
@@ -2090,7 +2092,10 @@ int::checked_add(a, b)   -- maybe<int>, overflow-safe
 **V3 conversion implementation:** `int.to_word()`, `num.to_word()`, and
 `bool.to_word()` are implemented with C/LLVM parity, as are the `int <->
 num` cross conversions. The legacy `word_from_int()`, `word_from_bool()`,
-and `format_num()` aliases remain and agree with the methods. The rest of this section (`abs`, `sign`, `clamp`, `pow`, `sqrt`,
+and `format_num()` aliases remain and agree with the methods. V4 lowers
+`.to_num()`, `.to_int()`, `.to_uint()` and `.to_tiny()` between `int`,
+`uint`, `tiny` and `num` natively through its checked numeric runtime (a
+value that does not fit traps), beside the `.to_word()` methods. The rest of this section (`abs`, `sign`, `clamp`, `pow`, `sqrt`,
 `floor`, `ceil`, `round`, `to_word_fmt`, the `is_` predicates, and the
 overflow-safe variants) remains planned. `tests/v3_conversions.py` pins
 the implemented surface.

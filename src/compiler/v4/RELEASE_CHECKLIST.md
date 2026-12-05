@@ -783,18 +783,18 @@ Closures:
 Language surface V3 has:
 
 - [x] **M** `|>` pipe (lowered in tier 1, decision 9)
-- [ ] **M** `eventually` (V3 emits inline; decide inline or true deferred)
+- [ ] **M** `eventually`: decided (open decision 4, closed 2026-12-05): blocks run at scope exit, newest first, as V3.5 does since PR #365. Still refused by name in V4's parser (`eventually blocks are not supported by V4 yet`)
 - [ ] **M** `isekai` blocks
 - [ ] **M** `foreshadow` / `payoff`
 - [ ] **S** `knowing this will hurt,` / `sadly` / `for science,` prefixes
 - [ ] **M** Anime operators `PLUS ULTRA`, `NAKAMA`, `FINAL FORM`, `TSUNDERE` (combined-token lexing open)
-- [ ] **M** Bitwise operators V3.5 gained after 0.16.0: `&`, `|`, `^`, `~`, `<<`, `>>` on int (Rust precedence: shifts below `+`/`-`, then `&`, `^`, `|`, all above comparisons; shift counts use the low six bits; `>>` is arithmetic), `&=` `|=` `^=` `<<=` `>>=`, and `0x` / `0b` integer literals with `_` separators. Infix `|` must not collide with closure pipes or `|>`, and `&&` / `||` keep the 'spelled and / or' diagnostic. V3.5 reference: `tests/v3_v35_language.py` case `bitwise_operators`
+- [x] **M** Bitwise operators V3.5 gained after 0.16.0: `&`, `|`, `^`, `~`, `<<`, `>>` on int (Rust precedence: shifts below `+`/`-`, then `&`, `^`, `|`, all above comparisons; shift counts use the low six bits; `>>` is arithmetic), `&=` `|=` `^=` `<<=` `>>=`, and `0x` / `0b` integer literals with `_` separators. Infix `|` must not collide with closure pipes or `|>`, and `&&` / `||` keep the 'spelled and / or' diagnostic. V3.5 reference: `tests/v3_v35_language.py` case `bitwise_operators`. Native: the lexer reads the operators and compound forms (`>>` stays two `>` tokens, so `List<List<int>>` still closes, and MIR Build reads two touching `>` as one shift); `0x` / `0b` tokens carry their decimal value as V3.5's do; a `|` right after an operand is bitwise OR and any other `|` still opens a closure. MIR Build splits nine Rust-order tiers into the binary kinds `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr` and the unary `BitNot` (int on both sides, int result); codegen emits `and`/`or`/`xor`/`shl`/`ashr` with the count masked to its low six bits, so no shift is poison. `|>` stays V4's loosest operator (`1 | 2 |> f()` pipes the whole OR, bible 1.16). Named: non-int operands (`bitwise operators work on int values`, once, on the operator), malformed and out-of-range radix literals, octal, `&&`, `||`. Evidence: `examples/bitwise_native.fk` (V3.5's `bitwise_operators` and `bitwise_operand_order_and_pipe` lines plus compound list/field writes, closures, sign-keeping shifts; exact output, valgrind clean) in `check_v4_native_bitwise` (masked shifts checked in the module, 12 `NATIVE_BITWISE_REJECTED` cases), `prerelease_tier1_named_diagnostics_smoke` (hex and binary values, `hex-digits`, `hex-range`) and 3 `tests/v4_safety` numeric cases. Documented in the V4 README (Bitwise operators and scalar conversions)
 - [ ] **S** Other V3.5 additions after 0.16.0: `{expr}` interpolation (V4 takes paths only), `word.byte_at(i)`, `word.code()`, `chr(code)`, `word.clone()`, `num.to_fixed(d)`, `io::write` / `io::write_err`, `fs::result_modified_ms`, and the "'x' is a FREAK keyword" diagnostic
 - [ ] **M** Annotations carried to codegen where V3 does
 - [ ] **M** `use module::{items}`, glob imports across files
 - [ ] **M** `launch` visibility in generated symbols
 - [ ] **S** `done` as block terminator in all positions
-- [ ] **M** Scalar conversion methods V3 has: `to_num()`, `to_int()`, `to_word()` on int, num and bool (`int offers no method to_num` today; same on #143); int/bool/num `.to_word()` is implemented, while `.to_num()` and broader `.to_int()` remain open
+- [x] **M** Scalar conversion methods V3 has: `to_num()`, `to_int()`, `to_word()` on int, num and bool (`int offers no method to_num` was #143). Native: `.to_int()`, `.to_uint()`, `.to_tiny()` and `.to_num()` convert between `int`, `uint`, `tiny` and `num` (V3's `int <-> num` cross conversions, bible 7.3) through MIR's `NumConvert` and the checked numeric runtime, so a value that does not fit traps; a conversion to the receiver's own type gives the value back; int/bool/num `.to_word()` was already native. Named as missing methods: `bool.to_int()` / `bool.to_num()` (V3 has neither), `big`, `float` and `float32` `.to_num()`, and `word.to_num()` (bible 7.2's `maybe<num>`, not native yet); arguments and type arguments are refused by name. Evidence: `examples/scalar_conversions_native.fk` (exact output, three trap runs, valgrind clean) in `check_v4_native_scalar_conversions` (7 `NATIVE_SCALAR_CONVERSIONS_REJECTED` cases) and 2 `tests/v4_safety` numeric cases
 
 Modules and packages:
 
@@ -960,7 +960,7 @@ FFI completion (phase C):
 1. Closed for delivery order: Preview first, then V3 replacement (table at the top).
 2. Closed: Word indexing and slicing use character semantics, as the bible specifies.
 3. Closed (2026-10-25): `for each` lends its source, as V3 does; it does not consume it.
-4. `eventually`: inline as V3, or true deferred.
+4. Closed (2026-12-05): `eventually` blocks run at scope exit, newest first, as V3.5 does since PR #365; V4 does the same.
 5. Revive or drop `feat/v4-runtime-core`.
 6. Whether V4 keeps any C backend for compatibility (manifesto says optional).
 7. Which tier 5 features are release blockers and which ship later.
