@@ -1,0 +1,11 @@
+-- A call prefix acknowledges a whole call statement; inside an expression it
+-- is named instead of being read as names.
+-- bible: 5.1
+-- expect: reject parse
+-- error: the for science, prefix goes at the start of a call statement
+-- at: 9:15
+
+task main() -> int {
+    pilot u = for science, 1
+    give back u
+}

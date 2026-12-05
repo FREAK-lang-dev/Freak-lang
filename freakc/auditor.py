@@ -2304,6 +2304,40 @@ def audit_conformance(paths: List[Path]) -> int:
     if eventually_missing:
         failures.append("eventually contract regressed: " + "; ".join(eventually_missing))
 
+    # Check 6e: call prefixes (bible 5.1) start a call statement in V4.
+    prefix_missing: List[str] = []
+    prefix_sources = {
+        "bible": (bible, ("A prefix starts a call statement",)),
+        "audit": (audit_doc, ("check_v4_native_call_prefixes",)),
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_call_prefix_end", "prefix needs a call after it"),
+        ),
+        "V4 parser": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_parse" / "src" / "lib.fk",
+            ("v4_parse_surface_starts_statement", "prefix goes at the start of a call statement"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_CALL_PREFIXES_EXPECTED", "NATIVE_CALL_PREFIXES_REJECTED", "check_v4_native_call_prefixes()"),
+        ),
+    }
+    for label, (source_path, needles) in prefix_sources.items():
+        if not source_path.exists():
+            prefix_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                prefix_missing.append(f"{label}: {needle}")
+    add(
+        "call prefixes",
+        not prefix_missing,
+        "V4 statement prefixes + gate" if not prefix_missing else f"{len(prefix_missing)} gap(s)",
+    )
+    if prefix_missing:
+        failures.append("call prefix contract regressed: " + "; ".join(prefix_missing))
+
     lite_suite = repo / "tests" / "suite" / "run_tests.py"
     bible_path = repo / "freak-full-bible.md"
     bible_text = (
