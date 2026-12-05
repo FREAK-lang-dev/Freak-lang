@@ -1,0 +1,16 @@
+-- Module ops::alpha: helper and cheer are private to it.
+task helper(n: int) -> int {
+    give back n + 10
+}
+
+task cheer() -> int {
+    give back 7
+}
+
+launch task shared(n: int) -> int {
+    give back helper(n) * 3
+}
+
+launch task alpha_run(n: int) -> int {
+    give back helper(n) + cheer()
+}

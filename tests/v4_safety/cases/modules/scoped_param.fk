@@ -1,0 +1,17 @@
+-- A parameter may not reuse a name its module binds to a module-scoped
+-- task: renaming it would merge it with the task.
+-- bible: 17.5
+-- expect: reject resolve
+-- error: local reuses a module-scoped task name|'cheer' names the task mods::squad::cheer in the entry module
+-- at: 11:12
+
+use mods::squad::{cheer}
+use mods::rival::{rival}
+
+task twice(cheer: int) -> int {
+    give back cheer * 2
+}
+
+task main() -> int {
+    give back twice(1) + rival(1)
+}

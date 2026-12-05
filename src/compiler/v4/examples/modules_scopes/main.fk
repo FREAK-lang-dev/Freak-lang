@@ -1,0 +1,34 @@
+-- Module scopes for tasks (checklist "Module graph query; real resolver
+-- beyond file-local"). Every module here declares its own private
+-- `helper`, the entry a local named like a private task of another module,
+-- alpha and beta both launch `shared` (one comes in under another name),
+-- and the entry declares a `std_abs` of its own beside std::math's, which
+-- std_gcd keeps calling. Run by check_v4_native_module_scopes.
+use ops::alpha::{alpha_run, shared as alpha_shared}
+use ops::beta::{beta_run, shared}
+use std::math::{std_gcd}
+
+task helper(n: int) -> int {
+    give back n + 1000
+}
+
+task std_abs(n: int) -> int {
+    give back n + 500
+}
+
+task main() -> int {
+    pilot cheer = 2
+    pilot mine = helper(1)
+    say "entry helper {mine} cheer {cheer}"
+    pilot a = alpha_run(1)
+    say "alpha {a}"
+    pilot b = beta_run(1)
+    say "beta {b}"
+    pilot s = shared(3)
+    pilot t = alpha_shared(3)
+    say "shared {s} alpha shared {t}"
+    pilot g = std_gcd(0 - 12, 18)
+    pilot own = std_abs(0 - 12)
+    say "gcd {g} own abs {own}"
+    give back 0
+}

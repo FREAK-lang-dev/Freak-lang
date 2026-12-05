@@ -1,0 +1,9 @@
+-- Module mods::rival launches a task squad launches too; both get module
+-- scopes (scoped_*.fk cases).
+launch task cheer(n: int) -> int {
+    give back n + 1
+}
+
+launch task rival(n: int) -> int {
+    give back cheer(n) * 2
+}
