@@ -347,3 +347,44 @@ int64_t freak_v4_fs_read_or_empty(int64_t path) {
     freak_v4_word_drop(payload);
     return freak_v4_word_from_bytes(0, 0);
 }
+
+/* ---- V3.5 time::, process:: and fs:: builtins ---- */
+
+extern void freak_llvm_word_release_replaced(int64_t previous, int64_t replacement);
+extern void freak_llvm_process_exit(int64_t code);
+
+/* Copy a V3.5 word answer into a fresh V4 owner and release the answer when
+   the registry owns it (static answers such as platform names are not). */
+static int64_t freak_v4_system_adopt_v35_word(int64_t answer) {
+    if (!answer) return freak_v4_word_from_bytes(0, 0);
+    size_t length = 0;
+    int owned = freak_llvm_word_owned_size(answer, &length) != 0;
+    if (!owned) length = freak_llvm_word_size(answer);
+    int64_t result = freak_v4_word_from_bytes(answer, (int64_t)length);
+    if (owned) freak_llvm_word_release_replaced(answer, 0);
+    return result;
+}
+
+int64_t freak_v4_time_now_ms(void) { return freak_llvm_time_now_ms(); }
+int64_t freak_v4_time_monotonic_ns(void) { return freak_llvm_time_monotonic_ns(); }
+void freak_v4_time_sleep(int64_t milliseconds) { freak_llvm_time_sleep(milliseconds); }
+int64_t freak_v4_process_pid(void) { return freak_llvm_process_pid(); }
+
+void freak_v4_process_exit(int64_t code) {
+    fflush(stdout);
+    fflush(stderr);
+    freak_llvm_process_exit(code);
+}
+
+int64_t freak_v4_process_platform_name(void) {
+    return freak_v4_system_adopt_v35_word(freak_llvm_process_platform_name());
+}
+
+int64_t freak_v4_process_env(int64_t name) {
+    return freak_v4_system_adopt_v35_word(freak_llvm_process_env(name));
+}
+
+void freak_v4_fs_write(int64_t path, int64_t content) { freak_llvm_fs_write_native(path, content); }
+void freak_v4_fs_append(int64_t path, int64_t content) { freak_llvm_fs_append_native(path, content); }
+int64_t freak_v4_fs_exists(int64_t path) { return freak_llvm_fs_exists_native(path) != 0; }
+int64_t freak_v4_fs_delete(int64_t path) { return freak_llvm_fs_delete_native(path) != 0; }

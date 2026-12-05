@@ -34,3 +34,21 @@ void freak_v4_process_shutdown_args(void);
 void freak_v4_fs_read(int64_t path, int64_t *out_is_ok, int64_t *out_payload);
 int64_t freak_v4_fs_read_or_empty(int64_t path);
 int64_t freak_v4_process_arg_or_empty(int64_t index);
+
+/* V3.5's time::, process:: and fs:: builtins over the same runtime calls
+   V3.5's LLVM backend makes, so V4 programs see V3.5's behaviour (fs::write
+   and fs::append end the program with V3.5's message when the file cannot be
+   written; fs::exists and fs::delete answer 1 or 0; process::env gives back
+   "" for an unset name). Word inputs borrow live owned words; word results
+   are fresh owners, also when the V3.5 call answers static storage. */
+int64_t freak_v4_time_now_ms(void);
+int64_t freak_v4_time_monotonic_ns(void);
+void freak_v4_time_sleep(int64_t milliseconds);
+int64_t freak_v4_process_pid(void);
+void freak_v4_process_exit(int64_t code);
+int64_t freak_v4_process_platform_name(void);
+int64_t freak_v4_process_env(int64_t name);
+void freak_v4_fs_write(int64_t path, int64_t content);
+void freak_v4_fs_append(int64_t path, int64_t content);
+int64_t freak_v4_fs_exists(int64_t path);
+int64_t freak_v4_fs_delete(int64_t path);

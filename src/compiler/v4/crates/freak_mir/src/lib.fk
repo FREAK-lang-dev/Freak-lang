@@ -5856,6 +5856,17 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "math_tan" { give back 138 }
     if kind == "math_floor" { give back 139 }
     if kind == "math_ceil" { give back 140 }
+    if kind == "time_now_ms" { give back 141 }
+    if kind == "time_monotonic_ns" { give back 142 }
+    if kind == "time_sleep" { give back 143 }
+    if kind == "process_pid" { give back 144 }
+    if kind == "process_exit" { give back 145 }
+    if kind == "process_platform_name" { give back 146 }
+    if kind == "process_env" { give back 147 }
+    if kind == "fs_write" { give back 148 }
+    if kind == "fs_append" { give back 149 }
+    if kind == "fs_exists" { give back 150 }
+    if kind == "fs_delete" { give back 151 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0

@@ -1,0 +1,30 @@
+-- Tier 4 standard library through V4: V3.5's time::, process:: and fs::
+-- builtins (no `use`, as in V3.5). Output is platform independent and
+-- exactly V3.5's; the program ends through process::exit(3), so nothing after
+-- it runs. fs::read is left out: V4 gives back result<word, word> (bible
+-- 7.5) where V3.5 gives back the word. Run by check_v4_native_std.
+
+task yn(b: bool) -> word {
+    if b { give back "yes" }
+    give back "no"
+}
+
+task main() -> int {
+    pilot started = time::now_ms()
+    pilot before = time::monotonic_ns()
+    time::sleep(2)
+    pilot after = time::monotonic_ns()
+    say "clock " + yn(started > 1700000000000) + " " + yn(after - before >= 1000000)
+    say "pid " + yn(process::pid() > 0)
+    say "platform " + yn(process::platform_name() != "")
+    say "unset [" + process::env("FREAK_V4_STD_UNSET_PROBE") + "]"
+    pilot path = "v4_std_system_probe.txt"
+    fs::write(path, "alpha")
+    fs::append(path, " beta")
+    say "exists " + yn(fs::exists(path))
+    say "delete " + yn(fs::delete(path))
+    say "exists " + yn(fs::exists(path))
+    process::exit(3)
+    say "not reached"
+    give back 0
+}
