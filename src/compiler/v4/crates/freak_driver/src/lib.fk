@@ -811,12 +811,14 @@ pilot v4_module_graph_read_text = ""
 pilot v4_module_graph_std_names = 0
 pilot v4_module_graph_std_files = 0
 pilot v4_module_graph_ready = 0
--- The entry file's stream, tree and HIR from discovery. It is lexed as the
--- joined input's file id, so a one-module build reuses them instead of
--- lexing, parsing and lowering the entry twice.
-pilot v4_module_graph_entry_stream = 0 - 1
-pilot v4_module_graph_entry_tree = 0 - 1
-pilot v4_module_graph_entry_hir = 0 - 1
+-- The joined input's stream, tree and HIR. The build lexes, parses and
+-- lowers the entry itself (file id 0, the joined input's id) and hands
+-- them to discovery; a one-module build keeps them, so the entry is never
+-- lowered twice. A multi-module build lowers the joined input once more
+-- (v4_module_graph_lower_joined).
+pilot v4_module_graph_joined_stream = 0 - 1
+pilot v4_module_graph_joined_tree = 0 - 1
+pilot v4_module_graph_joined_hir = 0 - 1
 
 task v4_module_graph_diag_count() -> int {
     if v4_module_graph_ready == 0 { give back 0 }
@@ -1051,13 +1053,16 @@ task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir
     if target >= 0 { v4_module_import_add(v4_span_start(span), target) }
 }
 
--- Discover and join the build's modules. The answer is the number of
--- graph errors; the joined input is v4_module_graph_input.
-task v4_module_graph_build(entry_path: word, entry_text: word, std_root: word, root_mode: word) -> int {
+-- Discover and join the build's modules. The entry arrives lexed, parsed
+-- and lowered under file id 0 and the build's root mode. The answer is the
+-- number of graph errors; the joined input is v4_module_graph_input and
+-- its stream, tree and HIR are v4_module_graph_joined_* once
+-- v4_module_graph_lower_joined has run.
+task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int, entry_tree: int, entry_hir: int, std_root: word) -> int {
     v4_module_reset()
-    v4_module_graph_entry_stream = 0 - 1
-    v4_module_graph_entry_tree = 0 - 1
-    v4_module_graph_entry_hir = 0 - 1
+    v4_module_graph_joined_stream = entry_stream
+    v4_module_graph_joined_tree = entry_tree
+    v4_module_graph_joined_hir = entry_hir
     if v4_module_graph_ready != 0 {
         array_release(v4_module_graph_texts)
         array_release(v4_module_graph_diags)
@@ -1076,17 +1081,13 @@ task v4_module_graph_build(entry_path: word, entry_text: word, std_root: word, r
     pilot root_dir = v4_module_graph_dir(entry_path)
     pilot module_id = 0
     repeat until module_id >= v4_module_count() {
-        pilot text: word = array_get(v4_module_graph_texts, module_id)
-        pilot mode = v4_parse_mode_strict
-        if module_id == 0 { mode = root_mode }
-        pilot file_id = v4_module_input_file_id + module_id
-        pilot stream = v4_lex_text(file_id, text)
-        pilot tree = v4_parse_stream_mode(file_id, stream, mode)
-        pilot hir = v4_hir_lower_tree(file_id, tree)
-        if module_id == 0 {
-            v4_module_graph_entry_stream = stream
-            v4_module_graph_entry_tree = tree
-            v4_module_graph_entry_hir = hir
+        pilot hir = entry_hir
+        if module_id > 0 {
+            pilot text: word = array_get(v4_module_graph_texts, module_id)
+            pilot file_id = v4_module_input_file_id + module_id
+            pilot stream = v4_lex_text(file_id, text)
+            pilot tree = v4_parse_stream_mode(file_id, stream, v4_parse_mode_strict)
+            hir = v4_hir_lower_tree(file_id, tree)
         }
         if hir >= 0 {
             pilot item_idx = 0
@@ -1100,4 +1101,13 @@ task v4_module_graph_build(entry_path: word, entry_text: word, std_root: word, r
         module_id += 1
     }
     give back array_len(v4_module_graph_diags)
+}
+
+-- Lex, parse and lower the joined input of a multi-module build under file
+-- id 0 and the build's root mode (the entry comes first, so its spans stay).
+task v4_module_graph_lower_joined(root_mode: word) -> void {
+    if not v4_module_build_active() { give back }
+    v4_module_graph_joined_stream = v4_lex_text(0, v4_module_graph_input)
+    v4_module_graph_joined_tree = v4_parse_stream_mode(0, v4_module_graph_joined_stream, root_mode)
+    v4_module_graph_joined_hir = v4_hir_lower_tree(0, v4_module_graph_joined_tree)
 }
