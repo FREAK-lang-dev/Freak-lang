@@ -1312,6 +1312,22 @@ expects from V3.5, plus `eventually if`; valgrind clean) in
 `check_v4_native_eventually` (exact stdout, 7 `NATIVE_EVENTUALLY_REJECTED`
 cases) and three `tests/v4_safety` cases.
 
+### Call prefixes (tier 4)
+
+`knowing this will hurt,` (comma optional), `sadly` and `for science,`
+(bible 5.1) acknowledge a call. At the start of a statement or a when arm
+MIR Build skips the prefix and lowers the call statement after it (`say ...`,
+or an expression statement that is a call, not an assignment), so the call
+runs exactly as it would bare. Before anything else the prefix is `the X
+prefix needs a call after it`; inside an expression the parser names it (`the
+X prefix goes at the start of a call statement`). V3.5 accepts none of them.
+Requiring a prefix on `@nakige` / `@experiment` callers is tier 5.
+
+Evidence: `examples/call_prefixes_native.fk` in `check_v4_native_call_prefixes`
+(exact stdout, 6 `NATIVE_CALL_PREFIXES_REJECTED` cases, valgrind clean),
+three misplaced-prefix modes of `prerelease_tier1_surface_sweep_smoke.fk`
+and two `tests/v4_safety` diagnostics cases.
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session

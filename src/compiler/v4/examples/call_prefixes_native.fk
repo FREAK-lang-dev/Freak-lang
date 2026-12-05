@@ -1,0 +1,31 @@
+-- Tier 4: call prefixes (bible 5.1). `knowing this will hurt,`, `sadly` and
+-- `for science,` acknowledge the call after them at the start of a
+-- statement (a when arm counts) and the call runs as usual. V3.5 does not
+-- accept them; which tasks require one (@nakige, @experiment) is tier 5.
+@nakige
+task sacrifice(name: word) -> void {
+    say "farewell, " + name
+}
+
+@experiment
+task activate(level: int) -> int {
+    give back level * 2
+}
+
+task pick(m: int) -> void {
+    when m {
+        1 -> knowing this will hurt, sacrifice("Sumika")
+        _ -> sadly sacrifice("Meiya")
+    }
+}
+
+task main() {
+    knowing this will hurt, sacrifice("Sumika")
+    sadly sacrifice("Kasumi")
+    for science, activate(3)
+    for science, say activate(4)
+    knowing this will hurt sacrifice("Marimo")
+    pick(1)
+    pick(2)
+    if true { sadly say "inline" }
+}

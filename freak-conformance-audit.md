@@ -758,6 +758,7 @@ completion remain open.
 | `@nakige` parsed; caller must use `knowing this will hurt,` / `sadly` prefix | ⚠️ | 📖 V4 (no caller enforcement) |
 | `@side_character` parsed; death-flag tier monitoring | ⚠️ | 📖 V4 (no flag analysis) |
 | `@experiment` parsed; caller must use `for science,` prefix | ⚠️ | 📖 V4 (no caller enforcement, but `audit-science` lists call sites) |
+| Call prefixes `knowing this will hurt,` / `sadly` / `for science,` before a call statement | ⚠️ | ✅ V4 | V3.5 does not accept them. V4 runs the call after a prefix at the start of a statement or when arm and names a prefix anywhere else or before a non-call — [src/compiler/v4/examples/call_prefixes_native.fk](src/compiler/v4/examples/call_prefixes_native.fk) in `check_v4_native_call_prefixes` |
 | `@classified` redaction with `--clearance=TOP_SECRET` flag | ❌ | 📖 V4 |
 | `@rival(other)` mutual power boost | ❌ | 📖 V4 |
 | `@fixed_fate` removes probability/error possibility | ❌ | 📖 V4 |
