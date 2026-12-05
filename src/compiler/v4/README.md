@@ -1409,6 +1409,19 @@ Evidence: `examples/foreshadow_native.fk` in `check_v4_native_foreshadow`
 (exact stdout, valgrind clean, 5 `NATIVE_FORESHADOW_REJECTED` cases) and two
 `tests/v4_safety` diagnostics cases.
 
+### Annotations in codegen (tier 4)
+
+V3.5 skips every annotation except an extern member's `@link_name("symbol")`,
+the only one it carries to codegen. V4 declares and calls that symbol
+natively (through the usual C ABI wrapper) and keeps item annotations such
+as `@deprecated` and `@protagonist` on tasks. A local binding's annotation,
+which V3.5 skips, stays named (`annotations on local bindings are not
+supported by V4 yet`): its bible meaning (5.1) is tier 5 work.
+
+Evidence: `examples/annotations_native.fk` in `check_v4_native_annotations`
+(exact stdout, the `@abs` declaration and call in the module, valgrind
+clean, 2 `NATIVE_ANNOTATIONS_REJECTED` cases).
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session
