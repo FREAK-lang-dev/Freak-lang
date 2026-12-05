@@ -192,6 +192,11 @@ pilot v4_borrowck_drop_table_skipped_walks = 0
 pilot v4_borrowck_holder_unknown = "@unknown-holder?"
 pilot v4_borrowck_repair_memo_open = 0 - 1
 pilot v4_borrowck_repair_memo_repaired = 0 - 1
+-- The open memo walk's DFS depth and the shallowest gray block its current
+-- subtree revisited (Tarjan's low link): a block answers "t" for good only
+-- when nothing above it was revisited, else it stays unknown.
+pilot v4_borrowck_repair_memo_depth = 0
+pilot v4_borrowck_repair_memo_low = 0
 -- A closure binding shares its spelled path with every same-named local, so
 -- while one closure's move is checked only a write to that binding repairs
 -- it. 0 - 1 when the moved root is not a closure binding.
@@ -4670,8 +4675,10 @@ task v4_borrowck_move_repaired_on_all_paths_seen(borrow_id: int, result_id: int,
     }
 
     pilot key = v4_borrowck_repair_state_key(block_id, start_stmt, repaired)
+    -- A state already on this path closes a cycle; the cycle itself never
+    -- reaches the use, and every way out of it is explored from its first visit.
     if v4_mir_name_list_contains(seen, key) {
-        give back repaired
+        give back true
     }
     seen = v4_mir_name_list_add(seen, key)
 
@@ -4706,13 +4713,15 @@ task v4_borrowck_move_repaired_on_all_paths_seen(borrow_id: int, result_id: int,
 -- of sibling loops costs 2^loops walks. Its answer for a state does not depend
 -- on the path that reached it:
 --   * an open (unrepaired) state is false exactly when some open path from it
---     reaches the use, an invalid block, a repaired state that is false, or a
---     state already on the path. That last case is an open cycle through the
---     state itself, so it is false from every path;
+--     reaches the use, an invalid block or a repaired state that is false. A
+--     state already on the path closes an open cycle; a loop that never
+--     reaches the use (a later sibling loop) leaves the answer to the cycle's
+--     exits, so a revisit answers true;
 --   * a repaired state is false exactly when it reaches an invalid target
 --     without passing the use (revisits answer true).
--- So each block's open answer is memoised (gray while on the walk), and a
--- repaired answer is one breadth-first reach. Scratch is per query.
+-- So each block's open answer is memoised (gray, with its depth, while on the
+-- walk; a true answer only when its subtree revisited nothing above it), and
+-- a repaired answer is one breadth-first reach. Scratch is per query.
 
 -- Scan one block after start_stmt: 0 or 1 when the use is reached unrepaired
 -- or repaired, otherwise 2 or 3 for the state the block leaves.
@@ -4793,11 +4802,22 @@ task v4_borrowck_repair_memo_walk(borrow_id: int, result_id: int, mir_id: int, b
     if block_id >= v4_mir_body_block_count(mir_id, body_id) { give back false }
     if repaired and start_stmt < 0 { give back v4_borrowck_repair_memo_repaired_block(borrow_id, result_id, mir_id, body_id, block_id, move_text, use_stmt, use_block) }
     pilot memo = v4_borrowck_repair_memo_open
+    pilot my_depth = 0
+    pilot outer_low = 0
     if start_stmt < 0 {
         pilot known: word = array_get(memo, block_id)
         if known == "t" { give back true }
-        if known == "f" or known == "g" { give back false }
-        array_set(memo, block_id, "g")
+        if known == "f" { give back false }
+        if known.starts_with("g") {
+            pilot gray_depth = word_to_int(v4_slice(known, 1, known.length()))
+            if gray_depth < v4_borrowck_repair_memo_low { v4_borrowck_repair_memo_low = gray_depth }
+            give back true
+        }
+        v4_borrowck_repair_memo_depth += 1
+        my_depth = v4_borrowck_repair_memo_depth
+        outer_low = v4_borrowck_repair_memo_low
+        v4_borrowck_repair_memo_low = my_depth + 1
+        array_set(memo, block_id, "g" + word_from_int(my_depth))
     }
     pilot outcome = v4_borrowck_repair_scan_block(borrow_id, result_id, mir_id, body_id, block_id, start_stmt, move_text, use_stmt, use_block, repaired)
     pilot answer = true
@@ -4818,7 +4838,17 @@ task v4_borrowck_repair_memo_walk(borrow_id: int, result_id: int, mir_id: int, b
         }
     }
     if start_stmt < 0 {
-        if answer { array_set(memo, block_id, "t") } else { array_set(memo, block_id, "f") }
+        pilot subtree_low = v4_borrowck_repair_memo_low
+        v4_borrowck_repair_memo_depth -= 1
+        v4_borrowck_repair_memo_low = outer_low
+        if subtree_low < outer_low { v4_borrowck_repair_memo_low = subtree_low }
+        if not answer {
+            array_set(memo, block_id, "f")
+        } else if subtree_low >= my_depth {
+            array_set(memo, block_id, "t")
+        } else {
+            array_set(memo, block_id, "u")
+        }
     }
     give back answer
 }
@@ -4850,10 +4880,16 @@ task v4_borrowck_move_repaired_before_use(borrow_id: int, result_id: int, mir_id
     pilot previous_repaired = v4_borrowck_repair_memo_repaired
     v4_borrowck_repair_memo_open = open_memo
     v4_borrowck_repair_memo_repaired = repaired_memo
+    pilot previous_depth = v4_borrowck_repair_memo_depth
+    pilot previous_low = v4_borrowck_repair_memo_low
+    v4_borrowck_repair_memo_depth = 0
+    v4_borrowck_repair_memo_low = block_count + 1
     v4_borrowck_repair_memo_queries += 1
     pilot answer = v4_borrowck_repair_memo_walk(borrow_id, result_id, mir_id, body_id, move_block, move_stmt, move_text, use_stmt, use_block, repaired)
     v4_borrowck_repair_memo_open = previous_open
     v4_borrowck_repair_memo_repaired = previous_repaired
+    v4_borrowck_repair_memo_depth = previous_depth
+    v4_borrowck_repair_memo_low = previous_low
     array_release(repaired_memo)
     array_release(open_memo)
     give back answer
@@ -4869,8 +4905,10 @@ task v4_borrowck_move_repaired_before_use(borrow_id: int, result_id: int, mir_id
 --   * cell "u": not entered unrepaired;
 --   * cell "o": entered unrepaired and has no repair of the move;
 --   * cell "r": entered unrepaired and repairs the move (a terminal state);
---   * cell "g": on the walk (gray); cell block_count is "1" when the region
---     holds an unrepaired cycle, which makes every open answer false.
+--   * cell "g": on the walk (gray). A revisit closes an open cycle, which
+--     changes no answer: a use inside the cycle is found by scanning its
+--     block from the start, and a loop that never reaches the use (a later
+--     sibling loop) is no violation. Cell block_count stays "0" (layout).
 -- The next block_count cells are the move block's reachability row ("1" when
 -- reachable, the move block included), the same answer as block_reaches but
 -- without its row cache, which large error-heavy bodies outgrow.
@@ -4896,12 +4934,7 @@ task v4_borrowck_body_targets_in_range(mir_id: int, body_id: int) -> bool {
 }
 
 task v4_borrowck_move_repair_summary_visit(borrow_id: int, result_id: int, mir_id: int, body_id: int, summary: int, block_id: int, move_text: word) -> void {
-    pilot block_count = v4_mir_body_block_count(mir_id, body_id)
     pilot known: word = array_get(summary, block_id)
-    if known == "g" {
-        array_set(summary, block_count, "1")
-        give back
-    }
     if known != "u" { give back }
     if v4_borrowck_repair_scan_block(borrow_id, result_id, mir_id, body_id, block_id, 0 - 1, move_text, 0 - 1, 0 - 1, false) == 3 {
         array_set(summary, block_id, "r")
@@ -5009,8 +5042,6 @@ task v4_borrowck_move_repaired_before_use_summary(borrow_id: int, result_id: int
     pilot tail = v4_borrowck_repair_scan_block(borrow_id, result_id, mir_id, body_id, move_block, move_stmt, move_text, use_stmt, use_block, repaired)
     if tail == 0 { give back false }
     if tail != 2 { give back true }
-    pilot cycle: word = array_get(summary, block_count)
-    if cycle == "1" { give back false }
     pilot entered: word = array_get(summary, use_block)
     if entered == "u" { give back true }
     pilot at_use = v4_borrowck_repair_scan_block(borrow_id, result_id, mir_id, body_id, use_block, 0 - 1, move_text, use_stmt, use_block, false)
