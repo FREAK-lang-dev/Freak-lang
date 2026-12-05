@@ -1,0 +1,13 @@
+-- A program's own array_get keeps its meaning over the V3.5 builtin.
+-- bible: 7.4
+-- expect: run
+-- stdout: 7
+
+task array_get(handle: int, index: int) -> int {
+    give back handle + index
+}
+
+task main() -> int {
+    say array_get(3, 4)
+    give back 0
+}

@@ -1,0 +1,14 @@
+-- V3.5's List.reserve(n) is a capacity hint; V4 lists grow on push.
+-- bible: 7.4
+-- expect: run
+-- stdout: 3
+
+task main() -> int {
+    pilot mut xs: List<int> = []
+    xs.reserve(8)
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
+    say xs.length()
+    give back 0
+}

@@ -1,0 +1,10 @@
+-- reserve takes an int.
+-- bible: 7.4
+-- expect: reject mir
+-- error: list method argument type mismatch|List<int>.reserve expects int but got word
+
+task main() -> int {
+    pilot mut xs: List<int> = []
+    xs.reserve("8")
+    give back 0
+}
