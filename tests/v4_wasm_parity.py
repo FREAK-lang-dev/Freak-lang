@@ -249,7 +249,7 @@ task main() -> int {
 # fs::read through WASI preopens. Both builds run in the same fixture
 # directory with its absolute path as argument 1; the wasm build is granted
 # "." and that absolute directory, so every outcome (contents, a missing
-# file, a directory, bad UTF-8, a path outside the grant) must match.
+# file, a directory, a FIFO, bad UTF-8, a path outside the grant) must match.
 FS_READ_SOURCE = """task show(path: word) {
     check result fs::read(path) {
         ok(text) -> say "ok " + word_from_int(text.length()) + ": " + text
@@ -267,6 +267,7 @@ task main() -> int {
     show("bad_utf8.txt")
     show("../outside.txt")
     show("")
+    show("fifo")
     check result process::arg(1) {
         ok(dir) -> {
             show(dir + "/sub/inner.txt")
@@ -385,6 +386,11 @@ def write_fixture(work: Path) -> Path:
     for name, data in FS_FIXTURES.items():
         (fixture / name).parent.mkdir(parents=True, exist_ok=True)
         (fixture / name).write_bytes(data)
+    # A FIFO with no writer: fs::read must open it nonblocking and refuse it
+    # as not a regular file instead of hanging (POSIX hosts; elsewhere both
+    # builds report the missing file).
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(fixture / "fifo")
     return fixture
 
 
@@ -486,8 +492,12 @@ def compare(case: dict, node: list[str], fixture: Path | None = None) -> dict:
     cwd, args, grants = None, [], []
     if case["name"] == "wasm_fs_read":
         cwd, args, grants = fixture, [str(fixture)], ["--dir", ".", "--dir", str(fixture)]
-    native = run([str(case["native_bin"]), *args], cwd=cwd)
-    wasm = run([*node, *grants, str(case["wasm"]), *args], cwd=cwd)
+    try:
+        native = run([str(case["native_bin"]), *args], cwd=cwd)
+        wasm = run([*node, *grants, str(case["wasm"]), *args], cwd=cwd)
+    except subprocess.TimeoutExpired as exc:
+        case["fail"] = f"timed out after {exc.timeout} s: {' '.join(map(str, exc.cmd))[:300]}"
+        return case
     expected_stdout = native.stdout
     for line, native_text, wasm_text in WASM_TARGET_LINES.get(case["name"], []):
         lines = expected_stdout.split(b"\n")

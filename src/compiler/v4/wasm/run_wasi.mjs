@@ -15,8 +15,9 @@ const usage = () => {
   exit(2);
 };
 const rest = argv.slice(2);
-const preopens = {};
-const moduleEnv = {};
+// No prototype, so a name like __proto__ is an ordinary entry.
+const preopens = Object.create(null);
+const moduleEnv = Object.create(null);
 while (rest.length && rest[0].startsWith('--')) {
   const flag = rest.shift();
   const value = rest.shift();
