@@ -109,6 +109,80 @@ def position_of(text: str, needle: str, occurrence: int = 0, delta: int = 0) -> 
     return {"line": line, "character": column}
 
 
+def run_signature_help(server: Path) -> None:
+    client = Client([str(server)])
+    init = client.request("initialize", {
+        "capabilities": {}, "initializationOptions": {"compilerDiagnostics": False},
+    })
+    check(init["result"]["capabilities"]["signatureHelpProvider"]["triggerCharacters"] == ["(", ","],
+          "signature help triggers when entering call arguments")
+    client.notify("initialized", {})
+    doc = {"uri": URI}
+    source = """task label(lend name: word, rank: int) -> word { give back name.clone() }
+task sum(first: int, second: int) -> int { give back first + second }
+task ready() -> bool { give back true }
+task both(open: bool, confirmed: bool) -> bool { give back open and confirmed }
+
+task main() -> int {
+    pilot callsign = "Ta,keru"
+    say label(lend callsign, sum(1, 2))
+    say label(rank: 3, name: lend callsign)
+    say both(1 < 2, ready())
+    say both(ready() , true)
+    say ready()
+    say sum(1, 2) |> sum(3)
+    pilot calculate = |x: int| => sum(x, 2)
+    pilot sum = |value: int| => value
+    say sum(4)
+    give back 0
+}
+"""
+    client.notify("textDocument/didOpen", {
+        "textDocument": {**doc, "languageId": "freak", "version": 1, "text": source},
+    })
+
+    def signature(needle: str, delta: int = 0, occurrence: int = 0) -> dict | None:
+        position = position_of(source, needle, occurrence=occurrence, delta=delta)
+        return client.request("textDocument/signatureHelp", {"textDocument": doc, "position": position})["result"]
+
+    try:
+        result = signature("label(lend callsign", delta=len("label("))
+        expected = {
+            "label": "task label(lend name: word, rank: int) -> word",
+            "parameters": [{"label": "lend name: word"}, {"label": "rank: int"}],
+        }
+        check(result == {"activeSignature": 0, "activeParameter": 0, "signatures": [expected]},
+              "signature help reports typed parameters, borrow mode and return type", result)
+        check(signature("sum(1, 2)", delta=len("sum(1, "))["activeParameter"] == 1,
+              "the innermost active call owns its argument hints")
+        outer = signature("sum(1, 2)", delta=len("sum(1, 2)"))
+        check(outer["activeParameter"] == 1 and outer["signatures"] == [expected],
+              "closing a nested call restores the enclosing hint", outer)
+        check(signature("label(rank: 3", delta=len("label(rank: "))["activeParameter"] == 1,
+              "named arguments select the declared parameter even in a different order")
+        check(signature("both(1 < 2, ready()", delta=len("both(1 < 2, "))["activeParameter"] == 1,
+              "a less-than comparison does not hide the next argument")
+        check(signature("both(ready() , true)", delta=len("both("))["activeParameter"] == 0,
+              "a nested callee name still belongs to the enclosing arguments")
+        check(signature("both(ready() , true)", delta=len("both(ready()"))["activeParameter"] == 0,
+              "trailing space after an inner call restores the enclosing hint")
+        check(signature("|> sum(3)", delta=len("|> sum("))["activeParameter"] == 1,
+              "a pipe reserves the first positional parameter even with a call on its left")
+        check(signature("=> sum(x, 2)", delta=len("=> sum(x, ")) is None,
+              "calls inside unpublished closure MIR conservatively omit signature help")
+        zero = signature("say ready()", delta=len("say ready("))
+        check(zero["signatures"] == [{"label": "task ready() -> bool", "parameters": []}]
+              and "activeParameter" not in zero, "parameterless tasks have no active parameter", zero)
+        check(signature("say label") is None and signature("name.clone()", delta=len("name.clone(")) is None,
+              "positions outside arguments and unsupported method calls have no hint")
+        check(signature("say ready()", delta=len("say ready()")) is None,
+              "cursor after a closed call hides its hint")
+        check(signature("say sum(4)", delta=len("say sum(")) is None,
+              "a closure shadowing a task never gets the task's signature")
+    finally:
+        close(client)
+
+
 def check(condition: bool, label: str, detail: object = "") -> None:
     if not condition:
         raise AssertionError(f"{label}: {detail}")
@@ -290,6 +364,7 @@ def main() -> int:
         server = ROOT / "build" / ("freak-lsp.exe" if sys.platform.startswith("win") else "freak-lsp")
     run(server)
     run_worker_recycling(server)
+    run_signature_help(server)
     if compiler is not None:
         run_compiler_checks(server, compiler)
     print("freak-lsp contracts passed")
