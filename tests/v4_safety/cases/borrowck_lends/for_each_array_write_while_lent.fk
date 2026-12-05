@@ -1,0 +1,13 @@
+-- Decision 3 for fixed arrays: the loop lends its array, so writing a slot
+-- of it inside the loop is refused.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya tracks this loan into a later block
+
+task main() -> int {
+    pilot mut xs: [int; 2] = [1, 2]
+    for each x in xs {
+        xs[0] = x
+    }
+    give back xs[0]
+}

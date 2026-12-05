@@ -1,0 +1,14 @@
+-- A word item of a fixed array is a clone: the array keeps its words.
+-- expect: run
+-- stdout: a!
+-- stdout: b!
+-- stdout: b
+
+task main() -> int {
+    pilot ws: [word; 2] = ["a", "b"]
+    for each w in ws {
+        say w + "!"
+    }
+    say ws[1]
+    give back 0
+}
