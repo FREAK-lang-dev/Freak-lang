@@ -375,6 +375,7 @@ task probe_run() -> void {
     probe_layouts("aarch64-unknown-linux-gnu")
     probe_layouts("aarch64-apple-darwin")
     probe_layouts("x86_64-w64-windows-gnu")
+    probe_layouts("wasm32-unknown-wasip1")
     probe_say("live-sessions", word_from_int(freak_lb_live_sessions()))
     probe_say("failures", word_from_int(probe_failures))
 }

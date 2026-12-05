@@ -583,7 +583,7 @@ unaffected.
 - [ ] **M** Two-stage bootstrap: stage 1 is built by the previous compiler and uses the text backend and Clang; stage 2 links LLVM. Clang becomes a build-from-source dependency
 - [ ] **M** Structured module to LLVM module, verified in process. Decision inside the item: builder calls, or a bitcode writer in FREAK
 - [ ] **M** Optimisation pipeline for O0 to O3 through the shim; `--emit-llvm-before-opt` and `--emit-llvm-after-opt`
-- [ ] **M** Object emission through a target machine; sizes, alignments and data layout asked of the target instead of hard-coded. Progress: the bridge emits objects through the session's target machine and answers sizes, alignments and field offsets from its data layout for all four release targets; codegen does not use it yet
+- [ ] **M** Object emission through a target machine; sizes, alignments and data layout asked of the target instead of hard-coded. Progress: the bridge emits objects through the session's target machine and answers sizes, alignments and field offsets from its data layout for all four release targets and `wasm32-unknown-wasip1` (features pinned to the Web lane's `+sign-ext,+mutable-globals`, `Os`/`Oz` pipelines, wasm objects checked by the gate); codegen does not use it yet
 - [ ] **M** Differential gate: text plus Clang against in-process, every native gate program at O0, O2 and O3, plain and sanitized, comparing exit status, stdout and stderr
 - [ ] **M** Measurements from the proposal's section 23, plus compiler binary size per platform; go or no-go recorded here
 

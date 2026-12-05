@@ -169,7 +169,9 @@ running; moving to it is a one-line lock change plus checksums. The lock holds o
 SHA-256 per host archive; `build_llvm_bridge.py` downloads the official
 release archive, checks it, and keeps only the C API headers, `llvm-config`
 and the static libraries (313 MB on Linux x86-64, cached in CI by the lock's
-hash). Only Linux x86-64 is pinned so far.
+hash). The bridge fetches Linux x86-64 only so far; the lock also carries
+the Linux arm64, macOS arm64 and Windows x64 archives the 0.16.0 V3.5
+IRBuilder uses (`tools/irbuilder_cli.py`).
 
 **The bridge** is [`llvm_bridge/freak_llvm_bridge.c`](llvm_bridge/freak_llvm_bridge.c)
 over LLVM's C API; its header states the contract:
@@ -237,6 +239,24 @@ checks its report line for line, finds the names and all 9 bytes in the
 module text, and links each object with a C driver that calls both
 functions and compares the global byte for byte. It is valgrind clean (no
 definite leaks; LLVM keeps 105 KB reachable).
+
+**wasm32** (Web lane, 2026-12-05): the bridge also initialises LLVM's
+WebAssembly target, so a session can be opened for `wasm32-unknown-wasip1`.
+Such a session's target machine is pinned to CPU `mvp` with exactly
+`+sign-ext,+mutable-globals` (`FREAK_LB_WASM_FEATURES`): LLVM 19 and later
+turn on bulk-memory, multivalue, reference types and more for `generic`,
+while the Web lane's runtime objects are built by Clang 18, whose `generic`
+is those two features, and wasm-ld refuses to link objects whose feature
+sets disagree. Relocation is static (wasm has no PIC executable model in
+this lane). The data layout comes from the target machine like every other
+target (`p:32:32`, 16-byte `i128`). `freak_lb_optimize` takes `Os` and `Oz`
+as levels 4 and 5 (`FREAK_LB_OPT_S`, `FREAK_LB_OPT_Z`) because the lane
+builds wasm at `Oz`. The gate reports the wasm32 layout from the V3.5 probe,
+and the V4 probe builds its loop for wasm32, refuses level 6, runs `Oz` and
+emits a wasm object; the gate checks the object's magic, that its
+`target_features` section is exactly those two features, that the function
+is in it, and the module's triple and data layout. The text route stays the
+default wasm route until an in-process route passes `tests/v4_wasm_parity.py`.
 
 First measurement for the size row: the probe, which links only the core,
 pass pipeline, x86-64 and AArch64 libraries, is 65 MB on Linux x86-64

@@ -80,7 +80,10 @@ enum { FREAK_LB_EXTERNAL = 1, FREAK_LB_INTERNAL, FREAK_LB_PRIVATE };
 enum { FREAK_LB_OBJECT = 1, FREAK_LB_ASSEMBLY, FREAK_LB_IR_TEXT };
 
 /* Sessions. triple: canonical target triple. opt: 0..3, used for the target
-   machine's code generation level. */
+   machine's code generation level. A wasm32 triple gets CPU mvp with exactly
+   FREAK_LB_WASM_FEATURES and static relocation, matching the runtime objects
+   the wasm target links against (wasm_target.py). */
+#define FREAK_LB_WASM_FEATURES "+sign-ext,+mutable-globals"
 int64_t freak_lb_session_new(const char* triple, size_t triple_len,
                              const char* name, size_t name_len, int64_t opt);
 int64_t freak_lb_session_release(int64_t session);
@@ -199,7 +202,10 @@ int64_t freak_lb_debug_location(int64_t session, int64_t line, int64_t column);
 
 /* Whole module. */
 int64_t freak_lb_verify(int64_t session);
-int64_t freak_lb_optimize(int64_t session, int64_t level);  /* default<O0..O3> */
+/* Levels 0 to 3 run default<O0..O3>; FREAK_LB_OPT_S and FREAK_LB_OPT_Z run
+   default<Os> and default<Oz> (size, as the wasm text path builds). */
+enum { FREAK_LB_OPT_S = 4, FREAK_LB_OPT_Z = 5 };
+int64_t freak_lb_optimize(int64_t session, int64_t level);
 int64_t freak_lb_emit(int64_t session, int64_t format, const char* path, size_t path_len);
 
 #endif

@@ -66,8 +66,8 @@ static void lb_fatal(const char* reason) {
 static void lb_init(void) {
     if (initialised) return;
     initialised = 1;
-    /* The release targets only (x86-64 and AArch64), so a tool links just
-       those two code generators. */
+    /* The release targets (x86-64 and AArch64) and wasm32 (Web lane), so a
+       tool links just those three code generators. */
     LLVMInitializeX86TargetInfo();
     LLVMInitializeX86Target();
     LLVMInitializeX86TargetMC();
@@ -76,6 +76,10 @@ static void lb_init(void) {
     LLVMInitializeAArch64Target();
     LLVMInitializeAArch64TargetMC();
     LLVMInitializeAArch64AsmPrinter();
+    LLVMInitializeWebAssemblyTargetInfo();
+    LLVMInitializeWebAssemblyTarget();
+    LLVMInitializeWebAssemblyTargetMC();
+    LLVMInitializeWebAssemblyAsmPrinter();
     LLVMInstallFatalErrorHandler(lb_fatal);
 }
 
@@ -200,7 +204,16 @@ int64_t freak_lb_session_new(const char* triple, size_t triple_len, const char* 
         return code;
     }
     static const LLVMCodeGenOptLevel levels[] = { LLVMCodeGenLevelNone, LLVMCodeGenLevelLess, LLVMCodeGenLevelDefault, LLVMCodeGenLevelAggressive };
-    LLVMTargetMachineRef machine = LLVMCreateTargetMachine(target, triple_z, "generic", "", levels[opt], LLVMRelocPIC, LLVMCodeModelDefault);
+    /* wasm32: the runtime objects are built by Clang 18, whose generic CPU
+       is sign-ext and mutable-globals only; LLVM 19 and newer add
+       bulk-memory, multivalue, reference-types and more to generic. Start
+       from mvp (no features) and name exactly those two, so target_features
+       match the runtime and wasm-ld --fatal-warnings stays quiet. Static
+       relocation: PIC on wasm means dynamic linking (GOT imports). */
+    int wasm = strncmp(triple_z, "wasm32", 6) == 0;
+    LLVMTargetMachineRef machine = wasm
+        ? LLVMCreateTargetMachine(target, triple_z, "mvp", FREAK_LB_WASM_FEATURES, levels[opt], LLVMRelocStatic, LLVMCodeModelDefault)
+        : LLVMCreateTargetMachine(target, triple_z, "generic", "", levels[opt], LLVMRelocPIC, LLVMCodeModelDefault);
     if (!machine) { free(triple_z); free(name_z); return fail(NULL, FREAK_LB_E_TARGET, "no target machine for triple", NULL); }
     lb_session* s = &sessions[slot];
     memset(s, 0, sizeof *s);
@@ -1069,10 +1082,10 @@ int64_t freak_lb_verify(int64_t session) {
 
 int64_t freak_lb_optimize(int64_t session, int64_t level) {
     SESSION(session);
-    if (level < 0 || level > 3) return fail(s, FREAK_LB_E_ARGUMENT, "optimisation level must be 0 to 3", NULL);
+    if (level < 0 || level > FREAK_LB_OPT_Z) return fail(s, FREAK_LB_E_ARGUMENT, "optimisation level must be 0 to 3, Os or Oz", NULL);
     int64_t verified = freak_lb_verify(session);
     if (verified) return verified;
-    static const char* pipelines[] = { "default<O0>", "default<O1>", "default<O2>", "default<O3>" };
+    static const char* pipelines[] = { "default<O0>", "default<O1>", "default<O2>", "default<O3>", "default<Os>", "default<Oz>" };
     LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
     LLVMErrorRef error = LLVMRunPasses(s->module, pipelines[level], s->machine, options);
     LLVMDisposePassBuilderOptions(options);
