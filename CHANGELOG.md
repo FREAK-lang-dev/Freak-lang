@@ -64,6 +64,7 @@ Released 2026-12-05. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
   `fs::result_modified_ms`. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
 - `std::http_server` exposes the peer address and supports byte ranges and
   conditional file responses. File streaming uses `sendfile` on macOS and Linux. ([#329](https://github.com/FREAK-lang-dev/Freak-lang/pull/329))
+- `word.clone()` makes an explicit copy of a word. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
 - `say_err` prints a line to stderr, and `io::write` / `io::write_err` print
   without a newline (stdout is flushed), for prompts and progress output. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
 - The V3.5 TLS runtime uses Everest for X25519 and supports TLS 1.3 session
