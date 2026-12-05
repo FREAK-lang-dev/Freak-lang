@@ -12433,7 +12433,7 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
     }
     if v4_mir_find_local_visible_at(mir, body, root, v4_span_start(span)) >= 0 or v4_mir_find_local_visible_at(mir, body, name, v4_span_start(span)) >= 0 { give back -1 }
     if kind == "" and v4_ty_system_builtin_unsupported(v4_mir_ty_id(mir), root, name) {
-        pilot math_kind = v4_ty_math_intrinsic_named_kind(name)
+        pilot math_kind = v4_ty_v35_builtin_named_kind(name)
         if math_kind != "" {
             pilot math_args = v4_mir_lower_word_intrinsic_args(mir, body, stream, math_kind, 0 - 1, opening, last, span)
             give back v4_mir_add_word_intrinsic(mir, body, math_kind, math_args, v4_mir_expr_text(stream, first, last + 1), span)
@@ -12441,7 +12441,7 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
     }
     if kind == "" {
         if v4_ty_system_builtin_unsupported(v4_mir_ty_id(mir), root, name) {
-            v4_mir_add_type_error(mir, span, "V3.5 system builtin is not native in V4 yet", name + " has no V4 contract; V4 types fs::read, process::arg, process::args_count and math::sqrt, pow, sin, cos, tan, floor and ceil")
+            v4_mir_add_type_error(mir, span, "V3.5 system builtin is not native in V4 yet", name + " has no V4 contract yet; see the std section of the V4 README for the V3.5 builtins V4 lowers")
         }
         give back -1
     }

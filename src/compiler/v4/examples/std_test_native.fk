@@ -1,0 +1,15 @@
+-- Tier 4 standard library through V4: std::test. Passing assertions stay
+-- quiet; the first failing one names itself and ends the process with status 1
+-- (process::exit), so nothing after it runs. Output is exactly V3.5's.
+-- Run by check_v4_native_std.
+use std::test::{test_assert, test_assert_int, test_assert_word}
+
+task main() -> int {
+    test_assert("math works", 1 + 1 == 2)
+    test_assert_int("answer", 42, 6 * 7)
+    test_assert_word("concat", "ab", "a" + "b")
+    say "three passed"
+    test_assert_word("callsign", "Valkyrie", "Valkyrie 2")
+    say "not reached"
+    give back 0
+}

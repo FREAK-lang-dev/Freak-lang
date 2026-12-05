@@ -14203,7 +14203,24 @@ task v4_ty_word_intrinsic_known(kind: word) -> bool {
 -- V3.5's freak_word_compare), `trim()` (ASCII whitespace, as V3.5),
 -- `replace(old, new)` and `repeated(count)`.
 task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
-    give back kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "trim" or kind == "replace" or kind == "repeated" or v4_ty_math_intrinsic_kind(kind)
+    give back kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "trim" or kind == "replace" or kind == "repeated" or v4_ty_math_intrinsic_kind(kind) or v4_ty_v35_system_kind(kind)
+}
+
+-- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
+-- process::arg (freak_v4_system_runtime.c calls what V3.5's LLVM backend calls).
+task v4_ty_v35_system_kind(kind: word) -> bool {
+    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete"
+}
+
+-- The closed intrinsic kind V4 gives a V3.5 `root::name(...)` builtin, or "".
+task v4_ty_v35_builtin_named_kind(name: word) -> word {
+    pilot math_kind = v4_ty_math_intrinsic_named_kind(name)
+    if math_kind != "" { give back math_kind }
+    pilot separator = v4_index_of_from(name, ":", 0)
+    if separator <= 0 { give back "" }
+    pilot kind = v4_slice(name, 0, separator) + "_" + v4_slice(name, separator + 2, name.length())
+    if v4_ty_v35_system_kind(kind) { give back kind }
+    give back ""
 }
 
 -- V3.5's math:: builtins (std::math3d uses them): num in, num out, the C
@@ -14290,6 +14307,10 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" { give back v4_ty_bool }
     if kind == "trim" or kind == "replace" or kind == "repeated" { give back v4_ty_word }
     if v4_ty_math_intrinsic_kind(kind) { give back v4_ty_num }
+    if kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "process_pid" { give back v4_ty_int }
+    if kind == "time_sleep" or kind == "process_exit" or kind == "fs_write" or kind == "fs_append" { give back v4_ty_void }
+    if kind == "process_platform_name" or kind == "process_env" { give back v4_ty_word }
+    if kind == "fs_exists" or kind == "fs_delete" { give back v4_ty_bool }
     if kind == "array_new" or kind == "array_len" or kind == "snapshot_lines" or kind == "snapshot_line_count" or kind == "snapshot_field_count" or kind == "checksum" or kind == "byte_length" { give back v4_ty_int }
     if kind == "process_arg_word" or kind == "fs_read_word" or kind == "chr" { give back v4_ty_word }
     if kind == "to_num" { give back v4_ty_num }
@@ -14324,6 +14345,9 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "replace" { give back 3 }
     if kind == "math_pow" { give back 2 }
     if v4_ty_math_intrinsic_kind(kind) { give back 1 }
+    if kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "process_pid" or kind == "process_platform_name" { give back 0 }
+    if kind == "time_sleep" or kind == "process_exit" or kind == "process_env" or kind == "fs_exists" or kind == "fs_delete" { give back 1 }
+    if kind == "fs_write" or kind == "fs_append" { give back 2 }
     if kind == "array_new" { give back 0 }
     if kind == "array_len" or kind == "array_release" or kind == "word_join" { give back 1 }
     if kind == "array_push" or kind == "array_get" { give back 2 }
@@ -14421,6 +14445,15 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     if v4_ty_math_intrinsic_kind(kind) {
         if param_id == 0 { give back v4_ty_num }
         if param_id == 1 and kind == "math_pow" { give back v4_ty_num }
+    }
+    if kind == "time_sleep" or kind == "process_exit" {
+        if param_id == 0 { give back v4_ty_int }
+    }
+    if kind == "process_env" or kind == "fs_exists" or kind == "fs_delete" {
+        if param_id == 0 { give back v4_ty_word }
+    }
+    if kind == "fs_write" or kind == "fs_append" {
+        if param_id == 0 or param_id == 1 { give back v4_ty_word }
     }
     -- Array tickets are ints; stored words are borrowed and copied in.
     if kind == "array_len" or kind == "array_release" or kind == "word_join" {
