@@ -15,6 +15,9 @@ task v4_tier1_surface_body(mode: word) -> word {
     if mode == "sadly" { give back "sadly say 1\n" }
     if mode == "science" { give back "for science, say 1\n" }
     if mode == "knowing" { give back "knowing this will hurt, say 1\n" }
+    if mode == "sadly-misplaced" { give back "pilot u = 1 + sadly 2\n" }
+    if mode == "science-misplaced" { give back "pilot u = for science, 1\n" }
+    if mode == "knowing-misplaced" { give back "say knowing this will hurt, 1\n" }
     if mode == "deus" { give back "deus_ex_machina \"why\" " + open + " say 1 " + close + "\n" }
     if mode == "plus-ultra" { give back "pilot u = PLUS ULTRA 5\n" }
     if mode == "final-form" { give back "pilot u = FINAL FORM 5\n" }
@@ -45,9 +48,11 @@ task v4_tier1_surface_expected(mode: word) -> word {
     if mode == "isekai" { give back "isekai blocks are not supported by V4 yet" }
     if mode == "foreshadow" { give back "foreshadow is not supported by V4 yet" }
     if mode == "payoff" { give back "payoff is not supported by V4 yet" }
-    if mode == "sadly" { give back "the sadly prefix is not supported by V4 yet" }
-    if mode == "science" { give back "the for science, prefix is not supported by V4 yet" }
-    if mode == "knowing" { give back "the knowing this will hurt, prefix is not supported by V4 yet" }
+    -- Call prefixes lower natively at the start of a statement
+    -- (examples/call_prefixes_native.fk); anywhere else they are named.
+    if mode == "sadly-misplaced" { give back "the sadly prefix goes at the start of a call statement" }
+    if mode == "science-misplaced" { give back "the for science, prefix goes at the start of a call statement" }
+    if mode == "knowing-misplaced" { give back "the knowing this will hurt, prefix goes at the start of a call statement" }
     if mode == "deus" { give back "deus_ex_machina blocks are not supported by V4 yet" }
     if mode == "plus-ultra" { give back "the PLUS ULTRA operator is not supported by V4 yet" }
     if mode == "final-form" { give back "the FINAL FORM operator is not supported by V4 yet" }
@@ -63,9 +68,9 @@ task v4_tier1_surface_spelled(mode: word) -> word {
     if mode == "isekai" { give back "isekai" }
     if mode == "foreshadow" { give back "foreshadow" }
     if mode == "payoff" { give back "payoff" }
-    if mode == "sadly" { give back "sadly" }
-    if mode == "science" { give back "for science," }
-    if mode == "knowing" { give back "knowing this will hurt," }
+    if mode == "sadly-misplaced" { give back "sadly" }
+    if mode == "science-misplaced" { give back "for science," }
+    if mode == "knowing-misplaced" { give back "knowing this will hurt," }
     if mode == "deus" { give back "deus_ex_machina" }
     if mode == "plus-ultra" { give back "PLUS ULTRA" }
     if mode == "final-form" { give back "FINAL FORM" }

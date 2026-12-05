@@ -13148,6 +13148,9 @@ EXECUTABLE_SMOKES = [
                        {'argv': ['sadly'], 'expect': ['tier1-surface sadly=passed']},
                        {'argv': ['science'], 'expect': ['tier1-surface science=passed']},
                        {'argv': ['knowing'], 'expect': ['tier1-surface knowing=passed']},
+                       {'argv': ['sadly-misplaced'], 'expect': ['tier1-surface sadly-misplaced=passed']},
+                       {'argv': ['science-misplaced'], 'expect': ['tier1-surface science-misplaced=passed']},
+                       {'argv': ['knowing-misplaced'], 'expect': ['tier1-surface knowing-misplaced=passed']},
                        {'argv': ['deus'], 'expect': ['tier1-surface deus=passed']},
                        {'argv': ['plus-ultra'], 'expect': ['tier1-surface plus-ultra=passed']},
                        {'argv': ['final-form'], 'expect': ['tier1-surface final-form=passed']},
@@ -19867,6 +19870,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_parity_blockers()
     check_v4_native_v35_additions()
     check_v4_native_eventually()
+    check_v4_native_call_prefixes()
 
 
 # V3 parity blockers in native lowering (tier 3, "V3 parity blockers" rows).
@@ -20374,6 +20378,44 @@ def check_v4_native_eventually() -> None:
         raise RuntimeError(f"V4 native eventually printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     rejections = check_v4_native_rejections(NATIVE_EVENTUALLY_REJECTED, "eventually")
     print(f"V4 native eventually: run=exact rejections={rejections}")
+
+
+# Tier 4 row "call prefixes": examples/call_prefixes_native.fk runs each
+# prefixed call once, in statement and when-arm position (bible 5.1).
+NATIVE_CALL_PREFIXES_EXPECTED = (
+    "farewell, Sumika\nfarewell, Kasumi\n8\nfarewell, Marimo\nfarewell, Sumika\nfarewell, Meiya\ninline\n"
+)
+NATIVE_CALL_PREFIXES_REJECTED = (
+    ("tier4_prefix_binding", "task f() -> int { give back 1 }\ntask main() {\n    sadly pilot x = f()\n}\n",
+     "the sadly prefix needs a call after it"),
+    ("tier4_prefix_alone", "task main() {\n    sadly\n}\n", "the sadly prefix needs a call after it"),
+    ("tier4_prefix_assignment", "task f() -> int { give back 1 }\ntask main() {\n    pilot mut x = 0\n    for science, x = f()\n}\n",
+     "the for science, prefix needs a call after it"),
+    ("tier4_prefix_arithmetic", "task main() {\n    knowing this will hurt, 1 + 2\n}\n",
+     "the knowing this will hurt, prefix needs a call after it"),
+    ("tier4_prefix_expression", "task main() {\n    pilot u = for science, 1\n}\n",
+     "the for science, prefix goes at the start of a call statement"),
+    ("tier4_prefix_doubled", "task f() -> void { say 1 }\ntask main() {\n    sadly sadly f()\n}\n",
+     "the sadly prefix goes at the start of a call statement"),
+)
+
+
+def check_v4_native_call_prefixes() -> None:
+    """Tier 4 call prefixes: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "call_prefixes_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_call_prefixes.exe" if sys.platform == "win32" else "tier4_native_call_prefixes.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native call prefixes", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native call prefixes program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native call prefixes execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_CALL_PREFIXES_EXPECTED:
+        raise RuntimeError(f"V4 native call prefixes printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_CALL_PREFIXES_REJECTED, "call prefixes")
+    print(f"V4 native call prefixes: run=exact rejections={rejections}")
 
 
 def check_v4_native_rejections(cases: tuple, label: str) -> int:
