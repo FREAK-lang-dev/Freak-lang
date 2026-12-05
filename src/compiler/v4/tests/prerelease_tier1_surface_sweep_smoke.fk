@@ -44,9 +44,8 @@ task v4_tier1_surface_source(mode: word) -> word {
 task v4_tier1_surface_expected(mode: word) -> word {
     -- eventually lowers natively now (examples/eventually_native.fk): it
     -- parses cleanly like the control modes.
-    -- isekai lowers natively too (examples/isekai_native.fk).
-    if mode == "foreshadow" { give back "foreshadow is not supported by V4 yet" }
-    if mode == "payoff" { give back "payoff is not supported by V4 yet" }
+    -- isekai, foreshadow and payoff lower natively too
+    -- (examples/isekai_native.fk, examples/foreshadow_native.fk).
     -- Call prefixes lower natively at the start of a statement
     -- (examples/call_prefixes_native.fk); anywhere else they are named.
     if mode == "sadly-misplaced" { give back "the sadly prefix goes at the start of a call statement" }
@@ -63,8 +62,6 @@ task v4_tier1_surface_expected(mode: word) -> word {
 }
 
 task v4_tier1_surface_spelled(mode: word) -> word {
-    if mode == "foreshadow" { give back "foreshadow" }
-    if mode == "payoff" { give back "payoff" }
     if mode == "sadly-misplaced" { give back "sadly" }
     if mode == "science-misplaced" { give back "for science," }
     if mode == "knowing-misplaced" { give back "knowing this will hurt," }
