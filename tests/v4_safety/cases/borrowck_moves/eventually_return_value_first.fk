@@ -1,0 +1,29 @@
+-- give back computes its value before the eventually bodies run: a body that
+-- reassigns the binding does not change what the caller gets, and every copy
+-- of the body (one per exit path) owns its own locals.
+-- bible: 5.7
+-- expect: run
+-- stdout: closing first!
+-- stdout: first!
+-- stdout: closing second!
+-- stdout: 7
+-- exit: 0
+
+task pick(early: bool) -> word {
+    pilot mut w = "first" + "!"
+    eventually {
+        pilot note = "closing " + w
+        say note
+        w = "second" + "!"
+    }
+    if early { give back w }
+    w = "second" + "!"
+    give back w
+}
+
+task main() -> int {
+    say pick(true)
+    pilot later = pick(false)
+    say later.length()
+    give back 0
+}

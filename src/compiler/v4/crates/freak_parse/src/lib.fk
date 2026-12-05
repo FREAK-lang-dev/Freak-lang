@@ -2200,10 +2200,7 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
                 v4_parse_add_diag(tree_id, v4_diag_error, v4_lex_token_span(stream_id, name_at), v4_lex_keyword_name_message(name, "binding name"), v4_lex_keyword_name_help(name))
                 idx = name_at
             } else if token_type == v4_tok_keyword {
-                if value == "eventually" {
-                    form = "eventually blocks are"
-                    help = "V3.5 runs eventually blocks when their scope exits, newest first; until V4 lowers them, run the cleanup on each exit path"
-                } else if value == "isekai" {
+                if value == "isekai" {
                     form = "isekai blocks are"
                     help = "declare the values you would bring back with pilot in the enclosing scope"
                 } else if value == "foreshadow" or value == "payoff" {
