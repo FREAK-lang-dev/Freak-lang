@@ -41,7 +41,7 @@ PROBE = V4 / "tools" / "llvm_bridge_probe.fk"
 V4_PROBE = V4 / "tools" / "llvm_bridge_v4_probe.fk"
 BRIDGE_SOURCES = (BRIDGE / "freak_llvm_bridge.c", BRIDGE / "freak_llvm_bridge_v35.c")
 BRIDGE_HEADERS = (BRIDGE / "freak_llvm_bridge.h", BRIDGE / "freak_llvm_bridge_v35.h")
-COMPONENTS = ("core", "analysis", "passes", "target", "x86", "aarch64")
+COMPONENTS = ("core", "analysis", "passes", "target", "x86", "aarch64", "webassembly")
 ROOT_ENV = "FREAK_LLVM_ROOT"
 
 
@@ -223,6 +223,7 @@ PROBE_EXPECTED = [
     "lb-probe layout aarch64-unknown-linux-gnu=size=16 align=8 offset1=8 ptr=8 i128-align=16",
     "lb-probe layout aarch64-apple-darwin=size=16 align=8 offset1=8 ptr=8 i128-align=16",
     "lb-probe layout x86_64-w64-windows-gnu=size=16 align=8 offset1=8 ptr=8 i128-align=16",
+    "lb-probe layout wasm32-unknown-wasip1=size=16 align=8 offset1=8 ptr=4 i128-align=16",
     "lb-probe live-sessions=0",
     "lb-probe failures=0",
 ]
@@ -349,6 +350,10 @@ V4_PROBE_EXPECTED = [
     "lb-v4 object=0",
     "lb-v4 ir=0",
     "lb-v4 refused=released session code -1",
+    "lb-v4 wasm-ptr=4",
+    "lb-v4 refused=unknown optimisation level code -4",
+    "lb-v4 wasm-optimize-oz=0",
+    "lb-v4 wasm-object=0",
     "lb-v4 refused=unknown triple code -6",
     "lb-v4 live-sessions=0",
     "lb-v4 failures=0",
@@ -370,6 +375,61 @@ int main(void) {
 }
 """
 V4_DRIVER_EXPECTED = "triangle 55 0 0\nscaled 240\nbanner 1\n"
+
+
+# What the wasm runtime objects are built with (wasm_target.runtime_objects:
+# Clang 18's generic CPU). The bridge must match them exactly, or wasm-ld
+# --fatal-warnings refuses the link.
+WASM_FEATURES = {"+mutable-globals", "+sign-ext"}
+
+
+def wasm_uleb(data: bytes, at: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, at
+
+
+def wasm_custom_section(data: bytes, wanted: str) -> bytes | None:
+    """The payload of the named custom section of a wasm object, if any."""
+    at = 8
+    while at < len(data):
+        section, at = data[at], at + 1
+        size, at = wasm_uleb(data, at)
+        end = at + size
+        if section == 0:
+            length, name_at = wasm_uleb(data, at)
+            if data[name_at:name_at + length] == wanted.encode():
+                return data[name_at + length:end]
+        at = end
+    return None
+
+
+def check_wasm_object(path: Path, module: str) -> None:
+    """A wasm32 object with exactly the runtime's features and a target data layout."""
+    data = path.read_bytes()
+    if data[:8] != b"\0asm\x01\0\0\0":
+        raise RuntimeError(f"{path} is not a wasm object")
+    payload = wasm_custom_section(data, "target_features")
+    if payload is None:
+        raise RuntimeError(f"{path} has no target_features section")
+    count, at = wasm_uleb(payload, 0)
+    features = set()
+    for _ in range(count):
+        prefix = chr(payload[at])
+        length, at = wasm_uleb(payload, at + 1)
+        features.add(prefix + payload[at:at + length].decode())
+        at += length
+    if features != WASM_FEATURES:
+        raise RuntimeError(f"{path} target_features {sorted(features)}, the runtime objects use {sorted(WASM_FEATURES)}")
+    if b"v4_triangle" not in data:
+        raise RuntimeError(f"{path} does not define v4_triangle")
+    if 'target triple = "wasm32-unknown-wasip1"' not in module or 'target datalayout = "e-m:e-p:32:32' not in module:
+        raise RuntimeError("wasm32 module text lacks its triple or the target's data layout")
 
 
 def check_v4(clang: str, probe: Path) -> None:
@@ -412,7 +472,8 @@ def check_v4(clang: str, probe: Path) -> None:
         missing = [text for text in wanted if text not in module]
         if missing:
             raise RuntimeError(f"V4 LLVM bridge module text at O{level} lacks {missing}")
-        print(f"LLVM bridge: V4 probe O{level} report exact, object links and runs on {triple}")
+        check_wasm_object(out / "v4_probe.wasm.o", (out / "v4_probe.wasm.ll").read_text(encoding="utf-8"))
+        print(f"LLVM bridge: V4 probe O{level} report exact, object links and runs on {triple}; wasm32 object checked")
 
 
 def resolve_root(argument: Path | None) -> Path:

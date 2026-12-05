@@ -86,6 +86,7 @@ task lb_slt() -> int { give back 9 }
 task lb_external() -> int { give back 1 }
 task lb_object() -> int { give back 1 }
 task lb_ir_text() -> int { give back 3 }
+task lb_opt_z() -> int { give back 5 }
 
 task report(key: word, value: word) -> void {
     say "lb-v4 " + key + "=" + value
@@ -164,6 +165,31 @@ task build_scaled(s: int, i64: int, unary: int, triangle: int, size: int) -> int
     give back f
 }
 
+-- The same loop as a wasm32 object, optimised for size (Oz) as the wasm
+-- text path builds; the gate reads its target_features section.
+task wasm_probe(out_dir: word) -> int {
+    pilot s = lb_session_new("wasm32-unknown-wasip1", "freak_bridge_v4_wasm", 2)
+    if s <= 0 {
+        report("failed", "wasm session code " + word_from_int(s))
+        give back 1
+    }
+    pilot mut failures: int = 0
+    pilot i64 = freak_lb_type_int(s, 64)
+    pilot unary = fn_type(s, i64, 1, i64)
+    failures += need("wasm triangle", build_triangle(s, i64, unary))
+    report("wasm-ptr", word_from_int(freak_lb_type_size(s, freak_lb_type_ptr(s))))
+    failures += refuse("unknown optimisation level", freak_lb_optimize(s, lb_opt_z() + 1), -4)
+    pilot optimized = freak_lb_optimize(s, lb_opt_z())
+    failures += need("wasm optimize", optimized)
+    report("wasm-optimize-oz", word_from_int(optimized))
+    pilot object = lb_emit(s, lb_object(), out_dir + "/v4_probe.wasm.o")
+    failures += need("wasm object", object)
+    report("wasm-object", word_from_int(object))
+    failures += need("wasm ir", lb_emit(s, lb_ir_text(), out_dir + "/v4_probe.wasm.ll"))
+    failures += need("wasm release", freak_lb_session_release(s))
+    give back failures
+}
+
 task probe(out_dir: word, triple: word, opt: int) -> int {
     report("llvm-major", word_from_int(freak_lb_llvm_major()))
     pilot module_name = "freak_bridge_v4_probe"
@@ -217,6 +243,8 @@ task probe(out_dir: word, triple: word, opt: int) -> int {
     report("ir", word_from_int(ir))
     failures += need("release", freak_lb_session_release(s))
     failures += refuse("released session", freak_lb_type_int(s, 64), -1)
+
+    failures += wasm_probe(out_dir)
 
     pilot bad_triple = "freak-unknown-triple"
     failures += refuse("unknown triple", lb_session_new(bad_triple, "x", 0), -6)
