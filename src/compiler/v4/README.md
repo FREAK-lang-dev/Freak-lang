@@ -1636,13 +1636,18 @@ and V3.5's system builtins (`examples/std_system_native.fk`). They rest on
 V3.5 builtins added as closed intrinsics (MIR identities 127 to 151):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
-  out, the C library's functions (`freak_v4_numeric_runtime.c`).
+  out, the C library's functions (`freak_v4_system_runtime.c`). Native
+  targets only: wasm32 has no libm yet, so a wasm build that calls one
+  fails at link (`std_math3d_native` is pinned in `tests/v4_wasm_parity.py`).
 - `time::now_ms()`, `time::monotonic_ns()`, `time::sleep(ms)`,
   `process::pid()`, `process::exit(code)`, `process::platform_name()`,
   `process::env(name)` (`""` when unset), `fs::write(path, text)`,
   `fs::append(path, text)`, `fs::exists(path)`, `fs::delete(path)`: the
   runtime calls V3.5's LLVM backend makes, wrapped in
-  `freak_v4_system_runtime.c` so word results are fresh V4 owners. V4's
+  `freak_v4_system_runtime.c` so word results are fresh V4 owners. On
+  wasm32 only `process::exit` links (through the WASI layer's `exit`); the
+  others fail at link until the Web lane adds a WASI clock and file layer
+  (`std_system_native` is pinned in `tests/v4_wasm_parity.py`). V4's
   `fs::read` keeps its `result<word, word>` (V3.5 gives back the word).
 - the word surface (`freak_v4_word_runtime.c`):
 
