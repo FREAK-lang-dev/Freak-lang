@@ -193,6 +193,26 @@ def stale_rows(programs: list[Program], checklist: str) -> list[str]:
     return stale
 
 
+def runtime_tree_mtime(root: Path) -> float:
+    """Newest modification time of any file under the runtime tree."""
+    return max(path.stat().st_mtime for path in root.rglob("*") if path.is_file())
+
+
+def object_is_stale(obj: Path, newest_input: float) -> bool:
+    return not obj.exists() or obj.stat().st_mtime < newest_input
+
+
+def record_compiler_exit(compiled: run_safety.Compiled, returncode: int,
+                         stderr: str) -> run_safety.Compiled:
+    """A nonzero compiler exit is a crash even when a module was emitted,
+    as build_v4.emit_module() treats it."""
+    if returncode != 0:
+        if not (compiled.aborted_after or "").startswith("crash"):
+            compiled.aborted_after = f"crash(exit={returncode})"
+        compiled.raw += stderr
+    return compiled
+
+
 def classify_compile(compiled: run_safety.Compiled) -> str | None:
     """The failure kind of a V4 compile, or None when it produced a module."""
     if compiled.aborted_after and compiled.aborted_after.startswith("crash"):
@@ -251,10 +271,13 @@ class Runner:
         from freakc.v4_native_runtime import SOURCE_NAMES
         out_dir = WORK_ROOT / "runtime"
         out_dir.mkdir(parents=True, exist_ok=True)
+        # Runtime sources include headers and *.inc implementations, so a cached
+        # object is stale when anything under the runtime tree is newer than it.
+        newest_input = runtime_tree_mtime(RUNTIME_ROOT)
         for name in SOURCE_NAMES:
-            source = RUNTIME_ROOT / name
             obj = out_dir / (Path(name).stem + ".o")
-            if not obj.exists() or obj.stat().st_mtime < source.stat().st_mtime:
+            source = RUNTIME_ROOT / name
+            if object_is_stale(obj, newest_input):
                 subprocess.run([self.clang, "-w", LINK_OPT, "-c", str(source), f"-I{RUNTIME_ROOT}",
                                 "-o", str(obj)], check=True)
             self.objects.append(obj)
@@ -266,11 +289,8 @@ class Runner:
             command += ["unwind", self.root_mode]
         proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=self.timeout)
-        compiled = run_safety.parse_compiler_output(proc.stdout)
-        if proc.returncode != 0 and compiled.module is None:
-            compiled.aborted_after = compiled.aborted_after or f"crash(exit={proc.returncode})"
-            compiled.raw += proc.stderr
-        return compiled
+        return record_compiler_exit(run_safety.parse_compiler_output(proc.stdout),
+                                    proc.returncode, proc.stderr)
 
     def judge(self, program: Program) -> tuple[str | None, str]:
         """(failure kind or None, detail)."""
