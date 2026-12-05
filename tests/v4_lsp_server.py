@@ -22,6 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 URI = "file:///workspace/lsp_demo.fk"
+# Allow for cold launcher startup on CI. The version probe does no project analysis.
+LAUNCHER_VERSION_TIMEOUT_SECONDS = 15
 
 SOURCE = """shape Pilot {
     name: word
@@ -421,7 +423,9 @@ def run_compiler_checks(server: Path, compiler: Path) -> None:
 def run_launcher(launcher: Path) -> None:
     expected = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     command = [str(launcher), "lsp"]
-    version = subprocess.check_output([*command, "--version"], text=True, timeout=15).strip()
+    version = subprocess.check_output(
+        [*command, "--version"], text=True, timeout=LAUNCHER_VERSION_TIMEOUT_SECONDS
+    ).strip()
     check(version == f"freak-lsp {expected}", "the bundled server reports the release version", version)
     client = Client(command)
     try:
