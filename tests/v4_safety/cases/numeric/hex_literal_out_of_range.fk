@@ -1,0 +1,11 @@
+-- 0x / 0b literals must fit in int (largest 0x7FFF_FFFF_FFFF_FFFF).
+-- expect: reject lex
+-- error: int literal out of range: 0x8000_0000_0000_0000
+-- at: 9:15
+-- bible: 1.16
+
+task main() -> int {
+    pilot ok = 0x7FFF_FFFF_FFFF_FFFF
+    pilot a = 0x8000_0000_0000_0000
+    give back 0
+}

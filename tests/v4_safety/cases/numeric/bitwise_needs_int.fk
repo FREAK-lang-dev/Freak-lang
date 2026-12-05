@@ -1,0 +1,12 @@
+-- Bitwise operators take int on both sides (bible 1.16); a num operand is
+-- refused by name, once, on the operator.
+-- expect: reject mir
+-- error: bitwise operators work on int values
+-- errors: 1
+-- bible: 1.16
+
+task main() -> int {
+    pilot x = 2.5
+    pilot y = x & 1
+    give back y
+}

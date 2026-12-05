@@ -1,0 +1,17 @@
+-- .to_num() widens int, uint and tiny to num; .to_int() narrows them back
+-- with the checked runtime (bible 7.3, V3's int <-> num conversions).
+-- expect: run
+-- stdout: 3.5
+-- stdout: 1.5
+-- stdout: 255
+-- bible: 7.3
+
+task main() -> int {
+    pilot n = 6 + process::args_count()
+    pilot u: uint = 3
+    pilot t: tiny = 254 + process::args_count()
+    say n.to_num() / 2
+    say u.to_num() / 2
+    say t.to_int()
+    give back 0
+}
