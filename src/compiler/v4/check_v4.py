@@ -9436,8 +9436,10 @@ EXECUTABLE_SMOKES = [
             "global-const-diag1=Yuuko constant loop: fixed pilot B depends on itself via B -> A -> B",
             "global-const-return-kind=Binary",
             "global-const-return-ty=int",
-            "global-const-return-left-kind=UseSymbol",
-            "global-const-return-left-text=BONUS",
+            # A folded int constant read is its literal (tier 3 layout
+            # queries in constants row): BONUS = CELLS / BASE = 4.
+            "global-const-return-left-kind=ConstInt",
+            "global-const-return-left-text=4",
             "global-const-return-left-ty=int",
             "global-const-mir-diagnostics=2",
         ],
@@ -13407,10 +13409,10 @@ EXECUTABLE_SMOKES = [
                                    'restore=true']},
                        {'argv': ['58'],
                         'expect': ['v35-while-contract case=58 frontend=true positive=0 inverted=0 '
-                                   'restore=true native-boundary=scalar-global module=false']},
+                                   'restore=true root-constant=literal module=true']},
                        {'argv': ['59'],
                         'expect': ['v35-while-contract case=59 frontend=true positive=0 inverted=0 '
-                                   'restore=true native-boundary=scalar-global module=false']},
+                                   'restore=true root-constant=literal module=true']},
                        {'argv': ['60'],
                         'expect': ['v35-while-contract case=60 frontend=true positive=0 inverted=0 '
                                    'restore=true']},
@@ -18612,6 +18614,12 @@ NATIVE_SHARED_REJECTED = (
 # tests/v4_owned_word_codegen.py pins the same output.
 NATIVE_RAW_ALLOC_EXPECTED = ("8\n1\n16\n8\n3\n16\n8\ntrue\nfalse\n285\n0\n7\n7\n5\ntrue\n42\n0\nfalse\nfalse\ndone\n")
 NATIVE_RAW_ALLOC_PANIC = "alloc size out of range"
+# Layout queries in constant contexts (tier 3 row "Layout queries in constant
+# contexts"): examples/layout_consts_native.fk, exit 0. Every target folds the
+# same lengths, so each module carries the same records and parameter type.
+NATIVE_LAYOUT_CONSTS_EXPECTED = "4\n8\n24\n8\n8\n32\n49\n192\nraw ends in 9\n24\n44\nquiet\ntrue\n"
+NATIVE_LAYOUT_CONSTS_LINES = ('%"freak.shape.Header" = type { [8 x i8], %"freak.shape.Cell" }',
+                              "; freak.abi @sum %arg.0 size=64 align=8 type=[8 x i64]")
 
 
 NATIVE_RAW_PACKED_PRELUDE = ("use std::ffi::{c_float, c_double}\n@layout(C, packed=1)\n"
@@ -18712,18 +18720,27 @@ NATIVE_RAW_ALLOC_REJECTED = tuple(case + (reason,) for case, reason in (
      "array length of align_of type argument must be compile-time constant"),
     (native_raw_case("tier3_raw_zeroed_nested_negative_array", "pilot", "pilot z = zeroed<[[tiny; 2]; -3]>()"),
      "array length of zeroed type argument must be non-negative"),
-    # Layout queries fold per target in codegen; TY constants are target
-    # independent, so constant contexts refuse them by name.
-    (native_raw_case("tier3_raw_layout_array_length", "", "pilot a: [tiny; size_of<int>()] = [0t; 8]"),
-     "layout queries in constant expressions are not yet supported"),
-    (native_raw_case("tier3_raw_layout_repeat_count", "", "pilot a = [0t; size_of<int>()]"),
-     "layout queries in constant expressions are not yet supported"),
-    (("tier3_raw_layout_root_constant", "fixed pilot N = size_of<int>()\ntask main() -> int {\n    give back N\n}\n"),
-     "layout queries in constant expressions are not yet supported"),
-    (("tier3_raw_layout_root_constant_expr", "fixed pilot N = 1 + align_of<int>()\ntask main() -> int {\n    give back 0\n}\n"),
-     "layout queries in constant expressions are not yet supported"),
-    (("tier3_raw_layout_shape_field_length", "shape S { a: [tiny; size_of<int>()] }\ntask main() -> int {\n    give back 0\n}\n"),
-     "layout queries in constant expressions are not yet supported"),
+    # A constant has one value on every target: layout queries fold there
+    # only when every freak_target agrees (examples/layout_consts_native.fk);
+    # a raw pointer is 4 bytes on wasm32, so these differ and are named.
+    (native_raw_case("tier3_raw_layout_array_length", "", "pilot a: [tiny; size_of<(tiny, *int)>()] = [0t; 16]"),
+     "constant layout query differs between targets: size_of<(tiny,*int)>() is 16 on x86_64-unknown-linux-gnu and 8 on wasm32-unknown-wasip1"),
+    (native_raw_case("tier3_raw_layout_repeat_count", "", "pilot a = [0t; align_of<*int>()]"),
+     "constant layout query differs between targets: align_of<*int>() is 8 on x86_64-unknown-linux-gnu and 4 on wasm32-unknown-wasip1"),
+    (("tier3_raw_layout_root_constant", "fixed pilot N = size_of<*mut int>()\ntask main() -> int {\n    give back N\n}\n"),
+     "constant layout query differs between targets: size_of<*mutint>() is 8 on x86_64-unknown-linux-gnu and 4 on wasm32-unknown-wasip1"),
+    (("tier3_raw_layout_root_constant_expr", "fixed pilot N = 1 + size_of<int>() + 0.5\ntask main() -> int {\n    give back 0\n}\n"),
+     "constant layout queries must sit in integer arithmetic"),
+    (("tier3_raw_layout_shape_field_length", "shape S { a: [tiny; size_of<(int, *tiny)>() * 2 + size_of<*int>()] }\ntask main() -> int {\n    give back 0\n}\n"),
+     "constant layout query differs between targets: size_of<*int>() is 8 on x86_64-unknown-linux-gnu and 4 on wasm32-unknown-wasip1"),
+    (("tier3_raw_layout_const_owned_type", "fixed pilot N = size_of<word>()\ntask main() -> int {\n    give back N\n}\n"),
+     "constant layout queries need a fixed-layout type that owns nothing: word"),
+    (("tier3_raw_layout_const_c_width", "use std::ffi::c_long\nfixed pilot N = size_of<c_long>()\ntask main() -> int {\n    give back N\n}\n"),
+     "constant layout queries do not yet support C width aliases: c_long"),
+    (("tier3_raw_layout_const_packed", NATIVE_RAW_PACKED_PRELUDE + "fixed pilot N = align_of<Packet>()\ntask main() -> int {\n    give back N\n}\n"),
+     "constant layout queries do not yet support packed layouts: Packet"),
+    (("tier3_raw_layout_const_generic", "task fill<T>(x: T) -> int {\n    pilot a = [0; size_of<T>()]\n    give back 0\n}\ntask main() -> int {\n    give back fill(3)\n}\n"),
+     "constant layout queries need a fixed-layout type that owns nothing: T"),
     (("tier3_raw_null_root_constant", "fixed pilot P = null<int>()\ntask main() -> int {\n    give back 0\n}\n"),
      "raw memory builtins in constant expressions are not yet supported"),
     # Native records are LLVM structs at natural alignment; a packed layout
@@ -19506,6 +19523,7 @@ def check_v4_native_shapes() -> None:
         ("lists_unused_shape", "lists_unused_shape_native.fk", "7\n"),
         ("list_sums", "lists_sums_native.fk", NATIVE_LIST_SUMS_EXPECTED),
         ("raw_alloc", "raw_alloc_native.fk", NATIVE_RAW_ALLOC_EXPECTED),
+        ("layout_consts", "layout_consts_native.fk", NATIVE_LAYOUT_CONSTS_EXPECTED),
         ("lend_slots", "lend_slots_native.fk", NATIVE_LEND_SLOTS_EXPECTED),
         ("dyn_owned", "dyn_owned_native.fk", NATIVE_DYN_OWNED_EXPECTED),
         ("drops_temporaries", "drops_temporaries_native.fk", "40\n6\n50\n9\n3\n"),
@@ -19555,6 +19573,10 @@ def check_v4_native_shapes() -> None:
                 check_v4_native_nested_lists_module(module_text, triple)
             if stem == "lists_unused_shape":
                 check_v4_native_unused_list_shape_module(module_text, triple)
+            if stem == "layout_consts":
+                missing = [line for line in NATIVE_LAYOUT_CONSTS_LINES if line not in module_text]
+                if missing:
+                    raise RuntimeError(f"V4 layout constants module for {triple} lost its folded lengths: {missing}")
             if stem == "list_sums":
                 check_v4_native_list_sums_module(module_text, triple)
             if stem == "maps":

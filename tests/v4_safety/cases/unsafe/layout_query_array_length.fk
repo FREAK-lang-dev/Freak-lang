@@ -1,9 +1,10 @@
--- Layout queries fold per target in codegen, so an array length refuses them.
+-- An array length is one value on every target, so a layout query there
+-- folds only when every target agrees; a raw pointer is 4 bytes on wasm32.
 -- bible: 7.18
 -- expect: reject mir
--- error: layout queries in constant expressions are not yet supported
+-- error: constant layout query differs between targets
 
 task main() -> int {
-    pilot a: [tiny; size_of<int>()] = [0t; 8]
+    pilot a: [tiny; size_of<(tiny, *int)>()] = [0t; 16]
     give back 0
 }

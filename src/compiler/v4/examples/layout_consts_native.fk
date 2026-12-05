@@ -1,0 +1,61 @@
+-- Layout queries in constant contexts (tier 3 row "Layout queries in
+-- constant contexts"). A V4 constant has one value on every target, so TY
+-- folds size_of<T>() and align_of<T>() in a root fixed pilot, an array
+-- length or a repeat count by laying T out on every freak_target and folding
+-- only when all agree; a value that differs between targets (a raw pointer
+-- is 4 bytes on wasm32) is refused by name there and folds per target in a
+-- task body instead. Reads of folded root constants lower to their literal.
+-- check_v4_native_shapes pins the output on the host and checks every
+-- target's module folds the same lengths; valgrind clean.
+
+use std::mem::{size_of, align_of}
+
+shape Cell { tag: tiny, value: int, alive: bool }
+shape Header { magic: [tiny; size_of<int>()], cell: Cell }
+
+fixed pilot SLOTS = 4
+fixed pilot WORD_BYTES = size_of<int>()
+fixed pilot CELL_BYTES = size_of<Cell>()
+fixed pilot CELL_ALIGN = align_of<Cell>()
+fixed pilot PAIR_BYTES = size_of<(tiny, float32)>()
+fixed pilot HEADER_BYTES = size_of<Header>()
+-- Arithmetic around a query, and a query over an array whose length is a
+-- constant that is itself a query.
+fixed pilot GRID_BYTES = SLOTS * size_of<[char; 3]>() + 1
+fixed pilot ROW_BYTES = size_of<[Cell; WORD_BYTES]>()
+fixed pilot SMALL: uint = 2
+fixed pilot VERBOSE = false
+
+task sum(cells: [int; CELL_ALIGN]) -> int {
+    pilot total = 0
+    pilot i = 0
+    repeat until i >= CELL_ALIGN {
+        total += cells[i]
+        i += 1
+    }
+    give back total
+}
+
+task main() -> int {
+    say SLOTS
+    say WORD_BYTES
+    say CELL_BYTES
+    say CELL_ALIGN
+    say PAIR_BYTES
+    say HEADER_BYTES
+    say GRID_BYTES
+    say ROW_BYTES
+    -- A query in a local's array length and in a repeat count.
+    pilot raw: [tiny; size_of<int>()] = [0t; 8]
+    raw[WORD_BYTES - 1] = 9t
+    if raw[7] == 9t { say "raw ends in 9" }
+    pilot fill = [3; align_of<Cell>()]
+    say sum(fill)
+    pilot header = Header { magic: [1t; WORD_BYTES], cell: Cell { tag: 2t, value: 40, alive: true } }
+    if header.magic[WORD_BYTES - 1] == 1t and header.cell.alive { say header.cell.value + SLOTS }
+    pilot half: uint = SMALL
+    if half == 2u and not VERBOSE { say "quiet" }
+    -- In a task body a pointer query folds for the target being built.
+    say size_of<*int>() >= 4
+    give back 0
+}
