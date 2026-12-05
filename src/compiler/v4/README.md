@@ -1378,10 +1378,13 @@ compiles the same std sources V3.5 ships, so a std file changes only in ways
 V3.5 still accepts (`tests/v3_std_library.py` keeps V3.5 honest).
 
 Native today, with V3.5's exact output (`check_v4_native_std`):
-`std::math` (`examples/std_math_native.fk`), `std::convert` and
-`std::version` (`examples/std_text_native.fk`). They rest on the V3.5 word
-surface, added as closed word intrinsics (MIR identities 121 to 127, runtime
-in `freak_v4_word_runtime.c`):
+`std::math` (`examples/std_math_native.fk`), `std::math3d`
+(`examples/std_math3d_native.fk`), `std::convert` and `std::version`
+(`examples/std_text_native.fk`). They rest on V3.5 builtins added as closed
+intrinsics (MIR identities 121 to 134): V3.5's `math::sqrt`, `pow`, `sin`,
+`cos`, `tan`, `floor` and `ceil` (num in, num out, the C library's functions
+in `freak_v4_numeric_runtime.c`) and the word surface (runtime in
+`freak_v4_word_runtime.c`):
 
 | Source | Meaning |
 |---|---|
@@ -1403,11 +1406,18 @@ Not native yet, by module (first V4 error):
 | `std::random` | V3.5's bare `extern task` form (parse: `expected body for extern`); `random_secure_fill` takes a `ByteBuffer`, which V4 has no type for |
 | `std::string` | `\xNN` byte escapes and byte-wise UTF-8 scans (V4 words are scalar indexed), `word_builder` |
 | `std::algorithm` | bare `extern task freak_word_compare`, V3 array handles (`array_new`, bootstrap mode only) |
-| `std::math3d` | parameter lists over several lines (parse: `expected body for task`) |
 | `std::json`, `std::http`, `std::zip` | root `pilot mut` module state (strict root mode refuses it), array handles, `ByteBuffer`, `to_num` |
 | `std::crypto`, `std::tls`, `std::json_document`, `std::http_server` | bare `extern task` and `ByteBuffer` |
 | `std::test` | `process::exit` (see the builtins row) |
-| `fs::`, `time::`, `process::` builtins | only `fs::read`, `process::arg` and `process::args_count` are typed; the rest type as unknown and fail in codegen |
+| `fs::`, `time::`, `process::`, `tcp::` builtins | only `fs::read`, `process::arg` and `process::args_count` are typed; the rest are refused in MIR as `V3.5 system builtin is not native in V4 yet` |
+
+`std/math3d.fk` now writes `math3d_mat4`'s sixteen parameters on one line:
+V4 does not continue a task header over several lines yet (parse: `expected
+body for task`), while calls and literals may span lines.
+
+V3.5 itself refuses `a + b` on two `Vector2` values imported from std (the
+`impl Add` lives in std/math3d.fk; `operator '+' does not accept Vector2 and
+Vector2`), so the example calls `a.add(b)`.
 
 There is no std prelude: V3.5's CLI pastes the `always` modules into every
 build, so `say std_abs(-5)` works there without `use`; in V4 it is

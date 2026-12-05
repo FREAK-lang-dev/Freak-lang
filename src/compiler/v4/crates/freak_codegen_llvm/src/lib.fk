@@ -6274,6 +6274,7 @@ task v4_codegen_llvm_word_intrinsic_symbol_for(mir_id: int, kind: word) -> word 
 task v4_codegen_llvm_word_intrinsic_symbol(kind: word) -> word {
     if kind == "not_equal" { kind = "equal" }
     if v4_ty_word_order_kind_op(kind) != "" { give back "@freak_v4_word_compare" }
+    if v4_ty_math_intrinsic_kind(kind) { give back "@freak_v4_" + kind }
     if kind.starts_with("array_") { give back "@freak_v4_compiler_" + kind }
     if kind == "word_join" { give back "@freak_v4_compiler_array_join" }
     if kind == "snapshot_lines" { give back "@freak_v4_compiler_array_snapshot_lines" }
@@ -10495,6 +10496,8 @@ task v4_codegen_llvm_word_runtime_declarations() -> word {
     out = out + "declare i64 @freak_v4_word_to_lower(i64)\n"
     out = out + "declare i64 @freak_v4_word_compare(i64, i64)\ndeclare i64 @freak_v4_word_trim(i64)\n"
     out = out + "declare i64 @freak_v4_word_replace(i64, i64, i64)\ndeclare i64 @freak_v4_word_repeated(i64, i64)\n"
+    out = out + "declare double @freak_v4_math_sqrt(double)\ndeclare double @freak_v4_math_pow(double, double)\ndeclare double @freak_v4_math_sin(double)\n"
+    out = out + "declare double @freak_v4_math_cos(double)\ndeclare double @freak_v4_math_tan(double)\ndeclare double @freak_v4_math_floor(double)\ndeclare double @freak_v4_math_ceil(double)\n"
     out = out + "declare i64 @freak_v4_word_from_int(i64)\ndeclare i64 @freak_v4_word_from_bool(i64)\ndeclare i64 @freak_v4_word_from_num(double)\n"
     out = out + "declare i64 @freak_v4_word_to_int(i64)\ndeclare i64 @freak_v4_word_equal(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_length(i64)\ndeclare i64 @freak_v4_word_bytes(i64)\n"
