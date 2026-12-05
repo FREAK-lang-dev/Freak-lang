@@ -173,35 +173,40 @@ def run(server: Path) -> None:
     first = published["diagnostics"][0]
     check(first["source"] == "maverick" and first["message"], "diagnostics carry source and message", first)
 
-    unicode_text = 'task main() -> word {\n    pilot s = "ねこ"; pilot x = 1\n    give back s\n}\n'
-    client.notify("textDocument/didChange", {"textDocument": {**doc, "version": 3}, "contentChanges": [{"text": unicode_text}]})
-    client.wait_notification("textDocument/publishDiagnostics")
-    hover = client.request("textDocument/hover", {"textDocument": doc, "position": {"line": 1, "character": 21}})
-    check("result" in hover, "hover after multi-byte text answers without error", hover)
-
-    unknown = client.request("freak/doesNotExist", {})
-    check(unknown.get("error", {}).get("code") == -32601, "unknown requests get MethodNotFound", unknown)
-
     def change(version: int, text: str) -> dict:
         return {
             "jsonrpc": "2.0", "method": "textDocument/didChange",
             "params": {"textDocument": {**doc, "version": version}, "contentChanges": [{"text": text}]},
         }
 
+    unicode_text = 'task main() -> word {\n    pilot s = "ねこ"; pilot x = 1\n    give back s\n}\n'
+    client.send_many([change(version, unicode_text) for version in range(3, 6)])
+    cleared = client.wait_notification("textDocument/publishDiagnostics")["params"]
+    check(cleared["version"] == 3 and cleared["diagnostics"] == [],
+          "the first edit clears visible Maverick diagnostics before the debounce", cleared)
+    latest = client.wait_notification("textDocument/publishDiagnostics")["params"]
+    check(latest["version"] == 5 and latest["diagnostics"] == [],
+          "later edits do not send repeat clear notifications", latest)
+    hover = client.request("textDocument/hover", {"textDocument": doc, "position": {"line": 1, "character": 21}})
+    check("result" in hover, "hover after multi-byte text answers without error", hover)
+
+    unknown = client.request("freak/doesNotExist", {})
+    check(unknown.get("error", {}).get("code") == -32601, "unknown requests get MethodNotFound", unknown)
+
     newest = SOURCE.replace("greet", "greet_latest")
-    client.send_many([change(4, broken), change(5, broken), change(6, newest), change(5, broken)])
+    client.send_many([change(6, broken), change(7, broken), change(8, newest), change(7, broken)])
     symbols = client.request("textDocument/documentSymbol", {"textDocument": doc})["result"]
     check("greet_latest" in {item["name"] for item in symbols},
           "editor requests see the latest text during debounce", symbols)
     published = client.wait_notification("textDocument/publishDiagnostics")["params"]
-    check(published["version"] == 6 and published["diagnostics"] == [],
+    check(published["version"] == 8 and published["diagnostics"] == [],
           "rapid changes publish only the newest version and reject late older edits", published)
 
-    client.send_many([change(7, broken), {
+    client.send_many([change(9, broken), {
         "jsonrpc": "2.0", "method": "textDocument/didClose", "params": {"textDocument": doc},
     }])
     closed = client.wait_notification("textDocument/publishDiagnostics")["params"]
-    check(closed["version"] == 7 and closed["diagnostics"] == [],
+    check(closed["version"] == 9 and closed["diagnostics"] == [],
           "didClose clears diagnostics and discards queued analysis", closed)
 
     client.notify("textDocument/didOpen", {"textDocument": {**doc, "languageId": "freak", "version": 1, "text": SOURCE}})
@@ -235,6 +240,44 @@ def close(client: Client) -> None:
     client.proc.wait(timeout=10)
 
 
+def run_multi_document_diagnostics(server: Path) -> None:
+    client = initialized(server, {"compilerDiagnostics": False, "maverickDiagnostics": True})
+    other_uri = "file:///workspace/other.fk"
+    for uri in (URI, other_uri):
+        client.notify("textDocument/didOpen", {
+            "textDocument": {"uri": uri, "languageId": "freak", "version": 1, "text": SOURCE},
+        })
+        client.wait_notification("textDocument/publishDiagnostics")
+
+    finished = threading.Event()
+
+    def edit_other_document() -> None:
+        try:
+            for version in range(2, 22):
+                client.notify("textDocument/didChange", {
+                    "textDocument": {"uri": other_uri, "version": version},
+                    "contentChanges": [{"text": SOURCE + f"-- edit {version}\n"}],
+                })
+                time.sleep(0.03)
+        finally:
+            finished.set()
+
+    client.notify("textDocument/didChange", {
+        "textDocument": {"uri": URI, "version": 2},
+        "contentChanges": [{"text": SOURCE.replace("give back 0", 'give back "zero"')}],
+    })
+    editor = threading.Thread(target=edit_other_document, daemon=True)
+    editor.start()
+    while True:
+        published = client.wait_notification("textDocument/publishDiagnostics")["params"]
+        if published["uri"] == URI:
+            break
+    check(published["version"] == 2 and published["diagnostics"] and not finished.is_set(),
+          "editing another buffer does not defer a settled document's diagnostics", published)
+    editor.join()
+    close(client)
+
+
 def run_worker_recycling(server: Path) -> None:
     # A 1 MB budget replaces the analysis worker after every message, so each
     # answer below comes from a worker rebuilt by replaying initialize/didOpen.
@@ -263,13 +306,43 @@ def run_worker_recycling(server: Path) -> None:
         client.notify("textDocument/didOpen", {"textDocument": {**doc, "languageId": "freak", "version": 1, "text": SOURCE}})
         client.wait_notification("textDocument/publishDiagnostics")
         client.request("textDocument/documentSymbol", {"textDocument": doc})
-        children = subprocess.run(["pgrep", "-P", str(client.proc.pid)], capture_output=True, text=True).stdout.split()
-        os.kill(int(children[0]), signal.SIGKILL)
-        time.sleep(0.2)
-        crashed = client.request("textDocument/documentSymbol", {"textDocument": doc})
-        check(crashed.get("error", {}).get("code") == -32603, "a crashed worker turns the request into an error", crashed)
+        def find_worker(previous: int = 0) -> int:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                children = subprocess.run(
+                    ["pgrep", "-P", str(client.proc.pid)], capture_output=True, text=True,
+                ).stdout.split()
+                for pid in map(int, children):
+                    if pid != previous:
+                        return pid
+                time.sleep(0.02)
+            raise AssertionError("supervisor did not start a replacement worker")
+
+        worker = find_worker()
+        for attempt in range(3):
+            os.kill(worker, signal.SIGKILL)
+            crashed = client.request("textDocument/documentSymbol", {"textDocument": doc})
+            check(crashed.get("error", {}).get("code") == -32603,
+                  f"worker crash {attempt + 1} turns the request into an error", crashed)
+            worker = find_worker(worker)
         again = client.request("textDocument/documentSymbol", {"textDocument": doc})
-        check(len(again.get("result") or []) >= 3, "the server recovers after a worker crash", again)
+        check(again.get("result") == [], "the request after repeated crashes uses an empty worker", again)
+        edited = SOURCE.replace("greet", "recovered_greet")
+        client.notify("textDocument/didChange", {
+            "textDocument": {**doc, "version": 2}, "contentChanges": [{"text": edited}],
+        })
+        again = client.request("textDocument/documentSymbol", {"textDocument": doc})
+        check("recovered_greet" in {item["name"] for item in again["result"]},
+              "the next full edit restores an open document after skipped replay", again)
+        client.notify("textDocument/didChange", {
+            "textDocument": {**doc, "version": 3}, "contentChanges": [{
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                "text": "partial",
+            }],
+        })
+        again = client.request("textDocument/documentSymbol", {"textDocument": doc})
+        check("recovered_greet" in {item["name"] for item in again["result"]},
+              "invalid partial edits do not replace the full document", again)
         close(client)
 
 
@@ -357,6 +430,7 @@ def main() -> int:
         subprocess.run([sys.executable, str(ROOT / "src" / "compiler" / "v4" / "build_lsp.py")], check=True)
         server = ROOT / "build" / ("freak-lsp.exe" if sys.platform.startswith("win") else "freak-lsp")
     run(server)
+    run_multi_document_diagnostics(server)
     run_worker_recycling(server)
     if compiler is not None:
         run_compiler_checks(server, compiler)
