@@ -53,6 +53,7 @@ use self::theme::{
     cockpit_theme_bg,
     cockpit_theme_border,
     cockpit_theme_font_size,
+    cockpit_theme_corner,
     cockpit_theme_get,
     cockpit_theme_muted,
     cockpit_theme_surface,
@@ -60,7 +61,9 @@ use self::theme::{
 }
 use self::widgets::{
     cockpit_draw_fill,
+    cockpit_draw_fill_round,
     cockpit_draw_stroke,
+    cockpit_draw_stroke_round,
     cockpit_draw_text
 }
 
@@ -155,16 +158,17 @@ task cockpit_widget_stepper(window: int, layout: ByteBuffer, theme: int, value: 
     pilot surface = cockpit_theme_get(theme, cockpit_theme_surface)
     pilot border = cockpit_theme_get(theme, cockpit_theme_border)
     pilot text_color = cockpit_theme_get(theme, cockpit_theme_text)
-    cockpit_draw_fill(window, x, y, width, height, surface)
-    cockpit_draw_stroke(window, x, y, width, height, border, 1)
+    pilot corner = cockpit_theme_corner(theme)
+    cockpit_draw_fill_round(window, x, y, width, height, surface, corner)
+    cockpit_draw_stroke_round(window, x, y, width, height, border, 1, corner)
     pilot minus = surface
     if cockpit_ui_pointer_inside(x, y, button, height) { minus = cockpit_theme_get(theme, cockpit_theme_accent_hover) }
     pilot plus = surface
     if cockpit_ui_pointer_inside(x + width - button, y, button, height) { plus = cockpit_theme_get(theme, cockpit_theme_accent_hover) }
-    cockpit_draw_fill(window, x, y, button, height, minus)
-    cockpit_draw_fill(window, x + width - button, y, button, height, plus)
-    cockpit_draw_stroke(window, x, y, button, height, border, 1)
-    cockpit_draw_stroke(window, x + width - button, y, button, height, border, 1)
+    cockpit_draw_fill_round(window, x, y, button, height, minus, corner)
+    cockpit_draw_fill_round(window, x + width - button, y, button, height, plus, corner)
+    cockpit_draw_stroke_round(window, x, y, button, height, border, 1, corner)
+    cockpit_draw_stroke_round(window, x + width - button, y, button, height, border, 1, corner)
     pilot ignored_minus = cockpit_draw_text(window, "-", x + (button - cockpit_bb_measure("-", font_size, true)) / 2, y + 8, text_color, font_size, true)
     pilot ignored_plus = cockpit_draw_text(window, "+", x + width - button + (button - cockpit_bb_measure("+", font_size, true)) / 2, y + 8, text_color, font_size, true)
     pilot label = word_from_int(value)
@@ -204,15 +208,19 @@ task cockpit_widget_list(window: int, layout: ByteBuffer, theme: int, selected: 
     }
     if scroll > max_scroll { scroll = max_scroll }
     if scroll < 0 { scroll = 0 }
-    cockpit_draw_fill(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface))
+    pilot corner = cockpit_theme_corner(theme)
+    -- Rounded themes inset the row highlight so it sits inside the corners.
+    pilot inset = 0
+    if corner > 0 { inset = 3 }
+    cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), corner)
     pilot row = 0
     pilot next_selected = selected
     repeat visible_rows times {
         pilot item = scroll + row
         if item < count {
             pilot row_y = y + row * row_h
-            if item == selected { cockpit_draw_fill(window, x, row_y, width, row_h, cockpit_theme_get(theme, cockpit_theme_accent)) }
-            else if cockpit_ui_pointer_inside(x, row_y, width, row_h) { cockpit_draw_fill(window, x, row_y, width, row_h, cockpit_theme_get(theme, cockpit_theme_border)) }
+            if item == selected { cockpit_draw_fill_round(window, x + inset, row_y + inset / 3, width - inset * 3, row_h - inset * 2 / 3, cockpit_theme_get(theme, cockpit_theme_accent), corner / 2) }
+            else if cockpit_ui_pointer_inside(x, row_y, width, row_h) { cockpit_draw_fill_round(window, x + inset, row_y + inset / 3, width - inset * 3, row_h - inset * 2 / 3, cockpit_theme_get(theme, cockpit_theme_border), corner / 2) }
             pilot ignored = cockpit_draw_text(window, cockpit_words_get(items, item), x + 8, row_y + 6, cockpit_theme_get(theme, cockpit_theme_text), font_size, false)
             if cockpit_ui_clicked_inside(x, row_y, width, row_h) { next_selected = item }
         }
@@ -222,9 +230,9 @@ task cockpit_widget_list(window: int, layout: ByteBuffer, theme: int, selected: 
         pilot thumb_h = height * visible_rows / count
         if thumb_h < 8 { thumb_h = 8 }
         pilot thumb_y = y + (height - thumb_h) * scroll / max_scroll
-        cockpit_draw_fill(window, x + width - 4, thumb_y, 4, thumb_h, cockpit_theme_get(theme, cockpit_theme_muted))
+        cockpit_draw_fill_round(window, x + width - 4, thumb_y, 4, thumb_h, cockpit_theme_get(theme, cockpit_theme_muted), corner / 3)
     }
-    cockpit_draw_stroke(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_border), 1)
+    cockpit_draw_stroke_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_border), 1, corner)
     cockpit_ui_memory_set(widget_id, 2, scroll)
     give back next_selected
 }
@@ -241,7 +249,7 @@ task cockpit_widget_collapsing(window: int, layout: ByteBuffer, theme: int, titl
     if cockpit_ui_clicked_inside(x, y, width, height) { open = not open }
     pilot fill = cockpit_theme_get(theme, cockpit_theme_surface)
     if cockpit_ui_pointer_inside(x, y, width, height) { fill = cockpit_color_mix(fill, cockpit_theme_get(theme, cockpit_theme_accent), 200) }
-    cockpit_draw_fill(window, x, y, width, height, fill)
+    cockpit_draw_fill_round(window, x, y, width, height, fill, cockpit_theme_corner(theme))
     pilot marker = "> "
     if open { marker = "v " }
     pilot ignored = cockpit_draw_text(window, marker + title, x + 8, y + 6, cockpit_theme_get(theme, cockpit_theme_text), font_size, true)
@@ -299,7 +307,7 @@ task cockpit_widget_sparkline(window: int, layout: ByteBuffer, theme: int, value
     pilot y = cockpit_layout_last_y()
     width = cockpit_layout_last_width()
     height = cockpit_layout_last_height()
-    cockpit_draw_fill(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface))
+    cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_corner(theme))
     pilot count = cockpit_values_length(values)
     if count == 0 or width < 6 or height < 4 { give back }
     pilot low = cockpit_chart_min(values)
@@ -343,7 +351,7 @@ task cockpit_widget_bar_chart(window: int, layout: ByteBuffer, theme: int, value
     pilot y = cockpit_layout_last_y()
     width = cockpit_layout_last_width()
     height = cockpit_layout_last_height()
-    cockpit_draw_fill(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface))
+    cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_corner(theme))
     pilot count = cockpit_values_length(values)
     if count == 0 { give back }
     pilot font_size = cockpit_theme_get(theme, cockpit_theme_font_size) - 2

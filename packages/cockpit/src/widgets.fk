@@ -1,6 +1,8 @@
 use self::blackbox::{
     cockpit_bb_draw_fill,
+    cockpit_bb_draw_fill_round,
     cockpit_bb_draw_stroke,
+    cockpit_bb_draw_stroke_round,
     cockpit_bb_draw_text,
     cockpit_bb_measure,
     cockpit_blackbox_height,
@@ -87,6 +89,7 @@ use self::theme::{
     cockpit_theme_border,
     cockpit_theme_font_size,
     cockpit_theme_gap,
+    cockpit_theme_corner,
     cockpit_theme_get,
     cockpit_theme_muted,
     cockpit_theme_surface,
@@ -105,6 +108,19 @@ task cockpit_draw_fill(window: int, x: int, y: int, width: int, height: int, col
 task cockpit_draw_stroke(window: int, x: int, y: int, width: int, height: int, color: int, thickness: int) -> void {
     cockpit_clip_push(window, cockpit_layout_last_x(), cockpit_layout_last_y(), cockpit_layout_last_width(), cockpit_layout_last_height())
     cockpit_bb_draw_stroke(x, y, width, height, color, thickness)
+    cockpit_clip_pop(window)
+}
+
+-- Rounded versions: field 7 carries the radius; square-only windows ignore it.
+task cockpit_draw_fill_round(window: int, x: int, y: int, width: int, height: int, color: int, radius: int) -> void {
+    cockpit_clip_push(window, cockpit_layout_last_x(), cockpit_layout_last_y(), cockpit_layout_last_width(), cockpit_layout_last_height())
+    cockpit_bb_draw_fill_round(x, y, width, height, color, radius)
+    cockpit_clip_pop(window)
+}
+
+task cockpit_draw_stroke_round(window: int, x: int, y: int, width: int, height: int, color: int, thickness: int, radius: int) -> void {
+    cockpit_clip_push(window, cockpit_layout_last_x(), cockpit_layout_last_y(), cockpit_layout_last_width(), cockpit_layout_last_height())
+    cockpit_bb_draw_stroke_round(x, y, width, height, color, thickness, radius)
     cockpit_clip_pop(window)
 }
 
@@ -150,8 +166,8 @@ task cockpit_widget_button(window: int, layout: ByteBuffer, theme: int, text: wo
     pilot glow = cockpit_approach(cockpit_ui_memory_get(widget_id, 4, target), target, cockpit_ui_delta_ms(), 90)
     cockpit_ui_memory_set(widget_id, 4, glow)
     pilot color = cockpit_color_mix(cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_get(theme, cockpit_theme_accent_hover), glow)
-    cockpit_draw_fill(window, x, y, width, height, color)
-    cockpit_draw_stroke(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_border), 1)
+    cockpit_draw_fill_round(window, x, y, width, height, color, cockpit_theme_corner(theme))
+    cockpit_draw_stroke_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_border), 1, cockpit_theme_corner(theme))
     pilot text_width = cockpit_bb_measure(text, font_size, true)
     pilot ignored = cockpit_draw_text(window, text, x + (width - text_width) / 2, y + 8, cockpit_theme_get(theme, cockpit_theme_text), font_size, true)
     give back cockpit_ui_clicked_inside(x, y, width, height)
@@ -169,10 +185,10 @@ task cockpit_widget_checkbox(window: int, layout: ByteBuffer, theme: int, text: 
     pilot x = cockpit_layout_last_x()
     pilot y = cockpit_layout_last_y()
     pilot hovered = cockpit_ui_pointer_inside(x, y, width, box + 4)
-    cockpit_draw_fill(window, x, y + 2, box, box, cockpit_theme_get(theme, cockpit_theme_surface))
-    cockpit_draw_stroke(window, x, y + 2, box, box, cockpit_theme_get(theme, cockpit_theme_border), 1)
+    cockpit_draw_fill_round(window, x, y + 2, box, box, cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_corner(theme) / 2)
+    cockpit_draw_stroke_round(window, x, y + 2, box, box, cockpit_theme_get(theme, cockpit_theme_border), 1, cockpit_theme_corner(theme) / 2)
     if checked {
-        cockpit_draw_fill(window, x + 4, y + 6, box - 8, box - 8, cockpit_theme_get(theme, cockpit_theme_accent))
+        cockpit_draw_fill_round(window, x + 4, y + 6, box - 8, box - 8, cockpit_theme_get(theme, cockpit_theme_accent), cockpit_theme_corner(theme) / 3)
     }
     pilot ignored = cockpit_draw_text(window, text, x + box + 8, y + 4, cockpit_theme_get(theme, cockpit_theme_text), font_size, false)
     pilot widget_id = cockpit_ui_next_widget()
@@ -199,10 +215,10 @@ task cockpit_widget_input_ex(window: int, layout: ByteBuffer, theme: int, text: 
     pilot widget_id = cockpit_ui_next_widget()
     pilot next_text = cockpit_ui_edit_input(text, widget_id, x, y, width, height, font_size, password)
     pilot focused = cockpit_ui_input_is_focused(widget_id)
-    cockpit_draw_fill(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface))
+    cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_corner(theme))
     pilot border = cockpit_theme_get(theme, cockpit_theme_border)
     if focused { border = cockpit_theme_get(theme, cockpit_theme_accent) }
-    cockpit_draw_stroke(window, x, y, width, height, border, 1)
+    cockpit_draw_stroke_round(window, x, y, width, height, border, 1, cockpit_theme_corner(theme))
     pilot scroll = 0
     if focused and cockpit_ui_caret >= 0 { scroll = cockpit_ui_input_scroll }
     pilot shown = next_text
@@ -241,8 +257,8 @@ task cockpit_widget_progress(window: int, layout: ByteBuffer, theme: int, value:
     height = cockpit_layout_last_height()
     pilot x = cockpit_layout_last_x()
     pilot y = cockpit_layout_last_y()
-    cockpit_draw_fill(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface))
-    cockpit_draw_fill(window, x, y, width * value / 1000, height, cockpit_theme_get(theme, cockpit_theme_accent))
+    cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_corner(theme))
+    cockpit_draw_fill_round(window, x, y, width * value / 1000, height, cockpit_theme_get(theme, cockpit_theme_accent), cockpit_theme_corner(theme))
     if label != "" {
         pilot ignored = cockpit_draw_text(window, label, x + 6, y + 5, cockpit_theme_get(theme, cockpit_theme_text), cockpit_theme_get(theme, cockpit_theme_font_size), false)
     }
@@ -290,8 +306,8 @@ task cockpit_widget_dropdown(window: int, layout: ByteBuffer, theme: int, select
     height = cockpit_layout_last_height()
     pilot x = cockpit_layout_last_x()
     pilot y = cockpit_layout_last_y()
-    cockpit_draw_fill(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface))
-    cockpit_draw_stroke(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_border), 1)
+    cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_corner(theme))
+    cockpit_draw_stroke_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_border), 1, cockpit_theme_corner(theme))
     pilot ignored = cockpit_draw_text(window, cockpit_words_get(items, selected), x + 8, y + 8, cockpit_theme_get(theme, cockpit_theme_text), cockpit_theme_get(theme, cockpit_theme_font_size), false)
     if cockpit_ui_clicked_inside(x, y, width, height) {
         cockpit_ui_popup_widget = widget_id
@@ -330,7 +346,7 @@ task cockpit_popup_draw(window: int) -> void {
     if y < 0 { y = 0 }
     cockpit_clip_push(window, cockpit_popup_x, y, cockpit_popup_width, height)
     pilot color = cockpit_theme_get(cockpit_popup_theme, cockpit_theme_surface)
-    cockpit_bb_draw_fill(cockpit_popup_x, y, cockpit_popup_width, height, cockpit_color_opaque(color))
+    cockpit_bb_draw_fill_round(cockpit_popup_x, y, cockpit_popup_width, height, cockpit_color_opaque(color), cockpit_theme_corner(cockpit_popup_theme))
     pilot index = 0
     repeat visible times {
         pilot row_y = y + index * cockpit_popup_row_height
@@ -366,8 +382,16 @@ task cockpit_widget_slider(window: int, layout: ByteBuffer, theme: int, value: i
         value = minimum + position * (maximum - minimum) / (width - 1)
     }
     if not cockpit_ui_mouse_down_value { cockpit_slider_drag = 0 - 1 }
-    cockpit_draw_fill(window, x, y + 9, width, 6, cockpit_theme_get(theme, cockpit_theme_border))
-    cockpit_draw_fill(window, x + (width - 1) * (value - minimum) / (maximum - minimum) - 3, y + 2, 7, 20, cockpit_theme_get(theme, cockpit_theme_accent))
+    pilot knob = x + (width - 1) * (value - minimum) / (maximum - minimum)
+    if cockpit_theme_corner(theme) > 0 {
+        -- Rounded themes: pill track, filled up to a round knob.
+        cockpit_draw_fill_round(window, x, y + 9, width, 6, cockpit_theme_get(theme, cockpit_theme_border), 3)
+        cockpit_draw_fill_round(window, x, y + 9, knob - x + 3, 6, cockpit_theme_get(theme, cockpit_theme_accent), 3)
+        cockpit_draw_fill_round(window, knob - 8, y + 4, 16, 16, cockpit_theme_get(theme, cockpit_theme_accent), 8)
+    } else {
+        cockpit_draw_fill(window, x, y + 9, width, 6, cockpit_theme_get(theme, cockpit_theme_border))
+        cockpit_draw_fill(window, knob - 3, y + 2, 7, 20, cockpit_theme_get(theme, cockpit_theme_accent))
+    }
     give back value
 }
 
@@ -379,7 +403,7 @@ task cockpit_panel_begin(window: int, layout: ByteBuffer, theme: int, width: int
     pilot y = cockpit_layout_last_y()
     width = cockpit_layout_last_width()
     height = cockpit_layout_last_height()
-    cockpit_draw_fill(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface))
+    cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_corner(theme))
     cockpit_clip_push(window, x, y, width, height)
     cockpit_layout_append_context(layout, x + 6, y + 6, width - 12, height - 12, cockpit_layout_vertical, cockpit_theme_get(theme, cockpit_theme_gap))
 }
@@ -436,7 +460,7 @@ task cockpit_widget_tooltip(window: int, theme: int, text: word, x: int, y: int,
     if box_y < 0 { box_y = 0 }
     cockpit_clip_push(window, box_x, box_y, box_width, font_size + 16)
     pilot bg = cockpit_theme_get(theme, cockpit_theme_surface)
-    cockpit_bb_draw_fill(box_x, box_y, box_width, font_size + 16, cockpit_color_opaque(bg))
+    cockpit_bb_draw_fill_round(box_x, box_y, box_width, font_size + 16, cockpit_color_opaque(bg), cockpit_theme_corner(theme))
     pilot fg = cockpit_theme_get(theme, cockpit_theme_text)
     pilot ignored = cockpit_bb_draw_text(text, box_x + 8, box_y + 8, fg, font_size, false)
     cockpit_clip_pop(window)
@@ -463,7 +487,7 @@ task cockpit_modal_begin(window: int, layout: ByteBuffer, theme: int, width: int
     pilot x = (screen_w - width) / 2
     pilot y = (screen_h - height) / 2
     pilot bg = cockpit_theme_get(theme, cockpit_theme_surface)
-    cockpit_bb_draw_fill(x, y, width, height, cockpit_color_opaque(bg))
+    cockpit_bb_draw_fill_round(x, y, width, height, cockpit_color_opaque(bg), cockpit_theme_corner(theme) * 2)
     cockpit_clip_push(window, x, y, width, height)
     cockpit_layout_append_context(layout, x + 12, y + 12, width - 24, height - 24, cockpit_layout_vertical, cockpit_theme_get(theme, cockpit_theme_gap))
     give back true
