@@ -20,13 +20,19 @@ CACHE_TASKS = (
     "cli_runtime_cache_environment", "cli_runtime_cache_dyld_plain",
     "cli_runtime_cache_absolute_hash_tool",
     "cli_runtime_cache_hash_file", "cli_runtime_cache_support_pin",
-    "cli_runtime_cache_linux_support", "cli_runtime_cache_macos_support",
+    "cli_runtime_cache_hash_batch_pins", "cli_runtime_cache_linux_batch",
+    "cli_runtime_cache_linux_paths", "cli_runtime_cache_linux_support",
+    "cli_runtime_cache_macos_support",
     "cli_runtime_cache_tool_identity", "cli_runtime_cache_trace_cc1",
     "cli_runtime_cache_prepare",
 )
 BOUNDARIES = {
     "process::command_new(": "control_command_new(",
     "process::command_arg(": "control_command_arg(",
+    "process::command_exit_code(": "control_command_exit_code(",
+    "process::command_stdout_bytes(": "control_command_stdout_bytes(",
+    "process::command_release(": "control_command_release(",
+    "cli_view_run_command(": "control_view_run_command(",
     "process::env(": "control_env(",
     "fs::result_word(": "control_stage_path(",
 }
@@ -58,6 +64,7 @@ def harness() -> str:
 CONTROL_STUBS = r'''
 pilot CLI_RUNTIME_CACHE_SCHEMA = "freak-runtime-object-v1"
 pilot CLI_RUNTIME_CACHE_META_LIMIT = 1048576
+pilot CLI_RUNTIME_CACHE_HASH_BATCH_LIMIT = 65536
 pilot FREAK_V3_ABI = "control-abi"
 pilot FREAK_V3_RUNTIME_API = "control-api"
 pilot CLI_VERSION = "control-cli"
@@ -76,6 +83,9 @@ pilot mut control_hash_failure = 0
 pilot mut control_driver_changed = false
 pilot mut control_library_changed = false
 pilot mut control_lookup_count = 0
+pilot mut control_batch_calls = 0
+pilot mut control_batch_mode = 0
+pilot mut control_ldd_calls = 0
 pilot mut control_windows_hash_count = 0
 pilot mut control_hash_paths = 0
 pilot mut control_hash_tools = 0
@@ -138,6 +148,77 @@ task control_command_new(program: word) -> int {
     give back 1
 }
 task control_command_arg(command: int, argument: word) -> void { array_push(control_arguments, argument) }
+
+task control_view_run_command(command: int, label: word, timeout_ms: int, stdout_limit: int, stderr_limit: int) -> int {
+    require(control_program.contains("sha256sum"), "batch uses resolved SHA provider")
+    require(label == "toolchain probe" and timeout_ms == 10000 and stdout_limit == 65536, "bounded batch probe")
+    require(array_len(control_arguments) == 5, "one batch for two support images")
+    require(array_get(control_arguments, 0) == "--binary" and array_get(control_arguments, 1) == "--zero" and array_get(control_arguments, 2) == "--", "binary record argv")
+    control_batch_calls += 1
+    give back 2
+}
+task control_command_exit_code(command: int) -> int {
+    if control_program.contains("busybox-bin") { give back 1 }
+    give back 0
+}
+task control_write_record(output: ByteBuffer, path: word, digest: word) -> void {
+    output.write_word(digest + " *" + path)
+    output.write_byte(0)
+}
+task control_command_stdout_bytes(command: int) -> ByteBuffer {
+    pilot output: ByteBuffer = ByteBuffer::new()
+    pilot offset = 3
+    repeat until offset >= array_len(control_arguments) {
+        pilot file = array_get(control_arguments, offset)
+        array_push(control_hash_paths, file)
+        array_push(control_hash_tools, control_program)
+        pilot record_path = file
+        if control_batch_mode == 1 and offset == 4 { record_path = "/libs/unexpected" }
+        control_write_record(output, record_path, control_digest(file))
+        offset += 1
+    }
+    output.seek(0)
+    give back output
+}
+task control_command_release(command: int) -> void {}
+task control_batch_parser(first_path: word, second_path: word) -> void {
+    pilot paths = array_new()
+    array_push(paths, first_path)
+    array_push(paths, second_path)
+    pilot first_digest = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    pilot second_digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    pilot expected = cli_runtime_cache_field(first_path) + cli_runtime_cache_field(first_digest.to_lower()) + cli_runtime_cache_field(second_path) + cli_runtime_cache_field(second_digest)
+
+    pilot valid: ByteBuffer = ByteBuffer::new()
+    control_write_record(valid, first_path, first_digest)
+    control_write_record(valid, second_path, second_digest)
+    valid.seek(0)
+    require(cli_runtime_cache_hash_batch_pins(valid, paths) == expected, "proof matches serial binary framing, including UTF-8 filenames")
+    valid.release()
+
+    pilot short_batch: ByteBuffer = ByteBuffer::new()
+    control_write_record(short_batch, first_path, first_digest)
+    short_batch.write_word(second_digest + " *" + second_path)
+    short_batch.seek(0)
+    require(cli_runtime_cache_hash_batch_pins(short_batch, paths) == "", "partial record refused")
+    short_batch.release()
+
+    pilot reordered: ByteBuffer = ByteBuffer::new()
+    control_write_record(reordered, second_path, second_digest)
+    control_write_record(reordered, first_path, first_digest)
+    reordered.seek(0)
+    require(cli_runtime_cache_hash_batch_pins(reordered, paths) == "", "reordered records refused")
+    reordered.release()
+
+    pilot extra: ByteBuffer = ByteBuffer::new()
+    control_write_record(extra, first_path, first_digest)
+    control_write_record(extra, second_path, second_digest)
+    extra.write_byte(0)
+    extra.seek(0)
+    require(cli_runtime_cache_hash_batch_pins(extra, paths) == "", "extra records refused")
+    extra.release()
+    array_release(paths)
+}
 task cli_tool_capture(command: int, include_stderr: bool) -> word {
     cli_tool_capture_problem = ""
     if control_program.contains("sha256sum") or control_program.contains("shasum") {
@@ -156,6 +237,7 @@ task cli_tool_capture(command: int, include_stderr: bool) -> word {
         give back control_digest(path) + "  " + path + "\n"
     }
     if control_program == "/ldd" {
+        control_ldd_calls += 1
         give back "linux-vdso.so.1 (0x100)\nlibone.so => /libs/one (0x200)\n/libs/two (0x300)\n"
     }
     if control_program == "/otool" {
@@ -190,6 +272,8 @@ task cli_runtime_cache_compile_args(command: int, input: word, output: word, run
 task reset_pass() -> void {
     control_lookup_count = 0
     control_windows_hash_count = 0
+    control_batch_calls = 0
+    control_ldd_calls = 0
     if control_hash_paths != 0 { array_release(control_hash_paths) }
     if control_hash_tools != 0 { array_release(control_hash_tools) }
     control_hash_paths = array_new()
@@ -213,10 +297,11 @@ task object_key(identity: word) -> word {
 
 CONTROL_MAIN = r'''
 task main() -> int {
+    control_batch_parser("/fixture/back\\slash name", "/fixture/ș with tab	")
     reset_pass()
     pilot first_identity = cli_runtime_cache_tool_identity("clang")
     require(first_identity != "" and cli_runtime_cache_tool_complete, "initial Linux identity")
-    require(control_lookup_count == 1, "one initial SHA selection")
+    require(control_lookup_count == 1 and control_batch_calls == 1 and control_ldd_calls == 1, "one SHA batch per fresh Linux closure")
     require_hashes("/cwd/./first path/'sha256sum")
     pilot first_key = object_key(first_identity)
     require(cli_run_valid_sha256(first_key), "actual initial object key")
@@ -253,16 +338,24 @@ task main() -> int {
     control_sha_mode = 1
     pilot fallback_identity = cli_runtime_cache_tool_identity("clang")
     require(fallback_identity != "" and cli_runtime_cache_tool_complete, "fallback utility remains admitted")
-    require(control_lookup_count == 2, "one primary and one fallback lookup")
+    require(control_lookup_count == 2 and control_batch_calls == 0, "shasum stays on the original serial proof")
     require_hashes("/cwd/./fallback path/shasum")
     require(fallback_identity == first_identity and object_key(fallback_identity) == first_key, "SHA-format fallback preserves identity and key")
 
     reset_pass()
     control_sha_mode = 4
     pilot multicall_identity = cli_runtime_cache_tool_identity("clang")
-    require(control_lookup_count == 1 and cli_runtime_cache_tool_complete, "one multicall utility selection")
+    require(control_lookup_count == 1 and cli_runtime_cache_tool_complete and control_ldd_calls == 2, "unsupported multicall flags restart discovery")
     require_hashes("/cwd/./busybox-bin/sha256sum")
     require(multicall_identity == first_identity and object_key(multicall_identity) == first_key, "multicall basename preserves identity and key")
+
+    reset_pass()
+    control_sha_mode = 0
+    control_batch_mode = 1
+    pilot rejected = cli_runtime_cache_tool_identity("clang")
+    require(rejected == first_identity and cli_runtime_cache_tool_complete, "invalid batch uses complete unchanged serial identity")
+    require(control_ldd_calls == 2 and control_batch_calls == 1 and array_len(control_hash_paths) == 5, "invalid batch discarded; all support rows rediscovered and rehashed")
+    control_batch_mode = 0
 
     reset_pass()
     control_sha_mode = 2
@@ -304,7 +397,7 @@ task main() -> int {
     array_release(control_hash_paths)
     array_release(control_hash_tools)
     if control_arguments != 0 { array_release(control_arguments) }
-    say "runtime hash resolution controls passed (12 cases)"
+    say "runtime hash resolution controls passed (17 cases)"
     give back 0
 }
 '''
