@@ -1,0 +1,10 @@
+-- Ordering is defined between two words, not a word and a number.
+-- bible: 7.2
+-- expect: reject mir
+-- error: invalid binary operation|Ge between word and int
+
+task main() -> int {
+    pilot w = "7"
+    if w >= 7 { say "x" }
+    give back 0
+}

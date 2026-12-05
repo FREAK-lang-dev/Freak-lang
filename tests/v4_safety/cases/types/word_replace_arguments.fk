@@ -1,0 +1,9 @@
+-- replace takes the pattern and its replacement, both words.
+-- bible: 7.2
+-- expect: reject mir
+-- error: word intrinsic argument count mismatch|replace expects 2 arguments, got 1
+
+task main() -> int {
+    say "abc".replace("b")
+    give back 0
+}

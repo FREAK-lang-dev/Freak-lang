@@ -359,6 +359,93 @@ static int64_t freak_v4_word_copy_bytes(const unsigned char* data, size_t length
     return freak_v4_word_adopt(copy, length);
 }
 
+int64_t freak_v4_word_compare(int64_t left, int64_t right) {
+    size_t left_length = freak_v4_word_size(left);
+    size_t right_length = freak_v4_word_size(right);
+    (void)freak_v4_word_scalar_count(left);
+    (void)freak_v4_word_scalar_count(right);
+    size_t shared = left_length < right_length ? left_length : right_length;
+    int order = shared ? memcmp(freak_v4_word_data(left), freak_v4_word_data(right), shared) : 0;
+    if (order < 0) return -1;
+    if (order > 0) return 1;
+    if (left_length < right_length) return -1;
+    if (left_length > right_length) return 1;
+    return 0;
+}
+
+/* ASCII whitespace only, as V3.5's isspace in the C locale. */
+static int freak_v4_word_ascii_space(unsigned char byte) {
+    return byte == ' ' || (byte >= '\t' && byte <= '\r');
+}
+
+int64_t freak_v4_word_trim(int64_t value) {
+    size_t length = freak_v4_word_size(value);
+    (void)freak_v4_word_scalar_count(value);
+    const unsigned char* data = freak_v4_word_data(value);
+    size_t start = 0, end = length;
+    while (start < end && freak_v4_word_ascii_space(data[start])) start++;
+    while (end > start && freak_v4_word_ascii_space(data[end - 1])) end--;
+    return freak_v4_word_copy_bytes(data + start, end - start);
+}
+
+/* A match of a valid UTF-8 pattern starts and ends on scalar boundaries, so
+   the result stays valid UTF-8. */
+int64_t freak_v4_word_replace(int64_t value, int64_t pattern, int64_t replacement) {
+    size_t length = freak_v4_word_size(value);
+    size_t pattern_length = freak_v4_word_size(pattern);
+    size_t replacement_length = freak_v4_word_size(replacement);
+    (void)freak_v4_word_scalar_count(value);
+    (void)freak_v4_word_scalar_count(pattern);
+    (void)freak_v4_word_scalar_count(replacement);
+    const unsigned char* data = freak_v4_word_data(value);
+    const unsigned char* old_bytes = freak_v4_word_data(pattern);
+    if (!pattern_length || pattern_length > length) return freak_v4_word_copy_bytes(data, length);
+    size_t count = 0;
+    for (size_t at = 0; at + pattern_length <= length;) {
+        if (!memcmp(data + at, old_bytes, pattern_length)) { count++; at += pattern_length; } else { at++; }
+    }
+    if (!count) return freak_v4_word_copy_bytes(data, length);
+    size_t result_length = length;
+    if (replacement_length >= pattern_length) {
+        size_t growth = replacement_length - pattern_length;
+        if (growth && count > ((size_t)INT64_MAX - length) / growth) freak_v4_word_panic("replacement length overflow");
+        result_length = length + count * growth;
+    } else {
+        result_length = length - count * (pattern_length - replacement_length);
+    }
+    if (result_length >= SIZE_MAX) freak_v4_word_panic("replacement length overflow");
+    char* out = (char*)malloc(result_length + 1);
+    if (!out) freak_v4_word_panic("out of memory replacing words");
+    size_t written = 0;
+    for (size_t at = 0; at < length;) {
+        if (at + pattern_length <= length && !memcmp(data + at, old_bytes, pattern_length)) {
+            if (replacement_length) memcpy(out + written, freak_v4_word_data(replacement), replacement_length);
+            written += replacement_length;
+            at += pattern_length;
+        } else {
+            out[written++] = (char)data[at++];
+        }
+    }
+    out[written] = '\0';
+    return freak_v4_word_adopt(out, written);
+}
+
+int64_t freak_v4_word_repeated(int64_t pattern, int64_t count) {
+    size_t length = freak_v4_word_size(pattern);
+    (void)freak_v4_word_scalar_count(pattern);
+    if (!length || count <= 0) return freak_v4_word_copy_bytes(NULL, 0);
+    if ((uint64_t)count > ((uint64_t)INT64_MAX - 1) / length || (uint64_t)count > (SIZE_MAX - 1) / length) {
+        freak_v4_word_panic("repeated length overflow");
+    }
+    size_t total = length * (size_t)count;
+    char* out = (char*)malloc(total + 1);
+    if (!out) freak_v4_word_panic("out of memory repeating words");
+    const unsigned char* data = freak_v4_word_data(pattern);
+    for (size_t at = 0; at < total; at += length) memcpy(out + at, data, length);
+    out[total] = '\0';
+    return freak_v4_word_adopt(out, total);
+}
+
 int64_t freak_v4_word_snapshot_escape(int64_t value) {
     size_t length = freak_v4_word_size(value);
     const unsigned char* data = freak_v4_word_data(value);

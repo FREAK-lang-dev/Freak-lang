@@ -1,0 +1,32 @@
+-- Tier 4 standard library through V4: std::math, loaded from std/ by the
+-- module graph (`use std::math::{...}`). Every task of std/math.fk runs and
+-- the output is exactly V3.5's. Run by check_v4_native_std.
+use std::math::{std_abs, std_clamp, std_pow, std_max, std_min, int_to_word, std_sign}
+use std::math::{std_gcd, std_lcm, std_factorial, std_fibonacci, std_is_even, std_is_odd}
+
+task show(label: word, a: int, b: int, c: int) -> void {
+    say label + " " + word_from_int(a) + " " + word_from_int(b) + " " + word_from_int(c)
+}
+
+task main() -> int {
+    show("abs", std_abs(0 - 42), std_abs(7), std_abs(0))
+    show("clamp", std_clamp(15, 0, 10), std_clamp(0 - 5, 0, 10), std_clamp(4, 0, 10))
+    show("pow", std_pow(2, 10), std_pow(0 - 2, 3), std_pow(5, 0 - 1))
+    show("max min", std_max(42, 17), std_min(42, 17), std_max(0 - 1, 0 - 2))
+    say "word " + int_to_word(0 - 9001)
+    show("sign", std_sign(0 - 3), std_sign(0), std_sign(8))
+    show("gcd", std_gcd(48, 18), std_gcd(0 - 12, 18), std_gcd(0, 0))
+    show("lcm", std_lcm(4, 6), std_lcm(0, 6), std_lcm(0 - 3, 5))
+    show("factorial", std_factorial(0), std_factorial(20), std_factorial(0 - 1))
+    show("fibonacci", std_fibonacci(1), std_fibonacci(10), std_fibonacci(90))
+    pilot mut evens = 0
+    pilot mut odds = 0
+    pilot mut n = 0 - 5
+    repeat while n <= 5 {
+        if std_is_even(n) { evens += 1 }
+        if std_is_odd(n) { odds += 1 }
+        n += 1
+    }
+    show("even odd", evens, odds, evens + odds)
+    give back 0
+}
