@@ -142,17 +142,17 @@ def main() -> int:
             suffix = '.c' if backend == 'c' else '.ll'
             for name, (program, _) in POSITIVE.items():
                 source = root / f'{backend}_{name}.fk'
-                source.write_text(program + '\n')
+                source.write_text(program + '\n', encoding='utf-8')
                 require_ok(run([str(compiler), str(source), '--' + backend, '--strict-borrow'], root), 'positive emission ' + name)
                 sources[(backend, name)] = Path(str(source) + suffix)
             for name, (body, _) in FATAL.items():
                 source = root / f'{backend}_{name}.fk'
-                source.write_text('shape Box { value: int } task main() { ' + body + ' say "after"; }\n')
+                source.write_text('shape Box { value: int } task main() { ' + body + ' say "after"; }\n', encoding='utf-8')
                 require_ok(run([str(compiler), str(source), '--' + backend, '--strict-borrow'], root), 'fatal emission ' + name)
                 sources[(backend, name)] = Path(str(source) + suffix)
             for name, body in NEGATIVE.items():
                 source = root / f'{backend}_{name}.fk'
-                source.write_text('task main() { ' + body + ' }\n')
+                source.write_text('task main() { ' + body + ' }\n', encoding='utf-8')
                 artifact = Path(str(source) + suffix)
                 artifact.write_text('stale arithmetic output')
                 rejected = run([str(compiler), str(source), '--' + backend], root)
