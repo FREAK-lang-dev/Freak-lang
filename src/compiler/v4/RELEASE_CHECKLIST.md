@@ -814,15 +814,15 @@ Standard library through V4:
 
 Toolchain:
 
-- [ ] **L** `freak build` / `freak run` / `freak test` routed through V4 in the native CLI
-- [ ] **M** `-o`, `--opt=N`, `--target=TRIPLE`, `--emit-llvm`
+- [ ] **L** `freak build` / `freak run` / `freak test` routed through V4 in the native CLI. Progress: `freak build|run|check FILE.fk --v4` sends one source through the bundled preview launcher (`cli_v4_route` in `src/cli/v4_forward.fk`); `run` executes the program with its exit status and the arguments after `--`. V3.5 stays the default until the parity rows pass; `freak test`, projects (`hangar.toml` entry) and packages are refused by name. Evidence: `tests/v4_cli_route.py`, run on the unlocked development bundle by `tests/v3_v4_bootstrap_ci.py`
+- [x] **M** `-o`, `--opt=N`, `--target=TRIPLE`, `--emit-llvm` on the `--v4` route. `-o`/`--output` (relative to the working directory), `--opt=N`/`--ON` (Clang level of the native link; default 2, as V3), `--target=TRIPLE` or a V3 alias (`linux-arm64` and so on), and `--emit-llvm` (V4 module text, default `FILE.ll`) reach the launcher; native links stay host-only and `--emit-llvm` with `--opt` is refused by name, as are V3-only flags (`--lto`, `--c`, `+03`, ...). Evidence: `tests/v4_cli_route.py` records the Clang argv (`-O2`, `-O3`, `-O1`) and checks each output
 - [ ] **M** Optimization pipeline and LTO flags V3 exposes
 - [ ] **M** DWARF line tables (V3 has LB10 minimal)
-- [ ] **M** Diagnostics rendered with spans and source snippets on the CLI
+- [x] **M** Diagnostics rendered with spans and source snippets on the CLI. The preview launcher renders every V4 diagnostic record (all stages) as V3 does: `error: MESSAGE`, `--> path:line:col`, the source line, carets under the span (tab-aligned, gutter sized to the line number) and the help text, then a one-line summary (`1 error after the mir stage; no program was produced`); warnings of a successful build render too. Strict root scope (bible 17.4) stays the default; root-statement errors add a note naming `task main()` and `--bootstrap-root`. Evidence: exact text pinned in `tests/v4_cli_route.py`
 - [x] **L** Windows x64 native linking for the admitted backend/runtime gates, with exact current-head CI; broader V3 parity remains open
 - [x] **M** macOS arm64 native linking for the admitted backend/runtime gates, with exact current-head CI; broader V3 parity remains open
 - [ ] **M** Linux arm64 native link verified
-- [ ] **M** Cross-compilation for the four `freak_target` triples
+- [ ] **M** Cross-compilation for the four `freak_target` triples. Progress: `freak build --v4 --emit-llvm --target=T` emits a module for each of the four triples and Clang compiles each to an object (`tests/v4_cli_route.py`); native cross links (sysroots, runtime objects per target) stay open
 
 Parity proof:
 

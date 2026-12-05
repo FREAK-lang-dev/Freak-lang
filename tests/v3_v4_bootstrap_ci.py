@@ -15,6 +15,7 @@ import time
 
 import v3_word_foundation as foundation
 from v4_locked_source import materialize
+import v4_cli_route
 
 
 def digest(path: Path) -> str:
@@ -48,7 +49,7 @@ task main() -> int {
 """
 
 
-def development_bundle(cli: Path, repo: Path, output: Path) -> dict:
+def development_bundle(cli: Path, repo: Path, output: Path, clang: str) -> dict:
     """Bootstrap the current V4 tree unlocked, as release.yml does, and run it."""
     root = output / "development-bundle"
     root.mkdir(mode=0o700)
@@ -65,7 +66,8 @@ def development_bundle(cli: Path, repo: Path, output: Path) -> dict:
     shutil.copy2(cli, installed)
     env = {**os.environ, "FREAK_HOME": str(payload)}
     print("Verifying unlocked development V4 bundle (release path)", flush=True)
-    built = root / "v4"
+    # Inside FREAK_HOME, where `freak build --v4` looks for the bundle.
+    built = payload / "v4"
     result = subprocess.run([str(installed), "bootstrap-v4", f"--source={source}", f"--output={built}"],
                             cwd=root, env=env, timeout=900, capture_output=True, text=True)
     assert result.returncode == 0, ("unlocked bootstrap-v4 failed", result.stdout[-4000:], result.stderr[-4000:])
@@ -80,8 +82,10 @@ def development_bundle(cli: Path, repo: Path, output: Path) -> dict:
     ran = subprocess.run([str(binary)], cwd=root, timeout=60, capture_output=True, text=True)
     printed = ran.stdout.replace("\r", "").split()
     assert ran.returncode == 0 and printed == ["V4_BUNDLE_OK", "19"], (ran.returncode, ran.stdout, ran.stderr)
+    print("Verifying freak build/run/check --v4 through the development bundle", flush=True)
+    route = v4_cli_route.verify(installed, env, root / "cli-route", clang)
     crates = [line for line in (repo / "src/compiler/v4/crate-sources.manifest").read_text().splitlines() if line.strip()]
-    return {"status": "pass", "crates": len(crates)}
+    return {"status": "pass", "crates": len(crates), "cli_route": route["checks"]}
 
 
 def main() -> int:
@@ -137,7 +141,7 @@ def main() -> int:
             # The release bundles today's V4 with an unlocked bootstrap-v4 run,
             # so the development crate order must keep building end to end.
             # (Windows bundle directories need the release job's ACL setup.)
-            report["development_bundle"] = development_bundle(cli, repo, output)
+            report["development_bundle"] = development_bundle(cli, repo, output, str(clang))
         report["status"] = "pass"
     except BaseException as error:
         report["status"] = "fail"
