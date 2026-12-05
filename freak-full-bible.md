@@ -1647,7 +1647,7 @@ strict semantic enforcement is mostly V4.
 | §5.4 Anime operators (`PLUS ULTRA`, `NAKAMA`, `FINAL FORM`, `TSUNDERE`) | ⚠️ Partial — multi-word tokens lex; codegen and the `FINAL FORM` 5-second build pause are 🔜 V4. |
 | §5.5 `deus_ex_machina` block | ⚠️ Partial — 20-word minimum is enforced (compile error if shorter). The "all safety checks suspended within the block" semantic, the `>3 = warning` / `>10 = error` codebase-wide limit, and pragma-level optimization codegen are 🔜 V4. `freak audit-miracles` reports every block. |
 | §5.6 Training arc loop | ⚠️ Partial — V4 enforces condition-first, re-evaluated session caps with a shared increment for `continue`, plus the `with growth` mutation check for local and projected subjects. The closed scalar/owned-Word native matrix passes O0/O2/O3 and ownership/sanitizer controls; production parity and static unreachable-condition warnings still expand. |
-| §5.7 Isekai and Eventually | ⚠️ Partial — both parse; `isekai { } bringing back { vars }` emits as a nested scope but does not strictly validate exports. Since 0.16.1 V3.5 runs `eventually { }` at scope exit, newest first, on block fall-through, `give back` (after the return value is computed), `break` and `continue`, on both backends (`tests/v3_eventually.py`); `give back`/`break`/`continue` that would leave the body are rejected. V4 lowers the same order natively, plus `eventually if cond { } else { }` (the whole `if` runs at scope exit); `?` while a body is pending is refused by name there. Running on panic or `process::exit` is 🔜 V4. |
+| §5.7 Isekai and Eventually | ⚠️ Partial — both parse; V3.5 does not accept `isekai`. V4 lowers `isekai { } bringing back { vars }` as a fresh scope that sees no enclosing local, moving each brought-back name into the enclosing scope (`src/compiler/v4/examples/isekai_native.fk`). Since 0.16.1 V3.5 runs `eventually { }` at scope exit, newest first, on block fall-through, `give back` (after the return value is computed), `break` and `continue`, on both backends (`tests/v3_eventually.py`); `give back`/`break`/`continue` that would leave the body are rejected. V4 lowers the same order natively, plus `eventually if cond { } else { }` (the whole `if` runs at scope exit); `?` while a body is pending is refused by name there. Running on panic or `process::exit` is 🔜 V4. |
 
 ### 5.1 Annotations
 
@@ -1891,6 +1891,11 @@ isekai {
     ...
 } bringing back { new_power, cheat_skill }
 -- After the isekai block: new_power and cheat_skill exist in outer scope
+
+-- Each name brought back moves out of the body into a new binding of the
+-- enclosing scope (it must be declared in the body and must not already
+-- exist outside); `bringing back { }` may be left out. A give back, break
+-- or continue cannot leave an isekai body; a loop wholly inside it may.
 
 -- Use case: complete isolation for a segment of logic
 -- The compiler cannot see into an isekai block from outside

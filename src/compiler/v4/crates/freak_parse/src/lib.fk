@@ -2223,9 +2223,6 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
                     -- The lexer turns a `done` that starts its line into `}`
                     -- (bible 1.2); one left as a keyword sits after code.
                     prefix_misplaced = "done"
-                } else if value == "isekai" {
-                    form = "isekai blocks are"
-                    help = "declare the values you would bring back with pilot in the enclosing scope"
                 } else if value == "foreshadow" or value == "payoff" {
                     form = value + " is"
                     help = "use an ordinary pilot binding until V4 tracks narrative debt"
