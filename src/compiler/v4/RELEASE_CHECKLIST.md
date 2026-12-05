@@ -792,7 +792,7 @@ V3 parity blockers (found by the tier 4 parity run, `tests/v4_parity/run_parity.
 Language surface V3 has:
 
 - [x] **M** `|>` pipe (lowered in tier 1, decision 9)
-- [ ] **M** `eventually`: decided (open decision 4, closed 2026-12-05): blocks run at scope exit, newest first, as V3.5 does since PR #365. Still refused by name in V4's parser (`eventually blocks are not supported by V4 yet`)
+- [x] **M** `eventually`: decided (open decision 4, closed 2026-12-05): blocks run at scope exit, newest first, as V3.5 does since PR #365. MIR Build lowers a copy of each pending body at every exit of its scope (fall-through, `give back` after the value, `break`, `continue`), plus `eventually if`; leaving a body and `?` under a pending body are named. Panic and `process::exit` stay with tier 5. Evidence: `examples/eventually_native.fk` in `check_v4_native_eventually` (V3.5's expected lines, 7 rejections), `tests/v4_safety` `eventually_*` cases
 - [ ] **M** `isekai` blocks
 - [ ] **M** `foreshadow` / `payoff`
 - [ ] **S** `knowing this will hurt,` / `sadly` / `for science,` prefixes
