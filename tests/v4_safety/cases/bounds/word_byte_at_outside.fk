@@ -1,0 +1,14 @@
+-- word.byte_at(i) reads one UTF-8 byte and gives back -1 outside the word
+-- (V3.5 0.16.1); it never reads past the bytes.
+-- expect: run
+-- stdout: 195
+-- stdout: -1
+-- stdout: -1
+
+task main() -> int {
+    pilot w = "é"
+    say w.byte_at(process::args_count() - 1)
+    say w.byte_at(2)
+    say w.byte_at(0 - 1)
+    give back 0
+}

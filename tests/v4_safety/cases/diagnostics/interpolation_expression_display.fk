@@ -1,0 +1,14 @@
+-- {expr} interpolation (V3.5 0.16.1, bible 1.4): a brace body that reads
+-- like code is one expression with a word, int, num or bool value; escaped
+-- and object-like braces stay text.
+-- expect: run
+-- stdout: 7 is odd: true
+-- stdout: {n} {a: 1}
+-- bible: 1.4
+
+task main() -> int {
+    pilot n = 6 + process::args_count()
+    say "{n} is odd: {n % 2 == 1}"
+    say "\{n\} {a: 1}"
+    give back 0
+}
