@@ -1394,6 +1394,21 @@ Evidence: `examples/isekai_native.fk` in `check_v4_native_isekai` (exact
 stdout, valgrind clean, 8 `NATIVE_ISEKAI_REJECTED` cases) and two
 `tests/v4_safety` cases.
 
+### `foreshadow` / `payoff` (tier 4)
+
+`foreshadow pilot x = value` (bible 5.2) is lowered as the `pilot` statement
+after the keyword, and MIR Build marks the new local as set up
+(`v4_mir_foreshadowed`, per body). `payoff x` and `payoff { a, b }` check that
+each name is a marked binding visible there and lower to nothing. A
+foreshadow of anything but one pilot binding, a payoff of an unmarked or
+unknown name and a malformed list are named. The compile error for a
+foreshadow without a payoff is the tier 5 pairing row; `freak
+foreshadow-audit` still reports unpaid debt.
+
+Evidence: `examples/foreshadow_native.fk` in `check_v4_native_foreshadow`
+(exact stdout, valgrind clean, 5 `NATIVE_FORESHADOW_REJECTED` cases) and two
+`tests/v4_safety` diagnostics cases.
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session

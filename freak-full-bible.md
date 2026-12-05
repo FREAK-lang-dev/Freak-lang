@@ -1642,7 +1642,7 @@ strict semantic enforcement is mostly V4.
 | Sub-section | v0.14.0 status |
 |---|---|
 | §5.1 Annotations (`@protagonist`, `@nakige`, `@experiment`, `@classified`, `@season_finale`, `@deprecated`, `@rival`, `@fixed_fate`, `@side_character`) | ⚠️ Partial — parsed; only `@deprecated` semantically enforced. V4 accepts the call prefixes (`knowing this will hurt,`, `sadly`, `for science,`) at the start of a call statement or when arm and runs the call; requiring them on `@nakige`/`@experiment` callers, death-flag tier analysis, classified redaction, season-finale uniqueness check are 🔜 V4. |
-| §5.2 Foreshadowing (`foreshadow` / `payoff` / `freak foreshadow-audit`) | ✅ Implemented — auditor reports unpaid debt and exits nonzero. Strict compile-time error for unpaid foreshadow inside the type checker is 🔜 V4. |
+| §5.2 Foreshadowing (`foreshadow` / `payoff` / `freak foreshadow-audit`) | ✅ Implemented — auditor reports unpaid debt and exits nonzero. V4 compiles `foreshadow pilot` and `payoff` (`src/compiler/v4/examples/foreshadow_native.fk`); V3.5 does not accept them. Strict compile-time error for unpaid foreshadow inside the type checker is 🔜 V4. |
 | §5.3 Route system (`route`, `check route`, `only on … from`) | 🔜 V4 — `route` lexes as a keyword but the route declaration grammar and route-locked scopes are V4. |
 | §5.4 Anime operators (`PLUS ULTRA`, `NAKAMA`, `FINAL FORM`, `TSUNDERE`) | ⚠️ Partial — multi-word tokens lex; codegen and the `FINAL FORM` 5-second build pause are 🔜 V4. |
 | §5.5 `deus_ex_machina` block | ⚠️ Partial — 20-word minimum is enforced (compile error if shorter). The "all safety checks suspended within the block" semantic, the `>3 = warning` / `>10 = error` codebase-wide limit, and pragma-level optimization codegen are 🔜 V4. `freak audit-miracles` reports every block. |
@@ -1757,6 +1757,9 @@ foreshadow pilot weakness = calculate_beta_weakness(tier)
 
 -- Multiple foreshadows can be paid off in batch
 payoff { the_sword, clue, weakness }
+
+-- A foreshadowed binding is otherwise an ordinary pilot binding (mut
+-- allowed). payoff must name bindings a foreshadow set up.
 ```
 
 ### 5.3 Route System
