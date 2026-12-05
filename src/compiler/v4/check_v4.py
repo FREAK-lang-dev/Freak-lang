@@ -19872,6 +19872,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_eventually()
     check_v4_native_call_prefixes()
     check_v4_native_done_blocks()
+    check_v4_native_isekai()
 
 
 # V3 parity blockers in native lowering (tier 3, "V3 parity blockers" rows).
@@ -20445,6 +20446,45 @@ def check_v4_native_done_blocks() -> None:
         raise RuntimeError(f"V4 native done blocks printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     rejections = check_v4_native_rejections(NATIVE_DONE_BLOCKS_REJECTED, "done blocks")
     print(f"V4 native done blocks: run=exact rejections={rejections}")
+
+
+# Tier 4 row "isekai": examples/isekai_native.fk brings words and ints back
+# out of fresh scopes, nested and in a loop (bible 5.7).
+NATIVE_ISEKAI_EXPECTED = "reborn with 9999\nthe old world fades\n9999\nsystem administrator\n10\n14\n"
+NATIVE_ISEKAI_REJECTED = (
+    ("tier4_isekai_outer_name", "task main() {\n    pilot outer = 1\n    isekai {\n        say outer\n    }\n}\n",
+     "an isekai body cannot see outer from the world it left"),
+    ("tier4_isekai_undeclared", "task main() {\n    isekai {\n        pilot a = 1\n    } bringing back { b }\n}\n",
+     "isekai brings back b, which its body does not declare"),
+    ("tier4_isekai_existing", "task main() {\n    pilot a = 0\n    isekai {\n        pilot a = 1\n    } bringing back { a }\n}\n",
+     "isekai brings back a, which already exists in this scope"),
+    ("tier4_isekai_twice", "task main() {\n    isekai {\n        pilot a = 1\n    } bringing back { a, a }\n}\n", "isekai brings back a twice"),
+    ("tier4_isekai_give_back", "task f() -> int {\n    isekai {\n        give back 1\n    }\n    give back 0\n}\ntask main() { say f() }\n",
+     "'give back' cannot leave an isekai block"),
+    ("tier4_isekai_break", "task main() {\n    repeat 2 times {\n        isekai {\n            break\n        }\n    }\n}\n",
+     "'break' cannot leave an isekai block"),
+    ("tier4_isekai_no_body", "task main() {\n    isekai say 1\n}\n", "isekai needs a braced body"),
+    ("tier4_isekai_bare_list", "task main() {\n    isekai {\n        pilot a = 1\n    } bringing back a\n}\n",
+     "isekai ends with bringing back and a braced list of names"),
+)
+
+
+def check_v4_native_isekai() -> None:
+    """Tier 4 isekai: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "isekai_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_isekai.exe" if sys.platform == "win32" else "tier4_native_isekai.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native isekai", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native isekai program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native isekai execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_ISEKAI_EXPECTED:
+        raise RuntimeError(f"V4 native isekai printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_ISEKAI_REJECTED, "isekai")
+    print(f"V4 native isekai: run=exact rejections={rejections}")
 
 
 def check_v4_native_rejections(cases: tuple, label: str) -> int:
