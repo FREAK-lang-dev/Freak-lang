@@ -1,0 +1,52 @@
+-- Tier 4: the V3.5 0.16.1 additions V4 compiles natively. Every line here
+-- prints what V3.5 prints for the same program.
+shape Ship {
+    name: word
+    hp: int
+}
+
+task twice(n: int) -> int {
+    give back n * 2
+}
+
+task main() {
+    pilot n = 3
+    pilot w = "Aé"
+    pilot ship = Ship { name: "Gekishin", hp: 40 }
+    pilot xs = [10, 20, 30]
+
+    -- {expr} interpolation: any expression with a word, int, num or bool value.
+    say "v={n} twice={n * 2}"
+    say "a{n + 1}b{w}c{twice(n)}"
+    say "{w + \"!\"} {w.code() + 1} {n > 2} {1.5 * 2.0}"
+    say "{ship.name} has {ship.hp - 1} hp"
+    say "first {xs[0]} of {xs.length()}"
+    say "{process::args_count() > 0}"
+    pilot line = "n is {n * 10}"
+    say line
+    -- Escaped and object-like braces stay text.
+    say "\{n * 2\} {a: 1} {} {{n}}"
+
+    -- word.byte_at(i) reads a UTF-8 byte (-1 outside); word.code() the first scalar.
+    say w.byte_at(0)
+    say w.byte_at(1)
+    say w.byte_at(9)
+    say w.code()
+    say "é".code()
+    say "".code()
+    -- chr(code) builds one scalar; a value that is not a scalar is U+FFFD.
+    say chr(66) + chr(233)
+    say chr(0 - 1).code()
+    pilot copy_of = w.clone()
+    say copy_of
+    -- num.to_fixed(digits), digits clamped to 0..20.
+    pilot x = 3.14159
+    say x.to_fixed(2)
+    say x.to_fixed(0)
+    say (0.5).to_fixed(3)
+    -- io::write / io::write_err print without a newline.
+    io::write("no newline")
+    io::write_err("to stderr")
+    io::write(" then ")
+    say "a line"
+}

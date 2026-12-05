@@ -1,0 +1,11 @@
+-- A reserved word alone in interpolation braces is named as a keyword, as
+-- V3.5 0.16.1 does, instead of printing the braces.
+-- expect: reject mir
+-- error: 'back' is a FREAK keyword (it belongs to 'give back'), so it can't be used as a value name
+-- at: 9:11
+-- bible: 1.4
+
+task main() -> int {
+    say "{back}"
+    give back 0
+}
