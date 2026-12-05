@@ -1,0 +1,13 @@
+# Hangar project for V4 package loading (check_v4_native_packages copies
+# this tree and installs stars/ as hangar_modules/stars, V3.5's layout).
+[project]
+name = "fleet-app"
+version = "0.1.0"
+entry = "src/main.fk"
+
+[modules]
+report = "src/report.fk"
+
+[dependencies]
+geo-kit = { path = "../geo" }
+stars = "^1.0"

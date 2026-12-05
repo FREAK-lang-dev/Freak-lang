@@ -1,0 +1,13 @@
+[project]
+name = "geo-kit"
+version = "1.0.0"
+
+[modules]
+shapes = "src/shapes.fk"
+util = "src/util.fk"
+
+[exports]
+Rect = "shapes::Rect"
+area = "shapes::area"
+perimeter = "shapes::perimeter"
+twice = "util::twice"

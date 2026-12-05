@@ -204,6 +204,20 @@ pilot v4_module_import_targets = 0
 -- Task symbols a module build emits with internal linkage, one per line
 -- between newlines (bible 17.5: only launch publishes an item).
 pilot v4_module_private_symbols = "\n"
+-- Hangar units (bible 6, 17.5): row 0 is the entry's own project (or no
+-- manifest); each dependency package the build loads is one more row.
+-- Every module belongs to one unit; launch(package) stops at its border.
+pilot v4_module_origin_package = "package"
+pilot v4_module_packages = 0
+pilot v4_package_aliases = 0
+pilot v4_package_roots = 0
+-- One row per item a `use dep::{...}` selects through the package's
+-- [exports]: the import's offset, the public name, and the module row and
+-- symbol the export names.
+pilot v4_module_export_offsets = 0
+pilot v4_module_export_publics = 0
+pilot v4_module_export_targets = 0
+pilot v4_module_export_symbols = 0
 
 task v4_module_reset() -> void {
     if v4_module_ready != 0 {
@@ -214,6 +228,13 @@ task v4_module_reset() -> void {
         array_release(v4_module_ends)
         array_release(v4_module_import_offsets)
         array_release(v4_module_import_targets)
+        array_release(v4_module_packages)
+        array_release(v4_package_aliases)
+        array_release(v4_package_roots)
+        array_release(v4_module_export_offsets)
+        array_release(v4_module_export_publics)
+        array_release(v4_module_export_targets)
+        array_release(v4_module_export_symbols)
     }
     v4_module_paths = array_new()
     v4_module_names = array_new()
@@ -222,6 +243,13 @@ task v4_module_reset() -> void {
     v4_module_ends = array_new()
     v4_module_import_offsets = array_new()
     v4_module_import_targets = array_new()
+    v4_module_packages = array_new()
+    v4_package_aliases = array_new()
+    v4_package_roots = array_new()
+    v4_module_export_offsets = array_new()
+    v4_module_export_publics = array_new()
+    v4_module_export_targets = array_new()
+    v4_module_export_symbols = array_new()
     v4_module_private_symbols = "\n"
     v4_module_ready = 1
 }
@@ -243,7 +271,92 @@ task v4_module_add(path: word, name: word, origin: word, start: int, end_offset:
     array_push(v4_module_origins, origin)
     array_push(v4_module_starts, word_from_int(start))
     array_push(v4_module_ends, word_from_int(end_offset))
+    array_push(v4_module_packages, "0")
     give back array_len(v4_module_paths) - 1
+}
+
+-- The Hangar unit a module belongs to (0: the entry's project).
+task v4_module_package(module_id: int) -> int {
+    if module_id < 0 or module_id >= v4_module_count() { give back 0 - 1 }
+    give back word_to_int(array_get(v4_module_packages, module_id))
+}
+
+task v4_module_set_package(module_id: int, package_id: int) -> void {
+    if module_id < 0 or module_id >= v4_module_count() { give back }
+    array_set(v4_module_packages, module_id, word_from_int(package_id))
+}
+
+task v4_package_count() -> int {
+    if v4_module_ready == 0 { give back 0 }
+    give back array_len(v4_package_aliases)
+}
+
+task v4_package_add(alias: word, root: word) -> int {
+    if v4_module_ready == 0 { v4_module_reset() }
+    array_push(v4_package_aliases, alias)
+    array_push(v4_package_roots, root)
+    give back array_len(v4_package_aliases) - 1
+}
+
+task v4_package_alias(package_id: int) -> word {
+    if package_id < 0 or package_id >= v4_package_count() { give back "" }
+    give back array_get(v4_package_aliases, package_id)
+}
+
+task v4_package_root(package_id: int) -> word {
+    if package_id < 0 or package_id >= v4_package_count() { give back "" }
+    give back array_get(v4_package_roots, package_id)
+}
+
+task v4_package_find_root(root: word) -> int {
+    pilot idx = 0
+    repeat until idx >= v4_package_count() {
+        pilot candidate: word = array_get(v4_package_roots, idx)
+        if candidate == root { give back idx }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_module_export_add(offset: int, public: word, target: int, symbol: word) -> void {
+    if v4_module_ready == 0 { v4_module_reset() }
+    array_push(v4_module_export_offsets, word_from_int(offset))
+    array_push(v4_module_export_publics, public)
+    array_push(v4_module_export_targets, word_from_int(target))
+    array_push(v4_module_export_symbols, symbol)
+}
+
+-- The export row of the import at `offset` that selects `public`, or -1.
+task v4_module_export_row(offset: int, public: word) -> int {
+    if v4_module_ready == 0 { give back 0 - 1 }
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_export_offsets) {
+        if word_to_int(array_get(v4_module_export_offsets, idx)) == offset {
+            pilot candidate: word = array_get(v4_module_export_publics, idx)
+            if candidate == public { give back idx }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- Does the import at `offset` select through a package's [exports]?
+task v4_module_import_is_package(offset: int) -> bool {
+    if v4_module_ready == 0 { give back false }
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_export_offsets) {
+        if word_to_int(array_get(v4_module_export_offsets, idx)) == offset { give back true }
+        idx += 1
+    }
+    give back false
+}
+
+task v4_module_export_target(row: int) -> int {
+    give back word_to_int(array_get(v4_module_export_targets, row))
+}
+
+task v4_module_export_symbol(row: int) -> word {
+    give back array_get(v4_module_export_symbols, row)
 }
 
 task v4_module_path(module_id: int) -> word {

@@ -19877,6 +19877,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_foreshadow()
     check_v4_native_annotations()
     check_v4_native_module_scopes()
+    check_v4_native_packages()
 
 
 # V3 parity blockers in native lowering (tier 3, "V3 parity blockers" rows).
@@ -20935,6 +20936,74 @@ def check_v4_native_module_scopes() -> None:
             raise RuntimeError(f"V4 module scope case {stem} does not point at {where}:\n{text}")
     print(f"V4 native module scopes: run=exact symbols={len(NATIVE_MODULE_SCOPES_SYMBOLS)} "
           f"rejections={len(NATIVE_MODULE_SCOPES_REJECTED)}")
+
+
+NATIVE_PACKAGES_EXPECTED = "area 12\nedge 14\nhelper 2\nbrightest 101\n"
+# (stem, main.fk text, install stars into hangar_modules, reason, main.fk line:col)
+NATIVE_PACKAGES_REJECTED = (
+    ("tier4_packages_missing_export", "use geo_kit::{nothing}\n\ntask main() -> int {\n    give back 0\n}\n", True,
+     "package does not export this item|the hangar.toml of geo_kit has no [exports] entry nothing", "1:1"),
+    ("tier4_packages_namespace", "use geo_kit\n\ntask main() -> int {\n    give back 0\n}\n", True,
+     "package imports need a selected list", "1:1"),
+    ("tier4_packages_inner_module", "use geo_kit::shapes::{area}\n\ntask main() -> int {\n    give back 0\n}\n", True,
+     "package imports need a selected list", "1:1"),
+    ("tier4_packages_not_installed", "use stars::{brightest}\n\ntask main() -> int {\n    give back brightest(1)\n}\n", False,
+     "dependency package not found|V4 reads path dependencies and hangar_modules/stars installs", "1:1"),
+    ("tier4_packages_private_module", "use geo_kit::{area}\nuse util::{twice}\n\ntask main() -> int {\n    give back twice(1)\n}\n", True,
+     "module not found|no file util.fk beside the entry file defines module util", "2:1"),
+)
+
+
+def native_packages_project(stem: str, install: bool) -> Path:
+    """A fresh copy of examples/packages_native; stars installed the way
+    V3.5's hangar install lays packages out (hangar_modules/<name>)."""
+    root = RUNTIME_BUILD_ROOT / stem
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.copytree(V4_ROOT / "examples" / "packages_native", root)
+    if install:
+        shutil.copytree(root / "stars", root / "app" / "hangar_modules" / "stars")
+    return root
+
+
+def check_v4_native_packages() -> None:
+    """Hangar package loading: the entry's hangar.toml names project modules and
+    dependencies (path, or installed under hangar_modules/), dependents select
+    exported items, and launch(package) stops at its package."""
+    root = native_packages_project("tier4_native_packages", True)
+    source = root / "app" / "src" / "main.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_packages.exe" if sys.platform == "win32" else "tier4_native_packages.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native packages", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native packages program:\n{built.stdout}{built.stderr}")
+    rows = re.findall(r"^v4-module id=\d+ origin=(\S+) start=\d+ end=\d+ path=(.*)$", built.stdout, re.MULTILINE)
+    files = sorted((origin, Path(path).as_posix().split("/tier4_native_packages/")[-1]) for origin, path in rows)
+    expected_files = sorted([("entry", "app/src/main.fk"), ("package", "app/../geo/src/shapes.fk"),
+                             ("package", "app/hangar_modules/stars/src/stars.fk"), ("user", "app/src/report.fk"),
+                             ("package", "app/../geo/src/util.fk")])
+    if files != expected_files:
+        raise RuntimeError(f"V4 package build joined the wrong modules: {files}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native packages execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_PACKAGES_EXPECTED:
+        raise RuntimeError(f"V4 native packages printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    for stem, main_text, install, reason, where in NATIVE_PACKAGES_REJECTED:
+        case_root = native_packages_project(stem, install)
+        (case_root / "app" / "src" / "main.fk").write_text(main_text, encoding="utf-8")
+        output = case_root / "main.ll"
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(case_root / "app" / "src" / "main.fk"), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        text = rejected.stdout + rejected.stderr
+        if rejected.returncode == 0 or output.exists() or reason not in text:
+            raise RuntimeError(f"V4 package case {stem} was not rejected with: {reason}\n{text}")
+        pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\n  --> (.*)$", text, re.MULTILINE)
+        if pointer is None or not pointer.group(1).endswith(f"main.fk:{where}"):
+            raise RuntimeError(f"V4 package case {stem} does not point at main.fk:{where}:\n{text}")
+    print(f"V4 native packages: modules={len(rows)} run=exact rejections={len(NATIVE_PACKAGES_REJECTED)}")
 
 
 def check_v4_native_dyn() -> None:

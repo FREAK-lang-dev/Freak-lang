@@ -1,0 +1,9 @@
+[project]
+name = "stars"
+version = "1.2.0"
+
+[modules]
+stars = "src/stars.fk"
+
+[exports]
+brightest = "stars::brightest"
