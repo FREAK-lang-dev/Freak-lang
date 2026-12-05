@@ -43,6 +43,11 @@ WASM_FENCED = {
     "indirect_calls": "pointer-sized C integers at this C boundary are not yet supported on wasm32-unknown-wasip1",
     # Declares runtime helpers that take int64_t as c_isize (ssize_t).
     "literal_say": "function signature mismatch: freak_llvm_process_args_count",
+    # V3.5's math:: builtins call libm, which the wasm32 runtime lacks.
+    "std_math3d_native": "undefined symbol: freak_v4_math_",
+    # V3.5's time::, process:: and fs:: builtins (but process::exit) have no
+    # WASI clock, process or file layer yet.
+    "std_system_native": "undefined symbol: freak_v4_time_now_ms",
 }
 
 # Output lines that are right to differ: target facts such as pointer size.
