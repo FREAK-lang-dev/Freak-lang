@@ -1,0 +1,39 @@
+-- Tier 4: isekai blocks (bible 5.7). The body starts in a fresh world: it
+-- sees none of the enclosing locals, and as it ends each name it brings back
+-- moves into a new local of the enclosing scope. V3.5 does not accept
+-- isekai.
+task power_of(level: int) -> int {
+    give back level * 1000
+}
+
+task main() {
+    pilot outer = 10
+    isekai {
+        pilot new_power = power_of(9) + 999
+        pilot cheat_skill = "system " + "administrator"
+        pilot discarded = "left " + "behind"
+        say "reborn with {new_power}"
+        eventually { say "the old world fades" }
+    } bringing back { new_power, cheat_skill }
+    say new_power
+    say cheat_skill
+    say outer
+    isekai {
+        pilot quiet = 1
+        repeat 3 times {
+            if quiet == 1 { continue }
+        }
+    }
+    pilot mut total = 0
+    repeat 2 times {
+        isekai {
+            pilot step = 5
+            isekai {
+                pilot inner = 2
+            } bringing back { inner }
+            pilot sum = step + inner
+        } bringing back { sum }
+        total += sum
+    }
+    say total
+}

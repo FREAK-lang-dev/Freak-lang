@@ -45,7 +45,7 @@ task v4_tier1_surface_source(mode: word) -> word {
 task v4_tier1_surface_expected(mode: word) -> word {
     -- eventually lowers natively now (examples/eventually_native.fk): it
     -- parses cleanly like the control modes.
-    if mode == "isekai" { give back "isekai blocks are not supported by V4 yet" }
+    -- isekai lowers natively too (examples/isekai_native.fk).
     if mode == "foreshadow" { give back "foreshadow is not supported by V4 yet" }
     if mode == "payoff" { give back "payoff is not supported by V4 yet" }
     -- Call prefixes lower natively at the start of a statement
@@ -65,7 +65,6 @@ task v4_tier1_surface_expected(mode: word) -> word {
 }
 
 task v4_tier1_surface_spelled(mode: word) -> word {
-    if mode == "isekai" { give back "isekai" }
     if mode == "foreshadow" { give back "foreshadow" }
     if mode == "payoff" { give back "payoff" }
     if mode == "sadly-misplaced" { give back "sadly" }

@@ -2089,11 +2089,45 @@ task v4_mir_local_hidden_by_relower(mir_id: int, body_id: int, local_id: int) ->
     give back def_start >= v4_mir_relower_start and def_start < v4_mir_relower_end
 }
 
+-- Bible 5.7: an isekai body starts in a fresh world. While MIR Build lowers
+-- one, the locals declared before it (ids below the floor) are hidden from
+-- lookups inside its source range [start, end); -1 means none is lowered.
+pilot v4_mir_isekai_local_floor = 0 - 1
+pilot v4_mir_isekai_start = 0
+pilot v4_mir_isekai_end = 0
+
+task v4_mir_isekai_window() -> word {
+    give back word_from_int(v4_mir_isekai_local_floor) + ":" + word_from_int(v4_mir_isekai_start) + ":" + word_from_int(v4_mir_isekai_end)
+}
+
+task v4_mir_set_isekai_window(floor: int, start: int, end: int) -> void {
+    v4_mir_isekai_local_floor = floor
+    v4_mir_isekai_start = start
+    v4_mir_isekai_end = end
+}
+
+task v4_mir_local_hidden_by_isekai(local_id: int, offset: int) -> bool {
+    if v4_mir_isekai_local_floor < 0 or local_id >= v4_mir_isekai_local_floor { give back false }
+    give back offset >= v4_mir_isekai_start and offset < v4_mir_isekai_end
+}
+
+-- The name of a local an isekai body would see but for its fresh world.
+task v4_mir_find_local_hidden_by_isekai(mir_id: int, body_id: int, local_name: word, offset: int) -> int {
+    pilot local_idx = v4_mir_body_local_count(mir_id, body_id)
+    repeat until local_idx <= 0 {
+        local_idx -= 1
+        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) and v4_mir_local_hidden_by_isekai(local_idx, offset) {
+            give back local_idx
+        }
+    }
+    give back 0 - 1
+}
+
 task v4_mir_find_local_visible_at(mir_id: int, body_id: int, local_name: word, offset: int) -> int {
     pilot local_idx = v4_mir_body_local_count(mir_id, body_id)
     repeat until local_idx <= 0 {
         local_idx -= 1
-        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) and not v4_mir_local_hidden_by_relower(mir_id, body_id, local_idx) {
+        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) and not v4_mir_local_hidden_by_relower(mir_id, body_id, local_idx) and not v4_mir_local_hidden_by_isekai(local_idx, offset) {
             give back local_idx
         }
     }

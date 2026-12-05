@@ -1,0 +1,14 @@
+-- An isekai body starts in a fresh world: an enclosing local is named, not
+-- read.
+-- bible: 5.7
+-- expect: reject mir
+-- error: an isekai body cannot see outer from the world it left
+-- at: 11:13
+
+task main() -> int {
+    pilot outer = 1
+    isekai {
+        say outer
+    }
+    give back 0
+}
