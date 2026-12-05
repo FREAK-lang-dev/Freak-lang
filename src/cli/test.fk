@@ -295,9 +295,13 @@ task cli_test_start_build(index: int, compiler: word, root: word, snapshot: word
     pilot ticket = process::command_new(compiler)
     process::command_arg(ticket, "build")
     process::command_arg(ticket, array_get(cli_test_sources, index))
-    process::command_arg(ticket, "--graph-snapshot=" + snapshot)
-    process::command_arg(ticket, "--locked")
-    process::command_arg(ticket, "--offline")
+    -- V4 builds read the one test source (no package graph): the child is
+    -- `freak build SOURCE --v4`, which the bundled V4 compiler serves.
+    if backend != "v4" {
+        process::command_arg(ticket, "--graph-snapshot=" + snapshot)
+        process::command_arg(ticket, "--locked")
+        process::command_arg(ticket, "--offline")
+    }
     process::command_arg(ticket, "--" + backend)
     process::command_arg(ticket, "--output=" + cli_test_output(directory, index))
     process::command_cwd(ticket, root)
@@ -459,8 +463,8 @@ task cli_test_project(project_root: word, manifest_path: word, graph_snapshot: w
         cli_test_fail("stdout/stderr limits must be between 1 and 16777216 bytes")
         give back cli_test_setup_failure(json_mode)
     }
-    if backend != "c" and backend != "llvm" {
-        cli_test_fail("tests require the c or llvm backend")
+    if backend != "c" and backend != "llvm" and backend != "v4" {
+        cli_test_fail("tests require the c, llvm or v4 backend")
         give back cli_test_setup_failure(json_mode)
     }
     if graph_snapshot == "" {
@@ -560,9 +564,10 @@ task cli_test_command(args_cnt: int) -> int {
         else if sw_flag_mode(flag) != "" { sw_mode = sw_flag_mode(flag) }
         else if flag == "--c" { backend = "c" }
         else if flag == "--llvm" { backend = "llvm" }
+        else if flag == "--v4" { backend = "v4" }
         else if flag == "--backend" {
             index += 1
-            if index >= args_cnt { cli_test_fail("--backend requires c or llvm") }
+            if index >= args_cnt { cli_test_fail("--backend requires c, llvm or v4") }
             else { backend = process::arg(index) }
         } else if flag.starts_with("--backend=") { backend = cli_flag_value(flag, 10) }
         else if flag.starts_with("--manifest-path=") { manifest = cli_flag_value(flag, 16) if manifest == "" { cli_test_fail("--manifest-path requires a file path") } }
@@ -578,7 +583,7 @@ task cli_test_command(args_cnt: int) -> int {
         else { cli_test_fail("unknown test option " + flag) }
         index += 1
     }
-    if backend != "c" and backend != "llvm" { cli_test_fail("tests require the c or llvm backend") }
+    if backend != "c" and backend != "llvm" and backend != "v4" { cli_test_fail("tests require the c, llvm or v4 backend") }
     if jobs < 1 or jobs > 4 { cli_test_fail("--jobs must be between 1 and 4") }
     if timeout_ms < 1 or timeout_ms > 3600000 { cli_test_fail("--timeout-ms must be between 1 and 3600000") }
     if build_timeout_ms < 1 or build_timeout_ms > 3600000 { cli_test_fail("--build-timeout-ms must be between 1 and 3600000") }
@@ -590,6 +595,11 @@ task cli_test_command(args_cnt: int) -> int {
         if not package_prepare_project_sources("./__freak_test_selection__.fk") { cli_test_fail(hangar_graph_error) }
         if package_graph_no_manifest { cli_test_fail("tests require an enclosing or explicit package manifest") }
     } else if not package_prepare_selected_manifest(manifest) { cli_test_fail(hangar_graph_error) }
+    -- Hangar package loading in V4 builds is its own release row; a graph
+    -- with dependency nodes is refused by name rather than half-built.
+    if cli_test_error == "" and backend == "v4" and array_len(package_source_original_roots) > 1 {
+        cli_test_fail("this project declares package dependencies; Hangar packages are not loaded by V4 builds yet")
+    }
     if cli_test_error != "" { give back cli_test_setup_failure(json_mode) }
     pilot root = array_get(package_source_original_roots, 0)
     pilot selected_manifest = package_graph_manifest_path

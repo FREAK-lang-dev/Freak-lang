@@ -4,6 +4,8 @@
 Runs an installed `freak` whose V4 bundle (v4/freak-v4 and its engine) is
 found through FREAK_HOME, the way release archives lay it out. Checks that
 -o, --opt=N, --target=TRIPLE, --emit-llvm and --bootstrap-root reach V4,
+that a hangar.toml project builds its declared entry and `freak test --v4`
+builds and runs each test with V4,
 that V4 diagnostics render as path:line:col with the source line and carets
 (exact text), that strict root scope stays the default (bible 17.4), and
 that V3-only flags are refused by name.
@@ -16,6 +18,7 @@ bundle it builds; standalone use:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -76,6 +79,36 @@ note: V4 builds use the strict root scope (bible 17.4): only declarations and fi
 
 FREAK V4 preview: 2 errors after the parse stage; no program was produced
 """
+
+
+# A hangar.toml project: `freak build|run|check --v4` with no source builds the
+# declared entry; `freak test --v4` builds every tests/*_test.fk with V4.
+PROJECT_MANIFEST = """[project]
+name = "v4-route-project"
+version = "0.1.0"
+kind = "app"
+entry = "src/main.fk"
+"""
+
+PROJECT_TESTS = {
+    "adds_test.fk": """task main() -> int {
+    pilot total = 2 + 3
+    if total != 5 { give back 1 }
+    say "ADDS_OK"
+    give back 0
+}
+""",
+    "exit_test.fk": """task main() -> int {
+    say "EXIT_SEEN"
+    give back 4
+}
+""",
+    "typo_test.fk": """task main() -> int {
+    pilot x: int = "nope"
+    give back x
+}
+""",
+}
 
 
 def text(data: bytes) -> str:
@@ -161,6 +194,55 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     links()
     checks.append("strict root scope by default with a fix-it note; --bootstrap-root runs the V3 script")
 
+    # Projects: no source builds the hangar.toml entry, as V3 does.
+    project = work / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "tests").mkdir()
+    (project / "hangar.toml").write_text(PROJECT_MANIFEST, encoding="utf-8")
+    (project / "src" / "main.fk").write_text(PROGRAM.replace("V4_ROUTE_OK", "V4_PROJECT_OK"), encoding="utf-8")
+    for name, body in PROJECT_TESTS.items():
+        (project / "tests" / name).write_text(body, encoding="utf-8")
+
+    def project_freak(*args: str, expect: int = 0, cwd: Path = project) -> subprocess.CompletedProcess[bytes]:
+        result = subprocess.run([str(cli), *args], cwd=cwd, env=env, capture_output=True, timeout=900)
+        assert result.returncode == expect, (args, result.returncode, text(result.stdout)[-3000:], text(result.stderr)[-3000:])
+        return result
+
+    project_freak("build", "--v4")
+    ran = subprocess.run([str(project / "src" / ("main" + suffix))], capture_output=True, timeout=60)
+    assert ran.returncode == 3 and text(ran.stdout) == "V4_PROJECT_OK\n", ran
+    assert [line.split()[0] for line in links()] == ["-O2"]
+    result = project_freak("run", "--v4", expect=3, cwd=project / "src")
+    assert text(result.stdout) == "V4_PROJECT_OK\n", result
+    links()
+    result = project_freak("check", "--v4", f"--manifest-path={project / 'hangar.toml'}", cwd=work)
+    assert text(result.stdout) == f"FREAK V4 preview: checked {project.resolve() / 'src' / 'main.fk'}\n", text(result.stdout)
+    checks.append("project build/run/check --v4 use the hangar.toml entry (from a subdirectory and with --manifest-path)")
+
+    # freak test --v4: each test is built by `freak build SOURCE --v4` and run;
+    # a nonzero exit fails the test and a V4 diagnostic fails its build.
+    result = project_freak("test", "--v4", expect=1)
+    report = text(result.stdout)
+    assert "TEST adds_test [tests/adds_test.fk]: passed" in report and "ADDS_OK" in report, report
+    assert "TEST exit_test [tests/exit_test.fk]: failed" in report and ", exit 4" in report, report
+    assert "TEST typo_test [tests/typo_test.fk]: build_failed" in report, report
+    assert "error: local declaration type mismatch" in report and "typo_test.fk:2:5" in report, report
+    assert "1 passed, 2 failed (3 tests)" in report, report
+    assert len(links()) == 2  # two test programs linked; the typo never reached Clang
+    result = project_freak("test", "--v4", "--json", expect=1)
+    summary = json.loads(text(result.stdout).replace("\n", ""))
+    assert summary["summary"] == {"total": 3, "passed": 1, "failed": 2}, summary
+    assert [case["status"] for case in summary["cases"]] == ["passed", "failed", "build_failed"], summary
+    links()
+    checks.append("freak test --v4: passed, failed (exit 4) and build_failed (rendered V4 diagnostic); --json summary")
+
+    # Package dependencies are not loaded by V4 builds yet: refused by name.
+    (project / "hangar.toml").write_text(PROJECT_MANIFEST + '\n[dependencies]\nmuvluv = { path = "../muvluv" }\n', encoding="utf-8")
+    result = project_freak("build", "--v4", expect=1)
+    assert "declares 1 package dependencies; Hangar packages are not loaded by V4 builds yet" in text(result.stdout), text(result.stdout)
+    (project / "hangar.toml").write_text(PROJECT_MANIFEST, encoding="utf-8")
+    checks.append("projects with package dependencies are refused by name")
+
     # Named refusals: nothing V3-only is silently ignored on the V4 route.
     refusals = (
         (("build", "ok.fk", "--v4", "--lto"), "--lto is not available with --v4 yet"),
@@ -169,7 +251,8 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
         (("run", "ok.fk", "--v4", "--emit-llvm"), "--emit-llvm is only valid for freak build --v4"),
         (("run", "ok.fk", "--v4", "--target=x86_64-w64-windows-gnu"), "freak run --v4 executes host programs only"),
         (("check", "ok.fk", "--v4", "-o", "x"), "--output is only valid for build and run"),
-        (("build", "--v4"), "needs a source file"),
+        (("build", "--v4"), "needs a source file or a project entry: no enclosing project manifest"),
+        (("build", "ok.fk", "--v4", "--manifest-path=hangar.toml"), "pass a source file or a manifest, not both"),
     )
     for args, message in refusals:
         result = freak(*args, expect=1)

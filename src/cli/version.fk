@@ -293,7 +293,8 @@ task cli_show_help() -> void {
     say "  Alias: freak bootstrap --v4 (same options); host target only."
     say "  Standalone libraries: freak runtime compile --help (Linux x86-64)."
     say "  V4 preview: freak v4 check|emit|build FILE.fk [--output=ABS] (bundled in release archives)."
-    say "  V4 route: freak build|run|check FILE.fk --v4 [-o OUT] [--opt=N] [--target=T] [--emit-llvm] [--bootstrap-root]."
+    say "  V4 route: freak build|run|check [FILE.fk] --v4 [-o OUT] [--opt=N] [--target=T] [--emit-llvm] [--bootstrap-root];"
+    say "    no FILE builds the hangar.toml entry (--manifest-path=PATH); freak test --v4 builds each test with V4."
     say "  Language server: freak lsp (stdio; runs the bundled v4/freak-lsp)."
     say ""
 
