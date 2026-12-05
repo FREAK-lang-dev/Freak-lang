@@ -16,8 +16,8 @@
 -- cleanup blocks for control-flow edges and ordered cleanup lists at
 -- returns, statement boundaries, replacements and default returns, each
 -- checked against the statement or block it sits on. Codegen reads them
--- only through v4_mir_runtime_* accessors. Drop flag updates are still
--- derived by codegen from the Runtime MIR ownership facts.
+-- only through v4_mir_runtime_* accessors, which also name every drop flag
+-- update (set at a whole store, cleared at a whole move, a take or a drop).
 --
 -- The crate references no lexer, parser, expansion, HIR, Resolve or LLVM
 -- emission task (guarded in check_v4.py).

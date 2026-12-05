@@ -301,6 +301,22 @@ class ArchitectureLaneGuards(unittest.TestCase):
         )
         self.assertIn("boundary missing: freak_codegen_llvm Runtime MIR return cleanup lowering", found)
 
+    def test_codegen_takes_flag_updates_from_runtime_mir(self):
+        needles = {
+            "Runtime MIR flag set at stores": "v4_mir_runtime_store_sets_flag(",
+            "Runtime MIR flag clear at moves": "v4_mir_runtime_move_clears_flag(",
+            "Runtime MIR flag clear at takes": "v4_mir_runtime_take_clears_flag(",
+            "Runtime MIR flag clear at cleanup": "v4_mir_runtime_cleanup_clears_flag(",
+        }
+        for label, needle in needles.items():
+            with self.subTest(label=label):
+                self.assertIn(needle, self.codegen)
+                found = self.boundary_violations(
+                    "freak_codegen_llvm",
+                    lambda text, needle=needle: text.replace(needle, "v4_arch_lane_flag_probe("),
+                )
+                self.assertIn(f"boundary missing: freak_codegen_llvm {label}", found)
+
     def test_transform_llvm_emission_is_rejected(self):
         found = self.boundary_violations(
             "freak_mir_transform",

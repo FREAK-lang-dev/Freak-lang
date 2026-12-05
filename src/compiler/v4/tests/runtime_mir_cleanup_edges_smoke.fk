@@ -88,7 +88,8 @@ task v4_runtime_cleanup_test_sites_graph() -> int {
     v4_mir_set_body_block(mir, body, 0, v4_mir_block_new(0, v4_mir_term_goto, 1))
     v4_mir_add_block(mir, body, v4_mir_term_return, -1, -1, "")
     v4_mir_add_stmt(mir, body, 0, v4_mir_stmt_local, "first", "", V4_NO_SPAN, -1, -1)
-    v4_mir_add_stmt(mir, body, 0, v4_mir_stmt_assign, "first", "", V4_NO_SPAN, -1, -1)
+    pilot second = v4_mir_add_place(mir, body, v4_mir_place_local, "second", 1, "", -1, V4_NO_SPAN, v4_ty_word)
+    v4_mir_add_stmt(mir, body, 0, v4_mir_stmt_assign, "second", "", V4_NO_SPAN, second, -1)
     v4_mir_add_stmt(mir, body, 0, v4_mir_stmt_expr, "", "", V4_NO_SPAN, -1, -1)
     v4_mir_add_stmt(mir, body, 1, v4_mir_stmt_return, "", "", V4_NO_SPAN, -1, -1)
     give back mir
@@ -114,8 +115,12 @@ task v4_runtime_cleanup_test_sites_good() -> word {
     if v4_mir_runtime_cleanup_local(ret) != 0 or v4_mir_runtime_cleanup_next(ret) >= 0 or v4_mir_runtime_cleanup_local(default_row) != 1 or v4_mir_runtime_cleanup_mode(default_row) != v4_mir_drop_mode_drop_if { give back "wrong exit cleanup" }
     if v4_mir_runtime_stmt_cleanup_first(mir, 0, 2) >= 0 or v4_mir_runtime_return_cleanup_first(mir, 0, 2) >= 0 or v4_mir_runtime_default_cleanup_first(mir, 0, 0) >= 0 or v4_mir_runtime_stmt_cleanup_first(mir, 0, 4) >= 0 { give back "unexpected cleanup list" }
     if not v4_mir_runtime_local_owned(mir, 0, 0) or v4_mir_runtime_local_has_flag(mir, 0, 0) or not v4_mir_runtime_local_has_flag(mir, 0, 1) { give back "wrong ownership facts" }
+    -- Flag updates: only the flagged local's store and drop touch a flag.
+    if v4_mir_runtime_store_sets_flag(mir, 0, 1) != 1 or v4_mir_runtime_store_sets_flag(mir, 0, 0) >= 0 or v4_mir_runtime_store_sets_flag(mir, 0, 2) >= 0 { give back "wrong flag sets" }
+    if v4_mir_runtime_cleanup_clears_flag(mir, 0, before) != 1 or v4_mir_runtime_cleanup_clears_flag(mir, 0, after) >= 0 or v4_mir_runtime_cleanup_clears_flag(mir, 0, v4_mir_runtime_replace_cleanup_first(mir, 0, 1)) >= 0 { give back "wrong flag clears" }
+    if v4_mir_runtime_move_clears_flag(mir, 0, 0) >= 0 or v4_mir_runtime_take_clears_flag(mir, 0, 0) >= 0 { give back "flag cleared without a move" }
     v4_mir_add_stmt(mir, 0, 1, v4_mir_stmt_expr, "", "", V4_NO_SPAN, -1, -1)
-    if v4_mir_runtime_ready(mir) or v4_mir_runtime_return_cleanup_first(mir, 0, 3) >= 0 or v4_mir_runtime_local_owned(mir, 0, 0) { give back "stale cleanup lists survived a statement append" }
+    if v4_mir_runtime_ready(mir) or v4_mir_runtime_return_cleanup_first(mir, 0, 3) >= 0 or v4_mir_runtime_local_owned(mir, 0, 0) or v4_mir_runtime_store_sets_flag(mir, 0, 1) >= 0 { give back "stale cleanup lists survived a statement append" }
     give back "ok"
 }
 
