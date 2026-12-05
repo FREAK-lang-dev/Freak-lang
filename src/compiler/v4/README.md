@@ -80,6 +80,10 @@ session. The server reports the same release version in `initialize`.
   `FREAK_LSP_WORKER_MB` (default 1024) or crashes. A request that was in
   flight during a crash receives error -32603.
 
+`textDocument/signatureHelp` shows the declared parameter and return types of
+ordinary task calls once both parentheses are present. It highlights the
+active positional or named argument using compiler call and type facts.
+
 `tools/lsp_stdio.c` holds the only C: byte-exact framing, JSON string
 escapes, URI decoding, `freak check` capture and worker process control.
 Protocol logic, JSON navigation and position mapping are FREAK.

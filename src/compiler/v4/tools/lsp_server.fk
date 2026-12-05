@@ -777,6 +777,7 @@ task lsp_initialize_result() -> word {
     caps = caps + ",\"hoverProvider\":true"
     caps = caps + ",\"definitionProvider\":true"
     caps = caps + ",\"documentSymbolProvider\":true"
+    caps = caps + (",\"signatureHelpProvider\":" + lsp_lb + "\"triggerCharacters\":[\"(\",\",\"]}")
     caps = caps + (",\"completionProvider\":" + lsp_lb + "\"triggerCharacters\":[\".\",\":\"],\"resolveProvider\":false}")
     caps = caps + "}"
     give back (lsp_lb + "\"capabilities\":") + caps + (",\"serverInfo\":" + lsp_lb + "\"name\":\"freak-lsp\",\"version\":") + lsp_json_str(lsp_release_version) + "}}"
@@ -890,6 +891,31 @@ task lsp_completion(body: word, params: int) -> word {
     give back (lsp_lb + "\"isIncomplete\":false,\"items\":[") + out + "]}"
 }
 
+task lsp_signature_help(body: word, params: int) -> word {
+    pilot uri = lsp_request_uri(body, params)
+    if v4_lsp_document_id_or_missing(uri) < 0 { give back "null" }
+    pilot text = lsp_document_text(uri)
+    pilot offset = lsp_request_offset(body, params, text)
+    pilot signature = v4_editor_signature_help_text(uri, text, offset)
+    if signature < 0 { give back "null" }
+
+    pilot label: word = array_get(signature, v4_signature_help_label_slot)
+    pilot active = word_to_int(array_get(signature, v4_signature_help_active_slot))
+    pilot output = lsp_lb + "\"signatures\":[" + lsp_lb + "\"label\":" + lsp_json_str(label)
+    output = output + ",\"parameters\":["
+    pilot index = v4_signature_help_parameters_start
+    repeat until index >= array_len(signature) {
+        if index > v4_signature_help_parameters_start { output = output + "," }
+        pilot parameter: word = array_get(signature, index)
+        output = output + lsp_lb + "\"label\":" + lsp_json_str(parameter) + "}"
+        index += 1
+    }
+    array_release(signature)
+    output = output + "]}],\"activeSignature\":0"
+    if active >= 0 { output = output + ",\"activeParameter\":" + word_from_int(active) }
+    give back output + "}"
+}
+
 -- -------------------------------------------------------------------
 -- Dispatch
 -- -------------------------------------------------------------------
@@ -937,6 +963,10 @@ task lsp_handle_request(body: word, method: word, id_raw: word, params: int) -> 
     }
     if method == "textDocument/completion" {
         lsp_respond(id_raw, lsp_completion(body, params))
+        give back
+    }
+    if method == "textDocument/signatureHelp" {
+        lsp_respond(id_raw, lsp_signature_help(body, params))
         give back
     }
     lsp_respond_error(id_raw, 0 - 32601, "method not found: " + method)
