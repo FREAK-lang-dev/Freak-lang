@@ -955,6 +955,9 @@ __attribute__((export_name("_start"))) void _start(void) {
 #define FREAK_WASI_FILETYPE_REGULAR_FILE 4
 #define FREAK_WASI_LOOKUP_SYMLINK_FOLLOW 1
 #define FREAK_WASI_PREOPEN_DIR 0
+/* fdflags.nonblock: without it a FIFO with no writer blocks path_open, and
+   fs::read never reaches its "not a regular file" check. */
+#define FREAK_WASI_FDFLAG_NONBLOCK 4
 /* fd_datasync, fd_write, fd_allocate, fd_filestat_set_size. */
 #define FREAK_WASI_WRITE_RIGHTS ((1ull << 0) | (1ull << 6) | (1ull << 8) | (1ull << 22))
 
@@ -1048,7 +1051,8 @@ int open(const char *path, int flags, ...) {
     if (code == 0)
         code = freak_wasi_path_open(dir, FREAK_WASI_LOOKUP_SYMLINK_FOLLOW, rest, strlen(rest), 0,
                                     dir_stat.rights_inheriting & ~FREAK_WASI_WRITE_RIGHTS,
-                                    dir_stat.rights_inheriting, 0, &fd);
+                                    dir_stat.rights_inheriting,
+                                    (flags & O_NONBLOCK) ? FREAK_WASI_FDFLAG_NONBLOCK : 0, &fd);
     if (code != 0) {
         freak_pal_errno = code;
         return -1;
