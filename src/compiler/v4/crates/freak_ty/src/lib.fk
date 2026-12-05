@@ -3646,6 +3646,7 @@ task v4_ty_binary_valid(op: word, left_ty: word, right_ty: word) -> bool {
         give back left_ty == v4_ty_bool and right_ty == v4_ty_bool
     }
     if op == "Gt" or op == "Lt" or op == "Ge" or op == "Le" {
+        if left_ty == v4_ty_word and right_ty == v4_ty_word { give back true }
         give back v4_ty_is_numeric(left_ty) and v4_ty_is_numeric(right_ty)
     }
     if op == "Add" {
@@ -14193,7 +14194,32 @@ task v4_ty_word_literal_value(raw: word) -> word {
 
 -- Compiler-owned word intrinsic contracts; source spelling is resolved by MIR.
 task v4_ty_word_intrinsic_known(kind: word) -> bool {
-    give back kind == "concat" or kind == "equal" or kind == "not_equal" or kind == "say" or kind == "say_err" or kind == "from_int" or kind == "from_bool" or kind == "from_num" or kind == "to_int" or kind == "length" or kind == "bytes" or kind == "char_at" or kind == "slice" or kind == "substring" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or kind == "clone" or kind == "to_lower" or kind == "to_int_maybe" or v4_ty_bootstrap_intrinsic_known(kind)
+    give back kind == "concat" or kind == "equal" or kind == "not_equal" or kind == "say" or kind == "say_err" or kind == "from_int" or kind == "from_bool" or kind == "from_num" or kind == "to_int" or kind == "length" or kind == "bytes" or kind == "char_at" or kind == "slice" or kind == "substring" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or kind == "clone" or kind == "to_lower" or kind == "to_int_maybe" or v4_ty_word_v35_intrinsic_known(kind) or v4_ty_bootstrap_intrinsic_known(kind)
+}
+
+-- V3.5 word surface the standard library builds on (std::convert,
+-- std::version, std::string, std::http): byte-wise ordering for `<`, `<=`,
+-- `>`, `>=` (memcmp over the UTF-8 bytes, then the shorter word first, as
+-- V3.5's freak_word_compare), `trim()` (ASCII whitespace, as V3.5),
+-- `replace(old, new)` and `repeated(count)`.
+task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
+    give back kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "trim" or kind == "replace" or kind == "repeated"
+}
+
+task v4_ty_word_order_kind_op(kind: word) -> word {
+    if kind == "less" { give back "Lt" }
+    if kind == "less_equal" { give back "Le" }
+    if kind == "greater" { give back "Gt" }
+    if kind == "greater_equal" { give back "Ge" }
+    give back ""
+}
+
+task v4_ty_word_order_kind(op: word) -> word {
+    if op == "Lt" { give back "less" }
+    if op == "Le" { give back "less_equal" }
+    if op == "Gt" { give back "greater" }
+    if op == "Ge" { give back "greater_equal" }
+    give back ""
 }
 
 -- Bootstrap-mode compiler builtins (tier 2): private array tickets and the
@@ -14248,6 +14274,8 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "clone" { give back v4_ty_word }
     if kind == "to_lower" { give back v4_ty_word }
     if kind == "to_int_maybe" { give back v4_ty_maybe_type(v4_ty_int) }
+    if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" { give back v4_ty_bool }
+    if kind == "trim" or kind == "replace" or kind == "repeated" { give back v4_ty_word }
     if kind == "array_new" or kind == "array_len" or kind == "snapshot_lines" or kind == "snapshot_line_count" or kind == "snapshot_field_count" or kind == "checksum" or kind == "byte_length" { give back v4_ty_int }
     if kind == "process_arg_word" or kind == "fs_read_word" or kind == "chr" { give back v4_ty_word }
     if kind == "to_num" { give back v4_ty_num }
@@ -14277,6 +14305,9 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "clone" { give back 1 }
     if kind == "to_lower" { give back 1 }
     if kind == "to_int_maybe" { give back 1 }
+    if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "repeated" { give back 2 }
+    if kind == "trim" { give back 1 }
+    if kind == "replace" { give back 3 }
     if kind == "array_new" { give back 0 }
     if kind == "array_len" or kind == "array_release" or kind == "word_join" { give back 1 }
     if kind == "array_push" or kind == "array_get" { give back 2 }
@@ -14358,6 +14389,19 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     if kind == "to_int_maybe" {
         if param_id == 0 { give back v4_ty_word }
     }
+    if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" {
+        if param_id == 0 or param_id == 1 { give back v4_ty_word }
+    }
+    if kind == "trim" {
+        if param_id == 0 { give back v4_ty_word }
+    }
+    if kind == "replace" {
+        if param_id == 0 or param_id == 1 or param_id == 2 { give back v4_ty_word }
+    }
+    if kind == "repeated" {
+        if param_id == 0 { give back v4_ty_word }
+        if param_id == 1 { give back v4_ty_int }
+    }
     -- Array tickets are ints; stored words are borrowed and copied in.
     if kind == "array_len" or kind == "array_release" or kind == "word_join" {
         if param_id == 0 { give back v4_ty_int }
@@ -14408,6 +14452,9 @@ task v4_ty_word_intrinsic_member_kind(receiver_ty: word, method_name: word) -> w
         if method_name == "clone" { give back "clone" }
         if method_name == "to_lower" { give back "to_lower" }
         if method_name == "to_int" { give back "to_int_maybe" }
+        if method_name == "trim" { give back "trim" }
+        if method_name == "replace" { give back "replace" }
+        if method_name == "repeated" { give back "repeated" }
     }
     if method_name == "to_word" {
         if receiver_ty == v4_ty_int { give back "from_int" }
@@ -14447,6 +14494,27 @@ task v4_ty_system_intrinsic_named_kind(ty_id: int, name: word) -> word {
     expanded = v4_resolve_expand_import_name(resolve, root)
     if expanded != "" and expanded != root { give back "" }
     give back kind
+}
+
+-- V3.5 ships more system builtins than V4 types (fs::write, time::now_ms,
+-- process::exit, tcp::connect, math::sqrt, ...). A call spelled under one of
+-- these roots that the program does not declare itself is named instead of
+-- typing as unknown and failing late in codegen.
+task v4_ty_system_builtin_root(root: word) -> bool {
+    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math"
+}
+
+task v4_ty_system_builtin_unsupported(ty_id: int, root: word, name: word) -> bool {
+    if not v4_ty_file_exists(ty_id) or not v4_ty_system_builtin_root(root) { give back false }
+    if v4_ty_task_signature_id_for_name(ty_id, name) >= 0 or v4_ty_const_signature_id_for_name(ty_id, root) >= 0 or v4_ty_type_signature_id_for_name(ty_id, root) >= 0 { give back false }
+    pilot resolve = v4_ty_resolve_id(ty_id)
+    if resolve < 0 { give back false }
+    if v4_resolve_def_for_name(resolve, name) != "" or v4_resolve_def_for_name(resolve, root) != "" { give back false }
+    pilot expanded = v4_resolve_expand_import_name(resolve, name)
+    if expanded != "" and expanded != name { give back false }
+    expanded = v4_resolve_expand_import_name(resolve, root)
+    if expanded != "" and expanded != root { give back false }
+    give back true
 }
 
 task v4_ty_system_intrinsic_result_type(kind: word) -> word {

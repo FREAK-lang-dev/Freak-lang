@@ -1,0 +1,20 @@
+-- A program's own type under a builtin root name keeps its meaning: the
+-- associated call is not taken for V3.5's time::now_ms builtin.
+-- bible: 7.4
+-- expect: run
+-- stdout: 7
+
+shape time {
+    ms: int
+}
+
+impl time {
+    task now_ms() -> int {
+        give back 7
+    }
+}
+
+task main() -> int {
+    say time::now_ms()
+    give back 0
+}

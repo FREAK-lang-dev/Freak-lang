@@ -5718,6 +5718,13 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "clone" { give back 118 }
     if kind == "to_lower" { give back 119 }
     if kind == "to_int_maybe" { give back 120 }
+    if kind == "less" { give back 121 }
+    if kind == "less_equal" { give back 122 }
+    if kind == "greater" { give back 123 }
+    if kind == "greater_equal" { give back 124 }
+    if kind == "trim" { give back 125 }
+    if kind == "replace" { give back 126 }
+    if kind == "repeated" { give back 127 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0

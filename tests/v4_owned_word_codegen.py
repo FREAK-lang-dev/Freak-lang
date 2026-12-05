@@ -54,6 +54,15 @@ EXPECTED = {
     "c_words_native.fk": ("count_l=3\ngreeting=hello world\nlengths=11006\nscalars=5\nlead_bytes=1\nbyte_3=195\nnul_len=3\n"
                           "nul_count=1\nsame_storage=yes\ncopy_storage=no\ncopy_bytes=yes\nother_bytes=no\nempty_len=11\n"
                           "callsign_k=1 rank=2\nsquad_a=1\nchecksum_total=100320\nchecksum=3582672807\nmoved=Valkyrie\nshort_len=-11\n"),
+    # std::convert and std::version from std/ over owned trim/replace/repeated results.
+    "std_text_native.fk": ('apple <<= banana\napp <<= apple\nsame <=>= same\nZebra <<= apple\nz <<= é\n[padded]\n[]\n'
+                           'mission / alpha / beta\nbb abc abc\n============|||\nff 1010 100 -z\n-8000000000000000 \n'
+                           '7 -1 15\n-1234 0 0\n255 170 -15 1295\ntrue true false\n1.4.2 pre=beta.3 build=build.9\n'
+                           '1.4.2-beta.3+build.9 -> 1.4.3 1.5.0 2.0.0\n-1 1 0\nyes no\nyes no no\n'
+                           'satisfies 1.5.0 [^1.2.0] yes\nsatisfies 2.0.0 [^1.2.0] no\nsatisfies 0.2.5 [^0.2.1] yes\n'
+                           'satisfies 0.3.0 [^0.2.1] no\nsatisfies 2.4.9 [~2.4.0] yes\n'
+                           'satisfies 1.9.0 [>=1.0.0 <2.0.0] yes\nsatisfies 2.0.0 [>=1.0.0 <2.0.0] no\n'
+                           'satisfies 0.9.1 [=0.9.1] yes\nsatisfies 3.0.0 [*] yes\nmatches yes\n'),
 }
 
 # Programs that lend words to C link their real C helpers from examples/.

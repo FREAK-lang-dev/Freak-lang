@@ -19803,6 +19803,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_closures_generic()
     check_v4_native_dyn()
     check_v4_native_modules()
+    check_v4_native_std()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20175,6 +20176,107 @@ def check_v4_native_modules() -> None:
                 raise RuntimeError(f"V4 module case {stem} does not point at {where}:\n{text}")
     print(f"V4 native modules: modules={len(rows)} run=exact external={len(NATIVE_MODULES_EXTERNAL)} "
           f"internal={len(NATIVE_MODULES_INTERNAL)} rejections={len(NATIVE_MODULES_REJECTED)}")
+
+
+# Tier 4 standard library through V4. Each program imports std modules
+# through the module graph and must print exactly what V3.5 prints for the
+# same source (outputs recorded from V3.5 0.16.0 builds of these programs,
+# never from V4). (example, std modules the graph must join, stdout).
+NATIVE_STD_PROGRAMS = (
+    ("std_math_native.fk", ("math.fk",), (
+    'abs 42 7 0\n'
+    'clamp 10 0 4\n'
+    'pow 1024 -8 0\n'
+    'max min 42 17 -1\n'
+    'word -9001\n'
+    'sign -1 0 1\n'
+    'gcd 6 6 0\n'
+    'lcm 12 0 15\n'
+    'factorial 1 2432902008176640000 1\n'
+    'fibonacci 1 55 2880067194370816120\n'
+    'even odd 5 6 11\n'
+)),
+    ("std_text_native.fk", ("convert.fk", "version.fk"), (
+    'apple <<= banana\n'
+    'app <<= apple\n'
+    'same <=>= same\n'
+    'Zebra <<= apple\n'
+    'z <<= é\n'
+    '[padded]\n'
+    '[]\n'
+    'mission / alpha / beta\n'
+    'bb abc abc\n'
+    '============|||\n'
+    'ff 1010 100 -z\n'
+    '-8000000000000000 \n'
+    '7 -1 15\n'
+    '-1234 0 0\n'
+    '255 170 -15 1295\n'
+    'true true false\n'
+    '1.4.2 pre=beta.3 build=build.9\n'
+    '1.4.2-beta.3+build.9 -> 1.4.3 1.5.0 2.0.0\n'
+    '-1 1 0\n'
+    'yes no\n'
+    'yes no no\n'
+    'satisfies 1.5.0 [^1.2.0] yes\n'
+    'satisfies 2.0.0 [^1.2.0] no\n'
+    'satisfies 0.2.5 [^0.2.1] yes\n'
+    'satisfies 0.3.0 [^0.2.1] no\n'
+    'satisfies 2.4.9 [~2.4.0] yes\n'
+    'satisfies 1.9.0 [>=1.0.0 <2.0.0] yes\n'
+    'satisfies 2.0.0 [>=1.0.0 <2.0.0] no\n'
+    'satisfies 0.9.1 [=0.9.1] yes\n'
+    'satisfies 3.0.0 [*] yes\n'
+    'matches yes\n'
+)),
+)
+# The V3.5 word surface std builds on, refused by name where it does not apply.
+NATIVE_STD_REJECTED = (
+    ("tier4_std_word_order_mixed", "task main() -> int {\n    if \"a\" < 1 { say \"x\" }\n    give back 0\n}\n",
+     "invalid binary operation|Lt between word and int"),
+    ("tier4_std_word_trim_arguments", "task main() -> int {\n    say \" a \".trim(1)\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|trim expects 0 arguments, got 1"),
+    ("tier4_std_word_repeated_count", "task main() -> int {\n    say \"a\".repeated(\"2\")\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|repeated wants int, got word"),
+    ("tier4_std_unselected_item", "use std::math::{std_abs}\n\ntask main() -> int {\n    give back std_gcd(4, 6)\n}\n",
+     "name of another module is not imported|'std_gcd' belongs to std::math"),
+    ("tier4_std_system_builtin", "task main() -> int {\n    pilot t = time::now_ms()\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|time::now_ms has no V4 contract"),
+)
+
+
+def check_v4_native_std() -> None:
+    """Tier 4 std through V4: std modules run with V3.5's exact output; the word surface they need is refused by name elsewhere."""
+    for name, std_files, expected in NATIVE_STD_PROGRAMS:
+        source = V4_ROOT / "examples" / name
+        stem = "tier4_" + name[:-3]
+        executable = RUNTIME_BUILD_ROOT / (stem + (".exe" if sys.platform == "win32" else ".native"))
+        executable.unlink(missing_ok=True)
+        built = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+            label=f"V4 build command: {name}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if built.returncode != 0 or not executable.exists():
+            raise RuntimeError(f"V4 rejected the std program {name}:\n{built.stdout}{built.stderr}")
+        rows = re.findall(r"^v4-module id=\d+ origin=std start=\d+ end=\d+ path=(.*)$", built.stdout, re.MULTILINE)
+        joined = tuple(Path(path.strip()).name for path in rows)
+        if joined != std_files:
+            raise RuntimeError(f"V4 std program {name} joined std modules {joined}, expected {std_files}")
+        ran = run_with_heartbeat([str(executable)], label=f"V4 std execute: {name}", timeout_seconds=10, memory_limit_mb=128)
+        if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != expected:
+            raise RuntimeError(f"V4 std program {name} printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    for stem, text, reason in NATIVE_STD_REJECTED:
+        source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
+        source.write_text(text, encoding="utf-8")
+        output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
+        output.unlink(missing_ok=True)
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
+            raise RuntimeError(f"V4 std case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
+    print(f"V4 native std: programs={len(NATIVE_STD_PROGRAMS)} run=exact rejections={len(NATIVE_STD_REJECTED)}")
 
 
 def check_v4_native_dyn() -> None:

@@ -1370,6 +1370,49 @@ until per-module scopes land. In a multi-file build every task that no
 Evidence: `check_v4_native_modules` (`examples/modules_native/`) and
 `tests/v4_safety/cases/modules`.
 
+### Standard library through V4 (tier 4 std lane)
+
+A program reaches std through the module graph: `use std::math::{std_gcd}`
+joins `std/math.fk` (the file `std.toml` lists) after the user modules. V4
+compiles the same std sources V3.5 ships, so a std file changes only in ways
+V3.5 still accepts (`tests/v3_std_library.py` keeps V3.5 honest).
+
+Native today, with V3.5's exact output (`check_v4_native_std`):
+`std::math` (`examples/std_math_native.fk`), `std::convert` and
+`std::version` (`examples/std_text_native.fk`). They rest on the V3.5 word
+surface, added as closed word intrinsics (MIR identities 121 to 127, runtime
+in `freak_v4_word_runtime.c`):
+
+| Source | Meaning |
+|---|---|
+| `a < b`, `<=`, `>`, `>=` on two words | `freak_v4_word_compare`: memcmp over the UTF-8 bytes, then the shorter word first (V3.5's `freak_word_compare`); both operands are lent |
+| `w.trim()` | drops ASCII whitespace (space, tab, LF, VT, FF, CR) at both ends, as V3.5 |
+| `w.replace(old, new)` | every non-overlapping match, left to right; an empty `old` gives a copy |
+| `w.repeated(n)` | `n` copies; `""` for an empty pattern or `n <= 0`; overflow panics |
+
+Results are fresh owned words. A word compared with anything else stays
+`invalid binary operation`; wrong argument counts and types are the named
+word intrinsic errors. A word passed by value to a std task moves, as for any
+task, so V3.5 callers that reuse an argument pass a copy (`v + ""`), as std
+itself does.
+
+Not native yet, by module (first V4 error):
+
+| Module | Blocker |
+|---|---|
+| `std::random` | V3.5's bare `extern task` form (parse: `expected body for extern`); `random_secure_fill` takes a `ByteBuffer`, which V4 has no type for |
+| `std::string` | `\xNN` byte escapes and byte-wise UTF-8 scans (V4 words are scalar indexed), `word_builder` |
+| `std::algorithm` | bare `extern task freak_word_compare`, V3 array handles (`array_new`, bootstrap mode only) |
+| `std::math3d` | parameter lists over several lines (parse: `expected body for task`) |
+| `std::json`, `std::http`, `std::zip` | root `pilot mut` module state (strict root mode refuses it), array handles, `ByteBuffer`, `to_num` |
+| `std::crypto`, `std::tls`, `std::json_document`, `std::http_server` | bare `extern task` and `ByteBuffer` |
+| `std::test` | `process::exit` (see the builtins row) |
+| `fs::`, `time::`, `process::` builtins | only `fs::read`, `process::arg` and `process::args_count` are typed; the rest type as unknown and fail in codegen |
+
+There is no std prelude: V3.5's CLI pastes the `always` modules into every
+build, so `say std_abs(-5)` works there without `use`; in V4 it is
+`unknown task: std_abs` until the program imports it.
+
 ## Post-Bootstrap Sequencing
 
 After the bootstrap slice, V4 work advances by dependency strata rather than by

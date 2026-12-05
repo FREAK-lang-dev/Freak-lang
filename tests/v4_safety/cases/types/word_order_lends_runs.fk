@@ -1,0 +1,16 @@
+-- Word ordering compares the UTF-8 bytes (then the shorter word first, as
+-- V3.5) and lends both operands: they stay usable after the comparison.
+-- bible: 7.2
+-- expect: run
+-- stdout: ordered
+-- stdout: apple banana
+
+task main() -> int {
+    pilot a = "apple"
+    pilot b = "banana"
+    if a < b and b >= a and not (a > b) and "app" <= a {
+        say "ordered"
+    }
+    say a + " " + b
+    give back 0
+}

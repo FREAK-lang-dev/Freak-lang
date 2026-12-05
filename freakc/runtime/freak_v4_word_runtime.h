@@ -65,6 +65,18 @@ int64_t freak_v4_word_v1_share(int64_t value);
 int64_t freak_v4_word_starts_with(int64_t value, int64_t prefix);
 int64_t freak_v4_word_ends_with(int64_t value, int64_t suffix);
 int64_t freak_v4_word_contains(int64_t value, int64_t needle);
+/* V3.5 word surface used by the standard library. compare is V3.5's
+   freak_word_compare: memcmp over the shared bytes, then the shorter word
+   first; it answers -1, 0 or 1 and backs `<`, `<=`, `>` and `>=` on words.
+   trim drops leading and trailing ASCII whitespace (space, \t \n \v \f \r).
+   replace substitutes every non-overlapping occurrence, left to right; an
+   empty pattern gives back a copy. repeated gives back count copies of the
+   pattern; an empty pattern or a count <= 0 gives back "". Inputs borrow;
+   word results are fresh owners. */
+int64_t freak_v4_word_compare(int64_t left, int64_t right);
+int64_t freak_v4_word_trim(int64_t value);
+int64_t freak_v4_word_replace(int64_t value, int64_t pattern, int64_t replacement);
+int64_t freak_v4_word_repeated(int64_t pattern, int64_t count);
 
 /* Snapshot payload helpers (tier 2 bootstrap builtins). Inputs borrow; word
    results are fresh owners. Fields split on '|', lines on LF; both bytes are
