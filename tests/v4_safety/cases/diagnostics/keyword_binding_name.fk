@@ -1,0 +1,10 @@
+-- A keyword that closes a block can not name a binding (V3.5 0.16.1's
+-- "'x' is a FREAK keyword" diagnostic).
+-- expect: reject parse
+-- error: 'done' is a FREAK keyword (it can close a block), so it can't be used as a binding name
+-- at: 8:15
+
+task main() -> int {
+    pilot mut done = false
+    give back 0
+}

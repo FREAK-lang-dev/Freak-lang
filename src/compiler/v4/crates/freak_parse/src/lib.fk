@@ -2053,6 +2053,31 @@ task v4_parse_surface_is(stream_id: int, idx: int, value: word) -> bool {
     give back v4_lex_token_syntax_value(stream_id, idx) == value
 }
 
+-- Keywords that begin a statement or close a block can never name a
+-- binding: `pilot done = 1` or `for each eventually in xs` would read as that
+-- syntax. Other keyword-shaped names V4 has always admitted stay admitted.
+task v4_parse_is_reserved_binding_name(value: word) -> bool {
+    give back value == "done" or value == "eventually" or value == "isekai" or value == "foreshadow" or value == "payoff" or value == "sadly" or value == "deus_ex_machina" or value == "NAKAMA" or value == "TSUNDERE" or value == "bringing"
+}
+
+-- The name token after `pilot` / `pilot mut` / `for each` / `task` when it is
+-- a reserved keyword (V3.5 0.16.1's "'x' is a FREAK keyword"), else -1.
+task v4_parse_reserved_binding_name_at(stream_id: int, idx: int) -> int {
+    if v4_lex_token_type(stream_id, idx) != v4_tok_keyword { give back -1 }
+    pilot value = v4_lex_token_syntax_value(stream_id, idx)
+    pilot name_at = -1
+    if value == "pilot" or value == "task" {
+        name_at = v4_parse_surface_next_inline(stream_id, idx + 1)
+        if value == "pilot" and v4_parse_surface_is(stream_id, name_at, "mut") { name_at = v4_parse_surface_next_inline(stream_id, name_at + 1) }
+    } else if value == "each" {
+        name_at = v4_parse_surface_next_inline(stream_id, idx + 1)
+    }
+    if name_at < 0 or name_at >= v4_lex_token_count(stream_id) { give back -1 }
+    if v4_lex_token_type(stream_id, name_at) != v4_tok_keyword { give back -1 }
+    if not v4_parse_is_reserved_binding_name(v4_lex_token_syntax_value(stream_id, name_at)) { give back -1 }
+    give back name_at
+}
+
 -- V3 surface forms V4 does not lower yet. Without this scan they were
 -- accepted by the parser and failed later with unrelated messages (an unknown
 -- shape for `eventually`, an unknown name for `isekai` exports, codegen's
@@ -2072,7 +2097,12 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
             pilot last = idx
             if value == "{" { depth += 1 }
             if value == "}" and depth > 0 { depth -= 1 }
-            if token_type == v4_tok_keyword {
+            pilot name_at = v4_parse_reserved_binding_name_at(stream_id, idx)
+            if name_at >= 0 {
+                pilot name = v4_lex_token_syntax_value(stream_id, name_at)
+                v4_parse_add_diag(tree_id, v4_diag_error, v4_lex_token_span(stream_id, name_at), v4_lex_keyword_name_message(name, "binding name"), v4_lex_keyword_name_help(name))
+                idx = name_at
+            } else if token_type == v4_tok_keyword {
                 if value == "eventually" {
                     form = "eventually blocks are"
                     help = "V3.5 runs eventually blocks when their scope exits, newest first; until V4 lowers them, run the cleanup on each exit path"

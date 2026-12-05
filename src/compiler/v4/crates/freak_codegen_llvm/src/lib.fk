@@ -5747,6 +5747,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         if native_error == "" { native_error = v4_codegen_llvm_word_runtime_symbol_error(codegen_id) }
         if owned_words { runtime = runtime + v4_codegen_llvm_scalar_sum_runtime_lines(mir_id) }
         runtime = runtime + v4_codegen_llvm_bootstrap_runtime_declarations(mir_id)
+        runtime = runtime + v4_codegen_llvm_surface_word_declarations(mir_id)
         if v4_codegen_llvm_mir_has_panic(mir_id) or index_checks { runtime = runtime + "declare void " + v4_codegen_llvm_panic_symbol() + "(i64) noreturn\n" }
         if v4_codegen_llvm_numeric_runtime_used { runtime = runtime + v4_codegen_llvm_numeric_runtime_declarations() }
         runtime = runtime + shared_runtime
@@ -6322,6 +6323,31 @@ task v4_codegen_llvm_mir_uses_bootstrap_intrinsics(mir_id: int) -> bool {
         body = v4_codegen_llvm_next_emitted_body(mir_id, body + 1)
     }
     give back false
+}
+
+-- V3.5 0.16.1 word helpers (byte_at, code, chr, to_fixed, io::write and
+-- io::write_err): declared only in modules that call them.
+task v4_codegen_llvm_surface_word_declarations(mir_id: int) -> word {
+    pilot seen = "|"
+    pilot body = 0
+    body = v4_codegen_llvm_next_emitted_body(mir_id, body)
+    repeat until body >= v4_mir_body_count(mir_id) {
+        pilot value = 0
+        repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
+            pilot kind = v4_mir_word_intrinsic_kind(mir_id, body, value)
+            if v4_ty_surface_word_intrinsic_known(kind) and not seen.contains("|" + kind + "|") { seen = seen + kind + "|" }
+            value += 1
+        }
+        body = v4_codegen_llvm_next_emitted_body(mir_id, body + 1)
+    }
+    pilot out = ""
+    if seen.contains("|byte_at|") { out = out + "declare i64 @freak_v4_word_byte_at(i64, i64)\n" }
+    if seen.contains("|code|") { out = out + "declare i64 @freak_v4_word_code(i64)\n" }
+    if seen.contains("|from_code|") { out = out + "declare i64 @freak_v4_word_from_code(i64)\n" }
+    if seen.contains("|to_fixed|") { out = out + "declare i64 @freak_v4_word_to_fixed(double, i64)\n" }
+    if seen.contains("|io_write|") { out = out + "declare void @freak_v4_word_io_write(i64)\n" }
+    if seen.contains("|io_write_err|") { out = out + "declare void @freak_v4_word_io_write_err(i64)\n" }
+    give back out
 }
 
 task v4_codegen_llvm_bootstrap_runtime_declarations(mir_id: int) -> word {

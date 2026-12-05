@@ -19805,6 +19805,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_dyn()
     check_v4_native_bitwise()
     check_v4_native_scalar_conversions()
+    check_v4_native_v35_additions()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20104,6 +20105,54 @@ NATIVE_SCALAR_CONVERSIONS_REJECTED = (
     ("tier4_convert_arguments", "task main() {\n pilot n = 3\n say n.to_num(2)\n}\n", "int.to_num() takes no arguments but got 1"),
     ("tier4_convert_type_arguments", "task main() {\n pilot n = 3\n say n.to_num<int>()\n}\n", "int.to_num is not a generic method"),
 )
+
+
+# Tier 4 row "Other V3.5 additions after 0.16.0": examples/v35_additions_native.fk
+# prints what V3.5 prints for the same program ({expr} interpolation,
+# word.byte_at / code / clone, chr, num.to_fixed, io::write / io::write_err).
+NATIVE_V35_ADDITIONS_EXPECTED = (
+    "v=3 twice=6\na4bA\u00e9c6\nA\u00e9! 66 true 3\nGekishin has 39 hp\nfirst 10 of 3\ntrue\nn is 30\n"
+    "{n * 2} {a: 1} {} {{n}}\n65\n195\n-1\n65\n233\n-1\nB\u00e9\n65533\nA\u00e9\n3.14\n3\n0.500\n"
+    "no newline then a line\n"
+)
+NATIVE_V35_ADDITIONS_STDERR = "to stderr"
+NATIVE_V35_ADDITIONS_REJECTED = (
+    ("tier4_interp_keyword", 'task main() { say "{back}" }\n',
+     "'back' is a FREAK keyword (it belongs to 'give back'), so it can't be used as a value name"),
+    ("tier4_interp_unterminated", 'task main() {\n pilot n = 1\n say "open {n"\n}\n', "unterminated interpolation expression"),
+    ("tier4_interp_parse", 'task main() {\n pilot n = 1\n say "{n +}"\n}\n', "unsupported interpolation expression: n +"),
+    ("tier4_interp_type", 'task main() {\n pilot xs = [1]\n say "{(xs)}"\n}\n', "unsupported interpolation expression: (xs) has type List<int>"),
+    ("tier4_interp_inner_escape", 'task main() {\n pilot w = "x"\n say "{w + \\"a\\\\q\\"}"\n}\n', "unsupported string inside an interpolation expression"),
+    ("tier4_keyword_binding", "task main() {\n pilot mut done = false\n}\n",
+     "'done' is a FREAK keyword (it can close a block), so it can't be used as a binding name"),
+    ("tier4_keyword_for_each", "task main() {\n for each eventually in [1] { say 1 }\n}\n",
+     "'eventually' is a FREAK keyword, so it can't be used as a binding name"),
+    ("tier4_to_fixed_int", "task main() { say 5.to_fixed(2) }\n", "int offers no method to_fixed"),
+    ("tier4_byte_at_type", 'task main() { say "a".byte_at("x") }\n', "byte_at wants int, got word"),
+    ("tier4_code_arguments", 'task main() { say "a".code(1) }\n', "code expects 0 arguments, got 1"),
+    ("tier4_chr_type", 'task main() { say chr("a") }\n', "from_code wants int, got word"),
+    ("tier4_io_write_type", "task main() { io::write(5) }\n", "io_write wants word, got int"),
+    # V3.5's fs::stat_checked result handles have no V4 counterpart yet.
+    ("tier4_fs_result_modified_ms", "task main() { say fs::result_modified_ms(0) }\n", "fs::result_modified_ms is not supported by V4 yet"),
+)
+
+
+def check_v4_native_v35_additions() -> None:
+    """Tier 4 V3.5 0.16.1 additions: exact stdout and stderr, named rejections."""
+    source = V4_ROOT / "examples" / "v35_additions_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_v35_additions.exe" if sys.platform == "win32" else "tier4_native_v35_additions.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native V3.5 additions", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native V3.5 additions program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native V3.5 additions execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_V35_ADDITIONS_EXPECTED or NATIVE_V35_ADDITIONS_STDERR not in ran.stderr:
+        raise RuntimeError(f"V4 native V3.5 additions printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
+    rejections = check_v4_native_rejections(NATIVE_V35_ADDITIONS_REJECTED, "V3.5 additions")
+    print(f"V4 native V3.5 additions: run=exact stderr=exact rejections={rejections}")
 
 
 def check_v4_native_rejections(cases: tuple, label: str) -> int:

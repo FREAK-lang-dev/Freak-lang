@@ -14214,7 +14214,14 @@ task v4_ty_word_literal_value(raw: word) -> word {
 
 -- Compiler-owned word intrinsic contracts; source spelling is resolved by MIR.
 task v4_ty_word_intrinsic_known(kind: word) -> bool {
-    give back kind == "concat" or kind == "equal" or kind == "not_equal" or kind == "say" or kind == "say_err" or kind == "from_int" or kind == "from_bool" or kind == "from_num" or kind == "to_int" or kind == "length" or kind == "bytes" or kind == "char_at" or kind == "slice" or kind == "substring" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or kind == "clone" or kind == "to_lower" or kind == "to_int_maybe" or v4_ty_bootstrap_intrinsic_known(kind)
+    give back kind == "concat" or kind == "equal" or kind == "not_equal" or kind == "say" or kind == "say_err" or kind == "from_int" or kind == "from_bool" or kind == "from_num" or kind == "to_int" or kind == "length" or kind == "bytes" or kind == "char_at" or kind == "slice" or kind == "substring" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or kind == "clone" or kind == "to_lower" or kind == "to_int_maybe" or v4_ty_surface_word_intrinsic_known(kind) or v4_ty_bootstrap_intrinsic_known(kind)
+}
+
+-- V3.5 0.16.1 word and output helpers (tier 4): word.byte_at(i), word.code(),
+-- chr(code) outside bootstrap files (from_code), num.to_fixed(digits) and
+-- io::write / io::write_err, which print without a newline.
+task v4_ty_surface_word_intrinsic_known(kind: word) -> bool {
+    give back kind == "byte_at" or kind == "code" or kind == "to_fixed" or kind == "from_code" or kind == "io_write" or kind == "io_write_err"
 }
 
 -- Bootstrap-mode compiler builtins (tier 2): private array tickets and the
@@ -14269,6 +14276,9 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "clone" { give back v4_ty_word }
     if kind == "to_lower" { give back v4_ty_word }
     if kind == "to_int_maybe" { give back v4_ty_maybe_type(v4_ty_int) }
+    if kind == "byte_at" or kind == "code" { give back v4_ty_int }
+    if kind == "to_fixed" or kind == "from_code" { give back v4_ty_word }
+    if kind == "io_write" or kind == "io_write_err" { give back v4_ty_void }
     if kind == "array_new" or kind == "array_len" or kind == "snapshot_lines" or kind == "snapshot_line_count" or kind == "snapshot_field_count" or kind == "checksum" or kind == "byte_length" { give back v4_ty_int }
     if kind == "process_arg_word" or kind == "fs_read_word" or kind == "chr" { give back v4_ty_word }
     if kind == "to_num" { give back v4_ty_num }
@@ -14298,6 +14308,8 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "clone" { give back 1 }
     if kind == "to_lower" { give back 1 }
     if kind == "to_int_maybe" { give back 1 }
+    if kind == "code" or kind == "from_code" or kind == "io_write" or kind == "io_write_err" { give back 1 }
+    if kind == "byte_at" or kind == "to_fixed" { give back 2 }
     if kind == "array_new" { give back 0 }
     if kind == "array_len" or kind == "array_release" or kind == "word_join" { give back 1 }
     if kind == "array_push" or kind == "array_get" { give back 2 }
@@ -14379,6 +14391,20 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     if kind == "to_int_maybe" {
         if param_id == 0 { give back v4_ty_word }
     }
+    if kind == "byte_at" {
+        if param_id == 0 { give back v4_ty_word }
+        if param_id == 1 { give back v4_ty_int }
+    }
+    if kind == "code" or kind == "io_write" or kind == "io_write_err" {
+        if param_id == 0 { give back v4_ty_word }
+    }
+    if kind == "to_fixed" {
+        if param_id == 0 { give back v4_ty_num }
+        if param_id == 1 { give back v4_ty_int }
+    }
+    if kind == "from_code" {
+        if param_id == 0 { give back v4_ty_int }
+    }
     -- Array tickets are ints; stored words are borrowed and copied in.
     if kind == "array_len" or kind == "array_release" or kind == "word_join" {
         if param_id == 0 { give back v4_ty_int }
@@ -14413,6 +14439,7 @@ task v4_ty_word_intrinsic_named_kind(name: word) -> word {
     if name == "format_num" { give back "from_num" }
     if name == "word_to_int" { give back "to_int" }
     if name == "say_err" { give back "say_err" }
+    if name == "chr" { give back "from_code" }
     give back ""
 }
 
@@ -14429,7 +14456,10 @@ task v4_ty_word_intrinsic_member_kind(receiver_ty: word, method_name: word) -> w
         if method_name == "clone" { give back "clone" }
         if method_name == "to_lower" { give back "to_lower" }
         if method_name == "to_int" { give back "to_int_maybe" }
+        if method_name == "byte_at" { give back "byte_at" }
+        if method_name == "code" { give back "code" }
     }
+    if receiver_ty == v4_ty_num and method_name == "to_fixed" { give back "to_fixed" }
     if method_name == "to_word" {
         if receiver_ty == v4_ty_int { give back "from_int" }
         if receiver_ty == v4_ty_bool { give back "from_bool" }

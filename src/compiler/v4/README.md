@@ -1260,6 +1260,37 @@ cases), both run by `check_v4_native_shapes`; `tests/v4_safety` numeric
 cases for masked shift counts, int-only operands, literal range and the
 checked `.to_uint()` trap.
 
+### V3.5 0.16.1 additions (tier 4)
+
+`{expr}` interpolation follows V3.5 (bible 1.2): HIR still plans
+`IDENT(.IDENT)*` display paths, and MIR Build reads each literal piece's raw
+source for a brace body that reads like code (it starts with a name, digit,
+`(`, `+`, `-`, `!` or `~`, and every `:` is a `::` between names). HIR lexes
+that body on its own token stream at the body's source offset
+(`v4_hir_word_expr_stream`), so spans, scopes and moves are the file's, and
+MIR lowers it as one expression whose word, int, num or bool value is
+displayed like a path. `\{` and `\}` spell literal braces, object-like text
+such as `{a: 1}` stays text, an inner string takes the ordinary escapes but
+no braces, and an unclosed brace before code is `unterminated interpolation
+expression`. A reserved word alone in the braces, and the statement keywords
+`done`, `eventually`, `isekai`, `foreshadow`, `payoff`, `sadly`,
+`deus_ex_machina`, `NAKAMA`, `TSUNDERE` and `bringing` after `pilot`,
+`pilot mut`, `for each` or `task`, get V3.5's "'x' is a FREAK keyword"
+error; other keyword-shaped names V4 always admitted stay admitted.
+
+`word.byte_at(i)` (a byte, or -1 outside), `word.code()` (the first scalar,
+-1 for ""), `chr(code)` (U+FFFD for a value that is not a scalar; bootstrap
+files keep their panicking `chr`), `num.to_fixed(digits)` (digits clamped to
+0..20) and `io::write` / `io::write_err` (no newline, flushed) are word
+intrinsics with V3.5's runtime results. V3.5's `fs::result_modified_ms` reads
+an `fs::stat_checked` result handle, which V4 does not have; it and the other
+`fs::result_*` readers are named.
+
+Evidence: `examples/v35_additions_native.fk` (V3.5's output for the same
+program, valgrind clean) in `check_v4_native_v35_additions` (exact stdout and
+stderr, 13 `NATIVE_V35_ADDITIONS_REJECTED` cases) and four `tests/v4_safety`
+cases (diagnostics, bounds).
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session

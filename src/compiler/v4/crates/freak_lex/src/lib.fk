@@ -549,6 +549,34 @@ task v4_lex_canonical_keyword_word(text_word: word) -> word {
     give back ""
 }
 
+-- What a reserved word does, for the "'x' is a FREAK keyword" diagnostic
+-- (V3.5 0.16.1, parser_keyword_role). Empty when the word has no named role.
+task v4_lex_keyword_role(kw: word) -> word {
+    if kw == "done" { give back "it can close a block" }
+    if kw == "result" or kw == "check" or kw == "got" { give back "it belongs to 'check result'" }
+    if kw == "ok" or kw == "err" or kw == "some" or kw == "nobody" { give back "it is a result or maybe value" }
+    if kw == "yes" or kw == "no" or kw == "hai" or kw == "iie" or kw == "true" or kw == "false" { give back "it is a bool literal" }
+    if kw == "times" or kw == "until" or kw == "repeat" { give back "it belongs to 'repeat'" }
+    if kw == "for" or kw == "each" or kw == "in" { give back "it belongs to 'for each ... in'" }
+    if kw == "give" or kw == "back" { give back "it belongs to 'give back'" }
+    if kw == "move" or kw == "copy" or kw == "lend" or kw == "mut" { give back "it marks ownership" }
+    if kw == "fixed" or kw == "pilot" { give back "it declares a binding" }
+    if kw == "and" or kw == "or" or kw == "not" { give back "it is a logic operator" }
+    give back ""
+}
+
+-- The V3.5 diagnostic text for a reserved word used where a name belongs.
+task v4_lex_keyword_name_message(kw: word, context: word) -> word {
+    pilot role = v4_lex_keyword_role(kw)
+    pilot why = ""
+    if role != "" { why = " (" + role + ")" }
+    give back "'" + kw + "' is a FREAK keyword" + why + ", so it can't be used as a " + context
+}
+
+task v4_lex_keyword_name_help(kw: word) -> word {
+    give back "rename it, for example '" + kw + "_' or a longer name"
+}
+
 task v4_lex_is_keyword_word(text_word: word) -> bool {
     give back v4_lex_canonical_keyword_word(text_word) != ""
 }
@@ -623,6 +651,13 @@ task v4_lex_summary(stream_id: int) -> word {
 }
 
 task v4_lex_text(file_id: int, text: word) -> int {
+    give back v4_lex_text_at(file_id, text, 0)
+}
+
+-- Lex text that sits at byte offset base of file_id: every span is shifted
+-- by base, so diagnostics and offset lookups land on the original source.
+-- MIR lexes a string's {expr} interpolation body this way.
+task v4_lex_text_at(file_id: int, text: word, base: int) -> int {
     v4_lex_init()
     pilot stream_id = v4_lex_stream_new(file_id)
     pilot pos = 0
@@ -640,19 +675,19 @@ task v4_lex_text(file_id: int, text: word) -> int {
             pos += 1
             line_no += 1
             col_no = 1
-            v4_lex_add_token(stream_id, v4_tok_trivia, "\n", v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+            v4_lex_add_token(stream_id, v4_tok_trivia, "\n", v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
         } else if v4_lex_is_horizontal_space(ch) {
             repeat until pos >= text_len or not v4_lex_is_horizontal_space(v4_lex_char_at(text, pos)) {
                 pos += 1
                 col_no += 1
             }
-            v4_lex_add_token(stream_id, v4_tok_trivia, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+            v4_lex_add_token(stream_id, v4_tok_trivia, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
         } else if ch == "-" and v4_lex_char_at(text, pos + 1) == "-" {
             repeat until pos >= text_len or v4_lex_is_newline(v4_lex_char_at(text, pos)) {
                 pos += 1
                 col_no += 1
             }
-            v4_lex_add_token(stream_id, v4_tok_trivia, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+            v4_lex_add_token(stream_id, v4_tok_trivia, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
         } else if v4_lex_is_ident_start(ch) {
             repeat until pos >= text_len or not v4_lex_is_ident_continue(v4_lex_char_at(text, pos)) {
                 pos += 1
@@ -661,11 +696,11 @@ task v4_lex_text(file_id: int, text: word) -> int {
             pilot ident_text = v4_slice(text, start_pos, pos)
             pilot canonical_keyword = v4_lex_canonical_keyword_word(ident_text)
             if v4_lex_is_bool_word(ident_text) {
-                v4_lex_add_token(stream_id, v4_tok_bool, ident_text, v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+                v4_lex_add_token(stream_id, v4_tok_bool, ident_text, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
             } else if canonical_keyword != "" {
-                v4_lex_add_token(stream_id, v4_tok_keyword, canonical_keyword, v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+                v4_lex_add_token(stream_id, v4_tok_keyword, canonical_keyword, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
             } else {
-                v4_lex_add_token(stream_id, v4_tok_ident, ident_text, v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+                v4_lex_add_token(stream_id, v4_tok_ident, ident_text, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
             }
         } else if v4_lex_is_radix_literal_start(text, pos) {
             pos += 2
@@ -675,7 +710,7 @@ task v4_lex_text(file_id: int, text: word) -> int {
                 col_no += 1
             }
             pilot spelled = v4_slice(text, start_pos, pos)
-            pilot radix_span = v4_span_new(word_from_int(file_id), start_pos, pos)
+            pilot radix_span = v4_span_new(word_from_int(file_id), base + start_pos, base + pos)
             pilot radix_value = v4_lex_radix_literal_value(spelled)
             if radix_value == v4_lex_radix_malformed {
                 v4_lex_add_diag(stream_id, v4_diag_error, radix_span, "malformed number literal: " + spelled, "a 0x literal uses digits 0-9 and a-f; a 0b literal uses 0 and 1")
@@ -720,20 +755,20 @@ task v4_lex_text(file_id: int, text: word) -> int {
                     col_no += 1
                 }
                 pilot bad_text = v4_slice(text, start_pos, pos)
-                v4_lex_add_diag(stream_id, v4_diag_error, v4_span_new(word_from_int(file_id), start_pos, pos), v4_lex_malformed_number_message(bad_text), v4_lex_malformed_number_help(bad_text))
+                v4_lex_add_diag(stream_id, v4_diag_error, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), v4_lex_malformed_number_message(bad_text), v4_lex_malformed_number_help(bad_text))
             }
-            v4_lex_add_token(stream_id, number_type, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+            v4_lex_add_token(stream_id, number_type, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
         } else if v4_lex_char_literal_len(text, pos) > 0 {
             pilot char_len = v4_lex_char_literal_len(text, pos)
             pilot char_value = v4_lex_char_literal_value(text, pos, char_len)
             pos += char_len
             col_no += char_len
-            v4_lex_add_token(stream_id, v4_tok_char, char_value, v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+            v4_lex_add_token(stream_id, v4_tok_char, char_value, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
         } else if v4_lex_lifetime_len(text, pos) > 0 {
             pilot lifetime_len = v4_lex_lifetime_len(text, pos)
             pos += lifetime_len
             col_no += lifetime_len
-            v4_lex_add_token(stream_id, v4_tok_lifetime, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+            v4_lex_add_token(stream_id, v4_tok_lifetime, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
         } else if ch == "\"" {
             pos += 1
             col_no += 1
@@ -762,31 +797,31 @@ task v4_lex_text(file_id: int, text: word) -> int {
                 pos += 1
                 col_no += 1
             } else {
-                v4_lex_add_diag(stream_id, v4_diag_error, v4_span_new(word_from_int(file_id), start_pos, pos), "unterminated string literal", "add a closing quote before the line ends")
+                v4_lex_add_diag(stream_id, v4_diag_error, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), "unterminated string literal", "add a closing quote before the line ends")
             }
-            v4_lex_add_token(stream_id, v4_tok_string, v4_slice(text, string_start, string_end), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+            v4_lex_add_token(stream_id, v4_tok_string, v4_slice(text, string_start, string_end), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
         } else if ch == "&" and v4_lex_char_at(text, pos + 1) == "&" {
             -- C-family '&&' is not FREAK: name the spelling instead of two bitwise '&'.
             pos += 2
             col_no += 2
-            pilot and_span = v4_span_new(word_from_int(file_id), start_pos, pos)
+            pilot and_span = v4_span_new(word_from_int(file_id), base + start_pos, base + pos)
             v4_lex_add_token(stream_id, v4_tok_unknown, "&&", and_span, start_line, start_col)
             v4_lex_add_diag(stream_id, v4_diag_error, and_span, "'&&' is not a FREAK operator; logical AND is spelled 'and'", "write 'and' here")
         } else if v4_lex_is_symbol_start(ch) {
             pilot sym_len = v4_lex_symbol_len(text, pos)
             pos += sym_len
             col_no += sym_len
-            v4_lex_add_token(stream_id, v4_tok_symbol, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
+            v4_lex_add_token(stream_id, v4_tok_symbol, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
         } else {
             pos += 1
             col_no += 1
-            pilot bad_span = v4_span_new(word_from_int(file_id), start_pos, pos)
+            pilot bad_span = v4_span_new(word_from_int(file_id), base + start_pos, base + pos)
             v4_lex_add_token(stream_id, v4_tok_unknown, ch, bad_span, start_line, start_col)
             v4_lex_add_diag(stream_id, v4_diag_error, bad_span, "unknown character", ch)
         }
     }
 
-    v4_lex_add_token(stream_id, v4_tok_eof, "", v4_span_new(word_from_int(file_id), pos, pos), line_no, col_no)
+    v4_lex_add_token(stream_id, v4_tok_eof, "", v4_span_new(word_from_int(file_id), base + pos, base + pos), line_no, col_no)
     give back stream_id
 }
 

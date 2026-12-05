@@ -7737,6 +7737,16 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_float, literal_value, "", 0 - 1, 0 - 1, expr_span, literal_ty)
     }
     if first_type == v4_tok_string and first == last {
+        -- A string inside an {expr} interpolation has no HIR plan of its own:
+        -- it is plain text (escapes decoded, no nested interpolation).
+        if v4_hir_stream_is_word_expr(stream_id) {
+            pilot inner = v4_lex_token_value(stream_id, first)
+            if v4_hir_word_plan_escape_issue(inner) != "" or inner.contains(chr(123)) {
+                v4_mir_add_type_error(mir_id, expr_span, "unsupported string inside an interpolation expression", "only plain text strings can appear inside an interpolation; bind the value to a pilot first")
+                give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, "word interpolation", "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
+            }
+            give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_word, v4_hir_word_plan_decode_literal(inner), "", 0 - 1, 0 - 1, expr_span, v4_ty_word)
+        }
         give back v4_mir_lower_word_plan(mir_id, body_id, v4_lex_token_span(stream_id, first))
     }
     if first_type == v4_tok_bool and first == last {
@@ -11691,7 +11701,8 @@ task v4_mir_lower_say_literal_stmt(mir_id: int, body_id: int, block_id: int, str
     }
     pilot value = ""
     if pieces == 1 { value = v4_hir_word_piece_value(hir, planned, 0) }
-    if v4_index_of_from(value, chr(0), 0) >= 0 {
+    -- A brace may hold an {expr} interpolation: the value path lowers it.
+    if v4_index_of_from(value, chr(0), 0) >= 0 or (v4_index_of_from(value, chr(123), 0) >= 0 and v4_mir_word_raw_has_expr(v4_lex_token_value(stream_id, literal_token))) {
         give back v4_mir_lower_say_value_stmt(mir_id, body_id, block_id, stream_id, stmt_start, stmt_end)
     }
     pilot literal = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_word, value, "", 0 - 1, 0 - 1, literal_span, v4_ty_word)
@@ -12481,11 +12492,23 @@ task v4_mir_file_is_bootstrap(mir_id: int) -> bool {
 task v4_mir_try_lower_word_named_intrinsic(mir_id: int, body_id: int, stream_id: int, first: int, last: int, span: word) -> int {
     if v4_lex_token_type(stream_id, first) != v4_tok_ident or v4_lex_token_syntax_value(stream_id, last) != ")" { give back 0 - 1 }
     pilot name = v4_lex_token_syntax_value(stream_id, first)
+    pilot open_token = v4_mir_next_nontrivia(stream_id, first + 1, last + 1)
+    -- io::write / io::write_err (V3.5 0.16.1) print without a newline.
+    if name == "io" and v4_lex_token_syntax_value(stream_id, open_token) == "::" {
+        pilot member = v4_mir_next_nontrivia(stream_id, open_token + 1, last + 1)
+        pilot member_name = v4_lex_token_syntax_value(stream_id, member)
+        if member_name != "write" and member_name != "write_err" { give back 0 - 1 }
+        name = "io::" + member_name
+        open_token = v4_mir_next_nontrivia(stream_id, member + 1, last + 1)
+        if v4_mir_find_local_visible_at(mir_id, body_id, "io", v4_span_start(span)) >= 0 { give back 0 - 1 }
+    }
     pilot kind = v4_ty_word_intrinsic_named_kind(name)
-    if kind == "" and v4_mir_file_is_bootstrap(mir_id) { kind = v4_ty_bootstrap_intrinsic_named_kind(name) }
+    if name == "io::write" { kind = "io_write" }
+    if name == "io::write_err" { kind = "io_write_err" }
+    -- Bootstrap files keep their own builtins (chr panics on a bad code point there).
+    if v4_mir_file_is_bootstrap(mir_id) and v4_ty_bootstrap_intrinsic_named_kind(name) != "" { kind = v4_ty_bootstrap_intrinsic_named_kind(name) }
     if kind == "" { give back 0 - 1 }
     if v4_mir_signature_id_for_name(mir_id, name) >= 0 or v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_start(span)) >= 0 { give back 0 - 1 }
-    pilot open_token = v4_mir_next_nontrivia(stream_id, first + 1, last + 1)
     if v4_lex_token_syntax_value(stream_id, open_token) != "(" or v4_mir_find_matching_paren(stream_id, open_token, last + 1) != last { give back 0 - 1 }
     pilot args = v4_mir_lower_word_intrinsic_args(mir_id, body_id, stream_id, kind, 0 - 1, open_token, last, span)
     give back v4_mir_add_word_intrinsic(mir_id, body_id, kind, args, v4_mir_expr_text(stream_id, first, last + 1), span)
@@ -12515,6 +12538,13 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
     if kind == "" and name == "fs::read_checked" and v4_mir_file_is_bootstrap(mir) {
         kind = v4_ty_system_intrinsic_named_kind(v4_mir_ty_id(mir), "fs::read")
         checked_read = kind != ""
+    }
+    -- V3.5's fs result-handle API (fs::stat_checked, fs::result_modified_ms
+    -- and the other fs::result_* readers) has no V4 counterpart yet.
+    if kind == "" and (name == "fs::stat_checked" or name.starts_with("fs::result_")) and v4_ty_system_intrinsic_named_kind(v4_mir_ty_id(mir), "fs::read") != "" and v4_mir_find_local_visible_at(mir, body, root, v4_span_start(span)) < 0 {
+        v4_mir_add_type_error(mir, span, name + " is not supported by V4 yet", "V4 has no fs::stat_checked result handles; fs::read gives back result<word, word>")
+        v4_mir_lower_ignored_call_args(mir, body, stream, opening, last)
+        give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_unknown, v4_mir_expr_text(stream, first, last + 1), "", -1, -1, span, v4_ty_unknown)
     }
     if kind == "" or v4_mir_find_local_visible_at(mir, body, root, v4_span_start(span)) >= 0 or v4_mir_find_local_visible_at(mir, body, name, v4_span_start(span)) >= 0 { give back -1 }
     pilot actual = v4_mir_call_arg_count(stream, opening, last)
@@ -13044,13 +13074,200 @@ task v4_mir_word_plan_path(mir: int, body: int, hir: int, literal: int, piece: i
     give back v4_mir_add_word_intrinsic(mir, body, conversion, v4_mir_call_args_payload_append("", value), "word display " + path, span)
 }
 
+-- {expr} interpolation (V3.5 0.16.1, bible 1.4). HIR plans paths only; a
+-- literal piece whose brace body reads like code (V3.5's
+-- parser_interp_expression_like) is lexed on its own token stream, placed at
+-- the body's own source offset, and lowered here as one expression.
+-- Colons in a body may only be `::` between two names; `{a: 1}` stays text.
+task v4_mir_interp_colons_ok(text: word) -> bool {
+    pilot n = text.length()
+    pilot i = 0
+    pilot in_quote = false
+    repeat until i >= n {
+        pilot ch = text.char_at(i)
+        if ch == "\"" {
+            in_quote = not in_quote
+            i += 1
+        } else if in_quote {
+            i += 1
+        } else if ch == ":" {
+            if i == 0 or i + 2 >= n { give back false }
+            if text.char_at(i + 1) != ":" { give back false }
+            if not v4_lex_is_ident_continue(text.char_at(i - 1)) { give back false }
+            if not v4_lex_is_ident_start(text.char_at(i + 2)) { give back false }
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    give back true
+}
+
+task v4_mir_interp_expression_like(body: word) -> bool {
+    if body.contains(":") and not v4_mir_interp_colons_ok(body) { give back false }
+    pilot text = body.trim()
+    if text == "" { give back false }
+    pilot first = text.char_at(0)
+    give back v4_lex_is_ident_start(first) or v4_lex_is_digit(first) or first == "(" or first == "+" or first == "-" or first == "!" or first == "~"
+}
+
+-- A missing closing brace is an error when the rest could only be code: a
+-- path or one word or number, or text holding a call, operator or comparison.
+task v4_mir_interp_unclosed_expression_like(body: word) -> bool {
+    if not v4_mir_interp_expression_like(body) { give back false }
+    pilot text = body.trim()
+    if v4_hir_word_literal_path_is_valid(text) { give back true }
+    pilot single = true
+    pilot i = 0
+    repeat until i >= text.length() {
+        if not v4_lex_is_ident_continue(text.char_at(i)) { single = false }
+        i += 1
+    }
+    if single { give back true }
+    pilot ops = "()+-*/%=<>&|^~"
+    pilot j = 0
+    repeat until j >= ops.length() {
+        if text.contains(ops.char_at(j)) { give back true }
+        j += 1
+    }
+    give back false
+}
+
+task v4_mir_interp_literal_braces_help() -> word {
+    give back "an interpolated expression must be a word, int, num or bool; write \\" + chr(123) + " and \\" + chr(125) + " for literal braces"
+}
+
+task v4_mir_word_plan_expr(mir: int, body: int, file: word, text: word, start: int) -> int {
+    pilot span = v4_span_new(file, start, start + text.length())
+    pilot stream = v4_hir_word_expr_stream(file, text, start)
+    pilot count = v4_lex_token_count(stream)
+    if v4_hir_word_expr_stream_diag(stream) != "" {
+        v4_mir_add_diag(mir, v4_hir_word_expr_stream_diag(stream))
+        give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_unknown, "word interpolation", "", -1, -1, span, v4_ty_unknown)
+    }
+    pilot first = v4_mir_skip_trivia(stream, 0)
+    pilot last = count - 1
+    pilot first_value = v4_lex_token_syntax_value(stream, first)
+    -- A reserved word alone in the braces: name it, as V3.5 does.
+    if v4_lex_token_type(stream, first) == v4_tok_keyword and v4_mir_skip_trivia(stream, first + 1) >= last and first_value != "nobody" {
+        v4_mir_add_type_error(mir, v4_lex_token_span(stream, first), v4_hir_keyword_name_message(first_value, "value name"), v4_hir_keyword_name_help(first_value))
+        give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_unknown, "word interpolation", "", -1, -1, span, v4_ty_unknown)
+    }
+    pilot value = v4_mir_lower_expr(mir, body, stream, first, last)
+    pilot value_type = v4_mir_rvalue_ty(mir, body, value)
+    if v4_ty_is_lend_type(value_type) { value_type = v4_ty_lend_target_type(value_type) }
+    pilot conversion = ""
+    if value_type == v4_ty_word {
+        conversion = "clone"
+        value = v4_mir_word_borrow_argument(mir, body, value, span)
+    } else if value_type == v4_ty_int { conversion = "from_int" } else if value_type == v4_ty_num { conversion = "from_num" } else if value_type == v4_ty_bool { conversion = "from_bool" }
+    if conversion == "" {
+        pilot shown = value_type
+        if not v4_ty_is_known(value_type) { shown = "not known here" }
+        v4_mir_add_type_error(mir, span, "unsupported interpolation expression: " + text.trim() + " has type " + shown, v4_mir_interp_literal_braces_help())
+        give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_unknown, "word interpolation", "", -1, -1, span, v4_ty_unknown)
+    }
+    give back v4_mir_add_word_intrinsic(mir, body, conversion, v4_mir_call_args_payload_append("", value), "word display " + text.trim(), span)
+}
+
+task v4_mir_word_plan_join(mir: int, body: int, left: int, right: int, span: word) -> int {
+    if left < 0 { give back right }
+    if v4_mir_rvalue_ty(mir, body, left) != v4_ty_word or v4_mir_rvalue_ty(mir, body, right) != v4_ty_word {
+        give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_unknown, "word interpolation", "", -1, -1, span, v4_ty_unknown)
+    }
+    give back v4_mir_try_lower_word_binary(mir, body, left, right, v4_mir_bin_add, "word concat", span)
+}
+
+task v4_mir_word_plan_text(mir: int, body: int, raw: word, start: int, end: int, span: word) -> int {
+    give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_word, v4_hir_word_plan_decode_literal(v4_slice(raw, start, end)), "", -1, -1, span, v4_ty_word)
+}
+
+-- Whether a literal piece's raw source holds an {expr} body, or an unclosed
+-- brace before code: either one is lowered (or named) by the value path.
+task v4_mir_word_raw_has_expr(raw: word) -> bool {
+    pilot index = 0
+    repeat until index >= raw.length() {
+        pilot ch = raw.char_at(index)
+        if ch == "\\" {
+            index += 2
+        } else if ch == chr(123) {
+            pilot close = index + 1
+            repeat until close >= raw.length() or raw.char_at(close) == chr(125) {
+                if raw.char_at(close) == "\\" { close += 2 } else { close += 1 }
+            }
+            if close >= raw.length() { give back v4_mir_interp_unclosed_expression_like(v4_hir_word_plan_decode_literal(v4_slice(raw, index + 1, raw.length()))) }
+            if v4_mir_interp_expression_like(v4_hir_word_plan_decode_literal(v4_slice(raw, index + 1, close))) { give back true }
+            index = close + 1
+        } else {
+            index += 1
+        }
+    }
+    give back false
+}
+
+task v4_mir_word_plan_literal(mir: int, body: int, hir: int, literal: int, piece: int) -> int {
+    pilot piece_span = v4_hir_word_piece_span(hir, literal, piece)
+    pilot value = v4_hir_word_piece_value(hir, literal, piece)
+    if not value.contains(chr(123)) { give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_word, value, "", -1, -1, piece_span, v4_ty_word) }
+    -- Read the piece's raw source: offsets in it are source offsets.
+    pilot stream = v4_hir_item_stream_id(hir)
+    pilot literal_span = v4_hir_word_literal_span(hir, literal)
+    pilot interior = v4_hir_word_literal_interior_span(hir, literal)
+    pilot token = -1
+    if stream >= 0 { token = v4_hir_first_token_at_or_after(stream, v4_span_start(literal_span)) }
+    if token < 0 or token >= v4_lex_token_count(stream) or v4_lex_token_span(stream, token) != literal_span or v4_lex_token_type(stream, token) != v4_tok_string {
+        give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_word, value, "", -1, -1, piece_span, v4_ty_word)
+    }
+    pilot base = v4_span_start(piece_span)
+    pilot file = v4_span_file(piece_span)
+    pilot raw = v4_slice(v4_lex_token_value(stream, token), base - v4_span_start(interior), v4_span_end(piece_span) - v4_span_start(interior))
+    pilot open = chr(123)
+    pilot close_brace = chr(125)
+    pilot joined = -1
+    pilot found = false
+    pilot run_start = 0
+    pilot index = 0
+    repeat until index >= raw.length() {
+        pilot ch = raw.char_at(index)
+        if ch == "\\" {
+            index += 2
+        } else if ch == open {
+            pilot close = index + 1
+            repeat until close >= raw.length() or raw.char_at(close) == close_brace {
+                if raw.char_at(close) == "\\" { close += 2 } else { close += 1 }
+            }
+            if close < raw.length() {
+                pilot body_text = v4_hir_word_plan_decode_literal(v4_slice(raw, index + 1, close))
+                if v4_mir_interp_expression_like(body_text) {
+                    found = true
+                    if index > run_start { joined = v4_mir_word_plan_join(mir, body, joined, v4_mir_word_plan_text(mir, body, raw, run_start, index, piece_span), piece_span) }
+                    pilot expr = v4_mir_word_plan_expr(mir, body, file, body_text, base + index + 1)
+                    joined = v4_mir_word_plan_join(mir, body, joined, expr, piece_span)
+                    run_start = close + 1
+                }
+                index = close + 1
+            } else {
+                if v4_mir_interp_unclosed_expression_like(v4_hir_word_plan_decode_literal(v4_slice(raw, index + 1, raw.length()))) {
+                    v4_mir_add_type_error(mir, v4_span_new(file, base + index, base + raw.length()), "unterminated interpolation expression", "close the expression with " + close_brace + ", or write \\" + open + " for a literal brace")
+                }
+                index = raw.length()
+            }
+        } else {
+            index += 1
+        }
+    }
+    if not found { give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_word, value, "", -1, -1, piece_span, v4_ty_word) }
+    if run_start < raw.length() { joined = v4_mir_word_plan_join(mir, body, joined, v4_mir_word_plan_text(mir, body, raw, run_start, raw.length(), piece_span), piece_span) }
+    give back joined
+}
+
 task v4_mir_word_plan_range(mir: int, body: int, hir: int, literal: int, start: int, end: int, offset: int) -> int {
     pilot span = v4_hir_word_literal_span(hir, literal)
     if start >= end { give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_word, "", "", -1, -1, span, v4_ty_word) }
     if end == start + 1 {
         pilot piece_span = v4_hir_word_piece_span(hir, literal, start)
         if v4_hir_word_piece_kind(hir, literal, start) == "Literal" {
-            give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_word, v4_hir_word_piece_value(hir, literal, start), "", -1, -1, piece_span, v4_ty_word)
+            give back v4_mir_word_plan_literal(mir, body, hir, literal, start)
         }
         give back v4_mir_word_plan_path(mir, body, hir, literal, start, offset)
     }
