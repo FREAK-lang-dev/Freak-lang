@@ -20941,6 +20941,8 @@ def check_v4_native_module_scopes() -> None:
 NATIVE_PACKAGES_EXPECTED = "area 12\nedge 14\nhelper 2\nbrightest 101\n"
 # (stem, main.fk text, install stars into hangar_modules, reason, main.fk line:col)
 NATIVE_PACKAGES_REJECTED = (
+    ("tier4_packages_package_private", "use geo_kit::{twice}\n\ntask main() -> int {\n    give back twice(1)\n}\n", True,
+     "imported item is package-private|'twice' is launch(package) in package geo_kit", "1:1"),
     ("tier4_packages_missing_export", "use geo_kit::{nothing}\n\ntask main() -> int {\n    give back 0\n}\n", True,
      "package does not export this item|the hangar.toml of geo_kit has no [exports] entry nothing", "1:1"),
     ("tier4_packages_namespace", "use geo_kit\n\ntask main() -> int {\n    give back 0\n}\n", True,
