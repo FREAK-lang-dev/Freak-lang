@@ -63,6 +63,11 @@ python tests/v4_lsp_server.py build/freak-lsp --compiler path/to/freak
 
 - Requests: `initialize`, `shutdown`, `textDocument/hover`, `definition`,
   `documentSymbol` and `completion` (trigger characters `.` and `:`).
+- Member completion uses compiler type facts for simple local and parameter
+  receivers, plus string literals. Set `initializationOptions.languageVersion`
+  to `"v4"` to include preview methods and syntax such as named call arguments
+  and lifetime names. The default filters these from shipping V3.5 suggestions.
+  Both modes currently use V4 analysis, so V3.5-only syntax can limit results.
 - Documents: full sync via `didOpen`, `didChange`, `didSave` and `didClose`.
   LSP UTF-16 columns are converted to the crates' byte offsets.
 - Diagnostics: `freak check` runs on open and save, as in the Python server.

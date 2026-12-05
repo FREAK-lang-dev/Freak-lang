@@ -3157,6 +3157,22 @@ task v4_completion_has_label(completion_id: int, label: word) -> bool {
     give back false
 }
 
+task v4_completion_kind_is_member(kind: word) -> bool {
+    give back kind == "field" or kind == "method" or kind == "method-v4" or kind == "method-v35"
+}
+
+task v4_completion_has_member_label(completion_id: int, label: word) -> bool {
+    pilot item_id = 0
+    pilot item_count = v4_completion_count(completion_id)
+    repeat until item_id >= item_count {
+        if v4_completion_label(completion_id, item_id) == label and v4_completion_kind_is_member(v4_completion_kind(completion_id, item_id)) {
+            give back true
+        }
+        item_id += 1
+    }
+    give back false
+}
+
 task v4_completion_add_locals_for_offset(completion_id: int, path: word, text: word, offset: int) -> void {
     pilot stream_id = v4_lex_text_cached(path, text)
     pilot hir_id = v4_hir_text_cached(path, text)
@@ -3242,7 +3258,7 @@ task v4_completion_add_lifetimes_for_offset(completion_id: int, path: word, text
     }
 }
 
-task v4_completion_add_bound_methods_for_owner(completion_id: int, ty_id: int, mir_id: int, body_id: int, owner_ty: word, want_instance: bool) -> void {
+task v4_completion_add_bound_methods_for_owner(completion_id: int, ty_id: int, mir_id: int, body_id: int, owner_ty: word, want_instance: bool, can_mutate: bool) -> void {
     pilot sig_id = v4_mir_body_signature_id(mir_id, body_id)
     if sig_id < 0 {
         give back
@@ -3260,11 +3276,11 @@ task v4_completion_add_bound_methods_for_owner(completion_id: int, ty_id: int, m
         pilot method_id = 0
         pilot method_count = v4_ty_doctrine_method_count(ty_id, doctrine_sig)
         repeat until method_id >= method_count {
-            if v4_ty_doctrine_method_is_instance(ty_id, doctrine_sig, method_id) == want_instance {
+            if v4_ty_doctrine_method_is_instance(ty_id, doctrine_sig, method_id) == want_instance and (not want_instance or can_mutate or v4_ty_doctrine_method_param_mode(ty_id, doctrine_sig, method_id, 0) != v4_ty_param_mode_lend_mut) {
                 pilot label = v4_ty_doctrine_method_name(ty_id, doctrine_sig, method_id)
-                if label != "" and not v4_completion_has_label(completion_id, label) {
+                if label != "" and not v4_completion_has_member_label(completion_id, label) {
                     pilot method_ref = v4_mir_bound_method_ref_with_doctrine(doctrine_sig, method_id, v4_ty_dyn_doctrine_name(dyn_owner_ty))
-                    v4_completion_add(completion_id, label, "method", v4_editor_bound_method_detail_for_owner(ty_id, generic_name, method_ref), label)
+                    v4_completion_add(completion_id, label, "method-v4", v4_editor_bound_method_detail_for_owner(ty_id, generic_name, method_ref), label)
                 }
             }
             method_id += 1
@@ -3286,12 +3302,12 @@ task v4_completion_add_bound_methods_for_owner(completion_id: int, ty_id: int, m
             pilot method_id = 0
             pilot method_count = v4_ty_doctrine_method_count(ty_id, doctrine_sig)
             repeat until method_id >= method_count {
-                if v4_ty_doctrine_method_is_instance(ty_id, doctrine_sig, method_id) == want_instance {
+                if v4_ty_doctrine_method_is_instance(ty_id, doctrine_sig, method_id) == want_instance and (not want_instance or can_mutate or v4_ty_doctrine_method_param_mode(ty_id, doctrine_sig, method_id, 0) != v4_ty_param_mode_lend_mut) {
                     pilot label = v4_ty_doctrine_method_name(ty_id, doctrine_sig, method_id)
                     pilot candidate_count = v4_mir_bound_method_candidate_count(mir_id, body_id, generic_name, label, want_instance)
-                    if label != "" and candidate_count == 1 and not v4_completion_has_label(completion_id, label) {
+                    if label != "" and candidate_count == 1 and not v4_completion_has_member_label(completion_id, label) {
                         pilot method_ref = v4_mir_bound_method_ref_with_doctrine(doctrine_sig, method_id, doctrine_name)
-                        v4_completion_add(completion_id, label, "method", v4_editor_bound_method_detail_for_owner(ty_id, owner_ty, method_ref), label)
+                        v4_completion_add(completion_id, label, "method-v4", v4_editor_bound_method_detail_for_owner(ty_id, owner_ty, method_ref), label)
                     }
                 }
                 method_id += 1
@@ -3329,21 +3345,31 @@ task v4_completion_add_methods_for_offset(completion_id: int, path: word, text: 
     if owner_ty == "" {
         give back
     }
-    pilot lookup_owner_ty = v4_editor_method_lookup_owner_for_body(ty_id, mir_id, body_id, owner_ty)
     pilot want_instance = v4_editor_method_call_is_instance(call_op, token_value)
+    v4_completion_add_methods_for_owner(completion_id, hir_id, ty_id, mir_id, body_id, owner_ty, want_instance, true)
+}
 
+task v4_completion_add_methods_for_owner(completion_id: int, hir_id: int, ty_id: int, mir_id: int, body_id: int, owner_ty: word, want_instance: bool, can_mutate: bool) -> void {
+    pilot lookup_owner_ty = v4_editor_method_lookup_owner_for_body(ty_id, mir_id, body_id, owner_ty)
     pilot item_id = 0
     pilot item_count = v4_hir_item_count(hir_id)
     repeat until item_id >= item_count {
         if v4_hir_item_kind(hir_id, item_id) == v4_hir_impl and v4_ty_impl_matches_owner(ty_id, item_id, lookup_owner_ty) {
+            pilot doctrine_impl: bool = v4_ty_impl_doctrine_name_from_hir(ty_id, item_id) != ""
             pilot method_id = 0
             pilot method_count = v4_ty_impl_method_count(ty_id, item_id)
             repeat until method_id >= method_count {
-                if v4_ty_impl_method_is_instance(ty_id, item_id, method_id) == want_instance or not want_instance {
+                pilot is_instance = v4_ty_impl_method_is_instance(ty_id, item_id, method_id)
+                pilot receiver_mode = v4_ty_param_mode_value
+                if is_instance { receiver_mode = v4_ty_impl_method_param_mode(ty_id, item_id, method_id, 0) }
+                if (is_instance == want_instance or not want_instance) and (can_mutate or receiver_mode != v4_ty_param_mode_lend_mut) {
                     pilot label = v4_ty_impl_method_name(ty_id, item_id, method_id)
-                    if label != "" and not v4_completion_has_label(completion_id, label) {
+                    if label != "" and not v4_completion_has_member_label(completion_id, label) {
                         pilot method_ref = v4_mir_method_ref(item_id, method_id)
-                        v4_completion_add(completion_id, label, "method", v4_editor_method_detail_for_owner(ty_id, lookup_owner_ty, method_ref), label)
+                        pilot kind = "method"
+                        -- The shipping compiler does not admit doctrine impls or a borrowed self.
+                        if doctrine_impl or receiver_mode != v4_ty_param_mode_value { kind = "method-v4" }
+                        v4_completion_add(completion_id, label, kind, v4_editor_method_detail_for_owner(ty_id, lookup_owner_ty, method_ref), label)
                     }
                 }
                 method_id += 1
@@ -3351,10 +3377,185 @@ task v4_completion_add_methods_for_offset(completion_id: int, path: word, text: 
         }
         item_id += 1
     }
-    v4_completion_add_bound_methods_for_owner(completion_id, ty_id, mir_id, body_id, owner_ty, want_instance)
+    v4_completion_add_bound_methods_for_owner(completion_id, ty_id, mir_id, body_id, owner_ty, want_instance, can_mutate)
     if not want_instance {
-        v4_completion_add_bound_methods_for_owner(completion_id, ty_id, mir_id, body_id, owner_ty, true)
+        v4_completion_add_bound_methods_for_owner(completion_id, ty_id, mir_id, body_id, owner_ty, true, can_mutate)
     }
+}
+
+-- A member request starts directly after a dot or within its identifier.
+-- Inspect lexer tokens so ranges, decimal numbers, strings and comments
+-- cannot masquerade as member syntax.
+task v4_completion_dot_before_cursor(stream_id: int, offset: int) -> int {
+    if offset <= 0 { give back 0 - 1 }
+    pilot preceding = v4_lex_token_at(stream_id, offset - 1)
+    if preceding < 0 { give back 0 - 1 }
+    pilot dot = preceding
+    if v4_lex_token_type(stream_id, preceding) == v4_tok_ident {
+        dot = preceding - 1
+    }
+    if dot >= 0 and v4_lex_token_type(stream_id, dot) == v4_tok_symbol and v4_lex_token_value(stream_id, dot) == "." {
+        give back dot
+    }
+    give back 0 - 1
+}
+
+task v4_completion_is_member_request(path: word, text: word, offset: int) -> bool {
+    give back v4_completion_dot_before_cursor(v4_lex_text_cached(path, text), offset) >= 0
+}
+
+task v4_completion_member_prefix(path: word, text: word, offset: int) -> word {
+    pilot stream_id = v4_lex_text_cached(path, text)
+    pilot token = v4_lex_token_at(stream_id, offset - 1)
+    if token < 0 or v4_lex_token_type(stream_id, token) != v4_tok_ident { give back "" }
+    pilot start_pos = v4_span_start(v4_lex_token_span(stream_id, token))
+    give back v4_lex_token_value(stream_id, token).substring(0, offset - start_pos)
+}
+
+task v4_completion_in_line_comment(path: word, text: word, offset: int) -> bool {
+    if offset <= 0 { give back false }
+    pilot stream_id = v4_lex_text_cached(path, text)
+    pilot token = v4_lex_token_at(stream_id, offset - 1)
+    give back token >= 0 and v4_lex_token_type(stream_id, token) == v4_tok_trivia and v4_lex_token_value(stream_id, token).starts_with("--")
+}
+
+task v4_completion_add_builtin_members(completion_id: int, mir_id: int, owner_ty: word, can_mutate: bool) -> void {
+    if owner_ty == v4_ty_word {
+        -- This is the verified intersection with the shipping V3.5 word
+        -- methods, plus the V4-only spellings below. TY owns their signatures.
+        pilot labels = "length\nchar_at\nsubstring\nstarts_with\nends_with\ncontains\nclone\nto_lower\nbytes\nslice"
+        pilot label_count = labels.snapshot_line_count()
+        pilot index = 0
+        repeat until index >= label_count {
+            pilot label = labels.snapshot_line(index)
+            pilot intrinsic = v4_ty_word_intrinsic_member_kind(owner_ty, label)
+            if intrinsic != "" {
+                pilot kind = "method"
+                if label == "bytes" or label == "slice" { kind = "method-v4" }
+                v4_completion_add(completion_id, label, kind, v4_editor_word_method_detail(intrinsic, label), label)
+            }
+            index += 1
+        }
+        -- The shipping checker and both backends expose these methods. V4 TY
+        -- does not expose them as word intrinsics yet.
+        v4_completion_add(completion_id, "trim", "method-v35", "task trim() -> word", "trim")
+        v4_completion_add(completion_id, "split", "method-v35", "task split(word) -> List<word>", "split")
+        v4_completion_add(completion_id, "replace", "method-v35", "task replace(word, word) -> word", "replace")
+        give back
+    }
+    pilot list_ty = v4_mir_list_receiver_type(mir_id, owner_ty)
+    if list_ty != "" {
+        pilot element = v4_ty_list_element_type(list_ty)
+        v4_completion_add(completion_id, "length", "method", "task length() -> int", "length")
+        if can_mutate {
+            v4_completion_add(completion_id, "push", "method", "task push(" + element + ") -> void", "push")
+        }
+        -- V3.5 indexes lists with [], but has no .get() member.
+        v4_completion_add(completion_id, "get", "method-v4", "task get(int) -> " + element, "get")
+        -- Shipping joins and equality checks work on these scalar element
+        -- types. They have no V4 receiver-method equivalent yet.
+        if element == v4_ty_int or element == v4_ty_num or element == v4_ty_bool or element == v4_ty_word {
+            v4_completion_add(completion_id, "contains", "method-v35", "task contains(" + element + ") -> bool", "contains")
+            v4_completion_add(completion_id, "join", "method-v35", "task join(word) -> word", "join")
+        }
+        give back
+    }
+    pilot collection = v4_mir_hash_collection_kind(mir_id, owner_ty)
+    if collection == "" { give back }
+    -- V3.5 does not expose these receiver-based Map and Set operations.
+    pilot family = collection.to_lower()
+    pilot labels = "length\nget\nset\nremove\nadd\ncontains"
+    pilot label_count = labels.snapshot_line_count()
+    pilot index = 0
+    repeat until index >= label_count {
+        pilot label = labels.snapshot_line(index)
+        if v4_mir_map_intrinsic_identity(family, label) != "" and (can_mutate or label == "length" or label == "get" or label == "contains") {
+            v4_completion_add(completion_id, label, "method-v4", collection + " method", label)
+        }
+        index += 1
+    }
+}
+
+task v4_completion_add_member_items(completion_id: int, path: word, text: word, offset: int) -> bool {
+    pilot stream_id = v4_lex_text_cached(path, text)
+    pilot dot = v4_completion_dot_before_cursor(stream_id, offset)
+    if dot < 0 { give back false }
+
+    pilot receiver = v4_editor_prev_nontrivia_token(stream_id, dot)
+    if receiver < 0 or v4_lex_token_line(stream_id, receiver) != v4_lex_token_line(stream_id, dot) { give back false }
+    pilot receiver_kind = v4_lex_token_type(stream_id, receiver)
+    pilot receiver_name = v4_lex_token_value(stream_id, receiver)
+    if receiver_kind == v4_tok_string {
+        -- String literals need no binding lookup; the word contracts live in TY.
+        v4_completion_add_builtin_members(completion_id, 0 - 1, v4_ty_word, false)
+        give back true
+    }
+    -- Resolve only an unqualified local or parameter. A field in a chain must
+    -- not accidentally look up a local that happens to have the same name.
+    if (receiver_kind != v4_tok_ident and receiver_name != "self") or v4_editor_identifier_is_member_name(stream_id, receiver) {
+        give back false
+    }
+    pilot receiver_span = v4_lex_token_span(stream_id, receiver)
+    pilot receiver_offset = v4_span_start(receiver_span)
+    pilot hir_id = v4_hir_text_cached(path, text)
+    pilot ty_id = v4_ty_text_cached(path, text)
+    pilot mir_id = v4_mir_text_cached(path, text)
+    pilot hir_item = v4_editor_hir_item_at(hir_id, receiver_offset)
+    pilot body_id = v4_editor_body_for_offset(hir_id, stream_id, ty_id, mir_id, hir_item, receiver_offset)
+    if body_id < 0 { give back false }
+    -- Prefer an exact MIR use when the parser could lower the receiver. The
+    -- visible-local lookup handles incomplete syntax that produces no use.
+    pilot local_id = v4_editor_word_root_local(mir_id, body_id, receiver_name, receiver_span)
+    if local_id < 0 {
+        local_id = v4_mir_find_local_visible_at(mir_id, body_id, receiver_name, receiver_offset)
+    }
+    if local_id < 0 { give back false }
+    pilot owner_ty = v4_mir_local_ty(mir_id, body_id, local_id)
+    if not v4_ty_is_known(owner_ty) { give back false }
+    pilot value_ty = v4_editor_method_lookup_owner_for_body(ty_id, mir_id, body_id, owner_ty)
+    pilot can_mutate: bool = v4_mir_local_binding_prefix(mir_id, body_id, local_id) == "" and v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_lend
+    if v4_ty_is_lend_type(value_ty) {
+        can_mutate = can_mutate and v4_ty_lend_mode(value_ty) == v4_ty_param_mode_lend_mut
+        value_ty = v4_ty_lend_target_type(value_ty)
+    }
+    v4_completion_add_methods_for_owner(completion_id, hir_id, ty_id, mir_id, body_id, owner_ty, true, can_mutate)
+
+    pilot shape_id = v4_ty_shape_signature_id_for_name(ty_id, value_ty)
+    if shape_id >= 0 {
+        pilot field_id = 0
+        pilot field_count = v4_ty_shape_field_count(ty_id, shape_id)
+        repeat until field_id >= field_count {
+            pilot name = v4_ty_shape_field_name(ty_id, shape_id, field_id)
+            pilot detail = v4_ty_shape_field_type_for_name(ty_id, value_ty, name)
+            v4_completion_add(completion_id, name, "field", detail, name)
+            field_id += 1
+        }
+    }
+    v4_completion_add_builtin_members(completion_id, mir_id, value_ty, can_mutate)
+    give back true
+}
+
+-- The native analysis is V4. The LSP filters facts whose advertised syntax
+-- requires the preview when the client is editing shipping V3.5 code.
+task v4_completion_item_is_available(kind: word, label: word, preview: bool) -> bool {
+    -- The compiler's legacy query and snapshots expose big as a recognized
+    -- type spelling, but V4 deliberately blocks its arbitrary-precision runtime.
+    if kind == "type" and label == v4_ty_big { give back false }
+    if kind == "method-v35" { give back not preview }
+    give back preview or not v4_completion_item_needs_preview(kind, label)
+}
+
+task v4_completion_item_needs_preview(kind: word, label: word) -> bool {
+    if kind == "keyword" {
+        give back label == "alias" or label == "doctrine" or label == "dyn" or label == "route" or label == "variant"
+    }
+    -- The V3.5 checker admits int, num, word and bool, plus void for task results.
+    if kind == "type" {
+        give back label != "int" and label != "num" and label != "word" and label != "bool" and label != "void"
+    }
+    if kind == "parameter" { give back label.ends_with(":") }
+    pilot lower_kind = kind.to_lower()
+    give back lower_kind == "method-v4" or lower_kind == "lifetime" or lower_kind == "alias" or lower_kind == "doctrine" or lower_kind == "route" or lower_kind == "variant" or lower_kind == "routecase" or lower_kind == "route-field"
 }
 
 task v4_completion_add_named_call_params_for_offset(completion_id: int, path: word, text: word, offset: int) -> void {
@@ -3518,7 +3719,9 @@ task v4_completion_text_cached(path: word, text: word, offset: int) -> int {
     v4_completion_add_document_symbols(completion_id, doc_id)
     v4_completion_add_locals_for_offset(completion_id, path, text, offset)
     v4_completion_add_named_call_params_for_offset(completion_id, path, text, offset)
-    v4_completion_add_methods_for_offset(completion_id, path, text, offset)
+    if not v4_completion_add_member_items(completion_id, path, text, offset) {
+        v4_completion_add_methods_for_offset(completion_id, path, text, offset)
+    }
     v4_completion_add_route_fields_for_offset(completion_id, path, text, offset)
     v4_completion_add_lifetimes_for_offset(completion_id, path, text, offset)
     v4_completion_add_keywords(completion_id)
