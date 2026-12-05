@@ -218,12 +218,30 @@ def run_member_completion(server: Path) -> None:
 impl Jet {
     task fly(self) -> int { give back self.speed }
     task create() -> int { give back 0 }
+    task replace(lend mut self, value: int) -> void { self.speed = value }
+}
+
+doctrine Reader {
+    task read(self) -> int
+}
+
+impl Reader for Jet {
+    task read(self) -> int { give back self.speed }
 }
 
 task call_sign(name: word, rank: int) -> word { give back name }
 
-task members(param: Jet) -> void {
+task dynamic_reader(value: dyn Reader) -> void {
+    DYNAMIC
+}
+
+task generic_reader<T: Reader>(value: T) -> void {
+    BOUND
+}
+
+task members(param: Jet, lend shared: Jet) -> void {
     pilot jet = Jet { speed: 10 }
+    fixed pilot fixed_jet = Jet { speed: 10 }
     pilot callsign: word = "Takeru"
     pilot mut items: List<int> = [1, 2]
     fixed pilot fixed_items: List<int> = [3]
@@ -234,8 +252,11 @@ task members(param: Jet) -> void {
 }
 """
 
-        def complete(expression: str, version: int, cursor: int | None = None) -> dict:
-            source = fixture.replace("SUBJECT", expression)
+        def complete(expression: str, version: int, cursor: int | None = None,
+                     target: str = "SUBJECT") -> dict:
+            source = fixture.replace(target, expression)
+            for other in ("SUBJECT", "DYNAMIC", "BOUND"):
+                source = source.replace(other, "say 0")
             if version == 1:
                 client.notify("textDocument/didOpen", {
                     "textDocument": {**doc, "languageId": "freak", "version": version, "text": source},
@@ -250,7 +271,8 @@ task members(param: Jet) -> void {
 
         try:
             shape = complete("jet.", 1)
-            check(set(shape) == {"fly", "speed"} and shape["speed"]["detail"] == "int",
+            expected_members = {"fly", "speed"} | ({"replace", "read"} if preview else set())
+            check(set(shape) == expected_members and shape["speed"]["detail"] == "int",
                   "incomplete shape member access offers only instance methods and typed fields", shape)
             check(shape["speed"]["kind"] == 5 and shape["fly"]["kind"] == 2,
                   "shape fields and methods carry LSP kinds", shape)
@@ -285,6 +307,15 @@ task members(param: Jet) -> void {
             if preview:
                 check(members["get"]["detail"].endswith("(V4 preview)"),
                       "preview-only completion is labeled", members["get"])
+            fixed = complete("fixed_jet.", 12)
+            shared = complete("shared.", 13)
+            for receiver in (fixed, shared):
+                check(set(receiver) == expected_members - {"replace"},
+                      "immutable and shared receivers omit mutable methods", receiver)
+            for version, target in ((14, "DYNAMIC"), (15, "BOUND")):
+                modes = complete("value.", version, target=target)
+                check(set(modes) == ({"read"} if preview else set()),
+                      "dyn and bound methods require the V4 preview", modes)
         finally:
             close(client)
 
