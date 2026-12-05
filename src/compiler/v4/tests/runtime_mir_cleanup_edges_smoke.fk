@@ -78,7 +78,8 @@ task v4_runtime_cleanup_test_bad(target: int, expected: word) -> word {
 }
 
 -- Statement and exit sites: block 0 holds a LocalInit, an Assign and an
--- Expr and goes to block 1, which holds the explicit return.
+-- Expr and goes to block 1, which holds the explicit return. Block 2 is a
+-- bare default return.
 task v4_runtime_cleanup_test_sites_graph() -> int {
     pilot mir = v4_mir_file_new(42, -1)
     pilot body = v4_mir_add_body(mir, "sites", "sites", "task sites() -> void")
@@ -86,6 +87,7 @@ task v4_runtime_cleanup_test_sites_graph() -> int {
     v4_mir_add_local_at_scope(mir, body, "second", v4_ty_word, V4_NO_SPAN, V4_NO_SPAN)
     -- A body starts with block 0 (a Return); make it the Goto.
     v4_mir_set_body_block(mir, body, 0, v4_mir_block_new(0, v4_mir_term_goto, 1))
+    v4_mir_add_block(mir, body, v4_mir_term_return, -1, -1, "")
     v4_mir_add_block(mir, body, v4_mir_term_return, -1, -1, "")
     v4_mir_add_stmt(mir, body, 0, v4_mir_stmt_local, "first", "", V4_NO_SPAN, -1, -1)
     pilot second = v4_mir_add_place(mir, body, v4_mir_place_local, "second", 1, "", -1, V4_NO_SPAN, v4_ty_word)
@@ -101,7 +103,7 @@ task v4_runtime_cleanup_test_sites_good() -> word {
     if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_before, 1, 1, v4_mir_drop_mode_drop_if) or not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_before, 1, 0, v4_mir_drop_mode_drop) { give back "before rows failed" }
     if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_replace, 1, 0, v4_mir_drop_mode_slot) { give back "replace row failed" }
     if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_return, 3, 0, v4_mir_drop_mode_drop) { give back "return row failed" }
-    if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_default, 1, 1, v4_mir_drop_mode_drop_if) { give back "default row failed" }
+    if not v4_mir_drop_plan_add_drop(mir, 0, v4_mir_drop_site_default, 2, 1, v4_mir_drop_mode_drop_if) { give back "default row failed" }
     if v4_mir_drop_plan_seal(mir) != "" { give back "drop plan did not seal" }
     if v4_mir_runtime_ready(mir) or v4_mir_runtime_stmt_cleanup_first(mir, 0, 1) >= 0 or v4_mir_runtime_local_owned(mir, 0, 0) { give back "cleanup lists published before Runtime MIR" }
     if v4_mir_runtime_seal(mir) != "" { give back "Runtime MIR did not seal" }
@@ -111,9 +113,9 @@ task v4_runtime_cleanup_test_sites_good() -> word {
     if v4_mir_runtime_cleanup_local(before) != 1 or v4_mir_runtime_cleanup_mode(before) != v4_mir_drop_mode_drop_if or v4_mir_runtime_cleanup_local(after) != 0 or v4_mir_runtime_cleanup_mode(after) != v4_mir_drop_mode_drop or v4_mir_runtime_cleanup_next(after) >= 0 { give back "wrong statement cleanup order" }
     if not v4_mir_runtime_replace_drops_slot(mir, 0, 1) or v4_mir_runtime_replace_drops_slot(mir, 0, 0) or v4_mir_runtime_cleanup_mode(v4_mir_runtime_replace_cleanup_first(mir, 0, 1)) != v4_mir_drop_mode_slot { give back "wrong replacement cleanup" }
     pilot ret = v4_mir_runtime_return_cleanup_first(mir, 0, 3)
-    pilot default_row = v4_mir_runtime_default_cleanup_first(mir, 0, 1)
+    pilot default_row = v4_mir_runtime_default_cleanup_first(mir, 0, 2)
     if v4_mir_runtime_cleanup_local(ret) != 0 or v4_mir_runtime_cleanup_next(ret) >= 0 or v4_mir_runtime_cleanup_local(default_row) != 1 or v4_mir_runtime_cleanup_mode(default_row) != v4_mir_drop_mode_drop_if { give back "wrong exit cleanup" }
-    if v4_mir_runtime_stmt_cleanup_first(mir, 0, 2) >= 0 or v4_mir_runtime_return_cleanup_first(mir, 0, 2) >= 0 or v4_mir_runtime_default_cleanup_first(mir, 0, 0) >= 0 or v4_mir_runtime_stmt_cleanup_first(mir, 0, 4) >= 0 { give back "unexpected cleanup list" }
+    if v4_mir_runtime_stmt_cleanup_first(mir, 0, 2) >= 0 or v4_mir_runtime_return_cleanup_first(mir, 0, 2) >= 0 or v4_mir_runtime_default_cleanup_first(mir, 0, 0) >= 0 or v4_mir_runtime_default_cleanup_first(mir, 0, 1) >= 0 or v4_mir_runtime_stmt_cleanup_first(mir, 0, 4) >= 0 { give back "unexpected cleanup list" }
     if not v4_mir_runtime_local_owned(mir, 0, 0) or v4_mir_runtime_local_has_flag(mir, 0, 0) or not v4_mir_runtime_local_has_flag(mir, 0, 1) { give back "wrong ownership facts" }
     -- Flag updates: only the flagged local's store and drop touch a flag.
     if v4_mir_runtime_store_sets_flag(mir, 0, 1) != 1 or v4_mir_runtime_store_sets_flag(mir, 0, 0) >= 0 or v4_mir_runtime_store_sets_flag(mir, 0, 2) >= 0 { give back "wrong flag sets" }
@@ -142,3 +144,4 @@ say "cleanup-first-stmt=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_b
 say "cleanup-return-site=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_return, 2, "native Runtime MIR return cleanup is not on a return")
 say "cleanup-replace-site=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_replace, 2, "native Runtime MIR replacement cleanup is not on a store")
 say "cleanup-default-site=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_default, 0, "native Runtime MIR default return cleanup is not on a return")
+say "cleanup-default-value-return=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_default, 1, "native Runtime MIR default return cleanup is on a block that returns a value")

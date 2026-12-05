@@ -11033,6 +11033,7 @@ EXECUTABLE_SMOKES = [
             "cleanup-return-site=ok",
             "cleanup-replace-site=ok",
             "cleanup-default-site=ok",
+            "cleanup-default-value-return=ok",
         ],
     },
     {

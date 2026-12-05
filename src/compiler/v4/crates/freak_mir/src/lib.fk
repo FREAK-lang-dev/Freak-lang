@@ -8725,7 +8725,12 @@ task v4_mir_runtime_sites_body_error(mir_id: int, body_id: int) -> word {
     pilot block = 0
     pilot blocks = v4_mir_body_block_count(mir_id, body_id)
     repeat until block >= blocks {
-        if v4_mir_drop_site_first(mir_id, body_id, v4_mir_drop_site_default, block) >= 0 and v4_mir_block_terminator(v4_mir_body_block(mir_id, body_id, block)) != v4_mir_term_return { give back "native Runtime MIR default return cleanup is not on a return" }
+        if v4_mir_drop_site_first(mir_id, body_id, v4_mir_drop_site_default, block) >= 0 {
+            if v4_mir_block_terminator(v4_mir_body_block(mir_id, body_id, block)) != v4_mir_term_return { give back "native Runtime MIR default return cleanup is not on a return" }
+            -- A block that returns a value never reaches its Return
+            -- terminator; its cleanup belongs to that statement's list.
+            if v4_mir_block_has_return_stmt(mir_id, body_id, block) { give back "native Runtime MIR default return cleanup is on a block that returns a value" }
+        }
         block += 1
     }
     give back ""
@@ -8846,7 +8851,8 @@ task v4_mir_runtime_store_local(mir_id: int, body_id: int, stmt_id: int) -> int 
     pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
     if place >= 0 {
         pilot place_kind = v4_mir_place_kind(mir_id, body_id, place)
-        if place_kind == v4_mir_place_local { give back v4_mir_place_base(mir_id, body_id, place) }
+        -- A Local place with no base resolves by name, as codegen's store does.
+        if place_kind == v4_mir_place_local and v4_mir_place_base(mir_id, body_id, place) >= 0 { give back v4_mir_place_base(mir_id, body_id, place) }
         if kind == v4_mir_stmt_assign and (place_kind == v4_mir_place_deref or place_kind == v4_mir_place_global or place_kind == v4_mir_place_field or place_kind == v4_mir_place_index) { give back 0 - 1 }
     }
     give back v4_mir_find_local_visible_at(mir_id, body_id, v4_mir_stmt_lhs(mir_id, body_id, stmt_id), v4_span_start(v4_mir_stmt_span(mir_id, body_id, stmt_id)))
