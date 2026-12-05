@@ -317,6 +317,17 @@ static void freak_http_poller_close(freak_http_server *server) {
     (void)server;
 #endif
 }
+/* Closing for good in this process: an acceptor oni may have parked on the
+   poller, so the oni layer forgets it (and wakes its waiters) first, or a
+   later socket that reuses the descriptor would never be watched. A forked
+   worker drops its inherited poller with freak_http_poller_close alone: the
+   oni epoll it would touch is still shared with the parent then. */
+static void freak_http_poller_retire(freak_http_server *server) {
+#if defined(FREAK_HTTP_EPOLL) || defined(FREAK_HTTP_KQUEUE)
+    if(server->poller>=0) freak_oni_socket_closing((uint64_t)server->poller);
+#endif
+    freak_http_poller_close(server);
+}
 /* Connections are edge-triggered for read and write once, for their whole
    life: state changes never cost a syscall. readable/writable remember an
    edge until a call reports would-block. */
@@ -418,7 +429,7 @@ static void freak_http_cleanup(void) {
         if(server->in_use) {
             while(server->conn_count) freak_http_conn_destroy(server->conns[server->conn_count-1]);
             while(server->ready_head) { freak_http_request *request=server->ready_head; server->ready_head=request->ready_next; request->conn=NULL; if(!request->slot) freak_http_free_request(request); }
-            freak_http_bury(server); freak_http_close_socket(&server->listener); freak_http_poller_close(server); freak_http_free(server->conns);
+            freak_http_bury(server); freak_http_close_socket(&server->listener); freak_http_poller_retire(server); freak_http_free(server->conns); freak_http_free(server->parked);
         }
         freak_http_free(server);
     }
@@ -644,7 +655,10 @@ static void freak_http_become_child(freak_http_server *server,int index,pid_t pa
     while(server->conn_count) freak_http_conn_destroy(server->conns[server->conn_count-1]);
     while(server->ready_head) { freak_http_request *request=server->ready_head; server->ready_head=request->ready_next; request->conn=NULL; if(!request->slot) freak_http_free_request(request); }
     server->ready_tail=NULL; server->detached_queued=0; server->hot=NULL; freak_http_bury(server);
-    server->listener_armed=false; server->parked_count=0; /* the parent's oni are retired below */
+    server->listener_armed=false;
+    /* the parent's oni are retired below: no server may keep one as a
+       parked acceptor, or a later kick could hit a reused oni slot */
+    for(size_t s=0;s<freak_http_server_slots;s++) freak_http_servers[s]->parked_count=0;
     /* A respawned worker resumes inside a running loop: give it its own. */
     if(!freak_http_poller_open(server) || !freak_http_listener_arm(server,true)) _exit(1); /* the parent respawns it */
     freak_oni_after_fork();
@@ -725,7 +739,7 @@ void freak_http_server_close(int64_t ticket) {
     while(server->conn_count) freak_http_conn_destroy(server->conns[server->conn_count-1]);
     while(server->ready_head) { freak_http_request *request=server->ready_head; server->ready_head=request->ready_next; request->conn=NULL; if(!request->slot) freak_http_free_request(request); }
     server->ready_tail=NULL; server->detached_queued=0; freak_http_bury(server);
-    freak_http_close_socket(&server->listener); freak_http_poller_close(server);
+    freak_http_close_socket(&server->listener); freak_http_poller_retire(server);
     freak_http_free(server->conns); server->conns=NULL; server->conn_capacity=0;
     /* parked acceptors wake, see the server gone and get a failed request */
     freak_http_kick_all_acceptors(server); freak_http_free(server->parked); server->parked=NULL; server->parked_capacity=0;
