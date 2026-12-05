@@ -211,8 +211,9 @@ default-return cleanup on a block that does not return. Codegen reads these
 lists and the per-local ownership facts only through `v4_mir_runtime_*`
 accessors (`check_v4.py` rejects any `v4_mir_drop_` plan read in codegen).
 Built MIR retains its original block and statement IDs. Drop flag updates
-are still derived by codegen from those ownership facts (a store sets the
-flag, a whole move or a drop clears it) instead of explicit statements.
+are Runtime MIR facts too: for each whole store, whole move, sum take or
+`?`, and cleanup statement, a `v4_mir_runtime_*_flag` query names the flag
+local whose flag it sets or clears, and codegen emits exactly those updates.
 
 `v4_scale_bench.py` reports `transform` at the `v4_mir_transform_runtime`
 call in the native build path, where it reuses the already measured Meiya

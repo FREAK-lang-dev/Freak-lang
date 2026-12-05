@@ -2924,7 +2924,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
         if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_local_is_owned(mir_id, body_id, local_id) {
             value_lines = value_lines + v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_runtime_replace_cleanup_first(mir_id, body_id, stmt_id), "replace." + word_from_int(stmt_id))
             value_lines = value_lines + "  store " + local_ty + " " + v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp) + ", ptr " + v4_codegen_llvm_local_slot(local_id) + "\n"
-            give back value_lines + v4_codegen_llvm_flag_store_line(mir_id, body_id, local_id, "true")
+            give back value_lines + v4_codegen_llvm_flag_store_line(v4_mir_runtime_store_sets_flag(mir_id, body_id, stmt_id), "true")
         }
         if v4_codegen_llvm_local_is_lent_param(mir_id, body_id, local_id) and v4_mir_local_ty(mir_id, body_id, local_id) != v4_ty_word {
             -- A lent parameter's slot is the caller's place: a whole
@@ -6353,7 +6353,7 @@ task v4_codegen_llvm_collect_owned_sum_rvalue_lines(parts: int, mir_id: int, bod
     v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, child, v4_codegen_llvm_temp_value(body_id, child), true)
     v4_codegen_llvm_fragment_push(parts, "  " + v4_codegen_llvm_scalar_sum_instruction(mir_id, body_id, rvalue_id, target) + "\n")
     if kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try {
-        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_flag_store_line(mir_id, body_id, v4_mir_rvalue_local_id(mir_id, body_id, child), "false"))
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_flag_store_line(v4_mir_runtime_take_clears_flag(mir_id, body_id, rvalue_id), "false"))
     }
     give back true
 }
@@ -9865,17 +9865,16 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
 -- facts (v4_mir_runtime_*): codegen emits each list in order and owns only
 -- the drop glue of a type (which word leaves a value holds), never where or
 -- whether to drop.
-task v4_codegen_llvm_flag_store_line(mir_id: int, body_id: int, local: int, state: word) -> word {
-    if not v4_mir_runtime_local_has_flag(mir_id, body_id, local) { give back "" }
+-- One drop flag update Runtime MIR names (a flag local, or -1 for none).
+task v4_codegen_llvm_flag_store_line(local: int, state: word) -> word {
+    if local < 0 { give back "" }
     give back "  store i1 " + state + ", ptr " + v4_codegen_llvm_word_flag_slot(local) + "\n"
 }
 
 -- A whole move out of a flagged local clears its flag.
 task v4_codegen_llvm_move_clear_line(mir_id: int, body_id: int, rvalue_id: int) -> word {
-    if v4_codegen_llvm_active_owned_mir != mir_id or v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back "" }
-    pilot local = v4_mir_runtime_rvalue_moved_local(mir_id, body_id, rvalue_id)
-    if local < 0 { give back "" }
-    give back v4_codegen_llvm_flag_store_line(mir_id, body_id, local, "false")
+    if v4_codegen_llvm_active_owned_mir != mir_id { give back "" }
+    give back v4_codegen_llvm_flag_store_line(v4_mir_runtime_move_clears_flag(mir_id, body_id, rvalue_id), "false")
 }
 
 -- After a place read: a whole move clears the flag; a partial move nulls
@@ -9895,9 +9894,11 @@ task v4_codegen_llvm_slot_replace_lines(mir_id: int, body_id: int, stmt_id: int,
 
 -- One Drop or DropIf row: release the local's value (under its flag for
 -- DropIf), then mark it dead when it carries a flag.
-task v4_codegen_llvm_word_drop_local_lines(mir_id: int, body_id: int, local: int, site: word, mode: word) -> word {
+task v4_codegen_llvm_word_drop_local_lines(mir_id: int, body_id: int, row: int, site: word) -> word {
+    pilot local = v4_mir_runtime_cleanup_local(row)
+    pilot mode = v4_mir_runtime_cleanup_mode(row)
     if not v4_codegen_llvm_word_local_is_owned(mir_id, body_id, local) { give back "" }
-    pilot clear = v4_codegen_llvm_flag_store_line(mir_id, body_id, local, "false")
+    pilot clear = v4_codegen_llvm_flag_store_line(v4_mir_runtime_cleanup_clears_flag(mir_id, body_id, row), "false")
     pilot shared_lines = v4_codegen_llvm_shared_local_drop_lines(mir_id, body_id, local, site, mode)
     if shared_lines != "" { give back shared_lines + clear }
     pilot carrier = v4_mir_scalar_sum_kind(mir_id, v4_mir_local_ty(mir_id, body_id, local))
@@ -9945,7 +9946,7 @@ task v4_codegen_llvm_drop_rows_lines(mir_id: int, body_id: int, first: int, labe
     pilot row = first
     repeat until row < 0 {
         pilot mode = v4_mir_runtime_cleanup_mode(row)
-        if mode != v4_mir_drop_mode_slot { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_word_drop_local_lines(mir_id, body_id, v4_mir_runtime_cleanup_local(row), label, mode)) }
+        if mode != v4_mir_drop_mode_slot { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_word_drop_local_lines(mir_id, body_id, row, label)) }
         row = v4_mir_runtime_cleanup_next(row)
     }
     pilot out = word_join(parts)

@@ -344,6 +344,12 @@ CRATE_BOUNDARY_REQUIRED = {
         ("Runtime MIR statement cleanup lowering", "v4_mir_runtime_stmt_cleanup_first("),
         ("Runtime MIR replacement cleanup lowering", "v4_mir_runtime_replace_cleanup_first("),
         ("Runtime MIR default return cleanup lowering", "v4_mir_runtime_default_cleanup_first("),
+        # Drop flag updates come from Runtime MIR, never from codegen's own
+        # reading of which locals carry a flag.
+        ("Runtime MIR flag set at stores", "v4_mir_runtime_store_sets_flag("),
+        ("Runtime MIR flag clear at moves", "v4_mir_runtime_move_clears_flag("),
+        ("Runtime MIR flag clear at takes", "v4_mir_runtime_take_clears_flag("),
+        ("Runtime MIR flag clear at cleanup", "v4_mir_runtime_cleanup_clears_flag("),
         ("Runtime MIR release after bodies", "v4_mir_transform_release()"),
     ],
     "freak_macro_api": [

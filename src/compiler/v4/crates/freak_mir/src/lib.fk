@@ -8823,6 +8823,55 @@ task v4_mir_runtime_rvalue_moves_part(mir_id: int, body_id: int, rvalue_id: int)
     give back v4_mir_runtime_ready(mir_id) and v4_mir_drop_rvalue_is_partial(mir_id, body_id, rvalue_id)
 }
 
+-- Drop flag updates. A flag local (v4_mir_runtime_local_has_flag) owns a
+-- runtime flag that says whether it holds a value now. Runtime MIR updates
+-- it at three kinds of point; each query below names the local whose flag
+-- changes there, or -1:
+--   a whole store to the local sets it (v4_mir_runtime_store_sets_flag);
+--   a whole move out of it, or a sum take or `?` of it, clears it
+--   (v4_mir_runtime_move_clears_flag, v4_mir_runtime_take_clears_flag);
+--   each Drop or DropIf cleanup statement of it clears it
+--   (v4_mir_runtime_cleanup_clears_flag).
+-- Codegen emits exactly these updates and decides none of them.
+task v4_mir_runtime_flag_local(mir_id: int, body_id: int, local_id: int) -> int {
+    if local_id < 0 or not v4_mir_runtime_local_has_flag(mir_id, body_id, local_id) { give back 0 - 1 }
+    give back local_id
+}
+
+-- The whole local a LocalInit or Assign stores into, or -1 for an Assign
+-- through a pointer, into a global, or into a field or element.
+task v4_mir_runtime_store_local(mir_id: int, body_id: int, stmt_id: int) -> int {
+    pilot kind = v4_mir_stmt_kind(mir_id, body_id, stmt_id)
+    if kind != v4_mir_stmt_local and kind != v4_mir_stmt_assign { give back 0 - 1 }
+    pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
+    if place >= 0 {
+        pilot place_kind = v4_mir_place_kind(mir_id, body_id, place)
+        if place_kind == v4_mir_place_local { give back v4_mir_place_base(mir_id, body_id, place) }
+        if kind == v4_mir_stmt_assign and (place_kind == v4_mir_place_deref or place_kind == v4_mir_place_global or place_kind == v4_mir_place_field or place_kind == v4_mir_place_index) { give back 0 - 1 }
+    }
+    give back v4_mir_find_local_visible_at(mir_id, body_id, v4_mir_stmt_lhs(mir_id, body_id, stmt_id), v4_span_start(v4_mir_stmt_span(mir_id, body_id, stmt_id)))
+}
+
+task v4_mir_runtime_store_sets_flag(mir_id: int, body_id: int, stmt_id: int) -> int {
+    give back v4_mir_runtime_flag_local(mir_id, body_id, v4_mir_runtime_store_local(mir_id, body_id, stmt_id))
+}
+
+task v4_mir_runtime_move_clears_flag(mir_id: int, body_id: int, rvalue_id: int) -> int {
+    if v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back 0 - 1 }
+    give back v4_mir_runtime_flag_local(mir_id, body_id, v4_mir_runtime_rvalue_moved_local(mir_id, body_id, rvalue_id))
+}
+
+task v4_mir_runtime_take_clears_flag(mir_id: int, body_id: int, rvalue_id: int) -> int {
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind != v4_mir_rvalue_sum_take and kind != v4_mir_rvalue_try { give back 0 - 1 }
+    give back v4_mir_runtime_flag_local(mir_id, body_id, v4_mir_rvalue_local_id(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)))
+}
+
+task v4_mir_runtime_cleanup_clears_flag(mir_id: int, body_id: int, row: int) -> int {
+    if v4_mir_runtime_cleanup_mode(row) == v4_mir_drop_mode_slot { give back 0 - 1 }
+    give back v4_mir_runtime_flag_local(mir_id, body_id, v4_mir_runtime_cleanup_local(row))
+}
+
 task v4_mir_drop_local_owned(mir_id: int, body_id: int, local_id: int) -> bool {
     if not v4_mir_drop_plan_ready(mir_id) { give back false }
     pilot cell = v4_mir_drop_local_cell(mir_id, body_id, local_id)
