@@ -1,0 +1,58 @@
+name: Uncoupling Linux
+
+on:
+  pull_request:
+    branches: [main, feat/uncoupling-linux-x64-ci]
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      require_r15:
+        description: Require the composed R1.5 convergence gate, without skips
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uncoupling-linux-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  no-clang-linux-x64:
+    name: No-Clang Linux x64 build, run and cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux test tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap gcc g++ lld-19 zlib1g-dev
+      - name: Cache pinned LLVM SDK
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/uncoupling-llvm
+          key: uncoupling-llvm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock', 'tools/irbuilder_cli.py') }}
+      - name: Fetch and verify pinned LLVM SDK
+        run: /usr/bin/python3 -B tools/irbuilder_cli.py fetch --dest "$RUNNER_TEMP/uncoupling-llvm"
+      - name: Planner and pack policy
+        run: |
+          /usr/bin/python3 -B tools/experimental/uncoupling/test_elf_planner.py -v
+          /usr/bin/python3 -B tools/experimental/uncoupling/test_runtime_pack.py -v
+          if test -f freakc/runtime/runtime2freak/admit.py; then
+            /usr/bin/python3 -B tools/experimental/uncoupling/test_runtime_pack_r15.py -v
+          else
+            echo "R1.5 pack gate requires the standalone compiler stack."
+          fi
+      - name: Build and verify in a compiler-absent root
+        # The hosted Ubuntu image restricts unprivileged user namespaces.
+        # This PR job receives no secrets and checks out without credentials.
+        env:
+          REQUIRE_R15: '1' # Temporary integration PR: fail if the composed checks cannot run
+        run: |
+          sudo env FREAK_UNCOUPLING_REQUIRE_R15="$REQUIRE_R15" \
+            /bin/bash tools/experimental/uncoupling/run-no-clang-ci.sh \
+            "$RUNNER_TEMP/uncoupling-llvm" /usr/bin/ld.lld-19 "$RUNNER_TEMP/uncoupling-linux-x64"

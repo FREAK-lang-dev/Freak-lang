@@ -1,0 +1,257 @@
+#!/usr/bin/python3 -I
+"""Local Phase 2 standalone GNU/ELF integration worker, not a released trust root."""
+from contextlib import contextmanager
+import hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
+from types import ModuleType
+from pathlib import Path
+
+HERE=Path(__file__).resolve().parent
+INSTALL=HERE.parent
+sys.path.insert(0,str(HERE))
+import elf_planner as plan
+import runtime_pack as pack
+
+SPEC="x86_64-unknown-linux-gnu;x86-64;;pic"
+LANE="phase2-elf-v1"
+LIMIT=256 << 20
+RUN_ENV={"PATH":"","LANG":"C","LC_ALL":"C"}
+NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.fk\Z")
+SHA=re.compile(r"[a-f0-9]{64}\Z")
+class Refused(ValueError): pass
+def require(v,message):
+    if not v: raise Refused(message)
+def enc(x): return pack.canonical_json(x)
+def hexid(x): return hashlib.sha256(x).hexdigest()
+
+def examine(path, *, data=False, limit=LIMIT):
+    flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK
+    with os.fdopen(os.open(path,flags),"rb") as f:
+        a=os.fstat(f.fileno())
+        require(stat.S_ISREG(a.st_mode) and a.st_nlink==1 and 0<a.st_size<=limit,f"unqualified regular bytes: {path.name}")
+        if data:
+            value=f.read(a.st_size+1)
+            require(len(value)==a.st_size,f"size changed: {path.name}")
+        else:
+            value=hashlib.file_digest(f,'sha256').hexdigest()
+        b=os.fstat(f.fileno())
+        require((a.st_dev,a.st_ino,a.st_size,a.st_mtime_ns,a.st_ctime_ns)==
+                (b.st_dev,b.st_ino,b.st_size,b.st_mtime_ns,b.st_ctime_ns),f"read changed: {path.name}")
+    return value if data else {"sha256":value,"size":a.st_size}
+def readjson(p): return json.loads(examine(p,data=True,limit=1<<20))
+def load_pinned_module(path,pin):
+    # Compile the same bytes just hashed; never consult a stale .pyc or the pack.
+    raw=examine(path,data=True,limit=1<<20)
+    require({"sha256":hexid(raw),"size":len(raw)}==pin,"qualified verifier changed: "+path.name)
+    module=ModuleType(path.stem)
+    module.__file__=str(path)
+    sys.modules[module.__name__]=module
+    exec(compile(raw,str(path),"exec"),module.__dict__)
+    return module
+
+def select_pack(cwd,config,request,key):
+    if "r15" not in config:
+        return pack.verify_and_stage(HERE/("pack-"+request.profile),request,key,staging_parent=cwd)
+    pins=config["r15"]
+    require(type(pins) is dict and pins.keys() <= {"O0","O2","O3"} and request.profile in pins,
+            "no R1.5 pack is qualified for the requested profile")
+    modules=config["modules"]
+    require({"runtime_pack_r15.py","r15_admit.py"} <= modules.keys(),"incomplete R1.5 verifier qualification")
+    variant=load_pinned_module(HERE/"runtime_pack_r15.py",modules["runtime_pack_r15.py"])
+    checker=load_pinned_module(HERE/"r15_admit.py",modules["r15_admit.py"])
+    return variant.verify_and_stage(HERE/("pack-r15-"+request.profile),request,key,variant.Pin(**pins[request.profile]),
+                                    checker=checker,checker_sha256=modules["r15_admit.py"]["sha256"],staging_parent=cwd)
+
+def host_path(item):
+    p=Path(item['path']).resolve(strict=True)
+    require(str(p)==item['resolved'] and examine(p)=={k:item[k] for k in ('size','sha256')},
+            "live host/sysroot bytes don't match qualification: "+Path(item['path']).name)
+    return p
+def gooddir(p):
+    s=p.stat()
+    require(p.is_dir() and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==0o700,
+            "standalone lane needs an owned 0700 working directory")
+def child(argv):
+    r=subprocess.run([str(x) for x in argv],env=RUN_ENV,stdin=subprocess.DEVNULL,
+                     capture_output=True,text=True,timeout=35)
+    require(r.returncode==0,f"{Path(argv[0]).name} failed: {r.stderr[:1500]}")
+    return r.stdout
+def atomic(path, raw):
+    fd,tmp=tempfile.mkstemp(prefix=".uncoupling-receipt-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.lexists(tmp): os.unlink(tmp)
+
+def tree(root):
+    require(root.is_dir() and not root.is_symlink(),f"missing trusted compiler payload: {root.name}")
+    rows={}
+    for p in sorted(root.rglob('*')):
+        require(not p.is_symlink(),f"unexpected payload alias: {p.name}")
+        if p.is_dir(): continue
+        rows[p.relative_to(root).as_posix()]=examine(p)
+    return hexid(enc(rows))
+
+def loader_bindings(loader, program, pins, *, libs=None):
+    real_loader=host_path(loader)
+    args=[real_loader]
+    if libs is not None: args+=["--inhibit-cache","--library-path",libs]
+    text=child([*args,"--list",program])
+    entries={}
+    for line in text.splitlines():
+        m=re.match(r"^\s*(\S+) => (\S+) \(",line)
+        if not m: continue
+        name,p=m[1],Path(m[2]).resolve(strict=True)
+        if name==loader['path']:
+            require(p==real_loader,"interpreter resolution changed")
+            continue
+        require(name not in entries and name in pins,f"unexpected ELF load dependency: {name}")
+        expected=(libs/name).resolve(strict=True) if libs else Path(pins[name]['resolved'])
+        require(p==expected and examine(p)=={k:pins[name][k] for k in ('size','sha256')},f"unexpected ELF provider: {name}")
+        entries[name]=str(p)
+    if libs is not None: require(set(entries)==set(pins),"incomplete LLD support closure")
+    else: require("libc.so.6" in entries,"incomplete application libc closure")
+    return entries
+
+@contextmanager
+def qualified(src,opt,mode,borrow):
+    cwd=Path.cwd()
+    gooddir(cwd);gooddir(HERE)
+    require(NAME.fullmatch(src) is not None and src.count('/')==0,"explicit standalone .fk basename required")
+    require(opt in ("0","2","3") and mode in ("native","text") and borrow in ("default-borrow","strict-borrow"),"unsupported code generation settings")
+    require(os.environ.get("FREAK_EXPERIMENTAL_ELF")=="phase2" and os.environ.get("FREAK_STD")=="bundled","explicit phase2 and bundled std required")
+    for k,value in os.environ.items():
+        require(not value or not (k.startswith(("LD_","DYLD_")) or k in
+                {"GLIBC_TUNABLES","FREAK_HOME","FREAK_STD_STORE","FREAK_STD_SOURCE","FREAK_STD_TRUSTED_KEY","FREAK_CLANG","FREAK_GIT"}),
+                "unsupported environment selector "+k)
+    for p in (cwd,*cwd.parents):
+        require(not any(os.path.lexists(p/n) for n in ("hangar.toml","std.lock")),"package/std overrides are not qualified")
+    raw_config=examine(HERE/'lab-qualification.json',data=True,limit=1<<20)
+    config=json.loads(raw_config)
+    require(type(config) is dict,"invalid local qualification")
+    if "r15" in config:
+        config=pack._parse_manifest(raw_config)
+    require(config.get("schema")==LANE,"invalid local qualification")
+    require(examine(INSTALL/'bin/freak')==config['compiler'] and tree(INSTALL/'std')==config['std'] and
+            tree(INSTALL/'runtime')==config['runtime'],"compiler or selected payload changed")
+    for name,pin in config['modules'].items():
+        require(Path(name).name==name and examine(HERE/name)==pin,"worker or proof implementation changed")
+    require(examine(Path("/usr/bin/python3").resolve(strict=True))==config['python'] and
+            examine(Path("/usr/bin/openssl").resolve(strict=True))==config['openssl'],"lab verifier tooling changed")
+    host=config['host']
+    for p in (*host['sysroot'].values(),*host['lld']['loader_dependencies'].values()):host_path(p)
+    require(examine(HERE/'ld.lld')=={k:host['lld'][k] for k in ('size','sha256')},"LLD bytes changed")
+    key=pack.PackTrust(bytes.fromhex(config['public_der']),config['public_sha256'],config['required_pack_version'])
+    request=pack.PackRequest(pack.X86_64_TARGET,pack.X86_64_ABI,"x86-64","",pack.FREAK_ABI,
+                             pack.RUNTIME_API,config['source_commit'],'O'+opt,"core",
+                             pack.sysroot_identity(host['sysroot']))
+    source=cwd/src
+    source_bytes=examine(source,limit=16<<20)
+    # This first slice admits no multi-file package or ffi::load/link inputs.
+    # Require the established lexer to run for build and recheck actual parsed
+    # native-link requests inside the FREAK frontend; this lexical screen only
+    # conservatively excludes syntax outside the proof closure.
+    text=examine(source,data=True,limit=16<<20)
+    require(hexid(text)==source_bytes['sha256'],"source changed before qualification")
+    require(re.search(rb"\b(?:extern|load_library|dynamic_library|tls)\b",text) is None,
+            "native libraries or TLS are outside this first integrated proof")
+    with select_pack(cwd,config,request,key) as selected:
+        selected.recheck()
+        selection=selected.cache_identity()
+        fpr=LANE+":"+hexid(enc({"config":hexid(enc(config)),"source_path":str(source),"source":source_bytes,
+                            "profile":"O"+opt,"route":mode,"borrow":borrow,"plan":1,"pack":selection}))
+        yield cwd, host, selected, fpr, source_bytes
+
+def snapshot(src,dst,expect, *, executable=False):
+    require(examine(src)==expect,f"unqualified source staging bytes: {src.name}")
+    shutil.copyfile(src,dst)
+    dst.chmod(0o500 if executable else 0o400)
+    require(examine(dst)==expect,f"unqualified staged bytes: {dst.name}")
+
+def run(command, src,opt,mode,borrow,*extra):
+    with qualified(src,opt,mode,borrow) as (cwd,host,selected,fpr,source_pin):
+        path=cwd/(Path(src).stem+".phase2")
+        proof=path.with_suffix(".phase2.link.json")
+        receipt=path.with_suffix(".phase2.freak-phase2-receipt")
+        if command in ("admit","fingerprint"):
+            require(not extra,"unexpected helper options")
+            print("ok" if command=="admit" else fpr.split(':')[1])
+            return
+        if command=="link":
+            require(len(extra)==3 and Path(extra[1])==path and extra[2]==fpr,"source or authenticated inputs changed after build admission")
+            want=path.with_suffix(".phase2.obj."+("ib.o" if mode=="native" else "p2text.o"))
+            require(Path(extra[0])==want,"unexpected generated object path")
+            with tempfile.TemporaryDirectory(prefix=".uncoupling-link-",dir=cwd) as temp:
+                stage=Path(temp)
+                snapshot(want,stage/'application.o',examine(want,limit=32<<20))
+                obj=plan.inspect_relocatable(stage/'application.o')
+                inputs={p.name:plan.bind(p) for p in selected.runtime_paths}
+                for role,pin in host['sysroot'].items():
+                    snapshot(host_path(pin),stage/role,{k:pin[k] for k in ('size','sha256')})
+                    inputs[role]=plan.bind(stage/role)
+                snapshot(HERE/'ld.lld',stage/'ld.lld',{k:host['lld'][k] for k in ('size','sha256')},executable=True)
+                inputs['ld.lld']=plan.bind(stage/'ld.lld')
+                libs=stage/'support';libs.mkdir(mode=0o700)
+                for lib,pin in host['lld']['loader_dependencies'].items():
+                    snapshot(host_path(pin),libs/lib,{k:pin[k] for k in ('size','sha256')})
+                loader=host['sysroot']['ld-linux-x86-64.so.2']
+                loader_resolution_path=loader_bindings(loader,stage/'ld.lld',host['lld']['loader_dependencies'],libs=libs)
+                pending=stage/'application'
+                ordered=[obj]
+                standalone=selected.standalone_path
+                if standalone is not None:
+                    if standalone.suffix==".o":
+                        ordered.append(plan.inspect_relocatable(standalone))
+                    else:
+                        ordered.append(plan.inspect_native(standalone,"static"))
+                linked=plan.build_plan(ordered,inputs,runtime_pack_id=selected.manifest_sha256,output=pending)
+                linked.verify(); selected.recheck()
+                child([host_path(loader),"--inhibit-cache","--library-path",libs,*linked.argv])
+                output=linked.verify_output()
+                linked.verify();selected.recheck()
+                require(examine(cwd/src)==source_pin,"source changed before publication")
+                # Verify the candidate in a directory separate from copied sysroot
+                # files; those are not its future runtime providers.
+                publish=stage/'publish';publish.mkdir(mode=0o700)
+                candidate=publish/path.name
+                os.replace(pending,candidate)
+                host_libs={**host['lld']['loader_dependencies'],**host['sysroot']}
+                app_loader=loader_bindings(loader,candidate,host_libs)
+                audit={"lane":LANE,"fingerprint":fpr,"source":source_pin,"native_pack":selected.cache_identity(),
+                       "app_object_sha256":obj.binding.sha256,"artifact":examine(candidate),
+                       "plan_argv":[str(x).replace(str(stage),"<stage>").replace(str(selected.runtime_paths[0].parents[2]),"<pack>") for x in linked.argv],
+                       "runtime_providers":app_loader,"linker_support":sorted(loader_resolution_path)}
+                require(audit['artifact']['sha256']==output.sha256,"candidate bytes changed")
+                os.replace(candidate,path)
+                atomic(proof,enc(audit))
+                print("Phase 2 ELF authenticated " + ("R1.5 " if standalone is not None else "") + "runtime pack linked")
+                return
+        require(command in ("artifact","receipt-check","receipt-write") and len(extra)==2 and
+                Path(extra[0])==path and extra[1]==fpr,"phase2 fingerprint mismatch")
+        e=examine(path)
+        doc=readjson(proof)
+        require(doc.get('lane')==LANE and doc.get('fingerprint')==fpr and doc.get('artifact')==e and
+                doc.get('native_pack')==selected.cache_identity(),"no matching phase2 link proof")
+        selected.recheck()
+        actual=loader_bindings(host['sysroot']['ld-linux-x86-64.so.2'],path,
+                               {**host['lld']['loader_dependencies'],**host['sysroot']})
+        require(actual==doc.get('runtime_providers'),"launch loader closure changed")
+        if command=="artifact": print(e['sha256']);return
+        record=enc({"lane":LANE,"fingerprint":fpr,"artifact":e,"link_proof":examine(proof)["sha256"]})
+        if command=="receipt-check":
+            if os.path.lexists(receipt) and examine(receipt,data=True,limit=16384)==record: print("ok")
+            else: print("miss")
+        else:
+            atomic(receipt,record)
+            print("ok")
+
+if __name__=="__main__":
+    try:
+        require(len(sys.argv)>=6,"missing typed helper arguments")
+        run(*sys.argv[1:])
+    except (ValueError,TypeError,KeyError,OSError,pack.PackError,subprocess.TimeoutExpired) as e:
+        print("Phase 2 ELF: "+str(e),file=sys.stderr)
+        sys.exit(1)
