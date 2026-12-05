@@ -14,7 +14,8 @@
 
 static void show_env(const char *name) {
     const char *value = getenv(name);
-    printf("env %s: %s\n", name, value ? value : "(unset)");
+    if (value) printf("env %s: \"%s\"\n", name, value);
+    else printf("env %s: (unset)\n", name);
 }
 
 static void show_file(const char *path) {
