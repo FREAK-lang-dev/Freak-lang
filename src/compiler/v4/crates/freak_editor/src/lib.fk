@@ -1181,7 +1181,7 @@ task v4_editor_call_rvalue_covering_offset(mir_id: int, body_id: int, offset: in
             if offset >= v4_span_start(span) and (offset < end_pos or (argument_stream < 0 and offset == end_pos)) {
                 pilot width = v4_span_end(span) - v4_span_start(span)
                 if best_rvalue < 0 or width < best_width {
-                    if argument_stream < 0 or v4_editor_offset_in_call_args(argument_stream, mir_id, body_id, rvalue_id, offset) {
+                    if argument_stream < 0 or v4_editor_offset_in_call_args(argument_stream, mir_id, body_id, rvalue_id, offset, false) {
                         best_rvalue = rvalue_id
                         best_width = width
                     }
@@ -1252,7 +1252,7 @@ task v4_editor_call_rvalue_close_token(stream_id: int, mir_id: int, body_id: int
     give back v4_mir_find_matching_paren(stream_id, open_token, end_token + 1)
 }
 
-task v4_editor_offset_in_call_args(stream_id: int, mir_id: int, body_id: int, rvalue_id: int, offset: int) -> bool {
+task v4_editor_offset_in_call_args(stream_id: int, mir_id: int, body_id: int, rvalue_id: int, offset: int, include_closed: bool) -> bool {
     pilot open_token = v4_editor_call_rvalue_open_token(stream_id, mir_id, body_id, rvalue_id)
     pilot close_token = v4_editor_call_rvalue_close_token(stream_id, mir_id, body_id, rvalue_id)
     if open_token < 0 or close_token <= open_token {
@@ -1260,7 +1260,9 @@ task v4_editor_offset_in_call_args(stream_id: int, mir_id: int, body_id: int, rv
     }
     pilot open_span = v4_lex_token_span(stream_id, open_token)
     pilot close_span = v4_lex_token_span(stream_id, close_token)
-    give back offset >= v4_span_end(open_span) and offset <= v4_span_end(close_span)
+    pilot argument_end = v4_span_start(close_span)
+    if include_closed { argument_end = v4_span_end(close_span) }
+    give back offset >= v4_span_end(open_span) and offset <= argument_end
 }
 
 task v4_editor_call_arg_uses_label(stream_id: int, open_token: int, close_token: int, wanted_name: word) -> bool {
@@ -1352,10 +1354,6 @@ task v4_editor_signature_help_text(path: word, text: word, offset: int) -> int {
     }
     pilot open_token = v4_editor_call_rvalue_open_token(stream_id, mir_id, body_id, call)
     pilot close_token = v4_editor_call_rvalue_close_token(stream_id, mir_id, body_id, call)
-    if open_token < 0 or close_token <= open_token { give back 0 - 1 }
-    pilot open_end = v4_span_end(v4_lex_token_span(stream_id, open_token))
-    pilot close_start = v4_span_start(v4_lex_token_span(stream_id, close_token))
-    if offset < open_end or offset > close_start { give back 0 - 1 }
 
     pilot active = v4_editor_active_call_param(stream_id, offset, open_token, close_token, ty_id, sig_id)
     pilot param_count = v4_ty_signature_param_count(ty_id, sig_id)
@@ -2080,7 +2078,7 @@ task v4_semantic_at_text_cached(path: word, text: word, offset: int) -> int {
         pilot named_param_body = v4_editor_body_for_offset(hir_id, stream_id, ty_id, mir_id, hir_item, offset)
         if named_param_body >= 0 {
             pilot named_param_rvalue = v4_editor_call_rvalue_at_offset(mir_id, named_param_body, offset)
-            if named_param_rvalue >= 0 and v4_editor_offset_in_call_args(stream_id, mir_id, named_param_body, named_param_rvalue, offset) {
+            if named_param_rvalue >= 0 and v4_editor_offset_in_call_args(stream_id, mir_id, named_param_body, named_param_rvalue, offset, true) {
                 pilot open_token = v4_editor_call_rvalue_open_token(stream_id, mir_id, named_param_body, named_param_rvalue)
                 pilot close_token = v4_editor_call_rvalue_close_token(stream_id, mir_id, named_param_body, named_param_rvalue)
                 if v4_editor_call_arg_label_matches_token(stream_id, open_token, close_token, token_id, token_value) {
@@ -3465,7 +3463,7 @@ task v4_completion_add_named_call_params_for_offset(completion_id: int, path: wo
     }
 
     pilot rvalue_id = v4_editor_call_rvalue_at_offset(mir_id, body_id, offset)
-    if rvalue_id < 0 or not v4_editor_offset_in_call_args(stream_id, mir_id, body_id, rvalue_id, offset) {
+    if rvalue_id < 0 or not v4_editor_offset_in_call_args(stream_id, mir_id, body_id, rvalue_id, offset, true) {
         give back
     }
 

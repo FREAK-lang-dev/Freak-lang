@@ -128,7 +128,7 @@ task main() -> int {
     say label(lend callsign, sum(1, 2))
     say label(rank: 3, name: lend callsign)
     say both(1 < 2, ready())
-    say both(ready(), true)
+    say both(ready() , true)
     say ready()
     say sum(1, 2) |> sum(3)
     pilot calculate = |x: int| => sum(x, 2)
@@ -162,8 +162,10 @@ task main() -> int {
               "named arguments select the declared parameter even in a different order")
         check(signature("both(1 < 2, ready()", delta=len("both(1 < 2, "))["activeParameter"] == 1,
               "a less-than comparison does not hide the next argument")
-        check(signature("both(ready(), true)", delta=len("both("))["activeParameter"] == 0,
+        check(signature("both(ready() , true)", delta=len("both("))["activeParameter"] == 0,
               "a nested callee name still belongs to the enclosing arguments")
+        check(signature("both(ready() , true)", delta=len("both(ready()"))["activeParameter"] == 0,
+              "trailing space after an inner call restores the enclosing hint")
         check(signature("|> sum(3)", delta=len("|> sum("))["activeParameter"] == 1,
               "a pipe reserves the first positional parameter even with a call on its left")
         check(signature("=> sum(x, 2)", delta=len("=> sum(x, ")) is None,
