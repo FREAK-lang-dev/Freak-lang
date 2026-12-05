@@ -1,0 +1,4 @@
+-- Project module report, named by the project's [modules].
+launch task show(label: word, n: int) -> void {
+    say label + " " + word_from_int(n)
+}

@@ -191,7 +191,8 @@ class ModuleMap:
 def annotate_output(text: str) -> str:
     """Map diagnostics of a module build to their files, else of a flattened build."""
     modules = ModuleMap(text)
-    if len(modules.rows) > 1:
+    # Rows are printed for a module build, or a graph error of any build.
+    if modules.rows:
         return modules.annotate(text)
     return annotate_diagnostics(text)
 

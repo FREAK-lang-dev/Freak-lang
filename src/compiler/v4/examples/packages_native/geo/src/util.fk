@@ -1,0 +1,9 @@
+-- Package-private helpers: every geo_kit module sees them, dependents do
+-- not (twice is exported anyway, and importing it is refused).
+launch(package) task twice(n: int) -> int {
+    give back n * 2
+}
+
+launch(package) task helper(n: int) -> int {
+    give back n
+}

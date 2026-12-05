@@ -1392,6 +1392,28 @@ in two modules`). Evidence: `check_v4_native_module_scopes`
 (`examples/modules_scopes/`, exact output, symbol linkage, 7 rejections) and
 the `scoped_*` safety cases.
 
+**Hangar packages** (`freak_driver`, V3.5's `src/cli/package_*.fk` layout).
+The entry's project is the nearest enclosing directory with a `hangar.toml`
+(V3.5's `package_prepare_project_sources` walk, depth limit 256). Its
+`[modules]` name project modules (`use self::report::{show}` or
+`use report::{show}`; anything else falls back to the file beside the
+entry), and its `[dependencies]` name packages: a `path` dependency is read
+beside the requesting package, any other (Git, registry) from the project's
+`hangar_modules/<name>/`, where V3.5's `hangar install` lays packages out.
+A dashed name imports with underscores (`geo-kit` as `geo_kit`). Each package
+is one Hangar unit (`v4_package_*`, `v4_module_package`); its modules are
+module rows of origin `package` named `<alias>::<module>`, and a module of a
+package resolves `use m::...` against that package only. A dependent selects
+items through the package's `[exports]` (`public = "module::item"`), as in
+V3.5: `use geo_kit::{area, perimeter as edge}`; resolve checks each export
+against its module (`v4_module_export_*` rows). Named refusals: namespace,
+glob and inner-module imports of a package (`package imports need a
+selected list`), `package does not export this item`, `package export names
+an undeclared module`, `dependency package not found` (Git and registry
+sources in Hangar's private store, and lock verification, are not read by V4
+yet). Evidence: `check_v4_native_packages` (`examples/packages_native/`:
+a path dependency, an installed package, a project module, exact output).
+
 ## Post-Bootstrap Sequencing
 
 After the bootstrap slice, V4 work advances by dependency strata rather than by
