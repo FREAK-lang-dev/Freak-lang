@@ -40,7 +40,8 @@ int64_t freak_v4_process_arg_or_empty(int64_t index);
    and fs::append end the program with V3.5's message when the file cannot be
    written; fs::exists and fs::delete answer 1 or 0; process::env gives back
    "" for an unset name). Word inputs borrow live owned words; word results
-   are fresh owners, also when the V3.5 call answers static storage. */
+   are fresh owners, also when the V3.5 call answers static storage. Native
+   targets only (not the wasm32 runtime), except process::exit. */
 int64_t freak_v4_time_now_ms(void);
 int64_t freak_v4_time_monotonic_ns(void);
 void freak_v4_time_sleep(int64_t milliseconds);
@@ -52,3 +53,14 @@ void freak_v4_fs_write(int64_t path, int64_t content);
 void freak_v4_fs_append(int64_t path, int64_t content);
 int64_t freak_v4_fs_exists(int64_t path);
 int64_t freak_v4_fs_delete(int64_t path);
+
+/* V3.5's math:: builtins: the C library functions over binary64 (V3.5's
+   freak_llvm_math_* call the same ones), so V4 prints what V3.5 prints. Native
+   targets only: the wasm32 runtime has no libm. */
+double freak_v4_math_sqrt(double value);
+double freak_v4_math_pow(double base, double exponent);
+double freak_v4_math_sin(double value);
+double freak_v4_math_cos(double value);
+double freak_v4_math_tan(double value);
+double freak_v4_math_floor(double value);
+double freak_v4_math_ceil(double value);

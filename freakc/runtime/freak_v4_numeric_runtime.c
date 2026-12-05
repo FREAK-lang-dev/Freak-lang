@@ -1,7 +1,6 @@
 #include "freak_v4_numeric_runtime.h"
 
 #include <float.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -271,11 +270,3 @@ uint64_t freak_v4_cabi_check_uint16(uint64_t value) {
     }
     return value;
 }
-
-double freak_v4_math_sqrt(double value) { return sqrt(value); }
-double freak_v4_math_pow(double base, double exponent) { return pow(base, exponent); }
-double freak_v4_math_sin(double value) { return sin(value); }
-double freak_v4_math_cos(double value) { return cos(value); }
-double freak_v4_math_tan(double value) { return tan(value); }
-double freak_v4_math_floor(double value) { return floor(value); }
-double freak_v4_math_ceil(double value) { return ceil(value); }

@@ -348,14 +348,30 @@ int64_t freak_v4_fs_read_or_empty(int64_t path) {
     return freak_v4_word_from_bytes(0, 0);
 }
 
-/* ---- V3.5 time::, process:: and fs:: builtins ---- */
+/* ---- V3.5 time::, process::, fs:: and math:: builtins ---- */
+/* process::exit runs everywhere. The rest are native targets only: the
+   wasm32 runtime has no V3 clock, file or libm layer, so a wasm program that
+   calls them fails to link. */
+#ifdef __wasm__
+/* The WASI layer's exit() runs atexit handlers and ends the process. */
+void freak_v4_process_exit(int64_t code) {
+    fflush(stdout);
+    fflush(stderr);
+    exit((int)code);
+}
+#else
+#include <math.h>
+
+/* Each calls the freak_runtime.c function V3.5's LLVM wrapper calls, with
+   the same checks, so this file still needs only freak_runtime.c. */
 
 extern void freak_llvm_word_release_replaced(int64_t previous, int64_t replacement);
 extern void freak_llvm_process_exit(int64_t code);
 
 /* Copy a V3.5 word answer into a fresh V4 owner and release the answer when
    the registry owns it (static answers such as platform names are not). */
-static int64_t freak_v4_system_adopt_v35_word(int64_t answer) {
+static int64_t freak_v4_system_adopt_v35_word(freak_word value) {
+    int64_t answer = freak_llvm_word_take(value);
     if (!answer) return freak_v4_word_from_bytes(0, 0);
     size_t length = 0;
     int owned = freak_llvm_word_owned_size(answer, &length) != 0;
@@ -365,10 +381,18 @@ static int64_t freak_v4_system_adopt_v35_word(int64_t answer) {
     return result;
 }
 
-int64_t freak_v4_time_now_ms(void) { return freak_llvm_time_now_ms(); }
-int64_t freak_v4_time_monotonic_ns(void) { return freak_llvm_time_monotonic_ns(); }
-void freak_v4_time_sleep(int64_t milliseconds) { freak_llvm_time_sleep(milliseconds); }
-int64_t freak_v4_process_pid(void) { return freak_llvm_process_pid(); }
+int64_t freak_v4_time_now_ms(void) { return freak_time_now_ms(); }
+int64_t freak_v4_time_monotonic_ns(void) { return freak_time_monotonic_ns(); }
+void freak_v4_time_sleep(int64_t milliseconds) { freak_time_sleep(milliseconds); }
+
+int64_t freak_v4_process_pid(void) {
+    uint64_t pid = freak_process_pid();
+    if (pid > (uint64_t)INT64_MAX) {
+        fprintf(stderr, "FREAK: process ID overflows int\n");
+        exit(1);
+    }
+    return (int64_t)pid;
+}
 
 void freak_v4_process_exit(int64_t code) {
     fflush(stdout);
@@ -377,14 +401,30 @@ void freak_v4_process_exit(int64_t code) {
 }
 
 int64_t freak_v4_process_platform_name(void) {
-    return freak_v4_system_adopt_v35_word(freak_llvm_process_platform_name());
+    return freak_v4_system_adopt_v35_word(freak_process_platform_name());
 }
 
 int64_t freak_v4_process_env(int64_t name) {
-    return freak_v4_system_adopt_v35_word(freak_llvm_process_env(name));
+    return freak_v4_system_adopt_v35_word(freak_process_env(freak_llvm_word_view(name)));
 }
 
-void freak_v4_fs_write(int64_t path, int64_t content) { freak_llvm_fs_write_native(path, content); }
-void freak_v4_fs_append(int64_t path, int64_t content) { freak_llvm_fs_append_native(path, content); }
-int64_t freak_v4_fs_exists(int64_t path) { return freak_llvm_fs_exists_native(path) != 0; }
-int64_t freak_v4_fs_delete(int64_t path) { return freak_llvm_fs_delete_native(path) != 0; }
+void freak_v4_fs_write(int64_t path, int64_t content) {
+    freak_fs_write(freak_llvm_word_view(path), freak_llvm_word_view(content));
+}
+
+void freak_v4_fs_append(int64_t path, int64_t content) {
+    freak_fs_append(freak_llvm_word_view(path), freak_llvm_word_view(content));
+}
+
+int64_t freak_v4_fs_exists(int64_t path) { return freak_fs_exists(freak_llvm_word_view(path)) ? 1 : 0; }
+int64_t freak_v4_fs_delete(int64_t path) { return freak_fs_delete(freak_llvm_word_view(path)) ? 1 : 0; }
+
+double freak_v4_math_sqrt(double value) { return sqrt(value); }
+double freak_v4_math_pow(double base, double exponent) { return pow(base, exponent); }
+double freak_v4_math_sin(double value) { return sin(value); }
+double freak_v4_math_cos(double value) { return cos(value); }
+double freak_v4_math_tan(double value) { return tan(value); }
+double freak_v4_math_floor(double value) { return floor(value); }
+double freak_v4_math_ceil(double value) { return ceil(value); }
+
+#endif /* __wasm__ */
