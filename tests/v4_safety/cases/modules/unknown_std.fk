@@ -1,0 +1,11 @@
+-- Standard modules come from std.toml; with no std root only std::mem and
+-- std::ffi exist.
+-- bible: 7.1
+-- expect: reject modules
+-- error: unknown standard module
+
+use std::nowhere
+
+task main() -> int {
+    give back 0
+}

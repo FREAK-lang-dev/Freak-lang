@@ -28,6 +28,11 @@ pilot v4_node_incomplete = "IncompleteNode"
 pilot v4_node_bootstrap_mode = "BootstrapMode"
 pilot v4_node_root_pilot = "RootPilotDecl"
 pilot v4_node_root_stmt = "RootStmt"
+-- A `launch` prefix (bible 17.5) is one child of the item it publishes; its
+-- value is the scope, universe or package. No node means module-private.
+pilot v4_node_visibility = "Visibility"
+pilot v4_visibility_universe = "universe"
+pilot v4_visibility_package = "package"
 pilot v4_parse_mode_strict = "strict"
 pilot v4_parse_mode_bootstrap = "bootstrap"
 pilot v4_parse_snapshot_format = "freak-parse-snapshot-v1"
@@ -716,17 +721,47 @@ task v4_parse_item_name_text(stream_id: int, start_token: int, end_token: int, k
     give back v4_parse_text(stream_id, first, last_name + 1)
 }
 
+-- Only an `as` outside braces renames the whole import; `{a as b}` keeps
+-- its alias inside the selected list.
 task v4_parse_use_as_token(stream_id: int, start_token: int, end_token: int) -> int {
     pilot idx = start_token
+    pilot depth = 0
     repeat until idx >= end_token {
         if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            if v4_lex_token_syntax_value(stream_id, idx) == "as" {
+            pilot value = v4_lex_token_syntax_value(stream_id, idx)
+            if value == "{" { depth += 1 }
+            if value == "}" and depth > 0 { depth -= 1 }
+            if value == "as" and depth == 0 {
                 give back idx
             }
         }
         idx += 1
     }
     give back 0 - 1
+}
+
+task v4_parse_token_is_word(stream_id: int, token_id: int) -> bool {
+    pilot token_type = v4_lex_token_type(stream_id, token_id)
+    give back token_type == v4_tok_ident or token_type == v4_tok_keyword
+}
+
+-- Import text without trivia, except one space between two adjacent words,
+-- so a selected `engage as fire` stays three words.
+task v4_parse_use_text(stream_id: int, start_token: int, end_token: int) -> word {
+    pilot out = ""
+    pilot idx = start_token
+    pilot previous = 0 - 1
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            if previous >= 0 and v4_parse_token_is_word(stream_id, previous) and v4_parse_token_is_word(stream_id, idx) {
+                out = out + " "
+            }
+            out = out + v4_lex_token_value(stream_id, idx)
+            previous = idx
+        }
+        idx += 1
+    }
+    give back out
 }
 
 task v4_parse_use_path_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
@@ -736,9 +771,9 @@ task v4_parse_use_path_from_tokens(stream_id: int, start_token: int, end_token: 
     }
     pilot as_token = v4_parse_use_as_token(stream_id, first, end_token)
     if as_token >= 0 {
-        give back v4_parse_text(stream_id, first, as_token)
+        give back v4_parse_use_text(stream_id, first, as_token)
     }
-    give back v4_parse_text(stream_id, first, end_token)
+    give back v4_parse_use_text(stream_id, first, end_token)
 }
 
 task v4_parse_use_alias_from_tokens(stream_id: int, start_token: int, end_token: int) -> word {
@@ -1952,6 +1987,68 @@ task v4_parse_parse_top_item(tree_id: int, stream_id: int, token_id: int, root_i
     give back end_token
 }
 
+-- `launch`, `launch(universe)` or `launch(package)` before a nameable item
+-- (bible 17.5). The item parses as usual and the prefix becomes one
+-- Visibility child of it. Anything else after launch is named here.
+task v4_parse_parse_launch(tree_id: int, stream_id: int, token_id: int, root_id: int) -> int {
+    pilot count = v4_lex_token_count(stream_id)
+    pilot scope = v4_visibility_universe
+    pilot next = v4_parse_skip_trivia(stream_id, token_id + 1)
+    pilot prefix_end = token_id + 1
+    if next < count and v4_lex_token_syntax_value(stream_id, next) == "(" {
+        pilot close = v4_parse_find_matching_token(stream_id, next, count, "(", ")")
+        if close < 0 {
+            pilot open_span = v4_parse_make_span(stream_id, token_id, next + 1)
+            v4_parse_add_diag(tree_id, v4_diag_error, open_span, "incomplete syntax node", "expected ) after the launch scope")
+            give back next + 1
+        }
+        pilot scope_token = v4_parse_skip_trivia(stream_id, next + 1)
+        scope = ""
+        if scope_token < close and v4_parse_skip_trivia(stream_id, scope_token + 1) == close {
+            scope = v4_lex_token_value(stream_id, scope_token)
+        }
+        if scope != v4_visibility_universe and scope != v4_visibility_package {
+            pilot scope_span = v4_parse_make_span(stream_id, token_id, close + 1)
+            v4_parse_add_diag(tree_id, v4_diag_error, scope_span, "unknown launch scope", "write launch, launch(universe) or launch(package)")
+            give back close + 1
+        }
+        prefix_end = close + 1
+        next = v4_parse_skip_trivia(stream_id, close + 1)
+    }
+    pilot prefix_span = v4_parse_make_span(stream_id, token_id, prefix_end)
+    pilot keyword = v4_parse_top_keyword_text(stream_id, next)
+    if keyword == "task" or keyword == "shape" or keyword == "route" or keyword == "variant" or keyword == "alias" or keyword == "doctrine" or keyword == "fixed pilot" or keyword == "grounded pilot" {
+        pilot item_node = v4_parse_node_count(tree_id)
+        pilot end_token = v4_parse_parse_top_item(tree_id, stream_id, next, root_id)
+        v4_parse_add_node(tree_id, v4_node_visibility, scope, prefix_span, item_node)
+        give back end_token
+    }
+    if keyword == "use" {
+        v4_parse_add_diag(tree_id, v4_diag_error, prefix_span, "launch use re-exports are not supported by V4 yet", "import the item where it is needed with its own use")
+    } else if keyword == "impl" or keyword == "extern" {
+        v4_parse_add_diag(tree_id, v4_diag_error, prefix_span, keyword + " blocks take no launch visibility", "launch the task, shape, route or doctrine itself")
+    } else {
+        v4_parse_add_diag(tree_id, v4_diag_error, prefix_span, "expected an item after launch", "launch publishes a task, shape, route, variant, alias, doctrine or fixed pilot")
+        give back prefix_end
+    }
+    give back v4_parse_parse_top_item(tree_id, stream_id, next, root_id)
+}
+
+-- The launch scope of a top-level item node, or "" when it is module-private.
+task v4_parse_item_visibility(tree_id: int, node_id: int) -> word {
+    pilot next = node_id + 1
+    pilot count = v4_parse_node_count(tree_id)
+    repeat until next >= count {
+        if v4_parse_node_parent(tree_id, next) == node_id and v4_parse_node_kind(tree_id, next) == v4_node_visibility {
+            give back v4_parse_node_value(tree_id, next)
+        }
+        -- Children follow their item; the next root child ends the search.
+        if v4_parse_node_parent(tree_id, next) == 0 { give back "" }
+        next += 1
+    }
+    give back ""
+}
+
 task v4_parse_parse_error(tree_id: int, stream_id: int, token_id: int, root_id: int) -> int {
     pilot end_token = v4_parse_skip_item(stream_id, token_id)
     pilot err_span = v4_parse_make_span(stream_id, token_id, end_token)
@@ -2088,14 +2185,6 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
                 } else if value == "deus_ex_machina" {
                     form = "deus_ex_machina blocks are"
                     help = "write the block's statements directly until V4 lowers miracles"
-                } else if value == "launch" {
-                    -- Only the visibility prefix; V3's launch(...) closure
-                    -- spelling keeps its own MIR diagnostic.
-                    pilot item_at = v4_parse_surface_next(stream_id, idx + 1)
-                    if v4_parse_surface_is(stream_id, item_at, "task") or v4_parse_surface_is(stream_id, item_at, "shape") or v4_parse_surface_is(stream_id, item_at, "fixed") or v4_parse_surface_is(stream_id, item_at, "pilot") or v4_parse_surface_is(stream_id, item_at, "route") or v4_parse_surface_is(stream_id, item_at, "doctrine") or v4_parse_surface_is(stream_id, item_at, "alias") or v4_parse_surface_is(stream_id, item_at, "impl") or v4_parse_surface_is(stream_id, item_at, "extern") {
-                        form = "launch visibility is"
-                        help = "remove launch; V4 builds one file, so every task is already visible inside it"
-                    }
                 } else if value == "NAKAMA" or value == "TSUNDERE" {
                     form = "the " + value + " operator is"
                     help = "write the arithmetic out with ordinary operators"
@@ -2286,6 +2375,8 @@ task v4_parse_stream_mode(file_id: int, stream_id: int, mode: word) -> int {
 
         if tok_type == v4_tok_symbol and tok_value == "@" {
             idx = v4_parse_parse_attribute(tree_id, stream_id, idx, root_id)
+        } else if tok_type == v4_tok_keyword and tok_value == "launch" {
+            idx = v4_parse_parse_launch(tree_id, stream_id, idx, root_id)
         } else if (tok_type == v4_tok_keyword and v4_parse_is_top_keyword(tok_value)) or v4_parse_is_fixed_pilot_keyword(stream_id, idx) {
             idx = v4_parse_parse_top_item(tree_id, stream_id, idx, root_id)
         } else if tok_type == v4_tok_unknown {

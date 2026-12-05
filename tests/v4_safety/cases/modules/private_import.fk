@@ -1,0 +1,11 @@
+-- An item without launch is private to its module.
+-- bible: 17.5
+-- expect: reject resolve
+-- error: imported item is private|'squad_bonus' is private to mods::squad
+-- at: 7:1
+
+use mods::squad::{squad_bonus}
+
+task main() -> int {
+    give back squad_bonus(1)
+}

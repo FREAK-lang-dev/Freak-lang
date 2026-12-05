@@ -176,3 +176,171 @@ task v4_source_restore_slot(file_id: int, path: word, text: word, revision: int,
 task v4_source_span(file_id: int, start_byte: int, end_byte: int) -> word {
     give back v4_span_new(word_from_int(file_id), start_byte, end_byte)
 }
+
+-- ===================================================================
+-- Module graph facts (checklist: module graph query). A build joins the
+-- entry file and every module its imports reach into one compilation
+-- input; each row is one module, in input order, with its byte range in
+-- that input. The entry module is row 0 and has the empty module path.
+-- Rows exist only for the build that registered them (v4_module_reset).
+-- ===================================================================
+pilot v4_module_origin_entry = "entry"
+pilot v4_module_origin_user = "user"
+pilot v4_module_origin_std = "std"
+pilot v4_module_paths = 0
+pilot v4_module_names = 0
+pilot v4_module_origins = 0
+pilot v4_module_starts = 0
+pilot v4_module_ends = 0
+pilot v4_module_ready = 0
+-- File id of the joined compilation input; module discovery lexes each
+-- module file alone under its own id (row + 1).
+pilot v4_module_input_file_id = 0
+-- One row per `use` the graph resolved to a module file: the import item's
+-- start offset in the joined input and the module row it names.
+pilot v4_module_import_offsets = 0
+pilot v4_module_import_targets = 0
+-- Task symbols a module build emits with internal linkage, one per line
+-- between newlines (bible 17.5: only launch publishes an item).
+pilot v4_module_private_symbols = "\n"
+
+task v4_module_reset() -> void {
+    if v4_module_ready != 0 {
+        array_release(v4_module_paths)
+        array_release(v4_module_names)
+        array_release(v4_module_origins)
+        array_release(v4_module_starts)
+        array_release(v4_module_ends)
+        array_release(v4_module_import_offsets)
+        array_release(v4_module_import_targets)
+    }
+    v4_module_paths = array_new()
+    v4_module_names = array_new()
+    v4_module_origins = array_new()
+    v4_module_starts = array_new()
+    v4_module_ends = array_new()
+    v4_module_import_offsets = array_new()
+    v4_module_import_targets = array_new()
+    v4_module_private_symbols = "\n"
+    v4_module_ready = 1
+}
+
+task v4_module_count() -> int {
+    if v4_module_ready == 0 { give back 0 }
+    give back array_len(v4_module_paths)
+}
+
+-- More than the entry module: imports reached other files.
+task v4_module_build_active() -> bool {
+    give back v4_module_count() > 1
+}
+
+task v4_module_add(path: word, name: word, origin: word, start: int, end_offset: int) -> int {
+    if v4_module_ready == 0 { v4_module_reset() }
+    array_push(v4_module_paths, path)
+    array_push(v4_module_names, name)
+    array_push(v4_module_origins, origin)
+    array_push(v4_module_starts, word_from_int(start))
+    array_push(v4_module_ends, word_from_int(end_offset))
+    give back array_len(v4_module_paths) - 1
+}
+
+task v4_module_path(module_id: int) -> word {
+    if module_id < 0 or module_id >= v4_module_count() { give back "" }
+    give back array_get(v4_module_paths, module_id)
+}
+
+task v4_module_name(module_id: int) -> word {
+    if module_id < 0 or module_id >= v4_module_count() { give back "" }
+    give back array_get(v4_module_names, module_id)
+}
+
+task v4_module_origin(module_id: int) -> word {
+    if module_id < 0 or module_id >= v4_module_count() { give back "" }
+    give back array_get(v4_module_origins, module_id)
+}
+
+task v4_module_start(module_id: int) -> int {
+    if module_id < 0 or module_id >= v4_module_count() { give back 0 - 1 }
+    give back word_to_int(array_get(v4_module_starts, module_id))
+}
+
+task v4_module_end(module_id: int) -> int {
+    if module_id < 0 or module_id >= v4_module_count() { give back 0 - 1 }
+    give back word_to_int(array_get(v4_module_ends, module_id))
+}
+
+task v4_module_set_end(module_id: int, end_offset: int) -> void {
+    if module_id < 0 or module_id >= v4_module_count() { give back }
+    array_set(v4_module_ends, module_id, word_from_int(end_offset))
+}
+
+-- A module's name as diagnostics spell it.
+task v4_module_display(module_id: int) -> word {
+    pilot name = v4_module_name(module_id)
+    if v4_module_origin(module_id) == v4_module_origin_entry { give back "the entry module" }
+    if v4_module_origin(module_id) == v4_module_origin_std { give back "std::" + name }
+    give back name
+}
+
+task v4_module_find_path(path: word) -> int {
+    pilot idx = 0
+    repeat until idx >= v4_module_count() {
+        pilot module_path: word = array_get(v4_module_paths, idx)
+        if module_path == path { give back idx }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_module_find(name: word, origin: word) -> int {
+    pilot idx = 0
+    repeat until idx >= v4_module_count() {
+        pilot module_name: word = array_get(v4_module_names, idx)
+        pilot module_origin: word = array_get(v4_module_origins, idx)
+        if module_name == name and module_origin == origin { give back idx }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- The module whose bytes hold this offset of the joined input, or -1.
+task v4_module_at_offset(offset: int) -> int {
+    pilot idx = 0
+    repeat until idx >= v4_module_count() {
+        if offset >= v4_module_start(idx) and offset < v4_module_end(idx) { give back idx }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_module_symbol_set_private(name: word) -> void {
+    if name == "" { give back }
+    if v4_module_symbol_is_private(name) { give back }
+    v4_module_private_symbols = v4_module_private_symbols + name + "\n"
+}
+
+task v4_module_symbol_is_private(name: word) -> bool {
+    if name == "" { give back false }
+    give back v4_module_private_symbols.contains("\n" + name + "\n")
+}
+
+task v4_module_import_add(offset: int, target: int) -> void {
+    if v4_module_ready == 0 { v4_module_reset() }
+    array_push(v4_module_import_offsets, word_from_int(offset))
+    array_push(v4_module_import_targets, word_from_int(target))
+}
+
+-- The module row an import at this joined offset names, or -1 when the
+-- import is not a module file (a compiler std facade or file-local path).
+task v4_module_import_target(offset: int) -> int {
+    if v4_module_ready == 0 { give back 0 - 1 }
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_import_offsets) {
+        if word_to_int(array_get(v4_module_import_offsets, idx)) == offset {
+            give back word_to_int(array_get(v4_module_import_targets, idx))
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}

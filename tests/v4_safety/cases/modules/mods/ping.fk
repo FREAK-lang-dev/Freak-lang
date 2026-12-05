@@ -1,0 +1,9 @@
+-- mods::ping and mods::pong import each other (bible 17.4).
+use mods::pong::{pong}
+
+launch task ping(n: int) -> int {
+    if n <= 0 {
+        give back 0
+    }
+    give back 1 + pong(n - 1)
+}

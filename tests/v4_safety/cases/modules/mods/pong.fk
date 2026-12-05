@@ -1,0 +1,8 @@
+use mods::ping::{ping}
+
+launch task pong(n: int) -> int {
+    if n <= 0 {
+        give back 0
+    }
+    give back 10 + ping(n - 1)
+}

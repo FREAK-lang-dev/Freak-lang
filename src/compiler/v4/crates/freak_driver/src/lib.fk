@@ -783,3 +783,303 @@ task v4_driver_status() -> word {
     give back status
 }
 
+
+-- ===================================================================
+-- Module graph query (checklist: module graph; bible 6.1, 17.4). From the
+-- entry file, every top-level `use` that names a module file adds that
+-- file once, in discovery order, so import cycles end where they began
+-- (bible 17.4 allows cycles between declarations). The files are joined
+-- into one compilation input, each module's bytes after one newline, and
+-- freak_session records each module's byte range and each resolved
+-- import. Paths: `use a::b::...` is the file a/b.fk beside the entry file
+-- (`self::` is V3.5's spelling of the same root); `use std::m` is the file
+-- std.toml names for m under the standard library root. std::mem and
+-- std::ffi stay compiler facades with no file. A path with no module file
+-- is kept for file-local qualified items (`task a::f`) and named
+-- otherwise. Hangar packages are not loaded yet (checklist row).
+-- ===================================================================
+-- V3.5's package source closure cap (src/cli/package_binding.fk pb_add_unit).
+pilot v4_module_graph_max_modules = 4096
+-- Standard modules the V4 compiler itself provides (TY's std::mem builtins
+-- and std::ffi C widths); they have no file under std/.
+pilot v4_module_graph_facade_mem = "mem"
+pilot v4_module_graph_facade_ffi = "ffi"
+pilot v4_module_graph_texts = 0
+pilot v4_module_graph_diags = 0
+pilot v4_module_graph_input = ""
+pilot v4_module_graph_read_text = ""
+pilot v4_module_graph_std_names = 0
+pilot v4_module_graph_std_files = 0
+pilot v4_module_graph_ready = 0
+
+task v4_module_graph_diag_count() -> int {
+    if v4_module_graph_ready == 0 { give back 0 }
+    give back array_len(v4_module_graph_diags)
+}
+
+task v4_module_graph_diag(diag_id: int) -> word {
+    give back array_get(v4_module_graph_diags, diag_id)
+}
+
+task v4_module_graph_dir(path: word) -> word {
+    pilot idx = path.length() - 1
+    repeat until idx < 0 {
+        pilot ch = path.char_at(idx)
+        if ch == "/" or ch == "\\" { give back v4_slice(path, 0, idx) }
+        idx -= 1
+    }
+    give back "."
+}
+
+task v4_module_graph_read(path: word) -> bool {
+    pilot found = false
+    v4_module_graph_read_text = ""
+    pilot source_read = fs::read_checked(path)
+    check result source_read {
+        ok(text) -> {
+            v4_module_graph_read_text = text
+            found = true
+        }
+        err(error) -> {
+            found = false
+        }
+    }
+    give back found
+}
+
+task v4_module_graph_trim(text: word) -> word {
+    pilot start = 0
+    pilot finish = text.length()
+    repeat until start >= finish or (text.char_at(start) != " " and text.char_at(start) != "\t" and text.char_at(start) != "\r") {
+        start += 1
+    }
+    repeat until finish <= start or (text.char_at(finish - 1) != " " and text.char_at(finish - 1) != "\t" and text.char_at(finish - 1) != "\r") {
+        finish -= 1
+    }
+    give back v4_slice(text, start, finish)
+}
+
+task v4_module_graph_index_of(text: word, wanted: word) -> int {
+    pilot idx = 0
+    repeat until idx >= text.length() {
+        if text.char_at(idx) == wanted { give back idx }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- One [modules] row of std.toml: `name = "mode file"` (src/cli std plan).
+task v4_module_graph_std_row(line: word) -> void {
+    pilot eq = v4_module_graph_index_of(line, "=")
+    if eq <= 0 { give back }
+    pilot name = v4_module_graph_trim(v4_slice(line, 0, eq))
+    pilot value = v4_module_graph_trim(v4_slice(line, eq + 1, line.length()))
+    if value.length() < 2 or value.char_at(0) != "\"" or value.char_at(value.length() - 1) != "\"" { give back }
+    value = v4_slice(value, 1, value.length() - 1)
+    pilot space = v4_module_graph_index_of(value, " ")
+    if space <= 0 { give back }
+    array_push(v4_module_graph_std_names, name)
+    array_push(v4_module_graph_std_files, v4_module_graph_trim(v4_slice(value, space + 1, value.length())))
+}
+
+task v4_module_graph_load_std(std_root: word) -> void {
+    if std_root == "" { give back }
+    if not v4_module_graph_read(std_root + "/std.toml") { give back }
+    pilot text = v4_module_graph_read_text
+    pilot in_modules = false
+    pilot line_start = 0
+    pilot idx = 0
+    repeat until idx > text.length() {
+        if idx == text.length() or text.char_at(idx) == "\n" {
+            pilot line = v4_module_graph_trim(v4_slice(text, line_start, idx))
+            if line.starts_with("[") {
+                in_modules = line == "[modules]"
+            } else if in_modules and line != "" and not line.starts_with("#") {
+                v4_module_graph_std_row(line)
+            }
+            line_start = idx + 1
+        }
+        idx += 1
+    }
+}
+
+task v4_module_graph_std_file(name: word) -> word {
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_graph_std_names) {
+        pilot std_name: word = array_get(v4_module_graph_std_names, idx)
+        if std_name == name { give back array_get(v4_module_graph_std_files, idx) }
+        idx += 1
+    }
+    give back ""
+}
+
+task v4_module_graph_add_diag(span: word, message: word, help: word) -> void {
+    array_push(v4_module_graph_diags, v4_diag_new(v4_diag_error, span, message, help))
+}
+
+-- `a::b` as the relative file a/b.fk.
+task v4_module_graph_relative_file(module_text: word) -> word {
+    pilot out = ""
+    pilot idx = 0
+    repeat until idx >= module_text.length() {
+        if idx + 1 < module_text.length() and module_text.char_at(idx) == ":" and module_text.char_at(idx + 1) == ":" {
+            out = out + "/"
+            idx += 2
+        } else {
+            out = out + module_text.char_at(idx)
+            idx += 1
+        }
+    }
+    give back out + ".fk"
+}
+
+-- The module row for this file, added (and its text joined) on first sight.
+task v4_module_graph_module_for(path: word, name: word, origin: word, span: word) -> int {
+    pilot existing = v4_module_find_path(path)
+    if existing >= 0 { give back existing }
+    if v4_module_count() >= v4_module_graph_max_modules {
+        v4_module_graph_add_diag(span, "module graph is too large", "a build joins at most " + word_from_int(v4_module_graph_max_modules) + " modules")
+        give back 0 - 1
+    }
+    pilot start = v4_module_graph_input.length() + 1
+    pilot text = v4_module_graph_read_text
+    v4_module_graph_input = v4_module_graph_input + "\n" + text
+    array_push(v4_module_graph_texts, text)
+    give back v4_module_add(path, name, origin, start, start + text.length())
+}
+
+-- `a::b::c` without its last segment, or "" for one segment.
+task v4_module_graph_parent(path: word) -> word {
+    pilot idx = path.length() - 2
+    repeat until idx < 0 {
+        if path.char_at(idx) == ":" and path.char_at(idx + 1) == ":" { give back v4_slice(path, 0, idx) }
+        idx -= 1
+    }
+    give back ""
+}
+
+task v4_module_graph_has_local_items(hir_id: int, module_text: word) -> bool {
+    pilot prefix = module_text + "::"
+    pilot item_idx = 0
+    repeat until item_idx >= v4_hir_item_count(hir_id) {
+        if v4_hir_item_name(hir_id, item_idx).starts_with(prefix) and v4_hir_item_kind(hir_id, item_idx) != v4_hir_import { give back true }
+        item_idx += 1
+    }
+    give back false
+}
+
+task v4_module_graph_import_std(module_text: word, plain: bool, span: word, std_root: word) -> void {
+    pilot rest = v4_slice(module_text, 5, module_text.length())
+    pilot std_name = rest
+    pilot sep = v4_resolve_path_scope_separator(rest)
+    if sep >= 0 { std_name = v4_slice(rest, 0, sep) }
+    if std_name == v4_module_graph_facade_mem or std_name == v4_module_graph_facade_ffi { give back }
+    if sep >= 0 and not plain {
+        v4_module_graph_add_diag(span, "nested standard module paths are not supported by V4 yet", "import from std::" + std_name + " directly")
+        give back
+    }
+    if module_text == "std" {
+        v4_module_graph_add_diag(span, "standard library import needs a module", "write use std::" + "name for a module std.toml lists")
+        give back
+    }
+    pilot file = v4_module_graph_std_file(std_name)
+    if file == "" {
+        pilot help = "std.toml under the standard library root lists no module " + std_name
+        if std_root == "" { help = "the build gave no standard library root, so only std::mem and std::ffi exist" }
+        v4_module_graph_add_diag(span, "unknown standard module", help)
+        give back
+    }
+    pilot path = std_root + "/" + file
+    pilot target = v4_module_find_path(path)
+    if target < 0 {
+        if not v4_module_graph_read(path) {
+            v4_module_graph_add_diag(span, "could not read standard module", path)
+            give back
+        }
+        target = v4_module_graph_module_for(path, std_name, v4_module_origin_std, span)
+    }
+    if target >= 0 { v4_module_import_add(v4_span_start(span), target) }
+}
+
+task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir: word, std_root: word) -> void {
+    pilot import_path = v4_hir_import_path(hir_id, item_idx)
+    if import_path == "" { give back }
+    pilot local_span = v4_hir_item_span(hir_id, item_idx)
+    pilot base = v4_module_start(module_id)
+    pilot span = v4_span_new(word_from_int(v4_module_input_file_id), base + v4_span_start(local_span), base + v4_span_end(local_span))
+    pilot brace = v4_resolve_import_brace(import_path)
+    pilot glob = v4_resolve_import_is_glob(import_path)
+    pilot plain = brace < 0 and not glob
+    pilot module_text = import_path
+    if brace >= 2 { module_text = v4_slice(import_path, 0, brace - 2) }
+    if glob { module_text = v4_resolve_glob_import_base(import_path) }
+    if module_text.starts_with("self::") { module_text = v4_slice(module_text, 6, module_text.length()) }
+    if module_text == "std" or module_text.starts_with("std::") {
+        v4_module_graph_import_std(module_text, plain, span, std_root)
+        give back
+    }
+    if plain {
+        -- `use a::b`: the module a/b.fk when it exists, else item b of a.
+        if v4_module_graph_read(root_dir + "/" + v4_module_graph_relative_file(module_text)) {
+            v4_module_graph_add_diag(span, "module imports need a selected list", "write use " + module_text + "::* or select its items in braces")
+            give back
+        }
+        pilot parent = v4_module_graph_parent(module_text)
+        if parent != "" { module_text = parent }
+    }
+    pilot relative = v4_module_graph_relative_file(module_text)
+    pilot path = root_dir + "/" + relative
+    pilot target = v4_module_find_path(path)
+    if target < 0 {
+        if not v4_module_graph_read(path) {
+            if v4_module_graph_has_local_items(hir_id, module_text) { give back }
+            v4_module_graph_add_diag(span, "module not found", "no file " + relative + " beside the entry file defines module " + module_text + "; V4 builds do not load Hangar packages yet")
+            give back
+        }
+        target = v4_module_graph_module_for(path, module_text, v4_module_origin_user, span)
+    }
+    if target >= 0 { v4_module_import_add(v4_span_start(span), target) }
+}
+
+-- Discover and join the build's modules. The answer is the number of
+-- graph errors; the joined input is v4_module_graph_input.
+task v4_module_graph_build(entry_path: word, entry_text: word, std_root: word, root_mode: word) -> int {
+    v4_module_reset()
+    if v4_module_graph_ready != 0 {
+        array_release(v4_module_graph_texts)
+        array_release(v4_module_graph_diags)
+        array_release(v4_module_graph_std_names)
+        array_release(v4_module_graph_std_files)
+    }
+    v4_module_graph_texts = array_new()
+    v4_module_graph_diags = array_new()
+    v4_module_graph_std_names = array_new()
+    v4_module_graph_std_files = array_new()
+    v4_module_graph_ready = 1
+    v4_module_graph_load_std(std_root)
+    v4_module_graph_input = entry_text
+    array_push(v4_module_graph_texts, entry_text)
+    v4_module_add(entry_path, "", v4_module_origin_entry, 0, entry_text.length())
+    pilot root_dir = v4_module_graph_dir(entry_path)
+    pilot module_id = 0
+    repeat until module_id >= v4_module_count() {
+        pilot text: word = array_get(v4_module_graph_texts, module_id)
+        pilot mode = v4_parse_mode_strict
+        if module_id == 0 { mode = root_mode }
+        pilot file_id = v4_module_input_file_id + 1 + module_id
+        pilot stream = v4_lex_text(file_id, text)
+        pilot tree = v4_parse_stream_mode(file_id, stream, mode)
+        pilot hir = v4_hir_lower_tree(file_id, tree)
+        if hir >= 0 {
+            pilot item_idx = 0
+            repeat until item_idx >= v4_hir_item_count(hir) {
+                if v4_hir_item_kind(hir, item_idx) == v4_hir_import {
+                    v4_module_graph_import(module_id, hir, item_idx, root_dir, std_root)
+                }
+                item_idx += 1
+            }
+        }
+        module_id += 1
+    }
+    give back array_len(v4_module_graph_diags)
+}

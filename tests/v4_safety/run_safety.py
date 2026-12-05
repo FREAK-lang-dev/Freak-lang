@@ -12,7 +12,7 @@ Directives (one per line, before the first code line):
     -- expect: run              build, link, execute; see stdout/exit below
     -- expect: panic            build, link, execute; must exit 101
     -- expect: reject <stage>   compilation stops after <stage> with errors;
-                                "frontend" accepts any stage from lex to borrowck
+                                "frontend" accepts any stage from modules to borrowck
     -- error: <text>            (reject) some error's "message|help" contains text
     -- at: <line>:<col>         (reject) the first error's span starts here (file line)
     -- errors: <n>              (reject) exactly n errors
@@ -57,8 +57,10 @@ V4_ROOT = ROOT / "src" / "compiler" / "v4"
 RUNTIME_ROOT = ROOT / "freakc" / "runtime"
 WORK_ROOT = ROOT / "build" / "v4_safety"
 
-STAGES = ("lex", "parse", "hir", "resolve", "ty", "mir", "borrowck", "entry", "codegen")
-FRONTEND_STAGES = STAGES[:7]
+# "modules" is the module graph (imports that reach other files); one-file
+# programs print no line for it.
+STAGES = ("modules", "lex", "parse", "hir", "resolve", "ty", "mir", "borrowck", "entry", "codegen")
+FRONTEND_STAGES = STAGES[:STAGES.index("borrowck") + 1]
 EXPECT_KINDS = ("check", "build", "run", "panic", "reject")
 DIRECTIVES = ("expect", "error", "at", "errors", "stdout", "exit", "panic",
               "argv", "known", "bible")

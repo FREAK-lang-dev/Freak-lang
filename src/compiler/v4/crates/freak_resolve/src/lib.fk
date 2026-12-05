@@ -494,13 +494,15 @@ task v4_resolve_lower_hir(file_id: int, hir_id: int) -> int {
         pilot item_name = v4_hir_item_name(hir_id, item_idx)
         pilot item_def = v4_hir_item_def(hir_id, item_idx)
 
-        if v4_resolve_is_indexable_kind(item_kind) {
+        -- A use the module graph resolved to a module file binds no import
+        -- symbol: the joined input already declares its items.
+        if v4_resolve_is_indexable_kind(item_kind) and not v4_resolve_is_module_import(file_id, hir_id, item_idx) {
             if item_name != "" {
                 if v4_resolve_requires_unique_name(item_kind) {
                     pilot existing = v4_resolve_lookup_symbol(resolve_id, item_name, item_kind)
                     if existing >= 0 {
                         pilot span = v4_hir_item_span(hir_id, item_idx)
-                        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", item_name))
+                        v4_resolve_add_diag(resolve_id, v4_resolve_duplicate_diag(resolve_id, hir_id, existing, item_idx, item_name, span))
                     }
                 }
                 v4_resolve_add_symbol(resolve_id, item_name, item_kind, item_def, item_idx)
@@ -527,8 +529,327 @@ task v4_resolve_lower_hir(file_id: int, hir_id: int) -> int {
     }
 
     v4_resolve_add_glob_import_symbols(resolve_id, hir_id)
+    if v4_resolve_module_build(file_id) {
+        v4_resolve_check_module_imports(resolve_id, hir_id)
+        v4_resolve_check_module_references(resolve_id, hir_id)
+        v4_resolve_record_module_linkage(resolve_id, hir_id)
+    }
 
     give back resolve_id
+}
+
+-- ===================================================================
+-- Module resolution (bible 1.13, 6.1, 17.4, 17.5). A module build joins
+-- every module file the imports reach into one input (freak_driver's
+-- module graph). Items keep their declared names, so module scopes share
+-- one namespace for now: two modules may not declare one name, and a
+-- module may name another module's item only through a use that selects
+-- it (or a glob of that module). Only launch publishes an item; standard
+-- modules are V3.5's ambient payload, whose items are all public.
+-- ===================================================================
+-- Names two modules both declare, one per line; their uses are not checked
+-- again once the collision is named.
+pilot v4_resolve_module_collisions = "\n"
+
+task v4_resolve_module_build(file_id: int) -> bool {
+    give back v4_module_build_active() and file_id == v4_module_input_file_id
+}
+
+task v4_resolve_item_module(hir_id: int, item_idx: int) -> int {
+    if item_idx < 0 or item_idx >= v4_hir_item_count(hir_id) { give back 0 - 1 }
+    give back v4_module_at_offset(v4_span_start(v4_hir_item_span(hir_id, item_idx)))
+}
+
+task v4_resolve_is_module_import(file_id: int, hir_id: int, item_idx: int) -> bool {
+    if not v4_resolve_module_build(file_id) { give back false }
+    if v4_hir_item_kind(hir_id, item_idx) != v4_hir_import { give back false }
+    give back v4_module_import_target(v4_span_start(v4_hir_item_span(hir_id, item_idx))) >= 0
+}
+
+task v4_resolve_duplicate_diag(resolve_id: int, hir_id: int, existing: int, item_idx: int, item_name: word, span: word) -> word {
+    if v4_resolve_module_build(v4_resolve_file_id(resolve_id)) {
+        pilot first_module = v4_resolve_item_module(hir_id, v4_resolve_symbol_hir_item(resolve_id, existing))
+        pilot this_module = v4_resolve_item_module(hir_id, item_idx)
+        if first_module >= 0 and this_module >= 0 and first_module != this_module {
+            v4_resolve_module_collisions = v4_resolve_module_collisions + item_name + "\n"
+            give back v4_diag_new(v4_diag_error, span, "item declared in two modules", "'" + item_name + "' is also declared in " + v4_module_display(first_module) + "; V4 joins module scopes into one namespace until per-module scopes land, so rename one of them")
+        }
+    }
+    give back v4_diag_new(v4_diag_error, span, "duplicate definition", item_name)
+}
+
+-- Import path text from HIR (freak_parse's use text): `m::` then a brace
+-- list, `m::*`, or a plain path `a::b`.
+task v4_resolve_import_brace(import_path: word) -> int {
+    pilot idx = 0
+    repeat until idx >= import_path.length() {
+        if import_path.char_at(idx) == "{" { give back idx }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_resolve_import_is_glob(import_path: word) -> bool {
+    give back v4_resolve_glob_import_base(import_path) != ""
+}
+
+-- Selected entries of a brace list, one per line: `name` or `name as alias`.
+task v4_resolve_import_selections(import_path: word) -> int {
+    pilot out = array_new()
+    pilot brace = v4_resolve_import_brace(import_path)
+    if brace < 0 { give back out }
+    pilot close = import_path.length() - 1
+    if close <= brace or import_path.char_at(close) != "}" { give back out }
+    pilot entry = ""
+    pilot idx = brace + 1
+    repeat until idx > close {
+        pilot ch = ","
+        if idx < close { ch = import_path.char_at(idx) }
+        if ch == "," {
+            if entry != "" { array_push(out, entry) }
+            entry = ""
+        } else {
+            entry = entry + ch
+        }
+        idx += 1
+    }
+    give back out
+}
+
+task v4_resolve_selection_name(entry: word) -> word {
+    pilot idx = 0
+    repeat until idx >= entry.length() {
+        if entry.char_at(idx) == " " { give back v4_slice(entry, 0, idx) }
+        idx += 1
+    }
+    give back entry
+}
+
+task v4_resolve_selection_alias(entry: word) -> word {
+    pilot name = v4_resolve_selection_name(entry)
+    if name.length() == entry.length() { give back "" }
+    pilot rest = v4_slice(entry, name.length(), entry.length())
+    if v4_resolve_path_starts_with(rest, " as ") == false { give back "" }
+    give back v4_slice(rest, 4, rest.length())
+}
+
+-- The definition symbol named `name` whose item lies in module `module_id`.
+task v4_resolve_module_item_symbol(resolve_id: int, hir_id: int, module_id: int, name: word) -> int {
+    pilot idx = 0
+    pilot count = v4_resolve_symbol_count(resolve_id)
+    repeat until idx >= count {
+        if v4_resolve_symbol_name(resolve_id, idx) == name {
+            pilot kind = v4_resolve_symbol_kind(resolve_id, idx)
+            if v4_resolve_is_definition_kind(kind) and v4_resolve_item_module(hir_id, v4_resolve_symbol_hir_item(resolve_id, idx)) == module_id {
+                give back idx
+            }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- An item another module may name: launched, or in a standard module.
+task v4_resolve_module_item_public(hir_id: int, module_id: int, hir_item: int) -> bool {
+    if v4_module_origin(module_id) == v4_module_origin_std { give back true }
+    give back v4_hir_item_visibility(hir_id, hir_item) != ""
+}
+
+task v4_resolve_check_module_selection(resolve_id: int, hir_id: int, span: word, importer: int, target: int, name: word, bound_as: word) -> void {
+    if name == "" or v4_resolve_path_scope_separator(name) >= 0 {
+        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "nested import paths are not supported by V4 yet", "select items of one module per use: '" + name + "'"))
+        give back
+    }
+    pilot symbol = v4_resolve_module_item_symbol(resolve_id, hir_id, target, name)
+    if symbol < 0 {
+        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "module declares no such item", v4_module_display(target) + " declares no item '" + name + "'"))
+        give back
+    }
+    pilot hir_item = v4_resolve_symbol_hir_item(resolve_id, symbol)
+    if target != importer and not v4_resolve_module_item_public(hir_id, target, hir_item) {
+        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "imported item is private", "'" + name + "' is private to " + v4_module_display(target) + "; mark it launch there to import it"))
+        give back
+    }
+    if bound_as == "" or bound_as == name { give back }
+    if v4_resolve_symbol_kind(resolve_id, symbol) != v4_hir_task {
+        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "import aliases are not supported for this item by V4 yet", "only tasks can be imported under another name so far; import '" + name + "' by its own name"))
+        give back
+    }
+    if v4_resolve_lookup_any(resolve_id, bound_as) >= 0 {
+        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", bound_as))
+        give back
+    }
+    v4_resolve_add_symbol(resolve_id, bound_as, v4_hir_task, v4_resolve_symbol_def(resolve_id, symbol), hir_item)
+}
+
+task v4_resolve_check_module_imports(resolve_id: int, hir_id: int) -> void {
+    pilot item_idx = 0
+    pilot item_count = v4_hir_item_count(hir_id)
+    repeat until item_idx >= item_count {
+        if v4_hir_item_kind(hir_id, item_idx) == v4_hir_import {
+            pilot span = v4_hir_item_span(hir_id, item_idx)
+            pilot target = v4_module_import_target(v4_span_start(span))
+            pilot import_path = v4_hir_import_path(hir_id, item_idx)
+            -- Module-only std imports and globs select nothing to check.
+            if target >= 0 and not v4_resolve_import_is_glob(import_path) {
+                pilot importer = v4_module_at_offset(v4_span_start(span))
+                pilot bound_as = v4_hir_import_alias(hir_id, item_idx)
+                if v4_resolve_import_brace(import_path) >= 0 {
+                    -- The parser refuses `use m::...brace list... as x` already.
+                    pilot entries = v4_resolve_import_selections(import_path)
+                    pilot entry_idx = 0
+                    repeat until entry_idx >= array_len(entries) {
+                        pilot entry: word = array_get(entries, entry_idx)
+                        v4_resolve_check_module_selection(resolve_id, hir_id, span, importer, target, v4_resolve_selection_name(entry), v4_resolve_selection_alias(entry))
+                        entry_idx += 1
+                    }
+                    array_release(entries)
+                } else if v4_module_origin(target) != v4_module_origin_std or v4_module_name(target) != v4_resolve_std_leaf(import_path) {
+                    -- `use m::item` (the graph found m.fk); a std module path
+                    -- `use std::m` imports the whole module, as in V3.5.
+                    v4_resolve_check_module_selection(resolve_id, hir_id, span, importer, target, v4_resolve_path_leaf(import_path), bound_as)
+                }
+            }
+        }
+        item_idx += 1
+    }
+}
+
+task v4_resolve_path_leaf(path: word) -> word {
+    pilot leaf = path
+    pilot sep = v4_resolve_path_scope_separator(leaf)
+    repeat until sep < 0 {
+        leaf = v4_slice(leaf, sep + 2, leaf.length())
+        sep = v4_resolve_path_scope_separator(leaf)
+    }
+    give back leaf
+}
+
+task v4_resolve_std_leaf(import_path: word) -> word {
+    if v4_resolve_path_starts_with(import_path, "std::") == false { give back "" }
+    give back v4_slice(import_path, 5, import_path.length())
+}
+
+-- Does module `importer` bring `name` of module `owner` into scope?
+task v4_resolve_module_imports_name(hir_id: int, importer: int, owner: int, name: word) -> bool {
+    pilot item_idx = 0
+    pilot item_count = v4_hir_item_count(hir_id)
+    repeat until item_idx >= item_count {
+        if v4_hir_item_kind(hir_id, item_idx) == v4_hir_import {
+            pilot span = v4_hir_item_span(hir_id, item_idx)
+            if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_target(v4_span_start(span)) == owner {
+                pilot import_path = v4_hir_import_path(hir_id, item_idx)
+                if v4_resolve_import_is_glob(import_path) { give back true }
+                if v4_resolve_import_brace(import_path) >= 0 {
+                    pilot entries = v4_resolve_import_selections(import_path)
+                    pilot found = false
+                    pilot entry_idx = 0
+                    repeat until entry_idx >= array_len(entries) {
+                        pilot entry: word = array_get(entries, entry_idx)
+                        pilot bound = v4_resolve_selection_alias(entry)
+                        if bound == "" { bound = v4_resolve_selection_name(entry) }
+                        if bound == name { found = true }
+                        entry_idx += 1
+                    }
+                    array_release(entries)
+                    if found { give back true }
+                } else if v4_module_origin(owner) == v4_module_origin_std and v4_module_name(owner) == v4_resolve_std_leaf(import_path) {
+                    give back true
+                } else {
+                    pilot bound = v4_hir_import_alias(hir_id, item_idx)
+                    if bound == "" { bound = v4_resolve_path_leaf(import_path) }
+                    if bound == name { give back true }
+                }
+            }
+        }
+        item_idx += 1
+    }
+    give back false
+}
+
+task v4_resolve_reference_neighbor(stream_id: int, token_id: int, step: int) -> word {
+    pilot idx = token_id + step
+    pilot count = v4_lex_token_count(stream_id)
+    repeat until idx < 0 or idx >= count {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia { give back v4_lex_token_syntax_value(stream_id, idx) }
+        idx += step
+    }
+    give back ""
+}
+
+-- Every name a user module spells that is another module's item must come
+-- through an import of that module. Members (`.x`, `T::x`) and field or
+-- annotation labels (`x:`) are not item names. With one shared namespace a
+-- local cannot reuse another module's item name yet, so it is named too.
+task v4_resolve_check_module_references(resolve_id: int, hir_id: int) -> void {
+    pilot stream_id = v4_hir_item_stream_id(hir_id)
+    if stream_id < 0 { give back }
+    pilot token_id = 0
+    pilot count = v4_lex_token_count(stream_id)
+    pilot module_id = 0 - 1
+    pilot module_end = 0 - 1
+    -- Imports name items by design; HIR items arrive in source order.
+    pilot import_item = 0 - 1
+    pilot import_start = 0 - 1
+    pilot import_end = 0 - 1
+    repeat until token_id >= count {
+        if v4_lex_token_type(stream_id, token_id) == v4_tok_ident {
+            pilot span = v4_lex_token_span(stream_id, token_id)
+            pilot offset = v4_span_start(span)
+            if offset >= module_end {
+                module_id = v4_module_at_offset(offset)
+                module_end = v4_module_end(module_id)
+            }
+            repeat until import_item >= v4_hir_item_count(hir_id) or offset < import_end {
+                import_item += 1
+                import_start = 0 - 1
+                import_end = 0 - 1
+                if import_item < v4_hir_item_count(hir_id) and v4_hir_item_kind(hir_id, import_item) == v4_hir_import {
+                    pilot import_span = v4_hir_item_span(hir_id, import_item)
+                    import_start = v4_span_start(import_span)
+                    import_end = v4_span_end(import_span)
+                }
+            }
+            pilot in_import: bool = offset >= import_start and offset < import_end
+            if module_id >= 0 and v4_module_origin(module_id) != v4_module_origin_std and not in_import {
+                pilot name = v4_lex_token_value(stream_id, token_id)
+                pilot symbol = v4_resolve_lookup_any(resolve_id, name)
+                if symbol >= 0 and v4_resolve_is_definition_kind(v4_resolve_symbol_kind(resolve_id, symbol)) {
+                    pilot hir_item = v4_resolve_symbol_hir_item(resolve_id, symbol)
+                    pilot owner = v4_resolve_item_module(hir_id, hir_item)
+                    if owner >= 0 and owner != module_id {
+                        pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
+                        pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
+                        pilot collided = v4_resolve_module_collisions.contains("\n" + name + "\n")
+                        if before != "." and before != "::" and after != ":" and not collided and not v4_resolve_module_imports_name(hir_id, module_id, owner, name) {
+                            pilot help = "'" + name + "' belongs to " + v4_module_display(owner) + "; import it there with use, or rename a local of that name"
+                            if not v4_resolve_module_item_public(hir_id, owner, hir_item) {
+                                help = "'" + name + "' is private to " + v4_module_display(owner) + "; mark it launch and import it, or rename a local of that name"
+                            }
+                            v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "name of another module is not imported", help))
+                        }
+                    }
+                }
+            }
+        }
+        token_id += 1
+    }
+}
+
+-- Bible 17.5: only launch (universe) publishes a task symbol. Module-private
+-- and launch(package) tasks of a module build get internal linkage.
+task v4_resolve_record_module_linkage(resolve_id: int, hir_id: int) -> void {
+    pilot item_idx = 0
+    pilot item_count = v4_hir_item_count(hir_id)
+    repeat until item_idx >= item_count {
+        if v4_hir_item_kind(hir_id, item_idx) == v4_hir_task {
+            pilot name = v4_hir_item_name(hir_id, item_idx)
+            if name != "main" and v4_hir_item_visibility(hir_id, item_idx) != v4_visibility_universe {
+                v4_module_symbol_set_private(name)
+            }
+        }
+        item_idx += 1
+    }
 }
 
 task v4_resolve_def_for_name(resolve_id: int, lookup_name: word) -> word {
