@@ -716,7 +716,7 @@ task lsp_initialize_result() -> word {
     caps = caps + ",\"documentSymbolProvider\":true"
     caps = caps + (",\"completionProvider\":" + lsp_lb + "\"triggerCharacters\":[\".\",\":\"],\"resolveProvider\":false}")
     caps = caps + "}"
-    give back (lsp_lb + "\"capabilities\":") + caps + (",\"serverInfo\":" + lsp_lb + "\"name\":\"freak-lsp\",\"version\":\"maverick\"}}")
+    give back (lsp_lb + "\"capabilities\":") + caps + (",\"serverInfo\":" + lsp_lb + "\"name\":\"freak-lsp\",\"version\":") + lsp_json_str(lsp_release_version) + "}}"
 }
 
 -- initializationOptions, shared with the bundled Python server:
@@ -1222,6 +1222,10 @@ task sup_main() -> int {
 }
 
 task lsp_server_main() -> int {
+    if process::args_count() == 2 and process::arg(1) == "--version" {
+        say "freak-lsp " + lsp_release_version
+        give back 0
+    }
     if not lspio_is_worker() {
         give back sup_main()
     }
