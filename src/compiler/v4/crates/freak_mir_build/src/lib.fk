@@ -1552,7 +1552,46 @@ task v4_mir_root_const_literal_read(mir_id: int, body_id: int, name: word, span:
         pilot init = v4_ty_strip_const_expr_wrappers(v4_ty_const_init_text_for_sig(ty_id, sig))
         if v4_mir_bool_literal_value(init) != "" { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_bool, v4_mir_bool_literal_value(init), "", 0 - 1, 0 - 1, span, v4_ty_bool) }
     }
-    give back 0 - 1
+    give back v4_mir_root_const_inline_read(mir_id, body_id, sig, value_type, span)
+}
+
+-- Constants TY does not fold (a word, float, char, tuple, shape, route or
+-- list constant) have no storage either: each read lowers the constant's
+-- own initializer again, as a fresh value of the constant's type, so a word
+-- or shape read owns what it gets and Meiya sees an ordinary rvalue. TY
+-- already refused cycles and non-constant initializers; the depth limit only
+-- bounds a chain of constants naming constants. While the initializer is
+-- lowered its word literals read their plans from the constant's HIR item.
+pilot v4_mir_const_inline_item: int = 0 - 1
+pilot v4_mir_const_inline_depth: int = 0
+-- Same bound as TY's nested storage walks (v4_ty_lend_storage_depth_limit).
+pilot v4_mir_const_inline_depth_limit = 32
+
+task v4_mir_root_const_inline_read(mir_id: int, body_id: int, sig: int, value_type: word, span: word) -> int {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    -- An unannotated constant TY's constant typing cannot read (`"a" + "b"`)
+    -- takes its initializer's type, as a bootstrap global does.
+    if v4_ty_is_surface_task_function_type(value_type) { give back 0 - 1 }
+    pilot stream_id = v4_ty_signature_stream_id(ty_id)
+    pilot init_start = v4_ty_const_init_start_token(ty_id, sig)
+    pilot init_end = v4_ty_const_init_end_token(ty_id, sig)
+    if stream_id < 0 or init_start < 0 or init_end <= init_start { give back 0 - 1 }
+    if v4_mir_const_inline_depth >= v4_mir_const_inline_depth_limit {
+        v4_mir_add_type_error(mir_id, span, "constant chain is too deep", v4_ty_signature_name(ty_id, sig) + " names more than " + word_from_int(v4_mir_const_inline_depth_limit) + " constants in a row")
+        give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, v4_ty_signature_name(ty_id, sig), "", 0 - 1, 0 - 1, span, v4_ty_unknown)
+    }
+    pilot saved_item = v4_mir_const_inline_item
+    v4_mir_const_inline_item = v4_ty_signature_hir_item(ty_id, sig)
+    v4_mir_const_inline_depth += 1
+    pilot rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, value_type)
+    v4_mir_const_inline_depth -= 1
+    v4_mir_const_inline_item = saved_item
+    pilot lowered_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    if lowered_ty != value_type and v4_ty_is_known(lowered_ty) and v4_ty_is_known(value_type) {
+        pilot coerced = v4_mir_coerced_value_type(mir_id, body_id, value_type, lowered_ty)
+        if coerced != lowered_ty { rvalue_id = v4_mir_build_coerce_rvalue(mir_id, body_id, rvalue_id, coerced) }
+    }
+    give back rvalue_id
 }
 
 task v4_mir_symbol_value_type(mir_id: int, symbol_name: word) -> word {
@@ -7398,12 +7437,47 @@ task v4_mir_expr_is_call_rooted_projection(stream_id: int, first: int, last: int
     give back false
 }
 
+-- True for `ORIGIN.y`, `PAIR.0`, `GRID[1]`: projections whose root is a
+-- root `fixed pilot` constant that no local shadows. A constant has no
+-- storage (each read lowers its initializer again), so the root is a
+-- temporary value exactly like a call result.
+task v4_mir_expr_is_const_rooted_projection(mir_id: int, body_id: int, stream_id: int, first: int, last: int) -> bool {
+    pilot end_token = last
+    pilot projections = 0
+    pilot steps = 0
+    repeat until end_token < first or steps > 256 {
+        if end_token == first {
+            if projections == 0 or v4_lex_token_type(stream_id, first) != v4_tok_ident { give back false }
+            pilot name = v4_lex_token_syntax_value(stream_id, first)
+            if v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_start(v4_lex_token_span(stream_id, first))) >= 0 { give back false }
+            pilot ty_id = v4_mir_ty_id(mir_id)
+            pilot sig = v4_ty_const_signature_id_for_name(ty_id, name)
+            give back sig >= 0 and v4_ty_signature_kind(ty_id, sig) == v4_ty_const_sig
+        }
+        pilot val = v4_lex_token_syntax_value(stream_id, end_token)
+        if val == "]" {
+            pilot open_index = v4_mir_find_open_index_token(stream_id, first, end_token)
+            if open_index <= first { give back false }
+            end_token = v4_mir_prev_nontrivia(stream_id, open_index - 1, first)
+        } else {
+            pilot tok_type = v4_lex_token_type(stream_id, end_token)
+            if tok_type != v4_tok_ident and tok_type != v4_tok_int and tok_type != v4_tok_float { give back false }
+            pilot dot = v4_mir_prev_nontrivia(stream_id, end_token - 1, first)
+            if dot <= first or v4_lex_token_syntax_value(stream_id, dot) != "." { give back false }
+            end_token = v4_mir_prev_nontrivia(stream_id, dot - 1, first)
+        }
+        projections += 1
+        steps += 1
+    }
+    give back false
+}
+
 -- A projection of a call result reads one slot of that temporary value: the
 -- call is evaluated once, then Project (a field or tuple slot, sealed as a
 -- ConstInt slot child) or ProjectIndex (a fixed array element) reads it.
 -- Nothing borrows the temporary; Meiya sees the call's own moves.
 task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id: int, first: int, last: int, expr_span: word) -> int {
-    if not v4_mir_expr_is_call_rooted_projection(stream_id, first, last) { give back 0 - 1 }
+    if not v4_mir_expr_is_call_rooted_projection(stream_id, first, last) and not v4_mir_expr_is_const_rooted_projection(mir_id, body_id, stream_id, first, last) { give back 0 - 1 }
     pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
     if v4_lex_token_syntax_value(stream_id, last) == "]" {
         pilot open_index = v4_mir_find_open_index_token(stream_id, first, last)
@@ -12951,6 +13025,7 @@ task v4_mir_module_init_item_at(mir: int, offset: int) -> int {
 }
 
 task v4_mir_word_plan_item_at(mir: int, body: int, span: word) -> int {
+    if v4_mir_const_inline_item >= 0 { give back v4_mir_const_inline_item }
     if v4_mir_body_is_module_init(mir, body) { give back v4_mir_module_init_item_at(mir, v4_span_start(span)) }
     give back v4_mir_word_plan_body_item(mir, body)
 }
@@ -12990,6 +13065,11 @@ task v4_mir_word_plan_const_value(mir: int, body: int, name: word, span: word) -
         if v4_hir_word_literal_issue_at(hir, literal) == "" and v4_hir_word_piece_count(hir, literal) == 1 and v4_hir_word_piece_kind(hir, literal, 0) == "Literal" {
             give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_word, v4_hir_word_piece_value(hir, literal, 0), "", -1, -1, span, v4_ty_word)
         }
+    }
+    -- Any other constant is read by lowering its initializer again.
+    if v4_ty_signature_kind(ty, signature) == v4_ty_const_sig {
+        pilot inlined = v4_mir_root_const_inline_read(mir, body, signature, value_type, span)
+        if inlined >= 0 { give back inlined }
     }
     give back v4_mir_word_plan_error(mir, body, span, "interpolation constant value is not supported " + name)
 }
