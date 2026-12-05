@@ -1,0 +1,13 @@
+-- A foreshadowed word is an ordinary owned binding: read, paid off and
+-- dropped once.
+-- bible: 5.2
+-- expect: run
+-- stdout: type-94
+-- exit: 7
+
+task main() -> int {
+    foreshadow pilot sword = "type-" + "94"
+    say sword
+    payoff sword
+    give back sword.length()
+}

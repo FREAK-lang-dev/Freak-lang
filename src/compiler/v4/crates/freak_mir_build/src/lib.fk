@@ -42,6 +42,9 @@ pilot v4_mir_eventually_loop_floor = 0
 -- loop depth it started at. Its bringing back list waits for the body's
 -- closing brace: the names (comma separated), their token indices, the
 -- scope they join and the stream and close token that end the body.
+-- Bible 5.2: the locals of the body being lowered that a foreshadow set
+-- up, as ",id,".
+pilot v4_mir_foreshadowed = ","
 pilot v4_mir_isekai_active = 0
 pilot v4_mir_isekai_loop_floor = 0
 pilot v4_mir_isekai_exports = ""
@@ -12237,6 +12240,62 @@ task v4_mir_lower_direct_order_stmt(mir_id: int, body_id: int, block_id: int, st
     give back block_id
 }
 
+-- foreshadow pilot x = value (bible 5.2) declares x like pilot does and
+-- marks it as set up. Pairing it with a payoff is the tier 5 row; here a
+-- payoff only has to name a foreshadowed binding.
+task v4_mir_lower_foreshadow_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, first: int, stmt_end: int) -> int {
+    pilot stmt_span = v4_mir_span_from_tokens(stream_id, first, stmt_end)
+    pilot pilot_at = v4_mir_next_nontrivia(stream_id, first + 1, stmt_end)
+    pilot name_at = v4_mir_next_nontrivia(stream_id, pilot_at + 1, stmt_end)
+    if name_at < stmt_end and v4_lex_token_syntax_value(stream_id, name_at) == "mut" { name_at = v4_mir_next_nontrivia(stream_id, name_at + 1, stmt_end) }
+    if pilot_at >= stmt_end or v4_lex_token_syntax_value(stream_id, pilot_at) != "pilot" or name_at >= stmt_end or v4_lex_token_type(stream_id, name_at) != v4_tok_ident {
+        v4_mir_add_type_error(mir_id, stmt_span, "foreshadow sets up one pilot binding", "write foreshadow pilot name = value")
+        give back block_id
+    }
+    pilot tail = v4_mir_lower_pilot_stmt(mir_id, body_id, block_id, stream_id, pilot_at, stmt_end, "")
+    pilot name = v4_lex_token_syntax_value(stream_id, name_at)
+    pilot local = v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_end(stmt_span))
+    if local >= 0 { v4_mir_foreshadowed = v4_mir_foreshadowed + word_from_int(local) + "," }
+    give back tail
+}
+
+-- payoff x / payoff { a, b }: each name is a foreshadowed binding in scope.
+task v4_mir_check_payoff_stmt(mir_id: int, body_id: int, stream_id: int, first: int, stmt_end: int) -> void {
+    pilot stmt_span = v4_mir_span_from_tokens(stream_id, first, stmt_end)
+    pilot at = v4_mir_next_nontrivia(stream_id, first + 1, stmt_end)
+    pilot list_end = stmt_end
+    if at < stmt_end and v4_lex_token_syntax_value(stream_id, at) == "{" {
+        pilot close = v4_mir_find_matching_brace(stream_id, at, stmt_end)
+        if close < 0 or v4_mir_next_nontrivia(stream_id, close + 1, stmt_end) < stmt_end {
+            v4_mir_add_type_error(mir_id, stmt_span, "payoff names foreshadowed bindings", "write payoff name, or the names in braces separated by commas")
+            give back
+        }
+        list_end = close
+        at = v4_mir_next_nontrivia(stream_id, at + 1, list_end)
+    }
+    if at >= list_end {
+        v4_mir_add_type_error(mir_id, stmt_span, "payoff names foreshadowed bindings", "write payoff name, or the names in braces separated by commas")
+        give back
+    }
+    pilot expect_name = true
+    repeat until at >= list_end {
+        pilot value = v4_lex_token_syntax_value(stream_id, at)
+        if expect_name and v4_lex_token_type(stream_id, at) == v4_tok_ident {
+            pilot local = v4_mir_find_local_visible_at(mir_id, body_id, value, v4_span_start(v4_lex_token_span(stream_id, at)))
+            if local < 0 or not v4_mir_foreshadowed.contains("," + word_from_int(local) + ",") {
+                v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, at), "payoff names " + value + ", which no foreshadow set up", "set it up with foreshadow pilot " + value + " = value first")
+            }
+            expect_name = false
+        } else if not expect_name and value == "," and list_end != stmt_end {
+            expect_name = true
+        } else {
+            v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, at), "payoff names foreshadowed bindings", "write payoff name, or the names in braces separated by commas")
+            give back
+        }
+        at = v4_mir_next_nontrivia(stream_id, at + 1, list_end)
+    }
+}
+
 task v4_mir_reset_isekai_window(saved: word) -> void {
     pilot first = v4_index_of_from(saved, ":", 0)
     pilot second = v4_index_of_from(saved, ":", first + 1)
@@ -12429,6 +12488,13 @@ task v4_mir_lower_statement(mir_id: int, body_id: int, block_id: int, stream_id:
     pilot prefix_end = v4_mir_call_prefix_end(stream_id, first, stmt_end)
     if prefix_end >= 0 {
         give back v4_mir_lower_call_prefix_stmt(mir_id, body_id, block_id, stream_id, first, prefix_end, stmt_end)
+    }
+    if v4_lex_token_syntax_value(stream_id, first) == "foreshadow" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
+        give back v4_mir_lower_foreshadow_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
+    }
+    if v4_lex_token_syntax_value(stream_id, first) == "payoff" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
+        v4_mir_check_payoff_stmt(mir_id, body_id, stream_id, first, stmt_end)
+        give back block_id
     }
     if v4_lex_token_syntax_value(stream_id, first) == "isekai" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
         give back v4_mir_lower_isekai_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
@@ -12776,6 +12842,8 @@ task v4_mir_lower_task_body_token_range(mir_id: int, body_id: int, stream_id: in
     pilot isekai_loop_floor = v4_mir_isekai_loop_floor
     pilot relower_window = v4_mir_relower_window()
     pilot isekai_window = v4_mir_isekai_window()
+    pilot foreshadowed = v4_mir_foreshadowed
+    v4_mir_foreshadowed = ","
     v4_mir_eventually_active = 0
     v4_mir_eventually_loop_floor = 0
     v4_mir_isekai_active = 0
@@ -12808,6 +12876,7 @@ task v4_mir_lower_task_body_token_range(mir_id: int, body_id: int, stream_id: in
     v4_mir_isekai_loop_floor = isekai_loop_floor
     v4_mir_reset_relower_window(relower_window)
     v4_mir_reset_isekai_window(isekai_window)
+    v4_mir_foreshadowed = foreshadowed
     v4_mir_finalize_block_stmt_index(mir_id, body_id)
     v4_mir_validate_body_cfg(mir_id, body_id, item_span)
     v4_mir_validate_body_return_coverage(mir_id, body_id, item_span)
