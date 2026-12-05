@@ -5788,14 +5788,17 @@ task v4_mir_word_intrinsic_kind(mir_id: int, body_id: int, rvalue_id: int) -> wo
 -- take the list as a loan first: `length` a shared loan, `push` a `lend mut`
 -- loan whose second argument moves into the list. A loan is a Lend/LendMut
 -- of a place read of the list, or a read of a local that holds such a loan.
+-- `reserve(n)` (V3.5's capacity hint, std::algorithm calls it) takes a
+-- `lend mut` loan and an int; V4 lists grow on push, so it only checks.
 task v4_mir_list_intrinsic_identity(kind: word) -> word {
-    if kind != "push" and kind != "length" { give back "" }
+    if kind != "push" and kind != "length" and kind != "reserve" { give back "" }
     give back "builtin::list::" + kind
 }
 
 task v4_mir_builtin_list_identity_kind(identity: word) -> word {
     if identity == "builtin::list::push" { give back "push" }
     if identity == "builtin::list::length" { give back "length" }
+    if identity == "builtin::list::reserve" { give back "reserve" }
     give back ""
 }
 
@@ -5835,12 +5838,13 @@ task v4_mir_rvalue_is_builtin_list(mir: int, body: int, value: int) -> bool {
     pilot count = v4_mir_rvalue_call_arg_count(mir, body, value)
     pilot loan = v4_mir_rvalue_call_arg(mir, body, value, 0)
     if count < 1 or loan < 0 or loan >= value { give back false }
-    pilot list_ty = v4_mir_list_loan_type(mir, body, loan, kind == "push")
+    pilot list_ty = v4_mir_list_loan_type(mir, body, loan, kind != "length")
     if list_ty == "" { give back false }
     if kind == "length" { give back count == 1 and v4_mir_rvalue_ty(mir, body, value) == v4_ty_int }
     if count != 2 or v4_mir_rvalue_ty(mir, body, value) != v4_ty_void { give back false }
     pilot item = v4_mir_rvalue_call_arg(mir, body, value, 1)
     if item < 0 or item >= value { give back false }
+    if kind == "reserve" { give back v4_mir_rvalue_ty(mir, body, item) == v4_ty_int }
     give back v4_ty_types_compatible(v4_ty_list_element_type(list_ty), v4_mir_rvalue_ty(mir, body, item))
 }
 

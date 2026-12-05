@@ -6894,6 +6894,8 @@ task v4_codegen_llvm_list_operation_lines(parts: int, mir_id: int, body_id: int,
         v4_codegen_llvm_fragment_push(parts, "  " + target + " = load i64, ptr " + prefix + ".lenp\n")
         give back
     }
+    -- V3.5's capacity hint: V4 lists grow on push, so nothing to emit.
+    if list_kind == "reserve" { give back }
     if list_kind == "push" {
         -- The item moves into the slot push_slot opens at the end.
         pilot item = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1)

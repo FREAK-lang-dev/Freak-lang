@@ -1977,7 +1977,7 @@ task v4_parse_parse_top_item(tree_id: int, stream_id: int, token_id: int, root_i
         }
     }
 
-    pilot bare_extern = keyword == "extern" and v4_parse_extern_tokens_are_bare(stream_id, token_id, end_token)
+    pilot bare_extern: bool = keyword == "extern" and v4_parse_extern_tokens_are_bare(stream_id, token_id, end_token)
     if v4_parse_keyword_requires_body(keyword) and not bare_extern {
         if not v4_parse_item_has_body(stream_id, token_id, end_token) {
             v4_parse_add_incomplete(tree_id, item_node, item_span, "expected body for " + keyword)

@@ -12261,7 +12261,7 @@ task v4_ty_validate_runtime_bridge_contract(ty_id: int, sig_id: int) -> void {
     pilot param_count = v4_ty_signature_param_count(ty_id, sig_id)
     repeat until param_id >= param_count {
         pilot surface = v4_ty_signature_param_surface_type(ty_id, sig_id, param_id)
-        pilot by_value = v4_ty_signature_param_mode(ty_id, sig_id, param_id) == v4_ty_param_mode_value
+        pilot by_value: bool = v4_ty_signature_param_mode(ty_id, sig_id, param_id) == v4_ty_param_mode_value
         if not by_value or not v4_ty_runtime_bridge_scalar(surface) {
             pilot context = member_name + "." + v4_ty_signature_param_name(ty_id, sig_id, param_id)
             if surface == "word" and v4_ty_runtime_bridge_word_kind(member_name) != "" and by_value {
@@ -14321,6 +14321,18 @@ task v4_ty_bootstrap_intrinsic_known(kind: word) -> bool {
 task v4_ty_bootstrap_intrinsic_named_kind(name: word) -> word {
     if name == "array_new" or name == "array_len" or name == "array_push" or name == "array_get" or name == "array_set" or name == "array_release" or name == "word_join" or name == "chr" { give back name }
     if name == "word_to_num" { give back "to_num" }
+    give back ""
+}
+
+-- V3.5's word-array handles (array_new, array_len, array_push, array_get,
+-- array_set, array_release) are builtins of every V3.5 file and the public
+-- API of std::algorithm, so strict V4 files keep them too. Handles are
+-- generation-checked ints into freak_v4_compiler_array_runtime.c: stores
+-- copy a lent word, gets give back a fresh owner, a stale or released handle
+-- reads as empty and an out-of-range set exits 1, as in V3.5. word_join,
+-- chr and the snapshot helpers stay bootstrap-only.
+task v4_ty_v35_array_named_kind(name: word) -> word {
+    if name == "array_new" or name == "array_len" or name == "array_push" or name == "array_get" or name == "array_set" or name == "array_release" { give back name }
     give back ""
 }
 
