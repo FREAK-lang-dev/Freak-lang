@@ -98,8 +98,15 @@ task gate(server: int) -> void {
 ```
 
 If the acceptor is cancelled while it waits, `next_request` gives back a
-failed request with status 503; if its curfew passes, status 408. On the
-main stack `next_request` blocks as before.
+failed request with status 503; if its curfew passes, status 408. If the
+server is closed while an acceptor waits, it gets a failed request with
+status 503 too. Several oni may wait in `next_request` on one server at
+once; each queued request wakes one of them. On the main stack
+`next_request` blocks as before.
+
+A worker process forked by `http_server` keeps only the oni that started
+it. The other oni of the parent are retired in the child: they read as
+finished (cancelled, giving back 0), so a parade there doesn't wait on them.
 
 ## API
 

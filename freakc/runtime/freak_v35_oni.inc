@@ -456,8 +456,10 @@ static void freak_oni_unpark(int64_t slot, int woke) {
    parked one: the HTTP server uses it when work queues up behind a parked
    acceptor without any socket becoming readable (pipelined requests). */
 static int64_t freak_oni_self(void) { return freak_oni_current_slot; }
-static void freak_oni_kick(int64_t slot) {
-    if (slot >= 0 && slot < freak_oni_count && freak_onis[slot].state == FREAK_ONI_PARKED) freak_oni_unpark(slot, FREAK_ONI_WOKE_READY);
+static bool freak_oni_kick(int64_t slot) {
+    if (slot < 0 || slot >= freak_oni_count || freak_onis[slot].state != FREAK_ONI_PARKED) return false;
+    freak_oni_unpark(slot, FREAK_ONI_WOKE_READY);
+    return true;
 }
 
 /* ---- stacks and switching --------------------------------------- */
@@ -851,6 +853,23 @@ static void freak_oni_after_fork(void) {
     freak_oni_ready_head = 0;
     freak_oni_ready_length = 0;
     freak_oni_ready_live = 0;
+    /* Retire the dropped oni: they read as finished (giving back 0, marked
+       cancelled), so a reunite in the child doesn't wait on them and the
+       parade doesn't count them as stuck. Their stacks go back. */
+    for (int64_t slot = 0; slot < freak_oni_count; slot++) {
+        freak_oni_record* oni = &freak_onis[slot];
+        if (slot == freak_oni_current_slot) continue;
+        if (oni->state != FREAK_ONI_READY && oni->state != FREAK_ONI_PARKED) continue;
+        oni->state = FREAK_ONI_DONE;
+        oni->cancelled = true;
+        oni->result = 0;
+        oni->in_ready_queue = false;
+        oni->park_kind = FREAK_ONI_PARK_NONE;
+        oni->deadline_ms = 0;
+        oni->park_sequence += 1;
+        freak_oni_live -= 1;
+        freak_oni_stack_free(oni);
+    }
 }
 
 /* ---- hooks used by tcp and time --------------------------------- */

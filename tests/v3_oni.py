@@ -546,13 +546,33 @@ task main() -> void {
     oni::summon("waiter", 1)
     parade()
     say "curfew next_request status " + word_from_int(gate_status)
+
+    -- two acceptors parked on one server both get a request
+    answered = 0
+    clients_ok = 0
+    oni::summon("gate", 1)
+    oni::summon("gate", 1)
+    oni::resume(oni::next_ready())
+    oni::resume(oni::next_ready())
+    oni::summon("client", 7)
+    oni::summon("client", 8)
+    parade()
+    say "two acceptors: answered " + word_from_int(answered) + ", clients ok " + word_from_int(clients_ok)
+
+    -- closing the server wakes a parked acceptor with a failed request (503)
+    oni::summon("waiter", 0)
+    oni::resume(oni::next_ready())
     http_server::close(server)
+    parade()
+    say "closed next_request status " + word_from_int(gate_status)
 }
 ''', """answered 5, clients ok 5
 ticker kept ticking
 handlers overlapped
 exorcised next_request status 503
 curfew next_request status 408
+two acceptors: answered 2, clients ok 2
+closed next_request status 503
 """))
 
 DIAGNOSTICS = [
