@@ -470,7 +470,8 @@ def check_release_checksum_names(repo: Path, root: Path) -> None:
     (evidence / "freak-v4").write_bytes(b"evidence")
     editors = artifacts / "editor-packages"
     editors.mkdir()
-    for name in ("freak-vscode-9.9.9.vsix", "freak-zed-9.9.9.zip"):
+    for name in ("freak-vscode-9.9.9.vsix", "freak-zed-9.9.9.zip",
+                 "freak-vim-9.9.9.zip", "freak-litexl-9.9.9.zip"):
         (editors / name).write_bytes(name.encode())
         expected.add(name)
     result = subprocess.run(

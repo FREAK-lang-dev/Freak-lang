@@ -493,7 +493,6 @@ jobs:
             --jq '.data.repository != null and .data.repository.release == null')
           test "$can_publish" = "true"
           python - <<'PY'
-          import glob
           import hashlib
           import json
           import os
@@ -503,9 +502,10 @@ jobs:
 
           repo = os.environ["GITHUB_REPOSITORY"]
           tag = os.environ["RELEASE_TAG"]
+          version = tag.removeprefix("v")
           token = os.environ["GH_TOKEN"]
           api_root = f"https://api.github.com/repos/{repo}/releases"
-          patterns = [
+          asset_paths = [
               "artifacts/freak-linux-x64/freak-linux-x64",
               "artifacts/freak-linux-x64/hangar-linux-x64",
               "artifacts/freak-linux-arm64/freak-linux-arm64",
@@ -518,21 +518,23 @@ jobs:
               "artifacts/freak-linux-arm64.tar.gz",
               "artifacts/freak-macos-arm64.tar.gz",
               "artifacts/freak-windows-x64.zip",
-              "artifacts/editor-packages/freak-vscode-*.vsix",
-              "artifacts/editor-packages/freak-zed-*.zip",
+              f"artifacts/editor-packages/freak-vscode-{version}.vsix",
+              f"artifacts/editor-packages/freak-zed-{version}.zip",
+              f"artifacts/editor-packages/freak-vim-{version}.zip",
+              f"artifacts/editor-packages/freak-litexl-{version}.zip",
               "artifacts/SHA256SUMS",
               "artifacts/package-manager/freak.rb",
               "artifacts/package-manager/freak.json",
-              "artifacts/package-manager/winget/*.yaml",
+              "artifacts/package-manager/winget/FREAK.freak.yaml",
+              "artifacts/package-manager/winget/FREAK.freak.installer.yaml",
+              "artifacts/package-manager/winget/FREAK.freak.locale.en-US.yaml",
           ]
-          assets = []
-          for pattern in patterns:
-              matches = sorted(pathlib.Path(p) for p in glob.glob(pattern))
-              if not matches or any(not p.is_file() or p.stat().st_size == 0 for p in matches):
-                  raise RuntimeError(f"Missing or empty release asset: {pattern}")
-              assets.extend(matches)
-          if len(assets) != 20 or len({p.name for p in assets}) != len(assets):
-              raise RuntimeError("Expected 20 uniquely named release assets")
+          assets = [pathlib.Path(path) for path in asset_paths]
+          for asset in assets:
+              if not asset.is_file() or asset.stat().st_size == 0:
+                  raise RuntimeError(f"Missing or empty release asset: {asset}")
+          if len({asset.name for asset in assets}) != len(assets):
+              raise RuntimeError("Expected uniquely named release assets")
           notes = pathlib.Path(f"repo/docs/releases/{tag}.md").read_text(encoding="utf-8")
           if not notes.strip():
               raise RuntimeError("Release notes must not be empty")
