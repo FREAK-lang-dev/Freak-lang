@@ -13798,8 +13798,16 @@ task v4_mir_try_lower_word_named_intrinsic(mir_id: int, body_id: int, stream_id:
     if name == "io::write_err" { kind = "io_write_err" }
     -- Bootstrap files keep their own builtins (chr panics on a bad code point there).
     if v4_mir_file_is_bootstrap(mir_id) and v4_ty_bootstrap_intrinsic_named_kind(name) != "" { kind = v4_ty_bootstrap_intrinsic_named_kind(name) }
+    -- A bare extern bridge that takes V3.5 words by value lowers to the V4
+    -- word runtime entry with the same meaning (V4 words are handles).
+    pilot bridge_sig = v4_mir_signature_id_for_name(mir_id, name)
+    pilot bridge_kind = ""
+    if kind == "" and bridge_sig >= 0 and v4_ty_signature_is_runtime_bridge(v4_mir_ty_id(mir_id), bridge_sig) {
+        bridge_kind = v4_ty_runtime_bridge_word_kind(v4_ty_signature_name(v4_mir_ty_id(mir_id), bridge_sig))
+        kind = bridge_kind
+    }
     if kind == "" { give back 0 - 1 }
-    if v4_mir_signature_id_for_name(mir_id, name) >= 0 or v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_start(span)) >= 0 { give back 0 - 1 }
+    if (bridge_kind == "" and bridge_sig >= 0) or v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_start(span)) >= 0 { give back 0 - 1 }
     if v4_lex_token_syntax_value(stream_id, open_token) != "(" or v4_mir_find_matching_paren(stream_id, open_token, last + 1) != last { give back 0 - 1 }
     pilot args = v4_mir_lower_word_intrinsic_args(mir_id, body_id, stream_id, kind, 0 - 1, open_token, last, span)
     give back v4_mir_add_word_intrinsic(mir_id, body_id, kind, args, v4_mir_expr_text(stream_id, first, last + 1), span)

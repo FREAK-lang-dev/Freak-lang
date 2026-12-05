@@ -1,0 +1,17 @@
+-- V3.5's freak_word_compare bridge takes words by value; V4 calls its own
+-- word runtime compare with the same byte-wise meaning.
+-- bible: 16
+-- expect: run
+-- stdout: -1
+-- stdout: 1
+-- stdout: 0
+
+extern task freak_word_compare(a: word, b: word) -> int
+
+task main() -> int {
+    pilot a = "apple"
+    say freak_word_compare(a, "banana")
+    say freak_word_compare("b", a)
+    say freak_word_compare(a, a)
+    give back 0
+}

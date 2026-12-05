@@ -1,0 +1,7 @@
+-- A bare extern task passes ints; a word is not a C value.
+-- bible: 16
+-- expect: reject ty
+-- error: bare extern task type has no runtime bridge|puts.text uses word
+
+extern task puts(text: word) -> int
+task main() -> int { give back 0 }

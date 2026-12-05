@@ -303,6 +303,10 @@ task v4_expand_extern_abi(expansion_id: int, node_id: int) -> word {
     give back v4_parse_extern_abi(v4_expand_parse_tree_id(expansion_id), node_id)
 }
 
+task v4_expand_extern_is_bare(expansion_id: int, node_id: int) -> bool {
+    give back v4_parse_extern_is_bare(v4_expand_parse_tree_id(expansion_id), node_id)
+}
+
 task v4_expand_extern_body_open_token(expansion_id: int, node_id: int) -> int {
     give back v4_parse_extern_body_open_token(v4_expand_parse_tree_id(expansion_id), node_id)
 }
