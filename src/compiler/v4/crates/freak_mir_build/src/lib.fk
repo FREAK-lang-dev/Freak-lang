@@ -1583,7 +1583,9 @@ task v4_mir_symbol_value_type(mir_id: int, symbol_name: word) -> word {
         }
         give back v4_ty_signature_function_value_type(ty_id, sig_id)
     }
-    give back v4_ty_const_value_type_for_sig(ty_id, sig_id)
+    pilot value_ty = v4_ty_const_value_type_for_sig(ty_id, sig_id)
+    if symbol_kind == v4_hir_global and not v4_ty_is_known(value_ty) { give back v4_mir_module_init_global_ty(mir_id, symbol_name) }
+    give back value_ty
 }
 
 task v4_mir_check_return_type(mir_id: int, body_id: int, stmt_span: word, actual_ty: word) -> void {
@@ -12112,16 +12114,26 @@ task v4_mir_lower_global_init(mir_id: int, body_id: int, block_id: int, stream_i
     pilot init_end = v4_ty_const_init_end_token(ty_id, sig)
     if init_start < 0 or init_end <= init_start { give back block_id }
     pilot global_ty = v4_mir_symbol_value_type(mir_id, name)
+    pilot rvalue_id = 0 - 1
     if not v4_ty_is_known(global_ty) {
-        v4_mir_add_type_error(mir_id, item_span, "root pilot type is unknown", name + " needs a type annotation or a literal initializer")
-        give back block_id
+        -- V3 infers a root pilot from its initializer: when TY's constant
+        -- typing cannot (`a + 2`, `p.size()`), the lowered initializer's
+        -- type becomes the global's type. Its Global place below records it
+        -- (v4_mir_module_init_global_ty), and every other body is lowered
+        -- after the module init, so later reads see it.
+        rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, v4_ty_unknown)
+        global_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+        if not v4_ty_is_known(global_ty) or global_ty == v4_ty_never or global_ty == v4_ty_void {
+            v4_mir_add_type_error(mir_id, item_span, "root pilot type is unknown", name + " needs a type annotation or an initializer with a known type")
+            give back block_id
+        }
     }
-    if not v4_mir_global_type_is_supported(global_ty) {
-        v4_mir_add_type_error(mir_id, item_span, "root pilot type is not supported yet", name + " has type " + global_ty + "; bootstrap globals support int, uint, num, float, float32, tiny, char, bool and word")
+    if not v4_mir_global_type_is_supported(mir_id, global_ty) {
+        v4_mir_add_type_error(mir_id, item_span, "root pilot type is not supported yet", name + " has type " + global_ty + "; bootstrap globals support int, uint, num, float, float32, tiny, char, bool, word and shapes whose fields own nothing (no words, lists or handles)")
         give back block_id
     }
     pilot place_id = v4_mir_add_place(mir_id, body_id, v4_mir_place_global, name, 0 - 1, name, 0 - 1, item_span, global_ty)
-    pilot rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, global_ty)
+    if rvalue_id < 0 { rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, global_ty) }
     pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     v4_mir_check_assignment_types(mir_id, body_id, item_span, place_id, global_ty, value_ty)
     pilot coerced = v4_mir_coerced_value_type(mir_id, body_id, global_ty, value_ty)
@@ -12133,8 +12145,39 @@ task v4_mir_lower_global_init(mir_id: int, body_id: int, block_id: int, stream_i
 }
 
 -- Bootstrap globals hold scalars and words; shapes and arrays come later.
-task v4_mir_global_type_is_supported(ty: word) -> bool {
-    give back ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" or ty == "word"
+task v4_mir_global_type_is_supported(mir_id: int, ty: word) -> bool {
+    if ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" or ty == "word" { give back true }
+    give back v4_ty_shape_signature_id_for_name(v4_mir_ty_id(mir_id), ty) >= 0 and v4_mir_global_value_owns_nothing(mir_id, ty, 0)
+}
+
+-- A shape global (V3 scripts write `pilot p = Point { x: 3, y: 4 }` at the
+-- root) is native when nothing in it owns storage: every leaf is a scalar,
+-- through nested concrete shapes, tuples and fixed arrays. Meiya does not
+-- track globals (a module init stores them once, any task reads or
+-- rewrites them), so a read or a by-value `self` call copies the bits and
+-- nothing is ever dropped; that is only sound while no leaf is a word,
+-- list, handle, dyn value or loan. Those globals stay refused by name.
+task v4_mir_global_value_owns_nothing(mir_id: int, ty: word, depth: int) -> bool {
+    if depth > v4_ty_lend_storage_depth_limit or not v4_ty_is_known(ty) { give back false }
+    if ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" { give back true }
+    if v4_ty_is_tuple_type(ty) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(ty) {
+            if not v4_mir_global_value_owns_nothing(mir_id, v4_ty_tuple_slot_type(ty, slot), depth + 1) { give back false }
+            slot += 1
+        }
+        give back true
+    }
+    if v4_ty_is_fixed_array_type(ty) { give back v4_mir_global_value_owns_nothing(mir_id, v4_ty_fixed_array_element_type(ty), depth + 1) }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot sig = v4_ty_shape_signature_id_for_name(ty_id, ty)
+    if sig < 0 or v4_ty_signature_generic_count(ty_id, sig) > 0 { give back false }
+    pilot field = 0
+    repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
+        if not v4_mir_global_value_owns_nothing(mir_id, v4_ty_shape_field_type(ty_id, sig, field), depth + 1) { give back false }
+        field += 1
+    }
+    give back true
 }
 
 -- Bootstrap mode only: HIR Global and RootStatement items, in source order,
@@ -12196,6 +12239,11 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     pilot tree_id = v4_hir_tree_id(hir_id)
     pilot stream_id = v4_parse_stream_id(tree_id)
 
+    -- The module init (bootstrap globals and root statements, source order)
+    -- is lowered first: an unannotated global's inferred type lives on its
+    -- Global place there, and task bodies read it.
+    v4_mir_lower_module_init(mir_id, hir_id, stream_id)
+
     pilot sig_idx = 0
     pilot sig_count = v4_ty_signature_count(ty_id)
     repeat until sig_idx >= sig_count {
@@ -12239,7 +12287,6 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     }
 
     -- Root initializers may request instances too, so drain after them.
-    v4_mir_lower_module_init(mir_id, hir_id, stream_id)
     v4_mir_build_lower_generic_instances(mir_id, stream_id)
     v4_mir_finalize_lookup_indexes(mir_id)
     v4_mir_build_seal_dyn_facts(mir_id)
@@ -12966,11 +13013,16 @@ task v4_mir_word_plan_path(mir: int, body: int, hir: int, literal: int, piece: i
         }
     } else if v4_mir_global_sig_for_name(mir, name) >= 0 {
         -- A global is mutable: display its current value, never its initializer.
-        if count != 1 { give back v4_mir_word_plan_error(mir, body, root_span, "interpolation field root must be a visible local " + name) }
         value_type = v4_mir_symbol_value_type(mir, name)
-        value = v4_mir_add_rvalue(mir, body, v4_mir_rvalue_use_symbol, name, name, -1, -1, root_span, value_type)
-        -- A word global read is already a fresh owned copy.
-        if value_type == v4_ty_word { give back value }
+        if count == 1 {
+            value = v4_mir_add_rvalue(mir, body, v4_mir_rvalue_use_symbol, name, name, -1, -1, root_span, value_type)
+            -- A word global read is already a fresh owned copy.
+            if value_type == v4_ty_word { give back value }
+        } else {
+            -- A field of a shape global reads through the Global place, as
+            -- `p.x` does outside an interpolation.
+            place = v4_mir_add_place(mir, body, v4_mir_place_global, name, -1, name, -1, root_span, value_type)
+        }
     } else {
         if count != 1 { give back v4_mir_word_plan_error(mir, body, root_span, "interpolation field root must be a visible local " + name) }
         value = v4_mir_word_plan_const_value(mir, body, name, root_span)

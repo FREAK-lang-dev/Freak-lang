@@ -21738,6 +21738,17 @@ def check_v4_build_command() -> None:
          'task ident<T>(x: T) -> T { give back x }\npilot n: int = ident(7)\ntask main() -> int { give back n }\n', "", 7),
         ("bootstrap_global_task_infer",
          'task make() -> int { give back 9 }\npilot n = make()\ntask main() -> int { give back n }\n', "", 9),
+        # V3 infers a root pilot from any initializer: MIR Build lowers the
+        # module init first and types the global from its initializer, so
+        # tasks read the inferred type (tests/suite test_arithmetic shape).
+        ("bootstrap_global_expr_infer",
+         'pilot a = 10\npilot b = a + 2\npilot big = b > 11\npilot g = "Hel" + "lo"\npilot n = g.length()\n'
+         'say "{b} {big} {g} {n}"\ntask main() -> int { give back b + n }\n', "12 true Hello 5\n", 17),
+        # Shape globals whose fields own nothing (tests/suite test_impl).
+        ("bootstrap_shape_global",
+         'shape P {\n x: num\n y: num\n}\nimpl P {\n task sq(self) -> num { give back self.x * self.x + self.y * self.y }\n}\n'
+         'pilot p = P { x: 3, y: 4 }\nsay "x {p.x}"\npilot d = p.sq()\nsay "d {d}"\np.y = 0\n'
+         'task main() -> int {\n p = P { x: 2, y: 1 }\n say "{p.x} {p.y}"\n say p.sq()\n give back 0\n}\n', "x 3\nd 25\n2 1\n5\n", 0),
         ("bootstrap_process_arg_word", 'pilot self_path: word = process::arg(0)\nsay self_path != ""\n', "true\n", 0),
         # Bootstrap word reads share one refcounted handle, so changing a
         # copy must leave the original alone; char_at/substring keep V1's
@@ -21826,7 +21837,9 @@ def check_v4_build_command() -> None:
     for label, source_text, reason, stage in (
         ("const_global", 'pilot counter = 5\nfixed pilot LIMIT: int = counter\ntask main() -> int { give back LIMIT }\n',
          "constant reads a runtime global", "ty"),
-        ("shape_global", 'shape P { x: int }\npilot origin = P { x: 3 }\ntask main() -> int { give back origin.x }\n',
+        # Shape globals are native only while nothing in them owns storage
+        # (Meiya does not track globals); a word field stays refused.
+        ("shape_global", 'shape P { x: int\n name: word }\npilot origin = P { x: 3, name: "o" }\ntask main() -> int { give back origin.x }\n',
          "root pilot type is not supported yet", "mir"),
         ("root_local_annotation", 'if true {\n    pilot x: int = "text"\n    say x\n}\n',
          "local declaration type mismatch", "mir"),
