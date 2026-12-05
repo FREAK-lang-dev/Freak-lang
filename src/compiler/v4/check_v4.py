@@ -19874,6 +19874,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_done_blocks()
     check_v4_native_isekai()
     check_v4_native_foreshadow()
+    check_v4_native_annotations()
 
 
 # V3 parity blockers in native lowering (tier 3, "V3 parity blockers" rows).
@@ -20516,6 +20517,53 @@ def check_v4_native_foreshadow() -> None:
         raise RuntimeError(f"V4 native foreshadow printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     rejections = check_v4_native_rejections(NATIVE_FORESHADOW_REJECTED, "foreshadow")
     print(f"V4 native foreshadow: run=exact rejections={rejections}")
+
+
+# Tier 4 row "annotations carried to codegen where V3 does": V3.5 lowers
+# only @link_name (extern members); examples/annotations_native.fk calls libc
+# abs through it and keeps item annotations on tasks.
+NATIVE_ANNOTATIONS_EXPECTED = "42\n12\n"
+NATIVE_ANNOTATIONS_IR = (
+    re.compile(r"^declare ccc i32 @abs\(i32\)", re.MULTILINE),
+    re.compile(r"call ccc i32 @abs\(i32 %c0\)"),
+)
+NATIVE_ANNOTATIONS_REJECTED = (
+    ("tier4_annotation_link_name_twice", 'extern [C] {\n    @link_name("abs")\n    @link_name("labs")\n    task c_abs(v: std::ffi::c_int) -> std::ffi::c_int\n}\ntask main() { say c_abs(1) }\n',
+     "duplicate link_name attribute"),
+    # V3.5 skips a local binding's annotation; its bible meaning (5.1) is tier 5.
+    ("tier4_annotation_local", "task main() {\n    @protagonist\n    pilot hero = 1\n    say hero\n}\n",
+     "annotations on local bindings are not supported by V4 yet"),
+)
+
+
+def check_v4_native_annotations() -> None:
+    """Tier 4 annotations in codegen: exact run, @link_name symbol in the module, named rejections."""
+    source = V4_ROOT / "examples" / "annotations_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_annotations.exe" if sys.platform == "win32" else "tier4_native_annotations.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native annotations", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native annotations program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native annotations execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_ANNOTATIONS_EXPECTED:
+        raise RuntimeError(f"V4 native annotations printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    module_path = RUNTIME_BUILD_ROOT / "tier4_native_annotations.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 annotations module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the annotations module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    for pattern in NATIVE_ANNOTATIONS_IR:
+        if not pattern.search(module_text):
+            raise RuntimeError(f"V4 annotations module lacks {pattern.pattern}")
+    rejections = check_v4_native_rejections(NATIVE_ANNOTATIONS_REJECTED, "annotations")
+    print(f"V4 native annotations: run=exact link-name=true rejections={rejections}")
 
 
 def check_v4_native_rejections(cases: tuple, label: str) -> int:
