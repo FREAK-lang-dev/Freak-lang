@@ -5,11 +5,15 @@ For each src/compiler/v4/examples/*.fk with a native build, the lane builds
 the host binary and the .wasm with the same V4 compiler, runs both, and
 compares exit status, stdout and stderr byte for byte. A generated program
 adds number formatting edge cases (the platform layer's own %g), and another
-parses numbers through word_to_num (its strtod). Examples the
+parses numbers through word_to_num (its strtod), and a third reads files
+through WASI preopens (fs::read). A C probe linked against the platform
+layer alone checks the host services no V4 std surface reaches yet:
+environment, clocks and randomness. Examples the
 host cannot build are reported and skipped; an example that builds natively
 but not as wasm, or that behaves differently, fails the lane.
 
-Needs clang 18+ with wasm-ld (lld) and Node 20+.
+Needs clang 18+ with wasm-ld (lld) and Node 20+. FREAK_WASM_LANE_SHOW=1
+also prints each passing program's stdout.
 """
 from __future__ import annotations
 
@@ -242,12 +246,87 @@ task main() -> int {
 }
 """
 
+# fs::read through WASI preopens. Both builds run in the same fixture
+# directory with its absolute path as argument 1; the wasm build is granted
+# "." and that absolute directory, so every outcome (contents, a missing
+# file, a directory, bad UTF-8, a path outside the grant) must match.
+FS_READ_SOURCE = """task show(path: word) {
+    check result fs::read(path) {
+        ok(text) -> say "ok " + word_from_int(text.length()) + ": " + text
+        err(reason) -> say "err: " + reason
+    }
+}
+
+task main() -> int {
+    show("fixture.txt")
+    show("./sub/inner.txt")
+    show("sub/../fixture.txt")
+    show("empty.txt")
+    show("missing.txt")
+    show("sub")
+    show("bad_utf8.txt")
+    show("../outside.txt")
+    show("")
+    check result process::arg(1) {
+        ok(dir) -> {
+            show(dir + "/sub/inner.txt")
+            show(dir + "/missing.txt")
+        }
+        err(reason) -> say "no argument: " + reason
+    }
+    check result fs::read("large.txt") {
+        ok(text) -> say "large " + word_from_int(text.length())
+        err(reason) -> say "err: " + reason
+    }
+    give back 0
+}
+"""
+
+# Fixture files for FS_READ_SOURCE. large.txt is 300 KiB so the read loop
+# crosses many host read chunks.
+FS_FIXTURES = {
+    "fixture.txt": b"hello from a preopen\n",
+    "sub/inner.txt": b"inner \xe3\x81\x8a\xe3\x81\xaf\xe3\x82\x88\xe3\x81\x86",
+    "empty.txt": b"",
+    "bad_utf8.txt": b"bad \xff byte",
+    "large.txt": b"0123456789abcdef" * (300 * 64),
+}
+
 # Generated programs, with the root mode each one is compiled in.
 GENERATED_SOURCES = {
     "wasm_num_format": "strict",
     "wasm_word_to_num": "bootstrap",
     "wasm_ptrsize_task_value": "strict",
+    "wasm_fs_read": "strict",
 }
+
+# The platform-layer probe (src/compiler/v4/wasm/pal_probe.c), its pinned
+# environment and its expected output. Clock and entropy lines print ok/bad,
+# so the transcript is deterministic; errno values are WASI's (EINVAL 28,
+# EIO 29, ENOENT 44, ENOTCAPABLE 76). {dir} is the fixture directory.
+PAL_PROBE = V4_ROOT / "wasm" / "pal_probe.c"
+PAL_PROBE_ENV = ("FREAK_PROBE=hai", "FREAK_PROBE_EMPTY=")
+PAL_PROBE_EXPECTED = """env FREAK_PROBE: hai
+env FREAK_PROBE_EMPTY: 
+env FREAK_PROBE_MISSING: (unset)
+env FREAK_PROBE=: (unset)
+env FREAK_PROB: (unset)
+monotonic: ok
+realtime: ok
+bad clock: -1 errno 28
+entropy: ok
+entropy 257: -1 errno 29
+read fixture.txt: 21 bytes eof=1 error=0 "hello from a preopen
+"
+read ./sub/inner.txt: 18 bytes eof=1 error=0 "inner \u304a\u306f\u3088\u3046"
+open missing.txt: errno 44
+open ../outside.txt: errno 76
+open /nowhere/file.txt: errno 76
+read {dir}/fixture.txt: 21 bytes eof=1 error=0 "hello from a preopen
+"
+dir: fd=ok regular=0 dir=1
+write mode: -1 errno 28
+"""
 
 # Number formatting the platform layer must print exactly like glibc %g:
 # rounding ties, exponent switches, denormals, huge values and signed zero.
@@ -297,8 +376,40 @@ NUM_FORMAT_SOURCE = """task main() -> int {
 """
 
 
-def run(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
-    return subprocess.run(command, capture_output=True, timeout=timeout)
+def run(command: list[str], timeout: int = 60, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(command, capture_output=True, timeout=timeout, cwd=cwd)
+
+
+def write_fixture(work: Path) -> Path:
+    fixture = work / "fs_fixture"
+    for name, data in FS_FIXTURES.items():
+        (fixture / name).parent.mkdir(parents=True, exist_ok=True)
+        (fixture / name).write_bytes(data)
+    return fixture
+
+
+def probe_case(clang: str, node: list[str], objects: list[Path], work: Path, fixture: Path) -> dict:
+    """Link the platform-layer probe alone and check its transcript."""
+    case = {"name": "wasm_pal_probe"}
+    probe_object = work / "pal_probe.o"
+    probe_wasm = work / "pal_probe.wasm"
+    pal = [path for path in objects if path.name == "freak_v4_pal_wasi.o"]
+    try:
+        wasm_target.compile_c(clang, PAL_PROBE, probe_object, "wasm probe compile")
+        wasm_target._run(wasm_target.link_command(clang, probe_object, pal, probe_wasm), "wasm probe link")
+    except RuntimeError as exc:
+        case["fail"] = str(exc).strip()[-2000:]
+        return case
+    grants = ["--dir", ".", "--dir", str(fixture)]
+    for pair in PAL_PROBE_ENV:
+        grants += ["--env", pair]
+    result = run([*node, *grants, str(probe_wasm), str(fixture / "fixture.txt")], cwd=fixture)
+    expected = PAL_PROBE_EXPECTED.replace("{dir}", str(fixture)).encode()
+    case["native"] = (result.returncode, result.stdout, result.stderr)
+    case["bytes"] = probe_wasm.stat().st_size
+    if (result.returncode, result.stdout, result.stderr) != (0, expected, b""):
+        case["fail"] = f"exit={result.returncode} stdout={result.stdout[-1200:]!r} stderr={result.stderr[-400:]!r}"
+    return case
 
 
 def node_command() -> list[str]:
@@ -369,11 +480,14 @@ def fence_case(compiler: Path, name: str, source_text: str, reason: str, work: P
     return case
 
 
-def compare(case: dict, node: list[str]) -> dict:
+def compare(case: dict, node: list[str], fixture: Path | None = None) -> dict:
     if "skip" in case or "fail" in case or "fenced" in case:
         return case
-    native = run([str(case["native_bin"])])
-    wasm = run([*node, str(case["wasm"])])
+    cwd, args, grants = None, [], []
+    if case["name"] == "wasm_fs_read":
+        cwd, args, grants = fixture, [str(fixture)], ["--dir", ".", "--dir", str(fixture)]
+    native = run([str(case["native_bin"]), *args], cwd=cwd)
+    wasm = run([*node, *grants, str(case["wasm"]), *args], cwd=cwd)
     expected_stdout = native.stdout
     for line, native_text, wasm_text in WASM_TARGET_LINES.get(case["name"], []):
         lines = expected_stdout.split(b"\n")
@@ -399,7 +513,7 @@ def compare(case: dict, node: list[str]) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("examples", nargs="*", help="example stems to run (default: all)")
+    parser.add_argument("examples", nargs="*", help="example or generated program stems to run (default: all)")
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 2))
     args = parser.parse_args(argv)
     clang = shutil.which("clang")
@@ -419,18 +533,23 @@ def main(argv: list[str] | None = None) -> int:
         wanted = set(args.examples)
         sources = [path for path in sources if path.stem in wanted]
     check_v4.RUNTIME_BUILD_ROOT.mkdir(parents=True, exist_ok=True)
-    wasm_target.runtime_objects(clang, check_v4.RUNTIME_BUILD_ROOT / "wasm_runtime")
+    objects = wasm_target.runtime_objects(clang, check_v4.RUNTIME_BUILD_ROOT / "wasm_runtime")
     with tempfile.TemporaryDirectory(prefix="freak-v4-wasm-", dir=check_v4.RUNTIME_BUILD_ROOT) as temporary:
         work = Path(temporary)
-        if not args.examples:
-            for name, text in (("wasm_num_format", NUM_FORMAT_SOURCE), ("wasm_word_to_num", WORD_TO_NUM_SOURCE),
-                               ("wasm_ptrsize_task_value", PTRSIZE_TASK_VALUE_SOURCE)):
-                generated = work / (name + ".fk")
-                generated.write_text(text, encoding="utf-8")
-                sources.append(generated)
+        fixture = write_fixture(work)
+        for name, text in (("wasm_num_format", NUM_FORMAT_SOURCE), ("wasm_word_to_num", WORD_TO_NUM_SOURCE),
+                           ("wasm_ptrsize_task_value", PTRSIZE_TASK_VALUE_SOURCE),
+                           ("wasm_fs_read", FS_READ_SOURCE)):
+            if args.examples and name not in args.examples:
+                continue
+            generated = work / (name + ".fk")
+            generated.write_text(text, encoding="utf-8")
+            sources.append(generated)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             built = list(pool.map(lambda source: build_case(compiler, clang, source, work), sources))
-            results = list(pool.map(lambda case: compare(case, node), built))
+            results = list(pool.map(lambda case: compare(case, node, fixture), built))
+            if not args.examples or "wasm_pal_probe" in args.examples:
+                results.append(probe_case(clang, node, objects, work, fixture))
             if not args.examples:
                 results += list(pool.map(lambda item: fence_case(compiler, item[0], *item[1], work),
                                          WASM_FENCE_SOURCES.items()))
@@ -442,6 +561,8 @@ def main(argv: list[str] | None = None) -> int:
     for case in passed:
         rc, out, err = case["native"]
         print(f"  same  {case['name']}: exit={rc} stdout={len(out)}B stderr={len(err)}B wasm={case['bytes']}B")
+        if os.environ.get("FREAK_WASM_LANE_SHOW"):
+            print(out.decode(errors="replace"))
     for case in fenced:
         print(f"  fence {case['name']}: {case['fenced']}")
     for case in skipped:
