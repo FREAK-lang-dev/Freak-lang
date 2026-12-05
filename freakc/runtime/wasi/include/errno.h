@@ -5,3 +5,6 @@ extern int freak_pal_errno;
 #define ENOENT 44
 #define EIO 29
 #define ENOMEM 48
+#define EINVAL 28
+#define EOVERFLOW 61
+#define ENOTCAPABLE 76

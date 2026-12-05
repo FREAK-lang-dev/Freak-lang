@@ -108,6 +108,12 @@ def _run(command: list[str], label: str) -> None:
         raise RuntimeError(f"{label} failed:\n{' '.join(command)}\n{result.stdout}{result.stderr}")
 
 
+def compile_c(clang: str, source: Path, output: Path, label: str) -> None:
+    """Compile one C file freestanding against the wasm platform headers."""
+    include = ["-isystem", str(WASI_ROOT / "include"), f"-I{RUNTIME_ROOT}"]
+    _run([clang, *C_FLAGS, *include, "-c", str(source), "-o", str(output)], label)
+
+
 def runtime_objects(clang: str, cache_root: Path) -> list[Path]:
     """Compile (or reuse) the wasm runtime objects for this clang."""
     generated = extracted_source()
@@ -130,12 +136,9 @@ def runtime_objects(clang: str, cache_root: Path) -> list[Path]:
     staging.mkdir(parents=True)
     core = staging / "freak_v4_wasm_core.c"
     core.write_text(generated, encoding="utf-8")
-    include = ["-isystem", str(WASI_ROOT / "include"), f"-I{RUNTIME_ROOT}"]
     for (name, _), obj in zip(sources, names):
-        _run([clang, *C_FLAGS, *include, "-c", str(RUNTIME_ROOT / name), "-o", str(staging / obj)],
-             f"wasm runtime compile {name}")
-    _run([clang, *C_FLAGS, *include, "-c", str(core), "-o", str(staging / "freak_v4_wasm_core.o")],
-         "wasm runtime compile (extracted V3 parts)")
+        compile_c(clang, RUNTIME_ROOT / name, staging / obj, f"wasm runtime compile {name}")
+    compile_c(clang, core, staging / "freak_v4_wasm_core.o", "wasm runtime compile (extracted V3 parts)")
     if out.exists():
         shutil.rmtree(staging, ignore_errors=True)
     else:

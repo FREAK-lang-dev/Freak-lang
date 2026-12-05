@@ -13,12 +13,18 @@
  * drop buffered output, and %g prints the correctly rounded shortest form
  * (six significant digits, round-half-even on the exact binary value).
  *
- * Files are not wired to WASI preopens yet: every open fails, so fs::read
- * reports an error instead of trapping. The std host split (W4) adds them. */
+ * Files go through WASI preopens (the directories the host grants, such as
+ * wasmtime --dir or the Node runner's --dir): a path resolves against the
+ * preopen with the longest matching prefix, a relative path against the "."
+ * preopen. A path no preopen covers fails with ENOTCAPABLE, so fs::read
+ * reports an error instead of trapping. Files open for reading only, the one
+ * mode the V4 runtime uses. getenv reads the WASI environment, clock_gettime
+ * and time read WASI clocks, and getentropy reads random_get (Web lane W4). */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <limits.h>
 #include "include/stdio.h"
 #include "include/stdlib.h"
 #include "include/string.h"
@@ -26,6 +32,7 @@
 #include "include/unistd.h"
 #include "include/errno.h"
 #include "include/sys/stat.h"
+#include "include/time.h"
 
 typedef struct { const void *buf; size_t len; } freak_pal_ciovec;
 #define FREAK_WASI(name) __attribute__((import_module("wasi_snapshot_preview1"), import_name(#name)))
@@ -33,6 +40,27 @@ FREAK_WASI(fd_write) int freak_wasi_fd_write(int fd, const freak_pal_ciovec *iov
 FREAK_WASI(proc_exit) _Noreturn void freak_wasi_proc_exit(int code);
 FREAK_WASI(args_sizes_get) int freak_wasi_args_sizes_get(size_t *argc, size_t *bytes);
 FREAK_WASI(args_get) int freak_wasi_args_get(char **argv, char *buffer);
+FREAK_WASI(environ_sizes_get) int freak_wasi_environ_sizes_get(size_t *count, size_t *bytes);
+FREAK_WASI(environ_get) int freak_wasi_environ_get(char **environ, char *buffer);
+FREAK_WASI(clock_time_get) int freak_wasi_clock_time_get(uint32_t clock, uint64_t precision, uint64_t *time);
+FREAK_WASI(random_get) int freak_wasi_random_get(void *buf, size_t len);
+typedef struct { uint8_t tag; uint32_t name_len; } freak_pal_prestat;
+typedef struct { uint8_t filetype; uint16_t flags; uint64_t rights_base, rights_inheriting; } freak_pal_fdstat;
+typedef struct { uint64_t dev, ino; uint8_t filetype; uint64_t nlink, size, atim, mtim, ctim; } freak_pal_filestat;
+typedef struct { void *buf; size_t len; } freak_pal_iovec;
+_Static_assert(sizeof(freak_pal_prestat) == 8, "WASI prestat layout");
+_Static_assert(sizeof(freak_pal_fdstat) == 24, "WASI fdstat layout");
+_Static_assert(sizeof(freak_pal_filestat) == 64 && offsetof(freak_pal_filestat, size) == 32, "WASI filestat layout");
+FREAK_WASI(fd_prestat_get) int freak_wasi_fd_prestat_get(int fd, freak_pal_prestat *out);
+FREAK_WASI(fd_prestat_dir_name) int freak_wasi_fd_prestat_dir_name(int fd, char *path, size_t len);
+FREAK_WASI(fd_fdstat_get) int freak_wasi_fd_fdstat_get(int fd, freak_pal_fdstat *out);
+FREAK_WASI(fd_filestat_get) int freak_wasi_fd_filestat_get(int fd, freak_pal_filestat *out);
+FREAK_WASI(path_open) int freak_wasi_path_open(int dirfd, uint32_t lookup, const char *path, size_t path_len,
+                                               uint32_t oflags, uint64_t rights_base, uint64_t rights_inheriting,
+                                               uint32_t fdflags, int *fd);
+FREAK_WASI(fd_read) int freak_wasi_fd_read(int fd, const freak_pal_iovec *iovs, size_t count, size_t *nread);
+FREAK_WASI(fd_seek) int freak_wasi_fd_seek(int fd, int64_t offset, uint32_t whence, uint64_t *position);
+FREAK_WASI(fd_close) int freak_wasi_fd_close(int fd);
 
 int freak_pal_errno;
 
@@ -194,15 +222,19 @@ char *strdup(const char *s) {
 
 /* ---- output ------------------------------------------------------------ */
 
+/* Output streams buffer in place; streams from fdopen/fopen read straight
+   through fd_read, unbuffered, and carry their own error and end flags. */
 struct FILE {
     int fd;
     bool buffered;
+    bool failed;
+    bool at_end;
     size_t used;
     char buffer[4096];
 };
-static FILE freak_pal_out_file = {1, true, 0, {0}};
-static FILE freak_pal_err_file = {2, false, 0, {0}};
-static FILE freak_pal_in_file = {0, false, 0, {0}};
+static FILE freak_pal_out_file = {1, true, false, false, 0, {0}};
+static FILE freak_pal_err_file = {2, false, false, false, 0, {0}};
+static FILE freak_pal_in_file = {0, false, false, false, 0, {0}};
 FILE *freak_pal_stdout = &freak_pal_out_file;
 FILE *freak_pal_stderr = &freak_pal_err_file;
 FILE *freak_pal_stdin = &freak_pal_in_file;
@@ -813,9 +845,72 @@ double strtod(const char *s, char **end) {
     return freak_pal_round(sign, q, exp2, num.used != 0);
 }
 
+/* The WASI environment, read once on first use: "NAME=value" strings. */
+static char **freak_pal_environ;
+static size_t freak_pal_environ_count;
+static bool freak_pal_environ_loaded;
+
 char *getenv(const char *name) {
-    (void)name;
+    if (!freak_pal_environ_loaded) {
+        freak_pal_environ_loaded = true;
+        size_t count = 0, bytes = 0;
+        if (freak_wasi_environ_sizes_get(&count, &bytes) == 0 && count) {
+            char **list = malloc((count + 1) * sizeof(char *));
+            char *strings = malloc(bytes ? bytes : 1);
+            if (list && strings && freak_wasi_environ_get(list, strings) == 0) {
+                freak_pal_environ = list;
+                freak_pal_environ_count = count;
+            } else {
+                free(list);
+                free(strings);
+            }
+        }
+    }
+    size_t length = strlen(name);
+    if (!length) return NULL;
+    for (size_t i = 0; i < length; i++) if (name[i] == '=') return NULL;
+    for (size_t i = 0; i < freak_pal_environ_count; i++) {
+        const char *entry = freak_pal_environ[i];
+        if (strncmp(entry, name, length) == 0 && entry[length] == '=') return (char *)entry + length + 1;
+    }
     return NULL;
+}
+
+/* ---- clocks and randomness --------------------------------------------- */
+
+int clock_gettime(clockid_t clock, struct timespec *out) {
+    uint64_t ns = 0;
+    int code = freak_wasi_clock_time_get((uint32_t)clock, 1, &ns);
+    if (code != 0) {
+        freak_pal_errno = code;
+        return -1;
+    }
+    out->tv_sec = (time_t)(ns / 1000000000u);
+    out->tv_nsec = (long)(ns % 1000000000u);
+    return 0;
+}
+
+time_t time(time_t *out) {
+    struct timespec now;
+    time_t seconds = clock_gettime(CLOCK_REALTIME, &now) == 0 ? now.tv_sec : (time_t)-1;
+    if (out) *out = seconds;
+    return seconds;
+}
+
+/* POSIX caps one getentropy call at 256 bytes (GETENTROPY_MAX) and fails
+   larger requests with EIO; glibc and wasi-libc do the same. */
+#define FREAK_PAL_GETENTROPY_MAX 256
+int getentropy(void *buf, size_t len) {
+    if (len > FREAK_PAL_GETENTROPY_MAX) {
+        freak_pal_errno = EIO;
+        return -1;
+    }
+    int code = len ? freak_wasi_random_get(buf, len) : 0;
+    if (code != 0) {
+        freak_pal_errno = code;
+        return -1;
+    }
+    return 0;
 }
 
 /* ---- process ----------------------------------------------------------- */
@@ -853,44 +948,244 @@ __attribute__((export_name("_start"))) void _start(void) {
     exit(freak_pal_user_main((int)argc, argv));
 }
 
-/* ---- files: no preopens yet, so every open fails cleanly --------------- */
+/* ---- files: WASI preopens --------------------------------------------- */
+
+/* WASI filetype and rights bits (wasi_snapshot_preview1). */
+#define FREAK_WASI_FILETYPE_DIRECTORY 3
+#define FREAK_WASI_FILETYPE_REGULAR_FILE 4
+#define FREAK_WASI_LOOKUP_SYMLINK_FOLLOW 1
+#define FREAK_WASI_PREOPEN_DIR 0
+/* fd_datasync, fd_write, fd_allocate, fd_filestat_set_size. */
+#define FREAK_WASI_WRITE_RIGHTS ((1ull << 0) | (1ull << 6) | (1ull << 8) | (1ull << 22))
+
+typedef struct { int fd; char *name; size_t length; } freak_pal_preopen;
+static freak_pal_preopen *freak_pal_preopens;
+static size_t freak_pal_preopen_count;
+static bool freak_pal_preopens_loaded;
+
+/* Hosts number preopened directories from fd 3 up with no gaps. Names are
+   kept without "./" prefixes or trailing slashes, so "." becomes "". */
+static void freak_pal_load_preopens(void) {
+    if (freak_pal_preopens_loaded) return;
+    freak_pal_preopens_loaded = true;
+    for (int fd = 3;; fd++) {
+        freak_pal_prestat stat;
+        if (freak_wasi_fd_prestat_get(fd, &stat) != 0) break;
+        if (stat.tag != FREAK_WASI_PREOPEN_DIR) continue;
+        char *name = malloc((size_t)stat.name_len + 1);
+        freak_pal_preopen *grown = realloc(freak_pal_preopens, (freak_pal_preopen_count + 1) * sizeof *grown);
+        if (!name || !grown) {
+            free(name);
+            if (grown) freak_pal_preopens = grown;
+            break;
+        }
+        freak_pal_preopens = grown;
+        if (freak_wasi_fd_prestat_dir_name(fd, name, stat.name_len) != 0) {
+            free(name);
+            continue;
+        }
+        size_t length = stat.name_len;
+        while (length && name[length - 1] == '\0') length--;
+        while (length > 1 && name[length - 1] == '/') length--;
+        char *start = name;
+        while (length >= 2 && start[0] == '.' && start[1] == '/') { start += 2; length -= 2; }
+        if (length == 1 && start[0] == '.') length = 0;
+        memmove(name, start, length);
+        name[length] = '\0';
+        freak_pal_preopens[freak_pal_preopen_count++] = (freak_pal_preopen){fd, name, length};
+    }
+}
+
+/* The preopen whose name is the longest whole-component prefix of path, and
+   the rest of the path below it ("." for the directory itself). Absolute
+   paths only match absolute preopens and relative paths relative ones. */
+static int freak_pal_resolve(const char *path, const char **rest) {
+    while (path[0] == '.' && path[1] == '/') {
+        path += 2;
+        while (*path == '/') path++;
+    }
+    if (path[0] == '.' && path[1] == '\0') path++;
+    bool absolute = path[0] == '/';
+    int best = -1;
+    size_t best_length = 0;
+    for (size_t i = 0; i < freak_pal_preopen_count; i++) {
+        const freak_pal_preopen *p = &freak_pal_preopens[i];
+        if ((p->length && p->name[0] == '/') != absolute) continue;
+        size_t n = p->length;
+        bool matches;
+        if (n == 0 || (n == 1 && p->name[0] == '/')) matches = true; /* "." or "/" */
+        else matches = strncmp(path, p->name, n) == 0 && (path[n] == '/' || path[n] == '\0');
+        if (matches && (best < 0 || n > best_length)) {
+            best = p->fd;
+            best_length = n;
+        }
+    }
+    if (best < 0) return -1;
+    const char *below = path + best_length;
+    while (*below == '/') below++;
+    *rest = *below ? below : ".";
+    return best;
+}
 
 int open(const char *path, int flags, ...) {
-    (void)path;
-    (void)flags;
-    freak_pal_errno = ENOENT;
-    return -1;
+    if ((flags & 3) != O_RDONLY) {
+        freak_pal_errno = EINVAL;
+        return -1;
+    }
+    freak_pal_load_preopens();
+    const char *rest = NULL;
+    int dir = freak_pal_resolve(path, &rest);
+    if (dir < 0) {
+        freak_pal_errno = ENOTCAPABLE;
+        return -1;
+    }
+    /* Ask for every right the directory passes on except the writing ones,
+       as wasi-libc does for O_RDONLY: hosts open a file for writing when
+       they are asked for, and a directory then fails with EISDIR. */
+    freak_pal_fdstat dir_stat;
+    int code = freak_wasi_fd_fdstat_get(dir, &dir_stat);
+    int fd = -1;
+    if (code == 0)
+        code = freak_wasi_path_open(dir, FREAK_WASI_LOOKUP_SYMLINK_FOLLOW, rest, strlen(rest), 0,
+                                    dir_stat.rights_inheriting & ~FREAK_WASI_WRITE_RIGHTS,
+                                    dir_stat.rights_inheriting, 0, &fd);
+    if (code != 0) {
+        freak_pal_errno = code;
+        return -1;
+    }
+    return fd;
 }
 
 ssize_t read(int fd, void *buf, size_t n) {
-    (void)fd;
-    (void)buf;
-    (void)n;
-    freak_pal_errno = EIO;
-    return -1;
+    freak_pal_iovec vec = {buf, n};
+    size_t got = 0;
+    int code = freak_wasi_fd_read(fd, &vec, 1, &got);
+    if (code != 0) {
+        freak_pal_errno = code;
+        return -1;
+    }
+    return (ssize_t)got;
 }
 
 int close(int fd) {
-    (void)fd;
+    int code = freak_wasi_fd_close(fd);
+    if (code != 0) {
+        freak_pal_errno = code;
+        return -1;
+    }
     return 0;
 }
 
 int fstat(int fd, struct stat *st) {
-    (void)fd;
-    (void)st;
-    freak_pal_errno = EIO;
-    return -1;
+    freak_pal_filestat info;
+    int code = freak_wasi_fd_filestat_get(fd, &info);
+    if (code != 0) {
+        freak_pal_errno = code;
+        return -1;
+    }
+    st->st_size = info.size > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)info.size;
+    st->st_mode = info.filetype == FREAK_WASI_FILETYPE_REGULAR_FILE ? S_IFREG
+                : info.filetype == FREAK_WASI_FILETYPE_DIRECTORY ? S_IFDIR : 0;
+    return 0;
 }
 
-FILE *fdopen(int fd, const char *mode) { (void)fd; (void)mode; return NULL; }
-FILE *fopen(const char *path, const char *mode) { (void)path; (void)mode; freak_pal_errno = ENOENT; return NULL; }
-size_t fread(void *b, size_t s, size_t n, FILE *f) { (void)b; (void)s; (void)n; (void)f; return 0; }
-int fclose(FILE *f) { (void)f; return 0; }
-int ferror(FILE *f) { (void)f; return 1; }
-int feof(FILE *f) { (void)f; return 1; }
-int fseek(FILE *f, long offset, int whence) { (void)f; (void)offset; (void)whence; return -1; }
-long ftell(FILE *f) { (void)f; return -1; }
-int fgetc(FILE *f) { (void)f; return EOF; }
+static bool freak_pal_read_mode(const char *mode) {
+    return mode && mode[0] == 'r' && (mode[1] == '\0' || (mode[1] == 'b' && mode[2] == '\0'));
+}
+
+FILE *fdopen(int fd, const char *mode) {
+    if (fd < 0 || !freak_pal_read_mode(mode)) {
+        freak_pal_errno = EINVAL;
+        return NULL;
+    }
+    FILE *f = malloc(sizeof *f);
+    if (!f) {
+        freak_pal_errno = ENOMEM;
+        return NULL;
+    }
+    f->fd = fd;
+    f->buffered = false;
+    f->failed = false;
+    f->at_end = false;
+    f->used = 0;
+    return f;
+}
+
+FILE *fopen(const char *path, const char *mode) {
+    if (!freak_pal_read_mode(mode)) {
+        freak_pal_errno = EINVAL;
+        return NULL;
+    }
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NULL;
+    FILE *f = fdopen(fd, mode);
+    if (!f) close(fd);
+    return f;
+}
+
+size_t fread(void *b, size_t s, size_t n, FILE *f) {
+    if (!s || !n) return 0;
+    if (n > SIZE_MAX / s) {
+        f->failed = true;
+        return 0;
+    }
+    size_t want = s * n, got = 0;
+    while (got < want) {
+        ssize_t step = read(f->fd, (char *)b + got, want - got);
+        if (step < 0) {
+            if (freak_pal_errno == EINTR) continue;
+            f->failed = true;
+            break;
+        }
+        if (step == 0) {
+            f->at_end = true;
+            break;
+        }
+        got += (size_t)step;
+    }
+    return got / s;
+}
+
+int fgetc(FILE *f) {
+    unsigned char c;
+    return fread(&c, 1, 1, f) == 1 ? c : EOF;
+}
+
+int fseek(FILE *f, long offset, int whence) {
+    if (f->buffered) fflush(f);
+    uint64_t position = 0;
+    int code = freak_wasi_fd_seek(f->fd, offset, (uint32_t)whence, &position);
+    if (code != 0) {
+        freak_pal_errno = code;
+        return -1;
+    }
+    f->at_end = false;
+    return 0;
+}
+
+long ftell(FILE *f) {
+    uint64_t position = 0;
+    int code = freak_wasi_fd_seek(f->fd, 0, SEEK_CUR, &position);
+    if (code != 0) {
+        freak_pal_errno = code;
+        return -1;
+    }
+    if (position > (uint64_t)LONG_MAX) {
+        freak_pal_errno = EOVERFLOW;
+        return -1;
+    }
+    return (long)(position + (f->buffered ? f->used : 0));
+}
+
+int ferror(FILE *f) { return f->failed; }
+int feof(FILE *f) { return f->at_end; }
+
+int fclose(FILE *f) {
+    if (f == freak_pal_stdout || f == freak_pal_stderr || f == freak_pal_stdin) return fflush(f);
+    int result = close(f->fd);
+    free(f);
+    return result;
+}
 
 /* ---- compiler-rt ------------------------------------------------------- */
 

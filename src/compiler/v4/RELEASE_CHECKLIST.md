@@ -627,7 +627,7 @@ Milestone 1 (pre-1.0):
 
 Milestone 2, gated on tier 4 std, V4 Hangar loading and kamishibai on V4:
 
-- [ ] **M** W4 std host split: WASI preopens for `std::fs`, clocks, random, environment
+- [ ] **M** W4 std host split: WASI preopens for `std::fs`, clocks, random, environment. Runtime half done: the wasm platform layer reads files through preopens (`fs::read` matches native in the parity lane), and has `getenv`, `clock_gettime`/`time` and `getentropy` over WASI (pinned by the platform probe). Left: the `std::fs`/time/random/env surfaces themselves, with tier 4 std.
 - [ ] **L** W5 JS bridge: `extern [js]` imports, `@export`, pointer-sized aliases with a target-width carrier in the C call plan and callbacks
 - [ ] **L** W6 kaze (client-side kamishibai)
 - [ ] **L** W7 musubi (hybrid server plus client)

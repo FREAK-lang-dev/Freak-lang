@@ -1155,16 +1155,22 @@ node --no-warnings src/compiler/v4/wasm/run_wasi.mjs hello.wasm
 ```
 
 The module links the V4 core runtime with `freakc/runtime/wasi`, a
-freestanding platform layer over four WASI preview 1 imports (`fd_write`,
-`proc_exit`, `args_sizes_get`, `args_get`): a size-class allocator on linear
+freestanding platform layer over WASI preview 1 imports: a size-class allocator on linear
 memory, stdio with buffered stdout and a printf subset whose `%g` is exact
 (round-half-even on the binary value, like glibc), a correctly rounded
 decimal and hexadecimal `strtod` (for bootstrap `word_to_num`), `exit`/`atexit`, and
 argument setup from `_start`. No wasi-libc or sysroot is involved; the
 headers in `wasi/include` rename every libc function except the allocator
 and `mem*` to `freak_pal_*`, so a FREAK `task open` cannot replace the
-runtime's own file calls. Files are not wired to preopens yet: `fs::read`
-reports an error. The parts of the V3 runtime that V4 code still calls (the
+runtime's own file calls. Files go through WASI preopens (W4 runtime
+half): a path resolves against the granted directory with the longest
+matching prefix, a relative path against the `.` grant, and a path no grant
+covers fails like a missing file, so `fs::read` behaves as it does natively
+inside the grant. Files open read-only, the one mode the V4 runtime uses.
+`getenv`, `clock_gettime`/`time` and `getentropy` read the WASI environment,
+clocks and `random_get`; no V4 std surface reaches them yet (tier 4 std).
+`run_wasi.mjs` grants nothing by default: `--dir PATH[::GUEST]` preopens a
+directory and `--env NAME=VALUE` sets a variable. The parts of the V3 runtime that V4 code still calls (the
 owned-word registry, byte words, `freak_word_to_int`, `freak_word_to_num`, Shared boxes) are
 extracted from `freak_runtime.c` and `freak_llvm_runtime.c` at build time by
 `wasm_target.py`, so they cannot drift from the native copies, and the
@@ -1174,7 +1180,9 @@ signature disagrees with the runtime fails to link instead of trapping.
 
 `tests/v4_wasm_parity.py` (CI job "V4 wasm") builds every example natively
 and as wasm and requires the same exit status, stdout and stderr under Node,
-plus generated number-formatting, `word_to_num` (decimal and hex) and FREAK task value programs; `indirect_calls` and
+plus generated number-formatting, `word_to_num` (decimal and hex), FREAK task value and `fs::read`-through-preopens programs (the last run in a
+fixture directory, granted `.` and its absolute path), and a C probe linked against the platform layer alone that pins the
+environment, clock, entropy and file behaviour; `indirect_calls` and
 `literal_say` are pinned fences (ssize_t callbacks, runtime helpers declared
 as `c_isize`), and nine compile-only programs pin the function pointer, user alias, raw pointee, shape field, layout query (`size_of`/`align_of` of `c_size`/`c_isize` and of a shape holding one) and duplicate `@link_name` (`c_isize` vs `c_size`, one symbol) fences; a pinned output line covers the one
 right difference, `size_of` of a pointer in `raw_alloc_native`. The layout and ABI oracles ask Clang about wasm32 on every
