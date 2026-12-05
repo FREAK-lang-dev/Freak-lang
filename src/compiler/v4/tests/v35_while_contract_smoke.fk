@@ -476,15 +476,18 @@ task v35_while_contract_run(mode: int) -> void {
         pilot restored = v4_codegen_llvm_lower_owned_mir(0, mir)
         v35_while_contract_assert(v4_codegen_llvm_native_module_error(restored) == "" and v4_codegen_llvm_module_text(restored, v4_target_spec_new("x86_64-unknown-linux-gnu")) == module, "native name module exact after restore")
     }
+    -- A read of a folded int root constant is its literal in MIR (tier 3
+    -- layout queries in constants row), so the keyword-cased constant
+    -- builds natively and stays exact across a snapshot restore.
     if mode == 58 or mode == 59 {
         pilot emitted = v4_codegen_llvm_lower_owned_mir(0, mir)
-        pilot error = v4_codegen_llvm_native_module_error(emitted)
         pilot target = v4_target_spec_new("x86_64-unknown-linux-gnu")
-        v35_while_contract_assert(error != "" and v4_codegen_llvm_module_text(emitted, target) == "", "scalar global native boundary remains conservative")
-        v35_while_contract_assert(v4_mir_snapshot_restore_component(snapshot).starts_with("mir-snapshot-restore ok=1"), "global boundary snapshot restore")
+        pilot module = v4_codegen_llvm_module_text(emitted, target)
+        v35_while_contract_assert(v4_codegen_llvm_native_module_error(emitted) == "" and module != "", "folded root constant read is native")
+        v35_while_contract_assert(v4_mir_snapshot_restore_component(snapshot).starts_with("mir-snapshot-restore ok=1"), "root constant snapshot restore")
         pilot restored = v4_codegen_llvm_lower_owned_mir(0, mir)
-        v35_while_contract_assert(v4_codegen_llvm_native_module_error(restored) == error and v4_codegen_llvm_module_text(restored, target) == "", "scalar global native boundary exact after restore")
-        say "v35-while-contract case=" + word_from_int(mode) + " frontend=true positive=0 inverted=0 restore=true native-boundary=scalar-global module=false"
+        v35_while_contract_assert(v4_codegen_llvm_native_module_error(restored) == "" and v4_codegen_llvm_module_text(restored, target) == module, "root constant module exact after restore")
+        say "v35-while-contract case=" + word_from_int(mode) + " frontend=true positive=0 inverted=0 restore=true root-constant=literal module=true"
         give back
     }
     if mode == 80 or mode == 81 {

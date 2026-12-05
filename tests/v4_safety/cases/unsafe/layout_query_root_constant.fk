@@ -1,10 +1,10 @@
--- TY constants are target independent, so a root constant refuses a layout
--- query by name.
+-- A root constant is one value on every target, so a pointer-sized layout
+-- query is refused by name there (it folds per target in a task body).
 -- bible: 7.18
 -- expect: reject ty
--- error: layout queries in constant expressions are not yet supported
+-- error: constant layout query differs between targets
 
-fixed pilot N = size_of<int>()
+fixed pilot N = size_of<*int>()
 
 task main() -> int {
     give back 0

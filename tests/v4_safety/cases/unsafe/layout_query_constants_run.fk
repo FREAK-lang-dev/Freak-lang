@@ -1,0 +1,19 @@
+-- Layout queries that every target answers alike fold in root constants,
+-- array lengths and repeat counts, and constant reads are their values.
+-- bible: 7.18
+-- expect: run
+-- exit: 28
+
+shape Cell { tag: tiny, value: int }
+
+fixed pilot CELL = size_of<Cell>()
+fixed pilot ALIGN = align_of<(tiny, int)>()
+
+task main() -> int {
+    pilot bytes: [tiny; size_of<int>()] = [1t; 8]
+    pilot fill = [2; CELL]
+    if bytes[7] == 1t {
+        give back fill[CELL - 1] + CELL + ALIGN + 2
+    }
+    give back 0
+}

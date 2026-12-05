@@ -1780,10 +1780,20 @@ The std::mem names are builtins wherever the program declares none of its own.
 A type argument keeps its spelled surface for the C width fence
 (`size_of<c_int>()` is refused by name, not answered with the int width), its
 array lengths must be non-negative constants, a packed `@layout` shape is refused
-by name (native records ignore packing), and a layout query in a constant
-context (root `fixed pilot`, array lengths, repeat counts) is refused as
-`layout queries in constant expressions are not yet supported`: TY constants
-are target independent and the query folds per target.
+by name (native records ignore packing). In a constant context (root
+`fixed pilot`, array lengths, repeat counts) TY folds `size_of<T>()` and
+`align_of<T>()` itself (`examples/layout_consts_native.fk`): a V4 constant
+has one value on every target, so TY lays `T` out on every registered
+`freak_target` with the same carrier and C struct rules as codegen's layout
+notes and folds only when all agree (`size_of<Cell>()` is 24 everywhere). A
+value that differs between targets (anything holding a raw pointer, 4 bytes
+on wasm32) is refused by name (`constant layout query differs between
+targets: ...`), as are types that are not layout types, C width aliases and
+packed shapes; in a task body the same query still folds per target. A read
+of a root `fixed pilot` whose value TY folds, an int, uint or tiny constant
+(layout queries included) or a `true`/`false` constant, lowers in MIR to that
+literal, so native code reads constants without storage; other constant
+types are still refused at codegen.
 The FFI/type lane also carries `std::ffi` alias normalization, raw-pointer LLVM
 carriage, `@layout(C)`, `@layout(C, packed=N)`, `@layout(transparent)`, and
 fieldless route/variant `@repr(u8|u16|u32|u64|i8|i16|i32|i64)` contracts

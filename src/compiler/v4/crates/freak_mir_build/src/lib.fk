@@ -1430,7 +1430,12 @@ task v4_mir_validate_type_contract(mir_id: int, sig_id: int, stmt_span: word, ty
         pilot length_text = v4_ty_fixed_array_length_text(type_text)
         pilot resolved_length = v4_ty_const_integer_text_from_expr(v4_mir_ty_id(mir_id), length_text)
         if resolved_length == v4_ty_unknown and v4_ty_text_has_layout_query(length_text) {
-            v4_mir_add_type_error(mir_id, stmt_span, v4_ty_layout_query_const_message(), "array length of " + context + ": " + v4_ty_layout_query_const_help(length_text))
+            pilot query_error = v4_ty_layout_query_const_error(v4_mir_ty_id(mir_id), length_text, "")
+            if query_error != "" {
+                v4_mir_add_type_error(mir_id, stmt_span, query_error, "array length of " + context + ": " + v4_ty_const_layout_help())
+            } else {
+                v4_mir_add_type_error(mir_id, stmt_span, v4_ty_layout_query_const_message(), "array length of " + context + ": " + v4_ty_layout_query_const_help(length_text))
+            }
             valid = false
         } else if resolved_length == v4_ty_unknown {
             pilot const_ty = v4_ty_const_value_type_for_name(v4_mir_ty_id(mir_id), v4_ty_strip_const_expr_wrappers(length_text))
@@ -1526,6 +1531,27 @@ task v4_mir_global_sig_for_name(mir_id: int, name: word) -> int {
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot sig = v4_ty_const_signature_id_for_name(ty_id, name)
     if sig >= 0 and v4_ty_signature_kind(ty_id, sig) == v4_ty_global_sig { give back sig }
+    give back 0 - 1
+}
+
+-- A read of a root fixed pilot whose value TY folds is that literal: an
+-- int, uint or tiny constant (layout queries included) is a ConstInt and a
+-- true or false constant a ConstBool, typed as the constant is. V4 constants
+-- have no storage, so native code reads the value; other constants stay
+-- UseSymbol rows. Bootstrap globals are mutable and never fold.
+task v4_mir_root_const_literal_read(mir_id: int, body_id: int, name: word, span: word) -> int {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot sig = v4_ty_const_signature_id_for_name(ty_id, name)
+    if sig < 0 or v4_ty_signature_kind(ty_id, sig) != v4_ty_const_sig { give back 0 - 1 }
+    pilot value_type = v4_ty_const_value_type_for_sig(ty_id, sig)
+    if value_type == v4_ty_int or value_type == v4_ty_uint or value_type == v4_ty_tiny {
+        pilot value = v4_ty_const_integer_text_for_sig(ty_id, sig)
+        if value != v4_ty_unknown and v4_ty_is_integer_text_literal(value) { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, value, "", 0 - 1, 0 - 1, span, value_type) }
+    }
+    if value_type == v4_ty_bool {
+        pilot init = v4_ty_strip_const_expr_wrappers(v4_ty_const_init_text_for_sig(ty_id, sig))
+        if v4_mir_bool_literal_value(init) != "" { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_bool, v4_mir_bool_literal_value(init), "", 0 - 1, 0 - 1, span, v4_ty_bool) }
+    }
     give back 0 - 1
 }
 
@@ -4831,9 +4857,12 @@ task v4_mir_const_integer_text_from_rvalue(mir_id: int, body_id: int, rvalue_id:
         give back v4_ty_const_integer_text_for_name(v4_mir_ty_id(mir_id), v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
     }
     if kind == v4_mir_rvalue_unary {
-        -- Raw memory builtins are never constants: a layout query's operand is
-        -- the null pointer it measures, not its value.
-        if v4_mir_unary_is_raw_mem(v4_mir_rvalue_op(mir_id, body_id, rvalue_id)) { give back v4_ty_unknown }
+        -- A layout query is a constant when TY folds it, which it does only
+        -- when every target agrees. Other raw memory builtins never are: a
+        -- layout query's operand is the null pointer it measures, not a value.
+        pilot unary_op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
+        if unary_op == v4_mir_unary_size_of or unary_op == v4_mir_unary_align_of { give back v4_ty_const_integer_text_from_expr(v4_mir_ty_id(mir_id), v4_mir_rvalue_text(mir_id, body_id, rvalue_id)) }
+        if v4_mir_unary_is_raw_mem(unary_op) { give back v4_ty_unknown }
         pilot operand_text = v4_mir_const_integer_text_from_rvalue(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))
         if operand_text == v4_ty_unknown or not v4_ty_is_integer_text_literal(operand_text) {
             give back v4_ty_unknown
@@ -4878,7 +4907,13 @@ task v4_mir_fixed_array_count_from_rvalue(mir_id: int, body_id: int, count_rvalu
         give back const_text
     }
     if v4_mir_rvalue_has_layout_query(mir_id, body_id, count_rvalue, 0) {
-        v4_mir_add_type_error(mir_id, expr_span, v4_ty_layout_query_const_message(), "array repeat count: " + v4_ty_layout_query_const_help(v4_mir_rvalue_text(mir_id, body_id, count_rvalue)))
+        pilot count_text = v4_mir_rvalue_text(mir_id, body_id, count_rvalue)
+        pilot query_error = v4_ty_layout_query_const_error(v4_mir_ty_id(mir_id), count_text, "")
+        if query_error != "" {
+            v4_mir_add_type_error(mir_id, expr_span, query_error, "array repeat count: " + v4_ty_const_layout_help())
+        } else {
+            v4_mir_add_type_error(mir_id, expr_span, v4_ty_layout_query_const_message(), "array repeat count: " + v4_ty_layout_query_const_help(count_text))
+        }
         give back v4_ty_unknown
     }
     if v4_ty_is_known(count_ty) and count_ty != v4_ty_int and count_ty != v4_ty_never {
@@ -7787,6 +7822,14 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
             v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, first), "unknown name in unreachable source", "Meiya cannot find " + first_value + " in this scope")
         } else if v4_mir_is_unknown_plain_name(mir_id, first_value) {
             v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, first), "unknown name: " + first_value, "nothing called " + first_value + " is in scope here; declare it with pilot, or check the spelling")
+        }
+        -- A lend of a constant stays a symbol, so Meiya still sees which
+        -- root it would lend (and refuses lend mut of a fixed pilot).
+        if not v4_mir_bootstrap_lend_operand {
+            pilot const_read = v4_mir_root_const_literal_read(mir_id, body_id, first_value, expr_span)
+            if const_read >= 0 {
+                give back const_read
+            }
         }
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_use_symbol, first_value, first_value, 0 - 1, 0 - 1, expr_span, v4_mir_symbol_value_type(mir_id, first_value))
     }

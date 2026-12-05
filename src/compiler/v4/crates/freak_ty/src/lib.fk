@@ -7327,12 +7327,19 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
 
     pilot first_value = v4_lex_token_syntax_value(stream_id, first)
     pilot expr_span = v4_ty_span_from_tokens(stream_id, first, last + 1)
-    -- Layout queries anywhere in a constant are refused by name unless the
-    -- program declares tasks of those names. Tokens, not flattened text, so
-    -- a string literal that spells one is just a string.
+    -- A constant with a layout query must fold to one integer on every
+    -- target; anything else is refused by name, unless the program declares
+    -- tasks of those names. Tokens, not flattened text, so a string literal
+    -- that spells one is just a string.
     pilot query_token = v4_ty_tokens_layout_query(stream_id, first, last + 1)
     if query_token >= 0 and v4_ty_task_signature_id_for_name(ty_id, "size_of") < 0 and v4_ty_task_signature_id_for_name(ty_id, "align_of") < 0 {
-        v4_ty_add_error_diag(ty_id, expr_span, v4_ty_layout_query_const_message(), v4_ty_layout_query_const_help(v4_ty_type_text(stream_id, first, last + 1)))
+        pilot query_text = v4_ty_type_text(stream_id, first, last + 1)
+        pilot query_error = v4_ty_layout_query_const_error(ty_id, query_text, seen_consts)
+        if query_error != "" {
+            v4_ty_add_error_diag(ty_id, expr_span, query_error, v4_ty_const_layout_help())
+        } else if v4_ty_const_integer_text_from_expr_seen(ty_id, query_text, seen_consts) == v4_ty_unknown {
+            v4_ty_add_error_diag(ty_id, expr_span, v4_ty_layout_query_const_message(), v4_ty_layout_query_const_help(query_text))
+        }
         give back
     }
     if first_value == "(" and v4_ty_find_matching_paren(stream_id, first, end_token) == last {
@@ -7749,9 +7756,8 @@ task v4_ty_text_is_ident_char(ch: word) -> bool {
     give back ch == "_" or v4_index_of_from("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", ch, 0) >= 0
 }
 
--- size_of<T>() and align_of<T>() fold per target at code generation, and TY
--- constants are target independent, so constant contexts refuse them by
--- name instead of evaluating them for one target.
+-- Whether a constant expression spells a size_of or align_of query; the
+-- constant evaluator folds them (v4_ty_const_layout_query_scan below).
 task v4_ty_text_has_layout_query(expr_text: word) -> bool {
     pilot text = v4_ty_compact_const_expr_text(expr_text)
     pilot idx = 0
@@ -7781,12 +7787,248 @@ task v4_ty_tokens_layout_query(stream_id: int, start_token: int, end_token: int)
     give back 0 - 1
 }
 
+-- Layout queries in constant contexts (tier 3). A V4 constant has one value
+-- on every target (TY runs before a target is chosen, and a fixed array type
+-- must mean the same thing everywhere), so TY folds size_of<T>() and
+-- align_of<T>() in a root fixed pilot, an array length or a repeat count by
+-- asking every registered freak_target and folding only when all agree. T
+-- must be a type codegen lays out in a task body too: a scalar, a raw
+-- pointer, or a tuple, fixed array or nongeneric shape of those. Sizes and
+-- alignments come from freak_target's carriers and C struct rules, as the
+-- codegen layout notes do; nothing is guessed. A value that differs between
+-- targets (anything holding a raw pointer, which is 4 bytes on wasm32) is
+-- refused by name; in a task body the same query folds per target.
+--
+-- Type nesting a constant layout query walks, the depth codegen's raw
+-- layout walk accepts.
+pilot v4_ty_const_layout_max_depth = 32
+-- Nested folds in flight. A type alias can lead a query back into the
+-- constant being folded (fixed pilot N = size_of<Buf>() with Buf = [int; N]),
+-- and canonical type text folds array lengths without the cycle set, so a
+-- fold deeper than this gives up instead of recursing forever. A legitimate
+-- chain of constants nests one fold per query it passes through.
+pilot v4_ty_const_layout_max_folds = 16
+pilot v4_ty_const_layout_folds_active: int = 0
+
+task v4_ty_const_layout_help() -> word {
+    give back "a V4 constant has one value on every target, so size_of and align_of fold in a constant only when every freak_target agrees; inside a task body they fold per target"
+}
+
+task v4_ty_const_layout_is_scalar(ty: word) -> bool {
+    give back ty == v4_ty_int or ty == v4_ty_uint or ty == v4_ty_tiny or ty == v4_ty_num or ty == v4_ty_float or ty == v4_ty_float32 or ty == v4_ty_bool or ty == v4_ty_char
+}
+
+-- The LLVM carrier codegen emits for a scalar or raw pointer, or "".
+task v4_ty_const_layout_carrier(ty: word) -> word {
+    if v4_ty_is_raw_pointer_type(ty) { give back "ptr" }
+    if ty == v4_ty_int or ty == v4_ty_uint { give back "i64" }
+    if ty == v4_ty_num or ty == v4_ty_float { give back "double" }
+    if ty == v4_ty_float32 { give back "float" }
+    if ty == v4_ty_tiny { give back "i8" }
+    if ty == v4_ty_bool { give back "i1" }
+    if ty == v4_ty_char { give back "i32" }
+    give back ""
+}
+
+-- Why type_text has no constant layout, or "".
+task v4_ty_const_layout_type_error(ty_id: int, type_text: word, seen_consts: word, depth: int) -> word {
+    if depth > v4_ty_const_layout_max_depth { give back "constant layout query type nesting exceeds supported depth: " + type_text }
+    if type_text == "" or type_text == v4_ty_unknown { give back "constant layout query type is unresolved" }
+    if v4_ty_is_surface_ffi_alias_type(type_text) { give back "constant layout queries do not yet support C width aliases: " + type_text }
+    if v4_ty_is_raw_pointer_type(type_text) { give back "" }
+    if v4_ty_is_tuple_type(type_text) {
+        pilot slot_count = v4_ty_tuple_slot_count(type_text)
+        if slot_count <= 0 { give back "constant layout queries need a fixed-layout type that owns nothing: " + type_text }
+        pilot slot = 0
+        repeat until slot >= slot_count {
+            pilot slot_error = v4_ty_const_layout_type_error(ty_id, v4_ty_tuple_slot_type(type_text, slot), seen_consts, depth + 1)
+            if slot_error != "" { give back slot_error }
+            slot += 1
+        }
+        give back ""
+    }
+    if v4_ty_is_fixed_array_type(type_text) {
+        pilot length = v4_ty_const_integer_text_from_expr_seen(ty_id, v4_ty_fixed_array_length_text(type_text), seen_consts)
+        if length == v4_ty_unknown or length.starts_with("-") { give back "constant layout query array length must be a non-negative constant: " + type_text }
+        give back v4_ty_const_layout_type_error(ty_id, v4_ty_fixed_array_element_type(type_text), seen_consts, depth + 1)
+    }
+    pilot ty = v4_ty_canonical_type(ty_id, type_text)
+    if v4_ty_const_layout_is_scalar(ty) or v4_ty_is_raw_pointer_type(ty) { give back "" }
+    -- An alias names a tuple or an array: walk what it stands for.
+    if ty != type_text and (v4_ty_is_tuple_type(ty) or v4_ty_is_fixed_array_type(ty)) { give back v4_ty_const_layout_type_error(ty_id, ty, seen_consts, depth + 1) }
+    pilot sig = v4_ty_shape_signature_id_for_name(ty_id, ty)
+    if sig < 0 or v4_ty_signature_generic_count(ty_id, sig) != 0 { give back "constant layout queries need a fixed-layout type that owns nothing: " + type_text }
+    if v4_ty_signature_layout_packed(ty_id, sig) != "" { give back "constant layout queries do not yet support packed layouts: " + ty }
+    pilot field = 0
+    repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
+        pilot field_error = v4_ty_const_layout_type_error(ty_id, v4_ty_shape_field_surface_type(ty_id, sig, field), seen_consts, depth + 1)
+        if field_error != "" { give back field_error }
+        field += 1
+    }
+    give back ""
+}
+
+-- "size:align" of type_text on one target, or "" (callers check the type
+-- with v4_ty_const_layout_type_error first).
+task v4_ty_const_layout_entry(ty_id: int, type_text: word, target_spec: word, seen_consts: word, depth: int) -> word {
+    if depth > v4_ty_const_layout_max_depth { give back "" }
+    pilot ty = type_text
+    if not v4_ty_is_raw_pointer_type(ty) and not v4_ty_is_tuple_type(ty) and not v4_ty_is_fixed_array_type(ty) { ty = v4_ty_canonical_type(ty_id, type_text) }
+    pilot carrier = v4_ty_const_layout_carrier(ty)
+    if carrier != "" {
+        pilot size = v4_target_carrier_size(target_spec, carrier)
+        pilot align = v4_target_carrier_align(target_spec, carrier)
+        if size < 0 or align <= 0 { give back "" }
+        give back word_from_int(size) + ":" + word_from_int(align)
+    }
+    if v4_ty_is_fixed_array_type(ty) {
+        pilot element = v4_ty_const_layout_entry(ty_id, v4_ty_fixed_array_element_type(ty), target_spec, seen_consts, depth + 1)
+        pilot length = v4_ty_const_integer_text_from_expr_seen(ty_id, v4_ty_fixed_array_length_text(ty), seen_consts)
+        if element == "" or not v4_ty_is_integer_text_literal(length) or length.starts_with("-") { give back "" }
+        pilot colon = v4_index_of_from(element, ":", 0)
+        -- An element size is already a multiple of its alignment.
+        give back word_from_int(word_to_int(length) * word_to_int(v4_slice(element, 0, colon))) + v4_slice(element, colon, element.length())
+    }
+    pilot members = ""
+    if v4_ty_is_tuple_type(ty) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(ty) {
+            pilot entry = v4_ty_const_layout_entry(ty_id, v4_ty_tuple_slot_type(ty, slot), target_spec, seen_consts, depth + 1)
+            if entry == "" { give back "" }
+            if slot > 0 { members = members + "," }
+            members = members + entry
+            slot += 1
+        }
+    } else {
+        pilot sig = v4_ty_shape_signature_id_for_name(ty_id, ty)
+        if sig < 0 { give back "" }
+        pilot field = 0
+        repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
+            pilot entry = v4_ty_const_layout_entry(ty_id, v4_ty_shape_field_surface_type(ty_id, sig, field), target_spec, seen_consts, depth + 1)
+            if entry == "" { give back "" }
+            if field > 0 { members = members + "," }
+            members = members + entry
+            field += 1
+        }
+    }
+    pilot layout = v4_target_struct_layout(target_spec, members)
+    if layout == "" { give back "" }
+    give back word_from_int(v4_target_layout_size(layout)) + ":" + word_from_int(v4_target_layout_align(layout))
+}
+
+-- size_of (or align_of) of type_text on one target, or -1.
+task v4_ty_const_layout_value_on(ty_id: int, query: word, type_text: word, target_spec: word, seen_consts: word) -> int {
+    pilot entry = v4_ty_const_layout_entry(ty_id, type_text, target_spec, seen_consts, 0)
+    if entry == "" { give back 0 - 1 }
+    pilot colon = v4_index_of_from(entry, ":", 0)
+    if query == "size_of" { give back word_to_int(v4_slice(entry, 0, colon)) }
+    give back word_to_int(v4_slice(entry, colon + 1, entry.length()))
+}
+
+-- The folded value of query<type_text>() as decimal text when every target
+-- agrees, else the reason it does not fold (want_error) or v4_ty_unknown.
+task v4_ty_const_layout_query_fold(ty_id: int, query: word, type_text: word, seen_consts: word, want_error: bool) -> word {
+    pilot type_error = v4_ty_const_layout_type_error(ty_id, type_text, seen_consts, 0)
+    if type_error != "" {
+        if want_error { give back type_error }
+        give back v4_ty_unknown
+    }
+    pilot value = 0 - 1
+    pilot first_triple = ""
+    pilot target_id = 0
+    repeat until target_id >= v4_target_spec_count() {
+        pilot target_spec = v4_target_spec_at(target_id)
+        pilot here = v4_ty_const_layout_value_on(ty_id, query, type_text, target_spec, seen_consts)
+        if here < 0 {
+            if want_error { give back "constant layout query is unresolved on " + v4_target_spec_triple(target_spec) + ": " + query + "<" + type_text + ">()" }
+            give back v4_ty_unknown
+        }
+        if value < 0 {
+            value = here
+            first_triple = v4_target_spec_triple(target_spec)
+        } else if here != value {
+            if want_error { give back "constant layout query differs between targets: " + query + "<" + type_text + ">() is " + word_from_int(value) + " on " + first_triple + " and " + word_from_int(here) + " on " + v4_target_spec_triple(target_spec) }
+            give back v4_ty_unknown
+        }
+        target_id += 1
+    }
+    if want_error { give back "" }
+    give back word_from_int(value)
+}
+
+-- Walks the size_of<T>() / align_of<T>() calls in a constant expression.
+-- Without want_error: the expression with each query replaced by its value,
+-- or v4_ty_unknown when one does not fold. With want_error: the first
+-- query's reason, or "" when every query folds. A program that declares its
+-- own size_of or align_of task calls that task instead, so nothing folds.
+task v4_ty_const_layout_query_scan(ty_id: int, expr_text: word, seen_consts: word, want_error: bool) -> word {
+    pilot expr = v4_ty_compact_const_expr_text(expr_text)
+    if v4_ty_task_signature_id_for_name(ty_id, "size_of") >= 0 or v4_ty_task_signature_id_for_name(ty_id, "align_of") >= 0 {
+        if want_error { give back "" }
+        give back v4_ty_unknown
+    }
+    if v4_ty_const_layout_folds_active >= v4_ty_const_layout_max_folds {
+        if want_error { give back "constant layout query nesting exceeds supported depth: " + expr }
+        give back v4_ty_unknown
+    }
+    v4_ty_const_layout_folds_active += 1
+    pilot out = ""
+    pilot idx = 0
+    repeat until idx >= expr.length() {
+        pilot query = ""
+        if idx == 0 or not v4_ty_text_is_ident_char(expr.char_at(idx - 1)) {
+            if v4_slice(expr, idx, idx + 8) == "size_of<" { query = "size_of" }
+            if v4_slice(expr, idx, idx + 9) == "align_of<" { query = "align_of" }
+        }
+        if query == "" {
+            out = out + expr.char_at(idx)
+            idx += 1
+        } else {
+            pilot start = idx + query.length() + 1
+            pilot depth = 1
+            pilot close = start
+            repeat until close >= expr.length() or depth == 0 {
+                pilot ch = expr.char_at(close)
+                if ch == "<" { depth += 1 }
+                if ch == ">" and expr.char_at(close - 1) != "-" { depth -= 1 }
+                if depth > 0 { close += 1 }
+            }
+            pilot folded = v4_ty_unknown
+            if depth == 0 and close > start and v4_slice(expr, close + 1, close + 3) == "()" {
+                folded = v4_ty_const_layout_query_fold(ty_id, query, v4_slice(expr, start, close), seen_consts, want_error)
+            } else if want_error {
+                folded = "malformed constant layout query: " + expr
+            }
+            if want_error and folded != "" {
+                v4_ty_const_layout_folds_active -= 1
+                give back folded
+            }
+            if not want_error and folded == v4_ty_unknown {
+                v4_ty_const_layout_folds_active -= 1
+                give back v4_ty_unknown
+            }
+            out = out + folded
+            idx = close + 3
+        }
+    }
+    v4_ty_const_layout_folds_active -= 1
+    if want_error { give back "" }
+    give back out
+}
+
+-- The reason a constant expression's layout queries do not fold, or "".
+task v4_ty_layout_query_const_error(ty_id: int, expr_text: word, seen_consts: word) -> word {
+    give back v4_ty_const_layout_query_scan(ty_id, expr_text, seen_consts, true)
+}
+
+-- Every layout query folds, but the expression around them is not integer
+-- arithmetic the constant evaluator accepts.
 task v4_ty_layout_query_const_message() -> word {
-    give back "layout queries in constant expressions are not yet supported"
+    give back "constant layout queries must sit in integer arithmetic"
 }
 
 task v4_ty_layout_query_const_help(expr_text: word) -> word {
-    give back v4_ty_strip_const_expr_wrappers(expr_text) + " folds per target at code generation; V4 constants are target independent, so use a literal or bind the query in a task body"
+    give back v4_ty_strip_const_expr_wrappers(expr_text) + ": size_of<T>() and align_of<T>() fold to int; combine them with integer literals, int constants and + - * / %"
 }
 
 task v4_ty_compact_const_expr_text(expr: word) -> word {
@@ -7960,6 +8202,15 @@ task v4_ty_const_integer_text_from_expr_seen(ty_id: int, expr_text: word, seen_c
     pilot expr = v4_ty_strip_const_expr_wrappers(expr_text)
     if expr == "" {
         give back v4_ty_unknown
+    }
+    -- Layout queries fold to their value first (the same on every target),
+    -- so the arithmetic below sees plain integers.
+    if v4_ty_text_has_layout_query(expr) {
+        pilot folded = v4_ty_const_layout_query_scan(ty_id, expr, seen_consts, false)
+        if folded == v4_ty_unknown {
+            give back v4_ty_unknown
+        }
+        give back v4_ty_const_integer_text_from_expr_seen(ty_id, folded, seen_consts)
     }
 
     pilot literal = v4_ty_integer_literal_value_text(expr)
@@ -11114,7 +11365,12 @@ task v4_ty_validate_signature_type_generic_contracts(ty_id: int, sig_id: int, ty
         pilot length_text = v4_ty_fixed_array_length_text(type_text)
         pilot resolved_length = v4_ty_const_integer_text_from_expr(ty_id, length_text)
         if resolved_length == v4_ty_unknown and v4_ty_text_has_layout_query(length_text) {
-            v4_ty_add_error_diag(ty_id, context_span, v4_ty_layout_query_const_message(), "array length of " + context + ": " + v4_ty_layout_query_const_help(length_text))
+            pilot query_error = v4_ty_layout_query_const_error(ty_id, length_text, "")
+            if query_error != "" {
+                v4_ty_add_error_diag(ty_id, context_span, query_error, "array length of " + context + ": " + v4_ty_const_layout_help())
+            } else {
+                v4_ty_add_error_diag(ty_id, context_span, v4_ty_layout_query_const_message(), "array length of " + context + ": " + v4_ty_layout_query_const_help(length_text))
+            }
         } else if resolved_length == v4_ty_unknown {
             pilot const_ty = v4_ty_const_value_type_for_name(ty_id, v4_ty_strip_const_expr_wrappers(length_text))
             if const_ty != v4_ty_unknown and not v4_ty_is_integer(const_ty) {
