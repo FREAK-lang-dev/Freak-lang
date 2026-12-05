@@ -19803,6 +19803,8 @@ def check_v4_native_shapes() -> None:
     check_v4_native_closures_nested()
     check_v4_native_closures_generic()
     check_v4_native_dyn()
+    check_v4_native_bitwise()
+    check_v4_native_scalar_conversions()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20047,6 +20049,132 @@ NATIVE_DYN_REJECTED = (
      "task show(lend w: dyn Widget) -> void { bump(lend mut w) }\ntask main() -> int { give back 0 }\n",
      ("invalid native dyn reborrow: lend mut w", NATIVE_DYN_MEIYA_SHARED_MUT)),
 )
+
+
+# Tier 4 bitwise row (bible 1.16): examples/bitwise_native.fk prints what
+# V3.5 prints for tests/v3_v35_language.py's bitwise cases, then V4's own
+# lines (pipe precedence, sign-keeping shifts, compound places, closures).
+NATIVE_BITWISE_EXPECTED = (
+    "8\n14\n6\n-13\n16\n-4\n2\ntrue\n6\n65535\n225\n3\nand\n"
+    "L\nR\n7\nL\nR\n48\nL\nR\n2\n6\n6\n"
+    "-1\n-9223372036854775808\n9223372036854775807\n-9223372036854775808\n12\ntrue\n12\n"
+    "17\n16\n2\n5\n"
+)
+NATIVE_BITWISE_REJECTED = (
+    ("tier4_bitwise_num", "task main() { say 1.5 & 1 }\n", "bitwise operators work on int values"),
+    ("tier4_bitwise_uint", "task main() {\n pilot u = 3u\n say u.to_int() + (u << 1u).to_int()\n}\n", "<< between uint and uint"),
+    # Diagnostic records are pipe separated, so OR is named in words.
+    ("tier4_bitwise_word_or", 'task main() {\n pilot a = "x"\n say (a | a).to_word()\n}\n', "bitwise OR between word and word"),
+    ("tier4_bitwise_not_bool", "task main() { say ~true }\n", "~ on bool"),
+    ("tier4_bitwise_compound_num", "task main() {\n pilot mut n = 1.5\n n ^= 2\n say n\n}\n", "bitwise operators work on int values"),
+    ("tier4_bitwise_c_and", "task main() {\n pilot a = true\n if a && a { say 1 }\n}\n", "'&&' is not a FREAK operator; logical AND is spelled 'and'"),
+    ("tier4_bitwise_c_or", "task main() {\n pilot a = true\n if a || a { say 1 }\n}\n", "C-style logical OR is not a FREAK operator; it is spelled 'or'"),
+    ("tier4_hex_digits", "task main() { say 0xFG }\n", "malformed number literal: 0xFG"),
+    ("tier4_hex_no_digits", "task main() { say 0x_ }\n", "a 0x literal uses digits 0-9 and a-f; a 0b literal uses 0 and 1"),
+    ("tier4_hex_range", "task main() { say 0x8000_0000_0000_0000 }\n", "int literal out of range: 0x8000_0000_0000_0000"),
+    ("tier4_binary_range", "task main() { say 0b1" + "0" * 63 + " }\n", "the largest int literal is 0x7FFF_FFFF_FFFF_FFFF"),
+    ("tier4_octal", "task main() { say 0o17 }\n", "octal literals are not part of FREAK: 0o17"),
+)
+# Shifts mask their count to the low six bits before LLVM sees it, so no
+# shift is poison; `>>` is arithmetic and `~x` is xor with all ones.
+NATIVE_BITWISE_IR = (
+    re.compile(r"^  %shift\.count\.\d+\.\d+ = and i64 \S+, 63$", re.MULTILINE),
+    re.compile(r"^  \S+ = shl i64 \S+, %shift\.count\.\d+\.\d+$", re.MULTILINE),
+    re.compile(r"^  \S+ = ashr i64 \S+, %shift\.count\.\d+\.\d+$", re.MULTILINE),
+    re.compile(r"^  \S+ = xor i64 \S+, -1$", re.MULTILINE),
+)
+
+# Tier 4 scalar conversion row: examples/scalar_conversions_native.fk. Each
+# extra argument selects one checked trap after the exact output.
+NATIVE_SCALAR_CONVERSIONS_EXPECTED = (
+    "1.5\n3.5\n1.25\n3\n-3\n3.7\n4\n14\n3.5\n300\n25\n255\n3\n3!\n3.7\ntrue\n"
+)
+NATIVE_SCALAR_CONVERSIONS_TRAPS = (
+    (["uint"], "int to uint conversion out of range"),
+    (["tiny", "tiny"], "int to tiny conversion out of range"),
+    (["int", "int", "int"], "num to int conversion out of range"),
+)
+NATIVE_SCALAR_CONVERSIONS_REJECTED = (
+    ("tier4_convert_bool_to_int", "task main() { say true.to_int() }\n", "bool offers no method to_int"),
+    ("tier4_convert_bool_to_num", "task main() { say false.to_num() }\n", "bool offers no method to_num"),
+    ("tier4_convert_float32_to_num", "task main() {\n pilot f: float32 = 1.5\n say f.to_num()\n}\n", "float32 offers no method to_num"),
+    ("tier4_convert_big_to_num", "task main() {\n pilot b = 5b\n say b.to_num()\n}\n", "big offers no method to_num"),
+    # Bible 7.2 gives word.to_num() back as maybe<num>; not native yet.
+    ("tier4_convert_word_to_num", 'task main() { say "3.5".to_num() }\n', "word offers no method to_num"),
+    ("tier4_convert_arguments", "task main() {\n pilot n = 3\n say n.to_num(2)\n}\n", "int.to_num() takes no arguments but got 1"),
+    ("tier4_convert_type_arguments", "task main() {\n pilot n = 3\n say n.to_num<int>()\n}\n", "int.to_num is not a generic method"),
+)
+
+
+def check_v4_native_rejections(cases: tuple, label: str) -> int:
+    """Build each (stem, source, reason) case; each must fail with reason and emit nothing."""
+    for stem, text, reason in cases:
+        rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
+        rejected_source.write_text(text, encoding="utf-8")
+        output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
+        output.unlink(missing_ok=True)
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
+            raise RuntimeError(f"V4 {label} case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
+    return len(cases)
+
+
+def check_v4_native_bitwise() -> None:
+    """Tier 4 bitwise operators and 0x / 0b literals: exact run, masked shifts in the module, named rejections."""
+    source = V4_ROOT / "examples" / "bitwise_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_bitwise.exe" if sys.platform == "win32" else "tier4_native_bitwise.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native bitwise", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native bitwise program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native bitwise execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_BITWISE_EXPECTED:
+        raise RuntimeError(f"V4 native bitwise printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    module_path = RUNTIME_BUILD_ROOT / "tier4_native_bitwise.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 bitwise module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the bitwise module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    for pattern in NATIVE_BITWISE_IR:
+        if not pattern.search(module_text):
+            raise RuntimeError(f"V4 bitwise module lacks {pattern.pattern}")
+    rejections = check_v4_native_rejections(NATIVE_BITWISE_REJECTED, "bitwise")
+    print(f"V4 native bitwise: run=exact masked-shifts=true rejections={rejections}")
+
+
+def check_v4_native_scalar_conversions() -> None:
+    """Tier 4 scalar conversions: exact run, one checked trap per conversion family, named rejections."""
+    source = V4_ROOT / "examples" / "scalar_conversions_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_scalar_conversions.exe" if sys.platform == "win32" else "tier4_native_scalar_conversions.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native scalar conversions", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native scalar conversions program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native scalar conversions execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_SCALAR_CONVERSIONS_EXPECTED:
+        raise RuntimeError(f"V4 native scalar conversions printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    for argv, message in NATIVE_SCALAR_CONVERSIONS_TRAPS:
+        trapped = run_with_heartbeat([str(executable), *argv], label="V4 native scalar conversion trap", timeout_seconds=10, memory_limit_mb=128)
+        # Output before the trap survives; the trap leaves nonzero (#250
+        # tracks moving numeric traps to the panic status).
+        if trapped.returncode == 0 or trapped.stdout.replace("\r\n", "\n") != NATIVE_SCALAR_CONVERSIONS_EXPECTED or message not in trapped.stdout + trapped.stderr:
+            raise RuntimeError(f"V4 native scalar conversion did not trap with {message}: exit={trapped.returncode} "
+                               f"stdout={trapped.stdout!r} stderr={trapped.stderr!r}")
+    rejections = check_v4_native_rejections(NATIVE_SCALAR_CONVERSIONS_REJECTED, "scalar conversion")
+    print(f"V4 native scalar conversions: run=exact traps={len(NATIVE_SCALAR_CONVERSIONS_TRAPS)} rejections={rejections}")
 
 
 def check_v4_native_dyn() -> None:

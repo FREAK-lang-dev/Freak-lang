@@ -1,0 +1,11 @@
+-- The explicit .to_uint() is checked like the implicit conversion: a
+-- negative int does not fit uint and traps instead of wrapping.
+-- expect: panic
+-- exit: nonzero
+-- panic: int to uint conversion out of range
+
+task main() -> int {
+    pilot a = 0 - process::args_count()
+    pilot b = a.to_uint()
+    give back 0
+}

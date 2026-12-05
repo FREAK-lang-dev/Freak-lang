@@ -1,0 +1,17 @@
+-- Shift counts use their low six bits and `>>` keeps the sign, so no shift
+-- is undefined (bible 1.16). args_count() keeps the counts runtime values.
+-- expect: run
+-- stdout: 2
+-- stdout: -4
+-- stdout: -1
+-- stdout: -9223372036854775808
+-- bible: 1.16
+
+task main() -> int {
+    pilot one = process::args_count()
+    say one << 64 + one
+    say 0 - 16 >> one + one
+    say ~0 >> 69 + one
+    say 0 - one << 63
+    give back 0
+}
