@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""`freak build|run|check --v4`: the native CLI route through the bundled V4.
+
+Runs an installed `freak` whose V4 bundle (v4/freak-v4 and its engine) is
+found through FREAK_HOME, the way release archives lay it out. Checks that
+-o, --opt=N, --target=TRIPLE, --emit-llvm and --bootstrap-root reach V4,
+that V4 diagnostics render as path:line:col with the source line and carets
+(exact text), that strict root scope stays the default (bible 17.4), and
+that V3-only flags are refused by name.
+
+tests/v3_v4_bootstrap_ci.py calls verify() on the unlocked development
+bundle it builds; standalone use:
+
+    FREAK_HOME=/install/root python tests/v4_cli_route.py --cli /install/root/freak --work NEW_DIR
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+
+# The four native freak_target triples (src/compiler/v4/crates/freak_target).
+# Literal on purpose: the test pins the CLI contract, not the crate's list.
+NATIVE_TRIPLES = (
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-w64-windows-gnu",
+)
+
+PROGRAM = """task main() -> int {
+    say "V4_ROUTE_OK"
+    give back 3
+}
+"""
+
+# The type error sits on line 10 so the rendered gutter is two columns wide.
+BROKEN = "".join(f"-- route fixture line {n}\n" for n in range(1, 8)) + """task main() -> void {
+    say "unreached"
+\tpilot x: int = "nope"
+    say word_from_int(x)
+}
+"""
+
+BROKEN_RENDERED = """error: local declaration type mismatch
+  --> broken.fk:10:2
+   |
+10 | \tpilot x: int = "nope"
+   | \t^^^^^^^^^^^^^^^^^^^^^ x expects int but got word
+
+FREAK V4 preview: 1 error after the mir stage; no program was produced
+"""
+
+SCRIPT = """pilot greeting = "V3_SCRIPT_OK"
+say greeting
+"""
+
+SCRIPT_RENDERED = """error: root pilot needs bootstrap mode
+ --> script.fk:1:1
+  |
+1 | pilot greeting = "V3_SCRIPT_OK"
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ strict root scope allows declarations and fixed pilot constants only (bible 17.4); use fixed pilot, or build this file with bootstrap mode
+
+error: unexpected token at top level
+ --> script.fk:2:1
+  |
+2 | say greeting
+  | ^^^^^^^^^^^^ say
+
+note: V4 builds use the strict root scope (bible 17.4): only declarations and fixed pilot constants sit at top level.
+      A V3-style script runs root statements; move them into task main(), or pass --bootstrap-root to run them in source order.
+
+FREAK V4 preview: 2 errors after the parse stage; no program was produced
+"""
+
+
+def text(data: bytes) -> str:
+    return data.decode("utf-8").replace("\r\n", "\n")
+
+
+def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
+    work.mkdir(parents=True, exist_ok=False)
+    suffix = ".exe" if os.name == "nt" else ""
+    (work / "ok.fk").write_text(PROGRAM, encoding="utf-8")
+    (work / "broken.fk").write_text(BROKEN, encoding="utf-8")
+    (work / "script.fk").write_text(SCRIPT, encoding="utf-8")
+    # Record the Clang argv the launcher uses, then run the real Clang.
+    record = work / "clang-argv.log"
+    wrapper = work / "clang-wrapper.sh"
+    wrapper.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\nexec "{clang}" "$@"\n', encoding="utf-8")
+    wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+    env = {**env, "FREAK_CLANG": str(wrapper), "NO_COLOR": "1"}
+    checks: list[str] = []
+
+    def freak(*args: str, expect: int = 0) -> subprocess.CompletedProcess[bytes]:
+        result = subprocess.run([str(cli), *args], cwd=work, env=env, capture_output=True, timeout=600)
+        assert result.returncode == expect, (args, result.returncode, text(result.stdout)[-3000:], text(result.stderr)[-3000:])
+        return result
+
+    def links() -> list[str]:
+        lines = [line for line in record.read_text(encoding="utf-8").splitlines() if line != "--version"]
+        record.unlink()
+        return lines
+
+    # build: default output beside the source, default -O2 like V3 `freak build`.
+    freak("build", "ok.fk", "--v4")
+    binary = work / ("ok" + suffix)
+    ran = subprocess.run([str(binary)], cwd=work, capture_output=True, timeout=60)
+    assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", ran
+    assert [line.split()[0] for line in links()] == ["-O2"]
+    checks.append("build --v4: default output, -O2, program runs")
+
+    # -o (relative to the working directory) and --opt=N reach the link.
+    (work / "out").mkdir()
+    freak("build", "--v4", "ok.fk", "-o", "out/fast" + suffix, "--opt=3")
+    ran = subprocess.run([str(work / "out" / ("fast" + suffix))], capture_output=True, timeout=60)
+    assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", ran
+    assert [line.split()[0] for line in links()] == ["-O3"]
+    checks.append("-o relative path and --opt=3 reach Clang")
+
+    # run: exit status and stdout are the program's; arguments after -- are not flags.
+    result = freak("run", "ok.fk", "--v4", "--O1", "--", "--lto", expect=3)
+    assert text(result.stdout) == "V4_ROUTE_OK\n", result
+    assert [line.split()[0] for line in links()] == ["-O1"]
+    checks.append("run --v4: program stdout and exit status, -- ends flags")
+
+    # check: frontend only, no output written.
+    result = freak("check", "ok.fk", "--v4")
+    assert text(result.stdout) == "FREAK V4 preview: checked ok.fk\n", result
+    checks.append("check --v4")
+
+    # --emit-llvm: default .ll name, then one module per native target triple
+    # (and the linux-arm64 alias), each compiled to an object by Clang.
+    freak("build", "ok.fk", "--v4", "--emit-llvm")
+    assert (work / "ok.ll").read_text(encoding="utf-8").startswith('target triple = "')
+    for triple in (*NATIVE_TRIPLES, "linux-arm64"):
+        module = work / f"cross-{triple}.ll"
+        freak("build", "ok.fk", "--v4", "--emit-llvm", f"--target={triple}", "-o", module.name)
+        canonical = "aarch64-unknown-linux-gnu" if triple == "linux-arm64" else triple
+        assert module.read_text(encoding="utf-8").startswith(f'target triple = "{canonical}"\n'), triple
+        compiled = subprocess.run([clang, f"--target={canonical}", "-w", "-c", "-x", "ir", str(module),
+                                   "-o", str(module.with_suffix(".o"))], capture_output=True, timeout=120)
+        assert compiled.returncode == 0 and (module.with_suffix(".o")).stat().st_size > 0, (triple, compiled.stderr)
+    checks.append(f"--emit-llvm --target for {len(NATIVE_TRIPLES)} triples plus an alias; Clang compiles each module")
+
+    # Diagnostics: exact rendering, nonzero exit, and no program published.
+    result = freak("build", "broken.fk", "--v4", expect=1)
+    assert text(result.stdout) == BROKEN_RENDERED, text(result.stdout)
+    assert not (work / ("broken" + suffix)).exists()
+    checks.append("rendered type diagnostic (exact text, tab-aligned caret, two-digit gutter)")
+
+    # Root scope: strict by default (bible 17.4); --bootstrap-root opts in.
+    result = freak("build", "script.fk", "--v4", expect=1)
+    assert text(result.stdout) == SCRIPT_RENDERED, text(result.stdout)
+    result = freak("run", "script.fk", "--v4", "--bootstrap-root")
+    assert text(result.stdout) == "V3_SCRIPT_OK\n", result
+    links()
+    checks.append("strict root scope by default with a fix-it note; --bootstrap-root runs the V3 script")
+
+    # Named refusals: nothing V3-only is silently ignored on the V4 route.
+    refusals = (
+        (("build", "ok.fk", "--v4", "--lto"), "--lto is not available with --v4 yet"),
+        (("build", "ok.fk", "--v4", "--c"), "--c is not available with --v4 yet"),
+        (("build", "ok.fk", "--v4", "--emit-llvm", "--opt=2"), "--emit-llvm writes the unoptimized V4 module"),
+        (("run", "ok.fk", "--v4", "--emit-llvm"), "--emit-llvm is only valid for freak build --v4"),
+        (("run", "ok.fk", "--v4", "--target=x86_64-w64-windows-gnu"), "freak run --v4 executes host programs only"),
+        (("check", "ok.fk", "--v4", "-o", "x"), "--output is only valid for build and run"),
+        (("build", "--v4"), "needs a source file"),
+    )
+    for args, message in refusals:
+        result = freak(*args, expect=1)
+        assert message in text(result.stdout), (args, text(result.stdout))
+    foreign = next(triple for triple in NATIVE_TRIPLES if not (work / "ok.ll").read_text(encoding="utf-8").startswith(f'target triple = "{triple}"'))
+    result = freak("build", "ok.fk", "--v4", f"--target={foreign}", expect=1)
+    assert "native V4 builds link for the host target" in text(result.stdout), text(result.stdout)
+    checks.append(f"{len(refusals) + 1} named refusals")
+    return {"status": "pass", "checks": checks}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--cli", type=Path, required=True, help="installed freak with a v4/ bundle under FREAK_HOME")
+    parser.add_argument("--work", type=Path, required=True, help="new directory for fixtures and outputs")
+    parser.add_argument("--clang", default="clang")
+    args = parser.parse_args()
+    if os.name == "nt":
+        print("v4_cli_route: POSIX only (the Clang argv recorder is a shell script)")
+        return 0
+    clang = shutil.which(args.clang) or args.clang
+    report = verify(args.cli.resolve(strict=True), dict(os.environ), args.work.resolve(), clang)
+    for check in report["checks"]:
+        print("ok  " + check)
+    print(f"v4_cli_route: {len(report['checks'])} checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
