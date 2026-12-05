@@ -2269,6 +2269,41 @@ def audit_conformance(paths: List[Path]) -> int:
             + "; ".join(interpolation_missing)
         )
 
+    # Check 6d: eventually (bible 5.7) runs at scope exit, newest first, in
+    # V3.5 (tests/v3_eventually.py) and in V4 (check_v4_native_eventually).
+    eventually_missing: List[str] = []
+    eventually_sources = {
+        "bible": (bible, ("V4 lowers the same order natively", "`eventually if cond { } else { }`")),
+        "audit": (audit_doc, ("check_v4_native_eventually", "tests/v3_eventually.py")),
+        "V3.5 gate": (repo / "tests" / "v3_eventually.py", ("EXPECTED", "cannot leave an eventually block")),
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_run_eventually", "v4_mir_lower_eventually_stmt", "'give back' cannot leave an eventually block"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_EVENTUALLY_EXPECTED", "NATIVE_EVENTUALLY_REJECTED", "check_v4_native_eventually()"),
+        ),
+        "V4 example": (repo / "src" / "compiler" / "v4" / "examples" / "eventually_native.fk", ("eventually if failed",)),
+    }
+    for label, (source_path, needles) in eventually_sources.items():
+        if not source_path.exists():
+            eventually_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                eventually_missing.append(f"{label}: {needle}")
+    add(
+        "eventually at scope exit",
+        not eventually_missing,
+        "V3.5 and V4 scope-exit order + gates"
+        if not eventually_missing
+        else f"{len(eventually_missing)} gap(s)",
+    )
+    if eventually_missing:
+        failures.append("eventually contract regressed: " + "; ".join(eventually_missing))
+
     lite_suite = repo / "tests" / "suite" / "run_tests.py"
     bible_path = repo / "freak-full-bible.md"
     bible_text = (

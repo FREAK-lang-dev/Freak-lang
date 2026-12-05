@@ -24,6 +24,20 @@ pilot v4_mir_loop_continue_targets = 0
 pilot v4_mir_loop_depth = 0
 pilot v4_mir_scope_spans = 0
 pilot v4_mir_scope_depth = 0
+-- Scope depth when each active loop began: break/continue run the
+-- eventually blocks registered deeper than it.
+pilot v4_mir_loop_scope_depths = 0
+-- Pending eventually blocks (bible 5.7, decision 4): a stack of "start:end"
+-- token ranges and the scope depth that registered each. Entries from
+-- v4_mir_eventually_base on belong to the body being lowered.
+pilot v4_mir_eventually_ranges = 0
+pilot v4_mir_eventually_depths = 0
+pilot v4_mir_eventually_count = 0
+pilot v4_mir_eventually_base = 0
+-- While an eventually body is lowered: how many are nested, and the loop
+-- depth it started at (a break or continue at that depth would leave it).
+pilot v4_mir_eventually_active = 0
+pilot v4_mir_eventually_loop_floor = 0
 pilot v4_mir_trust_me_depth = 0
 pilot v4_mir_trust_me_honor_ranks = 0
 -- The honor of the trust me a closure is written in, for its body to
@@ -49,6 +63,9 @@ task v4_mir_build_init() -> void {
         v4_mir_scope_depth = 0
         v4_mir_trust_me_depth = 0
         v4_mir_trust_me_honor_ranks = array_new()
+        v4_mir_loop_scope_depths = array_new()
+        v4_mir_eventually_ranges = array_new()
+        v4_mir_eventually_depths = array_new()
         v4_mir_build_ready = 1
     }
 }
@@ -170,7 +187,17 @@ task v4_mir_push_loop_context(break_target: int, continue_target: int) -> void {
         array_set(v4_mir_loop_break_targets, v4_mir_loop_depth, word_from_int(break_target))
         array_set(v4_mir_loop_continue_targets, v4_mir_loop_depth, word_from_int(continue_target))
     }
+    if v4_mir_loop_depth >= array_len(v4_mir_loop_scope_depths) {
+        array_push(v4_mir_loop_scope_depths, word_from_int(v4_mir_scope_depth))
+    } else {
+        array_set(v4_mir_loop_scope_depths, v4_mir_loop_depth, word_from_int(v4_mir_scope_depth))
+    }
     v4_mir_loop_depth += 1
+}
+
+task v4_mir_current_loop_scope_depth() -> int {
+    if v4_mir_loop_depth <= 0 or v4_mir_loop_depth > array_len(v4_mir_loop_scope_depths) { give back 0 }
+    give back word_to_int(array_get(v4_mir_loop_scope_depths, v4_mir_loop_depth - 1))
 }
 
 task v4_mir_pop_loop_context() -> void {
@@ -6156,6 +6183,10 @@ task v4_mir_try_lower_try_expr(mir_id: int, body_id: int, stream_id: int, first:
 
     -- A native carrier yields its canonical case type, the type its take proves.
     if op_text != "Try" and v4_mir_scalar_sum_kind(mir_id, source_ty) != "" { result_ty = v4_ty_native_sum_case_type(v4_mir_ty_id(mir_id), source_ty, op_text) }
+    -- The early return of ? would skip pending eventually blocks.
+    if v4_mir_eventually_count > v4_mir_eventually_base {
+        v4_mir_add_type_error(mir_id, expr_span, "? under a pending eventually block is not supported by V4 yet", "match the value with check and give back explicitly, so the eventually blocks run")
+    }
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_try, expr_text, op_text, source_id, 0 - 1, expr_span, result_ty)
 }
 
@@ -9879,7 +9910,13 @@ task v4_mir_lower_return_stmt(mir_id: int, body_id: int, block_id: int, stream_i
 
     pilot stmt_span = v4_mir_span_from_tokens(stream_id, give_token, stmt_end)
     pilot rhs = v4_mir_expr_text(stream_id, rhs_start, stmt_end)
+    if v4_mir_eventually_active > 0 {
+        v4_mir_add_type_error(mir_id, stmt_span, "'give back' cannot leave an eventually block", "an eventually body runs as its scope exits; give back from the scope itself")
+        give back block_id
+    }
     if v4_mir_next_nontrivia(stream_id, rhs_start, stmt_end) >= stmt_end {
+        block_id = v4_mir_run_eventually(mir_id, body_id, block_id, stream_id, 0)
+        if v4_mir_block_has_terminal_stmt(mir_id, body_id, block_id) { give back block_id }
         v4_mir_check_return_type(mir_id, body_id, stmt_span, v4_ty_void)
         pilot return_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_return, "_return", 0 - 1, "_return", 0 - 1, stmt_span, v4_ty_void)
         v4_mir_build_add_scoped_stmt(mir_id, body_id, block_id, v4_mir_stmt_return, "_return", "", stmt_span, return_place, 0 - 1)
@@ -9893,10 +9930,122 @@ task v4_mir_lower_return_stmt(mir_id: int, body_id: int, block_id: int, stream_i
     if v4_mir_control_block_is_terminal(mir_id, body_id, return_block) { give back return_block }
     pilot return_ty = v4_mir_coerced_value_type(mir_id, body_id, v4_mir_expected_return_type(mir_id, body_id), actual_ty)
     if v4_ty_is_dyn_type(return_ty) and return_ty != actual_ty { rvalue_id = v4_mir_build_coerce_rvalue(mir_id, body_id, rvalue_id, return_ty) }
+    -- The value is computed before the eventually blocks run (V3.5 #365):
+    -- hold it in a local, run them, then give the local back.
+    if v4_mir_eventually_count > v4_mir_eventually_base and v4_ty_is_known(return_ty) and return_ty != v4_ty_never {
+        pilot held_name = v4_mir_unique_local_name(mir_id, body_id, "_eventually_return")
+        -- A word binding given back stays readable in the eventually bodies
+        -- (V3.5 reads it there): hold a copy, and the binding drops as usual.
+        if return_ty == v4_ty_word and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_use_local {
+            rvalue_id = v4_mir_add_word_intrinsic(mir_id, body_id, "clone", v4_mir_call_args_payload_append("", v4_mir_word_borrow_argument(mir_id, body_id, rvalue_id, stmt_span)), "eventually return copy", stmt_span)
+        }
+        -- The held value lives in the task's outermost scope: an outer
+        -- eventually body is lowered in its own (outer) source scope, and
+        -- a local of the inner scope would read as dropped on that edge.
+        pilot held_scope = v4_mir_current_scope_span(stmt_span)
+        if v4_mir_scope_depth > 0 { held_scope = array_get(v4_mir_scope_spans, 0) }
+        pilot held = v4_mir_add_local_at_scope(mir_id, body_id, held_name, return_ty, stmt_span, held_scope)
+        pilot held_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, held_name, held, held_name, 0 - 1, stmt_span, return_ty)
+        v4_mir_build_add_scoped_stmt(mir_id, body_id, return_block, v4_mir_stmt_local, held_name, rhs, stmt_span, held_place, rvalue_id)
+        return_block = v4_mir_run_eventually(mir_id, body_id, return_block, stream_id, 0)
+        if v4_mir_block_has_terminal_stmt(mir_id, body_id, return_block) { give back return_block }
+        rvalue_id = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_use_local, held_name, "local#" + word_from_int(held), 0 - 1, 0 - 1, stmt_span, return_ty)
+    }
     pilot place_id = v4_mir_add_place(mir_id, body_id, v4_mir_place_return, "_return", 0 - 1, "_return", 0 - 1, stmt_span, return_ty)
     v4_mir_build_add_scoped_stmt(mir_id, body_id, return_block, v4_mir_stmt_return, "_return", rhs, stmt_span, place_id, rvalue_id)
     v4_mir_set_body_block(mir_id, body_id, return_block, v4_mir_block_new_full(return_block, v4_mir_term_return, 0 - 1, 0 - 1, ""))
     give back return_block
+}
+
+-- eventually { body } / eventually if condition { body } (bible 5.7,
+-- decision 4): register the body with the current scope. It is lowered at
+-- every exit of that scope (falling off its end, give back after the value
+-- is computed, break and continue), newest first, as V3.5 does since #365.
+-- It does not run on process::exit or a panic.
+task v4_mir_lower_eventually_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, first: int, stmt_end: int) -> int {
+    pilot stmt_span = v4_mir_span_from_tokens(stream_id, first, stmt_end)
+    pilot next = v4_mir_skip_trivia(stream_id, first + 1)
+    pilot start = 0 - 1
+    pilot end = 0 - 1
+    if next < stmt_end and v4_lex_token_syntax_value(stream_id, next) == "if" {
+        start = next
+        end = stmt_end
+    } else if next < stmt_end and v4_lex_token_syntax_value(stream_id, next) == "{" {
+        pilot close = v4_mir_find_matching_brace(stream_id, next, stmt_end)
+        if close >= 0 and close < stmt_end and v4_mir_next_nontrivia(stream_id, close + 1, stmt_end) >= stmt_end {
+            start = next
+            end = close + 1
+        }
+    }
+    if start < 0 {
+        v4_mir_add_type_error(mir_id, stmt_span, "eventually needs a braced body", "give eventually a braced body, or write eventually if with a condition and a braced body")
+        give back block_id
+    }
+    if v4_mir_eventually_count >= array_len(v4_mir_eventually_ranges) {
+        array_push(v4_mir_eventually_ranges, word_from_int(start) + ":" + word_from_int(end))
+        array_push(v4_mir_eventually_depths, word_from_int(v4_mir_scope_depth))
+    } else {
+        array_set(v4_mir_eventually_ranges, v4_mir_eventually_count, word_from_int(start) + ":" + word_from_int(end))
+        array_set(v4_mir_eventually_depths, v4_mir_eventually_count, word_from_int(v4_mir_scope_depth))
+    }
+    v4_mir_eventually_count += 1
+    give back block_id
+}
+
+-- Lower, newest first, every pending eventually body of this task body
+-- registered at min_depth or deeper. Each body is its own block, so the
+-- scope of the block it runs from stays as it was. A body lowered on
+-- several exit paths reports each diagnostic once.
+task v4_mir_run_eventually(mir_id: int, body_id: int, block_id: int, stream_id: int, min_depth: int) -> int {
+    pilot entry = v4_mir_eventually_count - 1
+    pilot current = block_id
+    repeat until entry < v4_mir_eventually_base {
+        if word_to_int(array_get(v4_mir_eventually_depths, entry)) >= min_depth and not v4_mir_block_has_terminal_stmt(mir_id, body_id, current) {
+            pilot range: word = array_get(v4_mir_eventually_ranges, entry)
+            pilot colon = v4_index_of_from(range, ":", 0)
+            pilot start = word_to_int(v4_slice(range, 0, colon))
+            pilot end = word_to_int(v4_slice(range, colon + 1, range.length()))
+            pilot diags_before = v4_mir_diag_count(mir_id)
+            pilot floor = v4_mir_eventually_loop_floor
+            v4_mir_eventually_active += 1
+            v4_mir_eventually_loop_floor = v4_mir_loop_depth
+            -- Each exit path lowers its own copy of the body: hide the
+            -- locals an earlier copy declared there.
+            pilot outer_window = v4_mir_relower_window()
+            pilot body_span = v4_mir_span_from_tokens(stream_id, start, end)
+            v4_mir_set_relower_window(v4_mir_body_local_count(mir_id, body_id), v4_span_start(body_span), v4_span_end(body_span))
+            pilot body_block = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+            v4_mir_seal_block_goto_if_live(mir_id, body_id, current, body_block)
+            pilot tail = body_block
+            if v4_lex_token_syntax_value(stream_id, start) == "if" {
+                tail = v4_mir_lower_if_stmt(mir_id, body_id, body_block, stream_id, start, end)
+            } else {
+                tail = v4_mir_lower_block_body(mir_id, body_id, body_block, stream_id, start, end)
+            }
+            v4_mir_eventually_active -= 1
+            v4_mir_eventually_loop_floor = floor
+            v4_mir_reset_relower_window(outer_window)
+            pilot after = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+            v4_mir_seal_block_goto_if_live(mir_id, body_id, tail, after)
+            current = after
+            v4_mir_drop_repeated_diags_from(mir_id, diags_before)
+        }
+        entry -= 1
+    }
+    give back current
+}
+
+task v4_mir_reset_relower_window(saved: word) -> void {
+    pilot first = v4_index_of_from(saved, ":", 0)
+    pilot second = v4_index_of_from(saved, ":", first + 1)
+    v4_mir_set_relower_window(word_to_int(v4_slice(saved, 0, first)), word_to_int(v4_slice(saved, first + 1, second)), word_to_int(v4_slice(saved, second + 1, saved.length())))
+}
+
+-- Forget the eventually blocks registered at depth or deeper (their scope ended).
+task v4_mir_drop_eventually_from(depth: int) -> void {
+    repeat until v4_mir_eventually_count <= v4_mir_eventually_base or word_to_int(array_get(v4_mir_eventually_depths, v4_mir_eventually_count - 1)) < depth {
+        v4_mir_eventually_count -= 1
+    }
 }
 
 task v4_mir_lower_break_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, break_token: int, stmt_end: int) -> int {
@@ -9906,6 +10055,12 @@ task v4_mir_lower_break_stmt(mir_id: int, body_id: int, block_id: int, stream_id
         v4_mir_add_type_error(mir_id, stmt_span, "break outside loop", "Yuuko cannot cut away from a loop that is not active")
         give back block_id
     }
+    if v4_mir_eventually_active > 0 and v4_mir_loop_depth <= v4_mir_eventually_loop_floor {
+        v4_mir_add_type_error(mir_id, stmt_span, "'break' cannot leave an eventually block", "an eventually body runs to its end; move the break out of the block or wrap it in its own loop")
+        give back block_id
+    }
+    block_id = v4_mir_run_eventually(mir_id, body_id, block_id, stream_id, v4_mir_current_loop_scope_depth() + 1)
+    if v4_mir_block_has_terminal_stmt(mir_id, body_id, block_id) { give back block_id }
     v4_mir_build_add_scoped_stmt(mir_id, body_id, block_id, v4_mir_stmt_break, "break", "exit#" + word_from_int(break_target), stmt_span, 0 - 1, 0 - 1)
     v4_mir_set_body_block(mir_id, body_id, block_id, v4_mir_block_new_full(block_id, v4_mir_term_goto, break_target, 0 - 1, ""))
     give back block_id
@@ -9918,6 +10073,12 @@ task v4_mir_lower_continue_stmt(mir_id: int, body_id: int, block_id: int, stream
         v4_mir_add_type_error(mir_id, stmt_span, "continue outside loop", "Meiya cannot advance a loop that never started")
         give back block_id
     }
+    if v4_mir_eventually_active > 0 and v4_mir_loop_depth <= v4_mir_eventually_loop_floor {
+        v4_mir_add_type_error(mir_id, stmt_span, "'continue' cannot leave an eventually block", "an eventually body runs to its end; move the continue out of the block or wrap it in its own loop")
+        give back block_id
+    }
+    block_id = v4_mir_run_eventually(mir_id, body_id, block_id, stream_id, v4_mir_current_loop_scope_depth() + 1)
+    if v4_mir_block_has_terminal_stmt(mir_id, body_id, block_id) { give back block_id }
     v4_mir_build_add_scoped_stmt(mir_id, body_id, block_id, v4_mir_stmt_continue, "continue", "loop#" + word_from_int(continue_target), stmt_span, 0 - 1, 0 - 1)
     v4_mir_set_body_block(mir_id, body_id, block_id, v4_mir_block_new_full(block_id, v4_mir_term_goto, continue_target, 0 - 1, ""))
     give back block_id
@@ -11779,6 +11940,8 @@ task v4_mir_lower_statement(mir_id: int, body_id: int, block_id: int, stream_id:
         give back v4_mir_lower_only_on_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
     } else if first_val == "trust" {
         give back v4_mir_lower_trust_me_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
+    } else if first_val == "eventually" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
+        give back v4_mir_lower_eventually_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
     } else if v4_mir_is_direct_order_stmt(mir_id, body_id, stream_id, first, stmt_end) {
         give back v4_mir_lower_direct_order_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
     } else {
@@ -11996,6 +12159,15 @@ task v4_mir_lower_block_body(mir_id: int, body_id: int, block_id: int, stream_id
                     stmt_end = loop_end
                     next_statement = loop_end
                 }
+            } else if v4_lex_token_syntax_value(stream_id, idx) == "eventually" {
+                pilot deferred_if = v4_mir_skip_trivia(stream_id, idx + 1)
+                if deferred_if < close_token and v4_lex_token_syntax_value(stream_id, deferred_if) == "if" {
+                    pilot conditional_end = v4_mir_if_statement_end(stream_id, deferred_if, close_token)
+                    if conditional_end > idx {
+                        stmt_end = conditional_end
+                        next_statement = conditional_end
+                    }
+                }
             }
             current_block = v4_mir_lower_statement(mir_id, body_id, current_block, stream_id, idx, stmt_end)
             if terminal_block < 0 and v4_mir_control_block_is_terminal(mir_id, body_id, current_block) { terminal_block = current_block; v4_mir_control_diagnostic_depth += 1 }
@@ -12009,6 +12181,12 @@ task v4_mir_lower_block_body(mir_id: int, body_id: int, block_id: int, stream_id
             }
         }
     }
+    -- Falling off the end of this scope runs its eventually blocks, newest
+    -- first. A give back, break or continue already ran them on its path.
+    if terminal_block < 0 and not v4_mir_block_has_terminal_stmt(mir_id, body_id, current_block) {
+        current_block = v4_mir_run_eventually(mir_id, body_id, current_block, stream_id, v4_mir_scope_depth)
+    }
+    v4_mir_drop_eventually_from(v4_mir_scope_depth)
     v4_mir_pop_scope_span()
     v4_mir_control_diagnostic_depth = diagnostic_depth
     if terminal_block >= 0 { give back terminal_block }
@@ -12045,6 +12223,8 @@ task v4_mir_lower_task_body_token_range(mir_id: int, body_id: int, stream_id: in
     pilot check_arm_depth = v4_mir_check_arm_depth
     v4_mir_clear_loop_context()
     v4_mir_clear_scope_context()
+    pilot eventually_base = v4_mir_eventually_base
+    v4_mir_eventually_base = v4_mir_eventually_count
     -- A closure body is lexically inside the trust me its closure is written
     -- in, at that block's honor, and inside no other.
     if v4_mir_closure_entry_trust_rank >= 0 {
@@ -12063,6 +12243,8 @@ task v4_mir_lower_task_body_token_range(mir_id: int, body_id: int, stream_id: in
         pilot compact_error = v4_mir_compact_body_rvalue_roots(mir_id, body_id)
         if compact_error != "" { v4_mir_add_type_error(mir_id, item_span, compact_error, "terminal expression compaction failed; no native module may be emitted") }
     }
+    v4_mir_eventually_count = v4_mir_eventually_base
+    v4_mir_eventually_base = eventually_base
     v4_mir_finalize_block_stmt_index(mir_id, body_id)
     v4_mir_validate_body_cfg(mir_id, body_id, item_span)
     v4_mir_validate_body_return_coverage(mir_id, body_id, item_span)

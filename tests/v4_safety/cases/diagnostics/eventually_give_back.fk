@@ -1,0 +1,12 @@
+-- An eventually body runs as its scope exits, so it can not leave the task.
+-- bible: 5.7
+-- expect: reject mir
+-- error: 'give back' cannot leave an eventually block
+-- at: 9:9
+
+task main() -> int {
+    eventually {
+        give back 1
+    }
+    give back 0
+}

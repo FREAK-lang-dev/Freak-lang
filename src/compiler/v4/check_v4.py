@@ -19806,6 +19806,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_bitwise()
     check_v4_native_scalar_conversions()
     check_v4_native_v35_additions()
+    check_v4_native_eventually()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20153,6 +20154,55 @@ def check_v4_native_v35_additions() -> None:
         raise RuntimeError(f"V4 native V3.5 additions printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
     rejections = check_v4_native_rejections(NATIVE_V35_ADDITIONS_REJECTED, "V3.5 additions")
     print(f"V4 native V3.5 additions: run=exact stderr=exact rejections={rejections}")
+
+
+# Tier 4 row "eventually": examples/eventually_native.fk prints the lines
+# tests/v3_eventually.py expects from V3.5 (scope exit, newest first, once per
+# exit path), then the V4-only eventually if.
+NATIVE_EVENTUALLY_EXPECTED = (
+    "== early return\nopen\nearly\nclose\n0\n== normal return\nopen\nuse 3\nclose\n3\n"
+    "== branch fall-through\nin branch\nbranch close\nafter branch\nafter branch\n"
+    "== lifo\nbody\ndefer 3\ndefer 2\ndefer 1\n"
+    "== words\nclosing hello world\nhello world\ninner close inner early\nclosing hello early\ninner early\n"
+    "== loops\niteration 1\niteration close 1\nbreak close\niteration close 2\neach close 1\neach 2\neach close 2\n"
+    "after loops\ntask close\n== when\narm one\narm close\n1\narm other\n2\n"
+    "== nested\nnested body\nouter defer body\ndefer inside defer\n== lexical names\ninner x 2\nouter x 1\n"
+    "== returned words\nfirst!\nparam was hi!\nhi!\n== emitted twice\nmissing file\nfell through\nmissing file\n"
+    "== eventually if\nmission\nretreat\nmission\nmission complete\n"
+)
+NATIVE_EVENTUALLY_REJECTED = (
+    ("tier4_eventually_give_back", "task f() -> int {\n    eventually {\n        give back 1\n    }\n    give back 0\n}\ntask main() { say f() }\n",
+     "'give back' cannot leave an eventually block"),
+    ("tier4_eventually_break", "task f() {\n    repeat 2 times {\n        eventually { break }\n    }\n}\ntask main() { f() }\n",
+     "'break' cannot leave an eventually block"),
+    ("tier4_eventually_continue", "task f() {\n    repeat 2 times {\n        eventually { continue }\n    }\n}\ntask main() { f() }\n",
+     "'continue' cannot leave an eventually block"),
+    ("tier4_eventually_try", "task g() -> result<int, word> { give back ok(1) }\ntask f() -> result<int, word> {\n    eventually { say 1 }\n    pilot v = g()?\n    give back ok(v)\n}\ntask main() { f() }\n",
+     "? under a pending eventually block is not supported by V4 yet"),
+    ("tier4_eventually_no_body", 'task main() {\n    eventually say "x"\n}\n', "eventually needs a braced body"),
+    ("tier4_eventually_later_name", "task main() {\n    eventually { say later }\n    pilot later = 3\n}\n", "unknown name: later"),
+    # A body's reads happen at scope exit: a word the scope gave away is gone.
+    ("tier4_eventually_moved_word", 'task take(w: word) -> void { say w }\ntask main() {\n    pilot w = "a" + "b"\n    eventually { say w }\n    take(w)\n}\n',
+     "Meiya refuses a use of an unavailable word binding"),
+)
+
+
+def check_v4_native_eventually() -> None:
+    """Tier 4 eventually: exact V3.5 order on every exit path, named rejections."""
+    source = V4_ROOT / "examples" / "eventually_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_eventually.exe" if sys.platform == "win32" else "tier4_native_eventually.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native eventually", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native eventually program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native eventually execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_EVENTUALLY_EXPECTED:
+        raise RuntimeError(f"V4 native eventually printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_EVENTUALLY_REJECTED, "eventually")
+    print(f"V4 native eventually: run=exact rejections={rejections}")
 
 
 def check_v4_native_rejections(cases: tuple, label: str) -> int:
