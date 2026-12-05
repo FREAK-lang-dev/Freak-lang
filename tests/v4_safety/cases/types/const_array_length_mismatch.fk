@@ -1,0 +1,9 @@
+-- A fixed array constant's literal is checked against its declared length
+-- when a read lowers it.
+-- expect: reject mir
+-- error: array length mismatch
+
+fixed pilot GRID: [int; 3] = [4, 5]
+task main() -> int {
+    give back GRID[1]
+}

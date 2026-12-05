@@ -1,0 +1,13 @@
+-- Items of an array of shapes would move out of the lent array, so the
+-- loop is refused by name (word elements are cloned instead).
+-- expect: reject mir
+-- error: for each over a fixed array of owned elements is not yet supported
+
+shape P { x: int }
+task main() -> int {
+    pilot ps: [P; 2] = [P { x: 1 }, P { x: 2 }]
+    for each p in ps {
+        say p.x
+    }
+    give back 0
+}
