@@ -102,7 +102,7 @@ def loader_bindings(loader, program, pins, *, libs=None):
     text=child([*args,"--list",program])
     entries={}
     for line in text.splitlines():
-        m=re.match(r"^\s*(\S+) => (\S+) \(",line)
+        m=re.match(r"^\s*(\S+) => (.+) \(0x[0-9a-f]+\)\s*$",line)
         if not m: continue
         name,p=m[1],Path(m[2]).resolve(strict=True)
         if name==loader['path']:
