@@ -1,0 +1,23 @@
+-- Tier 4: annotations V3.5 carries to codegen. V3.5 reads @link_name on an
+-- extern member as the C symbol and skips every other annotation; V4 links
+-- the same symbol (abs over c_int, 32-bit on every target) and keeps item
+-- annotations such as @deprecated and @protagonist on tasks.
+extern [C] {
+    @link_name("abs")
+    task c_abs(v: std::ffi::c_int) -> std::ffi::c_int
+}
+
+@deprecated
+task old() -> int {
+    give back 3
+}
+
+@protagonist
+task hero() -> int {
+    give back 9
+}
+
+task main() {
+    say c_abs(0 - 42)
+    say old() + hero()
+}
