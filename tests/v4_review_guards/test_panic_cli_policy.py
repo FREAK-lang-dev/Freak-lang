@@ -37,10 +37,26 @@ class PanicCliPolicy(unittest.TestCase):
                     with patch.object(checks, "run_with_heartbeat", return_value=result) as run, \
                             contextlib.redirect_stdout(io.StringIO()):
                         self.assertEqual(build.emit_module(Path("compiler"), self.source, "target", policy), module)
+                    # Default policy and root mode are never spelled: the
+                    # positional arguments after the target are exactly the
+                    # non-default ones. The named std root is the one
+                    # argument every build adds, because the V4 compiler has
+                    # no default for it (it cannot read FREAK_HOME or its own
+                    # path); it is named so it never forces the defaults out.
                     command = ["compiler", str(self.source.resolve()), "target"]
                     if policy == "abort":
                         command.append("abort")
+                    command.append("std=" + str(build.std_root()))
                     run.assert_called_once_with(command, label="V4 compile: source.fk", timeout_seconds=900, memory_limit_mb=2048)
+
+    def test_bootstrap_root_mode_spells_policy_before_named_std_root(self):
+        module = "define i32 @main() { ret i32 0 }\n"
+        result = subprocess.CompletedProcess([], 0, "@@V4-MODULE\n" + module, "")
+        with patch.object(checks, "run_with_heartbeat", return_value=result) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(build.emit_module(Path("compiler"), self.source, "target", root_mode="bootstrap"), module)
+        command = ["compiler", str(self.source.resolve()), "target", "unwind", "bootstrap", "std=" + str(build.std_root())]
+        run.assert_called_once_with(command, label="V4 compile: source.fk", timeout_seconds=900, memory_limit_mb=2048)
 
     def test_direct_invalid_policy_never_starts_compilation(self):
         for policy in ("", "ABORT", "catch", "abort\x00", "abort "):

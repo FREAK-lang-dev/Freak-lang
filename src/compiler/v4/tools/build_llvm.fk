@@ -8,30 +8,83 @@ task v4_build_llvm_abort(errors: int, stage: word) -> bool {
     give back true
 }
 
+-- Arguments after the target: the positional panic policy and root mode,
+-- and the named std root. The std root is named, not positional, so a build
+-- with the default policy and mode never has to spell them to pass it
+-- (tests/v4_review_guards/test_panic_cli_policy.py pins the default command).
+-- V4 has no process::env or executable path, so the build tool says where
+-- std is; V3.5's CLI finds it itself (cli_find_std_dir).
+task v4_build_llvm_std_argument(index: int) -> bool {
+    pilot text = process::arg(index)
+    give back text.starts_with("std=")
+}
+
+-- The n-th positional argument after the target, or "" when absent.
+task v4_build_llvm_positional(position: int) -> word {
+    pilot index = 3
+    pilot seen = 0
+    repeat until index >= process::args_count() {
+        if not v4_build_llvm_std_argument(index) {
+            if seen == position { give back process::arg(index) }
+            seen += 1
+        }
+        index += 1
+    }
+    give back ""
+}
+
+-- Whether the n-th positional argument after the target was given.
+task v4_build_llvm_has_positional(position: int) -> bool {
+    pilot index = 3
+    pilot seen = 0
+    repeat until index >= process::args_count() {
+        if not v4_build_llvm_std_argument(index) {
+            if seen == position { give back true }
+            seen += 1
+        }
+        index += 1
+    }
+    give back false
+}
+
 -- Missing policy retains compatibility with the three-argument bootstrap tool.
 task v4_build_llvm_panic_policy() -> word {
-    if process::args_count() < 4 { give back "unwind" }
-    give back process::arg(3)
+    if not v4_build_llvm_has_positional(0) { give back "unwind" }
+    give back v4_build_llvm_positional(0)
 }
 
 -- Root scope mode for the one source file. Missing means strict (bible 17.4);
 -- "bootstrap" is the explicit per-file compatibility mode for compiler crates.
 task v4_build_llvm_root_mode() -> word {
-    if process::args_count() < 5 { give back v4_parse_mode_strict }
-    give back process::arg(4)
+    if not v4_build_llvm_has_positional(1) { give back v4_parse_mode_strict }
+    give back v4_build_llvm_positional(1)
 }
 
--- The standard library root (std.toml and its module files), or "" when
--- the build gives none; then only the std::mem and std::ffi facades exist.
+-- The standard library root (std.toml and its module files) from the last
+-- `std=<root>` argument, or "" when the build gives none; then only the
+-- std::mem and std::ffi facades exist.
 task v4_build_llvm_std_root() -> word {
-    if process::args_count() < 6 { give back "" }
-    give back process::arg(5)
+    pilot root = ""
+    pilot index = 3
+    repeat until index >= process::args_count() {
+        if v4_build_llvm_std_argument(index) {
+            pilot text = process::arg(index)
+            root = ""
+            pilot at = 4
+            repeat until at >= text.length() {
+                root = root + text.char_at(at)
+                at += 1
+            }
+        }
+        index += 1
+    }
+    give back root
 }
 
 -- Join the entry file and the modules its imports reach (freak_driver's
 -- module graph). A one-file build prints nothing here and is unchanged.
-task v4_build_llvm_modules(path: word, entry: word) -> bool {
-    pilot errors = v4_module_graph_build(path, entry, v4_build_llvm_std_root(), v4_build_llvm_root_mode())
+task v4_build_llvm_modules(path: word, entry: word, stream: int, tree: int, hir: int) -> bool {
+    pilot errors = v4_module_graph_build(path, entry, stream, tree, hir, v4_build_llvm_std_root())
     if not v4_module_build_active() and errors == 0 { give back true }
     pilot module_id = 0
     repeat until module_id >= v4_module_count() {
@@ -47,15 +100,20 @@ task v4_build_llvm_modules(path: word, entry: word) -> bool {
     give back not v4_build_llvm_abort(errors, "modules")
 }
 
+-- The entry is lexed, parsed and lowered here, once, under file id 0 (each
+-- stage call appears once: v4_scale_bench.py times them). Discovery reads
+-- its imports from that HIR; a multi-module build then lowers the joined
+-- input, and the stage reports below are the joined input's.
 task v4_build_llvm_source(path: word, entry: word) -> void {
     pilot errors = 0
-    if not v4_build_llvm_modules(path, entry) { give back }
-    pilot source = v4_module_graph_input
-    -- One module: the joined input is the entry, already lexed, parsed and
-    -- lowered by discovery under file id 0 and this root mode.
-    pilot reuse: bool = not v4_module_build_active() and v4_module_graph_entry_hir >= 0
-    pilot stream = v4_module_graph_entry_stream
-    if not reuse { stream = v4_lex_text(0, source) }
+    pilot stream = v4_lex_text(0, entry)
+    pilot tree = v4_parse_stream_mode(0, stream, v4_build_llvm_root_mode())
+    pilot hir = v4_hir_lower_tree(0, tree)
+    if not v4_build_llvm_modules(path, entry, stream, tree, hir) { give back }
+    v4_module_graph_lower_joined(v4_build_llvm_root_mode())
+    stream = v4_module_graph_joined_stream
+    tree = v4_module_graph_joined_tree
+    hir = v4_module_graph_joined_hir
     say "v4-build-stage=lex diagnostics=" + word_from_int(v4_lex_diag_count(stream))
     pilot diag_stream = 0
     repeat until diag_stream >= v4_lex_diag_count(stream) {
@@ -64,8 +122,6 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         diag_stream += 1
     }
     if v4_build_llvm_abort(errors, "lex") { give back }
-    pilot tree = v4_module_graph_entry_tree
-    if not reuse { tree = v4_parse_stream_mode(0, stream, v4_build_llvm_root_mode()) }
     say "v4-build-stage=parse diagnostics=" + word_from_int(v4_parse_diag_count(tree))
     pilot diag_tree = 0
     repeat until diag_tree >= v4_parse_diag_count(tree) {
@@ -74,8 +130,6 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         diag_tree += 1
     }
     if v4_build_llvm_abort(errors, "parse") { give back }
-    pilot hir = v4_module_graph_entry_hir
-    if not reuse { hir = v4_hir_lower_tree(0, tree) }
     say "v4-build-stage=hir diagnostics=" + word_from_int(v4_hir_diag_count(hir))
     pilot diag_hir = 0
     repeat until diag_hir >= v4_hir_diag_count(hir) {

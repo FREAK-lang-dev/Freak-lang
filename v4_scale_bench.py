@@ -238,7 +238,7 @@ def require_success(result, label):
 # (src/compiler/v4/v35_seed.py). Build stages are calls in v4_build_llvm_source.
 # The Runtime MIR transform is a call nested inside codegen.
 RUNTIME_HEADER = '#include "freak_runtime.h"\n'
-SOURCE_ENTRY = "void __freak_user_v4_build_llvm_source(freak_word __freak_param_0) {"
+SOURCE_ENTRY = "void __freak_user_v4_build_llvm_source(freak_word __freak_param_0, freak_word __freak_param_1) {"
 RUN_ENTRY = "void __freak_user_v4_build_llvm_run(void) {"
 INSTRUMENTATION_POINTS = [
     ("lex", "v4_lex_text", "__freak_user_v4_lex_diag_count(__freak_result)"),
