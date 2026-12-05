@@ -54,3 +54,7 @@ hangar_cache/
 .claude/
 .llvm-irbuilder/
 freakc/runtime/LLVM-C.dll
+
+# per-package Hangar caches and lockfiles made by local `freak test` runs
+packages/*/.freak/
+packages/*/hangar.lock
