@@ -1,0 +1,107 @@
+-- Tier 3 V3 parity blockers in strict mode.
+-- 1. Root `fixed pilot` constants of any type: a constant has no storage,
+--    so a read TY does not fold (a word, float, char, tuple, shape, route or
+--    fixed array constant) lowers the constant's initializer again as a
+--    fresh value. Projections rooted at a constant (`PAIR.0`, `GRID[1]`)
+--    read that temporary like a call result, and interpolation reads it.
+-- 2. `for each` over a fixed array: the loop lends the array (or an owned
+--    temporary), tests the index against N and copies each slot; a word
+--    element is cloned from a borrow of its slot.
+-- 3. `say h.m()` with a by-value `self` method: the lent word result is a
+--    temporary, so Meiya no longer sees a loan of h overlapping the move.
+-- 4. A loan taken only to compute a fresh value (`g.length() + 1`) ends
+--    with its statement.
+-- check_v4_native_parity_blockers runs it exactly and valgrind-clean.
+
+shape Badge {
+    owner: word
+    rank: int
+}
+
+route Signal {
+    Quiet
+    Call { who: word, code: int }
+}
+
+impl Badge {
+    task shout(self) -> word {
+        give back self.owner + "!"
+    }
+}
+
+fixed pilot NAME: word = "Takeru"
+fixed pilot RATE = 2.5
+fixed pilot INITIAL: char = 'k'
+fixed pilot PAIR: (int, bool) = (3, true)
+fixed pilot BADGE: Badge = Badge { owner: NAME, rank: 2 }
+fixed pilot CALL: Signal = Signal::Call { who: "Sumika", code: 7 }
+fixed pilot GRID: [int; 3] = [4, 5, 6]
+fixed pilot GREETING = "hi " + "there"
+
+task code_of(s: Signal) -> int {
+    when s {
+        Signal::Quiet -> give back 0
+        Signal::Call { who, code } -> give back code + who.length()
+    }
+}
+
+task sum(lend xs: [int; 3]) -> int {
+    pilot mut total = 0
+    for each x in xs {
+        total += x
+    }
+    give back total
+}
+
+task make() -> [int; 3] {
+    give back [7; 3]
+}
+
+task main() -> int {
+    say NAME
+    say "pilot {NAME} rate {RATE}"
+    pilot c: char = INITIAL
+    say PAIR.0
+    pilot b = BADGE
+    say b.owner
+    say code_of(CALL)
+    say GRID[1]
+    say GREETING
+    pilot n: word = NAME + "?"
+    say n
+
+    pilot xs: [int; 4] = [1, 2, 3, 4]
+    pilot mut total = 0
+    for each x in xs {
+        if x == 2 { continue }
+        total += x
+    }
+    say total
+    pilot ws: [word; 2] = ["a", "b"]
+    for each w in ws {
+        say w + "!"
+    }
+    say ws[1]
+    pilot pairs: [(int, bool); 2] = [(1, true), (2, false)]
+    for each (v, ok) in pairs {
+        if ok { say v }
+    }
+    for each y in make() {
+        total += y
+    }
+    for each g in GRID {
+        total += g
+    }
+    pilot fives: [int; 3] = [5; 3]
+    say sum(lend fives)
+
+    pilot h = Badge { owner: "Meiya", rank: 1 }
+    say h.shout()
+
+    pilot mut log = "log"
+    pilot m = log.length() + 1
+    log = log + "+"
+    say log
+    say total + m
+    give back 0
+}
