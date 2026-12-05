@@ -1317,6 +1317,27 @@ program, valgrind clean) in `check_v4_native_v35_additions` (exact stdout and
 stderr, 13 `NATIVE_V35_ADDITIONS_REJECTED` cases) and four `tests/v4_safety`
 cases (diagnostics, bounds).
 
+### `eventually` (tier 4)
+
+`eventually { body }` and `eventually if condition { body }` follow V3.5
+(bible 5.7, decision 4): MIR Build registers the body with the scope it
+appears in and lowers a copy of it at every exit of that scope, newest
+first: falling off the end, `give back` (after the value is computed and
+held), `break` and `continue` (the bodies of the scopes they leave). A body
+reads names as they are at that exit, and the borrow checker sees each copy
+on its own path, so a word the scope gave away is still refused there. Each
+copy declares its own locals (`v4_mir_set_relower_window` hides an earlier
+copy's). `give back`, `break` or `continue` that would leave a body are
+refused as in V3.5; a loop wholly inside a body may use them. `?` while an
+eventually body is pending is named (`? under a pending eventually block is
+not supported by V4 yet`), and a panic or `process::exit` does not run the
+bodies (tier 5, with landing pads).
+
+Evidence: `examples/eventually_native.fk` (the lines `tests/v3_eventually.py`
+expects from V3.5, plus `eventually if`; valgrind clean) in
+`check_v4_native_eventually` (exact stdout, 7 `NATIVE_EVENTUALLY_REJECTED`
+cases) and three `tests/v4_safety` cases.
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session
