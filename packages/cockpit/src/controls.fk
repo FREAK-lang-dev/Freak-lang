@@ -211,7 +211,8 @@ task cockpit_widget_list(window: int, layout: ByteBuffer, theme: int, selected: 
     pilot corner = cockpit_theme_corner(theme)
     -- Rounded themes inset the row highlight so it sits inside the corners.
     pilot inset = 0
-    if corner > 0 { inset = 3 }
+    -- (narrow lists keep a full-width highlight rather than none at all)
+    if corner > 0 and width > 24 { inset = 3 }
     cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), corner)
     pilot row = 0
     pilot next_selected = selected

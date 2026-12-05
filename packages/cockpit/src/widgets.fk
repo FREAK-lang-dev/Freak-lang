@@ -258,7 +258,14 @@ task cockpit_widget_progress(window: int, layout: ByteBuffer, theme: int, value:
     pilot x = cockpit_layout_last_x()
     pilot y = cockpit_layout_last_y()
     cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_corner(theme))
-    cockpit_draw_fill_round(window, x, y, width * value / 1000, height, cockpit_theme_get(theme, cockpit_theme_accent), cockpit_theme_corner(theme))
+    -- the full rounded bar shown through a value-wide clip keeps the fill
+    -- inside the background's corners at small values
+    pilot filled = width * value / 1000
+    if filled > 0 {
+        cockpit_clip_push(window, x, y, filled, height)
+        cockpit_draw_fill_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_accent), cockpit_theme_corner(theme))
+        cockpit_clip_pop(window)
+    }
     if label != "" {
         pilot ignored = cockpit_draw_text(window, label, x + 6, y + 5, cockpit_theme_get(theme, cockpit_theme_text), cockpit_theme_get(theme, cockpit_theme_font_size), false)
     }
