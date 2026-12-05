@@ -1,0 +1,8 @@
+-- An installed package (hangar_modules/stars in the copied project).
+task glow(n: int) -> int {
+    give back n * 50
+}
+
+task brightest(n: int) -> int {
+    give back glow(n) + 1
+}

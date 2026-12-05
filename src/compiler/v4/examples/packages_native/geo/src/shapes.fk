@@ -1,0 +1,15 @@
+-- geo_kit's shapes module: exported through hangar.toml, as in V3.5.
+use util::{twice, helper}
+
+launch shape Rect {
+    w: int
+    h: int
+}
+
+task area(r: Rect) -> int {
+    give back helper(r.w * r.h)
+}
+
+task perimeter(r: Rect) -> int {
+    give back twice(r.w + r.h)
+}

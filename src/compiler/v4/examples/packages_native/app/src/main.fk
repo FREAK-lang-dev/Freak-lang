@@ -1,0 +1,20 @@
+-- Hangar packages in a V4 build: geo_kit is a path dependency, stars an
+-- install under hangar_modules/, report a module the project's hangar.toml
+-- lists. Items come in through each package's [exports]; one under another
+-- name. geo_kit's launch(package) helpers stay inside geo_kit, and both
+-- geo_kit and this project have a task named helper.
+use geo_kit::{area, Rect, perimeter as edge}
+use stars::{brightest}
+use self::report::{show}
+
+task helper(n: int) -> int {
+    give back n + 1
+}
+
+task main() -> int {
+    show("area", area(Rect { w: 3, h: 4 }))
+    show("edge", edge(Rect { w: 3, h: 4 }))
+    show("helper", helper(1))
+    show("brightest", brightest(2))
+    give back 0
+}

@@ -581,7 +581,8 @@ task v4_resolve_item_module(hir_id: int, item_idx: int) -> int {
 task v4_resolve_is_module_import(file_id: int, hir_id: int, item_idx: int) -> bool {
     if not v4_resolve_module_build(file_id) { give back false }
     if v4_hir_item_kind(hir_id, item_idx) != v4_hir_import { give back false }
-    give back v4_module_import_target(v4_span_start(v4_hir_item_span(hir_id, item_idx))) >= 0
+    pilot offset = v4_span_start(v4_hir_item_span(hir_id, item_idx))
+    give back v4_module_import_target(offset) >= 0 or v4_module_import_is_package(offset)
 }
 
 task v4_resolve_duplicate_diag(resolve_id: int, hir_id: int, existing: int, item_idx: int, item_name: word, span: word) -> word {
@@ -745,6 +746,65 @@ task v4_resolve_selected_elsewhere(hir_id: int, span: word, importer: int, targe
     give back false
 }
 
+-- `use dep::{a, b as c}` (bible 17.5): every selection is an item the
+-- package's [exports] names. An export is the package's public API, as in
+-- V3.5.
+task v4_resolve_check_package_import(resolve_id: int, hir_id: int, span: word, import_path: word) -> void {
+    pilot offset = v4_span_start(span)
+    pilot entries = v4_resolve_import_selections(import_path)
+    pilot entry_idx = 0
+    repeat until entry_idx >= array_len(entries) {
+        pilot entry: word = array_get(entries, entry_idx)
+        pilot public = v4_resolve_selection_name(entry)
+        pilot bound_as = v4_resolve_selection_alias(entry)
+        if bound_as == "" { bound_as = public }
+        pilot row = v4_module_export_row(offset, public)
+        if row >= 0 {
+            pilot target = v4_module_export_target(row)
+            pilot symbol_name = v4_module_export_symbol(row)
+            pilot symbol = v4_resolve_module_item_symbol(resolve_id, hir_id, target, symbol_name)
+            if symbol < 0 {
+                v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "module declares no such item", v4_module_display(target) + " declares no item '" + symbol_name + "' for the export " + public))
+            } else {
+                pilot hir_item = v4_resolve_symbol_hir_item(resolve_id, symbol)
+                if bound_as != symbol_name {
+                    if v4_resolve_symbol_kind(resolve_id, symbol) != v4_hir_task {
+                        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "import aliases are not supported for this item by V4 yet", "only tasks can be imported under another name so far; import '" + symbol_name + "' by its own name"))
+                    } else if v4_resolve_lookup_any(resolve_id, bound_as) >= 0 {
+                        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", bound_as))
+                    } else {
+                        v4_resolve_add_symbol(resolve_id, bound_as, v4_hir_task, v4_resolve_symbol_def(resolve_id, symbol), hir_item)
+                    }
+                }
+            }
+        }
+        entry_idx += 1
+    }
+    array_release(entries)
+}
+
+-- Does the package import at `offset` bind `name` to an item of `owner`?
+-- With `same_item`, only when `name` is also the item's own name (scope
+-- binding); otherwise an alias or renaming export counts too.
+task v4_resolve_package_imports_name(offset: int, import_path: word, owner: int, name: word, same_item: bool) -> bool {
+    pilot entries = v4_resolve_import_selections(import_path)
+    pilot found = false
+    pilot entry_idx = 0
+    repeat until entry_idx >= array_len(entries) {
+        pilot entry: word = array_get(entries, entry_idx)
+        pilot public = v4_resolve_selection_name(entry)
+        pilot row = v4_module_export_row(offset, public)
+        pilot bound = v4_resolve_selection_alias(entry)
+        if bound == "" { bound = public }
+        if row >= 0 and bound == name and v4_module_export_target(row) == owner {
+            if not same_item or v4_module_export_symbol(row) == name { found = true }
+        }
+        entry_idx += 1
+    }
+    array_release(entries)
+    give back found
+}
+
 task v4_resolve_check_module_imports(resolve_id: int, hir_id: int) -> void {
     pilot item_idx = 0
     pilot item_count = v4_hir_item_count(hir_id)
@@ -753,6 +813,9 @@ task v4_resolve_check_module_imports(resolve_id: int, hir_id: int) -> void {
             pilot span = v4_hir_item_span(hir_id, item_idx)
             pilot target = v4_module_import_target(v4_span_start(span))
             pilot import_path = v4_hir_import_path(hir_id, item_idx)
+            if v4_module_import_is_package(v4_span_start(span)) {
+                v4_resolve_check_package_import(resolve_id, hir_id, span, import_path)
+            }
             -- Module-only std imports and globs select nothing to check.
             if target >= 0 and not v4_resolve_import_is_glob(import_path) {
                 pilot importer = v4_module_at_offset(v4_span_start(span))
@@ -800,6 +863,9 @@ task v4_resolve_module_imports_name(hir_id: int, importer: int, owner: int, name
     repeat until item_idx >= item_count {
         if v4_hir_item_kind(hir_id, item_idx) == v4_hir_import {
             pilot span = v4_hir_item_span(hir_id, item_idx)
+            if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_is_package(v4_span_start(span)) {
+                if v4_resolve_package_imports_name(v4_span_start(span), v4_hir_import_path(hir_id, item_idx), owner, name, false) { give back true }
+            }
             if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_target(v4_span_start(span)) == owner {
                 pilot import_path = v4_hir_import_path(hir_id, item_idx)
                 if v4_resolve_import_is_glob(import_path) { give back true }
@@ -1032,6 +1098,9 @@ task v4_resolve_scope_imports(hir_id: int, importer: int, owner: int, plain: wor
     repeat until item_idx >= item_count {
         if v4_hir_item_kind(hir_id, item_idx) == v4_hir_import {
             pilot span = v4_hir_item_span(hir_id, item_idx)
+            if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_is_package(v4_span_start(span)) {
+                if v4_resolve_package_imports_name(v4_span_start(span), v4_hir_import_path(hir_id, item_idx), owner, plain, true) { give back true }
+            }
             if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_target(v4_span_start(span)) == owner {
                 pilot import_path = v4_hir_import_path(hir_id, item_idx)
                 if v4_resolve_import_is_glob(import_path) { give back true }
@@ -1132,6 +1201,8 @@ task v4_resolve_scope_collect(resolve_id: int, hir_id: int) -> void {
             pilot module_id = v4_resolve_item_module(hir_id, item_idx)
             if name != "" and module_id > 0 and v4_resolve_path_scope_separator(name) < 0 and not other_names.contains("\n" + name + "\n") {
                 pilot visibility = v4_hir_item_visibility(hir_id, item_idx)
+                -- Package modules export through [exports] (V3.5), so only a
+                -- shared name scopes them, as for std.
                 pilot private_user: bool = v4_module_origin(module_id) == v4_module_origin_user and visibility == ""
                 if private_user or task_shared.contains("\n" + name + "\n") {
                     pilot scoped = v4_resolve_scope_prefix(module_id) + "::" + name
@@ -1139,7 +1210,7 @@ task v4_resolve_scope_collect(resolve_id: int, hir_id: int) -> void {
                         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, v4_hir_item_span(hir_id, item_idx), "item spells a module-scoped task name", "another item is already named '" + scoped + "', the name V4 gives this task of " + v4_module_display(module_id) + "; rename one of them"))
                     } else {
                         pilot public = "1"
-                        if v4_module_origin(module_id) != v4_module_origin_std and visibility == "" { public = "0" }
+                        if v4_module_origin(module_id) == v4_module_origin_user and visibility == "" { public = "0" }
                         array_push(v4_resolve_scope_plain, name)
                         array_push(v4_resolve_scope_mangled, scoped)
                         array_push(v4_resolve_scope_module, word_from_int(module_id))

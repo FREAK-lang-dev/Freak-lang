@@ -1013,6 +1013,246 @@ task v4_module_graph_import_std(module_text: word, plain: bool, span: word, std_
     if target >= 0 { v4_module_import_add(v4_span_start(span), target) }
 }
 
+-- ===================================================================
+-- Hangar packages (bible 6, 17.4 phase 1; V3.5 src/cli/package_*.fk).
+-- The entry's project is the nearest enclosing directory with a
+-- hangar.toml, as V3.5's package_prepare_project_sources finds it; its
+-- [modules] name project modules and its [dependencies] name packages.
+-- A dependency is a `path` (beside the requesting package's root) or an
+-- install under the project's hangar_modules/<name>/ (V3.5's install
+-- layout). Each package is one Hangar unit; a dependent reaches it only
+-- through `use alias::{...}` and its [exports] (`public = "module::item"`).
+-- Git and registry sources live in Hangar's private store, which V4 does
+-- not read yet (named).
+-- ===================================================================
+-- V3.5's enclosing-project discovery limit (package_prepare_project_sources).
+pilot v4_module_graph_project_depth_limit = 256
+-- Manifest facts of every unit: "<unit>|<section.key>" and the value.
+pilot v4_module_graph_manifest_keys = 0
+pilot v4_module_graph_manifest_values = 0
+-- Units whose root holds a hangar.toml, one per line.
+pilot v4_module_graph_manifest_units = "\n"
+
+task v4_module_graph_manifest_reset() -> void {
+    if v4_module_graph_manifest_keys != 0 {
+        array_release(v4_module_graph_manifest_keys)
+        array_release(v4_module_graph_manifest_values)
+    }
+    v4_module_graph_manifest_keys = array_new()
+    v4_module_graph_manifest_values = array_new()
+    v4_module_graph_manifest_units = "\n"
+}
+
+task v4_module_graph_has_manifest(unit: int) -> bool {
+    give back v4_module_graph_manifest_units.contains("\n" + word_from_int(unit) + "\n")
+}
+
+task v4_module_graph_fact(unit: int, key: word) -> word {
+    pilot wanted = word_from_int(unit) + "#" + key
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_graph_manifest_keys) {
+        pilot candidate: word = array_get(v4_module_graph_manifest_keys, idx)
+        if candidate == wanted { give back array_get(v4_module_graph_manifest_values, idx) }
+        idx += 1
+    }
+    give back ""
+}
+
+task v4_module_graph_fact_add(unit: int, key: word, value: word) -> void {
+    array_push(v4_module_graph_manifest_keys, word_from_int(unit) + "#" + key)
+    array_push(v4_module_graph_manifest_values, value)
+}
+
+-- A TOML string value without its quotes, or the raw text.
+task v4_module_graph_toml_value(text: word) -> word {
+    pilot value = v4_module_graph_trim(text)
+    if value.length() >= 2 and value.char_at(0) == "\"" and value.char_at(value.length() - 1) == "\"" {
+        give back v4_slice(value, 1, value.length() - 1)
+    }
+    give back value
+}
+
+-- `{ path = "x", version = "1" }`: one fact per field under `prefix.`.
+task v4_module_graph_toml_inline(unit: int, prefix: word, text: word) -> void {
+    pilot body = v4_slice(text, 1, text.length() - 1)
+    pilot field = ""
+    pilot quoted = false
+    pilot idx = 0
+    repeat until idx > body.length() {
+        pilot ch = ","
+        if idx < body.length() { ch = body.char_at(idx) }
+        if ch == "\"" { quoted = not quoted }
+        if ch == "," and not quoted {
+            pilot eq = v4_module_graph_index_of(field, "=")
+            if eq > 0 {
+                v4_module_graph_fact_add(unit, prefix + "." + v4_module_graph_trim(v4_slice(field, 0, eq)), v4_module_graph_toml_value(v4_slice(field, eq + 1, field.length())))
+            }
+            field = ""
+        } else {
+            field = field + ch
+        }
+        idx += 1
+    }
+}
+
+-- The flat subset of TOML Hangar manifests use: [section] headers,
+-- `key = "value"` and one-line inline tables.
+task v4_module_graph_load_manifest(unit: int, text: word) -> void {
+    v4_module_graph_manifest_units = v4_module_graph_manifest_units + word_from_int(unit) + "\n"
+    pilot section = ""
+    pilot line_start = 0
+    pilot idx = 0
+    repeat until idx > text.length() {
+        if idx == text.length() or text.char_at(idx) == "\n" {
+            pilot line = v4_module_graph_trim(v4_slice(text, line_start, idx))
+            if line.starts_with("[") and line.length() > 2 {
+                section = v4_slice(line, 1, line.length() - 1)
+            } else if line != "" and not line.starts_with("#") {
+                pilot eq = v4_module_graph_index_of(line, "=")
+                if eq > 0 {
+                    pilot key = v4_module_graph_toml_value(v4_slice(line, 0, eq))
+                    pilot value = v4_module_graph_trim(v4_slice(line, eq + 1, line.length()))
+                    if value.starts_with("{") and value.length() >= 2 {
+                        v4_module_graph_toml_inline(unit, section + "." + key, value)
+                    } else {
+                        v4_module_graph_fact_add(unit, section + "." + key, v4_module_graph_toml_value(value))
+                    }
+                }
+            }
+            line_start = idx + 1
+        }
+        idx += 1
+    }
+}
+
+-- The nearest directory from the entry's upward that holds hangar.toml,
+-- or "" when none does.
+task v4_module_graph_find_project(entry_dir: word) -> word {
+    pilot dir = entry_dir
+    pilot depth = 0
+    repeat until depth >= v4_module_graph_project_depth_limit {
+        if v4_module_graph_read(dir + "/hangar.toml") { give back dir }
+        pilot next = v4_module_graph_dir(dir)
+        if next == dir or next == "." or next == "" { give back "" }
+        dir = next
+        depth += 1
+    }
+    give back ""
+}
+
+-- Load the unit rooted at `root` once; "" alias is the entry's project.
+task v4_module_graph_unit_for(alias: word, root: word) -> int {
+    pilot existing = v4_package_find_root(root)
+    if existing >= 0 { give back existing }
+    pilot unit = v4_package_add(alias, root)
+    if v4_module_graph_read(root + "/hangar.toml") {
+        v4_module_graph_load_manifest(unit, v4_module_graph_read_text)
+    }
+    give back unit
+}
+
+-- `foo-bar` imports as `foo_bar` (V3.5 hangar_registry_alias_for).
+task v4_module_graph_alias_of(name: word) -> word {
+    pilot out = ""
+    pilot idx = 0
+    repeat until idx >= name.length() {
+        pilot ch = name.char_at(idx)
+        if ch == "-" { out = out + "_" } else { out = out + ch }
+        idx += 1
+    }
+    give back out
+}
+
+-- The [dependencies] key of `unit` that imports as `alias`, or "".
+task v4_module_graph_dependency_key(unit: int, alias: word) -> word {
+    pilot prefix = word_from_int(unit) + "#dependencies."
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_graph_manifest_keys) {
+        pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
+        if key.starts_with(prefix) {
+            pilot rest = v4_slice(key, prefix.length(), key.length())
+            pilot dot = v4_module_graph_index_of(rest, ".")
+            if dot >= 0 { rest = v4_slice(rest, 0, dot) }
+            if v4_module_graph_alias_of(rest) == alias { give back rest }
+        }
+        idx += 1
+    }
+    give back ""
+}
+
+-- The unit a dependency of `unit` names, or -1 with a diagnostic.
+task v4_module_graph_dependency(unit: int, alias: word, key: word, span: word) -> int {
+    pilot path = v4_module_graph_fact(unit, "dependencies." + key + ".path")
+    pilot root = ""
+    if path != "" {
+        root = v4_package_root(unit) + "/" + path
+    } else {
+        root = v4_package_root(0) + "/hangar_modules/" + key
+    }
+    if not v4_module_graph_read(root + "/hangar.toml") {
+        pilot help = "no hangar.toml at " + root
+        if path == "" { help = "V4 reads path dependencies and hangar_modules/" + key + " installs; run hangar install, or give it a path (Git and registry sources in Hangar's store are not read by V4 yet)" }
+        v4_module_graph_add_diag(span, "dependency package not found", help)
+        give back 0 - 1
+    }
+    give back v4_module_graph_unit_for(alias, root)
+}
+
+-- A module of `unit` by its [modules] name: its row, joined on first sight.
+task v4_module_graph_unit_module(unit: int, module_name: word, file: word, span: word) -> int {
+    pilot path = v4_package_root(unit) + "/" + file
+    pilot existing = v4_module_find_path(path)
+    if existing >= 0 { give back existing }
+    if not v4_module_graph_read(path) {
+        v4_module_graph_add_diag(span, "package module file not found", "hangar.toml names " + file + " for module " + module_name + ", but it cannot be read")
+        give back 0 - 1
+    }
+    pilot name = module_name
+    pilot origin = v4_module_origin_user
+    if unit > 0 {
+        name = v4_package_alias(unit) + "::" + module_name
+        origin = v4_module_origin_package
+    }
+    pilot target = v4_module_graph_module_for(path, name, origin, span)
+    v4_module_set_package(target, unit)
+    give back target
+}
+
+-- `use dep::{a, b as c}`: each selection through dep's [exports].
+task v4_module_graph_import_package(unit: int, dep_alias: word, import_path: word, span: word) -> void {
+    pilot brace = v4_resolve_import_brace(import_path)
+    if brace < 0 or v4_slice(import_path, 0, brace) != dep_alias + "::" {
+        v4_module_graph_add_diag(span, "package imports need a selected list", "write use " + dep_alias + "::" + "{" + "name" + "}" + " for items its hangar.toml exports; namespace, glob and inner-module imports of packages are not supported by V4 yet")
+        give back
+    }
+    pilot key = v4_module_graph_dependency_key(unit, dep_alias)
+    pilot dep = v4_module_graph_dependency(unit, dep_alias, key, span)
+    if dep < 0 { give back }
+    pilot entries = v4_resolve_import_selections(import_path)
+    pilot entry_idx = 0
+    repeat until entry_idx >= array_len(entries) {
+        pilot entry: word = array_get(entries, entry_idx)
+        pilot public = v4_resolve_selection_name(entry)
+        pilot export = v4_module_graph_fact(dep, "exports." + public)
+        pilot split = v4_resolve_path_scope_separator(export)
+        if split <= 0 {
+            v4_module_graph_add_diag(span, "package does not export this item", "the hangar.toml of " + dep_alias + " has no [exports] entry " + public)
+        } else {
+            pilot module_name = v4_slice(export, 0, split)
+            pilot symbol = v4_slice(export, split + 2, export.length())
+            pilot file = v4_module_graph_fact(dep, "modules." + module_name)
+            if file == "" {
+                v4_module_graph_add_diag(span, "package export names an undeclared module", dep_alias + " exports " + public + " from module " + module_name + ", which its [modules] does not list")
+            } else {
+                pilot target = v4_module_graph_unit_module(dep, module_name, file, span)
+                if target >= 0 { v4_module_export_add(v4_span_start(span), public, target, symbol) }
+            }
+        }
+        entry_idx += 1
+    }
+    array_release(entries)
+}
+
 task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir: word, std_root: word) -> void {
     pilot import_path = v4_hir_import_path(hir_id, item_idx)
     if import_path == "" { give back }
@@ -1025,14 +1265,41 @@ task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir
     pilot module_text = import_path
     if brace >= 2 { module_text = v4_slice(import_path, 0, brace - 2) }
     if glob { module_text = v4_resolve_glob_import_base(import_path) }
-    if module_text.starts_with("self::") { module_text = v4_slice(module_text, 6, module_text.length()) }
+    pilot self_form = module_text.starts_with("self::")
+    if self_form { module_text = v4_slice(module_text, 6, module_text.length()) }
     if module_text == "std" or module_text.starts_with("std::") {
         v4_module_graph_import_std(module_text, plain, span, std_root)
         give back
     }
+    -- Hangar: a dependency alias, then a module the unit's [modules] lists;
+    -- otherwise a file beside the unit's root (the entry's directory).
+    pilot unit = v4_module_package(module_id)
+    pilot base_dir = root_dir
+    if unit > 0 { base_dir = v4_package_root(unit) }
+    if v4_module_graph_has_manifest(unit) {
+        pilot first = module_text
+        pilot sep = v4_resolve_path_scope_separator(module_text)
+        if sep >= 0 { first = v4_slice(module_text, 0, sep) }
+        if not self_form and v4_module_graph_dependency_key(unit, first) != "" {
+            v4_module_graph_import_package(unit, first, import_path, span)
+            give back
+        }
+        pilot declared_name = module_text
+        if plain and v4_module_graph_fact(unit, "modules." + module_text) == "" { declared_name = v4_module_graph_parent(module_text) }
+        pilot declared = v4_module_graph_fact(unit, "modules." + declared_name)
+        if declared != "" {
+            if plain and declared_name == module_text {
+                v4_module_graph_add_diag(span, "module imports need a selected list", "write use " + module_text + "::* or select its items in braces")
+                give back
+            }
+            pilot declared_target = v4_module_graph_unit_module(unit, declared_name, declared, span)
+            if declared_target >= 0 { v4_module_import_add(v4_span_start(span), declared_target) }
+            give back
+        }
+    }
     if plain {
         -- `use a::b`: the module a/b.fk when it exists, else item b of a.
-        if v4_module_graph_read(root_dir + "/" + v4_module_graph_relative_file(module_text)) {
+        if v4_module_graph_read(base_dir + "/" + v4_module_graph_relative_file(module_text)) {
             v4_module_graph_add_diag(span, "module imports need a selected list", "write use " + module_text + "::* or select its items in braces")
             give back
         }
@@ -1040,15 +1307,24 @@ task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir
         if parent != "" { module_text = parent }
     }
     pilot relative = v4_module_graph_relative_file(module_text)
-    pilot path = root_dir + "/" + relative
+    pilot path = base_dir + "/" + relative
     pilot target = v4_module_find_path(path)
     if target < 0 {
         if not v4_module_graph_read(path) {
             if v4_module_graph_has_local_items(hir_id, module_text) { give back }
-            v4_module_graph_add_diag(span, "module not found", "no file " + relative + " beside the entry file defines module " + module_text + "; V4 builds do not load Hangar packages yet")
+            pilot help = "no file " + relative + " beside the entry file defines module " + module_text + ", and no hangar.toml names it as a module or dependency"
+            if unit > 0 { help = "no file " + relative + " in package " + v4_package_alias(unit) + " defines module " + module_text + ", and its hangar.toml does not list it" }
+            v4_module_graph_add_diag(span, "module not found", help)
             give back
         }
-        target = v4_module_graph_module_for(path, module_text, v4_module_origin_user, span)
+        pilot module_name = module_text
+        pilot origin = v4_module_origin_user
+        if unit > 0 {
+            module_name = v4_package_alias(unit) + "::" + module_text
+            origin = v4_module_origin_package
+        }
+        target = v4_module_graph_module_for(path, module_name, origin, span)
+        v4_module_set_package(target, unit)
     }
     if target >= 0 { v4_module_import_add(v4_span_start(span), target) }
 }
@@ -1075,10 +1351,15 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
     v4_module_graph_std_files = array_new()
     v4_module_graph_ready = 1
     v4_module_graph_load_std(std_root)
+    v4_module_graph_manifest_reset()
     v4_module_graph_input = entry_text
     array_push(v4_module_graph_texts, entry_text)
     v4_module_add(entry_path, "", v4_module_origin_entry, 0, entry_text.length())
     pilot root_dir = v4_module_graph_dir(entry_path)
+    -- Unit 0: the entry's project (its hangar.toml), else the entry's directory.
+    pilot project = v4_module_graph_find_project(root_dir)
+    if project == "" { project = root_dir }
+    v4_module_graph_unit_for("", project)
     pilot module_id = 0
     repeat until module_id >= v4_module_count() {
         pilot hir = entry_hir
