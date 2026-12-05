@@ -20,12 +20,17 @@ task cli_v4_tool_in(root: word, tool: word) -> word {
     give back ""
 }
 
-task cli_v4_forward(arg_start: int) -> int {
+task cli_v4_launcher() -> word {
     -- 1. The archive layout beside the running binary (<root>/bin/freak).
     -- 2. An explicit FREAK_HOME. 3. Platform install roots (WinGet aliases).
     pilot mut launcher = cli_v4_launcher_in(cli_executable_payload_home())
     if launcher == "" { launcher = cli_v4_launcher_in(process::env("FREAK_HOME")) }
     if launcher == "" { launcher = cli_v4_launcher_in(cli_default_payload_home()) }
+    give back launcher
+}
+
+task cli_v4_forward(arg_start: int) -> int {
+    pilot launcher = cli_v4_launcher()
     if launcher == "" {
         pilot mut where = cli_executable_payload_home()
         if where == "" { where = "<install root>" }
@@ -77,4 +82,148 @@ task cli_v4_run_tool(launcher: word, arg_start: int, label: word) -> int {
     }
     process::command_release(command)
     give back code
+}
+
+-- ===================================================================
+-- freak build / run / check --v4: the V4 route
+-- ===================================================================
+-- The V3.5 pipeline stays the default until the parity rows of
+-- src/compiler/v4/RELEASE_CHECKLIST.md pass. --v4 sends one source file
+-- through the bundled preview launcher instead, which verifies its engine
+-- and runtime bytes, renders V4 diagnostics with source snippets, and links
+-- with Clang. Only the flags below have V4 meaning today; every other V3
+-- flag is refused by name rather than silently ignored.
+-- ===================================================================
+
+-- Default Clang level for V4 native links: the same as V3 `freak build`
+-- (cli_parse_flags starts at opt "2"). Change both together.
+pilot CLI_V4_DEFAULT_OPT = "2"
+
+task cli_v4_requested(start_idx: int, args_cnt: int, subcmd: word) -> bool {
+    pilot mut index = start_idx
+    repeat until index >= args_cnt {
+        pilot flag = process::arg(index)
+        if subcmd == "run" and flag == "--" { give back false }
+        if flag == "--v4" { give back true }
+        index += 1
+    }
+    give back false
+}
+
+task cli_v4_route_fail(message: word) -> int {
+    say ""
+    say "  " + C_BRED + SYM_CROSS + " ERROR" + C_RESET + " " + message
+    say ""
+    give back 1
+}
+
+task cli_v4_absolute(path: word) -> word {
+    if cli_output_path_absolute(path) { give back path }
+    pilot current = fs::canonical_path(".")
+    if not fs::result_ok(current) {
+        fs::result_release(current)
+        give back ""
+    }
+    pilot joined = cli_host_path_join(fs::result_word(current), path)
+    fs::result_release(current)
+    give back joined
+}
+
+task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) -> int {
+    pilot mut source = src_file
+    pilot mut output = ""
+    pilot mut opt = ""
+    pilot mut cross = ""
+    pilot mut emit_llvm = false
+    pilot mut bootstrap_root = false
+    pilot mut program_arg_start = args_cnt
+    pilot builds = subcmd == "build" or subcmd == "run"
+    pilot mut index = flag_start
+    repeat until index >= args_cnt {
+        pilot flag = process::arg(index)
+        if subcmd == "run" and flag == "--" {
+            program_arg_start = index + 1
+            break
+        }
+        if flag == "-o" or flag == "--output" or flag.starts_with("--output=") {
+            if not builds { give back cli_v4_route_fail("--output is only valid for build and run") }
+            pilot mut requested = ""
+            if flag.starts_with("--output=") { requested = cli_flag_value(flag, 9) } else {
+                index += 1
+                if index < args_cnt { requested = process::arg(index) }
+            }
+            if requested == "" or requested.starts_with("--") { give back cli_v4_route_fail("--output requires a file path") }
+            if output != "" and output != requested { give back cli_v4_route_fail("conflicting output paths") }
+            output = requested
+        } else if flag.starts_with("--opt=") or flag == "--O0" or flag == "--O1" or flag == "--O2" or flag == "--O3" {
+            if not builds { give back cli_v4_route_fail("--opt is only valid for build and run") }
+            pilot mut level = cli_flag_value(flag, 3)
+            if flag.starts_with("--opt=") { level = cli_flag_value(flag, 6) }
+            if level != "0" and level != "1" and level != "2" and level != "3" { give back cli_v4_route_fail("--opt must be exactly 0, 1, 2, or 3") }
+            if opt != "" and opt != level { give back cli_v4_route_fail("conflicting --opt flags") }
+            opt = level
+        } else if flag.starts_with("--target=") {
+            pilot requested = cli_flag_value(flag, 9)
+            if requested == "" or not cli_cross_target_is_safe(requested) { give back cli_v4_route_fail("--target requires a safe target triple") }
+            pilot resolved = cli_resolve_target_alias(requested)
+            if cross != "" and cross != resolved { give back cli_v4_route_fail("conflicting --target flags") }
+            cross = resolved
+        } else if flag == "--emit-llvm" {
+            if subcmd != "build" { give back cli_v4_route_fail("--emit-llvm is only valid for freak build --v4") }
+            emit_llvm = true
+        } else if flag == "--bootstrap-root" {
+            bootstrap_root = true
+        } else if source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
+            source = flag
+        } else if flag != "--v4" {
+            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --target=TRIPLE, --emit-llvm and --bootstrap-root")
+        }
+        index += 1
+    }
+    if source == "" { give back cli_v4_route_fail("freak " + subcmd + " --v4 needs a source file; project and package builds through V4 are not wired yet") }
+    if emit_llvm and opt != "" { give back cli_v4_route_fail("--opt selects the native link; --emit-llvm writes the unoptimized V4 module") }
+    if subcmd == "run" and cross != "" { give back cli_v4_route_fail("freak run --v4 executes host programs only; use freak build --v4 --emit-llvm --target=" + cross) }
+
+    pilot launcher = cli_v4_launcher()
+    if launcher == "" {
+        -- Same report as `freak v4` when this install has no V4 bundle.
+        give back cli_v4_forward(args_cnt)
+    }
+    pilot command = process::command_new(launcher)
+    pilot mut destination = ""
+    if subcmd == "check" {
+        process::command_arg(command, "check")
+        process::command_arg(command, source)
+    } else {
+        if output == "" {
+            output = cli_strip_fk(source)
+            if emit_llvm { output = output + ".ll" } else if cli_is_windows() { output = output + ".exe" }
+        }
+        destination = cli_v4_absolute(output)
+        if destination == "" {
+            process::command_release(command)
+            give back cli_v4_route_fail("cannot resolve the output directory")
+        }
+        if emit_llvm { process::command_arg(command, "emit") } else { process::command_arg(command, "build") }
+        process::command_arg(command, source)
+        process::command_arg(command, "--output=" + destination)
+        if not emit_llvm {
+            if opt == "" { opt = CLI_V4_DEFAULT_OPT }
+            process::command_arg(command, "--opt=" + opt)
+        }
+    }
+    if cross != "" { process::command_arg(command, "--target=" + cross) }
+    if bootstrap_root { process::command_arg(command, "--bootstrap-root") }
+    pilot status = process::command_run_inherit(command, 0)
+    pilot mut code = 1
+    if status == 2 {
+        code = process::command_exit_code(command)
+    } else if status == 4 {
+        code = 128 + process::command_signal(command)
+    } else {
+        say "  x V4 PREVIEW LAUNCH FAILED " + process::command_error(command)
+    }
+    process::command_release(command)
+    if code != 0 or subcmd != "run" { give back code }
+    give back cli_run_program(destination, program_arg_start)
 }

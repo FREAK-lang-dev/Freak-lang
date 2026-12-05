@@ -618,6 +618,11 @@ task freakc_cli_main() -> void {
         if args_cnt > 2 and not process::arg(2).starts_with("-") and process::arg(2) != "+03" {
             src_file = process::arg(2) flag_start = 3
         }
+        -- --v4 sends this one source through the bundled V4 compiler; the
+        -- V3.5 pipeline below stays the default (cli_v4_route, v4_forward.fk).
+        if subcmd != "transpile" and cli_v4_requested(flag_start, args_cnt, subcmd) {
+            process::exit(cli_v4_route(subcmd, src_file, flag_start, args_cnt))
+        }
         pilot flags: word = cli_parse_flags(flag_start, args_cnt, subcmd)
         if cli_extract_flag(flags, 0) == "error" {
             say ""
