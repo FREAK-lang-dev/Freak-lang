@@ -6273,7 +6273,7 @@ task v4_codegen_llvm_word_intrinsic_symbol_for(mir_id: int, kind: word) -> word 
 
 task v4_codegen_llvm_word_intrinsic_symbol(kind: word) -> word {
     if kind == "not_equal" { kind = "equal" }
-    if v4_ty_word_order_kind_op(kind) != "" { give back "@freak_v4_word_compare" }
+    if v4_ty_word_order_kind_op(kind) != "" or kind == "word_compare" { give back "@freak_v4_word_compare" }
     if v4_ty_math_intrinsic_kind(kind) or v4_ty_v35_system_kind(kind) { give back "@freak_v4_" + kind }
     if kind.starts_with("array_") { give back "@freak_v4_compiler_" + kind }
     if kind == "word_join" { give back "@freak_v4_compiler_array_join" }

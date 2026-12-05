@@ -1283,6 +1283,24 @@ task v4_parse_extern_abi_option_value_is_string(tree_id: int, node_id: int, opti
     give back false
 }
 
+-- V3.5's bare `extern task f(x: int) -> int` (bible section 16, V3.5 note):
+-- no ABI list and no body, one member that names a FREAK runtime bridge.
+-- Its member range runs from the extern keyword to the end of the item, so
+-- every member accessor below reads the bare form as a one-member block.
+task v4_parse_extern_is_bare(tree_id: int, node_id: int) -> bool {
+    if v4_parse_node_kind(tree_id, node_id) != v4_node_extern { give back false }
+    pilot stream_id = v4_parse_stream_id(tree_id)
+    pilot start_token = v4_parse_node_start_token(tree_id, node_id)
+    pilot end_token = v4_parse_node_end_token(tree_id, node_id)
+    if start_token < 0 or end_token <= start_token { give back false }
+    give back v4_parse_extern_tokens_are_bare(stream_id, start_token, end_token)
+}
+
+task v4_parse_extern_tokens_are_bare(stream_id: int, start_token: int, end_token: int) -> bool {
+    pilot next = v4_parse_skip_trivia(stream_id, start_token + 1)
+    give back next < end_token and v4_lex_token_syntax_value(stream_id, next) == "task"
+}
+
 task v4_parse_extern_body_open_token(tree_id: int, node_id: int) -> int {
     if v4_parse_node_kind(tree_id, node_id) != v4_node_extern {
         give back 0 - 1
@@ -1293,6 +1311,7 @@ task v4_parse_extern_body_open_token(tree_id: int, node_id: int) -> int {
     if start_token < 0 or end_token <= start_token {
         give back 0 - 1
     }
+    if v4_parse_extern_tokens_are_bare(stream_id, start_token, end_token) { give back start_token }
     give back v4_parse_find_token_value(stream_id, start_token, end_token, "{")
 }
 
@@ -1300,6 +1319,7 @@ task v4_parse_extern_body_close_token(tree_id: int, node_id: int) -> int {
     if v4_parse_node_kind(tree_id, node_id) != v4_node_extern {
         give back 0 - 1
     }
+    if v4_parse_extern_is_bare(tree_id, node_id) { give back v4_parse_node_end_token(tree_id, node_id) }
     pilot stream_id = v4_parse_stream_id(tree_id)
     pilot open_token = v4_parse_extern_body_open_token(tree_id, node_id)
     if open_token < 0 {
@@ -1957,7 +1977,8 @@ task v4_parse_parse_top_item(tree_id: int, stream_id: int, token_id: int, root_i
         }
     }
 
-    if v4_parse_keyword_requires_body(keyword) {
+    pilot bare_extern = keyword == "extern" and v4_parse_extern_tokens_are_bare(stream_id, token_id, end_token)
+    if v4_parse_keyword_requires_body(keyword) and not bare_extern {
         if not v4_parse_item_has_body(stream_id, token_id, end_token) {
             v4_parse_add_incomplete(tree_id, item_node, item_span, "expected body for " + keyword)
         }

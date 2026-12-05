@@ -5743,6 +5743,7 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "fs_append" { give back 143 }
     if kind == "fs_exists" { give back 144 }
     if kind == "fs_delete" { give back 145 }
+    if kind == "word_compare" { give back 146 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0

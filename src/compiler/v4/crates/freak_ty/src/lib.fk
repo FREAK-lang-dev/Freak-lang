@@ -12238,8 +12238,62 @@ task v4_ty_extern_param_is_c_word_loan(ty_id: int, sig_id: int, param_id: int) -
     give back v4_ty_signature_param_surface_type(ty_id, sig_id, param_id) == "word"
 }
 
+-- V3.5's bare `extern task f(x: int) -> int` names a FREAK runtime bridge
+-- (bible section 16, V3.5 note): every argument and the result travel as
+-- 64-bit integers, so the FREAK surface is `int` (and ByteBuffer, itself an
+-- int handle), the result `int` or `void`. Calls need no trust me, as in V3.5.
+task v4_ty_signature_is_runtime_bridge(ty_id: int, sig_id: int) -> bool {
+    if v4_ty_signature_extern_member_id(ty_id, sig_id) < 0 { give back false }
+    pilot hir_id = v4_ty_signature_hir_id(ty_id)
+    pilot hir_item = v4_ty_signature_hir_item(ty_id, sig_id)
+    if hir_id < 0 or hir_item < 0 { give back false }
+    give back v4_hir_extern_is_bare(hir_id, hir_item)
+}
+
+-- A bridge parameter or result surface V4 passes as one i64.
+task v4_ty_runtime_bridge_scalar(surface: word) -> bool {
+    give back surface == "int" or surface == "ByteBuffer"
+}
+
+task v4_ty_validate_runtime_bridge_contract(ty_id: int, sig_id: int) -> void {
+    pilot member_name = v4_ty_signature_name(ty_id, sig_id)
+    pilot param_id = 0
+    pilot param_count = v4_ty_signature_param_count(ty_id, sig_id)
+    repeat until param_id >= param_count {
+        pilot surface = v4_ty_signature_param_surface_type(ty_id, sig_id, param_id)
+        pilot by_value = v4_ty_signature_param_mode(ty_id, sig_id, param_id) == v4_ty_param_mode_value
+        if not by_value or not v4_ty_runtime_bridge_scalar(surface) {
+            pilot context = member_name + "." + v4_ty_signature_param_name(ty_id, sig_id, param_id)
+            if surface == "word" and v4_ty_runtime_bridge_word_kind(member_name) != "" and by_value {
+                context = ""
+            }
+            if context != "" {
+                v4_ty_add_error_diag(ty_id, v4_ty_signature_param_type_span(ty_id, sig_id, param_id), "bare extern task type has no runtime bridge", context + " uses " + surface + "; a bare extern task passes int or ByteBuffer by value. Declare other C types in an extern [C] block.")
+            }
+        }
+        param_id += 1
+    }
+    pilot answer = v4_ty_signature_return_surface_type(ty_id, sig_id)
+    if answer != "" and answer != "void" and answer != v4_ty_unknown and not v4_ty_runtime_bridge_scalar(answer) {
+        v4_ty_add_error_diag(ty_id, v4_ty_signature_return_span(ty_id, sig_id), "bare extern task type has no runtime bridge", member_name + " returns " + answer + "; a bare extern task returns int, ByteBuffer or void. Declare other C types in an extern [C] block.")
+    }
+}
+
+-- V3.5 runtime bridges whose C signature takes FREAK words by value. V4
+-- words are runtime handles, so these names lower to the V4 word runtime
+-- entry with the same meaning instead (closed list, one per V3.5 bridge
+-- the standard library declares).
+task v4_ty_runtime_bridge_word_kind(name: word) -> word {
+    if name == "freak_word_compare" { give back "word_compare" }
+    give back ""
+}
+
 task v4_ty_validate_extern_member_ffi_contract(ty_id: int, sig_id: int) -> void {
     if v4_ty_signature_extern_member_id(ty_id, sig_id) < 0 {
+        give back
+    }
+    if v4_ty_signature_is_runtime_bridge(ty_id, sig_id) {
+        v4_ty_validate_runtime_bridge_contract(ty_id, sig_id)
         give back
     }
 
@@ -14203,7 +14257,7 @@ task v4_ty_word_intrinsic_known(kind: word) -> bool {
 -- V3.5's freak_word_compare), `trim()` (ASCII whitespace, as V3.5),
 -- `replace(old, new)` and `repeated(count)`.
 task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
-    give back kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "trim" or kind == "replace" or kind == "repeated" or v4_ty_math_intrinsic_kind(kind) or v4_ty_v35_system_kind(kind)
+    give back kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "word_compare" or kind == "trim" or kind == "replace" or kind == "repeated" or v4_ty_math_intrinsic_kind(kind) or v4_ty_v35_system_kind(kind)
 }
 
 -- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
@@ -14305,6 +14359,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "to_lower" { give back v4_ty_word }
     if kind == "to_int_maybe" { give back v4_ty_maybe_type(v4_ty_int) }
     if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" { give back v4_ty_bool }
+    if kind == "word_compare" { give back v4_ty_int }
     if kind == "trim" or kind == "replace" or kind == "repeated" { give back v4_ty_word }
     if v4_ty_math_intrinsic_kind(kind) { give back v4_ty_num }
     if kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "process_pid" { give back v4_ty_int }
@@ -14340,7 +14395,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "clone" { give back 1 }
     if kind == "to_lower" { give back 1 }
     if kind == "to_int_maybe" { give back 1 }
-    if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "repeated" { give back 2 }
+    if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "word_compare" or kind == "repeated" { give back 2 }
     if kind == "trim" { give back 1 }
     if kind == "replace" { give back 3 }
     if kind == "math_pow" { give back 2 }
@@ -14429,7 +14484,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     if kind == "to_int_maybe" {
         if param_id == 0 { give back v4_ty_word }
     }
-    if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" {
+    if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "word_compare" {
         if param_id == 0 or param_id == 1 { give back v4_ty_word }
     }
     if kind == "trim" {
