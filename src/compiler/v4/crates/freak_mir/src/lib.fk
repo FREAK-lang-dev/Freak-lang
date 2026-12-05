@@ -5842,6 +5842,13 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "from_code" { give back 124 }
     if kind == "io_write" { give back 125 }
     if kind == "io_write_err" { give back 126 }
+    if kind == "less" { give back 127 }
+    if kind == "less_equal" { give back 128 }
+    if kind == "greater" { give back 129 }
+    if kind == "greater_equal" { give back 130 }
+    if kind == "trim" { give back 131 }
+    if kind == "replace" { give back 132 }
+    if kind == "repeated" { give back 133 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0

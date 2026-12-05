@@ -1,0 +1,15 @@
+-- trim drops ASCII whitespace at both ends; replace substitutes every
+-- non-overlapping match left to right; repeated copies the pattern.
+-- bible: 7.2
+-- expect: run
+-- stdout: [hi]
+-- stdout: b-b
+-- stdout: xyxyxy|
+
+task main() -> int {
+    pilot t = " \t hi \n"
+    say "[" + t.trim() + "]"
+    say "aa-aa".replace("aa", "b")
+    say "xy".repeated(3) + "|" + "xy".repeated(0 - 1)
+    give back 0
+}

@@ -13732,6 +13732,7 @@ task v4_mir_try_lower_word_binary(mir_id: int, body_id: int, left: int, right: i
     if op == v4_mir_bin_add { kind = "concat" }
     if op == v4_mir_bin_eq { kind = "equal" }
     if op == v4_mir_bin_ne { kind = "not_equal" }
+    if kind == "" { kind = v4_ty_word_order_kind(op) }
     if kind == "" { give back 0 - 1 }
     pilot left_loan = v4_mir_word_borrow_argument(mir_id, body_id, left, span)
     pilot right_loan = v4_mir_word_borrow_argument(mir_id, body_id, right, span)
@@ -13815,7 +13816,7 @@ task v4_mir_try_lower_word_instance_intrinsic(mir_id: int, body_id: int, stream_
 task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, first: int, last: int, span: word) -> int {
     if v4_lex_token_syntax_value(stream, last) != ")" { give back -1 }
     pilot root = v4_lex_token_syntax_value(stream, first)
-    if root != "process" and root != "fs" { give back -1 }
+    if not v4_ty_system_builtin_root(root) { give back -1 }
     pilot separator = v4_mir_next_nontrivia(stream, first + 1, last + 1)
     if v4_lex_token_syntax_value(stream, separator) != "::" { give back -1 }
     pilot member = v4_mir_next_nontrivia(stream, separator + 1, last + 1)
@@ -13837,7 +13838,13 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
         v4_mir_lower_ignored_call_args(mir, body, stream, opening, last)
         give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_unknown, v4_mir_expr_text(stream, first, last + 1), "", -1, -1, span, v4_ty_unknown)
     }
-    if kind == "" or v4_mir_find_local_visible_at(mir, body, root, v4_span_start(span)) >= 0 or v4_mir_find_local_visible_at(mir, body, name, v4_span_start(span)) >= 0 { give back -1 }
+    if v4_mir_find_local_visible_at(mir, body, root, v4_span_start(span)) >= 0 or v4_mir_find_local_visible_at(mir, body, name, v4_span_start(span)) >= 0 { give back -1 }
+    if kind == "" {
+        if v4_ty_system_builtin_unsupported(v4_mir_ty_id(mir), root, name) {
+            v4_mir_add_type_error(mir, span, "V3.5 system builtin is not native in V4 yet", name + " has no V4 contract; V4 types fs::read, process::arg and process::args_count")
+        }
+        give back -1
+    }
     pilot actual = v4_mir_call_arg_count(stream, opening, last)
     if actual != v4_ty_system_intrinsic_param_count(kind) { v4_mir_add_type_error(mir, span, "system intrinsic argument count mismatch", name + " expects " + word_from_int(v4_ty_system_intrinsic_param_count(kind)) + " arguments, got " + word_from_int(actual)) }
     pilot args = ""

@@ -6301,7 +6301,7 @@ task v4_codegen_llvm_word_flag_slot(local_id: int) -> word {
 }
 
 task v4_codegen_llvm_word_bool_intrinsic(kind: word) -> bool {
-    give back kind == "equal" or kind == "not_equal" or kind == "starts_with" or kind == "ends_with" or kind == "contains"
+    give back kind == "equal" or kind == "not_equal" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or v4_ty_word_order_kind_op(kind) != ""
 }
 
 -- Bootstrap files keep V1's lenient char_at and substring (see the runtime).
@@ -6314,6 +6314,7 @@ task v4_codegen_llvm_word_intrinsic_symbol_for(mir_id: int, kind: word) -> word 
 
 task v4_codegen_llvm_word_intrinsic_symbol(kind: word) -> word {
     if kind == "not_equal" { kind = "equal" }
+    if v4_ty_word_order_kind_op(kind) != "" { give back "@freak_v4_word_compare" }
     if kind.starts_with("array_") { give back "@freak_v4_compiler_" + kind }
     if kind == "word_join" { give back "@freak_v4_compiler_array_join" }
     if kind == "snapshot_lines" { give back "@freak_v4_compiler_array_snapshot_lines" }
@@ -6411,6 +6412,11 @@ task v4_codegen_llvm_word_intrinsic_instruction(mir_id: int, body_id: int, rvalu
         pilot raw = target + ".word.bool"
         pilot comparison = "ne"
         if kind == "not_equal" { comparison = "eq" }
+        -- Word ordering compares the three-way result of freak_v4_word_compare.
+        if kind == "less" { comparison = "slt" }
+        if kind == "less_equal" { comparison = "sle" }
+        if kind == "greater" { comparison = "sgt" }
+        if kind == "greater_equal" { comparison = "sge" }
         give back raw + " = call i64 " + symbol + "(" + args + ")\n  " + target + " = icmp " + comparison + " i64 " + raw + ", 0"
     }
     give back target + " = call i64 " + symbol + "(" + args + ")"
@@ -9782,7 +9788,7 @@ task v4_codegen_llvm_dyn_resolve(text: word, records: word, target_spec: word) -
 task v4_codegen_llvm_runtime_declare_attributes(symbol: word) -> word {
     if not symbol.starts_with("@freak_v4_") or symbol.starts_with("@freak_v4_panic_") { give back "" }
     if symbol == "@freak_v4_word_length" or symbol == "@freak_v4_word_bytes" or symbol == "@freak_v4_word_byte_length" { give back " readonly nounwind" }
-    if symbol == "@freak_v4_word_equal" or symbol == "@freak_v4_word_starts_with" or symbol == "@freak_v4_word_ends_with" or symbol == "@freak_v4_word_contains" { give back " readonly nounwind" }
+    if symbol == "@freak_v4_word_equal" or symbol == "@freak_v4_word_compare" or symbol == "@freak_v4_word_starts_with" or symbol == "@freak_v4_word_ends_with" or symbol == "@freak_v4_word_contains" { give back " readonly nounwind" }
     if symbol == "@freak_v4_word_checksum" or symbol == "@freak_v4_word_snapshot_line_count" or symbol == "@freak_v4_word_snapshot_field_count" or symbol == "@freak_v4_compiler_array_len" { give back " readonly nounwind" }
     give back " nounwind"
 }
@@ -10552,6 +10558,8 @@ task v4_codegen_llvm_word_runtime_declarations() -> word {
     pilot out = "declare i64 @freak_v4_word_from_bytes(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_clone(i64)\ndeclare i64 @freak_v4_word_concat(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_to_lower(i64)\n"
+    out = out + "declare i64 @freak_v4_word_compare(i64, i64)\ndeclare i64 @freak_v4_word_trim(i64)\n"
+    out = out + "declare i64 @freak_v4_word_replace(i64, i64, i64)\ndeclare i64 @freak_v4_word_repeated(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_from_int(i64)\ndeclare i64 @freak_v4_word_from_bool(i64)\ndeclare i64 @freak_v4_word_from_num(double)\n"
     out = out + "declare i64 @freak_v4_word_to_int(i64)\ndeclare i64 @freak_v4_word_equal(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_length(i64)\ndeclare i64 @freak_v4_word_bytes(i64)\n"

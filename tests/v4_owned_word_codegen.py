@@ -74,6 +74,15 @@ EXPECTED = {
                                   "Meiya!\nlog+\n48\n"),
     "bootstrap_roots_native.fk": ("12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n"
                                   "177\n17\n8\nlog!\n67\n70\n61\n15\n"),
+    # std::convert and std::version from std/ over owned trim/replace/repeated results.
+    "std_text_native.fk": ('apple <<= banana\napp <<= apple\nsame <=>= same\nZebra <<= apple\nz <<= é\n[padded]\n[]\n'
+                           'mission / alpha / beta\nbb abc abc\n============|||\nff 1010 100 -z\n-8000000000000000 \n'
+                           '7 -1 15\n-1234 0 0\n255 170 -15 1295\ntrue true false\n1.4.2 pre=beta.3 build=build.9\n'
+                           '1.4.2-beta.3+build.9 -> 1.4.3 1.5.0 2.0.0\n-1 1 0\nyes no\nyes no no\n'
+                           'satisfies 1.5.0 [^1.2.0] yes\nsatisfies 2.0.0 [^1.2.0] no\nsatisfies 0.2.5 [^0.2.1] yes\n'
+                           'satisfies 0.3.0 [^0.2.1] no\nsatisfies 2.4.9 [~2.4.0] yes\n'
+                           'satisfies 1.9.0 [>=1.0.0 <2.0.0] yes\nsatisfies 2.0.0 [>=1.0.0 <2.0.0] no\n'
+                           'satisfies 0.9.1 [=0.9.1] yes\nsatisfies 3.0.0 [*] yes\nmatches yes\n'),
 }
 # V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
 BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk"}
