@@ -32,6 +32,7 @@ task v4_tier1_surface_source(mode: word) -> word {
     pilot open = chr(123)
     pilot close = chr(125)
     if mode == "launch" { give back "launch task shown() -> int " + open + " give back 3 " + close + "\ntask main() -> int " + open + " give back shown() " + close + "\n" }
+    if mode == "launch-use" { give back "launch use std::mem::" + open + "alloc" + close + "\ntask main() -> int " + open + " give back 0 " + close + "\n" }
     if mode == "control-attributes" {
         give back "@deprecated\ntask old() -> int " + open + " give back 3 " + close + "\nextern [C] " + open + "\n @link_name(\"abs\")\n task c_abs(v: std::ffi::c_int) -> std::ffi::c_int\n" + close + "\ntask main() -> int " + open + " give back old() " + close + "\n"
     }
@@ -52,7 +53,8 @@ task v4_tier1_surface_expected(mode: word) -> word {
     if mode == "nakama" { give back "the NAKAMA operator is not supported by V4 yet" }
     if mode == "tsundere" { give back "the TSUNDERE operator is not supported by V4 yet" }
     if mode == "local-annotation" { give back "annotations on local bindings are not supported by V4 yet" }
-    if mode == "launch" { give back "launch visibility is not supported by V4 yet" }
+    -- launch before an item parses since the module graph row; re-exports do not.
+    if mode == "launch-use" { give back "launch use re-exports are not supported by V4 yet" }
     give back ""
 }
 
@@ -70,7 +72,7 @@ task v4_tier1_surface_spelled(mode: word) -> word {
     if mode == "nakama" { give back "NAKAMA" }
     if mode == "tsundere" { give back "TSUNDERE" }
     if mode == "local-annotation" { give back "@protagonist" }
-    if mode == "launch" { give back "launch" }
+    if mode == "launch-use" { give back "launch" }
     give back ""
 }
 

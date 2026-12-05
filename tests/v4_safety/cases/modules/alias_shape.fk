@@ -1,0 +1,11 @@
+-- Only tasks can be imported under another name so far.
+-- bible: 1.13
+-- expect: reject resolve
+-- error: import aliases are not supported for this item by V4 yet
+-- at: 7:1
+
+use mods::squad::{Unit as Trooper}
+
+task main() -> int {
+    give back 0
+}

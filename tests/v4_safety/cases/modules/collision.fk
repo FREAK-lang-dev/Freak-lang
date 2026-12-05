@@ -1,0 +1,15 @@
+-- Module scopes share one namespace in V4 for now: two modules may not
+-- declare one name.
+-- bible: 17.4
+-- expect: reject resolve
+-- error: item declared in two modules|'squad_bonus' is also declared in the entry module
+
+use mods::squad::{lead}
+
+task squad_bonus(n: int) -> int {
+    give back n
+}
+
+task main() -> int {
+    give back squad_bonus(1)
+}

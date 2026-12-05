@@ -1,0 +1,18 @@
+-- launch prefixes parse in a one-file program too.
+-- bible: 17.5
+-- expect: run
+-- stdout: 8
+
+launch task f() -> int {
+    give back 7
+}
+
+launch(universe) task g() -> int {
+    give back 1
+}
+
+task main() -> int {
+    pilot n = f() + g()
+    say "{n}"
+    give back 0
+}

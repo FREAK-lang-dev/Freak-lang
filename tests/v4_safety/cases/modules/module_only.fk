@@ -1,0 +1,10 @@
+-- A whole user module cannot be imported without selecting items yet.
+-- bible: 1.13
+-- expect: reject modules
+-- error: module imports need a selected list|write use mods::squad::*
+
+use mods::squad
+
+task main() -> int {
+    give back 0
+}

@@ -1,0 +1,12 @@
+-- launch(package) items are visible to every module of the unit.
+-- bible: 17.5
+-- expect: run
+-- stdout: 3
+
+use mods::squad::{drill}
+
+task main() -> int {
+    pilot n = drill()
+    say "{n}"
+    give back 0
+}

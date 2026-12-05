@@ -1,0 +1,11 @@
+-- A selected name the module does not declare.
+-- bible: 1.13
+-- expect: reject resolve
+-- error: module declares no such item|mods::squad declares no item 'rally'
+-- at: 7:1
+
+use mods::squad::{rally}
+
+task main() -> int {
+    give back 0
+}

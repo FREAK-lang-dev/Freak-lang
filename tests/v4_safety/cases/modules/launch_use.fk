@@ -1,0 +1,11 @@
+-- Re-exports are not lowered yet.
+-- bible: 6.1
+-- expect: reject parse
+-- error: launch use re-exports are not supported by V4 yet
+-- at: 7:1
+
+launch use mods::squad::{lead}
+
+task main() -> int {
+    give back 0
+}

@@ -1,0 +1,12 @@
+-- A selected import of a launched shape and task from mods/squad.fk.
+-- bible: 1.13
+-- expect: run
+-- stdout: 5
+
+use mods::squad::{lead, Unit}
+
+task main() -> int {
+    pilot n = lead(Unit { hp: 4 })
+    say "{n}"
+    give back 0
+}

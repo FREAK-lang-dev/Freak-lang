@@ -1,0 +1,15 @@
+-- Module logistics::supply (logistics/supply.fk). It imports tactics,
+-- which imports it back.
+use tactics::{Formation}
+
+task supply_depot() -> int {
+    give back 100
+}
+
+launch task ration(n: int) -> int {
+    give back n * 2
+}
+
+launch task resupply(f: Formation) -> int {
+    give back supply_depot() + f.size * 4
+}

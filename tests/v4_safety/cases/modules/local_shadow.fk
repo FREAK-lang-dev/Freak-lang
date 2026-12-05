@@ -1,0 +1,13 @@
+-- With one shared namespace a local cannot reuse another loaded module's
+-- item name yet; the fence names it.
+-- bible: 17.4
+-- expect: reject resolve
+-- error: name of another module is not imported|'cheer' belongs to mods::squad; import it there with use, or rename a local of that name
+-- at: 11:11
+
+use mods::squad::{lead}
+
+task main() -> int {
+    pilot cheer = 2
+    give back cheer
+}

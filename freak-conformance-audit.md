@@ -818,11 +818,12 @@ completion remain open.
 
 | Contract | Status | Verdict | Notes |
 |---|---|---|---|
-| `launch` makes item public | ✅ | ✅ | parsed and respected |
-| `launch(package)` package-private visibility | ❌ | 📖 V4 | not parsed |
-| Module-private (no launch) default | ⚠️ | 📖 V4 | enforcement not strict |
-| `use module::{names}` | ✅ | ✅ | |
-| `use module::*` glob import | ⚠️ | 📖 V4 | |
+| `launch` makes item public | ✅ | ✅ | parsed and respected. V3.5 rejects `launch`; Maverick (V4) parses it and only launched items can be imported across files ([examples/modules_native/](src/compiler/v4/examples/modules_native/main.fk), `check_v4_native_modules`) |
+| `launch(package)` package-private visibility | ⚠️ | 📖 V4 | V4 parses `launch(package)` and `launch(universe)`; package-private tasks are importable inside the build and get internal linkage. The boundary to dependent packages waits for Hangar loading in V4 |
+| Module-private (no launch) default | ⚠️ | 📖 V4 | V4 multi-file builds refuse imports of unlaunched items and names of another module's items without a `use`; modules still share one namespace ([tests/v4_safety/cases/modules](tests/v4_safety/cases/modules)) |
+| `use module::{names}` | ✅ | ✅ | V4 loads the module file through its module graph |
+| `use module::*` glob import | ✅ | ✅ | V4 multi-file builds (glob of a module file); V3.5 has none |
+| Module import cycles allowed for declarations (§17.4) | ⚠️ | 📖 V4 | V4 allows them; V3.5's package binder rejects them |
 | `hangar.toml` schema (project, dependencies, build mode) | ✅ | ✅ | [src/cli/toml.fk](src/cli/toml.fk) |
 | `hangar init` | ✅ | ✅ | [src/cli/hangar.fk](src/cli/hangar.fk) |
 | `hangar add`, `hangar remove`, `hangar install` | ✅ legacy; ⚠️ graph-v2 | ✅ legacy; 📖 graph adapter | Legacy commands refuse graph-v2, unknown, malformed or unreadable locks before effects. The graph-aware public adapter remains pending. Sources: [entry admission](src/cli/hangar.fk#L24); [bounded legacy reader](src/cli/lockfile.fk#L242); [native preservation controls](tests/v3_v35_hangar_lock_preservation.py#L1). |

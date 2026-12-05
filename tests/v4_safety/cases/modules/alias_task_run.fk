@@ -1,0 +1,12 @@
+-- A task imported under another name answers to that name.
+-- bible: 1.13
+-- expect: run
+-- stdout: 20
+
+use mods::squad::{cheer as shout}
+
+task main() -> int {
+    pilot n = shout(2)
+    say "{n}"
+    give back 0
+}

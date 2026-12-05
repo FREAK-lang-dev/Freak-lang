@@ -1,0 +1,11 @@
+-- A launched item still needs a use that selects it (or a glob).
+-- bible: 1.13
+-- expect: reject resolve
+-- error: name of another module is not imported|'cheer' belongs to mods::squad
+-- at: 10:15
+
+use mods::squad::{lead}
+
+task main() -> int {
+    give back cheer(1)
+}

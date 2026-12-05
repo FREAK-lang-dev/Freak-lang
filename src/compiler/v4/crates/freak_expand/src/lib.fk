@@ -266,6 +266,10 @@ task v4_expand_import_binding(expansion_id: int, node_id: int) -> word {
     give back v4_parse_import_binding(v4_expand_parse_tree_id(expansion_id), node_id)
 }
 
+task v4_expand_item_visibility(expansion_id: int, node_id: int) -> word {
+    give back v4_parse_item_visibility(v4_expand_parse_tree_id(expansion_id), node_id)
+}
+
 task v4_expand_attribute_arg_text(expansion_id: int, node_id: int) -> word {
     give back v4_parse_attribute_arg_text(v4_expand_parse_tree_id(expansion_id), node_id)
 }

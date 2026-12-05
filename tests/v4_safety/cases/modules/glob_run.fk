@@ -1,0 +1,12 @@
+-- A glob import brings every launched item of the module.
+-- bible: 1.13
+-- expect: run
+-- stdout: 70
+
+use mods::squad::*
+
+task main() -> int {
+    pilot n = cheer(7)
+    say "{n}"
+    give back 0
+}

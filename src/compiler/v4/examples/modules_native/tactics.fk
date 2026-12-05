@@ -1,0 +1,34 @@
+-- Module tactics: launched items are its public API; tactics_bonus stays
+-- private to this file and gets internal linkage.
+use logistics::supply::{ration}
+
+launch route Signal {
+    Go,
+    Hold
+}
+
+launch shape Formation {
+    size: int
+    signal: Signal
+}
+
+task tactics_bonus(n: int) -> int {
+    give back n * 3
+}
+
+launch task engage(f: Formation) -> int {
+    when f.signal {
+        Signal::Go -> { give back tactics_bonus(f.size) + ration(1) }
+        Signal::Hold -> { give back 0 }
+    }
+    give back 0
+}
+
+launch task rally(n: int) -> int {
+    give back n + 40
+}
+
+-- Visible to the whole Hangar unit, not to dependent packages.
+launch(package) task reserve() -> int {
+    give back 5
+}
