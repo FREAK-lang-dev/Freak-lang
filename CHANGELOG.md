@@ -11,6 +11,156 @@ Entries come from `changelog.d/` fragments (see
 compiler behind `freak build` / `freak run`; *V4* means the Project 00-Unit
 compiler that ships as the bundled `freak v4` preview.
 
+## 0.16.1 "Afterburner"
+
+Released 2026-12-05. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.16.1.md).
+
+### Language and syntax
+
+- Bitwise operators `& | ^ ~ << >>` and their compound forms `&= |= ^= <<= >>=`
+  work on `int`, with Rust's precedence, plus `0x`/`0b` integer literals with
+  `_` separators. V3.5 only; V4 follows in a later release. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
+- String interpolation takes expressions, not just names: `"{n * 2}"`,
+  `"{xs[0]}"`, `"{process::args_count() > 0}"`. Parse errors inside a brace
+  point at the exact column in the string; type errors point at the line. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345), [#171](https://github.com/FREAK-lang-dev/Freak-lang/issues/171), [#280](https://github.com/FREAK-lang-dev/Freak-lang/issues/280))
+- V3.5 adds `list.min_by("field")` and `list.max_by("field")` for lists of
+  shapes. Select by an `int` or `num` field and get the whole shape back. Ties
+  keep the first element, and calling either method on an empty list panics. ([#362](https://github.com/FREAK-lang-dev/Freak-lang/pull/362))
+
+### V3.5 compiler
+
+- Using a keyword as a name now says so ("'done' is a FREAK keyword ... so it
+  can't be used as a variable name"), and `List<List<T>>` says nested lists
+  are V4 instead of a cascade of `>` errors. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345), [#280](https://github.com/FREAK-lang-dev/Freak-lang/issues/280))
+- Rejecting a reserved word as a name (`pilot result = 1`) is now one error: later
+  uses of that name, including inside `{...}` interpolation, are no longer reported
+  again, and errors inside an interpolation quote the real source line. ([#357](https://github.com/FREAK-lang-dev/Freak-lang/pull/357))
+- Buffer C and LLVM intermediate output and publish complete artifacts atomically. ([#375](https://github.com/FREAK-lang-dev/Freak-lang/pull/375))
+- V3.5 move errors now point to both the invalid use and an earlier transfer
+  on a path that reaches it. An immutable assignment that the type checker
+  already rejected is no longer repeated by the strict borrow checker. ([#366](https://github.com/FREAK-lang-dev/Freak-lang/pull/366))
+- Add an opt-in Linux size profile for build and run that discards unused native sections. ([#376](https://github.com/FREAK-lang-dev/Freak-lang/pull/376))
+
+### V4 / Project 00-Unit
+
+- Owned and boxed `dyn Doctrine` values compile natively, and so do drops of
+  discarded route and dyn-holding values and scalar projections out of
+  word-owning call results. Other drop cases are still refused by name. ([#332](https://github.com/FREAK-lang-dev/Freak-lang/pull/332))
+
+### Runtime
+
+- V3.5: an out-of-bounds array or `List` index now reports where it happened:
+  file, line and column, the source line with the access underlined, the array's
+  name, the index, the length and valid range, and the task, the same on the C
+  and LLVM backends at every `--opt` level. Successful accesses cost one extra
+  instruction and no allocations. Thanks to our primary human developer, whose
+  report about untraceable failures in programs with several arrays started it. ([#353](https://github.com/FREAK-lang-dev/Freak-lang/pull/353))
+
+### Standard library
+
+- `word.byte_at(i)` and `word.code()` read byte and character values, `chr(n)`
+  is available to every program, `num.to_fixed(digits)` formats numbers, and
+  `fs::stat_checked` results expose the file modification time through
+  `fs::result_modified_ms`. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
+- `std::http_server` exposes the peer address and supports byte ranges and
+  conditional file responses. File streaming uses `sendfile` on macOS and Linux. ([#329](https://github.com/FREAK-lang-dev/Freak-lang/pull/329))
+- `say_err` prints a line to stderr, and `io::write` / `io::write_err` print
+  without a newline (stdout is flushed), for prompts and progress output. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
+- The V3.5 TLS runtime uses Everest for X25519 and supports TLS 1.3 session
+  ticket resumption with PSK and ephemeral key exchange. ([#344](https://github.com/FREAK-lang-dev/Freak-lang/pull/344))
+
+### Compilation targets and platform support
+
+- V4 can build for `wasm32-unknown-wasip1` with a WASI preview 1 runtime. ([#328](https://github.com/FREAK-lang-dev/Freak-lang/pull/328))
+
+### Hangar
+
+- A manifest that declares both `foo-bar` and `foo_bar` is refused when the
+  graph is built, since both would import as `foo_bar`. Before, the first
+  build picked one and wrote a lock the next run rejected. ([#354](https://github.com/FREAK-lang-dev/Freak-lang/pull/354), [#198](https://github.com/FREAK-lang-dev/Freak-lang/issues/198))
+- Version constraints follow Cargo and npm for 0.x packages: a bare version
+  means the same as a caret, and shortened carets treat missing parts as
+  wildcards (`^0` is `<1.0.0`, `^0.0` is `<0.1.0`, `^1.4` is `<2.0.0`). ([#354](https://github.com/FREAK-lang-dev/Freak-lang/pull/354), [#205](https://github.com/FREAK-lang-dev/Freak-lang/issues/205), [#206](https://github.com/FREAK-lang-dev/Freak-lang/issues/206))
+- `hangar auth logout` only forgets the local sign-in once the registry
+  confirms the session is revoked (or already gone). If the registry can't be
+  reached, the sign-in is kept so you can retry, and the command exits 1.
+  `hangar auth logout --local` forgets it without asking the registry. ([#354](https://github.com/FREAK-lang-dev/Freak-lang/pull/354), [#199](https://github.com/FREAK-lang-dev/Freak-lang/issues/199))
+- `hangar outdated` reads `hangar.lock` directly, so it works on a fresh clone
+  before anything is installed. It only offers updates your constraints allow
+  and lists newer releases outside them separately. `hangar update <name>`
+  fails when no dependency has that name instead of reporting success. ([#354](https://github.com/FREAK-lang-dev/Freak-lang/pull/354), [#201](https://github.com/FREAK-lang-dev/Freak-lang/issues/201), [#202](https://github.com/FREAK-lang-dev/Freak-lang/issues/202), [#203](https://github.com/FREAK-lang-dev/Freak-lang/issues/203))
+- The first time Hangar fetches a registry version, it checks the archive against the sha256 the registry published for it, before the lock pins that hash. `hangar publish` takes `--ai-review` or `--no-ai-review` and prints the archive's sha256. When a version is held for review, it says so and gives a status link. When the registry refuses an archive, it lists every problem. ([#356](https://github.com/FREAK-lang-dev/Freak-lang/pull/356))
+- `hangar search <words>` finds packages on the registry by name or description,
+  and `hangar tree` draws the locked dependency graph from `hangar.lock`
+  (packages already shown are marked `(*)`). ([#355](https://github.com/FREAK-lang-dev/Freak-lang/pull/355))
+- `hangar publish` checks `project.version` against strict SemVer 2.0.0 (three
+  numeric parts, no leading zeros, valid pre-release and build identifiers)
+  before packing anything. `std::version` gains `ver_valid_strict`. ([#354](https://github.com/FREAK-lang-dev/Freak-lang/pull/354), [#204](https://github.com/FREAK-lang-dev/Freak-lang/issues/204))
+
+### CLI and developer tooling
+
+- When another build replaces `freak run`'s output before launch (for example
+  `freak run x.fk` and `freak run x.fk --c` at the same time), the refusal now names
+  the output file, explains that both backends share it, and shows the `-o` command
+  that keeps concurrent builds apart. The safety check itself is unchanged. ([#357](https://github.com/FREAK-lang-dev/Freak-lang/pull/357))
+- `freak version` on a build from source says `0.16.1-dev` (or
+  `-dev+<sha>` when the builder stamps one); only release builds print the bare
+  version, so "tested on 0.16.1" means the release. ([#355](https://github.com/FREAK-lang-dev/Freak-lang/pull/355))
+- `freak run`, `freak build` and `freak doctor` now check Clang before building and say
+  the same thing about it: not found, `FREAK_CLANG` pointing nowhere, not runnable,
+  not reporting a Clang version, or too old, each with the install command for your
+  platform. `freak run` without Clang no longer fails with "process command: empty or
+  NUL-containing OS argument". FREAK still never installs Clang unless you run
+  `freak doctor --fix`. ([#357](https://github.com/FREAK-lang-dev/Freak-lang/pull/357))
+- The opt-in standalone runtime builder supports embedded textual LLVM and
+  native IRBuilder on Linux x86-64 at O0, O2 and O3, without invoking a Clang
+  driver. The default C provider and application build defaults are unchanged. ([#386](https://github.com/FREAK-lang-dev/Freak-lang/pull/386))
+- `freak runtime compile` builds checked standalone ABI-1 objects and static
+  libraries on Linux x86-64. It is opt-in and does not change application builds. ([#384](https://github.com/FREAK-lang-dev/Freak-lang/pull/384))
+
+### Editor integration
+
+- Compiler releases include four editor packages with updated FREAK syntax and
+  Kamishibai `.koma` highlighting. VS Code discovers `freak lsp`, keeps the
+  Python fallback, and adds Hangar search and dependency-tree commands. ([freak-editors#14](https://github.com/FREAK-lang-dev/freak-editors/pull/14), [freak-editors#15](https://github.com/FREAK-lang-dev/freak-editors/pull/15), [freak-editors#16](https://github.com/FREAK-lang-dev/freak-editors/pull/16), [freak-editors#17](https://github.com/FREAK-lang-dev/freak-editors/pull/17), [freak-editors#18](https://github.com/FREAK-lang-dev/freak-editors/pull/18), [#399](https://github.com/FREAK-lang-dev/Freak-lang/issues/399))
+- Release archives ship `freak-lsp`, the native language server, in `v4/`.
+  `freak lsp` starts it over stdio, so editors can use `["freak", "lsp"]` when
+  `freak-lsp` itself is not on PATH. ([#355](https://github.com/FREAK-lang-dev/Freak-lang/pull/355))
+
+### Performance
+
+- V3.5 package binding now walks each block's statements in one pass. Large
+  flat blocks no longer repeatedly scan earlier statements during check or build. ([#368](https://github.com/FREAK-lang-dev/Freak-lang/pull/368))
+- V3.5 no longer recopies the entire LLVM debug metadata section for every definition. Large LLVM builds spend less time generating that section, with the same debug information and source locations. ([#367](https://github.com/FREAK-lang-dev/Freak-lang/pull/367))
+- V3.5 no longer repeats return-flow analysis exponentially as conditionals get deeply nested. Missing-return diagnostics and loop-control rules are unchanged. ([#370](https://github.com/FREAK-lang-dev/Freak-lang/pull/370))
+- Reduce serializing work for the textual LLVM artifact and IRBuilder shadow. ([#374](https://github.com/FREAK-lang-dev/Freak-lang/pull/374))
+- Reduce source assembly and token movement while preparing the implicit standard library. ([#373](https://github.com/FREAK-lang-dev/Freak-lang/pull/373))
+- V3.5 checks wide `when` blocks without repeatedly decoding their earlier arms. Integer, word and boolean duplicate checks use indexed equality where possible. Mixed numeric comparison rules and diagnostic order are unchanged. ([#371](https://github.com/FREAK-lang-dev/Freak-lang/pull/371))
+
+### Security
+
+- Hangar recovery re-checks that a retained transaction history directory is
+  still private (owner-only on POSIX, owner-only DACL on Windows) before it
+  creates recovery files there, and refuses to recover otherwise. New runtime
+  builtin `fs::private_dir_checked(dir)` backs the check. ([#354](https://github.com/FREAK-lang-dev/Freak-lang/pull/354), [#287](https://github.com/FREAK-lang-dev/Freak-lang/issues/287))
+
+### Bug fixes
+
+- V3.5 now runs `eventually` blocks when their scope exits, on both the C and
+  LLVM backends: at the end of the block, on `give back` (after the return
+  value is computed), and on `break`/`continue`, newest first. Before this they
+  ran inline where they were written, so cleanup could happen before a
+  resource's last use. They do not run on `process::exit` or a panic. ([#365](https://github.com/FREAK-lang-dev/Freak-lang/pull/365))
+
+### Compatibility and migration
+
+- `|` between two expressions is now bitwise or; closures `|x|` and pipes `|>` are unchanged. `&&`, `||` and `!` still get the "spelled `and`/`or`/`not`" error. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
+- An `eventually` body used to run inline where it was written; it now runs when its scope exits. Code that relied on the inline order needs the statements moved out of the block. `give back`, `break` and `continue` that would leave an `eventually` body are now rejected. ([#365](https://github.com/FREAK-lang-dev/Freak-lang/pull/365))
+- A bare dependency version on a 0.x package (`"0.2.0"`) now stays below 0.3.0, like `^0.2.0` always did. Shortened carets read omitted parts as wildcards, so `^0` and `^0.0` match more versions than before. ([#354](https://github.com/FREAK-lang-dev/Freak-lang/pull/354), [#205](https://github.com/FREAK-lang-dev/Freak-lang/issues/205), [#206](https://github.com/FREAK-lang-dev/Freak-lang/issues/206))
+- Registries must use https. Plain http still works for loopback hosts, or anywhere with `HANGAR_ALLOW_HTTP=1`. ([#356](https://github.com/FREAK-lang-dev/Freak-lang/pull/356))
+- A `{...}` body that reads like an expression but doesn't parse is now an error instead of literal text; write `\{` and `\}` for literal braces. Object-like text such as `{a: 1}` stays literal. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345), [#171](https://github.com/FREAK-lang-dev/Freak-lang/issues/171), [#280](https://github.com/FREAK-lang-dev/Freak-lang/issues/280))
+- V3.5 requires the matching runtime with API marker `freak-v3-runtime-api-8`. ([#362](https://github.com/FREAK-lang-dev/Freak-lang/pull/362))
+
 ## 0.16.0 "Afterburner"
 
 Released 2026-12-01 (tag `v0.16.0`, commit `6704b885`). The announcement
