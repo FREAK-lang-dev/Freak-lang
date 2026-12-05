@@ -1218,6 +1218,48 @@ sealed-module stability. The numeric gate restores its original 13-body snapshot
 at 64 MiB/1,024 handles and verifies the freshly emitted module byte-for-byte.
 Hosted integration and platform results remain pending.
 
+### Bitwise operators and scalar conversions (tier 4)
+
+V4 lowers the bitwise surface V3.5 gained in 0.16.1 (bible 1.16) natively.
+The lexer reads `&`, `|`, `^`, `~`, `<<` and the compound forms `&=`, `|=`,
+`^=`, `<<=`, `>>=` as tokens; `>>` stays two `>` tokens, so nested type
+arguments such as `List<List<int>>` still close, and MIR Build reads two
+touching `>` as one shift. `0x` / `0b` literals with `_` separators carry
+their decimal value in the token (as V3.5's do), must fit in `int`, and are
+named when they hold a wrong digit (`malformed number literal: 0xFG`) or do
+not fit (`int literal out of range: ...`); `0b` with nothing glued to it is
+still zero with the big suffix, and octal stays refused by name. A `|` right
+after an operand (a name, a literal, `)`, `]` or `?`) is bitwise OR; a `|`
+anywhere else still opens a closure, and `||` / `&&` keep their "spelled
+`or` / `and`" diagnostics.
+
+MIR Build splits binary expressions in nine tiers with Rust's order: `or`,
+`and`, comparisons, `|`, `^`, `&`, shifts, `+ -`, `* / %`, so `x & 1 == 0` is
+`(x & 1) == 0`; `|>` stays V4's loosest operator, so `1 | 2 |> f()` pipes
+the whole OR (V3.5 binds the pipe tighter, bible 1.16). The operators are
+MIR binary kinds `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr` and the unary
+`BitNot`; they take `int` on both sides and give back `int`, and any other
+operand is named once (`bitwise operators work on int values`). Codegen
+emits `and`, `or`, `xor`, `shl`, `ashr` and `xor ..., -1`; a shift count is
+masked to its low six bits first (`1 << 65` is 2), so no shift is poison.
+
+The explicit scalar conversions `.to_int()`, `.to_uint()`, `.to_tiny()` and
+`.to_num()` convert between `int`, `uint`, `tiny` and `num` (V3's
+`int <-> num` cross conversions, bible 7.3), through MIR's `NumConvert` and
+the checked numeric runtime: a value that does not fit traps. A conversion to
+the receiver's own type gives the value back. `bool`, `big`, `float` and
+`float32` have no `.to_num()`, and `word.to_num()` (bible 7.2's
+`maybe<num>`) is not native yet; each is refused as a missing method.
+
+Evidence: `examples/bitwise_native.fk` and
+`examples/scalar_conversions_native.fk` (exact output, conversion traps,
+valgrind clean) in `check_v4_native_bitwise` (masked shifts checked in the
+module, 12 `NATIVE_BITWISE_REJECTED` cases) and
+`check_v4_native_scalar_conversions` (7 `NATIVE_SCALAR_CONVERSIONS_REJECTED`
+cases), both run by `check_v4_native_shapes`; `tests/v4_safety` numeric
+cases for masked shift counts, int-only operands, literal range and the
+checked `.to_uint()` trap.
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session
