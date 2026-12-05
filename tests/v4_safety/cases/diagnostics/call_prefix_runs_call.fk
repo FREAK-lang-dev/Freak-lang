@@ -1,0 +1,20 @@
+-- A prefixed call runs once, like the bare call, and a when arm may start
+-- with one.
+-- bible: 5.1
+-- expect: run
+-- stdout: hurt 1
+-- stdout: hurt 2
+-- exit: 0
+
+task hurt(n: int) -> void {
+    say "hurt {n}"
+}
+
+task main() -> int {
+    sadly hurt(1)
+    when 2 {
+        2 -> knowing this will hurt, hurt(2)
+        _ -> for science, hurt(0)
+    }
+    give back 0
+}

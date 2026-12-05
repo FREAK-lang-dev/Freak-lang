@@ -11936,10 +11936,69 @@ task v4_mir_lower_direct_order_stmt(mir_id: int, body_id: int, block_id: int, st
     give back block_id
 }
 
+-- Bible 5.1: a call may be acknowledged with `knowing this will hurt,`,
+-- `sadly` or `for science,`. Answer the token after the prefix, or -1 when
+-- the statement does not start with one. The comma after `knowing this will
+-- hurt` is optional, as in the parser's scan; `for science` needs its comma.
+task v4_mir_call_prefix_end(stream_id: int, first: int, stmt_end: int) -> int {
+    pilot value = v4_lex_token_syntax_value(stream_id, first)
+    pilot token_type = v4_lex_token_type(stream_id, first)
+    if value == "sadly" and token_type == v4_tok_keyword { give back first + 1 }
+    if value == "for" and token_type == v4_tok_keyword {
+        pilot science = v4_mir_next_nontrivia(stream_id, first + 1, stmt_end)
+        pilot comma = v4_mir_next_nontrivia(stream_id, science + 1, stmt_end)
+        if science < stmt_end and comma < stmt_end and v4_lex_token_syntax_value(stream_id, science) == "science" and v4_lex_token_syntax_value(stream_id, comma) == "," { give back comma + 1 }
+        give back 0 - 1
+    }
+    if value == "knowing" and token_type == v4_tok_ident {
+        pilot this_at = v4_mir_next_nontrivia(stream_id, first + 1, stmt_end)
+        pilot will_at = v4_mir_next_nontrivia(stream_id, this_at + 1, stmt_end)
+        pilot hurt_at = v4_mir_next_nontrivia(stream_id, will_at + 1, stmt_end)
+        if hurt_at >= stmt_end or v4_lex_token_syntax_value(stream_id, this_at) != "this" or v4_lex_token_syntax_value(stream_id, will_at) != "will" or v4_lex_token_syntax_value(stream_id, hurt_at) != "hurt" { give back 0 - 1 }
+        pilot comma = v4_mir_next_nontrivia(stream_id, hurt_at + 1, stmt_end)
+        if comma < stmt_end and v4_lex_token_syntax_value(stream_id, comma) == "," { give back comma + 1 }
+        give back hurt_at + 1
+    }
+    give back 0 - 1
+}
+
+-- The prefixed statement is a call: `say ...` or an expression statement
+-- whose first token is a name and that holds a call. Enforcing which tasks
+-- need the prefix (@nakige, @experiment) is tier 5.
+task v4_mir_lower_call_prefix_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, first: int, after: int, stmt_end: int) -> int {
+    pilot stmt_span = v4_mir_span_from_tokens(stream_id, first, stmt_end)
+    pilot prefix = "sadly"
+    if v4_lex_token_syntax_value(stream_id, first) == "for" { prefix = "for science," }
+    if v4_lex_token_syntax_value(stream_id, first) == "knowing" { prefix = "knowing this will hurt," }
+    pilot call_at = v4_mir_next_nontrivia(stream_id, after, stmt_end)
+    pilot is_call: bool = false
+    if call_at < stmt_end {
+        pilot call_val = v4_lex_token_syntax_value(stream_id, call_at)
+        if call_val == "say" and v4_lex_token_type(stream_id, call_at) == v4_tok_keyword { is_call = true }
+        if v4_lex_token_type(stream_id, call_at) == v4_tok_ident and v4_mir_call_prefix_end(stream_id, call_at, stmt_end) < 0 {
+            pilot scan = call_at + 1
+            repeat until scan >= stmt_end or is_call {
+                if v4_lex_token_syntax_value(stream_id, scan) == "(" and v4_lex_token_type(stream_id, scan) != v4_tok_string { is_call = true }
+                if v4_lex_token_syntax_value(stream_id, scan) == "=" { scan = stmt_end }
+                scan += 1
+            }
+        }
+    }
+    if not is_call {
+        v4_mir_add_type_error(mir_id, stmt_span, "the " + prefix + " prefix needs a call after it", "write the prefix before a call statement, such as sadly farewell(x) or for science, run(x)")
+        give back block_id
+    }
+    give back v4_mir_lower_statement(mir_id, body_id, block_id, stream_id, call_at, stmt_end)
+}
+
 task v4_mir_lower_statement(mir_id: int, body_id: int, block_id: int, stream_id: int, stmt_start: int, stmt_end: int) -> int {
     pilot first = v4_mir_skip_trivia(stream_id, stmt_start)
     if first >= stmt_end {
         give back block_id
+    }
+    pilot prefix_end = v4_mir_call_prefix_end(stream_id, first, stmt_end)
+    if prefix_end >= 0 {
+        give back v4_mir_lower_call_prefix_stmt(mir_id, body_id, block_id, stream_id, first, prefix_end, stmt_end)
     }
 
     pilot first_val = v4_lex_token_syntax_value(stream_id, first)
