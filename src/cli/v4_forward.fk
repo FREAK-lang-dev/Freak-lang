@@ -129,6 +129,16 @@ task cli_v4_absolute(path: word) -> word {
     give back joined
 }
 
+-- Dependencies of the manifest cli_project_entry just parsed (the TOML
+-- state still holds it). V4 builds read one source file; package loading is
+-- its own release row, so a project with dependencies is refused by name.
+task cli_v4_manifest_dependencies() -> int {
+    pilot names = toml_dep_names_arr()
+    pilot count = array_len(names)
+    array_release(names)
+    give back count
+}
+
 task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) -> int {
     pilot mut source = src_file
     pilot mut output = ""
@@ -136,6 +146,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     pilot mut cross = ""
     pilot mut emit_llvm = false
     pilot mut bootstrap_root = false
+    pilot mut manifest = ""
     pilot mut program_arg_start = args_cnt
     pilot builds = subcmd == "build" or subcmd == "run"
     pilot mut index = flag_start
@@ -173,14 +184,27 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             emit_llvm = true
         } else if flag == "--bootstrap-root" {
             bootstrap_root = true
+        } else if flag.starts_with("--manifest-path=") {
+            pilot requested = cli_flag_value(flag, 16)
+            if requested == "" { give back cli_v4_route_fail("--manifest-path requires a file path") }
+            if manifest != "" and manifest != requested { give back cli_v4_route_fail("conflicting --manifest-path flags") }
+            manifest = requested
         } else if source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
             source = flag
         } else if flag != "--v4" {
-            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --target=TRIPLE, --emit-llvm and --bootstrap-root")
+            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --target=TRIPLE, --emit-llvm, --manifest-path=PATH and --bootstrap-root")
         }
         index += 1
     }
-    if source == "" { give back cli_v4_route_fail("freak " + subcmd + " --v4 needs a source file; project and package builds through V4 are not wired yet") }
+    if source != "" and manifest != "" { give back cli_v4_route_fail("--manifest-path selects a project entry; pass a source file or a manifest, not both") }
+    if source == "" {
+        -- A project build: the entry hangar.toml declares, found as V3 finds
+        -- it (cli_project_entry walks up from the working directory).
+        source = cli_project_entry(manifest)
+        if source == "" { give back cli_v4_route_fail("freak " + subcmd + " --v4 needs a source file or a project entry: " + cli_project_source_error) }
+        pilot dependencies = cli_v4_manifest_dependencies()
+        if dependencies > 0 { give back cli_v4_route_fail("this project declares " + word_from_int(dependencies) + " package dependencies; Hangar packages are not loaded by V4 builds yet") }
+    }
     if emit_llvm and opt != "" { give back cli_v4_route_fail("--opt selects the native link; --emit-llvm writes the unoptimized V4 module") }
     if subcmd == "run" and cross != "" { give back cli_v4_route_fail("freak run --v4 executes host programs only; use freak build --v4 --emit-llvm --target=" + cross) }
 
