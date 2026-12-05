@@ -126,6 +126,39 @@ class JudgeTests(unittest.TestCase):
         empty = run_parity.run_safety.parse_compiler_output("v4-build-stage=codegen diagnostics=0\n")
         self.assertEqual(run_parity.classify_compile(empty), "no module emitted")
 
+    def test_module_followed_by_nonzero_exit_is_a_crash(self):
+        compiled = run_parity.run_safety.parse_compiler_output(
+            "v4-build-stage=codegen diagnostics=0\n@@V4-MODULE\n; m\n")
+        self.assertIsNotNone(compiled.module)
+        run_parity.record_compiler_exit(compiled, 139, "free(): double free detected\n")
+        self.assertEqual(run_parity.classify_compile(compiled), "compiler crash(exit=139)")
+        self.assertIn("double free", compiled.raw)
+        ok = run_parity.run_safety.parse_compiler_output(
+            "v4-build-stage=codegen diagnostics=0\n@@V4-MODULE\n; m\n")
+        run_parity.record_compiler_exit(ok, 0, "")
+        self.assertIsNone(run_parity.classify_compile(ok))
+
+
+class RuntimeCacheTests(unittest.TestCase):
+    def test_included_file_change_invalidates_cached_objects(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "runtime"
+            root.mkdir()
+            (root / "rt.c").write_text('#include "impl.inc"\n')
+            inc = root / "impl.inc"
+            inc.write_text("int f(void) { return 1; }\n")
+            obj = Path(tmp) / "rt.o"
+            obj.write_text("object")
+            os.utime(root / "rt.c", (100, 100))
+            os.utime(inc, (100, 100))
+            os.utime(obj, (200, 200))
+            self.assertFalse(run_parity.object_is_stale(obj, run_parity.runtime_tree_mtime(root)))
+            os.utime(inc, (300, 300))
+            self.assertTrue(run_parity.object_is_stale(obj, run_parity.runtime_tree_mtime(root)))
+            self.assertTrue(run_parity.object_is_stale(Path(tmp) / "missing.o", 0.0))
+
 
 if __name__ == "__main__":
     unittest.main()
