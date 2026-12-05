@@ -12,8 +12,12 @@
 -- current Meiya result for the MIR (reusing one the build tool already
 -- has), no Meiya errors, a clean result with valid local drop facts for
 -- every body Runtime MIR carries, and the published, sealed drop plan.
--- The transform also seals cleanup blocks for control-flow edges. The
--- remaining ownership actions are still carried by the sealed drop plan.
+-- The transform then seals Runtime MIR cleanup (v4_mir_runtime_seal):
+-- cleanup blocks for control-flow edges and ordered cleanup lists at
+-- returns, statement boundaries, replacements and default returns, each
+-- checked against the statement or block it sits on. Codegen reads them
+-- only through v4_mir_runtime_* accessors. Drop flag updates are still
+-- derived by codegen from the Runtime MIR ownership facts.
 --
 -- The crate references no lexer, parser, expansion, HIR, Resolve or LLVM
 -- emission task (guarded in check_v4.py).
@@ -79,7 +83,7 @@ task v4_mir_transform_runtime(file_id: int, mir_id: int, borrow_id: int) -> word
     pilot error = v4_mir_transform_meiya_error(borrow, mir_id)
     -- Meiya publishes and seals the drop plan Runtime MIR carries.
     if error == "" { error = v4_borrowck_publish_drop_plan(borrow, mir_id) }
-    if error == "" { error = v4_mir_runtime_cleanup_edges_seal(mir_id) }
+    if error == "" { error = v4_mir_runtime_seal(mir_id) }
     if error != "" {
         v4_mir_transform_release()
         give back error
@@ -90,7 +94,7 @@ task v4_mir_transform_runtime(file_id: int, mir_id: int, borrow_id: int) -> word
 }
 
 task v4_mir_transform_ready(mir_id: int) -> bool {
-    give back v4_mir_transform_mir == mir_id and v4_mir_runtime_cleanup_edges_ready(mir_id)
+    give back v4_mir_transform_mir == mir_id and v4_mir_runtime_ready(mir_id)
 }
 
 -- The Meiya result this Runtime MIR was built from, or -1. An identity for

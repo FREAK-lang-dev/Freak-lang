@@ -2853,7 +2853,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
         pilot out = v4_codegen_llvm_rvalue_tree_lines(mir_id, body_id, rvalue_id, v4_codegen_llvm_temp_value(body_id, rvalue_id))
         pilot sig_id = v4_mir_body_signature_id(mir_id, body_id)
         pilot ret_ty = v4_codegen_llvm_type(v4_mir_body_callable_return_type(mir_id, body_id))
-        if v4_codegen_llvm_active_owned_mir == mir_id { out = out + v4_codegen_llvm_drop_site_lines(mir_id, body_id, v4_mir_drop_site_return, stmt_id, "return." + word_from_int(stmt_id)) }
+        if v4_codegen_llvm_active_owned_mir == mir_id { out = out + v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_runtime_return_cleanup_first(mir_id, body_id, stmt_id), "return." + word_from_int(stmt_id)) }
         if ret_ty == "void" { give back out + "  ret void\n" }
         pilot expected_ty = v4_mir_body_callable_return_type(mir_id, body_id)
         out = out + v4_codegen_llvm_expected_lines(mir_id, body_id, rvalue_id, expected_ty, expected_temp)
@@ -2922,7 +2922,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             value_lines = value_lines + "  " + old + " = load i64, ptr " + v4_codegen_llvm_local_slot(local_id) + "\n  call void @freak_v4_word_drop(i64 " + old + ")\n"
         }
         if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_local_is_owned(mir_id, body_id, local_id) {
-            value_lines = value_lines + v4_codegen_llvm_drop_site_lines(mir_id, body_id, v4_mir_drop_site_replace, stmt_id, "replace." + word_from_int(stmt_id))
+            value_lines = value_lines + v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_runtime_replace_cleanup_first(mir_id, body_id, stmt_id), "replace." + word_from_int(stmt_id))
             value_lines = value_lines + "  store " + local_ty + " " + v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp) + ", ptr " + v4_codegen_llvm_local_slot(local_id) + "\n"
             give back value_lines + v4_codegen_llvm_flag_store_line(mir_id, body_id, local_id, "true")
         }
@@ -3008,7 +3008,7 @@ task v4_codegen_llvm_block_terminator_line(mir_id: int, body_id: int, block_id: 
         if v4_codegen_llvm_active_owned_mir == mir_id and v4_mir_scalar_sum_kind(mir_id, v4_mir_body_callable_return_type(mir_id, body_id)) != "" { give back "  unreachable\n" }
         pilot return_ty = v4_codegen_llvm_body_return_llvm_type(mir_id, body_id)
         if v4_codegen_llvm_active_owned_mir == mir_id {
-            pilot out = v4_codegen_llvm_drop_site_lines(mir_id, body_id, v4_mir_drop_site_default, block_id, "default." + word_from_int(block_id))
+            pilot out = v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_runtime_default_cleanup_first(mir_id, body_id, block_id), "default." + word_from_int(block_id))
             if v4_mir_body_callable_return_type(mir_id, body_id) == v4_ty_word {
                 pilot temp = "%word.default." + word_from_int(block_id)
                 give back out + "  " + temp + " = call i64 @freak_v4_word_from_bytes(i64 0, i64 0)\n  ret i64 " + temp + "\n"
@@ -3046,7 +3046,7 @@ task v4_codegen_llvm_body_line_from_mir(mir_id: int, body_id: int) -> word {
             if not aggregate_param { v4_codegen_llvm_fragment_push(parts, "  store " + local_ty + " " + initial_value + ", ptr " + v4_codegen_llvm_local_slot(local_id) + "\n") }
             -- Meiya's plan gives a runtime drop flag only to a local that some
             -- drop site finds initialized on some paths and moved on others.
-            if v4_mir_drop_local_flag(mir_id, body_id, local_id) {
+            if v4_mir_runtime_local_has_flag(mir_id, body_id, local_id) {
                 v4_codegen_llvm_fragment_push(parts, "  " + v4_codegen_llvm_word_flag_slot(local_id) + " = alloca i1\n")
                 pilot initialized = "false"
                 if local_id < v4_mir_body_callable_param_count(mir_id, body_id) { initialized = "true" }
@@ -3067,7 +3067,7 @@ task v4_codegen_llvm_body_line_from_mir(mir_id: int, body_id: int) -> word {
         pilot terminal = false
         pilot previous_stmt = 0 - 1
         repeat until stmt_id < 0 or terminal {
-            if v4_codegen_llvm_active_owned_mir == mir_id and previous_stmt >= 0 { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_drop_site_lines(mir_id, body_id, v4_mir_drop_site_before, stmt_id, "stmt." + word_from_int(stmt_id))) }
+            if v4_codegen_llvm_active_owned_mir == mir_id and previous_stmt >= 0 { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_runtime_stmt_cleanup_first(mir_id, body_id, stmt_id), "stmt." + word_from_int(stmt_id))) }
             v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_stmt_lines(mir_id, body_id, stmt_id))
             if v4_mir_stmt_kind(mir_id, body_id, stmt_id) == v4_mir_stmt_return { terminal = true }
             previous_stmt = stmt_id
@@ -6234,7 +6234,7 @@ task v4_codegen_llvm_rvalue_is_owned_move_out(mir_id: int, body_id: int, rvalue_
     if v4_codegen_llvm_active_owned_mir != mir_id or v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_use_place { give back false }
     pilot place_kind = v4_mir_place_kind(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))
     if place_kind != v4_mir_place_field and place_kind != v4_mir_place_index { give back false }
-    if not v4_mir_drop_rvalue_is_partial(mir_id, body_id, rvalue_id) { give back false }
+    if not v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back false }
     pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     give back v4_codegen_llvm_word_leaf_count(mir_id, value_ty, 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, value_ty) != "" or v4_codegen_llvm_is_list(mir_id, value_ty)
 }
@@ -9861,18 +9861,19 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
     }
 }
 
--- Native drops follow Meiya's sealed Runtime drop plan (v4_mir_drop_*):
--- codegen emits each site's rows in order and owns only the drop glue of a
--- type (which word leaves a value holds), never where or whether to drop.
+-- Native drops follow Runtime MIR's sealed cleanup lists and ownership
+-- facts (v4_mir_runtime_*): codegen emits each list in order and owns only
+-- the drop glue of a type (which word leaves a value holds), never where or
+-- whether to drop.
 task v4_codegen_llvm_flag_store_line(mir_id: int, body_id: int, local: int, state: word) -> word {
-    if not v4_mir_drop_local_flag(mir_id, body_id, local) { give back "" }
+    if not v4_mir_runtime_local_has_flag(mir_id, body_id, local) { give back "" }
     give back "  store i1 " + state + ", ptr " + v4_codegen_llvm_word_flag_slot(local) + "\n"
 }
 
 -- A whole move out of a flagged local clears its flag.
 task v4_codegen_llvm_move_clear_line(mir_id: int, body_id: int, rvalue_id: int) -> word {
-    if v4_codegen_llvm_active_owned_mir != mir_id or v4_mir_drop_rvalue_is_partial(mir_id, body_id, rvalue_id) { give back "" }
-    pilot local = v4_mir_drop_rvalue_moved_local(mir_id, body_id, rvalue_id)
+    if v4_codegen_llvm_active_owned_mir != mir_id or v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back "" }
+    pilot local = v4_mir_runtime_rvalue_moved_local(mir_id, body_id, rvalue_id)
     if local < 0 { give back "" }
     give back v4_codegen_llvm_flag_store_line(mir_id, body_id, local, "false")
 }
@@ -9881,14 +9882,14 @@ task v4_codegen_llvm_move_clear_line(mir_id: int, body_id: int, rvalue_id: int) 
 -- each word leaf it took, so the aggregate's own drop skips them.
 task v4_codegen_llvm_place_move_lines(mir_id: int, body_id: int, rvalue_id: int, address: word) -> word {
     if v4_codegen_llvm_active_owned_mir != mir_id { give back "" }
-    if not v4_mir_drop_rvalue_is_partial(mir_id, body_id, rvalue_id) { give back v4_codegen_llvm_move_clear_line(mir_id, body_id, rvalue_id) }
+    if not v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back v4_codegen_llvm_move_clear_line(mir_id, body_id, rvalue_id) }
     give back v4_codegen_llvm_null_words_at(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id), address, address + ".moved", 0)
 }
 
 -- A DropSlot row at a store: release the target's old value in place. A
 -- leaf a partial move took is null there, so each leaf is released once.
 task v4_codegen_llvm_slot_replace_lines(mir_id: int, body_id: int, stmt_id: int, type_text: word, address: word) -> word {
-    if v4_codegen_llvm_active_owned_mir != mir_id or not v4_mir_drop_site_has_mode(mir_id, body_id, v4_mir_drop_site_replace, stmt_id, v4_mir_drop_mode_slot) { give back "" }
+    if v4_codegen_llvm_active_owned_mir != mir_id or not v4_mir_runtime_replace_drops_slot(mir_id, body_id, stmt_id) { give back "" }
     give back v4_codegen_llvm_drop_glue_at(mir_id, type_text, address, "", "%slot.old." + word_from_int(body_id) + "." + word_from_int(stmt_id), 0)
 }
 
@@ -9930,25 +9931,22 @@ task v4_codegen_llvm_word_drop_local_lines(mir_id: int, body_id: int, local: int
     give back out + clear
 }
 
--- Every Drop and DropIf row of one plan site, in the plan's order (reverse
--- declaration order). DropSlot rows belong to the store that owns the site.
-task v4_codegen_llvm_drop_site_lines(mir_id: int, body_id: int, site: int, index: int, label: word) -> word {
-    give back v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_drop_site_first(mir_id, body_id, site, index), label)
-}
-
 task v4_codegen_llvm_cleanup_edge_lines(mir_id: int, body_id: int, block_id: int, arm: int) -> word {
     pilot first = v4_mir_runtime_cleanup_edge_first(mir_id, body_id, block_id, arm)
     give back v4_codegen_llvm_drop_rows_lines(mir_id, body_id, first, "edge." + word_from_int(block_id) + "." + word_from_int(arm))
 }
 
+-- Every Drop and DropIf statement of one Runtime MIR cleanup list, in its
+-- order (reverse declaration order). DropSlot statements belong to the
+-- store that owns the list.
 task v4_codegen_llvm_drop_rows_lines(mir_id: int, body_id: int, first: int, label: word) -> word {
     pilot parts = v4_codegen_llvm_cleanup_fragment_new()
     if parts < 0 { give back "" }
     pilot row = first
     repeat until row < 0 {
-        pilot mode = v4_mir_drop_row_mode(row)
-        if mode != v4_mir_drop_mode_slot { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_word_drop_local_lines(mir_id, body_id, v4_mir_drop_row_local(row), label, mode)) }
-        row = v4_mir_drop_row_next(row)
+        pilot mode = v4_mir_runtime_cleanup_mode(row)
+        if mode != v4_mir_drop_mode_slot { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_word_drop_local_lines(mir_id, body_id, v4_mir_runtime_cleanup_local(row), label, mode)) }
+        row = v4_mir_runtime_cleanup_next(row)
     }
     pilot out = word_join(parts)
     array_release(parts)
@@ -9959,13 +9957,13 @@ task v4_codegen_llvm_drop_rows_lines(mir_id: int, body_id: int, first: int, labe
 -- move out of a word-owning aggregate place, and every store into a
 -- word-owning slot; anything else stays refused by name.
 task v4_codegen_llvm_drop_plan_error(mir_id: int) -> word {
-    if not v4_mir_drop_plan_ready(mir_id) { give back "native drop plan is not sealed for this MIR" }
+    if not v4_mir_runtime_ready(mir_id) { give back "native drop plan is not sealed for this MIR" }
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir_id, body)
     repeat until body >= v4_mir_body_count(mir_id) {
         pilot local = 0
         repeat until local >= v4_mir_body_local_count(mir_id, body) {
-            if v4_codegen_llvm_word_local_is_owned(mir_id, body, local) != v4_mir_drop_local_owned(mir_id, body, local) { give back "native drop plan does not cover owned local: " + v4_mir_local_name(mir_id, body, local) }
+            if v4_codegen_llvm_word_local_is_owned(mir_id, body, local) != v4_mir_runtime_local_owned(mir_id, body, local) { give back "native drop plan does not cover owned local: " + v4_mir_local_name(mir_id, body, local) }
             local += 1
         }
         pilot count = v4_mir_body_rvalue_count(mir_id, body)
@@ -9988,7 +9986,7 @@ task v4_codegen_llvm_drop_plan_error(mir_id: int) -> word {
             if v4_mir_rvalue_kind(mir_id, body, value) == v4_mir_rvalue_use_place and (v4_codegen_llvm_word_leaf_count(mir_id, v4_mir_rvalue_ty(mir_id, body, value), 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, v4_mir_rvalue_ty(mir_id, body, value)) != "") {
                 pilot place_kind = v4_mir_place_kind(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value))
                 pilot borrowed: word = array_get(lent, value)
-                if (place_kind == v4_mir_place_field or place_kind == v4_mir_place_index) and borrowed != "1" and not v4_mir_drop_rvalue_is_partial(mir_id, body, value) { error = "native partial moves out of aggregates that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
+                if (place_kind == v4_mir_place_field or place_kind == v4_mir_place_index) and borrowed != "1" and not v4_mir_runtime_rvalue_moves_part(mir_id, body, value) { error = "native partial moves out of aggregates that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
             }
             value += 1
         }
@@ -10005,7 +10003,7 @@ task v4_codegen_llvm_drop_plan_error(mir_id: int) -> word {
                 pilot place_kind = v4_mir_place_kind(mir_id, body, place)
                 -- A lent word parameter itself is replaced with a drop of the old word.
                 pilot through_receiver: bool = place_kind == v4_mir_place_local and v4_codegen_llvm_local_is_lent_param(mir_id, body, v4_mir_place_base(mir_id, body, place)) and v4_mir_place_ty(mir_id, body, place) != v4_ty_word
-                if (place_kind == v4_mir_place_field or place_kind == v4_mir_place_index or through_receiver) and not v4_mir_drop_site_has_mode(mir_id, body, v4_mir_drop_site_replace, stmt, v4_mir_drop_mode_slot) { give back "native stores into aggregate slots that own words are not yet supported: " + v4_mir_place_text(mir_id, body, place) }
+                if (place_kind == v4_mir_place_field or place_kind == v4_mir_place_index or through_receiver) and not v4_mir_runtime_replace_drops_slot(mir_id, body, stmt) { give back "native stores into aggregate slots that own words are not yet supported: " + v4_mir_place_text(mir_id, body, place) }
             }
             stmt += 1
         }
