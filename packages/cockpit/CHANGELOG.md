@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 "hayate"
+
+* Rounded corners in themes. Each theme carries a corner radius
+  (`cockpit_theme_radius`, read with `cockpit_theme_corner(theme)`, set with
+  `cockpit_theme_set_radius`): dark and light 6, alternative 8, muvluv 4,
+  terminal stays square. Buttons, inputs, checkboxes, dropdowns and their
+  popups, panels, tooltips, modals, progress bars, steppers, lists, toasts and
+  chart surfaces follow it; the slider becomes a pill track with a round knob.
+  `cockpit_theme_rounded(theme)` says whether a theme is rounded.
+* Pinned layout areas: `cockpit_layout_begin_at(layout, x, y, w, h, direction,
+  gap)` / `cockpit_layout_end_at(layout)` lay widgets out in a rectangle you
+  choose (an address bar inside your own toolbar, a field over a page) without
+  moving the surrounding layout's cursor.
+* `cockpit_ui_last_widget()` gives back the id the last widget took this
+  frame, so a host that wraps an input can ask `cockpit_ui_input_is_focused`
+  about it.
+* The black box records a corner radius on fills and strokes (field 7), so
+  painters that read it back can draw the rounded shapes.
+
 ## 0.3.0 "zero-shiki"
 
 * The `Cockpit` shape: `pilot p = sortie("Title", 640, 480)`, then
