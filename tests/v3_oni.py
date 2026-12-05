@@ -511,6 +511,22 @@ task client(i: int) -> void {
     if text.ends_with("hi /c" + word_from_int(i)) { clients_ok += 1 }
 }
 
+pilot tcp_listener = 0
+pilot tcp_port = 0
+pilot tcp_accepted = 0
+
+task tcp_acceptor(n: int) -> void {
+    pilot c = tcp::socket_accept(tcp_listener)
+    if tcp::socket_status(c) == 0 { tcp_accepted += 1 }
+    tcp::socket_close(c)
+}
+
+task tcp_client(n: int) -> void {
+    time::sleep(20)
+    pilot s = tcp::socket_connect("127.0.0.1", tcp_port)
+    tcp::socket_close(s)
+}
+
 task waiter(mode: int) -> void {
     if mode == 1 { oni::curfew(30) }
     pilot r = http_server::next_request(server)
@@ -565,6 +581,18 @@ task main() -> void {
     http_server::close(server)
     parade()
     say "closed next_request status " + word_from_int(gate_status)
+
+    -- the closed server's poller descriptor can come back as a plain TCP
+    -- listener: an oni accepting on it must still be woken by a client
+    pilot spare = tcp::socket_listen("127.0.0.1", 0, 4)   -- takes the old listener's descriptor
+    tcp_listener = tcp::socket_listen("127.0.0.1", 0, 4)
+    tcp_port = tcp::socket_local_port(tcp_listener)
+    oni::summon("tcp_acceptor", 0)
+    oni::summon("tcp_client", 0)
+    parade()
+    say "tcp accept after close: " + word_from_int(tcp_accepted)
+    tcp::socket_close(spare)
+    tcp::socket_close(tcp_listener)
 }
 ''', """answered 5, clients ok 5
 ticker kept ticking
@@ -573,6 +601,7 @@ exorcised next_request status 503
 curfew next_request status 408
 two acceptors: answered 2, clients ok 2
 closed next_request status 503
+tcp accept after close: 1
 """))
 
 DIAGNOSTICS = [
