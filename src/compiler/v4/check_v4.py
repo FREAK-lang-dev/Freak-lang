@@ -19870,6 +19870,80 @@ def check_v4_native_shapes() -> None:
     check_v4_native_bitwise()
     check_v4_native_scalar_conversions()
     check_v4_native_modules()
+    check_v4_native_parity_blockers()
+
+
+# V3 parity blockers in native lowering (tier 3, "V3 parity blockers" rows).
+# (stem, file, expected stdout, exit, root mode); the bootstrap program is a
+# V3-shaped script and builds with --bootstrap-root.
+NATIVE_PARITY_BLOCKER_PROGRAMS = (
+    ("bootstrap_roots", "bootstrap_roots_native.fk",
+     "12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n177\n17\n8\nlog!\n",
+     0, "bootstrap"),
+    ("parity_blockers", "parity_blockers_native.fk",
+     "Takeru\npilot Takeru rate 2.5\n3\nTakeru\n13\n5\nhi there\nTakeru?\n8\na!\nb!\nb\n1\n15\nMeiya!\nlog+\n48\n",
+     0, "strict"),
+)
+
+# Named refusals next to those rows: (stem, source, reason, stage, root mode).
+NATIVE_PARITY_BLOCKER_REJECTED = (
+    # Globals that own storage stay refused: Meiya does not track globals.
+    ("tier3_parity_word_shape_global", 'shape H {\n n: word\n}\npilot h = H { n: "a" }\nsay h.n\n',
+     "root pilot type is not supported yet", "mir", "bootstrap"),
+    ("tier3_parity_word_array_global", 'pilot ws: [word; 2] = ["a", "b"]\nsay ws[0]\n',
+     "root pilot type is not supported yet", "mir", "bootstrap"),
+    ("tier3_parity_list_global", 'pilot xs = [1, 2]\nsay xs.length()\n',
+     "root pilot type is not supported yet", "mir", "bootstrap"),
+    ("tier3_parity_const_word_slot", 'shape B {\n owner: word\n rank: int\n}\n'
+     'fixed pilot BADGE: B = B { owner: "x", rank: 2 }\ntask main() -> int { give back BADGE.rank }\n',
+     "native projections of temporaries that own words are not yet supported", "codegen", "strict"),
+    ("tier3_parity_const_array_length", 'fixed pilot GRID: [int; 3] = [4, 5]\ntask main() -> int { give back GRID[1] }\n',
+     "array length mismatch", "mir", "strict"),
+    ("tier3_parity_const_lend_mut", 'fixed pilot NAME: word = "x"\ntask main() -> int {\n pilot r = lend mut NAME\n give back 0\n}\n',
+     "lend source must be a place", "mir", "strict"),
+    ("tier3_parity_array_owned_items", 'shape P {\n x: int\n}\ntask main() -> int {\n pilot ps: [P; 2] = [P { x: 1 }, P { x: 2 }]\n'
+     ' for each p in ps {\n  say p.x\n }\n give back 0\n}\n',
+     "for each over a fixed array of owned elements is not yet supported", "mir", "strict"),
+    ("tier3_parity_array_write_in_loop", 'task main() -> int {\n pilot mut xs: [int; 2] = [1, 2]\n for each x in xs {\n  xs[0] = x\n }\n'
+     ' give back xs[0]\n}\n', "Meiya tracks this loan into a later block", "borrowck", "strict"),
+    ("tier3_parity_moved_receiver", 'shape H {\n n: word\n}\nimpl H {\n task s(self) -> word { give back self.n }\n}\n'
+     'task main() -> int {\n pilot h = H { n: "a" }\n say h.s()\n say h.n\n give back 0\n}\n',
+     "Meiya remembers the field you already moved", "borrowck", "strict"),
+    ("tier3_parity_named_loan_live", 'task size(lend w: word) -> int {\n give back w.length()\n}\n'
+     'task main() -> int {\n pilot mut g = "ab"\n pilot r = lend g\n pilot m = size(r) + 1\n g = g + "x"\n give back m + size(r)\n}\n',
+     "Meiya refuses this rewrite while the value is borrowed", "borrowck", "strict"),
+)
+
+
+def check_v4_native_parity_blockers() -> None:
+    """Tier 3 V3 parity blockers: run both programs exactly, then the named refusals."""
+    for stem, file_name, expected, expected_exit, root_mode in NATIVE_PARITY_BLOCKER_PROGRAMS:
+        source = V4_ROOT / "examples" / file_name
+        executable = RUNTIME_BUILD_ROOT / (f"tier3_native_{stem}.exe" if sys.platform == "win32" else f"tier3_native_{stem}.native")
+        executable.unlink(missing_ok=True)
+        command = [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)]
+        if root_mode == "bootstrap":
+            command.append("--bootstrap-root")
+        built = run_with_heartbeat(command, label=f"V4 build command: native {stem}", timeout_seconds=180, memory_limit_mb=512)
+        if built.returncode != 0 or not executable.exists():
+            raise RuntimeError(f"V4 rejected the native {stem} program:\n{built.stdout}{built.stderr}")
+        ran = run_with_heartbeat([str(executable)], label=f"V4 native {stem} execute", timeout_seconds=10, memory_limit_mb=128)
+        if ran.returncode != expected_exit or ran.stdout.replace("\r\n", "\n") != expected or ran.stderr:
+            raise RuntimeError(f"V4 native {stem} printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
+    for stem, text, reason, stage, root_mode in NATIVE_PARITY_BLOCKER_REJECTED:
+        rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
+        rejected_source.write_text(text, encoding="utf-8")
+        output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
+        output.unlink(missing_ok=True)
+        command = [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"]
+        if root_mode == "bootstrap":
+            command.append("--bootstrap-root")
+        rejected = run_with_heartbeat(command, label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512)
+        combined = rejected.stdout + rejected.stderr
+        if rejected.returncode == 0 or output.exists() or reason not in combined or f"v4-aborted-after={stage}" not in combined:
+            raise RuntimeError(f"V4 parity case {stem} was not rejected at {stage} with: {reason}\n{combined}")
+    print(f"V4 native parity blockers: programs={len(NATIVE_PARITY_BLOCKER_PROGRAMS)} run=exact "
+          f"rejections={len(NATIVE_PARITY_BLOCKER_REJECTED)}")
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
