@@ -1162,6 +1162,10 @@ task v4_editor_call_op_method_name(call_op: word) -> word {
 }
 
 task v4_editor_call_rvalue_at_offset(mir_id: int, body_id: int, offset: int) -> int {
+    give back v4_editor_call_rvalue_covering_offset(mir_id, body_id, offset, true)
+}
+
+task v4_editor_call_rvalue_covering_offset(mir_id: int, body_id: int, offset: int, include_end: bool) -> int {
     if body_id < 0 {
         give back 0 - 1
     }
@@ -1172,7 +1176,8 @@ task v4_editor_call_rvalue_at_offset(mir_id: int, body_id: int, offset: int) -> 
     repeat until rvalue_id >= rvalue_count {
         if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_call {
             pilot span = v4_mir_rvalue_span(mir_id, body_id, rvalue_id)
-            if offset >= v4_span_start(span) and offset <= v4_span_end(span) {
+            pilot end_pos = v4_span_end(span)
+            if offset >= v4_span_start(span) and (offset < end_pos or (include_end and offset == end_pos)) {
                 pilot width = v4_span_end(span) - v4_span_start(span)
                 if best_rvalue < 0 or width < best_width {
                     best_rvalue = rvalue_id
@@ -1290,6 +1295,88 @@ task v4_editor_call_arg_label_matches_token(stream_id: int, open_token: int, clo
         arg_start = v4_mir_skip_trivia(stream_id, arg_end + 1)
     }
     give back false
+}
+
+-- Transient signature-help result: cursor argument, signature label, then
+-- parameter labels in declaration order. The caller releases the array.
+pilot v4_signature_help_active_slot = 0
+pilot v4_signature_help_label_slot = 1
+pilot v4_signature_help_parameters_start = 2
+
+task v4_editor_active_call_param(stream_id: int, offset: int, open_token: int, close_token: int, ty_id: int, sig_id: int) -> int {
+    pilot argument = 0
+    pilot first = open_token + 1
+    repeat until first > close_token {
+        -- Use the compiler's generic-aware argument splitting so commas in
+        -- nested calls, literals and type arguments do not advance the hint.
+        pilot end_token = v4_mir_list_element_end(stream_id, first, close_token)
+        if offset <= v4_span_start(v4_lex_token_span(stream_id, end_token)) {
+            pilot label = v4_mir_call_arg_label(stream_id, first, end_token)
+            if label != "" { give back v4_ty_signature_param_index_for_name(ty_id, sig_id, label) }
+            if argument < v4_ty_signature_param_count(ty_id, sig_id) { give back argument }
+            give back 0 - 1
+        }
+        argument += 1
+        first = end_token + 1
+    }
+    give back 0 - 1
+}
+
+task v4_editor_signature_help_text(path: word, text: word, offset: int) -> int {
+    pilot stream_id = v4_lex_text_cached(path, text)
+    pilot hir_id = v4_hir_text_cached(path, text)
+    pilot ty_id = v4_ty_text_cached(path, text)
+    pilot mir_id = v4_mir_text_cached(path, text)
+    pilot item_id = v4_editor_hir_item_at(hir_id, offset)
+    pilot body_id = v4_editor_body_for_offset(hir_id, stream_id, ty_id, mir_id, item_id, offset)
+    -- Closing an inner call immediately before a comma selects the enclosing
+    -- call. At this cursor position the inner call's half-open span is over.
+    pilot call = v4_editor_call_rvalue_covering_offset(mir_id, body_id, offset, false)
+    if call < 0 { give back 0 - 1 }
+    -- Calls through a receiver or a callable binding have a left operand.
+    -- A same-named ordinary task does not describe that target.
+    if v4_mir_rvalue_lhs(mir_id, body_id, call) >= 0 { give back 0 - 1 }
+    pilot op = v4_mir_rvalue_op(mir_id, body_id, call)
+    pilot sig_id = v4_mir_signature_id_for_name(mir_id, op)
+    if not v4_ty_signature_is_ordinary_hir_task(ty_id, sig_id) or v4_ty_signature_generic_count(ty_id, sig_id) != 0 {
+        give back 0 - 1
+    }
+    pilot open_token = v4_editor_call_rvalue_open_token(stream_id, mir_id, body_id, call)
+    pilot close_token = v4_editor_call_rvalue_close_token(stream_id, mir_id, body_id, call)
+    if open_token < 0 or close_token <= open_token { give back 0 - 1 }
+    pilot open_end = v4_span_end(v4_lex_token_span(stream_id, open_token))
+    pilot close_start = v4_span_start(v4_lex_token_span(stream_id, close_token))
+    if offset < open_end or offset > close_start { give back 0 - 1 }
+
+    pilot active = v4_editor_active_call_param(stream_id, offset, open_token, close_token, ty_id, sig_id)
+    pilot param_count = v4_ty_signature_param_count(ty_id, sig_id)
+    -- LSP clients default to highlighting parameter zero when no active
+    -- parameter is provided. Suppress ambiguous or excess arguments instead.
+    if active < 0 and param_count != 0 { give back 0 - 1 }
+    pilot help_items = array_new()
+    array_push(help_items, word_from_int(active))
+    array_push(help_items, "")
+    pilot signature = "task " + v4_ty_signature_name(ty_id, sig_id) + "("
+    pilot param_id = 0
+    repeat until param_id >= param_count {
+        pilot name = v4_ty_signature_param_name(ty_id, sig_id, param_id)
+        pilot surface = v4_ty_signature_param_surface_type(ty_id, sig_id, param_id)
+        if name == "" or surface == "" {
+            array_release(help_items)
+            give back 0 - 1
+        }
+        pilot mode = v4_ty_signature_param_mode(ty_id, sig_id, param_id)
+        pilot lifetime_name = v4_ty_signature_param_lifetime(ty_id, sig_id, param_id)
+        pilot label = v4_ty_param_contract_prefix(mode, lifetime_name) + name + ": " + surface
+        array_push(help_items, label)
+        if param_id > 0 { signature = signature + ", " }
+        signature = signature + label
+        param_id += 1
+    }
+    pilot return_ty = v4_ty_signature_return_surface_type(ty_id, sig_id)
+    if return_ty == "" or return_ty == v4_ty_unknown { return_ty = v4_ty_signature_return_type(ty_id, sig_id) }
+    array_set(help_items, v4_signature_help_label_slot, signature + ") -> " + return_ty)
+    give back help_items
 }
 
 task v4_editor_route_case_def(ty_id: int, sig_id: int, case_name: word) -> word {
