@@ -1587,6 +1587,9 @@ task v4_mir_root_const_inline_read(mir_id: int, body_id: int, sig: int, value_ty
     v4_mir_const_inline_depth -= 1
     v4_mir_const_inline_item = saved_item
     pilot lowered_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    if v4_ty_is_known(lowered_ty) and v4_ty_is_known(value_type) and not v4_mir_types_compatible(mir_id, body_id, value_type, lowered_ty) {
+        v4_mir_add_type_error(mir_id, span, "constant initializer type mismatch", v4_ty_signature_name(ty_id, sig) + " expects " + value_type + " but got " + lowered_ty)
+    }
     if lowered_ty != value_type and v4_ty_is_known(lowered_ty) and v4_ty_is_known(value_type) {
         pilot coerced = v4_mir_coerced_value_type(mir_id, body_id, value_type, lowered_ty)
         if coerced != lowered_ty { rvalue_id = v4_mir_build_coerce_rvalue(mir_id, body_id, rvalue_id, coerced) }
@@ -9352,6 +9355,105 @@ task v4_mir_lower_list_for_each(mir_id: int, body_id: int, stream_id: int, itera
     give back after_block
 }
 
+-- The fixed array a for each walks: the iterable's own type, or the
+-- target of a shared loan of one; "" otherwise.
+task v4_mir_for_each_array_type(mir_id: int, iterable_ty: word) -> word {
+    if not v4_ty_is_known(iterable_ty) { give back "" }
+    pilot array_ty = iterable_ty
+    if v4_ty_is_lend_type(array_ty) { array_ty = v4_ty_lend_target_type(array_ty) }
+    array_ty = v4_ty_canonical_type(v4_mir_ty_id(mir_id), array_ty)
+    if v4_ty_is_fixed_array_type(array_ty) { give back array_ty }
+    give back ""
+}
+
+-- `for each x in xs` over a fixed array `[T; N]` (V3 parity): the same
+-- shape as the list loop, decision 3 included. The loop lends a place
+-- source (`_for_each_source = lend xs`) or owns a temporary one and lends
+-- that, so Meiya refuses a write to xs while the loop runs. The header tests
+-- `_for_each_index < N` (N is the array's length, known statically); the
+-- body reads `_for_each_source[_for_each_index]` into the item and steps
+-- the index before the user body, so `continue` re-enters the header. An
+-- item is a copy: Copy elements are read as they are and a word element is
+-- cloned from a borrow of the slot. Elements that own other storage (shapes,
+-- lists, handles) would move out through the loan and are refused by name.
+task v4_mir_lower_array_for_each(mir_id: int, body_id: int, stream_id: int, iterable_block: int, iterable_rvalue: int, loop_pattern: word, iterable_text: word, stmt_span: word, open_token: int, stmt_end: int) -> int {
+    pilot iterable_ty = v4_mir_rvalue_ty(mir_id, body_id, iterable_rvalue)
+    pilot array_ty = v4_mir_for_each_array_type(mir_id, iterable_ty)
+    pilot element_ty = v4_ty_fixed_array_element_type(array_ty)
+    pilot slot_count = v4_mir_fixed_array_slot_count(mir_id, array_ty)
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot element_is_copy = v4_ty_type_is_structurally_copy(ty_id, element_ty, 0)
+    if not element_is_copy and element_ty != v4_ty_word {
+        v4_mir_add_type_error(mir_id, stmt_span, "for each over a fixed array of owned elements is not yet supported", "items of " + array_ty + " would move out of the lent array; index it with " + iterable_text + "[i] or lend the element")
+    }
+    if slot_count < 0 {
+        v4_mir_add_type_error(mir_id, stmt_span, "for each needs a fixed array length", array_ty + " has no constant length")
+        slot_count = 0
+    }
+    pilot loan_ty = v4_ty_lend_type(array_ty, v4_ty_param_mode_lend)
+    v4_mir_push_scope_span(stmt_span)
+    pilot loan = iterable_rvalue
+    if v4_ty_is_lend_type(iterable_ty) {
+        if v4_ty_lend_mode(iterable_ty) != v4_ty_param_mode_lend { v4_mir_add_type_error(mir_id, stmt_span, "for each needs a shared array loan", "iterate an array place or a lend of it, not " + iterable_ty) }
+        loan_ty = iterable_ty
+    } else if v4_mir_lend_source_is_place(mir_id, body_id, iterable_rvalue) {
+        loan = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_lend, "lend " + iterable_text, v4_ty_param_mode_lend, iterable_rvalue, 0 - 1, stmt_span, loan_ty)
+    } else {
+        pilot owner_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_owner")
+        pilot owner_local = v4_mir_add_local(mir_id, body_id, owner_name, iterable_ty, stmt_span)
+        pilot owner_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, owner_name, owner_local, owner_name, 0 - 1, stmt_span, iterable_ty)
+        v4_mir_build_add_scoped_stmt(mir_id, body_id, iterable_block, v4_mir_stmt_local, owner_name, iterable_text, stmt_span, owner_place, iterable_rvalue)
+        pilot owner_read = v4_mir_place_read_rvalue(mir_id, body_id, owner_place, stmt_span)
+        loan = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_lend, "lend " + owner_name, v4_ty_param_mode_lend, owner_read, 0 - 1, stmt_span, loan_ty)
+    }
+    pilot source_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_source")
+    pilot source_local = v4_mir_add_local(mir_id, body_id, source_name, loan_ty, stmt_span)
+    pilot source_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, source_name, source_local, source_name, 0 - 1, stmt_span, loan_ty)
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, iterable_block, v4_mir_stmt_local, source_name, iterable_text, stmt_span, source_place, loan)
+    pilot index_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_index")
+    pilot index_local = v4_mir_add_local(mir_id, body_id, index_name, v4_ty_int, stmt_span)
+    pilot index_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, index_name, index_local, index_name, 0 - 1, stmt_span, v4_ty_int)
+    pilot zero = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, "0", "", 0 - 1, 0 - 1, stmt_span, v4_ty_int)
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, iterable_block, v4_mir_stmt_local, index_name, "0", stmt_span, index_place, zero)
+
+    pilot body_block = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+    pilot after_block = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+    pilot loop_header = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+    pilot loop_condition = "for each " + loop_pattern + " in " + iterable_text
+
+    -- Body: the item, then the index step, then the pattern bindings.
+    pilot temp_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_item")
+    pilot temp_id = v4_mir_add_local(mir_id, body_id, temp_name, element_ty, stmt_span)
+    pilot temp_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, temp_name, temp_id, temp_name, 0 - 1, stmt_span, element_ty)
+    pilot item_text = "item of " + iterable_text
+    pilot slot_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
+    pilot slot_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_index, source_name + "[" + index_name + "]", source_place, "", slot_index, stmt_span, element_ty)
+    pilot item_rvalue = v4_mir_place_read_rvalue(mir_id, body_id, slot_place, stmt_span)
+    if element_ty == v4_ty_word {
+        pilot borrowed = v4_mir_word_borrow_argument(mir_id, body_id, item_rvalue, stmt_span)
+        item_rvalue = v4_mir_add_word_intrinsic(mir_id, body_id, "clone", v4_mir_call_args_payload_append("", borrowed), item_text, stmt_span)
+    }
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, body_block, v4_mir_stmt_local, temp_name, item_text, stmt_span, temp_place, item_rvalue)
+    pilot step_read = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
+    pilot one = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, "1", "", 0 - 1, 0 - 1, stmt_span, v4_ty_int)
+    pilot step = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, index_name + " + 1", "Add", step_read, one, stmt_span, v4_ty_int)
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, body_block, v4_mir_stmt_assign, index_name, index_name + " + 1", stmt_span, index_place, step)
+    pilot loop_place = v4_mir_lower_for_each_item_binding(mir_id, body_id, body_block, stmt_span, loop_pattern, item_text, element_ty, temp_place)
+
+    v4_mir_seal_block_goto_if_live(mir_id, body_id, iterable_block, loop_header)
+    v4_mir_set_body_block(mir_id, body_id, loop_header, v4_mir_block_new_full(loop_header, v4_mir_term_if, body_block, after_block, loop_condition))
+    pilot test_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
+    pilot test_length = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, word_from_int(slot_count), "", 0 - 1, 0 - 1, stmt_span, v4_ty_int)
+    pilot test = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, index_name + " < " + word_from_int(slot_count), "Lt", test_index, test_length, stmt_span, v4_ty_bool)
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, loop_header, v4_mir_stmt_loop, loop_pattern, iterable_text, stmt_span, loop_place, test)
+    v4_mir_push_loop_context(after_block, loop_header)
+    pilot body_tail = v4_mir_lower_block_body(mir_id, body_id, body_block, stream_id, open_token, stmt_end)
+    v4_mir_pop_loop_context()
+    v4_mir_pop_scope_span()
+    v4_mir_seal_block_goto_if_live(mir_id, body_id, body_tail, loop_header)
+    give back after_block
+}
+
 -- The header binding of a for each over an already bound item local: a
 -- single name copies (moves) the item, a tuple or sequence pattern
 -- destructures it. Shared with v4_mir_lower_for_each_binding's rules.
@@ -9420,6 +9522,7 @@ task v4_mir_lower_for_each_stmt(mir_id: int, body_id: int, block_id: int, stream
         v4_mir_add_type_error(mir_id, stmt_span, "for each over a map is not yet supported", "the bible gives Map no iteration order; look entries up with m[k] or m.get(k)")
     }
     if v4_mir_list_receiver_type(mir_id, iterable_ty) != "" { give back v4_mir_lower_list_for_each(mir_id, body_id, stream_id, iterable_block, iterable_rvalue, loop_pattern, iterable_text, stmt_span, open_token, stmt_end) }
+    if v4_ty_is_fixed_array_type(v4_mir_for_each_array_type(mir_id, iterable_ty)) { give back v4_mir_lower_array_for_each(mir_id, body_id, stream_id, iterable_block, iterable_rvalue, loop_pattern, iterable_text, stmt_span, open_token, stmt_end) }
     -- Evaluate the iterable before entering the cycle. The loop header may run
     -- many times, but calls and ownership transfers in the source run once.
     pilot iterable_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_source")
@@ -12203,7 +12306,7 @@ task v4_mir_lower_global_init(mir_id: int, body_id: int, block_id: int, stream_i
         }
     }
     if not v4_mir_global_type_is_supported(mir_id, global_ty) {
-        v4_mir_add_type_error(mir_id, item_span, "root pilot type is not supported yet", name + " has type " + global_ty + "; bootstrap globals support int, uint, num, float, float32, tiny, char, bool, word and shapes whose fields own nothing (no words, lists or handles)")
+        v4_mir_add_type_error(mir_id, item_span, "root pilot type is not supported yet", name + " has type " + global_ty + "; bootstrap globals support int, uint, num, float, float32, tiny, char, bool, word, and shapes, tuples and fixed arrays that own nothing (no words, lists or handles)")
         give back block_id
     }
     pilot place_id = v4_mir_add_place(mir_id, body_id, v4_mir_place_global, name, 0 - 1, name, 0 - 1, item_span, global_ty)
@@ -12221,11 +12324,13 @@ task v4_mir_lower_global_init(mir_id: int, body_id: int, block_id: int, stream_i
 -- Bootstrap globals hold scalars and words; shapes and arrays come later.
 task v4_mir_global_type_is_supported(mir_id: int, ty: word) -> bool {
     if ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" or ty == "word" { give back true }
-    give back v4_ty_shape_signature_id_for_name(v4_mir_ty_id(mir_id), ty) >= 0 and v4_mir_global_value_owns_nothing(mir_id, ty, 0)
+    pilot aggregate = v4_ty_shape_signature_id_for_name(v4_mir_ty_id(mir_id), ty) >= 0 or v4_ty_is_tuple_type(ty) or v4_ty_is_fixed_array_type(ty)
+    give back aggregate and v4_mir_global_value_owns_nothing(mir_id, ty, 0)
 }
 
--- A shape global (V3 scripts write `pilot p = Point { x: 3, y: 4 }` at the
--- root) is native when nothing in it owns storage: every leaf is a scalar,
+-- A shape, tuple or fixed array global (V3 scripts write
+-- `pilot p = Point { x: 3, y: 4 }` at the root) is native when nothing in
+-- it owns storage: every leaf is a scalar,
 -- through nested concrete shapes, tuples and fixed arrays. Meiya does not
 -- track globals (a module init stores them once, any task reads or
 -- rewrites them), so a read or a by-value `self` call copies the bits and
