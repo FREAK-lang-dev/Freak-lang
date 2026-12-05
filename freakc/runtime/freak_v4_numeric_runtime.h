@@ -53,6 +53,16 @@ int64_t freak_v4_int_from_num(double value);
 uint64_t freak_v4_uint_from_num(double value);
 uint8_t freak_v4_tiny_from_num(double value);
 double freak_v4_num_from_int(int64_t value);
+
+/* V3.5's math:: builtins: the C library functions over binary64, so V4
+   prints what V3.5 prints for std::math3d and user math::sqrt calls. */
+double freak_v4_math_sqrt(double value);
+double freak_v4_math_pow(double base, double exponent);
+double freak_v4_math_sin(double value);
+double freak_v4_math_cos(double value);
+double freak_v4_math_tan(double value);
+double freak_v4_math_floor(double value);
+double freak_v4_math_ceil(double value);
 double freak_v4_num_from_uint(uint64_t value);
 double freak_v4_num_from_tiny(uint8_t value);
 

@@ -202,12 +202,8 @@ task math3d_approx_eq(a: num, b: num, epsilon: num) -> bool {
     give back diff <= epsilon
 }
 
-task math3d_mat4(
-    m11: num, m12: num, m13: num, m14: num,
-    m21: num, m22: num, m23: num, m24: num,
-    m31: num, m32: num, m33: num, m34: num,
-    m41: num, m42: num, m43: num, m44: num
-) -> Matrix4x4 {
+-- One parameter line: V4 does not yet continue a task header over lines.
+task math3d_mat4(m11: num, m12: num, m13: num, m14: num, m21: num, m22: num, m23: num, m24: num, m31: num, m32: num, m33: num, m34: num, m41: num, m42: num, m43: num, m44: num) -> Matrix4x4 {
     give back Matrix4x4 {
         m11: m11, m12: m12, m13: m13, m14: m14,
         m21: m21, m22: m22, m23: m23, m24: m24,

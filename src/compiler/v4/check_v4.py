@@ -21151,6 +21151,22 @@ NATIVE_STD_PROGRAMS = (
     'fibonacci 1 55 2880067194370816120\n'
     'even odd 5 6 11\n'
 )),
+    ("std_math3d_native.fk", ("math3d.fk",), (
+        'vec2 4 6 magnitude 5\n'
+        'dot 32\n'
+        'cross 0 0 1\n'
+        'magnitude 7\n'
+        'normalize 0 0.6 0.8\n'
+        'scale 4 -8 2\n'
+        'lerp 12.5\n'
+        'translate 2 3 4\n'
+        'scaled 2 3 4\n'
+        'direction 1 2 3\n'
+        'rotate ok ok\n'
+        'perspective ok -2 -3 -1\n'
+        'transform 12 4 6\n'
+        'sqrt 1.5 floor -3 ceil 3 pow 1024\n'
+    )),
     ("std_text_native.fk", ("convert.fk", "version.fk"), (
     'apple <<= banana\n'
     'app <<= apple\n'
@@ -21197,6 +21213,10 @@ NATIVE_STD_REJECTED = (
      "name of another module is not imported|'std_gcd' belongs to std::math"),
     ("tier4_std_system_builtin", "task main() -> int {\n    pilot t = time::now_ms()\n    give back 0\n}\n",
      "V3.5 system builtin is not native in V4 yet|time::now_ms has no V4 contract"),
+    ("tier4_std_math_unknown", "task main() -> int {\n    say math::cbrt(8.0)\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|math::cbrt has no V4 contract"),
+    ("tier4_std_math_arguments", "task main() -> int {\n    say math::pow(2.0)\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|math_pow expects 2 arguments, got 1"),
 )
 
 
