@@ -10,7 +10,7 @@ extern [C] {
 task greeting() -> void {
     say "line1\nline2\t\"quoted\"\\tail"
     say ""
-    say "literal {1 + 2} and unmatched {"
+    say "literal \{1 + 2\} and unmatched {"
     say "UTF-8: café 日本"
     say "{"
     say "}"

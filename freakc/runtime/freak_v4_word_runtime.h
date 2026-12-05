@@ -81,6 +81,13 @@ int64_t freak_v4_word_checksum(int64_t value);
 int64_t freak_v4_word_byte_length(int64_t value);
 int64_t freak_v4_word_chr(int64_t code);
 double freak_v4_word_to_num(int64_t value);
+/* V3.5 0.16.1 helpers available to every V4 program. */
+int64_t freak_v4_word_byte_at(int64_t value, int64_t index);
+int64_t freak_v4_word_code(int64_t value);
+int64_t freak_v4_word_from_code(int64_t code);
+int64_t freak_v4_word_to_fixed(double value, int64_t digits);
+void freak_v4_word_io_write(int64_t value);
+void freak_v4_word_io_write_err(int64_t value);
 
 /* Unicode casing requires pinned tables and contextual mappings. No to_lower
    entry is provided by this owned-storage slice. */

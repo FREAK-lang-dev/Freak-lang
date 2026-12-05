@@ -2170,7 +2170,7 @@ def audit_conformance(paths: List[Path]) -> int:
         )
 
     # Check 6c: V3 freezes path interpolation as an ordinary owned word
-    # expression. Stronger FIX-05 rejects expression-like non-path bodies;
+    # expression, and V4 lowers the same bodies. Stronger FIX-05 rejects expression-like non-path bodies;
     # escaped braces and non-expression text retain their literal contract.
     interpolation_missing: List[str] = []
     interpolation_sources = {
@@ -2182,7 +2182,18 @@ def audit_conformance(paths: List[Path]) -> int:
         "audit": (
             audit_doc,
             ("String path interpolation", "IDENT(.IDENT)*", "tests/v3_interpolation.py",
-             "Stronger FIX-05", "does not establish V4 interpolation parity"),
+             "Stronger FIX-05", "check_v4_native_v35_additions"),
+        ),
+        # V4 lowers the same expression bodies (tier 4, V3.5 0.16.1 additions).
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_word_plan_expr", "v4_mir_interp_expression_like",
+             "unterminated interpolation expression"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_V35_ADDITIONS_EXPECTED", "NATIVE_V35_ADDITIONS_REJECTED",
+             "check_v4_native_v35_additions()"),
         ),
         "parser": (
             repo / "src" / "compiler" / "v3" / "parser.fk",
