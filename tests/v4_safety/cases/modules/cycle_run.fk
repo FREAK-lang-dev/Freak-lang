@@ -1,0 +1,12 @@
+-- Modules may import each other; the graph loads each file once.
+-- bible: 17.4
+-- expect: run
+-- stdout: 12
+
+use mods::ping::{ping}
+
+task main() -> int {
+    pilot n = ping(3)
+    say "{n}"
+    give back 0
+}

@@ -1,0 +1,18 @@
+-- An impl block publishes nothing itself.
+-- bible: 17.5
+-- expect: reject parse
+-- error: impl blocks take no launch visibility
+
+shape P {
+    x: int
+}
+
+launch impl P {
+    task get(self) -> int {
+        give back self.x
+    }
+}
+
+task main() -> int {
+    give back 0
+}

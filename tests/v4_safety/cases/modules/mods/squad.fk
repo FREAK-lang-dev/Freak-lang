@@ -1,0 +1,20 @@
+-- Module mods::squad, imported by the cases beside mods/.
+launch shape Unit {
+    hp: int
+}
+
+task squad_bonus(n: int) -> int {
+    give back n + 1
+}
+
+launch task lead(u: Unit) -> int {
+    give back squad_bonus(u.hp)
+}
+
+launch task cheer(n: int) -> int {
+    give back n * 10
+}
+
+launch(package) task drill() -> int {
+    give back 3
+}

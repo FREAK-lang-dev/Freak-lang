@@ -13108,6 +13108,7 @@ EXECUTABLE_SMOKES = [
                        {'argv': ['tsundere'], 'expect': ['tier1-surface tsundere=passed']},
                        {'argv': ['local-annotation'], 'expect': ['tier1-surface local-annotation=passed']},
                        {'argv': ['launch'], 'expect': ['tier1-surface launch=passed']},
+                       {'argv': ['launch-use'], 'expect': ['tier1-surface launch-use=passed']},
                        {'argv': ['control-for-each'], 'expect': ['tier1-surface control-for-each=passed']},
                        {'argv': ['control-names'], 'expect': ['tier1-surface control-names=passed']},
                        {'argv': ['control-split-lines'], 'expect': ['tier1-surface control-split-lines=passed']},
@@ -19801,6 +19802,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_closures_nested()
     check_v4_native_closures_generic()
     check_v4_native_dyn()
+    check_v4_native_modules()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20045,6 +20047,134 @@ NATIVE_DYN_REJECTED = (
      "task show(lend w: dyn Widget) -> void { bump(lend mut w) }\ntask main() -> int { give back 0 }\n",
      ("invalid native dyn reborrow: lend mut w", NATIVE_DYN_MEIYA_SHARED_MUT)),
 )
+
+
+# examples/modules_native/: the module graph joins main.fk, tactics.fk and
+# logistics/supply.fk (which import each other) and std/math.fk.
+NATIVE_MODULES_EXPECTED = "engage 20\nregroup 42\nresupply 124\nreserve 5\ngcd 4\n"
+# Bible 17.5 in generated symbols: launch keeps external linkage; module-private
+# and launch(package) tasks, std tasks included, are internal.
+NATIVE_MODULES_EXTERNAL = ("engage", "rally", "ration", "resupply")
+NATIVE_MODULES_INTERNAL = ("tactics_bonus", "reserve", "supply_depot", "std_gcd")
+NATIVE_MODULES_TACTICS = (
+    "launch shape Formation {\n    size: int\n}\n\ntask helper(n: int) -> int {\n    give back n * 2\n}\n\n"
+    "launch task engage(f: Formation) -> int {\n    give back helper(f.size)\n}\n"
+)
+# (stem, files, reason, where the first diagnostic points or None). Each
+# program's entry is main.fk; the other files sit beside it.
+NATIVE_MODULES_REJECTED = (
+    ("tier4_modules_missing_module", {"main.fk": "use nowhere::{x}\n\ntask main() -> int {\n    give back 0\n}\n"},
+     "module not found|no file nowhere.fk beside the entry file", None),
+    ("tier4_modules_missing_item", {"main.fk": "use tactics::{nope}\n\ntask main() -> int {\n    give back 0\n}\n",
+                                    "tactics.fk": NATIVE_MODULES_TACTICS},
+     "module declares no such item|tactics declares no item 'nope'", "main.fk:1:1"),
+    ("tier4_modules_private_import", {"main.fk": "use tactics::{helper}\n\ntask main() -> int {\n    give back helper(1)\n}\n",
+                                      "tactics.fk": NATIVE_MODULES_TACTICS},
+     "imported item is private|'helper' is private to tactics", "main.fk:1:1"),
+    ("tier4_modules_private_reference", {"main.fk": "use tactics::{engage}\n\ntask main() -> int {\n    give back helper(3)\n}\n",
+                                         "tactics.fk": NATIVE_MODULES_TACTICS},
+     "name of another module is not imported|'helper' is private to tactics", "main.fk:4:15"),
+    ("tier4_modules_unimported_reference", {"main.fk": "use tactics::{engage}\n\ntask main() -> int {\n"
+                                            "    pilot f = Formation { size: 2 }\n    give back engage(f)\n}\n",
+                                            "tactics.fk": NATIVE_MODULES_TACTICS},
+     "name of another module is not imported|'Formation' belongs to tactics", "main.fk:4:15"),
+    ("tier4_modules_collision", {"main.fk": "use tactics::{engage}\n\ntask helper(n: int) -> int {\n    give back n\n}\n\n"
+                                 "task main() -> int {\n    give back helper(3)\n}\n",
+                                 "tactics.fk": NATIVE_MODULES_TACTICS},
+     "item declared in two modules|'helper' is also declared in the entry module", "tactics.fk:5:1"),
+    ("tier4_modules_alias_shape", {"main.fk": "use tactics::{Formation as F}\n\ntask main() -> int {\n    give back 0\n}\n",
+                                   "tactics.fk": NATIVE_MODULES_TACTICS},
+     "import aliases are not supported for this item by V4 yet", "main.fk:1:1"),
+    ("tier4_modules_module_only", {"main.fk": "use tactics\n\ntask main() -> int {\n    give back 0\n}\n",
+                                   "tactics.fk": NATIVE_MODULES_TACTICS},
+     "module imports need a selected list|write use tactics::*", None),
+    ("tier4_modules_unknown_std", {"main.fk": "use std::nowhere\n\ntask main() -> int {\n    give back 0\n}\n"},
+     "unknown standard module|std.toml under the standard library root lists no module nowhere", None),
+    ("tier4_modules_nested_std", {"main.fk": "use std::math::deep::{x}\n\ntask main() -> int {\n    give back 0\n}\n"},
+     "nested standard module paths are not supported by V4 yet", None),
+    ("tier4_modules_launch_use", {"main.fk": "launch use tactics::{engage}\n\ntask main() -> int {\n    give back 0\n}\n",
+                                  "tactics.fk": NATIVE_MODULES_TACTICS},
+     "launch use re-exports are not supported by V4 yet", "main.fk:1:1"),
+    ("tier4_modules_launch_impl", {"main.fk": "shape P {\n    x: int\n}\n\nlaunch impl P {\n    task get(self) -> int {\n"
+                                   "        give back self.x\n    }\n}\n\ntask main() -> int {\n    give back 0\n}\n"},
+     "impl blocks take no launch visibility", None),
+    ("tier4_modules_launch_scope", {"main.fk": "launch(galaxy) task f() -> int {\n    give back 1\n}\n\n"
+                                    "task main() -> int {\n    give back 0\n}\n"},
+     "unknown launch scope|write launch, launch(universe) or launch(package)", None),
+)
+
+
+def check_v4_native_modules() -> None:
+    """Module graph: a multi-file program runs exactly, launch decides linkage,
+    imports and cross-module names are checked, one-file builds are unchanged."""
+    source = V4_ROOT / "examples" / "modules_native" / "main.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_modules.exe" if sys.platform == "win32" else "tier4_native_modules.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native modules", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native modules program:\n{built.stdout}{built.stderr}")
+    # Four modules joined in discovery order; std::math comes from std/.
+    rows = re.findall(r"^v4-module id=(\d+) origin=(\S+) start=\d+ end=\d+ path=(.*)$", built.stdout, re.MULTILINE)
+    origins = [(origin, Path(path).name) for _, origin, path in rows]
+    if origins != [("entry", "main.fk"), ("user", "tactics.fk"), ("user", "supply.fk"), ("std", "math.fk")]:
+        raise RuntimeError(f"V4 module graph joined the wrong modules: {origins}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native modules execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_MODULES_EXPECTED:
+        raise RuntimeError(f"V4 native modules printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    module_path = RUNTIME_BUILD_ROOT / "tier4_native_modules.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 modules module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the modules module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    for name in NATIVE_MODULES_EXTERNAL:
+        if not re.search(rf"^define ccc \S+ @{name}\(", module_text, re.MULTILINE):
+            raise RuntimeError(f"V4 modules module does not publish launched task {name}")
+    for name in NATIVE_MODULES_INTERNAL:
+        if not re.search(rf"^define internal ccc \S+ @{name}\(", module_text, re.MULTILINE):
+            raise RuntimeError(f"V4 modules module does not keep task {name} internal")
+    # One file: launch parses and every task keeps its historical linkage.
+    single = RUNTIME_BUILD_ROOT / "tier4_modules_single.fk"
+    single.write_text("launch task f() -> int {\n    give back 7\n}\n\nlaunch(package) task g() -> int {\n    give back 1\n}\n\n"
+                      "task h() -> int {\n    give back 2\n}\n\ntask main() -> int {\n    give back f() + g() + h()\n}\n", encoding="utf-8")
+    single_ll = RUNTIME_BUILD_ROOT / "tier4_modules_single.ll"
+    single_ll.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(single), "-o", str(single_ll), "--emit-llvm"],
+        label="V4 modules one-file module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not single_ll.exists() or "v4-module " in emitted.stdout:
+        raise RuntimeError(f"V4 one-file launch program failed or printed a module graph:\n{emitted.stdout}{emitted.stderr}")
+    single_text = single_ll.read_text(encoding="utf-8")
+    if "define internal ccc" in single_text or not all(re.search(rf"^define ccc i64 @{name}\(", single_text, re.MULTILINE) for name in "fgh"):
+        raise RuntimeError("V4 one-file build changed task linkage")
+    for stem, files, reason, where in NATIVE_MODULES_REJECTED:
+        root = RUNTIME_BUILD_ROOT / stem
+        shutil.rmtree(root, ignore_errors=True)
+        root.mkdir(parents=True)
+        for relative, text in files.items():
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_text(text, encoding="utf-8")
+        output = root / "main.ll"
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(root / "main.fk"), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        text = rejected.stdout + rejected.stderr
+        if rejected.returncode == 0 or output.exists() or reason not in text:
+            raise RuntimeError(f"V4 module case {stem} was not rejected with: {reason}\n{text}")
+        if where is not None:
+            pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\n  --> (.*)$", text, re.MULTILINE)
+            if pointer is None or not pointer.group(1).endswith(f"{stem}/{where}"):
+                raise RuntimeError(f"V4 module case {stem} does not point at {where}:\n{text}")
+    print(f"V4 native modules: modules={len(rows)} run=exact external={len(NATIVE_MODULES_EXTERNAL)} "
+          f"internal={len(NATIVE_MODULES_INTERNAL)} rejections={len(NATIVE_MODULES_REJECTED)}")
 
 
 def check_v4_native_dyn() -> None:

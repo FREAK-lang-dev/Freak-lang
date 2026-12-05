@@ -1,0 +1,26 @@
+-- Multi-file program for the V4 module graph (checklist tier 4 and
+-- "Modules and packages"). The entry imports a selected list, a nested
+-- module through a glob, one task under another name, a project module
+-- through V3.5's `self::` spelling, and a standard module from std/.
+-- tactics and logistics::supply import each other (bible 17.4 allows
+-- cycles between declarations). Run by check_v4_native_modules.
+use tactics::{engage, Formation, Signal}
+use tactics::{rally as regroup}
+use logistics::supply::*
+use self::tactics::{reserve}
+use std::math::{std_gcd}
+
+task main() -> int {
+    pilot f = Formation { size: 6, signal: Signal::Go }
+    pilot hit = engage(f)
+    say "engage {hit}"
+    pilot rallied = regroup(2)
+    say "regroup {rallied}"
+    pilot crates = resupply(Formation { size: 6, signal: Signal::Hold })
+    say "resupply {crates}"
+    pilot spare = reserve()
+    say "reserve {spare}"
+    pilot shared = std_gcd(hit, crates)
+    say "gcd {shared}"
+    give back 0
+}

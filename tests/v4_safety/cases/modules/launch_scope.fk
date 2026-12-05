@@ -1,0 +1,13 @@
+-- launch takes universe or package, nothing else.
+-- bible: 17.5
+-- expect: reject parse
+-- error: unknown launch scope
+-- at: 7:1
+
+launch(galaxy) task f() -> int {
+    give back 1
+}
+
+task main() -> int {
+    give back f()
+}

@@ -21,8 +21,36 @@ task v4_build_llvm_root_mode() -> word {
     give back process::arg(4)
 }
 
-task v4_build_llvm_source(source: word) -> void {
+-- The standard library root (std.toml and its module files), or "" when
+-- the build gives none; then only the std::mem and std::ffi facades exist.
+task v4_build_llvm_std_root() -> word {
+    if process::args_count() < 6 { give back "" }
+    give back process::arg(5)
+}
+
+-- Join the entry file and the modules its imports reach (freak_driver's
+-- module graph). A one-file build prints nothing here and is unchanged.
+task v4_build_llvm_modules(path: word, entry: word) -> bool {
+    pilot errors = v4_module_graph_build(path, entry, v4_build_llvm_std_root(), v4_build_llvm_root_mode())
+    if not v4_module_build_active() and errors == 0 { give back true }
+    pilot module_id = 0
+    repeat until module_id >= v4_module_count() {
+        say "v4-module id=" + word_from_int(module_id) + " origin=" + v4_module_origin(module_id) + " start=" + word_from_int(v4_module_start(module_id)) + " end=" + word_from_int(v4_module_end(module_id)) + " path=" + v4_module_path(module_id)
+        module_id += 1
+    }
+    say "v4-build-stage=modules diagnostics=" + word_from_int(errors)
+    pilot diag_id = 0
+    repeat until diag_id >= v4_module_graph_diag_count() {
+        say v4_module_graph_diag(diag_id)
+        diag_id += 1
+    }
+    give back not v4_build_llvm_abort(errors, "modules")
+}
+
+task v4_build_llvm_source(path: word, entry: word) -> void {
     pilot errors = 0
+    if not v4_build_llvm_modules(path, entry) { give back }
+    pilot source = v4_module_graph_input
     pilot stream = v4_lex_text(0, source)
     say "v4-build-stage=lex diagnostics=" + word_from_int(v4_lex_diag_count(stream))
     pilot diag_stream = 0
@@ -145,7 +173,7 @@ task v4_build_llvm_run() -> void {
     }
     pilot source_read = fs::read_checked(process::arg(1))
     check result source_read {
-        ok(source) -> { v4_build_llvm_source(source) }
+        ok(source) -> { v4_build_llvm_source(process::arg(1), source) }
         err(error) -> {
             say "v4-source-read-error=" + process::arg(1) + ": " + error
             v4_build_llvm_abort(1, "source")

@@ -789,6 +789,19 @@ task v4_hir_import_binding(hir_id: int, item_id: int) -> word {
     give back v4_expand_import_binding(expansion_id, v4_hir_item_parse_node(hir_id, item_id))
 }
 
+-- The item's launch scope (bible 17.5): v4_visibility_universe,
+-- v4_visibility_package, or "" for a module-private item.
+task v4_hir_item_visibility(hir_id: int, item_id: int) -> word {
+    if item_id < 0 or item_id >= v4_hir_item_count(hir_id) {
+        give back ""
+    }
+    pilot expansion_id = v4_hir_item_expansion_id(hir_id)
+    if v4_expand_tree_exists(expansion_id) == false {
+        give back ""
+    }
+    give back v4_expand_item_visibility(expansion_id, v4_hir_item_parse_node(hir_id, item_id))
+}
+
 task v4_hir_attribute_arg(hir_id: int, item_id: int) -> word {
     if v4_hir_item_kind(hir_id, item_id) != v4_hir_attribute {
         give back ""

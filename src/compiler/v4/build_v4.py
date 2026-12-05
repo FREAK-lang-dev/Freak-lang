@@ -142,17 +142,68 @@ def bootstrap(clang: str, compiler_opt: int = 0, allow_prebuilt: bool = True) ->
     return v35_seed_module().build_tool(clang, entry, name, opt=compiler_opt)
 
 
+def std_root() -> Path:
+    """The standard library the module graph reads `use std::m` from.
+
+    An explicit FREAK_HOME is authoritative, as in V3.5's CLI
+    (cli_find_std_dir); otherwise this checkout's std/."""
+    home = os.environ.get("FREAK_HOME", "")
+    if home:
+        return Path(home) / "std"
+    return checks.repo_root() / "std"
+
+
+class ModuleMap:
+    """Byte ranges of each module the V4 compiler joined (`v4-module` lines)."""
+
+    LINE = re.compile(r"^v4-module id=\d+ origin=\S+ start=(\d+) end=(\d+) path=(.*?)\r?$", re.MULTILINE)
+
+    def __init__(self, output: str):
+        self.rows = [(int(start), int(end), Path(path)) for start, end, path in self.LINE.findall(output)]
+        self.texts: dict[Path, bytes] = {}
+
+    def locate(self, offset: int) -> str | None:
+        for start, end, path in self.rows:
+            if start <= offset <= end:
+                if path not in self.texts:
+                    try:
+                        self.texts[path] = path.read_bytes()
+                    except OSError:
+                        return None
+                text = self.texts[path][:offset - start]
+                line = text.count(b"\n") + 1
+                column = offset - start - (text.rfind(b"\n") + 1) + 1
+                return f"{display_path(path)}:{line}:{column}"
+        return None
+
+    def annotate(self, output: str) -> str:
+        """Follow every diagnostic record with its module file:line:col."""
+        lines = []
+        for line in output.splitlines():
+            lines.append(line)
+            match = re.match(r"^\d+\|\d+@(\d+):\d+\|", line)
+            location = self.locate(int(match.group(1))) if match else None
+            if location:
+                lines.append("  --> " + location)
+        return "\n".join(lines) + ("\n" if output.endswith("\n") else "")
+
+
+def annotate_output(text: str) -> str:
+    """Map diagnostics of a module build to their files, else of a flattened build."""
+    modules = ModuleMap(text)
+    if len(modules.rows) > 1:
+        return modules.annotate(text)
+    return annotate_diagnostics(text)
+
+
 def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind",
                 root_mode: str = "strict") -> str:
     if panic not in ("unwind", "abort"):
         raise RuntimeError(f"unsupported V4 panic policy: {panic}")
     if root_mode not in ("strict", "bootstrap"):
         raise RuntimeError(f"unsupported V4 root mode: {root_mode}")
-    command = [str(compiler), str(source.resolve()), target]
-    if panic != "unwind" or root_mode != "strict":
-        command.append(panic)
-    if root_mode != "strict":
-        command.append(root_mode)
+    # Panic policy and root mode are positional before the std root.
+    command = [str(compiler), str(source.resolve()), target, panic, root_mode, str(std_root())]
     result = checks.run_with_heartbeat(
         command,
         label=f"V4 compile: {source.name}", timeout_seconds=900,
@@ -160,11 +211,11 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
     )
     markers = list(re.finditer(r"^@@V4-MODULE\r?\n", result.stdout, re.MULTILINE))
     if result.returncode != 0 or len(markers) != 1:
-        raise RuntimeError(f"V4 compilation failed:\n{result.stdout}{result.stderr}")
+        raise RuntimeError(f"V4 compilation failed:\n{annotate_output(result.stdout)}{result.stderr}")
     marker = markers[0]
     prefix = result.stdout[:marker.start()]
     module = result.stdout[marker.end():]
-    print(annotate_diagnostics(prefix.strip()))
+    print(annotate_output(prefix.strip()))
     llvm_text_floor_module().require_text_floor(module, f"V4 compile: {source.name}")
     return module
 

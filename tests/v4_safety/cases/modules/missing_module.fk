@@ -1,0 +1,11 @@
+-- A module path with no file is named before lexing the program.
+-- bible: 6.1
+-- expect: reject modules
+-- error: module not found|no file mods/nowhere.fk beside the entry file
+-- at: 7:1
+
+use mods::nowhere::{x}
+
+task main() -> int {
+    give back 0
+}

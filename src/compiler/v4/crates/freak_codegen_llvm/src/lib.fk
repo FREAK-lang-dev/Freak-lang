@@ -2822,7 +2822,15 @@ task v4_codegen_llvm_body_header(mir_id: int, body_id: int) -> word {
     }
     pilot attribute = ""
     if v4_mir_body_callable_return_type(mir_id, body_id) == v4_ty_never { attribute = " noreturn" }
-    give back "define " + cc + " " + return_ty + " " + v4_codegen_llvm_callable_symbol(mir_id, body_name) + "(" + word_join(parts) + ")" + attribute
+    give back "define " + v4_codegen_llvm_body_linkage(body_name) + cc + " " + return_ty + " " + v4_codegen_llvm_callable_symbol(mir_id, body_name) + "(" + word_join(parts) + ")" + attribute
+}
+
+-- Bible 17.5 in generated symbols: in a module build a task that no launch
+-- publishes (module-private or launch(package)) is internal to the module.
+-- Resolve records those names; one-file builds record none.
+task v4_codegen_llvm_body_linkage(body_name: word) -> word {
+    if v4_module_symbol_is_private(body_name) { give back "internal " }
+    give back ""
 }
 
 task v4_codegen_llvm_find_mir_body(mir_id: int, name: word) -> int {
@@ -10948,12 +10956,15 @@ task v4_codegen_llvm_native_target_abi_error(abi: word, llvm_cc: word, supported
 
 task v4_codegen_llvm_sealed_body_calling_convention(line: word) -> word {
     if not line.starts_with("define ") { give back "" }
-    pilot end_pos = 7
+    -- A module-private task (v4_codegen_llvm_body_linkage) names its linkage first.
+    pilot cc_start = 7
+    if line.starts_with("define internal ") { cc_start = 16 }
+    pilot end_pos = cc_start
     repeat until end_pos >= line.length() or line.char_at(end_pos) == " " or line.char_at(end_pos) == "\n" or line.char_at(end_pos) == "\r" or line.char_at(end_pos) == "\t" {
         end_pos += 1
     }
-    if end_pos <= 7 or end_pos >= line.length() or line.char_at(end_pos) != " " { give back "" }
-    pilot cc = v4_slice(line, 7, end_pos)
+    if end_pos <= cc_start or end_pos >= line.length() or line.char_at(end_pos) != " " { give back "" }
+    pilot cc = v4_slice(line, cc_start, end_pos)
     if cc == "ccc" or cc == "x86_stdcallcc" or cc == "x86_fastcallcc" or cc == "x86_thiscallcc" or cc == "x86_vectorcallcc" or cc == "win64cc" or cc == "x86_64_sysvcc" { give back cc }
     give back ""
 }

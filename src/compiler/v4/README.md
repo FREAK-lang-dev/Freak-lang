@@ -1326,6 +1326,48 @@ These restrictions describe the retained literal-only API. The build tool uses
 the owned W2/W3 path above. Character-indexed method completion (W4) and explicit
 bootstrap root initialization remain follow-ups.
 
+### Module graph (tier 4 modules lane)
+
+A build starts at its entry file. `v4_module_graph_build` (freak_driver)
+lexes, parses and lowers each file alone, reads its top-level `use` items
+from HIR, and adds every module file they name once, in discovery order, so
+import cycles end where they began (bible 17.4). Paths:
+
+| Import | File |
+|---|---|
+| `use a::b::{x, y as z}`, `use a::b::*` | `a/b.fk` beside the entry file |
+| `use a::x` | item `x` of `a.fk` (a module path alone, `use a`, is refused) |
+| `use self::a::...` | the same as `use a::...` (V3.5's project spelling) |
+| `use std::m`, `use std::m::{x}` | the file `std.toml` lists for `m` under the std root |
+| `use std::mem`, `use std::ffi` | compiler facades, no file |
+
+`tools/build_llvm.fk` takes the std root as its fifth argument after the
+panic policy and root mode; `build_v4.py` passes `FREAK_HOME/std` when
+FREAK_HOME is set, else this checkout's `std/` (V3.5's `cli_find_std_dir`
+order). A path with no file stays allowed only when the importing file
+declares file-local `a::` items, as before.
+
+The files are joined into one compilation input, each after one newline,
+and freak_session keeps one row per module (`v4_module_*`: path, module
+path, origin entry/user/std, byte range) and one per resolved import
+(`v4_module_import_target`). A multi-file build prints the rows as
+`v4-module id=... origin=... start=... end=... path=...` lines before
+`v4-build-stage=modules`, and `build_v4.py` follows each diagnostic with
+the module file, line and column it points into. One-file builds print
+neither and are byte-for-byte unchanged.
+
+freak_resolve does the cross-file checks on the joined HIR: a selected item
+must be declared by its module and launched (standard modules are V3.5's
+ambient payload, so all their items are public); task aliases bind the alias
+name; two modules may not declare one name; and every identifier a user module
+spells that names another module's item (not a member after `.` or `::`, not
+a `label:`) needs a `use` selecting it or a glob of its module. That last scan
+also refuses a local that reuses such a name: modules share one namespace
+until per-module scopes land. In a multi-file build every task that no
+`launch` publishes, std tasks included, is emitted with internal linkage.
+Evidence: `check_v4_native_modules` (`examples/modules_native/`) and
+`tests/v4_safety/cases/modules`.
+
 ## Post-Bootstrap Sequencing
 
 After the bootstrap slice, V4 work advances by dependency strata rather than by
