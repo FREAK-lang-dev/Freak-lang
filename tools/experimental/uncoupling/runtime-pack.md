@@ -11,6 +11,12 @@ sign a release. The prototype is not shipped with the normal compiler and
 does not change existing cache or toolchain policy. It assumes the caller
 has authenticated its own installation, policy and verifier tooling.
 
+The core verifier only checks that `producer_manifest_sha256` is a well-formed
+digest inside the signed manifest; it does not compare it with an expected
+producer. Only the R1.5 add-on below checks producer evidence against an
+independent pin. The pack tests and installer need Python 3.11 or newer
+(`unittest.TestCase.enterContext`, `hashlib.file_digest`).
+
 ```sh
 /usr/bin/python3 -B tools/experimental/uncoupling/test_runtime_pack.py -v
 ```

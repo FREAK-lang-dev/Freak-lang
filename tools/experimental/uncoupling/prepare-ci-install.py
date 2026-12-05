@@ -89,7 +89,7 @@ def build_lab(source, install, lld, revision, *, candidates=None, admit_path=Non
         sysroot[role] = pin(path)
     closure = {}
     output = checked([elf_loader, "--list", qualified_lld])
-    for name, path in re.findall(r"^\s*(\S+) => (\S+) \(", output, re.M):
+    for name, path in re.findall(r"^\s*(\S+) => (.+) \(0x[0-9a-f]+\)\s*$", output, re.M):
         if name != elf_loader:
             closure[name] = pin(path)
     assert "libc.so.6" in closure, output
@@ -97,8 +97,10 @@ def build_lab(source, install, lld, revision, *, candidates=None, admit_path=Non
                                            loader_dependencies=closure)}
     print(checked([qualified_lld, "--version"]), flush=True)
     rt = source / "freakc/runtime"
-    assert (rt / "freak_abi").read_text().strip() == pack.FREAK_ABI
-    assert (rt / "freak_runtime_api").read_text().strip() == pack.RUNTIME_API
+    pack.require((rt / "freak_abi").read_text().strip() == pack.FREAK_ABI,
+                 "runtime source ABI does not match the pack ABI")
+    pack.require((rt / "freak_runtime_api").read_text().strip() == pack.RUNTIME_API,
+                 "runtime source API does not match the pack API")
     licenses = (source / "LICENSE", source / "third_party/llhttp/LICENSE",
                 source / "third_party/llhttp/LICENSE-MIT")
     gcc_version = checked([GCC, "-dumpfullversion"])
