@@ -5427,17 +5427,15 @@ task v4_borrowck_explicit_loan_holder(mir_id: int, body_id: int, loan_stmt: int,
     if rvalue_id >= 0 and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_call {
         give back "@temporary"
     }
-    -- An arithmetic, comparison or concatenation result is a fresh value
-    -- (`pilot m = g.length() + 1`): a loan its operands took ends with the
-    -- statement, exactly as for a bare call. Unknown shapes stay live.
-    if rvalue_id >= 0 and v4_borrowck_rvalue_is_fresh_binary(mir_id, body_id, rvalue_id) {
-        give back "@temporary"
-    }
     give back ""
 }
 
+-- An arithmetic, comparison or concatenation result is a fresh value
+-- (`pilot m = g.length() + 1`): no holder keeps a loan its operands took,
+-- so the loan ends with the statement, as for a bare call. (Such a loan is
+-- still not an explicit loan for the same-statement exclusivity checks.)
 task v4_borrowck_rvalue_is_fresh_binary(mir_id: int, body_id: int, rvalue_id: int) -> bool {
-    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_binary { give back false }
+    if rvalue_id < 0 or v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_binary { give back false }
     pilot result_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     give back v4_ty_is_known(result_ty) and not v4_ty_is_lend_type(result_ty)
 }
@@ -6668,7 +6666,7 @@ task v4_borrowck_explicit_loan_live_at_write(mir_id: int, body_id: int, loan_stm
     }
     pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
     if holder == "" {
-        give back true
+        give back not v4_borrowck_rvalue_is_fresh_binary(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt))
     }
     if holder == "@temporary" {
         give back false

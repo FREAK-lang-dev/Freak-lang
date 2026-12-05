@@ -1,0 +1,74 @@
+-- Tier 3 V3 parity: a V3-shaped script in bootstrap root mode
+-- (build_v4.py --bootstrap-root). Root pilots are module globals that a
+-- module init stores before main, in source order.
+-- 1. An unannotated root pilot takes its initializer's type, as V3 infers
+--    it: MIR Build lowers the module init first and types the global from
+--    the lowered initializer (`a + 2`, word concatenation, a comparison, a
+--    word method), and task bodies read that type afterwards.
+-- 2. Shape, tuple and fixed array globals are native while nothing in them
+--    owns storage (every leaf a scalar): reads, by-value `self` calls,
+--    field writes and whole replacement copy bits and drop nothing. A word
+--    field (or a word array, a list) is refused by name.
+-- 3. A loan a statement takes only to compute a fresh value
+--    (`pilot m = g.length() + 1`) ends with that statement, so the task may
+--    rewrite the word global afterwards.
+-- check_v4_native_parity_blockers runs it exactly and valgrind-clean.
+
+shape Point {
+    x: num
+    y: num
+}
+
+impl Point {
+    task distance_sq(self) -> num {
+        give back self.x * self.x + self.y * self.y
+    }
+}
+
+shape Segment {
+    from: Point
+    to: Point
+    tag: (int, bool)
+}
+
+pilot a = 10
+pilot b = a + 2
+pilot big = b > 11
+pilot greeting = "Hello" + ", " + "world!"
+pilot letters = greeting.length()
+say "{b} {big} {greeting} {letters}"
+
+pilot p = Point { x: 3, y: 4 }
+say "Point x: {p.x}"
+pilot d = p.distance_sq()
+say "dist_sq: {d}"
+pilot seg = Segment { from: p, to: Point { x: 1, y: 2 }, tag: (7, true) }
+p.x = 10
+pilot grid: [int; 3] = [4, 5, 6]
+pilot pair = (2, false)
+
+pilot log = "log"
+task grow(x: word) -> int {
+    pilot m = log.length() + 1
+    log = log + x
+    give back m + log.length()
+}
+
+task show() -> void {
+    say "p {p.x} {p.y} seg {seg.from.x} {seg.to.y}"
+    say seg.tag.0
+}
+
+show()
+seg.from = p
+p = Point { x: 5, y: 6 }
+show()
+say p.distance_sq() + seg.from.distance_sq()
+pilot total = 0
+for each g in grid {
+    total += g
+}
+grid[0] = pair.0
+say total + grid[0]
+say grow("!")
+say log
