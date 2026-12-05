@@ -722,15 +722,16 @@ task lsp_client_document_version(body: word, params: int) -> word {
 
 task lsp_change_text_at(body: word, params: int) -> int {
     pilot changes = lsp_json_member(body, params, "contentChanges")
-    if changes < 0 { give back 0 - 1 }
+    if changes < 0 or lspio_byte_at(body, changes) != 91 { give back 0 - 1 }
     -- Full sync: the last change carries the whole document.
     pilot last = 0 - 1
     pilot i = lsp_json_skip_ws(body, changes + 1)
     repeat until i >= body.length() or lspio_byte_at(body, i) != 123 {
         pilot text_at = lsp_json_member(body, i, "text")
-        if text_at >= 0 {
-            last = text_at
+        if text_at < 0 or lspio_byte_at(body, text_at) != 34 or lsp_json_member(body, i, "range") >= 0 {
+            give back 0 - 1
         }
+        last = text_at
         i = lsp_json_skip_ws(body, lsp_json_value_end(body, i))
         if lspio_byte_at(body, i) == 44 {
             i = lsp_json_skip_ws(body, i + 1)
@@ -741,13 +742,12 @@ task lsp_change_text_at(body: word, params: int) -> int {
 
 task lsp_did_change(body: word, params: int) -> void {
     pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
-    pilot doc_id = v4_lsp_document_id_or_missing(uri)
-    pilot before = lsp_document_version(doc_id)
     pilot version = lsp_client_document_version(body, params)
-    if before == "" or version == "" or word_to_int(version) <= word_to_int(before) { give back }
     pilot at = lsp_change_text_at(body, params)
-    if at < 0 { give back }
-    v4_lsp_change_document(uri, lsp_json_string_at(body, at))
+    if uri == "" or version == "" or at < 0 { give back }
+    -- The supervisor only forwards valid, newer full text for an open
+    -- document. That text can also restore a document after skipped replay.
+    pilot doc_id = v4_lsp_change_document(uri, lsp_json_string_at(body, at))
     lsp_set_document_version(doc_id, version)
     if not lsp_maverick_diagnostics {
         lsp_push_diagnostics(uri, version, "")
@@ -765,7 +765,6 @@ task lsp_did_close(body: word, params: int) -> void {
     pilot version = lsp_document_version(doc_id)
     if version != "" {
         lsp_set_document_version(doc_id, "")
-        lsp_push_diagnostics(uri, version, "")
     }
 }
 
@@ -1049,7 +1048,7 @@ pilot sup_doc_texts = 0
 pilot sup_doc_versions = 0
 pilot sup_doc_pending = 0
 pilot sup_doc_publications = 0
-pilot sup_diagnostics_queued = false
+pilot sup_doc_visible_diagnostics = 0
 pilot sup_publications_queued = false
 pilot sup_diagnostics_due = 0
 pilot sup_live_diagnostics = false
@@ -1067,6 +1066,7 @@ task sup_doc_slot(uri: word) -> int {
         sup_doc_versions = array_new()
         sup_doc_pending = array_new()
         sup_doc_publications = array_new()
+        sup_doc_visible_diagnostics = array_new()
     }
     pilot i = 0
     pilot count = array_len(sup_doc_uris)
@@ -1094,25 +1094,64 @@ task sup_doc_open(uri: word, text: word, version: word) -> void {
         array_push(sup_doc_versions, version)
         array_push(sup_doc_pending, "")
         array_push(sup_doc_publications, "")
+        array_push(sup_doc_visible_diagnostics, "")
         give back
     }
     array_set(sup_doc_texts, slot, text)
     array_set(sup_doc_versions, slot, version)
     array_set(sup_doc_pending, slot, "")
     array_set(sup_doc_publications, slot, "")
+    array_set(sup_doc_visible_diagnostics, slot, "")
 }
 
 task sup_doc_forget(uri: word) -> void {
     pilot slot = sup_doc_slot(uri)
-    if slot < 0 {
+    if uri == "" or slot < 0 {
         give back
     }
     -- Closed slots keep an empty uri and are reused by the next open.
+    pilot version: word = array_get(sup_doc_versions, slot)
     array_set(sup_doc_uris, slot, "")
     array_set(sup_doc_texts, slot, "")
     array_set(sup_doc_versions, slot, "")
     array_set(sup_doc_pending, slot, "")
     array_set(sup_doc_publications, slot, "")
+    array_set(sup_doc_visible_diagnostics, slot, "")
+    lsp_push_diagnostics(uri, version, "")
+}
+
+task sup_note_diagnostic_deadline(due: int) -> void {
+    if sup_diagnostics_due == 0 or due < sup_diagnostics_due {
+        sup_diagnostics_due = due
+    }
+}
+
+-- Full-sync changes can restore a worker that skipped replay. Authorize
+-- changes here, where the client's open documents and versions survive it.
+task sup_track_change(body: word, params: int) -> bool {
+    pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
+    pilot slot = sup_doc_slot(uri)
+    if uri == "" or slot < 0 { give back false }
+    pilot version = lsp_client_document_version(body, params)
+    pilot before: word = array_get(sup_doc_versions, slot)
+    if version == "" or word_to_int(version) <= word_to_int(before) { give back false }
+    pilot at = lsp_change_text_at(body, params)
+    if at < 0 { give back false }
+    array_set(sup_doc_texts, slot, lsp_json_string_at(body, at))
+    array_set(sup_doc_versions, slot, version)
+    array_set(sup_doc_publications, slot, "")
+    if sup_live_diagnostics {
+        if array_get(sup_doc_visible_diagnostics, slot) != "" {
+            -- Clear on the first invalidation so an editor without version
+            -- filtering does not keep showing the old ranges while typing.
+            array_set(sup_doc_visible_diagnostics, slot, "")
+            lsp_push_diagnostics(uri, version, "")
+        }
+        pilot due = lspio_monotonic_ms() + sup_diagnostics_debounce_ms
+        array_set(sup_doc_pending, slot, word_from_int(due))
+        sup_note_diagnostic_deadline(due)
+    }
+    give back true
 }
 
 -- Mirrors document state from client traffic.
@@ -1139,26 +1178,6 @@ task sup_track(body: word, root: int, method: word) -> void {
         }
         give back
     }
-    if method == "textDocument/didChange" {
-        pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
-        pilot slot = sup_doc_slot(uri)
-        if uri == "" or slot < 0 { give back }
-        pilot version = lsp_client_document_version(body, params)
-        pilot before: word = array_get(sup_doc_versions, slot)
-        if version == "" or word_to_int(version) <= word_to_int(before) { give back }
-        pilot at = lsp_change_text_at(body, params)
-        if at >= 0 {
-            array_set(sup_doc_texts, slot, lsp_json_string_at(body, at))
-            array_set(sup_doc_versions, slot, version)
-            array_set(sup_doc_publications, slot, "")
-            if sup_live_diagnostics {
-                array_set(sup_doc_pending, slot, "1")
-                sup_diagnostics_queued = true
-                sup_diagnostics_due = lspio_monotonic_ms() + sup_diagnostics_debounce_ms
-            }
-        }
-        give back
-    }
     if method == "textDocument/didSave" {
         pilot uri = lsp_json_string_at(body, lsp_json_path(body, params, "textDocument.uri"))
         pilot slot = sup_doc_slot(uri)
@@ -1173,16 +1192,30 @@ task sup_track(body: word, root: int, method: word) -> void {
     }
 }
 
+task sup_write_document_publication(body: word, root: int, slot: int) -> void {
+    pilot items = lsp_json_path(body, root, "params.diagnostics")
+    pilot mark = ""
+    if lspio_byte_at(body, items) == 91 and lspio_byte_at(body, lsp_json_skip_ws(body, items + 1)) != 93 {
+        mark = "1"
+    }
+    array_set(sup_doc_visible_diagnostics, slot, mark)
+    lspio_write_message(body)
+}
+
 -- A newer edit may have arrived while the synchronous worker was busy.
 -- Give the client input queue priority. Its next edit or close clears this
 -- publication before it can reach clients that do not track versions.
 task sup_forward_worker_notification(body: word, root: int, method_at: int) -> void {
-    if lsp_json_string_at(body, method_at) == "textDocument/publishDiagnostics" and lspio_client_ready(0) {
+    if lsp_json_string_at(body, method_at) == "textDocument/publishDiagnostics" {
         pilot uri = lsp_json_string_at(body, lsp_json_path(body, root, "params.uri"))
         pilot slot = sup_doc_slot(uri)
         if uri != "" and slot >= 0 {
-            array_set(sup_doc_publications, slot, body)
-            sup_publications_queued = true
+            if lspio_client_ready(0) {
+                array_set(sup_doc_publications, slot, body)
+                sup_publications_queued = true
+            } else {
+                sup_write_document_publication(body, root, slot)
+            }
             give back
         }
     }
@@ -1200,7 +1233,7 @@ task sup_forward_pending_publications() -> void {
                 give back
             }
             array_set(sup_doc_publications, i, "")
-            lspio_write_message(body)
+            sup_write_document_publication(body, lsp_json_skip_ws(body, 0), i)
         }
         i += 1
     }
@@ -1310,14 +1343,13 @@ task sup_restart(reason: word) -> bool {
 }
 
 task sup_publish_pending_diagnostics() -> bool {
-    sup_diagnostics_queued = false
+    sup_diagnostics_due = 0
     pilot i = 0
     repeat until i >= array_len(sup_doc_uris) {
-        if array_get(sup_doc_pending, i) != "" {
-            if lspio_client_ready(0) {
-                sup_diagnostics_queued = true
-                give back true
-            }
+        pilot due = word_to_int(array_get(sup_doc_pending, i))
+        if due > 0 and (due > lspio_monotonic_ms() or lspio_client_ready(0)) {
+            sup_note_diagnostic_deadline(due)
+        } else if due > 0 {
             array_set(sup_doc_pending, i, "")
             pilot uri: word = array_get(sup_doc_uris, i)
             lspio_worker_send(lsp_lb + "\"jsonrpc\":\"2.0\",\"method\":\"freak/publishPendingDiagnostics\",\"params\":" + lsp_lb + "\"uri\":" + lsp_json_str(uri) + "}}")
@@ -1345,11 +1377,12 @@ task sup_main() -> int {
         }
         -- Wait only until the edit deadline. Incoming requests wake the
         -- supervisor immediately and do not reset that deadline.
-        if sup_diagnostics_queued and not sup_shutdown {
+        if sup_diagnostics_due > 0 and not sup_shutdown {
             pilot wait_ms = sup_diagnostics_due - lspio_monotonic_ms()
             if wait_ms < 0 { wait_ms = 0 }
-            if not lspio_client_ready(wait_ms) and not sup_publish_pending_diagnostics() {
-                give back 1
+            if not lspio_client_ready(wait_ms) {
+                if not sup_publish_pending_diagnostics() { give back 1 }
+                continue
             }
         }
         pilot body = lsp_read_message()
@@ -1365,7 +1398,11 @@ task sup_main() -> int {
         if id_at >= 0 and method != "" {
             pending_id = lsp_json_raw(body, id_at)
         }
-        sup_track(body, root, method)
+        if method == "textDocument/didChange" and id_at < 0 {
+            if not sup_track_change(body, lsp_json_member(body, root, "params")) { continue }
+        } else {
+            sup_track(body, root, method)
+        }
         lspio_worker_send(body)
         if method == "exit" {
             lspio_worker_wait()
