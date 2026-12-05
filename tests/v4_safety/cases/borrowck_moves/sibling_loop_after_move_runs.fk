@@ -1,0 +1,22 @@
+-- A word declared in a loop, used and then moved, is fresh each pass; a
+-- later sibling loop that never reaches it is no use after move.
+-- bible: 4.1
+-- expect: run
+-- stdout: a
+-- stdout: a
+-- stdout: 2
+
+task main() -> int {
+    pilot mut words: List<word> = []
+    repeat 2 times {
+        pilot w = "a"
+        say w
+        words.push(w)
+    }
+    pilot mut n = 0
+    repeat 2 times {
+        n += 1
+    }
+    say n
+    give back 0
+}
