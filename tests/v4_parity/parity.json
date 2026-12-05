@@ -1,0 +1,91 @@
+{
+  "schema": "freak.v4.parity.v1",
+  "v35_oracle": {
+    "suite/test_eventually": {
+      "stdout": [
+        "Start",
+        "Middle",
+        "End",
+        "Cleanup done"
+      ],
+      "reason": "V3.5 runs eventually blocks at scope exit, newest first (PR #365); the EXPECT header records the Python bootstrap's inline order"
+    }
+  },
+  "v35_rejected": {
+    "suite/test_functions": "V3.5 rejects the expression-bodied task 'task square(x: num) => x * x' (expected '{', found '=>'); Python-bootstrap-only syntax",
+    "suite/test_maybe": "V3.5 rejects the 'check empty { ... }' maybe form (unclosed check result block); Python-bootstrap-only syntax",
+    "suite/test_pipe": "V3.5 rejects 'say \"...\" + val' with an int operand (operator '+' does not accept word and int); Python-bootstrap-only coercion"
+  },
+  "expected_failures": {
+    "suite/03_string_interp": {
+      "lane": "no-row",
+      "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
+      "kind": "mir: say value has no supported display contract"
+    },
+    "suite/07_math_stdlib": {
+      "lane": "std",
+      "row": "`std::fs`, `std::process`, `std::time`, `std::math`, `std::random`",
+      "kind": "mir: unknown task: std_abs"
+    },
+    "suite/08_string_stdlib": {
+      "lane": "no-row",
+      "row": "no row: std::string through V4 (no std prelude; string_* tasks unknown)",
+      "kind": "mir: unknown task: string_repeat"
+    },
+    "suite/11_secure_random": {
+      "lane": "std",
+      "row": "`std::fs`, `std::process`, `std::time`, `std::math`, `std::random`",
+      "kind": "mir: unknown task: random_secure_int"
+    },
+    "suite/12_crypto": {
+      "lane": "std",
+      "row": "`ByteBuffer`",
+      "kind": "mir: receiver has no matching method"
+    },
+    "suite/13_tls": {
+      "lane": "no-row",
+      "row": "no row: std::tls through V4 (tls_* tasks unknown)",
+      "kind": "mir: unknown task: tls_handshake"
+    },
+    "suite/test_arithmetic": {
+      "lane": "no-row",
+      "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
+      "kind": "mir: root pilot type is unknown"
+    },
+    "suite/test_comparison": {
+      "lane": "no-row",
+      "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
+      "kind": "mir: root pilot type is unknown"
+    },
+    "suite/test_eventually": {
+      "lane": "surface",
+      "row": "`eventually` (V3 emits inline; decide inline or true deferred)",
+      "kind": "parse: eventually blocks are not supported by V4 yet"
+    },
+    "suite/test_impl": {
+      "lane": "no-row",
+      "row": "no row: bootstrap root pilot of shape type (root pilot type is not supported yet)",
+      "kind": "mir: root pilot type is not supported yet"
+    },
+    "suite/test_shapes": {
+      "lane": "no-row",
+      "row": "no row: bootstrap root pilot of shape type (root pilot type is not supported yet)",
+      "kind": "mir: root pilot type is not supported yet"
+    },
+    "suite/test_strings": {
+      "lane": "no-row",
+      "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
+      "kind": "mir: root pilot type is unknown"
+    },
+    "golden/04_words_stdlib": {
+      "lane": "no-row",
+      "row": "no row: std::string through V4 (no std prelude; string_* tasks unknown)",
+      "kind": "mir: unknown task: string_reverse"
+    },
+    "golden/06_shape_interpolation": {
+      "lane": "no-row",
+      "row": "no row: Meiya rejects say recv.m() when m takes self by value (move while borrowed)",
+      "kind": "borrowck: Meiya refuses this move while the value is borrowed"
+    }
+  }
+}

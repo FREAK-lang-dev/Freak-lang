@@ -144,6 +144,29 @@ jobs:
       - name: Borrow checker and safety suites
         run: python -u tests/v4_safety/run_safety.py --json "${{ runner.temp }}/v4-safety.json"
 
+  # Replaces-V3 parity proof: tests/suite and the V3 legacy golden corpus
+  # built and run through V4 against the V3 expectations. The checked-in
+  # expected-failure list (tests/v4_parity/parity.json) can only shrink: an
+  # unexpected pass or a new failure fails the job. Linux only for now.
+  v4-parity:
+    name: V4 parity with V3 (ubuntu-latest)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Parity runner self-tests
+        run: python -B -u -m unittest discover -s tests/v4_parity -p "test_*.py" -v
+
+      - name: tests/suite and V3 legacy golden corpus through V4
+        run: python -u tests/v4_parity/run_parity.py --json "${{ runner.temp }}/v4-parity.json"
+
   # Web lane (wasm32-unknown-wasip1): every runnable V4 example is built as a
   # native program and as a wasm module, and both must exit, print and fail
   # the same way (Node's WASI runs the module). Linux only: the platform

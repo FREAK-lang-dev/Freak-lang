@@ -826,8 +826,8 @@ Toolchain:
 
 Parity proof:
 
-- [ ] **L** `tests/suite` passing on V4
-- [ ] **L** V3 legacy golden corpus passing on V4 (compatibility oracle)
+- [ ] **L** `tests/suite` passing on V4. Progress: `tests/v4_parity/run_parity.py` (CI job "V4 parity with V3") builds all 27 suite programs with V4 in bootstrap root mode and compares exit, stderr and stdout with the V3 expectations: 12 pass, 12 are listed in `tests/v4_parity/parity.json` with their row and lane, and 3 (`test_functions`, `test_maybe`, `test_pipe`) are outside the contract because V3.5 itself rejects them. The list can only shrink: an unexpected pass or a new failure fails the job
+- [ ] **L** V3 legacy golden corpus passing on V4 (compatibility oracle). Progress: the same runner builds the 6 `tests/v3_legacy/golden` cases with V4: 4 pass (`01_core`, `02_control_tasks`, `03_shapes_methods`, `05_interpolation`); `04_words_stdlib` (std::string) and `06_shape_interpolation` (`say hero.summary()` with a by-value `self` is refused by Meiya) are listed
 - [ ] **M** Differential conformance campaign (`tests/v4_differential`) widened from frontend to execution
 - [ ] **M** Performance lab: V4 within an agreed factor of V3 -> C on compile time
 - [ ] **M** Runtime benchmarks: V4 output at least as fast as V3 output
