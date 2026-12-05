@@ -18,6 +18,18 @@ from v3_v35_hangar import task_source, probe_transpile, require_resource_conserv
 PROGRAM = r'''
 task main() {
     pilot mode = process::arg(2)
+    if mode == "lock-facts" {
+        pilot read = fs::read_ticket(process::arg(1))
+        if not fs::result_ok(read) { say "fixture-error:cannot read lock" fs::result_release(read) give back }
+        pilot content = fs::result_word(read)
+        fs::result_release(read)
+        toml_parse("requester.fact = 7")
+        if package_lock_parse(content) { say "lock:ok" } else { say "error:" + package_lock_error }
+        say "requester:" + toml_get("requester.fact")
+        package_release_graph()
+        toml_release()
+        give back
+    }
     if mode == "host" {
         say package_parent_path(process::arg(1))
         say package_leaf_path(process::arg(1))
@@ -101,6 +113,37 @@ def validate_lock(path: Path) -> dict:
         assert hashlib.sha256(data).hexdigest() == node['tree_sha256']
     assert lock['lock']['manifest_sha256'] == lock['node']['0']['manifest_sha256']
     return lock
+
+
+def package_lock_fact_controls(base: bytes, root: Path, execute) -> None:
+    lines = base.decode("utf-8").splitlines()
+    common = [line for line in lines if not line.startswith(("fact.", "lock.fact_count ="))]
+    fixture = root / "synthetic-fact-check.lock"
+
+    def check(records, diagnostic="lock:ok", *, undo_record_order=False):
+        rows = [*common, f"lock.fact_count = {len(records)}"]
+        for index, (node, key, value) in enumerate(records):
+            rows.extend((f"fact.{index}.node = {node}", f'fact.{index}.key = "{key}"',
+                         f"fact.{index}.value = {value}"))
+        if undo_record_order:
+            rows.reverse()  # Index order, not document field order, defines the first duplicate.
+        data = ("\n".join(rows) + "\n").encode()
+        fixture.write_bytes(data)
+        assert execute(fixture, "lock-facts") == diagnostic + "\nrequester:7\n", diagnostic
+        assert fixture.read_bytes() == data
+
+    check([])
+    check([(0, "project.case", '""'), (1, "project.case", '"a"'),
+           (0, "project.Case", '"b"')], undo_record_order=True)
+    records = [(i % 4, f"fixture.key_{i}", '""') for i in reversed(range(129))]
+    check(records, undo_record_order=True)
+    check([*records, records[2], records[0]], "error:lock v2 contains duplicate manifest facts: fixture.key_126")
+    check([*records, records[2], (0, "another", "1")],
+          "error:lock v2 contains duplicate manifest facts: fixture.key_126")
+    check([*records, (0, "another", "1"), records[2]],
+          "error:lock v2 field has the wrong scalar type: fact.129.value")
+    check([*records, (records[2][0], records[2][1], "1")],
+          "error:lock v2 field has the wrong scalar type: fact.129.value")
 
 
 def git(command: list[str], cwd: Path) -> str:
@@ -270,6 +313,8 @@ task package_prepare_graph(manifest_path: word, locked: bool, offline: bool, fro
         assert execute(manifest).startswith('ready: 4:4\n')
         previous_manifest=manifest.read_bytes()
         previous_lock=manifest.with_name('hangar.lock').read_bytes()
+        package_lock_fact_controls(previous_lock, root, execute)
+        print(f'native:{backend}:sources:lock-fact-validation-order-and-exact-keys:passed',flush=True)
         before_sha=hashlib.sha256(previous_manifest).hexdigest()
         previous_cache={str(path):path.read_bytes() for path in (manifest.parent/'.freak').rglob('*') if path.is_file()}
         candidate=root/f'candidate-manifest-{backend}.toml'
