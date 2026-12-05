@@ -1121,7 +1121,7 @@ gates. Full category routing and `--voice` remain V4.
 | Module resolution phases 1-7 | ❌ | 📖 V4 |
 | Alias cycle detection | ⚠️ | 📖 V4 | direct and generic alias loops are diagnosed in V4 TY; the full phase-5 resolution surface is still in progress |
 | Constant evaluation cycle detection | ⚠️ | 📖 V4 |
-| Visibility levels (module/package/universe) | ⚠️ | 📖 V4 |
+| Visibility levels (module/package/universe) | ⚠️ | 📖 V4 | V4: module-private, `launch(package)` (stops at its Hangar package) and `launch` are enforced on imports (`check_v4_native_modules`, `check_v4_native_packages`); the API exposure rules are not checked yet |
 | Cancellable parsing | ❌ | 📖 V4 |
 | Deterministic diagnostics | ⚠️ | 📖 V4 |
 | Incremental parsing | ❌ | 📖 V4 |
