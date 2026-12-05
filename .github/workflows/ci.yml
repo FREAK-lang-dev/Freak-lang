@@ -211,6 +211,11 @@ jobs:
         shell: bash
         run: python -u tests/v3_ui_clipping.py ./build/freak$EXT
 
+      - name: V3 Windows UI pixel upload
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python -u tests/v3_ui_pixels.py ./build/freak$EXT
+
       - name: V3 parser/type errors gate code generation
         shell: bash
         run: python -u tests/v3_codegen_error_gate.py ./build/freak$EXT
@@ -918,6 +923,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: python -u tests/v3_ui_clipping.py ./build/freak$EXT
+
+      - name: V3 Windows UI pixel upload
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python -u tests/v3_ui_pixels.py ./build/freak$EXT
 
       - name: V3 parser/type errors gate code generation
         shell: bash
