@@ -44,6 +44,7 @@ pilot lsp_lb = "{"
 pilot lsp_server_initialized = false
 pilot lsp_server_shutdown = false
 pilot lsp_server_running = true
+pilot lsp_preview_completion = false
 
 -- Diagnostics come from two places, like rust-analyzer's live analysis plus
 -- `cargo check`: the shipping compiler's `freak check` on open/save, and the
@@ -53,7 +54,6 @@ pilot lsp_compiler_path = "freak"
 pilot lsp_compiler_enabled = true
 pilot lsp_compiler_state = 0
 pilot lsp_maverick_diagnostics = false
-pilot lsp_preview_completion = false
 pilot lsp_check_uris = 0
 pilot lsp_check_items = 0
 

@@ -196,19 +196,6 @@ def run(server: Path) -> None:
     check(code == 0, "exit after shutdown returns 0", code)
 
 
-def initialized(server: Path, options: dict, env: dict | None = None) -> Client:
-    client = Client([str(server)], env)
-    client.request("initialize", {"processId": None, "capabilities": {}, "initializationOptions": options})
-    client.notify("initialized", {})
-    return client
-
-
-def close(client: Client) -> None:
-    client.request("shutdown")
-    client.notify("exit")
-    client.proc.wait(timeout=10)
-
-
 def run_member_completion(server: Path) -> None:
     options = {"compilerDiagnostics": False}
     for preview in (False, True):
@@ -327,6 +314,45 @@ task members(param: Jet, lend shared: Jet) -> void {
             close(client)
 
 
+def run_shipping_member_acceptance(compiler: Path) -> None:
+    # Check that the shipping compiler accepts the V3.5-only suggestions.
+    source = '''task main() -> int {
+    pilot callsign: word = "Takeru"
+    pilot copied = callsign.clone()
+    pilot trimmed = callsign.trim()
+    pilot words = trimmed.split(",")
+    pilot changed = callsign.replace("a", "o")
+    pilot items: List<int> = [1, 2]
+    pilot match = items.contains(2)
+    pilot joined = items.join(",")
+    give back 0
+}
+'''
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "shipping_members.fk"
+        path.write_text(source, encoding="utf-8")
+        command = [str(compiler.resolve()), "check", str(path)]
+        accepted = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        check(accepted.returncode == 0, "shipping-only member suggestions compile", accepted.stdout + accepted.stderr)
+        path.write_text(source.replace("callsign.trim()", "callsign.bytes()"), encoding="utf-8")
+        rejected = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        check(rejected.returncode != 0 and "method 'bytes'" in rejected.stdout + rejected.stderr,
+              "shipping compiler rejects the preview-only word.bytes suggestion", rejected.stdout + rejected.stderr)
+
+
+def initialized(server: Path, options: dict, env: dict | None = None) -> Client:
+    client = Client([str(server)], env)
+    client.request("initialize", {"processId": None, "capabilities": {}, "initializationOptions": options})
+    client.notify("initialized", {})
+    return client
+
+
+def close(client: Client) -> None:
+    client.request("shutdown")
+    client.notify("exit")
+    client.proc.wait(timeout=10)
+
+
 def run_worker_recycling(server: Path) -> None:
     # A 1 MB budget replaces the analysis worker after every message, so each
     # answer below comes from a worker rebuilt by replaying initialize/didOpen.
@@ -395,32 +421,6 @@ def run_compiler_checks(server: Path, compiler: Path) -> None:
     close(client)
 
 
-def run_shipping_member_acceptance(compiler: Path) -> None:
-    # Check that the shipping compiler accepts the V3.5-only suggestions.
-    source = '''task main() -> int {
-    pilot callsign: word = "Takeru"
-    pilot copied = callsign.clone()
-    pilot trimmed = callsign.trim()
-    pilot words = trimmed.split(",")
-    pilot changed = callsign.replace("a", "o")
-    pilot items: List<int> = [1, 2]
-    pilot match = items.contains(2)
-    pilot joined = items.join(",")
-    give back 0
-}
-'''
-    with tempfile.TemporaryDirectory() as temporary:
-        path = Path(temporary) / "shipping_members.fk"
-        path.write_text(source, encoding="utf-8")
-        command = [str(compiler.resolve()), "check", str(path)]
-        accepted = subprocess.run(command, capture_output=True, text=True, timeout=30)
-        check(accepted.returncode == 0, "shipping-only member suggestions compile", accepted.stdout + accepted.stderr)
-        path.write_text(source.replace("callsign.trim()", "callsign.bytes()"), encoding="utf-8")
-        rejected = subprocess.run(command, capture_output=True, text=True, timeout=30)
-        check(rejected.returncode != 0 and "method 'bytes'" in rejected.stdout + rejected.stderr,
-              "shipping compiler rejects the preview-only word.bytes suggestion", rejected.stdout + rejected.stderr)
-
-
 def main() -> int:
     args = sys.argv[1:]
     compiler = None
@@ -433,12 +433,12 @@ def main() -> int:
     else:
         subprocess.run([sys.executable, str(ROOT / "src" / "compiler" / "v4" / "build_lsp.py")], check=True)
         server = ROOT / "build" / ("freak-lsp.exe" if sys.platform.startswith("win") else "freak-lsp")
-    run(server)
     run_member_completion(server)
+    run(server)
     run_worker_recycling(server)
     if compiler is not None:
-        run_compiler_checks(server, compiler)
         run_shipping_member_acceptance(compiler)
+        run_compiler_checks(server, compiler)
     print("freak-lsp contracts passed")
     return 0
 
