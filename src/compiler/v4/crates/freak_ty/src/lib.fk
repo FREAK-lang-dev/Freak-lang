@@ -8431,11 +8431,16 @@ task v4_ty_validate_const_initializers(ty_id: int) -> void {
                     v4_ty_validate_const_reads_no_global(ty_id, sig_id, stream_id, init_start, init_end)
                 }
             }
-            if declared_ty != "" {
+            -- A global's initializer is typed by MIR against its annotation
+            -- (an array literal there is a [T; N], not the List<T> constant
+            -- typing reads it as); a constant's array literal is checked by
+            -- MIR when a read lowers it against the declared [T; N].
+            if declared_ty != "" and v4_ty_signature_kind(ty_id, sig_id) != v4_ty_global_sig {
                 declared_ty = v4_ty_canonical_type(ty_id, declared_ty)
                 if stream_id >= 0 and init_start >= 0 and init_end > init_start {
                     pilot init_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig_id, stream_id, init_start, init_end, const_name)
-                    if init_ty != v4_ty_unknown and not v4_ty_types_compatible_in_signature(ty_id, sig_id, declared_ty, init_ty) {
+                    pilot array_literal = v4_ty_is_fixed_array_type(declared_ty) and v4_ty_list_element_type(init_ty) != v4_ty_unknown and v4_lex_token_syntax_value(stream_id, init_start) == "["
+                    if init_ty != v4_ty_unknown and not array_literal and not v4_ty_types_compatible_in_signature(ty_id, sig_id, declared_ty, init_ty) {
                         pilot span = v4_ty_span_from_tokens(stream_id, init_start, init_end)
                         v4_ty_add_error_diag(ty_id, span, "constant initializer type mismatch", v4_ty_const_binding_prefix(ty_id, sig_id) + " " + const_name + " expects " + declared_ty + " but got " + init_ty)
                     }
