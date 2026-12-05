@@ -202,8 +202,16 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
         raise RuntimeError(f"unsupported V4 panic policy: {panic}")
     if root_mode not in ("strict", "bootstrap"):
         raise RuntimeError(f"unsupported V4 root mode: {root_mode}")
-    # Panic policy and root mode are positional before the std root.
-    command = [str(compiler), str(source.resolve()), target, panic, root_mode, str(std_root())]
+    # Panic policy and root mode stay positional and are spelled only when
+    # they differ from the compiler's defaults. The std root is a named
+    # argument because the compiler has no default for it: V4 cannot read
+    # FREAK_HOME or its own path, so the build tool says where std is.
+    command = [str(compiler), str(source.resolve()), target]
+    if panic != "unwind" or root_mode != "strict":
+        command.append(panic)
+    if root_mode != "strict":
+        command.append(root_mode)
+    command.append("std=" + str(std_root()))
     result = checks.run_with_heartbeat(
         command,
         label=f"V4 compile: {source.name}", timeout_seconds=900,

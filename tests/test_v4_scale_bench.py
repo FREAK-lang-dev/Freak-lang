@@ -2142,7 +2142,7 @@ static freak_word __freak_user_v4_mir_transform_runtime(int64_t id) {
             prefix = "codegen_llvm" if stage == "codegen" else stage
             declarations += f"static int64_t __freak_user_v4_{prefix}_diag_count(int64_t id) {{ return 0; }}\n"
         source = declarations + benchmark.SOURCE_ENTRY + "\n" + "\n".join(calls) + "\n}\n"
-        source += benchmark.RUN_ENTRY + "\n__freak_user_v4_build_llvm_source((freak_word){0});\n}\n"
+        source += benchmark.RUN_ENTRY + "\n__freak_user_v4_build_llvm_source((freak_word){0}, (freak_word){0});\n}\n"
         source += "int main(void) { __freak_user_v4_build_llvm_run(); return 0; }\n"
         c_path, binary = self.work / "measured.c", self.work / "measured"
         measured = benchmark.instrument(source)
