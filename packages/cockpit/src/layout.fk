@@ -255,6 +255,24 @@ task cockpit_layout_end(layout: ByteBuffer) -> void {
     cockpit_layout_allocate(layout, cockpit_layout_consumed_w, cockpit_layout_consumed_h)
 }
 
+-- A pinned area at an exact window rect, for hosts that draw their own
+-- frame around cockpit widgets (a browser's address bar, a toolbar). Widgets
+-- inside flow as usual; cockpit_layout_end_at closes it without moving the
+-- parent's cursor.
+task cockpit_layout_begin_at(layout: ByteBuffer, x: int, y: int, width: int, height: int, direction: int, gap: int) -> void {
+    if cockpit_layout_error != 0 { give back }
+    cockpit_layout_append_context(layout, x, y, width, height, direction, gap)
+}
+
+task cockpit_layout_end_at(layout: ByteBuffer) -> void {
+    if cockpit_layout_error != 0 { give back }
+    if cockpit_layout_depth(layout) <= 1 {
+        cockpit_layout_error = 3
+        give back
+    }
+    layout.truncate(layout.length() - cockpit_layout_record_bytes)
+}
+
 -- Where the next grid cell goes, without consuming it.
 task cockpit_layout_grid_next(layout: ByteBuffer) -> void {
     pilot columns = cockpit_layout_field(layout, 6) - cockpit_layout_grid_base
