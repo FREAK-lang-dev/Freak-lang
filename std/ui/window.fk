@@ -239,6 +239,10 @@ impl Event {
 --   freak_ui_draw_pixels(handle, x, y, width, height, pixels: ByteBuffer)
 --     copies width*height RGBA pixels (alpha ignored, top row first); a
 --     buffer shorter than width*height*4 bytes draws nothing
+--   freak_ui_move_pixels(handle, x, y, width, height, dx, dy)
+--     moves what the frame shows in a rectangle by (dx, dy); the frame
+--     keeps its pixels between frames, so scrolling repaints only the strip
+--     that scrolled in
 --   freak_ui_draw_text(handle, text, x, y, r, g, b, font_size, bold, italic) -> width
 --   freak_ui_measure_text(text, font_size, bold, italic) -> width
 --   freak_ui_get_width(handle) -> int
@@ -311,6 +315,12 @@ impl Canvas {
     -- Copy RGBA pixels you painted yourself (alpha ignored) to (x, y).
     task draw_pixels(self, x: int, y: int, width: int, height: int, pixels: ByteBuffer) -> void {
         ui::draw_pixels(self.handle, x, y, width, height, pixels)
+    }
+
+    -- Move what the window shows in a rectangle by (dx, dy), for scrolling
+    -- without repainting. Uncovered pixels keep their old values.
+    task move_pixels(self, x: int, y: int, width: int, height: int, dx: int, dy: int) -> void {
+        ui::move_pixels(self.handle, x, y, width, height, dx, dy)
     }
 
     task draw_text(self, text: word, x: int, y: int, font: Font, color: Color) -> int {

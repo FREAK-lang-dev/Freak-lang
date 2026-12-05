@@ -909,6 +909,7 @@ task c_map_call(val: word) -> word {
     if val == "ui::set_clip" { give back "freak_ui_set_clip" }
     if val == "ui::reset_clip" { give back "freak_ui_reset_clip" }
     if val == "ui::draw_pixels" { give back "freak_ui_draw_pixels_buffer" }
+    if val == "ui::move_pixels" { give back "freak_ui_move_pixels" }
     if val == "ui::end_frame" { give back "freak_ui_end_frame" }
     if val == "ui::poll_events" { give back "freak_ui_poll_events" }
     if val == "ui::clear" { give back "freak_ui_clear" }
