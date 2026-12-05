@@ -1,0 +1,21 @@
+-- A header line without a brace opens a block that a done at the same
+-- indentation closes; done also closes an explicit brace.
+-- bible: 1.2
+-- expect: run
+-- stdout: big
+-- stdout: 2
+-- exit: 4
+
+task twice(n: int) -> int
+    give back n * 2
+done
+
+task main() -> int {
+    if twice(1) > 1
+        say "big"
+    done else
+        say "small"
+    done
+    say twice(1)
+    give back twice(2)
+done

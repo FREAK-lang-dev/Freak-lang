@@ -1328,6 +1328,26 @@ Evidence: `examples/call_prefixes_native.fk` in `check_v4_native_call_prefixes`
 three misplaced-prefix modes of `prerelease_tier1_surface_sweep_smoke.fk`
 and two `tests/v4_safety` diagnostics cases.
 
+### `done` blocks (tier 4)
+
+`{}` and `done` are identical block delimiters (bible 1.2). The lexer emits a
+`done` that starts its line as a `}` token over the word, so every later
+stage sees an ordinary close. When a file has such a `done`,
+`v4_lex_done_header_opens` first walks a scratch token stream with a stack of
+open blocks: a line that starts (after any closers) with a header word
+(`task`, `if`, `else`, `repeat`, `while`, `for each`, `when`, `training`,
+`eventually`, `isekai`, `shape`, `impl`, `doctrine`, `route`, `check`,
+`trust`, `deus_ex_machina`), holds no `{` or `=>` and ends outside brackets is
+a candidate header. A `done` closes the innermost candidate at its own
+indentation, or else the innermost `{`; a `}` forgets candidates above its
+brace. The file is then lexed again with an empty-span `{` before the newline
+of every closed header. A `done` after code on its line stays a keyword and
+the parser names it (`done closes a block only at the start of a line`).
+
+Evidence: `examples/done_blocks_native.fk` in `check_v4_native_done_blocks`
+(exact output, 2 `NATIVE_DONE_BLOCKS_REJECTED` cases) and two
+`tests/v4_safety` diagnostics cases.
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session

@@ -8037,7 +8037,7 @@ pilot v4_hir_word_expr_streams = "|"
 
 task v4_hir_word_expr_stream(file: word, text: word, start: int) -> int {
     pilot key = "|" + file + "@" + word_from_int(start) + "#" + word_from_int(text.length()) + "="
-    pilot at = v4_index_of_from(v4_hir_word_expr_stream_cache, key, 0)
+    pilot at = v4_lex_text_find(v4_hir_word_expr_stream_cache, key, 0)
     if at >= 0 {
         pilot value_start = at + key.length()
         pilot value_end = v4_index_of_from(v4_hir_word_expr_stream_cache, "|", value_start)

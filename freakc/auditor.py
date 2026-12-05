@@ -2338,6 +2338,36 @@ def audit_conformance(paths: List[Path]) -> int:
     if prefix_missing:
         failures.append("call prefix contract regressed: " + "; ".join(prefix_missing))
 
+    # Check 6f: done closes blocks in V4 (bible 1.2).
+    done_missing: List[str] = []
+    done_sources = {
+        "bible": (bible, ("`{}` and `done` are identical block delimiters. A `done` that starts its",)),
+        "audit": (audit_doc, ("check_v4_native_done_blocks",)),
+        "V4 lexer": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_lex" / "src" / "lib.fk",
+            ("v4_lex_done_closes_block", "v4_lex_done_header_opens"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_DONE_BLOCKS_EXPECTED", "NATIVE_DONE_BLOCKS_REJECTED", "check_v4_native_done_blocks()"),
+        ),
+    }
+    for label, (source_path, needles) in done_sources.items():
+        if not source_path.exists():
+            done_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                done_missing.append(f"{label}: {needle}")
+    add(
+        "done block delimiter",
+        not done_missing,
+        "V4 lexer + gate" if not done_missing else f"{len(done_missing)} gap(s)",
+    )
+    if done_missing:
+        failures.append("done block delimiter contract regressed: " + "; ".join(done_missing))
+
     lite_suite = repo / "tests" / "suite" / "run_tests.py"
     bible_path = repo / "freak-full-bible.md"
     bible_text = (

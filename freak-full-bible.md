@@ -95,7 +95,7 @@ holds per-contract verdicts and triage. When a 🔜 V4 row promotes to
 | Sub-section | v0.14.0 status |
 |---|---|
 | §1.1 Variables | ✅ Implemented (note: `pilot mut` is a silent synonym of mutable-by-default `pilot`) |
-| §1.2 Functions | ✅ Implemented — V4 also carries named call-site arguments through task, generic, instance-method, associated-method, editor, and diagnostic query slices, and lowers `{expr}` string interpolation (V3.5 0.16.1) natively |
+| §1.2 Functions | ✅ Implemented — V4 also carries named call-site arguments through task, generic, instance-method, associated-method, editor, and diagnostic query slices, and lowers `{expr}` string interpolation (V3.5 0.16.1) natively, and closes blocks with `done` (`examples/done_blocks_native.fk`) |
 | §1.3 Primitive types | ⚠️ Partial — `num`/`int`/`word`/`bool`/`void` ship in production; V4 also carries `uint`/`tiny`/`char`/`big`/`float`/`float32`/`never`, `[T;N]`, tuple, and raw-pointer type forms through TY/MIR smokes, with scalar LLVM type plans for primitive carriers; full runtime/backend semantics still expand |
 | §1.4 Compound types (`maybe<T>`, `result<T,E>`) | ✅ Implemented |
 | §1.5 Shapes | ✅ Implemented — V4 also lowers concrete and doctrine-bound UFCS calls through MIR with receiver, argument, and editor diagnostics |
@@ -191,7 +191,12 @@ connect(host: "localhost", port: 8080, timeout: 30)
   `"\{score + 1\}"`. (V3.5 since 0.16.1. V4 lowers the same bodies
   natively, `src/compiler/v4/examples/v35_additions_native.fk`; an inner
   string there takes the ordinary escapes but no braces.)
-- `{}` and `done` are identical block delimiters
+- `{}` and `done` are identical block delimiters. A `done` that starts its
+  line closes the innermost block: a block header line without `{` (`task`,
+  `if`, `else`, `repeat`, `for each`, `when`, `eventually`, ...) opens one
+  that a `done` at the header's indentation closes, and otherwise `done`
+  closes the innermost `{`. A `done` after code on its line is an error.
+  (V4; V3.5 accepts neither form.)
 
 ### 1.3 Types — Primitive
 
@@ -2654,7 +2659,8 @@ keyword classification instead of accidentally lowercasing them.
 ### 8.4 Special Lexer Notes
 
 - `--` starts a line comment, skip to end of line
-- `done` closes blocks (synonym for `}`)
+- `done` closes blocks (synonym for `}`) when it starts its line; a header
+  line without `{` opens a block a `done` at its indentation closes (1.2)
 - `||` in xm3 blocks is branch separator (not OR)
 - `@` followed by IDENT is an annotation
 - `'` followed by IDENT is a lifetime annotation
