@@ -3158,7 +3158,7 @@ task v4_completion_has_label(completion_id: int, label: word) -> bool {
 }
 
 task v4_completion_kind_is_member(kind: word) -> bool {
-    give back kind == "field" or kind == "method" or kind == "method-v4"
+    give back kind == "field" or kind == "method" or kind == "method-v4" or kind == "method-v35"
 }
 
 task v4_completion_has_member_label(completion_id: int, label: word) -> bool {
@@ -3404,6 +3404,21 @@ task v4_completion_is_member_request(path: word, text: word, offset: int) -> boo
     give back v4_completion_dot_before_cursor(v4_lex_text_cached(path, text), offset) >= 0
 }
 
+task v4_completion_member_prefix(path: word, text: word, offset: int) -> word {
+    pilot stream_id = v4_lex_text_cached(path, text)
+    pilot token = v4_lex_token_at(stream_id, offset - 1)
+    if token < 0 or v4_lex_token_type(stream_id, token) != v4_tok_ident { give back "" }
+    pilot start_pos = v4_span_start(v4_lex_token_span(stream_id, token))
+    give back v4_lex_token_value(stream_id, token).substring(0, offset - start_pos)
+}
+
+task v4_completion_in_line_comment(path: word, text: word, offset: int) -> bool {
+    if offset <= 0 { give back false }
+    pilot stream_id = v4_lex_text_cached(path, text)
+    pilot token = v4_lex_token_at(stream_id, offset - 1)
+    give back token >= 0 and v4_lex_token_type(stream_id, token) == v4_tok_trivia and v4_lex_token_value(stream_id, token).starts_with("--")
+}
+
 task v4_completion_add_builtin_members(completion_id: int, mir_id: int, owner_ty: word, can_mutate: bool) -> void {
     if owner_ty == v4_ty_word {
         -- This is the verified intersection with the shipping V3.5 word
@@ -3416,11 +3431,16 @@ task v4_completion_add_builtin_members(completion_id: int, mir_id: int, owner_ty
             pilot intrinsic = v4_ty_word_intrinsic_member_kind(owner_ty, label)
             if intrinsic != "" {
                 pilot kind = "method"
-                if label == "bytes" or label == "slice" { kind = "method-v4" }
+                if label == "bytes" or label == "slice" or label == "clone" { kind = "method-v4" }
                 v4_completion_add(completion_id, label, kind, v4_editor_word_method_detail(intrinsic, label), label)
             }
             index += 1
         }
+        -- The shipping checker and both backends expose these methods. V4 TY
+        -- does not expose them as word intrinsics yet.
+        v4_completion_add(completion_id, "trim", "method-v35", "task trim() -> word", "trim")
+        v4_completion_add(completion_id, "split", "method-v35", "task split(word) -> List<word>", "split")
+        v4_completion_add(completion_id, "replace", "method-v35", "task replace(word, word) -> word", "replace")
         give back
     }
     pilot list_ty = v4_mir_list_receiver_type(mir_id, owner_ty)
@@ -3432,6 +3452,12 @@ task v4_completion_add_builtin_members(completion_id: int, mir_id: int, owner_ty
         }
         -- V3.5 indexes lists with [], but has no .get() member.
         v4_completion_add(completion_id, "get", "method-v4", "task get(int) -> " + element, "get")
+        -- Shipping joins and equality checks work on these scalar element
+        -- types. They have no V4 receiver-method equivalent yet.
+        if element == v4_ty_int or element == v4_ty_num or element == v4_ty_bool or element == v4_ty_word {
+            v4_completion_add(completion_id, "contains", "method-v35", "task contains(" + element + ") -> bool", "contains")
+            v4_completion_add(completion_id, "join", "method-v35", "task join(word) -> word", "join")
+        }
         give back
     }
     pilot collection = v4_mir_hash_collection_kind(mir_id, owner_ty)
@@ -3515,6 +3541,7 @@ task v4_completion_item_is_available(kind: word, label: word, preview: bool) -> 
     -- The compiler's legacy query and snapshots expose big as a recognized
     -- type spelling, but V4 deliberately blocks its arbitrary-precision runtime.
     if kind == "type" and label == v4_ty_big { give back false }
+    if kind == "method-v35" { give back not preview }
     give back preview or not v4_completion_item_needs_preview(kind, label)
 }
 

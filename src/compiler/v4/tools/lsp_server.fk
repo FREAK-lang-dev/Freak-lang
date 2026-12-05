@@ -347,7 +347,7 @@ task lsp_completion_kind(kind: word) -> int {
     if k == "keyword" { give back 14 }
     if k == "type" { give back 7 }
     if k == "task" or k == "extern task" or k == "extern" { give back 3 }
-    if k == "method" or k == "method-v4" { give back 2 }
+    if v4_completion_kind_is_member(k) and k != "field" { give back 2 }
     if k == "shape" { give back 22 }
     if k == "route" or k == "variant" { give back 13 }
     if k == "case" or k == "route case" { give back 20 }
@@ -812,22 +812,26 @@ task lsp_completion(body: word, params: int) -> word {
     if v4_lsp_document_id_or_missing(uri) < 0 { give back "[]" }
     pilot text = lsp_document_text(uri)
     pilot offset = lsp_request_offset(body, params, text)
+    if v4_completion_in_line_comment(uri, text, offset) { give back "[]" }
     pilot completion_id = v4_completion_text_cached(uri, text, offset)
     if completion_id < 0 { give back "[]" }
     pilot only_members = v4_completion_is_member_request(uri, text, offset)
+    pilot prefix = ""
+    if only_members { prefix = v4_completion_member_prefix(uri, text, offset) }
     pilot out = ""
     pilot count = v4_completion_count(completion_id)
     pilot i = 0
     repeat until i >= count {
         pilot label = v4_completion_label(completion_id, i)
         pilot kind = v4_completion_kind(completion_id, i)
-        pilot right_context = not only_members or v4_completion_kind_is_member(kind)
+        pilot right_context = not only_members or (v4_completion_kind_is_member(kind) and label.starts_with(prefix))
         if right_context and v4_completion_item_is_available(kind, label, lsp_preview_completion) {
             if out != "" { out = out + "," }
             out = out + (lsp_lb + "\"label\":") + lsp_json_str(label)
             out = out + ",\"kind\":" + word_from_int(lsp_completion_kind(kind))
             pilot detail = v4_completion_detail(completion_id, i)
             if v4_completion_item_needs_preview(kind, label) { detail = detail + " (V4 preview)" }
+            if kind == "method-v35" { detail = detail + " (V3.5)" }
             out = out + ",\"detail\":" + lsp_json_str(detail)
             out = out + ",\"insertText\":" + lsp_json_str(v4_completion_insert_text(completion_id, i)) + "}"
         }

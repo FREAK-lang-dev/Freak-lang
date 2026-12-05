@@ -105,7 +105,8 @@ def position_of(text: str, needle: str, occurrence: int = 0, delta: int = 0) -> 
         index = text.index(needle, index + 1)
     index += delta
     line = text.count("\n", 0, index)
-    column = index - (text.rfind("\n", 0, index) + 1)
+    line_start = text.rfind("\n", 0, index) + 1
+    column = len(text[line_start:index].encode("utf-16-le")) // 2
     return {"line": line, "character": column}
 
 
@@ -267,7 +268,8 @@ task members(param: Jet, lend shared: Jet) -> void {
                 })
             position = position_of(source, expression, delta=len(expression) if cursor is None else cursor)
             result = client.request("textDocument/completion", {"textDocument": doc, "position": position})["result"]
-            return {item["label"]: item for item in result["items"]}
+            items = result["items"] if isinstance(result, dict) else result
+            return {item["label"]: item for item in items}
 
         try:
             shape = complete("jet.", 1)
@@ -278,13 +280,11 @@ task members(param: Jet, lend shared: Jet) -> void {
                   "shape fields and methods carry LSP kinds", shape)
 
             word = complete("callsign.st", 2)
-            check("starts_with" in word and "word.starts_with(word) -> bool" in word["starts_with"]["detail"],
-                  "partial word member access provides compiler signatures", word)
-            check(("bytes" in word and "slice" in word) if preview else ("bytes" not in word and "slice" not in word),
-                  "word preview methods require V4 mode", word)
+            check(set(word) == {"starts_with"} and "word.starts_with(word) -> bool" in word["starts_with"]["detail"],
+                  "partial word completion filters by prefix and keeps the compiler signature", word)
 
             members = complete("items.", 3)
-            check(set(members) == ({"get", "length", "push"} if preview else {"length", "push"}),
+            check(set(members) == ({"get", "length", "push"} if preview else {"contains", "join", "length", "push"}),
                   "list completion matches the requested language generation", members)
             check("push" not in complete("fixed_items.", 4), "fixed list omits the mutating method")
             check(not complete("missing.", 5), "unknown receivers omit unrelated suggestions")
@@ -316,6 +316,13 @@ task members(param: Jet, lend shared: Jet) -> void {
                 modes = complete("value.", version, target=target)
                 check(set(modes) == ({"read"} if preview else set()),
                       "dyn and bound methods require the V4 preview", modes)
+            word = complete("callsign.", 16)
+            check(set(word) & {"bytes", "slice", "clone", "replace", "split", "trim"} ==
+                  ({"bytes", "slice", "clone"} if preview else {"replace", "split", "trim"}),
+                  "member completion distinguishes shipping word operations from V4 operations", word)
+            check(not complete("-- callsign.st", 17), "comments omit code completion")
+            check(set(complete('say "🚀"; callsign.st', 18)) == {"starts_with"},
+                  "member prefixes after non-BMP text use the correct UTF-16 position")
         finally:
             close(client)
 
@@ -388,6 +395,31 @@ def run_compiler_checks(server: Path, compiler: Path) -> None:
     close(client)
 
 
+def run_shipping_member_acceptance(compiler: Path) -> None:
+    # Check that the shipping compiler accepts the V3.5-only suggestions.
+    source = '''task main() -> int {
+    pilot callsign: word = "Takeru"
+    pilot trimmed = callsign.trim()
+    pilot words = trimmed.split(",")
+    pilot changed = callsign.replace("a", "o")
+    pilot items: List<int> = [1, 2]
+    pilot match = items.contains(2)
+    pilot joined = items.join(",")
+    give back 0
+}
+'''
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "shipping_members.fk"
+        path.write_text(source, encoding="utf-8")
+        command = [str(compiler.resolve()), "check", str(path)]
+        accepted = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        check(accepted.returncode == 0, "shipping-only member suggestions compile", accepted.stdout + accepted.stderr)
+        path.write_text(source.replace("callsign.trim()", "callsign.clone()"), encoding="utf-8")
+        rejected = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        check(rejected.returncode != 0 and "method 'clone'" in rejected.stdout + rejected.stderr,
+              "shipping compiler rejects the preview-only word.clone suggestion", rejected.stdout + rejected.stderr)
+
+
 def main() -> int:
     args = sys.argv[1:]
     compiler = None
@@ -405,6 +437,7 @@ def main() -> int:
     run_worker_recycling(server)
     if compiler is not None:
         run_compiler_checks(server, compiler)
+        run_shipping_member_acceptance(compiler)
     print("freak-lsp contracts passed")
     return 0
 
