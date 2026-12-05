@@ -1668,6 +1668,20 @@ task v4_parse_add_incomplete(tree_id: int, parent: int, span: word, missing: wor
     v4_parse_add_diag(tree_id, v4_diag_error, span, "incomplete syntax node", missing)
 }
 
+-- A `|` right after something that ends an operand (a name, a literal, `)`,
+-- `]` or `?`) is bitwise OR (bible 1.16), never a closure's opening pipe.
+task v4_parse_pipe_is_infix(stream_id: int, token_id: int) -> bool {
+    pilot idx = token_id - 1
+    repeat until idx < 0 or v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+        idx -= 1
+    }
+    if idx < 0 { give back false }
+    pilot token_type = v4_lex_token_type(stream_id, idx)
+    if token_type == v4_tok_ident or token_type == v4_tok_int or token_type == v4_tok_float or token_type == v4_tok_string or token_type == v4_tok_char or token_type == v4_tok_bool { give back true }
+    pilot value = v4_lex_token_syntax_value(stream_id, idx)
+    give back value == ")" or value == "]" or value == "?"
+}
+
 task v4_parse_closure_mode_at(stream_id: int, token_id: int, end_token: int) -> word {
     if token_id < 0 or token_id >= end_token {
         give back ""
@@ -1675,6 +1689,7 @@ task v4_parse_closure_mode_at(stream_id: int, token_id: int, end_token: int) -> 
     if v4_lex_token_type(stream_id, token_id) == v4_tok_string or v4_lex_token_type(stream_id, token_id) == v4_tok_char { give back "" }
     pilot value = v4_lex_token_syntax_value(stream_id, token_id)
     if value == "|" {
+        if v4_parse_pipe_is_infix(stream_id, token_id) { give back "" }
         give back "borrow"
     }
     if value != "copy" and value != "move" and value != "mut" {
