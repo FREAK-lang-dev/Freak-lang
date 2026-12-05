@@ -1611,7 +1611,9 @@ module rows of origin `package` named `<alias>::<module>`, and a module of a
 package resolves `use m::...` against that package only. A dependent selects
 items through the package's `[exports]` (`public = "module::item"`), as in
 V3.5: `use geo_kit::{area, perimeter as edge}`; resolve checks each export
-against its module (`v4_module_export_*` rows). Named refusals: namespace,
+against its module (`v4_module_export_*` rows). A `launch(package)` item is
+importable by every module of its own unit and refused to dependents
+(`imported item is package-private`, bible 17.5). Named refusals: namespace,
 glob and inner-module imports of a package (`package imports need a
 selected list`), `package does not export this item`, `package export names
 an undeclared module`, `dependency package not found` (Git and registry

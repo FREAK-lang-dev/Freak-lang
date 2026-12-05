@@ -748,7 +748,7 @@ task v4_resolve_selected_elsewhere(hir_id: int, span: word, importer: int, targe
 
 -- `use dep::{a, b as c}` (bible 17.5): every selection is an item the
 -- package's [exports] names. An export is the package's public API, as in
--- V3.5.
+-- V3.5; a launch(package) item stays inside its Hangar unit.
 task v4_resolve_check_package_import(resolve_id: int, hir_id: int, span: word, import_path: word) -> void {
     pilot offset = v4_span_start(span)
     pilot entries = v4_resolve_import_selections(import_path)
@@ -767,7 +767,9 @@ task v4_resolve_check_package_import(resolve_id: int, hir_id: int, span: word, i
                 v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "module declares no such item", v4_module_display(target) + " declares no item '" + symbol_name + "' for the export " + public))
             } else {
                 pilot hir_item = v4_resolve_symbol_hir_item(resolve_id, symbol)
-                if bound_as != symbol_name {
+                if v4_hir_item_visibility(hir_id, hir_item) == v4_visibility_package {
+                    v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "imported item is package-private", "'" + symbol_name + "' is launch(package) in package " + v4_package_alias(v4_module_package(target)) + "; only its own modules see it"))
+                } else if bound_as != symbol_name {
                     if v4_resolve_symbol_kind(resolve_id, symbol) != v4_hir_task {
                         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "import aliases are not supported for this item by V4 yet", "only tasks can be imported under another name so far; import '" + symbol_name + "' by its own name"))
                     } else if v4_resolve_lookup_any(resolve_id, bound_as) >= 0 {
