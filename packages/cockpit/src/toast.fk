@@ -1,6 +1,8 @@
 use self::blackbox::{
     cockpit_bb_draw_fill,
+    cockpit_bb_draw_fill_round,
     cockpit_bb_draw_stroke,
+    cockpit_bb_draw_stroke_round,
     cockpit_bb_draw_text,
     cockpit_bb_measure,
     cockpit_blackbox_height,
@@ -42,6 +44,7 @@ use self::theme::{
     cockpit_theme_border,
     cockpit_theme_danger,
     cockpit_theme_font_size,
+    cockpit_theme_corner,
     cockpit_theme_get,
     cockpit_theme_success,
     cockpit_theme_surface,
@@ -217,9 +220,12 @@ task cockpit_toast_draw_one(window: int, theme: int, slot: int, now: int, y: int
     pilot fg = cockpit_color_mix(cockpit_theme_get(theme, cockpit_theme_text), bg, fade)
     pilot border = cockpit_color_mix(cockpit_theme_get(theme, cockpit_theme_border), bg, fade)
     cockpit_clip_push(window, x, y, width, height)
-    cockpit_bb_draw_fill(x, y, width, height, cockpit_color_opaque(surface))
-    cockpit_bb_draw_fill(x, y, 5, height, cockpit_color_opaque(stripe))
-    cockpit_bb_draw_stroke(x, y, width, height, cockpit_color_opaque(border), 1)
+    pilot corner = cockpit_theme_corner(theme)
+    cockpit_bb_draw_fill_round(x, y, width, height, cockpit_color_opaque(surface), corner)
+    -- Rounded themes draw the kind stripe as a pill inside the corners.
+    if corner > 0 { cockpit_bb_draw_fill_round(x + 6, y + 8, 4, height - 16, cockpit_color_opaque(stripe), 2) }
+    else { cockpit_bb_draw_fill(x, y, 5, height, cockpit_color_opaque(stripe)) }
+    cockpit_bb_draw_stroke_round(x, y, width, height, cockpit_color_opaque(border), 1, corner)
     pilot ignored = cockpit_bb_draw_text(text, x + 18, y + 10, fg, font_size, false)
     cockpit_clip_pop(window)
     cockpit_values_set_int(cockpit_toast_rects, slot * 4, x)

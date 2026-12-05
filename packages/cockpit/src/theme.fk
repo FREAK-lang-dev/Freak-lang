@@ -21,6 +21,9 @@ fixed pilot cockpit_theme_success = 8
 fixed pilot cockpit_theme_font_size = 9
 fixed pilot cockpit_theme_padding = 10
 fixed pilot cockpit_theme_gap = 11
+-- Corner radius in px. Themes made with cockpit_theme_make have none (0,
+-- square) until cockpit_theme_set_radius gives them one.
+fixed pilot cockpit_theme_radius = 12
 
 task cockpit_color_rgba(red: int, green: int, blue: int, alpha: int) -> int {
     give back red + green * 256 + blue * 65536 + alpha * 16777216
@@ -62,12 +65,31 @@ task cockpit_theme_make(bg: int, surface: int, border: int, text: int, muted: in
     give back theme
 }
 
+-- Rounds the theme's corners (px). Square-only windows still draw squares.
+task cockpit_theme_set_radius(theme: int, radius: int) -> void {
+    pilot mut r = radius
+    if r < 0 { r = 0 }
+    if cockpit_values_length(theme) > cockpit_theme_radius { cockpit_values_set_int(theme, cockpit_theme_radius, r) }
+    else { cockpit_values_push_int(theme, r) }
+}
+
+-- The theme's corner radius (0 for themes that never set one).
+task cockpit_theme_corner(theme: int) -> int {
+    if cockpit_values_length(theme) <= cockpit_theme_radius { give back 0 }
+    give back cockpit_values_get_int(theme, cockpit_theme_radius)
+}
+
+task cockpit_theme_rounded(theme: int, radius: int) -> int {
+    cockpit_theme_set_radius(theme, radius)
+    give back theme
+}
+
 task cockpit_theme_dark() -> int {
-    give back cockpit_theme_make(cockpit_color_rgba(22, 22, 30, 255), cockpit_color_rgba(38, 38, 54, 255), cockpit_color_rgba(58, 58, 78, 255), cockpit_color_rgba(230, 230, 240, 255), cockpit_color_rgba(128, 128, 160, 255), cockpit_color_rgba(100, 140, 255, 255), cockpit_color_rgba(130, 165, 255, 255), cockpit_color_rgba(255, 80, 80, 255), cockpit_color_rgba(80, 200, 120, 255), 14, 12, 8)
+    give back cockpit_theme_rounded(cockpit_theme_make(cockpit_color_rgba(22, 22, 30, 255), cockpit_color_rgba(38, 38, 54, 255), cockpit_color_rgba(58, 58, 78, 255), cockpit_color_rgba(230, 230, 240, 255), cockpit_color_rgba(128, 128, 160, 255), cockpit_color_rgba(100, 140, 255, 255), cockpit_color_rgba(130, 165, 255, 255), cockpit_color_rgba(255, 80, 80, 255), cockpit_color_rgba(80, 200, 120, 255), 14, 12, 8), 6)
 }
 
 task cockpit_theme_light() -> int {
-    give back cockpit_theme_make(cockpit_color_rgba(245, 245, 248, 255), cockpit_color_rgba(255, 255, 255, 255), cockpit_color_rgba(210, 210, 220, 255), cockpit_color_rgba(30, 30, 40, 255), cockpit_color_rgba(120, 120, 140, 255), cockpit_color_rgba(60, 100, 220, 255), cockpit_color_rgba(80, 120, 240, 255), cockpit_color_rgba(220, 50, 50, 255), cockpit_color_rgba(40, 160, 80, 255), 14, 12, 8)
+    give back cockpit_theme_rounded(cockpit_theme_make(cockpit_color_rgba(245, 245, 248, 255), cockpit_color_rgba(255, 255, 255, 255), cockpit_color_rgba(210, 210, 220, 255), cockpit_color_rgba(30, 30, 40, 255), cockpit_color_rgba(120, 120, 140, 255), cockpit_color_rgba(60, 100, 220, 255), cockpit_color_rgba(80, 120, 240, 255), cockpit_color_rgba(220, 50, 50, 255), cockpit_color_rgba(40, 160, 80, 255), 14, 12, 8), 6)
 }
 
 task cockpit_theme_terminal() -> int {
@@ -75,12 +97,12 @@ task cockpit_theme_terminal() -> int {
 }
 
 task cockpit_theme_alternative() -> int {
-    give back cockpit_theme_make(cockpit_color_rgba(12, 15, 35, 255), cockpit_color_rgba(25, 30, 60, 255), cockpit_color_rgba(60, 50, 100, 255), cockpit_color_rgba(220, 220, 240, 255), cockpit_color_rgba(140, 130, 180, 255), cockpit_color_rgba(255, 45, 120, 255), cockpit_color_rgba(255, 80, 150, 255), cockpit_color_rgba(255, 60, 60, 255), cockpit_color_rgba(60, 220, 160, 255), 14, 14, 10)
+    give back cockpit_theme_rounded(cockpit_theme_make(cockpit_color_rgba(12, 15, 35, 255), cockpit_color_rgba(25, 30, 60, 255), cockpit_color_rgba(60, 50, 100, 255), cockpit_color_rgba(220, 220, 240, 255), cockpit_color_rgba(140, 130, 180, 255), cockpit_color_rgba(255, 45, 120, 255), cockpit_color_rgba(255, 80, 150, 255), cockpit_color_rgba(255, 60, 60, 255), cockpit_color_rgba(60, 220, 160, 255), 14, 14, 10), 8)
 }
 
 -- Red on black. You know what you've done.
 task cockpit_theme_muvluv() -> int {
-    give back cockpit_theme_make(cockpit_color_rgba(10, 4, 6, 255), cockpit_color_rgba(28, 10, 14, 255), cockpit_color_rgba(90, 20, 30, 255), cockpit_color_rgba(240, 225, 225, 255), cockpit_color_rgba(160, 110, 115, 255), cockpit_color_rgba(200, 16, 46, 255), cockpit_color_rgba(235, 50, 75, 255), cockpit_color_rgba(255, 70, 40, 255), cockpit_color_rgba(120, 200, 140, 255), 14, 12, 8)
+    give back cockpit_theme_rounded(cockpit_theme_make(cockpit_color_rgba(10, 4, 6, 255), cockpit_color_rgba(28, 10, 14, 255), cockpit_color_rgba(90, 20, 30, 255), cockpit_color_rgba(240, 225, 225, 255), cockpit_color_rgba(160, 110, 115, 255), cockpit_color_rgba(200, 16, 46, 255), cockpit_color_rgba(235, 50, 75, 255), cockpit_color_rgba(255, 70, 40, 255), cockpit_color_rgba(120, 200, 140, 255), 14, 12, 8), 4)
 }
 
 -- Bible moods: chill, focused, hype, muv_luv, mono_no_aware. Unknown moods are focused.
@@ -93,7 +115,8 @@ task cockpit_theme_for_mood(mood: word) -> int {
 }
 
 task cockpit_theme_set(theme: int, field: int, value: int) -> void {
-    cockpit_values_set_int(theme, field, value)
+    if field == cockpit_theme_radius { cockpit_theme_set_radius(theme, value) }
+    else { cockpit_values_set_int(theme, field, value) }
 }
 
 -- An independent copy the caller releases separately.

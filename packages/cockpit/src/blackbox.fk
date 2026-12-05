@@ -120,6 +120,26 @@ task cockpit_bb_draw_stroke(x: int, y: int, width: int, height: int, color: int,
     cockpit_bb_record(cockpit_bb_stroke, x, y, width, height, color, thickness, 0)
 }
 
+-- Field 7 of a fill or stroke is its corner radius. A window that can only
+-- draw square corners (the GDI one) ignores it; painters that antialias
+-- (cockpit-sumi, the canopy) round the shape.
+task cockpit_bb_draw_fill_round(x: int, y: int, width: int, height: int, color: int, radius: int) -> void {
+    cockpit_bb_record(cockpit_bb_fill, x, y, width, height, color, 0, cockpit_bb_fit_radius(width, height, radius))
+}
+
+task cockpit_bb_draw_stroke_round(x: int, y: int, width: int, height: int, color: int, thickness: int, radius: int) -> void {
+    cockpit_bb_record(cockpit_bb_stroke, x, y, width, height, color, thickness, cockpit_bb_fit_radius(width, height, radius))
+}
+
+-- A radius never wider than half the shorter side, never negative.
+task cockpit_bb_fit_radius(width: int, height: int, radius: int) -> int {
+    pilot mut r = radius
+    if r * 2 > width { r = width / 2 }
+    if r * 2 > height { r = height / 2 }
+    if r < 0 { r = 0 }
+    give back r
+}
+
 task cockpit_bb_draw_circle(cx: int, cy: int, radius: int, color: int) -> void {
     cockpit_bb_record(cockpit_bb_circle, cx, cy, radius, radius, color, 0, 0)
 }
