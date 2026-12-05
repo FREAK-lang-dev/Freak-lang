@@ -1,0 +1,13 @@
+-- V3.5's math:: builtins take and give back num (libm).
+-- bible: 7.1
+-- expect: run
+-- stdout: 1.5
+-- stdout: -3 3 1024
+-- stdout: 0 1
+
+task main() -> int {
+    say math::sqrt(2.25)
+    say format_num(math::floor(0.0 - 2.5)) + " " + format_num(math::ceil(2.1)) + " " + format_num(math::pow(2.0, 10.0))
+    say format_num(math::sin(0.0)) + " " + format_num(math::cos(0.0) + math::tan(0.0))
+    give back 0
+}

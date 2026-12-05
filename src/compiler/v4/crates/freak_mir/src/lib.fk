@@ -5849,6 +5849,13 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "trim" { give back 131 }
     if kind == "replace" { give back 132 }
     if kind == "repeated" { give back 133 }
+    if kind == "math_sqrt" { give back 134 }
+    if kind == "math_pow" { give back 135 }
+    if kind == "math_sin" { give back 136 }
+    if kind == "math_cos" { give back 137 }
+    if kind == "math_tan" { give back 138 }
+    if kind == "math_floor" { give back 139 }
+    if kind == "math_ceil" { give back 140 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0

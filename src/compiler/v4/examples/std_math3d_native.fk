@@ -1,0 +1,45 @@
+-- Tier 4 standard library through V4: std::math3d, loaded from std/ by the
+-- module graph, over V3.5's math:: builtins (sqrt, sin, cos, tan). Values are
+-- chosen so every printed num is exact; rotations are checked with
+-- math3d_approx_eq. The output is exactly V3.5's. Run by check_v4_native_std.
+use std::math3d::{Vector2, Vector3, Matrix4x4, Transform}
+use std::math3d::{math3d_vec2, math3d_vec3, math3d_dot3, math3d_cross, math3d_magnitude2, math3d_magnitude3}
+use std::math3d::{math3d_normalize3, math3d_scale3, math3d_lerp, math3d_approx_eq}
+use std::math3d::{math3d_mat4_identity, math3d_mat4_translation, math3d_mat4_scale, math3d_mat4_rotation_z}
+use std::math3d::{math3d_mat4_mul, math3d_mat4_transform_point, math3d_mat4_transform_direction, math3d_mat4_perspective}
+use std::math3d::{math3d_transform_make, math3d_transform_point}
+
+task show(label: word, v: Vector3) -> void {
+    say label + " " + format_num(v.x) + " " + format_num(v.y) + " " + format_num(v.z)
+}
+
+task flag(b: bool) -> word {
+    if b { give back "ok" }
+    give back "off"
+}
+
+task main() -> int {
+    pilot a = math3d_vec2(3.0, 4.0)
+    pilot b = Vector2 { x: 1.0, y: 2.0 }
+    pilot sum = a.add(b)
+    say "vec2 " + format_num(sum.x) + " " + format_num(sum.y) + " magnitude " + format_num(math3d_magnitude2(math3d_vec2(3.0, 4.0)))
+    say "dot " + format_num(math3d_dot3(math3d_vec3(1.0, 2.0, 3.0), math3d_vec3(4.0, 5.0, 6.0)))
+    show("cross", math3d_cross(math3d_vec3(1.0, 0.0, 0.0), math3d_vec3(0.0, 1.0, 0.0)))
+    say "magnitude " + format_num(math3d_magnitude3(math3d_vec3(2.0, 3.0, 6.0)))
+    show("normalize", math3d_normalize3(math3d_vec3(0.0, 3.0, 4.0)))
+    show("scale", math3d_scale3(math3d_vec3(1.0, 0.0 - 2.0, 0.5), 4.0))
+    say "lerp " + format_num(math3d_lerp(10.0, 20.0, 0.25))
+    pilot moved = math3d_mat4_transform_point(math3d_mat4_translation(1.0, 2.0, 3.0), math3d_vec3(1.0, 1.0, 1.0))
+    show("translate", moved)
+    pilot grown = math3d_mat4_mul(math3d_mat4_scale(2.0, 3.0, 4.0), math3d_mat4_identity())
+    show("scaled", math3d_mat4_transform_point(grown, math3d_vec3(1.0, 1.0, 1.0)))
+    show("direction", math3d_mat4_transform_direction(math3d_mat4_translation(9.0, 9.0, 9.0), math3d_vec3(1.0, 2.0, 3.0)))
+    pilot turned = math3d_mat4_transform_point(math3d_mat4_rotation_z(1.5707963267948966), math3d_vec3(1.0, 0.0, 0.0))
+    say "rotate " + flag(math3d_approx_eq(turned.x, 0.0, 0.000001)) + " " + flag(math3d_approx_eq(turned.y, 1.0, 0.000001))
+    pilot p: Matrix4x4 = math3d_mat4_perspective(1.5707963267948966, 2.0, 1.0, 3.0)
+    say "perspective " + flag(math3d_approx_eq(p.m11, 0.5, 0.000001)) + " " + format_num(p.m33) + " " + format_num(p.m34) + " " + format_num(p.m43)
+    pilot t: Transform = math3d_transform_make(math3d_vec3(10.0, 0.0, 0.0), math3d_vec3(0.0, 0.0, 0.0), math3d_vec3(2.0, 2.0, 2.0))
+    show("transform", math3d_transform_point(t, math3d_vec3(1.0, 2.0, 3.0)))
+    say "sqrt " + format_num(math::sqrt(2.25)) + " floor " + format_num(math::floor(0.0 - 2.5)) + " ceil " + format_num(math::ceil(2.1)) + " pow " + format_num(math::pow(2.0, 10.0))
+    give back 0
+}
