@@ -111,7 +111,8 @@ def position_of(text: str, needle: str, occurrence: int = 0, delta: int = 0) -> 
         index = text.index(needle, index + 1)
     index += delta
     line = text.count("\n", 0, index)
-    column = index - (text.rfind("\n", 0, index) + 1)
+    line_start = text.rfind("\n", 0, index) + 1
+    column = len(text[line_start:index].encode("utf-16-le")) // 2
     return {"line": line, "character": column}
 
 
@@ -225,6 +226,187 @@ def run(server: Path) -> None:
     client.notify("exit")
     code = client.proc.wait(timeout=10)
     check(code == 0, "exit after shutdown returns 0", code)
+
+
+def run_member_completion(server: Path) -> None:
+    options = {"compilerDiagnostics": False}
+    for preview in (False, True):
+        client = initialized(server, {**options, "languageVersion": "v4"} if preview else options)
+        doc = {"uri": URI}
+        fixture = """shape Jet { speed: int }
+shape KeywordField {
+    max: int
+    index: int
+}
+
+impl Jet {
+    task fly(self) -> int { give back self.speed }
+    task create() -> int { give back 0 }
+    task peek(lend self) -> int { give back self.speed }
+    task replace(lend mut self, value: int) -> void { self.speed = value }
+}
+
+doctrine Reader {
+    task read(self) -> int
+}
+
+impl Reader for Jet {
+    task read(self) -> int { give back self.speed }
+}
+
+task call_sign(name: word, rank: int) -> word { give back name }
+
+task dynamic_reader(value: dyn Reader) -> void {
+    DYNAMIC
+}
+
+task generic_reader<T: Reader>(value: T) -> void {
+    BOUND
+}
+
+task borrowed_dynamic_reader(lend value: dyn Reader) -> void {
+    LOANED
+}
+
+task members(param: Jet, lend shared: Jet) -> void {
+    pilot jet = Jet { speed: 10 }
+    fixed pilot fixed_jet = Jet { speed: 10 }
+    pilot callsign: word = "Takeru"
+    pilot callsign_view = lend callsign
+    pilot keyword_field = KeywordField { max: 1, index: 0 }
+    pilot mut items: List<int> = [1, 2]
+    pilot items_view = lend items
+    fixed pilot fixed_items: List<int> = [3]
+    pilot calls: Map<int, word> = Map::new()
+    pilot seen: Set<int> = Set::new()
+    pilot unrelated = 0
+    SUBJECT
+}
+"""
+
+        def complete(expression: str, version: int, cursor: int | None = None,
+                     target: str = "SUBJECT") -> dict:
+            source = fixture.replace(target, expression)
+            for other in ("SUBJECT", "DYNAMIC", "BOUND", "LOANED"):
+                source = source.replace(other, "say 0")
+            if version == 1:
+                client.notify("textDocument/didOpen", {
+                    "textDocument": {**doc, "languageId": "freak", "version": version, "text": source},
+                })
+            else:
+                client.notify("textDocument/didChange", {
+                    "textDocument": {**doc, "version": version}, "contentChanges": [{"text": source}],
+                })
+            position = position_of(source, expression, delta=len(expression) if cursor is None else cursor)
+            result = client.request("textDocument/completion", {"textDocument": doc, "position": position})["result"]
+            items = result["items"] if isinstance(result, dict) else result
+            return {item["label"]: item for item in items}
+
+        try:
+            shape = complete("jet.", 1)
+            expected_members = {"fly", "speed"} | ({"replace", "read", "peek"} if preview else set())
+            check(set(shape) == expected_members and shape["speed"]["detail"] == "int",
+                  "incomplete shape member access offers only instance methods and typed fields", shape)
+            check(shape["speed"]["kind"] == 5 and shape["fly"]["kind"] == 2,
+                  "shape fields and methods carry LSP kinds", shape)
+
+            word = complete("callsign.st", 2)
+            check(set(word) == {"starts_with"} and "word.starts_with(word) -> bool" in word["starts_with"]["detail"],
+                  "partial word completion filters by prefix and keeps the compiler signature", word)
+
+            members = complete("items.", 3)
+            check(set(members) == ({"get", "length", "push"} if preview else {"contains", "join", "length", "push"}),
+                  "list completion matches the requested language generation", members)
+            check("push" not in complete("fixed_items.", 4), "fixed list omits the mutating method")
+            check(not complete("missing.", 5), "unknown receivers omit unrelated suggestions")
+            scoped = complete("say unrelated", 6)
+            preview_only = {"alias", "doctrine", "dyn", "route", "variant", "uint", "tiny", "float", "float32", "char", "never"}
+            check(set(scoped) & preview_only == (preview_only if preview else set()) and "unrelated" in scoped,
+                  "scope completion keeps locals and gates preview declarations and types", scoped)
+            check("big" not in scoped, "unfinished arbitrary precision is hidden in both modes", scoped)
+            literal = complete('"Takeru".', 7)
+            check("length" in literal, "word literals offer the same string methods as bindings", literal)
+            check(set(complete("param.", 8)) == set(shape), "parameter receivers use their declared type")
+            map_members = complete("calls.", 9)
+            check(set(map_members) == ({"get", "length", "remove", "set"} if preview else set()),
+                  "V4 Map members are distinct from Set and hidden in V3.5 mode", map_members)
+            set_members = complete("seen.", 10)
+            check(set(set_members) == ({"add", "contains", "length", "remove"} if preview else set()),
+                  "V4 Set members are distinct from Map and hidden in V3.5 mode", set_members)
+            named = complete('say call_sign("Takeru", 2)', 11, cursor=len('say call_sign("Takeru", '))
+            check(("rank:" in named) == preview, "named argument completion requires V4 mode", named)
+            if preview:
+                check(members["get"]["detail"].endswith("(V4 preview)"),
+                      "preview-only completion is labeled", members["get"])
+            fixed = complete("fixed_jet.", 12)
+            shared = complete("shared.", 13)
+            check(set(fixed) == expected_members - {"replace"},
+                  "immutable owned receivers omit mutable methods", fixed)
+            check(set(shared) == ({"speed", "peek"} if preview else {"speed"}),
+                  "shared receivers omit consuming and mutable methods", shared)
+            for version, target in ((14, "DYNAMIC"), (15, "BOUND")):
+                modes = complete("value.", version, target=target)
+                check(set(modes) == ({"read"} if preview else set()),
+                      "dyn and bound methods require the V4 preview", modes)
+            word = complete("callsign.", 16)
+            check(set(word) & {"bytes", "slice", "clone", "replace", "split", "trim"} ==
+                  ({"bytes", "slice", "clone"} if preview else {"clone", "replace", "split", "trim"}),
+                  "member completion distinguishes shipping word operations from V4 operations", word)
+            check(not complete("-- callsign.st", 17), "comments omit code completion")
+            check(set(complete('say "🚀"; callsign.st', 18)) == {"starts_with"},
+                  "member prefixes after non-BMP text use the correct UTF-16 position")
+            check(not complete("callsign_view.", 19), "stored word loans do not offer owned word intrinsics")
+            keyword_field = {"max"} if preview else set()
+            check(set(complete("keyword_field.ma", 20)) == keyword_field, "keyword fields require Maverick")
+            check(set(complete("keyword_field.max", 21)) == keyword_field, "fully typed keyword fields stay receiver-scoped")
+            check(set(complete("keyword_field.in", 22)) == {"index"}, "keyword prefixes still filter receiver members")
+            check(not complete("value.", 23, target="LOANED"), "borrowed dyn receivers omit consuming doctrine methods")
+            if preview:
+                check(set(complete("items_view.", 24)) == {"get", "length"}, "borrowed lists retain supported read methods")
+                closure = 'pilot value = "outer"; pilot inspect = |value: Jet| { say value. }'
+                cursor = closure.index("value.") + len("value.")
+                found = complete(closure, 25, cursor=cursor)
+                check(set(found) == expected_members,
+                      "typed closure parameters shadow outer receiver bindings", found)
+                shadowed = 'pilot inspect = |value: Jet| { pilot value = "inner"; say value. }'
+                cursor = shadowed.index("value.") + len("value.")
+                check(not complete(shadowed, 26, cursor=cursor), "unpublished closure locals do not fall back to parameter types")
+                closure_list = 'pilot append = |values: List<int>| { values. }'
+                cursor = closure_list.index("values.") + len("values.")
+                check(set(complete(closure_list, 27, cursor=cursor)) == {"get", "length", "push"},
+                      "owned closure parameters offer mutating collection methods")
+        finally:
+            close(client)
+
+
+# Allow for cold compiler startup on CI. Increase only if these single-file checks outgrow the budget.
+SHIPPING_CHECK_TIMEOUT_SECONDS = 30
+
+
+def run_shipping_member_acceptance(compiler: Path) -> None:
+    # Check that the shipping compiler accepts the V3.5-only suggestions.
+    source = '''task main() -> int {
+    pilot callsign: word = "Takeru"
+    pilot copied = callsign.clone()
+    pilot trimmed = callsign.trim()
+    pilot words = trimmed.split(",")
+    pilot changed = callsign.replace("a", "o")
+    pilot items: List<int> = [1, 2]
+    pilot match = items.contains(2)
+    pilot joined = items.join(",")
+    give back 0
+}
+'''
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "shipping_members.fk"
+        path.write_text(source, encoding="utf-8")
+        command = [str(compiler.resolve()), "check", str(path)]
+        accepted = subprocess.run(command, capture_output=True, text=True, timeout=SHIPPING_CHECK_TIMEOUT_SECONDS)
+        check(accepted.returncode == 0, "shipping-only member suggestions compile", accepted.stdout + accepted.stderr)
+        path.write_text(source.replace("callsign.trim()", "callsign.bytes()"), encoding="utf-8")
+        rejected = subprocess.run(command, capture_output=True, text=True, timeout=SHIPPING_CHECK_TIMEOUT_SECONDS)
+        check(rejected.returncode != 0 and "method 'bytes'" in rejected.stdout + rejected.stderr,
+              "shipping compiler rejects the preview-only word.bytes suggestion", rejected.stdout + rejected.stderr)
 
 
 def initialized(server: Path, options: dict, env: dict | None = None) -> Client:
@@ -429,10 +611,12 @@ def main() -> int:
     else:
         subprocess.run([sys.executable, str(ROOT / "src" / "compiler" / "v4" / "build_lsp.py")], check=True)
         server = ROOT / "build" / ("freak-lsp.exe" if sys.platform.startswith("win") else "freak-lsp")
+    run_member_completion(server)
     run(server)
     run_multi_document_diagnostics(server)
     run_worker_recycling(server)
     if compiler is not None:
+        run_shipping_member_acceptance(compiler)
         run_compiler_checks(server, compiler)
     print("freak-lsp contracts passed")
     return 0
