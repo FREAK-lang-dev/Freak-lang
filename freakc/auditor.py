@@ -2398,6 +2398,36 @@ def audit_conformance(paths: List[Path]) -> int:
     if isekai_missing:
         failures.append("isekai contract regressed: " + "; ".join(isekai_missing))
 
+    # Check 6h: foreshadow / payoff (bible 5.2) compile in V4.
+    foreshadow_missing: List[str] = []
+    foreshadow_sources = {
+        "bible": (bible, ("payoff must name bindings a foreshadow set up",)),
+        "audit": (audit_doc, ("check_v4_native_foreshadow",)),
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_lower_foreshadow_stmt", "v4_mir_check_payoff_stmt", "which no foreshadow set up"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_FORESHADOW_EXPECTED", "NATIVE_FORESHADOW_REJECTED", "check_v4_native_foreshadow()"),
+        ),
+    }
+    for label, (source_path, needles) in foreshadow_sources.items():
+        if not source_path.exists():
+            foreshadow_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                foreshadow_missing.append(f"{label}: {needle}")
+    add(
+        "foreshadow/payoff in V4",
+        not foreshadow_missing,
+        "V4 lowering + gate" if not foreshadow_missing else f"{len(foreshadow_missing)} gap(s)",
+    )
+    if foreshadow_missing:
+        failures.append("foreshadow/payoff contract regressed: " + "; ".join(foreshadow_missing))
+
     lite_suite = repo / "tests" / "suite" / "run_tests.py"
     bible_path = repo / "freak-full-bible.md"
     bible_text = (

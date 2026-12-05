@@ -19860,6 +19860,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_call_prefixes()
     check_v4_native_done_blocks()
     check_v4_native_isekai()
+    check_v4_native_foreshadow()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20361,6 +20362,36 @@ def check_v4_native_isekai() -> None:
         raise RuntimeError(f"V4 native isekai printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     rejections = check_v4_native_rejections(NATIVE_ISEKAI_REJECTED, "isekai")
     print(f"V4 native isekai: run=exact rejections={rejections}")
+
+
+# Tier 4 row "foreshadow / payoff": examples/foreshadow_native.fk declares
+# foreshadowed bindings and pays them off singly and in a batch (bible 5.2).
+NATIVE_FORESHADOW_EXPECTED = "the sword waits: type-94\nthe culprit wore red\n4\n"
+NATIVE_FORESHADOW_REJECTED = (
+    ("tier4_payoff_plain", "task main() {\n    pilot plain = 1\n    payoff plain\n}\n", "payoff names plain, which no foreshadow set up"),
+    ("tier4_payoff_unknown", "task main() {\n    payoff ghost\n}\n", "payoff names ghost, which no foreshadow set up"),
+    ("tier4_foreshadow_not_pilot", "task main() {\n    foreshadow say 1\n}\n", "foreshadow sets up one pilot binding"),
+    ("tier4_payoff_list", "task main() {\n    foreshadow pilot a = 1\n    payoff { a b }\n}\n", "payoff names foreshadowed bindings"),
+    ("tier4_payoff_empty", "task main() {\n    payoff\n}\n", "payoff names foreshadowed bindings"),
+)
+
+
+def check_v4_native_foreshadow() -> None:
+    """Tier 4 foreshadow / payoff: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "foreshadow_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_foreshadow.exe" if sys.platform == "win32" else "tier4_native_foreshadow.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native foreshadow", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native foreshadow program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native foreshadow execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_FORESHADOW_EXPECTED:
+        raise RuntimeError(f"V4 native foreshadow printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_FORESHADOW_REJECTED, "foreshadow")
+    print(f"V4 native foreshadow: run=exact rejections={rejections}")
 
 
 def check_v4_native_rejections(cases: tuple, label: str) -> int:

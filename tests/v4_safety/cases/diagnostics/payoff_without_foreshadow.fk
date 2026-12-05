@@ -1,0 +1,11 @@
+-- payoff resolves a foreshadow; naming an ordinary binding is an error.
+-- bible: 5.2
+-- expect: reject mir
+-- error: payoff names plain, which no foreshadow set up
+-- at: 9:12
+
+task main() -> int {
+    pilot plain = 1
+    payoff plain
+    give back plain
+}

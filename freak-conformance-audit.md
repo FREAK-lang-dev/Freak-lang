@@ -769,8 +769,8 @@ completion remain open.
 
 | Contract | Status | Verdict |
 |---|---|---|
-| `foreshadow pilot x = val` | ✅ | ✅ | parsed, comment-emitted |
-| `payoff x` | ⚠️ | 📖 V4 (strict enforcement) | parsed, NOT enforced as compile error if missing |
+| `foreshadow pilot x = val` | ✅ | ✅ | parsed, comment-emitted by the legacy Python `freakc`; V3.5 does not accept it. V4 declares the binding like `pilot` and marks it — [src/compiler/v4/examples/foreshadow_native.fk](src/compiler/v4/examples/foreshadow_native.fk) in `check_v4_native_foreshadow` |
+| `payoff x` | ⚠️ | 📖 V4 (strict enforcement) | parsed, NOT enforced as compile error if missing. V4 accepts `payoff x` and `payoff { a, b }` and names a payoff of a binding no foreshadow set up (`check_v4_native_foreshadow`); a missing payoff is the tier 5 pairing row |
 | `freak foreshadow-audit` reports unpaid | ✅ | ✅ | [freakc/auditor.py:465-530](freakc/auditor.py) — confirmed: "6 paid, 0 unpaid" |
 
 #### §5.3 Routes
