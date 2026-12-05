@@ -1,4 +1,8 @@
-# Build artifacts
+# Build artifacts. Compiled programs and toolchain binaries are never
+# committed: CI, build_cli.bat and the release workflow build them from
+# source. The six stale Windows binaries that used to sit in the tree
+# (build/freak.exe, build/hangar.exe, hello.exe, packages/muvluv/src/muvluv.*)
+# were removed for the V4 release checklist (tier 8).
 /editors/**/node_modules/
 *.exe
 *.obj
@@ -7,6 +11,13 @@
 *.dll
 *.o
 *.a
+# Extensionless CLI and compiler binaries that CI builds on Linux and macOS
+# (build/freak$EXT and friends in .github/workflows/ci.yml).
+/build/freak
+/build/hangar
+/build/freakc
+/build/freakc_v3
+/build/freakc_v3_stage2
 
 # Generated C from compiler
 *.fk.c
