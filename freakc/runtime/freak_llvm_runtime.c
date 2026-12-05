@@ -630,6 +630,9 @@ int64_t freak_llvm_ui_measure_text(int64_t text, int64_t size, int64_t bold, int
     freak_word t = freak_llvm_word_view(text);
     return freak_ui_measure_text_word(t, size, bold, italic);
 }
+void freak_llvm_ui_draw_pixels(int64_t h, int64_t x, int64_t y, int64_t w, int64_t hh, int64_t pixels) {
+    freak_ui_draw_pixels_buffer(h, x, y, w, hh, pixels);
+}
 #else /* !FREAK_HAS_UI — no-op stubs so non-UI builds still link */
 int64_t freak_llvm_ui_create_native(int64_t t, int64_t w, int64_t h) { return 0; }
 int64_t freak_llvm_ui_poll_events(int64_t h)  { return 0; }

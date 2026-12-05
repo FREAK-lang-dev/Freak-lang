@@ -194,6 +194,15 @@ void freak_ui_fill_circle(int64_t handle, int64_t cx, int64_t cy, int64_t radius
 void freak_ui_draw_line(int64_t handle, int64_t x1, int64_t y1, int64_t x2, int64_t y2,
                         int64_t r, int64_t g, int64_t b, int64_t a, int64_t thickness);
 
+/* Copy a block of opaque pixels to (x, y). `rgba` holds `width * height`
+   pixels as R, G, B, A bytes, top row first; alpha is ignored. The block is
+   clipped to the window and the active clip rectangle. Does nothing when
+   `length` is shorter than `width * height * 4`. This is the one call a
+   software painter needs: it draws the whole frame itself and hands over
+   the pixels (in bands, if it wants to stay small). */
+void freak_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                          const uint8_t* rgba, int64_t length);
+
 /* ------------------------------------------------------------------ */
 /*  Drawing — GDI text rendering (Windows)                             */
 /* ------------------------------------------------------------------ */

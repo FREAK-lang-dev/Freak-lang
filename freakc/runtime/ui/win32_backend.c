@@ -543,6 +543,27 @@ void freak_ui_fill_rect(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t
     }
 }
 
+void freak_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                          const uint8_t* rgba, int64_t length) {
+    if (!valid_window(handle) || !g_win->pixels || !rgba) return;
+    /* Both sides fit in a window (int), so the product cannot overflow. */
+    if (width <= 0 || height <= 0 || width > INT_MAX || height > INT_MAX) return;
+    if (length < 0 || (uint64_t)length / 4u / (uint64_t)width < (uint64_t)height) return;
+    RECT requested = client_rect(x, y, width, height), visible;
+    if (!IntersectRect(&visible, &requested, &g_win->clip)) return;
+    GdiFlush();
+
+    uint32_t* p = g_win->pixels;
+    for (int row = visible.top; row < visible.bottom; row++) {
+        const uint8_t* src = rgba + (((size_t)(row - y) * (size_t)width) + (size_t)(visible.left - x)) * 4u;
+        uint32_t* dst = p + (size_t)row * g_win->width + visible.left;
+        for (int col = visible.left; col < visible.right; col++) {
+            *dst++ = ((uint32_t)src[0] << 16) | ((uint32_t)src[1] << 8) | (uint32_t)src[2];
+            src += 4;
+        }
+    }
+}
+
 void freak_ui_stroke_rect(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t h,
                           int64_t r, int64_t g, int64_t b, int64_t a, int64_t thickness) {
     if (!valid_window(handle) || w <= 0 || h <= 0) return;
@@ -710,6 +731,13 @@ int64_t freak_ui_draw_text_word(int64_t handle, freak_word text, int64_t x, int6
                                 int64_t r, int64_t g, int64_t b, int64_t font_size,
                                 int64_t bold, int64_t italic) {
     return freak_ui_draw_text(handle, text.data ? text.data : "", x, y, r, g, b, font_size, bold, italic);
+}
+
+void freak_ui_draw_pixels_buffer(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                                 int64_t pixels) {
+    int64_t length = 0;
+    const uint8_t* data = freak_byte_buffer_view(pixels, &length);
+    freak_ui_draw_pixels(handle, x, y, width, height, data, length);
 }
 
 int64_t freak_ui_measure_text_word(freak_word text, int64_t font_size, int64_t bold, int64_t italic) {

@@ -1079,6 +1079,14 @@ int64_t freak_ui_draw_text_word(int64_t handle, freak_word text, int64_t x, int6
 int64_t freak_ui_get_width(int64_t handle);
 int64_t freak_ui_get_height(int64_t handle);
 int64_t freak_ui_measure_text_word(freak_word text, int64_t font_size, int64_t bold, int64_t italic);
+/* ui::draw_pixels(window, x, y, width, height, pixels: ByteBuffer) */
+void freak_ui_draw_pixels_buffer(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                                 int64_t pixels);
+void freak_llvm_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                               int64_t pixels);
+/* Borrow a ByteBuffer's bytes (valid until the buffer is next written or
+   released). Exits like every other ByteBuffer call on a stale handle. */
+const uint8_t* freak_byte_buffer_view(int64_t handle, int64_t* length);
 
 /* Strict document-scoped JSON. Node views borrow their document owner. */
 int64_t freak_json_document_new(void);

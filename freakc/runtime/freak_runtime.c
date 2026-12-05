@@ -4192,6 +4192,12 @@ static freak_byte_buffer_record* freak_byte_buffer_require(
     return &freak_byte_buffers[slot];
 }
 
+const uint8_t* freak_byte_buffer_view(int64_t handle, int64_t* length) {
+    freak_byte_buffer_record* buffer = freak_byte_buffer_require(handle, "byte view");
+    if (length) *length = buffer->length > (size_t)INT64_MAX ? INT64_MAX : (int64_t)buffer->length;
+    return buffer->data;
+}
+
 static void freak_byte_buffer_reserve_handle(void) {
     if (freak_byte_buffer_count < freak_byte_buffer_table_capacity) return;
     int64_t old_capacity = freak_byte_buffer_table_capacity;
