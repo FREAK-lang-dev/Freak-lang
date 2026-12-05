@@ -8,7 +8,11 @@
   terminal stays square. Buttons, inputs, checkboxes, dropdowns and their
   popups, panels, tooltips, modals, progress bars, steppers, lists, toasts and
   chart surfaces follow it; the slider becomes a pill track with a round knob.
-  `cockpit_theme_rounded(theme)` says whether a theme is rounded.
+  The radius travels in the black box (see below), so the rounded look needs
+  a painter that reads it; the native GDI replay still draws these shapes
+  (slider track and knob included) square.
+  `cockpit_theme_rounded(theme, radius)` sets a theme's radius and gives the
+  theme back; `cockpit_theme_corner(theme) > 0` tells whether it is rounded.
 * Pinned layout areas: `cockpit_layout_begin_at(layout, x, y, w, h, direction,
   gap)` / `cockpit_layout_end_at(layout)` lay widgets out in a rectangle you
   choose (an address bar inside your own toolbar, a field over a page) without

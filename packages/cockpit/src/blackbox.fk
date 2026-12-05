@@ -134,8 +134,8 @@ task cockpit_bb_draw_stroke_round(x: int, y: int, width: int, height: int, color
 -- A radius never wider than half the shorter side, never negative.
 task cockpit_bb_fit_radius(width: int, height: int, radius: int) -> int {
     pilot mut r = radius
-    if r * 2 > width { r = width / 2 }
-    if r * 2 > height { r = height / 2 }
+    if r > width / 2 { r = width / 2 }
+    if r > height / 2 { r = height / 2 }
     if r < 0 { r = 0 }
     give back r
 }

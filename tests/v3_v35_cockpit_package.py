@@ -46,6 +46,7 @@ void freak_ui_stroke_rect(int64_t h,int64_t x,int64_t y,int64_t w,int64_t t,int6
 void freak_ui_fill_circle(int64_t h,int64_t x,int64_t y,int64_t radius,int64_t r,int64_t g,int64_t b,int64_t a) { (void)h;(void)x;(void)y;(void)radius;(void)r;(void)g;(void)b;(void)a; }
 void freak_ui_draw_line(int64_t h,int64_t x,int64_t y,int64_t w,int64_t t,int64_t r,int64_t g,int64_t b,int64_t a,int64_t thickness) { (void)h;(void)x;(void)y;(void)w;(void)t;(void)r;(void)g;(void)b;(void)a;(void)thickness; }
 int64_t freak_ui_draw_text_word(int64_t h,freak_word text,int64_t x,int64_t y,int64_t r,int64_t g,int64_t b,int64_t size,int64_t bold,int64_t italic) { (void)h;(void)x;(void)y;(void)r;(void)g;(void)b;(void)size;(void)bold;(void)italic;return text.length*7; }
+void freak_ui_draw_pixels_buffer(int64_t h,int64_t x,int64_t y,int64_t w,int64_t t,int64_t pixels) { (void)h;(void)x;(void)y;(void)w;(void)t;(void)pixels; }
 int64_t freak_ui_get_width(int64_t h) { (void)h;return 320; }
 int64_t freak_ui_get_height(int64_t h) { (void)h;return 240; }
 int64_t freak_ui_measure_text_word(freak_word text,int64_t size,int64_t bold,int64_t italic) { (void)size;(void)bold;(void)italic;return text.length*7; }

@@ -259,8 +259,14 @@ task cockpit_layout_end(layout: ByteBuffer) -> void {
 -- frame around cockpit widgets (a browser's address bar, a toolbar). Widgets
 -- inside flow as usual; cockpit_layout_end_at closes it without moving the
 -- parent's cursor.
+-- A pinned area needs an open frame to return to: on an empty layout
+-- begin_at sets error 3 straight away and records nothing.
 task cockpit_layout_begin_at(layout: ByteBuffer, x: int, y: int, width: int, height: int, direction: int, gap: int) -> void {
     if cockpit_layout_error != 0 { give back }
+    if cockpit_layout_depth(layout) < 1 {
+        cockpit_layout_error = 3
+        give back
+    }
     cockpit_layout_append_context(layout, x, y, width, height, direction, gap)
 }
 
