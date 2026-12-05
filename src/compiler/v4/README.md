@@ -1361,14 +1361,36 @@ neither and are byte-for-byte unchanged.
 freak_resolve does the cross-file checks on the joined HIR: a selected item
 must be declared by its module and launched (standard modules are V3.5's
 ambient payload, so all their items are public); task aliases bind the alias
-name; two modules may not declare one name; and every identifier a user module
-spells that names another module's item (not a member after `.` or `::`, not
-a `label:`) needs a `use` selecting it or a glob of its module. That last scan
-also refuses a local that reuses such a name: modules share one namespace
-until per-module scopes land. In a multi-file build every task that no
-`launch` publishes, std tasks included, is emitted with internal linkage.
-Evidence: `check_v4_native_modules` (`examples/modules_native/`) and
+name; and every identifier a user module spells that names another module's
+item (not a member after `.` or `::`, not a `label:`) needs a `use` selecting
+it or a glob of its module. In a multi-file build every task that no `launch`
+publishes, std tasks included, is emitted with internal linkage. Evidence:
+`check_v4_native_modules` (`examples/modules_native/`) and
 `tests/v4_safety/cases/modules`.
+
+**Module scopes for tasks** (`v4_resolve_bind_module_scopes`). Before any
+symbol is recorded, resolve gives a module scope to every private task of a
+user module and to every non-entry task whose name another module also gives
+a task: it becomes `<module>::<name>` (`ops::alpha::helper`; std modules
+`std_<module>::<name>`, so std_math's `std_abs` and an entry `std_abs`
+coexist). The entry keeps its names. The HIR item and every identifier token
+that binds to the task, in its own module or through a selection, glob or
+whole std module import, are renamed in place, the way V3.5's package binding
+renames AST names; TY, MIR Build and codegen read no new tokens and see one
+unambiguous name, which is also the LLVM symbol (`@"ops::alpha::helper"`).
+So private helpers may repeat across modules, a local may reuse another
+module's private task name, and two modules may launch one name. Members
+(`.x`), path segments and `label:` fields keep their spelling. Named
+refusals: a local or parameter reusing a name its module binds to a scoped
+task (`local reuses a module-scoped task name`), a use selecting a name the
+module declares (`imported name is declared by this module too`), two uses
+selecting one name (`two uses select one name`, bible 17.4) or a use of a
+name two globs bring in (`name is imported from two modules`), a call to a
+task private to another module, and an item that already spells a scoped
+name. Types, constants and globals still share one namespace (`item declared
+in two modules`). Evidence: `check_v4_native_module_scopes`
+(`examples/modules_scopes/`, exact output, symbol linkage, 7 rejections) and
+the `scoped_*` safety cases.
 
 ## Post-Bootstrap Sequencing
 

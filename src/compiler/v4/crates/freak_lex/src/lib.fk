@@ -267,6 +267,17 @@ task v4_lex_token_value(stream_id: int, token_id: int) -> word {
     give back array_get(v4_lex_values_handle(stream_id), token_id)
 }
 
+-- Module scope binding (freak_resolve) renames an identifier token to the
+-- module-scoped name it binds, as V3.5's package binding renames AST
+-- names. Spans and kinds stay; only an identifier's value changes.
+task v4_lex_token_bind_value(stream_id: int, token_id: int, value: word) -> bool {
+    if v4_lex_ready == 0 or stream_id < 0 or stream_id >= array_len(v4_lex_stream_files) or token_id < 0 { give back false }
+    if token_id >= v4_lex_token_count(stream_id) { give back false }
+    if v4_lex_token_type(stream_id, token_id) != v4_tok_ident { give back false }
+    array_set(v4_lex_values_handle(stream_id), token_id, value)
+    give back true
+}
+
 -- Grammar readers must not interpret literal payload as punctuation or a
 -- keyword. The raw value remains the authority for literals and display.
 -- This projection reads existing facts only, including for cold/invalid IDs.

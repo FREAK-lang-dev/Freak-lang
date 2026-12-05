@@ -588,6 +588,13 @@ task v4_hir_item_name(hir_id: int, item_id: int) -> word {
     give back array_get(v4_hir_names_handle(hir_id), item_id)
 }
 
+-- Module scope binding (freak_resolve) gives a module-scoped task its
+-- module-qualified name; every later stage reads that name.
+task v4_hir_item_bind_name(hir_id: int, item_id: int, name: word) -> void {
+    if item_id < 0 or item_id >= v4_hir_item_count(hir_id) { give back }
+    array_set(v4_hir_names_handle(hir_id), item_id, name)
+}
+
 task v4_hir_item_def(hir_id: int, item_id: int) -> word {
     give back array_get(v4_hir_defs_handle(hir_id), item_id)
 }

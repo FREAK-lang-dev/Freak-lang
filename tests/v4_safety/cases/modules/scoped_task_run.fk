@@ -1,0 +1,23 @@
+-- Tasks have module scopes: the entry declares its own squad_bonus beside
+-- squad's private one, which lead keeps calling, and squad and rival both
+-- launch cheer, one of them imported under another name.
+-- bible: 17.5
+-- expect: run
+-- stdout: 6 101 30 4
+
+use mods::squad::{lead, Unit, cheer}
+use mods::rival::{rival as rival_cheer}
+
+task squad_bonus(n: int) -> int {
+    give back n + 100
+}
+
+task main() -> int {
+    pilot u = Unit { hp: 5 }
+    pilot a = lead(u)
+    pilot b = squad_bonus(1)
+    pilot c = cheer(3)
+    pilot d = rival_cheer(1)
+    say "{a} {b} {c} {d}"
+    give back 0
+}

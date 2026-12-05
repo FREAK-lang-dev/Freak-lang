@@ -19803,6 +19803,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_closures_generic()
     check_v4_native_dyn()
     check_v4_native_modules()
+    check_v4_native_module_scopes()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20055,7 +20056,8 @@ NATIVE_MODULES_EXPECTED = "engage 20\nregroup 42\nresupply 124\nreserve 5\ngcd 4
 # Bible 17.5 in generated symbols: launch keeps external linkage; module-private
 # and launch(package) tasks, std tasks included, are internal.
 NATIVE_MODULES_EXTERNAL = ("engage", "rally", "ration", "resupply")
-NATIVE_MODULES_INTERNAL = ("tactics_bonus", "reserve", "supply_depot", "std_gcd")
+# Private tasks of user modules also carry their module scope in the symbol.
+NATIVE_MODULES_INTERNAL = ('"tactics::tactics_bonus"', "reserve", '"logistics::supply::supply_depot"', "std_gcd")
 NATIVE_MODULES_TACTICS = (
     "launch shape Formation {\n    size: int\n}\n\ntask helper(n: int) -> int {\n    give back n * 2\n}\n\n"
     "launch task engage(f: Formation) -> int {\n    give back helper(f.size)\n}\n"
@@ -20078,10 +20080,10 @@ NATIVE_MODULES_REJECTED = (
                                             "    pilot f = Formation { size: 2 }\n    give back engage(f)\n}\n",
                                             "tactics.fk": NATIVE_MODULES_TACTICS},
      "name of another module is not imported|'Formation' belongs to tactics", "main.fk:4:15"),
-    ("tier4_modules_collision", {"main.fk": "use tactics::{engage}\n\ntask helper(n: int) -> int {\n    give back n\n}\n\n"
-                                 "task main() -> int {\n    give back helper(3)\n}\n",
+    ("tier4_modules_collision", {"main.fk": "use tactics::{engage}\n\nshape Formation {\n    size: int\n}\n\n"
+                                 "task main() -> int {\n    give back 0\n}\n",
                                  "tactics.fk": NATIVE_MODULES_TACTICS},
-     "item declared in two modules|'helper' is also declared in the entry module", "tactics.fk:5:1"),
+     "item declared in two modules|'Formation' is also declared in the entry module", "tactics.fk:1:8"),
     ("tier4_modules_alias_shape", {"main.fk": "use tactics::{Formation as F}\n\ntask main() -> int {\n    give back 0\n}\n",
                                    "tactics.fk": NATIVE_MODULES_TACTICS},
      "import aliases are not supported for this item by V4 yet", "main.fk:1:1"),
@@ -20137,7 +20139,7 @@ def check_v4_native_modules() -> None:
         if not re.search(rf"^define ccc \S+ @{name}\(", module_text, re.MULTILINE):
             raise RuntimeError(f"V4 modules module does not publish launched task {name}")
     for name in NATIVE_MODULES_INTERNAL:
-        if not re.search(rf"^define internal ccc \S+ @{name}\(", module_text, re.MULTILINE):
+        if not re.search(rf"^define internal ccc \S+ @{re.escape(name)}\(", module_text, re.MULTILINE):
             raise RuntimeError(f"V4 modules module does not keep task {name} internal")
     # One file: launch parses and every task keeps its historical linkage.
     single = RUNTIME_BUILD_ROOT / "tier4_modules_single.fk"
@@ -20175,6 +20177,106 @@ def check_v4_native_modules() -> None:
                 raise RuntimeError(f"V4 module case {stem} does not point at {where}:\n{text}")
     print(f"V4 native modules: modules={len(rows)} run=exact external={len(NATIVE_MODULES_EXTERNAL)} "
           f"internal={len(NATIVE_MODULES_INTERNAL)} rejections={len(NATIVE_MODULES_REJECTED)}")
+
+
+NATIVE_MODULE_SCOPES_EXPECTED = (
+    "entry helper 1001 cheer 2\nalpha 18\nbeta 63\nshared 46 alpha shared 39\ngcd 6 own abs 488\n"
+)
+# Tasks with a module scope get `<module>::<name>` symbols (std modules
+# `std_<module>::`); linkage still follows launch.
+NATIVE_MODULE_SCOPES_SYMBOLS = (
+    ("helper", "internal"), ("std_abs", "internal"),
+    ('"ops::alpha::helper"', "internal"), ('"ops::alpha::cheer"', "internal"),
+    ('"ops::alpha::shared"', "external"), ("alpha_run", "external"),
+    ('"ops::beta::helper"', "internal"), ('"ops::beta::shared"', "external"),
+    ('"std_math::std_abs"', "internal"), ("std_gcd", "internal"),
+)
+NATIVE_MODULE_SCOPES_OPS = (
+    "task helper(n: int) -> int {\n    give back n\n}\n\n"
+    "launch task shared(n: int) -> int {\n    give back helper(n)\n}\n"
+)
+# (stem, files, reason, where the first diagnostic points). Entry is main.fk.
+NATIVE_MODULE_SCOPES_REJECTED = (
+    ("tier4_scopes_param_reuse", {"main.fk": "use ops::{run}\n\ntask main() -> int {\n    give back run(1)\n}\n",
+                                  "ops.fk": "task helper(n: int) -> int {\n    give back n\n}\n\n"
+                                            "launch task run(helper: int) -> int {\n    give back helper\n}\n"},
+     "local reuses a module-scoped task name|'helper' names the task ops::helper in ops", "ops.fk:5:17"),
+    ("tier4_scopes_local_reuse", {"main.fk": "use ops::{shared}\nuse other::{run}\n\ntask main() -> int {\n"
+                                              "    pilot shared = 2\n    give back shared + run(1)\n}\n",
+                                  "ops.fk": NATIVE_MODULE_SCOPES_OPS,
+                                  "other.fk": "launch task shared(n: int) -> int {\n    give back n\n}\n\n"
+                                              "launch task run(n: int) -> int {\n    give back shared(n)\n}\n"},
+     "local reuses a module-scoped task name|'shared' names the task ops::shared in the entry module", "main.fk:5:11"),
+    ("tier4_scopes_import_declared", {"main.fk": "use ops::{shared}\n\ntask shared(n: int) -> int {\n    give back n\n}\n\n"
+                                      "task main() -> int {\n    give back shared(1)\n}\n",
+                                      "ops.fk": NATIVE_MODULE_SCOPES_OPS},
+     "imported name is declared by this module too|'shared' is declared in the entry module and selected from ops", "main.fk:1:1"),
+    ("tier4_scopes_ambiguous", {"main.fk": "use ops::{shared}\nuse other::*\n\ntask main() -> int {\n    give back shared(1)\n}\n",
+                                "ops.fk": NATIVE_MODULE_SCOPES_OPS,
+                                "other.fk": "launch task shared(n: int) -> int {\n    give back n\n}\n"},
+     "name is imported from two modules|'shared' comes in through more than one use in the entry module", "main.fk:5:15"),
+    ("tier4_scopes_two_selections", {"main.fk": "use ops::{shared}\nuse other::{shared}\n\ntask main() -> int {\n    give back 0\n}\n",
+                                     "ops.fk": NATIVE_MODULE_SCOPES_OPS,
+                                     "other.fk": "launch task shared(n: int) -> int {\n    give back n\n}\n"},
+     "two uses select one name|'shared' is also selected from another module in the entry module", "main.fk:2:1"),
+    ("tier4_scopes_private_call", {"main.fk": "use ops::{shared}\n\ntask main() -> int {\n    give back helper(1) + shared(1)\n}\n",
+                                   "ops.fk": NATIVE_MODULE_SCOPES_OPS},
+     "name of another module is not imported|'helper' is private to ops; mark it launch there and import it", "main.fk:4:15"),
+    ("tier4_scopes_spelled_name", {"main.fk": "use ops::{shared}\n\ntask ops::helper(n: int) -> int {\n    give back n\n}\n\n"
+                                   "task main() -> int {\n    give back shared(1)\n}\n",
+                                   "ops.fk": NATIVE_MODULE_SCOPES_OPS},
+     "item spells a module-scoped task name|another item is already named 'ops::helper'", "ops.fk:1:1"),
+)
+
+
+def check_v4_native_module_scopes() -> None:
+    """Module scopes for tasks: private tasks and tasks several modules declare
+    get module-qualified symbols, bindings follow each module's own items and
+    uses, and the forms that would merge or split a binding are refused."""
+    source = V4_ROOT / "examples" / "modules_scopes" / "main.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_module_scopes.exe" if sys.platform == "win32" else "tier4_module_scopes.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: module scopes", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the module scopes program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 module scopes execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_MODULE_SCOPES_EXPECTED:
+        raise RuntimeError(f"V4 module scopes printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    module_path = RUNTIME_BUILD_ROOT / "tier4_module_scopes.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 module scopes module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the module scopes module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    for symbol, linkage in NATIVE_MODULE_SCOPES_SYMBOLS:
+        prefix = "define internal ccc" if linkage == "internal" else "define ccc"
+        if not re.search(rf"^{prefix} \S+ @{re.escape(symbol)}\(", module_text, re.MULTILINE):
+            raise RuntimeError(f"V4 module scopes module has no {linkage} task {symbol}")
+    for stem, files, reason, where in NATIVE_MODULE_SCOPES_REJECTED:
+        root = RUNTIME_BUILD_ROOT / stem
+        shutil.rmtree(root, ignore_errors=True)
+        root.mkdir(parents=True)
+        for relative, text in files.items():
+            (root / relative).write_text(text, encoding="utf-8")
+        output = root / "main.ll"
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(root / "main.fk"), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        text = rejected.stdout + rejected.stderr
+        if rejected.returncode == 0 or output.exists() or reason not in text:
+            raise RuntimeError(f"V4 module scope case {stem} was not rejected with: {reason}\n{text}")
+        pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\n  --> (.*)$", text, re.MULTILINE)
+        if pointer is None or not pointer.group(1).endswith(f"{stem}/{where}"):
+            raise RuntimeError(f"V4 module scope case {stem} does not point at {where}:\n{text}")
+    print(f"V4 native module scopes: run=exact symbols={len(NATIVE_MODULE_SCOPES_SYMBOLS)} "
+          f"rejections={len(NATIVE_MODULE_SCOPES_REJECTED)}")
 
 
 def check_v4_native_dyn() -> None:
