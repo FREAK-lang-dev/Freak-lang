@@ -2219,7 +2219,11 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
                 v4_parse_add_diag(tree_id, v4_diag_error, v4_lex_token_span(stream_id, name_at), v4_lex_keyword_name_message(name, "binding name"), v4_lex_keyword_name_help(name))
                 idx = name_at
             } else if token_type == v4_tok_keyword {
-                if value == "isekai" {
+                if value == "done" {
+                    -- The lexer turns a `done` that starts its line into `}`
+                    -- (bible 1.2); one left as a keyword sits after code.
+                    prefix_misplaced = "done"
+                } else if value == "isekai" {
                     form = "isekai blocks are"
                     help = "declare the values you would bring back with pilot in the enclosing scope"
                 } else if value == "foreshadow" or value == "payoff" {
@@ -2280,6 +2284,8 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
                 pilot whole = v4_span_new(v4_span_file(span), v4_span_start(span), v4_span_end(end_span))
                 v4_parse_add_diag(tree_id, v4_diag_error, whole, form + " not supported by V4 yet", help)
                 idx = last
+            } else if prefix_misplaced == "done" {
+                v4_parse_add_diag(tree_id, v4_diag_error, span, "done closes a block only at the start of a line", "put done on its own line, or close the block with a brace")
             } else if prefix_misplaced != "" {
                 pilot end_span = v4_lex_token_span(stream_id, last)
                 pilot whole = v4_span_new(v4_span_file(span), v4_span_start(span), v4_span_end(end_span))

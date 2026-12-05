@@ -19858,6 +19858,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_v35_additions()
     check_v4_native_eventually()
     check_v4_native_call_prefixes()
+    check_v4_native_done_blocks()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20292,6 +20293,34 @@ def check_v4_native_call_prefixes() -> None:
         raise RuntimeError(f"V4 native call prefixes printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     rejections = check_v4_native_rejections(NATIVE_CALL_PREFIXES_REJECTED, "call prefixes")
     print(f"V4 native call prefixes: run=exact rejections={rejections}")
+
+
+# Tier 4 row "done as a block terminator": examples/done_blocks_native.fk
+# closes header blocks and braced blocks with done (bible 1.2).
+NATIVE_DONE_BLOCKS_EXPECTED = "big\n27\n27\n1\n4\none\nmany\nfirst\n2\nbye\n"
+NATIVE_DONE_BLOCKS_REJECTED = (
+    ("tier4_done_mid_line", "task main() {\n    if true { say 1 done\n}\n", "done closes a block only at the start of a line"),
+    ("tier4_done_binding", "task main() {\n    pilot done = 1\n}\n",
+     "'done' is a FREAK keyword (it can close a block), so it can't be used as a binding name"),
+)
+
+
+def check_v4_native_done_blocks() -> None:
+    """Tier 4 done block terminator: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "done_blocks_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_done_blocks.exe" if sys.platform == "win32" else "tier4_native_done_blocks.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native done blocks", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native done blocks program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native done blocks execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_DONE_BLOCKS_EXPECTED:
+        raise RuntimeError(f"V4 native done blocks printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_DONE_BLOCKS_REJECTED, "done blocks")
+    print(f"V4 native done blocks: run=exact rejections={rejections}")
 
 
 def check_v4_native_rejections(cases: tuple, label: str) -> int:

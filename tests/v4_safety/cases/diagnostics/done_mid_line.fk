@@ -1,0 +1,12 @@
+-- `done` closes a block only when it starts its line; after code it is
+-- named instead of being read as a name.
+-- bible: 1.2
+-- expect: reject parse
+-- error: done closes a block only at the start of a line
+-- at: 9:21
+
+task main() -> int {
+    if true { say 1 done
+    }
+    give back 0
+}
