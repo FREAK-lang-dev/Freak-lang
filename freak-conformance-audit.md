@@ -306,7 +306,7 @@ unimplemented even with typed list storage available. V3 callers use `process::a
 2. Read implementation across layers:
    - Python compiler (v1): [freakc/lexer.py](freakc/lexer.py), [freakc/parser.py](freakc/parser.py), [freakc/checker.py](freakc/checker.py), [freakc/emitter.py](freakc/emitter.py), [freakc/auditor.py](freakc/auditor.py)
    - V3 self-hosting: [src/compiler/v3/](src/compiler/v3/)
-   - Native CLI: [src/cli/](src/cli/), [build/freak.exe](build/freak.exe)
+   - Native CLI: [src/cli/](src/cli/), `build/freak.exe` (built by `build_cli.bat` or CI; not committed)
    - Runtime: [freakc/runtime/freak_runtime.c](freakc/runtime/freak_runtime.c), [freakc/runtime/freak_llvm_runtime.c](freakc/runtime/freak_llvm_runtime.c)
    - Stdlib: [std/](std/)
 3. Run the existing audit commands to capture observable signals (Appendix A).

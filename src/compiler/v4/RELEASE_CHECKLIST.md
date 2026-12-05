@@ -953,7 +953,7 @@ FFI completion (phase C):
 - [ ] **S** `compiler-v3-final` tag after V3's Last Sortie gates
 - [ ] **M** Security review of generated-code memory safety claims before the README says "memory safe"
 - [ ] **S** Rename `crates/` if you are going to (cheapest before release)
-- [ ] **S** Remove committed build outputs: six at revision 3.4 (`build/freak.exe`, `build/hangar.exe`, `hello.exe`, and `muvluv.exe`/`.ilk`/`.pdb` under `packages/muvluv/src/`)
+- [x] **S** Remove committed build outputs: the six at revision 3.4 (`build/freak.exe`, `build/hangar.exe`, `hello.exe`, and `muvluv.exe`/`.ilk`/`.pdb` under `packages/muvluv/src/`) are deleted. Nothing used the committed copies: every script, CI step and test that names `build/freak.exe` or `build/hangar.exe` (`build_cli.bat`, `tests/suite/run_tests.ps1`, the Windows suite steps in `ci.yml`, `freak audit-conformance`, which only warns when the CLI is not built) builds or expects a fresh binary, and no packaging manifest, Hangar package or doc used `hello.exe` or the muvluv binaries (the conformance audit's link to the binary is now plain text). `.gitignore` already ignored `*.exe`, `*.ilk` and `*.pdb`; it now also ignores the extensionless `build/freak`, `build/hangar`, `build/freakc`, `build/freakc_v3` and `build/freakc_v3_stage2` that CI builds on Linux and macOS. Evidence: `git ls-files | grep -E '\.(exe|ilk|pdb|o|obj|dll|so|dylib|a)$'` is empty, and `file` finds no ELF, Mach-O or PE file among tracked files
 
 ## Open decisions only the maintainers can make
 
