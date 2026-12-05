@@ -13798,6 +13798,7 @@ task v4_mir_try_lower_word_named_intrinsic(mir_id: int, body_id: int, stream_id:
     if name == "io::write_err" { kind = "io_write_err" }
     -- Bootstrap files keep their own builtins (chr panics on a bad code point there).
     if v4_mir_file_is_bootstrap(mir_id) and v4_ty_bootstrap_intrinsic_named_kind(name) != "" { kind = v4_ty_bootstrap_intrinsic_named_kind(name) }
+    if kind == "" { kind = v4_ty_v35_array_named_kind(name) }
     -- A bare extern bridge that takes V3.5 words by value lowers to the V4
     -- word runtime entry with the same meaning (V4 words are handles).
     pilot bridge_sig = v4_mir_signature_id_for_name(mir_id, name)
@@ -13946,7 +13947,7 @@ task v4_mir_add_list_intrinsic(mir_id: int, body_id: int, kind: word, args: word
 
 task v4_mir_try_lower_list_method(mir_id: int, body_id: int, stream_id: int, first: int, dot_token: int, receiver: int, receiver_ty: word, method: word, open_token: int, close_token: int, span: word, text: word) -> int {
     pilot list_ty = v4_mir_list_receiver_type(mir_id, receiver_ty)
-    if list_ty == "" or (method != "push" and method != "length" and method != "get") { give back 0 - 1 }
+    if list_ty == "" or (method != "push" and method != "length" and method != "get" and method != "reserve") { give back 0 - 1 }
     pilot element_ty = v4_ty_list_element_type(list_ty)
     pilot actual = v4_mir_call_arg_count(stream_id, open_token, close_token)
     pilot wanted = 1
@@ -13971,6 +13972,14 @@ task v4_mir_try_lower_list_method(mir_id: int, body_id: int, stream_id: int, fir
         give back v4_mir_place_read_rvalue(mir_id, body_id, place, span)
     }
     pilot loan = v4_mir_list_receiver_loan(mir_id, body_id, receiver, true, method, span)
+    if method == "reserve" {
+        pilot extra = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, value_start, arg_end, v4_ty_int)
+        pilot extra_ty = v4_mir_rvalue_ty(mir_id, body_id, extra)
+        if v4_ty_is_known(extra_ty) and extra_ty != v4_ty_int and extra_ty != v4_ty_never {
+            v4_mir_add_type_mismatch_error(mir_id, span, "list method argument type mismatch", list_ty + ".reserve expects int but got " + extra_ty, list_ty + ".reserve argument", v4_ty_int, extra_ty)
+        }
+        give back v4_mir_add_list_intrinsic(mir_id, body_id, "reserve", v4_mir_call_args_payload_append(v4_mir_call_args_payload_append("", loan), extra), text, span, v4_ty_void)
+    }
     pilot value = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, value_start, arg_end, element_ty)
     pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, value)
     -- A diverging argument (`xs.push(panic(..))`) keeps its never type.

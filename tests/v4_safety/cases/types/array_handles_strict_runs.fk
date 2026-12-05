@@ -1,0 +1,27 @@
+-- V3.5's word-array handles are builtins in strict files too (std::algorithm
+-- is built on them): stores copy a lent word, gets give back fresh owners, a
+-- released handle reads as empty.
+-- bible: 7.4
+-- expect: run
+-- stdout: 3
+-- stdout: pear
+-- stdout: kiwifig
+-- stdout: 0
+-- stdout: true
+
+task main() -> int {
+    pilot h = array_new()
+    array_push(h, "pear")
+    array_push(h, "apple")
+    pilot w = "fig"
+    array_push(h, w)
+    array_set(h, 1, "kiwi")
+    say array_len(h)
+    say array_get(h, 0)
+    pilot x: word = array_get(h, 1)
+    say x + w
+    array_release(h)
+    say array_len(h)
+    say array_get(h, 0) == ""
+    give back 0
+}
