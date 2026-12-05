@@ -4044,8 +4044,8 @@ task r2f_validate_module() -> void {
     }
 }
 
-task r2f_emit_abi_sidecar(path: word) -> bool {
-    if not runtime_library_mode or not r2f_module_checked { give back false }
+task r2f_abi_facts() -> word {
+    if not runtime_library_mode or not r2f_module_checked { process::exit(1) }
     pilot facts = "FREAK-RUNTIME-LIBRARY-ABI-1\n"
     pilot i = 0
     repeat array_len(ast_top_stmts) times {
@@ -4063,10 +4063,7 @@ task r2f_emit_abi_sidecar(path: word) -> bool {
         facts = facts + "\n"
         i += 1
     }
-    pilot publication = fs::write_checked(path, facts)
-    pilot written = fs::result_ok(publication)
-    fs::result_release(publication)
-    give back written
+    give back facts
 }
 
 task tc_run_program() -> void {

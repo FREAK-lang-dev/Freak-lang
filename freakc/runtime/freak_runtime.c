@@ -7077,8 +7077,8 @@ int64_t freak_ib2_ret_typed(freak_word t, freak_word v) { (void)t; (void)v; retu
 int64_t freak_ib2_r2f_available(void) { return 0; }
 int64_t freak_ib2_r2f_open(void) { return 0; }
 int64_t freak_ib2_r2f_begin_export(freak_word s, freak_word p) { (void)s; (void)p; return 0; }
-int64_t freak_ib2_r2f_finish(freak_word o, freak_word t, int64_t n) { (void)o; (void)t; (void)n; return 0; }
-int64_t freak_ib2_emit_text_word(freak_word i, freak_word o, freak_word t, int64_t n) { (void)i; (void)o; (void)t; (void)n; return 0; }
+int64_t freak_ib2_r2f_finish(freak_byte_buffer_handle o, freak_word t, int64_t n) { (void)o; (void)t; (void)n; return 0; }
+int64_t freak_ib2_emit_text_word(freak_word i, freak_byte_buffer_handle o, freak_word t, int64_t n) { (void)i; (void)o; (void)t; (void)n; return 0; }
 int64_t freak_ib2_emit_text_object(freak_word i, freak_word o, freak_word t, int64_t n) { (void)i; (void)o; (void)t; (void)n; return 0; }
 #endif
 
