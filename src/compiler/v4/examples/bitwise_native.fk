@@ -1,0 +1,77 @@
+-- Bitwise operators and 0x / 0b literals (bible 1.16; tier 4 row). The
+-- first lines follow V3.5's tests/v3_v35_language.py cases
+-- bitwise_operators and bitwise_operand_order_and_pipe, so V4 prints what
+-- V3.5 prints. check_v4.py's check_v4_native_bitwise runs it exactly.
+shape Flags {
+    bits: int
+}
+
+task left() -> int {
+    say "L"
+    give back 6
+}
+
+task right() -> int {
+    say "R"
+    give back 3
+}
+
+task twice(n: int) -> int {
+    give back n * 2
+}
+
+task main() {
+    fixed pilot low_nibble = 0x0F
+    pilot a = 12
+    pilot b = 0b1010
+    say a & b
+    say a | b
+    say a ^ b
+    say ~a
+    say 1 << 4
+    say 0 - 16 >> 2
+    say 1 << 65
+    say a & 1 == 0
+    say 1 + 2 << 1
+    say 0xFF_FF
+    pilot mut crc = 255
+    crc ^= 15
+    crc <<= 2
+    crc >>= 1
+    crc &= 0xFF
+    crc |= 1
+    say crc
+    pilot mut xs: List<int> = [1, 2]
+    say xs[0] | xs[1]
+    if a > b and a & 4 == 4 {
+        say "and"
+    }
+    -- Operands run left to right, once each.
+    say left() | right()
+    say left() << right()
+    say left() & right()
+    -- `|>` is V4's loosest operator, so the pipe takes the whole OR.
+    say 1 | 2 |> twice()
+    say (1 | 2) |> twice()
+    -- Shift counts use their low six bits; `>>` keeps the sign.
+    say ~0 >> 70
+    say 0 - 1 << 63
+    say 0x7FFF_FFFF_FFFF_FFFF
+    say ~0x7FFF_FFFF_FFFF_FFFF
+    say 0b1111_0000 >> 4 ^ 0b11
+    say a > b >> 1
+    say a & low_nibble
+    -- Compound forms write through places: list elements and shape fields.
+    xs[0] |= 0x10
+    xs[1] <<= 3
+    say xs[0]
+    say xs[1]
+    pilot mut flags = Flags { bits: 0b0110 }
+    flags.bits ^= 0b0011
+    flags.bits >>= 1
+    say flags.bits
+    -- A closure body may use `|` and `&`; its own pipes still open it.
+    pilot mask = 6
+    pilot pick = |x: int| => x & mask | 1
+    say pick(13)
+}

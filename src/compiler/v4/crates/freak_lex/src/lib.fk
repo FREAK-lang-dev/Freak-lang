@@ -374,18 +374,74 @@ task v4_lex_number_prefix(text_word: word) -> word {
 
 task v4_lex_malformed_number_message(text_word: word) -> word {
     pilot prefix = v4_lex_number_prefix(text_word)
-    if prefix == "x" { give back "hexadecimal literals are not part of FREAK: " + text_word }
-    if prefix == "b" { give back "binary literals are not part of FREAK: " + text_word }
     if prefix == "o" { give back "octal literals are not part of FREAK: " + text_word }
     give back "malformed number literal: " + text_word
 }
 
 task v4_lex_malformed_number_help(text_word: word) -> word {
     pilot prefix = v4_lex_number_prefix(text_word)
-    if prefix == "x" or prefix == "b" or prefix == "o" {
-        give back "write the value in decimal; FREAK numbers are decimal only"
+    if prefix == "o" {
+        give back "write the value in decimal, or as a 0x hexadecimal or 0b binary literal"
     }
     give back "a number cannot run into letters; add a space, or use a suffix such as u, t, b or f"
+}
+
+-- 0x / 0b integer literals (bible 1.16, V3.5 since 0.16.1): `_` separates
+-- digits anywhere after the prefix and the value must fit in int. The token
+-- carries the decimal spelling, as V3.5's does, so nothing after the lexer
+-- reads a radix. `0b` with nothing glued to it stays zero with the big suffix.
+-- The largest int literal: int is two's complement over 64 bits (bible 1.16).
+pilot v4_lex_int_literal_max = 9223372036854775807
+pilot v4_lex_radix_digits = "0123456789abcdef"
+pilot v4_lex_radix_malformed = "malformed"
+pilot v4_lex_radix_out_of_range = "range"
+
+task v4_lex_is_radix_literal_start(text: word, pos: int) -> bool {
+    if v4_lex_char_at(text, pos) != "0" { give back false }
+    pilot mark = v4_lex_char_at(text, pos + 1)
+    if mark != "x" and mark != "X" and mark != "b" and mark != "B" { give back false }
+    give back v4_lex_is_ident_continue(v4_lex_char_at(text, pos + 2))
+}
+
+task v4_lex_radix_digit_value(ch: word) -> int {
+    pilot lower = ch.to_lower()
+    pilot i = 0
+    repeat until i >= v4_lex_radix_digits.length() {
+        if v4_lex_radix_digits.char_at(i) == lower { give back i }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+-- The decimal value of a whole 0x / 0b run, or v4_lex_radix_malformed (no
+-- digit, or a letter that is not a digit of the radix), or
+-- v4_lex_radix_out_of_range (past v4_lex_int_literal_max).
+task v4_lex_radix_literal_value(spelled: word) -> word {
+    pilot radix = 16
+    if v4_lex_char_at(spelled, 1).to_lower() == "b" { radix = 2 }
+    pilot value = 0
+    pilot digits = 0
+    pilot too_big = false
+    pilot idx = 2
+    repeat until idx >= spelled.length() {
+        pilot ch = v4_lex_char_at(spelled, idx)
+        if ch != "_" {
+            pilot digit = v4_lex_radix_digit_value(ch)
+            if digit < 0 or digit >= radix { give back v4_lex_radix_malformed }
+            digits += 1
+            if not too_big {
+                if value > (v4_lex_int_literal_max - digit) / radix {
+                    too_big = true
+                } else {
+                    value = value * radix + digit
+                }
+            }
+        }
+        idx += 1
+    }
+    if digits == 0 { give back v4_lex_radix_malformed }
+    if too_big { give back v4_lex_radix_out_of_range }
+    give back word_from_int(value)
 }
 
 task v4_lex_char_escape_is_supported(escaped: word) -> bool {
@@ -501,6 +557,10 @@ task v4_lex_is_symbol_start(ch: word) -> bool {
     if ch == "=" or ch == "+" or ch == "-" or ch == "*" or ch == "/" or ch == "<" or ch == ">" or ch == "!" or ch == ":" or ch == "|" {
         give back true
     }
+    -- Bitwise operators (bible 1.16). `&&` is named before symbols are read.
+    if ch == "&" or ch == "^" or ch == "~" {
+        give back true
+    }
     if ch == "%" or ch == "@" or ch == "?" or ch == "{" or ch == "}" or ch == "(" or ch == ")" or ch == "[" or ch == "]" {
         give back true
     }
@@ -510,6 +570,15 @@ task v4_lex_is_symbol_start(ch: word) -> bool {
 task v4_lex_symbol_len(text: word, pos: int) -> int {
     pilot ch = v4_lex_char_at(text, pos)
     pilot next_ch = v4_lex_char_at(text, pos + 1)
+    -- `<<` and the shift assignments are one token. `>>` stays two `>`
+    -- tokens so `List<List<int>>` closes two type argument lists; an
+    -- expression reads two touching `>` as a shift.
+    if ch == "<" and next_ch == "<" and v4_lex_char_at(text, pos + 2) == "=" { give back 3 }
+    if ch == ">" and next_ch == ">" and v4_lex_char_at(text, pos + 2) == "=" { give back 3 }
+    if ch == "<" and next_ch == "<" { give back 2 }
+    if ch == "&" and next_ch == "=" { give back 2 }
+    if ch == "|" and next_ch == "=" { give back 2 }
+    if ch == "^" and next_ch == "=" { give back 2 }
     if ch == "=" and next_ch == "=" { give back 2 }
     if ch == "!" and next_ch == "=" { give back 2 }
     if ch == "<" and next_ch == "=" { give back 2 }
@@ -525,7 +594,6 @@ task v4_lex_symbol_len(text: word, pos: int) -> int {
     if ch == "|" and next_ch == ">" { give back 2 }
     if ch == "|" and next_ch == "|" { give back 2 }
     if ch == ":" and next_ch == ":" { give back 2 }
-    if ch == "&" and next_ch == "&" { give back 2 }
     give back 1
 }
 
@@ -599,6 +667,24 @@ task v4_lex_text(file_id: int, text: word) -> int {
             } else {
                 v4_lex_add_token(stream_id, v4_tok_ident, ident_text, v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
             }
+        } else if v4_lex_is_radix_literal_start(text, pos) {
+            pos += 2
+            col_no += 2
+            repeat until pos >= text_len or not v4_lex_is_ident_continue(v4_lex_char_at(text, pos)) {
+                pos += 1
+                col_no += 1
+            }
+            pilot spelled = v4_slice(text, start_pos, pos)
+            pilot radix_span = v4_span_new(word_from_int(file_id), start_pos, pos)
+            pilot radix_value = v4_lex_radix_literal_value(spelled)
+            if radix_value == v4_lex_radix_malformed {
+                v4_lex_add_diag(stream_id, v4_diag_error, radix_span, "malformed number literal: " + spelled, "a 0x literal uses digits 0-9 and a-f; a 0b literal uses 0 and 1")
+                radix_value = spelled
+            } else if radix_value == v4_lex_radix_out_of_range {
+                v4_lex_add_diag(stream_id, v4_diag_error, radix_span, "int literal out of range: " + spelled, "the largest int literal is 0x7FFF_FFFF_FFFF_FFFF; write larger bit patterns with ~ or <<")
+                radix_value = spelled
+            }
+            v4_lex_add_token(stream_id, v4_tok_int, radix_value, radix_span, start_line, start_col)
         } else if v4_lex_is_digit(ch) {
             repeat until pos >= text_len or not v4_lex_is_digit(v4_lex_char_at(text, pos)) {
                 pos += 1
@@ -679,18 +765,18 @@ task v4_lex_text(file_id: int, text: word) -> int {
                 v4_lex_add_diag(stream_id, v4_diag_error, v4_span_new(word_from_int(file_id), start_pos, pos), "unterminated string literal", "add a closing quote before the line ends")
             }
             v4_lex_add_token(stream_id, v4_tok_string, v4_slice(text, string_start, string_end), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
-        } else if v4_lex_is_symbol_start(ch) {
-            pilot sym_len = v4_lex_symbol_len(text, pos)
-            pos += sym_len
-            col_no += sym_len
-            v4_lex_add_token(stream_id, v4_tok_symbol, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
         } else if ch == "&" and v4_lex_char_at(text, pos + 1) == "&" {
-            -- C-family '&&' is not FREAK: name the spelling instead of two unknown '&'.
+            -- C-family '&&' is not FREAK: name the spelling instead of two bitwise '&'.
             pos += 2
             col_no += 2
             pilot and_span = v4_span_new(word_from_int(file_id), start_pos, pos)
             v4_lex_add_token(stream_id, v4_tok_unknown, "&&", and_span, start_line, start_col)
             v4_lex_add_diag(stream_id, v4_diag_error, and_span, "'&&' is not a FREAK operator; logical AND is spelled 'and'", "write 'and' here")
+        } else if v4_lex_is_symbol_start(ch) {
+            pilot sym_len = v4_lex_symbol_len(text, pos)
+            pos += sym_len
+            col_no += sym_len
+            v4_lex_add_token(stream_id, v4_tok_symbol, v4_slice(text, start_pos, pos), v4_span_new(word_from_int(file_id), start_pos, pos), start_line, start_col)
         } else {
             pos += 1
             col_no += 1

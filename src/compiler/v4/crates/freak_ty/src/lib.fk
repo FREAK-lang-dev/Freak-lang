@@ -3572,11 +3572,15 @@ task v4_ty_unary_valid(op: word, operand_ty: word) -> bool {
     if op == "Deref" {
         give back v4_ty_is_raw_pointer_type(operand_ty)
     }
+    if op == "BitNot" {
+        give back operand_ty == v4_ty_int
+    }
     give back true
 }
 
 task v4_ty_unary_result(op: word, operand_ty: word) -> word {
     if operand_ty == v4_ty_never { give back v4_ty_never }
+    if op == "BitNot" { give back v4_ty_int }
     if not v4_ty_unary_valid(op, operand_ty) {
         give back v4_ty_unknown
     }
@@ -3595,7 +3599,13 @@ task v4_ty_unary_result(op: word, operand_ty: word) -> word {
             give back v4_ty_raw_pointer_target_type(operand_ty)
         }
     }
+    if op == "BitNot" { give back v4_ty_int }
     give back v4_ty_unknown
+}
+
+-- Bitwise operators take int on both sides and give back int (bible 1.16).
+task v4_ty_is_bitwise_op(op: word) -> bool {
+    give back op == "BitAnd" or op == "BitOr" or op == "BitXor" or op == "Shl" or op == "Shr" or op == "BitNot"
 }
 
 task v4_ty_binary_operator_doctrine(op: word) -> word {
@@ -3660,10 +3670,16 @@ task v4_ty_binary_valid(op: word, left_ty: word, right_ty: word) -> bool {
     if op == "Mod" {
         give back v4_ty_is_integer(left_ty) and v4_ty_is_integer(right_ty)
     }
+    if v4_ty_is_bitwise_op(op) {
+        give back left_ty == v4_ty_int and right_ty == v4_ty_int
+    }
     give back true
 }
 
 task v4_ty_binary_result(op: word, left_ty: word, right_ty: word) -> word {
+    -- A bitwise operator always gives back int; a wrong operand is named
+    -- once, on the operator, not again by every reader of the result.
+    if v4_ty_is_bitwise_op(op) and left_ty != v4_ty_never and right_ty != v4_ty_never { give back v4_ty_int }
     if not v4_ty_binary_valid(op, left_ty, right_ty) {
         give back v4_ty_unknown
     }
@@ -3684,6 +3700,7 @@ task v4_ty_binary_result(op: word, left_ty: word, right_ty: word) -> word {
     if op == "Sub" or op == "Mul" or op == "Div" or op == "Mod" {
         give back v4_ty_numeric_result(left_ty, right_ty)
     }
+    if v4_ty_is_bitwise_op(op) { give back v4_ty_int }
     give back v4_ty_unknown
 }
 
@@ -5942,6 +5959,10 @@ task v4_ty_closure_expr_split(stream_id: int, first: int, end: int) -> int {
                     idx = type_close
                 } else {
                     if value == "|>" or value == "?" or value == "as" or value == ".." or value == "|" or value == "=>" or value == "else" { give back 0 - 2 }
+                    -- Bitwise forms (bible 1.16) are MIR's to type; two
+                    -- touching `>` are a shift, not two comparisons.
+                    if value == "&" or value == "^" or value == "~" or value == "<<" { give back 0 - 2 }
+                    if value == ">" and idx + 1 < end and v4_lex_token_syntax_value(stream_id, idx + 1) == ">" { give back 0 - 2 }
                     pilot level = v4_ty_closure_binary_level(value)
                     if level > 0 and previous >= 0 and v4_ty_closure_is_operand_end(stream_id, previous) and level <= best_level {
                         best = idx

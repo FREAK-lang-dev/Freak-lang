@@ -75,6 +75,8 @@ pilot v4_mir_unary_deref = "Deref"
 pilot v4_mir_unary_ptr_offset = "PtrOffset"
 pilot v4_mir_unary_ptr_cast = "PtrCast"
 pilot v4_mir_unary_num_convert = "NumConvert"
+-- `~x` on int (bible 1.16): two's complement over 64 bits.
+pilot v4_mir_unary_bit_not = "BitNot"
 -- A slot read from a temporary aggregate (a call result), which is not a
 -- place: Project's rhs is a ConstInt child holding the declared slot (shape
 -- fields in declaration order, tuple slots by number); ProjectIndex's rhs is
@@ -123,6 +125,13 @@ pilot v4_mir_bin_eq = "Eq"
 pilot v4_mir_bin_ne = "Ne"
 pilot v4_mir_bin_and = "And"
 pilot v4_mir_bin_or = "Or"
+-- Bitwise operators on int (bible 1.16). Shift counts use their low six
+-- bits and Shr keeps the sign, so no shift is undefined.
+pilot v4_mir_bin_bit_and = "BitAnd"
+pilot v4_mir_bin_bit_or = "BitOr"
+pilot v4_mir_bin_bit_xor = "BitXor"
+pilot v4_mir_bin_shl = "Shl"
+pilot v4_mir_bin_shr = "Shr"
 
 pilot v4_mir_place_local = "Local"
 pilot v4_mir_place_field = "Field"

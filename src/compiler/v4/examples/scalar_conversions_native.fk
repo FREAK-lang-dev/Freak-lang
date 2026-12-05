@@ -1,0 +1,45 @@
+-- Explicit scalar conversions (tier 4 row; V3's int <-> num cross
+-- conversions, bible 7.3): .to_num(), .to_int(), .to_uint() and .to_tiny()
+-- between int, uint, tiny and num, beside the existing .to_word(). Every
+-- conversion is checked: a value that does not fit traps. The argument count
+-- picks a trap run; check_v4.py's check_v4_native_scalar_conversions runs all.
+task halve(n: int) -> num {
+    give back n.to_num() / 2
+}
+
+task main() {
+    pilot n = 3
+    say n.to_num() / 2
+    say halve(7)
+    say (2 + 3).to_num() / 4
+    pilot x = 3.7
+    say x.to_int()
+    say (0 - 3.7).to_int()
+    say x.to_num()
+    say n.to_int() + 1
+    pilot u = 7u
+    say u.to_int() * 2
+    say u.to_num() / 2
+    pilot t = 200t
+    say t.to_int() + 100
+    say t.to_num() / 8
+    say 255.to_tiny().to_int()
+    say n.to_uint().to_int()
+    say n.to_word() + "!"
+    say x.to_word()
+    say true.to_word()
+    -- One argument traps uint, two trap tiny, three trap int.
+    pilot extra = process::args_count() - 1
+    if extra == 1 {
+        pilot negative = 0 - extra
+        say negative.to_uint().to_int()
+    }
+    if extra == 2 {
+        pilot wide = 254 + extra
+        say wide.to_tiny().to_int()
+    }
+    if extra == 3 {
+        pilot huge = 99999999999999999999.0
+        say huge.to_int()
+    }
+}

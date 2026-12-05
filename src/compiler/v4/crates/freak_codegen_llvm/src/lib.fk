@@ -2281,8 +2281,22 @@ task v4_codegen_llvm_binary_opcode(op: word, llvm_ty: word) -> word {
     if op == v4_mir_bin_ne { give back "icmp ne" }
     if op == v4_mir_bin_and { give back "and" }
     if op == v4_mir_bin_or { give back "or" }
+    if op == v4_mir_bin_bit_and { give back "and" }
+    if op == v4_mir_bin_bit_or { give back "or" }
+    if op == v4_mir_bin_bit_xor { give back "xor" }
+    if op == v4_mir_bin_shl { give back "shl" }
+    -- `>>` keeps the sign (bible 1.16).
+    if op == v4_mir_bin_shr { give back "ashr" }
     give back "add"
 }
+
+task v4_codegen_llvm_is_bitwise_binary_op(op: word) -> bool {
+    give back op == v4_mir_bin_bit_and or op == v4_mir_bin_bit_or or op == v4_mir_bin_bit_xor or op == v4_mir_bin_shl or op == v4_mir_bin_shr
+}
+
+-- Shift counts use their low six bits (bible 1.16: `1 << 65` is 2), so the
+-- count is masked before LLVM sees it and no shift is poison.
+pilot v4_codegen_llvm_shift_count_mask = "63"
 
 task v4_codegen_llvm_typed_binary_opcode(op: word, source_ty: word) -> word {
     pilot canonical = v4_ty_normalize_ffi_alias_type(source_ty)
@@ -2525,6 +2539,10 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
             give back target + " = call " + v4_codegen_llvm_numeric_helper_type(numeric_kind, true) + " @freak_v4_" + numeric_kind + "_" + helper_suffix + "(" + operand + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 0) + ", " + operand + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 1) + ")"
         }
         pilot op = v4_codegen_llvm_typed_binary_opcode(v4_mir_rvalue_op(mir_id, body_id, rvalue_id), source_ty)
+        if op == "shl" or op == "ashr" {
+            pilot count = "%shift.count." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
+            give back count + " = and i64 " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 1) + ", " + v4_codegen_llvm_shift_count_mask + "\n  " + target + " = " + op + " i64 " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 0) + ", " + count
+        }
         give back target + " = " + op + " " + v4_codegen_llvm_type(source_ty) + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 0) + ", " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 1)
     }
     if kind == v4_mir_rvalue_unary {
@@ -2533,6 +2551,9 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
         if v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_project or v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_project_index { give back v4_codegen_llvm_projection_instruction(mir_id, body_id, rvalue_id, target) }
         if v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_not {
             give back target + " = xor i1 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, operand) + ", true"
+        }
+        if v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_bit_not {
+            give back target + " = xor i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, operand) + ", -1"
         }
         if v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_ptr_is_null {
             give back target + " = icmp eq ptr " + v4_codegen_llvm_rvalue_value(mir_id, body_id, operand) + ", null"
@@ -4879,6 +4900,7 @@ task v4_codegen_llvm_native_c_width_error(mir_id: int, ty_id: int) -> word {
 }
 
 task v4_codegen_llvm_native_binary_op_supported(op: word) -> bool {
+    if v4_codegen_llvm_is_bitwise_binary_op(op) { give back true }
     give back op == v4_mir_bin_add or op == v4_mir_bin_sub or op == v4_mir_bin_mul or op == v4_mir_bin_div or op == v4_mir_bin_mod or op == v4_mir_bin_gt or op == v4_mir_bin_lt or op == v4_mir_bin_ge or op == v4_mir_bin_le or op == v4_mir_bin_eq or op == v4_mir_bin_ne or op == v4_mir_bin_and or op == v4_mir_bin_or
 }
 
@@ -5275,7 +5297,9 @@ task v4_codegen_llvm_native_rvalue_error(mir_id: int, body_id: int, rvalue_id: i
         if error == "" { error = v4_codegen_llvm_native_conversion_error(rhs_ty, operand_ty) }
         if error != "" { give back error }
         pilot arithmetic: bool = v4_codegen_llvm_checked_binary_suffix(op) != ""
-        if arithmetic {
+        if v4_codegen_llvm_is_bitwise_binary_op(op) {
+            if lhs_ty != v4_ty_int or rhs_ty != v4_ty_int or type_text != v4_ty_int { give back "native bitwise operators require int operands" }
+        } else if arithmetic {
             if v4_codegen_llvm_numeric_kind(operand_ty) == "" { give back "native arithmetic requires numeric operands" }
             if v4_codegen_llvm_numeric_kind(type_text) != v4_codegen_llvm_numeric_kind(operand_ty) or llvm_type != v4_codegen_llvm_type(operand_ty) { give back "invalid native arithmetic result type" }
         } else {
@@ -5286,8 +5310,19 @@ task v4_codegen_llvm_native_rvalue_error(mir_id: int, body_id: int, rvalue_id: i
     if kind == v4_mir_rvalue_unary {
         if op == v4_mir_unary_project or op == v4_mir_unary_project_index { give back v4_codegen_llvm_native_projection_error(mir_id, body_id, rvalue_id) }
         if op == v4_mir_unary_dyn_box and v4_codegen_llvm_active_owned_mir == mir_id { give back "" }
+        if op == v4_mir_unary_bit_not {
+            if v4_mir_rvalue_ty(mir_id, body_id, lhs) != v4_ty_int or type_text != v4_ty_int { give back "native bitwise operators require int operands" }
+            give back ""
+        }
         if op != v4_mir_unary_neg and op != v4_mir_unary_not and op != v4_mir_unary_ptr_is_null and op != v4_mir_unary_deref and op != v4_mir_unary_ptr_offset and op != v4_mir_unary_ptr_cast and op != v4_mir_unary_num_convert and not v4_codegen_llvm_is_raw_mem_op(op) { give back "unsupported native unary operator: " + op }
-        if op == v4_mir_unary_num_convert and (not v4_ty_is_float(v4_mir_rvalue_ty(mir_id, body_id, lhs)) or v4_codegen_llvm_numeric_kind(type_text) == "" or v4_codegen_llvm_numeric_kind(type_text) == "num") { give back "invalid native numeric conversion operand" }
+        if op == v4_mir_unary_num_convert {
+            -- An explicit scalar conversion (MIR's .to_int/.to_uint/.to_tiny/
+            -- .to_num): between two different numeric kinds, so it is
+            -- always one checked runtime helper (or a float widening).
+            pilot source_kind = v4_codegen_llvm_numeric_kind(v4_mir_rvalue_ty(mir_id, body_id, lhs))
+            pilot target_kind = v4_codegen_llvm_numeric_kind(type_text)
+            if source_kind == "" or target_kind == "" or v4_codegen_llvm_numeric_cast_opcode(v4_mir_rvalue_ty(mir_id, body_id, lhs), type_text) == "" { give back "invalid native numeric conversion operand" }
+        }
         if op == v4_mir_unary_neg {
             pilot operand_ty = v4_mir_rvalue_ty(mir_id, body_id, lhs)
             if v4_codegen_llvm_numeric_kind(operand_ty) == "" or type_text != operand_ty { give back "invalid native numeric negation operand" }
