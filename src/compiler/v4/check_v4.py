@@ -334,12 +334,16 @@ CRATE_BOUNDARY_REQUIRED = {
         ("Runtime MIR entry", "task v4_mir_transform_runtime(file_id: int, mir_id: int, borrow_id: int) -> word {"),
         ("Meiya result validation", "task v4_mir_transform_meiya_error(borrow_id: int, mir_id: int) -> word {"),
         ("drop plan publication", "v4_borrowck_publish_drop_plan(borrow, mir_id)"),
-        ("Runtime MIR cleanup edge sealing", "v4_mir_runtime_cleanup_edges_seal(mir_id)"),
+        ("Runtime MIR cleanup sealing", "v4_mir_runtime_seal(mir_id)"),
         ("Runtime MIR release", "task v4_mir_transform_release() -> void {"),
     ],
     "freak_codegen_llvm": [
         ("Runtime MIR handoff", "error = v4_mir_transform_runtime(file_id, mir_id, borrow_id)"),
         ("Runtime MIR cleanup edge lowering", "v4_mir_runtime_cleanup_edge_target("),
+        ("Runtime MIR return cleanup lowering", "v4_mir_runtime_return_cleanup_first("),
+        ("Runtime MIR statement cleanup lowering", "v4_mir_runtime_stmt_cleanup_first("),
+        ("Runtime MIR replacement cleanup lowering", "v4_mir_runtime_replace_cleanup_first("),
+        ("Runtime MIR default return cleanup lowering", "v4_mir_runtime_default_cleanup_first("),
         ("Runtime MIR release after bodies", "v4_mir_transform_release()"),
     ],
     "freak_macro_api": [
@@ -499,7 +503,14 @@ CRATE_BOUNDARY_FORBIDDEN = {
         ("resolve access", "v4_resolve_"),
         # A4: Runtime MIR consumers never ask Meiya; freak_mir_transform does.
         ("Meiya access", "v4_borrowck_"),
-        ("analysis drop edge access", "v4_mir_drop_site_edge_"),
+        # Codegen lowers Runtime MIR's sealed cleanup lists and ownership
+        # facts (v4_mir_runtime_*), never the analysis drop plan they come
+        # from. The Drop/DropIf/DropSlot mode names stay shared.
+        ("analysis drop site access", "v4_mir_drop_site_"),
+        ("analysis drop local access", "v4_mir_drop_local_"),
+        ("analysis drop move access", "v4_mir_drop_rvalue_"),
+        ("analysis drop row access", "v4_mir_drop_row_"),
+        ("analysis drop plan access", "v4_mir_drop_plan_"),
     ],
     # Architecture lane A4: the Runtime MIR stage reads Built MIR, Meiya and
     # TY facts. No syntax, HIR or Resolve, and no LLVM emission.
@@ -11003,12 +11014,17 @@ EXECUTABLE_SMOKES = [
         ],
     },
     {
-        "name": "Runtime MIR cleanup edges",
+        "name": "Runtime MIR cleanup edges and sites",
         "fixture": "runtime_mir_cleanup_edges_smoke.fk",
         "expect": [
             "cleanup-edges=ok",
             "cleanup-invalid-edge=ok",
             "cleanup-invalid-target=ok",
+            "cleanup-sites=ok",
+            "cleanup-first-stmt=ok",
+            "cleanup-return-site=ok",
+            "cleanup-replace-site=ok",
+            "cleanup-default-site=ok",
         ],
     },
     {

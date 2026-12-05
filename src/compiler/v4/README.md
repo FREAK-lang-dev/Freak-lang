@@ -190,12 +190,20 @@ monomorphization.
 
 **Transition.** The sealed drop plan (`v4_mir_drop_plan_*`) already carries
 the drop rows above for owned locals. `freak_mir_transform` owns the Meiya
-handoff and turns nonempty control-flow edges into Runtime MIR cleanup
-blocks. Each block contains an ordered list of `Drop` and `DropIf`
-statements and a `Goto` to the original successor. LLVM emits a block for
-each conditional cleanup arm and inlines cleanup on unconditional edges.
-Built MIR retains its original block and statement IDs. Returns, statement
-sites, and replacements still use the sealed drop plan during this transition.
+handoff and seals every cleanup site with `v4_mir_runtime_seal`. Nonempty
+control-flow edges become Runtime MIR cleanup blocks: an ordered list of
+`Drop` and `DropIf` statements and a `Goto` to the original successor. LLVM
+emits a block for each conditional cleanup arm and inlines cleanup on
+unconditional edges. Returns, statement boundaries, replacements and default
+returns become ordered cleanup lists, and the seal rejects a list that cannot
+run where it sits: statement cleanup on the first statement of a block,
+return cleanup off a `ReturnValue`, replacement cleanup off a store, and
+default-return cleanup on a block that does not return. Codegen reads these
+lists and the per-local ownership facts only through `v4_mir_runtime_*`
+accessors (`check_v4.py` rejects any `v4_mir_drop_` plan read in codegen).
+Built MIR retains its original block and statement IDs. Drop flag updates
+are still derived by codegen from those ownership facts (a store sets the
+flag, a whole move or a drop clears it) instead of explicit statements.
 
 `v4_scale_bench.py` reports `transform` at the `v4_mir_transform_runtime`
 call in the native build path, where it reuses the already measured Meiya

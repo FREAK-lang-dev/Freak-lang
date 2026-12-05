@@ -8429,6 +8429,7 @@ pilot v4_mir_drop_site_default = 5
 pilot v4_mir_drop_plan_mir = 0 - 1
 pilot v4_mir_drop_plan_sealed: bool = false
 pilot v4_mir_runtime_cleanup_edges_sealed: bool = false
+pilot v4_mir_runtime_sites_sealed: bool = false
 pilot v4_mir_drop_plan_failed = ""
 -- Two arrays hold the whole plan, so it costs two handles whatever the
 -- program size (codegen's admission contracts count handles). The table is
@@ -8456,6 +8457,7 @@ task v4_mir_drop_plan_release() -> void {
     v4_mir_drop_plan_mir = 0 - 1
     v4_mir_drop_plan_sealed = false
     v4_mir_runtime_cleanup_edges_sealed = false
+    v4_mir_runtime_sites_sealed = false
     v4_mir_drop_plan_failed = ""
 }
 
@@ -8695,6 +8697,130 @@ task v4_mir_runtime_cleanup_edge_first(mir_id: int, body_id: int, block_id: int,
     pilot cell = v4_mir_runtime_cleanup_edge_cell(mir_id, body_id, block_id, arm)
     if cell < 0 { give back 0 - 1 }
     give back word_to_int(array_get(v4_mir_drop_plan_table, cell))
+}
+
+-- Statement and exit cleanup lists. After the edges, the transform checks
+-- where every other site sits and seals it as a Runtime MIR cleanup list:
+-- drops before a statement (a scope exit between two statements of one
+-- block), at a replacement (after the new value, before its store;
+-- DropSlot rows release a store target's old value in place), at an
+-- explicit return (after the value, before `ret`) and at a block's default
+-- return. Each list keeps the plan's order (reverse declaration order).
+-- The plan already keeps DropSlot rows at stores. Returns "" or why a site
+-- cannot run where it sits.
+task v4_mir_runtime_sites_body_error(mir_id: int, body_id: int) -> word {
+    pilot stmt = 0
+    pilot stmts = v4_mir_body_stmt_count(mir_id, body_id)
+    repeat until stmt >= stmts {
+        pilot kind = v4_mir_stmt_kind(mir_id, body_id, stmt)
+        pilot stmt_block = v4_mir_stmt_block(mir_id, body_id, stmt)
+        if v4_mir_drop_site_first(mir_id, body_id, v4_mir_drop_site_before, stmt) >= 0 {
+            -- Codegen runs these between the statement and the one before it.
+            if stmt_block < 0 or v4_mir_block_first_stmt(mir_id, body_id, stmt_block) == stmt { give back "native Runtime MIR statement cleanup has no statement before it" }
+        }
+        if v4_mir_drop_site_first(mir_id, body_id, v4_mir_drop_site_return, stmt) >= 0 and kind != v4_mir_stmt_return { give back "native Runtime MIR return cleanup is not on a return" }
+        if v4_mir_drop_site_first(mir_id, body_id, v4_mir_drop_site_replace, stmt) >= 0 and kind != v4_mir_stmt_local and kind != v4_mir_stmt_assign { give back "native Runtime MIR replacement cleanup is not on a store" }
+        stmt += 1
+    }
+    pilot block = 0
+    pilot blocks = v4_mir_body_block_count(mir_id, body_id)
+    repeat until block >= blocks {
+        if v4_mir_drop_site_first(mir_id, body_id, v4_mir_drop_site_default, block) >= 0 and v4_mir_block_terminator(v4_mir_body_block(mir_id, body_id, block)) != v4_mir_term_return { give back "native Runtime MIR default return cleanup is not on a return" }
+        block += 1
+    }
+    give back ""
+}
+
+-- Seal every cleanup site of Runtime MIR: the control-flow edges, then the
+-- statement and exit lists. On failure nothing stays published.
+task v4_mir_runtime_seal(mir_id: int) -> word {
+    pilot error = v4_mir_runtime_cleanup_edges_seal(mir_id)
+    if error != "" { give back error }
+    if v4_mir_runtime_sites_sealed { give back "" }
+    pilot body = 0
+    repeat until body >= v4_mir_body_count(mir_id) {
+        error = v4_mir_runtime_sites_body_error(mir_id, body)
+        if error != "" {
+            v4_mir_drop_plan_release()
+            give back error
+        }
+        body += 1
+    }
+    v4_mir_runtime_sites_sealed = true
+    give back ""
+}
+
+task v4_mir_runtime_ready(mir_id: int) -> bool {
+    give back v4_mir_runtime_cleanup_edges_ready(mir_id) and v4_mir_runtime_sites_sealed
+}
+
+task v4_mir_runtime_site_first(mir_id: int, body_id: int, site: int, index: int) -> int {
+    if not v4_mir_runtime_ready(mir_id) { give back 0 - 1 }
+    give back v4_mir_drop_site_first(mir_id, body_id, site, index)
+}
+
+-- The first cleanup statement run before stmt_id, or -1.
+task v4_mir_runtime_stmt_cleanup_first(mir_id: int, body_id: int, stmt_id: int) -> int {
+    give back v4_mir_runtime_site_first(mir_id, body_id, v4_mir_drop_site_before, stmt_id)
+}
+
+-- The first cleanup statement of a store's replacement, or -1.
+task v4_mir_runtime_replace_cleanup_first(mir_id: int, body_id: int, stmt_id: int) -> int {
+    give back v4_mir_runtime_site_first(mir_id, body_id, v4_mir_drop_site_replace, stmt_id)
+}
+
+-- Whether a store releases its target slot's old value (a DropSlot).
+task v4_mir_runtime_replace_drops_slot(mir_id: int, body_id: int, stmt_id: int) -> bool {
+    pilot row = v4_mir_runtime_replace_cleanup_first(mir_id, body_id, stmt_id)
+    repeat until row < 0 {
+        if v4_mir_drop_row_mode(row) == v4_mir_drop_mode_slot { give back true }
+        row = v4_mir_drop_row_next(row)
+    }
+    give back false
+}
+
+-- The first cleanup statement of an explicit return, or -1.
+task v4_mir_runtime_return_cleanup_first(mir_id: int, body_id: int, stmt_id: int) -> int {
+    give back v4_mir_runtime_site_first(mir_id, body_id, v4_mir_drop_site_return, stmt_id)
+}
+
+-- The first cleanup statement of a block's default return, or -1.
+task v4_mir_runtime_default_cleanup_first(mir_id: int, body_id: int, block_id: int) -> int {
+    give back v4_mir_runtime_site_first(mir_id, body_id, v4_mir_drop_site_default, block_id)
+}
+
+-- A cleanup statement: the next one in its list, the local it drops and its
+-- mode (Drop, DropIf or DropSlot).
+task v4_mir_runtime_cleanup_next(row: int) -> int {
+    give back v4_mir_drop_row_next(row)
+}
+
+task v4_mir_runtime_cleanup_local(row: int) -> int {
+    give back v4_mir_drop_row_local(row)
+}
+
+task v4_mir_runtime_cleanup_mode(row: int) -> word {
+    give back v4_mir_drop_row_mode(row)
+}
+
+-- Ownership facts Runtime MIR carries per local and per operand: which
+-- locals own a value, which carry a drop flag (set by every store, cleared
+-- by every whole move and every drop), and what each operand moves.
+task v4_mir_runtime_local_owned(mir_id: int, body_id: int, local_id: int) -> bool {
+    give back v4_mir_runtime_ready(mir_id) and v4_mir_drop_local_owned(mir_id, body_id, local_id)
+}
+
+task v4_mir_runtime_local_has_flag(mir_id: int, body_id: int, local_id: int) -> bool {
+    give back v4_mir_runtime_ready(mir_id) and v4_mir_drop_local_flag(mir_id, body_id, local_id)
+}
+
+task v4_mir_runtime_rvalue_moved_local(mir_id: int, body_id: int, rvalue_id: int) -> int {
+    if not v4_mir_runtime_ready(mir_id) { give back 0 - 1 }
+    give back v4_mir_drop_rvalue_moved_local(mir_id, body_id, rvalue_id)
+}
+
+task v4_mir_runtime_rvalue_moves_part(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    give back v4_mir_runtime_ready(mir_id) and v4_mir_drop_rvalue_is_partial(mir_id, body_id, rvalue_id)
 }
 
 task v4_mir_drop_local_owned(mir_id: int, body_id: int, local_id: int) -> bool {

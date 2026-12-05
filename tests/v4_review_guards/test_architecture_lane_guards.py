@@ -273,7 +273,33 @@ class ArchitectureLaneGuards(unittest.TestCase):
             "freak_codegen_llvm",
             lambda text: text + "\npilot v4_arch_lane_probe = v4_mir_drop_site_edge_true\n",
         )
-        self.assertIn("boundary violation: freak_codegen_llvm owns analysis drop edge access", found)
+        self.assertIn("boundary violation: freak_codegen_llvm owns analysis drop site access", found)
+
+    def test_codegen_cannot_read_the_analysis_drop_plan(self):
+        probes = {
+            "analysis drop site access": "v4_mir_drop_site_first(mir_id, 0, 2, 0)",
+            "analysis drop local access": "v4_mir_drop_local_flag(mir_id, 0, 0)",
+            "analysis drop move access": "v4_mir_drop_rvalue_moved_local(mir_id, 0, 0)",
+            "analysis drop row access": "v4_mir_drop_row_next(0)",
+            "analysis drop plan access": "v4_mir_drop_plan_ready(mir_id)",
+        }
+        for label, call in probes.items():
+            with self.subTest(label=label):
+                found = self.boundary_violations(
+                    "freak_codegen_llvm",
+                    lambda text, call=call: text + f"\ntask v4_arch_lane_probe(mir_id: int) -> int {{\n    say {call}\n    give back 0\n}}\n",
+                )
+                self.assertIn(f"boundary violation: freak_codegen_llvm owns {label}", found)
+
+    def test_codegen_lowers_runtime_cleanup_lists(self):
+        for needle in ("v4_mir_runtime_return_cleanup_first(", "v4_mir_runtime_stmt_cleanup_first(",
+                       "v4_mir_runtime_replace_cleanup_first(", "v4_mir_runtime_default_cleanup_first("):
+            self.assertIn(needle, self.codegen)
+        found = self.boundary_violations(
+            "freak_codegen_llvm",
+            lambda text: text.replace("v4_mir_runtime_return_cleanup_first(", "v4_arch_lane_return_first("),
+        )
+        self.assertIn("boundary missing: freak_codegen_llvm Runtime MIR return cleanup lowering", found)
 
     def test_transform_llvm_emission_is_rejected(self):
         found = self.boundary_violations(
