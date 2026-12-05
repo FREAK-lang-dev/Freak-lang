@@ -775,6 +775,10 @@ task cockpit_ui_focus_input(widget_id: int) -> void {
     cockpit_ui_caret = 0 - 1
 }
 
+-- The id the most recent widget took this frame (-1 before any widget).
+-- Hosts that wrap a widget read it right after the call to ask about focus.
+task cockpit_ui_last_widget() -> int { give back cockpit_ui_widget_counter - 1 }
+
 task cockpit_ui_input_is_focused(widget_id: int) -> bool {
     give back cockpit_ui_focused_input == widget_id
 }
