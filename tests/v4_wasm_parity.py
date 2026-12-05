@@ -306,8 +306,8 @@ GENERATED_SOURCES = {
 # EIO 29, ENOENT 44, ENOTCAPABLE 76). {dir} is the fixture directory.
 PAL_PROBE = V4_ROOT / "wasm" / "pal_probe.c"
 PAL_PROBE_ENV = ("FREAK_PROBE=hai", "FREAK_PROBE_EMPTY=")
-PAL_PROBE_EXPECTED = """env FREAK_PROBE: hai
-env FREAK_PROBE_EMPTY: 
+PAL_PROBE_EXPECTED = """env FREAK_PROBE: "hai"
+env FREAK_PROBE_EMPTY: ""
 env FREAK_PROBE_MISSING: (unset)
 env FREAK_PROBE=: (unset)
 env FREAK_PROB: (unset)
