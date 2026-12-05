@@ -54,7 +54,13 @@ EXPECTED = {
     "c_words_native.fk": ("count_l=3\ngreeting=hello world\nlengths=11006\nscalars=5\nlead_bytes=1\nbyte_3=195\nnul_len=3\n"
                           "nul_count=1\nsame_storage=yes\ncopy_storage=no\ncopy_bytes=yes\nother_bytes=no\nempty_len=11\n"
                           "callsign_k=1 rank=2\nsquad_a=1\nchecksum_total=100320\nchecksum=3582672807\nmoved=Valkyrie\nshort_len=-11\n"),
+    "parity_blockers_native.fk": ("Takeru\npilot Takeru rate 2.5\n3\nTakeru\n13\n5\nhi there\nTakeru?\n8\na!\nb!\nb\n1\n15\n"
+                                  "Meiya!\nlog+\n48\n"),
+    "bootstrap_roots_native.fk": ("12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n"
+                                  "177\n17\n8\nlog!\n"),
 }
+# V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
+BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk"}
 
 # Programs that lend words to C link their real C helpers from examples/.
 C_HELPERS = {
@@ -100,7 +106,8 @@ def main() -> int:
             directory = Path(temporary)
             for name, expected in EXPECTED.items():
                 source = checks.V4_ROOT / "examples" / name
-                module = build.emit_module(compiler, source, target)
+                module = build.emit_module(compiler, source, target,
+                                           root_mode="bootstrap" if name in BOOTSTRAP_ROOT else "strict")
                 llvm_path = directory / (name + ".ll")
                 llvm_path.write_bytes(module.encode("utf-8"))
                 binary = directory / (name + (".exe" if os.name == "nt" else ".native"))
