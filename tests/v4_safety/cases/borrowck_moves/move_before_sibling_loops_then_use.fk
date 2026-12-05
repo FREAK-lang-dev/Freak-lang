@@ -1,0 +1,17 @@
+-- A move before two loops still blocks a use inside the second loop.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya carries that partial move across the CFG
+
+task take(w: word) -> void { say w }
+task main() -> int {
+    pilot w = "a"
+    take(w)
+    repeat 2 times {
+        say "b"
+    }
+    repeat 2 times {
+        say w
+    }
+    give back 0
+}
