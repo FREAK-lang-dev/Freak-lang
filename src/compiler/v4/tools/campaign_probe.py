@@ -35,6 +35,7 @@ CRATE_ORDER = (
     "freak_arena",
     "freak_intern",
     "freak_session",
+    "freak_target",
     "freak_lex",
     "freak_parse",
     "freak_expand",
