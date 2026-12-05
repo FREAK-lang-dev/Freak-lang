@@ -73,8 +73,8 @@ extern task freak_ib2_ret_typed(type_name: word, value: word) -> int
 extern task freak_ib2_r2f_available() -> int
 extern task freak_ib2_r2f_open() -> int
 extern task freak_ib2_r2f_begin_export(symbol: word, params: word) -> int
-extern task freak_ib2_r2f_finish(output: word, target_spec: word, optimization: int) -> int
-extern task freak_ib2_emit_text_word(input: word, output: word, target_spec: word, optimization: int) -> int
+extern task freak_ib2_r2f_finish(sink: int, target_spec: word, optimization: int) -> int
+extern task freak_ib2_emit_text_word(input: word, sink: int, target_spec: word, optimization: int) -> int
 
 task llvm_emit(s: word) -> void {
     if llvm_builder_active {
@@ -4496,14 +4496,18 @@ task r2f_llvm_text() -> word {
     give back word_builder::finish(output)
 }
 
-task r2f_emit_llvm_module() -> void {
+-- Standalone textual IR for the staging writer, which publishes it through
+-- the held staging-directory handle rather than a path.
+task r2f_llvm_module_text() -> word {
     if not r2f_module_checked or llvm_builder_active { process::exit(1) }
-    fs::write(out_file, r2f_llvm_text())
+    give back r2f_llvm_text()
 }
 
 -- The in-process native branch never enters the text sink, never opens a
 -- shadow IR file, and never invokes the parser or general application fallback.
-task r2f_emit_llvm_object(output: word, object_route: word, optimization: int) -> bool {
+-- The bridge fills `sink` (which must be empty) with the ELF object; the
+-- staging writer publishes it relative to the held staging directory.
+task r2f_emit_llvm_object(sink: int, object_route: word, optimization: int) -> bool {
     if not runtime_library_mode or not r2f_module_checked or llvm_builder_active { give back false }
     if freak_ib2_r2f_available() == 0 {
         say "Error: standalone embedded LLVM is unavailable in this compiler build"
@@ -4512,10 +4516,10 @@ task r2f_emit_llvm_object(output: word, object_route: word, optimization: int) -
     pilot target_spec = "x86_64-unknown-linux-gnu;x86-64;;pic"
     pilot status = 0
     if object_route == "embedded-text" {
-        status = freak_ib2_emit_text_word(r2f_llvm_text(), output, target_spec, optimization)
+        status = freak_ib2_emit_text_word(r2f_llvm_text(), sink, target_spec, optimization)
     } else if object_route == "native-irbuilder" and freak_ib2_r2f_open() == 1 {
         r2f_lower_llvm_module(0, true)
-        status = freak_ib2_r2f_finish(output, target_spec, optimization)
+        status = freak_ib2_r2f_finish(sink, target_spec, optimization)
     }
     if status != 1 {
         say "Error: standalone LLVM object emission failed: " + freak_ib2_error()
@@ -4525,10 +4529,8 @@ task r2f_emit_llvm_object(output: word, object_route: word, optimization: int) -
 }
 
 task emit_llvm_program() -> bool {
-    if runtime_library_mode {
-        r2f_emit_llvm_module()
-        give back true
-    }
+    -- Standalone output is published only by r2f_stage_publish.
+    if runtime_library_mode { give back false }
     pilot writes_text = not llvm_builder_active or llvm_builder_shadow_text
     if writes_text and not emit_open() { give back false }
     temp_reg_counter = 0

@@ -28,9 +28,7 @@ static void ib2_object_diagnostic(LLVMDiagnosticInfoRef diagnostic, void *opaque
     if (text) LLVMDisposeMessage(text);
 }
 
-/* Emit to a private intermediate and publish a complete file without replacing
- * an existing path. The caller owns staging, cleanup and crash recovery. */
-static int ib2_write_object(const char *path, LLVMMemoryBufferRef bytes, const char *route) {
+static int ib2_object_bytes_valid(LLVMMemoryBufferRef bytes, const char *route) {
     const unsigned char expected_elf_prefix[] = {
         0x7f, 'E', 'L', 'F', 2, 1, 1  /* ELF64, little endian, v1 */
     };
@@ -42,6 +40,34 @@ static int ib2_write_object(const char *path, LLVMMemoryBufferRef bytes, const c
         ib2_fail("%s: expected a native ELF64 x86-64 relocatable object", route);
         return 0;
     }
+    return 1;
+}
+
+/* Hand the complete object to the caller's empty buffer. The standalone
+ * compiler then writes it through its held staging-directory handle, so no
+ * pathname inside the stage is ever resolved here. */
+static int ib2_buffer_object(freak_byte_buffer_handle sink, LLVMMemoryBufferRef bytes, const char *route) {
+    if (!ib2_object_bytes_valid(bytes, route)) return 0;
+    if (freak_byte_buffer_length(sink) != 0) {
+        ib2_fail("%s: object buffer must start empty", route);
+        return 0;
+    }
+    size_t size = LLVMGetBufferSize(bytes);
+    freak_word view = { LLVMGetBufferStart(bytes), size, size, false };
+    freak_byte_buffer_write_word(sink, view);
+    if (freak_byte_buffer_length(sink) != (int64_t)size) {
+        ib2_fail("%s: cannot buffer the complete object", route);
+        return 0;
+    }
+    return 1;
+}
+
+/* Emit to a private intermediate and publish a complete file without replacing
+ * an existing path. The caller owns staging, cleanup and crash recovery. */
+static int ib2_write_object(const char *path, LLVMMemoryBufferRef bytes, const char *route) {
+    if (!ib2_object_bytes_valid(bytes, route)) return 0;
+    const char *data = LLVMGetBufferStart(bytes);
+    size_t size = LLVMGetBufferSize(bytes);
 
     static const char suffix[] = ".emit.XXXXXX";
     size_t path_len = strlen(path);
@@ -86,8 +112,11 @@ static int ib2_write_object(const char *path, LLVMMemoryBufferRef bytes, const c
 }
 
 /* Pin the same target, PIC policy, optimizer and object writer for both
- * producers. This entry point never consults host CPU features or a driver. */
+ * producers. This entry point never consults host CPU features or a driver.
+ * A sink of 0 publishes to `output`; otherwise the object goes to that
+ * ByteBuffer and `output` is ignored. Live ByteBuffer handles are never 0. */
 static int ib2_emit_qualified_object(LLVMModuleRef module, freak_word output,
+                                     freak_byte_buffer_handle sink,
                                      freak_word target_spec, int64_t optimization,
                                      const char *route) {
     if (optimization != 0 && optimization != 2 && optimization != 3) {
@@ -98,12 +127,12 @@ static int ib2_emit_qualified_object(LLVMModuleRef module, freak_word output,
         ib2_fail("%s: unsupported target descriptor", route);
         return 0;
     }
-    if (!ib2_object_path_valid(output)) {
+    if (!sink && !ib2_object_path_valid(output)) {
         ib2_fail("%s: output path must be nonempty and NUL-free", route);
         return 0;
     }
 
-    const char *out_path = ib2_cstr(output);
+    const char *out_path = sink ? NULL : ib2_cstr(output);
     LLVMTargetMachineRef machine = NULL;
     LLVMTargetDataRef layout = NULL;
     LLVMMemoryBufferRef object = NULL;
@@ -181,7 +210,7 @@ static int ib2_emit_qualified_object(LLVMModuleRef module, freak_word output,
         goto done;
     }
     if (ib2.error[0]) goto done;
-    ok = ib2_write_object(out_path, object, route);
+    ok = sink ? ib2_buffer_object(sink, object, route) : ib2_write_object(out_path, object, route);
 
 done:
     if (message) LLVMDisposeMessage(message);
@@ -193,6 +222,7 @@ done:
 }
 
 static int ib2_parse_text_object(LLVMMemoryBufferRef ir, freak_word output,
+                                 freak_byte_buffer_handle sink,
                                  freak_word target_spec, int64_t optimization) {
     static const char emitter_marker[] = "; FREAK LLVM IR Generator (v3)\n";
     /* Reject bitcode and obvious accidental misuse; the marker is not a
@@ -211,7 +241,7 @@ static int ib2_parse_text_object(LLVMMemoryBufferRef ir, freak_word output,
     if (LLVMParseIRInContext2(context, ir, &module, &message)) {
         ib2_fail("%s: parse failed: %s", text_route, message ? message : "no detail");
     } else if (!ib2.error[0]) {
-        ok = ib2_emit_qualified_object(module, output, target_spec, optimization, text_route);
+        ok = ib2_emit_qualified_object(module, output, sink, target_spec, optimization, text_route);
     }
     if (message) LLVMDisposeMessage(message);
     if (module) LLVMDisposeModule(module);
@@ -241,12 +271,13 @@ int64_t freak_ib2_emit_text_object(freak_word input, freak_word output,
         if (message) LLVMDisposeMessage(message);
         return 0;
     }
-    int ok = ib2_parse_text_object(ir, output, target_spec, optimization);
+    int ok = ib2_parse_text_object(ir, output, 0, target_spec, optimization);
     LLVMDisposeMemoryBuffer(ir);
     return ok;
 }
 
-int64_t freak_ib2_emit_text_word(freak_word input, freak_word output,
+/* Standalone: the object lands in `sink`, never at a path. */
+int64_t freak_ib2_emit_text_word(freak_word input, freak_byte_buffer_handle sink,
                                 freak_word target_spec, int64_t optimization) {
     if (!ib2_text_begin()) return 0;
     if (!input.data || !input.length || memchr(input.data, 0, input.length)) {
@@ -255,7 +286,8 @@ int64_t freak_ib2_emit_text_word(freak_word input, freak_word output,
     }
     LLVMMemoryBufferRef ir =
         LLVMCreateMemoryBufferWithMemoryRangeCopy(input.data, input.length, standalone_source);
-    int ok = ib2_parse_text_object(ir, output, target_spec, optimization);
+    int ok = sink ? ib2_parse_text_object(ir, freak_word_lit(""), sink, target_spec, optimization) : 0;
+    if (!sink) ib2_fail("%s: missing object buffer", text_route);
     LLVMDisposeMemoryBuffer(ir);
     return ok;
 }
@@ -277,10 +309,12 @@ int64_t freak_ib2_r2f_begin_export(freak_word symbol, freak_word params) {
     return ib2_begin_function_typed(symbol, freak_word_lit("i64"), params, LLVMExternalLinkage);
 }
 
-int64_t freak_ib2_r2f_finish(freak_word output, freak_word target_spec, int64_t optimization) {
+int64_t freak_ib2_r2f_finish(freak_byte_buffer_handle sink, freak_word target_spec, int64_t optimization) {
     int ok = 0;
-    if (!ib2_failed() && ib2.standalone && ib2.function == NULL) {
-        ok = ib2_emit_qualified_object(ib2.module, output, target_spec, optimization, native_route);
+    if (!sink) {
+        ib2_fail("%s: missing object buffer", native_route);
+    } else if (!ib2_failed() && ib2.standalone && ib2.function == NULL) {
+        ok = ib2_emit_qualified_object(ib2.module, freak_word_lit(""), sink, target_spec, optimization, native_route);
     } else {
         ib2_fail("%s: expected a completed standalone module", native_route);
     }

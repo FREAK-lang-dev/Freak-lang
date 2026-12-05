@@ -2780,7 +2780,9 @@ task r2f_c_expr(eid: int, params: word) -> word {
     give back "(" + left + " " + value + " " + right + ")"
 }
 
-task r2f_emit_c_module() -> void {
+-- Standalone C for the staging writer, which publishes it through the held
+-- staging-directory handle rather than a path.
+task r2f_c_module_text() -> word {
     if not r2f_module_checked { process::exit(1) }
     pilot text = "#include <stdint.h>\n\n"
     pilot i = 0
@@ -2801,14 +2803,12 @@ task r2f_emit_c_module() -> void {
         }
         i += 1
     }
-    fs::write(out_file, text)
+    give back text
 }
 
 task emit_c_program() -> bool {
-    if runtime_library_mode {
-        r2f_emit_c_module()
-        give back true
-    }
+    -- Standalone output is published only by r2f_stage_publish.
+    if runtime_library_mode { give back false }
     if not emit_open() { give back false }
     array_release(emt_c_word_observer_states)
     emt_c_word_observer_states = array_new()
@@ -2959,35 +2959,60 @@ task r2f_stage_problem(ticket: int, message: word) -> int {
     give back 1
 }
 
+-- Raw runtime byte buffers: the stage-0 seed compiler predates ByteBuffer
+-- syntax, so the compiler sources hold buffer handles as plain ints.
+extern task freak_byte_buffer_new() -> int
+extern task freak_byte_buffer_write_word(buffer: int, text: word) -> void
+extern task freak_byte_buffer_length(buffer: int) -> int
+extern task freak_byte_buffer_release(buffer: int) -> void
+extern task freak_fs_write_relative_bytes_checked(root: int, relative: word, buffer: int) -> int
+
+task r2f_stage_write(staged: int, name: word, bytes: int, what: word) -> bool {
+    pilot written = freak_fs_write_relative_bytes_checked(staged, name, bytes)
+    if not fs::result_ok(written) {
+        r2f_stage_problem(written, "cannot write " + what + " into owned staging")
+        give back false
+    }
+    fs::result_release(written)
+    give back true
+}
+
 task r2f_stage_publish(parent: int, directory: word, code_name: word, object_route: word, optimization: int) -> int {
     pilot staged = fs::temp_dir_ticket(parent, "freak-r2f-stage-")
     if not fs::result_ok(staged) {
         give back r2f_stage_problem(staged, "cannot create owned standalone staging")
     }
-    pilot path: word = fs::result_word(staged)
+    -- Every artifact is written relative to the held staging handle, so a
+    -- substituted staging pathname can never redirect a write.
     pilot code_ok = true
     if code_name != "" {
-        out_file = path + "/" + code_name
+        pilot code = freak_byte_buffer_new()
         if object_route != "" {
-            code_ok = r2f_emit_llvm_object(out_file, object_route, optimization)
+            code_ok = r2f_emit_llvm_object(code, object_route, optimization)
+        } else if emit_target == "llvm" {
+            freak_byte_buffer_write_word(code, r2f_llvm_module_text())
         } else {
-            if emit_target == "llvm" { emit_llvm_program() }
-            else {
-                fs::write(out_file, "")
-                emit_c_program()
-            }
-            code_ok = fs::read(out_file) != ""
-            if not code_ok { say "Error: standalone runtime output could not be emitted" }
+            freak_byte_buffer_write_word(code, r2f_c_module_text())
         }
+        if code_ok and freak_byte_buffer_length(code) == 0 {
+            code_ok = false
+            say "Error: standalone runtime output could not be emitted"
+        }
+        if code_ok { code_ok = r2f_stage_write(staged, code_name, code, "standalone runtime output") }
+        freak_byte_buffer_release(code)
     }
     pilot success = false
     if code_ok {
-        if r2f_emit_abi_sidecar(path + "/abi") {
+        pilot facts = freak_byte_buffer_new()
+        freak_byte_buffer_write_word(facts, r2f_abi_facts())
+        pilot facts_ok = r2f_stage_write(staged, "abi", facts, "standalone runtime ABI facts")
+        freak_byte_buffer_release(facts)
+        if facts_ok {
             pilot publication = fs::publish_temp_dir_checked(staged, parent, directory)
             success = fs::result_ok(publication)
             if not success { r2f_stage_problem(publication, "cannot publish standalone stage without replacement") }
             else { fs::result_release(publication) }
-        } else { say "Error: standalone runtime ABI facts could not be emitted" }
+        }
     }
     if not success {
         pilot cleanup = fs::remove_temp_dir_checked(staged)

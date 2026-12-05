@@ -2,7 +2,6 @@
 """Exercise both standalone LLVM object routes through the actual compiler stage."""
 
 import argparse
-import os
 from pathlib import Path
 import platform
 import shutil
