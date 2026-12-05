@@ -1,15 +1,15 @@
--- Module scopes share one namespace in V4 for now: two modules may not
--- declare one name.
+-- Tasks have module scopes, but types, constants and globals still share
+-- one namespace in V4: two modules may not declare one shape.
 -- bible: 17.4
 -- expect: reject resolve
--- error: item declared in two modules|'squad_bonus' is also declared in the entry module
+-- error: item declared in two modules|'Unit' is also declared in the entry module
 
 use mods::squad::{lead}
 
-task squad_bonus(n: int) -> int {
-    give back n
+shape Unit {
+    hp: int
 }
 
 task main() -> int {
-    give back squad_bonus(1)
+    give back 0
 }
