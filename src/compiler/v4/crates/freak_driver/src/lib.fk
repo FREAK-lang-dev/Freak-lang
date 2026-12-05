@@ -1141,10 +1141,10 @@ task v4_module_graph_find_project(entry_dir: word) -> word {
 }
 
 -- Load the unit rooted at `root` once; "" alias is the entry's project.
-task v4_module_graph_unit_for(alias: word, root: word) -> int {
+task v4_module_graph_unit_for(unit_alias: word, root: word) -> int {
     pilot existing = v4_package_find_root(root)
     if existing >= 0 { give back existing }
-    pilot unit = v4_package_add(alias, root)
+    pilot unit = v4_package_add(unit_alias, root)
     if v4_module_graph_read(root + "/hangar.toml") {
         v4_module_graph_load_manifest(unit, v4_module_graph_read_text)
     }
@@ -1164,7 +1164,7 @@ task v4_module_graph_alias_of(name: word) -> word {
 }
 
 -- The [dependencies] key of `unit` that imports as `alias`, or "".
-task v4_module_graph_dependency_key(unit: int, alias: word) -> word {
+task v4_module_graph_dependency_key(unit: int, dep_alias: word) -> word {
     pilot prefix = word_from_int(unit) + "#dependencies."
     pilot idx = 0
     repeat until idx >= array_len(v4_module_graph_manifest_keys) {
@@ -1173,7 +1173,7 @@ task v4_module_graph_dependency_key(unit: int, alias: word) -> word {
             pilot rest = v4_slice(key, prefix.length(), key.length())
             pilot dot = v4_module_graph_index_of(rest, ".")
             if dot >= 0 { rest = v4_slice(rest, 0, dot) }
-            if v4_module_graph_alias_of(rest) == alias { give back rest }
+            if v4_module_graph_alias_of(rest) == dep_alias { give back rest }
         }
         idx += 1
     }
@@ -1181,7 +1181,7 @@ task v4_module_graph_dependency_key(unit: int, alias: word) -> word {
 }
 
 -- The unit a dependency of `unit` names, or -1 with a diagnostic.
-task v4_module_graph_dependency(unit: int, alias: word, key: word, span: word) -> int {
+task v4_module_graph_dependency(unit: int, dep_alias: word, key: word, span: word) -> int {
     pilot path = v4_module_graph_fact(unit, "dependencies." + key + ".path")
     pilot root = ""
     if path != "" {
@@ -1195,7 +1195,7 @@ task v4_module_graph_dependency(unit: int, alias: word, key: word, span: word) -
         v4_module_graph_add_diag(span, "dependency package not found", help)
         give back 0 - 1
     }
-    give back v4_module_graph_unit_for(alias, root)
+    give back v4_module_graph_unit_for(dep_alias, root)
 }
 
 -- A module of `unit` by its [modules] name: its row, joined on first sight.

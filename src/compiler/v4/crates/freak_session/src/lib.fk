@@ -291,9 +291,9 @@ task v4_package_count() -> int {
     give back array_len(v4_package_aliases)
 }
 
-task v4_package_add(alias: word, root: word) -> int {
+task v4_package_add(unit_alias: word, root: word) -> int {
     if v4_module_ready == 0 { v4_module_reset() }
-    array_push(v4_package_aliases, alias)
+    array_push(v4_package_aliases, unit_alias)
     array_push(v4_package_roots, root)
     give back array_len(v4_package_aliases) - 1
 }
