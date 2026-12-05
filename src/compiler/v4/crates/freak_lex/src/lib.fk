@@ -577,6 +577,20 @@ task v4_lex_keyword_name_help(kw: word) -> word {
     give back "rename it, for example '" + kw + "_' or a longer name"
 }
 
+-- `done` closes a block when only spaces or tabs precede it on its line
+-- (the first line of a whole file counts; a stream lexed at an offset, such
+-- as an interpolation body, has no line start of its own).
+task v4_lex_done_closes_block(text: word, start_pos: int, base: int) -> bool {
+    pilot at = start_pos - 1
+    repeat until at < 0 {
+        pilot ch = v4_lex_char_at(text, at)
+        if v4_lex_is_newline(ch) { give back true }
+        if not v4_lex_is_horizontal_space(ch) { give back false }
+        at -= 1
+    }
+    give back base == 0
+}
+
 task v4_lex_is_keyword_word(text_word: word) -> bool {
     give back v4_lex_canonical_keyword_word(text_word) != ""
 }
@@ -658,6 +672,148 @@ task v4_lex_text(file_id: int, text: word) -> int {
 -- by base, so diagnostics and offset lookups land on the original source.
 -- MIR lexes a string's {expr} interpolation body this way.
 task v4_lex_text_at(file_id: int, text: word, base: int) -> int {
+    if not v4_lex_text_has_line_start_done(text, base) {
+        give back v4_lex_text_pass(file_id, text, base, "")
+    }
+    -- Bible 1.2: a block header line without `{` opens a block that a
+    -- `done` closes. A first pass finds those headers; the second lexes
+    -- the text again with a `{` (empty span) at the end of each one.
+    pilot scratch = v4_lex_text_pass(file_id, text, base, "")
+    pilot opens = v4_lex_done_header_opens(scratch, text, base)
+    if opens == "" { give back scratch }
+    give back v4_lex_text_pass(file_id, text, base, opens)
+}
+
+-- First index of needle (any length) in text at or after from, or -1.
+-- (v4_index_of_from compares one character.)
+task v4_lex_text_find(text: word, needle: word, from: int) -> int {
+    pilot width = needle.length()
+    if width == 0 { give back 0 - 1 }
+    pilot last = text.length() - width
+    pilot lead = needle.char_at(0)
+    pilot at = from
+    if at < 0 { at = 0 }
+    repeat until at > last {
+        at = v4_index_of_from(text, lead, at)
+        if at < 0 or at > last { give back 0 - 1 }
+        if v4_slice(text, at, at + width) == needle { give back at }
+        at += 1
+    }
+    give back 0 - 1
+}
+
+-- Cheap test before the header pass: does any `done` start its line?
+task v4_lex_text_has_line_start_done(text: word, base: int) -> bool {
+    pilot at = v4_lex_text_find(text, "done", 0)
+    repeat until at < 0 {
+        if not v4_lex_is_ident_continue(v4_lex_char_at(text, at + 4)) and (at == 0 or not v4_lex_is_ident_continue(v4_lex_char_at(text, at - 1))) and v4_lex_done_closes_block(text, at, base) {
+            give back true
+        }
+        at = v4_lex_text_find(text, "done", at + 4)
+    }
+    give back false
+}
+
+-- A line starting with one of these words (after any closing braces) and
+-- holding no `{` is a block header when a `done` closes it.
+task v4_lex_is_block_header_word(value: word) -> bool {
+    give back value == "task" or value == "if" or value == "else" or value == "repeat" or value == "while" or value == "when" or value == "training" or value == "eventually" or value == "isekai" or value == "shape" or value == "impl" or value == "doctrine" or value == "route" or value == "check" or value == "trust" or value == "each" or value == "deus_ex_machina"
+}
+
+task v4_lex_text_indent_at(text: word, line_start: int) -> int {
+    pilot at = line_start
+    repeat until not v4_lex_is_horizontal_space(v4_lex_char_at(text, at)) { at += 1 }
+    give back at - line_start
+}
+
+-- Walk the scratch tokens with a stack of open blocks: "E:<indent>" for an
+-- explicit `{`, "C:<indent>:<offset>" for a header line without one (offset:
+-- its newline). A `}` closes the innermost explicit block and forgets the
+-- headers above it. A line-start `done` (lexed as `}` over the word done)
+-- closes the innermost header at its own indentation, or else the innermost
+-- explicit block; headers at another indentation above it were not blocks.
+-- Answer ",offset," for every header a done closed.
+task v4_lex_done_header_opens(stream_id: int, text: word, base: int) -> word {
+    pilot stack = array_new()
+    if stack < 0 { give back "" }
+    pilot top = 0
+    pilot opens = ","
+    pilot count = v4_lex_token_count(stream_id)
+    pilot idx = 0
+    pilot line_start = 0
+    pilot line_head = ""
+    pilot line_has_open = false
+    pilot line_has_arrow = false
+    pilot depth = 0
+    pilot seen_code = false
+    repeat until idx >= count {
+        pilot kind = v4_lex_token_type(stream_id, idx)
+        pilot value = v4_lex_token_value(stream_id, idx)
+        pilot span = v4_lex_token_span(stream_id, idx)
+        pilot local_start = v4_span_start(span) - base
+        pilot entry = ""
+        if kind == v4_tok_trivia and value == "\n" {
+            if line_head != "" and line_head != "for" and not line_has_open and not line_has_arrow and depth == 0 {
+                entry = "C:" + word_from_int(v4_lex_text_indent_at(text, line_start)) + ":" + word_from_int(local_start)
+            }
+            line_start = local_start + 1
+            line_head = ""
+            line_has_open = false
+            line_has_arrow = false
+            seen_code = false
+        } else if kind != v4_tok_trivia and kind != v4_tok_eof {
+            pilot indent = v4_lex_text_indent_at(text, line_start)
+            if kind == v4_tok_symbol and value == "}" {
+                pilot closer_is_done = v4_span_end(span) - v4_span_start(span) == 4
+                pilot closed = false
+                repeat until closed or top == 0 {
+                    top -= 1
+                    pilot open_entry: word = array_get(stack, top)
+                    if open_entry.starts_with("E:") {
+                        closed = true
+                    } else if closer_is_done {
+                        pilot second = v4_index_of_from(open_entry, ":", 2)
+                        if word_to_int(v4_slice(open_entry, 2, second)) == indent {
+                            opens = opens + v4_slice(open_entry, second + 1, open_entry.length()) + ","
+                            closed = true
+                        }
+                    }
+                }
+            } else {
+                if kind == v4_tok_symbol and value == "{" {
+                    -- A brace starting the line under a header at the same
+                    -- indentation is that header's own brace.
+                    if not seen_code and top > 0 {
+                        pilot under: word = array_get(stack, top - 1)
+                        if under.starts_with("C:" + word_from_int(indent) + ":") { top -= 1 }
+                    }
+                    line_has_open = true
+                    entry = "E:" + word_from_int(indent)
+                }
+                if kind == v4_tok_symbol and (value == "(" or value == "[") { depth += 1 }
+                if kind == v4_tok_symbol and (value == ")" or value == "]") and depth > 0 { depth -= 1 }
+                if kind == v4_tok_symbol and value == "=>" { line_has_arrow = true }
+                if not seen_code {
+                    seen_code = true
+                    if kind == v4_tok_keyword and (v4_lex_is_block_header_word(value) or value == "for") { line_head = value }
+                }
+                if line_head == "for" and kind == v4_tok_keyword and value == "each" { line_head = "each" }
+            }
+        }
+        if entry != "" {
+            if top < array_len(stack) { array_set(stack, top, entry) } else { array_push(stack, entry) }
+            top += 1
+        }
+        idx += 1
+    }
+    array_release(stack)
+    if opens == "," { give back "" }
+    give back opens
+}
+
+-- One lexing pass. opens lists (",offset,") the newlines before which a
+-- header's implied `{` goes; it is empty except in the second pass above.
+task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
     v4_lex_init()
     pilot stream_id = v4_lex_stream_new(file_id)
     pilot pos = 0
@@ -672,6 +828,9 @@ task v4_lex_text_at(file_id: int, text: word, base: int) -> int {
         pilot ch = v4_lex_char_at(text, pos)
 
         if v4_lex_is_newline(ch) {
+            if opens != "" and v4_lex_text_find(opens, "," + word_from_int(start_pos) + ",", 0) >= 0 {
+                v4_lex_add_token(stream_id, v4_tok_symbol, "{", v4_span_new(word_from_int(file_id), base + start_pos, base + start_pos), start_line, start_col)
+            }
             pos += 1
             line_no += 1
             col_no = 1
@@ -697,6 +856,11 @@ task v4_lex_text_at(file_id: int, text: word, base: int) -> int {
             pilot canonical_keyword = v4_lex_canonical_keyword_word(ident_text)
             if v4_lex_is_bool_word(ident_text) {
                 v4_lex_add_token(stream_id, v4_tok_bool, ident_text, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
+            } else if canonical_keyword == "done" and v4_lex_done_closes_block(text, start_pos, base) {
+                -- Bible 1.2: `{}` and `done` are identical block delimiters.
+                -- A `done` that starts its line closes the innermost block,
+                -- so every later stage reads it as the `}` it stands for.
+                v4_lex_add_token(stream_id, v4_tok_symbol, "}", v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
             } else if canonical_keyword != "" {
                 v4_lex_add_token(stream_id, v4_tok_keyword, canonical_keyword, v4_span_new(word_from_int(file_id), base + start_pos, base + pos), start_line, start_col)
             } else {

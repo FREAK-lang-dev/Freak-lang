@@ -371,7 +371,7 @@ Verdict legend: 🛠 code fix, 📖 amend bible, ✅ already aligned.
 | Bitwise operators `& \| ^ ~ << >>`, `0x`/`0b` literals | ✅ | ✅ | V3.5 since 0.16.1 with Rust precedence, compound assignment, masked shift counts; `tests/v3_v35_language.py` case `bitwise_operators`. V4 lowers the same surface natively (`\|>` stays its loosest operator): `src/compiler/v4/examples/bitwise_native.fk` in `check_v4_native_bitwise`, with 12 named rejections. |
 | `word.byte_at(i)`, `word.code()`, `chr(code)`, `num.to_fixed(d)`, `io::write` / `io::write_err` | ✅ | ✅ | V3.5 since 0.16.1. V4 lowers them natively with V3.5's results: `src/compiler/v4/examples/v35_additions_native.fk` in `check_v4_native_v35_additions`. V3.5's `fs::result_modified_ms` reads an `fs::stat_checked` result handle; V4 has no fs result handles yet and names the call. |
 | Arrow shorthand `task square(x) => x*x` | ✅ | ✅ | parsed and emitted |
-| `done` synonym for `}` | ✅ | ✅ | |
+| `done` synonym for `}` | ⚠️ | ✅ V4 | Neither the legacy Python `freakc` check nor V3.5 accepted it (V3.5 refuses `done`). V4 closes a block with a line-start `done`, including a brace-less header block at the same indentation (bible 1.2) — [src/compiler/v4/examples/done_blocks_native.fk](src/compiler/v4/examples/done_blocks_native.fk) in `check_v4_native_done_blocks` |
 | Named parameters at call site `connect(host: "x", port: 80)` | ⚠️ | 📖 V4 | V4 lowers named call-site arguments for task calls, generic calls, instance methods, associated methods, and extern/callback calls, with unknown/duplicate/missing/positional-after-named diagnostics plus editor completion/definition facts; production backend parity still expands |
 
 #### §1.3 Types — Primitive ([freak-full-bible.md:73-93](freak-full-bible.md))
@@ -892,7 +892,7 @@ completion remain open.
 | Keyword casing and canonical token values | ⚠️ | 📖 V4 — the currently implemented V4 vocabulary requires exact lowercase ordinary keywords without claiming shipping-V3 parity or pre-reserving destination-only words; a table-driven smoke covers `task` acceptance, `Task`/`TASK` recovery, `Pilot`/`Some`/`SOME` identifier preservation, adjacent identifiers, snapshot values, and uppercase-only `NAKAMA`/`TSUNDERE` cases |
 | Multi-word operators (`PLUS ULTRA`, `FINAL FORM`, `NAKAMA`, `TSUNDERE`) | ⚠️ | 📖 V4 (parsed in lexer? need to verify in v3) |
 | `--` line comment | ✅ | ✅ |
-| `done` block delimiter | ✅ | ✅ |
+| `done` block delimiter | ⚠️ | ✅ V4 | V4 lexes a line-start `done` as `}` and opens brace-less header blocks; V3.5 does not (`check_v4_native_done_blocks`) |
 | `\|\|` xm3 branch separator | ❌ | 📖 V4 (lexer treats as logical OR; xm3 not parsed) |
 | `@identifier` annotation | ✅ | ✅ |
 | `'identifier` lifetime | ⚠️ | 📖 V4 — tokenized and preserved through ordinary-task binders, outlives-bound references, and TY/editor/query contracts; broader region grammar and solving remain |

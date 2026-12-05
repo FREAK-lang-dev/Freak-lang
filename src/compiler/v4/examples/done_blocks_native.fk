@@ -1,0 +1,45 @@
+-- Tier 4: `done` closes a block (bible 1.2: `{}` and `done` are identical
+-- block delimiters). A header line without `{` (task, if, else, repeat,
+-- for each, when, eventually, ...) opens a block that a `done` at the same
+-- indentation closes; a `done` that starts its line closes an explicit `{`
+-- too. V3.5 accepts neither form.
+task cube(x: int) -> int
+    give back x * x * x
+done
+
+task square(x: int) -> int => x * x
+
+task label(n: int) -> word
+    when n
+        1 -> give back "one"
+        _ -> give back "many"
+    done
+done
+
+task main() {
+    pilot x = 3
+    if x > 2
+        say "big"
+    done else
+        say "small"
+    done
+    repeat 2 times
+        say cube(x)
+    done
+    for each i in [1, 2]
+        say square(i)
+    done
+    if x > 0 {
+        say label(1)
+    done
+    say label(x)
+    eventually
+        say "bye"
+    done
+    pilot mut n = 0
+    repeat until n >= 2
+        n += 1
+        if n == 1 { say "first" }
+    done
+    say n
+done
