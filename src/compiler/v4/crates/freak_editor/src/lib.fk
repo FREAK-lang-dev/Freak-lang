@@ -1162,10 +1162,11 @@ task v4_editor_call_op_method_name(call_op: word) -> word {
 }
 
 task v4_editor_call_rvalue_at_offset(mir_id: int, body_id: int, offset: int) -> int {
-    give back v4_editor_call_rvalue_covering_offset(mir_id, body_id, offset, true)
+    give back v4_editor_call_rvalue_covering_offset(mir_id, body_id, offset, 0 - 1)
 }
 
-task v4_editor_call_rvalue_covering_offset(mir_id: int, body_id: int, offset: int, include_end: bool) -> int {
+-- A token stream restricts the selection to the open arguments of a call.
+task v4_editor_call_rvalue_covering_offset(mir_id: int, body_id: int, offset: int, argument_stream: int) -> int {
     if body_id < 0 {
         give back 0 - 1
     }
@@ -1177,11 +1178,13 @@ task v4_editor_call_rvalue_covering_offset(mir_id: int, body_id: int, offset: in
         if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_call {
             pilot span = v4_mir_rvalue_span(mir_id, body_id, rvalue_id)
             pilot end_pos = v4_span_end(span)
-            if offset >= v4_span_start(span) and (offset < end_pos or (include_end and offset == end_pos)) {
+            if offset >= v4_span_start(span) and (offset < end_pos or (argument_stream < 0 and offset == end_pos)) {
                 pilot width = v4_span_end(span) - v4_span_start(span)
                 if best_rvalue < 0 or width < best_width {
-                    best_rvalue = rvalue_id
-                    best_width = width
+                    if argument_stream < 0 or v4_editor_offset_in_call_args(argument_stream, mir_id, body_id, rvalue_id, offset) {
+                        best_rvalue = rvalue_id
+                        best_width = width
+                    }
                 }
             }
         }
@@ -1231,6 +1234,8 @@ task v4_editor_call_rvalue_open_token(stream_id: int, mir_id: int, body_id: int,
     if start_token < 0 or end_token < start_token {
         give back 0 - 1
     }
+    pilot pipe = v4_mir_find_pipe_op(stream_id, start_token, end_token)
+    if pipe >= 0 { start_token = pipe + 1 }
     give back v4_mir_find_open_paren_token(stream_id, start_token, end_token)
 }
 
@@ -1305,6 +1310,9 @@ pilot v4_signature_help_parameters_start = 2
 
 task v4_editor_active_call_param(stream_id: int, offset: int, open_token: int, close_token: int, ty_id: int, sig_id: int) -> int {
     pilot argument = 0
+    pilot callee = v4_editor_prev_nontrivia_token(stream_id, open_token)
+    pilot before_callee = v4_editor_prev_nontrivia_token(stream_id, callee)
+    if before_callee >= 0 and v4_lex_token_syntax_value(stream_id, before_callee) == "|>" { argument = 1 }
     pilot first = open_token + 1
     repeat until first > close_token {
         -- Use the compiler's generic-aware argument splitting so commas in
@@ -1328,10 +1336,11 @@ task v4_editor_signature_help_text(path: word, text: word, offset: int) -> int {
     pilot ty_id = v4_ty_text_cached(path, text)
     pilot mir_id = v4_mir_text_cached(path, text)
     pilot item_id = v4_editor_hir_item_at(hir_id, offset)
+    -- Editor MIR keeps closure aggregates and seals their bodies in a scratch
+    -- arena. This query requires a call from the published MIR.
+    if item_id >= 0 and v4_hir_closure_at_offset(hir_id, item_id, offset) >= 0 { give back 0 - 1 }
     pilot body_id = v4_editor_body_for_offset(hir_id, stream_id, ty_id, mir_id, item_id, offset)
-    -- Closing an inner call immediately before a comma selects the enclosing
-    -- call. At this cursor position the inner call's half-open span is over.
-    pilot call = v4_editor_call_rvalue_covering_offset(mir_id, body_id, offset, false)
+    pilot call = v4_editor_call_rvalue_covering_offset(mir_id, body_id, offset, stream_id)
     if call < 0 { give back 0 - 1 }
     -- Calls through a receiver or a callable binding have a left operand.
     -- A same-named ordinary task does not describe that target.

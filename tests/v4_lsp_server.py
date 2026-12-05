@@ -295,9 +295,12 @@ task main() -> int {
     say label(lend callsign, sum(1, 2))
     say label(rank: 3, name: lend callsign)
     say both(1 < 2, ready())
+    say both(ready(), true)
     say ready()
+    say sum(1, 2) |> sum(3)
+    pilot calculate = |x: int| => sum(x, 2)
     pilot sum = |value: int| => value
-    say sum(3)
+    say sum(4)
     give back 0
 }
 """
@@ -326,6 +329,12 @@ task main() -> int {
               "named arguments select the declared parameter even in a different order")
         check(signature("both(1 < 2, ready()", delta=len("both(1 < 2, "))["activeParameter"] == 1,
               "a less-than comparison does not hide the next argument")
+        check(signature("both(ready(), true)", delta=len("both("))["activeParameter"] == 0,
+              "a nested callee name still belongs to the enclosing arguments")
+        check(signature("|> sum(3)", delta=len("|> sum("))["activeParameter"] == 1,
+              "a pipe reserves the first positional parameter even with a call on its left")
+        check(signature("=> sum(x, 2)", delta=len("=> sum(x, ")) is None,
+              "calls inside unpublished closure MIR conservatively omit signature help")
         zero = signature("say ready()", delta=len("say ready("))
         check(zero["signatures"] == [{"label": "task ready() -> bool", "parameters": []}]
               and "activeParameter" not in zero, "parameterless tasks have no active parameter", zero)
@@ -333,7 +342,7 @@ task main() -> int {
               "positions outside arguments and unsupported method calls have no hint")
         check(signature("say ready()", delta=len("say ready()")) is None,
               "cursor after a closed call hides its hint")
-        check(signature("say sum(3)", delta=len("say sum(")) is None,
+        check(signature("say sum(4)", delta=len("say sum(")) is None,
               "a closure shadowing a task never gets the task's signature")
     finally:
         close(client)
