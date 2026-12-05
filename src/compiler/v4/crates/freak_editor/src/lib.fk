@@ -3355,7 +3355,7 @@ task v4_completion_add_methods_for_owner(completion_id: int, hir_id: int, ty_id:
     pilot item_count = v4_hir_item_count(hir_id)
     repeat until item_id >= item_count {
         if v4_hir_item_kind(hir_id, item_id) == v4_hir_impl and v4_ty_impl_matches_owner(ty_id, item_id, lookup_owner_ty) {
-                pilot doctrine_impl: bool = v4_ty_impl_doctrine_name_from_hir(ty_id, item_id) != ""
+            pilot doctrine_impl: bool = v4_ty_impl_doctrine_name_from_hir(ty_id, item_id) != ""
             pilot method_id = 0
             pilot method_count = v4_ty_impl_method_count(ty_id, item_id)
             repeat until method_id >= method_count {
@@ -3431,7 +3431,7 @@ task v4_completion_add_builtin_members(completion_id: int, mir_id: int, owner_ty
             pilot intrinsic = v4_ty_word_intrinsic_member_kind(owner_ty, label)
             if intrinsic != "" {
                 pilot kind = "method"
-                if label == "bytes" or label == "slice" or label == "clone" { kind = "method-v4" }
+                if label == "bytes" or label == "slice" { kind = "method-v4" }
                 v4_completion_add(completion_id, label, kind, v4_editor_word_method_detail(intrinsic, label), label)
             }
             index += 1

@@ -318,7 +318,7 @@ task members(param: Jet, lend shared: Jet) -> void {
                       "dyn and bound methods require the V4 preview", modes)
             word = complete("callsign.", 16)
             check(set(word) & {"bytes", "slice", "clone", "replace", "split", "trim"} ==
-                  ({"bytes", "slice", "clone"} if preview else {"replace", "split", "trim"}),
+                  ({"bytes", "slice", "clone"} if preview else {"clone", "replace", "split", "trim"}),
                   "member completion distinguishes shipping word operations from V4 operations", word)
             check(not complete("-- callsign.st", 17), "comments omit code completion")
             check(set(complete('say "🚀"; callsign.st', 18)) == {"starts_with"},
@@ -399,6 +399,7 @@ def run_shipping_member_acceptance(compiler: Path) -> None:
     # Check that the shipping compiler accepts the V3.5-only suggestions.
     source = '''task main() -> int {
     pilot callsign: word = "Takeru"
+    pilot copied = callsign.clone()
     pilot trimmed = callsign.trim()
     pilot words = trimmed.split(",")
     pilot changed = callsign.replace("a", "o")
@@ -414,10 +415,10 @@ def run_shipping_member_acceptance(compiler: Path) -> None:
         command = [str(compiler.resolve()), "check", str(path)]
         accepted = subprocess.run(command, capture_output=True, text=True, timeout=30)
         check(accepted.returncode == 0, "shipping-only member suggestions compile", accepted.stdout + accepted.stderr)
-        path.write_text(source.replace("callsign.trim()", "callsign.clone()"), encoding="utf-8")
+        path.write_text(source.replace("callsign.trim()", "callsign.bytes()"), encoding="utf-8")
         rejected = subprocess.run(command, capture_output=True, text=True, timeout=30)
-        check(rejected.returncode != 0 and "method 'clone'" in rejected.stdout + rejected.stderr,
-              "shipping compiler rejects the preview-only word.clone suggestion", rejected.stdout + rejected.stderr)
+        check(rejected.returncode != 0 and "method 'bytes'" in rejected.stdout + rejected.stderr,
+              "shipping compiler rejects the preview-only word.bytes suggestion", rejected.stdout + rejected.stderr)
 
 
 def main() -> int:
