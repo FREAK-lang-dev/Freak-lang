@@ -1742,6 +1742,7 @@ static struct {
     char *path, *stage_name, *buffer;
     const char *leaf;
     FILE *stream;
+    size_t used, cap;
     bool failed;
 } freak_compiler_output = {
     .parent = FREAK_FS_INVALID_ANCHOR, .stage = FREAK_FS_INVALID_ANCHOR
@@ -1776,6 +1777,8 @@ static void freak_compiler_output_cleanup(void) {
     freak_compiler_output.path = NULL;
     freak_compiler_output.buffer = NULL;
     freak_compiler_output.leaf = NULL;
+    freak_compiler_output.used = 0;
+    freak_compiler_output.cap = 0;
     freak_compiler_output.failed = false;
 }
 
@@ -1895,28 +1898,57 @@ int64_t freak_compiler_output_begin(freak_word path) {
             if (!freak_compiler_output.stream) freak_fs_close_descriptor(descriptor);
         }
     }
-    const size_t buffer_size = 64 * 1024;
+    /* 512 KiB user-space staging buffer for compiler .c/.ll output: avoids
+     * per-line stdio mutex/lock overhead while staying small enough to fit in
+     * L2/L3 cache; flushed and committed before atomic rename in finish(). */
+    const size_t FREAK_COMPILER_OUTPUT_BUFFER_BYTES = 512u * 1024u;
     if (freak_compiler_output.stream) {
-        freak_compiler_output.buffer = malloc(buffer_size);
-        if (freak_compiler_output.buffer && setvbuf(freak_compiler_output.stream,
-                freak_compiler_output.buffer, _IOFBF, buffer_size) == 0) return 1;
+        freak_compiler_output.buffer = malloc(FREAK_COMPILER_OUTPUT_BUFFER_BYTES);
+        if (freak_compiler_output.buffer) {
+            setvbuf(freak_compiler_output.stream, NULL, _IONBF, 0);
+            freak_compiler_output.used = 0;
+            freak_compiler_output.cap = FREAK_COMPILER_OUTPUT_BUFFER_BYTES;
+            return 1;
+        }
     }
     fprintf(stderr, "FREAK: cannot open compiler output '%s'\n", name);
     freak_compiler_output_cleanup();
     return 0;
 }
 
+static bool freak_compiler_output_flush_buf(void) {
+    if (!freak_compiler_output.used) return true;
+    size_t n = freak_compiler_output.used;
+    freak_compiler_output.used = 0;
+    if (fwrite(freak_compiler_output.buffer, 1, n, freak_compiler_output.stream) != n ||
+        ferror(freak_compiler_output.stream)) {
+        freak_compiler_output.failed = true;
+        return false;
+    }
+    return true;
+}
+
 void freak_compiler_output_append(freak_word text) {
     FILE *stream = freak_compiler_output.stream;
     if (!stream) freak_command_fail("compiler output is not open");
     if (freak_compiler_output.failed || !text.length) return;
-    if (fwrite(text.data, 1, text.length, stream) != text.length || ferror(stream))
-        freak_compiler_output.failed = true;
+    size_t len = text.length;
+    if (len > freak_compiler_output.cap - freak_compiler_output.used) {
+        if (!freak_compiler_output_flush_buf()) return;
+        if (len >= freak_compiler_output.cap) {
+            if (fwrite(text.data, 1, len, stream) != len || ferror(stream))
+                freak_compiler_output.failed = true;
+            return;
+        }
+    }
+    memcpy(freak_compiler_output.buffer + freak_compiler_output.used, text.data, len);
+    freak_compiler_output.used += len;
 }
 
 int64_t freak_compiler_output_finish(void) {
     FILE *stream = freak_compiler_output.stream;
     if (!stream) freak_command_fail("compiler output is not open");
+    if (!freak_compiler_output.failed) freak_compiler_output_flush_buf();
     const char *error = freak_compiler_output.failed ? "write" : NULL;
     if ((fflush(stream) != 0 || ferror(stream)) && !error) error = "flush";
     if (!error) {
@@ -2414,10 +2446,52 @@ static void freak_fs_sha_block(uint32_t state[8],const unsigned char bytes[64]) 
     }
     state[0]+=a;state[1]+=b;state[2]+=c;state[3]+=d;state[4]+=e;state[5]+=f;state[6]+=g;state[7]+=h;
 }
+#ifdef _WIN32
+typedef long (WINAPI *freak_bcrypt_open_fn)(void **, const wchar_t *, const wchar_t *, unsigned long);
+typedef long (WINAPI *freak_bcrypt_hash_fn)(void *, unsigned char *, unsigned long, unsigned char *, unsigned long, unsigned char *, unsigned long);
+static int freak_bcrypt_sha256_try(const unsigned char *data, size_t length, unsigned char out[32]) {
+    static int init = 0;
+    static void *alg = NULL;
+    static freak_bcrypt_hash_fn hash_fn = NULL;
+    if (!init) {
+        init = 1;
+        HMODULE mod = LoadLibraryW(L"bcrypt.dll");
+        if (mod) {
+            freak_bcrypt_open_fn open_fn = (freak_bcrypt_open_fn)(void *)GetProcAddress(mod, "BCryptOpenAlgorithmProvider");
+            freak_bcrypt_hash_fn hfn = (freak_bcrypt_hash_fn)(void *)GetProcAddress(mod, "BCryptHash");
+            if (open_fn && hfn && open_fn(&alg, L"SHA256", NULL, 0) == 0 && alg) {
+                hash_fn = hfn;
+            }
+        }
+    }
+    if (!hash_fn || !alg || length > 0x7FFFFFFFUL) return 0;
+    unsigned char dummy = 0;
+    unsigned char *ptr = length ? (unsigned char *)data : &dummy;
+    return hash_fn(alg, NULL, 0, ptr, (unsigned long)length, out, 32) == 0;
+}
+#endif
 freak_word freak_fs_sha256_bytes(int64_t handle) {
     freak_byte_buffer_record *buffer = freak_byte_buffer_require(handle,"SHA-256 content identity");
     if (buffer->status != FREAK_BYTE_BUFFER_OK || (uintmax_t)buffer->length > UINT64_MAX/8)
         freak_command_fail("invalid buffer or SHA-256 input length");
+    static const char hex_digits[] = "0123456789abcdef";
+#ifdef _WIN32
+/* Minimum payload size (4 KiB) above which Windows CNG hardware SHA-NI
+ * (BCryptHash) beats the in-process C SHA-256 loop after DLL/provider init. */
+#define FREAK_WIN32_CNG_SHA256_MIN_BYTES 4096u
+    if (buffer->length >= FREAK_WIN32_CNG_SHA256_MIN_BYTES) {
+        unsigned char digest[32];
+        if (freak_bcrypt_sha256_try(buffer->data, buffer->length, digest)) {
+            char *hex = freak_command_allocate(65, 1);
+            for (unsigned i = 0; i < 32; i++) {
+                hex[i * 2] = hex_digits[(digest[i] >> 4) & 0xF];
+                hex[i * 2 + 1] = hex_digits[digest[i] & 0xF];
+            }
+            hex[64] = '\0';
+            return freak_word_own(hex, 64);
+        }
+    }
+#endif
     uint32_t state[8]={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
     size_t offset=0;
     while (buffer->length-offset>=64) { freak_fs_sha_block(state,buffer->data+offset); offset+=64; }
@@ -2431,7 +2505,11 @@ freak_word freak_fs_sha256_bytes(int64_t handle) {
     freak_fs_sha_block(state,tail);
     if (padded==128) freak_fs_sha_block(state,tail+64);
     char *hex=freak_command_allocate(65,1);
-    for (unsigned i=0;i<8;i++) snprintf(hex+i*8,9,"%08x",state[i]);
+    for (unsigned i=0;i<8;i++) {
+        uint32_t v = state[i];
+        for (unsigned j=0;j<8;j++) hex[i*8+j] = hex_digits[(v >> (28 - j*4)) & 0xF];
+    }
+    hex[64] = '\0';
     return freak_word_own(hex,64);
 }
 
