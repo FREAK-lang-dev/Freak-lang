@@ -59,7 +59,7 @@
     },
     "suite/test_eventually": {
       "lane": "surface",
-      "row": "`eventually` (V3 emits inline; decide inline or true deferred)",
+      "row": "`eventually`: decided (open decision 4, closed 2026-12-05): blocks run at scope exit, newest first",
       "kind": "parse: eventually blocks are not supported by V4 yet"
     },
     "suite/test_impl": {
