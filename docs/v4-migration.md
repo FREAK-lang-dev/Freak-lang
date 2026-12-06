@@ -438,6 +438,47 @@ for some, a different exit status:
 Scripts that test the exit status of a failing program need the V4 values.
 `build_v4.py --panic abort` raises SIGABRT instead of exiting 101.
 
+## 12. Anime operators follow the bible (open: `claude/rv3-surface2`)
+
+V3.5 reads `PLUS ULTRA`, `FINAL FORM` and `TSUNDERE` as prefix operators on
+`int`, and `PLUS ULTRA x` doubles `x`. V4 follows bible 5.4: `a PLUS ULTRA b`
+is `a * (1 + b * b)` between two operands, and `FINAL FORM` and `TSUNDERE` go
+after their operand. `NAKAMA` is unchanged on `int` (`a + b + a * b / 10`).
+V4 also takes `num` operands, and `TSUNDERE` on a `bool` flips it.
+
+Before (V3.5 0.16.0, prints `10`, `25`, `-5`, `50`):
+
+```fk
+task main() {
+    pilot power = 5
+    say PLUS ULTRA power
+    say FINAL FORM power
+    say TSUNDERE power
+    say 10 NAKAMA 20
+}
+```
+
+V4 refuses each prefix use and names the V4 spelling, for example
+`PLUS ULTRA goes between two operands, as in a PLUS ULTRA b` and
+`FINAL FORM goes after its operand, as in x FINAL FORM`.
+
+After (V4, prints the same four lines):
+
+```fk
+task main() {
+    pilot power = 5
+    say power PLUS ULTRA 1
+    say power FINAL FORM
+    say power TSUNDERE
+    say 10 NAKAMA 20
+}
+```
+
+`x PLUS ULTRA 1` is `x * 2`, the V3.5 meaning. Each operand of `PLUS ULTRA`,
+`NAKAMA` and `FINAL FORM` is read twice, so V4 refuses an operand that calls a
+task; bind the call to a pilot first. A build that uses `FINAL FORM` prints
+`...FINAL FORM activating. Please stand by.`
+
 ---
 
 ## What did not change
