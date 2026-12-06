@@ -1,12 +1,14 @@
 /* The in-process route for codegen's text modules (B2), as a small tool:
 
-       freak_lb_text_driver <module.ll> <triple> <level> <object>
+       freak_lb_text_driver <module.ll> <triple> <level> <object> [asan]
 
    Parses the module LLVM text into a bridge session for <triple>, verifies
    it, runs default<O<level>> (level 0..3, or s / z for Os / Oz) and writes
-   the target's object file. No Clang is involved. llvm_inprocess_gate.py
-   compares what this produces with the text route (Clang compiling the same
-   .ll) program by program.
+   the target's object file. No Clang is involved. With asan it then runs
+   AddressSanitizer's pass, as clang -fsanitize=address does at the end of
+   its pipeline (only functions marked sanitize_address are instrumented).
+   llvm_inprocess_gate.py compares what this produces with the text route
+   (Clang compiling the same .ll) program by program.
 
    Exit status 0 on success; 1 with one "freak-lb-driver: <stage>: code <n>:
    <message>" line on stderr when a bridge call fails; 2 on bad usage. */
@@ -45,8 +47,9 @@ static char* read_all(const char* path, size_t* length) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 5) {
-        fprintf(stderr, "usage: freak_lb_text_driver <module.ll> <triple> <0|1|2|3|s|z> <object>\n");
+    int asan = argc == 6 && strcmp(argv[5], "asan") == 0;
+    if (argc != 5 && !asan) {
+        fprintf(stderr, "usage: freak_lb_text_driver <module.ll> <triple> <0|1|2|3|s|z> <object> [asan]\n");
         return 2;
     }
     const char* level_text = argv[3];
@@ -76,6 +79,8 @@ int main(int argc, char** argv) {
     free(text);
     if (code) status = report(session, "parse", code);
     if (!status && (code = freak_lb_optimize(session, level)) != 0) status = report(session, "optimize", code);
+    if (!status && asan && (code = freak_lb_instrument(session, FREAK_LB_ASAN)) != 0)
+        status = report(session, "instrument", code);
     if (!status && (code = freak_lb_emit(session, FREAK_LB_OBJECT, argv[4], strlen(argv[4]))) != 0)
         status = report(session, "emit", code);
     freak_lb_session_release(session);
