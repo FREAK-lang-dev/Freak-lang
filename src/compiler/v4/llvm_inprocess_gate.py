@@ -102,7 +102,7 @@ class Skipped(Exception):
 def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], source: Path,
             triple: str, levels: tuple[str, ...]) -> str:
     try:
-        _, module = llvm_module_gate.run_compiler(compiler, source, triple, "strict", check=False)
+        _, module = llvm_module_gate.run_compiler(compiler, source, triple, llvm_module_gate.root_mode(source), check=False)
     except RuntimeError as exc:
         refusal = llvm_module_gate.NATIVE_REFUSAL.search(str(exc))
         if refusal is None:
