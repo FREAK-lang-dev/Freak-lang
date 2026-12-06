@@ -350,6 +350,8 @@ CRATE_BOUNDARY_REQUIRED = {
         ("Runtime MIR flag clear at moves", "v4_mir_runtime_move_clears_flag("),
         ("Runtime MIR flag clear at takes", "v4_mir_runtime_take_clears_flag("),
         ("Runtime MIR flag clear at cleanup", "v4_mir_runtime_cleanup_clears_flag("),
+        ("Runtime MIR word global store release", "v4_mir_runtime_store_releases_global("),
+        ("Runtime MIR word global exit release", "v4_mir_runtime_exit_releases_global("),
         ("Runtime MIR release after bodies", "v4_mir_transform_release()"),
     ],
     "freak_macro_api": [
