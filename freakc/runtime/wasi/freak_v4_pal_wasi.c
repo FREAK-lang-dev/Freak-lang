@@ -452,8 +452,62 @@ static void freak_pal_emit_g(freak_pal_sink *k, double v) {
     }
 }
 
+/* %.Nf: the exact binary value, rounded half to even at N places, as
+   glibc prints it (num.to_fixed). out holds at least 400 bytes. */
+static size_t freak_pal_format_f(char *out, double v, int p) {
+    union { double d; uint64_t u; } bits = {v};
+    size_t len = 0;
+    if (v != v) {
+        memcpy(out, (bits.u >> 63) ? "-nan" : "nan", (bits.u >> 63) ? 4 : 3);
+        return (bits.u >> 63) ? 4 : 3;
+    }
+    if (bits.u >> 63) {
+        out[len++] = '-';
+        v = -v;
+    }
+    if (v > 1.7976931348623157e308) {
+        memcpy(out + len, "inf", 3);
+        return len + 3;
+    }
+    if (p < 0) p = 6;
+    if (p > 40) p = 40;
+    char digits[800];
+    int exponent = 0;
+    int count = v == 0 ? 0 : freak_pal_exact_digits(v, digits, &exponent);
+    /* digits[i] has place value 10^(lead - i). */
+    int lead = count - 1 + exponent;
+    int top = count > 0 && lead > 0 ? lead : 0;
+    int n = top + p + 1;
+    char fixed[352];
+    fixed[0] = '0';
+    for (int j = 0; j < n; j++) {
+        int i = lead - (top - j);
+        fixed[j + 1] = i >= 0 && i < count ? digits[i] : '0';
+    }
+    int next = lead + p + 1;
+    char rd = next >= 0 && next < count ? digits[next] : '0';
+    bool rest = false;
+    for (int i = next + 1; i < count; i++) {
+        if (i >= 0 && digits[i] != '0') rest = true;
+    }
+    bool up = rd > '5' || (rd == '5' && (rest || ((fixed[n] - '0') & 1)));
+    int start = 1;
+    if (up) {
+        int j = n;
+        while (j >= 1 && fixed[j] == '9') fixed[j--] = '0';
+        if (j >= 1) fixed[j] += 1;
+        else { fixed[0] = '1'; start = 0; }
+    }
+    for (int j = start; j <= top + 1; j++) out[len++] = fixed[j];
+    if (p > 0) {
+        out[len++] = '.';
+        for (int j = top + 2; j <= n; j++) out[len++] = fixed[j];
+    }
+    return len;
+}
+
 /* printf subset used by the runtime: flags - 0, width, precision, length
-   hh h l ll z j t, conversions d i u x X c s p g %. */
+   hh h l ll z j t, conversions d i u x X c s p f g %. */
 int vsnprintf(char *buf, size_t cap, const char *f, va_list ap) {
     freak_pal_sink k = {buf, cap, 0};
     for (; *f; f++) {
@@ -494,6 +548,7 @@ int vsnprintf(char *buf, size_t cap, const char *f, va_list ap) {
         if (*f == 'j') { wide = true; f++; }
         else if (*f == 'z' || *f == 't') f++;
         char text[48];
+        char ftext[400];
         const char *out = text;
         size_t len = 0;
         bool numeric = false;
@@ -532,6 +587,11 @@ int vsnprintf(char *buf, size_t cap, const char *f, va_list ap) {
             if (!out) out = "(null)";
             len = strlen(out);
             if (precision >= 0 && (size_t)precision < len) len = (size_t)precision;
+            break;
+        case 'f':
+            out = ftext;
+            len = freak_pal_format_f(ftext, va_arg(ap, double), precision);
+            numeric = true;
             break;
         case 'g': {
             freak_pal_sink inner = {text, sizeof text, 0};
