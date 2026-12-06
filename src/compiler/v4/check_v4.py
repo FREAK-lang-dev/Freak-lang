@@ -7828,7 +7828,7 @@ EXECUTABLE_SMOKES = [
             "typed-module functions=5 defined=2 globals=2 blocks=7 instructions=21 types=12",
             "typed-module types struct=struct members=2 array=array length=2 element=i32 interned=true named=named",
             "typed-module print-again=true no-newline=true",
-            "typed-module refused=34",
+            "typed-module refused=38",
             "typed-module reset=true",
         ],
     },

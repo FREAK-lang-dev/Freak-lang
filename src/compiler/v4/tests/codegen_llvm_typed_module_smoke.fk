@@ -101,6 +101,10 @@ task v4_typed_module_run() -> void {
     if v4_typed_module_refuses("br i1 %c, label %yes, label %no", "br i1 %c, label %yes", "needs one label, or an i1 condition and two labels") { refused += 1 }
     if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 @pick\n", "uses address @pick as i64") { refused += 1 }
     if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 %v, i64 %a\n", "returns 2 values") { refused += 1 }
+    if v4_typed_module_refuses("select i1 %c, i64 %a, i64 %b", "select i64 %a, i64 %a, i64 %b", "has a i64 condition, not i1") { refused += 1 }
+    if v4_typed_module_refuses("select i1 %c, i64 %a, i64 %b", "select i1 %c, i64 %a, i1 %c", "selects between different types") { refused += 1 }
+    if v4_typed_module_refuses("  %n = load i64, ptr %p\n", "  %n = load i64, i64 %k\n", "goes through i64, not ptr") { refused += 1 }
+    if v4_typed_module_refuses("  %x = extractvalue " + "{" + " i64, i1 " + "}" + " %agg, 0\n", "  %x = extractvalue i64 %k, 0\n", "needs a struct or array operand") { refused += 1 }
     if v4_typed_module_refuses("@pick(i1 true, i64 %w, i64 7)", "@pick(i1 true, i64 %w, i64 true)", "uses constant true as i64") { refused += 1 }
     if v4_typed_module_refuses("  %e = icmp eq i32 %t, 0\n", "  %e = icmp eq i32 %t, null\n", "uses constant null as i32") { refused += 1 }
     if v4_typed_module_refuses("  ret i32 %t\n", "  ret i32 %e\n", "uses %e as i32 but it is i1") { refused += 1 }
