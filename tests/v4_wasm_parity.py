@@ -49,6 +49,15 @@ WASM_FENCED = {
     "literal_say": "function signature mismatch: freak_llvm_process_args_count",
 }
 
+# W8 size budgets, in bytes of the linked .wasm (stripped, -Oz). The Web
+# lane promises hello world in 16 KB (the scoping doc's target; it was 6 KB
+# when the gate landed), so runtime growth that drags every module up shows
+# here first. Raise a budget only on purpose, with the reason in its PR. The
+# kaze counter budget (100 KB raw / 40 KB brotli) joins when kaze exists.
+WASM_SIZE_BUDGETS = {
+    "hello_world": 16 * 1024,
+}
+
 # Output lines that are right to differ: target facts such as pointer size.
 # Each entry is (0-based stdout line, native text, wasm32 text); the native
 # line must still read as pinned, so a moved line fails instead of hiding.
@@ -509,6 +518,10 @@ def compare(case: dict, node: list[str], fixture: Path | None = None) -> dict:
     case["native"] = (native.returncode, expected_stdout, native.stderr)
     case["wasm_result"] = (wasm.returncode, wasm.stdout, wasm.stderr)
     case["bytes"] = case["wasm"].stat().st_size
+    budget = WASM_SIZE_BUDGETS.get(case["name"])
+    if budget is not None and case["bytes"] > budget:
+        case["fail"] = f"wasm size {case['bytes']}B is over its {budget}B budget"
+        return case
     if case["native"] != case["wasm_result"]:
         diffs = []
         if native.returncode != wasm.returncode:
@@ -579,6 +592,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  skip  {case['name']}: {case['skip']}")
     for case in failed:
         print(f"  FAIL  {case['name']}: {case['fail']}")
+    for name, budget in WASM_SIZE_BUDGETS.items():
+        sized = [case for case in results if case["name"] == name and "bytes" in case]
+        if sized:
+            print(f"size budget {name}: {sized[0]['bytes']}B of {budget}B")
     sizes = sorted(case["bytes"] for case in passed)
     if sizes:
         print(f"wasm sizes: min={sizes[0]}B median={sizes[len(sizes) // 2]}B max={sizes[-1]}B")
