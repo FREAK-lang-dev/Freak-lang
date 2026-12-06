@@ -296,6 +296,56 @@ def check_flags(freak: str, directory: Path) -> None:
     print("ok --link= and --lib-dir= with target_os blocks")
 
 
+def library_names() -> list[str]:
+    if sys.platform == "win32":
+        return ["greet.dll"]
+    if sys.platform == "darwin":
+        return ["libgreet.dylib"]
+    return ["libgreet.so"]
+
+
+def check_project(freak: str, directory: Path) -> None:
+    """A Hangar project's own sources may declare extern blocks; its
+    dependencies may not (two packages could bind the same C symbol)."""
+    project = directory / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "hangar.toml").write_text(
+        '[project]\nname = "ffi-app"\nversion = "0.1.0"\nkind = "app"\nentry = "src/main.fk"\n', encoding="utf-8")
+    shutil.copy(directory / "ffi_load.fk", project / "src" / "main.fk")
+    for name in library_names():
+        shutil.copy(directory / name, project / "src" / name)
+    for backend in ([], ["--c"]):
+        label = f"project {' '.join(backend) or '--llvm'}"
+        built = run([freak, "build", "src/main.fk", *backend], project)
+        require(built.returncode == 0, f"{label}: build failed", built)
+        ran = run([str(executable(project / "src", "main"))], ROOT)
+        require(ran.returncode == 0, f"{label}: program exited {ran.returncode}", ran)
+        require(output_lines(ran.stdout) == EXPECTED, f"{label}: unexpected output", ran)
+        print(f"ok {label}: extern in the root project")
+
+    dependency = directory / "dep"
+    (dependency / "src").mkdir(parents=True)
+    (dependency / "hangar.toml").write_text(
+        '[project]\nname = "ffi-dep"\nversion = "0.1.0"\nkind = "lib"\n\n[modules]\ncore = "src/core.fk"\n\n'
+        '[exports]\nadd = "core::greet_add"\n', encoding="utf-8")
+    (dependency / "src" / "core.fk").write_text(
+        'extern [C, load="greet"] {\n    task greet_add(a: c_int, b: c_int) -> c_int\n}\n', encoding="utf-8")
+    consumer = directory / "consumer"
+    (consumer / "src").mkdir(parents=True)
+    (consumer / "hangar.toml").write_text(
+        '[project]\nname = "ffi-consumer"\nversion = "0.1.0"\nkind = "app"\nentry = "src/main.fk"\n\n'
+        '[dependencies]\nffi-dep = { path = "../dep" }\n', encoding="utf-8")
+    (consumer / "src" / "main.fk").write_text(
+        'use ffi_dep::{add}\ntask main() {\n    say word_from_int(add(1, 2))\n}\n', encoding="utf-8")
+    updated = run([freak, "hangar", "update"], consumer)
+    require(updated.returncode == 0, "consumer: hangar update failed", updated)
+    built = run([freak, "build", "src/main.fk", "--c"], consumer)
+    require(built.returncode != 0, "an extern block in a dependency must be rejected", built)
+    require("extern declarations are unsupported in package modules" in built.stdout,
+            "dependency extern: missing diagnostic", built)
+    print("ok extern in a dependency rejected by name")
+
+
 def check_diagnostics(freak: str, directory: Path) -> None:
     (directory / "bad.fk").write_text(BAD_PROGRAM, encoding="utf-8")
     checked = run([freak, "check", "bad.fk"], directory)
@@ -323,6 +373,7 @@ def main() -> int:
         check_escaped_name(freak, directory)
         check_run_cache(freak, clang, directory)
         check_flags(freak, directory)
+        check_project(freak, directory)
         check_diagnostics(freak, directory)
     print("native FFI contracts passed")
     return 0
