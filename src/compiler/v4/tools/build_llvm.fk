@@ -60,6 +60,14 @@ task v4_build_llvm_root_mode() -> word {
     give back v4_build_llvm_positional(1)
 }
 
+-- Optional third positional argument: "module-check" reads the emitted text
+-- into the typed module (backend lane B1), runs its structural checks and
+-- prints it from the module; the round trip must give the text back
+-- unchanged. Missing means a plain build.
+task v4_build_llvm_module_mode() -> word {
+    give back v4_build_llvm_positional(2)
+}
+
 -- The standard library root (std.toml and its module files) from the last
 -- `std=<root>` argument, or "" when the build gives none; then only the
 -- std::mem and std::ffi facades exist.
@@ -208,6 +216,16 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         say "v4-module-rejected"
         give back
     }
+    if v4_build_llvm_module_mode() == "module-check" {
+        pilot problem = v4_codegen_llvm_mod_round_trip(module)
+        if problem != "" {
+            say "v4-module-check-error=" + problem
+            v4_build_llvm_abort(1, "module-check")
+            give back
+        }
+        say "v4-module-check=ok " + v4_codegen_llvm_mod_summary(v4_codegen_llvm_mod_last)
+        module = v4_codegen_llvm_mod_print(v4_codegen_llvm_mod_last)
+    }
     say "@@V4-MODULE"
     say module
 }
@@ -224,6 +242,11 @@ task v4_build_llvm_run() -> void {
     if panic_policy != "unwind" and panic_policy != "abort" {
         say "v4-native-contract-error=unsupported V4 panic policy: " + panic_policy
         v4_build_llvm_abort(1, "panic-policy")
+        give back
+    }
+    if v4_build_llvm_module_mode() != "" and v4_build_llvm_module_mode() != "module-check" {
+        say "v4-native-contract-error=unsupported V4 module mode: " + v4_build_llvm_module_mode()
+        v4_build_llvm_abort(1, "module-mode")
         give back
     }
     if not v4_parse_mode_is_known(v4_build_llvm_root_mode()) {

@@ -155,6 +155,73 @@ nothing moves, and nothing should. The tier 1 hot loop calls no helper and
 is unchanged, which is the judgement the row asks for: no regression where
 there is nothing to gain.
 
+## B1: the typed module
+
+Started 2026-12-05 as additive work, with the architecture lane's agreement:
+nothing in codegen's lowering or drop paths changes until A4 settles drop
+placement (temporaries, word globals and flag updates are still moving into
+Runtime MIR, #412 and after). The module lives at the end of
+`freak_codegen_llvm` (`v4_codegen_llvm_mod_*`).
+
+**What it holds.** Types are interned by spelling and decomposed (integer
+width, float bits, struct members, array and vector length and element,
+named types), so two uses of a type share one id. A module is an ordered
+list of items: the target line, comments, named types, globals (flags,
+type, initializer, alignment), and functions (prefix words such as linkage
+and calling convention, return attributes, return type, parameters with
+attributes and names, variadic, function attributes). A definition owns
+blocks; a block owns instructions; an instruction has an opcode, a result
+name, flags (wrap flags, `inbounds`, predicates, `tail`), up to two types,
+an alignment and a list of operands, each a type id and a value. Records
+live in append-only columns, so a module owns contiguous ranges and modules
+are built one at a time.
+
+**The printer** (`v4_codegen_llvm_mod_print`) is the only producer of text:
+`.ll` becomes an export of the module. **The reader**
+(`v4_codegen_llvm_mod_read`) turns module text into the same records. Until
+lowering builds the module directly, the reader is how codegen's output
+reaches it; afterwards it stays for the hand-written runtime helper text
+(list, map and raw allocation helpers) that has no reason to become builder
+calls. Anything the reader does not recognise (an opcode, a top-level form,
+a word before a type) is refused with the line, so a new spelling in
+codegen fails the gate instead of slipping through.
+
+**Structural checks** (`v4_codegen_llvm_mod_check`), on the records:
+unique symbols and named types; every named type a type body, global,
+signature, instruction or operand uses (directly or as a member or element)
+is defined; every block non-empty and ended by exactly one terminator;
+unique parameters, results and labels per function; every local an
+instruction uses is one of them, a block label exactly where the operand is
+typed `label`, and a value used at the type it was defined with; every bare
+constant spelled for its type (`true`/`false` only for `i1`, `null` only
+for `ptr`, integers only for integer types); every `br` taking one label or
+an `i1` condition and two labels; every bare `@name` operand typed `ptr`;
+each instruction's own operand contract (a `select` with an `i1` condition
+and arms of one type, `load`/`store`/`getelementptr` through a `ptr`,
+`extractvalue`/`insertvalue` on an aggregate, at most one `ret` value); every `@` name an operand or initializer uses is a symbol of
+the module; a direct call's explicit function type, if it spells one,
+matches the callee's parameters, and its return type, argument count and
+argument types match the callee; a `ret` returns the function's type.
+They answer the first problem as text.
+
+**The gate.** The V4 compiler takes a third positional argument after the panic policy and root mode, `module-check`: after
+codegen it reads the module text, checks it, prints it, compares the result
+with the text inside FREAK, reports `v4-module-check=ok` with counts, and
+emits the printed module. [`llvm_module_gate.py`](llvm_module_gate.py) runs
+that mode for every native example and every V4 target (the four release
+targets and `wasm32-unknown-wasip1`) and also compares the printed module
+byte for byte with the plain mode's output. Programs codegen refuses for a
+target (the two wasm32 C-boundary fences) have no module and are listed.
+On 2026-12-05: 283 modules round-trip unchanged and pass the checks.
+The smoke fixture `tests/codegen_llvm_typed_module_smoke.fk` (check_v4 smoke
+"LLVM typed module") builds a module covering every instruction family,
+checks type decomposition, and has each structural check and reader refusal
+fire on a broken copy (16 cases).
+
+**Next.** Builder calls beside the reader, then lowering fills the module
+from Runtime MIR once A4 settles, then the module goes to LLVM through the
+B2 bridge (one builder call per record) instead of through text.
+
 ## B2: the LLVM bridge
 
 Started 2026-11-23, ahead of the A4 gate by the maintainer's choice: the
