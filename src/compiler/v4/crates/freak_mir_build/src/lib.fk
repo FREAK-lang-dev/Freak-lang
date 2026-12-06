@@ -12701,6 +12701,16 @@ task v4_mir_lower_root_statement_range(mir_id: int, body_id: int, block_id: int,
                     stmt_end = conditional_end
                     next_statement = conditional_end
                 }
+            } else if v4_lex_token_syntax_value(stream_id, idx) == "eventually" {
+                -- Keep a root `eventually if` with its whole else chain.
+                pilot deferred_if = v4_mir_skip_trivia(stream_id, idx + 1)
+                if deferred_if < end_token and v4_lex_token_syntax_value(stream_id, deferred_if) == "if" {
+                    pilot conditional_end = v4_mir_if_statement_end(stream_id, deferred_if, end_token)
+                    if conditional_end > idx {
+                        stmt_end = conditional_end
+                        next_statement = conditional_end
+                    }
+                }
             } else if v4_lex_token_syntax_value(stream_id, idx) == "repeat" or v4_lex_token_syntax_value(stream_id, idx) == "while" {
                 pilot loop_end = v4_mir_repeat_statement_end(mir_id, stream_id, idx, end_token)
                 if loop_end > idx {
