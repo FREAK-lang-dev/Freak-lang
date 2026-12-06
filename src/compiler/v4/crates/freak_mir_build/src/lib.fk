@@ -1645,7 +1645,9 @@ task v4_mir_root_const_inline_read(mir_id: int, body_id: int, sig: int, value_ty
     pilot saved_item = v4_mir_const_inline_item
     v4_mir_const_inline_item = v4_ty_signature_hir_item(ty_id, sig)
     v4_mir_const_inline_depth += 1
+    pilot saved_env: word = v4_mir_build_generic_env_swap("")
     pilot rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, value_type)
+    v4_mir_build_generic_env_swap(saved_env)
     v4_mir_const_inline_depth -= 1
     v4_mir_const_inline_item = saved_item
     pilot lowered_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
@@ -6728,6 +6730,16 @@ pilot v4_mir_build_generic_max_depth = 24
 pilot v4_mir_build_generic_limit_named: bool = false
 pilot v4_mir_build_generic_max_instances = 1024
 pilot v4_mir_build_generic_max_type_text = 512
+
+-- Swap the generic instance env and give back the old one. A root constant
+-- read inside an instance lowers its initializer with no env, because the
+-- initializer's names belong to the constant's definition site, not to the
+-- caller's type parameters.
+task v4_mir_build_generic_env_swap(next_env: word) -> word {
+    pilot saved = v4_mir_build_generic_env
+    v4_mir_build_generic_env = next_env
+    give back saved
+}
 
 -- A source type seen from the body being lowered: the instance env applied.
 task v4_mir_build_generic_type(mir_id: int, type_text: word) -> word {
