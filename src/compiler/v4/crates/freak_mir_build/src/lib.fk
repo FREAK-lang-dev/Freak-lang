@@ -9994,6 +9994,17 @@ task v4_mir_lower_return_stmt(mir_id: int, body_id: int, block_id: int, stream_i
     if v4_mir_control_block_is_terminal(mir_id, body_id, return_block) { give back return_block }
     pilot return_ty = v4_mir_coerced_value_type(mir_id, body_id, v4_mir_expected_return_type(mir_id, body_id), actual_ty)
     if v4_ty_is_dyn_type(return_ty) and return_ty != actual_ty { rvalue_id = v4_mir_build_coerce_rvalue(mir_id, body_id, rvalue_id, return_ty) }
+    -- A void value has nothing to hold: evaluate it, run the eventually
+    -- blocks, then return bare.
+    if v4_mir_eventually_count > v4_mir_eventually_base and return_ty == v4_ty_void {
+        v4_mir_build_add_scoped_stmt(mir_id, body_id, return_block, v4_mir_stmt_expr, "", rhs, stmt_span, 0 - 1, rvalue_id)
+        return_block = v4_mir_run_eventually(mir_id, body_id, return_block, stream_id, 0)
+        if v4_mir_block_has_terminal_stmt(mir_id, body_id, return_block) { give back return_block }
+        pilot void_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_return, "_return", 0 - 1, "_return", 0 - 1, stmt_span, v4_ty_void)
+        v4_mir_build_add_scoped_stmt(mir_id, body_id, return_block, v4_mir_stmt_return, "_return", "", stmt_span, void_place, 0 - 1)
+        v4_mir_set_body_block(mir_id, body_id, return_block, v4_mir_block_new_full(return_block, v4_mir_term_return, 0 - 1, 0 - 1, ""))
+        give back return_block
+    }
     -- The value is computed before the eventually blocks run (V3.5 #365):
     -- hold it in a local, run them, then give the local back.
     if v4_mir_eventually_count > v4_mir_eventually_base and v4_ty_is_known(return_ty) and return_ty != v4_ty_never {
@@ -12140,6 +12151,13 @@ task v4_mir_isekai_list_has(names: word, name: word) -> bool {
 
 -- Move each brought-back body local into a new local of the enclosing scope,
 -- declared at its name in the bringing back list.
+-- A brought-back value outlives the isekai body, so it may not hold a loan:
+-- the storage it lends could be a body local that drops at the brace.
+task v4_mir_isekai_export_holds_loan(mir_id: int, ty: word) -> bool {
+    pilot storage_kind = v4_ty_type_lend_storage_class(v4_mir_ty_id(mir_id), ty)
+    give back v4_ty_lend_storage_class_is_incomplete(storage_kind) or v4_ty_lend_storage_class_confirms_lend(storage_kind)
+}
+
 task v4_mir_isekai_bring_back(mir_id: int, body_id: int, block_id: int, stream_id: int, close_token: int) -> int {
     pilot names = v4_mir_isekai_exports
     pilot tokens = v4_mir_isekai_export_tokens
@@ -12159,6 +12177,10 @@ task v4_mir_isekai_bring_back(mir_id: int, body_id: int, block_id: int, stream_i
             v4_mir_add_type_error(mir_id, name_span, "isekai brings back " + name + ", which its body does not declare", "declare " + name + " with pilot inside the isekai body")
         } else if v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_start(name_span)) >= 0 {
             v4_mir_add_type_error(mir_id, name_span, "isekai brings back " + name + ", which already exists in this scope", "rename the value inside the isekai body or the binding outside it")
+        } else if v4_mir_isekai_export_holds_loan(mir_id, v4_mir_local_ty(mir_id, body_id, inner)) {
+            -- Conservative: a loan of outer storage would be sound, but MIR
+            -- Build cannot yet tell it from a loan of a body local.
+            v4_mir_add_type_error(mir_id, name_span, "isekai cannot bring back " + name + ", which holds a loan", "bring back the owned value instead, or lend it after the isekai block")
         } else {
             pilot ty = v4_mir_local_ty(mir_id, body_id, inner)
             pilot outer = v4_mir_add_local_at_scope(mir_id, body_id, name, ty, name_span, v4_mir_isekai_outer_scope)
