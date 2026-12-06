@@ -188,7 +188,6 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 - A bare dependency version on a 0.x package (`"0.2.0"`) now stays below 0.3.0, like `^0.2.0` always did. Shortened carets read omitted parts as wildcards, so `^0` and `^0.0` match more versions than before. ([#354](https://github.com/FREAK-lang-dev/Freak-lang/pull/354), [#205](https://github.com/FREAK-lang-dev/Freak-lang/issues/205), [#206](https://github.com/FREAK-lang-dev/Freak-lang/issues/206))
 - Registries must use https. Plain http still works for loopback hosts, or anywhere with `HANGAR_ALLOW_HTTP=1`. ([#356](https://github.com/FREAK-lang-dev/Freak-lang/pull/356))
 - A `{...}` body that reads like an expression but doesn't parse is now an error instead of literal text; write `\{` and `\}` for literal braces. Object-like text such as `{a: 1}` stays literal. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345), [#171](https://github.com/FREAK-lang-dev/Freak-lang/issues/171), [#280](https://github.com/FREAK-lang-dev/Freak-lang/issues/280))
-- V3.5 requires the matching runtime with API marker `freak-v3-runtime-api-8`. ([#362](https://github.com/FREAK-lang-dev/Freak-lang/pull/362))
 - V3.5 requires the matching runtime with API marker `freak-v3-runtime-api-9`. ([#411](https://github.com/FREAK-lang-dev/Freak-lang/pull/411))
 
 ## 0.16.0 "Afterburner"
