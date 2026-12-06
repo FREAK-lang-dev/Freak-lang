@@ -13156,6 +13156,12 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
             if value.contains("@") {
                 pilot problem = v4_codegen_llvm_mod_check_global_refs(where, value)
                 if problem != "" { give back problem }
+                -- A bare @name is an address; it can only be a pointer.
+                pilot address_ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, operand)
+                if value.starts_with("@") and v4_codegen_llvm_mod_scan_name(value, 0) == value.length() and address_ty >= 0 and v4_codegen_llvm_mod_type_text(address_ty) != "ptr" {
+                    give back where + " uses address " + value + " as " + v4_codegen_llvm_mod_type_text(address_ty)
+                }
+            }
             operand += 1
         }
         if op == "br" {
