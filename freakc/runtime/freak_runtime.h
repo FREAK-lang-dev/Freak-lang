@@ -109,8 +109,10 @@ static inline freak_word freak_word_lit_sized(const char* s, size_t len) {
     return w;
 }
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
-#define freak_word_lit(s) \
-    (__builtin_constant_p(s) ? freak_word_lit_sized((s), __builtin_strlen(s)) : (freak_word_lit)(s))
+static inline __attribute__((always_inline)) freak_word freak_word_lit_inline(const char* s) {
+    return __builtin_constant_p(s) ? freak_word_lit_sized(s, __builtin_strlen(s)) : (freak_word_lit)(s);
+}
+#define freak_word_lit(s) freak_word_lit_inline((s))
 #endif
 
 /* Construct from a heap-allocated buffer (takes ownership). */
@@ -167,25 +169,15 @@ void freak_word_replace_owned(freak_word* slot, freak_word replacement);
    frozen runtime tracks private ownership and append-capacity metadata. */
 void freak_word_release_owned(freak_word* slot);
 
-const char* freak_word_clone_heap_data(const char* data, size_t length);
 void freak_word_release_heap_data(const char* data);
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
-static inline freak_word freak_word_clone_inline(freak_word source) {
-    if (source.heap && source.data) {
-        source.data = freak_word_clone_heap_data(source.data, source.length);
-    }
-    return source;
-}
 static inline void freak_word_replace_owned_inline(freak_word* slot, freak_word replacement) {
     if (!slot) return;
-    if (!slot->heap || !slot->data) { *slot = replacement; return; }
-    if (slot->data != replacement.data) {
+    if (slot->heap && slot->data && slot->data != replacement.data) {
         freak_word_release_heap_data(slot->data);
-        *slot = replacement;
-        return;
     }
-    (freak_word_replace_owned)(slot, replacement);
+    *slot = replacement;
 }
 static inline void freak_word_release_owned_inline(freak_word* slot) {
     if (!slot) return;
@@ -197,7 +189,6 @@ static inline void freak_word_release_owned_inline(freak_word* slot) {
     slot->char_count = 0;
     slot->heap = false;
 }
-#define freak_word_clone(s) freak_word_clone_inline((s))
 #define freak_word_replace_owned(slot, rep) freak_word_replace_owned_inline((slot), (rep))
 #define freak_word_release_owned(slot) freak_word_release_owned_inline((slot))
 #endif

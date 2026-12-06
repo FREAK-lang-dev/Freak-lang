@@ -1904,8 +1904,8 @@ int64_t freak_compiler_output_begin(freak_word path) {
     const size_t FREAK_COMPILER_OUTPUT_BUFFER_BYTES = 512u * 1024u;
     if (freak_compiler_output.stream) {
         freak_compiler_output.buffer = malloc(FREAK_COMPILER_OUTPUT_BUFFER_BYTES);
-        if (freak_compiler_output.buffer) {
-            setvbuf(freak_compiler_output.stream, NULL, _IONBF, 0);
+        if (freak_compiler_output.buffer &&
+            setvbuf(freak_compiler_output.stream, NULL, _IONBF, 0) == 0) {
             freak_compiler_output.used = 0;
             freak_compiler_output.cap = FREAK_COMPILER_OUTPUT_BUFFER_BYTES;
             return 1;
@@ -2447,27 +2447,38 @@ static void freak_fs_sha_block(uint32_t state[8],const unsigned char bytes[64]) 
     state[0]+=a;state[1]+=b;state[2]+=c;state[3]+=d;state[4]+=e;state[5]+=f;state[6]+=g;state[7]+=h;
 }
 #ifdef _WIN32
+/* Minimum payload size (4 KiB) above which Windows CNG hardware SHA-NI
+ * (BCryptHash) beats the in-process C SHA-256 loop after DLL/provider init.
+ * Single-call input is capped at 0x7FFFFFFF (2 GiB - 1) to stay within
+ * signed/unsigned 32-bit CNG cbInput limits across Windows versions. */
+#define FREAK_WIN32_CNG_SHA256_MIN_BYTES 4096u
+#define FREAK_WIN32_CNG_SHA256_MAX_BYTES 0x7FFFFFFFUL
 typedef long (WINAPI *freak_bcrypt_open_fn)(void **, const wchar_t *, const wchar_t *, unsigned long);
 typedef long (WINAPI *freak_bcrypt_hash_fn)(void *, unsigned char *, unsigned long, unsigned char *, unsigned long, unsigned char *, unsigned long);
-static int freak_bcrypt_sha256_try(const unsigned char *data, size_t length, unsigned char out[32]) {
-    static int init = 0;
-    static void *alg = NULL;
-    static freak_bcrypt_hash_fn hash_fn = NULL;
-    if (!init) {
-        init = 1;
-        HMODULE mod = LoadLibraryW(L"bcrypt.dll");
-        if (mod) {
-            freak_bcrypt_open_fn open_fn = (freak_bcrypt_open_fn)(void *)GetProcAddress(mod, "BCryptOpenAlgorithmProvider");
-            freak_bcrypt_hash_fn hfn = (freak_bcrypt_hash_fn)(void *)GetProcAddress(mod, "BCryptHash");
-            if (open_fn && hfn && open_fn(&alg, L"SHA256", NULL, 0) == 0 && alg) {
-                hash_fn = hfn;
-            }
-        }
+static INIT_ONCE freak_bcrypt_sha256_once = INIT_ONCE_STATIC_INIT;
+static void *freak_bcrypt_sha256_alg = NULL;
+static freak_bcrypt_hash_fn freak_bcrypt_sha256_fn = NULL;
+static BOOL CALLBACK freak_bcrypt_sha256_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)param; (void)ctx;
+    HMODULE mod = LoadLibraryExW(L"bcrypt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mod) return TRUE;
+    freak_bcrypt_open_fn open_fn = (freak_bcrypt_open_fn)(void *)GetProcAddress(mod, "BCryptOpenAlgorithmProvider");
+    freak_bcrypt_hash_fn hfn = (freak_bcrypt_hash_fn)(void *)GetProcAddress(mod, "BCryptHash");
+    void *alg = NULL;
+    if (open_fn && hfn && open_fn(&alg, L"SHA256", NULL, 0) == 0 && alg) {
+        freak_bcrypt_sha256_alg = alg;
+        freak_bcrypt_sha256_fn = hfn;
+    } else {
+        FreeLibrary(mod);
     }
-    if (!hash_fn || !alg || length > 0x7FFFFFFFUL) return 0;
+    return TRUE;
+}
+static int freak_bcrypt_sha256_try(const unsigned char *data, size_t length, unsigned char out[32]) {
+    InitOnceExecuteOnce(&freak_bcrypt_sha256_once, freak_bcrypt_sha256_init_once, NULL, NULL);
+    if (!freak_bcrypt_sha256_fn || !freak_bcrypt_sha256_alg || length > FREAK_WIN32_CNG_SHA256_MAX_BYTES) return 0;
     unsigned char dummy = 0;
     unsigned char *ptr = length ? (unsigned char *)data : &dummy;
-    return hash_fn(alg, NULL, 0, ptr, (unsigned long)length, out, 32) == 0;
+    return freak_bcrypt_sha256_fn(freak_bcrypt_sha256_alg, NULL, 0, ptr, (unsigned long)length, out, 32) == 0;
 }
 #endif
 freak_word freak_fs_sha256_bytes(int64_t handle) {
@@ -2476,9 +2487,6 @@ freak_word freak_fs_sha256_bytes(int64_t handle) {
         freak_command_fail("invalid buffer or SHA-256 input length");
     static const char hex_digits[] = "0123456789abcdef";
 #ifdef _WIN32
-/* Minimum payload size (4 KiB) above which Windows CNG hardware SHA-NI
- * (BCryptHash) beats the in-process C SHA-256 loop after DLL/provider init. */
-#define FREAK_WIN32_CNG_SHA256_MIN_BYTES 4096u
     if (buffer->length >= FREAK_WIN32_CNG_SHA256_MIN_BYTES) {
         unsigned char digest[32];
         if (freak_bcrypt_sha256_try(buffer->data, buffer->length, digest)) {

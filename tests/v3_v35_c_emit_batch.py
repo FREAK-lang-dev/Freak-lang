@@ -40,7 +40,7 @@ extern int fsync(int);
 static int observe_buffer(FILE *file, char *buffer, int mode, size_t size) {
     output = file;
     streams++;
-    if (size != 65536 || mode != _IOFBF) abort();
+    if (size != 0 || mode != _IONBF) abort();
     if (!strcmp(fault, "buffer")) return -1;
     return setvbuf(file, buffer, mode, size);
 }
