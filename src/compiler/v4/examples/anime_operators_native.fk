@@ -1,0 +1,34 @@
+-- Bible 5.4 anime operators, lowered natively by V4.
+--   a PLUS ULTRA b = a * (1 + b * b)
+--   a NAKAMA b     = a + b + a * b * 0.1   (int: a + b + a * b / 10)
+--   x FINAL FORM   = x * x
+--   x TSUNDERE     = -x for numbers, not x for bool
+-- PLUS ULTRA and NAKAMA chain left to right at + precedence; the postfix
+-- operators bind tighter than any prefix operator.
+
+task main() {
+    pilot base = 2.0
+    pilot emotion = 3.0
+    pilot ally = 10.0
+    say base PLUS ULTRA emotion
+    say base NAKAMA ally
+    say base PLUS ULTRA emotion NAKAMA ally
+    say base FINAL FORM
+    say emotion TSUNDERE
+
+    pilot takeru = 10
+    pilot meiya = 20
+    say takeru NAKAMA meiya
+    say takeru PLUS ULTRA 2
+    say takeru FINAL FORM
+    say 1 + 2 FINAL FORM
+    say -takeru FINAL FORM
+    say (takeru + 1) FINAL FORM
+    say takeru TSUNDERE + 1
+
+    pilot tsun = true
+    say tsun TSUNDERE
+    if tsun TSUNDERE TSUNDERE {
+        say "it's not like I wanted this to be true"
+    }
+}
