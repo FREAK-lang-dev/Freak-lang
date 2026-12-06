@@ -300,6 +300,11 @@ jobs:
       - name: Round-trip every example through the typed LLVM module
         run: python -B -u src/compiler/v4/llvm_module_gate.py
 
+      # B2: every example's module made an object by Clang and by the
+      # bridge in process at O0, O2 and O3; both programs must behave alike.
+      - name: Compare the in-process route with text plus Clang
+        run: python -B -u src/compiler/v4/llvm_inprocess_gate.py
+
   v4-runtime-helpers:
     name: V4 native runtime helpers (${{ matrix.os }})
     if: github.event_name != 'push'
