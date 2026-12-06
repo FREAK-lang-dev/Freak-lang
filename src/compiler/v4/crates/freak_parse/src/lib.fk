@@ -2230,9 +2230,6 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
                 } else if value == "deus_ex_machina" {
                     form = "deus_ex_machina blocks are"
                     help = "write the block's statements directly until V4 lowers miracles"
-                } else if value == "NAKAMA" or value == "TSUNDERE" {
-                    form = "the " + value + " operator is"
-                    help = "write the arithmetic out with ordinary operators"
                 } else if value == "for" {
                     pilot science = v4_parse_surface_next_inline(stream_id, idx + 1)
                     pilot comma = v4_parse_surface_next_inline(stream_id, science + 1)
@@ -2242,16 +2239,7 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
                     }
                 }
             } else if token_type == v4_tok_ident {
-                if value == "PLUS" or value == "FINAL" {
-                    pilot second = v4_parse_surface_next_inline(stream_id, idx + 1)
-                    pilot wanted = "ULTRA"
-                    if value == "FINAL" { wanted = "FORM" }
-                    if v4_parse_surface_is(stream_id, second, wanted) {
-                        form = "the " + value + " " + wanted + " operator is"
-                        help = "write the arithmetic out with ordinary operators"
-                        last = second
-                    }
-                } else if value == "knowing" {
+                if value == "knowing" {
                     pilot this_at = v4_parse_surface_next_inline(stream_id, idx + 1)
                     pilot will_at = v4_parse_surface_next_inline(stream_id, this_at + 1)
                     pilot hurt_at = v4_parse_surface_next_inline(stream_id, will_at + 1)
