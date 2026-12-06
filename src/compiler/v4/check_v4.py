@@ -19870,6 +19870,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_parity_blockers()
     check_v4_native_v35_additions()
     check_v4_native_eventually()
+    check_v4_native_anime_operators()
     check_v4_native_call_prefixes()
     check_v4_native_done_blocks()
     check_v4_native_isekai()
@@ -20495,6 +20496,45 @@ def check_v4_native_isekai() -> None:
         raise RuntimeError(f"V4 native isekai printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     rejections = check_v4_native_rejections(NATIVE_ISEKAI_REJECTED, "isekai")
     print(f"V4 native isekai: run=exact rejections={rejections}")
+
+
+# Tier 4 row "anime operators": examples/anime_operators_native.fk runs the
+# bible 5.4 forms on num, int and bool (TeRiRi chose bible semantics over
+# V3.5's prefix forms, 2026-12-06).
+NATIVE_ANIME_OPERATORS_EXPECTED = (
+    "20\n14\n50\n4\n-3\n50\n50\n100\n5\n-100\n121\n-9\nfalse\n"
+    "it's not like I wanted this to be true\n"
+)
+NATIVE_ANIME_OPERATORS_REJECTED = (
+    ("tier4_anime_mixed_types", "task main() {\n    pilot n = 3\n    pilot x = 2.0\n    say n NAKAMA x\n}\n",
+     "NAKAMA needs two operands of the same type, got int and num"),
+    ("tier4_anime_word_operand", "task main() {\n    say \"a\" FINAL FORM\n}\n",
+     "FINAL FORM works on int or num, got word"),
+    ("tier4_anime_tsundere_word", "task main() {\n    say \"a\" TSUNDERE\n}\n",
+     "TSUNDERE works on bool, int or num, got word"),
+    ("tier4_anime_call_operand", "task f() -> int {\n    give back 2\n}\ntask main() {\n    say f() FINAL FORM\n}\n",
+     "FINAL FORM reads its operand twice, so the operand cannot call anything"),
+    ("tier4_anime_call_plus_ultra", "task f() -> int {\n    give back 2\n}\ntask main() {\n    say 3 PLUS ULTRA f()\n}\n",
+     "PLUS ULTRA reads each operand twice, so an operand cannot call anything"),
+)
+
+
+def check_v4_native_anime_operators() -> None:
+    """Tier 4 anime operators: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "anime_operators_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_anime_operators.exe" if sys.platform == "win32" else "tier4_native_anime_operators.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native anime operators", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native anime operators program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native anime operators execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_ANIME_OPERATORS_EXPECTED:
+        raise RuntimeError(f"V4 native anime operators printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_ANIME_OPERATORS_REJECTED, "anime operators")
+    print(f"V4 native anime operators: run=exact rejections={rejections}")
 
 
 # Tier 4 row "foreshadow / payoff": examples/foreshadow_native.fk declares
