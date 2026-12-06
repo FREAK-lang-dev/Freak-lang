@@ -11629,3 +11629,283 @@ task v4_codegen_llvm_panic_instruction(mir: int, body: int, value: int) -> word 
     pilot message = v4_mir_rvalue_call_arg(mir, body, value, 0)
     give back "call void " + v4_codegen_llvm_panic_symbol() + "(i64 " + v4_codegen_llvm_rvalue_value(mir, body, message) + ") noreturn"
 }
+
+-- ===================================================================
+-- B1: typed LLVM module (backend delivery lane)
+-- ===================================================================
+-- An LLVM module held as typed records instead of text: types interned by
+-- spelling and decomposed (integer width, struct members, array length),
+-- named types, globals, functions with parameters, blocks and
+-- instructions, each an integer id; an operand is a (type id, value)
+-- pair. The printer is the only producer of module text, so `.ll` becomes
+-- an export of the module rather than the transport.
+--
+-- Lowering does not fill the module yet: it moves over after the
+-- architecture lane settles codegen's drop placement (A4). Until then the
+-- reader ingests the text codegen emits, the structural checks run on the
+-- result, and the printer must give the text back byte for byte
+-- (`llvm_module_gate.py`, build_llvm.fk mode `module-check`). The reader
+-- stays afterwards for the hand-written runtime helper text.
+--
+-- Records live in append-only columns shared by every module. A module
+-- owns contiguous ranges of items, parameters, blocks, instructions and
+-- operands, so modules are built one at a time.
+-- v4_codegen_llvm_mod_reset releases every column.
+
+pilot v4_codegen_llvm_mod_cols = 0 - 1
+pilot v4_codegen_llvm_mod_error = ""
+pilot v4_codegen_llvm_mod_line = ""
+pilot v4_codegen_llvm_mod_pos = 0
+-- The module the last round trip read (-1 when it could not).
+pilot v4_codegen_llvm_mod_last = 0 - 1
+-- Name maps used by the structural checks (word -> int): open addressing,
+-- a slot is live when its stamp is the map's current stamp, so a map is
+-- emptied without clearing. Map 0 holds the module's symbols, map 1 one
+-- function's locals. Four words per map in v4_codegen_llvm_mod_maps: keys,
+-- values and stamps handles, then the current stamp.
+pilot v4_codegen_llvm_mod_maps = 0 - 1
+pilot v4_codegen_llvm_mod_symbols = 0
+pilot v4_codegen_llvm_mod_locals = 1
+pilot v4_codegen_llvm_mod_map_count = 2
+-- Column ids, indexes into v4_codegen_llvm_mod_cols. The record layout is
+-- the module format; v4_codegen_llvm_mod_column_count must stay one past
+-- the last id.
+pilot v4_codegen_llvm_mod_c_ty_text = 0
+pilot v4_codegen_llvm_mod_c_ty_kind = 1
+pilot v4_codegen_llvm_mod_c_ty_size = 2
+pilot v4_codegen_llvm_mod_c_ty_parts = 3
+pilot v4_codegen_llvm_mod_c_ty_slots = 4
+pilot v4_codegen_llvm_mod_c_mod_item_start = 5
+pilot v4_codegen_llvm_mod_c_mod_item_count = 6
+pilot v4_codegen_llvm_mod_c_mod_newline = 7
+pilot v4_codegen_llvm_mod_c_item_kind = 8
+pilot v4_codegen_llvm_mod_c_item_ref = 9
+pilot v4_codegen_llvm_mod_c_item_text = 10
+pilot v4_codegen_llvm_mod_c_nt_name = 11
+pilot v4_codegen_llvm_mod_c_nt_body = 12
+pilot v4_codegen_llvm_mod_c_gl_name = 13
+pilot v4_codegen_llvm_mod_c_gl_flags = 14
+pilot v4_codegen_llvm_mod_c_gl_ty = 15
+pilot v4_codegen_llvm_mod_c_gl_init = 16
+pilot v4_codegen_llvm_mod_c_gl_align = 17
+pilot v4_codegen_llvm_mod_c_fn_name = 18
+pilot v4_codegen_llvm_mod_c_fn_define = 19
+pilot v4_codegen_llvm_mod_c_fn_prefix = 20
+pilot v4_codegen_llvm_mod_c_fn_rattrs = 21
+pilot v4_codegen_llvm_mod_c_fn_ret = 22
+pilot v4_codegen_llvm_mod_c_fn_param_start = 23
+pilot v4_codegen_llvm_mod_c_fn_param_count = 24
+pilot v4_codegen_llvm_mod_c_fn_variadic = 25
+pilot v4_codegen_llvm_mod_c_fn_attrs = 26
+pilot v4_codegen_llvm_mod_c_fn_block_start = 27
+pilot v4_codegen_llvm_mod_c_fn_block_count = 28
+pilot v4_codegen_llvm_mod_c_pa_ty = 29
+pilot v4_codegen_llvm_mod_c_pa_attrs = 30
+pilot v4_codegen_llvm_mod_c_pa_name = 31
+pilot v4_codegen_llvm_mod_c_bl_label = 32
+pilot v4_codegen_llvm_mod_c_bl_inst_start = 33
+pilot v4_codegen_llvm_mod_c_bl_inst_count = 34
+pilot v4_codegen_llvm_mod_c_in_result = 35
+pilot v4_codegen_llvm_mod_c_in_op = 36
+pilot v4_codegen_llvm_mod_c_in_flags = 37
+pilot v4_codegen_llvm_mod_c_in_rattrs = 38
+pilot v4_codegen_llvm_mod_c_in_ty = 39
+pilot v4_codegen_llvm_mod_c_in_ty2 = 40
+pilot v4_codegen_llvm_mod_c_in_extra = 41
+pilot v4_codegen_llvm_mod_c_in_attrs = 42
+pilot v4_codegen_llvm_mod_c_in_align = 43
+pilot v4_codegen_llvm_mod_c_in_op_start = 44
+pilot v4_codegen_llvm_mod_c_in_op_count = 45
+pilot v4_codegen_llvm_mod_c_op_ty = 46
+pilot v4_codegen_llvm_mod_c_op_val = 47
+pilot v4_codegen_llvm_mod_c_op_attrs = 48
+pilot v4_codegen_llvm_mod_column_count = 49
+-- Initial slot count of the type index; it doubles before half fills.
+pilot v4_codegen_llvm_mod_type_slots_initial = 64
+-- Word sets (" "-framed). Linkage, visibility and calling conventions that
+-- may precede a function's or global's type; return and parameter
+-- attributes; instruction flags (wrap and fast-math flags, inbounds,
+-- volatile, comparison predicates). A word outside its set is read as the
+-- start of the type, so a new spelling fails the round trip loudly.
+pilot v4_codegen_llvm_mod_prefix_words = " private internal external weak weak_odr linkonce linkonce_odr common appending extern_weak available_externally dso_local dso_preemptable hidden protected default unnamed_addr local_unnamed_addr thread_local externally_initialized constant global ccc fastcc coldcc tailcc swiftcc swifttailcc preserve_mostcc preserve_allcc x86_stdcallcc x86_fastcallcc x86_thiscallcc x86_vectorcallcc x86_regcallcc x86_64_sysvcc win64cc aarch64_vector_pcs arm_aapcscc arm_aapcs_vfpcc "
+pilot v4_codegen_llvm_mod_attr_words = " zeroext signext inreg noalias nonnull noundef nocapture readonly readnone writeonly returned nest immarg nofree swiftself swifterror "
+pilot v4_codegen_llvm_mod_flag_words = " nuw nsw exact disjoint nneg samesign inbounds nusw volatile fast nnan ninf nsz arcp contract afn reassoc eq ne ugt uge ult ule sgt sge slt sle oeq ogt oge olt ole one ord ueq une uno "
+pilot v4_codegen_llvm_mod_binary_ops = " add sub mul udiv sdiv urem srem shl lshr ashr and or xor fadd fsub fmul fdiv frem icmp fcmp "
+pilot v4_codegen_llvm_mod_cast_ops = " trunc zext sext fptrunc fpext fptoui fptosi uitofp sitofp ptrtoint inttoptr bitcast addrspacecast "
+pilot v4_codegen_llvm_mod_constexpr_ops = " ptrtoint inttoptr bitcast addrspacecast getelementptr trunc zext sext add sub mul shl xor and or "
+pilot v4_codegen_llvm_mod_terminators = " br ret unreachable switch indirectbr resume "
+
+task v4_codegen_llvm_mod_init() -> void {
+    if v4_codegen_llvm_mod_cols >= 0 { give back }
+    v4_codegen_llvm_mod_cols = array_new()
+    pilot col = 0
+    repeat until col >= v4_codegen_llvm_mod_column_count {
+        array_push(v4_codegen_llvm_mod_cols, word_from_int(array_new()))
+        col += 1
+    }
+    pilot slots = v4_codegen_llvm_mod_col(v4_codegen_llvm_mod_c_ty_slots)
+    pilot slot = 0
+    repeat until slot >= v4_codegen_llvm_mod_type_slots_initial {
+        array_push(slots, "0")
+        slot += 1
+    }
+    v4_codegen_llvm_mod_maps = array_new()
+    pilot map = 0
+    repeat until map >= v4_codegen_llvm_mod_map_count {
+        array_push(v4_codegen_llvm_mod_maps, word_from_int(array_new()))
+        array_push(v4_codegen_llvm_mod_maps, word_from_int(array_new()))
+        array_push(v4_codegen_llvm_mod_maps, word_from_int(array_new()))
+        array_push(v4_codegen_llvm_mod_maps, "0")
+        map += 1
+    }
+}
+
+-- Releases every module and type; ids from before are invalid afterwards.
+task v4_codegen_llvm_mod_reset() -> void {
+    if v4_codegen_llvm_mod_cols < 0 { give back }
+    pilot col = 0
+    repeat until col >= v4_codegen_llvm_mod_column_count {
+        array_release(v4_codegen_llvm_mod_col(col))
+        col += 1
+    }
+    array_release(v4_codegen_llvm_mod_cols)
+    pilot map = 0
+    repeat until map >= v4_codegen_llvm_mod_map_count {
+        array_release(v4_codegen_llvm_mod_map_part(map, 0))
+        array_release(v4_codegen_llvm_mod_map_part(map, 1))
+        array_release(v4_codegen_llvm_mod_map_part(map, 2))
+        map += 1
+    }
+    array_release(v4_codegen_llvm_mod_maps)
+    v4_codegen_llvm_mod_cols = 0 - 1
+    v4_codegen_llvm_mod_maps = 0 - 1
+    v4_codegen_llvm_mod_error = ""
+}
+
+task v4_codegen_llvm_mod_col(col: int) -> int {
+    give back word_to_int(array_get(v4_codegen_llvm_mod_cols, col))
+}
+
+task v4_codegen_llvm_mod_count(col: int) -> int {
+    give back array_len(v4_codegen_llvm_mod_col(col))
+}
+
+task v4_codegen_llvm_mod_get(col: int, id: int) -> word {
+    give back array_get(v4_codegen_llvm_mod_col(col), id)
+}
+
+task v4_codegen_llvm_mod_geti(col: int, id: int) -> int {
+    give back word_to_int(array_get(v4_codegen_llvm_mod_col(col), id))
+}
+
+task v4_codegen_llvm_mod_put(col: int, value: word) -> void {
+    array_push(v4_codegen_llvm_mod_col(col), value)
+}
+
+task v4_codegen_llvm_mod_set(col: int, id: int, value: word) -> void {
+    array_set(v4_codegen_llvm_mod_col(col), id, value)
+}
+
+task v4_codegen_llvm_mod_fail(message: word) -> void {
+    if v4_codegen_llvm_mod_error == "" { v4_codegen_llvm_mod_error = message + ": " + v4_codegen_llvm_mod_line }
+}
+
+task v4_codegen_llvm_mod_in_set(set: word, value: word) -> bool {
+    if value == "" { give back false }
+    give back set.contains(" " + value + " ")
+}
+
+task v4_codegen_llvm_mod_bucket(key: word, capacity: int) -> int {
+    pilot bucket: int = key.checksum() % capacity
+    if bucket < 0 { bucket += capacity }
+    give back bucket
+}
+
+-- ---- name maps (structural checks) ----
+
+task v4_codegen_llvm_mod_map_part(map: int, part: int) -> int {
+    give back word_to_int(array_get(v4_codegen_llvm_mod_maps, 4 * map + part))
+}
+
+task v4_codegen_llvm_mod_map_stamp(map: int) -> word {
+    give back array_get(v4_codegen_llvm_mod_maps, 4 * map + 3)
+}
+
+-- Empties map, sized for expected keys.
+task v4_codegen_llvm_mod_map_begin(map: int, expected: int) -> void {
+    pilot stamp = word_to_int(v4_codegen_llvm_mod_map_stamp(map)) + 1
+    array_set(v4_codegen_llvm_mod_maps, 4 * map + 3, word_from_int(stamp))
+    pilot want = 16
+    repeat until want >= 2 * expected + 16 { want *= 2 }
+    pilot keys = v4_codegen_llvm_mod_map_part(map, 0)
+    if array_len(keys) >= want { give back }
+    -- Growing moves every bucket: rebuild with every slot stale.
+    array_release(keys)
+    array_release(v4_codegen_llvm_mod_map_part(map, 1))
+    array_release(v4_codegen_llvm_mod_map_part(map, 2))
+    keys = array_new()
+    pilot values = array_new()
+    pilot stamps = array_new()
+    pilot slot = 0
+    repeat until slot >= want {
+        array_push(keys, "")
+        array_push(values, "0")
+        array_push(stamps, "0")
+        slot += 1
+    }
+    array_set(v4_codegen_llvm_mod_maps, 4 * map, word_from_int(keys))
+    array_set(v4_codegen_llvm_mod_maps, 4 * map + 1, word_from_int(values))
+    array_set(v4_codegen_llvm_mod_maps, 4 * map + 2, word_from_int(stamps))
+}
+
+-- The slot holding key, or the free slot where it belongs.
+task v4_codegen_llvm_mod_map_slot(map: int, key: word) -> int {
+    pilot keys = v4_codegen_llvm_mod_map_part(map, 0)
+    pilot stamps = v4_codegen_llvm_mod_map_part(map, 2)
+    pilot stamp = v4_codegen_llvm_mod_map_stamp(map)
+    pilot capacity = array_len(keys)
+    pilot bucket = v4_codegen_llvm_mod_bucket(key, capacity)
+    pilot visited = 0
+    repeat until visited >= capacity {
+        pilot live: word = array_get(stamps, bucket)
+        if live != stamp { give back bucket }
+        pilot held: word = array_get(keys, bucket)
+        if held == key { give back bucket }
+        bucket = (bucket + 1) % capacity
+        visited += 1
+    }
+    give back 0 - 1
+}
+
+task v4_codegen_llvm_mod_map_live(map: int, slot: int) -> bool {
+    if slot < 0 { give back false }
+    pilot live: word = array_get(v4_codegen_llvm_mod_map_part(map, 2), slot)
+    give back live == v4_codegen_llvm_mod_map_stamp(map)
+}
+
+-- Adds key -> value; false (and no change) when key is already there.
+task v4_codegen_llvm_mod_map_add(map: int, key: word, value: int) -> bool {
+    pilot slot = v4_codegen_llvm_mod_map_slot(map, key)
+    if slot < 0 or v4_codegen_llvm_mod_map_live(map, slot) { give back false }
+    array_set(v4_codegen_llvm_mod_map_part(map, 0), slot, key)
+    array_set(v4_codegen_llvm_mod_map_part(map, 1), slot, word_from_int(value))
+    array_set(v4_codegen_llvm_mod_map_part(map, 2), slot, v4_codegen_llvm_mod_map_stamp(map))
+    give back true
+}
+
+task v4_codegen_llvm_mod_map_has(map: int, key: word) -> bool {
+    give back v4_codegen_llvm_mod_map_live(map, v4_codegen_llvm_mod_map_slot(map, key))
+}
+
+-- The value of key, or -1 when absent.
+task v4_codegen_llvm_mod_map_get(map: int, key: word) -> int {
+    pilot slot = v4_codegen_llvm_mod_map_slot(map, key)
+    if not v4_codegen_llvm_mod_map_live(map, slot) { give back 0 - 1 }
+    give back word_to_int(array_get(v4_codegen_llvm_mod_map_part(map, 1), slot))
+}
+
+task v4_codegen_llvm_mod_ends_with(text: word, suffix: word) -> bool {
+    if suffix.length() > text.length() { give back false }
+    give back v4_slice(text, text.length() - suffix.length(), text.length()) == suffix
+}
+
