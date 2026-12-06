@@ -25,7 +25,7 @@ C_PROBE = r"""
 extern int64_t freak_compiler_output_begin(freak_word path);
 extern void freak_compiler_output_append(freak_word text);
 extern int64_t freak_compiler_output_finish(void);
-extern int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, bool release_suffix);
+extern int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, int64_t release_suffix);
 
 static int lit_side_effect_calls = 0;
 static const char* lit_side_effect_helper(void) {
@@ -79,7 +79,7 @@ static void check_slab_and_ownership(void) {
 
         /* Transfer owned word to LLVM registry and grow via append (slab -> realloc promotion). */
         int64_t taken = freak_llvm_word_take(c2);
-        int64_t grown = freak_llvm_word_append_owned(taken, (int64_t)"-llvm-suffix", false);
+        int64_t grown = freak_llvm_word_append_owned(taken, (int64_t)(uintptr_t)"-llvm-suffix", 0);
         assert(grown != 0);
         freak_word view = freak_llvm_word_view(grown);
         assert(view.length == len + 12);
@@ -90,7 +90,14 @@ static void check_slab_and_ownership(void) {
         free(raw);
     }
 
-#if !defined(__wasm__) && !defined(__SANITIZE_ADDRESS__) && (UINTPTR_MAX > 0xFFFFFFFFu)
+#if defined(__SANITIZE_ADDRESS__)
+#define FREAK_PROBE_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define FREAK_PROBE_ASAN 1
+#endif
+#endif
+#if !defined(__wasm__) && !defined(FREAK_PROBE_ASAN) && (UINTPTR_MAX > 0xFFFFFFFFu)
     /* Prove the slab freelist is actually active (not silently disabled) on 64-bit native hosts:
        allocating, releasing, and re-allocating a class-0 small word must reuse the exact slot. */
     freak_word probe1 = freak_word_concat(freak_word_lit("slab-"), freak_word_lit("active"));
@@ -291,7 +298,7 @@ def main() -> None:
             print(f"PASS {label}")
 
         # Verify linker --wrap=freak_word_clone still intercepts calls (v3_v4_word_call_borrowing contract).
-        if not os.name == "nt":
+        if sys.platform.startswith("linux"):
             wrap_c = work / "wrap.c"
             wrap_c.write_text(
                 '#include "freak_runtime.h"\n'
