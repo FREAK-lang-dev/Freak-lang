@@ -19881,7 +19881,8 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
 
 # Route constants used to be refused in codegen; a read now lowers the
 # constant's initializer. (stem, source, exit status): START is East, and a
-# constant named East does not shadow the qualified Compass::East arm.
+# constant named East does not shadow the qualified Compass::East arm. The
+# last case reads a shape constant from a generic instance.
 NATIVE_PARITY_BLOCKER_ROUTE_CONSTANTS = (
     ("tier3_route_constant", "route Compass { North / East }\nfixed pilot START: Compass = Compass::East\n"
      "task id(c: Compass) -> int {\n    when c {\n        Compass::East -> give back 1\n        _ -> give back 0\n    }\n    give back 9\n}\n"
@@ -19889,6 +19890,10 @@ NATIVE_PARITY_BLOCKER_ROUTE_CONSTANTS = (
     ("tier3_route_constant_shadows_case", "route Compass { North / East }\nfixed pilot East: Compass = Compass::North\n"
      "task id(c: Compass) -> int {\n    when c {\n        Compass::East -> give back 1\n        _ -> give back 0\n    }\n    give back 9\n}\n"
      "task main() -> int { give back id(East) }\n", 0),
+    # A constant read inside a generic instance resolves its initializer at
+    # the definition site: the root shape T is not the caller's parameter T.
+    ("tier3_const_in_generic_instance", "shape T {\n    x: int\n}\nfixed pilot C: T = T { x: 7 }\n"
+     "task read<T>(x: T) -> int {\n    give back C.x\n}\ntask main() -> int { give back read(2) }\n", 7),
 )
 
 # Named refusals next to those rows: (stem, source, reason, stage, root mode).
