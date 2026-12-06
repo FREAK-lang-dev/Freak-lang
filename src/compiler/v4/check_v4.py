@@ -20332,6 +20332,8 @@ def check_v4_native_done_blocks() -> None:
 # out of fresh scopes, nested and in a loop (bible 5.7).
 NATIVE_ISEKAI_EXPECTED = "reborn with 9999\nthe old world fades\n9999\nsystem administrator\n10\n14\n"
 NATIVE_ISEKAI_REJECTED = (
+    ("tier4_isekai_closure_export", "task main() {\n    isekai {\n        pilot x = \"hello\"\n        pilot f = |_| => x.length()\n    } bringing back { f }\n    say f(0)\n}\n",
+     "isekai cannot bring back f, which holds a loan"),
     ("tier4_isekai_loan_export", "task show(lend w: word) {\n    say w\n}\ntask main() {\n    isekai {\n        pilot x = \"hello\"\n        pilot y = lend x\n    } bringing back { y }\n    show(y)\n}\n",
      "isekai cannot bring back y, which holds a loan"),
     ("tier4_isekai_outer_name", "task main() {\n    pilot outer = 1\n    isekai {\n        say outer\n    }\n}\n",
