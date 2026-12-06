@@ -107,6 +107,9 @@ task v4_typed_module_run() -> void {
     if v4_typed_module_refuses("  unreachable\n", "  switch i32 %t, label %done [ ]\n", "unsupported instruction switch") { refused += 1 }
     if v4_typed_module_refuses("declare i32 @printf(ptr, ...)", "attributes #0 = " + "{" + " nounwind " + "}", "unsupported top-level line") { refused += 1 }
     if v4_typed_module_refuses("  ret i32 %t\n}\n", "  ret i32 %t\n", "without a closing brace") { refused += 1 }
+    if v4_typed_module_refuses("@.str.0 = ", "%\"freak.shape.Pair\" = type " + "{" + " i32 " + "}" + "\n@.str.0 = ", "type %\"freak.shape.Pair\" is defined twice") { refused += 1 }
+    if v4_typed_module_refuses("  %p = alloca %\"freak.shape.Pair\"", "  %p = alloca %Missing", "uses undefined type %Missing") { refused += 1 }
+    if v4_typed_module_refuses("type " + "{" + " i64, [2 x i32] " + "}", "type " + "{" + " i64, [2 x %Gone] " + "}", "uses undefined type %Gone") { refused += 1 }
     say "typed-module refused=" + word_from_int(refused)
     v4_codegen_llvm_mod_reset()
     say "typed-module reset=" + word_from_bool(v4_codegen_llvm_mod_round_trip(text) == "")

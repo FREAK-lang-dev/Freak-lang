@@ -11663,6 +11663,11 @@ pilot v4_codegen_llvm_mod_last = 0 - 1
 pilot v4_codegen_llvm_mod_local_value = 0
 pilot v4_codegen_llvm_mod_local_label = 1
 
+-- What a non-function entry of the symbols map (map 0) stands for; a
+-- function maps to its id (0 or more).
+pilot v4_codegen_llvm_mod_symbol_global = 0 - 2
+pilot v4_codegen_llvm_mod_symbol_type = 0 - 3
+
 -- Name maps used by the structural checks (word -> int): open addressing,
 -- a slot is live when its stamp is the map's current stamp, so a map is
 -- emptied without clearing. Map 0 holds the module's symbols, map 1 one
@@ -12902,6 +12907,41 @@ task v4_codegen_llvm_mod_next_global_ref(value: word, start: int) -> int {
     give back at
 }
 
+-- Every named type inside ty (as itself, a struct member or an array or
+-- vector element) is defined by the module: map 0 holds "%Name" for each
+-- definition. Pointers are opaque, so no named type hides behind one.
+task v4_codegen_llvm_mod_check_type(where: word, ty: int) -> word {
+    pilot kind = v4_codegen_llvm_mod_type_kind(ty)
+    if kind == "named" {
+        pilot name = v4_codegen_llvm_mod_type_text(ty)
+        if v4_codegen_llvm_mod_map_get(v4_codegen_llvm_mod_symbols, name) != v4_codegen_llvm_mod_symbol_type { give back where + " uses undefined type " + name }
+        give back ""
+    }
+    if kind != "struct" and kind != "packed" and kind != "array" and kind != "vector" { give back "" }
+    pilot parts = v4_codegen_llvm_mod_type_part_count(ty)
+    pilot i = 0
+    repeat until i >= parts {
+        pilot problem = v4_codegen_llvm_mod_check_type(where, v4_codegen_llvm_mod_type_part(ty, i))
+        if problem != "" { give back problem }
+        i += 1
+    }
+    give back ""
+}
+
+-- The named types in a function's signature (return and parameters).
+task v4_codegen_llvm_mod_check_signature(fn: int) -> word {
+    pilot where = "function " + v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_name, fn)
+    pilot problem = v4_codegen_llvm_mod_check_type(where, v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_ret, fn))
+    pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_start, fn)
+    pilot count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_count, fn)
+    pilot i = 0
+    repeat until i >= count or problem != "" {
+        problem = v4_codegen_llvm_mod_check_type(where, v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_pa_ty, first + i))
+        i += 1
+    }
+    give back problem
+}
+
 task v4_codegen_llvm_mod_is_terminator(op: word) -> bool {
     give back v4_codegen_llvm_mod_in_set(v4_codegen_llvm_mod_terminators, op)
 }
@@ -12988,8 +13028,13 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
         pilot where = "function " + name + " " + op
         pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_start, inst)
         pilot count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_count, inst)
+        pilot type_problem = v4_codegen_llvm_mod_check_type(where, v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_ty, inst))
+        if type_problem == "" { type_problem = v4_codegen_llvm_mod_check_type(where, v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_ty2, inst)) }
+        if type_problem != "" { give back type_problem }
         pilot operand = first
         repeat until operand >= first + count {
+            pilot operand_problem = v4_codegen_llvm_mod_check_type(where, v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, operand))
+            if operand_problem != "" { give back operand_problem }
             pilot value: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_op_val, operand)
             if value.starts_with("%") {
                 pilot local_kind = v4_codegen_llvm_mod_map_get(locals, value)
@@ -13025,36 +13070,56 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
     give back ""
 }
 
--- Structural checks before printing: unique symbols, blocks that end in
--- exactly one terminator, defined operands, direct calls that match their
--- callee, returns that match their function. "" when the module passes,
+-- Structural checks before printing: unique symbols and named types,
+-- defined named types wherever one is used, blocks that end in exactly
+-- one terminator, defined operands, direct calls that match their callee,
+-- returns that match their function. "" when the module passes,
 -- else the first problem.
 task v4_codegen_llvm_mod_check(module: int) -> word {
     pilot start = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_mod_item_start, module)
     pilot count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_mod_item_count, module)
-    -- Symbols map to their function id; globals to -2.
+    -- Symbols map to their function id, globals to
+    -- v4_codegen_llvm_mod_symbol_global, named types ("%Name") to
+    -- v4_codegen_llvm_mod_symbol_type.
     v4_codegen_llvm_mod_map_begin(v4_codegen_llvm_mod_symbols, count)
     pilot item = 0
     repeat until item >= count {
         pilot kind: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_item_kind, start + item)
         pilot ref = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_item_ref, start + item)
         pilot symbol = ""
-        pilot value = 0 - 2
+        pilot value = v4_codegen_llvm_mod_symbol_global
+        if kind == "type" {
+            symbol = v4_codegen_llvm_mod_type_text(v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_nt_name, ref))
+            value = v4_codegen_llvm_mod_symbol_type
+        }
         if kind == "function" {
             symbol = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_name, ref)
             value = ref
         }
         if kind == "global" { symbol = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_gl_name, ref) }
-        if symbol != "" and not v4_codegen_llvm_mod_map_add(v4_codegen_llvm_mod_symbols, symbol, value) { give back "symbol " + symbol + " is defined twice" }
+        if symbol != "" and not v4_codegen_llvm_mod_map_add(v4_codegen_llvm_mod_symbols, symbol, value) {
+            if kind == "type" { give back "type " + symbol + " is defined twice" }
+            give back "symbol " + symbol + " is defined twice"
+        }
         item += 1
     }
     item = 0
     repeat until item >= count {
         pilot kind: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_item_kind, start + item)
         pilot ref = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_item_ref, start + item)
+        if kind == "type" {
+            pilot problem = v4_codegen_llvm_mod_check_type("type " + v4_codegen_llvm_mod_type_text(v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_nt_name, ref)), v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_nt_body, ref))
+            if problem != "" { give back problem }
+        }
         if kind == "global" {
+            pilot type_problem = v4_codegen_llvm_mod_check_type("global " + v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_gl_name, ref), v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_gl_ty, ref))
+            if type_problem != "" { give back type_problem }
             pilot problem = v4_codegen_llvm_mod_check_global_refs("global " + v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_gl_name, ref), v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_gl_init, ref))
             if problem != "" { give back problem }
+        }
+        if kind == "function" {
+            pilot signature_problem = v4_codegen_llvm_mod_check_signature(ref)
+            if signature_problem != "" { give back signature_problem }
         }
         if kind == "function" and v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_define, ref) == "1" {
             pilot problem = v4_codegen_llvm_mod_check_function(ref)
