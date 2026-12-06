@@ -1084,6 +1084,11 @@ void freak_ui_draw_pixels_buffer(int64_t handle, int64_t x, int64_t y, int64_t w
                                  int64_t pixels);
 void freak_llvm_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
                                int64_t pixels);
+/* ui::move_pixels(window, x, y, width, height, dx, dy) */
+void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                          int64_t dx, int64_t dy);
+void freak_llvm_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                               int64_t dx, int64_t dy);
 /* Borrow a ByteBuffer's bytes (valid until the buffer is next written or
    released). Exits like every other ByteBuffer call on a stale handle. */
 const uint8_t* freak_byte_buffer_view(int64_t handle, int64_t* length);
