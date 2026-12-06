@@ -1626,8 +1626,8 @@ task v4_mir_root_const_literal_read(mir_id: int, body_id: int, name: word, span:
 -- lowered its word literals read their plans from the constant's HIR item.
 pilot v4_mir_const_inline_item: int = 0 - 1
 pilot v4_mir_const_inline_depth: int = 0
--- Same bound as TY's nested storage walks (v4_ty_lend_storage_depth_limit).
-pilot v4_mir_const_inline_depth_limit = 32
+-- The chain bound is TY's nested storage walk limit
+-- (v4_ty_lend_storage_depth_limit), read from TY so the two never drift.
 
 task v4_mir_root_const_inline_read(mir_id: int, body_id: int, sig: int, value_type: word, span: word) -> int {
     pilot ty_id = v4_mir_ty_id(mir_id)
@@ -1638,8 +1638,8 @@ task v4_mir_root_const_inline_read(mir_id: int, body_id: int, sig: int, value_ty
     pilot init_start = v4_ty_const_init_start_token(ty_id, sig)
     pilot init_end = v4_ty_const_init_end_token(ty_id, sig)
     if stream_id < 0 or init_start < 0 or init_end <= init_start { give back 0 - 1 }
-    if v4_mir_const_inline_depth >= v4_mir_const_inline_depth_limit {
-        v4_mir_add_type_error(mir_id, span, "constant chain is too deep", v4_ty_signature_name(ty_id, sig) + " names more than " + word_from_int(v4_mir_const_inline_depth_limit) + " constants in a row")
+    if v4_mir_const_inline_depth >= v4_ty_lend_storage_depth_limit {
+        v4_mir_add_type_error(mir_id, span, "constant chain is too deep", v4_ty_signature_name(ty_id, sig) + " names more than " + word_from_int(v4_ty_lend_storage_depth_limit) + " constants in a row")
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, v4_ty_signature_name(ty_id, sig), "", 0 - 1, 0 - 1, span, v4_ty_unknown)
     }
     pilot saved_item = v4_mir_const_inline_item
