@@ -8433,8 +8433,8 @@ task v4_ty_validate_const_initializers(ty_id: int) -> void {
             }
             -- A global's initializer is typed by MIR against its annotation
             -- (an array literal there is a [T; N], not the List<T> constant
-            -- typing reads it as); a constant's array literal is checked by
-            -- MIR when a read lowers it against the declared [T; N].
+            -- typing reads it as); a constant's array literal is checked
+            -- against the declared [T; N] by v4_ty_validate_const_array_literal.
             if declared_ty != "" and v4_ty_signature_kind(ty_id, sig_id) != v4_ty_global_sig {
                 declared_ty = v4_ty_canonical_type(ty_id, declared_ty)
                 if stream_id >= 0 and init_start >= 0 and init_end > init_start {
