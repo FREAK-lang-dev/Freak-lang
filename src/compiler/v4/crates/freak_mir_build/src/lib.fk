@@ -12766,6 +12766,12 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
         }
         item += 1
     }
+    -- Root eventually blocks run when the root statements fall off their
+    -- end, newest first, as V3.5 does; a root give back already ran them.
+    if not v4_mir_root_block_is_terminal(mir_id, body_id, block) {
+        block = v4_mir_run_eventually(mir_id, body_id, block, stream_id, v4_mir_scope_depth)
+    }
+    v4_mir_drop_eventually_from(v4_mir_scope_depth)
     v4_mir_pop_scope_span()
     if v4_mir_build_body_has_control(mir_id, body_id) or v4_mir_build_body_has_closed_check_join(mir_id, body_id) {
         pilot compact_error = v4_mir_compact_body_rvalue_roots(mir_id, body_id)

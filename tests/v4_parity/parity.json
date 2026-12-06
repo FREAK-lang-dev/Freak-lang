@@ -57,11 +57,6 @@
       "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
       "kind": "mir: root pilot type is unknown"
     },
-    "suite/test_eventually": {
-      "lane": "surface",
-      "row": "`eventually` (V3 emits inline; decide inline or true deferred)",
-      "kind": "parse: eventually blocks are not supported by V4 yet"
-    },
     "suite/test_impl": {
       "lane": "no-row",
       "row": "no row: bootstrap root pilot of shape type (root pilot type is not supported yet)",
