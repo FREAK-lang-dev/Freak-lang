@@ -195,7 +195,10 @@ instruction uses is one of them, a block label exactly where the operand is
 typed `label`, and a value used at the type it was defined with; every bare
 constant spelled for its type (`true`/`false` only for `i1`, `null` only
 for `ptr`, integers only for integer types); every `br` taking one label or
-an `i1` condition and two labels; every bare `@name` operand typed `ptr`; every `@` name an operand or initializer uses is a symbol of
+an `i1` condition and two labels; every bare `@name` operand typed `ptr`;
+each instruction's own operand contract (a `select` with an `i1` condition
+and arms of one type, `load`/`store`/`getelementptr` through a `ptr`,
+`extractvalue`/`insertvalue` on an aggregate, at most one `ret` value); every `@` name an operand or initializer uses is a symbol of
 the module; a direct call's explicit function type, if it spells one,
 matches the callee's parameters, and its return type, argument count and
 argument types match the callee; a `ret` returns the function's type.
