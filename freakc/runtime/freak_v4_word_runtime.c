@@ -512,3 +512,59 @@ double freak_v4_word_to_num(int64_t value) {
     (void)freak_v4_word_scalar_count(value);
     return freak_word_to_num(freak_llvm_word_view(value));
 }
+
+/* word.byte_at(i): the UTF-8 byte at byte index i, or -1 outside the word
+   (V3.5's freak_word_byte_at). */
+int64_t freak_v4_word_byte_at(int64_t value, int64_t index) {
+    size_t length = freak_v4_word_size(value);
+    const unsigned char* data = freak_v4_word_data(value);
+    if (index < 0 || (uint64_t)index >= (uint64_t)length) return -1;
+    return (int64_t)data[index];
+}
+
+/* word.code(): the code point of the first scalar, or -1 for "" (V3.5).
+   V4 words hold valid UTF-8, so the first scalar always decodes. */
+int64_t freak_v4_word_code(int64_t value) {
+    size_t length = freak_v4_word_size(value);
+    const unsigned char* data = freak_v4_word_data(value);
+    if (!length) return -1;
+    size_t width = freak_v4_word_scalar_width(data, length, 0);
+    if (width == 1) return (int64_t)data[0];
+    int64_t code = data[0] & (width == 2 ? 0x1F : width == 3 ? 0x0F : 0x07);
+    for (size_t i = 1; i < width; i++) code = (code << 6) | (data[i] & 0x3F);
+    return code;
+}
+
+/* chr(code) outside bootstrap files: V3.5 turns a value that is not a
+   Unicode scalar into U+FFFD, the replacement character. */
+int64_t freak_v4_word_from_code(int64_t code) {
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
+    return freak_v4_word_chr(code);
+}
+
+/* num.to_fixed(digits): fixed-point text with digits clamped to 0..20, as
+   V3.5's freak_num_to_fixed. */
+#define FREAK_V4_TO_FIXED_MAX_DIGITS 20
+int64_t freak_v4_word_to_fixed(double value, int64_t digits) {
+    if (digits < 0) digits = 0;
+    if (digits > FREAK_V4_TO_FIXED_MAX_DIGITS) digits = FREAK_V4_TO_FIXED_MAX_DIGITS;
+    int length = snprintf(NULL, 0, "%.*f", (int)digits, value);
+    if (length < 0) freak_v4_word_panic("number formatting failed");
+    char* buffer = (char*)malloc((size_t)length + 1);
+    if (!buffer) freak_v4_word_panic("out of memory");
+    snprintf(buffer, (size_t)length + 1, "%.*f", (int)digits, value);
+    int64_t word = freak_v4_word_from_bytes((int64_t)(uintptr_t)buffer, length);
+    free(buffer);
+    return word;
+}
+
+/* io::write / io::write_err: the text with no newline, then a flush. */
+void freak_v4_word_io_write(int64_t value) {
+    (void)freak_v4_word_scalar_count(value);
+    freak_io_write(freak_llvm_word_view(value));
+}
+
+void freak_v4_word_io_write_err(int64_t value) {
+    (void)freak_v4_word_scalar_count(value);
+    freak_io_write_err(freak_llvm_word_view(value));
+}

@@ -2143,11 +2143,54 @@ task v4_parse_surface_next_inline(stream_id: int, idx: int) -> int {
     give back at
 }
 
+-- A call prefix (bible 5.1) starts a statement: nothing but trivia before
+-- it on its line, or it follows an opening or closing brace, `->` (a when
+-- arm) or `;`.
+task v4_parse_surface_starts_statement(stream_id: int, idx: int) -> bool {
+    pilot at = idx - 1
+    repeat until at < 0 {
+        pilot token_type = v4_lex_token_type(stream_id, at)
+        if token_type == v4_tok_trivia {
+            if v4_index_of_from(v4_lex_token_value(stream_id, at), "\n", 0) >= 0 { give back true }
+        } else {
+            pilot before = v4_lex_token_syntax_value(stream_id, at)
+            give back before == "{" or before == "}" or before == "->" or before == ";"
+        }
+        at -= 1
+    }
+    give back true
+}
+
 task v4_parse_surface_is(stream_id: int, idx: int, value: word) -> bool {
     if idx >= v4_lex_token_count(stream_id) { give back false }
     pilot token_type = v4_lex_token_type(stream_id, idx)
     if token_type == v4_tok_trivia or token_type == v4_tok_eof { give back false }
     give back v4_lex_token_syntax_value(stream_id, idx) == value
+}
+
+-- Keywords that begin a statement or close a block can never name a
+-- binding: `pilot done = 1` or `for each eventually in xs` would read as that
+-- syntax. Other keyword-shaped names V4 has always admitted stay admitted.
+task v4_parse_is_reserved_binding_name(value: word) -> bool {
+    give back value == "done" or value == "eventually" or value == "isekai" or value == "foreshadow" or value == "payoff" or value == "sadly" or value == "deus_ex_machina" or value == "NAKAMA" or value == "TSUNDERE" or value == "bringing"
+}
+
+-- The name token after `pilot` / `pilot mut` / `for each` / `task` when it is
+-- a reserved keyword (V3.5 0.16.1's "'x' is a FREAK keyword"), else -1.
+task v4_parse_reserved_binding_name_at(stream_id: int, idx: int) -> int {
+    if v4_lex_token_type(stream_id, idx) != v4_tok_keyword { give back -1 }
+    pilot value = v4_lex_token_syntax_value(stream_id, idx)
+    pilot name_at = -1
+    if value == "pilot" or value == "task" {
+        name_at = v4_parse_surface_next_inline(stream_id, idx + 1)
+        if value == "pilot" and v4_parse_surface_is(stream_id, name_at, "mut") { name_at = v4_parse_surface_next_inline(stream_id, name_at + 1) }
+    } else if value == "each" {
+        name_at = v4_parse_surface_next_inline(stream_id, idx + 1)
+    }
+    if name_at < 0 or name_at >= v4_lex_token_count(stream_id) { give back -1 }
+    if v4_lex_token_type(stream_id, name_at) != v4_tok_keyword { give back -1 }
+    if not v4_parse_is_reserved_binding_name(v4_lex_token_syntax_value(stream_id, name_at)) { give back -1 }
+    give back name_at
 }
 
 -- V3 surface forms V4 does not lower yet. Without this scan they were
@@ -2167,56 +2210,44 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
             pilot form = ""
             pilot help = ""
             pilot last = idx
+            pilot prefix_misplaced = ""
             if value == "{" { depth += 1 }
             if value == "}" and depth > 0 { depth -= 1 }
-            if token_type == v4_tok_keyword {
-                if value == "eventually" {
-                    form = "eventually blocks are"
-                    help = "V3.5 runs eventually blocks when their scope exits, newest first; until V4 lowers them, run the cleanup on each exit path"
-                } else if value == "isekai" {
-                    form = "isekai blocks are"
-                    help = "declare the values you would bring back with pilot in the enclosing scope"
-                } else if value == "foreshadow" or value == "payoff" {
-                    form = value + " is"
-                    help = "use an ordinary pilot binding until V4 tracks narrative debt"
+            pilot name_at = v4_parse_reserved_binding_name_at(stream_id, idx)
+            if name_at >= 0 {
+                pilot name = v4_lex_token_syntax_value(stream_id, name_at)
+                v4_parse_add_diag(tree_id, v4_diag_error, v4_lex_token_span(stream_id, name_at), v4_lex_keyword_name_message(name, "binding name"), v4_lex_keyword_name_help(name))
+                idx = name_at
+            } else if token_type == v4_tok_keyword {
+                if value == "done" {
+                    -- The lexer turns a `done` that starts its line into `}`
+                    -- (bible 1.2); one left as a keyword sits after code.
+                    prefix_misplaced = "done"
                 } else if value == "sadly" {
-                    form = "the sadly prefix is"
-                    help = "remove the prefix; the statement after it is ordinary code"
+                    if not v4_parse_surface_starts_statement(stream_id, idx) {
+                        prefix_misplaced = "sadly"
+                    }
                 } else if value == "deus_ex_machina" {
                     form = "deus_ex_machina blocks are"
                     help = "write the block's statements directly until V4 lowers miracles"
-                } else if value == "NAKAMA" or value == "TSUNDERE" {
-                    form = "the " + value + " operator is"
-                    help = "write the arithmetic out with ordinary operators"
                 } else if value == "for" {
                     pilot science = v4_parse_surface_next_inline(stream_id, idx + 1)
                     pilot comma = v4_parse_surface_next_inline(stream_id, science + 1)
                     if v4_parse_surface_is(stream_id, science, "science") and v4_parse_surface_is(stream_id, comma, ",") {
-                        form = "the for science, prefix is"
-                        help = "remove the prefix; the statement after it is ordinary code"
                         last = comma
+                        if not v4_parse_surface_starts_statement(stream_id, idx) { prefix_misplaced = "for science," }
                     }
                 }
             } else if token_type == v4_tok_ident {
-                if value == "PLUS" or value == "FINAL" {
-                    pilot second = v4_parse_surface_next_inline(stream_id, idx + 1)
-                    pilot wanted = "ULTRA"
-                    if value == "FINAL" { wanted = "FORM" }
-                    if v4_parse_surface_is(stream_id, second, wanted) {
-                        form = "the " + value + " " + wanted + " operator is"
-                        help = "write the arithmetic out with ordinary operators"
-                        last = second
-                    }
-                } else if value == "knowing" {
+                if value == "knowing" {
                     pilot this_at = v4_parse_surface_next_inline(stream_id, idx + 1)
                     pilot will_at = v4_parse_surface_next_inline(stream_id, this_at + 1)
                     pilot hurt_at = v4_parse_surface_next_inline(stream_id, will_at + 1)
                     if v4_parse_surface_is(stream_id, this_at, "this") and v4_parse_surface_is(stream_id, will_at, "will") and v4_parse_surface_is(stream_id, hurt_at, "hurt") {
-                        form = "the knowing this will hurt, prefix is"
-                        help = "remove the prefix; the statement after it is ordinary code"
                         last = hurt_at
                         pilot comma_at = v4_parse_surface_next_inline(stream_id, hurt_at + 1)
                         if v4_parse_surface_is(stream_id, comma_at, ",") { last = comma_at }
+                        if not v4_parse_surface_starts_statement(stream_id, idx) { prefix_misplaced = "knowing this will hurt," }
                     }
                 }
             } else if token_type == v4_tok_symbol and value == "@" and depth > 0 {
@@ -2234,6 +2265,15 @@ task v4_parse_validate_unsupported_surface(tree_id: int, stream_id: int) -> void
                 pilot end_span = v4_lex_token_span(stream_id, last)
                 pilot whole = v4_span_new(v4_span_file(span), v4_span_start(span), v4_span_end(end_span))
                 v4_parse_add_diag(tree_id, v4_diag_error, whole, form + " not supported by V4 yet", help)
+                idx = last
+            } else if prefix_misplaced == "done" {
+                v4_parse_add_diag(tree_id, v4_diag_error, span, "done closes a block only at the start of a line", "put done on its own line, or close the block with a brace")
+            } else if prefix_misplaced != "" {
+                pilot end_span = v4_lex_token_span(stream_id, last)
+                pilot whole = v4_span_new(v4_span_file(span), v4_span_start(span), v4_span_end(end_span))
+                v4_parse_add_diag(tree_id, v4_diag_error, whole, "the " + prefix_misplaced + " prefix goes at the start of a call statement", "move the prefix to the start of the line, before the call it acknowledges")
+                idx = last
+            } else if last > idx {
                 idx = last
             }
         }

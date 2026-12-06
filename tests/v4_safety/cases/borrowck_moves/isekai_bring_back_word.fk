@@ -1,0 +1,17 @@
+-- A word brought back moves out of the isekai body into the enclosing scope
+-- and is dropped there once; the rest of the body is dropped as it ends.
+-- bible: 5.7
+-- expect: run
+-- stdout: inner world
+-- stdout: 11
+-- exit: 0
+
+task main() -> int {
+    isekai {
+        pilot name = "inner " + "world"
+        pilot left = "left " + "behind"
+    } bringing back { name }
+    say name
+    say name.length()
+    give back 0
+}

@@ -1,0 +1,13 @@
+-- An eventually body reads at scope exit: a word the scope already gave away
+-- is gone by then.
+-- bible: 5.7
+-- expect: reject borrowck
+-- error: Meiya refuses a use of an unavailable word binding
+
+task take(w: word) -> int { give back w.length() }
+
+task main() -> int {
+    pilot w = "a" + "b"
+    eventually { say w }
+    give back take(w)
+}

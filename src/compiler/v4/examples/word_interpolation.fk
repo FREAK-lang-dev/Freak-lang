@@ -17,7 +17,7 @@ task main() -> int {
     say "{GREETING} {name}"
     pilot sized = "left\0right é"
     say "{sized}"
-    say "{} {{name}} {name()}"
-    say "open {name"
+    say "{} {{name}} \{name()\}"
+    say "open \{name"
     give back 0
 }

@@ -1,0 +1,21 @@
+-- Tier 4: foreshadow / payoff (bible 5.2). foreshadow pilot declares a
+-- binding like pilot and marks it as set up; payoff names foreshadowed
+-- bindings. Requiring a payoff for every foreshadow is the tier 5 row.
+-- V3.5 does not accept either.
+task storage(kind: word) -> word {
+    give back "type-" + kind
+}
+
+task main() {
+    foreshadow pilot the_sword = storage("94")
+    foreshadow pilot clue = "the culprit wore red"
+    foreshadow pilot mut weakness = 3
+    weakness += 1
+    say "the sword waits: {the_sword}"
+    if weakness > 3 {
+        payoff the_sword
+    }
+    payoff { clue, weakness }
+    say clue
+    say weakness
+}

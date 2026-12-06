@@ -329,7 +329,7 @@ The bible itself acknowledges (line 12) that "FREAK Lite (the Python → C trans
 | 6 | Full borrow checker: `lend`/`lend mut`, `'a` lifetimes, `Shared<T>`/`Weak<T>` | v0.13.x has Phase-1 mut/move checking; V4 now carries explicit ordinary-task outlives bounds with reflexive/transitive cycle-safe closure, controlled named/elided mode-compatible multi-source returned loans, bounded cache/resource contracts, body-derived provenance/source discovery through projected-holder reborrows and statically resolved calls, deterministic loop-header/backedge provenance fixed points, recursive nominal lend-substitution rejection plus fail-closed direct nominal impl/operator calls and distinct classifier-exhaustion diagnostics, first-pass default/`copy`/`move`/`mut` closure capture ownership, and task-local fixed-layout lend storage for tuples, fixed arrays, shapes, and route payloads with declaration-keyed provenance, projection-assignment rebinding (including conservative dynamic-index overlap), field-sensitive liveness, mutable exclusivity, snapshot restore, and all-family invalidation. Declaration-order children require `freak-mir-snapshot-v7`; v4/v5/v6 are rejected and restore re-resolves IDs in fresh provenance scratch. Signature-derived lifetime solving beyond declared ordinary-task relations, general lexical region inference, non-ordinary aggregate task boundaries, dynamic and wrapper containers, lend-bearing aliases/doctrines/callbacks, `'static`, general arena reclamation, Shared handles inside other types and generic instances (native `Shared<T>`/`Weak<T>` boxes with runtime borrow state now lower), closure `Send`/`Sync`, native closure codegen, and aggregate drops plus word-bearing tuple/array/shape lowering remain (scalar tuples, fixed arrays and shapes now lower natively). Method/dynamic/callback/extern/FFI returned-loan forwarding is rejected; closure syntax now exists but borrowed-return closure contracts do not | 🟡 | 📖 split into Phase-1 (current) + V4 sections |
 | 7 | `dyn Doctrine` dynamic dispatch | V4 now carries `dyn Doctrine` type text, unknown-doctrine/object-safety diagnostics, concrete and generic coercion checks, MIR method-call facts, and editor facts. Native code lowers `lend` / `lend mut` dyn parameters as `{ data, vtable }` fat pointers over sealed MIR vtables (bible §1.6 layout) and dyn calls as indirect slot calls, and owned boxed dyn values (locals, by-value parameters, results, aggregate slots, `List<dyn D>`, by-value `self` slots) drop through the vtable's drop entry, locals from Meiya's plan and discarded boxed temporaries where codegen places them (`examples/dyn_owned_native.fk`); dyn values in `maybe`/`result`, maps, `Shared<dyn D>`, closures and `for each`, and generic doctrines remain fenced by name | 🟡 | 📖 V4 |
 | 8 | Operator doctrines `Ord`, `Index`, `IndexMut` | Only Add/Sub/Mul/Div/Neg/Eq wired | 🟡 | 🛠 fix if cheap, else 📖 V4 |
-| 9 | `eventually` LIFO deferred execution | V3.5 defers to scope exit, LIFO, on fall-through/`give back`/`break`/`continue` since 0.16.1; not on panic/exit; V4 rejects it | 🟢 | 🛠 fixed in V3.5; panic path and V4 lowering V4 |
+| 9 | `eventually` LIFO deferred execution | V3.5 defers to scope exit, LIFO, on fall-through/`give back`/`break`/`continue` since 0.16.1, and V4 lowers the same (plus `eventually if`); not on panic/exit | 🟢 | 🛠 fixed in V3.5 and V4; panic path V4 |
 | 10 | `payoff` strict enforcement, `isekai` export validation | Comments only | 🟡 | 📖 V4 strict mode |
 | 11 | Death-flag tiers, `@nakige`/`@experiment` caller-prefix enforcement | Annotations parsed, enforcement absent | 🟡 | 📖 V4 |
 | 12 | `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T; N]`, tuples | V4 carries primitive carriers, tuple/fixed-array type text, numeric suffixes, TY/MIR facts, and scalar LLVM type plans for primitive carriers. Tuples and fixed arrays of scalar slots now lower natively with target layouts (literals, repeat fills, slot/index reads and writes, destructuring, checked slot conversions, runtime bounds checks); word-bearing slots, aggregate drops, aggregate operators and C-boundary passing still expand | 🟡 | 📖 V4 |
@@ -367,10 +367,11 @@ Verdict legend: 🛠 code fix, 📖 amend bible, ✅ already aligned.
 | `task name(...) -> type { ... }` | ✅ | ✅ | Core feature. V4 stores ordinary top-level tasks as closed `explicit` / `implicit-block` / `arrow` HIR return-form facts; an explicit `-> T` carries normalized surface text and its exact span through HIR snapshot v12, and TY consumes that declared type/span without token reconstruction. Ordinary-task parameters are likewise stored as ordered HIR name/mode/lifetime/type contracts with exact spans; TY, MIR build, Meiya, and editor consumers use those semantic facts. Impl/doctrine/extern parameter signatures, arrow inference, implicit block returns, other MIR body families, and backend behavior retain their existing semantics and remain separately bounded. Sources: [bible §1.2](freak-full-bible.md#L146); [HIR task return forms](src/compiler/v4/crates/freak_hir/src/lib.fk#L3570); [HIR return snapshot validation](src/compiler/v4/crates/freak_hir/src/lib.fk#L3702); [HIR parameter facts](src/compiler/v4/crates/freak_hir/src/lib.fk#L4114); [TY declared return reader](src/compiler/v4/crates/freak_ty/src/lib.fk#L6161); [task return controls](src/compiler/v4/tests/task_return_semantic_boundary_smoke.fk#L84); [task parameter controls](src/compiler/v4/tests/task_param_semantic_boundary_smoke.fk#L36). |
 | `give back` return keyword | ✅ | ✅ | |
 | `say` print keyword always available | ✅ | ✅ | |
-| String path interpolation `"{path}"` | ✅ V3 | ✅ V3 | Self-hosted V3 lowers resolved `IDENT(.IDENT)*` paths in every word-expression context on C and LLVM. Since 0.16.1 an expression-like matched body is parsed as an expression (`{n * 2}`, `{f(x)}`, `{p.hp + 1}`) and must give back word, int, num or bool; one that does not parse is rejected (Stronger FIX-05 kept for those). An unclosed such body is rejected if its trimmed text is a valid path or it contains `(`, `+`, `-`, `*`, `/`, or `=`; other unmatched braces remain literal. Escaped braces preserve literal text, including the original literal corpus. Empty/object/JSON-like and other non-expression brace text remain literal. Executable evidence: [tests/v3_interpolation.py](tests/v3_interpolation.py), [tests/v3_v35_literals.py](tests/v3_v35_literals.py), and [tests/v3_legacy_golden.py](tests/v3_legacy_golden.py). This evidence does not establish V4 interpolation parity. |
+| String path interpolation `"{path}"` | ✅ | ✅ | Self-hosted V3 lowers resolved `IDENT(.IDENT)*` paths in every word-expression context on C and LLVM. Since 0.16.1 an expression-like matched body is parsed as an expression (`{n * 2}`, `{f(x)}`, `{p.hp + 1}`) and must give back word, int, num or bool; one that does not parse is rejected (Stronger FIX-05 kept for those). An unclosed such body is rejected if its trimmed text is a valid path or it contains `(`, `+`, `-`, `*`, `/`, or `=`; other unmatched braces remain literal. Escaped braces preserve literal text, including the original literal corpus. Empty/object/JSON-like and other non-expression brace text remain literal. Executable evidence: [tests/v3_interpolation.py](tests/v3_interpolation.py), [tests/v3_v35_literals.py](tests/v3_v35_literals.py), and [tests/v3_legacy_golden.py](tests/v3_legacy_golden.py). V4 lowers the same expression bodies, escapes and unclosed-brace errors natively: `src/compiler/v4/examples/v35_additions_native.fk` in `check_v4_native_v35_additions` (exact output, 13 named rejections) and `tests/v4_safety` diagnostics cases. |
 | Bitwise operators `& \| ^ ~ << >>`, `0x`/`0b` literals | ✅ | ✅ | V3.5 since 0.16.1 with Rust precedence, compound assignment, masked shift counts; `tests/v3_v35_language.py` case `bitwise_operators`. V4 lowers the same surface natively (`\|>` stays its loosest operator): `src/compiler/v4/examples/bitwise_native.fk` in `check_v4_native_bitwise`, with 12 named rejections. |
+| `word.byte_at(i)`, `word.code()`, `chr(code)`, `num.to_fixed(d)`, `io::write` / `io::write_err` | ✅ | ✅ | V3.5 since 0.16.1. V4 lowers them natively with V3.5's results: `src/compiler/v4/examples/v35_additions_native.fk` in `check_v4_native_v35_additions`. V3.5's `fs::result_modified_ms` reads an `fs::stat_checked` result handle; V4 has no fs result handles yet and names the call. |
 | Arrow shorthand `task square(x) => x*x` | ✅ | ✅ | parsed and emitted |
-| `done` synonym for `}` | ✅ | ✅ | |
+| `done` synonym for `}` | ⚠️ | ✅ V4 | Neither the legacy Python `freakc` check nor V3.5 accepted it (V3.5 refuses `done`). V4 closes a block with a line-start `done`, including a brace-less header block at the same indentation (bible 1.2) — [src/compiler/v4/examples/done_blocks_native.fk](src/compiler/v4/examples/done_blocks_native.fk) in `check_v4_native_done_blocks` |
 | Named parameters at call site `connect(host: "x", port: 80)` | ⚠️ | 📖 V4 | V4 lowers named call-site arguments for task calls, generic calls, instance methods, associated methods, and extern/callback calls, with unknown/duplicate/missing/positional-after-named diagnostics plus editor completion/definition facts; production backend parity still expands |
 
 #### §1.3 Types — Primitive ([freak-full-bible.md:73-93](freak-full-bible.md))
@@ -757,6 +758,7 @@ completion remain open.
 | `@nakige` parsed; caller must use `knowing this will hurt,` / `sadly` prefix | ⚠️ | 📖 V4 (no caller enforcement) |
 | `@side_character` parsed; death-flag tier monitoring | ⚠️ | 📖 V4 (no flag analysis) |
 | `@experiment` parsed; caller must use `for science,` prefix | ⚠️ | 📖 V4 (no caller enforcement, but `audit-science` lists call sites) |
+| Call prefixes `knowing this will hurt,` / `sadly` / `for science,` before a call statement | ⚠️ | ✅ V4 | V3.5 does not accept them. V4 runs the call after a prefix at the start of a statement or when arm and names a prefix anywhere else or before a non-call — [src/compiler/v4/examples/call_prefixes_native.fk](src/compiler/v4/examples/call_prefixes_native.fk) in `check_v4_native_call_prefixes` |
 | `@classified` redaction with `--clearance=TOP_SECRET` flag | ❌ | 📖 V4 |
 | `@rival(other)` mutual power boost | ❌ | 📖 V4 |
 | `@fixed_fate` removes probability/error possibility | ❌ | 📖 V4 |
@@ -767,8 +769,8 @@ completion remain open.
 
 | Contract | Status | Verdict |
 |---|---|---|
-| `foreshadow pilot x = val` | ✅ | ✅ | parsed, comment-emitted |
-| `payoff x` | ⚠️ | 📖 V4 (strict enforcement) | parsed, NOT enforced as compile error if missing |
+| `foreshadow pilot x = val` | ✅ | ✅ | parsed, comment-emitted by the legacy Python `freakc`; V3.5 does not accept it. V4 declares the binding like `pilot` and marks it — [src/compiler/v4/examples/foreshadow_native.fk](src/compiler/v4/examples/foreshadow_native.fk) in `check_v4_native_foreshadow` |
+| `payoff x` | ⚠️ | 📖 V4 (strict enforcement) | parsed, NOT enforced as compile error if missing. V4 accepts `payoff x` and `payoff { a, b }` and names a payoff of a binding no foreshadow set up (`check_v4_native_foreshadow`); a missing payoff is the tier 5 pairing row |
 | `freak foreshadow-audit` reports unpaid | ✅ | ✅ | [freakc/auditor.py:465-530](freakc/auditor.py) — confirmed: "6 paid, 0 unpaid" |
 
 #### §5.3 Routes
@@ -784,10 +786,10 @@ completion remain open.
 
 | Contract | Status | Verdict | Notes |
 |---|---|---|---|
-| `PLUS ULTRA emotion` (b * (1+e²)) | ⚠️ | 📖 V4 | parsed in tests/anime.fk; codegen unclear |
-| `NAKAMA power` synergy | ⚠️ | 📖 V4 | similar |
-| `FINAL FORM` squaring with build-time pause | ⚠️ | 📖 V4 | parsed; no pause |
-| `TSUNDERE` inverter | ⚠️ | 📖 V4 | parsed |
+| `PLUS ULTRA emotion` (b * (1+e²)) | ⚠️ | 📖 V4 | V4 lowers `a * (1 + b * b)` at `+` precedence, left to right; `int`/`num` of one type; refuses operands that call anything (read twice); gate `check_v4_native_anime_operators` |
+| `NAKAMA power` synergy | ⚠️ | 📖 V4 | V4 lowers `a + b + a * b * 0.1` (`int`: `a * b / 10`) at `+` precedence; same operand rules as `PLUS ULTRA` |
+| `FINAL FORM` squaring with build-time pause | ⚠️ | 📖 V4 | V4 lowers postfix `x * x` and prints "...FINAL FORM activating. Please stand by." once per module; the 5-second pause is not taken |
+| `TSUNDERE` inverter | ⚠️ | 📖 V4 | V4 lowers postfix `not x` for `bool` and `-x` for `int`/`num`; `examples/anime_operators_native.fk` |
 
 #### §5.5 deus_ex_machina
 
@@ -805,12 +807,12 @@ completion remain open.
 | Contract | Status | Verdict |
 |---|---|---|
 | `isekai { } bringing back { vars }` parsed | ✅ | ✅ | [freakc/parser.py:1024-1041](freakc/parser.py) |
-| Isekai exports strictly enforced | ❌ | 📖 V4 | currently emitted as nested C scope only |
+| Isekai exports strictly enforced | ⚠️ | ✅ V4 | V3.5 does not accept `isekai`. V4 hides every enclosing local inside the body (named), moves each brought-back name into a new enclosing local, and names an undeclared, duplicated or already-existing export and a give back, break or continue that would leave the body — [src/compiler/v4/examples/isekai_native.fk](src/compiler/v4/examples/isekai_native.fk) in `check_v4_native_isekai` |
 | `eventually { }` parsed | ✅ | ✅ | [freakc/parser.py:1043-1049](freakc/parser.py) |
-| `eventually` deferred execution on scope exit (block end, `give back`, `break`, `continue`) | ✅ | ✅ | V3.5 since 0.16.1, C and LLVM — [tests/v3_eventually.py](tests/v3_eventually.py). The legacy Python `freakc` still runs it inline (`tests/suite/test_eventually.fk`) |
+| `eventually` deferred execution on scope exit (block end, `give back`, `break`, `continue`) | ✅ | ✅ | V3.5 since 0.16.1, C and LLVM — [tests/v3_eventually.py](tests/v3_eventually.py). V4 lowers the same order natively — [src/compiler/v4/examples/eventually_native.fk](src/compiler/v4/examples/eventually_native.fk) in `check_v4_native_eventually`. The legacy Python `freakc` still runs it inline (`tests/suite/test_eventually.fk`) |
 | `eventually` runs on panic / `process::exit` | ❌ | 📖 V4 |
-| Multiple eventually blocks in LIFO order | ✅ | ✅ | V3.5 since 0.16.1 — [tests/v3_eventually.py](tests/v3_eventually.py) |
-| `eventually if cond { }` conditional cleanup | ⚠️ | 📖 V4 | parsed; semantics inline-only |
+| Multiple eventually blocks in LIFO order | ✅ | ✅ | V3.5 since 0.16.1 — [tests/v3_eventually.py](tests/v3_eventually.py); V4 — `check_v4_native_eventually` |
+| `eventually if cond { }` conditional cleanup | ⚠️ | ✅ V4 | V4 runs the `if` (with its `else`) at scope exit like any eventually body — `check_v4_native_eventually`; V3.5 parses it with inline-only semantics |
 
 ---
 
@@ -888,9 +890,9 @@ completion remain open.
 | All core keywords lexed | ✅ | ✅ |
 | Multi-word keywords (`give back`, `for each`, `training arc`, `trust me`, `for science`, `repeat until`, etc.) | ✅ | ✅ |
 | Keyword casing and canonical token values | ⚠️ | 📖 V4 — the currently implemented V4 vocabulary requires exact lowercase ordinary keywords without claiming shipping-V3 parity or pre-reserving destination-only words; a table-driven smoke covers `task` acceptance, `Task`/`TASK` recovery, `Pilot`/`Some`/`SOME` identifier preservation, adjacent identifiers, snapshot values, and uppercase-only `NAKAMA`/`TSUNDERE` cases |
-| Multi-word operators (`PLUS ULTRA`, `FINAL FORM`, `NAKAMA`, `TSUNDERE`) | ⚠️ | 📖 V4 (parsed in lexer? need to verify in v3) |
+| Multi-word operators (`PLUS ULTRA`, `FINAL FORM`, `NAKAMA`, `TSUNDERE`) | ⚠️ | 📖 V4 — V4 lexes each word separately and MIR Build joins the uppercase pairs on one line; mixed-case phrase matching is not done |
 | `--` line comment | ✅ | ✅ |
-| `done` block delimiter | ✅ | ✅ |
+| `done` block delimiter | ⚠️ | ✅ V4 | V4 lexes a line-start `done` as `}` and opens brace-less header blocks; V3.5 does not (`check_v4_native_done_blocks`) |
 | `\|\|` xm3 branch separator | ❌ | 📖 V4 (lexer treats as logical OR; xm3 not parsed) |
 | `@identifier` annotation | ✅ | ✅ |
 | `'identifier` lifetime | ⚠️ | 📖 V4 — tokenized and preserved through ordinary-task binders, outlives-bound references, and TY/editor/query contracts; broader region grammar and solving remain |

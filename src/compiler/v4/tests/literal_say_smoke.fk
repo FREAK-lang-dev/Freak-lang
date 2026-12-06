@@ -13,6 +13,11 @@ task v4_literal_say_braced(text: word) -> word {
     give back "{" + text + "}"
 }
 
+-- Text that reads like code keeps its braces only when escaped (V3.5 0.16.1).
+task v4_literal_say_escaped_braced(text: word) -> word {
+    give back "\\" + "{" + text + "\\" + "}"
+}
+
 task v4_literal_say_bad_task(name: word, expression: word) -> word {
     give back "task " + name + "(value: word) -> int {\n    say " + expression + "\n    give back 0\n}\n"
 }
@@ -24,12 +29,12 @@ task v4_literal_say_source() -> word {
     src = src + "    say \"hello\"\n"
     src = src + "    say " + v4_literal_say_quoted(escaped) + "\n"
     src = src + "    say \"\"\n"
-    src = src + "    say " + v4_literal_say_quoted(v4_literal_say_braced("1 + 2")) + "\n"
-    src = src + "    say " + v4_literal_say_quoted(v4_literal_say_braced("path..field")) + "\n"
-    src = src + "    say " + v4_literal_say_quoted("{" + "name") + "\n"
+    src = src + "    say " + v4_literal_say_quoted(v4_literal_say_escaped_braced("1 + 2")) + "\n"
+    src = src + "    say " + v4_literal_say_quoted(v4_literal_say_escaped_braced("path..field")) + "\n"
+    src = src + "    say " + v4_literal_say_quoted(slash + "{" + "name") + "\n"
     src = src + "    say " + v4_literal_say_quoted("}" + "tail") + "\n"
     src = src + "    say " + v4_literal_say_quoted(v4_literal_say_braced(v4_literal_say_braced("name"))) + "\n"
-    src = src + "    say " + v4_literal_say_quoted(v4_literal_say_braced("true")) + "\n"
+    src = src + "    say " + v4_literal_say_quoted(v4_literal_say_escaped_braced("true")) + "\n"
     src = src + "    say " + v4_literal_say_quoted("caf" + chr(233)) + "\n"
     pilot extra = 10
     repeat until extra >= 27 {

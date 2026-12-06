@@ -1653,6 +1653,23 @@ task v4_mir_retain_error_diags_from(mir_id: int, start: int) -> void {
     array_release(old)
 }
 
+-- Drop each diagnostic from `start` on that repeats one before it (code
+-- MIR Build lowers on several exit paths reports a mistake once).
+task v4_mir_drop_repeated_diags_from(mir_id: int, start: int) -> void {
+    pilot old = v4_mir_diags_handle(mir_id)
+    if start <= 0 or start >= array_len(old) { give back }
+    pilot kept = array_new()
+    if kept < 0 { give back }
+    pilot idx = 0
+    repeat until idx >= array_len(old) {
+        pilot diag: word = array_get(old, idx)
+        if idx < start or not v4_mir_diag_repeats(old, start, diag) { array_push(kept, diag) }
+        idx += 1
+    }
+    array_set(v4_mir_diags, mir_id, word_from_int(kept))
+    array_release(old)
+}
+
 task v4_mir_add_type_error(mir_id: int, span: word, message: word, help: word) -> void {
     v4_mir_add_diag(mir_id, v4_diag_new(v4_diag_error, span, message, help))
 }
@@ -2047,11 +2064,70 @@ task v4_mir_local_mode_for_name(mir_id: int, body_id: int, local_name: word) -> 
     give back v4_mir_local_mode(mir_id, body_id, local_id)
 }
 
+-- MIR Build lowers an eventually body once per exit path of its scope
+-- (bible 5.7). While it lowers one copy, the locals an earlier copy declared
+-- inside the body's source range [start, end) are hidden, so each copy
+-- declares and reads its own. The floor is the local count when the copy
+-- began; -1 means no copy is being lowered.
+pilot v4_mir_relower_local_floor = 0 - 1
+pilot v4_mir_relower_start = 0
+pilot v4_mir_relower_end = 0
+
+task v4_mir_relower_window() -> word {
+    give back word_from_int(v4_mir_relower_local_floor) + ":" + word_from_int(v4_mir_relower_start) + ":" + word_from_int(v4_mir_relower_end)
+}
+
+task v4_mir_set_relower_window(floor: int, start: int, end: int) -> void {
+    v4_mir_relower_local_floor = floor
+    v4_mir_relower_start = start
+    v4_mir_relower_end = end
+}
+
+task v4_mir_local_hidden_by_relower(mir_id: int, body_id: int, local_id: int) -> bool {
+    if v4_mir_relower_local_floor < 0 or local_id >= v4_mir_relower_local_floor { give back false }
+    pilot def_start = v4_span_start(v4_mir_local_span(mir_id, body_id, local_id))
+    give back def_start >= v4_mir_relower_start and def_start < v4_mir_relower_end
+}
+
+-- Bible 5.7: an isekai body starts in a fresh world. While MIR Build lowers
+-- one, the locals declared before it (ids below the floor) are hidden from
+-- lookups inside its source range [start, end); -1 means none is lowered.
+pilot v4_mir_isekai_local_floor = 0 - 1
+pilot v4_mir_isekai_start = 0
+pilot v4_mir_isekai_end = 0
+
+task v4_mir_isekai_window() -> word {
+    give back word_from_int(v4_mir_isekai_local_floor) + ":" + word_from_int(v4_mir_isekai_start) + ":" + word_from_int(v4_mir_isekai_end)
+}
+
+task v4_mir_set_isekai_window(floor: int, start: int, end: int) -> void {
+    v4_mir_isekai_local_floor = floor
+    v4_mir_isekai_start = start
+    v4_mir_isekai_end = end
+}
+
+task v4_mir_local_hidden_by_isekai(local_id: int, offset: int) -> bool {
+    if v4_mir_isekai_local_floor < 0 or local_id >= v4_mir_isekai_local_floor { give back false }
+    give back offset >= v4_mir_isekai_start and offset < v4_mir_isekai_end
+}
+
+-- The name of a local an isekai body would see but for its fresh world.
+task v4_mir_find_local_hidden_by_isekai(mir_id: int, body_id: int, local_name: word, offset: int) -> int {
+    pilot local_idx = v4_mir_body_local_count(mir_id, body_id)
+    repeat until local_idx <= 0 {
+        local_idx -= 1
+        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) and v4_mir_local_hidden_by_isekai(local_idx, offset) {
+            give back local_idx
+        }
+    }
+    give back 0 - 1
+}
+
 task v4_mir_find_local_visible_at(mir_id: int, body_id: int, local_name: word, offset: int) -> int {
     pilot local_idx = v4_mir_body_local_count(mir_id, body_id)
     repeat until local_idx <= 0 {
         local_idx -= 1
-        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) {
+        if v4_mir_local_name(mir_id, body_id, local_idx) == local_name and v4_mir_local_visible_at(mir_id, body_id, local_idx, offset) and not v4_mir_local_hidden_by_relower(mir_id, body_id, local_idx) and not v4_mir_local_hidden_by_isekai(local_idx, offset) {
             give back local_idx
         }
     }
@@ -5727,6 +5803,12 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "clone" { give back 118 }
     if kind == "to_lower" { give back 119 }
     if kind == "to_int_maybe" { give back 120 }
+    if kind == "byte_at" { give back 121 }
+    if kind == "code" { give back 122 }
+    if kind == "to_fixed" { give back 123 }
+    if kind == "from_code" { give back 124 }
+    if kind == "io_write" { give back 125 }
+    if kind == "io_write_err" { give back 126 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0

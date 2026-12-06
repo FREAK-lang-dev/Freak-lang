@@ -1,0 +1,178 @@
+-- Tier 4: eventually blocks (bible 5.7). Each body runs as its scope exits,
+-- newest first, on every exit path: falling off the end, give back (after the
+-- value is computed), break and continue. This is the V3.5 program of
+-- tests/v3_eventually.py (check over a local result in place of
+-- fs::read_checked) and prints its expected lines; eventually if is V4 only.
+task countdown(seconds: int) -> int {
+    say "open"
+    eventually { say "close" }
+    if seconds <= 0 {
+        say "early"
+        give back 0
+    }
+    say "use {seconds}"
+    give back seconds
+}
+
+task branch(flag: bool) {
+    if flag {
+        eventually { say "branch close" }
+        say "in branch"
+    }
+    say "after branch"
+}
+
+task lifo() {
+    eventually { say "defer 1" }
+    eventually { say "defer 2" }
+    eventually { say "defer 3" }
+    say "body"
+}
+
+task greet(name: word) -> word {
+    pilot message = "hello " + name
+    eventually {
+        pilot note = "closing " + message
+        say note
+    }
+    if name == "early" {
+        pilot inner = "inner " + name
+        eventually { say "inner close {inner}" }
+        give back inner
+    }
+    give back message
+}
+
+task loops() {
+    eventually { say "task close" }
+    pilot mut i = 0
+    repeat until i >= 5 {
+        i = i + 1
+        eventually { say "iteration close {i}" }
+        if i == 2 {
+            eventually { say "break close" }
+            break
+        }
+        say "iteration {i}"
+    }
+    pilot items = [1, 2]
+    for each item in items {
+        eventually { say "each close {item}" }
+        if item == 1 { continue }
+        say "each {item}"
+    }
+    say "after loops"
+}
+
+task pick(n: int) -> int {
+    when n {
+        1 -> {
+            eventually { say "arm close" }
+            say "arm one"
+        }
+        _ -> say "arm other"
+    }
+    give back n
+}
+
+task nested() {
+    eventually {
+        eventually { say "defer inside defer" }
+        say "outer defer body"
+    }
+    say "nested body"
+}
+
+task shadow() {
+    pilot x = 1
+    eventually { say "outer x {x}" }
+    if true {
+        pilot x = 2
+        say "inner x {x}"
+        give back
+    }
+}
+
+task swap_word() -> word {
+    pilot mut w = "first" + "!"
+    eventually { w = "second" + "!" }
+    give back w
+}
+
+task swap_param(p: word) -> word {
+    eventually {
+        say "param was {p}"
+        p = "changed" + "!"
+    }
+    give back p
+}
+
+task lookup(name: word) -> result<word, word> {
+    if name == "present" { give back ok("found " + name) }
+    give back err("missing " + name)
+}
+
+task checked(flag: bool) {
+    eventually {
+        check result lookup("definitely-missing") {
+            ok(text) -> { say "read {text}" }
+            err(why) -> { say "missing file" }
+        }
+    }
+    if flag { give back }
+    say "fell through"
+}
+
+task conditional(failed: bool) {
+    eventually if failed {
+        say "retreat"
+    } else {
+        say "mission complete"
+    }
+    say "mission"
+}
+
+task announce() {
+    say "void value"
+}
+
+-- A void value given back under a pending body runs before it.
+task void_return() {
+    eventually { say "void close" }
+    give back announce()
+}
+
+task main() {
+    say "== early return"
+    say countdown(0)
+    say "== normal return"
+    say countdown(3)
+    say "== branch fall-through"
+    branch(true)
+    branch(false)
+    say "== lifo"
+    lifo()
+    say "== words"
+    say greet("world")
+    say greet("early")
+    say "== loops"
+    loops()
+    say "== when"
+    say pick(1)
+    say pick(2)
+    say "== nested"
+    nested()
+    say "== lexical names"
+    shadow()
+    say "== returned words"
+    say swap_word()
+    say swap_param("hi" + "!")
+    say "== emitted twice"
+    checked(true)
+    checked(false)
+    say "== eventually if"
+    conditional(true)
+    conditional(false)
+    say "== void return"
+    void_return()
+}

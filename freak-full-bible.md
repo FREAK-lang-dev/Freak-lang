@@ -48,8 +48,8 @@ Pipeline (full compiler):
 | §2 Advanced Type System | 🔜 V4 | `power<N>`, `prob[lo..hi]`, `causality<T>`, `mood`. None implemented. |
 | §3 Concurrency | ⚠️ Partial | Squadron primitives (`xm3`, `sortie`, `formation`, `briefing room`, `wingman`) are V4. V3.5 ships the `oni` std hook (§3.0): stackful green tasks on one thread, `oni::summon("task", arg)`, and `tcp::socket_*` / `time::sleep` / `http_server::next_request` that park inside an oni (a `socket_connect` hostname lookup still blocks). The scheduler, joins and channels live in the hyakki Hangar package. `std::thread::spawn` (escape hatch) is still planned. |
 | §4 Borrow Checker | ⚠️ Partial | Phase-1 BC ships behind `--strict-borrow`: mutability + single-owner moves + Copy/Move types. V4 now carries `lend` / `lend mut` parameter and expression contracts, explicit ordinary-task `'long: 'short` bounds with reflexive/transitive cycle-safe closure, controlled named/elided mode-compatible multi-source returned loans, bounded returned-source and provenance caches, body-derived provenance/source discovery through projection/scalar-holder/projected-reborrow/statically resolved call/reordered-argument/CFG-join paths with bounded deterministic loop-header/backedge fixed points, all-candidate final-use liveness (including elided multi-owner results), and task-local fixed-layout lend storage for tuples, fixed arrays, shapes, and route payloads with declaration-keyed child provenance, projection-assignment rebinding (including conservative dynamic-index overlap), field-sensitive liveness, mutable exclusivity, snapshot restore, and all-family invalidation. Generic-call, owner-generic, and `Shared<T>::new` checks recursively expose nominal shape/route lends before substitution; direct nominal impl and overloaded operator calls on lend-bearing owners fail closed, and classifier depth exhaustion has a distinct diagnostic. First-pass closure capture ownership (`CaptureBorrow`, `CaptureBorrowMut`, `CaptureCopy`, `CaptureMove`) with stored-closure loan liveness and OneShot consumption, queryable Meiya-owned loan/move facts, typed loan-holder projections, all-path partial-move repair proof, static/conditional drop markers, first-pass `Shared<T>`/`Weak<T>` surfaces (lowered natively as counted boxes with runtime borrow state, §4.4), and trust-me honor gating also exist. Declaration-order children use `freak-mir-snapshot-v7`; v4/v5/v6 are rejected, and restore re-resolves IDs in a fresh borrowck generation. Ordinary-task fixed-layout aggregate parameters and returns now preserve leaf provenance; non-ordinary aggregate task parameters and returns, dynamic and wrapper containers, lend-bearing aliases/doctrine/callback contracts, signature-derived lifetime solving beyond declared ordinary-task relations, general lexical region inference, `'static`, general arena reclamation, `Shared<T>` handles inside other types and generic instances, closure `Send`/`Sync`, `direct_order` inline assembly, `copy_nonoverlapping`, and lends of raw-pointer referents remain V4 (each is gated at its rank by the §16.4 honor matrix and refused by name). Unsupported method/dynamic/callback/extern/FFI returned-loan forwarding is rejected; closure syntax exists, but borrowed-return closure contracts and forwarding do not yet. No fixed-aggregate backend or runtime ABI is claimed. |
-| §5 Anime Layer | ⚠️ Partial | `foreshadow`/`payoff`/`isekai`/`eventually`/`deus_ex_machina`/`training arc` parse and are recognized by the auditor; strict enforcement (caller-prefix on `@nakige`/`@experiment`, exhaustive routes, death-flag tiers, eventually on panic and in V4, isekai export validation) is V4. V3.5 runs `eventually` at scope exit, LIFO, since 0.16.1. |
 | §6 Modules + Hangar | ⚠️ Partial | `use`, `hangar.toml`, basic Hangar commands work in V3.5 (V3.5 has no `launch`; its packages export through the manifest). Maverick (V4) builds multi-file programs: a module graph loads `use m::{a, b as c}`, `use m::*`, nested `a::b` paths and `use std::m` from their files, import cycles are allowed (§17.4), `launch` / `launch(universe)` / `launch(package)` parse, only launched items can be imported, and unlaunched tasks of a multi-file build get internal linkage. Still V4: per-module scopes (modules share one namespace, so collisions are refused by name), `launch use` re-exports, aliases of non-task items, Hangar package loading and the package boundary of `launch(package)`, `hangar search`. |
+| §5 Anime Layer | ⚠️ Partial | `foreshadow`/`payoff`/`isekai`/`eventually`/`deus_ex_machina`/`training arc` parse and are recognized by the auditor; strict enforcement (caller-prefix on `@nakige`/`@experiment`, exhaustive routes, death-flag tiers, eventually on panic, isekai export validation) is V4. V3.5 runs `eventually` at scope exit, LIFO, since 0.16.1, and V4 lowers it the same way, plus `eventually if`. |
 | §7 Standard Library | ⚠️ Partial | Implemented: math, string, convert, algorithm, json, http, http_server (bounded V3.5 event-loop transport), oni (V3.5 green-task hook, §3.0), fs, process, time, bytes, math3d, version, zip; current V3.5 development also includes ordinary `std::test` assertion helpers, an OS-secure `std::random` scalar floor, a `std::crypto` hashing floor (SHA-256, HMAC-SHA-256, PBKDF2) and a `std::tls` TLS 1.2/1.3 client and server floor over TCP sockets (vendored mbedTLS 3.6 LTS, linked only into programs that use it). V3 ui is limited to the LLVM/Windows Win32-GDI floor and COCKPIT remains a Maverick source preview. Planned: thread, anime, narrative, richer test blocks, regex, crypto, ffi, panic. Maverick (V4) lowers the §7.4 `List<T>`, `Map<K,V>` and `Set<T>` core natively (literals, indexing, `push`/`set`/`get`/`remove`/`add`/`contains`/`length`); the rest of §7.4 is 🔜 V4. |
 | §8 Lexer | ⚠️ Partial | All v0.13.x keywords lex. V4 token streams now carry `'a` lifetimes and number suffixes (`42u`/`3.14f`/`42t`/`999b`); the `\|\|` xm3 separator and remaining production recovery depth are still V4. |
 | §9 Parser | ⚠️ Partial | Tolerant parsing (`ErrorNode`/`IncompleteNode`, recovery boundaries, IDE-grade incremental parsing) is V4. v1 (Python) parser fails on V3-superset syntax — V3 self-hosting compiler is the bible-conformant parser. |
@@ -95,7 +95,7 @@ holds per-contract verdicts and triage. When a 🔜 V4 row promotes to
 | Sub-section | v0.14.0 status |
 |---|---|
 | §1.1 Variables | ✅ Implemented (note: `pilot mut` is a silent synonym of mutable-by-default `pilot`) |
-| §1.2 Functions | ✅ Implemented — V4 also carries named call-site arguments through task, generic, instance-method, associated-method, editor, and diagnostic query slices |
+| §1.2 Functions | ✅ Implemented — V4 also carries named call-site arguments through task, generic, instance-method, associated-method, editor, and diagnostic query slices, and lowers `{expr}` string interpolation (V3.5 0.16.1) natively, and closes blocks with `done` (`examples/done_blocks_native.fk`) |
 | §1.3 Primitive types | ⚠️ Partial — `num`/`int`/`word`/`bool`/`void` ship in production; V4 also carries `uint`/`tiny`/`char`/`big`/`float`/`float32`/`never`, `[T;N]`, tuple, and raw-pointer type forms through TY/MIR smokes, with scalar LLVM type plans for primitive carriers; full runtime/backend semantics still expand |
 | §1.4 Compound types (`maybe<T>`, `result<T,E>`) | ✅ Implemented |
 | §1.5 Shapes | ✅ Implemented — V4 also lowers concrete and doctrine-bound UFCS calls through MIR with receiver, argument, and editor diagnostics |
@@ -188,8 +188,15 @@ connect(host: "localhost", port: 8080, timeout: 30)
   `"{true"`), or an expression-like body holding `(`, `)` or an operator
   symbol (`+ - * / % = < > & | ^ ~`). Other unmatched braces, empty braces
   and other brace text remain literal (`"{see notes"`). Use `\{` and `\}` to spell literal braces, for example
-  `"\{score + 1\}"`. (V3.5 since 0.16.1; V4 takes paths only so far.)
-- `{}` and `done` are identical block delimiters
+  `"\{score + 1\}"`. (V3.5 since 0.16.1. V4 lowers the same bodies
+  natively, `src/compiler/v4/examples/v35_additions_native.fk`; an inner
+  string there takes the ordinary escapes but no braces.)
+- `{}` and `done` are identical block delimiters. A `done` that starts its
+  line closes the innermost block: a block header line without `{` (`task`,
+  `if`, `else`, `repeat`, `for each`, `when`, `eventually`, ...) opens one
+  that a `done` at the header's indentation closes, and otherwise `done`
+  closes the innermost `{`. A `done` after code on its line is an error.
+  (V4; V3.5 accepts neither form.)
 
 ### 1.3 Types — Primitive
 
@@ -875,6 +882,9 @@ pilot first = text.byte_at(0)      -- 0-255, or -1 past the end
 - Status: V3.5 since 0.16.1. V4 lowers the same surface natively
   (`src/compiler/v4/examples/bitwise_native.fk`); the one difference is
   the pipe's precedence above.
+- `word.code()`, `word.byte_at(i)` and `chr(code)` (a code point that is
+  not a Unicode scalar gives back U+FFFD) are V3.5 since 0.16.1 and V4
+  (`src/compiler/v4/examples/v35_additions_native.fk`).
 
 ---
 
@@ -1629,13 +1639,13 @@ strict semantic enforcement is mostly V4.
 
 | Sub-section | v0.14.0 status |
 |---|---|
-| §5.1 Annotations (`@protagonist`, `@nakige`, `@experiment`, `@classified`, `@season_finale`, `@deprecated`, `@rival`, `@fixed_fate`, `@side_character`) | ⚠️ Partial — parsed; only `@deprecated` semantically enforced. Caller-prefix rules (`knowing this will hurt,`, `for science,`), death-flag tier analysis, classified redaction, season-finale uniqueness check are 🔜 V4. |
-| §5.2 Foreshadowing (`foreshadow` / `payoff` / `freak foreshadow-audit`) | ✅ Implemented — auditor reports unpaid debt and exits nonzero. Strict compile-time error for unpaid foreshadow inside the type checker is 🔜 V4. |
+| §5.1 Annotations (`@protagonist`, `@nakige`, `@experiment`, `@classified`, `@season_finale`, `@deprecated`, `@rival`, `@fixed_fate`, `@side_character`) | ⚠️ Partial — parsed; only `@deprecated` semantically enforced. V4 accepts the call prefixes (`knowing this will hurt,`, `sadly`, `for science,`) at the start of a call statement or when arm and runs the call; requiring them on `@nakige`/`@experiment` callers, death-flag tier analysis, classified redaction, season-finale uniqueness check are 🔜 V4. |
+| §5.2 Foreshadowing (`foreshadow` / `payoff` / `freak foreshadow-audit`) | ✅ Implemented — auditor reports unpaid debt and exits nonzero. V4 compiles `foreshadow pilot` and `payoff` (`src/compiler/v4/examples/foreshadow_native.fk`); V3.5 does not accept them. Strict compile-time error for unpaid foreshadow inside the type checker is 🔜 V4. |
 | §5.3 Route system (`route`, `check route`, `only on … from`) | 🔜 V4 — `route` lexes as a keyword but the route declaration grammar and route-locked scopes are V4. |
-| §5.4 Anime operators (`PLUS ULTRA`, `NAKAMA`, `FINAL FORM`, `TSUNDERE`) | ⚠️ Partial — multi-word tokens lex; codegen and the `FINAL FORM` 5-second build pause are 🔜 V4. |
+| §5.4 Anime operators (`PLUS ULTRA`, `NAKAMA`, `FINAL FORM`, `TSUNDERE`) | ⚠️ Partial — V4 compiles all four with the §5.4 formulas on `int` and `num` operands of one type (`TSUNDERE` also on `bool`), binary ones at `+` precedence left to right, postfix ones tighter than prefix operators (`src/compiler/v4/examples/anime_operators_native.fk`). Operands are read twice, so V4 refuses an operand that calls anything. `FINAL FORM` prints its build announcement once per module; the 5-second pause is not taken. V3.5's prefix spellings (`PLUS ULTRA x`) do not carry over. |
 | §5.5 `deus_ex_machina` block | ⚠️ Partial — 20-word minimum is enforced (compile error if shorter). The "all safety checks suspended within the block" semantic, the `>3 = warning` / `>10 = error` codebase-wide limit, and pragma-level optimization codegen are 🔜 V4. `freak audit-miracles` reports every block. |
 | §5.6 Training arc loop | ⚠️ Partial — V4 enforces condition-first, re-evaluated session caps with a shared increment for `continue`, plus the `with growth` mutation check for local and projected subjects. The closed scalar/owned-Word native matrix passes O0/O2/O3 and ownership/sanitizer controls; production parity and static unreachable-condition warnings still expand. |
-| §5.7 Isekai and Eventually | ⚠️ Partial — both parse; `isekai { } bringing back { vars }` emits as a nested scope but does not strictly validate exports. Since 0.16.1 V3.5 runs `eventually { }` at scope exit, newest first, on block fall-through, `give back` (after the return value is computed), `break` and `continue`, on both backends (`tests/v3_eventually.py`); `give back`/`break`/`continue` that would leave the body are rejected. Running on panic or `process::exit`, `eventually if cond`, and V4 lowering (V4 rejects `eventually` today) are 🔜 V4. |
+| §5.7 Isekai and Eventually | ⚠️ Partial — both parse; V3.5 does not accept `isekai`. V4 lowers `isekai { } bringing back { vars }` as a fresh scope that sees no enclosing local, moving each brought-back name into the enclosing scope (`src/compiler/v4/examples/isekai_native.fk`). Since 0.16.1 V3.5 runs `eventually { }` at scope exit, newest first, on block fall-through, `give back` (after the return value is computed), `break` and `continue`, on both backends (`tests/v3_eventually.py`); `give back`/`break`/`continue` that would leave the body are rejected. V4 lowers the same order natively, plus `eventually if cond { } else { }` (the whole `if` runs at scope exit); `?` while a body is pending is refused by name there. Running on panic or `process::exit` is 🔜 V4. |
 
 ### 5.1 Annotations
 
@@ -1651,6 +1661,9 @@ task sacrifice(ally: Pilot) -> void { ... }
 -- Call requires one of:
 knowing this will hurt, sacrifice(sumika)
 sadly sacrifice(sumika)
+-- A prefix starts a call statement (or a when arm) and the call runs as
+-- usual; inside an expression, or before something that is not a call, it
+-- is an error.
 
 -- @side_character: death flag monitoring
 -- Compiler (via Opus API) monitors for the four death flag tiers:
@@ -1742,6 +1755,9 @@ foreshadow pilot weakness = calculate_beta_weakness(tier)
 
 -- Multiple foreshadows can be paid off in batch
 payoff { the_sword, clue, weakness }
+
+-- A foreshadowed binding is otherwise an ordinary pilot binding (mut
+-- allowed). payoff must name bindings a foreshadow set up.
 ```
 
 ### 5.3 Route System
@@ -1876,6 +1892,11 @@ isekai {
     ...
 } bringing back { new_power, cheat_skill }
 -- After the isekai block: new_power and cheat_skill exist in outer scope
+
+-- Each name brought back moves out of the body into a new binding of the
+-- enclosing scope (it must be declared in the body and must not already
+-- exist outside); `bringing back { }` may be left out. A give back, break
+-- or continue cannot leave an isekai body; a loop wholly inside it may.
 
 -- Use case: complete isolation for a segment of logic
 -- The compiler cannot see into an isekai block from outside
@@ -2662,8 +2683,10 @@ positions. This boundary preserves intentional identifiers such as `Pilot`,
 
 The multi-word anime operators `PLUS ULTRA` and `FINAL FORM` retain their
 bible-level case-insensitive phrase-matching contract and canonical uppercase
-token values, but combined-token support remains outside the current V4 lexer
-slice. The single-word anime operators `NAKAMA` and `TSUNDERE` are intentional
+token values. The V4 lexer still emits each word as its own identifier, and
+MIR Build joins `PLUS` `ULTRA` and `FINAL` `FORM` when both words sit on one
+line in their uppercase spelling; mixed-case phrase matching is not done yet.
+The single-word anime operators `NAKAMA` and `TSUNDERE` are intentional
 uppercase-only vocabulary; mixed- or lowercase variants are identifiers.
 V4 implementations must enumerate those case-sensitive words before ordinary
 keyword classification instead of accidentally lowercasing them.
@@ -2671,7 +2694,8 @@ keyword classification instead of accidentally lowercasing them.
 ### 8.4 Special Lexer Notes
 
 - `--` starts a line comment, skip to end of line
-- `done` closes blocks (synonym for `}`)
+- `done` closes blocks (synonym for `}`) when it starts its line; a header
+  line without `{` opens a block a `done` at its indentation closes (1.2)
 - `||` in xm3 blocks is branch separator (not OR)
 - `@` followed by IDENT is an annotation
 - `'` followed by IDENT is a lifetime annotation

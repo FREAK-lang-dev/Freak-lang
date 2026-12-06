@@ -1286,6 +1286,143 @@ cases), both run by `check_v4_native_shapes`; `tests/v4_safety` numeric
 cases for masked shift counts, int-only operands, literal range and the
 checked `.to_uint()` trap.
 
+### V3.5 0.16.1 additions (tier 4)
+
+`{expr}` interpolation follows V3.5 (bible 1.2): HIR still plans
+`IDENT(.IDENT)*` display paths, and MIR Build reads each literal piece's raw
+source for a brace body that reads like code (it starts with a name, digit,
+`(`, `+`, `-`, `!` or `~`, and every `:` is a `::` between names). HIR lexes
+that body on its own token stream at the body's source offset
+(`v4_hir_word_expr_stream`), so spans, scopes and moves are the file's, and
+MIR lowers it as one expression whose word, int, num or bool value is
+displayed like a path. `\{` and `\}` spell literal braces, object-like text
+such as `{a: 1}` stays text, an inner string takes the ordinary escapes but
+no braces, and an unclosed brace before code is `unterminated interpolation
+expression`. A reserved word alone in the braces, and the statement keywords
+`done`, `eventually`, `isekai`, `foreshadow`, `payoff`, `sadly`,
+`deus_ex_machina`, `NAKAMA`, `TSUNDERE` and `bringing` after `pilot`,
+`pilot mut`, `for each` or `task`, get V3.5's "'x' is a FREAK keyword"
+error; other keyword-shaped names V4 always admitted stay admitted.
+
+`word.byte_at(i)` (a byte, or -1 outside), `word.code()` (the first scalar,
+-1 for ""), `chr(code)` (U+FFFD for a value that is not a scalar; bootstrap
+files keep their panicking `chr`), `num.to_fixed(digits)` (digits clamped to
+0..20) and `io::write` / `io::write_err` (no newline, flushed) are word
+intrinsics with V3.5's runtime results. V3.5's `fs::result_modified_ms` reads
+an `fs::stat_checked` result handle, which V4 does not have; it and the other
+`fs::result_*` readers are named.
+
+Evidence: `examples/v35_additions_native.fk` (V3.5's output for the same
+program, valgrind clean) in `check_v4_native_v35_additions` (exact stdout and
+stderr, 13 `NATIVE_V35_ADDITIONS_REJECTED` cases) and four `tests/v4_safety`
+cases (diagnostics, bounds).
+
+### `eventually` (tier 4)
+
+`eventually { body }` follows V3.5 (bible 5.7, decision 4);
+`eventually if condition { body }` is a V4 addition with no V3.5
+counterpart and defers the whole `if` (with its `else` chain). MIR Build registers the body with the scope it
+appears in and lowers a copy of it at every exit of that scope, newest
+first: falling off the end, `give back` (after the value is computed and
+held), `break` and `continue` (the bodies of the scopes they leave). A body
+reads names as they are at that exit, and the borrow checker sees each copy
+on its own path, so a word the scope gave away is still refused there. Each
+copy declares its own locals (`v4_mir_set_relower_window` hides an earlier
+copy's). `give back`, `break` or `continue` that would leave a body are
+refused as in V3.5; a loop wholly inside a body may use them. `?` while an
+eventually body is pending is named (`? under a pending eventually block is
+not supported by V4 yet`), and a panic or `process::exit` does not run the
+bodies (tier 5, with landing pads).
+
+Evidence: `examples/eventually_native.fk` (the lines `tests/v3_eventually.py`
+expects from V3.5, plus `eventually if`; valgrind clean) in
+`check_v4_native_eventually` (exact stdout, 7 `NATIVE_EVENTUALLY_REJECTED`
+cases) and three `tests/v4_safety` cases.
+
+### Call prefixes (tier 4)
+
+`knowing this will hurt,` (comma optional), `sadly` and `for science,`
+(bible 5.1) acknowledge a call. At the start of a statement or a when arm
+MIR Build skips the prefix and lowers the call statement after it (`say ...`,
+or an expression statement that is a call, not an assignment), so the call
+runs exactly as it would bare. Before anything else the prefix is `the X
+prefix needs a call after it`; inside an expression the parser names it (`the
+X prefix goes at the start of a call statement`). V3.5 accepts none of them.
+Requiring a prefix on `@nakige` / `@experiment` callers is tier 5.
+
+Evidence: `examples/call_prefixes_native.fk` in `check_v4_native_call_prefixes`
+(exact stdout, 6 `NATIVE_CALL_PREFIXES_REJECTED` cases, valgrind clean),
+three misplaced-prefix modes of `prerelease_tier1_surface_sweep_smoke.fk`
+and two `tests/v4_safety` diagnostics cases.
+
+### `done` blocks (tier 4)
+
+`{}` and `done` are identical block delimiters (bible 1.2). The lexer emits a
+`done` that starts its line as a `}` token over the word, so every later
+stage sees an ordinary close. When a file has such a `done`,
+`v4_lex_done_header_opens` first walks a scratch token stream with a stack of
+open blocks: a line that starts (after any closers) with a header word
+(`task`, `if`, `else`, `repeat`, `while`, `for each`, `when`, `training`,
+`eventually`, `isekai`, `shape`, `impl`, `doctrine`, `route`, `check`,
+`trust`, `deus_ex_machina`), holds no `{` or `=>` and ends outside brackets is
+a candidate header. A `done` closes the innermost candidate at its own
+indentation, or else the innermost `{`; a `}` forgets candidates above its
+brace. The file is then lexed again with an empty-span `{` before the newline
+of every closed header. A `done` after code on its line stays a keyword and
+the parser names it (`done closes a block only at the start of a line`).
+
+Evidence: `examples/done_blocks_native.fk` in `check_v4_native_done_blocks`
+(exact output, 2 `NATIVE_DONE_BLOCKS_REJECTED` cases) and two
+`tests/v4_safety` diagnostics cases.
+
+### `isekai` (tier 4)
+
+`isekai { body } bringing back { a, b }` (bible 5.7) starts a fresh world.
+MIR Build lowers the body in its own scope with an isekai window
+(`v4_mir_set_isekai_window`): locals declared before the block are hidden
+from lookups inside its source range, and reading one is `an isekai body
+cannot see x from the world it left`. At the body's closing brace, before
+its own eventually blocks run, each brought-back name moves into a new local
+of the enclosing scope whose definition is its token in the list, so it is
+visible from there on. `bringing back` may be left out. An export the body
+does not declare, a repeated one, one that already exists outside, a list
+that is not a braced name list, and a `give back`, `break` or `continue`
+that would leave the body are named; loops wholly inside the body may break.
+Closure bodies written inside one are their own bodies and see their
+captures as usual.
+
+Evidence: `examples/isekai_native.fk` in `check_v4_native_isekai` (exact
+stdout, valgrind clean, 8 `NATIVE_ISEKAI_REJECTED` cases) and two
+`tests/v4_safety` cases.
+
+### `foreshadow` / `payoff` (tier 4)
+
+`foreshadow pilot x = value` (bible 5.2) is lowered as the `pilot` statement
+after the keyword, and MIR Build marks the new local as set up
+(`v4_mir_foreshadowed`, per body). `payoff x` and `payoff { a, b }` check that
+each name is a marked binding visible there and lower to nothing. A
+foreshadow of anything but one pilot binding, a payoff of an unmarked or
+unknown name and a malformed list are named. The compile error for a
+foreshadow without a payoff is the tier 5 pairing row; `freak
+foreshadow-audit` still reports unpaid debt.
+
+Evidence: `examples/foreshadow_native.fk` in `check_v4_native_foreshadow`
+(exact stdout, valgrind clean, 5 `NATIVE_FORESHADOW_REJECTED` cases) and two
+`tests/v4_safety` diagnostics cases.
+
+### Annotations in codegen (tier 4)
+
+V3.5 skips every annotation except an extern member's `@link_name("symbol")`,
+the only one it carries to codegen. V4 declares and calls that symbol
+natively (through the usual C ABI wrapper) and keeps item annotations such
+as `@deprecated` and `@protagonist` on tasks. A local binding's annotation,
+which V3.5 skips, stays named (`annotations on local bindings are not
+supported by V4 yet`): its bible meaning (5.1) is tier 5 work.
+
+Evidence: `examples/annotations_native.fk` in `check_v4_native_annotations`
+(exact stdout, the `@abs` declaration and call in the module, valgrind
+clean, 2 `NATIVE_ANNOTATIONS_REJECTED` cases).
+
 ### Training caps and completed conditional chains
 
 Built-MIR construction gives each training arc a distinct typed session
@@ -2069,10 +2206,25 @@ future vertical slices instead of becoming lexer-only promises in this slice.
 
 The single-word anime operators `NAKAMA` and `TSUNDERE` are intentionally
 uppercase-only and retain those uppercase token values; mixed- or lowercase
-spellings remain identifiers. The bible-level `PLUS ULTRA` and `FINAL FORM`
-operators use canonical uppercase token values after case-insensitive phrase
-matching, but combined-token support for those multi-word forms remains
-outside the current V4 lexer slice. The
+spellings remain identifiers. The lexer emits `PLUS ULTRA` and `FINAL FORM`
+as two identifiers each; MIR Build joins the uppercase pair when both words
+sit on one line. Mixed-case phrase matching is not done yet.
+
+All four anime operators lower natively with the bible 5.4 formulas
+(`examples/anime_operators_native.fk`, gate
+`check_v4_native_anime_operators`):
+
+- `a PLUS ULTRA b` is `a * (1 + b * b)` and `a NAKAMA b` is
+  `a + b + a * b * 0.1` (`a * b / 10` on `int`). Both sit at `+` precedence
+  and associate left to right.
+- `x FINAL FORM` is `x * x` and `x TSUNDERE` is `-x` (`not x` on `bool`).
+  Both are postfix and bind tighter than prefix operators.
+- Operands are `int` or `num` of one type. Each operand is read twice, so an
+  operand that calls anything is refused instead of being spilled.
+- A module that uses `FINAL FORM` prints "...FINAL FORM activating. Please
+  stand by." once at build time. The bible's 5-second pause is not taken.
+
+The
 `keyword casing matrix` smoke fixes the canonical and identifier spellings,
 adjacent identifier boundaries, parser dispatch, snapshot token values, and
 noncanonical-keyword recovery diagnostic in one table-driven contract.

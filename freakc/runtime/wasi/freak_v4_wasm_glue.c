@@ -36,6 +36,17 @@ void freak_say_err(freak_word message) {
     fputc('\n', stderr);
 }
 
+/* io::write / io::write_err: the text with no newline; stdout flushes like
+   the native runtime. */
+void freak_io_write(freak_word message) {
+    fwrite(message.data, 1, message.length, stdout);
+    fflush(stdout);
+}
+
+void freak_io_write_err(freak_word message) {
+    fwrite(message.data, 1, message.length, stderr);
+}
+
 size_t freak_llvm_word_size(int64_t pointer);
 
 void freak_llvm_say(int64_t message) {

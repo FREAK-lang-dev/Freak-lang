@@ -13128,6 +13128,9 @@ EXECUTABLE_SMOKES = [
                        {'argv': ['sadly'], 'expect': ['tier1-surface sadly=passed']},
                        {'argv': ['science'], 'expect': ['tier1-surface science=passed']},
                        {'argv': ['knowing'], 'expect': ['tier1-surface knowing=passed']},
+                       {'argv': ['sadly-misplaced'], 'expect': ['tier1-surface sadly-misplaced=passed']},
+                       {'argv': ['science-misplaced'], 'expect': ['tier1-surface science-misplaced=passed']},
+                       {'argv': ['knowing-misplaced'], 'expect': ['tier1-surface knowing-misplaced=passed']},
                        {'argv': ['deus'], 'expect': ['tier1-surface deus=passed']},
                        {'argv': ['plus-ultra'], 'expect': ['tier1-surface plus-ultra=passed']},
                        {'argv': ['final-form'], 'expect': ['tier1-surface final-form=passed']},
@@ -19852,6 +19855,14 @@ def check_v4_native_shapes() -> None:
     check_v4_native_bitwise()
     check_v4_native_scalar_conversions()
     check_v4_native_modules()
+    check_v4_native_v35_additions()
+    check_v4_native_eventually()
+    check_v4_native_anime_operators()
+    check_v4_native_call_prefixes()
+    check_v4_native_done_blocks()
+    check_v4_native_isekai()
+    check_v4_native_foreshadow()
+    check_v4_native_annotations()
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)
@@ -20151,6 +20162,340 @@ NATIVE_SCALAR_CONVERSIONS_REJECTED = (
     ("tier4_convert_arguments", "task main() {\n pilot n = 3\n say n.to_num(2)\n}\n", "int.to_num() takes no arguments but got 1"),
     ("tier4_convert_type_arguments", "task main() {\n pilot n = 3\n say n.to_num<int>()\n}\n", "int.to_num is not a generic method"),
 )
+
+
+# Tier 4 row "Other V3.5 additions after 0.16.0": examples/v35_additions_native.fk
+# prints what V3.5 prints for the same program ({expr} interpolation,
+# word.byte_at / code / clone, chr, num.to_fixed, io::write / io::write_err).
+NATIVE_V35_ADDITIONS_EXPECTED = (
+    "v=3 twice=6\na4bA\u00e9c6\nA\u00e9! 66 true 3\nGekishin has 39 hp\nfirst 10 of 3\ntrue\nn is 30\n"
+    "{n * 2} {a: 1} {} {{n}}\n65\n195\n-1\n65\n233\n-1\nB\u00e9\n65533\nA\u00e9\n3.14\n3\n0.500\n"
+    "no newline then a line\n"
+)
+NATIVE_V35_ADDITIONS_STDERR = "to stderr"
+NATIVE_V35_ADDITIONS_REJECTED = (
+    ("tier4_interp_keyword", 'task main() { say "{back}" }\n',
+     "'back' is a FREAK keyword (it belongs to 'give back'), so it can't be used as a value name"),
+    ("tier4_interp_unterminated", 'task main() {\n pilot n = 1\n say "open {n"\n}\n', "unterminated interpolation expression"),
+    ("tier4_interp_parse", 'task main() {\n pilot n = 1\n say "{n +}"\n}\n', "unsupported interpolation expression: n +"),
+    ("tier4_interp_type", 'task main() {\n pilot xs = [1]\n say "{(xs)}"\n}\n', "unsupported interpolation expression: (xs) has type List<int>"),
+    ("tier4_interp_inner_escape", 'task main() {\n pilot w = "x"\n say "{w + \\"a\\\\q\\"}"\n}\n', "unsupported string inside an interpolation expression"),
+    ("tier4_keyword_binding", "task main() {\n pilot mut done = false\n}\n",
+     "'done' is a FREAK keyword (it can close a block), so it can't be used as a binding name"),
+    ("tier4_keyword_for_each", "task main() {\n for each eventually in [1] { say 1 }\n}\n",
+     "'eventually' is a FREAK keyword, so it can't be used as a binding name"),
+    ("tier4_to_fixed_int", "task main() { say 5.to_fixed(2) }\n", "int offers no method to_fixed"),
+    ("tier4_byte_at_type", 'task main() { say "a".byte_at("x") }\n', "byte_at wants int, got word"),
+    ("tier4_code_arguments", 'task main() { say "a".code(1) }\n', "code expects 0 arguments, got 1"),
+    ("tier4_chr_type", 'task main() { say chr("a") }\n', "from_code wants int, got word"),
+    ("tier4_io_write_type", "task main() { io::write(5) }\n", "io_write wants word, got int"),
+    # V3.5's fs::stat_checked result handles have no V4 counterpart yet.
+    ("tier4_fs_result_modified_ms", "task main() { say fs::result_modified_ms(0) }\n", "fs::result_modified_ms is not supported by V4 yet"),
+)
+
+
+def check_v4_native_v35_additions() -> None:
+    """Tier 4 V3.5 0.16.1 additions: exact stdout and stderr, named rejections."""
+    source = V4_ROOT / "examples" / "v35_additions_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_v35_additions.exe" if sys.platform == "win32" else "tier4_native_v35_additions.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native V3.5 additions", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native V3.5 additions program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native V3.5 additions execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_V35_ADDITIONS_EXPECTED or ran.stderr.replace("\r\n", "\n") != NATIVE_V35_ADDITIONS_STDERR:
+        raise RuntimeError(f"V4 native V3.5 additions printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
+    rejections = check_v4_native_rejections(NATIVE_V35_ADDITIONS_REJECTED, "V3.5 additions")
+    print(f"V4 native V3.5 additions: run=exact stderr=exact rejections={rejections}")
+
+
+# Tier 4 row "eventually": examples/eventually_native.fk prints the lines
+# tests/v3_eventually.py expects from V3.5 (scope exit, newest first, once per
+# exit path), then the V4-only eventually if.
+NATIVE_EVENTUALLY_EXPECTED = (
+    "== early return\nopen\nearly\nclose\n0\n== normal return\nopen\nuse 3\nclose\n3\n"
+    "== branch fall-through\nin branch\nbranch close\nafter branch\nafter branch\n"
+    "== lifo\nbody\ndefer 3\ndefer 2\ndefer 1\n"
+    "== words\nclosing hello world\nhello world\ninner close inner early\nclosing hello early\ninner early\n"
+    "== loops\niteration 1\niteration close 1\nbreak close\niteration close 2\neach close 1\neach 2\neach close 2\n"
+    "after loops\ntask close\n== when\narm one\narm close\n1\narm other\n2\n"
+    "== nested\nnested body\nouter defer body\ndefer inside defer\n== lexical names\ninner x 2\nouter x 1\n"
+    "== returned words\nfirst!\nparam was hi!\nhi!\n== emitted twice\nmissing file\nfell through\nmissing file\n"
+    "== eventually if\nmission\nretreat\nmission\nmission complete\n"
+    "== void return\nvoid value\nvoid close\n"
+)
+NATIVE_EVENTUALLY_REJECTED = (
+    ("tier4_eventually_give_back", "task f() -> int {\n    eventually {\n        give back 1\n    }\n    give back 0\n}\ntask main() { say f() }\n",
+     "'give back' cannot leave an eventually block"),
+    ("tier4_eventually_break", "task f() {\n    repeat 2 times {\n        eventually { break }\n    }\n}\ntask main() { f() }\n",
+     "'break' cannot leave an eventually block"),
+    ("tier4_eventually_continue", "task f() {\n    repeat 2 times {\n        eventually { continue }\n    }\n}\ntask main() { f() }\n",
+     "'continue' cannot leave an eventually block"),
+    ("tier4_eventually_try", "task g() -> result<int, word> { give back ok(1) }\ntask f() -> result<int, word> {\n    eventually { say 1 }\n    pilot v = g()?\n    give back ok(v)\n}\ntask main() { f() }\n",
+     "? under a pending eventually block is not supported by V4 yet"),
+    ("tier4_eventually_no_body", 'task main() {\n    eventually say "x"\n}\n', "eventually needs a braced body"),
+    ("tier4_eventually_bare_arm", 'task main() {\n    when 1 {\n        1 -> eventually { say "one" }\n        _ -> say "other"\n    }\n}\n', "eventually must stand in a braced block"),
+    ("tier4_eventually_later_name", "task main() {\n    eventually { say later }\n    pilot later = 3\n}\n", "unknown name: later"),
+    # A body's reads happen at scope exit: a word the scope gave away is gone.
+    ("tier4_eventually_moved_word", 'task take(w: word) -> void { say w }\ntask main() {\n    pilot w = "a" + "b"\n    eventually { say w }\n    take(w)\n}\n',
+     "Meiya refuses a use of an unavailable word binding"),
+)
+
+
+def check_v4_native_eventually() -> None:
+    """Tier 4 eventually: exact V3.5 order on every exit path, named rejections."""
+    source = V4_ROOT / "examples" / "eventually_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_eventually.exe" if sys.platform == "win32" else "tier4_native_eventually.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native eventually", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native eventually program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native eventually execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_EVENTUALLY_EXPECTED:
+        raise RuntimeError(f"V4 native eventually printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_EVENTUALLY_REJECTED, "eventually")
+    print(f"V4 native eventually: run=exact rejections={rejections}")
+
+
+# Tier 4 row "call prefixes": examples/call_prefixes_native.fk runs each
+# prefixed call once, in statement and when-arm position (bible 5.1).
+NATIVE_CALL_PREFIXES_EXPECTED = (
+    "farewell, Sumika\nfarewell, Kasumi\n8\nfarewell, Marimo\nfarewell, Sumika\nfarewell, Meiya\ninline\n"
+)
+NATIVE_CALL_PREFIXES_REJECTED = (
+    ("tier4_prefix_binding", "task f() -> int { give back 1 }\ntask main() {\n    sadly pilot x = f()\n}\n",
+     "the sadly prefix needs a call after it"),
+    ("tier4_prefix_alone", "task main() {\n    sadly\n}\n", "the sadly prefix needs a call after it"),
+    ("tier4_prefix_assignment", "task f() -> int { give back 1 }\ntask main() {\n    pilot mut x = 0\n    for science, x = f()\n}\n",
+     "the for science, prefix needs a call after it"),
+    ("tier4_prefix_arithmetic", "task main() {\n    knowing this will hurt, 1 + 2\n}\n",
+     "the knowing this will hurt, prefix needs a call after it"),
+    ("tier4_prefix_expression", "task main() {\n    pilot u = for science, 1\n}\n",
+     "the for science, prefix goes at the start of a call statement"),
+    ("tier4_prefix_doubled", "task f() -> void { say 1 }\ntask main() {\n    sadly sadly f()\n}\n",
+     "the sadly prefix goes at the start of a call statement"),
+)
+
+
+def check_v4_native_call_prefixes() -> None:
+    """Tier 4 call prefixes: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "call_prefixes_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_call_prefixes.exe" if sys.platform == "win32" else "tier4_native_call_prefixes.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native call prefixes", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native call prefixes program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native call prefixes execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_CALL_PREFIXES_EXPECTED:
+        raise RuntimeError(f"V4 native call prefixes printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_CALL_PREFIXES_REJECTED, "call prefixes")
+    print(f"V4 native call prefixes: run=exact rejections={rejections}")
+
+
+# Tier 4 row "done as a block terminator": examples/done_blocks_native.fk
+# closes header blocks and braced blocks with done (bible 1.2).
+NATIVE_DONE_BLOCKS_EXPECTED = "big\n27\n27\n1\n4\none\nmany\nfirst\n2\nbye\n"
+NATIVE_DONE_BLOCKS_REJECTED = (
+    ("tier4_done_mid_line", "task main() {\n    if true { say 1 done\n}\n", "done closes a block only at the start of a line"),
+    ("tier4_done_binding", "task main() {\n    pilot done = 1\n}\n",
+     "'done' is a FREAK keyword (it can close a block), so it can't be used as a binding name"),
+)
+
+
+def check_v4_native_done_blocks() -> None:
+    """Tier 4 done block terminator: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "done_blocks_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_done_blocks.exe" if sys.platform == "win32" else "tier4_native_done_blocks.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native done blocks", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native done blocks program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native done blocks execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_DONE_BLOCKS_EXPECTED:
+        raise RuntimeError(f"V4 native done blocks printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_DONE_BLOCKS_REJECTED, "done blocks")
+    print(f"V4 native done blocks: run=exact rejections={rejections}")
+
+
+# Tier 4 row "isekai": examples/isekai_native.fk brings words and ints back
+# out of fresh scopes, nested and in a loop (bible 5.7).
+NATIVE_ISEKAI_EXPECTED = "reborn with 9999\nthe old world fades\n9999\nsystem administrator\n10\n14\n"
+NATIVE_ISEKAI_REJECTED = (
+    ("tier4_isekai_closure_export", "task main() {\n    isekai {\n        pilot x = \"hello\"\n        pilot f = |_| => x.length()\n    } bringing back { f }\n    say f(0)\n}\n",
+     "isekai cannot bring back f, which holds a loan"),
+    ("tier4_isekai_loan_export", "task show(lend w: word) {\n    say w\n}\ntask main() {\n    isekai {\n        pilot x = \"hello\"\n        pilot y = lend x\n    } bringing back { y }\n    show(y)\n}\n",
+     "isekai cannot bring back y, which holds a loan"),
+    ("tier4_isekai_outer_name", "task main() {\n    pilot outer = 1\n    isekai {\n        say outer\n    }\n}\n",
+     "an isekai body cannot see outer from the world it left"),
+    ("tier4_isekai_undeclared", "task main() {\n    isekai {\n        pilot a = 1\n    } bringing back { b }\n}\n",
+     "isekai brings back b, which its body does not declare"),
+    ("tier4_isekai_existing", "task main() {\n    pilot a = 0\n    isekai {\n        pilot a = 1\n    } bringing back { a }\n}\n",
+     "isekai brings back a, which already exists in this scope"),
+    ("tier4_isekai_twice", "task main() {\n    isekai {\n        pilot a = 1\n    } bringing back { a, a }\n}\n", "isekai brings back a twice"),
+    ("tier4_isekai_give_back", "task f() -> int {\n    isekai {\n        give back 1\n    }\n    give back 0\n}\ntask main() { say f() }\n",
+     "'give back' cannot leave an isekai block"),
+    ("tier4_isekai_break", "task main() {\n    repeat 2 times {\n        isekai {\n            break\n        }\n    }\n}\n",
+     "'break' cannot leave an isekai block"),
+    ("tier4_isekai_try", "task f() -> maybe<int> {\n    isekai {\n        pilot value: maybe<int> = nobody\n        pilot x = value?\n    }\n    give back some(1)\n}\ntask main() { say 1 }\n",
+     "'?' cannot leave an isekai block"),
+    ("tier4_isekai_no_body", "task main() {\n    isekai say 1\n}\n", "isekai needs a braced body"),
+    ("tier4_isekai_bare_list", "task main() {\n    isekai {\n        pilot a = 1\n    } bringing back a\n}\n",
+     "isekai ends with bringing back and a braced list of names"),
+)
+
+
+def check_v4_native_isekai() -> None:
+    """Tier 4 isekai: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "isekai_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_isekai.exe" if sys.platform == "win32" else "tier4_native_isekai.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native isekai", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native isekai program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native isekai execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_ISEKAI_EXPECTED:
+        raise RuntimeError(f"V4 native isekai printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_ISEKAI_REJECTED, "isekai")
+    print(f"V4 native isekai: run=exact rejections={rejections}")
+
+
+# Tier 4 row "anime operators": examples/anime_operators_native.fk runs the
+# bible 5.4 forms on num, int and bool (TeRiRi chose bible semantics over
+# V3.5's prefix forms, 2026-12-06).
+NATIVE_ANIME_OPERATORS_EXPECTED = (
+    "20\n14\n50\n4\n-3\n50\n50\n100\n5\n-100\n121\n-9\nfalse\n"
+    "it's not like I wanted this to be true\n"
+)
+NATIVE_ANIME_OPERATORS_REJECTED = (
+    ("tier4_anime_mixed_types", "task main() {\n    pilot n = 3\n    pilot x = 2.0\n    say n NAKAMA x\n}\n",
+     "NAKAMA needs two operands of the same type, got int and num"),
+    ("tier4_anime_word_operand", "task main() {\n    say \"a\" FINAL FORM\n}\n",
+     "FINAL FORM works on int or num, got word"),
+    ("tier4_anime_tsundere_word", "task main() {\n    say \"a\" TSUNDERE\n}\n",
+     "TSUNDERE works on bool, int or num, got word"),
+    ("tier4_anime_call_operand", "task f() -> int {\n    give back 2\n}\ntask main() {\n    say f() FINAL FORM\n}\n",
+     "FINAL FORM reads its operand twice, so the operand cannot call anything"),
+    ("tier4_anime_call_plus_ultra", "task f() -> int {\n    give back 2\n}\ntask main() {\n    say 3 PLUS ULTRA f()\n}\n",
+     "PLUS ULTRA reads each operand twice, so an operand cannot call anything"),
+    ("tier4_anime_prefix_plus_ultra", "task main() {\n    pilot p = 5\n    say PLUS ULTRA p\n}\n",
+     "PLUS ULTRA goes between two operands, as in a PLUS ULTRA b"),
+    ("tier4_anime_prefix_final_form", "task main() {\n    pilot p = 5\n    say FINAL FORM p\n}\n",
+     "FINAL FORM goes after its operand, as in x FINAL FORM"),
+    ("tier4_anime_prefix_tsundere", "task main() {\n    pilot p = 5\n    say TSUNDERE p\n}\n",
+     "TSUNDERE goes after its operand, as in x TSUNDERE"),
+)
+
+
+def check_v4_native_anime_operators() -> None:
+    """Tier 4 anime operators: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "anime_operators_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_anime_operators.exe" if sys.platform == "win32" else "tier4_native_anime_operators.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native anime operators", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native anime operators program:\n{built.stdout}{built.stderr}")
+    if "...FINAL FORM activating. Please stand by." not in built.stdout + built.stderr:
+        raise RuntimeError(f"V4 built FINAL FORM without its bible 5.4 announcement:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native anime operators execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_ANIME_OPERATORS_EXPECTED:
+        raise RuntimeError(f"V4 native anime operators printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_ANIME_OPERATORS_REJECTED, "anime operators")
+    print(f"V4 native anime operators: run=exact announce=yes rejections={rejections}")
+
+
+# Tier 4 row "foreshadow / payoff": examples/foreshadow_native.fk declares
+# foreshadowed bindings and pays them off singly and in a batch (bible 5.2).
+NATIVE_FORESHADOW_EXPECTED = "the sword waits: type-94\nthe culprit wore red\n4\n"
+NATIVE_FORESHADOW_REJECTED = (
+    ("tier4_payoff_plain", "task main() {\n    pilot plain = 1\n    payoff plain\n}\n", "payoff names plain, which no foreshadow set up"),
+    ("tier4_payoff_unknown", "task main() {\n    payoff ghost\n}\n", "payoff names ghost, which no foreshadow set up"),
+    ("tier4_foreshadow_not_pilot", "task main() {\n    foreshadow say 1\n}\n", "foreshadow sets up one pilot binding"),
+    ("tier4_payoff_list", "task main() {\n    foreshadow pilot a = 1\n    payoff { a b }\n}\n", "payoff names foreshadowed bindings"),
+    ("tier4_payoff_empty", "task main() {\n    payoff\n}\n", "payoff names foreshadowed bindings"),
+)
+
+
+def check_v4_native_foreshadow() -> None:
+    """Tier 4 foreshadow / payoff: exact run, named rejections."""
+    source = V4_ROOT / "examples" / "foreshadow_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_foreshadow.exe" if sys.platform == "win32" else "tier4_native_foreshadow.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native foreshadow", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native foreshadow program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native foreshadow execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_FORESHADOW_EXPECTED:
+        raise RuntimeError(f"V4 native foreshadow printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    rejections = check_v4_native_rejections(NATIVE_FORESHADOW_REJECTED, "foreshadow")
+    print(f"V4 native foreshadow: run=exact rejections={rejections}")
+
+
+# Tier 4 row "annotations carried to codegen where V3 does": V3.5 lowers
+# only @link_name (extern members); examples/annotations_native.fk calls libc
+# abs through it and keeps item annotations on tasks.
+NATIVE_ANNOTATIONS_EXPECTED = "42\n12\n"
+NATIVE_ANNOTATIONS_IR = (
+    re.compile(r"^declare ccc i32 @abs\(i32\)", re.MULTILINE),
+    re.compile(r"call ccc i32 @abs\(i32 %c0\)"),
+)
+NATIVE_ANNOTATIONS_REJECTED = (
+    ("tier4_annotation_link_name_twice", 'extern [C] {\n    @link_name("abs")\n    @link_name("labs")\n    task c_abs(v: std::ffi::c_int) -> std::ffi::c_int\n}\ntask main() { say c_abs(1) }\n',
+     "duplicate link_name attribute"),
+    # V3.5 skips a local binding's annotation; its bible meaning (5.1) is tier 5.
+    ("tier4_annotation_local", "task main() {\n    @protagonist\n    pilot hero = 1\n    say hero\n}\n",
+     "annotations on local bindings are not supported by V4 yet"),
+)
+
+
+def check_v4_native_annotations() -> None:
+    """Tier 4 annotations in codegen: exact run, @link_name symbol in the module, named rejections."""
+    source = V4_ROOT / "examples" / "annotations_native.fk"
+    executable = RUNTIME_BUILD_ROOT / ("tier4_native_annotations.exe" if sys.platform == "win32" else "tier4_native_annotations.native")
+    executable.unlink(missing_ok=True)
+    built = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        label="V4 build command: native annotations", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if built.returncode != 0 or not executable.exists():
+        raise RuntimeError(f"V4 rejected the native annotations program:\n{built.stdout}{built.stderr}")
+    ran = run_with_heartbeat([str(executable)], label="V4 native annotations execute", timeout_seconds=10, memory_limit_mb=128)
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_ANNOTATIONS_EXPECTED:
+        raise RuntimeError(f"V4 native annotations printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    module_path = RUNTIME_BUILD_ROOT / "tier4_native_annotations.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 annotations module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the annotations module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    for pattern in NATIVE_ANNOTATIONS_IR:
+        if not pattern.search(module_text):
+            raise RuntimeError(f"V4 annotations module lacks {pattern.pattern}")
+    rejections = check_v4_native_rejections(NATIVE_ANNOTATIONS_REJECTED, "annotations")
+    print(f"V4 native annotations: run=exact link-name=true rejections={rejections}")
 
 
 def check_v4_native_rejections(cases: tuple, label: str) -> int:
@@ -21984,7 +22329,7 @@ def check_v4_build_command() -> None:
          '    give back array_len(shared)\n'
          '}\n'
          ,
-         "middle\nitem0\nlen {array_len(shared)}\na%7Cb%25c%0Asecond%7Cx%0A\ntrue\n3\n2\nb%c\ntrue\nrows {array_len(rows)}\nsecond|x\nxitem0\n", 3),
+         "middle\nitem0\nlen 3\na%7Cb%25c%0Asecond%7Cx%0A\ntrue\n3\n2\nb%c\ntrue\nrows 3\nsecond|x\nxitem0\n", 3),
         # V1 builtins the crates use: chr, word.checksum (V1's stable FNV-1a),
         # word_to_num, and V1-shaped process::arg / fs::read ("" on failure).
         # A "::" inside a string literal is not a route path.

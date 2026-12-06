@@ -2170,7 +2170,7 @@ def audit_conformance(paths: List[Path]) -> int:
         )
 
     # Check 6c: V3 freezes path interpolation as an ordinary owned word
-    # expression. Stronger FIX-05 rejects expression-like non-path bodies;
+    # expression, and V4 lowers the same bodies. Stronger FIX-05 rejects expression-like non-path bodies;
     # escaped braces and non-expression text retain their literal contract.
     interpolation_missing: List[str] = []
     interpolation_sources = {
@@ -2182,7 +2182,18 @@ def audit_conformance(paths: List[Path]) -> int:
         "audit": (
             audit_doc,
             ("String path interpolation", "IDENT(.IDENT)*", "tests/v3_interpolation.py",
-             "Stronger FIX-05", "does not establish V4 interpolation parity"),
+             "Stronger FIX-05", "check_v4_native_v35_additions"),
+        ),
+        # V4 lowers the same expression bodies (tier 4, V3.5 0.16.1 additions).
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_word_plan_expr", "v4_mir_interp_expression_like",
+             "unterminated interpolation expression"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_V35_ADDITIONS_EXPECTED", "NATIVE_V35_ADDITIONS_REJECTED",
+             "check_v4_native_v35_additions()"),
         ),
         "parser": (
             repo / "src" / "compiler" / "v3" / "parser.fk",
@@ -2257,6 +2268,165 @@ def audit_conformance(paths: List[Path]) -> int:
             "V3 path interpolation contract regressed: "
             + "; ".join(interpolation_missing)
         )
+
+    # Check 6d: eventually (bible 5.7) runs at scope exit, newest first, in
+    # V3.5 (tests/v3_eventually.py) and in V4 (check_v4_native_eventually).
+    eventually_missing: List[str] = []
+    eventually_sources = {
+        "bible": (bible, ("V4 lowers the same order natively", "`eventually if cond { } else { }`")),
+        "audit": (audit_doc, ("check_v4_native_eventually", "tests/v3_eventually.py")),
+        "V3.5 gate": (repo / "tests" / "v3_eventually.py", ("EXPECTED", "cannot leave an eventually block")),
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_run_eventually", "v4_mir_lower_eventually_stmt", "'give back' cannot leave an eventually block"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_EVENTUALLY_EXPECTED", "NATIVE_EVENTUALLY_REJECTED", "check_v4_native_eventually()"),
+        ),
+        "V4 example": (repo / "src" / "compiler" / "v4" / "examples" / "eventually_native.fk", ("eventually if failed",)),
+    }
+    for label, (source_path, needles) in eventually_sources.items():
+        if not source_path.exists():
+            eventually_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                eventually_missing.append(f"{label}: {needle}")
+    add(
+        "eventually at scope exit",
+        not eventually_missing,
+        "V3.5 and V4 scope-exit order + gates"
+        if not eventually_missing
+        else f"{len(eventually_missing)} gap(s)",
+    )
+    if eventually_missing:
+        failures.append("eventually contract regressed: " + "; ".join(eventually_missing))
+
+    # Check 6e: call prefixes (bible 5.1) start a call statement in V4.
+    prefix_missing: List[str] = []
+    prefix_sources = {
+        "bible": (bible, ("A prefix starts a call statement",)),
+        "audit": (audit_doc, ("check_v4_native_call_prefixes",)),
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_call_prefix_end", "prefix needs a call after it"),
+        ),
+        "V4 parser": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_parse" / "src" / "lib.fk",
+            ("v4_parse_surface_starts_statement", "prefix goes at the start of a call statement"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_CALL_PREFIXES_EXPECTED", "NATIVE_CALL_PREFIXES_REJECTED", "check_v4_native_call_prefixes()"),
+        ),
+    }
+    for label, (source_path, needles) in prefix_sources.items():
+        if not source_path.exists():
+            prefix_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                prefix_missing.append(f"{label}: {needle}")
+    add(
+        "call prefixes",
+        not prefix_missing,
+        "V4 statement prefixes + gate" if not prefix_missing else f"{len(prefix_missing)} gap(s)",
+    )
+    if prefix_missing:
+        failures.append("call prefix contract regressed: " + "; ".join(prefix_missing))
+
+    # Check 6f: done closes blocks in V4 (bible 1.2).
+    done_missing: List[str] = []
+    done_sources = {
+        "bible": (bible, ("`{}` and `done` are identical block delimiters. A `done` that starts its",)),
+        "audit": (audit_doc, ("check_v4_native_done_blocks",)),
+        "V4 lexer": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_lex" / "src" / "lib.fk",
+            ("v4_lex_done_closes_block", "v4_lex_done_header_opens"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_DONE_BLOCKS_EXPECTED", "NATIVE_DONE_BLOCKS_REJECTED", "check_v4_native_done_blocks()"),
+        ),
+    }
+    for label, (source_path, needles) in done_sources.items():
+        if not source_path.exists():
+            done_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                done_missing.append(f"{label}: {needle}")
+    add(
+        "done block delimiter",
+        not done_missing,
+        "V4 lexer + gate" if not done_missing else f"{len(done_missing)} gap(s)",
+    )
+    if done_missing:
+        failures.append("done block delimiter contract regressed: " + "; ".join(done_missing))
+
+    # Check 6g: isekai (bible 5.7) is a fresh scope with explicit exports in V4.
+    isekai_missing: List[str] = []
+    isekai_sources = {
+        "bible": (bible, ("Each name brought back moves out of the body",)),
+        "audit": (audit_doc, ("check_v4_native_isekai",)),
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_lower_isekai_stmt", "v4_mir_isekai_bring_back", "'give back' cannot leave an isekai block"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_ISEKAI_EXPECTED", "NATIVE_ISEKAI_REJECTED", "check_v4_native_isekai()"),
+        ),
+    }
+    for label, (source_path, needles) in isekai_sources.items():
+        if not source_path.exists():
+            isekai_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                isekai_missing.append(f"{label}: {needle}")
+    add(
+        "isekai fresh scope",
+        not isekai_missing,
+        "V4 fresh scope + exports + gate" if not isekai_missing else f"{len(isekai_missing)} gap(s)",
+    )
+    if isekai_missing:
+        failures.append("isekai contract regressed: " + "; ".join(isekai_missing))
+
+    # Check 6h: foreshadow / payoff (bible 5.2) compile in V4.
+    foreshadow_missing: List[str] = []
+    foreshadow_sources = {
+        "bible": (bible, ("payoff must name bindings a foreshadow set up",)),
+        "audit": (audit_doc, ("check_v4_native_foreshadow",)),
+        "V4 MIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
+            ("v4_mir_lower_foreshadow_stmt", "v4_mir_check_payoff_stmt", "which no foreshadow set up"),
+        ),
+        "V4 gate": (
+            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            ("NATIVE_FORESHADOW_EXPECTED", "NATIVE_FORESHADOW_REJECTED", "check_v4_native_foreshadow()"),
+        ),
+    }
+    for label, (source_path, needles) in foreshadow_sources.items():
+        if not source_path.exists():
+            foreshadow_missing.append(f"{label}: {source_path.name} missing")
+            continue
+        source_text = source_path.read_text(encoding="utf-8")
+        for needle in needles:
+            if needle not in source_text:
+                foreshadow_missing.append(f"{label}: {needle}")
+    add(
+        "foreshadow/payoff in V4",
+        not foreshadow_missing,
+        "V4 lowering + gate" if not foreshadow_missing else f"{len(foreshadow_missing)} gap(s)",
+    )
+    if foreshadow_missing:
+        failures.append("foreshadow/payoff contract regressed: " + "; ".join(foreshadow_missing))
 
     lite_suite = repo / "tests" / "suite" / "run_tests.py"
     bible_path = repo / "freak-full-bible.md"

@@ -51,6 +51,20 @@ EXPECTED = {
                             "pilot Cadet12\n110\n"),
     "drops_temporaries_native.fk": "40\n6\n50\n9\n3\n",
     "word_interpolation.fk": "Ada: count=7; rate=1.25; ready=true\nAda\ninner\nAda\nhi Ada\nleft\0right é\n{} {{name}} {name()}\nopen {name\n",
+    # Tier 4 surface rows whose programs own words (copies of their
+    # check_v4.py expectations).
+    "eventually_native.fk": ("== early return\nopen\nearly\nclose\n0\n== normal return\nopen\nuse 3\nclose\n3\n"
+                             "== branch fall-through\nin branch\nbranch close\nafter branch\nafter branch\n"
+                             "== lifo\nbody\ndefer 3\ndefer 2\ndefer 1\n"
+                             "== words\nclosing hello world\nhello world\ninner close inner early\nclosing hello early\ninner early\n"
+                             "== loops\niteration 1\niteration close 1\nbreak close\niteration close 2\neach close 1\neach 2\neach close 2\n"
+                             "after loops\ntask close\n== when\narm one\narm close\n1\narm other\n2\n"
+                             "== nested\nnested body\nouter defer body\ndefer inside defer\n== lexical names\ninner x 2\nouter x 1\n"
+                             "== returned words\nfirst!\nparam was hi!\nhi!\n== emitted twice\nmissing file\nfell through\nmissing file\n"
+                             "== eventually if\nmission\nretreat\nmission\nmission complete\n"
+                             "== void return\nvoid value\nvoid close\n"),
+    "isekai_native.fk": "reborn with 9999\nthe old world fades\n9999\nsystem administrator\n10\n14\n",
+    "foreshadow_native.fk": "the sword waits: type-94\nthe culprit wore red\n4\n",
     "c_words_native.fk": ("count_l=3\ngreeting=hello world\nlengths=11006\nscalars=5\nlead_bytes=1\nbyte_3=195\nnul_len=3\n"
                           "nul_count=1\nsame_storage=yes\ncopy_storage=no\ncopy_bytes=yes\nother_bytes=no\nempty_len=11\n"
                           "callsign_k=1 rank=2\nsquad_a=1\nchecksum_total=100320\nchecksum=3582672807\nmoved=Valkyrie\nshort_len=-11\n"),

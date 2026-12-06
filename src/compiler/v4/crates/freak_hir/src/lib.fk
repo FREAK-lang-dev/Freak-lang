@@ -3319,6 +3319,8 @@ task v4_hir_snapshot_restore_diag_line(line: word) -> int {
 
 task v4_hir_begin_snapshot_restore() -> void {
     v4_hir_init()
+    -- Restored file ids may name other sources: lex interpolation bodies anew.
+    v4_hir_word_expr_stream_reset()
     v4_hir_file_len = 0
 }
 
@@ -7812,7 +7814,7 @@ task v4_hir_word_literal_issue(raw: word) -> word {
             if idx >= raw.length() { give back "escape" }
             pilot escaped = raw.char_at(idx)
             if escaped == "0" or escaped == nul { give back "nul" }
-            if escaped != "n" and escaped != "r" and escaped != "t" and escaped != "\"" and escaped != "\\" {
+            if escaped != "n" and escaped != "r" and escaped != "t" and escaped != "\"" and escaped != "\\" and escaped != chr(123) and escaped != chr(125) {
                 give back "escape"
             }
         }
@@ -7821,7 +7823,10 @@ task v4_hir_word_literal_issue(raw: word) -> word {
 
     idx = 0
     repeat until idx >= raw.length() {
-        if raw.char_at(idx) == "{" {
+        if raw.char_at(idx) == "\\" {
+            -- An escaped brace is literal text, never a hole.
+            idx += 1
+        } else if raw.char_at(idx) == "{" {
             pilot close = idx + 1
             repeat until close >= raw.length() or raw.char_at(close) == "}" { close += 1 }
             if close < raw.length() {
@@ -7890,7 +7895,7 @@ task v4_hir_owned_word_literal_issue(raw: word) -> word {
             idx += 1
             if idx >= raw.length() { give back "escape" }
             pilot escaped = raw.char_at(idx)
-            if escaped != "0" and escaped != "n" and escaped != "r" and escaped != "t" and escaped != "\"" and escaped != "\\" {
+            if escaped != "0" and escaped != "n" and escaped != "r" and escaped != "t" and escaped != "\"" and escaped != "\\" and escaped != chr(123) and escaped != chr(125) {
                 give back "escape"
             }
         }
@@ -7899,7 +7904,10 @@ task v4_hir_owned_word_literal_issue(raw: word) -> word {
 
     idx = 0
     repeat until idx >= raw.length() {
-        if raw.char_at(idx) == "{" {
+        if raw.char_at(idx) == "\\" {
+            -- An escaped brace is literal text, never a hole.
+            idx += 1
+        } else if raw.char_at(idx) == "{" {
             pilot close = idx + 1
             repeat until close >= raw.length() or raw.char_at(close) == "}" { close += 1 }
             if close < raw.length() {
@@ -8040,7 +8048,75 @@ task v4_hir_word_path_part_at_offset(hir_id: int, literal_id: int, offset: int) 
     give back -1
 }
 
+-- {expr} interpolation bodies (V3.5 0.16.1). HIR plans display paths; MIR
+-- lowers a literal piece's code-like brace body from its own token stream,
+-- lexed at the body's source offset so spans and scopes are the file's.
+-- One stream per body offset and text: lowering a literal twice reuses its
+-- tokens, and an edit that keeps the body's offset and length does not.
+pilot v4_hir_word_expr_stream_cache = "|"
+-- Streams lexed for interpolation bodies (as "|id|"), never item streams.
+pilot v4_hir_word_expr_streams = "|"
+
+task v4_hir_word_expr_stream_reset() -> void {
+    v4_hir_word_expr_stream_cache = "|"
+}
+
+-- Records are "file@start#len:text=stream|". Walk them record by record
+-- and skip each text by its length, so a body that itself contains a
+-- record-shaped run never answers for another body.
+task v4_hir_word_expr_stream_lookup(head: word, text: word) -> int {
+    pilot cache = v4_hir_word_expr_stream_cache
+    pilot pos = 1
+    repeat until pos >= cache.length() {
+        pilot hash = v4_index_of_from(cache, "#", pos)
+        if hash < 0 { give back -1 }
+        pilot colon = v4_index_of_from(cache, ":", hash)
+        if colon < 0 { give back -1 }
+        pilot text_start = colon + 1
+        pilot text_end = text_start + word_to_int(v4_slice(cache, hash + 1, colon))
+        pilot value_end = v4_index_of_from(cache, "|", text_end + 1)
+        if value_end < 0 { give back -1 }
+        if v4_slice(cache, pos, text_start) == head {
+            if v4_slice(cache, text_start, text_end) == text {
+                give back word_to_int(v4_slice(cache, text_end + 1, value_end))
+            }
+        }
+        pos = value_end + 1
+    }
+    give back -1
+}
+
+task v4_hir_word_expr_stream(file: word, text: word, start: int) -> int {
+    pilot head = file + "@" + word_from_int(start) + "#" + word_from_int(text.length()) + ":"
+    pilot cached = v4_hir_word_expr_stream_lookup(head, text)
+    if cached >= 0 { give back cached }
+    pilot stream = v4_lex_text_at(word_to_int(file), text, start)
+    v4_hir_word_expr_stream_cache = v4_hir_word_expr_stream_cache + head + text + "=" + word_from_int(stream) + "|"
+    v4_hir_word_expr_streams = v4_hir_word_expr_streams + word_from_int(stream) + "|"
+    give back stream
+}
+
+task v4_hir_stream_is_word_expr(stream: int) -> bool {
+    give back v4_hir_word_expr_streams.contains("|" + word_from_int(stream) + "|")
+}
+
+-- The first lexer diagnostic of an interpolation body, or "".
+task v4_hir_word_expr_stream_diag(stream: int) -> word {
+    if v4_lex_diag_count(stream) == 0 { give back "" }
+    give back v4_lex_diag(stream, 0)
+}
+
+task v4_hir_keyword_name_message(kw: word, context: word) -> word {
+    give back v4_lex_keyword_name_message(kw, context)
+}
+
+task v4_hir_keyword_name_help(kw: word) -> word {
+    give back v4_lex_keyword_name_help(kw)
+}
+
 -- Escape checking belongs here; interpolation matching does not hide invalid escapes.
+-- \{ and \} spell literal braces (V3.5 0.16.1), so text that reads like code
+-- can stay text.
 task v4_hir_word_plan_escape_issue(raw: word) -> word {
     pilot index = 0
     repeat until index >= raw.length() {
@@ -8048,7 +8124,7 @@ task v4_hir_word_plan_escape_issue(raw: word) -> word {
             index += 1
             if index >= raw.length() { give back "escape" }
             pilot escaped = raw.char_at(index)
-            if escaped != "0" and escaped != "n" and escaped != "r" and escaped != "t" and escaped != "\"" and escaped != "\\" { give back "escape" }
+            if escaped != "0" and escaped != "n" and escaped != "r" and escaped != "t" and escaped != "\"" and escaped != "\\" and escaped != chr(123) and escaped != chr(125) { give back "escape" }
         }
         index += 1
     }
