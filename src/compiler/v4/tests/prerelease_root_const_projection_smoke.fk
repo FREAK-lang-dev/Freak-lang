@@ -1,5 +1,5 @@
--- One source pipeline per process. Root projection addressing remains a named
--- conservative Meiya/native boundary, separate from binding immutability.
+-- One source pipeline per process. A root constant read lowers its initializer;
+-- writes keep the named Meiya address boundary, separate from immutability.
 task v4_prerelease_root_projection_assert(condition: bool, label: word) -> void {
     if not condition { panic("prerelease root projection: " + label) }
 }
@@ -79,19 +79,29 @@ task v4_prerelease_root_projection_run() -> void {
         if message == "Meiya cannot prove the place address plan within available resources" { address_boundary += 1 }
         idx += 1
     }
+    -- A root constant has no storage: a read lowers its initializer again, so
+    -- a projected read is a fresh value and a loan of a projection names no
+    -- place (MIR refuses it before Meiya sees an address).
+    pilot lend_refused: bool = mode == "field-lend-mut" or mode == "index-lend-mut" or mode == "field-lend"
     pilot expected_immutable = 0
-    if mutation { expected_immutable = 1 }
+    if mutation and not lend_refused { expected_immutable = 1 }
     v4_prerelease_root_projection_assert(immutable == expected_immutable, "only actual mutation diagnoses immutability " + argument)
-    pilot projected_boundary: bool = mode == "field-read" or mode == "index-read" or mode == "tuple-read" or mode == "field-write" or mode == "field-compound" or mode == "index-write" or mode == "field-lend-mut" or mode == "index-lend-mut" or mode == "field-lend" or mode == "after-shadow-read" or mode == "after-shadow-write" or mode == "field-chain-read" or mode == "field-chain-write"
+    pilot projected_read: bool = mode == "field-read" or mode == "index-read" or mode == "tuple-read" or mode == "after-shadow-read" or mode == "field-chain-read"
+    pilot projected_boundary: bool = mode == "field-write" or mode == "field-compound" or mode == "index-write" or mode == "after-shadow-write" or mode == "field-chain-write"
     pilot expected_address = 0
     if projected_boundary { expected_address = 1 }
     v4_prerelease_root_projection_assert(address_boundary == expected_address, "existing root address boundary stays explicit " + argument)
     pilot expected_mir = 0
-    if mutation and mode != "shadow-fixed-write" { expected_mir = 1 }
+    if (mutation and mode != "shadow-fixed-write") or lend_refused { expected_mir = 1 }
     v4_prerelease_root_projection_assert(v4_mir_diag_count(mir) == expected_mir, "MIR diagnostics distinguish read and mutation " + argument)
+    if lend_refused {
+        v4_prerelease_root_projection_assert(v4_diag_message(v4_mir_diag(mir, 0)) == "lend source must be a place", "a loan of a constant projection names no place " + argument)
+    }
     pilot expected_borrow = expected_immutable + expected_address
     -- A direct root symbol is still outside the named-place lend boundary.
     if mode == "direct-lend-mut" { expected_borrow += 1 }
+    -- Meiya repeats the place refusal for a loan of a constant projection.
+    if lend_refused { expected_borrow += 1 }
     v4_prerelease_root_projection_assert(v4_borrowck_diag_count(borrow) == expected_borrow, "all conservative diagnostics accounted for " + argument)
     if mode.starts_with("shadow-") or mode.starts_with("after-shadow-") {
         v4_prerelease_root_projection_assert(v4_mir_body_local_count(mir, 0) == 1 and v4_mir_find_local(mir, 0, "ROOT") == 0, "shadow retains local binding ID " + argument)
@@ -104,13 +114,12 @@ task v4_prerelease_root_projection_run() -> void {
     v4_prerelease_root_projection_assert(v4_mir_snapshot_restore_component(snapshot).starts_with("mir-snapshot-restore ok=1") and v4_mir_snapshot() == snapshot, "snapshot restores exact root/local facts " + argument)
     pilot restored = v4_borrowck_check_mir(0, mir)
     v4_prerelease_root_projection_assert(v4_borrowck_diag_count(restored) == expected_borrow, "restored diagnostics agree " + argument)
-    if projected_boundary and not mutation {
+    if projected_read {
         pilot codegen = v4_codegen_llvm_lower_owned_mir(0, mir)
         pilot target = v4_target_spec_new("x86_64-unknown-linux-gnu")
-        -- Shapes, tuples and fixed arrays lower natively now; the constant
-        -- root itself stays a named unsupported place.
-        pilot expected_native = "native place not yet supported: Unknown"
-        v4_prerelease_root_projection_assert(v4_codegen_llvm_native_module_error(codegen) == expected_native and v4_codegen_llvm_module_text(codegen, target) == "", "root projection emits no unsupported native module " + argument)
+        -- The read lowers the constant's initializer, so the projection is
+        -- native: no unsupported-place error and a real module.
+        v4_prerelease_root_projection_assert(v4_codegen_llvm_native_module_error(codegen) == "" and v4_codegen_llvm_module_text(codegen, target) != "", "root projection read lowers natively " + argument)
     }
     say "prerelease-root-projection " + argument + "=passed"
 }
