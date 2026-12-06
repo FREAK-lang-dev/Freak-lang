@@ -1191,10 +1191,22 @@ task package_git_pin(edge: int) -> int {
     repeat until index >= word_to_int(package_lock_field("lock.edge_count")) {
         pilot prefix = "edge." + word_from_int(index) + "."
         pilot old_parent = package_lock_field(prefix + "parent")
-        -- The root's identity is its absolute path, which changes when a
-        -- project is cloned or moved; node 0 is always the root.
-        pilot same_parent = package_lock_field("node." + old_parent + ".identity") == identity
-        if parent == 0 { same_parent = old_parent == "0" }
+        -- Local package identities contain absolute host paths that change when
+        -- a workspace is cloned or moved. Match node 0 directly, and match
+        -- non-root local parents by their position relative to root (consistent
+        -- with package_lock_local_matches).
+        pilot mut same_parent = package_lock_field("node." + old_parent + ".identity") == identity
+        if parent == 0 {
+            same_parent = old_parent == "0"
+        } else if not same_parent and array_get(package_source_kinds, parent) == "local" and package_lock_field("node." + old_parent + ".kind") == "local" {
+            pilot locked_origin = package_lock_field("node." + old_parent + ".origin")
+            pilot current_origin = array_get(package_source_origins, parent)
+            if package_lock_field("node." + old_parent + ".identity") == "local:" + locked_origin and identity == "local:" + current_origin {
+                pilot locked_rel = package_lock_relative_path(package_lock_field("node.0.origin"), locked_origin)
+                pilot cur_rel = package_lock_relative_path(array_get(package_source_origins, 0), current_origin)
+                same_parent = locked_rel == cur_rel
+            }
+        }
         if same_parent and package_lock_field(prefix + "alias") == array_get(hangar_graph_edge_aliases, edge) and package_lock_field(prefix + "kind") == kind and package_lock_field(prefix + "source") == array_get(hangar_graph_edge_sources, edge) and package_lock_field(prefix + "revision") == array_get(hangar_graph_edge_revisions, edge) and package_lock_field(prefix + "version") == array_get(hangar_graph_edge_versions, edge) { give back word_to_int(package_lock_field(prefix + "target")) }
         index += 1
     }
