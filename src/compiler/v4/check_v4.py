@@ -22275,7 +22275,7 @@ def check_v4_build_command() -> None:
          '    give back array_len(shared)\n'
          '}\n'
          ,
-         "middle\nitem0\nlen {array_len(shared)}\na%7Cb%25c%0Asecond%7Cx%0A\ntrue\n3\n2\nb%c\ntrue\nrows {array_len(rows)}\nsecond|x\nxitem0\n", 3),
+         "middle\nitem0\nlen 3\na%7Cb%25c%0Asecond%7Cx%0A\ntrue\n3\n2\nb%c\ntrue\nrows 3\nsecond|x\nxitem0\n", 3),
         # V1 builtins the crates use: chr, word.checksum (V1's stable FNV-1a),
         # word_to_num, and V1-shaped process::arg / fs::read ("" on failure).
         # A "::" inside a string literal is not a route path.
