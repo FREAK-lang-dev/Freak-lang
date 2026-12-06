@@ -1650,7 +1650,14 @@ task v4_mir_root_const_inline_read(mir_id: int, body_id: int, sig: int, value_ty
     v4_mir_const_inline_item = saved_item
     pilot lowered_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     if v4_ty_is_known(lowered_ty) and v4_ty_is_known(value_type) and not v4_mir_types_compatible(mir_id, body_id, value_type, lowered_ty) {
-        v4_mir_add_type_error(mir_id, span, "constant initializer type mismatch", v4_ty_signature_name(ty_id, sig) + " expects " + value_type + " but got " + lowered_ty)
+        -- TY already checked an initializer its constant typing can read, at
+        -- the declaration; report here only what TY could not type, and
+        -- give back an unknown value so the read adds no second error.
+        pilot ty_init = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig, stream_id, init_start, init_end, v4_ty_signature_name(ty_id, sig))
+        if not v4_ty_is_known(ty_init) {
+            v4_mir_add_type_error(mir_id, span, "constant initializer type mismatch", v4_ty_signature_name(ty_id, sig) + " expects " + value_type + " but got " + lowered_ty)
+        }
+        give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, v4_ty_signature_name(ty_id, sig), "", 0 - 1, 0 - 1, span, v4_ty_unknown)
     }
     if lowered_ty != value_type and v4_ty_is_known(lowered_ty) and v4_ty_is_known(value_type) {
         pilot coerced = v4_mir_coerced_value_type(mir_id, body_id, value_type, lowered_ty)
