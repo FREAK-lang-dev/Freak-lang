@@ -12946,7 +12946,28 @@ task v4_codegen_llvm_mod_is_terminator(op: word) -> bool {
     give back v4_codegen_llvm_mod_in_set(v4_codegen_llvm_mod_terminators, op)
 }
 
--- A direct call's return and argument types against its callee.
+-- A function's parameter types as a call's explicit function type spells
+-- them: "(ptr, ...)".
+task v4_codegen_llvm_mod_parameter_types(fn: int) -> word {
+    pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_start, fn)
+    pilot count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_count, fn)
+    pilot out = "("
+    pilot i = 0
+    repeat until i >= count {
+        if i > 0 { out = out + ", " }
+        out = out + v4_codegen_llvm_mod_type_text(v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_pa_ty, first + i))
+        i += 1
+    }
+    if v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_variadic, fn) == "1" {
+        if count > 0 { out = out + ", " }
+        out = out + "..."
+    }
+    give back out + ")"
+}
+
+-- A direct call's return and argument types against its callee. A call
+-- that spells its function type has had it compared with the callee's
+-- parameters first; variadic arguments past the fixed ones are free.
 task v4_codegen_llvm_mod_check_call(where: word, inst: int, callee: int) -> word {
     pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_start, inst)
     pilot args = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_count, inst) - 1
@@ -13057,10 +13078,14 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
         if op == "call" {
             pilot callee_name: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_op_val, first)
             pilot extra: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_extra, inst)
-            if callee_name.starts_with("@") and extra == "" {
+            if callee_name.starts_with("@") {
                 pilot callee = v4_codegen_llvm_mod_map_get(v4_codegen_llvm_mod_symbols, callee_name)
                 if callee >= 0 {
-                    pilot problem = v4_codegen_llvm_mod_check_call(where, inst, callee)
+                    pilot problem = ""
+                    if extra != "" and extra != v4_codegen_llvm_mod_parameter_types(callee) {
+                        problem = where + " calls " + callee_name + " through " + extra + " but it takes " + v4_codegen_llvm_mod_parameter_types(callee)
+                    }
+                    if problem == "" { problem = v4_codegen_llvm_mod_check_call(where, inst, callee) }
                     if problem != "" { give back problem }
                 }
             }
