@@ -12868,3 +12868,247 @@ task v4_codegen_llvm_mod_print(module: int) -> word {
     give back text
 }
 
+-- ---- structural checks ----
+
+-- Every @name inside an operand or initializer spelling is a symbol of the
+-- module (map 0 must hold them). Bytes of a c"..." constant are skipped.
+task v4_codegen_llvm_mod_check_global_refs(where: word, value: word) -> word {
+    pilot at = v4_codegen_llvm_mod_next_global_ref(value, 0)
+    repeat until at < 0 {
+        pilot end = v4_codegen_llvm_mod_scan_name(value, at)
+        if end < 0 { give back where + " has a malformed global name " + value }
+        pilot name = v4_slice(value, at, end)
+        if not v4_codegen_llvm_mod_map_has(v4_codegen_llvm_mod_symbols, name) { give back where + " uses undefined " + name }
+        at = v4_codegen_llvm_mod_next_global_ref(value, end)
+    }
+    give back ""
+}
+
+-- The next "@" at or after start that is not inside a quoted string.
+task v4_codegen_llvm_mod_next_global_ref(value: word, start: int) -> int {
+    pilot at = v4_index_of_from(value, "@", start)
+    pilot quote = v4_index_of_from(value, "\"", start)
+    repeat until quote < 0 or at < 0 or at < quote {
+        pilot close = v4_index_of_from(value, "\"", quote + 1)
+        if close < 0 { give back 0 - 1 }
+        at = v4_index_of_from(value, "@", close + 1)
+        quote = v4_index_of_from(value, "\"", close + 1)
+    }
+    give back at
+}
+
+task v4_codegen_llvm_mod_is_terminator(op: word) -> bool {
+    give back v4_codegen_llvm_mod_in_set(v4_codegen_llvm_mod_terminators, op)
+}
+
+-- A direct call's return and argument types against its callee.
+task v4_codegen_llvm_mod_check_call(where: word, inst: int, callee: int) -> word {
+    pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_start, inst)
+    pilot args = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_count, inst) - 1
+    pilot name: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_name, callee)
+    pilot want_ret = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_ret, callee)
+    pilot got_ret = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_ty, inst)
+    if got_ret != want_ret {
+        give back where + " calls " + name + " expecting " + v4_codegen_llvm_mod_type_text(got_ret) + " but it returns " + v4_codegen_llvm_mod_type_text(want_ret)
+    }
+    pilot params = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_count, callee)
+    pilot variadic: bool = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_variadic, callee) == "1"
+    if args < params or (args > params and not variadic) {
+        give back where + " passes " + word_from_int(args) + " arguments to " + name + " which takes " + word_from_int(params)
+    }
+    pilot param_first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_start, callee)
+    pilot i = 0
+    repeat until i >= params {
+        pilot want = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_pa_ty, param_first + i)
+        pilot got_ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, first + 1 + i)
+        if want != got_ty {
+            give back where + " passes " + v4_codegen_llvm_mod_type_text(got_ty) + " as argument " + word_from_int(i + 1) + " of " + name + " which takes " + v4_codegen_llvm_mod_type_text(want)
+        }
+        i += 1
+    }
+    give back ""
+}
+
+-- One definition: blocks are non-empty and end in exactly one terminator;
+-- parameters, results and labels are unique; every local an instruction
+-- uses is one of them; every global it names is a symbol; direct calls
+-- match their callee; returns match the function.
+task v4_codegen_llvm_mod_check_function(fn: int) -> word {
+    pilot name: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_name, fn)
+    pilot block_first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_block_start, fn)
+    pilot blocks = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_block_count, fn)
+    if blocks == 0 { give back "function " + name + " has no blocks" }
+    pilot last_block = block_first + blocks - 1
+    pilot inst_first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_bl_inst_start, block_first)
+    pilot inst_end = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_bl_inst_start, last_block) + v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_bl_inst_count, last_block)
+    pilot param_first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_start, fn)
+    pilot params = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_count, fn)
+    -- Parameters, results and labels (as %label) share one namespace.
+    pilot locals = v4_codegen_llvm_mod_locals
+    v4_codegen_llvm_mod_map_begin(locals, params + blocks + inst_end - inst_first)
+    pilot i = 0
+    repeat until i >= params {
+        pilot param: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_pa_name, param_first + i)
+        if param == "" { give back "function " + name + " has an unnamed parameter" }
+        if not v4_codegen_llvm_mod_map_add(locals, param, 0) { give back "function " + name + " defines " + param + " twice" }
+        i += 1
+    }
+    pilot block = block_first
+    repeat until block > last_block {
+        pilot label: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_bl_label, block)
+        pilot where = "function " + name + " block %" + label
+        if label != "" and not v4_codegen_llvm_mod_map_add(locals, "%" + label, 0) { give back "function " + name + " defines block %" + label + " twice" }
+        pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_bl_inst_start, block)
+        pilot count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_bl_inst_count, block)
+        if count == 0 { give back where + " is empty" }
+        pilot inst = first
+        repeat until inst >= first + count {
+            pilot result_name: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_result, inst)
+            if result_name != "" and not v4_codegen_llvm_mod_map_add(locals, result_name, 0) { give back where + " defines " + result_name + " twice" }
+            pilot terminator: bool = v4_codegen_llvm_mod_is_terminator(v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_op, inst))
+            if terminator and inst != first + count - 1 { give back where + " has a terminator before its end" }
+            if not terminator and inst == first + count - 1 { give back where + " does not end with a terminator" }
+            inst += 1
+        }
+        block += 1
+    }
+    pilot ret_ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_ret, fn)
+    pilot inst = inst_first
+    repeat until inst >= inst_end {
+        pilot op: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_op, inst)
+        pilot where = "function " + name + " " + op
+        pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_start, inst)
+        pilot count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_count, inst)
+        pilot operand = first
+        repeat until operand >= first + count {
+            pilot value: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_op_val, operand)
+            if value.starts_with("%") and not v4_codegen_llvm_mod_map_has(locals, value) { give back where + " uses undefined " + value }
+            if value.contains("@") {
+                pilot problem = v4_codegen_llvm_mod_check_global_refs(where, value)
+                if problem != "" { give back problem }
+            }
+            operand += 1
+        }
+        if op == "ret" {
+            pilot returned = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_ty, inst)
+            if count > 0 { returned = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, first) }
+            if returned != ret_ty { give back where + " returns " + v4_codegen_llvm_mod_type_text(returned) + " from a function returning " + v4_codegen_llvm_mod_type_text(ret_ty) }
+        }
+        if op == "call" {
+            pilot callee_name: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_op_val, first)
+            pilot extra: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_extra, inst)
+            if callee_name.starts_with("@") and extra == "" {
+                pilot callee = v4_codegen_llvm_mod_map_get(v4_codegen_llvm_mod_symbols, callee_name)
+                if callee >= 0 {
+                    pilot problem = v4_codegen_llvm_mod_check_call(where, inst, callee)
+                    if problem != "" { give back problem }
+                }
+            }
+        }
+        inst += 1
+    }
+    give back ""
+}
+
+-- Structural checks before printing: unique symbols, blocks that end in
+-- exactly one terminator, defined operands, direct calls that match their
+-- callee, returns that match their function. "" when the module passes,
+-- else the first problem.
+task v4_codegen_llvm_mod_check(module: int) -> word {
+    pilot start = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_mod_item_start, module)
+    pilot count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_mod_item_count, module)
+    -- Symbols map to their function id; globals to -2.
+    v4_codegen_llvm_mod_map_begin(v4_codegen_llvm_mod_symbols, count)
+    pilot item = 0
+    repeat until item >= count {
+        pilot kind: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_item_kind, start + item)
+        pilot ref = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_item_ref, start + item)
+        pilot symbol = ""
+        pilot value = 0 - 2
+        if kind == "function" {
+            symbol = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_name, ref)
+            value = ref
+        }
+        if kind == "global" { symbol = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_gl_name, ref) }
+        if symbol != "" and not v4_codegen_llvm_mod_map_add(v4_codegen_llvm_mod_symbols, symbol, value) { give back "symbol " + symbol + " is defined twice" }
+        item += 1
+    }
+    item = 0
+    repeat until item >= count {
+        pilot kind: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_item_kind, start + item)
+        pilot ref = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_item_ref, start + item)
+        if kind == "global" {
+            pilot problem = v4_codegen_llvm_mod_check_global_refs("global " + v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_gl_name, ref), v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_gl_init, ref))
+            if problem != "" { give back problem }
+        }
+        if kind == "function" and v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_define, ref) == "1" {
+            pilot problem = v4_codegen_llvm_mod_check_function(ref)
+            if problem != "" { give back problem }
+        }
+        item += 1
+    }
+    give back ""
+}
+
+-- Counts for reports: functions (declared and defined), blocks,
+-- instructions, types interned so far.
+task v4_codegen_llvm_mod_summary(module: int) -> word {
+    pilot start = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_mod_item_start, module)
+    pilot count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_mod_item_count, module)
+    pilot functions = 0
+    pilot defined = 0
+    pilot globals = 0
+    pilot blocks = 0
+    pilot instructions = 0
+    pilot item = 0
+    repeat until item >= count {
+        pilot kind: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_item_kind, start + item)
+        pilot ref = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_item_ref, start + item)
+        if kind == "global" { globals += 1 }
+        if kind == "function" {
+            functions += 1
+            if v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_fn_define, ref) == "1" {
+                defined += 1
+                pilot block_first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_block_start, ref)
+                pilot block_count = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_block_count, ref)
+                blocks += block_count
+                pilot b = 0
+                repeat until b >= block_count {
+                    instructions += v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_bl_inst_count, block_first + b)
+                    b += 1
+                }
+            }
+        }
+        item += 1
+    }
+    give back "functions=" + word_from_int(functions) + " defined=" + word_from_int(defined) + " globals=" + word_from_int(globals) + " blocks=" + word_from_int(blocks) + " instructions=" + word_from_int(instructions) + " types=" + word_from_int(v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_ty_text))
+}
+
+-- The round trip codegen output takes until lowering builds the module:
+-- read, check, print, and compare. "" when the text survives unchanged,
+-- else what went wrong (with the first differing line).
+task v4_codegen_llvm_mod_round_trip(text: word) -> word {
+    pilot module = v4_codegen_llvm_mod_read(text)
+    v4_codegen_llvm_mod_last = module
+    if module < 0 { give back "unreadable: " + v4_codegen_llvm_mod_error }
+    pilot problem = v4_codegen_llvm_mod_check(module)
+    if problem != "" { give back "structure: " + problem }
+    pilot printed = v4_codegen_llvm_mod_print(module)
+    if printed == text { give back "" }
+    pilot start = 0
+    pilot line = 1
+    pilot finished: bool = false
+    repeat until finished {
+        pilot stop_a = v4_index_of_from(text, "\n", start)
+        pilot stop_b = v4_index_of_from(printed, "\n", start)
+        if stop_a < 0 { stop_a = text.length() }
+        if stop_b < 0 { stop_b = printed.length() }
+        pilot a = v4_slice(text, start, stop_a)
+        pilot b = v4_slice(printed, start, stop_b)
+        if a != b or stop_a != stop_b { give back "printer differs at line " + word_from_int(line) + ": read '" + a + "' printed '" + b + "'" }
+        if stop_a >= text.length() { finished = true }
+        start = stop_a + 1
+        line += 1
+    }
+    give back "printer differs in length"
+}

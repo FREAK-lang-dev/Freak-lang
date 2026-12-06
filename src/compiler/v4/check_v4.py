@@ -7815,6 +7815,24 @@ EXECUTABLE_SMOKES = [
         ],
     },
     {
+        # Backend lane B1: the typed LLVM module reads, checks and prints
+        # module text byte for byte, and its structural checks refuse each
+        # kind of broken module. llvm_module_gate.py round-trips every
+        # native example for every target.
+        "name": "LLVM typed module",
+        "fixture": "codegen_llvm_typed_module_smoke.fk",
+        "expect_mode": "line",
+        "expect_unique": True,
+        "expect": [
+            "typed-module round-trip=true",
+            "typed-module functions=5 defined=2 globals=2 blocks=7 instructions=21 types=12",
+            "typed-module types struct=struct members=2 array=array length=2 element=i32 interned=true named=named",
+            "typed-module print-again=true no-newline=true",
+            "typed-module refused=16",
+            "typed-module reset=true",
+        ],
+    },
+    {
         "name": "literal say frontend and snapshots",
         "fixture": "literal_say_smoke.fk",
         "expect_mode": "line",
