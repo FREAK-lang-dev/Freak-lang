@@ -13174,6 +13174,7 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
             if not shape_ok { give back where + " needs one label, or an i1 condition and two labels" }
         }
         if op == "ret" {
+            if count > 1 { give back where + " returns " + word_from_int(count) + " values" }
             pilot returned = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_ty, inst)
             if count > 0 { returned = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, first) }
             if returned != ret_ty { give back where + " returns " + v4_codegen_llvm_mod_type_text(returned) + " from a function returning " + v4_codegen_llvm_mod_type_text(ret_ty) }
