@@ -12311,3 +12311,406 @@ task v4_codegen_llvm_mod_lead(words: word) -> word {
     give back " " + words
 }
 
+-- ---- building ----
+
+task v4_codegen_llvm_mod_item(kind: word, ref: int, text: word) -> void {
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_item_kind, kind)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_item_ref, word_from_int(ref))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_item_text, text)
+}
+
+-- Starts a module; it owns every record added until the next one starts.
+task v4_codegen_llvm_mod_new() -> int {
+    v4_codegen_llvm_mod_init()
+    pilot module = v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_mod_item_start)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_mod_item_start, word_from_int(v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_item_kind)))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_mod_item_count, "0")
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_mod_newline, "1")
+    give back module
+}
+
+task v4_codegen_llvm_mod_finish(module: int) -> void {
+    pilot start = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_mod_item_start, module)
+    v4_codegen_llvm_mod_set(v4_codegen_llvm_mod_c_mod_item_count, module, word_from_int(v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_item_kind) - start))
+}
+
+task v4_codegen_llvm_mod_add_operand(ty: int, value: word, attrs: word) -> void {
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_op_ty, word_from_int(ty))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_op_val, value)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_op_attrs, attrs)
+}
+
+-- "type value" into the operand columns.
+task v4_codegen_llvm_mod_take_typed_operand() -> void {
+    pilot ty = v4_codegen_llvm_mod_take_type()
+    if not v4_codegen_llvm_mod_expect(" ") { give back }
+    v4_codegen_llvm_mod_add_operand(ty, v4_codegen_llvm_mod_take_value(), "")
+}
+
+task v4_codegen_llvm_mod_take_align() -> word {
+    if not v4_codegen_llvm_mod_at(", align ") { give back "" }
+    v4_codegen_llvm_mod_pos += 8
+    pilot align = v4_codegen_llvm_mod_take_atom()
+    if not v4_codegen_llvm_mod_is_digits(align) { v4_codegen_llvm_mod_fail("alignment is not a number") }
+    give back align
+}
+
+task v4_codegen_llvm_mod_first_operand_type(op_start: int) -> int {
+    if op_start >= v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_op_ty) { give back 0 - 1 }
+    give back v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, op_start)
+}
+
+-- One instruction line ("  " indented) of the current block.
+task v4_codegen_llvm_mod_read_instruction() -> void {
+    v4_codegen_llvm_mod_pos = 2
+    pilot result_name = ""
+    if v4_codegen_llvm_mod_at("%") {
+        result_name = v4_codegen_llvm_mod_take_name()
+        if not v4_codegen_llvm_mod_expect(" = ") { give back }
+    }
+    pilot op = v4_codegen_llvm_mod_take_atom()
+    pilot flags = ""
+    pilot rattrs = ""
+    pilot ty = 0 - 1
+    pilot ty2 = 0 - 1
+    pilot extra = ""
+    pilot attrs = ""
+    pilot align = ""
+    pilot op_start = v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_op_val)
+    if op == "tail" or op == "musttail" or op == "notail" {
+        flags = op
+        if not v4_codegen_llvm_mod_expect(" ") { give back }
+        op = v4_codegen_llvm_mod_take_atom()
+        if op != "call" { v4_codegen_llvm_mod_fail(flags + " before " + op) }
+    }
+    if op == "call" {
+        v4_codegen_llvm_mod_expect(" ")
+        rattrs = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_prefix_words + v4_codegen_llvm_mod_flag_words + v4_codegen_llvm_mod_attr_words, true)
+        ty = v4_codegen_llvm_mod_take_type()
+        v4_codegen_llvm_mod_expect(" ")
+        if v4_codegen_llvm_mod_at("(") {
+            extra = v4_codegen_llvm_mod_take(v4_codegen_llvm_mod_scan_group(v4_codegen_llvm_mod_line, v4_codegen_llvm_mod_pos), "a function type")
+            v4_codegen_llvm_mod_expect(" ")
+        }
+        pilot callee = v4_codegen_llvm_mod_take_name()
+        v4_codegen_llvm_mod_add_operand(0 - 1, callee, "")
+        v4_codegen_llvm_mod_expect("(")
+        pilot more: bool = not v4_codegen_llvm_mod_at(")")
+        repeat until not more or v4_codegen_llvm_mod_error != "" {
+            pilot arg_ty = v4_codegen_llvm_mod_take_type()
+            v4_codegen_llvm_mod_expect(" ")
+            pilot arg_attrs = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_attr_words, true)
+            v4_codegen_llvm_mod_add_operand(arg_ty, v4_codegen_llvm_mod_take_value(), arg_attrs)
+            more = v4_codegen_llvm_mod_at(", ")
+            if more { v4_codegen_llvm_mod_pos += 2 }
+        }
+        v4_codegen_llvm_mod_expect(")")
+        if v4_codegen_llvm_mod_at(" ") {
+            attrs = v4_slice(v4_codegen_llvm_mod_line, v4_codegen_llvm_mod_pos + 1, v4_codegen_llvm_mod_line.length())
+            v4_codegen_llvm_mod_pos = v4_codegen_llvm_mod_line.length()
+        }
+    } else if v4_codegen_llvm_mod_in_set(v4_codegen_llvm_mod_binary_ops, op) or op == "fneg" {
+        v4_codegen_llvm_mod_expect(" ")
+        flags = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_flag_words, false)
+        ty = v4_codegen_llvm_mod_take_type()
+        v4_codegen_llvm_mod_expect(" ")
+        v4_codegen_llvm_mod_add_operand(ty, v4_codegen_llvm_mod_take_value(), "")
+        if op != "fneg" {
+            v4_codegen_llvm_mod_expect(", ")
+            v4_codegen_llvm_mod_add_operand(ty, v4_codegen_llvm_mod_take_value(), "")
+        }
+        if (op == "icmp" or op == "fcmp") and flags == "" { v4_codegen_llvm_mod_fail("comparison without a predicate") }
+    } else if v4_codegen_llvm_mod_in_set(v4_codegen_llvm_mod_cast_ops, op) {
+        v4_codegen_llvm_mod_expect(" ")
+        flags = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_flag_words, false)
+        v4_codegen_llvm_mod_take_typed_operand()
+        v4_codegen_llvm_mod_expect(" to ")
+        ty2 = v4_codegen_llvm_mod_take_type()
+        ty = v4_codegen_llvm_mod_first_operand_type(op_start)
+    } else if op == "select" or op == "freeze" {
+        v4_codegen_llvm_mod_expect(" ")
+        flags = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_flag_words, false)
+        v4_codegen_llvm_mod_take_typed_operand()
+        if op == "select" {
+            v4_codegen_llvm_mod_expect(", ")
+            v4_codegen_llvm_mod_take_typed_operand()
+            v4_codegen_llvm_mod_expect(", ")
+            v4_codegen_llvm_mod_take_typed_operand()
+        }
+    } else if op == "alloca" {
+        v4_codegen_llvm_mod_expect(" ")
+        ty = v4_codegen_llvm_mod_take_type()
+        align = v4_codegen_llvm_mod_take_align()
+    } else if op == "load" {
+        v4_codegen_llvm_mod_expect(" ")
+        flags = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_flag_words, false)
+        ty = v4_codegen_llvm_mod_take_type()
+        v4_codegen_llvm_mod_expect(", ")
+        v4_codegen_llvm_mod_take_typed_operand()
+        align = v4_codegen_llvm_mod_take_align()
+    } else if op == "store" {
+        v4_codegen_llvm_mod_expect(" ")
+        flags = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_flag_words, false)
+        v4_codegen_llvm_mod_take_typed_operand()
+        v4_codegen_llvm_mod_expect(", ")
+        v4_codegen_llvm_mod_take_typed_operand()
+        align = v4_codegen_llvm_mod_take_align()
+    } else if op == "getelementptr" {
+        v4_codegen_llvm_mod_expect(" ")
+        flags = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_flag_words, false)
+        ty = v4_codegen_llvm_mod_take_type()
+        repeat until not v4_codegen_llvm_mod_at(", ") or v4_codegen_llvm_mod_error != "" {
+            v4_codegen_llvm_mod_pos += 2
+            v4_codegen_llvm_mod_take_typed_operand()
+        }
+    } else if op == "extractvalue" or op == "insertvalue" {
+        v4_codegen_llvm_mod_expect(" ")
+        v4_codegen_llvm_mod_take_typed_operand()
+        v4_codegen_llvm_mod_expect(", ")
+        if op == "insertvalue" {
+            v4_codegen_llvm_mod_take_typed_operand()
+            v4_codegen_llvm_mod_expect(", ")
+        }
+        extra = v4_slice(v4_codegen_llvm_mod_line, v4_codegen_llvm_mod_pos, v4_codegen_llvm_mod_line.length())
+        v4_codegen_llvm_mod_pos = v4_codegen_llvm_mod_line.length()
+        ty = v4_codegen_llvm_mod_first_operand_type(op_start)
+    } else if op == "phi" {
+        v4_codegen_llvm_mod_expect(" ")
+        flags = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_flag_words, false)
+        ty = v4_codegen_llvm_mod_take_type()
+        pilot label = v4_codegen_llvm_mod_type("label")
+        v4_codegen_llvm_mod_expect(" ")
+        pilot more_edges: bool = true
+        repeat until not more_edges or v4_codegen_llvm_mod_error != "" {
+            v4_codegen_llvm_mod_expect("[ ")
+            v4_codegen_llvm_mod_add_operand(ty, v4_codegen_llvm_mod_take_value(), "")
+            v4_codegen_llvm_mod_expect(", ")
+            v4_codegen_llvm_mod_add_operand(label, v4_codegen_llvm_mod_take_name(), "")
+            v4_codegen_llvm_mod_expect(" ]")
+            more_edges = v4_codegen_llvm_mod_at(", ")
+            if more_edges { v4_codegen_llvm_mod_pos += 2 }
+        }
+    } else if op == "br" or op == "ret" {
+        v4_codegen_llvm_mod_expect(" ")
+        if op == "ret" and v4_codegen_llvm_mod_at("void") and v4_codegen_llvm_mod_pos + 4 == v4_codegen_llvm_mod_line.length() {
+            ty = v4_codegen_llvm_mod_take_type()
+        } else {
+            v4_codegen_llvm_mod_take_typed_operand()
+            repeat until not v4_codegen_llvm_mod_at(", ") or v4_codegen_llvm_mod_error != "" {
+                v4_codegen_llvm_mod_pos += 2
+                v4_codegen_llvm_mod_take_typed_operand()
+            }
+        }
+    } else if op != "unreachable" {
+        v4_codegen_llvm_mod_fail("unsupported instruction " + op)
+    }
+    v4_codegen_llvm_mod_expect_end()
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_result, result_name)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_op, op)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_flags, flags)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_rattrs, rattrs)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_ty, word_from_int(ty))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_ty2, word_from_int(ty2))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_extra, extra)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_attrs, attrs)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_align, align)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_op_start, word_from_int(op_start))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_in_op_count, word_from_int(v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_op_val) - op_start))
+}
+
+-- A declare or define line; returns the function id.
+task v4_codegen_llvm_mod_read_function(define: bool) -> int {
+    v4_codegen_llvm_mod_pos = 0
+    if define { v4_codegen_llvm_mod_expect("define ") } else { v4_codegen_llvm_mod_expect("declare ") }
+    pilot prefix = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_prefix_words, false)
+    pilot rattrs = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_attr_words, true)
+    pilot ret = v4_codegen_llvm_mod_take_type()
+    v4_codegen_llvm_mod_expect(" ")
+    pilot name = v4_codegen_llvm_mod_take_name()
+    v4_codegen_llvm_mod_expect("(")
+    pilot param_start = v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_pa_ty)
+    pilot variadic = "0"
+    pilot more: bool = not v4_codegen_llvm_mod_at(")")
+    repeat until not more or v4_codegen_llvm_mod_error != "" {
+        if v4_codegen_llvm_mod_at("...") {
+            v4_codegen_llvm_mod_pos += 3
+            variadic = "1"
+            more = false
+        } else {
+            pilot param_ty = v4_codegen_llvm_mod_take_type()
+            pilot param_attrs = ""
+            pilot param_name = ""
+            repeat until not v4_codegen_llvm_mod_at(" ") or v4_codegen_llvm_mod_error != "" {
+                v4_codegen_llvm_mod_pos += 1
+                if v4_codegen_llvm_mod_at("%") {
+                    param_name = v4_codegen_llvm_mod_take_name()
+                } else {
+                    pilot attr = v4_codegen_llvm_mod_take_atom()
+                    if attr == "align" {
+                        v4_codegen_llvm_mod_expect(" ")
+                        attr = attr + " " + v4_codegen_llvm_mod_take_atom()
+                    }
+                    if param_name != "" { v4_codegen_llvm_mod_fail("attribute after a parameter name") }
+                    if param_attrs != "" { param_attrs = param_attrs + " " }
+                    param_attrs = param_attrs + attr
+                }
+            }
+            v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_pa_ty, word_from_int(param_ty))
+            v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_pa_attrs, param_attrs)
+            v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_pa_name, param_name)
+            more = v4_codegen_llvm_mod_at(", ")
+            if more { v4_codegen_llvm_mod_pos += 2 }
+        }
+    }
+    v4_codegen_llvm_mod_expect(")")
+    pilot line = v4_codegen_llvm_mod_line
+    pilot tail = v4_slice(line, v4_codegen_llvm_mod_pos, line.length())
+    pilot attrs = ""
+    if define {
+        if tail == " {" {
+            attrs = ""
+        } else if tail.length() > 3 and tail.char_at(0) == " " and v4_slice(tail, tail.length() - 2, tail.length()) == " {" {
+            attrs = v4_slice(tail, 1, tail.length() - 2)
+        } else { v4_codegen_llvm_mod_fail("a definition header must end with ' {'") }
+    } else if tail != "" {
+        if tail.char_at(0) == " " and tail.length() > 1 { attrs = v4_slice(tail, 1, tail.length()) } else { v4_codegen_llvm_mod_fail("unexpected text after the parameters") }
+    }
+    pilot fn = v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_fn_name)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_name, name)
+    if define { v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_define, "1") } else { v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_define, "0") }
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_prefix, prefix)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_rattrs, rattrs)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_ret, word_from_int(ret))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_param_start, word_from_int(param_start))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_param_count, word_from_int(v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_pa_ty) - param_start))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_variadic, variadic)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_attrs, attrs)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_block_start, word_from_int(v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_bl_label)))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_fn_block_count, "0")
+    give back fn
+}
+
+task v4_codegen_llvm_mod_read_global() -> int {
+    v4_codegen_llvm_mod_pos = 0
+    pilot name = v4_codegen_llvm_mod_take_name()
+    v4_codegen_llvm_mod_expect(" = ")
+    pilot flags = v4_codegen_llvm_mod_take_words(v4_codegen_llvm_mod_prefix_words, false)
+    if not v4_codegen_llvm_mod_ends_with(flags, "constant") and not v4_codegen_llvm_mod_ends_with(flags, "global") { v4_codegen_llvm_mod_fail("a global needs constant or global") }
+    pilot ty = v4_codegen_llvm_mod_take_type()
+    pilot init = ""
+    if v4_codegen_llvm_mod_at(" ") {
+        v4_codegen_llvm_mod_pos += 1
+        init = v4_codegen_llvm_mod_take_value()
+    }
+    pilot align = v4_codegen_llvm_mod_take_align()
+    v4_codegen_llvm_mod_expect_end()
+    pilot global = v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_gl_name)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_gl_name, name)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_gl_flags, flags)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_gl_ty, word_from_int(ty))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_gl_init, init)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_gl_align, align)
+    give back global
+}
+
+task v4_codegen_llvm_mod_read_named_type() -> int {
+    v4_codegen_llvm_mod_pos = 0
+    pilot name = v4_codegen_llvm_mod_take_type()
+    v4_codegen_llvm_mod_expect(" = type ")
+    pilot body = v4_codegen_llvm_mod_take_type()
+    v4_codegen_llvm_mod_expect_end()
+    if v4_codegen_llvm_mod_type_kind(name) != "named" { v4_codegen_llvm_mod_fail("a named type must start with %") }
+    pilot named = v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_nt_name)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_nt_name, word_from_int(name))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_nt_body, word_from_int(body))
+    give back named
+}
+
+-- Closes the open block of function fn.
+task v4_codegen_llvm_mod_close_block(fn: int) -> void {
+    pilot blocks = v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_bl_label)
+    pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_block_start, fn)
+    if blocks <= first { give back }
+    pilot block = blocks - 1
+    pilot start = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_bl_inst_start, block)
+    v4_codegen_llvm_mod_set(v4_codegen_llvm_mod_c_bl_inst_count, block, word_from_int(v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_in_op) - start))
+    v4_codegen_llvm_mod_set(v4_codegen_llvm_mod_c_fn_block_count, fn, word_from_int(blocks - first))
+}
+
+task v4_codegen_llvm_mod_open_block(fn: int, label: word) -> void {
+    v4_codegen_llvm_mod_close_block(fn)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_bl_label, label)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_bl_inst_start, word_from_int(v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_in_op)))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_bl_inst_count, "0")
+    v4_codegen_llvm_mod_close_block(fn)
+}
+
+task v4_codegen_llvm_mod_read_line(module: int, fn: int, line: word) -> int {
+    v4_codegen_llvm_mod_line = line
+    if fn >= 0 {
+        if line == "}" {
+            v4_codegen_llvm_mod_close_block(fn)
+            give back 0 - 1
+        }
+        if line.starts_with("  ") {
+            if v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_block_count, fn) == 0 { v4_codegen_llvm_mod_open_block(fn, "") }
+            v4_codegen_llvm_mod_read_instruction()
+            v4_codegen_llvm_mod_close_block(fn)
+        } else if line.length() > 1 and line.char_at(line.length() - 1) == ":" and not line.contains(" ") {
+            v4_codegen_llvm_mod_open_block(fn, v4_slice(line, 0, line.length() - 1))
+        } else {
+            v4_codegen_llvm_mod_fail("unexpected line in a function body")
+        }
+        give back fn
+    }
+    if line == "" {
+        v4_codegen_llvm_mod_item("blank", 0 - 1, "")
+    } else if line.starts_with(";") {
+        v4_codegen_llvm_mod_item("comment", 0 - 1, line)
+    } else if line.starts_with("target triple = \"") or line.starts_with("target datalayout = \"") {
+        pilot equals = v4_index_of_from(line, "=", 0)
+        if line.char_at(line.length() - 1) != "\"" or line.length() < equals + 4 { v4_codegen_llvm_mod_fail("unterminated target string") }
+        v4_codegen_llvm_mod_item(v4_slice(line, 0, equals - 1), 0 - 1, v4_slice(line, equals + 3, line.length() - 1))
+    } else if line.starts_with("declare ") {
+        v4_codegen_llvm_mod_item("function", v4_codegen_llvm_mod_read_function(false), "")
+    } else if line.starts_with("define ") {
+        pilot opened = v4_codegen_llvm_mod_read_function(true)
+        v4_codegen_llvm_mod_item("function", opened, "")
+        give back opened
+    } else if line.starts_with("@") {
+        v4_codegen_llvm_mod_item("global", v4_codegen_llvm_mod_read_global(), "")
+    } else if line.starts_with("%") {
+        v4_codegen_llvm_mod_item("type", v4_codegen_llvm_mod_read_named_type(), "")
+    } else {
+        v4_codegen_llvm_mod_fail("unsupported top-level line")
+    }
+    give back 0 - 1
+}
+
+-- Reads module text into a new module. Returns the module id, or -1 with
+-- v4_codegen_llvm_mod_error naming the first line it could not represent.
+task v4_codegen_llvm_mod_read(text: word) -> int {
+    v4_codegen_llvm_mod_init()
+    v4_codegen_llvm_mod_error = ""
+    pilot module = v4_codegen_llvm_mod_new()
+    pilot fn = 0 - 1
+    pilot start = 0
+    pilot len = text.length()
+    repeat until start >= len or v4_codegen_llvm_mod_error != "" {
+        pilot stop = v4_index_of_from(text, "\n", start)
+        if stop < 0 {
+            stop = len
+            v4_codegen_llvm_mod_set(v4_codegen_llvm_mod_c_mod_newline, module, "0")
+        }
+        fn = v4_codegen_llvm_mod_read_line(module, fn, v4_slice(text, start, stop))
+        start = stop + 1
+    }
+    if v4_codegen_llvm_mod_error == "" and fn >= 0 {
+        v4_codegen_llvm_mod_line = ""
+        v4_codegen_llvm_mod_fail("function body without a closing brace")
+    }
+    v4_codegen_llvm_mod_finish(module)
+    if v4_codegen_llvm_mod_error != "" { give back 0 - 1 }
+    give back module
+}
+
