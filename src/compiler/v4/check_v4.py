@@ -19890,6 +19890,9 @@ NATIVE_PARITY_BLOCKER_REJECTED = (
     ("tier3_parity_const_word_slot", 'shape B {\n owner: word\n rank: int\n}\n'
      'fixed pilot BADGE: B = B { owner: "x", rank: 2 }\ntask main() -> int { give back BADGE.rank }\n',
      "native projections of temporaries that own words are not yet supported", "codegen", "strict"),
+    # A global after a root return never runs, but its declaration is checked.
+    ("tier3_parity_unreachable_global_type", 'give back\npilot bad: int = "not an int"\ntask main() -> int { give back 0 }\n',
+     "cannot assign word into int", "mir", "bootstrap"),
     ("tier3_parity_const_array_length", 'fixed pilot GRID: [int; 3] = [4, 5]\ntask main() -> int { give back GRID[1] }\n',
      "array length mismatch", "ty", "strict"),
     ("tier3_parity_const_unused_array_elements", 'fixed pilot BAD: [int; 2] = ["a", "b"]\ntask main() -> int { give back 0 }\n',
