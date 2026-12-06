@@ -20516,6 +20516,8 @@ NATIVE_ANIME_OPERATORS_REJECTED = (
      "FINAL FORM reads its operand twice, so the operand cannot call anything"),
     ("tier4_anime_call_plus_ultra", "task f() -> int {\n    give back 2\n}\ntask main() {\n    say 3 PLUS ULTRA f()\n}\n",
      "PLUS ULTRA reads each operand twice, so an operand cannot call anything"),
+    ("tier4_anime_call_index", "task next() -> int {\n    say \"picked\"\n    give back 0\n}\ntask main() {\n    pilot values: [int; 2] = [3, 4]\n    say values[next()] FINAL FORM\n}\n",
+     "FINAL FORM reads its operand twice, so the operand cannot call anything"),
     ("tier4_anime_prefix_plus_ultra", "task main() {\n    pilot p = 5\n    say PLUS ULTRA p\n}\n",
      "PLUS ULTRA goes between two operands, as in a PLUS ULTRA b"),
     ("tier4_anime_prefix_final_form", "task main() {\n    pilot p = 5\n    say FINAL FORM p\n}\n",
