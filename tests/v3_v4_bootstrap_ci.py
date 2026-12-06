@@ -93,6 +93,9 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--clang", default="clang")
+    parser.add_argument("--development-only", action="store_true",
+                        help="skip the locked public contracts; build the CLI and the unlocked "
+                             "development bundle and run the --v4 route on it (the Linux arm64 lane)")
     args = parser.parse_args()
     repo = args.repo.resolve(strict=True)
     output = args.output.resolve()
@@ -127,16 +130,17 @@ def main() -> int:
         cli = foundation.build_fresh_cli(clang=str(clang), repo=repo, root=build,
                                          runtime_root=repo / "freakc/runtime")
         report["cli_sha256"] = digest(cli)
-        frozen_source, report["locked_source_profile"] = materialize(repo, output / "locked-source-checkout")
-        command = [sys.executable, "-B", "-u", str(repo / "tests/v3_v35_bootstrap_native.py"),
-                   str(cli), "--clang", str(clang), "--repo", str(repo),
-                   "--source", str(frozen_source), "--git-checkout", str(frozen_source),
-                   "--evidence", str(output / "public-contracts.json")]
-        print("Verifying installed public locked V4 command", flush=True)
-        result = subprocess.run(command, cwd=output, timeout=900)
-        report["commands"].append({"argv": command, "cwd": str(output), "returncode": result.returncode})
-        if result.returncode:
-            raise RuntimeError("installed public bootstrap contracts failed")
+        if not args.development_only:
+            frozen_source, report["locked_source_profile"] = materialize(repo, output / "locked-source-checkout")
+            command = [sys.executable, "-B", "-u", str(repo / "tests/v3_v35_bootstrap_native.py"),
+                       str(cli), "--clang", str(clang), "--repo", str(repo),
+                       "--source", str(frozen_source), "--git-checkout", str(frozen_source),
+                       "--evidence", str(output / "public-contracts.json")]
+            print("Verifying installed public locked V4 command", flush=True)
+            result = subprocess.run(command, cwd=output, timeout=900)
+            report["commands"].append({"argv": command, "cwd": str(output), "returncode": result.returncode})
+            if result.returncode:
+                raise RuntimeError("installed public bootstrap contracts failed")
         if platform.system() != "Windows":
             # The release bundles today's V4 with an unlocked bootstrap-v4 run,
             # so the development crate order must keep building end to end.
