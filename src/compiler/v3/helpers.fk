@@ -57,6 +57,7 @@ task init_arrays() -> void {
     tc_local_names = array_new()
     tc_local_types = array_new()
     tc_checked_expr_types = array_new()
+    tc_expr_type_cache_active = false
     tc_callable_bucket_heads = array_new()
     tc_callable_names = array_new()
     tc_callable_returns = array_new()
@@ -97,7 +98,7 @@ task alloc_expr_at(kind: word, val: word, left: word, right: word, origin_file: 
     array_push(ast_expr_lines, origin_line)
     array_push(ast_ident_columns, "")
     -- ast_expr_labels and ast_expr_spans are lazily padded on demand in
-    -- expr_label_set/expr_span_set because most expressions carry neither.
+    -- parser_record_index_span and parse_primary because most expressions carry neither.
     give back id
 }
 

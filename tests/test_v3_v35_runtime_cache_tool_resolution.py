@@ -425,8 +425,9 @@ class PreparationControls(unittest.TestCase):
         self.assertIn('control_windows_hash_count == 1', generated)
 
     def test_freak_declarations_use_actual_lexer_vocabulary(self) -> None:
-        lexer = task_source((ROOT / "src/compiler/v3/lexer.fk").read_text(), "lex_ident_token_type")
+        lexer = task_source((ROOT / "src/compiler/v3/lexer.fk").read_text(), "lex_ident_token_type_lower")
         reserved = set(re.findall(r'lower == "([a-z_]+)"', lexer))
+        self.assertTrue(reserved)
         code = re.sub(r'"(?:\\.|[^"\\])*"|--[^\n]*', " ", harness())
         names = re.findall(r"\bpilot\s+(?:mut\s+)?([A-Za-z_][A-Za-z_0-9]*)", code)
         names += re.findall(r"\b([A-Za-z_][A-Za-z_0-9]*)\s*:\s*(?:int|bool|word|ByteBuffer)\b", code)
