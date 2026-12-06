@@ -2683,8 +2683,10 @@ positions. This boundary preserves intentional identifiers such as `Pilot`,
 
 The multi-word anime operators `PLUS ULTRA` and `FINAL FORM` retain their
 bible-level case-insensitive phrase-matching contract and canonical uppercase
-token values, but combined-token support remains outside the current V4 lexer
-slice. The single-word anime operators `NAKAMA` and `TSUNDERE` are intentional
+token values. The V4 lexer still emits each word as its own identifier, and
+MIR Build joins `PLUS` `ULTRA` and `FINAL` `FORM` when both words sit on one
+line in their uppercase spelling; mixed-case phrase matching is not done yet.
+The single-word anime operators `NAKAMA` and `TSUNDERE` are intentional
 uppercase-only vocabulary; mixed- or lowercase variants are identifiers.
 V4 implementations must enumerate those case-sensitive words before ordinary
 keyword classification instead of accidentally lowercasing them.
