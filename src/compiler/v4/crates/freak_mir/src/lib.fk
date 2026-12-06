@@ -8887,6 +8887,21 @@ task v4_mir_runtime_cleanup_clears_flag(mir_id: int, body_id: int, row: int) -> 
     give back v4_mir_runtime_flag_local(mir_id, body_id, v4_mir_runtime_cleanup_local(row))
 }
 
+-- Word globals. A word global owns its word for the whole program, so
+-- Runtime MIR names its two release points: an Assign into it releases the
+-- word it held (zero before the first store), and a normal return from
+-- main releases what it holds then. Neither depends on Meiya's plan, so
+-- these hold after the transform releases its per-file facts too.
+task v4_mir_runtime_store_releases_global(mir_id: int, body_id: int, stmt_id: int) -> bool {
+    if v4_mir_stmt_kind(mir_id, body_id, stmt_id) != v4_mir_stmt_assign { give back false }
+    pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
+    give back place >= 0 and v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_global and v4_mir_place_ty(mir_id, body_id, place) == v4_ty_word
+}
+
+task v4_mir_runtime_exit_releases_global(mir_id: int, global_id: int) -> bool {
+    give back global_id >= 0 and global_id < v4_mir_global_count(mir_id) and v4_mir_global_ty(mir_id, global_id) == v4_ty_word
+}
+
 task v4_mir_drop_local_owned(mir_id: int, body_id: int, local_id: int) -> bool {
     if not v4_mir_drop_plan_ready(mir_id) { give back false }
     pilot cell = v4_mir_drop_local_cell(mir_id, body_id, local_id)

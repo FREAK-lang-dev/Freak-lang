@@ -2903,8 +2903,8 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
                 pilot global_ty = v4_mir_place_ty(mir_id, body_id, place_id)
                 pilot value_lines = v4_codegen_llvm_rvalue_tree_lines(mir_id, body_id, rvalue_id, v4_codegen_llvm_temp_value(body_id, rvalue_id))
                 value_lines = value_lines + v4_codegen_llvm_expected_lines(mir_id, body_id, rvalue_id, global_ty, expected_temp)
-                if global_ty == v4_ty_word {
-                    -- Replacing a word global drops its previous owner (zero at first store).
+                if v4_mir_runtime_store_releases_global(mir_id, body_id, stmt_id) {
+                    -- Runtime MIR: the store releases the global's previous word.
                     pilot old = "%global.old." + word_from_int(body_id) + "." + word_from_int(stmt_id)
                     value_lines = value_lines + "  " + old + " = load i64, ptr " + v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)) + "\n  call void @freak_v4_word_drop(i64 " + old + ")\n"
                 }
@@ -11360,12 +11360,13 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
     give back out + "}\n"
 }
 
--- After a normal return from main, word globals release their owners.
+-- After a normal return from main, the word globals Runtime MIR names
+-- release their owners.
 task v4_codegen_llvm_global_release_lines(mir_id: int) -> word {
     pilot out = ""
     pilot idx = 0
     repeat until idx >= v4_mir_global_count(mir_id) {
-        if v4_mir_global_ty(mir_id, idx) == v4_ty_word {
+        if v4_mir_runtime_exit_releases_global(mir_id, idx) {
             pilot symbol = v4_codegen_llvm_global_symbol(v4_mir_global_name(mir_id, idx))
             pilot held = "%global.fini." + word_from_int(idx)
             out = out + "  " + held + " = load i64, ptr " + symbol + "\n  call void @freak_v4_word_drop(i64 " + held + ")\n  store i64 0, ptr " + symbol + "\n"
