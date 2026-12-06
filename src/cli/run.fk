@@ -112,8 +112,37 @@ task cli_run_windows_file_sha256(path: word) -> word {
     give back digest
 }
 
+-- Largest file hashed in process: the runtime's bounded read limit. Bigger
+-- files (a 100+ MB clang.exe, say) still go to the platform hashing tool.
+fixed pilot CLI_RUN_HASH_IN_PROCESS_LIMIT = 67108864
+
+-- The file's SHA-256 computed in this process ("" when it can't be read
+-- here). Hashing every runtime and std file with one sha256sum/certutil
+-- process each cost about 5 s per `freak run`, cache hit or not.
+task cli_run_file_sha256_in_process(path: word) -> word {
+    -- the runtime's bounded read refuses links; hash what they point to
+    pilot mut target = path
+    pilot resolved = fs::canonical_path(path)
+    if fs::result_ok(resolved) { target = fs::result_word(resolved) }
+    fs::result_release(resolved)
+    pilot read = fs::read_bytes_limit_ticket(target, CLI_RUN_HASH_IN_PROCESS_LIMIT)
+    if not fs::result_ok(read) {
+        fs::result_release(read)
+        give back ""
+    }
+    pilot bytes: ByteBuffer = fs::result_bytes(read)
+    fs::result_release(read)
+    pilot digest = ""
+    if bytes.status() == 0 { digest = fs::sha256_bytes(bytes) }
+    bytes.release()
+    if not cli_run_valid_sha256(digest) { give back "" }
+    give back digest.to_lower()
+}
+
 task cli_run_file_sha256(path: word) -> word {
     if path == "" or not fs::exists(path) { give back "" }
+    pilot local = cli_run_file_sha256_in_process(path)
+    if local != "" { give back local }
     pilot output = ""
     if cli_is_windows() {
         give back cli_run_windows_file_sha256(path)
