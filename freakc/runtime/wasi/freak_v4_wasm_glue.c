@@ -23,6 +23,15 @@ static void freak_c_append_untrack(void *pointer) { (void)pointer; }
 static void freak_c_ownership_audit_release(void) {}
 static void freak_word_foundation_audit_emit(void) {}
 
+/* The extracted registry is shared with the native runtime, but this
+   freestanding lane never enables the native small-word slab. Every adopted
+   owned buffer here uses the WASI allocator. */
+static bool freak_word_buf_is_slab(const void *pointer) {
+    (void)pointer;
+    return false;
+}
+static void freak_word_buf_free_raw(void *pointer) { free(pointer); }
+
 /* Like the native runtime, say flushes each line, so output written before
    an abort survives it. */
 void freak_say(freak_word message) {

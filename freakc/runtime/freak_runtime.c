@@ -24,6 +24,21 @@
 #define FREAK_RUNTIME_IMPL 1
 #include "freak_runtime.h"
 
+/* Amalgamated consumers may have included the public header before the
+ * implementation. Its include guard then leaves the consumer fast-path
+ * macros active, so clear those aliases before defining the ABI symbols.
+ * Keep this list in sync with the FREAK_RUNTIME_IMPL guards in the header. */
+#undef freak_word_lit
+#undef freak_word_replace_owned
+#undef freak_word_release_owned
+#undef freak_word_eq
+#undef freak_word_length
+#undef freak_word_starts_with
+#undef freak_word_ends_with
+#undef freak_word_byte_at
+#undef freak_array_get
+#undef freak_array_len
+
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -1139,7 +1154,7 @@ void freak_word_release_owned(freak_word* slot) {
     if (slot->heap && slot->data) {
         freak_word_release_heap_data(slot->data);
     }
-    *slot = freak_word_lit_sized("", 0);
+    *slot = (freak_word)FREAK_WORD_EMPTY;
 }
 
 bool freak_word_eq(freak_word a, freak_word b) {
