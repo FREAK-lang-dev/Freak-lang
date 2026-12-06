@@ -7827,10 +7827,29 @@ task v4_mir_try_lower_pipe_expr(mir_id: int, body_id: int, stream_id: int, first
 task v4_mir_anime_operand_is_pure(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if rvalue_id < 0 { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
-    if kind == v4_mir_rvalue_const_int or kind == v4_mir_rvalue_const_float or kind == v4_mir_rvalue_const_bool or kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place { give back true }
+    if kind == v4_mir_rvalue_const_int or kind == v4_mir_rvalue_const_float or kind == v4_mir_rvalue_const_bool or kind == v4_mir_rvalue_use_local { give back true }
+    if kind == v4_mir_rvalue_use_place { give back v4_mir_anime_place_is_pure(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), 0) }
     if kind == v4_mir_rvalue_unary { give back v4_mir_anime_operand_is_pure(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) }
     if kind == v4_mir_rvalue_binary {
         give back v4_mir_anime_operand_is_pure(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) and v4_mir_anime_operand_is_pure(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id))
+    }
+    give back false
+}
+
+-- A place read is pure when every index expression along its projection
+-- chain is pure: `xs[next()]` would call next() on each read.
+task v4_mir_anime_place_is_pure(mir_id: int, body_id: int, place_id: int, depth: int) -> bool {
+    if place_id < 0 or depth > 64 { give back false }
+    pilot kind = v4_mir_place_kind(mir_id, body_id, place_id)
+    if kind == v4_mir_place_local or kind == v4_mir_place_global or kind == v4_mir_place_return { give back true }
+    if kind == v4_mir_place_index or kind == v4_mir_place_deref {
+        -- The index (or the pointer a deref reads) is an rvalue of its own.
+        pilot operand = v4_mir_place_index(mir_id, body_id, place_id)
+        if operand >= 0 and not v4_mir_anime_operand_is_pure(mir_id, body_id, operand) { give back false }
+        if kind == v4_mir_place_deref { give back true }
+    }
+    if kind == v4_mir_place_index or kind == v4_mir_place_field {
+        give back v4_mir_anime_place_is_pure(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place_id), depth + 1)
     }
     give back false
 }
