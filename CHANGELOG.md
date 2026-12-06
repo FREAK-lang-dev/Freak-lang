@@ -19,7 +19,7 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 
 - Bitwise operators `& | ^ ~ << >>` and their compound forms `&= |= ^= <<= >>=`
   work on `int`, with Rust's precedence, plus `0x`/`0b` integer literals with
-  `_` separators. V3.5 only; V4 follows in a later release. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
+  `_` separators. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
 - String interpolation takes expressions, not just names: `"{n * 2}"`,
   `"{xs[0]}"`, `"{process::args_count() > 0}"`. Parse errors inside a brace
   point at the exact column in the string; type errors point at the line. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345), [#171](https://github.com/FREAK-lang-dev/Freak-lang/issues/171), [#280](https://github.com/FREAK-lang-dev/Freak-lang/issues/280))
@@ -43,6 +43,15 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 
 ### V4 / Project 00-Unit
 
+- V4 compiles the bitwise operators `& | ^ ~ << >>`, their compound forms and
+  `0x` / `0b` literals natively, with V3.5's results (shift counts use their low
+  six bits; `|>` stays V4's loosest operator). `.to_num()`, `.to_int()`,
+  `.to_uint()` and `.to_tiny()` now convert between `int`, `uint`, `tiny` and
+  `num` in V4, trapping when a value does not fit. ([#414](https://github.com/FREAK-lang-dev/Freak-lang/pull/414))
+- `freak build`, `freak run` and `freak check` take `--v4` to compile one file with the bundled V4
+  compiler, passing `-o`, `--opt=N`, `--target=TRIPLE` and `--emit-llvm` through; V4 errors now print
+  as `file:line:col` with the source line and carets. V4 keeps the strict root scope (bible 17.4):
+  a V3-style script with top-level statements gets a note pointing at `task main()` or `--bootstrap-root`. ([#418](https://github.com/FREAK-lang-dev/Freak-lang/pull/418))
 - V4 now folds `size_of<T>()` and `align_of<T>()` in root `fixed pilot`
   constants, array lengths and repeat counts when every supported target gives
   the same answer, and refuses a target-dependent one (anything holding a raw
@@ -61,6 +70,8 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
   instruction and no allocations. Thanks to our primary human developer, whose
   report about untraceable failures in programs with several arrays started it. ([#353](https://github.com/FREAK-lang-dev/Freak-lang/pull/353))
 - Inside an oni, `http_server::next_request` now parks instead of blocking the thread, and several requests can be out at once, each answered from its own oni (akuma's hyakki mode relies on this). Finished oni stacks are reused instead of being unmapped. Going past the ~32,000 live-oni limit on Linux, or running off an oni's stack, now prints a message that says what happened. ([#398](https://github.com/FREAK-lang-dev/Freak-lang/pull/398))
+- V3.5 word indexing errors report the attempted byte index and valid bounds,
+  or explain that an empty word has no valid byte indexes. ([#392](https://github.com/FREAK-lang-dev/Freak-lang/pull/392))
 
 ### Standard library
 
@@ -87,6 +98,11 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 ### Compilation targets and platform support
 
 - V4 can build for `wasm32-unknown-wasip1` with a WASI preview 1 runtime. ([#328](https://github.com/FREAK-lang-dev/Freak-lang/pull/328))
+- V4 wasm32 modules can read files: `fs::read` resolves paths against the
+  directories the WASI host grants (`wasmtime --dir`, or `--dir` on
+  `run_wasi.mjs`) and behaves as it does natively inside them. The wasm runtime
+  also reads the WASI environment, clocks and random source, ready for the V4
+  std surfaces that will use them. ([#410](https://github.com/FREAK-lang-dev/Freak-lang/pull/410))
 
 ### Hangar
 
@@ -137,7 +153,7 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 
 - Compiler releases include four editor packages with updated FREAK syntax and
   Kamishibai `.koma` highlighting. VS Code discovers `freak lsp`, keeps the
-  Python fallback, and adds Hangar search and dependency-tree commands. ([freak-editors#14](https://github.com/FREAK-lang-dev/freak-editors/pull/14), [freak-editors#15](https://github.com/FREAK-lang-dev/freak-editors/pull/15), [freak-editors#16](https://github.com/FREAK-lang-dev/freak-editors/pull/16), [freak-editors#17](https://github.com/FREAK-lang-dev/freak-editors/pull/17), [freak-editors#18](https://github.com/FREAK-lang-dev/freak-editors/pull/18), [#399](https://github.com/FREAK-lang-dev/Freak-lang/issues/399))
+  Python fallback, and adds Hangar search and dependency-tree commands. ([#405](https://github.com/FREAK-lang-dev/Freak-lang/pull/405), [freak-editors#14](https://github.com/FREAK-lang-dev/freak-editors/pull/14), [freak-editors#15](https://github.com/FREAK-lang-dev/freak-editors/pull/15), [freak-editors#16](https://github.com/FREAK-lang-dev/freak-editors/pull/16), [freak-editors#17](https://github.com/FREAK-lang-dev/freak-editors/pull/17), [freak-editors#18](https://github.com/FREAK-lang-dev/freak-editors/pull/18), [#399](https://github.com/FREAK-lang-dev/Freak-lang/issues/399))
 - Release archives ship `freak-lsp`, the native language server, in `v4/`.
   `freak lsp` starts it over stdio, so editors can use `["freak", "lsp"]` when
   `freak-lsp` itself is not on PATH. ([#355](https://github.com/FREAK-lang-dev/Freak-lang/pull/355))
@@ -160,7 +176,9 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 
 - V3.5 package binding now walks each block's statements in one pass. Large
   flat blocks no longer repeatedly scan earlier statements during check or build. ([#368](https://github.com/FREAK-lang-dev/Freak-lang/pull/368))
+- V3.5 `freak build --selective-stdlib` experimentally omits unreachable tasks from implicitly loaded standard modules after full type checking in stock installations with the packaged payload beside the executable. Explicit `FREAK_HOME` overrides and updated std bundles keep full lowering. The install-layout check does not authenticate payload files. ([#391](https://github.com/FREAK-lang-dev/Freak-lang/pull/391))
 - V3.5 no longer recopies the entire LLVM debug metadata section for every definition. Large LLVM builds spend less time generating that section, with the same debug information and source locations. ([#367](https://github.com/FREAK-lang-dev/Freak-lang/pull/367))
+- Reduce LLVM lowering time for large scopes and package graphs by reusing checked callable signatures and scanning variable types from the newest binding. ([#390](https://github.com/FREAK-lang-dev/Freak-lang/pull/390))
 - V3.5 no longer repeats return-flow analysis exponentially as conditionals get deeply nested. Missing-return diagnostics and loop-control rules are unchanged. ([#370](https://github.com/FREAK-lang-dev/Freak-lang/pull/370))
 - Reduce serializing work for the textual LLVM artifact and IRBuilder shadow. ([#374](https://github.com/FREAK-lang-dev/Freak-lang/pull/374))
 - Reduce source assembly and token movement while preparing the implicit standard library. ([#373](https://github.com/FREAK-lang-dev/Freak-lang/pull/373))
@@ -180,6 +198,7 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
   value is computed), and on `break`/`continue`, newest first. Before this they
   ran inline where they were written, so cleanup could happen before a
   resource's last use. They do not run on `process::exit` or a panic. ([#365](https://github.com/FREAK-lang-dev/Freak-lang/pull/365))
+- The V4 preview forwards captured subprocess stderr during `freak run --v4`. ([#422](https://github.com/FREAK-lang-dev/Freak-lang/pull/422), [#418](https://github.com/FREAK-lang-dev/Freak-lang/pull/418))
 
 ### Compatibility and migration
 
@@ -189,6 +208,7 @@ Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 - Registries must use https. Plain http still works for loopback hosts, or anywhere with `HANGAR_ALLOW_HTTP=1`. ([#356](https://github.com/FREAK-lang-dev/Freak-lang/pull/356))
 - A `{...}` body that reads like an expression but doesn't parse is now an error instead of literal text; write `\{` and `\}` for literal braces. Object-like text such as `{a: 1}` stays literal. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345), [#171](https://github.com/FREAK-lang-dev/Freak-lang/issues/171), [#280](https://github.com/FREAK-lang-dev/Freak-lang/issues/280))
 - V3.5 requires the matching runtime with API marker `freak-v3-runtime-api-9`. ([#411](https://github.com/FREAK-lang-dev/Freak-lang/pull/411))
+- In V4, `0x` / `0b` literals are now accepted instead of refused, and a `|` right after an operand is bitwise or; closures `|x|` and pipes `|>` are unchanged. ([#414](https://github.com/FREAK-lang-dev/Freak-lang/pull/414))
 
 ## 0.16.0 "Afterburner"
 
