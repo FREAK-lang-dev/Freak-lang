@@ -7932,7 +7932,18 @@ task v4_mir_try_lower_anime_postfix(mir_id: int, body_id: int, stream_id: int, f
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
     }
     pilot again = v4_mir_lower_expr(mir_id, body_id, stream_id, first, op_start)
+    v4_mir_announce_final_form(mir_id, v4_mir_span_from_tokens(stream_id, op_start, last + 1))
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, expr_text, v4_mir_bin_mul, operand_id, again, expr_span, ty)
+}
+
+-- Bible 5.4: a build that uses FINAL FORM announces it, once per module.
+-- The bible's 5-second pause is not taken: builds and CI stay fast.
+pilot v4_mir_final_form_announced_for = 0 - 1
+
+task v4_mir_announce_final_form(mir_id: int, span: word) -> void {
+    if v4_mir_final_form_announced_for == mir_id { give back }
+    v4_mir_final_form_announced_for = mir_id
+    v4_mir_add_type_warning(mir_id, span, "...FINAL FORM activating. Please stand by.", "FINAL FORM squares its operand (bible 5.4)")
 }
 
 -- No newline between tokens a < b.
