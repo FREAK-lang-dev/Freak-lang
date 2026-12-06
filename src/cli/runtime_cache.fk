@@ -11,6 +11,25 @@ pilot mut cli_runtime_cache_profile = "o0"
 -- build then compiles and links the optional TLS runtime units (mbedTLS).
 pilot mut cli_link_tls = false
 pilot mut cli_link_ui = false
+-- Active pass / authenticated toolchain identity probe state (Lane A).
+pilot CLI_TC_CACHE_SCHEMA = "freak-toolchain-id-v1"
+pilot mut cli_tc_probe_ready = false
+pilot mut cli_tc_probe_clang = ""
+pilot mut cli_tc_probe_resolved = ""
+pilot mut cli_tc_probe_clang_sha = ""
+pilot mut cli_tc_probe_version = ""
+pilot mut cli_tc_probe_target = ""
+pilot mut cli_tc_probe_resource = ""
+pilot mut cli_tc_probe_cc1_exe = ""
+pilot mut cli_tc_probe_cc1_sha = ""
+pilot mut cli_tc_probe_cfg_file = ""
+pilot mut cli_tc_probe_cfg_sha = ""
+pilot mut cli_tc_probe_linker_cmd = ""
+pilot mut cli_tc_probe_linker_resolved = ""
+pilot mut cli_tc_probe_linker_sha = ""
+pilot mut cli_tc_probe_linker_version = ""
+pilot mut cli_tc_probe_lto = ""
+pilot mut cli_tc_probe_cross = ""
 pilot mut cli_runtime_cache_policy = "default"
 pilot mut cli_runtime_cache_stats = "off"
 pilot mut cli_runtime_cache_context_ready = false
@@ -386,16 +405,29 @@ task cli_runtime_cache_tool_identity(executable: word) -> word {
         if hash_tool == "" { give back "" }
     }
     pilot pin = cli_runtime_cache_support_pin(resolved, hash_tool, use_shasum)
-    pilot version = cli_run_tool_version(resolved, false)
-    if pin == "" or version == "" { give back "" }
-    pilot command = process::command_new(executable)
-    process::command_arg(command, "-print-resource-dir")
-    pilot resource = cli_first_line(cli_tool_capture(command, false)).trim()
-    if resource == "" or cli_tool_capture_problem != "" { give back "" }
-    command = process::command_new(executable)
-    process::command_arg(command, "-dumpmachine")
-    pilot triple = cli_first_line(cli_tool_capture(command, false)).trim()
-    if triple == "" or cli_tool_capture_problem != "" { give back "" }
+    pilot mut version = ""
+    pilot mut resource = ""
+    pilot mut triple = ""
+    if cli_is_windows() and cli_tc_probe_ready and cli_tc_probe_clang == executable and cli_tc_probe_version != "" and cli_tc_probe_resource != "" and cli_tc_probe_target != "" {
+        -- Reuse the current pass's verified -### driver identity on Windows
+        -- instead of spawning 3 extra clang processes whose support closure is
+        -- always empty (legacy:unproved-tool-support).
+        if pin == "" { give back "" }
+        version = cli_tc_probe_version
+        resource = cli_tc_probe_resource
+        triple = cli_tc_probe_target
+    } else {
+        version = cli_run_tool_version(resolved, false)
+        if pin == "" or version == "" { give back "" }
+        pilot command = process::command_new(executable)
+        process::command_arg(command, "-print-resource-dir")
+        resource = cli_first_line(cli_tool_capture(command, false)).trim()
+        if resource == "" or cli_tool_capture_problem != "" { give back "" }
+        command = process::command_new(executable)
+        process::command_arg(command, "-dumpmachine")
+        triple = cli_first_line(cli_tool_capture(command, false)).trim()
+        if triple == "" or cli_tool_capture_problem != "" { give back "" }
+    }
     pilot environment = cli_runtime_cache_environment()
     if environment == "" { give back "" }
     pilot support = ""
@@ -448,7 +480,7 @@ task cli_runtime_cache_directory(parent: int, leaf: word, private: bool) -> int 
     give back 0
 }
 
-task cli_runtime_cache_root() -> int {
+task cli_runtime_cache_root_named(leaf_bucket: word) -> int {
     pilot parent_path = ""
     pilot components = array_new()
     if cli_is_windows() {
@@ -468,14 +500,14 @@ task cli_runtime_cache_root() -> int {
         }
         array_push(components, "freak")
     }
-    array_push(components, "runtime-v1")
+    array_push(components, leaf_bucket)
     if not cli_output_path_absolute(parent_path) { array_release(components) give back 0 }
     pilot directory = fs::open_dir_ticket(parent_path)
     if not fs::result_ok(directory) { fs::result_release(directory) array_release(components) give back 0 }
     pilot index = 0
     repeat until index >= array_len(components) {
-        pilot leaf = array_get(components, index)
-        pilot next = cli_runtime_cache_directory(directory, leaf, leaf == "freak" or leaf == "runtime-v1" or leaf == "cache")
+        pilot leaf: word = array_get(components, index)
+        pilot next = cli_runtime_cache_directory(directory, leaf, leaf == "freak" or leaf == leaf_bucket or leaf == "cache")
         fs::result_release(directory)
         if next == 0 { array_release(components) give back 0 }
         directory = next
@@ -484,6 +516,10 @@ task cli_runtime_cache_root() -> int {
     array_release(components)
     if not cli_runtime_cache_private(directory) { fs::result_release(directory) give back 0 }
     give back directory
+}
+
+task cli_runtime_cache_root() -> int {
+    give back cli_runtime_cache_root_named("runtime-v1")
 }
 
 task cli_runtime_cache_stage() -> int {

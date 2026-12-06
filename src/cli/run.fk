@@ -228,6 +228,7 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     -- every library file they and the source's link= values can resolve to.
     material = material + "|ffi-link=" + cli_requested_link_libs + "|ffi-lib-dirs=" + cli_requested_lib_dirs
     material = material + cli_ffi_link_fingerprint(src_file, source)
+    cli_tc_probe_prepare(clang_cmd, lto, cross)
     material = material + "|clang=" + cli_run_clang_identity(clang_cmd)
     material = material + "|linker=" + cli_run_linker_identity(clang_cmd, lto, cross) + "|link-plan=" + link_plan
     -- Qualified tools add the same actual runtime/header/SDK closure as the
@@ -235,6 +236,7 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     -- for unsupported tools without claiming the stronger optional guarantee.
     -- The mode marker prevents reuse across proven/legacy transitions.
     material = material + "|runtime-context=" + cli_runtime_cache_run_context(clang_cmd, runtime_dir, target, profile, opt, lto, runtime_policy, runtime_stats, cross)
+    cli_tc_probe_reset()
     material = material + "|runtime-dir=" + runtime_dir
     if runtime_dir != "" {
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime.c")
@@ -425,7 +427,338 @@ task cli_run_tool_version(executable: word, allow_nonzero: bool) -> word {
     give back version
 }
 
+task cli_tc_probe_reset() -> void {
+    cli_tc_probe_ready = false
+    cli_tc_probe_clang = ""
+    cli_tc_probe_resolved = ""
+    cli_tc_probe_clang_sha = ""
+    cli_tc_probe_version = ""
+    cli_tc_probe_target = ""
+    cli_tc_probe_resource = ""
+    cli_tc_probe_cc1_exe = ""
+    cli_tc_probe_cc1_sha = ""
+    cli_tc_probe_cfg_file = ""
+    cli_tc_probe_cfg_sha = ""
+    cli_tc_probe_linker_cmd = ""
+    cli_tc_probe_linker_resolved = ""
+    cli_tc_probe_linker_sha = ""
+    cli_tc_probe_linker_version = ""
+    cli_tc_probe_lto = ""
+    cli_tc_probe_cross = ""
+}
+
+task cli_tc_norm_parent(path: word) -> word {
+    pilot clean = path.replace("\\", "/")
+    if cli_is_windows() { clean = clean.to_lower() }
+    pilot mut i = clean.length() - 1
+    repeat until i < 0 {
+        if clean.byte_at(i) == 47 {
+            give back clean.substring(0, i)
+        }
+        i -= 1
+    }
+    give back ""
+}
+
+task cli_tc_is_native_win_exe(path: word) -> bool {
+    if path == "" { give back false }
+    pilot lower = path.to_lower()
+    if not lower.ends_with(".exe") { give back false }
+    give back true
+}
+
+task cli_tc_same_native_dir(a: word, b: word) -> bool {
+    if not cli_is_windows() { give back false }
+    if not cli_tc_is_native_win_exe(a) or not cli_tc_is_native_win_exe(b) { give back false }
+    pilot ca = cli_runtime_cache_canonical(a)
+    pilot cb = cli_runtime_cache_canonical(b)
+    if ca == "" or cb == "" { give back false }
+    pilot pa = cli_tc_norm_parent(ca)
+    pilot pb = cli_tc_norm_parent(cb)
+    give back pa != "" and pa == pb
+}
+
+task cli_tc_cc1_flag_value(line: word, wanted_flag: word) -> word {
+    pilot mut previous = ""
+    pilot mut current = ""
+    pilot mut inside = false
+    pilot mut i = 0
+    pilot n = line.length()
+    repeat until i >= n {
+        pilot b: int = line.byte_at(i)
+        if inside {
+            if b == 92 and i + 1 < n {
+                current = current + line.substring(i + 1, 1)
+                i += 1
+            } else if b == 34 {
+                if previous == wanted_flag { give back current }
+                previous = current
+                current = ""
+                inside = false
+            } else {
+                current = current + line.substring(i, 1)
+            }
+        } else if b == 34 {
+            inside = true
+        }
+        i += 1
+    }
+    give back ""
+}
+
+task cli_tc_parse_trace(trace: word) -> bool {
+    pilot mut version = ""
+    pilot mut target = ""
+    pilot mut cfg_file = ""
+    pilot mut cc1_exe = ""
+    pilot mut resource_dir = ""
+    pilot mut line_start = 0
+    pilot mut i = 0
+    pilot n = trace.length()
+    repeat until i > n {
+        pilot mut at_eol = i == n
+        if not at_eol {
+            pilot b: int = trace.byte_at(i)
+            if b == 10 or b == 13 { at_eol = true }
+        }
+        if at_eol {
+            if i > line_start {
+                pilot line = trace.substring(line_start, i - line_start).trim()
+                if line != "" {
+                    if version == "" { version = line }
+                    else if target == "" and line.starts_with("Target:") {
+                        target = line.substring(7, line.length() - 7).trim()
+                    } else if cfg_file == "" and line.starts_with("Configuration file:") {
+                        cfg_file = line.substring(19, line.length() - 19).trim()
+                    } else if cc1_exe == "" and line.contains("\"-cc1\"") {
+                        cc1_exe = cli_trace_executable_token(line)
+                        if cli_is_windows() and cc1_exe != "" and not fs::exists(cc1_exe) and fs::exists(cc1_exe + ".exe") {
+                            cc1_exe = cc1_exe + ".exe"
+                        }
+                        resource_dir = cli_tc_cc1_flag_value(line, "-resource-dir")
+                    }
+                }
+            }
+            line_start = i + 1
+        }
+        i += 1
+    }
+    pilot linker_cmd = cli_linker_executable_from_trace(trace)
+    if version == "" or cli_doctor_clang_version_major(version) == 0 { give back false }
+    if target == "" or linker_cmd == "" { give back false }
+    cli_tc_probe_version = version
+    cli_tc_probe_target = target
+    cli_tc_probe_cfg_file = cfg_file
+    cli_tc_probe_cc1_exe = cc1_exe
+    cli_tc_probe_resource = resource_dir
+    cli_tc_probe_linker_cmd = linker_cmd
+    give back true
+}
+
+task cli_tc_env_material() -> word {
+    pilot mut m = cli_runtime_cache_environment()
+    if m == "" { give back "" }
+    m = m + cli_runtime_cache_field(process::env("FREAK_CLANG"))
+    m = m + cli_runtime_cache_field(process::env("LLVM_HOME"))
+    m = m + cli_runtime_cache_field(process::env("PATH"))
+    give back m
+}
+
+task cli_tc_cache_key(resolved: word, clang_sha: word, lto: word, cross: word) -> word {
+    pilot env_m = cli_tc_env_material()
+    if env_m == "" { give back "" }
+    pilot raw = CLI_TC_CACHE_SCHEMA + "|" + cli_runtime_cache_field(resolved) + "|" + clang_sha + "|" + cli_runtime_cache_field(lto) + "|" + cli_runtime_cache_field(cross) + "|" + env_m
+    give back cli_run_word_sha256(raw)
+}
+
+task cli_tc_cache_enabled() -> bool {
+    if not cli_is_windows() { give back false }
+    if process::env("FREAK_TOOLCHAIN_CACHE") == "off" { give back false }
+    if process::env("FREAK_RUN_TOOL_DIAGNOSTICS") == "1" { give back false }
+    give back true
+}
+
+task cli_tc_try_load_cache(clang_cmd: word, resolved: word, clang_sha: word, lto: word, cross: word) -> bool {
+    if not cli_tc_cache_enabled() { give back false }
+    pilot key = cli_tc_cache_key(resolved, clang_sha, lto, cross)
+    if key == "" { give back false }
+    pilot root = cli_runtime_cache_root_named("toolchain-v1")
+    if root == 0 { give back false }
+    pilot entry = fs::open_relative_dir_ticket(root, key)
+    fs::result_release(root)
+    if not fs::result_ok(entry) { fs::result_release(entry) give back false }
+    if not cli_runtime_cache_private(entry) { fs::result_release(entry) give back false }
+    pilot text = cli_runtime_cache_read_text(entry, "record")
+    fs::result_release(entry)
+    if text == "" { give back false }
+    pilot lines = array_new()
+    pilot mut start = 0
+    pilot mut i = 0
+    pilot n = text.length()
+    repeat until i > n {
+        pilot mut eol = i == n
+        if not eol { if text.byte_at(i) == 10 { eol = true } }
+        if eol {
+            pilot mut end = i
+            if end > start and text.byte_at(end - 1) == 13 { end -= 1 }
+            array_push(lines, text.substring(start, end - start))
+            start = i + 1
+        }
+        i += 1
+    }
+    pilot mut record_ok = array_len(lines) >= 14
+    pilot mut r_resolved = ""
+    pilot mut r_clang_sha = ""
+    pilot mut r_cc1_exe = ""
+    pilot mut r_cc1_sha = ""
+    pilot mut r_cfg_file = ""
+    pilot mut r_cfg_sha = ""
+    pilot mut r_linker_cmd = ""
+    pilot mut r_linker_resolved = ""
+    pilot mut r_linker_sha = ""
+    pilot mut r_version = ""
+    pilot mut r_target = ""
+    pilot mut r_resource = ""
+    pilot mut r_linker_version = ""
+    if record_ok {
+        pilot schema: word = array_get(lines, 0)
+        r_resolved = array_get(lines, 1)
+        r_clang_sha = array_get(lines, 2)
+        r_cc1_exe = array_get(lines, 3)
+        r_cc1_sha = array_get(lines, 4)
+        r_cfg_file = array_get(lines, 5)
+        r_cfg_sha = array_get(lines, 6)
+        r_linker_cmd = array_get(lines, 7)
+        r_linker_resolved = array_get(lines, 8)
+        r_linker_sha = array_get(lines, 9)
+        r_version = array_get(lines, 10)
+        r_target = array_get(lines, 11)
+        r_resource = array_get(lines, 12)
+        r_linker_version = array_get(lines, 13)
+        if schema != CLI_TC_CACHE_SCHEMA { record_ok = false }
+        if r_resolved != resolved or r_clang_sha != clang_sha { record_ok = false }
+        if r_version == "" or r_target == "" or r_resource == "" or r_linker_cmd == "" or r_linker_version == "" { record_ok = false }
+        if r_linker_version.to_lower().contains("gnu coreutils") { record_ok = false }
+        if not cli_doctor_clang_version_supported(r_version) { record_ok = false }
+    }
+    array_release(lines)
+    if not record_ok { give back false }
+    -- Cryptographically re-authenticate cc1, config file, and linker on every
+    -- read using fresh in-process SHA-256 and same-directory native .exe checks.
+    if not cli_tc_same_native_dir(resolved, r_cc1_exe) { give back false }
+    if not cli_tc_same_native_dir(resolved, r_linker_resolved) { give back false }
+    pilot live_cc1_sha = cli_run_file_sha256(r_cc1_exe)
+    if live_cc1_sha == "" or live_cc1_sha != r_cc1_sha { give back false }
+    if r_cfg_file != "" {
+        pilot live_cfg_sha = cli_run_file_sha256(r_cfg_file)
+        if live_cfg_sha == "" or live_cfg_sha != r_cfg_sha { give back false }
+    }
+    pilot live_linker_sha = cli_run_file_sha256(r_linker_resolved)
+    if live_linker_sha == "" or live_linker_sha != r_linker_sha { give back false }
+    cli_tc_probe_clang = clang_cmd
+    cli_tc_probe_resolved = resolved
+    cli_tc_probe_clang_sha = clang_sha
+    cli_tc_probe_cc1_exe = r_cc1_exe
+    cli_tc_probe_cc1_sha = r_cc1_sha
+    cli_tc_probe_cfg_file = r_cfg_file
+    cli_tc_probe_cfg_sha = r_cfg_sha
+    cli_tc_probe_linker_cmd = r_linker_cmd
+    cli_tc_probe_linker_resolved = r_linker_resolved
+    cli_tc_probe_linker_sha = r_linker_sha
+    cli_tc_probe_version = r_version
+    cli_tc_probe_target = r_target
+    cli_tc_probe_resource = r_resource
+    cli_tc_probe_linker_version = r_linker_version
+    cli_tc_probe_lto = lto
+    cli_tc_probe_cross = cross
+    cli_tc_probe_ready = true
+    give back true
+}
+
+task cli_tc_publish_cache(resolved: word, clang_sha: word, lto: word, cross: word) -> void {
+    if not cli_tc_cache_enabled() { give back }
+    if not cli_tc_same_native_dir(resolved, cli_tc_probe_cc1_exe) { give back }
+    if not cli_tc_same_native_dir(resolved, cli_tc_probe_linker_resolved) { give back }
+    if cli_tc_probe_version == "" or cli_tc_probe_target == "" or cli_tc_probe_resource == "" or cli_tc_probe_linker_version == "" { give back }
+    if cli_tc_probe_linker_version.to_lower().contains("gnu coreutils") { give back }
+    if not cli_doctor_clang_version_supported(cli_tc_probe_version) { give back }
+    pilot cc1_sha = cli_run_file_sha256(cli_tc_probe_cc1_exe)
+    if cc1_sha == "" { give back }
+    pilot mut cfg_sha = ""
+    if cli_tc_probe_cfg_file != "" {
+        cfg_sha = cli_run_file_sha256(cli_tc_probe_cfg_file)
+        if cfg_sha == "" { give back }
+    }
+    pilot key = cli_tc_cache_key(resolved, clang_sha, lto, cross)
+    if key == "" { give back }
+    pilot root = cli_runtime_cache_root_named("toolchain-v1")
+    if root == 0 { give back }
+    pilot entry = fs::temp_dir_ticket(root, "freak-tc-entry")
+    if not fs::result_ok(entry) { fs::result_release(entry) fs::result_release(root) give back }
+    pilot body = CLI_TC_CACHE_SCHEMA + "\n" + resolved + "\n" + clang_sha + "\n" + cli_tc_probe_cc1_exe + "\n" + cc1_sha + "\n" + cli_tc_probe_cfg_file + "\n" + cfg_sha + "\n" + cli_tc_probe_linker_cmd + "\n" + cli_tc_probe_linker_resolved + "\n" + cli_tc_probe_linker_sha + "\n" + cli_tc_probe_version + "\n" + cli_tc_probe_target + "\n" + cli_tc_probe_resource + "\n" + cli_tc_probe_linker_version + "\n"
+    pilot bytes: ByteBuffer = ByteBuffer::new()
+    bytes.write_word(body)
+    pilot mut valid = bytes.status() == 0
+    if valid {
+        pilot written = fs::write_relative_bytes_checked(entry, "record", bytes)
+        valid = fs::result_ok(written)
+        fs::result_release(written)
+    }
+    bytes.release()
+    if valid { valid = cli_runtime_cache_private(entry) }
+    pilot mut completed = false
+    if valid {
+        pilot published = fs::publish_temp_dir_checked(entry, root, key)
+        completed = fs::result_completed(published)
+        fs::result_release(published)
+    }
+    if not completed {
+        pilot removed = fs::remove_temp_dir_checked(entry)
+        fs::result_release(removed)
+    }
+    fs::result_release(entry)
+    fs::result_release(root)
+}
+
+task cli_tc_probe_prepare(clang_cmd: word, lto: word, cross: word) -> void {
+    if cli_tc_probe_ready and cli_tc_probe_clang == clang_cmd and cli_tc_probe_lto == lto and cli_tc_probe_cross == cross {
+        give back
+    }
+    cli_tc_probe_reset()
+    if clang_cmd == "" { give back }
+    if process::env("FREAK_RUN_TOOL_DIAGNOSTICS") == "1" { give back }
+    pilot resolved = cli_run_resolve_program(clang_cmd)
+    if resolved == "" { give back }
+    pilot clang_sha = cli_run_file_sha256(resolved)
+    if clang_sha == "" { give back }
+    if cli_tc_try_load_cache(clang_cmd, resolved, clang_sha, lto, cross) { give back }
+    -- Cold / uncached fallback: consolidate clang --version, -dumpmachine,
+    -- -print-resource-dir, and linker discovery into ONE clang -### call.
+    pilot trace = cli_selected_linker_trace(resolved, lto, cross)
+    if trace == "" { give back }
+    if not cli_tc_parse_trace(trace) { cli_tc_probe_reset() give back }
+    pilot linker_resolved = cli_run_resolve_program(cli_tc_probe_linker_cmd)
+    if linker_resolved == "" { cli_tc_probe_reset() give back }
+    pilot linker_sha = cli_run_file_sha256(linker_resolved)
+    if linker_sha == "" { cli_tc_probe_reset() give back }
+    pilot linker_version = cli_run_tool_version(linker_resolved, true)
+    if linker_version == "" or linker_version.to_lower().contains("gnu coreutils") { cli_tc_probe_reset() give back }
+    cli_tc_probe_clang = clang_cmd
+    cli_tc_probe_resolved = resolved
+    cli_tc_probe_clang_sha = clang_sha
+    cli_tc_probe_linker_resolved = linker_resolved
+    cli_tc_probe_linker_sha = linker_sha
+    cli_tc_probe_linker_version = linker_version
+    cli_tc_probe_lto = lto
+    cli_tc_probe_cross = cross
+    cli_tc_probe_ready = true
+    cli_tc_publish_cache(resolved, clang_sha, lto, cross)
+}
+
 task cli_run_clang_identity(clang_cmd: word) -> word {
+    if cli_tc_probe_ready and cli_tc_probe_clang == clang_cmd {
+        give back "command=" + clang_cmd + "|resolved=" + cli_tc_probe_resolved + "|digest=" + cli_tc_probe_clang_sha + "|version=" + cli_tc_probe_version
+    }
     if clang_cmd == "" { give back CLI_RUN_UNHASHABLE + ":clang-command" }
     pilot resolved = cli_run_resolve_program(clang_cmd)
     if resolved == "" { give back CLI_RUN_UNHASHABLE + ":clang-resolution:" + clang_cmd }
@@ -494,6 +827,11 @@ task cli_run_clang_target(clang_cmd: word) -> word {
 }
 
 task cli_run_linker_identity(clang_cmd: word, lto: word, cross: word) -> word {
+    if cli_tc_probe_ready and cli_tc_probe_clang == clang_cmd and cli_tc_probe_lto == lto and cli_tc_probe_cross == cross {
+        pilot cached_target = cross
+        if cached_target == "" { cached_target = cli_tc_probe_target }
+        give back "target=" + cached_target + "|command=" + cli_tc_probe_linker_cmd + "|resolved=" + cli_tc_probe_linker_resolved + "|digest=" + cli_tc_probe_linker_sha + "|version=" + cli_tc_probe_linker_version
+    }
     pilot clang_target = cross
     if clang_target == "" {
         clang_target = cli_run_clang_target(clang_cmd)
@@ -568,12 +906,29 @@ task cli_run_report_launch_conflict(src_file: word, binary: word, target: word, 
     say "  " + C_DIM + "or build in separate directories. Running the same command again also works once the other build is done." + C_RESET
 }
 
+task cli_run_preflight(lto: word, cross: word) -> word {
+    pilot executable = cli_find_clang_executable()
+    if executable != "" and cli_tc_cache_enabled() {
+        pilot resolved = cli_run_resolve_program(executable)
+        if resolved != "" {
+            pilot clang_sha = cli_run_file_sha256(resolved)
+            if clang_sha != "" and cli_tc_try_load_cache(executable, resolved, clang_sha, lto, cross) {
+                pilot ok_ver = cli_doctor_clang_version_supported(cli_tc_probe_version)
+                if ok_ver { give back executable }
+                cli_tc_probe_reset()
+            }
+        }
+    }
+    cli_tc_probe_reset()
+    give back cli_clang_preflight()
+}
+
 task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, runtime_policy: word, runtime_stats: word, cross: word, program_arg_start: int) -> int {
     -- Every run needs Clang (cache lookups hash it too). Report a missing or
     -- unusable toolchain before anything else touches it.
     -- A refused run leaves the binary and its freshness proof untouched:
     -- every later hit re-hashes the toolchain, so the proof cannot outlive it.
-    if cli_clang_preflight() == "" { give back 1 }
+    if cli_run_preflight(lto, cross) == "" { give back 1 }
     -- Cross-compiled binaries cannot run on this host. Refuse before any
     -- build artifact or cache entry changes; freak build stays the
     -- cross-compile path.

@@ -2414,10 +2414,49 @@ static void freak_fs_sha_block(uint32_t state[8],const unsigned char bytes[64]) 
     }
     state[0]+=a;state[1]+=b;state[2]+=c;state[3]+=d;state[4]+=e;state[5]+=f;state[6]+=g;state[7]+=h;
 }
+#ifdef _WIN32
+typedef long (WINAPI *freak_bcrypt_open_fn)(void **, const wchar_t *, const wchar_t *, unsigned long);
+typedef long (WINAPI *freak_bcrypt_hash_fn)(void *, unsigned char *, unsigned long, unsigned char *, unsigned long, unsigned char *, unsigned long);
+static int freak_bcrypt_sha256_try(const unsigned char *data, size_t length, unsigned char out[32]) {
+    static int init = 0;
+    static void *alg = NULL;
+    static freak_bcrypt_hash_fn hash_fn = NULL;
+    if (!init) {
+        init = 1;
+        HMODULE mod = LoadLibraryW(L"bcrypt.dll");
+        if (mod) {
+            freak_bcrypt_open_fn open_fn = (freak_bcrypt_open_fn)(void *)GetProcAddress(mod, "BCryptOpenAlgorithmProvider");
+            freak_bcrypt_hash_fn hfn = (freak_bcrypt_hash_fn)(void *)GetProcAddress(mod, "BCryptHash");
+            if (open_fn && hfn && open_fn(&alg, L"SHA256", NULL, 0) == 0 && alg) {
+                hash_fn = hfn;
+            }
+        }
+    }
+    if (!hash_fn || !alg || length > 0x7FFFFFFFUL) return 0;
+    unsigned char dummy = 0;
+    unsigned char *ptr = length ? (unsigned char *)data : &dummy;
+    return hash_fn(alg, NULL, 0, ptr, (unsigned long)length, out, 32) == 0;
+}
+#endif
 freak_word freak_fs_sha256_bytes(int64_t handle) {
     freak_byte_buffer_record *buffer = freak_byte_buffer_require(handle,"SHA-256 content identity");
     if (buffer->status != FREAK_BYTE_BUFFER_OK || (uintmax_t)buffer->length > UINT64_MAX/8)
         freak_command_fail("invalid buffer or SHA-256 input length");
+    static const char hex_digits[] = "0123456789abcdef";
+#ifdef _WIN32
+    if (buffer->length >= 4096) {
+        unsigned char digest[32];
+        if (freak_bcrypt_sha256_try(buffer->data, buffer->length, digest)) {
+            char *hex = freak_command_allocate(65, 1);
+            for (unsigned i = 0; i < 32; i++) {
+                hex[i * 2] = hex_digits[(digest[i] >> 4) & 0xF];
+                hex[i * 2 + 1] = hex_digits[digest[i] & 0xF];
+            }
+            hex[64] = '\0';
+            return freak_word_own(hex, 64);
+        }
+    }
+#endif
     uint32_t state[8]={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
     size_t offset=0;
     while (buffer->length-offset>=64) { freak_fs_sha_block(state,buffer->data+offset); offset+=64; }
@@ -2431,7 +2470,11 @@ freak_word freak_fs_sha256_bytes(int64_t handle) {
     freak_fs_sha_block(state,tail);
     if (padded==128) freak_fs_sha_block(state,tail+64);
     char *hex=freak_command_allocate(65,1);
-    for (unsigned i=0;i<8;i++) snprintf(hex+i*8,9,"%08x",state[i]);
+    for (unsigned i=0;i<8;i++) {
+        uint32_t v = state[i];
+        for (unsigned j=0;j<8;j++) hex[i*8+j] = hex_digits[(v >> (28 - j*4)) & 0xF];
+    }
+    hex[64] = '\0';
     return freak_word_own(hex,64);
 }
 
