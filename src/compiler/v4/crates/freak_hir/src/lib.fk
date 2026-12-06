@@ -8043,13 +8043,14 @@ task v4_hir_word_path_part_at_offset(hir_id: int, literal_id: int, offset: int) 
 -- {expr} interpolation bodies (V3.5 0.16.1). HIR plans display paths; MIR
 -- lowers a literal piece's code-like brace body from its own token stream,
 -- lexed at the body's source offset so spans and scopes are the file's.
--- One stream per body offset: lowering a literal twice reuses its tokens.
+-- One stream per body offset and text: lowering a literal twice reuses its
+-- tokens, and an edit that keeps the body's offset and length does not.
 pilot v4_hir_word_expr_stream_cache = "|"
 -- Streams lexed for interpolation bodies (as "|id|"), never item streams.
 pilot v4_hir_word_expr_streams = "|"
 
 task v4_hir_word_expr_stream(file: word, text: word, start: int) -> int {
-    pilot key = "|" + file + "@" + word_from_int(start) + "#" + word_from_int(text.length()) + "="
+    pilot key = "|" + file + "@" + word_from_int(start) + "#" + word_from_int(text.length()) + ":" + text + "="
     pilot at = v4_lex_text_find(v4_hir_word_expr_stream_cache, key, 0)
     if at >= 0 {
         pilot value_start = at + key.length()
