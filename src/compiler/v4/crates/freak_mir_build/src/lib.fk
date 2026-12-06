@@ -32,6 +32,10 @@ pilot v4_mir_scope_depth = 0
 -- the bounded handle pool the restore smokes budget. Entries from
 -- v4_mir_eventually_base on belong to the body being lowered.
 pilot v4_mir_eventually_stack = ""
+-- The scope depth of the innermost braced block body (or the root
+-- statements). Only a statement directly in it may register an eventually
+-- body: the scopes of a brace-less when or check arm do not run them.
+pilot v4_mir_eventually_block_depth = 0
 pilot v4_mir_eventually_count = 0
 pilot v4_mir_eventually_base = 0
 -- While an eventually body is lowered: how many are nested, and the loop
@@ -10063,6 +10067,10 @@ task v4_mir_lower_eventually_stmt(mir_id: int, body_id: int, block_id: int, stre
         v4_mir_add_type_error(mir_id, stmt_span, "eventually needs a braced body", "give eventually a braced body, or write eventually if with a condition and a braced body")
         give back block_id
     }
+    if v4_mir_scope_depth != v4_mir_eventually_block_depth {
+        v4_mir_add_type_error(mir_id, stmt_span, "eventually must stand in a braced block", "wrap this arm or branch body in braces so the eventually block runs when it ends")
+        give back block_id
+    }
     v4_mir_eventually_stack = v4_slice(v4_mir_eventually_stack, 0, v4_mir_eventually_entry_start(v4_mir_eventually_count)) + word_from_int(v4_mir_scope_depth) + ":" + word_from_int(start) + ":" + word_from_int(end) + ";"
     v4_mir_eventually_count += 1
     give back block_id
@@ -12474,6 +12482,8 @@ task v4_mir_lower_block_body(mir_id: int, body_id: int, block_id: int, stream_id
     pilot block_span = v4_mir_span_from_tokens(stream_id, open_token, close_token + 1)
     v4_mir_push_scope_span(block_span)
     v4_mir_set_block_scope_span(mir_id, body_id, block_id, block_span)
+    pilot eventually_block_depth = v4_mir_eventually_block_depth
+    v4_mir_eventually_block_depth = v4_mir_scope_depth
     pilot idx = open_token + 1
     pilot current_block = block_id
     pilot terminal_block = -1
@@ -12535,6 +12545,7 @@ task v4_mir_lower_block_body(mir_id: int, body_id: int, block_id: int, stream_id
         current_block = v4_mir_run_eventually(mir_id, body_id, current_block, stream_id, v4_mir_scope_depth)
     }
     v4_mir_drop_eventually_from(v4_mir_scope_depth)
+    v4_mir_eventually_block_depth = eventually_block_depth
     v4_mir_pop_scope_span()
     v4_mir_control_diagnostic_depth = diagnostic_depth
     if terminal_block >= 0 { give back terminal_block }
@@ -12765,6 +12776,8 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
     pilot file_span = v4_mir_span_from_tokens(stream_id, 0, v4_lex_token_count(stream_id))
     v4_mir_push_scope_span(file_span)
     v4_mir_set_block_scope_span(mir_id, body_id, 0, file_span)
+    pilot eventually_block_depth = v4_mir_eventually_block_depth
+    v4_mir_eventually_block_depth = v4_mir_scope_depth
     pilot block = 0
     item = 0
     repeat until item >= item_count {
@@ -12787,6 +12800,7 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
         block = v4_mir_run_eventually(mir_id, body_id, block, stream_id, v4_mir_scope_depth)
     }
     v4_mir_drop_eventually_from(v4_mir_scope_depth)
+    v4_mir_eventually_block_depth = eventually_block_depth
     v4_mir_pop_scope_span()
     if v4_mir_build_body_has_control(mir_id, body_id) or v4_mir_build_body_has_closed_check_join(mir_id, body_id) {
         pilot compact_error = v4_mir_compact_body_rvalue_roots(mir_id, body_id)
