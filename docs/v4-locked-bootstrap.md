@@ -45,8 +45,13 @@ The command validates the locked inputs, compiles the V4 engine and launcher,
 tests query invalidation and generated programs, and publishes the preview only
 after those checks pass. The shipping V3 executable is preserved. The output
 includes `bootstrap-report.json`, copied lock and metadata, native engine and
-launcher, and the preview's private runtime. Keep the whole directory when
-relocating it.
+launcher, and the preview's private runtime: its sources plus one object per
+runtime source, compiled for the host at `-O2` (`runtime/objects/`). A default
+`freak-v4 build` (host target, `-O2`, no LTO, no `--size-sections`) links those
+objects and compiles no C; every other profile compiles the runtime sources
+with its own flags. Every file is listed with its SHA-256 in
+`runtime-sha256.manifest` and verified before each command. Keep the whole
+directory when relocating it.
 
 ```sh
 /absolute/new-v4-preview/freak-v4 --version

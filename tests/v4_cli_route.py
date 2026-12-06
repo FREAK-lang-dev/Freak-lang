@@ -149,16 +149,26 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     binary = work / ("ok" + suffix)
     ran = subprocess.run([str(binary)], cwd=work, capture_output=True, timeout=60)
     assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", ran
-    assert [line.split()[0] for line in links()] == ["-O2"]
-    checks.append("build --v4: default output, -O2, program runs")
+    argv = links()
+    assert [line.split()[0] for line in argv] == ["-O2"]
+    # The default profile links the packaged runtime objects bootstrap-v4
+    # compiled (eight, one per runtime source) and compiles no C.
+    objects = [token for token in argv[0].split() if token.endswith(".o")]
+    assert len(objects) == 8 and all("/runtime/objects/" in token for token in objects), argv
+    assert not [token for token in argv[0].split() if token.endswith(".c")], argv
+    checks.append("build --v4: default output, -O2, packaged runtime objects (no C compile), program runs")
 
     # -o (relative to the working directory) and --opt=N reach the link.
     (work / "out").mkdir()
     freak("build", "--v4", "ok.fk", "-o", "out/fast" + suffix, "--opt=3")
     ran = subprocess.run([str(work / "out" / ("fast" + suffix))], capture_output=True, timeout=60)
     assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", ran
-    assert [line.split()[0] for line in links()] == ["-O3"]
-    checks.append("-o relative path and --opt=3 reach Clang")
+    argv = links()
+    assert [line.split()[0] for line in argv] == ["-O3"]
+    # Any other profile compiles the eight runtime sources with its own flags.
+    assert len([token for token in argv[0].split() if token.endswith(".c")]) == 8, argv
+    assert not [token for token in argv[0].split() if token.endswith(".o")], argv
+    checks.append("-o relative path and --opt=3 reach Clang (runtime sources compiled at -O3)")
 
     # run: exit status and stdout are the program's; arguments after -- are not flags.
     result = freak("run", "ok.fk", "--v4", "--O1", "--", "--lto", expect=3)

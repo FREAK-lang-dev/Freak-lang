@@ -414,6 +414,13 @@ pilot mut cli_bootstrap_runtime_hashes = 0
 pilot mut cli_bootstrap_input_sha256 = ""
 pilot mut cli_bootstrap_runtime_inventory = ""
 pilot mut cli_bootstrap_runtime_sources = ""
+-- Packaged runtime objects (release checklist tier 8): each runtime source
+-- compiled once for the host target at the V3 default build level, so a
+-- default `freak build --v4` links objects instead of compiling C. The
+-- launcher uses them only for that exact profile (host, -O2, no LTO, no
+-- --size-sections); every other profile still compiles the sources.
+pilot CLI_BOOTSTRAP_RUNTIME_OBJECT_OPT = "2"
+pilot mut cli_bootstrap_runtime_objects = ""
 pilot mut cli_bootstrap_git_verified = false
 pilot mut cli_bootstrap_clang_host_triple = ""
 
@@ -508,6 +515,7 @@ task cli_bootstrap_input_arrays() -> void {
     cli_bootstrap_runtime_hashes = array_new()
     cli_bootstrap_runtime_inventory = ""
     cli_bootstrap_runtime_sources = ""
+    cli_bootstrap_runtime_objects = ""
     cli_bootstrap_git_verified = false
 }
 
@@ -539,6 +547,7 @@ task cli_bootstrap_release() -> void {
     cli_bootstrap_input_sha256 = ""
     cli_bootstrap_runtime_inventory = ""
     cli_bootstrap_runtime_sources = ""
+    cli_bootstrap_runtime_objects = ""
     cli_bootstrap_clang_host_triple = ""
     cli_bootstrap_git_verified = false
 }
@@ -814,6 +823,37 @@ task cli_bootstrap_compile(clang: word, stage_root: word, name: word, target: wo
     give back true
 }
 
+-- Compile every runtime source of the snapshot to runtime/objects/NAME.o and
+-- add each object to the hashed runtime inventory the launcher verifies (and
+-- the release archive ships). Same flags as the launcher's link, minus -o.
+task cli_bootstrap_runtime_object_files(owned: int, clang: word, stage_root: word, target: word) -> bool {
+    pilot mut index = 0
+    repeat until index >= array_len(cli_bootstrap_runtime_paths) or cli_bootstrap_error != "" {
+        pilot relative = array_get(cli_bootstrap_runtime_paths, index)
+        if array_get(cli_bootstrap_runtime_roles, index) == "source" {
+            pilot object = "objects/" + relative.substring(0, relative.length() - 2) + ".o"
+            if not cli_bootstrap_mkdirs(owned, "runtime/" + object) { break }
+            pilot command = process::command_new(clang)
+            process::command_arg(command, "-O" + CLI_BOOTSTRAP_RUNTIME_OBJECT_OPT)
+            process::command_arg(command, "--target=" + target)
+            process::command_arg(command, "-c")
+            process::command_arg(command, cli_bootstrap_clang_path(cli_host_path_join(stage_root, "runtime/" + relative)))
+            process::command_arg(command, "-I")
+            process::command_arg(command, cli_bootstrap_clang_path(cli_host_path_join(stage_root, "runtime")))
+            process::command_arg(command, "-o")
+            process::command_arg(command, cli_bootstrap_clang_path(cli_host_path_join(stage_root, "runtime/" + object)))
+            cli_bootstrap_capture(command, 120000, 1048576, "native runtime object " + relative)
+            if cli_bootstrap_error != "" { break }
+            pilot hash = cli_bootstrap_hash_file(cli_host_path_join(stage_root, "runtime/" + object))
+            if cli_bootstrap_error != "" { break }
+            cli_bootstrap_runtime_inventory = cli_bootstrap_runtime_inventory + hash + " " + object + "\n"
+            cli_bootstrap_runtime_objects = cli_bootstrap_runtime_objects + object + "\n"
+        }
+        index += 1
+    }
+    give back cli_bootstrap_error == ""
+}
+
 task cli_bootstrap_expected_native_stdout(text: word) -> word {
     -- The native Windows CRT writes CRLF to captured text streams. Keep the
     -- captured bytes intact and construct the exact host-specific oracle.
@@ -970,7 +1010,7 @@ task cli_bootstrap_preview_source(template: word, builder_hash: word, engine_has
     if locked { lock_mode = "byte-verified" }
     pilot generated = template.replace("@@SOURCE_COMMIT@@", cli_bootstrap_source_commit).replace("@@SOURCE_INPUT_SHA256@@", cli_bootstrap_input_sha256).replace("@@LOCKED_SOURCE@@", lock_mode).replace("@@BUILDER_SHA256@@", builder_hash).replace("@@BUILDER_ID@@", FREAK_V35_BUILD_ID).replace("@@HOST_TARGET@@", target).replace("@@ENGINE_SHA256@@", engine_hash)
     -- Replace the complete quoted placeholder with a quoted, escaped inventory.
-    give back generated.replace("\"@@RUNTIME_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_inventory)).replace("\"@@RUNTIME_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_sources))
+    give back generated.replace("\"@@RUNTIME_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_inventory)).replace("\"@@RUNTIME_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_sources)).replace("\"@@RUNTIME_OBJECTS@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_objects))
 }
 
 task cli_bootstrap_report(owned: int, builder: word, builder_hash: word, engine_hash: word, launcher_hash: word, target: word, clang: word, clang_version: word, locked: bool) -> bool {
@@ -1078,6 +1118,7 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
         if cli_bootstrap_capture(query_command, 10000, 65536, "native V4 query store/invalidation probe") != cli_bootstrap_expected_native_stdout("FREAK-V4-QUERY-OK\n") { cli_bootstrap_fail("native V4 query probe did not store and invalidate its query") }
     }
     if cli_bootstrap_error == "" { cli_bootstrap_corpus(owned, stage_root, engine, clang, target) }
+    if cli_bootstrap_error == "" { cli_bootstrap_runtime_object_files(owned, clang, stage_root, target) }
     pilot mut engine_hash = ""
     if cli_bootstrap_error == "" { engine_hash = cli_bootstrap_hash_file(engine) }
     pilot mut generated_launcher = ""
