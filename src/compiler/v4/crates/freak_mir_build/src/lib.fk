@@ -5172,7 +5172,11 @@ task v4_mir_try_lower_array_literal(mir_id: int, body_id: int, stream_id: int, f
     pilot children_handle = array_new()
     pilot result_ty = v4_mir_check_fixed_array_literal(mir_id, body_id, stream_id, expr_span, open_token, last, expected_ty, children_handle)
     pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
-    give back v4_mir_add_aggregate_rvalue(mir_id, body_id, v4_mir_rvalue_array, expr_text, "Array", expr_span, result_ty, children_handle)
+    -- The aggregate copies the child ids into its payload, so the scratch
+    -- handle is free once it is added (constant reads lower this per read).
+    pilot array_rvalue = v4_mir_add_aggregate_rvalue(mir_id, body_id, v4_mir_rvalue_array, expr_text, "Array", expr_span, result_ty, children_handle)
+    array_release(children_handle)
+    give back array_rvalue
 }
 
 task v4_mir_list_type(element_ty: word) -> word {
