@@ -20348,6 +20348,7 @@ NATIVE_EVENTUALLY_EXPECTED = (
     "== nested\nnested body\nouter defer body\ndefer inside defer\n== lexical names\ninner x 2\nouter x 1\n"
     "== returned words\nfirst!\nparam was hi!\nhi!\n== emitted twice\nmissing file\nfell through\nmissing file\n"
     "== eventually if\nmission\nretreat\nmission\nmission complete\n"
+    "== void return\nvoid value\nvoid close\n"
 )
 NATIVE_EVENTUALLY_REJECTED = (
     ("tier4_eventually_give_back", "task f() -> int {\n    eventually {\n        give back 1\n    }\n    give back 0\n}\ntask main() { say f() }\n",
@@ -20455,6 +20456,8 @@ def check_v4_native_done_blocks() -> None:
 # out of fresh scopes, nested and in a loop (bible 5.7).
 NATIVE_ISEKAI_EXPECTED = "reborn with 9999\nthe old world fades\n9999\nsystem administrator\n10\n14\n"
 NATIVE_ISEKAI_REJECTED = (
+    ("tier4_isekai_loan_export", "task show(lend w: word) {\n    say w\n}\ntask main() {\n    isekai {\n        pilot x = \"hello\"\n        pilot y = lend x\n    } bringing back { y }\n    show(y)\n}\n",
+     "isekai cannot bring back y, which holds a loan"),
     ("tier4_isekai_outer_name", "task main() {\n    pilot outer = 1\n    isekai {\n        say outer\n    }\n}\n",
      "an isekai body cannot see outer from the world it left"),
     ("tier4_isekai_undeclared", "task main() {\n    isekai {\n        pilot a = 1\n    } bringing back { b }\n}\n",
