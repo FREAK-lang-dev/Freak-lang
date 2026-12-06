@@ -1,0 +1,9 @@
+-- A list constant is a fresh temporary at each read; only fixed array
+-- constants index in place, and the refusal names the constant root.
+-- expect: reject mir
+-- error: List<int> read from a constant cannot be indexed in place
+
+fixed pilot XS: List<int> = [4, 9]
+task main() -> int {
+    give back XS[1]
+}
