@@ -26,12 +26,12 @@ pilot v4_mir_scope_spans = 0
 pilot v4_mir_scope_depth = 0
 -- Scope depth when each active loop began: break/continue run the
 -- eventually blocks registered deeper than it.
-pilot v4_mir_loop_scope_depths = 0
--- Pending eventually blocks (bible 5.7, decision 4): a stack of "start:end"
--- token ranges and the scope depth that registered each. Entries from
+-- Pending eventually blocks (bible 5.7, decision 4): a stack of
+-- "depth:start:end;" entries, the scope depth that registered each body and
+-- its token range. It is a word, not an array: MIR Build's arrays come from
+-- the bounded handle pool the restore smokes budget. Entries from
 -- v4_mir_eventually_base on belong to the body being lowered.
-pilot v4_mir_eventually_ranges = 0
-pilot v4_mir_eventually_depths = 0
+pilot v4_mir_eventually_stack = ""
 pilot v4_mir_eventually_count = 0
 pilot v4_mir_eventually_base = 0
 -- While an eventually body is lowered: how many are nested, and the loop
@@ -77,9 +77,6 @@ task v4_mir_build_init() -> void {
         v4_mir_scope_depth = 0
         v4_mir_trust_me_depth = 0
         v4_mir_trust_me_honor_ranks = array_new()
-        v4_mir_loop_scope_depths = array_new()
-        v4_mir_eventually_ranges = array_new()
-        v4_mir_eventually_depths = array_new()
         v4_mir_build_ready = 1
     }
 }
@@ -196,22 +193,18 @@ task v4_mir_current_scope_span(fallback_span: word) -> word {
 task v4_mir_push_loop_context(break_target: int, continue_target: int) -> void {
     if v4_mir_loop_depth >= array_len(v4_mir_loop_break_targets) {
         array_push(v4_mir_loop_break_targets, word_from_int(break_target))
-        array_push(v4_mir_loop_continue_targets, word_from_int(continue_target))
+        array_push(v4_mir_loop_continue_targets, word_from_int(continue_target) + ":" + word_from_int(v4_mir_scope_depth))
     } else {
         array_set(v4_mir_loop_break_targets, v4_mir_loop_depth, word_from_int(break_target))
-        array_set(v4_mir_loop_continue_targets, v4_mir_loop_depth, word_from_int(continue_target))
-    }
-    if v4_mir_loop_depth >= array_len(v4_mir_loop_scope_depths) {
-        array_push(v4_mir_loop_scope_depths, word_from_int(v4_mir_scope_depth))
-    } else {
-        array_set(v4_mir_loop_scope_depths, v4_mir_loop_depth, word_from_int(v4_mir_scope_depth))
+        array_set(v4_mir_loop_continue_targets, v4_mir_loop_depth, word_from_int(continue_target) + ":" + word_from_int(v4_mir_scope_depth))
     }
     v4_mir_loop_depth += 1
 }
 
 task v4_mir_current_loop_scope_depth() -> int {
-    if v4_mir_loop_depth <= 0 or v4_mir_loop_depth > array_len(v4_mir_loop_scope_depths) { give back 0 }
-    give back word_to_int(array_get(v4_mir_loop_scope_depths, v4_mir_loop_depth - 1))
+    if v4_mir_loop_depth <= 0 { give back 0 }
+    pilot entry: word = array_get(v4_mir_loop_continue_targets, v4_mir_loop_depth - 1)
+    give back word_to_int(v4_slice(entry, v4_index_of_from(entry, ":", 0) + 1, entry.length()))
 }
 
 task v4_mir_pop_loop_context() -> void {
@@ -231,7 +224,8 @@ task v4_mir_current_loop_continue_target() -> int {
     if v4_mir_loop_depth <= 0 {
         give back 0 - 1
     }
-    give back word_to_int(array_get(v4_mir_loop_continue_targets, v4_mir_loop_depth - 1))
+    pilot entry: word = array_get(v4_mir_loop_continue_targets, v4_mir_loop_depth - 1)
+    give back word_to_int(v4_slice(entry, 0, v4_index_of_from(entry, ":", 0)))
 }
 
 task v4_mir_warn_unwinder_call_site(mir_id: int, expr_span: word, sig_id: int) -> void {
@@ -7262,7 +7256,6 @@ task v4_mir_build_lower_closure_body(target: int, mir_id: int, body_id: int, str
     pilot saved_breaks = v4_mir_loop_break_targets
     pilot saved_continues = v4_mir_loop_continue_targets
     pilot saved_loop_depth = v4_mir_loop_depth
-    pilot saved_loop_scopes = v4_mir_loop_scope_depths
     pilot saved_scopes = v4_mir_scope_spans
     pilot saved_scope_depth = v4_mir_scope_depth
     pilot saved_trust_depth = v4_mir_trust_me_depth
@@ -7274,7 +7267,6 @@ task v4_mir_build_lower_closure_body(target: int, mir_id: int, body_id: int, str
     -- the creating body's.
     v4_mir_loop_break_targets = array_new()
     v4_mir_loop_continue_targets = array_new()
-    v4_mir_loop_scope_depths = array_new()
     v4_mir_scope_spans = array_new()
     v4_mir_trust_me_honor_ranks = array_new()
     v4_mir_bootstrap_lend_operand = false
@@ -7289,7 +7281,6 @@ task v4_mir_build_lower_closure_body(target: int, mir_id: int, body_id: int, str
     v4_mir_closure_entry_trust_rank = 0 - 1
     array_release(v4_mir_loop_break_targets)
     array_release(v4_mir_loop_continue_targets)
-    array_release(v4_mir_loop_scope_depths)
     array_release(v4_mir_scope_spans)
     array_release(v4_mir_trust_me_honor_ranks)
     v4_mir_control_diagnostic_depth = saved_diagnostic_depth
@@ -7300,7 +7291,6 @@ task v4_mir_build_lower_closure_body(target: int, mir_id: int, body_id: int, str
     v4_mir_loop_break_targets = saved_breaks
     v4_mir_loop_continue_targets = saved_continues
     v4_mir_loop_depth = saved_loop_depth
-    v4_mir_loop_scope_depths = saved_loop_scopes
     v4_mir_scope_spans = saved_scopes
     v4_mir_scope_depth = saved_scope_depth
     v4_mir_trust_me_depth = saved_trust_depth
@@ -10303,6 +10293,28 @@ task v4_mir_lower_return_stmt(mir_id: int, body_id: int, block_id: int, stream_i
     give back return_block
 }
 
+-- Byte offset in v4_mir_eventually_stack where entry `index` starts.
+task v4_mir_eventually_entry_start(index: int) -> int {
+    pilot at = 0
+    pilot seen = 0
+    repeat until seen >= index {
+        at = v4_index_of_from(v4_mir_eventually_stack, ";", at) + 1
+        seen += 1
+    }
+    give back at
+}
+
+-- Entry `index` of the pending eventually stack, as "depth:start:end".
+task v4_mir_eventually_entry(index: int) -> word {
+    pilot at = v4_mir_eventually_entry_start(index)
+    give back v4_slice(v4_mir_eventually_stack, at, v4_index_of_from(v4_mir_eventually_stack, ";", at))
+}
+
+task v4_mir_eventually_entry_depth(index: int) -> int {
+    pilot record = v4_mir_eventually_entry(index)
+    give back word_to_int(v4_slice(record, 0, v4_index_of_from(record, ":", 0)))
+}
+
 -- eventually { body } / eventually if condition { body } (bible 5.7,
 -- decision 4): register the body with the current scope. It is lowered at
 -- every exit of that scope (falling off its end, give back after the value
@@ -10327,13 +10339,7 @@ task v4_mir_lower_eventually_stmt(mir_id: int, body_id: int, block_id: int, stre
         v4_mir_add_type_error(mir_id, stmt_span, "eventually needs a braced body", "give eventually a braced body, or write eventually if with a condition and a braced body")
         give back block_id
     }
-    if v4_mir_eventually_count >= array_len(v4_mir_eventually_ranges) {
-        array_push(v4_mir_eventually_ranges, word_from_int(start) + ":" + word_from_int(end))
-        array_push(v4_mir_eventually_depths, word_from_int(v4_mir_scope_depth))
-    } else {
-        array_set(v4_mir_eventually_ranges, v4_mir_eventually_count, word_from_int(start) + ":" + word_from_int(end))
-        array_set(v4_mir_eventually_depths, v4_mir_eventually_count, word_from_int(v4_mir_scope_depth))
-    }
+    v4_mir_eventually_stack = v4_slice(v4_mir_eventually_stack, 0, v4_mir_eventually_entry_start(v4_mir_eventually_count)) + word_from_int(v4_mir_scope_depth) + ":" + word_from_int(start) + ":" + word_from_int(end) + ";"
     v4_mir_eventually_count += 1
     give back block_id
 }
@@ -10346,8 +10352,10 @@ task v4_mir_run_eventually(mir_id: int, body_id: int, block_id: int, stream_id: 
     pilot entry = v4_mir_eventually_count - 1
     pilot current = block_id
     repeat until entry < v4_mir_eventually_base {
-        if word_to_int(array_get(v4_mir_eventually_depths, entry)) >= min_depth and not v4_mir_block_has_terminal_stmt(mir_id, body_id, current) {
-            pilot range: word = array_get(v4_mir_eventually_ranges, entry)
+        pilot record = v4_mir_eventually_entry(entry)
+        pilot depth_colon = v4_index_of_from(record, ":", 0)
+        if word_to_int(v4_slice(record, 0, depth_colon)) >= min_depth and not v4_mir_block_has_terminal_stmt(mir_id, body_id, current) {
+            pilot range = v4_slice(record, depth_colon + 1, record.length())
             pilot colon = v4_index_of_from(range, ":", 0)
             pilot start = word_to_int(v4_slice(range, 0, colon))
             pilot end = word_to_int(v4_slice(range, colon + 1, range.length()))
@@ -10389,7 +10397,7 @@ task v4_mir_reset_relower_window(saved: word) -> void {
 
 -- Forget the eventually blocks registered at depth or deeper (their scope ended).
 task v4_mir_drop_eventually_from(depth: int) -> void {
-    repeat until v4_mir_eventually_count <= v4_mir_eventually_base or word_to_int(array_get(v4_mir_eventually_depths, v4_mir_eventually_count - 1)) < depth {
+    repeat until v4_mir_eventually_count <= v4_mir_eventually_base or v4_mir_eventually_entry_depth(v4_mir_eventually_count - 1) < depth {
         v4_mir_eventually_count -= 1
     }
 }
