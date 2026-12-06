@@ -54,6 +54,23 @@ void freak_v4_fs_append(int64_t path, int64_t content);
 int64_t freak_v4_fs_exists(int64_t path);
 int64_t freak_v4_fs_delete(int64_t path);
 
+/* V3.5's word_builder:: builtins over V3.5's generation-checked builder
+   table (freak_runtime.c): append borrows a live owned word, finish consumes
+   the builder and gives back a fresh owned word; a stale handle, a bad
+   capacity or a non-scalar append_char ends the program with V3.5's message.
+   Native targets only. */
+int64_t freak_v4_word_builder_new(void);
+int64_t freak_v4_word_builder_with_capacity(int64_t capacity);
+void freak_v4_word_builder_reserve(int64_t builder, int64_t capacity);
+int64_t freak_v4_word_builder_capacity(int64_t builder);
+int64_t freak_v4_word_builder_length(int64_t builder);
+void freak_v4_word_builder_clear(int64_t builder);
+void freak_v4_word_builder_append(int64_t builder, int64_t value);
+void freak_v4_word_builder_append_char(int64_t builder, int64_t scalar);
+void freak_v4_word_builder_append_int(int64_t builder, int64_t value);
+int64_t freak_v4_word_builder_finish(int64_t builder);
+void freak_v4_word_builder_discard(int64_t builder);
+
 /* V3.5's math:: builtins: the C library functions over binary64 (V3.5's
    freak_llvm_math_* call the same ones), so V4 prints what V3.5 prints. Native
    targets only: the wasm32 runtime has no libm. */

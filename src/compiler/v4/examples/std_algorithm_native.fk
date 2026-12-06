@@ -1,0 +1,48 @@
+-- std::algorithm through V4: V3.5's array handles, word_builder joins, the
+-- freak_word_compare bridge and List sorts, with V3.5's exact output.
+use std::algorithm::{array_sort_int, array_sort_word, array_binary_search_int, array_find, array_contains, array_reverse, array_copy, array_join, array_count, array_unique, array_sum_int, array_max_int, array_min_int, list_sort_int, list_sort_word}
+
+task main() -> int {
+    pilot h = array_new()
+    array_push(h, "42")
+    array_push(h, "-7")
+    array_push(h, "13")
+    array_push(h, "007")
+    array_push(h, "13")
+    array_sort_int(h)
+    say array_join(h, ",")
+    say array_binary_search_int(h, 13)
+    say array_binary_search_int(h, 8)
+    say array_sum_int(h)
+    say array_max_int(h)
+    say array_min_int(h)
+    say array_count(h, "13")
+    pilot kept = array_unique(h)
+    say kept
+    array_reverse(h)
+    say array_join(h, " ")
+    pilot c = array_copy(h)
+    array_set(c, 0, "copy")
+    say array_join(c, "|")
+    say array_get(h, 0)
+    say array_find(c, "13")
+    say array_contains(c, "99")
+    array_release(c)
+    array_release(h)
+    pilot w = array_new()
+    array_push(w, "pear")
+    array_push(w, "Apple")
+    array_push(w, "apple")
+    array_push(w, "")
+    array_push(w, "fig")
+    array_sort_word(w)
+    say "[" + array_join(w, " ") + "]"
+    array_release(w)
+    pilot nums: List<int> = [5, 3, 9, 1, 3, -2]
+    pilot sorted = list_sort_int(nums)
+    for each n in sorted { say n }
+    pilot words: List<word> = ["delta", "alpha", "charlie", "bravo", "alpha"]
+    pilot sw = list_sort_word(words)
+    for each s in sw { say s }
+    give back 0
+}

@@ -3309,6 +3309,12 @@ only on TrueRoute from result { }
 > variadics, callbacks, `@layout(C)` shapes or other calling conventions —
 > those remain V4. The legacy bare `extern task f(x: int) -> int` form
 > (all-i64, runtime bridge) still works. Tests: `tests/v3_ffi.py`.
+> V4 accepts the bare form with the same meaning: a FREAK runtime bridge
+> whose parameters are `int` or `ByteBuffer` by value and whose result is
+> `int`, `ByteBuffer` or `void`, all passed as 64-bit integers with the C
+> convention, callable without `trust me`. Other types are refused by name
+> (declare them in an `extern [C]` block); V3.5's `freak_word_compare`
+> bridge over two words lowers to V4's own word compare.
 
 FREAK is memory-safe until you deliberately walk to the perimeter fence.
 The fence is marked `extern`, `@layout(C)`, raw pointers, and `trust me`.

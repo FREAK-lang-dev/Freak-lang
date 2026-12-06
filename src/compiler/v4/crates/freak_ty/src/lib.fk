@@ -14263,7 +14263,34 @@ task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
 -- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
 -- process::arg (freak_v4_system_runtime.c calls what V3.5's LLVM backend calls).
 task v4_ty_v35_system_kind(kind: word) -> bool {
-    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete"
+    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_word_builder_kind(kind)
+}
+
+-- V3.5's procedural word_builder:: surface (bible 7.x word construction):
+-- int handles into V3.5's generation-checked builder table; append lends a
+-- word, finish consumes the builder and gives back a fresh owned word.
+task v4_ty_word_builder_kind(kind: word) -> bool {
+    if not kind.starts_with("word_builder_") { give back false }
+    pilot member = v4_slice(kind, 13, kind.length())
+    give back member == "new" or member == "with_capacity" or member == "reserve" or member == "capacity" or member == "length" or member == "clear" or member == "append" or member == "append_char" or member == "append_int" or member == "finish" or member == "discard"
+}
+
+task v4_ty_word_builder_result_type(kind: word) -> word {
+    if kind == "word_builder_finish" { give back v4_ty_word }
+    if kind == "word_builder_new" or kind == "word_builder_with_capacity" or kind == "word_builder_capacity" or kind == "word_builder_length" { give back v4_ty_int }
+    give back v4_ty_void
+}
+
+task v4_ty_word_builder_param_count(kind: word) -> int {
+    if kind == "word_builder_new" { give back 0 }
+    if kind == "word_builder_reserve" or kind == "word_builder_append" or kind == "word_builder_append_char" or kind == "word_builder_append_int" { give back 2 }
+    give back 1
+}
+
+task v4_ty_word_builder_param_type(kind: word, param_id: int) -> word {
+    if param_id == 1 and kind == "word_builder_append" { give back v4_ty_word }
+    if param_id < v4_ty_word_builder_param_count(kind) { give back v4_ty_int }
+    give back v4_ty_unknown
 }
 
 -- The closed intrinsic kind V4 gives a V3.5 `root::name(...)` builtin, or "".
@@ -14372,6 +14399,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "to_int_maybe" { give back v4_ty_maybe_type(v4_ty_int) }
     if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" { give back v4_ty_bool }
     if kind == "word_compare" { give back v4_ty_int }
+    if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_result_type(kind) }
     if kind == "trim" or kind == "replace" or kind == "repeated" { give back v4_ty_word }
     if v4_ty_math_intrinsic_kind(kind) { give back v4_ty_num }
     if kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "process_pid" { give back v4_ty_int }
@@ -14415,6 +14443,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "process_pid" or kind == "process_platform_name" { give back 0 }
     if kind == "time_sleep" or kind == "process_exit" or kind == "process_env" or kind == "fs_exists" or kind == "fs_delete" { give back 1 }
     if kind == "fs_write" or kind == "fs_append" { give back 2 }
+    if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_count(kind) }
     if kind == "array_new" { give back 0 }
     if kind == "array_len" or kind == "array_release" or kind == "word_join" { give back 1 }
     if kind == "array_push" or kind == "array_get" { give back 2 }
@@ -14522,6 +14551,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     if kind == "fs_write" or kind == "fs_append" {
         if param_id == 0 or param_id == 1 { give back v4_ty_word }
     }
+    if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_type(kind, param_id) }
     -- Array tickets are ints; stored words are borrowed and copied in.
     if kind == "array_len" or kind == "array_release" or kind == "word_join" {
         if param_id == 0 { give back v4_ty_int }
@@ -14621,7 +14651,7 @@ task v4_ty_system_intrinsic_named_kind(ty_id: int, name: word) -> word {
 -- these roots that the program does not declare itself is named instead of
 -- typing as unknown and failing late in codegen.
 task v4_ty_system_builtin_root(root: word) -> bool {
-    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math"
+    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder"
 }
 
 task v4_ty_system_builtin_unsupported(ty_id: int, root: word, name: word) -> bool {
