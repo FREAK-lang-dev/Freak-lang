@@ -69,6 +69,13 @@ def examples() -> list[Path]:
     return sorted(path for path in EXAMPLES.glob("*.fk") if not path.name.startswith(DEFERRED_PREFIX))
 
 
+def root_mode(source: Path) -> str:
+    """The root mode an example builds in: bootstrap for the V3-shaped
+    scripts check_v4.py builds with --bootstrap-root, strict otherwise."""
+    bootstrap = {file_name for _, file_name, _, _, mode in checks.NATIVE_PARITY_BLOCKER_PROGRAMS if mode == "bootstrap"}
+    return "bootstrap" if source.name in bootstrap else "strict"
+
+
 def run_compiler(compiler: Path, source: Path, target: str, root_mode: str, check: bool) -> tuple[str, str]:
     """(diagnostic prefix, module text) of one compile; raises on failure."""
     command = [str(compiler), str(source.resolve()), target, "unwind", root_mode]
@@ -134,7 +141,7 @@ def main() -> int:
     def one(case: tuple[Path, str]) -> None:
         source, target = case
         try:
-            reports.append(f"{source.name} {target}: {round_trip(compiler, source, target)}")
+            reports.append(f"{source.name} {target}: {round_trip(compiler, source, target, root_mode(source))}")
         except Refused as exc:
             refused.append(str(exc))
         except RuntimeError as exc:
