@@ -13,7 +13,7 @@ compiler that ships as the bundled `freak v4` preview.
 
 ## 0.16.1 "Afterburner"
 
-Released 2026-12-05. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.16.1.md).
+Released 2026-12-06. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.16.1.md).
 
 ### Language and syntax
 
@@ -43,6 +43,11 @@ Released 2026-12-05. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 
 ### V4 / Project 00-Unit
 
+- V4 now folds `size_of<T>()` and `align_of<T>()` in root `fixed pilot`
+  constants, array lengths and repeat counts when every supported target gives
+  the same answer, and refuses a target-dependent one (anything holding a raw
+  pointer) by name. Native V4 programs can also read integer and `true`/`false`
+  root constants, which used to stop at code generation. ([#415](https://github.com/FREAK-lang-dev/Freak-lang/pull/415))
 - Owned and boxed `dyn Doctrine` values compile natively, and so do drops of
   discarded route and dyn-holding values and scalar projections out of
   word-owning call results. Other drop cases are still refused by name. ([#332](https://github.com/FREAK-lang-dev/Freak-lang/pull/332))
@@ -55,6 +60,7 @@ Released 2026-12-05. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
   and LLVM backends at every `--opt` level. Successful accesses cost one extra
   instruction and no allocations. Thanks to our primary human developer, whose
   report about untraceable failures in programs with several arrays started it. ([#353](https://github.com/FREAK-lang-dev/Freak-lang/pull/353))
+- Inside an oni, `http_server::next_request` now parks instead of blocking the thread, and several requests can be out at once, each answered from its own oni (akuma's hyakki mode relies on this). Finished oni stacks are reused instead of being unmapped. Going past the ~32,000 live-oni limit on Linux, or running off an oni's stack, now prints a message that says what happened. ([#398](https://github.com/FREAK-lang-dev/Freak-lang/pull/398))
 
 ### Standard library
 
@@ -69,6 +75,14 @@ Released 2026-12-05. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
   without a newline (stdout is flushed), for prompts and progress output. V3.5. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345))
 - The V3.5 TLS runtime uses Everest for X25519 and supports TLS 1.3 session
   ticket resumption with PSK and ephemeral key exchange. ([#344](https://github.com/FREAK-lang-dev/Freak-lang/pull/344))
+
+### New and stabilized APIs
+
+- `ui::draw_pixels(window, x, y, width, height, pixels)` (and `Canvas.draw_pixels`)
+  copies a block of RGBA bytes from a `ByteBuffer` into the window, clipped like
+  every other draw call. A package that paints its own antialiased frame can now
+  show it in a native window, a band at a time if it wants to stay small. V3.5,
+  Windows backend. ([#411](https://github.com/FREAK-lang-dev/Freak-lang/pull/411))
 
 ### Compilation targets and platform support
 
@@ -127,6 +141,20 @@ Released 2026-12-05. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 - Release archives ship `freak-lsp`, the native language server, in `v4/`.
   `freak lsp` starts it over stdio, so editors can use `["freak", "lsp"]` when
   `freak-lsp` itself is not on PATH. ([#355](https://github.com/FREAK-lang-dev/Freak-lang/pull/355))
+- `freak-lsp` clears out-of-date V3.5 checks after edits and tags diagnostics with
+  the editor’s document version. Live V4 diagnostics clear when their buffer
+  changes and rerun when typing in that buffer settles.
+  V3.5 parser reports include the suggested correction and a narrower source range. ([#401](https://github.com/FREAK-lang-dev/Freak-lang/pull/401))
+- `freak-lsp` now suggests typed fields and methods as you type after a dot on
+  a local, parameter, or string literal. Set `initializationOptions.languageVersion`
+  to `"v4"` to include preview completions such as `List.get` and named arguments.
+  Shipping V3.5 mode includes `word.trim`, `split` and `replace`, and scalar
+  `List.contains` and `join`. Partial member names narrow the suggestions. ([#402](https://github.com/FREAK-lang-dev/Freak-lang/pull/402))
+- `freak-lsp` shows parameter hints for ordinary task calls with matching
+  parentheses, including parameter types and borrow modes, the return type, and
+  the active argument as you type. ([#400](https://github.com/FREAK-lang-dev/Freak-lang/pull/400))
+- `freak lsp --version` reports the bundled language server's release version.
+  Editors can use it to discover the server and detect a mismatched installation. ([#393](https://github.com/FREAK-lang-dev/Freak-lang/pull/393))
 
 ### Performance
 
@@ -161,6 +189,7 @@ Released 2026-12-05. Announcement: [docs/releases/v0.16.1.md](docs/releases/v0.1
 - Registries must use https. Plain http still works for loopback hosts, or anywhere with `HANGAR_ALLOW_HTTP=1`. ([#356](https://github.com/FREAK-lang-dev/Freak-lang/pull/356))
 - A `{...}` body that reads like an expression but doesn't parse is now an error instead of literal text; write `\{` and `\}` for literal braces. Object-like text such as `{a: 1}` stays literal. ([#345](https://github.com/FREAK-lang-dev/Freak-lang/pull/345), [#171](https://github.com/FREAK-lang-dev/Freak-lang/issues/171), [#280](https://github.com/FREAK-lang-dev/Freak-lang/issues/280))
 - V3.5 requires the matching runtime with API marker `freak-v3-runtime-api-8`. ([#362](https://github.com/FREAK-lang-dev/Freak-lang/pull/362))
+- V3.5 requires the matching runtime with API marker `freak-v3-runtime-api-9`. ([#411](https://github.com/FREAK-lang-dev/Freak-lang/pull/411))
 
 ## 0.16.0 "Afterburner"
 
