@@ -17,11 +17,6 @@
     "suite/test_pipe": "V3.5 rejects 'say \"...\" + val' with an int operand (operator '+' does not accept word and int); Python-bootstrap-only coercion"
   },
   "expected_failures": {
-    "suite/03_string_interp": {
-      "lane": "no-row",
-      "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
-      "kind": "mir: say value has no supported display contract"
-    },
     "suite/07_math_stdlib": {
       "lane": "std",
       "row": "`std::fs`, `std::process`, `std::time`, `std::math`, `std::random`",
@@ -47,45 +42,20 @@
       "row": "no row: std::tls through V4 (tls_* tasks unknown)",
       "kind": "mir: unknown task: tls_handshake"
     },
-    "suite/test_arithmetic": {
-      "lane": "no-row",
-      "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
-      "kind": "mir: root pilot type is unknown"
-    },
-    "suite/test_comparison": {
-      "lane": "no-row",
-      "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
-      "kind": "mir: root pilot type is unknown"
-    },
     "suite/test_eventually": {
       "lane": "surface",
       "row": "`eventually`: decided (open decision 4, closed 2026-12-05)",
       "kind": "parse: eventually blocks are not supported by V4 yet"
-    },
-    "suite/test_impl": {
-      "lane": "no-row",
-      "row": "no row: bootstrap root pilot of shape type (root pilot type is not supported yet)",
-      "kind": "mir: root pilot type is not supported yet"
     },
     "suite/test_shapes": {
       "lane": "no-row",
       "row": "no row: bootstrap root pilot of shape type (root pilot type is not supported yet)",
       "kind": "mir: root pilot type is not supported yet"
     },
-    "suite/test_strings": {
-      "lane": "no-row",
-      "row": "no row: bootstrap root pilot with a non-literal initializer has no inferred type (root pilot type is unknown)",
-      "kind": "mir: root pilot type is unknown"
-    },
     "golden/04_words_stdlib": {
       "lane": "no-row",
       "row": "no row: std::string through V4 (no std prelude; string_* tasks unknown)",
       "kind": "mir: unknown task: string_reverse"
-    },
-    "golden/06_shape_interpolation": {
-      "lane": "no-row",
-      "row": "no row: Meiya rejects say recv.m() when m takes self by value (move while borrowed)",
-      "kind": "borrowck: Meiya refuses this move while the value is borrowed"
     }
   }
 }
