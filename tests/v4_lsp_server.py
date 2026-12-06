@@ -645,7 +645,9 @@ def run_compiler_checks(server: Path, compiler: Path) -> None:
         client.wait_notification("textDocument/publishDiagnostics")
         client.notify("textDocument/didSave", {"textDocument": {"uri": uri}})
         found = client.wait_notification("textDocument/publishDiagnostics")["params"]["diagnostics"]
-        check(len(found) == 1 and "help:" in found[0]["message"] and "identifier" in found[0]["message"],
+        suggestion = found[0]["message"].partition("\nhelp: ")[2] if len(found) == 1 else ""
+        # Older compilers ask for an identifier. Current V3.5 suggests a specific rename.
+        check("identifier" in suggestion or "done_" in suggestion,
               "parser diagnostics include the compiler's suggestion", found)
         check(found[0]["range"] == {"start": {"line": 1, "character": 20}, "end": {"line": 1, "character": 24}},
               "parser diagnostics underline the token after a non-BMP character", found[0])
