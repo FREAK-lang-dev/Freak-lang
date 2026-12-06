@@ -18,6 +18,16 @@ links it, which would be a difference.
 
 The runtime is compiled once, at -O2 as build_v4.py links it, so the two
 routes differ only in how the module became an object.
+
+With --sanitize the same comparison runs under AddressSanitizer and
+UndefinedBehaviorSanitizer: every function the module defines is marked
+sanitize_address (codegen emits no sanitizer attributes, and both Clang and
+the bridge instrument only marked functions), Clang compiles it with
+-fsanitize=address and the bridge runs AddressSanitizer's pass after its
+pipeline, the runtime is built with -fsanitize=address,undefined, and a
+sanitizer report from either program is a failure, not only a difference.
+UndefinedBehaviorSanitizer is a Clang front-end check, so it covers the
+runtime's C, not the module.
 """
 from __future__ import annotations
 
@@ -38,6 +48,36 @@ from freakc.v4_native_runtime import SOURCE_NAMES
 
 V4_ROOT = Path(__file__).resolve().parent
 WORK = checks.RUNTIME_BUILD_ROOT / "llvm_inprocess_gate"
+# Sanitized runs (--sanitize). Frame pointers keep reports readable; leaks
+# count, since V4 frees what it allocates; the first UB report ends the run.
+SANITIZE_COMPILE = ("-fsanitize=address,undefined", "-fno-omit-frame-pointer")
+SANITIZE_LINK = ("-fsanitize=address,undefined",)
+SANITIZE_ENV = {
+    "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=0",
+    "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
+}
+SANITIZER_REPORTS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "runtime error:")
+
+
+class Mode:
+    """Plain or sanitized; set once by main before any comparison."""
+    sanitize = False
+    work = WORK
+
+
+def sanitized_module(module: str) -> str:
+    """The module with sanitize_address on every function it defines.
+
+    Codegen ends each define line with its function attributes and " {"
+    (no personality, section or !dbg there), so the attribute goes in
+    front of the brace."""
+    lines = module.split("\n")
+    for index, line in enumerate(lines):
+        if line.startswith("define "):
+            if not line.endswith(" {"):
+                raise RuntimeError(f"define line does not end with its body brace: {line!r}")
+            lines[index] = line[:-2] + " sanitize_address {"
+    return "\n".join(lines)
 # The levels the release builds with (O0 debug, O2 default, O3 --opt=3).
 DEFAULT_LEVELS = ("0", "2", "3")
 # An example that calls C helpers keeps them next to it as <stem>_helpers.c.
@@ -56,14 +96,15 @@ def exe_name(stem: str) -> str:
 
 def runtime_objects(clang: str) -> list[Path]:
     """The V4 runtime as objects, built once at -O2 for both routes."""
-    out = WORK / "runtime"
+    out = Mode.work / "runtime"
     out.mkdir(parents=True, exist_ok=True)
     objects = []
     for name in SOURCE_NAMES:
         source = checks.RUNTIME_ROOT / name
         target = out / (Path(name).stem + ".o")
         built = checks.run_with_heartbeat(
-            [clang, "-w", "-O2", "-c", str(source), f"-I{checks.RUNTIME_ROOT}", "-o", str(target)],
+            [clang, "-w", "-O2", *(SANITIZE_COMPILE if Mode.sanitize else ()), "-c", str(source),
+             f"-I{checks.RUNTIME_ROOT}", "-o", str(target)],
             label=f"V4 runtime object {name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
             memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
         )
@@ -73,9 +114,26 @@ def runtime_objects(clang: str) -> list[Path]:
     return objects
 
 
+def check_sanitizer_link(clang: str) -> None:
+    """Fail early, and say why, when Clang cannot link sanitized programs
+    (on Debian and Ubuntu the runtimes are libclang-rt-<major>-dev); else
+    every program would only be "not linked"."""
+    out = Mode.work / "sanitizer-probe"
+    out.mkdir(parents=True, exist_ok=True)
+    source = out / "probe.c"
+    source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    linked = checks.run_with_heartbeat(
+        [clang, *SANITIZE_COMPILE, str(source), "-o", str(out / exe_name("probe"))],
+        label="sanitizer link probe", timeout_seconds=OBJECT_TIMEOUT_SECONDS, memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+    )
+    if linked.returncode != 0:
+        raise RuntimeError(f"Clang cannot link a sanitized program (are the sanitizer runtimes installed?):\n"
+                           f"{linked.stderr[-2000:]}")
+
+
 def link(clang: str, objects: list[Path], output: Path) -> subprocess.CompletedProcess[str]:
     return checks.run_with_heartbeat(
-        [clang, "-w", *(str(path) for path in objects), "-o", str(output),
+        [clang, "-w", *(SANITIZE_LINK if Mode.sanitize else ()), *(str(path) for path in objects), "-o", str(output),
          *checks.runtime_platform_final_link_args()],
         label=f"V4 link {output.name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
         memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
@@ -108,18 +166,18 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
         if refusal is None:
             raise
         raise Skipped(f"{source.name}: refused by codegen: {refusal.group(1)}") from exc
-    work = WORK / source.stem
+    work = Mode.work / source.stem
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     module_path = work / "module.ll"
-    module_path.write_bytes(module.encode("utf-8"))
+    module_path.write_bytes((sanitized_module(module) if Mode.sanitize else module).encode("utf-8"))
     extra: list[Path] = []
     helpers = source.with_name(source.stem + HELPERS_SUFFIX)
     if helpers.exists():
         helper_object = work / "helpers.o"
         built = checks.run_with_heartbeat(
-            [clang, "-w", "-O2", "-c", str(helpers), "-o", str(helper_object)],
+            [clang, "-w", "-O2", *(SANITIZE_COMPILE if Mode.sanitize else ()), "-c", str(helpers), "-o", str(helper_object)],
             label=f"helpers {helpers.name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
             memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
         )
@@ -130,14 +188,15 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
         text_object = work / f"text-O{level}.o"
         bridge_object = work / f"bridge-O{level}.o"
         made = checks.run_with_heartbeat(
-            [clang, f"--target={triple}", "-w", f"-O{level}", "-c", "-x", "ir", str(module_path), "-o", str(text_object)],
+            [clang, f"--target={triple}", "-w", f"-O{level}", *(("-fsanitize=address",) if Mode.sanitize else ()),
+             "-c", "-x", "ir", str(module_path), "-o", str(text_object)],
             label=f"text route {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
             memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
         )
         if made.returncode != 0:
             raise RuntimeError(f"{source.name} O{level}: Clang refused the module:\n{made.stderr[-2000:]}")
         made = checks.run_with_heartbeat(
-            [str(driver), str(module_path), triple, level, str(bridge_object)],
+            [str(driver), str(module_path), triple, level, str(bridge_object), *(("asan",) if Mode.sanitize else ())],
             label=f"in-process route {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
             memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
         )
@@ -153,6 +212,11 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
             which, failed = ("text", text_link) if text_link.returncode else ("in-process", bridge_link)
             raise RuntimeError(f"{source.name} O{level}: only the {which} route failed to link:\n{failed.stderr[-2000:]}")
         text_run, bridge_run = outcome(text_exe), outcome(bridge_exe)
+        if Mode.sanitize:
+            for route, run in (("text", text_run), ("in-process", bridge_run)):
+                report = next((marker for marker in SANITIZER_REPORTS if marker in run[2]), None)
+                if report is not None:
+                    raise RuntimeError(f"{source.name} O{level}: sanitizer report from the {route} route:\n{run[2][-3000:]}")
         if text_run != bridge_run:
             if text_run[0] != bridge_run[0]:
                 raise RuntimeError(f"{source.name} O{level}: exit status text {text_run[0]}, in-process {bridge_run[0]}")
@@ -160,7 +224,7 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
                 raise RuntimeError(f"{source.name} O{level}: {first_difference('stdout', text_run[1], bridge_run[1])}")
             raise RuntimeError(f"{source.name} O{level}: {first_difference('stderr', text_run[2], bridge_run[2])}")
     shutil.rmtree(work, ignore_errors=True)
-    return f"{source.name}: same at O{', O'.join(levels)}"
+    return f"{source.name}: same at O{', O'.join(levels)}{' (sanitized)' if Mode.sanitize else ''}"
 
 
 # Modules the in-process route must refuse, with the stage and bridge code
@@ -174,7 +238,7 @@ DRIVER_REFUSALS = (
 
 
 def check_driver_refusals(driver: Path, triple: str) -> None:
-    out = WORK / "refusals"
+    out = Mode.work / "refusals"
     out.mkdir(parents=True, exist_ok=True)
     for name, text, wanted in DRIVER_REFUSALS:
         module = out / "module.ll"
@@ -193,6 +257,8 @@ def main() -> int:
     parser.add_argument("--only", action="append", default=[], help="compare only this example (file name); repeatable")
     parser.add_argument("--llvm-root", type=Path, default=None,
                         help=f"an extracted LLVM release matching llvm.lock (or set {build_llvm_bridge.ROOT_ENV})")
+    parser.add_argument("--sanitize", action="store_true",
+                        help="compare under AddressSanitizer and UndefinedBehaviorSanitizer (Linux and macOS)")
     parser.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 1)))
     args = parser.parse_args()
     levels = tuple(level.strip() for level in args.levels.split(",") if level.strip())
@@ -201,12 +267,20 @@ def main() -> int:
     clang = shutil.which("clang")
     if clang is None:
         parser.error("clang is required")
+    if args.sanitize:
+        if sys.platform == "win32":
+            parser.error("--sanitize needs AddressSanitizer for the MinGW target, which this gate does not set up")
+        Mode.sanitize = True
+        Mode.work = WORK / "sanitized"
+        os.environ.update(SANITIZE_ENV)
     started = time.monotonic()
     triple = build_v4.host_target()
     try:
         root = build_llvm_bridge.resolve_root(args.llvm_root)
         driver = build_llvm_bridge.build_text_driver(clang, root, WORK / exe_name("freak_lb_text_driver"))
         compiler = build_v4.bootstrap(clang)
+        if Mode.sanitize:
+            check_sanitizer_link(clang)
         runtime = runtime_objects(clang)
         check_driver_refusals(driver, triple)
     except RuntimeError as exc:
@@ -238,8 +312,11 @@ def main() -> int:
     for failure in failures:
         print(f"llvm-inprocess-gate FAILED {failure}", file=sys.stderr)
     elapsed = time.monotonic() - started
-    print(f"llvm-inprocess-gate {triple}: {len(reports)} same, {len(skipped)} not compared, "
+    print(f"llvm-inprocess-gate {triple}{' sanitized' if Mode.sanitize else ''}: {len(reports)} same, {len(skipped)} not compared, "
           f"{len(failures)} failed, {elapsed:.0f} s")
+    if not reports and not failures:
+        print("llvm-inprocess-gate FAILED nothing was compared", file=sys.stderr)
+        return 1
     return 1 if failures else 0
 
 
