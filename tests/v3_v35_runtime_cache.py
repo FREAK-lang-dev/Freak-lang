@@ -209,8 +209,9 @@ class SourceControls(unittest.TestCase):
         self.assertIn("publish_temp_dir_checked(entry, root, key)", body)
 
     def test_declared_names_follow_actual_lexer_vocabulary(self) -> None:
-        lexer = task_source((ROOT / "src/compiler/v3/lexer.fk").read_text(), "lex_ident_token_type")
+        lexer = task_source((ROOT / "src/compiler/v3/lexer.fk").read_text(), "lex_ident_token_type_lower")
         reserved = set(re.findall(r'lower == "([a-z_]+)"', lexer))
+        self.assertTrue(reserved)
         code = re.sub(r'"(?:\\.|[^"\\])*"|--[^\n]*', " ", self.source)
         names = re.findall(r"\bpilot\s+(?:mut\s+)?([A-Za-z_][A-Za-z_0-9]*)", code)
         names += re.findall(r"\b([A-Za-z_][A-Za-z_0-9]*)\s*:\s*(?:int|bool|word|ByteBuffer)\b", code)

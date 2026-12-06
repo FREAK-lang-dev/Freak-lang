@@ -1466,7 +1466,8 @@ task tc_builtin_call_type(name: word) -> word {
         if name.starts_with("ffi::") { give back ffi_builtin_ret(name) }
         if not name.starts_with("fs::") { give back "" }
         if name == "fs::read" or name == "fs::list_dir" or name == "fs::result_word" or name == "fs::result_error" or name == "fs::result_entry" or name == "fs::sha256_bytes" { give back "word" }
-        if name == "fs::exists" or name == "fs::delete" or name == "fs::result_ok" or name == "fs::result_completed" or name == "fs::result_missing" { give back "bool" }
+        if name == "fs::exists" or name == "fs::delete" { give back "bool" }
+        if name == "fs::result_ok" or name == "fs::result_completed" or name == "fs::result_missing" { give back "bool" }
         if name == "fs::write" or name == "fs::append" or name == "fs::make_dir" or name == "fs::result_release" { give back "void" }
         if name == "fs::read_checked" { give back "CheckedReadResult" }
         if name == "fs::result_bytes" { give back "ByteBuffer" }
@@ -4168,6 +4169,8 @@ task tc_run_program() -> void {
         if error_count > 0 { give back }
     }
     tc_global_count = 0
+    tc_global_indexed_count = 0
+    tc_global_indexed_arr = 0
     tc_local_count = 0
     tc_current_task_name = ""
     tc_current_return_type = ""

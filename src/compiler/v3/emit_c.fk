@@ -900,61 +900,146 @@ task c_map_call(val: word) -> word {
         give back ""
     }
     pilot b0: int = val.byte_at(0)
-    if b0 == 102 {
+    if b0 == 102 { -- 'f'
         if val.starts_with("ffi::") and ffi_builtin_ret(val) != "" { give back "freak_ffi_" + val.substring(5, vlen - 5) }
         if val == "fs::read_checked" { give back "freak_fs_read_source_ticket" }
         if val.starts_with("fs::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
         give back ""
     }
-    if b0 == 112 {
-        if val.starts_with("process::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+    if b0 == 112 { -- 'p'
+        if val.starts_with("process::command_") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        if val == "process::platform_name" { give back "freak_process_platform_name" }
+        if val == "process::stdout_is_terminal" { give back "freak_process_stdout_is_terminal" }
+        if val == "process::platform_is_windows" { give back "freak_process_platform_is_windows" }
+        if val == "process::executable_path" { give back "freak_process_executable_path" }
+        if val == "process::exit" { give back "freak_process_exit" }
+        if val == "process::exec" { give back "freak_process_exec" }
+        if val == "process::exec_capture" { give back "freak_process_exec_capture" }
+        if val == "process::env" { give back "freak_process_env" }
+        if val == "process::set_env" { give back "freak_process_set_env" }
+        if val == "process::pid" { give back "freak_process_pid" }
+        if val == "process::arg" { give back "freak_process_arg" }
+        if val == "process::args_count" { give back "freak_process_args_count" }
+        if val == "process::input" { give back "freak_process_input" }
         give back ""
     }
-    if b0 == 119 {
-        if val.starts_with("word_builder::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+    if b0 == 119 { -- 'w'
+        if val == "word_builder::new" { give back "freak_word_builder_new" }
+        if val == "word_builder::with_capacity" { give back "freak_word_builder_with_capacity" }
+        if val == "word_builder::reserve" { give back "freak_word_builder_reserve" }
+        if val == "word_builder::capacity" { give back "freak_word_builder_capacity" }
+        if val == "word_builder::length" { give back "freak_word_builder_length" }
+        if val == "word_builder::clear" { give back "freak_word_builder_clear" }
+        if val == "word_builder::append" { give back "freak_word_builder_append" }
+        if val == "word_builder::append_char" { give back "freak_word_builder_append_char" }
+        if val == "word_builder::append_int" { give back "freak_word_builder_append_int" }
+        if val == "word_builder::finish" { give back "freak_word_builder_finish" }
+        if val == "word_builder::discard" { give back "freak_word_builder_discard" }
         give back ""
     }
-    if b0 == 66 {
+    if b0 == 66 { -- 'B'
         if val == "ByteBuffer::new" { give back "freak_byte_buffer_new" }
         if val == "ByteBuffer::with_capacity" { give back "freak_byte_buffer_with_capacity" }
         give back ""
     }
-    if b0 == 105 {
+    if b0 == 105 { -- 'i'
         if val == "io::write" { give back "freak_io_write" }
         if val == "io::write_err" { give back "freak_io_write_err" }
         if val == "io::say_err" { give back "freak_say_err" }
         give back ""
     }
-    if b0 == 116 {
+    if b0 == 116 { -- 't'
         if val == "time::sleep" { give back "freak_time_sleep" }
         if val == "time::now_ms" { give back "freak_time_now_ms" }
         if val == "time::monotonic_ns" { give back "freak_time_monotonic_ns" }
-        if val.starts_with("tcp::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        if val == "tcp::connect" { give back "freak_tcp_connect" }
+        if val == "tcp::send" { give back "freak_tcp_send" }
+        if val == "tcp::recv" { give back "freak_tcp_recv" }
+        if val == "tcp::recv_all" { give back "freak_tcp_recv_all" }
+        if val == "tcp::close" { give back "freak_tcp_close" }
+        if val == "tcp::socket_connect" { give back "freak_tcp_socket_connect" }
+        if val == "tcp::socket_listen" { give back "freak_tcp_socket_listen" }
+        if val == "tcp::socket_accept" { give back "freak_tcp_socket_accept" }
+        if val == "tcp::socket_status" { give back "freak_tcp_socket_status" }
+        if val == "tcp::socket_eof" { give back "freak_tcp_socket_eof" }
+        if val == "tcp::socket_local_port" { give back "freak_tcp_socket_local_port" }
+        if val == "tcp::socket_send" { give back "freak_tcp_socket_send" }
+        if val == "tcp::socket_send_all" { give back "freak_tcp_socket_send_all" }
+        if val == "tcp::socket_receive" { give back "freak_tcp_socket_receive" }
+        if val == "tcp::socket_set_timeout" { give back "freak_tcp_socket_set_timeout" }
+        if val == "tcp::socket_close" { give back "freak_tcp_socket_close" }
         give back ""
     }
-    if b0 == 109 {
-        if val.starts_with("math::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+    if b0 == 109 { -- 'm'
+        if val == "math::sqrt" { give back "freak_math_sqrt" }
+        if val == "math::pow" { give back "freak_math_pow" }
+        if val == "math::sin" { give back "freak_math_sin" }
+        if val == "math::cos" { give back "freak_math_cos" }
+        if val == "math::tan" { give back "freak_math_tan" }
+        if val == "math::floor" { give back "freak_math_floor" }
+        if val == "math::ceil" { give back "freak_math_ceil" }
         give back ""
     }
-    if b0 == 104 {
+    if b0 == 104 { -- 'h'
         if val.starts_with("http_server::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
         give back ""
     }
-    if b0 == 106 {
+    if b0 == 106 { -- 'j'
         if val.starts_with("json_document::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
         give back ""
     }
-    if b0 == 117 {
+    if b0 == 117 { -- 'u'
         if val == "ui::create_window" { give back "freak_ui_create_window_word" }
+        if val == "ui::destroy_window" { give back "freak_ui_destroy_window" }
+        if val == "ui::begin_frame" { give back "freak_ui_begin_frame" }
+        if val == "ui::set_clip" { give back "freak_ui_set_clip" }
+        if val == "ui::reset_clip" { give back "freak_ui_reset_clip" }
+        if val == "ui::draw_pixels" { give back "freak_ui_draw_pixels_buffer" }
+        if val == "ui::end_frame" { give back "freak_ui_end_frame" }
+        if val == "ui::poll_events" { give back "freak_ui_poll_events" }
+        if val == "ui::clear" { give back "freak_ui_clear" }
+        if val == "ui::event_kind" { give back "freak_ui_event_kind" }
+        if val == "ui::event_key" { give back "freak_ui_event_key" }
+        if val == "ui::event_pressed" { give back "freak_ui_event_pressed" }
+        if val == "ui::event_character" { give back "freak_ui_event_character" }
+        if val == "ui::event_mouse_x" { give back "freak_ui_event_mouse_x" }
+        if val == "ui::event_mouse_y" { give back "freak_ui_event_mouse_y" }
+        if val == "ui::event_button" { give back "freak_ui_event_button" }
+        if val == "ui::event_repeat" { give back "freak_ui_event_repeat" }
+        if val == "ui::event_scroll_dy" { give back "freak_ui_event_scroll_dy" }
+        if val == "ui::event_width" { give back "freak_ui_event_width" }
+        if val == "ui::event_height" { give back "freak_ui_event_height" }
+        if val == "ui::event_gained" { give back "freak_ui_event_gained" }
+        if val == "ui::get_width" { give back "freak_ui_get_width" }
+        if val == "ui::get_height" { give back "freak_ui_get_height" }
+        if val == "ui::fill_rect" { give back "freak_ui_fill_rect" }
+        if val == "ui::stroke_rect" { give back "freak_ui_stroke_rect" }
+        if val == "ui::fill_circle" { give back "freak_ui_fill_circle" }
+        if val == "ui::draw_line" { give back "freak_ui_draw_line" }
         if val == "ui::draw_text" { give back "freak_ui_draw_text_word" }
         if val == "ui::measure_text" { give back "freak_ui_measure_text_word" }
-        if val == "ui::draw_pixels" { give back "freak_ui_draw_pixels_buffer" }
-        if val.starts_with("ui::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
         give back ""
     }
-    if b0 == 111 {
+    if b0 == 111 { -- 'o'
+        if val == "oni::summon" { give back "freak_oni_summon" }
+        if val == "oni::resume" { give back "freak_oni_resume" }
+        if val == "oni::next_ready" { give back "freak_oni_next_ready" }
+        if val == "oni::suspend" { give back "freak_oni_suspend" }
+        if val == "oni::suspend_for" { give back "freak_oni_suspend_for" }
+        if val == "oni::wake" { give back "freak_oni_wake" }
+        if val == "oni::cancel" { give back "freak_oni_cancel" }
+        if val == "oni::cancelled" { give back "freak_oni_cancelled" }
+        if val == "oni::timed_out" { give back "freak_oni_timed_out" }
+        if val == "oni::current" { give back "freak_oni_current" }
+        if val == "oni::state" { give back "freak_oni_state" }
+        if val == "oni::returned" { give back "freak_oni_returned" }
+        if val == "oni::release" { give back "freak_oni_release" }
+        if val == "oni::curfew" { give back "freak_oni_curfew" }
+        if val == "oni::stack_kib" { give back "freak_oni_stack_kib" }
         if val == "oni::live" { give back "freak_oni_live_count" }
-        if val.starts_with("oni::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        if val == "oni::waiting" { give back "freak_oni_waiting" }
+        if val == "oni::ready_count" { give back "freak_oni_ready_count" }
+        if val == "oni::poll" { give back "freak_oni_poll" }
         give back ""
     }
     give back ""
@@ -1062,7 +1147,9 @@ task emit_c_string(val: word) -> void {
         emit("\")")
         give back
     }
-    pilot wb = word_builder::with_capacity(sslen + 24)
+    -- Wrapper `freak_word_lit("")` is 18 bytes; +6 bytes covers typical escape growth.
+    pilot c_string_lit_wrapper_pad = 24
+    pilot wb = word_builder::with_capacity(sslen + c_string_lit_wrapper_pad)
     word_builder::append(wb, "freak_word_lit(\"")
     pilot span_start = 0
     si = 0
@@ -1189,10 +1276,11 @@ task emt_raw_type_code(type_name: word) -> word {
     if type_name == "word" { give back "w" }
     if type_name == "bool" { give back "b" }
     if type_name == "void" { give back "v" }
-    if type_name == "num" or type_name == "float" { give back "d" }
+    if type_name == "num" { give back "d" }
     if type_name == "CheckedReadResult" { give back "r" }
     if tc_is_list(type_name) { give back "a:" + tc_list_element(type_name) }
     if is_shape_name(type_name) { give back "s:" + type_name }
+    if type_name == "float" { give back "d" }
     give back "i"
 }
 

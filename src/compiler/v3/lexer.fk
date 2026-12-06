@@ -112,27 +112,35 @@ task lex_hex_val_byte(b: int) -> int {
 
 task is_numeric(c: word) -> bool {
     if c.length() != 1 { give back false }
-    give back is_digit_byte(c.byte_at(0))
+    pilot b: int = c.byte_at(0)
+    give back b >= 48 and b <= 57 -- ASCII '0'..'9'
 }
 
 task is_hex_digit(c: word) -> bool {
     if c.length() != 1 { give back false }
-    give back lex_hex_val_byte(c.byte_at(0)) >= 0
+    pilot b: int = c.byte_at(0)
+    give back (b >= 48 and b <= 57) or (b >= 97 and b <= 102) or (b >= 65 and b <= 70) -- '0'..'9', 'a'..'f', 'A'..'F'
 }
 
 task is_alphabetic(c: word) -> bool {
     if c.length() != 1 { give back false }
-    give back is_alpha_byte(c.byte_at(0))
+    pilot b: int = c.byte_at(0)
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95 -- 'a'..'z', 'A'..'Z', '_'
 }
 
 task is_alnum_ext(c: word) -> bool {
     if c.length() != 1 { give back false }
-    give back is_alnum_byte(c.byte_at(0))
+    pilot b: int = c.byte_at(0)
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
 }
 
 task lex_digit_value(c: word) -> int {
     if c.length() != 1 { give back 0 - 1 }
-    give back lex_hex_val_byte(c.byte_at(0))
+    pilot b: int = c.byte_at(0)
+    if b >= 48 and b <= 57 { give back b - 48 }
+    if b >= 97 and b <= 102 { give back b - 87 }
+    if b >= 65 and b <= 70 { give back b - 55 }
+    give back 0 - 1
 }
 
 -- 0x / 0b integer literals (underscores allowed between digits). The token
@@ -278,90 +286,95 @@ task try_consume_same_line_word(target: word) -> bool {
 }
 
 task lex_ident_token_type_lower(lower: word) -> word {
+    -- Keyword length bounds derived from the table below: shortest keywords are
+    -- 2 bytes ("as", "if", "in", "no", "ok", "or") and longest is 15 bytes
+    -- ("deus_ex_machina"). Update lex_max_keyword_len if a longer keyword is added.
+    pilot lex_min_keyword_len = 2
+    pilot lex_max_keyword_len = 15
     pilot n = lower.length()
-    if n < 2 or n > 15 { give back TOK_IDENT }
+    if n < lex_min_keyword_len or n > lex_max_keyword_len { give back TOK_IDENT }
     pilot b0: int = lower.byte_at(0)
-    if b0 == 97 {
+    if b0 == 97 { -- 'a'
         if lower == "as" or lower == "and" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 98 {
+    if b0 == 98 { -- 'b'
         if lower == "break" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 99 {
+    if b0 == 99 { -- 'c'
         if lower == "copy" or lower == "check" or lower == "continue" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 100 {
+    if b0 == 100 { -- 'd'
         if lower == "done" or lower == "doctrine" or lower == "deus_ex_machina" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 101 {
+    if b0 == 101 { -- 'e'
         if lower == "err" or lower == "else" or lower == "each" or lower == "extern" or lower == "eventually" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 102 {
+    if b0 == 102 { -- 'f'
         if lower == "false" { give back TOK_BOOL }
         if lower == "for" or lower == "fixed" or lower == "foreshadow" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 103 {
+    if b0 == 103 { -- 'g'
         if lower == "got" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 104 {
+    if b0 == 104 { -- 'h'
         if lower == "hai" { give back TOK_BOOL }
         give back TOK_IDENT
     }
-    if b0 == 105 {
+    if b0 == 105 { -- 'i'
         if lower == "if" or lower == "in" or lower == "impl" or lower == "isekai" { give back TOK_KW }
         if lower == "iie" { give back TOK_BOOL }
         give back TOK_IDENT
     }
-    if b0 == 108 {
+    if b0 == 108 { -- 'l'
         if lower == "lend" or lower == "launch" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 109 {
+    if b0 == 109 { -- 'm'
         if lower == "mut" or lower == "max" or lower == "move" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 110 {
+    if b0 == 110 { -- 'n'
         if lower == "no" { give back TOK_BOOL }
         if lower == "not" or lower == "nobody" or lower == "nakama" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 111 {
+    if b0 == 111 { -- 'o'
         if lower == "or" or lower == "ok" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 112 {
+    if b0 == 112 { -- 'p'
         if lower == "pilot" or lower == "payoff" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 114 {
+    if b0 == 114 { -- 'r'
         if lower == "route" or lower == "repeat" or lower == "result" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 115 {
+    if b0 == 115 { -- 's'
         if lower == "say" or lower == "some" or lower == "shape" or lower == "sadly" or lower == "sessions" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 116 {
+    if b0 == 116 { -- 't'
         if lower == "true" { give back TOK_BOOL }
         if lower == "task" or lower == "times" or lower == "tsundere" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 117 {
+    if b0 == 117 { -- 'u'
         if lower == "use" or lower == "until" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 119 {
+    if b0 == 119 { -- 'w'
         if lower == "when" or lower == "while" { give back TOK_KW }
         give back TOK_IDENT
     }
-    if b0 == 121 {
+    if b0 == 121 { -- 'y'
         if lower == "yes" { give back TOK_BOOL }
         give back TOK_IDENT
     }
