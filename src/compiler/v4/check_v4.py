@@ -20329,7 +20329,7 @@ def check_v4_native_v35_additions() -> None:
     if built.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 rejected the native V3.5 additions program:\n{built.stdout}{built.stderr}")
     ran = run_with_heartbeat([str(executable)], label="V4 native V3.5 additions execute", timeout_seconds=10, memory_limit_mb=128)
-    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_V35_ADDITIONS_EXPECTED or NATIVE_V35_ADDITIONS_STDERR not in ran.stderr:
+    if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_V35_ADDITIONS_EXPECTED or ran.stderr.replace("\r\n", "\n") != NATIVE_V35_ADDITIONS_STDERR:
         raise RuntimeError(f"V4 native V3.5 additions printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
     rejections = check_v4_native_rejections(NATIVE_V35_ADDITIONS_REJECTED, "V3.5 additions")
     print(f"V4 native V3.5 additions: run=exact stderr=exact rejections={rejections}")
