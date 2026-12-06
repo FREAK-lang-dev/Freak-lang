@@ -347,7 +347,7 @@ inspect_distribution_tar() (
                 unsafe("archive compiler or Hangar entry")
             for (name in seen) {
                 parent = name
-                while (sub(/\/[^/]+$/, "", parent))
+                while (sub(/\/[^\/]+$/, "", parent))
                     if (parent in seen && seen[parent] != "d") unsafe("archive file used as directory: " parent)
             }
             if (alias) print "hangar-alias"
