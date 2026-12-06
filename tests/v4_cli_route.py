@@ -167,6 +167,30 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     assert [line.split()[0] for line in links()] == ["-O1"]
     checks.append("run --v4: program stdout and exit status, -- ends flags")
 
+    # The V3 optimization profile flags: --lto/--tlto (thin), --flto (full),
+    # --lto=MODE, +03 (-O3 with thin LTO) and --size-sections reach Clang as
+    # V3 passes them (LTO links with LLD, or Apple's ld on Darwin).
+    lto_linker = "-fuse-ld=ld" if sys.platform == "darwin" else "-fuse-ld=lld"
+    profiles = [
+        (("--lto",), ["-O2", "-flto=thin", lto_linker]),
+        (("--flto", "--opt=1"), ["-O1", "-flto", lto_linker]),
+        (("--lto=full",), ["-O2", "-flto", lto_linker]),
+        (("+03",), ["-O3", "-flto=thin", lto_linker]),
+        (("--lto=off", "--O3"), ["-O3"]),
+    ]
+    if sys.platform.startswith("linux"):
+        profiles.append((("--size-sections",), ["-O2", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"]))
+    link_flags = ("-flto", "-flto=thin", "-fuse-ld=ld", "-fuse-ld=lld", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections")
+    for flags, expected in profiles:
+        freak("build", "ok.fk", "--v4", *flags, "-o", "profile" + suffix)
+        ran = subprocess.run([str(work / ("profile" + suffix))], capture_output=True, timeout=60)
+        assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", (flags, ran)
+        argv = links()
+        assert len(argv) == 1, (flags, argv)
+        seen = [token for token in argv[0].split() if token.startswith("-O") or token in link_flags]
+        assert seen == expected, (flags, seen)
+    checks.append(f"{len(profiles)} V3 optimization profiles (--lto, --flto, --lto=MODE, +03, --size-sections) reach Clang; each program runs")
+
     # check: frontend only, no output written.
     result = freak("check", "ok.fk", "--v4")
     assert text(result.stdout) == "FREAK V4 preview: checked ok.fk\n", result
@@ -251,9 +275,16 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
 
     # Named refusals: nothing V3-only is silently ignored on the V4 route.
     refusals = (
-        (("build", "ok.fk", "--v4", "--lto"), "--lto is not available with --v4 yet"),
+        (("build", "ok.fk", "--v4", "--strict-borrow"), "--strict-borrow is not available with --v4 yet"),
         (("build", "ok.fk", "--v4", "--c"), "--c is not available with --v4 yet"),
         (("build", "ok.fk", "--v4", "--emit-llvm", "--opt=2"), "--emit-llvm writes the unoptimized V4 module"),
+        (("build", "ok.fk", "--v4", "--emit-llvm", "--lto"), "--emit-llvm writes the unoptimized V4 module"),
+        (("build", "ok.fk", "--v4", "+03", "--opt=2"), "+03 cannot be combined with --opt"),
+        (("build", "ok.fk", "--v4", "+03", "--lto=off"), "+03 cannot disable LTO"),
+        (("build", "ok.fk", "--v4", "--lto=fast"), "--lto must be thin, full, or off"),
+        (("build", "ok.fk", "--v4", "--lto", "--target=x86_64-w64-windows-gnu"), "LTO is not supported with --target; use --lto=off"),
+        (("build", "ok.fk", "--v4", "--size-sections", "--lto"), "--size-sections requires"),
+        (("check", "ok.fk", "--v4", "--lto"), "--lto is only valid for build and run"),
         (("run", "ok.fk", "--v4", "--emit-llvm"), "--emit-llvm is only valid for freak build --v4"),
         (("run", "ok.fk", "--v4", "--target=x86_64-w64-windows-gnu"), "freak run --v4 executes host programs only"),
         (("check", "ok.fk", "--v4", "-o", "x"), "--output is only valid for build and run"),
@@ -263,11 +294,81 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     for args, message in refusals:
         result = freak(*args, expect=1)
         assert message in text(result.stdout), (args, text(result.stdout))
-    foreign = next(triple for triple in NATIVE_TRIPLES if not (work / "ok.ll").read_text(encoding="utf-8").startswith(f'target triple = "{triple}"'))
-    result = freak("build", "ok.fk", "--v4", f"--target={foreign}", expect=1)
-    assert "native V4 builds link for the host target" in text(result.stdout), text(result.stdout)
-    checks.append(f"{len(refusals) + 1} named refusals")
+    checks.append(f"{len(refusals)} named refusals")
+    checks.append(cross_links(freak, links, work, clang, Path(env["FREAK_HOME"]) / "v4" / "runtime"))
     return {"status": "pass", "checks": checks}
+
+
+# Executable header for each native triple: magic bytes, then a check of the
+# machine field. ELF e_machine sits at offset 18 (EM_X86_64 62, EM_AARCH64
+# 183); PE starts with "MZ"; a 64-bit arm64 Mach-O is 0xfeedfacf, CPU_TYPE_ARM64.
+def binary_matches(triple: str, data: bytes) -> bool:
+    if triple.endswith("-linux-gnu"):
+        machine = {"x86_64": 62, "aarch64": 183}[triple.split("-")[0]]
+        return data[:4] == b"\x7fELF" and int.from_bytes(data[18:20], "little") == machine
+    if triple.endswith("-windows-gnu"):
+        return data[:2] == b"MZ"
+    return data[:4] == bytes.fromhex("cffaedfe") and int.from_bytes(data[4:8], "little") == 0x0100000C
+
+
+# User-mode emulators for running a cross-linked Linux program on another
+# Linux architecture, with the cross sysroot Debian/Ubuntu install for it.
+LINUX_EMULATORS = {
+    "aarch64-unknown-linux-gnu": ("qemu-aarch64", "/usr/aarch64-linux-gnu"),
+    "x86_64-unknown-linux-gnu": ("qemu-x86_64", "/usr/x86_64-linux-gnu"),
+}
+
+
+def cross_links(freak, links, work: Path, clang: str, runtime: Path) -> str:
+    """`freak build --v4 --target=T` links natively for every triple whose
+    toolchain the selected Clang has, exactly as V3 `freak build --target`
+    does. The probe decides whether one is installed: the bundled runtime's
+    C sources must compile for T (Windows needs a UCRT C library) and a C
+    program must link for T. With one, V4 must link a program for T (checked
+    by its header) and, where an emulator exists, run it; without one, V4
+    must fail with Clang's report and publish nothing."""
+    probe = work / "cross-probe.c"
+    probe.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    runtime_sources = sorted(str(path) for path in runtime.glob("*.c"))
+    assert runtime_sources, runtime
+    host = (work / "ok.ll").read_text(encoding="utf-8").split('"')[1]
+    linked: list[str] = []
+    executed: list[str] = []
+    missing: list[str] = []
+    for triple in NATIVE_TRIPLES:
+        suffix = ".exe" if triple.endswith("-windows-gnu") else ""
+        output = work / f"cross-{triple}{suffix}"
+        available = subprocess.run([clang, f"--target={triple}", "-w", "-fsyntax-only", "-I", str(runtime), *runtime_sources],
+                                   capture_output=True, timeout=300).returncode == 0
+        available = available and subprocess.run([clang, f"--target={triple}", "-w", str(probe), "-o", str(work / f"probe-{triple}{suffix}")],
+                                                  capture_output=True, timeout=120).returncode == 0
+        if not available:
+            result = freak("build", "ok.fk", "--v4", f"--target={triple}", "-o", output.name, expect=1)
+            assert "native Clang compile/link failed" in text(result.stdout), (triple, text(result.stdout))
+            assert not output.exists(), triple
+            links()
+            missing.append(triple)
+            continue
+        freak("build", "ok.fk", "--v4", f"--target={triple}", "-o", output.name)
+        argv = links()
+        assert len(argv) == 1 and f"--target={triple}" in argv[0].split(), (triple, argv)
+        assert ("-lws2_32" in argv[0].split()) == triple.endswith("-windows-gnu"), (triple, argv)
+        assert binary_matches(triple, output.read_bytes()), triple
+        linked.append(triple)
+        runner: list[str] = []
+        if triple == host:
+            runner = [str(output)]
+        elif triple in LINUX_EMULATORS and host.endswith("-linux-gnu"):
+            emulator, sysroot = LINUX_EMULATORS[triple]
+            if shutil.which(emulator) and Path(sysroot).is_dir():
+                runner = [emulator, "-L", sysroot, str(output)]
+        if runner:
+            ran = subprocess.run(runner, capture_output=True, timeout=120)
+            assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", (triple, ran)
+            executed.append(triple)
+    assert host in linked and host in executed, (host, linked, executed)
+    return (f"--target native links: linked {', '.join(linked)}; ran {', '.join(executed)}"
+            + (f"; no toolchain (named Clang failure) for {', '.join(missing)}" if missing else ""))
 
 
 def main() -> int:

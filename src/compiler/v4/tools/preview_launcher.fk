@@ -19,6 +19,10 @@ pilot mut preview_output_existing = false
 -- historical four-argument shape unless --bootstrap-root asks for V3 scripts.
 pilot mut preview_selected_target = preview_target
 pilot mut preview_opt = "0"
+-- Link-time options V3 `freak build` exposes: LTO mode (off, thin, full) and
+-- section garbage collection (--size-sections, native Linux only).
+pilot mut preview_lto = "off"
+pilot mut preview_size_sections = false
 pilot mut preview_root_mode = ""
 -- Diagnostic rendering reads the user's source once, only to quote it.
 pilot mut preview_source_text = ""
@@ -502,12 +506,37 @@ task preview_clang() -> word {
     give back executable
 }
 
+-- The selected target decides the link libraries and the program name: a
+-- cross build (--target other than the host) links for that triple with
+-- whatever sysroot the selected Clang finds for it, as V3 `freak build
+-- --target` does, and fails with Clang's own report when it finds none.
+task preview_target_windows() -> bool {
+    give back preview_selected_target.contains("-windows") or preview_selected_target.contains("-mingw")
+}
+
+task preview_program_name() -> word {
+    if preview_target_windows() { give back "program.exe" }
+    give back "program"
+}
+
 task preview_compile(stage_root: word) -> bool {
     pilot executable = preview_clang()
     if executable == "" { give back false }
     pilot command = process::command_new(executable)
     process::command_arg(command, "-O" + preview_opt)
-    process::command_arg(command, "--target=" + preview_target)
+    process::command_arg(command, "--target=" + preview_selected_target)
+    -- As V3 (cli_build_lto_args): thin is -flto=thin, full is -flto, linked
+    -- by Apple's ld on Darwin and by LLD everywhere else.
+    if preview_lto == "thin" { process::command_arg(command, "-flto=thin") }
+    if preview_lto == "full" { process::command_arg(command, "-flto") }
+    if preview_lto != "off" {
+        if preview_selected_target.contains("-apple-") { process::command_arg(command, "-fuse-ld=ld") } else { process::command_arg(command, "-fuse-ld=lld") }
+    }
+    if preview_size_sections {
+        process::command_arg(command, "-ffunction-sections")
+        process::command_arg(command, "-fdata-sections")
+        process::command_arg(command, "-Wl,--gc-sections")
+    }
     process::command_arg(command, preview_clang_path(preview_join(stage_root, "module.ll")))
     pilot mut index = 0
     pilot mut sources = 0
@@ -521,10 +550,9 @@ task preview_compile(stage_root: word) -> bool {
     }
     process::command_arg(command, "-I")
     process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime")))
-    if preview_windows() { process::command_arg(command, "-lws2_32") } else { process::command_arg(command, "-lm") }
+    if preview_target_windows() { process::command_arg(command, "-lws2_32") } else { process::command_arg(command, "-lm") }
     process::command_arg(command, "-o")
-    pilot mut program_name = "program"
-    if preview_windows() { program_name = "program.exe" }
+    pilot program_name = preview_program_name()
     process::command_arg(command, preview_clang_path(preview_join(stage_root, program_name)))
     if sources != 8 { process::command_release(command)
         give back preview_fail("private runtime does not declare eight native sources") }
@@ -561,10 +589,7 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
     if valid and build { valid = preview_copy_runtime(owned) }
     if valid and build { valid = preview_compile(stage_root) }
     pilot mut selected = "module.ll"
-    if build {
-        selected = "program"
-        if preview_windows() { selected = "program.exe" }
-    }
+    if build { selected = preview_program_name() }
     if valid {
         pilot published = fs::rename_relative_new_checked(owned, selected, parent, leaf)
         valid = fs::result_ok(published)
@@ -581,7 +606,7 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
 
 -- Trailing options after the fixed positions. Each may appear once.
 -- --opt=N is the Clang level for build; --target=TRIPLE selects the module
--- target (native linking stays host-only); --bootstrap-root admits V3-style
+-- and link target (cross links need a sysroot for it); --bootstrap-root admits V3-style
 -- root pilots and root statements for this one file.
 task preview_options(command: word, first: int) -> bool {
     pilot argc = process::args_count()
@@ -594,6 +619,10 @@ task preview_options(command: word, first: int) -> bool {
             preview_opt = option.substring(6, option.length() - 6)
             if preview_opt != "0" and preview_opt != "1" and preview_opt != "2" and preview_opt != "3" { give back false }
             opt_seen = true
+        } else if (option == "--lto=thin" or option == "--lto=full") and command == "build" and preview_lto == "off" {
+            preview_lto = option.substring(6, option.length() - 6)
+        } else if option == "--size-sections" and command == "build" and not preview_size_sections {
+            preview_size_sections = true
         } else if option.starts_with("--target=") and not target_seen {
             preview_selected_target = option.substring(9, option.length() - 9)
             if preview_selected_target == "" { give back false }
@@ -620,7 +649,7 @@ task preview_main() -> void {
         say "  freak-v4 --version"
         say "  freak-v4 check SOURCE.fk [--target=TRIPLE] [--bootstrap-root]"
         say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [--target=TRIPLE] [--bootstrap-root]"
-        say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--bootstrap-root]"
+        say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--lto=thin|full] [--size-sections] [--target=TRIPLE] [--bootstrap-root]"
         give back
     }
     pilot command = process::arg(1)
@@ -635,11 +664,6 @@ task preview_main() -> void {
     }
     if source != "" and not source.to_lower().ends_with(".fk") { valid = false }
     if not valid { say "FREAK V4 preview: invalid arguments; use --help"; process::exit(1) }
-    -- Native linking uses the host runtime and host link libraries only.
-    if command == "build" and preview_selected_target != preview_target {
-        say "FREAK V4 preview: native V4 builds link for the host target " + preview_target + " only; emit LLVM for " + preview_selected_target + " instead"
-        process::exit(1)
-    }
     -- A byte-verified bundle runs the engine frozen at the bootstrap.lock
     -- commit, which predates root modes and would ignore the extra argument.
     if preview_root_mode != "" and preview_locked_source == "byte-verified" {

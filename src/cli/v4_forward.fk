@@ -147,6 +147,9 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     pilot mut emit_llvm = false
     pilot mut bootstrap_root = false
     pilot mut manifest = ""
+    pilot mut lto = ""
+    pilot mut plus03 = false
+    pilot mut size_sections = false
     pilot mut program_arg_start = args_cnt
     pilot builds = subcmd == "build" or subcmd == "run"
     pilot mut index = flag_start
@@ -173,6 +176,21 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             if level != "0" and level != "1" and level != "2" and level != "3" { give back cli_v4_route_fail("--opt must be exactly 0, 1, 2, or 3") }
             if opt != "" and opt != level { give back cli_v4_route_fail("conflicting --opt flags") }
             opt = level
+        } else if flag == "--lto" or flag == "--tlto" or flag == "--flto" or flag.starts_with("--lto=") {
+            -- The V3 spellings: --lto and --tlto are thin, --flto is full.
+            if not builds { give back cli_v4_route_fail(flag + " is only valid for build and run") }
+            pilot mut mode = "thin"
+            if flag == "--flto" { mode = "full" }
+            if flag.starts_with("--lto=") { mode = cli_flag_value(flag, 6) }
+            if mode != "thin" and mode != "full" and mode != "off" { give back cli_v4_route_fail("--lto must be thin, full, or off") }
+            if lto != "" and lto != mode { give back cli_v4_route_fail("conflicting --lto flags") }
+            lto = mode
+        } else if flag == "+03" {
+            if not builds { give back cli_v4_route_fail("+03 is only valid for build and run") }
+            plus03 = true
+        } else if flag == "--size-sections" {
+            if not builds { give back cli_v4_route_fail("--size-sections is only valid for build and run") }
+            size_sections = true
         } else if flag.starts_with("--target=") {
             pilot requested = cli_flag_value(flag, 9)
             if requested == "" or not cli_cross_target_is_safe(requested) { give back cli_v4_route_fail("--target requires a safe target triple") }
@@ -192,7 +210,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         } else if source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
             source = flag
         } else if flag != "--v4" {
-            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --target=TRIPLE, --emit-llvm, --manifest-path=PATH and --bootstrap-root")
+            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, --target=TRIPLE, --emit-llvm, --manifest-path=PATH and --bootstrap-root")
         }
         index += 1
     }
@@ -205,7 +223,21 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         pilot dependencies = cli_v4_manifest_dependencies()
         if dependencies > 0 { give back cli_v4_route_fail("this project declares " + word_from_int(dependencies) + " package dependencies; Hangar packages are not loaded by V4 builds yet") }
     }
-    if emit_llvm and opt != "" { give back cli_v4_route_fail("--opt selects the native link; --emit-llvm writes the unoptimized V4 module") }
+    -- The V3 build profile rules (cli_parse_flags): +03 is -O3 with thin LTO.
+    if plus03 and opt != "" { give back cli_v4_route_fail("+03 cannot be combined with --opt") }
+    if plus03 and lto == "off" { give back cli_v4_route_fail("+03 cannot disable LTO") }
+    if plus03 {
+        opt = "3"
+        if lto == "" { lto = "thin" }
+    }
+    if lto == "" { lto = "off" }
+    if cross != "" and lto != "off" {
+        if plus03 { give back cli_v4_route_fail("+03 is not supported with --target") }
+        give back cli_v4_route_fail("LTO is not supported with --target; use --lto=off")
+    }
+    if size_sections and (process::platform_name() != "linux" or cross != "") { give back cli_v4_route_fail("--size-sections requires a native Linux build") }
+    if size_sections and lto != "off" { give back cli_v4_route_fail("--size-sections requires --lto=off") }
+    if emit_llvm and (opt != "" or lto != "off" or size_sections) { give back cli_v4_route_fail("--opt, --lto, +03 and --size-sections select the native link; --emit-llvm writes the unoptimized V4 module") }
     if subcmd == "run" and cross != "" { give back cli_v4_route_fail("freak run --v4 executes host programs only; use freak build --v4 --emit-llvm --target=" + cross) }
 
     pilot launcher = cli_v4_launcher()
@@ -234,6 +266,8 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         if not emit_llvm {
             if opt == "" { opt = CLI_V4_DEFAULT_OPT }
             process::command_arg(command, "--opt=" + opt)
+            if lto != "off" { process::command_arg(command, "--lto=" + lto) }
+            if size_sections { process::command_arg(command, "--size-sections") }
         }
     }
     if cross != "" { process::command_arg(command, "--target=" + cross) }
