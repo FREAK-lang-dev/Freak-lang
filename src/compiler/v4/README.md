@@ -1185,7 +1185,7 @@ fixture directory, granted `.` and its absolute path), and a C probe linked agai
 environment, clock, entropy and file behaviour; `indirect_calls` and
 `literal_say` are pinned fences (ssize_t callbacks, runtime helpers declared
 as `c_isize`), and nine compile-only programs pin the function pointer, user alias, raw pointee, shape field, layout query (`size_of`/`align_of` of `c_size`/`c_isize` and of a shape holding one) and duplicate `@link_name` (`c_isize` vs `c_size`, one symbol) fences; a pinned output line covers the one
-right difference, `size_of` of a pointer in `raw_alloc_native`. The layout and ABI oracles ask Clang about wasm32 on every
+right difference, `size_of` of a pointer in `raw_alloc_native`. The lane also holds the W8 size budget: `hello_world.wasm` must stay within 16 KB. The layout and ABI oracles ask Clang about wasm32 on every
 host whose Clang has the WebAssembly backend (all but Apple's).
 
 ### Persisted interpolation checkpoint (W3)

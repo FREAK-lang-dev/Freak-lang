@@ -631,7 +631,7 @@ Milestone 2, gated on tier 4 std, V4 Hangar loading and kamishibai on V4:
 - [ ] **L** W5 JS bridge: `extern [js]` imports, `@export`, pointer-sized aliases with a target-width carrier in the C call plan and callbacks
 - [ ] **L** W6 kaze (client-side kamishibai)
 - [ ] **L** W7 musubi (hybrid server plus client)
-- [ ] **S** W8 size budget gate: hello 16 KB, kaze counter 100 KB raw / 40 KB brotli
+- [ ] **S** W8 size budget gate: hello 16 KB, kaze counter 100 KB raw / 40 KB brotli. Hello half done: the "V4 wasm" lane fails when `hello_world.wasm` passes 16 KB (6 KB today, `WASM_SIZE_BUDGETS` in `tests/v4_wasm_parity.py`). Left: the kaze counter budget, once kaze exists.
 
 ## Tier 1: programs that compute and print
 
