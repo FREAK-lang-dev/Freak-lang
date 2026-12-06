@@ -12428,8 +12428,11 @@ task v4_mir_isekai_list_has(names: word, name: word) -> bool {
 -- Move each brought-back body local into a new local of the enclosing scope,
 -- declared at its name in the bringing back list.
 -- A brought-back value outlives the isekai body, so it may not hold a loan:
--- the storage it lends could be a body local that drops at the brace.
+-- the storage it lends could be a body local that drops at the brace. A
+-- closure type does not spell its captures, so any closure (alone or inside
+-- an aggregate) counts as holding one until captures are checked by origin.
 task v4_mir_isekai_export_holds_loan(mir_id: int, ty: word) -> bool {
+    if ty.contains("closure[") { give back true }
     pilot storage_kind = v4_ty_type_lend_storage_class(v4_mir_ty_id(mir_id), ty)
     give back v4_ty_lend_storage_class_is_incomplete(storage_kind) or v4_ty_lend_storage_class_confirms_lend(storage_kind)
 }
