@@ -122,10 +122,19 @@ A block whose condition doesn't match the build target (including
 `--target=` cross builds) is skipped. `target_arch = "x86_64"` /
 `"aarch64"` works the same way.
 
+## In a Hangar project
+
+A project's own entry and modules may declare extern blocks, so an app built
+inside a project (`freak build src/main.fk` next to `hangar.toml`) can call C.
+A package used as a dependency may not: the build refuses its extern blocks
+with "extern declarations are unsupported in package modules", because two
+packages could bind the same C symbol. Wrap C calls in the app and pass plain
+FREAK values to your packages.
+
 ## Not yet (V4)
 
 Variadic functions (`printf`), callbacks into FREAK, `@layout(C)` shapes
 passed by value, calling conventions other than the platform C one,
 `trust me` gating of pointer helpers, checked narrowing of out-of-range
-integers, and extern declarations inside Hangar package modules all arrive
+integers, and extern declarations inside Hangar dependencies all arrive
 with the V4 compiler.
