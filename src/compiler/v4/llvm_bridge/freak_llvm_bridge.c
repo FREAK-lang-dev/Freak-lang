@@ -1133,6 +1133,23 @@ int64_t freak_lb_optimize(int64_t session, int64_t level) {
     return freak_lb_verify(session);
 }
 
+int64_t freak_lb_instrument(int64_t session, int64_t sanitizer) {
+    SESSION(session);
+    if (sanitizer != FREAK_LB_ASAN) return fail(s, FREAK_LB_E_ARGUMENT, "unknown sanitizer", NULL);
+    int64_t verified = freak_lb_verify(session);
+    if (verified) return verified;
+    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    LLVMErrorRef error = LLVMRunPasses(s->module, "asan", s->machine, options);
+    LLVMDisposePassBuilderOptions(options);
+    if (error) {
+        char* message = LLVMGetErrorMessage(error);
+        int64_t code = fail(s, FREAK_LB_E_PASSES, "sanitizer pass failed", message);
+        LLVMDisposeErrorMessage(message);
+        return code;
+    }
+    return freak_lb_verify(session);
+}
+
 int64_t freak_lb_emit(int64_t session, int64_t format, const char* path, size_t path_len) {
     SESSION(session);
     if (path_len == 0 || memchr(path, 0, path_len)) return fail(s, FREAK_LB_E_ARGUMENT, "output path is empty or holds a NUL byte", NULL);

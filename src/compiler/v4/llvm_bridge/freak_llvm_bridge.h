@@ -215,5 +215,12 @@ int64_t freak_lb_verify(int64_t session);
 enum { FREAK_LB_OPT_S = 4, FREAK_LB_OPT_Z = 5 };
 int64_t freak_lb_optimize(int64_t session, int64_t level);
 int64_t freak_lb_emit(int64_t session, int64_t format, const char* path, size_t path_len);
+/* Sanitizer instrumentation, run after freak_lb_optimize as Clang runs it
+   at the end of its pipeline. FREAK_LB_ASAN runs AddressSanitizer's module
+   pass, which instruments only functions carrying sanitize_address (Clang
+   instruments a .ll the same way); the program must then be linked with
+   -fsanitize=address. */
+enum { FREAK_LB_ASAN = 1 };
+int64_t freak_lb_instrument(int64_t session, int64_t sanitizer);
 
 #endif
