@@ -61,8 +61,12 @@ task cli_runtime_cache_release() -> void {
 }
 
 task cli_runtime_cache_hash_file(path: word, hash_tool: word, use_shasum: bool) -> word {
-    -- Large compiler support images are streamed by the platform hash tool;
+    -- Files up to the runtime's 64 MiB read bound hash in process (one
+    -- certutil per DLL was the slow part on Windows). Larger compiler
+    -- support images are streamed by the platform hash tool;
     -- dependency/snapshot/object reads below retain explicit byte bounds.
+    pilot local = cli_run_file_sha256_in_process(path)
+    if local != "" { give back local }
     if cli_is_windows() { give back cli_run_windows_file_sha256(path) }
     if hash_tool == "" { give back "" }
     pilot command = process::command_new(hash_tool)
