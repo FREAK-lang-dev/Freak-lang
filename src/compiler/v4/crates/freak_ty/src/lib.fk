@@ -8476,37 +8476,39 @@ task v4_ty_validate_const_array_item(ty_id: int, sig_id: int, stream_id: int, it
 
 -- The elements of the array literal opening at open_tok, each checked by
 -- v4_ty_validate_const_array_item, then their count against the declared
--- length. Reports the first problem and gives back false.
+-- length. Elements split as constant validation splits them (generic
+-- argument commas stay inside their element); a repeat literal [x; N]
+-- checks x once and N, when it is a plain number. Reports the first
+-- problem and gives back false.
 task v4_ty_validate_const_array_items(ty_id: int, sig_id: int, stream_id: int, open_tok: int, end_limit: int, const_name: word, declared_ty: word, depth: int) -> bool {
     if depth > v4_ty_lend_storage_depth_limit { give back true }
+    pilot close_tok = v4_ty_find_matching_square(stream_id, open_tok, end_limit)
+    if close_tok < 0 { give back true }
     pilot declared_element = v4_ty_fixed_array_element_type(declared_ty)
-    pilot nest = 0
-    pilot count = 0
-    pilot item_start = 0 - 1
-    pilot close_tok = end_limit
-    pilot idx = open_tok + 1
-    repeat until idx >= close_tok {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot text = v4_lex_token_syntax_value(stream_id, idx)
-            pilot closer: bool = text == "]" or text == ")" or text == "}"
-            if nest == 0 and (text == "," or closer) {
-                if item_start >= 0 {
-                    count += 1
-                    if not v4_ty_validate_const_array_item(ty_id, sig_id, stream_id, item_start, idx, const_name, declared_element, count, depth) { give back false }
-                }
-                item_start = 0 - 1
-                if closer { close_tok = idx }
-            } else {
-                if item_start < 0 { item_start = idx }
-                if text == "[" or text == "(" or text == "{" { nest += 1 }
-                if closer { nest = nest - 1 }
-            }
-        }
-        idx += 1
-    }
     pilot expected_length = v4_ty_fixed_array_length_normalized_text(ty_id, declared_ty)
-    if expected_length != v4_ty_unknown and word_from_int(count) != expected_length {
-        v4_ty_add_error_diag(ty_id, v4_ty_span_from_tokens(stream_id, open_tok, close_tok + 1), "array length mismatch", declared_ty + " expects " + expected_length + " elements but got " + word_from_int(count))
+    pilot count_text = ""
+    pilot repeat_token = v4_ty_find_top_level_token(stream_id, open_tok + 1, close_tok, ";")
+    if repeat_token >= 0 {
+        if not v4_ty_validate_const_array_item(ty_id, sig_id, stream_id, v4_ty_skip_trivia(stream_id, open_tok + 1), repeat_token, const_name, declared_element, 1, depth) { give back false }
+        pilot count_token = v4_ty_skip_trivia(stream_id, repeat_token + 1)
+        if count_token >= close_tok or v4_ty_skip_trivia(stream_id, count_token + 1) != close_tok or v4_lex_token_type(stream_id, count_token) != v4_tok_int { give back true }
+        count_text = v4_lex_token_syntax_value(stream_id, count_token)
+    } else {
+        pilot count = 0
+        pilot item_start = v4_ty_skip_trivia(stream_id, open_tok + 1)
+        repeat until item_start >= close_tok {
+            pilot item_end = v4_ty_find_top_level_token(stream_id, item_start, close_tok, ",")
+            if item_end < 0 { item_end = close_tok }
+            if item_end > item_start {
+                count += 1
+                if not v4_ty_validate_const_array_item(ty_id, sig_id, stream_id, item_start, item_end, const_name, declared_element, count, depth) { give back false }
+            }
+            if item_end >= close_tok { item_start = close_tok } else { item_start = v4_ty_skip_trivia(stream_id, item_end + 1) }
+        }
+        count_text = word_from_int(count)
+    }
+    if expected_length != v4_ty_unknown and count_text != expected_length {
+        v4_ty_add_error_diag(ty_id, v4_ty_span_from_tokens(stream_id, open_tok, close_tok + 1), "array length mismatch", declared_ty + " expects " + expected_length + " elements but got " + count_text)
         give back false
     }
     give back true
