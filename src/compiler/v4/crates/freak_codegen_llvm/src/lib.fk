@@ -11659,9 +11659,11 @@ pilot v4_codegen_llvm_mod_pos = 0
 -- The module the last round trip read (-1 when it could not).
 pilot v4_codegen_llvm_mod_last = 0 - 1
 
--- What a function's local name stands for in the locals map (map 1).
-pilot v4_codegen_llvm_mod_local_value = 0
-pilot v4_codegen_llvm_mod_local_label = 1
+-- What a function's local name stands for in the locals map (map 1): a
+-- value maps to its type id (0 or more); a block label, and a result whose
+-- type the check does not derive, to these markers. Absent is -1.
+pilot v4_codegen_llvm_mod_local_label = 0 - 2
+pilot v4_codegen_llvm_mod_local_untyped = 0 - 3
 
 -- What a non-function entry of the symbols map (map 0) stands for; a
 -- function maps to its id (0 or more).
@@ -12907,6 +12909,57 @@ task v4_codegen_llvm_mod_next_global_ref(value: word, start: int) -> int {
     give back at
 }
 
+-- The type of an instruction's result, or v4_codegen_llvm_mod_local_untyped
+-- where the check does not derive it (a vector comparison, an extractvalue
+-- index it cannot follow).
+task v4_codegen_llvm_mod_result_type(inst: int) -> int {
+    pilot op: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_op, inst)
+    pilot ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_ty, inst)
+    pilot first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_op_start, inst)
+    pilot result_ty = v4_codegen_llvm_mod_local_untyped
+    if op == "icmp" or op == "fcmp" {
+        if v4_codegen_llvm_mod_type_kind(ty) != "vector" { result_ty = v4_codegen_llvm_mod_type("i1") }
+    } else if v4_codegen_llvm_mod_in_set(v4_codegen_llvm_mod_cast_ops, op) {
+        result_ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_in_ty2, inst)
+    } else if op == "alloca" or op == "getelementptr" {
+        result_ty = v4_codegen_llvm_mod_type("ptr")
+    } else if op == "select" {
+        result_ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, first + 1)
+    } else if op == "freeze" {
+        result_ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, first)
+    } else if op == "extractvalue" {
+        -- Follow the indices ("0" or "1, 0") through the aggregate's members.
+        result_ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, first)
+        pilot indices: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_extra, inst)
+        pilot start = 0
+        repeat until start >= indices.length() or result_ty < 0 {
+            pilot stop = v4_index_of_from(indices, ",", start)
+            if stop < 0 { stop = indices.length() }
+            if start < stop and indices.char_at(start) == " " { start += 1 }
+            pilot step = v4_slice(indices, start, stop)
+            if not v4_codegen_llvm_mod_is_digits(step) {
+                result_ty = v4_codegen_llvm_mod_local_untyped
+            } else {
+                pilot kind = v4_codegen_llvm_mod_type_kind(result_ty)
+                if kind == "array" or kind == "vector" {
+                    result_ty = v4_codegen_llvm_mod_type_part(result_ty, 0)
+                } else if kind == "struct" or kind == "packed" {
+                    result_ty = v4_codegen_llvm_mod_type_part(result_ty, word_to_int(step))
+                } else {
+                    result_ty = v4_codegen_llvm_mod_local_untyped
+                }
+            }
+            start = stop + 1
+        }
+        if result_ty == 0 - 1 { result_ty = v4_codegen_llvm_mod_local_untyped }
+    } else if ty >= 0 {
+        -- call, load, phi, insertvalue, the arithmetic operators and fneg
+        -- produce the instruction's own type.
+        result_ty = ty
+    }
+    give back result_ty
+}
+
 -- Every named type inside ty (as itself, a struct member or an array or
 -- vector element) is defined by the module: map 0 holds "%Name" for each
 -- definition. Pointers are opaque, so no named type hides behind one.
@@ -13011,7 +13064,7 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
     pilot param_first = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_start, fn)
     pilot params = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_fn_param_count, fn)
     -- Parameters, results and labels (as %label) share one namespace. A
-    -- value maps to v4_codegen_llvm_mod_local_value, a block label to
+    -- value maps to its type, a block label to
     -- v4_codegen_llvm_mod_local_label.
     pilot locals = v4_codegen_llvm_mod_locals
     pilot label_ty = v4_codegen_llvm_mod_type("label")
@@ -13020,7 +13073,7 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
     repeat until i >= params {
         pilot param: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_pa_name, param_first + i)
         if param == "" { give back "function " + name + " has an unnamed parameter" }
-        if not v4_codegen_llvm_mod_map_add(locals, param, v4_codegen_llvm_mod_local_value) { give back "function " + name + " defines " + param + " twice" }
+        if not v4_codegen_llvm_mod_map_add(locals, param, v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_pa_ty, param_first + i)) { give back "function " + name + " defines " + param + " twice" }
         i += 1
     }
     pilot block = block_first
@@ -13034,7 +13087,7 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
         pilot inst = first
         repeat until inst >= first + count {
             pilot result_name: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_result, inst)
-            if result_name != "" and not v4_codegen_llvm_mod_map_add(locals, result_name, v4_codegen_llvm_mod_local_value) { give back where + " defines " + result_name + " twice" }
+            if result_name != "" and not v4_codegen_llvm_mod_map_add(locals, result_name, v4_codegen_llvm_mod_result_type(inst)) { give back where + " defines " + result_name + " twice" }
             pilot terminator: bool = v4_codegen_llvm_mod_is_terminator(v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_in_op, inst))
             if terminator and inst != first + count - 1 { give back where + " has a terminator before its end" }
             if not terminator and inst == first + count - 1 { give back where + " does not end with a terminator" }
@@ -13059,10 +13112,14 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
             pilot value: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_op_val, operand)
             if value.starts_with("%") {
                 pilot local_kind = v4_codegen_llvm_mod_map_get(locals, value)
-                if local_kind < 0 { give back where + " uses undefined " + value }
-                pilot as_label: bool = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, operand) == label_ty
+                if local_kind == 0 - 1 { give back where + " uses undefined " + value }
+                pilot use_ty = v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, operand)
+                pilot as_label: bool = use_ty == label_ty
                 if as_label and local_kind != v4_codegen_llvm_mod_local_label { give back where + " uses value " + value + " as a label" }
                 if not as_label and local_kind == v4_codegen_llvm_mod_local_label { give back where + " uses label " + value + " as a value" }
+                if local_kind >= 0 and use_ty >= 0 and local_kind != use_ty {
+                    give back where + " uses " + value + " as " + v4_codegen_llvm_mod_type_text(use_ty) + " but it is " + v4_codegen_llvm_mod_type_text(local_kind)
+                }
             }
             if value.contains("@") {
                 pilot problem = v4_codegen_llvm_mod_check_global_refs(where, value)

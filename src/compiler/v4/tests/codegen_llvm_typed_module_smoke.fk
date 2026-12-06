@@ -95,6 +95,9 @@ task v4_typed_module_run() -> void {
     if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 %missing\n", "uses undefined %missing") { refused += 1 }
     if v4_typed_module_refuses("yes:\n  br label %join\n", "yes:\n  br label %a\n", "uses value %a as a label") { refused += 1 }
     if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 %yes\n", "uses label %yes as a value") { refused += 1 }
+    if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 %c\n", "uses %c as i64 but it is i1") { refused += 1 }
+    if v4_typed_module_refuses("  ret i32 %t\n", "  ret i32 %e\n", "uses %e as i32 but it is i1") { refused += 1 }
+    if v4_typed_module_refuses("@pick(i1 true, i64 %w, i64 7)", "@pick(i1 true, i64 %x, i64 %f)", "uses %f as i64 but it is ptr") { refused += 1 }
     if v4_typed_module_refuses("label %join\nno:", "label %nowhere\nno:", "uses undefined %nowhere") { refused += 1 }
     if v4_typed_module_refuses("ptrtoint (ptr @.str.0 to i64)", "ptrtoint (ptr @.str.9 to i64)", "uses undefined @.str.9") { refused += 1 }
     if v4_typed_module_refuses("%w = call i64 @freak_v4_word_len(i64 %n)", "%w = call i32 @freak_v4_word_len(i64 %n)", "expecting i32 but it returns i64") { refused += 1 }
