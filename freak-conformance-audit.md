@@ -786,10 +786,10 @@ completion remain open.
 
 | Contract | Status | Verdict | Notes |
 |---|---|---|---|
-| `PLUS ULTRA emotion` (b * (1+e²)) | ⚠️ | 📖 V4 | parsed in tests/anime.fk; codegen unclear |
-| `NAKAMA power` synergy | ⚠️ | 📖 V4 | similar |
-| `FINAL FORM` squaring with build-time pause | ⚠️ | 📖 V4 | parsed; no pause |
-| `TSUNDERE` inverter | ⚠️ | 📖 V4 | parsed |
+| `PLUS ULTRA emotion` (b * (1+e²)) | ⚠️ | 📖 V4 | V4 lowers `a * (1 + b * b)` at `+` precedence, left to right; `int`/`num` of one type; refuses operands that call anything (read twice); gate `check_v4_native_anime_operators` |
+| `NAKAMA power` synergy | ⚠️ | 📖 V4 | V4 lowers `a + b + a * b * 0.1` (`int`: `a * b / 10`) at `+` precedence; same operand rules as `PLUS ULTRA` |
+| `FINAL FORM` squaring with build-time pause | ⚠️ | 📖 V4 | V4 lowers postfix `x * x` and prints "...FINAL FORM activating. Please stand by." once per module; the 5-second pause is not taken |
+| `TSUNDERE` inverter | ⚠️ | 📖 V4 | V4 lowers postfix `not x` for `bool` and `-x` for `int`/`num`; `examples/anime_operators_native.fk` |
 
 #### §5.5 deus_ex_machina
 
@@ -890,7 +890,7 @@ completion remain open.
 | All core keywords lexed | ✅ | ✅ |
 | Multi-word keywords (`give back`, `for each`, `training arc`, `trust me`, `for science`, `repeat until`, etc.) | ✅ | ✅ |
 | Keyword casing and canonical token values | ⚠️ | 📖 V4 — the currently implemented V4 vocabulary requires exact lowercase ordinary keywords without claiming shipping-V3 parity or pre-reserving destination-only words; a table-driven smoke covers `task` acceptance, `Task`/`TASK` recovery, `Pilot`/`Some`/`SOME` identifier preservation, adjacent identifiers, snapshot values, and uppercase-only `NAKAMA`/`TSUNDERE` cases |
-| Multi-word operators (`PLUS ULTRA`, `FINAL FORM`, `NAKAMA`, `TSUNDERE`) | ⚠️ | 📖 V4 (parsed in lexer? need to verify in v3) |
+| Multi-word operators (`PLUS ULTRA`, `FINAL FORM`, `NAKAMA`, `TSUNDERE`) | ⚠️ | 📖 V4 — V4 lexes each word separately and MIR Build joins the uppercase pairs on one line; mixed-case phrase matching is not done |
 | `--` line comment | ✅ | ✅ |
 | `done` block delimiter | ⚠️ | ✅ V4 | V4 lexes a line-start `done` as `}` and opens brace-less header blocks; V3.5 does not (`check_v4_native_done_blocks`) |
 | `\|\|` xm3 branch separator | ❌ | 📖 V4 (lexer treats as logical OR; xm3 not parsed) |
