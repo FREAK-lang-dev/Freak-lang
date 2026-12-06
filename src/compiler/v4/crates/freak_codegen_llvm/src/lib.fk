@@ -11909,3 +11909,405 @@ task v4_codegen_llvm_mod_ends_with(text: word, suffix: word) -> bool {
     give back v4_slice(text, text.length() - suffix.length(), text.length()) == suffix
 }
 
+-- ---- types ----
+
+task v4_codegen_llvm_mod_type_find(text: word) -> int {
+    pilot slots = v4_codegen_llvm_mod_col(v4_codegen_llvm_mod_c_ty_slots)
+    pilot capacity = array_len(slots)
+    pilot bucket = v4_codegen_llvm_mod_bucket(text, capacity)
+    pilot visited = 0
+    repeat until visited >= capacity {
+        pilot entry = word_to_int(array_get(slots, bucket)) - 1
+        if entry < 0 { give back 0 - 1 }
+        if v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_ty_text, entry) == text { give back entry }
+        bucket = (bucket + 1) % capacity
+        visited += 1
+    }
+    give back 0 - 1
+}
+
+task v4_codegen_llvm_mod_type_slot_put(id: int) -> void {
+    pilot slots = v4_codegen_llvm_mod_col(v4_codegen_llvm_mod_c_ty_slots)
+    pilot capacity = array_len(slots)
+    pilot bucket = v4_codegen_llvm_mod_bucket(v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_ty_text, id), capacity)
+    pilot placed: bool = false
+    repeat until placed {
+        if word_to_int(array_get(slots, bucket)) == 0 {
+            array_set(slots, bucket, word_from_int(id + 1))
+            placed = true
+        } else { bucket = (bucket + 1) % capacity }
+    }
+}
+
+task v4_codegen_llvm_mod_type_index_grow() -> void {
+    pilot slots = v4_codegen_llvm_mod_col(v4_codegen_llvm_mod_c_ty_slots)
+    pilot capacity = array_len(slots)
+    pilot slot = 0
+    repeat until slot >= capacity {
+        array_set(slots, slot, "0")
+        array_push(slots, "0")
+        slot += 1
+    }
+    pilot id = 0
+    repeat until id >= v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_ty_text) {
+        v4_codegen_llvm_mod_type_slot_put(id)
+        id += 1
+    }
+}
+
+task v4_codegen_llvm_mod_is_digits(text: word) -> bool {
+    if text == "" { give back false }
+    pilot i = 0
+    repeat until i >= text.length() {
+        if not "0123456789".contains(text.char_at(i)) { give back false }
+        i += 1
+    }
+    give back true
+}
+
+-- The member types of a "{ A, B }" or "<{ A, B }>" spelling, as ids.
+task v4_codegen_llvm_mod_struct_parts(text: word, open: int, close: int) -> word {
+    pilot parts = ""
+    pilot pos = open
+    repeat until pos >= close {
+        pilot skipping: bool = true
+        repeat until not skipping {
+            skipping = false
+            if pos < close {
+                if text.char_at(pos) == " " {
+                    pos += 1
+                    skipping = true
+                }
+            }
+        }
+        if pos >= close { give back parts }
+        pilot end = v4_codegen_llvm_mod_scan_type(text, pos)
+        if end < 0 or end > close { give back "!" }
+        pilot member = v4_codegen_llvm_mod_type(v4_slice(text, pos, end))
+        if member < 0 { give back "!" }
+        if parts != "" { parts = parts + "," }
+        parts = parts + word_from_int(member)
+        pos = end
+        if pos < close and text.char_at(pos) == "," { pos += 1 }
+    }
+    give back parts
+}
+
+-- Interned id of a type spelling, -1 when it is not one.
+task v4_codegen_llvm_mod_type(text: word) -> int {
+    v4_codegen_llvm_mod_init()
+    pilot found = v4_codegen_llvm_mod_type_find(text)
+    if found >= 0 { give back found }
+    pilot kind = ""
+    pilot size = 0
+    pilot parts = ""
+    pilot len = text.length()
+    if text == "void" or text == "ptr" or text == "label" or text == "metadata" or text == "token" {
+        kind = text
+    } else if text == "half" or text == "bfloat" {
+        kind = "float"
+        size = 16
+    } else if text == "float" {
+        kind = "float"
+        size = 32
+    } else if text == "double" {
+        kind = "float"
+        size = 64
+    } else if text == "fp128" or text == "x86_fp80" {
+        kind = "float"
+        size = 128
+        if text == "x86_fp80" { size = 80 }
+    } else if len >= 2 and text.char_at(0) == "i" and v4_codegen_llvm_mod_is_digits(v4_slice(text, 1, len)) {
+        kind = "int"
+        size = word_to_int(v4_slice(text, 1, len))
+    } else if len >= 2 and text.char_at(0) == "{" and text.char_at(len - 1) == "}" {
+        kind = "struct"
+        parts = v4_codegen_llvm_mod_struct_parts(text, 1, len - 1)
+    } else if len >= 4 and v4_slice(text, 0, 2) == "<{" and v4_slice(text, len - 2, len) == "}>" {
+        kind = "packed"
+        parts = v4_codegen_llvm_mod_struct_parts(text, 2, len - 2)
+    } else if len >= 3 and (text.char_at(0) == "[" or text.char_at(0) == "<") {
+        pilot x = v4_index_of_from(text, "x", 1)
+        if x > 2 and text.char_at(x - 1) == " " and text.char_at(x + 1) == " " and v4_codegen_llvm_mod_is_digits(v4_slice(text, 1, x - 1)) {
+            pilot element = v4_codegen_llvm_mod_type(v4_slice(text, x + 2, len - 1))
+            if element >= 0 {
+                kind = "array"
+                if text.char_at(0) == "<" { kind = "vector" }
+                size = word_to_int(v4_slice(text, 1, x - 1))
+                parts = word_from_int(element)
+            }
+        }
+    } else if len >= 2 and text.char_at(0) == "%" {
+        kind = "named"
+    }
+    if kind == "" or parts == "!" { give back 0 - 1 }
+    pilot id = v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_ty_text)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_ty_text, text)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_ty_kind, kind)
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_ty_size, word_from_int(size))
+    v4_codegen_llvm_mod_put(v4_codegen_llvm_mod_c_ty_parts, parts)
+    if 2 * (id + 1) >= v4_codegen_llvm_mod_count(v4_codegen_llvm_mod_c_ty_slots) {
+        v4_codegen_llvm_mod_type_index_grow()
+    } else {
+        v4_codegen_llvm_mod_type_slot_put(id)
+    }
+    give back id
+}
+
+task v4_codegen_llvm_mod_type_text(ty: int) -> word {
+    if ty < 0 { give back "" }
+    give back v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_ty_text, ty)
+}
+
+task v4_codegen_llvm_mod_type_kind(ty: int) -> word {
+    if ty < 0 { give back "" }
+    give back v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_ty_kind, ty)
+}
+
+-- Integer width, float bits or array length.
+task v4_codegen_llvm_mod_type_size(ty: int) -> int {
+    if ty < 0 { give back 0 }
+    give back v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_ty_size, ty)
+}
+
+task v4_codegen_llvm_mod_type_part_count(ty: int) -> int {
+    if ty < 0 { give back 0 }
+    pilot parts: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_ty_parts, ty)
+    if parts == "" { give back 0 }
+    pilot count = 1
+    pilot at = v4_index_of_from(parts, ",", 0)
+    repeat until at < 0 {
+        count += 1
+        at = v4_index_of_from(parts, ",", at + 1)
+    }
+    give back count
+}
+
+-- Member index of a struct, or the element of an array or vector.
+task v4_codegen_llvm_mod_type_part(ty: int, index: int) -> int {
+    if ty < 0 or index < 0 { give back 0 - 1 }
+    pilot parts: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_ty_parts, ty)
+    pilot start = 0
+    pilot seen = 0
+    repeat until seen >= index {
+        pilot comma = v4_index_of_from(parts, ",", start)
+        if comma < 0 { give back 0 - 1 }
+        start = comma + 1
+        seen += 1
+    }
+    pilot stop = v4_index_of_from(parts, ",", start)
+    if stop < 0 { stop = parts.length() }
+    if stop <= start { give back 0 - 1 }
+    give back word_to_int(v4_slice(parts, start, stop))
+}
+
+-- ---- line scanning ----
+
+task v4_codegen_llvm_mod_scan_group(line: word, pos: int) -> int {
+    pilot depth = 0
+    pilot i = pos
+    pilot len = line.length()
+    repeat until i >= len {
+        pilot ch = line.char_at(i)
+        if ch == "\"" {
+            pilot quote = v4_index_of_from(line, "\"", i + 1)
+            if quote < 0 { give back 0 - 1 }
+            i = quote + 1
+        } else {
+            if ch == "(" or ch == "[" or ch == "{" or ch == "<" {
+                depth += 1
+            } else if ch == ")" or ch == "]" or ch == "}" or ch == ">" {
+                depth -= 1
+                if depth == 0 { give back i + 1 }
+                if depth < 0 { give back 0 - 1 }
+            }
+            i += 1
+        }
+    }
+    give back 0 - 1
+}
+
+-- A %local or @global name: quoted, or up to a separator.
+task v4_codegen_llvm_mod_scan_name(line: word, pos: int) -> int {
+    pilot len = line.length()
+    if pos + 1 >= len { give back 0 - 1 }
+    if line.char_at(pos + 1) == "\"" {
+        pilot quote = v4_index_of_from(line, "\"", pos + 2)
+        if quote < 0 { give back 0 - 1 }
+        give back quote + 1
+    }
+    pilot i = pos + 1
+    pilot finished: bool = false
+    repeat until finished or i >= len {
+        pilot ch = line.char_at(i)
+        if ch == " " or ch == "," or ch == "(" or ch == ")" or ch == "[" or ch == "]" or ch == "{" or ch == "}" or ch == ":" {
+            finished = true
+        } else { i += 1 }
+    }
+    if i == pos + 1 { give back 0 - 1 }
+    give back i
+}
+
+-- A bare word (keyword, number, attribute); a parenthesised part such as
+-- dereferenceable(8) or sret(%T) belongs to it, quoted bytes too (c"..").
+task v4_codegen_llvm_mod_scan_atom(line: word, pos: int) -> int {
+    pilot len = line.length()
+    pilot i = pos
+    pilot finished: bool = false
+    repeat until finished or i >= len {
+        pilot ch = line.char_at(i)
+        if ch == "(" {
+            pilot close = v4_codegen_llvm_mod_scan_group(line, i)
+            if close < 0 { give back 0 - 1 }
+            i = close
+        } else if ch == "\"" {
+            pilot quote = v4_index_of_from(line, "\"", i + 1)
+            if quote < 0 { give back 0 - 1 }
+            i = quote + 1
+        } else if ch == " " or ch == "," or ch == ")" or ch == "]" or ch == "}" or ch == ">" {
+            finished = true
+        } else { i += 1 }
+    }
+    if i == pos { give back 0 - 1 }
+    give back i
+}
+
+task v4_codegen_llvm_mod_scan_type(line: word, pos: int) -> int {
+    if pos >= line.length() { give back 0 - 1 }
+    pilot ch = line.char_at(pos)
+    if ch == "{" or ch == "[" or ch == "<" { give back v4_codegen_llvm_mod_scan_group(line, pos) }
+    if ch == "%" { give back v4_codegen_llvm_mod_scan_name(line, pos) }
+    give back v4_codegen_llvm_mod_scan_atom(line, pos)
+}
+
+-- An operand value: a name, an aggregate constant, a constant atom, or a
+-- constant expression such as ptrtoint (ptr @g to i64).
+task v4_codegen_llvm_mod_scan_value(line: word, pos: int) -> int {
+    if pos >= line.length() { give back 0 - 1 }
+    pilot ch = line.char_at(pos)
+    if ch == "{" or ch == "[" or ch == "<" { give back v4_codegen_llvm_mod_scan_group(line, pos) }
+    if ch == "%" or ch == "@" { give back v4_codegen_llvm_mod_scan_name(line, pos) }
+    pilot end = v4_codegen_llvm_mod_scan_atom(line, pos)
+    if end < 0 { give back end }
+    if not v4_codegen_llvm_mod_in_set(v4_codegen_llvm_mod_constexpr_ops, v4_slice(line, pos, end)) { give back end }
+    pilot i = end
+    pilot guard = 0
+    repeat until guard >= 8 {
+        if i >= line.length() or line.char_at(i) != " " { give back end }
+        i += 1
+        if i < line.length() and line.char_at(i) == "(" { give back v4_codegen_llvm_mod_scan_group(line, i) }
+        i = v4_codegen_llvm_mod_scan_atom(line, i)
+        if i < 0 { give back end }
+        guard += 1
+    }
+    give back end
+}
+
+-- ---- cursor over the current line ----
+
+task v4_codegen_llvm_mod_at(literal: word) -> bool {
+    pilot pos = v4_codegen_llvm_mod_pos
+    give back v4_slice(v4_codegen_llvm_mod_line, pos, pos + literal.length()) == literal
+}
+
+task v4_codegen_llvm_mod_at_end() -> bool {
+    give back v4_codegen_llvm_mod_pos >= v4_codegen_llvm_mod_line.length()
+}
+
+task v4_codegen_llvm_mod_expect(literal: word) -> bool {
+    if v4_codegen_llvm_mod_at(literal) {
+        v4_codegen_llvm_mod_pos += literal.length()
+        give back true
+    }
+    v4_codegen_llvm_mod_fail("expected '" + literal + "' at column " + word_from_int(v4_codegen_llvm_mod_pos))
+    give back false
+}
+
+task v4_codegen_llvm_mod_expect_end() -> bool {
+    if v4_codegen_llvm_mod_at_end() { give back true }
+    v4_codegen_llvm_mod_fail("unexpected text at column " + word_from_int(v4_codegen_llvm_mod_pos))
+    give back false
+}
+
+task v4_codegen_llvm_mod_take(end: int, what: word) -> word {
+    if end < 0 {
+        v4_codegen_llvm_mod_fail("expected " + what + " at column " + word_from_int(v4_codegen_llvm_mod_pos))
+        give back ""
+    }
+    pilot text = v4_slice(v4_codegen_llvm_mod_line, v4_codegen_llvm_mod_pos, end)
+    v4_codegen_llvm_mod_pos = end
+    give back text
+}
+
+task v4_codegen_llvm_mod_take_type() -> int {
+    pilot text = v4_codegen_llvm_mod_take(v4_codegen_llvm_mod_scan_type(v4_codegen_llvm_mod_line, v4_codegen_llvm_mod_pos), "a type")
+    if text == "" { give back 0 - 1 }
+    pilot ty = v4_codegen_llvm_mod_type(text)
+    if ty < 0 { v4_codegen_llvm_mod_fail("unknown type " + text) }
+    give back ty
+}
+
+task v4_codegen_llvm_mod_take_value() -> word {
+    give back v4_codegen_llvm_mod_take(v4_codegen_llvm_mod_scan_value(v4_codegen_llvm_mod_line, v4_codegen_llvm_mod_pos), "a value")
+}
+
+task v4_codegen_llvm_mod_take_name() -> word {
+    pilot pos = v4_codegen_llvm_mod_pos
+    pilot line = v4_codegen_llvm_mod_line
+    if pos >= line.length() or (line.char_at(pos) != "%" and line.char_at(pos) != "@") {
+        v4_codegen_llvm_mod_fail("expected a name at column " + word_from_int(pos))
+        give back ""
+    }
+    give back v4_codegen_llvm_mod_take(v4_codegen_llvm_mod_scan_name(line, pos), "a name")
+}
+
+task v4_codegen_llvm_mod_take_atom() -> word {
+    give back v4_codegen_llvm_mod_take(v4_codegen_llvm_mod_scan_atom(v4_codegen_llvm_mod_line, v4_codegen_llvm_mod_pos), "a word")
+}
+
+-- Words of a set, each followed by one space, joined by spaces.
+-- `align N` counts as one attribute when attributes are read.
+task v4_codegen_llvm_mod_take_words(set: word, attributes: bool) -> word {
+    pilot words = ""
+    pilot going: bool = true
+    repeat until not going {
+        pilot line = v4_codegen_llvm_mod_line
+        pilot pos = v4_codegen_llvm_mod_pos
+        pilot end = v4_codegen_llvm_mod_scan_atom(line, pos)
+        going = false
+        if end > pos and end < line.length() and line.char_at(end) == " " {
+            pilot found = v4_slice(line, pos, end)
+            pilot stop = end
+            pilot accept: bool = v4_codegen_llvm_mod_in_set(set, found)
+            if not accept and attributes {
+                if found.contains("(") and not found.starts_with("(") { accept = true }
+                if found == "align" {
+                    pilot number_end = v4_codegen_llvm_mod_scan_atom(line, end + 1)
+                    if number_end > end + 1 and number_end < line.length() and line.char_at(number_end) == " " and v4_codegen_llvm_mod_is_digits(v4_slice(line, end + 1, number_end)) {
+                        found = v4_slice(line, pos, number_end)
+                        stop = number_end
+                        accept = true
+                    }
+                }
+            }
+            if accept {
+                if words != "" { words = words + " " }
+                words = words + found
+                v4_codegen_llvm_mod_pos = stop + 1
+                going = true
+            }
+        }
+    }
+    give back words
+}
+
+task v4_codegen_llvm_mod_sp(words: word) -> word {
+    if words == "" { give back "" }
+    give back words + " "
+}
+
+task v4_codegen_llvm_mod_lead(words: word) -> word {
+    if words == "" { give back "" }
+    give back " " + words
+}
+
