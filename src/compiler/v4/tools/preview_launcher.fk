@@ -157,7 +157,7 @@ task preview_capture(command: int, stage: word, timeout_ms: int, limit: int) -> 
     bytes.release()
     pilot diagnostic = preview_diagnostic(process::command_stderr_bytes(command))
     process::command_release(command)
-    if diagnostic != "" { say diagnostic }
+    if diagnostic != "" { io::write_err(diagnostic) }
     if status != 2 or exit_code != 0 or not valid {
         if valid and text != "" { say text }
         preview_fail(stage + " failed: status " + word_from_int(status) + ", exit " + word_from_int(exit_code) + ", signal " + word_from_int(signal) + "; " + error)
