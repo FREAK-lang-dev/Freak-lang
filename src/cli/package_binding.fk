@@ -999,7 +999,9 @@ task cli_project_bind_ast() -> bool {
             if kind == STMT_TASK and tc_internal_runtime_task_name(name) and not tc_internal_runtime_source(array_get(ast_stmt_files, stmt)) { pb_stmt_error(stmt, name, "callable '" + name + "' conflicts with a compiler builtin") }
         }
         if kind == STMT_TASK or kind == STMT_PILOT or kind == STMT_SHAPE or kind == STMT_EXTERN {
-            if unit >= 0 and word_to_int(array_get(pb_units, unit)) >= 0 and kind == STMT_EXTERN { pb_stmt_error(stmt, name, "extern declarations are unsupported in package modules") }
+            -- The root project (graph node 0) may call C; dependencies may not
+            -- yet, because two packages could bind the same C symbol.
+            if unit >= 0 and word_to_int(array_get(pb_units, unit)) > 0 and kind == STMT_EXTERN { pb_stmt_error(stmt, name, "extern declarations are unsupported in package modules") }
             pilot duplicate = pb_decl(unit, name, kind) >= 0
             if duplicate or pb_fixed_callable_collision(unit, name, kind, stmt) {
                 pilot message = "duplicate module declaration '" + name + "'"
