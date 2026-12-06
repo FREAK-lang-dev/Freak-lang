@@ -84,3 +84,9 @@ for each g in grid {
     seen += g
 }
 say seen
+pilot shadowed = 0
+for each g in grid {
+    pilot grid = g + 1
+    shadowed += grid
+}
+say shadowed

@@ -19883,7 +19883,7 @@ def check_v4_native_shapes() -> None:
 # V3-shaped script and builds with --bootstrap-root.
 NATIVE_PARITY_BLOCKER_PROGRAMS = (
     ("bootstrap_roots", "bootstrap_roots_native.fk",
-     "12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n177\n17\n8\nlog!\n67\n",
+     "12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n177\n17\n8\nlog!\n67\n70\n",
      0, "bootstrap"),
     ("parity_blockers", "parity_blockers_native.fk",
      "Takeru\npilot Takeru rate 2.5\n3\nTakeru\n13\n5\nhi there\nTakeru?\n8\na!\nb!\nb\n1\n15\nMeiya!\nlog+\n48\n",
