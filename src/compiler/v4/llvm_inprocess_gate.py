@@ -1,0 +1,223 @@
+"""Differential gate for the in-process LLVM route (backend delivery lane, B2).
+
+Every native example is compiled once by V4 to its LLVM text module for the
+host. Then, at each optimisation level, the module becomes an object two
+ways:
+
+- text route: Clang compiles the .ll (`clang -O<n> -c`), as V4 builds today;
+- in-process route: the bridge parses the same .ll, runs default<O<n>> and
+  emits the object through its target machine (llvm_bridge/
+  freak_lb_text_driver.c, no Clang).
+
+Both objects are linked against the same runtime objects and run with no
+arguments and empty stdin. The gate requires the same exit status, stdout
+and stderr from both. A program codegen refuses for the host has no module
+and is listed, not failed. A program whose text route does not link (it
+needs C the gate does not have) is listed too, unless the in-process route
+links it, which would be a difference.
+
+The runtime is compiled once, at -O2 as build_v4.py links it, so the two
+routes differ only in how the module became an object.
+"""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+import build_llvm_bridge
+import build_v4
+import check_v4 as checks
+import llvm_module_gate
+from freakc.v4_native_runtime import SOURCE_NAMES
+
+V4_ROOT = Path(__file__).resolve().parent
+WORK = checks.RUNTIME_BUILD_ROOT / "llvm_inprocess_gate"
+# The levels the release builds with (O0 debug, O2 default, O3 --opt=3).
+DEFAULT_LEVELS = ("0", "2", "3")
+# An example that calls C helpers keeps them next to it as <stem>_helpers.c.
+HELPERS_SUFFIX = "_helpers.c"
+# Budgets per step. Every example runs in well under a second; the limits
+# only stop a miscompiled program that loops or allocates without end.
+RUN_TIMEOUT_SECONDS = 60
+RUN_MEMORY_LIMIT_MB = 1024
+OBJECT_TIMEOUT_SECONDS = 300
+OBJECT_MEMORY_LIMIT_MB = 2048
+
+
+def exe_name(stem: str) -> str:
+    return stem + (".exe" if sys.platform == "win32" else "")
+
+
+def runtime_objects(clang: str) -> list[Path]:
+    """The V4 runtime as objects, built once at -O2 for both routes."""
+    out = WORK / "runtime"
+    out.mkdir(parents=True, exist_ok=True)
+    objects = []
+    for name in SOURCE_NAMES:
+        source = checks.RUNTIME_ROOT / name
+        target = out / (Path(name).stem + ".o")
+        built = checks.run_with_heartbeat(
+            [clang, "-w", "-O2", "-c", str(source), f"-I{checks.RUNTIME_ROOT}", "-o", str(target)],
+            label=f"V4 runtime object {name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
+            memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+        )
+        if built.returncode != 0:
+            raise RuntimeError(f"runtime source {name} did not compile:\n{built.stdout}{built.stderr}")
+        objects.append(target)
+    return objects
+
+
+def link(clang: str, objects: list[Path], output: Path) -> subprocess.CompletedProcess[str]:
+    return checks.run_with_heartbeat(
+        [clang, "-w", *(str(path) for path in objects), "-o", str(output),
+         *checks.runtime_platform_final_link_args()],
+        label=f"V4 link {output.name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
+        memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+    )
+
+
+def outcome(executable: Path) -> tuple[int, str, str]:
+    ran = checks.run_with_heartbeat([str(executable)], label=f"run {executable.name}",
+                                    timeout_seconds=RUN_TIMEOUT_SECONDS, memory_limit_mb=RUN_MEMORY_LIMIT_MB)
+    return ran.returncode, ran.stdout, ran.stderr
+
+
+def first_difference(name: str, left: str, right: str) -> str:
+    for number, (a, b) in enumerate(zip(left.splitlines(), right.splitlines()), start=1):
+        if a != b:
+            return f"{name} line {number}: text {a!r}, in-process {b!r}"
+    return f"{name}: text has {len(left.splitlines())} lines, in-process {len(right.splitlines())}"
+
+
+class Skipped(Exception):
+    """No comparison is possible for this program (listed, not failed)."""
+
+
+def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], source: Path,
+            triple: str, levels: tuple[str, ...]) -> str:
+    try:
+        _, module = llvm_module_gate.run_compiler(compiler, source, triple, "strict", check=False)
+    except RuntimeError as exc:
+        refusal = llvm_module_gate.NATIVE_REFUSAL.search(str(exc))
+        if refusal is None:
+            raise
+        raise Skipped(f"{source.name}: refused by codegen: {refusal.group(1)}") from exc
+    work = WORK / source.stem
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    module_path = work / "module.ll"
+    module_path.write_bytes(module.encode("utf-8"))
+    extra: list[Path] = []
+    helpers = source.with_name(source.stem + HELPERS_SUFFIX)
+    if helpers.exists():
+        helper_object = work / "helpers.o"
+        built = checks.run_with_heartbeat(
+            [clang, "-w", "-O2", "-c", str(helpers), "-o", str(helper_object)],
+            label=f"helpers {helpers.name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
+            memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+        )
+        if built.returncode != 0:
+            raise RuntimeError(f"{source.name}: helpers did not compile:\n{built.stderr}")
+        extra.append(helper_object)
+    for level in levels:
+        text_object = work / f"text-O{level}.o"
+        bridge_object = work / f"bridge-O{level}.o"
+        made = checks.run_with_heartbeat(
+            [clang, f"--target={triple}", "-w", f"-O{level}", "-c", "-x", "ir", str(module_path), "-o", str(text_object)],
+            label=f"text route {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
+            memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+        )
+        if made.returncode != 0:
+            raise RuntimeError(f"{source.name} O{level}: Clang refused the module:\n{made.stderr[-2000:]}")
+        made = checks.run_with_heartbeat(
+            [str(driver), str(module_path), triple, level, str(bridge_object)],
+            label=f"in-process route {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
+            memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+        )
+        if made.returncode != 0:
+            raise RuntimeError(f"{source.name} O{level}: the in-process route refused the module:\n{made.stderr[-2000:]}")
+        text_exe = work / exe_name(f"text-O{level}")
+        bridge_exe = work / exe_name(f"bridge-O{level}")
+        text_link = link(clang, [text_object, *extra, *runtime], text_exe)
+        bridge_link = link(clang, [bridge_object, *extra, *runtime], bridge_exe)
+        if text_link.returncode != 0 and bridge_link.returncode != 0:
+            raise Skipped(f"{source.name}: neither route links (needs C the gate does not build)")
+        if text_link.returncode != 0 or bridge_link.returncode != 0:
+            which, failed = ("text", text_link) if text_link.returncode else ("in-process", bridge_link)
+            raise RuntimeError(f"{source.name} O{level}: only the {which} route failed to link:\n{failed.stderr[-2000:]}")
+        text_run, bridge_run = outcome(text_exe), outcome(bridge_exe)
+        if text_run != bridge_run:
+            if text_run[0] != bridge_run[0]:
+                raise RuntimeError(f"{source.name} O{level}: exit status text {text_run[0]}, in-process {bridge_run[0]}")
+            if text_run[1] != bridge_run[1]:
+                raise RuntimeError(f"{source.name} O{level}: {first_difference('stdout', text_run[1], bridge_run[1])}")
+            raise RuntimeError(f"{source.name} O{level}: {first_difference('stderr', text_run[2], bridge_run[2])}")
+    shutil.rmtree(work, ignore_errors=True)
+    return f"{source.name}: same at O{', O'.join(levels)}"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--levels", default=",".join(DEFAULT_LEVELS),
+                        help="comma-separated optimisation levels, from 0 1 2 3 s z (default: 0,2,3)")
+    parser.add_argument("--only", action="append", default=[], help="compare only this example (file name); repeatable")
+    parser.add_argument("--llvm-root", type=Path, default=None,
+                        help=f"an extracted LLVM release matching llvm.lock (or set {build_llvm_bridge.ROOT_ENV})")
+    parser.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 1)))
+    args = parser.parse_args()
+    levels = tuple(level.strip() for level in args.levels.split(",") if level.strip())
+    if not levels or any(level not in ("0", "1", "2", "3", "s", "z") for level in levels):
+        parser.error("levels are 0, 1, 2, 3, s or z")
+    clang = shutil.which("clang")
+    if clang is None:
+        parser.error("clang is required")
+    started = time.monotonic()
+    triple = build_v4.host_target()
+    try:
+        root = build_llvm_bridge.resolve_root(args.llvm_root)
+        driver = build_llvm_bridge.build_text_driver(clang, root, WORK / exe_name("freak_lb_text_driver"))
+        compiler = build_v4.bootstrap(clang)
+        runtime = runtime_objects(clang)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    sources = llvm_module_gate.examples()
+    if args.only:
+        sources = [source for source in sources if source.name in args.only]
+        if len(sources) != len(set(args.only)):
+            parser.error("--only names an example that does not exist")
+    reports: list[str] = []
+    skipped: list[str] = []
+    failures: list[str] = []
+
+    def one(source: Path) -> None:
+        try:
+            reports.append(compare(clang, compiler, driver, runtime, source, triple, levels))
+        except Skipped as exc:
+            skipped.append(str(exc))
+        except RuntimeError as exc:
+            failures.append(str(exc))
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        list(pool.map(one, sources))
+    for line in sorted(reports):
+        print(f"llvm-inprocess-gate {line}")
+    for line in sorted(skipped):
+        print(f"llvm-inprocess-gate not compared: {line}")
+    for failure in failures:
+        print(f"llvm-inprocess-gate FAILED {failure}", file=sys.stderr)
+    elapsed = time.monotonic() - started
+    print(f"llvm-inprocess-gate {triple}: {len(reports)} same, {len(skipped)} not compared, "
+          f"{len(failures)} failed, {elapsed:.0f} s")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
