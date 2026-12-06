@@ -377,6 +377,32 @@ int main(void) {
 V4_DRIVER_EXPECTED = "triangle 55 0 0\nscaled 240\nbanner 1\n"
 
 
+TEXT_DRIVER = BRIDGE / "freak_lb_text_driver.c"
+
+
+def build_text_driver(clang: str, root: Path, output: Path) -> Path:
+    """The in-process route's driver (.ll in, object out), plain C on the bridge.
+
+    Rebuilt only when it is older than its sources, the bridge headers or
+    llvm.lock, since linking static LLVM takes a while."""
+    check_llvm_version(root)
+    inputs = (TEXT_DRIVER, BRIDGE / "freak_llvm_bridge.c", BRIDGE / "freak_llvm_bridge.h", LOCK)
+    if output.exists() and all(path.stat().st_mtime <= output.stat().st_mtime for path in inputs):
+        return output
+    include = llvm_config(root, "--includedir")[0]
+    libraries = (*llvm_config(root, "--libfiles", *COMPONENTS, "--link-static"), *system_libraries())
+    major = read_lock()[0].split(".")[0]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    built = checks.run_with_heartbeat(
+        [clang, "-O1", "-w", f"-I{BRIDGE}", f"-I{include}", f"-DFREAK_LB_LLVM_MAJOR={major}",
+         str(TEXT_DRIVER), str(BRIDGE / "freak_llvm_bridge.c"), *libraries, "-o", str(output)],
+        label="LLVM bridge text driver", timeout_seconds=600, memory_limit_mb=4096,
+    )
+    if built.returncode != 0:
+        raise RuntimeError(f"the LLVM bridge text driver did not build:\n{built.stdout}{built.stderr}")
+    return output
+
+
 # What the wasm runtime objects are built with (wasm_target.runtime_objects:
 # Clang 18's generic CPU). The bridge must match them exactly, or wasm-ld
 # --fatal-warnings refuses the link.
