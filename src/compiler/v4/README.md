@@ -2210,7 +2210,7 @@ spellings remain identifiers. The lexer emits `PLUS ULTRA` and `FINAL FORM`
 as two identifiers each; MIR Build joins the uppercase pair when both words
 sit on one line. Mixed-case phrase matching is not done yet.
 
-All four anime operators lower natively with the bible §5.4 formulas
+All four anime operators lower natively with the bible 5.4 formulas
 (`examples/anime_operators_native.fk`, gate
 `check_v4_native_anime_operators`):
 
