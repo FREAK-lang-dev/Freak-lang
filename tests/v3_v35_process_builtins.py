@@ -41,6 +41,10 @@ PROGRAM = '''task main() {
     pilot diagnostic: word = process::command_stderr(job)
     pilot bytes: ByteBuffer = process::command_stdout_bytes(job)
     pilot errors: ByteBuffer = process::command_stderr_bytes(job)
+    process::command_stdin_pipe(job)
+    pilot queued: int = process::command_write(job, "input line\n")
+    pilot pending: int = process::command_stdin_pending(job)
+    process::command_close_stdin(job)
     say bytes.length()
     say errors.length()
     bytes.release()
@@ -56,6 +60,7 @@ OPERATIONS = (
     "new", "arg", "cwd", "env", "unset_env", "spawn", "run", "spawn_inherit", "run_inherit",
     "wait", "poll", "status", "exit_code", "signal", "error", "stdout", "stderr",
     "stdout_bytes", "stderr_bytes", "terminate", "release",
+    "stdin_pipe", "write", "stdin_pending", "close_stdin",
 )
 
 NEGATIVE = {
@@ -106,6 +111,9 @@ NEGATIVE = {
     ),
     "getter_ticket_type": (
         'process::command_stdout("ticket")', "argument 1 expects int, got word", False,
+    ),
+    "write_text_type": (
+        'process::command_write(1, 2)', "argument 2 expects word, got int", False,
     ),
     "unsupported_prefix": (
         'process::command_magic(1)', "unknown callable 'process::command_magic'", False,
