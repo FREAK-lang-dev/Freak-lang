@@ -13,7 +13,8 @@ task cur_tok_val() -> word {
 }
 
 task parser_at_eof() -> bool {
-    give back cur_tok_type() == TOK_EOF or cur_tok_type() == ""
+    pilot t: word = array_get(tok_types, parse_idx)
+    give back t == TOK_EOF or t == ""
 }
 
 task current_source_col() -> int {
@@ -121,9 +122,9 @@ task advance_tok() -> void {
 }
 
 task match_tok(type: word, val: word) -> bool {
-    if cur_tok_type() == type {
-        if val == "" or cur_tok_val() == val {
-            advance_tok()
+    if array_get(tok_types, parse_idx) == type {
+        if val == "" or array_get(tok_vals, parse_idx) == val {
+            parse_idx += 1
             give back true
         }
     }
@@ -167,6 +168,7 @@ task parser_record_index_span(id: int, start_tok: int, open_line: int, open_col:
     if start_tok < 0 or start_tok >= tokens_count { give back }
     pilot start_line = word_to_int(array_get(tok_origin_lines, start_tok))
     pilot start_col = word_to_int(array_get(tok_cols, start_tok))
+    repeat until array_len(ast_expr_spans) > id { array_push(ast_expr_spans, "") }
     array_set(ast_expr_spans, id, word_from_int(start_line) + "," + word_from_int(start_col) + "," + word_from_int(open_line) + "," + word_from_int(open_col) + "," + word_from_int(close_line) + "," + word_from_int(close_col))
 }
 
@@ -370,6 +372,7 @@ task parser_interp_expr(body: word, origin_file: word, origin_line: word, origin
 }
 
 task parser_alloc_string_expr(value: word, origin_file: word, origin_line: word, origin_column: int) -> int {
+    if not value.contains("\{") { give back alloc_expr_at(EXPR_STR, value, "", "", origin_file, origin_line) }
     pilot segments = ""
     pilot literal = ""
     pilot has_path = false
@@ -426,6 +429,9 @@ task parser_alloc_string_expr(value: word, origin_file: word, origin_line: word,
 }
 
 task parser_decimal_integer(spelling: word) -> word {
+    if spelling.length() <= 1 { give back spelling }
+    pilot b0: int = spelling.byte_at(0)
+    if b0 != 48 { give back spelling }
     pilot start = 0
     repeat until start + 1 >= spelling.length() or spelling.char_at(start) != "0" {
         start += 1
@@ -434,11 +440,14 @@ task parser_decimal_integer(spelling: word) -> word {
 }
 
 task parse_primary() -> int {
-    pilot ttype = cur_tok_type()
-    pilot tval = cur_tok_val()
-    pilot expr_file = current_source_file()
-    pilot expr_line = current_source_line()
-    pilot expr_column = current_source_col()
+    pilot ttype: word = array_get(tok_types, parse_idx)
+    pilot tval: word = array_get(tok_vals, parse_idx)
+    pilot expr_file = input_file
+    pilot expr_line = "1"
+    if parse_idx >= 0 and parse_idx < tokens_count {
+        expr_file = array_get(tok_origin_files, parse_idx)
+        expr_line = array_get(tok_origin_lines, parse_idx)
+    }
 
     if ttype == TOK_EOF or ttype == "" {
         diag_error("expected an expression, found end of file", "complete the expression")
@@ -447,37 +456,43 @@ task parse_primary() -> int {
 
     if ttype == TOK_NUM {
         advance_tok()
-        pilot is_float = false
-        pilot nci = 0
-        pilot nclen = tval.length()
-        repeat nclen times {
-            if tval.char_at(nci) == "." { is_float = true }
-            nci += 1
-        }
-        if is_float { give back alloc_expr_at(EXPR_FLOAT, tval, "", "", expr_file, expr_line) }
+        if tval.contains(".") { give back alloc_expr_at(EXPR_FLOAT, tval, "", "", expr_file, expr_line) }
         give back alloc_expr_at(EXPR_INT, parser_decimal_integer(tval), "", "", expr_file, expr_line)
     }
     if ttype == TOK_STR {
+        pilot expr_column = current_source_col()
         advance_tok()
         give back parser_alloc_string_expr(tval, expr_file, expr_line, expr_column)
     }
     if ttype == TOK_BOOL {
         advance_tok()
+        if tval == "true" or tval == "false" {
+            give back alloc_expr_at(EXPR_BOOL, tval, "", "", expr_file, expr_line)
+        }
         pilot truth = tval.to_lower()
         if truth == "true" or truth == "yes" or truth == "hai" { truth = "true" }
         else { truth = "false" }
         give back alloc_expr_at(EXPR_BOOL, truth, "", "", expr_file, expr_line)
     }
     if ttype == TOK_IDENT {
+        pilot ident_col: word = array_get(tok_cols, parse_idx)
         advance_tok()
 
+        -- Fast path: if next token is not punctuation, this is a plain identifier.
+        if array_get(tok_types, parse_idx) != TOK_PUNCT {
+            pilot fast_id = alloc_expr_at(EXPR_IDENT, tval, "", "", expr_file, expr_line)
+            array_set(ast_ident_columns, fast_id, ident_col)
+            give back fast_id
+        }
+
         -- Namespace: foo::bar
-        if match_tok(TOK_PUNCT, "::") {
+        if array_get(tok_vals, parse_idx) == "::" {
+            advance_tok()
             pilot ntval = ""
             -- The checked status operation is a reserved arm keyword only
             -- outside this frozen builtin namespace.
-            if tval == "json_document" and cur_tok_type() == TOK_KW and cur_tok_val() == "ok" {
-                ntval = cur_tok_val()
+            if tval == "json_document" and array_get(tok_types, parse_idx) == TOK_KW and array_get(tok_vals, parse_idx) == "ok" {
+                ntval = array_get(tok_vals, parse_idx)
                 advance_tok()
             } else {
                 ntval = parser_take_ident("namespace segment after '::'")
@@ -485,9 +500,15 @@ task parse_primary() -> int {
             if ntval != "" {
                 tval = tval + "::" + ntval
             }
+            if array_get(tok_types, parse_idx) != TOK_PUNCT {
+                pilot ns_id = alloc_expr_at(EXPR_IDENT, tval, "", "", expr_file, expr_line)
+                array_set(ast_ident_columns, ns_id, ident_col)
+                give back ns_id
+            }
         }
+        pilot next_pv: word = array_get(tok_vals, parse_idx)
         -- Shape constructor: Name { field: val, ... }
-        if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "{" {
+        if next_pv == "\{" {
             if is_shape_name(tval) {
                 pilot ctor_file = current_source_file()
                 pilot ctor_line = word_to_int(current_source_line())
@@ -522,13 +543,14 @@ task parse_primary() -> int {
                     }
                 }
                 pilot ctor_id = alloc_expr_at(EXPR_CALL, "shape::ctor::" + tval, val_ids, "", expr_file, expr_line)
+                repeat until array_len(ast_expr_labels) > ctor_id { array_push(ast_expr_labels, "") }
                 array_set(ast_expr_labels, ctor_id, field_labels)
                 give back ctor_id
             }
         }
 
         -- Function call: name(args)
-        if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "(" {
+        if next_pv == "(" {
             pilot call_file = current_source_file()
             pilot call_line = word_to_int(current_source_line())
             pilot call_col = current_source_col()
@@ -560,7 +582,7 @@ task parse_primary() -> int {
         }
 
         pilot id = alloc_expr_at(EXPR_IDENT, tval, "", "", expr_file, expr_line)
-        array_set(ast_ident_columns, id, word_from_int(expr_column))
+        array_set(ast_ident_columns, id, ident_col)
         give back id
     }
 
@@ -635,92 +657,103 @@ task parse_postfix() -> int {
     pilot left = parse_primary()
     pilot fin = false
     repeat until fin {
-        pilot postfix_file = current_source_file()
-        pilot postfix_line = current_source_line()
-        if match_tok(TOK_PUNCT, ".") {
-            pilot mname = parser_take_ident("member name")
-            if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "(" {
-                -- Method call: .name(args)
-                pilot method_file = current_source_file()
-                pilot method_line = word_to_int(current_source_line())
-                pilot method_col = current_source_col()
+        if array_get(tok_types, parse_idx) != TOK_PUNCT {
+            fin = true
+        } else {
+            pilot pv: word = array_get(tok_vals, parse_idx)
+            if pv == "." {
+                pilot postfix_file = current_source_file()
+                pilot postfix_line = current_source_line()
                 advance_tok()
-                pilot args = ""
-                pilot argfin = false
-                pilot is_first = true
-                if match_tok(TOK_PUNCT, ")") { argfin = true }
-                repeat until argfin {
-                    if parser_at_eof() {
-                        parser_diag_unclosed_at("method argument list", ")", method_file, method_line, method_col)
-                        argfin = true
-                    }
-                    else {
-                        pilot arg_id = parse_expr()
-                        if is_first {
-                            args = word_from_int(arg_id)
-                            is_first = false
-                        } else {
-                            args = args + "," + word_from_int(arg_id)
-                        }
-                        if match_tok(TOK_PUNCT, ")") { argfin = true }
-                        else if parser_at_eof() {
+                pilot mname = parser_take_ident("member name")
+                if array_get(tok_types, parse_idx) == TOK_PUNCT and array_get(tok_vals, parse_idx) == "(" {
+                    -- Method call: .name(args)
+                    pilot method_file = current_source_file()
+                    pilot method_line = word_to_int(current_source_line())
+                    pilot method_col = current_source_col()
+                    advance_tok()
+                    pilot args = ""
+                    pilot argfin = false
+                    pilot is_first = true
+                    if match_tok(TOK_PUNCT, ")") { argfin = true }
+                    repeat until argfin {
+                        if parser_at_eof() {
                             parser_diag_unclosed_at("method argument list", ")", method_file, method_line, method_col)
                             argfin = true
-                        } else { expect_tok(TOK_PUNCT, ",") }
-                    }
-                }
-                left = alloc_expr_at(EXPR_METHOD, mname, word_from_int(left), args, postfix_file, postfix_line)
-            } else {
-                -- Field access: .name
-                left = alloc_expr_at(EXPR_FIELD, mname, word_from_int(left), "", postfix_file, postfix_line)
-            }
-        } else if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "[" {
-            pilot index_file = current_source_file()
-            pilot index_line = word_to_int(current_source_line())
-            pilot index_col = current_source_col()
-            advance_tok()
-            pilot idx_expr = parse_expr()
-            pilot close_line = 0
-            pilot close_col = 0
-            if parser_at_eof() {
-                parser_diag_unclosed_at("index expression", "]", index_file, index_line, index_col)
-            } else {
-                close_line = word_to_int(current_source_line())
-                close_col = current_source_col()
-                expect_tok(TOK_PUNCT, "]")
-            }
-            left = alloc_expr_at(EXPR_INDEX, "", word_from_int(left), word_from_int(idx_expr), postfix_file, postfix_line)
-            parser_record_index_span(left, start_tok, index_line, index_col, close_line, close_col)
-        } else if match_tok(TOK_PUNCT, "|>") {
-            -- Pipe: a |> f(args) => f(a, args)
-            pilot fname = parser_take_ident("pipe target")
-            pilot pipe_args = word_from_int(left)
-            if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "(" {
-                pilot pipe_file = current_source_file()
-                pilot pipe_line = word_to_int(current_source_line())
-                pilot pipe_col = current_source_col()
-                advance_tok()
-                if not match_tok(TOK_PUNCT, ")") {
-                    pilot pfin = false
-                    repeat until pfin {
-                        if parser_at_eof() {
-                            parser_diag_unclosed_at("pipe argument list", ")", pipe_file, pipe_line, pipe_col)
-                            pfin = true
-                        } else {
-                            pilot parg_id = parse_expr()
-                            pipe_args = pipe_args + "," + word_from_int(parg_id)
-                            if match_tok(TOK_PUNCT, ")") { pfin = true }
+                        }
+                        else {
+                            pilot arg_id = parse_expr()
+                            if is_first {
+                                args = word_from_int(arg_id)
+                                is_first = false
+                            } else {
+                                args = args + "," + word_from_int(arg_id)
+                            }
+                            if match_tok(TOK_PUNCT, ")") { argfin = true }
                             else if parser_at_eof() {
-                                parser_diag_unclosed_at("pipe argument list", ")", pipe_file, pipe_line, pipe_col)
-                                pfin = true
+                                parser_diag_unclosed_at("method argument list", ")", method_file, method_line, method_col)
+                                argfin = true
                             } else { expect_tok(TOK_PUNCT, ",") }
                         }
                     }
+                    left = alloc_expr_at(EXPR_METHOD, mname, word_from_int(left), args, postfix_file, postfix_line)
+                } else {
+                    -- Field access: .name
+                    left = alloc_expr_at(EXPR_FIELD, mname, word_from_int(left), "", postfix_file, postfix_line)
                 }
+            } else if pv == "[" {
+                pilot postfix_file = current_source_file()
+                pilot postfix_line = current_source_line()
+                pilot index_file = postfix_file
+                pilot index_line = word_to_int(postfix_line)
+                pilot index_col = current_source_col()
+                advance_tok()
+                pilot idx_expr = parse_expr()
+                pilot close_line = 0
+                pilot close_col = 0
+                if parser_at_eof() {
+                    parser_diag_unclosed_at("index expression", "]", index_file, index_line, index_col)
+                } else {
+                    close_line = word_to_int(current_source_line())
+                    close_col = current_source_col()
+                    expect_tok(TOK_PUNCT, "]")
+                }
+                left = alloc_expr_at(EXPR_INDEX, "", word_from_int(left), word_from_int(idx_expr), postfix_file, postfix_line)
+                parser_record_index_span(left, start_tok, index_line, index_col, close_line, close_col)
+            } else if pv == "|>" {
+                pilot postfix_file = current_source_file()
+                pilot postfix_line = current_source_line()
+                advance_tok()
+                -- Pipe: a |> f(args) => f(a, args)
+                pilot fname = parser_take_ident("pipe target")
+                pilot pipe_args = word_from_int(left)
+                if array_get(tok_types, parse_idx) == TOK_PUNCT and array_get(tok_vals, parse_idx) == "(" {
+                    pilot pipe_file = current_source_file()
+                    pilot pipe_line = word_to_int(current_source_line())
+                    pilot pipe_col = current_source_col()
+                    advance_tok()
+                    if not match_tok(TOK_PUNCT, ")") {
+                        pilot pfin = false
+                        repeat until pfin {
+                            if parser_at_eof() {
+                                parser_diag_unclosed_at("pipe argument list", ")", pipe_file, pipe_line, pipe_col)
+                                pfin = true
+                            } else {
+                                pilot parg_id = parse_expr()
+                                pipe_args = pipe_args + "," + word_from_int(parg_id)
+                                if match_tok(TOK_PUNCT, ")") { pfin = true }
+                                else if parser_at_eof() {
+                                    parser_diag_unclosed_at("pipe argument list", ")", pipe_file, pipe_line, pipe_col)
+                                    pfin = true
+                                } else { expect_tok(TOK_PUNCT, ",") }
+                            }
+                        }
+                    }
+                }
+                left = alloc_expr_at(EXPR_CALL, fname, pipe_args, "", postfix_file, postfix_line)
+            } else {
+                fin = true
             }
-            left = alloc_expr_at(EXPR_CALL, fname, pipe_args, "", postfix_file, postfix_line)
-        } else {
-            fin = true
         }
     }
     give back left
@@ -728,37 +761,31 @@ task parse_postfix() -> int {
 
 -- v3: flat if with early return (no else-if nesting)
 task parse_unary() -> int {
-    pilot unary_file = current_source_file()
-    pilot unary_line = current_source_line()
-    if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "!" {
-        diag_error("prefix '!' is not supported — logical NOT is spelled 'not'", "write 'not' here")
-        advance_tok()
-        pilot op = parse_unary()
-        give back alloc_expr_at(EXPR_UNARYOP, "not", word_from_int(op), "", unary_file, unary_line)
-    }
-    if match_tok(TOK_KW, "not") {
-        pilot op = parse_unary()
-        give back alloc_expr_at(EXPR_UNARYOP, "not", word_from_int(op), "", unary_file, unary_line)
-    }
-    if match_tok(TOK_PUNCT, "-") {
-        pilot op = parse_unary()
-        give back alloc_expr_at(EXPR_UNARYOP, "-", word_from_int(op), "", unary_file, unary_line)
-    }
-    if match_tok(TOK_PUNCT, "~") {
-        pilot op = parse_unary()
-        give back alloc_expr_at(EXPR_UNARYOP, "~", word_from_int(op), "", unary_file, unary_line)
-    }
-    if match_tok(TOK_KW, "PLUS ULTRA") {
-        pilot op = parse_unary()
-        give back alloc_expr_at(EXPR_UNARYOP, "PLUS ULTRA", word_from_int(op), "", unary_file, unary_line)
-    }
-    if match_tok(TOK_KW, "FINAL FORM") {
-        pilot op = parse_unary()
-        give back alloc_expr_at(EXPR_UNARYOP, "FINAL FORM", word_from_int(op), "", unary_file, unary_line)
-    }
-    if match_tok(TOK_KW, "TSUNDERE") {
-        pilot op = parse_unary()
-        give back alloc_expr_at(EXPR_UNARYOP, "TSUNDERE", word_from_int(op), "", unary_file, unary_line)
+    pilot ut: word = array_get(tok_types, parse_idx)
+    if ut == TOK_PUNCT {
+        pilot uv: word = array_get(tok_vals, parse_idx)
+        if uv == "-" or uv == "~" or uv == "!" {
+            pilot unary_file = current_source_file()
+            pilot unary_line = current_source_line()
+            if uv == "!" {
+                diag_error("prefix '!' is not supported — logical NOT is spelled 'not'", "write 'not' here")
+                advance_tok()
+                pilot op = parse_unary()
+                give back alloc_expr_at(EXPR_UNARYOP, "not", word_from_int(op), "", unary_file, unary_line)
+            }
+            advance_tok()
+            pilot op = parse_unary()
+            give back alloc_expr_at(EXPR_UNARYOP, uv, word_from_int(op), "", unary_file, unary_line)
+        }
+    } else if ut == TOK_KW {
+        pilot uv: word = array_get(tok_vals, parse_idx)
+        if uv == "not" or uv == "PLUS ULTRA" or uv == "FINAL FORM" or uv == "TSUNDERE" {
+            pilot unary_file = current_source_file()
+            pilot unary_line = current_source_line()
+            advance_tok()
+            pilot op = parse_unary()
+            give back alloc_expr_at(EXPR_UNARYOP, uv, word_from_int(op), "", unary_file, unary_line)
+        }
     }
     give back parse_postfix()
 }
@@ -769,15 +796,19 @@ task parse_mul() -> int {
     pilot left = parse_unary()
     pilot fin = false
     repeat until fin {
-        pilot tval = cur_tok_val()
-        if tval == "*" or tval == "/" or tval == "%" {
-            pilot op_file = current_source_file()
-            pilot op_line = current_source_line()
-            advance_tok()
-            pilot right = parse_unary()
-            left = alloc_expr_at(EXPR_BINOP, tval, word_from_int(left), word_from_int(right), op_file, op_line)
-        } else {
+        if array_get(tok_types, parse_idx) != TOK_PUNCT {
             fin = true
+        } else {
+            pilot tval: word = array_get(tok_vals, parse_idx)
+            if tval == "*" or tval == "/" or tval == "%" {
+                pilot op_file = current_source_file()
+                pilot op_line = current_source_line()
+                advance_tok()
+                pilot right = parse_unary()
+                left = alloc_expr_at(EXPR_BINOP, tval, word_from_int(left), word_from_int(right), op_file, op_line)
+            } else {
+                fin = true
+            }
         }
     }
     give back left
@@ -787,15 +818,20 @@ task parse_add() -> int {
     pilot left = parse_mul()
     pilot fin = false
     repeat until fin {
-        pilot tval = cur_tok_val()
-        if tval == "+" or tval == "-" or tval == "NAKAMA" {
-            pilot op_file = current_source_file()
-            pilot op_line = current_source_line()
-            advance_tok()
-            pilot right = parse_mul()
-            left = alloc_expr_at(EXPR_BINOP, tval, word_from_int(left), word_from_int(right), op_file, op_line)
-        } else {
+        pilot att: word = array_get(tok_types, parse_idx)
+        if att != TOK_PUNCT and att != TOK_KW {
             fin = true
+        } else {
+            pilot tval: word = array_get(tok_vals, parse_idx)
+            if tval == "+" or tval == "-" or tval == "NAKAMA" {
+                pilot op_file = current_source_file()
+                pilot op_line = current_source_line()
+                advance_tok()
+                pilot right = parse_mul()
+                left = alloc_expr_at(EXPR_BINOP, tval, word_from_int(left), word_from_int(right), op_file, op_line)
+            } else {
+                fin = true
+            }
         }
     }
     give back left
@@ -871,24 +907,85 @@ task parse_bit_level(level: int) -> int {
 }
 
 task parse_bitor() -> int {
-    give back parse_bit_level(0)
+    pilot left = parse_add()
+    if array_get(tok_types, parse_idx) != TOK_PUNCT { give back left }
+    pilot tval: word = array_get(tok_vals, parse_idx)
+    if tval != "|" and tval != "^" and tval != "&" and tval != "<" and tval != ">" { give back left }
+    -- Fast precedence climbing over bitwise levels (3: <</>>, 2: &, 1: ^, 0: |)
+    pilot op0 = parser_bit_op()
+    if op0 == "" { give back left }
+    -- Level 3: <<, >>
+    pilot fin3 = false
+    repeat until fin3 {
+        pilot op = parser_bit_op()
+        if op == "<<" or op == ">>" {
+            pilot op_file = current_source_file()
+            pilot op_line = current_source_line()
+            advance_tok()
+            advance_tok()
+            pilot right = parse_add()
+            left = alloc_expr_at(EXPR_BINOP, op, word_from_int(left), word_from_int(right), op_file, op_line)
+        } else { fin3 = true }
+    }
+    -- Level 2: &
+    pilot fin2 = false
+    repeat until fin2 {
+        pilot op = parser_bit_op()
+        if op == "&" {
+            pilot op_file = current_source_file()
+            pilot op_line = current_source_line()
+            advance_tok()
+            pilot right = parse_bit_level(3)
+            left = alloc_expr_at(EXPR_BINOP, op, word_from_int(left), word_from_int(right), op_file, op_line)
+        } else { fin2 = true }
+    }
+    -- Level 1: ^
+    pilot fin1 = false
+    repeat until fin1 {
+        pilot op = parser_bit_op()
+        if op == "^" {
+            pilot op_file = current_source_file()
+            pilot op_line = current_source_line()
+            advance_tok()
+            pilot right = parse_bit_level(2)
+            left = alloc_expr_at(EXPR_BINOP, op, word_from_int(left), word_from_int(right), op_file, op_line)
+        } else { fin1 = true }
+    }
+    -- Level 0: |
+    pilot fin0 = false
+    repeat until fin0 {
+        pilot op = parser_bit_op()
+        if op == "|" {
+            pilot op_file = current_source_file()
+            pilot op_line = current_source_line()
+            advance_tok()
+            pilot right = parse_bit_level(1)
+            left = alloc_expr_at(EXPR_BINOP, op, word_from_int(left), word_from_int(right), op_file, op_line)
+        } else { fin0 = true }
+    }
+    give back left
 }
 
 task parse_comparison() -> int {
     pilot left = parse_bitor()
+    if array_get(tok_types, parse_idx) != TOK_PUNCT { give back left }
     pilot fin = false
     repeat until fin {
-        pilot tval = cur_tok_val()
-        pilot is_cmp = tval == "==" or tval == "!=" or tval == "<" or tval == ">" or tval == "<=" or tval == ">="
-        if is_cmp and parser_bit_assign_op() != "" { is_cmp = false }
-        if is_cmp {
-            pilot op_file = current_source_file()
-            pilot op_line = current_source_line()
-            advance_tok()
-            pilot right = parse_bitor()
-            left = alloc_expr_at(EXPR_BINOP, tval, word_from_int(left), word_from_int(right), op_file, op_line)
-        } else {
+        if array_get(tok_types, parse_idx) != TOK_PUNCT {
             fin = true
+        } else {
+            pilot tval: word = array_get(tok_vals, parse_idx)
+            pilot is_cmp = tval == "==" or tval == "!=" or tval == "<" or tval == ">" or tval == "<=" or tval == ">="
+            if is_cmp and parser_bit_assign_op() != "" { is_cmp = false }
+            if is_cmp {
+                pilot op_file = current_source_file()
+                pilot op_line = current_source_line()
+                advance_tok()
+                pilot right = parse_bitor()
+                left = alloc_expr_at(EXPR_BINOP, tval, word_from_int(left), word_from_int(right), op_file, op_line)
+            } else {
+                fin = true
+            }
         }
     }
     give back left
@@ -898,8 +995,8 @@ task parse_comparison() -> int {
 -- spelled 'and', 'or' and 'not'. Name the FREAK spelling and keep parsing as
 -- if it had been written, so the typo costs one diagnostic, not a cascade.
 task parser_c_logic_op() -> word {
-    if cur_tok_type() != TOK_PUNCT { give back "" }
-    pilot tval = cur_tok_val()
+    if array_get(tok_types, parse_idx) != TOK_PUNCT { give back "" }
+    pilot tval: word = array_get(tok_vals, parse_idx)
     if tval == "||" { give back "or" }
     if tval == "&" and parse_idx + 1 < tokens_count {
         if array_get(tok_types, parse_idx + 1) == TOK_PUNCT and array_get(tok_vals, parse_idx + 1) == "&" {
@@ -928,12 +1025,17 @@ task parse_and() -> int {
     pilot left = parse_comparison()
     pilot fin = false
     repeat until fin {
-        pilot tval = cur_tok_val()
-        pilot c_op = parser_c_logic_op()
-        if tval == "and" or c_op == "and" {
+        pilot tt: word = array_get(tok_types, parse_idx)
+        if tt == TOK_KW and array_get(tok_vals, parse_idx) == "and" {
             pilot op_file = current_source_file()
             pilot op_line = current_source_line()
-            if c_op == "and" { parser_take_c_logic_op("and") } else { advance_tok() }
+            advance_tok()
+            pilot right = parse_comparison()
+            left = alloc_expr_at(EXPR_BINOP, "and", word_from_int(left), word_from_int(right), op_file, op_line)
+        } else if tt == TOK_PUNCT and array_get(tok_vals, parse_idx) == "&" and parser_c_logic_op() == "and" {
+            pilot op_file = current_source_file()
+            pilot op_line = current_source_line()
+            parser_take_c_logic_op("and")
             pilot right = parse_comparison()
             left = alloc_expr_at(EXPR_BINOP, "and", word_from_int(left), word_from_int(right), op_file, op_line)
         } else {
@@ -947,12 +1049,17 @@ task parse_expr() -> int {
     pilot left = parse_and()
     pilot fin = false
     repeat until fin {
-        pilot tval = cur_tok_val()
-        pilot c_op = parser_c_logic_op()
-        if tval == "or" or c_op == "or" {
+        pilot tt: word = array_get(tok_types, parse_idx)
+        if tt == TOK_KW and array_get(tok_vals, parse_idx) == "or" {
             pilot op_file = current_source_file()
             pilot op_line = current_source_line()
-            if c_op == "or" { parser_take_c_logic_op("or") } else { advance_tok() }
+            advance_tok()
+            pilot right = parse_and()
+            left = alloc_expr_at(EXPR_BINOP, "or", word_from_int(left), word_from_int(right), op_file, op_line)
+        } else if tt == TOK_PUNCT and array_get(tok_vals, parse_idx) == "||" and parser_c_logic_op() == "or" {
+            pilot op_file = current_source_file()
+            pilot op_line = current_source_line()
+            parser_take_c_logic_op("or")
             pilot right = parse_and()
             left = alloc_expr_at(EXPR_BINOP, "or", word_from_int(left), word_from_int(right), op_file, op_line)
         } else {
@@ -978,233 +1085,256 @@ task parse_block() -> word {
     pilot opener_col = 1
     if parse_idx >= 0 and parse_idx < tokens_count { opener_col = word_to_int(array_get(tok_cols, parse_idx)) }
     expect_tok(TOK_PUNCT, "{")
-    pilot block = ""
+    pilot blk_wb = word_builder::new()
     pilot fin = false
     pilot is_first = true
     parser_skip_statement_separators()
     if match_tok(TOK_PUNCT, "}") { fin = true }
     repeat until fin {
-        if cur_tok_type() == TOK_EOF or cur_tok_type() == "" {
+        pilot bt: word = array_get(tok_types, parse_idx)
+        if bt == TOK_EOF or bt == "" {
             diag_error_at("unexpected end of file — missing '}'", "block opened here", opener_file, opener_line, opener_col)
             fin = true
         } else {
             pilot stmt_id = parse_stmt()
             if is_first {
-                block = word_from_int(stmt_id)
+                word_builder::append_int(blk_wb, stmt_id)
                 is_first = false
             } else {
-                block = block + "," + word_from_int(stmt_id)
+                word_builder::append(blk_wb, ",")
+                word_builder::append_int(blk_wb, stmt_id)
             }
             parser_skip_statement_separators()
             if match_tok(TOK_PUNCT, "}") { fin = true }
         }
     }
+    pilot block: word = word_builder::finish(blk_wb)
     give back block
 }
 
 task parse_stmt() -> int {
-    pilot ttype = cur_tok_type()
-    pilot tval = cur_tok_val()
+    pilot ttype: word = array_get(tok_types, parse_idx)
+    pilot tval: word = array_get(tok_vals, parse_idx)
 
     -- Skip @annotations
     if ttype == TOK_PUNCT and tval == "@" {
         advance_tok()
         parser_take_ident("annotation name")
-        ttype = cur_tok_type()
-        tval = cur_tok_val()
+        ttype = array_get(tok_types, parse_idx)
+        tval = array_get(tok_vals, parse_idx)
     }
 
     pilot stmt_line = current_source_location()
 
-    -- say expr
-    if match_tok(TOK_KW, "say") {
-        pilot expr_id = parse_expr()
-        give back alloc_stmt(STMT_SAY, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
-    }
-
-    -- shape Name { field: type, ... }
-    if match_tok(TOK_KW, "shape") {
-        give back parse_shape()
-    }
-
-    -- impl Name { task ... }
-    if match_tok(TOK_KW, "impl") {
-        give back parse_impl()
-    }
-
-    -- eventually { body }
-    if match_tok(TOK_KW, "eventually") {
-        pilot ev_body = parse_block()
-        give back alloc_stmt(STMT_EVENTUALLY, "", "", ev_body, "", "", "", "", stmt_line)
-    }
-
-    -- The fixed marker is enforced by the always-on semantic checker.
-    if ttype == TOK_KW and (tval == "fixed" or tval == "grounded pilot") {
-        advance_tok()
-        pilot binding_mode = "fixed"
-        if tval == "grounded pilot" { binding_mode = "grounded" }
-        if binding_mode == "fixed" and not match_tok(TOK_KW, "pilot") {
-            diag_error("expected 'pilot' after 'fixed'", "")
-        }
-        pilot fname = parser_take_ident("fixed binding name")
-        pilot ftype_ann = ""
-        if cur_tok_type() == TOK_PUNCT and cur_tok_val() == ":" {
+    if ttype == TOK_KW {
+        -- pilot [mut] name = expr (most frequent statement)
+        if tval == "pilot" {
             advance_tok()
-            ftype_ann = parser_take_type("fixed binding type")
-        }
-        expect_tok(TOK_PUNCT, "=")
-        pilot fexpr_id = parse_expr()
-        pilot fixed_id = alloc_stmt(STMT_PILOT, fname, word_from_int(fexpr_id), "", "", ftype_ann, "", "", stmt_line)
-        array_set(ast_pilot_is_mut, fixed_id, binding_mode)
-        give back fixed_id
-    }
-
-    -- pilot [mut] name = expr
-    if match_tok(TOK_KW, "pilot") {
-        pilot is_mut = true
-        if match_tok(TOK_KW, "mut") { is_mut = true }
-        pilot name = parser_take_ident("binding name")
-        pilot type_ann = ""
-        if cur_tok_type() == TOK_PUNCT and cur_tok_val() == ":" {
-            advance_tok()
-            type_ann = parser_take_type("binding type")
-        }
-        expect_tok(TOK_PUNCT, "=")
-        pilot expr_id = parse_expr()
-        pilot stmt_id = alloc_stmt(STMT_PILOT, name, word_from_int(expr_id), "", "", type_ann, "", "", stmt_line)
-        if is_mut { array_set(ast_pilot_is_mut, stmt_id, "1") }
-        give back stmt_id
-    }
-
-    -- give back expr
-    if match_tok(TOK_KW, "give back") {
-        pilot expr_id = 0 - 1
-        if cur_tok_type() != TOK_PUNCT or (cur_tok_val() != "}" and cur_tok_val() != ";") {
-            expr_id = parse_expr()
-        }
-        give back alloc_stmt(STMT_GIVE_BACK, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
-    }
-
-    if match_tok(TOK_KW, "for each") {
-        pilot binder = parser_take_ident("iteration binding")
-        expect_tok(TOK_KW, "in")
-        pilot receiver = parse_expr()
-        if cur_tok_type() == TOK_PUNCT and (cur_tok_val() == ".." or cur_tok_val() == "..=") {
-            pilot inclusive = cur_tok_val()
-            advance_tok()
-            pilot upper = parse_expr()
-            pilot step = alloc_expr(EXPR_INT, "1", "", "")
-            if cur_tok_type() == TOK_IDENT and cur_tok_val() == "step" { advance_tok() step = parse_expr() }
-            pilot body = parse_block()
-            give back alloc_stmt(STMT_RANGE, binder, word_from_int(receiver), body, word_from_int(upper), word_from_int(step), inclusive, "", stmt_line)
-        }
-        pilot body = parse_block()
-        give back alloc_stmt(STMT_FOREACH, binder, word_from_int(receiver), body, "", "", "", "", stmt_line)
-    }
-
-    -- break / continue
-    if match_tok(TOK_KW, "for") {
-        expect_tok(TOK_PUNCT, "(")
-        pilot valid_initializer = cur_tok_type() == TOK_KW and cur_tok_val() == "pilot"
-        if not valid_initializer { diag_error("counted for initializer must start with pilot", "") }
-        pilot initializer = parse_stmt()
-        if array_get(ast_stmt_kinds, initializer) != STMT_PILOT { diag_error("counted for initializer must be a pilot binding", "") }
-        if valid_initializer { array_set(ast_pilot_is_mut, initializer, "1") }
-        expect_tok(TOK_PUNCT, ";")
-        pilot condition = parse_expr()
-        expect_tok(TOK_PUNCT, ";")
-        pilot step = parse_stmt()
-        pilot step_kind: word = array_get(ast_stmt_kinds, step)
-        if step_kind != STMT_ASSIGN and step_kind != STMT_EXPR { diag_error("counted for step must be an assignment or expression", "") }
-        expect_tok(TOK_PUNCT, ")")
-        pilot body = parse_block()
-        give back alloc_stmt(STMT_FOR, "", word_from_int(condition), body, word_from_int(initializer), word_from_int(step), "", "", stmt_line)
-    }
-
-    -- break / continue
-    if match_tok(TOK_KW, "break") {
-        give back alloc_stmt(STMT_BREAK, "", "", "", "", "", "", "", stmt_line)
-    }
-    if match_tok(TOK_KW, "continue") {
-        give back alloc_stmt(STMT_CONTINUE, "", "", "", "", "", "", "", stmt_line)
-    }
-
-    -- if expr { body } else { body }
-    if match_tok(TOK_KW, "if") {
-        pilot expr_id = parse_expr()
-        pilot body_id = parse_block()
-        pilot else_body = ""
-        if match_tok(TOK_KW, "else") {
-            if cur_tok_type() == TOK_KW and cur_tok_val() == "if" {
-                pilot elif_id = parse_stmt()
-                else_body = word_from_int(elif_id)
-            } else {
-                else_body = parse_block()
+            pilot is_mut = true
+            if match_tok(TOK_KW, "mut") { is_mut = true }
+            pilot name = parser_take_ident("binding name")
+            pilot type_ann = ""
+            if array_get(tok_types, parse_idx) == TOK_PUNCT and array_get(tok_vals, parse_idx) == ":" {
+                advance_tok()
+                type_ann = parser_take_type("binding type")
             }
+            expect_tok(TOK_PUNCT, "=")
+            pilot expr_id = parse_expr()
+            pilot stmt_id = alloc_stmt(STMT_PILOT, name, word_from_int(expr_id), "", "", type_ann, "", "", stmt_line)
+            if is_mut { array_set(ast_pilot_is_mut, stmt_id, "1") }
+            give back stmt_id
         }
-        give back alloc_stmt(STMT_IF, "", word_from_int(expr_id), body_id, else_body, "", "", "", stmt_line)
-    }
 
-    -- Both spellings use the same pretest loop and positive condition.
-    if match_tok(TOK_KW, "while") {
-        pilot expr_id = parse_expr()
-        pilot body_id = parse_block()
-        give back alloc_stmt(STMT_REPEAT, "while", word_from_int(expr_id), body_id, "", "", "", "", stmt_line)
-    }
-
-    -- repeat until/while cond { body }  /  repeat N times { body }
-    if match_tok(TOK_KW, "repeat") {
-        if match_tok(TOK_KW, "until") {
+        -- if expr { body } else { body }
+        if tval == "if" {
+            advance_tok()
             pilot expr_id = parse_expr()
             pilot body_id = parse_block()
-            give back alloc_stmt(STMT_REPEAT, "until", word_from_int(expr_id), body_id, "", "", "", "", stmt_line)
+            pilot else_body = ""
+            if match_tok(TOK_KW, "else") {
+                if array_get(tok_types, parse_idx) == TOK_KW and array_get(tok_vals, parse_idx) == "if" {
+                    pilot elif_id = parse_stmt()
+                    else_body = word_from_int(elif_id)
+                } else {
+                    else_body = parse_block()
+                }
+            }
+            give back alloc_stmt(STMT_IF, "", word_from_int(expr_id), body_id, else_body, "", "", "", stmt_line)
         }
-        if match_tok(TOK_KW, "while") {
+
+        -- give back expr
+        if tval == "give back" {
+            advance_tok()
+            pilot expr_id = 0 - 1
+            pilot gbt: word = array_get(tok_types, parse_idx)
+            if gbt != TOK_PUNCT or (array_get(tok_vals, parse_idx) != "}" and array_get(tok_vals, parse_idx) != ";") {
+                expr_id = parse_expr()
+            }
+            give back alloc_stmt(STMT_GIVE_BACK, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
+        }
+
+        -- repeat until/while cond { body }  /  repeat N times { body }
+        if tval == "repeat" {
+            advance_tok()
+            if match_tok(TOK_KW, "until") {
+                pilot expr_id = parse_expr()
+                pilot body_id = parse_block()
+                give back alloc_stmt(STMT_REPEAT, "until", word_from_int(expr_id), body_id, "", "", "", "", stmt_line)
+            }
+            if match_tok(TOK_KW, "while") {
+                pilot expr_id = parse_expr()
+                pilot body_id = parse_block()
+                give back alloc_stmt(STMT_REPEAT, "while", word_from_int(expr_id), body_id, "", "", "", "", stmt_line)
+            }
+            pilot expr_id = parse_expr()
+            expect_tok(TOK_KW, "times")
+            pilot binder = ""
+            if array_get(tok_types, parse_idx) == TOK_IDENT and array_get(tok_vals, parse_idx) == "with" { advance_tok() binder = parser_take_ident("repeat iteration binding") }
+            pilot body_id = parse_block()
+            give back alloc_stmt(STMT_REPEAT, "times", word_from_int(expr_id), body_id, "", binder, "", "", stmt_line)
+        }
+
+        -- task name(params) -> ret { body }
+        if tval == "task" {
+            advance_tok()
+            give back parse_task_def()
+        }
+
+        -- break / continue
+        if tval == "break" {
+            advance_tok()
+            give back alloc_stmt(STMT_BREAK, "", "", "", "", "", "", "", stmt_line)
+        }
+        if tval == "continue" {
+            advance_tok()
+            give back alloc_stmt(STMT_CONTINUE, "", "", "", "", "", "", "", stmt_line)
+        }
+
+        -- say expr
+        if tval == "say" {
+            advance_tok()
+            pilot expr_id = parse_expr()
+            give back alloc_stmt(STMT_SAY, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
+        }
+
+        -- The fixed marker is enforced by the always-on semantic checker.
+        if tval == "fixed" or tval == "grounded pilot" {
+            advance_tok()
+            pilot binding_mode = "fixed"
+            if tval == "grounded pilot" { binding_mode = "grounded" }
+            if binding_mode == "fixed" and not match_tok(TOK_KW, "pilot") {
+                diag_error("expected 'pilot' after 'fixed'", "")
+            }
+            pilot fname = parser_take_ident("fixed binding name")
+            pilot ftype_ann = ""
+            if array_get(tok_types, parse_idx) == TOK_PUNCT and array_get(tok_vals, parse_idx) == ":" {
+                advance_tok()
+                ftype_ann = parser_take_type("fixed binding type")
+            }
+            expect_tok(TOK_PUNCT, "=")
+            pilot fexpr_id = parse_expr()
+            pilot fixed_id = alloc_stmt(STMT_PILOT, fname, word_from_int(fexpr_id), "", "", ftype_ann, "", "", stmt_line)
+            array_set(ast_pilot_is_mut, fixed_id, binding_mode)
+            give back fixed_id
+        }
+
+        -- when expr { val -> stmt, ... }
+        if tval == "when" {
+            advance_tok()
+            give back parse_when()
+        }
+
+        -- shape Name { field: type, ... }
+        if tval == "shape" {
+            advance_tok()
+            give back parse_shape()
+        }
+
+        -- impl Name { task ... }
+        if tval == "impl" {
+            advance_tok()
+            give back parse_impl()
+        }
+
+        -- extern task name(params) -> ret
+        if tval == "extern" {
+            advance_tok()
+            give back parse_extern()
+        }
+
+        if tval == "for each" {
+            advance_tok()
+            pilot binder = parser_take_ident("iteration binding")
+            expect_tok(TOK_KW, "in")
+            pilot receiver = parse_expr()
+            if array_get(tok_types, parse_idx) == TOK_PUNCT and (array_get(tok_vals, parse_idx) == ".." or array_get(tok_vals, parse_idx) == "..=") {
+                pilot inclusive: word = array_get(tok_vals, parse_idx)
+                advance_tok()
+                pilot upper = parse_expr()
+                pilot step = alloc_expr(EXPR_INT, "1", "", "")
+                if array_get(tok_types, parse_idx) == TOK_IDENT and array_get(tok_vals, parse_idx) == "step" { advance_tok() step = parse_expr() }
+                pilot body = parse_block()
+                give back alloc_stmt(STMT_RANGE, binder, word_from_int(receiver), body, word_from_int(upper), word_from_int(step), inclusive, "", stmt_line)
+            }
+            pilot body = parse_block()
+            give back alloc_stmt(STMT_FOREACH, binder, word_from_int(receiver), body, "", "", "", "", stmt_line)
+        }
+
+        if tval == "for" {
+            advance_tok()
+            expect_tok(TOK_PUNCT, "(")
+            pilot valid_initializer = array_get(tok_types, parse_idx) == TOK_KW and array_get(tok_vals, parse_idx) == "pilot"
+            if not valid_initializer { diag_error("counted for initializer must start with pilot", "") }
+            pilot initializer = parse_stmt()
+            if array_get(ast_stmt_kinds, initializer) != STMT_PILOT { diag_error("counted for initializer must be a pilot binding", "") }
+            if valid_initializer { array_set(ast_pilot_is_mut, initializer, "1") }
+            expect_tok(TOK_PUNCT, ";")
+            pilot condition = parse_expr()
+            expect_tok(TOK_PUNCT, ";")
+            pilot step = parse_stmt()
+            pilot step_kind: word = array_get(ast_stmt_kinds, step)
+            if step_kind != STMT_ASSIGN and step_kind != STMT_EXPR { diag_error("counted for step must be an assignment or expression", "") }
+            expect_tok(TOK_PUNCT, ")")
+            pilot body = parse_block()
+            give back alloc_stmt(STMT_FOR, "", word_from_int(condition), body, word_from_int(initializer), word_from_int(step), "", "", stmt_line)
+        }
+
+        -- Both spellings use the same pretest loop and positive condition.
+        if tval == "while" {
+            advance_tok()
             pilot expr_id = parse_expr()
             pilot body_id = parse_block()
             give back alloc_stmt(STMT_REPEAT, "while", word_from_int(expr_id), body_id, "", "", "", "", stmt_line)
         }
-        pilot expr_id = parse_expr()
-        expect_tok(TOK_KW, "times")
-        pilot binder = ""
-        if cur_tok_type() == TOK_IDENT and cur_tok_val() == "with" { advance_tok() binder = parser_take_ident("repeat iteration binding") }
-        pilot body_id = parse_block()
-        give back alloc_stmt(STMT_REPEAT, "times", word_from_int(expr_id), body_id, "", binder, "", "", stmt_line)
-    }
 
-    -- training arc until cond max N sessions { body }
-    if match_tok(TOK_KW, "training arc") {
-        expect_tok(TOK_KW, "until")
-        pilot cond_id = parse_expr()
-        expect_tok(TOK_KW, "max")
-        pilot max_id = parse_expr()
-        expect_tok(TOK_KW, "sessions")
-        pilot body_id = parse_block()
-        give back alloc_stmt(STMT_TRAINING_ARC, "", word_from_int(cond_id), body_id, "", word_from_int(max_id), "", "", stmt_line)
-    }
+        -- eventually { body }
+        if tval == "eventually" {
+            advance_tok()
+            pilot ev_body = parse_block()
+            give back alloc_stmt(STMT_EVENTUALLY, "", "", ev_body, "", "", "", "", stmt_line)
+        }
 
-    if match_tok(TOK_KW, "check") {
-        expect_tok(TOK_KW, "result")
-        give back parse_check_result()
-    }
+        -- training arc until cond max N sessions { body }
+        if tval == "training arc" {
+            advance_tok()
+            expect_tok(TOK_KW, "until")
+            pilot cond_id = parse_expr()
+            expect_tok(TOK_KW, "max")
+            pilot max_id = parse_expr()
+            expect_tok(TOK_KW, "sessions")
+            pilot body_id = parse_block()
+            give back alloc_stmt(STMT_TRAINING_ARC, "", word_from_int(cond_id), body_id, "", word_from_int(max_id), "", "", stmt_line)
+        }
 
-    -- when expr { val -> stmt, ... }
-    if match_tok(TOK_KW, "when") {
-        give back parse_when()
-    }
-
-    -- extern task name(params) -> ret
-    if match_tok(TOK_KW, "extern") {
-        give back parse_extern()
-    }
-
-    -- task name(params) -> ret { body }
-    if match_tok(TOK_KW, "task") {
-        give back parse_task_def()
+        if tval == "check" {
+            advance_tok()
+            expect_tok(TOK_KW, "result")
+            give back parse_check_result()
+        }
     }
 
     -- Bare block { ... }
-    if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "{" {
+    if ttype == TOK_PUNCT and tval == "{" {
         pilot block_id = parse_block()
         give back alloc_stmt(STMT_BLOCK, "", "", block_id, "", "", "", "", stmt_line)
     }
@@ -1212,44 +1342,28 @@ task parse_stmt() -> int {
     -- Expression statement (or assignment)
     pilot expr_id = parse_expr()
 
-    if match_tok(TOK_PUNCT, "=") {
-        pilot rhs = parse_expr()
-        give back alloc_stmt(STMT_ASSIGN, "=", word_from_int(expr_id), word_from_int(rhs), "", "", "", "", stmt_line)
-    }
-    if match_tok(TOK_PUNCT, "+=") {
-        pilot rhs = parse_expr()
-        give back alloc_stmt(STMT_ASSIGN, "+=", word_from_int(expr_id), word_from_int(rhs), "", "", "", "", stmt_line)
-    }
-    if match_tok(TOK_PUNCT, "-=") {
-        pilot rhs = parse_expr()
-        give back alloc_stmt(STMT_ASSIGN, "-=", word_from_int(expr_id), word_from_int(rhs), "", "", "", "", stmt_line)
-    }
-    if match_tok(TOK_PUNCT, "*=") {
-        pilot rhs = parse_expr()
-        give back alloc_stmt(STMT_ASSIGN, "*=", word_from_int(expr_id), word_from_int(rhs), "", "", "", "", stmt_line)
-    }
-    if match_tok(TOK_PUNCT, "/=") {
-        pilot rhs = parse_expr()
-        give back alloc_stmt(STMT_ASSIGN, "/=", word_from_int(expr_id), word_from_int(rhs), "", "", "", "", stmt_line)
-    }
-    if match_tok(TOK_PUNCT, "%=") {
-        pilot rhs = parse_expr()
-        give back alloc_stmt(STMT_ASSIGN, "%=", word_from_int(expr_id), word_from_int(rhs), "", "", "", "", stmt_line)
-    }
-    pilot bit_assign = parser_bit_assign_op()
-    if bit_assign != "" {
-        advance_tok()
-        advance_tok()
-        pilot bit_rhs = parse_expr()
-        -- `x ^= y` is `x = x ^ y`; the target is re-read through a fresh copy
-        -- of its name or field path, so only those targets are accepted.
-        pilot target_copy = parser_copy_place(expr_id)
-        if target_copy < 0 {
-            diag_error("'" + bit_assign + "=' needs a variable or field on its left", "write it out: target = target " + bit_assign + " value")
-            give back alloc_stmt(STMT_EXPR, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
+    if array_get(tok_types, parse_idx) == TOK_PUNCT {
+        pilot av: word = array_get(tok_vals, parse_idx)
+        if av == "=" or av == "+=" or av == "-=" or av == "*=" or av == "/=" or av == "%=" {
+            parse_idx += 1
+            pilot rhs = parse_expr()
+            give back alloc_stmt(STMT_ASSIGN, av, word_from_int(expr_id), word_from_int(rhs), "", "", "", "", stmt_line)
         }
-        pilot combined = alloc_expr_at(EXPR_BINOP, bit_assign, word_from_int(target_copy), word_from_int(bit_rhs), current_source_file(), current_source_line())
-        give back alloc_stmt(STMT_ASSIGN, "=", word_from_int(expr_id), word_from_int(combined), "", "", "", "", stmt_line)
+        pilot bit_assign = parser_bit_assign_op()
+        if bit_assign != "" {
+            advance_tok()
+            advance_tok()
+            pilot bit_rhs = parse_expr()
+            -- `x ^= y` is `x = x ^ y`; the target is re-read through a fresh copy
+            -- of its name or field path, so only those targets are accepted.
+            pilot target_copy = parser_copy_place(expr_id)
+            if target_copy < 0 {
+                diag_error("'" + bit_assign + "=' needs a variable or field on its left", "write it out: target = target " + bit_assign + " value")
+                give back alloc_stmt(STMT_EXPR, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
+            }
+            pilot combined = alloc_expr_at(EXPR_BINOP, bit_assign, word_from_int(target_copy), word_from_int(bit_rhs), current_source_file(), current_source_line())
+            give back alloc_stmt(STMT_ASSIGN, "=", word_from_int(expr_id), word_from_int(combined), "", "", "", "", stmt_line)
+        }
     }
 
     give back alloc_stmt(STMT_EXPR, "", word_from_int(expr_id), "", "", "", "", "", stmt_line)
