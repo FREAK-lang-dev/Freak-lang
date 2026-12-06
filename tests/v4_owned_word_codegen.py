@@ -83,6 +83,9 @@ EXPECTED = {
                            'satisfies 0.3.0 [^0.2.1] no\nsatisfies 2.4.9 [~2.4.0] yes\n'
                            'satisfies 1.9.0 [>=1.0.0 <2.0.0] yes\nsatisfies 2.0.0 [>=1.0.0 <2.0.0] no\n'
                            'satisfies 0.9.1 [=0.9.1] yes\nsatisfies 3.0.0 [*] yes\nmatches yes\n'),
+    # std::algorithm from std/: array-handle gets, word_builder finishes, List<word> sorts.
+    "std_algorithm_native.fk": ('-7,007,13,13,42\n2\n-1\n68\n42\n-7\n2\n4\n42 42 13 007 -7\ncopy|42|13|007|-7\n42\n2\n'
+                                'false\n[ Apple apple fig pear]\n-2\n1\n3\n3\n5\n9\nalpha\nalpha\nbravo\ncharlie\ndelta\n'),
 }
 # V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
 BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk"}

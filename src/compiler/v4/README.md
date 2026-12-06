@@ -1631,9 +1631,10 @@ V3.5 still accepts (`tests/v3_std_library.py` keeps V3.5 honest).
 Native today, with V3.5's exact output (`check_v4_native_std`):
 `std::math` (`examples/std_math_native.fk`), `std::math3d`
 (`examples/std_math3d_native.fk`), `std::convert` and `std::version`
-(`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`)
-and V3.5's system builtins (`examples/std_system_native.fk`). They rest on
-V3.5 builtins added as closed intrinsics (MIR identities 127 to 151):
+(`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`),
+`std::algorithm` (`examples/std_algorithm_native.fk`) and V3.5's system
+builtins (`examples/std_system_native.fk`). They rest on V3.5 builtins added
+as closed intrinsics (MIR identities 127 to 163):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
@@ -1649,6 +1650,33 @@ V3.5 builtins added as closed intrinsics (MIR identities 127 to 151):
   others fail at link until the Web lane adds a WASI clock and file layer
   (`std_system_native` is pinned in `tests/v4_wasm_parity.py`). V4's
   `fs::read` keeps its `result<word, word>` (V3.5 gives back the word).
+- `word_builder::new()`, `with_capacity(n)`, `reserve(b, n)`,
+  `capacity(b)`, `length(b)`, `clear(b)`, `append(b, w)`,
+  `append_char(b, scalar)`, `append_int(b, n)`, `finish(b)`, `discard(b)`
+  (MIR 147 to 157): int handles into V3.5's generation-checked builder table
+  in `freak_runtime.c`; `append` lends the word, `finish` consumes the
+  builder and gives back a fresh owner, and a stale handle or bad scalar ends
+  the program with V3.5's message. Native targets only
+  (`std_algorithm_native` is pinned in `tests/v4_wasm_parity.py`).
+- V3.5's word-array handles `array_new()`, `array_len(h)`,
+  `array_push(h, w)`, `array_get(h, i)`, `array_set(h, i, w)`,
+  `array_release(h)` are builtins of strict files too (they were bootstrap
+  mode only): the generation-checked tickets of
+  `freak_v4_compiler_array_runtime.c`, where a store copies a lent word, a
+  get gives back a fresh owner, a released handle reads as empty and an
+  out-of-range set exits 1. A program's own task of the same name wins.
+  `word_join`, `chr` and the snapshot helpers stay bootstrap-only.
+- `xs.reserve(n)` on a `List<T>`: V3.5's capacity hint (a `lend mut` loan and
+  an int); V4 lists grow on push, so it emits nothing.
+- V3.5's bare `extern task f(x: int) -> int` (bible 16, V3.5 note): parsed
+  as a one-member extern block with no ABI list, it names a runtime bridge.
+  Parameters are `int` or `ByteBuffer` by value and the result `int`,
+  `ByteBuffer` or `void`, all passed as i64 with the C convention, and calls
+  need no `trust me`, as in V3.5. `freak_word_compare(a: word, b: word)` (the
+  one V3.5 bridge std declares over words) lowers to V4's own
+  `freak_v4_word_compare` (MIR 146). Any other type is refused in TY as
+  `bare extern task type has no runtime bridge`; the bible's
+  `extern [C] { ... }` blocks keep their own rules.
 - the word surface (`freak_v4_word_runtime.c`):
 
 | Source | Meaning |
@@ -1668,11 +1696,10 @@ Not native yet, by module (first V4 error):
 
 | Module | Blocker |
 |---|---|
-| `std::random` | V3.5's bare `extern task` form (parse: `expected body for extern`); `random_secure_fill` takes a `ByteBuffer`, which V4 has no type for |
+| `std::random` | `random_secure_fill` and `random_secure_hex` take or build a `ByteBuffer`, which V4 has no type for |
 | `std::string` | `\xNN` byte escapes and byte-wise UTF-8 scans (V4 words are scalar indexed), `word_builder` |
-| `std::algorithm` | bare `extern task freak_word_compare`, V3 array handles (`array_new`, bootstrap mode only) |
-| `std::json`, `std::http`, `std::zip` | root `pilot mut` module state (strict root mode refuses it), array handles, `ByteBuffer`, `to_num` |
-| `std::crypto`, `std::tls`, `std::json_document`, `std::http_server` | bare `extern task` and `ByteBuffer` |
+| `std::json`, `std::http`, `std::zip` | root `pilot mut` module state: bible 1.14 forbids root-scope mutable `pilot` in every module ("Global mutable state must be explicit through `Shared<Mutex<T>>`, `Atomic<T>`, OS handles, or another runtime type"), so V4 keeps refusing it and these legacy pools need a bible-conformant home first; also `ByteBuffer`, `to_num` |
+| `std::crypto`, `std::tls`, `std::json_document`, `std::http_server` | `ByteBuffer` |
 | other `fs::`, `time::`, `process::`, `tcp::`, `math::` builtins | refused in MIR as `V3.5 system builtin is not native in V4 yet` (`fs::list_dir`, `fs::make_dir`, `process::exec`, `process::exec_capture`, `process::set_env`, `process::input`, `tcp::*`, ...) |
 
 `std/math3d.fk` now writes `math3d_mat4`'s sixteen parameters on one line:

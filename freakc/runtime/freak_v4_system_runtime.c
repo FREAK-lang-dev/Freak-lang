@@ -419,6 +419,22 @@ void freak_v4_fs_append(int64_t path, int64_t content) {
 int64_t freak_v4_fs_exists(int64_t path) { return freak_fs_exists(freak_llvm_word_view(path)) ? 1 : 0; }
 int64_t freak_v4_fs_delete(int64_t path) { return freak_fs_delete(freak_llvm_word_view(path)) ? 1 : 0; }
 
+int64_t freak_v4_word_builder_new(void) { return freak_word_builder_new(); }
+int64_t freak_v4_word_builder_with_capacity(int64_t capacity) { return freak_word_builder_with_capacity(capacity); }
+void freak_v4_word_builder_reserve(int64_t builder, int64_t capacity) { freak_word_builder_reserve(builder, capacity); }
+int64_t freak_v4_word_builder_capacity(int64_t builder) { return freak_word_builder_capacity(builder); }
+int64_t freak_v4_word_builder_length(int64_t builder) { return freak_word_builder_length(builder); }
+void freak_v4_word_builder_clear(int64_t builder) { freak_word_builder_clear(builder); }
+void freak_v4_word_builder_append(int64_t builder, int64_t value) {
+    freak_word_builder_append(builder, freak_llvm_word_view(value));
+}
+void freak_v4_word_builder_append_char(int64_t builder, int64_t scalar) { freak_word_builder_append_char(builder, scalar); }
+void freak_v4_word_builder_append_int(int64_t builder, int64_t value) { freak_word_builder_append_int(builder, value); }
+int64_t freak_v4_word_builder_finish(int64_t builder) {
+    return freak_v4_system_adopt_v35_word(freak_word_builder_finish(builder));
+}
+void freak_v4_word_builder_discard(int64_t builder) { freak_word_builder_discard(builder); }
+
 double freak_v4_math_sqrt(double value) { return sqrt(value); }
 double freak_v4_math_pow(double base, double exponent) { return pow(base, exponent); }
 double freak_v4_math_sin(double value) { return sin(value); }
