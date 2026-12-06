@@ -20530,11 +20530,13 @@ def check_v4_native_anime_operators() -> None:
     )
     if built.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 rejected the native anime operators program:\n{built.stdout}{built.stderr}")
+    if "...FINAL FORM activating. Please stand by." not in built.stdout + built.stderr:
+        raise RuntimeError(f"V4 built FINAL FORM without its bible 5.4 announcement:\n{built.stdout}{built.stderr}")
     ran = run_with_heartbeat([str(executable)], label="V4 native anime operators execute", timeout_seconds=10, memory_limit_mb=128)
     if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != NATIVE_ANIME_OPERATORS_EXPECTED:
         raise RuntimeError(f"V4 native anime operators printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
     rejections = check_v4_native_rejections(NATIVE_ANIME_OPERATORS_REJECTED, "anime operators")
-    print(f"V4 native anime operators: run=exact rejections={rejections}")
+    print(f"V4 native anime operators: run=exact announce=yes rejections={rejections}")
 
 
 # Tier 4 row "foreshadow / payoff": examples/foreshadow_native.fk declares
