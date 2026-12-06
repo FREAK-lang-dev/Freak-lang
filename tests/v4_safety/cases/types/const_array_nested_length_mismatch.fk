@@ -1,0 +1,9 @@
+-- A nested array literal is checked against its own declared length, even
+-- when the outer literal has the right number of elements.
+-- expect: reject ty
+-- error: array length mismatch
+
+fixed pilot BAD: [[int; 2]; 2] = [[1], [2, 3, 4]]
+task main() -> int {
+    give back 0
+}
