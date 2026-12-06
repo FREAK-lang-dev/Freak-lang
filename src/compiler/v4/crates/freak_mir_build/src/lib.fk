@@ -6232,8 +6232,11 @@ task v4_mir_try_lower_try_expr(mir_id: int, body_id: int, stream_id: int, first:
 
     -- A native carrier yields its canonical case type, the type its take proves.
     if op_text != "Try" and v4_mir_scalar_sum_kind(mir_id, source_ty) != "" { result_ty = v4_ty_native_sum_case_type(v4_mir_ty_id(mir_id), source_ty, op_text) }
-    -- The early return of ? would skip pending eventually blocks.
-    if v4_mir_eventually_count > v4_mir_eventually_base {
+    -- An isekai body ends by falling off its end; ? would return from it.
+    if v4_mir_isekai_active > 0 {
+        v4_mir_add_type_error(mir_id, expr_span, "'?' cannot leave an isekai block", "an isekai body ends by falling off its end; match the value with check inside the block")
+    } else if v4_mir_eventually_count > v4_mir_eventually_base {
+        -- The early return of ? would skip pending eventually blocks.
         v4_mir_add_type_error(mir_id, expr_span, "? under a pending eventually block is not supported by V4 yet", "match the value with check and give back explicitly, so the eventually blocks run")
     }
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_try, expr_text, op_text, source_id, 0 - 1, expr_span, result_ty)
@@ -7179,6 +7182,7 @@ task v4_mir_build_lower_closure_body(target: int, mir_id: int, body_id: int, str
     pilot saved_breaks = v4_mir_loop_break_targets
     pilot saved_continues = v4_mir_loop_continue_targets
     pilot saved_loop_depth = v4_mir_loop_depth
+    pilot saved_loop_scopes = v4_mir_loop_scope_depths
     pilot saved_scopes = v4_mir_scope_spans
     pilot saved_scope_depth = v4_mir_scope_depth
     pilot saved_trust_depth = v4_mir_trust_me_depth
@@ -7190,6 +7194,7 @@ task v4_mir_build_lower_closure_body(target: int, mir_id: int, body_id: int, str
     -- the creating body's.
     v4_mir_loop_break_targets = array_new()
     v4_mir_loop_continue_targets = array_new()
+    v4_mir_loop_scope_depths = array_new()
     v4_mir_scope_spans = array_new()
     v4_mir_trust_me_honor_ranks = array_new()
     v4_mir_bootstrap_lend_operand = false
@@ -7204,6 +7209,7 @@ task v4_mir_build_lower_closure_body(target: int, mir_id: int, body_id: int, str
     v4_mir_closure_entry_trust_rank = 0 - 1
     array_release(v4_mir_loop_break_targets)
     array_release(v4_mir_loop_continue_targets)
+    array_release(v4_mir_loop_scope_depths)
     array_release(v4_mir_scope_spans)
     array_release(v4_mir_trust_me_honor_ranks)
     v4_mir_control_diagnostic_depth = saved_diagnostic_depth
@@ -7214,6 +7220,7 @@ task v4_mir_build_lower_closure_body(target: int, mir_id: int, body_id: int, str
     v4_mir_loop_break_targets = saved_breaks
     v4_mir_loop_continue_targets = saved_continues
     v4_mir_loop_depth = saved_loop_depth
+    v4_mir_loop_scope_depths = saved_loop_scopes
     v4_mir_scope_spans = saved_scopes
     v4_mir_scope_depth = saved_scope_depth
     v4_mir_trust_me_depth = saved_trust_depth

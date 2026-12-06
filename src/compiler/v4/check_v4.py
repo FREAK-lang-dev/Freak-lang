@@ -20341,6 +20341,8 @@ NATIVE_ISEKAI_REJECTED = (
      "'give back' cannot leave an isekai block"),
     ("tier4_isekai_break", "task main() {\n    repeat 2 times {\n        isekai {\n            break\n        }\n    }\n}\n",
      "'break' cannot leave an isekai block"),
+    ("tier4_isekai_try", "task f() -> maybe<int> {\n    isekai {\n        pilot value: maybe<int> = nobody\n        pilot x = value?\n    }\n    give back some(1)\n}\ntask main() { say 1 }\n",
+     "'?' cannot leave an isekai block"),
     ("tier4_isekai_no_body", "task main() {\n    isekai say 1\n}\n", "isekai needs a braced body"),
     ("tier4_isekai_bare_list", "task main() {\n    isekai {\n        pilot a = 1\n    } bringing back a\n}\n",
      "isekai ends with bringing back and a braced list of names"),
