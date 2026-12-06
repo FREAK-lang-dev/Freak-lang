@@ -19898,7 +19898,9 @@ NATIVE_PARITY_BLOCKER_REJECTED = (
      'fixed pilot BADGE: B = B { owner: "x", rank: 2 }\ntask main() -> int { give back BADGE.rank }\n',
      "native projections of temporaries that own words are not yet supported", "codegen", "strict"),
     ("tier3_parity_const_array_length", 'fixed pilot GRID: [int; 3] = [4, 5]\ntask main() -> int { give back GRID[1] }\n',
-     "array length mismatch", "mir", "strict"),
+     "array length mismatch", "ty", "strict"),
+    ("tier3_parity_const_unused_array_elements", 'fixed pilot BAD: [int; 2] = ["a", "b"]\ntask main() -> int { give back 0 }\n',
+     "constant initializer type mismatch", "ty", "strict"),
     ("tier3_parity_const_lend_mut", 'fixed pilot NAME: word = "x"\ntask main() -> int {\n pilot r = lend mut NAME\n give back 0\n}\n',
      "lend source must be a place", "mir", "strict"),
     ("tier3_parity_array_owned_items", 'shape P {\n x: int\n}\ntask main() -> int {\n pilot ps: [P; 2] = [P { x: 1 }, P { x: 2 }]\n'
