@@ -1209,8 +1209,11 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
     job.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!command->job || !SetInformationJobObject(command->job, JobObjectExtendedLimitInformation,
             &job, sizeof(job))) goto native_failed;
+    /* A GUI program (no console of its own) starting a console program would
+       flash a new console window up for every child; keep it hidden. */
+    DWORD console_flag = GetConsoleWindow() ? 0 : CREATE_NO_WINDOW;
     if (!CreateProcessW(executable, line, NULL, NULL, TRUE,
-            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | console_flag,
             environment, cwd, &startup.StartupInfo, &child)) goto native_failed;
     if (!AssignProcessToJobObject(command->job, child.hProcess) || ResumeThread(child.hThread) == (DWORD)-1) {
         failure = GetLastError();
