@@ -10,6 +10,7 @@
 #include <llvm-c/DebugInfo.h>
 #include <llvm-c/Error.h>
 #include <llvm-c/ErrorHandling.h>
+#include <llvm-c/IRReader.h>
 #include <llvm-c/Target.h>
 #include <llvm-c/TargetMachine.h>
 #include <llvm-c/Transforms/PassBuilder.h>
@@ -1062,6 +1063,40 @@ int64_t freak_lb_debug_location(int64_t session, int64_t line, int64_t column) {
 }
 
 /* ---- module --------------------------------------------------------- */
+
+int64_t freak_lb_module_from_text(int64_t session, const char* text, size_t text_len) {
+    SESSION(session);
+    if (s->struct_open || s->fn_open || s->call_open || s->dib)
+        return fail(s, FREAK_LB_E_STATE, "a type, call or debug unit is open", NULL);
+    if (LLVMGetFirstFunction(s->module) || LLVMGetFirstGlobal(s->module))
+        return fail(s, FREAK_LB_E_STATE, "the session's module is not empty", NULL);
+    if (!text && text_len) return fail(s, FREAK_LB_E_ARGUMENT, "no text", NULL);
+    LLVMMemoryBufferRef buffer = LLVMCreateMemoryBufferWithMemoryRangeCopy(text ? text : "", text_len, "freak-module.ll");
+    if (!buffer) return fail(s, FREAK_LB_E_MEMORY, "out of memory for the module text", NULL);
+    LLVMModuleRef parsed = NULL;
+    char* message = NULL;
+    /* LLVMParseIRInContext takes ownership of the buffer, on failure too. */
+    if (LLVMParseIRInContext(s->context, buffer, &parsed, &message)) {
+        int64_t code = fail(s, FREAK_LB_E_VERIFY, "module text did not parse", message);
+        LLVMDisposeMessage(message);
+        return code;
+    }
+    if (message) LLVMDisposeMessage(message);
+    const char* want = LLVMGetTarget(s->module);
+    const char* have = LLVMGetTarget(parsed);
+    if (have && have[0] && strcmp(have, want) != 0) {
+        int64_t code = fail(s, FREAK_LB_E_TARGET, "module text names another target triple", have);
+        LLVMDisposeModule(parsed);
+        return code;
+    }
+    if (!have || !have[0]) LLVMSetTarget(parsed, want);
+    LLVMSetModuleDataLayout(parsed, s->layout);
+    LLVMDisposeModule(s->module);
+    s->module = parsed;
+    s->has_block = 0;
+    s->location_function = NULL;
+    return 0;
+}
 
 int64_t freak_lb_verify(int64_t session) {
     SESSION(session);

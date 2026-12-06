@@ -201,6 +201,14 @@ int64_t freak_lb_debug_function(int64_t session, int64_t function, int64_t line)
 int64_t freak_lb_debug_location(int64_t session, int64_t line, int64_t column);
 
 /* Whole module. */
+/* Replace the session's module with one parsed from LLVM text (the text
+   backend's .ll), so codegen's modules can take the in-process route
+   (optimize, emit) before they are built through tickets. Refused once the
+   session's module holds a function or global, or a type, call or debug unit
+   is open. A text with a target triple must name the session's triple; one
+   without takes it. The data layout is always the target machine's. Parse
+   errors are FREAK_LB_E_VERIFY with LLVM's message. */
+int64_t freak_lb_module_from_text(int64_t session, const char* text, size_t text_len);
 int64_t freak_lb_verify(int64_t session);
 /* Levels 0 to 3 run default<O0..O3>; FREAK_LB_OPT_S and FREAK_LB_OPT_Z run
    default<Os> and default<Oz> (size, as the wasm text path builds). */
