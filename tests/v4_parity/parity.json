@@ -42,11 +42,6 @@
       "row": "no row: std::tls through V4 (tls_* tasks unknown)",
       "kind": "mir: unknown task: tls_handshake"
     },
-    "suite/test_eventually": {
-      "lane": "surface",
-      "row": "`eventually`: decided (open decision 4, closed 2026-12-05)",
-      "kind": "parse: eventually blocks are not supported by V4 yet"
-    },
     "suite/test_shapes": {
       "lane": "no-row",
       "row": "no row: bootstrap root pilot of shape type (root pilot type is not supported yet)",
