@@ -1,0 +1,13 @@
+-- A constant read has the constant's declared type, even when its
+-- initializer lowers to an int: N / 8 divides as num.
+-- expect: run
+-- stdout: 0.5
+-- stdout: 0.5
+
+fixed pilot N: num = 2 + 2
+fixed pilot M: num = 4
+task main() -> int {
+    say N / 8
+    say M / 8
+    give back 0
+}
