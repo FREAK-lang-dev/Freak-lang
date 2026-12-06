@@ -208,6 +208,7 @@ void freak_byte_buffer_write_byte(freak_byte_buffer_handle handle, int64_t value
 void freak_byte_buffer_write_int(freak_byte_buffer_handle handle, int64_t value);
 void freak_byte_buffer_write_int_be(freak_byte_buffer_handle handle, int64_t value);
 void freak_byte_buffer_write_word(freak_byte_buffer_handle handle, freak_word value);
+void freak_byte_buffer_write_buffer(freak_byte_buffer_handle dst_handle, freak_byte_buffer_handle src_handle);
 int64_t freak_byte_buffer_read_byte(freak_byte_buffer_handle handle);
 int64_t freak_byte_buffer_read_int(freak_byte_buffer_handle handle);
 int64_t freak_byte_buffer_read_int_be(freak_byte_buffer_handle handle);

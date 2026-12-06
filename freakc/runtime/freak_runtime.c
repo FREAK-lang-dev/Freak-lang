@@ -4563,6 +4563,27 @@ void freak_byte_buffer_write_word(freak_byte_buffer_handle handle, freak_word va
     freak_byte_buffer_append_bytes(buffer, (const uint8_t*)value.data, value.length);
 }
 
+void freak_byte_buffer_write_buffer(
+        freak_byte_buffer_handle dst_handle, freak_byte_buffer_handle src_handle) {
+    freak_byte_buffer_record* dst = freak_byte_buffer_require(dst_handle, "write_buffer");
+    freak_byte_buffer_record* src = freak_byte_buffer_require(src_handle, "write_buffer");
+    if (dst->status != FREAK_BYTE_BUFFER_OK) return;
+    if (src->status != FREAK_BYTE_BUFFER_OK) {
+        dst->status = src->status;
+        return;
+    }
+    size_t n = src->length;
+    if (n == 0) return;
+    if (dst == src) {
+        if (!freak_byte_buffer_ensure_append(dst, n)) return;
+        memcpy(dst->data + dst->length, dst->data, n);
+        dst->length += n;
+        freak_word_foundation_audit_byte_buffer_copy(n);
+        return;
+    }
+    freak_byte_buffer_append_bytes(dst, src->data, n);
+}
+
 int64_t freak_byte_buffer_read_byte(freak_byte_buffer_handle handle) {
     freak_byte_buffer_record* buffer = freak_byte_buffer_require(handle, "read_byte");
     if (buffer->status != FREAK_BYTE_BUFFER_OK) return 0;

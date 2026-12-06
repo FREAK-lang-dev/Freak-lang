@@ -15,6 +15,10 @@ pilot hangar_graph_contents = 0
 pilot hangar_graph_fact_nodes = 0
 pilot hangar_graph_fact_keys = 0
 pilot hangar_graph_fact_values = 0
+pilot hangar_graph_fact_heads = 0
+pilot hangar_graph_fact_next = 0
+pilot hangar_graph_fact_indexed = 0
+pilot hangar_graph_fact_buckets = 509
 pilot hangar_graph_edge_parents = 0
 pilot hangar_graph_edge_aliases = 0
 pilot hangar_graph_edge_sources = 0
@@ -50,6 +54,10 @@ task hangar_graph_release() -> void {
         array_release(hangar_graph_fact_nodes)
         array_release(hangar_graph_fact_keys)
         array_release(hangar_graph_fact_values)
+        if hangar_graph_fact_heads != 0 {
+            array_release(hangar_graph_fact_heads)
+            array_release(hangar_graph_fact_next)
+        }
         array_release(hangar_graph_edge_parents)
         array_release(hangar_graph_edge_aliases)
         array_release(hangar_graph_edge_sources)
@@ -70,6 +78,9 @@ task hangar_graph_release() -> void {
     hangar_graph_fact_nodes = 0
     hangar_graph_fact_keys = 0
     hangar_graph_fact_values = 0
+    hangar_graph_fact_heads = 0
+    hangar_graph_fact_next = 0
+    hangar_graph_fact_indexed = 0
     hangar_graph_edge_parents = 0
     hangar_graph_edge_aliases = 0
     hangar_graph_edge_sources = 0
@@ -97,6 +108,11 @@ task hangar_graph_clear() -> void {
     hangar_graph_fact_nodes = array_new()
     hangar_graph_fact_keys = array_new()
     hangar_graph_fact_values = array_new()
+    hangar_graph_fact_heads = array_new()
+    hangar_graph_fact_next = array_new()
+    hangar_graph_fact_indexed = 0
+    pilot fact_neg1 = word_from_int(0 - 1)
+    repeat hangar_graph_fact_buckets times { array_push(hangar_graph_fact_heads, fact_neg1) }
     hangar_graph_edge_parents = array_new()
     hangar_graph_edge_aliases = array_new()
     hangar_graph_edge_sources = array_new()
@@ -113,7 +129,41 @@ task hangar_graph_clear() -> void {
     hangar_graph_error = ""
 }
 
+task hangar_graph_fact_bucket(node: int, key: word) -> int {
+    pilot h = (key.checksum() + node * 131) % hangar_graph_fact_buckets
+    if h < 0 { h += hangar_graph_fact_buckets }
+    give back h
+}
+
+task hangar_graph_fact_sync() -> void {
+    if hangar_graph_fact_heads == 0 { give back }
+    pilot total = array_len(hangar_graph_fact_keys)
+    repeat until hangar_graph_fact_indexed >= total {
+        pilot idx = hangar_graph_fact_indexed
+        pilot fnode = word_to_int(array_get(hangar_graph_fact_nodes, idx))
+        pilot fkey: word = array_get(hangar_graph_fact_keys, idx)
+        pilot b = hangar_graph_fact_bucket(fnode, fkey)
+        array_push(hangar_graph_fact_next, array_get(hangar_graph_fact_heads, b))
+        array_set(hangar_graph_fact_heads, b, word_from_int(idx))
+        hangar_graph_fact_indexed += 1
+    }
+}
+
 task hangar_graph_fact(node: int, key: word) -> word {
+    if hangar_graph_fact_heads != 0 {
+        hangar_graph_fact_sync()
+        pilot entry = word_to_int(array_get(hangar_graph_fact_heads, hangar_graph_fact_bucket(node, key)))
+        pilot found_idx = 0 - 1
+        repeat until entry < 0 {
+            if word_to_int(array_get(hangar_graph_fact_nodes, entry)) == node and array_get(hangar_graph_fact_keys, entry) == key {
+                -- Preserve earliest-entry semantics of original forward linear scan.
+                found_idx = entry
+            }
+            entry = word_to_int(array_get(hangar_graph_fact_next, entry))
+        }
+        if found_idx >= 0 { give back array_get(hangar_graph_fact_values, found_idx) }
+        give back ""
+    }
     pilot i = 0
     repeat until i >= array_len(hangar_graph_fact_keys) {
         if word_to_int(array_get(hangar_graph_fact_nodes, i)) == node and array_get(hangar_graph_fact_keys, i) == key {
@@ -142,13 +192,14 @@ task hangar_graph_utf8_size(content: word) -> int {
 }
 
 task hangar_graph_symbol(name: word) -> bool {
-    if name == "" or name.length() > 64 { give back false }
-    pilot initial = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
-    if not initial.contains(name.char_at(0)) { give back false }
-    pilot allowed = initial + "0123456789"
-    pilot i = 0
-    repeat until i >= name.length() {
-        if not allowed.contains(name.char_at(i)) { give back false }
+    pilot nlen = name.length()
+    if nlen == 0 or nlen > 64 { give back false }
+    pilot b0: int = name.byte_at(0)
+    if not ((b0 >= 97 and b0 <= 122) or (b0 >= 65 and b0 <= 90) or b0 == 95) { give back false }
+    pilot i = 1
+    repeat until i >= nlen {
+        pilot bi: int = name.byte_at(i)
+        if not ((bi >= 97 and bi <= 122) or (bi >= 65 and bi <= 90) or (bi >= 48 and bi <= 57) or bi == 95) { give back false }
         i += 1
     }
     give back true
