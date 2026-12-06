@@ -1,6 +1,7 @@
--- A repeat literal's count is checked against the declared length.
+-- A repeat literal types as [T; N] itself, so a count that differs from the
+-- declared length is a constant type mismatch ([int;3] but got [int;2]).
 -- expect: reject ty
--- error: array length mismatch
+-- error: fixed pilot ZEROS expects [int;3] but got [int;2]
 
 fixed pilot ZEROS: [int; 3] = [0; 2]
 task main() -> int {
