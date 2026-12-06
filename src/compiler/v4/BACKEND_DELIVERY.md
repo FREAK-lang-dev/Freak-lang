@@ -329,3 +329,27 @@ First measurement for the size row: the probe, which links only the core,
 pass pipeline, x86-64 and AArch64 libraries, is 65 MB on Linux x86-64
 (53 MB stripped); the V4-built probe is the same, 65 MB (53 MB stripped).
 The full compiler with LLD will be larger.
+
+### Codegen's modules in process (2026-12-06)
+
+Before lowering builds LLVM modules through tickets, codegen's own modules
+already take the in-process route: `freak_lb_module_from_text` parses the
+text backend's `.ll` into a session's still-empty module (the text's triple
+must be the session's, the data layout is the target machine's), and
+[`llvm_bridge/freak_lb_text_driver.c`](llvm_bridge/freak_lb_text_driver.c)
+verifies it, runs `default<O0..O3>` (or `Os`, `Oz`) and writes the object,
+with no Clang. `build_llvm_bridge.build_text_driver` links it against the
+same static LLVM as the probes.
+
+**The differential gate** ([`llvm_inprocess_gate.py`](llvm_inprocess_gate.py),
+CI job "V4 LLVM bridge") compiles every native example once to its host
+module, then at O0, O2 and O3 makes an object of it twice, through
+`clang -O<n> -c` and through the driver. Both are linked against the same
+runtime objects (built once at `-O2`, as `build_v4.py` links them) and run
+with no arguments; exit status, stdout and stderr must be identical. It
+also checks that the route refuses text that does not parse, names another
+triple or does not verify, with the bridge's codes. First run on Linux
+x86-64: 58 examples the same at all three levels, 2 not compared
+(`c_abi_native.fk` and `c_widths_native.fk` call C that only `check_v4.py`
+builds), 36 s on 4 cores. Sanitized builds, the other hosts and wasm32
+(through `tests/v4_wasm_parity.py`) are still to come.
