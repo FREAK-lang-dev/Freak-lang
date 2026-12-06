@@ -305,6 +305,11 @@ jobs:
       - name: Compare the in-process route with text plus Clang
         run: python -B -u src/compiler/v4/llvm_inprocess_gate.py
 
+      # The same comparison under AddressSanitizer (module and runtime) and
+      # UBSan (runtime); any sanitizer report fails the step.
+      - name: Compare the in-process route with text plus Clang, sanitized
+        run: python -B -u src/compiler/v4/llvm_inprocess_gate.py --sanitize
+
   v4-runtime-helpers:
     name: V4 native runtime helpers (${{ matrix.os }})
     if: github.event_name != 'push'
