@@ -21,6 +21,8 @@ from pathlib import Path
 
 PROGRAM = '''extern task freak_v3_live_words() -> int
 
+pilot deferred_status = 1
+
 task countdown(seconds: int) -> int {
     say "open"
     eventually { say "close" }
@@ -111,6 +113,17 @@ task shadow() {
     }
 }
 
+task shadow_global(early: bool) {
+    eventually {
+        say deferred_status
+        pilot note = "closing " + "global"
+        say note
+    }
+    pilot deferred_status = "local" + "!"
+    if early { give back }
+    say deferred_status
+}
+
 task swap_word() -> word {
     pilot mut w = "first" + "!"
     eventually { w = "second" + "!" }
@@ -158,6 +171,8 @@ task main() {
     nested()
     say "== lexical names"
     shadow()
+    shadow_global(true)
+    shadow_global(false)
     say "== returned words"
     say swap_word()
     say swap_param("hi" + "!")
@@ -184,6 +199,7 @@ EXPECTED = [
     "== when", "arm one", "arm close", "1", "arm other", "2",
     "== nested", "nested body", "outer defer body", "defer inside defer",
     "== lexical names", "inner x 2", "outer x 1",
+    "1", "closing global", "local!", "1", "closing global",
     "== returned words", "first!", "param was hi!", "hi!",
     "== emitted twice", "missing file", "fell through", "missing file",
     "0",

@@ -1971,10 +1971,38 @@ task eventually_entry_field(entry: word, index: int) -> word {
     give back ""
 }
 
--- Emit one registered body. Bindings declared after the eventually statement
--- (for example a shadowing `pilot` in the block a give back leaves) must not
--- capture its names, so the bindings visible at registration are pushed
--- again on top of the binding stack while the body is emitted.
+-- Binding tables reuse slots when their active count shrinks. Preserve only
+-- the hidden tail so declarations inside a deferred body cannot overwrite it.
+task eventually_save_binding_tail(names: int, types: int, extra: int, first: int, limit: int) -> int {
+    if first == limit { give back 0 }
+    pilot saved = array_new()
+    pilot i = first
+    repeat until i >= limit {
+        array_push(saved, array_get(names, i))
+        array_push(saved, array_get(types, i))
+        array_push(saved, array_get(extra, i))
+        i += 1
+    }
+    give back saved
+}
+
+task eventually_restore_binding_tail(saved: int, names: int, types: int, extra: int, first: int, limit: int) -> void {
+    if saved == 0 { give back }
+    pilot i = first
+    pilot j = 0
+    repeat until i >= limit {
+        array_set(names, i, array_get(saved, j))
+        array_set(types, i, array_get(saved, j + 1))
+        array_set(extra, i, array_get(saved, j + 2))
+        j += 3
+        i += 1
+    }
+    array_release(saved)
+}
+
+-- Resolve names against the exact local prefixes visible at registration.
+-- Pushing copies of the visible locals leaves names that were absent then
+-- (including later locals shadowing globals) visible during replay.
 task emit_c_eventually_body(entry: word) -> void {
     pilot body: word = array_get(ast_stmt_bodies, word_to_int(eventually_entry_field(entry, 0)))
     if body.length() == 0 { give back }
@@ -1982,18 +2010,15 @@ task emit_c_eventually_body(entry: word) -> void {
     pilot visible_locals = word_to_int(eventually_entry_field(entry, 2))
     pilot saved_vars = emt_var_count
     pilot saved_locals = tc_local_count
-    eventually_expose_tc_locals(visible_locals)
-    pilot j = 0
-    repeat visible_vars times {
-        pilot name: word = array_get(emt_var_names, j)
-        pilot vtype: word = array_get(emt_var_types, j)
-        pilot c_name: word = array_get(emt_var_c_names, j)
-        emt_set_var_type_named(name, vtype, c_name)
-        j += 1
-    }
+    pilot var_tail = eventually_save_binding_tail(emt_var_names, emt_var_types, emt_var_c_names, visible_vars, saved_vars)
+    pilot local_tail = eventually_save_binding_tail(tc_local_names, tc_local_types, tc_local_mut, visible_locals, saved_locals)
+    emt_var_count = visible_vars
+    tc_local_count = visible_locals
     emit_line("\{ /* eventually */")
     emit_block(body)
     emit_line("\}")
+    eventually_restore_binding_tail(var_tail, emt_var_names, emt_var_types, emt_var_c_names, visible_vars, saved_vars)
+    eventually_restore_binding_tail(local_tail, tc_local_names, tc_local_types, tc_local_mut, visible_locals, saved_locals)
     emt_var_count = saved_vars
     tc_local_count = saved_locals
 }
