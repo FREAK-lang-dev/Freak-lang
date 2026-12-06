@@ -577,6 +577,15 @@ def main(argv: list[str] | None = None) -> int:
                 results += list(pool.map(lambda item: fence_case(compiler, item[0], *item[1], work),
                                          WASM_FENCE_SOURCES.items()))
 
+    for name, budget in WASM_SIZE_BUDGETS.items():
+        if args.examples and name not in args.examples:
+            continue
+        sized = [case for case in results if case["name"] == name and "bytes" in case]
+        if sized:
+            print(f"size budget {name}: {sized[0]['bytes']}B of {budget}B")
+        elif not any(case["name"] == name and "fail" in case for case in results):
+            # A skipped, fenced or renamed program must not leave its budget unchecked.
+            results.append({"name": name, "fail": f"size budget {budget}B was never measured"})
     passed = [case for case in results if not ({"fail", "skip", "fenced"} & case.keys())]
     fenced = [case for case in results if "fenced" in case]
     skipped = [case for case in results if "skip" in case]
@@ -592,10 +601,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  skip  {case['name']}: {case['skip']}")
     for case in failed:
         print(f"  FAIL  {case['name']}: {case['fail']}")
-    for name, budget in WASM_SIZE_BUDGETS.items():
-        sized = [case for case in results if case["name"] == name and "bytes" in case]
-        if sized:
-            print(f"size budget {name}: {sized[0]['bytes']}B of {budget}B")
     sizes = sorted(case["bytes"] for case in passed)
     if sizes:
         print(f"wasm sizes: min={sizes[0]}B median={sizes[len(sizes) // 2]}B max={sizes[-1]}B")
