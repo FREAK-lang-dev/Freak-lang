@@ -572,8 +572,8 @@ unaffected.
 
 ### B1: a structured LLVM module in FREAK
 
-- [ ] **L** Typed in-memory module in `freak_codegen_llvm`: functions, blocks, instructions, types and globals as IDs. Lowering fills it from Runtime MIR; a printer produces the `.ll`. The existing gate must pass with byte-identical output
-- [ ] **M** Structural checks before printing: one terminator per block, every operand defined, call sites match callee types, no duplicate symbols
+- [ ] **L** Typed in-memory module in `freak_codegen_llvm`: functions, blocks, instructions, types and globals as IDs. Lowering fills it from Runtime MIR; a printer produces the `.ll`. The existing gate must pass with byte-identical output. Progress: the module, its printer and a reader exist (`v4_codegen_llvm_mod_*`, additive until A4 settles drop placement); codegen's text round-trips through it byte for byte for every native example on all five targets (`llvm_module_gate.py`, CI job "V4 LLVM bridge"). Lowering does not fill it yet. See [BACKEND_DELIVERY.md](BACKEND_DELIVERY.md#b1-the-typed-module)
+- [ ] **M** Structural checks before printing: one terminator per block, every operand defined, call sites match callee types, no duplicate symbols. Progress: implemented on the typed module (also returns against the function, labels and globals defined) and run by the compiler's `module-check` mode over every native example; not yet on the default build path
 - [ ] **S** `--emit-llvm` unchanged for users; LLVM text becomes an export of the module, not the transport
 
 ### B2: LLVM in process
