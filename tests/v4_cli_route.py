@@ -91,7 +91,12 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     # Record the Clang argv the launcher uses, then run the real Clang.
     record = work / "clang-argv.log"
     wrapper = work / "clang-wrapper.sh"
-    wrapper.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\nexec "{clang}" "$@"\n', encoding="utf-8")
+    wrapper.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\n'
+        'if [ "$1" != "--version" ]; then printf "%s\\n" "V4_CLANG_STDERR" >&2; fi\n'
+        f'exec "{clang}" "$@"\n',
+        encoding="utf-8",
+    )
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
     env = {**env, "FREAK_CLANG": str(wrapper), "NO_COLOR": "1"}
     checks: list[str] = []
@@ -125,6 +130,7 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     # run: exit status and stdout are the program's; arguments after -- are not flags.
     result = freak("run", "ok.fk", "--v4", "--O1", "--", "--lto", expect=3)
     assert text(result.stdout) == "V4_ROUTE_OK\n", result
+    assert "V4_CLANG_STDERR" in text(result.stderr).splitlines(), result
     assert [line.split()[0] for line in links()] == ["-O1"]
     checks.append("run --v4: program stdout and exit status, -- ends flags")
 
