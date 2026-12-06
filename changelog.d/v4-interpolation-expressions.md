@@ -3,5 +3,6 @@ compat: In V4, a `{...}` body that reads like code is now an expression instead 
 ---
 V4 now takes V3.5's 0.16.1 additions: `{expr}` interpolation, `word.byte_at(i)`,
 `word.code()`, `chr(code)`, `num.to_fixed(digits)`, `io::write` and
-`io::write_err`, with V3.5's results. A keyword used as a value or binding
-name gets V3.5's "'x' is a FREAK keyword" error.
+`io::write_err`, with V3.5's results. Using a word that V3.5
+reserves (such as `back`, `done` or `eventually`) as a value or
+binding name gets V3.5's "'x' is a FREAK keyword" error.
