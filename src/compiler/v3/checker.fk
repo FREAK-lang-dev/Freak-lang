@@ -1479,6 +1479,8 @@ task tc_builtin_call_type(name: word) -> word {
         if name == "process::platform_name" or name == "process::executable_path" or name == "process::env" or name == "process::input" or name == "process::arg" or name == "process::exec_capture" or name == "process::command_error" or name == "process::command_stdout" or name == "process::command_stderr" { give back "word" }
         if name == "process::stdout_is_terminal" or name == "process::platform_is_windows" { give back "bool" }
         if name == "process::command_stdout_bytes" or name == "process::command_stderr_bytes" { give back "ByteBuffer" }
+        if name == "process::command_stdin_pipe" or name == "process::command_close_stdin" { give back "void" }
+        if name == "process::command_write" or name == "process::command_stdin_pending" { give back "int" }
         if name == "process::exit" or name == "process::set_env" or name == "process::command_arg" or name == "process::command_cwd" or name == "process::command_env" or name == "process::command_unset_env" or name == "process::command_terminate" or name == "process::command_release" { give back "void" }
         if name == "process::args_count" or name == "process::exec" or name == "process::pid" or name == "process::command_poll" or name == "process::command_new" or name == "process::command_spawn" or name == "process::command_run" or name == "process::command_spawn_inherit" or name == "process::command_run_inherit" or name == "process::command_wait" or name == "process::command_status" or name == "process::command_exit_code" or name == "process::command_signal" { give back "int" }
         give back ""
@@ -1723,6 +1725,10 @@ task tc_builtin_call_params(name: word) -> word {
     if name == "process::command_stderr" { give back "int" }
     if name == "process::command_stdout_bytes" { give back "int" }
     if name == "process::command_stderr_bytes" { give back "int" }
+    if name == "process::command_stdin_pipe" { give back "int" }
+    if name == "process::command_write" { give back "int,word" }
+    if name == "process::command_stdin_pending" { give back "int" }
+    if name == "process::command_close_stdin" { give back "int" }
     if name == "ByteBuffer::new" { give back "" }
     if name == "ByteBuffer::with_capacity" { give back "int" }
     if name == "say" { give back "scalar" }
