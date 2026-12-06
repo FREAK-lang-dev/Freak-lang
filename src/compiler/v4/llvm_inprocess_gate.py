@@ -163,6 +163,29 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
     return f"{source.name}: same at O{', O'.join(levels)}"
 
 
+# Modules the in-process route must refuse, with the stage and bridge code
+# it reports (FREAK_LB_E_VERIFY -7 for a parse error, FREAK_LB_E_TARGET -6).
+DRIVER_REFUSALS = (
+    ("not LLVM", "this is not a module\n", "parse: code -7: module text did not parse"),
+    ("another triple", 'target triple = "riscv64-unknown-linux-gnu"\n',
+     "parse: code -6: module text names another target triple"),
+    ("unverifiable", "define i64 @f() {\nentry:\n  ret i32 0\n}\n", "parse: code -7"),
+)
+
+
+def check_driver_refusals(driver: Path, triple: str) -> None:
+    out = WORK / "refusals"
+    out.mkdir(parents=True, exist_ok=True)
+    for name, text, wanted in DRIVER_REFUSALS:
+        module = out / "module.ll"
+        module.write_text(text, encoding="utf-8")
+        ran = checks.run_with_heartbeat([str(driver), str(module), triple, "2", str(out / "module.o")],
+                                        label=f"in-process refusal: {name}", timeout_seconds=60, memory_limit_mb=512)
+        if ran.returncode != 1 or not ran.stderr.startswith("freak-lb-driver: " + wanted):
+            raise RuntimeError(f"in-process route did not refuse {name} as expected:\n{ran.stdout}{ran.stderr}")
+    print(f"llvm-inprocess-gate refusals: {len(DRIVER_REFUSALS)} refused as expected")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--levels", default=",".join(DEFAULT_LEVELS),
@@ -185,6 +208,7 @@ def main() -> int:
         driver = build_llvm_bridge.build_text_driver(clang, root, WORK / exe_name("freak_lb_text_driver"))
         compiler = build_v4.bootstrap(clang)
         runtime = runtime_objects(clang)
+        check_driver_refusals(driver, triple)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
