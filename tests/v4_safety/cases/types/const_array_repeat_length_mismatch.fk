@@ -1,0 +1,8 @@
+-- A repeat literal's count is checked against the declared length.
+-- expect: reject ty
+-- error: array length mismatch
+
+fixed pilot ZEROS: [int; 3] = [0; 2]
+task main() -> int {
+    give back 0
+}
