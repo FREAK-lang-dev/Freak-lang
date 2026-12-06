@@ -9556,21 +9556,28 @@ task v4_mir_lower_array_for_each(mir_id: int, body_id: int, stream_id: int, iter
     pilot loan_ty = v4_ty_lend_type(array_ty, v4_ty_param_mode_lend)
     v4_mir_push_scope_span(stmt_span)
     pilot loan = iterable_rvalue
-    if v4_ty_is_lend_type(iterable_ty) {
+    -- A named global array cannot be lent (Meiya does not track globals),
+    -- and a copy would go stale when the body or a task it calls writes the
+    -- global. So the loop reads the global itself, slot by slot: later
+    -- iterations see such writes, as V3's loop does. Direct writes in the
+    -- body are still refused by name, as a local loop's loan refuses them.
+    pilot global_source = 0 - 1
+    pilot global_name = ""
+    if v4_mir_rvalue_kind(mir_id, body_id, iterable_rvalue) == v4_mir_rvalue_use_symbol and not v4_ty_is_lend_type(iterable_ty) {
+        global_name = v4_mir_rvalue_text(mir_id, body_id, iterable_rvalue)
+        if v4_mir_global_sig_for_name(mir_id, global_name) < 0 { global_name = "" }
+    }
+    if global_name != "" {
+        if v4_mir_tokens_write_name(stream_id, open_token, stmt_end, global_name) {
+            v4_mir_add_type_error(mir_id, stmt_span, "for each over a global array cannot write it in the loop body", global_name + " is iterated here; copy it into a pilot and loop over that, or write it after the loop")
+        }
+        global_source = v4_mir_add_place(mir_id, body_id, v4_mir_place_global, global_name, 0 - 1, global_name, 0 - 1, stmt_span, iterable_ty)
+    } else if v4_ty_is_lend_type(iterable_ty) {
         if v4_ty_lend_mode(iterable_ty) != v4_ty_param_mode_lend { v4_mir_add_type_error(mir_id, stmt_span, "for each needs a shared array loan", "iterate an array place or a lend of it, not " + iterable_ty) }
         loan_ty = iterable_ty
     } else if v4_mir_lend_source_is_place(mir_id, body_id, iterable_rvalue) {
         loan = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_lend, "lend " + iterable_text, v4_ty_param_mode_lend, iterable_rvalue, 0 - 1, stmt_span, loan_ty)
     } else {
-        -- A named global is copied, as a temporary is, so the loop would read
-        -- a stale copy after a write to the global in its body. Writes a
-        -- local loop would refuse through its loan are refused here by name.
-        if v4_mir_rvalue_kind(mir_id, body_id, iterable_rvalue) == v4_mir_rvalue_use_symbol {
-            pilot global_name = v4_mir_rvalue_text(mir_id, body_id, iterable_rvalue)
-            if v4_mir_global_sig_for_name(mir_id, global_name) >= 0 and v4_mir_tokens_write_name(stream_id, open_token, stmt_end, global_name) {
-                v4_mir_add_type_error(mir_id, stmt_span, "for each over a global array cannot write it in the loop body", global_name + " is iterated here; copy it into a pilot and loop over that, or write it after the loop")
-            }
-        }
         pilot owner_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_owner")
         pilot owner_local = v4_mir_add_local(mir_id, body_id, owner_name, iterable_ty, stmt_span)
         pilot owner_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, owner_name, owner_local, owner_name, 0 - 1, stmt_span, iterable_ty)
@@ -9578,10 +9585,14 @@ task v4_mir_lower_array_for_each(mir_id: int, body_id: int, stream_id: int, iter
         pilot owner_read = v4_mir_place_read_rvalue(mir_id, body_id, owner_place, stmt_span)
         loan = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_lend, "lend " + owner_name, v4_ty_param_mode_lend, owner_read, 0 - 1, stmt_span, loan_ty)
     }
-    pilot source_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_source")
-    pilot source_local = v4_mir_add_local(mir_id, body_id, source_name, loan_ty, stmt_span)
-    pilot source_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, source_name, source_local, source_name, 0 - 1, stmt_span, loan_ty)
-    v4_mir_build_add_scoped_stmt(mir_id, body_id, iterable_block, v4_mir_stmt_local, source_name, iterable_text, stmt_span, source_place, loan)
+    pilot source_name = global_name
+    pilot source_place = global_source
+    if global_source < 0 {
+        source_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_source")
+        pilot source_local = v4_mir_add_local(mir_id, body_id, source_name, loan_ty, stmt_span)
+        source_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, source_name, source_local, source_name, 0 - 1, stmt_span, loan_ty)
+        v4_mir_build_add_scoped_stmt(mir_id, body_id, iterable_block, v4_mir_stmt_local, source_name, iterable_text, stmt_span, source_place, loan)
+    }
     pilot index_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_index")
     pilot index_local = v4_mir_add_local(mir_id, body_id, index_name, v4_ty_int, stmt_span)
     pilot index_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, index_name, index_local, index_name, 0 - 1, stmt_span, v4_ty_int)
