@@ -128,8 +128,9 @@ def v4_bundle_files(repo: Path) -> list[str]:
     List the bundled V4 preview payload, relative to the ``freak/`` root.
 
     Release archives ship the launcher, its private engine, the bootstrap
-    provenance report and the exact private runtime snapshot named by
-    ``src/compiler/v4/native-runtime.manifest``.
+    provenance report, the exact private runtime snapshot named by
+    ``src/compiler/v4/native-runtime.manifest`` and one packaged object per
+    runtime source (``runtime/objects/NAME.o``, compiled by bootstrap-v4).
     """
     extension = ".exe" if sys.platform == "win32" else ""
     names = [
@@ -147,6 +148,8 @@ def v4_bundle_files(repo: Path) -> list[str]:
         parts = relative.split("/")
         assert all(part not in ("", ".", "..") for part in parts), raw_line
         names.append(f"v4/runtime/{relative}")
+        if role == "source":
+            names.append(f"v4/runtime/objects/{relative.removesuffix('.c')}.o")
     assert len(names) == len(set(names)), "duplicate V4 bundle entries"
     return names
 
@@ -161,7 +164,8 @@ def assert_v4_bundle_contract(files: dict[str, bytes], repo: Path) -> None:
     """
     extension = ".exe" if sys.platform == "win32" else ""
     for name in v4_bundle_files(repo):
-        if name.startswith("v4/runtime/"):
+        # Packaged objects are compiled; the launcher verifies their hashes.
+        if name.startswith("v4/runtime/") and not name.startswith("v4/runtime/objects/"):
             relative = name.removeprefix("v4/runtime/")
             assert files[f"freak/{name}"] == files[f"freak/runtime/{relative}"], (
                 f"bundled V4 runtime snapshot differs from the archive runtime: {relative}"
@@ -855,7 +859,20 @@ def assert_installed_v4_preview(
         executed = run([str(binary)], work, env)
         require_ok(executed, "installed freak v4 program")
         assert executed.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], executed.stdout
-    print("PASS installed bundled V4 preview through freak v4")
+        # The installed CLI routes its own build/run/check through the
+        # installed V4 bundle (default profile: packaged runtime objects).
+        routed = work / f"v4_routed{extension}"
+        built = run([str(freak), "build", str(source), "--v4", "-o", str(routed)], work, env, timeout=300)
+        require_ok(built, "installed freak build --v4")
+        executed = run([str(routed)], work, env)
+        require_ok(executed, "installed freak build --v4 program")
+        assert executed.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], executed.stdout
+        ran = run([str(freak), "run", str(source), "--v4"], work, env, timeout=300)
+        require_ok(ran, "installed freak run --v4")
+        assert ran.stdout.split() == ["FINAL_RELEASE_V4_OK", "19"], ran.stdout
+        checked = run([str(freak), "check", str(source), "--v4"], work, env, timeout=300)
+        require_ok(checked, "installed freak check --v4")
+    print("PASS installed bundled V4 preview through freak v4 and freak build/run/check --v4")
 
 
 def assert_installed_abi_mismatch(
