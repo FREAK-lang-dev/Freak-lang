@@ -60,7 +60,66 @@ task cli_runtime_cache_release() -> void {
     cli_runtime_cache_hashes = 0
 }
 
+-- Toolchain support images (clang and its ~220 MB of shared libraries on
+-- Linux) are hashed at every freshness checkpoint, four times per
+-- `freak run`. Within one CLI process a digest is reused while the file's
+-- size and modified time are what they were before it was hashed; any
+-- change hashes it again. Nothing is kept between processes.
+pilot mut cli_runtime_cache_memo_paths: List<word> = []
+pilot mut cli_runtime_cache_memo_stamps: List<word> = []
+pilot mut cli_runtime_cache_memo_digests: List<word> = []
+
+-- "size:modified-ms" of a regular file, "" when it can't be read.
+task cli_runtime_cache_stamp(path: word) -> word {
+    pilot info = fs::stat_checked(path)
+    pilot stamp = ""
+    if fs::result_ok(info) and fs::result_kind(info) == 1 {
+        stamp = word_from_int(fs::result_size(info)) + ":" + word_from_int(fs::result_modified_ms(info))
+    }
+    fs::result_release(info)
+    give back stamp
+}
+
+task cli_runtime_cache_memo_get(path: word, stamp: word) -> word {
+    if stamp == "" { give back "" }
+    pilot mut index = 0
+    repeat until index >= cli_runtime_cache_memo_paths.length() {
+        if cli_runtime_cache_memo_paths[index] == path {
+            if cli_runtime_cache_memo_stamps[index] == stamp { give back cli_runtime_cache_memo_digests[index] }
+            give back ""
+        }
+        index += 1
+    }
+    give back ""
+}
+
+-- stamp must be taken before the file was hashed.
+task cli_runtime_cache_memo_put(path: word, stamp: word, digest: word) -> void {
+    if stamp == "" or not cli_run_valid_sha256(digest) { give back }
+    pilot mut index = 0
+    repeat until index >= cli_runtime_cache_memo_paths.length() {
+        if cli_runtime_cache_memo_paths[index] == path {
+            cli_runtime_cache_memo_stamps[index] = stamp
+            cli_runtime_cache_memo_digests[index] = digest
+            give back
+        }
+        index += 1
+    }
+    cli_runtime_cache_memo_paths.push(path)
+    cli_runtime_cache_memo_stamps.push(stamp)
+    cli_runtime_cache_memo_digests.push(digest)
+}
+
 task cli_runtime_cache_hash_file(path: word, hash_tool: word, use_shasum: bool) -> word {
+    pilot stamp = cli_runtime_cache_stamp(path)
+    pilot known = cli_runtime_cache_memo_get(path, stamp)
+    if known != "" { give back known }
+    pilot digest = cli_runtime_cache_hash_file_fresh(path, hash_tool, use_shasum)
+    cli_runtime_cache_memo_put(path, stamp, digest)
+    give back digest
+}
+
+task cli_runtime_cache_hash_file_fresh(path: word, hash_tool: word, use_shasum: bool) -> word {
     -- Files up to the runtime's 64 MiB read bound hash in process (one
     -- certutil per DLL was the slow part on Windows). Larger compiler
     -- support images are streamed by the platform hash tool;
@@ -164,7 +223,7 @@ task cli_runtime_cache_support_pin(path: word, hash_tool: word, use_shasum: bool
 -- echoed filename is part of every record; neither a partial digest set nor
 -- unexpected extra output is admissible. Read bytes so filename whitespace
 -- and escapes do not serve as delimiters.
-task cli_runtime_cache_hash_batch_pins(output: ByteBuffer, paths: int) -> word {
+task cli_runtime_cache_hash_batch_pins(output: ByteBuffer, paths: int, stamps: int) -> word {
     if output.status() != 0 { give back "" }
     pilot material = ""
     pilot index = 0
@@ -176,6 +235,7 @@ task cli_runtime_cache_hash_batch_pins(output: ByteBuffer, paths: int) -> word {
         if output.read_byte() != 32 or output.read_byte() != 42 { give back "" }
         if output.read_word(path.byte_length()) != path or output.read_byte() != 0 { give back "" }
         material = material + cli_runtime_cache_field(path) + cli_runtime_cache_field(digest.to_lower())
+        cli_runtime_cache_memo_put(path, array_get(stamps, index), digest.to_lower())
         index += 1
     }
     if output.remaining() != 0 or output.status() != 0 { give back "" }
@@ -193,6 +253,28 @@ task cli_runtime_cache_linux_batch(logical: int, canonical: int, hash_tool: word
         array_push(canonical, path)
         index += 1
     }
+    -- Every file unchanged since this process hashed it: reuse the digests.
+    pilot stamps = array_new()
+    pilot reused = ""
+    pilot all_known = true
+    index = 0
+    repeat until index >= array_len(canonical) {
+        pilot stamp = cli_runtime_cache_stamp(array_get(canonical, index))
+        array_push(stamps, stamp)
+        pilot known = cli_runtime_cache_memo_get(array_get(canonical, index), stamp)
+        if known == "" { all_known = false }
+        reused = reused + cli_runtime_cache_field(array_get(canonical, index)) + cli_runtime_cache_field(known)
+        index += 1
+    }
+    if all_known {
+        array_release(stamps)
+        index = 0
+        repeat until index >= array_len(logical) {
+            if cli_runtime_cache_canonical(array_get(logical, index)) != array_get(canonical, index) { give back "" }
+            index += 1
+        }
+        give back reused
+    }
     pilot command = process::command_new(hash_tool)
     process::command_arg(command, "--binary")
     process::command_arg(command, "--zero")
@@ -206,12 +288,14 @@ task cli_runtime_cache_linux_batch(logical: int, canonical: int, hash_tool: word
     pilot material = ""
     if state == 2 and process::command_exit_code(command) == 0 {
         pilot output: ByteBuffer = process::command_stdout_bytes(command)
-        material = cli_runtime_cache_hash_batch_pins(output, canonical)
+        material = cli_runtime_cache_hash_batch_pins(output, canonical, stamps)
         output.release()
     }
     process::command_release(command)
-    -- All files were read afresh. Check each original spelling still resolves
-    -- to the path hashed for this pass; later checkpoints redo the full pass.
+    array_release(stamps)
+    -- Changed files were read afresh. Check each original spelling still
+    -- resolves to the path hashed for this pass; later checkpoints redo the
+    -- discovery and stamp every file again.
     if material == "" { give back "" }
     index = 0
     repeat until index >= array_len(logical) {
