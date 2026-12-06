@@ -96,8 +96,8 @@ task alloc_expr_at(kind: word, val: word, left: word, right: word, origin_file: 
     array_push(ast_expr_files, origin_file)
     array_push(ast_expr_lines, origin_line)
     array_push(ast_ident_columns, "")
-    array_push(ast_expr_labels, "")
-    array_push(ast_expr_spans, "")
+    -- ast_expr_labels and ast_expr_spans are lazily padded on demand in
+    -- expr_label_set/expr_span_set because most expressions carry neither.
     give back id
 }
 
@@ -125,7 +125,7 @@ task alloc_stmt(kind: word, name: word, expr_id: word, body_id: word, else_body:
     pilot actual_line = line_no
     pilot source_file = input_file
     if line_no.starts_with("@") {
-        pilot location_id = word_to_int(line_no.replace("@", ""))
+        pilot location_id = word_to_int(line_no.substring(1, line_no.length() - 1))
         if location_id >= 0 and location_id < array_len(source_location_lines) {
             actual_line = array_get(source_location_lines, location_id)
             source_file = array_get(source_location_files, location_id)
@@ -252,7 +252,8 @@ task emit(s: word) -> void {
 }
 
 task emit_line(s: word) -> void {
-    emit(s + "\n")
+    freak_compiler_output_append(s)
+    freak_compiler_output_append("\n")
 }
 
 task adjust_token_lines(offset: int) -> void {
@@ -482,14 +483,20 @@ task source_map_reset() -> void {
     source_map_count = 0
     source_map_next_line = 1
     source_map_initialized = true
+    source_map_last_idx = 0 - 1
+    source_map_last_start = 0
+    source_map_last_end = 0
+    source_map_last_path = ""
     trusted_internal_runtime_source_file = ""
 }
 
 task source_map_register(path: word, source: word) -> void {
     pilot line_count = 1
     pilot i = 0
-    repeat source.length() times {
-        if source.char_at(i) == "\n" { line_count += 1 }
+    pilot slen = source.length()
+    repeat slen times {
+        pilot ch_b: int = source.byte_at(i)
+        if ch_b == 10 { line_count += 1 }
         i += 1
     }
     array_push(source_map_paths, path)
@@ -500,25 +507,45 @@ task source_map_register(path: word, source: word) -> void {
     source_map_next_line += line_count
 }
 
-task source_map_file(combined_line: int) -> word {
-    pilot i = 0
-    repeat source_map_count times {
-        pilot start = word_to_int(array_get(source_map_starts, i))
-        pilot ending = word_to_int(array_get(source_map_ends, i))
-        if combined_line >= start and combined_line <= ending { give back array_get(source_map_paths, i) }
-        i += 1
+task source_map_find_entry(combined_line: int) -> int {
+    if source_map_last_idx >= 0 and combined_line >= source_map_last_start and combined_line <= source_map_last_end {
+        give back source_map_last_idx
     }
+    if source_map_count <= 0 { give back 0 - 1 }
+    pilot lo = 0
+    pilot hi = source_map_count - 1
+    repeat until lo > hi {
+        pilot mid = (lo + hi) / 2
+        pilot start = word_to_int(array_get(source_map_starts, mid))
+        pilot ending = word_to_int(array_get(source_map_ends, mid))
+        if combined_line < start {
+            hi = mid - 1
+        } else if combined_line > ending {
+            lo = mid + 1
+        } else {
+            source_map_last_idx = mid
+            source_map_last_start = start
+            source_map_last_end = ending
+            source_map_last_path = array_get(source_map_paths, mid)
+            give back mid
+        }
+    }
+    give back 0 - 1
+}
+
+task source_map_file(combined_line: int) -> word {
+    if source_map_last_idx >= 0 and combined_line >= source_map_last_start and combined_line <= source_map_last_end {
+        give back source_map_last_path
+    }
+    if source_map_find_entry(combined_line) >= 0 { give back source_map_last_path }
     give back input_file
 }
 
 task source_map_local_line(combined_line: int) -> int {
-    pilot i = 0
-    repeat source_map_count times {
-        pilot start = word_to_int(array_get(source_map_starts, i))
-        pilot ending = word_to_int(array_get(source_map_ends, i))
-        if combined_line >= start and combined_line <= ending { give back combined_line - start + 1 }
-        i += 1
+    if source_map_last_idx >= 0 and combined_line >= source_map_last_start and combined_line <= source_map_last_end {
+        give back combined_line - source_map_last_start + 1
     }
+    if source_map_find_entry(combined_line) >= 0 { give back combined_line - source_map_last_start + 1 }
     give back combined_line
 }
 

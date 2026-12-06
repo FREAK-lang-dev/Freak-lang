@@ -546,27 +546,50 @@ task emit_c_extern_call(id: word, symbol: word, args: word) -> void {
 
 task emit_c_user_call(id: word, symbol: word, args: word) -> void {
     emit("(\{ ")
-    -- Analyze the original source name, not its non-reversible C mangling.
-    pilot source_name: word = array_get(ast_expr_vals, word_to_int(id))
-    pilot observe = c_word_observer_args(args) and c_word_observer_task(tc_callable_entry(source_name))
-    pilot j = 0
-    repeat tc_arg_count(args) times {
-        pilot arg = word_from_int(tc_arg_at(args, j))
-        pilot argname = "__freak_call_arg_" + word_from_int(j)
-        if observe and emt_expr_type_code(arg) == "w" and array_get(ast_expr_kinds, word_to_int(arg)) == EXPR_IDENT {
-            emit("freak_word " + argname + " = ") emit_expr(arg) emit_line(";")
-            emit_line(argname + ".heap = false;")
-        } else { emit_c_value_decl(arg, argname) }
-        j += 1
+    pilot argc = 0
+    if args != "" {
+        -- Analyze the original source name, not its non-reversible C mangling.
+        pilot source_name: word = array_get(ast_expr_vals, word_to_int(id))
+        pilot observe = c_word_observer_args(args) and c_word_observer_task(tc_callable_entry(source_name))
+        pilot slen = args.length()
+        pilot si = 0
+        pilot seg_start = 0
+        repeat until si > slen {
+            pilot at_sep = si == slen
+            if not at_sep {
+                pilot sb: int = args.byte_at(si)
+                if sb == 44 { at_sep = true }
+            }
+            if at_sep {
+                if si > seg_start {
+                    pilot arg: word = args.substring(seg_start, si - seg_start)
+                    pilot argname = "__freak_call_arg_" + word_from_int(argc)
+                    if observe and emt_expr_type_code(arg) == "w" and array_get(ast_expr_kinds, word_to_int(arg)) == EXPR_IDENT {
+                        emit("freak_word ") emit(argname) emit(" = ") emit_expr(arg) emit_line(";")
+                        emit(argname) emit_line(".heap = false;")
+                    } else { emit_c_value_decl(arg, argname) }
+                    argc += 1
+                }
+                seg_start = si + 1
+            }
+            si += 1
+        }
     }
-    pilot code = emt_expr_type_code(id)
-    pilot is_void = tc_expr_type(word_to_int(id)) == "void"
-    if not is_void { emit(c_value_type(code) + " __freak_result = ") }
-    emit(symbol + "(")
-    j = 0
-    repeat tc_arg_count(args) times {
+    pilot sem_type: word = tc_expr_type(word_to_int(id))
+    pilot is_void = sem_type == "void"
+    if not is_void {
+        pilot code = emt_raw_type_code(sem_type)
+        if sem_type == "" { code = emt_expr_type_code(id) }
+        emit(c_value_type(code))
+        emit(" __freak_result = ")
+    }
+    emit(symbol)
+    emit("(")
+    pilot j = 0
+    repeat argc times {
         if j > 0 { emit(", ") }
-        emit("__freak_call_arg_" + word_from_int(j))
+        emit("__freak_call_arg_")
+        emit(word_from_int(j))
         j += 1
     }
     emit_line(");")
@@ -575,28 +598,8 @@ task emit_c_user_call(id: word, symbol: word, args: word) -> void {
 }
 
 task c_safe_ident(s: word) -> word {
-    pilot res = ""
-    pilot slen = s.length()
-    pilot i = 0
-    repeat slen times {
-        pilot c = s.char_at(i)
-        if c == ":" {
-            if i + 1 < slen {
-                if s.char_at(i + 1) == ":" {
-                    res = res + "_"
-                    i += 1
-                } else {
-                    res = res + c
-                }
-            } else {
-                res = res + c
-            }
-        } else {
-            res = res + c
-        }
-        i += 1
-    }
-    give back res
+    if not s.contains("::") { give back s }
+    give back s.replace("::", "_")
 }
 
 task emt_word_expr_needs_clone(expr_id: word) -> bool {
@@ -613,26 +616,27 @@ task emt_word_expr_is_owned_temporary(expr_id: word) -> bool {
 }
 
 task emit_args(args: word, clone_borrowed_words: bool) -> void {
-    pilot i = 0
     pilot slen = args.length()
-    pilot cur_id = ""
+    if slen == 0 { give back }
+    pilot i = 0
+    pilot seg_start = 0
     pilot first = true
-    repeat slen times {
-        pilot c = args.char_at(i)
-        if c == "," {
+    repeat until i >= slen {
+        pilot b: int = args.byte_at(i)
+        if b == 44 {
+            pilot cur_id = args.substring(seg_start, i - seg_start)
             if not first { emit(", ") }
             pilot clone_arg = clone_borrowed_words and emt_word_expr_needs_clone(cur_id)
             if clone_arg { emit("freak_word_clone(") }
             emit_expr(cur_id)
             if clone_arg { emit(")") }
-            cur_id = ""
+            seg_start = i + 1
             first = false
-        } else {
-            cur_id = cur_id + c
         }
         i += 1
     }
-    if cur_id != "" {
+    if seg_start < slen {
+        pilot cur_id = args.substring(seg_start, slen - seg_start)
         if not first { emit(", ") }
         pilot clone_arg = clone_borrowed_words and emt_word_expr_needs_clone(cur_id)
         if clone_arg { emit("freak_word_clone(") }
@@ -642,17 +646,21 @@ task emit_args(args: word, clone_borrowed_words: bool) -> void {
 }
 
 task emt_args_have_owned_word_temporary(args: word) -> bool {
+    pilot slen = args.length()
+    if slen == 0 { give back false }
     pilot i = 0
-    pilot cur_id = ""
-    repeat args.length() times {
-        pilot c = args.char_at(i)
-        if c == "," {
-            if cur_id != "" and emt_word_expr_is_owned_temporary(cur_id) { give back true }
-            cur_id = ""
-        } else { cur_id = cur_id + c }
+    pilot seg_start = 0
+    repeat until i >= slen {
+        pilot b: int = args.byte_at(i)
+        if b == 44 {
+            if i > seg_start {
+                if emt_word_expr_is_owned_temporary(args.substring(seg_start, i - seg_start)) { give back true }
+            }
+            seg_start = i + 1
+        }
         i += 1
     }
-    if cur_id != "" and emt_word_expr_is_owned_temporary(cur_id) { give back true }
+    if seg_start < slen and emt_word_expr_is_owned_temporary(args.substring(seg_start, slen - seg_start)) { give back true }
     give back false
 }
 
@@ -665,23 +673,27 @@ task emt_expr_c_type(expr_id: word) -> word {
 }
 
 task emit_c_borrowed_arg_decls(args: word, owner_id: word) -> void {
+    pilot slen = args.length()
+    if slen == 0 { give back }
     pilot i = 0
+    pilot seg_start = 0
     pilot arg_index = 0
-    pilot cur_id = ""
-    repeat args.length() times {
-        pilot c = args.char_at(i)
-        if c == "," {
-            if cur_id != "" {
+    repeat until i >= slen {
+        pilot b: int = args.byte_at(i)
+        if b == 44 {
+            if i > seg_start {
+                pilot cur_id = args.substring(seg_start, i - seg_start)
                 emit(emt_expr_c_type(cur_id) + " __freak_borrow_arg_" + owner_id + "_" + word_from_int(arg_index) + " = ")
                 emit_expr(cur_id)
                 emit_line(";")
                 arg_index += 1
             }
-            cur_id = ""
-        } else { cur_id = cur_id + c }
+            seg_start = i + 1
+        }
         i += 1
     }
-    if cur_id != "" {
+    if seg_start < slen {
+        pilot cur_id = args.substring(seg_start, slen - seg_start)
         emit(emt_expr_c_type(cur_id) + " __freak_borrow_arg_" + owner_id + "_" + word_from_int(arg_index) + " = ")
         emit_expr(cur_id)
         emit_line(";")
@@ -689,37 +701,42 @@ task emit_c_borrowed_arg_decls(args: word, owner_id: word) -> void {
 }
 
 task emit_c_borrowed_arg_names(args: word, owner_id: word) -> void {
+    pilot slen = args.length()
+    if slen == 0 { give back }
     pilot i = 0
+    pilot seg_start = 0
     pilot arg_index = 0
-    pilot cur_id = ""
     pilot first = true
-    repeat args.length() times {
-        pilot c = args.char_at(i)
-        if c == "," {
-            if cur_id != "" {
+    repeat until i >= slen {
+        pilot b: int = args.byte_at(i)
+        if b == 44 {
+            if i > seg_start {
                 if not first { emit(", ") }
                 emit("__freak_borrow_arg_" + owner_id + "_" + word_from_int(arg_index))
                 arg_index += 1
                 first = false
             }
-            cur_id = ""
-        } else { cur_id = cur_id + c }
+            seg_start = i + 1
+        }
         i += 1
     }
-    if cur_id != "" {
+    if seg_start < slen {
         if not first { emit(", ") }
         emit("__freak_borrow_arg_" + owner_id + "_" + word_from_int(arg_index))
     }
 }
 
 task emit_c_borrowed_arg_cleanup(args: word, owner_id: word, word_result_name: word) -> void {
+    pilot slen = args.length()
+    if slen == 0 { give back }
     pilot i = 0
+    pilot seg_start = 0
     pilot arg_index = 0
-    pilot cur_id = ""
-    repeat args.length() times {
-        pilot c = args.char_at(i)
-        if c == "," {
-            if cur_id != "" {
+    repeat until i >= slen {
+        pilot b: int = args.byte_at(i)
+        if b == 44 {
+            if i > seg_start {
+                pilot cur_id = args.substring(seg_start, i - seg_start)
                 if emt_word_expr_is_owned_temporary(cur_id) {
                     pilot arg_name = "__freak_borrow_arg_" + owner_id + "_" + word_from_int(arg_index)
                     if word_result_name != "" {
@@ -728,11 +745,11 @@ task emit_c_borrowed_arg_cleanup(args: word, owner_id: word, word_result_name: w
                 }
                 arg_index += 1
             }
-            cur_id = ""
-        } else { cur_id = cur_id + c }
+            seg_start = i + 1
+        }
         i += 1
     }
-    if cur_id != "" and emt_word_expr_is_owned_temporary(cur_id) {
+    if seg_start < slen and emt_word_expr_is_owned_temporary(args.substring(seg_start, slen - seg_start)) {
         pilot arg_name = "__freak_borrow_arg_" + owner_id + "_" + word_from_int(arg_index)
         if word_result_name != "" {
             emit_line("if (" + arg_name + ".data != " + word_result_name + ".data) \{ freak_word_release_owned(&" + arg_name + "); \}")
@@ -828,150 +845,118 @@ task emit_c_borrowing_call(expr_id: word, func_name: word, args: word) -> void {
 -- v3 KEY CHANGE: flat if + early return. Never truncated.
 
 task c_map_call(val: word) -> word {
-    if val.starts_with("ffi::") and ffi_builtin_ret(val) != "" { give back "freak_ffi_" + val.substring(5, val.length() - 5) }
-    if val == "process::platform_name" { give back "freak_process_platform_name" }
-    if val == "process::stdout_is_terminal" { give back "freak_process_stdout_is_terminal" }
-    if val == "process::platform_is_windows" { give back "freak_process_platform_is_windows" }
-    if val == "process::executable_path" { give back "freak_process_executable_path" }
-    if val.starts_with("http_server::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
-    if tc_profile_helper_allowed(val) and val == "chr" { give back "freak_char_to_word" }
-    if tc_profile_helper_allowed(val) and val == "word_to_num" { give back "freak_word_to_num" }
-    if val.starts_with("json_document::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
-    if val == "time::sleep" { give back "freak_time_sleep" }
-    if tc_io_builtin(val) {
+    pilot vlen = val.length()
+    if vlen == 0 { give back "" }
+    if not val.contains("::") {
+        pilot vb0: int = val.byte_at(0)
+        if vb0 == 97 {
+            if val == "array_get" { give back "freak_array_get" }
+            if val == "array_push" { give back "freak_array_push_owned" }
+            if val == "array_len" { give back "freak_array_len" }
+            if val == "array_set" { give back "freak_array_set_owned" }
+            if val == "array_new" { give back "freak_array_new" }
+            if val == "array_release" { give back "freak_array_release_owned" }
+            if val == "ask" { give back "freak_ask" }
+            give back ""
+        }
+        if vb0 == 119 {
+            if val == "word_to_int" { give back "freak_word_to_int" }
+            if val == "word_from_int" { give back "freak_word_from_int" }
+            if val == "word_from_bool" { give back "freak_word_from_bool" }
+            if val == "word_concat" { give back "freak_word_concat" }
+            if val == "word_join" { give back "freak_word_join_owned" }
+            if val == "word_to_num" and tc_profile_helper_allowed(val) { give back "freak_word_to_num" }
+            give back ""
+        }
+        if vb0 == 115 {
+            if val == "say" { give back "freak_say" }
+            if val == "say_err" and tc_io_builtin(val) { give back "freak_say_err" }
+            give back ""
+        }
+        if vb0 == 112 {
+            if val == "panic" { give back "freak_panic" }
+            if val == "parse_num" { give back "freak_parse_num" }
+            if val == "parse_status" { give back "freak_parse_status" }
+            if val == "parse_clear_status" { give back "freak_parse_clear_status" }
+            give back ""
+        }
+        if vb0 == 99 {
+            if val == "char_to_word" { give back "freak_char_to_word" }
+            if val == "chr" and tc_profile_helper_allowed(val) { give back "freak_char_to_word" }
+            give back ""
+        }
+        if vb0 == 102 {
+            if val == "format_num" { give back "freak_format_num" }
+            give back ""
+        }
+        if vb0 == 116 {
+            if val == "tcp_connect" { give back "freak_tcp_connect" }
+            if val == "tcp_send" { give back "freak_tcp_send" }
+            if val == "tcp_recv" { give back "freak_tcp_recv" }
+            if val == "tcp_recv_all" { give back "freak_tcp_recv_all" }
+            if val == "tcp_close" { give back "freak_tcp_close" }
+            give back ""
+        }
+        give back ""
+    }
+    pilot b0: int = val.byte_at(0)
+    if b0 == 102 {
+        if val.starts_with("ffi::") and ffi_builtin_ret(val) != "" { give back "freak_ffi_" + val.substring(5, vlen - 5) }
+        if val == "fs::read_checked" { give back "freak_fs_read_source_ticket" }
+        if val.starts_with("fs::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
+    if b0 == 112 {
+        if val.starts_with("process::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
+    if b0 == 119 {
+        if val.starts_with("word_builder::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
+    if b0 == 66 {
+        if val == "ByteBuffer::new" { give back "freak_byte_buffer_new" }
+        if val == "ByteBuffer::with_capacity" { give back "freak_byte_buffer_with_capacity" }
+        give back ""
+    }
+    if b0 == 105 {
         if val == "io::write" { give back "freak_io_write" }
         if val == "io::write_err" { give back "freak_io_write_err" }
-        if val == "io::say_err" or val == "say_err" { give back "freak_say_err" }
+        if val == "io::say_err" { give back "freak_say_err" }
+        give back ""
     }
-    if val == "fs::read_checked" { give back "freak_fs_read_source_ticket" }
-    if val.starts_with("fs::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
-    if val == "ByteBuffer::new" { give back "freak_byte_buffer_new" }
-    if val == "ByteBuffer::with_capacity" { give back "freak_byte_buffer_with_capacity" }
-    if val == "say" { give back "freak_say" }
-    if val == "ask" { give back "freak_ask" }
-    if val == "word_from_int" { give back "freak_word_from_int" }
-    if val == "word_from_bool" { give back "freak_word_from_bool" }
-    if val == "word_to_int" { give back "freak_word_to_int" }
-    if val == "word_concat" { give back "freak_word_concat" }
-    if val == "char_to_word" { give back "freak_char_to_word" }
-    if val == "array_new" { give back "freak_array_new" }
-    if val == "array_push" { give back "freak_array_push_owned" }
-    if val == "array_get" { give back "freak_array_get" }
-    if val == "array_set" { give back "freak_array_set_owned" }
-    if val == "array_len" { give back "freak_array_len" }
-    if val == "array_release" { give back "freak_array_release_owned" }
-    if val == "word_join" { give back "freak_word_join_owned" }
-    if val == "word_builder::new" { give back "freak_word_builder_new" }
-    if val == "word_builder::with_capacity" { give back "freak_word_builder_with_capacity" }
-    if val == "word_builder::reserve" { give back "freak_word_builder_reserve" }
-    if val == "word_builder::capacity" { give back "freak_word_builder_capacity" }
-    if val == "word_builder::length" { give back "freak_word_builder_length" }
-    if val == "word_builder::clear" { give back "freak_word_builder_clear" }
-    if val == "word_builder::append" { give back "freak_word_builder_append" }
-    if val == "word_builder::append_char" { give back "freak_word_builder_append_char" }
-    if val == "word_builder::append_int" { give back "freak_word_builder_append_int" }
-    if val == "word_builder::finish" { give back "freak_word_builder_finish" }
-    if val == "word_builder::discard" { give back "freak_word_builder_discard" }
-    if val.starts_with("process::command_") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
-    if val == "process::exit" { give back "freak_process_exit" }
-    if val == "process::exec" { give back "freak_process_exec" }
-    if val == "process::exec_capture" { give back "freak_process_exec_capture" }
-    if val == "process::env" { give back "freak_process_env" }
-    if val == "process::set_env" { give back "freak_process_set_env" }
-    if val == "process::pid" { give back "freak_process_pid" }
-    if val == "process::arg" { give back "freak_process_arg" }
-    if val == "process::args_count" { give back "freak_process_args_count" }
-    if val == "time::now_ms" { give back "freak_time_now_ms" }
-    if val == "time::monotonic_ns" { give back "freak_time_monotonic_ns" }
-    if val == "panic" { give back "freak_panic" }
-    if val == "fs::read" { give back "freak_fs_read" }
-    if val == "fs::write" { give back "freak_fs_write" }
-    if val == "fs::append" { give back "freak_fs_append" }
-    if val == "fs::exists" { give back "freak_fs_exists" }
-    if val == "fs::delete" { give back "freak_fs_delete" }
-    if val == "fs::list_dir" { give back "freak_fs_list_dir" }
-    if val == "fs::make_dir" { give back "freak_fs_make_dir" }
-    if val == "process::input" { give back "freak_process_input" }
-    if val == "math::sqrt" { give back "freak_math_sqrt" }
-    if val == "math::pow" { give back "freak_math_pow" }
-    if val == "math::sin" { give back "freak_math_sin" }
-    if val == "math::cos" { give back "freak_math_cos" }
-    if val == "math::tan" { give back "freak_math_tan" }
-    if val == "math::floor" { give back "freak_math_floor" }
-    if val == "math::ceil" { give back "freak_math_ceil" }
-    if val == "parse_num" { give back "freak_parse_num" }
-    if val == "parse_status" { give back "freak_parse_status" }
-    if val == "parse_clear_status" { give back "freak_parse_clear_status" }
-    if val == "format_num" { give back "freak_format_num" }
-    if val == "ui::create_window" { give back "freak_ui_create_window_word" }
-    if val == "ui::destroy_window" { give back "freak_ui_destroy_window" }
-    if val == "ui::begin_frame" { give back "freak_ui_begin_frame" }
-    if val == "ui::set_clip" { give back "freak_ui_set_clip" }
-    if val == "ui::reset_clip" { give back "freak_ui_reset_clip" }
-    if val == "ui::draw_pixels" { give back "freak_ui_draw_pixels_buffer" }
-    if val == "ui::end_frame" { give back "freak_ui_end_frame" }
-    if val == "ui::poll_events" { give back "freak_ui_poll_events" }
-    if val == "ui::clear" { give back "freak_ui_clear" }
-    if val == "ui::event_kind" { give back "freak_ui_event_kind" }
-    if val == "ui::event_key" { give back "freak_ui_event_key" }
-    if val == "ui::event_pressed" { give back "freak_ui_event_pressed" }
-    if val == "ui::event_character" { give back "freak_ui_event_character" }
-    if val == "ui::event_mouse_x" { give back "freak_ui_event_mouse_x" }
-    if val == "ui::event_mouse_y" { give back "freak_ui_event_mouse_y" }
-    if val == "ui::event_button" { give back "freak_ui_event_button" }
-    if val == "ui::event_repeat" { give back "freak_ui_event_repeat" }
-    if val == "ui::event_scroll_dy" { give back "freak_ui_event_scroll_dy" }
-    if val == "ui::event_width" { give back "freak_ui_event_width" }
-    if val == "ui::event_height" { give back "freak_ui_event_height" }
-    if val == "ui::event_gained" { give back "freak_ui_event_gained" }
-    if val == "ui::get_width" { give back "freak_ui_get_width" }
-    if val == "ui::get_height" { give back "freak_ui_get_height" }
-    if val == "ui::fill_rect" { give back "freak_ui_fill_rect" }
-    if val == "ui::stroke_rect" { give back "freak_ui_stroke_rect" }
-    if val == "ui::fill_circle" { give back "freak_ui_fill_circle" }
-    if val == "ui::draw_line" { give back "freak_ui_draw_line" }
-    if val == "ui::draw_text" { give back "freak_ui_draw_text_word" }
-    if val == "ui::measure_text" { give back "freak_ui_measure_text_word" }
-    if val == "tcp::connect" { give back "freak_tcp_connect" }
-    if val == "tcp::send" { give back "freak_tcp_send" }
-    if val == "tcp::recv" { give back "freak_tcp_recv" }
-    if val == "tcp::recv_all" { give back "freak_tcp_recv_all" }
-    if val == "tcp::close" { give back "freak_tcp_close" }
-    if val == "tcp::socket_connect" { give back "freak_tcp_socket_connect" }
-    if val == "tcp::socket_listen" { give back "freak_tcp_socket_listen" }
-    if val == "tcp::socket_accept" { give back "freak_tcp_socket_accept" }
-    if val == "tcp::socket_status" { give back "freak_tcp_socket_status" }
-    if val == "tcp::socket_eof" { give back "freak_tcp_socket_eof" }
-    if val == "tcp::socket_local_port" { give back "freak_tcp_socket_local_port" }
-    if val == "tcp::socket_send" { give back "freak_tcp_socket_send" }
-    if val == "tcp::socket_send_all" { give back "freak_tcp_socket_send_all" }
-    if val == "tcp::socket_receive" { give back "freak_tcp_socket_receive" }
-    if val == "tcp::socket_set_timeout" { give back "freak_tcp_socket_set_timeout" }
-    if val == "tcp::socket_close" { give back "freak_tcp_socket_close" }
-    if val == "oni::summon" { give back "freak_oni_summon" }
-    if val == "oni::resume" { give back "freak_oni_resume" }
-    if val == "oni::next_ready" { give back "freak_oni_next_ready" }
-    if val == "oni::suspend" { give back "freak_oni_suspend" }
-    if val == "oni::suspend_for" { give back "freak_oni_suspend_for" }
-    if val == "oni::wake" { give back "freak_oni_wake" }
-    if val == "oni::cancel" { give back "freak_oni_cancel" }
-    if val == "oni::cancelled" { give back "freak_oni_cancelled" }
-    if val == "oni::timed_out" { give back "freak_oni_timed_out" }
-    if val == "oni::current" { give back "freak_oni_current" }
-    if val == "oni::state" { give back "freak_oni_state" }
-    if val == "oni::returned" { give back "freak_oni_returned" }
-    if val == "oni::release" { give back "freak_oni_release" }
-    if val == "oni::curfew" { give back "freak_oni_curfew" }
-    if val == "oni::stack_kib" { give back "freak_oni_stack_kib" }
-    if val == "oni::live" { give back "freak_oni_live_count" }
-    if val == "oni::waiting" { give back "freak_oni_waiting" }
-    if val == "oni::ready_count" { give back "freak_oni_ready_count" }
-    if val == "oni::poll" { give back "freak_oni_poll" }
-    if val == "tcp_connect" { give back "freak_tcp_connect" }
-    if val == "tcp_send" { give back "freak_tcp_send" }
-    if val == "tcp_recv" { give back "freak_tcp_recv" }
-    if val == "tcp_recv_all" { give back "freak_tcp_recv_all" }
-    if val == "tcp_close" { give back "freak_tcp_close" }
+    if b0 == 116 {
+        if val == "time::sleep" { give back "freak_time_sleep" }
+        if val == "time::now_ms" { give back "freak_time_now_ms" }
+        if val == "time::monotonic_ns" { give back "freak_time_monotonic_ns" }
+        if val.starts_with("tcp::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
+    if b0 == 109 {
+        if val.starts_with("math::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
+    if b0 == 104 {
+        if val.starts_with("http_server::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
+    if b0 == 106 {
+        if val.starts_with("json_document::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
+    if b0 == 117 {
+        if val == "ui::create_window" { give back "freak_ui_create_window_word" }
+        if val == "ui::draw_text" { give back "freak_ui_draw_text_word" }
+        if val == "ui::measure_text" { give back "freak_ui_measure_text_word" }
+        if val == "ui::draw_pixels" { give back "freak_ui_draw_pixels_buffer" }
+        if val.starts_with("ui::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
+    if b0 == 111 {
+        if val == "oni::live" { give back "freak_oni_live_count" }
+        if val.starts_with("oni::") and tc_builtin_call_type(val) != "" { give back "freak_" + val.replace("::", "_") }
+        give back ""
+    }
     give back ""
 }
 
@@ -1059,30 +1044,60 @@ task emit_expr(id: word) -> void {
 -- v3: Split emit helpers to keep functions short
 
 task emit_c_string(val: word) -> void {
-    pilot tmp = "freak_word_lit(\""
-    pilot str_val = val
-    pilot si = 0
-    pilot sslen = str_val.length()
-    repeat until si >= sslen {
-        pilot sc = str_val.char_at(si)
-        if sc == "\\" and si + 3 < sslen {
-            pilot snx = str_val.char_at(si + 1)
-            if snx == "x" {
-                -- Adjacent C string literals terminate C's greedy \x escape.
-                tmp = tmp + "\\x" + str_val.char_at(si + 2) + str_val.char_at(si + 3) + "\"\""
-                si += 4
-            } else {
-                tmp = tmp + "\\\\"
-                si += 1
-            }
-        } else if sc == "\n" { tmp = tmp + "\\n" si += 1 }
-        else if sc == "\r" { tmp = tmp + "\\r" si += 1 }
-        else if sc == "\t" { tmp = tmp + "\\t" si += 1 }
-        else if sc == "\\" { tmp = tmp + "\\\\" si += 1 }
-        else if sc == "\"" { tmp = tmp + "\\\"" si += 1 }
-        else { tmp = tmp + sc si += 1 }
+    pilot sslen = val.length()
+    if sslen == 0 {
+        emit("freak_word_lit(\"\")")
+        give back
     }
-    emit(tmp + "\")")
+    pilot needs_esc = false
+    pilot si = 0
+    repeat until si >= sslen or needs_esc {
+        pilot sb: int = val.byte_at(si)
+        if sb == 92 or sb == 34 or sb == 10 or sb == 13 or sb == 9 { needs_esc = true }
+        si += 1
+    }
+    if not needs_esc {
+        emit("freak_word_lit(\"")
+        emit(val)
+        emit("\")")
+        give back
+    }
+    pilot wb = word_builder::with_capacity(sslen + 24)
+    word_builder::append(wb, "freak_word_lit(\"")
+    pilot span_start = 0
+    si = 0
+    repeat until si >= sslen {
+        pilot sb: int = val.byte_at(si)
+        if sb == 92 or sb == 34 or sb == 10 or sb == 13 or sb == 9 {
+            if si > span_start { word_builder::append(wb, val.substring(span_start, si - span_start)) }
+            if sb == 92 {
+                pilot is_hex = false
+                if si + 3 < sslen {
+                    pilot nx: int = val.byte_at(si + 1)
+                    if nx == 120 { is_hex = true }
+                }
+                if is_hex {
+                    word_builder::append(wb, "\\x")
+                    word_builder::append(wb, val.substring(si + 2, 2))
+                    word_builder::append(wb, "\"\"")
+                    si += 4
+                } else {
+                    word_builder::append(wb, "\\\\")
+                    si += 1
+                }
+            } else if sb == 10 { word_builder::append(wb, "\\n") si += 1 }
+            else if sb == 13 { word_builder::append(wb, "\\r") si += 1 }
+            else if sb == 9 { word_builder::append(wb, "\\t") si += 1 }
+            else { word_builder::append(wb, "\\\"") si += 1 }
+            span_start = si
+        } else {
+            si += 1
+        }
+    }
+    if sslen > span_start { word_builder::append(wb, val.substring(span_start, sslen - span_start)) }
+    word_builder::append(wb, "\")")
+    pilot out_lit: word = word_builder::finish(wb)
+    emit(out_lit)
 }
 
 task emit_c_interp(expr_id: word, segments: word) -> void {
@@ -1134,7 +1149,8 @@ task emit_c_call(expr_id: word, val: word, left: word) -> void {
             emit_c_borrowing_call(expr_id, mapped, left)
             give back
         }
-        emit(mapped + "(")
+        emit(mapped)
+        emit("(")
         if left != "" { emit_args(left, aggregate_call) }
         emit(")")
         give back
@@ -1147,7 +1163,8 @@ task emit_c_call(expr_id: word, val: word, left: word) -> void {
             emit_c_borrowing_call(expr_id, c_safe_ident(val), left)
             give back
         }
-        emit(c_safe_ident(val) + "(")
+        emit(c_safe_ident(val))
+        emit("(")
         if left != "" { emit_args(left, false) }
         emit(")")
         give back
@@ -1168,13 +1185,14 @@ task emit_c_oni_summon(left: word) -> void {
 }
 
 task emt_raw_type_code(type_name: word) -> word {
+    if type_name == "int" { give back "i" }
+    if type_name == "word" { give back "w" }
+    if type_name == "bool" { give back "b" }
+    if type_name == "void" { give back "v" }
+    if type_name == "num" or type_name == "float" { give back "d" }
     if type_name == "CheckedReadResult" { give back "r" }
     if tc_is_list(type_name) { give back "a:" + tc_list_element(type_name) }
     if is_shape_name(type_name) { give back "s:" + type_name }
-    if type_name == "word" { give back "w" }
-    if type_name == "num" or type_name == "float" { give back "d" }
-    if type_name == "bool" { give back "b" }
-    if type_name == "void" { give back "v" }
     give back "i"
 }
 
@@ -1487,13 +1505,21 @@ task v35_integer_divisor_is_safe(expr_id: word) -> bool {
 }
 
 task c_integer_arithmetic_symbol(operation: word) -> word {
+    if operation == "+" or operation == "+=" { give back "__freak_int_add_inline" }
+    if operation == "-" or operation == "-=" { give back "__freak_int_sub_inline" }
+    if operation == "*" or operation == "*=" { give back "__freak_int_mul_inline" }
+    if operation == "/" or operation == "/=" { give back "__freak_int_div_inline" }
+    if operation == "%" or operation == "%=" { give back "__freak_int_rem_inline" }
     give back "__" + v35_integer_arithmetic_symbol(operation).replace("_checked", "_inline")
 }
 
 task emit_c_integer_result(operation: word, left: word, right: word, rhs: word) -> void {
     if (operation == "/" or operation == "%" or operation == "/=" or operation == "%=") and v35_integer_divisor_is_safe(rhs) {
-        emit("(" + left + " " + operation.char_at(0) + " " + right + ")")
-    } else { emit(c_integer_arithmetic_symbol(operation) + "(" + left + ", " + right + ")") }
+        emit("(") emit(left) emit(" ") emit(operation.char_at(0)) emit(" ") emit(right) emit(")")
+    } else {
+        emit(c_integer_arithmetic_symbol(operation))
+        emit("(") emit(left) emit(", ") emit(right) emit(")")
+    }
 }
 
 task emit_c_checked_integer_binary(operation: word, left: word, right: word) -> void {
@@ -1655,24 +1681,24 @@ task emit_block(block: word) -> void {
     pilot saved_var_count = emt_var_count
     pilot saved_tc_local_count = tc_local_count
     pilot saved_eventually = emt_eventually_stack
-    pilot i = 0
     pilot slen = block.length()
-    pilot cur_id = ""
+    pilot seg_start = 0
+    pilot i = 0
     pilot last_id = ""
-    repeat slen times {
-        pilot c = block.char_at(i)
-        if c == "," {
-            if cur_id != "" {
+    repeat until i >= slen {
+        pilot b: int = block.byte_at(i)
+        if b == 44 {
+            if i > seg_start {
+                pilot cur_id = block.substring(seg_start, i - seg_start)
                 emit_stmt(cur_id)
                 last_id = cur_id
             }
-            cur_id = ""
-        } else {
-            cur_id = cur_id + c
+            seg_start = i + 1
         }
         i += 1
     }
-    if cur_id != "" {
+    if slen > seg_start {
+        pilot cur_id = block.substring(seg_start, slen - seg_start)
         emit_stmt(cur_id)
         last_id = cur_id
     }
@@ -1687,16 +1713,50 @@ task emit_block(block: word) -> void {
 
 -- ===================== STATEMENT EMIT ================================
 
-task emt_is_global_binding(name: word) -> bool {
-    pilot i = 0
+task emt_global_bucket(name: word) -> int {
+    pilot h: int = name.checksum()
+    if h < 0 { h = 0 - h }
+    give back h % emt_global_buckets
+}
+
+task emt_global_sync_index() -> void {
     pilot top_count = array_len(ast_top_stmts)
-    repeat top_count times {
-        pilot stmt_w: word = array_get(ast_top_stmts, i)
+    if emt_global_heads == 0 or emt_global_indexed_arr != ast_top_stmts or top_count < emt_global_indexed_count {
+        if emt_global_heads != 0 { array_release(emt_global_heads) }
+        if emt_global_next != 0 { array_release(emt_global_next) }
+        emt_global_heads = array_new()
+        emt_global_next = array_new()
+        pilot bi = 0
+        repeat emt_global_buckets times {
+            array_push(emt_global_heads, "-1")
+            bi += 1
+        }
+        emt_global_indexed_arr = ast_top_stmts
+        emt_global_indexed_count = 0
+    }
+    repeat until emt_global_indexed_count >= top_count {
+        pilot stmt_w: word = array_get(ast_top_stmts, emt_global_indexed_count)
         pilot stmt_i = word_to_int(stmt_w)
         if array_get(ast_stmt_kinds, stmt_i) == STMT_PILOT {
-            if array_get(ast_stmt_names, stmt_i) == name { give back true }
+            pilot gname: word = array_get(ast_stmt_names, stmt_i)
+            pilot b = emt_global_bucket(gname)
+            pilot prev: word = array_get(emt_global_heads, b)
+            array_push(emt_global_next, prev)
+            array_set(emt_global_heads, b, word_from_int(emt_global_indexed_count))
+        } else {
+            array_push(emt_global_next, "-1")
         }
-        i += 1
+        emt_global_indexed_count += 1
+    }
+}
+
+task emt_is_global_binding(name: word) -> bool {
+    emt_global_sync_index()
+    pilot entry = word_to_int(array_get(emt_global_heads, emt_global_bucket(name)))
+    repeat until entry < 0 {
+        pilot stmt_w: word = array_get(ast_top_stmts, entry)
+        if array_get(ast_stmt_names, word_to_int(stmt_w)) == name { give back true }
+        entry = word_to_int(array_get(emt_global_next, entry))
     }
     give back false
 }
@@ -1706,20 +1766,22 @@ task emt_is_current_word_param(name: word) -> bool {
 }
 
 task emt_word_param_c_name(name: word) -> word {
-    pilot current_name = ""
-    pilot current_c_name = ""
-    pilot in_c_name = false
+    pilot plen = emt_current_word_params.length()
+    if plen == 0 { give back "" }
+    pilot seg_start = 0
+    pilot eq_pos = 0 - 1
     pilot i = 0
-    repeat until i >= emt_current_word_params.length() {
-        pilot ch = emt_current_word_params.char_at(i)
-        if ch == "|" {
-            if current_name == name { give back current_c_name }
-            current_name = ""
-            current_c_name = ""
-            in_c_name = false
-        } else if ch == "=" { in_c_name = true }
-        else if in_c_name { current_c_name = current_c_name + ch }
-        else { current_name = current_name + ch }
+    repeat until i >= plen {
+        pilot b: int = emt_current_word_params.byte_at(i)
+        if b == 124 {
+            if eq_pos > seg_start and emt_current_word_params.substring(seg_start, eq_pos - seg_start) == name {
+                give back emt_current_word_params.substring(eq_pos + 1, i - eq_pos - 1)
+            }
+            seg_start = i + 1
+            eq_pos = 0 - 1
+        } else if b == 61 and eq_pos < 0 {
+            eq_pos = i
+        }
         i += 1
     }
     give back ""
@@ -1741,22 +1803,26 @@ task emt_active_binding_is_global(name: word) -> bool {
 }
 
 task emit_current_word_param_cleanup(skip_name: word) -> void {
+    pilot plen = emt_current_word_params.length()
+    if plen == 0 { give back }
+    pilot seg_start = 0
+    pilot eq_pos = 0 - 1
     pilot i = 0
-    pilot current_name = ""
-    pilot current_c_name = ""
-    pilot in_c_name = false
-    repeat until i >= emt_current_word_params.length() {
-        pilot ch: word = emt_current_word_params.char_at(i)
-        if ch == "|" {
-            if current_name != "" and current_name != skip_name {
-                emit_line("freak_word_release_owned(&" + current_c_name + ");")
+    repeat until i >= plen {
+        pilot b: int = emt_current_word_params.byte_at(i)
+        if b == 124 {
+            if eq_pos > seg_start {
+                pilot current_name = emt_current_word_params.substring(seg_start, eq_pos - seg_start)
+                if current_name != skip_name {
+                    pilot current_c_name = emt_current_word_params.substring(eq_pos + 1, i - eq_pos - 1)
+                    emit_line("freak_word_release_owned(&" + current_c_name + ");")
+                }
             }
-            current_name = ""
-            current_c_name = ""
-            in_c_name = false
-        } else if ch == "=" { in_c_name = true }
-        else if in_c_name { current_c_name = current_c_name + ch }
-        else { current_name = current_name + ch }
+            seg_start = i + 1
+            eq_pos = 0 - 1
+        } else if b == 61 and eq_pos < 0 {
+            eq_pos = i
+        }
         i += 1
     }
 }

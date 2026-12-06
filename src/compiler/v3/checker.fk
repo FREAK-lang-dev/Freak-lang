@@ -958,49 +958,56 @@ task tc_types_equality_compatible(left_type: word, right_type: word) -> bool {
 
 task tc_list_item(items: word, wanted: int) -> word {
     if wanted < 0 { give back "" }
-    pilot current = ""
+    pilot n = items.length()
+    if n == 0 {
+        if wanted == 0 { give back "" }
+        give back ""
+    }
     pilot item_index = 0
+    pilot seg_start = 0
     pilot i = 0
-    repeat items.length() times {
-        pilot c = items.char_at(i)
-        if c == "," {
-            if item_index == wanted { give back current }
-            current = ""
+    repeat until i >= n {
+        pilot b: int = items.byte_at(i)
+        if b == 44 {
+            if item_index == wanted { give back items.substring(seg_start, i - seg_start) }
             item_index += 1
-        } else {
-            current = current + c
+            seg_start = i + 1
         }
         i += 1
     }
-    if item_index == wanted { give back current }
+    if item_index == wanted { give back items.substring(seg_start, n - seg_start) }
     give back ""
 }
 
 task tc_param_name_at(params: word, wanted: int) -> word {
     pilot item = tc_list_item(params, wanted)
-    pilot name = ""
+    pilot n = item.length()
     pilot i = 0
-    repeat item.length() times {
-        pilot c = item.char_at(i)
-        if c == ":" { give back name }
-        name = name + c
+    repeat until i >= n {
+        pilot b: int = item.byte_at(i)
+        if b == 58 { give back item.substring(0, i) }
         i += 1
     }
-    give back name
+    give back item
 }
 
 task tc_param_type_at(params: word, wanted: int) -> word {
     pilot item = tc_list_item(params, wanted)
-    pilot type_name = ""
-    pilot in_type = false
+    pilot n = item.length()
+    pilot colon = 0 - 1
+    pilot extra_colon = false
     pilot i = 0
-    repeat item.length() times {
-        pilot c = item.char_at(i)
-        if c == ":" { in_type = true }
-        else if in_type { type_name = type_name + c }
+    repeat until i >= n {
+        pilot b: int = item.byte_at(i)
+        if b == 58 {
+            if colon < 0 { colon = i } else { extra_colon = true }
+        }
         i += 1
     }
-    give back type_name
+    if colon < 0 { give back "" }
+    pilot raw = item.substring(colon + 1, n - colon - 1)
+    if extra_colon { give back raw.replace(":", "") }
+    give back raw
 }
 
 task tc_arg_at(args: word, wanted: int) -> int {
@@ -1078,6 +1085,36 @@ task tc_global_index(name: word) -> int {
     give back 0 - 1
 }
 
+task tc_global_bucket(name: word) -> int {
+    pilot h: int = name.checksum()
+    if h < 0 { h = 0 - h }
+    give back h % tc_global_buckets
+}
+
+task tc_global_sync_index() -> void {
+    if tc_global_heads == 0 or tc_global_indexed_arr != tc_global_names or tc_global_count < tc_global_indexed_count {
+        if tc_global_heads != 0 { array_release(tc_global_heads) }
+        if tc_global_next != 0 { array_release(tc_global_next) }
+        tc_global_heads = array_new()
+        tc_global_next = array_new()
+        pilot bi = 0
+        repeat tc_global_buckets times {
+            array_push(tc_global_heads, "-1")
+            bi += 1
+        }
+        tc_global_indexed_arr = tc_global_names
+        tc_global_indexed_count = 0
+    }
+    repeat until tc_global_indexed_count >= tc_global_count {
+        pilot gname: word = array_get(tc_global_names, tc_global_indexed_count)
+        pilot b = tc_global_bucket(gname)
+        pilot prev: word = array_get(tc_global_heads, b)
+        array_push(tc_global_next, prev)
+        array_set(tc_global_heads, b, word_from_int(tc_global_indexed_count))
+        tc_global_indexed_count += 1
+    }
+}
+
 task tc_lookup_type(name: word) -> word {
     pilot i = tc_local_count - 1
     repeat until i < 0 {
@@ -1088,10 +1125,14 @@ task tc_lookup_type(name: word) -> word {
     if tc_global_visibility_count >= 0 and tc_global_visibility_count < visible_globals {
         visible_globals = tc_global_visibility_count
     }
-    i = visible_globals - 1
-    repeat until i < 0 {
-        if array_get(tc_global_names, i) == name { give back array_get(tc_global_types, i) }
-        i -= 1
+    if visible_globals <= 0 { give back "" }
+    tc_global_sync_index()
+    pilot entry = word_to_int(array_get(tc_global_heads, tc_global_bucket(name)))
+    repeat until entry < 0 {
+        if entry < visible_globals and array_get(tc_global_names, entry) == name {
+            give back array_get(tc_global_types, entry)
+        }
+        entry = word_to_int(array_get(tc_global_next, entry))
     }
     give back ""
 }
@@ -1106,10 +1147,12 @@ task tc_has_binding(name: word) -> bool {
     if tc_global_visibility_count >= 0 and tc_global_visibility_count < visible_globals {
         visible_globals = tc_global_visibility_count
     }
-    i = visible_globals - 1
-    repeat until i < 0 {
-        if array_get(tc_global_names, i) == name { give back true }
-        i -= 1
+    if visible_globals <= 0 { give back false }
+    tc_global_sync_index()
+    pilot entry = word_to_int(array_get(tc_global_heads, tc_global_bucket(name)))
+    repeat until entry < 0 {
+        if entry < visible_globals and array_get(tc_global_names, entry) == name { give back true }
+        entry = word_to_int(array_get(tc_global_next, entry))
     }
     give back false
 }
@@ -1160,11 +1203,15 @@ task tc_callable_entry(name: word) -> int {
 }
 
 task tc_namespace_owner(name: word) -> word {
-    pilot owner = ""
+    if not name.contains("::") { give back "" }
+    pilot n = name.length()
     pilot i = 0
-    repeat until i >= name.length() {
-        if i + 1 < name.length() and name.char_at(i) == ":" and name.char_at(i + 1) == ":" { give back owner }
-        owner = owner + name.char_at(i)
+    repeat until i + 1 >= n {
+        pilot b0: int = name.byte_at(i)
+        if b0 == 58 {
+            pilot b1: int = name.byte_at(i + 1)
+            if b1 == 58 { give back name.substring(0, i) }
+        }
         i += 1
     }
     give back ""
@@ -1370,214 +1417,128 @@ task tc_interp_segment_is_path(expr_id: int) -> bool {
 }
 
 task tc_builtin_call_type(name: word) -> word {
-    if name == "io::write" or name == "io::write_err" or name == "io::say_err" { give back "void" }
-    if name == "say_err" and tc_callable_entry(name) < 0 { give back "void" }
-    if name.starts_with("ffi::") { give back ffi_builtin_ret(name) }
-    if name == "oni::summon" { give back "int" }
-    if name == "oni::resume" { give back "int" }
-    if name == "oni::next_ready" { give back "int" }
-    if name == "oni::suspend" { give back "void" }
-    if name == "oni::suspend_for" { give back "bool" }
-    if name == "oni::wake" { give back "void" }
-    if name == "oni::cancel" { give back "void" }
-    if name == "oni::cancelled" { give back "bool" }
-    if name == "oni::timed_out" { give back "bool" }
-    if name == "oni::current" { give back "int" }
-    if name == "oni::state" { give back "int" }
-    if name == "oni::returned" { give back "int" }
-    if name == "oni::release" { give back "void" }
-    if name == "oni::curfew" { give back "void" }
-    if name == "oni::stack_kib" { give back "void" }
-    if name == "oni::live" { give back "int" }
-    if name == "oni::waiting" { give back "int" }
-    if name == "oni::ready_count" { give back "int" }
-    if name == "oni::poll" { give back "int" }
-    if name == "process::platform_name" { give back "word" }
-    if name == "process::stdout_is_terminal" { give back "bool" }
-    if name == "process::platform_is_windows" { give back "bool" }
-    if name == "process::executable_path" { give back "word" }
-    if name == "http_server::open" { give back "int" }
-    if name == "http_server::bind" { give back "int" }
-    if name == "http_server::status" { give back "int" }
-    if name == "http_server::error" { give back "word" }
-    if name == "http_server::local_port" { give back "int" }
-    if name == "http_server::set_limits" { give back "void" }
-    if name == "http_server::set_timeouts" { give back "void" }
-    if name == "http_server::set_chunk_limits" { give back "void" }
-    if name == "http_server::set_keep_alive" { give back "void" }
-    if name == "http_server::set_max_connections" { give back "void" }
-    if name == "http_server::set_workers" { give back "void" }
-    if name == "http_server::worker_index" { give back "int" }
-    if name == "http_server::stop" { give back "void" }
-    if name == "http_server::close" { give back "void" }
-    if name == "http_server::next_request" { give back "int" }
-    if name == "http_server::request_status" { give back "int" }
-    if name == "http_server::request_error" { give back "word" }
-    if name == "http_server::request_method" { give back "word" }
-    if name == "http_server::request_peer_ip" { give back "word" }
-    if name == "http_server::request_peer_port" { give back "int" }
-    if name == "http_server::request_target" { give back "word" }
-    if name == "http_server::request_path" { give back "word" }
-    if name == "http_server::request_query" { give back "word" }
-    if name == "http_server::request_header_count" { give back "int" }
-    if name == "http_server::request_header_name" { give back "word" }
-    if name == "http_server::request_header_value" { give back "word" }
-    if name == "http_server::request_header_value_bytes" { give back "ByteBuffer" }
-    if name == "http_server::request_header_is_trailer" { give back "int" }
-    if name == "http_server::request_header_find" { give back "int" }
-    if name == "http_server::request_body" { give back "ByteBuffer" }
-    if name == "http_server::response_status" { give back "int" }
-    if name == "http_server::response_header" { give back "int" }
-    if name == "http_server::send_bytes" { give back "int" }
-    if name == "http_server::send_file" { give back "int" }
-    if name == "http_server::send_text" { give back "int" }
-    if name == "http_server::request_release" { give back "void" }
-    if name == "http_server::live_servers" { give back "int" }
-    if name == "http_server::live_requests" { give back "int" }
-    if name == "http_server::live_sockets" { give back "int" }
-    if name == "http_server::retained_bytes" { give back "int" }
-    if name == "fs::set_mode_relative_checked" { give back "int" }
-    if name == "fs::rename_relative_new_checked" { give back "int" }
-    if name == "fs::rename_relative_new_from_workspace_checked" { give back "int" }
-    if name == "fs::rename_relative_new_into_workspace_checked" { give back "int" }
-    if name == "fs::directory_identity_ticket" { give back "int" }
-    if name == "fs::open_dir_ticket" { give back "int" }
-    if name == "fs::read_bytes_limit_ticket" { give back "int" }
-    if name == "fs::read_relative_ticket" { give back "int" }
-    if name == "fs::read_source_relative_ticket" { give back "int" }
-    if name == "fs::read_relative_bytes_ticket" { give back "int" }
-    if name == "fs::read_relative_bytes_limit_ticket" { give back "int" }
-    if name == "fs::write_relative_bytes_checked" { give back "int" }
-    if name == "fs::remove_temp_dir_checked" { give back "int" }
-    if name == "fs::publish_temp_dir_checked" { give back "int" }
-    if name == "fs::result_completed" { give back "bool" }
-    if name == "fs::lock_dir_ticket" { give back "int" }
-    if name == "fs::private_dir_checked" { give back "int" }
-    if name == "fs::lock_dir_new_ticket" { give back "int" }
-    if name == "fs::abort_new_lock_checked" { give back "int" }
-    if name == "fs::temp_dir_ticket" { give back "int" }
-    if name == "fs::remove_relative_file_checked" { give back "int" }
-    if name == "fs::mkdir_relative_checked" { give back "int" }
-    if name == "fs::open_relative_dir_ticket" { give back "int" }
-    if name == "fs::list_dir_ticket" { give back "int" }
-    if name == "fs::result_missing" { give back "bool" }
-    if name == "fs::directory_path_ticket" { give back "int" }
-    -- Measured V4 host helpers are admitted solely by the explicit profile.
-    if tc_profile_helper_allowed(name) and name == "chr" { give back "word" }
-    if tc_profile_helper_allowed(name) and name == "word_to_num" { give back "num" }
-    if name == "json_document::new" { give back "int" }
-    if name == "json_document::parse" { give back "int" }
-    if name == "json_document::parse_bytes" { give back "int" }
-    if name == "json_document::ok" { give back "int" }
-    if name == "json_document::error" { give back "word" }
-    if name == "json_document::error_position" { give back "int" }
-    if name == "json_document::root" { give back "int" }
-    if name == "json_document::set_root" { give back "int" }
-    if name == "json_document::release" { give back "void" }
-    if name == "json_document::kind" { give back "int" }
-    if name == "json_document::count" { give back "int" }
-    if name == "json_document::array_get" { give back "int" }
-    if name == "json_document::object_get" { give back "int" }
-    if name == "json_document::object_get_bytes" { give back "int" }
-    if name == "json_document::object_key_bytes" { give back "ByteBuffer" }
-    if name == "json_document::bool_value" { give back "int" }
-    if name == "json_document::number_text" { give back "word" }
-    if name == "json_document::string_word" { give back "word" }
-    if name == "json_document::string_bytes" { give back "ByteBuffer" }
-    if name == "json_document::make_null" { give back "int" }
-    if name == "json_document::make_bool" { give back "int" }
-    if name == "json_document::make_number" { give back "int" }
-    if name == "json_document::make_string" { give back "int" }
-    if name == "json_document::make_string_bytes" { give back "int" }
-    if name == "json_document::make_array" { give back "int" }
-    if name == "json_document::make_object" { give back "int" }
-    if name == "json_document::array_append" { give back "int" }
-    if name == "json_document::object_insert" { give back "int" }
-    if name == "json_document::object_insert_bytes" { give back "int" }
-    if name == "json_document::serialize_word" { give back "word" }
-    if name == "json_document::serialize_bytes" { give back "ByteBuffer" }
-    if name == "time::sleep" { give back "void" }
-    if name == "fs::read_checked" { give back "CheckedReadResult" }
-    if name == "process::command_poll" { give back "int" }
-    if name == "fs::rename_new_checked" { give back "int" }
-    if name == "fs::read_ticket" { give back "int" }
-    if name == "fs::read_bytes_ticket" { give back "int" }
-    if name == "fs::read_source_ticket" { give back "int" }
-    if name == "fs::write_checked" { give back "int" }
-    if name == "fs::write_bytes_checked" { give back "int" }
-    if name == "fs::append_checked" { give back "int" }
-    if name == "fs::rename_checked" { give back "int" }
-    if name == "fs::mkdir_checked" { give back "int" }
-    if name == "fs::remove_checked" { give back "int" }
-    if name == "fs::rmdir_checked" { give back "int" }
-    if name == "fs::exclusive_create" { give back "int" }
-    if name == "fs::temp_dir" { give back "int" }
-    if name == "fs::canonical_path" { give back "int" }
-    if name == "fs::stat_checked" { give back "int" }
-    if name == "fs::list_dir_checked" { give back "int" }
-    if name == "fs::result_ok" { give back "bool" }
-    if name == "fs::result_word" { give back "word" }
-    if name == "fs::result_error" { give back "word" }
-    if name == "fs::result_bytes" { give back "ByteBuffer" }
-    if name == "fs::result_kind" { give back "int" }
-    if name == "fs::result_size" { give back "int" }
-    if name == "fs::result_mode" { give back "int" }
-    if name == "fs::result_modified_ms" { give back "int" }
-    if name == "fs::result_count" { give back "int" }
-    if name == "fs::result_entry" { give back "word" }
-    if name == "fs::result_release" { give back "void" }
-    if name == "fs::sha256_bytes" { give back "word" }
-    if name == "process::command_new" { give back "int" }
-    if name == "process::command_arg" { give back "void" }
-    if name == "process::command_cwd" { give back "void" }
-    if name == "process::command_env" { give back "void" }
-    if name == "process::command_unset_env" { give back "void" }
-    if name == "process::command_spawn" { give back "int" }
-    if name == "process::command_run" { give back "int" }
-    if name == "process::command_spawn_inherit" { give back "int" }
-    if name == "process::command_run_inherit" { give back "int" }
-    if name == "process::command_wait" { give back "int" }
-    if name == "process::command_status" { give back "int" }
-    if name == "process::command_exit_code" { give back "int" }
-    if name == "process::command_signal" { give back "int" }
-    if name == "process::command_terminate" { give back "void" }
-    if name == "process::command_release" { give back "void" }
-    if name == "process::command_error" { give back "word" }
-    if name == "process::command_stdout" { give back "word" }
-    if name == "process::command_stderr" { give back "word" }
-    if name == "process::command_stdout_bytes" { give back "ByteBuffer" }
-    if name == "process::command_stderr_bytes" { give back "ByteBuffer" }
-    if name == "ByteBuffer::new" or name == "ByteBuffer::with_capacity" { give back "ByteBuffer" }
-    if name == "word_from_int" or name == "word_from_bool" or name == "word_concat" or name == "word_join" or name == "char_to_word" { give back "word" }
-    if name == "word_builder::finish" { give back "word" }
-    if name == "format_num" or name == "ask" or name == "array_get" or name == "process::env" or name == "process::input" { give back "word" }
-    if name == "fs::read" or name == "fs::list_dir" or name == "process::arg" or name == "process::exec_capture" { give back "word" }
-    if name == "tcp::recv" or name == "tcp_recv" or name == "tcp::recv_all" or name == "tcp_recv_all" { give back "word" }
-    if name == "fs::exists" or name == "fs::delete" { give back "bool" }
-    if name == "tcp::socket_eof" { give back "bool" }
-    if name == "array_new" or name == "array_len" or name == "process::args_count" or name == "process::exec" { give back "int" }
-    if name == "word_builder::new" or name == "word_builder::with_capacity" or name == "word_builder::capacity" or name == "word_builder::length" { give back "int" }
-    if name == "word_to_int" or name == "time::now_ms" or name == "time::monotonic_ns" or name == "process::pid" or name == "tcp::connect" or name == "tcp_connect" or name == "tcp::send" or name == "tcp_send" { give back "int" }
-    if name == "tcp::socket_connect" or name == "tcp::socket_listen" or name == "tcp::socket_accept" { give back "int" }
-    if name == "tcp::socket_status" or name == "tcp::socket_local_port" or name == "tcp::socket_send" or name == "tcp::socket_send_all" or name == "tcp::socket_receive" { give back "int" }
-    if name == "ui::create_window" or name == "ui::poll_events" or name == "ui::draw_text" or name == "ui::measure_text" { give back "int" }
-    if name == "ui::event_kind" or name == "ui::event_key" or name == "ui::event_pressed" or name == "ui::event_character" { give back "int" }
-    if name == "ui::event_mouse_x" or name == "ui::event_mouse_y" or name == "ui::event_button" or name == "ui::event_repeat" { give back "int" }
-    if name == "ui::event_scroll_dy" or name == "ui::event_width" or name == "ui::event_height" or name == "ui::event_gained" { give back "int" }
-    if name == "ui::get_width" or name == "ui::get_height" { give back "int" }
-    if name == "math::sqrt" or name == "math::pow" or name == "math::sin" or name == "math::cos" { give back "num" }
-    if name == "math::tan" or name == "math::floor" or name == "math::ceil" or name == "parse_num" { give back "num" }
-    if name == "parse_status" { give back "int" }
-    if name == "parse_clear_status" { give back "void" }
-    if name == "say" or name == "panic" or name == "fs::write" or name == "fs::append" or name == "fs::make_dir" { give back "void" }
-    if name == "array_push" or name == "array_set" or name == "array_release" or name == "process::exit" or name == "process::set_env" { give back "void" }
-    if name == "word_builder::reserve" or name == "word_builder::clear" or name == "word_builder::append" { give back "void" }
-    if name == "word_builder::append_char" or name == "word_builder::append_int" or name == "word_builder::discard" { give back "void" }
-    if name == "tcp::close" or name == "tcp_close" { give back "void" }
-    if name == "tcp::socket_set_timeout" or name == "tcp::socket_close" { give back "void" }
-    if name == "ui::destroy_window" or name == "ui::begin_frame" or name == "ui::end_frame" or name == "ui::clear" { give back "void" }
-    if name == "ui::fill_rect" or name == "ui::stroke_rect" or name == "ui::fill_circle" or name == "ui::draw_line" { give back "void" }
-    if name == "ui::set_clip" or name == "ui::reset_clip" or name == "ui::draw_pixels" { give back "void" }
+    pilot nlen = name.length()
+    if nlen == 0 { give back "" }
+    if not name.contains("::") {
+        pilot nb0: int = name.byte_at(0)
+        if nb0 == 97 {
+            if name == "array_get" or name == "ask" { give back "word" }
+            if name == "array_new" or name == "array_len" { give back "int" }
+            if name == "array_push" or name == "array_set" or name == "array_release" { give back "void" }
+            give back ""
+        }
+        if nb0 == 119 {
+            if name == "word_from_int" or name == "word_from_bool" or name == "word_concat" or name == "word_join" { give back "word" }
+            if name == "word_to_int" { give back "int" }
+            if name == "word_to_num" and tc_profile_helper_allowed(name) { give back "num" }
+            give back ""
+        }
+        if nb0 == 115 {
+            if name == "say" { give back "void" }
+            if name == "say_err" and tc_callable_entry(name) < 0 { give back "void" }
+            give back ""
+        }
+        if nb0 == 112 {
+            if name == "panic" or name == "parse_clear_status" { give back "void" }
+            if name == "parse_num" { give back "num" }
+            if name == "parse_status" { give back "int" }
+            give back ""
+        }
+        if nb0 == 99 {
+            if name == "char_to_word" { give back "word" }
+            if name == "chr" and tc_profile_helper_allowed(name) { give back "word" }
+            give back ""
+        }
+        if nb0 == 102 {
+            if name == "format_num" { give back "word" }
+            give back ""
+        }
+        if nb0 == 116 {
+            if name == "tcp_recv" or name == "tcp_recv_all" { give back "word" }
+            if name == "tcp_connect" or name == "tcp_send" { give back "int" }
+            if name == "tcp_close" { give back "void" }
+            give back ""
+        }
+        give back ""
+    }
+    pilot b0: int = name.byte_at(0)
+    if b0 == 102 {
+        if name.starts_with("ffi::") { give back ffi_builtin_ret(name) }
+        if not name.starts_with("fs::") { give back "" }
+        if name == "fs::read" or name == "fs::list_dir" or name == "fs::result_word" or name == "fs::result_error" or name == "fs::result_entry" or name == "fs::sha256_bytes" { give back "word" }
+        if name == "fs::exists" or name == "fs::delete" or name == "fs::result_ok" or name == "fs::result_completed" or name == "fs::result_missing" { give back "bool" }
+        if name == "fs::write" or name == "fs::append" or name == "fs::make_dir" or name == "fs::result_release" { give back "void" }
+        if name == "fs::read_checked" { give back "CheckedReadResult" }
+        if name == "fs::result_bytes" { give back "ByteBuffer" }
+        if name == "fs::set_mode_relative_checked" or name == "fs::rename_relative_new_checked" or name == "fs::rename_relative_new_from_workspace_checked" or name == "fs::rename_relative_new_into_workspace_checked" or name == "fs::directory_identity_ticket" or name == "fs::open_dir_ticket" or name == "fs::read_bytes_limit_ticket" or name == "fs::read_relative_ticket" or name == "fs::read_source_relative_ticket" or name == "fs::read_relative_bytes_ticket" or name == "fs::read_relative_bytes_limit_ticket" or name == "fs::write_relative_bytes_checked" or name == "fs::remove_temp_dir_checked" or name == "fs::publish_temp_dir_checked" or name == "fs::lock_dir_ticket" or name == "fs::private_dir_checked" or name == "fs::lock_dir_new_ticket" or name == "fs::abort_new_lock_checked" or name == "fs::temp_dir_ticket" or name == "fs::remove_relative_file_checked" or name == "fs::mkdir_relative_checked" or name == "fs::open_relative_dir_ticket" or name == "fs::list_dir_ticket" or name == "fs::directory_path_ticket" or name == "fs::rename_new_checked" or name == "fs::read_ticket" or name == "fs::read_bytes_ticket" or name == "fs::read_source_ticket" or name == "fs::write_checked" or name == "fs::write_bytes_checked" or name == "fs::append_checked" or name == "fs::rename_checked" or name == "fs::mkdir_checked" or name == "fs::remove_checked" or name == "fs::rmdir_checked" or name == "fs::exclusive_create" or name == "fs::temp_dir" or name == "fs::canonical_path" or name == "fs::stat_checked" or name == "fs::list_dir_checked" or name == "fs::result_kind" or name == "fs::result_size" or name == "fs::result_mode" or name == "fs::result_modified_ms" or name == "fs::result_count" { give back "int" }
+        give back ""
+    }
+    if b0 == 112 {
+        if not name.starts_with("process::") { give back "" }
+        if name == "process::platform_name" or name == "process::executable_path" or name == "process::env" or name == "process::input" or name == "process::arg" or name == "process::exec_capture" or name == "process::command_error" or name == "process::command_stdout" or name == "process::command_stderr" { give back "word" }
+        if name == "process::stdout_is_terminal" or name == "process::platform_is_windows" { give back "bool" }
+        if name == "process::command_stdout_bytes" or name == "process::command_stderr_bytes" { give back "ByteBuffer" }
+        if name == "process::exit" or name == "process::set_env" or name == "process::command_arg" or name == "process::command_cwd" or name == "process::command_env" or name == "process::command_unset_env" or name == "process::command_terminate" or name == "process::command_release" { give back "void" }
+        if name == "process::args_count" or name == "process::exec" or name == "process::pid" or name == "process::command_poll" or name == "process::command_new" or name == "process::command_spawn" or name == "process::command_run" or name == "process::command_spawn_inherit" or name == "process::command_run_inherit" or name == "process::command_wait" or name == "process::command_status" or name == "process::command_exit_code" or name == "process::command_signal" { give back "int" }
+        give back ""
+    }
+    if b0 == 119 {
+        if not name.starts_with("word_builder::") { give back "" }
+        if name == "word_builder::finish" { give back "word" }
+        if name == "word_builder::new" or name == "word_builder::with_capacity" or name == "word_builder::capacity" or name == "word_builder::length" { give back "int" }
+        if name == "word_builder::reserve" or name == "word_builder::clear" or name == "word_builder::append" or name == "word_builder::append_char" or name == "word_builder::append_int" or name == "word_builder::discard" { give back "void" }
+        give back ""
+    }
+    if b0 == 105 {
+        if name == "io::write" or name == "io::write_err" or name == "io::say_err" { give back "void" }
+        give back ""
+    }
+    if b0 == 66 {
+        if name == "ByteBuffer::new" or name == "ByteBuffer::with_capacity" { give back "ByteBuffer" }
+        give back ""
+    }
+    if b0 == 116 {
+        if name == "time::sleep" { give back "void" }
+        if name == "time::now_ms" or name == "time::monotonic_ns" { give back "int" }
+        if name == "tcp::recv" or name == "tcp::recv_all" { give back "word" }
+        if name == "tcp::socket_eof" { give back "bool" }
+        if name == "tcp::close" or name == "tcp::socket_set_timeout" or name == "tcp::socket_close" { give back "void" }
+        if name == "tcp::connect" or name == "tcp::send" or name == "tcp::socket_connect" or name == "tcp::socket_listen" or name == "tcp::socket_accept" or name == "tcp::socket_status" or name == "tcp::socket_local_port" or name == "tcp::socket_send" or name == "tcp::socket_send_all" or name == "tcp::socket_receive" { give back "int" }
+        give back ""
+    }
+    if b0 == 109 {
+        if name == "math::sqrt" or name == "math::pow" or name == "math::sin" or name == "math::cos" or name == "math::tan" or name == "math::floor" or name == "math::ceil" { give back "num" }
+        give back ""
+    }
+    if b0 == 117 {
+        if not name.starts_with("ui::") { give back "" }
+        if name == "ui::create_window" or name == "ui::poll_events" or name == "ui::draw_text" or name == "ui::measure_text" or name == "ui::event_kind" or name == "ui::event_key" or name == "ui::event_pressed" or name == "ui::event_character" or name == "ui::event_mouse_x" or name == "ui::event_mouse_y" or name == "ui::event_button" or name == "ui::event_repeat" or name == "ui::event_scroll_dy" or name == "ui::event_width" or name == "ui::event_height" or name == "ui::event_gained" or name == "ui::get_width" or name == "ui::get_height" { give back "int" }
+        if name == "ui::destroy_window" or name == "ui::begin_frame" or name == "ui::end_frame" or name == "ui::clear" or name == "ui::fill_rect" or name == "ui::stroke_rect" or name == "ui::fill_circle" or name == "ui::draw_line" or name == "ui::set_clip" or name == "ui::reset_clip" or name == "ui::draw_pixels" { give back "void" }
+        give back ""
+    }
+    if b0 == 111 {
+        if not name.starts_with("oni::") { give back "" }
+        if name == "oni::suspend" or name == "oni::wake" or name == "oni::cancel" or name == "oni::release" or name == "oni::curfew" or name == "oni::stack_kib" { give back "void" }
+        if name == "oni::suspend_for" or name == "oni::cancelled" or name == "oni::timed_out" { give back "bool" }
+        if name == "oni::summon" or name == "oni::resume" or name == "oni::next_ready" or name == "oni::current" or name == "oni::state" or name == "oni::returned" or name == "oni::live" or name == "oni::waiting" or name == "oni::ready_count" or name == "oni::poll" { give back "int" }
+        give back ""
+    }
+    if b0 == 104 {
+        if not name.starts_with("http_server::") { give back "" }
+        if name == "http_server::error" or name == "http_server::request_error" or name == "http_server::request_method" or name == "http_server::request_peer_ip" or name == "http_server::request_target" or name == "http_server::request_path" or name == "http_server::request_query" or name == "http_server::request_header_name" or name == "http_server::request_header_value" { give back "word" }
+        if name == "http_server::request_header_value_bytes" or name == "http_server::request_body" { give back "ByteBuffer" }
+        if name == "http_server::set_limits" or name == "http_server::set_timeouts" or name == "http_server::set_chunk_limits" or name == "http_server::set_keep_alive" or name == "http_server::set_max_connections" or name == "http_server::set_workers" or name == "http_server::stop" or name == "http_server::close" or name == "http_server::request_release" { give back "void" }
+        if name == "http_server::open" or name == "http_server::bind" or name == "http_server::status" or name == "http_server::local_port" or name == "http_server::worker_index" or name == "http_server::next_request" or name == "http_server::request_status" or name == "http_server::request_peer_port" or name == "http_server::request_header_count" or name == "http_server::request_header_is_trailer" or name == "http_server::request_header_find" or name == "http_server::response_status" or name == "http_server::response_header" or name == "http_server::send_bytes" or name == "http_server::send_file" or name == "http_server::send_text" or name == "http_server::live_servers" or name == "http_server::live_requests" or name == "http_server::live_sockets" or name == "http_server::retained_bytes" { give back "int" }
+        give back ""
+    }
+    if b0 == 106 {
+        if not name.starts_with("json_document::") { give back "" }
+        if name == "json_document::error" or name == "json_document::number_text" or name == "json_document::string_word" or name == "json_document::serialize_word" { give back "word" }
+        if name == "json_document::object_key_bytes" or name == "json_document::string_bytes" or name == "json_document::serialize_bytes" { give back "ByteBuffer" }
+        if name == "json_document::release" { give back "void" }
+        if name == "json_document::new" or name == "json_document::parse" or name == "json_document::parse_bytes" or name == "json_document::ok" or name == "json_document::error_position" or name == "json_document::root" or name == "json_document::set_root" or name == "json_document::kind" or name == "json_document::count" or name == "json_document::array_get" or name == "json_document::object_get" or name == "json_document::object_get_bytes" or name == "json_document::bool_value" or name == "json_document::make_null" or name == "json_document::make_bool" or name == "json_document::make_number" or name == "json_document::make_string" or name == "json_document::make_string_bytes" or name == "json_document::make_array" or name == "json_document::make_object" or name == "json_document::array_append" or name == "json_document::object_insert" or name == "json_document::object_insert_bytes" { give back "int" }
+        give back ""
+    }
     give back ""
 }
 
@@ -1934,11 +1895,13 @@ task tc_builtin_method_params(receiver_type: word, name: word) -> word {
 }
 
 task tc_arg_count(args: word) -> int {
-    if args == "" { give back 0 }
+    pilot n = args.length()
+    if n == 0 { give back 0 }
     pilot count = 1
     pilot i = 0
-    repeat args.length() times {
-        if args.char_at(i) == "," { count += 1 }
+    repeat until i >= n {
+        pilot b: int = args.byte_at(i)
+        if b == 44 { count += 1 }
         i += 1
     }
     give back count
@@ -1967,6 +1930,19 @@ task tc_impl_method_arity(shape_name: word, method_name: word) -> int {
 }
 
 task tc_expr_type(expr_id: int) -> word {
+    if expr_id < 0 { give back "" }
+    if tc_checked_expr_types != 0 and expr_id < array_len(tc_checked_expr_types) {
+        pilot cached: word = array_get(tc_checked_expr_types, expr_id)
+        if cached != "" { give back cached }
+    }
+    pilot computed: word = tc_expr_type_compute(expr_id)
+    if tc_expr_type_cache_active and computed != "" and tc_checked_expr_types != 0 and expr_id < array_len(tc_checked_expr_types) {
+        array_set(tc_checked_expr_types, expr_id, computed)
+    }
+    give back computed
+}
+
+task tc_expr_type_compute(expr_id: int) -> word {
     if expr_id < 0 { give back "" }
     pilot kind: word = array_get(ast_expr_kinds, expr_id)
     pilot val: word = array_get(ast_expr_vals, expr_id)
@@ -4199,6 +4175,9 @@ task tc_run_program() -> void {
     tc_eventually_loop_floor = 0 - 1
     tc_direct_top_stmt = false
     tc_global_visibility_count = 0 - 1
+    tc_expr_type_cache_active = false
+    if tc_checked_expr_types != 0 { array_release(tc_checked_expr_types) }
+    tc_checked_expr_types = array_new()
     pilot top_count = array_len(ast_top_stmts)
     tc_reset_callable_index(top_count)
     pilot i = 0
@@ -4276,6 +4255,10 @@ task tc_run_program() -> void {
         }
         i += 1
     }
+    repeat until array_len(tc_checked_expr_types) >= next_expr_id {
+        array_push(tc_checked_expr_types, "")
+    }
+    tc_expr_type_cache_active = true
     i = 0
     pilot initialized_globals = 0
     repeat top_count times {
