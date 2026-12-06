@@ -201,7 +201,7 @@ matches the callee's parameters, and its return type, argument count and
 argument types match the callee; a `ret` returns the function's type.
 They answer the first problem as text.
 
-**The gate.** The V4 compiler takes a sixth argument, `module-check`: after
+**The gate.** The V4 compiler takes a third positional argument after the panic policy and root mode, `module-check`: after
 codegen it reads the module text, checks it, prints it, compares the result
 with the text inside FREAK, reports `v4-module-check=ok` with counts, and
 emits the printed module. [`llvm_module_gate.py`](llvm_module_gate.py) runs
