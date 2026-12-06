@@ -1,6 +1,6 @@
 -- A fixed array constant's literal is checked against its declared length
--- when a read lowers it.
--- expect: reject mir
+-- where it is declared.
+-- expect: reject ty
 -- error: array length mismatch
 
 fixed pilot GRID: [int; 3] = [4, 5]

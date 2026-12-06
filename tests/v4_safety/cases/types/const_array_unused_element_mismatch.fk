@@ -1,0 +1,9 @@
+-- An unused fixed array constant's elements are still checked against the
+-- declared element type.
+-- expect: reject ty
+-- error: constant initializer type mismatch
+
+fixed pilot BAD: [int; 2] = ["a", "b"]
+task main() -> int {
+    give back 0
+}
