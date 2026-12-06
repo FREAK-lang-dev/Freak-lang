@@ -9,6 +9,10 @@ pilot preview_target = "@@HOST_TARGET@@"
 pilot preview_engine_sha256 = "@@ENGINE_SHA256@@"
 pilot preview_runtime_inventory = "@@RUNTIME_INVENTORY@@"
 pilot preview_runtime_sources = "@@RUNTIME_SOURCES@@"
+-- Packaged runtime objects, one per source, compiled by bootstrap-v4 for the
+-- host target at -O2 (src/cli/bootstrap.fk, CLI_BOOTSTRAP_RUNTIME_OBJECT_OPT).
+pilot preview_runtime_objects = "@@RUNTIME_OBJECTS@@"
+pilot PREVIEW_RUNTIME_OBJECT_OPT = "2"
 pilot mut preview_error = ""
 pilot mut preview_home = ""
 pilot mut preview_directory = 0
@@ -538,10 +542,14 @@ task preview_compile(stage_root: word) -> bool {
         process::command_arg(command, "-Wl,--gc-sections")
     }
     process::command_arg(command, preview_clang_path(preview_join(stage_root, "module.ll")))
+    -- The packaged objects serve exactly the profile they were built with;
+    -- any other link compiles the runtime sources with the requested flags.
+    pilot mut inputs = preview_runtime_sources
+    if preview_runtime_objects != "" and not preview_runtime_objects.starts_with("@@") and preview_selected_target == preview_target and preview_opt == PREVIEW_RUNTIME_OBJECT_OPT and preview_lto == "off" and not preview_size_sections { inputs = preview_runtime_objects }
     pilot mut index = 0
     pilot mut sources = 0
-    repeat until index >= preview_runtime_sources.length() {
-        pilot source = preview_line(preview_runtime_sources, index)
+    repeat until index >= inputs.length() {
+        pilot source = preview_line(inputs, index)
         index += source.length() + 1
         if source != "" {
             process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime/" + source)))
