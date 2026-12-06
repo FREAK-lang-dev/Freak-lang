@@ -19758,14 +19758,6 @@ def check_v4_native_shapes() -> None:
         ("tier3_route_duplicate_tag", "route Dup { A = 1, B = 1 }\n"
          "task main() -> int {\n    pilot d = Dup::A\n    give back 0\n}\n",
          "native route discriminants must be distinct: Dup::A and Dup::B are both 1"),
-        ("tier3_route_constant", "route Compass { North / East }\nfixed pilot START: Compass = Compass::East\n"
-         "task id(c: Compass) -> int {\n    when c {\n        Compass::East -> give back 1\n        _ -> give back 0\n    }\n    give back 9\n}\n"
-         "task main() -> int { give back id(START) }\n",
-         "native route constants are not yet supported: START"),
-        ("tier3_route_constant_shadows_case", "route Compass { North / East }\nfixed pilot East: Compass = Compass::North\n"
-         "task id(c: Compass) -> int {\n    when c {\n        Compass::East -> give back 1\n        _ -> give back 0\n    }\n    give back 9\n}\n"
-         "task main() -> int { give back id(East) }\n",
-         "native route constants are not yet supported: East"),
         ("tier3_method_temporary_lend", "shape P { x: int }\nimpl P {\n    task peek(lend self) -> int { give back self.x }\n}\n"
          "task main() -> int { give back P { x: 1 }.peek() }\n",
          "lend receiver must be a place"),
@@ -19887,6 +19879,18 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
      0, "strict"),
 )
 
+# Route constants used to be refused in codegen; a read now lowers the
+# constant's initializer. (stem, source, exit status): START is East, and a
+# constant named East does not shadow the qualified Compass::East arm.
+NATIVE_PARITY_BLOCKER_ROUTE_CONSTANTS = (
+    ("tier3_route_constant", "route Compass { North / East }\nfixed pilot START: Compass = Compass::East\n"
+     "task id(c: Compass) -> int {\n    when c {\n        Compass::East -> give back 1\n        _ -> give back 0\n    }\n    give back 9\n}\n"
+     "task main() -> int { give back id(START) }\n", 1),
+    ("tier3_route_constant_shadows_case", "route Compass { North / East }\nfixed pilot East: Compass = Compass::North\n"
+     "task id(c: Compass) -> int {\n    when c {\n        Compass::East -> give back 1\n        _ -> give back 0\n    }\n    give back 9\n}\n"
+     "task main() -> int { give back id(East) }\n", 0),
+)
+
 # Named refusals next to those rows: (stem, source, reason, stage, root mode).
 NATIVE_PARITY_BLOCKER_REJECTED = (
     # Globals that own storage stay refused: Meiya does not track globals.
@@ -19934,6 +19938,18 @@ def check_v4_native_parity_blockers() -> None:
         ran = run_with_heartbeat([str(executable)], label=f"V4 native {stem} execute", timeout_seconds=10, memory_limit_mb=128)
         if ran.returncode != expected_exit or ran.stdout.replace("\r\n", "\n") != expected or ran.stderr:
             raise RuntimeError(f"V4 native {stem} printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
+    for stem, text, expected_exit in NATIVE_PARITY_BLOCKER_ROUTE_CONSTANTS:
+        route_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
+        route_source.write_text(text, encoding="utf-8")
+        executable = RUNTIME_BUILD_ROOT / (f"{stem}.exe" if sys.platform == "win32" else f"{stem}.native")
+        executable.unlink(missing_ok=True)
+        built = run_with_heartbeat([sys.executable, str(V4_ROOT / "build_v4.py"), str(route_source), "-o", str(executable)],
+                                   label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512)
+        if built.returncode != 0 or not executable.exists():
+            raise RuntimeError(f"V4 rejected the route constant program {stem}:\n{built.stdout}{built.stderr}")
+        ran = run_with_heartbeat([str(executable)], label=f"V4 native {stem} execute", timeout_seconds=10, memory_limit_mb=128)
+        if ran.returncode != expected_exit:
+            raise RuntimeError(f"V4 route constant program {stem} exited {ran.returncode}, expected {expected_exit}")
     for stem, text, reason, stage, root_mode in NATIVE_PARITY_BLOCKER_REJECTED:
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
         rejected_source.write_text(text, encoding="utf-8")
@@ -19947,6 +19963,7 @@ def check_v4_native_parity_blockers() -> None:
         if rejected.returncode == 0 or output.exists() or reason not in combined or f"v4-aborted-after={stage}" not in combined:
             raise RuntimeError(f"V4 parity case {stem} was not rejected at {stage} with: {reason}\n{combined}")
     print(f"V4 native parity blockers: programs={len(NATIVE_PARITY_BLOCKER_PROGRAMS)} run=exact "
+          f"route_constants={len(NATIVE_PARITY_BLOCKER_ROUTE_CONSTANTS)} "
           f"rejections={len(NATIVE_PARITY_BLOCKER_REJECTED)}")
 
 
