@@ -12,6 +12,9 @@
 -- 3. A loan a statement takes only to compute a fresh value
 --    (`pilot m = g.length() + 1`) ends with that statement, so the task may
 --    rewrite the word global afterwards.
+-- 4. `for each` over a global array reads the global slot by slot, so a
+--    write by a task the body calls shows up in later items (V3 does the
+--    same); a direct write in the body is refused by name.
 -- check_v4_native_parity_blockers runs it exactly and valgrind-clean.
 
 shape Point {
@@ -72,3 +75,12 @@ grid[0] = pair.0
 say total + grid[0]
 say grow("!")
 say log
+task raise_last() {
+    grid[2] = 60
+}
+pilot seen = 0
+for each g in grid {
+    raise_last()
+    seen += g
+}
+say seen
