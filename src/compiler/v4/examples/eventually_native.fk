@@ -132,6 +132,16 @@ task conditional(failed: bool) {
     say "mission"
 }
 
+task announce() {
+    say "void value"
+}
+
+-- A void value given back under a pending body runs before it.
+task void_return() {
+    eventually { say "void close" }
+    give back announce()
+}
+
 task main() {
     say "== early return"
     say countdown(0)
@@ -163,4 +173,6 @@ task main() {
     say "== eventually if"
     conditional(true)
     conditional(false)
+    say "== void return"
+    void_return()
 }
