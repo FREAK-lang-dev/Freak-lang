@@ -100,6 +100,9 @@ task v4_typed_module_run() -> void {
     if v4_typed_module_refuses("%w = call i64 @freak_v4_word_len(i64 %n)", "%w = call i32 @freak_v4_word_len(i64 %n)", "expecting i32 but it returns i64") { refused += 1 }
     if v4_typed_module_refuses("@freak_v4_word_len(i64 %n)", "@freak_v4_word_len(i32 %t)", "passes i32 as argument 1") { refused += 1 }
     if v4_typed_module_refuses("@pick(i1 true, i64 %w, i64 7)", "@pick(i1 true, i64 %w)", "passes 2 arguments to @pick which takes 3") { refused += 1 }
+    if v4_typed_module_refuses("@printf(ptr @.str.0, i64 %x)", "@printf(i64 %x)", "passes i64 as argument 1 of @printf which takes ptr") { refused += 1 }
+    if v4_typed_module_refuses("@printf(ptr @.str.0, i64 %x)", "@printf()", "passes 0 arguments to @printf which takes 1") { refused += 1 }
+    if v4_typed_module_refuses("call i32 (ptr, ...) @printf", "call i32 (i64, ...) @printf", "through (i64, ...) but it takes (ptr, ...)") { refused += 1 }
     if v4_typed_module_refuses("  ret i32 %t\n", "  ret i64 %k\n", "returns i64 from a function returning i32") { refused += 1 }
     if v4_typed_module_refuses("  %s = add nsw i64 %r, -1\n", "  %r = add nsw i64 %b, -1\n", "defines %r twice") { refused += 1 }
     if v4_typed_module_refuses("yes:\n  br label %join\n", "join:\n  br label %join\n", "defines block %join twice") { refused += 1 }
