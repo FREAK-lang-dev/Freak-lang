@@ -213,6 +213,74 @@ jobs:
           --smoke int_inline_codegen_smoke.fk
           --smoke borrowck_candidate_scaling_smoke.fk
 
+  # Linux arm64 native execution lane (release checklist tier 8). GitHub's
+  # ubuntu-24.04-arm runners cost public repositories nothing extra, so this
+  # lane runs on pull requests too: the native backend gates the macOS and
+  # Windows lanes run, then the CLI, the unlocked development V4 bundle and
+  # `freak build|run|check|test --v4` built and run on arm64 itself. The
+  # x86-64 cross toolchain and qemu let tests/v4_cli_route.py link an x86-64
+  # Linux program from arm64 and run it.
+  v4-native-linux-arm64:
+    name: V4 native backend (ubuntu-24.04-arm)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Clang, the x86-64 Linux cross toolchain and qemu
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang lld gcc-x86-64-linux-gnu qemu-user
+          # Clang asks for a linker named after the exact --target triple.
+          mkdir -p "$RUNNER_TEMP/cross-bin"
+          ln -s "$(command -v x86_64-linux-gnu-ld)" "$RUNNER_TEMP/cross-bin/x86_64-unknown-linux-gnu-ld"
+          echo "$RUNNER_TEMP/cross-bin" >> "$GITHUB_PATH"
+          uname -m
+          clang --version
+
+      - name: Native LLVM programs, H6 correctness and extern integration
+        run: >
+          python -u src/compiler/v4/check_v4.py
+          --smoke h6_
+          --smoke release_native_ordinary_
+          --smoke owned_word_
+          --smoke scalar_sum_
+          --smoke typed_os_entry_
+          --smoke word_bounds_
+          --smoke codegen_llvm_execute
+          --smoke extern_literal_syntax
+          --smoke extern_return
+          --smoke hir_snapshot_scaling_smoke.fk
+          --smoke hir_scalar_fields_smoke.fk
+          --smoke target_contract_smoke.fk
+          --smoke target_c_integer_contract_smoke.fk
+          --smoke parse_closure_index_smoke.fk
+          --smoke mir_predecessor_scaling_smoke.fk
+          --smoke mir_never_summary_scaling_smoke.fk
+          --smoke int_inline_codegen_smoke.fk
+          --smoke borrowck_candidate_scaling_smoke.fk
+
+      - name: CLI, development V4 bundle and freak build/run/check/test --v4 on arm64
+        run: >
+          python -B -u tests/v3_v4_bootstrap_ci.py --development-only
+          --clang clang
+          --output "${{ runner.temp }}/freak-v4-linux-arm64"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v4-native-linux-arm64
+          path: ${{ runner.temp }}/freak-v4-linux-arm64/reconstruction.json
+          if-no-files-found: warn
+
   v4-lsp-server:
     name: freak-lsp language server (${{ matrix.os }})
     if: github.event_name != 'push'

@@ -43,7 +43,17 @@ jobs:
           python-version: "3.12"
       - name: Install Clang (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          # The arm64 Linux cross toolchain and qemu let tests/v4_cli_route.py
+          # link `freak build --v4 --target=aarch64-unknown-linux-gnu` and run it.
+          sudo apt-get install -y clang lld gcc-aarch64-linux-gnu qemu-user
+          # Clang asks for a linker named after the exact --target triple.
+          mkdir -p "$RUNNER_TEMP/cross-bin"
+          ln -s "$(command -v aarch64-linux-gnu-ld)" "$RUNNER_TEMP/cross-bin/aarch64-unknown-linux-gnu-ld"
+          echo "$RUNNER_TEMP/cross-bin" >> "$GITHUB_PATH"
       - name: Install pinned GNU-targeting LLVM-MinGW (Windows)
         if: runner.os == 'Windows'
         shell: powershell
