@@ -192,7 +192,9 @@ signature, instruction or operand uses (directly or as a member or element)
 is defined; every block non-empty and ended by exactly one terminator;
 unique parameters, results and labels per function; every local an
 instruction uses is one of them, a block label exactly where the operand is
-typed `label`; every `@` name an operand or initializer uses is a symbol of
+typed `label`, and a value used at the type it was defined with; every bare
+constant spelled for its type (`true`/`false` only for `i1`, `null` only
+for `ptr`, integers only for integer types); every `@` name an operand or initializer uses is a symbol of
 the module; a direct call's explicit function type, if it spells one,
 matches the callee's parameters, and its return type, argument count and
 argument types match the callee; a `ret` returns the function's type.
