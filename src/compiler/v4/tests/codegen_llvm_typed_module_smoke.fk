@@ -96,6 +96,9 @@ task v4_typed_module_run() -> void {
     if v4_typed_module_refuses("yes:\n  br label %join\n", "yes:\n  br label %a\n", "uses value %a as a label") { refused += 1 }
     if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 %yes\n", "uses label %yes as a value") { refused += 1 }
     if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 %c\n", "uses %c as i64 but it is i1") { refused += 1 }
+    if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 yes\n", "uses constant yes as i64") { refused += 1 }
+    if v4_typed_module_refuses("@pick(i1 true, i64 %w, i64 7)", "@pick(i1 true, i64 %w, i64 true)", "uses constant true as i64") { refused += 1 }
+    if v4_typed_module_refuses("  %e = icmp eq i32 %t, 0\n", "  %e = icmp eq i32 %t, null\n", "uses constant null as i32") { refused += 1 }
     if v4_typed_module_refuses("  ret i32 %t\n", "  ret i32 %e\n", "uses %e as i32 but it is i1") { refused += 1 }
     if v4_typed_module_refuses("@pick(i1 true, i64 %w, i64 7)", "@pick(i1 true, i64 %x, i64 %f)", "uses %f as i64 but it is ptr") { refused += 1 }
     if v4_typed_module_refuses("label %join\nno:", "label %nowhere\nno:", "uses undefined %nowhere") { refused += 1 }
