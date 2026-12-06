@@ -127,7 +127,7 @@ static void check_slab_and_ownership(void) {
 }
 
 static void check_empty_words_and_int_conversions(void) {
-    /* Empty words from substring, out-of-line array_get, and release_owned must have non-NULL data. */
+    /* Live empty values must be safe C strings, unlike a released slot. */
     freak_word empty_sub = freak_word_substring(freak_word_lit("abc"), 0, 0);
     assert(empty_sub.data != NULL && empty_sub.length == 0);
     assert(freak_word_to_int(empty_sub) == 0);
@@ -145,7 +145,11 @@ static void check_empty_words_and_int_conversions(void) {
 
     freak_word rel = freak_word_concat(freak_word_lit("a"), freak_word_lit("b"));
     (freak_word_release_owned)(&rel);
-    assert(rel.data != NULL && !rel.heap && rel.length == 0);
+    assert(rel.data == NULL && !rel.heap && rel.length == 0 && rel.char_count == 0);
+
+    freak_word inline_rel = freak_word_concat(freak_word_lit("a"), freak_word_lit("b"));
+    freak_word_release_owned(&inline_rel);
+    assert(inline_rel.data == NULL && !inline_rel.heap && inline_rel.length == 0 && inline_rel.char_count == 0);
 
     /* freak_word_lit must evaluate its argument strictly once. */
     lit_side_effect_calls = 0;

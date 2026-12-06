@@ -164,9 +164,9 @@ freak_word freak_word_clone(freak_word source);
    Pointer equality keeps direct self-assignment safe. */
 void freak_word_replace_owned(freak_word* slot, freak_word replacement);
 
-/* Release a word binding at a task boundary and clear its slot. Runtime-owned
-   data must use this/replacement APIs rather than direct free(), because the
-   frozen runtime tracks private ownership and append-capacity metadata. */
+/* Release a word binding and reset its slot to the all-zero FREAK_WORD_EMPTY
+   sentinel, distinct from a live empty word. Use this/replacement APIs rather
+   than direct free(): the runtime tracks allocation and append metadata. */
 void freak_word_release_owned(freak_word* slot);
 
 void freak_word_release_heap_data(const char* data);
@@ -184,10 +184,8 @@ static inline void freak_word_release_owned_inline(freak_word* slot) {
     if (slot->heap && slot->data) {
         freak_word_release_heap_data(slot->data);
     }
-    slot->data = "";
-    slot->length = 0;
-    slot->char_count = 0;
-    slot->heap = false;
+    freak_word empty = FREAK_WORD_EMPTY;
+    *slot = empty;
 }
 #define freak_word_replace_owned(slot, rep) freak_word_replace_owned_inline((slot), (rep))
 #define freak_word_release_owned(slot) freak_word_release_owned_inline((slot))
