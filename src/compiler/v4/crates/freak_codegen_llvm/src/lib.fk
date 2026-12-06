@@ -946,7 +946,7 @@ task v4_codegen_llvm_type(ty_name: word) -> word {
     if ty_name == v4_ty_bool {
         give back "i1"
     }
-    if ty_name == v4_ty_int or ty_name == v4_ty_uint {
+    if ty_name == v4_ty_int or ty_name == v4_ty_uint or ty_name == v4_ty_byte_buffer {
         give back "i64"
     }
     if ty_name == v4_ty_tiny {
@@ -3184,7 +3184,7 @@ task v4_codegen_llvm_native_type_error_depth(type_text: word, allow_void: bool, 
         if depth == 0 { give back "" }
         give back "native BorrowError inside other types is not yet supported: " + type_text
     }
-    if type_text == v4_ty_int or type_text == v4_ty_uint or type_text == v4_ty_tiny or type_text == v4_ty_num or type_text == v4_ty_float or type_text == v4_ty_float32 or type_text == v4_ty_bool or type_text == v4_ty_char or type_text == v4_ty_word { give back "" }
+    if type_text == v4_ty_int or type_text == v4_ty_uint or type_text == v4_ty_tiny or type_text == v4_ty_num or type_text == v4_ty_float or type_text == v4_ty_float32 or type_text == v4_ty_bool or type_text == v4_ty_char or type_text == v4_ty_word or type_text == v4_ty_byte_buffer { give back "" }
     if allow_void and (type_text == v4_ty_void or type_text == v4_ty_never) { give back "" }
     -- Opaque raw pointer values do not require an aggregate layout. Operations
     -- that dereference/offset them separately validate the pointee type.
@@ -10507,6 +10507,12 @@ task v4_codegen_llvm_word_runtime_declarations() -> word {
     out = out + "declare i64 @freak_v4_word_builder_capacity(i64)\ndeclare i64 @freak_v4_word_builder_length(i64)\ndeclare void @freak_v4_word_builder_clear(i64)\n"
     out = out + "declare void @freak_v4_word_builder_append(i64, i64)\ndeclare void @freak_v4_word_builder_append_char(i64, i64)\ndeclare void @freak_v4_word_builder_append_int(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_builder_finish(i64)\ndeclare void @freak_v4_word_builder_discard(i64)\n"
+    out = out + "declare i64 @freak_v4_byte_buffer_new()\ndeclare i64 @freak_v4_byte_buffer_with_capacity(i64)\ndeclare void @freak_v4_byte_buffer_release(i64)\ndeclare i64 @freak_v4_byte_buffer_status(i64)\n"
+    out = out + "declare void @freak_v4_byte_buffer_clear_status(i64)\ndeclare void @freak_v4_byte_buffer_reserve(i64, i64)\ndeclare i64 @freak_v4_byte_buffer_capacity(i64)\ndeclare i64 @freak_v4_byte_buffer_length(i64)\n"
+    out = out + "declare i64 @freak_v4_byte_buffer_position(i64)\ndeclare i64 @freak_v4_byte_buffer_remaining(i64)\ndeclare void @freak_v4_byte_buffer_clear(i64)\ndeclare void @freak_v4_byte_buffer_truncate(i64, i64)\n"
+    out = out + "declare void @freak_v4_byte_buffer_seek(i64, i64)\ndeclare void @freak_v4_byte_buffer_write_byte(i64, i64)\ndeclare void @freak_v4_byte_buffer_write_int(i64, i64)\ndeclare void @freak_v4_byte_buffer_write_int_be(i64, i64)\n"
+    out = out + "declare void @freak_v4_byte_buffer_write_word(i64, i64)\ndeclare i64 @freak_v4_byte_buffer_read_byte(i64)\ndeclare i64 @freak_v4_byte_buffer_read_int(i64)\ndeclare i64 @freak_v4_byte_buffer_read_int_be(i64)\n"
+    out = out + "declare i64 @freak_v4_byte_buffer_read_word(i64, i64)\ndeclare i64 @freak_v4_byte_buffer_slice(i64, i64, i64)\ndeclare i64 @freak_v4_byte_buffer_to_word(i64)\n"
     out = out + "declare i64 @freak_v4_word_from_int(i64)\ndeclare i64 @freak_v4_word_from_bool(i64)\ndeclare i64 @freak_v4_word_from_num(double)\n"
     out = out + "declare i64 @freak_v4_word_to_int(i64)\ndeclare i64 @freak_v4_word_equal(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_length(i64)\ndeclare i64 @freak_v4_word_bytes(i64)\n"

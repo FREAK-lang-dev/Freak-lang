@@ -5693,6 +5693,7 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if identity == "builtin::system::fs_read" { give back 204 }
     if identity == "builtin::list::push" { give back 401 }
     if identity == "builtin::list::length" { give back 402 }
+    if identity == "builtin::list::reserve" { give back 413 }
     pilot map_code = v4_mir_builtin_map_identity_code(identity)
     if map_code > 0 { give back map_code }
     pilot shared = v4_mir_builtin_shared_method_identity_code(identity)
@@ -5755,6 +5756,29 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "word_builder_append_int" { give back 155 }
     if kind == "word_builder_finish" { give back 156 }
     if kind == "word_builder_discard" { give back 157 }
+    if kind == "byte_buffer_new" { give back 158 }
+    if kind == "byte_buffer_with_capacity" { give back 159 }
+    if kind == "byte_buffer_release" { give back 160 }
+    if kind == "byte_buffer_status" { give back 161 }
+    if kind == "byte_buffer_clear_status" { give back 162 }
+    if kind == "byte_buffer_reserve" { give back 163 }
+    if kind == "byte_buffer_capacity" { give back 164 }
+    if kind == "byte_buffer_length" { give back 165 }
+    if kind == "byte_buffer_position" { give back 166 }
+    if kind == "byte_buffer_remaining" { give back 167 }
+    if kind == "byte_buffer_clear" { give back 168 }
+    if kind == "byte_buffer_truncate" { give back 169 }
+    if kind == "byte_buffer_seek" { give back 170 }
+    if kind == "byte_buffer_write_byte" { give back 171 }
+    if kind == "byte_buffer_write_int" { give back 172 }
+    if kind == "byte_buffer_write_int_be" { give back 173 }
+    if kind == "byte_buffer_write_word" { give back 174 }
+    if kind == "byte_buffer_read_byte" { give back 175 }
+    if kind == "byte_buffer_read_int" { give back 176 }
+    if kind == "byte_buffer_read_int_be" { give back 177 }
+    if kind == "byte_buffer_read_word" { give back 178 }
+    if kind == "byte_buffer_slice" { give back 179 }
+    if kind == "byte_buffer_to_word" { give back 180 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
