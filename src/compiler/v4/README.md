@@ -1319,8 +1319,9 @@ cases (diagnostics, bounds).
 
 ### `eventually` (tier 4)
 
-`eventually { body }` and `eventually if condition { body }` follow V3.5
-(bible 5.7, decision 4): MIR Build registers the body with the scope it
+`eventually { body }` follows V3.5 (bible 5.7, decision 4);
+`eventually if condition { body }` is a V4 addition with no V3.5
+counterpart and defers the whole `if` (with its `else` chain). MIR Build registers the body with the scope it
 appears in and lowers a copy of it at every exit of that scope, newest
 first: falling off the end, `give back` (after the value is computed and
 held), `break` and `continue` (the bodies of the scopes they leave). A body
