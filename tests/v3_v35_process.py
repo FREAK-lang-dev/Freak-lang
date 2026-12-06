@@ -98,6 +98,21 @@ int main(int argc, char **argv) {
         printf("INHERIT:%s", line); fputs("INHERIT_ERR\n", stderr); return 0;
     }
     if (strcmp(argv[1], "sleep") == 0) { pause_ms(10000); return 0; }
+    if (strcmp(argv[1], "echo-stdin") == 0) {
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+#endif
+        char chunk[4096]; size_t count;
+        while ((count = fread(chunk, 1, sizeof(chunk), stdin)) > 0) fwrite(chunk, 1, count, stdout);
+        return ferror(stdin) ? 11 : 0;
+    }
+    if (strcmp(argv[1], "line-stdin") == 0) {
+        /* reply to each line as it comes, like a language server would */
+        char line[256];
+        while (fgets(line, sizeof(line), stdin)) { printf("got:%s", line); fflush(stdout); }
+        return 0;
+    }
+    if (strcmp(argv[1], "close-stdin") == 0) { fclose(stdin); pause_ms(300); return 0; }
 #ifndef _WIN32
     if (strcmp(argv[1], "signal") == 0) { raise(SIGTERM); return 98; }
     if (strcmp(argv[1], "tree") == 0 || strcmp(argv[1], "orphan") == 0) {
@@ -193,6 +208,10 @@ extern void freak_llvm_word_release_replaced(int64_t previous, int64_t replaceme
 #define signal_number freak_llvm_process_command_signal
 #define run_inherit freak_llvm_process_command_run_inherit
 #define spawn_inherit freak_llvm_process_command_spawn_inherit
+#define stdin_pipe freak_llvm_process_command_stdin_pipe
+#define stdin_pending freak_llvm_process_command_stdin_pending
+#define close_stdin freak_llvm_process_command_close_stdin
+#define write_stdin(h,s) freak_llvm_process_command_write(h,(int64_t)(intptr_t)(s))
 #define sleep_ms freak_llvm_time_sleep
 #define bytes freak_llvm_process_command_stdout_bytes
 #define error_bytes freak_llvm_process_command_stderr_bytes
@@ -217,6 +236,10 @@ static void drop_word(freak_word *value) { freak_llvm_word_release_replaced((int
 #define signal_number freak_process_command_signal
 #define run_inherit freak_process_command_run_inherit
 #define spawn_inherit freak_process_command_spawn_inherit
+#define stdin_pipe freak_process_command_stdin_pipe
+#define stdin_pending freak_process_command_stdin_pending
+#define close_stdin freak_process_command_close_stdin
+#define write_stdin(h,s) freak_process_command_write(h,freak_word_lit(s))
 #define sleep_ms freak_time_sleep
 #define bytes freak_process_command_stdout_bytes
 #define error_bytes freak_process_command_stderr_bytes
@@ -240,6 +263,60 @@ int main(int argc, char **argv) {
         int64_t h=child(path,"sleep"); require(spawn_inherit(h,0)==FREAK_COMMAND_RUNNING,"unlimited inherited launch");
         require(poll_child(h)==FREAK_COMMAND_RUNNING,"inherited poll never waits child or stdin");
         release(h); zero_owners(); puts("POLL_INHERIT_OK"); return 0;
+    }
+    if (strcmp(mode, "stdin") == 0) {
+        /* written before spawn, after spawn, then closed: the child echoes it */
+        int64_t h = child(path,"echo-stdin"); stdin_pipe(h);
+        require(write_stdin(h,"before ") == 0,"write queues before spawn");
+        require(stdin_pending(h) == 7,"queued bytes wait for spawn");
+        require(spawn(h,5000,4*1024*1024,1024) == FREAK_COMMAND_RUNNING,"stdin pipe launch");
+        require(write_stdin(h,"after\n") == 0,"write after spawn");
+        static char block[1024*1024 + 1];
+        memset(block,'s',sizeof(block)-1);
+        require(write_stdin(h,block) == 0 && write_stdin(h,block) == 0,"writes bigger than the pipe queue");
+        require(stdin_pending(h) > 0,"a full pipe leaves bytes pending");
+        close_stdin(h);
+        require(write_stdin(h,"late") == -2,"write after close is refused");
+        require(wait_child(h) == FREAK_COMMAND_EXITED && exit_code(h) == 0,"child reads to end of file");
+        require(stdin_pending(h) == 0,"everything was sent");
+        freak_word text = output(h);
+        require(text.length == 13 + 2*1024*1024 && memcmp(text.data,"before after\n",13) == 0,"child got every byte in order");
+        for (size_t i = 13; i < text.length; i++) require(text.data[i] == 's',"stdin bytes exact");
+        drop_word(&text); release(h);
+        /* a conversation: one line in, one reply out, while polling */
+        h = child(path,"line-stdin"); stdin_pipe(h);
+        require(spawn(h,5000,4096,1024) == FREAK_COMMAND_RUNNING,"conversation launch");
+        const char *lines[] = {"one\n","two\n","three\n"}; const char *replies[] = {"got:one\n","got:one\ngot:two\n","got:one\ngot:two\ngot:three\n"};
+        for (int i = 0; i < 3; i++) {
+            require(write_stdin(h,lines[i]) == 0,"conversation write");
+            int answered = 0;
+            for (int turns = 0; !answered && turns < 1000; turns++) {
+                require(poll_child(h) == FREAK_COMMAND_RUNNING,"child waits for more input");
+                text = output(h); answered = strcmp(text.data,replies[i]) == 0; drop_word(&text);
+                if (!answered) sleep_ms(5);
+            }
+            require(answered,"reply arrives before stdin closes");
+        }
+        close_stdin(h);
+        require(wait_child(h) == FREAK_COMMAND_EXITED && exit_code(h) == 0,"conversation ends at end of file"); release(h);
+        /* a child that stops reading must not take this program down with SIGPIPE */
+        h = child(path,"close-stdin"); stdin_pipe(h);
+        require(spawn(h,5000,1024,1024) == FREAK_COMMAND_RUNNING,"closing child launch");
+        int64_t refused = 0;
+        for (int turns = 0; refused == 0 && turns < 1000; turns++) {
+            refused = write_stdin(h,block); poll_child(h);
+            if (!refused) sleep_ms(5);
+        }
+        require(refused == -2 || refused == -3,"closed stdin is reported, not fatal");
+        require(wait_child(h) == FREAK_COMMAND_EXITED && exit_code(h) == 0,"closing child exits normally");
+        require(write_stdin(h,"x") == -2,"write after exit is refused"); release(h);
+        h = child(path,"exit127");
+        require(write_stdin(h,"x") == -1,"write without a stdin pipe");
+        require(run(h,2000,16,16) == FREAK_COMMAND_EXITED,"plain launch still works"); release(h);
+        zero_owners(); puts("STDIN_OK"); return 0;
+    }
+    if (strcmp(mode, "stdin-inherit") == 0) {
+        int64_t h = child(path,"exit127"); stdin_pipe(h); run_inherit(h,0); return 94;
     }
     if (strcmp(mode, "parallel") == 0) {
         int64_t jobs[4]; int results[4] = {1,1,1,1};
@@ -466,6 +543,8 @@ def main() -> int:
                 assert result.stdout == "PROCESS_OK\n", result.stdout
                 parallel = checked([*base, "parallel"], cwd=root, env=env)
                 assert parallel.stdout == "PARALLEL_OK\n" and not parallel.stderr, (parallel.stdout, parallel.stderr)
+                piped = checked([*base, "stdin"], cwd=root, env=env, timeout=60)
+                assert piped.stdout == "STDIN_OK\n" and not piped.stderr, (piped.stdout, piped.stderr)
                 polled = checked([*base, "poll-inherit"], cwd=root, env=env, timeout=2)
                 assert polled.stdout == "POLL_INHERIT_OK\n" and not polled.stderr, (polled.stdout, polled.stderr)
                 inherited = checked([*base, "inherit"], cwd=root, env=env, input="literal input\n")
@@ -479,6 +558,7 @@ def main() -> int:
                     ("live-audit", "ownership audit found"),
                     ("text-binary", "use the bytes getter"),
                     ("mutate-running", "command was already launched"),
+                    ("stdin-inherit", "command_stdin_pipe needs command_spawn"),
                 ):
                     failed = subprocess.run([*base, case], cwd=root, env=env, capture_output=True,
                                             text=True, encoding="utf-8", timeout=20)
