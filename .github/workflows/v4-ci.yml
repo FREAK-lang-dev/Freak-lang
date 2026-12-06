@@ -295,6 +295,11 @@ jobs:
       - name: Build the bridge probes and run them at O0 to O3
         run: python -B -u src/compiler/v4/build_llvm_bridge.py --check --v4
 
+      # B1: codegen's module text read into the typed module, structurally
+      # checked and printed back byte for byte, every example, every target.
+      - name: Round-trip every example through the typed LLVM module
+        run: python -B -u src/compiler/v4/llvm_module_gate.py
+
   v4-runtime-helpers:
     name: V4 native runtime helpers (${{ matrix.os }})
     if: github.event_name != 'push'
