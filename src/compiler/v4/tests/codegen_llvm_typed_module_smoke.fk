@@ -1,0 +1,113 @@
+-- Typed LLVM module (backend lane B1): read, check, print, and refuse.
+-- Verification prepends the V4 crates before this file. Braces in literals
+-- are split ("{" + ... + "}") so they are not read as interpolation.
+
+task v4_typed_module_text() -> word {
+    pilot src = "target triple = \"x86_64-unknown-linux-gnu\"\n\n"
+    src = src + "; freak.layout %\"freak.shape.Pair\" size=16 align=8 offsets=0,8\n"
+    src = src + "%\"freak.shape.Pair\" = type " + "{" + " i64, [2 x i32] " + "}" + "\n"
+    src = src + "@.str.0 = private unnamed_addr constant [4 x i8] c\"ada\\00\", align 1\n"
+    src = src + "@.str.1 = private unnamed_addr constant [3 x i8] c\"@x\\00\", align 1\n"
+    src = src + "declare i64 @freak_v4_word_len(i64) readonly nounwind\n"
+    src = src + "declare zeroext i8 @peek(ptr noalias align 8 dereferenceable(16), i8 zeroext) nounwind\n"
+    src = src + "declare i32 @printf(ptr, ...)\n"
+    src = src + "define internal ccc i64 @pick(i1 %c, i64 %a, i64 %b) alwaysinline nounwind {\n"
+    src = src + "entry:\n"
+    src = src + "  %r = select i1 %c, i64 %a, i64 %b\n"
+    src = src + "  br i1 %c, label %yes, label %no\n"
+    src = src + "yes:\n"
+    src = src + "  br label %join\n"
+    src = src + "no:\n"
+    src = src + "  %s = add nsw i64 %r, -1\n"
+    src = src + "  br label %join\n"
+    src = src + "join:\n"
+    src = src + "  %v = phi i64 [ %r, %yes ], [ %s, %no ]\n"
+    src = src + "  ret i64 %v\n"
+    src = src + "}\n"
+    src = src + "define i32 @main(i32 %argc, ptr %argv) {\n"
+    src = src + "entry:\n"
+    src = src + "  %p = alloca %\"freak.shape.Pair\", align 8\n"
+    src = src + "  %f = getelementptr inbounds %\"freak.shape.Pair\", ptr %p, i32 0, i32 1\n"
+    src = src + "  store i64 ptrtoint (ptr @.str.0 to i64), ptr %p\n"
+    src = src + "  %n = load i64, ptr %p\n"
+    src = src + "  %w = call i64 @freak_v4_word_len(i64 %n)\n"
+    src = src + "  %k = tail call ccc i64 @pick(i1 true, i64 %w, i64 7)\n"
+    src = src + "  %t = trunc i64 %k to i32\n"
+    src = src + "  %agg = insertvalue " + "{" + " i64, i1 " + "}" + " undef, i64 %k, 0\n"
+    src = src + "  %x = extractvalue " + "{" + " i64, i1 " + "}" + " %agg, 0\n"
+    src = src + "  %q = call i32 (ptr, ...) @printf(ptr @.str.0, i64 %x)\n"
+    src = src + "  %e = icmp eq i32 %t, 0\n"
+    src = src + "  br i1 %e, label %done, label %bad\n"
+    src = src + "bad:\n"
+    src = src + "  unreachable\n"
+    src = src + "done:\n"
+    src = src + "  ret i32 %t\n"
+    src = src + "}\n"
+    give back src
+}
+
+-- A small valid module with one line swapped for line_text.
+task v4_typed_module_broken(old: word, new: word) -> word {
+    pilot src = v4_typed_module_text()
+    pilot at = 0
+    pilot found = 0 - 1
+    repeat until found >= 0 or at + old.length() > src.length() {
+        if v4_slice(src, at, at + old.length()) == old { found = at }
+        at += 1
+    }
+    if found < 0 { give back "" }
+    give back v4_slice(src, 0, found) + new + v4_slice(src, found + old.length(), src.length())
+}
+
+-- The check's first problem for a broken module ("" when it passes, or
+-- the reader's refusal).
+task v4_typed_module_problem(old: word, new: word) -> word {
+    pilot text = v4_typed_module_broken(old, new)
+    if text == "" { give back "fixture: missing " + old }
+    pilot module = v4_codegen_llvm_mod_read(text)
+    if module < 0 { give back "read: " + v4_codegen_llvm_mod_error }
+    give back v4_codegen_llvm_mod_check(module)
+}
+
+task v4_typed_module_refuses(old: word, new: word, expected: word) -> bool {
+    pilot problem = v4_typed_module_problem(old, new)
+    if problem.contains(expected) { give back true }
+    say "typed-module unexpected problem for " + new + ": " + problem
+    give back false
+}
+
+task v4_typed_module_run() -> void {
+    pilot text = v4_typed_module_text()
+    pilot trip = v4_codegen_llvm_mod_round_trip(text)
+    pilot module = v4_codegen_llvm_mod_last
+    say "typed-module round-trip=" + word_from_bool(trip == "")
+    if trip != "" { say "typed-module round-trip-problem=" + trip }
+    say "typed-module " + v4_codegen_llvm_mod_summary(module)
+    pilot pair = v4_codegen_llvm_mod_type("{" + " i64, [2 x i32] " + "}")
+    pilot inner = v4_codegen_llvm_mod_type_part(pair, 1)
+    pilot element = v4_codegen_llvm_mod_type_part(inner, 0)
+    say "typed-module types struct=" + v4_codegen_llvm_mod_type_kind(pair) + " members=" + word_from_int(v4_codegen_llvm_mod_type_part_count(pair)) + " array=" + v4_codegen_llvm_mod_type_kind(inner) + " length=" + word_from_int(v4_codegen_llvm_mod_type_size(inner)) + " element=i" + word_from_int(v4_codegen_llvm_mod_type_size(element)) + " interned=" + word_from_bool(v4_codegen_llvm_mod_type("i32") == element) + " named=" + v4_codegen_llvm_mod_type_kind(v4_codegen_llvm_mod_type("%\"freak.shape.Pair\""))
+    say "typed-module print-again=" + word_from_bool(v4_codegen_llvm_mod_print(module) == text) + " no-newline=" + word_from_bool(v4_codegen_llvm_mod_round_trip(v4_slice(text, 0, text.length() - 1)) == "")
+    pilot refused = 0
+    if v4_typed_module_refuses("declare i32 @printf(ptr, ...)", "declare i32 @pick(ptr, ...)", "symbol @pick is defined twice") { refused += 1 }
+    if v4_typed_module_refuses("  ret i64 %v\n}", "  %z = add i64 %v, 1\n}", "does not end with a terminator") { refused += 1 }
+    if v4_typed_module_refuses("bad:\n  unreachable\n", "bad:\n  unreachable\n  ret i32 0\n", "terminator before its end") { refused += 1 }
+    if v4_typed_module_refuses("  ret i64 %v\n", "  ret i64 %missing\n", "uses undefined %missing") { refused += 1 }
+    if v4_typed_module_refuses("label %join\nno:", "label %nowhere\nno:", "uses undefined %nowhere") { refused += 1 }
+    if v4_typed_module_refuses("ptrtoint (ptr @.str.0 to i64)", "ptrtoint (ptr @.str.9 to i64)", "uses undefined @.str.9") { refused += 1 }
+    if v4_typed_module_refuses("%w = call i64 @freak_v4_word_len(i64 %n)", "%w = call i32 @freak_v4_word_len(i64 %n)", "expecting i32 but it returns i64") { refused += 1 }
+    if v4_typed_module_refuses("@freak_v4_word_len(i64 %n)", "@freak_v4_word_len(i32 %t)", "passes i32 as argument 1") { refused += 1 }
+    if v4_typed_module_refuses("@pick(i1 true, i64 %w, i64 7)", "@pick(i1 true, i64 %w)", "passes 2 arguments to @pick which takes 3") { refused += 1 }
+    if v4_typed_module_refuses("  ret i32 %t\n", "  ret i64 %k\n", "returns i64 from a function returning i32") { refused += 1 }
+    if v4_typed_module_refuses("  %s = add nsw i64 %r, -1\n", "  %r = add nsw i64 %b, -1\n", "defines %r twice") { refused += 1 }
+    if v4_typed_module_refuses("yes:\n  br label %join\n", "join:\n  br label %join\n", "defines block %join twice") { refused += 1 }
+    if v4_typed_module_refuses("  %e = icmp eq i32 %t, 0\n", "  %e = icmp i32 %t, 0\n", "comparison without a predicate") { refused += 1 }
+    if v4_typed_module_refuses("  unreachable\n", "  switch i32 %t, label %done [ ]\n", "unsupported instruction switch") { refused += 1 }
+    if v4_typed_module_refuses("declare i32 @printf(ptr, ...)", "attributes #0 = " + "{" + " nounwind " + "}", "unsupported top-level line") { refused += 1 }
+    if v4_typed_module_refuses("  ret i32 %t\n}\n", "  ret i32 %t\n", "without a closing brace") { refused += 1 }
+    say "typed-module refused=" + word_from_int(refused)
+    v4_codegen_llvm_mod_reset()
+    say "typed-module reset=" + word_from_bool(v4_codegen_llvm_mod_round_trip(text) == "")
+}
+
+v4_typed_module_run()
