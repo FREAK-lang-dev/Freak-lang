@@ -2,8 +2,9 @@
 
 Until lowering builds the typed module in `freak_codegen_llvm` directly, the
 V4 compiler's `module-check` mode reads the text codegen emits into the
-module, runs the module's structural checks (unique symbols, one terminator
-per block, every operand defined, direct calls matching their callee,
+module, runs the module's structural checks (unique symbols and named
+types, defined named types, one terminator per block, every operand defined
+and labels only where a label belongs, direct calls matching their callee,
 returns matching their function) and prints the module back. This gate runs
 that mode over every native example for every V4 target and requires:
 
@@ -45,6 +46,24 @@ CHECK_OK = re.compile(r"^v4-module-check=ok (.*)$", re.MULTILINE)
 CHECK_ERROR = re.compile(r"^v4-module-check-error=(.*)$", re.MULTILINE)
 NATIVE_REFUSAL = re.compile(r"^v4-native-contract-error=(.*)$", re.MULTILINE)
 
+# Budgets for ONE compiler process. They are sized for the largest module
+# the gate builds, the V4 compiler's own (--with-compiler), not for the
+# examples, which finish in seconds well inside them. Each --jobs worker
+# runs one compile at a time under its own copy of these limits, so the
+# gate's worst case is jobs x COMPILE_MEMORY_LIMIT_MB; keep --jobs low on
+# small runners when --with-compiler is on. Re-measure and change them when
+# the reader gets faster or the compiler's module grows past them.
+# Module-check of the compiler took about 37 minutes in December 2026
+# (about 13 for a plain compile); an hour leaves room for a slower runner.
+COMPILE_TIMEOUT_SECONDS = 3600
+# The compiler's module holds about 520k instructions as typed records next
+# to its text; 8 GiB keeps a runaway reader from taking the runner down
+# while leaving that run room.
+COMPILE_MEMORY_LIMIT_MB = 8192
+# The compiler's module text is about 28 MB on stdout; 256 MiB catches a
+# printer that loops without cutting off a real module.
+COMPILE_OUTPUT_LIMIT_MB = 256
+
 
 def examples() -> list[Path]:
     return sorted(path for path in EXAMPLES.glob("*.fk") if not path.name.startswith(DEFERRED_PREFIX))
@@ -57,7 +76,8 @@ def run_compiler(compiler: Path, source: Path, target: str, root_mode: str, chec
         command.append("module-check")
     result = checks.run_with_heartbeat(
         command, label=f"V4 compile ({'module-check' if check else 'plain'}): {source.name} {target}",
-        timeout_seconds=3600, memory_limit_mb=8192, output_limit_mb=256,
+        timeout_seconds=COMPILE_TIMEOUT_SECONDS, memory_limit_mb=COMPILE_MEMORY_LIMIT_MB,
+        output_limit_mb=COMPILE_OUTPUT_LIMIT_MB,
     )
     markers = list(MODULE_MARKER.finditer(result.stdout))
     if result.returncode != 0 or len(markers) != 1:
