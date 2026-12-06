@@ -21205,6 +21205,25 @@ NATIVE_STD_PROGRAMS = (
         'three passed\n'
         'TEST FAILED [callsign] expected "Valkyrie", got "Valkyrie 2"\n'
     ), 1),
+    # V3.5 array handles, word_builder joins, the freak_word_compare bridge.
+    ("std_algorithm_native.fk", ("algorithm.fk",), (
+        '-7,007,13,13,42\n'
+        '2\n'
+        '-1\n'
+        '68\n'
+        '42\n'
+        '-7\n'
+        '2\n'
+        '4\n'
+        '42 42 13 007 -7\n'
+        'copy|42|13|007|-7\n'
+        '42\n'
+        '2\n'
+        'false\n'
+        '[ Apple apple fig pear]\n'
+        '-2\n1\n3\n3\n5\n9\n'
+        'alpha\nalpha\nbravo\ncharlie\ndelta\n'
+    ), 0),
     # V3.5 time::, process:: and fs:: builtins; ends through process::exit(3).
     ("std_system_native.fk", (), (
         'clock yes yes\n'
@@ -21234,6 +21253,16 @@ NATIVE_STD_REJECTED = (
      "word intrinsic argument type mismatch|time_sleep wants int, got word"),
     ("tier4_std_math_arguments", "task main() -> int {\n    say math::pow(2.0)\n    give back 0\n}\n",
      "word intrinsic argument count mismatch|math_pow expects 2 arguments, got 1"),
+    ("tier4_std_bare_extern_word", "extern task puts(text: word) -> int\ntask main() -> int { give back 0 }\n",
+     "bare extern task type has no runtime bridge|puts.text uses word"),
+    ("tier4_std_bare_extern_result", "extern task getenv_raw(name: int) -> word\ntask main() -> int { give back 0 }\n",
+     "bare extern task type has no runtime bridge|getenv_raw returns word"),
+    ("tier4_std_builder_append", "task main() -> int {\n    pilot b = word_builder::new()\n    word_builder::append(b, 3)\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|word_builder_append wants word, got int"),
+    ("tier4_std_builder_unknown", "task main() -> int {\n    word_builder::freeze(1)\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|word_builder::freeze has no V4 contract"),
+    ("tier4_std_list_reserve", "task main() -> int {\n    pilot mut xs: List<int> = []\n    xs.reserve(\"8\")\n    give back 0\n}\n",
+     "list method argument type mismatch|List<int>.reserve expects int but got word"),
 )
 
 

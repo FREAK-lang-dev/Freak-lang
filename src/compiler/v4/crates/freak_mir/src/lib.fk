@@ -5868,6 +5868,17 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "fs_exists" { give back 150 }
     if kind == "fs_delete" { give back 151 }
     if kind == "word_compare" { give back 152 }
+    if kind == "word_builder_new" { give back 153 }
+    if kind == "word_builder_with_capacity" { give back 154 }
+    if kind == "word_builder_reserve" { give back 155 }
+    if kind == "word_builder_capacity" { give back 156 }
+    if kind == "word_builder_length" { give back 157 }
+    if kind == "word_builder_clear" { give back 158 }
+    if kind == "word_builder_append" { give back 159 }
+    if kind == "word_builder_append_char" { give back 160 }
+    if kind == "word_builder_append_int" { give back 161 }
+    if kind == "word_builder_finish" { give back 162 }
+    if kind == "word_builder_discard" { give back 163 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
