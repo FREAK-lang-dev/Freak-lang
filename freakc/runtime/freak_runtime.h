@@ -100,6 +100,18 @@ int64_t freak_v3_live_words(void);
 
 /* Construct from a C string literal (no copy, points into rodata). */
 freak_word freak_word_lit(const char* s);
+static inline freak_word freak_word_lit_sized(const char* s, size_t len) {
+    freak_word w;
+    w.data = s;
+    w.length = len;
+    w.char_count = len;
+    w.heap = false;
+    return w;
+}
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+#define freak_word_lit(s) \
+    (__builtin_constant_p(s) ? freak_word_lit_sized((s), __builtin_strlen(s)) : (freak_word_lit)(s))
+#endif
 
 /* Construct from a heap-allocated buffer (takes ownership). */
 freak_word freak_word_own(char* s, size_t len);
@@ -154,6 +166,41 @@ void freak_word_replace_owned(freak_word* slot, freak_word replacement);
    data must use this/replacement APIs rather than direct free(), because the
    frozen runtime tracks private ownership and append-capacity metadata. */
 void freak_word_release_owned(freak_word* slot);
+
+const char* freak_word_clone_heap_data(const char* data, size_t length);
+void freak_word_release_heap_data(const char* data);
+
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+static inline freak_word freak_word_clone_inline(freak_word source) {
+    if (source.heap && source.data) {
+        source.data = freak_word_clone_heap_data(source.data, source.length);
+    }
+    return source;
+}
+static inline void freak_word_replace_owned_inline(freak_word* slot, freak_word replacement) {
+    if (!slot) return;
+    if (!slot->heap || !slot->data) { *slot = replacement; return; }
+    if (slot->data != replacement.data) {
+        freak_word_release_heap_data(slot->data);
+        *slot = replacement;
+        return;
+    }
+    (freak_word_replace_owned)(slot, replacement);
+}
+static inline void freak_word_release_owned_inline(freak_word* slot) {
+    if (!slot) return;
+    if (slot->heap && slot->data) {
+        freak_word_release_heap_data(slot->data);
+    }
+    slot->data = "";
+    slot->length = 0;
+    slot->char_count = 0;
+    slot->heap = false;
+}
+#define freak_word_clone(s) freak_word_clone_inline((s))
+#define freak_word_replace_owned(slot, rep) freak_word_replace_owned_inline((slot), (rep))
+#define freak_word_release_owned(slot) freak_word_release_owned_inline((slot))
+#endif
 
 /* Opaque generation-checked word builders. Handles are ordinary V3 int
    values; finish and discard consume the handle and invalidate every alias. */
@@ -335,6 +382,14 @@ int64_t freak_llvm_oni_poll(int64_t timeout_ms);
 
 /* Equality test (byte-wise). */
 bool freak_word_eq(freak_word a, freak_word b);
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+static inline bool freak_word_eq_inline(freak_word a, freak_word b) {
+    if (a.length != b.length) return false;
+    if (a.data == b.data || a.length == 0) return true;
+    return __builtin_memcmp(a.data, b.data, a.length) == 0;
+}
+#define freak_word_eq(a, b) freak_word_eq_inline((a), (b))
+#endif
 
 /* Get a NUL-terminated C string.  For literals this is the original
    pointer; for heap strings the data is already NUL-terminated. */
@@ -699,6 +754,10 @@ int64_t freak_llvm_fs_sha256_bytes(int64_t buffer);
 
 /* Length in characters (codepoints). */
 int64_t freak_word_length(freak_word w);
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+static inline int64_t freak_word_length_inline(freak_word w) { return (int64_t)w.char_count; }
+#define freak_word_length(w) freak_word_length_inline((w))
+#endif
 
 /* Case conversion — allocates new word. */
 freak_word freak_word_to_upper(freak_word w);
@@ -708,6 +767,18 @@ freak_word freak_word_to_lower(freak_word w);
 bool freak_word_contains(freak_word haystack, freak_word needle);
 bool freak_word_starts_with(freak_word w, freak_word prefix);
 bool freak_word_ends_with(freak_word w, freak_word suffix);
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+static inline bool freak_word_starts_with_inline(freak_word w, freak_word prefix) {
+    if (prefix.length > w.length) return false;
+    return prefix.length == 0 || __builtin_memcmp(w.data, prefix.data, prefix.length) == 0;
+}
+static inline bool freak_word_ends_with_inline(freak_word w, freak_word suffix) {
+    if (suffix.length > w.length) return false;
+    return suffix.length == 0 || __builtin_memcmp(w.data + w.length - suffix.length, suffix.data, suffix.length) == 0;
+}
+#define freak_word_starts_with(w, p) freak_word_starts_with_inline((w), (p))
+#define freak_word_ends_with(w, s) freak_word_ends_with_inline((w), (s))
+#endif
 
 /* Trim whitespace from both ends — allocates. */
 freak_word freak_word_trim(freak_word w);
@@ -736,6 +807,13 @@ int64_t freak_llvm_process_executable_path(void);
 int64_t freak_word_checksum(freak_word w);
 /* text.byte_at(i): the byte at byte index i (0-255), or -1 outside the word. */
 int64_t freak_word_byte_at(freak_word w, int64_t index);
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+static inline int64_t freak_word_byte_at_inline(freak_word w, int64_t index) {
+    if (!w.data || index < 0 || (uint64_t)index >= w.length) return -1;
+    return (int64_t)(unsigned char)w.data[index];
+}
+#define freak_word_byte_at(w, i) freak_word_byte_at_inline((w), (i))
+#endif
 /* ch.code(): the Unicode scalar value of the first character, or -1 when the
    word is empty or does not start with valid UTF-8. chr(code) is its inverse. */
 int64_t freak_word_code(freak_word w);
@@ -994,11 +1072,74 @@ int64_t freak_array_new(void);
 void freak_array_push(int64_t handle, freak_word item);
 void freak_array_push_owned(int64_t handle, freak_word item);
 
+/*
+ * Shared handle-domain ABI bit layout (authoritative definition used by both
+ * freak_runtime.c and inline array fast paths below):
+ * - Top 4 bits select the handle domain (0x0 = dynamic array).
+ * - Bits 32..59 hold the 28-bit generation counter (FREAK_HANDLE_GENERATION_MAX).
+ * - Low 32 bits hold the table slot index.
+ * Change these only together with handle encoding/decoding in freak_runtime.c.
+ */
+#define FREAK_HANDLE_DOMAIN_MASK UINT64_C(0xf000000000000000)
+#define FREAK_HANDLE_GENERATION_MAX UINT32_C(0x0fffffff)
+#define FREAK_ARRAY_HANDLE_DOMAIN UINT64_C(0x0000000000000000)
+
+typedef struct {
+    freak_word* data;
+    int64_t length;
+    int64_t capacity;
+    int64_t next_free;
+    uint32_t generation;
+    bool in_use;
+    bool owns_elements; /* snapshot_lines arrays also own through ordinary C APIs */
+} freak_dyn_array;
+
+extern freak_dyn_array* freak_arrays;
+extern int64_t freak_array_count;
+
 /* Get item at index (0-based). Returns empty word if out of bounds. */
 freak_word freak_array_get(int64_t handle, int64_t index);
 
 /* Get current length of the array. */
 int64_t freak_array_len(int64_t handle);
+
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+static inline freak_word freak_array_get_inline(int64_t handle, int64_t index) {
+    if (handle >= 0) {
+        uint64_t raw = (uint64_t)handle;
+        if ((raw & FREAK_HANDLE_DOMAIN_MASK) == FREAK_ARRAY_HANDLE_DOMAIN) {
+            uint32_t slot = (uint32_t)(raw & UINT64_C(0xffffffff));
+            uint32_t generation = (uint32_t)(raw >> 32) & FREAK_HANDLE_GENERATION_MAX;
+            if ((int64_t)slot < freak_array_count) {
+                freak_dyn_array* a = &freak_arrays[slot];
+                if (a->in_use && a->generation == generation && (uint64_t)index < (uint64_t)a->length) {
+                    return a->data[index];
+                }
+            }
+        }
+    }
+    freak_word empty = { "", 0, 0, false };
+    return empty;
+}
+static inline int64_t freak_array_len_inline(int64_t handle) {
+    if (handle >= 0) {
+        uint64_t raw = (uint64_t)handle;
+        if ((raw & FREAK_HANDLE_DOMAIN_MASK) == FREAK_ARRAY_HANDLE_DOMAIN) {
+            uint32_t slot = (uint32_t)(raw & UINT64_C(0xffffffff));
+            uint32_t generation = (uint32_t)(raw >> 32) & FREAK_HANDLE_GENERATION_MAX;
+            if ((int64_t)slot < freak_array_count) {
+                freak_dyn_array* a = &freak_arrays[slot];
+                if (a->in_use && a->generation == generation) {
+                    return a->length;
+                }
+            }
+        }
+    }
+    return 0;
+}
+#define freak_array_get(h, idx) freak_array_get_inline((h), (idx))
+#define freak_array_len(h) freak_array_len_inline((h))
+#endif
 
 /* Set item at index. Panics if out of bounds. Ordinary set borrows, except
    snapshot-created arrays clone the input and release the replaced element.
