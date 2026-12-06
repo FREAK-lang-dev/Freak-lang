@@ -1664,6 +1664,14 @@ task v4_mir_root_const_inline_read(mir_id: int, body_id: int, sig: int, value_ty
     if lowered_ty != value_type and v4_ty_is_known(lowered_ty) and v4_ty_is_known(value_type) {
         pilot coerced = v4_mir_coerced_value_type(mir_id, body_id, value_type, lowered_ty)
         if coerced != lowered_ty { rvalue_id = v4_mir_build_coerce_rvalue(mir_id, body_id, rvalue_id, coerced) }
+        -- A read has the constant's declared type: `fixed pilot N: num =
+        -- 2 + 2` lowers an int sum, and N / 8 must still divide as num.
+        -- There is no storage whose type would convert it, so convert here.
+        pilot numeric_from: bool = v4_mir_numeric_conversion_receiver(lowered_ty)
+        pilot numeric_to: bool = v4_mir_numeric_conversion_target_type(value_type)
+        if coerced == lowered_ty and numeric_from and numeric_to {
+            rvalue_id = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, v4_ty_signature_name(ty_id, sig), v4_mir_unary_num_convert, rvalue_id, 0 - 1, span, value_type)
+        }
     }
     give back rvalue_id
 }
@@ -3811,6 +3819,11 @@ task v4_mir_numeric_conversion_target(method_name: word) -> word {
     if method_name == "to_tiny" { give back v4_ty_tiny }
     if method_name == "to_num" { give back v4_ty_num }
     give back ""
+}
+
+-- The types a numeric conversion can produce (the .to_* targets above).
+task v4_mir_numeric_conversion_target_type(target_ty: word) -> bool {
+    give back target_ty == v4_ty_int or target_ty == v4_ty_uint or target_ty == v4_ty_tiny or target_ty == v4_ty_num
 }
 
 task v4_mir_numeric_conversion_receiver(receiver_ty: word) -> bool {
