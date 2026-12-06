@@ -2206,10 +2206,25 @@ future vertical slices instead of becoming lexer-only promises in this slice.
 
 The single-word anime operators `NAKAMA` and `TSUNDERE` are intentionally
 uppercase-only and retain those uppercase token values; mixed- or lowercase
-spellings remain identifiers. The bible-level `PLUS ULTRA` and `FINAL FORM`
-operators use canonical uppercase token values after case-insensitive phrase
-matching, but combined-token support for those multi-word forms remains
-outside the current V4 lexer slice. The
+spellings remain identifiers. The lexer emits `PLUS ULTRA` and `FINAL FORM`
+as two identifiers each; MIR Build joins the uppercase pair when both words
+sit on one line. Mixed-case phrase matching is not done yet.
+
+All four anime operators lower natively with the bible §5.4 formulas
+(`examples/anime_operators_native.fk`, gate
+`check_v4_native_anime_operators`):
+
+- `a PLUS ULTRA b` is `a * (1 + b * b)` and `a NAKAMA b` is
+  `a + b + a * b * 0.1` (`a * b / 10` on `int`). Both sit at `+` precedence
+  and associate left to right.
+- `x FINAL FORM` is `x * x` and `x TSUNDERE` is `-x` (`not x` on `bool`).
+  Both are postfix and bind tighter than prefix operators.
+- Operands are `int` or `num` of one type. Each operand is read twice, so an
+  operand that calls anything is refused instead of being spilled.
+- A module that uses `FINAL FORM` prints "...FINAL FORM activating. Please
+  stand by." once at build time. The bible's 5-second pause is not taken.
+
+The
 `keyword casing matrix` smoke fixes the canonical and identifier spellings,
 adjacent identifier boundaries, parser dispatch, snapshot token values, and
 noncanonical-keyword recovery diagnostic in one table-driven contract.
