@@ -214,6 +214,9 @@ Built MIR retains its original block and statement IDs. Drop flag updates
 are Runtime MIR facts too: for each whole store, whole move, sum take or
 `?`, and cleanup statement, a `v4_mir_runtime_*_flag` query names the flag
 local whose flag it sets or clears, and codegen emits exactly those updates.
+Word globals are named the same way: which `Assign` releases a word
+global's old value, and which globals main's normal return releases. Owned
+temporaries are still placed by codegen during this transition.
 
 `v4_scale_bench.py` reports `transform` at the `v4_mir_transform_runtime`
 call in the native build path, where it reuses the already measured Meiya
