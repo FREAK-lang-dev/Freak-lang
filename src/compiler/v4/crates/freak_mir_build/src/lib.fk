@@ -12467,6 +12467,28 @@ task v4_mir_global_value_owns_nothing(mir_id: int, ty: word, depth: int) -> bool
 -- Bootstrap mode only: HIR Global and RootStatement items, in source order,
 -- become one synthetic void body that native entry runs once before main.
 -- Strict files never carry those items, so they never get a module init.
+-- A global after a root `give back` is never initialized, so the module
+-- init does not lower it; its declaration is still checked. TY's constant
+-- typing reads the initializer, and a type it can read must fit the
+-- annotation. An array literal is left alone: constant typing reads it as a
+-- List, not the [T; N] the annotation names.
+task v4_mir_check_unreachable_global_init(mir_id: int, body_id: int, stream_id: int, name: word, item_span: word) -> void {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot sig = v4_mir_global_sig_for_name(mir_id, name)
+    if sig < 0 { give back }
+    pilot init_start = v4_ty_const_init_start_token(ty_id, sig)
+    pilot init_end = v4_ty_const_init_end_token(ty_id, sig)
+    if init_start < 0 or init_end <= init_start { give back }
+    pilot global_ty = v4_mir_symbol_value_type(mir_id, name)
+    if not v4_ty_is_known(global_ty) { give back }
+    if v4_ty_is_fixed_array_type(global_ty) and v4_lex_token_syntax_value(stream_id, init_start) == "[" { give back }
+    pilot init_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig, stream_id, init_start, init_end, name)
+    if not v4_ty_is_known(init_ty) { give back }
+    if not v4_mir_types_compatible(mir_id, body_id, global_ty, init_ty) {
+        v4_mir_add_type_mismatch_error(mir_id, item_span, "assignment type mismatch", "cannot assign " + init_ty + " into " + global_ty, name, global_ty, init_ty)
+    }
+}
+
 task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void {
     if hir_id < 0 { give back }
     pilot has_root = false
@@ -12498,6 +12520,8 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
                 pilot last = v4_mir_first_token_at_or_after(stream_id, v4_span_end(span))
                 block = v4_mir_lower_root_statement_range(mir_id, body_id, block, stream_id, first, last)
             }
+        } else if kind == v4_hir_global {
+            v4_mir_check_unreachable_global_init(mir_id, body_id, stream_id, v4_hir_item_name(hir_id, item), v4_hir_item_span(hir_id, item))
         }
         item += 1
     }
