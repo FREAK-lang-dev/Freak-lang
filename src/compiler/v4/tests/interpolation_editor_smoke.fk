@@ -18,7 +18,7 @@ task v4_interp_editor_source() -> word {
     src = src + " if true " + chr(123) + " pilot x = count.to_word(); say \"" + v4_interp_editor_hole("x") + "\" " + chr(125) + "\n"
     src = src + " if true " + chr(123) + " pilot x = \"" + v4_interp_editor_hole("x") + "\"; say \"" + v4_interp_editor_hole("x") + "\" " + chr(125) + "\n"
     src = src + " pilot plain = \"LIMIT\"\n"
-    src = src + " pilot nonholes = \"" + v4_interp_editor_hole("count + 1") + " " + v4_interp_editor_hole(v4_interp_editor_hole("count")) + " " + v4_interp_editor_hole("count()") + " " + v4_interp_editor_hole("count:fmt") + " open " + chr(123) + "count\"\n"
+    src = src + " pilot nonholes = \"" + v4_interp_editor_hole("count + 1") + " " + v4_interp_editor_hole(v4_interp_editor_hole("count")) + " " + v4_interp_editor_hole("count:fmt") + " open " + chr(123) + "count is\"\n"
     src = src + " give back mirror\n" + chr(125) + "\n"
     give back src
 }
