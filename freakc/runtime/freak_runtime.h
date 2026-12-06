@@ -882,6 +882,10 @@ freak_word freak_process_command_stderr(int64_t ticket);
 int64_t freak_process_command_stdout_bytes(int64_t ticket);
 int64_t freak_process_command_stderr_bytes(int64_t ticket);
 void freak_process_command_release(int64_t ticket);
+void freak_process_command_stdin_pipe(int64_t ticket);
+int64_t freak_process_command_write(int64_t ticket, freak_word text);
+int64_t freak_process_command_stdin_pending(int64_t ticket);
+void freak_process_command_close_stdin(int64_t ticket);
 int64_t freak_process_command_live(void);
 int64_t freak_process_command_children(void);
 int64_t freak_process_command_retained_bytes(void);
@@ -909,6 +913,10 @@ int64_t freak_llvm_process_command_stderr(int64_t ticket);
 int64_t freak_llvm_process_command_stdout_bytes(int64_t ticket);
 int64_t freak_llvm_process_command_stderr_bytes(int64_t ticket);
 void freak_llvm_process_command_release(int64_t ticket);
+void freak_llvm_process_command_stdin_pipe(int64_t ticket);
+int64_t freak_llvm_process_command_write(int64_t ticket, int64_t text);
+int64_t freak_llvm_process_command_stdin_pending(int64_t ticket);
+void freak_llvm_process_command_close_stdin(int64_t ticket);
 
 /* ------------------------------------------------------------------ */
 /*  std::thread                                                       */
