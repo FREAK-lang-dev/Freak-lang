@@ -19890,6 +19890,9 @@ NATIVE_PARITY_BLOCKER_REJECTED = (
     ("tier3_parity_const_word_slot", 'shape B {\n owner: word\n rank: int\n}\n'
      'fixed pilot BADGE: B = B { owner: "x", rank: 2 }\ntask main() -> int { give back BADGE.rank }\n',
      "native projections of temporaries that own words are not yet supported", "codegen", "strict"),
+    # A loop over a global array copies it, so a write to it in the body is refused.
+    ("tier3_parity_global_array_write_in_loop", 'pilot mut grid: [int; 2] = [1, 2]\nfor each x in grid {\n grid[1] = 9\n say x\n}\n',
+     "for each over a global array cannot write it in the loop body", "mir", "bootstrap"),
     # A global after a root return never runs, but its declaration is checked.
     ("tier3_parity_unreachable_global_type", 'give back\npilot bad: int = "not an int"\ntask main() -> int { give back 0 }\n',
      "cannot assign word into int", "mir", "bootstrap"),
