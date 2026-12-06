@@ -3434,9 +3434,11 @@ EXECUTABLE_SMOKES = [
         "fixture": "mir_for_each_eval_once_smoke.fk",
         "expect": [
             "for-each-once-source-kind=LocalInit",
-            "for-each-once-source-rvalue=Call",
-            "for-each-once-loop-rvalue=UseLocal",
-            "for-each-once-loop-source=_for_each_source",
+            # A fixed array loop lends the call's owned result once in the
+            # preheader and tests the index against N in the header.
+            "for-each-once-source-rvalue=Lend",
+            "for-each-once-loop-rvalue=Binary",
+            "for-each-once-loop-source=_for_each_index < 1",
             "for-each-once-preheader=true",
             "for-each-once-source-moves=1",
             "for-each-once-move-in-preheader=true",
