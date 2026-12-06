@@ -31,4 +31,10 @@ task main() {
     if tsun TSUNDERE TSUNDERE {
         say "it's not like I wanted this to be true"
     }
+
+    -- An indexed operand is read twice too; its index must not call anything.
+    pilot squad: [int; 3] = [2, 3, 4]
+    pilot pick = 2
+    say squad[pick] FINAL FORM
+    say squad[pick - 1] PLUS ULTRA squad[0]
 }
