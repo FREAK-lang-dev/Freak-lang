@@ -12960,6 +12960,36 @@ task v4_codegen_llvm_mod_result_type(inst: int) -> int {
     give back result_ty
 }
 
+-- A bare constant atom (no name, aggregate, string or constant expression)
+-- spelled for its operand type: true and false for i1, an integer for an
+-- integer type, a decimal or hex literal for a float type, null for ptr,
+-- none for token; undef, poison and zeroinitializer for any type.
+task v4_codegen_llvm_mod_check_constant(where: word, ty: int, value: word) -> word {
+    if ty < 0 or value == "" { give back "" }
+    pilot head = value.char_at(0)
+    if head == "%" or head == "@" or head == "{" or head == "[" or head == "<" or value.starts_with("c\"") { give back "" }
+    if value.contains(" ") or value.contains("(") { give back "" }
+    if value == "undef" or value == "poison" or value == "zeroinitializer" { give back "" }
+    pilot text = v4_codegen_llvm_mod_type_text(ty)
+    pilot kind = v4_codegen_llvm_mod_type_kind(ty)
+    pilot fits: bool = false
+    if value == "true" or value == "false" {
+        fits = text == "i1"
+    } else if value == "null" {
+        fits = text == "ptr"
+    } else if value == "none" {
+        fits = text == "token"
+    } else if kind == "int" {
+        pilot digits = value
+        if value.starts_with("-") { digits = v4_slice(value, 1, value.length()) }
+        fits = v4_codegen_llvm_mod_is_digits(digits)
+    } else if kind == "float" {
+        fits = "0123456789-+".contains(head)
+    }
+    if fits { give back "" }
+    give back where + " uses constant " + value + " as " + text
+}
+
 -- Every named type inside ty (as itself, a struct member or an array or
 -- vector element) is defined by the module: map 0 holds "%Name" for each
 -- definition. Pointers are opaque, so no named type hides behind one.
@@ -13110,6 +13140,8 @@ task v4_codegen_llvm_mod_check_function(fn: int) -> word {
             pilot operand_problem = v4_codegen_llvm_mod_check_type(where, v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, operand))
             if operand_problem != "" { give back operand_problem }
             pilot value: word = v4_codegen_llvm_mod_get(v4_codegen_llvm_mod_c_op_val, operand)
+            pilot constant_problem = v4_codegen_llvm_mod_check_constant(where, v4_codegen_llvm_mod_geti(v4_codegen_llvm_mod_c_op_ty, operand), value)
+            if constant_problem != "" { give back constant_problem }
             if value.starts_with("%") {
                 pilot local_kind = v4_codegen_llvm_mod_map_get(locals, value)
                 if local_kind == 0 - 1 { give back where + " uses undefined " + value }
