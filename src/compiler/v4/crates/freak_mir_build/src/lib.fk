@@ -7600,7 +7600,10 @@ task v4_mir_expr_is_const_rooted_projection(mir_id: int, body_id: int, stream_id
 -- ConstInt slot child) or ProjectIndex (a fixed array element) reads it.
 -- Nothing borrows the temporary; Meiya sees the call's own moves.
 task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id: int, first: int, last: int, expr_span: word) -> int {
-    if not v4_mir_expr_is_call_rooted_projection(stream_id, first, last) and not v4_mir_expr_is_const_rooted_projection(mir_id, body_id, stream_id, first, last) { give back 0 - 1 }
+    pilot call_rooted: bool = v4_mir_expr_is_call_rooted_projection(stream_id, first, last)
+    if not call_rooted and not v4_mir_expr_is_const_rooted_projection(mir_id, body_id, stream_id, first, last) { give back 0 - 1 }
+    pilot temporary_origin = "read from a constant"
+    if call_rooted { temporary_origin = "returned by a call" }
     pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
     if v4_lex_token_syntax_value(stream_id, last) == "]" {
         pilot open_index = v4_mir_find_open_index_token(stream_id, first, last)
@@ -7612,7 +7615,7 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
         if v4_ty_is_fixed_array_type(base_ty) {
             element_ty = v4_ty_fixed_array_element_type(base_ty)
         } else if v4_ty_is_known(base_ty) {
-            v4_mir_add_type_error(mir_id, expr_span, "index of a temporary needs a fixed array", base_ty + " returned by a call cannot be indexed in place; store it in a pilot first")
+            v4_mir_add_type_error(mir_id, expr_span, "index of a temporary needs a fixed array", base_ty + " " + temporary_origin + " cannot be indexed in place; store it in a pilot first")
         }
         if v4_ty_is_known(index_ty) and not v4_ty_is_numeric(index_ty) {
             v4_mir_add_type_error(mir_id, expr_span, "index expression must be numeric", "got " + index_ty)
