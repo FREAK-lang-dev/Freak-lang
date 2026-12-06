@@ -1,0 +1,19 @@
+-- Word and shape constants have no storage: each read is a fresh value.
+-- expect: run
+-- stdout: Takeru
+-- stdout: Takeru!
+-- stdout: 2
+
+shape B {
+    owner: word
+    rank: int
+}
+fixed pilot NAME: word = "Takeru"
+fixed pilot BADGE: B = B { owner: NAME, rank: 2 }
+task main() -> int {
+    say NAME
+    pilot b = BADGE
+    say b.owner + "!"
+    say b.rank
+    give back 0
+}

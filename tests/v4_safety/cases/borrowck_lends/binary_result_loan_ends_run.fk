@@ -1,0 +1,15 @@
+-- A loan a statement takes only to compute a fresh value ends with the
+-- statement: g may be rewritten right after `g.length() + 1`.
+-- bible: 4.1
+-- expect: run
+-- stdout: abx
+-- stdout: 6
+
+task main() -> int {
+    pilot mut g = "ab"
+    pilot m = g.length() + 1
+    g = g + "x"
+    say g
+    say m + g.length()
+    give back 0
+}

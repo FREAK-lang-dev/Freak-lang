@@ -1,0 +1,16 @@
+-- The receiver of a by-value self call is still moved when say lends the
+-- result: a later read of h is refused.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved
+
+shape H { n: word }
+impl H {
+    task shout(self) -> word { give back self.n + "!" }
+}
+task main() -> int {
+    pilot h = H { n: "Meiya" }
+    say h.shout()
+    say h.n
+    give back 0
+}

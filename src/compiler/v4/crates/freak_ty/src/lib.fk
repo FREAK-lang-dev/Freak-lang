@@ -8431,19 +8431,96 @@ task v4_ty_validate_const_initializers(ty_id: int) -> void {
                     v4_ty_validate_const_reads_no_global(ty_id, sig_id, stream_id, init_start, init_end)
                 }
             }
-            if declared_ty != "" {
+            -- A global's initializer is typed by MIR against its annotation
+            -- (an array literal there is a [T; N], not the List<T> constant
+            -- typing reads it as); a constant's array literal is checked
+            -- against the declared [T; N] by v4_ty_validate_const_array_literal.
+            if declared_ty != "" and v4_ty_signature_kind(ty_id, sig_id) != v4_ty_global_sig {
                 declared_ty = v4_ty_canonical_type(ty_id, declared_ty)
                 if stream_id >= 0 and init_start >= 0 and init_end > init_start {
                     pilot init_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig_id, stream_id, init_start, init_end, const_name)
-                    if init_ty != v4_ty_unknown and not v4_ty_types_compatible_in_signature(ty_id, sig_id, declared_ty, init_ty) {
+                    -- A repeat literal [x; N] already types as [T; N] and takes the
+                    -- general check; a list-shaped literal is walked element by element.
+                    pilot array_literal: bool = v4_ty_is_fixed_array_type(declared_ty) and not v4_ty_is_fixed_array_type(init_ty) and v4_lex_token_syntax_value(stream_id, init_start) == "["
+                    if init_ty != v4_ty_unknown and not array_literal and not v4_ty_types_compatible_in_signature(ty_id, sig_id, declared_ty, init_ty) {
                         pilot span = v4_ty_span_from_tokens(stream_id, init_start, init_end)
                         v4_ty_add_error_diag(ty_id, span, "constant initializer type mismatch", v4_ty_const_binding_prefix(ty_id, sig_id) + " " + const_name + " expects " + declared_ty + " but got " + init_ty)
+                    }
+                    if array_literal {
+                        v4_ty_validate_const_array_literal(ty_id, sig_id, stream_id, init_start, init_end, const_name, declared_ty)
                     }
                 }
             }
         }
         sig_id += 1
     }
+}
+
+-- Constant typing reads a nested array literal as List<T>; it matches a
+-- declared [T; N] element when its own elements match T.
+-- One element of a constant's array literal, checked by its own type (not
+-- the List element type constant typing merges for the whole literal). An
+-- element that is itself an array literal, under a declared [[T; N]; M], is
+-- walked the same way, length included.
+task v4_ty_validate_const_array_item(ty_id: int, sig_id: int, stream_id: int, item_start: int, item_end: int, const_name: word, declared_element: word, ordinal: int, depth: int) -> bool {
+    if v4_ty_is_fixed_array_type(declared_element) and v4_lex_token_syntax_value(stream_id, item_start) == "[" {
+        pilot nested_ok: bool = v4_ty_validate_const_array_items(ty_id, sig_id, stream_id, item_start, item_end, const_name, declared_element, depth + 1)
+        give back nested_ok
+    }
+    pilot item_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig_id, stream_id, item_start, item_end, const_name)
+    if item_ty != v4_ty_unknown and declared_element != v4_ty_unknown and not v4_ty_types_compatible_in_signature(ty_id, sig_id, declared_element, item_ty) {
+        pilot span = v4_ty_span_from_tokens(stream_id, item_start, item_end)
+        v4_ty_add_error_diag(ty_id, span, "constant initializer type mismatch", v4_ty_const_binding_prefix(ty_id, sig_id) + " " + const_name + " expects " + declared_element + " at element " + word_from_int(ordinal) + " but got " + item_ty)
+        give back false
+    }
+    give back true
+}
+
+-- The elements of the array literal opening at open_tok, each checked by
+-- v4_ty_validate_const_array_item, then their count against the declared
+-- length. Elements split as constant validation splits them (generic
+-- argument commas stay inside their element); a repeat literal [x; N]
+-- checks x once and N, when it is a plain number. Reports the first
+-- problem and gives back false.
+task v4_ty_validate_const_array_items(ty_id: int, sig_id: int, stream_id: int, open_tok: int, end_limit: int, const_name: word, declared_ty: word, depth: int) -> bool {
+    if depth > v4_ty_lend_storage_depth_limit { give back true }
+    pilot close_tok = v4_ty_find_matching_square(stream_id, open_tok, end_limit)
+    if close_tok < 0 { give back true }
+    pilot declared_element = v4_ty_fixed_array_element_type(declared_ty)
+    pilot expected_length = v4_ty_fixed_array_length_normalized_text(ty_id, declared_ty)
+    pilot count_text = ""
+    pilot repeat_token = v4_ty_find_top_level_token(stream_id, open_tok + 1, close_tok, ";")
+    if repeat_token >= 0 {
+        if not v4_ty_validate_const_array_item(ty_id, sig_id, stream_id, v4_ty_skip_trivia(stream_id, open_tok + 1), repeat_token, const_name, declared_element, 1, depth) { give back false }
+        pilot count_token = v4_ty_skip_trivia(stream_id, repeat_token + 1)
+        if count_token >= close_tok or v4_ty_skip_trivia(stream_id, count_token + 1) != close_tok or v4_lex_token_type(stream_id, count_token) != v4_tok_int { give back true }
+        count_text = v4_lex_token_syntax_value(stream_id, count_token)
+    } else {
+        pilot count = 0
+        pilot item_start = v4_ty_skip_trivia(stream_id, open_tok + 1)
+        repeat until item_start >= close_tok {
+            pilot item_end = v4_ty_find_top_level_token(stream_id, item_start, close_tok, ",")
+            if item_end < 0 { item_end = close_tok }
+            if item_end > item_start {
+                count += 1
+                if not v4_ty_validate_const_array_item(ty_id, sig_id, stream_id, item_start, item_end, const_name, declared_element, count, depth) { give back false }
+            }
+            if item_end >= close_tok { item_start = close_tok } else { item_start = v4_ty_skip_trivia(stream_id, item_end + 1) }
+        }
+        count_text = word_from_int(count)
+    }
+    if expected_length != v4_ty_unknown and count_text != expected_length {
+        v4_ty_add_error_diag(ty_id, v4_ty_span_from_tokens(stream_id, open_tok, close_tok + 1), "array length mismatch", declared_ty + " expects " + expected_length + " elements but got " + count_text)
+        give back false
+    }
+    give back true
+}
+
+-- A constant's array literal is still checked where it is declared, read or
+-- not: each element against the declared element type, and each literal's
+-- element count against its declared length.
+task v4_ty_validate_const_array_literal(ty_id: int, sig_id: int, stream_id: int, init_start: int, init_end: int, const_name: word, declared_ty: word) -> void {
+    v4_ty_validate_const_array_items(ty_id, sig_id, stream_id, init_start, init_end, const_name, declared_ty, 0)
 }
 
 task v4_ty_skip_item(stream_id: int, start_token: int, end_limit: int) -> int {

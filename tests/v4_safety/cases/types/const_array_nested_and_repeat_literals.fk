@@ -1,0 +1,11 @@
+-- Nested and repeat array literals that match their declared lengths are
+-- accepted, read or not.
+-- expect: run
+-- stdout: 5
+
+fixed pilot ZEROS: [int; 3] = [0; 3]
+fixed pilot GRID: [[int; 2]; 2] = [[1; 2], [3, 4]]
+task main() -> int {
+    say ZEROS[2] + GRID[0][1] + GRID[1][1]
+    give back 0
+}

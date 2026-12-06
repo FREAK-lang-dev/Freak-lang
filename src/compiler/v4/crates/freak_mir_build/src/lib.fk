@@ -1614,7 +1614,66 @@ task v4_mir_root_const_literal_read(mir_id: int, body_id: int, name: word, span:
         pilot init = v4_ty_strip_const_expr_wrappers(v4_ty_const_init_text_for_sig(ty_id, sig))
         if v4_mir_bool_literal_value(init) != "" { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_bool, v4_mir_bool_literal_value(init), "", 0 - 1, 0 - 1, span, v4_ty_bool) }
     }
-    give back 0 - 1
+    give back v4_mir_root_const_inline_read(mir_id, body_id, sig, value_type, span)
+}
+
+-- Constants TY does not fold (a word, float, char, tuple, shape, route or
+-- list constant) have no storage either: each read lowers the constant's
+-- own initializer again, as a fresh value of the constant's type, so a word
+-- or shape read owns what it gets and Meiya sees an ordinary rvalue. TY
+-- already refused cycles and non-constant initializers; the depth limit only
+-- bounds a chain of constants naming constants. While the initializer is
+-- lowered its word literals read their plans from the constant's HIR item.
+pilot v4_mir_const_inline_item: int = 0 - 1
+pilot v4_mir_const_inline_depth: int = 0
+-- The chain bound is TY's nested storage walk limit
+-- (v4_ty_lend_storage_depth_limit), read from TY so the two never drift.
+
+task v4_mir_root_const_inline_read(mir_id: int, body_id: int, sig: int, value_type: word, span: word) -> int {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    -- An unannotated constant TY's constant typing cannot read (`"a" + "b"`)
+    -- takes its initializer's type, as a bootstrap global does.
+    if v4_ty_is_surface_task_function_type(value_type) { give back 0 - 1 }
+    pilot stream_id = v4_ty_signature_stream_id(ty_id)
+    pilot init_start = v4_ty_const_init_start_token(ty_id, sig)
+    pilot init_end = v4_ty_const_init_end_token(ty_id, sig)
+    if stream_id < 0 or init_start < 0 or init_end <= init_start { give back 0 - 1 }
+    if v4_mir_const_inline_depth >= v4_ty_lend_storage_depth_limit {
+        v4_mir_add_type_error(mir_id, span, "constant chain is too deep", v4_ty_signature_name(ty_id, sig) + " names more than " + word_from_int(v4_ty_lend_storage_depth_limit) + " constants in a row")
+        give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, v4_ty_signature_name(ty_id, sig), "", 0 - 1, 0 - 1, span, v4_ty_unknown)
+    }
+    pilot saved_item = v4_mir_const_inline_item
+    v4_mir_const_inline_item = v4_ty_signature_hir_item(ty_id, sig)
+    v4_mir_const_inline_depth += 1
+    pilot saved_env: word = v4_mir_build_generic_env_swap("")
+    pilot rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, value_type)
+    v4_mir_build_generic_env_swap(saved_env)
+    v4_mir_const_inline_depth -= 1
+    v4_mir_const_inline_item = saved_item
+    pilot lowered_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    if v4_ty_is_known(lowered_ty) and v4_ty_is_known(value_type) and not v4_mir_types_compatible(mir_id, body_id, value_type, lowered_ty) {
+        -- TY already checked an initializer its constant typing can read, at
+        -- the declaration; report here only what TY could not type, and
+        -- give back an unknown value so the read adds no second error.
+        pilot ty_init = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig, stream_id, init_start, init_end, v4_ty_signature_name(ty_id, sig))
+        if not v4_ty_is_known(ty_init) {
+            v4_mir_add_type_error(mir_id, span, "constant initializer type mismatch", v4_ty_signature_name(ty_id, sig) + " expects " + value_type + " but got " + lowered_ty)
+        }
+        give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, v4_ty_signature_name(ty_id, sig), "", 0 - 1, 0 - 1, span, v4_ty_unknown)
+    }
+    if lowered_ty != value_type and v4_ty_is_known(lowered_ty) and v4_ty_is_known(value_type) {
+        pilot coerced = v4_mir_coerced_value_type(mir_id, body_id, value_type, lowered_ty)
+        if coerced != lowered_ty { rvalue_id = v4_mir_build_coerce_rvalue(mir_id, body_id, rvalue_id, coerced) }
+        -- A read has the constant's declared type: `fixed pilot N: num =
+        -- 2 + 2` lowers an int sum, and N / 8 must still divide as num.
+        -- There is no storage whose type would convert it, so convert here.
+        pilot numeric_from: bool = v4_mir_numeric_conversion_receiver(lowered_ty)
+        pilot numeric_to: bool = v4_mir_numeric_conversion_target_type(value_type)
+        if coerced == lowered_ty and numeric_from and numeric_to {
+            rvalue_id = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, v4_ty_signature_name(ty_id, sig), v4_mir_unary_num_convert, rvalue_id, 0 - 1, span, value_type)
+        }
+    }
+    give back rvalue_id
 }
 
 task v4_mir_symbol_value_type(mir_id: int, symbol_name: word) -> word {
@@ -1645,7 +1704,9 @@ task v4_mir_symbol_value_type(mir_id: int, symbol_name: word) -> word {
         }
         give back v4_ty_signature_function_value_type(ty_id, sig_id)
     }
-    give back v4_ty_const_value_type_for_sig(ty_id, sig_id)
+    pilot value_ty = v4_ty_const_value_type_for_sig(ty_id, sig_id)
+    if symbol_kind == v4_hir_global and not v4_ty_is_known(value_ty) { give back v4_mir_module_init_global_ty(mir_id, symbol_name) }
+    give back value_ty
 }
 
 task v4_mir_check_return_type(mir_id: int, body_id: int, stmt_span: word, actual_ty: word) -> void {
@@ -3760,6 +3821,11 @@ task v4_mir_numeric_conversion_target(method_name: word) -> word {
     give back ""
 }
 
+-- The types a numeric conversion can produce (the .to_* targets above).
+task v4_mir_numeric_conversion_target_type(target_ty: word) -> bool {
+    give back target_ty == v4_ty_int or target_ty == v4_ty_uint or target_ty == v4_ty_tiny or target_ty == v4_ty_num
+}
+
 task v4_mir_numeric_conversion_receiver(receiver_ty: word) -> bool {
     give back v4_ty_is_float(receiver_ty) or receiver_ty == v4_ty_int or receiver_ty == v4_ty_uint or receiver_ty == v4_ty_tiny
 }
@@ -5119,7 +5185,11 @@ task v4_mir_try_lower_array_literal(mir_id: int, body_id: int, stream_id: int, f
     pilot children_handle = array_new()
     pilot result_ty = v4_mir_check_fixed_array_literal(mir_id, body_id, stream_id, expr_span, open_token, last, expected_ty, children_handle)
     pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
-    give back v4_mir_add_aggregate_rvalue(mir_id, body_id, v4_mir_rvalue_array, expr_text, "Array", expr_span, result_ty, children_handle)
+    -- The aggregate copies the child ids into its payload, so the scratch
+    -- handle is free once it is added (constant reads lower this per read).
+    pilot array_rvalue = v4_mir_add_aggregate_rvalue(mir_id, body_id, v4_mir_rvalue_array, expr_text, "Array", expr_span, result_ty, children_handle)
+    array_release(children_handle)
+    give back array_rvalue
 }
 
 task v4_mir_list_type(element_ty: word) -> word {
@@ -6678,6 +6748,16 @@ pilot v4_mir_build_generic_limit_named: bool = false
 pilot v4_mir_build_generic_max_instances = 1024
 pilot v4_mir_build_generic_max_type_text = 512
 
+-- Swap the generic instance env and give back the old one. A root constant
+-- read inside an instance lowers its initializer with no env, because the
+-- initializer's names belong to the constant's definition site, not to the
+-- caller's type parameters.
+task v4_mir_build_generic_env_swap(next_env: word) -> word {
+    pilot saved = v4_mir_build_generic_env
+    v4_mir_build_generic_env = next_env
+    give back saved
+}
+
 -- A source type seen from the body being lowered: the instance env applied.
 task v4_mir_build_generic_type(mir_id: int, type_text: word) -> word {
     if v4_mir_build_generic_env == "" or type_text == "" or type_text == v4_ty_unknown { give back type_text }
@@ -7480,12 +7560,50 @@ task v4_mir_expr_is_call_rooted_projection(stream_id: int, first: int, last: int
     give back false
 }
 
+-- True for `ORIGIN.y`, `PAIR.0`, `GRID[1]`: projections whose root is a
+-- root `fixed pilot` constant that no local shadows. A constant has no
+-- storage (each read lowers its initializer again), so the root is a
+-- temporary value exactly like a call result.
+task v4_mir_expr_is_const_rooted_projection(mir_id: int, body_id: int, stream_id: int, first: int, last: int) -> bool {
+    pilot end_token = last
+    pilot projections = 0
+    pilot steps = 0
+    repeat until end_token < first or steps > 256 {
+        if end_token == first {
+            if projections == 0 or v4_lex_token_type(stream_id, first) != v4_tok_ident { give back false }
+            pilot name = v4_lex_token_syntax_value(stream_id, first)
+            if v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_start(v4_lex_token_span(stream_id, first))) >= 0 { give back false }
+            pilot ty_id = v4_mir_ty_id(mir_id)
+            pilot sig = v4_ty_const_signature_id_for_name(ty_id, name)
+            give back sig >= 0 and v4_ty_signature_kind(ty_id, sig) == v4_ty_const_sig
+        }
+        pilot val = v4_lex_token_syntax_value(stream_id, end_token)
+        if val == "]" {
+            pilot open_index = v4_mir_find_open_index_token(stream_id, first, end_token)
+            if open_index <= first { give back false }
+            end_token = v4_mir_prev_nontrivia(stream_id, open_index - 1, first)
+        } else {
+            pilot tok_type = v4_lex_token_type(stream_id, end_token)
+            if tok_type != v4_tok_ident and tok_type != v4_tok_int and tok_type != v4_tok_float { give back false }
+            pilot dot = v4_mir_prev_nontrivia(stream_id, end_token - 1, first)
+            if dot <= first or v4_lex_token_syntax_value(stream_id, dot) != "." { give back false }
+            end_token = v4_mir_prev_nontrivia(stream_id, dot - 1, first)
+        }
+        projections += 1
+        steps += 1
+    }
+    give back false
+}
+
 -- A projection of a call result reads one slot of that temporary value: the
 -- call is evaluated once, then Project (a field or tuple slot, sealed as a
 -- ConstInt slot child) or ProjectIndex (a fixed array element) reads it.
 -- Nothing borrows the temporary; Meiya sees the call's own moves.
 task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id: int, first: int, last: int, expr_span: word) -> int {
-    if not v4_mir_expr_is_call_rooted_projection(stream_id, first, last) { give back 0 - 1 }
+    pilot call_rooted: bool = v4_mir_expr_is_call_rooted_projection(stream_id, first, last)
+    if not call_rooted and not v4_mir_expr_is_const_rooted_projection(mir_id, body_id, stream_id, first, last) { give back 0 - 1 }
+    pilot temporary_origin = "read from a constant"
+    if call_rooted { temporary_origin = "returned by a call" }
     pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
     if v4_lex_token_syntax_value(stream_id, last) == "]" {
         pilot open_index = v4_mir_find_open_index_token(stream_id, first, last)
@@ -7497,7 +7615,7 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
         if v4_ty_is_fixed_array_type(base_ty) {
             element_ty = v4_ty_fixed_array_element_type(base_ty)
         } else if v4_ty_is_known(base_ty) {
-            v4_mir_add_type_error(mir_id, expr_span, "index of a temporary needs a fixed array", base_ty + " returned by a call cannot be indexed in place; store it in a pilot first")
+            v4_mir_add_type_error(mir_id, expr_span, "index of a temporary needs a fixed array", base_ty + " " + temporary_origin + " cannot be indexed in place; store it in a pilot first")
         }
         if v4_ty_is_known(index_ty) and not v4_ty_is_numeric(index_ty) {
             v4_mir_add_type_error(mir_id, expr_span, "index expression must be numeric", "got " + index_ty)
@@ -9362,6 +9480,163 @@ task v4_mir_lower_list_for_each(mir_id: int, body_id: int, stream_id: int, itera
     give back after_block
 }
 
+-- The fixed array a for each walks: the iterable's own type, or the
+-- target of a shared loan of one; "" otherwise.
+task v4_mir_for_each_array_type(mir_id: int, iterable_ty: word) -> word {
+    if not v4_ty_is_known(iterable_ty) { give back "" }
+    pilot array_ty = iterable_ty
+    if v4_ty_is_lend_type(array_ty) { array_ty = v4_ty_lend_target_type(array_ty) }
+    array_ty = v4_ty_canonical_type(v4_mir_ty_id(mir_id), array_ty)
+    if v4_ty_is_fixed_array_type(array_ty) { give back array_ty }
+    give back ""
+}
+
+-- `for each x in xs` over a fixed array `[T; N]` (V3 parity): the same
+-- shape as the list loop, decision 3 included. The loop lends a place
+-- source (`_for_each_source = lend xs`) or owns a temporary one and lends
+-- that, so Meiya refuses a write to xs while the loop runs. The header tests
+-- `_for_each_index < N` (N is the array's length, known statically); the
+-- body reads `_for_each_source[_for_each_index]` into the item and steps
+-- the index before the user body, so `continue` re-enters the header. An
+-- item is a copy: Copy elements are read as they are and a word element is
+-- cloned from a borrow of the slot. Elements that own other storage (shapes,
+-- lists, handles) would move out through the loan and are refused by name.
+-- Does the token range write `name` directly: `name = ...`, `name[i] += ...`,
+-- `name.f = ...` or `lend mut name`? A loop over a global array cannot lend
+-- it (Meiya does not track globals), so this scan is what refuses a write to
+-- the iterated global inside its own loop body.
+task v4_mir_tokens_write_name(stream_id: int, start: int, end_token: int, name: word) -> bool {
+    pilot prev = ""
+    pilot prev2 = ""
+    pilot idx = start
+    repeat until idx >= end_token {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+            pilot text = v4_lex_token_syntax_value(stream_id, idx)
+            if text == name and prev != "." and prev != "::" {
+                if prev == "mut" and prev2 == "lend" { give back true }
+                pilot depth = 0
+                pilot scan = v4_mir_skip_trivia(stream_id, idx + 1)
+                pilot target_end = false
+                repeat until scan >= end_token or target_end {
+                    pilot next = v4_lex_token_syntax_value(stream_id, scan)
+                    if next == "[" { depth += 1 }
+                    if depth > 0 {
+                        if next == "]" { depth = depth - 1 }
+                        scan = v4_mir_skip_trivia(stream_id, scan + 1)
+                    } else if next == "." {
+                        scan = v4_mir_skip_trivia(stream_id, v4_mir_skip_trivia(stream_id, scan + 1) + 1)
+                    } else {
+                        if next == "=" or v4_mir_compound_assignment_op_kind(next) != "" { give back true }
+                        target_end = true
+                    }
+                }
+            }
+            prev2 = prev
+            prev = text
+        }
+        idx += 1
+    }
+    give back false
+}
+
+task v4_mir_lower_array_for_each(mir_id: int, body_id: int, stream_id: int, iterable_block: int, iterable_rvalue: int, loop_pattern: word, iterable_text: word, stmt_span: word, open_token: int, stmt_end: int) -> int {
+    pilot iterable_ty = v4_mir_rvalue_ty(mir_id, body_id, iterable_rvalue)
+    pilot array_ty = v4_mir_for_each_array_type(mir_id, iterable_ty)
+    pilot element_ty = v4_ty_fixed_array_element_type(array_ty)
+    pilot slot_count = v4_mir_fixed_array_slot_count(mir_id, array_ty)
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot element_is_copy = v4_ty_type_is_structurally_copy(ty_id, element_ty, 0)
+    if not element_is_copy and element_ty != v4_ty_word {
+        v4_mir_add_type_error(mir_id, stmt_span, "for each over a fixed array of owned elements is not yet supported", "items of " + array_ty + " would move out of the lent array; index it with " + iterable_text + "[i] or lend the element")
+    }
+    if slot_count < 0 {
+        v4_mir_add_type_error(mir_id, stmt_span, "for each needs a fixed array length", array_ty + " has no constant length")
+        slot_count = 0
+    }
+    pilot loan_ty = v4_ty_lend_type(array_ty, v4_ty_param_mode_lend)
+    v4_mir_push_scope_span(stmt_span)
+    pilot loan = iterable_rvalue
+    -- A named global array cannot be lent (Meiya does not track globals),
+    -- and a copy would go stale when the body or a task it calls writes the
+    -- global. So the loop reads the global itself, slot by slot: later
+    -- iterations see such writes, as V3's loop does. Direct writes in the
+    -- body are still refused by name, as a local loop's loan refuses them.
+    pilot global_source = 0 - 1
+    pilot global_name = ""
+    if v4_mir_rvalue_kind(mir_id, body_id, iterable_rvalue) == v4_mir_rvalue_use_symbol and not v4_ty_is_lend_type(iterable_ty) {
+        global_name = v4_mir_rvalue_text(mir_id, body_id, iterable_rvalue)
+        if v4_mir_global_sig_for_name(mir_id, global_name) < 0 { global_name = "" }
+    }
+    if global_name != "" {
+        if v4_mir_tokens_write_name(stream_id, open_token, stmt_end, global_name) {
+            v4_mir_add_type_error(mir_id, stmt_span, "for each over a global array cannot write it in the loop body", global_name + " is iterated here; copy it into a pilot and loop over that, or write it after the loop")
+        }
+        global_source = v4_mir_add_place(mir_id, body_id, v4_mir_place_global, global_name, 0 - 1, global_name, 0 - 1, stmt_span, iterable_ty)
+    } else if v4_ty_is_lend_type(iterable_ty) {
+        if v4_ty_lend_mode(iterable_ty) != v4_ty_param_mode_lend { v4_mir_add_type_error(mir_id, stmt_span, "for each needs a shared array loan", "iterate an array place or a lend of it, not " + iterable_ty) }
+        loan_ty = iterable_ty
+    } else if v4_mir_lend_source_is_place(mir_id, body_id, iterable_rvalue) {
+        loan = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_lend, "lend " + iterable_text, v4_ty_param_mode_lend, iterable_rvalue, 0 - 1, stmt_span, loan_ty)
+    } else {
+        pilot owner_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_owner")
+        pilot owner_local = v4_mir_add_local(mir_id, body_id, owner_name, iterable_ty, stmt_span)
+        pilot owner_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, owner_name, owner_local, owner_name, 0 - 1, stmt_span, iterable_ty)
+        v4_mir_build_add_scoped_stmt(mir_id, body_id, iterable_block, v4_mir_stmt_local, owner_name, iterable_text, stmt_span, owner_place, iterable_rvalue)
+        pilot owner_read = v4_mir_place_read_rvalue(mir_id, body_id, owner_place, stmt_span)
+        loan = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_lend, "lend " + owner_name, v4_ty_param_mode_lend, owner_read, 0 - 1, stmt_span, loan_ty)
+    }
+    pilot source_name = global_name
+    pilot source_place = global_source
+    if global_source < 0 {
+        source_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_source")
+        pilot source_local = v4_mir_add_local(mir_id, body_id, source_name, loan_ty, stmt_span)
+        source_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, source_name, source_local, source_name, 0 - 1, stmt_span, loan_ty)
+        v4_mir_build_add_scoped_stmt(mir_id, body_id, iterable_block, v4_mir_stmt_local, source_name, iterable_text, stmt_span, source_place, loan)
+    }
+    pilot index_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_index")
+    pilot index_local = v4_mir_add_local(mir_id, body_id, index_name, v4_ty_int, stmt_span)
+    pilot index_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, index_name, index_local, index_name, 0 - 1, stmt_span, v4_ty_int)
+    pilot zero = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, "0", "", 0 - 1, 0 - 1, stmt_span, v4_ty_int)
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, iterable_block, v4_mir_stmt_local, index_name, "0", stmt_span, index_place, zero)
+
+    pilot body_block = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+    pilot after_block = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+    pilot loop_header = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+    pilot loop_condition = "for each " + loop_pattern + " in " + iterable_text
+
+    -- Body: the item, then the index step, then the pattern bindings.
+    pilot temp_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_item")
+    pilot temp_id = v4_mir_add_local(mir_id, body_id, temp_name, element_ty, stmt_span)
+    pilot temp_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, temp_name, temp_id, temp_name, 0 - 1, stmt_span, element_ty)
+    pilot item_text = "item of " + iterable_text
+    pilot slot_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
+    pilot slot_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_index, source_name + "[" + index_name + "]", source_place, "", slot_index, stmt_span, element_ty)
+    pilot item_rvalue = v4_mir_place_read_rvalue(mir_id, body_id, slot_place, stmt_span)
+    if element_ty == v4_ty_word {
+        pilot borrowed = v4_mir_word_borrow_argument(mir_id, body_id, item_rvalue, stmt_span)
+        item_rvalue = v4_mir_add_word_intrinsic(mir_id, body_id, "clone", v4_mir_call_args_payload_append("", borrowed), item_text, stmt_span)
+    }
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, body_block, v4_mir_stmt_local, temp_name, item_text, stmt_span, temp_place, item_rvalue)
+    pilot step_read = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
+    pilot one = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, "1", "", 0 - 1, 0 - 1, stmt_span, v4_ty_int)
+    pilot step = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, index_name + " + 1", "Add", step_read, one, stmt_span, v4_ty_int)
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, body_block, v4_mir_stmt_assign, index_name, index_name + " + 1", stmt_span, index_place, step)
+    pilot loop_place = v4_mir_lower_for_each_item_binding(mir_id, body_id, body_block, stmt_span, loop_pattern, item_text, element_ty, temp_place)
+
+    v4_mir_seal_block_goto_if_live(mir_id, body_id, iterable_block, loop_header)
+    v4_mir_set_body_block(mir_id, body_id, loop_header, v4_mir_block_new_full(loop_header, v4_mir_term_if, body_block, after_block, loop_condition))
+    pilot test_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
+    pilot test_length = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, word_from_int(slot_count), "", 0 - 1, 0 - 1, stmt_span, v4_ty_int)
+    pilot test = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, index_name + " < " + word_from_int(slot_count), "Lt", test_index, test_length, stmt_span, v4_ty_bool)
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, loop_header, v4_mir_stmt_loop, loop_pattern, iterable_text, stmt_span, loop_place, test)
+    v4_mir_push_loop_context(after_block, loop_header)
+    pilot body_tail = v4_mir_lower_block_body(mir_id, body_id, body_block, stream_id, open_token, stmt_end)
+    v4_mir_pop_loop_context()
+    v4_mir_pop_scope_span()
+    v4_mir_seal_block_goto_if_live(mir_id, body_id, body_tail, loop_header)
+    give back after_block
+}
+
 -- The header binding of a for each over an already bound item local: a
 -- single name copies (moves) the item, a tuple or sequence pattern
 -- destructures it. Shared with v4_mir_lower_for_each_binding's rules.
@@ -9430,6 +9705,7 @@ task v4_mir_lower_for_each_stmt(mir_id: int, body_id: int, block_id: int, stream
         v4_mir_add_type_error(mir_id, stmt_span, "for each over a map is not yet supported", "the bible gives Map no iteration order; look entries up with m[k] or m.get(k)")
     }
     if v4_mir_list_receiver_type(mir_id, iterable_ty) != "" { give back v4_mir_lower_list_for_each(mir_id, body_id, stream_id, iterable_block, iterable_rvalue, loop_pattern, iterable_text, stmt_span, open_token, stmt_end) }
+    if v4_ty_is_fixed_array_type(v4_mir_for_each_array_type(mir_id, iterable_ty)) { give back v4_mir_lower_array_for_each(mir_id, body_id, stream_id, iterable_block, iterable_rvalue, loop_pattern, iterable_text, stmt_span, open_token, stmt_end) }
     -- Evaluate the iterable before entering the cycle. The loop header may run
     -- many times, but calls and ownership transfers in the source run once.
     pilot iterable_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_source")
@@ -12198,16 +12474,26 @@ task v4_mir_lower_global_init(mir_id: int, body_id: int, block_id: int, stream_i
     pilot init_end = v4_ty_const_init_end_token(ty_id, sig)
     if init_start < 0 or init_end <= init_start { give back block_id }
     pilot global_ty = v4_mir_symbol_value_type(mir_id, name)
+    pilot rvalue_id = 0 - 1
     if not v4_ty_is_known(global_ty) {
-        v4_mir_add_type_error(mir_id, item_span, "root pilot type is unknown", name + " needs a type annotation or a literal initializer")
-        give back block_id
+        -- V3 infers a root pilot from its initializer: when TY's constant
+        -- typing cannot (`a + 2`, `p.size()`), the lowered initializer's
+        -- type becomes the global's type. Its Global place below records it
+        -- (v4_mir_module_init_global_ty), and every other body is lowered
+        -- after the module init, so later reads see it.
+        rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, v4_ty_unknown)
+        global_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+        if not v4_ty_is_known(global_ty) or global_ty == v4_ty_never or global_ty == v4_ty_void {
+            v4_mir_add_type_error(mir_id, item_span, "root pilot type is unknown", name + " needs a type annotation or an initializer with a known type")
+            give back block_id
+        }
     }
-    if not v4_mir_global_type_is_supported(global_ty) {
-        v4_mir_add_type_error(mir_id, item_span, "root pilot type is not supported yet", name + " has type " + global_ty + "; bootstrap globals support int, uint, num, float, float32, tiny, char, bool and word")
+    if not v4_mir_global_type_is_supported(mir_id, global_ty) {
+        v4_mir_add_type_error(mir_id, item_span, "root pilot type is not supported yet", name + " has type " + global_ty + "; bootstrap globals support int, uint, num, float, float32, tiny, char, bool, word, and shapes, tuples and fixed arrays that own nothing (no words, lists or handles)")
         give back block_id
     }
     pilot place_id = v4_mir_add_place(mir_id, body_id, v4_mir_place_global, name, 0 - 1, name, 0 - 1, item_span, global_ty)
-    pilot rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, global_ty)
+    if rvalue_id < 0 { rvalue_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, init_start, init_end, global_ty) }
     pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     v4_mir_check_assignment_types(mir_id, body_id, item_span, place_id, global_ty, value_ty)
     pilot coerced = v4_mir_coerced_value_type(mir_id, body_id, global_ty, value_ty)
@@ -12219,13 +12505,68 @@ task v4_mir_lower_global_init(mir_id: int, body_id: int, block_id: int, stream_i
 }
 
 -- Bootstrap globals hold scalars and words; shapes and arrays come later.
-task v4_mir_global_type_is_supported(ty: word) -> bool {
-    give back ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" or ty == "word"
+task v4_mir_global_type_is_supported(mir_id: int, ty: word) -> bool {
+    if ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" or ty == "word" { give back true }
+    pilot aggregate = v4_ty_shape_signature_id_for_name(v4_mir_ty_id(mir_id), ty) >= 0 or v4_ty_is_tuple_type(ty) or v4_ty_is_fixed_array_type(ty)
+    give back aggregate and v4_mir_global_value_owns_nothing(mir_id, ty, 0)
+}
+
+-- A shape, tuple or fixed array global (V3 scripts write
+-- `pilot p = Point { x: 3, y: 4 }` at the root) is native when nothing in
+-- it owns storage: every leaf is a scalar,
+-- through nested concrete shapes, tuples and fixed arrays. Meiya does not
+-- track globals (a module init stores them once, any task reads or
+-- rewrites them), so a read or a by-value `self` call copies the bits and
+-- nothing is ever dropped; that is only sound while no leaf is a word,
+-- list, handle, dyn value or loan. Those globals stay refused by name.
+task v4_mir_global_value_owns_nothing(mir_id: int, ty: word, depth: int) -> bool {
+    if depth > v4_ty_lend_storage_depth_limit or not v4_ty_is_known(ty) { give back false }
+    if ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" { give back true }
+    if v4_ty_is_tuple_type(ty) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(ty) {
+            if not v4_mir_global_value_owns_nothing(mir_id, v4_ty_tuple_slot_type(ty, slot), depth + 1) { give back false }
+            slot += 1
+        }
+        give back true
+    }
+    if v4_ty_is_fixed_array_type(ty) { give back v4_mir_global_value_owns_nothing(mir_id, v4_ty_fixed_array_element_type(ty), depth + 1) }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot sig = v4_ty_shape_signature_id_for_name(ty_id, ty)
+    if sig < 0 or v4_ty_signature_generic_count(ty_id, sig) > 0 { give back false }
+    pilot field = 0
+    repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
+        if not v4_mir_global_value_owns_nothing(mir_id, v4_ty_shape_field_type(ty_id, sig, field), depth + 1) { give back false }
+        field += 1
+    }
+    give back true
 }
 
 -- Bootstrap mode only: HIR Global and RootStatement items, in source order,
 -- become one synthetic void body that native entry runs once before main.
 -- Strict files never carry those items, so they never get a module init.
+-- A global after a root `give back` is never initialized, so the module
+-- init does not lower it; its declaration is still checked. TY's constant
+-- typing reads the initializer, and a type it can read must fit the
+-- annotation. An array literal is left alone: constant typing reads it as a
+-- List, not the [T; N] the annotation names.
+task v4_mir_check_unreachable_global_init(mir_id: int, body_id: int, stream_id: int, name: word, item_span: word) -> void {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot sig = v4_mir_global_sig_for_name(mir_id, name)
+    if sig < 0 { give back }
+    pilot init_start = v4_ty_const_init_start_token(ty_id, sig)
+    pilot init_end = v4_ty_const_init_end_token(ty_id, sig)
+    if init_start < 0 or init_end <= init_start { give back }
+    pilot global_ty = v4_mir_symbol_value_type(mir_id, name)
+    if not v4_ty_is_known(global_ty) { give back }
+    if v4_ty_is_fixed_array_type(global_ty) and v4_lex_token_syntax_value(stream_id, init_start) == "[" { give back }
+    pilot init_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, sig, stream_id, init_start, init_end, name)
+    if not v4_ty_is_known(init_ty) { give back }
+    if not v4_mir_types_compatible(mir_id, body_id, global_ty, init_ty) {
+        v4_mir_add_type_mismatch_error(mir_id, item_span, "assignment type mismatch", "cannot assign " + init_ty + " into " + global_ty, name, global_ty, init_ty)
+    }
+}
+
 task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void {
     if hir_id < 0 { give back }
     pilot has_root = false
@@ -12257,6 +12598,8 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
                 pilot last = v4_mir_first_token_at_or_after(stream_id, v4_span_end(span))
                 block = v4_mir_lower_root_statement_range(mir_id, body_id, block, stream_id, first, last)
             }
+        } else if kind == v4_hir_global {
+            v4_mir_check_unreachable_global_init(mir_id, body_id, stream_id, v4_hir_item_name(hir_id, item), v4_hir_item_span(hir_id, item))
         }
         item += 1
     }
@@ -12281,6 +12624,11 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     v4_mir_build_hir_id = hir_id
     pilot tree_id = v4_hir_tree_id(hir_id)
     pilot stream_id = v4_parse_stream_id(tree_id)
+
+    -- The module init (bootstrap globals and root statements, source order)
+    -- is lowered first: an unannotated global's inferred type lives on its
+    -- Global place there, and task bodies read it.
+    v4_mir_lower_module_init(mir_id, hir_id, stream_id)
 
     pilot sig_idx = 0
     pilot sig_count = v4_ty_signature_count(ty_id)
@@ -12325,7 +12673,6 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     }
 
     -- Root initializers may request instances too, so drain after them.
-    v4_mir_lower_module_init(mir_id, hir_id, stream_id)
     v4_mir_build_lower_generic_instances(mir_id, stream_id)
     v4_mir_finalize_lookup_indexes(mir_id)
     v4_mir_build_seal_dyn_facts(mir_id)
@@ -12990,6 +13337,7 @@ task v4_mir_module_init_item_at(mir: int, offset: int) -> int {
 }
 
 task v4_mir_word_plan_item_at(mir: int, body: int, span: word) -> int {
+    if v4_mir_const_inline_item >= 0 { give back v4_mir_const_inline_item }
     if v4_mir_body_is_module_init(mir, body) { give back v4_mir_module_init_item_at(mir, v4_span_start(span)) }
     give back v4_mir_word_plan_body_item(mir, body)
 }
@@ -13030,6 +13378,11 @@ task v4_mir_word_plan_const_value(mir: int, body: int, name: word, span: word) -
             give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_const_word, v4_hir_word_piece_value(hir, literal, 0), "", -1, -1, span, v4_ty_word)
         }
     }
+    -- Any other constant is read by lowering its initializer again.
+    if v4_ty_signature_kind(ty, signature) == v4_ty_const_sig {
+        pilot inlined = v4_mir_root_const_inline_read(mir, body, signature, value_type, span)
+        if inlined >= 0 { give back inlined }
+    }
     give back v4_mir_word_plan_error(mir, body, span, "interpolation constant value is not supported " + name)
 }
 
@@ -13052,11 +13405,16 @@ task v4_mir_word_plan_path(mir: int, body: int, hir: int, literal: int, piece: i
         }
     } else if v4_mir_global_sig_for_name(mir, name) >= 0 {
         -- A global is mutable: display its current value, never its initializer.
-        if count != 1 { give back v4_mir_word_plan_error(mir, body, root_span, "interpolation field root must be a visible local " + name) }
         value_type = v4_mir_symbol_value_type(mir, name)
-        value = v4_mir_add_rvalue(mir, body, v4_mir_rvalue_use_symbol, name, name, -1, -1, root_span, value_type)
-        -- A word global read is already a fresh owned copy.
-        if value_type == v4_ty_word { give back value }
+        if count == 1 {
+            value = v4_mir_add_rvalue(mir, body, v4_mir_rvalue_use_symbol, name, name, -1, -1, root_span, value_type)
+            -- A word global read is already a fresh owned copy.
+            if value_type == v4_ty_word { give back value }
+        } else {
+            -- A field of a shape global reads through the Global place, as
+            -- `p.x` does outside an interpolation.
+            place = v4_mir_add_place(mir, body, v4_mir_place_global, name, -1, name, -1, root_span, value_type)
+        }
     } else {
         if count != 1 { give back v4_mir_word_plan_error(mir, body, root_span, "interpolation field root must be a visible local " + name) }
         value = v4_mir_word_plan_const_value(mir, body, name, root_span)

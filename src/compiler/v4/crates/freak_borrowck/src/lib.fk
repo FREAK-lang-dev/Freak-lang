@@ -5231,11 +5231,16 @@ task v4_borrowck_add_place_path(borrow_id: int, result_id: int, mir_id: int, bod
 
 -- A lent literal names no place. Its text is the literal's value (a word
 -- literal "read " reads as read), so it must not become a loan path.
+-- The same holds for a call's owned word result: `say h.m()` lends the
+-- temporary word the call returns, whose text "h.m()" is not a
+-- place, so it must not become a loan path that overlaps h (the call's own
+-- moves and returned loans are collected from the call itself).
 task v4_borrowck_lend_of_literal(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if rvalue_id < 0 { give back false }
     pilot source_id = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
     if source_id < 0 { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, source_id)
+    if kind == v4_mir_rvalue_call { give back v4_mir_rvalue_ty(mir_id, body_id, source_id) == v4_ty_word }
     give back kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_const_int or kind == v4_mir_rvalue_const_float or kind == v4_mir_rvalue_const_bool or kind == v4_mir_rvalue_const_char
 }
 
@@ -5423,6 +5428,16 @@ task v4_borrowck_explicit_loan_holder(mir_id: int, body_id: int, loan_stmt: int,
         give back "@temporary"
     }
     give back ""
+}
+
+-- An arithmetic, comparison or concatenation result is a fresh value
+-- (`pilot m = g.length() + 1`): no holder keeps a loan its operands took,
+-- so the loan ends with the statement, as for a bare call. (Such a loan is
+-- still not an explicit loan for the same-statement exclusivity checks.)
+task v4_borrowck_rvalue_is_fresh_binary(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 or v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_binary { give back false }
+    pilot result_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    give back v4_ty_is_known(result_ty) and not v4_ty_is_lend_type(result_ty)
 }
 
 task v4_borrowck_rvalue_uses_holder(mir_id: int, body_id: int, rvalue_id: int, holder: word) -> bool {
@@ -6651,7 +6666,7 @@ task v4_borrowck_explicit_loan_live_at_write(mir_id: int, body_id: int, loan_stm
     }
     pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
     if holder == "" {
-        give back true
+        give back not v4_borrowck_rvalue_is_fresh_binary(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt))
     }
     if holder == "@temporary" {
         give back false

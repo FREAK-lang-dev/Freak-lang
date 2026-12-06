@@ -1,0 +1,9 @@
+-- An unused fixed array constant is still checked against its declared
+-- length.
+-- expect: reject ty
+-- error: array length mismatch
+
+fixed pilot SHORT: [int; 3] = [1, 2]
+task main() -> int {
+    give back 0
+}

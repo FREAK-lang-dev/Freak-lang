@@ -324,7 +324,10 @@ task borrow_candidate_resources() -> void {
     v4_mir_add_stmt(mir, body, 0, v4_mir_stmt_assign, "other", "source + 1", v4_span_new("43", 0, 1), -1, simple)
     v4_mir_add_stmt(mir, body, 0, v4_mir_stmt_expr, "", "source", v4_span_new("43", 1, 2), -1, literal)
     v4_mir_add_stmt(mir, body, 1, v4_mir_stmt_assign, "other", "1", v4_span_new("43", 2, 3), -1, literal)
-    v4_mir_add_stmt(mir, body, 1, v4_mir_stmt_assign, "other", "source + 1", v4_span_new("43", 3, 4), -1, simple)
+    -- An int-typed binary result is fresh, so its loans end with the
+    -- statement; statement 3 keeps an untyped result so its loan stays live.
+    pilot held = v4_mir_add_rvalue(mir, body, v4_mir_rvalue_binary, "source + 1", v4_mir_bin_add, -1, -1, V4_NO_SPAN, v4_ty_unknown)
+    v4_mir_add_stmt(mir, body, 1, v4_mir_stmt_assign, "other", "source + 1", v4_span_new("43", 3, 4), -1, held)
     v4_mir_add_stmt(mir, body, 1, v4_mir_stmt_assign, "source.hp", "1", v4_span_new("43", 4, 5), -1, literal)
     pilot borrow = v4_borrowck_file_new(43, mir)
     pilot result_id = v4_borrowck_add_result(borrow, "ordered", "ordered", v4_borrowck_clean, -19, 7, 11)

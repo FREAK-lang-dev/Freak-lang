@@ -2466,7 +2466,35 @@ task v4_mir_global_name(mir_id: int, wanted: int) -> word {
 task v4_mir_global_ty(mir_id: int, wanted: int) -> word {
     pilot sig = v4_mir_global_sig_at(mir_id, wanted)
     if sig < 0 { give back v4_ty_unknown }
-    give back v4_ty_const_value_type_for_sig(v4_mir_ty_id(mir_id), sig)
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot global_ty = v4_ty_const_value_type_for_sig(ty_id, sig)
+    if v4_ty_is_known(global_ty) { give back global_ty }
+    give back v4_mir_module_init_global_ty(mir_id, v4_ty_signature_name(ty_id, sig))
+}
+
+-- An unannotated bootstrap global whose initializer TY's constant typing
+-- cannot read (`pilot b = a + 2`, `pilot d = p.size()`) has the type MIR
+-- Build gave that initializer, like V3 infers a root pilot. MIR Build
+-- lowers the module init before every other body, in source order, and
+-- types the Global place of each such global from its initializer, so this
+-- reads the type back from the module init's Global places (no separate
+-- table, so a restored snapshot answers the same). Unknown until the
+-- initializer is lowered; an initializer that cannot be typed is an error
+-- at that global.
+task v4_mir_module_init_global_ty(mir_id: int, name: word) -> word {
+    if name == "" { give back v4_ty_unknown }
+    pilot body_id = v4_mir_module_init_body(mir_id)
+    if body_id < 0 { give back v4_ty_unknown }
+    pilot place_id = 0
+    pilot place_count = v4_mir_body_place_count(mir_id, body_id)
+    repeat until place_id >= place_count {
+        if v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_global and v4_mir_place_text(mir_id, body_id, place_id) == name {
+            pilot place_ty = v4_mir_place_ty(mir_id, body_id, place_id)
+            if v4_ty_is_known(place_ty) { give back place_ty }
+        }
+        place_id += 1
+    }
+    give back v4_ty_unknown
 }
 
 task v4_mir_body_is_module_init(mir_id: int, body_id: int) -> bool {

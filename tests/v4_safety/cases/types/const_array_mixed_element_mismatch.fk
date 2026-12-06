@@ -1,0 +1,9 @@
+-- Each element is checked by its own type: constant typing merges [1, "x"]
+-- into a List<int>, but its second element is still a word.
+-- expect: reject ty
+-- error: constant initializer type mismatch
+
+fixed pilot BAD: [int; 2] = [1, "x"]
+task main() -> int {
+    give back 0
+}
