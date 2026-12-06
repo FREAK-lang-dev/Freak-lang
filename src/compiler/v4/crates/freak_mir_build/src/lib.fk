@@ -7936,6 +7936,34 @@ task v4_mir_try_lower_anime_postfix(mir_id: int, body_id: int, stream_id: int, f
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, expr_text, v4_mir_bin_mul, operand_id, again, expr_span, ty)
 }
 
+-- V3.5 read PLUS ULTRA, FINAL FORM and TSUNDERE as prefix operators. The
+-- bible puts PLUS ULTRA between two operands and the other two after one, so
+-- a V3.5 prefix spelling gets a diagnostic that names the V4 spelling.
+task v4_mir_try_refuse_anime_prefix(mir_id: int, body_id: int, stream_id: int, first: int, last: int, expr_span: word) -> int {
+    if first >= last { give back 0 - 1 }
+    pilot op = ""
+    pilot op_end = first
+    if v4_lex_token_type(stream_id, first) == v4_tok_keyword and v4_lex_token_syntax_value(stream_id, first) == "TSUNDERE" {
+        op = "TSUNDERE"
+    } else if v4_mir_plus_ultra_end(stream_id, first) >= 0 {
+        op = "PLUS ULTRA"
+        op_end = v4_mir_plus_ultra_end(stream_id, first)
+    } else if v4_lex_token_type(stream_id, first) == v4_tok_ident and v4_lex_token_syntax_value(stream_id, first) == "FINAL" {
+        pilot form_at = v4_mir_next_nontrivia(stream_id, first + 1, last + 1)
+        if form_at <= last and v4_lex_token_type(stream_id, form_at) == v4_tok_ident and v4_lex_token_syntax_value(stream_id, form_at) == "FORM" and v4_mir_same_line(stream_id, first, form_at) {
+            op = "FINAL FORM"
+            op_end = form_at
+        }
+    }
+    if op == "" or op_end >= last { give back 0 - 1 }
+    if op == "PLUS ULTRA" {
+        v4_mir_add_type_error(mir_id, expr_span, "PLUS ULTRA goes between two operands, as in a PLUS ULTRA b", "the V3.5 prefix PLUS ULTRA x doubled x; write x * 2 for that")
+    } else {
+        v4_mir_add_type_error(mir_id, expr_span, op + " goes after its operand, as in x " + op, "move " + op + " after the operand")
+    }
+    give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, v4_mir_expr_text(stream_id, first, last + 1), "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
+}
+
 -- Bible 5.4: a build that uses FINAL FORM announces it, once per module.
 -- The bible's 5-second pause is not taken: builds and CI stay fast.
 pilot v4_mir_final_form_announced_for = 0 - 1
@@ -8095,6 +8123,8 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
 
     pilot anime_postfix = v4_mir_try_lower_anime_postfix(mir_id, body_id, stream_id, first, last, expr_span)
     if anime_postfix >= 0 { give back anime_postfix }
+    pilot anime_prefix = v4_mir_try_refuse_anime_prefix(mir_id, body_id, stream_id, first, last, expr_span)
+    if anime_prefix >= 0 { give back anime_prefix }
 
     if first_type == v4_tok_int and first == last {
         pilot literal_ty = v4_ty_int_literal_type(first_value, expected_ty)
