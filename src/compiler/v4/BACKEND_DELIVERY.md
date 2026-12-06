@@ -351,5 +351,22 @@ also checks that the route refuses text that does not parse, names another
 triple or does not verify, with the bridge's codes. First run on Linux
 x86-64: 58 examples the same at all three levels, 2 not compared
 (`c_abi_native.fk` and `c_widths_native.fk` call C that only `check_v4.py`
-builds), 36 s on 4 cores. Sanitized builds, the other hosts and wasm32
-(through `tests/v4_wasm_parity.py`) are still to come.
+builds), 36 s on 4 cores. Examples that `check_v4.py` builds with
+`--bootstrap-root` (the V3-shaped scripts in its parity blocker table) are
+compiled in bootstrap mode, by this gate and by `llvm_module_gate.py`.
+
+**Sanitized** (`--sanitize`, a second CI step): codegen emits no sanitizer
+attributes, and both Clang and AddressSanitizer's pass instrument only
+functions marked `sanitize_address` (Clang does not mark a `.ll` it is
+given). So the gate marks every function the module defines, Clang compiles
+that text with `-fsanitize=address`, and the bridge runs AddressSanitizer's
+module pass after its pipeline (`freak_lb_instrument`, the driver's `asan`
+argument), as Clang does at the end of its own. The runtime is built with
+`-fsanitize=address,undefined`; UBSan is a front-end check, so it covers the
+runtime's C and not the module. Leak checking is on. Any sanitizer report
+from either program fails the gate, as well as any difference. 2026-12-06,
+Linux x86-64: 60 the same at O0, O2 and O3 sanitized, 2 not compared, 59 s.
+Linking sanitized programs needs Clang's sanitizer runtimes
+(`libclang-rt-<major>-dev` on Debian and Ubuntu); the gate checks that first
+and says so. The other hosts and wasm32 (through `tests/v4_wasm_parity.py`)
+are still to come.
