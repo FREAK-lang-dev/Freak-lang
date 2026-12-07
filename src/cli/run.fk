@@ -154,14 +154,15 @@ task cli_run_file_sha256(path: word) -> word {
     -- A file unchanged since this process hashed it keeps its digest (the
     -- lookup, post-build and launch checks hash the same files).
     pilot canonical = cli_runtime_cache_canonical(path)
-    pilot mut stamp = ""
-    if canonical != "" {
-        stamp = cli_runtime_cache_stamp(canonical)
-        pilot known = cli_runtime_cache_memo_get(canonical, stamp)
-        if known != "" { give back known }
-    }
-    pilot digest = cli_run_file_sha256_fresh(path)
-    if canonical != "" { cli_runtime_cache_memo_put(canonical, stamp, digest) }
+    if canonical == "" { give back cli_run_file_sha256_fresh(path) }
+    pilot stamp = cli_runtime_cache_stamp(canonical)
+    pilot known = cli_runtime_cache_memo_get(canonical, stamp)
+    if known != "" { give back known }
+    -- Hash the file the stamp belongs to; a link retargeted meanwhile
+    -- would put another file's digest under this one's stamp.
+    pilot digest = cli_run_file_sha256_fresh(canonical)
+    if cli_runtime_cache_canonical(path) != canonical { give back "" }
+    cli_runtime_cache_memo_put(canonical, stamp, digest)
     give back digest
 }
 
