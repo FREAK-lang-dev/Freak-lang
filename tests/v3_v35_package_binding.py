@@ -321,6 +321,20 @@ def main() -> None:
                 raise RuntimeError(f'{backend} O{opt} unexpected output {executed.stdout!r}, expected {expected!r}')
             records.append({'case': 'external-diamond-private-shapes-scope-interpolation', 'backend': backend,
                             'opt': opt, 'output': executed.stdout.decode(), 'generated_sha256': hashlib.sha256(generated.read_bytes()).hexdigest()})
+    # A quoted `"as"` after a namespace alias is a string token. The token
+    # binder reads it by value, so the fast import scan must hand it over
+    # instead of ending the import at the quote and recording `right`.
+    quoted_app, _ = fixture(work / 'quoted-as-alias')
+    quoted_main = quoted_app / 'src/main.fk'
+    quoted_text = quoted_main.read_text()
+    if 'use right as rhs' not in quoted_text:
+        raise RuntimeError('positive fixture no longer imports right as rhs')
+    quoted_main.write_text(quoted_text.replace('use right as rhs', 'use right "as" rhs'))
+    result = run([str(probe), str(quoted_app), str(quoted_main), 'c', str(work / 'quoted-as-alias.c')], cwd=unrelated, env=env)
+    (work / 'quoted-as-alias.log').write_bytes(result.stdout + result.stderr)
+    if result.returncode or b'BINDING_OK units=5' not in result.stdout:
+        raise RuntimeError(f'quoted as alias did not bind rhs: {work / "quoted-as-alias.log"}')
+    records.append({'case': 'quoted-as-alias-uses-token-binder', 'backend': 'c', 'status': 'accepted'})
     # Declaration kinds must drive value, call, type and impl-owner binding.
     # Type/value aliases may share spelling without weakening value collisions.
     namespace_cases = {
