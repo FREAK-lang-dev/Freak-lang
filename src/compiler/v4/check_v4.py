@@ -20507,6 +20507,9 @@ NATIVE_ANIME_OPERATORS_EXPECTED = (
     "16\n15\n50\n0\n"
 )
 NATIVE_ANIME_OPERATORS_REJECTED = (
+    # Each FINAL FORM lowers its operand twice, so nesting is capped at 8.
+    ("tier4_anime_nesting_cap", "task main() {\n    pilot x = 1\n    say x" + " FINAL FORM" * 9 + "\n}\n",
+     "FINAL FORM nests more than 8 anime operators deep; each level reads its operand twice"),
     ("tier4_anime_mixed_types", "task main() {\n    pilot n = 3\n    pilot x = 2.0\n    say n NAKAMA x\n}\n",
      "NAKAMA needs two operands of the same type, got int and num"),
     ("tier4_anime_word_operand", "task main() {\n    say \"a\" FINAL FORM\n}\n",
