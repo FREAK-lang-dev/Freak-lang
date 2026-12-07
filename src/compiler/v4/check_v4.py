@@ -20350,6 +20350,7 @@ NATIVE_EVENTUALLY_EXPECTED = (
     "== returned words\nfirst!\nparam was hi!\nhi!\n== emitted twice\nmissing file\nfell through\nmissing file\n"
     "== eventually if\nmission\nretreat\nmission\nmission complete\n"
     "== void return\nvoid value\nvoid close\n"
+    "== returned fields\nclosing Meiya\nMeiya\n"
 )
 NATIVE_EVENTUALLY_REJECTED = (
     ("tier4_eventually_give_back", "task f() -> int {\n    eventually {\n        give back 1\n    }\n    give back 0\n}\ntask main() { say f() }\n",

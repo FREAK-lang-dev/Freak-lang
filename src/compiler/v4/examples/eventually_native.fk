@@ -175,4 +175,20 @@ task main() {
     conditional(false)
     say "== void return"
     void_return()
+    say "== returned fields"
+    say field_name()
+}
+
+-- A word field given back stays readable in the eventually body: the
+-- returned value is a copy.
+shape Record {
+    name: word
+}
+
+task field_name() -> word {
+    pilot record = Record { name: "Meiya" }
+    eventually {
+        say "closing " + record.name
+    }
+    give back record.name
 }

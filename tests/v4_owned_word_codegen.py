@@ -62,7 +62,8 @@ EXPECTED = {
                              "== nested\nnested body\nouter defer body\ndefer inside defer\n== lexical names\ninner x 2\nouter x 1\n"
                              "== returned words\nfirst!\nparam was hi!\nhi!\n== emitted twice\nmissing file\nfell through\nmissing file\n"
                              "== eventually if\nmission\nretreat\nmission\nmission complete\n"
-                             "== void return\nvoid value\nvoid close\n"),
+                             "== void return\nvoid value\nvoid close\n"
+                             "== returned fields\nclosing Meiya\nMeiya\n"),
     "isekai_native.fk": "reborn with 9999\nthe old world fades\n9999\nsystem administrator\n10\n14\n",
     "foreshadow_native.fk": "the sword waits: type-94\nthe culprit wore red\n4\n",
     "c_words_native.fk": ("count_l=3\ngreeting=hello world\nlengths=11006\nscalars=5\nlead_bytes=1\nbyte_3=195\nnul_len=3\n"
