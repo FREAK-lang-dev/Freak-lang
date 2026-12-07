@@ -12,6 +12,7 @@ extern task freak_lb35_error(session: int) -> word
 extern task freak_lb35_struct_begin(session: int, name: word) -> int
 extern task freak_lb35_function(session: int, name: word, fn_type: int, linkage: int) -> int
 extern task freak_lb35_global_bytes(session: int, name: word, bytes: word, linkage: int) -> int
+extern task freak_lb35_global_cstring(session: int, name: word, text: word, linkage: int) -> int
 extern task freak_lb35_block(session: int, function: int, name: word) -> int
 extern task freak_lb35_attribute(session: int, function: int, index: int, name: word) -> int
 extern task freak_lb35_emit(session: int, format: int, path: word) -> int
@@ -324,10 +325,13 @@ task probe_run() -> void {
     pilot second = probe_need(s, "load b", freak_lb_load(s, i64, probe_need(s, "gep b", freak_lb_field_ptr(s, pair, p, 1))))
     probe_need(s, "ret", freak_lb_ret(s, probe_need(s, "add", freak_lb_binary(s, LB_ADD, first, second))))
 
-    -- probe_hello() calls the C library's puts on a private string.
+    -- probe_hello() calls the C library's puts on a private string. The
+    -- bridge stores exactly the bytes it is given, so the global must carry
+    -- the C string's NUL (Mach-O packs strings back to back; ELF padding hid
+    -- its absence), which the adapter's cstring entry point appends.
     pilot puts_type = probe_fn_type1(s, i32, ptr)
     pilot puts_fn = probe_need(s, "puts", freak_lb35_function(s, "puts", puts_type, LB_EXTERNAL))
-    pilot greeting = probe_need(s, "global", freak_lb35_global_bytes(s, ".str.probe", "hello from the LLVM bridge", LB_PRIVATE))
+    pilot greeting = probe_need(s, "global", freak_lb35_global_cstring(s, ".str.probe", "hello from the LLVM bridge", LB_PRIVATE))
     probe_need(s, "fn type", freak_lb_fn_type_begin(s, i64))
     pilot hello_type = probe_need(s, "fn type end", freak_lb_fn_type_end(s, 0))
     pilot hello_fn = probe_need(s, "hello function", freak_lb35_function(s, "probe_hello", hello_type, LB_EXTERNAL))
