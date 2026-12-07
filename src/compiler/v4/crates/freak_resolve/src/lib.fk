@@ -766,6 +766,9 @@ task v4_resolve_check_package_import(resolve_id: int, hir_id: int, span: word, i
         pilot bound_as = v4_resolve_selection_alias(entry)
         if bound_as == "" { bound_as = public }
         pilot row = v4_module_export_row(offset, public)
+        -- A task of the importing module under the bound name (private ones
+        -- are module-scoped, so a plain lookup misses them).
+        pilot local_clash = v4_resolve_module_item_symbol(resolve_id, hir_id, v4_module_at_offset(offset), bound_as)
         if row >= 0 {
             pilot target = v4_module_export_target(row)
             pilot symbol_name = v4_module_export_symbol(row)
@@ -779,11 +782,15 @@ task v4_resolve_check_package_import(resolve_id: int, hir_id: int, span: word, i
                 } else if bound_as != symbol_name {
                     if v4_resolve_symbol_kind(resolve_id, symbol) != v4_hir_task {
                         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "import aliases are not supported for this item by V4 yet", "only tasks can be imported under another name so far; import '" + symbol_name + "' by its own name"))
-                    } else if v4_resolve_lookup_any(resolve_id, bound_as) >= 0 {
+                    } else if v4_resolve_lookup_any(resolve_id, bound_as) >= 0 or local_clash >= 0 {
                         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", bound_as))
                     } else {
                         v4_resolve_add_symbol(resolve_id, bound_as, v4_hir_task, v4_resolve_symbol_def(resolve_id, symbol), hir_item)
                     }
+                } else if local_clash >= 0 and local_clash != symbol {
+                    -- Scope binding keeps the module's own task, so the
+                    -- import would be silently unused (as for modules).
+                    v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "imported name is declared by this module too", "'" + bound_as + "' is declared in " + v4_module_display(v4_module_at_offset(offset)) + " and selected from package " + v4_package_alias(v4_module_package(target)) + "; import it under another name with as"))
                 }
             }
         }
