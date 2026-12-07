@@ -1,0 +1,12 @@
+-- An interpolation root names an item like any other name: vault's private
+-- constant stays out of reach inside "{...}" too.
+-- bible: 1.13
+-- expect: reject resolve
+-- error: name of another module is not imported|'vault_code' is private to mods::vault
+
+use mods::vault::{vault_open}
+
+task main() -> int {
+    say "{vault_code}"
+    give back vault_open()
+}
