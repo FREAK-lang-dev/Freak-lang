@@ -20962,15 +20962,19 @@ NATIVE_PACKAGES_REJECTED = (
 # refusal reason). The entry's hangar.toml is found from its directory
 # upward. "diamond": left and right both depend on
 # ../common, which loads once; the manifest uses # comments, a literal
-# string path and a multiline description holding a decoy [modules] row.
+# string path and a multiline description holding an escaped \""" and a
+# decoy [dependencies] row.
 # "alias_clash": the entry and its dependency both name a dependency
 # "shared", two different packages that each declare module m with tasks
-# g and f. "file_import": an installed package's source is not a project
+# g and f.
+# "alias_suffix": the entry depends on a package called shared_3 and on
+# a shared whose own shared dependency needs a suffix past shared_3.
+# "file_import": an installed package's source is not a project
 # module, even when the entry's directory holds hangar_modules/. "manifest_module":
 # nor is it reachable through a [modules] row of the project.
 NATIVE_PACKAGES_TREES = (
     ("tier4_packages_diamond", "app/src/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\n[modules]\nreport = "wrong.fk"\n"""\n\n'
+        "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
                            '[modules] # none\n[dependencies]\nleft = { path = \'../left\' }\nright = { path = "../right" } # right side\n',
         "app/src/main.fk": "use left::{lf}\nuse right::{rf}\ntask main() -> int {\n    give back lf() + rf()\n}\n",
         "left/hangar.toml": '[project]\nname = "left"\n[modules]\nleft_m = "src/left_m.fk"\n[dependencies]\ncommon = { path = "../common" }\n[exports]\nlf = "left_m::lf"\n',
@@ -20988,6 +20992,16 @@ NATIVE_PACKAGES_TREES = (
         "s2/hangar.toml": '[project]\nname = "s2"\n[modules]\nm = "src/m.fk"\n[exports]\ng = "m::g"\n',
         "s2/src/m.fk": "launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 5\n}\n",
     }, 15),
+    ("tier4_packages_alias_suffix", "app/src/main.fk", {
+        'app/hangar.toml': '[project]\nname = "app"\n[dependencies]\nshared_3 = { path = "../a" }\nshared = { path = "../b" }\n',
+        'app/src/main.fk': 'use shared_3::{g}\nuse shared::{g as g2}\ntask main() -> int {\n    give back g() + g2()\n}\n',
+        'a/hangar.toml': '[project]\nname = "a"\n[modules]\nm = "src/m.fk"\n[exports]\ng = "m::g"\n',
+        'a/src/m.fk': 'launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 1\n}\n',
+        'b/hangar.toml': '[project]\nname = "b"\n[modules]\nm = "src/m.fk"\n[dependencies]\nshared = { path = "../c" }\n[exports]\ng = "m::g"\n',
+        'b/src/m.fk': 'use shared::{g as inner}\nlaunch task g() -> int {\n    give back inner() + f()\n}\ntask f() -> int {\n    give back 10\n}\n',
+        'c/hangar.toml': '[project]\nname = "c"\n[modules]\nm = "src/m.fk"\n[exports]\ng = "m::g"\n',
+        'c/src/m.fk': 'launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 100\n}\n',
+    }, 111),
     ("tier4_packages_file_import", "app/main.fk", {
         "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\nstars = "^1.0"\n',
         "app/main.fk": "use hangar_modules::stars::src::stars::{hidden}\ntask main() -> int {\n    give back hidden()\n}\n",
