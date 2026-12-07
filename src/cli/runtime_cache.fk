@@ -744,6 +744,21 @@ task cli_runtime_cache_note_shadows(header: word) -> void {
         cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
         index += 1
     }
+    -- A header that was absent when the proof ran (one an __has_include
+    -- tested and fell back from) leaves no line in the .d file. Watching
+    -- every search folder, and each subfolder on the way to a header the
+    -- proof used, catches one appearing anywhere on the list.
+    index = 0
+    repeat until index >= cli_runtime_cache_search.length() {
+        pilot folder = cli_runtime_cache_search[index]
+        cli_run_tools_record(folder)
+        pilot mut at = 0
+        repeat until at >= name.length() {
+            if name.char_at(at) == "/" { cli_run_tools_record(folder + "/" + name.substring(0, at)) }
+            at += 1
+        }
+        index += 1
+    }
 }
 
 task cli_runtime_cache_preprocess(executable: word, source: word, stage: int, stem: word, runtime_dir: word, opt: word, lto: word, cross: word, ui: bool) -> bool {
