@@ -63,19 +63,19 @@ task cli_runtime_cache_release() -> void {
 -- Toolchain support images (clang and its ~220 MB of shared libraries on
 -- Linux) are hashed at every freshness checkpoint, four times per
 -- `freak run`. Within one CLI process a digest is reused while the file's
--- size and modified time are what they were before it was hashed; any
--- change hashes it again. Nothing is kept between processes.
+-- size, modified time and change time are what they were before it was
+-- hashed; any change hashes it again. Nothing is kept between processes.
 pilot mut cli_runtime_cache_memo_paths: List<word> = []
 pilot mut cli_runtime_cache_memo_stamps: List<word> = []
 pilot mut cli_runtime_cache_memo_digests: List<word> = []
 
--- "size:modified-ms" of a regular file, "" when it can't be read.
+-- "size:modified-ms:changed-ms" of a regular file, "" when it can't be read.
 task cli_runtime_cache_stamp(path: word) -> word {
     cli_run_tools_note(path)
     pilot info = fs::stat_checked(path)
     pilot stamp = ""
     if fs::result_ok(info) and fs::result_kind(info) == 1 {
-        stamp = word_from_int(fs::result_size(info)) + ":" + word_from_int(fs::result_modified_ms(info))
+        stamp = word_from_int(fs::result_size(info)) + ":" + word_from_int(fs::result_modified_ms(info)) + ":" + word_from_int(fs::result_changed_ms(info))
     }
     fs::result_release(info)
     give back stamp
@@ -99,13 +99,22 @@ task cli_runtime_cache_memo_get(path: word, stamp: word) -> word {
 -- (git calls this "racily clean"); a file that recent is read again.
 fixed pilot CLI_RUNTIME_CACHE_SETTLE_MS = 2000
 
--- True when the stamp's last field, a modified time in ms, is settled.
+-- True when the stamp's last two fields, the modified and the status change
+-- (ctime) times in ms, are both settled. The change time is what makes a
+-- stamp trustworthy: a rewrite can put the old modified time back, but not
+-- the old change time. A platform that can't tell (-1) never settles.
 task cli_runtime_cache_stamp_settled(stamp: word) -> bool {
     pilot mut index = stamp.length() - 1
     repeat until index < 0 or stamp.char_at(index) == ":" { index -= 1 }
     if index < 0 { give back false }
-    pilot modified = word_to_int(stamp.substring(index + 1, stamp.length() - index - 1))
-    give back time::now_ms() - modified >= CLI_RUNTIME_CACHE_SETTLE_MS
+    pilot changed = word_to_int(stamp.substring(index + 1, stamp.length() - index - 1))
+    pilot mut start = index - 1
+    repeat until start < 0 or stamp.char_at(start) == ":" { start -= 1 }
+    if start < 0 { give back false }
+    pilot modified = word_to_int(stamp.substring(start + 1, index - start - 1))
+    if changed < 0 { give back false }
+    pilot now = time::now_ms()
+    give back now - modified >= CLI_RUNTIME_CACHE_SETTLE_MS and now - changed >= CLI_RUNTIME_CACHE_SETTLE_MS
 }
 
 -- stamp must be taken before the file was hashed.

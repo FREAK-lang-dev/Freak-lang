@@ -240,13 +240,13 @@ task cli_run_tools_note(path: word) -> void {
     if canonical != "" and canonical != path { cli_run_tools_note_one(canonical) }
 }
 
--- type:size:modified_ms without following links; "missing" for a path
+-- type:size:modified_ms:changed_ms without following links; "missing" for a path
 -- that is known not to exist; "" when it can't be told.
 task cli_run_tools_stamp(path: word) -> word {
     pilot info = fs::stat_checked(path)
     pilot mut stamp = ""
     if fs::result_ok(info) {
-        stamp = word_from_int(fs::result_kind(info)) + ":" + word_from_int(fs::result_size(info)) + ":" + word_from_int(fs::result_modified_ms(info))
+        stamp = word_from_int(fs::result_kind(info)) + ":" + word_from_int(fs::result_size(info)) + ":" + word_from_int(fs::result_modified_ms(info)) + ":" + word_from_int(fs::result_changed_ms(info))
     } else if fs::result_missing(info) {
         stamp = "missing"
     }
