@@ -53,9 +53,10 @@ def main() -> int:
         include_path = root / "include-entry"
         include_path.mkdir()
         # existing subfolders: one like a system include folder's sys/, and
-        # one only an __has_include in the shadow header below names
+        # ones only an __has_include in the shadow header below names
         (include_path / "sys").mkdir()
         (include_path / "feature").mkdir()
+        (include_path / "remark").mkdir()
         hello = root / "hello.fk"
         hello.write_text('say "facts"\n', encoding="utf-8")
         env = os.environ.copy()
@@ -143,7 +144,12 @@ def main() -> int:
             # A header appearing in a search folder before the one it came
             # from would be included instead: prove again.
             settles("settled after PATH change")
-            (include_path / "stdio.h").write_text("#if __has_include(<feature/optional.h>)\n#endif\n#include_next <stdio.h>\n", encoding="utf-8")
+            (include_path / "stdio.h").write_text(
+                "#if __has_include(<feature/optional.h>)\n#endif\n"
+                "#if __has_include /* a comment */ (<remark/commented.h>)\n#endif\n"
+                "#include_next <stdio.h>\n",
+                encoding="utf-8",
+            )
             shadowed = run("header shadow")
             assert proved_live(shadowed), phase_names(shadowed)
             print("a header shadowing one the proof used is proved again: OK")
@@ -164,6 +170,13 @@ def main() -> int:
             optional = run("optional header appeared")
             assert proved_live(optional), phase_names(optional)
             print("a header an __has_include tested for appearing is proved again: OK")
+
+            # A comment between __has_include and its "(" is still one test.
+            settles("settled after optional header")
+            (include_path / "remark" / "commented.h").write_text("/* commented */\n", encoding="utf-8")
+            commented = run("commented test's header appeared")
+            assert proved_live(commented), phase_names(commented)
+            print("a header a commented __has_include tested for appearing is proved again: OK")
 
         if sys.platform.startswith("linux"):
             # A library folder reached through a link: a library added to the
