@@ -1385,8 +1385,9 @@ task v4_module_graph_unit_module(unit: int, module_name: word, file: word, span:
 }
 
 -- Does `path` lie inside another package than `unit`: any loaded package,
--- or any path dependency reachable from a loaded manifest's (loaded or
--- not: the manifests are scanned for the closure)?
+-- or any dependency (path or hangar_modules install) reachable from a
+-- loaded manifest's, loaded or not: the manifests are scanned for the
+-- closure.
 -- The most specific root wins, so an app at /work/app that depends on a
 -- package rooted at /work keeps its own files. Such a file is that
 -- package's, reached only through the dependency and [exports]. Outside
@@ -1410,25 +1411,19 @@ task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
         package += 1
     }
     pilot declared = ""
-    pilot idx = 0
-    repeat until idx >= array_len(v4_module_graph_manifest_keys) {
-        pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
-        pilot mark = v4_module_graph_index_of(key, "#")
-        if mark > 0 and key.ends_with(".path") and v4_slice(key, mark, key.length()).starts_with("#dependencies.") {
-            pilot declarer = word_to_int(v4_slice(key, 0, mark))
-            pilot dep_path: word = array_get(v4_module_graph_manifest_values, idx)
-            declared = declared + v4_module_graph_normalize(v4_package_root(declarer) + "/" + dep_path) + "\n"
-        }
-        idx += 1
+    package = 0
+    repeat until package >= v4_package_count() {
+        declared = declared + v4_module_graph_declared_roots(package, v4_package_root(package))
+        package += 1
     }
     v4_module_graph_scan_closure(declared)
     pilot rest = v4_slice(v4_module_graph_closure_roots, 1, v4_module_graph_closure_roots.length())
     repeat until rest == "" {
         pilot cut = v4_module_graph_index_of(rest, "\n")
-        pilot root = v4_slice(rest, 0, cut)
+        pilot closure_root = v4_slice(rest, 0, cut)
         rest = v4_slice(rest, cut + 1, rest.length())
-        if root != own and root.length() > best_len and path.starts_with(root + "/") {
-            best_len = root.length()
+        if closure_root != own and closure_root.length() > best_len and path.starts_with(closure_root + "/") {
+            best_len = closure_root.length()
             best_own = false
         }
     }
@@ -1437,7 +1432,7 @@ task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
     give back v4_module_graph_under_installs(path)
 }
 
--- Add the `pending` roots (one per line) and every path dependency their
+-- Add the `pending` roots (one per line) and every dependency their
 -- hangar.toml files reach to v4_module_graph_closure_roots. Manifests are
 -- read into a scratch fact table, so no package is registered here
 -- (registration order picks scope aliases).
@@ -1460,15 +1455,7 @@ task v4_module_graph_scan_closure(pending_roots: word) -> void {
                 v4_module_graph_manifest_keys = array_new()
                 v4_module_graph_manifest_values = array_new()
                 v4_module_graph_load_manifest(0, v4_module_graph_read_text)
-                pilot idx = 0
-                repeat until idx >= array_len(v4_module_graph_manifest_keys) {
-                    pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
-                    if key.starts_with("0#dependencies.") and key.ends_with(".path") {
-                        pilot dep_path: word = array_get(v4_module_graph_manifest_values, idx)
-                        pending = pending + v4_module_graph_normalize(root + "/" + dep_path) + "\n"
-                    }
-                    idx += 1
-                }
+                pending = pending + v4_module_graph_declared_roots(0, root)
                 array_release(v4_module_graph_manifest_keys)
                 array_release(v4_module_graph_manifest_values)
                 v4_module_graph_manifest_keys = saved_keys
@@ -1478,6 +1465,36 @@ task v4_module_graph_scan_closure(pending_roots: word) -> void {
         }
     }
     v4_module_graph_read_text = saved_text
+}
+
+-- The roots of every dependency `unit`'s facts declare, one per line: a
+-- path dependency from `base` (that manifest's directory), any other one
+-- as the project's hangar_modules/<name> install (as
+-- v4_module_graph_dependency resolves them).
+task v4_module_graph_declared_roots(unit: int, base: word) -> word {
+    pilot prefix = word_from_int(unit) + "#dependencies."
+    pilot seen = "\n"
+    pilot out = ""
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_graph_manifest_keys) {
+        pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
+        if key.starts_with(prefix) {
+            pilot name = v4_slice(key, prefix.length(), key.length())
+            pilot dot = v4_module_graph_index_of(name, ".")
+            if dot >= 0 { name = v4_slice(name, 0, dot) }
+            if not seen.contains("\n" + name + "\n") {
+                seen = seen + name + "\n"
+                pilot dep_path = v4_module_graph_fact(unit, "dependencies." + name + ".path")
+                if dep_path != "" {
+                    out = out + v4_module_graph_normalize(base + "/" + dep_path) + "\n"
+                } else {
+                    out = out + v4_module_graph_normalize(v4_package_root(0) + "/hangar_modules/" + name) + "\n"
+                }
+            }
+        }
+        idx += 1
+    }
+    give back out
 }
 
 task v4_module_graph_under_installs(path: word) -> bool {
