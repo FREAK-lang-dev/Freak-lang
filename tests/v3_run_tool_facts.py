@@ -5,8 +5,9 @@
   cache hit reuses it: no toolchain probe runs.
 - A damaged facts file, FREAK_RUN_TOOL_FACTS=off, or a change in a folder
   the proof searched (a clang in an earlier PATH entry, a header in an
-  earlier include folder) makes the run prove the toolchain live again; the
-  program still runs from its cache.
+  earlier include folder or new on the search list, a library behind a
+  linked LD_LIBRARY_PATH folder) makes the run prove the toolchain live
+  again; the program still runs from its cache.
 
 Usage: v3_run_tool_facts.py FREAK  (run from the repository root, like the
 other CLI checks, so the CLI finds its runtime and std).
@@ -51,6 +52,8 @@ def main() -> int:
         extra_path.mkdir()
         include_path = root / "include-entry"
         include_path.mkdir()
+        # an existing subfolder, like a system include folder's sys/
+        (include_path / "sys").mkdir()
         hello = root / "hello.fk"
         hello.write_text('say "facts"\n', encoding="utf-8")
         env = os.environ.copy()
@@ -107,33 +110,65 @@ def main() -> int:
         time.sleep(SETTLE_SECONDS)
         settled = run("settled again")
         assert not proved_live(settled), phase_names(settled)
-        # The PATH case needs clang chosen by a PATH search, which then
-        # looks in extra_path first; an absolute FREAK_CLANG (or llvm-mingw
-        # picked by path) searches nothing.
-        selector = env.get("FREAK_CLANG", "")
+        def settles(label: str, extra: dict = None) -> None:
+            # wait out the 2 s guard; the next run keeps facts, the one after uses them
+            time.sleep(SETTLE_SECONDS)
+            run(label + " (keeps facts)", extra)
+            report = run(label, extra)
+            assert not proved_live(report), phase_names(report)
+
+        # The PATH case needs clang chosen by a PATH search, which then looks
+        # in extra_path first. Left alone, freak may pick an absolute clang
+        # (FREAK_CLANG, llvm-mingw) that searches nothing, so this setup names
+        # clang bare: the selector is resolved through PATH on every OS.
         clang = shutil.which("clang", path=env["PATH"])
-        if "/" in selector or "\\" in selector or clang is None:
-            print("PATH case skipped: clang is not chosen by a PATH search here")
+        if clang is None:
+            print("PATH case skipped: no clang on PATH")
         else:
+            by_path = {"FREAK_CLANG": "clang"}
+            settles("settled with clang from PATH", by_path)
             if os.name == "nt":
                 # no symlink rights to shadow clang; any new file counts
                 (extra_path / "unrelated-tool").write_text("not clang\n", encoding="utf-8")
             else:
                 # a clang earlier in PATH than the one the facts proved
                 (extra_path / "clang").symlink_to(Path(clang).resolve())
-            changed = run("PATH entry changed")
+            changed = run("PATH entry changed", by_path)
             assert proved_live(changed), phase_names(changed)
             print("a new clang in an earlier PATH folder is proved again: OK")
 
         if os.name != "nt":
             # A header appearing in a search folder before the one it came
             # from would be included instead: prove again.
-            time.sleep(SETTLE_SECONDS)
-            assert not proved_live(run("settled after PATH change"))
+            settles("settled after PATH change")
             (include_path / "stdio.h").write_text("#include_next <stdio.h>\n", encoding="utf-8")
             shadowed = run("header shadow")
             assert proved_live(shadowed), phase_names(shadowed)
             print("a header shadowing one the proof used is proved again: OK")
+
+            # A header the proof never read (an __has_include that fell
+            # back) leaves no .d line; one appearing on the search list must
+            # still prove again.
+            settles("settled after header shadow")
+            (include_path / "sys" / "freak_tool_facts_new.h").write_text("/* new */\n", encoding="utf-8")
+            appeared = run("new header")
+            assert proved_live(appeared), phase_names(appeared)
+            print("a header appearing on the search list is proved again: OK")
+
+        if sys.platform.startswith("linux"):
+            # A library folder reached through a link: a library added to the
+            # target changes what the linker finds while the link's own
+            # stamp stays put.
+            libs = root / "libs"
+            libs.mkdir()
+            linked = root / "libs-link"
+            linked.symlink_to(libs, target_is_directory=True)
+            by_link = {"LD_LIBRARY_PATH": str(linked)}
+            settles("settled with a linked library folder", by_link)
+            (libs / "libfreak_tool_facts.so").write_bytes(b"")
+            relinked = run("library added behind a link", by_link)
+            assert proved_live(relinked), phase_names(relinked)
+            print("a library added behind a linked LD_LIBRARY_PATH folder is proved again: OK")
     return 0
 
 
