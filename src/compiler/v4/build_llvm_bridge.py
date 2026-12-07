@@ -85,14 +85,24 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+# The trimmed tree's layout version, recorded in the stamp next to the
+# archive's checksum: bump it whenever kept_member keeps something new, so a
+# cached tree trimmed by the older rule is extracted again.
+TRIM_VERSION = "trim-2"
+
+
 def kept_member(name: str) -> bool:
-    """Headers, llvm-config and static libraries; nothing else is extracted."""
+    """Headers, llvm-config, static libraries and, on macOS, libLTO; nothing
+    else is extracted."""
     parts = name.split("/", 1)
     if len(parts) != 2:
         return False
     rest = parts[1]
     return (rest.startswith("include/llvm-c/") or rest.startswith("include/llvm/Config/")
             or rest in ("bin/llvm-config", "bin/llvm-config.exe")
+            # The macOS release libraries are LTO bitcode, which Apple's ld
+            # reads only through the matching libLTO (as tools/irbuilder_cli.py).
+            or rest == "lib/libLTO.dylib"
             or (rest.startswith("lib/libLLVM") and rest.endswith(".a")))
 
 
@@ -104,7 +114,8 @@ def fetch_llvm(work: Path) -> Path:
     asset, expected = assets[key]
     root = work / f"llvm-{version}-{key}"
     stamp = root / ".freak-llvm-sha256"
-    if stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == expected:
+    stamped = f"{expected} {TRIM_VERSION}"
+    if stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == stamped:
         return root
     work.mkdir(parents=True, exist_ok=True)
     archive = work / asset
@@ -137,7 +148,7 @@ def fetch_llvm(work: Path) -> Path:
                 shutil.copyfileobj(data, out, 1 << 20)
             if relative.parts[0] == "bin":
                 target.chmod(0o755)
-    stamp.write_text(expected + "\n", encoding="utf-8")
+    stamp.write_text(stamped + "\n", encoding="utf-8")
     return root
 
 
@@ -149,10 +160,13 @@ def llvm_config(root: Path, *arguments: str) -> list[str]:
     return result.stdout.split()
 
 
-def system_libraries() -> list[str]:
+def system_libraries(root: Path) -> list[str]:
     """What LLVM's static libraries need from the system, by host."""
     if sys.platform == "darwin":
-        return ["-lz", "-lc++"]
+        lto = root / "lib" / "libLTO.dylib"
+        if not lto.is_file():
+            raise RuntimeError(f"{lto} is missing; fetch the pinned LLVM again")
+        return ["-lz", "-lc++", f"-Wl,-lto_library,{lto}"]
     if sys.platform == "win32":
         return ["-lpsapi", "-lshell32", "-lole32", "-luuid", "-ladvapi32", "-lntdll", "-lws2_32", "-lstdc++"]
     libraries = ["-lrt", "-ldl", "-lpthread", "-lm", "-lz", "-lstdc++"]
@@ -165,6 +179,11 @@ def system_libraries() -> list[str]:
     return [*libraries, "-lzstd"]
 
 
+def link_libraries(root: Path) -> tuple[str, ...]:
+    """LLVM's static libraries for the bridge's components, then the system's."""
+    return (*llvm_config(root, "--libfiles", *COMPONENTS, "--link-static"), *system_libraries(root))
+
+
 def check_llvm_version(root: Path) -> None:
     version, _, _ = read_lock()
     actual = llvm_config(root, "--version")
@@ -175,7 +194,7 @@ def check_llvm_version(root: Path) -> None:
 def build(clang: str, root: Path, output: Path, opt: int) -> Path:
     check_llvm_version(root)
     include = llvm_config(root, "--includedir")[0]
-    libraries = (*llvm_config(root, "--libfiles", *COMPONENTS, "--link-static"), *system_libraries())
+    libraries = link_libraries(root)
     major = read_lock()[0].split(".")[0]
     built = v35_seed.build_tool(
         clang, PROBE, "llvm_bridge_probe", opt=opt,
@@ -314,7 +333,7 @@ def build_v4_probe(clang: str, root: Path, output: Path) -> Path:
 
     check_llvm_version(root)
     include = llvm_config(root, "--includedir")[0]
-    libraries = (*llvm_config(root, "--libfiles", *COMPONENTS, "--link-static"), *system_libraries())
+    libraries = link_libraries(root)
     major = read_lock()[0].split(".")[0]
     output.parent.mkdir(parents=True, exist_ok=True)
     module = output.with_suffix(".ll")
@@ -390,7 +409,7 @@ def build_text_driver(clang: str, root: Path, output: Path) -> Path:
     if output.exists() and all(path.stat().st_mtime <= output.stat().st_mtime for path in inputs):
         return output
     include = llvm_config(root, "--includedir")[0]
-    libraries = (*llvm_config(root, "--libfiles", *COMPONENTS, "--link-static"), *system_libraries())
+    libraries = link_libraries(root)
     major = read_lock()[0].split(".")[0]
     output.parent.mkdir(parents=True, exist_ok=True)
     built = checks.run_with_heartbeat(
