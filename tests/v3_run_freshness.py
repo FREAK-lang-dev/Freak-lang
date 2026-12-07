@@ -151,7 +151,7 @@ def check_installer_contracts(repo: Path) -> None:
     for needle in (
         "pilot target = cli_runtime_cache_canonical(path)",
         "if fs::result_ok(info) and fs::result_kind(info) == 1 {",
-        "found = (mode / 64) % 2 == 1 or (mode / 8) % 2 == 1 or mode % 2 == 1",
+        "found = fs::result_executable(info) == 1",
     ):
         assert needle in executable_check, f"PATH candidate check missing {needle}"
     for needle in (
