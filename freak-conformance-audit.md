@@ -1114,8 +1114,8 @@ gates. Full category routing and `--voice` remain V4.
 
 **Section verdict: 📖 entire section tagged V4. The IDE-grade tolerant parser, incremental parsing, and node IDs are V4 work.**
 
-| Contract | Status | Verdict |
-|---|---|---|
+| Contract | Status | Verdict | Notes |
+|---|---|---|---|
 | Panic infrastructure (PanicInfo, unwind, panic=abort) | ❌ | 📖 V4 |
 | `std::panic::catch` | ❌ | 📖 V4 |
 | Tolerant parsing → ErrorNode/IncompleteNode | ❌ | 📖 V4 |
