@@ -20965,7 +20965,8 @@ NATIVE_PACKAGES_REJECTED = (
 # upward. "diamond": left and right both depend on
 # ../common, which loads once; the manifest uses # comments, a literal
 # string path and a multiline description holding an escaped \""" and a
-# decoy [dependencies] row.
+# decoy [dependencies] row, then a one-line triple-quoted summary
+# holding a quote and a #.
 # "alias_clash": the entry and its dependency both name a dependency
 # "shared", two different packages that each declare module m with tasks
 # g and f.
@@ -20981,7 +20982,7 @@ NATIVE_PACKAGES_REJECTED = (
 NATIVE_PACKAGES_TREES = (
     ("tier4_packages_diamond", "app/src/main.fk", {
         "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
-                           '[modules] # none\n[dependencies]\nleft = { path = \'../left\' }\nright = { path = "../right" } # right side\n',
+                           'summary = \"\"\"one \" # not a comment\"\"\"\n[modules] # none\n[dependencies]\nleft = { path = \'../left\' }\nright = { path = "../right" } # right side\n',
         "app/src/main.fk": "use left::{lf}\nuse right::{rf}\ntask main() -> int {\n    give back lf() + rf()\n}\n",
         "left/hangar.toml": '[project]\nname = "left"\n[modules]\nleft_m = "src/left_m.fk"\n[dependencies]\ncommon = { path = "../common" }\n[exports]\nlf = "left_m::lf"\n',
         "left/src/left_m.fk": "use common::{f}\nlaunch task lf() -> int {\n    give back f()\n}\n",
