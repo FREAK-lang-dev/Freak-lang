@@ -15,6 +15,16 @@
 #include <llvm-c/TargetMachine.h>
 #include <llvm-c/Transforms/PassBuilder.h>
 
+#ifdef FREAK_LB_DYNAMIC
+/* Windows: the LLVM release ships the C API as LLVM-C.dll only (its static
+   libraries are MSVC objects), so build_llvm_bridge.py generates pointers
+   for every LLVM call below and binds them on first use. */
+#include "freak_lb_llvm_dynamic.h"
+#endif
+#ifndef FREAK_LB_LLVM_DLL
+#define FREAK_LB_LLVM_DLL "LLVM-C.dll"
+#endif
+
 #ifndef FREAK_LB_LLVM_MAJOR
 #define FREAK_LB_LLVM_MAJOR 0
 #endif
@@ -64,8 +74,12 @@ static void lb_fatal(const char* reason) {
     fflush(stderr);
 }
 
-static void lb_init(void) {
-    if (initialised) return;
+/* 1 once LLVM is ready; 0 when LLVM-C.dll could not be bound. */
+static int lb_init(void) {
+    if (initialised) return initialised > 0;
+#ifdef FREAK_LB_DYNAMIC
+    if (!freak_lb_dynamic_bind(FREAK_LB_LLVM_DLL)) { initialised = -1; return 0; }
+#endif
     initialised = 1;
     /* The release targets (x86-64 and AArch64) and wasm32 (Web lane), so a
        tool links just those three code generators. */
@@ -82,6 +96,7 @@ static void lb_init(void) {
     LLVMInitializeWebAssemblyTargetMC();
     LLVMInitializeWebAssemblyAsmPrinter();
     LLVMInstallFatalErrorHandler(lb_fatal);
+    return 1;
 }
 
 static int64_t fail(lb_session* s, int64_t code, const char* message, const char* detail) {
@@ -183,12 +198,13 @@ static int64_t grow(lb_session* s, void** items, size_t* capacity, size_t count,
 
 int64_t freak_lb_llvm_major(void) {
     unsigned major = 0, minor = 0, patch = 0;
+    if (!lb_init()) return 0;
     LLVMGetVersion(&major, &minor, &patch);
     return (int64_t)major;
 }
 
 int64_t freak_lb_session_new(const char* triple, size_t triple_len, const char* name, size_t name_len, int64_t opt) {
-    lb_init();
+    if (!lb_init()) return fail(NULL, FREAK_LB_E_TARGET, "LLVM could not be loaded", FREAK_LB_LLVM_DLL);
     if (opt < 0 || opt > 3) return fail(NULL, FREAK_LB_E_ARGUMENT, "optimisation level must be 0 to 3", NULL);
     size_t slot = 0;
     while (slot < FREAK_LB_MAX_SESSIONS && sessions[slot].live) slot++;
