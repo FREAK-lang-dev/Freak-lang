@@ -232,6 +232,10 @@ def write_dynamic_header(include: Path, out: Path) -> None:
     for header in (include / "llvm-c").rglob("*.h"):
         declared.update(re.findall(r"\b(LLVM[A-Z][A-Za-z0-9]*)\s*\((?!\s*\*)",
                                    header.read_text(encoding="utf-8", errors="replace")))
+    # Core.h declares the LLVMIsA<Subclass> casts through
+    # LLVM_FOR_EACH_VALUE_SUBCLASS: one macro(<Subclass>) line each.
+    core = (include / "llvm-c" / "Core.h").read_text(encoding="utf-8", errors="replace")
+    declared.update(f"LLVMIsA{name}" for name in re.findall(r"^\s*macro\((\w+)\)", core, re.M))
     used = set(re.findall(r"\b(LLVM[A-Z][A-Za-z0-9]*)\b", (BRIDGE / "freak_llvm_bridge.c").read_text(encoding="utf-8")))
     names = sorted(used & declared)
     lines = [
