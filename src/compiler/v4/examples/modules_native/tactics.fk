@@ -1,5 +1,5 @@
--- Module tactics: launched items are its public API; tactics_bonus stays
--- private to this file and gets internal linkage.
+-- Module tactics: launched items are its public API; tactics_bonus and
+-- tactics_pick stay private to this file and get internal linkage.
 use logistics::supply::{ration}
 
 launch route Signal {
@@ -16,9 +16,14 @@ task tactics_bonus(n: int) -> int {
     give back n * 3
 }
 
+-- A private generic task: its instances are internal too.
+task tactics_pick<T>(x: T) -> T {
+    give back x
+}
+
 launch task engage(f: Formation) -> int {
     when f.signal {
-        Signal::Go -> { give back tactics_bonus(f.size) + ration(1) }
+        Signal::Go -> { give back tactics_pick(tactics_bonus(f.size)) + ration(1) }
         Signal::Hold -> { give back 0 }
     }
     give back 0

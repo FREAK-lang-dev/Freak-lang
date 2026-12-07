@@ -20716,7 +20716,7 @@ NATIVE_MODULES_EXPECTED = "engage 20\nregroup 42\nresupply 124\nreserve 5\ngcd 4
 # and launch(package) tasks, std tasks included, are internal.
 NATIVE_MODULES_EXTERNAL = ("engage", "rally", "ration", "resupply")
 # Private tasks of user modules also carry their module scope in the symbol.
-NATIVE_MODULES_INTERNAL = ('"tactics::tactics_bonus"', "reserve", '"logistics::supply::supply_depot"', "std_gcd")
+NATIVE_MODULES_INTERNAL = ('"tactics::tactics_bonus"', '"tactics::tactics_pick<int>"', "reserve", '"logistics::supply::supply_depot"', "std_gcd")
 NATIVE_MODULES_TACTICS = (
     "launch shape Formation {\n    size: int\n}\n\ntask helper(n: int) -> int {\n    give back n * 2\n}\n\n"
     "launch task engage(f: Formation) -> int {\n    give back helper(f.size)\n}\n"
