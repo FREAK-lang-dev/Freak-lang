@@ -312,13 +312,13 @@ jobs:
 
   v4-llvm-bridge-hosts:
     # B2 on the other static-LLVM release hosts: the bridge probes and the
-    # in-process differential gate (plain and sanitized). Merge queue,
+    # in-process differential gate (plain; sanitized on Linux). Merge queue,
     # nightly and manual runs only (maintainer decision 2026-12-07): the
     # bridge changes rarely, and macOS has 5 slots. The typed-module gate is
     # host independent, so it stays on the Linux x86-64 job. Windows binds
     # LLVM's DLL instead and follows separately.
     name: V4 LLVM bridge (${{ matrix.os }})
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
