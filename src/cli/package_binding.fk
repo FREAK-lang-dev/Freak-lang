@@ -258,11 +258,12 @@ task pb_export_symbol(node: int, public: word) -> word {
     give back target.substring(split + 2, target.length() - split - 2)
 }
 
-task pb_fast_error(file: word, line: int, col: int, message: word) -> void {
+task pb_fast_error(unit: int, file: word, line: int, col: int, message: word) -> void {
+    pilot src: word = array_get(pb_sources, unit)
     pb_fail(message)
     source_map_reset()
-    source_map_register(file, pb_fsrc)
-    lex_source = pb_fsrc
+    source_map_register(file, src)
+    lex_source = src
     diag_error_at(message, "declare a direct dependency and a supported manifest export", file, line, col)
 }
 
@@ -272,7 +273,7 @@ task pb_import_at(unit: int, name: word, target: int, symbol: word, node: int, f
         -- Selected imports are checked after declaration kinds are known.
         -- Module aliases occupy their own namespace.
         if word_to_int(array_get(pb_import_units, i)) == unit and array_get(pb_import_names, i) == name and target == 0 - 2 and array_get(pb_import_targets, i) == "-2" {
-            pb_fast_error(file, line, col, "duplicate import alias '" + name + "'") give back
+            pb_fast_error(unit, file, line, col, "duplicate import alias '" + name + "'") give back
         }
         i += 1
     }
@@ -544,7 +545,7 @@ task pb_fast_parse_use(unit: int, file: word, u_pos: int, u_line: int, u_col: in
     pb_fline = u_line
     pb_fcol = u_col + 3
     pb_fast_next_tok()
-    if pb_ftok_kind != TOK_IDENT { pb_fast_error(file, u_line, u_col, "use requires a declared package alias") give back }
+    if pb_ftok_kind != TOK_IDENT { pb_fast_error(unit, file, u_line, u_col, "use requires a declared package alias") give back }
     pilot alias: word = pb_ftok_val
     pilot alias_line = pb_ftok_line
     pilot alias_col = pb_ftok_col
@@ -553,38 +554,38 @@ task pb_fast_parse_use(unit: int, file: word, u_pos: int, u_line: int, u_col: in
     pilot internal_module = ""
     pilot standard = false
     if (alias == "std" or alias == "self") and requester >= 0 and pb_edge(requester, alias) >= 0 {
-        pb_fast_error(file, alias_line, alias_col, "dependency alias conflicts with reserved module namespace '" + alias + "'") give back
+        pb_fast_error(unit, file, alias_line, alias_col, "dependency alias conflicts with reserved module namespace '" + alias + "'") give back
     }
     pb_fast_next_tok()
     if alias == "std" {
         standard = true
-        if pb_ftok_val != "::" { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "std import requires a declared module") give back }
+        if pb_ftok_val != "::" { pb_fast_error(unit, file, pb_ftok_line, pb_ftok_col, "std import requires a declared module") give back }
         pb_fast_next_tok()
         internal_module = pb_ftok_val
         if not pb_std_module(internal_module) {
-            if cli_std_error != "" { pb_fast_error(file, u_line, u_col, "standard library: " + cli_std_error) give back }
-            pb_fast_error(file, u_line, u_col, "unsupported standard module '" + internal_module + "'") give back
+            if cli_std_error != "" { pb_fast_error(unit, file, u_line, u_col, "standard library: " + cli_std_error) give back }
+            pb_fast_error(unit, file, u_line, u_col, "unsupported standard module '" + internal_module + "'") give back
         }
         pb_std_selectors = pb_std_selectors + "use std::" + internal_module + "\n"
         pb_fast_next_tok()
     } else if alias == "self" {
-        if requester < 0 or pb_ftok_val != "::" { pb_fast_error(file, u_line, u_col, "self import requires a project module") give back }
+        if requester < 0 or pb_ftok_val != "::" { pb_fast_error(unit, file, u_line, u_col, "self import requires a project module") give back }
         pb_fast_next_tok()
         internal_module = pb_ftok_val
         target_node = requester
         pb_fast_next_tok()
     } else {
         if requester >= 0 { target_node = pb_edge(requester, alias) }
-        if target_node < 0 { pb_fast_error(file, alias_line, alias_col, "undeclared direct dependency '" + alias + "'") give back }
+        if target_node < 0 { pb_fast_error(unit, file, alias_line, alias_col, "undeclared direct dependency '" + alias + "'") give back }
     }
     if pb_ftok_val != "::" {
         if standard { give back }
-        if internal_module != "" { pb_fast_error(file, u_line, u_col, "module import requires an explicit selected symbol list") give back }
+        if internal_module != "" { pb_fast_error(unit, file, u_line, u_col, "module import requires an explicit selected symbol list") give back }
         pilot namespace = alias
         if pb_ftok_val == "as" {
             pb_fast_next_tok()
             namespace = pb_ftok_val
-            if pb_ftok_kind != TOK_IDENT { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "namespace alias must be an identifier") give back }
+            if pb_ftok_kind != TOK_IDENT { pb_fast_error(unit, file, pb_ftok_line, pb_ftok_col, "namespace alias must be an identifier") give back }
         }
         pb_import_at(unit, namespace, 0 - 2, "", target_node, file, u_line, u_col, "")
         pilot fact = 0
@@ -598,7 +599,7 @@ task pb_fast_parse_use(unit: int, file: word, u_pos: int, u_line: int, u_col: in
         give back
     }
     pb_fast_next_tok()
-    if pb_ftok_val != "{" { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "import requires \{symbol, symbol as alias\}") give back }
+    if pb_ftok_val != "{" { pb_fast_error(unit, file, pb_ftok_line, pb_ftok_col, "import requires \{symbol, symbol as alias\}") give back }
     pb_fast_next_tok()
     pilot finished = false
     pilot count = 0
@@ -608,13 +609,13 @@ task pb_fast_parse_use(unit: int, file: word, u_pos: int, u_line: int, u_col: in
             pilot sym_line = pb_ftok_line
             pilot sym_col = pb_ftok_col
             pilot public: word = pb_ftok_val
-            if pb_ftok_kind != TOK_IDENT { pb_fast_error(file, sym_line, sym_col, "imported symbol must be an identifier") give back }
+            if pb_ftok_kind != TOK_IDENT { pb_fast_error(unit, file, sym_line, sym_col, "imported symbol must be an identifier") give back }
             pb_fast_next_tok()
             pilot local = public
             if pb_ftok_val == "as" {
                 pb_fast_next_tok()
                 local = pb_ftok_val
-                if pb_ftok_kind != TOK_IDENT { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "import alias must be an identifier") give back }
+                if pb_ftok_kind != TOK_IDENT { pb_fast_error(unit, file, pb_ftok_line, pb_ftok_col, "import alias must be an identifier") give back }
                 pb_fast_next_tok()
             }
             pilot target_unit = 0 - 1
@@ -622,15 +623,15 @@ task pb_fast_parse_use(unit: int, file: word, u_pos: int, u_line: int, u_col: in
             if not standard {
                 if internal_module != "" { target_unit = pb_load_module(target_node, internal_module) }
                 else { target_unit = pb_export_unit(target_node, public) target_symbol = pb_export_symbol(target_node, public) }
-                if target_unit < 0 { pb_fast_error(file, sym_line, sym_col, cli_project_source_error) give back }
+                if target_unit < 0 { pb_fast_error(unit, file, sym_line, sym_col, cli_project_source_error) give back }
             }
             pb_import_at(unit, local, target_unit, target_symbol, target_node, file, sym_line, sym_col, internal_module)
             count += 1
             if pb_ftok_val == "," { pb_fast_next_tok() }
-            else if pb_ftok_val != "}" { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "expected ',' or '}' in import") give back }
+            else if pb_ftok_val != "}" { pb_fast_error(unit, file, pb_ftok_line, pb_ftok_col, "expected ',' or '}' in import") give back }
         }
     }
-    if not finished or count == 0 { pb_fast_error(file, u_line, u_col, "import must select at least one symbol and close '}'") }
+    if not finished or count == 0 { pb_fast_error(unit, file, u_line, u_col, "import must select at least one symbol and close '}'") }
 }
 
 task pb_scan_source(unit: int) -> void {
