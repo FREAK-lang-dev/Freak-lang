@@ -20956,6 +20956,37 @@ NATIVE_PACKAGES_REJECTED = (
 )
 
 
+# Package trees beside the example: (stem, files, exit status). The entry is
+# app/src/main.fk; its hangar.toml is found from the entry's directory
+# upward. "diamond": left and right both depend on
+# ../common, which loads once; the manifest uses # comments, a literal
+# string path and a multiline description holding a decoy [modules] row.
+# "alias_clash": the entry and its dependency both name a dependency
+# "shared", two different packages that each declare module m with tasks
+# g and f.
+NATIVE_PACKAGES_TREES = (
+    ("tier4_packages_diamond", {
+        "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\n[modules]\nreport = "wrong.fk"\n"""\n\n'
+                           '[modules] # none\n[dependencies]\nleft = { path = \'../left\' }\nright = { path = "../right" } # right side\n',
+        "app/src/main.fk": "use left::{lf}\nuse right::{rf}\ntask main() -> int {\n    give back lf() + rf()\n}\n",
+        "left/hangar.toml": '[project]\nname = "left"\n[modules]\nleft_m = "src/left_m.fk"\n[dependencies]\ncommon = { path = "../common" }\n[exports]\nlf = "left_m::lf"\n',
+        "left/src/left_m.fk": "use common::{f}\nlaunch task lf() -> int {\n    give back f()\n}\n",
+        "right/hangar.toml": '[project]\nname = "right"\n[modules]\nright_m = "src/right_m.fk"\n[dependencies]\ncommon = { path = "../common" }\n[exports]\nrf = "right_m::rf"\n',
+        "right/src/right_m.fk": "use common::{f}\nlaunch task rf() -> int {\n    give back f()\n}\n",
+        "common/hangar.toml": '[project]\nname = "common"\n[modules]\nm = "src/m.fk"\n[exports]\nf = "m::f"\n',
+        "common/src/m.fk": "launch task f() -> int {\n    give back 2\n}\n",
+    }, 4),
+    ("tier4_packages_alias_clash", {
+        "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\nshared = { path = "../s1" }\n',
+        "app/src/main.fk": "use shared::{g}\ntask main() -> int {\n    give back g()\n}\n",
+        "s1/hangar.toml": '[project]\nname = "s1"\n[modules]\nm = "src/m.fk"\n[dependencies]\nshared = { path = "../s2" }\n[exports]\ng = "m::g"\n',
+        "s1/src/m.fk": "use shared::{g as inner}\nlaunch task g() -> int {\n    give back inner() + f()\n}\ntask f() -> int {\n    give back 10\n}\n",
+        "s2/hangar.toml": '[project]\nname = "s2"\n[modules]\nm = "src/m.fk"\n[exports]\ng = "m::g"\n',
+        "s2/src/m.fk": "launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 5\n}\n",
+    }, 15),
+)
+
+
 def native_packages_project(stem: str, install: bool) -> Path:
     """A fresh copy of examples/packages_native; stars installed the way
     V3.5's hangar install lays packages out (hangar_modules/<name>)."""
@@ -20983,9 +21014,10 @@ def check_v4_native_packages() -> None:
         raise RuntimeError(f"V4 rejected the native packages program:\n{built.stdout}{built.stderr}")
     rows = re.findall(r"^v4-module id=\d+ origin=(\S+) start=\d+ end=\d+ path=([^\r\n]*)\r?$", built.stdout, re.MULTILINE)
     files = sorted((origin, Path(path).as_posix().split("/tier4_native_packages/")[-1]) for origin, path in rows)
-    expected_files = sorted([("entry", "app/src/main.fk"), ("package", "app/../geo/src/shapes.fk"),
+    # Package roots are normalized: geo is reached as app/../geo.
+    expected_files = sorted([("entry", "app/src/main.fk"), ("package", "geo/src/shapes.fk"),
                              ("package", "app/hangar_modules/stars/src/stars.fk"), ("user", "app/src/report.fk"),
-                             ("package", "app/../geo/src/util.fk")])
+                             ("package", "geo/src/util.fk")])
     if files != expected_files:
         raise RuntimeError(f"V4 package build joined the wrong modules: {files}")
     ran = run_with_heartbeat([str(executable)], label="V4 native packages execute", timeout_seconds=10, memory_limit_mb=128)
@@ -21005,7 +21037,24 @@ def check_v4_native_packages() -> None:
         pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\r?\n  --> ([^\r\n]*)\r?$", text, re.MULTILINE)
         if pointer is None or not pointer.group(1).endswith(f"main.fk:{where}"):
             raise RuntimeError(f"V4 package case {stem} does not point at main.fk:{where}:\n{text}")
-    print(f"V4 native packages: modules={len(rows)} run=exact rejections={len(NATIVE_PACKAGES_REJECTED)}")
+    for stem, files, expected_exit in NATIVE_PACKAGES_TREES:
+        tree = RUNTIME_BUILD_ROOT / stem
+        shutil.rmtree(tree, ignore_errors=True)
+        for relative, text in files.items():
+            (tree / relative).parent.mkdir(parents=True, exist_ok=True)
+            (tree / relative).write_text(text, encoding="utf-8")
+        tree_exe = tree / ("main.exe" if sys.platform == "win32" else "main.native")
+        tree_built = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "build_v4.py"), str(tree / "app" / "src" / "main.fk"), "-o", str(tree_exe)],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if tree_built.returncode != 0 or not tree_exe.exists():
+            raise RuntimeError(f"V4 rejected package tree {stem}:\n{tree_built.stdout}{tree_built.stderr}")
+        tree_ran = run_with_heartbeat([str(tree_exe)], label=f"V4 {stem} execute", timeout_seconds=10, memory_limit_mb=128)
+        if tree_ran.returncode != expected_exit:
+            raise RuntimeError(f"V4 package tree {stem} exited {tree_ran.returncode}, expected {expected_exit}")
+    print(f"V4 native packages: modules={len(rows)} run=exact trees={len(NATIVE_PACKAGES_TREES)} "
+          f"rejections={len(NATIVE_PACKAGES_REJECTED)}")
 
 
 def check_v4_native_dyn() -> None:
