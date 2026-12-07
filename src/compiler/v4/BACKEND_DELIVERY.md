@@ -352,7 +352,11 @@ also checks that the route refuses text that does not parse, names another
 triple or does not verify, with the bridge's codes. First run on Linux
 x86-64: 58 examples the same at all three levels, 2 not compared
 (`c_abi_native.fk` and `c_widths_native.fk` call C that only `check_v4.py`
-builds), 36 s on 4 cores. Examples that `check_v4.py` builds with
+builds), 36 s on 4 cores. Since 2026-12-07 the gate writes those two
+programs' helpers from the same text `check_v4.py` uses
+(`NATIVE_C_ABI_HELPERS`, `NATIVE_C_WIDTHS_HELPERS`) and links them, so
+every native example is compared: 69 the same on Linux x86-64, 42 s, and
+both are also the same sanitized. Examples that `check_v4.py` builds with
 `--bootstrap-root` (the V3-shaped scripts in its parity blocker table) are
 compiled in bootstrap mode, by this gate and by `llvm_module_gate.py`.
 
