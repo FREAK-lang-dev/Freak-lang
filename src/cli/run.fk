@@ -692,20 +692,15 @@ task cli_run_report_fingerprint_failure() {
 }
 
 -- `test -f path && test -x path` without a shell per PATH entry: the
--- path (after symlinks) is a regular file with an execute bit. Like
--- execvp, this checks no uid: a file executable only by another user is
--- still picked, and launching it then fails instead of trying later
--- PATH entries.
+-- path (after symlinks) is a regular file this process may execute. Like
+-- execvp, a file only someone else may run is skipped and the search goes
+-- on to later PATH entries.
 task cli_run_executable_file(path: word) -> bool {
     pilot target = cli_runtime_cache_canonical(path)
     if target == "" { give back false }
     pilot info = fs::stat_checked(target)
     pilot mut found = false
-    if fs::result_ok(info) and fs::result_kind(info) == 1 {
-        -- execute bits: owner 0o100, group 0o010, other 0o001
-        pilot mode = fs::result_mode(info)
-        found = (mode / 64) % 2 == 1 or (mode / 8) % 2 == 1 or mode % 2 == 1
-    }
+    if fs::result_ok(info) and fs::result_kind(info) == 1 { found = fs::result_executable(info) == 1 }
     fs::result_release(info)
     give back found
 }
