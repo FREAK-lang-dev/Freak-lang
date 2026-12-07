@@ -1069,6 +1069,9 @@ int64_t freak_llvm_fs_result_kind(int64_t argument0) {
 int64_t freak_llvm_fs_result_modified_ms(int64_t argument0) {
     return freak_fs_result_modified_ms(argument0);
 }
+int64_t freak_llvm_fs_result_changed_ms(int64_t argument0) {
+    return freak_fs_result_changed_ms(argument0);
+}
 int64_t freak_llvm_fs_result_size(int64_t argument0) {
     return freak_fs_result_size(argument0);
 }
