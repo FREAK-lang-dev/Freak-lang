@@ -4,14 +4,16 @@
 - After a run, the runtime cache holds a run-tools facts file, and the next
   cache hit reuses it: no toolchain probe runs.
 - A damaged facts file, FREAK_RUN_TOOL_FACTS=off, or a change in a folder
-  the proof searched (a new file in a PATH entry) makes the run prove the
-  toolchain live again; the program still runs from its cache.
+  the proof searched (a clang in an earlier PATH entry, a header in an
+  earlier include folder) makes the run prove the toolchain live again; the
+  program still runs from its cache.
 
 Usage: v3_run_tool_facts.py FREAK  (run from the repository root, like the
 other CLI checks, so the CLI finds its runtime and std).
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +49,8 @@ def main() -> int:
         cache.mkdir(mode=0o700)
         extra_path = root / "path-entry"
         extra_path.mkdir()
+        include_path = root / "include-entry"
+        include_path.mkdir()
         hello = root / "hello.fk"
         hello.write_text('say "facts"\n', encoding="utf-8")
         env = os.environ.copy()
@@ -59,6 +63,9 @@ def main() -> int:
             (cache / "Library" / "Caches").mkdir(parents=True)
             env["HOME"] = str(cache)
         env["PATH"] = str(extra_path) + os.pathsep + env.get("PATH", "")
+        if os.name != "nt":
+            # searched before the system folders, empty until the shadow case
+            env["CPATH"] = str(include_path)
         time.sleep(SETTLE_SECONDS)
 
         def run(label: str, extra: dict = None) -> dict:
@@ -100,10 +107,33 @@ def main() -> int:
         time.sleep(SETTLE_SECONDS)
         settled = run("settled again")
         assert not proved_live(settled), phase_names(settled)
-        (extra_path / "unrelated-tool").write_text("not clang\n", encoding="utf-8")
-        changed = run("PATH entry changed")
-        assert proved_live(changed), phase_names(changed)
-        print("a new file in a searched PATH folder is proved again: OK")
+        # The PATH case needs clang chosen by a PATH search, which then
+        # looks in extra_path first; an absolute FREAK_CLANG (or llvm-mingw
+        # picked by path) searches nothing.
+        selector = env.get("FREAK_CLANG", "")
+        clang = shutil.which("clang", path=env["PATH"])
+        if "/" in selector or "\\" in selector or clang is None:
+            print("PATH case skipped: clang is not chosen by a PATH search here")
+        else:
+            if os.name == "nt":
+                # no symlink rights to shadow clang; any new file counts
+                (extra_path / "unrelated-tool").write_text("not clang\n", encoding="utf-8")
+            else:
+                # a clang earlier in PATH than the one the facts proved
+                (extra_path / "clang").symlink_to(Path(clang).resolve())
+            changed = run("PATH entry changed")
+            assert proved_live(changed), phase_names(changed)
+            print("a new clang in an earlier PATH folder is proved again: OK")
+
+        if os.name != "nt":
+            # A header appearing in a search folder before the one it came
+            # from would be included instead: prove again.
+            time.sleep(SETTLE_SECONDS)
+            assert not proved_live(run("settled after PATH change"))
+            (include_path / "stdio.h").write_text("#include_next <stdio.h>\n", encoding="utf-8")
+            shadowed = run("header shadow")
+            assert proved_live(shadowed), phase_names(shadowed)
+            print("a header shadowing one the proof used is proved again: OK")
     return 0
 
 
