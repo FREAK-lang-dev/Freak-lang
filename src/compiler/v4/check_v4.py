@@ -19883,7 +19883,7 @@ def check_v4_native_shapes() -> None:
 # V3-shaped script and builds with --bootstrap-root.
 NATIVE_PARITY_BLOCKER_PROGRAMS = (
     ("bootstrap_roots", "bootstrap_roots_native.fk",
-     "12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n177\n17\n8\nlog!\n67\n70\n15\n",
+     "12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n177\n17\n8\nlog!\n67\n70\n61\n15\n",
      0, "bootstrap"),
     ("parity_blockers", "parity_blockers_native.fk",
      "Takeru\npilot Takeru rate 2.5\n3\nTakeru\n13\n5\nhi there\nTakeru?\n8\na!\nb!\nb\n1\n15\nMeiya!\nlog+\n48\n",
@@ -19921,6 +19921,9 @@ NATIVE_PARITY_BLOCKER_REJECTED = (
      "native projections of temporaries that own words are not yet supported", "codegen", "strict"),
     # A loop over a global array copies it, so a write to it in the body is refused.
     ("tier3_parity_global_array_write_in_loop", 'pilot mut grid: [int; 2] = [1, 2]\nfor each x in grid {\n grid[1] = 9\n say x\n}\n',
+     "for each over a global array cannot write it in the loop body", "mir", "bootstrap"),
+    # A shadow in a nested block ends with that block: the write after it names the global.
+    ("tier3_parity_global_array_write_after_shadow", 'pilot mut grid: [int; 2] = [1, 2]\nfor each x in grid {\n if true {\n  pilot grid = x\n  say grid\n }\n grid[1] = 9\n}\n',
      "for each over a global array cannot write it in the loop body", "mir", "bootstrap"),
     # A global after a root return never runs, but its declaration is checked.
     ("tier3_parity_unreachable_global_type", 'give back\npilot bad: int = "not an int"\ntask main() -> int { give back 0 }\n',
