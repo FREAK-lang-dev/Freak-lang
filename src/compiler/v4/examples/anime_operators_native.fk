@@ -44,6 +44,10 @@ task main() {
 
     -- PLUS ULTRA reads its left operand once, so a call may stand there.
     say double(takeru) PLUS ULTRA 1
+
+    -- A binding named each is not a for each header.
+    pilot each = 2
+    say each TSUNDERE
 }
 
 task double(n: int) -> int {

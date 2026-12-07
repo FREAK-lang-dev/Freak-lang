@@ -20504,7 +20504,7 @@ def check_v4_native_isekai() -> None:
 NATIVE_ANIME_OPERATORS_EXPECTED = (
     "20\n14\n50\n4\n-3\n50\n50\n100\n5\n-100\n121\n-9\nfalse\n"
     "it's not like I wanted this to be true\n"
-    "16\n15\n50\n0\n40\n"
+    "16\n15\n50\n0\n40\n-2\n"
 )
 NATIVE_ANIME_OPERATORS_REJECTED = (
     # Each FINAL FORM lowers its operand twice, so nesting is capped at 8.
