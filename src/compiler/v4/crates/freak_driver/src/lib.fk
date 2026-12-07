@@ -1149,7 +1149,7 @@ task v4_module_graph_load_manifest(unit: int, text: word) -> void {
             pilot raw = v4_slice(text, line_start, idx)
             pilot line = ""
             if multiline != "" {
-                if raw.contains(multiline) { multiline = "" }
+                if v4_module_graph_toml_closes(raw, multiline) { multiline = "" }
             } else {
                 line = v4_module_graph_toml_strip_comment(v4_module_graph_trim(raw))
                 pilot opens = v4_module_graph_toml_multiline_open(line)
@@ -1188,8 +1188,27 @@ task v4_module_graph_toml_multiline_open(line: word) -> word {
     if value.starts_with("\"\"\"") { delimiter = "\"\"\"" }
     if value.starts_with("'''") { delimiter = "'''" }
     if delimiter == "" { give back "" }
-    if v4_slice(value, 3, value.length()).contains(delimiter) { give back "" }
+    if v4_module_graph_toml_closes(v4_slice(value, 3, value.length()), delimiter) { give back "" }
     give back delimiter
+}
+
+-- Does `text` hold the closing `delimiter` of a multiline string? In a
+-- basic string (""") a backslash escapes the next character, so \""" stays
+-- inside; a literal string (''') has no escapes.
+task v4_module_graph_toml_closes(text: word, delimiter: word) -> bool {
+    if delimiter != "\"\"\"" { give back text.contains(delimiter) }
+    pilot idx = 0
+    repeat until idx >= text.length() {
+        pilot ch = text.char_at(idx)
+        if ch == "\\" {
+            idx += 2
+        } else if ch == "\"" and idx + 3 <= text.length() and v4_slice(text, idx, idx + 3) == delimiter {
+            give back true
+        } else {
+            idx += 1
+        }
+    }
+    give back false
 }
 
 -- The nearest directory from the entry's upward that holds hangar.toml,
