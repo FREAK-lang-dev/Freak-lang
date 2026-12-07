@@ -158,11 +158,14 @@ task cli_run_file_sha256(path: word) -> word {
     pilot stamp = cli_runtime_cache_stamp(canonical)
     pilot known = cli_runtime_cache_memo_get(canonical, stamp)
     if known != "" { give back known }
+    -- settled when the stamp was taken, not once hashing has used up the
+    -- settle time: a same-tick rewrite before then keeps the stamp
+    pilot settled = cli_runtime_cache_stamp_settled(stamp)
     -- Hash the file the stamp belongs to; a link retargeted meanwhile
     -- would put another file's digest under this one's stamp.
     pilot digest = cli_run_file_sha256_fresh(canonical)
     if cli_runtime_cache_canonical(path) != canonical { give back "" }
-    cli_runtime_cache_memo_put(canonical, stamp, digest)
+    if settled { cli_runtime_cache_memo_put(canonical, stamp, digest) }
     give back digest
 }
 
