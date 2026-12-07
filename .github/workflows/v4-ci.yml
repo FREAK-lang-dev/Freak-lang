@@ -281,11 +281,16 @@ jobs:
       - name: Install Clang
         run: sudo apt-get update && sudo apt-get install -y clang lld libzstd-dev
 
+      - name: Read the LLVM trim version (part of the cache key)
+        id: llvm-trim
+        shell: bash
+        run: echo "version=$(python -B src/compiler/v4/build_llvm_bridge.py --trim-version)" >> "$GITHUB_OUTPUT"
+
       - name: Restore the trimmed pinned LLVM
         uses: actions/cache@v6
         with:
           path: build/llvm/llvm-*-linux-x86_64
-          key: freak-llvm-${{ runner.os }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}
+          key: freak-llvm-${{ runner.os }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-${{ steps.llvm-trim.outputs.version }}
 
       - name: Fetch and trim the pinned LLVM (checksum-checked)
         run: python -B -u src/compiler/v4/build_llvm_bridge.py --fetch-only
@@ -347,11 +352,16 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install llvm -y
 
+      - name: Read the LLVM trim version (part of the cache key)
+        id: llvm-trim
+        shell: bash
+        run: echo "version=$(python -B src/compiler/v4/build_llvm_bridge.py --trim-version)" >> "$GITHUB_OUTPUT"
+
       - name: Restore the trimmed pinned LLVM
         uses: actions/cache@v6
         with:
           path: build/llvm/llvm-*-${{ matrix.llvm }}
-          key: freak-llvm-${{ matrix.llvm }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}
+          key: freak-llvm-${{ matrix.llvm }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-${{ steps.llvm-trim.outputs.version }}
 
       - name: Fetch and trim the pinned LLVM (checksum-checked)
         run: python -B -u src/compiler/v4/build_llvm_bridge.py --fetch-only

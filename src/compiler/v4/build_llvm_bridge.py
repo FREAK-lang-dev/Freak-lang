@@ -626,12 +626,17 @@ def main() -> int:
     parser.add_argument("--opt", type=int, choices=(0, 1, 2, 3), default=0,
                         help="C optimization level for the probe (default: 0)")
     parser.add_argument("--fetch-only", action="store_true", help="download and trim LLVM, then stop")
+    parser.add_argument("--trim-version", action="store_true",
+                        help="print what the trimmed tree's stamp records besides the checksum (CI cache keys), then stop")
     parser.add_argument("--check", action="store_true",
                         help="also run the probe at O0..O3 and link and run its object (the B2 gate)")
     parser.add_argument("--v4", action="store_true",
                         help="also build the V4-native probe with V4 (and run it with --check)")
     parser.add_argument("--v4-output", type=Path, default=checks.ROOT / "build" / "llvm_bridge_v4_probe")
     args = parser.parse_args()
+    if args.trim_version:
+        print(TRIM_VERSION)
+        return 0
     clang = shutil.which("clang")
     if clang is None:
         parser.error("clang is required")
