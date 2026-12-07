@@ -1151,11 +1151,15 @@ task v4_module_graph_load_manifest(unit: int, text: word) -> void {
             if multiline != "" {
                 if v4_module_graph_toml_closes(raw, multiline) { multiline = "" }
             } else {
-                line = v4_module_graph_toml_strip_comment(v4_module_graph_trim(raw))
-                pilot opens = v4_module_graph_toml_multiline_open(line)
+                -- Before comments are stripped: a # inside the string is
+                -- text, and cutting there would hide the closing quotes.
+                pilot trimmed = v4_module_graph_trim(raw)
+                pilot opens = ""
+                if not trimmed.starts_with("#") { opens = v4_module_graph_toml_multiline_open(trimmed) }
                 if opens != "" {
                     multiline = opens
-                    line = ""
+                } else {
+                    line = v4_module_graph_toml_strip_comment(trimmed)
                 }
             }
             if line.starts_with("[") and line.length() > 2 {
