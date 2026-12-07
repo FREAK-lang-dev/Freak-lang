@@ -20978,7 +20978,8 @@ NATIVE_PACKAGES_REJECTED = (
 # "enclosing_root": the app at app/ depends on a package rooted one level
 # up; the app's own files stay the app's (most specific root wins).
 # "transitive_file": a dependency's dependency is a package too, so the
-# app's [modules] row cannot reach its source.
+# app's [modules] row cannot reach its source. "transitive_unloaded": the
+# same without importing mid first, so mid's manifest was never loaded.
 NATIVE_PACKAGES_TREES = (
     ("tier4_packages_diamond", "app/src/main.fk", {
         "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
@@ -21031,6 +21032,14 @@ NATIVE_PACKAGES_TREES = (
     ("tier4_packages_transitive_file", "app/main.fk", {
         "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
         "app/main.fk": "use mid::{m}\nuse sneaky::{d}\ntask main() -> int {\n    give back m() + d()\n}\n",
+        "mid/hangar.toml": '[project]\nname = "mid"\n[modules]\nmm = "src/mm.fk"\n[dependencies]\ndeep = { path = "../deep" }\n[exports]\nm = "mm::m"\n',
+        "mid/src/mm.fk": "use deep::{d}\nlaunch task m() -> int {\n    give back d()\n}\n",
+        "deep/hangar.toml": '[project]\nname = "deep"\n[modules]\ndm = "src/d.fk"\n[exports]\nd = "dm::d"\n',
+        "deep/src/d.fk": "launch task d() -> int {\n    give back 1\n}\n",
+    }, "package source imported as a file|hangar.toml names ../deep/src/d.fk for module sneaky"),
+    ("tier4_packages_transitive_unloaded", "app/main.fk", {
+        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
+        "app/main.fk": "use sneaky::{d}\ntask main() -> int {\n    give back d()\n}\n",
         "mid/hangar.toml": '[project]\nname = "mid"\n[modules]\nmm = "src/mm.fk"\n[dependencies]\ndeep = { path = "../deep" }\n[exports]\nm = "mm::m"\n',
         "mid/src/mm.fk": "use deep::{d}\nlaunch task m() -> int {\n    give back d()\n}\n",
         "deep/hangar.toml": '[project]\nname = "deep"\n[modules]\ndm = "src/d.fk"\n[exports]\nd = "dm::d"\n',
