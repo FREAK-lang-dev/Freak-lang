@@ -239,6 +239,9 @@ def require_success(result, label):
 # The Runtime MIR transform is a call nested inside codegen.
 RUNTIME_HEADER = '#include "freak_runtime.h"\n'
 SOURCE_ENTRY = "void __freak_user_v4_build_llvm_source(freak_word __freak_param_0, freak_word __freak_param_1) {"
+# Checkouts from before the named std root argument (--repo on an older
+# merge base) generate the one-argument entry. Any other signature is refused.
+SOURCE_ENTRIES = (SOURCE_ENTRY, "void __freak_user_v4_build_llvm_source(freak_word __freak_param_0) {")
 RUN_ENTRY = "void __freak_user_v4_build_llvm_run(void) {"
 INSTRUMENTATION_POINTS = [
     ("lex", "v4_lex_text", "__freak_user_v4_lex_diag_count(__freak_result)"),
@@ -303,9 +306,10 @@ static void v4_bench_report(const char *stage, double elapsed, long long diagnos
 
 
 def instrument(source: str, *, include_transform: bool = True) -> str:
-    if source.count(RUNTIME_HEADER) != 1 or source.count(SOURCE_ENTRY) != 1 or source.count(RUN_ENTRY) != 1:
+    entries = [entry for entry in SOURCE_ENTRIES if source.count(entry) == 1]
+    if source.count(RUNTIME_HEADER) != 1 or len(entries) != 1 or source.count(RUN_ENTRY) != 1:
         raise RuntimeError("generated C entrypoint changed; update benchmark instrumentation")
-    start = source.index(SOURCE_ENTRY)
+    start = source.index(entries[0])
     end = source.index(RUN_ENTRY)
     if end < start:
         raise RuntimeError("generated C entrypoint order changed; update benchmark instrumentation")
