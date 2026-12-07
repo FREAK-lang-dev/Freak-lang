@@ -236,9 +236,10 @@ running; moving to it is a one-line lock change plus checksums. The lock holds o
 SHA-256 per host archive; `build_llvm_bridge.py` downloads the official
 release archive, checks it, and keeps only the C API headers, `llvm-config`
 and the static libraries (313 MB on Linux x86-64, cached in CI by the lock's
-hash). The bridge fetches Linux x86-64 only so far; the lock also carries
-the Linux arm64, macOS arm64 and Windows x64 archives the 0.16.0 V3.5
-IRBuilder uses (`tools/irbuilder_cli.py`).
+hash). The bridge fetches every archive the lock carries: Linux x86-64 and
+arm64, macOS arm64 (plus its `libLTO.dylib`) and Windows x64 (`LLVM-C.dll`
+only, see "Other hosts" below), the same archives the 0.16.0 V3.5 IRBuilder
+uses (`tools/irbuilder_cli.py`).
 
 **The bridge** is [`llvm_bridge/freak_llvm_bridge.c`](llvm_bridge/freak_llvm_bridge.c)
 over LLVM's C API; its header states the contract:
@@ -374,7 +375,7 @@ links; Apple's clang ships its own ASan ABI (no
 `__asan_version_mismatch_check_v8`).
 
 **Other hosts** (2026-12-07, job "V4 LLVM bridge (ubuntu-24.04-arm /
-macos-latest)", merge queue, nightly and manual runs only by the
+macos-latest / windows-latest)", merge queue, nightly and manual runs only by the
 maintainer's decision): the probes and the in-process gate run on Linux
 arm64 (60 the same plain and sanitized, about 1 minute each) and macOS arm64
 (60 the same plain, 213 s). macOS needed three things: the release
@@ -383,5 +384,18 @@ pinned LLVM's `libLTO.dylib` (kept in the trimmed tree, passed with
 `-lto_library`); they reference zstd, which the bridge links as the V3.5
 IRBuilder CLI's "unavailable" stubs; and the V3.5 probe handed `puts` a
 string without its NUL, which ELF padding had hidden (the adapter's
-`freak_lb35_global_cstring` appends it). Windows x64 and wasm32 (through
-`tests/v4_wasm_parity.py`) are still to come.
+`freak_lb35_global_cstring` appends it).
+
+Windows x64 (67 the same plain, 2 not compared, 76 s): the release's static
+libraries are MSVC objects, so the bridge binds the C API in `LLVM-C.dll` at
+run time, as the V3.5 IRBuilder does. `build_llvm_bridge.py` scans the
+pinned `llvm-c` headers (plus the per-target initialisers and Core.h's
+`LLVMIsA<Subclass>` casts, which macros declare) and writes
+`freak_lb_llvm_dynamic.h`: one pointer per LLVM function the bridge calls,
+bound with `LoadLibraryExW`/`GetProcAddress` on first use; a session fails
+with `E_TARGET` when the DLL cannot be loaded. V4 targets
+`x86_64-w64-windows-gnu` there, but the runner's LLVM Clang links
+MSVC-style (no MinGW `__main`), and `freak build` already lets Clang
+override the module's triple; the gate does the same explicitly for both
+routes (`x86_64-pc-windows-msvc`, one data layout). wasm32 (through
+`tests/v4_wasm_parity.py`) is still to come.
