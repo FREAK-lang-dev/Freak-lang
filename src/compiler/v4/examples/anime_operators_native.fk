@@ -41,4 +41,11 @@ task main() {
     -- A sign right after an infix anime operator belongs to its right operand.
     say takeru PLUS ULTRA -2
     say takeru NAKAMA -5
+
+    -- PLUS ULTRA reads its left operand once, so a call may stand there.
+    say double(takeru) PLUS ULTRA 1
+}
+
+task double(n: int) -> int {
+    give back n * 2
 }

@@ -20504,7 +20504,7 @@ def check_v4_native_isekai() -> None:
 NATIVE_ANIME_OPERATORS_EXPECTED = (
     "20\n14\n50\n4\n-3\n50\n50\n100\n5\n-100\n121\n-9\nfalse\n"
     "it's not like I wanted this to be true\n"
-    "16\n15\n50\n0\n"
+    "16\n15\n50\n0\n40\n"
 )
 NATIVE_ANIME_OPERATORS_REJECTED = (
     # Each FINAL FORM lowers its operand twice, so nesting is capped at 8.
@@ -20519,7 +20519,7 @@ NATIVE_ANIME_OPERATORS_REJECTED = (
     ("tier4_anime_call_operand", "task f() -> int {\n    give back 2\n}\ntask main() {\n    say f() FINAL FORM\n}\n",
      "FINAL FORM reads its operand twice, so the operand cannot call anything"),
     ("tier4_anime_call_plus_ultra", "task f() -> int {\n    give back 2\n}\ntask main() {\n    say 3 PLUS ULTRA f()\n}\n",
-     "PLUS ULTRA reads each operand twice, so an operand cannot call anything"),
+     "PLUS ULTRA reads its right operand twice, so that operand cannot call anything"),
     ("tier4_anime_call_index", "task next() -> int {\n    say \"picked\"\n    give back 0\n}\ntask main() {\n    pilot values: [int; 2] = [3, 4]\n    say values[next()] FINAL FORM\n}\n",
      "FINAL FORM reads its operand twice, so the operand cannot call anything"),
     ("tier4_anime_prefix_plus_ultra", "task main() {\n    pilot p = 5\n    say PLUS ULTRA p\n}\n",
