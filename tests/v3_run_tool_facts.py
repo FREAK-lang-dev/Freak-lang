@@ -96,6 +96,10 @@ def main() -> int:
             lines.append("CPATH=" + env.get("CPATH", ""))
             return "\n".join(lines)
 
+        def rebuilt(report: dict) -> bool:
+            # a program cache miss compiles and links the program again
+            return "Clang program compilation/link" in phase_names(report)
+
         def proved_live(report: dict) -> bool:
             # a live proof always asks the linker and clang for versions
             return "tool version probe" in phase_names(report)
@@ -103,6 +107,7 @@ def main() -> int:
         first = run("first run")
         facts = [path for path in cache.rglob("run-tools/*") if path.is_file() and path.name != "ownership.lock" and not path.name.endswith(".tmp")]
         assert proved_live(first), why(first)
+        assert rebuilt(first), why(first)
         assert facts, "no run-tools facts file was kept"
         print("facts kept after a live proof: OK")
         # Headers only count where the runtime build context is proved
@@ -119,12 +124,15 @@ def main() -> int:
 
         off = run("facts off", {"FREAK_RUN_TOOL_FACTS": "off"})
         assert proved_live(off), why(off)
+        # proving live must still reach the same program cache entry
+        assert not rebuilt(off), why(off)
         print("FREAK_RUN_TOOL_FACTS=off proves live: OK")
 
         for path in facts:
             path.write_bytes(path.read_bytes()[:200])
         damaged = run("damaged facts")
         assert proved_live(damaged), why(damaged)
+        assert not rebuilt(damaged), why(damaged)
         print("damaged facts are proved again: OK")
 
         time.sleep(SETTLE_SECONDS)
