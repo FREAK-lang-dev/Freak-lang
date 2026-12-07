@@ -221,6 +221,9 @@ fixed pilot CLI_RUN_TOOLS_SLOTS = 8
 fixed pilot CLI_RUN_TOOLS_MAX_FILES = 4096
 
 pilot mut cli_run_tools_tracking = false
+-- when the tracked proof started (ms): a noted file must have settled by
+-- then, so nothing it saw can have changed between its snapshots and its stamp
+pilot mut cli_run_tools_started_ms = 0
 pilot mut cli_run_tools_noted: List<word> = []
 -- Each noted path's stamp when the proof first looked at it: the facts are
 -- kept only if every file still has it at the end, so a file that changed
@@ -372,8 +375,9 @@ task cli_run_tools_render(key: word, material: word) -> word {
         if stamp == "" { give back "" }
         -- changed while the probes ran: what they proved may be either side
         if stamp != cli_run_tools_noted_stamps[index] { give back "" }
-        -- a file changed this recently may change again unseen
-        if stamp != "missing" and not cli_runtime_cache_stamp_settled(stamp) { give back "" }
+        -- a file changed this recently may change again unseen, and one
+        -- changed once the proof started may differ from what it proved
+        if stamp != "missing" and not cli_runtime_cache_stamp_settled_at(stamp, cli_run_tools_started_ms) { give back "" }
         text = text + stamp + "\t" + path + "\n"
         index += 1
     }
@@ -527,6 +531,7 @@ task cli_run_toolchain_material(key: word, known: word, clang_cmd: word, runtime
     cli_run_tools_noted.clear()
     cli_run_tools_noted_stamps.clear()
     cli_run_tools_incomplete = false
+    cli_run_tools_started_ms = time::now_ms()
     cli_run_tools_tracking = true
     cli_run_tools_note_loader()
     pilot material = cli_run_toolchain_live(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross, link_plan)

@@ -104,6 +104,11 @@ fixed pilot CLI_RUNTIME_CACHE_SETTLE_MS = 2000
 -- stamp trustworthy: a rewrite can put the old modified time back, but not
 -- the old change time. A platform that can't tell (-1) never settles.
 task cli_runtime_cache_stamp_settled(stamp: word) -> bool {
+    give back cli_runtime_cache_stamp_settled_at(stamp, time::now_ms())
+}
+
+-- The same, judged at the time now (ms) instead of the current time.
+task cli_runtime_cache_stamp_settled_at(stamp: word, now: int) -> bool {
     pilot mut index = stamp.length() - 1
     repeat until index < 0 or stamp.char_at(index) == ":" { index -= 1 }
     if index < 0 { give back false }
@@ -113,7 +118,6 @@ task cli_runtime_cache_stamp_settled(stamp: word) -> bool {
     if start < 0 { give back false }
     pilot modified = word_to_int(stamp.substring(start + 1, index - start - 1))
     if changed < 0 { give back false }
-    pilot now = time::now_ms()
     give back now - modified >= CLI_RUNTIME_CACHE_SETTLE_MS and now - changed >= CLI_RUNTIME_CACHE_SETTLE_MS
 }
 
