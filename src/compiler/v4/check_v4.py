@@ -20966,7 +20966,8 @@ NATIVE_PACKAGES_REJECTED = (
 # "alias_clash": the entry and its dependency both name a dependency
 # "shared", two different packages that each declare module m with tasks
 # g and f. "file_import": an installed package's source is not a project
-# module, even when the entry's directory holds hangar_modules/.
+# module, even when the entry's directory holds hangar_modules/. "manifest_module":
+# nor is it reachable through a [modules] row of the project.
 NATIVE_PACKAGES_TREES = (
     ("tier4_packages_diamond", "app/src/main.fk", {
         "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\n[modules]\nreport = "wrong.fk"\n"""\n\n'
@@ -20993,6 +20994,12 @@ NATIVE_PACKAGES_TREES = (
         "app/hangar_modules/stars/hangar.toml": '[project]\nname = "stars"\n[modules]\nstars = "src/stars.fk"\n',
         "app/hangar_modules/stars/src/stars.fk": "launch(package) task hidden() -> int {\n    give back 1\n}\n",
     }, "package source imported as a file|hangar_modules/stars/src/stars.fk belongs to a dependency package"),
+    ("tier4_packages_manifest_module", "app/main.fk", {
+        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "hangar_modules/stars/src/stars.fk"\n[dependencies]\nstars = "^1.0"\n',
+        "app/main.fk": "use sneaky::{hidden}\ntask main() -> int {\n    give back hidden()\n}\n",
+        "app/hangar_modules/stars/hangar.toml": '[project]\nname = "stars"\n[modules]\nstars = "src/stars.fk"\n',
+        "app/hangar_modules/stars/src/stars.fk": "launch(package) task hidden() -> int {\n    give back 1\n}\n",
+    }, "package source imported as a file|hangar.toml names hangar_modules/stars/src/stars.fk for module sneaky"),
 )
 
 
