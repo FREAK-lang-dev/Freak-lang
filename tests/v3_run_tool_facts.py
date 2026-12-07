@@ -85,59 +85,71 @@ def main() -> int:
             assert "facts" in output, f"{label}: program output missing\n{output}"
             return timings(result.stdout)
 
+        def why(report: dict) -> str:
+            # the phases, then what the kept facts watch, so a CI failure on
+            # a platform we can't reproduce shows which folder was missed
+            lines = [repr(phase_names(report))]
+            for path in sorted(cache.rglob("run-tools/*")):
+                if path.is_file() and path.name != "ownership.lock" and not path.name.endswith(".tmp"):
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                    lines.extend(line for line in text.splitlines() if "\t" in line and not line.startswith("d\t"))
+            lines.append("CPATH=" + env.get("CPATH", ""))
+            return "\n".join(lines)
+
         def proved_live(report: dict) -> bool:
             # a live proof always asks the linker and clang for versions
             return "tool version probe" in phase_names(report)
 
         first = run("first run")
         facts = [path for path in cache.rglob("run-tools/*") if path.is_file() and path.name != "ownership.lock" and not path.name.endswith(".tmp")]
-        assert proved_live(first), phase_names(first)
+        assert proved_live(first), why(first)
         assert facts, "no run-tools facts file was kept"
         print("facts kept after a live proof: OK")
 
         hit = run("second run")
-        assert not proved_live(hit), phase_names(hit)
+        assert not proved_live(hit), why(hit)
         assert "cache check: toolchain facts" in phase_names(hit), phase_names(hit)
         print("cache hit reuses the facts, no version probes: OK")
 
         off = run("facts off", {"FREAK_RUN_TOOL_FACTS": "off"})
-        assert proved_live(off), phase_names(off)
+        assert proved_live(off), why(off)
         print("FREAK_RUN_TOOL_FACTS=off proves live: OK")
 
         for path in facts:
             path.write_bytes(path.read_bytes()[:200])
         damaged = run("damaged facts")
-        assert proved_live(damaged), phase_names(damaged)
+        assert proved_live(damaged), why(damaged)
         print("damaged facts are proved again: OK")
 
         time.sleep(SETTLE_SECONDS)
         settled = run("settled again")
-        assert not proved_live(settled), phase_names(settled)
+        assert not proved_live(settled), why(settled)
         def settles(label: str, extra: dict = None) -> None:
             # wait out the 2 s guard; the next run keeps facts, the one after uses them
             time.sleep(SETTLE_SECONDS)
             run(label + " (keeps facts)", extra)
             report = run(label, extra)
-            assert not proved_live(report), phase_names(report)
+            assert not proved_live(report), why(report)
 
         # The PATH case needs clang chosen by a PATH search, which then looks
         # in extra_path first. Left alone, freak may pick an absolute clang
         # (FREAK_CLANG, llvm-mingw) that searches nothing, so this setup names
         # clang bare: the selector is resolved through PATH on every OS.
         clang = shutil.which("clang", path=env["PATH"])
-        if clang is None:
+        if os.name == "nt":
+            # Windows launches a bare selector from the working directory
+            # only (CreateProcessW gets it as the module name, no PATH walk),
+            # so freak never picks clang by a PATH search there.
+            print("PATH case skipped: Windows never launches clang by a PATH search")
+        elif clang is None:
             print("PATH case skipped: no clang on PATH")
         else:
             by_path = {"FREAK_CLANG": "clang"}
             settles("settled with clang from PATH", by_path)
-            if os.name == "nt":
-                # no symlink rights to shadow clang; any new file counts
-                (extra_path / "unrelated-tool").write_text("not clang\n", encoding="utf-8")
-            else:
-                # a clang earlier in PATH than the one the facts proved
-                (extra_path / "clang").symlink_to(Path(clang).resolve())
+            # a clang earlier in PATH than the one the facts proved
+            (extra_path / "clang").symlink_to(Path(clang).resolve())
             changed = run("PATH entry changed", by_path)
-            assert proved_live(changed), phase_names(changed)
+            assert proved_live(changed), why(changed)
             print("a new clang in an earlier PATH folder is proved again: OK")
 
         if os.name != "nt":
@@ -151,7 +163,7 @@ def main() -> int:
                 encoding="utf-8",
             )
             shadowed = run("header shadow")
-            assert proved_live(shadowed), phase_names(shadowed)
+            assert proved_live(shadowed), why(shadowed)
             print("a header shadowing one the proof used is proved again: OK")
 
             # A header the proof never read (an __has_include that fell
@@ -160,7 +172,7 @@ def main() -> int:
             settles("settled after header shadow")
             (include_path / "sys" / "freak_tool_facts_new.h").write_text("/* new */\n", encoding="utf-8")
             appeared = run("new header")
-            assert proved_live(appeared), phase_names(appeared)
+            assert proved_live(appeared), why(appeared)
             print("a header appearing on the search list is proved again: OK")
 
             # The header the shadow tests for, in a subfolder no header the
@@ -168,14 +180,14 @@ def main() -> int:
             settles("settled after new header")
             (include_path / "feature" / "optional.h").write_text("/* optional */\n", encoding="utf-8")
             optional = run("optional header appeared")
-            assert proved_live(optional), phase_names(optional)
+            assert proved_live(optional), why(optional)
             print("a header an __has_include tested for appearing is proved again: OK")
 
             # A comment between __has_include and its "(" is still one test.
             settles("settled after optional header")
             (include_path / "remark" / "commented.h").write_text("/* commented */\n", encoding="utf-8")
             commented = run("commented test's header appeared")
-            assert proved_live(commented), phase_names(commented)
+            assert proved_live(commented), why(commented)
             print("a header a commented __has_include tested for appearing is proved again: OK")
 
         if sys.platform.startswith("linux"):
@@ -190,7 +202,7 @@ def main() -> int:
             settles("settled with a linked library folder", by_link)
             (libs / "libfreak_tool_facts.so").write_bytes(b"")
             relinked = run("library added behind a link", by_link)
-            assert proved_live(relinked), phase_names(relinked)
+            assert proved_live(relinked), why(relinked)
             print("a library added behind a linked LD_LIBRARY_PATH folder is proved again: OK")
     return 0
 
