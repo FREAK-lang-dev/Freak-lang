@@ -1,6 +1,11 @@
--- Module mods::vault: a private constant beside a launched task.
+-- Module mods::vault: a private constant and a private task beside a
+-- launched task.
 fixed pilot vault_code: int = 7
 
 launch task vault_open() -> int {
     give back vault_code - 6
+}
+
+task vault_secret() -> int {
+    give back 9
 }
