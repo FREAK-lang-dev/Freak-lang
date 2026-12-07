@@ -1452,7 +1452,8 @@ int64_t freak_process_command_write(int64_t ticket, freak_word text) {
     memcpy(command->stdin_queue + command->stdin_length, text.data, length);
     command->stdin_length += length;
     freak_command_stdin_flush(command);
-    return 0;
+    /* this very write may be the one that finds the child closed stdin */
+    return command->stdin_broken ? -2 : 0;
 }
 
 /* Bytes written with command_write that the child hasn't been sent yet. */
