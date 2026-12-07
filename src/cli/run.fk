@@ -150,6 +150,21 @@ task cli_run_file_sha256_in_process_untimed(path: word) -> word {
 
 task cli_run_file_sha256(path: word) -> word {
     if path == "" or not fs::exists(path) { give back "" }
+    -- A file unchanged since this process hashed it keeps its digest (the
+    -- lookup, post-build and launch checks hash the same files).
+    pilot canonical = cli_runtime_cache_canonical(path)
+    pilot mut stamp = ""
+    if canonical != "" {
+        stamp = cli_runtime_cache_stamp(canonical)
+        pilot known = cli_runtime_cache_memo_get(canonical, stamp)
+        if known != "" { give back known }
+    }
+    pilot digest = cli_run_file_sha256_fresh(path)
+    if canonical != "" { cli_runtime_cache_memo_put(canonical, stamp, digest) }
+    give back digest
+}
+
+task cli_run_file_sha256_fresh(path: word) -> word {
     pilot local = cli_run_file_sha256_in_process(path)
     if local != "" { give back local }
     pilot output = ""
