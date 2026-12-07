@@ -222,18 +222,37 @@ fixed pilot CLI_RUN_TOOLS_MAX_FILES = 4096
 
 pilot mut cli_run_tools_tracking = false
 pilot mut cli_run_tools_noted: List<word> = []
+-- Each noted path's stamp when the proof first looked at it: the facts are
+-- kept only if every file still has it at the end, so a file that changed
+-- while the probes ran can't pair its new stamp with what they proved.
+pilot mut cli_run_tools_noted_stamps: List<word> = []
 
-task cli_run_tools_note_one(path: word) -> void {
+task cli_run_tools_record(path: word) -> word {
     pilot mut index = 0
     repeat until index >= cli_run_tools_noted.length() {
-        if cli_run_tools_noted[index] == path { give back }
+        if cli_run_tools_noted[index] == path { give back cli_run_tools_noted_stamps[index] }
         index += 1
     }
+    pilot stamp = cli_run_tools_stamp(path)
     cli_run_tools_noted.push(path)
+    cli_run_tools_noted_stamps.push(stamp)
+    give back stamp
+}
+
+-- A noted path and, unless it is a folder, its folder, so files appearing
+-- next to it count. A noted folder (a PATH entry) stands for itself: its
+-- parent may be as busy as /tmp. So does a path relative to the working
+-- directory, which is in the key.
+task cli_run_tools_note_one(path: word) -> void {
+    pilot stamp = cli_run_tools_record(path)
+    if cli_output_path_absolute(path) and not stamp.starts_with("2:") {
+        pilot parent = cli_run_tools_parent(path)
+        if parent != "" { cli_run_tools_record(parent) }
+    }
 }
 
 -- Records a file (its spelling and what it resolves to) that the proof
--- read. Its folder is checked too, so files appearing next to it count.
+-- read, before it reads it.
 task cli_run_tools_note(path: word) -> void {
     if not cli_run_tools_tracking or path == "" { give back }
     cli_run_tools_note_one(path)
@@ -304,27 +323,16 @@ task cli_run_tools_key(clang_cmd: word, runtime_dir: word, target: word, profile
 -- the "d" digest lines and "end"). "" when it can't be kept.
 task cli_run_tools_render(key: word, material: word) -> word {
     if material.contains("\n") or material.contains(CLI_RUN_UNHASHABLE) { give back "" }
-    -- every folder holding a proved file (a noted folder, such as a PATH
-    -- entry, stands for itself: its parent may be as busy as /tmp; so does
-    -- a path relative to the working directory, which is in the key)
-    pilot mut index = 0
-    pilot files = cli_run_tools_noted.length()
-    repeat until index >= files {
-        pilot path = cli_run_tools_noted[index]
-        if cli_output_path_absolute(path) and not cli_run_tools_stamp(path).starts_with("2:") {
-            pilot parent = cli_run_tools_parent(path)
-            if parent != "" { cli_run_tools_note_one(parent) }
-        }
-        index += 1
-    }
     if cli_run_tools_noted.length() > CLI_RUN_TOOLS_MAX_FILES { give back "" }
     pilot mut text = CLI_RUN_TOOLS_SCHEMA + "\n" + key + "\n" + word_from_int(time::now_ms()) + "\n" + material + "\n"
-    index = 0
+    pilot mut index = 0
     repeat until index >= cli_run_tools_noted.length() {
         pilot path = cli_run_tools_noted[index]
         if path.contains("\n") or path.contains("\t") { give back "" }
         pilot stamp = cli_run_tools_stamp(path)
         if stamp == "" { give back "" }
+        -- changed while the probes ran: what they proved may be either side
+        if stamp != cli_run_tools_noted_stamps[index] { give back "" }
         -- a file changed this recently may change again unseen
         if stamp != "missing" and not cli_runtime_cache_stamp_settled(stamp) { give back "" }
         text = text + stamp + "\t" + path + "\n"
@@ -478,11 +486,13 @@ task cli_run_toolchain_material(key: word, known: word, clang_cmd: word, runtime
     }
     if key == "" { give back cli_run_toolchain_live(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross, link_plan) }
     cli_run_tools_noted.clear()
+    cli_run_tools_noted_stamps.clear()
     cli_run_tools_tracking = true
     pilot material = cli_run_toolchain_live(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross, link_plan)
     cli_run_tools_tracking = false
     cli_run_tools_pending = cli_run_tools_render(key, material)
     cli_run_tools_noted.clear()
+    cli_run_tools_noted_stamps.clear()
     give back material
 }
 
