@@ -1,0 +1,14 @@
+-- An alias equal to the item's own name is an unrenamed selection: squad
+-- and rival both launch cheer, and `cheer as cheer` binds squad's.
+-- bible: 1.13
+-- expect: run
+-- stdout: 30 10
+
+use mods::squad::{cheer as cheer}
+use mods::rival::{rival}
+
+task main() -> int {
+    pilot n = cheer(3)
+    say "{n} {cheer(1)}"
+    give back 0
+}
