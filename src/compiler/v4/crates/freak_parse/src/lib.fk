@@ -2168,6 +2168,18 @@ task v4_parse_surface_is(stream_id: int, idx: int, value: word) -> bool {
     give back v4_lex_token_syntax_value(stream_id, idx) == value
 }
 
+-- `each` at idx is the second word of a `for each` header (on one line),
+-- not a read of a binding that happens to be named each.
+task v4_parse_surface_follows_for(stream_id: int, idx: int) -> bool {
+    pilot at = idx - 1
+    repeat until at < 0 {
+        if v4_lex_token_type(stream_id, at) != v4_tok_trivia { give back v4_lex_token_syntax_value(stream_id, at) == "for" }
+        if v4_index_of_from(v4_lex_token_value(stream_id, at), "\n", 0) >= 0 { give back false }
+        at -= 1
+    }
+    give back false
+}
+
 -- Keywords that begin a statement or close a block can never name a
 -- binding: `pilot done = 1` or `for each eventually in xs` would read as that
 -- syntax. Other keyword-shaped names V4 has always admitted stay admitted.
@@ -2184,7 +2196,7 @@ task v4_parse_reserved_binding_name_at(stream_id: int, idx: int) -> int {
     if value == "pilot" or value == "task" {
         name_at = v4_parse_surface_next_inline(stream_id, idx + 1)
         if value == "pilot" and v4_parse_surface_is(stream_id, name_at, "mut") { name_at = v4_parse_surface_next_inline(stream_id, name_at + 1) }
-    } else if value == "each" {
+    } else if value == "each" and v4_parse_surface_follows_for(stream_id, idx) {
         name_at = v4_parse_surface_next_inline(stream_id, idx + 1)
     }
     if name_at < 0 or name_at >= v4_lex_token_count(stream_id) { give back -1 }
