@@ -1319,7 +1319,12 @@ task v4_module_graph_dependency(unit: int, dep_alias: word, key: word, span: wor
 
 -- A module of `unit` by its [modules] name: its row, joined on first sight.
 task v4_module_graph_unit_module(unit: int, module_name: word, file: word, span: word) -> int {
-    pilot path = v4_package_root(unit) + "/" + file
+    pilot path = v4_module_graph_normalize(v4_package_root(unit) + "/" + file)
+    -- A [modules] row is no way into a dependency's source either.
+    if v4_module_graph_dependency_owns(unit, path) {
+        v4_module_graph_add_diag(span, "package source imported as a file", "hangar.toml names " + file + " for module " + module_name + ", but it belongs to a dependency package; import that package by its dependency name and select items its [exports] lists")
+        give back 0 - 1
+    }
     pilot existing = v4_module_find_path(path)
     if existing >= 0 { give back existing }
     if not v4_module_graph_read(path) {
@@ -1337,11 +1342,12 @@ task v4_module_graph_unit_module(unit: int, module_name: word, file: word, span:
     give back target
 }
 
--- Does `path` lie inside a package `unit` depends on: an install under
--- the project's hangar_modules/, or a path dependency's root? Such a file
--- is that package's, reached only through the dependency and [exports].
+-- Does `path` lie inside a package `unit` depends on: a path dependency's
+-- root, or an install under the project's hangar_modules/? Such a file is
+-- that package's, reached only through the dependency and [exports]. An
+-- installed package's own files lie under hangar_modules/ too: they stay
+-- its own.
 task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
-    if path.starts_with(v4_module_graph_normalize(v4_package_root(0) + "/hangar_modules") + "/") { give back true }
     pilot prefix = word_from_int(unit) + "#dependencies."
     pilot idx = 0
     repeat until idx >= array_len(v4_module_graph_manifest_keys) {
@@ -1352,7 +1358,8 @@ task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
         }
         idx += 1
     }
-    give back false
+    if unit > 0 and path.starts_with(v4_module_graph_normalize(v4_package_root(unit)) + "/") { give back false }
+    give back path.starts_with(v4_module_graph_normalize(v4_package_root(0) + "/hangar_modules") + "/")
 }
 
 -- `use dep::{a, b as c}`: each selection through dep's [exports].
