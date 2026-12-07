@@ -706,6 +706,11 @@ task cli_runtime_cache_search_probe(executable: word, source: word, stage: int, 
         if index < output.length() { ch = output.char_at(index) }
         if ch == "\n" {
             pilot entry = line.trim()
+            -- A configured folder that doesn't exist yet is left off the
+            -- list; creating it (with a header in it) would change lookups.
+            if entry.starts_with("ignoring nonexistent directory \"") and entry.ends_with("\"") {
+                cli_run_tools_record(entry.substring(32, entry.length() - 33))
+            }
             if entry == "End of search list." { listing = false }
             else if entry.ends_with("search starts here:") { listing = true }
             else if listing and line.starts_with(" ") and entry != "" {
