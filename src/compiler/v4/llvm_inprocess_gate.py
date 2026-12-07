@@ -86,6 +86,12 @@ def sanitized_module(module: str) -> str:
 DEFAULT_LEVELS = ("0", "2", "3")
 # An example that calls C helpers keeps them next to it as <stem>_helpers.c.
 HELPERS_SUFFIX = "_helpers.c"
+# The C ABI examples' helpers live in check_v4 (it also compares their
+# signatures with Clang's), so the gate takes the same text from there.
+EMBEDDED_HELPERS = {
+    "c_abi_native.fk": checks.NATIVE_C_ABI_HELPERS,
+    "c_widths_native.fk": checks.NATIVE_C_WIDTHS_HELPERS,
+}
 # Budgets per step. Every example runs in well under a second; the limits
 # only stop a miscompiled program that loops or allocates without end.
 RUN_TIMEOUT_SECONDS = 60
@@ -193,6 +199,9 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
     module_path.write_bytes((sanitized_module(module) if Mode.sanitize else module).encode("utf-8"))
     extra: list[Path] = []
     helpers = source.with_name(source.stem + HELPERS_SUFFIX)
+    if source.name in EMBEDDED_HELPERS:
+        helpers = work / (source.stem + HELPERS_SUFFIX)
+        helpers.write_text(EMBEDDED_HELPERS[source.name], encoding="utf-8")
     if helpers.exists():
         helper_object = work / "helpers.o"
         built = checks.run_with_heartbeat(
