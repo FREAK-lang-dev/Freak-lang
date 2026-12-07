@@ -2709,6 +2709,11 @@ task v4_mir_closure_capture_local(mir_id: int, body_id: int, rvalue_id: int, cap
     pilot name = v4_mir_rvalue_text(mir_id, body_id, capture)
     pilot offset = v4_span_start(v4_mir_rvalue_span(mir_id, body_id, rvalue_id))
     pilot local_id = v4_mir_body_local_count(mir_id, body_id)
+    -- An eventually body is lowered once per exit path, so its locals exist
+    -- once per copy under the same name and span. The captured binding was
+    -- declared before the local this closure initializes: search below it,
+    -- which picks this copy's binding rather than the last copy's.
+    if bound >= 0 { local_id = bound }
     repeat until local_id <= 0 {
         local_id -= 1
         if local_id != bound and v4_mir_local_name(mir_id, body_id, local_id) == name and v4_mir_local_visible_at(mir_id, body_id, local_id, offset) {
