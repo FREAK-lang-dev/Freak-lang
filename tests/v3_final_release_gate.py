@@ -1475,13 +1475,18 @@ def main() -> int:
                 ),
             )
         hostile_cwd = root / "hostile-repo-shaped-cwd"
+        # Several child suites compile with `freak build --llvm` and then read or
+        # relink the generated .ll. IRBuilder builds only write that text when
+        # FREAK_IRBUILDER_SHADOW=1, so the children ask for it explicitly.
+        child_env = isolated_env.copy()
+        child_env["FREAK_IRBUILDER_SHADOW"] = "1"
         for label, command, timeout in children:
             run_child_gate(
                 label=label,
                 command=command,
                 repo=repo,
                 cwd=hostile_cwd,
-                env=isolated_env,
+                env=child_env,
                 timeout=timeout,
                 evidence_dir=evidence,
             )
