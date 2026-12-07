@@ -1152,7 +1152,8 @@ task llvm_scope_capture() -> int {
 }
 
 task llvm_scope_restore_snapshot(snap: int) -> void {
-    llvm_local_tables_reset()
+    llvm_lvar_restore_to(0)
+    llvm_lreg_restore_to(0)
     pilot vn = word_to_int(array_get(snap, 0))
     pilot vt = word_to_int(array_get(snap, 1))
     pilot rn = word_to_int(array_get(snap, 2))
@@ -4908,6 +4909,7 @@ task emit_llvm_program() -> bool {
 
     -- Normalize each checked return once. Resolving a nominal return type
     -- may scan the shape table, so keep that work out of call-site lowering.
+    if llvm_task_return_types != 0 { array_release(llvm_task_return_types) }
     llvm_task_return_types = array_new()
     pilot callable = 0
     repeat tc_callable_count times {
@@ -4915,7 +4917,15 @@ task emit_llvm_program() -> bool {
         callable += 1
     }
 
-    -- Register externs for the shared native symbol mapping.
+    -- Register externs for the shared native symbol mapping (reset first so
+    -- IRBuilder fallback re-entry stays idempotent without duplicate entries).
+    if emt_extern_names != 0 {
+        array_release(emt_extern_names)
+        array_release(emt_extern_rets)
+    }
+    emt_extern_names = array_new()
+    emt_extern_rets = array_new()
+    emt_extern_count = 0
     pilot prescan_i = 0
     repeat top_count times {
         pilot pid = word_to_int(array_get(ast_top_stmts, prescan_i))

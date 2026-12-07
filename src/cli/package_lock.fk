@@ -249,10 +249,11 @@ task package_lock_validate() -> bool {
         give back false
     }
     pilot file_keys = array_new()
-    pilot first_invalid = 0 - 1
-    pilot invalid_msg = ""
+    pilot first_file_err = files
+    if package_lock_error != "" { first_file_err = 0 }
+    pilot files_valid = true
     index = 0
-    repeat until index >= files {
+    repeat until index >= files or not files_valid {
         pilot prefix = "file." + word_from_int(index) + "."
         pilot node = package_lock_count(prefix + "node", nodes - 1)
         pilot path = package_lock_take(prefix + "path", false)
@@ -260,27 +261,24 @@ task package_lock_validate() -> bool {
         pilot length = package_lock_count(prefix + "length", package_input_file_limit)
         pilot role = package_lock_take(prefix + "role", false)
         if node < 0 or length < 0 or not package_input_allowed(path) or not package_lock_hex(hash, 64) or (role != "manifest" and role != "source" and role != "test" and role != "asset" and role != "documentation") {
-            if first_invalid < 0 {
-                first_invalid = index
-                invalid_msg = "lock v2 has an invalid file inventory record: " + prefix
-            }
-            array_push(file_keys, "invalid:" + word_from_int(index))
+            package_lock_fail("lock v2 has an invalid file inventory record: " + prefix)
+            files_valid = false
         } else {
             array_push(file_keys, word_from_int(node) + ":" + path.to_lower())
         }
+        if package_lock_error != "" and first_file_err == files { first_file_err = index }
         index += 1
     }
     pilot first_file_dup = package_lock_first_duplicate(file_keys)
     array_release(file_keys)
-    if first_invalid >= 0 and (first_file_dup < 0 or first_invalid <= first_file_dup) {
-        package_lock_fail(invalid_msg)
-        give back false
-    }
     if first_file_dup >= 0 {
-        pilot dup_path = toml_get("file." + word_from_int(first_file_dup) + ".path")
-        package_lock_fail("lock v2 file inventory contains duplicate host aliases: " + dup_path)
+        if first_file_dup < first_file_err {
+            pilot dup_path = toml_get("file." + word_from_int(first_file_dup) + ".path")
+            package_lock_error = "lock v2 file inventory contains duplicate host aliases: " + dup_path
+        }
         give back false
     }
+    if not files_valid { give back false }
     pilot node_counts = array_new()
     pilot node_manifests = array_new()
     pilot node_manifest_bad = array_new()
@@ -322,10 +320,11 @@ task package_lock_validate() -> bool {
     }
     array_release(node_counts) array_release(node_manifests) array_release(node_manifest_bad)
     pilot edge_keys = array_new()
-    pilot first_edge_invalid = 0 - 1
-    pilot edge_invalid_msg = ""
+    pilot first_edge_err = edges
+    if package_lock_error != "" { first_edge_err = 0 }
+    pilot edges_valid = true
     index = 0
-    repeat until index >= edges {
+    repeat until index >= edges or not edges_valid {
         pilot prefix = "edge." + word_from_int(index) + "."
         pilot parent = package_lock_count(prefix + "parent", nodes - 1)
         pilot target = package_lock_count(prefix + "target", nodes - 1)
@@ -335,27 +334,24 @@ task package_lock_validate() -> bool {
         pilot revision = package_lock_take(prefix + "revision", false)
         pilot constraint = package_lock_take(prefix + "version", false)
         if parent < 0 or target < 0 or not hangar_graph_symbol(alias) or (kind != "local" and kind != "git" and kind != "registry") or source == "" or (kind != "git" and revision != "") or not version_matches_constraint(toml_get("node." + word_from_int(target) + ".version"), constraint) {
-            if first_edge_invalid < 0 {
-                first_edge_invalid = index
-                edge_invalid_msg = "lock v2 has an invalid or incompatible resolved edge: " + prefix
-            }
-            array_push(edge_keys, "invalid:" + word_from_int(index))
+            package_lock_fail("lock v2 has an invalid or incompatible resolved edge: " + prefix)
+            edges_valid = false
         } else {
             array_push(edge_keys, word_from_int(parent) + ":" + alias)
         }
+        if package_lock_error != "" and first_edge_err == edges { first_edge_err = index }
         index += 1
     }
     pilot first_edge_dup = package_lock_first_duplicate(edge_keys)
     array_release(edge_keys)
-    if first_edge_invalid >= 0 and (first_edge_dup < 0 or first_edge_invalid <= first_edge_dup) {
-        package_lock_fail(edge_invalid_msg)
-        give back false
-    }
     if first_edge_dup >= 0 {
-        pilot dup_alias = toml_get("edge." + word_from_int(first_edge_dup) + ".alias")
-        package_lock_fail("lock v2 contains a duplicate dependency alias: " + dup_alias)
+        if first_edge_dup < first_edge_err {
+            pilot dup_alias = toml_get("edge." + word_from_int(first_edge_dup) + ".alias")
+            package_lock_error = "lock v2 contains a duplicate dependency alias: " + dup_alias
+        }
         give back false
     }
+    if not edges_valid { give back false }
     if not package_lock_validate_facts(nodes, facts) { give back false }
     if package_lock_seen_count != toml_count {
         package_lock_fail("lock v2 contains unknown or uncounted fields")

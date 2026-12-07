@@ -16,7 +16,7 @@ pilot toml_prefix_next = 0
 pilot toml_prefix_buckets = 0
 -- Prime hash bucket sizing for TOML key/prefix tables:
 -- floor (31), default for small manifests (67), and byte-size tiers for larger
--- lockfiles (1 KiB -> 127, 4 KiB -> 521, 20 KiB -> 2053) to keep O(1) chains.
+-- lockfiles (1000 bytes -> 127, 4000 bytes -> 521, 20000 bytes -> 2053) to keep O(1) chains.
 pilot toml_min_buckets = 31
 pilot toml_default_buckets = 67
 pilot toml_medium_bytes = 1000

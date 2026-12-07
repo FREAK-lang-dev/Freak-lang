@@ -2406,6 +2406,8 @@ def run_lab(args: argparse.Namespace) -> dict[str, Any]:
         environment["FREAK_CLANG"] = str(wrapper)
         environment["FREAK_PERF_REAL_CLANG"] = str(clang)
         environment["FREAK_PERF_CLANG_LOG"] = str(recording_log)
+        # Performance lab verifies Clang consumes the emitted textual .ll artifact.
+        environment["FREAK_IRBUILDER"] = "off"
         compiler, help_text = _compiler_identity(cli, identity_environment, work_dir, args.timeout)
         toolchain = _tool_identity(clang, identity_environment, work_dir, args.timeout)
         available_profiles = _available_profiles(help_text)

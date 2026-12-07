@@ -54,6 +54,9 @@ pilot pb_ftok_val = ""
 pilot pb_ftok_kind = ""
 pilot pb_ftok_line = 1
 pilot pb_ftok_col = 1
+pilot pb_ftok_nonstandard = false
+-- Signed 64-bit integer maximum (INT64_MAX), matching lexer.fk numeric overflow checks.
+pilot pb_int64_max = 9223372036854775807
 pilot pb_decl_heads = 0
 pilot pb_decl_next = 0
 pilot pb_gen_heads = 0
@@ -257,6 +260,9 @@ task pb_export_symbol(node: int, public: word) -> word {
 
 task pb_fast_error(file: word, line: int, col: int, message: word) -> void {
     pb_fail(message)
+    source_map_reset()
+    source_map_register(file, pb_fsrc)
+    lex_source = pb_fsrc
     diag_error_at(message, "declare a direct dependency and a supported manifest export", file, line, col)
 }
 
@@ -437,24 +443,33 @@ task pb_fast_skip_ws() -> void {
     }
 }
 
+task pb_is_multiword_kw_start(name: word) -> bool {
+    pilot low = name.to_lower()
+    if low == "give" or low == "grounded" or low == "or" or low == "only" or low == "trust" or low == "training" or low == "for" or low == "final" or low == "bringing" or low == "plus" {
+        give back true
+    }
+    give back false
+}
+
 task pb_fast_next_tok() -> void {
     pb_fast_skip_ws()
     pb_ftok_line = pb_fline
     pb_ftok_col = pb_fcol
+    pb_ftok_nonstandard = false
     pilot b: int = pb_fsrc.byte_at(pb_fpos)
     if b < 0 {
         pb_ftok_kind = TOK_EOF pb_ftok_val = "" give back
     }
-    if b == 58 and pb_fsrc.byte_at(pb_fpos + 1) == 58 {
+    if b == 58 and pb_fsrc.byte_at(pb_fpos + 1) == 58 { -- '::'
         pb_fpos += 2 pb_fcol += 2 pb_ftok_kind = TOK_PUNCT pb_ftok_val = "::" give back
     }
-    if b == 123 {
+    if b == 123 { -- '{'
         pb_fpos += 1 pb_fcol += 1 pb_ftok_kind = TOK_PUNCT pb_ftok_val = "{" give back
     }
-    if b == 125 {
+    if b == 125 { -- '}'
         pb_fpos += 1 pb_fcol += 1 pb_ftok_kind = TOK_PUNCT pb_ftok_val = "}" give back
     }
-    if b == 44 {
+    if b == 44 { -- ','
         pb_fpos += 1 pb_fcol += 1 pb_ftok_kind = TOK_PUNCT pb_ftok_val = "," give back
     }
     if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95 {
@@ -471,8 +486,57 @@ task pb_fast_next_tok() -> void {
         give back
     }
     pb_fpos += 1 pb_fcol += 1
+    pb_ftok_nonstandard = true
     pb_ftok_kind = TOK_PUNCT
     pb_ftok_val = pb_fsrc.substring(pb_fpos - 1, 1)
+}
+
+task pb_fast_use_syntax_safe(u_pos: int) -> bool {
+    pb_fpos = u_pos + 3
+    pb_fline = 1
+    pb_fcol = 1
+    pb_fast_next_tok()
+    if pb_ftok_nonstandard or pb_ftok_kind != TOK_IDENT or pb_is_multiword_kw_start(pb_ftok_val) { give back false }
+    pilot alias: word = pb_ftok_val
+    pilot standard = alias == "std"
+    pilot is_self = alias == "self"
+    pb_fast_next_tok()
+    if standard or is_self {
+        if pb_ftok_val != "::" { give back false }
+        pb_fast_next_tok()
+        if pb_ftok_nonstandard or pb_ftok_kind != TOK_IDENT or pb_is_multiword_kw_start(pb_ftok_val) { give back false }
+        pb_fast_next_tok()
+    }
+    if pb_ftok_val != "::" {
+        if standard { give back true }
+        if is_self { give back false }
+        if pb_ftok_val == "as" {
+            pb_fast_next_tok()
+            if pb_ftok_nonstandard or pb_ftok_kind != TOK_IDENT or pb_is_multiword_kw_start(pb_ftok_val) { give back false }
+        }
+        give back true
+    }
+    pb_fast_next_tok()
+    if pb_ftok_val != "{" { give back false }
+    pb_fast_next_tok()
+    pilot finished = false
+    pilot count = 0
+    repeat until finished or pb_ftok_kind == TOK_EOF {
+        if pb_ftok_val == "}" { finished = true }
+        else {
+            if pb_ftok_nonstandard or pb_ftok_kind != TOK_IDENT or pb_is_multiword_kw_start(pb_ftok_val) { give back false }
+            pb_fast_next_tok()
+            if pb_ftok_val == "as" {
+                pb_fast_next_tok()
+                if pb_ftok_nonstandard or pb_ftok_kind != TOK_IDENT or pb_is_multiword_kw_start(pb_ftok_val) { give back false }
+                pb_fast_next_tok()
+            }
+            count += 1
+            if pb_ftok_val == "," { pb_fast_next_tok() }
+            else if pb_ftok_val != "}" { give back false }
+        }
+    }
+    give back finished and count > 0
 }
 
 task pb_fast_parse_use(unit: int, file: word, u_pos: int, u_line: int, u_col: int) -> void {
@@ -638,7 +702,7 @@ task pb_scan_source(unit: int) -> void {
                 pilot radix = 16
                 if nb == 98 or nb == 66 { radix = 2 }
                 pos += 2 col += 2
-                pilot limit = 9223372036854775807
+                pilot limit = pb_int64_max
                 pilot val_num = 0
                 pilot digits = 0
                 pilot rdone = false
@@ -689,7 +753,7 @@ task pb_scan_source(unit: int) -> void {
                 ib = src.byte_at(pos)
             }
             pilot id_len = pos - id_start
-            if id_len == 3 and b == 117 and src.byte_at(id_start + 1) == 115 and src.byte_at(id_start + 2) == 101 {
+            if id_len == 3 and b == 117 and src.byte_at(id_start + 1) == 115 and src.byte_at(id_start + 2) == 101 { -- "use"
                 if depth != 0 {
                     need_slow = true
                 } else {
@@ -697,7 +761,7 @@ task pb_scan_source(unit: int) -> void {
                     array_push(use_lines, word_from_int(id_line))
                     array_push(use_cols, word_from_int(id_col))
                 }
-            } else if depth == 0 and id_len == 5 and b == 102 and src.byte_at(id_start + 1) == 105 and src.byte_at(id_start + 2) == 120 and src.byte_at(id_start + 3) == 101 and src.byte_at(id_start + 4) == 100 {
+            } else if depth == 0 and id_len == 5 and b == 102 and src.byte_at(id_start + 1) == 105 and src.byte_at(id_start + 2) == 120 and src.byte_at(id_start + 3) == 101 and src.byte_at(id_start + 4) == 100 { -- "fixed"
                 -- Peek next non-ws token for `fixed pilot <name>`
                 pilot p = pos
                 pilot pws = false
@@ -713,7 +777,7 @@ task pb_scan_source(unit: int) -> void {
                         }
                     } else { pws = true }
                 }
-                if src.byte_at(p) == 112 and src.byte_at(p + 1) == 105 and src.byte_at(p + 2) == 108 and src.byte_at(p + 3) == 111 and src.byte_at(p + 4) == 116 {
+                if src.byte_at(p) == 112 and src.byte_at(p + 1) == 105 and src.byte_at(p + 2) == 108 and src.byte_at(p + 3) == 111 and src.byte_at(p + 4) == 116 { -- "pilot"
                     pilot p_after: int = src.byte_at(p + 5)
                     if not ((p_after >= 97 and p_after <= 122) or (p_after >= 65 and p_after <= 90) or (p_after >= 48 and p_after <= 57) or p_after == 95) {
                         p += 5
@@ -744,7 +808,7 @@ task pb_scan_source(unit: int) -> void {
                         }
                     }
                 }
-            } else if depth == 0 and id_len == 8 and (b == 103 or b == 71) {
+            } else if depth == 0 and id_len == 8 and (b == 103 or b == 71) { -- 'g' or 'G' ("grounded")
                 pilot gword = src.substring(id_start, 8).to_lower()
                 if gword == "grounded" {
                     -- Same-line spaces/tabs + case-insensitive `pilot`
@@ -789,7 +853,28 @@ task pb_scan_source(unit: int) -> void {
         }
     }
     if depth != 0 { need_slow = true }
+    -- Save scanner globals so nested pb_scan_source calls remain re-entrant.
+    pilot saved_fsrc = pb_fsrc
+    pilot saved_fpos = pb_fpos
+    pilot saved_fline = pb_fline
+    pilot saved_fcol = pb_fcol
+    pilot saved_ftok_val = pb_ftok_val
+    pilot saved_ftok_kind = pb_ftok_kind
+    pilot saved_ftok_line = pb_ftok_line
+    pilot saved_ftok_col = pb_ftok_col
+    pilot saved_ftok_nonstd = pb_ftok_nonstandard
+    if not need_slow and array_len(use_starts) > 0 {
+        pb_fsrc = src
+        pilot check_ui = 0
+        repeat until check_ui >= array_len(use_starts) or need_slow {
+            if not pb_fast_use_syntax_safe(word_to_int(array_get(use_starts, check_ui))) { need_slow = true }
+            check_ui += 1
+        }
+    }
     if need_slow {
+        pb_fsrc = saved_fsrc pb_fpos = saved_fpos pb_fline = saved_fline pb_fcol = saved_fcol
+        pb_ftok_val = saved_ftok_val pb_ftok_kind = saved_ftok_kind
+        pb_ftok_line = saved_ftok_line pb_ftok_col = saved_ftok_col pb_ftok_nonstandard = saved_ftok_nonstd
         array_release(use_starts) array_release(use_lines) array_release(use_cols) array_release(fixed_names)
         pb_scan_source_slow(unit)
         give back
@@ -804,11 +889,14 @@ task pb_scan_source(unit: int) -> void {
         pb_fsrc = src
         pilot ui = 0
         repeat until ui >= array_len(use_starts) or cli_project_source_error != "" {
+            pb_fsrc = src
             pb_fast_parse_use(unit, file, word_to_int(array_get(use_starts, ui)), word_to_int(array_get(use_lines, ui)), word_to_int(array_get(use_cols, ui)))
             ui += 1
         }
-        pb_fsrc = ""
     }
+    pb_fsrc = saved_fsrc pb_fpos = saved_fpos pb_fline = saved_fline pb_fcol = saved_fcol
+    pb_ftok_val = saved_ftok_val pb_ftok_kind = saved_ftok_kind
+    pb_ftok_line = saved_ftok_line pb_ftok_col = saved_ftok_col pb_ftok_nonstandard = saved_ftok_nonstd
     array_release(use_starts) array_release(use_lines) array_release(use_cols) array_release(fixed_names)
 }
 
