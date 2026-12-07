@@ -20778,7 +20778,7 @@ def check_v4_native_modules() -> None:
     if built.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 rejected the native modules program:\n{built.stdout}{built.stderr}")
     # Four modules joined in discovery order; std::math comes from std/.
-    rows = re.findall(r"^v4-module id=(\d+) origin=(\S+) start=\d+ end=\d+ path=(.*)$", built.stdout, re.MULTILINE)
+    rows = re.findall(r"^v4-module id=(\d+) origin=(\S+) start=\d+ end=\d+ path=([^\r\n]*)\r?$", built.stdout, re.MULTILINE)
     origins = [(origin, Path(path).name) for _, origin, path in rows]
     if origins != [("entry", "main.fk"), ("user", "tactics.fk"), ("user", "supply.fk"), ("std", "math.fk")]:
         raise RuntimeError(f"V4 module graph joined the wrong modules: {origins}")
@@ -20831,7 +20831,7 @@ def check_v4_native_modules() -> None:
         if rejected.returncode == 0 or output.exists() or reason not in text:
             raise RuntimeError(f"V4 module case {stem} was not rejected with: {reason}\n{text}")
         if where is not None:
-            pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\n  --> (.*)$", text, re.MULTILINE)
+            pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\r?\n  --> ([^\r\n]*)\r?$", text, re.MULTILINE)
             if pointer is None or not pointer.group(1).endswith(f"{stem}/{where}"):
                 raise RuntimeError(f"V4 module case {stem} does not point at {where}:\n{text}")
     print(f"V4 native modules: modules={len(rows)} run=exact external={len(NATIVE_MODULES_EXTERNAL)} "
@@ -20931,7 +20931,7 @@ def check_v4_native_module_scopes() -> None:
         text = rejected.stdout + rejected.stderr
         if rejected.returncode == 0 or output.exists() or reason not in text:
             raise RuntimeError(f"V4 module scope case {stem} was not rejected with: {reason}\n{text}")
-        pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\n  --> (.*)$", text, re.MULTILINE)
+        pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\r?\n  --> ([^\r\n]*)\r?$", text, re.MULTILINE)
         if pointer is None or not pointer.group(1).endswith(f"{stem}/{where}"):
             raise RuntimeError(f"V4 module scope case {stem} does not point at {where}:\n{text}")
     print(f"V4 native module scopes: run=exact symbols={len(NATIVE_MODULE_SCOPES_SYMBOLS)} "
@@ -20981,7 +20981,7 @@ def check_v4_native_packages() -> None:
     )
     if built.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 rejected the native packages program:\n{built.stdout}{built.stderr}")
-    rows = re.findall(r"^v4-module id=\d+ origin=(\S+) start=\d+ end=\d+ path=(.*)$", built.stdout, re.MULTILINE)
+    rows = re.findall(r"^v4-module id=\d+ origin=(\S+) start=\d+ end=\d+ path=([^\r\n]*)\r?$", built.stdout, re.MULTILINE)
     files = sorted((origin, Path(path).as_posix().split("/tier4_native_packages/")[-1]) for origin, path in rows)
     expected_files = sorted([("entry", "app/src/main.fk"), ("package", "app/../geo/src/shapes.fk"),
                              ("package", "app/hangar_modules/stars/src/stars.fk"), ("user", "app/src/report.fk"),
@@ -21002,7 +21002,7 @@ def check_v4_native_packages() -> None:
         text = rejected.stdout + rejected.stderr
         if rejected.returncode == 0 or output.exists() or reason not in text:
             raise RuntimeError(f"V4 package case {stem} was not rejected with: {reason}\n{text}")
-        pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\n  --> (.*)$", text, re.MULTILINE)
+        pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\r?\n  --> ([^\r\n]*)\r?$", text, re.MULTILINE)
         if pointer is None or not pointer.group(1).endswith(f"main.fk:{where}"):
             raise RuntimeError(f"V4 package case {stem} does not point at main.fk:{where}:\n{text}")
     print(f"V4 native packages: modules={len(rows)} run=exact rejections={len(NATIVE_PACKAGES_REJECTED)}")
