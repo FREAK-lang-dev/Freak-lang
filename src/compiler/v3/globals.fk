@@ -198,6 +198,14 @@ pilot tc_callable_count = 0
 pilot shape_registry_names = 0
 pilot shape_registry_fields = 0
 pilot shape_registry_count = 0
+pilot shape_registry_heads = 0
+pilot shape_registry_next = 0
+pilot shape_registry_indexed_arr = 0
+pilot shape_registry_indexed_count = 0
+-- Prime hash bucket count (257) for shape name lookup: keeps average chain
+-- length <= 2 across 512+ shape workloads without large allocations on small
+-- files. Safe to resize independently; all callers read shape_registry_buckets.
+pilot shape_registry_buckets = 257
 
 -- ===================== LEXER STATE =================================
 pilot lex_source = ""
@@ -260,14 +268,30 @@ pilot llvm_line_count = 0
 pilot temp_reg_counter = 0
 pilot string_literals_builder = 0
 pilot string_literals_count = 0
-pilot llvm_var_names = ""
-pilot llvm_var_types = ""
 pilot llvm_task_return_types = 0
+pilot llvm_lvar_heads = 0
+pilot llvm_lvar_names = 0
+pilot llvm_lvar_types = 0
+pilot llvm_lvar_buckets = 0
+pilot llvm_lvar_next = 0
+pilot llvm_lvar_count = 0
+-- Prime hash bucket counts (251) for per-function LLVM local variable type
+-- and register maps (LIFO-restored on block exit). Safe to resize independently;
+-- all lookups read these globals.
+pilot llvm_lvar_bucket_count = 251
+pilot llvm_lreg_heads = 0
+pilot llvm_lreg_names = 0
+pilot llvm_lreg_vals = 0
+pilot llvm_lreg_buckets = 0
+pilot llvm_lreg_next = 0
+pilot llvm_lreg_count = 0
+pilot llvm_lreg_bucket_count = 251
 pilot llvm_cur_func_is_void = false
 pilot llvm_cur_func_returns_word = false
 pilot llvm_current_word_params = ""
-pilot llvm_word_local_slots = ""
-pilot llvm_loop_word_cleanup_prefix = ""
+pilot llvm_owned_slots_arr = 0
+pilot llvm_owned_slots_count = 0
+pilot llvm_loop_word_cleanup_mark = 0
 pilot llvm_eventually_stack = ""
 pilot llvm_loop_eventually_prefix = ""
 -- Binding snapshots (names, types, reg map) for registered eventually bodies.
@@ -276,14 +300,22 @@ pilot llvm_last_borrowed_cleanup = ""
 -- Set by a caller whose later arguments may run code: borrowed word
 -- arguments are then pinned until the call returns.
 pilot llvm_pin_word_args = false
-pilot llvm_declared_funcs = ""
+pilot llvm_decl_heads = 0
+pilot llvm_decl_names_arr = 0
+pilot llvm_decl_next = 0
+-- Prime hash bucket count (521) for declared LLVM external/runtime functions
+-- (~220 pre-declared runtime symbols + user externs -> load factor ~0.5).
+pilot llvm_decl_buckets = 521
+pilot llvm_decl_count = 0
 pilot llvm_loop_end_label = ""
 pilot llvm_loop_cond_label = ""
-pilot llvm_global_names = ""
-pilot llvm_global_type_names = ""
-pilot llvm_global_types = ""
+pilot llvm_global_heads = 0
+pilot llvm_global_names_arr = 0
+pilot llvm_global_types_arr = 0
+pilot llvm_global_next = 0
+pilot llvm_global_buckets = 0
+pilot llvm_global_count = 0
 pilot llvm_emitting_global_init = false
-pilot llvm_var_reg_map = ""   -- "freak_name:llvm_name|..." latest binding wins
 pilot llvm_dbg_definitions: int = 0
 pilot llvm_dbg_next_id = 0
 pilot llvm_dbg_file_id = 0

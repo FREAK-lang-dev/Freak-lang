@@ -1,13 +1,15 @@
 -- FREAK CLI — in-process LLVM IRBuilder for the V3.5 backend (0.16.0)
 --
 -- `freak build` lowers the program straight into an LLVM module through the
--- IRBuilder bridge and hands clang an object file to link. The textual .ll is
--- still written next to the source as a shadow: it is what `--llvm-text`
--- builds, what LTO builds use, and the automatic fallback whenever the
--- builder is not linked into this freak, a lowering has no builder form yet,
--- or the bridge reports a problem.
+-- IRBuilder bridge and hands clang an object file to link. The textual .ll
+-- sidecar is omitted on successful IRBuilder builds unless
+-- FREAK_IRBUILDER_SHADOW=1 is set; `--llvm-text` builds, LTO builds, and
+-- automatic fallback (when the builder is not linked, a lowering has no
+-- builder form yet, or the bridge reports a problem) still emit the textual
+-- .ll module on demand.
 --
--- Escape hatches: `--llvm-text` per build, FREAK_IRBUILDER=off for a shell.
+-- Escape hatches: `--llvm-text` per build, FREAK_IRBUILDER=off for a shell,
+-- FREAK_IRBUILDER_SHADOW=1 to also write the shadow .ll alongside IRBuilder.
 
 pilot mut cli_ib_mode = "auto"
 pilot mut cli_ib_request = false
@@ -160,8 +162,9 @@ task cli_ib_prepare(src_file: word, target: word, opt: word, lto: word, cross: w
     cli_ib_request = true
 }
 
--- Emit the LLVM module for the current compilation. The shadow .ll at
--- out_file is always written; the object is produced when requested.
+-- Emit the LLVM module for the current compilation. When an IRBuilder object
+-- is requested, the shadow .ll is omitted unless FREAK_IRBUILDER_SHADOW=1, and
+-- emitted lazily only if the builder falls back or errors.
 task cli_ib_emit() -> bool {
     if not cli_ib_request {
         if not emit_llvm_program() { give back false }
@@ -169,7 +172,10 @@ task cli_ib_emit() -> bool {
         give back true
     }
     cli_ib_request = false
+    pilot shadow_requested = process::env("FREAK_IRBUILDER_SHADOW") == "1"
+    llvm_builder_shadow_text = shadow_requested
     pilot status = emit_llvm_program_builder(cli_ib_request_path, 0, cli_ib_target_spec, cli_ib_opt)
+    llvm_builder_shadow_text = true
     if status == 1 {
         cli_ib_object = cli_ib_request_path
         cli_ib_last = "irbuilder"
@@ -178,6 +184,9 @@ task cli_ib_emit() -> bool {
     }
     if status == 0 - 2 { give back false }
     cli_delete_derived_artifact(cli_ib_request_path)
+    if not shadow_requested {
+        if not emit_llvm_program() { give back false }
+    }
     if status == 0 {
         cli_ib_last = "text (lowering without a builder form: " + llvm_builder_fallback_line.trim() + ")"
         cli_ib_trace()

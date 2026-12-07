@@ -65,6 +65,7 @@ task init_arrays() -> void {
     tc_callable_extras = array_new()
     tc_callable_stmt_ids = array_new()
     tc_callable_next = array_new()
+    shape_registry_release_index()
     shape_registry_names = array_new()
     shape_registry_fields = array_new()
     emt_var_names = array_new()
@@ -76,6 +77,23 @@ task init_arrays() -> void {
     emt_word_tasks = array_new()
     emt_extern_names = array_new()
     emt_extern_rets = array_new()
+    llvm_lvar_heads = array_new()
+    llvm_lvar_names = array_new()
+    llvm_lvar_types = array_new()
+    llvm_lvar_buckets = array_new()
+    llvm_lvar_next = array_new()
+    llvm_lreg_heads = array_new()
+    llvm_lreg_names = array_new()
+    llvm_lreg_vals = array_new()
+    llvm_lreg_buckets = array_new()
+    llvm_lreg_next = array_new()
+    llvm_decl_heads = array_new()
+    llvm_decl_names_arr = array_new()
+    llvm_decl_next = array_new()
+    llvm_global_heads = array_new()
+    llvm_global_names_arr = array_new()
+    llvm_global_types_arr = array_new()
+    llvm_global_next = array_new()
 }
 
 -- ===================== AST BUILDERS ================================
@@ -143,6 +161,42 @@ task alloc_stmt(kind: word, name: word, expr_id: word, body_id: word, else_body:
 
 -- ===================== SHAPE REGISTRY ==============================
 
+task shape_registry_bucket(name: word) -> int {
+    pilot h = name.checksum() % shape_registry_buckets
+    if h < 0 { h += shape_registry_buckets }
+    give back h
+}
+
+task shape_registry_release_index() -> void {
+    if shape_registry_heads != 0 {
+        array_release(shape_registry_heads)
+        array_release(shape_registry_next)
+    }
+    shape_registry_heads = 0
+    shape_registry_next = 0
+    shape_registry_indexed_arr = 0
+    shape_registry_indexed_count = 0
+}
+
+task shape_registry_sync_index() -> void {
+    if shape_registry_heads == 0 or shape_registry_indexed_arr != shape_registry_names or shape_registry_count < shape_registry_indexed_count {
+        shape_registry_release_index()
+        shape_registry_heads = array_new()
+        shape_registry_next = array_new()
+        pilot neg1 = word_from_int(0 - 1)
+        repeat shape_registry_buckets times { array_push(shape_registry_heads, neg1) }
+        shape_registry_indexed_arr = shape_registry_names
+        shape_registry_indexed_count = 0
+    }
+    repeat until shape_registry_indexed_count >= shape_registry_count {
+        pilot idx = shape_registry_indexed_count
+        pilot b = shape_registry_bucket(array_get(shape_registry_names, idx))
+        array_push(shape_registry_next, array_get(shape_registry_heads, b))
+        array_set(shape_registry_heads, b, word_from_int(idx))
+        shape_registry_indexed_count += 1
+    }
+}
+
 task register_shape(name: word, fields: word) -> void {
     array_push(shape_registry_names, name)
     array_push(shape_registry_fields, fields)
@@ -150,22 +204,29 @@ task register_shape(name: word, fields: word) -> void {
 }
 
 task is_shape_name(name: word) -> bool {
-    pilot si = 0
-    repeat shape_registry_count times {
-        if array_get(shape_registry_names, si) == name { give back true }
-        si += 1
+    if shape_registry_count <= 0 { give back false }
+    shape_registry_sync_index()
+    pilot entry = word_to_int(array_get(shape_registry_heads, shape_registry_bucket(name)))
+    repeat until entry < 0 {
+        if array_get(shape_registry_names, entry) == name { give back true }
+        entry = word_to_int(array_get(shape_registry_next, entry))
     }
     give back false
 }
 
 task get_shape_fields(name: word) -> word {
-    pilot si = 0
-    repeat shape_registry_count times {
-        if array_get(shape_registry_names, si) == name {
-            give back array_get(shape_registry_fields, si)
+    if shape_registry_count <= 0 { give back "" }
+    shape_registry_sync_index()
+    pilot best = 0 - 1
+    pilot entry = word_to_int(array_get(shape_registry_heads, shape_registry_bucket(name)))
+    repeat until entry < 0 {
+        if array_get(shape_registry_names, entry) == name {
+            -- Preserve earliest-registration semantics of forward linear scan.
+            if best < 0 or entry < best { best = entry }
         }
-        si += 1
+        entry = word_to_int(array_get(shape_registry_next, entry))
     }
+    if best >= 0 { give back array_get(shape_registry_fields, best) }
     give back ""
 }
 

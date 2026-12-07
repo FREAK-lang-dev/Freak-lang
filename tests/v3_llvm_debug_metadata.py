@@ -29,7 +29,7 @@ def build(compiler: Path, source: Path, opt: str, *, text: bool, dwarf: bool) ->
     sidecar = Path(f"{source}.ll")
     binary.unlink(missing_ok=True)
     sidecar.unlink(missing_ok=True)
-    env = dict(os.environ, FREAK_IRBUILDER_TRACE="1", NO_COLOR="1")
+    env = dict(os.environ, FREAK_IRBUILDER_TRACE="1", FREAK_IRBUILDER_SHADOW="1", NO_COLOR="1")
     env.pop("FREAK_IRBUILDER", None)
     flags = ["--llvm-text"] if text else []
     done = subprocess.run(

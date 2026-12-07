@@ -4,7 +4,11 @@
 
 pilot package_lock_keys = 0
 pilot package_lock_values = 0
-pilot package_lock_seen = 0
+pilot package_lock_seen_flags = 0
+pilot package_lock_seen_count = 0
+pilot package_lock_heads = 0
+pilot package_lock_next = 0
+pilot package_lock_buckets = 0
 pilot package_lock_valid = false
 pilot package_lock_error = ""
 pilot package_lock_compiler_capability = "package-scopes-v1"
@@ -17,6 +21,14 @@ task package_lock_fail(message: word) -> void {
 
 task package_lock_field(key: word) -> word {
     if not package_lock_valid { give back "" }
+    if package_lock_heads != 0 and package_lock_buckets > 0 {
+        pilot entry = word_to_int(array_get(package_lock_heads, toml_bucket(key, package_lock_buckets)))
+        repeat until entry < 0 {
+            if array_get(package_lock_keys, entry) == key { give back array_get(package_lock_values, entry) }
+            entry = word_to_int(array_get(package_lock_next, entry))
+        }
+        give back ""
+    }
     pilot index = 0
     repeat until index >= array_len(package_lock_keys) {
         if array_get(package_lock_keys, index) == key { give back array_get(package_lock_values, index) }
@@ -26,43 +38,36 @@ task package_lock_field(key: word) -> word {
 }
 
 task package_lock_take(key: word, bare: bool) -> word {
-    if not toml_has(key) {
+    pilot index = toml_key_index(key)
+    if index < 0 {
         package_lock_fail("lock v2 is missing field: " + key)
         give back ""
     }
-    if not toml_arr_contains(package_lock_seen, array_len(package_lock_seen), key) { array_push(package_lock_seen, key) }
-    pilot index = 0
-    repeat until index >= toml_count {
-        if array_get(toml_keys_arr, index) == key {
-            pilot numeric = array_get(toml_types_arr, index) == "bare"
-            if bare != numeric { package_lock_fail("lock v2 field has the wrong scalar type: " + key) }
-            give back array_get(toml_vals_arr, index)
-        }
-        index += 1
+    if array_get(package_lock_seen_flags, index) == "0" {
+        array_set(package_lock_seen_flags, index, "1")
+        package_lock_seen_count += 1
     }
-    give back ""
+    pilot numeric = array_get(toml_types_arr, index) == "bare"
+    if bare != numeric { package_lock_fail("lock v2 field has the wrong scalar type: " + key) }
+    give back array_get(toml_vals_arr, index)
 }
 
 task package_lock_count(key: word, maximum: int) -> int {
     pilot text = package_lock_take(key, true)
-    if text == "" or (text.length() > 1 and text.starts_with("0")) {
+    pilot tlen = text.length()
+    if tlen == 0 or (tlen > 1 and text.byte_at(0) == 48) { -- '0'
         package_lock_fail("lock v2 requires a canonical bounded nonnegative integer: " + key)
         give back 0 - 1
     }
     pilot value = 0
     pilot index = 0
-    repeat until index >= text.length() {
-        pilot digit = 0 - 1
-        pilot rank = 0
-        repeat until rank >= 10 {
-            if text.char_at(index) == "0123456789".char_at(rank) { digit = rank }
-            rank += 1
-        }
-        if digit < 0 or value > maximum / 10 {
+    repeat until index >= tlen {
+        pilot b: int = text.byte_at(index)
+        if b < 48 or b > 57 or value > maximum / 10 { -- '0'..'9'
             package_lock_fail("lock v2 integer is invalid or exceeds its limit: " + key)
             give back 0 - 1
         }
-        value = value * 10 + digit
+        value = value * 10 + (b - 48)
         if value > maximum {
             package_lock_fail("lock v2 integer exceeds its limit: " + key)
             give back 0 - 1
@@ -75,8 +80,9 @@ task package_lock_count(key: word, maximum: int) -> int {
 task package_lock_hex(text: word, length: int) -> bool {
     if text.length() != length { give back false }
     pilot index = 0
-    repeat until index >= text.length() {
-        if not "0123456789abcdef".contains(text.char_at(index)) { give back false }
+    repeat until index >= length {
+        pilot b: int = text.byte_at(index)
+        if not ((b >= 48 and b <= 57) or (b >= 97 and b <= 102)) { give back false } -- '0'..'9', 'a'..'f'
         index += 1
     }
     give back true
@@ -242,6 +248,9 @@ task package_lock_validate() -> bool {
         package_lock_fail("lock v2 root manifest fingerprint disagrees with node zero")
         give back false
     }
+    pilot file_keys = array_new()
+    pilot first_invalid = 0 - 1
+    pilot invalid_msg = ""
     index = 0
     repeat until index >= files {
         pilot prefix = "file." + word_from_int(index) + "."
@@ -251,47 +260,70 @@ task package_lock_validate() -> bool {
         pilot length = package_lock_count(prefix + "length", package_input_file_limit)
         pilot role = package_lock_take(prefix + "role", false)
         if node < 0 or length < 0 or not package_input_allowed(path) or not package_lock_hex(hash, 64) or (role != "manifest" and role != "source" and role != "test" and role != "asset" and role != "documentation") {
-            package_lock_fail("lock v2 has an invalid file inventory record: " + prefix)
-            give back false
-        }
-        pilot previous = 0
-        repeat until previous >= index {
-            pilot other = "file." + word_from_int(previous) + "."
-            if toml_get(other + "node") == word_from_int(node) and toml_get(other + "path").to_lower() == path.to_lower() {
-                package_lock_fail("lock v2 file inventory contains duplicate host aliases: " + path)
-                give back false
+            if first_invalid < 0 {
+                first_invalid = index
+                invalid_msg = "lock v2 has an invalid file inventory record: " + prefix
             }
-            previous += 1
+            array_push(file_keys, "invalid:" + word_from_int(index))
+        } else {
+            array_push(file_keys, word_from_int(node) + ":" + path.to_lower())
         }
         index += 1
+    }
+    pilot first_file_dup = package_lock_first_duplicate(file_keys)
+    array_release(file_keys)
+    if first_invalid >= 0 and (first_file_dup < 0 or first_invalid <= first_file_dup) {
+        package_lock_fail(invalid_msg)
+        give back false
+    }
+    if first_file_dup >= 0 {
+        pilot dup_path = toml_get("file." + word_from_int(first_file_dup) + ".path")
+        package_lock_fail("lock v2 file inventory contains duplicate host aliases: " + dup_path)
+        give back false
+    }
+    pilot node_counts = array_new()
+    pilot node_manifests = array_new()
+    pilot node_manifest_bad = array_new()
+    index = 0
+    repeat until index >= nodes {
+        array_push(node_counts, "0")
+        array_push(node_manifests, "0")
+        array_push(node_manifest_bad, "0")
+        index += 1
+    }
+    pilot file = 0
+    repeat until file >= files {
+        pilot record = "file." + word_from_int(file) + "."
+        pilot fn = word_to_int(toml_get(record + "node"))
+        array_set(node_counts, fn, word_from_int(word_to_int(array_get(node_counts, fn)) + 1))
+        if toml_get(record + "role") == "manifest" {
+            array_set(node_manifests, fn, word_from_int(word_to_int(array_get(node_manifests, fn)) + 1))
+            pilot nprefix = "node." + word_from_int(fn) + "."
+            if toml_get(record + "path") != toml_get(nprefix + "manifest_file") or toml_get(record + "sha256") != toml_get(nprefix + "manifest_sha256") {
+                if array_get(node_manifest_bad, fn) == "0" { array_set(node_manifest_bad, fn, "1") }
+            }
+        }
+        file += 1
     }
     index = 0
     repeat until index >= nodes {
         pilot prefix = "node." + word_from_int(index) + "."
-        pilot manifest_file = toml_get(prefix + "manifest_file")
-        pilot count = 0
-        pilot manifests = 0
-        pilot file = 0
-        repeat until file >= files {
-            pilot record = "file." + word_from_int(file) + "."
-            if toml_get(record + "node") == word_from_int(index) {
-                count += 1
-                if toml_get(record + "role") == "manifest" {
-                    manifests += 1
-                    if toml_get(record + "path") != manifest_file or toml_get(record + "sha256") != toml_get(prefix + "manifest_sha256") {
-                        package_lock_fail("lock v2 manifest inventory disagrees with package identity: " + prefix)
-                        give back false
-                    }
-                }
-            }
-            file += 1
+        if array_get(node_manifest_bad, index) == "1" {
+            array_release(node_counts) array_release(node_manifests) array_release(node_manifest_bad)
+            package_lock_fail("lock v2 manifest inventory disagrees with package identity: " + prefix)
+            give back false
         }
-        if count != word_to_int(toml_get(prefix + "input_count")) or manifests != 1 {
+        if word_to_int(array_get(node_counts, index)) != word_to_int(toml_get(prefix + "input_count")) or word_to_int(array_get(node_manifests, index)) != 1 {
+            array_release(node_counts) array_release(node_manifests) array_release(node_manifest_bad)
             package_lock_fail("lock v2 package has a partial or missing input inventory: " + prefix)
             give back false
         }
         index += 1
     }
+    array_release(node_counts) array_release(node_manifests) array_release(node_manifest_bad)
+    pilot edge_keys = array_new()
+    pilot first_edge_invalid = 0 - 1
+    pilot edge_invalid_msg = ""
     index = 0
     repeat until index >= edges {
         pilot prefix = "edge." + word_from_int(index) + "."
@@ -303,22 +335,29 @@ task package_lock_validate() -> bool {
         pilot revision = package_lock_take(prefix + "revision", false)
         pilot constraint = package_lock_take(prefix + "version", false)
         if parent < 0 or target < 0 or not hangar_graph_symbol(alias) or (kind != "local" and kind != "git" and kind != "registry") or source == "" or (kind != "git" and revision != "") or not version_matches_constraint(toml_get("node." + word_from_int(target) + ".version"), constraint) {
-            package_lock_fail("lock v2 has an invalid or incompatible resolved edge: " + prefix)
-            give back false
-        }
-        pilot previous = 0
-        repeat until previous >= index {
-            pilot other = "edge." + word_from_int(previous) + "."
-            if toml_get(other + "parent") == word_from_int(parent) and toml_get(other + "alias") == alias {
-                package_lock_fail("lock v2 contains a duplicate dependency alias: " + alias)
-                give back false
+            if first_edge_invalid < 0 {
+                first_edge_invalid = index
+                edge_invalid_msg = "lock v2 has an invalid or incompatible resolved edge: " + prefix
             }
-            previous += 1
+            array_push(edge_keys, "invalid:" + word_from_int(index))
+        } else {
+            array_push(edge_keys, word_from_int(parent) + ":" + alias)
         }
         index += 1
     }
+    pilot first_edge_dup = package_lock_first_duplicate(edge_keys)
+    array_release(edge_keys)
+    if first_edge_invalid >= 0 and (first_edge_dup < 0 or first_edge_invalid <= first_edge_dup) {
+        package_lock_fail(edge_invalid_msg)
+        give back false
+    }
+    if first_edge_dup >= 0 {
+        pilot dup_alias = toml_get("edge." + word_from_int(first_edge_dup) + ".alias")
+        package_lock_fail("lock v2 contains a duplicate dependency alias: " + dup_alias)
+        give back false
+    }
     if not package_lock_validate_facts(nodes, facts) { give back false }
-    if array_len(package_lock_seen) != toml_count {
+    if package_lock_seen_count != toml_count {
         package_lock_fail("lock v2 contains unknown or uncounted fields")
         give back false
     }
@@ -328,34 +367,56 @@ task package_lock_validate() -> bool {
 task package_lock_parse(content: word) -> bool {
     package_lock_valid = false
     package_lock_error = ""
-    pilot requester = ""
-    if toml_keys_arr != 0 { requester = toml_render() }
-    pilot seen = array_new()
-    package_lock_seen = seen
+    pilot saved_toml = toml_save_state()
     pilot valid = toml_parse(content)
-    if not valid { package_lock_fail("invalid lock document at line " + word_from_int(toml_error_line) + ": " + toml_error) } else { valid = package_lock_validate() }
+    pilot seen_flags = array_new()
+    package_lock_seen_flags = seen_flags
+    package_lock_seen_count = 0
+    if not valid {
+        package_lock_fail("invalid lock document at line " + word_from_int(toml_error_line) + ": " + toml_error)
+    } else {
+        repeat toml_count times { array_push(seen_flags, "0") }
+        valid = package_lock_validate()
+    }
     if valid {
-        if package_lock_keys != 0 { array_release(package_lock_keys) array_release(package_lock_values) }
+        package_lock_release()
         package_lock_keys = array_new()
         package_lock_values = array_new()
+        package_lock_heads = array_new()
+        package_lock_next = array_new()
+        -- Minimum prime bucket floor (17) keeps small lockfiles low-collision.
+        pilot package_lock_min_buckets = 17
+        pilot buckets = toml_count * 2 + 1
+        if buckets < package_lock_min_buckets { buckets = package_lock_min_buckets }
+        package_lock_buckets = buckets
+        toml_init_heads(package_lock_heads, buckets)
         pilot index = 0
         repeat until index >= toml_count {
-            array_push(package_lock_keys, array_get(toml_keys_arr, index))
+            pilot k: word = array_get(toml_keys_arr, index)
+            array_push(package_lock_keys, k)
             array_push(package_lock_values, array_get(toml_vals_arr, index))
+            pilot b = toml_bucket(k, buckets)
+            array_push(package_lock_next, array_get(package_lock_heads, b))
+            array_set(package_lock_heads, b, word_from_int(index))
             index += 1
         }
     }
-    array_release(seen)
-    package_lock_seen = 0
-    if requester == "" { toml_clear() } else { toml_parse(requester) }
+    array_release(seen_flags)
+    package_lock_seen_flags = 0
+    package_lock_seen_count = 0
+    toml_restore_state(saved_toml)
     package_lock_valid = valid
     give back valid
 }
 
 task package_lock_release() -> void {
     if package_lock_keys != 0 { array_release(package_lock_keys) array_release(package_lock_values) }
+    if package_lock_heads != 0 { array_release(package_lock_heads) array_release(package_lock_next) }
     package_lock_keys = 0
     package_lock_values = 0
+    package_lock_heads = 0
+    package_lock_next = 0
+    package_lock_buckets = 0
     package_lock_valid = false
     package_lock_error = ""
 }

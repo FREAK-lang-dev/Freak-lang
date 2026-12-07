@@ -4601,6 +4601,27 @@ void freak_byte_buffer_write_word(freak_byte_buffer_handle handle, freak_word va
     freak_byte_buffer_append_bytes(buffer, (const uint8_t*)value.data, value.length);
 }
 
+void freak_byte_buffer_write_buffer(
+        freak_byte_buffer_handle dst_handle, freak_byte_buffer_handle src_handle) {
+    freak_byte_buffer_record* dst = freak_byte_buffer_require(dst_handle, "write_buffer");
+    freak_byte_buffer_record* src = freak_byte_buffer_require(src_handle, "write_buffer");
+    if (dst->status != FREAK_BYTE_BUFFER_OK) return;
+    if (src->status != FREAK_BYTE_BUFFER_OK) {
+        dst->status = src->status;
+        return;
+    }
+    size_t n = src->length;
+    if (n == 0) return;
+    if (dst == src) {
+        if (!freak_byte_buffer_ensure_append(dst, n)) return;
+        memcpy(dst->data + dst->length, dst->data, n);
+        dst->length += n;
+        freak_word_foundation_audit_byte_buffer_copy(n);
+        return;
+    }
+    freak_byte_buffer_append_bytes(dst, src->data, n);
+}
+
 int64_t freak_byte_buffer_read_byte(freak_byte_buffer_handle handle) {
     freak_byte_buffer_record* buffer = freak_byte_buffer_require(handle, "read_byte");
     if (buffer->status != FREAK_BYTE_BUFFER_OK) return 0;
@@ -7049,11 +7070,16 @@ int64_t freak_ib2_declare(freak_word n, int64_t v, int64_t p) { (void)n; (void)v
 int64_t freak_ib2_declare_support(int64_t k) { (void)k; return 0; }
 int64_t freak_ib2_global(freak_word n) { (void)n; return 0; }
 int64_t freak_ib2_string(freak_word n, freak_word t) { (void)n; (void)t; return 0; }
+int64_t freak_ib2_string_raw(freak_word n, freak_word t) { (void)n; (void)t; return 0; }
+int64_t freak_ib2_string_lit(freak_word n, freak_word t) { (void)n; (void)t; return 0; }
 int64_t freak_ib2_begin_function(freak_word s, int64_t r, int64_t p, freak_word d, int64_t l) { (void)s; (void)r; (void)p; (void)d; (void)l; return 0; }
 int64_t freak_ib2_end_function(void) { return 0; }
 int64_t freak_ib2_label(freak_word n) { (void)n; return 0; }
 int64_t freak_ib2_set_line(int64_t l) { (void)l; return 0; }
 int64_t freak_ib2_call(freak_word r, freak_word c, freak_word a, int64_t v) { (void)r; (void)c; (void)a; (void)v; return 0; }
+int64_t freak_ib2_call1(freak_word r, freak_word c, freak_word a0, int64_t v) { (void)r; (void)c; (void)a0; (void)v; return 0; }
+int64_t freak_ib2_call2(freak_word r, freak_word c, freak_word a0, freak_word a1, int64_t v) { (void)r; (void)c; (void)a0; (void)a1; (void)v; return 0; }
+int64_t freak_ib2_call3(freak_word r, freak_word c, freak_word a0, freak_word a1, freak_word a2, int64_t v) { (void)r; (void)c; (void)a0; (void)a1; (void)a2; (void)v; return 0; }
 int64_t freak_ib2_load(freak_word r, freak_word p) { (void)r; (void)p; return 0; }
 int64_t freak_ib2_store(freak_word v, freak_word p) { (void)v; (void)p; return 0; }
 int64_t freak_ib2_alloca(freak_word r) { (void)r; return 0; }

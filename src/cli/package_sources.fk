@@ -478,6 +478,20 @@ task package_admit_local_ticket(directory: int, manifest_file: word, request_pat
     give back node
 }
 
+task package_same_dir_ticket(left: int, right: int) -> bool {
+    if left == 0 or right == 0 { give back false }
+    if left == right { give back true }
+    pilot lid = fs::directory_identity_ticket(left)
+    if not fs::result_ok(lid) { fs::result_release(lid) give back false }
+    pilot lkey: word = fs::result_word(lid)
+    fs::result_release(lid)
+    pilot rid = fs::directory_identity_ticket(right)
+    if not fs::result_ok(rid) { fs::result_release(rid) give back false }
+    pilot rkey: word = fs::result_word(rid)
+    fs::result_release(rid)
+    give back lkey != "" and lkey == rkey
+}
+
 task package_verify_recorded_inputs(node: int, directory: int) -> bool {
     pilot index = 0
     repeat until index >= array_len(package_input_paths) {
@@ -491,6 +505,19 @@ task package_verify_recorded_inputs(node: int, directory: int) -> bool {
             pilot bytes: ByteBuffer = fs::result_bytes(read)
             fs::result_release(read)
             pilot valid = bytes.length() == expected and fs::sha256_bytes(bytes) == array_get(package_input_hashes, index)
+            if valid {
+                pilot role: word = array_get(package_input_roles, index)
+                if role == "source" or role == "test" {
+                    pilot w = bytes.to_word()
+                    if bytes.status() == 0 {
+                        array_set(package_input_cached_sources, index, w)
+                        array_set(package_input_cached_flags, index, "1")
+                    } else {
+                        array_set(package_input_cached_sources, index, "")
+                        array_set(package_input_cached_flags, index, "0")
+                    }
+                }
+            }
             bytes.release()
             if not valid { hangar_graph_fail("immutable source input digest changed: " + relative) give back false }
         }
@@ -501,15 +528,55 @@ task package_verify_recorded_inputs(node: int, directory: int) -> bool {
 
 task package_publish_source_node(node: int, store: int, store_path: word) -> bool {
     pilot original = word_to_int(array_get(package_source_original_tickets, node))
+    pilot expected_tree: word = array_get(package_source_hashes, node)
+    pilot manifest_file: word = array_get(package_source_manifest_files, node)
+    pilot node_kind: word = array_get(package_source_kinds, node)
+
+    -- Fast path: compute canonical tree hash in-memory first (stage=0) and reuse
+    -- an already-published immutable store directory after full digest verification.
+    pilot saved_inputs_count = array_len(package_input_paths)
+    pilot saved_total_bytes = package_input_total_bytes
+    pilot probe_hash = package_hash_declared_inputs_rooted_ex(node, original, manifest_file, 0, expected_tree != "")
+    if node_kind == "git" and expected_tree != "" and probe_hash != "" and probe_hash != expected_tree {
+        hangar_graph_fail("Git raw input tree disagrees with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
+        probe_hash = ""
+    }
+    if node_kind == "registry" and expected_tree != "" and probe_hash != "" and probe_hash != expected_tree {
+        hangar_graph_fail("registry package inputs disagree with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
+        probe_hash = ""
+    }
+    if probe_hash == "" { give back false }
+    pilot probe_cached = fs::open_relative_dir_ticket(store, probe_hash)
+    if fs::result_ok(probe_cached) {
+        pilot same_dir = expected_tree != "" and package_same_dir_ticket(original, probe_cached)
+        pilot valid_cached = true
+        if not same_dir { valid_cached = package_verify_recorded_inputs(node, probe_cached) }
+        if not valid_cached {
+            fs::result_release(probe_cached)
+            give back false
+        }
+        array_set(package_source_tickets, node, word_from_int(probe_cached))
+        array_set(package_source_roots, node, package_join_host(store_path, probe_hash))
+        array_set(package_source_hashes, node, probe_hash)
+        give back true
+    }
+    pilot probe_missing = fs::result_missing(probe_cached)
+    pilot probe_error = fs::result_error(probe_cached)
+    fs::result_release(probe_cached)
+    if not probe_missing {
+        hangar_graph_fail("immutable source cache entry is unsafe: " + probe_error)
+        give back false
+    }
+    package_inputs_truncate(saved_inputs_count, saved_total_bytes)
+
     pilot stage = fs::temp_dir(store_path, ".input-")
     if not fs::result_ok(stage) { hangar_graph_fail("cannot create private source staging: " + fs::result_error(stage))
         fs::result_release(stage)
         give back false }
-    pilot expected_tree = array_get(package_source_hashes, node)
-    pilot hash = package_hash_declared_inputs_rooted(node, original, array_get(package_source_manifest_files, node), stage)
-    if array_get(package_source_kinds, node) == "git" and expected_tree != "" and hash != "" and hash != expected_tree { hangar_graph_fail("Git raw input tree disagrees with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
+    pilot hash = package_hash_declared_inputs_rooted_ex(node, original, manifest_file, stage, true)
+    if node_kind == "git" and expected_tree != "" and hash != "" and hash != expected_tree { hangar_graph_fail("Git raw input tree disagrees with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
         hash = "" }
-    if array_get(package_source_kinds, node) == "registry" and expected_tree != "" and hash != "" and hash != expected_tree { hangar_graph_fail("registry package inputs disagree with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
+    if node_kind == "registry" and expected_tree != "" and hash != "" and hash != expected_tree { hangar_graph_fail("registry package inputs disagree with locked canonical integrity: " + array_get(hangar_graph_request_paths, node))
         hash = "" }
     if hash == "" {
         hangar_checked_fs(fs::remove_temp_dir_checked(stage), "Could not clean owned source staging")
@@ -552,7 +619,8 @@ task package_publish_source_node(node: int, store: int, store_path: word) -> boo
 
 task package_open_snapshot_source_node(node: int, store: int, store_path: word) -> bool {
     pilot original = word_to_int(array_get(package_source_original_tickets, node))
-    pilot hash = package_hash_declared_inputs_rooted(node, original, array_get(package_source_manifest_files, node), 0)
+    pilot non_local = array_get(package_source_kinds, node) != "local"
+    pilot hash = package_hash_declared_inputs_rooted_ex(node, original, array_get(package_source_manifest_files, node), 0, non_local)
     if hash == "" { give back false }
     pilot expected = package_lock_field("node." + word_from_int(node) + ".tree_sha256")
     if hash != expected { hangar_graph_fail("frozen source input tree changed: " + array_get(hangar_graph_request_paths, node)) give back false }
@@ -560,7 +628,10 @@ task package_open_snapshot_source_node(node: int, store: int, store_path: word) 
     if not fs::result_ok(cached) { hangar_graph_fail("immutable snapshot source cache is missing or unsafe: " + fs::result_error(cached))
         fs::result_release(cached)
         give back false }
-    if not package_verify_recorded_inputs(node, cached) { fs::result_release(cached) give back false }
+    pilot same_dir = non_local and package_same_dir_ticket(original, cached)
+    if not same_dir {
+        if not package_verify_recorded_inputs(node, cached) { fs::result_release(cached) give back false }
+    }
     array_set(package_source_tickets, node, word_from_int(cached))
     array_set(package_source_roots, node, package_join_host(store_path, hash))
     array_set(package_source_hashes, node, hash)
@@ -572,16 +643,15 @@ task package_read_graph_source(node: int, relative: word) -> word {
         hangar_graph_fail("compiler source requires a prepared graph and declared relative .fk path: " + relative)
         give back ""
     }
-    pilot record = 0 - 1
-    pilot index = 0
-    repeat until index >= array_len(package_input_paths) {
-        if word_to_int(array_get(package_input_nodes, index)) == node and array_get(package_input_paths, index) == relative {
-            pilot role = array_get(package_input_roles, index)
-            if role == "source" or role == "test" { record = index }
-        }
-        index += 1
+    pilot record = package_input_find(node, relative)
+    if record >= 0 {
+        pilot role: word = array_get(package_input_roles, record)
+        if role != "source" and role != "test" { record = 0 - 1 }
     }
     if record < 0 { hangar_graph_fail("compiler source is absent from declared immutable input inventory: " + relative) give back "" }
+    if array_get(package_input_cached_flags, record) == "1" {
+        give back array_get(package_input_cached_sources, record)
+    }
     pilot directory = word_to_int(array_get(package_source_tickets, node))
     pilot expected = word_to_int(array_get(package_input_lengths, record))
     pilot read = fs::read_relative_bytes_limit_ticket(directory, relative, expected)
@@ -1153,10 +1223,22 @@ task package_git_pin(edge: int) -> int {
     repeat until index >= word_to_int(package_lock_field("lock.edge_count")) {
         pilot prefix = "edge." + word_from_int(index) + "."
         pilot old_parent = package_lock_field(prefix + "parent")
-        -- The root's identity is its absolute path, which changes when a
-        -- project is cloned or moved; node 0 is always the root.
-        pilot same_parent = package_lock_field("node." + old_parent + ".identity") == identity
-        if parent == 0 { same_parent = old_parent == "0" }
+        -- Local package identities contain absolute host paths that change when
+        -- a workspace is cloned or moved. Match node 0 directly, and match
+        -- non-root local parents by their position relative to root (consistent
+        -- with package_lock_local_matches).
+        pilot mut same_parent = package_lock_field("node." + old_parent + ".identity") == identity
+        if parent == 0 {
+            same_parent = old_parent == "0"
+        } else if not same_parent and array_get(package_source_kinds, parent) == "local" and package_lock_field("node." + old_parent + ".kind") == "local" {
+            pilot locked_origin = package_lock_field("node." + old_parent + ".origin")
+            pilot current_origin = array_get(package_source_origins, parent)
+            if package_lock_field("node." + old_parent + ".identity") == "local:" + locked_origin and identity == "local:" + current_origin {
+                pilot locked_rel = package_lock_relative_path(package_lock_field("node.0.origin"), locked_origin)
+                pilot cur_rel = package_lock_relative_path(array_get(package_source_origins, 0), current_origin)
+                same_parent = locked_rel == cur_rel
+            }
+        }
         if same_parent and package_lock_field(prefix + "alias") == array_get(hangar_graph_edge_aliases, edge) and package_lock_field(prefix + "kind") == kind and package_lock_field(prefix + "source") == array_get(hangar_graph_edge_sources, edge) and package_lock_field(prefix + "revision") == array_get(hangar_graph_edge_revisions, edge) and package_lock_field(prefix + "version") == array_get(hangar_graph_edge_versions, edge) { give back word_to_int(package_lock_field(prefix + "target")) }
         index += 1
     }
