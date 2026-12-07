@@ -36,6 +36,10 @@ pilot v4_mir_eventually_stack = ""
 -- statements). Only a statement directly in it may register an eventually
 -- body: the scopes of a brace-less when or check arm do not run them.
 pilot v4_mir_eventually_block_depth = 0
+-- Anime operators being lowered that read an operand twice (bible 5.4):
+-- FINAL FORM and NAKAMA lower their operands twice, PLUS ULTRA its right
+-- operand. Each nested one doubles the work, so the nesting is capped.
+pilot v4_mir_anime_reread_nesting = 0
 pilot v4_mir_eventually_count = 0
 pilot v4_mir_eventually_base = 0
 -- While an eventually body is lowered: how many are nested, and the loop
@@ -7890,11 +7894,41 @@ task v4_mir_anime_const(mir_id: int, body_id: int, ty: word, int_text: word, num
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_float, num_text, "", 0 - 1, 0 - 1, span, ty)
 }
 
+-- How many anime operators that re-read an operand may nest. Each level
+-- lowers its operand twice, so the cap bounds one expression at 2^8 = 256
+-- copies of its innermost operand (a 20-deep FINAL FORM chain took 100 s
+-- before the cap). Raise it only with a lowering that reads the operand
+-- once from a temporary.
+task v4_mir_anime_reread_nesting_limit() -> int {
+    give back 8
+}
+
+-- Report an anime operator nested past the cap and answer an unknown value;
+-- answer -1 when op may nest here.
+task v4_mir_anime_reread_refusal(mir_id: int, body_id: int, op: word, expr_text: word, expr_span: word) -> int {
+    if v4_mir_anime_reread_nesting < v4_mir_anime_reread_nesting_limit() { give back 0 - 1 }
+    v4_mir_add_type_error(mir_id, expr_span, op + " nests more than " + word_from_int(v4_mir_anime_reread_nesting_limit()) + " anime operators deep; each level reads its operand twice", "bind an inner result to a pilot first and use the pilot")
+    give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
+}
+
 -- Bible 5.4, binary anime operators (left to right, at `+` precedence):
 --   a PLUS ULTRA b = a * (1 + b * b)
 --   a NAKAMA b     = a + b + a * b * 0.1   (int: a + b + a * b / 10, as V3.5)
 -- Each operand is read twice, so it must be free of effects; the second read
 -- lowers the operand's tokens again.
+task v4_mir_lower_anime_binary_tokens(mir_id: int, body_id: int, stream_id: int, first: int, op_token: int, op_width: int, last: int, expr_span: word, op: word) -> int {
+    pilot refused = v4_mir_anime_reread_refusal(mir_id, body_id, op, v4_mir_expr_text(stream_id, first, last + 1), expr_span)
+    if refused >= 0 { give back refused }
+    -- PLUS ULTRA reads only its right operand twice; NAKAMA reads both.
+    if op == "NAKAMA" { v4_mir_anime_reread_nesting += 1 }
+    pilot left_id = v4_mir_lower_expr(mir_id, body_id, stream_id, first, op_token)
+    if op == "PLUS ULTRA" { v4_mir_anime_reread_nesting += 1 }
+    pilot right_id = v4_mir_lower_expr(mir_id, body_id, stream_id, op_token + op_width, last + 1)
+    pilot lowered: int = v4_mir_lower_anime_binary(mir_id, body_id, stream_id, first, op_token, op_width, last, expr_span, op, left_id, right_id)
+    v4_mir_anime_reread_nesting -= 1
+    give back lowered
+}
+
 task v4_mir_lower_anime_binary(mir_id: int, body_id: int, stream_id: int, first: int, op_token: int, op_width: int, last: int, expr_span: word, op: word, left_id: int, right_id: int) -> int {
     pilot left_ty = v4_mir_rvalue_ty(mir_id, body_id, left_id)
     pilot right_ty = v4_mir_rvalue_ty(mir_id, body_id, right_id)
@@ -7947,16 +7981,31 @@ task v4_mir_try_lower_anime_postfix(mir_id: int, body_id: int, stream_id: int, f
         }
     }
     if op == "" or op_start <= first { give back 0 - 1 }
+    pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
+    if op == "FINAL FORM" {
+        pilot refused = v4_mir_anime_reread_refusal(mir_id, body_id, op, expr_text, expr_span)
+        if refused >= 0 { give back refused }
+        v4_mir_anime_reread_nesting += 1
+        pilot squared: int = v4_mir_lower_final_form(mir_id, body_id, stream_id, first, op_start, last, expr_span, expr_text)
+        v4_mir_anime_reread_nesting -= 1
+        give back squared
+    }
     pilot operand_id = v4_mir_lower_expr(mir_id, body_id, stream_id, first, op_start)
     pilot ty = v4_mir_rvalue_ty(mir_id, body_id, operand_id)
-    pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
     if ty == v4_ty_unknown {
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
     }
-    if op == "TSUNDERE" {
-        if ty == v4_ty_bool { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, expr_text, v4_mir_unary_not, operand_id, 0 - 1, expr_span, ty) }
-        if ty == v4_ty_int or ty == v4_ty_num { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, expr_text, v4_mir_unary_neg, operand_id, 0 - 1, expr_span, ty) }
-        v4_mir_add_type_error(mir_id, expr_span, "TSUNDERE works on bool, int or num, got " + ty, "TSUNDERE negates a number and flips a bool")
+    if ty == v4_ty_bool { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, expr_text, v4_mir_unary_not, operand_id, 0 - 1, expr_span, ty) }
+    if ty == v4_ty_int or ty == v4_ty_num { give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, expr_text, v4_mir_unary_neg, operand_id, 0 - 1, expr_span, ty) }
+    v4_mir_add_type_error(mir_id, expr_span, "TSUNDERE works on bool, int or num, got " + ty, "TSUNDERE negates a number and flips a bool")
+    give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
+}
+
+-- x FINAL FORM = x * x: the operand is lowered twice (it must be pure).
+task v4_mir_lower_final_form(mir_id: int, body_id: int, stream_id: int, first: int, op_start: int, last: int, expr_span: word, expr_text: word) -> int {
+    pilot operand_id = v4_mir_lower_expr(mir_id, body_id, stream_id, first, op_start)
+    pilot ty = v4_mir_rvalue_ty(mir_id, body_id, operand_id)
+    if ty == v4_ty_unknown {
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
     }
     if ty != v4_ty_int and ty != v4_ty_num {
@@ -8103,12 +8152,12 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
         pilot op_width = 1
         if op_token >= first { op_width = v4_mir_binary_op_width(stream_id, op_token) }
         if op_token > first and op_token + op_width - 1 < last {
-            pilot left_id = v4_mir_lower_expr(mir_id, body_id, stream_id, first, op_token)
-            pilot right_id = v4_mir_lower_expr(mir_id, body_id, stream_id, op_token + op_width, last + 1)
             pilot op_text = v4_mir_binary_op_text(stream_id, op_token)
             if op_text == "PLUS ULTRA" or op_text == "NAKAMA" {
-                give back v4_mir_lower_anime_binary(mir_id, body_id, stream_id, first, op_token, op_width, last, expr_span, op_text, left_id, right_id)
+                give back v4_mir_lower_anime_binary_tokens(mir_id, body_id, stream_id, first, op_token, op_width, last, expr_span, op_text)
             }
+            pilot left_id = v4_mir_lower_expr(mir_id, body_id, stream_id, first, op_token)
+            pilot right_id = v4_mir_lower_expr(mir_id, body_id, stream_id, op_token + op_width, last + 1)
             if op_text == "||" {
                 v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, op_token), "C-style logical OR is not a FREAK operator; it is spelled 'or'", "write 'or' here")
                 op_text = "or"
