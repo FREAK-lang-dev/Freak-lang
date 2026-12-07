@@ -368,5 +368,20 @@ from either program fails the gate, as well as any difference. 2026-12-06,
 Linux x86-64: 60 the same at O0, O2 and O3 sanitized, 2 not compared, 59 s.
 Linking sanitized programs needs Clang's sanitizer runtimes
 (`libclang-rt-<major>-dev` on Debian and Ubuntu); the gate checks that first
-and says so. The other hosts and wasm32 (through `tests/v4_wasm_parity.py`)
-are still to come.
+and says so. Sanitized runs are Linux only: the bridge's ASan pass is the
+pinned LLVM's, and its instrumentation must match the ASan runtime Clang
+links; Apple's clang ships its own ASan ABI (no
+`__asan_version_mismatch_check_v8`).
+
+**Other hosts** (2026-12-07, job "V4 LLVM bridge (ubuntu-24.04-arm /
+macos-latest)", merge queue, nightly and manual runs only by the
+maintainer's decision): the probes and the in-process gate run on Linux
+arm64 (60 the same plain and sanitized, about 1 minute each) and macOS arm64
+(60 the same plain, 213 s). macOS needed three things: the release
+libraries there are LTO bitcode that Apple's ld reads only through the
+pinned LLVM's `libLTO.dylib` (kept in the trimmed tree, passed with
+`-lto_library`); they reference zstd, which the bridge links as the V3.5
+IRBuilder CLI's "unavailable" stubs; and the V3.5 probe handed `puts` a
+string without its NUL, which ELF padding had hidden (the adapter's
+`freak_lb35_global_cstring` appends it). Windows x64 and wasm32 (through
+`tests/v4_wasm_parity.py`) are still to come.
