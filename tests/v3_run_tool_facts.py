@@ -57,6 +57,14 @@ def main() -> int:
         (include_path / "sys").mkdir()
         (include_path / "feature").mkdir()
         (include_path / "remark").mkdir()
+        # a header the shadow pulls in quotes "quoted/q.h", found on the
+        # search list; sys/quoted/ (next to the includer) is looked in first
+        (include_path / "quoted").mkdir()
+        (include_path / "quoted" / "q.h").write_text("/* q */\n", encoding="utf-8")
+        (include_path / "sys" / "quoted").mkdir()
+        (include_path / "sys" / "quoting.h").write_text('#include "quoted/q.h"\n', encoding="utf-8")
+        # a CPATH folder that doesn't exist yet: clang leaves it off its list
+        early_path = root / "early-entry"
         hello = root / "hello.fk"
         hello.write_text('say "facts"\n', encoding="utf-8")
         env = os.environ.copy()
@@ -71,7 +79,7 @@ def main() -> int:
         env["PATH"] = str(extra_path) + os.pathsep + env.get("PATH", "")
         if os.name != "nt":
             # searched before the system folders, empty until the shadow case
-            env["CPATH"] = str(include_path)
+            env["CPATH"] = str(early_path) + os.pathsep + str(include_path)
         time.sleep(SETTLE_SECONDS)
 
         def run(label: str, extra: dict = None) -> dict:
@@ -177,7 +185,9 @@ def main() -> int:
             settles("settled after PATH change")
             (include_path / "stdio.h").write_text(
                 "#if __has_include(<feature/optional.h>)\n#endif\n"
-                "#if __has_include /* a comment */ (<remark/commented.h>)\n#endif\n"
+                "#if __has_include /* __has_include */ (<remark/commented.h>)\n#endif\n"
+                f'#if __has_include("{root}/abs-feature/optional.h")\n#endif\n'
+                "#include <sys/quoting.h>\n"
                 "#include_next <stdio.h>\n",
                 encoding="utf-8",
             )
@@ -202,12 +212,41 @@ def main() -> int:
             assert proved_live(optional), why(optional)
             print("a header an __has_include tested for appearing is proved again: OK")
 
-            # A comment between __has_include and its "(" is still one test.
+            # A comment between __has_include and its "(" is still one test,
+            # even one that names the operator.
             settles("settled after optional header")
             (include_path / "remark" / "commented.h").write_text("/* commented */\n", encoding="utf-8")
             commented = run("commented test's header appeared")
             assert proved_live(commented), why(commented)
             print("a header a commented __has_include tested for appearing is proved again: OK")
+
+            # An absolute name is looked up as itself.
+            settles("settled after commented header")
+            (root / "abs-feature").mkdir()
+            (root / "abs-feature" / "optional.h").write_text("/* absolute */\n", encoding="utf-8")
+            absolute = run("absolute optional header appeared")
+            assert proved_live(absolute), why(absolute)
+            print("a header an absolute __has_include tested for appearing is proved again: OK")
+            # A header found outside every search folder keeps no facts by
+            # design (nothing proves its folder stays put), so take it away
+            # again for the cases below that need settled runs.
+            shutil.rmtree(root / "abs-feature")
+
+            # A quoted include looks next to its includer first.
+            settles("settled after absolute header")
+            (include_path / "sys" / "quoted" / "q.h").write_text("/* nearer */\n", encoding="utf-8")
+            nearer = run("quoted include shadowed next to its includer")
+            assert proved_live(nearer), why(nearer)
+            print("a header shadowing a quoted include next to its includer is proved again: OK")
+
+            # A configured search folder that didn't exist, created with a
+            # shadow in it.
+            settles("settled after quoted shadow")
+            early_path.mkdir()
+            (early_path / "stdio.h").write_text("#include_next <stdio.h>\n", encoding="utf-8")
+            early = run("missing search folder created")
+            assert proved_live(early), why(early)
+            print("a missing search folder created with a shadow in it is proved again: OK")
 
         if sys.platform.startswith("linux"):
             # A library folder reached through a link: a library added to the
