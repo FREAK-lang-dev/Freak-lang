@@ -1866,17 +1866,16 @@ task hangar_outdated(project_dir: word) -> int {
         pilot installed_ver = ""
         if fs::exists(pkg_manifest) {
             -- Save current toml state, load package manifest, then restore
-            pilot saved_keys = toml_keys_arr
-            pilot saved_vals = toml_vals_arr
-            pilot saved_count = toml_count
+            -- (the whole state: the key and prefix indexes belong to the
+            -- loaded manifest too, so restoring only the arrays leaves root
+            -- lookups hashing into the dependency's buckets)
+            pilot saved_toml = toml_save_state()
 
             toml_load(pkg_manifest)
             installed_ver = toml_get("project.version")
 
             -- Restore main toml state
-            toml_keys_arr = saved_keys
-            toml_vals_arr = saved_vals
-            toml_count = saved_count
+            toml_restore_state(saved_toml)
         }
 
         if installed_ver == "" {
