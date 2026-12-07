@@ -14456,7 +14456,11 @@ task v4_mir_interp_literal_braces_help() -> word {
 task v4_mir_word_plan_expr(mir: int, body: int, file: word, text: word, start: int) -> int {
     pilot span = v4_span_new(file, start, start + text.length())
     pilot stream = v4_hir_word_expr_stream(file, text, start)
-    v4_resolve_scope_bind_expr_stream(v4_resolve_hir_id(v4_ty_resolve_id(v4_mir_ty_id(mir))), stream)
+    pilot scope_diag = v4_resolve_scope_bind_expr_stream(v4_resolve_hir_id(v4_ty_resolve_id(v4_mir_ty_id(mir))), stream)
+    if scope_diag != "" {
+        v4_mir_add_diag(mir, scope_diag)
+        give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_unknown, "word interpolation", "", -1, -1, span, v4_ty_unknown)
+    }
     pilot count = v4_lex_token_count(stream)
     if v4_hir_word_expr_stream_diag(stream) != "" {
         v4_mir_add_diag(mir, v4_hir_word_expr_stream_diag(stream))
