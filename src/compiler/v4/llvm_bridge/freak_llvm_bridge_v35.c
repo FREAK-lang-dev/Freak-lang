@@ -36,6 +36,11 @@ int64_t freak_lb35_global_bytes(int64_t session, freak_word name, freak_word byt
     return freak_lb_global_bytes(session, name.data, name.length, bytes.data, bytes.length, linkage);
 }
 
+int64_t freak_lb35_global_cstring(int64_t session, freak_word name, freak_word text, int64_t linkage) {
+    if (!text.data) return freak_lb_global_bytes(session, name.data, name.length, "", 1, linkage);
+    return freak_lb_global_bytes(session, name.data, name.length, text.data, text.length + 1, linkage);
+}
+
 int64_t freak_lb35_block(int64_t session, int64_t function, freak_word name) {
     return freak_lb_block(session, function, name.data, name.length);
 }
