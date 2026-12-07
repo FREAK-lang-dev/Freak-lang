@@ -845,8 +845,10 @@ task cli_run_resolve_program_search(command: word) -> word {
             if ch == ":" {
                 pilot candidate = "./" + command
                 if directory != "" { candidate = directory + "/" + command }
-                -- a file added to an earlier PATH folder changes the answer
-                if directory.starts_with("/") { cli_run_tools_note(directory) } else { cli_run_tools_note(candidate) }
+                -- a file added to an earlier PATH folder changes the answer,
+                -- and so does a candidate there gaining its execute bit
+                if directory.starts_with("/") { cli_run_tools_note(directory) }
+                cli_run_tools_note(candidate)
                 if cli_run_executable_file(candidate) { give back candidate }
                 directory = ""
             } else {
