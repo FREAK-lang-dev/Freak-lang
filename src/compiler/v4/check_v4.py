@@ -23054,7 +23054,9 @@ def check_v4_build_command() -> None:
             raise RuntimeError(f"V4 multi-file program exit mismatch ({executed.returncode})")
     print("V4 build command: multi-file flatten runs and maps diagnostics to file:line:col")
     strict_array_source = RUNTIME_BUILD_ROOT / "llvm_strict_array.fk"
-    strict_array_source.write_text('task main() -> int {\n pilot parts = array_new()\n give back array_len(parts)\n}\n', encoding="utf-8")
+    # V3.5's array handles are strict builtins now (std::algorithm's API);
+    # word_join stays bootstrap-only, so it carries the bootstrap hint.
+    strict_array_source.write_text('task main() -> int {\n pilot joined = word_join(0)\n give back joined.length()\n}\n', encoding="utf-8")
     strict_array_output = RUNTIME_BUILD_ROOT / "llvm_strict_array.ll"
     strict_array_output.unlink(missing_ok=True)
     rejected = run_with_heartbeat(
@@ -23062,7 +23064,7 @@ def check_v4_build_command() -> None:
         label="V4 strict array builtin build command", timeout_seconds=180, memory_limit_mb=512,
     )
     combined = rejected.stdout + rejected.stderr
-    if rejected.returncode == 0 or strict_array_output.exists() or "array_new is a compiler builtin that exists only in bootstrap mode" not in combined:
+    if rejected.returncode == 0 or strict_array_output.exists() or "word_join is a compiler builtin that exists only in bootstrap mode" not in combined:
         raise RuntimeError(f"V4 strict build admitted or misnamed a bootstrap builtin:\n{combined}")
     print("V4 build command: strict array builtin rejected with bootstrap hint")
     for label, source_text, reason, stage in (
