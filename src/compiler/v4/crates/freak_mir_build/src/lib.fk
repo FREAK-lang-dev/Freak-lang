@@ -10682,10 +10682,13 @@ task v4_mir_lower_eventually_stmt(mir_id: int, body_id: int, block_id: int, stre
 task v4_mir_run_eventually(mir_id: int, body_id: int, block_id: int, stream_id: int, min_depth: int) -> int {
     pilot entry = v4_mir_eventually_count - 1
     pilot current = block_id
+    -- Set once a body ends the exit path (it panics): older bodies are then
+    -- lowered on disconnected diagnostic blocks, checked but never run.
+    pilot ended = false
     repeat until entry < v4_mir_eventually_base {
         pilot record = v4_mir_eventually_entry(entry)
         pilot depth_colon = v4_index_of_from(record, ":", 0)
-        if word_to_int(v4_slice(record, 0, depth_colon)) >= min_depth and not v4_mir_block_has_terminal_stmt(mir_id, body_id, current) {
+        if word_to_int(v4_slice(record, 0, depth_colon)) >= min_depth and (ended or not v4_mir_block_has_terminal_stmt(mir_id, body_id, current)) {
             pilot range = v4_slice(record, depth_colon + 1, record.length())
             pilot colon = v4_index_of_from(range, ":", 0)
             pilot start = word_to_int(v4_slice(range, 0, colon))
@@ -10700,7 +10703,11 @@ task v4_mir_run_eventually(mir_id: int, body_id: int, block_id: int, stream_id: 
             pilot body_span = v4_mir_span_from_tokens(stream_id, start, end)
             v4_mir_set_relower_window(v4_mir_body_local_count(mir_id, body_id), v4_span_start(body_span), v4_span_end(body_span))
             pilot body_block = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
-            v4_mir_seal_block_goto_if_live(mir_id, body_id, current, body_block)
+            if ended {
+                v4_mir_control_diagnostic_depth += 1
+            } else {
+                v4_mir_seal_block_goto_if_live(mir_id, body_id, current, body_block)
+            }
             pilot tail = body_block
             if v4_lex_token_syntax_value(stream_id, start) == "if" {
                 tail = v4_mir_lower_if_stmt(mir_id, body_id, body_block, stream_id, start, end)
@@ -10711,10 +10718,13 @@ task v4_mir_run_eventually(mir_id: int, body_id: int, block_id: int, stream_id: 
             v4_mir_eventually_loop_floor = floor
             v4_mir_reset_relower_window(outer_window)
             -- A body that cannot fall through (it ends in panic) ends the
-            -- exit path: answer its terminal tail, so older bodies are not
-            -- lowered on a disconnected block and the caller adds no return.
-            if v4_mir_block_has_terminal_stmt(mir_id, body_id, tail) {
+            -- exit path: answer its terminal tail, so the caller adds no
+            -- return and older bodies run on no live path.
+            if ended {
+                v4_mir_control_diagnostic_depth -= 1
+            } else if v4_mir_block_has_terminal_stmt(mir_id, body_id, tail) {
                 current = tail
+                ended = true
             } else {
                 pilot after = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
                 v4_mir_seal_block_goto_if_live(mir_id, body_id, tail, after)
