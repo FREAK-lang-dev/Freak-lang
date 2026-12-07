@@ -140,7 +140,20 @@ def check_installer_contracts(repo: Path) -> None:
     assert "process::exec_capture(" not in native_hash, "Windows file hashing must use native argv"
     signature = "task cli_run_resolve_program(command: word) -> word {"
     assert run_text.count(signature) == 1, "raw executable resolver must be unambiguous"
+    wrapper = run_text.split(signature, 1)[1].split("\ntask ", 1)[0]
+    assert "pilot resolved = cli_run_resolve_program_search(command)" in wrapper, "resolver wrapper must delegate the search"
+    signature = "task cli_run_resolve_program_search(command: word) -> word {"
+    assert run_text.count(signature) == 1, "raw executable search must be unambiguous"
     resolver = run_text.split(signature, 1)[1].split("\ntask ", 1)[0]
+    signature = "task cli_run_executable_file(path: word) -> bool {"
+    assert run_text.count(signature) == 1, "PATH candidate check must be unambiguous"
+    executable_check = run_text.split(signature, 1)[1].split("\ntask ", 1)[0]
+    for needle in (
+        "pilot target = cli_runtime_cache_canonical(path)",
+        "if fs::result_ok(info) and fs::result_kind(info) == 1 {",
+        "found = (mode / 64) % 2 == 1 or (mode / 8) % 2 == 1 or mode % 2 == 1",
+    ):
+        assert needle in executable_check, f"PATH candidate check missing {needle}"
     for needle in (
         'if (cli_is_windows() or command.contains("/")) and fs::exists(command)',
         'if command.contains("/") { give back "" }',
@@ -151,8 +164,7 @@ def check_installer_contracts(repo: Path) -> None:
         'pilot ch = ":"',
         'pilot candidate = "./" + command',
         'if directory != "" { candidate = directory + "/" + command }',
-        'pilot quoted = cli_quote_cmd_path(candidate)',
-        'if process::exec("test -f " + quoted + " && test -x " + quoted) == 0 {\n                    give back candidate\n                }',
+        'if cli_run_executable_file(candidate) { give back candidate }',
     ):
         assert needle in resolver, f"raw executable resolver missing {needle}"
     assert "command -v " not in resolver, "shell builtin resolution differs from native argv"
