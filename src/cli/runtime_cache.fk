@@ -203,6 +203,7 @@ task cli_runtime_cache_raw_pin(path: word, retain: bool) -> word {
         -- header symlink retargeted while compiling the admitted snapshot.
         array_push(cli_runtime_cache_paths, path)
         array_push(cli_runtime_cache_hashes, pin)
+        cli_runtime_cache_note_shadows(path)
     }
     give back pin
 }
@@ -669,6 +670,82 @@ task cli_runtime_cache_compile_args(command: int, input: word, output: word, run
     if ui { process::command_arg(command, "-DFREAK_HAS_UI") }
 }
 
+-- The folders the preprocessor searches for headers, in order, as clang -v
+-- lists them. Only filled while a run proof is watching what it reads.
+pilot mut cli_runtime_cache_search: List<word> = []
+
+-- Preprocesses once more with -v (into the same snapshot file, which the
+-- next preprocess rewrites) to learn the header search folders.
+task cli_runtime_cache_search_probe(executable: word, source: word, stage: int, stem: word, runtime_dir: word, opt: word, lto: word, cross: word, ui: bool) -> bool {
+    cli_runtime_cache_search.clear()
+    pilot path = fs::result_word(stage)
+    pilot command = process::command_new(executable)
+    process::command_arg(command, "-E")
+    process::command_arg(command, "-v")
+    cli_build_common_args(command, cli_host_path_join(path, stem + ".i"), source, runtime_dir, opt, cross)
+    cli_build_lto_args(command, lto)
+    if ui { process::command_arg(command, "-DFREAK_HAS_UI") }
+    pilot output = cli_tool_capture(command, true)
+    if output == "" or cli_tool_capture_problem != "" { give back false }
+    pilot mut listing = false
+    pilot mut line = ""
+    pilot mut index = 0
+    repeat until index > output.length() {
+        pilot mut ch = "\n"
+        if index < output.length() { ch = output.char_at(index) }
+        if ch == "\n" {
+            pilot entry = line.trim()
+            if entry == "End of search list." { listing = false }
+            else if entry.ends_with("search starts here:") { listing = true }
+            else if listing and line.starts_with(" ") and entry != "" {
+                pilot mut folder = entry
+                if folder.ends_with(" (framework directory)") { folder = folder.substring(0, folder.length() - 22) }
+                if folder.ends_with(" (headermap)") { folder = folder.substring(0, folder.length() - 12) }
+                cli_runtime_cache_search.push(folder)
+            }
+            line = ""
+        } else if ch != "\r" { line = line + ch }
+        index += 1
+    }
+    give back cli_runtime_cache_search.length() > 0
+}
+
+task cli_runtime_cache_search_spelling(path: word) -> word {
+    if cli_is_windows() { give back path.replace("\\", "/").to_lower() }
+    give back path
+}
+
+-- A header the preprocessor read came from the deepest search folder
+-- holding it. The same name in every folder searched before that one would
+-- have won, so the proof watches those paths: one appearing there changes
+-- the facts. A header outside every search folder leaves the proof
+-- incomplete, and no facts are kept.
+task cli_runtime_cache_note_shadows(header: word) -> void {
+    if not cli_run_tools_tracking or cli_runtime_cache_search.length() == 0 { give back }
+    pilot spelled = cli_runtime_cache_search_spelling(header)
+    pilot mut found = -1
+    pilot mut found_length = -1
+    pilot mut index = 0
+    repeat until index >= cli_runtime_cache_search.length() {
+        pilot folder = cli_runtime_cache_search_spelling(cli_runtime_cache_search[index])
+        if folder.length() > found_length and spelled.starts_with(folder + "/") {
+            found = index
+            found_length = folder.length()
+        }
+        index += 1
+    }
+    if found < 0 {
+        cli_run_tools_incomplete = true
+        give back
+    }
+    pilot name = spelled.substring(found_length + 1, spelled.length() - found_length - 1)
+    index = 0
+    repeat until index >= found {
+        cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
+        index += 1
+    }
+}
+
 task cli_runtime_cache_preprocess(executable: word, source: word, stage: int, stem: word, runtime_dir: word, opt: word, lto: word, cross: word, ui: bool) -> bool {
     pilot path = fs::result_word(stage)
     pilot command = process::command_new(executable)
@@ -783,6 +860,11 @@ task cli_runtime_cache_prepare(executable: word, tool: word, unit: word, stage: 
     if first_hash == "" or first_deps == "" { give back "" }
     -- A second matching snapshot admits the discovered raw closure before
     -- reuse. Header shadows are discovered by the real preprocessor each time.
+    -- A run proof that will be kept also needs where headers could have
+    -- come from (see cli_runtime_cache_note_shadows).
+    if cli_run_tools_tracking and not cli_runtime_cache_search_probe(executable, source, stage, stem, runtime_dir, opt, lto, cross, ui) {
+        cli_run_tools_incomplete = true
+    }
     if not cli_runtime_cache_preprocess(executable, source, stage, stem, runtime_dir, opt, lto, cross, ui) { give back "" }
     pilot hash = cli_runtime_cache_snapshot_hash(stage, stem)
     pilot deps = cli_runtime_cache_dependencies(cli_runtime_cache_read_text(stage, stem + ".d"), true)
