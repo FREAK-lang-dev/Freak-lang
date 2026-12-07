@@ -63,7 +63,8 @@ EXPECTED = {
                              "== returned words\nfirst!\nparam was hi!\nhi!\n== emitted twice\nmissing file\nfell through\nmissing file\n"
                              "== eventually if\nmission\nretreat\nmission\nmission complete\n"
                              "== void return\nvoid value\nvoid close\n"
-                             "== returned fields\nclosing Meiya\nMeiya\n"),
+                             "== returned fields\nclosing Meiya\nMeiya\n"
+                             "== closure in eventually\nclosure close\n1\nclosure close\n2\n"),
     "isekai_native.fk": "reborn with 9999\nthe old world fades\n9999\nsystem administrator\n10\n14\n",
     "foreshadow_native.fk": "the sword waits: type-94\nthe culprit wore red\n4\n",
     "c_words_native.fk": ("count_l=3\ngreeting=hello world\nlengths=11006\nscalars=5\nlead_bytes=1\nbyte_3=195\nnul_len=3\n"

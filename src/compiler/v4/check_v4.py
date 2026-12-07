@@ -20351,6 +20351,7 @@ NATIVE_EVENTUALLY_EXPECTED = (
     "== eventually if\nmission\nretreat\nmission\nmission complete\n"
     "== void return\nvoid value\nvoid close\n"
     "== returned fields\nclosing Meiya\nMeiya\n"
+    "== closure in eventually\nclosure close\n1\nclosure close\n2\n"
 )
 NATIVE_EVENTUALLY_REJECTED = (
     ("tier4_eventually_give_back", "task f() -> int {\n    eventually {\n        give back 1\n    }\n    give back 0\n}\ntask main() { say f() }\n",
