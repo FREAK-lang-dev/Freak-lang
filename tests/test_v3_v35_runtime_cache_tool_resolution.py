@@ -20,6 +20,7 @@ CACHE_TASKS = (
     "cli_runtime_cache_environment", "cli_runtime_cache_dyld_plain",
     "cli_runtime_cache_absolute_hash_tool",
     "cli_runtime_cache_memo_get", "cli_runtime_cache_stamp_settled",
+    "cli_runtime_cache_stamp_settled_at",
     "cli_runtime_cache_memo_put", "cli_runtime_cache_hash_file",
     "cli_runtime_cache_hash_file_fresh", "cli_runtime_cache_support_pin",
     "cli_runtime_cache_hash_batch_pins", "cli_runtime_cache_linux_batch",
