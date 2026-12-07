@@ -509,6 +509,9 @@ task pb_fast_use_syntax_safe(u_pos: int) -> bool {
         pb_fast_next_tok()
     }
     if pb_ftok_val != "::" {
+        -- A quote here starts a string token (`use left "as" m1`). The token
+        -- binder reads its value, so let it decide instead of ending the import.
+        if pb_ftok_nonstandard and (pb_ftok_val == "\"" or pb_ftok_val == "'") { give back false }
         if standard { give back true }
         if is_self { give back false }
         if pb_ftok_val == "as" {
