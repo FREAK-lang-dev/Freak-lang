@@ -1200,18 +1200,70 @@ task v4_module_graph_find_project(entry_dir: word) -> word {
     repeat until depth >= v4_module_graph_project_depth_limit {
         if v4_module_graph_read(dir + "/hangar.toml") { give back dir }
         pilot next = v4_module_graph_dir(dir)
-        if next == dir or next == "." or next == "" { give back "" }
+        -- "src" has parent ".", which is checked too; "." is its own parent.
+        if next == dir or next == "" { give back "" }
         dir = next
         depth += 1
     }
     give back ""
 }
 
+-- `root` with "." segments dropped and "dir/.." pairs folded, so one
+-- package reached through two dependency paths (`left/../common` and
+-- `right/../common`) is one root. Lexical, like Hangar's path joins.
+task v4_module_graph_normalize(path: word) -> word {
+    pilot parts = array_new()
+    pilot kept = 0
+    pilot lead = ""
+    if path.starts_with("/") { lead = "/" }
+    pilot segment = ""
+    pilot idx = 0
+    repeat until idx > path.length() {
+        pilot ch = "/"
+        if idx < path.length() { ch = path.char_at(idx) }
+        if ch == "/" or ch == "\\" {
+            pilot previous = ""
+            if kept > 0 { previous = array_get(parts, kept - 1) }
+            if segment == ".." and kept > 0 and previous != ".." {
+                kept -= 1
+            } else if segment != "" and segment != "." {
+                if kept < array_len(parts) { array_set(parts, kept, segment) } else { array_push(parts, segment) }
+                kept += 1
+            }
+            segment = ""
+        } else {
+            segment = segment + ch
+        }
+        idx += 1
+    }
+    pilot out = lead
+    pilot part_idx = 0
+    repeat until part_idx >= kept {
+        pilot part: word = array_get(parts, part_idx)
+        if part_idx > 0 { out = out + "/" }
+        out = out + part
+        part_idx += 1
+    }
+    array_release(parts)
+    if out == "" { give back "." }
+    give back out
+}
+
 -- Load the unit rooted at `root` once; "" alias is the entry's project.
-task v4_module_graph_unit_for(unit_alias: word, root: word) -> int {
+-- Aliases are local to each manifest, so a second package under an alias
+-- another package already holds gets the unit number appended: modules
+-- are scoped by `<alias>::<module>`, and two packages must not share it.
+task v4_module_graph_unit_for(unit_alias: word, given_root: word) -> int {
+    pilot root = v4_module_graph_normalize(given_root)
     pilot existing = v4_package_find_root(root)
     if existing >= 0 { give back existing }
-    pilot unit = v4_package_add(unit_alias, root)
+    pilot scope_alias = unit_alias
+    pilot other = 0
+    repeat until unit_alias == "" or other >= v4_package_count() {
+        if v4_package_alias(other) == scope_alias { scope_alias = unit_alias + "_" + word_from_int(v4_package_count()) }
+        other += 1
+    }
+    pilot unit = v4_package_add(scope_alias, root)
     if v4_module_graph_read(root + "/hangar.toml") {
         v4_module_graph_load_manifest(unit, v4_module_graph_read_text)
     }
