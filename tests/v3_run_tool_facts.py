@@ -97,8 +97,11 @@ def main() -> int:
             return "\n".join(lines)
 
         def rebuilt(report: dict) -> bool:
-            # a program cache miss compiles and links the program again
-            return "Clang program compilation/link" in phase_names(report)
+            # a program cache miss compiles and links the program again:
+            # with a runtime object, from source, or against the packaged
+            # runtime (Windows and other unproved toolchains)
+            names = phase_names(report)
+            return any(name in names for name in ("Clang program compilation/link", "Clang compilation/link", "packaged runtime link"))
 
         def proved_live(report: dict) -> bool:
             # a live proof always asks the linker and clang for versions
