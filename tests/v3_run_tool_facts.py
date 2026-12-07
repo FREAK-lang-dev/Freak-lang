@@ -76,6 +76,13 @@ def main() -> int:
         (include_path / "spliced" / "s.h").write_text("/* s */\n", encoding="utf-8")
         (include_path / "sys" / "spliced").mkdir()
         (include_path / "splicedopt").mkdir()
+        # and a quoted include right after a comment that spans lines
+        (include_path / "spanned").mkdir()
+        (include_path / "spanned" / "c.h").write_text("/* c */\n", encoding="utf-8")
+        (include_path / "sys" / "spanned").mkdir()
+        (include_path / "sys" / "spanning.h").write_text(
+            '/* an explanation\n*/ #include "spanned/c.h"\n', encoding="utf-8"
+        )
         (include_path / "sys" / "spliced.h").write_text(
             '#if __has_inc\\\nlude(<splicedopt/o.h>)\n#endif\n#inc\\\nlude "spliced/s.h"\n',
             encoding="utf-8",
@@ -206,6 +213,7 @@ def main() -> int:
                 f'#if __has_include("{root}/abs-feature/optional.h")\n#endif\n'
                 "#include <sys/quoting.h>\n"
                 "#include <sys/spliced.h>\n"
+                "#include <sys/spanning.h>\n"
                 "#include_next <stdio.h>\n",
                 encoding="utf-8",
             )
@@ -277,9 +285,16 @@ def main() -> int:
             assert proved_live(spliced_optional), why(spliced_optional)
             print("a header a spliced __has_include tested for appearing is proved again: OK")
 
+            # A directive whose line starts inside a comment opened earlier.
+            settles("settled after spliced optional header")
+            (include_path / "sys" / "spanned" / "c.h").write_text("/* nearer, after a comment */\n", encoding="utf-8")
+            spanned = run("quoted include after a spanning comment shadowed")
+            assert proved_live(spanned), why(spanned)
+            print("a header shadowing a quoted include after a spanning comment is proved again: OK")
+
             # A configured search folder that didn't exist, created with a
             # shadow in it.
-            settles("settled after spliced optional header")
+            settles("settled after spanned quoted shadow")
             early_path.mkdir()
             (early_path / "stdio.h").write_text("#include_next <stdio.h>\n", encoding="utf-8")
             early = run("missing search folder created")
