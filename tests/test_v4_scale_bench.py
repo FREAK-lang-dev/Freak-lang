@@ -2191,6 +2191,14 @@ static freak_word __freak_user_v4_mir_transform_runtime(int64_t id) {
         legacy = benchmark.instrument(without_transform, include_transform=False)
         self.assertNotIn('v4_bench_report("transform",', legacy)
         self.assertNotIn(" - v4_bench_transform_span", legacy)
+        # An older checkout (--repo on a merge base) has the one-argument entry.
+        self.assertEqual(generated.count(benchmark.SOURCE_ENTRY), 1)
+        older = benchmark.instrument(generated.replace(benchmark.SOURCE_ENTRY, benchmark.SOURCE_ENTRIES[1]))
+        for stage in STAGES:
+            self.assertEqual(older.count(f'v4_bench_report("{stage}",'), 1)
+        with self.assertRaisesRegex(RuntimeError, "generated C entrypoint changed"):
+            benchmark.instrument(generated.replace(benchmark.SOURCE_ENTRY,
+                                                   "void __freak_user_v4_build_llvm_source(int64_t __freak_param_0) {"))
 
     def test_transform_is_required_for_new_tools_but_not_for_frozen_legacy_tools(self):
         for legacy, expected in ((False, "incomplete-or-unordered-stages"), (True, "ok")):
