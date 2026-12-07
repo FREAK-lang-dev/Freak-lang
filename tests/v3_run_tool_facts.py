@@ -62,7 +62,14 @@ def main() -> int:
         (include_path / "quoted").mkdir()
         (include_path / "quoted" / "q.h").write_text("/* q */\n", encoding="utf-8")
         (include_path / "sys" / "quoted").mkdir()
-        (include_path / "sys" / "quoting.h").write_text('#include "quoted/q.h"\n', encoding="utf-8")
+        # and quotes "continued/r.h" in a directive continued onto a second
+        # line (its own folders, so the q.h watch can't catch it)
+        (include_path / "continued").mkdir()
+        (include_path / "continued" / "r.h").write_text("/* r */\n", encoding="utf-8")
+        (include_path / "sys" / "continued").mkdir()
+        (include_path / "sys" / "quoting.h").write_text(
+            '#include "quoted/q.h"\n#include \\\n  "continued/r.h"\n', encoding="utf-8"
+        )
         # a CPATH folder that doesn't exist yet: clang leaves it off its list
         early_path = root / "early-entry"
         hello = root / "hello.fk"
@@ -239,9 +246,16 @@ def main() -> int:
             assert proved_live(nearer), why(nearer)
             print("a header shadowing a quoted include next to its includer is proved again: OK")
 
+            # The same for a quoted include continued with backslash-newline.
+            settles("settled after nearer quoted header")
+            (include_path / "sys" / "continued" / "r.h").write_text("/* nearer, continued */\n", encoding="utf-8")
+            continued = run("continued quoted include shadowed next to its includer")
+            assert proved_live(continued), why(continued)
+            print("a header shadowing a continued quoted include next to its includer is proved again: OK")
+
             # A configured search folder that didn't exist, created with a
             # shadow in it.
-            settles("settled after quoted shadow")
+            settles("settled after continued quoted shadow")
             early_path.mkdir()
             (early_path / "stdio.h").write_text("#include_next <stdio.h>\n", encoding="utf-8")
             early = run("missing search folder created")
