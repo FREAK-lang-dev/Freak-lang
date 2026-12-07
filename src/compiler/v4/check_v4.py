@@ -20974,6 +20974,10 @@ NATIVE_PACKAGES_REJECTED = (
 # "file_import": an installed package's source is not a project
 # module, even when the entry's directory holds hangar_modules/. "manifest_module":
 # nor is it reachable through a [modules] row of the project.
+# "enclosing_root": the app at app/ depends on a package rooted one level
+# up; the app's own files stay the app's (most specific root wins).
+# "transitive_file": a dependency's dependency is a package too, so the
+# app's [modules] row cannot reach its source.
 NATIVE_PACKAGES_TREES = (
     ("tier4_packages_diamond", "app/src/main.fk", {
         "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
@@ -21016,6 +21020,21 @@ NATIVE_PACKAGES_TREES = (
         "app/hangar_modules/stars/hangar.toml": '[project]\nname = "stars"\n[modules]\nstars = "src/stars.fk"\n',
         "app/hangar_modules/stars/src/stars.fk": "launch(package) task hidden() -> int {\n    give back 1\n}\n",
     }, "package source imported as a file|hangar.toml names hangar_modules/stars/src/stars.fk for module sneaky"),
+    ("tier4_packages_enclosing_root", "app/main.fk", {
+        "hangar.toml": '[project]\nname = "base"\n[modules]\nbm = "lib/bm.fk"\n[exports]\nb = "bm::b"\n',
+        "lib/bm.fk": "launch task b() -> int {\n    give back 40\n}\n",
+        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nhelper = "helper.fk"\n[dependencies]\nbase = { path = ".." }\n',
+        "app/main.fk": "use base::{b}\nuse helper::{h}\ntask main() -> int {\n    give back b() + h()\n}\n",
+        "app/helper.fk": "launch task h() -> int {\n    give back 2\n}\n",
+    }, 42),
+    ("tier4_packages_transitive_file", "app/main.fk", {
+        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
+        "app/main.fk": "use mid::{m}\nuse sneaky::{d}\ntask main() -> int {\n    give back m() + d()\n}\n",
+        "mid/hangar.toml": '[project]\nname = "mid"\n[modules]\nmm = "src/mm.fk"\n[dependencies]\ndeep = { path = "../deep" }\n[exports]\nm = "mm::m"\n',
+        "mid/src/mm.fk": "use deep::{d}\nlaunch task m() -> int {\n    give back d()\n}\n",
+        "deep/hangar.toml": '[project]\nname = "deep"\n[modules]\ndm = "src/d.fk"\n[exports]\nd = "dm::d"\n',
+        "deep/src/d.fk": "launch task d() -> int {\n    give back 1\n}\n",
+    }, "package source imported as a file|hangar.toml names ../deep/src/d.fk for module sneaky"),
 )
 
 
