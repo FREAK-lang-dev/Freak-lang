@@ -267,6 +267,9 @@ task cli_runtime_cache_linux_batch(logical: int, canonical: int, hash_tool: word
         index += 1
     }
     if all_known {
+        -- --timings: the reuse shows next to the probes it replaces
+        pilot reuse_lap = sw_begin("cache check: toolchain hash reused")
+        pilot reuse_ms = sw_end(reuse_lap)
         array_release(stamps)
         index = 0
         repeat until index >= array_len(logical) {

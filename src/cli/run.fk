@@ -120,6 +120,15 @@ fixed pilot CLI_RUN_HASH_IN_PROCESS_LIMIT = 67108864
 -- here). Hashing every runtime and std file with one sha256sum/certutil
 -- process each cost about 5 s per `freak run`, cache hit or not.
 task cli_run_file_sha256_in_process(path: word) -> word {
+    -- --timings shows these as "cache check: file hash xN" under the step
+    -- that fingerprints (run cache lookup, freshness check).
+    pilot lap = sw_begin("cache check: file hash")
+    pilot digest = cli_run_file_sha256_in_process_untimed(path)
+    pilot ms = sw_end(lap)
+    give back digest
+}
+
+task cli_run_file_sha256_in_process_untimed(path: word) -> word {
     -- the runtime's bounded read refuses links; hash what they point to
     pilot mut target = path
     pilot resolved = fs::canonical_path(path)
