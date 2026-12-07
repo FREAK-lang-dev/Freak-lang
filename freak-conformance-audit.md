@@ -787,7 +787,7 @@ completion remain open.
 | Contract | Status | Verdict | Notes |
 |---|---|---|---|
 | `PLUS ULTRA emotion` (b * (1+e²)) | ⚠️ | 📖 V4 | V4 lowers `a * (1 + b * b)` at `+` precedence, left to right; `int`/`num` of one type; refuses a call in the right operand, which is read twice (the left one is read once); gate `check_v4_native_anime_operators` |
-| `NAKAMA power` synergy | ⚠️ | 📖 V4 | V4 lowers `a + b + a * b * 0.1` (`int`: `a * b / 10`) at `+` precedence; same operand rules as `PLUS ULTRA` |
+| `NAKAMA power` synergy | ⚠️ | 📖 V4 | V4 lowers `a + b + a * b * 0.1` (`int`: `a * b / 10`) at `+` precedence; `int`/`num` of one type; reads each operand twice, so neither operand may be a call |
 | `FINAL FORM` squaring with build-time pause | ⚠️ | 📖 V4 | V4 lowers postfix `x * x` and prints "...FINAL FORM activating. Please stand by." once per module; the 5-second pause is not taken |
 | `TSUNDERE` inverter | ⚠️ | 📖 V4 | V4 lowers postfix `not x` for `bool` and `-x` for `int`/`num`; `examples/anime_operators_native.fk` |
 
