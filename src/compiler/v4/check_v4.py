@@ -20953,6 +20953,8 @@ NATIVE_PACKAGES_REJECTED = (
      "dependency package not found|V4 reads path dependencies and hangar_modules/stars installs", "1:1"),
     ("tier4_packages_private_module", "use geo_kit::{area}\nuse util::{twice}\n\ntask main() -> int {\n    give back twice(1)\n}\n", True,
      "module not found|no file util.fk beside the entry file defines module util", "2:1"),
+    ("tier4_packages_local_clash", "use geo_kit::{area, Rect}\n\ntask area() -> int {\n    give back 1\n}\n\ntask main() -> int {\n    give back area()\n}\n", True,
+     "imported name is declared by this module too|'area' is declared in", "1:1"),
 )
 
 
