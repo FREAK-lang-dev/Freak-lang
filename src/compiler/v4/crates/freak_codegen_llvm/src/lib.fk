@@ -2849,8 +2849,13 @@ task v4_codegen_llvm_body_header(mir_id: int, body_id: int) -> word {
 -- Bible 17.5 in generated symbols: in a module build a task that no launch
 -- publishes (module-private or launch(package)) is internal to the module.
 -- Resolve records those names; one-file builds record none.
+-- Module-private tasks get internal linkage. A generic instance is named
+-- after its template plus its type arguments (`helper::ident<int>`), so it
+-- follows the template's privacy.
 task v4_codegen_llvm_body_linkage(body_name: word) -> word {
     if v4_module_symbol_is_private(body_name) { give back "internal " }
+    pilot open = v4_index_of_from(body_name, "<", 0)
+    if open > 0 and body_name.ends_with(">") and v4_module_symbol_is_private(v4_slice(body_name, 0, open)) { give back "internal " }
     give back ""
 }
 
