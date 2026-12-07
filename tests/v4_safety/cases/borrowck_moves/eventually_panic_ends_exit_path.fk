@@ -1,0 +1,20 @@
+-- An eventually body that panics ends the exit path: the older body is not
+-- lowered after it and no return follows the panic.
+-- bible: 5.7
+-- expect: panic
+-- panic: stop
+
+task f() -> int {
+    eventually {
+        say "older"
+    }
+    eventually {
+        say "newest"
+        panic("stop")
+    }
+    give back 1
+}
+
+task main() {
+    say f()
+}
