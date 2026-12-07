@@ -488,20 +488,26 @@ def build_text_driver(clang: str, root: Path, output: Path) -> Path:
     """The in-process route's driver (.ll in, object out), plain C on the bridge.
 
     Rebuilt only when it is older than its sources, the bridge headers or
-    llvm.lock, since linking static LLVM takes a while."""
+    llvm.lock, or was built with other flags (another LLVM root; on Windows
+    the flags carry the DLL's absolute path), since linking static LLVM
+    takes a while."""
     check_llvm_version(root)
+    command = [clang, "-O1", "-w", *bridge_compile_flags(root),
+               str(TEXT_DRIVER), str(BRIDGE / "freak_llvm_bridge.c"), *link_libraries(root), "-o", str(output)]
+    identity = output.with_name(output.name + ".command")
     inputs = (TEXT_DRIVER, BRIDGE / "freak_llvm_bridge.c", BRIDGE / "freak_llvm_bridge.h", LOCK)
-    if output.exists() and all(path.stat().st_mtime <= output.stat().st_mtime for path in inputs):
+    if (output.exists() and identity.is_file() and identity.read_text(encoding="utf-8") == "\n".join(command)
+            and all(path.stat().st_mtime <= output.stat().st_mtime for path in inputs)):
         return output
-    libraries = link_libraries(root)
     output.parent.mkdir(parents=True, exist_ok=True)
+    identity.unlink(missing_ok=True)
     built = checks.run_with_heartbeat(
-        [clang, "-O1", "-w", *bridge_compile_flags(root),
-         str(TEXT_DRIVER), str(BRIDGE / "freak_llvm_bridge.c"), *libraries, "-o", str(output)],
+        command,
         label="LLVM bridge text driver", timeout_seconds=600, memory_limit_mb=4096,
     )
     if built.returncode != 0:
         raise RuntimeError(f"the LLVM bridge text driver did not build:\n{built.stdout}{built.stderr}")
+    identity.write_text("\n".join(command), encoding="utf-8")
     return output
 
 
