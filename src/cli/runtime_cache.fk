@@ -200,7 +200,11 @@ task cli_runtime_cache_raw_pin(path: word, retain: bool) -> word {
     if bytes.status() == 0 { digest = fs::sha256_bytes(bytes) }
     -- the text, for the headers it may have tested for and not found
     pilot mut text = ""
-    if retain and cli_run_tools_tracking and digest != "" { text = bytes.to_word() }
+    if retain and cli_run_tools_tracking and digest != "" {
+        text = bytes.to_word()
+        -- unreadable as text: its __has_include tests can't be followed
+        if bytes.status() != 0 { cli_run_tools_incomplete = true }
+    }
     bytes.release()
     if digest == "" { give back "" }
     pilot pin = cli_runtime_cache_field(canonical) + cli_runtime_cache_field(digest)
