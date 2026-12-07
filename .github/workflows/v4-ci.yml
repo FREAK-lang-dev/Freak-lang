@@ -356,7 +356,10 @@ jobs:
       - name: Compare the in-process route with text plus Clang
         run: python -B -u src/compiler/v4/llvm_inprocess_gate.py
 
+      # Linux only: the bridge's ASan pass needs the upstream ASan runtime,
+      # and Apple's clang ships its own ABI.
       - name: Compare the in-process route with text plus Clang, sanitized
+        if: runner.os == 'Linux'
         run: python -B -u src/compiler/v4/llvm_inprocess_gate.py --sanitize
 
   v4-runtime-helpers:
