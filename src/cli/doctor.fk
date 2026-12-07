@@ -679,6 +679,7 @@ task cli_doctor(fix_mode: bool) -> int {
             say "        " + C_DIM + "Attempting auto-install..." + C_RESET
             pilot clang_fix = cli_install_clang(os_tag)
             if clang_fix == 0 {
+                cli_clang_works_forget()
                 clang_executable = cli_find_clang_executable()
                 if cli_doctor_clang_command_works(clang_executable) {
                     clang_ok = true

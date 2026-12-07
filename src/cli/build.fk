@@ -1003,6 +1003,12 @@ task cli_normalize_cmd_override(cmd: word) -> word {
 pilot mut cli_clang_works_seen: List<word> = []
 pilot mut cli_clang_works_output: List<word> = []
 
+-- Forget them: an installer may have put another clang under the same name.
+task cli_clang_works_forget() -> void {
+    cli_clang_works_seen.clear()
+    cli_clang_works_output.clear()
+}
+
 -- The --version output a working executable printed earlier in this process.
 task cli_clang_works_known_output(executable: word) -> word {
     pilot mut seen = 0
