@@ -90,6 +90,16 @@ for each g in grid {
     shadowed += grid
 }
 say shadowed
+-- A shadow in a nested block may be written; it ends with that block.
+pilot nested = 0
+for each g in grid {
+    if g > 50 {
+        pilot mut grid = g
+        grid += 1
+        nested += grid
+    }
+}
+say nested
 -- An anime operator may read a root pilot twice: it is a plain global load.
 pilot intensity: int = 2
 say 3 PLUS ULTRA intensity
