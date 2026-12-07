@@ -1,0 +1,14 @@
+-- A closure parameter may not reuse a name its module binds to a
+-- module-scoped task either: its opening bar follows no operand.
+-- bible: 17.5
+-- expect: reject resolve
+-- error: local reuses a module-scoped task name|'cheer' names the task mods::squad::cheer in the entry module
+-- at: 12:16
+
+use mods::squad::{cheer}
+use mods::rival::{rival}
+
+task main() -> int {
+    pilot f = |cheer: int| => cheer * 2
+    give back f(1) + rival(1)
+}

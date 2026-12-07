@@ -1,0 +1,12 @@
+-- A `|` after an operand is bitwise or, not a closure's opening bar: the
+-- private task right of it binds through its module's scope.
+-- bible: 17.5
+-- expect: run
+-- stdout: 6
+
+use mods::herald::{herald_bits}
+
+task main() -> int {
+    say "{herald_bits(4)}"
+    give back 0
+}

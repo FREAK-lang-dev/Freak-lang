@@ -7,3 +7,8 @@ task herald_note(n: int) -> int {
 launch task herald(n: int) -> word {
     give back "note={herald_note(n)}"
 }
+
+-- A private task as a bitwise or operand (bitwise_operand_run.fk).
+launch task herald_bits(n: int) -> int {
+    give back n | herald_note(1)
+}
