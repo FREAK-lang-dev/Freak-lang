@@ -318,6 +318,30 @@ task cli_run_tools_key(clang_cmd: word, runtime_dir: word, target: word, profile
     give back cli_run_word_sha256(material)
 }
 
+-- On Linux the loader picks clang's libraries from LD_LIBRARY_PATH
+-- folders, then its cache of the system folders: a library appearing
+-- there can replace one the proof hashed, so they count as read. (macOS
+-- refuses DYLD_* overrides for the cache; Windows has no closure proof.)
+task cli_run_tools_note_loader() -> void {
+    if cli_is_windows() or cli_is_macos() { give back }
+    pilot search = process::env("LD_LIBRARY_PATH")
+    pilot mut folder = ""
+    pilot mut index = 0
+    repeat until index > search.length() {
+        pilot mut ch = ":"
+        if index < search.length() { ch = search.char_at(index) }
+        if ch == ":" or ch == ";" {
+            -- an empty entry means the working directory (in the key)
+            if folder == "" { folder = "." }
+            if search != "" { cli_run_tools_record(folder) }
+            folder = ""
+        } else { folder = folder + ch }
+        index += 1
+    }
+    cli_run_tools_record("/etc/ld.so.cache")
+    cli_run_tools_record("/etc/ld.so.preload")
+}
+
 -- The facts text: schema, key, when, the proved material, then one
 -- "stamp<TAB>path" line per file and folder (cli_run_tools_finish adds
 -- the "d" digest lines and "end"). "" when it can't be kept.
@@ -488,6 +512,7 @@ task cli_run_toolchain_material(key: word, known: word, clang_cmd: word, runtime
     cli_run_tools_noted.clear()
     cli_run_tools_noted_stamps.clear()
     cli_run_tools_tracking = true
+    cli_run_tools_note_loader()
     pilot material = cli_run_toolchain_live(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross, link_plan)
     cli_run_tools_tracking = false
     cli_run_tools_pending = cli_run_tools_render(key, material)
