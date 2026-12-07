@@ -1031,6 +1031,11 @@ pilot v4_module_graph_manifest_keys = 0
 pilot v4_module_graph_manifest_values = 0
 -- Units whose root holds a hangar.toml, one per line.
 pilot v4_module_graph_manifest_units = "\n"
+-- Packages load lazily on import, so the roots of every path dependency
+-- reachable from a declared one are read from the manifests alone: the
+-- roots found and the roots scanned, one per line.
+pilot v4_module_graph_closure_roots = "\n"
+pilot v4_module_graph_closure_scanned = "\n"
 
 task v4_module_graph_manifest_reset() -> void {
     if v4_module_graph_manifest_keys != 0 {
@@ -1040,6 +1045,8 @@ task v4_module_graph_manifest_reset() -> void {
     v4_module_graph_manifest_keys = array_new()
     v4_module_graph_manifest_values = array_new()
     v4_module_graph_manifest_units = "\n"
+    v4_module_graph_closure_roots = "\n"
+    v4_module_graph_closure_scanned = "\n"
 }
 
 task v4_module_graph_has_manifest(unit: int) -> bool {
@@ -1378,7 +1385,8 @@ task v4_module_graph_unit_module(unit: int, module_name: word, file: word, span:
 }
 
 -- Does `path` lie inside another package than `unit`: any loaded package,
--- or any path dependency a loaded manifest declares (direct or deeper)?
+-- or any path dependency reachable from a loaded manifest's (loaded or
+-- not: the manifests are scanned for the closure)?
 -- The most specific root wins, so an app at /work/app that depends on a
 -- package rooted at /work keeps its own files. Such a file is that
 -- package's, reached only through the dependency and [exports]. Outside
@@ -1401,6 +1409,7 @@ task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
         }
         package += 1
     }
+    pilot declared = ""
     pilot idx = 0
     repeat until idx >= array_len(v4_module_graph_manifest_keys) {
         pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
@@ -1408,17 +1417,67 @@ task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
         if mark > 0 and key.ends_with(".path") and v4_slice(key, mark, key.length()).starts_with("#dependencies.") {
             pilot declarer = word_to_int(v4_slice(key, 0, mark))
             pilot dep_path: word = array_get(v4_module_graph_manifest_values, idx)
-            pilot root = v4_module_graph_normalize(v4_package_root(declarer) + "/" + dep_path)
-            if root != own and root.length() > best_len and path.starts_with(root + "/") {
-                best_len = root.length()
-                best_own = false
-            }
+            declared = declared + v4_module_graph_normalize(v4_package_root(declarer) + "/" + dep_path) + "\n"
         }
         idx += 1
+    }
+    v4_module_graph_scan_closure(declared)
+    pilot rest = v4_slice(v4_module_graph_closure_roots, 1, v4_module_graph_closure_roots.length())
+    repeat until rest == "" {
+        pilot cut = v4_module_graph_index_of(rest, "\n")
+        pilot root = v4_slice(rest, 0, cut)
+        rest = v4_slice(rest, cut + 1, rest.length())
+        if root != own and root.length() > best_len and path.starts_with(root + "/") {
+            best_len = root.length()
+            best_own = false
+        }
     }
     if best_len >= 0 and not best_own { give back true }
     if best_own and unit > 0 { give back false }
     give back v4_module_graph_under_installs(path)
+}
+
+-- Add the `pending` roots (one per line) and every path dependency their
+-- hangar.toml files reach to v4_module_graph_closure_roots. Manifests are
+-- read into a scratch fact table, so no package is registered here
+-- (registration order picks scope aliases).
+task v4_module_graph_scan_closure(pending_roots: word) -> void {
+    pilot pending = pending_roots
+    pilot saved_text = v4_module_graph_read_text
+    repeat until pending == "" {
+        pilot cut = v4_module_graph_index_of(pending, "\n")
+        pilot root = v4_slice(pending, 0, cut)
+        pending = v4_slice(pending, cut + 1, pending.length())
+        if not v4_module_graph_closure_roots.contains("\n" + root + "\n") {
+            v4_module_graph_closure_roots = v4_module_graph_closure_roots + root + "\n"
+        }
+        if not v4_module_graph_closure_scanned.contains("\n" + root + "\n") {
+            v4_module_graph_closure_scanned = v4_module_graph_closure_scanned + root + "\n"
+            if v4_module_graph_read(root + "/hangar.toml") {
+                pilot saved_keys = v4_module_graph_manifest_keys
+                pilot saved_values = v4_module_graph_manifest_values
+                pilot saved_units = v4_module_graph_manifest_units
+                v4_module_graph_manifest_keys = array_new()
+                v4_module_graph_manifest_values = array_new()
+                v4_module_graph_load_manifest(0, v4_module_graph_read_text)
+                pilot idx = 0
+                repeat until idx >= array_len(v4_module_graph_manifest_keys) {
+                    pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
+                    if key.starts_with("0#dependencies.") and key.ends_with(".path") {
+                        pilot dep_path: word = array_get(v4_module_graph_manifest_values, idx)
+                        pending = pending + v4_module_graph_normalize(root + "/" + dep_path) + "\n"
+                    }
+                    idx += 1
+                }
+                array_release(v4_module_graph_manifest_keys)
+                array_release(v4_module_graph_manifest_values)
+                v4_module_graph_manifest_keys = saved_keys
+                v4_module_graph_manifest_values = saved_values
+                v4_module_graph_manifest_units = saved_units
+            }
+        }
+    }
+    v4_module_graph_read_text = saved_text
 }
 
 task v4_module_graph_under_installs(path: word) -> bool {
