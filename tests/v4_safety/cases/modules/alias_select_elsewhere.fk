@@ -1,0 +1,14 @@
+-- An alias binds a name in the importing module only: mods/echo.fk cannot
+-- select shout from squad, though this entry binds shout to squad's cheer.
+-- bible: 1.13
+-- expect: reject resolve
+-- error: module declares no such item|mods::squad declares no item 'shout'
+
+use mods::squad::{cheer as shout}
+use mods::echo::{echo_shout}
+
+task main() -> int {
+    pilot n = shout(2) + echo_shout()
+    say "{n}"
+    give back 0
+}

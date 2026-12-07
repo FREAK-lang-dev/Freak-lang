@@ -1,0 +1,7 @@
+-- Module mods::echo: selects shout from squad, which declares no shout (the
+-- entry of alias_select_elsewhere.fk binds shout to squad's cheer).
+use mods::squad::{shout}
+
+launch task echo_shout() -> int {
+    give back shout(1)
+}
