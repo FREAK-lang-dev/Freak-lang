@@ -984,17 +984,24 @@ task v4_resolve_check_module_references(resolve_id: int, hir_id: int) -> void {
 -- A use of `name` (definition symbol `symbol`) in `module_id`: another
 -- module's item must come through an import of it.
 task v4_resolve_check_module_name_use(resolve_id: int, hir_id: int, module_id: int, symbol: int, name: word, span: word) -> void {
+    pilot diag = v4_resolve_module_name_use_diag(resolve_id, hir_id, module_id, symbol, name, span)
+    if diag != "" { v4_resolve_add_diag(resolve_id, diag) }
+}
+
+-- The refusal for that use, or "" when the use is allowed. Interpolation
+-- bodies are lexed after resolve, so MIR Build asks for the word.
+task v4_resolve_module_name_use_diag(resolve_id: int, hir_id: int, module_id: int, symbol: int, name: word, span: word) -> word {
     pilot hir_item = v4_resolve_symbol_hir_item(resolve_id, symbol)
     pilot owner = v4_resolve_item_module(hir_id, hir_item)
-    if owner < 0 or owner == module_id { give back }
-    if v4_resolve_module_collisions.contains("\n" + name + "\n") { give back }
+    if owner < 0 or owner == module_id { give back "" }
+    if v4_resolve_module_collisions.contains("\n" + name + "\n") { give back "" }
     pilot public: bool = v4_resolve_module_item_public(hir_id, owner, hir_item)
-    if v4_resolve_module_imports_name(hir_id, module_id, owner, name, public) { give back }
+    if v4_resolve_module_imports_name(hir_id, module_id, owner, name, public) { give back "" }
     pilot help = "'" + name + "' belongs to " + v4_module_display(owner) + "; import it there with use, or rename a local of that name"
     if not public {
         help = "'" + name + "' is private to " + v4_module_display(owner) + "; mark it launch and import it, or rename a local of that name"
     }
-    v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "name of another module is not imported", help))
+    give back v4_diag_new(v4_diag_error, span, "name of another module is not imported", help)
 }
 
 -- Interpolation roots ("{secret}") name items too, but the lexer keeps them
