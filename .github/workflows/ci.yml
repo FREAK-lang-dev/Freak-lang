@@ -420,6 +420,10 @@ jobs:
         shell: bash
         run: python -u tests/v3_run_freshness.py ./build/freak$EXT
 
+      - name: Test - V3 run toolchain facts
+        shell: bash
+        run: python -u tests/v3_run_tool_facts.py ./build/freak$EXT
+
       - name: Test - V3 run tool identity
         shell: bash
         run: python -B -u tests/v3_run_tool_identity.py --freak ./build/freak$EXT --json run-tool-identity.json
@@ -1130,6 +1134,10 @@ jobs:
       - name: Test - V3 run freshness and installer cleanup
         shell: bash
         run: python -u tests/v3_run_freshness.py ./build/freak$EXT
+
+      - name: Test - V3 run toolchain facts
+        shell: bash
+        run: python -u tests/v3_run_tool_facts.py ./build/freak$EXT
 
       - name: Test - V3 run tool identity
         shell: bash
