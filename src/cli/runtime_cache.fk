@@ -688,11 +688,15 @@ task cli_runtime_cache_compile_args(command: int, input: word, output: word, run
 -- The folders the preprocessor searches for headers, in order, as clang -v
 -- lists them. Only filled while a run proof is watching what it reads.
 pilot mut cli_runtime_cache_search: List<word> = []
+-- "framework" for a search folder clang marks "(framework directory)",
+-- "" for an ordinary one; same order as cli_runtime_cache_search.
+pilot mut cli_runtime_cache_search_kinds: List<word> = []
 
 -- Preprocesses once more with -v (into the same snapshot file, which the
 -- next preprocess rewrites) to learn the header search folders.
 task cli_runtime_cache_search_probe(executable: word, source: word, stage: int, stem: word, runtime_dir: word, opt: word, lto: word, cross: word, ui: bool) -> bool {
     cli_runtime_cache_search.clear()
+    cli_runtime_cache_search_kinds.clear()
     pilot path = fs::result_word(stage)
     pilot command = process::command_new(executable)
     process::command_arg(command, "-E")
@@ -719,9 +723,14 @@ task cli_runtime_cache_search_probe(executable: word, source: word, stage: int, 
             else if entry.ends_with("search starts here:") { listing = true }
             else if listing and line.starts_with(" ") and entry != "" {
                 pilot mut folder = entry
-                if folder.ends_with(" (framework directory)") { folder = folder.substring(0, folder.length() - 22) }
+                pilot mut kind = ""
+                if folder.ends_with(" (framework directory)") {
+                    folder = folder.substring(0, folder.length() - 22)
+                    kind = "framework"
+                }
                 if folder.ends_with(" (headermap)") { folder = folder.substring(0, folder.length() - 12) }
                 cli_runtime_cache_search.push(folder)
+                cli_runtime_cache_search_kinds.push(kind)
             }
             line = ""
         } else if ch != "\r" { line = line + ch }
@@ -751,17 +760,18 @@ task cli_runtime_cache_note_shadows(header: word, text: word) -> void {
         pilot folder = cli_runtime_cache_search_spelling(cli_runtime_cache_search[found])
         if spelled.starts_with(folder + "/") {
             any = true
-            pilot name = spelled.substring(folder.length() + 1, spelled.length() - folder.length() - 1)
-            pilot mut index = 0
-            repeat until index >= found {
-                cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
-                index += 1
+            pilot name = cli_runtime_cache_logical_name(found, spelled.substring(folder.length() + 1, spelled.length() - folder.length() - 1))
+            -- under a framework folder but not in its Headers layout
+            if name == "" {
+                cli_run_tools_incomplete = true
+                give back
             }
-            -- Every search folder, and each subfolder on the way to this
-            -- name, so a new folder or file anywhere on the list moves a stamp.
-            index = 0
+            -- The name in every folder searched before this one, and in
+            -- every search folder each subfolder on the way to it, so a new
+            -- folder or file anywhere on the list moves a stamp.
+            pilot mut index = 0
             repeat until index >= cli_runtime_cache_search.length() {
-                cli_runtime_cache_note_folders(cli_runtime_cache_search[index], name)
+                cli_runtime_cache_note_candidate(index, name, index < found)
                 index += 1
             }
         }
@@ -776,6 +786,51 @@ task cli_runtime_cache_note_shadows(header: word, text: word) -> void {
     pilot joined = text.replace("\\\r\n", "").replace("\\\n", "")
     cli_runtime_cache_note_optional(header, joined)
     cli_runtime_cache_note_quoted(header, joined)
+}
+
+-- The include name a header found under search folder index answers:
+-- rest itself in an ordinary folder; X/rest for X.framework/Headers/rest
+-- (or PrivateHeaders) in a framework folder, else "".
+task cli_runtime_cache_logical_name(index: int, rest: word) -> word {
+    if cli_runtime_cache_search_kinds[index] != "framework" { give back rest }
+    pilot dot = cli_runtime_cache_find(rest, ".framework/")
+    if dot <= 0 { give back "" }
+    pilot frame = rest.substring(0, dot)
+    if frame.contains("/") { give back "" }
+    pilot after = rest.substring(dot + 11, rest.length() - dot - 11)
+    pilot mut inner = ""
+    if after.starts_with("Headers/") { inner = after.substring(8, after.length() - 8) }
+    else if after.starts_with("PrivateHeaders/") { inner = after.substring(15, after.length() - 15) }
+    if inner == "" { give back "" }
+    give back frame + "/" + inner
+}
+
+-- Watches where search folder index would answer the include name: name
+-- in an ordinary folder; X.framework/Headers/rest, then PrivateHeaders,
+-- in a framework folder (which only answers X/rest). record also stamps
+-- the candidate file itself, not only the folders on the way.
+task cli_runtime_cache_note_candidate(index: int, name: word, record: bool) -> void {
+    pilot folder = cli_runtime_cache_search[index]
+    if cli_runtime_cache_search_kinds[index] != "framework" {
+        if record { cli_run_tools_record(folder + "/" + name) }
+        cli_runtime_cache_note_folders(folder, name)
+        give back
+    }
+    pilot slash = cli_runtime_cache_find(name, "/")
+    if slash <= 0 {
+        cli_run_tools_record(folder)
+        give back
+    }
+    pilot frame = name.substring(0, slash) + ".framework"
+    pilot rest = name.substring(slash + 1, name.length() - slash - 1)
+    pilot headers = frame + "/Headers/" + rest
+    pilot private = frame + "/PrivateHeaders/" + rest
+    if record {
+        cli_run_tools_record(folder + "/" + headers)
+        cli_run_tools_record(folder + "/" + private)
+    }
+    cli_runtime_cache_note_folders(folder, headers)
+    cli_runtime_cache_note_folders(folder, private)
 }
 
 task cli_runtime_cache_note_folders(folder: word, name: word) -> void {
@@ -831,8 +886,7 @@ task cli_runtime_cache_note_lookup(header: word, name: word, quoted: bool) -> vo
     }
     pilot mut index = 0
     repeat until index >= cli_runtime_cache_search.length() {
-        cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
-        cli_runtime_cache_note_folders(cli_runtime_cache_search[index], name)
+        cli_runtime_cache_note_candidate(index, name, true)
         index += 1
     }
     if quoted {
