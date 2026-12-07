@@ -10701,9 +10701,16 @@ task v4_mir_run_eventually(mir_id: int, body_id: int, block_id: int, stream_id: 
             v4_mir_eventually_active -= 1
             v4_mir_eventually_loop_floor = floor
             v4_mir_reset_relower_window(outer_window)
-            pilot after = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
-            v4_mir_seal_block_goto_if_live(mir_id, body_id, tail, after)
-            current = after
+            -- A body that cannot fall through (it ends in panic) ends the
+            -- exit path: answer its terminal tail, so older bodies are not
+            -- lowered on a disconnected block and the caller adds no return.
+            if v4_mir_block_has_terminal_stmt(mir_id, body_id, tail) {
+                current = tail
+            } else {
+                pilot after = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
+                v4_mir_seal_block_goto_if_live(mir_id, body_id, tail, after)
+                current = after
+            }
             v4_mir_drop_repeated_diags_from(mir_id, diags_before)
         }
         entry -= 1
