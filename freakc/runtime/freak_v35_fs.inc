@@ -33,7 +33,7 @@ typedef struct {
     int directory, temp_parent;
 #endif
     char *temp_name;
-    int64_t kind, size, mode, modified_ms;
+    int64_t kind, size, mode, modified_ms, changed_ms;
     char error[256];
 } freak_fs_ticket;
 static freak_fs_ticket *freak_fs_tickets = NULL;
@@ -2188,6 +2188,17 @@ int64_t freak_fs_stat_checked(freak_word path) {
             /* FILETIME counts 100 ns ticks since 1601-01-01 (UTC). */
             uint64_t ticks = ((uint64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
             result->modified_ms = (int64_t)(ticks / 10000) - INT64_C(11644473600000);
+            /* ChangeTime (any data or metadata change) needs a handle; -1 when
+               the path can't be opened for attributes. */
+            result->changed_ms = -1;
+            HANDLE file = CreateFileW(wide,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,
+                                      OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+            if (file != INVALID_HANDLE_VALUE) {
+                FILE_BASIC_INFO basic;
+                if (GetFileInformationByHandleEx(file,FileBasicInfo,&basic,sizeof(basic)))
+                    result->changed_ms = (int64_t)((uint64_t)basic.ChangeTime.QuadPart / 10000) - INT64_C(11644473600000);
+                CloseHandle(file);
+            }
         }
     } else if (freak_fs_failure_missing()) result->missing=freak_fs_stat_known_missing(name);
     free(wide);
@@ -2199,8 +2210,10 @@ int64_t freak_fs_stat_checked(freak_word path) {
             result->size = (int64_t)info.st_size; result->mode = (int64_t)(info.st_mode & 07777); result->ok = true;
 #if defined(__APPLE__)
             result->modified_ms = (int64_t)info.st_mtimespec.tv_sec * 1000 + (int64_t)(info.st_mtimespec.tv_nsec / 1000000);
+            result->changed_ms = (int64_t)info.st_ctimespec.tv_sec * 1000 + (int64_t)(info.st_ctimespec.tv_nsec / 1000000);
 #else
             result->modified_ms = (int64_t)info.st_mtim.tv_sec * 1000 + (int64_t)(info.st_mtim.tv_nsec / 1000000);
+            result->changed_ms = (int64_t)info.st_ctim.tv_sec * 1000 + (int64_t)(info.st_ctim.tv_nsec / 1000000);
 #endif
         }
     } else if (errno == ENOENT) result->missing=freak_fs_stat_known_missing(name);
@@ -2395,6 +2408,11 @@ int64_t freak_fs_result_size(int64_t ticket) { return freak_fs_result_success(ti
 int64_t freak_fs_result_mode(int64_t ticket) { return freak_fs_result_success(ticket)->mode; }
 /* Last modification time of a stat_checked path, in ms since the Unix epoch. */
 int64_t freak_fs_result_modified_ms(int64_t ticket) { return freak_fs_result_success(ticket)->modified_ms; }
+/* Last status change (ctime) of a stat_checked path, in ms since the Unix
+   epoch: unlike the modified time, a program can't set it back, so a
+   rewrite that restores the old modified time still moves it. -1 when the
+   platform couldn't tell. */
+int64_t freak_fs_result_changed_ms(int64_t ticket) { return freak_fs_result_success(ticket)->changed_ms; }
 int64_t freak_fs_result_count(int64_t ticket) { return (int64_t)freak_fs_result_success(ticket)->entry_count; }
 freak_word freak_fs_result_entry(int64_t ticket,int64_t index) {
     freak_fs_ticket *result = freak_fs_result_success(ticket);
