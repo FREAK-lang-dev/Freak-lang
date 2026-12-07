@@ -2219,8 +2219,12 @@ All four anime operators lower natively with the bible 5.4 formulas
   and associate left to right.
 - `x FINAL FORM` is `x * x` and `x TSUNDERE` is `-x` (`not x` on `bool`).
   Both are postfix and bind tighter than prefix operators.
-- Operands are `int` or `num` of one type. Each operand is read twice, so an
-  operand that calls anything is refused instead of being spilled.
+- Operands are `int` or `num` of one type (`TSUNDERE` also takes `bool`).
+  `NAKAMA` reads both operands twice, `PLUS ULTRA` its right operand and
+  `FINAL FORM` its operand, so those operands may not call anything; V4
+  refuses them instead of spilling them. `PLUS ULTRA`'s left operand and
+  `TSUNDERE`'s operand are read once and may call. Operators that re-read an
+  operand nest at most 8 deep.
 - A module that uses `FINAL FORM` prints "...FINAL FORM activating. Please
   stand by." once at build time. The bible's 5-second pause is not taken.
 
