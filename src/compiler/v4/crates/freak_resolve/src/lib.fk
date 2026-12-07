@@ -653,13 +653,17 @@ task v4_resolve_selection_alias(entry: word) -> word {
 }
 
 -- The definition symbol named `name` whose item lies in module `module_id`.
+-- A task item must be declared under that name: an alias binding
+-- (`use a::{f as g}` binds g to a's task f) is not an item of a. Extern
+-- members bind names of their block's item, so other kinds are kept.
 task v4_resolve_module_item_symbol(resolve_id: int, hir_id: int, module_id: int, name: word) -> int {
     pilot idx = 0
     pilot count = v4_resolve_symbol_count(resolve_id)
     repeat until idx >= count {
         if v4_resolve_scope_plain_name(v4_resolve_symbol_name(resolve_id, idx)) == name {
             pilot kind = v4_resolve_symbol_kind(resolve_id, idx)
-            if v4_resolve_is_definition_kind(kind) and v4_resolve_item_module(hir_id, v4_resolve_symbol_hir_item(resolve_id, idx)) == module_id {
+            pilot hir_item = v4_resolve_symbol_hir_item(resolve_id, idx)
+            if v4_resolve_is_definition_kind(kind) and v4_resolve_item_module(hir_id, hir_item) == module_id and (v4_hir_item_kind(hir_id, hir_item) != v4_hir_task or v4_resolve_path_leaf(v4_hir_item_name(hir_id, hir_item)) == name) {
                 give back idx
             }
         }
