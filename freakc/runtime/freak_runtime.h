@@ -171,25 +171,11 @@ void freak_word_release_owned(freak_word* slot);
 
 void freak_word_release_heap_data(const char* data);
 
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
-static inline void freak_word_replace_owned_inline(freak_word* slot, freak_word replacement) {
-    if (!slot) return;
-    if (slot->heap && slot->data && slot->data != replacement.data) {
-        freak_word_release_heap_data(slot->data);
-    }
-    *slot = replacement;
-}
-static inline void freak_word_release_owned_inline(freak_word* slot) {
-    if (!slot) return;
-    if (slot->heap && slot->data) {
-        freak_word_release_heap_data(slot->data);
-    }
-    freak_word empty = FREAK_WORD_EMPTY;
-    *slot = empty;
-}
-#define freak_word_replace_owned(slot, rep) freak_word_replace_owned_inline((slot), (rep))
-#define freak_word_release_owned(slot) freak_word_release_owned_inline((slot))
-#endif
+/* freak_word_replace_owned and freak_word_release_owned stay out of line on
+   purpose. Generated programs call them at almost every scope exit (about 950
+   sites in hello world's C), and inlining them there made Clang spend about
+   0.6 s more on every C-backend build without making the compiler measurably
+   faster. Revisit only with a C build-time benchmark next to the runtime one. */
 
 /* Opaque generation-checked word builders. Handles are ordinary V3 int
    values; finish and discard consume the handle and invalidate every alias. */
