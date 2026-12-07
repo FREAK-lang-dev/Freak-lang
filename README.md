@@ -573,6 +573,15 @@ freshness checks; this fallback does not add guarantees for SDK changes or
 hidden wrapper dependencies. Windows DLL closures and macOS shared-cache
 libraries remain conservative boundaries for runtime-object reuse.
 
+What the compiler, linker and runtime-context probes prove is kept between
+runs in the same cache, keyed by the tool environment, the working folder and
+the resolved `clang`. A later `run` re-checks the type, size and modified time
+of every file the proof read, the folders holding them and the `PATH` folders
+it searched, and proves everything again on any change, after a day, or when a
+file changed less than 2 seconds earlier. Like `make`, this trusts file stamps:
+a same-size rewrite that keeps the modified time goes unseen. Set
+`FREAK_RUN_TOOL_FACTS=off` to prove the toolchain on every run.
+
 ---
 
 ## Project Status
