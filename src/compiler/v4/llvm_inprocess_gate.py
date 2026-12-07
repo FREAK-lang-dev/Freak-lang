@@ -94,6 +94,19 @@ OBJECT_TIMEOUT_SECONDS = 300
 OBJECT_MEMORY_LIMIT_MB = 2048
 
 
+def toolchain_triple(clang: str, triple: str) -> str:
+    """The triple both routes compile for, so their objects link with the
+    host Clang. V4 targets x86_64-w64-windows-gnu on Windows, but LLVM's
+    Windows Clang links MSVC-style (no MinGW `__main`), and `freak build`
+    there hands Clang the module, which overrides its triple
+    (build_v4.native_link_command). The gate does the same explicitly: the
+    two triples share one data layout. Elsewhere the V4 triple is used."""
+    if not triple.endswith("-windows-gnu"):
+        return triple
+    native = subprocess.run([clang, "-print-target-triple"], capture_output=True, text=True, check=False).stdout.strip()
+    return native if native.endswith("-windows-msvc") else triple
+
+
 def exe_name(stem: str) -> str:
     return stem + (".exe" if sys.platform == "win32" else "")
 
@@ -162,7 +175,7 @@ class Skipped(Exception):
 
 
 def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], source: Path,
-            triple: str, levels: tuple[str, ...]) -> str:
+            triple: str, link_triple: str, levels: tuple[str, ...]) -> str:
     try:
         _, module = llvm_module_gate.run_compiler(compiler, source, triple, llvm_module_gate.root_mode(source), check=False)
     except RuntimeError as exc:
@@ -175,6 +188,8 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
         shutil.rmtree(work)
     work.mkdir(parents=True)
     module_path = work / "module.ll"
+    if link_triple != triple:
+        module = module.replace(f'target triple = "{triple}"', f'target triple = "{link_triple}"', 1)
     module_path.write_bytes((sanitized_module(module) if Mode.sanitize else module).encode("utf-8"))
     extra: list[Path] = []
     helpers = source.with_name(source.stem + HELPERS_SUFFIX)
@@ -192,7 +207,7 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
         text_object = work / f"text-O{level}.o"
         bridge_object = work / f"bridge-O{level}.o"
         made = checks.run_with_heartbeat(
-            [clang, f"--target={triple}", "-w", f"-O{level}", *(("-fsanitize=address",) if Mode.sanitize else ()),
+            [clang, f"--target={link_triple}", "-w", f"-O{level}", *(("-fsanitize=address",) if Mode.sanitize else ()),
              "-c", "-x", "ir", str(module_path), "-o", str(text_object)],
             label=f"text route {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
             memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
@@ -200,7 +215,7 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
         if made.returncode != 0:
             raise RuntimeError(f"{source.name} O{level}: Clang refused the module:\n{made.stderr[-2000:]}")
         made = checks.run_with_heartbeat(
-            [str(driver), str(module_path), triple, level, str(bridge_object), *(("asan",) if Mode.sanitize else ())],
+            [str(driver), str(module_path), link_triple, level, str(bridge_object), *(("asan",) if Mode.sanitize else ())],
             label=f"in-process route {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
             memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
         )
@@ -211,7 +226,8 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
         text_link = link(clang, [text_object, *extra, *runtime], text_exe)
         bridge_link = link(clang, [bridge_object, *extra, *runtime], bridge_exe)
         if text_link.returncode != 0 and bridge_link.returncode != 0:
-            raise Skipped(f"{source.name}: neither route links (needs C the gate does not build)")
+            reason = next((line for line in text_link.stderr.splitlines() if line.strip()), "")
+            raise Skipped(f"{source.name}: neither route links (needs C the gate does not build): {reason[-200:]}")
         if text_link.returncode != 0 or bridge_link.returncode != 0:
             which, failed = ("text", text_link) if text_link.returncode else ("in-process", bridge_link)
             raise RuntimeError(f"{source.name} O{level}: only the {which} route failed to link:\n{failed.stderr[-2000:]}")
@@ -280,6 +296,7 @@ def main() -> int:
         os.environ.update(SANITIZE_ENV)
     started = time.monotonic()
     triple = build_v4.host_target()
+    link_triple = toolchain_triple(clang, triple)
     try:
         root = build_llvm_bridge.resolve_root(args.llvm_root)
         driver = build_llvm_bridge.build_text_driver(clang, root, WORK / exe_name("freak_lb_text_driver"))
@@ -287,7 +304,7 @@ def main() -> int:
         if Mode.sanitize:
             check_sanitizer_link(clang)
         runtime = runtime_objects(clang)
-        check_driver_refusals(driver, triple)
+        check_driver_refusals(driver, link_triple)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -302,7 +319,7 @@ def main() -> int:
 
     def one(source: Path) -> None:
         try:
-            reports.append(compare(clang, compiler, driver, runtime, source, triple, levels))
+            reports.append(compare(clang, compiler, driver, runtime, source, triple, link_triple, levels))
         except Skipped as exc:
             skipped.append(str(exc))
         except RuntimeError as exc:
@@ -317,7 +334,8 @@ def main() -> int:
     for failure in failures:
         print(f"llvm-inprocess-gate FAILED {failure}", file=sys.stderr)
     elapsed = time.monotonic() - started
-    print(f"llvm-inprocess-gate {triple}{' sanitized' if Mode.sanitize else ''}: {len(reports)} same, {len(skipped)} not compared, "
+    objects = f" (objects for {link_triple})" if link_triple != triple else ""
+    print(f"llvm-inprocess-gate {triple}{objects}{' sanitized' if Mode.sanitize else ''}: {len(reports)} same, {len(skipped)} not compared, "
           f"{len(failures)} failed, {elapsed:.0f} s")
     if not reports and not failures:
         print("llvm-inprocess-gate FAILED nothing was compared", file=sys.stderr)
