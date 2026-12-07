@@ -13456,6 +13456,11 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
     v4_mir_set_block_scope_span(mir_id, body_id, 0, file_span)
     pilot eventually_block_depth = v4_mir_eventually_block_depth
     v4_mir_eventually_block_depth = v4_mir_scope_depth
+    -- Foreshadow marks are body local ids: start the module init with none,
+    -- as callable lowering does, so a mark from an earlier lowering in this
+    -- process cannot satisfy a payoff here.
+    pilot foreshadowed = v4_mir_foreshadowed
+    v4_mir_foreshadowed = ","
     pilot block = 0
     item = 0
     repeat until item >= item_count {
@@ -13480,6 +13485,7 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
         block = v4_mir_run_eventually(mir_id, body_id, block, stream_id, v4_mir_scope_depth)
     }
     v4_mir_drop_eventually_from(v4_mir_scope_depth)
+    v4_mir_foreshadowed = foreshadowed
     v4_mir_eventually_block_depth = eventually_block_depth
     v4_mir_pop_scope_span()
     if v4_mir_build_body_has_control(mir_id, body_id) or v4_mir_build_body_has_closed_check_join(mir_id, body_id) {
