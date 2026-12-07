@@ -31,7 +31,7 @@ def run(command, project, env, expected=0):
 
 
 def verify(freak, clang, project):
-    env = dict(os.environ, FREAK_CLANG=clang, FREAK_RUNTIME_CACHE='off')
+    env = dict(os.environ, FREAK_CLANG=clang, FREAK_RUNTIME_CACHE='off', FREAK_IRBUILDER_SHADOW='1')
     source = project / 'main.fk'
     source.write_text(PROGRAM, encoding='utf-8')
     native = project / 'hooks.c'
