@@ -766,6 +766,30 @@ task cli_runtime_cache_note_folders(folder: word, name: word) -> void {
     }
 }
 
+-- Skip what the preprocessor treats as one space between "__has_include",
+-- its "(" and the header name: blanks, /* comments */ and \-newlines.
+task cli_runtime_cache_skip_blank(piece: word, start_at: int) -> int {
+    pilot mut at = start_at
+    repeat until at >= piece.length() {
+        pilot ch = piece.char_at(at)
+        if ch == " " or ch == "\t" {
+            at += 1
+        } else if ch == "\\" and at + 1 < piece.length() and piece.char_at(at + 1) == "\n" {
+            at += 2
+        } else if ch == "\\" and at + 2 < piece.length() and piece.char_at(at + 1) == "\r" and piece.char_at(at + 2) == "\n" {
+            at += 3
+        } else if ch == "/" and at + 1 < piece.length() and piece.char_at(at + 1) == "*" {
+            at += 2
+            repeat until at + 1 >= piece.length() or (piece.char_at(at) == "*" and piece.char_at(at + 1) == "/") { at += 1 }
+            if at + 1 >= piece.length() { give back piece.length() }
+            at += 2
+        } else {
+            give back at
+        }
+    }
+    give back at
+}
+
 -- A header the proof looked for and did not find (the name in an
 -- __has_include or __has_include_next that fell back) leaves no line in
 -- the .d file. Each literal name a used header tests is watched in every
@@ -779,12 +803,11 @@ task cli_runtime_cache_note_optional(header: word, text: word) -> void {
         pilot piece: word = pieces[piece_index]
         pilot mut at = 0
         if piece.starts_with("_next") { at = 5 }
-        repeat until at >= piece.length() or not (piece.char_at(at) == " " or piece.char_at(at) == "\t") { at += 1 }
+        at = cli_runtime_cache_skip_blank(piece, at)
         -- "#ifdef __has_include" and "defined(__has_include)" test the
         -- operator itself, not a header
         if at < piece.length() and piece.char_at(at) == "(" {
-            at += 1
-            repeat until at >= piece.length() or not (piece.char_at(at) == " " or piece.char_at(at) == "\t") { at += 1 }
+            at = cli_runtime_cache_skip_blank(piece, at + 1)
             pilot mut close = ""
             if at < piece.length() and piece.char_at(at) == "<" { close = ">" }
             if at < piece.length() and piece.char_at(at) == "\"" { close = "\"" }
