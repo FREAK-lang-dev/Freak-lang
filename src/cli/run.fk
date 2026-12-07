@@ -238,6 +238,19 @@ task cli_run_tools_record(path: word) -> word {
     pilot stamp = cli_run_tools_stamp(path)
     cli_run_tools_noted.push(path)
     cli_run_tools_noted_stamps.push(stamp)
+    -- A link's own stamp stays put when its target folder gains a file, so
+    -- watch the target too. A link that leads nowhere can't be watched.
+    if stamp.starts_with("3:") {
+        pilot resolved = fs::canonical_path(path)
+        pilot mut target = ""
+        if fs::result_ok(resolved) { target = fs::result_word(resolved) }
+        fs::result_release(resolved)
+        if target == "" {
+            cli_run_tools_incomplete = true
+        } else if target != path {
+            cli_run_tools_record(target)
+        }
+    }
     give back stamp
 }
 
