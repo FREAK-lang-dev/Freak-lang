@@ -7914,8 +7914,8 @@ task v4_mir_anime_reread_refusal(mir_id: int, body_id: int, op: word, expr_text:
 -- Bible 5.4, binary anime operators (left to right, at `+` precedence):
 --   a PLUS ULTRA b = a * (1 + b * b)
 --   a NAKAMA b     = a + b + a * b * 0.1   (int: a + b + a * b / 10, as V3.5)
--- Each operand is read twice, so it must be free of effects; the second read
--- lowers the operand's tokens again.
+-- NAKAMA reads both operands twice and PLUS ULTRA its right operand, so
+-- those must be free of effects; the second read lowers the tokens again.
 task v4_mir_lower_anime_binary_tokens(mir_id: int, body_id: int, stream_id: int, first: int, op_token: int, op_width: int, last: int, expr_span: word, op: word) -> int {
     pilot refused = v4_mir_anime_reread_refusal(mir_id, body_id, op, v4_mir_expr_text(stream_id, first, last + 1), expr_span)
     if refused >= 0 { give back refused }
@@ -7940,8 +7940,13 @@ task v4_mir_lower_anime_binary(mir_id: int, body_id: int, stream_id: int, first:
     if left_ty == v4_ty_unknown or right_ty == v4_ty_unknown {
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, op, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
     }
-    if not v4_mir_anime_operand_is_pure(mir_id, body_id, left_id) or not v4_mir_anime_operand_is_pure(mir_id, body_id, right_id) {
-        v4_mir_add_type_error(mir_id, expr_span, op + " reads each operand twice, so an operand cannot call anything", "bind the call to a pilot first and use the pilot")
+    -- PLUS ULTRA reads its left operand once, so only its right one must be pure.
+    if op == "PLUS ULTRA" and not v4_mir_anime_operand_is_pure(mir_id, body_id, right_id) {
+        v4_mir_add_type_error(mir_id, expr_span, "PLUS ULTRA reads its right operand twice, so that operand cannot call anything", "bind the call to a pilot first and use the pilot")
+        give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, op, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
+    }
+    if op == "NAKAMA" and (not v4_mir_anime_operand_is_pure(mir_id, body_id, left_id) or not v4_mir_anime_operand_is_pure(mir_id, body_id, right_id)) {
+        v4_mir_add_type_error(mir_id, expr_span, "NAKAMA reads each operand twice, so an operand cannot call anything", "bind the call to a pilot first and use the pilot")
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, op, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
     }
     pilot ty = left_ty
