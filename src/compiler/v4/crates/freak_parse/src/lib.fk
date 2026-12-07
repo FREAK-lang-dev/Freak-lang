@@ -747,12 +747,14 @@ task v4_parse_token_is_word(stream_id: int, token_id: int) -> bool {
 
 -- Import text without trivia, except one space between two adjacent words,
 -- so a selected `engage as fire` stays three words.
+-- The path text of a `use`; a statement-ending `;` (`use std::mem;`) is
+-- not part of the path.
 task v4_parse_use_text(stream_id: int, start_token: int, end_token: int) -> word {
     pilot out = ""
     pilot idx = start_token
     pilot previous = 0 - 1
     repeat until idx >= end_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia and v4_lex_token_value(stream_id, idx) != ";" {
             if previous >= 0 and v4_parse_token_is_word(stream_id, previous) and v4_parse_token_is_word(stream_id, idx) {
                 out = out + " "
             }
