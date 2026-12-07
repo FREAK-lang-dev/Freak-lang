@@ -760,8 +760,15 @@ task cli_runtime_cache_note_shadows(header: word, text: word) -> void {
 task cli_runtime_cache_note_folders(folder: word, name: word) -> void {
     cli_run_tools_record(folder)
     pilot mut at = 0
+    pilot mut segment = 0
     repeat until at >= name.length() {
-        if name.char_at(at) == "/" { cli_run_tools_record(folder + "/" + name.substring(0, at)) }
+        if name.char_at(at) == "/" {
+            -- "x/.." climbs back out to a folder that always exists and may
+            -- be as busy as /tmp: only a folder a name walks into counts
+            pilot step = name.substring(segment, at - segment)
+            if step != ".." and step != "." and step != "" { cli_run_tools_record(folder + "/" + name.substring(0, at)) }
+            segment = at + 1
+        }
         at += 1
     }
 }
