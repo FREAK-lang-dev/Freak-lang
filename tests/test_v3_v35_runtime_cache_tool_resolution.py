@@ -97,6 +97,8 @@ pilot mut cli_runtime_cache_memo_paths: List<word> = []
 pilot mut cli_runtime_cache_memo_stamps: List<word> = []
 pilot mut cli_runtime_cache_memo_digests: List<word> = []
 fixed pilot CLI_RUNTIME_CACHE_SETTLE_MS = 2000
+pilot mut cli_run_tools_tracking = false
+pilot mut cli_run_tools_incomplete = false
 
 task require(value: bool, label: word) -> void {
     if not value { say "FAILED: " + label process::exit(1) }
@@ -281,6 +283,8 @@ task cli_first_line(text: word) -> word {
 }
 task cli_runtime_cache_raw_pin(path: word, retain: bool) -> word { give back "fixed-source-pin:" + path }
 task cli_runtime_cache_preprocess(executable: word, source: word, stage: int, stem: word, runtime_dir: word, opt: word, lto: word, cross: word, ui: bool) -> bool { give back true }
+-- No run proof watches these controls (cli_run_tools_tracking is false).
+task cli_runtime_cache_search_probe(executable: word, source: word, stage: int, stem: word, runtime_dir: word, opt: word, lto: word, cross: word, ui: bool) -> bool { give back false }
 task cli_runtime_cache_snapshot_hash(stage: int, stem: word) -> word { give back "fixed-snapshot" }
 task cli_runtime_cache_dependencies(text: word, retain: bool) -> word { give back "fixed-dependency-pins" }
 task cli_runtime_cache_read_text(stage: int, name: word) -> word { give back "fixed-depfile" }

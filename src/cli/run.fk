@@ -226,6 +226,8 @@ pilot mut cli_run_tools_noted: List<word> = []
 -- kept only if every file still has it at the end, so a file that changed
 -- while the probes ran can't pair its new stamp with what they proved.
 pilot mut cli_run_tools_noted_stamps: List<word> = []
+-- Set when the proof read something it can't watch: no facts are kept.
+pilot mut cli_run_tools_incomplete = false
 
 task cli_run_tools_record(path: word) -> word {
     pilot mut index = 0
@@ -346,7 +348,7 @@ task cli_run_tools_note_loader() -> void {
 -- "stamp<TAB>path" line per file and folder (cli_run_tools_finish adds
 -- the "d" digest lines and "end"). "" when it can't be kept.
 task cli_run_tools_render(key: word, material: word) -> word {
-    if material.contains("\n") or material.contains(CLI_RUN_UNHASHABLE) { give back "" }
+    if material.contains("\n") or material.contains(CLI_RUN_UNHASHABLE) or cli_run_tools_incomplete { give back "" }
     if cli_run_tools_noted.length() > CLI_RUN_TOOLS_MAX_FILES { give back "" }
     pilot mut text = CLI_RUN_TOOLS_SCHEMA + "\n" + key + "\n" + word_from_int(time::now_ms()) + "\n" + material + "\n"
     pilot mut index = 0
@@ -511,6 +513,7 @@ task cli_run_toolchain_material(key: word, known: word, clang_cmd: word, runtime
     if key == "" { give back cli_run_toolchain_live(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross, link_plan) }
     cli_run_tools_noted.clear()
     cli_run_tools_noted_stamps.clear()
+    cli_run_tools_incomplete = false
     cli_run_tools_tracking = true
     cli_run_tools_note_loader()
     pilot material = cli_run_toolchain_live(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross, link_plan)
