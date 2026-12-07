@@ -811,11 +811,36 @@ task cli_runtime_cache_skip_blank(piece: word, start_at: int) -> int {
     give back at
 }
 
+-- Watches name as a header lookup would find it: an absolute name as
+-- itself, else in every search folder, and a quoted one next to header
+-- (where a "..." lookup starts) too.
+task cli_runtime_cache_note_lookup(header: word, name: word, quoted: bool) -> void {
+    if cli_output_path_absolute(name) {
+        cli_run_tools_record(name)
+        pilot parent = cli_run_tools_parent(name)
+        if parent != "" { cli_run_tools_record(parent) }
+        give back
+    }
+    pilot mut index = 0
+    repeat until index >= cli_runtime_cache_search.length() {
+        cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
+        cli_runtime_cache_note_folders(cli_runtime_cache_search[index], name)
+        index += 1
+    }
+    if quoted {
+        pilot here = cli_run_tools_parent(header)
+        if here != "" {
+            cli_run_tools_record(here + "/" + name)
+            cli_runtime_cache_note_folders(here, name)
+        }
+    }
+}
+
 -- A header the proof looked for and did not find (the name in an
 -- __has_include or __has_include_next that fell back) leaves no line in
--- the .d file. Each literal name a used header tests is watched in every
--- search folder, and a quoted one next to that header too. A test whose
--- name isn't a literal (a macro) can't be followed: no facts are kept.
+-- the .d file. Each literal name a used header tests is watched as a
+-- lookup would find it. A test whose name isn't a literal (a macro) can't
+-- be followed: no facts are kept.
 task cli_runtime_cache_note_optional(header: word, text: word) -> void {
     if not text.contains("__has_include") { give back }
     pilot token = "__has_include"
@@ -852,20 +877,7 @@ task cli_runtime_cache_note_optional(header: word, text: word) -> void {
                 cli_run_tools_incomplete = true
                 give back
             }
-            pilot name = piece.substring(start, at - start)
-            pilot mut index = 0
-            repeat until index >= cli_runtime_cache_search.length() {
-                cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
-                cli_runtime_cache_note_folders(cli_runtime_cache_search[index], name)
-                index += 1
-            }
-            if close == "\"" {
-                pilot here = cli_run_tools_parent(header)
-                if here != "" {
-                    cli_run_tools_record(here + "/" + name)
-                    cli_runtime_cache_note_folders(here, name)
-                }
-            }
+            cli_runtime_cache_note_lookup(header, piece.substring(start, at - start), close == "\"")
         }
         piece_index += 1
     }
