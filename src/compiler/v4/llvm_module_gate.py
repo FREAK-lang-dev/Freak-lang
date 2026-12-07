@@ -81,6 +81,8 @@ def run_compiler(compiler: Path, source: Path, target: str, root_mode: str, chec
     command = [str(compiler), str(source.resolve()), target, "unwind", root_mode]
     if check:
         command.append("module-check")
+    # Examples that `use std::...` need the std root, as build_v4 passes it.
+    command.append("std=" + str(build_v4.std_root()))
     result = checks.run_with_heartbeat(
         command, label=f"V4 compile ({'module-check' if check else 'plain'}): {source.name} {target}",
         timeout_seconds=COMPILE_TIMEOUT_SECONDS, memory_limit_mb=COMPILE_MEMORY_LIMIT_MB,
