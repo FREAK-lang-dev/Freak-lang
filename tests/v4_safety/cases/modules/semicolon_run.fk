@@ -1,0 +1,15 @@
+-- A `use` may end with `;`: the facade std::mem and a plain item path
+-- resolve as they do without it.
+-- bible: 1.13
+-- expect: run
+-- stdout: 5
+
+use std::mem;
+use mods::squad::lead;
+use mods::squad::Unit;
+
+task main() -> int {
+    pilot n = lead(Unit { hp: 4 })
+    say "{n}"
+    give back 0
+}
