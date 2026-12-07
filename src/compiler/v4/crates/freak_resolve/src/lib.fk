@@ -1184,14 +1184,16 @@ task v4_resolve_scope_imports(hir_id: int, importer: int, owner: int, plain: wor
                     pilot entry_idx = 0
                     repeat until entry_idx >= array_len(entries) {
                         pilot entry: word = array_get(entries, entry_idx)
-                        if v4_resolve_selection_name(entry) == plain and v4_resolve_selection_alias(entry) == "" { found = true }
+                        -- `f as f` is an unrenamed selection too.
+                        pilot alias = v4_resolve_selection_alias(entry)
+                        if v4_resolve_selection_name(entry) == plain and (alias == "" or alias == plain) { found = true }
                         entry_idx += 1
                     }
                     array_release(entries)
                     if found { give back true }
                 } else if v4_module_origin(owner) == v4_module_origin_std and v4_module_name(owner) == v4_resolve_std_leaf(import_path) {
                     give back true
-                } else if v4_hir_import_alias(hir_id, item_idx) == "" and v4_resolve_path_leaf(import_path) == plain {
+                } else if (v4_hir_import_alias(hir_id, item_idx) == "" or v4_hir_import_alias(hir_id, item_idx) == plain) and v4_resolve_path_leaf(import_path) == plain {
                     give back true
                 }
             }
