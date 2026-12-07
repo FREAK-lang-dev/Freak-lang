@@ -346,6 +346,10 @@ class PureGateTests(unittest.TestCase):
                                "v4_ty_system_intrinsic_named_kind":lambda *args:admitted,
                                "v4_mir_find_local_visible_at":lambda mir, body, binding, offset:0 if name == "local-fs" and binding == "fs" else -1,
                                "v4_span_start":lambda *args:0})
+                system_root = source_task_ast(Parser, ty_source, "v4_ty_system_builtin_root")
+                leaves["v4_ty_system_builtin_root"] = lambda *args:evaluate_source_branch(system_root, args, {}, {})
+                unsupported = source_task_ast(Parser, ty_source, "v4_ty_system_builtin_unsupported")
+                leaves["v4_ty_system_builtin_unsupported"] = lambda *args:evaluate_source_branch(unsupported, args, leaves, {})
                 # No descriptor-allocation leaf is admitted: entering it fails the test.
                 self.assertEqual(evaluate_source_branch(intrinsic, [0,0,0,0,5,"span"], leaves, {}), -1)
                 leaves.update({"v4_mir_find_open_paren_token":lambda *args:3,
@@ -440,6 +444,7 @@ class PureGateTests(unittest.TestCase):
         builder = (core / "src/compiler/v4/crates/freak_mir_build/src/lib.fk").read_text()
         llvm = (core / "src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk").read_text()
         mir = (core / "src/compiler/v4/crates/freak_mir/src/lib.fk").read_text()
+        ty_source = (core / "src/compiler/v4/crates/freak_ty/src/lib.fk").read_text()
         with bootstrap_fixture_types() as (Parser, _):
             tasks = Parser.from_source(case["source"]).statements
             self.assertEqual([(node.name, [p.name for p in node.params]) for node in tasks], [("inspect", ["process"]), ("main", [])])
@@ -467,6 +472,8 @@ class PureGateTests(unittest.TestCase):
             }
             intrinsic = source_task_ast(Parser, builder, "v4_mir_try_lower_system_named_intrinsic")
             ordinary = source_task_ast(Parser, builder, "v4_mir_try_lower_named_call")
+            system_root = source_task_ast(Parser, ty_source, "v4_ty_system_builtin_root")
+            helpers["v4_ty_system_builtin_root"] = lambda *args: evaluate_source_branch(system_root, args, {}, {})
             self.assertEqual(evaluate_source_branch(intrinsic, [0, 0, 0, 0, 5, "span"], helpers, constants), -1)
             self.assertEqual(trace, [("visible", "process", 49)])
             self.assertEqual(evaluate_source_branch(ordinary, [0, 0, 0, 0, 5, "span"], helpers, constants), -1)
