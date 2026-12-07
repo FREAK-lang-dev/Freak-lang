@@ -9879,7 +9879,7 @@ task v4_mir_tokens_write_name(stream_id: int, start: int, end_token: int, name: 
                 brace_depth = brace_depth - 1
                 if shadow_depth >= 0 and brace_depth < shadow_depth { shadow_depth = 0 - 1 }
             }
-            pilot declares = prev == "pilot" or (prev == "mut" and prev2 == "pilot")
+            pilot declares: bool = prev == "pilot" or (prev == "mut" and prev2 == "pilot")
             if text == name and prev != "." and prev != "::" and shadow_depth < 0 and declares { shadow_depth = brace_depth }
             if text == name and prev != "." and prev != "::" and shadow_depth < 0 and not declares {
                 if prev == "mut" and prev2 == "lend" { give back true }
