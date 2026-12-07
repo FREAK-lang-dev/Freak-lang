@@ -1418,8 +1418,11 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
 -- module's private task gets no binding and stays unknown, as before, and
 -- a path spelling its scoped name gives back the refusal diagnostic ("" if
 -- none). Binding is idempotent: scoped names are never plain names.
-task v4_resolve_scope_bind_expr_stream(hir_id: int, stream_id: int) -> word {
-    if v4_resolve_scope_count() == 0 or stream_id < 0 { give back "" }
+-- A plain name that stays another module's item must come through an
+-- import, as in v4_resolve_check_module_references.
+task v4_resolve_scope_bind_expr_stream(resolve_id: int, stream_id: int) -> word {
+    if stream_id < 0 { give back "" }
+    pilot hir_id = v4_resolve_hir_id(resolve_id)
     pilot count = v4_lex_token_count(stream_id)
     pilot token_id = 0
     pilot chain = ""
@@ -1450,11 +1453,30 @@ task v4_resolve_scope_bind_expr_stream(hir_id: int, stream_id: int) -> word {
                     }
                 }
             }
+            if kind == v4_tok_ident and before != "." and before != "::" {
+                pilot use_diag = v4_resolve_expr_stream_name_use(resolve_id, hir_id, stream_id, token_id)
+                if use_diag != "" { give back use_diag }
+            }
             before = value
         }
         token_id += 1
     }
     give back ""
+}
+
+-- One name of an interpolation body after scope binding: a plain name that
+-- is another module's item must be imported (scoped names were bound).
+task v4_resolve_expr_stream_name_use(resolve_id: int, hir_id: int, stream_id: int, token_id: int) -> word {
+    pilot name = v4_lex_token_value(stream_id, token_id)
+    if v4_resolve_is_scoped_name(name) { give back "" }
+    pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
+    if after == "::" or after == ":" { give back "" }
+    pilot span = v4_lex_token_span(stream_id, token_id)
+    pilot module_id = v4_module_at_offset(v4_span_start(span))
+    if module_id < 0 or v4_module_origin(module_id) == v4_module_origin_std { give back "" }
+    pilot symbol = v4_resolve_lookup_any(resolve_id, name)
+    if symbol < 0 or not v4_resolve_is_definition_kind(v4_resolve_symbol_kind(resolve_id, symbol)) { give back "" }
+    give back v4_resolve_module_name_use_diag(resolve_id, hir_id, module_id, symbol, name, span)
 }
 
 task v4_resolve_check_scoped_call(resolve_id: int, hir_id: int, stream_id: int, token_id: int, module_id: int, name: word, span: word) -> void {
