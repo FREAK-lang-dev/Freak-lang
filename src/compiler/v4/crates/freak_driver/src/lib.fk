@@ -949,13 +949,12 @@ task v4_module_graph_module_for(path: word, name: word, origin: word, span: word
         v4_module_graph_add_diag(span, "module graph is too large", "a build joins at most " + word_from_int(v4_module_graph_max_modules) + " modules")
         give back 0 - 1
     }
-    -- Modules join in row order, so the last row ends where the input
-    -- ends. Reading that instead of v4_module_graph_input.length() keeps
-    -- the global off loan for the rewrite below (Meiya holds a method
-    -- receiver loan on a global across the statement).
+    -- Modules join in row order, each after a "\n", so a row starts one
+    -- past the previous row's end. The text is kept and the input is
+    -- joined once after discovery (v4_module_graph_join_texts): appending
+    -- here would copy every earlier module for each new one.
     pilot start = v4_module_end(v4_module_count() - 1) + 1
     pilot text = v4_module_graph_read_text
-    v4_module_graph_input = v4_module_graph_input + "\n" + text
     array_push(v4_module_graph_texts, text)
     give back v4_module_add(path, name, origin, start, start + text.length())
 }
@@ -1381,7 +1380,25 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
         }
         module_id += 1
     }
+    v4_module_graph_input = v4_module_graph_join_texts()
     give back array_len(v4_module_graph_diags)
+}
+
+-- The joined input of the graph: module texts in row order, each after
+-- the first preceded by "\n" (the offsets v4_module_graph_module_for gave
+-- the rows). One word_join, so no intermediate prefix is built.
+task v4_module_graph_join_texts() -> word {
+    pilot parts = array_new()
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_graph_texts) {
+        if idx > 0 { array_push(parts, "\n") }
+        pilot text: word = array_get(v4_module_graph_texts, idx)
+        array_push(parts, text)
+        idx += 1
+    }
+    pilot joined = word_join(parts)
+    array_release(parts)
+    give back joined
 }
 
 -- Lex, parse and lower the joined input of a multi-module build under file
