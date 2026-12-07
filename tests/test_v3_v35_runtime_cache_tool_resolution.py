@@ -19,7 +19,9 @@ CACHE_TASKS = (
     "cli_runtime_cache_field", "cli_runtime_cache_find", "cli_runtime_cache_digest",
     "cli_runtime_cache_environment", "cli_runtime_cache_dyld_plain",
     "cli_runtime_cache_absolute_hash_tool",
-    "cli_runtime_cache_hash_file", "cli_runtime_cache_support_pin",
+    "cli_runtime_cache_memo_get", "cli_runtime_cache_stamp_settled",
+    "cli_runtime_cache_memo_put", "cli_runtime_cache_hash_file",
+    "cli_runtime_cache_hash_file_fresh", "cli_runtime_cache_support_pin",
     "cli_runtime_cache_hash_batch_pins", "cli_runtime_cache_linux_batch",
     "cli_runtime_cache_linux_paths", "cli_runtime_cache_linux_support",
     "cli_runtime_cache_macos_support",
@@ -91,11 +93,23 @@ pilot mut control_hash_paths = 0
 pilot mut control_hash_tools = 0
 pilot mut control_program = ""
 pilot mut control_arguments = 0
+pilot mut cli_runtime_cache_memo_paths: List<word> = []
+pilot mut cli_runtime_cache_memo_stamps: List<word> = []
+pilot mut cli_runtime_cache_memo_digests: List<word> = []
+fixed pilot CLI_RUNTIME_CACHE_SETTLE_MS = 2000
 
 task require(value: bool, label: word) -> void {
     if not value { say "FAILED: " + label process::exit(1) }
 }
 task cli_is_windows() -> bool { give back control_windows }
+-- The control paths are not real files: no stamp, so the in-process digest
+-- memo never stands in for bytes and every pass hashes afresh.
+task cli_runtime_cache_stamp(path: word) -> word { give back "" }
+task cli_run_tools_note(path: word) -> void {}
+-- Nothing is read in process; the controlled hash utilities do the work.
+task cli_run_file_sha256_in_process(path: word) -> word { give back "" }
+task sw_begin(name: word) -> int { give back 0 }
+task sw_end(index: int) -> int { give back 0 }
 task cli_is_macos() -> bool { give back control_macos }
 task control_env(name: word) -> word { give back "" }
 task cli_run_resolve_program(name: word) -> word {
@@ -185,6 +199,9 @@ task control_batch_parser(first_path: word, second_path: word) -> void {
     pilot paths = array_new()
     array_push(paths, first_path)
     array_push(paths, second_path)
+    pilot stamps = array_new()
+    array_push(stamps, "")
+    array_push(stamps, "")
     pilot first_digest = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     pilot second_digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     pilot expected = cli_runtime_cache_field(first_path) + cli_runtime_cache_field(first_digest.to_lower()) + cli_runtime_cache_field(second_path) + cli_runtime_cache_field(second_digest)
@@ -193,21 +210,21 @@ task control_batch_parser(first_path: word, second_path: word) -> void {
     control_write_record(valid, first_path, first_digest)
     control_write_record(valid, second_path, second_digest)
     valid.seek(0)
-    require(cli_runtime_cache_hash_batch_pins(valid, paths) == expected, "proof matches serial binary framing, including UTF-8 filenames")
+    require(cli_runtime_cache_hash_batch_pins(valid, paths, stamps) == expected, "proof matches serial binary framing, including UTF-8 filenames")
     valid.release()
 
     pilot short_batch: ByteBuffer = ByteBuffer::new()
     control_write_record(short_batch, first_path, first_digest)
     short_batch.write_word(second_digest + " *" + second_path)
     short_batch.seek(0)
-    require(cli_runtime_cache_hash_batch_pins(short_batch, paths) == "", "partial record refused")
+    require(cli_runtime_cache_hash_batch_pins(short_batch, paths, stamps) == "", "partial record refused")
     short_batch.release()
 
     pilot reordered: ByteBuffer = ByteBuffer::new()
     control_write_record(reordered, second_path, second_digest)
     control_write_record(reordered, first_path, first_digest)
     reordered.seek(0)
-    require(cli_runtime_cache_hash_batch_pins(reordered, paths) == "", "reordered records refused")
+    require(cli_runtime_cache_hash_batch_pins(reordered, paths, stamps) == "", "reordered records refused")
     reordered.release()
 
     pilot extra: ByteBuffer = ByteBuffer::new()
@@ -215,8 +232,9 @@ task control_batch_parser(first_path: word, second_path: word) -> void {
     control_write_record(extra, second_path, second_digest)
     extra.write_byte(0)
     extra.seek(0)
-    require(cli_runtime_cache_hash_batch_pins(extra, paths) == "", "extra records refused")
+    require(cli_runtime_cache_hash_batch_pins(extra, paths, stamps) == "", "extra records refused")
     extra.release()
+    array_release(stamps)
     array_release(paths)
 }
 task cli_tool_capture(command: int, include_stderr: bool) -> word {
