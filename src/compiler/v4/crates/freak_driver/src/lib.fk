@@ -1337,6 +1337,24 @@ task v4_module_graph_unit_module(unit: int, module_name: word, file: word, span:
     give back target
 }
 
+-- Does `path` lie inside a package `unit` depends on: an install under
+-- the project's hangar_modules/, or a path dependency's root? Such a file
+-- is that package's, reached only through the dependency and [exports].
+task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
+    if path.starts_with(v4_module_graph_normalize(v4_package_root(0) + "/hangar_modules") + "/") { give back true }
+    pilot prefix = word_from_int(unit) + "#dependencies."
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_graph_manifest_keys) {
+        pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
+        if key.starts_with(prefix) and key.ends_with(".path") {
+            pilot dep_path: word = array_get(v4_module_graph_manifest_values, idx)
+            if path.starts_with(v4_module_graph_normalize(v4_package_root(unit) + "/" + dep_path) + "/") { give back true }
+        }
+        idx += 1
+    }
+    give back false
+}
+
 -- `use dep::{a, b as c}`: each selection through dep's [exports].
 task v4_module_graph_import_package(unit: int, dep_alias: word, import_path: word, span: word) -> void {
     pilot brace = v4_resolve_import_brace(import_path)
@@ -1426,7 +1444,11 @@ task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir
         if parent != "" { module_text = parent }
     }
     pilot relative = v4_module_graph_relative_file(module_text)
-    pilot path = base_dir + "/" + relative
+    pilot path = v4_module_graph_normalize(base_dir + "/" + relative)
+    if v4_module_graph_dependency_owns(unit, path) {
+        v4_module_graph_add_diag(span, "package source imported as a file", relative + " belongs to a dependency package; import that package by its dependency name and select items its [exports] lists")
+        give back
+    }
     pilot target = v4_module_find_path(path)
     if target < 0 {
         if not v4_module_graph_read(path) {
