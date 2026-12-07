@@ -7850,7 +7850,15 @@ task v4_mir_anime_operand_is_pure(mir_id: int, body_id: int, rvalue_id: int) -> 
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if kind == v4_mir_rvalue_const_int or kind == v4_mir_rvalue_const_float or kind == v4_mir_rvalue_const_bool or kind == v4_mir_rvalue_use_local { give back true }
     if kind == v4_mir_rvalue_use_place { give back v4_mir_anime_place_is_pure(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), 0) }
-    if kind == v4_mir_rvalue_unary { give back v4_mir_anime_operand_is_pure(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) }
+    -- A bootstrap root pilot is read through its symbol: a plain global load.
+    if kind == v4_mir_rvalue_use_symbol { give back v4_mir_global_sig_for_name(mir_id, v4_mir_rvalue_text(mir_id, body_id, rvalue_id)) >= 0 }
+    if kind == v4_mir_rvalue_unary {
+        -- A unary node can carry a second operand (a pointer offset keeps its
+        -- offset in rhs), and that one is evaluated too.
+        pilot unary_rhs = v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id)
+        if unary_rhs >= 0 and not v4_mir_anime_operand_is_pure(mir_id, body_id, unary_rhs) { give back false }
+        give back v4_mir_anime_operand_is_pure(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))
+    }
     if kind == v4_mir_rvalue_binary {
         give back v4_mir_anime_operand_is_pure(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) and v4_mir_anime_operand_is_pure(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id))
     }
