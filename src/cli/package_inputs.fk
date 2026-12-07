@@ -5,11 +5,23 @@
 -- int64-BE mode=0, int64-BE content-length, then the exact unmodified bytes.
 -- A fixed header and int64-BE record count precede sorted records.
 
+extern task freak_byte_buffer_write_buffer(dst: ByteBuffer, src: ByteBuffer) -> void
+
 pilot package_input_nodes = 0
 pilot package_input_paths = 0
 pilot package_input_hashes = 0
 pilot package_input_lengths = 0
 pilot package_input_roles = 0
+pilot package_input_cached_sources = 0
+pilot package_input_cached_flags = 0
+pilot package_input_idx_heads = 0
+pilot package_input_idx_next = 0
+-- Prime bucket count (509) and node-mixing prime (131) for O(1) (node, path) input lookup.
+pilot package_input_idx_buckets = 509
+pilot package_input_hash_mix = 131
+-- Initial 64 KiB ByteBuffer capacity for canonical source-input-tree hashing
+-- avoids repeated growth copies across typical multi-file packages.
+pilot package_input_canonical_initial_cap = 65536
 pilot package_input_total_bytes = 0
 pilot package_input_file_limit = 16777216
 pilot package_input_total_limit = 67108864
@@ -17,11 +29,73 @@ pilot package_input_inventory_limit = 16384
 pilot package_input_node_limit = 1024
 pilot package_pending_paths = 0
 pilot package_pending_roles = 0
+pilot package_pending_seen_paths = 0
+pilot package_pending_seen_lowers = 0
+pilot package_pending_seen_roles = 0
+pilot package_pending_lower_heads = 0
+pilot package_pending_lower_next = 0
+-- Prime bucket count (257) for O(1) per-package case-insensitive input conflict checks.
+pilot package_pending_lower_buckets = 257
 -- A candidate root manifest exists only within the authoring transaction. The
 -- original is read and checked before these bytes can enter an immutable tree.
 pilot mut package_manifest_candidate_active = false
 pilot mut package_manifest_candidate_text = ""
 pilot mut package_manifest_candidate_before = ""
+
+task package_pending_reset() -> void {
+    if package_pending_paths != 0 {
+        array_release(package_pending_paths)
+        array_release(package_pending_roles)
+        array_release(package_pending_seen_paths)
+        array_release(package_pending_seen_lowers)
+        array_release(package_pending_seen_roles)
+        array_release(package_pending_lower_heads)
+        array_release(package_pending_lower_next)
+    }
+    package_pending_paths = array_new()
+    package_pending_roles = array_new()
+    package_pending_seen_paths = array_new()
+    package_pending_seen_lowers = array_new()
+    package_pending_seen_roles = array_new()
+    package_pending_lower_heads = array_new()
+    package_pending_lower_next = array_new()
+    pilot pneg1 = word_from_int(0 - 1)
+    repeat package_pending_lower_buckets times { array_push(package_pending_lower_heads, pneg1) }
+}
+
+task package_input_idx_bucket(node: int, path: word) -> int {
+    pilot h = ((path.checksum() % package_input_idx_buckets) + (node % package_input_idx_buckets) * package_input_hash_mix) % package_input_idx_buckets
+    if h < 0 { h += package_input_idx_buckets }
+    give back h
+}
+
+task package_input_idx_insert(idx: int, node: int, path: word) -> void {
+    if package_input_idx_heads == 0 { give back }
+    pilot b = package_input_idx_bucket(node, path)
+    array_push(package_input_idx_next, array_get(package_input_idx_heads, b))
+    array_set(package_input_idx_heads, b, word_from_int(idx))
+}
+
+task package_input_find(node: int, path: word) -> int {
+    if package_input_idx_heads != 0 {
+        pilot entry = word_to_int(array_get(package_input_idx_heads, package_input_idx_bucket(node, path)))
+        repeat until entry < 0 {
+            if word_to_int(array_get(package_input_nodes, entry)) == node and array_get(package_input_paths, entry) == path {
+                give back entry
+            }
+            entry = word_to_int(array_get(package_input_idx_next, entry))
+        }
+        give back 0 - 1
+    }
+    pilot index = 0
+    repeat until index >= array_len(package_input_paths) {
+        if word_to_int(array_get(package_input_nodes, index)) == node and array_get(package_input_paths, index) == path {
+            give back index
+        }
+        index += 1
+    }
+    give back 0 - 1
+}
 
 task package_inputs_release() -> void {
     if package_input_nodes != 0 {
@@ -30,16 +104,34 @@ task package_inputs_release() -> void {
         array_release(package_input_hashes)
         array_release(package_input_lengths)
         array_release(package_input_roles)
+        array_release(package_input_cached_sources)
+        array_release(package_input_cached_flags)
+        array_release(package_input_idx_heads)
+        array_release(package_input_idx_next)
         array_release(package_pending_paths)
         array_release(package_pending_roles)
+        array_release(package_pending_seen_paths)
+        array_release(package_pending_seen_lowers)
+        array_release(package_pending_seen_roles)
+        array_release(package_pending_lower_heads)
+        array_release(package_pending_lower_next)
     }
     package_input_nodes = 0
     package_input_paths = 0
     package_input_hashes = 0
     package_input_lengths = 0
     package_input_roles = 0
+    package_input_cached_sources = 0
+    package_input_cached_flags = 0
+    package_input_idx_heads = 0
+    package_input_idx_next = 0
     package_pending_paths = 0
     package_pending_roles = 0
+    package_pending_seen_paths = 0
+    package_pending_seen_lowers = 0
+    package_pending_seen_roles = 0
+    package_pending_lower_heads = 0
+    package_pending_lower_next = 0
     package_input_total_bytes = 0
 }
 
@@ -50,54 +142,134 @@ task package_inputs_clear() -> void {
     package_input_hashes = array_new()
     package_input_lengths = array_new()
     package_input_roles = array_new()
-    package_pending_paths = array_new()
-    package_pending_roles = array_new()
+    package_input_cached_sources = array_new()
+    package_input_cached_flags = array_new()
+    package_input_idx_heads = array_new()
+    package_input_idx_next = array_new()
+    pilot ineg1 = word_from_int(0 - 1)
+    repeat package_input_idx_buckets times { array_push(package_input_idx_heads, ineg1) }
+    package_pending_reset()
     package_input_total_bytes = 0
 }
 
-task package_path_bytes_before(left: word, right: word) -> bool {
-    pilot a: ByteBuffer = ByteBuffer::new()
-    pilot b: ByteBuffer = ByteBuffer::new()
-    a.write_word(left)
-    b.write_word(right)
-    a.seek(0)
-    b.seek(0)
-    pilot before = a.length() < b.length()
-    pilot finished = false
-    repeat until a.remaining() == 0 or b.remaining() == 0 or finished {
-        pilot first = a.read_byte()
-        pilot second = b.read_byte()
-        if first != second { before = first < second
-            finished = true }
+task package_inputs_truncate(saved_count: int, saved_total_bytes: int) -> void {
+    pilot cur_len = array_len(package_input_paths)
+    if saved_count < 0 { saved_count = 0 }
+    if saved_count >= cur_len {
+        package_input_total_bytes = saved_total_bytes
+        give back
     }
-    a.release()
-    b.release()
-    give back before
+    pilot new_nodes = array_new()
+    pilot new_paths = array_new()
+    pilot new_hashes = array_new()
+    pilot new_lengths = array_new()
+    pilot new_roles = array_new()
+    pilot new_cached = array_new()
+    pilot new_flags = array_new()
+    pilot new_heads = array_new()
+    pilot new_next = array_new()
+    pilot tneg1 = word_from_int(0 - 1)
+    repeat package_input_idx_buckets times { array_push(new_heads, tneg1) }
+    pilot idx = 0
+    repeat until idx >= saved_count {
+        pilot v_node: word = array_get(package_input_nodes, idx)
+        pilot v_path: word = array_get(package_input_paths, idx)
+        pilot v_hash: word = array_get(package_input_hashes, idx)
+        pilot v_len: word = array_get(package_input_lengths, idx)
+        pilot v_role: word = array_get(package_input_roles, idx)
+        pilot v_cached: word = array_get(package_input_cached_sources, idx)
+        pilot v_flag: word = array_get(package_input_cached_flags, idx)
+        array_push(new_nodes, v_node)
+        array_push(new_paths, v_path)
+        array_push(new_hashes, v_hash)
+        array_push(new_lengths, v_len)
+        array_push(new_roles, v_role)
+        array_push(new_cached, v_cached)
+        array_push(new_flags, v_flag)
+        pilot tb = package_input_idx_bucket(word_to_int(v_node), v_path)
+        array_push(new_next, array_get(new_heads, tb))
+        array_set(new_heads, tb, word_from_int(idx))
+        idx += 1
+    }
+    array_release(package_input_nodes)
+    array_release(package_input_paths)
+    array_release(package_input_hashes)
+    array_release(package_input_lengths)
+    array_release(package_input_roles)
+    array_release(package_input_cached_sources)
+    array_release(package_input_cached_flags)
+    array_release(package_input_idx_heads)
+    array_release(package_input_idx_next)
+    package_input_nodes = new_nodes
+    package_input_paths = new_paths
+    package_input_hashes = new_hashes
+    package_input_lengths = new_lengths
+    package_input_roles = new_roles
+    package_input_cached_sources = new_cached
+    package_input_cached_flags = new_flags
+    package_input_idx_heads = new_heads
+    package_input_idx_next = new_next
+    package_input_total_bytes = saved_total_bytes
+}
+
+task package_path_bytes_before(left: word, right: word) -> bool {
+    pilot llen = left.length()
+    pilot rlen = right.length()
+    pilot limit = llen
+    if rlen < limit { limit = rlen }
+    pilot idx = 0
+    repeat until idx >= limit {
+        pilot lb: int = left.byte_at(idx)
+        pilot rb: int = right.byte_at(idx)
+        if lb != rb { give back lb < rb }
+        idx += 1
+    }
+    give back llen < rlen
 }
 
 task package_input_allowed(path: word) -> bool {
     if not package_relative_file(path) { give back false }
+    pilot plen = path.length()
+    pilot seg_start = 0
     pilot index = 0
-    pilot component = ""
-    repeat until index > path.length() {
-        pilot boundary = index == path.length()
-        if not boundary { boundary = path.char_at(index) == "/" }
+    repeat until index > plen {
+        pilot boundary = index == plen
+        if not boundary {
+            pilot pb: int = path.byte_at(index)
+            boundary = pb == 47
+        }
         if boundary {
+            pilot component = path.substring(seg_start, index - seg_start)
             -- Explicit declarations cannot smuggle normal secret/cache inputs
             -- into an archive or a source package generation.
             pilot portable = component.to_lower()
             if component.ends_with(".") or component.ends_with(" ") or portable == ".git" or portable == ".env" or portable.starts_with(".env.") or portable == ".freak" or portable == "hangar_modules" or portable == "node_modules" or portable == "__pycache__" or portable == "secrets" or portable == "target" or portable == "build" {
                 give back false
             }
-            component = ""
-        } else { component = component + path.char_at(index) }
+            seg_start = index + 1
+        }
         index += 1
     }
     give back true
 }
 
+task package_pending_lower_bucket(lower: word) -> int {
+    pilot h = lower.checksum() % package_pending_lower_buckets
+    if h < 0 { h += package_pending_lower_buckets }
+    give back h
+}
+
 -- The role a pending input was declared with, or "" when it isn't declared.
 task package_input_role(path: word) -> word {
+    if package_pending_lower_heads != 0 {
+        pilot lower = path.to_lower()
+        pilot entry = word_to_int(array_get(package_pending_lower_heads, package_pending_lower_bucket(lower)))
+        repeat until entry < 0 {
+            if array_get(package_pending_seen_paths, entry) == path { give back array_get(package_pending_seen_roles, entry) }
+            entry = word_to_int(array_get(package_pending_lower_next, entry))
+        }
+        give back ""
+    }
     pilot index = 0
     repeat until index >= array_len(package_pending_paths) {
         if array_get(package_pending_paths, index) == path { give back array_get(package_pending_roles, index) }
@@ -111,26 +283,35 @@ task package_input_add(path: word, role: word) -> bool {
         hangar_graph_fail("declared input is unsafe or names secret/cache/generated content: " + path)
         give back false
     }
-    pilot index = 0
-    repeat until index >= array_len(package_pending_paths) {
-        if array_get(package_pending_paths, index) == path {
-            if array_get(package_pending_roles, index) != role {
+    pilot lower = path.to_lower()
+    pilot lbucket = package_pending_lower_bucket(lower)
+    pilot entry = word_to_int(array_get(package_pending_lower_heads, lbucket))
+    repeat until entry < 0 {
+        pilot existing_path: word = array_get(package_pending_seen_paths, entry)
+        if existing_path == path {
+            if array_get(package_pending_seen_roles, entry) != role {
                 hangar_graph_fail("declared input has conflicting roles: " + path)
                 give back false
             }
             give back true
         }
-        if array_get(package_pending_paths, index).to_lower() == path.to_lower() {
-            hangar_graph_fail("declared input paths conflict on a case-insensitive host: " + array_get(package_pending_paths, index) + "; " + path)
+        if array_get(package_pending_seen_lowers, entry) == lower {
+            hangar_graph_fail("declared input paths conflict on a case-insensitive host: " + existing_path + "; " + path)
             give back false
         }
-        index += 1
+        entry = word_to_int(array_get(package_pending_lower_next, entry))
     }
     if array_len(package_pending_paths) >= package_input_node_limit or array_len(package_input_paths) + array_len(package_pending_paths) >= package_input_inventory_limit {
         hangar_graph_fail("declared source inventory exceeds its file-count limit")
         give back false
     }
-    index = array_len(package_pending_paths)
+    pilot seen_idx = array_len(package_pending_seen_paths)
+    array_push(package_pending_seen_paths, path)
+    array_push(package_pending_seen_lowers, lower)
+    array_push(package_pending_seen_roles, role)
+    array_push(package_pending_lower_next, array_get(package_pending_lower_heads, lbucket))
+    array_set(package_pending_lower_heads, lbucket, word_from_int(seen_idx))
+    pilot index = array_len(package_pending_paths)
     array_push(package_pending_paths, path)
     array_push(package_pending_roles, role)
     pilot sorting = true
@@ -148,10 +329,7 @@ task package_input_add(path: word, role: word) -> bool {
 }
 
 task package_collect_declared_inputs(node: int, manifest_file: word) -> bool {
-    array_release(package_pending_paths)
-    array_release(package_pending_roles)
-    package_pending_paths = array_new()
-    package_pending_roles = array_new()
+    package_pending_reset()
     if not package_input_add(manifest_file, "manifest") { give back false }
     pilot entry = hangar_graph_fact(node, "project.entry")
     if entry != "" {
@@ -259,17 +437,19 @@ task package_input_write_result(ticket: int, operation: word) -> bool {
     give back valid
 }
 
-task package_hash_declared_inputs_rooted(node: int, root_ticket: int, manifest_file: word, stage_ticket: int) -> word {
+task package_hash_declared_inputs_rooted_ex(node: int, root_ticket: int, manifest_file: word, stage_ticket: int, capture_sources: bool) -> word {
     if not package_collect_declared_inputs(node, manifest_file) { give back "" }
     if not package_collect_default_tests(node, root_ticket) { give back "" }
     pilot created = array_new()
-    pilot canonical: ByteBuffer = ByteBuffer::new()
+    pilot canonical: ByteBuffer = ByteBuffer::with_capacity(package_input_canonical_initial_cap)
+    pilot logical: ByteBuffer = ByteBuffer::new()
     canonical.write_word("FREAK-source-input-tree-v2\n")
     canonical.write_int_be(array_len(package_pending_paths))
     pilot index = 0
     pilot valid = true
     repeat until index >= array_len(package_pending_paths) or not valid {
         pilot relative = array_get(package_pending_paths, index)
+        pilot role: word = array_get(package_pending_roles, index)
         pilot limit = package_input_file_limit
         if package_input_total_limit - package_input_total_bytes < limit { limit = package_input_total_limit - package_input_total_bytes }
         pilot contents = fs::read_relative_bytes_limit_ticket(root_ticket, relative, limit)
@@ -279,7 +459,7 @@ task package_hash_declared_inputs_rooted(node: int, root_ticket: int, manifest_f
         } else {
             pilot bytes: ByteBuffer = fs::result_bytes(contents)
             pilot length = bytes.length()
-            if array_get(package_pending_roles, index) == "manifest" {
+            if role == "manifest" {
                 if node == 0 and package_manifest_candidate_active {
                     if fs::sha256_bytes(bytes) != package_manifest_candidate_before { hangar_graph_fail("original manifest changed during candidate graph admission") valid = false } else {
                         bytes.release()
@@ -305,21 +485,32 @@ task package_hash_declared_inputs_rooted(node: int, root_ticket: int, manifest_f
                     if valid { valid = package_input_write_result(fs::write_relative_bytes_checked(stage_ticket, relative, bytes), "cannot write anchored staged input") }
                 }
                 if valid {
-                    pilot logical: ByteBuffer = ByteBuffer::new()
+                    logical.clear()
                     logical.write_word(relative)
                     canonical.write_int_be(logical.length())
-                    logical.release()
                     canonical.write_word(relative)
                     canonical.write_int_be(1)
                     canonical.write_int_be(0)
                     canonical.write_int_be(length)
-                    bytes.seek(0)
-                    repeat until bytes.remaining() == 0 { canonical.write_byte(bytes.read_byte()) }
+                    freak_byte_buffer_write_buffer(canonical, bytes)
+                    pilot rec_idx = array_len(package_input_paths)
                     array_push(package_input_nodes, word_from_int(node))
                     array_push(package_input_paths, relative)
                     array_push(package_input_hashes, fs::sha256_bytes(bytes))
                     array_push(package_input_lengths, word_from_int(length))
-                    array_push(package_input_roles, array_get(package_pending_roles, index))
+                    array_push(package_input_roles, role)
+                    pilot cached_src = ""
+                    pilot cached_flag = "0"
+                    if capture_sources and (role == "source" or role == "test") {
+                        pilot w = bytes.to_word()
+                        if bytes.status() == 0 {
+                            cached_src = w
+                            cached_flag = "1"
+                        }
+                    }
+                    array_push(package_input_cached_sources, cached_src)
+                    array_push(package_input_cached_flags, cached_flag)
+                    package_input_idx_insert(rec_idx, node, relative)
                     package_input_total_bytes += length
                 }
             }
@@ -330,9 +521,14 @@ task package_hash_declared_inputs_rooted(node: int, root_ticket: int, manifest_f
     }
     pilot hash = ""
     if valid and canonical.status() == 0 { hash = fs::sha256_bytes(canonical) } else if hangar_graph_error == "" { hangar_graph_fail("canonical input assembly failed") }
+    logical.release()
     canonical.release()
     array_release(created)
     give back hash
+}
+
+task package_hash_declared_inputs_rooted(node: int, root_ticket: int, manifest_file: word, stage_ticket: int) -> word {
+    give back package_hash_declared_inputs_rooted_ex(node, root_ticket, manifest_file, stage_ticket, false)
 }
 
 task package_hash_declared_inputs(node: int, root: word, manifest_file: word, stage: word) -> word {

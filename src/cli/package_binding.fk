@@ -34,6 +34,32 @@ pilot pb_std_selectors = ""
 pilot pb_surface_keys = 0
 pilot pb_surface_names = 0
 pilot pb_surface_supported = 0
+-- Prime bucket counts and hash mixing primes for O(1) package path/module/declaration indexes.
+-- 127 covers typical multi-package graphs; 509 covers large flattened
+-- declaration tables without excessive chain length (safe to resize anytime).
+-- Mixing primes (131, 31) separate identical names across different nodes/units.
+pilot pb_path_heads = 0
+pilot pb_path_next = 0
+pilot pb_path_buckets = 127
+pilot pb_mod_heads = 0
+pilot pb_mod_next = 0
+pilot pb_mod_buckets = 127
+pilot pb_hash_mix = 131
+pilot pb_decl_hash_mix = 31
+pilot pb_fsrc = ""
+pilot pb_fpos = 0
+pilot pb_fline = 1
+pilot pb_fcol = 1
+pilot pb_ftok_val = ""
+pilot pb_ftok_kind = ""
+pilot pb_ftok_line = 1
+pilot pb_ftok_col = 1
+pilot pb_decl_heads = 0
+pilot pb_decl_next = 0
+pilot pb_gen_heads = 0
+pilot pb_gen_next = 0
+pilot pb_decl_indexed = 0
+pilot pb_decl_buckets = 509
 
 task cli_project_binding_release() -> void {
     tc_diag_labels_clear()
@@ -47,8 +73,13 @@ task cli_project_binding_release() -> void {
         array_release(pb_decl_generated) array_release(pb_decl_stmts)
         array_release(pb_fixed_units) array_release(pb_fixed_names) array_release(pb_locals)
         array_release(pb_surface_keys) array_release(pb_surface_names) array_release(pb_surface_supported)
+        array_release(pb_path_heads) array_release(pb_path_next)
+        array_release(pb_mod_heads) array_release(pb_mod_next)
     }
-    pb_units = 0 pb_modules = 0 pb_paths = 0 pb_sources = 0 pb_prefixes = 0 pb_order = 0 pb_colors = 0 pb_import_units = 0 pb_import_names = 0 pb_import_targets = 0 pb_import_symbols = 0 pb_import_nodes = 0 pb_import_modules = 0 pb_import_files = 0 pb_import_lines = 0 pb_import_cols = 0 pb_decl_units = 0 pb_decl_names = 0 pb_decl_kinds = 0 pb_decl_generated = 0 pb_decl_stmts = 0 pb_fixed_units = 0 pb_fixed_names = 0 pb_locals = 0 pb_surface_keys = 0 pb_surface_names = 0 pb_surface_supported = 0
+    if pb_decl_heads != 0 { array_release(pb_decl_heads) array_release(pb_decl_next) array_release(pb_gen_heads) array_release(pb_gen_next) }
+    pb_units = 0 pb_modules = 0 pb_paths = 0 pb_sources = 0 pb_prefixes = 0 pb_order = 0 pb_colors = 0 pb_import_units = 0 pb_import_names = 0 pb_import_targets = 0 pb_import_symbols = 0 pb_import_nodes = 0 pb_import_modules = 0 pb_import_files = 0 pb_import_lines = 0 pb_import_cols = 0 pb_decl_units = 0 pb_decl_names = 0 pb_decl_kinds = 0 pb_decl_generated = 0 pb_decl_stmts = 0 pb_fixed_units = 0 pb_fixed_names = 0 pb_locals = 0 pb_surface_keys = 0 pb_surface_names = 0 pb_surface_supported = 0 pb_path_heads = 0 pb_path_next = 0 pb_mod_heads = 0 pb_mod_next = 0
+    pb_decl_heads = 0 pb_decl_next = 0 pb_gen_heads = 0 pb_gen_next = 0 pb_decl_indexed = 0
+    pb_fsrc = ""
     pb_active = false
 }
 
@@ -63,6 +94,11 @@ task pb_reset() -> void {
     pb_decl_generated = array_new() pb_decl_stmts = array_new()
     pb_fixed_units = array_new() pb_fixed_names = array_new() pb_locals = array_new()
     pb_surface_keys = array_new() pb_surface_names = array_new() pb_surface_supported = array_new()
+    pb_path_heads = array_new() pb_path_next = array_new()
+    pb_mod_heads = array_new() pb_mod_next = array_new()
+    pilot neg1 = word_from_int(0 - 1)
+    repeat pb_path_buckets times { array_push(pb_path_heads, neg1) }
+    repeat pb_mod_buckets times { array_push(pb_mod_heads, neg1) }
     pb_local_count = 0 pb_entry_unit = 0 - 1 pb_active = true
     cli_project_source_error = ""
     pb_std_selectors = ""
@@ -105,7 +141,21 @@ task pb_import_error(index: int, message: word) -> void {
     diag_error_at(message, "", array_get(pb_import_files, index), word_to_int(array_get(pb_import_lines, index)), word_to_int(array_get(pb_import_cols, index)))
 }
 
+task pb_path_bucket(path: word) -> int {
+    pilot h = path.checksum() % pb_path_buckets
+    if h < 0 { h += pb_path_buckets }
+    give back h
+}
+
 task pb_path_unit(path: word) -> int {
+    if pb_path_heads != 0 {
+        pilot entry = word_to_int(array_get(pb_path_heads, pb_path_bucket(path)))
+        repeat until entry < 0 {
+            if array_get(pb_paths, entry) == path { give back entry }
+            entry = word_to_int(array_get(pb_path_next, entry))
+        }
+        give back 0 - 1
+    }
     pilot i = 0
     repeat until i >= array_len(pb_paths) {
         if array_get(pb_paths, i) == path { give back i }
@@ -124,26 +174,50 @@ task pb_prefix(node: int, module: word) -> word {
     give back "pkg_" + digest + "_"
 }
 
-task pb_add_unit(node: int, module: word, relative: word, path: word, source: word) -> int {
+task pb_mod_bucket(node: int, module: word) -> int {
+    pilot h = ((module.checksum() % pb_mod_buckets) + (node % pb_mod_buckets) * pb_hash_mix) % pb_mod_buckets
+    if h < 0 { h += pb_mod_buckets }
+    give back h
+}
+
+task pb_find_unit(node: int, module: word) -> int {
+    if pb_mod_heads != 0 {
+        pilot entry = word_to_int(array_get(pb_mod_heads, pb_mod_bucket(node, module)))
+        repeat until entry < 0 {
+            if word_to_int(array_get(pb_units, entry)) == node and array_get(pb_modules, entry) == module { give back entry }
+            entry = word_to_int(array_get(pb_mod_next, entry))
+        }
+        give back 0 - 1
+    }
     pilot i = 0
     repeat until i >= array_len(pb_units) {
-        if array_get(pb_units, i) == word_from_int(node) and array_get(pb_modules, i) == module { give back i }
-        if array_get(pb_paths, i) == path { pb_fail("one source path cannot define two module identities: " + path) give back 0 - 1 }
+        if word_to_int(array_get(pb_units, i)) == node and array_get(pb_modules, i) == module { give back i }
         i += 1
     }
+    give back 0 - 1
+}
+
+task pb_add_unit(node: int, module: word, relative: word, path: word, source: word) -> int {
+    pilot existing = pb_find_unit(node, module)
+    if existing >= 0 { give back existing }
+    if pb_path_unit(path) >= 0 { pb_fail("one source path cannot define two module identities: " + path) give back 0 - 1 }
     if array_len(pb_units) >= 4096 { pb_fail("package source closure exceeds 4096 modules") give back 0 - 1 }
+    pilot uidx = array_len(pb_units)
     array_push(pb_units, word_from_int(node)) array_push(pb_modules, module)
     array_push(pb_paths, path) array_push(pb_sources, source)
     array_push(pb_prefixes, pb_prefix(node, module)) array_push(pb_colors, "0")
-    give back array_len(pb_units) - 1
+    pilot pbucket = pb_path_bucket(path)
+    array_push(pb_path_next, array_get(pb_path_heads, pbucket))
+    array_set(pb_path_heads, pbucket, word_from_int(uidx))
+    pilot mbucket = pb_mod_bucket(node, module)
+    array_push(pb_mod_next, array_get(pb_mod_heads, mbucket))
+    array_set(pb_mod_heads, mbucket, word_from_int(uidx))
+    give back uidx
 }
 
 task pb_load_module(node: int, module: word) -> int {
-    pilot i = 0
-    repeat until i >= array_len(pb_units) {
-        if array_get(pb_units, i) == word_from_int(node) and array_get(pb_modules, i) == module { give back i }
-        i += 1
-    }
+    pilot existing = pb_find_unit(node, module)
+    if existing >= 0 { give back existing }
     pilot relative = hangar_graph_fact(node, "modules." + module)
     if relative == "" { pb_fail("undeclared source module '" + module + "'") give back 0 - 1 }
     pilot source = package_read_graph_source(node, relative)
@@ -181,21 +255,30 @@ task pb_export_symbol(node: int, public: word) -> word {
     give back target.substring(split + 2, target.length() - split - 2)
 }
 
-task pb_import(unit: int, name: word, target: int, symbol: word, node: int, token: int, module: word) -> void {
+task pb_fast_error(file: word, line: int, col: int, message: word) -> void {
+    pb_fail(message)
+    diag_error_at(message, "declare a direct dependency and a supported manifest export", file, line, col)
+}
+
+task pb_import_at(unit: int, name: word, target: int, symbol: word, node: int, file: word, line: int, col: int, module: word) -> void {
     pilot i = 0
     repeat until i >= array_len(pb_import_units) {
         -- Selected imports are checked after declaration kinds are known.
         -- Module aliases occupy their own namespace.
         if word_to_int(array_get(pb_import_units, i)) == unit and array_get(pb_import_names, i) == name and target == 0 - 2 and array_get(pb_import_targets, i) == "-2" {
-            pb_token_error(token, "duplicate import alias '" + name + "'") give back
+            pb_fast_error(file, line, col, "duplicate import alias '" + name + "'") give back
         }
         i += 1
     }
     array_push(pb_import_units, word_from_int(unit)) array_push(pb_import_names, name)
     array_push(pb_import_targets, word_from_int(target)) array_push(pb_import_symbols, symbol)
     array_push(pb_import_nodes, word_from_int(node)) array_push(pb_import_modules, module)
-    array_push(pb_import_files, array_get(tok_origin_files, token))
-    array_push(pb_import_lines, array_get(tok_origin_lines, token)) array_push(pb_import_cols, array_get(tok_cols, token))
+    array_push(pb_import_files, file)
+    array_push(pb_import_lines, word_from_int(line)) array_push(pb_import_cols, word_from_int(col))
+}
+
+task pb_import(unit: int, name: word, target: int, symbol: word, node: int, token: int, module: word) -> void {
+    pb_import_at(unit, name, target, symbol, node, array_get(tok_origin_files, token), word_to_int(array_get(tok_origin_lines, token)), word_to_int(array_get(tok_cols, token)), module)
 }
 
 task pb_std_module(module: word) -> bool {
@@ -294,7 +377,14 @@ task pb_parse_use(unit: int, start: int, collect: bool) -> void {
     pb_scan_end = i
 }
 
-task pb_scan_source(unit: int) -> void {
+task pb_hex_val_byte(b: int) -> int {
+    if b >= 48 and b <= 57 { give back b - 48 }
+    if b >= 97 and b <= 102 { give back b - 87 }
+    if b >= 65 and b <= 70 { give back b - 55 }
+    give back 0 - 1
+}
+
+task pb_scan_source_slow(unit: int) -> void {
     tok_types = array_new() tok_vals = array_new() tok_lines = array_new()
     tok_cols = array_new() tok_origin_files = array_new() tok_origin_lines = array_new()
     source_map_reset()
@@ -325,6 +415,403 @@ task pb_scan_source(unit: int) -> void {
     tok_types = 0 tok_vals = 0 tok_lines = 0 tok_cols = 0 tok_origin_files = 0 tok_origin_lines = 0
 }
 
+task pb_fast_skip_ws() -> void {
+    pilot ws_fin = false
+    repeat until ws_fin {
+        pilot b: int = pb_fsrc.byte_at(pb_fpos)
+        if b == 32 or b == 13 or b == 9 {
+            pb_fpos += 1 pb_fcol += 1
+        } else if b == 10 {
+            pb_fpos += 1 pb_fline += 1 pb_fcol = 1
+        } else if b == 45 and pb_fsrc.byte_at(pb_fpos + 1) == 45 {
+            pb_fpos += 2 pb_fcol += 2
+            pilot cdone = false
+            repeat until cdone {
+                pilot cb: int = pb_fsrc.byte_at(pb_fpos)
+                if cb < 0 or cb == 10 { cdone = true }
+                else { pb_fpos += 1 pb_fcol += 1 }
+            }
+        } else {
+            ws_fin = true
+        }
+    }
+}
+
+task pb_fast_next_tok() -> void {
+    pb_fast_skip_ws()
+    pb_ftok_line = pb_fline
+    pb_ftok_col = pb_fcol
+    pilot b: int = pb_fsrc.byte_at(pb_fpos)
+    if b < 0 {
+        pb_ftok_kind = TOK_EOF pb_ftok_val = "" give back
+    }
+    if b == 58 and pb_fsrc.byte_at(pb_fpos + 1) == 58 {
+        pb_fpos += 2 pb_fcol += 2 pb_ftok_kind = TOK_PUNCT pb_ftok_val = "::" give back
+    }
+    if b == 123 {
+        pb_fpos += 1 pb_fcol += 1 pb_ftok_kind = TOK_PUNCT pb_ftok_val = "{" give back
+    }
+    if b == 125 {
+        pb_fpos += 1 pb_fcol += 1 pb_ftok_kind = TOK_PUNCT pb_ftok_val = "}" give back
+    }
+    if b == 44 {
+        pb_fpos += 1 pb_fcol += 1 pb_ftok_kind = TOK_PUNCT pb_ftok_val = "," give back
+    }
+    if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95 {
+        pilot start = pb_fpos
+        pb_fpos += 1 pb_fcol += 1
+        pilot ib: int = pb_fsrc.byte_at(pb_fpos)
+        repeat until not ((ib >= 97 and ib <= 122) or (ib >= 65 and ib <= 90) or (ib >= 48 and ib <= 57) or ib == 95) {
+            pb_fpos += 1 pb_fcol += 1
+            ib = pb_fsrc.byte_at(pb_fpos)
+        }
+        pilot res = pb_fsrc.substring(start, pb_fpos - start)
+        pb_ftok_val = res
+        pb_ftok_kind = lex_ident_token_type(res)
+        give back
+    }
+    pb_fpos += 1 pb_fcol += 1
+    pb_ftok_kind = TOK_PUNCT
+    pb_ftok_val = pb_fsrc.substring(pb_fpos - 1, 1)
+}
+
+task pb_fast_parse_use(unit: int, file: word, u_pos: int, u_line: int, u_col: int) -> void {
+    pb_fpos = u_pos + 3
+    pb_fline = u_line
+    pb_fcol = u_col + 3
+    pb_fast_next_tok()
+    if pb_ftok_kind != TOK_IDENT { pb_fast_error(file, u_line, u_col, "use requires a declared package alias") give back }
+    pilot alias: word = pb_ftok_val
+    pilot alias_line = pb_ftok_line
+    pilot alias_col = pb_ftok_col
+    pilot requester = word_to_int(array_get(pb_units, unit))
+    pilot target_node = 0 - 1
+    pilot internal_module = ""
+    pilot standard = false
+    if (alias == "std" or alias == "self") and requester >= 0 and pb_edge(requester, alias) >= 0 {
+        pb_fast_error(file, alias_line, alias_col, "dependency alias conflicts with reserved module namespace '" + alias + "'") give back
+    }
+    pb_fast_next_tok()
+    if alias == "std" {
+        standard = true
+        if pb_ftok_val != "::" { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "std import requires a declared module") give back }
+        pb_fast_next_tok()
+        internal_module = pb_ftok_val
+        if not pb_std_module(internal_module) {
+            if cli_std_error != "" { pb_fast_error(file, u_line, u_col, "standard library: " + cli_std_error) give back }
+            pb_fast_error(file, u_line, u_col, "unsupported standard module '" + internal_module + "'") give back
+        }
+        pb_std_selectors = pb_std_selectors + "use std::" + internal_module + "\n"
+        pb_fast_next_tok()
+    } else if alias == "self" {
+        if requester < 0 or pb_ftok_val != "::" { pb_fast_error(file, u_line, u_col, "self import requires a project module") give back }
+        pb_fast_next_tok()
+        internal_module = pb_ftok_val
+        target_node = requester
+        pb_fast_next_tok()
+    } else {
+        if requester >= 0 { target_node = pb_edge(requester, alias) }
+        if target_node < 0 { pb_fast_error(file, alias_line, alias_col, "undeclared direct dependency '" + alias + "'") give back }
+    }
+    if pb_ftok_val != "::" {
+        if standard { give back }
+        if internal_module != "" { pb_fast_error(file, u_line, u_col, "module import requires an explicit selected symbol list") give back }
+        pilot namespace = alias
+        if pb_ftok_val == "as" {
+            pb_fast_next_tok()
+            namespace = pb_ftok_val
+            if pb_ftok_kind != TOK_IDENT { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "namespace alias must be an identifier") give back }
+        }
+        pb_import_at(unit, namespace, 0 - 2, "", target_node, file, u_line, u_col, "")
+        pilot fact = 0
+        repeat until fact >= array_len(hangar_graph_fact_keys) {
+            if word_to_int(array_get(hangar_graph_fact_nodes, fact)) == target_node and array_get(hangar_graph_fact_keys, fact).starts_with("exports.") {
+                pilot fkey: word = array_get(hangar_graph_fact_keys, fact)
+                pb_export_unit(target_node, fkey.substring(8, fkey.length() - 8))
+            }
+            fact += 1
+        }
+        give back
+    }
+    pb_fast_next_tok()
+    if pb_ftok_val != "{" { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "import requires \{symbol, symbol as alias\}") give back }
+    pb_fast_next_tok()
+    pilot finished = false
+    pilot count = 0
+    repeat until finished or pb_ftok_kind == TOK_EOF {
+        if pb_ftok_val == "}" { finished = true }
+        else {
+            pilot sym_line = pb_ftok_line
+            pilot sym_col = pb_ftok_col
+            pilot public: word = pb_ftok_val
+            if pb_ftok_kind != TOK_IDENT { pb_fast_error(file, sym_line, sym_col, "imported symbol must be an identifier") give back }
+            pb_fast_next_tok()
+            pilot local = public
+            if pb_ftok_val == "as" {
+                pb_fast_next_tok()
+                local = pb_ftok_val
+                if pb_ftok_kind != TOK_IDENT { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "import alias must be an identifier") give back }
+                pb_fast_next_tok()
+            }
+            pilot target_unit = 0 - 1
+            pilot target_symbol = public
+            if not standard {
+                if internal_module != "" { target_unit = pb_load_module(target_node, internal_module) }
+                else { target_unit = pb_export_unit(target_node, public) target_symbol = pb_export_symbol(target_node, public) }
+                if target_unit < 0 { pb_fast_error(file, sym_line, sym_col, cli_project_source_error) give back }
+            }
+            pb_import_at(unit, local, target_unit, target_symbol, target_node, file, sym_line, sym_col, internal_module)
+            count += 1
+            if pb_ftok_val == "," { pb_fast_next_tok() }
+            else if pb_ftok_val != "}" { pb_fast_error(file, pb_ftok_line, pb_ftok_col, "expected ',' or '}' in import") give back }
+        }
+    }
+    if not finished or count == 0 { pb_fast_error(file, u_line, u_col, "import must select at least one symbol and close '}'") }
+}
+
+task pb_scan_source(unit: int) -> void {
+    pilot src: word = array_get(pb_sources, unit)
+    pilot file: word = array_get(pb_paths, unit)
+    pilot use_starts = array_new()
+    pilot use_lines = array_new()
+    pilot use_cols = array_new()
+    pilot fixed_names = array_new()
+    pilot pos = 0
+    pilot line = 1
+    pilot col = 1
+    pilot depth = 0
+    pilot need_slow = false
+    pilot scan_done = false
+    repeat until scan_done or need_slow {
+        pilot b: int = src.byte_at(pos)
+        if b < 0 {
+            scan_done = true
+        } else if b == 32 or b == 13 or b == 9 {
+            pos += 1 col += 1
+        } else if b == 10 {
+            pos += 1 line += 1 col = 1
+        } else if b == 45 and src.byte_at(pos + 1) == 45 {
+            pos += 2 col += 2
+            pilot cdone = false
+            repeat until cdone {
+                pilot cb: int = src.byte_at(pos)
+                if cb < 0 or cb == 10 { cdone = true }
+                else { pos += 1 col += 1 }
+            }
+        } else if b == 34 {
+            pos += 1 col += 1
+            pilot sclosed = false
+            pilot sdone = false
+            repeat until sdone or need_slow {
+                pilot sb: int = src.byte_at(pos)
+                if sb < 0 {
+                    need_slow = true
+                } else if sb == 34 {
+                    pos += 1 col += 1 sclosed = true sdone = true
+                } else if sb == 10 {
+                    pos += 1 line += 1 col = 1
+                } else if sb == 92 {
+                    pos += 1 col += 1
+                    pilot eb: int = src.byte_at(pos)
+                    if eb == 110 or eb == 114 or eb == 116 or eb == 34 or eb == 92 or eb == 123 or eb == 125 {
+                        pos += 1 col += 1
+                    } else if eb == 120 {
+                        pos += 1 col += 1
+                        pilot h1: int = src.byte_at(pos)
+                        pilot h2: int = src.byte_at(pos + 1)
+                        if pb_hex_val_byte(h1) >= 0 and pb_hex_val_byte(h2) >= 0 and not (h1 == 48 and h2 == 48) {
+                            pos += 2 col += 2
+                        } else {
+                            need_slow = true
+                        }
+                    } else {
+                        need_slow = true
+                    }
+                } else {
+                    pos += 1 col += 1
+                }
+            }
+            if not sclosed { need_slow = true }
+        } else if b >= 48 and b <= 57 {
+            pilot nb: int = src.byte_at(pos + 1)
+            if b == 48 and (nb == 120 or nb == 88 or nb == 98 or nb == 66) {
+                pilot radix = 16
+                if nb == 98 or nb == 66 { radix = 2 }
+                pos += 2 col += 2
+                pilot limit = 9223372036854775807
+                pilot val_num = 0
+                pilot digits = 0
+                pilot rdone = false
+                repeat until rdone or need_slow {
+                    pilot rb: int = src.byte_at(pos)
+                    pilot rd = pb_hex_val_byte(rb)
+                    if rb == 95 {
+                        pos += 1 col += 1
+                    } else if rd >= 0 and rd < radix {
+                        if val_num > (limit - rd) / radix { need_slow = true }
+                        else { val_num = val_num * radix + rd }
+                        digits += 1 pos += 1 col += 1
+                    } else if (rb >= 97 and rb <= 122) or (rb >= 65 and rb <= 90) or (rb >= 48 and rb <= 57) or rb == 95 {
+                        need_slow = true
+                    } else {
+                        rdone = true
+                    }
+                }
+                if digits == 0 { need_slow = true }
+            } else {
+                pilot dot_count = 0
+                pilot ndone = false
+                repeat until ndone {
+                    pilot db: int = src.byte_at(pos)
+                    if db == 46 and src.byte_at(pos + 1) == 46 {
+                        ndone = true
+                    } else if (db >= 48 and db <= 57) or db == 46 {
+                        if db == 46 { dot_count += 1 }
+                        pos += 1 col += 1
+                    } else {
+                        ndone = true
+                    }
+                }
+                if dot_count > 1 { need_slow = true }
+            }
+        } else if b == 123 {
+            depth += 1 pos += 1 col += 1
+        } else if b == 125 {
+            depth -= 1 pos += 1 col += 1
+        } else if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95 {
+            pilot id_start = pos
+            pilot id_line = line
+            pilot id_col = col
+            pos += 1 col += 1
+            pilot ib: int = src.byte_at(pos)
+            repeat until not ((ib >= 97 and ib <= 122) or (ib >= 65 and ib <= 90) or (ib >= 48 and ib <= 57) or ib == 95) {
+                pos += 1 col += 1
+                ib = src.byte_at(pos)
+            }
+            pilot id_len = pos - id_start
+            if id_len == 3 and b == 117 and src.byte_at(id_start + 1) == 115 and src.byte_at(id_start + 2) == 101 {
+                if depth != 0 {
+                    need_slow = true
+                } else {
+                    array_push(use_starts, word_from_int(id_start))
+                    array_push(use_lines, word_from_int(id_line))
+                    array_push(use_cols, word_from_int(id_col))
+                }
+            } else if depth == 0 and id_len == 5 and b == 102 and src.byte_at(id_start + 1) == 105 and src.byte_at(id_start + 2) == 120 and src.byte_at(id_start + 3) == 101 and src.byte_at(id_start + 4) == 100 {
+                -- Peek next non-ws token for `fixed pilot <name>`
+                pilot p = pos
+                pilot pws = false
+                repeat until pws {
+                    pilot pb: int = src.byte_at(p)
+                    if pb == 32 or pb == 10 or pb == 13 or pb == 9 { p += 1 }
+                    else if pb == 45 and src.byte_at(p + 1) == 45 {
+                        p += 2
+                        pilot pcd = false
+                        repeat until pcd {
+                            pilot pcb: int = src.byte_at(p)
+                            if pcb < 0 or pcb == 10 { pcd = true } else { p += 1 }
+                        }
+                    } else { pws = true }
+                }
+                if src.byte_at(p) == 112 and src.byte_at(p + 1) == 105 and src.byte_at(p + 2) == 108 and src.byte_at(p + 3) == 111 and src.byte_at(p + 4) == 116 {
+                    pilot p_after: int = src.byte_at(p + 5)
+                    if not ((p_after >= 97 and p_after <= 122) or (p_after >= 65 and p_after <= 90) or (p_after >= 48 and p_after <= 57) or p_after == 95) {
+                        p += 5
+                        pilot pws2 = false
+                        repeat until pws2 {
+                            pilot pb2: int = src.byte_at(p)
+                            if pb2 == 32 or pb2 == 10 or pb2 == 13 or pb2 == 9 { p += 1 }
+                            else if pb2 == 45 and src.byte_at(p + 1) == 45 {
+                                p += 2
+                                pilot pcd2 = false
+                                repeat until pcd2 {
+                                    pilot pcb2: int = src.byte_at(p)
+                                    if pcb2 < 0 or pcb2 == 10 { pcd2 = true } else { p += 1 }
+                                }
+                            } else { pws2 = true }
+                        }
+                        pilot n0: int = src.byte_at(p)
+                        if (n0 >= 97 and n0 <= 122) or (n0 >= 65 and n0 <= 90) or n0 == 95 {
+                            pilot ns = p
+                            p += 1
+                            pilot nb2: int = src.byte_at(p)
+                            repeat until not ((nb2 >= 97 and nb2 <= 122) or (nb2 >= 65 and nb2 <= 90) or (nb2 >= 48 and nb2 <= 57) or nb2 == 95) {
+                                p += 1 nb2 = src.byte_at(p)
+                            }
+                            array_push(fixed_names, src.substring(ns, p - ns))
+                        } else {
+                            need_slow = true
+                        }
+                    }
+                }
+            } else if depth == 0 and id_len == 8 and (b == 103 or b == 71) {
+                pilot gword = src.substring(id_start, 8).to_lower()
+                if gword == "grounded" {
+                    -- Same-line spaces/tabs + case-insensitive `pilot`
+                    pilot gp = pos
+                    pilot gb: int = src.byte_at(gp)
+                    repeat until gb != 32 and gb != 9 { gp += 1 gb = src.byte_at(gp) }
+                    pilot gstart = gp
+                    repeat until not ((gb >= 97 and gb <= 122) or (gb >= 65 and gb <= 90) or (gb >= 48 and gb <= 57) or gb == 95) {
+                        gp += 1 gb = src.byte_at(gp)
+                    }
+                    if gp - gstart == 5 and src.substring(gstart, 5).to_lower() == "pilot" {
+                        pilot gws = false
+                        repeat until gws {
+                            pilot gwb: int = src.byte_at(gp)
+                            if gwb == 32 or gwb == 10 or gwb == 13 or gwb == 9 { gp += 1 }
+                            else if gwb == 45 and src.byte_at(gp + 1) == 45 {
+                                gp += 2
+                                pilot gcd = false
+                                repeat until gcd {
+                                    pilot gcb: int = src.byte_at(gp)
+                                    if gcb < 0 or gcb == 10 { gcd = true } else { gp += 1 }
+                                }
+                            } else { gws = true }
+                        }
+                        pilot gn0: int = src.byte_at(gp)
+                        if (gn0 >= 97 and gn0 <= 122) or (gn0 >= 65 and gn0 <= 90) or gn0 == 95 {
+                            pilot gns = gp
+                            gp += 1
+                            pilot gnb: int = src.byte_at(gp)
+                            repeat until not ((gnb >= 97 and gnb <= 122) or (gnb >= 65 and gnb <= 90) or (gnb >= 48 and gnb <= 57) or gnb == 95) {
+                                gp += 1 gnb = src.byte_at(gp)
+                            }
+                            array_push(fixed_names, src.substring(gns, gp - gns))
+                        } else {
+                            need_slow = true
+                        }
+                    }
+                }
+            }
+        } else {
+            pos += 1 col += 1
+        }
+    }
+    if depth != 0 { need_slow = true }
+    if need_slow {
+        array_release(use_starts) array_release(use_lines) array_release(use_cols) array_release(fixed_names)
+        pb_scan_source_slow(unit)
+        give back
+    }
+    pilot fi = 0
+    repeat until fi >= array_len(fixed_names) {
+        array_push(pb_fixed_units, word_from_int(unit))
+        array_push(pb_fixed_names, array_get(fixed_names, fi))
+        fi += 1
+    }
+    if array_len(use_starts) > 0 {
+        pb_fsrc = src
+        pilot ui = 0
+        repeat until ui >= array_len(use_starts) or cli_project_source_error != "" {
+            pb_fast_parse_use(unit, file, word_to_int(array_get(use_starts, ui)), word_to_int(array_get(use_lines, ui)), word_to_int(array_get(use_cols, ui)))
+            ui += 1
+        }
+        pb_fsrc = ""
+    }
+    array_release(use_starts) array_release(use_lines) array_release(use_cols) array_release(fixed_names)
+}
+
 task pb_verify_unloaded_exports() -> void {
     pilot fact = 0
     repeat until fact >= array_len(hangar_graph_fact_keys) or cli_project_source_error != "" {
@@ -335,11 +822,7 @@ task pb_verify_unloaded_exports() -> void {
             pilot split = pb_find(spec, "::")
             pilot module = spec.substring(0, split)
             pilot symbol = spec.substring(split + 2, spec.length() - split - 2)
-            pilot loaded = false pilot unit = 0
-            repeat until unit >= array_len(pb_units) {
-                if word_to_int(array_get(pb_units, unit)) == node and array_get(pb_modules, unit) == module { loaded = true }
-                unit += 1
-            }
+            pilot loaded = pb_find_unit(node, module) >= 0
             if not loaded {
                 pilot cache_key = word_from_int(node) + "::" + module
                 pilot cached = false pilot record = 0
@@ -534,18 +1017,27 @@ task cli_project_bind_tokens() -> bool {
     -- Constructors may use an exported alias or a forward declared shape.
     -- Only the recognition predicate is needed during parse; the exact nominal
     -- field registry is rebuilt from bound declarations before type checking.
+    pilot shape_units = array_new()
+    pilot shape_names = array_new()
     pilot i = 0
     repeat until i >= tokens_count - 1 {
-        if pb_kind(i) == TOK_KW and pb_value(i) == "shape" { register_shape(pb_value(i + 1), "") }
+        if pb_kind(i) == TOK_KW and pb_value(i) == "shape" {
+            pilot sname = pb_value(i + 1)
+            register_shape(sname, "")
+            array_push(shape_units, word_from_int(pb_path_unit(array_get(tok_origin_files, i))))
+            array_push(shape_names, sname)
+        }
         i += 1
     }
+    pilot shape_count = array_len(shape_units)
     i = 0
     repeat until i >= array_len(pb_import_names) {
         pilot target = word_to_int(array_get(pb_import_targets, i))
         if target >= 0 or target == 0 - 1 {
+            pilot wanted_sym = array_get(pb_import_symbols, i)
             pilot j = 0
-            repeat until j >= tokens_count - 1 {
-                if pb_value(j) == "shape" and pb_kind(j) == TOK_KW and pb_path_unit(array_get(tok_origin_files, j)) == target and pb_value(j + 1) == array_get(pb_import_symbols, i) {
+            repeat until j >= shape_count {
+                if word_to_int(array_get(shape_units, j)) == target and array_get(shape_names, j) == wanted_sym {
                     register_shape(array_get(pb_import_names, i), "")
                 }
                 j += 1
@@ -561,9 +1053,9 @@ task cli_project_bind_tokens() -> bool {
                     pilot symbol = spec.substring(split + 2, spec.length() - split - 2)
                     pilot module = spec.substring(0, split)
                     pilot t = 0
-                    repeat until t >= tokens_count - 1 {
-                        pilot owner = pb_path_unit(array_get(tok_origin_files, t))
-                        if owner >= 0 and word_to_int(array_get(pb_units, owner)) == node and array_get(pb_modules, owner) == module and pb_value(t) == "shape" and pb_kind(t) == TOK_KW and pb_value(t + 1) == symbol {
+                    repeat until t >= shape_count {
+                        pilot owner = word_to_int(array_get(shape_units, t))
+                        if owner >= 0 and word_to_int(array_get(pb_units, owner)) == node and array_get(pb_modules, owner) == module and array_get(shape_names, t) == symbol {
                             register_shape(array_get(pb_import_names, i) + "::" + public, "")
                         }
                         t += 1
@@ -574,6 +1066,8 @@ task cli_project_bind_tokens() -> bool {
         }
         i += 1
     }
+    array_release(shape_units)
+    array_release(shape_names)
     give back cli_project_source_error == ""
 }
 
@@ -585,13 +1079,65 @@ task pb_kind_matches(actual: word, wanted: word) -> bool {
     give back actual == wanted
 }
 
-task pb_decl(unit: int, name: word, kind: word) -> int {
-    pilot i = 0
-    repeat until i >= array_len(pb_decl_units) {
-        if word_to_int(array_get(pb_decl_units, i)) == unit and array_get(pb_decl_names, i) == name and pb_kind_matches(array_get(pb_decl_kinds, i), kind) { give back i }
-        i += 1
+task pb_decl_bucket(unit: int, name: word) -> int {
+    pilot h = ((name.checksum() % pb_decl_buckets) + (unit % pb_decl_buckets) * pb_decl_hash_mix) % pb_decl_buckets
+    if h < 0 { h += pb_decl_buckets }
+    give back h
+}
+
+task pb_gen_bucket(name: word) -> int {
+    pilot h = name.checksum() % pb_decl_buckets
+    if h < 0 { h += pb_decl_buckets }
+    give back h
+}
+
+task pb_decl_sync_index() -> void {
+    pilot n = array_len(pb_decl_units)
+    if pb_decl_heads == 0 or n < pb_decl_indexed {
+        if pb_decl_heads != 0 {
+            array_release(pb_decl_heads) array_release(pb_decl_next)
+            array_release(pb_gen_heads) array_release(pb_gen_next)
+        }
+        pb_decl_heads = array_new()
+        pb_decl_next = array_new()
+        pb_gen_heads = array_new()
+        pb_gen_next = array_new()
+        pilot bi = 0
+        repeat pb_decl_buckets times {
+            array_push(pb_decl_heads, "-1")
+            array_push(pb_gen_heads, "-1")
+            bi += 1
+        }
+        pb_decl_indexed = 0
     }
-    give back 0 - 1
+    repeat until pb_decl_indexed >= n {
+        pilot u = word_to_int(array_get(pb_decl_units, pb_decl_indexed))
+        pilot dn: word = array_get(pb_decl_names, pb_decl_indexed)
+        pilot db = pb_decl_bucket(u, dn)
+        pilot dprev: word = array_get(pb_decl_heads, db)
+        array_push(pb_decl_next, dprev)
+        array_set(pb_decl_heads, db, word_from_int(pb_decl_indexed))
+        pilot gn: word = array_get(pb_decl_generated, pb_decl_indexed)
+        pilot gb = pb_gen_bucket(gn)
+        pilot gprev: word = array_get(pb_gen_heads, gb)
+        array_push(pb_gen_next, gprev)
+        array_set(pb_gen_heads, gb, word_from_int(pb_decl_indexed))
+        pb_decl_indexed += 1
+    }
+}
+
+task pb_decl(unit: int, name: word, kind: word) -> int {
+    if array_len(pb_decl_units) == 0 { give back 0 - 1 }
+    pb_decl_sync_index()
+    pilot best = 0 - 1
+    pilot cur = word_to_int(array_get(pb_decl_heads, pb_decl_bucket(unit, name)))
+    repeat until cur < 0 {
+        if word_to_int(array_get(pb_decl_units, cur)) == unit and array_get(pb_decl_names, cur) == name and pb_kind_matches(array_get(pb_decl_kinds, cur), kind) {
+            if best < 0 or cur < best { best = cur }
+        }
+        cur = word_to_int(array_get(pb_decl_next, cur))
+    }
+    give back best
 }
 
 task pb_immutable_binding_mode(mode: word) -> bool {
@@ -745,10 +1291,19 @@ task pb_missing_generated_access(unit: int, name: word, kind: word) -> bool {
         owner = name.substring(0, split)
         if pb_decl(unit, owner, STMT_SHAPE) >= 0 or pb_import_decl(unit, owner, STMT_SHAPE) >= 0 { give back false }
     }
-    pilot i = 0
-    repeat until i >= array_len(pb_decl_generated) {
-        if word_to_int(array_get(pb_decl_units, i)) >= 0 and (array_get(pb_decl_generated, i) == name or (split > 0 and array_get(pb_decl_kinds, i) == STMT_SHAPE and array_get(pb_decl_generated, i) == owner)) { give back true }
-        i += 1
+    if array_len(pb_decl_generated) == 0 { give back false }
+    pb_decl_sync_index()
+    pilot cur = word_to_int(array_get(pb_gen_heads, pb_gen_bucket(name)))
+    repeat until cur < 0 {
+        if word_to_int(array_get(pb_decl_units, cur)) >= 0 and array_get(pb_decl_generated, cur) == name { give back true }
+        cur = word_to_int(array_get(pb_gen_next, cur))
+    }
+    if split > 0 {
+        cur = word_to_int(array_get(pb_gen_heads, pb_gen_bucket(owner)))
+        repeat until cur < 0 {
+            if word_to_int(array_get(pb_decl_units, cur)) >= 0 and array_get(pb_decl_kinds, cur) == STMT_SHAPE and array_get(pb_decl_generated, cur) == owner { give back true }
+            cur = word_to_int(array_get(pb_gen_next, cur))
+        }
     }
     give back false
 }
@@ -1104,6 +1659,7 @@ task cli_project_bind_ast() -> bool {
         pb_bind_stmt(pb_path_unit(array_get(ast_stmt_files, stmt)), stmt, true)
         i += 1
     }
+    shape_registry_release_index()
     array_release(shape_registry_names) array_release(shape_registry_fields)
     shape_registry_names = array_new() shape_registry_fields = array_new() shape_registry_count = 0
     i = 0

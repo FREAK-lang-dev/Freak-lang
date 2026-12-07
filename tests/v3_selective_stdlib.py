@@ -32,7 +32,8 @@ def main():
         installed = payload / "bin" / ("freak.exe" if os.name == "nt" else "freak")
         installed.parent.mkdir()
         shutil.copy2(freak, installed)
-        env = dict(os.environ, FREAK_STD="bundled", FREAK_IRBUILDER_TRACE="1", FREAK_PLAIN="1")
+        env = dict(os.environ, FREAK_STD="bundled", FREAK_IRBUILDER_TRACE="1",
+                   FREAK_IRBUILDER_SHADOW="1", FREAK_PLAIN="1")
         env.pop("FREAK_HOME", None)
         source = work / "entry.fk"
         output = work / ("app.exe" if os.name == "nt" else "app")

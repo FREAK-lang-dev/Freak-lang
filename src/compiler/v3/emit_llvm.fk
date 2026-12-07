@@ -10,8 +10,10 @@
 -- ===================== LLVM EMIT HELPERS =============================
 
 pilot llvm_current_return_semantic_type = "v"
-pilot llvm_integer_failure_reasons = ""
-pilot llvm_integer_failure_operations = ""
+pilot llvm_int_fail_count = 0
+pilot llvm_int_fail_edges_wb = 0
+pilot llvm_int_fail_reasons_wb = 0
+pilot llvm_int_fail_ops_wb = 0
 
 -- ===================== IR SINKS =======================================
 -- One lowering drives two sinks. The text sink writes the historical .ll
@@ -26,7 +28,6 @@ pilot llvm_builder_active = false
 pilot llvm_builder_fallback = false
 pilot llvm_builder_fallback_line = ""
 pilot llvm_builder_shadow_text = true
-pilot llvm_integer_failure_edges = ""
 
 extern task freak_ib2_bind(library: word) -> int
 extern task freak_ib2_available() -> int
@@ -39,11 +40,16 @@ extern task freak_ib2_declare(name: word, returns_void: int, parameters: int) ->
 extern task freak_ib2_declare_support(kind: int) -> int
 extern task freak_ib2_global(name: word) -> int
 extern task freak_ib2_string(name: word, text: word) -> int
+extern task freak_ib2_string_raw(name: word, raw: word) -> int
+extern task freak_ib2_string_lit(name: word, val: word) -> int
 extern task freak_ib2_begin_function(symbol: word, returns: int, parameters: int, debug_name: word, line: int) -> int
 extern task freak_ib2_end_function() -> int
 extern task freak_ib2_label(name: word) -> int
 extern task freak_ib2_set_line(line: int) -> int
 extern task freak_ib2_call(dest: word, callee: word, arguments: word, returns_void: int) -> int
+extern task freak_ib2_call1(dest: word, callee: word, a0: word, returns_void: int) -> int
+extern task freak_ib2_call2(dest: word, callee: word, a0: word, a1: word, returns_void: int) -> int
+extern task freak_ib2_call3(dest: word, callee: word, a0: word, a1: word, a2: word, returns_void: int) -> int
 extern task freak_ib2_load(dest: word, pointer: word) -> int
 extern task freak_ib2_store(value: word, pointer: word) -> int
 extern task freak_ib2_alloca(dest: word) -> int
@@ -116,9 +122,39 @@ task ir_call(dest: word, callee: word, arguments: word) -> void {
     ir_text("    " + dest + " = call i64 " + callee + "(" + ir_args_text(arguments) + ")")
 }
 
+task ir_call_1(dest: word, callee: word, a0: word) -> void {
+    if llvm_builder_active { freak_ib2_call1(dest, callee, a0, 0) if not llvm_builder_shadow_text { give back } }
+    ir_text("    " + dest + " = call i64 " + callee + "(i64 " + a0 + ")")
+}
+
+task ir_call_2(dest: word, callee: word, a0: word, a1: word) -> void {
+    if llvm_builder_active { freak_ib2_call2(dest, callee, a0, a1, 0) if not llvm_builder_shadow_text { give back } }
+    ir_text("    " + dest + " = call i64 " + callee + "(i64 " + a0 + ", i64 " + a1 + ")")
+}
+
+task ir_call_3(dest: word, callee: word, a0: word, a1: word, a2: word) -> void {
+    if llvm_builder_active { freak_ib2_call3(dest, callee, a0, a1, a2, 0) if not llvm_builder_shadow_text { give back } }
+    ir_text("    " + dest + " = call i64 " + callee + "(i64 " + a0 + ", i64 " + a1 + ", i64 " + a2 + ")")
+}
+
 task ir_call_void(callee: word, arguments: word) -> void {
     if llvm_builder_active { freak_ib2_call("", callee, arguments, 1) if not llvm_builder_shadow_text { give back } }
     ir_text("    call void " + callee + "(" + ir_args_text(arguments) + ")")
+}
+
+task ir_call_void_1(callee: word, a0: word) -> void {
+    if llvm_builder_active { freak_ib2_call1("", callee, a0, 1) if not llvm_builder_shadow_text { give back } }
+    ir_text("    call void " + callee + "(i64 " + a0 + ")")
+}
+
+task ir_call_void_2(callee: word, a0: word, a1: word) -> void {
+    if llvm_builder_active { freak_ib2_call2("", callee, a0, a1, 1) if not llvm_builder_shadow_text { give back } }
+    ir_text("    call void " + callee + "(i64 " + a0 + ", i64 " + a1 + ")")
+}
+
+task ir_call_void_3(callee: word, a0: word, a1: word, a2: word) -> void {
+    if llvm_builder_active { freak_ib2_call3("", callee, a0, a1, a2, 1) if not llvm_builder_shadow_text { give back } }
+    ir_text("    call void " + callee + "(i64 " + a0 + ", i64 " + a1 + ", i64 " + a2 + ")")
 }
 
 task ir_load(dest: word, pointer: word) -> void {
@@ -276,8 +312,23 @@ task ir_global(name: word) -> void {
     ir_text("@g_" + name + " = global i64 0")
 }
 
+task llvm_int_fail_reset() -> void {
+    if llvm_int_fail_edges_wb != 0 { word_builder::discard(llvm_int_fail_edges_wb) llvm_int_fail_edges_wb = 0 }
+    if llvm_int_fail_reasons_wb != 0 { word_builder::discard(llvm_int_fail_reasons_wb) llvm_int_fail_reasons_wb = 0 }
+    if llvm_int_fail_ops_wb != 0 { word_builder::discard(llvm_int_fail_ops_wb) llvm_int_fail_ops_wb = 0 }
+    llvm_int_fail_count = 0
+}
+
 -- returns: "void", "i64"
 task ir_begin_function(return_type: word, symbol: word, parameters: int, debug_name: word, line_no: int) -> void {
+    if llvm_builder_active and not llvm_builder_shadow_text {
+        llvm_int_fail_reset()
+        pilot returns = 1
+        if return_type == "void" { returns = 0 }
+        if line_no <= 0 { line_no = 1 }
+        freak_ib2_begin_function(symbol, returns, parameters, debug_name, line_no)
+        give back
+    }
     pilot parameter_text = ""
     pilot index = 0
     repeat parameters times {
@@ -291,14 +342,18 @@ task ir_begin_function(return_type: word, symbol: word, parameters: int, debug_n
         if return_type == "void" { returns = 0 }
         if line_no <= 0 { line_no = 1 }
         freak_ib2_begin_function(symbol, returns, parameters, debug_name, line_no)
-        if not llvm_builder_shadow_text { give back }
     }
     ir_text("define " + return_type + " " + symbol + "(" + parameter_text + ")" + debug_attribute + " \{")
 }
 
 task ir_begin_c_main() -> void {
+    if llvm_builder_active and not llvm_builder_shadow_text {
+        llvm_int_fail_reset()
+        freak_ib2_begin_function("main", 2, 2, "main", 1)
+        give back
+    }
     pilot debug_attribute = llvm_dbg_begin_func("main", 1)
-    if llvm_builder_active { freak_ib2_begin_function("main", 2, 2, "main", 1) if not llvm_builder_shadow_text { give back } }
+    if llvm_builder_active { freak_ib2_begin_function("main", 2, 2, "main", 1) }
     ir_text("define i32 @main(i32 %argc, i8** %argv)" + debug_attribute + " \{")
 }
 
@@ -371,11 +426,35 @@ task ir_result_drop_helper() -> void {
 }
 
 task ir_integer_failure_block() -> void {
-    if llvm_integer_failure_reasons == "" { give back }
-    if llvm_builder_active { freak_ib2_integer_failure(llvm_integer_failure_edges) if not llvm_builder_shadow_text { give back } }
+    if llvm_int_fail_count == 0 { give back }
+    llvm_int_fail_count = 0
+    if llvm_builder_active {
+        pilot edges_str = ""
+        if llvm_int_fail_edges_wb != 0 {
+            edges_str = word_builder::finish(llvm_int_fail_edges_wb)
+            llvm_int_fail_edges_wb = 0
+        }
+        freak_ib2_integer_failure(edges_str)
+        if not llvm_builder_shadow_text {
+            if llvm_int_fail_reasons_wb != 0 { word_builder::discard(llvm_int_fail_reasons_wb) llvm_int_fail_reasons_wb = 0 }
+            if llvm_int_fail_ops_wb != 0 { word_builder::discard(llvm_int_fail_ops_wb) llvm_int_fail_ops_wb = 0 }
+            give back
+        }
+    }
+    if llvm_int_fail_edges_wb != 0 { word_builder::discard(llvm_int_fail_edges_wb) llvm_int_fail_edges_wb = 0 }
+    pilot reasons_str = ""
+    pilot ops_str = ""
+    if llvm_int_fail_reasons_wb != 0 {
+        reasons_str = word_builder::finish(llvm_int_fail_reasons_wb)
+        llvm_int_fail_reasons_wb = 0
+    }
+    if llvm_int_fail_ops_wb != 0 {
+        ops_str = word_builder::finish(llvm_int_fail_ops_wb)
+        llvm_int_fail_ops_wb = 0
+    }
     ir_text("integer.fail:")
-    ir_text("    %integer.reason = phi i8* " + llvm_integer_failure_reasons)
-    ir_text("    %integer.operation = phi i8* " + llvm_integer_failure_operations)
+    ir_text("    %integer.reason = phi i8* " + reasons_str)
+    ir_text("    %integer.operation = phi i8* " + ops_str)
     ir_text("    call void @__freak_int_fail(i8* %integer.reason, i8* %integer.operation)")
     ir_text("    unreachable")
 }
@@ -485,31 +564,64 @@ task next_reg() -> word {
 }
 
 task llvm_escape_str(s: word) -> word {
-    pilot esc_out = ""
     pilot esc_len = s.length()
     pilot esc_i = 0
-    repeat until esc_i >= esc_len {
-        pilot ch = s.char_at(esc_i)
-        if ch == "\\" and esc_i + 3 < esc_len {
-            pilot nx = s.char_at(esc_i + 1)
-            if nx == "x" {
-                -- \xNN hex escape from lexer -> LLVM IR \NN
-                pilot h1 = s.char_at(esc_i + 2)
-                pilot h2 = s.char_at(esc_i + 3)
-                esc_out = esc_out + "\\" + h1 + h2
-                esc_i += 4
-            } else {
-                esc_out = esc_out + "\\5C"
-                esc_i += 1
-            }
-        } else if ch == "\"" { esc_out = esc_out + "\\22" esc_i += 1 }
-        else if ch == "\\" { esc_out = esc_out + "\\5C" esc_i += 1 }
-        else if ch == "\n" { esc_out = esc_out + "\\0A" esc_i += 1 }
-        else if ch == "\r" { esc_out = esc_out + "\\0D" esc_i += 1 }
-        else if ch == "\t" { esc_out = esc_out + "\\09" esc_i += 1 }
-        else { esc_out = esc_out + ch esc_i += 1 }
+    pilot needs_escape = false
+    repeat until esc_i >= esc_len or needs_escape {
+        pilot b: int = s.byte_at(esc_i)
+        if b == 92 or b == 34 or b == 10 or b == 13 or b == 9 { needs_escape = true }
+        esc_i += 1
     }
-    give back esc_out
+    if not needs_escape { give back s }
+    -- Extra headroom for \HH LLVM string escape expansion without immediate realloc.
+    pilot llvm_escape_str_pad = 16
+    pilot wb = word_builder::with_capacity(esc_len + llvm_escape_str_pad)
+    pilot seg_start = 0
+    esc_i = 0
+    repeat until esc_i >= esc_len {
+        pilot b: int = s.byte_at(esc_i)
+        pilot is_x_esc = false
+        if b == 92 and esc_i + 3 < esc_len {
+            pilot nb: int = s.byte_at(esc_i + 1)
+            if nb == 120 { is_x_esc = true }
+        }
+        if is_x_esc {
+            if esc_i > seg_start { word_builder::append(wb, s.substring(seg_start, esc_i - seg_start)) }
+            word_builder::append(wb, "\\")
+            word_builder::append(wb, s.substring(esc_i + 2, 2))
+            esc_i += 4
+            seg_start = esc_i
+        } else if b == 34 {
+            if esc_i > seg_start { word_builder::append(wb, s.substring(seg_start, esc_i - seg_start)) }
+            word_builder::append(wb, "\\22")
+            esc_i += 1
+            seg_start = esc_i
+        } else if b == 92 {
+            if esc_i > seg_start { word_builder::append(wb, s.substring(seg_start, esc_i - seg_start)) }
+            word_builder::append(wb, "\\5C")
+            esc_i += 1
+            seg_start = esc_i
+        } else if b == 10 {
+            if esc_i > seg_start { word_builder::append(wb, s.substring(seg_start, esc_i - seg_start)) }
+            word_builder::append(wb, "\\0A")
+            esc_i += 1
+            seg_start = esc_i
+        } else if b == 13 {
+            if esc_i > seg_start { word_builder::append(wb, s.substring(seg_start, esc_i - seg_start)) }
+            word_builder::append(wb, "\\0D")
+            esc_i += 1
+            seg_start = esc_i
+        } else if b == 9 {
+            if esc_i > seg_start { word_builder::append(wb, s.substring(seg_start, esc_i - seg_start)) }
+            word_builder::append(wb, "\\09")
+            esc_i += 1
+            seg_start = esc_i
+        } else {
+            esc_i += 1
+        }
+    }
+    if esc_len > seg_start { word_builder::append(wb, s.substring(seg_start, esc_len - seg_start)) }
+    give back word_builder::finish(wb)
 }
 
 task llvm_dbg_escape(s: word) -> word {
@@ -588,6 +700,13 @@ task llvm_dbg_init() -> void {
 }
 
 task llvm_dbg_write_definitions() -> void {
+    if llvm_builder_active and not llvm_builder_shadow_text {
+        if llvm_dbg_definitions != 0 {
+            word_builder::discard(llvm_dbg_definitions)
+            llvm_dbg_definitions = 0
+        }
+        give back
+    }
     ir_text("!llvm.dbg.cu = !\{!" + word_from_int(llvm_dbg_cu_id) + "\}")
     -- Append each flag in its own statement: the C backend lowers `+` to nested
     -- calls, and C leaves argument order unspecified (right to left on Windows).
@@ -622,9 +741,7 @@ task llvm_dbg_set_stmt_line(eid: word) -> void {
 }
 
 task llvm_dbg_begin_func(name: word, line_no: int) -> word {
-    llvm_integer_failure_reasons = ""
-    llvm_integer_failure_operations = ""
-    llvm_integer_failure_edges = ""
+    llvm_int_fail_reset()
     -- LB10 minimal: emit a DISubprogram for this function, set the
     -- current scope so llvm_emit_line attaches `!dbg !N` to every
     -- instruction, and return the function-level attribute that
@@ -640,15 +757,18 @@ task llvm_dbg_begin_func(name: word, line_no: int) -> word {
 
 task llvm_string_byte_len(val: word) -> int {
     pilot source_len = val.length()
+    if not val.contains("\\x") { give back source_len }
     pilot byte_len = 0
     pilot i = 0
     repeat until i >= source_len {
-        if val.char_at(i) == "\\" and i + 3 < source_len {
-            if val.char_at(i + 1) == "x" {
-                i += 4
-            } else {
-                i += 1
-            }
+        pilot vb: int = val.byte_at(i)
+        pilot is_x_esc = false
+        if vb == 92 and i + 3 < source_len {
+            pilot vnb: int = val.byte_at(i + 1)
+            if vnb == 120 { is_x_esc = true }
+        }
+        if is_x_esc {
+            i += 4
         } else {
             i += 1
         }
@@ -662,21 +782,50 @@ task llvm_string_byte_len(val: word) -> int {
 -- syntax cares about is escaped here rather than by llvm_escape_str.
 task llvm_index_site(expr_id: word) -> word {
     pilot raw = index_site_payload(expr_id)
-    pilot escaped = ""
-    pilot i = 0
-    repeat until i >= raw.length() {
-        pilot ch = raw.char_at(i)
-        if ch == "\\" { escaped = escaped + "\\5C" }
-        else if ch == "\"" { escaped = escaped + "\\22" }
-        else if ch == "\n" { escaped = escaped + "\\0A" }
-        else if ch == "\r" { escaped = escaped + "\\0D" }
-        else if ch == "\t" { escaped = escaped + "\\09" }
-        else { escaped = escaped + ch }
-        i += 1
-    }
     pilot id = "@.str." + word_from_int(string_literals_count)
     string_literals_count += 1
-    pilot size = word_from_int(raw.length() + 1)
+    if llvm_builder_active and not llvm_builder_shadow_text {
+        freak_ib2_string_raw(id, raw)
+        pilot pointer = next_reg()
+        freak_ib2_string_pointer(pointer, id)
+        pilot site = next_reg()
+        freak_ib2_cast(site, "ptrtoint", pointer)
+        give back site
+    }
+    pilot raw_len = raw.length()
+    -- Extra headroom for LLVM c"..." \HH escape expansion in index-site paths.
+    pilot llvm_index_site_escape_pad = 32
+    pilot wb = word_builder::with_capacity(raw_len + llvm_index_site_escape_pad)
+    pilot seg_start = 0
+    pilot i = 0
+    repeat until i >= raw_len {
+        pilot b: int = raw.byte_at(i)
+        if b == 92 {
+            if i > seg_start { word_builder::append(wb, raw.substring(seg_start, i - seg_start)) }
+            word_builder::append(wb, "\\5C")
+            seg_start = i + 1
+        } else if b == 34 {
+            if i > seg_start { word_builder::append(wb, raw.substring(seg_start, i - seg_start)) }
+            word_builder::append(wb, "\\22")
+            seg_start = i + 1
+        } else if b == 10 {
+            if i > seg_start { word_builder::append(wb, raw.substring(seg_start, i - seg_start)) }
+            word_builder::append(wb, "\\0A")
+            seg_start = i + 1
+        } else if b == 13 {
+            if i > seg_start { word_builder::append(wb, raw.substring(seg_start, i - seg_start)) }
+            word_builder::append(wb, "\\0D")
+            seg_start = i + 1
+        } else if b == 9 {
+            if i > seg_start { word_builder::append(wb, raw.substring(seg_start, i - seg_start)) }
+            word_builder::append(wb, "\\09")
+            seg_start = i + 1
+        }
+        i += 1
+    }
+    if raw_len > seg_start { word_builder::append(wb, raw.substring(seg_start, raw_len - seg_start)) }
+    pilot escaped: word = word_builder::finish(wb)
+    pilot size = word_from_int(raw_len + 1)
     ir_string_literal(id, escaped, id + " = private unnamed_addr constant [" + size + " x i8] c\"" + escaped + "\\00\", align 1\n")
     pilot pointer = next_reg()
     ir_string_pointer(pointer, size, id)
@@ -688,6 +837,10 @@ task llvm_index_site(expr_id: word) -> word {
 task register_string_literal(val: word) -> word {
     pilot id = "@.str." + word_from_int(string_literals_count)
     string_literals_count += 1
+    if llvm_builder_active and not llvm_builder_shadow_text {
+        freak_ib2_string_lit(id, val)
+        give back id
+    }
     pilot real_val = val
     pilot null_term_len = llvm_string_byte_len(real_val) + 1
     pilot escaped = llvm_escape_str(real_val)
@@ -697,61 +850,157 @@ task register_string_literal(val: word) -> word {
 }
 
 task llvm_c_safe_ident(s: word) -> word {
-    pilot res = ""
-    pilot slen = s.length()
-    pilot i = 0
-    repeat slen times {
-        pilot c = s.char_at(i)
-        if c == ":" {
-            if i + 1 < slen {
-                if s.char_at(i + 1) == ":" {
-                    res = res + "_"
-                    i += 1
-                } else { res = res + c }
-            } else { res = res + c }
-        } else { res = res + c }
-        i += 1
-    }
-    give back res
+    if not s.contains("::") { give back s }
+    give back s.replace("::", "_")
 }
 
 -- ===================== TYPE TRACKING =================================
 
-task llvm_set_var_type(name: word, vtype: word) -> void {
-    llvm_var_names = llvm_var_names + name + "|"
-    llvm_var_types = llvm_var_types + vtype + "|"
+task llvm_hash_bucket(name: word, bucket_count: int) -> int {
+    pilot hash: int = name.checksum()
+    pilot b = hash % bucket_count
+    if b < 0 { b += bucket_count }
+    give back b
 }
 
--- Names and types are parallel, pipe-terminated ASCII records. Walk them
--- back from the newest binding without constructing words for skipped entries.
-task llvm_lookup_type(names: word, types: word, name: word) -> word {
-    pilot name_length = name.length()
-    pilot name_end = names.length() - 1
-    pilot type_end = types.length() - 1
-    repeat until name_end < 0 {
-        pilot name_start = name_end - 1
-        repeat until name_start < 0 or names.char_at(name_start) == "|" { name_start -= 1 }
-        pilot type_start = type_end - 1
-        repeat until type_start < 0 or types.char_at(type_start) == "|" { type_start -= 1 }
-        if name_end - name_start - 1 == name_length {
-            pilot offset = 0
-            repeat until offset >= name_length or names.char_at(name_start + 1 + offset) != name.char_at(offset) {
-                offset += 1
-            }
-            if offset == name_length {
-                give back types.substring(type_start + 1, type_end - type_start - 1)
-            }
+task llvm_arr_put(arr: int, idx: int, val: word) -> void {
+    if idx < array_len(arr) {
+        array_set(arr, idx, val)
+    } else {
+        array_push(arr, val)
+    }
+}
+
+task llvm_init_bucket_heads(heads: int, count: int) -> void {
+    pilot neg1 = word_from_int(0 - 1)
+    pilot cur_len = array_len(heads)
+    pilot i = 0
+    if cur_len < count {
+        repeat cur_len times {
+            array_set(heads, i, neg1)
+            i += 1
         }
-        name_end = name_start
-        type_end = type_start
+        repeat (count - cur_len) times {
+            array_push(heads, neg1)
+        }
+    } else {
+        repeat count times {
+            array_set(heads, i, neg1)
+            i += 1
+        }
+    }
+}
+
+task llvm_lvar_restore_to(mark: int) -> void {
+    repeat until llvm_lvar_count <= mark {
+        llvm_lvar_count -= 1
+        pilot b = word_to_int(array_get(llvm_lvar_buckets, llvm_lvar_count))
+        array_set(llvm_lvar_heads, b, array_get(llvm_lvar_next, llvm_lvar_count))
+    }
+}
+
+task llvm_lreg_restore_to(mark: int) -> void {
+    repeat until llvm_lreg_count <= mark {
+        llvm_lreg_count -= 1
+        pilot b = word_to_int(array_get(llvm_lreg_buckets, llvm_lreg_count))
+        array_set(llvm_lreg_heads, b, array_get(llvm_lreg_next, llvm_lreg_count))
+    }
+}
+
+task llvm_local_tables_init() -> void {
+    if array_len(llvm_lvar_heads) != llvm_lvar_bucket_count {
+        llvm_init_bucket_heads(llvm_lvar_heads, llvm_lvar_bucket_count)
+        llvm_lvar_count = 0
+    } else {
+        llvm_lvar_restore_to(0)
+    }
+    if array_len(llvm_lreg_heads) != llvm_lreg_bucket_count {
+        llvm_init_bucket_heads(llvm_lreg_heads, llvm_lreg_bucket_count)
+        llvm_lreg_count = 0
+    } else {
+        llvm_lreg_restore_to(0)
+    }
+    if llvm_owned_slots_arr == 0 { llvm_owned_slots_arr = array_new() }
+    llvm_owned_slots_count = 0
+    llvm_loop_word_cleanup_mark = 0
+}
+
+task llvm_local_tables_reset() -> void {
+    llvm_lvar_restore_to(0)
+    llvm_lreg_restore_to(0)
+    llvm_owned_slots_count = 0
+    llvm_loop_word_cleanup_mark = 0
+}
+
+task llvm_set_var_type(name: word, vtype: word) -> void {
+    pilot b = llvm_hash_bucket(name, llvm_lvar_bucket_count)
+    pilot prior: word = array_get(llvm_lvar_heads, b)
+    pilot idx = llvm_lvar_count
+    llvm_arr_put(llvm_lvar_names, idx, name)
+    llvm_arr_put(llvm_lvar_types, idx, vtype)
+    llvm_arr_put(llvm_lvar_buckets, idx, word_from_int(b))
+    llvm_arr_put(llvm_lvar_next, idx, prior)
+    array_set(llvm_lvar_heads, b, word_from_int(idx))
+    llvm_lvar_count += 1
+}
+
+task llvm_lvar_lookup(name: word) -> word {
+    if llvm_lvar_count <= 0 { give back "" }
+    pilot entry = word_to_int(array_get(llvm_lvar_heads, llvm_hash_bucket(name, llvm_lvar_bucket_count)))
+    repeat until entry < 0 {
+        if array_get(llvm_lvar_names, entry) == name { give back array_get(llvm_lvar_types, entry) }
+        entry = word_to_int(array_get(llvm_lvar_next, entry))
     }
     give back ""
 }
 
+task llvm_global_reset(top_count: int) -> void {
+    array_release(llvm_global_heads)
+    array_release(llvm_global_names_arr)
+    array_release(llvm_global_types_arr)
+    array_release(llvm_global_next)
+    llvm_global_heads = array_new()
+    llvm_global_names_arr = array_new()
+    llvm_global_types_arr = array_new()
+    llvm_global_next = array_new()
+    llvm_global_count = 0
+    -- Minimum prime bucket floor (17) keeps small modules low-collision.
+    pilot llvm_global_min_buckets = 17
+    llvm_global_buckets = top_count * 2 + 1
+    if llvm_global_buckets < llvm_global_min_buckets { llvm_global_buckets = llvm_global_min_buckets }
+    llvm_init_bucket_heads(llvm_global_heads, llvm_global_buckets)
+}
+
+task llvm_register_global(name: word, vtype: word) -> void {
+    pilot b = llvm_hash_bucket(name, llvm_global_buckets)
+    pilot prior: word = array_get(llvm_global_heads, b)
+    array_push(llvm_global_names_arr, name)
+    array_push(llvm_global_types_arr, vtype)
+    array_push(llvm_global_next, prior)
+    array_set(llvm_global_heads, b, word_from_int(llvm_global_count))
+    llvm_global_count += 1
+}
+
+task llvm_global_entry(name: word) -> int {
+    if llvm_global_count <= 0 or llvm_global_buckets <= 0 { give back 0 - 1 }
+    pilot entry = word_to_int(array_get(llvm_global_heads, llvm_hash_bucket(name, llvm_global_buckets)))
+    repeat until entry < 0 {
+        if array_get(llvm_global_names_arr, entry) == name { give back entry }
+        entry = word_to_int(array_get(llvm_global_next, entry))
+    }
+    give back 0 - 1
+}
+
+task llvm_global_lookup(name: word) -> word {
+    pilot entry = llvm_global_entry(name)
+    if entry >= 0 { give back array_get(llvm_global_types_arr, entry) }
+    give back ""
+}
+
 task llvm_get_var_type(name: word) -> word {
-    pilot local_type = llvm_lookup_type(llvm_var_names, llvm_var_types, name)
+    pilot local_type = llvm_lvar_lookup(name)
     if local_type != "" { give back local_type }
-    pilot global_type = llvm_lookup_type(llvm_global_type_names, llvm_global_types, name)
+    pilot global_type = llvm_global_lookup(name)
     if global_type != "" { give back global_type }
     give back "i"
 }
@@ -790,42 +1039,33 @@ task llvm_get_task_ret_type(name: word) -> word {
 }
 
 task llvm_is_global(vname: word) -> bool {
-    pilot needle = "|" + vname + "|"
-    give back llvm_global_names.contains(needle)
+    give back llvm_global_entry(vname) >= 0
 }
 
 -- Register a FREAK→LLVM name binding (latest entry wins on lookup)
 task llvm_reg_var(freak_name: word, llvm_name: word) -> void {
-    llvm_var_reg_map = llvm_var_reg_map + freak_name + ":" + llvm_name + "|"
+    pilot b = llvm_hash_bucket(freak_name, llvm_lreg_bucket_count)
+    pilot prior: word = array_get(llvm_lreg_heads, b)
+    pilot idx = llvm_lreg_count
+    llvm_arr_put(llvm_lreg_names, idx, freak_name)
+    llvm_arr_put(llvm_lreg_vals, idx, llvm_name)
+    llvm_arr_put(llvm_lreg_buckets, idx, word_from_int(b))
+    llvm_arr_put(llvm_lreg_next, idx, prior)
+    array_set(llvm_lreg_heads, b, word_from_int(idx))
+    llvm_lreg_count += 1
 }
 
--- Look up the latest LLVM name for a FREAK variable name (scan from end)
--- Format: "freak_name:llvm_name|freak_name2:llvm_name2|..."
+-- Look up the latest LLVM name for a FREAK variable name
 task llvm_get_llvm_name(freak_name: word) -> word {
-    pilot mlen = llvm_var_reg_map.length()
-    pilot i = mlen - 1
-    pilot cur_llvm = ""
-    pilot cur_freak = ""
-    pilot in_llvm = true
-    repeat until i < 0 {
-        pilot ch = llvm_var_reg_map.char_at(i)
-        if ch == "|" {
-            -- End of an entry: check the accumulated freak name
-            if cur_freak == freak_name and cur_llvm.length() > 0 { give back cur_llvm }
-            cur_llvm = ""
-            cur_freak = ""
-            in_llvm = true
-        } else if ch == ":" {
-            in_llvm = false
-        } else if in_llvm {
-            cur_llvm = ch + cur_llvm
-        } else {
-            cur_freak = ch + cur_freak
+    if llvm_lreg_count <= 0 { give back "" }
+    pilot entry = word_to_int(array_get(llvm_lreg_heads, llvm_hash_bucket(freak_name, llvm_lreg_bucket_count)))
+    repeat until entry < 0 {
+        if array_get(llvm_lreg_names, entry) == freak_name {
+            pilot val: word = array_get(llvm_lreg_vals, entry)
+            if val.length() > 0 { give back val }
         }
-        i -= 1
+        entry = word_to_int(array_get(llvm_lreg_next, entry))
     }
-    -- Check the first entry (no leading |)
-    if cur_freak == freak_name and cur_llvm.length() > 0 { give back cur_llvm }
     give back ""
 }
 
@@ -840,9 +1080,103 @@ task llvm_var_ptr(vname: word) -> word {
     give back "@g_" + vname
 }
 
+task llvm_decl_reset() -> void {
+    array_release(llvm_decl_heads)
+    array_release(llvm_decl_names_arr)
+    array_release(llvm_decl_next)
+    llvm_decl_heads = array_new()
+    llvm_decl_names_arr = array_new()
+    llvm_decl_next = array_new()
+    llvm_decl_count = 0
+    llvm_init_bucket_heads(llvm_decl_heads, llvm_decl_buckets)
+}
+
 task llvm_is_runtime_func(fname: word) -> bool {
-    pilot needle = "|" + fname + "|"
-    give back llvm_declared_funcs.contains(needle)
+    if llvm_decl_count <= 0 { give back false }
+    pilot entry = word_to_int(array_get(llvm_decl_heads, llvm_hash_bucket(fname, llvm_decl_buckets)))
+    repeat until entry < 0 {
+        if array_get(llvm_decl_names_arr, entry) == fname { give back true }
+        entry = word_to_int(array_get(llvm_decl_next, entry))
+    }
+    give back false
+}
+
+task llvm_decl_add(fname: word) -> void {
+    if fname == "" or llvm_is_runtime_func(fname) { give back }
+    pilot b = llvm_hash_bucket(fname, llvm_decl_buckets)
+    pilot prior: word = array_get(llvm_decl_heads, b)
+    array_push(llvm_decl_names_arr, fname)
+    array_push(llvm_decl_next, prior)
+    array_set(llvm_decl_heads, b, word_from_int(llvm_decl_count))
+    llvm_decl_count += 1
+}
+
+task llvm_decl_add_list(pipe_names: word) -> void {
+    pilot nlen = pipe_names.length()
+    pilot seg_start = 0
+    pilot i = 0
+    repeat until i >= nlen {
+        pilot db: int = pipe_names.byte_at(i)
+        if db == 124 {
+            if i > seg_start { llvm_decl_add(pipe_names.substring(seg_start, i - seg_start)) }
+            seg_start = i + 1
+        }
+        i += 1
+    }
+    if nlen > seg_start { llvm_decl_add(pipe_names.substring(seg_start, nlen - seg_start)) }
+}
+
+task llvm_scope_capture() -> int {
+    pilot vn = array_new()
+    pilot vt = array_new()
+    pilot rn = array_new()
+    pilot rv = array_new()
+    pilot i = 0
+    repeat llvm_lvar_count times {
+        array_push(vn, array_get(llvm_lvar_names, i))
+        array_push(vt, array_get(llvm_lvar_types, i))
+        i += 1
+    }
+    i = 0
+    repeat llvm_lreg_count times {
+        array_push(rn, array_get(llvm_lreg_names, i))
+        array_push(rv, array_get(llvm_lreg_vals, i))
+        i += 1
+    }
+    pilot snap = array_new()
+    array_push(snap, word_from_int(vn))
+    array_push(snap, word_from_int(vt))
+    array_push(snap, word_from_int(rn))
+    array_push(snap, word_from_int(rv))
+    give back snap
+}
+
+task llvm_scope_restore_snapshot(snap: int) -> void {
+    llvm_local_tables_reset()
+    pilot vn = word_to_int(array_get(snap, 0))
+    pilot vt = word_to_int(array_get(snap, 1))
+    pilot rn = word_to_int(array_get(snap, 2))
+    pilot rv = word_to_int(array_get(snap, 3))
+    pilot vlen = array_len(vn)
+    pilot i = 0
+    repeat vlen times {
+        llvm_set_var_type(array_get(vn, i), array_get(vt, i))
+        i += 1
+    }
+    pilot rlen = array_len(rn)
+    i = 0
+    repeat rlen times {
+        llvm_reg_var(array_get(rn, i), array_get(rv, i))
+        i += 1
+    }
+}
+
+task llvm_scope_release_snapshot(snap: int) -> void {
+    array_release(word_to_int(array_get(snap, 0)))
+    array_release(word_to_int(array_get(snap, 1)))
+    array_release(word_to_int(array_get(snap, 2)))
+    array_release(word_to_int(array_get(snap, 3)))
+    array_release(snap)
 }
 
 -- ===================== TYPE INFERENCE ================================
@@ -1263,25 +1597,37 @@ task llvm_is_void_call(val: word) -> bool {
 -- ===================== ARGS ==========================================
 
 task llvm_param_type_at(params: word, wanted: int) -> word {
-    if params == "" { give back "" }
+    pilot plen = params.length()
+    if plen == 0 { give back "" }
     pilot i = 0
     pilot param_index = 0
-    pilot current_type = ""
-    pilot in_type = false
-    repeat until i >= params.length() {
-        pilot ch = params.char_at(i)
-        if ch == ":" { in_type = true }
-        else if ch == "," {
-            if param_index == wanted { give back llvm_type_code(current_type) }
+    pilot colon_pos = 0 - 1
+    pilot extra_colon = false
+    repeat until i >= plen {
+        pilot b: int = params.byte_at(i)
+        if b == 44 {
+            if param_index == wanted {
+                if colon_pos < 0 { give back llvm_type_code("") }
+                pilot raw_t = params.substring(colon_pos + 1, i - colon_pos - 1)
+                if extra_colon { raw_t = raw_t.replace(":", "") }
+                give back llvm_type_code(raw_t)
+            }
             param_index += 1
-            current_type = ""
-            in_type = false
-        } else if in_type {
-            current_type = current_type + ch
+            colon_pos = 0 - 1
+            extra_colon = false
+        } else if b == 58 {
+            if param_index == wanted {
+                if colon_pos < 0 { colon_pos = i } else { extra_colon = true }
+            }
         }
         i += 1
     }
-    if param_index == wanted { give back llvm_type_code(current_type) }
+    if param_index == wanted {
+        if colon_pos < 0 { give back llvm_type_code("") }
+        pilot raw_t = params.substring(colon_pos + 1, plen - colon_pos - 1)
+        if extra_colon { raw_t = raw_t.replace(":", "") }
+        give back llvm_type_code(raw_t)
+    }
     give back ""
 }
 
@@ -1328,21 +1674,21 @@ task llvm_v3_retain(reg: word, vtype: word) -> word {
     pilot array_result = next_reg()
     pilot helper = "freak_v3_shape_retain"
     if vtype.starts_with("a:") { helper = "freak_v3_array_retain" }
-    ir_call(array_result, "@" + helper, reg + "|")
+    ir_call_1(array_result, "@" + helper, reg)
     give back array_result
 }
 
 task llvm_v3_release(reg: word, vtype: word) -> void {
-    if vtype == "r" { ir_call_void("@__freak_drop_result", reg + "|") give back }
+    if vtype == "r" { ir_call_void_1("@__freak_drop_result", reg) give back }
     pilot helper = "freak_v3_shape_release"
     if vtype.starts_with("a:") { helper = "freak_v3_array_release" }
-    ir_call_void("@" + helper, reg + "|")
+    ir_call_void_1("@" + helper, reg)
 }
 
 task llvm_v3_cleanup_temp(expr_id: word, reg: word) -> void {
     if llvm_v3_temporary(expr_id) { llvm_v3_release(reg, llvm_infer_expr_type(expr_id)) }
     if llvm_word_expr_is_owned_temporary(expr_id) {
-        ir_call_void("@freak_llvm_word_release_replaced", reg + "|" + "0" + "|")
+        ir_call_void_2("@freak_llvm_word_release_replaced", reg, "0")
     }
 }
 
@@ -1350,17 +1696,22 @@ task llvm_v3_preserve_element(reg: word, vtype: word) -> word {
     if llvm_v3_owned_type(vtype) { give back llvm_v3_retain(reg, vtype) }
     if vtype == "w" {
         pilot cloned = next_reg()
-        ir_call(cloned, "@freak_llvm_word_clone", reg + "|")
+        ir_call_1(cloned, "@freak_llvm_word_clone", reg)
         give back cloned
     }
     give back reg
+}
+
+task llvm_owned_slot_push(entry: word) -> void {
+    llvm_arr_put(llvm_owned_slots_arr, llvm_owned_slots_count, entry)
+    llvm_owned_slots_count += 1
 }
 
 task llvm_v3_register_slot(slot: word, vtype: word) -> void {
     pilot prefix = "shape:"
     if vtype.starts_with("a:") { prefix = "array:" }
     if vtype == "r" { prefix = "result:" }
-    llvm_word_local_slots = llvm_word_local_slots + prefix + slot + "|"
+    llvm_owned_slot_push(prefix + slot)
 }
 
 task llvm_word_expr_needs_clone(expr_id: word) -> bool {
@@ -1385,15 +1736,16 @@ task llvm_word_expr_is_owned_temporary(expr_id: word) -> bool {
 }
 
 task llvm_emit_args(args: word, clone_borrowed_words: bool, param_types: word, param_offset: int) -> word {
+    pilot slen = args.length()
+    if slen == 0 { give back "" }
     pilot res = ""
     pilot i = 0
-    pilot slen = args.length()
-    pilot cur_id = ""
-    pilot first = true
+    pilot seg_start = 0
     pilot arg_index = 0
-    repeat slen times {
-        pilot c = args.char_at(i)
-        if c == "," {
+    repeat until i >= slen {
+        pilot ab: int = args.byte_at(i)
+        if ab == 44 {
+            pilot cur_id = args.substring(seg_start, i - seg_start)
             pilot reg: word = llvm_emit_expr(cur_id)
             pilot expected_type = llvm_param_type_at(param_types, arg_index + param_offset)
             if expected_type.starts_with("n") { reg = llvm_coerce_num_bits(reg, cur_id) }
@@ -1403,19 +1755,17 @@ task llvm_emit_args(args: word, clone_borrowed_words: bool, param_types: word, p
             if clone_borrowed_words and llvm_word_expr_needs_clone(cur_id) {
                 -- The callee owns its parameter; share instead of copying bytes.
                 pilot clone_reg = next_reg()
-                ir_call(clone_reg, "@freak_llvm_word_share_or_clone", reg + "|")
+                ir_call_1(clone_reg, "@freak_llvm_word_share_or_clone", reg)
                 reg = clone_reg
             }
             res = res + reg + "|"
-            cur_id = ""
-            first = false
+            seg_start = i + 1
             arg_index += 1
-        } else {
-            cur_id = cur_id + c
         }
         i += 1
     }
-    if cur_id.length() > 0 {
+    if seg_start < slen {
+        pilot cur_id = args.substring(seg_start, slen - seg_start)
         pilot reg: word = llvm_emit_expr(cur_id)
         pilot expected_type = llvm_param_type_at(param_types, arg_index + param_offset)
         if expected_type.starts_with("n") { reg = llvm_coerce_num_bits(reg, cur_id) }
@@ -1424,7 +1774,7 @@ task llvm_emit_args(args: word, clone_borrowed_words: bool, param_types: word, p
         }
         if clone_borrowed_words and llvm_word_expr_needs_clone(cur_id) {
             pilot clone_reg = next_reg()
-            ir_call(clone_reg, "@freak_llvm_word_share_or_clone", reg + "|")
+            ir_call_1(clone_reg, "@freak_llvm_word_share_or_clone", reg)
             reg = clone_reg
         }
         res = res + reg + "|"
@@ -1436,23 +1786,28 @@ task llvm_pin_word_arg(arg_id: word, reg: word) -> word {
     if tc_expr_type(word_to_int(arg_id)) != "word" { give back "" }
     if llvm_word_expr_is_owned_temporary(arg_id) { give back "" }
     pilot pin_reg = next_reg()
-    ir_call(pin_reg, "@freak_llvm_word_share_or_clone", reg + "|")
+    ir_call_1(pin_reg, "@freak_llvm_word_share_or_clone", reg)
     give back pin_reg
 }
 
 task llvm_emit_borrowed_args(args: word, param_types: word, param_offset: int) -> word {
-    pilot res = ""
-    pilot cleanup = ""
+    pilot slen = args.length()
     pilot pin_here = llvm_pin_word_args
     llvm_pin_word_args = false
+    if slen == 0 {
+        llvm_last_borrowed_cleanup = ""
+        give back ""
+    }
+    pilot res = ""
+    pilot cleanup = ""
     pilot i = 0
-    pilot cur_id = ""
-    pilot first = true
+    pilot seg_start = 0
     pilot arg_index = 0
-    repeat args.length() times {
-        pilot c = args.char_at(i)
-        if c == "," {
-            if cur_id != "" {
+    repeat until i >= slen {
+        pilot bab: int = args.byte_at(i)
+        if bab == 44 {
+            if i > seg_start {
+                pilot cur_id = args.substring(seg_start, i - seg_start)
                 pilot reg: word = llvm_emit_expr(cur_id)
                 pilot expected_type = llvm_param_type_at(param_types, arg_index + param_offset)
                 if expected_type.starts_with("n") { reg = llvm_coerce_num_bits(reg, cur_id) }
@@ -1472,14 +1827,14 @@ task llvm_emit_borrowed_args(args: word, param_types: word, param_offset: int) -
                     }
                 }
                 res = res + reg + "|"
-                first = false
                 arg_index += 1
             }
-            cur_id = ""
-        } else { cur_id = cur_id + c }
+            seg_start = i + 1
+        }
         i += 1
     }
-    if cur_id != "" {
+    if seg_start < slen {
+        pilot cur_id = args.substring(seg_start, slen - seg_start)
         pilot reg: word = llvm_emit_expr(cur_id)
         pilot expected_type = llvm_param_type_at(param_types, arg_index + param_offset)
         if expected_type.starts_with("n") { reg = llvm_coerce_num_bits(reg, cur_id) }
@@ -1505,22 +1860,25 @@ task llvm_emit_borrowed_args(args: word, param_types: word, param_offset: int) -
 }
 
 task llvm_emit_borrowed_cleanup(cleanup: word, replacement: word) -> void {
+    pilot clen = cleanup.length()
+    if clen == 0 { give back }
+    pilot seg_start = 0
     pilot i = 0
-    pilot current = ""
-    repeat cleanup.length() times {
-        pilot ch: word = cleanup.char_at(i)
-        if ch == "|" {
-            if current != "" {
+    repeat until i >= clen {
+        pilot clb: int = cleanup.byte_at(i)
+        if clb == 124 {
+            if i > seg_start {
+                pilot current = cleanup.substring(seg_start, i - seg_start)
                 if current.starts_with("array:") {
-                    ir_call_void("@freak_v3_array_release", current.substring(6, current.length() - 6) + "|")
+                    ir_call_void_1("@freak_v3_array_release", current.substring(6, current.length() - 6))
                 } else if current.starts_with("shape:") {
-                    ir_call_void("@freak_v3_shape_release", current.substring(6, current.length() - 6) + "|")
+                    ir_call_void_1("@freak_v3_shape_release", current.substring(6, current.length() - 6))
                 } else {
-                    ir_call_void("@freak_llvm_word_release_replaced", current + "|" + replacement + "|")
+                    ir_call_void_2("@freak_llvm_word_release_replaced", current, replacement)
                 }
             }
-            current = ""
-        } else { current = current + ch }
+            seg_start = i + 1
+        }
         i += 1
     }
 }
@@ -1529,7 +1887,7 @@ task llvm_finish_borrowed_method(expr_id: word, receiver_id: word, receiver_reg:
     pilot replacement = "0"
     if llvm_infer_expr_type(expr_id).starts_with("w") { replacement = result_reg }
     if llvm_word_expr_is_owned_temporary(receiver_id) {
-        ir_call_void("@freak_llvm_word_release_replaced", receiver_reg + "|" + replacement + "|")
+        ir_call_void_2("@freak_llvm_word_release_replaced", receiver_reg, replacement)
     }
     llvm_emit_borrowed_cleanup(arg_cleanup, replacement)
     give back result_reg
@@ -1583,7 +1941,7 @@ task llvm_emit_expr(id: word) -> word {
             pilot offset = llvm_emit_expr(right)
             pilot site = llvm_index_site(id)
             pilot value = next_reg()
-            ir_call(value, "@freak_v3_array_get_at", obj + "|" + offset + "|" + site + "|")
+            ir_call_3(value, "@freak_v3_array_get_at", obj, offset, site)
             value = llvm_v3_preserve_element(value, llvm_infer_expr_type(id))
             llvm_v3_release(obj, llvm_infer_expr_type(left))
             give back value
@@ -1591,26 +1949,26 @@ task llvm_emit_expr(id: word) -> word {
         pilot obj_reg = llvm_emit_expr(left)
         if not llvm_word_expr_is_owned_temporary(left) {
             pilot snapshot = next_reg()
-            ir_call(snapshot, "@freak_llvm_word_clone", obj_reg + "|")
+            ir_call_1(snapshot, "@freak_llvm_word_clone", obj_reg)
             obj_reg = snapshot
         }
         pilot idx_reg = llvm_emit_expr(right)
         pilot res_reg = next_reg()
-        ir_call(res_reg, "@freak_llvm_word_index_checked", obj_reg + "|" + idx_reg + "|")
-        ir_call_void("@freak_llvm_word_release_replaced", obj_reg + "|" + "0" + "|")
+        ir_call_2(res_reg, "@freak_llvm_word_index_checked", obj_reg, idx_reg)
+        ir_call_void_2("@freak_llvm_word_release_replaced", obj_reg, "0")
         give back res_reg
     }
     if kind == EXPR_ARRAY_LIT {
         pilot arr_reg = next_reg()
         pilot arr_type = llvm_infer_expr_type(id)
         pilot element_type = arr_type.substring(2, arr_type.length() - 2)
-        ir_call(arr_reg, "@freak_v3_array_new", llvm_v3_kind(element_type) + "|")
+        ir_call_1(arr_reg, "@freak_v3_array_new", llvm_v3_kind(element_type))
         pilot ai = 0
         repeat tc_arg_count(left) times {
             pilot item = word_from_int(tc_arg_at(left, ai))
             pilot value = llvm_emit_expr(item)
             if element_type == "n" { value = llvm_coerce_num_bits(value, item) }
-            ir_call_void("@freak_v3_array_push", arr_reg + "|" + value + "|")
+            ir_call_void_2("@freak_v3_array_push", arr_reg, value)
             llvm_v3_cleanup_temp(item, value)
             ai += 1
         }
@@ -1631,11 +1989,11 @@ task llvm_emit_interp(segments: word) -> word {
         if not segment_type.starts_with("w") {
             pilot converted_reg = next_reg()
             if segment_type.starts_with("n") {
-                ir_call(converted_reg, "@freak_llvm_format_num", segment_reg + "|")
+                ir_call_1(converted_reg, "@freak_llvm_format_num", segment_reg)
             } else if segment_type.starts_with("b") {
-                ir_call(converted_reg, "@freak_llvm_word_from_bool", segment_reg + "|")
+                ir_call_1(converted_reg, "@freak_llvm_word_from_bool", segment_reg)
             } else {
-                ir_call(converted_reg, "@freak_llvm_word_from_int", segment_reg + "|")
+                ir_call_1(converted_reg, "@freak_llvm_word_from_int", segment_reg)
             }
             segment_reg = converted_reg
             release_segment = "1"
@@ -1643,7 +2001,7 @@ task llvm_emit_interp(segments: word) -> word {
             release_segment = "1"
         }
         pilot appended_reg = next_reg()
-        ir_call(appended_reg, "@freak_llvm_word_append_owned", accumulator + "|" + segment_reg + "|" + release_segment + "|")
+        ir_call_3(appended_reg, "@freak_llvm_word_append_owned", accumulator, segment_reg, release_segment)
         accumulator = appended_reg
         segment_index += 1
     }
@@ -1738,7 +2096,7 @@ task llvm_ffi_builtin_walk(emit_decls: bool) -> void {
                 }
             }
             if emit_decls { ir_declare(ret, "@" + symbol, param_count) }
-            else { llvm_declared_funcs = llvm_declared_funcs + symbol + "|" }
+            else { llvm_decl_add(symbol) }
             part = ""
         } else { part = part + c }
         i += 1
@@ -1895,7 +2253,7 @@ task llvm_emit_call(expr_id: word, val: word, left: word) -> word {
             }
             if val == "array_len" {
                 pilot array_result = next_reg()
-                ir_call(array_result, "@freak_v3_array_len", receiver + "|")
+                ir_call_1(array_result, "@freak_v3_array_len", receiver)
                 llvm_v3_cleanup_temp(receiver_id, receiver)
                 give back array_result
             }
@@ -1904,18 +2262,18 @@ task llvm_emit_call(expr_id: word, val: word, left: word) -> word {
             pilot arg = llvm_emit_expr(arg_id)
             if val == "array_get" {
                 pilot array_result = next_reg()
-                ir_call(array_result, "@freak_v3_array_get", receiver + "|" + arg + "|")
+                ir_call_2(array_result, "@freak_v3_array_get", receiver, arg)
                 array_result = llvm_v3_preserve_element(array_result, "w")
                 llvm_v3_release(receiver, receiver_type)
                 give back array_result
             }
             if val == "array_push" {
-                ir_call_void("@freak_v3_array_push", receiver + "|" + arg + "|")
+                ir_call_void_2("@freak_v3_array_push", receiver, arg)
                 llvm_v3_cleanup_temp(arg_id, arg)
             } else {
                 pilot value_id = word_from_int(tc_arg_at(left, 2))
                 pilot value = llvm_emit_expr(value_id)
-                ir_call_void("@freak_v3_array_set", receiver + "|" + arg + "|" + value + "|")
+                ir_call_void_3("@freak_v3_array_set", receiver, arg, value)
                 llvm_v3_cleanup_temp(value_id, value)
             }
             llvm_v3_release(receiver, receiver_type)
@@ -1932,21 +2290,21 @@ task llvm_emit_call(expr_id: word, val: word, left: word) -> word {
         llvm_v3_cleanup_temp(item_id, value)
         pilot count_reg = llvm_emit_expr(count_id)
         pilot array_result = next_reg()
-        ir_call(array_result, "@freak_v3_array_filled", llvm_v3_kind(item_type) + "|" + count_reg + "|" + preserved_value + "|")
+        ir_call_3(array_result, "@freak_v3_array_filled", llvm_v3_kind(item_type), count_reg, preserved_value)
         if llvm_v3_owned_type(item_type) { llvm_v3_release(preserved_value, item_type) }
-        if item_type == "w" { ir_call_void("@freak_llvm_word_release_replaced", preserved_value + "|" + "0" + "|") }
+        if item_type == "w" { ir_call_void_2("@freak_llvm_word_release_replaced", preserved_value, "0") }
         give back array_result
     }
     if val == "List::new" {
         pilot new_reg = next_reg()
-        ir_call(new_reg, "@freak_v3_array_new", "2" + "|")
+        ir_call_1(new_reg, "@freak_v3_array_new", "2")
         give back new_reg
     }
     if val == "List::with_capacity" {
         pilot cap_id = word_from_int(tc_arg_at(left, 0))
         pilot cap_reg = llvm_emit_expr(cap_id)
         pilot cap_result = next_reg()
-        ir_call(cap_result, "@freak_v3_array_with_capacity", "2" + "|" + cap_reg + "|")
+        ir_call_2(cap_result, "@freak_v3_array_with_capacity", "2", cap_reg)
         give back cap_result
     }
     -- Shape constructors have their own ownership-aware argument lowering.
@@ -2004,7 +2362,7 @@ task llvm_emit_call(expr_id: word, val: word, left: word) -> word {
 task llvm_emit_shape_ctor(val: word, left: word) -> word {
     pilot sname = val.substring(13, val.length() - 13)
     pilot alloc_reg = next_reg()
-    ir_call(alloc_reg, "@freak_v3_shape_new", word_from_int(get_shape_field_count(sname)) + "|")
+    ir_call_1(alloc_reg, "@freak_v3_shape_new", word_from_int(get_shape_field_count(sname)))
     pilot fi = 0
     repeat tc_arg_count(left) times {
         pilot item = word_from_int(tc_arg_at(left, fi))
@@ -2030,13 +2388,38 @@ task llvm_emit_integer_guard(failed: word, reason: word, operation: word) -> voi
     pilot edge = "integer.fail.edge." + word_from_int(temp_reg_counter)
     pilot success = "integer.ok." + word_from_int(temp_reg_counter)
     temp_reg_counter += 1
-    if llvm_integer_failure_reasons != "" {
-        llvm_integer_failure_reasons = llvm_integer_failure_reasons + ", "
-        llvm_integer_failure_operations = llvm_integer_failure_operations + ", "
+    if llvm_builder_active {
+        if llvm_int_fail_edges_wb == 0 { llvm_int_fail_edges_wb = word_builder::new() }
+        word_builder::append(llvm_int_fail_edges_wb, edge)
+        word_builder::append(llvm_int_fail_edges_wb, ";")
+        if reason.contains(" ") { word_builder::append(llvm_int_fail_edges_wb, reason.replace(" ", "_")) }
+        else { word_builder::append(llvm_int_fail_edges_wb, reason) }
+        word_builder::append(llvm_int_fail_edges_wb, ";")
+        if operation.contains(" ") { word_builder::append(llvm_int_fail_edges_wb, operation.replace(" ", "_")) }
+        else { word_builder::append(llvm_int_fail_edges_wb, operation) }
+        word_builder::append(llvm_int_fail_edges_wb, "|")
     }
-    llvm_integer_failure_reasons = llvm_integer_failure_reasons + "[ " + llvm_integer_message_ptr(reason) + ", %" + edge + " ]"
-    llvm_integer_failure_operations = llvm_integer_failure_operations + "[ " + llvm_integer_message_ptr(operation) + ", %" + edge + " ]"
-    llvm_integer_failure_edges = llvm_integer_failure_edges + edge + ";" + reason.replace(" ", "_") + ";" + operation.replace(" ", "_") + "|"
+    if not llvm_builder_active or llvm_builder_shadow_text {
+        if llvm_int_fail_reasons_wb == 0 {
+            llvm_int_fail_reasons_wb = word_builder::new()
+            llvm_int_fail_ops_wb = word_builder::new()
+        }
+        if llvm_int_fail_count > 0 {
+            word_builder::append(llvm_int_fail_reasons_wb, ", ")
+            word_builder::append(llvm_int_fail_ops_wb, ", ")
+        }
+        word_builder::append(llvm_int_fail_reasons_wb, "[ ")
+        word_builder::append(llvm_int_fail_reasons_wb, llvm_integer_message_ptr(reason))
+        word_builder::append(llvm_int_fail_reasons_wb, ", %")
+        word_builder::append(llvm_int_fail_reasons_wb, edge)
+        word_builder::append(llvm_int_fail_reasons_wb, " ]")
+        word_builder::append(llvm_int_fail_ops_wb, "[ ")
+        word_builder::append(llvm_int_fail_ops_wb, llvm_integer_message_ptr(operation))
+        word_builder::append(llvm_int_fail_ops_wb, ", %")
+        word_builder::append(llvm_int_fail_ops_wb, edge)
+        word_builder::append(llvm_int_fail_ops_wb, " ]")
+    }
+    llvm_int_fail_count += 1
     ir_cond_br_cold(failed, edge, success)
     ir_label(edge)
     ir_br("integer.fail")
@@ -2199,20 +2582,20 @@ task llvm_emit_add(l_reg: word, r_reg: word, res_reg: word, left: word, right: w
         pilot rw = r_reg
         if not lt.starts_with("w") {
             lw = next_reg()
-            ir_call(lw, "@freak_llvm_word_from_int", l_reg + "|")
+            ir_call_1(lw, "@freak_llvm_word_from_int", l_reg)
         }
         if not rt.starts_with("w") {
             rw = next_reg()
-            ir_call(rw, "@freak_llvm_word_from_int", r_reg + "|")
+            ir_call_1(rw, "@freak_llvm_word_from_int", r_reg)
         }
-        ir_call(res_reg, "@freak_llvm_word_concat", lw + "|" + rw + "|")
+        ir_call_2(res_reg, "@freak_llvm_word_concat", lw, rw)
         -- Concatenation copies both operands.  Release only owned temporaries;
         -- identifiers, fields, and array_get remain borrowed from their slot.
         if llvm_word_expr_is_owned_temporary(left) or not lt.starts_with("w") {
-            ir_call_void("@freak_llvm_word_release_replaced", lw + "|" + res_reg + "|")
+            ir_call_void_2("@freak_llvm_word_release_replaced", lw, res_reg)
         }
         if llvm_word_expr_is_owned_temporary(right) or not rt.starts_with("w") {
-            ir_call_void("@freak_llvm_word_release_replaced", rw + "|" + res_reg + "|")
+            ir_call_void_2("@freak_llvm_word_release_replaced", rw, res_reg)
         }
         give back res_reg
     }
@@ -2245,15 +2628,15 @@ task llvm_emit_cmp(l_reg: word, r_reg: word, res_reg: word, left: word, right: w
     pilot ltype = llvm_infer_expr_type(left)
     if ltype.starts_with("w") {
         if int_cmp == "eq" {
-            ir_call(res_reg, "@freak_llvm_word_eq", l_reg + "|" + r_reg + "|")
+            ir_call_2(res_reg, "@freak_llvm_word_eq", l_reg, r_reg)
         } else {
-            ir_call(res_reg, "@freak_llvm_word_neq", l_reg + "|" + r_reg + "|")
+            ir_call_2(res_reg, "@freak_llvm_word_neq", l_reg, r_reg)
         }
         if llvm_word_expr_is_owned_temporary(left) {
-            ir_call_void("@freak_llvm_word_release_replaced", l_reg + "|" + "0" + "|")
+            ir_call_void_2("@freak_llvm_word_release_replaced", l_reg, "0")
         }
         if llvm_word_expr_is_owned_temporary(right) {
-            ir_call_void("@freak_llvm_word_release_replaced", r_reg + "|" + "0" + "|")
+            ir_call_void_2("@freak_llvm_word_release_replaced", r_reg, "0")
         }
         give back res_reg
     }
@@ -2264,11 +2647,11 @@ task llvm_emit_icmp(l_reg: word, r_reg: word, res_reg: word, left: word, right: 
     if llvm_infer_expr_type(left).starts_with("w") {
         pilot ordering = next_reg()
         pilot compared = next_reg()
-        ir_call(ordering, "@freak_llvm_word_compare", l_reg + "|" + r_reg + "|")
+        ir_call_2(ordering, "@freak_llvm_word_compare", l_reg, r_reg)
         ir_icmp(compared, int_cmp, ordering, "0")
         ir_zext(res_reg, compared)
-        ir_call_void("@freak_llvm_word_release_replaced", l_reg + "|" + "0" + "|")
-        ir_call_void("@freak_llvm_word_release_replaced", r_reg + "|" + "0" + "|")
+        ir_call_void_2("@freak_llvm_word_release_replaced", l_reg, "0")
+        ir_call_void_2("@freak_llvm_word_release_replaced", r_reg, "0")
         give back res_reg
     }
     if is_num_op {
@@ -2343,18 +2726,18 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         give back res_reg
     }
     if val == "length" and recv_ty.starts_with("a:") {
-        ir_call(res_reg, "@freak_v3_array_len", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_v3_array_len", obj_reg)
         llvm_v3_cleanup_temp(left, obj_reg)
         give back res_reg
     }
     if val == "capacity" and recv_ty.starts_with("a:") {
-        ir_call(res_reg, "@freak_v3_array_capacity", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_v3_array_capacity", obj_reg)
         llvm_v3_cleanup_temp(left, obj_reg)
         give back res_reg
     }
     if val == "clear" and recv_ty.starts_with("a:") {
         if not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
-        ir_call_void("@freak_v3_array_clear", obj_reg + "|")
+        ir_call_void_1("@freak_v3_array_clear", obj_reg)
         llvm_v3_release(obj_reg, recv_ty)
         give back "0"
     }
@@ -2362,7 +2745,7 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         pilot cap_id = word_from_int(tc_arg_at(right, 0))
         pilot cap_reg = llvm_emit_expr(cap_id)
         if not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
-        ir_call_void("@freak_v3_array_reserve", obj_reg + "|" + cap_reg + "|")
+        ir_call_void_2("@freak_v3_array_reserve", obj_reg, cap_reg)
         llvm_v3_release(obj_reg, recv_ty)
         give back "0"
     }
@@ -2372,7 +2755,7 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         pilot push_reg = llvm_emit_expr(push_id)
         if elem_ty == "n" { push_reg = llvm_coerce_num_bits(push_reg, push_id) }
         if not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
-        ir_call_void("@freak_v3_array_push", obj_reg + "|" + push_reg + "|")
+        ir_call_void_2("@freak_v3_array_push", obj_reg, push_reg)
         llvm_v3_cleanup_temp(push_id, push_reg)
         llvm_v3_release(obj_reg, recv_ty)
         give back "0"
@@ -2385,13 +2768,13 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         pilot arg_reg = llvm_emit_expr(arg_id)
         if val == "contains" {
             if elem_ty == "n" { arg_reg = llvm_coerce_num_bits(arg_reg, arg_id) }
-            ir_call(res_reg, "@freak_v3_array_contains", obj_reg + "|" + arg_reg + "|")
+            ir_call_2(res_reg, "@freak_v3_array_contains", obj_reg, arg_reg)
         } else {
             pilot join_tag = "0"
             if elem_ty == "n" { join_tag = "1" }
             if elem_ty == "b" { join_tag = "2" }
             if elem_ty == "w" { join_tag = "3" }
-            ir_call(res_reg, "@freak_llvm_v3_array_join", obj_reg + "|" + arg_reg + "|" + join_tag + "|")
+            ir_call_3(res_reg, "@freak_llvm_v3_array_join", obj_reg, arg_reg, join_tag)
         }
         llvm_v3_cleanup_temp(arg_id, arg_reg)
         llvm_v3_release(obj_reg, recv_ty)
@@ -2403,19 +2786,19 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         if not llvm_word_expr_is_owned_temporary(left) and not ast_expr_is_inert(sep_id) {
             -- The separator may call a task that replaces a borrowed receiver.
             pilot pin_reg = next_reg()
-            ir_call(pin_reg, "@freak_llvm_word_share_or_clone", obj_reg + "|")
+            ir_call_1(pin_reg, "@freak_llvm_word_share_or_clone", obj_reg)
             obj_reg = pin_reg
             pinned = true
         }
         pilot args = llvm_emit_borrowed_args(right, "", 0)
         pilot arg_cleanup = llvm_last_borrowed_cleanup
         ir_call(res_reg, "@freak_llvm_v3_word_split", obj_reg + "|" + args)
-        if pinned { ir_call_void("@freak_llvm_word_release_replaced", obj_reg + "|" + "0" + "|") }
+        if pinned { ir_call_void_2("@freak_llvm_word_release_replaced", obj_reg, "0") }
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, arg_cleanup, res_reg)
     }
     if val == "pop" and recv_ty.starts_with("a:") {
         if not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
-        ir_call(res_reg, "@freak_v3_array_pop", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_v3_array_pop", obj_reg)
         llvm_v3_release(obj_reg, recv_ty)
         give back res_reg
     }
@@ -2437,55 +2820,55 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, arg_cleanup, res_reg)
     }
     if val == "length" {
-        ir_call(res_reg, "@freak_llvm_word_length", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_length", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "byte_length" {
-        ir_call(res_reg, "@freak_llvm_word_byte_length", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_byte_length", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "checksum" {
-        ir_call(res_reg, "@freak_llvm_word_checksum", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_checksum", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "clone" {
-        ir_call(res_reg, "@freak_llvm_word_clone", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_clone", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "code" {
-        ir_call(res_reg, "@freak_llvm_word_code", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_code", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "snapshot_escape" {
-        ir_call(res_reg, "@freak_llvm_word_snapshot_escape", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_snapshot_escape", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "snapshot_unescape" {
-        ir_call(res_reg, "@freak_llvm_word_snapshot_unescape", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_snapshot_unescape", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "snapshot_line_count" {
-        ir_call(res_reg, "@freak_llvm_word_snapshot_line_count", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_snapshot_line_count", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "snapshot_lines" {
-        ir_call(res_reg, "@freak_llvm_word_snapshot_lines", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_snapshot_lines", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "snapshot_field_count" {
-        ir_call(res_reg, "@freak_llvm_word_snapshot_field_count", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_snapshot_field_count", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "to_upper" {
-        ir_call(res_reg, "@freak_llvm_word_to_upper", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_to_upper", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "to_lower" {
-        ir_call(res_reg, "@freak_llvm_word_to_lower", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_to_lower", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "trim" {
-        ir_call(res_reg, "@freak_llvm_word_trim", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_trim", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "snapshot_line" or val == "snapshot_field_raw" or val == "char_at" or val == "byte_at" or val == "substring" or val == "contains" or val == "starts_with" or val == "ends_with" or val == "replace" or val == "repeated" {
@@ -2501,7 +2884,7 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
             -- An argument may call a task that replaces a borrowed receiver
             -- (`text.byte_at(next(text))`); keep the receiver alive.
             pilot pin_reg = next_reg()
-            ir_call(pin_reg, "@freak_llvm_word_share_or_clone", obj_reg + "|")
+            ir_call_1(pin_reg, "@freak_llvm_word_share_or_clone", obj_reg)
             obj_reg = pin_reg
             pinned = true
         }
@@ -2513,7 +2896,7 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         pilot arg_cleanup = llvm_last_borrowed_cleanup
         pilot runtime_name = "@freak_llvm_word_" + val
         ir_call(res_reg, runtime_name, obj_reg + "|" + args)
-        if pinned { ir_call_void("@freak_llvm_word_release_replaced", obj_reg + "|" + "0" + "|") }
+        if pinned { ir_call_void_2("@freak_llvm_word_release_replaced", obj_reg, "0") }
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, arg_cleanup, res_reg)
     }
     -- to_int / to_num / to_word — receiver-type-dispatched primitive
@@ -2523,44 +2906,44 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
     -- 0, which collapsed every layout rect to zero size.
     if val == "to_int" {
         if recv_ty.starts_with("n") {
-            ir_call(res_reg, "@freak_llvm_num_to_int", obj_reg + "|")
+            ir_call_1(res_reg, "@freak_llvm_num_to_int", obj_reg)
         } else {
-            ir_call(res_reg, "@freak_llvm_word_to_int", obj_reg + "|")
+            ir_call_1(res_reg, "@freak_llvm_word_to_int", obj_reg)
         }
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "to_num" {
         if recv_ty.starts_with("w") {
-            ir_call(res_reg, "@freak_llvm_parse_num", obj_reg + "|")
+            ir_call_1(res_reg, "@freak_llvm_parse_num", obj_reg)
         } else {
             -- Default: treat as int → num (covers int and unknown-typed
             -- locals that hold integer values, e.g. shape fields).
-            ir_call(res_reg, "@freak_llvm_int_to_num", obj_reg + "|")
+            ir_call_1(res_reg, "@freak_llvm_int_to_num", obj_reg)
         }
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     -- Checked word parsing. Legacy to_int/to_num above stay lenient; these
     -- strict entry points report through the sticky parse status channel.
     if val == "parse_int" {
-        ir_call(res_reg, "@freak_llvm_word_parse_int", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_parse_int", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "parse_num" {
-        ir_call(res_reg, "@freak_llvm_word_parse_num", obj_reg + "|")
+        ir_call_1(res_reg, "@freak_llvm_word_parse_num", obj_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "to_fixed" {
         pilot digits_reg = llvm_emit_expr(right)
-        ir_call(res_reg, "@freak_llvm_num_to_fixed", obj_reg + "|" + digits_reg + "|")
+        ir_call_2(res_reg, "@freak_llvm_num_to_fixed", obj_reg, digits_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
     if val == "to_word" {
         if recv_ty.starts_with("n") {
-            ir_call(res_reg, "@freak_llvm_word_from_num", obj_reg + "|")
+            ir_call_1(res_reg, "@freak_llvm_word_from_num", obj_reg)
         } else if recv_ty.starts_with("b") {
-            ir_call(res_reg, "@freak_llvm_word_from_bool", obj_reg + "|")
+            ir_call_1(res_reg, "@freak_llvm_word_from_bool", obj_reg)
         } else {
-            ir_call(res_reg, "@freak_llvm_word_from_int", obj_reg + "|")
+            ir_call_1(res_reg, "@freak_llvm_word_from_int", obj_reg)
         }
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
@@ -2612,7 +2995,7 @@ task llvm_emit_field(val: word, left: word) -> word {
         give back unresolved
     }
     pilot res_reg = next_reg()
-    ir_call(res_reg, "@freak_v3_shape_get", obj_reg + "|" + word_from_int(fidx) + "|")
+    ir_call_2(res_reg, "@freak_v3_shape_get", obj_reg, word_from_int(fidx))
     if llvm_v3_temporary(left) {
         res_reg = llvm_v3_preserve_element(res_reg, llvm_infer_field_type(left, val))
         llvm_v3_release(obj_reg, llvm_infer_expr_type(left))
@@ -2623,27 +3006,28 @@ task llvm_emit_field(val: word, left: word) -> word {
 -- ===================== BLOCK EMIT ====================================
 
 task llvm_emit_block(block: word) -> void {
-    pilot saved_var_names = llvm_var_names
-    pilot saved_var_types = llvm_var_types
-    pilot saved_var_map = llvm_var_reg_map
-    pilot saved_word_local_slots = llvm_word_local_slots
+    pilot saved_var_mark = llvm_lvar_count
+    pilot saved_reg_mark = llvm_lreg_count
+    pilot saved_owned_mark = llvm_owned_slots_count
     pilot saved_eventually = llvm_eventually_stack
-    pilot i = 0
     pilot slen = block.length()
-    pilot cur_id = ""
+    pilot seg_start = 0
+    pilot i = 0
     pilot last_id = ""
-    repeat slen times {
-        pilot c = block.char_at(i)
-        if c == "," {
-            if cur_id.length() > 0 {
+    repeat until i >= slen {
+        pilot bb: int = block.byte_at(i)
+        if bb == 44 {
+            if i > seg_start {
+                pilot cur_id = block.substring(seg_start, i - seg_start)
                 llvm_emit_stmt(cur_id)
                 last_id = cur_id
             }
-            cur_id = ""
-        } else { cur_id = cur_id + c }
+            seg_start = i + 1
+        }
         i += 1
     }
-    if cur_id.length() > 0 {
+    if slen > seg_start {
+        pilot cur_id = block.substring(seg_start, slen - seg_start)
         llvm_emit_stmt(cur_id)
         last_id = cur_id
     }
@@ -2651,11 +3035,10 @@ task llvm_emit_block(block: word) -> void {
     -- before its locals are released.
     if not eventually_stmt_leaves_scope(last_id) { llvm_emit_eventually_since(saved_eventually) }
     llvm_eventually_stack = saved_eventually
-    llvm_emit_word_local_cleanup_since(saved_word_local_slots, "")
-    llvm_var_names = saved_var_names
-    llvm_var_types = saved_var_types
-    llvm_var_reg_map = saved_var_map
-    llvm_word_local_slots = saved_word_local_slots
+    llvm_emit_word_local_cleanup_since(saved_owned_mark, "")
+    llvm_lvar_restore_to(saved_var_mark)
+    llvm_lreg_restore_to(saved_reg_mark)
+    llvm_owned_slots_count = saved_owned_mark
 }
 
 -- ===================== STATEMENT EMIT ================================
@@ -2675,32 +3058,35 @@ task llvm_active_binding_is_global(name: word) -> bool {
 }
 
 task llvm_emit_current_word_param_cleanup(skip_name: word) -> void {
+    pilot plen = llvm_current_word_params.length()
+    if plen == 0 { give back }
     pilot i = 0
-    pilot current = ""
-    repeat until i >= llvm_current_word_params.length() {
-        pilot ch: word = llvm_current_word_params.char_at(i)
-        if ch == "|" {
-            if current != "" and current != skip_name {
-                pilot pointer = "%" + current
-                pilot previous = next_reg()
-                ir_load(previous, pointer)
-                ir_call_void("@freak_llvm_word_release_replaced", previous + "|" + "0" + "|")
-                ir_store("0", pointer)
+    pilot seg_start = 0
+    repeat until i >= plen {
+        pilot pb: int = llvm_current_word_params.byte_at(i)
+        if pb == 124 {
+            if i > seg_start {
+                pilot current = llvm_current_word_params.substring(seg_start, i - seg_start)
+                if current != skip_name {
+                    pilot pointer = "%" + current
+                    pilot previous = next_reg()
+                    ir_load(previous, pointer)
+                    ir_call_void_2("@freak_llvm_word_release_replaced", previous, "0")
+                    ir_store("0", pointer)
+                }
             }
-            current = ""
-        } else {
-            current = current + ch
+            seg_start = i + 1
         }
         i += 1
     }
 }
 
 task llvm_register_word_local_slot(slot_name: word) -> void {
-    llvm_word_local_slots = llvm_word_local_slots + slot_name + "|"
+    llvm_owned_slot_push(slot_name)
 }
 
 task llvm_register_owned_word_value(value_reg: word) -> void {
-    llvm_word_local_slots = llvm_word_local_slots + "ssa:" + value_reg + "|"
+    llvm_owned_slot_push("ssa:" + value_reg)
 }
 
 -- Emit the eventually bodies registered after `prefix`, newest first. Same
@@ -2738,57 +3124,46 @@ task llvm_emit_eventually_body(entry: word) -> void {
     if body.length() == 0 { give back }
     pilot scope_index = word_to_int(eventually_entry_field(entry, 1))
     pilot visible_locals = word_to_int(eventually_entry_field(entry, 2))
-    pilot saved_names = llvm_var_names
-    pilot saved_types = llvm_var_types
-    pilot saved_map = llvm_var_reg_map
+    pilot saved_snap = llvm_scope_capture()
     pilot saved_locals = tc_local_count
-    llvm_var_names = array_get(llvm_eventually_scopes, scope_index)
-    llvm_var_types = array_get(llvm_eventually_scopes, scope_index + 1)
-    llvm_var_reg_map = array_get(llvm_eventually_scopes, scope_index + 2)
+    llvm_scope_restore_snapshot(word_to_int(array_get(llvm_eventually_scopes, scope_index)))
     eventually_expose_tc_locals(visible_locals)
     ir_comment("eventually block")
     llvm_emit_block(body)
-    llvm_var_names = saved_names
-    llvm_var_types = saved_types
-    llvm_var_reg_map = saved_map
+    llvm_scope_restore_snapshot(saved_snap)
+    llvm_scope_release_snapshot(saved_snap)
     tc_local_count = saved_locals
 }
 
-task llvm_emit_word_local_cleanup_since(prefix: word, skip_slot: word) -> void {
-    pilot i = prefix.length()
-    pilot current = ""
-    repeat until i >= llvm_word_local_slots.length() {
-        pilot ch: word = llvm_word_local_slots.char_at(i)
-        if ch == "|" {
-            if current != "" and current != skip_slot {
-                if current.starts_with("result:") {
-                    pilot slot = current.substring(7, current.length() - 7)
-                    pilot previous = next_reg()
-                    ir_load(previous, "%" + slot)
-                    llvm_v3_release(previous, "r")
-                    ir_store("0", "%" + slot)
-                } else if current.starts_with("array:") or current.starts_with("shape:") {
-                    pilot slot = current.substring(6, current.length() - 6)
-                    pilot previous = next_reg()
-                    ir_load(previous, "%" + slot)
-                    pilot vtype = "s:"
-                    if current.starts_with("array:") { vtype = "a:" }
-                    llvm_v3_release(previous, vtype)
-                    ir_store("0", "%" + slot)
-                } else if current.starts_with("ssa:") {
-                    pilot owned_value = current.substring(4, current.length() - 4)
-                    ir_call_void("@freak_llvm_word_release_replaced", owned_value + "|" + "0" + "|")
-                } else {
-                    pilot pointer = "%" + current
-                    pilot previous = next_reg()
-                    ir_load(previous, pointer)
-                    ir_call_void("@freak_llvm_word_release_replaced", previous + "|" + "0" + "|")
-                    ir_store("0", pointer)
-                }
+task llvm_emit_word_local_cleanup_since(mark: int, skip_slot: word) -> void {
+    pilot i = mark
+    repeat until i >= llvm_owned_slots_count {
+        pilot current: word = array_get(llvm_owned_slots_arr, i)
+        if current != "" and current != skip_slot {
+            if current.starts_with("result:") {
+                pilot slot = current.substring(7, current.length() - 7)
+                pilot previous = next_reg()
+                ir_load(previous, "%" + slot)
+                llvm_v3_release(previous, "r")
+                ir_store("0", "%" + slot)
+            } else if current.starts_with("array:") or current.starts_with("shape:") {
+                pilot slot = current.substring(6, current.length() - 6)
+                pilot previous = next_reg()
+                ir_load(previous, "%" + slot)
+                pilot vtype = "s:"
+                if current.starts_with("array:") { vtype = "a:" }
+                llvm_v3_release(previous, vtype)
+                ir_store("0", "%" + slot)
+            } else if current.starts_with("ssa:") {
+                pilot owned_value = current.substring(4, current.length() - 4)
+                ir_call_void_2("@freak_llvm_word_release_replaced", owned_value, "0")
+            } else {
+                pilot pointer = "%" + current
+                pilot previous = next_reg()
+                ir_load(previous, pointer)
+                ir_call_void_2("@freak_llvm_word_release_replaced", previous, "0")
+                ir_store("0", pointer)
             }
-            current = ""
-        } else {
-            current = current + ch
         }
         i += 1
     }
@@ -2814,21 +3189,21 @@ task llvm_emit_stmt(eid: word) -> void {
         pilot reg = llvm_emit_expr(expr_id_w)
         pilot say_type = llvm_infer_expr_type(expr_id_w)
         if say_type.starts_with("w") {
-            ir_call_void("@freak_llvm_say", reg + "|")
+            ir_call_void_1("@freak_llvm_say", reg)
             if llvm_word_expr_is_owned_temporary(expr_id_w) {
-                ir_call_void("@freak_llvm_word_release_replaced", reg + "|" + "0" + "|")
+                ir_call_void_2("@freak_llvm_word_release_replaced", reg, "0")
             }
         } else {
             pilot say_word = next_reg()
             if say_type.starts_with("n") {
-                ir_call(say_word, "@freak_llvm_format_num", reg + "|")
+                ir_call_1(say_word, "@freak_llvm_format_num", reg)
             } else if say_type.starts_with("b") {
-                ir_call(say_word, "@freak_llvm_word_from_bool", reg + "|")
+                ir_call_1(say_word, "@freak_llvm_word_from_bool", reg)
             } else {
-                ir_call(say_word, "@freak_llvm_word_from_int", reg + "|")
+                ir_call_1(say_word, "@freak_llvm_word_from_int", reg)
             }
-            ir_call_void("@freak_llvm_say", say_word + "|")
-            ir_call_void("@freak_llvm_word_release_replaced", say_word + "|" + "0" + "|")
+            ir_call_void_1("@freak_llvm_say", say_word)
+            ir_call_void_2("@freak_llvm_word_release_replaced", say_word, "0")
         }
         give back
     }
@@ -2836,14 +3211,14 @@ task llvm_emit_stmt(eid: word) -> void {
         pilot discarded_reg = llvm_emit_expr(expr_id_w)
         if llvm_v3_temporary(expr_id_w) { llvm_v3_release(discarded_reg, llvm_infer_expr_type(expr_id_w)) }
         if llvm_word_expr_is_owned_temporary(expr_id_w) {
-            ir_call_void("@freak_llvm_word_release_replaced", discarded_reg + "|" + "0" + "|")
+            ir_call_void_2("@freak_llvm_word_release_replaced", discarded_reg, "0")
         }
         give back
     }
     if kind == STMT_GIVE_BACK {
         if llvm_cur_func_is_void {
             llvm_emit_eventually_since("")
-            llvm_emit_word_local_cleanup_since("", "")
+            llvm_emit_word_local_cleanup_since(0, "")
             llvm_emit_current_word_param_cleanup("")
             ir_ret_void()
             llvm_emit_return_dead_block("return.dead.")
@@ -2860,7 +3235,7 @@ task llvm_emit_stmt(eid: word) -> void {
             pilot eventually_pending = llvm_eventually_stack != "" and llvm_cur_func_returns_word and return_kind == EXPR_IDENT
             if eventually_pending or (llvm_cur_func_returns_word and llvm_word_expr_needs_clone(expr_id_w) and (return_kind == EXPR_FIELD or return_kind == EXPR_INDEX or (return_kind == EXPR_CALL and return_name == "array_get") or (return_kind == EXPR_IDENT and llvm_active_binding_is_global(return_name)))) {
                 pilot clone_reg = next_reg()
-                ir_call(clone_reg, "@freak_llvm_word_clone", reg + "|")
+                ir_call_1(clone_reg, "@freak_llvm_word_clone", reg)
                 reg = clone_reg
             }
             if llvm_v3_owned_type(llvm_infer_expr_type(expr_id_w)) and not llvm_v3_temporary(expr_id_w) { reg = llvm_v3_retain(reg, llvm_infer_expr_type(expr_id_w)) }
@@ -2871,13 +3246,13 @@ task llvm_emit_stmt(eid: word) -> void {
                 skip_local_slot = llvm_get_llvm_name(return_name)
             }
             llvm_emit_eventually_since("")
-            llvm_emit_word_local_cleanup_since("", skip_local_slot)
+            llvm_emit_word_local_cleanup_since(0, skip_local_slot)
             llvm_emit_current_word_param_cleanup(skip_name)
             ir_ret(reg)
             llvm_emit_return_dead_block("return.dead.")
         } else {
             llvm_emit_eventually_since("")
-            llvm_emit_word_local_cleanup_since("", "")
+            llvm_emit_word_local_cleanup_since(0, "")
             llvm_emit_current_word_param_cleanup("")
             ir_ret("0")
             llvm_emit_return_dead_block("return.dead.")
@@ -2895,7 +3270,7 @@ task llvm_emit_stmt(eid: word) -> void {
     if kind == STMT_ASSIGN { llvm_emit_stmt_assign(eid) give back }
     if kind == STMT_BREAK {
         llvm_emit_eventually_since(llvm_loop_eventually_prefix)
-        llvm_emit_word_local_cleanup_since(llvm_loop_word_cleanup_prefix, "")
+        llvm_emit_word_local_cleanup_since(llvm_loop_word_cleanup_mark, "")
         ir_br(llvm_loop_end_label)
         pilot dead = "break.dead." + word_from_int(temp_reg_counter)
         temp_reg_counter += 1
@@ -2904,7 +3279,7 @@ task llvm_emit_stmt(eid: word) -> void {
     }
     if kind == STMT_CONTINUE {
         llvm_emit_eventually_since(llvm_loop_eventually_prefix)
-        llvm_emit_word_local_cleanup_since(llvm_loop_word_cleanup_prefix, "")
+        llvm_emit_word_local_cleanup_since(llvm_loop_word_cleanup_mark, "")
         ir_br(llvm_loop_cond_label)
         pilot dead = "cont.dead." + word_from_int(temp_reg_counter)
         temp_reg_counter += 1
@@ -2920,9 +3295,7 @@ task llvm_emit_stmt(eid: word) -> void {
         -- the visible bindings so the body resolves names lexically.
         if llvm_eventually_scopes == 0 { llvm_eventually_scopes = array_new() }
         pilot scope_index = array_len(llvm_eventually_scopes)
-        array_push(llvm_eventually_scopes, llvm_var_names)
-        array_push(llvm_eventually_scopes, llvm_var_types)
-        array_push(llvm_eventually_scopes, llvm_var_reg_map)
+        array_push(llvm_eventually_scopes, word_from_int(llvm_scope_capture()))
         llvm_eventually_stack = llvm_eventually_stack + eid + ":" + word_from_int(scope_index) + ":" + word_from_int(tc_local_count) + "|"
         give back
     }
@@ -2948,7 +3321,7 @@ task llvm_emit_stmt_pilot(eid: word) -> void {
         pilot is_with_cap = expr_kind == EXPR_CALL and expr_val == "List::with_capacity"
         if is_empty_lit or is_new {
             pilot fresh = next_reg()
-            ir_call(fresh, "@freak_v3_array_new", ann_kind + "|")
+            ir_call_1(fresh, "@freak_v3_array_new", ann_kind)
             llvm_set_var_type(name_w, vtype)
             if llvm_emitting_global_init {
                 ir_store(fresh, "@g_" + name_w)
@@ -2964,7 +3337,7 @@ task llvm_emit_stmt_pilot(eid: word) -> void {
         if is_with_cap {
             pilot cap_reg = llvm_emit_expr(word_from_int(tc_arg_at(expr_left, 0)))
             pilot with_cap = next_reg()
-            ir_call(with_cap, "@freak_v3_array_with_capacity", ann_kind + "|" + cap_reg + "|")
+            ir_call_2(with_cap, "@freak_v3_array_with_capacity", ann_kind, cap_reg)
             llvm_set_var_type(name_w, vtype)
             if llvm_emitting_global_init {
                 ir_store(with_cap, "@g_" + name_w)
@@ -2983,7 +3356,7 @@ task llvm_emit_stmt_pilot(eid: word) -> void {
     if vtype.starts_with("n") { stored_reg = llvm_coerce_num_bits(reg, expr_id_w) }
     if vtype.starts_with("w") and llvm_word_expr_needs_clone(expr_id_w) {
         pilot clone_reg = next_reg()
-        ir_call(clone_reg, "@freak_llvm_word_clone", reg + "|")
+        ir_call_1(clone_reg, "@freak_llvm_word_clone", reg)
         stored_reg = clone_reg
     }
     if llvm_v3_owned_type(vtype) and not llvm_v3_temporary(expr_id_w) { stored_reg = llvm_v3_retain(reg, vtype) }
@@ -3005,68 +3378,96 @@ task llvm_emit_stmt_pilot(eid: word) -> void {
 
 -- Lexical storage is allocated once at task entry, including nested loops.
 -- Dynamic execution only initializes and clears slots; stack use is bounded.
-task llvm_preallocate_result_slots(block: word) -> void {
-    pilot index = 0
-    repeat tc_arg_count(block) times {
-        pilot sid = tc_arg_at(block, index)
-        pilot eid = word_from_int(sid)
-        pilot kind: word = array_get(ast_stmt_kinds, sid)
-        if kind == STMT_PILOT {
-            pilot expression = word_to_int(array_get(ast_stmt_exprs, sid))
-            if array_get(ast_expr_kinds, expression) == EXPR_CALL and array_get(ast_expr_vals, expression) == "fs::read_checked" {
-                ir_alloca("%checked.local." + eid)
-            } else { ir_alloca("%binding.local." + eid) }
-        } else if kind == STMT_CHECK_RESULT {
-            ir_alloca("%checked.owner." + eid)
-            ir_alloca("%checked.payload.ok." + eid)
-            ir_alloca("%checked.payload.err." + eid)
-            llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
-            llvm_preallocate_result_slots(array_get(ast_stmt_else_bodies, sid))
-        } else if kind == STMT_IF {
-            llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
-            llvm_preallocate_result_slots(array_get(ast_stmt_else_bodies, sid))
-        } else if kind == STMT_REPEAT {
-            pilot mode: word = array_get(ast_stmt_names, sid)
-            if mode != "until" and mode != "while" {
-                ir_alloca("%repeat.index." + eid)
-                if array_get(ast_stmt_extras, sid) != "" { ir_alloca("%repeat.value." + eid) }
-            }
-            llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
-        } else if kind == STMT_RANGE {
-            ir_alloca("%range.index." + eid)
-            ir_alloca("%range.value." + eid)
-            llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
-        } else if kind == STMT_FOREACH {
-            ir_alloca("%each.owner." + eid)
-            ir_alloca("%each.index." + eid)
-            ir_alloca("%each.value." + eid)
-            llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
-        } else if kind == STMT_TRAINING_ARC {
-            ir_alloca("%training.count." + eid)
-            llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
-        } else if kind == STMT_FOR {
-            llvm_preallocate_result_slots(array_get(ast_stmt_else_bodies, sid))
-            llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
-        } else if kind == STMT_BLOCK or kind == STMT_EVENTUALLY {
-            llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
-        } else if kind == STMT_WHEN {
-            pilot cases: word = array_get(ast_stmt_bodies, sid)
-            pilot arm_index = 0
-            repeat tc_arg_count(cases) times {
-                llvm_preallocate_result_slots(tc_case_stmt_part(tc_list_item(cases, arm_index)))
-                arm_index += 1
-            }
+task llvm_preallocate_stmt_slot(sid: int, eid: word) -> void {
+    pilot kind: word = array_get(ast_stmt_kinds, sid)
+    if kind == STMT_PILOT {
+        pilot expression = word_to_int(array_get(ast_stmt_exprs, sid))
+        if array_get(ast_expr_kinds, expression) == EXPR_CALL and array_get(ast_expr_vals, expression) == "fs::read_checked" {
+            ir_alloca("%checked.local." + eid)
+        } else { ir_alloca("%binding.local." + eid) }
+    } else if kind == STMT_CHECK_RESULT {
+        ir_alloca("%checked.owner." + eid)
+        ir_alloca("%checked.payload.ok." + eid)
+        ir_alloca("%checked.payload.err." + eid)
+        llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
+        llvm_preallocate_result_slots(array_get(ast_stmt_else_bodies, sid))
+    } else if kind == STMT_IF {
+        llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
+        llvm_preallocate_result_slots(array_get(ast_stmt_else_bodies, sid))
+    } else if kind == STMT_REPEAT {
+        pilot mode: word = array_get(ast_stmt_names, sid)
+        if mode != "until" and mode != "while" {
+            ir_alloca("%repeat.index." + eid)
+            if array_get(ast_stmt_extras, sid) != "" { ir_alloca("%repeat.value." + eid) }
         }
-        index += 1
+        llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
+    } else if kind == STMT_RANGE {
+        ir_alloca("%range.index." + eid)
+        ir_alloca("%range.value." + eid)
+        llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
+    } else if kind == STMT_FOREACH {
+        ir_alloca("%each.owner." + eid)
+        ir_alloca("%each.index." + eid)
+        ir_alloca("%each.value." + eid)
+        llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
+    } else if kind == STMT_TRAINING_ARC {
+        ir_alloca("%training.count." + eid)
+        llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
+    } else if kind == STMT_FOR {
+        llvm_preallocate_result_slots(array_get(ast_stmt_else_bodies, sid))
+        llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
+    } else if kind == STMT_BLOCK or kind == STMT_EVENTUALLY {
+        llvm_preallocate_result_slots(array_get(ast_stmt_bodies, sid))
+    } else if kind == STMT_WHEN {
+        pilot cases: word = array_get(ast_stmt_bodies, sid)
+        pilot clen = cases.length()
+        pilot ci = 0
+        pilot colon_pos = 0 - 1
+        repeat until ci >= clen {
+            pilot cb: int = cases.byte_at(ci)
+            if cb == 44 {
+                if colon_pos >= 0 and ci > colon_pos + 1 {
+                    llvm_preallocate_result_slots(cases.substring(colon_pos + 1, ci - colon_pos - 1))
+                }
+                colon_pos = 0 - 1
+            } else if cb == 58 and colon_pos < 0 {
+                colon_pos = ci
+            }
+            ci += 1
+        }
+        if colon_pos >= 0 and clen > colon_pos + 1 {
+            llvm_preallocate_result_slots(cases.substring(colon_pos + 1, clen - colon_pos - 1))
+        }
+    }
+}
+
+task llvm_preallocate_result_slots(block: word) -> void {
+    pilot blen = block.length()
+    if blen == 0 { give back }
+    pilot seg_start = 0
+    pilot i = 0
+    repeat until i >= blen {
+        pilot pbb: int = block.byte_at(i)
+        if pbb == 44 {
+            if i > seg_start {
+                pilot eid = block.substring(seg_start, i - seg_start)
+                llvm_preallocate_stmt_slot(word_to_int(eid), eid)
+            }
+            seg_start = i + 1
+        }
+        i += 1
+    }
+    if blen > seg_start {
+        pilot eid = block.substring(seg_start, blen - seg_start)
+        llvm_preallocate_stmt_slot(word_to_int(eid), eid)
     }
 }
 
 task llvm_emit_check_result_arm(eid: word, owner: word, success: bool) -> void {
     pilot sid = word_to_int(eid)
-    pilot saved_names = llvm_var_names
-    pilot saved_types = llvm_var_types
-    pilot saved_map = llvm_var_reg_map
-    pilot saved_slots = llvm_word_local_slots
+    pilot saved_var_mark = llvm_lvar_count
+    pilot saved_reg_mark = llvm_lreg_count
+    pilot saved_slots = llvm_owned_slots_count
     pilot saved_locals = tc_local_count
     pilot binder: word = array_get(ast_task_params, sid)
     pilot slot = "checked.payload.ok." + eid
@@ -3079,7 +3480,7 @@ task llvm_emit_check_result_arm(eid: word, owner: word, success: bool) -> void {
         getter = "freak_llvm_fs_result_error"
     }
     pilot payload = next_reg()
-    ir_call(payload, "@" + getter, owner + "|")
+    ir_call_1(payload, "@" + getter, owner)
     ir_store(payload, "%" + slot)
     llvm_set_var_type(binder, "w")
     llvm_reg_var(binder, slot)
@@ -3087,17 +3488,16 @@ task llvm_emit_check_result_arm(eid: word, owner: word, success: bool) -> void {
     llvm_register_word_local_slot(slot)
     llvm_emit_block(body)
     llvm_emit_word_local_cleanup_since(saved_slots, "")
-    llvm_var_names = saved_names
-    llvm_var_types = saved_types
-    llvm_var_reg_map = saved_map
-    llvm_word_local_slots = saved_slots
+    llvm_lvar_restore_to(saved_var_mark)
+    llvm_lreg_restore_to(saved_reg_mark)
+    llvm_owned_slots_count = saved_slots
     tc_local_count = saved_locals
 }
 
 task llvm_emit_check_result(eid: word) -> void {
     pilot sid = word_to_int(eid)
     pilot target: word = array_get(ast_stmt_exprs, sid)
-    pilot saved_slots = llvm_word_local_slots
+    pilot saved_slots = llvm_owned_slots_count
     pilot owner = llvm_emit_expr(target)
     pilot owns: bool = array_get(ast_expr_kinds, word_to_int(target)) != EXPR_IDENT
     if owns {
@@ -3114,7 +3514,7 @@ task llvm_emit_check_result(eid: word) -> void {
     pilot ok_label = "checked.ok." + label_suffix
     pilot err_label = "checked.err." + label_suffix
     pilot end_label = "checked.end." + label_suffix
-    ir_call(state, "@freak_llvm_fs_result_ok", owner + "|")
+    ir_call_1(state, "@freak_llvm_fs_result_ok", owner)
     ir_icmp(condition, "ne", state, "0")
     ir_cond_br(condition, ok_label, err_label)
     ir_label(ok_label)
@@ -3125,7 +3525,7 @@ task llvm_emit_check_result(eid: word) -> void {
     ir_br(end_label)
     ir_label(end_label)
     llvm_emit_word_local_cleanup_since(saved_slots, "")
-    llvm_word_local_slots = saved_slots
+    llvm_owned_slots_count = saved_slots
 }
 
 task llvm_emit_stmt_if(eid: word) -> void {
@@ -3165,9 +3565,8 @@ task llvm_emit_stmt_repeat(eid: word) -> void {
     pilot i = word_to_int(eid)
     pilot name_w: word = array_get(ast_stmt_names, i)
     pilot expr_id_w: word = array_get(ast_stmt_exprs, i)
-    pilot saved_names = llvm_var_names
-    pilot saved_types = llvm_var_types
-    pilot saved_map = llvm_var_reg_map
+    pilot saved_var_mark = llvm_lvar_count
+    pilot saved_reg_mark = llvm_lreg_count
 
     pilot l_cond = "loop.cond." + word_from_int(temp_reg_counter)
     temp_reg_counter += 1
@@ -3178,10 +3577,10 @@ task llvm_emit_stmt_repeat(eid: word) -> void {
 
     pilot save_end = llvm_loop_end_label
     pilot save_cond = llvm_loop_cond_label
-    pilot save_cleanup_prefix = llvm_loop_word_cleanup_prefix
+    pilot save_cleanup_mark = llvm_loop_word_cleanup_mark
     pilot saved_loop_eventually = llvm_loop_eventually_prefix
     llvm_loop_end_label = l_end
-    llvm_loop_word_cleanup_prefix = llvm_word_local_slots
+    llvm_loop_word_cleanup_mark = llvm_owned_slots_count
     llvm_loop_eventually_prefix = llvm_eventually_stack
 
     if name_w == "until" or name_w == "while" {
@@ -3236,11 +3635,10 @@ task llvm_emit_stmt_repeat(eid: word) -> void {
     ir_label(l_end)
     llvm_loop_end_label = save_end
     llvm_loop_cond_label = save_cond
-    llvm_loop_word_cleanup_prefix = save_cleanup_prefix
+    llvm_loop_word_cleanup_mark = save_cleanup_mark
     llvm_loop_eventually_prefix = saved_loop_eventually
-    llvm_var_names = saved_names
-    llvm_var_types = saved_types
-    llvm_var_reg_map = saved_map
+    llvm_lvar_restore_to(saved_var_mark)
+    llvm_lreg_restore_to(saved_reg_mark)
 }
 
 task llvm_emit_loop_failure(message: word) -> void {
@@ -3256,12 +3654,11 @@ task llvm_emit_loop_failure(message: word) -> void {
 
 task llvm_emit_stmt_range(eid: word) -> void {
     pilot sid = word_to_int(eid)
-    pilot saved_names = llvm_var_names
-    pilot saved_types = llvm_var_types
-    pilot saved_map = llvm_var_reg_map
+    pilot saved_var_mark = llvm_lvar_count
+    pilot saved_reg_mark = llvm_lreg_count
     pilot saved_end = llvm_loop_end_label
     pilot saved_cond = llvm_loop_cond_label
-    pilot saved_prefix = llvm_loop_word_cleanup_prefix
+    pilot saved_mark = llvm_loop_word_cleanup_mark
     pilot saved_loop_eventually = llvm_loop_eventually_prefix
     pilot lower = llvm_emit_expr(array_get(ast_stmt_exprs, sid))
     pilot upper = llvm_emit_expr(array_get(ast_stmt_else_bodies, sid))
@@ -3300,7 +3697,7 @@ task llvm_emit_stmt_range(eid: word) -> void {
     llvm_reg_var(name, binding_slot)
     llvm_loop_end_label = finish
     llvm_loop_cond_label = increment
-    llvm_loop_word_cleanup_prefix = llvm_word_local_slots
+    llvm_loop_word_cleanup_mark = llvm_owned_slots_count
     llvm_loop_eventually_prefix = llvm_eventually_stack
     llvm_emit_block(array_get(ast_stmt_bodies, sid))
     ir_br(increment)
@@ -3316,23 +3713,21 @@ task llvm_emit_stmt_range(eid: word) -> void {
     ir_store(next_value, "%" + slot)
     ir_br(cond)
     ir_label(finish)
-    llvm_var_names = saved_names
-    llvm_var_types = saved_types
-    llvm_var_reg_map = saved_map
+    llvm_lvar_restore_to(saved_var_mark)
+    llvm_lreg_restore_to(saved_reg_mark)
     llvm_loop_end_label = saved_end
     llvm_loop_cond_label = saved_cond
-    llvm_loop_word_cleanup_prefix = saved_prefix
+    llvm_loop_word_cleanup_mark = saved_mark
     llvm_loop_eventually_prefix = saved_loop_eventually
 }
 
 task llvm_emit_stmt_counted_for(eid: word) -> void {
     pilot sid = word_to_int(eid)
-    pilot saved_names = llvm_var_names
-    pilot saved_types = llvm_var_types
-    pilot saved_map = llvm_var_reg_map
+    pilot saved_var_mark = llvm_lvar_count
+    pilot saved_reg_mark = llvm_lreg_count
     pilot saved_end = llvm_loop_end_label
     pilot saved_cond = llvm_loop_cond_label
-    pilot saved_prefix = llvm_loop_word_cleanup_prefix
+    pilot saved_mark = llvm_loop_word_cleanup_mark
     pilot saved_loop_eventually = llvm_loop_eventually_prefix
     llvm_emit_stmt(array_get(ast_stmt_else_bodies, sid))
     pilot serial = word_from_int(temp_reg_counter)
@@ -3350,7 +3745,7 @@ task llvm_emit_stmt_counted_for(eid: word) -> void {
     ir_label(body)
     llvm_loop_end_label = finish
     llvm_loop_cond_label = increment
-    llvm_loop_word_cleanup_prefix = llvm_word_local_slots
+    llvm_loop_word_cleanup_mark = llvm_owned_slots_count
     llvm_loop_eventually_prefix = llvm_eventually_stack
     llvm_emit_block(array_get(ast_stmt_bodies, sid))
     ir_br(increment)
@@ -3358,12 +3753,11 @@ task llvm_emit_stmt_counted_for(eid: word) -> void {
     llvm_emit_stmt(array_get(ast_stmt_extras, sid))
     ir_br(cond)
     ir_label(finish)
-    llvm_var_names = saved_names
-    llvm_var_types = saved_types
-    llvm_var_reg_map = saved_map
+    llvm_lvar_restore_to(saved_var_mark)
+    llvm_lreg_restore_to(saved_reg_mark)
     llvm_loop_end_label = saved_end
     llvm_loop_cond_label = saved_cond
-    llvm_loop_word_cleanup_prefix = saved_prefix
+    llvm_loop_word_cleanup_mark = saved_mark
     llvm_loop_eventually_prefix = saved_loop_eventually
 }
 
@@ -3371,13 +3765,12 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     pilot i = word_to_int(eid)
     pilot name: word = array_get(ast_stmt_names, i)
     pilot receiver_id: word = array_get(ast_stmt_exprs, i)
-    pilot saved_names = llvm_var_names
-    pilot saved_types = llvm_var_types
-    pilot saved_map = llvm_var_reg_map
-    pilot saved_slots = llvm_word_local_slots
+    pilot saved_var_mark = llvm_lvar_count
+    pilot saved_reg_mark = llvm_lreg_count
+    pilot saved_slots = llvm_owned_slots_count
     pilot saved_end = llvm_loop_end_label
     pilot saved_cond = llvm_loop_cond_label
-    pilot saved_prefix = llvm_loop_word_cleanup_prefix
+    pilot saved_mark = llvm_loop_word_cleanup_mark
     pilot saved_loop_eventually = llvm_loop_eventually_prefix
     pilot receiver = llvm_emit_expr(receiver_id)
     pilot array_type = llvm_infer_expr_type(receiver_id)
@@ -3394,7 +3787,7 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     pilot finish = "each.end." + serial
     ir_store(receiver, "%" + owner_slot)
     llvm_v3_register_slot(owner_slot, array_type)
-    pilot iteration_prefix = llvm_word_local_slots
+    pilot iteration_mark = llvm_owned_slots_count
     ir_store("0", "%" + index_slot)
     ir_store("0", "%" + binding_slot)
     ir_br(cond)
@@ -3403,12 +3796,12 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     pilot length = next_reg()
     pilot more = next_reg()
     ir_load(offset, "%" + index_slot)
-    ir_call(length, "@freak_v3_array_len", receiver + "|")
+    ir_call_1(length, "@freak_v3_array_len", receiver)
     ir_icmp(more, "slt", offset, length)
     ir_cond_br(more, body, finish)
     ir_label(body)
     pilot value = next_reg()
-    ir_call(value, "@freak_v3_array_get", receiver + "|" + offset + "|")
+    ir_call_2(value, "@freak_v3_array_get", receiver, offset)
     value = llvm_v3_preserve_element(value, element_type)
     ir_store(value, "%" + binding_slot)
     llvm_set_var_type(name, element_type)
@@ -3417,10 +3810,10 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     if llvm_v3_owned_type(element_type) { llvm_v3_register_slot(binding_slot, element_type) }
     llvm_loop_end_label = finish
     llvm_loop_cond_label = increment
-    llvm_loop_word_cleanup_prefix = iteration_prefix
+    llvm_loop_word_cleanup_mark = iteration_mark
     llvm_loop_eventually_prefix = llvm_eventually_stack
     llvm_emit_block(array_get(ast_stmt_bodies, i))
-    llvm_emit_word_local_cleanup_since(iteration_prefix, "")
+    llvm_emit_word_local_cleanup_since(iteration_mark, "")
     ir_br(increment)
     ir_label(increment)
     pilot next_offset = next_reg()
@@ -3428,15 +3821,14 @@ task llvm_emit_stmt_foreach(eid: word) -> void {
     ir_store(next_offset, "%" + index_slot)
     ir_br(cond)
     ir_label(finish)
-    llvm_word_local_slots = iteration_prefix
+    llvm_owned_slots_count = iteration_mark
     llvm_emit_word_local_cleanup_since(saved_slots, "")
-    llvm_word_local_slots = saved_slots
-    llvm_var_names = saved_names
-    llvm_var_types = saved_types
-    llvm_var_reg_map = saved_map
+    llvm_owned_slots_count = saved_slots
+    llvm_lvar_restore_to(saved_var_mark)
+    llvm_lreg_restore_to(saved_reg_mark)
     llvm_loop_end_label = saved_end
     llvm_loop_cond_label = saved_cond
-    llvm_loop_word_cleanup_prefix = saved_prefix
+    llvm_loop_word_cleanup_mark = saved_mark
     llvm_loop_eventually_prefix = saved_loop_eventually
 }
 
@@ -3476,11 +3868,11 @@ task llvm_emit_stmt_training_arc(eid: word) -> void {
 
     pilot save_end = llvm_loop_end_label
     pilot save_cond = llvm_loop_cond_label
-    pilot save_cleanup_prefix = llvm_loop_word_cleanup_prefix
+    pilot save_cleanup_mark = llvm_loop_word_cleanup_mark
     pilot saved_loop_eventually = llvm_loop_eventually_prefix
     llvm_loop_end_label = l_end
     llvm_loop_cond_label = l_inc
-    llvm_loop_word_cleanup_prefix = llvm_word_local_slots
+    llvm_loop_word_cleanup_mark = llvm_owned_slots_count
     llvm_loop_eventually_prefix = llvm_eventually_stack
 
     ir_label(l_body)
@@ -3498,7 +3890,7 @@ task llvm_emit_stmt_training_arc(eid: word) -> void {
     ir_label(l_end)
     llvm_loop_end_label = save_end
     llvm_loop_cond_label = save_cond
-    llvm_loop_word_cleanup_prefix = save_cleanup_prefix
+    llvm_loop_word_cleanup_mark = save_cleanup_mark
     llvm_loop_eventually_prefix = saved_loop_eventually
 }
 
@@ -3521,7 +3913,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         pilot previous = ""
         if name_w != "=" {
             previous = next_reg()
-            ir_call(previous, "@freak_v3_array_get_at", receiver + "|" + offset + "|" + site + "|")
+            ir_call_3(previous, "@freak_v3_array_get_at", receiver, offset, site)
             if element_type == "w" { previous = llvm_v3_preserve_element(previous, "w") }
         }
         pilot value = llvm_emit_expr(rhs_w)
@@ -3537,7 +3929,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
                 if name_w == "%=" { op = "frem" }
                 stored = llvm_emit_num_compound_bits(previous, value, rhs_w, op)
             } else if element_type == "w" {
-                ir_call(stored, "@freak_llvm_word_concat", previous + "|" + value + "|")
+                ir_call_2(stored, "@freak_llvm_word_concat", previous, value)
             } else {
                 llvm_emit_checked_integer(previous, value, stored, name_w, rhs_w)
             }
@@ -3545,8 +3937,8 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         ir_call_void("@freak_v3_array_set_at", receiver + "|" + offset + "|" + stored + "|" + site + "|")
         llvm_v3_cleanup_temp(rhs_w, value)
         if name_w != "=" and element_type == "w" {
-            ir_call_void("@freak_llvm_word_release_replaced", previous + "|" + "0" + "|")
-            ir_call_void("@freak_llvm_word_release_replaced", stored + "|" + "0" + "|")
+            ir_call_void_2("@freak_llvm_word_release_replaced", previous, "0")
+            ir_call_void_2("@freak_llvm_word_release_replaced", stored, "0")
         }
         llvm_v3_release(receiver, llvm_infer_expr_type(receiver_id))
         give back
@@ -3594,17 +3986,17 @@ task llvm_emit_stmt_assign(eid: word) -> void {
                             pilot suffix_kind: word = array_get(ast_expr_kinds, word_to_int(append_right))
                             pilot effect_free_suffix = suffix_kind == EXPR_IDENT or suffix_kind == EXPR_STR
                             if effect_free_suffix {
-                                ir_call(previous_field, "@freak_v3_shape_take", recv_reg + "|" + fidx_w + "|")
+                                ir_call_2(previous_field, "@freak_v3_shape_take", recv_reg, fidx_w)
                             } else {
-                                ir_call(previous_field, "@freak_v3_shape_get", recv_reg + "|" + fidx_w + "|")
+                                ir_call_2(previous_field, "@freak_v3_shape_get", recv_reg, fidx_w)
                                 previous_field = llvm_v3_preserve_element(previous_field, "w")
                             }
                             pilot suffix_reg = llvm_emit_expr(append_right)
                             pilot release_suffix = "0"
                             if llvm_word_expr_is_owned_temporary(append_right) { release_suffix = "1" }
                             pilot appended_field = next_reg()
-                            ir_call(appended_field, "@freak_llvm_word_append_owned", previous_field + "|" + suffix_reg + "|" + release_suffix + "|")
-                            ir_call_void("@freak_v3_shape_set_owned", recv_reg + "|" + fidx_w + "|" + appended_field + "|")
+                            ir_call_3(appended_field, "@freak_llvm_word_append_owned", previous_field, suffix_reg, release_suffix)
+                            ir_call_void_3("@freak_v3_shape_set_owned", recv_reg, fidx_w, appended_field)
                             llvm_v3_release(recv_reg, recv_type)
                             give back
                         }
@@ -3616,7 +4008,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         pilot cur_reg = "0"
         if name_w != "=" {
             cur_reg = next_reg()
-            ir_call(cur_reg, "@freak_v3_shape_get", recv_reg + "|" + fidx_w + "|")
+            ir_call_2(cur_reg, "@freak_v3_shape_get", recv_reg, fidx_w)
             if field_type == "w" { cur_reg = llvm_v3_preserve_element(cur_reg, "w") }
         }
         pilot rhs_reg = llvm_emit_expr(rhs_w)
@@ -3624,7 +4016,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         if name_w == "=" {
             pilot stored_field = rhs_reg
             if field_type.starts_with("n") { stored_field = llvm_coerce_num_bits(rhs_reg, rhs_w) }
-            ir_call_void("@freak_v3_shape_set", recv_reg + "|" + fidx_w + "|" + stored_field + "|")
+            ir_call_void_3("@freak_v3_shape_set", recv_reg, fidx_w, stored_field)
             llvm_v3_cleanup_temp(rhs_w, rhs_reg)
             llvm_v3_release(recv_reg, recv_type)
             give back
@@ -3640,14 +4032,14 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             if name_w == "%=" { float_op = "frem" }
             op_reg = llvm_emit_num_compound_bits(cur_reg, rhs_reg, rhs_w, float_op)
         } else if field_type == "w" {
-            ir_call(op_reg, "@freak_llvm_word_concat", cur_reg + "|" + rhs_reg + "|")
+            ir_call_2(op_reg, "@freak_llvm_word_concat", cur_reg, rhs_reg)
         } else {
             llvm_emit_checked_integer(cur_reg, rhs_reg, op_reg, name_w, rhs_w)
         }
-        ir_call_void("@freak_v3_shape_set", recv_reg + "|" + fidx_w + "|" + op_reg + "|")
+        ir_call_void_3("@freak_v3_shape_set", recv_reg, fidx_w, op_reg)
         if field_type == "w" {
-            ir_call_void("@freak_llvm_word_release_replaced", cur_reg + "|" + "0" + "|")
-            ir_call_void("@freak_llvm_word_release_replaced", op_reg + "|" + "0" + "|")
+            ir_call_void_2("@freak_llvm_word_release_replaced", cur_reg, "0")
+            ir_call_void_2("@freak_llvm_word_release_replaced", op_reg, "0")
         }
         llvm_v3_cleanup_temp(rhs_w, rhs_reg)
         llvm_v3_release(recv_reg, recv_type)
@@ -3679,7 +4071,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
                 pilot release_suffix = "0"
                 if llvm_word_expr_is_owned_temporary(append_right) { release_suffix = "1" }
                 pilot appended_reg = next_reg()
-                ir_call(appended_reg, "@freak_llvm_word_append_owned", previous_reg + "|" + suffix_reg + "|" + release_suffix + "|")
+                ir_call_3(appended_reg, "@freak_llvm_word_append_owned", previous_reg, suffix_reg, release_suffix)
                 ir_store(appended_reg, var_ptr)
                 give back
             }
@@ -3691,16 +4083,16 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         pilot word_snapshot = next_reg()
         pilot word_loaded = next_reg()
         ir_load(word_loaded, var_ptr)
-        ir_call(word_snapshot, "@freak_llvm_word_clone", word_loaded + "|")
+        ir_call_1(word_snapshot, "@freak_llvm_word_clone", word_loaded)
         pilot word_suffix = llvm_emit_expr(rhs_w)
         pilot word_concat = next_reg()
-        ir_call(word_concat, "@freak_llvm_word_concat", word_snapshot + "|" + word_suffix + "|")
+        ir_call_2(word_concat, "@freak_llvm_word_concat", word_snapshot, word_suffix)
         llvm_v3_cleanup_temp(rhs_w, word_suffix)
         pilot word_prev = next_reg()
         ir_load(word_prev, var_ptr)
-        ir_call_void("@freak_llvm_word_release_replaced", word_prev + "|" + word_concat + "|")
+        ir_call_void_2("@freak_llvm_word_release_replaced", word_prev, word_concat)
         ir_store(word_concat, var_ptr)
-        ir_call_void("@freak_llvm_word_release_replaced", word_snapshot + "|" + "0" + "|")
+        ir_call_void_2("@freak_llvm_word_release_replaced", word_snapshot, "0")
         give back
     }
     pilot integer_previous = ""
@@ -3719,7 +4111,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
         pilot word_release_suffix = "0"
         if llvm_word_expr_is_owned_temporary(rhs_w) { word_release_suffix = "1" }
         pilot word_appended = next_reg()
-        ir_call(word_appended, "@freak_llvm_word_append_owned", word_prev + "|" + reg + "|" + word_release_suffix + "|")
+        ir_call_3(word_appended, "@freak_llvm_word_append_owned", word_prev, reg, word_release_suffix)
         ir_store(word_appended, var_ptr)
         give back
     }
@@ -3736,12 +4128,12 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             pilot rhs_kind: word = array_get(ast_expr_kinds, rhs_idx)
             if llvm_word_expr_needs_clone(rhs_w) {
                 pilot clone_reg = next_reg()
-                ir_call(clone_reg, "@freak_llvm_word_clone", reg + "|")
+                ir_call_1(clone_reg, "@freak_llvm_word_clone", reg)
                 stored_reg = clone_reg
             }
             pilot previous_reg = next_reg()
             ir_load(previous_reg, var_ptr)
-            ir_call_void("@freak_llvm_word_release_assigned", previous_reg + "|" + stored_reg + "|")
+            ir_call_void_2("@freak_llvm_word_release_assigned", previous_reg, stored_reg)
         }
         ir_store(stored_reg, var_ptr)
         give back
@@ -3769,7 +4161,7 @@ task llvm_emit_stmt_when(eid: word) -> void {
     pilot target_reg = llvm_emit_expr(expr_id_w)
     pilot target_type = llvm_infer_expr_type(expr_id_w)
     pilot cases_str: word = array_get(ast_stmt_bodies, i)
-    pilot saved_when_word_slots = llvm_word_local_slots
+    pilot saved_when_word_slots = llvm_owned_slots_count
     if target_type.starts_with("w") and llvm_word_expr_is_owned_temporary(expr_id_w) {
         -- The SSA target dominates every case/exit path. Tracking the value
         -- directly avoids a loop-local alloca that grows the stack per
@@ -3785,27 +4177,26 @@ task llvm_emit_stmt_when(eid: word) -> void {
 
     pilot cases_len = cases_str.length()
     pilot ci = 0
-    pilot cur_case = ""
-    pilot case_fin = false
+    pilot case_start = 0
+    pilot colon_pos = 0 - 1
 
-    repeat until case_fin {
-        pilot cc = cases_str.char_at(ci)
-        if cc == "," or ci >= cases_len {
-            if cur_case.length() > 0 {
+    repeat until ci > cases_len {
+        pilot is_sep = ci == cases_len
+        if not is_sep {
+            pilot cb: int = cases_str.byte_at(ci)
+            if cb == 44 { is_sep = true }
+            else if cb == 58 and colon_pos < 0 { colon_pos = ci }
+        }
+        if is_sep {
+            if ci > case_start {
                 ir_label(current_block)
                 pilot c_expr = ""
                 pilot c_stmt = ""
-                pilot in_expr = true
-                pilot c_len = cur_case.length()
-                pilot cj = 0
-                repeat c_len times {
-                    pilot p = cur_case.char_at(cj)
-                    if p == ":" { in_expr = false }
-                    else {
-                        if in_expr { c_expr = c_expr + p }
-                        else { c_stmt = c_stmt + p }
-                    }
-                    cj += 1
+                if colon_pos >= 0 {
+                    c_expr = cases_str.substring(case_start, colon_pos - case_start)
+                    c_stmt = cases_str.substring(colon_pos + 1, ci - colon_pos - 1)
+                } else {
+                    c_expr = cases_str.substring(case_start, ci - case_start)
                 }
                 pilot next_block = "when.case." + word_from_int(temp_reg_counter)
                 temp_reg_counter += 1
@@ -3819,9 +4210,9 @@ task llvm_emit_stmt_when(eid: word) -> void {
                     pilot cmp_res = next_reg()
                     if target_type.starts_with("w") {
                         pilot word_cmp = next_reg()
-                        ir_call(word_cmp, "@freak_llvm_word_eq", target_reg + "|" + cmp_val + "|")
+                        ir_call_2(word_cmp, "@freak_llvm_word_eq", target_reg, cmp_val)
                         if llvm_word_expr_is_owned_temporary(c_expr) {
-                            ir_call_void("@freak_llvm_word_release_replaced", cmp_val + "|" + "0" + "|")
+                            ir_call_void_2("@freak_llvm_word_release_replaced", cmp_val, "0")
                         }
                         ir_icmp(cmp_res, "ne", word_cmp, "0")
                     } else if target_type.starts_with("n") or llvm_infer_expr_type(c_expr).starts_with("n") {
@@ -3834,32 +4225,30 @@ task llvm_emit_stmt_when(eid: word) -> void {
                     ir_cond_br(cmp_res, do_block, next_block)
                 }
                 ir_label(do_block)
-                pilot saved_case_names = llvm_var_names
-                pilot saved_case_types = llvm_var_types
-                pilot saved_case_map = llvm_var_reg_map
-                pilot saved_case_word_slots = llvm_word_local_slots
+                pilot saved_case_var_mark = llvm_lvar_count
+                pilot saved_case_reg_mark = llvm_lreg_count
+                pilot saved_case_word_slots = llvm_owned_slots_count
                 pilot saved_case_eventually = llvm_eventually_stack
                 llvm_emit_stmt(c_stmt)
                 if not eventually_stmt_leaves_scope(c_stmt) { llvm_emit_eventually_since(saved_case_eventually) }
                 llvm_eventually_stack = saved_case_eventually
                 llvm_emit_word_local_cleanup_since(saved_case_word_slots, "")
-                llvm_var_names = saved_case_names
-                llvm_var_types = saved_case_types
-                llvm_var_reg_map = saved_case_map
-                llvm_word_local_slots = saved_case_word_slots
+                llvm_lvar_restore_to(saved_case_var_mark)
+                llvm_lreg_restore_to(saved_case_reg_mark)
+                llvm_owned_slots_count = saved_case_word_slots
                 ir_br(l_end)
                 current_block = next_block
             }
-            cur_case = ""
-            if ci >= cases_len { case_fin = true }
-        } else { cur_case = cur_case + cc }
+            case_start = ci + 1
+            colon_pos = 0 - 1
+        }
         ci += 1
     }
     ir_label(current_block)
     ir_br(l_end)
     ir_label(l_end)
     llvm_emit_word_local_cleanup_since(saved_when_word_slots, "")
-    llvm_word_local_slots = saved_when_word_slots
+    llvm_owned_slots_count = saved_when_word_slots
 }
 
 -- ===================== TASK + PARAMS =================================
@@ -3893,11 +4282,7 @@ task llvm_allocate_params(p: word) -> void {
 }
 
 task llvm_emit_task(eid: word) -> void {
-    llvm_var_names = ""
-    llvm_var_types = ""
-    llvm_var_reg_map = ""
-    llvm_word_local_slots = ""
-    llvm_loop_word_cleanup_prefix = ""
+    llvm_local_tables_reset()
     llvm_eventually_stack = ""
     llvm_loop_eventually_prefix = ""
     pilot i = word_to_int(eid)
@@ -3923,7 +4308,7 @@ task llvm_emit_task(eid: word) -> void {
     if params_w.length() > 0 { llvm_allocate_params(params_w) }
     llvm_preallocate_result_slots(body_id_w)
     llvm_emit_block(body_id_w)
-    llvm_emit_word_local_cleanup_since("", "")
+    llvm_emit_word_local_cleanup_since(0, "")
     llvm_emit_current_word_param_cleanup("")
     if is_void { ir_ret_void() }
     else { ir_ret("0") }
@@ -4324,25 +4709,26 @@ task llvm_emit_runtime_decls() -> void {
     ir_declare("i64", "@freak_llvm_process_command_stdin_pending", 1)
     ir_declare("void", "@freak_llvm_process_command_close_stdin", 1)
 
-    llvm_declared_funcs = "|puts|printf|strlen|freak_llvm_word_from_int|freak_llvm_word_from_bool|freak_llvm_word_concat|freak_llvm_word_eq|freak_llvm_word_neq|freak_llvm_word_length|freak_llvm_word_byte_length|freak_llvm_word_share_or_clone|freak_llvm_word_release_assigned|freak_v3_array_equals|freak_v3_array_contains|freak_llvm_v3_array_join|freak_llvm_v3_word_split|freak_llvm_word_checksum|freak_llvm_word_byte_at|freak_llvm_word_code|freak_llvm_num_to_fixed|freak_llvm_word_snapshot_escape|freak_llvm_word_snapshot_unescape|freak_llvm_word_snapshot_line_count|freak_llvm_word_snapshot_line|freak_llvm_word_snapshot_field_count|freak_llvm_word_snapshot_field_raw|freak_llvm_word_char_at|freak_llvm_word_substring|freak_llvm_word_contains|freak_llvm_word_starts_with|freak_llvm_word_ends_with|freak_llvm_word_to_upper|freak_llvm_word_to_lower|freak_llvm_word_trim|freak_llvm_word_replace|freak_llvm_word_to_int|freak_llvm_say|freak_llvm_print_str|freak_llvm_print_int|freak_llvm_print_newline|freak_llvm_ask|freak_llvm_process_args_count|freak_llvm_process_arg|freak_llvm_process_exit|freak_llvm_process_exec|freak_llvm_process_exec_capture|freak_llvm_panic|freak_llvm_shape_alloc|freak_llvm_shape_get|freak_llvm_shape_set|freak_llvm_setup_args|freak_llvm_word_from_num|freak_llvm_print_num|freak_llvm_int_to_num|freak_llvm_num_to_int|freak_llvm_ui_create_window|freak_llvm_ui_destroy_window|freak_llvm_ui_poll_events|freak_llvm_ui_begin_frame|freak_llvm_ui_end_frame|freak_llvm_ui_event_kind|freak_llvm_ui_event_key|freak_llvm_ui_event_pressed|freak_llvm_ui_event_character|freak_llvm_ui_event_mouse_x|freak_llvm_ui_event_mouse_y|freak_llvm_ui_event_button|freak_llvm_ui_clear|freak_llvm_ui_fill_rect|freak_llvm_ui_stroke_rect|freak_llvm_ui_fill_circle|freak_llvm_ui_draw_line|freak_llvm_ui_draw_text|freak_llvm_ui_measure_text|freak_llvm_math_sqrt|freak_llvm_math_pow|freak_llvm_math_sin|freak_llvm_math_cos|freak_llvm_math_tan|freak_llvm_math_floor|freak_llvm_math_ceil|freak_llvm_parse_num|freak_llvm_word_parse_int|freak_llvm_word_parse_num|freak_parse_status|freak_parse_clear_status|freak_llvm_format_num|freak_llvm_array_new|freak_llvm_array_push|freak_llvm_array_get|freak_llvm_array_len|freak_llvm_array_set|freak_llvm_array_release|freak_llvm_word_compare|freak_llvm_tcp_connect|freak_llvm_tcp_send|freak_llvm_tcp_recv_all|freak_llvm_tcp_recv|freak_llvm_tcp_close|freak_llvm_time_now_ms|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_v3_array_extremum_by|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_word_repeated|freak_llvm_word_join|freak_llvm_word_join_owned|freak_llvm_word_append_owned|freak_llvm_word_builder_new|freak_llvm_word_builder_with_capacity|freak_llvm_word_builder_reserve|freak_llvm_word_builder_capacity|freak_llvm_word_builder_length|freak_llvm_word_builder_clear|freak_llvm_word_builder_append|freak_llvm_word_builder_append_char|freak_llvm_word_builder_append_int|freak_llvm_word_builder_finish|freak_llvm_word_builder_discard|freak_llvm_array_push_owned|freak_llvm_array_set_owned|freak_llvm_array_release_owned|freak_llvm_fs_list_dir|freak_llvm_fs_make_dir|freak_llvm_process_env|freak_llvm_process_set_env|freak_llvm_process_pid|freak_llvm_process_input|freak_llvm_time_monotonic_ns|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_byte_buffer_new|freak_llvm_byte_buffer_with_capacity|freak_llvm_byte_buffer_release|freak_llvm_byte_buffer_status|freak_llvm_byte_buffer_clear_status|freak_llvm_byte_buffer_reserve|freak_llvm_byte_buffer_capacity|freak_llvm_byte_buffer_length|freak_llvm_byte_buffer_position|freak_llvm_byte_buffer_remaining|freak_llvm_byte_buffer_clear|freak_llvm_byte_buffer_truncate|freak_llvm_byte_buffer_seek|freak_llvm_byte_buffer_write_byte|freak_llvm_byte_buffer_write_int|freak_llvm_byte_buffer_write_int_be|freak_llvm_byte_buffer_write_word|freak_llvm_byte_buffer_read_byte|freak_llvm_byte_buffer_read_int|freak_llvm_byte_buffer_read_int_be|freak_llvm_byte_buffer_read_word|freak_llvm_byte_buffer_slice|freak_llvm_byte_buffer_to_word|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_tcp_socket_connect|freak_llvm_tcp_socket_listen|freak_llvm_tcp_socket_accept|freak_llvm_tcp_socket_status|freak_llvm_tcp_socket_eof|freak_llvm_tcp_socket_local_port|freak_llvm_tcp_socket_send|freak_llvm_tcp_socket_send_all|freak_llvm_tcp_socket_receive|freak_llvm_tcp_socket_set_timeout|freak_llvm_tcp_socket_close|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_ui_set_clip|freak_llvm_ui_reset_clip|freak_llvm_ui_draw_pixels|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_oni_summon|freak_llvm_oni_resume|freak_llvm_oni_next_ready|freak_llvm_oni_suspend|freak_llvm_oni_suspend_for|freak_llvm_oni_wake|freak_llvm_oni_cancel|freak_llvm_oni_cancelled|freak_llvm_oni_timed_out|freak_llvm_oni_current|freak_llvm_oni_state|freak_llvm_oni_returned|freak_llvm_oni_release|freak_llvm_oni_curfew|freak_llvm_oni_stack_kib|freak_llvm_oni_live|freak_llvm_oni_waiting|freak_llvm_oni_ready_count|freak_llvm_oni_poll|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_word_snapshot_lines|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_fs_read_ticket|freak_llvm_fs_read_bytes_ticket|freak_llvm_fs_read_source_ticket|freak_llvm_fs_write_checked|freak_llvm_fs_write_bytes_checked|freak_llvm_fs_append_checked|freak_llvm_fs_rename_checked|freak_llvm_fs_rename_new_checked|freak_llvm_fs_mkdir_checked|freak_llvm_fs_remove_checked|freak_llvm_fs_rmdir_checked|freak_llvm_fs_exclusive_create|freak_llvm_fs_temp_dir|freak_llvm_fs_canonical_path|freak_llvm_fs_stat_checked|freak_llvm_fs_list_dir_checked|freak_llvm_fs_result_ok|freak_llvm_fs_result_word|freak_llvm_fs_result_error|freak_llvm_fs_result_bytes|freak_llvm_fs_result_kind|freak_llvm_fs_result_size|freak_llvm_fs_result_mode|freak_llvm_fs_result_modified_ms|freak_llvm_fs_result_count|freak_llvm_fs_result_entry|freak_llvm_fs_result_release|freak_llvm_fs_sha256_bytes|freak_llvm_process_command_poll|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_process_command_new|freak_llvm_process_command_arg|freak_llvm_process_command_cwd|freak_llvm_process_command_env|freak_llvm_process_command_unset_env|freak_llvm_process_command_spawn|freak_llvm_process_command_run|freak_llvm_process_command_spawn_inherit|freak_llvm_process_command_run_inherit|freak_llvm_process_command_wait|freak_llvm_process_command_status|freak_llvm_process_command_exit_code|freak_llvm_process_command_signal|freak_llvm_process_command_terminate|freak_llvm_process_command_release|freak_llvm_process_command_error|freak_llvm_process_command_stdout|freak_llvm_process_command_stderr|freak_llvm_process_command_stdout_bytes|freak_llvm_process_command_stderr_bytes|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_process_command_stdin_pipe|freak_llvm_process_command_write|freak_llvm_process_command_stdin_pending|freak_llvm_process_command_close_stdin|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_json_document_new|freak_llvm_json_document_parse|freak_llvm_json_document_parse_bytes|freak_llvm_json_document_ok|freak_llvm_json_document_error|freak_llvm_json_document_error_position|freak_llvm_json_document_root|freak_llvm_json_document_set_root|freak_llvm_json_document_release|freak_llvm_json_document_kind|freak_llvm_json_document_count|freak_llvm_json_document_array_get|freak_llvm_json_document_object_get|freak_llvm_json_document_object_get_bytes|freak_llvm_json_document_object_key_bytes|freak_llvm_json_document_bool_value|freak_llvm_json_document_number_text|freak_llvm_json_document_string_word|freak_llvm_json_document_string_bytes|freak_llvm_json_document_make_null|freak_llvm_json_document_make_bool|freak_llvm_json_document_make_number|freak_llvm_json_document_make_string|freak_llvm_json_document_make_string_bytes|freak_llvm_json_document_make_array|freak_llvm_json_document_make_object|freak_llvm_json_document_array_append|freak_llvm_json_document_object_insert|freak_llvm_json_document_object_insert_bytes|freak_llvm_json_document_serialize_word|freak_llvm_json_document_serialize_bytes|freak_llvm_time_sleep|freak_llvm_say_err|freak_llvm_io_write|freak_llvm_io_write_err|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_fs_open_dir_ticket|freak_llvm_fs_read_bytes_limit_ticket|freak_llvm_fs_read_relative_ticket|freak_llvm_fs_read_source_relative_ticket|freak_llvm_fs_read_relative_bytes_ticket|freak_llvm_fs_read_relative_bytes_limit_ticket|freak_llvm_fs_write_relative_bytes_checked|freak_llvm_fs_remove_temp_dir_checked|freak_llvm_fs_publish_temp_dir_checked|freak_llvm_fs_result_completed|freak_llvm_fs_lock_dir_ticket|freak_llvm_fs_private_dir_checked|freak_llvm_fs_lock_dir_new_ticket|freak_llvm_fs_abort_new_lock_checked|freak_llvm_fs_temp_dir_ticket|freak_llvm_fs_remove_relative_file_checked|freak_llvm_fs_mkdir_relative_checked|freak_llvm_fs_open_relative_dir_ticket|freak_llvm_fs_list_dir_ticket|freak_llvm_fs_result_missing|freak_llvm_fs_directory_path_ticket|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_fs_directory_identity_ticket|freak_llvm_fs_rename_relative_new_checked|freak_llvm_fs_rename_relative_new_from_workspace_checked|freak_llvm_fs_rename_relative_new_into_workspace_checked|freak_llvm_fs_set_mode_relative_checked|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_http_server_open|freak_llvm_http_server_bind|freak_llvm_http_server_status|freak_llvm_http_server_error|freak_llvm_http_server_local_port|freak_llvm_http_server_set_limits|freak_llvm_http_server_set_timeouts|freak_llvm_http_server_set_chunk_limits|freak_llvm_http_server_set_keep_alive|freak_llvm_http_server_set_max_connections|freak_llvm_http_server_set_workers|freak_llvm_http_server_worker_index|freak_llvm_http_server_stop|freak_llvm_http_server_close|freak_llvm_http_server_next_request|freak_llvm_http_server_request_status|freak_llvm_http_server_request_error|freak_llvm_http_server_request_method|freak_llvm_http_server_request_peer_ip|freak_llvm_http_server_request_peer_port|freak_llvm_http_server_request_target|freak_llvm_http_server_request_path|freak_llvm_http_server_request_query|freak_llvm_http_server_request_header_count|freak_llvm_http_server_request_header_name|freak_llvm_http_server_request_header_value|freak_llvm_http_server_request_header_value_bytes|freak_llvm_http_server_request_header_is_trailer|freak_llvm_http_server_request_header_find|freak_llvm_http_server_request_body|freak_llvm_http_server_response_status|freak_llvm_http_server_response_header|freak_llvm_http_server_send_bytes|freak_llvm_http_server_send_file|freak_llvm_http_server_send_text|freak_llvm_http_server_request_release|freak_llvm_http_server_live_servers|freak_llvm_http_server_live_requests|freak_llvm_http_server_live_sockets|freak_llvm_http_server_retained_bytes|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_process_executable_path|freak_llvm_process_platform_is_windows|freak_llvm_process_stdout_is_terminal|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_process_platform_name|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_llvm_fs_read_native|freak_llvm_fs_write_native|freak_llvm_fs_append_native|freak_llvm_fs_exists_native|freak_llvm_fs_delete_native|"
-    llvm_declared_funcs = llvm_declared_funcs + "freak_int_add_checked|freak_int_sub_checked|freak_int_mul_checked|freak_int_div_checked|freak_int_rem_checked|freak_int_neg_checked|freak_llvm_word_index_checked|"
+    llvm_decl_reset()
+    llvm_decl_add_list("|puts|printf|strlen|freak_llvm_word_from_int|freak_llvm_word_from_bool|freak_llvm_word_concat|freak_llvm_word_eq|freak_llvm_word_neq|freak_llvm_word_length|freak_llvm_word_byte_length|freak_llvm_word_share_or_clone|freak_llvm_word_release_assigned|freak_v3_array_equals|freak_v3_array_contains|freak_llvm_v3_array_join|freak_llvm_v3_word_split|freak_llvm_word_checksum|freak_llvm_word_byte_at|freak_llvm_word_code|freak_llvm_num_to_fixed|freak_llvm_word_snapshot_escape|freak_llvm_word_snapshot_unescape|freak_llvm_word_snapshot_line_count|freak_llvm_word_snapshot_line|freak_llvm_word_snapshot_field_count|freak_llvm_word_snapshot_field_raw|freak_llvm_word_char_at|freak_llvm_word_substring|freak_llvm_word_contains|freak_llvm_word_starts_with|freak_llvm_word_ends_with|freak_llvm_word_to_upper|freak_llvm_word_to_lower|freak_llvm_word_trim|freak_llvm_word_replace|freak_llvm_word_to_int|freak_llvm_say|freak_llvm_print_str|freak_llvm_print_int|freak_llvm_print_newline|freak_llvm_ask|freak_llvm_process_args_count|freak_llvm_process_arg|freak_llvm_process_exit|freak_llvm_process_exec|freak_llvm_process_exec_capture|freak_llvm_panic|freak_llvm_shape_alloc|freak_llvm_shape_get|freak_llvm_shape_set|freak_llvm_setup_args|freak_llvm_word_from_num|freak_llvm_print_num|freak_llvm_int_to_num|freak_llvm_num_to_int|freak_llvm_ui_create_window|freak_llvm_ui_destroy_window|freak_llvm_ui_poll_events|freak_llvm_ui_begin_frame|freak_llvm_ui_end_frame|freak_llvm_ui_event_kind|freak_llvm_ui_event_key|freak_llvm_ui_event_pressed|freak_llvm_ui_event_character|freak_llvm_ui_event_mouse_x|freak_llvm_ui_event_mouse_y|freak_llvm_ui_event_button|freak_llvm_ui_clear|freak_llvm_ui_fill_rect|freak_llvm_ui_stroke_rect|freak_llvm_ui_fill_circle|freak_llvm_ui_draw_line|freak_llvm_ui_draw_text|freak_llvm_ui_measure_text|freak_llvm_math_sqrt|freak_llvm_math_pow|freak_llvm_math_sin|freak_llvm_math_cos|freak_llvm_math_tan|freak_llvm_math_floor|freak_llvm_math_ceil|freak_llvm_parse_num|freak_llvm_word_parse_int|freak_llvm_word_parse_num|freak_parse_status|freak_parse_clear_status|freak_llvm_format_num|freak_llvm_array_new|freak_llvm_array_push|freak_llvm_array_get|freak_llvm_array_len|freak_llvm_array_set|freak_llvm_array_release|freak_llvm_word_compare|freak_llvm_tcp_connect|freak_llvm_tcp_send|freak_llvm_tcp_recv_all|freak_llvm_tcp_recv|freak_llvm_tcp_close|freak_llvm_time_now_ms|")
+    llvm_decl_add_list("freak_v3_array_extremum_by|")
+    llvm_decl_add_list("freak_llvm_word_repeated|freak_llvm_word_join|freak_llvm_word_join_owned|freak_llvm_word_append_owned|freak_llvm_word_builder_new|freak_llvm_word_builder_with_capacity|freak_llvm_word_builder_reserve|freak_llvm_word_builder_capacity|freak_llvm_word_builder_length|freak_llvm_word_builder_clear|freak_llvm_word_builder_append|freak_llvm_word_builder_append_char|freak_llvm_word_builder_append_int|freak_llvm_word_builder_finish|freak_llvm_word_builder_discard|freak_llvm_array_push_owned|freak_llvm_array_set_owned|freak_llvm_array_release_owned|freak_llvm_fs_list_dir|freak_llvm_fs_make_dir|freak_llvm_process_env|freak_llvm_process_set_env|freak_llvm_process_pid|freak_llvm_process_input|freak_llvm_time_monotonic_ns|")
+    llvm_decl_add_list("freak_llvm_byte_buffer_new|freak_llvm_byte_buffer_with_capacity|freak_llvm_byte_buffer_release|freak_llvm_byte_buffer_status|freak_llvm_byte_buffer_clear_status|freak_llvm_byte_buffer_reserve|freak_llvm_byte_buffer_capacity|freak_llvm_byte_buffer_length|freak_llvm_byte_buffer_position|freak_llvm_byte_buffer_remaining|freak_llvm_byte_buffer_clear|freak_llvm_byte_buffer_truncate|freak_llvm_byte_buffer_seek|freak_llvm_byte_buffer_write_byte|freak_llvm_byte_buffer_write_int|freak_llvm_byte_buffer_write_int_be|freak_llvm_byte_buffer_write_word|freak_llvm_byte_buffer_read_byte|freak_llvm_byte_buffer_read_int|freak_llvm_byte_buffer_read_int_be|freak_llvm_byte_buffer_read_word|freak_llvm_byte_buffer_slice|freak_llvm_byte_buffer_to_word|")
+    llvm_decl_add_list("freak_llvm_tcp_socket_connect|freak_llvm_tcp_socket_listen|freak_llvm_tcp_socket_accept|freak_llvm_tcp_socket_status|freak_llvm_tcp_socket_eof|freak_llvm_tcp_socket_local_port|freak_llvm_tcp_socket_send|freak_llvm_tcp_socket_send_all|freak_llvm_tcp_socket_receive|freak_llvm_tcp_socket_set_timeout|freak_llvm_tcp_socket_close|")
+    llvm_decl_add_list("freak_llvm_ui_set_clip|freak_llvm_ui_reset_clip|freak_llvm_ui_draw_pixels|")
+    llvm_decl_add_list("freak_llvm_oni_summon|freak_llvm_oni_resume|freak_llvm_oni_next_ready|freak_llvm_oni_suspend|freak_llvm_oni_suspend_for|freak_llvm_oni_wake|freak_llvm_oni_cancel|freak_llvm_oni_cancelled|freak_llvm_oni_timed_out|freak_llvm_oni_current|freak_llvm_oni_state|freak_llvm_oni_returned|freak_llvm_oni_release|freak_llvm_oni_curfew|freak_llvm_oni_stack_kib|freak_llvm_oni_live|freak_llvm_oni_waiting|freak_llvm_oni_ready_count|freak_llvm_oni_poll|")
+    llvm_decl_add_list("freak_llvm_word_snapshot_lines|")
+    llvm_decl_add_list("freak_llvm_fs_read_ticket|freak_llvm_fs_read_bytes_ticket|freak_llvm_fs_read_source_ticket|freak_llvm_fs_write_checked|freak_llvm_fs_write_bytes_checked|freak_llvm_fs_append_checked|freak_llvm_fs_rename_checked|freak_llvm_fs_rename_new_checked|freak_llvm_fs_mkdir_checked|freak_llvm_fs_remove_checked|freak_llvm_fs_rmdir_checked|freak_llvm_fs_exclusive_create|freak_llvm_fs_temp_dir|freak_llvm_fs_canonical_path|freak_llvm_fs_stat_checked|freak_llvm_fs_list_dir_checked|freak_llvm_fs_result_ok|freak_llvm_fs_result_word|freak_llvm_fs_result_error|freak_llvm_fs_result_bytes|freak_llvm_fs_result_kind|freak_llvm_fs_result_size|freak_llvm_fs_result_mode|freak_llvm_fs_result_modified_ms|freak_llvm_fs_result_count|freak_llvm_fs_result_entry|freak_llvm_fs_result_release|freak_llvm_fs_sha256_bytes|freak_llvm_process_command_poll|")
+    llvm_decl_add_list("freak_llvm_process_command_new|freak_llvm_process_command_arg|freak_llvm_process_command_cwd|freak_llvm_process_command_env|freak_llvm_process_command_unset_env|freak_llvm_process_command_spawn|freak_llvm_process_command_run|freak_llvm_process_command_spawn_inherit|freak_llvm_process_command_run_inherit|freak_llvm_process_command_wait|freak_llvm_process_command_status|freak_llvm_process_command_exit_code|freak_llvm_process_command_signal|freak_llvm_process_command_terminate|freak_llvm_process_command_release|freak_llvm_process_command_error|freak_llvm_process_command_stdout|freak_llvm_process_command_stderr|freak_llvm_process_command_stdout_bytes|freak_llvm_process_command_stderr_bytes|")
+    llvm_decl_add_list("freak_llvm_process_command_stdin_pipe|freak_llvm_process_command_write|freak_llvm_process_command_stdin_pending|freak_llvm_process_command_close_stdin|")
+    llvm_decl_add_list("freak_llvm_json_document_new|freak_llvm_json_document_parse|freak_llvm_json_document_parse_bytes|freak_llvm_json_document_ok|freak_llvm_json_document_error|freak_llvm_json_document_error_position|freak_llvm_json_document_root|freak_llvm_json_document_set_root|freak_llvm_json_document_release|freak_llvm_json_document_kind|freak_llvm_json_document_count|freak_llvm_json_document_array_get|freak_llvm_json_document_object_get|freak_llvm_json_document_object_get_bytes|freak_llvm_json_document_object_key_bytes|freak_llvm_json_document_bool_value|freak_llvm_json_document_number_text|freak_llvm_json_document_string_word|freak_llvm_json_document_string_bytes|freak_llvm_json_document_make_null|freak_llvm_json_document_make_bool|freak_llvm_json_document_make_number|freak_llvm_json_document_make_string|freak_llvm_json_document_make_string_bytes|freak_llvm_json_document_make_array|freak_llvm_json_document_make_object|freak_llvm_json_document_array_append|freak_llvm_json_document_object_insert|freak_llvm_json_document_object_insert_bytes|freak_llvm_json_document_serialize_word|freak_llvm_json_document_serialize_bytes|freak_llvm_time_sleep|freak_llvm_say_err|freak_llvm_io_write|freak_llvm_io_write_err|")
+    llvm_decl_add_list("freak_llvm_fs_open_dir_ticket|freak_llvm_fs_read_bytes_limit_ticket|freak_llvm_fs_read_relative_ticket|freak_llvm_fs_read_source_relative_ticket|freak_llvm_fs_read_relative_bytes_ticket|freak_llvm_fs_read_relative_bytes_limit_ticket|freak_llvm_fs_write_relative_bytes_checked|freak_llvm_fs_remove_temp_dir_checked|freak_llvm_fs_publish_temp_dir_checked|freak_llvm_fs_result_completed|freak_llvm_fs_lock_dir_ticket|freak_llvm_fs_private_dir_checked|freak_llvm_fs_lock_dir_new_ticket|freak_llvm_fs_abort_new_lock_checked|freak_llvm_fs_temp_dir_ticket|freak_llvm_fs_remove_relative_file_checked|freak_llvm_fs_mkdir_relative_checked|freak_llvm_fs_open_relative_dir_ticket|freak_llvm_fs_list_dir_ticket|freak_llvm_fs_result_missing|freak_llvm_fs_directory_path_ticket|")
+    llvm_decl_add_list("freak_llvm_fs_directory_identity_ticket|freak_llvm_fs_rename_relative_new_checked|freak_llvm_fs_rename_relative_new_from_workspace_checked|freak_llvm_fs_rename_relative_new_into_workspace_checked|freak_llvm_fs_set_mode_relative_checked|")
+    llvm_decl_add_list("freak_llvm_http_server_open|freak_llvm_http_server_bind|freak_llvm_http_server_status|freak_llvm_http_server_error|freak_llvm_http_server_local_port|freak_llvm_http_server_set_limits|freak_llvm_http_server_set_timeouts|freak_llvm_http_server_set_chunk_limits|freak_llvm_http_server_set_keep_alive|freak_llvm_http_server_set_max_connections|freak_llvm_http_server_set_workers|freak_llvm_http_server_worker_index|freak_llvm_http_server_stop|freak_llvm_http_server_close|freak_llvm_http_server_next_request|freak_llvm_http_server_request_status|freak_llvm_http_server_request_error|freak_llvm_http_server_request_method|freak_llvm_http_server_request_peer_ip|freak_llvm_http_server_request_peer_port|freak_llvm_http_server_request_target|freak_llvm_http_server_request_path|freak_llvm_http_server_request_query|freak_llvm_http_server_request_header_count|freak_llvm_http_server_request_header_name|freak_llvm_http_server_request_header_value|freak_llvm_http_server_request_header_value_bytes|freak_llvm_http_server_request_header_is_trailer|freak_llvm_http_server_request_header_find|freak_llvm_http_server_request_body|freak_llvm_http_server_response_status|freak_llvm_http_server_response_header|freak_llvm_http_server_send_bytes|freak_llvm_http_server_send_file|freak_llvm_http_server_send_text|freak_llvm_http_server_request_release|freak_llvm_http_server_live_servers|freak_llvm_http_server_live_requests|freak_llvm_http_server_live_sockets|freak_llvm_http_server_retained_bytes|")
+    llvm_decl_add_list("freak_llvm_process_executable_path|freak_llvm_process_platform_is_windows|freak_llvm_process_stdout_is_terminal|")
+    llvm_decl_add_list("freak_llvm_process_platform_name|")
+    llvm_decl_add_list("freak_llvm_fs_read_native|freak_llvm_fs_write_native|freak_llvm_fs_append_native|freak_llvm_fs_exists_native|freak_llvm_fs_delete_native|")
+    llvm_decl_add_list("freak_int_add_checked|freak_int_sub_checked|freak_int_mul_checked|freak_int_div_checked|freak_int_rem_checked|freak_int_neg_checked|freak_llvm_word_index_checked|")
     llvm_register_ffi_builtin_decls()
 }
 
@@ -4510,6 +4896,15 @@ task emit_llvm_program() -> bool {
     llvm_emit_line("")
 
     pilot top_count = array_len(ast_top_stmts)
+    if llvm_eventually_scopes != 0 {
+        pilot ev_i = 0
+        repeat array_len(llvm_eventually_scopes) times {
+            llvm_scope_release_snapshot(word_to_int(array_get(llvm_eventually_scopes, ev_i)))
+            ev_i += 1
+        }
+        array_release(llvm_eventually_scopes)
+        llvm_eventually_scopes = 0
+    }
 
     -- Normalize each checked return once. Resolving a nominal return type
     -- may scan the shape table, so keep that work out of call-site lowering.
@@ -4531,18 +4926,14 @@ task emit_llvm_program() -> bool {
     }
 
     -- Emit global variable declarations
-    llvm_global_names = ""
-    llvm_global_type_names = ""
-    llvm_global_types = ""
-    llvm_var_names = ""
-    llvm_var_types = ""
+    llvm_global_reset(top_count)
+    llvm_local_tables_init()
     pilot glob_i = 0
     repeat top_count times {
         pilot gid: word = array_get(ast_top_stmts, glob_i)
         pilot gk: word = array_get(ast_stmt_kinds, word_to_int(gid))
         if gk == STMT_PILOT {
             pilot gn: word = array_get(ast_stmt_names, word_to_int(gid))
-            llvm_global_names = llvm_global_names + "|" + gn + "|"
             pilot gextra: word = array_get(ast_stmt_extras, word_to_int(gid))
             pilot gtype = ""
             if gextra != "" { gtype = llvm_type_code(gextra) }
@@ -4550,8 +4941,7 @@ task emit_llvm_program() -> bool {
                 pilot gexpr: word = array_get(ast_stmt_exprs, word_to_int(gid))
                 gtype = llvm_infer_expr_type(gexpr)
             }
-            llvm_global_type_names = llvm_global_type_names + gn + "|"
-            llvm_global_types = llvm_global_types + gtype + "|"
+            llvm_register_global(gn, gtype)
             ir_global(gn)
         }
         glob_i += 1
@@ -4631,12 +5021,8 @@ task emit_llvm_program() -> bool {
     -- wrappers use the checker-reserved __freak_ namespace so source externs
     -- such as freak_init_globals cannot collide with generated definitions.
     if has_main_task {
-        llvm_var_names = ""
-        llvm_var_types = ""
-        llvm_var_reg_map = ""
-        llvm_word_local_slots = ""
+        llvm_local_tables_reset()
         llvm_current_word_params = ""
-        llvm_loop_word_cleanup_prefix = ""
         llvm_eventually_stack = ""
         llvm_loop_eventually_prefix = ""
         llvm_cur_func_is_void = true
@@ -4673,12 +5059,8 @@ task emit_llvm_program() -> bool {
 
     -- Emit the reserved top-level wrapper (only if no user main).
     if not has_main_task {
-        llvm_var_names = ""
-        llvm_var_types = ""
-        llvm_var_reg_map = ""
-        llvm_word_local_slots = ""
+        llvm_local_tables_reset()
         llvm_current_word_params = ""
-        llvm_loop_word_cleanup_prefix = ""
         llvm_eventually_stack = ""
         llvm_loop_eventually_prefix = ""
         llvm_cur_func_is_void = true
@@ -4743,7 +5125,7 @@ task emit_llvm_program() -> bool {
             if llvm_get_var_type(cleanup_name).starts_with("w") {
                 pilot cleanup_value = next_reg()
                 ir_load(cleanup_value, "@g_" + cleanup_name)
-                ir_call_void("@freak_llvm_word_release_replaced", cleanup_value + "|" + "0" + "|")
+                ir_call_void_2("@freak_llvm_word_release_replaced", cleanup_value, "0")
                 ir_store("0", "@g_" + cleanup_name)
             }
         }
@@ -4769,6 +5151,7 @@ task emit_llvm_program() -> bool {
         string_literals_builder = 0
     }
     llvm_dbg_write_definitions()
+    llvm_int_fail_reset()
     if writes_text { give back emit_finish() }
     give back true
 }

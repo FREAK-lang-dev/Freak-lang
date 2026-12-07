@@ -539,26 +539,81 @@ int64_t freak_ib2_global(freak_word name) {
     return 1;
 }
 
+/* Small stack-buffer thresholds for IRBuilder bridge hot paths:
+ * - IB2_STACK_BYTES (512): covers >99% of string literals and call argument lists
+ *   without heap allocation; larger payloads spill cleanly to malloc/free.
+ * - IB2_STACK_ARGS (16): covers typical call arities on stack.
+ * - IB2_STACK_PARAMS (64): covers LLVM function parameter type queries on stack. */
+#define IB2_STACK_BYTES 512u
+#define IB2_STACK_ARGS 16u
+#define IB2_STACK_PARAMS 64u
+
+static inline int ib2_hex_nibble(unsigned char c) {
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'a' && c <= 'f') return (int)(c - 'a' + 10);
+    if (c >= 'A' && c <= 'F') return (int)(c - 'A' + 10);
+    return -1;
+}
+
 /* `text` is the body of an LLVM c"..." literal: \HH escapes, otherwise raw. */
 int64_t freak_ib2_string(freak_word name, freak_word text) {
     if (ib2_failed()) return 0;
     const char *bare = ib2_bare(ib2_cstr(name));
     const unsigned char *src = (const unsigned char *)text.data;
     size_t n = text.length;
-    char *bytes = malloc(n + 1);
+    char stack_buf[IB2_STACK_BYTES];
+    char *bytes = n < sizeof(stack_buf) ? stack_buf : malloc(n + 1);
     if (!bytes) { fprintf(stderr, "freak: out of memory in IRBuilder bridge\n"); exit(70); }
     size_t out = 0;
     for (size_t i = 0; i < n; i++) {
         if (src[i] == '\\' && i + 2 < n) {
-            char hex[3] = { (char)src[i + 1], (char)src[i + 2], 0 };
-            char *end = NULL;
-            long v = strtol(hex, &end, 16);
-            if (end == hex + 2) { bytes[out++] = (char)v; i += 2; continue; }
+            int hi = ib2_hex_nibble(src[i + 1]);
+            int lo = ib2_hex_nibble(src[i + 2]);
+            if (hi >= 0 && lo >= 0) { bytes[out++] = (char)((hi << 4) | lo); i += 2; continue; }
         }
         bytes[out++] = (char)src[i];
     }
     ib2_private_string(bare, bytes, out, 1);
-    free(bytes);
+    if (bytes != stack_buf) free(bytes);
+    return 1;
+}
+
+/* Raw unescaped UTF-8 bytes directly from FREAK without c"..." escaping. */
+int64_t freak_ib2_string_raw(freak_word name, freak_word raw) {
+    if (ib2_failed()) return 0;
+    const char *bare = ib2_bare(ib2_cstr(name));
+    ib2_private_string(bare, raw.data ? raw.data : "", raw.length, 1);
+    return 1;
+}
+
+/* FREAK lexer string literal value (\xHH escapes, all other bytes literal). */
+int64_t freak_ib2_string_lit(freak_word name, freak_word val) {
+    if (ib2_failed()) return 0;
+    const char *bare = ib2_bare(ib2_cstr(name));
+    const unsigned char *src = (const unsigned char *)val.data;
+    size_t n = val.length;
+    if (n == 0 || !memchr(src, '\\', n)) {
+        ib2_private_string(bare, val.data ? val.data : "", n, 1);
+        return 1;
+    }
+    char stack_buf[IB2_STACK_BYTES];
+    char *bytes = n < sizeof(stack_buf) ? stack_buf : malloc(n + 1);
+    if (!bytes) { fprintf(stderr, "freak: out of memory in IRBuilder bridge\n"); exit(70); }
+    size_t out = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (src[i] == '\\' && i + 3 < n && src[i + 1] == 'x') {
+            int hi = ib2_hex_nibble(src[i + 2]);
+            int lo = ib2_hex_nibble(src[i + 3]);
+            if (hi >= 0 && lo >= 0) {
+                bytes[out++] = (char)((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        bytes[out++] = (char)src[i];
+    }
+    ib2_private_string(bare, bytes, out, 1);
+    if (bytes != stack_buf) free(bytes);
     return 1;
 }
 
@@ -676,42 +731,31 @@ static void ib2_before_instruction(void) {
     if (ib2.di_scope && !LLVMGetCurrentDebugLocation2(ib2.builder)) ib2_apply_line();
 }
 
-int64_t freak_ib2_call(freak_word dest, freak_word callee, freak_word arguments, int64_t returns_void) {
-    if (!ib2_ready()) return 0;
-    ib2_before_instruction();
-    const char *name = ib2_cstr(callee);
-    const char *list = ib2_cstr(arguments);
-    char *copy = strdup(list);
-    if (!copy) { fprintf(stderr, "freak: out of memory in IRBuilder bridge\n"); exit(70); }
-    size_t count = 0;
-    for (const char *c = copy; *c; c++) if (*c == '|') count++;
-    LLVMValueRef stack_args[16];
-    LLVMValueRef *args = count > 16 ? malloc(sizeof(LLVMValueRef) * count) : stack_args;
+static int64_t ib2_do_call_strs(const char *result, const char *name,
+                                const char **arg_strs, size_t count, int returns_void) {
+    LLVMValueRef stack_args[IB2_STACK_ARGS];
+    LLVMValueRef *args = count > IB2_STACK_ARGS ? malloc(sizeof(LLVMValueRef) * count) : stack_args;
+    if (!args) { fprintf(stderr, "freak: out of memory in IRBuilder bridge\n"); exit(70); }
     LLVMValueRef fn = ib2_global_value(name);
     LLVMTypeRef type;
     if (fn) {
         type = LLVMGlobalGetValueType(fn);
     } else {
-        type = ib2_i64_function_type((int)returns_void, (int64_t)count);
+        type = ib2_i64_function_type(returns_void, (int64_t)count);
         fn = LLVMAddFunction(ib2.module, ib2_bare(name), type);
     }
     unsigned declared = LLVMCountParamTypes(type);
-    LLVMTypeRef param_types[64];
-    LLVMTypeRef *ptypes = declared > 64 ? malloc(sizeof(LLVMTypeRef) * declared) : param_types;
+    LLVMTypeRef param_types[IB2_STACK_PARAMS];
+    LLVMTypeRef *ptypes = declared > IB2_STACK_PARAMS ? malloc(sizeof(LLVMTypeRef) * declared) : param_types;
+    if (!ptypes) { fprintf(stderr, "freak: out of memory in IRBuilder bridge\n"); exit(70); }
     LLVMGetParamTypes(type, ptypes);
-    size_t index = 0;
-    char *start = copy;
-    for (char *c = copy; *c; c++) {
-        if (*c != '|') continue;
-        *c = '\0';
+    for (size_t index = 0; index < count; index++) {
         LLVMTypeRef want = index < declared ? ptypes[index] : ib2.i64;
-        args[index++] = ib2_value(start, want);
-        start = c + 1;
+        args[index] = ib2_value(arg_strs[index], want);
     }
     if (!LLVMIsFunctionVarArg(type) && declared != count) {
         ib2_fail("IRBuilder: call to %s passes %zu arguments, it takes %u", name, count, declared);
     }
-    const char *result = ib2_cstr(dest);
     if (!ib2_failed()) {
         int is_void = LLVMGetReturnType(type) == ib2.void_type;
         LLVMValueRef call = LLVMBuildCall2(ib2.builder, type, fn, args, (unsigned)count,
@@ -721,8 +765,67 @@ int64_t freak_ib2_call(freak_word dest, freak_word callee, freak_word arguments,
     }
     if (args != stack_args) free(args);
     if (ptypes != param_types) free(ptypes);
-    free(copy);
     return ib2_failed() ? 0 : 1;
+}
+
+int64_t freak_ib2_call(freak_word dest, freak_word callee, freak_word arguments, int64_t returns_void) {
+    if (!ib2_ready()) return 0;
+    ib2_before_instruction();
+    const char *name = ib2_cstr(callee);
+    const char *result = ib2_cstr(dest);
+    size_t len = arguments.length;
+    if (len == 0) {
+        return ib2_do_call_strs(result, name, NULL, 0, (int)returns_void);
+    }
+    char stack_copy[IB2_STACK_BYTES];
+    char *copy = len < sizeof(stack_copy) ? stack_copy : malloc(len + 1);
+    if (!copy) { fprintf(stderr, "freak: out of memory in IRBuilder bridge\n"); exit(70); }
+    memcpy(copy, arguments.data, len);
+    copy[len] = '\0';
+    const char *stack_ptrs[IB2_STACK_ARGS];
+    size_t count = 0;
+    for (size_t i = 0; i < len; i++) if (copy[i] == '|') count++;
+    const char **ptrs = count > IB2_STACK_ARGS ? malloc(sizeof(const char *) * count) : stack_ptrs;
+    if (!ptrs) { fprintf(stderr, "freak: out of memory in IRBuilder bridge\n"); exit(70); }
+    size_t idx = 0;
+    char *start = copy;
+    for (size_t i = 0; i < len; i++) {
+        if (copy[i] != '|') continue;
+        copy[i] = '\0';
+        ptrs[idx++] = start;
+        start = copy + i + 1;
+    }
+    int64_t rc = ib2_do_call_strs(result, name, ptrs, idx, (int)returns_void);
+    if (ptrs != stack_ptrs) free(ptrs);
+    if (copy != stack_copy) free(copy);
+    return rc;
+}
+
+int64_t freak_ib2_call1(freak_word dest, freak_word callee, freak_word a0, int64_t returns_void) {
+    if (!ib2_ready()) return 0;
+    ib2_before_instruction();
+    const char *result = ib2_cstr(dest);
+    const char *name = ib2_cstr(callee);
+    const char *ptrs[1] = { ib2_cstr(a0) };
+    return ib2_do_call_strs(result, name, ptrs, 1, (int)returns_void);
+}
+
+int64_t freak_ib2_call2(freak_word dest, freak_word callee, freak_word a0, freak_word a1, int64_t returns_void) {
+    if (!ib2_ready()) return 0;
+    ib2_before_instruction();
+    const char *result = ib2_cstr(dest);
+    const char *name = ib2_cstr(callee);
+    const char *ptrs[2] = { ib2_cstr(a0), ib2_cstr(a1) };
+    return ib2_do_call_strs(result, name, ptrs, 2, (int)returns_void);
+}
+
+int64_t freak_ib2_call3(freak_word dest, freak_word callee, freak_word a0, freak_word a1, freak_word a2, int64_t returns_void) {
+    if (!ib2_ready()) return 0;
+    ib2_before_instruction();
+    const char *result = ib2_cstr(dest);
+    const char *name = ib2_cstr(callee);
+    const char *ptrs[3] = { ib2_cstr(a0), ib2_cstr(a1), ib2_cstr(a2) };
+    return ib2_do_call_strs(result, name, ptrs, 3, (int)returns_void);
 }
 
 int64_t freak_ib2_load(freak_word dest, freak_word pointer) {
