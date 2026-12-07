@@ -409,6 +409,9 @@ def run_internal_child(freak: Path, expected_poison: Path) -> int:
     else:
         raise AssertionError("isolation child ran from inside the repository")
     env["NO_COLOR"] = "1"
+    # The corpus reads the generated .ll and checks preserved markers in it;
+    # IRBuilder builds only write that text when asked.
+    env["FREAK_IRBUILDER_SHADOW"] = "1"
     corpus = Path(__file__).resolve().parent / "v3_legacy" / "golden"
     with tempfile.TemporaryDirectory(prefix="freak-v3-golden-child-") as temporary:
         run_corpus(
