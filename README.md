@@ -577,9 +577,11 @@ What the compiler, linker and runtime-context probes prove is kept between
 runs in the same cache, keyed by the tool environment, the working folder and
 the resolved `clang`. A later `run` re-checks the type, size, modified time and
 change time (ctime) of every file the proof read, the folders holding them, the
-`PATH` folders it searched, the `LD_LIBRARY_PATH` folders and loader cache, and
-the paths in earlier header search folders where a header it used could have
-been found instead. It proves everything again on any change, after a day, or
+`PATH` folders it searched, the `LD_LIBRARY_PATH` folders and loader cache,
+every header search folder (and each subfolder on the way to a header it used,
+so a header that appears later is seen), and the paths in earlier search
+folders where a header it used could have been found instead. A folder or file
+reached through a link is checked at both ends. It proves everything again on any change, after a day, or
 when a file's modified or change time is less than 2 seconds old. A rewrite
 that restores the old modified time still moves the change time, so it is
 seen; facts aren't kept on platforms that can't report a change time. Set
