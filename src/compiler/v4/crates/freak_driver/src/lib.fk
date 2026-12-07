@@ -1249,6 +1249,15 @@ task v4_module_graph_normalize(path: word) -> word {
     give back out
 }
 
+task v4_module_graph_alias_taken(scope_alias: word) -> bool {
+    pilot other = 0
+    repeat until other >= v4_package_count() {
+        if v4_package_alias(other) == scope_alias { give back true }
+        other += 1
+    }
+    give back false
+}
+
 -- Load the unit rooted at `root` once; "" alias is the entry's project.
 -- Aliases are local to each manifest, so a second package under an alias
 -- another package already holds gets the unit number appended: modules
@@ -1257,11 +1266,14 @@ task v4_module_graph_unit_for(unit_alias: word, given_root: word) -> int {
     pilot root = v4_module_graph_normalize(given_root)
     pilot existing = v4_package_find_root(root)
     if existing >= 0 { give back existing }
+    -- Manifest aliases are local, but the alias scopes the package's
+    -- modules: try suffixes until no loaded package holds the candidate
+    -- (a package may itself be called `shared_3`).
     pilot scope_alias = unit_alias
-    pilot other = 0
-    repeat until unit_alias == "" or other >= v4_package_count() {
-        if v4_package_alias(other) == scope_alias { scope_alias = unit_alias + "_" + word_from_int(v4_package_count()) }
-        other += 1
+    pilot suffix = v4_package_count()
+    repeat until unit_alias == "" or not v4_module_graph_alias_taken(scope_alias) {
+        scope_alias = unit_alias + "_" + word_from_int(suffix)
+        suffix += 1
     }
     pilot unit = v4_package_add(scope_alias, root)
     if v4_module_graph_read(root + "/hangar.toml") {
