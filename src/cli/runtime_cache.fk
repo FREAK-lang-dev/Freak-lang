@@ -139,8 +139,11 @@ task cli_runtime_cache_hash_file(path: word, hash_tool: word, use_shasum: bool) 
     pilot stamp = cli_runtime_cache_stamp(path)
     pilot known = cli_runtime_cache_memo_get(path, stamp)
     if known != "" { give back known }
+    -- settled when the stamp was taken, not once hashing has used up the
+    -- guard: a same-stamp rewrite inside that window would keep old bytes
+    pilot settled = cli_runtime_cache_stamp_settled(stamp)
     pilot digest = cli_runtime_cache_hash_file_fresh(path, hash_tool, use_shasum)
-    cli_runtime_cache_memo_put(path, stamp, digest)
+    if settled { cli_runtime_cache_memo_put(path, stamp, digest) }
     give back digest
 }
 
@@ -292,7 +295,8 @@ task cli_runtime_cache_linux_batch(logical: int, canonical: int, hash_tool: word
     index = 0
     repeat until index >= array_len(canonical) {
         pilot stamp = cli_runtime_cache_stamp(array_get(canonical, index))
-        array_push(stamps, stamp)
+        -- "" memoizes nothing: only a stamp settled before hashing counts
+        if cli_runtime_cache_stamp_settled(stamp) { array_push(stamps, stamp) } else { array_push(stamps, "") }
         pilot known = cli_runtime_cache_memo_get(array_get(canonical, index), stamp)
         if known == "" { all_known = false }
         reused = reused + cli_runtime_cache_field(array_get(canonical, index)) + cli_runtime_cache_field(known)
