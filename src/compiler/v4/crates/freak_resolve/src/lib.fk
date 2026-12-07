@@ -858,8 +858,10 @@ task v4_resolve_std_leaf(import_path: word) -> word {
     give back v4_slice(import_path, 5, import_path.length())
 }
 
--- Does module `importer` bring `name` of module `owner` into scope?
-task v4_resolve_module_imports_name(hir_id: int, importer: int, owner: int, name: word) -> bool {
+-- Does module `importer` bring `name` of module `owner` into scope? A glob
+-- brings in only items another module may name (`public`); an explicit
+-- selection of a private item is refused where it is selected.
+task v4_resolve_module_imports_name(hir_id: int, importer: int, owner: int, name: word, public: bool) -> bool {
     pilot item_idx = 0
     pilot item_count = v4_hir_item_count(hir_id)
     repeat until item_idx >= item_count {
@@ -870,7 +872,7 @@ task v4_resolve_module_imports_name(hir_id: int, importer: int, owner: int, name
             }
             if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_target(v4_span_start(span)) == owner {
                 pilot import_path = v4_hir_import_path(hir_id, item_idx)
-                if v4_resolve_import_is_glob(import_path) { give back true }
+                if v4_resolve_import_is_glob(import_path) and public { give back true }
                 if v4_resolve_import_brace(import_path) >= 0 {
                     pilot entries = v4_resolve_import_selections(import_path)
                     pilot found = false
@@ -959,9 +961,10 @@ task v4_resolve_check_module_references(resolve_id: int, hir_id: int) -> void {
                         pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
                         pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
                         pilot collided = v4_resolve_module_collisions.contains("\n" + name + "\n")
-                        if before != "." and before != "::" and after != ":" and not collided and not v4_resolve_module_imports_name(hir_id, module_id, owner, name) {
+                        pilot public: bool = v4_resolve_module_item_public(hir_id, owner, hir_item)
+                        if before != "." and before != "::" and after != ":" and not collided and not v4_resolve_module_imports_name(hir_id, module_id, owner, name, public) {
                             pilot help = "'" + name + "' belongs to " + v4_module_display(owner) + "; import it there with use, or rename a local of that name"
-                            if not v4_resolve_module_item_public(hir_id, owner, hir_item) {
+                            if not public {
                                 help = "'" + name + "' is private to " + v4_module_display(owner) + "; mark it launch and import it, or rename a local of that name"
                             }
                             v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "name of another module is not imported", help))
