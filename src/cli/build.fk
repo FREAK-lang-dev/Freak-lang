@@ -998,14 +998,45 @@ task cli_normalize_cmd_override(cmd: word) -> word {
     give back cmd
 }
 
+-- Commands whose --version already worked in this process, and what that
+-- printed ("" if it wasn't clean text).
+pilot mut cli_clang_works_seen: List<word> = []
+pilot mut cli_clang_works_output: List<word> = []
+
+-- The --version output a working executable printed earlier in this process.
+task cli_clang_works_known_output(executable: word) -> word {
+    pilot mut seen = 0
+    repeat until seen >= cli_clang_works_seen.length() {
+        if cli_clang_works_seen[seen] == executable { give back cli_clang_works_output[seen] }
+        seen += 1
+    }
+    give back ""
+}
+
 task cli_clang_executable_works(executable: word) -> bool {
     if executable == "" { give back false }
+    pilot mut seen = 0
+    repeat until seen >= cli_clang_works_seen.length() {
+        if cli_clang_works_seen[seen] == executable { give back true }
+        seen += 1
+    }
     pilot command = process::command_new(executable)
     process::command_arg(command, "--version")
     pilot state = cli_view_run_command(command, "clang probe", 10000, 65536, 65536)
     pilot works = false
+    pilot mut output = ""
     if state == 2 { works = process::command_exit_code(command) == 0 }
+    if works {
+        pilot bytes: ByteBuffer = process::command_stdout_bytes(command)
+        output = bytes.to_word()
+        if bytes.status() != 0 { output = "" }
+        bytes.release()
+    }
     process::command_release(command)
+    if works {
+        cli_clang_works_seen.push(executable)
+        cli_clang_works_output.push(output)
+    }
     give back works
 }
 
@@ -1100,6 +1131,9 @@ task cli_clang_classify(executable: word) -> word {
         cli_clang_problem_kind = "override-missing"
         give back ""
     }
+    -- clang discovery may have just run this very probe
+    pilot known = cli_clang_works_known_output(executable)
+    if known != "" { give back cli_clang_classify_version(known) }
     pilot command = process::command_new(executable)
     process::command_arg(command, "--version")
     pilot state = process::command_run(command, 10000, 65536, 65536)
@@ -1132,6 +1166,10 @@ task cli_clang_classify(executable: word) -> word {
         cli_clang_problem_detail = "'--version' printed bytes that are not NUL-free UTF-8"
         give back ""
     }
+    give back cli_clang_classify_version(output)
+}
+
+task cli_clang_classify_version(output: word) -> word {
     pilot version = cli_first_line(output).trim()
     if cli_doctor_clang_version_major(version) == 0 {
         cli_clang_problem_kind = "malformed"
@@ -1266,11 +1304,17 @@ task cli_clang_command_works(clang_cmd: word) -> bool {
     give back false
 }
 
+-- uname -s answer for this process: "" until a probe succeeds.
+pilot mut cli_uname_system = ""
+
 task cli_is_macos() -> bool {
     if cli_is_windows() { give back false }
-    pilot command = process::command_new("uname")
-    process::command_arg(command, "-s")
-    give back cli_first_line(cli_tool_capture(command, false)) == "Darwin"
+    if cli_uname_system == "" {
+        pilot command = process::command_new("uname")
+        process::command_arg(command, "-s")
+        cli_uname_system = cli_first_line(cli_tool_capture(command, false))
+    }
+    give back cli_uname_system == "Darwin"
 }
 
 task cli_lto_clang_flags(lto: word) -> word {
