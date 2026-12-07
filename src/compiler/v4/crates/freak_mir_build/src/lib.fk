@@ -9866,13 +9866,22 @@ task v4_mir_tokens_write_name(stream_id: int, start: int, end_token: int, name: 
     pilot prev = ""
     pilot prev2 = ""
     pilot idx = start
+    -- Brace depth of the scan, and the depth of the block where a local of
+    -- the same name shadows the global (-1: no shadow). The shadow ends when
+    -- that block closes, and later writes name the global again.
+    pilot brace_depth = 0
+    pilot shadow_depth = 0 - 1
     repeat until idx >= end_token {
         if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
             pilot text = v4_lex_token_syntax_value(stream_id, idx)
-            if text == name and prev != "." and prev != "::" {
-                -- A local declared with the same name shadows the global from
-                -- here on; the scan is not scope-aware, so it stops there.
-                if prev == "pilot" or (prev == "mut" and prev2 == "pilot") { give back false }
+            if text == "{" { brace_depth += 1 }
+            if text == "}" or text == "done" {
+                brace_depth = brace_depth - 1
+                if shadow_depth >= 0 and brace_depth < shadow_depth { shadow_depth = 0 - 1 }
+            }
+            pilot declares = prev == "pilot" or (prev == "mut" and prev2 == "pilot")
+            if text == name and prev != "." and prev != "::" and shadow_depth < 0 and declares { shadow_depth = brace_depth }
+            if text == name and prev != "." and prev != "::" and shadow_depth < 0 and not declares {
                 if prev == "mut" and prev2 == "lend" { give back true }
                 pilot depth = 0
                 pilot scan = v4_mir_skip_trivia(stream_id, idx + 1)
