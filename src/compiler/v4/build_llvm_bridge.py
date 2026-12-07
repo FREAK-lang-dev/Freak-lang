@@ -160,13 +160,35 @@ def llvm_config(root: Path, *arguments: str) -> list[str]:
     return result.stdout.split()
 
 
+# The macOS release libraries also want zstd, which LLVM only uses for
+# compressed debug sections and profiles; the bridge never asks for either.
+# Link the same "unavailable" entry points the V3.5 IRBuilder CLI links
+# (tools/irbuilder_cli.py) instead of depending on a zstd install.
+ZSTD_STUBS = checks.ROOT / "src" / "compiler" / "v3" / "llvm_builder" / "zstd_unavailable.c"
+
+
+def zstd_stub_object() -> Path:
+    out = checks.RUNTIME_BUILD_ROOT / "llvm_bridge_zstd_unavailable.o"
+    if out.exists() and out.stat().st_mtime >= ZSTD_STUBS.stat().st_mtime:
+        return out
+    clang = shutil.which("clang")
+    if clang is None:
+        raise RuntimeError("clang is required")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    built = subprocess.run([clang, "-c", "-O2", "-w", str(ZSTD_STUBS), "-o", str(out)],
+                           capture_output=True, text=True, check=False)
+    if built.returncode != 0:
+        raise RuntimeError(f"the zstd stubs did not compile:\n{built.stderr}")
+    return out
+
+
 def system_libraries(root: Path) -> list[str]:
     """What LLVM's static libraries need from the system, by host."""
     if sys.platform == "darwin":
         lto = root / "lib" / "libLTO.dylib"
         if not lto.is_file():
             raise RuntimeError(f"{lto} is missing; fetch the pinned LLVM again")
-        return ["-lz", "-lc++", f"-Wl,-lto_library,{lto}"]
+        return ["-lz", "-lc++", f"-Wl,-lto_library,{lto}", str(zstd_stub_object())]
     if sys.platform == "win32":
         return ["-lpsapi", "-lshell32", "-lole32", "-luuid", "-ladvapi32", "-lntdll", "-lws2_32", "-lstdc++"]
     libraries = ["-lrt", "-ldl", "-lpthread", "-lm", "-lz", "-lstdc++"]
