@@ -889,17 +889,27 @@ task cli_runtime_cache_note_optional(header: word, text: word) -> void {
 -- quoted include a used header makes.
 task cli_runtime_cache_note_quoted(header: word, text: word) -> void {
     if not text.contains("include") and not text.contains("import") { give back }
-    pilot lines = text.split("\n")
+    -- a directive continued with backslash-newline is one line
+    pilot lines = text.replace("\\\r\n", "").replace("\\\n", "").split("\n")
     pilot mut index = 0
     repeat until index >= lines.length() {
         pilot line: word = lines[index]
         pilot mut at = cli_runtime_cache_skip_blank(line, 0)
         if at < line.length() and line.char_at(at) == "#" {
             at = cli_runtime_cache_skip_blank(line, at + 1)
+            -- a comment running on past this line hides the directive
+            if at > line.length() {
+                cli_run_tools_incomplete = true
+                give back
+            }
             pilot directive = line.substring(at, line.length() - at)
             if directive.starts_with("include") or directive.starts_with("import") {
                 repeat until at >= line.length() or not (line.char_at(at) == "_" or (line.char_at(at) >= "a" and line.char_at(at) <= "z")) { at += 1 }
                 at = cli_runtime_cache_skip_blank(line, at)
+                if at > line.length() {
+                    cli_run_tools_incomplete = true
+                    give back
+                }
                 if at < line.length() and line.char_at(at) == "\"" {
                     pilot start = at + 1
                     pilot mut stop = start
