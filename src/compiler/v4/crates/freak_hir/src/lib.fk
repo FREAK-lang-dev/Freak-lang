@@ -592,7 +592,10 @@ task v4_hir_item_name(hir_id: int, item_id: int) -> word {
 -- module-qualified name; every later stage reads that name.
 task v4_hir_item_bind_name(hir_id: int, item_id: int, name: word) -> void {
     if item_id < 0 or item_id >= v4_hir_item_count(hir_id) { give back }
+    if v4_hir_item_name(hir_id, item_id) == name { give back }
     array_set(v4_hir_names_handle(hir_id), item_id, name)
+    -- A stored owner fact changed: revision observers must see it.
+    v4_hir_bump_revision(hir_id)
 }
 
 task v4_hir_item_def(hir_id: int, item_id: int) -> word {
