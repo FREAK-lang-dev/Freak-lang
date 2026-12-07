@@ -105,6 +105,12 @@ def main() -> int:
         assert proved_live(first), why(first)
         assert facts, "no run-tools facts file was kept"
         print("facts kept after a live proof: OK")
+        # Headers only count where the runtime build context is proved
+        # (Linux, and macOS once its loader closure resolves). The legacy
+        # whole-program cache makes no header promise, live or kept.
+        headers_proved = any("|runtime-context=proven:" in path.read_text(encoding="utf-8", errors="replace") for path in facts)
+        if sys.platform.startswith("linux"):
+            assert headers_proved, why(first)
 
         hit = run("second run")
         assert not proved_live(hit), why(hit)
@@ -152,7 +158,9 @@ def main() -> int:
             assert proved_live(changed), why(changed)
             print("a new clang in an earlier PATH folder is proved again: OK")
 
-        if os.name != "nt":
+        if os.name == "nt" or not headers_proved:
+            print("header cases skipped: the runtime build context is not proved here")
+        else:
             # A header appearing in a search folder before the one it came
             # from would be included instead: prove again.
             settles("settled after PATH change")
