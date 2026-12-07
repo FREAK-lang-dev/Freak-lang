@@ -801,7 +801,8 @@ task cli_runtime_cache_skip_blank(piece: word, start_at: int) -> int {
         } else if ch == "/" and at + 1 < piece.length() and piece.char_at(at + 1) == "*" {
             at += 2
             repeat until at + 1 >= piece.length() or (piece.char_at(at) == "*" and piece.char_at(at + 1) == "/") { at += 1 }
-            if at + 1 >= piece.length() { give back piece.length() }
+            -- one past the end: the comment runs on past this text
+            if at + 1 >= piece.length() { give back piece.length() + 1 }
             at += 2
         } else {
             give back at
@@ -817,13 +818,22 @@ task cli_runtime_cache_skip_blank(piece: word, start_at: int) -> int {
 -- name isn't a literal (a macro) can't be followed: no facts are kept.
 task cli_runtime_cache_note_optional(header: word, text: word) -> void {
     if not text.contains("__has_include") { give back }
-    pilot pieces = text.split("__has_include")
+    pilot token = "__has_include"
+    pilot pieces = text.split(token)
     pilot mut piece_index = 1
     repeat until piece_index >= pieces.length() {
-        pilot piece: word = pieces[piece_index]
+        pilot mut piece: word = pieces[piece_index]
         pilot mut at = 0
         if piece.starts_with("_next") { at = 5 }
-        at = cli_runtime_cache_skip_blank(piece, at)
+        pilot start_at = at
+        at = cli_runtime_cache_skip_blank(piece, start_at)
+        -- A comment that names the operator itself split this test: put
+        -- the pieces back together until the comment ends.
+        repeat until at <= piece.length() or piece_index + 1 >= pieces.length() {
+            piece_index += 1
+            piece = piece + token + pieces[piece_index]
+            at = cli_runtime_cache_skip_blank(piece, start_at)
+        }
         -- "#ifdef __has_include" and "defined(__has_include)" test the
         -- operator itself, not a header
         if at < piece.length() and piece.char_at(at) == "(" {
