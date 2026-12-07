@@ -863,6 +863,12 @@ task cli_runtime_cache_note_optional(header: word, text: word) -> void {
             piece = piece + token + pieces[piece_index]
             at = cli_runtime_cache_skip_blank(piece, start_at)
         }
+        -- still inside a comment at the end of the text: a "/*" this scan
+        -- took for one (say, inside a // comment) may have hidden real tests
+        if at > piece.length() {
+            cli_run_tools_incomplete = true
+            give back
+        }
         -- "#ifdef __has_include" and "defined(__has_include)" test the
         -- operator itself, not a header
         if at < piece.length() and piece.char_at(at) == "(" {
