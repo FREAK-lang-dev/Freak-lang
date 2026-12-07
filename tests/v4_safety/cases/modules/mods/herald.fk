@@ -1,0 +1,9 @@
+-- Module mods::herald: calls its private herald_note inside an
+-- interpolation (interpolation_call_run.fk).
+task herald_note(n: int) -> int {
+    give back n * 2
+}
+
+launch task herald(n: int) -> word {
+    give back "note={herald_note(n)}"
+}

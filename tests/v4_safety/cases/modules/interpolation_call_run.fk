@@ -1,0 +1,17 @@
+-- An interpolated call binds through its module's scope: mods/herald.fk
+-- calls its private herald_note inside "{...}", and the entry's own
+-- herald_note of that name stays the entry's.
+-- bible: 17.5
+-- expect: run
+-- stdout: note=6 entry=103
+
+use mods::herald::{herald}
+
+task herald_note(n: int) -> int {
+    give back n + 100
+}
+
+task main() -> int {
+    say "{herald(3)} entry={herald_note(3)}"
+    give back 0
+}
