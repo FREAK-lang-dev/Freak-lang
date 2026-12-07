@@ -37,4 +37,8 @@ task main() {
     pilot pick = 2
     say squad[pick] FINAL FORM
     say squad[pick - 1] PLUS ULTRA squad[0]
+
+    -- A sign right after an infix anime operator belongs to its right operand.
+    say takeru PLUS ULTRA -2
+    say takeru NAKAMA -5
 }
