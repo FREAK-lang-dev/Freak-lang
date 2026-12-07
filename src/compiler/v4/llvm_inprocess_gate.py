@@ -50,10 +50,12 @@ V4_ROOT = Path(__file__).resolve().parent
 WORK = checks.RUNTIME_BUILD_ROOT / "llvm_inprocess_gate"
 # Sanitized runs (--sanitize). Frame pointers keep reports readable; leaks
 # count, since V4 frees what it allocates; the first UB report ends the run.
+# LeakSanitizer is Linux only here: ASan on Apple silicon refuses
+# detect_leaks=1 outright, so macOS runs ASan and UBSan without it.
 SANITIZE_COMPILE = ("-fsanitize=address,undefined", "-fno-omit-frame-pointer")
 SANITIZE_LINK = ("-fsanitize=address,undefined",)
 SANITIZE_ENV = {
-    "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=0",
+    "ASAN_OPTIONS": f"detect_leaks={1 if sys.platform.startswith('linux') else 0}:abort_on_error=0",
     "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
 }
 SANITIZER_REPORTS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "runtime error:")
