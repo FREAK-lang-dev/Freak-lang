@@ -474,9 +474,9 @@ task main() {
 }
 ```
 
-`x PLUS ULTRA 1` is `x * 2`, the V3.5 meaning. Each operand of `PLUS ULTRA`,
-`NAKAMA` and `FINAL FORM` is read twice, so V4 refuses an operand that calls a
-task; bind the call to a pilot first. A build that uses `FINAL FORM` prints
+`x PLUS ULTRA 1` is `x * 2`, the V3.5 meaning. Both operands of `NAKAMA`, the
+right operand of `PLUS ULTRA` and the operand of `FINAL FORM` are read twice,
+so V4 refuses one that calls a task; bind the call to a pilot first. A build that uses `FINAL FORM` prints
 `...FINAL FORM activating. Please stand by.`
 
 ---
