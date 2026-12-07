@@ -1,0 +1,13 @@
+-- A glob import brings only launched items: squad's private squad_bonus
+-- stays out of reach.
+-- bible: 1.13
+-- expect: reject resolve
+-- error: name of another module is not imported|'squad_bonus' is private to mods::squad
+
+use mods::squad::*
+
+task main() -> int {
+    pilot n = squad_bonus(cheer(1))
+    say "{n}"
+    give back 0
+}
