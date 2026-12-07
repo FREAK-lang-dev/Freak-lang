@@ -943,9 +943,26 @@ task v4_mir_token_can_end_expr(stream_id: int, token_id: int) -> bool {
     give back val == ")" or val == "]"
 }
 
+-- The infix anime operators are identifier tokens, so a sign written right
+-- after `NAKAMA` or `PLUS ULTRA` belongs to the right operand: `3 PLUS ULTRA
+-- -2` is 3 PLUS ULTRA (-2), not (3 PLUS ULTRA) - 2.
+task v4_mir_token_ends_anime_infix(stream_id: int, start_token: int, token_id: int) -> bool {
+    if v4_lex_token_type(stream_id, token_id) != v4_tok_ident { give back false }
+    pilot val = v4_lex_token_syntax_value(stream_id, token_id)
+    if val == "NAKAMA" { give back true }
+    if val != "ULTRA" { give back false }
+    pilot plus = v4_mir_prev_nontrivia(stream_id, token_id - 1, start_token)
+    if plus < start_token { give back false }
+    pilot ultra: int = v4_mir_plus_ultra_end(stream_id, plus)
+    give back ultra == token_id
+}
+
 task v4_mir_binary_candidate_has_left_operand(stream_id: int, start_token: int, op_token: int) -> bool {
     pilot prev = v4_mir_prev_nontrivia(stream_id, op_token - 1, start_token)
     if prev < start_token {
+        give back false
+    }
+    if v4_mir_token_ends_anime_infix(stream_id, start_token, prev) {
         give back false
     }
     give back v4_mir_token_can_end_expr(stream_id, prev)
