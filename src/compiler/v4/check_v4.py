@@ -20368,6 +20368,9 @@ NATIVE_EVENTUALLY_REJECTED = (
     ("tier4_eventually_no_body", 'task main() {\n    eventually say "x"\n}\n', "eventually needs a braced body"),
     ("tier4_eventually_bare_arm", 'task main() {\n    when 1 {\n        1 -> eventually { say "one" }\n        _ -> say "other"\n    }\n}\n', "eventually must stand in a braced block"),
     ("tier4_eventually_later_name", "task main() {\n    eventually { say later }\n    pilot later = 3\n}\n", "unknown name: later"),
+    # A body older than one that panics never runs, but it is still checked.
+    ("tier4_eventually_after_panic_checked", 'task main() {\n    eventually {\n        pilot n: int = "bad"\n        say n\n    }\n    eventually { panic("stop") }\n}\n',
+     "local declaration type mismatch"),
     # A body's reads happen at scope exit: a word the scope gave away is gone.
     ("tier4_eventually_moved_word", 'task take(w: word) -> void { say w }\ntask main() {\n    pilot w = "a" + "b"\n    eventually { say w }\n    take(w)\n}\n',
      "Meiya refuses a use of an unavailable word binding"),
