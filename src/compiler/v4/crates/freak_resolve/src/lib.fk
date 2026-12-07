@@ -550,6 +550,7 @@ task v4_resolve_lower_hir(file_id: int, hir_id: int) -> int {
     if v4_resolve_module_build(file_id) {
         v4_resolve_check_module_imports(resolve_id, hir_id)
         v4_resolve_check_module_references(resolve_id, hir_id)
+        v4_resolve_check_module_interpolations(resolve_id, hir_id)
         v4_resolve_record_module_linkage(resolve_id, hir_id)
     }
 
@@ -959,25 +960,62 @@ task v4_resolve_check_module_references(resolve_id: int, hir_id: int) -> void {
                     v4_resolve_check_scoped_call(resolve_id, hir_id, stream_id, token_id, module_id, name, span)
                 }
                 if symbol >= 0 and v4_resolve_is_definition_kind(v4_resolve_symbol_kind(resolve_id, symbol)) {
-                    pilot hir_item = v4_resolve_symbol_hir_item(resolve_id, symbol)
-                    pilot owner = v4_resolve_item_module(hir_id, hir_item)
-                    if owner >= 0 and owner != module_id {
-                        pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
-                        pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
-                        pilot collided = v4_resolve_module_collisions.contains("\n" + name + "\n")
-                        pilot public: bool = v4_resolve_module_item_public(hir_id, owner, hir_item)
-                        if before != "." and before != "::" and after != ":" and not collided and not v4_resolve_module_imports_name(hir_id, module_id, owner, name, public) {
-                            pilot help = "'" + name + "' belongs to " + v4_module_display(owner) + "; import it there with use, or rename a local of that name"
-                            if not public {
-                                help = "'" + name + "' is private to " + v4_module_display(owner) + "; mark it launch and import it, or rename a local of that name"
-                            }
-                            v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "name of another module is not imported", help))
-                        }
+                    pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
+                    pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
+                    if before != "." and before != "::" and after != ":" {
+                        v4_resolve_check_module_name_use(resolve_id, hir_id, module_id, symbol, name, span)
                     }
                 }
             }
         }
         token_id += 1
+    }
+}
+
+-- A use of `name` (definition symbol `symbol`) in `module_id`: another
+-- module's item must come through an import of it.
+task v4_resolve_check_module_name_use(resolve_id: int, hir_id: int, module_id: int, symbol: int, name: word, span: word) -> void {
+    pilot hir_item = v4_resolve_symbol_hir_item(resolve_id, symbol)
+    pilot owner = v4_resolve_item_module(hir_id, hir_item)
+    if owner < 0 or owner == module_id { give back }
+    if v4_resolve_module_collisions.contains("\n" + name + "\n") { give back }
+    pilot public: bool = v4_resolve_module_item_public(hir_id, owner, hir_item)
+    if v4_resolve_module_imports_name(hir_id, module_id, owner, name, public) { give back }
+    pilot help = "'" + name + "' belongs to " + v4_module_display(owner) + "; import it there with use, or rename a local of that name"
+    if not public {
+        help = "'" + name + "' is private to " + v4_module_display(owner) + "; mark it launch and import it, or rename a local of that name"
+    }
+    v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "name of another module is not imported", help))
+}
+
+-- Interpolation roots ("{secret}") name items too, but the lexer keeps them
+-- inside a string token, so the token scan above never sees them. HIR's
+-- word plans carry each display path; its first part is the root.
+task v4_resolve_check_module_interpolations(resolve_id: int, hir_id: int) -> void {
+    pilot item = 0
+    repeat until item >= v4_hir_item_count(hir_id) {
+        pilot first = v4_hir_word_literal_start(hir_id, item)
+        pilot literal = first
+        pilot literal_end = first + v4_hir_word_literal_count(hir_id, item)
+        repeat until first < 0 or literal >= literal_end {
+            pilot piece = 0
+            repeat until piece >= v4_hir_word_piece_count(hir_id, literal) {
+                if v4_hir_word_piece_kind(hir_id, literal, piece) == "DisplayPath" and v4_hir_word_path_part_count(hir_id, literal, piece) > 0 {
+                    pilot name = v4_hir_word_path_part_name(hir_id, literal, piece, 0)
+                    pilot span = v4_hir_word_path_part_span(hir_id, literal, piece, 0)
+                    pilot module_id = v4_module_at_offset(v4_span_start(span))
+                    if module_id >= 0 and v4_module_origin(module_id) != v4_module_origin_std and not v4_resolve_is_scoped_name(name) {
+                        pilot symbol = v4_resolve_lookup_any(resolve_id, name)
+                        if symbol >= 0 and v4_resolve_is_definition_kind(v4_resolve_symbol_kind(resolve_id, symbol)) {
+                            v4_resolve_check_module_name_use(resolve_id, hir_id, module_id, symbol, name, span)
+                        }
+                    }
+                }
+                piece += 1
+            }
+            literal += 1
+        }
+        item += 1
     }
 }
 
