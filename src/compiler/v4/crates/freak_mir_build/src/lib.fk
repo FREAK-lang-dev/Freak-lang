@@ -10587,9 +10587,10 @@ task v4_mir_lower_return_stmt(mir_id: int, body_id: int, block_id: int, stream_i
     -- hold it in a local, run them, then give the local back.
     if v4_mir_eventually_count > v4_mir_eventually_base and v4_ty_is_known(return_ty) and return_ty != v4_ty_never {
         pilot held_name = v4_mir_unique_local_name(mir_id, body_id, "_eventually_return")
-        -- A word binding given back stays readable in the eventually bodies
+        -- A word binding or field given back stays readable in the eventually bodies
         -- (V3.5 reads it there): hold a copy, and the binding drops as usual.
-        if return_ty == v4_ty_word and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_use_local {
+        pilot held_kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+        if return_ty == v4_ty_word and (held_kind == v4_mir_rvalue_use_local or held_kind == v4_mir_rvalue_use_place) {
             rvalue_id = v4_mir_add_word_intrinsic(mir_id, body_id, "clone", v4_mir_call_args_payload_append("", v4_mir_word_borrow_argument(mir_id, body_id, rvalue_id, stmt_span)), "eventually return copy", stmt_span)
         }
         -- The held value lives in the task's outermost scope: an outer
