@@ -83,6 +83,8 @@ static void check_slab_and_ownership(void) {
         assert(grown != 0);
         freak_word view = freak_llvm_word_view(grown);
         assert(view.length == len + 12);
+        assert(memcmp(view.data, raw, len) == 0);
+        assert(memcmp((const char*)view.data + len, "-llvm-suffix", 12) == 0);
         freak_llvm_word_release_assigned(grown, 0);
 
         freak_word_release_owned(&w);
