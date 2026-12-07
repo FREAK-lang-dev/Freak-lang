@@ -50,12 +50,14 @@ V4_ROOT = Path(__file__).resolve().parent
 WORK = checks.RUNTIME_BUILD_ROOT / "llvm_inprocess_gate"
 # Sanitized runs (--sanitize). Frame pointers keep reports readable; leaks
 # count, since V4 frees what it allocates; the first UB report ends the run.
-# LeakSanitizer is Linux only here: ASan on Apple silicon refuses
-# detect_leaks=1 outright, so macOS runs ASan and UBSan without it.
+# Linux only: the bridge's AddressSanitizer pass is the pinned LLVM's, and
+# its instrumentation must match the ASan runtime Clang links. Upstream
+# runtimes (Linux) accept it; Apple's clang ships its own ASan ABI (no
+# __asan_version_mismatch_check_v8), so macOS runs the plain comparison only.
 SANITIZE_COMPILE = ("-fsanitize=address,undefined", "-fno-omit-frame-pointer")
 SANITIZE_LINK = ("-fsanitize=address,undefined",)
 SANITIZE_ENV = {
-    "ASAN_OPTIONS": f"detect_leaks={1 if sys.platform.startswith('linux') else 0}:abort_on_error=0",
+    "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=0",
     "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
 }
 SANITIZER_REPORTS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "runtime error:")
@@ -260,7 +262,7 @@ def main() -> int:
     parser.add_argument("--llvm-root", type=Path, default=None,
                         help=f"an extracted LLVM release matching llvm.lock (or set {build_llvm_bridge.ROOT_ENV})")
     parser.add_argument("--sanitize", action="store_true",
-                        help="compare under AddressSanitizer and UndefinedBehaviorSanitizer (Linux and macOS)")
+                        help="compare under AddressSanitizer and UndefinedBehaviorSanitizer (Linux only)")
     parser.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 1)))
     args = parser.parse_args()
     levels = tuple(level.strip() for level in args.levels.split(",") if level.strip())
@@ -270,8 +272,9 @@ def main() -> int:
     if clang is None:
         parser.error("clang is required")
     if args.sanitize:
-        if sys.platform == "win32":
-            parser.error("--sanitize needs AddressSanitizer for the MinGW target, which this gate does not set up")
+        if not sys.platform.startswith("linux"):
+            parser.error("--sanitize runs on Linux only: the bridge's ASan pass must match the linked ASan runtime, "
+                         "and Apple's clang and MinGW do not ship the upstream one")
         Mode.sanitize = True
         Mode.work = WORK / "sanitized"
         os.environ.update(SANITIZE_ENV)
