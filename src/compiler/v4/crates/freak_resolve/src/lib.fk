@@ -1119,6 +1119,24 @@ task v4_resolve_scope_of(module_id: int, plain: word) -> word {
     give back ""
 }
 
+-- The module whose private task has the scoped name `path`, when that is
+-- not `module_id`; else -1.
+task v4_resolve_scope_private_owner(path: word, module_id: int) -> int {
+    if path == "" or not v4_resolve_is_scoped_name(path) { give back 0 - 1 }
+    pilot idx = 0
+    repeat until idx >= v4_resolve_scope_count() {
+        pilot candidate: word = array_get(v4_resolve_scope_mangled, idx)
+        if candidate == path {
+            pilot owner = word_to_int(array_get(v4_resolve_scope_module, idx))
+            pilot public: word = array_get(v4_resolve_scope_public, idx)
+            if owner != module_id and public == "0" { give back owner }
+            give back 0 - 1
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
 -- The declared (plain) name of a scoped name, or the name itself.
 task v4_resolve_scope_plain_name(name: word) -> word {
     if not v4_resolve_is_scoped_name(name) { give back name }
@@ -1308,6 +1326,8 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
     -- Open brackets, innermost last (one character each).
     pilot brackets = ""
     pilot before = ""
+    -- The `a::b::c` path spelled up to this token, or "".
+    pilot chain = ""
     repeat until token_id >= count {
         pilot kind = v4_lex_token_type(stream_id, token_id)
         if kind != v4_tok_trivia {
@@ -1318,6 +1338,11 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
                 module_id = v4_module_at_offset(offset)
                 module_end = v4_module_end(module_id)
                 brackets = ""
+            }
+            if kind == v4_tok_ident {
+                if before == "::" and chain != "" { chain = chain + "::" + value } else { chain = value }
+            } else if value != "::" {
+                chain = ""
             }
             if kind == v4_tok_ident and v4_resolve_scope_plain_set.contains("\n" + value + "\n") {
                 repeat until import_item >= v4_hir_item_count(hir_id) or offset < import_end {
@@ -1336,6 +1361,15 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
                 if brackets.length() > 0 { innermost = brackets.char_at(brackets.length() - 1) }
                 pilot member: bool = before == "." or before == "::" or after == "::"
                 pilot label: bool = after == ":" and innermost == "{" and before != "pilot" and before != "mut"
+                -- A path spelled in source that is another module's private
+                -- task's scoped name (`mods::vault::secret`) would reach it
+                -- past the module boundary.
+                if module_id >= 0 and not in_import and before == "::" {
+                    pilot owner = v4_resolve_scope_private_owner(chain, module_id)
+                    if owner >= 0 {
+                        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "name of another module is not imported", "'" + value + "' is private to " + v4_module_display(owner) + "; mark it launch there and import it"))
+                    }
+                }
                 if module_id >= 0 and not in_import and not member and not label {
                     pilot bound = v4_resolve_scope_binding(hir_id, module_id, value)
                     if bound != "" {
@@ -1364,19 +1398,34 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
 -- lowers it, after the item tokens were bound. Bind its names through the
 -- module scope the same way (members and paths keep their spelling), so
 -- "{helper()}" in a module calls that module's private helper. Another
--- module's private task gets no binding and stays unknown, as before.
--- Binding is idempotent: scoped names are never plain names.
-task v4_resolve_scope_bind_expr_stream(hir_id: int, stream_id: int) -> void {
-    if v4_resolve_scope_count() == 0 or stream_id < 0 { give back }
+-- module's private task gets no binding and stays unknown, as before, and
+-- a path spelling its scoped name gives back the refusal diagnostic ("" if
+-- none). Binding is idempotent: scoped names are never plain names.
+task v4_resolve_scope_bind_expr_stream(hir_id: int, stream_id: int) -> word {
+    if v4_resolve_scope_count() == 0 or stream_id < 0 { give back "" }
     pilot count = v4_lex_token_count(stream_id)
     pilot token_id = 0
+    pilot chain = ""
+    pilot before = ""
     repeat until token_id >= count {
-        if v4_lex_token_type(stream_id, token_id) == v4_tok_ident {
+        pilot kind = v4_lex_token_type(stream_id, token_id)
+        if kind != v4_tok_trivia {
             pilot value = v4_lex_token_syntax_value(stream_id, token_id)
-            if v4_resolve_scope_plain_set.contains("\n" + value + "\n") {
-                pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
+            if kind == v4_tok_ident {
+                if before == "::" and chain != "" { chain = chain + "::" + value } else { chain = value }
+            } else if value != "::" {
+                chain = ""
+            }
+            if kind == v4_tok_ident and v4_resolve_scope_plain_set.contains("\n" + value + "\n") {
                 pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
-                pilot module_id = v4_module_at_offset(v4_span_start(v4_lex_token_span(stream_id, token_id)))
+                pilot span = v4_lex_token_span(stream_id, token_id)
+                pilot module_id = v4_module_at_offset(v4_span_start(span))
+                if module_id >= 0 and before == "::" {
+                    pilot owner = v4_resolve_scope_private_owner(chain, module_id)
+                    if owner >= 0 {
+                        give back v4_diag_new(v4_diag_error, span, "name of another module is not imported", "'" + value + "' is private to " + v4_module_display(owner) + "; mark it launch there and import it")
+                    }
+                }
                 if module_id >= 0 and before != "." and before != "::" and after != "::" {
                     pilot bound = v4_resolve_scope_binding(hir_id, module_id, value)
                     if bound != "" and bound != v4_resolve_scope_ambiguous {
@@ -1384,9 +1433,11 @@ task v4_resolve_scope_bind_expr_stream(hir_id: int, stream_id: int) -> void {
                     }
                 }
             }
+            before = value
         }
         token_id += 1
     }
+    give back ""
 }
 
 task v4_resolve_check_scoped_call(resolve_id: int, hir_id: int, stream_id: int, token_id: int, module_id: int, name: word, span: word) -> void {
