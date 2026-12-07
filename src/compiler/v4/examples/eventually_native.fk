@@ -177,6 +177,9 @@ task main() {
     void_return()
     say "== returned fields"
     say field_name()
+    say "== closure in eventually"
+    say capture_exits(true)
+    say capture_exits(false)
 }
 
 -- A word field given back stays readable in the eventually body: the
@@ -191,4 +194,18 @@ task field_name() -> word {
         say "closing " + record.name
     }
     give back record.name
+}
+
+-- Each exit path lowers its own copy of the eventually body, so its locals
+-- exist once per copy; the closure captures its own copy's note.
+task capture_exits(early: bool) -> int {
+    eventually {
+        pilot note = "closure close"
+        pilot show = |_| { say note }
+        show()
+    }
+    if early {
+        give back 1
+    }
+    give back 2
 }
