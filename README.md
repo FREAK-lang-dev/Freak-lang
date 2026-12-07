@@ -575,11 +575,14 @@ libraries remain conservative boundaries for runtime-object reuse.
 
 What the compiler, linker and runtime-context probes prove is kept between
 runs in the same cache, keyed by the tool environment, the working folder and
-the resolved `clang`. A later `run` re-checks the type, size and modified time
-of every file the proof read, the folders holding them and the `PATH` folders
-it searched, and proves everything again on any change, after a day, or when a
-file changed less than 2 seconds earlier. Like `make`, this trusts file stamps:
-a same-size rewrite that keeps the modified time goes unseen. Set
+the resolved `clang`. A later `run` re-checks the type, size, modified time and
+change time (ctime) of every file the proof read, the folders holding them, the
+`PATH` folders it searched, the `LD_LIBRARY_PATH` folders and loader cache, and
+the paths in earlier header search folders where a header it used could have
+been found instead. It proves everything again on any change, after a day, or
+when a file's modified or change time is less than 2 seconds old. A rewrite
+that restores the old modified time still moves the change time, so it is
+seen; facts aren't kept on platforms that can't report a change time. Set
 `FREAK_RUN_TOOL_FACTS=off` to prove the toolchain on every run.
 
 ---
