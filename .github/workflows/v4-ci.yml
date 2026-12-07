@@ -316,9 +316,9 @@ jobs:
     # nightly and manual runs only (maintainer decision 2026-12-07): the
     # bridge changes rarely, and macOS has 5 slots. The typed-module gate is
     # host independent, so it stays on the Linux x86-64 job. Windows binds
-    # LLVM's DLL instead and follows separately.
+    # LLVM-C.dll at run time (its release libraries are MSVC objects).
     name: V4 LLVM bridge (${{ matrix.os }})
-    if: github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -327,6 +327,8 @@ jobs:
             llvm: linux-aarch64
           - os: macos-latest
             llvm: macos-aarch64
+          - os: windows-latest
+            llvm: windows-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
 
@@ -340,6 +342,10 @@ jobs:
       - name: Install Clang and the sanitizer runtimes
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang lld libzstd-dev libclang-rt-18-dev
+
+      - name: Install Clang (Windows)
+        if: runner.os == 'Windows'
+        run: choco install llvm -y
 
       - name: Restore the trimmed pinned LLVM
         uses: actions/cache@v6
