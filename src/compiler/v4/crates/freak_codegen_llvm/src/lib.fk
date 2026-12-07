@@ -5761,6 +5761,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         if owned_words { runtime = runtime + v4_codegen_llvm_scalar_sum_runtime_lines(mir_id) }
         runtime = runtime + v4_codegen_llvm_bootstrap_runtime_declarations(mir_id)
         runtime = runtime + v4_codegen_llvm_surface_word_declarations(mir_id)
+        runtime = runtime + v4_codegen_llvm_std_bridge_declarations(mir_id)
         if v4_codegen_llvm_mir_has_panic(mir_id) or index_checks { runtime = runtime + "declare void " + v4_codegen_llvm_panic_symbol() + "(i64) noreturn\n" }
         if v4_codegen_llvm_numeric_runtime_used { runtime = runtime + v4_codegen_llvm_numeric_runtime_declarations() }
         runtime = runtime + shared_runtime
@@ -6363,6 +6364,51 @@ task v4_codegen_llvm_surface_word_declarations(mir_id: int) -> word {
     if seen.contains("|io_write|") { out = out + "declare void @freak_v4_word_io_write(i64)\n" }
     if seen.contains("|io_write_err|") { out = out + "declare void @freak_v4_word_io_write_err(i64)\n" }
     give back out
+}
+
+-- V3.5 word helpers, math:: and the time/process/fs/word_builder bridges
+-- (std lane): declared only in modules that call them, so modules without
+-- them keep no OS bridge declarations.
+task v4_codegen_llvm_std_bridge_declare(seen: word, ret: word, name: word, params: word) -> word {
+    if not seen.contains("|@freak_v4_" + name + "|") { give back "" }
+    give back "declare " + ret + " @freak_v4_" + name + "(" + params + ")\n"
+}
+
+task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
+    pilot seen = "|"
+    pilot body = 0
+    body = v4_codegen_llvm_next_emitted_body(mir_id, body)
+    repeat until body >= v4_mir_body_count(mir_id) {
+        pilot value = 0
+        repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
+            pilot kind = v4_mir_word_intrinsic_kind(mir_id, body, value)
+            if v4_ty_word_v35_intrinsic_known(kind) {
+                pilot symbol = v4_codegen_llvm_word_intrinsic_symbol(kind)
+                if not seen.contains("|" + symbol + "|") { seen = seen + symbol + "|" }
+            }
+            value += 1
+        }
+        body = v4_codegen_llvm_next_emitted_body(mir_id, body + 1)
+    }
+    if seen == "|" { give back "" }
+    pilot out = v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_compare", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_trim", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_replace", "i64, i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_repeated", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_sqrt", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_pow", "double, double")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_sin", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_cos", "double")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_tan", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_floor", "double")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_ceil", "double")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "time_now_ms", "") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "time_monotonic_ns", "")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "time_sleep", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_pid", "")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_exit", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_platform_name", "")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_env", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "fs_write", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "fs_append", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "fs_exists", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "fs_delete", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_new", "") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_with_capacity", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_reserve", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_capacity", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_length", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_clear", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append_char", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append_int", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_finish", "i64")
+    give back out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_discard", "i64")
 }
 
 task v4_codegen_llvm_bootstrap_runtime_declarations(mir_id: int) -> word {
@@ -10561,17 +10607,6 @@ task v4_codegen_llvm_word_runtime_declarations() -> word {
     pilot out = "declare i64 @freak_v4_word_from_bytes(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_clone(i64)\ndeclare i64 @freak_v4_word_concat(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_to_lower(i64)\n"
-    out = out + "declare i64 @freak_v4_word_compare(i64, i64)\ndeclare i64 @freak_v4_word_trim(i64)\n"
-    out = out + "declare i64 @freak_v4_word_replace(i64, i64, i64)\ndeclare i64 @freak_v4_word_repeated(i64, i64)\n"
-    out = out + "declare double @freak_v4_math_sqrt(double)\ndeclare double @freak_v4_math_pow(double, double)\ndeclare double @freak_v4_math_sin(double)\n"
-    out = out + "declare double @freak_v4_math_cos(double)\ndeclare double @freak_v4_math_tan(double)\ndeclare double @freak_v4_math_floor(double)\ndeclare double @freak_v4_math_ceil(double)\n"
-    out = out + "declare i64 @freak_v4_time_now_ms()\ndeclare i64 @freak_v4_time_monotonic_ns()\ndeclare void @freak_v4_time_sleep(i64)\ndeclare i64 @freak_v4_process_pid()\n"
-    out = out + "declare void @freak_v4_process_exit(i64)\ndeclare i64 @freak_v4_process_platform_name()\ndeclare i64 @freak_v4_process_env(i64)\n"
-    out = out + "declare void @freak_v4_fs_write(i64, i64)\ndeclare void @freak_v4_fs_append(i64, i64)\ndeclare i64 @freak_v4_fs_exists(i64)\ndeclare i64 @freak_v4_fs_delete(i64)\n"
-    out = out + "declare i64 @freak_v4_word_builder_new()\ndeclare i64 @freak_v4_word_builder_with_capacity(i64)\ndeclare void @freak_v4_word_builder_reserve(i64, i64)\n"
-    out = out + "declare i64 @freak_v4_word_builder_capacity(i64)\ndeclare i64 @freak_v4_word_builder_length(i64)\ndeclare void @freak_v4_word_builder_clear(i64)\n"
-    out = out + "declare void @freak_v4_word_builder_append(i64, i64)\ndeclare void @freak_v4_word_builder_append_char(i64, i64)\ndeclare void @freak_v4_word_builder_append_int(i64, i64)\n"
-    out = out + "declare i64 @freak_v4_word_builder_finish(i64)\ndeclare void @freak_v4_word_builder_discard(i64)\n"
     out = out + "declare i64 @freak_v4_word_from_int(i64)\ndeclare i64 @freak_v4_word_from_bool(i64)\ndeclare i64 @freak_v4_word_from_num(double)\n"
     out = out + "declare i64 @freak_v4_word_to_int(i64)\ndeclare i64 @freak_v4_word_equal(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_length(i64)\ndeclare i64 @freak_v4_word_bytes(i64)\n"
