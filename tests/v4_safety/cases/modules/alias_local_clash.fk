@@ -1,0 +1,13 @@
+-- An import alias cannot reuse the name of the importing module's own
+-- private task: mods/clash.fk binds cheer as clash_helper and declares a
+-- private clash_helper too.
+-- bible: 1.13
+-- expect: reject resolve
+-- error: duplicate definition|clash_helper
+
+use mods::clash::{clash_total}
+
+task main() -> int {
+    say "{clash_total()}"
+    give back 0
+}

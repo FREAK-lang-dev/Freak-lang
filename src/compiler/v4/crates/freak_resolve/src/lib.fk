@@ -712,7 +712,9 @@ task v4_resolve_check_module_selection(resolve_id: int, hir_id: int, span: word,
         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "import aliases are not supported for this item by V4 yet", "only tasks can be imported under another name so far; import '" + name + "' by its own name"))
         give back
     }
-    if v4_resolve_lookup_any(resolve_id, bound_as) >= 0 {
+    -- The importer's own private task of that name is bound under its
+    -- module scope, so a plain lookup misses it.
+    if v4_resolve_lookup_any(resolve_id, bound_as) >= 0 or v4_resolve_module_item_symbol(resolve_id, hir_id, importer, bound_as) >= 0 {
         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", bound_as))
         give back
     }

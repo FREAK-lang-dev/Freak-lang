@@ -1,0 +1,11 @@
+-- Module mods::clash: binds squad's cheer as clash_helper, the name of its
+-- own private task (alias_local_clash.fk).
+use mods::squad::{cheer as clash_helper}
+
+task clash_helper() -> int {
+    give back 7
+}
+
+launch task clash_total() -> int {
+    give back clash_helper()
+}
