@@ -385,6 +385,40 @@ def writer_version_controls(root: Path, invocation: tuple[str, Path, list[str]],
     print(f"native:{name}:writer:version-serialization-and-readonly:preserved", flush=True)
 
 
+def legacy_outdated_controls(root: Path, invocation: tuple[str, Path, list[str]],
+                             recorder: Recorder, env: dict, report: Path,
+                             private: WindowsPrivateFixture) -> None:
+    # The legacy outdated probe loads each installed manifest into the shared
+    # TOML state. Root constraints read after the first probe must still come
+    # from hangar.toml, not from the dependency's leftover key index.
+    name, binary, prefix = invocation
+    cwd = root / f"{name}-legacy-outdated"
+    project(cwd, LEGACY.encode(), private)
+    (cwd / "hangar.toml").write_text(
+        '[project]\nname = "preservation"\nversion = "0.1.0"\n'
+        '[dependencies]\nleft = { git = "owner/left", version = "^0.1.0" }\n'
+        'middle = { git = "owner/middle", version = "^2.0.0" }\n'
+        'right = { git = "owner/right", version = "^3.0.0" }\n',
+        encoding="utf-8")
+    for dependency, installed_version in (("middle", "2.5.0"), ("right", "2.0.0")):
+        installed = cwd / "hangar_modules" / dependency
+        installed.mkdir()
+        (installed / "hangar.toml").write_text(
+            f'[project]\nname = "{dependency}"\nversion = "{installed_version}"\n')
+        private.claim_fresh_directories(installed)
+    before = snapshot(cwd)
+    code, output = recorder.run([str(binary), *prefix, "outdated"], cwd, env,
+                                f"{name}:legacy-outdated:three-dependencies")
+    assert code == 0 and "OUTDATED -- checking installed packages" in output, output
+    expected = ("left  installed: 0.1.0  constraint: ^0.1.0  OK",
+                "middle  installed: 2.5.0  constraint: ^2.0.0  OK",
+                "right  installed: 2.0.0  constraint: ^3.0.0  UPDATE AVAILABLE",
+                "1 package(s) may need updating.")
+    for line in expected:
+        assert line in output, (line, output)
+    assert snapshot(cwd) == before and report.read_bytes() == b"", output
+
+
 def audit_failed_repair_controls(root: Path, invocation: tuple[str, Path, list[str]],
                                  recorder: Recorder, env: dict, report: Path,
                                  private: WindowsPrivateFixture) -> None:
@@ -1153,6 +1187,7 @@ def execute(args, root: Path, recorder: Recorder, receipt: dict,
         writer_controls(root, invocation, recorder, env, report, private)
         writer_manifest_controls(root, invocation, recorder, env, report, private)
         writer_version_controls(root, invocation, recorder, env, report, private, diamond)
+        legacy_outdated_controls(root, invocation, recorder, env, report, private)
         audit_failed_repair_controls(root, invocation, recorder, env, report, private)
         audit_hash_failure_controls(root, invocation, recorder, env, report, private, integrity_tools)
         audit_stable_hash_controls(root, invocation, recorder, env, report, private)
