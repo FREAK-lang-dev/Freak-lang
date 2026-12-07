@@ -739,33 +739,33 @@ task cli_runtime_cache_search_spelling(path: word) -> word {
 task cli_runtime_cache_note_shadows(header: word, text: word) -> void {
     if not cli_run_tools_tracking or cli_runtime_cache_search.length() == 0 { give back }
     pilot spelled = cli_runtime_cache_search_spelling(header)
-    pilot mut found = -1
-    pilot mut found_length = -1
-    pilot mut index = 0
-    repeat until index >= cli_runtime_cache_search.length() {
-        pilot folder = cli_runtime_cache_search_spelling(cli_runtime_cache_search[index])
-        if folder.length() > found_length and spelled.starts_with(folder + "/") {
-            found = index
-            found_length = folder.length()
+    pilot mut any = false
+    pilot mut found = 0
+    -- Nested search folders give a header one spelling per folder holding
+    -- it (sub/foo.h under /inc, foo.h under /inc/sub); watch them all.
+    repeat until found >= cli_runtime_cache_search.length() {
+        pilot folder = cli_runtime_cache_search_spelling(cli_runtime_cache_search[found])
+        if spelled.starts_with(folder + "/") {
+            any = true
+            pilot name = spelled.substring(folder.length() + 1, spelled.length() - folder.length() - 1)
+            pilot mut index = 0
+            repeat until index >= found {
+                cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
+                index += 1
+            }
+            -- Every search folder, and each subfolder on the way to this
+            -- name, so a new folder or file anywhere on the list moves a stamp.
+            index = 0
+            repeat until index >= cli_runtime_cache_search.length() {
+                cli_runtime_cache_note_folders(cli_runtime_cache_search[index], name)
+                index += 1
+            }
         }
-        index += 1
+        found += 1
     }
-    if found < 0 {
+    if not any {
         cli_run_tools_incomplete = true
         give back
-    }
-    pilot name = spelled.substring(found_length + 1, spelled.length() - found_length - 1)
-    index = 0
-    repeat until index >= found {
-        cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
-        index += 1
-    }
-    -- Every search folder, and each subfolder on the way to this name,
-    -- so a new folder or file anywhere on the list moves a stamp.
-    index = 0
-    repeat until index >= cli_runtime_cache_search.length() {
-        cli_runtime_cache_note_folders(cli_runtime_cache_search[index], name)
-        index += 1
     }
     cli_runtime_cache_note_optional(header, text)
 }
