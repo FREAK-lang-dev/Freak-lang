@@ -274,7 +274,11 @@ task v4_lex_token_bind_value(stream_id: int, token_id: int, value: word) -> bool
     if v4_lex_ready == 0 or stream_id < 0 or stream_id >= array_len(v4_lex_stream_files) or token_id < 0 { give back false }
     if token_id >= v4_lex_token_count(stream_id) { give back false }
     if v4_lex_token_type(stream_id, token_id) != v4_tok_ident { give back false }
+    pilot old: word = array_get(v4_lex_values_handle(stream_id), token_id)
+    if old == value { give back true }
     array_set(v4_lex_values_handle(stream_id), token_id, value)
+    -- The syntax value changed; spans did not, so the boundary index stays.
+    v4_lex_advance_stream_revision(stream_id)
     give back true
 }
 
