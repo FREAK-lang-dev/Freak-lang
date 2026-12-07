@@ -1653,7 +1653,7 @@ as closed intrinsics (MIR identities 127 to 163):
 - `word_builder::new()`, `with_capacity(n)`, `reserve(b, n)`,
   `capacity(b)`, `length(b)`, `clear(b)`, `append(b, w)`,
   `append_char(b, scalar)`, `append_int(b, n)`, `finish(b)`, `discard(b)`
-  (MIR 147 to 157): int handles into V3.5's generation-checked builder table
+  (MIR 153 to 163): int handles into V3.5's generation-checked builder table
   in `freak_runtime.c`; `append` lends the word, `finish` consumes the
   builder and gives back a fresh owner, and a stale handle or bad scalar ends
   the program with V3.5's message. Native targets only
@@ -1674,7 +1674,7 @@ as closed intrinsics (MIR identities 127 to 163):
   `ByteBuffer` or `void`, all passed as i64 with the C convention, and calls
   need no `trust me`, as in V3.5. `freak_word_compare(a: word, b: word)` (the
   one V3.5 bridge std declares over words) lowers to V4's own
-  `freak_v4_word_compare` (MIR 146). Any other type is refused in TY as
+  `freak_v4_word_compare` (MIR 152). Any other type is refused in TY as
   `bare extern task type has no runtime bridge`; the bible's
   `extern [C] { ... }` blocks keep their own rules.
 - the word surface (`freak_v4_word_runtime.c`):
