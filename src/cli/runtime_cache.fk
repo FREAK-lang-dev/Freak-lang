@@ -71,6 +71,7 @@ pilot mut cli_runtime_cache_memo_digests: List<word> = []
 
 -- "size:modified-ms" of a regular file, "" when it can't be read.
 task cli_runtime_cache_stamp(path: word) -> word {
+    cli_run_tools_note(path)
     pilot info = fs::stat_checked(path)
     pilot stamp = ""
     if fs::result_ok(info) and fs::result_kind(info) == 1 {
@@ -176,6 +177,7 @@ task cli_runtime_cache_absolute_hash_tool(path: word) -> word {
 }
 
 task cli_runtime_cache_raw_pin(path: word, retain: bool) -> word {
+    cli_run_tools_note(path)
     pilot canonical = cli_runtime_cache_canonical(path)
     if canonical == "" { give back "" }
     pilot cache_outcome = fs::read_bytes_limit_ticket(canonical, CLI_RUNTIME_CACHE_FILE_LIMIT)
@@ -227,6 +229,7 @@ task cli_runtime_cache_environment() -> word {
 }
 
 task cli_runtime_cache_support_pin(path: word, hash_tool: word, use_shasum: bool) -> word {
+    cli_run_tools_note(path)
     pilot canonical = cli_runtime_cache_canonical(path)
     if canonical == "" { give back "" }
     pilot digest = cli_runtime_cache_hash_file(canonical, hash_tool, use_shasum)
@@ -261,6 +264,7 @@ task cli_runtime_cache_linux_batch(logical: int, canonical: int, hash_tool: word
     pilot bytes = 0
     pilot index = 0
     repeat until index >= array_len(logical) {
+        cli_run_tools_note(array_get(logical, index))
         pilot path = cli_runtime_cache_canonical(array_get(logical, index))
         if path == "" { give back "" }
         bytes += 67 + path.byte_length()

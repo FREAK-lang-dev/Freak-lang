@@ -150,6 +150,7 @@ task cli_run_file_sha256_in_process_untimed(path: word) -> word {
 
 task cli_run_file_sha256(path: word) -> word {
     if path == "" or not fs::exists(path) { give back "" }
+    cli_run_tools_note(path)
     -- A file unchanged since this process hashed it keeps its digest (the
     -- lookup, post-build and launch checks hash the same files).
     pilot canonical = cli_runtime_cache_canonical(path)
@@ -196,6 +197,336 @@ task cli_run_word_sha256(material: word) -> word {
     give back digest
 }
 
+-- ===================================================================
+-- Toolchain facts: what the clang/linker/runtime-context probes proved,
+-- kept between runs. Proving them takes ~60 child processes and about two
+-- seconds; a later run reuses the result when every file the proof read,
+-- and the folder holding it, still has the same type, size and modified
+-- time. A run that sees any change, or facts older than a day, proves
+-- everything again. FREAK_RUN_TOOL_FACTS=off always proves afresh.
+--
+-- Stats can't see a same-size rewrite within the same millisecond, nor a
+-- new header dropped into an include folder no proved file lives in;
+-- that is the same bargain make and ccache's direct mode take.
+-- ===================================================================
+
+pilot CLI_RUN_TOOLS_SCHEMA = "freak-run-tools-v1"
+-- Facts this old are proved again even when nothing looks changed.
+fixed pilot CLI_RUN_TOOLS_MAX_AGE_MS = 86400000
+-- Entries per key. A toolchain that changes under an unchanged key takes
+-- the next free one; once all are taken, runs just prove live.
+fixed pilot CLI_RUN_TOOLS_SLOTS = 8
+-- Stat lines one entry may carry before it isn't worth keeping.
+fixed pilot CLI_RUN_TOOLS_MAX_FILES = 4096
+
+pilot mut cli_run_tools_tracking = false
+pilot mut cli_run_tools_noted: List<word> = []
+
+task cli_run_tools_note_one(path: word) -> void {
+    pilot mut index = 0
+    repeat until index >= cli_run_tools_noted.length() {
+        if cli_run_tools_noted[index] == path { give back }
+        index += 1
+    }
+    cli_run_tools_noted.push(path)
+}
+
+-- Records a file (its spelling and what it resolves to) that the proof
+-- read. Its folder is checked too, so files appearing next to it count.
+task cli_run_tools_note(path: word) -> void {
+    if not cli_run_tools_tracking or path == "" { give back }
+    cli_run_tools_note_one(path)
+    pilot canonical = cli_runtime_cache_canonical(path)
+    if canonical != "" and canonical != path { cli_run_tools_note_one(canonical) }
+}
+
+-- type:size:modified_ms without following links; "missing" for a path
+-- that is known not to exist; "" when it can't be told.
+task cli_run_tools_stamp(path: word) -> word {
+    pilot info = fs::stat_checked(path)
+    pilot mut stamp = ""
+    if fs::result_ok(info) {
+        stamp = word_from_int(fs::result_kind(info)) + ":" + word_from_int(fs::result_size(info)) + ":" + word_from_int(fs::result_modified_ms(info))
+    } else if fs::result_missing(info) {
+        stamp = "missing"
+    }
+    fs::result_release(info)
+    give back stamp
+}
+
+task cli_run_tools_parent(path: word) -> word {
+    pilot mut index = path.length() - 1
+    repeat until index < 0 {
+        pilot ch = path.char_at(index)
+        if ch == "/" or (cli_is_windows() and ch == "\\") {
+            if index == 0 { give back "/" }
+            give back path.substring(0, index)
+        }
+        index -= 1
+    }
+    give back ""
+}
+
+-- The key holds every input the probes read that isn't a file: argv
+-- choices, the environment they see, this freak build, the working
+-- folder, and where the clang command resolves now. "" means don't use
+-- facts for this run.
+task cli_run_tools_key(clang_cmd: word, runtime_dir: word, target: word, profile: word, opt: word, lto: word, policy: word, stats: word, cross: word, link_plan: word) -> word {
+    if process::env("FREAK_RUN_TOOL_FACTS") == "off" { give back "" }
+    -- the diagnostics receipts come from the live probes
+    if process::env("FREAK_RUN_TOOL_DIAGNOSTICS") == "1" { give back "" }
+    if clang_cmd == "" { give back "" }
+    pilot environment = cli_runtime_cache_environment()
+    if environment == "" { give back "" }
+    pilot self_path = cli_runtime_cache_canonical(cli_executable_path())
+    if self_path == "" { give back "" }
+    pilot self_stamp = cli_run_tools_stamp(self_path)
+    if self_stamp == "" or self_stamp == "missing" { give back "" }
+    pilot resolved = cli_run_resolve_program(clang_cmd)
+    if resolved == "" { give back "" }
+    -- tool searches may look in the working directory: relative paths in
+    -- the facts mean this folder
+    pilot cwd = cli_runtime_cache_canonical(".")
+    if cwd == "" { give back "" }
+    pilot mut material = CLI_RUN_TOOLS_SCHEMA + cli_runtime_cache_field(CLI_VERSION) + cli_runtime_cache_field(FREAKC_VERSION)
+    material = material + cli_runtime_cache_field(self_path) + cli_runtime_cache_field(self_stamp)
+    material = material + cli_runtime_cache_field(clang_cmd) + cli_runtime_cache_field(resolved) + cli_runtime_cache_field(cwd)
+    material = material + cli_runtime_cache_field(runtime_dir) + cli_runtime_cache_field(target) + cli_runtime_cache_field(profile) + cli_runtime_cache_field(opt)
+    material = material + cli_runtime_cache_field(lto) + cli_runtime_cache_field(policy) + cli_runtime_cache_field(stats) + cli_runtime_cache_field(cross) + cli_runtime_cache_field(link_plan)
+    material = material + cli_runtime_cache_field(word_from_bool(cli_link_tls)) + cli_runtime_cache_field(word_from_bool(cli_size_sections))
+    material = material + cli_runtime_cache_field(process::env("FREAK_RUNTIME_CACHE")) + environment
+    give back cli_run_word_sha256(material)
+}
+
+-- The facts text: schema, key, when, the proved material, then one
+-- "stamp<TAB>path" line per file and folder (cli_run_tools_finish adds
+-- the "d" digest lines and "end"). "" when it can't be kept.
+task cli_run_tools_render(key: word, material: word) -> word {
+    if material.contains("\n") or material.contains(CLI_RUN_UNHASHABLE) { give back "" }
+    -- every folder holding a proved file (a noted folder, such as a PATH
+    -- entry, stands for itself: its parent may be as busy as /tmp; so does
+    -- a path relative to the working directory, which is in the key)
+    pilot mut index = 0
+    pilot files = cli_run_tools_noted.length()
+    repeat until index >= files {
+        pilot path = cli_run_tools_noted[index]
+        if cli_output_path_absolute(path) and not cli_run_tools_stamp(path).starts_with("2:") {
+            pilot parent = cli_run_tools_parent(path)
+            if parent != "" { cli_run_tools_note_one(parent) }
+        }
+        index += 1
+    }
+    if cli_run_tools_noted.length() > CLI_RUN_TOOLS_MAX_FILES { give back "" }
+    pilot mut text = CLI_RUN_TOOLS_SCHEMA + "\n" + key + "\n" + word_from_int(time::now_ms()) + "\n" + material + "\n"
+    index = 0
+    repeat until index >= cli_run_tools_noted.length() {
+        pilot path = cli_run_tools_noted[index]
+        if path.contains("\n") or path.contains("\t") { give back "" }
+        pilot stamp = cli_run_tools_stamp(path)
+        if stamp == "" { give back "" }
+        -- a file changed this recently may change again unseen
+        if stamp != "missing" and not cli_runtime_cache_stamp_settled(stamp) { give back "" }
+        text = text + stamp + "\t" + path + "\n"
+        index += 1
+    }
+    give back text
+}
+
+-- The proved material when the facts still hold, else "". Digest lines
+-- whose file still has its stamp go to the digest memo either way.
+-- "d<TAB>stamp<TAB>digest<TAB>path": a digest known while path has stamp.
+task cli_run_tools_seed(line: word) -> void {
+    pilot rest = line.substring(2, line.length() - 2)
+    pilot first = cli_runtime_cache_find(rest, "\t")
+    if first <= 0 { give back }
+    pilot stamp = rest.substring(0, first)
+    pilot tail = rest.substring(first + 1, rest.length() - first - 1)
+    pilot second = cli_runtime_cache_find(tail, "\t")
+    if second <= 0 { give back }
+    pilot digest = tail.substring(0, second)
+    pilot path = tail.substring(second + 1, tail.length() - second - 1)
+    if cli_runtime_cache_stamp(path) == stamp { cli_runtime_cache_memo_put(path, stamp, digest) }
+}
+
+task cli_run_tools_check(text: word, key: word) -> word {
+    if not text.starts_with(CLI_RUN_TOOLS_SCHEMA + "\n" + key + "\n") or not text.ends_with("\nend\n") { give back "" }
+    pilot mut line = ""
+    pilot mut row = 0
+    pilot mut material = ""
+    pilot mut holds = true
+    pilot mut index = 0
+    repeat until index >= text.length() {
+        pilot ch = text.char_at(index)
+        if ch == "\n" {
+            if row == 2 {
+                pilot age = time::now_ms() - word_to_int(line)
+                if line == "" or age < 0 or age > CLI_RUN_TOOLS_MAX_AGE_MS { holds = false }
+            } else if row == 3 {
+                material = line
+            } else if line.starts_with("d\t") {
+                cli_run_tools_seed(line)
+            } else if row >= 4 and line != "end" {
+                pilot tab = cli_runtime_cache_find(line, "\t")
+                if tab <= 0 { give back "" }
+                if holds {
+                    pilot path = line.substring(tab + 1, line.length() - tab - 1)
+                    if cli_run_tools_stamp(path) != line.substring(0, tab) { holds = false }
+                }
+            }
+            row += 1
+            line = ""
+        } else { line = line + ch }
+        index += 1
+    }
+    if not holds { give back "" }
+    give back material
+}
+
+-- Facts live in one private folder of the runtime cache, a file per key.
+task cli_run_tools_dir() -> int {
+    pilot root = cli_runtime_cache_root()
+    if root == 0 { give back 0 }
+    pilot directory = cli_runtime_cache_directory(root, "run-tools", true)
+    fs::result_release(root)
+    give back directory
+}
+
+-- Digests of FREAK's own files (this freak, its runtime and std) kept with
+-- the facts, so the fingerprint doesn't read them again while their stamps
+-- hold. User sources are always hashed.
+task cli_run_tools_install_file(path: word, self_path: word, homes: List<word>) -> bool {
+    if path == self_path { give back true }
+    pilot mut index = 0
+    repeat until index >= homes.length() {
+        if homes[index] != "" and path.starts_with(homes[index] + "/") { give back true }
+        index += 1
+    }
+    give back false
+}
+
+-- Proved material for key when its facts still hold, else "". Their
+-- install-file digests go to this run's digest memo.
+task cli_run_tools_load(key: word) -> word {
+    if key == "" { give back "" }
+    pilot directory = cli_run_tools_dir()
+    if directory == 0 { give back "" }
+    pilot lap = sw_begin("cache check: toolchain facts")
+    pilot text = cli_runtime_cache_read_text(directory, key)
+    fs::result_release(directory)
+    pilot material = cli_run_tools_check(text, key)
+    pilot lap_ms = sw_end(lap)
+    cli_run_tools_loaded = ""
+    if material != "" { cli_run_tools_loaded = text }
+    give back material
+}
+
+-- Writes the facts file for key, replacing the one there.
+task cli_run_tools_save(key: word, text: word) -> void {
+    if key == "" or text == "" { give back }
+    pilot directory = cli_run_tools_dir()
+    if directory == 0 { give back }
+    pilot temporary = key + "." + word_from_int(process::pid()) + ".tmp"
+    pilot bytes: ByteBuffer = ByteBuffer::new()
+    bytes.write_word(text)
+    pilot mut valid = bytes.status() == 0
+    if valid {
+        pilot written = fs::write_relative_bytes_checked(directory, temporary, bytes)
+        valid = fs::result_ok(written)
+        fs::result_release(written)
+    }
+    bytes.release()
+    if valid {
+        pilot old = fs::remove_relative_file_checked(directory, key)
+        fs::result_release(old)
+        pilot moved = fs::rename_relative_new_checked(directory, temporary, directory, key)
+        valid = fs::result_ok(moved)
+        fs::result_release(moved)
+    }
+    -- a racing run may have kept its facts first; drop ours
+    if not valid {
+        pilot gone = fs::remove_relative_file_checked(directory, temporary)
+        fs::result_release(gone)
+    }
+    fs::result_release(directory)
+}
+
+-- What the probes prove about clang, the linker and the runtime build:
+-- the "|clang=...|linker=...|link-plan=...|runtime-context=..." part of
+-- the run fingerprint.
+task cli_run_toolchain_live(clang_cmd: word, runtime_dir: word, target: word, profile: word, opt: word, lto: word, policy: word, stats: word, cross: word, link_plan: word) -> word {
+    pilot mut material = "|clang=" + cli_run_clang_identity(clang_cmd)
+    material = material + "|linker=" + cli_run_linker_identity(clang_cmd, lto, cross) + "|link-plan=" + link_plan
+    material = material + "|runtime-context=" + cli_runtime_cache_run_context(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross)
+    give back material
+}
+
+-- Facts proved live in this fingerprint, waiting for its install-file
+-- digests before they are kept ("" when there is nothing to keep).
+pilot mut cli_run_tools_pending = ""
+-- The facts file this fingerprint reused, if any.
+pilot mut cli_run_tools_loaded = ""
+
+task cli_run_toolchain_material(key: word, known: word, clang_cmd: word, runtime_dir: word, target: word, profile: word, opt: word, lto: word, policy: word, stats: word, cross: word, link_plan: word) -> word {
+    if known != "" {
+        -- what a live proof leaves behind for the rest of this run
+        cli_runtime_cache_profile = profile
+        cli_runtime_cache_policy = policy
+        cli_runtime_cache_stats = stats
+        cli_runtime_cache_context_ready = known.contains("|runtime-context=proven:")
+        give back known
+    }
+    if key == "" { give back cli_run_toolchain_live(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross, link_plan) }
+    cli_run_tools_noted.clear()
+    cli_run_tools_tracking = true
+    pilot material = cli_run_toolchain_live(clang_cmd, runtime_dir, target, profile, opt, lto, policy, stats, cross, link_plan)
+    cli_run_tools_tracking = false
+    cli_run_tools_pending = cli_run_tools_render(key, material)
+    cli_run_tools_noted.clear()
+    give back material
+}
+
+-- Keeps the pending facts, with the install-file digests this fingerprint
+-- now knows.
+-- Reused facts also get rewritten when this run knows more install-file
+-- digests than they hold (a file too fresh to keep last time).
+task cli_run_tools_finish(key: word, runtime_dir: word, std_dir: word) -> void {
+    pilot mut base = cli_run_tools_pending
+    cli_run_tools_pending = ""
+    pilot loaded = cli_run_tools_loaded
+    cli_run_tools_loaded = ""
+    if key == "" { give back }
+    pilot mut known_digests = 0
+    if base == "" {
+        if loaded == "" { give back }
+        -- the reused facts without their digest lines and end
+        pilot mut line = ""
+        pilot mut index = 0
+        repeat until index >= loaded.length() {
+            pilot ch = loaded.char_at(index)
+            if ch == "\n" {
+                if line.starts_with("d\t") { known_digests += 1 } else if line != "end" { base = base + line + "\n" }
+                line = ""
+            } else { line = line + ch }
+            index += 1
+        }
+    }
+    pilot self_path = cli_runtime_cache_canonical(cli_executable_path())
+    pilot homes: List<word> = [cli_runtime_cache_canonical(runtime_dir), cli_runtime_cache_canonical(std_dir), cli_runtime_cache_canonical(runtime_dir + "/../../third_party")]
+    pilot mut text = base
+    pilot mut digests = 0
+    pilot mut index = 0
+    repeat until index >= cli_runtime_cache_memo_paths.length() {
+        pilot path = cli_runtime_cache_memo_paths[index]
+        if cli_run_tools_install_file(path, self_path, homes) and not path.contains("\n") and not path.contains("\t") {
+            text = text + "d\t" + cli_runtime_cache_memo_stamps[index] + "\t" + cli_runtime_cache_memo_digests[index] + "\t" + path + "\n"
+            digests += 1
+        }
+        index += 1
+    }
+    if loaded != "" and digests <= known_digests { give back }
+    cli_run_tools_save(key, text + "end\n")
+}
+
 task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word, lto: word, runtime_policy: word, runtime_stats: word, cross: word) -> word {
     -- Every decision admits live inputs again, including locked/frozen modes.
     -- Preserve the configured source options while discarding a prior graph:
@@ -239,6 +570,11 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     -- Tool identity uses the same raw executable selected for native argv.
     pilot clang_cmd = cli_find_clang_executable()
     pilot link_plan = cli_runtime_link_plan(runtime_dir, lto, cross)
+    -- Toolchain facts load first: their install-file digests spare the
+    -- reads below.
+    cli_run_tools_pending = ""
+    pilot tools_key = cli_run_tools_key(clang_cmd, runtime_dir, target, profile, opt, lto, runtime_policy, runtime_stats, cross, link_plan)
+    pilot tools_known = cli_run_tools_load(tools_key)
     pilot strict_label = "0"
     if strict_borrow { strict_label = "1" }
 
@@ -265,13 +601,11 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     -- every library file they and the source's link= values can resolve to.
     material = material + "|ffi-link=" + cli_requested_link_libs + "|ffi-lib-dirs=" + cli_requested_lib_dirs
     material = material + cli_ffi_link_fingerprint(src_file, source)
-    material = material + "|clang=" + cli_run_clang_identity(clang_cmd)
-    material = material + "|linker=" + cli_run_linker_identity(clang_cmd, lto, cross) + "|link-plan=" + link_plan
     -- Qualified tools add the same actual runtime/header/SDK closure as the
     -- object cache. Explicit legacy mode preserves the established fingerprint
     -- for unsupported tools without claiming the stronger optional guarantee.
     -- The mode marker prevents reuse across proven/legacy transitions.
-    material = material + "|runtime-context=" + cli_runtime_cache_run_context(clang_cmd, runtime_dir, target, profile, opt, lto, runtime_policy, runtime_stats, cross)
+    material = material + cli_run_toolchain_material(tools_key, tools_known, clang_cmd, runtime_dir, target, profile, opt, lto, runtime_policy, runtime_stats, cross, link_plan)
     material = material + "|runtime-dir=" + runtime_dir
     if runtime_dir != "" {
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime.c")
@@ -319,9 +653,11 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     material = material + "|pending-upgrade=" + cli_run_file_fingerprint(pending_marker)
 
     if material.contains(CLI_RUN_UNHASHABLE) {
+        cli_run_tools_pending = ""
         cli_run_fingerprint_failure = cli_run_unhashable_item(material)
         give back ""
     }
+    cli_run_tools_finish(tools_key, runtime_dir, std_dir)
     give back cli_run_word_sha256(material)
 }
 
@@ -376,6 +712,31 @@ task cli_run_executable_file(path: word) -> bool {
 
 task cli_run_resolve_program(command: word) -> word {
     if command == "" { give back "" }
+    -- A relative spelling, or any Windows search, starts in the working
+    -- directory; a Windows search then walks PATH. What it looked at (even
+    -- where nothing was) goes in the facts.
+    if cli_run_tools_tracking and not cli_output_path_absolute(command) and (cli_is_windows() or command.contains("/")) {
+        cli_run_tools_note(command)
+        if cli_is_windows() {
+            cli_run_tools_note(command + ".exe")
+            pilot search_path = process::env("PATH")
+            pilot mut directory = ""
+            pilot mut index = 0
+            repeat until index > search_path.length() {
+                if index == search_path.length() or search_path.char_at(index) == ";" {
+                    if directory != "" { cli_run_tools_note(directory) }
+                    directory = ""
+                } else { directory = directory + search_path.char_at(index) }
+                index += 1
+            }
+        }
+    }
+    pilot resolved = cli_run_resolve_program_search(command)
+    cli_run_tools_note(resolved)
+    give back resolved
+}
+
+task cli_run_resolve_program_search(command: word) -> word {
     pilot resolved = ""
     -- POSIX argv searches PATH for a slash-free name, even when a same-named
     -- file exists in the working directory. Only literal paths bypass lookup.
@@ -429,6 +790,8 @@ task cli_run_resolve_program(command: word) -> word {
             if ch == ":" {
                 pilot candidate = "./" + command
                 if directory != "" { candidate = directory + "/" + command }
+                -- a file added to an earlier PATH folder changes the answer
+                if directory.starts_with("/") { cli_run_tools_note(directory) } else { cli_run_tools_note(candidate) }
                 if cli_run_executable_file(candidate) { give back candidate }
                 directory = ""
             } else {
