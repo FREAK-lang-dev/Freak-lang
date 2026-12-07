@@ -1565,7 +1565,9 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
     v4_module_graph_manifest_reset()
     v4_module_graph_input = entry_text
     array_push(v4_module_graph_texts, entry_text)
-    v4_module_add(entry_path, "", v4_module_origin_entry, 0, entry_text.length())
+    -- Normalized like every import lookup, so a helper importing the
+    -- entry back finds this row instead of joining the entry twice.
+    v4_module_add(v4_module_graph_normalize(entry_path), "", v4_module_origin_entry, 0, entry_text.length())
     pilot root_dir = v4_module_graph_dir(entry_path)
     -- Unit 0: the entry's project (its hangar.toml), else the entry's directory.
     pilot project = v4_module_graph_find_project(root_dir)
