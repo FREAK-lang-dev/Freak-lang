@@ -70,6 +70,16 @@ def main() -> int:
         (include_path / "sys" / "quoting.h").write_text(
             '#include "quoted/q.h"\n#include \\\n  "continued/r.h"\n', encoding="utf-8"
         )
+        # a header whose only directives have a splice inside the keyword
+        # (no "include" text left in it), each with its own folders
+        (include_path / "spliced").mkdir()
+        (include_path / "spliced" / "s.h").write_text("/* s */\n", encoding="utf-8")
+        (include_path / "sys" / "spliced").mkdir()
+        (include_path / "splicedopt").mkdir()
+        (include_path / "sys" / "spliced.h").write_text(
+            '#if __has_inc\\\nlude(<splicedopt/o.h>)\n#endif\n#inc\\\nlude "spliced/s.h"\n',
+            encoding="utf-8",
+        )
         # a CPATH folder that doesn't exist yet: clang leaves it off its list
         early_path = root / "early-entry"
         hello = root / "hello.fk"
@@ -195,6 +205,7 @@ def main() -> int:
                 "#if __has_include /* __has_include */ (<remark/commented.h>)\n#endif\n"
                 f'#if __has_include("{root}/abs-feature/optional.h")\n#endif\n'
                 "#include <sys/quoting.h>\n"
+                "#include <sys/spliced.h>\n"
                 "#include_next <stdio.h>\n",
                 encoding="utf-8",
             )
@@ -253,9 +264,22 @@ def main() -> int:
             assert proved_live(continued), why(continued)
             print("a header shadowing a continued quoted include next to its includer is proved again: OK")
 
+            # Splices inside the keywords themselves: #inc\<newline>lude and
+            # __has_inc\<newline>lude.
+            settles("settled after continued quoted shadow")
+            (include_path / "sys" / "spliced" / "s.h").write_text("/* nearer, spliced */\n", encoding="utf-8")
+            spliced = run("spliced quoted include shadowed next to its includer")
+            assert proved_live(spliced), why(spliced)
+            print("a header shadowing a spliced quoted include next to its includer is proved again: OK")
+            settles("settled after spliced quoted shadow")
+            (include_path / "splicedopt" / "o.h").write_text("/* spliced optional */\n", encoding="utf-8")
+            spliced_optional = run("spliced __has_include header appeared")
+            assert proved_live(spliced_optional), why(spliced_optional)
+            print("a header a spliced __has_include tested for appearing is proved again: OK")
+
             # A configured search folder that didn't exist, created with a
             # shadow in it.
-            settles("settled after continued quoted shadow")
+            settles("settled after spliced optional header")
             early_path.mkdir()
             (early_path / "stdio.h").write_text("#include_next <stdio.h>\n", encoding="utf-8")
             early = run("missing search folder created")
