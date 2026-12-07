@@ -1,5 +1,5 @@
 category: perf
-perf: cache-hit `freak run` of a small program on Linux: 4.8 s -> 0.08 s ([measurements](https://github.com/FREAK-lang-dev/Freak-lang/pull/439#issuecomment-7475488763)).
+perf: cache-hit `freak run` of a small program on Linux: 5.0 s -> 0.08 s ([measurements](https://github.com/FREAK-lang-dev/Freak-lang/pull/439#issuecomment-7475488763)).
 ---
 `freak run` checks that a cached binary is still fresh much faster. Runtime and
 std files are hashed in process instead of starting one `sha256sum` or
