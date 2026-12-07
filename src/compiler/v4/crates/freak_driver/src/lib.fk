@@ -1373,23 +1373,51 @@ task v4_module_graph_unit_module(unit: int, module_name: word, file: word, span:
     give back target
 }
 
--- Does `path` lie inside a package `unit` depends on: a path dependency's
--- root, or an install under the project's hangar_modules/? Such a file is
--- that package's, reached only through the dependency and [exports]. An
--- installed package's own files lie under hangar_modules/ too: they stay
--- its own.
+-- Does `path` lie inside another package than `unit`: any loaded package,
+-- or any path dependency a loaded manifest declares (direct or deeper)?
+-- The most specific root wins, so an app at /work/app that depends on a
+-- package rooted at /work keeps its own files. Such a file is that
+-- package's, reached only through the dependency and [exports]. Outside
+-- every such root, an install under the project's hangar_modules/ is a
+-- package too; an installed package's own files there stay its own.
 task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
-    pilot prefix = word_from_int(unit) + "#dependencies."
+    pilot own = v4_module_graph_normalize(v4_package_root(unit))
+    pilot best_len = 0 - 1
+    pilot best_own: bool = false
+    if path.starts_with(own + "/") {
+        best_len = own.length()
+        best_own = true
+    }
+    pilot package = 0
+    repeat until package >= v4_package_count() {
+        pilot root = v4_module_graph_normalize(v4_package_root(package))
+        if package != unit and root != own and root.length() > best_len and path.starts_with(root + "/") {
+            best_len = root.length()
+            best_own = false
+        }
+        package += 1
+    }
     pilot idx = 0
     repeat until idx >= array_len(v4_module_graph_manifest_keys) {
         pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
-        if key.starts_with(prefix) and key.ends_with(".path") {
+        pilot mark = v4_module_graph_index_of(key, "#")
+        if mark > 0 and key.ends_with(".path") and v4_slice(key, mark, key.length()).starts_with("#dependencies.") {
+            pilot declarer = word_to_int(v4_slice(key, 0, mark))
             pilot dep_path: word = array_get(v4_module_graph_manifest_values, idx)
-            if path.starts_with(v4_module_graph_normalize(v4_package_root(unit) + "/" + dep_path) + "/") { give back true }
+            pilot root = v4_module_graph_normalize(v4_package_root(declarer) + "/" + dep_path)
+            if root != own and root.length() > best_len and path.starts_with(root + "/") {
+                best_len = root.length()
+                best_own = false
+            }
         }
         idx += 1
     }
-    if unit > 0 and path.starts_with(v4_module_graph_normalize(v4_package_root(unit)) + "/") { give back false }
+    if best_len >= 0 and not best_own { give back true }
+    if best_own and unit > 0 { give back false }
+    give back v4_module_graph_under_installs(path)
+}
+
+task v4_module_graph_under_installs(path: word) -> bool {
     give back path.starts_with(v4_module_graph_normalize(v4_package_root(0) + "/hangar_modules") + "/")
 }
 
