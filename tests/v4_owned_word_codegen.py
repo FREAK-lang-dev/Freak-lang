@@ -71,7 +71,7 @@ EXPECTED = {
     "parity_blockers_native.fk": ("Takeru\npilot Takeru rate 2.5\n3\nTakeru\n13\n5\nhi there\nTakeru?\n8\na!\nb!\nb\n1\n15\n"
                                   "Meiya!\nlog+\n48\n"),
     "bootstrap_roots_native.fk": ("12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n"
-                                  "177\n17\n8\nlog!\n67\n70\n"),
+                                  "177\n17\n8\nlog!\n67\n70\n15\n"),
 }
 # V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
 BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk"}

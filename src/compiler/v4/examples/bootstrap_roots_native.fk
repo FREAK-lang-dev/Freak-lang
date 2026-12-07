@@ -90,3 +90,6 @@ for each g in grid {
     shadowed += grid
 }
 say shadowed
+-- An anime operator may read a root pilot twice: it is a plain global load.
+pilot intensity: int = 2
+say 3 PLUS ULTRA intensity
