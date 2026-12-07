@@ -1330,6 +1330,10 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
     pilot before = ""
     -- The `a::b::c` path spelled up to this token, or "".
     pilot chain = ""
+    -- Did the token before end an operand? A `|` after one is bitwise or
+    -- (or a closure's closing bar), not a closure parameter's opening bar.
+    pilot before_operand = false
+    pilot pipe_binary = false
     repeat until token_id >= count {
         pilot kind = v4_lex_token_type(stream_id, token_id)
         if kind != v4_tok_trivia {
@@ -1362,7 +1366,8 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
                 pilot innermost = ""
                 if brackets.length() > 0 { innermost = brackets.char_at(brackets.length() - 1) }
                 pilot member: bool = before == "." or before == "::" or after == "::"
-                pilot label: bool = after == ":" and innermost == "{" and before != "pilot" and before != "mut"
+                -- `|x: int|` in a block is a closure parameter, not a label.
+                pilot label: bool = after == ":" and innermost == "{" and before != "pilot" and before != "mut" and not (before == "|" and not pipe_binary)
                 -- A path spelled in source that is another module's private
                 -- task's scoped name (`mods::vault::secret`) would reach it
                 -- past the module boundary.
@@ -1375,7 +1380,8 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
                 if module_id >= 0 and not in_import and not member and not label {
                     pilot bound = v4_resolve_scope_binding(hir_id, module_id, value)
                     if bound != "" {
-                        pilot binder: bool = before == "pilot" or before == "mut" or before == "each" or before == "|" or after == ":"
+                        pilot opening_bar: bool = before == "|" and not pipe_binary
+                        pilot binder: bool = before == "pilot" or before == "mut" or before == "each" or opening_bar or after == ":"
                         if bound == v4_resolve_scope_ambiguous {
                             v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "name is imported from two modules", "'" + value + "' comes in through more than one use in " + v4_module_display(module_id) + "; import one of them under another name with as"))
                         } else if binder {
@@ -1390,6 +1396,8 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
             if kind == v4_tok_symbol and v4_resolve_scope_is_close(value) and brackets.length() > 0 {
                 brackets = v4_slice(brackets, 0, brackets.length() - 1)
             }
+            if value == "|" { pipe_binary = before_operand }
+            before_operand = kind == v4_tok_ident or kind == v4_tok_int or kind == v4_tok_float or kind == v4_tok_string or kind == v4_tok_bool or kind == v4_tok_char or value == ")" or value == "]"
             before = value
         }
         token_id += 1
