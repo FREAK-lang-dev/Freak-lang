@@ -1185,8 +1185,8 @@ task v4_resolve_scope_imports(hir_id: int, importer: int, owner: int, plain: wor
                     repeat until entry_idx >= array_len(entries) {
                         pilot entry: word = array_get(entries, entry_idx)
                         -- `f as f` is an unrenamed selection too.
-                        pilot alias = v4_resolve_selection_alias(entry)
-                        if v4_resolve_selection_name(entry) == plain and (alias == "" or alias == plain) { found = true }
+                        pilot selected_as = v4_resolve_selection_alias(entry)
+                        if v4_resolve_selection_name(entry) == plain and (selected_as == "" or selected_as == plain) { found = true }
                         entry_idx += 1
                     }
                     array_release(entries)
