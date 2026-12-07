@@ -93,9 +93,24 @@ task cli_runtime_cache_memo_get(path: word, stamp: word) -> word {
     give back ""
 }
 
+-- How long a file must sit unmodified before its stamp can stand in for
+-- its bytes. A same-size rewrite inside one clock tick keeps the stamp
+-- (git calls this "racily clean"); a file that recent is read again.
+fixed pilot CLI_RUNTIME_CACHE_SETTLE_MS = 2000
+
+-- True when the stamp's last field, a modified time in ms, is settled.
+task cli_runtime_cache_stamp_settled(stamp: word) -> bool {
+    pilot mut index = stamp.length() - 1
+    repeat until index < 0 or stamp.char_at(index) == ":" { index -= 1 }
+    if index < 0 { give back false }
+    pilot modified = word_to_int(stamp.substring(index + 1, stamp.length() - index - 1))
+    give back time::now_ms() - modified >= CLI_RUNTIME_CACHE_SETTLE_MS
+}
+
 -- stamp must be taken before the file was hashed.
 task cli_runtime_cache_memo_put(path: word, stamp: word, digest: word) -> void {
     if stamp == "" or not cli_run_valid_sha256(digest) { give back }
+    if not cli_runtime_cache_stamp_settled(stamp) { give back }
     pilot mut index = 0
     repeat until index >= cli_runtime_cache_memo_paths.length() {
         if cli_runtime_cache_memo_paths[index] == path {
