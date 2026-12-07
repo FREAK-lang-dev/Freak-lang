@@ -699,6 +699,30 @@ def main() -> None:
         if result.returncode == 0 or b'missing or unsupported manifest export' not in log or location not in log:
             raise RuntimeError(f'unused export metadata missing rejection: {log!r}')
         records.append({'case': 'unused-public-missing-export', 'backend': backend, 'status': 'rejected'})
+    # Duplicate namespace aliases on both fast-path and slow-path fallback must
+    # preserve source_map / lex_source and render the offending source line.
+    dup_root = work / 'duplicate-alias-source-context'
+    dup_lib = dup_root / 'lib'
+    dup_app = dup_root / 'app'
+    write_project(dup_lib, 'dup-lib', {'src/core.fk': 'task api() -> int { give back 1 }\n'},
+                  modules={'core': 'src/core.fk'}, exports={'api': 'core::api'})
+    write_project(dup_app, 'dup-app', {'src/main.fk': 'task main() {}\n'}, entry='src/main.fk',
+                  dependencies={'left': '../lib', 'plus': '../lib'})
+    dup_file = dup_app / 'src/main.fk'
+    for case, source, expected_line in (
+        ('dup-alias-fast', 'use left as m1\nuse left as m1\ntask main() {}\n', b'2 | use left as m1'),
+        ('dup-alias-slow-plus', 'use plus as m1\nuse plus as m1\ntask main() {}\n', b'2 | use plus as m1'),
+        ('dup-alias-slow-trigger', 'use left as m1\nuse left as m1\nuse left as grounded pilot\ntask main() {}\n', b'2 | use left as m1'),
+    ):
+        dup_file.write_text(source)
+        for backend in ('c', 'llvm'):
+            generated = work / f'{case}-{backend}'
+            result = run([str(probe), str(dup_app), str(dup_file), backend, str(generated)], cwd=unrelated, env=env)
+            log = result.stdout + result.stderr
+            (work / f'{case}-{backend}.log').write_bytes(log)
+            if result.returncode == 0 or b"duplicate import alias 'm1'" not in log or expected_line not in log or generated.exists():
+                raise RuntimeError(f'{case}/{backend} missing duplicate-alias source line {expected_line!r}: {log!r}')
+            records.append({'case': case, 'backend': backend, 'status': 'rejected'})
     evidence = {'status': 'PASS', 'scope': 'native binding component; source-store/public CLI integration remains separate',
                 'compiler_sha256': hashlib.sha256(args.compiler.read_bytes()).hexdigest(),
                 'probe_sha256': hashlib.sha256(probe.read_bytes()).hexdigest(),
