@@ -33,7 +33,7 @@ typedef struct {
     int directory, temp_parent;
 #endif
     char *temp_name;
-    int64_t kind, size, mode, modified_ms, changed_ms;
+    int64_t kind, size, mode, modified_ms, changed_ms, executable;
     char error[256];
 } freak_fs_ticket;
 static freak_fs_ticket *freak_fs_tickets = NULL;
@@ -2185,6 +2185,8 @@ int64_t freak_fs_stat_checked(freak_word path) {
         uint64_t size = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
         if (size <= INT64_MAX) {
             result->size = (int64_t)size; result->mode = (int64_t)info.dwFileAttributes; result->ok = true;
+            /* Windows has no execute bit: any regular file may be run. */
+            result->executable = result->kind == 1 ? 1 : 0;
             /* FILETIME counts 100 ns ticks since 1601-01-01 (UTC). */
             uint64_t ticks = ((uint64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
             result->modified_ms = (int64_t)(ticks / 10000) - INT64_C(11644473600000);
@@ -2208,6 +2210,9 @@ int64_t freak_fs_stat_checked(freak_word path) {
         if (info.st_size >= 0 && (uintmax_t)info.st_size <= INT64_MAX) {
             result->kind = S_ISREG(info.st_mode) ? 1 : S_ISDIR(info.st_mode) ? 2 : S_ISLNK(info.st_mode) ? 3 : 4;
             result->size = (int64_t)info.st_size; result->mode = (int64_t)(info.st_mode & 07777); result->ok = true;
+            /* Whether this process may execute it, like `test -x`: an execute
+               bit for someone else doesn't count. */
+            result->executable = S_ISREG(info.st_mode) && (info.st_mode & 0111) && faccessat(AT_FDCWD,name,X_OK,AT_EACCESS) == 0 ? 1 : 0;
 #if defined(__APPLE__)
             result->modified_ms = (int64_t)info.st_mtimespec.tv_sec * 1000 + (int64_t)(info.st_mtimespec.tv_nsec / 1000000);
             result->changed_ms = (int64_t)info.st_ctimespec.tv_sec * 1000 + (int64_t)(info.st_ctimespec.tv_nsec / 1000000);
@@ -2413,6 +2418,8 @@ int64_t freak_fs_result_modified_ms(int64_t ticket) { return freak_fs_result_suc
    rewrite that restores the old modified time still moves it. -1 when the
    platform couldn't tell. */
 int64_t freak_fs_result_changed_ms(int64_t ticket) { return freak_fs_result_success(ticket)->changed_ms; }
+/* 1 when this process may execute the stat_checked path (a regular file), else 0. */
+int64_t freak_fs_result_executable(int64_t ticket) { return freak_fs_result_success(ticket)->executable; }
 int64_t freak_fs_result_count(int64_t ticket) { return (int64_t)freak_fs_result_success(ticket)->entry_count; }
 freak_word freak_fs_result_entry(int64_t ticket,int64_t index) {
     freak_fs_ticket *result = freak_fs_result_success(ticket);
