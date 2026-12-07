@@ -1360,6 +1360,35 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
     }
 }
 
+-- An {expr} interpolation body is lexed on its own stream when MIR Build
+-- lowers it, after the item tokens were bound. Bind its names through the
+-- module scope the same way (members and paths keep their spelling), so
+-- "{helper()}" in a module calls that module's private helper. Another
+-- module's private task gets no binding and stays unknown, as before.
+-- Binding is idempotent: scoped names are never plain names.
+task v4_resolve_scope_bind_expr_stream(hir_id: int, stream_id: int) -> void {
+    if v4_resolve_scope_count() == 0 or stream_id < 0 { give back }
+    pilot count = v4_lex_token_count(stream_id)
+    pilot token_id = 0
+    repeat until token_id >= count {
+        if v4_lex_token_type(stream_id, token_id) == v4_tok_ident {
+            pilot value = v4_lex_token_syntax_value(stream_id, token_id)
+            if v4_resolve_scope_plain_set.contains("\n" + value + "\n") {
+                pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
+                pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
+                pilot module_id = v4_module_at_offset(v4_span_start(v4_lex_token_span(stream_id, token_id)))
+                if module_id >= 0 and before != "." and before != "::" and after != "::" {
+                    pilot bound = v4_resolve_scope_binding(hir_id, module_id, value)
+                    if bound != "" and bound != v4_resolve_scope_ambiguous {
+                        v4_lex_token_bind_value(stream_id, token_id, bound)
+                    }
+                }
+            }
+        }
+        token_id += 1
+    }
+}
+
 task v4_resolve_check_scoped_call(resolve_id: int, hir_id: int, stream_id: int, token_id: int, module_id: int, name: word, span: word) -> void {
     pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
     pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
