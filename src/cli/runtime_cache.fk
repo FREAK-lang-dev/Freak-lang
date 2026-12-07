@@ -195,6 +195,9 @@ task cli_runtime_cache_raw_pin(path: word, retain: bool) -> word {
     fs::result_release(cache_outcome)
     pilot digest = ""
     if bytes.status() == 0 { digest = fs::sha256_bytes(bytes) }
+    -- the text, for the headers it may have tested for and not found
+    pilot mut text = ""
+    if retain and cli_run_tools_tracking and digest != "" { text = bytes.to_word() }
     bytes.release()
     if digest == "" { give back "" }
     pilot pin = cli_runtime_cache_field(canonical) + cli_runtime_cache_field(digest)
@@ -203,7 +206,7 @@ task cli_runtime_cache_raw_pin(path: word, retain: bool) -> word {
         -- header symlink retargeted while compiling the admitted snapshot.
         array_push(cli_runtime_cache_paths, path)
         array_push(cli_runtime_cache_hashes, pin)
-        cli_runtime_cache_note_shadows(path)
+        cli_runtime_cache_note_shadows(path, text)
     }
     give back pin
 }
@@ -720,7 +723,7 @@ task cli_runtime_cache_search_spelling(path: word) -> word {
 -- have won, so the proof watches those paths: one appearing there changes
 -- the facts. A header outside every search folder leaves the proof
 -- incomplete, and no facts are kept.
-task cli_runtime_cache_note_shadows(header: word) -> void {
+task cli_runtime_cache_note_shadows(header: word, text: word) -> void {
     if not cli_run_tools_tracking or cli_runtime_cache_search.length() == 0 { give back }
     pilot spelled = cli_runtime_cache_search_spelling(header)
     pilot mut found = -1
@@ -744,20 +747,74 @@ task cli_runtime_cache_note_shadows(header: word) -> void {
         cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
         index += 1
     }
-    -- A header that was absent when the proof ran (one an __has_include
-    -- tested and fell back from) leaves no line in the .d file. Watching
-    -- every search folder, and each subfolder on the way to a header the
-    -- proof used, catches one appearing anywhere on the list.
+    -- Every search folder, and each subfolder on the way to this name,
+    -- so a new folder or file anywhere on the list moves a stamp.
     index = 0
     repeat until index >= cli_runtime_cache_search.length() {
-        pilot folder = cli_runtime_cache_search[index]
-        cli_run_tools_record(folder)
-        pilot mut at = 0
-        repeat until at >= name.length() {
-            if name.char_at(at) == "/" { cli_run_tools_record(folder + "/" + name.substring(0, at)) }
-            at += 1
-        }
+        cli_runtime_cache_note_folders(cli_runtime_cache_search[index], name)
         index += 1
+    }
+    cli_runtime_cache_note_optional(header, text)
+}
+
+task cli_runtime_cache_note_folders(folder: word, name: word) -> void {
+    cli_run_tools_record(folder)
+    pilot mut at = 0
+    repeat until at >= name.length() {
+        if name.char_at(at) == "/" { cli_run_tools_record(folder + "/" + name.substring(0, at)) }
+        at += 1
+    }
+}
+
+-- A header the proof looked for and did not find (the name in an
+-- __has_include or __has_include_next that fell back) leaves no line in
+-- the .d file. Each literal name a used header tests is watched in every
+-- search folder, and a quoted one next to that header too. A test whose
+-- name isn't a literal (a macro) can't be followed: no facts are kept.
+task cli_runtime_cache_note_optional(header: word, text: word) -> void {
+    if not text.contains("__has_include") { give back }
+    pilot pieces = text.split("__has_include")
+    pilot mut piece_index = 1
+    repeat until piece_index >= pieces.length() {
+        pilot piece: word = pieces[piece_index]
+        pilot mut at = 0
+        if piece.starts_with("_next") { at = 5 }
+        repeat until at >= piece.length() or not (piece.char_at(at) == " " or piece.char_at(at) == "\t") { at += 1 }
+        -- "#ifdef __has_include" and "defined(__has_include)" test the
+        -- operator itself, not a header
+        if at < piece.length() and piece.char_at(at) == "(" {
+            at += 1
+            repeat until at >= piece.length() or not (piece.char_at(at) == " " or piece.char_at(at) == "\t") { at += 1 }
+            pilot mut close = ""
+            if at < piece.length() and piece.char_at(at) == "<" { close = ">" }
+            if at < piece.length() and piece.char_at(at) == "\"" { close = "\"" }
+            if close == "" {
+                cli_run_tools_incomplete = true
+                give back
+            }
+            pilot start = at + 1
+            at = start
+            repeat until at >= piece.length() or piece.char_at(at) == close or piece.char_at(at) == "\n" { at += 1 }
+            if at >= piece.length() or piece.char_at(at) != close {
+                cli_run_tools_incomplete = true
+                give back
+            }
+            pilot name = piece.substring(start, at - start)
+            pilot mut index = 0
+            repeat until index >= cli_runtime_cache_search.length() {
+                cli_run_tools_record(cli_runtime_cache_search[index] + "/" + name)
+                cli_runtime_cache_note_folders(cli_runtime_cache_search[index], name)
+                index += 1
+            }
+            if close == "\"" {
+                pilot here = cli_run_tools_parent(header)
+                if here != "" {
+                    cli_run_tools_record(here + "/" + name)
+                    cli_runtime_cache_note_folders(here, name)
+                }
+            }
+        }
+        piece_index += 1
     }
 }
 
