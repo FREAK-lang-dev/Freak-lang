@@ -767,8 +767,11 @@ task cli_runtime_cache_note_shadows(header: word, text: word) -> void {
         cli_run_tools_incomplete = true
         give back
     }
-    cli_runtime_cache_note_optional(header, text)
-    cli_runtime_cache_note_quoted(header, text)
+    -- backslash-newline splices can fall anywhere, even inside a keyword
+    -- (#inc\<newline>lude): undo them before looking for directives
+    pilot joined = text.replace("\\\r\n", "").replace("\\\n", "")
+    cli_runtime_cache_note_optional(header, joined)
+    cli_runtime_cache_note_quoted(header, joined)
 }
 
 task cli_runtime_cache_note_folders(folder: word, name: word) -> void {
@@ -889,8 +892,8 @@ task cli_runtime_cache_note_optional(header: word, text: word) -> void {
 -- quoted include a used header makes.
 task cli_runtime_cache_note_quoted(header: word, text: word) -> void {
     if not text.contains("include") and not text.contains("import") { give back }
-    -- a directive continued with backslash-newline is one line
-    pilot lines = text.replace("\\\r\n", "").replace("\\\n", "").split("\n")
+    -- text comes with its backslash-newline splices already undone
+    pilot lines = text.split("\n")
     pilot mut index = 0
     repeat until index >= lines.length() {
         pilot line: word = lines[index]
