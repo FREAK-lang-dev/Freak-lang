@@ -148,7 +148,7 @@ def main() -> int:
         # The PATH case needs clang chosen by a PATH search, which then looks
         # in extra_path first. Left alone, freak may pick an absolute clang
         # (FREAK_CLANG, llvm-mingw) that searches nothing, so this setup names
-        # clang bare: the selector is resolved through PATH on every OS.
+        # clang bare: on Linux and macOS that selector is resolved through PATH.
         clang = shutil.which("clang", path=env["PATH"])
         if os.name == "nt":
             # Windows launches a bare selector from the working directory
