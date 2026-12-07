@@ -1,0 +1,12 @@
+-- Inside "{...}" too, a path spelling another module's private task is
+-- refused (the body is lowered by MIR Build, so the refusal comes there).
+-- bible: 17.5
+-- expect: reject mir
+-- error: name of another module is not imported|'vault_secret' is private to mods::vault
+
+use mods::vault::{vault_open}
+
+task main() -> int {
+    say "{mods::vault::vault_secret()}"
+    give back vault_open()
+}

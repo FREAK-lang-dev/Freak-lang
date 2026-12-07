@@ -1,0 +1,12 @@
+-- A path spelling another module's private task is no way around its
+-- boundary: mods::vault::vault_secret stays private to mods::vault.
+-- bible: 17.5
+-- expect: reject resolve
+-- error: name of another module is not imported|'vault_secret' is private to mods::vault
+-- at: 11:43
+
+use mods::vault::{vault_open}
+
+task main() -> int {
+    give back vault_open() + mods::vault::vault_secret()
+}
