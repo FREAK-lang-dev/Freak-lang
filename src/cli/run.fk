@@ -334,7 +334,7 @@ task cli_run_tools_key(clang_cmd: word, runtime_dir: word, target: word, profile
     material = material + cli_runtime_cache_field(clang_cmd) + cli_runtime_cache_field(resolved) + cli_runtime_cache_field(cwd)
     material = material + cli_runtime_cache_field(runtime_dir) + cli_runtime_cache_field(target) + cli_runtime_cache_field(profile) + cli_runtime_cache_field(opt)
     material = material + cli_runtime_cache_field(lto) + cli_runtime_cache_field(policy) + cli_runtime_cache_field(stats) + cli_runtime_cache_field(cross) + cli_runtime_cache_field(link_plan)
-    material = material + cli_runtime_cache_field(word_from_bool(cli_link_tls)) + cli_runtime_cache_field(word_from_bool(cli_size_sections))
+    material = material + cli_runtime_cache_field(word_from_bool(cli_link_tls)) + cli_runtime_cache_field(word_from_bool(cli_link_ui)) + cli_runtime_cache_field(word_from_bool(cli_size_sections))
     material = material + cli_runtime_cache_field(process::env("FREAK_RUNTIME_CACHE")) + environment
     give back cli_run_word_sha256(material)
 }
@@ -629,7 +629,7 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     pilot pending_marker: word = cli_pending_upgrade_marker()
     -- Tool identity uses the same raw executable selected for native argv.
     pilot clang_cmd = cli_find_clang_executable()
-    pilot link_plan = cli_runtime_link_plan(runtime_dir, lto, cross)
+    pilot link_plan = cli_runtime_link_plan(runtime_dir, lto, cross, runtime_policy, runtime_stats)
     -- Toolchain facts load first: their install-file digests spare the
     -- reads below.
     cli_run_tools_pending = ""
@@ -661,6 +661,7 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     -- every library file they and the source's link= values can resolve to.
     material = material + "|ffi-link=" + cli_requested_link_libs + "|ffi-lib-dirs=" + cli_requested_lib_dirs
     material = material + cli_ffi_link_fingerprint(src_file, source)
+    if process::env("FREAK_DIRECT_LINK") == "off" { material = material + "|direct-link=off" }
     -- Qualified tools add the same actual runtime/header/SDK closure as the
     -- object cache. Explicit legacy mode preserves the established fingerprint
     -- for unsupported tools without claiming the stronger optional guarantee.
@@ -699,10 +700,23 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
         material = material + "|" + cli_run_file_fingerprint(http_vendor + "/src/http.c")
         material = material + "|" + cli_run_file_fingerprint(http_vendor + "/src/llhttp.c")
         material = material + "|" + cli_run_file_fingerprint(http_vendor + "/src/llhttp.h")
+        if cli_link_ui {
+            material = material + "|ui-link=1"
+        } else {
+            material = material + "|ui-link=0"
+        }
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime_o2.o")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_o2.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui_o2.o")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime.obj")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_runtime_o2.obj")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime.obj")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_o2.obj")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui.obj")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui_o2.obj")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_ui_win32.obj")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_ui_win32.o")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/ui/win32_backend.c")

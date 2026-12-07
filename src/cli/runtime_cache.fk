@@ -14,6 +14,8 @@ pilot mut cli_runtime_cache_profile = "o0"
 -- Set by cli_load_std when the program (or a package) uses std::tls: the
 -- build then compiles and links the optional TLS runtime units (mbedTLS).
 pilot mut cli_link_tls = false
+-- Set when std::ui or any bound source references ui::; console builds omit Win32 UI units.
+pilot mut cli_link_ui = false
 pilot mut cli_runtime_cache_policy = "default"
 pilot mut cli_runtime_cache_stats = "off"
 pilot mut cli_runtime_cache_context_ready = false
@@ -772,7 +774,7 @@ task cli_runtime_cache_directory(parent: int, leaf: word, private: bool) -> int 
     give back 0
 }
 
-task cli_runtime_cache_root() -> int {
+task cli_runtime_cache_root_named(leaf_bucket: word) -> int {
     pilot parent_path = ""
     pilot components = array_new()
     if cli_is_windows() {
@@ -792,14 +794,14 @@ task cli_runtime_cache_root() -> int {
         }
         array_push(components, "freak")
     }
-    array_push(components, "runtime-v1")
+    array_push(components, leaf_bucket)
     if not cli_output_path_absolute(parent_path) { array_release(components) give back 0 }
     pilot directory = fs::open_dir_ticket(parent_path)
     if not fs::result_ok(directory) { fs::result_release(directory) array_release(components) give back 0 }
     pilot index = 0
     repeat until index >= array_len(components) {
         pilot leaf = array_get(components, index)
-        pilot next = cli_runtime_cache_directory(directory, leaf, leaf == "freak" or leaf == "runtime-v1" or leaf == "cache")
+        pilot next = cli_runtime_cache_directory(directory, leaf, leaf == "freak" or leaf == leaf_bucket or leaf == "cache")
         fs::result_release(directory)
         if next == 0 { array_release(components) give back 0 }
         directory = next
@@ -808,6 +810,10 @@ task cli_runtime_cache_root() -> int {
     array_release(components)
     if not cli_runtime_cache_private(directory) { fs::result_release(directory) give back 0 }
     give back directory
+}
+
+task cli_runtime_cache_root() -> int {
+    give back cli_runtime_cache_root_named("runtime-v1")
 }
 
 task cli_runtime_cache_stage() -> int {
@@ -841,7 +847,7 @@ task cli_runtime_cache_cleanup(stage: int) -> void {
 }
 
 task cli_runtime_cache_ui(runtime_dir: word, cross: word) -> bool {
-    give back cli_link_is_windows(cross) and fs::exists(runtime_dir + "/ui/win32_backend.c")
+    give back cli_link_ui and cli_link_is_windows(cross) and fs::exists(runtime_dir + "/ui/win32_backend.c")
 }
 
 task cli_runtime_cache_units(runtime_dir: word, target: word, cross: word) -> int {

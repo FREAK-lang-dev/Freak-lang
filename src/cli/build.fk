@@ -31,11 +31,13 @@ task cli_step_done(label: word) -> void {
 
 task cli_count_lines(s: word) -> int {
     if s == "" { give back 0 }
-    pilot count = 1
-    pilot i = 0
+    pilot mut count = 1
+    pilot mut i = 0
     pilot slen = s.length()
     repeat until i >= slen {
-        if s.char_at(i) == "\n" {
+        pilot b: int = s.byte_at(i)
+        -- 10 = '\n'
+        if b == 10 {
             count += 1
         }
         i += 1
@@ -44,47 +46,65 @@ task cli_count_lines(s: word) -> int {
 }
 
 task cli_strip_resolved_use_lines(source: word) -> word {
-    pilot out = ""
-    pilot line = ""
-    pilot i = 0
     pilot slen = source.length()
+    pilot out = word_builder::with_capacity(slen + 64)
+    pilot mut line_start = 0
+    pilot mut i = 0
     -- When `in_use_block` is set we're inside a multi-line `use std::x::{ ... }`
     -- that spans newlines. Keep stripping until we see the closing brace.
-    pilot in_use_block = false
-    repeat until i >= slen {
-        pilot ch = source.char_at(i)
-        if ch == "\n" {
-            pilot trimmed = line.trim()
-            if in_use_block {
-                out = out + "-- [resolved cont] " + trimmed + "\n"
-                if trimmed.contains("}") { in_use_block = false }
+    pilot mut in_use_block = false
+    repeat until i > slen {
+        pilot mut at_end = i == slen
+        pilot mut is_nl = at_end
+        if not at_end {
+            pilot b: int = source.byte_at(i)
+            -- 10 = '\n'
+            if b == 10 { is_nl = true }
+        }
+        if is_nl {
+            pilot mut line_end = i
+            if line_end > line_start {
+                pilot prev_b: int = source.byte_at(line_end - 1)
+                -- 13 = '\r'
+                if prev_b == 13 { line_end -= 1 }
+            }
+            if at_end and line_end == line_start {
+                -- Trailing newline already flushed; nothing left.
             } else {
-                if trimmed.starts_with("use ") {
-                    out = out + "-- [resolved] " + trimmed + "\n"
+                pilot mut line = source.substring(line_start, line_end - line_start)
+                if line.contains("\r") { line = line.replace("\r", "") }
+                pilot trimmed = line.trim()
+                if at_end {
+                    if in_use_block or trimmed.starts_with("use ") {
+                        word_builder::append(out, "-- [resolved] ")
+                        word_builder::append(out, trimmed)
+                    } else {
+                        word_builder::append(out, line)
+                    }
+                } else if in_use_block {
+                    word_builder::append(out, "-- [resolved cont] ")
+                    word_builder::append(out, trimmed)
+                    word_builder::append(out, "\n")
+                    if trimmed.contains("}") { in_use_block = false }
+                } else if trimmed.starts_with("use ") {
+                    word_builder::append(out, "-- [resolved] ")
+                    word_builder::append(out, trimmed)
+                    word_builder::append(out, "\n")
                     -- Multi-line use? Look for `{` without a matching `}` on
                     -- the same line — keep eating lines until we see `}`.
                     if trimmed.contains("{") and not trimmed.contains("}") {
                         in_use_block = true
                     }
                 } else {
-                    out = out + line + "\n"
+                    word_builder::append(out, line)
+                    word_builder::append(out, "\n")
                 }
             }
-            line = ""
-        } else if ch != "\r" {
-            line = line + ch
+            line_start = i + 1
         }
         i += 1
     }
-    if line != "" {
-        pilot trimmed_last = line.trim()
-        if in_use_block or trimmed_last.starts_with("use ") {
-            out = out + "-- [resolved] " + trimmed_last
-        } else {
-            out = out + line
-        }
-    }
-    give back out
+    give back word_builder::finish(out)
 }
 
 pilot mut cli_output_path_override = ""
@@ -308,6 +328,7 @@ task cli_prepare_source(src_file: word, target: word) -> word {
         cli_project_binding_release()
         give back ""
     }
+    if not cli_link_ui and source.contains("ui::") { cli_link_ui = true }
     give back source
 }
 
@@ -1065,6 +1086,9 @@ task cli_find_clang_executable() -> word {
     -- FREAK_CLANG denotes one executable, never a shell command. Preserve a
     -- literal path, including spaces and metacharacters, for argument vectors.
     pilot override: word = process::env("FREAK_CLANG")
+    if cli_lp_found_exe != "" and override == cli_lp_found_override and process::env("PATH") == cli_lp_found_path {
+        give back cli_lp_found_exe
+    }
     if override != "" {
         -- Accept the complete outer double quotes used by older installers.
         if override.length() >= 2 and override.starts_with("\"") and override.ends_with("\"") {
@@ -1294,12 +1318,757 @@ task cli_clang_report_problem(executable: word, version: word, indent: word, fro
     }
 }
 
+-- ── Consolidated driver preflight & authenticated linkplan-v1 ────────
+-- One cold `clang -###` probe captures Clang version, cc1 target spec (used by
+-- IRBuilder on all platforms), and on Windows MinGW the exact ld.lld link plan.
+-- On Windows, verified plans are cached in the private user cache and re-hashed
+-- in process via CNG SHA-256 on every build; any mismatch or allowlist refusal
+-- fails closed and falls back cleanly to the Clang driver.
+pilot CLI_LP_SCHEMA = "freak-linkplan-v1"
+-- Bounded binary SHA-256 read limit (64 MiB), matching CLI_RUNTIME_CACHE_FILE_LIMIT.
+pilot CLI_LP_HASH_FILE_LIMIT = 67108864
+-- Bounded Clang .cfg file read limit (64 KiB) and recursive @include cap (8 files).
+pilot CLI_LP_CFG_FILE_LIMIT = 65536
+pilot CLI_LP_CFG_MAX_FILES = 8
+-- Exact serialized line count of one freak-linkplan-v1 cache record.
+pilot CLI_LP_RECORD_FIELDS = 13
+-- Invalid-closure sentinel (cannot match any 64-hex SHA-256 digest).
+pilot CLI_LP_CFG_INVALID = "!invalid"
+
+pilot mut cli_preflight_cached_exe = ""
+pilot mut cli_lp_found_exe = ""
+pilot mut cli_lp_found_override = ""
+pilot mut cli_lp_found_path = ""
+pilot mut cli_lp_ready = false
+pilot mut cli_lp_clang = ""
+pilot mut cli_lp_opt = ""
+pilot mut cli_lp_cross = ""
+pilot mut cli_lp_version = ""
+pilot mut cli_lp_cc1_spec = ""
+pilot mut cli_lp_linker = ""
+pilot mut cli_lp_prefix = ""
+pilot mut cli_lp_suffix = ""
+
+task cli_lp_reset() -> void {
+    cli_preflight_cached_exe = ""
+    cli_lp_found_exe = ""
+    cli_lp_found_override = ""
+    cli_lp_found_path = ""
+    cli_lp_ready = false
+    cli_lp_clang = ""
+    cli_lp_opt = ""
+    cli_lp_cross = ""
+    cli_lp_version = ""
+    cli_lp_cc1_spec = ""
+    cli_lp_linker = ""
+    cli_lp_prefix = ""
+    cli_lp_suffix = ""
+}
+
+task cli_lp_remember_clang(clang_exe: word) -> void {
+    cli_preflight_cached_exe = clang_exe
+    cli_lp_found_exe = clang_exe
+    cli_lp_found_override = process::env("FREAK_CLANG")
+    cli_lp_found_path = process::env("PATH")
+}
+
+task cli_lp_norm_path(path: word) -> word {
+    pilot mut clean = path.replace("\\", "/")
+    if clean.starts_with("//?/") { clean = clean.substring(4, clean.length() - 4) }
+    if cli_is_windows() { clean = clean.to_lower() }
+    give back clean
+}
+
+task cli_lp_norm_parent(path: word) -> word {
+    pilot clean = cli_lp_norm_path(path)
+    pilot mut i = clean.length() - 1
+    repeat until i < 0 {
+        pilot b: int = clean.byte_at(i)
+        -- 47 = '/'
+        if b == 47 { give back clean.substring(0, i) }
+        i -= 1
+    }
+    give back ""
+}
+
+task cli_lp_same_native_dir(a: word, b: word) -> bool {
+    if not cli_is_windows() { give back false }
+    if not a.to_lower().ends_with(".exe") or not b.to_lower().ends_with(".exe") { give back false }
+    pilot ca = cli_runtime_cache_canonical(a)
+    pilot cb = cli_runtime_cache_canonical(b)
+    if ca == "" or cb == "" { give back false }
+    pilot pa = cli_lp_norm_parent(ca)
+    pilot pb = cli_lp_norm_parent(cb)
+    give back pa != "" and pa == pb
+}
+
+task cli_lp_hash_file(path: word) -> word {
+    if path == "" { give back "" }
+    pilot canonical = cli_runtime_cache_canonical(path)
+    if canonical == "" { give back "" }
+    pilot read = fs::read_bytes_limit_ticket(canonical, CLI_LP_HASH_FILE_LIMIT)
+    if not fs::result_ok(read) { fs::result_release(read) give back "" }
+    pilot bytes: ByteBuffer = fs::result_bytes(read)
+    fs::result_release(read)
+    pilot mut digest = ""
+    if bytes.status() == 0 and bytes.length() > 0 { digest = fs::sha256_bytes(bytes) }
+    bytes.release()
+    give back digest
+}
+
+task cli_lp_cfg_enqueue(queue: int, path: word) -> bool {
+    pilot canonical = cli_runtime_cache_canonical(path)
+    if canonical == "" { give back false }
+    pilot mut qi = 0
+    pilot qn = array_len(queue)
+    repeat until qi >= qn {
+        if array_get(queue, qi) == canonical { give back true }
+        qi += 1
+    }
+    if qn >= CLI_LP_CFG_MAX_FILES { give back false }
+    array_push(queue, canonical)
+    give back true
+}
+
+task cli_lp_cfg_closure_sha256(cfg_files_tab: word) -> word {
+    -- Hash every active Clang .cfg file plus any recursive @<file> includes
+    -- (for example LLVM-MinGW's x86_64-w64-windows-gnu.cfg -> @mingw32-common.cfg).
+    -- Returns "" when no config files apply, or CLI_LP_CFG_INVALID on any read/bound error.
+    if cfg_files_tab == "" { give back "" }
+    pilot queue = array_new()
+    pilot mut cfg_ok = true
+    pilot mut seg_start = 0
+    pilot mut si = 0
+    pilot sn = cfg_files_tab.length()
+    repeat until si > sn or not cfg_ok {
+        pilot mut at_sep = si == sn
+        if not at_sep {
+            pilot sb: int = cfg_files_tab.byte_at(si)
+            -- 9 = '\t'
+            if sb == 9 { at_sep = true }
+        }
+        if at_sep {
+            if si > seg_start {
+                if not cli_lp_cfg_enqueue(queue, cfg_files_tab.substring(seg_start, si - seg_start)) {
+                    cfg_ok = false
+                }
+            }
+            seg_start = si + 1
+        }
+        si += 1
+    }
+    if not cfg_ok or array_len(queue) == 0 {
+        array_release(queue)
+        give back CLI_LP_CFG_INVALID
+    }
+    pilot wb = word_builder::with_capacity(256)
+    pilot mut qi = 0
+    repeat until qi >= array_len(queue) or not cfg_ok {
+        pilot cur_path: word = array_get(queue, qi)
+        pilot read = fs::read_bytes_limit_ticket(cur_path, CLI_LP_CFG_FILE_LIMIT)
+        if not fs::result_ok(read) {
+            fs::result_release(read)
+            cfg_ok = false
+        } else {
+            pilot bytes: ByteBuffer = fs::result_bytes(read)
+            fs::result_release(read)
+            pilot digest = fs::sha256_bytes(bytes)
+            pilot text = bytes.to_word()
+            pilot valid = bytes.status() == 0 and digest != ""
+            bytes.release()
+            if not valid {
+                cfg_ok = false
+            } else {
+                word_builder::append(wb, cli_runtime_cache_field(cur_path))
+                word_builder::append(wb, cli_runtime_cache_field(digest))
+                pilot cur_dir = cli_path_parent(cur_path)
+                pilot mut line_start = 0
+                pilot mut li = 0
+                pilot ln = text.length()
+                repeat until li > ln or not cfg_ok {
+                    pilot mut at_eol = li == ln
+                    if not at_eol {
+                        pilot lb: int = text.byte_at(li)
+                        -- 10 = '\n', 13 = '\r'
+                        if lb == 10 or lb == 13 { at_eol = true }
+                    }
+                    if at_eol {
+                        if li > line_start {
+                            pilot line = text.substring(line_start, li - line_start).trim()
+                            -- Skip blank and '#' comment lines (35 = '#').
+                            if line != "" and not line.starts_with("#") {
+                                pilot mut ti = 0
+                                pilot tn = line.length()
+                                repeat until ti >= tn or not cfg_ok {
+                                    -- Skip spaces/tabs (32 = ' ', 9 = '\t').
+                                    repeat until ti >= tn {
+                                        pilot wb_b: int = line.byte_at(ti)
+                                        if wb_b == 32 or wb_b == 9 { ti += 1 } else { break }
+                                    }
+                                    if ti < tn {
+                                        pilot lead_b: int = line.byte_at(ti)
+                                        -- Stop scanning at an inline '#' comment.
+                                        if lead_b == 35 {
+                                            ti = tn
+                                        } else {
+                                            pilot tok_start = ti
+                                            repeat until ti >= tn {
+                                                pilot tb: int = line.byte_at(ti)
+                                                if tb == 32 or tb == 9 { break }
+                                                ti += 1
+                                            }
+                                            pilot mut tok = line.substring(tok_start, ti - tok_start)
+                                            if tok.length() >= 2 and tok.starts_with("\"") and tok.ends_with("\"") {
+                                                tok = tok.substring(1, tok.length() - 2)
+                                            }
+                                            -- 64 = '@' Clang config include directive.
+                                            if tok.length() > 1 and tok.starts_with("@") {
+                                                pilot mut inc = tok.substring(1, tok.length() - 1)
+                                                if inc.length() >= 2 and inc.starts_with("\"") and inc.ends_with("\"") {
+                                                    inc = inc.substring(1, inc.length() - 2)
+                                                }
+                                                pilot mut inc_path = inc
+                                                if not cli_path_is_absolute(inc) and cur_dir != "" {
+                                                    inc_path = cli_host_path_join(cur_dir, inc)
+                                                }
+                                                if not cli_lp_cfg_enqueue(queue, inc_path) { cfg_ok = false }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        line_start = li + 1
+                    }
+                    li += 1
+                }
+            }
+        }
+        qi += 1
+    }
+    array_release(queue)
+    pilot material = word_builder::finish(wb)
+    if not cfg_ok { give back CLI_LP_CFG_INVALID }
+    pilot final_sha = cli_run_word_sha256(material)
+    if final_sha == "" { give back CLI_LP_CFG_INVALID }
+    give back final_sha
+}
+
+task cli_lp_unquote_tokens(line: word) -> int {
+    pilot out = array_new()
+    pilot mut i = 0
+    pilot n = line.length()
+    repeat until i >= n {
+        pilot b: int = line.byte_at(i)
+        -- 32 = ' ', 9 = '\t'
+        if b == 32 or b == 9 {
+            i += 1
+        } else if b == 34 {
+            -- 34 = '"'
+            i += 1
+            pilot seg_start = i
+            pilot mut has_escape = false
+            pilot mut closed = false
+            repeat until i >= n or closed {
+                pilot cb: int = line.byte_at(i)
+                -- 92 = '\\'
+                if cb == 92 and i + 1 < n {
+                    has_escape = true
+                    i += 2
+                } else if cb == 34 {
+                    closed = true
+                } else {
+                    i += 1
+                }
+            }
+            if not closed {
+                array_release(out)
+                give back array_new()
+            }
+            if not has_escape {
+                array_push(out, line.substring(seg_start, i - seg_start))
+            } else {
+                pilot wb = word_builder::with_capacity(i - seg_start)
+                pilot mut j = seg_start
+                repeat until j >= i {
+                    pilot jb: int = line.byte_at(j)
+                    if jb == 92 and j + 1 < i {
+                        word_builder::append(wb, line.substring(j + 1, 1))
+                        j += 2
+                    } else {
+                        word_builder::append(wb, line.substring(j, 1))
+                        j += 1
+                    }
+                }
+                array_push(out, word_builder::finish(wb))
+            }
+            i += 1
+        } else {
+            pilot seg_start = i
+            repeat until i >= n {
+                pilot cb: int = line.byte_at(i)
+                if cb == 32 or cb == 9 or cb == 34 { break }
+                i += 1
+            }
+            array_push(out, line.substring(seg_start, i - seg_start))
+        }
+    }
+    give back out
+}
+
+task cli_lp_cc1_flag_value(line: word, wanted: word) -> word {
+    pilot toks = cli_lp_unquote_tokens(line)
+    pilot mut res = ""
+    pilot mut i = 0
+    pilot n = array_len(toks)
+    repeat until i + 1 >= n {
+        pilot cur: word = array_get(toks, i)
+        if cur == wanted {
+            res = array_get(toks, i + 1)
+            i = n
+        } else {
+            i += 1
+        }
+    }
+    array_release(toks)
+    give back res
+}
+
+task cli_lp_is_safe_lib_flag(tok: word) -> bool {
+    if tok.length() < 3 or not tok.starts_with("-l") { give back false }
+    pilot mut i = 2
+    pilot n = tok.length()
+    repeat until i >= n {
+        pilot b: int = tok.byte_at(i)
+        -- ASCII digits (48-57), A-Z (65-90), a-z (97-122), '_' (95), '-' (45), '.' (46).
+        pilot valid = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b == 45 or b == 46
+        if not valid { give back false }
+        i += 1
+    }
+    give back true
+}
+
+task cli_lp_validate_tokens(joined: word, tc_root: word, expect_emul: bool) -> bool {
+    if joined == "" { give back not expect_emul }
+    if tc_root == "" { give back false }
+    pilot root_prefix = tc_root + "/"
+    pilot mut seen_m = false
+    pilot mut prev_was_m = false
+    pilot mut seg_start = 0
+    pilot mut i = 0
+    pilot n = joined.length()
+    repeat until i > n {
+        pilot mut at_sep = i == n
+        if not at_sep {
+            pilot sb: int = joined.byte_at(i)
+            -- 9 = '\t', 10 = '\n', 13 = '\r', 0 = NUL
+            if sb == 9 { at_sep = true }
+            if sb == 10 or sb == 13 or sb == 0 { give back false }
+        }
+        if at_sep {
+            pilot tok = joined.substring(seg_start, i - seg_start)
+            if tok == "" { give back false }
+            if tok.starts_with("@") or tok == "-o" or tok == "--output" or tok == "-T" or tok == "--script" or tok == "-plugin" or tok.starts_with("--plugin") or tok.contains("..") {
+                give back false
+            }
+            if prev_was_m {
+                if tok != "i386pep" { give back false }
+                seen_m = true
+                prev_was_m = false
+            } else if tok == "-m" {
+                prev_was_m = true
+            } else if tok == "-Bdynamic" or tok == "-Bstatic" or tok == "--tsaware" or tok == "--nxcompat" or tok == "--dynamicbase" or tok == "--high-entropy-va" {
+                -- Allowed static Windows PE/MinGW linker mode flag.
+            } else if tok.starts_with("-L") {
+                pilot ldir = cli_lp_norm_path(tok.substring(2, tok.length() - 2))
+                if not ldir.starts_with(root_prefix) and ldir != tc_root { give back false }
+            } else if tok.starts_with("-l") {
+                if not cli_lp_is_safe_lib_flag(tok) { give back false }
+            } else if not tok.starts_with("-") {
+                pilot canon_f = cli_runtime_cache_canonical(tok)
+                if canon_f == "" { give back false }
+                pilot norm_f = cli_lp_norm_path(canon_f)
+                if not norm_f.starts_with(root_prefix) { give back false }
+            } else {
+                give back false
+            }
+            seg_start = i + 1
+        }
+        i += 1
+    }
+    if prev_was_m { give back false }
+    if expect_emul and not seen_m { give back false }
+    give back true
+}
+
+task cli_lp_env_material() -> word {
+    pilot mut m = cli_runtime_cache_environment()
+    if m == "" { give back "" }
+    m = m + cli_runtime_cache_field(process::env("FREAK_CLANG"))
+    m = m + cli_runtime_cache_field(process::env("FREAK_CC"))
+    m = m + cli_runtime_cache_field(process::env("LLVM_HOME"))
+    give back m
+}
+
+task cli_lp_cache_key(resolved: word, clang_sha: word, opt: word, cross: word) -> word {
+    pilot env_m = cli_lp_env_material()
+    if env_m == "" { give back "" }
+    pilot raw = CLI_LP_SCHEMA + "|" + cli_runtime_cache_field(resolved) + "|" + clang_sha + "|" + cli_runtime_cache_field(opt) + "|" + cli_runtime_cache_field(cross) + "|" + env_m
+    give back cli_run_word_sha256(raw)
+}
+
+task cli_lp_cache_enabled() -> bool {
+    if not cli_is_windows() { give back false }
+    if process::env("FREAK_TOOLCHAIN_CACHE") == "off" { give back false }
+    if process::env("FREAK_RUN_TOOL_DIAGNOSTICS") == "1" { give back false }
+    give back true
+}
+
+task cli_lp_try_load_cache(clang_exe: word, resolved: word, clang_sha: word, opt: word, cross: word) -> bool {
+    if not cli_lp_cache_enabled() { give back false }
+    pilot key = cli_lp_cache_key(resolved, clang_sha, opt, cross)
+    if key == "" { give back false }
+    pilot root = cli_runtime_cache_root_named("linkplan-v1")
+    if root == 0 { give back false }
+    pilot entry = fs::open_relative_dir_ticket(root, key)
+    fs::result_release(root)
+    if not fs::result_ok(entry) { fs::result_release(entry) give back false }
+    if not cli_runtime_cache_private(entry) { fs::result_release(entry) give back false }
+    pilot text = cli_runtime_cache_read_text(entry, "record")
+    fs::result_release(entry)
+    if text == "" { give back false }
+    pilot lines = array_new()
+    pilot mut start = 0
+    pilot mut i = 0
+    pilot n = text.length()
+    repeat until i > n {
+        pilot mut eol = i == n
+        if not eol {
+            pilot lb: int = text.byte_at(i)
+            -- 10 = '\n'
+            if lb == 10 { eol = true }
+        }
+        if eol {
+            pilot mut end = i
+            if end > start {
+                pilot pb: int = text.byte_at(end - 1)
+                -- 13 = '\r'
+                if pb == 13 { end -= 1 }
+            }
+            array_push(lines, text.substring(start, end - start))
+            start = i + 1
+        }
+        i += 1
+    }
+    pilot mut rec_ok = array_len(lines) == CLI_LP_RECORD_FIELDS + 1 and array_get(lines, CLI_LP_RECORD_FIELDS) == ""
+    pilot mut r_resolved = ""
+    pilot mut r_clang_sha = ""
+    pilot mut r_cc1_exe = ""
+    pilot mut r_cc1_sha = ""
+    pilot mut r_cfg_files = ""
+    pilot mut r_cfg_sha = ""
+    pilot mut r_version = ""
+    pilot mut r_cc1_spec = ""
+    pilot mut r_linker_exe = ""
+    pilot mut r_linker_sha = ""
+    pilot mut r_prefix = ""
+    pilot mut r_suffix = ""
+    if rec_ok {
+        pilot schema: word = array_get(lines, 0)
+        r_resolved = array_get(lines, 1)
+        r_clang_sha = array_get(lines, 2)
+        r_cc1_exe = array_get(lines, 3)
+        r_cc1_sha = array_get(lines, 4)
+        r_cfg_files = array_get(lines, 5)
+        r_cfg_sha = array_get(lines, 6)
+        r_version = array_get(lines, 7)
+        r_cc1_spec = array_get(lines, 8)
+        r_linker_exe = array_get(lines, 9)
+        r_linker_sha = array_get(lines, 10)
+        r_prefix = array_get(lines, 11)
+        r_suffix = array_get(lines, 12)
+        if schema != CLI_LP_SCHEMA { rec_ok = false }
+        if r_resolved != resolved or r_clang_sha != clang_sha { rec_ok = false }
+        if r_version == "" or r_cc1_spec == "" { rec_ok = false }
+        if not cli_doctor_clang_version_supported(r_version) { rec_ok = false }
+        if r_cfg_files == "" and r_cfg_sha != "" { rec_ok = false }
+        if r_linker_exe == "" and (r_linker_sha != "" or r_prefix != "" or r_suffix != "") { rec_ok = false }
+    }
+    array_release(lines)
+    if not rec_ok { give back false }
+    -- Cryptographically re-authenticate cc1, full .cfg closure, and ld.lld on every build.
+    if not cli_lp_same_native_dir(resolved, r_cc1_exe) { give back false }
+    pilot live_cc1_sha = cli_lp_hash_file(r_cc1_exe)
+    if live_cc1_sha == "" or live_cc1_sha != r_cc1_sha { give back false }
+    if r_cfg_files != "" {
+        pilot live_cfg_sha = cli_lp_cfg_closure_sha256(r_cfg_files)
+        if live_cfg_sha == "" or live_cfg_sha == CLI_LP_CFG_INVALID or live_cfg_sha != r_cfg_sha { give back false }
+    }
+    if r_linker_exe != "" {
+        if not cli_lp_same_native_dir(resolved, r_linker_exe) { give back false }
+        pilot live_ld_sha = cli_lp_hash_file(r_linker_exe)
+        if live_ld_sha == "" or live_ld_sha != r_linker_sha { give back false }
+        pilot tc_root = cli_lp_norm_parent(cli_lp_norm_parent(cli_runtime_cache_canonical(resolved)))
+        if not cli_lp_validate_tokens(r_prefix, tc_root, true) { give back false }
+        if not cli_lp_validate_tokens(r_suffix, tc_root, false) { give back false }
+    }
+    cli_lp_clang = clang_exe
+    cli_lp_opt = opt
+    cli_lp_cross = cross
+    cli_lp_version = r_version
+    cli_lp_cc1_spec = r_cc1_spec
+    cli_lp_linker = r_linker_exe
+    cli_lp_prefix = r_prefix
+    cli_lp_suffix = r_suffix
+    cli_lp_ready = true
+    cli_lp_remember_clang(clang_exe)
+    give back true
+}
+
+task cli_lp_publish_cache(resolved: word, clang_sha: word, cc1_exe: word, cfg_files: word, opt: word, cross: word) -> void {
+    if not cli_lp_cache_enabled() or not cli_lp_ready { give back }
+    if not cli_lp_same_native_dir(resolved, cc1_exe) { give back }
+    pilot cc1_sha = cli_lp_hash_file(cc1_exe)
+    if cc1_sha == "" { give back }
+    pilot mut cfg_sha = ""
+    if cfg_files != "" {
+        cfg_sha = cli_lp_cfg_closure_sha256(cfg_files)
+        if cfg_sha == "" or cfg_sha == CLI_LP_CFG_INVALID { give back }
+    }
+    pilot mut ld_sha = ""
+    if cli_lp_linker != "" {
+        if not cli_lp_same_native_dir(resolved, cli_lp_linker) { give back }
+        ld_sha = cli_lp_hash_file(cli_lp_linker)
+        if ld_sha == "" { give back }
+    }
+    pilot key = cli_lp_cache_key(resolved, clang_sha, opt, cross)
+    if key == "" { give back }
+    pilot root = cli_runtime_cache_root_named("linkplan-v1")
+    if root == 0 { give back }
+    pilot entry = fs::temp_dir_ticket(root, "freak-lp-entry")
+    if not fs::result_ok(entry) { fs::result_release(entry) fs::result_release(root) give back }
+    pilot body = CLI_LP_SCHEMA + "\n" + resolved + "\n" + clang_sha + "\n" + cc1_exe + "\n" + cc1_sha + "\n" + cfg_files + "\n" + cfg_sha + "\n" + cli_lp_version + "\n" + cli_lp_cc1_spec + "\n" + cli_lp_linker + "\n" + ld_sha + "\n" + cli_lp_prefix + "\n" + cli_lp_suffix + "\n"
+    pilot bytes: ByteBuffer = ByteBuffer::new()
+    bytes.write_word(body)
+    pilot mut valid = bytes.status() == 0
+    if valid {
+        pilot written = fs::write_relative_bytes_checked(entry, "record", bytes)
+        valid = fs::result_ok(written)
+        fs::result_release(written)
+    }
+    bytes.release()
+    if valid { valid = cli_runtime_cache_private(entry) }
+    pilot mut completed = false
+    if valid {
+        pilot published = fs::publish_temp_dir_checked(entry, root, key)
+        completed = fs::result_completed(published)
+        fs::result_release(published)
+    }
+    if not completed {
+        pilot removed = fs::remove_temp_dir_checked(entry)
+        fs::result_release(removed)
+    }
+    fs::result_release(entry)
+    fs::result_release(root)
+}
+
+task cli_lp_prepare(opt: word, cross: word) -> void {
+    cli_lp_reset()
+    if opt != "0" and opt != "1" and opt != "2" and opt != "3" { give back }
+    if not cli_cross_target_is_safe(cross) { give back }
+    pilot clang_exe = cli_find_clang_executable()
+    if clang_exe == "" { give back }
+    if process::env("FREAK_CLANG") != "" and (clang_exe.contains("/") or clang_exe.contains("\\")) and not fs::exists(clang_exe) {
+        give back
+    }
+    pilot is_win = cli_is_windows()
+    pilot mut resolved = ""
+    pilot mut clang_sha = ""
+    if is_win {
+        pilot raw_resolved = cli_run_resolve_program(clang_exe)
+        if raw_resolved != "" { resolved = cli_runtime_cache_canonical(raw_resolved) }
+        if resolved != "" {
+            clang_sha = cli_lp_hash_file(resolved)
+            if clang_sha != "" and cli_lp_try_load_cache(clang_exe, resolved, clang_sha, opt, cross) {
+                give back
+            }
+        }
+    }
+
+    -- Cold / uncached probe: ONE clang -### invocation collects version and cc1
+    -- target spec on all platforms, plus the MinGW ld.lld link plan on Windows.
+    pilot command = process::command_new(clang_exe)
+    process::command_arg(command, "-###")
+    if is_win {
+        process::command_arg(command, "-g")
+    } else {
+        process::command_arg(command, "-c")
+    }
+    process::command_arg(command, "-x")
+    process::command_arg(command, "c")
+    process::command_arg(command, "-O" + opt)
+    if cross != "" { process::command_arg(command, "--target=" + cross) }
+    if is_win {
+        process::command_arg(command, "nul")
+        process::command_arg(command, "-o")
+        process::command_arg(command, "freak-linkplan-probe.exe")
+    } else {
+        process::command_arg(command, "/dev/null")
+        process::command_arg(command, "-o")
+        process::command_arg(command, "/dev/null")
+    }
+    pilot trace = cli_tool_capture(command, true)
+    if cli_tool_capture_problem != "" or trace == "" { give back }
+
+    pilot mut version = ""
+    pilot mut cfg_files = ""
+    pilot mut cc1_exe = ""
+    pilot mut cc1_spec = ""
+    pilot mut cc1_temp_obj = ""
+    pilot mut ld_line = ""
+    pilot mut line_start = 0
+    pilot mut i = 0
+    pilot n = trace.length()
+    repeat until i > n {
+        pilot mut at_eol = i == n
+        if not at_eol {
+            pilot tb: int = trace.byte_at(i)
+            -- 10 = '\n', 13 = '\r'
+            if tb == 10 or tb == 13 { at_eol = true }
+        }
+        if at_eol {
+            if i > line_start {
+                pilot line = trace.substring(line_start, i - line_start).trim()
+                if line != "" {
+                    if version == "" and cli_doctor_clang_version_major(line) > 0 {
+                        version = line
+                    } else if is_win and line.starts_with("Configuration file:") {
+                        pilot cf = line.substring(19, line.length() - 19).trim()
+                        if cf != "" {
+                            if cfg_files != "" { cfg_files = cfg_files + "\t" }
+                            cfg_files = cfg_files + cf
+                        }
+                    } else if cc1_spec == "" and line.contains("\"-cc1\"") {
+                        cc1_exe = cli_trace_executable_token(line)
+                        if is_win and cc1_exe != "" and not fs::exists(cc1_exe) and fs::exists(cc1_exe + ".exe") {
+                            cc1_exe = cc1_exe + ".exe"
+                        }
+                        cc1_spec = cli_ib_spec_from_cc1(line)
+                        if is_win { cc1_temp_obj = cli_lp_cc1_flag_value(line, "-o") }
+                    } else if is_win and ld_line == "" and line.contains("ld.lld") and line.contains("\"i386pep\"") {
+                        ld_line = line
+                    }
+                }
+            }
+            line_start = i + 1
+        }
+        i += 1
+    }
+    if version == "" or not cli_doctor_clang_version_supported(version) or cc1_spec == "" { give back }
+
+    pilot mut linker_exe = ""
+    pilot mut prefix_s = ""
+    pilot mut suffix_s = ""
+    if is_win and cross == "" and resolved != "" and ld_line != "" and cc1_temp_obj != "" {
+        pilot toks = cli_lp_unquote_tokens(ld_line)
+        pilot tlen = array_len(toks)
+        if tlen >= 4 {
+            pilot mut raw_ld: word = array_get(toks, 0)
+            if raw_ld != "" and not fs::exists(raw_ld) and fs::exists(raw_ld + ".exe") {
+                raw_ld = raw_ld + ".exe"
+            }
+            pilot norm_temp = cli_lp_norm_path(cc1_temp_obj)
+            pilot mut seen_temp = false
+            pilot mut ti = 1
+            repeat until ti >= tlen {
+                pilot tk: word = array_get(toks, ti)
+                if tk == "-o" and ti + 1 < tlen {
+                    ti += 2
+                } else if not seen_temp and cli_lp_norm_path(tk) == norm_temp {
+                    seen_temp = true
+                    ti += 1
+                } else {
+                    if not seen_temp {
+                        if prefix_s != "" { prefix_s = prefix_s + "\t" }
+                        prefix_s = prefix_s + tk
+                    } else {
+                        if suffix_s != "" { suffix_s = suffix_s + "\t" }
+                        suffix_s = suffix_s + tk
+                    }
+                    ti += 1
+                }
+            }
+            pilot tc_root = cli_lp_norm_parent(cli_lp_norm_parent(cli_runtime_cache_canonical(resolved)))
+            if seen_temp and cli_lp_same_native_dir(resolved, raw_ld) and cli_lp_validate_tokens(prefix_s, tc_root, true) and cli_lp_validate_tokens(suffix_s, tc_root, false) {
+                linker_exe = raw_ld
+            } else {
+                prefix_s = ""
+                suffix_s = ""
+            }
+        }
+        array_release(toks)
+    }
+
+    cli_lp_clang = clang_exe
+    cli_lp_opt = opt
+    cli_lp_cross = cross
+    cli_lp_version = version
+    cli_lp_cc1_spec = cc1_spec
+    cli_lp_linker = linker_exe
+    cli_lp_prefix = prefix_s
+    cli_lp_suffix = suffix_s
+    cli_lp_ready = true
+    cli_lp_remember_clang(clang_exe)
+    if is_win and resolved != "" and clang_sha != "" {
+        cli_lp_publish_cache(resolved, clang_sha, cc1_exe, cfg_files, opt, cross)
+    }
+}
+
+task cli_lp_push_tab_args(command: int, joined: word) -> void {
+    pilot n = joined.length()
+    if n == 0 { give back }
+    pilot mut seg_start = 0
+    pilot mut i = 0
+    repeat until i > n {
+        pilot mut at_sep = i == n
+        if not at_sep {
+            pilot tb: int = joined.byte_at(i)
+            -- 9 = '\t'
+            if tb == 9 { at_sep = true }
+        }
+        if at_sep {
+            if i > seg_start {
+                process::command_arg(command, joined.substring(seg_start, i - seg_start))
+            }
+            seg_start = i + 1
+        }
+        i += 1
+    }
+}
+
+task cli_lp_run_direct_link(command: int) -> bool {
+    -- Silent fallback execution: if direct ld.lld returns non-zero, the caller
+    -- transparently falls back to the Clang driver which reports any real error.
+    pilot state = cli_view_run_command(command, "direct lld link", 120000, 1048576, 1048576)
+    pilot exit_code = process::command_exit_code(command)
+    process::command_release(command)
+    give back state == 2 and exit_code == 0
+}
+
 -- Run before any build work. Returns the executable, or "" after printing
 -- the report.
 task cli_clang_preflight() -> word {
     pilot executable = cli_find_clang_executable()
+    if executable != "" and cli_preflight_cached_exe == executable {
+        cli_clang_problem_kind = ""
+        cli_clang_problem_detail = ""
+        give back executable
+    }
     pilot version = cli_clang_classify(executable)
-    if cli_clang_problem_kind == "" { give back executable }
+    if cli_clang_problem_kind == "" {
+        cli_lp_remember_clang(executable)
+        give back executable
+    }
     say ""
     cli_clang_report_problem(executable, version, "  ", false)
     say ""
@@ -1526,7 +2295,9 @@ task cli_selected_linker_command(clang_cmd: word, lto: word, cross: word) -> wor
     give back cli_linker_command_from_trace(cli_selected_linker_trace(executable, lto, cross))
 }
 
-task cli_runtime_link_plan(runtime_dir: word, lto: word, cross: word) -> word {
+task cli_runtime_link_plan(runtime_dir: word, lto: word, cross: word, runtime_policy: word, runtime_stats: word) -> word {
+    if process::env("FREAK_RUNTIME_BUNDLE") == "off" { give back "source" }
+    if runtime_policy != "default" or runtime_stats != "off" { give back "source" }
     pilot runtime_obj_ext = cli_precompiled_runtime_extension(runtime_dir)
     -- The packaged Windows objects don't include the optional TLS units.
     if cli_link_is_windows(cross) and cross == "" and lto == "off" and runtime_obj_ext != "" and not cli_link_tls {
@@ -1927,7 +2698,7 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
     -- only for a native Windows build and keep final CRT/SDK selection under
     -- the same Clang driver that links source fallback builds. POSIX and cross
     -- builds continue through sources; raw ld.lld linking stays disabled.
-    pilot use_bundle = cli_runtime_link_plan(runtime_dir, lto, cross) == "bundle"
+    pilot use_bundle = cli_runtime_link_plan(runtime_dir, lto, cross, cli_runtime_cache_policy, cli_runtime_cache_stats) == "bundle"
 
     if not cli_cross_target_is_safe(cross) {
         say C_BRED + "  MISSION FAILED" + C_RESET + C_RED + " -- invalid target triple" + C_RESET
@@ -1956,11 +2727,55 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
             }
         }
 
-        -- Step 2: link through Clang, not raw lld-link. This preserves the
-        -- selected Windows CRT, SDK, startup objects, and MinGW/MSVC policy.
-        pilot rt_obj = runtime_dir + "/freak_runtime" + runtime_obj_ext
-        pilot llvm_rt_obj = runtime_dir + "/freak_llvm_runtime" + runtime_obj_ext
+        -- Step 2: link packaged Windows runtime objects. When an authenticated
+        -- Windows MinGW linkplan-v1 is ready and no custom FFI/lib/section-GC
+        -- flags apply, invoke the verified ld.lld directly and fall back
+        -- transparently to the Clang driver on error.
+        pilot want_o2 = opt == "2" or opt == "3"
+        pilot mut rt_obj = runtime_dir + "/freak_runtime" + runtime_obj_ext
+        if want_o2 and fs::exists(runtime_dir + "/freak_runtime_o2" + runtime_obj_ext) {
+            rt_obj = runtime_dir + "/freak_runtime_o2" + runtime_obj_ext
+        }
+        pilot has_noui_llvm = fs::exists(runtime_dir + "/freak_llvm_runtime_noui" + runtime_obj_ext)
+        pilot need_ui_link = cli_link_ui or (target == "llvm" and not has_noui_llvm)
+        pilot mut llvm_rt_obj = runtime_dir + "/freak_llvm_runtime" + runtime_obj_ext
+        if not need_ui_link {
+            llvm_rt_obj = runtime_dir + "/freak_llvm_runtime_noui" + runtime_obj_ext
+            if want_o2 and fs::exists(runtime_dir + "/freak_llvm_runtime_noui_o2" + runtime_obj_ext) {
+                llvm_rt_obj = runtime_dir + "/freak_llvm_runtime_noui_o2" + runtime_obj_ext
+            }
+        } else if want_o2 and fs::exists(runtime_dir + "/freak_llvm_runtime_o2" + runtime_obj_ext) {
+            llvm_rt_obj = runtime_dir + "/freak_llvm_runtime_o2" + runtime_obj_ext
+        }
         pilot ui_obj = runtime_dir + "/freak_ui_win32" + runtime_obj_ext
+        pilot can_direct_lld = cli_is_windows() and cross == "" and lto == "off" and not cli_size_sections and process::env("FREAK_DIRECT_LINK") != "off" and ffi_link_libs == "" and cli_requested_link_libs == "" and cli_requested_lib_dirs == "" and cli_lp_ready and cli_lp_clang == clang_executable and cli_lp_linker != "" and cli_lp_prefix != ""
+        if can_direct_lld {
+            pilot direct_cmd = process::command_new(cli_lp_linker)
+            cli_lp_push_tab_args(direct_cmd, cli_lp_prefix)
+            process::command_arg(direct_cmd, "-o")
+            process::command_arg(direct_cmd, out_bin)
+            process::command_arg(direct_cmd, user_obj)
+            if target == "llvm" {
+                process::command_arg(direct_cmd, llvm_rt_obj)
+            }
+            process::command_arg(direct_cmd, rt_obj)
+            if need_ui_link {
+                process::command_arg(direct_cmd, ui_obj)
+            }
+            process::command_arg(direct_cmd, "-lws2_32")
+            if need_ui_link {
+                process::command_arg(direct_cmd, "-luser32")
+                process::command_arg(direct_cmd, "-lgdi32")
+                process::command_arg(direct_cmd, "-lmsimg32")
+            }
+            cli_lp_push_tab_args(direct_cmd, cli_lp_suffix)
+            cli_view_activity("Linking packaged Windows runtime objects (direct lld)", "direct lld link")
+            if cli_lp_run_direct_link(direct_cmd) {
+                if cli_build_regular_output(out_bin) { give back out_bin }
+            }
+            -- Direct link failed; clean up and fall back transparently to Clang driver.
+            cli_delete_derived_artifact(out_bin)
+        }
         pilot link_command = process::command_new(clang_executable)
         process::command_arg(link_command, "-g")
         process::command_arg(link_command, "-o")
@@ -1971,10 +2786,12 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
         }
         process::command_arg(link_command, rt_obj)
         process::command_arg(link_command, "-lws2_32")
-        process::command_arg(link_command, ui_obj)
-        process::command_arg(link_command, "-luser32")
-        process::command_arg(link_command, "-lgdi32")
-        process::command_arg(link_command, "-lmsimg32")
+        if need_ui_link {
+            process::command_arg(link_command, ui_obj)
+            process::command_arg(link_command, "-luser32")
+            process::command_arg(link_command, "-lgdi32")
+            process::command_arg(link_command, "-lmsimg32")
+        }
         cli_ffi_link_args(link_command, src_file, cross)
         cli_view_activity("Linking packaged Windows runtime objects", "linking packaged runtime")
         pilot link_ok = cli_build_command(link_command, "packaged runtime link")
@@ -2034,11 +2851,11 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
             process::command_arg(command, "-lws2_32")
         }
 
-        -- Add UI runtime if source file uses ui:: functions.
+        -- Add UI runtime only when source/project uses std::ui or ui:: functions.
         -- -DFREAK_HAS_UI activates the LLVM-side bridge wrappers
         -- (freak_llvm_ui_*) inside freak_llvm_runtime.c.
         pilot ui_c = runtime_dir + "/ui/win32_backend.c"
-        if is_win {
+        if is_win and cli_link_ui {
             if fs::exists(ui_c) {
                 process::command_arg(command, ui_c)
                 process::command_arg(command, "-DFREAK_HAS_UI")
@@ -2337,6 +3154,7 @@ task cli_load_std(source: word, target: word, builder: int) -> void {
     pilot std_dir: word = cli_find_std_dir()
     sl_reset()
     cli_link_tls = false
+    cli_link_ui = source.contains("ui::")
     if std_dir == "" { give back }
     if not cli_std_plan() { give back }
     -- Only the runtime installed with this executable can use selective
@@ -2357,6 +3175,7 @@ task cli_load_std(source: word, target: word, builder: int) -> void {
         if wanted and fs::exists(path) {
             if name == "runtime" { trusted_internal_runtime_source_file = path }
             if name == "tls" { cli_link_tls = true }
+            if name == "ui" { cli_link_ui = true }
             if sl_sources != 0 {
                 if name == "algorithm" { sl_algorithm_source = path }
                 -- Optional, explicitly requested and runtime modules keep
@@ -2391,6 +3210,13 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     if not cli_invalidate_backend_output(src_file, target) { give back "" }
     if not cli_invalidate_build_outputs(src_file) { give back "" }
     -- No Clang means no native binary. Say so before parsing anything.
+    -- On POSIX --c/LTO builds neither IRBuilder cc1_spec nor Windows direct
+    -- ld.lld is used, so skip -### and let cli_clang_preflight cache --version.
+    if cli_is_windows() or (target == "llvm" and lto == "off") {
+        cli_lp_prepare(opt, cross)
+    } else {
+        cli_lp_reset()
+    }
     pilot hash_driver = cli_clang_preflight()
     if hash_driver == "" {
         cli_build_report_failure(owns_clock)
@@ -2454,6 +3280,7 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
         cli_build_report_failure(owns_clock)
         give back ""
     }
+    if not cli_link_ui and source.contains("ui::") { cli_link_ui = true }
     cli_view_step_end(sources_lap, "Sources & packages")
     cli_std_say_build_line()
 
