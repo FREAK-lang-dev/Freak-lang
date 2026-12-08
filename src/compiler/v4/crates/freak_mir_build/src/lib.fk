@@ -10386,6 +10386,8 @@ task v4_mir_range_operator_last(stream_id: int, dot: int, end_token: int) -> int
 }
 
 task v4_mir_lower_for_each_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, for_token: int, stmt_end: int) -> int {
+    pilot next_token = v4_mir_skip_trivia(stream_id, for_token + 1)
+    if next_token < stmt_end and v4_lex_token_syntax_value(stream_id, next_token) == "(" { give back v4_mir_lower_counted_for_stmt(mir_id, body_id, block_id, stream_id, for_token, stmt_end) }
     pilot open_token = v4_mir_find_token_value(stream_id, for_token, stmt_end, "{")
     if open_token < 0 {
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, for_token, stmt_end)
