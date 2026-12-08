@@ -2369,6 +2369,32 @@ task rg_global(text: word) -> void {
 
 -- ---- module ----
 
+-- LLVM writes printable UTF-8 into c"..." strings as is. Word slices
+-- count scalars, not bytes, so the module is made ASCII first: every
+-- non-ASCII scalar becomes its \HH byte escapes, which LLVM's own string
+-- syntax (and rg_emit_cstring) reads back as the same bytes. Everything
+-- before the first non-ASCII byte is ASCII, so its byte index is also its
+-- scalar index.
+task rg_ascii_module(text: word) -> word {
+    pilot out = text
+    pilot i = 0
+    repeat until i >= out.bytes() {
+        if out.byte_at(i) >= 128 {
+            pilot ch = out.char_at(i)
+            pilot escaped = ""
+            pilot j = 0
+            repeat until j >= ch.bytes() {
+                pilot b = ch.byte_at(j)
+                escaped = escaped + "\\" + rg_hex_digit(b / 16) + rg_hex_digit(b % 16)
+                j += 1
+            }
+            out = out.replace(ch, escaped)
+        }
+        i += 1
+    }
+    give back out
+}
+
 task rg_split_lines(text: word) -> int {
     pilot out = array_new()
     pilot n = text.bytes()
@@ -2410,7 +2436,7 @@ task main() -> int {
         say "RAILGUN-FAIL usage: railgun <module.ll>"
         give back 2
     }
-    rg_lines = rg_split_lines(fs::read(path))
+    rg_lines = rg_split_lines(rg_ascii_module(fs::read(path)))
     -- Pass 1: named types and symbols.
     pilot i = 0
     repeat until i >= array_len(rg_lines) or rg_failed {
