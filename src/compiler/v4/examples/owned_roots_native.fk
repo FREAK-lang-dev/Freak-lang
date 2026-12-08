@@ -1,0 +1,70 @@
+-- Tier 3 V3 parity: root pilots that own words (bootstrap root mode,
+-- build_v4.py --bootstrap-root). Meiya does not track globals, so codegen
+-- keeps them safe by value:
+-- 1. A read of a shape, tuple or fixed array global that holds words
+--    deep-copies it (the list clone helper), so the copy and the global
+--    never share a word.
+-- 2. A field write, slot write or whole replacement drops the old words
+--    before it stores the new value.
+-- 3. Binding a field or slot of a global (`pilot n = hero.name`) copies
+--    it too: Meiya sees a copy, not a move, so the global stays whole.
+-- 4. A word global's own read shares the word (refcount), as before.
+-- Lists, maps and handles in globals stay refused by name.
+-- check_v4_native_parity_blockers runs it exactly and valgrind-clean.
+
+shape Hero {
+    name: word
+    power: int
+}
+
+shape Squad {
+    lead: Hero
+    tag: (word, int)
+}
+
+task shout(h: Hero) -> word {
+    give back h.name + "!"
+}
+
+task rename(text: word) -> void {
+    hero.name = text
+}
+
+task roll_call() -> void {
+    say "{hero.name} {names[0]} {squad.tag.0}"
+}
+
+pilot hero = Hero { name: "Takeru", power: 9001 }
+pilot squad = Squad { lead: Hero { name: "Yui", power: 7 }, tag: ("A-01", 3) }
+pilot names: [word; 2] = ["Meiya", "Sumika"]
+
+say "name: {hero.name}"
+say "name again: {hero.name}"
+pilot copy = hero
+say copy.name
+say shout(hero)
+say shout(copy)
+rename("Kei")
+say hero.name
+hero = Hero { name: "Haruka", power: 1 }
+say "{hero.name} {hero.power}"
+say squad.lead.name
+say squad.tag.0
+squad.lead.name = "Mitsuki"
+say squad.lead.name
+say names[1]
+names[0] = "Kasumi"
+say names[0]
+pilot second = squad
+say second.lead.name
+pilot taken = hero.name
+pilot slot = names[1]
+pilot code = squad.tag.0
+say "{taken} {slot} {code}"
+say "{hero.name} {names[1]} {squad.tag.0}"
+for each n in names {
+    say n
+}
+roll_call()
+hero = Hero { name: "Kei", power: 2 }
+roll_call()

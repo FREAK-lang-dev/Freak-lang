@@ -74,6 +74,9 @@ EXPECTED = {
                                   "Meiya!\nlog+\n48\n"),
     "bootstrap_roots_native.fk": ("12 true Hello, world! 13\nPoint x: 3\ndist_sq: 25\np 10 4 seg 3 2\n7\np 5 6 seg 10 2\n7\n"
                                   "177\n17\n8\nlog!\n67\n70\n61\n15\n"),
+    # Root pilots that hold words: reads deep-copy, writes drop the old words.
+    "owned_roots_native.fk": ("name: Takeru\nname again: Takeru\nTakeru\nTakeru!\nTakeru!\nKei\nHaruka 1\nYui\nA-01\n"
+                              "Mitsuki\nSumika\nKasumi\nMitsuki\nHaruka Sumika A-01\nHaruka Sumika A-01\nKasumi\nSumika\nHaruka Kasumi A-01\nKei Kasumi A-01\n"),
     # std::convert and std::version from std/ over owned trim/replace/repeated results.
     "std_text_native.fk": ('apple <<= banana\napp <<= apple\nsame <=>= same\nZebra <<= apple\nz <<= é\n[padded]\n[]\n'
                            'mission / alpha / beta\nbb abc abc\n============|||\nff 1010 100 -z\n-8000000000000000 \n'
@@ -88,7 +91,7 @@ EXPECTED = {
                                 'false\n[ Apple apple fig pear]\n-2\n1\n3\n3\n5\n9\nalpha\nalpha\nbravo\ncharlie\ndelta\n'),
 }
 # V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
-BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk"}
+BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk", "owned_roots_native.fk"}
 
 # Programs that lend words to C link their real C helpers from examples/.
 C_HELPERS = {

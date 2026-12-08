@@ -19891,6 +19891,10 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     ("parity_blockers", "parity_blockers_native.fk",
      "Takeru\npilot Takeru rate 2.5\n3\nTakeru\n13\n5\nhi there\nTakeru?\n8\na!\nb!\nb\n1\n15\nMeiya!\nlog+\n48\n",
      0, "strict"),
+    ("owned_roots", "owned_roots_native.fk",
+     "name: Takeru\nname again: Takeru\nTakeru\nTakeru!\nTakeru!\nKei\nHaruka 1\nYui\nA-01\nMitsuki\nSumika\nKasumi\nMitsuki\n"
+     "Haruka Sumika A-01\nHaruka Sumika A-01\nKasumi\nSumika\nHaruka Kasumi A-01\nKei Kasumi A-01\n",
+     0, "bootstrap"),
 )
 
 # Route constants used to be refused in codegen; a read now lowers the
@@ -19912,10 +19916,9 @@ NATIVE_PARITY_BLOCKER_ROUTE_CONSTANTS = (
 
 # Named refusals next to those rows: (stem, source, reason, stage, root mode).
 NATIVE_PARITY_BLOCKER_REJECTED = (
-    # Globals that own storage stay refused: Meiya does not track globals.
-    ("tier3_parity_word_shape_global", 'shape H {\n n: word\n}\npilot h = H { n: "a" }\nsay h.n\n',
-     "root pilot type is not supported yet", "mir", "bootstrap"),
-    ("tier3_parity_word_array_global", 'pilot ws: [word; 2] = ["a", "b"]\nsay ws[0]\n',
+    # Globals that own lists stay refused: Meiya does not track globals, and
+    # only words (deep-copied on read) are kept safe by codegen.
+    ("tier3_parity_word_list_shape_global", 'shape H {\n ns: List<word>\n}\npilot h = H { ns: ["a"] }\nsay h.ns.length()\n',
      "root pilot type is not supported yet", "mir", "bootstrap"),
     ("tier3_parity_list_global", 'pilot xs = [1, 2]\nsay xs.length()\n',
      "root pilot type is not supported yet", "mir", "bootstrap"),
@@ -23070,9 +23073,9 @@ def check_v4_build_command() -> None:
     for label, source_text, reason, stage in (
         ("const_global", 'pilot counter = 5\nfixed pilot LIMIT: int = counter\ntask main() -> int { give back LIMIT }\n',
          "constant reads a runtime global", "ty"),
-        # Shape globals are native only while nothing in them owns storage
-        # (Meiya does not track globals); a word field stays refused.
-        ("shape_global", 'shape P { x: int\n name: word }\npilot origin = P { x: 3, name: "o" }\ntask main() -> int { give back origin.x }\n',
+        # Shape globals are native while they own only words (Meiya does not
+        # track globals; reads deep-copy); a list field stays refused.
+        ("shape_global", 'shape P { x: int\n names: List<word> }\npilot origin = P { x: 3, names: ["o"] }\ntask main() -> int { give back origin.x }\n',
          "root pilot type is not supported yet", "mir"),
         ("root_local_annotation", 'if true {\n    pilot x: int = "text"\n    say x\n}\n',
          "local declaration type mismatch", "mir"),
