@@ -656,7 +656,19 @@ task rg_sym(name: word) -> word {
         if not rg_word_byte(name.byte_at(i)) { safe = false }
         i += 1
     }
-    if safe { give back name }
+    if safe {
+        -- A plain word could be an Intel-syntax keyword or register
+        -- (double, ptr, rax), so it is quoted; a name with _ . or $ cannot be.
+        pilot plain = true
+        i = 0
+        repeat until i >= n {
+            pilot b = name.byte_at(i)
+            if b == 95 or b == 46 or b == 36 { plain = false }
+            i += 1
+        }
+        if plain { give back "\"" + name + "\"" }
+        give back name
+    }
     pilot out = "rg$"
     i = 0
     repeat until i >= n {
