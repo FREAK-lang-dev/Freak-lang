@@ -1,0 +1,10 @@
+-- A ByteBuffer is not an int.
+-- bible: 7.14
+-- expect: reject mir
+-- error: local declaration type mismatch|n expects int but got ByteBuffer
+
+task main() -> int {
+    pilot b = ByteBuffer::new()
+    pilot n: int = b
+    give back n
+}

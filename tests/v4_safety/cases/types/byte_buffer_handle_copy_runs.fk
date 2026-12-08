@@ -1,0 +1,20 @@
+-- A ByteBuffer is a Copy handle (bible 7.14 V3 implementation): a copy names
+-- the same buffer, read_word gives back a fresh owned word, and once one copy
+-- releases it the other is stale and fails explicitly (exit 1).
+-- bible: 7.14
+-- expect: run
+-- stdout: 3
+-- stdout: abc
+-- exit: 1
+
+task main() -> int {
+    pilot a = ByteBuffer::new()
+    pilot b = a
+    b.write_word("abc")
+    say a.length()
+    a.seek(0)
+    say a.read_word(3)
+    a.release()
+    say b.status()
+    give back 0
+}
