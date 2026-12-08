@@ -1677,6 +1677,23 @@ as closed intrinsics (MIR identities 127 to 163):
   `freak_v4_word_compare` (MIR 152). Any other type is refused in TY as
   `bare extern task type has no runtime bridge`; the bible's
   `extern [C] { ... }` blocks keep their own rules.
+- `ByteBuffer` (bible 7.14, V3.5's surface): `ByteBuffer::new()`,
+  `ByteBuffer::with_capacity(n)` and the methods `release`, `status`,
+  `clear_status`, `reserve(n)`, `capacity`, `length`, `position`,
+  `remaining`, `clear`, `truncate(n)`, `seek(n)`, `write_byte(b)`,
+  `write_int(n)`, `write_int_be(n)`, `write_word(w)`, `read_byte`,
+  `read_int`, `read_int_be`, `read_word(n)`, `slice(at, n)`, `to_word`
+  (MIR 164 to 186). A ByteBuffer is a Copy i64 handle into V3.5's
+  generation-checked buffer table in `freak_runtime.c`, so a copy names the
+  same buffer, as in V3.5; `release` frees it, a stale handle ends the
+  program with V3.5's message, and a read past the end sets the sticky
+  status. `write_word` lends the word; `read_word` and `to_word` give
+  back fresh owners. A ByteBuffer is not an int (`take(5)` for a ByteBuffer
+  parameter is a call argument type mismatch). `std::random` and
+  `std::crypto` run unchanged on it. `w.byte_length()` counts a word's
+  UTF-8 bytes (`length()` counts scalars). Native targets only
+  (`std_bytes_native`, `std_random_native`, `std_crypto_native` are pinned
+  in `tests/v4_wasm_parity.py`).
 - the word surface (`freak_v4_word_runtime.c`):
 
 | Source | Meaning |
@@ -1696,10 +1713,10 @@ Not native yet, by module (first V4 error):
 
 | Module | Blocker |
 |---|---|
-| `std::random` | `random_secure_fill` and `random_secure_hex` take or build a `ByteBuffer`, which V4 has no type for |
 | `std::string` | `\xNN` byte escapes and byte-wise UTF-8 scans (V4 words are scalar indexed), `word_builder` |
-| `std::json`, `std::http`, `std::zip` | root `pilot mut` module state: bible 1.14 forbids root-scope mutable `pilot` in every module ("Global mutable state must be explicit through `Shared<Mutex<T>>`, `Atomic<T>`, OS handles, or another runtime type"), so V4 keeps refusing it and these legacy pools need a bible-conformant home first; also `ByteBuffer`, `to_num` |
-| `std::crypto`, `std::tls`, `std::json_document`, `std::http_server` | `ByteBuffer` |
+| `std::json`, `std::http`, `std::zip` | root `pilot mut` module state: bible 1.14 forbids root-scope mutable `pilot` in every module ("Global mutable state must be explicit through `Shared<Mutex<T>>`, `Atomic<T>`, OS handles, or another runtime type"), so V4 keeps refusing it and these legacy pools need a bible-conformant home first; also `to_num` |
+| `std::tls` | the `tcp::` socket builtins (see the last row) |
+| `std::json_document`, `std::http_server` | their `json_document::` and `http_server::` runtime builtins have no V4 contract yet |
 | other `fs::`, `time::`, `process::`, `tcp::`, `math::` builtins | refused in MIR as `V3.5 system builtin is not native in V4 yet` (`fs::list_dir`, `fs::make_dir`, `process::exec`, `process::exec_capture`, `process::set_env`, `process::input`, `tcp::*`, ...) |
 
 `std/math3d.fk` now writes `math3d_mat4`'s sixteen parameters on one line:
