@@ -1,0 +1,39 @@
+# RAILGUN, first shot
+
+RAILGUN is FREAK's own backend: no LLVM between V4 codegen and the machine.
+This directory holds its first shot, written in FREAK and compiled by V4:
+
+- `railgun.fk` reads the module V4 codegen emits for x86-64 Linux and writes
+  x86-64 assembly (Intel syntax, System V AMD64 ABI). The system assembler
+  and linker finish the job until MUZZLE (direct encoding) and FUSE (the
+  linker) exist. The design notes are at the top of the file.
+- `railgun_gate.py` is its differential gate (CI: "V4 LLVM bridge" job).
+
+## What the gate checks
+
+1. V4 builds RAILGUN from `railgun.fk`.
+2. RAILGUN builds itself: the V4-built RAILGUN turns RAILGUN's own module
+   into assembly, that links into a second RAILGUN, and the second one must
+   write the same assembly byte for byte (a fixed point).
+3. Every example in `src/compiler/v4/examples` (the same set as
+   `llvm_module_gate.py`) is compiled by V4 to its module, then built
+   twice: Clang -O0 on the module, and the self-built RAILGUN plus the
+   assembler. Both programs link against the same runtime objects and must
+   give the same exit status, stdout and stderr.
+
+```
+python -B -u src/compiler/v4/railgun/railgun_gate.py            # everything
+python -B -u src/compiler/v4/railgun/railgun_gate.py --only hello_world.fk
+RAILGUN_GATE_KEEP=1 ...   # keep build/v4_smoke/railgun_gate/<example>/ (module, .s, both programs)
+```
+
+On hosts other than x86-64 Linux the gate reports that it has nothing to
+compare and passes; Windows x64 and AArch64 are later slices.
+
+## Where this sits in the RAILGUN plan
+
+This is slice 0 and the first shot of the RAILGUN master bible, built the
+quickest way: no rgir yet, no register allocator (every SSA value has a
+frame slot), single threaded, no content hashes. The next steps are rgir
+v0.2 as the input (from the B1 typed module instead of text), then SABOT's
+register allocation, then MUZZLE, Win64 and AArch64.
