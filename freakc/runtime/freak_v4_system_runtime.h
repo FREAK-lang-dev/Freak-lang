@@ -71,6 +71,35 @@ void freak_v4_word_builder_append_int(int64_t builder, int64_t value);
 int64_t freak_v4_word_builder_finish(int64_t builder);
 void freak_v4_word_builder_discard(int64_t builder);
 
+/* V3.5's ByteBuffer (bible 7.14 V3 implementation): an int handle into
+   V3.5's generation-checked buffer table in freak_runtime.c, copied by value
+   and released explicitly; failed bounds and text operations set the sticky
+   status. write_word borrows a live owned word; read_word and to_word give
+   back fresh owners. Native targets only. */
+int64_t freak_v4_byte_buffer_new(void);
+int64_t freak_v4_byte_buffer_with_capacity(int64_t capacity);
+void freak_v4_byte_buffer_release(int64_t buffer);
+int64_t freak_v4_byte_buffer_status(int64_t buffer);
+void freak_v4_byte_buffer_clear_status(int64_t buffer);
+void freak_v4_byte_buffer_reserve(int64_t buffer, int64_t capacity);
+int64_t freak_v4_byte_buffer_capacity(int64_t buffer);
+int64_t freak_v4_byte_buffer_length(int64_t buffer);
+int64_t freak_v4_byte_buffer_position(int64_t buffer);
+int64_t freak_v4_byte_buffer_remaining(int64_t buffer);
+void freak_v4_byte_buffer_clear(int64_t buffer);
+void freak_v4_byte_buffer_truncate(int64_t buffer, int64_t length);
+void freak_v4_byte_buffer_seek(int64_t buffer, int64_t position);
+void freak_v4_byte_buffer_write_byte(int64_t buffer, int64_t value);
+void freak_v4_byte_buffer_write_int(int64_t buffer, int64_t value);
+void freak_v4_byte_buffer_write_int_be(int64_t buffer, int64_t value);
+void freak_v4_byte_buffer_write_word(int64_t buffer, int64_t value);
+int64_t freak_v4_byte_buffer_read_byte(int64_t buffer);
+int64_t freak_v4_byte_buffer_read_int(int64_t buffer);
+int64_t freak_v4_byte_buffer_read_int_be(int64_t buffer);
+int64_t freak_v4_byte_buffer_read_word(int64_t buffer, int64_t length);
+int64_t freak_v4_byte_buffer_slice(int64_t buffer, int64_t offset, int64_t length);
+int64_t freak_v4_byte_buffer_to_word(int64_t buffer);
+
 /* V3.5's math:: builtins: the C library functions over binary64 (V3.5's
    freak_llvm_math_* call the same ones), so V4 prints what V3.5 prints. Native
    targets only: the wasm32 runtime has no libm. */

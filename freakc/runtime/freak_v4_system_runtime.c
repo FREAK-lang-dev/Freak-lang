@@ -435,6 +435,38 @@ int64_t freak_v4_word_builder_finish(int64_t builder) {
 }
 void freak_v4_word_builder_discard(int64_t builder) { freak_word_builder_discard(builder); }
 
+int64_t freak_v4_byte_buffer_new(void) { return freak_byte_buffer_new(); }
+int64_t freak_v4_byte_buffer_with_capacity(int64_t capacity) { return freak_byte_buffer_with_capacity(capacity); }
+void freak_v4_byte_buffer_release(int64_t buffer) { freak_byte_buffer_release(buffer); }
+int64_t freak_v4_byte_buffer_status(int64_t buffer) { return freak_byte_buffer_status(buffer); }
+void freak_v4_byte_buffer_clear_status(int64_t buffer) { freak_byte_buffer_clear_status(buffer); }
+void freak_v4_byte_buffer_reserve(int64_t buffer, int64_t capacity) { freak_byte_buffer_reserve(buffer, capacity); }
+int64_t freak_v4_byte_buffer_capacity(int64_t buffer) { return freak_byte_buffer_capacity(buffer); }
+int64_t freak_v4_byte_buffer_length(int64_t buffer) { return freak_byte_buffer_length(buffer); }
+int64_t freak_v4_byte_buffer_position(int64_t buffer) { return freak_byte_buffer_position(buffer); }
+int64_t freak_v4_byte_buffer_remaining(int64_t buffer) { return freak_byte_buffer_remaining(buffer); }
+void freak_v4_byte_buffer_clear(int64_t buffer) { freak_byte_buffer_clear(buffer); }
+void freak_v4_byte_buffer_truncate(int64_t buffer, int64_t length) { freak_byte_buffer_truncate(buffer, length); }
+void freak_v4_byte_buffer_seek(int64_t buffer, int64_t position) { freak_byte_buffer_seek(buffer, position); }
+void freak_v4_byte_buffer_write_byte(int64_t buffer, int64_t value) { freak_byte_buffer_write_byte(buffer, value); }
+void freak_v4_byte_buffer_write_int(int64_t buffer, int64_t value) { freak_byte_buffer_write_int(buffer, value); }
+void freak_v4_byte_buffer_write_int_be(int64_t buffer, int64_t value) { freak_byte_buffer_write_int_be(buffer, value); }
+void freak_v4_byte_buffer_write_word(int64_t buffer, int64_t value) {
+    freak_byte_buffer_write_word(buffer, freak_llvm_word_view(value));
+}
+int64_t freak_v4_byte_buffer_read_byte(int64_t buffer) { return freak_byte_buffer_read_byte(buffer); }
+int64_t freak_v4_byte_buffer_read_int(int64_t buffer) { return freak_byte_buffer_read_int(buffer); }
+int64_t freak_v4_byte_buffer_read_int_be(int64_t buffer) { return freak_byte_buffer_read_int_be(buffer); }
+int64_t freak_v4_byte_buffer_read_word(int64_t buffer, int64_t length) {
+    return freak_v4_system_adopt_v35_word(freak_byte_buffer_read_word(buffer, length));
+}
+int64_t freak_v4_byte_buffer_slice(int64_t buffer, int64_t offset, int64_t length) {
+    return freak_byte_buffer_slice(buffer, offset, length);
+}
+int64_t freak_v4_byte_buffer_to_word(int64_t buffer) {
+    return freak_v4_system_adopt_v35_word(freak_byte_buffer_to_word(buffer));
+}
+
 double freak_v4_math_sqrt(double value) { return sqrt(value); }
 double freak_v4_math_pow(double base, double exponent) { return pow(base, exponent); }
 double freak_v4_math_sin(double value) { return sin(value); }
