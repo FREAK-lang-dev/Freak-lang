@@ -9944,7 +9944,7 @@ task v4_codegen_llvm_collect_owned_special_lines(parts: int, mir_id: int, body_i
     if kind == v4_mir_rvalue_use_place {
         pilot place = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
         pilot address = v4_codegen_llvm_place_address(parts, mir_id, body_id, place, "r" + word_from_int(rvalue_id))
-        if v4_mir_place_is_in_global(mir_id, body_id, place) {
+        if v4_mir_place_is_in_global(mir_id, body_id, place) and not v4_codegen_llvm_rvalue_is_read_operand(mir_id, body_id, rvalue_id) {
             v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_global_place_copy_lines(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id), target, address))
             give back true
         }
@@ -10086,6 +10086,20 @@ task v4_codegen_llvm_global_place_copy_lines(mir_id: int, type_text: word, targe
     if type_text == "word" { give back "  " + target + ".held = load i64, ptr " + address + "\n  " + target + " = call i64 @freak_v4_word_v1_share(i64 " + target + ".held)\n" }
     if v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0) > 0 { give back "  " + target + " = call " + llvm_type + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, type_text) + "(ptr " + address + ")\n" }
     give back "  " + target + " = load " + llvm_type + ", ptr " + address + "\n"
+}
+
+-- Whether an rvalue is only read where it is used: the operand of a lend
+-- or of a binary operator (the same parents Meiya counts as reads).
+task v4_codegen_llvm_rvalue_is_read_operand(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    pilot count = v4_mir_body_rvalue_count(mir_id, body_id)
+    pilot value = 0
+    repeat until value >= count {
+        pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
+        if (kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut or kind == v4_mir_rvalue_binary) and v4_mir_rvalue_lhs(mir_id, body_id, value) == rvalue_id { give back true }
+        if kind == v4_mir_rvalue_binary and v4_mir_rvalue_rhs(mir_id, body_id, value) == rvalue_id { give back true }
+        value += 1
+    }
+    give back false
 }
 
 task v4_codegen_llvm_place_move_lines(mir_id: int, body_id: int, rvalue_id: int, address: word) -> word {
