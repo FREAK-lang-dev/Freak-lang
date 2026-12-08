@@ -590,13 +590,21 @@ task cli_test_command(args_cnt: int) -> int {
     if stdout_limit < 1 or stdout_limit > 16777216 or stderr_limit < 1 or stderr_limit > 16777216 { cli_test_fail("stdout/stderr limits must be between 1 and 16777216 bytes") }
     if cli_test_error != "" { give back cli_test_setup_failure(json_mode) }
     cli_test_build_timeout_ms = build_timeout_ms
+    -- Hangar package loading in V4 builds is its own release row: a project
+    -- that declares dependencies is refused by name before graph
+    -- preparation can write .freak snapshots or hangar.lock. A manifest
+    -- this cannot read is left to the preparation below to report.
+    if backend == "v4" and cli_project_manifest_parse(manifest) != "" and cli_v4_manifest_dependencies() > 0 {
+        cli_test_fail("this project declares package dependencies; Hangar packages are not loaded by V4 builds yet")
+        give back cli_test_setup_failure(json_mode)
+    }
     package_configure_source_options(manifest, snapshot, locked, offline, frozen)
     if manifest == "" {
         if not package_prepare_project_sources("./__freak_test_selection__.fk") { cli_test_fail(hangar_graph_error) }
         if package_graph_no_manifest { cli_test_fail("tests require an enclosing or explicit package manifest") }
     } else if not package_prepare_selected_manifest(manifest) { cli_test_fail(hangar_graph_error) }
-    -- Hangar package loading in V4 builds is its own release row; a graph
-    -- with dependency nodes is refused by name rather than half-built.
+    -- Backstop for a graph whose dependency nodes the manifest check above
+    -- did not see: refused by name rather than half-built.
     if cli_test_error == "" and backend == "v4" and array_len(package_source_original_roots) > 1 {
         cli_test_fail("this project declares package dependencies; Hangar packages are not loaded by V4 builds yet")
     }
