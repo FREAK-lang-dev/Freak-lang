@@ -147,6 +147,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     pilot mut emit_llvm = false
     pilot mut bootstrap_root = false
     pilot mut manifest = ""
+    pilot mut graph_snapshot = ""
     pilot mut lto = ""
     pilot mut plus03 = false
     pilot mut size_sections = false
@@ -207,6 +208,13 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             if requested == "" { give back cli_v4_route_fail("--manifest-path requires a file path") }
             if manifest != "" and manifest != requested { give back cli_v4_route_fail("conflicting --manifest-path flags") }
             manifest = requested
+        } else if flag.starts_with("--graph-snapshot=") {
+            -- freak test's child builds: the prepared graph the sources must
+            -- still match (as the C and LLVM test builds check it).
+            pilot requested = cli_flag_value(flag, 17)
+            if not builds or requested == "" { give back cli_v4_route_fail("--graph-snapshot requires a file path and a build") }
+            if graph_snapshot != "" and graph_snapshot != requested { give back cli_v4_route_fail("conflicting --graph-snapshot flags") }
+            graph_snapshot = requested
         } else if source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
             source = flag
         } else if flag != "--v4" {
@@ -222,6 +230,12 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         if source == "" { give back cli_v4_route_fail("freak " + subcmd + " --v4 needs a source file or a project entry: " + cli_project_source_error) }
         pilot dependencies = cli_v4_manifest_dependencies()
         if dependencies > 0 { give back cli_v4_route_fail("this project declares " + word_from_int(dependencies) + " package dependencies; Hangar packages are not loaded by V4 builds yet") }
+    }
+    if graph_snapshot != "" {
+        -- Read-only: an immutable snapshot is verified against the current
+        -- package tree (locked, offline, frozen), never refreshed.
+        package_configure_source_options(manifest, graph_snapshot, true, true, true)
+        if not package_prepare_project_sources(source) { give back cli_v4_route_fail("package graph snapshot check failed: " + hangar_graph_error) }
     }
     -- The V3 build profile rules (cli_parse_flags): +03 is -O3 with thin LTO.
     if plus03 and opt != "" { give back cli_v4_route_fail("+03 cannot be combined with --opt") }

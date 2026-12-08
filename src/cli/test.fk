@@ -295,10 +295,11 @@ task cli_test_start_build(index: int, compiler: word, root: word, snapshot: word
     pilot ticket = process::command_new(compiler)
     process::command_arg(ticket, "build")
     process::command_arg(ticket, array_get(cli_test_sources, index))
-    -- V4 builds read the one test source (no package graph): the child is
-    -- `freak build SOURCE --v4`, which the bundled V4 compiler serves.
+    -- Every child build checks the sources against the prepared graph. The
+    -- V4 child (`freak build SOURCE --v4`, served by the bundled V4
+    -- compiler) verifies the snapshot itself, which implies locked/offline.
+    process::command_arg(ticket, "--graph-snapshot=" + snapshot)
     if backend != "v4" {
-        process::command_arg(ticket, "--graph-snapshot=" + snapshot)
         process::command_arg(ticket, "--locked")
         process::command_arg(ticket, "--offline")
     }
