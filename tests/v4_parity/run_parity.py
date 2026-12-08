@@ -198,6 +198,14 @@ def runtime_tree_mtime(root: Path) -> float:
     return max(path.stat().st_mtime for path in root.rglob("*") if path.is_file())
 
 
+def std_root() -> Path:
+    """The std root build_v4.py gives the compiler (FREAK_HOME/std or this
+    checkout's std/): V4 has no default for it."""
+    sys.path.insert(0, str(V4_ROOT))
+    import build_v4
+    return build_v4.std_root()
+
+
 def object_is_stale(obj: Path, newest_input: float) -> bool:
     return not obj.exists() or obj.stat().st_mtime < newest_input
 
@@ -287,6 +295,8 @@ class Runner:
         command = [str(self.compiler), str(program.path.resolve()), self.target]
         if self.root_mode != "strict":
             command += ["unwind", self.root_mode]
+        # Programs that `use std::...` need the std root, as build_v4 passes it.
+        command.append("std=" + str(std_root()))
         proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=self.timeout)
         return record_compiler_exit(run_safety.parse_compiler_output(proc.stdout),
