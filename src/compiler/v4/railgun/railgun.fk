@@ -165,8 +165,9 @@ task rg_map_put(map: int, key: word, value: int) -> void {
 task rg_map_drop(map: int) -> void {
     array_release(rg_iget(rg_map_keys, map))
     array_release(rg_iget(rg_map_vals, map))
-    rg_iset(rg_map_keys, map, array_new())
-    rg_iset(rg_map_vals, map, array_new())
+    -- Map ids are never reused, so the dropped slots hold no arrays.
+    rg_iset(rg_map_keys, map, 0)
+    rg_iset(rg_map_vals, map, 0)
 }
 
 -- ---- tokens of one line ----
