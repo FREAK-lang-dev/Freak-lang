@@ -323,6 +323,10 @@ def binary_matches(triple: str, data: bytes) -> bool:
 
 # User-mode emulators for running a cross-linked Linux program on another
 # Linux architecture, with the cross sysroot Debian/Ubuntu install for it.
+# Comma-separated triples a CI job provisions (cross toolchain + qemu);
+# cross_links must link and run each of them.
+REQUIRED_CROSS_ENV = "FREAK_V4_REQUIRED_CROSS_TARGETS"
+
 LINUX_EMULATORS = {
     "aarch64-unknown-linux-gnu": ("qemu-aarch64", "/usr/aarch64-linux-gnu"),
     "x86_64-unknown-linux-gnu": ("qemu-x86_64", "/usr/x86_64-linux-gnu"),
@@ -385,6 +389,12 @@ def cross_links(freak, links, work: Path, clang: str, runtime: Path) -> str:
             assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", (triple, ran)
             executed.append(triple)
     assert host in linked and host in executed, (host, linked, executed)
+    # CI jobs that install a cross toolchain and qemu name those triples in
+    # REQUIRED_CROSS_ENV, so a broken install fails instead of silently
+    # dropping that target's coverage. Other triples stay optional.
+    for triple in filter(None, os.environ.get(REQUIRED_CROSS_ENV, "").split(",")):
+        assert triple in NATIVE_TRIPLES, (REQUIRED_CROSS_ENV, triple)
+        assert triple in linked and triple in executed, (REQUIRED_CROSS_ENV, triple, linked, executed)
     return (f"--target native links: linked {', '.join(linked)}; ran {', '.join(executed)}"
             + (f"; no toolchain (named Clang failure) for {', '.join(missing)}" if missing else ""))
 
