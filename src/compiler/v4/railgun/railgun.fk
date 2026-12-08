@@ -649,25 +649,30 @@ task rg_hex_digit(n: int) -> word {
     give back "0123456789abcdef".char_at(n)
 }
 
+-- The assembler spelling of an LLVM symbol: the same name, so other objects
+-- (the runtime, C helpers) link against it. An identifier with _ or . is
+-- written bare; any other name is quoted, since a plain word could be an
+-- Intel-syntax keyword or register (double, ptr, rax) and names like a::b
+-- or foo-bar need quotes anyway. Only a name the quotes cannot hold (LLVM
+-- wrote it with \HH escapes) is renamed, to rg$ plus hex escapes, and only
+-- when this module defines it: an external symbol must keep its name.
 task rg_sym(name: word) -> word {
     pilot n = name.bytes()
-    pilot safe = n > 0 and not (name.byte_at(0) >= 48 and name.byte_at(0) <= 57)
+    pilot bare = n > 0 and not (name.byte_at(0) >= 48 and name.byte_at(0) <= 57)
+    pilot marked = false
+    pilot quotable = n > 0
     pilot i = 0
-    repeat until i >= n or not safe {
-        if not rg_word_byte(name.byte_at(i)) { safe = false }
+    repeat until i >= n {
+        pilot b = name.byte_at(i)
+        if not rg_word_byte(b) { bare = false }
+        if b == 95 or b == 46 { marked = true }
+        if b == 34 or b == 92 or b < 32 { quotable = false }
         i += 1
     }
-    if safe {
-        -- A plain word could be an Intel-syntax keyword or register
-        -- (double, ptr, rax), so it is quoted; a name with _ . or $ cannot be.
-        pilot plain = true
-        i = 0
-        repeat until i >= n {
-            pilot b = name.byte_at(i)
-            if b == 95 or b == 46 or b == 36 { plain = false }
-            i += 1
-        }
-        if plain { give back "\"" + name + "\"" }
+    if bare and marked { give back name }
+    if quotable { give back "\"" + name + "\"" }
+    if rg_is_external(name) {
+        rg_fail("external symbol name RAILGUN cannot spell: " + name)
         give back name
     }
     pilot out = "rg$"
