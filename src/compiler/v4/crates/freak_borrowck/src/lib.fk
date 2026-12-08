@@ -862,6 +862,11 @@ task v4_borrowck_rvalue_transfer_kind(mir_id: int, body_id: int, rvalue_id: int)
         if v4_borrowck_ty_is_copy(mir_id, body_id, value_ty) {
             give back v4_borrowck_path_copy
         }
+        -- Meiya does not track module globals: a read of a global's field
+        -- or slot copies it (codegen clones the words), so nothing moves.
+        if kind == v4_mir_rvalue_use_place and v4_mir_place_is_in_global(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) {
+            give back v4_borrowck_path_copy
+        }
         give back v4_borrowck_path_move
     }
     if kind == v4_mir_rvalue_capture_copy {
