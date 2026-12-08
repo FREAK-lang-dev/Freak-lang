@@ -8941,12 +8941,29 @@ task v4_mir_runtime_replace_cleanup_first(mir_id: int, body_id: int, stmt_id: in
 
 -- Whether a store releases its target slot's old value (a DropSlot).
 task v4_mir_runtime_replace_drops_slot(mir_id: int, body_id: int, stmt_id: int) -> bool {
+    -- Meiya does not track module globals: a global always holds a value
+    -- (zero before its init), so a store into a slot of one drops the old.
+    if v4_mir_place_is_in_global(mir_id, body_id, v4_mir_stmt_place(mir_id, body_id, stmt_id)) { give back true }
     pilot row = v4_mir_runtime_replace_cleanup_first(mir_id, body_id, stmt_id)
     repeat until row < 0 {
         if v4_mir_drop_row_mode(row) == v4_mir_drop_mode_slot { give back true }
         row = v4_mir_drop_row_next(row)
     }
     give back false
+}
+
+-- A field or index place whose root is a module global.
+task v4_mir_place_is_in_global(mir_id: int, body_id: int, place: int) -> bool {
+    if place < 0 { give back false }
+    pilot kind = v4_mir_place_kind(mir_id, body_id, place)
+    if kind != v4_mir_place_field and kind != v4_mir_place_index { give back false }
+    pilot root = place
+    pilot steps = 0
+    repeat until steps > 64 or root < 0 or (v4_mir_place_kind(mir_id, body_id, root) != v4_mir_place_field and v4_mir_place_kind(mir_id, body_id, root) != v4_mir_place_index) {
+        root = v4_mir_place_base(mir_id, body_id, root)
+        steps += 1
+    }
+    give back root >= 0 and v4_mir_place_kind(mir_id, body_id, root) == v4_mir_place_global
 }
 
 -- The first cleanup statement of an explicit return, or -1.
