@@ -235,7 +235,11 @@ task cli_invalidate_build_outputs(src_file: word) -> bool {
     give back true
 }
 
-task cli_project_entry(explicit_manifest: word) -> word {
+-- Finds and parses the project manifest as cli_project_entry does (the
+-- explicit one, else hangar.toml walking up from the working directory).
+-- Gives back the manifest's canonical directory with the TOML state holding
+-- it, or "" with cli_project_source_error set.
+task cli_project_manifest_parse(explicit_manifest: word) -> word {
     cli_project_source_error = ""
     pilot parent = "." pilot leaf = "hangar.toml"
     if explicit_manifest != "" { parent = package_parent_path(explicit_manifest) leaf = package_leaf_path(explicit_manifest) }
@@ -254,12 +258,7 @@ task cli_project_entry(explicit_manifest: word) -> word {
             if not valid { cli_project_source_error = "project manifest is not valid UTF-8" fs::result_release(read) give back "" }
             fs::result_release(read)
             if not toml_parse(text) { cli_project_source_error = "invalid project manifest: " + toml_error give back "" }
-            pilot entry = toml_get("project.entry")
-            if entry == "" or not package_relative_file(entry) or not entry.ends_with(".fk") {
-                cli_project_source_error = "project requires a declared relative .fk entry; library projects require an explicit source"
-                give back ""
-            }
-            give back package_join_host(canonical, entry)
+            give back canonical
         }
         pilot missing = fs::result_missing(read)
         pilot message = fs::result_error(read)
@@ -271,6 +270,17 @@ task cli_project_entry(explicit_manifest: word) -> word {
     }
     cli_project_source_error = "project discovery exceeds its directory depth limit"
     give back ""
+}
+
+task cli_project_entry(explicit_manifest: word) -> word {
+    pilot canonical = cli_project_manifest_parse(explicit_manifest)
+    if canonical == "" { give back "" }
+    pilot entry = toml_get("project.entry")
+    if entry == "" or not package_relative_file(entry) or not entry.ends_with(".fk") {
+        cli_project_source_error = "project requires a declared relative .fk entry; library projects require an explicit source"
+        give back ""
+    }
+    give back package_join_host(canonical, entry)
 }
 
 task cli_prepare_source(src_file: word, target: word) -> word {

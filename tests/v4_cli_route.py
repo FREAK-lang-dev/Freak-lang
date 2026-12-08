@@ -276,10 +276,20 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     links()
     checks.append("freak test --v4: passed, failed (exit 4) and build_failed (rendered V4 diagnostic); --json summary")
 
+
     # Package dependencies are not loaded by V4 builds yet: refused by name.
     (project / "hangar.toml").write_text(PROJECT_MANIFEST + '\n[dependencies]\nmuvluv = { path = "../muvluv" }\n', encoding="utf-8")
     result = project_freak("build", "--v4", expect=1)
     assert "declares 1 package dependencies; Hangar packages are not loaded by V4 builds yet" in text(result.stdout), text(result.stdout)
+    # freak test --v4 refuses before graph preparation: the dependency does
+    # not even exist, and neither hangar.lock nor .freak/ change.
+    def package_state() -> list[tuple[str, bytes]]:
+        paths = [project / "hangar.lock", *sorted((project / ".freak").rglob("*"))]
+        return [(str(path), path.read_bytes() if path.is_file() else b"") for path in paths if path.exists()]
+    before = package_state()
+    result = project_freak("test", "--v4", expect=1)
+    assert "Test error: this project declares package dependencies; Hangar packages are not loaded by V4 builds yet" in text(result.stdout), text(result.stdout)
+    assert package_state() == before, (before, package_state())
     (project / "hangar.toml").write_text(PROJECT_MANIFEST, encoding="utf-8")
     checks.append("projects with package dependencies are refused by name")
 
