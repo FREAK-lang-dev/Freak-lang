@@ -89,6 +89,8 @@ EXPECTED = {
     # std::algorithm from std/: array-handle gets, word_builder finishes, List<word> sorts.
     "std_algorithm_native.fk": ('-7,007,13,13,42\n2\n-1\n68\n42\n-7\n2\n4\n42 42 13 007 -7\ncopy|42|13|007|-7\n42\n2\n'
                                 'false\n[ Apple apple fig pear]\n-2\n1\n3\n3\n5\n9\nalpha\nalpha\nbravo\ncharlie\ndelta\n'),
+    # ByteBuffer read_word/to_word owners and write_word loans.
+    "std_bytes_native.fk": "Meiya\n22\n0\n65\n258\n258\nMeiya\n0\n0\n0\n1\nMeiya\n5\nA\n0\ntrue\ntrue\n",
 }
 # V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
 BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk", "owned_roots_native.fk"}
