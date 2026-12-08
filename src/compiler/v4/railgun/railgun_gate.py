@@ -16,6 +16,12 @@ Then:
 Both objects link against the same runtime objects and run with no
 arguments and empty stdin. The gate requires the same exit status, stdout
 and stderr. A program codegen refuses for the host is listed, not failed.
+
+Before the examples, RAILGUN builds itself: V4 compiles railgun.fk to a
+module, the V4-built RAILGUN turns that module into assembly, and the
+linked result (RAILGUN built by RAILGUN) must write the same assembly for
+its own module, byte for byte: a fixed point. The examples then run
+through the self-built RAILGUN.
 """
 from __future__ import annotations
 
@@ -63,6 +69,36 @@ def build_railgun(clang: str) -> Path:
     if built.returncode != 0:
         raise RuntimeError(f"V4 did not build RAILGUN:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
     return output
+
+
+def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
+    """RAILGUN built by RAILGUN, checked to be a fixed point."""
+    work = WORK / "self"
+    work.mkdir(parents=True, exist_ok=True)
+    module = work / "railgun.ll"
+    built = run([sys.executable, "-u", str(V4_ROOT / "build_v4.py"), str(RAILGUN_SOURCE), "-o", str(module),
+                 "--emit-llvm", "--bootstrap-root"], "RAILGUN module")
+    if built.returncode != 0:
+        raise RuntimeError(f"V4 did not emit RAILGUN's module:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
+    first = run([str(railgun), str(module)], "RAILGUN (V4-built) on itself")
+    if first.returncode != 0:
+        raise RuntimeError(f"RAILGUN refused its own module: {first.stdout[-500:]}")
+    assembly = work / "railgun.s"
+    assembly.write_text(first.stdout, encoding="utf-8")
+    obj = work / "railgun.o"
+    made = run([clang, "-c", "-x", "assembler", str(assembly), "-o", str(obj)], "assemble RAILGUN")
+    if made.returncode != 0:
+        raise RuntimeError(f"RAILGUN's own assembly did not assemble:\n{made.stderr[-2000:]}")
+    self_built = work / "railgun-self"
+    linked = inprocess.link(clang, [obj, *runtime], self_built)
+    if linked.returncode != 0:
+        raise RuntimeError(f"RAILGUN built by RAILGUN did not link:\n{linked.stderr[-2000:]}")
+    second = run([str(self_built), str(module)], "RAILGUN (self-built) on itself")
+    if second.returncode != 0 or second.stdout != first.stdout:
+        raise RuntimeError("RAILGUN built by RAILGUN is not a fixed point: its assembly for railgun.fk differs")
+    lines = first.stdout.count("\n")
+    print(f"railgun-gate self-build: fixed point ({lines} lines of assembly for its own module)")
+    return self_built
 
 
 def run(command: list[str], label: str) -> subprocess.CompletedProcess[str]:
@@ -147,8 +183,8 @@ def main() -> int:
     inprocess.Mode.work = WORK
     try:
         compiler = build_v4.bootstrap(clang)
-        railgun = build_railgun(clang)
         runtime = inprocess.runtime_objects(clang)
+        railgun = self_build(clang, build_railgun(clang), runtime)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
