@@ -1429,6 +1429,8 @@ task v4_mir_type_is_concrete(ty_id: int, surface: word, depth: int) -> bool {
     pilot type_text = v4_ty_canonical_type(ty_id, surface)
     if type_text == v4_ty_int or type_text == v4_ty_uint or type_text == v4_ty_tiny or type_text == v4_ty_num or type_text == v4_ty_float or type_text == v4_ty_float32 { give back true }
     if type_text == v4_ty_bool or type_text == v4_ty_char or type_text == v4_ty_word or type_text == v4_ty_void or type_text == v4_ty_big { give back true }
+    -- A ByteBuffer is a handle scalar (`Box<ByteBuffer>` is concrete).
+    if type_text == v4_ty_byte_buffer { give back true }
     if v4_ty_is_lend_type(type_text) { give back v4_mir_type_is_concrete(ty_id, v4_ty_lend_target_type(type_text), depth + 1) }
     -- never is concrete only behind a raw pointer (*mut never); a by-value
     -- never field or formal stays refused.
