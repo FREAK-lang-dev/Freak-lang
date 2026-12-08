@@ -291,7 +291,7 @@ task cli_test_output(directory: word, index: int) -> word {
     give back path
 }
 
-task cli_test_start_build(index: int, compiler: word, root: word, snapshot: word, backend: word, directory: word, timeout_ms: int, stdout_limit: int, stderr_limit: int) -> void {
+task cli_test_start_build(index: int, compiler: word, root: word, manifest: word, snapshot: word, backend: word, directory: word, timeout_ms: int, stdout_limit: int, stderr_limit: int) -> void {
     pilot ticket = process::command_new(compiler)
     process::command_arg(ticket, "build")
     process::command_arg(ticket, array_get(cli_test_sources, index))
@@ -299,6 +299,9 @@ task cli_test_start_build(index: int, compiler: word, root: word, snapshot: word
     -- V4 child (`freak build SOURCE --v4`, served by the bundled V4
     -- compiler) verifies the snapshot itself, which implies locked/offline.
     process::command_arg(ticket, "--graph-snapshot=" + snapshot)
+    -- The V4 child verifies the snapshot against the selected manifest, which
+    -- may be custom-named with no hangar.toml enclosing the project.
+    if backend == "v4" { process::command_arg(ticket, "--manifest-path=" + manifest) }
     if backend != "v4" {
         process::command_arg(ticket, "--locked")
         process::command_arg(ticket, "--offline")
@@ -497,7 +500,7 @@ task cli_test_project(project_root: word, manifest_path: word, graph_snapshot: w
     pilot mut passed = 0
     repeat until next_report >= total {
         repeat until next_start >= total or next_start >= next_report + jobs {
-            cli_test_start_build(next_start, compiler, project_root, graph_snapshot, backend, directory, timeout_ms, stdout_limit, stderr_limit)
+            cli_test_start_build(next_start, compiler, project_root, manifest_path, graph_snapshot, backend, directory, timeout_ms, stdout_limit, stderr_limit)
             next_start += 1
         }
         index = next_report
