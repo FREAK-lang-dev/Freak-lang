@@ -15,7 +15,11 @@ This directory holds its first shot, written in FREAK and compiled by V4:
 2. RAILGUN builds itself: the V4-built RAILGUN turns RAILGUN's own module
    into assembly, that links into a second RAILGUN, and the second one must
    write the same assembly byte for byte (a fixed point).
-3. Every example in `src/compiler/v4/examples` (the same set as
+3. RAILGUN builds the V3.5 compiler: Clang turns V3.5's C (the compiler
+   the V4 bootstrap starts from) into LLVM text at -O0, RAILGUN writes the
+   assembly, and the result must compile V3.5's own source to the same C
+   and LLVM text as the reference V3.5 compiler.
+4. Every example in `src/compiler/v4/examples` (the same set as
    `llvm_module_gate.py`) is compiled by V4 to its module, then built
    twice: Clang -O0 on the module, and the self-built RAILGUN plus the
    assembler. Both programs link against the same runtime objects and must
