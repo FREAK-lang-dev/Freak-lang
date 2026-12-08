@@ -27,11 +27,6 @@
       "row": "no row: std::string through V4 (no std prelude; string_* tasks unknown)",
       "kind": "mir: unknown task: string_split"
     },
-    "suite/11_secure_random": {
-      "lane": "surface",
-      "row": "Accept, with the same meaning, the remaining syntax V3.5 adds: `for each i in a..b`",
-      "kind": "no module emitted"
-    },
     "suite/13_tls": {
       "lane": "no-row",
       "row": "no row: std::tls through V4 (tcp:: socket builtins have no V4 contract)",
