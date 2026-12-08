@@ -1,0 +1,10 @@
+-- Only V3.5's ByteBuffer methods exist.
+-- bible: 7.14
+-- expect: reject mir
+-- error: receiver has no matching method|ByteBuffer offers no method frobnicate
+
+task main() -> int {
+    pilot b = ByteBuffer::new()
+    b.frobnicate()
+    give back 0
+}
