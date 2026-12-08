@@ -20,6 +20,8 @@ pilot v4_ty_word = "word"
 pilot v4_ty_bool = "bool"
 pilot v4_ty_char = "char"
 pilot v4_ty_void = "void"
+-- V3.5's ByteBuffer: a Copy int handle into V3.5's buffer table (bible 7.14).
+pilot v4_ty_byte_buffer = "ByteBuffer"
 pilot v4_ty_never = "never"
 
 pilot v4_ty_task_sig = "task-signature"
@@ -1793,6 +1795,8 @@ task v4_ty_is_copy_type(ty_name: word) -> bool {
     if v4_ty_is_raw_pointer_type(ty_name) {
         give back true
     }
+    -- Copying a ByteBuffer copies the handle; both name one buffer (V3.5).
+    if ty_name == v4_ty_byte_buffer { give back true }
     give back false
 }
 
@@ -14624,7 +14628,42 @@ task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
 -- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
 -- process::arg (freak_v4_system_runtime.c calls what V3.5's LLVM backend calls).
 task v4_ty_v35_system_kind(kind: word) -> bool {
-    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_word_builder_kind(kind)
+    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
+}
+
+-- V3.5's ByteBuffer surface (bible 7.14, V3 implementation): the
+-- constructors ByteBuffer::new() and ByteBuffer::with_capacity(n) and the
+-- methods V3.5's checker allows, each a closed intrinsic over V3.5's
+-- generation-checked buffer table. Kinds are byte_buffer_<member>.
+task v4_ty_byte_buffer_kind(kind: word) -> bool {
+    if not kind.starts_with("byte_buffer_") { give back false }
+    pilot member = v4_slice(kind, 12, kind.length())
+    give back member == "new" or member == "with_capacity" or member == "release" or member == "status" or member == "clear_status" or member == "reserve" or member == "capacity" or member == "length" or member == "position" or member == "remaining" or member == "clear" or member == "truncate" or member == "seek" or member == "write_byte" or member == "write_int" or member == "write_int_be" or member == "write_word" or member == "read_byte" or member == "read_int" or member == "read_int_be" or member == "read_word" or member == "slice" or member == "to_word"
+}
+
+task v4_ty_byte_buffer_result_type(kind: word) -> word {
+    if kind == "byte_buffer_new" or kind == "byte_buffer_with_capacity" or kind == "byte_buffer_slice" { give back v4_ty_byte_buffer }
+    if kind == "byte_buffer_read_word" or kind == "byte_buffer_to_word" { give back v4_ty_word }
+    if kind == "byte_buffer_status" or kind == "byte_buffer_capacity" or kind == "byte_buffer_length" or kind == "byte_buffer_position" or kind == "byte_buffer_remaining" { give back v4_ty_int }
+    if kind == "byte_buffer_read_byte" or kind == "byte_buffer_read_int" or kind == "byte_buffer_read_int_be" { give back v4_ty_int }
+    give back v4_ty_void
+}
+
+-- Parameter 0 is the receiver (none for new and with_capacity).
+task v4_ty_byte_buffer_param_count(kind: word) -> int {
+    if kind == "byte_buffer_new" { give back 0 }
+    if kind == "byte_buffer_slice" { give back 3 }
+    if kind == "byte_buffer_reserve" or kind == "byte_buffer_truncate" or kind == "byte_buffer_seek" or kind == "byte_buffer_write_byte" { give back 2 }
+    if kind == "byte_buffer_write_int" or kind == "byte_buffer_write_int_be" or kind == "byte_buffer_write_word" or kind == "byte_buffer_read_word" { give back 2 }
+    give back 1
+}
+
+task v4_ty_byte_buffer_param_type(kind: word, param_id: int) -> word {
+    if param_id < 0 or param_id >= v4_ty_byte_buffer_param_count(kind) { give back v4_ty_unknown }
+    if kind == "byte_buffer_with_capacity" { give back v4_ty_int }
+    if param_id == 0 { give back v4_ty_byte_buffer }
+    if kind == "byte_buffer_write_word" { give back v4_ty_word }
+    give back v4_ty_int
 }
 
 -- V3.5's procedural word_builder:: surface (bible 7.x word construction):
@@ -14660,7 +14699,11 @@ task v4_ty_v35_builtin_named_kind(name: word) -> word {
     if math_kind != "" { give back math_kind }
     pilot separator = v4_index_of_from(name, ":", 0)
     if separator <= 0 { give back "" }
-    pilot kind = v4_slice(name, 0, separator) + "_" + v4_slice(name, separator + 2, name.length())
+    pilot root = v4_slice(name, 0, separator)
+    if root == v4_ty_byte_buffer { root = "byte_buffer" }
+    pilot kind = root + "_" + v4_slice(name, separator + 2, name.length())
+    -- Only the two constructors are associated calls; the rest are methods.
+    if v4_ty_byte_buffer_kind(kind) and kind != "byte_buffer_new" and kind != "byte_buffer_with_capacity" { give back "" }
     if v4_ty_v35_system_kind(kind) { give back kind }
     give back ""
 }
@@ -14764,6 +14807,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" { give back v4_ty_bool }
     if kind == "word_compare" { give back v4_ty_int }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_result_type(kind) }
+    if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_result_type(kind) }
     if kind == "trim" or kind == "replace" or kind == "repeated" { give back v4_ty_word }
     if v4_ty_math_intrinsic_kind(kind) { give back v4_ty_num }
     if kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "process_pid" { give back v4_ty_int }
@@ -14810,6 +14854,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "time_sleep" or kind == "process_exit" or kind == "process_env" or kind == "fs_exists" or kind == "fs_delete" { give back 1 }
     if kind == "fs_write" or kind == "fs_append" { give back 2 }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_count(kind) }
+    if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_count(kind) }
     if kind == "array_new" { give back 0 }
     if kind == "array_len" or kind == "array_release" or kind == "word_join" { give back 1 }
     if kind == "array_push" or kind == "array_get" { give back 2 }
@@ -14932,6 +14977,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
         if param_id == 0 or param_id == 1 { give back v4_ty_word }
     }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_type(kind, param_id) }
+    if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_type(kind, param_id) }
     -- Array tickets are ints; stored words are borrowed and copied in.
     if kind == "array_len" or kind == "array_release" or kind == "word_join" {
         if param_id == 0 { give back v4_ty_int }
@@ -14988,8 +15034,11 @@ task v4_ty_word_intrinsic_member_kind(receiver_ty: word, method_name: word) -> w
         if method_name == "trim" { give back "trim" }
         if method_name == "replace" { give back "replace" }
         if method_name == "repeated" { give back "repeated" }
+        -- V3.5's byte count of a word (V4's length() counts scalars).
+        if method_name == "byte_length" { give back "byte_length" }
     }
     if receiver_ty == v4_ty_num and method_name == "to_fixed" { give back "to_fixed" }
+    if receiver_ty == v4_ty_byte_buffer and method_name != "new" and method_name != "with_capacity" and v4_ty_byte_buffer_kind("byte_buffer_" + method_name) { give back "byte_buffer_" + method_name }
     if method_name == "to_word" {
         if receiver_ty == v4_ty_int { give back "from_int" }
         if receiver_ty == v4_ty_bool { give back "from_bool" }
@@ -15035,7 +15084,7 @@ task v4_ty_system_intrinsic_named_kind(ty_id: int, name: word) -> word {
 -- these roots that the program does not declare itself is named instead of
 -- typing as unknown and failing late in codegen.
 task v4_ty_system_builtin_root(root: word) -> bool {
-    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder"
+    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder" or root == "ByteBuffer"
 }
 
 task v4_ty_system_builtin_unsupported(ty_id: int, root: word, name: word) -> bool {
