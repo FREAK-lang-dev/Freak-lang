@@ -334,10 +334,14 @@ task rg_skip_parens() -> void {
 -- integer extension a parameter or return asks for.
 pilot rg_attr_zext: bool = false
 pilot rg_attr_sext: bool = false
+-- The pointee type of a byval(T) argument or parameter, else -1: the C ABI
+-- passes such a struct as a copy on the stack, not as a pointer.
+pilot rg_attr_byval = 0 - 1
 
 task rg_skip_attrs() -> void {
     rg_attr_zext = false
     rg_attr_sext = false
+    rg_attr_byval = 0 - 1
     pilot going = true
     repeat until not going {
         pilot t = rg_peek()
@@ -356,10 +360,16 @@ task rg_skip_attrs() -> void {
             rg_pos += 1
         } else if t == "align" {
             rg_pos += 2
-        } else if t == "sret" or t == "byval" or t == "dereferenceable" or t == "dereferenceable_or_null" or t == "elementtype" or t == "memory" or t == "nofpclass" or t == "range" or t == "allocsize" or t == "captures" {
+        } else if t == "byval" {
+            rg_pos += 1
+            rg_expect("(")
+            pilot pointee = rg_parse_type()
+            rg_expect(")")
+            rg_attr_byval = pointee
+        } else if t == "sret" or t == "dereferenceable" or t == "dereferenceable_or_null" or t == "elementtype" or t == "memory" or t == "nofpclass" or t == "range" or t == "allocsize" or t == "captures" {
             rg_pos += 1
             rg_skip_parens()
-        } else if t == "noalias" or t == "nonnull" or t == "noundef" or t == "nocapture" or t == "readonly" or t == "writeonly" or t == "readnone" or t == "inreg" or t == "returned" or t == "noreturn" or t == "nounwind" or t == "alwaysinline" or t == "noinline" or t == "inbounds" or t == "nuw" or t == "nsw" or t == "exact" or t == "disjoint" or t == "tail" or t == "musttail" or t == "notail" or t == "nnan" or t == "ninf" or t == "nsz" or t == "arcp" or t == "contract" or t == "afn" or t == "reassoc" or t == "fast" or t == "ccc" or t == "internal" or t == "private" or t == "dso_local" or t == "unnamed_addr" or t == "local_unnamed_addr" or t == "willreturn" or t == "cold" or t == "hot" or t == "optnone" or t == "nofree" or t == "nosync" or t == "mustprogress" or t == "nusw" or t == "volatile" or t == "external" or t == "linkonce_odr" or t == "weak" or t == "hidden" or t == "sanitize_address" or t == "uwtable" or t == "nonlazybind" {
+        } else if t == "noalias" or t == "nonnull" or t == "noundef" or t == "nocapture" or t == "readonly" or t == "writeonly" or t == "readnone" or t == "inreg" or t == "returned" or t == "noreturn" or t == "nounwind" or t == "alwaysinline" or t == "noinline" or t == "inbounds" or t == "nuw" or t == "nsw" or t == "exact" or t == "disjoint" or t == "tail" or t == "musttail" or t == "notail" or t == "nnan" or t == "ninf" or t == "nsz" or t == "arcp" or t == "contract" or t == "afn" or t == "reassoc" or t == "fast" or t == "ccc" or t == "internal" or t == "private" or t == "dso_local" or t == "unnamed_addr" or t == "local_unnamed_addr" or t == "willreturn" or t == "cold" or t == "hot" or t == "optnone" or t == "nofree" or t == "nosync" or t == "mustprogress" or t == "nusw" or t == "volatile" or t == "external" or t == "linkonce_odr" or t == "weak" or t == "hidden" or t == "sanitize_address" or t == "uwtable" or t == "nonlazybind" or t == "dead_on_unwind" or t == "writable" or t == "nobuiltin" or t == "builtin" or t == "dso_preemptable" {
             rg_pos += 1
         } else {
             going = false
@@ -1861,6 +1871,7 @@ task rg_inst_call(res: word) -> void {
     }
     pilot args = array_new()
     pilot zexts = array_new()
+    pilot byvals = array_new()
     rg_expect("(")
     if not rg_at(")") {
         pilot going = true
@@ -1868,6 +1879,7 @@ task rg_inst_call(res: word) -> void {
             pilot ty = rg_parse_type()
             rg_skip_attrs()
             pilot zx = rg_attr_zext
+            rg_ipush(byvals, rg_attr_byval)
             pilot arg = rg_parse_value(ty)
             rg_ipush(args, arg)
             if zx { rg_ipush(zexts, 1) } else { rg_ipush(zexts, 0) }
@@ -1912,8 +1924,13 @@ task rg_inst_call(res: word) -> void {
     repeat until i >= array_len(args) {
         pilot arg = rg_iget(args, i)
         pilot ty = rg_op_type(arg)
+        pilot byval_ty = rg_iget(byvals, i)
         rg_leaves_reset()
-        if rg_is_agg(ty) {
+        if byval_ty >= 0 {
+            -- One stack blob: leaf offset -2 marks a copy of the pointee.
+            rg_ipush(rg_leaf_off, 0 - 2)
+            rg_ipush(rg_leaf_ty, byval_ty)
+        } else if rg_is_agg(ty) {
             rg_leaves(ty, 0)
         } else {
             rg_ipush(rg_leaf_off, 0 - 1)
@@ -1925,7 +1942,10 @@ task rg_inst_call(res: word) -> void {
             rg_ipush(leaf_arg, i)
             rg_ipush(leaf_off, rg_iget(rg_leaf_off, j))
             rg_ipush(leaf_ty, lty)
-            if rg_is_fp(lty) {
+            if rg_iget(rg_leaf_off, j) == 0 - 2 {
+                rg_ipush(leaf_loc, 1000 + stack_count)
+                stack_count += rg_round_up(rg_size(lty), 8) / 8
+            } else if rg_is_fp(lty) {
                 if next_fp < 8 {
                     rg_ipush(leaf_loc, 100 + next_fp)
                     next_fp += 1
@@ -1960,7 +1980,12 @@ task rg_inst_call(res: word) -> void {
                 pilot lty = rg_iget(leaf_ty, l)
                 pilot reg = "rax"
                 if pass == 2 { reg = rg_int_arg_reg(loc) }
-                if off < 0 {
+                if off == 0 - 2 {
+                    rg_load(arg, "rsi")
+                    rg_emit("lea rdi, [rsp + " + word_from_int((loc - 1000) * 8) + "]")
+                    rg_emit("mov ecx, " + word_from_int(rg_size(lty)))
+                    rg_emit("rep movsb")
+                } else if off < 0 {
                     rg_load(arg, reg)
                 } else if rg_op_kind_of(arg) == rg_v_zero {
                     rg_emit("xor " + rg_reg(reg, 4) + ", " + rg_reg(reg, 4))
@@ -1969,7 +1994,7 @@ task rg_inst_call(res: word) -> void {
                     rg_load_mem(reg, "[r11 + " + word_from_int(off) + "]", lty)
                 }
                 if pass == 2 and rg_iget(zexts, rg_iget(leaf_arg, l)) == 1 { rg_zext(reg, lty) }
-                if pass == 0 {
+                if pass == 0 and off != 0 - 2 {
                     rg_emit("mov qword ptr [rsp + " + word_from_int((loc - 1000) * 8) + "], rax")
                 } else if pass == 1 {
                     pilot xmm = "xmm" + word_from_int(loc - 100)
@@ -2008,6 +2033,7 @@ task rg_inst_call(res: word) -> void {
         }
         rg_store_result(res, ret_ty)
     }
+    array_release(byvals)
     array_release(leaf_arg)
     array_release(leaf_off)
     array_release(leaf_ty)
@@ -2086,6 +2112,7 @@ task rg_function(start: int) -> int {
     rg_expect("(")
     pilot param_names = array_new()
     pilot param_types = array_new()
+    pilot param_byvals = array_new()
     if not rg_at(")") {
         pilot going = true
         repeat until not going or rg_failed {
@@ -2095,6 +2122,7 @@ task rg_function(start: int) -> int {
             } else {
                 pilot ty = rg_parse_type()
                 rg_skip_attrs()
+                rg_ipush(param_byvals, rg_attr_byval)
                 pilot pname = ""
                 if rg_peek_kind() == rg_tk_local { pname = rg_advance() }
                 array_push(param_names, pname)
@@ -2154,7 +2182,13 @@ task rg_function(start: int) -> int {
         pilot slot = rg_slot(pname, ty)
         rg_leaves_reset()
         pilot whole = not rg_is_agg(ty)
-        if whole {
+        pilot byval_ty = rg_iget(param_byvals, p)
+        if byval_ty >= 0 {
+            -- The caller's copy is on the stack; the parameter is its address.
+            rg_emit("lea rax, [rbp + " + word_from_int(16 + stack_index * 8) + "]")
+            rg_emit("mov qword ptr " + rg_mem(slot) + ", rax")
+            stack_index += rg_round_up(rg_size(byval_ty), 8) / 8
+        } else if whole {
             rg_ipush(rg_leaf_off, 0)
             rg_ipush(rg_leaf_ty, ty)
         } else {
@@ -2241,6 +2275,7 @@ task rg_function(start: int) -> int {
     rg_map_drop(rg_fn_labels)
     array_release(param_names)
     array_release(param_types)
+    array_release(param_byvals)
     rg_fn_index += 1
     give back last
 }
