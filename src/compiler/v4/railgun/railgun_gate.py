@@ -17,6 +17,11 @@ Both objects link against the same runtime objects and run with no
 arguments and empty stdin. The gate requires the same exit status, stdout
 and stderr. A program codegen refuses for the host is listed, not failed.
 
+RAILGUN also builds the V3.5 compiler: Clang turns V3.5's own C (the
+compiler the V4 bootstrap starts from) into LLVM text at -O0, RAILGUN
+turns that into assembly, and the result must compile V3.5's source to
+the same C and the same LLVM text as the reference V3.5 compiler.
+
 Before the examples, RAILGUN builds itself: V4 compiles railgun.fk to a
 module, the V4-built RAILGUN turns that module into assembly, and the
 linked result (RAILGUN built by RAILGUN) must write the same assembly for
@@ -42,6 +47,7 @@ import build_v4  # noqa: E402
 import check_v4 as checks  # noqa: E402
 import llvm_inprocess_gate as inprocess  # noqa: E402
 import llvm_module_gate  # noqa: E402
+import v35_seed  # noqa: E402
 
 RAILGUN_SOURCE = Path(__file__).resolve().parent / "railgun.fk"
 # Programs that pin a RAILGUN fix the examples do not cover; compared like
@@ -118,6 +124,59 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     return self_built
 
 
+def v35_build(clang: str, railgun: Path) -> None:
+    """The V3.5 compiler built from its C through RAILGUN, compared with the
+    reference V3.5 compiler on V3.5's own source (--c and --llvm)."""
+    reference = v35_seed.v35_compiler(clang)
+    seed_work = reference.parent
+    compiler_c = seed_work / "freakc_gen2.c"
+    source = seed_work / "freakc_v3.fk"
+    work = WORK / "v35"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    module = work / "freakc_v35.ll"
+    made = run([clang, "-w", "-O0", *v35_seed.C_FLAGS, "-S", "-emit-llvm", str(compiler_c),
+                f"-I{checks.RUNTIME_ROOT}", "-o", str(module)], "V3.5 compiler C to LLVM text")
+    if made.returncode != 0:
+        raise RuntimeError(f"Clang did not turn V3.5's C into LLVM text:\n{made.stderr[-2000:]}")
+    shot = run([str(railgun), str(module)], "RAILGUN on the V3.5 compiler")
+    if shot.returncode != 0:
+        raise RuntimeError(f"RAILGUN refused the V3.5 compiler: {shot.stdout.strip()[-500:]}")
+    assembly = work / "freakc_v35.s"
+    assembly.write_text(shot.stdout, encoding="utf-8")
+    objects = [work / "freakc_v35.o", work / "freak_runtime.o"]
+    steps = (
+        ([clang, "-c", "-x", "assembler", str(assembly), "-o", str(objects[0])], "assemble the V3.5 compiler"),
+        ([clang, "-w", "-O2", *v35_seed.C_FLAGS, "-c", str(checks.RUNTIME_ROOT / "freak_runtime.c"),
+          f"-I{checks.RUNTIME_ROOT}", "-o", str(objects[1])], "V3.5 runtime object"),
+        ([clang, "-w", *(str(path) for path in objects), "-o", str(work / "freakc_v35_railgun"),
+          *checks.runtime_platform_final_link_args()], "link the V3.5 compiler"),
+    )
+    for command, label in steps:
+        done_step = run(command, label)
+        if done_step.returncode != 0:
+            raise RuntimeError(f"{label} failed:\n{done_step.stderr[-2000:]}")
+    for flag, suffix in (("--c", ".c"), ("--llvm", ".ll")):
+        outputs = []
+        for name, compiler in (("reference", reference), ("railgun", work / "freakc_v35_railgun")):
+            place = work / f"{name}{suffix}"
+            place.mkdir()
+            shutil.copyfile(source, place / source.name)
+            # V3.5 writes <input><suffix> next to its input, so each compiler
+            # gets its own copy of the source.
+            ran = subprocess.run([str(compiler), source.name, flag], cwd=place, capture_output=True, text=True,
+                                 timeout=STEP_TIMEOUT_SECONDS)
+            if ran.returncode != 0:
+                raise RuntimeError(f"V3.5 compiler ({name}) failed on its own source with {flag}:\n"
+                                   f"{ran.stdout[-1500:]}{ran.stderr[-1500:]}")
+            outputs.append((place / (source.name + suffix)).read_bytes())
+        if outputs[0] != outputs[1]:
+            raise RuntimeError(f"RAILGUN-built V3.5 compiler writes different {flag} output for its own source")
+    print(f"railgun-gate V3.5: the RAILGUN-built V3.5 compiler ({shot.stdout.count(chr(10))} lines of assembly) "
+          f"writes the same C and LLVM text for its own source as the reference")
+
+
 def check_refusals(railgun: Path) -> None:
     work = WORK / "refusals"
     work.mkdir(parents=True, exist_ok=True)
@@ -133,9 +192,13 @@ def check_refusals(railgun: Path) -> None:
     print(f"railgun-gate refusals: {len(REFUSALS)} refused as expected")
 
 
+# RAILGUN prints its assembly on stdout; the V3.5 compiler's is about 20 MB.
+STEP_OUTPUT_LIMIT_MB = 64
+
+
 def run(command: list[str], label: str) -> subprocess.CompletedProcess[str]:
     return checks.run_with_heartbeat(command, label=label, timeout_seconds=STEP_TIMEOUT_SECONDS,
-                                     memory_limit_mb=STEP_MEMORY_LIMIT_MB)
+                                     memory_limit_mb=STEP_MEMORY_LIMIT_MB, output_limit_mb=STEP_OUTPUT_LIMIT_MB)
 
 
 def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], source: Path, triple: str) -> str:
@@ -218,6 +281,7 @@ def main() -> int:
         runtime = inprocess.runtime_objects(clang)
         railgun = self_build(clang, build_railgun(clang), runtime)
         check_refusals(railgun)
+        v35_build(clang, railgun)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
