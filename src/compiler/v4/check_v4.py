@@ -13749,7 +13749,7 @@ EXECUTABLE_SMOKES = [
                                            'v35-counted-edges-ok\n']]},
                        {'llvm_programs': [['v35_counted_forflow_native.fk',
                                            42,
-                                           'condition\nepilogue\n' * 3 + 'v35-counted-forflow-ok\n']]},
+                                           'condition\nepilogue\ncondition\nepilogue\ncondition\nepilogue\nv35-counted-forflow-ok\n']]},
                        {'llvm_programs': [['v35_counted_invalid_step_native.fk', 0, '']],
                         'llvm_abort_messages': {'v35_counted_invalid_step_native.fk': 'range step must be positive'}}],
      'expect_stderr_empty': True},
