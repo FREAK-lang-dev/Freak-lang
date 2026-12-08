@@ -2395,6 +2395,21 @@ task rg_ascii_module(text: word) -> word {
     give back out
 }
 
+-- `@g = external global T` declares data another object defines. The
+-- linkage is the word right after `=`: a string constant that merely
+-- contains " external " is still data this module defines.
+task rg_global_is_external(text: word) -> bool {
+    rg_tokenize(text)
+    rg_advance()
+    rg_expect("=")
+    give back rg_at("external")
+}
+
+task rg_global_name(text: word) -> word {
+    rg_tokenize(text)
+    give back rg_advance()
+}
+
 task rg_split_lines(text: word) -> int {
     pilot out = array_new()
     pilot n = text.bytes()
@@ -2459,9 +2474,8 @@ task main() -> int {
                 rg_map_put(rg_symbols, nm, 3)
             }
         } else if text.starts_with("@") {
-            rg_tokenize(text)
-            pilot nm = rg_advance()
-            if text.contains(" external ") and not text.contains(" = internal") {
+            pilot nm = rg_global_name(text)
+            if rg_global_is_external(text) {
                 rg_map_put(rg_symbols, nm, 3)
             } else {
                 rg_map_put(rg_symbols, nm, 2)
@@ -2483,7 +2497,7 @@ task main() -> int {
     i = 0
     repeat until i >= array_len(rg_lines) or rg_failed {
         pilot text = rg_line_text(i)
-        if text.starts_with("@") and not text.contains(" external ") {
+        if text.starts_with("@") and not rg_global_is_external(text) {
             rg_global(text)
         }
         i += 1
