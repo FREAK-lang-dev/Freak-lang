@@ -8,7 +8,8 @@
 --    before it stores the new value.
 -- 3. Binding a field or slot of a global (`pilot n = hero.name`) copies
 --    it too: Meiya sees a copy, not a move, so the global stays whole.
--- 4. A word global's own read shares the word (refcount), as before.
+-- 4. A field read only lent (`say hero.name`, "{hero.name}") reads in place.
+-- 5. After main returns, each global releases its words.
 -- Lists, maps and handles in globals stay refused by name.
 -- check_v4_native_parity_blockers runs it exactly and valgrind-clean.
 
