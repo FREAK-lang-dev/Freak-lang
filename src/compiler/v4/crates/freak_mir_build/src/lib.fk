@@ -13385,7 +13385,7 @@ task v4_mir_lower_global_init(mir_id: int, body_id: int, block_id: int, stream_i
         }
     }
     if not v4_mir_global_type_is_supported(mir_id, global_ty) {
-        v4_mir_add_type_error(mir_id, item_span, "root pilot type is not supported yet", name + " has type " + global_ty + "; bootstrap globals support int, uint, num, float, float32, tiny, char, bool, word, and shapes, tuples and fixed arrays that own nothing (no words, lists or handles)")
+        v4_mir_add_type_error(mir_id, item_span, "root pilot type is not supported yet", name + " has type " + global_ty + "; bootstrap globals support int, uint, num, float, float32, tiny, char, bool, word, and shapes, tuples and fixed arrays whose only owned leaves are words (no lists, maps or handles)")
         give back block_id
     }
     pilot place_id = v4_mir_add_place(mir_id, body_id, v4_mir_place_global, name, 0 - 1, name, 0 - 1, item_span, global_ty)
@@ -13404,7 +13404,7 @@ task v4_mir_lower_global_init(mir_id: int, body_id: int, block_id: int, stream_i
 task v4_mir_global_type_is_supported(mir_id: int, ty: word) -> bool {
     if ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" or ty == "word" { give back true }
     pilot aggregate = v4_ty_shape_signature_id_for_name(v4_mir_ty_id(mir_id), ty) >= 0 or v4_ty_is_tuple_type(ty) or v4_ty_is_fixed_array_type(ty)
-    give back aggregate and v4_mir_global_value_owns_nothing(mir_id, ty, 0)
+    give back aggregate and v4_mir_global_value_owns_nothing(mir_id, ty, 0, true)
 }
 
 -- A shape, tuple or fixed array global (V3 scripts write
@@ -13415,24 +13415,25 @@ task v4_mir_global_type_is_supported(mir_id: int, ty: word) -> bool {
 -- rewrites them), so a read or a by-value `self` call copies the bits and
 -- nothing is ever dropped; that is only sound while no leaf is a word,
 -- list, handle, dyn value or loan. Those globals stay refused by name.
-task v4_mir_global_value_owns_nothing(mir_id: int, ty: word, depth: int) -> bool {
+task v4_mir_global_value_owns_nothing(mir_id: int, ty: word, depth: int, words: bool) -> bool {
     if depth > v4_ty_lend_storage_depth_limit or not v4_ty_is_known(ty) { give back false }
     if ty == "int" or ty == "uint" or ty == "num" or ty == "float" or ty == "float32" or ty == "tiny" or ty == "char" or ty == "bool" { give back true }
+    if words and ty == "word" { give back true }
     if v4_ty_is_tuple_type(ty) {
         pilot slot = 0
         repeat until slot >= v4_ty_tuple_slot_count(ty) {
-            if not v4_mir_global_value_owns_nothing(mir_id, v4_ty_tuple_slot_type(ty, slot), depth + 1) { give back false }
+            if not v4_mir_global_value_owns_nothing(mir_id, v4_ty_tuple_slot_type(ty, slot), depth + 1, words) { give back false }
             slot += 1
         }
         give back true
     }
-    if v4_ty_is_fixed_array_type(ty) { give back v4_mir_global_value_owns_nothing(mir_id, v4_ty_fixed_array_element_type(ty), depth + 1) }
+    if v4_ty_is_fixed_array_type(ty) { give back v4_mir_global_value_owns_nothing(mir_id, v4_ty_fixed_array_element_type(ty), depth + 1, words) }
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot sig = v4_ty_shape_signature_id_for_name(ty_id, ty)
     if sig < 0 or v4_ty_signature_generic_count(ty_id, sig) > 0 { give back false }
     pilot field = 0
     repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
-        if not v4_mir_global_value_owns_nothing(mir_id, v4_ty_shape_field_type(ty_id, sig, field), depth + 1) { give back false }
+        if not v4_mir_global_value_owns_nothing(mir_id, v4_ty_shape_field_type(ty_id, sig, field), depth + 1, words) { give back false }
         field += 1
     }
     give back true
