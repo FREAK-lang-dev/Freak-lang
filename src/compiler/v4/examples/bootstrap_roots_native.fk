@@ -7,8 +7,9 @@
 --    word method), and task bodies read that type afterwards.
 -- 2. Shape, tuple and fixed array globals are native while nothing in them
 --    owns storage (every leaf a scalar): reads, by-value `self` calls,
---    field writes and whole replacement copy bits and drop nothing. A word
---    field (or a word array, a list) is refused by name.
+--    field writes and whole replacement copy bits and drop nothing.
+--    Globals that hold words are in owned_roots_native.fk; a list is
+--    refused by name.
 -- 3. A loan a statement takes only to compute a fresh value
 --    (`pilot m = g.length() + 1`) ends with that statement, so the task may
 --    rewrite the word global afterwards.
