@@ -2474,7 +2474,20 @@ task main() -> int {
         say "RAILGUN-FAIL usage: railgun <module.ll>"
         give back 2
     }
-    rg_lines = rg_split_lines(rg_ascii_module(fs::read(path)))
+    pilot source = ""
+    pilot readable = false
+    pilot read = fs::read_checked(path)
+    check result read {
+        ok(text) -> {
+            source = text
+            readable = true
+        }
+        err(reason) -> {
+            say "RAILGUN-FAIL cannot read " + path + ": " + reason
+        }
+    }
+    if not readable { give back 1 }
+    rg_lines = rg_split_lines(rg_ascii_module(source))
     -- Pass 1: named types and symbols.
     pilot i = 0
     repeat until i >= array_len(rg_lines) or rg_failed {
