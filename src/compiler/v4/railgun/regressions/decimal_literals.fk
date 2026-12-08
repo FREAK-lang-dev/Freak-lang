@@ -1,0 +1,13 @@
+-- V4 keeps a literal's spelling in its module (`store i64 010`). LLVM reads
+-- 010 as decimal 10; the assembler would read it as octal 8, so RAILGUN
+-- strips the leading zeros. Exit status 0 means every value came out decimal.
+task main() -> int {
+    pilot a = 010
+    pilot b = 10
+    pilot c = 0
+    pilot d = 00
+    say "{a} {b} {c} {d}"
+    if a != b { give back 1 }
+    if c != d { give back 2 }
+    give back 0
+}
