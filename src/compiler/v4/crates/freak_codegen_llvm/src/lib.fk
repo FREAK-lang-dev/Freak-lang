@@ -2911,7 +2911,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
                 pilot expected_ty = v4_mir_place_ty(mir_id, body_id, place_id)
                 value_lines = value_lines + v4_codegen_llvm_expected_lines(mir_id, body_id, rvalue_id, expected_ty, expected_temp)
                 value_text = v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp)
-                give back value_lines + ptr_lines + "  store " + pointee_ty + " " + value_text + ", ptr " + ptr_text + "\n"
+                give back value_lines + ptr_lines + v4_codegen_llvm_store_text(pointee_ty, value_text, ptr_text)
             }
             if place_id >= 0 and v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_global {
                 pilot global_ty = v4_mir_place_ty(mir_id, body_id, place_id)
@@ -2941,7 +2941,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             pilot out = ""
             if read >= 0 { out = value_lines + target_lines } else { out = target_lines + value_lines }
             out = out + v4_codegen_llvm_slot_replace_lines(mir_id, body_id, stmt_id, field_ty, address)
-            give back out + "  store " + v4_codegen_llvm_type(field_ty) + " " + v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, field_ty, expected_temp) + ", ptr " + address + "\n"
+            give back out + v4_codegen_llvm_store_text(v4_codegen_llvm_type(field_ty), v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, field_ty, expected_temp), address)
         }
         pilot local_id = 0 - 1
         if place_id >= 0 and v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_local { local_id = v4_mir_place_base(mir_id, body_id, place_id) }
@@ -5749,6 +5749,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         if v4_codegen_llvm_list_drop_types != "\n" { v4_codegen_llvm_list_used = true }
         if native_error == "" and v4_codegen_llvm_list_used { native_error = v4_codegen_llvm_list_symbol_error(codegen_id) }
         if native_error == "" and maps_used { native_error = v4_codegen_llvm_map_symbol_error(codegen_id) }
+        if native_error == "" and v4_codegen_llvm_zero_fill_used { native_error = v4_codegen_llvm_zero_fill_symbol_error(codegen_id) }
         -- Raw allocation panics through the module's panic policy.
         pilot raw_alloc_used: bool = v4_codegen_llvm_mir_uses_raw_op(mir_id, v4_mir_unary_raw_alloc)
         pilot raw_free_used: bool = v4_codegen_llvm_mir_uses_raw_op(mir_id, v4_mir_unary_raw_free)
@@ -6807,6 +6808,25 @@ task v4_codegen_llvm_store_text(llvm_ty: word, value: word, address: word) -> wo
         give back "  call void @llvm.memset.p0.i64(ptr " + address + ", i8 0, " + v4_codegen_llvm_list_element_size(llvm_ty) + ", i1 false)\n"
     }
     give back "  store " + llvm_ty + " " + value + ", ptr " + address + "\n"
+}
+
+-- A big zero fill declares llvm.memset.p0.i64, so no task or extern of the
+-- module may take that name (as the map runtime reserves it too).
+task v4_codegen_llvm_zero_fill_symbol_error(codegen_id: int) -> word {
+    pilot reserved = ",@llvm.memset.p0.i64,@\"llvm.memset.p0.i64\","
+    pilot body = 0
+    repeat until body >= v4_codegen_llvm_body_count(codegen_id) {
+        pilot symbol = v4_codegen_llvm_body_symbol(codegen_id, body)
+        if reserved.contains("," + symbol + ",") { give back "native zero fill runtime symbol conflict: " + symbol }
+        body += 1
+    }
+    pilot decl = 0
+    repeat until decl >= v4_codegen_llvm_decl_count(codegen_id) {
+        pilot symbol = v4_codegen_llvm_decl_symbol(codegen_id, decl)
+        if reserved.contains("," + symbol + ",") { give back "native zero fill runtime symbol conflict: " + symbol }
+        decl += 1
+    }
+    give back ""
 }
 
 -- Whether an LLVM array type ([N x T], nested too) has more than 256 slots.
