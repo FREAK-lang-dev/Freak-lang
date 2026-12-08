@@ -2,7 +2,10 @@
 -- slots as a memset: LLVM's -O0 instruction selection expands an aggregate
 -- store one element at a time, and Clang 18 crashed on the plain store of
 -- [tiny; 70000]. Smaller fills stay plain stores. check_v4_native_shapes
--- pins the output, and the LLVM gates build it at -O0.
+-- pins the output (and the layout of Sums), and the LLVM gates build it
+-- at -O0.
+
+shape Sums { big: int, rows: int, small: int }
 
 task main() -> int {
     pilot mut big: [tiny; 70000] = [0t; 70000]
@@ -14,11 +17,12 @@ task main() -> int {
         sum += big[i].to_int()
         i += 1
     }
-    say sum
     pilot mut rows: [int; 300] = [0; 300]
     rows[299] = 5
-    say rows[0] + rows[299]
     pilot small: [int; 4] = [0; 4]
-    say small[2]
+    pilot sums = Sums { big: sum, rows: rows[0] + rows[299], small: small[2] }
+    say sums.big
+    say sums.rows
+    say sums.small
     give back 0
 }
