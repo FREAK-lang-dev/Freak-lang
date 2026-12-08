@@ -1,0 +1,18 @@
+-- V3.5's word_builder: append lends the word, finish gives a fresh owner.
+-- bible: 7.4
+-- expect: run
+-- stdout: 14
+-- stdout: pilot Takeru-7
+-- stdout: Takeru
+
+task main() -> int {
+    pilot b = word_builder::new()
+    pilot name = "Takeru"
+    word_builder::append(b, "pilot ")
+    word_builder::append(b, name)
+    word_builder::append_int(b, 0 - 7)
+    say word_builder::length(b)
+    say word_builder::finish(b)
+    say name
+    give back 0
+}
