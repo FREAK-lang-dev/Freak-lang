@@ -3457,6 +3457,8 @@ task v4_ty_is_declared_simple_type_name(ty_id: int, type_name: word) -> bool {
     if type_name == "maybe" or type_name == "result" or type_name == "List" or type_name == "Map" or type_name == "Set" or type_name == "Lineup" {
         give back true
     }
+    -- The V3.5 ByteBuffer handle (`List<ByteBuffer>` keeps its context).
+    if type_name == v4_ty_byte_buffer { give back true }
     if type_name == "Shared" or type_name == "Weak" or type_name == "SharedMut" or type_name == "BorrowError" {
         give back true
     }
