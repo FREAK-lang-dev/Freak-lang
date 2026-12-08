@@ -946,7 +946,7 @@ task v4_codegen_llvm_type(ty_name: word) -> word {
     if ty_name == v4_ty_bool {
         give back "i1"
     }
-    if ty_name == v4_ty_int or ty_name == v4_ty_uint {
+    if ty_name == v4_ty_int or ty_name == v4_ty_uint or ty_name == v4_ty_byte_buffer {
         give back "i64"
     }
     if ty_name == v4_ty_tiny {
@@ -3210,7 +3210,7 @@ task v4_codegen_llvm_native_type_error_depth(type_text: word, allow_void: bool, 
         if depth == 0 { give back "" }
         give back "native BorrowError inside other types is not yet supported: " + type_text
     }
-    if type_text == v4_ty_int or type_text == v4_ty_uint or type_text == v4_ty_tiny or type_text == v4_ty_num or type_text == v4_ty_float or type_text == v4_ty_float32 or type_text == v4_ty_bool or type_text == v4_ty_char or type_text == v4_ty_word { give back "" }
+    if type_text == v4_ty_int or type_text == v4_ty_uint or type_text == v4_ty_tiny or type_text == v4_ty_num or type_text == v4_ty_float or type_text == v4_ty_float32 or type_text == v4_ty_bool or type_text == v4_ty_char or type_text == v4_ty_word or type_text == v4_ty_byte_buffer { give back "" }
     if allow_void and (type_text == v4_ty_void or type_text == v4_ty_never) { give back "" }
     -- Opaque raw pointer values do not require an aggregate layout. Operations
     -- that dereference/offset them separately validate the pointee type.
@@ -6408,7 +6408,25 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_length", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_clear", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append_char", "i64, i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append_int", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_finish", "i64")
-    give back out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_discard", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_discard", "i64")
+    give back out + v4_codegen_llvm_byte_buffer_declarations(seen)
+}
+
+-- V3.5's ByteBuffer bridge (freak_v4_system_runtime.h): handles are i64,
+-- words cross as i64 handles, and each declare is emitted only when used.
+task v4_codegen_llvm_byte_buffer_declarations(seen: word) -> word {
+    pilot out = v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_new", "") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_with_capacity", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_release", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_status", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_clear_status", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_reserve", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_capacity", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_length", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_position", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_remaining", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_clear", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_truncate", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_seek", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_write_byte", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_write_int", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_write_int_be", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_write_word", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_read_byte", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_read_int", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_read_int_be", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_read_word", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_slice", "i64, i64, i64")
+    give back out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_to_word", "i64")
 }
 
 task v4_codegen_llvm_bootstrap_runtime_declarations(mir_id: int) -> word {
