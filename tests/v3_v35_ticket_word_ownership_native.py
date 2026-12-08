@@ -234,6 +234,10 @@ int main(int argc, char **argv) {
         int kind = atoi(argv[1] + 4); require(kind >= 0 && kind <= FS_ENTRY, "OOM getter kind");
         owner value = make_owner(kind, argv[2], argv[3]);
         oom_kind = kind; oom_owner = value; require(atexit(cleanup_oom_owner) == 0, "OOM fixture cleanup");
+        /* These subprocesses test malloc failure. Bypass the small-word
+         * slab only for this getter so the injected failure is reached. */
+        const int slab_disabled = -1; /* freak_slab_state's disabled state */
+        atomic_store_explicit(&freak_slab_state, slab_disabled, memory_order_release);
         fail_next_malloc = 1;
         (void)get_word(kind, value); puts("UNREACHABLE_AFTER_ALLOCATION_FAILURE"); return 3;
     }
