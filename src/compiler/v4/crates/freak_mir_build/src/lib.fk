@@ -13455,7 +13455,7 @@ task v4_mir_loop_body_token(mir_id: int, stream_id: int, loop_token: int, end_to
     give back -1
 }
 
--- A complete repeat/while body ends the statement even without a separator.
+-- A complete repeat/while/for body ends the statement even without a separator.
 task v4_mir_repeat_statement_end(mir_id: int, stream_id: int, loop_token: int, end_token: int) -> int {
     pilot open_token = v4_mir_loop_body_token(mir_id, stream_id, loop_token, end_token)
     if open_token < 0 { give back -1 }
@@ -13490,7 +13490,7 @@ task v4_mir_lower_block_body(mir_id: int, body_id: int, block_id: int, stream_id
                     -- first tail token even when no whitespace separates it.
                     next_statement = conditional_end
                 }
-            } else if v4_lex_token_syntax_value(stream_id, idx) == "repeat" or v4_lex_token_syntax_value(stream_id, idx) == "while" {
+            } else if v4_lex_token_syntax_value(stream_id, idx) == "repeat" or v4_lex_token_syntax_value(stream_id, idx) == "while" or v4_lex_token_syntax_value(stream_id, idx) == "for" {
                 pilot loop_end = v4_mir_repeat_statement_end(mir_id, stream_id, idx, close_token)
                 if loop_end > idx {
                     stmt_end = loop_end
@@ -13706,7 +13706,7 @@ task v4_mir_lower_root_statement_range(mir_id: int, body_id: int, block_id: int,
                         next_statement = conditional_end
                     }
                 }
-            } else if v4_lex_token_syntax_value(stream_id, idx) == "repeat" or v4_lex_token_syntax_value(stream_id, idx) == "while" {
+            } else if v4_lex_token_syntax_value(stream_id, idx) == "repeat" or v4_lex_token_syntax_value(stream_id, idx) == "while" or v4_lex_token_syntax_value(stream_id, idx) == "for" {
                 pilot loop_end = v4_mir_repeat_statement_end(mir_id, stream_id, idx, end_token)
                 if loop_end > idx {
                     stmt_end = loop_end
