@@ -385,6 +385,12 @@ jobs:
       - name: Compare the in-process route with text plus Clang, sanitized
         run: python -B -u src/compiler/v4/llvm_inprocess_gate.py --sanitize
 
+      # RAILGUN, FREAK's own backend written in FREAK: it builds itself to a
+      # fixed point, then writes x86-64 assembly for every example's module;
+      # each program must behave as the Clang -O0 build of the same module.
+      - name: Compare RAILGUN's x86-64 assembly with text plus Clang
+        run: python -B -u src/compiler/v4/railgun/railgun_gate.py
+
   v4-llvm-bridge-hosts:
     # B2 on the other static-LLVM release hosts: the bridge probes and the
     # in-process differential gate (plain; sanitized on Linux). Merge queue,
