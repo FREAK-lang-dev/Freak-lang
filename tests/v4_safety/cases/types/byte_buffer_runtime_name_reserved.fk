@@ -1,0 +1,15 @@
+-- The ByteBuffer runtime bridge names are reserved: a user task cannot
+-- define one next to the bridge's declare.
+-- bible: 7.14
+-- expect: reject codegen
+-- error: native private runtime symbol conflict: @freak_v4_byte_buffer_new
+
+task freak_v4_byte_buffer_new() -> int {
+    give back 0
+}
+
+task main() -> int {
+    pilot b = ByteBuffer::new()
+    b.release()
+    give back 0
+}
