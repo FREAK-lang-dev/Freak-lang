@@ -2054,6 +2054,10 @@ task rg_function(start: int) -> int {
     -- Find the body, its blocks and their phis.
     pilot last = start + 1
     repeat until last >= array_len(rg_lines) or rg_trim(rg_line_text(last)) == "}" { last += 1 }
+    if last >= array_len(rg_lines) {
+        rg_fail("function body has no closing brace: " + rg_line_text(start))
+        give back last
+    }
     rg_fn_vals = rg_map_new(64)
     rg_fn_labels = rg_map_new(32)
     rg_block_phis = array_new()
