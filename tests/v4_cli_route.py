@@ -364,6 +364,14 @@ def cross_links(freak, links, work: Path, clang: str, runtime: Path) -> str:
         assert len(argv) == 1 and f"--target={triple}" in argv[0].split(), (triple, argv)
         assert ("-lws2_32" in argv[0].split()) == triple.endswith("-windows-gnu"), (triple, argv)
         assert binary_matches(triple, output.read_bytes()), triple
+        if suffix != (".exe" if os.name == "nt" else ""):
+            # Without -o the program is named for its target, not the host.
+            default = work / f"ok{suffix}"
+            default.unlink(missing_ok=True)
+            freak("build", "ok.fk", "--v4", f"--target={triple}")
+            links()
+            assert default.is_file() and binary_matches(triple, default.read_bytes()), (triple, default)
+            default.unlink()
         linked.append(triple)
         runner: list[str] = []
         if triple == host:
