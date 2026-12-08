@@ -7,6 +7,8 @@
 
 shape Sums { big: int, rows: int, small: int }
 
+shape Board { cells: [tiny; 300], marks: int }
+
 task main() -> int {
     pilot mut big: [tiny; 70000] = [0t; 70000]
     big[3] = 2t
@@ -24,5 +26,10 @@ task main() -> int {
     say sums.big
     say sums.rows
     say sums.small
+    -- A field store of a big zero fill is a memset too.
+    pilot mut board = Board { cells: [0t; 300], marks: 1 }
+    board.cells[12] = 9t
+    board.cells = [0t; 300]
+    say board.cells[12].to_int() + board.marks
     give back 0
 }

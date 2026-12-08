@@ -19576,7 +19576,7 @@ def check_v4_native_shapes() -> None:
         ("lend_slots", "lend_slots_native.fk", NATIVE_LEND_SLOTS_EXPECTED),
         ("dyn_owned", "dyn_owned_native.fk", NATIVE_DYN_OWNED_EXPECTED),
         ("drops_temporaries", "drops_temporaries_native.fk", "40\n6\n50\n9\n3\n"),
-        ("zero_fill", "zero_fill_native.fk", "9\n5\n0\n"),
+        ("zero_fill", "zero_fill_native.fk", "9\n5\n0\n1\n"),
     )
     abi_probes = 0
     for stem, file_name, expected in programs:
