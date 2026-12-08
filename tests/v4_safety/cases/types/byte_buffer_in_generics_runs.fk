@@ -1,0 +1,30 @@
+-- A ByteBuffer handle is a concrete type argument: an empty
+-- `List<ByteBuffer>` keeps its declared element type, and `Box<ByteBuffer>`
+-- is a concrete generic shape whose field names the same buffer.
+-- bible: 7.14
+-- expect: run
+-- stdout: 2
+-- stdout: 1
+-- stdout: 2
+
+shape Box<T> {
+    value: T
+}
+
+task fill(b: ByteBuffer) -> int {
+    b.write_byte(7)
+    give back b.length()
+}
+
+task main() -> int {
+    pilot mut buffers: List<ByteBuffer> = []
+    pilot a = ByteBuffer::new()
+    buffers.push(a)
+    pilot boxed = Box { value: a }
+    boxed.value.write_byte(1)
+    say fill(a)
+    say buffers.length()
+    say a.length()
+    a.release()
+    give back 0
+}
