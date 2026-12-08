@@ -21224,6 +21224,26 @@ NATIVE_STD_PROGRAMS = (
         '-2\n1\n3\n3\n5\n9\n'
         'alpha\nalpha\nbravo\ncharlie\ndelta\n'
     ), 0),
+    # V3.5's ByteBuffer: copied handles, sticky status, LE/BE ints, slices.
+    ("std_bytes_native.fk", (), (
+        'Meiya\n'
+        '22\n'
+        '0\n'
+        '65\n'
+        '258\n'
+        '258\n'
+        'Meiya\n'
+        '0\n'
+        '0\n'
+        '0\n'
+        '1\n'
+        'Meiya\n'
+        '5\n'
+        'A\n'
+        '0\n'
+        'true\n'
+        'true\n'
+    ), 0),
     # V3.5 time::, process:: and fs:: builtins; ends through process::exit(3).
     ("std_system_native.fk", (), (
         'clock yes yes\n'
@@ -21261,6 +21281,14 @@ NATIVE_STD_REJECTED = (
      "word intrinsic argument type mismatch|word_builder_append wants word, got int"),
     ("tier4_std_builder_unknown", "task main() -> int {\n    word_builder::freeze(1)\n    give back 0\n}\n",
      "V3.5 system builtin is not native in V4 yet|word_builder::freeze has no V4 contract"),
+    ("tier4_std_bytes_new_arguments", "task main() -> int {\n    pilot b = ByteBuffer::new(1)\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|byte_buffer_new expects 0 arguments, got 1"),
+    ("tier4_std_bytes_write_word", "task main() -> int {\n    pilot b = ByteBuffer::new()\n    b.write_word(3)\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|byte_buffer_write_word wants word, got int"),
+    ("tier4_std_bytes_unknown_method", "task main() -> int {\n    pilot b = ByteBuffer::new()\n    b.frobnicate()\n    give back 0\n}\n",
+     "receiver has no matching method|ByteBuffer offers no method frobnicate"),
+    ("tier4_std_bytes_from_int", "task take(b: ByteBuffer) -> void { b.release() }\ntask main() -> int {\n    take(5)\n    give back 0\n}\n",
+     "call argument type mismatch|take argument 1 expects ByteBuffer but got int"),
     ("tier4_std_list_reserve", "task main() -> int {\n    pilot mut xs: List<int> = []\n    xs.reserve(\"8\")\n    give back 0\n}\n",
      "list method argument type mismatch|List<int>.reserve expects int but got word"),
 )

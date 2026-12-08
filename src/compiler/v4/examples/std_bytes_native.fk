@@ -1,0 +1,42 @@
+-- V3.5's ByteBuffer through V4: handles copy by value, sticky status, LE/BE
+-- ints, words, slices and capacity, with V3.5's exact output.
+task fill(buf: ByteBuffer, text: word) -> void {
+    buf.write_word(text)
+}
+
+task main() -> int {
+    pilot buf = ByteBuffer::new()
+    buf.write_byte(65)
+    buf.write_int(258)
+    buf.write_int_be(258)
+    pilot name = "Meiya"
+    fill(buf, name + "")
+    say name
+    say buf.length()
+    say buf.position()
+    say buf.read_byte()
+    say buf.read_int()
+    say buf.read_int_be()
+    say buf.read_word(5)
+    say buf.remaining()
+    say buf.status()
+    say buf.read_byte()
+    say buf.status()
+    buf.clear_status()
+    buf.seek(0)
+    pilot part = buf.slice(17, 5)
+    say part.to_word()
+    say part.length()
+    part.release()
+    buf.truncate(1)
+    say buf.to_word()
+    buf.clear()
+    say buf.length()
+    pilot big = ByteBuffer::with_capacity(100)
+    say big.capacity() >= 100
+    big.reserve(500)
+    say big.capacity() >= 500
+    big.release()
+    buf.release()
+    give back 0
+}
