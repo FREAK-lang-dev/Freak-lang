@@ -21244,6 +21244,20 @@ NATIVE_STD_PROGRAMS = (
         'true\n'
         'true\n'
     ), 0),
+    # std::random over the bare extern bridges; prints checks, not numbers.
+    ("std_random_native.fk", ("random.fk",), (
+        'true\n'
+        '32\n'
+        'false\n'
+        '32\n'
+        'true\n'
+        'true\n'
+        'true\n'
+        '0\n'
+        '5\n'
+        '24\n'
+        'true\n'
+    ), 0),
     # V3.5 time::, process:: and fs:: builtins; ends through process::exit(3).
     ("std_system_native.fk", (), (
         'clock yes yes\n'

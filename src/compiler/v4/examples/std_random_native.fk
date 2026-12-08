@@ -1,0 +1,32 @@
+-- std::random through V4: the bare extern bridges to the OS generator and
+-- ByteBuffer fills. Output is the checks, never the numbers.
+use std::random::{random_secure_fill, random_secure_int, random_secure_bits63, random_secure_below, random_secure_range, random_secure_hex}
+
+task main() -> int {
+    pilot buf = ByteBuffer::new()
+    say random_secure_fill(buf, 32)
+    say buf.length()
+    say random_secure_fill(buf, 0 - 1)
+    say buf.length()
+    buf.release()
+    pilot a = random_secure_int()
+    pilot b = random_secure_int()
+    say a != b
+    say random_secure_bits63() >= 0
+    pilot mut good = true
+    pilot mut i = 0
+    repeat 200 times {
+        pilot d = random_secure_below(6)
+        if d < 0 or d >= 6 { good = false }
+        pilot r = random_secure_range(0 - 3, 4)
+        if r < 0 - 3 or r >= 4 { good = false }
+        i += 1
+    }
+    say good
+    say random_secure_below(0)
+    say random_secure_range(5, 5)
+    pilot hex = random_secure_hex(12)
+    say hex.length()
+    say random_secure_hex(0) == ""
+    give back 0
+}
