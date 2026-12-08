@@ -54,6 +54,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cross-bin"
           ln -s "$(command -v aarch64-linux-gnu-ld)" "$RUNNER_TEMP/cross-bin/aarch64-unknown-linux-gnu-ld"
           echo "$RUNNER_TEMP/cross-bin" >> "$GITHUB_PATH"
+          # tests/v4_cli_route.py must then link and run this triple.
+          echo "FREAK_V4_REQUIRED_CROSS_TARGETS=aarch64-unknown-linux-gnu" >> "$GITHUB_ENV"
       - name: Install pinned GNU-targeting LLVM-MinGW (Windows)
         if: runner.os == 'Windows'
         shell: powershell
