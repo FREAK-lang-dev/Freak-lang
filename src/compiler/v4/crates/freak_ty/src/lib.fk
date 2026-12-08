@@ -12088,6 +12088,11 @@ task v4_ty_validate_direct_type_recursion(ty_id: int) -> void {
         } else if sig_kind == v4_ty_route_sig {
             v4_ty_validate_route_direct_recursion(ty_id, sig_id)
         }
+        -- ByteBuffer is the V3.5 handle type; a user shape or route of that
+        -- name would lower as the i64 handle.
+        if (sig_kind == v4_ty_shape_sig or sig_kind == v4_ty_route_sig) and v4_ty_signature_name(ty_id, sig_id) == v4_ty_byte_buffer {
+            v4_ty_add_error_diag(ty_id, v4_hir_item_span(v4_ty_signature_hir_id(ty_id), v4_ty_signature_hir_item(ty_id, sig_id)), "builtin type name redeclared", "ByteBuffer is the builtin byte buffer handle; give this type another name")
+        }
         sig_id += 1
     }
 }
