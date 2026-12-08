@@ -2099,6 +2099,24 @@ task rg_instruction(text: word) -> void {
 
 -- ---- functions ----
 
+-- How many names are LLVM's unnamed numbers (all digits).
+task rg_unnamed_count(names: int) -> int {
+    pilot count = 0
+    pilot k = 0
+    repeat until k >= array_len(names) {
+        pilot nm = rg_wget(names, k)
+        pilot numeric = nm.bytes() > 0
+        pilot i = 0
+        repeat until i >= nm.bytes() {
+            if nm.byte_at(i) < 48 or nm.byte_at(i) > 57 { numeric = false }
+            i += 1
+        }
+        if numeric { count += 1 }
+        k += 1
+    }
+    give back count
+}
+
 task rg_function(start: int) -> int {
     rg_tokenize(rg_line_text(start))
     rg_op_count = 0
@@ -2154,10 +2172,12 @@ task rg_function(start: int) -> int {
             rg_block_count += 1
         } else if text != "" and not text.starts_with(";") {
             if rg_block_count == 0 {
-                rg_map_put(rg_fn_labels, "0", 0)
+                -- An unlabelled entry block takes the next unnamed number,
+                -- after the unnamed parameters (%0 and %1 make it %2).
+                first_label = word_from_int(rg_unnamed_count(param_names))
+                rg_map_put(rg_fn_labels, first_label, 0)
                 rg_ipush(rg_block_phis, array_new())
                 rg_block_count = 1
-                first_label = "0"
             }
             if text.contains(" = phi ") { rg_ipush(rg_iget(rg_block_phis, rg_block_count - 1), line) }
         }
