@@ -2005,6 +2005,9 @@ task rg_inst_call(res: word) -> void {
 }
 
 task rg_instruction(text: word) -> void {
+    -- Hints that only carry metadata (debug values, noalias scopes) have no
+    -- code; their metadata operands are not values RAILGUN reads.
+    if text.contains("@llvm.dbg.") or text.contains("@llvm.experimental.noalias.scope.decl(") { give back }
     rg_tokenize(text)
     rg_op_count = 0
     if rg_failed { give back }
