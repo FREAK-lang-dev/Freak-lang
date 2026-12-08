@@ -33,8 +33,19 @@ programs with case-preserving scalar task, alias and local names. Aggregate
 constructors and global values retain their existing native lowering limits.
 Run their gate with
 `python src/compiler/v4/check_v4.py --smoke v35_while_contract --smoke v35_native_while_execute --smoke v35_native_while_casing_execute`.
-Counted forms and ungrouped multiline condition continuation remain separate;
-the frozen bootstrap source pin is unchanged.
+V3.5's counted forms lower too: `for each i in a..b` (with `..=` and `step`),
+`repeat N times with i` and `for (pilot i = 0; cond; step)`. Bounds, counts
+and steps evaluate once, in source order; each iteration binds a fresh,
+immutable index (writes, `lend mut` and mutable closure captures are named);
+a step that is not positive at run time panics with V3.5's message `range
+step must be positive`. A range is two touching `.` tokens (and `=` for
+`..=`), so the lexer is unchanged. `v35_counted_contract_smoke.fk` holds 29
+frontend, scope, Meiya and snapshot cases and
+`v35_native_counted_execute_smoke.fk` runs five native programs
+(`examples/v35_counted_*`); run them with
+`python src/compiler/v4/check_v4.py --smoke v35_counted_contract --smoke v35_native_counted_execute`.
+Ungrouped multiline condition continuation remains separate; the frozen
+bootstrap source pin is unchanged.
 
 ## Bootstrap Completion Marker
 
