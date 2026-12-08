@@ -1376,6 +1376,7 @@ task v4_mir_check_dyn_lend_erasure_rvalue(mir_id: int, body_id: int, target_ty: 
 }
 
 task v4_mir_check_assignment_types(mir_id: int, body_id: int, stmt_span: word, place_id: int, place_ty: word, value_ty: word) -> void {
+    v4_mir_check_counted_binding_write(mir_id, body_id, stmt_span, place_id)
     v4_mir_check_dyn_lend_erasure(mir_id, stmt_span, place_ty, value_ty, v4_mir_assignment_target_context(mir_id, body_id, place_id))
     if not v4_mir_types_compatible(mir_id, body_id, place_ty, value_ty) {
         pilot place_kind = v4_mir_place_unknown
@@ -7476,6 +7477,9 @@ task v4_mir_try_lower_closure_expr(mir_id: int, body_id: int, stream_id: int, fi
                             pilot capture_ty = v4_mir_local_ty(mir_id, body_id, local_id)
                             pilot capture_span = v4_lex_token_span(stream_id, idx)
                             pilot mutated = v4_mir_closure_capture_is_mutated(mir_id, body_id, stream_id, capture_name, capture_ty, body_start, body_end, param_names, closure_offset, false)
+                            if mode == v4_ty_closure_mode_mut and v4_mir_counted_binding_is_immutable(mir_id, body_id, local_id) {
+                                v4_mir_add_type_error(mir_id, capture_span, "iteration binding is immutable", capture_name + " cannot be captured through a mutable loan")
+                            }
                             v4_mir_closure_capture_diag(mir_id, mode, capture_name, capture_ty, capture_span, mutated)
                             -- A mutating receiver call is a whole-capture write the summary
                             -- does not see; other writes wait for the effect summary.
@@ -7580,6 +7584,12 @@ task v4_mir_try_lower_lend_expr(mir_id: int, body_id: int, stream_id: int, first
     v4_mir_bootstrap_lend_operand = operand_start == last
     pilot operand_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, operand_start, last + 1, operand_expected_ty)
     v4_mir_bootstrap_lend_operand = false
+    if mode == v4_ty_param_mode_lend_mut {
+        pilot source_local = v4_mir_rvalue_local_id(mir_id, body_id, operand_id)
+        if source_local >= 0 and v4_mir_counted_binding_is_immutable(mir_id, body_id, source_local) {
+            v4_mir_add_type_error(mir_id, expr_span, "iteration binding is immutable", v4_mir_local_name(mir_id, body_id, source_local) + " cannot be lent mutably")
+        }
+    }
     pilot operand_ty = v4_mir_rvalue_ty(mir_id, body_id, operand_id)
     if mode == v4_ty_param_mode_lend_mut and v4_mir_rvalue_kind(mir_id, body_id, operand_id) == v4_mir_rvalue_use_place {
         v4_mir_check_root_const_place_mutation(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, operand_id))
