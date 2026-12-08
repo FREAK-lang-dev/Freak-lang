@@ -686,6 +686,10 @@ task rg_sym(name: word) -> word {
         }
         i += 1
     }
+    -- Escapes start with rg$, but a symbol may be spelled that way too.
+    if rg_map_get(rg_symbols, out) >= 0 {
+        rg_fail("renamed symbol " + out + " collides with a symbol of the same name")
+    }
     give back out
 }
 
