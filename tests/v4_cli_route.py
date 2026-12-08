@@ -276,6 +276,20 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     links()
     checks.append("freak test --v4: passed, failed (exit 4) and build_failed (rendered V4 diagnostic); --json summary")
 
+    # Its child builds check the sources against the prepared graph snapshot,
+    # as the C and LLVM test builds do: an edit since preparation fails.
+    snapshots = sorted((project / ".freak" / "graphs").rglob("*"), key=lambda path: path.stat().st_mtime)
+    snapshot = [path for path in snapshots if path.is_file()][-1]
+    child = ("build", "tests/adds_test.fk", "--v4", f"--graph-snapshot={snapshot}", "-o", "snapshot_child" + suffix)
+    project_freak(*child)
+    links()
+    main_source = project / "src" / "main.fk"
+    original = main_source.read_bytes()
+    main_source.write_bytes(original + b"\n")
+    result = project_freak(*child, expect=1)
+    assert "package graph snapshot check failed" in text(result.stdout), text(result.stdout)
+    main_source.write_bytes(original)
+    checks.append("freak test --v4 child builds verify the prepared graph snapshot")
 
     # Package dependencies are not loaded by V4 builds yet: refused by name.
     (project / "hangar.toml").write_text(PROJECT_MANIFEST + '\n[dependencies]\nmuvluv = { path = "../muvluv" }\n', encoding="utf-8")
