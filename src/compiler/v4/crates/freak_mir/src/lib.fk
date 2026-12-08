@@ -5811,6 +5811,7 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if identity == "builtin::system::fs_read" { give back 204 }
     if identity == "builtin::list::push" { give back 401 }
     if identity == "builtin::list::length" { give back 402 }
+    if identity == "builtin::list::reserve" { give back 413 }
     pilot map_code = v4_mir_builtin_map_identity_code(identity)
     if map_code > 0 { give back map_code }
     pilot shared = v4_mir_builtin_shared_method_identity_code(identity)
