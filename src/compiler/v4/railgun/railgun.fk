@@ -43,17 +43,15 @@ task rg_fail(message: word) -> void {
 -- sizes and a freed block goes on the free list of its size, so the
 -- vectors each function makes and drops reuse the same cells.
 --
--- Sizes, and why: rg_heap is 8 chunks of 1048576 cells (64 MiB of .bss),
--- since V4 caps one fixed array at 1048576 elements. A block never spans
--- two chunks, so the largest vector is one chunk. RAILGUN's largest live
--- vectors are a function's per-block lists and the symbol table, far below
--- that for the V4 compiler's own module. Running out refuses the module.
--- rg_vec_* hold up to 262144 live vectors; handle 0 is never used.
+-- Sizes, and why: rg_heap has 1048576 cells (8 MiB of .bss), the most V4
+-- allows in one fixed array. RAILGUN's live ints peak at about 125000 on
+-- the V3.5 compiler's module (its biggest function's per-block lists and
+-- maps); running out refuses the module. rg_vec_* hold up to 262144 live
+-- vectors; handle 0 is never used.
 
-pilot rg_heap: [[int; 1048576]; 8] = [[0; 1048576]; 8]
+pilot rg_heap: [int; 1048576] = [0; 1048576]
 pilot rg_heap_top = 0
-pilot rg_heap_chunk = 1048576
-pilot rg_heap_cells = 8388608
+pilot rg_heap_cells = 1048576
 pilot rg_block_free: [int; 32] = [0; 32]
 pilot rg_vec_base: [int; 262144] = [0; 262144]
 pilot rg_vec_len: [int; 262144] = [0; 262144]
@@ -64,11 +62,11 @@ pilot rg_vec_count = 1
 pilot rg_vec_free = 0
 
 task rg_cell(at: int) -> int {
-    give back rg_heap[at / 1048576][at % 1048576]
+    give back rg_heap[at]
 }
 
 task rg_cell_set(at: int, value: int) -> void {
-    rg_heap[at / 1048576][at % 1048576] = value
+    rg_heap[at] = value
 }
 
 -- A block of 2^class cells; -1 when the heap is full.
@@ -84,8 +82,6 @@ task rg_block_new(class: int) -> int {
         size = size * 2
         c += 1
     }
-    pilot room = rg_heap_chunk - rg_heap_top % rg_heap_chunk
-    if room < size { rg_heap_top += room }
     if rg_heap_top + size > rg_heap_cells {
         rg_fail("RAILGUN ran out of int cells (" + word_from_int(rg_heap_cells) + ")")
         give back 0 - 1
@@ -168,10 +164,6 @@ task rg_ipush(v: int, value: int) -> void {
     pilot base = rg_vec_base[v]
     if base < 0 { give back }
     if len >= rg_vec_cap[v] {
-        if class >= 20 {
-            rg_fail("int vector longer than " + word_from_int(rg_heap_chunk))
-            give back
-        }
         pilot grown = rg_block_new(class + 1)
         if grown < 0 { give back }
         pilot i = 0
