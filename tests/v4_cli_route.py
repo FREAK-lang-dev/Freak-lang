@@ -289,7 +289,14 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     result = project_freak(*child, expect=1)
     assert "package graph snapshot check failed" in text(result.stdout), text(result.stdout)
     main_source.write_bytes(original)
-    checks.append("freak test --v4 child builds verify the prepared graph snapshot")
+    # A custom-named manifest with no hangar.toml enclosing the project: the
+    # children verify the snapshot against the selected manifest.
+    (project / "hangar.toml").rename(project / "custom.toml")
+    result = project_freak("test", "--v4", "--manifest-path=custom.toml", expect=1)
+    assert "1 passed, 2 failed (3 tests)" in text(result.stdout), text(result.stdout)
+    links()
+    (project / "custom.toml").rename(project / "hangar.toml")
+    checks.append("freak test --v4 child builds verify the prepared graph snapshot (also for a custom-named manifest)")
 
     # Package dependencies are not loaded by V4 builds yet: refused by name.
     (project / "hangar.toml").write_text(PROJECT_MANIFEST + '\n[dependencies]\nmuvluv = { path = "../muvluv" }\n', encoding="utf-8")

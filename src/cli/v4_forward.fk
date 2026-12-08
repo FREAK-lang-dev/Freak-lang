@@ -222,7 +222,9 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         }
         index += 1
     }
-    if source != "" and manifest != "" { give back cli_v4_route_fail("--manifest-path selects a project entry; pass a source file or a manifest, not both") }
+    -- With --graph-snapshot (freak test's child builds) the manifest only
+    -- selects the graph the snapshot is checked against.
+    if source != "" and manifest != "" and graph_snapshot == "" { give back cli_v4_route_fail("--manifest-path selects a project entry; pass a source file or a manifest, not both") }
     if source == "" {
         -- A project build: the entry hangar.toml declares, found as V3 finds
         -- it (cli_project_entry walks up from the working directory).
