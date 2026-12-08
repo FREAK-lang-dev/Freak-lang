@@ -11483,7 +11483,7 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
     give back out + "}\n"
 }
 
--- After a normal return from main, word globals release their owners.
+-- After a normal return from main, globals release the words they own.
 task v4_codegen_llvm_global_release_lines(mir_id: int) -> word {
     pilot out = ""
     pilot idx = 0
@@ -11492,6 +11492,12 @@ task v4_codegen_llvm_global_release_lines(mir_id: int) -> word {
             pilot symbol = v4_codegen_llvm_global_symbol(v4_mir_global_name(mir_id, idx))
             pilot held = "%global.fini." + word_from_int(idx)
             out = out + "  " + held + " = load i64, ptr " + symbol + "\n  call void @freak_v4_word_drop(i64 " + held + ")\n  store i64 0, ptr " + symbol + "\n"
+        } else if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_leaf_count(mir_id, v4_mir_global_ty(mir_id, idx), 0) > 0 {
+            -- A shape, tuple or array global releases each word leaf.
+            pilot global_ty = v4_mir_global_ty(mir_id, idx)
+            pilot symbol = v4_codegen_llvm_global_symbol(v4_mir_global_name(mir_id, idx))
+            out = out + v4_codegen_llvm_drop_glue_at(mir_id, global_ty, symbol, "", "%global.fini." + word_from_int(idx), 0)
+            out = out + "  store " + v4_codegen_llvm_type(global_ty) + " zeroinitializer, ptr " + symbol + "\n"
         }
         idx += 1
     }
