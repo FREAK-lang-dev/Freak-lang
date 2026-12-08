@@ -55,6 +55,11 @@ WASM_FENCED = {
     # V3.5's word_builder:: table lives in freak_runtime.c, which the wasm32
     # runtime does not link.
     "std_algorithm_native": "undefined symbol: freak_v4_word_builder_",
+    # V3.5's ByteBuffer table, OS random source and crypto bridges live in
+    # freak_runtime.c too (the Web lane's W4 host split brings random).
+    "std_bytes_native": "undefined symbol: freak_v4_byte_buffer_",
+    "std_random_native": "undefined symbol: freak_os_random_",
+    "std_crypto_native": "undefined symbol: freak_crypto_",
 }
 
 # W8 size budgets, in bytes of the linked .wasm (stripped, -Oz). The Web
