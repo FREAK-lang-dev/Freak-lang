@@ -61,6 +61,7 @@ pilot v4_codegen_llvm_record_index_ready: bool = false
 pilot v4_codegen_llvm_record_index_lines = 0 - 1
 pilot v4_codegen_llvm_record_index_names = 0 - 1
 pilot v4_codegen_llvm_numeric_runtime_used = false
+pilot v4_codegen_llvm_zero_fill_used = false
 -- Element types whose list drop helper this module emits ("\n"-framed).
 pilot v4_codegen_llvm_list_drop_types = "\n"
 -- Types v4_codegen_llvm_reached_sum_types has walked (",T," entries).
@@ -2921,7 +2922,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
                     pilot old = "%global.old." + word_from_int(body_id) + "." + word_from_int(stmt_id)
                     value_lines = value_lines + "  " + old + " = load i64, ptr " + v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)) + "\n  call void @freak_v4_word_drop(i64 " + old + ")\n"
                 }
-                give back value_lines + "  store " + v4_codegen_llvm_type(global_ty) + " " + v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, global_ty, expected_temp) + ", ptr " + v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)) + "\n"
+                give back value_lines + v4_codegen_llvm_store_text(v4_codegen_llvm_type(global_ty), v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, global_ty, expected_temp), v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)))
             }
         }
         if kind == v4_mir_stmt_assign and place_id >= 0 and (v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_field or v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_index) {
@@ -2957,7 +2958,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
         }
         if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_local_is_owned(mir_id, body_id, local_id) {
             value_lines = value_lines + v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_runtime_replace_cleanup_first(mir_id, body_id, stmt_id), "replace." + word_from_int(stmt_id))
-            value_lines = value_lines + "  store " + local_ty + " " + v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp) + ", ptr " + v4_codegen_llvm_local_slot(local_id) + "\n"
+            value_lines = value_lines + v4_codegen_llvm_store_text(local_ty, v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp), v4_codegen_llvm_local_slot(local_id))
             give back value_lines + v4_codegen_llvm_flag_store_line(v4_mir_runtime_store_sets_flag(mir_id, body_id, stmt_id), "true")
         }
         if v4_codegen_llvm_local_is_lent_param(mir_id, body_id, local_id) and v4_mir_local_ty(mir_id, body_id, local_id) != v4_ty_word {
@@ -2965,7 +2966,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             -- replacement releases the old value there first (a DropSlot row).
             value_lines = value_lines + v4_codegen_llvm_slot_replace_lines(mir_id, body_id, stmt_id, expected_ty, v4_codegen_llvm_local_slot(local_id))
         }
-        give back value_lines + "  store " + local_ty + " " + v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp) + ", ptr " + v4_codegen_llvm_local_slot(local_id) + "\n"
+        give back value_lines + v4_codegen_llvm_store_text(local_ty, v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp), v4_codegen_llvm_local_slot(local_id))
     }
     if kind == v4_mir_stmt_expr or kind == v4_mir_stmt_branch or kind == v4_mir_stmt_loop {
         if v4_codegen_llvm_rvalue_needs_instruction(mir_id, body_id, rvalue_id) {
@@ -3077,7 +3078,7 @@ task v4_codegen_llvm_body_line_from_mir(mir_id: int, body_id: int) -> word {
             pilot initial_value = "0"
             if v4_mir_scalar_sum_kind(mir_id, v4_mir_local_ty(mir_id, body_id, local_id)) != "" or local_ty != "i64" { initial_value = "zeroinitializer" }
             -- An aggregate parameter's storage already holds the caller's copy.
-            if not aggregate_param { v4_codegen_llvm_fragment_push(parts, "  store " + local_ty + " " + initial_value + ", ptr " + v4_codegen_llvm_local_slot(local_id) + "\n") }
+            if not aggregate_param { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_store_text(local_ty, initial_value, v4_codegen_llvm_local_slot(local_id))) }
             -- Meiya's plan gives a runtime drop flag only to a local that some
             -- drop site finds initialized on some paths and moved on others.
             if v4_mir_runtime_local_has_flag(mir_id, body_id, local_id) {
@@ -5633,6 +5634,7 @@ task v4_codegen_llvm_lower_mir_mode(file_id: int, mir_id: int, owned_words: bool
 task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bool, policy: word) -> int {
     v4_codegen_llvm_init()
     v4_codegen_llvm_numeric_runtime_used = false
+    v4_codegen_llvm_zero_fill_used = false
     v4_codegen_llvm_list_drop_types = "\n"
     v4_codegen_llvm_list_clone_types = "\n"
     v4_codegen_llvm_list_used = false
@@ -5777,7 +5779,9 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         -- dyn value (and so no list runtime) is in the module: they reserve
         -- libc free too.
         if native_error == "" and not v4_codegen_llvm_list_used and dyn_lines.contains("call void @free(") { native_error = v4_codegen_llvm_dyn_symbol_error(codegen_id) }
-        runtime = runtime + v4_codegen_llvm_dyn_allocator_declarations(runtime, dyn_lines) + global_lines + dyn_lines
+        runtime = runtime + v4_codegen_llvm_dyn_allocator_declarations(runtime, dyn_lines)
+        if v4_codegen_llvm_zero_fill_used and not (runtime + dyn_lines).contains("declare void @llvm.memset.p0.i64(") { runtime = runtime + "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n" }
+        runtime = runtime + global_lines + dyn_lines
         array_set(v4_codegen_llvm_word_runtime_lines, codegen_id, runtime)
         if owned_words { array_set(v4_codegen_llvm_shape_lines, codegen_id, v4_codegen_llvm_shape_records(mir_id)) }
         pilot globals = v4_codegen_llvm_word_globals(mir_id)
@@ -6791,6 +6795,36 @@ task v4_codegen_llvm_list_element(mir_id: int, type_text: word) -> word {
 
 task v4_codegen_llvm_list_header_type() -> word {
     give back "%\"freak.list.header\""
+}
+
+-- The store of `value` into `address`. A zero fill of a fixed array with
+-- more than 256 slots (the literal limit, which only zero fills pass) is a
+-- memset instead: LLVM's -O0 instruction selection expands an aggregate
+-- store element by element, and Clang 18 already crashes on [0; 65536].
+task v4_codegen_llvm_store_text(llvm_ty: word, value: word, address: word) -> word {
+    if value == "zeroinitializer" and v4_codegen_llvm_zero_fill_is_large(llvm_ty) {
+        v4_codegen_llvm_zero_fill_used = true
+        give back "  call void @llvm.memset.p0.i64(ptr " + address + ", i8 0, " + v4_codegen_llvm_list_element_size(llvm_ty) + ", i1 false)\n"
+    }
+    give back "  store " + llvm_ty + " " + value + ", ptr " + address + "\n"
+}
+
+-- Whether an LLVM array type ([N x T], nested too) has more than 256 slots.
+task v4_codegen_llvm_zero_fill_is_large(llvm_ty: word) -> bool {
+    pilot slots = 1
+    pilot rest: word = llvm_ty
+    repeat until not rest.starts_with("[") {
+        pilot i = 1
+        pilot digits: word = ""
+        repeat until i >= rest.length() or rest.char_at(i) == " " {
+            digits = digits + rest.char_at(i)
+            i += 1
+        }
+        slots = slots * word_to_int(digits)
+        if slots > 256 { give back true }
+        rest = rest.substring(i + 3, rest.length() - i - 3)
+    }
+    give back false
 }
 
 -- An element's size as an i64 operand LLVM folds per target.
