@@ -253,7 +253,9 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     } else {
         if output == "" {
             output = cli_strip_fk(source)
-            if emit_llvm { output = output + ".ll" } else if cli_is_windows() { output = output + ".exe" }
+            -- The program's suffix follows the target it is linked for.
+            -- The default program suffix follows the target, not the host.
+            if emit_llvm { output = output + ".ll" } else if cli_link_is_windows(cross) { output = output + ".exe" }
         }
         destination = cli_v4_absolute(output)
         if destination == "" {
