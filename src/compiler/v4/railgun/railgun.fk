@@ -914,13 +914,26 @@ task rg_gep_const_offset(base_ty: int, indices: int) -> int {
 }
 
 -- Parse one value of type `ty` into a new operand.
+-- The assembler reads a leading 0 as octal; LLVM's decimal 010 is 10.
+task rg_decimal_literal(t: word) -> word {
+    pilot sign = ""
+    pilot digits = t
+    if t.starts_with("-") {
+        sign = "-"
+        digits = t.slice(1, t.bytes())
+    }
+    pilot i = 0
+    repeat until i + 1 >= digits.bytes() or digits.byte_at(i) != 48 { i += 1 }
+    give back sign + digits.slice(i, digits.bytes())
+}
+
 -- A narrow integer literal in canonical form: i1 is 0 or 1, i8/i16/i32
 -- are sign-extended (i8 255 is -1), so registers compare the same way the
 -- loaded values do. i64 literals stay as written (movabs takes them all).
 task rg_canon_literal(t: word, ty: int) -> word {
     if rg_kind(ty) != rg_kind_int { give back t }
     pilot bits = rg_bits(ty)
-    if bits >= 64 { give back t }
+    if bits >= 64 { give back rg_decimal_literal(t) }
     pilot span = 1
     pilot i = 0
     repeat until i >= bits {
