@@ -589,7 +589,33 @@ task rg_member_offset(ty: int, index: int) -> int {
     give back rg_iget(rg_field_off, rg_iget(rg_ty_first, t) + index)
 }
 
+-- A type, including typed-pointer spellings from older LLVM text (V3.5's
+-- emitter): `i8*`, `%T**` and function pointers `i64 (i64, i8*)*` are all
+-- plain pointers to RAILGUN. A `(` not closed by `)*` is left alone: it is
+-- a call's explicit function type.
 task rg_parse_type() -> int {
+    pilot ty = rg_parse_base_type()
+    pilot going = true
+    repeat until not going or rg_failed {
+        if rg_accept("*") {
+            ty = rg_t_ptr
+        } else if rg_at("(") {
+            pilot saved = rg_pos
+            rg_skip_parens()
+            if rg_accept("*") {
+                ty = rg_t_ptr
+            } else {
+                rg_pos = saved
+                going = false
+            }
+        } else {
+            going = false
+        }
+    }
+    give back ty
+}
+
+task rg_parse_base_type() -> int {
     pilot kind = rg_peek_kind()
     pilot t = rg_peek()
     if kind == rg_tk_word {
