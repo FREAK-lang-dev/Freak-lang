@@ -13737,8 +13737,7 @@ EXECUTABLE_SMOKES = [
      'expect_unique': True,
      'memory_limit_mb': 64,
      'timeout': 60,
-     'expect': ['v35-counted-execute diagnostics=0 owned=true native=true identity=true restore=true '
-                'module-exact=true',
+     'expect': ['v35-counted-execute diagnostics=0 owned=true native=true identity=true restore=true module-exact=true',
                 '@@LLVM-MODULE-BEGIN',
                 '@@LLVM-MODULE-END'],
      'runtime_cases': [{'llvm_programs': [['v35_counted_native.fk', 42, 'count\nv35-counted-ok\n']]},
@@ -13750,16 +13749,9 @@ EXECUTABLE_SMOKES = [
                                            'v35-counted-edges-ok\n']]},
                        {'llvm_programs': [['v35_counted_forflow_native.fk',
                                            42,
-                                           'condition\n'
-                                           'epilogue\n'
-                                           'condition\n'
-                                           'epilogue\n'
-                                           'condition\n'
-                                           'epilogue\n'
-                                           'v35-counted-forflow-ok\n']]},
+                                           'condition\nepilogue\n' * 3 + 'v35-counted-forflow-ok\n']]},
                        {'llvm_programs': [['v35_counted_invalid_step_native.fk', 0, '']],
-                        'llvm_abort_messages': {'v35_counted_invalid_step_native.fk': 'range step must '
-                                                                                      'be positive'}}],
+                        'llvm_abort_messages': {'v35_counted_invalid_step_native.fk': 'range step must be positive'}}],
      'expect_stderr_empty': True},
     {'name': 'V3.5 while identifier casing native execution',
      'fixture': 'v35_native_while_casing_execute_smoke.fk',
