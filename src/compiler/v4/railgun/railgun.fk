@@ -229,8 +229,10 @@ task rg_map_slot(map: int, key: word, h: int) -> int {
     pilot table = rg_iget(rg_map_tables, map)
     pilot hashes = rg_iget(rg_map_hashes, map)
     pilot cap = rg_ilen(table)
+    if cap == 0 { give back 0 }
     pilot slot = h % cap
-    repeat until false {
+    pilot probes = 0
+    repeat until probes >= cap {
         pilot entry = rg_iget(table, slot)
         if entry == 0 { give back slot }
         if rg_iget(hashes, entry - 1) == h {
@@ -238,7 +240,10 @@ task rg_map_slot(map: int, key: word, h: int) -> int {
             if k == key { give back slot }
         }
         slot = (slot + 1) % cap
+        probes += 1
     }
+    -- A full table only happens after the int heap ran out (rg_failed).
+    rg_fail("RAILGUN map table is full")
     give back slot
 }
 
@@ -274,10 +279,13 @@ task rg_map_put(map: int, key: word, value: int) -> void {
         rg_iset(rg_iget(rg_map_vals, map), entry - 1, value)
         give back
     }
+    if rg_failed { give back }
     pilot hashes = rg_iget(rg_map_hashes, map)
     array_push(rg_iget(rg_map_keys, map), key)
     rg_ipush(hashes, h)
     rg_ipush(rg_iget(rg_map_vals, map), value)
+    -- A failed append (the int heap ran out) publishes nothing.
+    if rg_failed { give back }
     rg_iset(table, slot, rg_ilen(hashes))
     if rg_ilen(hashes) * 2 > rg_ilen(table) { rg_map_grow(map) }
 }
@@ -2285,7 +2293,7 @@ task rg_function(start: int) -> int {
     rg_block_count = 0
     pilot line = start + 1
     pilot first_label = ""
-    repeat until line >= last {
+    repeat until line >= last or rg_failed {
         pilot text = rg_label_part(rg_trim(rg_line_text(line)))
         if rg_is_label_line(text) {
             pilot label = text.slice(0, text.length() - 1)
