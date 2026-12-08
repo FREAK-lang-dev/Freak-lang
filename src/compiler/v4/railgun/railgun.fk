@@ -22,8 +22,9 @@
 --     aggregates, the C runtime never does).
 --
 -- Usage: railgun <module.ll>   (assembly on stdout, exit 1 on a refusal)
--- Built in bootstrap root mode, the same FREAK the V4 compiler crates use:
--- compiler arrays hold words, so integers go through word_from_int.
+-- Built in bootstrap root mode, the same FREAK the V4 compiler crates use.
+-- Compiler arrays hold words, so RAILGUN keeps text there (tokens, lines,
+-- assembly) and keeps every integer in its own int vectors, below.
 
 pilot rg_failed: bool = false
 pilot rg_error = ""
@@ -35,19 +36,160 @@ task rg_fail(message: word) -> void {
     }
 }
 
--- ---- compiler array helpers ----
+-- ---- int vectors ----
+-- Integers never pass through words. An int vector is a small handle; its
+-- cells are one block of rg_heap, a fixed int array that root globals may
+-- hold (bootstrap globals cannot own a List). Blocks have power-of-two
+-- sizes and a freed block goes on the free list of its size, so the
+-- vectors each function makes and drops reuse the same cells.
+--
+-- Sizes, and why: rg_heap is 8 chunks of 1048576 cells (64 MiB of .bss),
+-- since V4 caps one fixed array at 1048576 elements. A block never spans
+-- two chunks, so the largest vector is one chunk. RAILGUN's largest live
+-- vectors are a function's per-block lists and the symbol table, far below
+-- that for the V4 compiler's own module. Running out refuses the module.
+-- rg_vec_* hold up to 262144 live vectors; handle 0 is never used.
 
-task rg_iget(items: int, index: int) -> int {
-    give back word_to_int(array_get(items, index))
+pilot rg_heap: [[int; 1048576]; 8] = [[0; 1048576]; 8]
+pilot rg_heap_top = 0
+pilot rg_heap_chunk = 1048576
+pilot rg_heap_cells = 8388608
+pilot rg_block_free: [int; 32] = [0; 32]
+pilot rg_vec_base: [int; 262144] = [0; 262144]
+pilot rg_vec_len: [int; 262144] = [0; 262144]
+pilot rg_vec_class: [int; 262144] = [0; 262144]
+pilot rg_vec_cap: [int; 262144] = [0; 262144]
+pilot rg_vec_limit = 262144
+pilot rg_vec_count = 1
+pilot rg_vec_free = 0
+
+task rg_cell(at: int) -> int {
+    give back rg_heap[at / 1048576][at % 1048576]
 }
 
-task rg_ipush(items: int, value: int) -> void {
-    array_push(items, word_from_int(value))
+task rg_cell_set(at: int, value: int) -> void {
+    rg_heap[at / 1048576][at % 1048576] = value
 }
 
-task rg_iset(items: int, index: int, value: int) -> void {
-    array_set(items, index, word_from_int(value))
+-- A block of 2^class cells; -1 when the heap is full.
+task rg_block_new(class: int) -> int {
+    pilot head = rg_block_free[class]
+    if head > 0 {
+        rg_block_free[class] = rg_cell(head - 1)
+        give back head - 1
+    }
+    pilot size = 1
+    pilot c = 0
+    repeat until c >= class {
+        size = size * 2
+        c += 1
+    }
+    pilot room = rg_heap_chunk - rg_heap_top % rg_heap_chunk
+    if room < size { rg_heap_top += room }
+    if rg_heap_top + size > rg_heap_cells {
+        rg_fail("RAILGUN ran out of int cells (" + word_from_int(rg_heap_cells) + ")")
+        give back 0 - 1
+    }
+    pilot at = rg_heap_top
+    rg_heap_top += size
+    give back at
 }
+
+task rg_block_drop(at: int, class: int) -> void {
+    if at < 0 { give back }
+    rg_cell_set(at, rg_block_free[class])
+    rg_block_free[class] = at + 1
+}
+
+task rg_inew() -> int {
+    pilot v = rg_vec_free
+    if v > 0 {
+        rg_vec_free = rg_vec_base[v]
+    } else {
+        if rg_vec_count >= rg_vec_limit {
+            rg_fail("RAILGUN ran out of int vectors (" + word_from_int(rg_vec_limit) + ")")
+            give back 0
+        }
+        v = rg_vec_count
+        rg_vec_count += 1
+    }
+    rg_vec_class[v] = 3
+    rg_vec_cap[v] = 8
+    rg_vec_base[v] = rg_block_new(3)
+    rg_vec_len[v] = 0
+    give back v
+}
+
+-- A vector of `count` zeros.
+task rg_inew_zeros(count: int) -> int {
+    pilot v = rg_inew()
+    pilot i = 0
+    repeat until i >= count {
+        rg_ipush(v, 0)
+        i += 1
+    }
+    give back v
+}
+
+task rg_irelease(v: int) -> void {
+    if v <= 0 or v >= rg_vec_count { give back }
+    rg_block_drop(rg_vec_base[v], rg_vec_class[v])
+    rg_vec_len[v] = 0
+    rg_vec_base[v] = rg_vec_free
+    rg_vec_free = v
+}
+
+task rg_iclear(v: int) -> void {
+    rg_vec_len[v] = 0
+}
+
+task rg_ilen(v: int) -> int {
+    give back rg_vec_len[v]
+}
+
+-- Out of range reads give 0, as a compiler array's empty cell did.
+task rg_iget(v: int, index: int) -> int {
+    if index < 0 or index >= rg_vec_len[v] { give back 0 }
+    give back rg_cell(rg_vec_base[v] + index)
+}
+
+task rg_iset(v: int, index: int, value: int) -> void {
+    if index < 0 or index >= rg_vec_len[v] {
+        rg_fail("int vector index " + word_from_int(index) + " out of range")
+        give back
+    }
+    rg_cell_set(rg_vec_base[v] + index, value)
+}
+
+task rg_ipush(v: int, value: int) -> void {
+    if v <= 0 { give back }
+    pilot len = rg_vec_len[v]
+    pilot class = rg_vec_class[v]
+    pilot base = rg_vec_base[v]
+    if base < 0 { give back }
+    if len >= rg_vec_cap[v] {
+        if class >= 20 {
+            rg_fail("int vector longer than " + word_from_int(rg_heap_chunk))
+            give back
+        }
+        pilot grown = rg_block_new(class + 1)
+        if grown < 0 { give back }
+        pilot i = 0
+        repeat until i >= len {
+            rg_cell_set(grown + i, rg_cell(base + i))
+            i += 1
+        }
+        rg_block_drop(base, class)
+        base = grown
+        rg_vec_base[v] = grown
+        rg_vec_class[v] = class + 1
+        rg_vec_cap[v] = rg_vec_cap[v] * 2
+    }
+    rg_cell_set(base + len, value)
+    rg_vec_len[v] = len + 1
+}
+
+-- ---- compiler array (word) helpers ----
 
 task rg_wget(items: int, index: int) -> word {
     pilot value: word = array_get(items, index)
@@ -59,12 +201,16 @@ task rg_round_up(value: int, unit: int) -> int {
     give back ((value + unit - 1) / unit) * unit
 }
 
--- ---- hash maps (word -> int), open addressing over compiler arrays ----
+-- ---- hash maps (word -> int) ----
+-- Entries are appended: their keys in a compiler array (words), their
+-- hashes and values in int vectors. The open-addressing table holds entry
+-- number + 1 (0 = empty), and a probe compares hashes before it reads a
+-- key, so a miss touches no word. Map ids are never reused.
 
 pilot rg_map_keys = 0
+pilot rg_map_hashes = 0
 pilot rg_map_vals = 0
-pilot rg_map_counts = 0
-pilot rg_map_caps = 0
+pilot rg_map_tables = 0
 
 task rg_hash(key: word) -> int {
     pilot h = 7
@@ -77,97 +223,83 @@ task rg_hash(key: word) -> int {
     give back h
 }
 
-task rg_map_fill(capacity: int) -> int {
-    pilot keys = array_new()
-    pilot i = 0
-    repeat until i >= capacity {
-        array_push(keys, "")
-        i += 1
-    }
-    give back keys
-}
-
 task rg_map_new(capacity: int) -> int {
-    pilot id = array_len(rg_map_caps)
-    rg_ipush(rg_map_keys, rg_map_fill(capacity))
-    pilot vals = array_new()
-    pilot i = 0
-    repeat until i >= capacity {
-        array_push(vals, "0")
-        i += 1
-    }
-    rg_ipush(rg_map_vals, vals)
-    rg_ipush(rg_map_counts, 0)
-    rg_ipush(rg_map_caps, capacity)
+    pilot id = rg_ilen(rg_map_tables)
+    rg_ipush(rg_map_keys, array_new())
+    rg_ipush(rg_map_hashes, rg_inew())
+    rg_ipush(rg_map_vals, rg_inew())
+    rg_ipush(rg_map_tables, rg_inew_zeros(capacity))
     give back id
 }
 
-task rg_map_slot(map: int, key: word) -> int {
-    pilot keys = rg_iget(rg_map_keys, map)
-    pilot cap = rg_iget(rg_map_caps, map)
-    pilot slot = rg_hash(key) % cap
-    pilot found = false
-    repeat until found {
-        pilot k: word = array_get(keys, slot)
-        if k == "" or k == key {
-            found = true
-        } else {
-            slot = (slot + 1) % cap
+-- The table slot that holds `key`, or the empty slot where it would go.
+task rg_map_slot(map: int, key: word, h: int) -> int {
+    pilot table = rg_iget(rg_map_tables, map)
+    pilot hashes = rg_iget(rg_map_hashes, map)
+    pilot cap = rg_ilen(table)
+    pilot slot = h % cap
+    repeat until false {
+        pilot entry = rg_iget(table, slot)
+        if entry == 0 { give back slot }
+        if rg_iget(hashes, entry - 1) == h {
+            pilot k: word = array_get(rg_iget(rg_map_keys, map), entry - 1)
+            if k == key { give back slot }
         }
+        slot = (slot + 1) % cap
     }
     give back slot
 }
 
 task rg_map_get(map: int, key: word) -> int {
-    pilot slot = rg_map_slot(map, key)
-    pilot k: word = array_get(rg_iget(rg_map_keys, map), slot)
-    if k == "" { give back 0 - 1 }
-    give back rg_iget(rg_iget(rg_map_vals, map), slot)
+    pilot entry = rg_iget(rg_iget(rg_map_tables, map), rg_map_slot(map, key, rg_hash(key)))
+    if entry == 0 { give back 0 - 1 }
+    give back rg_iget(rg_iget(rg_map_vals, map), entry - 1)
 }
 
 task rg_map_grow(map: int) -> void {
-    pilot old_keys = rg_iget(rg_map_keys, map)
-    pilot old_vals = rg_iget(rg_map_vals, map)
-    pilot old_cap = rg_iget(rg_map_caps, map)
-    pilot cap = old_cap * 2
-    rg_iset(rg_map_keys, map, rg_map_fill(cap))
-    pilot vals = array_new()
-    pilot i = 0
-    repeat until i >= cap {
-        array_push(vals, "0")
-        i += 1
+    pilot old = rg_iget(rg_map_tables, map)
+    pilot hashes = rg_iget(rg_map_hashes, map)
+    pilot cap = rg_ilen(old) * 2
+    pilot table = rg_inew_zeros(cap)
+    pilot e = 0
+    pilot count = rg_ilen(hashes)
+    repeat until e >= count {
+        pilot slot = rg_iget(hashes, e) % cap
+        repeat until rg_iget(table, slot) == 0 { slot = (slot + 1) % cap }
+        rg_iset(table, slot, e + 1)
+        e += 1
     }
-    rg_iset(rg_map_vals, map, vals)
-    rg_iset(rg_map_caps, map, cap)
-    rg_iset(rg_map_counts, map, 0)
-    i = 0
-    repeat until i >= old_cap {
-        pilot k: word = array_get(old_keys, i)
-        if k != "" { rg_map_put(map, k, rg_iget(old_vals, i)) }
-        i += 1
-    }
-    array_release(old_keys)
-    array_release(old_vals)
+    rg_irelease(old)
+    rg_iset(rg_map_tables, map, table)
 }
 
 task rg_map_put(map: int, key: word, value: int) -> void {
-    if (rg_iget(rg_map_counts, map) + 1) * 2 > rg_iget(rg_map_caps, map) { rg_map_grow(map) }
-    pilot slot = rg_map_slot(map, key)
-    pilot keys = rg_iget(rg_map_keys, map)
-    pilot k: word = array_get(keys, slot)
-    if k == "" {
-        array_set(keys, slot, key)
-        rg_iset(rg_map_counts, map, rg_iget(rg_map_counts, map) + 1)
+    pilot h = rg_hash(key)
+    pilot table = rg_iget(rg_map_tables, map)
+    pilot slot = rg_map_slot(map, key, h)
+    pilot entry = rg_iget(table, slot)
+    if entry > 0 {
+        rg_iset(rg_iget(rg_map_vals, map), entry - 1, value)
+        give back
     }
-    rg_iset(rg_iget(rg_map_vals, map), slot, value)
+    pilot hashes = rg_iget(rg_map_hashes, map)
+    array_push(rg_iget(rg_map_keys, map), key)
+    rg_ipush(hashes, h)
+    rg_ipush(rg_iget(rg_map_vals, map), value)
+    rg_iset(table, slot, rg_ilen(hashes))
+    if rg_ilen(hashes) * 2 > rg_ilen(table) { rg_map_grow(map) }
 }
 
 task rg_map_drop(map: int) -> void {
     array_release(rg_iget(rg_map_keys, map))
-    array_release(rg_iget(rg_map_vals, map))
-    -- Map ids are never reused, so the dropped slots hold no arrays.
+    rg_irelease(rg_iget(rg_map_hashes, map))
+    rg_irelease(rg_iget(rg_map_vals, map))
+    rg_irelease(rg_iget(rg_map_tables, map))
+    -- Map ids are never reused, so the dropped slots hold nothing.
     rg_iset(rg_map_keys, map, 0)
+    rg_iset(rg_map_hashes, map, 0)
     rg_iset(rg_map_vals, map, 0)
+    rg_iset(rg_map_tables, map, 0)
 }
 
 -- ---- tokens of one line ----
@@ -192,7 +324,7 @@ task rg_tk_text_at(k: int) -> word {
 }
 
 task rg_tk_add(kind: int, text: word) -> void {
-    if rg_tk_count < array_len(rg_tk_kind) {
+    if rg_tk_count < rg_ilen(rg_tk_kind) {
         rg_iset(rg_tk_kind, rg_tk_count, kind)
         array_set(rg_tk_text, rg_tk_count, text)
     } else {
@@ -411,7 +543,7 @@ pilot rg_t_float = 0
 pilot rg_t_label = 0
 
 task rg_new_type(key: word, kind: int, bits: int, elem: int, count: int, first: int) -> int {
-    pilot id = array_len(rg_ty_kind)
+    pilot id = rg_ilen(rg_ty_kind)
     rg_ipush(rg_ty_kind, kind)
     rg_ipush(rg_ty_bits, bits)
     rg_ipush(rg_ty_elem, elem)
@@ -448,33 +580,33 @@ task rg_array_type(count: int, elem: int) -> int {
 task rg_struct_type(members: int) -> int {
     pilot key = "s"
     pilot i = 0
-    repeat until i >= array_len(members) {
-        key = key + "," + rg_wget(members, i)
+    repeat until i >= rg_ilen(members) {
+        key = key + "," + word_from_int(rg_iget(members, i))
         i += 1
     }
     pilot found = rg_map_get(rg_ty_map, key)
     if found >= 0 { give back found }
-    pilot first = array_len(rg_fields)
+    pilot first = rg_ilen(rg_fields)
     i = 0
-    repeat until i >= array_len(members) {
-        array_push(rg_fields, rg_wget(members, i))
+    repeat until i >= rg_ilen(members) {
+        rg_ipush(rg_fields, rg_iget(members, i))
         rg_ipush(rg_field_off, 0)
         i += 1
     }
-    give back rg_new_type(key, rg_kind_struct, 0, 0 - 1, array_len(members), first)
+    give back rg_new_type(key, rg_kind_struct, 0, 0 - 1, rg_ilen(members), first)
 }
 
 task rg_types_init() -> void {
-    rg_ty_kind = array_new()
-    rg_ty_bits = array_new()
-    rg_ty_elem = array_new()
-    rg_ty_count = array_new()
-    rg_ty_first = array_new()
-    rg_ty_size = array_new()
-    rg_ty_align = array_new()
+    rg_ty_kind = rg_inew()
+    rg_ty_bits = rg_inew()
+    rg_ty_elem = rg_inew()
+    rg_ty_count = rg_inew()
+    rg_ty_first = rg_inew()
+    rg_ty_size = rg_inew()
+    rg_ty_align = rg_inew()
     rg_ty_name = array_new()
-    rg_fields = array_new()
-    rg_field_off = array_new()
+    rg_fields = rg_inew()
+    rg_field_off = rg_inew()
     rg_ty_map = rg_map_new(256)
     rg_t_void = rg_new_type("void", rg_kind_void, 0, 0 - 1, 0, 0)
     rg_t_ptr = rg_new_type("ptr", rg_kind_ptr, 64, 0 - 1, 0, 0)
@@ -659,7 +791,7 @@ task rg_parse_base_type() -> int {
         give back rg_named_type(t)
     }
     if rg_accept("{") {
-        pilot members = array_new()
+        pilot members = rg_inew()
         if not rg_at("}") {
             rg_ipush(members, rg_parse_type())
             repeat until not rg_accept(",") or rg_failed {
@@ -668,7 +800,7 @@ task rg_parse_base_type() -> int {
         }
         rg_expect("}")
         pilot st = rg_struct_type(members)
-        array_release(members)
+        rg_irelease(members)
         give back st
     }
     if rg_accept("[") {
@@ -895,7 +1027,7 @@ pilot rg_v_symoff = 7
 
 task rg_new_op(kind: int, text: word, num: int, ty: int) -> int {
     pilot k = rg_op_count
-    if k < array_len(rg_op_kind) {
+    if k < rg_ilen(rg_op_kind) {
         rg_iset(rg_op_kind, k, kind)
         array_set(rg_op_text, k, text)
         rg_iset(rg_op_num, k, num)
@@ -947,7 +1079,7 @@ task rg_gep_const_offset(base_ty: int, indices: int) -> int {
     pilot off = 0
     pilot cur = base_ty
     pilot i = 0
-    repeat until i >= array_len(indices) {
+    repeat until i >= rg_ilen(indices) {
         pilot value = rg_const_value(rg_iget(indices, i))
         if i == 0 {
             off += value * rg_size(base_ty)
@@ -1036,7 +1168,7 @@ task rg_parse_value(ty: int) -> int {
             rg_expect(",")
             pilot base_ty = rg_parse_type()
             pilot base = rg_parse_value(base_ty)
-            pilot indices = array_new()
+            pilot indices = rg_inew()
             repeat until not rg_accept(",") or rg_failed {
                 rg_skip_attrs()
                 pilot index_ty = rg_parse_type()
@@ -1044,7 +1176,7 @@ task rg_parse_value(ty: int) -> int {
             }
             rg_expect(")")
             pilot off = rg_gep_const_offset(elem_ty, indices)
-            array_release(indices)
+            rg_irelease(indices)
             pilot base_kind = rg_op_kind_of(base)
             if base_kind == rg_v_zero { give back rg_new_op(rg_v_const, "", off, ty) }
             if base_kind == rg_v_global { give back rg_new_op(rg_v_symoff, rg_op_text_of(base), off, ty) }
@@ -1181,10 +1313,8 @@ task rg_leaves(ty: int, base: int) -> void {
 }
 
 task rg_leaves_reset() -> void {
-    array_release(rg_leaf_off)
-    array_release(rg_leaf_ty)
-    rg_leaf_off = array_new()
-    rg_leaf_ty = array_new()
+    rg_iclear(rg_leaf_off)
+    rg_iclear(rg_leaf_ty)
 }
 
 task rg_int_arg_reg(index: int) -> word {
@@ -1249,13 +1379,13 @@ task rg_label_index(name: word) -> int {
 -- the current block, through staging slots (block arguments in parallel).
 task rg_edge_moves(target: int) -> void {
     pilot phis = rg_iget(rg_block_phis, target)
-    if array_len(phis) == 0 { give back }
+    if rg_ilen(phis) == 0 { give back }
     pilot from = rg_cur_label
     pilot names = array_new()
-    pilot types = array_new()
-    pilot stages = array_new()
+    pilot types = rg_inew()
+    pilot stages = rg_inew()
     pilot p = 0
-    repeat until p >= array_len(phis) or rg_failed {
+    repeat until p >= rg_ilen(phis) or rg_failed {
         rg_tokenize(rg_line_text(rg_iget(phis, p)))
         rg_op_count = 0
         pilot name = rg_advance()
@@ -1307,8 +1437,8 @@ task rg_edge_moves(target: int) -> void {
         p += 1
     }
     array_release(names)
-    array_release(types)
-    array_release(stages)
+    rg_irelease(types)
+    rg_irelease(stages)
 }
 
 -- ---- instructions ----
@@ -1869,9 +1999,9 @@ task rg_inst_call(res: word) -> void {
         rg_fail("unsupported callee " + callee)
         give back
     }
-    pilot args = array_new()
-    pilot zexts = array_new()
-    pilot byvals = array_new()
+    pilot args = rg_inew()
+    pilot zexts = rg_inew()
+    pilot byvals = rg_inew()
     rg_expect("(")
     if not rg_at(")") {
         pilot going = true
@@ -1908,20 +2038,21 @@ task rg_inst_call(res: word) -> void {
         } else {
             rg_fail("unsupported intrinsic " + callee)
         }
-        array_release(args)
-        array_release(zexts)
+        rg_irelease(args)
+        rg_irelease(zexts)
+        rg_irelease(byvals)
         give back
     }
     -- Classify every argument leaf: integer registers, SSE registers, stack.
-    pilot leaf_arg = array_new()
-    pilot leaf_off = array_new()
-    pilot leaf_ty = array_new()
-    pilot leaf_loc = array_new()
+    pilot leaf_arg = rg_inew()
+    pilot leaf_off = rg_inew()
+    pilot leaf_ty = rg_inew()
+    pilot leaf_loc = rg_inew()
     pilot next_int = 0
     pilot next_fp = 0
     pilot stack_count = 0
     pilot i = 0
-    repeat until i >= array_len(args) {
+    repeat until i >= rg_ilen(args) {
         pilot arg = rg_iget(args, i)
         pilot ty = rg_op_type(arg)
         pilot byval_ty = rg_iget(byvals, i)
@@ -1937,7 +2068,7 @@ task rg_inst_call(res: word) -> void {
             rg_ipush(rg_leaf_ty, ty)
         }
         pilot j = 0
-        repeat until j >= array_len(rg_leaf_ty) {
+        repeat until j >= rg_ilen(rg_leaf_ty) {
             pilot lty = rg_iget(rg_leaf_ty, j)
             rg_ipush(leaf_arg, i)
             rg_ipush(leaf_off, rg_iget(rg_leaf_off, j))
@@ -1971,7 +2102,7 @@ task rg_inst_call(res: word) -> void {
     pilot pass = 0
     repeat until pass >= 3 {
         pilot l = 0
-        repeat until l >= array_len(leaf_loc) {
+        repeat until l >= rg_ilen(leaf_loc) {
             pilot loc = rg_iget(leaf_loc, l)
             pilot wanted = (pass == 0 and loc >= 1000) or (pass == 1 and loc >= 100 and loc < 1000) or (pass == 2 and loc < 100)
             if wanted {
@@ -2033,13 +2164,13 @@ task rg_inst_call(res: word) -> void {
         }
         rg_store_result(res, ret_ty)
     }
-    array_release(byvals)
-    array_release(leaf_arg)
-    array_release(leaf_off)
-    array_release(leaf_ty)
-    array_release(leaf_loc)
-    array_release(args)
-    array_release(zexts)
+    rg_irelease(byvals)
+    rg_irelease(leaf_arg)
+    rg_irelease(leaf_off)
+    rg_irelease(leaf_ty)
+    rg_irelease(leaf_loc)
+    rg_irelease(args)
+    rg_irelease(zexts)
 }
 
 task rg_instruction(text: word) -> void {
@@ -2129,8 +2260,8 @@ task rg_function(start: int) -> int {
     pilot name = rg_advance()
     rg_expect("(")
     pilot param_names = array_new()
-    pilot param_types = array_new()
-    pilot param_byvals = array_new()
+    pilot param_types = rg_inew()
+    pilot param_byvals = rg_inew()
     if not rg_at(")") {
         pilot going = true
         repeat until not going or rg_failed {
@@ -2158,7 +2289,7 @@ task rg_function(start: int) -> int {
     }
     rg_fn_vals = rg_map_new(64)
     rg_fn_labels = rg_map_new(32)
-    rg_block_phis = array_new()
+    rg_block_phis = rg_inew()
     rg_block_count = 0
     pilot line = start + 1
     pilot first_label = ""
@@ -2168,7 +2299,7 @@ task rg_function(start: int) -> int {
             pilot label = text.slice(0, text.length() - 1)
             if rg_block_count == 0 { first_label = label }
             rg_map_put(rg_fn_labels, label, rg_block_count)
-            rg_ipush(rg_block_phis, array_new())
+            rg_ipush(rg_block_phis, rg_inew())
             rg_block_count += 1
         } else if text != "" and not text.starts_with(";") {
             if rg_block_count == 0 {
@@ -2176,7 +2307,7 @@ task rg_function(start: int) -> int {
                 -- after the unnamed parameters (%0 and %1 make it %2).
                 first_label = word_from_int(rg_unnamed_count(param_names))
                 rg_map_put(rg_fn_labels, first_label, 0)
-                rg_ipush(rg_block_phis, array_new())
+                rg_ipush(rg_block_phis, rg_inew())
                 rg_block_count = 1
             }
             if text.contains(" = phi ") { rg_ipush(rg_iget(rg_block_phis, rg_block_count - 1), line) }
@@ -2215,7 +2346,7 @@ task rg_function(start: int) -> int {
             rg_leaves(ty, 0)
         }
         pilot j = 0
-        repeat until j >= array_len(rg_leaf_ty) {
+        repeat until j >= rg_ilen(rg_leaf_ty) {
             pilot lty = rg_iget(rg_leaf_ty, j)
             pilot off = rg_iget(rg_leaf_off, j)
             pilot sz = 8
@@ -2286,16 +2417,16 @@ task rg_function(start: int) -> int {
     say "    .size " + sym + ", .-" + sym
     array_release(rg_body)
     pilot bp = 0
-    repeat until bp >= array_len(rg_block_phis) {
-        array_release(rg_iget(rg_block_phis, bp))
+    repeat until bp >= rg_ilen(rg_block_phis) {
+        rg_irelease(rg_iget(rg_block_phis, bp))
         bp += 1
     }
-    array_release(rg_block_phis)
+    rg_irelease(rg_block_phis)
     rg_map_drop(rg_fn_vals)
     rg_map_drop(rg_fn_labels)
     array_release(param_names)
-    array_release(param_types)
-    array_release(param_byvals)
+    rg_irelease(param_types)
+    rg_irelease(param_byvals)
     rg_fn_index += 1
     give back last
 }
@@ -2557,18 +2688,18 @@ task rg_split_lines(text: word) -> int {
 }
 
 task rg_init() -> void {
-    rg_map_keys = array_new()
-    rg_map_vals = array_new()
-    rg_map_counts = array_new()
-    rg_map_caps = array_new()
-    rg_tk_kind = array_new()
+    rg_map_keys = rg_inew()
+    rg_map_hashes = rg_inew()
+    rg_map_vals = rg_inew()
+    rg_map_tables = rg_inew()
+    rg_tk_kind = rg_inew()
     rg_tk_text = array_new()
-    rg_op_kind = array_new()
+    rg_op_kind = rg_inew()
     rg_op_text = array_new()
-    rg_op_num = array_new()
-    rg_op_ty = array_new()
-    rg_leaf_off = array_new()
-    rg_leaf_ty = array_new()
+    rg_op_num = rg_inew()
+    rg_op_ty = rg_inew()
+    rg_leaf_off = rg_inew()
+    rg_leaf_ty = rg_inew()
     rg_fp_pool = array_new()
     rg_types_init()
     rg_symbols = rg_map_new(256)
