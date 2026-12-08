@@ -2518,6 +2518,11 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
             pilot held = "%global.held." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
             give back held + " = load i64, ptr " + global_symbol + "\n  " + target + " = call i64 @freak_v4_word_v1_share(i64 " + held + ")"
         }
+        -- A shape, tuple or array global with word leaves keeps its owners
+        -- too; each read is a deep copy (bits, then a clone of each word).
+        if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_leaf_count(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id), 0) > 0 {
+            give back target + " = call " + global_ty + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) + "(ptr " + global_symbol + ")"
+        }
         give back target + " = load " + global_ty + ", ptr " + global_symbol
     }
     if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_scalar_sum_rvalue_is_supported(mir_id, body_id, rvalue_id) {
@@ -2920,6 +2925,10 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
                     -- Replacing a word global drops its previous owner (zero at first store).
                     pilot old = "%global.old." + word_from_int(body_id) + "." + word_from_int(stmt_id)
                     value_lines = value_lines + "  " + old + " = load i64, ptr " + v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)) + "\n  call void @freak_v4_word_drop(i64 " + old + ")\n"
+                } else if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_leaf_count(mir_id, global_ty, 0) > 0 {
+                    -- Replacing an aggregate global drops each old word leaf
+                    -- (all zero before the module init stores it).
+                    value_lines = value_lines + v4_codegen_llvm_drop_glue_at(mir_id, global_ty, v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)), "", "%global.old." + word_from_int(body_id) + "." + word_from_int(stmt_id), 0)
                 }
                 give back value_lines + "  store " + v4_codegen_llvm_type(global_ty) + " " + v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, global_ty, expected_temp) + ", ptr " + v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)) + "\n"
             }
@@ -5745,6 +5754,9 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         pilot dyn_lines = ""
         if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id) }
         if v4_codegen_llvm_list_drop_types != "\n" { v4_codegen_llvm_list_used = true }
+        -- A global aggregate read deep-copies through a clone helper, which
+        -- the list runtime emits.
+        if v4_codegen_llvm_list_clone_types != "\n" { v4_codegen_llvm_list_used = true }
         if native_error == "" and v4_codegen_llvm_list_used { native_error = v4_codegen_llvm_list_symbol_error(codegen_id) }
         if native_error == "" and maps_used { native_error = v4_codegen_llvm_map_symbol_error(codegen_id) }
         -- Raw allocation panics through the module's panic policy.
