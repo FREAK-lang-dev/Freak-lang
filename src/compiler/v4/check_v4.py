@@ -21258,6 +21258,22 @@ NATIVE_STD_PROGRAMS = (
         '24\n'
         'true\n'
     ), 0),
+    # std::crypto vectors (tests/suite/12_crypto.fk, same expected output).
+    ("std_crypto_native.fk", ("crypto.fk", "random.fk"), (
+        'true\n'
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n'
+        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n'
+        '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\n'
+        '60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54\n'
+        '120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b\n'
+        'c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134af7ad98c1b458ce3f\n'
+        'false\n'
+        '0\n'
+        'true\n'
+        '1000\n'
+        'false\n'
+        '1000\n'
+    ), 0),
     # V3.5 time::, process:: and fs:: builtins; ends through process::exit(3).
     ("std_system_native.fk", (), (
         'clock yes yes\n'
