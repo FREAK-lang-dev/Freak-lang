@@ -9890,6 +9890,10 @@ task v4_codegen_llvm_collect_owned_special_lines(parts: int, mir_id: int, body_i
     if kind == v4_mir_rvalue_use_place {
         pilot place = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
         pilot address = v4_codegen_llvm_place_address(parts, mir_id, body_id, place, "r" + word_from_int(rvalue_id))
+        if v4_mir_place_is_in_global(mir_id, body_id, place) {
+            v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_global_place_copy_lines(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id), target, address))
+            give back true
+        }
         v4_codegen_llvm_fragment_push(parts, "  " + target + " = load " + v4_codegen_llvm_type(v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) + ", ptr " + address + "\n")
         v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_place_move_lines(mir_id, body_id, rvalue_id, address))
         give back true
@@ -10020,6 +10024,16 @@ task v4_codegen_llvm_move_clear_line(mir_id: int, body_id: int, rvalue_id: int) 
 
 -- After a place read: a whole move clears the flag; a partial move nulls
 -- each word leaf it took, so the aggregate's own drop skips them.
+-- A read of a global's field or slot copies it (Meiya does not track
+-- globals, so nothing moves out): a word shares, an aggregate with word
+-- leaves deep-copies through its clone helper, anything else loads bits.
+task v4_codegen_llvm_global_place_copy_lines(mir_id: int, type_text: word, target: word, address: word) -> word {
+    pilot llvm_type = v4_codegen_llvm_type(type_text)
+    if type_text == "word" { give back "  " + target + ".held = load i64, ptr " + address + "\n  " + target + " = call i64 @freak_v4_word_v1_share(i64 " + target + ".held)\n" }
+    if v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0) > 0 { give back "  " + target + " = call " + llvm_type + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, type_text) + "(ptr " + address + ")\n" }
+    give back "  " + target + " = load " + llvm_type + ", ptr " + address + "\n"
+}
+
 task v4_codegen_llvm_place_move_lines(mir_id: int, body_id: int, rvalue_id: int, address: word) -> word {
     if v4_codegen_llvm_active_owned_mir != mir_id { give back "" }
     if not v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back v4_codegen_llvm_move_clear_line(mir_id, body_id, rvalue_id) }
@@ -10128,7 +10142,7 @@ task v4_codegen_llvm_drop_plan_error(mir_id: int) -> word {
             if v4_mir_rvalue_kind(mir_id, body, value) == v4_mir_rvalue_use_place and (v4_codegen_llvm_word_leaf_count(mir_id, v4_mir_rvalue_ty(mir_id, body, value), 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, v4_mir_rvalue_ty(mir_id, body, value)) != "") {
                 pilot place_kind = v4_mir_place_kind(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value))
                 pilot borrowed: word = array_get(lent, value)
-                if (place_kind == v4_mir_place_field or place_kind == v4_mir_place_index) and borrowed != "1" and not v4_mir_runtime_rvalue_moves_part(mir_id, body, value) { error = "native partial moves out of aggregates that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
+                if (place_kind == v4_mir_place_field or place_kind == v4_mir_place_index) and borrowed != "1" and not v4_mir_runtime_rvalue_moves_part(mir_id, body, value) and not v4_mir_place_is_in_global(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value)) { error = "native partial moves out of aggregates that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
             }
             value += 1
         }
