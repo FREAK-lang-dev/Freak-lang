@@ -2323,6 +2323,8 @@ task v4_ty_native_scalar_sum_kind(ty_id: int, type_text: word) -> word {
 task v4_ty_native_sum_payload_admitted(ty_id: int, type_text: word) -> bool {
     pilot canonical = v4_ty_canonical_type(ty_id, type_text)
     if canonical == v4_ty_int or canonical == v4_ty_uint or canonical == v4_ty_tiny or canonical == v4_ty_num or canonical == v4_ty_float or canonical == v4_ty_float32 or canonical == v4_ty_bool or canonical == v4_ty_char or canonical == v4_ty_word { give back true }
+    -- The ByteBuffer handle is an i64 scalar.
+    if canonical == v4_ty_byte_buffer { give back true }
     if canonical == "" or canonical == v4_ty_unknown { give back false }
     -- Shared<T> handles, BorrowError and get_mut's exclusive view are the
     -- payloads of upgrade, borrow_mut and get_mut (tier 3 Shared row).

@@ -1,0 +1,22 @@
+-- A ByteBuffer handle is a native maybe payload (an i64 scalar).
+-- bible: 7.14
+-- expect: run
+-- stdout: 1
+-- stdout: 0
+
+task pick(make: bool) -> maybe<ByteBuffer> {
+    if make { give back some(ByteBuffer::new()) }
+    give back nobody
+}
+
+task main() -> int {
+    pilot spare = ByteBuffer::new()
+    pilot got = pick(true) or else spare
+    got.write_byte(9)
+    say got.length()
+    pilot fallback = pick(false) or else spare
+    say fallback.length()
+    got.release()
+    spare.release()
+    give back 0
+}
