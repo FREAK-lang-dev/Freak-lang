@@ -48,12 +48,18 @@ RAILGUN_SOURCE = Path(__file__).resolve().parent / "railgun.fk"
 # the examples.
 REGRESSIONS = Path(__file__).resolve().parent / "regressions"
 # Inputs RAILGUN must refuse (exit status 1, a RAILGUN-FAIL line) instead
-# of writing assembly: a module it cannot read, and one cut off inside a
-# function body.
+# of writing assembly: a module it cannot read, one cut off inside a
+# function body, and a renamed symbol that would alias another.
 REFUSALS = (
     ("unreadable module", None, "RAILGUN-FAIL cannot read "),
     ("truncated function", "define i64 @f() {\nentry:\n  ret i64 7\n",
      "RAILGUN-FAIL function body has no closing brace"),
+    # A definition RAILGUN must rename (LLVM wrote its name with \HH escapes)
+    # next to an external symbol already spelled like the renamed one.
+    ("renamed symbol collision",
+     'declare i64 @"rg$f$5cC3$5cA9"()\ndefine i64 @"f\\C3\\A9"() {\nentry:\n'
+     '  %r = call i64 @"rg$f$5cC3$5cA9"()\n  ret i64 %r\n}\n',
+     "RAILGUN-FAIL renamed symbol rg$f$5cC3$5cA9 collides"),
 )
 WORK = checks.RUNTIME_BUILD_ROOT / "railgun_gate"
 # The first shot emits x86-64 System V assembly in ELF sections, so the gate
