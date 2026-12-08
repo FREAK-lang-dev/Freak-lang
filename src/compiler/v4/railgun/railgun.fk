@@ -1201,6 +1201,18 @@ task rg_trim(text: word) -> word {
     give back text.slice(a, b)
 }
 
+-- Clang writes `if.then:   ; preds = %entry`: a label line keeps its
+-- label and drops the comment. Any other line is returned as it is.
+task rg_label_part(text: word) -> word {
+    pilot n = text.bytes()
+    pilot i = 0
+    repeat until i >= n or text.byte_at(i) == 59 or text.byte_at(i) == 34 { i += 1 }
+    if i >= n or text.byte_at(i) == 34 { give back text }
+    pilot head = rg_trim(text.slice(0, i))
+    if rg_is_label_line(head) { give back head }
+    give back text
+}
+
 task rg_is_label_line(text: word) -> bool {
     pilot n = text.bytes()
     if n < 2 or text.byte_at(n - 1) != 58 { give back false }
@@ -2105,7 +2117,7 @@ task rg_function(start: int) -> int {
     pilot line = start + 1
     pilot first_label = ""
     repeat until line >= last {
-        pilot text = rg_trim(rg_line_text(line))
+        pilot text = rg_label_part(rg_trim(rg_line_text(line)))
         if rg_is_label_line(text) {
             pilot label = text.slice(0, text.length() - 1)
             if rg_block_count == 0 { first_label = label }
@@ -2186,7 +2198,7 @@ task rg_function(start: int) -> int {
     line = start + 1
     pilot started = false
     repeat until line >= last or rg_failed {
-        pilot text = rg_trim(rg_line_text(line))
+        pilot text = rg_label_part(rg_trim(rg_line_text(line)))
         if rg_is_label_line(text) {
             rg_cur_label = text.slice(0, text.length() - 1)
             rg_emit_label(rg_block_label(rg_label_index(rg_cur_label)))
