@@ -44,6 +44,17 @@ import llvm_inprocess_gate as inprocess  # noqa: E402
 import llvm_module_gate  # noqa: E402
 
 RAILGUN_SOURCE = Path(__file__).resolve().parent / "railgun.fk"
+# Programs that pin a RAILGUN fix the examples do not cover; compared like
+# the examples.
+REGRESSIONS = Path(__file__).resolve().parent / "regressions"
+# Inputs RAILGUN must refuse (exit status 1, a RAILGUN-FAIL line) instead
+# of writing assembly: a module it cannot read, and one cut off inside a
+# function body.
+REFUSALS = (
+    ("unreadable module", None, "RAILGUN-FAIL cannot read "),
+    ("truncated function", "define i64 @f() {\nentry:\n  ret i64 7\n",
+     "RAILGUN-FAIL function body has no closing brace"),
+)
 WORK = checks.RUNTIME_BUILD_ROOT / "railgun_gate"
 # The first shot emits x86-64 System V assembly in ELF sections, so the gate
 # runs only where that links: x86-64 Linux. Windows and AArch64 are later
@@ -99,6 +110,21 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     lines = first.stdout.count("\n")
     print(f"railgun-gate self-build: fixed point ({lines} lines of assembly for its own module)")
     return self_built
+
+
+def check_refusals(railgun: Path) -> None:
+    work = WORK / "refusals"
+    work.mkdir(parents=True, exist_ok=True)
+    for name, text, wanted in REFUSALS:
+        module = work / "module.ll"
+        if text is None:
+            module.unlink(missing_ok=True)
+        else:
+            module.write_text(text, encoding="utf-8")
+        ran = run([str(railgun), str(module)], f"RAILGUN refusal: {name}")
+        if ran.returncode != 1 or wanted not in ran.stdout:
+            raise RuntimeError(f"RAILGUN did not refuse the {name} as expected:\n{ran.stdout[-1000:]}")
+    print(f"railgun-gate refusals: {len(REFUSALS)} refused as expected")
 
 
 def run(command: list[str], label: str) -> subprocess.CompletedProcess[str]:
@@ -185,10 +211,11 @@ def main() -> int:
         compiler = build_v4.bootstrap(clang)
         runtime = inprocess.runtime_objects(clang)
         railgun = self_build(clang, build_railgun(clang), runtime)
+        check_refusals(railgun)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    sources = llvm_module_gate.examples()
+    sources = [*llvm_module_gate.examples(), *sorted(REGRESSIONS.glob("*.fk"))]
     if args.only:
         sources = [source for source in sources if source.name in args.only]
         if len(sources) != len(set(args.only)):
