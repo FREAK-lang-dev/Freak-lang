@@ -2603,6 +2603,9 @@ task rg_global(text: word) -> void {
         say "    .section .rodata"
     } else if is_const {
         say "    .section .data.rel.ro,\"aw\""
+    } else if rg_at("zeroinitializer") {
+        -- Zeroed writable data takes no room in the object file.
+        say "    .bss"
     } else {
         say "    .data"
     }
