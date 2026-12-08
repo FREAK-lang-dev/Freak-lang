@@ -25,22 +25,17 @@
     "suite/08_string_stdlib": {
       "lane": "no-row",
       "row": "no row: std::string through V4 (no std prelude; string_* tasks unknown)",
-      "kind": "mir: unknown task: string_repeat"
+      "kind": "mir: unknown task: string_split"
     },
     "suite/11_secure_random": {
-      "lane": "std",
-      "row": "`std::fs`, `std::process`, `std::time`, `std::math`, `std::random`",
-      "kind": "mir: unknown task: random_secure_int"
-    },
-    "suite/12_crypto": {
-      "lane": "std",
-      "row": "`ByteBuffer`",
-      "kind": "mir: receiver has no matching method"
+      "lane": "surface",
+      "row": "Accept, with the same meaning, the remaining syntax V3.5 adds: `for each i in a..b`",
+      "kind": "no module emitted"
     },
     "suite/13_tls": {
       "lane": "no-row",
-      "row": "no row: std::tls through V4 (tls_* tasks unknown)",
-      "kind": "mir: unknown task: tls_handshake"
+      "row": "no row: std::tls through V4 (tcp:: socket builtins have no V4 contract)",
+      "kind": "mir: V3.5 system builtin is not native in V4 yet"
     },
     "golden/04_words_stdlib": {
       "lane": "no-row",
