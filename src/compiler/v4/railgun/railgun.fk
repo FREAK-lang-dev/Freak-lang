@@ -896,6 +896,25 @@ task rg_gep_const_offset(base_ty: int, indices: int) -> int {
 }
 
 -- Parse one value of type `ty` into a new operand.
+-- A narrow integer literal in canonical form: i1 is 0 or 1, i8/i16/i32
+-- are sign-extended (i8 255 is -1), so registers compare the same way the
+-- loaded values do. i64 literals stay as written (movabs takes them all).
+task rg_canon_literal(t: word, ty: int) -> word {
+    if rg_kind(ty) != rg_kind_int { give back t }
+    pilot bits = rg_bits(ty)
+    if bits >= 64 { give back t }
+    pilot span = 1
+    pilot i = 0
+    repeat until i >= bits {
+        span = span * 2
+        i += 1
+    }
+    pilot v = word_to_int(t) % span
+    if v < 0 { v = v + span }
+    if bits > 1 and v >= span / 2 { v = v - span }
+    give back word_from_int(v)
+}
+
 task rg_parse_value(ty: int) -> int {
     pilot kind = rg_peek_kind()
     pilot t = rg_peek()
@@ -910,7 +929,7 @@ task rg_parse_value(ty: int) -> int {
     if kind == rg_tk_number {
         rg_pos += 1
         if rg_is_fp(ty) { give back rg_new_op(rg_v_fp, t, 0, ty) }
-        give back rg_new_op(rg_v_int, t, 0, ty)
+        give back rg_new_op(rg_v_int, rg_canon_literal(t, ty), 0, ty)
     }
     if kind == rg_tk_word {
         if t == "true" {
