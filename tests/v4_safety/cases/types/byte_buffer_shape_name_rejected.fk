@@ -1,0 +1,12 @@
+-- ByteBuffer is the builtin handle type: a shape cannot take its name.
+-- bible: 7.14
+-- expect: reject ty
+-- error: builtin type name redeclared|ByteBuffer is the builtin byte buffer handle
+
+shape ByteBuffer {
+    x: int
+}
+task main() -> int {
+    pilot s = ByteBuffer { x: 3 }
+    give back s.x
+}
