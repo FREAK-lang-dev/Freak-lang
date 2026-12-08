@@ -186,6 +186,11 @@ pilot rg_tk_punct = 5
 pilot rg_tk_cstring = 6
 pilot rg_tk_string = 7
 
+task rg_tk_text_at(k: int) -> word {
+    pilot t: word = array_get(rg_tk_text, k)
+    give back t
+}
+
 task rg_tk_add(kind: int, text: word) -> void {
     if rg_tk_count < array_len(rg_tk_kind) {
         rg_iset(rg_tk_kind, rg_tk_count, kind)
@@ -233,6 +238,8 @@ task rg_tokenize(line: word) -> void {
         if b == 32 or b == 9 or b == 13 {
             i += 1
         } else if b == 59 or b == 33 {
+            -- Metadata attachments (`, !dbg !5`) end the line, comma too.
+            if b == 33 and rg_tk_count > 0 and rg_tk_text_at(rg_tk_count - 1) == "," { rg_tk_count -= 1 }
             i = n
         } else if b == 37 or b == 64 {
             pilot kind = rg_tk_local
