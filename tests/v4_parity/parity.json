@@ -42,11 +42,6 @@
       "row": "no row: std::tls through V4 (tls_* tasks unknown)",
       "kind": "mir: unknown task: tls_handshake"
     },
-    "suite/test_shapes": {
-      "lane": "no-row",
-      "row": "no row: bootstrap root pilot of shape type (root pilot type is not supported yet)",
-      "kind": "mir: root pilot type is not supported yet"
-    },
     "golden/04_words_stdlib": {
       "lane": "no-row",
       "row": "no row: std::string through V4 (no std prelude; string_* tasks unknown)",
