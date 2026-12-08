@@ -166,7 +166,7 @@ The open tier 1 correctness rows were re-run with `build_v4.py` at `525114f`
 | unknown name, unknown task call | `native type not yet supported: unknown`, no span | still open |
 | `task greet() { ... }` | `native type not yet supported: unknown` | still open |
 | `task main(args: List<word>)` | `native type not yet supported: List<word>` | still open |
-| `for each i in 0..4`, `repeat 4 times with i`, C-style `for` | rejected (Meiya resource error, or unknown native type) | still open |
+| `for each i in 0..4`, `repeat 4 times with i`, C-style `for` | rejected (Meiya resource error, or unknown native type) | V3.5 row ticked (December) |
 
 Other changes: the tier 8 CI row is ticked; decisions 12 and 14 are closed
 by the maintainer-approved V3.5 semantics in #155 (confirm on review); a
@@ -532,7 +532,7 @@ V3.5 is work on the V3 toolchain and is tracked in
 V4:
 
 - [x] **S** `repeat while` and bare `while`, condition-first, through the existing loop representation (#162). Follow-up: #167 (`while` reservation after grouped multiline member separators)
-- [ ] **M** Accept, with the same meaning, the remaining syntax V3.5 adds: `for each i in a..b` (with `..=` and `step`), `repeat N times with i`, and the C-style `for (init; cond; step)`. All three are rejected at `525114f`. V4 already accepts semicolons. Related request: #123
+- [x] **M** Accept, with the same meaning, the remaining syntax V3.5 adds: `for each i in a..b` (with `..=` and `step`), `repeat N times with i`, and the C-style `for (init; cond; step)`. All three lower in MIR Build (razvan's October counted-loop work, ported to current main): bounds, counts and steps evaluate once in source order, each iteration binds a fresh immutable index, a non-positive step panics with V3.5's message, a body may open on the next line and a statement may follow a body's closing brace on the same line. Named: non-int bounds and steps, a literal non-positive step, writes / `lend mut` / mutable captures of the index, malformed headers. Evidence: `v35_counted_contract_smoke` (29 cases) and `v35_native_counted_execute_smoke` (five `examples/v35_counted_*` programs, same output as V3.5 0.16 except the panic exit status, 101 in V4); tests/suite 11 passes in the V4 parity gate. Related request: #123
 - [x] **S** `check result NAME { ok(v) -> ... err(e) -> ... }` compiles and runs on V4 at `525114f` (closed `result<word,word>` slice)
 - [ ] **M** Move the V4 bootstrap off the Python compiler. Done for the locked preview: native V3 builds it with `freak bootstrap-v4 --locked`, pinned to `b43127c4` (#150, CI lane `v4-locked-bootstrap.yml`). Still open for development V4: `build_v4.py` and `check_v4.py` still transpile through the Python compiler; keep the Python route as a comparison until both agree on the pinned corpus
 
