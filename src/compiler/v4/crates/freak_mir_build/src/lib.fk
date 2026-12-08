@@ -8984,6 +8984,9 @@ task v4_mir_lower_repeat_until_stmt(mir_id: int, body_id: int, block_id: int, st
     pilot times_token = v4_mir_find_token_value(stream_id, repeat_token + 1, open_token, "times")
     if while_mode or (next_kw < open_token and v4_lex_token_syntax_value(stream_id, next_kw) == "until") { times_token = -1 }
 
+    if times_token >= 0 and v4_mir_skip_trivia(stream_id, times_token + 1) < open_token {
+        give back v4_mir_lower_repeat_binding_stmt(mir_id, body_id, block_id, stream_id, repeat_token, times_token, open_token, stmt_end)
+    }
     if times_token >= 0 {
         -- repeat N times { body }
         pilot count_text = v4_mir_expr_text(stream_id, repeat_token + 1, times_token)
