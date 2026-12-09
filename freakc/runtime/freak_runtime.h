@@ -232,6 +232,8 @@ void freak_byte_buffer_write_int_be(freak_byte_buffer_handle handle, int64_t val
 void freak_byte_buffer_write_word(freak_byte_buffer_handle handle, freak_word value);
 void freak_byte_buffer_write_buffer(freak_byte_buffer_handle dst_handle, freak_byte_buffer_handle src_handle);
 int64_t freak_byte_buffer_read_byte(freak_byte_buffer_handle handle);
+int64_t freak_byte_buffer_byte_at(freak_byte_buffer_handle handle, int64_t index);
+void freak_byte_buffer_set_byte(freak_byte_buffer_handle handle, int64_t index, int64_t value);
 int64_t freak_byte_buffer_read_int(freak_byte_buffer_handle handle);
 int64_t freak_byte_buffer_read_int_be(freak_byte_buffer_handle handle);
 freak_word freak_byte_buffer_read_word(freak_byte_buffer_handle handle, int64_t length);
@@ -257,6 +259,8 @@ void freak_llvm_byte_buffer_write_int(int64_t handle, int64_t value);
 void freak_llvm_byte_buffer_write_int_be(int64_t handle, int64_t value);
 void freak_llvm_byte_buffer_write_word(int64_t handle, int64_t value);
 int64_t freak_llvm_byte_buffer_read_byte(int64_t handle);
+int64_t freak_llvm_byte_buffer_byte_at(int64_t handle, int64_t index);
+void freak_llvm_byte_buffer_set_byte(int64_t handle, int64_t index, int64_t value);
 int64_t freak_llvm_byte_buffer_read_int(int64_t handle);
 int64_t freak_llvm_byte_buffer_read_int_be(int64_t handle);
 int64_t freak_llvm_byte_buffer_read_word(int64_t handle, int64_t length);
