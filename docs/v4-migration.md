@@ -422,6 +422,16 @@ Other module differences (#416 and `claude/rv3-modules2`):
 - Hangar packages: `claude/rv3-modules2` loads `[modules]`, path
   dependencies and `hangar_modules/<name>` installs, and checks each import
   against `[exports]`; #416 alone names Hangar imports as not loaded yet.
+- The std prelude (open: `claude/rv3-prelude`). V3.5's CLI pastes the
+  `always` modules of `std.toml` (math, string, convert, algorithm, json,
+  version) into every build, so `say std_abs(0 - 5)` needs no `use` there.
+  V4 keeps that in bootstrap root mode only (`--bootstrap-root`): a script
+  that calls such a task without declaring or importing it gets that std
+  module joined, whole. A strict V4 file writes the import,
+  `use std::math::{std_abs}`; without it V4 says `unknown task: std_abs`. A
+  task the program declares itself always wins over the std one. `std::string`
+  and `std::json` do not build on V4 yet (their own checklist rows), so a
+  prelude call into them still fails.
 
 ## 11. Runtime failures (on `main`)
 
