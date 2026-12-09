@@ -12,11 +12,16 @@ task yn(b: bool) -> word {
 }
 
 task main() -> int {
-    -- The probe owns its directory: a fresh name per run, and nothing is
-    -- written unless this run made it (fs::make_dir answers nothing, so
-    -- the name must be free before and present after).
-    pilot dir = "v4_std_shell_probe_" + word_from_int(time::monotonic_ns())
-    if fs::exists(dir) { give back 1 }
+    -- The probe owns its directory: a fresh name per run, made with the
+    -- checked call (which fails if the name exists), and nothing is written
+    -- unless this run made it. fs::make_dir answers nothing, so it runs
+    -- inside that owned directory.
+    pilot root = "v4_std_shell_probe_" + word_from_int(time::monotonic_ns())
+    pilot owned_handle = fs::mkdir_checked(root)
+    pilot owned: bool = fs::result_ok(owned_handle)
+    fs::result_release(owned_handle)
+    if not owned { give back 1 }
+    pilot dir = root + "/sub"
     fs::make_dir(dir)
     pilot made: bool = fs::exists(dir)
     say "made " + yn(made)
@@ -27,8 +32,14 @@ task main() -> int {
     say "missing [" + fs::list_dir(dir + "/absent") + "]"
     say "deleted " + yn(fs::delete(file))
     say "empty [" + fs::list_dir(dir) + "]"
-    say "rmdir " + word_from_int(process::exec("rmdir " + dir))
-    say "gone " + yn(not fs::exists(dir))
+    pilot sub_gone = fs::rmdir_checked(dir)
+    pilot sub_removed: bool = fs::result_ok(sub_gone)
+    fs::result_release(sub_gone)
+    if not sub_removed { give back 1 }
+    -- The shell removes the owned directory by its slash-free name, which
+    -- sh and cmd.exe read the same way.
+    say "rmdir " + word_from_int(process::exec("rmdir " + root))
+    say "gone " + yn(not fs::exists(root))
     say "status " + word_from_int(process::exec("exit 4"))
     say "captured [" + process::exec_capture("echo valkyrie").trim() + "]"
     process::set_env("FREAK_V4_STD_SHELL_PROBE", "Takeru")
