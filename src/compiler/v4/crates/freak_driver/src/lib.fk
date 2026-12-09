@@ -1759,36 +1759,54 @@ task v4_module_graph_prelude_note(found: word, bound: word, name: word) -> word 
     give back found + name + "\n"
 }
 
--- Calls inside the `{...}` holes of a string token's raw text: an
--- identifier followed by `(` (after spaces), not after `.` or `:`.
--- Escaped characters (`\{`) are literal text, never a hole.
+-- Calls inside the `{...}` holes of a string token's raw text, found the
+-- way MIR lowers them (v4_mir_word_plan_literal): a hole ends at the first
+-- unescaped `}`, and only a body MIR reads as code
+-- (v4_mir_interp_expression_like) counts, so `{value: f(1)}` stays text.
+-- In a body, a call is an identifier followed by `(` after any spaces, tabs
+-- or line breaks, not after `.` or `:`. `\{` is literal text, never a hole.
 task v4_module_graph_prelude_hole_calls(text: word, found: word, bound: word) -> word {
     pilot out = found
-    pilot depth = 0
     pilot idx = 0
     repeat until idx >= text.length() {
         pilot ch = text.char_at(idx)
         if ch == "\\" {
             idx += 2
         } else if ch == chr(123) {
-            depth += 1
+            pilot close = idx + 1
+            repeat until close >= text.length() or text.char_at(close) == chr(125) {
+                if text.char_at(close) == "\\" { close += 2 } else { close += 1 }
+            }
+            if close < text.length() {
+                pilot body = v4_hir_word_plan_decode_literal(v4_slice(text, idx + 1, close))
+                if v4_mir_interp_expression_like(body) { out = v4_module_graph_prelude_body_calls(body, out, bound) }
+            }
+            idx = close + 1
+        } else {
             idx += 1
-        } else if ch == chr(125) {
-            if depth > 0 { depth -= 1 }
-            idx += 1
-        } else if depth > 0 and v4_lex_is_ident_start(ch) {
+        }
+    }
+    give back out
+}
+
+-- Calls in one interpolation body (see v4_module_graph_prelude_hole_calls).
+task v4_module_graph_prelude_body_calls(body: word, found: word, bound: word) -> word {
+    pilot out = found
+    pilot idx = 0
+    repeat until idx >= body.length() {
+        if v4_lex_is_ident_start(body.char_at(idx)) {
             pilot name_end = idx
-            repeat until name_end >= text.length() or not v4_lex_is_ident_continue(text.char_at(name_end)) {
+            repeat until name_end >= body.length() or not v4_lex_is_ident_continue(body.char_at(name_end)) {
                 name_end += 1
             }
             pilot before = ""
-            if idx > 0 { before = text.char_at(idx - 1) }
+            if idx > 0 { before = body.char_at(idx - 1) }
             pilot after = name_end
-            repeat until after >= text.length() or text.char_at(after) != " " {
+            repeat until after >= body.length() or not v4_mir_type_char_is_space(body.char_at(after)) {
                 after += 1
             }
-            if before != "." and before != ":" and after < text.length() and text.char_at(after) == "(" {
-                out = v4_module_graph_prelude_note(out, bound, v4_slice(text, idx, name_end))
+            if before != "." and before != ":" and after < body.length() and body.char_at(after) == "(" {
+                out = v4_module_graph_prelude_note(out, bound, v4_slice(body, idx, name_end))
             }
             idx = name_end
         } else {
