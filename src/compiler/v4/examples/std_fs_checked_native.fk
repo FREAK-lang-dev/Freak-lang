@@ -17,8 +17,14 @@ task done_ok(label: word, handle: int) -> void {
 }
 
 task main() -> int {
-    pilot root = "v4_std_fs_checked_probe"
-    done_ok("mkdir", fs::mkdir_checked(root))
+    -- The probe owns its directory: a fresh name per run, and nothing is
+    -- written unless this run created it.
+    pilot root = "v4_std_fs_checked_probe_" + word_from_int(time::monotonic_ns())
+    pilot made = fs::mkdir_checked(root)
+    pilot owned: bool = fs::result_ok(made)
+    fs::result_release(made)
+    say "mkdir " + yn(owned)
+    if not owned { give back 1 }
     pilot note = root + "/note.txt"
     done_ok("write", fs::write_checked(note, "Sumika"))
     done_ok("append", fs::append_checked(note, " Kagami"))
