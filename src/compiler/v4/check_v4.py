@@ -21349,6 +21349,21 @@ NATIVE_STD_PROGRAMS = (
         'rmdir root yes\n'
         'gone yes\n'
     ), 0),
+    # V3.5's TCP calls over loopback: managed handles and the bare legacy calls.
+    ("std_tcp_native.fk", (), (
+        'listen status 0\n'
+        'port chosen yes\n'
+        'connected 0 0\n'
+        'sent 8\n'
+        'received [Valkyrie]\n'
+        'partial yes\n'
+        'answer 2 [ck]\n'
+        'after close 0 eof yes\n'
+        'legacy sent 6\n'
+        'legacy heard [Takeru] 6\n'
+        'legacy recv [Meiya]\n'
+        'legacy rest []\n'
+    ), 0),
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
@@ -21360,8 +21375,10 @@ NATIVE_STD_REJECTED = (
      "word intrinsic argument type mismatch|repeated wants int, got word"),
     ("tier4_std_unselected_item", "use std::math::{std_abs}\n\ntask main() -> int {\n    give back std_gcd(4, 6)\n}\n",
      "name of another module is not imported|'std_gcd' belongs to std::math"),
-    ("tier4_std_system_builtin", "task main() -> int {\n    tcp::close(3)\n    give back 0\n}\n",
-     "V3.5 system builtin is not native in V4 yet|tcp::close has no V4 contract yet"),
+    ("tier4_std_system_builtin", "task main() -> int {\n    fs::copy(\"a\", \"b\")\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|fs::copy has no V4 contract yet"),
+    ("tier4_std_tcp_send_type", "task main() -> int {\n    pilot sent = tcp_send(\"x\", 1)\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|tcp_send wants int, got word"),
     ("tier4_std_shell_arguments", "task main() -> int {\n    process::set_env(\"A\")\n    give back 0\n}\n",
      "word intrinsic argument count mismatch|process_set_env expects 2 arguments, got 1"),
     ("tier4_std_shell_command_type", "task main() -> int {\n    pilot status = process::exec(7)\n    give back 0\n}\n",
