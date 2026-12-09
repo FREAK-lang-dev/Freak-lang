@@ -6319,7 +6319,7 @@ task v4_codegen_llvm_word_flag_slot(local_id: int) -> word {
 }
 
 task v4_codegen_llvm_word_bool_intrinsic(kind: word) -> bool {
-    give back kind == "equal" or kind == "not_equal" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or v4_ty_word_order_kind_op(kind) != "" or kind == "fs_exists" or kind == "fs_delete" or kind == "process_stdout_is_terminal" or kind == "process_platform_is_windows"
+    give back kind == "equal" or kind == "not_equal" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or v4_ty_word_order_kind_op(kind) != "" or kind == "fs_exists" or kind == "fs_delete" or kind == "process_stdout_is_terminal" or kind == "process_platform_is_windows" or (v4_ty_fs_ticket_kind(kind) and v4_ty_fs_ticket_result_type(kind) == v4_ty_bool)
 }
 
 -- Bootstrap files keep V1's lenient char_at and substring (see the runtime).
@@ -6393,6 +6393,7 @@ task v4_codegen_llvm_std_bridge_declare(seen: word, ret: word, name: word, param
 
 task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
     pilot seen = "|"
+    pilot fs_declarations = ""
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir_id, body)
     repeat until body >= v4_mir_body_count(mir_id) {
@@ -6401,7 +6402,10 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
             pilot kind = v4_mir_word_intrinsic_kind(mir_id, body, value)
             if v4_ty_word_v35_intrinsic_known(kind) {
                 pilot symbol = v4_codegen_llvm_word_intrinsic_symbol(kind)
-                if not seen.contains("|" + symbol + "|") { seen = seen + symbol + "|" }
+                if not seen.contains("|" + symbol + "|") {
+                    seen = seen + symbol + "|"
+                    if v4_ty_fs_ticket_kind(kind) { fs_declarations = fs_declarations + v4_codegen_llvm_fs_ticket_declaration(kind) }
+                }
             }
             value += 1
         }
@@ -6427,7 +6431,23 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append_char", "i64, i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append_int", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_finish", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_discard", "i64")
-    give back out + v4_codegen_llvm_byte_buffer_declarations(seen)
+    give back out + v4_codegen_llvm_byte_buffer_declarations(seen) + fs_declarations
+}
+
+-- V3.5's checked file system bridge (freak_v4_system_runtime.h): every
+-- parameter crosses as i64 (ints, tickets, lent word and ByteBuffer
+-- handles), and so does every result but void.
+task v4_codegen_llvm_fs_ticket_declaration(kind: word) -> word {
+    pilot params = ""
+    pilot param = 0
+    repeat until param >= v4_ty_fs_ticket_param_count(kind) {
+        if param > 0 { params = params + ", " }
+        params = params + "i64"
+        param += 1
+    }
+    pilot result = "i64"
+    if v4_ty_fs_ticket_result_type(kind) == v4_ty_void { result = "void" }
+    give back "declare " + result + " @freak_v4_" + kind + "(" + params + ")\n"
 }
 
 -- V3.5's directory and shell bridge (freak_v4_system_runtime.h): words
