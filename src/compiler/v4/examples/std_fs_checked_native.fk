@@ -74,6 +74,16 @@ task main() -> int {
     done_ok("remove relative", fs::remove_relative_file_checked(dir, "moved.txt"))
     fs::result_release(dir)
 
+    -- V3.5's fs::read_checked is taken apart with check result, as in V3.5.
+    check result fs::read_checked(note) {
+        ok(text) -> { say "read checked [" + text + "]" }
+        err(problem) -> { say "read checked failed" }
+    }
+    pilot absent_read = fs::read_checked(root + "/absent")
+    check result absent_read {
+        ok(text) -> { say "absent read" }
+        err(problem) -> { say "absent refused " + yn(problem != "") }
+    }
     done_ok("rmdir inner", fs::rmdir_checked(root + "/inner"))
     done_ok("remove note", fs::remove_checked(note))
     done_ok("rmdir root", fs::rmdir_checked(root))
