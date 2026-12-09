@@ -2938,6 +2938,37 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         ir_call_2(res_reg, "@freak_llvm_num_to_fixed", obj_reg, digits_reg)
         give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
     }
+    if tc_int_bit_method(val) {
+        -- Plain two's-complement opcodes: no nsw/nuw flags, so wrapping is
+        -- defined, and counts use the low six bits so no shift is poison.
+        pilot arg_reg = llvm_emit_expr(right)
+        if val == "wrapping_add" { ir_int(res_reg, "add", obj_reg, arg_reg) }
+        else if val == "wrapping_sub" { ir_int(res_reg, "sub", obj_reg, arg_reg) }
+        else if val == "wrapping_mul" { ir_int(res_reg, "mul", obj_reg, arg_reg) }
+        else {
+            pilot count_reg = next_reg()
+            ir_int(count_reg, "and", arg_reg, "63")
+            if val == "shr_logical" { ir_int(res_reg, "lshr", obj_reg, count_reg) }
+            else {
+                -- (x << n) | (x >> ((64 - n) & 63)); LLVM folds it to a rotate.
+                pilot back_raw = next_reg()
+                ir_int(back_raw, "sub", "64", count_reg)
+                pilot back_reg = next_reg()
+                ir_int(back_reg, "and", back_raw, "63")
+                pilot first_reg = next_reg()
+                pilot second_reg = next_reg()
+                if val == "rotate_left" {
+                    ir_int(first_reg, "shl", obj_reg, count_reg)
+                    ir_int(second_reg, "lshr", obj_reg, back_reg)
+                } else {
+                    ir_int(first_reg, "lshr", obj_reg, count_reg)
+                    ir_int(second_reg, "shl", obj_reg, back_reg)
+                }
+                ir_int(res_reg, "or", first_reg, second_reg)
+            }
+        }
+        give back llvm_finish_borrowed_method(expr_id, left, obj_reg, "", res_reg)
+    }
     if val == "to_word" {
         if recv_ty.starts_with("n") {
             ir_call_1(res_reg, "@freak_llvm_word_from_num", obj_reg)

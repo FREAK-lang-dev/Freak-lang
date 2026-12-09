@@ -1478,6 +1478,25 @@ task emit_c_method(expr_id: word, val: word, left: word, right: word) -> void {
         emit("freak_num_to_fixed(__freak_fixed_value, __freak_fixed_digits); \})")
         give back
     }
+    if tc_int_bit_method(val) {
+        -- Bit-level int methods work on the unsigned 64-bit pattern, so
+        -- nothing here can overflow or be undefined. The receiver is read
+        -- before the argument, like a binary operator.
+        emit("(\{ uint64_t __freak_bits_value = (uint64_t)(int64_t)(") emit_expr(left) emit_line(");")
+        emit("uint64_t __freak_bits_arg = (uint64_t)(int64_t)(") emit_expr(right) emit_line(");")
+        if val == "wrapping_add" { emit("(int64_t)(__freak_bits_value + __freak_bits_arg); \})") }
+        else if val == "wrapping_sub" { emit("(int64_t)(__freak_bits_value - __freak_bits_arg); \})") }
+        else if val == "wrapping_mul" { emit("(int64_t)(__freak_bits_value * __freak_bits_arg); \})") }
+        else if val == "shr_logical" { emit("(int64_t)(__freak_bits_value >> (__freak_bits_arg & 63)); \})") }
+        else {
+            -- Rotates use the low six bits of the count; a count of 0 gives
+            -- back the value (the & 63 keeps the opposite shift in range).
+            emit_line("uint64_t __freak_bits_count = __freak_bits_arg & 63;")
+            if val == "rotate_left" { emit("(int64_t)((__freak_bits_value << __freak_bits_count) | (__freak_bits_value >> ((64 - __freak_bits_count) & 63))); \})") }
+            else { emit("(int64_t)((__freak_bits_value >> __freak_bits_count) | (__freak_bits_value << ((64 - __freak_bits_count) & 63))); \})") }
+        }
+        give back
+    }
     if val == "to_word" {
         if receiver_type == "d" { emit("freak_format_num(") }
         else if receiver_type == "b" { emit("freak_word_from_bool(") }
