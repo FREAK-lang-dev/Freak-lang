@@ -1,0 +1,16 @@
+-- A file that declares its own task fs::read still reaches V3.5's
+-- fs::read_checked builtin, which V4 lowers as the built-in fs::read
+-- result. Run by check_v4_native_std.
+
+task fs::read(path: word) -> word {
+    give back "mine " + path
+}
+
+task main() -> int {
+    say fs::read("note")
+    check result fs::read_checked("v4_std_fs_read_shadow_absent") {
+        ok(text) -> { say "read " + text }
+        err(problem) -> { say "checked refused" }
+    }
+    give back 0
+}
