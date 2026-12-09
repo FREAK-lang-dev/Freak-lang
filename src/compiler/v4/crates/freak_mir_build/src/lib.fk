@@ -13839,12 +13839,16 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
     -- word> is the same contract, in strict and bootstrap files alike.
     pilot checked_read: bool = false
     -- A task the file declares or imports as fs::read_checked keeps its own
-    -- call: the alias applies only to the unshadowed builtin spelling, and
-    -- it names the fs_read builtin directly, so a user task fs::read does
-    -- not hide it.
+    -- call: the alias applies only to the unshadowed builtin spelling. The
+    -- alias is the built-in fs::read, whose binding origin Runtime MIR checks
+    -- by that name, so a file that shadows fs::read is refused by name.
     if kind == "" and name == "fs::read_checked" and v4_ty_system_name_unshadowed(v4_mir_ty_id(mir), root, name) {
-        kind = "fs_read"
-        checked_read = true
+        kind = v4_ty_system_intrinsic_named_kind(v4_mir_ty_id(mir), "fs::read")
+        checked_read = kind != ""
+        if kind == "" {
+            v4_mir_add_type_error(mir, span, "fs::read_checked needs the built-in fs::read", "this file declares or imports its own fs::read; rename it to call fs::read_checked")
+            give back -1
+        }
     }
     if v4_mir_find_local_visible_at(mir, body, root, v4_span_start(span)) >= 0 or v4_mir_find_local_visible_at(mir, body, name, v4_span_start(span)) >= 0 { give back -1 }
     if kind == "" and v4_ty_system_builtin_unsupported(v4_mir_ty_id(mir), root, name) {
