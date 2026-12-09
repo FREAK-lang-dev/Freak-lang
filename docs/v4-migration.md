@@ -520,13 +520,15 @@ task main() -> int {
 ```
 
 `fs::read_checked(path)`, which V3.5 only lets `check result` take apart, is
-`fs::read` on V4, so V3.5 code that uses it builds unchanged (open:
-`claude/rv3-command` stack). A V3-shaped script built in bootstrap root mode
-(`build_v4.py --bootstrap-root`, `freak build --v4` on such a script) keeps
+`fs::read` on V4, so V3.5 code that uses it builds unchanged, unless the
+file declares or imports its own `fs::read`: V4 then refuses the call with
+`fs::read_checked needs the built-in fs::read`, and the fix is to rename
+that `fs::read` (open: PR #460). A V3-shaped script built in bootstrap root
+mode (`build_v4.py --bootstrap-root`, `freak build --v4 --bootstrap-root`) keeps
 V3.5's words for both calls and prints what V3.5 prints. V3.5's other
 `fs::` and `process::` builtins (`fs::list_dir`, the `fs::*_checked` result
 handles, `process::exec`, the `process::command_*` tickets ...) keep V3.5's
-types on V4 (open: same stack).
+types on V4 (open: same PR).
 
 ## What did not change
 
