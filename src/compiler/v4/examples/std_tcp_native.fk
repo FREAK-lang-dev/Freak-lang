@@ -88,6 +88,24 @@ task main() -> int {
     pilot accent = tcp::recv(legacy, 1)
     say "legacy accent [" + accent + "] " + word_from_int(accent.length())
     say "legacy invalid " + word_from_int(tcp::recv(legacy, 1).code())
+    -- recv_all(3) of f0 9f 92 a9 holds three bytes, then asks for just the
+    -- one that finishes the scalar instead of waiting for three more.
+    pilot emoji = ByteBuffer::new()
+    emoji.write_byte(240)
+    emoji.write_byte(159)
+    emoji.write_byte(146)
+    emoji.write_byte(169)
+    tcp::socket_send_all(legacy_server, emoji, 0, emoji.length())
+    emoji.release()
+    pilot whole = tcp_recv_all(legacy, 3)
+    say "legacy whole " + word_from_int(whole.length()) + " " + word_from_int(whole.code())
+    -- A lone c3 and then EOF: V3.5 answers "" for EOF and for a receive
+    -- error alike, so the held byte is not turned into U+FFFD (a later
+    -- receive could still finish it); tcp_close drops it.
+    pilot lead = ByteBuffer::new()
+    lead.write_byte(195)
+    tcp::socket_send_all(legacy_server, lead, 0, lead.length())
+    lead.release()
     tcp::socket_close(legacy_server)
     say "legacy rest [" + tcp_recv_all(legacy, 64) + "]"
     tcp_close(legacy)
