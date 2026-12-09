@@ -1645,9 +1645,10 @@ Native today, with V3.5's exact output (`check_v4_native_std`):
 (`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`),
 `std::algorithm` (`examples/std_algorithm_native.fk`) and V3.5's system
 builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
-`examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`).
+`examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`,
+`examples/std_tcp_native.fk`).
 They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
-276):
+292):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
@@ -1737,8 +1738,22 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   `result_entry` and `sha256_bytes` give back fresh owners and
   `result_bytes` a fresh ByteBuffer. Native targets only
   (`std_fs_checked_native` is pinned in `tests/v4_wasm_parity.py`).
-  `fs::read_checked` (V3.5's `CheckedReadResult`) is not among them: V4's
-  `fs::read` already gives back `result<word, word>`.
+  `fs::read_checked` lowers as V4's `fs::read` (`result<word, word>`), which
+  is the contract V3.5's `CheckedReadResult` has under `check result`.
+- V3.5's TCP calls (MIR 277 to 292; `examples/std_tcp_native.fk`): the
+  legacy `tcp::connect(host, port)`, `tcp::send(socket, w)`,
+  `tcp::recv(socket, max)`, `tcp::recv_all(socket, max)` and
+  `tcp::close(socket)` over socket numbers, also spelled bare
+  (`tcp_connect` ...) as `std/http.fk` calls them, and the managed
+  `tcp::socket_listen(host, port, backlog)`, `socket_accept`,
+  `socket_connect`, `socket_status`, `socket_eof`, `socket_local_port`,
+  `socket_set_timeout(s, receive_ms, send_ms)`, `socket_send(s, buffer,
+  at, n)`, `socket_send_all`, `socket_receive(s, buffer, max)` and
+  `socket_close` handles from V3.5's generation-checked socket table. TY
+  types them from the same kind of table as the file system calls
+  (`v4_ty_tcp_signature`); hosts and sent words are lent, received words
+  are fresh owners. Native targets only (`std_tcp_native` is pinned in
+  `tests/v4_wasm_parity.py`).
 - V3.5's shell-free command tickets (MIR 196 to 220;
   `examples/std_command_native.fk`, which runs itself as the child):
   `process::command_new(executable)`, `command_arg(c, w)`,
