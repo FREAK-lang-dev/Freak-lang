@@ -54,6 +54,7 @@ WASM_FENCED = {
     "std_system_native": "undefined symbol: freak_v4_time_now_ms",
     # V3.5's directory and shell builtins need the same missing layer.
     "std_shell_native": "undefined symbol: freak_v4_fs_make_dir",
+    "std_command_native": "undefined symbol: freak_v4_process_command_",
     # V3.5's word_builder:: table lives in freak_runtime.c, which the wasm32
     # runtime does not link.
     "std_algorithm_native": "undefined symbol: freak_v4_word_builder_",
