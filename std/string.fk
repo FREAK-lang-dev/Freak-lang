@@ -43,6 +43,9 @@ task string_center(s: word, width: int, pad_char: word) -> word {
 -- Reverses by UTF-8 code point, so "héllo" becomes "olléh". Bytes that are
 -- not part of a well-formed sequence (truncated, overlong, surrogate, stray
 -- continuation) are reversed byte by byte; embedded NUL bytes are preserved.
+-- The scan reads byte values (byte_at) rather than byte-escape literals, so
+-- it runs on both compilers: V3.5 indexes words by byte, and V4 by scalar,
+-- where char_at already yields one whole, well-formed code point.
 task string_reverse(s: word) -> word {
     pilot slen = s.length()
     if slen <= 1 { give back s }
@@ -50,39 +53,40 @@ task string_reverse(s: word) -> word {
     pilot mut end = slen
     repeat until end <= 0 {
         pilot c = s.char_at(end - 1)
-        if c < "\x80" {
+        pilot cb = c.byte_at(0)
+        if cb < 128 or c.byte_length() > 1 {
             word_builder::append(b, c)
             end -= 1
         } else {
             pilot mut start = end - 1
-            pilot mut back = 0
-            pilot mut scanning = c <= "\xBF"
+            pilot mut walked = 0
+            pilot mut scanning = cb <= 191
             repeat until not scanning {
-                if start > 0 and back < 3 {
+                if start > 0 and walked < 3 {
                     start -= 1
-                    back += 1
-                    pilot p = s.char_at(start)
-                    scanning = p >= "\x80" and p <= "\xBF"
+                    walked += 1
+                    pilot p = s.byte_at(start)
+                    scanning = p >= 128 and p <= 191
                 } else {
                     scanning = false
                 }
             }
-            if back > 0 {
+            if walked > 0 {
                 -- Keep the group only when it is one well-formed UTF-8 scalar:
                 -- a lead byte whose length matches the continuation run, with
                 -- no overlong, surrogate or above-U+10FFFF encoding. Anything
                 -- else is malformed: emit the last byte alone.
-                pilot lead = s.char_at(start)
-                pilot second = s.char_at(start + 1)
+                pilot lead = s.byte_at(start)
+                pilot second = s.byte_at(start + 1)
                 pilot mut want = 0
-                if lead >= "\xC2" and lead <= "\xDF" { want = 2 }
-                if lead >= "\xE0" and lead <= "\xEF" { want = 3 }
-                if lead >= "\xF0" and lead <= "\xF4" { want = 4 }
+                if lead >= 194 and lead <= 223 { want = 2 }
+                if lead >= 224 and lead <= 239 { want = 3 }
+                if lead >= 240 and lead <= 244 { want = 4 }
                 pilot mut good = want == end - start
-                if lead == "\xE0" and second < "\xA0" { good = false }
-                if lead == "\xED" and second > "\x9F" { good = false }
-                if lead == "\xF0" and second < "\x90" { good = false }
-                if lead == "\xF4" and second > "\x8F" { good = false }
+                if lead == 224 and second < 160 { good = false }
+                if lead == 237 and second > 159 { good = false }
+                if lead == 240 and second < 144 { good = false }
+                if lead == 244 and second > 143 { good = false }
                 if not good { start = end - 1 }
             }
             if end - start == 1 {
@@ -96,14 +100,15 @@ task string_reverse(s: word) -> word {
     give back word_builder::finish(b)
 }
 
--- Number of UTF-8 code points (bytes that are not continuation bytes).
+-- Number of UTF-8 code points: the bytes that are not continuation bytes.
+-- byte_length and byte_at count bytes on both compilers.
 task string_char_count(s: word) -> int {
-    pilot slen = s.length()
+    pilot slen = s.byte_length()
     pilot mut count = 0
     pilot mut i = 0
     repeat until i >= slen {
-        pilot c = s.char_at(i)
-        if not (c >= "\x80" and c <= "\xBF") { count += 1 }
+        pilot c = s.byte_at(i)
+        if not (c >= 128 and c <= 191) { count += 1 }
         i += 1
     }
     give back count
