@@ -100,6 +100,68 @@ int64_t freak_v4_process_command_write(int64_t ticket, int64_t text);
 int64_t freak_v4_process_command_stdin_pending(int64_t ticket);
 void freak_v4_process_command_close_stdin(int64_t ticket);
 
+/* V3.5's checked file system surface (fs::*_checked, fs::*_ticket,
+   fs::result_*, fs::sha256_bytes; freak_runtime.h has each contract): the
+   same parameters as V3.5's, every one an i64 (ints, tickets, lent words,
+   ByteBuffer handles); word answers are fresh owners, bool answers 1 or 0.
+   Native targets only. */
+int64_t freak_v4_fs_result_bytes(int64_t a0);
+int64_t freak_v4_fs_set_mode_relative_checked(int64_t a0, int64_t a1, int64_t a2);
+int64_t freak_v4_fs_rename_relative_new_checked(int64_t a0, int64_t a1, int64_t a2, int64_t a3);
+int64_t freak_v4_fs_rename_relative_new_from_workspace_checked(int64_t a0, int64_t a1, int64_t a2, int64_t a3);
+int64_t freak_v4_fs_rename_relative_new_into_workspace_checked(int64_t a0, int64_t a1, int64_t a2, int64_t a3);
+int64_t freak_v4_fs_directory_identity_ticket(int64_t a0);
+int64_t freak_v4_fs_open_dir_ticket(int64_t a0);
+int64_t freak_v4_fs_read_bytes_limit_ticket(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_read_relative_ticket(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_read_source_relative_ticket(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_read_relative_bytes_ticket(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_read_relative_bytes_limit_ticket(int64_t a0, int64_t a1, int64_t a2);
+int64_t freak_v4_fs_write_relative_bytes_checked(int64_t a0, int64_t a1, int64_t a2);
+int64_t freak_v4_fs_remove_temp_dir_checked(int64_t a0);
+int64_t freak_v4_fs_publish_temp_dir_checked(int64_t a0, int64_t a1, int64_t a2);
+int64_t freak_v4_fs_result_completed(int64_t a0);
+int64_t freak_v4_fs_lock_dir_ticket(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_private_dir_checked(int64_t a0);
+int64_t freak_v4_fs_lock_dir_new_ticket(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_abort_new_lock_checked(int64_t a0);
+int64_t freak_v4_fs_temp_dir_ticket(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_remove_relative_file_checked(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_mkdir_relative_checked(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_open_relative_dir_ticket(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_list_dir_ticket(int64_t a0);
+int64_t freak_v4_fs_result_missing(int64_t a0);
+int64_t freak_v4_fs_directory_path_ticket(int64_t a0);
+int64_t freak_v4_fs_rename_new_checked(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_read_ticket(int64_t a0);
+int64_t freak_v4_fs_read_bytes_ticket(int64_t a0);
+int64_t freak_v4_fs_read_source_ticket(int64_t a0);
+int64_t freak_v4_fs_write_checked(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_write_bytes_checked(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_append_checked(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_rename_checked(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_mkdir_checked(int64_t a0);
+int64_t freak_v4_fs_remove_checked(int64_t a0);
+int64_t freak_v4_fs_rmdir_checked(int64_t a0);
+int64_t freak_v4_fs_exclusive_create(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_temp_dir(int64_t a0, int64_t a1);
+int64_t freak_v4_fs_canonical_path(int64_t a0);
+int64_t freak_v4_fs_stat_checked(int64_t a0);
+int64_t freak_v4_fs_list_dir_checked(int64_t a0);
+int64_t freak_v4_fs_result_ok(int64_t a0);
+int64_t freak_v4_fs_result_word(int64_t a0);
+int64_t freak_v4_fs_result_error(int64_t a0);
+int64_t freak_v4_fs_result_kind(int64_t a0);
+int64_t freak_v4_fs_result_size(int64_t a0);
+int64_t freak_v4_fs_result_mode(int64_t a0);
+int64_t freak_v4_fs_result_modified_ms(int64_t a0);
+int64_t freak_v4_fs_result_changed_ms(int64_t a0);
+int64_t freak_v4_fs_result_executable(int64_t a0);
+int64_t freak_v4_fs_result_count(int64_t a0);
+int64_t freak_v4_fs_result_entry(int64_t a0, int64_t a1);
+void freak_v4_fs_result_release(int64_t a0);
+int64_t freak_v4_fs_sha256_bytes(int64_t a0);
+
 /* V3.5's word_builder:: builtins over V3.5's generation-checked builder
    table (freak_runtime.c): append borrows a live owned word, finish consumes
    the builder and gives back a fresh owned word; a stale handle, a bad

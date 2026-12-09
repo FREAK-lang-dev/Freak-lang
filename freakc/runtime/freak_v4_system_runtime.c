@@ -508,6 +508,67 @@ int64_t freak_v4_process_command_write(int64_t ticket, int64_t text) {
 int64_t freak_v4_process_command_stdin_pending(int64_t ticket) { return freak_process_command_stdin_pending(ticket); }
 void freak_v4_process_command_close_stdin(int64_t ticket) { freak_process_command_close_stdin(ticket); }
 
+/* V3.5's checked file system surface: result handles and directory tickets
+   are ints into V3.5's generation-checked tables in freak_runtime.c; word
+   arguments are lent (a0, a1, ... follow V3.5's parameter order), word
+   answers are fresh owners and bool answers 1 or 0. */
+int64_t freak_v4_fs_result_bytes(int64_t a0) { return freak_fs_result_bytes(a0); }
+int64_t freak_v4_fs_set_mode_relative_checked(int64_t a0, int64_t a1, int64_t a2) { return freak_fs_set_mode_relative_checked(a0, freak_llvm_word_view(a1), a2); }
+int64_t freak_v4_fs_rename_relative_new_checked(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return freak_fs_rename_relative_new_checked(a0, freak_llvm_word_view(a1), a2, freak_llvm_word_view(a3)); }
+int64_t freak_v4_fs_rename_relative_new_from_workspace_checked(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return freak_fs_rename_relative_new_from_workspace_checked(a0, freak_llvm_word_view(a1), a2, freak_llvm_word_view(a3)); }
+int64_t freak_v4_fs_rename_relative_new_into_workspace_checked(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return freak_fs_rename_relative_new_into_workspace_checked(a0, freak_llvm_word_view(a1), a2, freak_llvm_word_view(a3)); }
+int64_t freak_v4_fs_directory_identity_ticket(int64_t a0) { return freak_fs_directory_identity_ticket(a0); }
+int64_t freak_v4_fs_open_dir_ticket(int64_t a0) { return freak_fs_open_dir_ticket(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_read_bytes_limit_ticket(int64_t a0, int64_t a1) { return freak_fs_read_bytes_limit_ticket(freak_llvm_word_view(a0), a1); }
+int64_t freak_v4_fs_read_relative_ticket(int64_t a0, int64_t a1) { return freak_fs_read_relative_ticket(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_read_source_relative_ticket(int64_t a0, int64_t a1) { return freak_fs_read_source_relative_ticket(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_read_relative_bytes_ticket(int64_t a0, int64_t a1) { return freak_fs_read_relative_bytes_ticket(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_read_relative_bytes_limit_ticket(int64_t a0, int64_t a1, int64_t a2) { return freak_fs_read_relative_bytes_limit_ticket(a0, freak_llvm_word_view(a1), a2); }
+int64_t freak_v4_fs_write_relative_bytes_checked(int64_t a0, int64_t a1, int64_t a2) { return freak_fs_write_relative_bytes_checked(a0, freak_llvm_word_view(a1), a2); }
+int64_t freak_v4_fs_remove_temp_dir_checked(int64_t a0) { return freak_fs_remove_temp_dir_checked(a0); }
+int64_t freak_v4_fs_publish_temp_dir_checked(int64_t a0, int64_t a1, int64_t a2) { return freak_fs_publish_temp_dir_checked(a0, a1, freak_llvm_word_view(a2)); }
+int64_t freak_v4_fs_result_completed(int64_t a0) { return freak_fs_result_completed(a0) ? 1 : 0; }
+int64_t freak_v4_fs_lock_dir_ticket(int64_t a0, int64_t a1) { return freak_fs_lock_dir_ticket(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_private_dir_checked(int64_t a0) { return freak_fs_private_dir_checked(a0); }
+int64_t freak_v4_fs_lock_dir_new_ticket(int64_t a0, int64_t a1) { return freak_fs_lock_dir_new_ticket(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_abort_new_lock_checked(int64_t a0) { return freak_fs_abort_new_lock_checked(a0); }
+int64_t freak_v4_fs_temp_dir_ticket(int64_t a0, int64_t a1) { return freak_fs_temp_dir_ticket(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_remove_relative_file_checked(int64_t a0, int64_t a1) { return freak_fs_remove_relative_file_checked(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_mkdir_relative_checked(int64_t a0, int64_t a1) { return freak_fs_mkdir_relative_checked(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_open_relative_dir_ticket(int64_t a0, int64_t a1) { return freak_fs_open_relative_dir_ticket(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_list_dir_ticket(int64_t a0) { return freak_fs_list_dir_ticket(a0); }
+int64_t freak_v4_fs_result_missing(int64_t a0) { return freak_fs_result_missing(a0) ? 1 : 0; }
+int64_t freak_v4_fs_directory_path_ticket(int64_t a0) { return freak_fs_directory_path_ticket(a0); }
+int64_t freak_v4_fs_rename_new_checked(int64_t a0, int64_t a1) { return freak_fs_rename_new_checked(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_read_ticket(int64_t a0) { return freak_fs_read_ticket(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_read_bytes_ticket(int64_t a0) { return freak_fs_read_bytes_ticket(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_read_source_ticket(int64_t a0) { return freak_fs_read_source_ticket(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_write_checked(int64_t a0, int64_t a1) { return freak_fs_write_checked(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_write_bytes_checked(int64_t a0, int64_t a1) { return freak_fs_write_bytes_checked(freak_llvm_word_view(a0), a1); }
+int64_t freak_v4_fs_append_checked(int64_t a0, int64_t a1) { return freak_fs_append_checked(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_rename_checked(int64_t a0, int64_t a1) { return freak_fs_rename_checked(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_mkdir_checked(int64_t a0) { return freak_fs_mkdir_checked(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_remove_checked(int64_t a0) { return freak_fs_remove_checked(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_rmdir_checked(int64_t a0) { return freak_fs_rmdir_checked(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_exclusive_create(int64_t a0, int64_t a1) { return freak_fs_exclusive_create(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_temp_dir(int64_t a0, int64_t a1) { return freak_fs_temp_dir(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
+int64_t freak_v4_fs_canonical_path(int64_t a0) { return freak_fs_canonical_path(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_stat_checked(int64_t a0) { return freak_fs_stat_checked(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_list_dir_checked(int64_t a0) { return freak_fs_list_dir_checked(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_result_ok(int64_t a0) { return freak_fs_result_ok(a0) ? 1 : 0; }
+int64_t freak_v4_fs_result_word(int64_t a0) { return freak_v4_system_adopt_v35_word(freak_fs_result_word(a0)); }
+int64_t freak_v4_fs_result_error(int64_t a0) { return freak_v4_system_adopt_v35_word(freak_fs_result_error(a0)); }
+int64_t freak_v4_fs_result_kind(int64_t a0) { return freak_fs_result_kind(a0); }
+int64_t freak_v4_fs_result_size(int64_t a0) { return freak_fs_result_size(a0); }
+int64_t freak_v4_fs_result_mode(int64_t a0) { return freak_fs_result_mode(a0); }
+int64_t freak_v4_fs_result_modified_ms(int64_t a0) { return freak_fs_result_modified_ms(a0); }
+int64_t freak_v4_fs_result_changed_ms(int64_t a0) { return freak_fs_result_changed_ms(a0); }
+int64_t freak_v4_fs_result_executable(int64_t a0) { return freak_fs_result_executable(a0); }
+int64_t freak_v4_fs_result_count(int64_t a0) { return freak_fs_result_count(a0); }
+int64_t freak_v4_fs_result_entry(int64_t a0, int64_t a1) { return freak_v4_system_adopt_v35_word(freak_fs_result_entry(a0, a1)); }
+void freak_v4_fs_result_release(int64_t a0) { freak_fs_result_release(a0); }
+int64_t freak_v4_fs_sha256_bytes(int64_t a0) { return freak_v4_system_adopt_v35_word(freak_fs_sha256_bytes(a0)); }
+
 int64_t freak_v4_word_builder_new(void) { return freak_word_builder_new(); }
 int64_t freak_v4_word_builder_with_capacity(int64_t capacity) { return freak_word_builder_with_capacity(capacity); }
 void freak_v4_word_builder_reserve(int64_t builder, int64_t capacity) { freak_word_builder_reserve(builder, capacity); }
