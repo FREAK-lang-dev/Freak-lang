@@ -1,0 +1,71 @@
+-- Tier 4 standard library through V4: V3.5's shell-free command tickets
+-- (process::command_*), no `use`, as in V3.5. The program runs itself as
+-- the child (process::executable_path), so it needs no other executable
+-- on any platform: one argument makes it a child that reports, two make it
+-- echo one line of standard input. Captured text is trimmed of the
+-- platform's line ending. Run by check_v4_native_std.
+
+task yn(b: bool) -> word {
+    if b { give back "yes" }
+    give back "no"
+}
+
+task child() -> int {
+    say "child env [" + process::env("FREAK_V4_COMMAND_PROBE") + "] cleared [" + process::env("FREAK_V4_COMMAND_GONE") + "]"
+    io::write_err("child complains\n")
+    give back 5
+}
+
+task echo() -> int {
+    say "echo [" + process::input().trim() + "]"
+    give back 0
+}
+
+task main() -> int {
+    if process::args_count() == 2 { give back child() }
+    if process::args_count() == 3 { give back echo() }
+    pilot exe = process::executable_path()
+    process::set_env("FREAK_V4_COMMAND_GONE", "Haruka")
+
+    pilot captured = process::command_new(exe)
+    process::command_arg(captured, "child")
+    process::command_env(captured, "FREAK_V4_COMMAND_PROBE", "Sumika")
+    process::command_unset_env(captured, "FREAK_V4_COMMAND_GONE")
+    say "ready " + word_from_int(process::command_status(captured))
+    say "run " + word_from_int(process::command_run(captured, 20000, 4096, 4096))
+    say "status " + word_from_int(process::command_status(captured)) + " exit " + word_from_int(process::command_exit_code(captured)) + " signal " + word_from_int(process::command_signal(captured))
+    say "stdout [" + process::command_stdout(captured).trim() + "]"
+    say "stderr [" + process::command_stderr(captured).trim() + "]"
+    pilot bytes = process::command_stderr_bytes(captured)
+    say "stderr bytes " + yn(bytes.length() >= 15)
+    bytes.release()
+    say "error [" + process::command_error(captured) + "]"
+    process::command_release(captured)
+
+    pilot piped = process::command_new(exe)
+    process::command_arg(piped, "echo")
+    process::command_arg(piped, "line")
+    process::command_stdin_pipe(piped)
+    say "spawn " + word_from_int(process::command_spawn(piped, 20000, 4096, 4096))
+    say "write " + word_from_int(process::command_write(piped, "Kasumi\n"))
+    pilot pending = process::command_stdin_pending(piped)
+    process::command_close_stdin(piped)
+    pilot waited = process::command_wait(piped)
+    say "wait " + word_from_int(waited) + " pending " + yn(pending >= 0)
+    say "echoed [" + process::command_stdout(piped).trim() + "]"
+    process::command_release(piped)
+
+    pilot missing = process::command_new(exe + ".missing")
+    say "missing " + word_from_int(process::command_run(missing, 20000, 4096, 4096)) + " error " + yn(process::command_error(missing) != "")
+    process::command_release(missing)
+
+    pilot inherited = process::command_new(exe)
+    process::command_arg(inherited, "child")
+    process::command_cwd(inherited, ".")
+    say "before inherit"
+    say "inherit " + word_from_int(process::command_run_inherit(inherited, 20000))
+    say "polled " + word_from_int(process::command_poll(inherited))
+    process::command_terminate(inherited)
+    process::command_release(inherited)
+    give back 0
+}
