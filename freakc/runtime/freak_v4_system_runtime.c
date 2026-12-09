@@ -569,6 +569,27 @@ int64_t freak_v4_fs_result_entry(int64_t a0, int64_t a1) { return freak_v4_syste
 void freak_v4_fs_result_release(int64_t a0) { freak_fs_result_release(a0); }
 int64_t freak_v4_fs_sha256_bytes(int64_t a0) { return freak_v4_system_adopt_v35_word(freak_fs_sha256_bytes(a0)); }
 
+/* V3.5's TCP calls: the legacy socket-number calls and the managed,
+   generation-checked tcp::socket_* handles in freak_runtime.c. Words are
+   lent (hosts, data), received words are fresh owners, eof answers 1 or 0;
+   payloads of the managed calls are ByteBuffer handles. */
+int64_t freak_v4_tcp_connect(int64_t host, int64_t port) { return freak_tcp_connect(freak_llvm_word_view(host), port); }
+int64_t freak_v4_tcp_send(int64_t socket, int64_t data) { return freak_tcp_send(socket, freak_llvm_word_view(data)); }
+int64_t freak_v4_tcp_recv(int64_t socket, int64_t max_bytes) { return freak_v4_system_adopt_v35_word(freak_tcp_recv(socket, max_bytes)); }
+int64_t freak_v4_tcp_recv_all(int64_t socket, int64_t max_bytes) { return freak_v4_system_adopt_v35_word(freak_tcp_recv_all(socket, max_bytes)); }
+void freak_v4_tcp_close(int64_t socket) { freak_tcp_close(socket); }
+int64_t freak_v4_tcp_socket_connect(int64_t host, int64_t port) { return freak_tcp_socket_connect(freak_llvm_word_view(host), port); }
+int64_t freak_v4_tcp_socket_listen(int64_t host, int64_t port, int64_t backlog) { return freak_tcp_socket_listen(freak_llvm_word_view(host), port, backlog); }
+int64_t freak_v4_tcp_socket_accept(int64_t listener) { return freak_tcp_socket_accept(listener); }
+int64_t freak_v4_tcp_socket_status(int64_t handle) { return freak_tcp_socket_status(handle); }
+int64_t freak_v4_tcp_socket_eof(int64_t handle) { return freak_tcp_socket_eof(handle) ? 1 : 0; }
+int64_t freak_v4_tcp_socket_local_port(int64_t handle) { return freak_tcp_socket_local_port(handle); }
+int64_t freak_v4_tcp_socket_send(int64_t handle, int64_t source, int64_t offset, int64_t count) { return freak_tcp_socket_send(handle, source, offset, count); }
+int64_t freak_v4_tcp_socket_send_all(int64_t handle, int64_t source, int64_t offset, int64_t count) { return freak_tcp_socket_send_all(handle, source, offset, count); }
+int64_t freak_v4_tcp_socket_receive(int64_t handle, int64_t destination, int64_t max_bytes) { return freak_tcp_socket_receive(handle, destination, max_bytes); }
+void freak_v4_tcp_socket_set_timeout(int64_t handle, int64_t receive_ms, int64_t send_ms) { freak_tcp_socket_set_timeout(handle, receive_ms, send_ms); }
+void freak_v4_tcp_socket_close(int64_t handle) { freak_tcp_socket_close(handle); }
+
 int64_t freak_v4_word_builder_new(void) { return freak_word_builder_new(); }
 int64_t freak_v4_word_builder_with_capacity(int64_t capacity) { return freak_word_builder_with_capacity(capacity); }
 void freak_v4_word_builder_reserve(int64_t builder, int64_t capacity) { freak_word_builder_reserve(builder, capacity); }
