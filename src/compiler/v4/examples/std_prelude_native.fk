@@ -1,0 +1,22 @@
+-- V3.5's std prelude through V4: a V3-shaped script in bootstrap root mode
+-- (build_v4.py --bootstrap-root). V3.5's CLI pastes std.toml's `always`
+-- modules into every build, so V3 scripts call std_abs or int_to_hex with
+-- no `use`. V4 joins such a module on demand: the entry calls a name it
+-- neither declares nor imports, and an `always` module declares it, so the
+-- module graph joins that module and the entry sees it whole. Only the
+-- modules the script calls join (math, convert and version here). The
+-- script's own std_min wins over std::math's. Strict files still write
+-- `use std::...` (a strict call to std_abs stays an unknown task).
+
+task std_min(a: int, b: int) -> int {
+    give back 0 - 1
+}
+
+say std_abs(0 - 5)
+say std_max(3, 7)
+say std_min(3, 7)
+say std_gcd(12, 18)
+say std_pow(2, 10)
+say int_to_hex(255)
+say bool_to_word(true)
+say ver_compare(ver_parse("1.2.0"), ver_parse("1.10.0"))
