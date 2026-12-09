@@ -481,6 +481,53 @@ so V4 refuses one that calls a task; bind the call to a pilot first. A build tha
 
 ---
 
+## 13. `fs::read` and `process::arg` give back results (on `main`)
+
+Bible 7.7 types `fs::read(path)` as `result<word, word>`, and V4 does the
+same for `process::arg(i)`. V3.5 gives back the word itself, `""` when the
+file cannot be read or the index is out of range.
+
+Before (V3.5 prints `read [Meiya]` and `arg []`):
+
+```freak
+task main() -> int {
+    fs::write("rd_probe.txt", "Meiya")
+    pilot text = fs::read("rd_probe.txt")
+    say "read [" + text + "]"
+    say "arg [" + process::arg(5) + "]"
+    fs::delete("rd_probe.txt")
+    give back 0
+}
+```
+
+V4 refuses it: `invalid binary operation: + between word and
+result<word,word>`. After (both lines the same on V4):
+
+```freak
+task main() -> int {
+    fs::write("rd_probe.txt", "Meiya")
+    check result fs::read("rd_probe.txt") {
+        ok(text) -> { say "read [" + text + "]" }
+        err(problem) -> { say "read failed: " + problem }
+    }
+    check result process::arg(5) {
+        ok(value) -> { say "arg [" + value + "]" }
+        err(problem) -> { say "arg []" }
+    }
+    fs::delete("rd_probe.txt")
+    give back 0
+}
+```
+
+`fs::read_checked(path)`, which V3.5 only lets `check result` take apart, is
+`fs::read` on V4, so V3.5 code that uses it builds unchanged (open:
+`claude/rv3-command` stack). A V3-shaped script built in bootstrap root mode
+(`build_v4.py --bootstrap-root`, `freak build --v4` on such a script) keeps
+V3.5's words for both calls and prints what V3.5 prints. V3.5's other
+`fs::` and `process::` builtins (`fs::list_dir`, the `fs::*_checked` result
+handles, `process::exec`, the `process::command_*` tickets ...) keep V3.5's
+types on V4 (open: same stack).
+
 ## What did not change
 
 These items were listed as V3 differences when the checklist was written. Each
