@@ -1643,7 +1643,8 @@ Native today, with V3.5's exact output (`check_v4_native_std`):
 `std::math` (`examples/std_math_native.fk`), `std::math3d`
 (`examples/std_math3d_native.fk`), `std::convert` and `std::version`
 (`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`),
-`std::algorithm` (`examples/std_algorithm_native.fk`) and V3.5's system
+`std::algorithm` (`examples/std_algorithm_native.fk`), `std::string`
+(`examples/std_string_native.fk`) and V3.5's system
 builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
 `examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`,
 `examples/std_tcp_native.fk`).
@@ -1671,7 +1672,8 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   in `freak_runtime.c`; `append` lends the word, `finish` consumes the
   builder and gives back a fresh owner, and a stale handle or bad scalar ends
   the program with V3.5's message. Native targets only
-  (`std_algorithm_native` is pinned in `tests/v4_wasm_parity.py`).
+  (`std_algorithm_native` and `std_string_native` are pinned in
+  `tests/v4_wasm_parity.py`).
 - V3.5's word-array handles `array_new()`, `array_len(h)`,
   `array_push(h, w)`, `array_get(h, i)`, `array_set(h, i, w)`,
   `array_release(h)` are builtins of strict files too (they were bootstrap
@@ -1809,7 +1811,6 @@ Not native yet, by module (first V4 error):
 
 | Module | Blocker |
 |---|---|
-| `std::string` | `\xNN` byte escapes and byte-wise UTF-8 scans (V4 words are scalar indexed), `word_builder` |
 | `std::json`, `std::http`, `std::zip` | root `pilot mut` module state: bible 1.14 forbids root-scope mutable `pilot` in every module ("Global mutable state must be explicit through `Shared<Mutex<T>>`, `Atomic<T>`, OS handles, or another runtime type"), so V4 keeps refusing it and these legacy pools need a bible-conformant home first; also `to_num` |
 | `std::tls` | the V4 native link does not carry the TLS runtime units (vendored mbedTLS) yet, so its `freak_tls_*` externs are undefined at link time; the `tcp::` socket calls it builds on are native |
 | `std::json_document`, `std::http_server` | their `json_document::` and `http_server::` runtime builtins have no V4 contract yet |
@@ -1841,15 +1842,16 @@ are not joined. Calls inside interpolation holes count only in bodies MIR
 lowers as code (`v4_mir_interp_expression_like`). Once a module is joined, an alias that spells one of its
 tasks is a duplicate definition, as with an explicit `use std::m`. A strict
 file still gets `unknown task: std_abs`.
-Evidence: `examples/std_prelude_native.fk` (math, convert and version, an
+Evidence: `examples/std_prelude_native.fk` (math, convert, version and string, an
 own `std_min`), `examples/std_prelude_imports/` (an alias, a helper's
 private task, an explicit selection next to the prelude, a call in an
 interpolation hole), `examples/std_prelude_holes.fk` (a module joined from
 a hole alone, a tab before `(`, a `{value: ...}` body that MIR keeps as
 text and so joins nothing) and the strict refusal `tier4_std_prelude_strict` in
 `check_v4_native_parity_blockers`; `tests/suite/07_math_stdlib` passes the
-parity runner. `std::string` (byte escapes) and `std::json` still stop in
-MIR, so prelude calls into them fail until their rows land.
+parity runner, and `string_reverse` comes through std::string the same way.
+`std::json` still stops in MIR, so prelude calls into it fail until its row
+lands.
 
 ## Post-Bootstrap Sequencing
 
