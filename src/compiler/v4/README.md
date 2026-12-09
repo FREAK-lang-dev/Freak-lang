@@ -1823,9 +1823,23 @@ V3.5 itself refuses `a + b` on two `Vector2` values imported from std (the
 `impl Add` lives in std/math3d.fk; `operator '+' does not accept Vector2 and
 Vector2`), so the example calls `a.add(b)`.
 
-There is no std prelude: V3.5's CLI pastes the `always` modules into every
-build, so `say std_abs(-5)` works there without `use`; in V4 it is
-`unknown task: std_abs` until the program imports it.
+Std prelude: V3.5's CLI pastes the `always` modules into every build, so
+`say std_abs(0 - 5)` works there without `use`. V4 keeps that for a
+bootstrap root mode entry only (TeRiRi's decision, 2026-12-09; strict files
+stay explicit like bible 17.4's imports). After discovery, the module graph
+collects the names the entry calls (`name(`, not a member or path segment)
+that no discovered module declares, and joins each `always` module whose
+file declares one of them (`task name(` at a line start), in `std.toml`
+order. The entry then sees that module whole, as a `use std::m` would
+(`v4_module_prelude_add` / `v4_module_prelude_imports` in freak_session,
+consulted by resolve's import checks). A task the entry declares is never a
+candidate, so the program's own name wins; modules the script does not call
+are not joined. A strict file still gets `unknown task: std_abs`.
+Evidence: `examples/std_prelude_native.fk` (math, convert and version, an
+own `std_min`) and the strict refusal `tier4_std_prelude_strict` in
+`check_v4_native_parity_blockers`; `tests/suite/07_math_stdlib` passes the
+parity runner. `std::string` (byte escapes) and `std::json` still stop in
+MIR, so prelude calls into them fail until their rows land.
 
 ## Post-Bootstrap Sequencing
 
