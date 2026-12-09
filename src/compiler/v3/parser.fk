@@ -457,6 +457,12 @@ task parse_primary() -> int {
     if ttype == TOK_NUM {
         advance_tok()
         if tval.contains(".") { give back alloc_expr_at(EXPR_FLOAT, tval, "", "", expr_file, expr_line) }
+        if tval.starts_with("-") {
+            -- A 0x/0b bit pattern with the top bit set (lexer, #466): one
+            -- primary that negates its magnitude, like a parenthesized -N.
+            pilot magnitude = alloc_expr_at(EXPR_INT, tval.substring(1, tval.length() - 1), "", "", expr_file, expr_line)
+            give back alloc_expr_at(EXPR_UNARYOP, "-", word_from_int(magnitude), "", expr_file, expr_line)
+        }
         give back alloc_expr_at(EXPR_INT, parser_decimal_integer(tval), "", "", expr_file, expr_line)
     }
     if ttype == TOK_STR {
