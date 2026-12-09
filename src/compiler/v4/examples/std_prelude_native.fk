@@ -4,7 +4,7 @@
 -- no `use`. V4 joins such a module on demand: the entry calls a name it
 -- neither declares nor imports, and an `always` module declares it, so the
 -- module graph joins that module and the entry sees it whole. Only the
--- modules the script calls join (math, convert and version here). The
+-- modules the script calls join (math, convert, version and string here). The
 -- script's own std_min wins over std::math's. Strict files still write
 -- `use std::...` (a strict call to std_abs stays an unknown task).
 
@@ -20,3 +20,4 @@ say std_pow(2, 10)
 say int_to_hex(255)
 say bool_to_word(true)
 say ver_compare(ver_parse("1.2.0"), ver_parse("1.10.0"))
+say string_reverse("prelude")
