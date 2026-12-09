@@ -15,6 +15,14 @@ def manifest() -> dict:
     return json.loads(run_parity.MANIFEST.read_text(encoding="utf-8"))
 
 
+def with_listed_failure(document: dict) -> str:
+    """List one valid failure, so manifest tests don't depend on the live
+    manifest listing any (every lane can be green)."""
+    ident = "suite/01_hello"
+    document["expected_failures"][ident] = {"lane": "std", "row": "a row", "kind": "k"}
+    return ident
+
+
 def programs_with(document: dict) -> dict[str, run_parity.Program]:
     loaded = run_parity.load_manifest(run_parity.discover_corpora(), document)
     return {p.ident: p for p in loaded}
@@ -48,14 +56,14 @@ class ManifestTests(unittest.TestCase):
 
     def test_lane_is_a_closed_set(self):
         document = manifest()
-        ident = next(iter(document["expected_failures"]))
+        ident = with_listed_failure(document)
         document["expected_failures"][ident]["lane"] = "someone"
         with self.assertRaises(run_parity.ManifestError):
             programs_with(document)
 
     def test_entry_needs_row_lane_and_kind(self):
         document = manifest()
-        ident = next(iter(document["expected_failures"]))
+        ident = with_listed_failure(document)
         del document["expected_failures"][ident]["kind"]
         with self.assertRaises(run_parity.ManifestError):
             programs_with(document)
