@@ -21351,6 +21351,7 @@ NATIVE_STD_PROGRAMS = (
         'replace a+b+c bcd\n'
         'index 2 5 4 -1\n'
         'strip body body\n'
+        'big 100000\n'
     ), 0),
     # The first failing assertion names itself and exits with status 1.
     ("std_test_native.fk", ("test.fk",), (
