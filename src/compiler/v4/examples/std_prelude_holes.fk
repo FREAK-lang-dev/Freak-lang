@@ -1,0 +1,8 @@
+-- V3.5's std prelude from interpolation holes alone, in bootstrap root mode
+-- (build_v4.py --bootstrap-root). The entry calls int_to_hex only inside a
+-- hole, with a tab before `(` that MIR's expression lexer reads as trivia,
+-- so std::convert joins from the hole by itself. The prelude reads holes the
+-- way MIR lowers them: `{value: ...}` is text, not code, so it joins nothing.
+
+say "hex {int_to_hex	(255)}"
+say "{value: std_abs(1)} stays text"
