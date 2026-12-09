@@ -21342,6 +21342,8 @@ NATIVE_STD_PROGRAMS = (
         'mkdir relative yes\n'
         'read relative [Sumika Kagami]\n'
         'remove relative yes\n'
+        'read checked [Sumika Kagami]\n'
+        'absent refused yes\n'
         'rmdir inner yes\n'
         'remove note yes\n'
         'rmdir root yes\n'
