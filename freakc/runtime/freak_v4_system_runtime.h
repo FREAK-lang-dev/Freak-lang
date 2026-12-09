@@ -70,6 +70,36 @@ int64_t freak_v4_process_executable_path(void);
 int64_t freak_v4_process_stdout_is_terminal(void);
 int64_t freak_v4_process_platform_is_windows(void);
 
+/* V3.5's shell-free command tickets (freak_runtime.h has the contract):
+   word arguments are lent, error/stdout/stderr give back fresh owners and
+   stdout_bytes/stderr_bytes fresh ByteBuffers; the inherit variants flush
+   standard output and error first. Native targets only. */
+int64_t freak_v4_process_command_new(int64_t executable);
+void freak_v4_process_command_arg(int64_t ticket, int64_t argument);
+void freak_v4_process_command_cwd(int64_t ticket, int64_t directory);
+void freak_v4_process_command_env(int64_t ticket, int64_t name, int64_t value);
+void freak_v4_process_command_unset_env(int64_t ticket, int64_t name);
+int64_t freak_v4_process_command_spawn(int64_t ticket, int64_t timeout_ms, int64_t stdout_limit, int64_t stderr_limit);
+int64_t freak_v4_process_command_run(int64_t ticket, int64_t timeout_ms, int64_t stdout_limit, int64_t stderr_limit);
+int64_t freak_v4_process_command_spawn_inherit(int64_t ticket, int64_t timeout_ms);
+int64_t freak_v4_process_command_run_inherit(int64_t ticket, int64_t timeout_ms);
+int64_t freak_v4_process_command_wait(int64_t ticket);
+int64_t freak_v4_process_command_poll(int64_t ticket);
+void freak_v4_process_command_terminate(int64_t ticket);
+int64_t freak_v4_process_command_status(int64_t ticket);
+int64_t freak_v4_process_command_exit_code(int64_t ticket);
+int64_t freak_v4_process_command_signal(int64_t ticket);
+int64_t freak_v4_process_command_error(int64_t ticket);
+int64_t freak_v4_process_command_stdout(int64_t ticket);
+int64_t freak_v4_process_command_stderr(int64_t ticket);
+int64_t freak_v4_process_command_stdout_bytes(int64_t ticket);
+int64_t freak_v4_process_command_stderr_bytes(int64_t ticket);
+void freak_v4_process_command_release(int64_t ticket);
+void freak_v4_process_command_stdin_pipe(int64_t ticket);
+int64_t freak_v4_process_command_write(int64_t ticket, int64_t text);
+int64_t freak_v4_process_command_stdin_pending(int64_t ticket);
+void freak_v4_process_command_close_stdin(int64_t ticket);
+
 /* V3.5's word_builder:: builtins over V3.5's generation-checked builder
    table (freak_runtime.c): append borrows a live owned word, finish consumes
    the builder and gives back a fresh owned word; a stale handle, a bad

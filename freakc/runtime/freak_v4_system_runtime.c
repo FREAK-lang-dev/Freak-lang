@@ -449,6 +449,65 @@ int64_t freak_v4_process_executable_path(void) {
 int64_t freak_v4_process_stdout_is_terminal(void) { return freak_process_stdout_is_terminal() ? 1 : 0; }
 int64_t freak_v4_process_platform_is_windows(void) { return freak_process_platform_is_windows() ? 1 : 0; }
 
+/* V3.5's command tickets: the generation-checked table in freak_runtime.c,
+   whose checks end the program with V3.5's messages on a stale ticket. */
+int64_t freak_v4_process_command_new(int64_t executable) {
+    return freak_process_command_new(freak_llvm_word_view(executable));
+}
+void freak_v4_process_command_arg(int64_t ticket, int64_t argument) {
+    freak_process_command_arg(ticket, freak_llvm_word_view(argument));
+}
+void freak_v4_process_command_cwd(int64_t ticket, int64_t directory) {
+    freak_process_command_cwd(ticket, freak_llvm_word_view(directory));
+}
+void freak_v4_process_command_env(int64_t ticket, int64_t name, int64_t value) {
+    freak_process_command_env(ticket, freak_llvm_word_view(name), freak_llvm_word_view(value));
+}
+void freak_v4_process_command_unset_env(int64_t ticket, int64_t name) {
+    freak_process_command_unset_env(ticket, freak_llvm_word_view(name));
+}
+int64_t freak_v4_process_command_spawn(int64_t ticket, int64_t timeout_ms, int64_t stdout_limit, int64_t stderr_limit) {
+    return freak_process_command_spawn(ticket, timeout_ms, stdout_limit, stderr_limit);
+}
+int64_t freak_v4_process_command_run(int64_t ticket, int64_t timeout_ms, int64_t stdout_limit, int64_t stderr_limit) {
+    return freak_process_command_run(ticket, timeout_ms, stdout_limit, stderr_limit);
+}
+/* Inherited children write to the same handles: flush what we printed. */
+int64_t freak_v4_process_command_spawn_inherit(int64_t ticket, int64_t timeout_ms) {
+    fflush(stdout);
+    fflush(stderr);
+    return freak_process_command_spawn_inherit(ticket, timeout_ms);
+}
+int64_t freak_v4_process_command_run_inherit(int64_t ticket, int64_t timeout_ms) {
+    fflush(stdout);
+    fflush(stderr);
+    return freak_process_command_run_inherit(ticket, timeout_ms);
+}
+int64_t freak_v4_process_command_wait(int64_t ticket) { return freak_process_command_wait(ticket); }
+int64_t freak_v4_process_command_poll(int64_t ticket) { return freak_process_command_poll(ticket); }
+void freak_v4_process_command_terminate(int64_t ticket) { freak_process_command_terminate(ticket); }
+int64_t freak_v4_process_command_status(int64_t ticket) { return freak_process_command_status(ticket); }
+int64_t freak_v4_process_command_exit_code(int64_t ticket) { return freak_process_command_exit_code(ticket); }
+int64_t freak_v4_process_command_signal(int64_t ticket) { return freak_process_command_signal(ticket); }
+int64_t freak_v4_process_command_error(int64_t ticket) {
+    return freak_v4_system_adopt_v35_word(freak_process_command_error(ticket));
+}
+int64_t freak_v4_process_command_stdout(int64_t ticket) {
+    return freak_v4_system_adopt_v35_word(freak_process_command_stdout(ticket));
+}
+int64_t freak_v4_process_command_stderr(int64_t ticket) {
+    return freak_v4_system_adopt_v35_word(freak_process_command_stderr(ticket));
+}
+int64_t freak_v4_process_command_stdout_bytes(int64_t ticket) { return freak_process_command_stdout_bytes(ticket); }
+int64_t freak_v4_process_command_stderr_bytes(int64_t ticket) { return freak_process_command_stderr_bytes(ticket); }
+void freak_v4_process_command_release(int64_t ticket) { freak_process_command_release(ticket); }
+void freak_v4_process_command_stdin_pipe(int64_t ticket) { freak_process_command_stdin_pipe(ticket); }
+int64_t freak_v4_process_command_write(int64_t ticket, int64_t text) {
+    return freak_process_command_write(ticket, freak_llvm_word_view(text));
+}
+int64_t freak_v4_process_command_stdin_pending(int64_t ticket) { return freak_process_command_stdin_pending(ticket); }
+void freak_v4_process_command_close_stdin(int64_t ticket) { freak_process_command_close_stdin(ticket); }
+
 int64_t freak_v4_word_builder_new(void) { return freak_word_builder_new(); }
 int64_t freak_v4_word_builder_with_capacity(int64_t capacity) { return freak_word_builder_with_capacity(capacity); }
 void freak_v4_word_builder_reserve(int64_t builder, int64_t capacity) { freak_word_builder_reserve(builder, capacity); }
