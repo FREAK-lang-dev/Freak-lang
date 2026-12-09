@@ -97,6 +97,8 @@ EXPECTED = {
     "std_command_native.fk": "ready 0\nrun 2\nstatus 2 exit 5 signal 0\nstdout [child env [Sumika] cleared []]\nstderr [child complains]\nstderr bytes yes\nerror []\nspawn 1\nwrite 0\nwait 2 pending yes\nechoed [echo [Kasumi]]\nmissing 3 error yes\nbefore inherit\nchild env [] cleared [Haruka]\ninherit 2\npolled 2\n",
     # fs result words, entries and sha256 owners; lent paths and names.
     "std_fs_checked_native.fk": "mkdir yes\nwrite yes\nappend yes\nexclusive yes\nexclusive again no error yes\nread [Sumika Kagami]\nbytes 13\nsha256 23882c1144eb4e290267a739b36b0f937c023d00c30a016f8219a3b7787efb2d\nstat kind 1 size 13 modified yes\ndir kind 2\nabsent ok no missing yes\nrename yes\nlisted 2 yes\ncanonical yes\nopen dir yes\nmkdir relative yes\nread relative [Sumika Kagami]\nremove relative yes\nread checked [Sumika Kagami]\nabsent refused yes\nrmdir inner yes\nremove note yes\nrmdir root yes\ngone yes\n",
+    # Received words are owners; hosts and sent words are lent.
+    "std_tcp_native.fk": "listen status 0\nport chosen yes\nconnected 0 0\nsent 8\nreceived [Valkyrie]\npartial yes\nanswer 2 [ck]\nafter close 0 eof yes\nlegacy sent 6\nlegacy heard [Takeru] 6\nlegacy recv [Meiya]\nlegacy rest []\n",
 }
 # V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
 BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk", "owned_roots_native.fk"}
