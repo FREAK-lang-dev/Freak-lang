@@ -48,6 +48,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -269,6 +270,8 @@ class Runner:
         self.timeout = timeout
         self.keep = keep
         self.objects: list[Path] = []
+        self.tls_objects: list[Path] = []
+        self.tls_lock = threading.Lock()  # --jobs runs judge() on threads
         self.link_args: tuple[str, ...] = ()
 
     def prepare_runtime(self) -> None:
@@ -277,19 +280,35 @@ class Runner:
         sys.path.insert(0, str(ROOT))
         import check_v4
         from freakc.v4_native_runtime import SOURCE_NAMES
+        self.objects = self.runtime_objects(SOURCE_NAMES)
+        self.link_args = tuple(check_v4.runtime_platform_final_link_args())
+
+    def runtime_objects(self, names: tuple[str, ...]) -> list[Path]:
         out_dir = WORK_ROOT / "runtime"
         out_dir.mkdir(parents=True, exist_ok=True)
         # Runtime sources include headers and *.inc implementations, so a cached
         # object is stale when anything under the runtime tree is newer than it.
         newest_input = runtime_tree_mtime(RUNTIME_ROOT)
-        for name in SOURCE_NAMES:
+        objects = []
+        for name in names:
             obj = out_dir / (Path(name).stem + ".o")
             source = RUNTIME_ROOT / name
             if object_is_stale(obj, newest_input):
                 subprocess.run([self.clang, "-w", LINK_OPT, "-c", str(source), f"-I{RUNTIME_ROOT}",
                                 "-o", str(obj)], check=True)
-            self.objects.append(obj)
-        self.link_args = tuple(check_v4.runtime_platform_final_link_args())
+            objects.append(obj)
+        return objects
+
+    def link_objects(self, module: str) -> list[Path]:
+        """The runtime objects a module links: std::tls programs also take the
+        TLS units (compiled on first use), as build_v4.native_link_command does."""
+        from freakc.v4_native_runtime import TLS_SOURCE_NAMES, module_needs_tls
+        if not module_needs_tls(module):
+            return self.objects
+        with self.tls_lock:
+            if not self.tls_objects:
+                self.tls_objects = self.runtime_objects(TLS_SOURCE_NAMES)
+        return [*self.objects, *self.tls_objects]
 
     def compile(self, program: Program) -> run_safety.Compiled:
         command = [str(self.compiler), str(program.path.resolve()), self.target]
@@ -318,7 +337,8 @@ class Runner:
         exe = work / (f"{stem}.exe" if sys.platform == "win32" else stem)
         ll.write_text(compiled.module, encoding="utf-8")
         exe.unlink(missing_ok=True)
-        linked = subprocess.run([self.clang, "-w", LINK_OPT, str(ll), *map(str, self.objects),
+        linked = subprocess.run([self.clang, "-w", LINK_OPT, str(ll),
+                                 *map(str, self.link_objects(compiled.module)),
                                  "-o", str(exe), *self.link_args],
                                 capture_output=True, text=True, timeout=self.timeout)
         if linked.returncode != 0:
