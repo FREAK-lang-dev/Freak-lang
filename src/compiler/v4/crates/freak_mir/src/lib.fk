@@ -5737,7 +5737,10 @@ task v4_mir_local_reference_is_exact(mir: int, body: int, value: int) -> bool {
 task v4_mir_system_intrinsic_origin_is_available(ty: int, kind: word, span: word) -> bool {
     pilot name = v4_ty_system_intrinsic_public_name(kind)
     if name == "" or span == (V4_NO_SPAN) or not v4_mir_span_fact_is_valid(span) or v4_span_file(span) != word_from_int(v4_ty_file_id(ty)) { give back false }
-    give back v4_ty_system_intrinsic_named_kind(ty, name) == kind
+    if v4_ty_system_intrinsic_named_kind(ty, name) == kind { give back true }
+    -- MIR Build lowers V3.5's fs::read_checked as fs_read while that
+    -- spelling is unshadowed, even when the file declares its own fs::read.
+    give back kind == "fs_read" and v4_ty_system_name_unshadowed(ty, "fs", "fs::read_checked")
 }
 
 task v4_mir_system_intrinsic_name_is_shadow(kind: word, binding_name: word) -> bool {
