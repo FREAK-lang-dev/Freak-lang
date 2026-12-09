@@ -21354,6 +21354,10 @@ NATIVE_STD_PROGRAMS = (
         'rmdir root yes\n'
         'gone yes\n'
     ), 0),
+    # A declared task fs::read_checked shadows the builtin spelling.
+    ("std_fs_shadow_native.fk", (), (
+        'shadowed 7\n'
+    ), 0),
     # V3.5's TCP calls over loopback: managed handles and the bare legacy calls.
     ("std_tcp_native.fk", (), (
         'listen status 0\n'
