@@ -16,11 +16,5 @@
     "suite/test_maybe": "V3.5 rejects the 'check empty { ... }' maybe form (unclosed check result block); Python-bootstrap-only syntax",
     "suite/test_pipe": "V3.5 rejects 'say \"...\" + val' with an int operand (operator '+' does not accept word and int); Python-bootstrap-only coercion"
   },
-  "expected_failures": {
-    "suite/13_tls": {
-      "lane": "std",
-      "row": "**M** `std::tls`",
-      "kind": "link failed"
-    }
-  }
+  "expected_failures": {}
 }
