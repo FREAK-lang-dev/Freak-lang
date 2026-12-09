@@ -1746,7 +1746,15 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   `socket_close` handles from V3.5's generation-checked socket table. TY
   types them from the same kind of table as the file system calls
   (`v4_ty_tcp_signature`); hosts and sent words are lent, received words
-  are fresh owners. Native targets only (`std_tcp_native` is pinned in
+  are fresh owners. V4 restriction: V3.5's legacy receives answer raw
+  bytes, but a V4 word holds UTF-8 only and TCP can split a scalar, so
+  `tcp::recv` / `recv_all` keep an incomplete scalar that ends a receive
+  (at most 3 bytes) for the next receive on that socket (`tcp::close`
+  drops it). A receive that would answer nothing but held bytes receives
+  again, so a word may run up to 3 bytes over `max`; bytes that can never
+  be UTF-8, and a scalar cut off by the end of the stream, read as U+FFFD.
+  Binary data goes through the managed `socket_*` calls and ByteBuffer.
+  Native targets only (`std_tcp_native` is pinned in
   `tests/v4_wasm_parity.py`).
 - V3.5's shell-free command tickets (MIR 196 to 220;
   `examples/std_command_native.fk`, which runs itself as the child):
