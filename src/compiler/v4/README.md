@@ -1634,9 +1634,9 @@ Native today, with V3.5's exact output (`check_v4_native_std`):
 (`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`),
 `std::algorithm` (`examples/std_algorithm_native.fk`) and V3.5's system
 builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
-`examples/std_command_native.fk`).
+`examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`).
 They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
-220):
+276):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
@@ -1708,8 +1708,26 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   owners; `exec`, `exec_capture` and `input` flush standard output and
   error first, so a child's output follows what the program printed.
   Native targets only (`std_shell_native` is pinned in
-  `tests/v4_wasm_parity.py`). `fs::canonical_path` and the
-  `fs::*_checked` / ticket families are still refused by name.
+  `tests/v4_wasm_parity.py`).
+- V3.5's checked file system surface (MIR 221 to 276;
+  `examples/std_fs_checked_native.fk`): the `fs::*_checked` calls
+  (`write_checked`, `append_checked`, `rename_checked`, `mkdir_checked`,
+  `rmdir_checked`, `stat_checked`, `list_dir_checked`, ...),
+  `fs::exclusive_create`, `fs::temp_dir`, `fs::canonical_path`, the
+  `fs::*_ticket` reads and directory tickets with their relative
+  (openat-style) calls, the `fs::result_*` readers (`ok`, `word`, `error`,
+  `bytes`, `kind`, `size`, `mode`, `modified_ms`, `changed_ms`,
+  `executable`, `count`, `entry`, `completed`, `missing`, `release`) and
+  `fs::sha256_bytes`. TY types them from one table of V3.5's checker rows
+  (`v4_ty_fs_ticket_signature`): result handles and tickets are ints into
+  V3.5's generation-checked tables in `freak_runtime.c`, so reading an
+  unsuccessful result or a released handle ends the program with V3.5's
+  message; words are lent in, `result_word`, `result_error`,
+  `result_entry` and `sha256_bytes` give back fresh owners and
+  `result_bytes` a fresh ByteBuffer. Native targets only
+  (`std_fs_checked_native` is pinned in `tests/v4_wasm_parity.py`).
+  `fs::read_checked` (V3.5's `CheckedReadResult`) is not among them: V4's
+  `fs::read` already gives back `result<word, word>`.
 - V3.5's shell-free command tickets (MIR 196 to 220;
   `examples/std_command_native.fk`, which runs itself as the child):
   `process::command_new(executable)`, `command_arg(c, w)`,
