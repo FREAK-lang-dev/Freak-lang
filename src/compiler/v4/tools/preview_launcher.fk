@@ -181,12 +181,31 @@ task preview_capture(command: int, stage: word, timeout_ms: int, limit: int) -> 
     give back text
 }
 
+-- The standard library `use std::m` reads, as V3's cli_find_std_dir and
+-- build_v4.std_root find it: an explicit FREAK_HOME's std/, else the std/ of
+-- the install this bundle sits in (<home>/v4 beside <home>/std). "" when
+-- neither has a std.toml; the engine then knows only std::mem and std::ffi.
+task preview_std_root() -> word {
+    pilot home = process::env("FREAK_HOME")
+    if home != "" {
+        pilot explicit = preview_join(home, "std")
+        if fs::exists(preview_join(explicit, "std.toml")) { give back explicit }
+    }
+    pilot install = preview_parent(preview_home)
+    if install == "" { give back "" }
+    pilot beside = preview_join(install, "std")
+    if fs::exists(preview_join(beside, "std.toml")) { give back beside }
+    give back ""
+}
+
 task preview_module(source: word) -> word {
     pilot command = process::command_new(preview_engine)
     process::command_arg(command, source)
     process::command_arg(command, preview_selected_target)
     process::command_arg(command, "abort")
     if preview_root_mode != "" { process::command_arg(command, preview_root_mode) }
+    pilot std_root = preview_std_root()
+    if std_root != "" { process::command_arg(command, "std=" + std_root) }
     pilot output = preview_capture(command, "V4 frontend/codegen", 120000, 33554432)
     if preview_error != "" { give back "" }
     pilot module = preview_protocol_module(output)
