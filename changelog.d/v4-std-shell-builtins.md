@@ -11,3 +11,5 @@ and the checked file system calls (`fs::*_checked`, `fs::*_ticket`,
 `fs::read_checked`) and the TCP calls (`tcp::socket_*` and the legacy
 `tcp::connect` / `send` / `recv`), with V3.5's results. V4 flushes what the program printed before it runs a
 shell command, so the command's output always comes after it.
+`fs::read_checked` needs the built-in `fs::read`: a file that declares or
+imports its own `fs::read` gets a named error and must rename it.
