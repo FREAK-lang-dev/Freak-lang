@@ -419,6 +419,36 @@ void freak_v4_fs_append(int64_t path, int64_t content) {
 int64_t freak_v4_fs_exists(int64_t path) { return freak_fs_exists(freak_llvm_word_view(path)) ? 1 : 0; }
 int64_t freak_v4_fs_delete(int64_t path) { return freak_fs_delete(freak_llvm_word_view(path)) ? 1 : 0; }
 
+/* V3.5's directory and shell builtins. Word arguments are live V4 words,
+   which keep a NUL after their bytes like V3.5's, so the shell and the
+   directory calls see the same C string V3.5's LLVM wrappers pass. */
+int64_t freak_v4_fs_list_dir(int64_t path) {
+    return freak_v4_system_adopt_v35_word(freak_fs_list_dir(freak_llvm_word_view(path)));
+}
+void freak_v4_fs_make_dir(int64_t path) { freak_fs_make_dir(freak_llvm_word_view(path)); }
+int64_t freak_v4_process_exec(int64_t command) {
+    fflush(stdout);
+    fflush(stderr);
+    return freak_process_exec(freak_llvm_word_view(command));
+}
+int64_t freak_v4_process_exec_capture(int64_t command) {
+    fflush(stdout);
+    fflush(stderr);
+    return freak_v4_system_adopt_v35_word(freak_process_exec_capture(freak_llvm_word_view(command)));
+}
+void freak_v4_process_set_env(int64_t name, int64_t value) {
+    freak_process_set_env(freak_llvm_word_view(name), freak_llvm_word_view(value));
+}
+int64_t freak_v4_process_input(void) {
+    fflush(stdout);
+    return freak_v4_system_adopt_v35_word(freak_process_input());
+}
+int64_t freak_v4_process_executable_path(void) {
+    return freak_v4_system_adopt_v35_word(freak_process_executable_path());
+}
+int64_t freak_v4_process_stdout_is_terminal(void) { return freak_process_stdout_is_terminal() ? 1 : 0; }
+int64_t freak_v4_process_platform_is_windows(void) { return freak_process_platform_is_windows() ? 1 : 0; }
+
 int64_t freak_v4_word_builder_new(void) { return freak_word_builder_new(); }
 int64_t freak_v4_word_builder_with_capacity(int64_t capacity) { return freak_word_builder_with_capacity(capacity); }
 void freak_v4_word_builder_reserve(int64_t builder, int64_t capacity) { freak_word_builder_reserve(builder, capacity); }
