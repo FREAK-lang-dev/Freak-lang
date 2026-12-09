@@ -10,6 +10,9 @@
 -- 3. An explicit `use std::math::{std_max}` does not stop std_gcd, which
 --    the entry calls inside an interpolation hole, from coming through the
 --    prelude too.
+-- 4. `{value: bool_to_word(true)}` is text to MIR (a colon that is not
+--    `::`), so it joins nothing: were std::convert joined, the alias in 1.
+--    would be a duplicate definition.
 use helper::{f as int_to_hex, other}
 use std::math::{std_max}
 
@@ -17,4 +20,5 @@ say int_to_hex(0 - 3)
 say std_abs(0 - 5)
 say std_max(2, 9)
 say "gcd {std_gcd(4, 6)} and \{literal(1)\}"
+say "{value: bool_to_word(true)} stays text"
 say other()
