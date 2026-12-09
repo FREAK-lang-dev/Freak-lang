@@ -9,13 +9,15 @@
 --
 -- Each appends its result to `out` and gives back true, or false (with
 -- nothing appended) for a bad argument or a buffer whose status isn't 0.
--- For random bytes see std::random. Ciphers, signatures and constant-time
--- comparison are V4.
+-- crypto_wipe zeroes a buffer that held a secret, in a way the compiler
+-- can't drop. For random bytes see std::random. Ciphers, signatures and
+-- constant-time comparison are V4.
 -- ===================================================================
 
 extern task freak_crypto_sha256(data: ByteBuffer, out: ByteBuffer) -> int
 extern task freak_crypto_hmac_sha256(key: ByteBuffer, message: ByteBuffer, out: ByteBuffer) -> int
 extern task freak_crypto_pbkdf2_sha256(password: ByteBuffer, salt: ByteBuffer, rounds: int, length: int, out: ByteBuffer) -> int
+extern task freak_crypto_wipe(buffer: ByteBuffer) -> int
 
 -- The 32-byte SHA-256 digest of every byte in `data`.
 task crypto_sha256(data: ByteBuffer, out: ByteBuffer) -> bool {
@@ -31,4 +33,14 @@ task crypto_hmac_sha256(key: ByteBuffer, message: ByteBuffer, out: ByteBuffer) -
 -- iterations (1 to 100,000,000).
 task crypto_pbkdf2_sha256(password: ByteBuffer, salt: ByteBuffer, rounds: int, length: int, out: ByteBuffer) -> bool {
     give back freak_crypto_pbkdf2_sha256(password, salt, rounds, length, out) == 1
+}
+
+-- Zero every byte `buffer` holds (its whole capacity, not only its length)
+-- and empty it, so a key or password doesn't outlive its use in memory. The
+-- stores can't be optimized away, even right before release(). A buffer in a
+-- failed state is wiped too (its status is kept). Bytes left behind when a
+-- buffer grew are out of reach: give secret buffers their full size up front
+-- with ByteBuffer::with_capacity. Always true.
+task crypto_wipe(buffer: ByteBuffer) -> bool {
+    give back freak_crypto_wipe(buffer) == 1
 }
