@@ -201,8 +201,6 @@ BYTE_BUFFER_METHOD_SIGNATURES: Dict[str, BuiltinSignature] = {
     "write_int_be": BuiltinSignature("freak_byte_buffer_write_int_be", (T_INT,), T_VOID),
     "write_word": BuiltinSignature("freak_byte_buffer_write_word", (T_WORD,), T_VOID),
     "read_byte": BuiltinSignature("freak_byte_buffer_read_byte", (), T_INT),
-    "byte_at": BuiltinSignature("freak_byte_buffer_byte_at", (T_INT,), T_INT),
-    "set_byte": BuiltinSignature("freak_byte_buffer_set_byte", (T_INT, T_INT), T_VOID),
     "read_int": BuiltinSignature("freak_byte_buffer_read_int", (), T_INT),
     "read_int_be": BuiltinSignature("freak_byte_buffer_read_int_be", (), T_INT),
     "read_word": BuiltinSignature(
