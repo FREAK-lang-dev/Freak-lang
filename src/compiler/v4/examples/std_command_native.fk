@@ -11,8 +11,11 @@ task yn(b: bool) -> word {
 }
 
 task child() -> int {
-    say "child env [" + process::env("FREAK_V4_COMMAND_PROBE") + "] cleared [" + process::env("FREAK_V4_COMMAND_GONE") + "]"
-    io::write_err("child complains\n")
+    pilot probe = process::env("FREAK_V4_COMMAND_PROBE")
+    say "child env [" + probe + "] cleared [" + process::env("FREAK_V4_COMMAND_GONE") + "]"
+    -- Only the captured child complains: an inherited one would write to
+    -- the parent's own standard error, which the checks keep empty.
+    if probe != "" { io::write_err("child complains\n") }
     give back 5
 }
 
