@@ -1,0 +1,82 @@
+-- Tier 4 standard library through V4: V3.5's checked file system surface
+-- (fs::*_checked, fs::*_ticket, fs::result_*, fs::sha256_bytes), no
+-- `use`, as in V3.5. Each call answers a result handle that the program
+-- reads and releases; directory tickets carry the relative calls. Output
+-- is platform independent: only counts, kinds and the files this program
+-- writes are printed. Run by check_v4_native_std.
+
+task yn(b: bool) -> word {
+    if b { give back "yes" }
+    give back "no"
+}
+
+-- Report a status-only result (mkdir, write, remove ...) and release it.
+task done_ok(label: word, handle: int) -> void {
+    say label + " " + yn(fs::result_ok(handle))
+    fs::result_release(handle)
+}
+
+task main() -> int {
+    pilot root = "v4_std_fs_checked_probe"
+    done_ok("mkdir", fs::mkdir_checked(root))
+    pilot note = root + "/note.txt"
+    done_ok("write", fs::write_checked(note, "Sumika"))
+    done_ok("append", fs::append_checked(note, " Kagami"))
+    done_ok("exclusive", fs::exclusive_create(root + "/fresh.txt", "new"))
+    pilot again = fs::exclusive_create(root + "/fresh.txt", "again")
+    say "exclusive again " + yn(fs::result_ok(again)) + " error " + yn(fs::result_error(again) != "")
+    fs::result_release(again)
+
+    pilot read = fs::read_ticket(note)
+    say "read [" + fs::result_word(read) + "]"
+    fs::result_release(read)
+    pilot bytes_read = fs::read_bytes_ticket(note)
+    pilot bytes = fs::result_bytes(bytes_read)
+    say "bytes " + word_from_int(bytes.length())
+    say "sha256 " + fs::sha256_bytes(bytes)
+    bytes.release()
+    fs::result_release(bytes_read)
+
+    pilot stat = fs::stat_checked(note)
+    say "stat kind " + word_from_int(fs::result_kind(stat)) + " size " + word_from_int(fs::result_size(stat)) + " modified " + yn(fs::result_modified_ms(stat) > 1700000000000)
+    fs::result_release(stat)
+    pilot dir_stat = fs::stat_checked(root)
+    say "dir kind " + word_from_int(fs::result_kind(dir_stat))
+    fs::result_release(dir_stat)
+    pilot missing = fs::stat_checked(root + "/absent")
+    say "absent ok " + yn(fs::result_ok(missing)) + " missing " + yn(fs::result_missing(missing))
+    fs::result_release(missing)
+
+    done_ok("rename", fs::rename_checked(root + "/fresh.txt", root + "/moved.txt"))
+    pilot listing = fs::list_dir_checked(root)
+    pilot count = fs::result_count(listing)
+    pilot mut names = ""
+    pilot mut at = 0
+    repeat until at >= count {
+        pilot name = fs::result_entry(listing, at)
+        if name == "moved.txt" or name == "note.txt" { names = names + "+" + name }
+        at += 1
+    }
+    pilot both: bool = names.contains("+moved.txt") and names.contains("+note.txt")
+    say "listed " + word_from_int(count) + " " + yn(both)
+    fs::result_release(listing)
+
+    pilot canonical = fs::canonical_path(note)
+    say "canonical " + yn(fs::result_word(canonical).ends_with("note.txt"))
+    fs::result_release(canonical)
+
+    pilot dir = fs::open_dir_ticket(root)
+    say "open dir " + yn(fs::result_ok(dir))
+    done_ok("mkdir relative", fs::mkdir_relative_checked(dir, "inner"))
+    pilot relative = fs::read_relative_ticket(dir, "note.txt")
+    say "read relative [" + fs::result_word(relative) + "]"
+    fs::result_release(relative)
+    done_ok("remove relative", fs::remove_relative_file_checked(dir, "moved.txt"))
+    fs::result_release(dir)
+
+    done_ok("rmdir inner", fs::rmdir_checked(root + "/inner"))
+    done_ok("remove note", fs::remove_checked(note))
+    done_ok("rmdir root", fs::rmdir_checked(root))
+    say "gone " + yn(not fs::exists(root))
+    give back 0
+}
