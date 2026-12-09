@@ -5939,6 +5939,62 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "process_command_write" { give back 218 }
     if kind == "process_command_stdin_pending" { give back 219 }
     if kind == "process_command_close_stdin" { give back 220 }
+    if kind == "fs_result_bytes" { give back 221 }
+    if kind == "fs_set_mode_relative_checked" { give back 222 }
+    if kind == "fs_rename_relative_new_checked" { give back 223 }
+    if kind == "fs_rename_relative_new_from_workspace_checked" { give back 224 }
+    if kind == "fs_rename_relative_new_into_workspace_checked" { give back 225 }
+    if kind == "fs_directory_identity_ticket" { give back 226 }
+    if kind == "fs_open_dir_ticket" { give back 227 }
+    if kind == "fs_read_bytes_limit_ticket" { give back 228 }
+    if kind == "fs_read_relative_ticket" { give back 229 }
+    if kind == "fs_read_source_relative_ticket" { give back 230 }
+    if kind == "fs_read_relative_bytes_ticket" { give back 231 }
+    if kind == "fs_read_relative_bytes_limit_ticket" { give back 232 }
+    if kind == "fs_write_relative_bytes_checked" { give back 233 }
+    if kind == "fs_remove_temp_dir_checked" { give back 234 }
+    if kind == "fs_publish_temp_dir_checked" { give back 235 }
+    if kind == "fs_result_completed" { give back 236 }
+    if kind == "fs_lock_dir_ticket" { give back 237 }
+    if kind == "fs_private_dir_checked" { give back 238 }
+    if kind == "fs_lock_dir_new_ticket" { give back 239 }
+    if kind == "fs_abort_new_lock_checked" { give back 240 }
+    if kind == "fs_temp_dir_ticket" { give back 241 }
+    if kind == "fs_remove_relative_file_checked" { give back 242 }
+    if kind == "fs_mkdir_relative_checked" { give back 243 }
+    if kind == "fs_open_relative_dir_ticket" { give back 244 }
+    if kind == "fs_list_dir_ticket" { give back 245 }
+    if kind == "fs_result_missing" { give back 246 }
+    if kind == "fs_directory_path_ticket" { give back 247 }
+    if kind == "fs_rename_new_checked" { give back 248 }
+    if kind == "fs_read_ticket" { give back 249 }
+    if kind == "fs_read_bytes_ticket" { give back 250 }
+    if kind == "fs_read_source_ticket" { give back 251 }
+    if kind == "fs_write_checked" { give back 252 }
+    if kind == "fs_write_bytes_checked" { give back 253 }
+    if kind == "fs_append_checked" { give back 254 }
+    if kind == "fs_rename_checked" { give back 255 }
+    if kind == "fs_mkdir_checked" { give back 256 }
+    if kind == "fs_remove_checked" { give back 257 }
+    if kind == "fs_rmdir_checked" { give back 258 }
+    if kind == "fs_exclusive_create" { give back 259 }
+    if kind == "fs_temp_dir" { give back 260 }
+    if kind == "fs_canonical_path" { give back 261 }
+    if kind == "fs_stat_checked" { give back 262 }
+    if kind == "fs_list_dir_checked" { give back 263 }
+    if kind == "fs_result_ok" { give back 264 }
+    if kind == "fs_result_word" { give back 265 }
+    if kind == "fs_result_error" { give back 266 }
+    if kind == "fs_result_kind" { give back 267 }
+    if kind == "fs_result_size" { give back 268 }
+    if kind == "fs_result_mode" { give back 269 }
+    if kind == "fs_result_modified_ms" { give back 270 }
+    if kind == "fs_result_changed_ms" { give back 271 }
+    if kind == "fs_result_executable" { give back 272 }
+    if kind == "fs_result_count" { give back 273 }
+    if kind == "fs_result_entry" { give back 274 }
+    if kind == "fs_result_release" { give back 275 }
+    if kind == "fs_sha256_bytes" { give back 276 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
