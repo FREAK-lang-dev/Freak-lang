@@ -21303,6 +21303,25 @@ NATIVE_STD_PROGRAMS = (
         'terminal no\n'
         'windows matches yes\n'
     ), 0),
+    # V3.5 command tickets; the program runs itself as the child.
+    ("std_command_native.fk", (), (
+        'ready 0\n'
+        'run 2\n'
+        'status 2 exit 5 signal 0\n'
+        'stdout [child env [Sumika] cleared []]\n'
+        'stderr [child complains]\n'
+        'stderr bytes yes\n'
+        'error []\n'
+        'spawn 1\n'
+        'write 0\n'
+        'wait 2 pending yes\n'
+        'echoed [echo [Kasumi]]\n'
+        'missing 3 error yes\n'
+        'before inherit\n'
+        'child env [] cleared [Haruka]\n'
+        'inherit 2\n'
+        'polled 2\n'
+    ), 0),
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
@@ -21320,6 +21339,10 @@ NATIVE_STD_REJECTED = (
      "word intrinsic argument count mismatch|process_set_env expects 2 arguments, got 1"),
     ("tier4_std_shell_command_type", "task main() -> int {\n    pilot status = process::exec(7)\n    give back 0\n}\n",
      "word intrinsic argument type mismatch|process_exec wants word, got int"),
+    ("tier4_std_command_arguments", "task main() -> int {\n    pilot c = process::command_new(\"x\")\n    pilot r = process::command_run(c, 1)\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|process_command_run expects 4 arguments, got 2"),
+    ("tier4_std_command_ticket_type", "task main() -> int {\n    process::command_arg(\"x\", \"y\")\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|process_command_arg wants int, got word"),
     ("tier4_std_math_unknown", "task main() -> int {\n    say math::cbrt(8.0)\n    give back 0\n}\n",
      "V3.5 system builtin is not native in V4 yet|math::cbrt has no V4 contract"),
     ("tier4_std_sleep_argument", "task main() -> int {\n    time::sleep(\"1\")\n    give back 0\n}\n",
