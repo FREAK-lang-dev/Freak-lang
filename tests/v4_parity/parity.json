@@ -18,9 +18,9 @@
   },
   "expected_failures": {
     "suite/13_tls": {
-      "lane": "no-row",
-      "row": "no row: std::tls through V4 (tcp:: socket builtins have no V4 contract)",
-      "kind": "mir: V3.5 system builtin is not native in V4 yet"
+      "lane": "std",
+      "row": "**M** `std::tls`",
+      "kind": "link failed"
     }
   }
 }
