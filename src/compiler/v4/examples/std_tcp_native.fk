@@ -11,6 +11,28 @@ task yn(b: bool) -> word {
     give back "no"
 }
 
+-- A receive answers once some bytes arrive, so a known-length message is
+-- read into a fresh buffer until it is complete, or until EOF or an error
+-- ends the stream; the buffer's length is the byte count.
+task receive_exactly(socket: int, want: int) -> ByteBuffer {
+    pilot buffer = ByteBuffer::new()
+    repeat until buffer.length() >= want {
+        if tcp::socket_receive(socket, buffer, want - buffer.length()) <= 0 { give back buffer }
+    }
+    give back buffer
+}
+
+-- The legacy word call, read the same way.
+task recv_exactly(socket: int, want: int) -> word {
+    pilot mut text = ""
+    repeat until text.length() >= want {
+        pilot part = tcp::recv(socket, want - text.length())
+        if part == "" { give back text }
+        text = text + part
+    }
+    give back text
+}
+
 task main() -> int {
     pilot listener = tcp::socket_listen("127.0.0.1", 0, 4)
     say "listen status " + word_from_int(tcp::socket_status(listener))
@@ -26,19 +48,13 @@ task main() -> int {
     pilot outgoing = ByteBuffer::new()
     outgoing.write_word("Valkyrie")
     say "sent " + word_from_int(tcp::socket_send_all(client, outgoing, 0, outgoing.length()))
-    pilot incoming = ByteBuffer::new()
-    pilot mut got_bytes = 0
-    repeat until got_bytes >= 8 {
-        pilot n = tcp::socket_receive(server, incoming, 64)
-        if n <= 0 { got_bytes = 8 } else { got_bytes += n }
-    }
+    pilot incoming = receive_exactly(server, 8)
     say "received [" + incoming.to_word() + "]"
     pilot reply = ByteBuffer::new()
     reply.write_word("ack")
     say "partial " + yn(tcp::socket_send(server, reply, 1, 2) == 2)
-    pilot answer = ByteBuffer::new()
-    pilot back = tcp::socket_receive(client, answer, 64)
-    say "answer " + word_from_int(back) + " [" + answer.to_word() + "]"
+    pilot answer = receive_exactly(client, 2)
+    say "answer " + word_from_int(answer.length()) + " [" + answer.to_word() + "]"
     tcp::socket_close(client)
     pilot rest = ByteBuffer::new()
     pilot after = tcp::socket_receive(server, rest, 64)
@@ -54,13 +70,12 @@ task main() -> int {
     pilot legacy_server = tcp::socket_accept(listener)
     tcp::socket_set_timeout(legacy_server, 5000, 5000)
     say "legacy sent " + word_from_int(tcp_send(legacy, "Takeru"))
-    pilot heard = ByteBuffer::new()
-    pilot heard_n = tcp::socket_receive(legacy_server, heard, 64)
-    say "legacy heard [" + heard.to_word() + "] " + word_from_int(heard_n)
+    pilot heard = receive_exactly(legacy_server, 6)
+    say "legacy heard [" + heard.to_word() + "] " + word_from_int(heard.length())
     pilot pong = ByteBuffer::new()
     pong.write_word("Meiya")
     tcp::socket_send_all(legacy_server, pong, 0, pong.length())
-    say "legacy recv [" + tcp::recv(legacy, 64) + "]"
+    say "legacy recv [" + recv_exactly(legacy, 5) + "]"
     tcp::socket_close(legacy_server)
     say "legacy rest [" + tcp_recv_all(legacy, 64) + "]"
     tcp_close(legacy)
