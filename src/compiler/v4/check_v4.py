@@ -21409,6 +21409,21 @@ NATIVE_STD_PROGRAMS = (
         'delete yes\n'
         'exists no\n'
     ), 3),
+    # V3.5 directory and shell builtins; stdout is a pipe, so not a terminal.
+    ("std_shell_native.fk", (), (
+        'listing [only.txt]\n'
+        'missing []\n'
+        'deleted yes\n'
+        'empty []\n'
+        'rmdir 0\n'
+        'gone yes\n'
+        'status 4\n'
+        'captured [valkyrie]\n'
+        'env [Takeru]\n'
+        'executable yes\n'
+        'terminal no\n'
+        'windows matches yes\n'
+    ), 0),
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
@@ -21420,8 +21435,12 @@ NATIVE_STD_REJECTED = (
      "word intrinsic argument type mismatch|repeated wants int, got word"),
     ("tier4_std_unselected_item", "use std::math::{std_abs}\n\ntask main() -> int {\n    give back std_gcd(4, 6)\n}\n",
      "name of another module is not imported|'std_gcd' belongs to std::math"),
-    ("tier4_std_system_builtin", "task main() -> int {\n    pilot listing = fs::list_dir(\".\")\n    give back 0\n}\n",
-     "V3.5 system builtin is not native in V4 yet|fs::list_dir has no V4 contract yet"),
+    ("tier4_std_system_builtin", "task main() -> int {\n    pilot path = fs::canonical_path(\".\")\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|fs::canonical_path has no V4 contract yet"),
+    ("tier4_std_shell_arguments", "task main() -> int {\n    process::set_env(\"A\")\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|process_set_env expects 2 arguments, got 1"),
+    ("tier4_std_shell_command_type", "task main() -> int {\n    pilot status = process::exec(7)\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|process_exec wants word, got int"),
     ("tier4_std_math_unknown", "task main() -> int {\n    say math::cbrt(8.0)\n    give back 0\n}\n",
      "V3.5 system builtin is not native in V4 yet|math::cbrt has no V4 contract"),
     ("tier4_std_sleep_argument", "task main() -> int {\n    time::sleep(\"1\")\n    give back 0\n}\n",

@@ -1,0 +1,37 @@
+-- Tier 4 standard library through V4: V3.5's directory and shell builtins
+-- (fs::make_dir, fs::list_dir, process::exec, process::exec_capture,
+-- process::set_env, process::input, process::executable_path and the two
+-- platform probes), no `use`, as in V3.5. Output is platform independent:
+-- the shell commands mean the same to sh and cmd.exe, and the captured
+-- text is trimmed of the platform's line ending. Run by check_v4_native_std
+-- with standard output piped, so stdout_is_terminal is false.
+
+task yn(b: bool) -> word {
+    if b { give back "yes" }
+    give back "no"
+}
+
+task main() -> int {
+    pilot dir = "v4_std_shell_probe"
+    fs::make_dir(dir)
+    pilot file = dir + "/only.txt"
+    fs::write(file, "kept")
+    say "listing [" + fs::list_dir(dir) + "]"
+    say "missing [" + fs::list_dir(dir + "/absent") + "]"
+    say "deleted " + yn(fs::delete(file))
+    say "empty [" + fs::list_dir(dir) + "]"
+    say "rmdir " + word_from_int(process::exec("rmdir " + dir))
+    say "gone " + yn(not fs::exists(dir))
+    say "status " + word_from_int(process::exec("exit 4"))
+    say "captured [" + process::exec_capture("echo valkyrie").trim() + "]"
+    process::set_env("FREAK_V4_STD_SHELL_PROBE", "Takeru")
+    say "env [" + process::env("FREAK_V4_STD_SHELL_PROBE") + "]"
+    say "executable " + yn(process::executable_path() != "")
+    say "terminal " + yn(process::stdout_is_terminal())
+    say "windows matches " + yn(process::platform_is_windows() == (process::platform_name() == "windows"))
+    -- Only with an argument: the check runs without standard input.
+    if process::args_count() > 1 {
+        say "input [" + process::input() + "]"
+    }
+    give back 0
+}
