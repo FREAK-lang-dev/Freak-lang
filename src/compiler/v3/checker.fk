@@ -1819,6 +1819,13 @@ task tc_list_extremum_field_index(shape_name: word, args: word) -> int {
     give back get_shape_field_index(shape_name, array_get(ast_expr_vals, tc_arg_at(args, 0)))
 }
 
+-- Bit-level int methods (#464, #465): two's-complement wrapping arithmetic,
+-- a logical right shift and rotates. Each takes one int and gives back int.
+task tc_int_bit_method(name: word) -> bool {
+    if name == "wrapping_add" or name == "wrapping_sub" or name == "wrapping_mul" { give back true }
+    give back name == "shr_logical" or name == "rotate_left" or name == "rotate_right"
+}
+
 task tc_builtin_method_allowed(receiver_type: word, name: word) -> bool {
     if tc_is_list(receiver_type) and (name == "length" or name == "push" or name == "pop" or name == "clear" or name == "reserve" or name == "capacity") { give back true }
     if tc_is_list(receiver_type) and tc_list_extremum_method(name) { give back is_shape_name(tc_list_element(receiver_type)) }
@@ -1847,6 +1854,7 @@ task tc_builtin_method_allowed(receiver_type: word, name: word) -> bool {
         if name == "byte_at" or name == "code" or name == "clone" { give back true }
     }
     if receiver_type == "int" and (name == "to_num" or name == "to_word") { give back true }
+    if receiver_type == "int" and tc_int_bit_method(name) { give back true }
     if receiver_type == "num" and (name == "to_int" or name == "to_word" or name == "to_fixed") { give back true }
     if receiver_type == "bool" and name == "to_word" { give back true }
     give back false
@@ -1869,6 +1877,7 @@ task tc_builtin_method_return_type(receiver_type: word, name: word) -> word {
         give back "void"
     }
     if name == "snapshot_lines" { give back "int" }
+    if receiver_type == "int" and tc_int_bit_method(name) { give back "int" }
     if name == "split" { give back "List<word>" }
     if name == "byte_at" or name == "code" { give back "int" }
     if name == "to_fixed" { give back "word" }
@@ -1893,6 +1902,7 @@ task tc_builtin_method_params(receiver_type: word, name: word) -> word {
         give back ""
     }
     if receiver_type == "num" and name == "to_fixed" { give back "int" }
+    if receiver_type == "int" and tc_int_bit_method(name) { give back "int" }
     if receiver_type == "word" {
         if name == "char_at" or name == "byte_at" or name == "snapshot_line" or name == "snapshot_field_raw" { give back "int" }
         if name == "contains" or name == "starts_with" or name == "ends_with" or name == "split" { give back "word" }
@@ -1921,6 +1931,7 @@ task tc_builtin_method_arity(name: word) -> int {
     if name == "char_at" or name == "byte_at" or name == "to_fixed" or name == "contains" or name == "starts_with" or name == "ends_with" or name == "repeated" or name == "split" or name == "join" { give back 1 }
     if name == "reserve" or name == "truncate" or name == "seek" or name == "write_byte" or name == "write_int" or name == "write_int_be" or name == "write_word" or name == "read_word" { give back 1 }
     if name == "slice" { give back 2 }
+    if tc_int_bit_method(name) { give back 1 }
     if name == "snapshot_line" or name == "snapshot_field_raw" { give back 1 }
     if name == "substring" or name == "replace" { give back 2 }
     give back 0
