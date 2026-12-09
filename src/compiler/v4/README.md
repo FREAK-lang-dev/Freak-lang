@@ -1728,7 +1728,12 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   `result_bytes` a fresh ByteBuffer. Native targets only
   (`std_fs_checked_native` is pinned in `tests/v4_wasm_parity.py`).
   `fs::read_checked` lowers as V4's `fs::read` (`result<word, word>`), which
-  is the contract V3.5's `CheckedReadResult` has under `check result`.
+  is the contract V3.5's `CheckedReadResult` has under `check result`
+  (a task the file declares as `fs::read_checked` keeps its own call).
+  V4 restriction: V3.5's `read_source_ticket` and
+  `read_source_relative_ticket` keep any bytes, but a V4 word holds UTF-8
+  only, so a source file that is not UTF-8 answers the strict text read's
+  failure (`not NUL-free UTF-8; use binary I/O`) instead of a word.
 - V3.5's TCP calls (MIR 277 to 292; `examples/std_tcp_native.fk`): the
   legacy `tcp::connect(host, port)`, `tcp::send(socket, w)`,
   `tcp::recv(socket, max)`, `tcp::recv_all(socket, max)` and
@@ -1781,9 +1786,9 @@ Not native yet, by module (first V4 error):
 |---|---|
 | `std::string` | `\xNN` byte escapes and byte-wise UTF-8 scans (V4 words are scalar indexed), `word_builder` |
 | `std::json`, `std::http`, `std::zip` | root `pilot mut` module state: bible 1.14 forbids root-scope mutable `pilot` in every module ("Global mutable state must be explicit through `Shared<Mutex<T>>`, `Atomic<T>`, OS handles, or another runtime type"), so V4 keeps refusing it and these legacy pools need a bible-conformant home first; also `to_num` |
-| `std::tls` | the `tcp::` socket builtins (see the last row) |
+| `std::tls` | the V4 native link does not carry the TLS runtime units (vendored mbedTLS) yet, so its `freak_tls_*` externs are undefined at link time; the `tcp::` socket calls it builds on are native |
 | `std::json_document`, `std::http_server` | their `json_document::` and `http_server::` runtime builtins have no V4 contract yet |
-| other `fs::`, `time::`, `process::`, `tcp::`, `math::` builtins | refused in MIR as `V3.5 system builtin is not native in V4 yet` (`fs::list_dir`, `fs::make_dir`, `process::exec`, `process::exec_capture`, `process::set_env`, `process::input`, `tcp::*`, ...) |
+| `fs::`, `time::`, `process::`, `tcp::`, `math::` builtins not listed above | refused in MIR as `V3.5 system builtin is not native in V4 yet` (for example `fs::copy`, `math::cbrt`) |
 
 `std/math3d.fk` now writes `math3d_mat4`'s sixteen parameters on one line:
 V4 does not continue a task header over several lines yet (parse: `expected
