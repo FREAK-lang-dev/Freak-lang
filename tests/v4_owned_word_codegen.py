@@ -93,6 +93,8 @@ EXPECTED = {
     "std_bytes_native.fk": "Meiya\n22\n0\n65\n258\n258\nMeiya\n0\n0\n0\n1\nMeiya\n5\nA\n0\ntrue\ntrue\n",
     # fs::list_dir, exec_capture, executable_path owners; lent shell commands.
     "std_shell_native.fk": "listing [only.txt]\nmissing []\ndeleted yes\nempty []\nrmdir 0\ngone yes\nstatus 4\ncaptured [valkyrie]\nenv [Takeru]\nexecutable yes\nterminal no\nwindows matches yes\n",
+    # Command ticket stdout/stderr/error owners and lent configuration words.
+    "std_command_native.fk": "ready 0\nrun 2\nstatus 2 exit 5 signal 0\nstdout [child env [Sumika] cleared []]\nstderr [child complains]\nstderr bytes yes\nerror []\nspawn 1\nwrite 0\nwait 2 pending yes\nechoed [echo [Kasumi]]\nmissing 3 error yes\nbefore inherit\nchild env [] cleared [Haruka]\ninherit 2\npolled 2\n",
 }
 # V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
 BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk", "owned_roots_native.fk"}
