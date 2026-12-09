@@ -21443,6 +21443,31 @@ NATIVE_STD_PROGRAMS = (
         'inherit 2\n'
         'polled 2\n'
     ), 0),
+    # V3.5's checked file system surface: result handles and directory tickets.
+    ("std_fs_checked_native.fk", (), (
+        'mkdir yes\n'
+        'write yes\n'
+        'append yes\n'
+        'exclusive yes\n'
+        'exclusive again no error yes\n'
+        'read [Sumika Kagami]\n'
+        'bytes 13\n'
+        'sha256 23882c1144eb4e290267a739b36b0f937c023d00c30a016f8219a3b7787efb2d\n'
+        'stat kind 1 size 13 modified yes\n'
+        'dir kind 2\n'
+        'absent ok no missing yes\n'
+        'rename yes\n'
+        'listed 2 yes\n'
+        'canonical yes\n'
+        'open dir yes\n'
+        'mkdir relative yes\n'
+        'read relative [Sumika Kagami]\n'
+        'remove relative yes\n'
+        'rmdir inner yes\n'
+        'remove note yes\n'
+        'rmdir root yes\n'
+        'gone yes\n'
+    ), 0),
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
@@ -21464,6 +21489,10 @@ NATIVE_STD_REJECTED = (
      "word intrinsic argument count mismatch|process_command_run expects 4 arguments, got 2"),
     ("tier4_std_command_ticket_type", "task main() -> int {\n    process::command_arg(\"x\", \"y\")\n    give back 0\n}\n",
      "word intrinsic argument type mismatch|process_command_arg wants int, got word"),
+    ("tier4_std_fs_ticket_arguments", "task main() -> int {\n    pilot r = fs::rename_checked(\"a\")\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|fs_rename_checked expects 2 arguments, got 1"),
+    ("tier4_std_fs_ticket_bytes", "task main() -> int {\n    pilot r = fs::write_bytes_checked(\"a\", \"b\")\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|fs_write_bytes_checked wants ByteBuffer, got word"),
     ("tier4_std_math_unknown", "task main() -> int {\n    say math::cbrt(8.0)\n    give back 0\n}\n",
      "V3.5 system builtin is not native in V4 yet|math::cbrt has no V4 contract"),
     ("tier4_std_sleep_argument", "task main() -> int {\n    time::sleep(\"1\")\n    give back 0\n}\n",
