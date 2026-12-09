@@ -4887,6 +4887,38 @@ int64_t freak_byte_buffer_read_byte(freak_byte_buffer_handle handle) {
     return (int64_t)buffer->data[buffer->cursor++];
 }
 
+/* Indexed access (#467): read or patch byte `index` of the written bytes
+   without moving the cursor. A negative index or a value outside 0..255 is
+   INVALID_ARGUMENT, an index at or past length() is OOB; both are sticky and
+   leave the bytes alone, and byte_at then gives back the neutral 0. */
+int64_t freak_byte_buffer_byte_at(freak_byte_buffer_handle handle, int64_t index) {
+    freak_byte_buffer_record* buffer = freak_byte_buffer_require(handle, "byte_at");
+    if (buffer->status != FREAK_BYTE_BUFFER_OK) return 0;
+    if (index < 0) {
+        buffer->status = FREAK_BYTE_BUFFER_INVALID_ARGUMENT;
+        return 0;
+    }
+    if ((uint64_t)index >= (uint64_t)buffer->length) {
+        buffer->status = FREAK_BYTE_BUFFER_OOB;
+        return 0;
+    }
+    return (int64_t)buffer->data[index];
+}
+
+void freak_byte_buffer_set_byte(freak_byte_buffer_handle handle, int64_t index, int64_t value) {
+    freak_byte_buffer_record* buffer = freak_byte_buffer_require(handle, "set_byte");
+    if (buffer->status != FREAK_BYTE_BUFFER_OK) return;
+    if (index < 0 || value < 0 || value > 255) {
+        buffer->status = FREAK_BYTE_BUFFER_INVALID_ARGUMENT;
+        return;
+    }
+    if ((uint64_t)index >= (uint64_t)buffer->length) {
+        buffer->status = FREAK_BYTE_BUFFER_OOB;
+        return;
+    }
+    buffer->data[index] = (uint8_t)value;
+}
+
 static inline int64_t freak_byte_buffer_read_integer(
         int64_t handle, bool big_endian, const char* operation) {
     freak_byte_buffer_record* buffer = freak_byte_buffer_require(handle, operation);
@@ -5004,6 +5036,10 @@ void freak_llvm_byte_buffer_write_word(int64_t handle, int64_t value) {
     freak_byte_buffer_append_bytes(buffer, (const uint8_t*)text, freak_llvm_word_size(value));
 }
 int64_t freak_llvm_byte_buffer_read_byte(int64_t handle) { return freak_byte_buffer_read_byte(handle); }
+int64_t freak_llvm_byte_buffer_byte_at(int64_t handle, int64_t index) { return freak_byte_buffer_byte_at(handle, index); }
+void freak_llvm_byte_buffer_set_byte(int64_t handle, int64_t index, int64_t value) {
+    freak_byte_buffer_set_byte(handle, index, value);
+}
 int64_t freak_llvm_byte_buffer_read_int(int64_t handle) { return freak_byte_buffer_read_int(handle); }
 int64_t freak_llvm_byte_buffer_read_int_be(int64_t handle) { return freak_byte_buffer_read_int_be(handle); }
 int64_t freak_llvm_byte_buffer_read_word(int64_t handle, int64_t length) {
