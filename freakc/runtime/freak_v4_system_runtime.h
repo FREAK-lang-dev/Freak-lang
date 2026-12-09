@@ -162,6 +162,26 @@ int64_t freak_v4_fs_result_entry(int64_t a0, int64_t a1);
 void freak_v4_fs_result_release(int64_t a0);
 int64_t freak_v4_fs_sha256_bytes(int64_t a0);
 
+/* V3.5's TCP calls (native targets only): legacy socket numbers and the
+   managed tcp::socket_* handles (freak_runtime.h has each contract); words
+   are lent, received words fresh owners, eof 1 or 0. */
+int64_t freak_v4_tcp_connect(int64_t host, int64_t port);
+int64_t freak_v4_tcp_send(int64_t socket, int64_t data);
+int64_t freak_v4_tcp_recv(int64_t socket, int64_t max_bytes);
+int64_t freak_v4_tcp_recv_all(int64_t socket, int64_t max_bytes);
+void freak_v4_tcp_close(int64_t socket);
+int64_t freak_v4_tcp_socket_connect(int64_t host, int64_t port);
+int64_t freak_v4_tcp_socket_listen(int64_t host, int64_t port, int64_t backlog);
+int64_t freak_v4_tcp_socket_accept(int64_t listener);
+int64_t freak_v4_tcp_socket_status(int64_t handle);
+int64_t freak_v4_tcp_socket_eof(int64_t handle);
+int64_t freak_v4_tcp_socket_local_port(int64_t handle);
+int64_t freak_v4_tcp_socket_send(int64_t handle, int64_t source, int64_t offset, int64_t count);
+int64_t freak_v4_tcp_socket_send_all(int64_t handle, int64_t source, int64_t offset, int64_t count);
+int64_t freak_v4_tcp_socket_receive(int64_t handle, int64_t destination, int64_t max_bytes);
+void freak_v4_tcp_socket_set_timeout(int64_t handle, int64_t receive_ms, int64_t send_ms);
+void freak_v4_tcp_socket_close(int64_t handle);
+
 /* V3.5's word_builder:: builtins over V3.5's generation-checked builder
    table (freak_runtime.c): append borrows a live owned word, finish consumes
    the builder and gives back a fresh owned word; a stale handle, a bad
