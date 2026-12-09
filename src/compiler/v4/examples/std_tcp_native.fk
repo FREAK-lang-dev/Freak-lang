@@ -1,0 +1,71 @@
+-- Tier 4 standard library through V4: V3.5's TCP calls over loopback, no
+-- `use`, as in V3.5. One process plays both ends: the listener's backlog
+-- completes each connection before accept runs, so nothing blocks. The
+-- managed tcp::socket_* handles move ByteBuffers; the legacy tcp_connect /
+-- tcp_send / tcp_recv calls (bare, as std::http spells them) move words.
+-- Ports are the system's choice (port 0), so the output is fixed. Run by
+-- check_v4_native_std.
+
+task yn(b: bool) -> word {
+    if b { give back "yes" }
+    give back "no"
+}
+
+task main() -> int {
+    pilot listener = tcp::socket_listen("127.0.0.1", 0, 4)
+    say "listen status " + word_from_int(tcp::socket_status(listener))
+    pilot port = tcp::socket_local_port(listener)
+    say "port chosen " + yn(port > 0)
+
+    pilot client = tcp::socket_connect("127.0.0.1", port)
+    pilot server = tcp::socket_accept(listener)
+    tcp::socket_set_timeout(server, 5000, 5000)
+    tcp::socket_set_timeout(client, 5000, 5000)
+    say "connected " + word_from_int(tcp::socket_status(client)) + " " + word_from_int(tcp::socket_status(server))
+
+    pilot outgoing = ByteBuffer::new()
+    outgoing.write_word("Valkyrie")
+    say "sent " + word_from_int(tcp::socket_send_all(client, outgoing, 0, outgoing.length()))
+    pilot incoming = ByteBuffer::new()
+    pilot mut got_bytes = 0
+    repeat until got_bytes >= 8 {
+        pilot n = tcp::socket_receive(server, incoming, 64)
+        if n <= 0 { got_bytes = 8 } else { got_bytes += n }
+    }
+    say "received [" + incoming.to_word() + "]"
+    pilot reply = ByteBuffer::new()
+    reply.write_word("ack")
+    say "partial " + yn(tcp::socket_send(server, reply, 1, 2) == 2)
+    pilot answer = ByteBuffer::new()
+    pilot back = tcp::socket_receive(client, answer, 64)
+    say "answer " + word_from_int(back) + " [" + answer.to_word() + "]"
+    tcp::socket_close(client)
+    pilot rest = ByteBuffer::new()
+    pilot after = tcp::socket_receive(server, rest, 64)
+    say "after close " + word_from_int(after) + " eof " + yn(tcp::socket_eof(server))
+    outgoing.release()
+    incoming.release()
+    reply.release()
+    answer.release()
+    rest.release()
+    tcp::socket_close(server)
+
+    pilot legacy = tcp_connect("127.0.0.1", port)
+    pilot legacy_server = tcp::socket_accept(listener)
+    tcp::socket_set_timeout(legacy_server, 5000, 5000)
+    say "legacy sent " + word_from_int(tcp_send(legacy, "Takeru"))
+    pilot heard = ByteBuffer::new()
+    pilot heard_n = tcp::socket_receive(legacy_server, heard, 64)
+    say "legacy heard [" + heard.to_word() + "] " + word_from_int(heard_n)
+    pilot pong = ByteBuffer::new()
+    pong.write_word("Meiya")
+    tcp::socket_send_all(legacy_server, pong, 0, pong.length())
+    say "legacy recv [" + tcp::recv(legacy, 64) + "]"
+    tcp::socket_close(legacy_server)
+    say "legacy rest [" + tcp_recv_all(legacy, 64) + "]"
+    tcp_close(legacy)
+    heard.release()
+    pong.release()
+    tcp::socket_close(listener)
+    give back 0
+}
