@@ -20017,6 +20017,9 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
      "name: Takeru\nname again: Takeru\nTakeru\nTakeru!\nTakeru!\nKei\nHaruka 1\nYui\nA-01\nMitsuki\nSumika\nKasumi\nMitsuki\n"
      "Haruka Sumika A-01\nHaruka Sumika A-01\nKasumi\nSumika\nHaruka Kasumi A-01\nKei Kasumi A-01\n",
      0, "bootstrap"),
+    # V3.5's std prelude: the script calls always-module tasks without use;
+    # its own std_min wins over std::math's.
+    ("std_prelude", "std_prelude_native.fk", "5\n7\n-1\n6\n1024\nff\ntrue\n-1\n", 0, "bootstrap"),
 )
 
 # Route constants used to be refused in codegen; a read now lowers the
@@ -20038,6 +20041,9 @@ NATIVE_PARITY_BLOCKER_ROUTE_CONSTANTS = (
 
 # Named refusals next to those rows: (stem, source, reason, stage, root mode).
 NATIVE_PARITY_BLOCKER_REJECTED = (
+    # The std prelude is bootstrap root mode only: a strict file writes use.
+    ("tier4_std_prelude_strict", 'task main() -> int {\n say std_abs(0 - 5)\n give back 0\n}\n',
+     "unknown task: std_abs", "mir", "strict"),
     # Globals that own lists stay refused: Meiya does not track globals, and
     # only words (deep-copied on read) are kept safe by codegen.
     ("tier3_parity_word_list_shape_global", 'shape H {\n ns: List<word>\n}\npilot h = H { ns: ["a"] }\nsay h.ns.length()\n',
