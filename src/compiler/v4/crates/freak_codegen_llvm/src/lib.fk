@@ -6445,9 +6445,9 @@ task v4_codegen_llvm_fs_ticket_declaration(kind: word) -> word {
         params = params + "i64"
         param += 1
     }
-    pilot result = "i64"
-    if v4_ty_fs_ticket_result_type(kind) == v4_ty_void { result = "void" }
-    give back "declare " + result + " @freak_v4_" + kind + "(" + params + ")\n"
+    pilot answer = "i64"
+    if v4_ty_fs_ticket_result_type(kind) == v4_ty_void { answer = "void" }
+    give back "declare " + answer + " @freak_v4_" + kind + "(" + params + ")\n"
 }
 
 -- V3.5's directory and shell bridge (freak_v4_system_runtime.h): words
