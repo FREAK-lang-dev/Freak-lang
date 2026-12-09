@@ -14212,9 +14212,11 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
     if v4_lex_token_syntax_value(stream, opening) != "(" or v4_mir_find_matching_paren(stream, opening, last + 1) != last { give back -1 }
     pilot name = root + "::" + v4_lex_token_syntax_value(stream, member)
     pilot kind = v4_ty_system_intrinsic_named_kind(v4_mir_ty_id(mir), name)
-    -- Bootstrap files spell the result-returning read as V1 does.
+    -- V3.5's fs::read_checked answers its CheckedReadResult, which V3.5
+    -- only lets a `check result` take apart: V4's fs::read result<word,
+    -- word> is the same contract, in strict and bootstrap files alike.
     pilot checked_read: bool = false
-    if kind == "" and name == "fs::read_checked" and v4_mir_file_is_bootstrap(mir) {
+    if kind == "" and name == "fs::read_checked" {
         kind = v4_ty_system_intrinsic_named_kind(v4_mir_ty_id(mir), "fs::read")
         checked_read = kind != ""
     }
