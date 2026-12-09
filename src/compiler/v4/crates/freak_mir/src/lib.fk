@@ -5914,6 +5914,31 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "process_executable_path" { give back 193 }
     if kind == "process_stdout_is_terminal" { give back 194 }
     if kind == "process_platform_is_windows" { give back 195 }
+    if kind == "process_command_new" { give back 196 }
+    if kind == "process_command_arg" { give back 197 }
+    if kind == "process_command_cwd" { give back 198 }
+    if kind == "process_command_env" { give back 199 }
+    if kind == "process_command_unset_env" { give back 200 }
+    if kind == "process_command_spawn" { give back 201 }
+    if kind == "process_command_run" { give back 202 }
+    if kind == "process_command_spawn_inherit" { give back 203 }
+    if kind == "process_command_run_inherit" { give back 204 }
+    if kind == "process_command_wait" { give back 205 }
+    if kind == "process_command_poll" { give back 206 }
+    if kind == "process_command_terminate" { give back 207 }
+    if kind == "process_command_status" { give back 208 }
+    if kind == "process_command_exit_code" { give back 209 }
+    if kind == "process_command_signal" { give back 210 }
+    if kind == "process_command_error" { give back 211 }
+    if kind == "process_command_stdout" { give back 212 }
+    if kind == "process_command_stderr" { give back 213 }
+    if kind == "process_command_stdout_bytes" { give back 214 }
+    if kind == "process_command_stderr_bytes" { give back 215 }
+    if kind == "process_command_release" { give back 216 }
+    if kind == "process_command_stdin_pipe" { give back 217 }
+    if kind == "process_command_write" { give back 218 }
+    if kind == "process_command_stdin_pending" { give back 219 }
+    if kind == "process_command_close_stdin" { give back 220 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
