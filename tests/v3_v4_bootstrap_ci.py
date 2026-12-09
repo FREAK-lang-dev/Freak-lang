@@ -49,19 +49,30 @@ task main() -> int {
 """
 
 
-def tls_through_bundle(built: Path, repo: Path, root: Path, env: dict[str, str]) -> str:
-    """The bundle links its std::tls units only for a module that needs them:
-    suite 13_tls (loopback client + server) must build and match V3."""
-    print("Verifying std::tls through the development bundle", flush=True)
-    program = repo / "tests/suite/13_tls.fk"
-    binary = root / "v4_tls"
-    compiled = subprocess.run([str(built / "freak-v4"), "build", str(program), f"--output={binary}",
-                               "--bootstrap-root"],
+TLS_PROBE = """extern task freak_tls_live_sessions() -> int
+
+task main() -> int {
+    say "V4_TLS_LINKED " + word_from_int(freak_tls_live_sessions())
+    give back 0
+}
+"""
+
+
+def tls_through_bundle(built: Path, root: Path, env: dict[str, str]) -> str:
+    """The bundle links its std::tls units only for a module that declares a
+    freak_tls_* symbol. The bundle passes no standard library root, so the
+    probe declares a std::tls extern itself (tests/suite 13_tls runs the
+    whole module through the V4 parity gate)."""
+    print("Verifying the std::tls runtime units through the development bundle", flush=True)
+    probe = root / "v4_tls_probe.fk"
+    probe.write_text(TLS_PROBE)
+    binary = root / "v4_tls_probe"
+    compiled = subprocess.run([str(built / "freak-v4"), "build", str(probe), f"--output={binary}"],
                               cwd=root, env=env, timeout=300, capture_output=True, text=True)
-    assert compiled.returncode == 0, ("bundled V4 std::tls build failed", compiled.stdout[-4000:], compiled.stderr[-4000:])
-    ran = subprocess.run([str(binary)], cwd=root, timeout=120, capture_output=True, text=True)
-    expected = (repo / "tests/suite/13_tls.expected").read_text(encoding="utf-8")
-    assert ran.returncode == 0 and ran.stdout.replace("\r", "") == expected, (ran.returncode, ran.stdout[-2000:], ran.stderr[-2000:])
+    assert compiled.returncode == 0, ("bundled V4 std::tls link failed", compiled.stdout[-4000:], compiled.stderr[-4000:])
+    ran = subprocess.run([str(binary)], cwd=root, timeout=60, capture_output=True, text=True)
+    printed = ran.stdout.replace("\r", "").split()
+    assert ran.returncode == 0 and printed == ["V4_TLS_LINKED", "0"], (ran.returncode, ran.stdout, ran.stderr)
     return "pass"
 
 
@@ -98,7 +109,7 @@ def development_bundle(cli: Path, repo: Path, output: Path, clang: str) -> dict:
     ran = subprocess.run([str(binary)], cwd=root, timeout=60, capture_output=True, text=True)
     printed = ran.stdout.replace("\r", "").split()
     assert ran.returncode == 0 and printed == ["V4_BUNDLE_OK", "19"], (ran.returncode, ran.stdout, ran.stderr)
-    tls = tls_through_bundle(built, repo, root, env)
+    tls = tls_through_bundle(built, root, env)
     print("Verifying freak build/run/check --v4 through the development bundle", flush=True)
     route = v4_cli_route.verify(installed, env, root / "cli-route", clang)
     crates = [line for line in (repo / "src/compiler/v4/crate-sources.manifest").read_text().splitlines() if line.strip()]
