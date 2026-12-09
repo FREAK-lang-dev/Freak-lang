@@ -17,20 +17,10 @@
     "suite/test_pipe": "V3.5 rejects 'say \"...\" + val' with an int operand (operator '+' does not accept word and int); Python-bootstrap-only coercion"
   },
   "expected_failures": {
-    "suite/08_string_stdlib": {
-      "lane": "std",
-      "row": "**L** `std::string`",
-      "kind": "mir: unsupported word literal escape"
-    },
     "suite/13_tls": {
       "lane": "no-row",
       "row": "no row: std::tls through V4 (tcp:: socket builtins have no V4 contract)",
       "kind": "mir: V3.5 system builtin is not native in V4 yet"
-    },
-    "golden/04_words_stdlib": {
-      "lane": "std",
-      "row": "**L** `std::string`",
-      "kind": "mir: unsupported word literal escape"
     }
   }
 }
