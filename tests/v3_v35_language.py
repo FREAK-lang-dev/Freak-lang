@@ -176,6 +176,21 @@ POSITIVE = {
         'say "{process::args_count() > 0} & { param([string]$u); [Net]::Tls12 }"; }\n',
         "35% lucky7 true 2.5 {a: 1} {n}\ntrue & { param([string]$u); [Net]::Tls12 }\n",
     ),
+    "radix_bit_patterns": (
+        'fixed pilot RC = 0x8000_0000_0000_808A\n'
+        'pilot table: List<int> = [0x6A09E667F3BCC908, 0xBB67AE8584CAA73B]\n'
+        'task main() {\n'
+        '    say 0xFFFF_FFFF_FFFF_FFFF; say 0x8000_0000_0000_0000; say 0x8000_0000_0000_0001; say RC;\n'
+        '    say 0b1' + '0' * 63 + '; say 0b' + '1' * 63 + '0; say 0x7FFF_FFFF_FFFF_FFFF;\n'
+        '    say 0x0000_FFFF_FFFF_FFFF_FFFF; say table[1]; say 5 - 0xFFFF_FFFF_FFFF_FFFF;\n'
+        '    say 2 * 0xC000_0000_0000_0000 == 0x8000_0000_0000_0000; say ~0xFFFF_FFFF_FFFF_FFFF;\n'
+        '    say 0xFFFF_FFFF_FFFF_FFFF.to_word(); say "{0xF000_0000_0000_0000}";\n'
+        '    pilot x = 0xDEAD_BEEF_0000_0001; when x { 0xDEAD_BEEF_0000_0001 -> say "matched"; _ -> say "nope"; }\n'
+        '}\n',
+        "-1\n-9223372036854775808\n-9223372036854775807\n-9223372036854742902\n"
+        "-9223372036854775808\n-2\n9223372036854775807\n-1\n-4942790177534073029\n6\n"
+        "true\n0\n-1\n-1152921504606846976\nmatched\n",
+    ),
 }
 
 NEGATIVE = {
@@ -188,6 +203,16 @@ NEGATIVE = {
         'task main() { pilot xs: List<List<word>> = []; say "x"; }\n',
         "nested lists (List<List<...>>) are not in V3.5",
         "<word",
+    ),
+    "radix_literal_over_64_bits": (
+        'task main() { say 0x1_0000_0000_0000_0000; }\n',
+        "a 0x or 0b literal holds at most 64 bits",
+        "0x1_",
+    ),
+    "decimal_literal_keeps_int_range": (
+        'task main() { say 9223372036854775808; }\n',
+        "integer literal is outside the signed 64-bit range",
+        None,
     ),
     "interpolation_type_unknown": (
         'task main() { say "{List::new()}"; }\n',
