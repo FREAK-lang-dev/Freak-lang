@@ -20019,7 +20019,7 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
      0, "bootstrap"),
     # V3.5's std prelude: the script calls always-module tasks without use;
     # its own std_min wins over std::math's.
-    ("std_prelude", "std_prelude_native.fk", "5\n7\n-1\n6\n1024\nff\ntrue\n-1\n", 0, "bootstrap"),
+    ("std_prelude", "std_prelude_native.fk", "5\n7\n-1\n6\n1024\nff\ntrue\n-1\nedulerp\n", 0, "bootstrap"),
     # Next to imports: only names the entry binds stay out of the prelude
     # (an alias, a selection); a helper's private task does not, and a
     # call inside an interpolation hole joins too.
