@@ -314,6 +314,7 @@ class PureGateTests(unittest.TestCase):
             constants.update({"v4_node_"+key:key for key in ("task", "shape", "route", "alias")})
             self.assertEqual(evaluate_source_branch(hir_kind, ["ConstDecl"], {}, constants), "Const")
             admission = source_task_ast(Parser, ty_source, "v4_ty_system_intrinsic_named_kind")
+            unshadowed = source_task_ast(Parser, ty_source, "v4_ty_system_name_unshadowed")
             intrinsic = source_task_ast(Parser, builder, "v4_mir_try_lower_system_named_intrinsic")
             for name in ("local-fs", "root-process", "import-fs"):
                 case = rows[name]
@@ -334,6 +335,7 @@ class PureGateTests(unittest.TestCase):
                           "v4_ty_resolve_id":lambda *args:0,
                           "v4_resolve_def_for_name":lambda *args:"",
                           "v4_resolve_expand_import_name":expanded}
+                leaves["v4_ty_system_name_unshadowed"] = lambda *args:evaluate_source_branch(unshadowed, args, leaves, {})
                 admitted = evaluate_source_branch(admission, [0, public], leaves, {})
                 self.assertEqual(admitted, "fs_read" if name == "local-fs" else "")
                 if name == "root-process": self.assertEqual(trace, [("const","process")])
