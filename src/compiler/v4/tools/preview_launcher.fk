@@ -13,6 +13,13 @@ pilot preview_runtime_sources = "@@RUNTIME_SOURCES@@"
 -- host target at -O2 (src/cli/bootstrap.fk, CLI_BOOTSTRAP_RUNTIME_OBJECT_OPT).
 pilot preview_runtime_objects = "@@RUNTIME_OBJECTS@@"
 pilot PREVIEW_RUNTIME_OBJECT_OPT = "2"
+-- std::tls runtime (tls_source/tls_file rows of native-runtime.manifest):
+-- hashed like the inventory above, but checked, copied and linked only for a
+-- module that declares a freak_tls_* symbol (every std::tls extern is one),
+-- as V3 links these units only for programs that use std::tls.
+pilot preview_runtime_tls_inventory = "@@RUNTIME_TLS_INVENTORY@@"
+pilot preview_runtime_tls_sources = "@@RUNTIME_TLS_SOURCES@@"
+pilot PREVIEW_TLS_SYMBOL = "@freak_tls_"
 pilot mut preview_error = ""
 pilot mut preview_home = ""
 pilot mut preview_directory = 0
@@ -381,9 +388,20 @@ task preview_write(directory: int, relative: word, text: word) -> bool {
 }
 
 task preview_copy_runtime(directory: int) -> bool {
+    give back preview_copy_inventory(directory, preview_runtime_inventory)
+}
+
+task preview_copy_tls(directory: int) -> bool {
+    if preview_runtime_tls_inventory == "" or preview_runtime_tls_inventory.starts_with("@@") or preview_runtime_tls_sources == "" or preview_runtime_tls_sources.starts_with("@@") {
+        give back preview_fail("this V4 bundle does not carry the std::tls runtime; rebuild it with freak bootstrap-v4")
+    }
+    give back preview_copy_inventory(directory, preview_runtime_tls_inventory)
+}
+
+task preview_copy_inventory(directory: int, inventory: word) -> bool {
     pilot mut index = 0
-    repeat until index >= preview_runtime_inventory.length() {
-        pilot line = preview_line(preview_runtime_inventory, index)
+    repeat until index >= inventory.length() {
+        pilot line = preview_line(inventory, index)
         index += line.length() + 1
         if line != "" {
             pilot hash = line.substring(0, 64)
@@ -523,7 +541,7 @@ task preview_program_name() -> word {
     give back "program"
 }
 
-task preview_compile(stage_root: word) -> bool {
+task preview_compile(stage_root: word, tls: bool) -> bool {
     pilot executable = preview_clang()
     if executable == "" { give back false }
     pilot command = process::command_new(executable)
@@ -554,6 +572,15 @@ task preview_compile(stage_root: word) -> bool {
         if source != "" {
             process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime/" + source)))
             sources += 1
+        }
+    }
+    -- std::tls units always link from source (no packaged objects), as V3.
+    if tls {
+        index = 0
+        repeat until index >= preview_runtime_tls_sources.length() {
+            pilot source = preview_line(preview_runtime_tls_sources, index)
+            index += source.length() + 1
+            if source != "" { process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime/" + source))) }
         }
     }
     process::command_arg(command, "-I")
@@ -594,8 +621,10 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
     pilot stage_root = fs::result_word(owned)
     pilot module = preview_module(source)
     if preview_error == "" { valid = preview_write(owned, "module.ll", module) } else { valid = false }
+    pilot tls = valid and build and module.contains(PREVIEW_TLS_SYMBOL)
     if valid and build { valid = preview_copy_runtime(owned) }
-    if valid and build { valid = preview_compile(stage_root) }
+    if valid and tls { valid = preview_copy_tls(owned) }
+    if valid and build { valid = preview_compile(stage_root, tls) }
     pilot mut selected = "module.ll"
     if build { selected = preview_program_name() }
     if valid {
