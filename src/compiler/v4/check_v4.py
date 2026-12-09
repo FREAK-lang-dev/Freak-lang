@@ -20323,8 +20323,8 @@ NATIVE_V35_ADDITIONS_REJECTED = (
     ("tier4_code_arguments", 'task main() { say "a".code(1) }\n', "code expects 0 arguments, got 1"),
     ("tier4_chr_type", 'task main() { say chr("a") }\n', "from_code wants int, got word"),
     ("tier4_io_write_type", "task main() { io::write(5) }\n", "io_write wants word, got int"),
-    # V3.5's fs::stat_checked result handles have no V4 counterpart yet.
-    ("tier4_fs_result_modified_ms", "task main() { say fs::result_modified_ms(0) }\n", "fs::result_modified_ms is not supported by V4 yet"),
+    # V3.5's fs result handles are int tickets (check_v4_native_std runs them).
+    ("tier4_fs_result_modified_ms", "task main() { say fs::result_modified_ms(\"x\") }\n", "fs_result_modified_ms wants int, got word"),
 )
 
 

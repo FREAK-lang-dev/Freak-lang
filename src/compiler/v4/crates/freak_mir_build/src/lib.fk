@@ -13840,14 +13840,6 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
         kind = v4_ty_system_intrinsic_named_kind(v4_mir_ty_id(mir), "fs::read")
         checked_read = kind != ""
     }
-    -- V3.5's fs result-handle API (fs::stat_checked, fs::result_modified_ms
-    -- and the other fs::result_* readers) has no V4 counterpart yet. A task
-    -- the program itself defines under that exact name still resolves.
-    if kind == "" and (name == "fs::stat_checked" or name.starts_with("fs::result_")) and v4_ty_system_intrinsic_named_kind(v4_mir_ty_id(mir), "fs::read") != "" and v4_mir_find_local_visible_at(mir, body, root, v4_span_start(span)) < 0 and v4_mir_signature_id_for_exact_name(mir, name) < 0 {
-        v4_mir_add_type_error(mir, span, name + " is not supported by V4 yet", "V4 has no fs::stat_checked result handles; fs::read gives back result<word, word>")
-        v4_mir_lower_ignored_call_args(mir, body, stream, opening, last)
-        give back v4_mir_add_rvalue(mir, body, v4_mir_rvalue_unknown, v4_mir_expr_text(stream, first, last + 1), "", -1, -1, span, v4_ty_unknown)
-    }
     if v4_mir_find_local_visible_at(mir, body, root, v4_span_start(span)) >= 0 or v4_mir_find_local_visible_at(mir, body, name, v4_span_start(span)) >= 0 { give back -1 }
     if kind == "" and v4_ty_system_builtin_unsupported(v4_mir_ty_id(mir), root, name) {
         pilot math_kind = v4_ty_v35_builtin_named_kind(name)
