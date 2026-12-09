@@ -1633,8 +1633,9 @@ Native today, with V3.5's exact output (`check_v4_native_std`):
 (`examples/std_math3d_native.fk`), `std::convert` and `std::version`
 (`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`),
 `std::algorithm` (`examples/std_algorithm_native.fk`) and V3.5's system
-builtins (`examples/std_system_native.fk`). They rest on V3.5 builtins added
-as closed intrinsics (MIR identities 127 to 163):
+builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`).
+They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
+195):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
@@ -1694,6 +1695,21 @@ as closed intrinsics (MIR identities 127 to 163):
   UTF-8 bytes (`length()` counts scalars). Native targets only
   (`std_bytes_native`, `std_random_native`, `std_crypto_native` are pinned
   in `tests/v4_wasm_parity.py`).
+- `fs::make_dir(path)`, `fs::list_dir(path)` (the entry names joined by
+  `|`, in the directory's own order, `""` when it cannot be read),
+  `process::exec(command)` (the shell's exit status, 128 plus the signal
+  when a signal ended it), `process::exec_capture(command)` (the shell's
+  standard output), `process::set_env(name, value)`, `process::input()` (one
+  line of standard input, `""` at its end), `process::executable_path()`,
+  `process::stdout_is_terminal()` and `process::platform_is_windows()`
+  (MIR 187 to 195; `examples/std_shell_native.fk`): V3.5's calls, wrapped
+  in `freak_v4_system_runtime.c`. Words are lent in and come back as fresh
+  owners; `exec`, `exec_capture` and `input` flush standard output and
+  error first, so a child's output follows what the program printed.
+  Native targets only (`std_shell_native` is pinned in
+  `tests/v4_wasm_parity.py`). V3.5's `process::command_*` handles,
+  `fs::canonical_path` and the `fs::*_checked` / ticket families are still
+  refused by name.
 - the word surface (`freak_v4_word_runtime.c`):
 
 | Source | Meaning |
