@@ -6007,6 +6007,22 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "fs_result_entry" { give back 274 }
     if kind == "fs_result_release" { give back 275 }
     if kind == "fs_sha256_bytes" { give back 276 }
+    if kind == "tcp_connect" { give back 277 }
+    if kind == "tcp_send" { give back 278 }
+    if kind == "tcp_recv" { give back 279 }
+    if kind == "tcp_recv_all" { give back 280 }
+    if kind == "tcp_close" { give back 281 }
+    if kind == "tcp_socket_connect" { give back 282 }
+    if kind == "tcp_socket_listen" { give back 283 }
+    if kind == "tcp_socket_accept" { give back 284 }
+    if kind == "tcp_socket_status" { give back 285 }
+    if kind == "tcp_socket_eof" { give back 286 }
+    if kind == "tcp_socket_local_port" { give back 287 }
+    if kind == "tcp_socket_send" { give back 288 }
+    if kind == "tcp_socket_send_all" { give back 289 }
+    if kind == "tcp_socket_receive" { give back 290 }
+    if kind == "tcp_socket_set_timeout" { give back 291 }
+    if kind == "tcp_socket_close" { give back 292 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
