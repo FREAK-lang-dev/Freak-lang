@@ -522,7 +522,25 @@ int64_t freak_v4_fs_directory_identity_ticket(int64_t a0) { return freak_fs_dire
 int64_t freak_v4_fs_open_dir_ticket(int64_t a0) { return freak_fs_open_dir_ticket(freak_llvm_word_view(a0)); }
 int64_t freak_v4_fs_read_bytes_limit_ticket(int64_t a0, int64_t a1) { return freak_fs_read_bytes_limit_ticket(freak_llvm_word_view(a0), a1); }
 int64_t freak_v4_fs_read_relative_ticket(int64_t a0, int64_t a1) { return freak_fs_read_relative_ticket(a0, freak_llvm_word_view(a1)); }
-int64_t freak_v4_fs_read_source_relative_ticket(int64_t a0, int64_t a1) { return freak_fs_read_source_relative_ticket(a0, freak_llvm_word_view(a1)); }
+/* V3.5 source reads keep any bytes (the compiler-source helper contract),
+   but a V4 word holds valid UTF-8 only, so result_word would panic on a
+   successful source read of, say, 0xff. V4 restriction: such a read is
+   answered by the strict text read instead, which fails with V3.5's own
+   "not NUL-free UTF-8; use binary I/O" error, so result_ok and the getters
+   agree. Only the failing path reads the file a second time. */
+static int64_t freak_v4_fs_source_ticket_utf8(int64_t ticket) {
+    if (!freak_fs_result_ok(ticket)) return 1;
+    freak_word text = freak_fs_result_word(ticket);
+    int valid = freak_v4_system_utf8_valid(text.data, text.length);
+    freak_word_release_owned(&text);
+    return valid;
+}
+int64_t freak_v4_fs_read_source_relative_ticket(int64_t a0, int64_t a1) {
+    int64_t ticket = freak_fs_read_source_relative_ticket(a0, freak_llvm_word_view(a1));
+    if (freak_v4_fs_source_ticket_utf8(ticket)) return ticket;
+    freak_fs_result_release(ticket);
+    return freak_fs_read_relative_ticket(a0, freak_llvm_word_view(a1));
+}
 int64_t freak_v4_fs_read_relative_bytes_ticket(int64_t a0, int64_t a1) { return freak_fs_read_relative_bytes_ticket(a0, freak_llvm_word_view(a1)); }
 int64_t freak_v4_fs_read_relative_bytes_limit_ticket(int64_t a0, int64_t a1, int64_t a2) { return freak_fs_read_relative_bytes_limit_ticket(a0, freak_llvm_word_view(a1), a2); }
 int64_t freak_v4_fs_write_relative_bytes_checked(int64_t a0, int64_t a1, int64_t a2) { return freak_fs_write_relative_bytes_checked(a0, freak_llvm_word_view(a1), a2); }
@@ -543,7 +561,12 @@ int64_t freak_v4_fs_directory_path_ticket(int64_t a0) { return freak_fs_director
 int64_t freak_v4_fs_rename_new_checked(int64_t a0, int64_t a1) { return freak_fs_rename_new_checked(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
 int64_t freak_v4_fs_read_ticket(int64_t a0) { return freak_fs_read_ticket(freak_llvm_word_view(a0)); }
 int64_t freak_v4_fs_read_bytes_ticket(int64_t a0) { return freak_fs_read_bytes_ticket(freak_llvm_word_view(a0)); }
-int64_t freak_v4_fs_read_source_ticket(int64_t a0) { return freak_fs_read_source_ticket(freak_llvm_word_view(a0)); }
+int64_t freak_v4_fs_read_source_ticket(int64_t a0) {
+    int64_t ticket = freak_fs_read_source_ticket(freak_llvm_word_view(a0));
+    if (freak_v4_fs_source_ticket_utf8(ticket)) return ticket;
+    freak_fs_result_release(ticket);
+    return freak_fs_read_ticket(freak_llvm_word_view(a0));
+}
 int64_t freak_v4_fs_write_checked(int64_t a0, int64_t a1) { return freak_fs_write_checked(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
 int64_t freak_v4_fs_write_bytes_checked(int64_t a0, int64_t a1) { return freak_fs_write_bytes_checked(freak_llvm_word_view(a0), a1); }
 int64_t freak_v4_fs_append_checked(int64_t a0, int64_t a1) { return freak_fs_append_checked(freak_llvm_word_view(a0), freak_llvm_word_view(a1)); }
