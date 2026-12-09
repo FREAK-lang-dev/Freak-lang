@@ -21358,11 +21358,6 @@ NATIVE_STD_PROGRAMS = (
     ("std_fs_shadow_native.fk", (), (
         'shadowed 7\n'
     ), 0),
-    # A declared task fs::read does not hide the fs::read_checked builtin.
-    ("std_fs_read_shadow_native.fk", (), (
-        'mine note\n'
-        'checked refused\n'
-    ), 0),
     # V3.5's TCP calls over loopback: managed handles and the bare legacy calls.
     ("std_tcp_native.fk", (), (
         'listen status 0\n'
@@ -21396,6 +21391,10 @@ NATIVE_STD_REJECTED = (
      "V3.5 system builtin is not native in V4 yet|fs::copy has no V4 contract yet"),
     ("tier4_std_tcp_send_type", "task main() -> int {\n    pilot sent = tcp_send(\"x\", 1)\n    give back 0\n}\n",
      "word intrinsic argument type mismatch|tcp_send wants int, got word"),
+    # fs::read_checked lowers as the built-in fs::read, so a file shadowing
+    # fs::read is refused by name.
+    ("tier4_std_read_checked_shadowed_read", "task fs::read(path: word) -> word { give back path }\ntask main() -> int {\n    check result fs::read_checked(\"x\") {\n        ok(text) -> { say text }\n        err(problem) -> { say problem }\n    }\n    give back 0\n}\n",
+     "fs::read_checked needs the built-in fs::read|this file declares or imports its own fs::read"),
     # The TCP bridges view int arguments as words, so their symbols are private.
     ("tier4_std_tcp_reserved", "extern task freak_v4_tcp_send(socket: int, data: int) -> int\ntask main() -> int { give back 0 }\n",
      "native private runtime symbol conflict: @freak_v4_tcp_send"),
