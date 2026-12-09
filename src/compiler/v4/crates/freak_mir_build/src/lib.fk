@@ -13838,7 +13838,9 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
     -- only lets a `check result` take apart: V4's fs::read result<word,
     -- word> is the same contract, in strict and bootstrap files alike.
     pilot checked_read: bool = false
-    if kind == "" and name == "fs::read_checked" {
+    -- A task the file declares or imports as fs::read_checked keeps its own
+    -- call: the alias applies only to the unshadowed builtin spelling.
+    if kind == "" and name == "fs::read_checked" and v4_ty_system_name_unshadowed(v4_mir_ty_id(mir), root, name) {
         kind = v4_ty_system_intrinsic_named_kind(v4_mir_ty_id(mir), "fs::read")
         checked_read = kind != ""
     }

@@ -15307,15 +15307,23 @@ task v4_ty_system_intrinsic_named_kind(ty_id: int, name: word) -> word {
     if name == "process::args_count" { root = "process"; kind = "args_count" }
     if name == "fs::read" { root = "fs"; kind = "fs_read" }
     if kind == "" { give back "" }
-    if v4_ty_task_signature_id_for_name(ty_id, name) >= 0 or v4_ty_const_signature_id_for_name(ty_id, root) >= 0 or v4_ty_type_signature_id_for_name(ty_id, root) >= 0 { give back "" }
-    pilot resolve = v4_ty_resolve_id(ty_id)
-    if resolve < 0 { give back "" }
-    if v4_resolve_def_for_name(resolve, name) != "" or v4_resolve_def_for_name(resolve, root) != "" { give back "" }
-    pilot expanded = v4_resolve_expand_import_name(resolve, name)
-    if expanded != "" and expanded != name { give back "" }
-    expanded = v4_resolve_expand_import_name(resolve, root)
-    if expanded != "" and expanded != root { give back "" }
+    if not v4_ty_system_name_unshadowed(ty_id, root, name) { give back "" }
     give back kind
+}
+
+-- A system builtin spelling (root::member) is the builtin only while the
+-- file declares and imports nothing under that name or its root: a user
+-- task fs::read_checked or a const/type/import named fs keeps its own call.
+task v4_ty_system_name_unshadowed(ty_id: int, root: word, name: word) -> bool {
+    if v4_ty_task_signature_id_for_name(ty_id, name) >= 0 or v4_ty_const_signature_id_for_name(ty_id, root) >= 0 or v4_ty_type_signature_id_for_name(ty_id, root) >= 0 { give back false }
+    pilot resolve = v4_ty_resolve_id(ty_id)
+    if resolve < 0 { give back false }
+    if v4_resolve_def_for_name(resolve, name) != "" or v4_resolve_def_for_name(resolve, root) != "" { give back false }
+    pilot expanded = v4_resolve_expand_import_name(resolve, name)
+    if expanded != "" and expanded != name { give back false }
+    expanded = v4_resolve_expand_import_name(resolve, root)
+    if expanded != "" and expanded != root { give back false }
+    give back true
 }
 
 -- V3.5 ships more system builtins than V4 types (fs::write, time::now_ms,
