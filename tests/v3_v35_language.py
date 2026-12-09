@@ -169,6 +169,18 @@ POSITIVE = {
         'say "\u263a".code(); say "".code(); say chr(65) + chr(0x263A); }\n',
         "65\n195\n-1\n9786\n-1\nA\u263a\n",
     ),
+    "byte_buffer_indexed_access": (
+        'task main() {\n'
+        '    pilot buf: ByteBuffer = ByteBuffer::new(); buf.write_word("key!"); buf.seek(1);\n'
+        '    say buf.byte_at(0); say buf.byte_at(3); say buf.position();\n'
+        '    buf.set_byte(0, 0); buf.set_byte(3, 255); say buf.byte_at(0); say buf.byte_at(3); say buf.read_byte(); say buf.length();\n'
+        '    say buf.byte_at(4); say buf.status(); buf.clear_status();\n'
+        '    buf.set_byte(0 - 1, 1); say buf.status(); buf.clear_status();\n'
+        '    buf.set_byte(1, 256); say buf.status(); say buf.byte_at(1); buf.clear_status();\n'
+        '    say buf.byte_at(1); buf.set_byte(4, 1); say buf.status(); say buf.length(); buf.release();\n'
+        '}\n',
+        "107\n33\n1\n0\n255\n101\n4\n0\n1\n2\n2\n0\n101\n1\n4\n",
+    ),
     "interpolated_expressions": (
         'task luck(n: int) -> word { give back "lucky" + n.to_word(); }\n'
         'task main() { pilot n = 7; pilot total = 20; '
