@@ -14637,7 +14637,126 @@ task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
 -- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
 -- process::arg (freak_v4_system_runtime.c calls what V3.5's LLVM backend calls).
 task v4_ty_v35_system_kind(kind: word) -> bool {
-    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_v35_shell_kind(kind) or v4_ty_process_command_kind(kind) or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
+    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_v35_shell_kind(kind) or v4_ty_process_command_kind(kind) or v4_ty_fs_ticket_kind(kind) or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
+}
+
+-- V3.5's checked file system surface: the fs::*_checked and fs::*_ticket
+-- calls answer a result handle (an int into V3.5's generation-checked fs
+-- result table in freak_runtime.c), read back with fs::result_ok, _word,
+-- _error, _bytes, _kind, _size, _mode, _modified_ms, _changed_ms,
+-- _executable, _count, _entry, _completed and _missing and freed with
+-- fs::result_release; directory tickets carry the relative (openat-style)
+-- calls; fs::sha256_bytes hashes a ByteBuffer. Each signature is V3.5's
+-- checker row, "result|param,param": int, bool, void, word or ByteBuffer.
+task v4_ty_fs_ticket_signature(kind: word) -> word {
+    if not kind.starts_with("fs_") { give back "" }
+    if kind == "fs_result_bytes" { give back "ByteBuffer|int" }
+    if kind == "fs_set_mode_relative_checked" { give back "int|int,word,int" }
+    if kind == "fs_rename_relative_new_checked" { give back "int|int,word,int,word" }
+    if kind == "fs_rename_relative_new_from_workspace_checked" { give back "int|int,word,int,word" }
+    if kind == "fs_rename_relative_new_into_workspace_checked" { give back "int|int,word,int,word" }
+    if kind == "fs_directory_identity_ticket" { give back "int|int" }
+    if kind == "fs_open_dir_ticket" { give back "int|word" }
+    if kind == "fs_read_bytes_limit_ticket" { give back "int|word,int" }
+    if kind == "fs_read_relative_ticket" { give back "int|int,word" }
+    if kind == "fs_read_source_relative_ticket" { give back "int|int,word" }
+    if kind == "fs_read_relative_bytes_ticket" { give back "int|int,word" }
+    if kind == "fs_read_relative_bytes_limit_ticket" { give back "int|int,word,int" }
+    if kind == "fs_write_relative_bytes_checked" { give back "int|int,word,ByteBuffer" }
+    if kind == "fs_remove_temp_dir_checked" { give back "int|int" }
+    if kind == "fs_publish_temp_dir_checked" { give back "int|int,int,word" }
+    if kind == "fs_result_completed" { give back "bool|int" }
+    if kind == "fs_lock_dir_ticket" { give back "int|int,word" }
+    if kind == "fs_private_dir_checked" { give back "int|int" }
+    if kind == "fs_lock_dir_new_ticket" { give back "int|int,word" }
+    if kind == "fs_abort_new_lock_checked" { give back "int|int" }
+    if kind == "fs_temp_dir_ticket" { give back "int|int,word" }
+    if kind == "fs_remove_relative_file_checked" { give back "int|int,word" }
+    if kind == "fs_mkdir_relative_checked" { give back "int|int,word" }
+    if kind == "fs_open_relative_dir_ticket" { give back "int|int,word" }
+    if kind == "fs_list_dir_ticket" { give back "int|int" }
+    if kind == "fs_result_missing" { give back "bool|int" }
+    if kind == "fs_directory_path_ticket" { give back "int|int" }
+    if kind == "fs_rename_new_checked" { give back "int|word,word" }
+    if kind == "fs_read_ticket" { give back "int|word" }
+    if kind == "fs_read_bytes_ticket" { give back "int|word" }
+    if kind == "fs_read_source_ticket" { give back "int|word" }
+    if kind == "fs_write_checked" { give back "int|word,word" }
+    if kind == "fs_write_bytes_checked" { give back "int|word,ByteBuffer" }
+    if kind == "fs_append_checked" { give back "int|word,word" }
+    if kind == "fs_rename_checked" { give back "int|word,word" }
+    if kind == "fs_mkdir_checked" { give back "int|word" }
+    if kind == "fs_remove_checked" { give back "int|word" }
+    if kind == "fs_rmdir_checked" { give back "int|word" }
+    if kind == "fs_exclusive_create" { give back "int|word,word" }
+    if kind == "fs_temp_dir" { give back "int|word,word" }
+    if kind == "fs_canonical_path" { give back "int|word" }
+    if kind == "fs_stat_checked" { give back "int|word" }
+    if kind == "fs_list_dir_checked" { give back "int|word" }
+    if kind == "fs_result_ok" { give back "bool|int" }
+    if kind == "fs_result_word" { give back "word|int" }
+    if kind == "fs_result_error" { give back "word|int" }
+    if kind == "fs_result_kind" { give back "int|int" }
+    if kind == "fs_result_size" { give back "int|int" }
+    if kind == "fs_result_mode" { give back "int|int" }
+    if kind == "fs_result_modified_ms" { give back "int|int" }
+    if kind == "fs_result_changed_ms" { give back "int|int" }
+    if kind == "fs_result_executable" { give back "int|int" }
+    if kind == "fs_result_count" { give back "int|int" }
+    if kind == "fs_result_entry" { give back "word|int,int" }
+    if kind == "fs_result_release" { give back "void|int" }
+    if kind == "fs_sha256_bytes" { give back "word|ByteBuffer" }
+    give back ""
+}
+
+task v4_ty_fs_ticket_kind(kind: word) -> bool {
+    give back v4_ty_fs_ticket_signature(kind) != ""
+}
+
+task v4_ty_fs_ticket_type_named(name: word) -> word {
+    if name == "int" { give back v4_ty_int }
+    if name == "bool" { give back v4_ty_bool }
+    if name == "word" { give back v4_ty_word }
+    if name == "ByteBuffer" { give back v4_ty_byte_buffer }
+    if name == "void" { give back v4_ty_void }
+    give back v4_ty_unknown
+}
+
+task v4_ty_fs_ticket_result_type(kind: word) -> word {
+    pilot signature = v4_ty_fs_ticket_signature(kind)
+    pilot bar = v4_index_of_from(signature, "|", 0)
+    if bar < 0 { give back v4_ty_unknown }
+    give back v4_ty_fs_ticket_type_named(v4_slice(signature, 0, bar))
+}
+
+task v4_ty_fs_ticket_param_count(kind: word) -> int {
+    pilot signature = v4_ty_fs_ticket_signature(kind)
+    pilot at = v4_index_of_from(signature, "|", 0)
+    if at < 0 { give back 0 - 1 }
+    pilot count = 1
+    at = v4_index_of_from(signature, ",", at + 1)
+    repeat until at < 0 {
+        count += 1
+        at = v4_index_of_from(signature, ",", at + 1)
+    }
+    give back count
+}
+
+task v4_ty_fs_ticket_param_type(kind: word, param_id: int) -> word {
+    pilot signature = v4_ty_fs_ticket_signature(kind)
+    pilot start = v4_index_of_from(signature, "|", 0)
+    if start < 0 or param_id < 0 { give back v4_ty_unknown }
+    start += 1
+    pilot index = 0
+    repeat until index >= param_id {
+        pilot comma = v4_index_of_from(signature, ",", start)
+        if comma < 0 { give back v4_ty_unknown }
+        start = comma + 1
+        index += 1
+    }
+    pilot end = v4_index_of_from(signature, ",", start)
+    if end < 0 { end = signature.length() }
+    give back v4_ty_fs_ticket_type_named(v4_slice(signature, start, end))
 }
 
 -- V3.5's shell-free command tickets (process::command_*): int handles into
@@ -14895,6 +15014,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "fs_exists" or kind == "fs_delete" { give back v4_ty_bool }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_result_type(kind) }
     if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_result_type(kind) }
+    if v4_ty_fs_ticket_kind(kind) { give back v4_ty_fs_ticket_result_type(kind) }
     if kind == "array_new" or kind == "array_len" or kind == "snapshot_lines" or kind == "snapshot_line_count" or kind == "snapshot_field_count" or kind == "checksum" or kind == "byte_length" { give back v4_ty_int }
     if kind == "process_arg_word" or kind == "fs_read_word" or kind == "chr" { give back v4_ty_word }
     if kind == "to_num" { give back v4_ty_num }
@@ -14936,6 +15056,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "fs_write" or kind == "fs_append" { give back 2 }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_param_count(kind) }
     if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_param_count(kind) }
+    if v4_ty_fs_ticket_kind(kind) { give back v4_ty_fs_ticket_param_count(kind) }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_count(kind) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_count(kind) }
     if kind == "array_new" { give back 0 }
@@ -15061,6 +15182,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_param_type(kind, param_id) }
     if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_param_type(kind, param_id) }
+    if v4_ty_fs_ticket_kind(kind) { give back v4_ty_fs_ticket_param_type(kind, param_id) }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_type(kind, param_id) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_type(kind, param_id) }
     -- Array tickets are ints; stored words are borrowed and copied in.
