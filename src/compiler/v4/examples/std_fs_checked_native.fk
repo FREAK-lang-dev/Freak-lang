@@ -72,6 +72,24 @@ task main() -> int {
     say "read relative [" + fs::result_word(relative) + "]"
     fs::result_release(relative)
     done_ok("remove relative", fs::remove_relative_file_checked(dir, "moved.txt"))
+
+    -- Source reads keep V3.5's bytes, but a V4 word holds UTF-8 only: a
+    -- source file with 0xff answers the strict read's error, not a panic.
+    pilot source = fs::read_source_ticket(note)
+    say "source [" + fs::result_word(source) + "]"
+    fs::result_release(source)
+    pilot raw = ByteBuffer::new()
+    raw.write_byte(97)
+    raw.write_byte(255)
+    done_ok("write raw", fs::write_bytes_checked(root + "/raw.bin", raw))
+    raw.release()
+    pilot raw_source = fs::read_source_ticket(root + "/raw.bin")
+    say "raw source ok " + yn(fs::result_ok(raw_source)) + " error " + yn(fs::result_error(raw_source).contains("UTF-8"))
+    fs::result_release(raw_source)
+    pilot raw_relative = fs::read_source_relative_ticket(dir, "raw.bin")
+    say "raw relative ok " + yn(fs::result_ok(raw_relative)) + " error " + yn(fs::result_error(raw_relative).contains("UTF-8"))
+    fs::result_release(raw_relative)
+    done_ok("remove raw", fs::remove_relative_file_checked(dir, "raw.bin"))
     fs::result_release(dir)
 
     -- V3.5's fs::read_checked is taken apart with check result, as in V3.5.
