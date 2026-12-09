@@ -14637,7 +14637,7 @@ task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
 -- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
 -- process::arg (freak_v4_system_runtime.c calls what V3.5's LLVM backend calls).
 task v4_ty_v35_system_kind(kind: word) -> bool {
-    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_v35_shell_kind(kind) or v4_ty_process_command_kind(kind) or v4_ty_fs_ticket_kind(kind) or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
+    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_v35_shell_kind(kind) or v4_ty_process_command_kind(kind) or v4_ty_v35_table_kind(kind) or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
 }
 
 -- V3.5's checked file system surface: the fs::*_checked and fs::*_ticket
@@ -14709,11 +14709,41 @@ task v4_ty_fs_ticket_signature(kind: word) -> word {
     give back ""
 }
 
-task v4_ty_fs_ticket_kind(kind: word) -> bool {
-    give back v4_ty_fs_ticket_signature(kind) != ""
+-- V3.5 builtins typed from a table of V3.5's checker rows: the checked
+-- file system surface and the TCP calls.
+task v4_ty_v35_table_signature(kind: word) -> word {
+    pilot fs_row = v4_ty_fs_ticket_signature(kind)
+    if fs_row != "" { give back fs_row }
+    give back v4_ty_tcp_signature(kind)
 }
 
-task v4_ty_fs_ticket_type_named(name: word) -> word {
+task v4_ty_v35_table_kind(kind: word) -> bool {
+    give back v4_ty_v35_table_signature(kind) != ""
+}
+
+-- V3.5's TCP calls (bible 7.8, V3 platform campaign): the legacy
+-- tcp::connect / send / recv / recv_all / close over a socket number (also
+-- spelled tcp_connect ... bare, as std::http calls them), and the managed
+-- tcp::socket_* handles over ByteBuffers with status, timeouts and
+-- local-port lookup. Rows as for v4_ty_fs_ticket_signature.
+task v4_ty_tcp_signature(kind: word) -> word {
+    if not kind.starts_with("tcp_") { give back "" }
+    if kind == "tcp_connect" { give back "int|word,int" }
+    if kind == "tcp_send" { give back "int|int,word" }
+    if kind == "tcp_recv" or kind == "tcp_recv_all" { give back "word|int,int" }
+    if kind == "tcp_close" { give back "void|int" }
+    if kind == "tcp_socket_connect" { give back "int|word,int" }
+    if kind == "tcp_socket_listen" { give back "int|word,int,int" }
+    if kind == "tcp_socket_accept" or kind == "tcp_socket_status" or kind == "tcp_socket_local_port" { give back "int|int" }
+    if kind == "tcp_socket_eof" { give back "bool|int" }
+    if kind == "tcp_socket_send" or kind == "tcp_socket_send_all" { give back "int|int,ByteBuffer,int,int" }
+    if kind == "tcp_socket_receive" { give back "int|int,ByteBuffer,int" }
+    if kind == "tcp_socket_set_timeout" { give back "void|int,int,int" }
+    if kind == "tcp_socket_close" { give back "void|int" }
+    give back ""
+}
+
+task v4_ty_v35_table_type_named(name: word) -> word {
     if name == "int" { give back v4_ty_int }
     if name == "bool" { give back v4_ty_bool }
     if name == "word" { give back v4_ty_word }
@@ -14722,15 +14752,15 @@ task v4_ty_fs_ticket_type_named(name: word) -> word {
     give back v4_ty_unknown
 }
 
-task v4_ty_fs_ticket_result_type(kind: word) -> word {
-    pilot signature = v4_ty_fs_ticket_signature(kind)
+task v4_ty_v35_table_result_type(kind: word) -> word {
+    pilot signature = v4_ty_v35_table_signature(kind)
     pilot bar = v4_index_of_from(signature, "|", 0)
     if bar < 0 { give back v4_ty_unknown }
-    give back v4_ty_fs_ticket_type_named(v4_slice(signature, 0, bar))
+    give back v4_ty_v35_table_type_named(v4_slice(signature, 0, bar))
 }
 
-task v4_ty_fs_ticket_param_count(kind: word) -> int {
-    pilot signature = v4_ty_fs_ticket_signature(kind)
+task v4_ty_v35_table_param_count(kind: word) -> int {
+    pilot signature = v4_ty_v35_table_signature(kind)
     pilot at = v4_index_of_from(signature, "|", 0)
     if at < 0 { give back 0 - 1 }
     pilot count = 1
@@ -14742,8 +14772,8 @@ task v4_ty_fs_ticket_param_count(kind: word) -> int {
     give back count
 }
 
-task v4_ty_fs_ticket_param_type(kind: word, param_id: int) -> word {
-    pilot signature = v4_ty_fs_ticket_signature(kind)
+task v4_ty_v35_table_param_type(kind: word, param_id: int) -> word {
+    pilot signature = v4_ty_v35_table_signature(kind)
     pilot start = v4_index_of_from(signature, "|", 0)
     if start < 0 or param_id < 0 { give back v4_ty_unknown }
     start += 1
@@ -14756,7 +14786,7 @@ task v4_ty_fs_ticket_param_type(kind: word, param_id: int) -> word {
     }
     pilot end = v4_index_of_from(signature, ",", start)
     if end < 0 { end = signature.length() }
-    give back v4_ty_fs_ticket_type_named(v4_slice(signature, start, end))
+    give back v4_ty_v35_table_type_named(v4_slice(signature, start, end))
 }
 
 -- V3.5's shell-free command tickets (process::command_*): int handles into
@@ -14962,6 +14992,8 @@ task v4_ty_bootstrap_intrinsic_named_kind(name: word) -> word {
 -- chr and the snapshot helpers stay bootstrap-only.
 task v4_ty_v35_array_named_kind(name: word) -> word {
     if name == "array_new" or name == "array_len" or name == "array_push" or name == "array_get" or name == "array_set" or name == "array_release" { give back name }
+    -- V3.5 also spells the legacy TCP calls bare (std::http does).
+    if name == "tcp_connect" or name == "tcp_send" or name == "tcp_recv" or name == "tcp_recv_all" or name == "tcp_close" { give back name }
     give back ""
 }
 
@@ -15014,7 +15046,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "fs_exists" or kind == "fs_delete" { give back v4_ty_bool }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_result_type(kind) }
     if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_result_type(kind) }
-    if v4_ty_fs_ticket_kind(kind) { give back v4_ty_fs_ticket_result_type(kind) }
+    if v4_ty_v35_table_kind(kind) { give back v4_ty_v35_table_result_type(kind) }
     if kind == "array_new" or kind == "array_len" or kind == "snapshot_lines" or kind == "snapshot_line_count" or kind == "snapshot_field_count" or kind == "checksum" or kind == "byte_length" { give back v4_ty_int }
     if kind == "process_arg_word" or kind == "fs_read_word" or kind == "chr" { give back v4_ty_word }
     if kind == "to_num" { give back v4_ty_num }
@@ -15056,7 +15088,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "fs_write" or kind == "fs_append" { give back 2 }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_param_count(kind) }
     if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_param_count(kind) }
-    if v4_ty_fs_ticket_kind(kind) { give back v4_ty_fs_ticket_param_count(kind) }
+    if v4_ty_v35_table_kind(kind) { give back v4_ty_v35_table_param_count(kind) }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_count(kind) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_count(kind) }
     if kind == "array_new" { give back 0 }
@@ -15182,7 +15214,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_param_type(kind, param_id) }
     if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_param_type(kind, param_id) }
-    if v4_ty_fs_ticket_kind(kind) { give back v4_ty_fs_ticket_param_type(kind, param_id) }
+    if v4_ty_v35_table_kind(kind) { give back v4_ty_v35_table_param_type(kind, param_id) }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_type(kind, param_id) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_type(kind, param_id) }
     -- Array tickets are ints; stored words are borrowed and copied in.
