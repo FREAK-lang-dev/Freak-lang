@@ -13,7 +13,7 @@ import tempfile
 
 import check_v4 as checks
 
-from freakc.v4_native_runtime import SOURCE_NAMES
+from freakc.v4_native_runtime import SOURCE_NAMES, TLS_SOURCE_NAMES, module_needs_tls
 
 
 def v35_seed_module():
@@ -94,8 +94,14 @@ def require_distinct_output(source: Path, output: Path) -> None:
 
 def native_link_command(clang: str, llvm_path: Path, output: Path) -> list[str]:
     # Compiler-private V4 helpers supplement the existing adapter/core runtime.
+    # std::tls programs also link the TLS units, as V3.5 does.
+    # A module that doesn't exist yet links the base runtime only (callers
+    # that just build the command line); clang reports the missing input.
+    sources = SOURCE_NAMES
+    if llvm_path.is_file() and module_needs_tls(llvm_path.read_text(encoding="utf-8", errors="replace")):
+        sources = (*SOURCE_NAMES, *TLS_SOURCE_NAMES)
     return [clang, "-w", "-O2", str(llvm_path),
-            *(str(checks.RUNTIME_ROOT / name) for name in SOURCE_NAMES),
+            *(str(checks.RUNTIME_ROOT / name) for name in sources),
             f"-I{checks.RUNTIME_ROOT}", "-o", str(output),
             *checks.runtime_platform_final_link_args()]
 
