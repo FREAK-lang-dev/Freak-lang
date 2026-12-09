@@ -878,7 +878,11 @@ pilot first = text.byte_at(0)      -- 0-255, or -1 past the end
 - Logic stays spelled with words. `&&`, `||` and prefix `!` are not FREAK
   and get a "spelled `and` / `or` / `not`" diagnostic. An infix `|` is
   bitwise OR; closures `|x| => ...` and the pipe `|>` are separate tokens.
-- `0x` / `0b` literals must fit in `int` (largest `0x7FFF_FFFF_FFFF_FFFF`).
+- `0x` / `0b` literals hold up to 64 bits and are `int`'s two's-complement
+  bit pattern, so constants copy straight from a spec:
+  `0xFFFF_FFFF_FFFF_FFFF == -1` and `0x8000_0000_0000_0000` is the smallest
+  `int`. More than 64 significant bits is an error. Decimal literals keep the
+  signed range (largest `9223372036854775807`). (V3.5 and V4 since 0.16.1.)
 - Status: V3.5 since 0.16.1. V4 lowers the same surface natively
   (`src/compiler/v4/examples/bitwise_native.fk`); the one difference is
   the pipe's precedence above.
