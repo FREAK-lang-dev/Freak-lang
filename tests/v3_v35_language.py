@@ -149,6 +149,25 @@ POSITIVE = {
         'say "{(process::args_count() > 0)} {1 + process::args_count() > 1}"; }\n',
         "L\nR\n7\nL\nR\n48\nL\nR\n2\n6\n5\ntrue true\n",
     ),
+    "int_bit_methods": (
+        'task main() {\n'
+        '    pilot top = 0x7FFF_FFFF_FFFF_FFFF; pilot bottom = ~top; pilot a = 0x0123_4567_89AB_CDEF;\n'
+        '    say top.wrapping_add(1) == bottom; say bottom.wrapping_sub(1) == top; say top.wrapping_mul(2);\n'
+        '    say a.wrapping_mul(0x1000_0001); say a.wrapping_add(a);\n'
+        '    pilot neg = 0 - 1; say neg.shr_logical(1) == top; say neg.shr_logical(60); say neg.shr_logical(64); say neg >> 60;\n'
+        '    say a.rotate_left(8); say a.rotate_right(8); say a.rotate_left(0) == a; say a.rotate_left(64) == a;\n'
+        '    say a.rotate_left(68) == a.rotate_left(4); say a.rotate_right(4).rotate_left(4) == a; say bottom.rotate_left(1);\n'
+        '    pilot mut acc = 0; repeat 3 times { acc = acc.wrapping_mul(31).wrapping_add(top); } say acc;\n'
+        '}\n',
+        "true\ntrue\n-2\n8772451625876573679\n163971058432973790\ntrue\n15\n-1\n-1\n"
+        "2541551405711093505\n-1224658842671273011\ntrue\ntrue\ntrue\ntrue\n1\n9223372036854774815\n",
+    ),
+    "int_bit_method_order": (
+        'pilot mut base = 1\n'
+        'task count() -> int { say "count"; base = 2; give back 1; }\n'
+        'task main() { say base.rotate_left(count()); say base.wrapping_add(count()); }\n',
+        "count\n2\ncount\n3\n",
+    ),
     "method_receiver_before_arguments": (
         'pilot mut value: num = 1.25\n'
         'pilot mut text: word = "old bytes"\n'
@@ -198,6 +217,16 @@ NEGATIVE = {
         'task main() { say 1.5 & 1; }\n',
         "bitwise operator '&' works on int values",
         "",
+    ),
+    "int_bit_method_needs_int": (
+        'task main() { pilot x = 1.5; say x.wrapping_add(1); }\n',
+        "non-shape value has no method 'wrapping_add'",
+        None,
+    ),
+    "int_bit_method_argument_type": (
+        'task main() { pilot x = 1; say x.rotate_left("2"); }\n',
+        "method 'rotate_left' argument 1 expects int, got word",
+        None,
     ),
     "semicolon_missing_rhs": (
         'task main() { say 1 + ; }\n',
