@@ -876,6 +876,8 @@ task v4_resolve_std_leaf(import_path: word) -> word {
 -- brings in only items another module may name (`public`); an explicit
 -- selection of a private item is refused where it is selected.
 task v4_resolve_module_imports_name(hir_id: int, importer: int, owner: int, name: word, public: bool) -> bool {
+    -- The bootstrap std prelude imports its std module whole, as V3.5 did.
+    if v4_module_prelude_imports(importer, owner) { give back true }
     pilot item_idx = 0
     pilot item_count = v4_hir_item_count(hir_id)
     repeat until item_idx >= item_count {
@@ -1174,6 +1176,8 @@ task v4_resolve_scope_is_public(module_id: int, plain: word) -> bool {
 -- an alias binds another name (TY follows the alias symbol).
 task v4_resolve_scope_imports(hir_id: int, importer: int, owner: int, plain: word) -> bool {
     if not v4_resolve_scope_is_public(owner, plain) { give back false }
+    -- A bootstrap entry's std prelude module counts as a whole-module use.
+    if v4_module_prelude_imports(importer, owner) { give back true }
     pilot item_idx = 0
     pilot item_count = v4_hir_item_count(hir_id)
     repeat until item_idx >= item_count {
