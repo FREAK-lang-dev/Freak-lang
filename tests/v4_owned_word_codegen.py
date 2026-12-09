@@ -89,7 +89,8 @@ EXPECTED = {
     # std::string from std/: word_builder reversals, byte_at scans, trims and offsets.
     "std_string_native.fk": ('repeat hahaha\npad [000042] [hi...] [**mid***]\nreverse KAERF olléh b本日a []\nchars 5 2 0\n'
                              'count 2 3 0\nsplit one|two|three join one-two-three\nclasses yes yes yes no\naffixes yes yes yes no\n'
-                             'trim [x y] [x ] [ x] yes\nreplace a+b+c bcd\nindex 2 5 4 -1\nstrip body body\n'),
+                             'trim [x y] [x ] [ x] yes\nreplace a+b+c bcd\nindex 2 5 4 -1\nstrip body body\n'
+                             'big 100000\n'),
     # std::algorithm from std/: array-handle gets, word_builder finishes, List<word> sorts.
     "std_algorithm_native.fk": ('-7,007,13,13,42\n2\n-1\n68\n42\n-7\n2\n4\n42 42 13 007 -7\ncopy|42|13|007|-7\n42\n2\n'
                                 'false\n[ Apple apple fig pear]\n-2\n1\n3\n3\n5\n9\nalpha\nalpha\nbravo\ncharlie\ndelta\n'),

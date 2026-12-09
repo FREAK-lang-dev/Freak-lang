@@ -1,7 +1,7 @@
 -- Tier 4 standard library through V4: std::string, loaded from std/ by the
--- module graph. Offsets and lengths follow each compiler's word units: V3.5
--- counts UTF-8 bytes and V4 counts scalars, so the offset lines stay ASCII
--- and the output is exactly V3.5's. string_reverse and string_char_count read
+-- module graph. Offsets, lengths and pad widths follow each compiler's word
+-- units: V3.5 counts UTF-8 bytes and V4 counts scalars, so those lines stay
+-- ASCII and the output is exactly V3.5's. string_reverse and string_char_count read
 -- byte values (byte_at, byte_length), never byte-escape literals, so they run
 -- on both compilers. Run by check_v4_native_std.
 use std::string::{string_repeat, string_pad_left, string_pad_right, string_center, string_reverse}
@@ -29,5 +29,8 @@ task main() -> int {
     say "replace " + string_replace("a-b-c", "-", "+") + " " + string_substring("abcdef", 1, 4)
     say "index " + word_from_int(string_index_of("abcabc", "c")) + " " + word_from_int(string_index_of_from("abcabc", "c", 3)) + " " + word_from_int(string_last_index_of("abcabc", "b")) + " " + word_from_int(string_index_of("abc", "z"))
     say "strip " + string_strip_prefix("prefix-body", "prefix-") + " " + string_strip_suffix("body.fk", ".fk")
+    -- Linear on long non-ASCII words: a char_at per scalar would rescan the
+    -- word each time on V4 and run past the gate's time limit.
+    say "big " + word_from_int(string_char_count(string_reverse("é".repeated(100000))))
     give back 0
 }
