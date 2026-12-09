@@ -21338,6 +21338,20 @@ NATIVE_STD_PROGRAMS = (
         'satisfies 3.0.0 [*] yes\n'
         'matches yes\n'
     ), 0),
+    ("std_string_native.fk", ("string.fk",), (
+        'repeat hahaha\n'
+        'pad [000042] [hi...] [**mid***]\n'
+        'reverse KAERF olléh b本日a []\n'
+        'chars 5 2 0\n'
+        'count 2 3 0\n'
+        'split one|two|three join one-two-three\n'
+        'classes yes yes yes no\n'
+        'affixes yes yes yes no\n'
+        'trim [x y] [x ] [ x] yes\n'
+        'replace a+b+c bcd\n'
+        'index 2 5 4 -1\n'
+        'strip body body\n'
+    ), 0),
     # The first failing assertion names itself and exits with status 1.
     ("std_test_native.fk", ("test.fk",), (
         'three passed\n'
