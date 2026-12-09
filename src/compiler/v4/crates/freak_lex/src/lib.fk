@@ -402,11 +402,14 @@ task v4_lex_malformed_number_help(text_word: word) -> word {
 }
 
 -- 0x / 0b integer literals (bible 1.16, V3.5 since 0.16.1): `_` separates
--- digits anywhere after the prefix and the value must fit in int. The token
--- carries the decimal spelling, as V3.5's does, so nothing after the lexer
--- reads a radix. `0b` with nothing glued to it stays zero with the big suffix.
--- The largest int literal: int is two's complement over 64 bits (bible 1.16).
-pilot v4_lex_int_literal_max = 9223372036854775807
+-- digits anywhere after the prefix. Up to 64 bits are int's two's-complement
+-- bit pattern (#466), so 0xFFFF_FFFF_FFFF_FFFF is -1. The token carries the
+-- decimal spelling, as V3.5's does, so nothing after the lexer reads a radix;
+-- a pattern with the top bit set is spelled negative, and the minimum is
+-- "-9223372036854775808". `0b` with nothing glued to it stays zero with the
+-- big suffix.
+-- The widest 0x / 0b literal: int is two's complement over 64 bits.
+pilot v4_lex_radix_literal_bits = 64
 pilot v4_lex_radix_digits = "0123456789abcdef"
 pilot v4_lex_radix_malformed = "malformed"
 pilot v4_lex_radix_out_of_range = "range"
@@ -430,13 +433,20 @@ task v4_lex_radix_digit_value(ch: word) -> int {
 
 -- The decimal value of a whole 0x / 0b run, or v4_lex_radix_malformed (no
 -- digit, or a letter that is not a digit of the radix), or
--- v4_lex_radix_out_of_range (past v4_lex_int_literal_max).
+-- v4_lex_radix_out_of_range (more than v4_lex_radix_literal_bits significant
+-- bits). The first significant digit is kept apart from the rest so the top
+-- bit never passes through a checked add.
 task v4_lex_radix_literal_value(spelled: word) -> word {
     pilot radix = 16
-    if v4_lex_char_at(spelled, 1).to_lower() == "b" { radix = 2 }
-    pilot value = 0
+    pilot digit_bits = 4
+    if v4_lex_char_at(spelled, 1).to_lower() == "b" {
+        radix = 2
+        digit_bits = 1
+    }
+    pilot lead = 0 - 1
+    pilot rest = 0
+    pilot rest_digits = 0
     pilot digits = 0
-    pilot too_big = false
     pilot idx = 2
     repeat until idx >= spelled.length() {
         pilot ch = v4_lex_char_at(spelled, idx)
@@ -444,19 +454,39 @@ task v4_lex_radix_literal_value(spelled: word) -> word {
             pilot digit = v4_lex_radix_digit_value(ch)
             if digit < 0 or digit >= radix { give back v4_lex_radix_malformed }
             digits += 1
-            if not too_big {
-                if value > (v4_lex_int_literal_max - digit) / radix {
-                    too_big = true
-                } else {
-                    value = value * radix + digit
-                }
+            if lead < 0 {
+                if digit > 0 { lead = digit }
+            } else {
+                rest_digits += 1
+                -- Past 64 bits the digits only matter for the diagnostic.
+                if rest_digits * digit_bits < v4_lex_radix_literal_bits { rest = rest * radix + digit }
             }
         }
         idx += 1
     }
     if digits == 0 { give back v4_lex_radix_malformed }
-    if too_big { give back v4_lex_radix_out_of_range }
-    give back word_from_int(value)
+    if lead < 0 { give back "0" }
+    pilot lead_bits = 1
+    if lead >= 2 { lead_bits = 2 }
+    if lead >= 4 { lead_bits = 3 }
+    if lead >= 8 { lead_bits = 4 }
+    pilot bits = rest_digits * digit_bits + lead_bits
+    if bits > v4_lex_radix_literal_bits { give back v4_lex_radix_out_of_range }
+    if bits < v4_lex_radix_literal_bits {
+        pilot scale = 1
+        repeat rest_digits times { scale = scale * radix }
+        give back word_from_int(lead * scale + rest)
+    }
+    -- Top bit set: lead - 2^lead_bits is the lead digit's signed weight
+    -- (-8..-1 for hex, -1 for binary). radix^rest_digits is 2^60 or 2^63,
+    -- so it is built as half * 2 to stay inside int.
+    pilot top = 1
+    repeat lead_bits times { top = top * 2 }
+    pilot half = radix / 2
+    repeat rest_digits - 1 times { half = half * radix }
+    pilot pattern = (lead - top) * half * 2 + rest
+    if pattern == (0 - 4611686018427387904) - 4611686018427387904 { give back "-9223372036854775808" }
+    give back "-" + word_from_int(0 - pattern)
 }
 
 task v4_lex_char_escape_is_supported(escaped: word) -> bool {
@@ -895,7 +925,7 @@ task v4_lex_text_pass(file_id: int, text: word, base: int, opens: word) -> int {
                 v4_lex_add_diag(stream_id, v4_diag_error, radix_span, "malformed number literal: " + spelled, "a 0x literal uses digits 0-9 and a-f; a 0b literal uses 0 and 1")
                 radix_value = spelled
             } else if radix_value == v4_lex_radix_out_of_range {
-                v4_lex_add_diag(stream_id, v4_diag_error, radix_span, "int literal out of range: " + spelled, "the largest int literal is 0x7FFF_FFFF_FFFF_FFFF; write larger bit patterns with ~ or <<")
+                v4_lex_add_diag(stream_id, v4_diag_error, radix_span, "int literal out of range: " + spelled, "a 0x or 0b literal holds at most 64 bits (largest 0xFFFF_FFFF_FFFF_FFFF, which is -1)")
                 radix_value = spelled
             }
             v4_lex_add_token(stream_id, v4_tok_int, radix_value, radix_span, start_line, start_col)
