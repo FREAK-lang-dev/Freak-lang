@@ -14637,7 +14637,35 @@ task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
 -- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
 -- process::arg (freak_v4_system_runtime.c calls what V3.5's LLVM backend calls).
 task v4_ty_v35_system_kind(kind: word) -> bool {
-    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
+    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_v35_shell_kind(kind) or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
+}
+
+-- V3.5's directory and shell builtins: fs::list_dir (entry names joined
+-- by "|", "" when the directory cannot be read), fs::make_dir,
+-- process::exec (the shell's exit status), process::exec_capture (the
+-- shell's standard output), process::set_env, process::input (one line of
+-- standard input), process::executable_path and the two platform probes.
+task v4_ty_v35_shell_kind(kind: word) -> bool {
+    give back kind == "fs_list_dir" or kind == "fs_make_dir" or kind == "process_exec" or kind == "process_exec_capture" or kind == "process_set_env" or kind == "process_input" or kind == "process_executable_path" or kind == "process_stdout_is_terminal" or kind == "process_platform_is_windows"
+}
+
+task v4_ty_v35_shell_result_type(kind: word) -> word {
+    if kind == "fs_list_dir" or kind == "process_exec_capture" or kind == "process_input" or kind == "process_executable_path" { give back v4_ty_word }
+    if kind == "process_exec" { give back v4_ty_int }
+    if kind == "process_stdout_is_terminal" or kind == "process_platform_is_windows" { give back v4_ty_bool }
+    give back v4_ty_void
+}
+
+task v4_ty_v35_shell_param_count(kind: word) -> int {
+    if kind == "process_set_env" { give back 2 }
+    if kind == "process_input" or kind == "process_executable_path" or kind == "process_stdout_is_terminal" or kind == "process_platform_is_windows" { give back 0 }
+    give back 1
+}
+
+-- Every parameter of the shell builtins is a lent word.
+task v4_ty_v35_shell_param_type(kind: word, param_id: int) -> word {
+    if param_id >= 0 and param_id < v4_ty_v35_shell_param_count(kind) { give back v4_ty_word }
+    give back v4_ty_unknown
 }
 
 -- V3.5's ByteBuffer surface (bible 7.14, V3 implementation): the
@@ -14823,6 +14851,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "time_sleep" or kind == "process_exit" or kind == "fs_write" or kind == "fs_append" { give back v4_ty_void }
     if kind == "process_platform_name" or kind == "process_env" { give back v4_ty_word }
     if kind == "fs_exists" or kind == "fs_delete" { give back v4_ty_bool }
+    if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_result_type(kind) }
     if kind == "array_new" or kind == "array_len" or kind == "snapshot_lines" or kind == "snapshot_line_count" or kind == "snapshot_field_count" or kind == "checksum" or kind == "byte_length" { give back v4_ty_int }
     if kind == "process_arg_word" or kind == "fs_read_word" or kind == "chr" { give back v4_ty_word }
     if kind == "to_num" { give back v4_ty_num }
@@ -14862,6 +14891,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "process_pid" or kind == "process_platform_name" { give back 0 }
     if kind == "time_sleep" or kind == "process_exit" or kind == "process_env" or kind == "fs_exists" or kind == "fs_delete" { give back 1 }
     if kind == "fs_write" or kind == "fs_append" { give back 2 }
+    if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_param_count(kind) }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_count(kind) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_count(kind) }
     if kind == "array_new" { give back 0 }
@@ -14985,6 +15015,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     if kind == "fs_write" or kind == "fs_append" {
         if param_id == 0 or param_id == 1 { give back v4_ty_word }
     }
+    if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_param_type(kind, param_id) }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_type(kind, param_id) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_type(kind, param_id) }
     -- Array tickets are ints; stored words are borrowed and copied in.
