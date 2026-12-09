@@ -1633,9 +1633,10 @@ Native today, with V3.5's exact output (`check_v4_native_std`):
 (`examples/std_math3d_native.fk`), `std::convert` and `std::version`
 (`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`),
 `std::algorithm` (`examples/std_algorithm_native.fk`) and V3.5's system
-builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`).
+builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
+`examples/std_command_native.fk`).
 They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
-195):
+220):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
@@ -1707,9 +1708,25 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   owners; `exec`, `exec_capture` and `input` flush standard output and
   error first, so a child's output follows what the program printed.
   Native targets only (`std_shell_native` is pinned in
-  `tests/v4_wasm_parity.py`). V3.5's `process::command_*` handles,
-  `fs::canonical_path` and the `fs::*_checked` / ticket families are still
-  refused by name.
+  `tests/v4_wasm_parity.py`). `fs::canonical_path` and the
+  `fs::*_checked` / ticket families are still refused by name.
+- V3.5's shell-free command tickets (MIR 196 to 220;
+  `examples/std_command_native.fk`, which runs itself as the child):
+  `process::command_new(executable)`, `command_arg(c, w)`,
+  `command_cwd(c, dir)`, `command_env(c, name, value)`,
+  `command_unset_env(c, name)`, `command_spawn(c, timeout_ms,
+  stdout_limit, stderr_limit)`, `command_run(...)` (spawn and wait),
+  `command_spawn_inherit(c, timeout_ms)`, `command_run_inherit(...)`,
+  `command_wait`, `command_poll`, `command_terminate`, `command_status`,
+  `command_exit_code`, `command_signal`, `command_error`, `command_stdout`,
+  `command_stderr`, `command_stdout_bytes`, `command_stderr_bytes`,
+  `command_stdin_pipe`, `command_write(c, text)`, `command_stdin_pending`,
+  `command_close_stdin` and `command_release`. Tickets are ints into V3.5's
+  generation-checked command table in `freak_runtime.c` (a stale ticket
+  ends the program with V3.5's message); words are lent in, the word
+  getters give back fresh owners and the byte getters fresh ByteBuffers. The
+  inherit variants flush standard output and error first. Native targets
+  only (`std_command_native` is pinned in `tests/v4_wasm_parity.py`).
 - the word surface (`freak_v4_word_runtime.c`):
 
 | Source | Meaning |
