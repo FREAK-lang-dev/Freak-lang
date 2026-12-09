@@ -76,6 +76,18 @@ task main() -> int {
     pong.write_word("Meiya")
     tcp::socket_send_all(legacy_server, pong, 0, pong.length())
     say "legacy recv [" + recv_exactly(legacy, 5) + "]"
+    -- A word holds whole UTF-8 scalars: a one-byte receive of c3 a9 keeps
+    -- c3 for the next receive and answers the whole scalar; 0xff can never
+    -- be UTF-8 and reads as U+FFFD.
+    pilot raw = ByteBuffer::new()
+    raw.write_byte(195)
+    raw.write_byte(169)
+    raw.write_byte(255)
+    tcp::socket_send_all(legacy_server, raw, 0, raw.length())
+    raw.release()
+    pilot accent = tcp::recv(legacy, 1)
+    say "legacy accent [" + accent + "] " + word_from_int(accent.length())
+    say "legacy invalid " + word_from_int(tcp::recv(legacy, 1).code())
     tcp::socket_close(legacy_server)
     say "legacy rest [" + tcp_recv_all(legacy, 64) + "]"
     tcp_close(legacy)
