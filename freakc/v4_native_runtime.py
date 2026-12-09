@@ -43,3 +43,16 @@ def runtime_file(runtime_root: Path, name: str) -> Path:
     if runtime_root.parts[-2:] == ("freakc", "runtime") and name.startswith("third_party/"):
         return runtime_root.parents[1] / name
     return direct
+
+# std::tls runtime units (vendored mbedTLS), linked only into programs that
+# use std::tls, as V3.5 does (src/cli/build.fk cli_link_tls). They stay out
+# of the manifest above: that inventory is the closed set every packaged
+# preview ships and links, and the locked bootstrap rejects unknown roles.
+# Change this list together with V3.5's cli_link_tls sources.
+TLS_SOURCE_NAMES = ("freak_tls.c", "freak_tls_core.c", "freak_tls_extra.c")
+# Every std::tls extern is named freak_tls_* (std/tls.fk), so a module that
+# declares one of these symbols is a module that needs the TLS units.
+TLS_SYMBOL_MARKER = "@freak_tls_"
+
+def module_needs_tls(module_text: str) -> bool:
+    return TLS_SYMBOL_MARKER in module_text
