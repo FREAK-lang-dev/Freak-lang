@@ -14637,7 +14637,49 @@ task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
 -- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
 -- process::arg (freak_v4_system_runtime.c calls what V3.5's LLVM backend calls).
 task v4_ty_v35_system_kind(kind: word) -> bool {
-    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_v35_shell_kind(kind) or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
+    give back kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "time_sleep" or kind == "process_pid" or kind == "process_exit" or kind == "process_platform_name" or kind == "process_env" or kind == "fs_write" or kind == "fs_append" or kind == "fs_exists" or kind == "fs_delete" or v4_ty_v35_shell_kind(kind) or v4_ty_process_command_kind(kind) or v4_ty_word_builder_kind(kind) or v4_ty_byte_buffer_kind(kind)
+}
+
+-- V3.5's shell-free command tickets (process::command_*): int handles into
+-- V3.5's generation-checked command table in freak_runtime.c. new names the
+-- executable; arg, cwd, env and unset_env configure; spawn/run (timeout and
+-- the two capture limits) or spawn_inherit/run_inherit (timeout) start it;
+-- wait, poll, status, exit_code and signal answer ints; error, stdout and
+-- stderr give back fresh words, stdout_bytes and stderr_bytes fresh
+-- ByteBuffers; stdin_pipe, write, stdin_pending and close_stdin feed it;
+-- terminate and release end it. Kinds are process_command_<member>.
+task v4_ty_process_command_kind(kind: word) -> bool {
+    if not kind.starts_with("process_command_") { give back false }
+    pilot member = v4_slice(kind, 16, kind.length())
+    if member == "new" or member == "arg" or member == "cwd" or member == "env" or member == "unset_env" or member == "spawn" or member == "run" or member == "spawn_inherit" or member == "run_inherit" { give back true }
+    if member == "wait" or member == "poll" or member == "terminate" or member == "status" or member == "exit_code" or member == "signal" or member == "error" or member == "stdout" or member == "stderr" { give back true }
+    give back member == "stdout_bytes" or member == "stderr_bytes" or member == "release" or member == "stdin_pipe" or member == "write" or member == "stdin_pending" or member == "close_stdin"
+}
+
+task v4_ty_process_command_result_type(kind: word) -> word {
+    pilot member = v4_slice(kind, 16, kind.length())
+    if member == "error" or member == "stdout" or member == "stderr" { give back v4_ty_word }
+    if member == "stdout_bytes" or member == "stderr_bytes" { give back v4_ty_byte_buffer }
+    if member == "arg" or member == "cwd" or member == "env" or member == "unset_env" or member == "terminate" or member == "release" or member == "stdin_pipe" or member == "close_stdin" { give back v4_ty_void }
+    give back v4_ty_int
+}
+
+task v4_ty_process_command_param_count(kind: word) -> int {
+    pilot member = v4_slice(kind, 16, kind.length())
+    if member == "spawn" or member == "run" { give back 4 }
+    if member == "env" { give back 3 }
+    if member == "arg" or member == "cwd" or member == "unset_env" or member == "spawn_inherit" or member == "run_inherit" or member == "write" { give back 2 }
+    give back 1
+}
+
+-- Parameter 0 is the ticket (the executable word for new); word arguments
+-- are lent, limits and timeouts are ints.
+task v4_ty_process_command_param_type(kind: word, param_id: int) -> word {
+    if param_id < 0 or param_id >= v4_ty_process_command_param_count(kind) { give back v4_ty_unknown }
+    pilot member = v4_slice(kind, 16, kind.length())
+    if member == "new" { give back v4_ty_word }
+    if param_id > 0 and (member == "arg" or member == "cwd" or member == "env" or member == "unset_env" or member == "write") { give back v4_ty_word }
+    give back v4_ty_int
 }
 
 -- V3.5's directory and shell builtins: fs::list_dir (entry names joined
@@ -14852,6 +14894,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "process_platform_name" or kind == "process_env" { give back v4_ty_word }
     if kind == "fs_exists" or kind == "fs_delete" { give back v4_ty_bool }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_result_type(kind) }
+    if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_result_type(kind) }
     if kind == "array_new" or kind == "array_len" or kind == "snapshot_lines" or kind == "snapshot_line_count" or kind == "snapshot_field_count" or kind == "checksum" or kind == "byte_length" { give back v4_ty_int }
     if kind == "process_arg_word" or kind == "fs_read_word" or kind == "chr" { give back v4_ty_word }
     if kind == "to_num" { give back v4_ty_num }
@@ -14892,6 +14935,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "time_sleep" or kind == "process_exit" or kind == "process_env" or kind == "fs_exists" or kind == "fs_delete" { give back 1 }
     if kind == "fs_write" or kind == "fs_append" { give back 2 }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_param_count(kind) }
+    if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_param_count(kind) }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_count(kind) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_count(kind) }
     if kind == "array_new" { give back 0 }
@@ -15016,6 +15060,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
         if param_id == 0 or param_id == 1 { give back v4_ty_word }
     }
     if v4_ty_v35_shell_kind(kind) { give back v4_ty_v35_shell_param_type(kind, param_id) }
+    if v4_ty_process_command_kind(kind) { give back v4_ty_process_command_param_type(kind, param_id) }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_param_type(kind, param_id) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_param_type(kind, param_id) }
     -- Array tickets are ints; stored words are borrowed and copied in.
