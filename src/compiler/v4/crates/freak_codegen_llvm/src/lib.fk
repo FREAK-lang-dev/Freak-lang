@@ -6319,7 +6319,7 @@ task v4_codegen_llvm_word_flag_slot(local_id: int) -> word {
 }
 
 task v4_codegen_llvm_word_bool_intrinsic(kind: word) -> bool {
-    give back kind == "equal" or kind == "not_equal" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or v4_ty_word_order_kind_op(kind) != "" or kind == "fs_exists" or kind == "fs_delete"
+    give back kind == "equal" or kind == "not_equal" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or v4_ty_word_order_kind_op(kind) != "" or kind == "fs_exists" or kind == "fs_delete" or kind == "process_stdout_is_terminal" or kind == "process_platform_is_windows"
 }
 
 -- Bootstrap files keep V1's lenient char_at and substring (see the runtime).
@@ -6420,6 +6420,7 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_env", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "fs_write", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "fs_append", "i64, i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "fs_exists", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "fs_delete", "i64")
+    out = out + v4_codegen_llvm_shell_declarations(seen)
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_new", "") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_with_capacity", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_reserve", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_capacity", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_length", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_clear", "i64")
@@ -6427,6 +6428,16 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_append_int", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_builder_finish", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "word_builder_discard", "i64")
     give back out + v4_codegen_llvm_byte_buffer_declarations(seen)
+}
+
+-- V3.5's directory and shell bridge (freak_v4_system_runtime.h): words
+-- cross as i64 handles (lent in, fresh owners out), bools as 0 or 1.
+task v4_codegen_llvm_shell_declarations(seen: word) -> word {
+    pilot out = v4_codegen_llvm_std_bridge_declare(seen, "i64", "fs_list_dir", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "fs_make_dir", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_exec", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_exec_capture", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_set_env", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_input", "")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_executable_path", "") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_stdout_is_terminal", "")
+    give back out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_platform_is_windows", "")
 }
 
 -- V3.5's ByteBuffer bridge (freak_v4_system_runtime.h): handles are i64,
