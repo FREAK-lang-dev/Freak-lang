@@ -144,7 +144,7 @@ def v4_bundle_files(repo: Path) -> list[str]:
         if not line or line.startswith("#"):
             continue
         role, separator, relative = line.partition(" ")
-        assert separator and role in ("source", "header", "asset", "marker"), raw_line
+        assert separator and role in ("source", "header", "asset", "marker", "tls_source", "tls_file"), raw_line
         parts = relative.split("/")
         assert all(part not in ("", ".", "..") for part in parts), raw_line
         names.append(f"v4/runtime/{relative}")
