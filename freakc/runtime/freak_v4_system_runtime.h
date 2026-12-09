@@ -54,6 +54,22 @@ void freak_v4_fs_append(int64_t path, int64_t content);
 int64_t freak_v4_fs_exists(int64_t path);
 int64_t freak_v4_fs_delete(int64_t path);
 
+/* V3.5's directory and shell builtins (native targets only): fs::list_dir
+   gives back the entry names joined by "|" ("" when the directory cannot be
+   read), process::exec the shell's exit status, process::exec_capture the
+   shell's standard output, process::input one line of standard input. The
+   shell calls flush standard output and error first. Word results are
+   fresh owners; the platform probes answer 1 or 0. */
+int64_t freak_v4_fs_list_dir(int64_t path);
+void freak_v4_fs_make_dir(int64_t path);
+int64_t freak_v4_process_exec(int64_t command);
+int64_t freak_v4_process_exec_capture(int64_t command);
+void freak_v4_process_set_env(int64_t name, int64_t value);
+int64_t freak_v4_process_input(void);
+int64_t freak_v4_process_executable_path(void);
+int64_t freak_v4_process_stdout_is_terminal(void);
+int64_t freak_v4_process_platform_is_windows(void);
+
 /* V3.5's word_builder:: builtins over V3.5's generation-checked builder
    table (freak_runtime.c): append borrows a live owned word, finish consumes
    the builder and gives back a fresh owned word; a stale handle, a bad
