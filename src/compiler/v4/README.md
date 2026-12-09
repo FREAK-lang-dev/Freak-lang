@@ -1764,11 +1764,12 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   `tcp::recv` / `recv_all` keep an incomplete scalar that ends a receive
   (at most 3 bytes) for the next receive on that socket (`tcp::close`
   drops it). A receive that would answer nothing but held bytes receives
-  again for just the bytes that finish the held scalar, so a word may run
-  up to 3 bytes over `max`. V3.5 answers `""` for EOF and for a receive
+  again for just the bytes that finish the held scalar, so finishing a
+  held scalar reads at most 3 bytes past `max`. Separately, each byte that
+  can never be UTF-8 becomes U+FFFD (3 bytes), so a word may hold up to
+  3 bytes per received byte. V3.5 answers `""` for EOF and for a receive
   error alike, so held bytes are kept there rather than given up (a later
-  receive can still finish the scalar); bytes that can never be UTF-8 read
-  as U+FFFD.
+  receive can still finish the scalar).
   Binary data goes through the managed `socket_*` calls and ByteBuffer.
   Native targets only (`std_tcp_native` is pinned in
   `tests/v4_wasm_parity.py`).
