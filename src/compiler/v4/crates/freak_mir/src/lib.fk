@@ -5905,6 +5905,15 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "byte_buffer_read_word" { give back 184 }
     if kind == "byte_buffer_slice" { give back 185 }
     if kind == "byte_buffer_to_word" { give back 186 }
+    if kind == "fs_list_dir" { give back 187 }
+    if kind == "fs_make_dir" { give back 188 }
+    if kind == "process_exec" { give back 189 }
+    if kind == "process_exec_capture" { give back 190 }
+    if kind == "process_set_env" { give back 191 }
+    if kind == "process_input" { give back 192 }
+    if kind == "process_executable_path" { give back 193 }
+    if kind == "process_stdout_is_terminal" { give back 194 }
+    if kind == "process_platform_is_windows" { give back 195 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
