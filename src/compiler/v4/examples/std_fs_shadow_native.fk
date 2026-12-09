@@ -1,0 +1,16 @@
+-- A file that declares its own task fs::read_checked keeps that task: V4
+-- maps the V3.5 builtin spelling to fs::read only while nothing in the
+-- file shadows it. Run by check_v4_native_std.
+
+task fs::read_checked(path: word) -> int {
+    give back path.length() + 4
+}
+
+task pick() -> int {
+    give back fs::read_checked("abc")
+}
+
+task main() -> int {
+    say "shadowed " + word_from_int(pick())
+    give back 0
+}
