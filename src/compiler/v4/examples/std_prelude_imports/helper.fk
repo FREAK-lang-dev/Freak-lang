@@ -1,0 +1,14 @@
+-- Helper module of std_prelude_imports/main.fk. Its private std_abs is not
+-- the entry's: the entry never imports it, so the entry's std_abs call
+-- still reaches std::math through the prelude.
+launch task f(x: int) -> int {
+    give back 42
+}
+
+task std_abs(x: int) -> int {
+    give back 7
+}
+
+launch task other() -> int {
+    give back 1
+}
