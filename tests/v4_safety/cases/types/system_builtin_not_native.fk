@@ -1,10 +1,10 @@
--- V3.5 builtins V4 has no contract for yet are named, not typed unknown.
+-- System-root builtins V4 has no contract for are named, not typed unknown.
 -- bible: 7.4
 -- expect: reject mir
--- error: V3.5 system builtin is not native in V4 yet|tcp::close has no V4 contract
+-- error: V3.5 system builtin is not native in V4 yet|fs::copy has no V4 contract
 -- at: 8:5
 
 task main() -> int {
-    tcp::close(3)
+    fs::copy("a", "b")
     give back 0
 }
