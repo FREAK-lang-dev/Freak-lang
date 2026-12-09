@@ -603,11 +603,14 @@ int64_t freak_v4_tcp_send(int64_t socket, int64_t data) { return freak_tcp_send(
 /* V3.5's legacy tcp::recv / recv_all answer raw bytes, but a V4 word holds
    UTF-8 only and TCP may split a scalar across receives. So each socket
    keeps the incomplete scalar that ends a receive (at most 3 bytes) and
-   puts it in front of the next receive on that socket; a receive that only
-   completes nothing yet receives again, so a word can run up to 3 bytes
-   over max_bytes to finish its last scalar. Bytes that can never be UTF-8,
-   and an incomplete scalar at the end of the stream, read as U+FFFD.
-   Binary data belongs on the managed tcp::socket_* calls (ByteBuffer). */
+   puts it in front of the next receive on that socket. A receive that
+   completes nothing yet receives again, asking only for the bytes that
+   finish the held scalar, so a word can run up to 3 bytes over max_bytes.
+   V3.5 answers "" (or a short recv_all) for EOF and for a receive error
+   alike, so held bytes are never given up there: a later receive can still
+   finish the scalar, and tcp::close drops them. Bytes that can never be
+   UTF-8 read as U+FFFD. Binary data belongs on the managed tcp::socket_*
+   calls (ByteBuffer). */
 #define FREAK_V4_TCP_PENDING_MAX 3
 typedef struct {
     int64_t socket;
@@ -668,9 +671,9 @@ static int freak_v4_tcp_scalar_width(const unsigned char *data, size_t length, s
     return (int)follow + 1;
 }
 
-/* Decode pending + received bytes into a fresh V4 word; *complete is 0 when
-   every byte was held back for the next receive. */
-static int64_t freak_v4_tcp_word(int64_t socket, freak_word received, bool at_end, int *complete) {
+/* Decode pending + received bytes into a fresh V4 word, keeping an
+   incomplete final scalar for the next receive on the socket. */
+static int64_t freak_v4_tcp_word(int64_t socket, freak_word received) {
     freak_v4_tcp_pending *pending = freak_v4_tcp_pending_find(socket);
     size_t held = pending ? pending->length : 0;
     size_t length = held + received.length;
@@ -682,8 +685,8 @@ static int64_t freak_v4_tcp_word(int64_t socket, freak_word received, bool at_en
     size_t offset = 0, written = 0;
     while (offset < length) {
         int width = freak_v4_tcp_scalar_width(joined, length, offset);
-        if (width < 0 && !at_end) break;
-        if (width <= 0) {
+        if (width < 0) break;
+        if (width == 0) {
             out[written++] = 0xef; out[written++] = 0xbf; out[written++] = 0xbd;
             offset += 1;
             continue;
@@ -693,36 +696,41 @@ static int64_t freak_v4_tcp_word(int64_t socket, freak_word received, bool at_en
         offset += (size_t)width;
     }
     freak_v4_tcp_pending_keep(socket, joined + offset, length - offset);
-    *complete = written > 0 || at_end;
     int64_t answer = freak_v4_word_from_bytes((int64_t)(uintptr_t)out, (int64_t)written);
     free(joined);
     free(out);
     return answer;
 }
 
-int64_t freak_v4_tcp_recv(int64_t socket, int64_t max_bytes) {
+/* Bytes still missing from the scalar a socket holds (0 when none). */
+static int64_t freak_v4_tcp_pending_missing(int64_t socket) {
+    freak_v4_tcp_pending *pending = freak_v4_tcp_pending_find(socket);
+    if (!pending || !pending->length) return 0;
+    unsigned char first = pending->bytes[0];
+    size_t width = first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : 2;
+    return (int64_t)(width - pending->length);
+}
+
+/* One legacy receive: words come back whole; while only held bytes came
+   in, receive again for just the missing bytes of the held scalar. */
+static int64_t freak_v4_tcp_receive_text(int64_t socket, int64_t max_bytes, int all) {
+    int64_t ask = max_bytes;
     for (;;) {
-        freak_word received = freak_tcp_recv(socket, max_bytes);
-        int complete = 0;
-        int64_t answer = freak_v4_tcp_word(socket, received, received.length == 0, &complete);
+        freak_word received = all ? freak_tcp_recv_all(socket, ask) : freak_tcp_recv(socket, ask);
+        if (received.length == 0) {
+            freak_word_release_owned(&received);
+            return freak_v4_word_from_bytes((int64_t)(uintptr_t)"", 0);
+        }
+        int64_t answer = freak_v4_tcp_word(socket, received);
         freak_word_release_owned(&received);
-        if (complete) return answer;
+        if (freak_v4_word_byte_length(answer) > 0) return answer;
         freak_v4_word_drop(answer);
+        ask = freak_v4_tcp_pending_missing(socket);
     }
 }
-int64_t freak_v4_tcp_recv_all(int64_t socket, int64_t max_bytes) {
-    /* recv_all stops at EOF or at max_bytes (65536 when max_bytes <= 0, as
-       in freak_runtime.c); only a short read is known to be the end. */
-    int64_t limit = max_bytes > 0 ? max_bytes : 65536;
-    for (;;) {
-        freak_word received = freak_tcp_recv_all(socket, max_bytes);
-        int complete = 0;
-        int64_t answer = freak_v4_tcp_word(socket, received, (int64_t)received.length < limit, &complete);
-        freak_word_release_owned(&received);
-        if (complete) return answer;
-        freak_v4_word_drop(answer);
-    }
-}
+
+int64_t freak_v4_tcp_recv(int64_t socket, int64_t max_bytes) { return freak_v4_tcp_receive_text(socket, max_bytes, 0); }
+int64_t freak_v4_tcp_recv_all(int64_t socket, int64_t max_bytes) { return freak_v4_tcp_receive_text(socket, max_bytes, 1); }
 void freak_v4_tcp_close(int64_t socket) {
     freak_v4_tcp_pending_forget(socket);
     freak_tcp_close(socket);
