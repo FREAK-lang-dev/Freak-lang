@@ -1729,7 +1729,9 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   (`std_fs_checked_native` is pinned in `tests/v4_wasm_parity.py`).
   `fs::read_checked` lowers as V4's `fs::read` (`result<word, word>`), which
   is the contract V3.5's `CheckedReadResult` has under `check result`
-  (a task the file declares as `fs::read_checked` keeps its own call).
+  (a task the file declares as `fs::read_checked` keeps its own call; a
+  file that shadows `fs::read` itself is refused by name, since the alias
+  is the built-in `fs::read`).
   V4 restriction: V3.5's `read_source_ticket` and
   `read_source_relative_ticket` keep any bytes, but a V4 word holds UTF-8
   only, so a source file that is not UTF-8 answers the strict text read's
