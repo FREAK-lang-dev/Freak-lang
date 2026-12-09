@@ -12,8 +12,15 @@ task yn(b: bool) -> word {
 }
 
 task main() -> int {
-    pilot dir = "v4_std_shell_probe"
+    -- The probe owns its directory: a fresh name per run, and nothing is
+    -- written unless this run made it (fs::make_dir answers nothing, so
+    -- the name must be free before and present after).
+    pilot dir = "v4_std_shell_probe_" + word_from_int(time::monotonic_ns())
+    if fs::exists(dir) { give back 1 }
     fs::make_dir(dir)
+    pilot made: bool = fs::exists(dir)
+    say "made " + yn(made)
+    if not made { give back 1 }
     pilot file = dir + "/only.txt"
     fs::write(file, "kept")
     say "listing [" + fs::list_dir(dir) + "]"
