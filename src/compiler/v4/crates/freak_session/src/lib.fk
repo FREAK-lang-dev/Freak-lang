@@ -218,6 +218,12 @@ pilot v4_module_export_offsets = 0
 pilot v4_module_export_publics = 0
 pilot v4_module_export_targets = 0
 pilot v4_module_export_symbols = 0
+-- V3.5's std prelude in bootstrap root mode (bible 17.4 keeps strict files
+-- explicit): each "<importer>><std module>" pair, one per line between
+-- newlines, is a whole-module import the graph added because the importer
+-- calls a name of that `always` std module without declaring it. A word,
+-- not an array: MIR's restore smoke budgets the global array handles.
+pilot v4_module_prelude_pairs = "\n"
 
 task v4_module_reset() -> void {
     if v4_module_ready != 0 {
@@ -251,6 +257,7 @@ task v4_module_reset() -> void {
     v4_module_export_targets = array_new()
     v4_module_export_symbols = array_new()
     v4_module_private_symbols = "\n"
+    v4_module_prelude_pairs = "\n"
     v4_module_ready = 1
 }
 
@@ -443,6 +450,21 @@ task v4_module_import_add(offset: int, target: int) -> void {
     if v4_module_ready == 0 { v4_module_reset() }
     array_push(v4_module_import_offsets, word_from_int(offset))
     array_push(v4_module_import_targets, word_from_int(target))
+}
+
+-- Record that `importer` sees std module `target` through the prelude.
+task v4_module_prelude_add(importer: int, target: int) -> void {
+    if v4_module_ready == 0 { v4_module_reset() }
+    pilot pair = word_from_int(importer) + ">" + word_from_int(target)
+    if not v4_module_prelude_pairs.contains("\n" + pair + "\n") {
+        v4_module_prelude_pairs = v4_module_prelude_pairs + pair + "\n"
+    }
+}
+
+-- Does `importer` see std module `target` through the bootstrap prelude?
+task v4_module_prelude_imports(importer: int, target: int) -> bool {
+    if v4_module_ready == 0 { give back false }
+    give back v4_module_prelude_pairs.contains("\n" + word_from_int(importer) + ">" + word_from_int(target) + "\n")
 }
 
 -- The module row an import at this joined offset names, or -1 when the
