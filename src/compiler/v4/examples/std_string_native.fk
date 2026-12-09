@@ -1,0 +1,33 @@
+-- Tier 4 standard library through V4: std::string, loaded from std/ by the
+-- module graph. Offsets and lengths follow each compiler's word units: V3.5
+-- counts UTF-8 bytes and V4 counts scalars, so the offset lines stay ASCII
+-- and the output is exactly V3.5's. string_reverse and string_char_count read
+-- byte values (byte_at, byte_length), never byte-escape literals, so they run
+-- on both compilers. Run by check_v4_native_std.
+use std::string::{string_repeat, string_pad_left, string_pad_right, string_center, string_reverse}
+use std::string::{string_char_count, string_count, string_split, string_join, is_digit, is_alpha, is_whitespace}
+use std::string::{string_starts_with, string_ends_with, string_contains, string_trim, string_trim_left, string_trim_right}
+use std::string::{string_is_blank, string_replace, string_substring, string_index_of, string_index_of_from}
+use std::string::{string_last_index_of, string_strip_prefix, string_strip_suffix}
+
+task yn(b: bool) -> word {
+    if b { give back "yes" }
+    give back "no"
+}
+
+task main() -> int {
+    say "repeat " + string_repeat("ha", 3)
+    say "pad [" + string_pad_left("42", 6, "0") + "] [" + string_pad_right("hi", 5, ".") + "] [" + string_center("mid", 8, "*") + "]"
+    say "reverse " + string_reverse("FREAK") + " " + string_reverse("héllo") + " " + string_reverse("a日本b") + " [" + string_reverse("") + "]"
+    say "chars " + word_from_int(string_char_count("héllo")) + " " + word_from_int(string_char_count("日本")) + " " + word_from_int(string_char_count(""))
+    say "count " + word_from_int(string_count("banana", "an")) + " " + word_from_int(string_count("aaaa", "aa")) + " " + word_from_int(string_count("abc", ""))
+    pilot parts = string_split("one,two,three", ",")
+    say "split " + parts + " join " + string_join(parts, "-")
+    say "classes " + yn(is_digit("7")) + " " + yn(is_alpha("Q")) + " " + yn(is_whitespace("\t")) + " " + yn(is_digit("x"))
+    say "affixes " + yn(string_starts_with("freak", "fr")) + " " + yn(string_ends_with("freak", "ak")) + " " + yn(string_contains("freak", "ea")) + " " + yn(string_contains("freak", ""))
+    say "trim [" + string_trim("  x y \n") + "] [" + string_trim_left("  x ") + "] [" + string_trim_right(" x  ") + "] " + yn(string_is_blank(" \t "))
+    say "replace " + string_replace("a-b-c", "-", "+") + " " + string_substring("abcdef", 1, 4)
+    say "index " + word_from_int(string_index_of("abcabc", "c")) + " " + word_from_int(string_index_of_from("abcabc", "c", 3)) + " " + word_from_int(string_last_index_of("abcabc", "b")) + " " + word_from_int(string_index_of("abc", "z"))
+    say "strip " + string_strip_prefix("prefix-body", "prefix-") + " " + string_strip_suffix("body.fk", ".fk")
+    give back 0
+}

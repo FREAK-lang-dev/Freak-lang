@@ -86,6 +86,10 @@ EXPECTED = {
                            'satisfies 0.3.0 [^0.2.1] no\nsatisfies 2.4.9 [~2.4.0] yes\n'
                            'satisfies 1.9.0 [>=1.0.0 <2.0.0] yes\nsatisfies 2.0.0 [>=1.0.0 <2.0.0] no\n'
                            'satisfies 0.9.1 [=0.9.1] yes\nsatisfies 3.0.0 [*] yes\nmatches yes\n'),
+    # std::string from std/: word_builder reversals, byte_at scans, trims and offsets.
+    "std_string_native.fk": ('repeat hahaha\npad [000042] [hi...] [**mid***]\nreverse KAERF olléh b本日a []\nchars 5 2 0\n'
+                             'count 2 3 0\nsplit one|two|three join one-two-three\nclasses yes yes yes no\naffixes yes yes yes no\n'
+                             'trim [x y] [x ] [ x] yes\nreplace a+b+c bcd\nindex 2 5 4 -1\nstrip body body\n'),
     # std::algorithm from std/: array-handle gets, word_builder finishes, List<word> sorts.
     "std_algorithm_native.fk": ('-7,007,13,13,42\n2\n-1\n68\n42\n-7\n2\n4\n42 42 13 007 -7\ncopy|42|13|007|-7\n42\n2\n'
                                 'false\n[ Apple apple fig pear]\n-2\n1\n3\n3\n5\n9\nalpha\nalpha\nbravo\ncharlie\ndelta\n'),
