@@ -21378,6 +21378,7 @@ NATIVE_STD_PROGRAMS = (
         'legacy recv [Meiya]\n'
         'legacy accent [\u00e9] 1\n'
         'legacy invalid 65533\n'
+        'legacy whole 1 128169\n'
         'legacy rest []\n'
     ), 0),
 )
