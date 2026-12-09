@@ -21411,6 +21411,7 @@ NATIVE_STD_PROGRAMS = (
     ), 3),
     # V3.5 directory and shell builtins; stdout is a pipe, so not a terminal.
     ("std_shell_native.fk", (), (
+        'made yes\n'
         'listing [only.txt]\n'
         'missing []\n'
         'deleted yes\n'
