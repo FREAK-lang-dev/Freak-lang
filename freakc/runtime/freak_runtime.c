@@ -2129,6 +2129,26 @@ typedef LONG (WINAPI *freak_bcrypt_gen_random_fn)(void *, unsigned char *, ULONG
 #endif
 #endif
 
+/* Zero `length` bytes at `data` so the compiler cannot drop the stores as
+   dead, even right before free(): the memset goes through a volatile
+   function pointer (a call the optimizer cannot see into) and, on GCC and
+   Clang, a memory barrier that marks the bytes as read afterwards. Windows
+   uses SecureZeroMemory, which documents the same guarantee. For secrets
+   (keys, seeds, random bytes); plain memset is fine everywhere else. */
+static void *(*const volatile freak_secure_memset)(void *, int, size_t) = memset;
+
+static void freak_secure_wipe(void *data, size_t length) {
+    if (!data || length == 0) return;
+#if defined(_WIN32)
+    SecureZeroMemory(data, length);
+#else
+    freak_secure_memset(data, 0, length);
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" : : "r"(data) : "memory");
+#endif
+#endif
+}
+
 static void freak_os_random_fail(const char* why) {
     fprintf(stderr, "FREAK: the operating system's secure random source failed (%s)\n", why);
     exit(1);
@@ -7246,8 +7266,21 @@ int64_t freak_os_random_fill(int64_t out, int64_t count) {
         freak_byte_buffer_append_bytes(output, chunk, take);
         count -= (int64_t)take;
     }
-    memset(chunk, 0, sizeof(chunk));
+    freak_secure_wipe(chunk, sizeof(chunk));
     return output->status == FREAK_BYTE_BUFFER_OK ? 1 : 0;
+}
+
+/* Zero every byte a ByteBuffer holds (its whole capacity, not just its
+   length) with freak_secure_wipe, then empty it (length and read position
+   0). The status is kept, and a failed buffer is wiped too: a secret must
+   be destroyable whatever happened to it. Bytes a buffer left behind when it
+   grew (realloc) are out of reach; size secret buffers up front. */
+int64_t freak_crypto_wipe(int64_t buffer) {
+    freak_byte_buffer_record *record = freak_byte_buffer_require(buffer, "crypto_wipe");
+    freak_secure_wipe(record->data, record->capacity);
+    record->length = 0;
+    record->cursor = 0;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
