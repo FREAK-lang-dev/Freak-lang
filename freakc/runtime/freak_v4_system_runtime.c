@@ -441,6 +441,7 @@ void freak_v4_process_set_env(int64_t name, int64_t value) {
 }
 int64_t freak_v4_process_input(void) {
     fflush(stdout);
+    fflush(stderr);
     return freak_v4_system_adopt_v35_word(freak_process_input());
 }
 int64_t freak_v4_process_executable_path(void) {
