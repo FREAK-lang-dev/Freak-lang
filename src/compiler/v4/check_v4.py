@@ -20383,7 +20383,8 @@ NATIVE_DYN_REJECTED = (
 NATIVE_BITWISE_EXPECTED = (
     "8\n14\n6\n-13\n16\n-4\n2\ntrue\n6\n65535\n225\n3\nand\n"
     "L\nR\n7\nL\nR\n48\nL\nR\n2\n6\n6\n"
-    "-1\n-9223372036854775808\n9223372036854775807\n-9223372036854775808\n12\ntrue\n12\n"
+    "-1\n-9223372036854775808\n9223372036854775807\n-9223372036854775808\n"
+    "-1\n-9223372036854742902\ntrue\n6\n12\ntrue\n12\n"
     "17\n16\n2\n5\n"
 )
 NATIVE_BITWISE_REJECTED = (
@@ -20397,8 +20398,8 @@ NATIVE_BITWISE_REJECTED = (
     ("tier4_bitwise_c_or", "task main() {\n pilot a = true\n if a || a { say 1 }\n}\n", "C-style logical OR is not a FREAK operator; it is spelled 'or'"),
     ("tier4_hex_digits", "task main() { say 0xFG }\n", "malformed number literal: 0xFG"),
     ("tier4_hex_no_digits", "task main() { say 0x_ }\n", "a 0x literal uses digits 0-9 and a-f; a 0b literal uses 0 and 1"),
-    ("tier4_hex_range", "task main() { say 0x8000_0000_0000_0000 }\n", "int literal out of range: 0x8000_0000_0000_0000"),
-    ("tier4_binary_range", "task main() { say 0b1" + "0" * 63 + " }\n", "the largest int literal is 0x7FFF_FFFF_FFFF_FFFF"),
+    ("tier4_hex_range", "task main() { say 0x1_0000_0000_0000_0000 }\n", "int literal out of range: 0x1_0000_0000_0000_0000"),
+    ("tier4_binary_range", "task main() { say 0b1" + "0" * 64 + " }\n", "a 0x or 0b literal holds at most 64 bits"),
     ("tier4_octal", "task main() { say 0o17 }\n", "octal literals are not part of FREAK: 0o17"),
 )
 # Shifts mask their count to the low six bits before LLVM sees it, so no
