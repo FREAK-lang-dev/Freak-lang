@@ -810,6 +810,13 @@ pilot v4_module_graph_input = ""
 pilot v4_module_graph_read_text = ""
 pilot v4_module_graph_std_names = 0
 pilot v4_module_graph_std_files = 0
+-- std.toml modules whose mode is `always` (V3.5 pastes them into every
+-- build), in manifest order, one per line between newlines.
+pilot v4_module_graph_std_always = "\n"
+-- Item names the discovered modules declare, one per line between
+-- newlines: a bootstrap entry's own or imported name is never a prelude
+-- name.
+pilot v4_module_graph_declared = "\n"
 pilot v4_module_graph_ready = 0
 -- The joined input's stream, tree and HIR. The build lexes, parses and
 -- lowers the entry itself (file id 0, the joined input's id) and hands
@@ -888,6 +895,7 @@ task v4_module_graph_std_row(line: word) -> void {
     if space <= 0 { give back }
     array_push(v4_module_graph_std_names, name)
     array_push(v4_module_graph_std_files, v4_module_graph_trim(v4_slice(value, space + 1, value.length())))
+    if v4_slice(value, 0, space) == "always" { v4_module_graph_std_always = v4_module_graph_std_always + name + "\n" }
 }
 
 task v4_module_graph_load_std(std_root: word) -> void {
@@ -1636,6 +1644,8 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
     v4_module_graph_diags = array_new()
     v4_module_graph_std_names = array_new()
     v4_module_graph_std_files = array_new()
+    v4_module_graph_std_always = "\n"
+    v4_module_graph_declared = "\n"
     v4_module_graph_ready = 1
     v4_module_graph_load_std(std_root)
     v4_module_graph_manifest_reset()
@@ -1649,7 +1659,22 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
     pilot project = v4_module_graph_find_project(root_dir)
     if project == "" { project = root_dir }
     v4_module_graph_unit_for("", project)
-    pilot module_id = 0
+    v4_module_graph_discover(0, entry_hir, root_dir, std_root)
+    -- V3.5's std prelude, on demand and only for a bootstrap-mode entry
+    -- (TeRiRi 2026-12-09): strict files write `use std::...`.
+    if std_root != "" and v4_parse_tree_is_bootstrap(entry_tree) {
+        pilot before = v4_module_count()
+        v4_module_graph_prelude(entry_stream, std_root)
+        v4_module_graph_discover(before, entry_hir, root_dir, std_root)
+    }
+    v4_module_graph_input = v4_module_graph_join_texts()
+    give back array_len(v4_module_graph_diags)
+}
+
+-- Follow the imports of every module row from `first` on (rows added on
+-- the way are followed too) and note the item names each declares.
+task v4_module_graph_discover(first: int, entry_hir: int, root_dir: word, std_root: word) -> void {
+    pilot module_id = first
     repeat until module_id >= v4_module_count() {
         pilot hir = entry_hir
         if module_id > 0 {
@@ -1664,14 +1689,105 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
             repeat until item_idx >= v4_hir_item_count(hir) {
                 if v4_hir_item_kind(hir, item_idx) == v4_hir_import {
                     v4_module_graph_import(module_id, hir, item_idx, root_dir, std_root)
+                } else {
+                    v4_module_graph_declared = v4_module_graph_declared + v4_hir_item_name(hir, item_idx) + "\n"
                 }
                 item_idx += 1
             }
         }
         module_id += 1
     }
-    v4_module_graph_input = v4_module_graph_join_texts()
-    give back array_len(v4_module_graph_diags)
+}
+
+-- Names the bootstrap entry calls (`name(`, not a member or path segment)
+-- that no discovered module declares, one per line between newlines.
+task v4_module_graph_prelude_calls(stream_id: int) -> word {
+    pilot found = "\n"
+    pilot count = v4_lex_token_count(stream_id)
+    pilot previous = ""
+    pilot token_id = 0
+    repeat until token_id >= count {
+        if v4_lex_token_type(stream_id, token_id) != v4_tok_trivia {
+            if v4_lex_token_type(stream_id, token_id) == v4_tok_ident and previous != "." and previous != "::" {
+                pilot after = token_id + 1
+                repeat until after >= count or v4_lex_token_type(stream_id, after) != v4_tok_trivia {
+                    after += 1
+                }
+                pilot name = v4_lex_token_value(stream_id, token_id)
+                if after < count and v4_lex_token_syntax_value(stream_id, after) == "(" and not v4_module_graph_declared.contains("\n" + name + "\n") and not found.contains("\n" + name + "\n") {
+                    found = found + name + "\n"
+                }
+            }
+            previous = v4_lex_token_syntax_value(stream_id, token_id)
+        }
+        token_id += 1
+    }
+    give back found
+}
+
+-- The task names a std module file declares at the top level (V3.5's std
+-- spells each `task name(` or `launch task name(` at the line start).
+task v4_module_graph_prelude_tasks(text: word) -> word {
+    pilot names = "\n"
+    pilot line_start = 0
+    pilot idx = 0
+    repeat until idx > text.length() {
+        if idx == text.length() or text.char_at(idx) == "\n" {
+            pilot line = v4_slice(text, line_start, idx)
+            if line.starts_with("launch ") { line = v4_slice(line, 7, line.length()) }
+            if line.starts_with("task ") {
+                pilot end = 5
+                repeat until end >= line.length() or line.char_at(end) == "(" or line.char_at(end) == "<" or line.char_at(end) == " " {
+                    end += 1
+                }
+                if end > 5 { names = names + v4_slice(line, 5, end) + "\n" }
+            }
+            line_start = idx + 1
+        }
+        idx += 1
+    }
+    give back names
+}
+
+-- Join each `always` std module that declares a name the bootstrap entry
+-- calls without declaring or importing it, and let the entry see that
+-- module whole (V3.5 pasted these modules into every build). A name the
+-- program declares itself always wins: it is never a candidate.
+task v4_module_graph_prelude(entry_stream: int, std_root: word) -> void {
+    pilot calls = v4_module_graph_prelude_calls(entry_stream)
+    if calls == "\n" { give back }
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_graph_std_names) {
+        pilot std_name: word = array_get(v4_module_graph_std_names, idx)
+        if v4_module_graph_std_always.contains("\n" + std_name + "\n") {
+            pilot file: word = array_get(v4_module_graph_std_files, idx)
+            pilot path = std_root + "/" + file
+            if v4_module_graph_read(path) {
+                pilot text = v4_module_graph_read_text
+                pilot tasks = v4_module_graph_prelude_tasks(text)
+                pilot wanted = false
+                pilot line_start = 1
+                pilot at = 1
+                repeat until wanted or at >= calls.length() {
+                    if calls.char_at(at) == "\n" {
+                        if tasks.contains("\n" + v4_slice(calls, line_start, at) + "\n") { wanted = true }
+                        line_start = at + 1
+                    }
+                    at += 1
+                }
+                if wanted {
+                    pilot target = v4_module_find_path(path)
+                    if target < 0 {
+                        -- module_for joins v4_module_graph_read_text.
+                        v4_module_graph_read_text = text
+                        target = v4_module_graph_module_for(path, std_name, v4_module_origin_std, v4_span_new("0", 0, 0))
+                    }
+                    if target >= 0 { v4_module_prelude_add(0, target) }
+                }
+            }
+        }
+        idx += 1
+    }
 }
 
 -- The joined input of the graph: module texts in row order, each after
