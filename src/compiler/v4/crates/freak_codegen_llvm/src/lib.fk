@@ -6437,7 +6437,28 @@ task v4_codegen_llvm_shell_declarations(seen: word) -> word {
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_exec", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_exec_capture", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_set_env", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_input", "")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_executable_path", "") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_stdout_is_terminal", "")
-    give back out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_platform_is_windows", "")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_platform_is_windows", "")
+    give back out + v4_codegen_llvm_process_command_declarations(seen)
+}
+
+-- V3.5's command tickets (freak_v4_system_runtime.h): tickets, timeouts and
+-- limits are i64, words cross as i64 handles, ByteBuffers as i64 handles.
+task v4_codegen_llvm_process_command_declarations(seen: word) -> word {
+    pilot out = ""
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_new", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_command_arg", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_command_cwd", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_command_env", "i64, i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_command_unset_env", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_spawn", "i64, i64, i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_run", "i64, i64, i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_spawn_inherit", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_run_inherit", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_wait", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_poll", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_command_terminate", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_status", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_exit_code", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_signal", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_error", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_stdout", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_stderr", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_stdout_bytes", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_stderr_bytes", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_command_release", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_command_stdin_pipe", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_write", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "process_command_stdin_pending", "i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "process_command_close_stdin", "i64")
+    give back out
 }
 
 -- V3.5's ByteBuffer bridge (freak_v4_system_runtime.h): handles are i64,
