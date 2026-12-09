@@ -21388,6 +21388,9 @@ NATIVE_STD_REJECTED = (
      "V3.5 system builtin is not native in V4 yet|fs::copy has no V4 contract yet"),
     ("tier4_std_tcp_send_type", "task main() -> int {\n    pilot sent = tcp_send(\"x\", 1)\n    give back 0\n}\n",
      "word intrinsic argument type mismatch|tcp_send wants int, got word"),
+    # The TCP bridges view int arguments as words, so their symbols are private.
+    ("tier4_std_tcp_reserved", "extern task freak_v4_tcp_send(socket: int, data: int) -> int\ntask main() -> int { give back 0 }\n",
+     "native private runtime symbol conflict: @freak_v4_tcp_send"),
     ("tier4_std_shell_arguments", "task main() -> int {\n    process::set_env(\"A\")\n    give back 0\n}\n",
      "word intrinsic argument count mismatch|process_set_env expects 2 arguments, got 1"),
     ("tier4_std_shell_command_type", "task main() -> int {\n    pilot status = process::exec(7)\n    give back 0\n}\n",
