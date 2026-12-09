@@ -3,6 +3,10 @@ from pathlib import Path, PurePosixPath
 
 MANIFEST_PATH = Path(__file__).resolve().parents[1] / "src/compiler/v4/native-runtime.manifest"
 
+# tls_source/tls_file rows are the std::tls units and what they include:
+# shipped with every snapshot, linked only into std::tls programs.
+ROLES = frozenset({"source", "header", "asset", "marker", "tls_source", "tls_file"})
+
 def read_inventory(path: Path = MANIFEST_PATH) -> tuple[tuple[str, str], ...]:
     rows = []
     seen = set()
@@ -10,7 +14,7 @@ def read_inventory(path: Path = MANIFEST_PATH) -> tuple[tuple[str, str], ...]:
         if not raw or raw.startswith("#"):
             continue
         fields = raw.split(" ")
-        if len(fields) != 2 or fields[0] not in {"source", "header", "asset", "marker"}:
+        if len(fields) != 2 or fields[0] not in ROLES:
             raise ValueError("invalid native runtime inventory record")
         role, name = fields
         components = name.split("/")
@@ -18,7 +22,7 @@ def read_inventory(path: Path = MANIFEST_PATH) -> tuple[tuple[str, str], ...]:
                 PurePosixPath(name).is_absolute() or
                 any(part in {"", ".", ".."} for part in components) or name.casefold() in seen):
             raise ValueError("unsafe or duplicate native runtime inventory path")
-        if role == "source" and not name.endswith(".c"):
+        if role in {"source", "tls_source"} and not name.endswith(".c"):
             raise ValueError("native runtime source must be C")
         seen.add(name.casefold())
         rows.append((role, name))
@@ -45,11 +49,8 @@ def runtime_file(runtime_root: Path, name: str) -> Path:
     return direct
 
 # std::tls runtime units (vendored mbedTLS), linked only into programs that
-# use std::tls, as V3.5 does (src/cli/build.fk cli_link_tls). They stay out
-# of the manifest above: that inventory is the closed set every packaged
-# preview ships and links, and the locked bootstrap rejects unknown roles.
-# Change this list together with V3.5's cli_link_tls sources.
-TLS_SOURCE_NAMES = ("freak_tls.c", "freak_tls_core.c", "freak_tls_extra.c")
+# use std::tls, as V3.5 does (src/cli/build.fk cli_link_tls).
+TLS_SOURCE_NAMES = tuple(name for role, name in RUNTIME_INVENTORY if role == "tls_source")
 # Every std::tls extern is named freak_tls_* (std/tls.fk), so a module that
 # declares one of these symbols is a module that needs the TLS units.
 TLS_SYMBOL_MARKER = "@freak_tls_"
