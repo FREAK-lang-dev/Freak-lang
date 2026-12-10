@@ -23,11 +23,11 @@ env:
 
 jobs:
   version-invariant:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     outputs:
       source_commit: ${{ steps.source.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
       - name: Require tag, compiler, and package versions to agree
@@ -57,16 +57,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: blacksmith-4vcpu-ubuntu-2604
             target: linux-x64
             ext: ""
-          - os: ubuntu-24.04-arm
+          - os: blacksmith-4vcpu-ubuntu-2404-arm
             target: linux-arm64
             ext: ""
-          - os: macos-latest
+          - os: blacksmith-6vcpu-macos-26
             target: macos-arm64
             ext: ""
-          - os: windows-latest
+          - os: blacksmith-4vcpu-windows-2025
             target: windows-x64
             ext: ".exe"
     runs-on: ${{ matrix.os }}
@@ -357,7 +357,7 @@ jobs:
 
   publish:
     needs: [version-invariant, build, editors]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       contents: write
     steps:
@@ -423,7 +423,7 @@ jobs:
           cat SHA256SUMS
 
       - name: Checkout for packaging update
-        uses: actions/checkout@v4
+        uses: useblacksmith/checkout@v1
         with:
           path: repo
           ref: ${{ needs.version-invariant.outputs.source_commit }}

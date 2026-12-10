@@ -33,7 +33,7 @@ jobs:
   # Fail-closed: any doubt runs V3.
   scope:
     name: CI scope
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     permissions:
       contents: read
@@ -43,7 +43,7 @@ jobs:
       v3_os: ${{ steps.scope.outputs.v3_os }}
       windows: ${{ steps.scope.outputs.windows }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       # Pins that nothing ci.yml runs reads a V4-only path.
       - name: Scope rules regression tests
@@ -729,12 +729,12 @@ jobs:
       - windows-test-suites-b
       - windows-test-suites-c
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [blacksmith-4vcpu-ubuntu-2604, macos-latest]
     steps:
       - name: Check the V3 lanes
         env:
@@ -798,7 +798,7 @@ jobs:
   windows-bootstrap-build:
     needs: scope
     if: needs.scope.outputs.v3 == 'true' && needs.scope.outputs.windows == 'true'
-    runs-on: windows-latest
+    runs-on: blacksmith-4vcpu-windows-2025
 
     steps:
       - uses: actions/checkout@v4
@@ -898,7 +898,7 @@ jobs:
 
   windows-test-suites-a:
     needs: windows-bootstrap-build
-    runs-on: windows-latest
+    runs-on: blacksmith-4vcpu-windows-2025
 
     steps:
       - uses: actions/checkout@v4
@@ -1220,7 +1220,7 @@ jobs:
 
   windows-test-suites-b:
     needs: windows-bootstrap-build
-    runs-on: windows-latest
+    runs-on: blacksmith-4vcpu-windows-2025
 
     steps:
       - uses: actions/checkout@v4
@@ -1285,7 +1285,7 @@ jobs:
 
   windows-test-suites-c:
     needs: windows-bootstrap-build
-    runs-on: windows-latest
+    runs-on: blacksmith-4vcpu-windows-2025
 
     steps:
       - uses: actions/checkout@v4

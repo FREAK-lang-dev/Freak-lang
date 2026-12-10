@@ -34,11 +34,11 @@ jobs:
   v4-differential-frontend:
     name: V3/V4 frontend differential
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -151,11 +151,11 @@ jobs:
   v4-parity:
     name: V4 parity with V3 (ubuntu-latest)
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -174,11 +174,11 @@ jobs:
   v4-wasm:
     name: V4 wasm (ubuntu-latest)
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -200,7 +200,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [blacksmith-6vcpu-macos-26, blacksmith-4vcpu-windows-2025]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -246,11 +246,11 @@ jobs:
   v4-native-linux-arm64:
     name: V4 native backend (ubuntu-24.04-arm)
     if: github.event_name != 'push'
-    runs-on: ubuntu-24.04-arm
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
     timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -338,11 +338,11 @@ jobs:
     # Backend delivery lane B2: FREAK drives the pinned LLVM in process.
     # Linux x86-64 first; the other release hosts follow with their archives.
     name: V4 LLVM bridge (ubuntu-latest)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -404,11 +404,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04-arm
+          - os: blacksmith-4vcpu-ubuntu-2404-arm
             llvm: linux-aarch64
-          - os: macos-latest
+          - os: blacksmith-6vcpu-macos-26
             llvm: macos-aarch64
-          - os: windows-latest
+          - os: blacksmith-4vcpu-windows-2025
             llvm: windows-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -798,10 +798,10 @@ jobs:
   v4-benchmark:
     name: V4 benchmark instrumentation
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -833,11 +833,11 @@ jobs:
   v4-self-host:
     name: V4 self-host (fixed point, build checks on stage 1)
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -857,10 +857,10 @@ jobs:
       fail-fast: false
       matrix:
         shard: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -880,10 +880,10 @@ jobs:
   v4-runtime-linux-unit-snapshot:
     name: V4 runtime linux (unit snapshot)
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -898,10 +898,10 @@ jobs:
   v4-runtime-linux-unit-snapshot-diff:
     name: V4 runtime linux (unit snapshot diff)
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -916,10 +916,10 @@ jobs:
   v4-runtime-linux-unit-snapshot-const:
     name: V4 runtime linux (unit snapshot const)
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/setup-python@v7
         with:
@@ -934,7 +934,7 @@ jobs:
   v4-runtime-windows:
     name: V4 runtime windows
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
+    runs-on: blacksmith-4vcpu-windows-2025
 
     steps:
       - uses: actions/checkout@v4

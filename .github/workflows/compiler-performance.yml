@@ -22,10 +22,10 @@ concurrency:
 jobs:
   linux-v3-compile-scaling:
     name: Linux V3.5 compile scaling (report only)
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
 
