@@ -7,7 +7,7 @@
    the reference checker that later slices extract to OCaml and run
    against Meiya on tests/v4_safety. *)
 
-From Coq Require Import String ZArith List ListDec Bool Arith Lia.
+From Coq Require Import String ZArith List Bool Arith Lia.
 From FreakKernel Require Import Syntax Semantics Typing Soundness.
 Import ListNotations.
 
@@ -168,8 +168,14 @@ Fixpoint check_stmt (P : program) (G : ctx) (s : stmt) : option ctx :=
       end
   end.
 
+Fixpoint nodupb (l : list name) : bool :=
+  match l with
+  | [] => true
+  | x :: r => negb (existsb (String.eqb x) r) && nodupb r
+  end.
+
 Definition check_task (P : program) (t : task) : bool :=
-  (if NoDup_dec String.string_dec (map p_name (t_params t)) then true else false) &&
+  nodupb (map p_name (t_params t)) &&
   match check_stmt P (params_ctx (t_params t)) (t_body t) with
   | Some G1 =>
       match check_expr P G1 (t_ret t) with
@@ -290,12 +296,21 @@ Proof.
     inversion E; subst. econstructor; eauto. apply ctx_leb_sound; auto.
 Qed.
 
+Lemma nodupb_sound l : nodupb l = true -> NoDup l.
+Proof.
+  induction l as [|x r IH]; simpl; intros E; [constructor|].
+  apply andb_prop in E as [N R]. constructor; auto.
+  intros I. apply negb_true_iff in N.
+  assert (existsb (String.eqb x) r = true) by (apply existsb_exists; exists x; split; auto; apply String.eqb_refl).
+  congruence.
+Qed.
+
 Theorem check_program_sound P : check_program P = true -> program_ok P.
 Proof.
   unfold check_program. rewrite forallb_forall. intros A f t Pf.
   pose proof (A (f, t) (lookup_in _ _ _ Pf)) as C. simpl in C.
   unfold check_task in C. apply andb_prop in C as [ND C].
-  destruct (NoDup_dec String.string_dec (map p_name (t_params t))); [|discriminate].
+  apply nodupb_sound in ND.
   destruct (check_stmt P (params_ctx (t_params t)) (t_body t)) as [G1|] eqn:Es; [|discriminate].
   destruct (check_expr P G1 (t_ret t)) as [[rt G2]|] eqn:Er; [|discriminate].
   apply ty_eqb_eq in C; subst.
