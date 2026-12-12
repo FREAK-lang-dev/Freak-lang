@@ -64,6 +64,8 @@ V4_ONLY_PATTERNS: tuple[str, ...] = (
     "freak-conformance-audit.md",
     ".github/workflows/v4-ci.yml",
     ".github/workflows/v4-locked-bootstrap.yml",
+    "formal/*",
+    ".github/workflows/formal.yml",
 )
 
 # Events whose changed-file list can switch the V3 lanes off.
