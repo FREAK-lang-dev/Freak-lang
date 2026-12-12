@@ -36,6 +36,12 @@ module must link to the same loaded sections, and the self-built RAILGUN
 must write the same object bytes. The examples then run through the
 self-built RAILGUN.
 
+Every example (and RAILGUN itself) also goes through rgir: `railgun
+--import` turns the module into rgir text, which must print back byte for
+byte; SLAMFIRE compiles it to a MUZZLE object, and the program must behave
+like the LLVM route. RAILGUN built that way must write the same assembly,
+rgir and objects as the V4-built one.
+
 The rgir side (RAILGUN's own IR, read from its .rgir text form) is gated
 on rgir_tests/: every program prints back byte for byte, passes the
 CONDENSER verifier, and SLAMFIRE lowers it straight to a MUZZLE object
@@ -66,8 +72,9 @@ import v35_seed  # noqa: E402
 
 # RAILGUN's sources, flattened by build_v4 in this order: the core (LLVM text
 # front, instruction selection, main), MUZZLE (encoder + ELF writer), rgir
-# (arenas, text form, CONDENSER verifier) and SLAMFIRE (rgir -> MUZZLE).
-RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk"))
+# (arenas, text form, CONDENSER verifier), SLAMFIRE (rgir -> MUZZLE) and the
+# LLVM-text importer (railgun --import).
+RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk"))
 # Programs that pin a RAILGUN fix the examples do not cover; compared like
 # the examples.
 REGRESSIONS = Path(__file__).resolve().parent / "regressions"
@@ -157,7 +164,44 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
         raise RuntimeError("RAILGUN built by RAILGUN writes a different object for its own module")
     print(f"railgun-gate MUZZLE: RAILGUN's own object ({muzzled.stat().st_size} bytes) links to the assembler's "
           "loaded sections; the self-built RAILGUN writes the same object")
+    # RAILGUN built through rgir: imported, verified, compiled by SLAMFIRE.
+    # It must write what the V4-built RAILGUN writes, for every route.
+    rgir_obj, rgir_text = rgir_object(railgun, module, work, "railgun-rgir", "RAILGUN's own module")
+    rgir_built = work / "railgun-rgir"
+    linked = inprocess.link(clang, [rgir_obj, *runtime], rgir_built)
+    if linked.returncode != 0:
+        raise RuntimeError(f"RAILGUN built through rgir did not link:\n{linked.stderr[-2000:]}")
+    third = run([str(rgir_built), str(module)], "RAILGUN (built through rgir) on itself")
+    if third.returncode != 0 or third.stdout != first.stdout:
+        raise RuntimeError("RAILGUN built through rgir writes different assembly for its own module")
+    reimported = run([str(rgir_built), "--import", str(module)], "rgir import (RAILGUN built through rgir)")
+    if reimported.returncode != 0 or reimported.stdout != rgir_text:
+        raise RuntimeError("RAILGUN built through rgir imports its own module differently")
+    again = work / "railgun-rgir-self.o"
+    shot = run([str(rgir_built), "--rgir", str(work / "railgun-rgir.rgir"), "-o", str(again)], "SLAMFIRE (built through rgir)")
+    if shot.returncode != 0 or again.read_bytes() != rgir_obj.read_bytes():
+        raise RuntimeError("RAILGUN built through rgir writes a different SLAMFIRE object for its own module")
+    print(f"railgun-gate rgir self-build: RAILGUN imported ({rgir_text.count(chr(10))} lines of rgir), verified and "
+          "compiled by SLAMFIRE writes the same assembly, rgir and object as the V4-built RAILGUN")
     return self_built
+
+
+def rgir_object(railgun: Path, module: Path, work: Path, stem: str, what: str) -> tuple[Path, str]:
+    """rgir route: --import turns `module` into rgir text, which must print
+    back byte for byte; SLAMFIRE + MUZZLE then write the object from it."""
+    imported = run([str(railgun), "--import", str(module)], f"rgir import {what}")
+    if imported.returncode != 0:
+        raise RuntimeError(f"the rgir importer refused {what}: {(imported.stdout + imported.stderr).strip()[-500:]}")
+    text = work / (stem + ".rgir")
+    text.write_text(imported.stdout, encoding="utf-8")
+    printed = run([str(railgun), "--rgir", str(text), "--print"], f"rgir print {what}")
+    if printed.returncode != 0 or printed.stdout != imported.stdout:
+        raise RuntimeError(f"the rgir of {what} does not print back as imported: {printed.stdout[-500:]}")
+    obj = work / (stem + ".o")
+    shot = run([str(railgun), "--rgir", str(text), "-o", str(obj)], f"SLAMFIRE {what}")
+    if shot.returncode != 0 or not obj.exists():
+        raise RuntimeError(f"SLAMFIRE refused the rgir of {what}: {(shot.stdout + shot.stderr).strip()[-500:]}")
+    return obj, imported.stdout
 
 
 def muzzle_object(railgun: Path, module: Path, obj: Path, what: str) -> None:
@@ -399,7 +443,19 @@ def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], sour
     if muzzle_link.returncode != 0:
         raise RuntimeError(f"{source.name}: the MUZZLE object did not link:\n{muzzle_link.stderr[-2000:]}")
     same_loaded(railgun_exe, muzzle_exe, source.name)
+    rgir_obj, _ = rgir_object(railgun, module_path, work, "rgir", source.name)
+    rgir_exe = work / "rgir.exe"
+    rgir_link = inprocess.link(clang, [rgir_obj, *extra, *runtime], rgir_exe)
+    if rgir_link.returncode != 0:
+        raise RuntimeError(f"{source.name}: the rgir route did not link:\n{rgir_link.stderr[-2000:]}")
     llvm_run, railgun_run = inprocess.outcome(llvm_exe), inprocess.outcome(railgun_exe)
+    rgir_run = inprocess.outcome(rgir_exe)
+    if rgir_run != llvm_run:
+        if llvm_run[0] != rgir_run[0]:
+            raise RuntimeError(f"{source.name}: exit status LLVM {llvm_run[0]}, rgir route {rgir_run[0]}")
+        for name, left, right in (("stdout", llvm_run[1], rgir_run[1]), ("stderr", llvm_run[2], rgir_run[2])):
+            if left != right:
+                raise RuntimeError(f"{source.name}: rgir route: {inprocess.first_difference(name, left, right).replace('text', 'LLVM', 1).replace('in-process', 'rgir')}")
     if llvm_run != railgun_run:
         if llvm_run[0] != railgun_run[0]:
             raise RuntimeError(f"{source.name}: exit status LLVM {llvm_run[0]}, RAILGUN {railgun_run[0]}")
