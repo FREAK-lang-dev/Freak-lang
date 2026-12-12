@@ -3,30 +3,38 @@
 RAILGUN is FREAK's own backend, written in FREAK and compiled by V4
 (railgun/railgun.fk). Its first shot reads the LLVM text module V4 emits
 and writes x86-64 assembly itself (Intel syntax, System V ABI); no LLVM
-pass touches the code. The system assembler and linker still finish the
-job until MUZZLE and FUSE exist.
+pass touches the code. With -o it writes the ELF64 object itself instead
+(MUZZLE, RAILGUN's own encoder); the system linker still finishes the job
+until FUSE exists.
 
 Every native example is compiled once by V4 to its module for the host.
 Then:
 
 - LLVM route: Clang compiles the module at -O0, as V4 debug builds do;
 - RAILGUN route: railgun turns the same module into a .s file, Clang
-  assembles it.
+  assembles it;
+- MUZZLE route: railgun -o writes the object for the same module.
 
 Both objects link against the same runtime objects and run with no
 arguments and empty stdin. The gate requires the same exit status, stdout
-and stderr. A program codegen refuses for the host is listed, not failed.
+and stderr. The MUZZLE route must link to the same loaded sections
+(code, data, relocated addresses) as the RAILGUN route, byte for byte,
+so Clang's assembler is the oracle for every instruction MUZZLE encodes.
+A program codegen refuses for the host is listed, not failed.
 
 RAILGUN also builds the V3.5 compiler: Clang turns V3.5's own C (the
 compiler the V4 bootstrap starts from) into LLVM text at -O0, RAILGUN
 turns that into assembly, and the result must compile V3.5's source to
-the same C and the same LLVM text as the reference V3.5 compiler.
+the same C and the same LLVM text as the reference V3.5 compiler. Its
+MUZZLE object must link to the same loaded sections too.
 
 Before the examples, RAILGUN builds itself: V4 compiles railgun.fk to a
 module, the V4-built RAILGUN turns that module into assembly, and the
 linked result (RAILGUN built by RAILGUN) must write the same assembly for
-its own module, byte for byte: a fixed point. The examples then run
-through the self-built RAILGUN.
+its own module, byte for byte: a fixed point. MUZZLE's object for that
+module must link to the same loaded sections, and the self-built RAILGUN
+must write the same object bytes. The examples then run through the
+self-built RAILGUN.
 """
 from __future__ import annotations
 
@@ -36,6 +44,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -121,7 +130,73 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
         raise RuntimeError("RAILGUN built by RAILGUN is not a fixed point: its assembly for railgun.fk differs")
     lines = first.stdout.count("\n")
     print(f"railgun-gate self-build: fixed point ({lines} lines of assembly for its own module)")
+    muzzled = work / "railgun-muzzle.o"
+    muzzle_object(railgun, module, muzzled, "RAILGUN's own module")
+    muzzle_built = work / "railgun-muzzle"
+    linked = inprocess.link(clang, [muzzled, *runtime], muzzle_built)
+    if linked.returncode != 0:
+        raise RuntimeError(f"RAILGUN's MUZZLE object did not link:\n{linked.stderr[-2000:]}")
+    same_loaded(self_built, muzzle_built, "RAILGUN's own module")
+    again = work / "railgun-muzzle-self.o"
+    muzzle_object(self_built, module, again, "RAILGUN's own module (self-built RAILGUN)")
+    if again.read_bytes() != muzzled.read_bytes():
+        raise RuntimeError("RAILGUN built by RAILGUN writes a different object for railgun.fk")
+    print(f"railgun-gate MUZZLE: RAILGUN's own object ({muzzled.stat().st_size} bytes) links to the assembler's "
+          "loaded sections; the self-built RAILGUN writes the same object")
     return self_built
+
+
+def muzzle_object(railgun: Path, module: Path, obj: Path, what: str) -> None:
+    """MUZZLE route: RAILGUN writes the object for `module` itself."""
+    shot = run([str(railgun), str(module), "-o", str(obj)], f"MUZZLE {what}")
+    if shot.returncode != 0 or not obj.exists():
+        raise RuntimeError(f"MUZZLE refused {what}: {(shot.stdout + shot.stderr).strip()[-500:]}")
+
+
+# Linker-made sections whose bytes depend on more than the program (the
+# build id hashes the whole output, symbol tables included).
+LOADED_IGNORED = (".note.gnu.build-id",)
+
+
+def loaded_sections(path: Path) -> dict[str, tuple[int, int, bytes | None]]:
+    """name -> (address, size, bytes) of every SHF_ALLOC section of an ELF64
+    executable; bytes is None for NOBITS (.bss)."""
+    data = path.read_bytes()
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        raise RuntimeError(f"{path.name} is not a little-endian ELF64 file")
+    shoff, = struct.unpack_from("<Q", data, 0x28)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x3A)
+    headers = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)]
+    names_at = headers[shstrndx][4]
+
+    def name_of(offset: int) -> str:
+        end = data.index(b"\0", names_at + offset)
+        return data[names_at + offset:end].decode("ascii")
+
+    sections = {}
+    for name_off, kind, flags, addr, offset, size, *_ in headers:
+        if not flags & 2:  # SHF_ALLOC
+            continue
+        name = name_of(name_off)
+        if name in LOADED_IGNORED:
+            continue
+        sections[name] = (addr, size, None if kind == 8 else data[offset:offset + size])
+    return sections
+
+
+def same_loaded(reference: Path, candidate: Path, what: str) -> None:
+    """The MUZZLE-built executable must load exactly the assembler-built one's bytes."""
+    left, right = loaded_sections(reference), loaded_sections(candidate)
+    if left.keys() != right.keys():
+        raise RuntimeError(f"{what}: MUZZLE's link has sections {sorted(right)}, the assembler's {sorted(left)}")
+    for name, (addr, size, content) in left.items():
+        addr2, size2, content2 = right[name]
+        if (addr, size) != (addr2, size2):
+            raise RuntimeError(f"{what}: {name} is at {addr:#x}+{size:#x} with the assembler, "
+                               f"{addr2:#x}+{size2:#x} with MUZZLE")
+        if content != content2:
+            at = next(i for i in range(size) if content[i] != content2[i])
+            raise RuntimeError(f"{what}: MUZZLE's {name} differs from the assembler's at {addr + at:#x}")
 
 
 def v35_build(clang: str, railgun: Path) -> None:
@@ -157,6 +232,13 @@ def v35_build(clang: str, railgun: Path) -> None:
         done_step = run(command, label)
         if done_step.returncode != 0:
             raise RuntimeError(f"{label} failed:\n{done_step.stderr[-2000:]}")
+    muzzled = work / "freakc_v35_muzzle.o"
+    muzzle_object(railgun, module, muzzled, "the V3.5 compiler")
+    made = run([clang, "-w", str(muzzled), str(objects[1]), "-o", str(work / "freakc_v35_muzzle"),
+                *checks.runtime_platform_final_link_args()], "link the V3.5 compiler (MUZZLE)")
+    if made.returncode != 0:
+        raise RuntimeError(f"the V3.5 compiler's MUZZLE object did not link:\n{made.stderr[-2000:]}")
+    same_loaded(work / "freakc_v35_railgun", work / "freakc_v35_muzzle", "the V3.5 compiler")
     for flag, suffix in (("--c", ".c"), ("--llvm", ".ll")):
         outputs = []
         for name, compiler in (("reference", reference), ("railgun", work / "freakc_v35_railgun")):
@@ -174,7 +256,7 @@ def v35_build(clang: str, railgun: Path) -> None:
         if outputs[0] != outputs[1]:
             raise RuntimeError(f"RAILGUN-built V3.5 compiler writes different {flag} output for its own source")
     print(f"railgun-gate V3.5: the RAILGUN-built V3.5 compiler ({shot.stdout.count(chr(10))} lines of assembly) "
-          f"writes the same C and LLVM text for its own source as the reference")
+          f"writes the same C and LLVM text for its own source as the reference; its MUZZLE object links the same")
 
 
 def check_refusals(railgun: Path) -> None:
@@ -250,6 +332,13 @@ def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], sour
     if llvm_link.returncode != 0 or railgun_link.returncode != 0:
         which, failed = ("LLVM", llvm_link) if llvm_link.returncode else ("RAILGUN", railgun_link)
         raise RuntimeError(f"{source.name}: only the {which} route failed to link:\n{failed.stderr[-2000:]}")
+    muzzled = work / "muzzle.o"
+    muzzle_object(railgun, module_path, muzzled, source.name)
+    muzzle_exe = work / "muzzle"
+    muzzle_link = inprocess.link(clang, [muzzled, *extra, *runtime], muzzle_exe)
+    if muzzle_link.returncode != 0:
+        raise RuntimeError(f"{source.name}: the MUZZLE object did not link:\n{muzzle_link.stderr[-2000:]}")
+    same_loaded(railgun_exe, muzzle_exe, source.name)
     llvm_run, railgun_run = inprocess.outcome(llvm_exe), inprocess.outcome(railgun_exe)
     if llvm_run != railgun_run:
         if llvm_run[0] != railgun_run[0]:
