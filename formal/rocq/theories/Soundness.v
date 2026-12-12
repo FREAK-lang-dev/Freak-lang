@@ -519,3 +519,165 @@ Proof.
            rewrite nth_error_app1; [|lia]. rewrite (Pre _ _ N). rewrite Tb; auto.
         -- apply Pm; auto.
 Qed.
+
+Lemma params_ctx_names ps : map fst (params_ctx ps) = map p_name ps.
+Proof. unfold params_ctx. rewrite map_map. simpl. auto. Qed.
+
+(* Entering a task with arguments the rules accepted: the callee frame
+   is built, passes the alias check, and matches the parameters. *)
+Lemma enter_task G F H1 base ps avs L :
+  args_rel G F ps avs L -> wf_frame G F H1 base -> heap_ok H1 ->
+  lent_ok G L -> NoDup (map p_name ps) ->
+  exists Fc H2,
+    bind_params ps avs H1 = Some (Fc, H2) /\ frame_unique Fc = true /\
+    wf_frame (params_ctx ps) Fc H2 (length H1) /\ heap_ok H2 /\
+    (exists cs, H2 = H1 ++ cs).
+Proof.
+  intros R W HO [HL HC] ND.
+  destruct (bind_gen G F H1 base ps avs L R W HL HC
+              (args_rel_writable G F H1 base ps avs L R W) H1 (fun l c N => N)
+              (le_n _) HO) as [Fc [H2 [B [[cs Ecs] [HO2 [Nm [U [Cl Pm]]]]]]]].
+  exists Fc, H2. split; [auto|]. split; [apply uniq_unique; auto|].
+  split; [|split; [auto|exists cs; auto]].
+  subst H2. split; [rewrite app_length; lia|].
+  split; [rewrite Nm; auto|]. split.
+  - intros x N. apply (lookup_same_keys x (params_ctx ps) Fc); auto.
+    rewrite params_ctx_names, Nm; auto.
+  - split.
+    + intros x b Px. destruct (Pm _ _ Px) as [s [v [Fs [Wr [Mv [N Ge]]]]]].
+      exists s, (Some v). repeat split; auto; discriminate.
+    + intros x s Fs X. pose proof (uniq_count Fc U (x, s) (lookup_in _ _ _ Fs) X). auto.
+Qed.
+
+Lemma wf_move G F H base x b s t v :
+  wf_frame G F H base -> lookup x G = Some b -> movable (b_kind b) = true ->
+  lookup x F = Some s -> nth_error H (s_loc s) = Some (t, Some v) ->
+  wf_frame (set_moved G x) F (upd H (s_loc s) (t, None)) base /\
+  preserve base H (upd H (s_loc s) (t, None)).
+Proof.
+  intros W Gx Mx Fx N.
+  pose proof W as (Hb & ND & Dom & Bind & Al).
+  destruct (Bind _ _ Gx) as [s0 [ov [Fs0 [Wr0 [Mv0 [N0 [L0 B0]]]]]]].
+  rewrite Fx in Fs0; inversion Fs0; subst s0.
+  rewrite N in N0; inversion N0; subst t ov.
+  assert (Xs : slot_exclusive s = true) by (unfold slot_exclusive; rewrite Mv0, Mx, orb_true_r; auto).
+  assert (Lt : s_loc s < length H) by (eapply nth_some_lt; eauto).
+  split.
+  - split; [rewrite length_upd; auto|]. split; [auto|]. split.
+    + intros y Ny. apply Dom. unfold set_moved in Ny. rewrite lookup_set_live_to in Ny.
+      destruct (String.eqb y x); [destruct (lookup y G); [discriminate|auto]|auto].
+    + split; [|auto].
+      intros y b' Gy. unfold set_moved in Gy. rewrite lookup_set_live_to in Gy.
+      destruct (String.eqb_spec y x) as [E|E].
+      * subst y. rewrite Gx in Gy. simpl in Gy. inversion Gy; subst b'. simpl.
+        exists s, None. repeat split; auto. rewrite nth_upd_eq; auto.
+        intros D; discriminate.
+      * destruct (Bind _ _ Gy) as [sy [ovy [Fy [Wy [My [Ny [Ly By]]]]]]].
+        exists sy, ovy. repeat split; auto.
+        rewrite nth_upd_neq; auto.
+        apply (wf_distinct _ _ _ _ _ _ _ _ W Fx Fy); auto.
+  - intros l t' ov' E. destruct (Nat.eq_dec (s_loc s) l) as [El|El].
+    + subst l. rewrite N in E; inversion E; subst. exists None. split.
+      * rewrite nth_upd_eq; auto.
+      * intros Lb. pose proof (B0 Mx). lia.
+    + exists ov'. rewrite nth_upd_neq; auto.
+Qed.
+
+Lemma wf_write G F H base l t ov v :
+  wf_frame G F H base -> nth_error H l = Some (t, ov) -> val_ty v = t ->
+  wf_frame G F (upd H l (t, Some v)) base /\ preserve base H (upd H l (t, Some v)).
+Proof.
+  intros W N Tv. pose proof W as (Hb & ND & Dom & Bind & Al).
+  assert (Lt : l < length H) by (eapply nth_some_lt; eauto).
+  split.
+  - split; [rewrite length_upd; auto|]. split; [auto|]. split; [auto|]. split; [|auto].
+    intros y b Gy. destruct (Bind _ _ Gy) as [sy [ovy [Fy [Wy [My [Ny [Ly By]]]]]]].
+    destruct (Nat.eq_dec l (s_loc sy)) as [E|E].
+    + subst l. rewrite N in Ny; inversion Ny; subst.
+      exists sy, (Some v). repeat split; auto; [|discriminate].
+      rewrite nth_upd_eq; auto.
+    + exists sy, ovy. repeat split; auto. rewrite nth_upd_neq; auto.
+  - intros l' t' ov' E. destruct (Nat.eq_dec l l') as [El|El].
+    + subst l'. rewrite N in E; inversion E; subst. exists (Some v).
+      rewrite nth_upd_eq; auto. split; auto; discriminate.
+    + exists ov'. rewrite nth_upd_neq; auto.
+Qed.
+
+Lemma wf_set_live G F H base x b :
+  wf_frame G F H base -> lookup x G = Some b ->
+  (forall s, lookup x F = Some s -> exists t v, nth_error H (s_loc s) = Some (t, Some v)) ->
+  wf_frame (set_live G x) F H base.
+Proof.
+  intros W Gx V. pose proof W as (Hb & ND & Dom & Bind & Al).
+  split; [auto|]. split; [auto|]. split.
+  - intros y Ny. apply Dom. unfold set_live in Ny. rewrite lookup_set_live_to in Ny.
+    destruct (String.eqb y x); [destruct (lookup y G); [discriminate|auto]|auto].
+  - split; [|auto]. intros y b' Gy. unfold set_live in Gy. rewrite lookup_set_live_to in Gy.
+    destruct (String.eqb_spec y x) as [E|E].
+    + subst y. rewrite Gx in Gy. simpl in Gy. inversion Gy; subst b'. simpl.
+      destruct (Bind _ _ Gx) as [s [ov [Fs [Ws [Ms [Ns [Ls Bs]]]]]]].
+      destruct (V _ Fs) as [t [v Nv]]. rewrite Nv in Ns; inversion Ns; subst.
+      exists s, (Some v). repeat split; auto; discriminate.
+    + apply Bind; auto.
+Qed.
+
+Lemma wf_let G F H base x m v :
+  wf_frame G F H base -> lookup x F = None ->
+  wf_frame ((x, mkBinding (val_ty v) (KOwn m) true) :: G)
+           ((x, mkSlot (length H) (match m with Mut => true | Fixed => false end) true) :: F)
+           (H ++ [(val_ty v, Some v)]) base.
+Proof.
+  intros W Fx. pose proof W as (Hb & ND & Dom & Bind & Al).
+  assert (NotIn : ~ In (length H) (frame_locs F)).
+  { intros I. apply in_map_iff in I. destruct I as [[y s] [E I]]. simpl in E.
+    pose proof (wf_in_lt _ _ _ _ _ _ W I). lia. }
+  split; [rewrite app_length; lia|]. split.
+  { simpl. constructor; auto. apply lookup_none_notin; auto. }
+  split.
+  { intros y. simpl. destruct (String.eqb y x); [discriminate|auto]. }
+  split.
+  - intros y b. simpl. destruct (String.eqb_spec y x) as [E|E].
+    + intros Eb; inversion Eb; subst. simpl.
+      assert (NE : nth_error (H ++ [(val_ty v, Some v)]) (length H) = Some (val_ty v, Some v))
+        by (rewrite nth_error_app2; [rewrite Nat.sub_diag; auto|lia]).
+      exists (mkSlot (length H) (match m with Mut => true | Fixed => false end) true), (Some v).
+      simpl. destruct m; repeat split; auto; discriminate.
+    + intros Gy. destruct (Bind _ _ Gy) as [s [ov [Fs [Ws [Ms [Ns [Ls Bs]]]]]]].
+      exists s, ov. repeat split; auto.
+      rewrite nth_error_app1; auto. eapply nth_some_lt; eauto.
+  - intros y s. simpl. destruct (String.eqb_spec y x) as [E|E].
+    + intros Es _; inversion Es; subst. simpl.
+      destruct (Nat.eq_dec (length H) (length H)); [|congruence].
+      rewrite (proj1 (count_occ_not_In _ _ _) NotIn). auto.
+    + intros Fy X. simpl. pose proof (wf_loc_lt _ _ _ _ _ _ W Fy).
+      destruct (Nat.eq_dec (length H) (s_loc s)); [lia|]. apply (Al y s Fy X).
+Qed.
+
+(* After a block (an if arm or a loop body) the outer frame comes back.
+   Its slots kept their types; a binding is live afterwards only if the
+   block left it live. *)
+Lemma wf_restore G0 F H H' base Gi Fi G' :
+  wf_frame G0 F H base -> preserve base H H' ->
+  wf_frame Gi Fi H' base ->
+  (forall y s, lookup y F = Some s -> lookup y Fi = Some s) ->
+  (forall y, lookup y G' = None -> lookup y G0 = None) ->
+  (forall y b', lookup y G' = Some b' -> exists b, lookup y G0 = Some b /\
+      b_ty b' = b_ty b /\ b_kind b' = b_kind b /\
+      (b_live b' = true -> live_in Gi y = true)) ->
+  wf_frame G' F H' base.
+Proof.
+  intros W Pr Wi FF D0 B0.
+  pose proof W as (Hb & ND & Dom & Bind & Al).
+  pose proof Wi as (Hbi & NDi & Domi & Bindi & Ali).
+  split; [lia|]. split; [auto|]. split; [intros y Ny; apply Dom, D0; auto|].
+  split; [|auto].
+  intros y b' Gy'. destruct (B0 _ _ Gy') as [b [Gy [Tb [Kb Lb]]]].
+  destruct (Bind _ _ Gy) as [s [ov [Fs [Ws [Ms [Ns [Ls Bs]]]]]]].
+  destruct (Pr _ _ _ Ns) as [ov' [Ns' _]].
+  exists s, ov'. rewrite Tb, Kb. repeat split; auto.
+  intros Lv. specialize (Lb Lv). unfold live_in in Lb.
+  destruct (lookup y Gi) as [bi|] eqn:Gi_y; [|discriminate].
+  destruct (Bindi _ _ Gi_y) as [si [ovi [Fsi [_ [_ [Nsi [Lsi _]]]]]]].
+  rewrite (FF _ _ Fs) in Fsi. inversion Fsi; subst si.
+  rewrite Ns' in Nsi. inversion Nsi; subst. auto.
+Qed.
