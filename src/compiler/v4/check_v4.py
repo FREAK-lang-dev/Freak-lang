@@ -11059,6 +11059,8 @@ EXECUTABLE_SMOKES = [
             "cleanup-replace-site=ok",
             "cleanup-default-site=ok",
             "cleanup-default-value-return=ok",
+            "shape-unknown-terminator=ok",
+            "shape-goto-out=ok",
         ],
     },
     {
