@@ -499,6 +499,78 @@ task cli_runtime_cache_macos_support(executable: word, hash_tool: word, use_shas
     give back material
 }
 
+-- Only explicit native Linux builds may overlap driver queries. Wrappers
+-- that rely on invocation order keep the serial default.
+pilot cli_parallel_probes = false
+
+-- These are the time and capture bounds used by cli_tool_capture and
+-- cli_run_tool_version. All three commands share one deadline.
+pilot CLI_DRIVER_QUERY_MS = 10000
+pilot CLI_DRIVER_QUERY_BYTES = 65536
+
+task cli_driver_query_start(executable: word, flag: word) -> int {
+    pilot command = process::command_new(executable)
+    process::command_arg(command, flag)
+    process::command_spawn(command, CLI_DRIVER_QUERY_MS, CLI_DRIVER_QUERY_BYTES, CLI_DRIVER_QUERY_BYTES)
+    give back command
+}
+
+task cli_driver_parallel_fields(executable: word, resolved: word) -> word {
+    pilot lap = sw_begin("parallel Clang probes")
+    pilot started = time::monotonic_ns()
+    -- Version uses the canonical image. The other probes retain argv[0],
+    -- which can select a target-specific Clang driver mode.
+    pilot version_cmd = cli_driver_query_start(resolved, "--version")
+    pilot resource_cmd = cli_driver_query_start(executable, "-print-resource-dir")
+    pilot triple_cmd = cli_driver_query_start(executable, "-dumpmachine")
+    -- Poll every running child to drain all pipes. Command state 1 means
+    -- running and 2 means exited. Release the entire group on any failure.
+    pilot version_state = 1
+    pilot resource_state = 1
+    pilot triple_state = 1
+    pilot completed = false
+    repeat until false {
+        if version_state == 1 { version_state = process::command_poll(version_cmd) }
+        if resource_state == 1 { resource_state = process::command_poll(resource_cmd) }
+        if triple_state == 1 { triple_state = process::command_poll(triple_cmd) }
+        pilot age = time::monotonic_ns() - started
+        if age < 0 or age / 1000000 >= CLI_DRIVER_QUERY_MS { break }
+        if version_state == 2 and resource_state == 2 and triple_state == 2 { completed = true break }
+        if version_state != 1 and version_state != 2 { break }
+        if resource_state != 1 and resource_state != 2 { break }
+        if triple_state != 1 and triple_state != 2 { break }
+        -- Match the short-probe poll interval in cli_view_run_command.
+        time::sleep(1)
+    }
+    sw_end(lap)
+    if not completed {
+        process::command_release(version_cmd)
+        process::command_release(resource_cmd)
+        process::command_release(triple_cmd)
+        give back ""
+    }
+    pilot version = cli_run_tool_version_result(version_cmd, version_state, false)
+    pilot resource = cli_first_line(cli_tool_capture_result(resource_cmd, resource_state, false)).trim()
+    pilot triple = cli_first_line(cli_tool_capture_result(triple_cmd, triple_state, false)).trim()
+    if version == "" or resource == "" or triple == "" { give back "" }
+    give back cli_runtime_cache_field(version) + cli_runtime_cache_field(resource) + cli_runtime_cache_field(triple)
+}
+
+task cli_driver_identity_fields(executable: word, resolved: word) -> word {
+    if cli_parallel_probes { give back cli_driver_parallel_fields(executable, resolved) }
+    pilot version = cli_run_tool_version(resolved, false)
+    if version == "" { give back "" }
+    pilot command = process::command_new(executable)
+    process::command_arg(command, "-print-resource-dir")
+    pilot resource = cli_first_line(cli_tool_capture(command, false)).trim()
+    if resource == "" or cli_tool_capture_problem != "" { give back "" }
+    command = process::command_new(executable)
+    process::command_arg(command, "-dumpmachine")
+    pilot triple = cli_first_line(cli_tool_capture(command, false)).trim()
+    if triple == "" or cli_tool_capture_problem != "" { give back "" }
+    give back cli_runtime_cache_field(version) + cli_runtime_cache_field(resource) + cli_runtime_cache_field(triple)
+}
+
 task cli_runtime_cache_tool_identity(executable: word) -> word {
     cli_runtime_cache_tool_complete = false
     pilot resolved = cli_runtime_cache_canonical(cli_run_resolve_program(executable))
@@ -518,16 +590,8 @@ task cli_runtime_cache_tool_identity(executable: word) -> word {
         if hash_tool == "" { give back "" }
     }
     pilot pin = cli_runtime_cache_support_pin(resolved, hash_tool, use_shasum)
-    pilot version = cli_run_tool_version(resolved, false)
-    if pin == "" or version == "" { give back "" }
-    pilot command = process::command_new(executable)
-    process::command_arg(command, "-print-resource-dir")
-    pilot resource = cli_first_line(cli_tool_capture(command, false)).trim()
-    if resource == "" or cli_tool_capture_problem != "" { give back "" }
-    command = process::command_new(executable)
-    process::command_arg(command, "-dumpmachine")
-    pilot triple = cli_first_line(cli_tool_capture(command, false)).trim()
-    if triple == "" or cli_tool_capture_problem != "" { give back "" }
+    pilot driver = cli_driver_identity_fields(executable, resolved)
+    if pin == "" or driver == "" { give back "" }
     pilot environment = cli_runtime_cache_environment()
     if environment == "" { give back "" }
     pilot support = ""
@@ -538,7 +602,7 @@ task cli_runtime_cache_tool_identity(executable: word) -> word {
     -- Unknown Windows DLL loading, static ELF probes, and unresolved macOS
     -- closures disable reuse. They never reject an otherwise supported build.
     if support != "" { cli_runtime_cache_tool_complete = true }
-    give back cli_runtime_cache_field(executable) + pin + cli_runtime_cache_field(version) + cli_runtime_cache_field(resource) + cli_runtime_cache_field(triple) + cli_runtime_cache_field(environment) + cli_runtime_cache_field(support)
+    give back cli_runtime_cache_field(executable) + pin + driver + cli_runtime_cache_field(environment) + cli_runtime_cache_field(support)
 }
 
 task cli_runtime_cache_private(directory: int) -> bool {

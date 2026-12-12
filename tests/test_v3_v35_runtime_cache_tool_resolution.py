@@ -26,7 +26,7 @@ CACHE_TASKS = (
     "cli_runtime_cache_hash_batch_pins", "cli_runtime_cache_linux_batch",
     "cli_runtime_cache_linux_paths", "cli_runtime_cache_linux_support",
     "cli_runtime_cache_macos_support",
-    "cli_runtime_cache_tool_identity", "cli_runtime_cache_trace_cc1",
+    "cli_driver_identity_fields", "cli_runtime_cache_tool_identity", "cli_runtime_cache_trace_cc1",
     "cli_runtime_cache_prepare",
 )
 BOUNDARIES = {
@@ -141,6 +141,11 @@ task cli_runtime_cache_canonical(path: word) -> word {
     give back path
 }
 task cli_current_dir() -> word { give back "/cwd" }
+pilot cli_parallel_probes = false
+task cli_driver_parallel_fields(executable: word, resolved: word) -> word {
+    require(false, "serial controls must not spawn parallel children")
+    give back ""
+}
 task cli_run_tool_version(path: word, allow_nonzero: bool) -> word { give back "clang version 19" }
 task control_digest(path: word) -> word {
     if path == "/clang" {

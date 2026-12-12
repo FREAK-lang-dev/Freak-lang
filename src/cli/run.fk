@@ -873,6 +873,11 @@ task cli_run_tool_version(executable: word, allow_nonzero: bool) -> word {
     -- diagnostic with a normal nonzero exit. Preserve that version identity
     -- while keeping the probe bounded and entirely in argv.
     pilot state = cli_view_run_command(command, "tool version probe", 10000, 65536, 65536)
+    give back cli_run_tool_version_result(command, state, allow_nonzero)
+}
+
+-- Consume and release a completed version query, including stderr-only tools.
+task cli_run_tool_version_result(command: int, state: int, allow_nonzero: bool) -> word {
     pilot exit_code = process::command_exit_code(command)
     pilot version = ""
     if state == 2 and (allow_nonzero or exit_code == 0) {
