@@ -1,0 +1,9 @@
+; expect-fail: E005
+module "bad"
+
+fn sysv @f(i64 %a, i32 %b) -> i64 {
+
+entry(%a: i64, %b: i32):
+  %s = add %a, %b
+  ret %s
+}

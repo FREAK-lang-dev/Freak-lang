@@ -1,0 +1,9 @@
+; expect-fail: E011
+module "bad"
+
+fn sysv @f() -> void {
+  slot %s: size 8, align 3
+
+entry:
+  ret
+}

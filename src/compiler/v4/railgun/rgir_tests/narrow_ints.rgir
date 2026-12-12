@@ -1,0 +1,37 @@
+; Narrow integers keep their width: wrapping adds, sign and zero
+; extension, unsigned division, shifts, and i1 results.
+; expect-stdout: -56 200 2147483647 15 -2 1 -1 7
+module "narrow_ints"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @main() -> i32 {
+
+entry:
+  %a = const.i8 100
+  %s8 = add %a, %a
+  %w1 = sext.i64 %s8
+  %w2 = zext.i64 %s8
+  %m1 = const.i32 -1
+  %two = const.i32 2
+  %q = udiv %m1, %two
+  %w3 = sext.i64 %q
+  %k28 = const.i32 28
+  %sh = lshr %m1, %k28
+  %w4 = sext.i64 %sh
+  %m8 = const.i32 -8
+  %k2 = const.i32 2
+  %as = ashr %m8, %k2
+  %w5 = sext.i64 %as
+  %lt = icmp.ult %two, %m1
+  %w6 = zext.i64 %lt
+  %w7 = sext.i64 %lt
+  %big = const.i64 263
+  %t = trunc.i8 %big
+  %w8 = sext.i64 %t
+  %f = global_addr @fmt
+  call @printf(%f, %w1, %w2, %w3, %w4, %w5, %w6, %w7, %w8)
+  %z = const.i32 0
+  ret %z
+}

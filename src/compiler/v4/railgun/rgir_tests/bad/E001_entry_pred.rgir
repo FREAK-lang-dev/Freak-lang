@@ -1,0 +1,8 @@
+; expect-fail: E001
+module "bad"
+
+fn sysv @f() -> void {
+
+entry:
+  br entry
+}

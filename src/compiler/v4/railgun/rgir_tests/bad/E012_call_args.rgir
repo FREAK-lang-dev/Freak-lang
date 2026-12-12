@@ -1,0 +1,16 @@
+; expect-fail: E012
+module "bad"
+
+fn sysv @g(i64 %a) -> i64 {
+
+entry(%a: i64):
+  ret %a
+}
+
+fn sysv @f() -> i64 {
+
+entry:
+  %x = const.i32 1
+  %r = call @g(%x)
+  ret %r
+}
