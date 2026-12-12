@@ -3530,7 +3530,7 @@ task v4_completion_add_builtin_members(completion_id: int, mir_id: int, owner_ty
     if owner_ty == v4_ty_word {
         -- This is the verified intersection with the shipping V3.5 word
         -- methods, plus the V4-only spellings below. TY owns their signatures.
-        pilot labels = "length\nchar_at\nsubstring\nstarts_with\nends_with\ncontains\nclone\nto_lower\nbytes\nslice"
+        pilot labels = "length\nchar_at\nsubstring\nstarts_with\nends_with\ncontains\nclone\nto_lower\nto_upper\nbytes\nslice"
         pilot label_count = labels.snapshot_line_count()
         pilot index = 0
         repeat until index >= label_count {
