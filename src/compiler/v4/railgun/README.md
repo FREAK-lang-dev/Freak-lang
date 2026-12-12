@@ -3,13 +3,16 @@
 RAILGUN is FREAK's own backend: no LLVM between V4 codegen and the machine.
 This directory holds its first shot, written in FREAK and compiled by V4:
 
-- `railgun.fk` reads the module V4 codegen emits for x86-64 Linux and writes
-  x86-64 assembly (Intel syntax, System V AMD64 ABI), or with `-o` the
-  ELF64 object itself (MUZZLE, its own encoder: no assembler). The system
+- `railgun.fk` reads the module V4 codegen emits for x86-64 and writes
+  x86-64 assembly (Intel syntax): System V AMD64 for Linux modules, Win64
+  (RECOIL: arguments by position, shadow space, SEH unwind directives,
+  page probes) for Windows modules. With `-o` it writes the object itself
+  (MUZZLE, its own encoder: no assembler), ELF64 or COFF. The system
   linker finishes the job until FUSE exists. The design notes are at the
   top of the file.
 - `muzzle.fk` is MUZZLE: the x86-64 encoder (branch relaxation included)
-  and the ELF64 relocatable writer. build_v4 flattens it after
+  and the ELF64 and COFF relocatable writers (COFF with the .xdata/.pdata
+  unwind data built from the SEH directives). build_v4 flattens it after
   `railgun.fk` into one program.
 - `rgir.fk` is rgir, RAILGUN's own IR (bible doc 02): scalar SSA with block
   arguments in flat arenas, read from and printed back to its `.rgir` text
@@ -66,6 +69,12 @@ railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
    program must behave exactly like the Clang -O0 one. RAILGUN's own module
    goes the same way into a third RAILGUN, which must write the same
    assembly, the same rgir and the same SLAMFIRE object as the others.
+8. Win64: every example's Windows module, and RAILGUN's own, goes through
+   RAILGUN's Win64 assembly (Clang assembles it for x86_64-w64-windows-gnu)
+   and MUZZLE's COFF object; both must hold the same sections, bytes,
+   relocations, symbols and unwind data. On a Windows host the gate runs
+   the examples themselves as Win64 programs (steps 2, 4 and 5 with COFF
+   objects; rgir and V3.5 are System V only so far and say so).
 
 ```
 python -B -u src/compiler/v4/railgun/railgun_gate.py            # everything
@@ -74,8 +83,8 @@ RAILGUN_GATE_KEEP=1 ...   # keep build/v4_smoke/railgun_gate/<example>/ (module,
 python -B -u src/compiler/v4/railgun/railgun_bench.py           # before/after timings (AGENTS.md)
 ```
 
-On hosts other than x86-64 Linux the gate reports that it has nothing to
-compare and passes; Windows x64 and AArch64 are later slices.
+On hosts other than x86-64 Linux and x86-64 Windows the gate reports that
+it has nothing to compare and passes; AArch64 is a later slice.
 
 ## Where this sits in the RAILGUN plan
 
@@ -86,5 +95,5 @@ directly comes next), no register allocator (every SSA value has a frame
 slot), single threaded, no content hashes. Work follows
 `RAILGUN_CHECKLIST.html` in order: the pre-slice-2 hotfixes, then rgir as the
 direct input (instead of LLVM text), MUZZLE (x86-64 encoding into ELF64 is
-in; COFF follows with Windows), RECOIL's Win64 ABI, then MAGNETO register
+in, and COFF with Win64 unwind data), RECOIL's Win64 ABI, then MAGNETO register
 allocation and the APFSDS (`--release`) tier. `AGENTS.md` has the rules for working here.

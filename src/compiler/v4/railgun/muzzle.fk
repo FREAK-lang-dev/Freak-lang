@@ -1,5 +1,5 @@
 -- ===================================================================
--- MUZZLE: x86-64 machine code and ELF64 relocatable objects
+-- MUZZLE: x86-64 machine code, ELF64 and COFF relocatable objects
 -- ===================================================================
 -- In object mode (`railgun <module.ll> -o <file.o>`) RAILGUN writes the
 -- object itself. Every line the text mode would print goes through
