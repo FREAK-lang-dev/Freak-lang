@@ -1,0 +1,44 @@
+--! Edge cases for freak doc: modules named like generated pages,
+--! member attributes, private types with impls and private helpers of
+--! imported modules. tests/v4_doc.py checks the docs.
+use all::{tally}
+use index::{peek}
+
+--- A public pilot.
+launch shape Pilot {
+    --- The callsign.
+    @deprecated
+    name: word
+    power: int
+}
+
+--- Hidden from public docs.
+shape Secret {
+    code: int
+}
+
+--- A private doctrine.
+doctrine Hush {
+    task hush(me) -> int
+}
+
+impl Secret {
+    --- Reveals the code.
+    task reveal(me) -> int { give back me.code }
+}
+
+impl Hush for Pilot {
+    task hush(me) -> int { give back 0 }
+}
+
+impl Pilot {
+    --- Gets the power.
+    @deprecated task get(me) -> int { give back me.power }
+    --- The old way.
+    @deprecated
+    task old(me) -> int { give back me.power }
+}
+
+launch task main() -> int {
+    give back tally(1) + peek(2)
+}

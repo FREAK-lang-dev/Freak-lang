@@ -164,6 +164,53 @@ def armory(tool: Path, work: Path) -> None:
     check_links(out, "armory")
 
 
+def page_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def edges(tool: Path, work: Path) -> None:
+    entry = str(FIXTURES / "edges" / "main.fk")
+    out = work / "edges"
+    result = run(tool, entry, "-o", str(out), "--json", "--private")
+    check(result.returncode == 0, "edges: exit 0", result.stdout + result.stderr)
+    doc = json.loads(page_text(out / "doc.json"))
+    pages = {module["name"]: module["page"] for module in doc["modules"]}
+    check(pages == {"": "index.html", "all": "all_.html", "index": "index_.html"},
+          "edges: modules named all/index never take generated page names", pages)
+    check("A module named like the all-items page." in page_text(out / "all_.html")
+          and "All items" in page_text(out / "all.html")
+          and "A public pilot." in page_text(out / "index.html"),
+          "edges: all.html and index.html keep their own content")
+    items = {(item["kind"], item["name"]): item for item in doc["items"]}
+    fields = [(m["name"], m["declaration"], m["docs"]) for m in items[("shape", "Pilot")]["members"]]
+    check(fields == [("name", "@deprecated name: word", "The callsign."), ("power", "power: int", "")],
+          "edges: an attribute line above a field keeps the field and its docs", fields)
+    methods = [(m["name"], m["declaration"], m["docs"]) for m in items[("impl", "Pilot")]["members"]]
+    check(methods == [("get", "@deprecated task get(me) -> int", "Gets the power."),
+                      ("old", "@deprecated task old(me) -> int", "The old way.")],
+          "edges: attributed methods keep their names and docs", methods)
+    check(("task", "helper") in items and ("task", "all::helper") not in items,
+          "edges: private items of an imported module use their source name", sorted(items))
+    check("unresolved" not in result.stdout, "edges: [helper] resolves inside its module", result.stdout)
+    check('href="all_.html#task.helper"' in page_text(out / "all_.html"),
+          "edges: [helper] links to the private helper")
+    check_links(out, "edges --private")
+
+    public = work / "edges-public"
+    result = run(tool, entry, "-o", str(public), "--json", "--public")
+    check(result.returncode == 0, "edges --public: exit 0", result.stdout + result.stderr)
+    doc = json.loads(page_text(public / "doc.json"))
+    kinds = sorted((item["kind"], item["name"], item.get("doctrine", "")) for item in doc["items"])
+    check(("impl", "Secret", "") not in kinds and ("impl", "Hush", "Hush") not in kinds and ("impl", "Pilot", "") in kinds,
+          "edges --public: impls of private types and private doctrines are hidden", kinds)
+    pages_text = "".join(path.read_text(encoding="utf-8") for path in public.glob("*.html"))
+    check("reveal" not in pages_text and "Hush" not in pages_text,
+          "edges --public: no page shows a hidden impl", "")
+    search = page_text(public / "search-index.js")
+    check("reveal" not in search and "Hush" not in search, "edges --public: the search index skips hidden impls")
+    check_links(public, "edges --public")
+
+
 def command_line(tool: Path, work: Path) -> None:
     version = run(tool, "--version")
     check(version.stdout.strip() == f"freak-doc {read_version()}", "--version reports the release version", version.stdout)
@@ -188,6 +235,7 @@ def main() -> int:
         work = Path(temp)
         squadron(tool, work)
         armory(tool, work)
+        edges(tool, work)
         command_line(tool, work)
     if failures:
         print(f"{len(failures)} freak-doc contract(s) failed")
