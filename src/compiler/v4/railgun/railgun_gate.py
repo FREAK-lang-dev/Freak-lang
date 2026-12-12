@@ -257,6 +257,153 @@ def same_loaded(reference: Path, candidate: Path, what: str) -> None:
             raise RuntimeError(f"{what}: MUZZLE's {name} differs from the assembler's at {addr + at:#x}")
 
 
+def coff_object(path: Path) -> tuple[dict[str, tuple[int, int, bytes, list]], list[tuple]]:
+    """Sections of a COFF object (characteristics, size, raw bytes, and
+    relocations as (offset, type, target)) and its symbols as (name,
+    section, value, storage class, type). A relocation's target is a
+    symbol name, or ("section", name) for a section symbol. The file and
+    aux records are left out: what is compared is what a linker reads."""
+    data = path.read_bytes()
+    machine, nsec, _, symoff, nsym, opt, _ = struct.unpack_from("<HHIIIHH", data, 0)
+    if machine != 0x8664:
+        raise RuntimeError(f"{path.name} is not an x86-64 COFF object")
+    strings = symoff + nsym * 18
+
+    def long_name(offset: int) -> str:
+        end = data.index(b"\0", strings + offset)
+        return data[strings + offset:end].decode("ascii")
+
+    raw_sections = []
+    for i in range(nsec):
+        at = 20 + opt + 40 * i
+        raw = data[at:at + 8]
+        name = long_name(int(raw[1:].rstrip(b"\0"))) if raw[:1] == b"/" else raw.rstrip(b"\0").decode("ascii")
+        _, _, size, pointer, relocs, _, count, _, chars = struct.unpack_from("<IIIIIIHHI", data, at + 8)
+        raw_sections.append((name, size, pointer, relocs, count, chars))
+    symbols = {}
+    listed = []
+    i = 0
+    while i < nsym:
+        at = symoff + 18 * i
+        raw = data[at:at + 8]
+        name = long_name(struct.unpack_from("<I", raw, 4)[0]) if raw[:4] == b"\0\0\0\0" else raw.rstrip(b"\0").decode("ascii")
+        value, number, kind, cls, aux = struct.unpack_from("<IhHBB", data, at + 8)
+        section = raw_sections[number - 1][0] if number > 0 else str(number)
+        is_section = cls == 3 and number > 0 and value == 0 and name == section and aux == 1
+        symbols[i] = ("section", name) if is_section else name
+        if not is_section and cls != 103:  # IMAGE_SYM_CLASS_FILE
+            listed.append((name, section, value, cls, kind))
+        i += 1 + aux
+    sections = {}
+    for name, size, pointer, relocs, count, chars in raw_sections:
+        first = 0
+        if chars & 0x01000000:  # IMAGE_SCN_LNK_NRELOC_OVFL: the count is entry 0
+            count = struct.unpack_from("<I", data, relocs)[0]
+            first = 1
+        table = []
+        for r in range(first, count):
+            offset, index, kind = struct.unpack_from("<IIH", data, relocs + 10 * r)
+            table.append((offset, kind, symbols[index]))
+        sections[name] = (chars & ~0x01000000, size, data[pointer:pointer + size] if pointer else b"", table)
+    return sections, sorted(listed)
+
+
+def same_coff(reference: Path, candidate: Path, what: str) -> None:
+    """MUZZLE's COFF object must hold what the assembler's does: the same
+    sections, bytes, relocations and symbols (unwind data included)."""
+    (left, left_symbols), (right, right_symbols) = coff_object(reference), coff_object(candidate)
+    for name in sorted(set(left) | set(right)):
+        if name not in left or name not in right:
+            if (left.get(name) or right[name])[1] == 0:
+                continue  # an empty section one side does not list
+            raise RuntimeError(f"{what}: section {name} only in the {'assembler' if name in left else 'MUZZLE'} object")
+        (chars, size, content, table), (chars2, size2, content2, table2) = left[name], right[name]
+        if (chars, size) != (chars2, size2):
+            raise RuntimeError(f"{what}: {name} is {size} bytes, flags {chars:#x} with the assembler; "
+                               f"{size2} bytes, flags {chars2:#x} with MUZZLE")
+        if content != content2:
+            at = next(i for i in range(size) if content[i] != content2[i])
+            raise RuntimeError(f"{what}: MUZZLE's {name} differs from the assembler's at offset {at:#x}")
+        if table != table2:
+            at = next((i for i, pair in enumerate(zip(table, table2)) if pair[0] != pair[1]), min(len(table), len(table2)))
+            raise RuntimeError(f"{what}: {name} relocation {at} differs: assembler "
+                               f"{table[at] if at < len(table) else None}, MUZZLE {table2[at] if at < len(table2) else None}")
+    if left_symbols != right_symbols:
+        only = sorted(set(left_symbols) ^ set(right_symbols))[:3]
+        raise RuntimeError(f"{what}: MUZZLE's symbols differ from the assembler's: {only}")
+
+
+# Win64 modules: RAILGUN's Win64 assembly (RECOIL) assembled by Clang for
+# this triple is the oracle for MUZZLE's COFF object, on any host.
+WIN64_TRIPLE = "x86_64-w64-windows-gnu"
+
+
+def win64_object(clang: str, railgun: Path, module: Path, work: Path, what: str) -> int:
+    """RAILGUN's Win64 assembly for `module` assembles, and MUZZLE's COFF
+    object holds the same sections, relocations, symbols and unwind data
+    as the assembler's. Returns the assembly's line count."""
+    shot = run([str(railgun), str(module)], f"RAILGUN Win64 {what}")
+    if shot.returncode != 0:
+        raise RuntimeError(f"RAILGUN refused the Win64 module of {what}: {(shot.stdout + shot.stderr).strip()[-500:]}")
+    assembly = work / "win64.s"
+    assembly.write_text(shot.stdout, encoding="utf-8")
+    assembled = work / "win64-as.obj"
+    made = run([clang, f"--target={WIN64_TRIPLE}", "-c", "-x", "assembler", str(assembly), "-o", str(assembled)],
+               f"assemble Win64 {what}")
+    if made.returncode != 0:
+        raise RuntimeError(f"RAILGUN's Win64 assembly for {what} did not assemble:\n{made.stderr[-2000:]}")
+    muzzled = work / "win64-muzzle.obj"
+    muzzle_object(railgun, module, muzzled, f"{what} (Win64)")
+    same_coff(assembled, muzzled, f"{what} (Win64)")
+    return shot.stdout.count("\n")
+
+
+def win64_cross(clang: str, compiler: Path, railgun: Path, sources: list[Path], jobs: int) -> None:
+    """Every example's Win64 module, and RAILGUN's own, through RECOIL's
+    Win64 assembly and MUZZLE's COFF writer (checked against Clang's
+    assembler; the programs run in the gate on a Windows host)."""
+    work = WORK / "win64"
+    work.mkdir(parents=True, exist_ok=True)
+    own = work / "railgun"
+    own.mkdir(exist_ok=True)
+    module = own / "railgun.ll"
+    built = run([sys.executable, "-u", str(V4_ROOT / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(module),
+                 "--emit-llvm", "--target", WIN64_TRIPLE, "--bootstrap-root"], "RAILGUN Win64 module")
+    if built.returncode != 0:
+        raise RuntimeError(f"V4 did not emit RAILGUN's Win64 module:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
+    lines = win64_object(clang, railgun, module, own, "RAILGUN's own module")
+    failures: list[str] = []
+    checked: list[str] = []
+
+    def one(source: Path) -> None:
+        try:
+            _, text = llvm_module_gate.run_compiler(compiler, source, WIN64_TRIPLE, llvm_module_gate.root_mode(source),
+                                                     check=False)
+        except RuntimeError as exc:
+            if llvm_module_gate.NATIVE_REFUSAL.search(str(exc)) is None:
+                failures.append(str(exc))
+            return
+        place = work / source.stem
+        place.mkdir(exist_ok=True)
+        path = place / "module.ll"
+        path.write_bytes(text.encode("utf-8"))
+        try:
+            win64_object(clang, railgun, path, place, source.name)
+            checked.append(source.name)
+        except RuntimeError as exc:
+            failures.append(str(exc))
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        list(pool.map(one, sources))
+    if failures:
+        raise RuntimeError("Win64 cross-check failed:\n" + "\n".join(sorted(failures)[:10]))
+    if not os.environ.get("RAILGUN_GATE_KEEP"):
+        shutil.rmtree(work, ignore_errors=True)
+    print(f"railgun-gate Win64: RAILGUN's own module ({lines} lines) and {len(checked)} examples: RECOIL's Win64 "
+          "assembly assembles, and every MUZZLE COFF object holds the assembler's sections, relocations, symbols "
+          "and unwind data")
+
+
 def v35_build(clang: str, railgun: Path) -> None:
     """The V3.5 compiler built from its C through RAILGUN, compared with the
     reference V3.5 compiler on V3.5's own source (--c and --llvm)."""
@@ -510,6 +657,10 @@ def main() -> int:
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         list(pool.map(one, sources))
+    try:
+        win64_cross(clang, compiler, railgun, sources, args.jobs)
+    except RuntimeError as exc:
+        failures.append(str(exc))
     for line in sorted(reports):
         print(f"railgun-gate {line}")
     for line in sorted(skipped):
