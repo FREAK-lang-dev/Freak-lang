@@ -76,6 +76,7 @@ pilot cli_runtime_cache_profile = "o2"
 pilot cli_runtime_cache_policy = "default"
 pilot cli_runtime_cache_stats = "off"
 pilot cli_size_sections = false
+pilot mut cli_no_clang_debug = false
 pilot mut cli_runtime_cache_tool_complete = false
 pilot mut cli_tool_capture_problem = ""
 pilot mut control_windows = false
@@ -328,6 +329,11 @@ task main() -> int {
     require_hashes("/cwd/./first path/'sha256sum")
     pilot first_key = object_key(first_identity)
     require(cli_run_valid_sha256(first_key), "actual initial object key")
+    cli_no_clang_debug = true
+    pilot compact_key = object_key(first_identity)
+    require(cli_run_valid_sha256(compact_key) and compact_key != first_key, "separate Clang debug policy")
+    cli_no_clang_debug = false
+    require(object_key(first_identity) == first_key, "restore default cache key")
 
     reset_pass()
     control_generation = 1

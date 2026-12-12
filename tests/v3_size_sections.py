@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Linux section GC with a native constructor and callback."""
+"""Verify Linux native size options with a constructor and callback."""
 
 import argparse
 import os
@@ -45,6 +45,8 @@ def verify(freak, clang, project):
     for backend, suffix in (('--c', '.c'), ('--llvm-text', '.ll'), ('--llvm', '.ll')):
         command = [*base, backend]
         run(command, project, env)
+        debug = ['readelf', '--debug-dump=info', binary]
+        assert b'freak_runtime.c' in run(debug, project, env).stdout, backend
         size = binary.stat().st_size
         artifact = binary.with_suffix(suffix)
         contents = artifact.read_bytes()
@@ -55,7 +57,19 @@ def verify(freak, clang, project):
         assert artifact.read_bytes() == contents, backend
         assert b'.debug_info' in run(['readelf', '-SW', binary], project, env).stdout, backend
         print(f'PASS {backend} section GC, constructor, callback and debug information', flush=True)
+
+        # The independent Clang option leaves user LLVM metadata alone.
+        # Inspect the runtime compilation unit, not just the section name.
+        run([*command, '--no-clang-debug'], project, env)
+        assert b'freak_runtime.c' not in run(debug, project, env).stdout, backend
+        assert artifact.read_bytes() == contents, backend
+        assert run([binary], project, env).stdout == b'42\n', backend
+        print(f'PASS {backend} Clang debug opt-out', flush=True)
     previous = binary.read_bytes()
+    for args in ([*base, '--target=x86_64-unknown-linux-gnu'], [freak, 'run', source]):
+        rejected = run([*args, '--no-clang-debug'], project, env, expected=1)
+        assert b'--no-clang-debug' in rejected.stdout + rejected.stderr
+        assert binary.read_bytes() == previous
     for incompatible in ('--lto=thin', '--target=x86_64-unknown-linux-gnu'):
         rejected = run([*base, '--c', '--size-sections', incompatible], project, env, expected=1)
         assert b'--size-sections requires' in rejected.stdout + rejected.stderr
