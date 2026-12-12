@@ -2994,6 +2994,7 @@ task rg_mz_init() -> void {
     rg_mz_fx_sym = rg_inew()
     rg_mz_fx_add = rg_inew()
     rg_mz_fn_labels = rg_map_new(64)
+    rg_mz_cache = rg_map_new(4096)
 }
 
 task rg_mz_reg_class(names: word, class: int) -> void {
@@ -3980,6 +3981,46 @@ task rg_mz_drain(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
     rg_out_q = array_new()
 }
 
+-- Most instruction lines repeat (the same stack slot moves in every
+-- function), so a line whose encoding needs no relocation or branch and
+-- fits 7 bytes is kept, packed into one int (length in the low 3 bits,
+-- then the bytes): the next time the same line comes it is copied, not
+-- parsed again.
+pilot rg_mz_cache = 0
+
+task rg_mz_cached(line: word) -> void {
+    if not rg_mz_fn_open {
+        rg_fail("MUZZLE: instruction outside a function: " + line.trim())
+        give back
+    }
+    pilot hit = rg_map_get(rg_mz_cache, line)
+    if hit >= 0 {
+        pilot len = hit % 8
+        pilot rest = hit / 8
+        pilot i = 0
+        repeat until i >= len {
+            rg_mz_put(rest % 256)
+            rest = rest / 256
+            i += 1
+        }
+        give back
+    }
+    pilot start = rg_ilen(rg_mz_fn_bytes)
+    pilot fixups = rg_ilen(rg_mz_fx_pos)
+    pilot branches = rg_ilen(rg_mz_br_pos)
+    rg_mz_instruction(line.trim())
+    if rg_failed { give back }
+    pilot len = rg_ilen(rg_mz_fn_bytes) - start
+    if len > 7 or rg_ilen(rg_mz_fx_pos) != fixups or rg_ilen(rg_mz_br_pos) != branches { give back }
+    pilot packed = 0
+    pilot i = len - 1
+    repeat until i < 0 {
+        packed = packed * 256 + rg_iget(rg_mz_fn_bytes, start + i)
+        i -= 1
+    }
+    rg_map_put(rg_mz_cache, line, packed * 8 + len)
+}
+
 -- Feed one line of RAILGUN's assembly text to MUZZLE.
 task rg_mz_line(line: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> void {
     if rg_failed { give back }
@@ -3993,11 +4034,11 @@ task rg_mz_line(line: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuff
         if rest != "" { rg_mz_line("    " + rest, text, data, rodata, relro, relocs) }
         give back
     }
-    pilot body = line.trim()
-    if not body.starts_with(".") {
-        rg_mz_instruction(body)
+    if n > 4 and line.byte_at(4) != 46 {
+        rg_mz_cached(line)
         give back
     }
+    pilot body = line.trim()
     pilot m = body.bytes()
     pilot j = 0
     repeat until j >= m or body.byte_at(j) == 32 { j += 1 }
