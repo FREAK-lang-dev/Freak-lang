@@ -310,6 +310,18 @@ jobs:
           if [[ "$RUNNER_OS" != "Windows" ]]; then chmod 755 "dist/freak/v4/freak-lsp$ext"; fi
           env -u FREAK_HOME python -u tests/v4_lsp_server.py "dist/freak/v4/freak-lsp$ext" --launcher "$PWD/dist/freak/bin/freak$ext"
 
+      # freak-doc, the V4 documentation generator, ships in v4/ and starts
+      # with `freak doc`. Its contracts run against the shipped binary.
+      - name: Build and smoke bundled freak-doc
+        shell: bash
+        run: |
+          ext="${{ matrix.ext }}"
+          python -u src/compiler/v4/build_doc.py -o "dist/freak/v4/freak-doc$ext"
+          if [[ "$RUNNER_OS" != "Windows" ]]; then chmod 755 "dist/freak/v4/freak-doc$ext"; fi
+          env -u FREAK_HOME python -u tests/v4_doc.py "dist/freak/v4/freak-doc$ext"
+          version=$(env -u FREAK_HOME "dist/freak/bin/freak$ext" doc --version | tr -d '\r')
+          test "$version" = "freak-doc $(cat VERSION | tr -d '\r\n')" || { echo "::error::freak doc --version printed: $version"; exit 1; }
+
       - name: Finalize and smoke exact release archive
         shell: bash
         run: |
