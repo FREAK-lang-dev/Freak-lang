@@ -541,6 +541,62 @@ def runtime_compiles(trace: str) -> int:
     return sum('execve(' in row and '"-c"' in row and '"cpp-output"' in row and '"-###"' not in row and '= 0' in row for row in trace.splitlines())
 
 
+def parallel_probe_harness(work: Path) -> str:
+    """Exercise the actual bounded query group against three rendezvousing children."""
+    cache = (ROOT / "src/cli/runtime_cache.fk").read_text()
+    build = (ROOT / "src/cli/build.fk").read_text()
+    run = (ROOT / "src/cli/run.fk").read_text()
+    # The version query must use the resolved path, the other two the driver
+    # spelling. Each child waits for the others before it writes its answer.
+    driver = work / "probe-driver"
+    driver.write_text(r"""#!/bin/sh
+set -eu
+case "$0:$1" in
+  *resolved:--version) touch version.ready ;;
+  *driver:-print-resource-dir) touch resource.ready ;;
+  *driver:-dumpmachine) touch triple.ready ;;
+  *fail:-dumpmachine) exit 7 ;;
+  *invalid:-dumpmachine) printf '\377'; exit 0 ;;
+  *slow:-dumpmachine) exec sleep 5 ;;
+esac
+while ! test -e version.ready || ! test -e resource.ready || ! test -e triple.ready; do sleep 0.01; done
+case "$1" in
+  --version) printf 'version\nextra\n' >&2 ;;
+  -print-resource-dir) printf ' /sdk \n' ;;
+  -dumpmachine) printf 'triple\n' ;;
+esac
+""")
+    driver.chmod(0o700)
+    for name in ("resolved", "fail", "invalid", "slow"):
+        (work / f"probe-{name}").symlink_to(driver)
+    return "\n".join([
+        # Use a shorter deadline in the control so a stalled probe is cheap.
+        'pilot CLI_DRIVER_QUERY_MS = 1000',
+        'pilot CLI_DRIVER_QUERY_BYTES = 65536',
+        'pilot mut cli_tool_capture_problem = ""',
+        'task sw_begin(label: word) -> int { give back 0 }',
+        'task sw_end(lap: int) -> int { give back 0 }',
+        task_source(build, "cli_first_line"),
+        task_source(build, "cli_tool_capture_result"),
+        task_source(run, "cli_run_tool_version_result"),
+        task_source(cache, "cli_runtime_cache_field"),
+        task_source(cache, "cli_driver_query_start"),
+        task_source(cache, "cli_driver_parallel_fields"),
+        '''
+task main() -> int {
+    pilot expected = "7:version4:/sdk6:triple"
+    if cli_driver_parallel_fields("./probe-driver", "./probe-resolved") != expected { give back 1 }
+    if cli_driver_parallel_fields("./probe-fail", "./probe-resolved") != "" { give back 2 }
+    if cli_driver_parallel_fields("./probe-invalid", "./probe-resolved") != "" { give back 3 }
+    if cli_driver_parallel_fields("./probe-slow", "./probe-resolved") != "" { give back 4 }
+    if cli_driver_parallel_fields("./probe-driver", "./probe-resolved") != expected { give back 5 }
+    say "parallel probe controls passed"
+    give back 0
+}
+''',
+    ])
+
+
 def native_gate(args: argparse.Namespace, evidence: Evidence) -> None:
     freak = args.freak.resolve(strict=True)
     clang = args.clang.resolve(strict=True)
@@ -604,7 +660,19 @@ def native_gate(args: argparse.Namespace, evidence: Evidence) -> None:
     root = cache_parent / "freak/runtime-v1"
     entry = root / key
     initial = {path.name: sha(path) for path in entry.iterdir() if path.is_file()}
-    build(source_b, "different-program-warm", compile_count=0)
+    serial = build(source_b, "different-program-warm", compile_count=0)
+    binary = source_b.with_suffix("")
+    digest = sha(binary)
+    code, output, _ = evidence.invoke([str(freak), "build", str(source_b), "--c", "--opt=0", "--lto=off",
+                                       "--parallel-probes", "--timings=json"], work, env, "parallel-driver-warm")
+    assert code == 0 and events(output) == serial and "parallel Clang probes" in output, output
+    assert sha(binary) == digest
+    evidence.case("parallel-driver-warm", events=serial, binary_sha256=digest)
+    for label, flags in (("run", ["run", str(source_b)]),
+                         ("cross", ["build", str(source_b), "--target=x86_64-unknown-linux-gnu"])):
+        code, output, _ = evidence.invoke([str(freak), *flags, "--parallel-probes"], work, env, "reject-parallel-" + label)
+        assert code != 0 and "--parallel-probes" in output and sha(binary) == digest, output
+        evidence.case("reject-parallel-" + label)
     execute(source_a, "41\n", "execute-a")
     execute(source_b, "42\n", "execute-b")
     source_b.write_text('task main() -> int { say 43 give back 0 }\n')
@@ -867,6 +935,10 @@ def native_gate(args: argparse.Namespace, evidence: Evidence) -> None:
         code, output, _ = evidence.invoke([str(parser_source.with_suffix(""))], work, dyld_env, "dyld-refusal-" + name.lower())
         assert code == 0 and output == "dependency controls passed\n", output
         evidence.case("dyld-refusal-" + name.lower())
+    probe_source = work / "parallel-controls.fk"
+    probe_source.write_text(parallel_probe_harness(work))
+    build(probe_source, "parallel-control-build", compile_count=0)
+    execute(probe_source, "parallel probe controls passed\n", "parallel-control-execute")
     stage_source = work / "optional-stage-controls.fk"
     stage_source.write_text(optional_stage_harness((ROOT / "src/cli/runtime_cache.fk").read_text()))
     build(stage_source, "optional-stage-control-build", compile_count=0)
