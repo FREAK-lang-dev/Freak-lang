@@ -6282,13 +6282,12 @@ task v4_codegen_llvm_word_rvalue_is_owned(mir_id: int, body_id: int, rvalue_id: 
     if v4_codegen_llvm_is_shared_handle(mir_id, value_ty) {
         pilot handle_kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
         if handle_kind == v4_mir_rvalue_use_local { give back v4_codegen_llvm_word_local_is_owned(mir_id, body_id, v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id)) }
-        give back handle_kind == v4_mir_rvalue_call or handle_kind == v4_mir_rvalue_sum_take or handle_kind == v4_mir_rvalue_try or handle_kind == v4_mir_rvalue_or_else
+        give back v4_mir_runtime_rvalue_is_fresh_result(mir_id, body_id, rvalue_id)
     }
     if v4_codegen_llvm_active_owned_mir == mir_id and v4_ty_canonical_type(v4_mir_ty_id(mir_id), value_ty) != v4_ty_word and v4_codegen_llvm_type_owns_words(mir_id, value_ty) {
         pilot aggregate_kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
         if aggregate_kind == v4_mir_rvalue_use_local { give back v4_codegen_llvm_word_local_is_owned(mir_id, body_id, v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id)) }
-        if aggregate_kind == v4_mir_rvalue_unary and v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_dyn_box { give back true }
-        give back aggregate_kind == v4_mir_rvalue_call or v4_codegen_llvm_is_literal_aggregate(aggregate_kind) or aggregate_kind == v4_mir_rvalue_list or aggregate_kind == v4_mir_rvalue_map
+        give back v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id, body_id, rvalue_id)
     }
     if not v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), value_ty) { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
