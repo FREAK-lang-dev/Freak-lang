@@ -20058,7 +20058,7 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
      0, "strict"),
     # List.pop() (std::json's parse stacks): moves the last element out of
     # ints, words, shapes and nested lists through a lend mut loan.
-    ("list_pop", "list_pop_native.fk", "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n", 0, "strict"),
+    ("list_pop", "list_pop_native.fk", "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n109\n22\n", 0, "strict"),
 )
 
 # Route constants used to be refused in codegen; a read now lowers the
@@ -21569,6 +21569,12 @@ NATIVE_STD_PROGRAMS = (
         '9\n'
         "unexpected 'ü'\n"
         "unexpected 't'\n"
+    ), 0),
+    # std::json on 60,001 literals: a strict parse stays linear (two
+    # second bound; a per-byte clone of the source took about 70 s).
+    ("std_json_scale_native.fk", ("json.fk",), (
+        '60001\n'
+        'true\n'
     ), 0),
     ("std_tcp_native.fk", (), (
         'listen status 0\n'

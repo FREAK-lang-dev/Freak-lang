@@ -34,5 +34,14 @@ task main() -> int {
     pilot mut nested: List<List<word>> = [["a", "b"], ["c"]]
     pilot mut inner = nested.pop()
     say inner.pop() + word_from_int(nested.length())
+    -- Carrier elements: pop gives back the maybe or result itself.
+    pilot mut maybes: List<maybe<int>> = [some(7), nobody, some(9)]
+    pilot nine_back = maybes.pop()
+    pilot none_back = maybes.pop()
+    say (nine_back or else 0) + (none_back or else 100)
+    pilot mut results: List<result<int, word>> = [ok(1), err("bad")]
+    pilot failed = results.pop()
+    pilot passed = results.pop()
+    say (failed or else 20) + (passed or else 300) + maybes.length()
     give back 0
 }
