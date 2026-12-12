@@ -684,6 +684,56 @@ task fdoc_attribute_text(item_id: int) -> word {
     give back out
 }
 
+-- HIR names private items of an imported module `mod::name`; docs show
+-- and link them by the name written in the source.
+task fdoc_local_item_name(name: word, kind: word, row: int) -> word {
+    if kind == v4_hir_impl { give back name }
+    pilot prefix = array_get(fdoc_mod_names, row) + "::"
+    if prefix != "::" and name.starts_with(prefix) {
+        give back v4_slice(name, prefix.length(), name.length())
+    }
+    give back name
+}
+
+-- Any item (shown or not, never an impl) with this name: the same module
+-- first, then anywhere.
+task fdoc_find_any_item(name: word, prefer_mod: int) -> int {
+    pilot found = 0 - 1
+    pilot i = 0
+    repeat until i >= array_len(fdoc_item_kinds) {
+        if array_get(fdoc_item_kinds, i) != v4_hir_impl and array_get(fdoc_item_names, i) == name {
+            if word_to_int(array_get(fdoc_item_mods, i)) == prefer_mod { give back i }
+            if found < 0 { found = i }
+        }
+        i += 1
+    }
+    give back found
+}
+
+-- True when `name` is a documented item that the current filter hides.
+-- Types from std, packages or the language itself are never hidden.
+task fdoc_names_hidden_item(name: word, prefer_mod: int) -> bool {
+    if name == "" { give back false }
+    pilot i = fdoc_find_any_item(name, prefer_mod)
+    if i < 0 { give back false }
+    give back array_get(fdoc_item_shown, i) != "1"
+}
+
+-- An impl block is shown only when neither its target type nor its
+-- doctrine is a hidden item, so `--public` docs never list methods of a
+-- private type or impls of a private doctrine.
+task fdoc_settle_impl_visibility() -> void {
+    pilot i = 0
+    repeat until i >= array_len(fdoc_item_kinds) {
+        if array_get(fdoc_item_kinds, i) == v4_hir_impl {
+            pilot row = word_to_int(array_get(fdoc_item_mods, i))
+            pilot hidden = fdoc_names_hidden_item(array_get(fdoc_item_targets, i), row) or fdoc_names_hidden_item(array_get(fdoc_item_doctrines, i), row)
+            if hidden { array_set(fdoc_item_shown, i, "0") } else { array_set(fdoc_item_shown, i, "1") }
+        }
+        i += 1
+    }
+}
+
 task fdoc_collect_items() -> void {
     pilot show_private = fdoc_visibility_mode == "private"
     if fdoc_visibility_mode == "auto" { show_private = fdoc_item_is_program() }
@@ -705,7 +755,7 @@ task fdoc_collect_items() -> void {
                 pilot shown = is_public or show_private or kind == v4_hir_impl
                 pilot index = array_len(fdoc_item_kinds)
                 array_push(fdoc_item_kinds, kind)
-                array_push(fdoc_item_names, v4_hir_item_name(fdoc_hir, item_id))
+                array_push(fdoc_item_names, fdoc_local_item_name(v4_hir_item_name(fdoc_hir, item_id), kind, row))
                 array_push(fdoc_item_defs, v4_hir_item_def(fdoc_hir, item_id))
                 array_push(fdoc_item_mods, word_from_int(row))
                 array_push(fdoc_item_headers, fdoc_tokens_text(decl_first, stop))
@@ -733,6 +783,7 @@ task fdoc_collect_items() -> void {
         }
         item_id += 1
     }
+    fdoc_settle_impl_visibility()
 }
 
 task fdoc_module_start(row: int) -> int {
@@ -803,7 +854,7 @@ task fdoc_find_member_href(owner: word, member: word, prefer_mod: int) -> word {
             if mem_owner == owner_item {
                 give back fdoc_item_href(owner_item) + "." + member
             }
-            if fdoc_item_kind(mem_owner) == v4_hir_impl and array_get(fdoc_item_targets, mem_owner) == owner {
+            if fdoc_item_kind(mem_owner) == v4_hir_impl and fdoc_item_is_shown(mem_owner) and array_get(fdoc_item_targets, mem_owner) == owner {
                 give back array_get(fdoc_mod_files, fdoc_item_mod(owner_item)) + "#" + fdoc_item_anchor(owner_item) + "." + member
             }
         }
@@ -1396,7 +1447,7 @@ task fdoc_impls_html(owner: int, prefer_mod: int) -> word {
     pilot implementors = ""
     pilot i = 0
     repeat until i >= fdoc_item_count() {
-        if fdoc_item_kind(i) == v4_hir_impl {
+        if fdoc_item_kind(i) == v4_hir_impl and fdoc_item_is_shown(i) {
             if array_get(fdoc_item_targets, i) == name {
                 out = out + "<div class=\"impl\" id=\"" + fdoc_item_anchor(i) + "\">\n<h4><code>" + fdoc_impl_title_html(i, prefer_mod) + "</code></h4>\n"
                 if fdoc_item_doc(i) != "" { out = out + "<div class=\"docs\">" + fdoc_markdown(fdoc_item_doc(i), prefer_mod) + "</div>\n" }
@@ -1527,7 +1578,7 @@ task fdoc_orphan_impls_html(row: int) -> word {
     pilot out = ""
     pilot i = 0
     repeat until i >= fdoc_item_count() {
-        if fdoc_item_kind(i) == v4_hir_impl and fdoc_item_mod(i) == row {
+        if fdoc_item_kind(i) == v4_hir_impl and fdoc_item_mod(i) == row and fdoc_item_is_shown(i) {
             pilot target_item = fdoc_find_item(array_get(fdoc_item_targets, i), row)
             if target_item < 0 or not fdoc_is_type_kind(fdoc_item_kind(target_item)) {
                 out = out + "<section class=\"item k-impl\" id=\"" + fdoc_item_anchor(i) + "\">\n<h3><span class=\"kind\">impl</span> <code>" + fdoc_impl_title_html(i, row) + "</code></h3>\n"
