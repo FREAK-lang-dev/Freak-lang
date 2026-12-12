@@ -816,7 +816,7 @@ const ROADMAP = [
         tasks: [
           { id: "s1-rgir", done: false, title: "Direct flat u32-handle rgir arena handoff (kill LLVM text parsing)", detail: "Emit Module/Func/Block/Inst/Type/Const arenas directly from V4; keep LLVM text importer behind test flag." },
           { id: "s1-muzzle-enc", done: true, title: "MUZZLE raw x86-64 binary instruction encoder", detail: "Exact REX/ModRM/SIB/disp/imm encoding, branch relaxation, and RIP-relative relocations verified against objdump." },
-          { id: "s1-muzzle-obj", done: false, title: "MUZZLE native ELF64 (Linux) & COFF (Windows) .o writer", detail: "Emit .text/.rodata/.data/.symtab/.rela.text directly and delete system assembler (as) shell-out." },
+          { id: "s1-muzzle-obj", done: true, title: "MUZZLE native ELF64 (Linux) & COFF (Windows) .o writer", detail: "Emit .text/.rodata/.data/.symtab/.rela.text directly and delete system assembler (as) shell-out." },
           { id: "s1-recoil-abi", done: false, title: "RECOIL full dual-ABI parity (SysV AMD64 + Win64)", detail: "Verify 16-byte stack alignment, Win64 32-byte shadow space, callee-saved XMM6-15, and chkstk (> 4 KB frames)." }
         ]
       }

@@ -15,14 +15,16 @@
 --     whole register; floats sit as their raw bits;
 --   * phi nodes become block arguments: each edge copies its incoming
 --     values through staging slots, so swaps are safe;
---   * calls follow System V AMD64 for scalars; first-class aggregate
+--   * calls follow System V AMD64 for scalars (Win64 when the module's
+--     triple names Windows: see rg_win64 below); first-class aggregate
 --     arguments are passed flattened, leaf by leaf, as LLVM does, and an
 --     aggregate return goes through a buffer whose address the caller
 --     passes in r10 (RAILGUN's own convention: only RAILGUN code returns
 --     aggregates, the C runtime never does).
 --
 -- Usage: railgun <module.ll>             assembly on stdout
---        railgun <module.ll> -o <file.o>   ELF64 object, encoded by MUZZLE
+--        railgun <module.ll> -o <file.o>   ELF64 (or, for Win64, COFF)
+--                                          object, encoded by MUZZLE
 --                                          (muzzle.fk, built with this file)
 -- Exit status 1 and a RAILGUN-FAIL line on a refusal.
 --
