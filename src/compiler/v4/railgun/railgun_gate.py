@@ -60,7 +60,7 @@ import v35_seed  # noqa: E402
 
 # RAILGUN's sources, flattened by build_v4 in this order: the core (LLVM text
 # front, instruction selection, main), then MUZZLE (encoder + ELF writer).
-RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name for name in ("railgun.fk", "muzzle.fk"))
+RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk"))
 # Programs that pin a RAILGUN fix the examples do not cover; compared like
 # the examples.
 REGRESSIONS = Path(__file__).resolve().parent / "regressions"
