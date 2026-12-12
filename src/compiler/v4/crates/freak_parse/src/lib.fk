@@ -2420,6 +2420,13 @@ task v4_parse_parse_strict_root_pilot(tree_id: int, stream_id: int, token_id: in
     give back end_token
 }
 
+-- A token of a std module in the joined input (file 0) of a module build:
+-- std modules parse their root scope as bootstrap mode does.
+task v4_parse_token_in_std_module(file_id: int, stream_id: int, token_id: int) -> bool {
+    if file_id != 0 { give back false }
+    give back v4_module_offset_is_std(v4_span_start(v4_lex_token_span(stream_id, token_id)))
+}
+
 -- Strict mode keeps bible 17.4 root scope. Bootstrap mode is explicit, per
 -- file, and only reachable through the uncached build pipeline; driver and
 -- editor queries stay strict because their cache keys carry no mode.
@@ -2457,12 +2464,12 @@ task v4_parse_stream_mode(file_id: int, stream_id: int, mode: word) -> int {
         } else if tok_type == v4_tok_unknown {
             idx = v4_parse_parse_error(tree_id, stream_id, idx, root_id)
         } else if tok_type == v4_tok_keyword and tok_value == "pilot" {
-            if bootstrap {
+            if bootstrap or v4_parse_token_in_std_module(file_id, stream_id, idx) {
                 idx = v4_parse_parse_root_pilot(tree_id, stream_id, idx, root_id)
             } else {
                 idx = v4_parse_parse_strict_root_pilot(tree_id, stream_id, idx, root_id)
             }
-        } else if bootstrap {
+        } else if bootstrap or v4_parse_token_in_std_module(file_id, stream_id, idx) {
             idx = v4_parse_parse_root_stmt(tree_id, stream_id, idx, root_id)
         } else {
             idx = v4_parse_parse_error(tree_id, stream_id, idx, root_id)

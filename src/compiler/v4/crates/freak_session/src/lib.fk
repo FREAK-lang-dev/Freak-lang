@@ -396,6 +396,21 @@ task v4_module_set_end(module_id: int, end_offset: int) -> void {
     array_set(v4_module_ends, module_id, word_from_int(end_offset))
 }
 
+-- Std modules keep V3.5's root scope (TeRiRi 2026-12-12): in a joined
+-- multi-module input, is this byte offset inside a std module's text? Root
+-- pilots and root statements there build as in bootstrap mode, while the
+-- entry and its own modules keep the file's root mode (bible 17.4 governs
+-- the author's files).
+task v4_module_offset_is_std(offset: int) -> bool {
+    if not v4_module_build_active() { give back false }
+    pilot idx = 1
+    repeat until idx >= v4_module_count() {
+        if v4_module_origin(idx) == v4_module_origin_std and offset >= v4_module_start(idx) and offset < v4_module_end(idx) { give back true }
+        idx += 1
+    }
+    give back false
+}
+
 -- A module's name as diagnostics spell it.
 task v4_module_display(module_id: int) -> word {
     pilot name = v4_module_name(module_id)
