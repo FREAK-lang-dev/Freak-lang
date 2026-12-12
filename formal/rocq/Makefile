@@ -15,7 +15,7 @@ CoqMakefile: _CoqProject
 
 # An admitted lemma or an extra axiom would make the theorems vacuous.
 check: all
-	@if grep -nE '(^|[^A-Za-z_])(Admitted|admit)[.]|^[[:space:]]*(Axiom|Parameter|Hypothesis|Conjecture)[[:space:]]' theories/*.v; then \
+	@if grep -nE '(^|[^A-Za-z_])(Admitted|admit)[.]|^[[:space:]]*(#\[[^]]*\][[:space:]]*)?((Local|Global)[[:space:]]+)?(Axioms?|Parameters?|Hypothes[ie]s|Conjecture)[[:space:]]' theories/*.v; then \
 	  echo "error: unfinished proof or axiom in formal/rocq/theories"; exit 1; fi
 	$(COQC) -R theories FreakKernel Assumptions.v > assumptions.out
 	@cat assumptions.out
