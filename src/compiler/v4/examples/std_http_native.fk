@@ -1,0 +1,24 @@
+-- std::http from std/ in a strict file, against the loopback server of
+-- tests/v3_std_library.py (its port is argument 1): the module's root
+-- response pools parse as bootstrap mode, the request line upper-cases its
+-- method, and lengths and chunks count bytes.
+use std::http
+
+task show(label: word, response: int) -> void {
+    say label + " " + word_from_int(http_resp_status(response)) + " [" + http_resp_body(response) + "]"
+}
+
+task main() -> int {
+    pilot port_text = process::arg(1) or else "0"
+    pilot port = port_text.to_int() or else 0
+    pilot chunked = http_get("127.0.0.1", "/chunked", port)
+    show("chunked", chunked)
+    say "x-test [" + http_resp_header(chunked, "X-TEST") + "]"
+    show("utf8", http_get("127.0.0.1", "/chunked-utf8", port))
+    show("crlf", http_get("127.0.0.1", "/crlfbody", port))
+    show("post", http_post("127.0.0.1", "/post", port, "text/plain", "日本"))
+    show("options", http_request("options", "127.0.0.1", "/opt", port, "", ""))
+    pilot big = http_get("127.0.0.1", "/big", port)
+    say "big " + word_from_int(http_resp_body(big).length())
+    give back 0
+}
