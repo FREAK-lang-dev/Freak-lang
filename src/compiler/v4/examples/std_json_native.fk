@@ -1,0 +1,40 @@
+-- std::json from std/ in a strict file: the module keeps its root pilot
+-- pools (std modules parse their root scope as bootstrap mode does), and
+-- its parser pops List stacks and reads numbers with word.to_num().
+use std::json
+
+task main() -> int {
+    pilot doc = json_parse("{\"name\": \"Takeru\", \"rank\": 2.5, \"wins\": 12, \"tags\": [1, -2, true, null], \"note\": \"caf\\u00e9 \\ud83d\\ude42 \\\"q\\\"\"}")
+    say word_from_bool(json_ok())
+    say json_get_type(doc) + " " + word_from_int(json_obj_len(doc))
+    say json_get_str(json_obj_get(doc, "name"))
+    say json_get_num(json_obj_get(doc, "rank"))
+    say json_get_int(json_obj_get(doc, "wins")) + 1
+    pilot tags = json_obj_get(doc, "tags")
+    say word_from_int(json_arr_len(tags)) + " " + word_from_int(json_get_int(json_arr_get(tags, 1))) + " " + word_from_bool(json_get_bool(json_arr_get(tags, 2))) + " " + word_from_bool(json_is_null(json_arr_get(tags, 3)))
+    say json_get_str(json_obj_get(doc, "note"))
+    say word_from_bool(json_obj_has(doc, "rank")) + " " + word_from_bool(json_obj_has(doc, "missing")) + " " + json_obj_key_at(doc, 3)
+    say json_stringify(doc)
+    pilot built = json_new_object()
+    json_obj_set(built, "squad", json_new_str("A-01"))
+    pilot list = json_new_array()
+    json_arr_push(list, json_new_int(7))
+    json_arr_push(list, json_new_num(0.25))
+    json_arr_push(list, json_new_bool(false))
+    json_obj_set(built, "list", list)
+    say json_stringify_pretty(built, 2)
+    pilot nested = json_parse("[[1, [2, [3]]], {\"a\": {\"b\": []}}]")
+    say json_stringify(nested)
+    pilot broken = json_parse("{\"a\": [1, 2}")
+    say word_from_bool(json_ok()) + " " + word_from_int(json_error_pos())
+    say json_last_error()
+    -- Raw UTF-8 in the source: offsets are bytes on both compilers.
+    pilot raw = json_parse("[\"日本 é\", \"a\\qb\\\"\", 1.5e3, \"ü\"]")
+    say json_stringify(raw) + " " + word_from_int(json_arr_len(raw))
+    say json_get_str(json_arr_get(raw, 0)).byte_length()
+    pilot odd = json_parse("[1, ü]")
+    say json_last_error()
+    pilot cut = json_parse("{\"a\": tru")
+    say json_last_error()
+    give back 0
+}
