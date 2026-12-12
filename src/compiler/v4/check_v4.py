@@ -14163,6 +14163,20 @@ def crate_paths() -> list[Path]:
     return [crate_path(name) for name in CRATE_ORDER]
 
 
+# The V4 README is a short map; the contracts it used to hold live in
+# docs/*.md. Doc checks read the README and every doc as one text, so a pinned
+# sentence may sit in whichever doc owns its topic.
+V4_DOCS_ROOT = V4_ROOT / "docs"
+
+
+def v4_doc_paths() -> list[Path]:
+    return [V4_ROOT / "README.md", *sorted(V4_DOCS_ROOT.glob("*.md"))]
+
+
+def v4_docs_text() -> str:
+    return "\n".join(read_text(path) for path in v4_doc_paths())
+
+
 def fixture_paths() -> list[Path]:
     if not TESTS_ROOT.exists():
         return []
@@ -16118,7 +16132,7 @@ def check_task_param_hir_boundary() -> None:
 
 
 def check_tooling_interfaces() -> None:
-    readme = read_text(V4_ROOT / "README.md")
+    readme = v4_docs_text()
     lsp_source = read_text(crate_path("freak_lsp"))
     violations: list[str] = []
 
@@ -16139,7 +16153,7 @@ def check_tooling_interfaces() -> None:
 
 
 def check_snapshot_inventories() -> None:
-    readme = read_text(V4_ROOT / "README.md")
+    readme = v4_docs_text()
     snapshot_source = read_text(crate_path("freak_snapshot"))
     lex_source = read_text(crate_path("freak_lex"))
     query_source = read_text(crate_path("freak_query"))
@@ -23642,7 +23656,7 @@ def main(argv: list[str] | None = None) -> int:
     check_process_memory_sampler()
     crates = crate_paths()
     fixtures = fixture_paths()
-    all_files = crates + fixtures + [V4_ROOT / "README.md"]
+    all_files = crates + fixtures + v4_doc_paths()
     selected_smokes = select_smokes(args.smoke, args.smoke_exclude, args.smoke_shard)
     selected_fixture_set = {TESTS_ROOT / str(smoke["fixture"]) for smoke in selected_smokes}
     transpile_targets = fixtures if not (args.smoke or args.smoke_exclude or args.smoke_shard) else [fixture for fixture in fixtures if fixture in selected_fixture_set]
