@@ -1,4 +1,4 @@
-"""Differential gate for RAILGUN's first shot (x86-64 Linux).
+"""Differential gate for RAILGUN (x86-64 Linux and Windows).
 
 RAILGUN is FREAK's own backend, written in FREAK and compiled by V4
 (railgun/railgun.fk and muzzle.fk). Its first shot reads the LLVM text module V4 emits
@@ -47,6 +47,14 @@ on rgir_tests/: every program prints back byte for byte, passes the
 CONDENSER verifier, and SLAMFIRE lowers it straight to a MUZZLE object
 that links and runs to the result the file names; every file in bad/ is
 refused by the verifier with the code it names.
+
+Win64 (RECOIL): on any host, every example's Windows module and RAILGUN's
+own go through RAILGUN's Win64 assembly, which Clang assembles for
+x86_64-w64-windows-gnu, and through MUZZLE's COFF object; the two objects
+must hold the same sections, bytes, relocations, symbols and unwind data.
+On a Windows host the examples run as Win64 programs against the LLVM
+route, the MUZZLE checks compare COFF objects, and the rgir and V3.5 steps
+(System V only so far) are listed as not run.
 """
 from __future__ import annotations
 
@@ -97,10 +105,18 @@ REFUSALS = (
      "RAILGUN-FAIL renamed symbol rg$f$5cC3$5cA9 collides"),
 )
 WORK = checks.RUNTIME_BUILD_ROOT / "railgun_gate"
-# The first shot emits x86-64 System V assembly in ELF sections, so the gate
-# runs only where that links: x86-64 Linux. Windows and AArch64 are later
-# RAILGUN slices.
-SUPPORTED_TRIPLE = "x86_64-unknown-linux-gnu"
+# RAILGUN targets x86-64: System V in ELF objects (Linux) and Win64 in COFF
+# objects (RECOIL; Windows). On a Windows host the programs run Win64 code;
+# there the MUZZLE checks compare COFF objects, and the rgir and V3.5 steps
+# (System V only so far) are listed as not run. AArch64 is a later slice.
+LINUX_TRIPLE = "x86_64-unknown-linux-gnu"
+WIN64_TRIPLE = "x86_64-w64-windows-gnu"
+SUPPORTED_TRIPLES = (LINUX_TRIPLE, WIN64_TRIPLE)
+ON_WIN64 = sys.platform == "win32"
+
+
+def exe(path: Path) -> Path:
+    return path.with_name(inprocess.exe_name(path.name))
 # Same budgets as the in-process gate: examples finish in well under a second.
 STEP_TIMEOUT_SECONDS = 300
 STEP_MEMORY_LIMIT_MB = 2048
@@ -112,7 +128,7 @@ class Skipped(Exception):
 
 def build_railgun(clang: str) -> Path:
     """RAILGUN itself, compiled by V4 (bootstrap root scope: root pilot globals)."""
-    output = WORK / "railgun"
+    output = exe(WORK / "railgun")
     output.parent.mkdir(parents=True, exist_ok=True)
     built = checks.run_with_heartbeat(
         [sys.executable, "-u", str(V4_ROOT / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(output),
@@ -142,7 +158,7 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     made = run([clang, "-c", "-x", "assembler", str(assembly), "-o", str(obj)], "assemble RAILGUN")
     if made.returncode != 0:
         raise RuntimeError(f"RAILGUN's own assembly did not assemble:\n{made.stderr[-2000:]}")
-    self_built = work / "railgun-self"
+    self_built = exe(work / "railgun-self")
     linked = inprocess.link(clang, [obj, *runtime], self_built)
     if linked.returncode != 0:
         raise RuntimeError(f"RAILGUN built by RAILGUN did not link:\n{linked.stderr[-2000:]}")
@@ -153,21 +169,27 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     print(f"railgun-gate self-build: fixed point ({lines} lines of assembly for its own module)")
     muzzled = work / "railgun-muzzle.o"
     muzzle_object(railgun, module, muzzled, "RAILGUN's own module")
-    muzzle_built = work / "railgun-muzzle"
-    linked = inprocess.link(clang, [muzzled, *runtime], muzzle_built)
-    if linked.returncode != 0:
-        raise RuntimeError(f"RAILGUN's MUZZLE object did not link:\n{linked.stderr[-2000:]}")
-    same_loaded(self_built, muzzle_built, "RAILGUN's own module")
+    if ON_WIN64:
+        same_coff(obj, muzzled, "RAILGUN's own module")
+    else:
+        muzzle_built = work / "railgun-muzzle"
+        linked = inprocess.link(clang, [muzzled, *runtime], muzzle_built)
+        if linked.returncode != 0:
+            raise RuntimeError(f"RAILGUN's MUZZLE object did not link:\n{linked.stderr[-2000:]}")
+        same_loaded(self_built, muzzle_built, "RAILGUN's own module")
     again = work / "railgun-muzzle-self.o"
     muzzle_object(self_built, module, again, "RAILGUN's own module (self-built RAILGUN)")
     if again.read_bytes() != muzzled.read_bytes():
         raise RuntimeError("RAILGUN built by RAILGUN writes a different object for its own module")
-    print(f"railgun-gate MUZZLE: RAILGUN's own object ({muzzled.stat().st_size} bytes) links to the assembler's "
-          "loaded sections; the self-built RAILGUN writes the same object")
+    print(f"railgun-gate MUZZLE: RAILGUN's own object ({muzzled.stat().st_size} bytes) matches the assembler's; "
+          "the self-built RAILGUN writes the same object")
+    if ON_WIN64:
+        print("railgun-gate rgir self-build: not run (SLAMFIRE lowers System V only so far)")
+        return self_built
     # RAILGUN built through rgir: imported, verified, compiled by SLAMFIRE.
     # It must write what the V4-built RAILGUN writes, for every route.
     rgir_obj, rgir_text = rgir_object(railgun, module, work, "railgun-rgir", "RAILGUN's own module")
-    rgir_built = work / "railgun-rgir"
+    rgir_built = exe(work / "railgun-rgir")
     linked = inprocess.link(clang, [rgir_obj, *runtime], rgir_built)
     if linked.returncode != 0:
         raise RuntimeError(f"RAILGUN built through rgir did not link:\n{linked.stderr[-2000:]}")
@@ -333,13 +355,9 @@ def same_coff(reference: Path, candidate: Path, what: str) -> None:
         raise RuntimeError(f"{what}: MUZZLE's symbols differ from the assembler's: {only}")
 
 
-# Win64 modules: RAILGUN's Win64 assembly (RECOIL) assembled by Clang for
-# this triple is the oracle for MUZZLE's COFF object, on any host.
-WIN64_TRIPLE = "x86_64-w64-windows-gnu"
-
-
 def win64_object(clang: str, railgun: Path, module: Path, work: Path, what: str) -> int:
-    """RAILGUN's Win64 assembly for `module` assembles, and MUZZLE's COFF
+    """RAILGUN's Win64 assembly (assembled by Clang for WIN64_TRIPLE, the
+    oracle on any host) for `module` assembles, and MUZZLE's COFF
     object holds the same sections, relocations, symbols and unwind data
     as the assembler's. Returns the assembly's line count."""
     shot = run([str(railgun), str(module)], f"RAILGUN Win64 {what}")
@@ -407,6 +425,9 @@ def win64_cross(clang: str, compiler: Path, railgun: Path, sources: list[Path], 
 def v35_build(clang: str, railgun: Path) -> None:
     """The V3.5 compiler built from its C through RAILGUN, compared with the
     reference V3.5 compiler on V3.5's own source (--c and --llvm)."""
+    if ON_WIN64:
+        print("railgun-gate V3.5: not run (Clang's Win64 IR for V3.5 is a later step)")
+        return
     reference = v35_seed.v35_compiler(clang)
     seed_work = reference.parent
     compiler_c = seed_work / "freakc_gen2.c"
@@ -487,6 +508,9 @@ def expectation(text: str, key: str) -> str | None:
 
 
 def check_rgir(clang: str, railgun: Path) -> None:
+    if ON_WIN64:
+        print("railgun-gate rgir: not run (SLAMFIRE lowers System V only so far)")
+        return
     work = WORK / "rgir"
     work.mkdir(parents=True, exist_ok=True)
     programs = sorted(RGIR_TESTS.glob("*.rgir"))
@@ -573,8 +597,8 @@ def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], sour
     made = run([clang, "-c", "-x", "assembler", str(assembly), "-o", str(railgun_object)], f"assemble {source.name}")
     if made.returncode != 0:
         raise RuntimeError(f"{source.name}: RAILGUN's assembly did not assemble:\n{made.stderr[-2000:]}")
-    llvm_exe = work / "llvm"
-    railgun_exe = work / "railgun"
+    llvm_exe = exe(work / "llvm")
+    railgun_exe = exe(work / "railgun")
     llvm_link = inprocess.link(clang, [llvm_object, *extra, *runtime], llvm_exe)
     railgun_link = inprocess.link(clang, [railgun_object, *extra, *runtime], railgun_exe)
     if llvm_link.returncode != 0 and railgun_link.returncode != 0:
@@ -585,18 +609,23 @@ def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], sour
         raise RuntimeError(f"{source.name}: only the {which} route failed to link:\n{failed.stderr[-2000:]}")
     muzzled = work / "muzzle.o"
     muzzle_object(railgun, module_path, muzzled, source.name)
-    muzzle_exe = work / "muzzle"
-    muzzle_link = inprocess.link(clang, [muzzled, *extra, *runtime], muzzle_exe)
-    if muzzle_link.returncode != 0:
-        raise RuntimeError(f"{source.name}: the MUZZLE object did not link:\n{muzzle_link.stderr[-2000:]}")
-    same_loaded(railgun_exe, muzzle_exe, source.name)
-    rgir_obj, _ = rgir_object(railgun, module_path, work, "rgir", source.name)
-    rgir_exe = work / "rgir.exe"
-    rgir_link = inprocess.link(clang, [rgir_obj, *extra, *runtime], rgir_exe)
-    if rgir_link.returncode != 0:
-        raise RuntimeError(f"{source.name}: the rgir route did not link:\n{rgir_link.stderr[-2000:]}")
+    if ON_WIN64:
+        same_coff(railgun_object, muzzled, source.name)
+    else:
+        muzzle_exe = work / "muzzle"
+        muzzle_link = inprocess.link(clang, [muzzled, *extra, *runtime], muzzle_exe)
+        if muzzle_link.returncode != 0:
+            raise RuntimeError(f"{source.name}: the MUZZLE object did not link:\n{muzzle_link.stderr[-2000:]}")
+        same_loaded(railgun_exe, muzzle_exe, source.name)
     llvm_run, railgun_run = inprocess.outcome(llvm_exe), inprocess.outcome(railgun_exe)
-    rgir_run = inprocess.outcome(rgir_exe)
+    rgir_run = llvm_run
+    if not ON_WIN64:
+        rgir_obj, _ = rgir_object(railgun, module_path, work, "rgir", source.name)
+        rgir_exe = work / "rgir.exe"
+        rgir_link = inprocess.link(clang, [rgir_obj, *extra, *runtime], rgir_exe)
+        if rgir_link.returncode != 0:
+            raise RuntimeError(f"{source.name}: the rgir route did not link:\n{rgir_link.stderr[-2000:]}")
+        rgir_run = inprocess.outcome(rgir_exe)
     if rgir_run != llvm_run:
         if llvm_run[0] != rgir_run[0]:
             raise RuntimeError(f"{source.name}: exit status LLVM {llvm_run[0]}, rgir route {rgir_run[0]}")
@@ -623,8 +652,8 @@ def main() -> int:
     if clang is None:
         parser.error("clang is required")
     triple = build_v4.host_target()
-    if triple != SUPPORTED_TRIPLE or platform.machine() not in ("x86_64", "AMD64"):
-        print(f"railgun-gate: the first shot targets {SUPPORTED_TRIPLE}; host is {triple}, nothing to compare")
+    if triple not in SUPPORTED_TRIPLES or platform.machine() not in ("x86_64", "AMD64"):
+        print(f"railgun-gate: RAILGUN targets {', '.join(SUPPORTED_TRIPLES)}; host is {triple}, nothing to compare")
         return 0
     started = time.monotonic()
     inprocess.Mode.work = WORK
@@ -657,10 +686,11 @@ def main() -> int:
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         list(pool.map(one, sources))
-    try:
-        win64_cross(clang, compiler, railgun, sources, args.jobs)
-    except RuntimeError as exc:
-        failures.append(str(exc))
+    if not ON_WIN64:  # on Windows the examples above already are Win64
+        try:
+            win64_cross(clang, compiler, railgun, sources, args.jobs)
+        except RuntimeError as exc:
+            failures.append(str(exc))
     for line in sorted(reports):
         print(f"railgun-gate {line}")
     for line in sorted(skipped):
