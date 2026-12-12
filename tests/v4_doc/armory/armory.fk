@@ -1,0 +1,17 @@
+--! The armory: a library, so only launched items are documented.
+
+--- A weapon on the rack.
+launch shape Weapon {
+    --- Rounds per minute.
+    rate: int
+}
+
+--- Stays inside the package, still documented.
+launch(package) task rack_size() -> int {
+    give back 4
+}
+
+--- Private: not in the public docs.
+task secret_formula() -> int {
+    give back 7
+}
