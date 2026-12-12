@@ -9258,6 +9258,16 @@ task v4_mir_runtime_lend_releases_operand(mir_id: int, body_id: int, rvalue_id: 
     give back kind == v4_mir_rvalue_use_symbol and v4_mir_symbol_is_global(mir_id, v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
 }
 
+-- A fresh value: evaluating the rvalue hands its result to the reader, who
+-- owns it (a word literal, a call, a sum payload take, `?`, `or else`, a
+-- global read, or a built maybe/result). Codegen releases a discarded one
+-- of a native owned type; reads of locals answer through local ownership.
+task v4_mir_runtime_rvalue_is_fresh_value(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if v4_mir_runtime_lend_releases_operand(mir_id, body_id, rvalue_id) { give back true }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    give back kind == v4_mir_rvalue_some or kind == v4_mir_rvalue_nobody or kind == v4_mir_rvalue_ok or kind == v4_mir_rvalue_err
+}
+
 task v4_mir_drop_local_owned(mir_id: int, body_id: int, local_id: int) -> bool {
     if not v4_mir_drop_plan_ready(mir_id) { give back false }
     pilot cell = v4_mir_drop_local_cell(mir_id, body_id, local_id)

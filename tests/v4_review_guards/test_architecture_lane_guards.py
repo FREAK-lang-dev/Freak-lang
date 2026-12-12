@@ -310,6 +310,7 @@ class ArchitectureLaneGuards(unittest.TestCase):
             "Runtime MIR word global store release": "v4_mir_runtime_store_releases_global(",
             "Runtime MIR word global exit release": "v4_mir_runtime_exit_releases_global(",
             "Runtime MIR loan temporary release": "v4_mir_runtime_lend_releases_operand(",
+            "Runtime MIR fresh owned value": "v4_mir_runtime_rvalue_is_fresh_value(",
         }
         for label, needle in needles.items():
             with self.subTest(label=label):
