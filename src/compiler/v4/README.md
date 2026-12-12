@@ -1562,7 +1562,7 @@ after the target, so a default build still spells no panic policy or root
 mode (V4 cannot read FREAK_HOME or its own path, so the caller names it);
 `build_v4.py` passes `FREAK_HOME/std` when FREAK_HOME is set, else this
 checkout's `std/` (V3.5's `cli_find_std_dir` order); the bundle's launcher
-(`freak build --v4`) passes `FREAK_HOME/std`, else the `std/` of the install
+(`freak build --v4`) passes `FREAK_HOME/std` when it has a `std.toml`, else the `std/` of the install
 the bundle sits in (`<home>/v4` beside `<home>/std`). Without it only the
 `std::mem` and `std::ffi` facades exist. A path with no file stays allowed only when the importing file
 declares file-local `a::` items, as before.
