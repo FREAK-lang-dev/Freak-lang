@@ -2479,6 +2479,132 @@ task v4_hover_restore_slot(hover_id: int, path: word, offset: int, semantic_id: 
     give back 1
 }
 
+-- ===================================================================
+-- Doc comments on hover (bible 13.1): `---` lines right above the
+-- definition's line, read from the token stream like `freak doc` does.
+-- ===================================================================
+
+task v4_editor_is_outer_doc_comment(value: word) -> bool {
+    if v4_slice(value, 0, 3) != "---" { give back false }
+    give back v4_slice(value, 0, 4) != "----"
+}
+
+-- The text of one doc line: the marker and one following space removed.
+task v4_editor_doc_line_text(value: word) -> word {
+    pilot start = 3
+    if v4_slice(value, 3, 4) == " " { start = 4 }
+    pilot finish = value.length()
+    pilot trimming = true
+    repeat until not trimming {
+        trimming = false
+        if finish > start {
+            pilot last = v4_slice(value, finish - 1, finish)
+            if last == " " or last == "\t" or last == "\r" {
+                finish -= 1
+                trimming = true
+            }
+        }
+    }
+    give back v4_slice(value, start, finish)
+}
+
+-- The first non-trivia token of the line holding token_id.
+task v4_editor_line_first_token(stream_id: int, token_id: int) -> int {
+    pilot first = token_id
+    pilot k = token_id - 1
+    repeat until k < 0 {
+        if v4_lex_token_type(stream_id, k) == v4_tok_trivia {
+            if v4_lex_token_value(stream_id, k) == "\n" { give back first }
+        } else {
+            first = k
+        }
+        k -= 1
+    }
+    give back first
+}
+
+-- The `---` block documenting a declaration that starts at `start`, or "".
+-- Only keywords (and a launch scope) may precede the declaration on its
+-- line, so a parameter never shows its task's docs. Attribute lines may
+-- sit between the block and the declaration; a blank line or an ordinary
+-- comment ends the block.
+task v4_editor_doc_comment_at(stream_id: int, start: int) -> word {
+    pilot first = v4_lex_first_boundary(stream_id, start, false)
+    pilot k = first - 1
+    pilot on_line = true
+    repeat until k < 0 or not on_line {
+        pilot kind = v4_lex_token_type(stream_id, k)
+        pilot value = v4_lex_token_value(stream_id, k)
+        if kind == v4_tok_trivia {
+            if value == "\n" or v4_slice(value, 0, 2) == "--" {
+                on_line = false
+            } else {
+                k -= 1
+            }
+        } else if kind == v4_tok_keyword or value == "(" or value == ")" or value == "package" or value == "universe" {
+            k -= 1
+        } else {
+            give back ""
+        }
+    }
+    pilot docs = ""
+    pilot have = false
+    pilot newlines = 0
+    repeat until k < 0 {
+        pilot kind = v4_lex_token_type(stream_id, k)
+        pilot value = v4_lex_token_value(stream_id, k)
+        if kind == v4_tok_trivia {
+            if value == "\n" {
+                newlines += 1
+                if newlines >= 2 { give back docs }
+            } else if v4_slice(value, 0, 2) == "--" {
+                if not v4_editor_is_outer_doc_comment(value) { give back docs }
+                if have {
+                    docs = v4_editor_doc_line_text(value) + "\n" + docs
+                } else {
+                    docs = v4_editor_doc_line_text(value)
+                    have = true
+                }
+                newlines = 0
+            }
+            k -= 1
+        } else {
+            -- An attribute line (`@name ...`) between docs and declaration.
+            pilot line_first = v4_editor_line_first_token(stream_id, k)
+            if v4_lex_token_value(stream_id, line_first) != "@" { give back docs }
+            k = line_first - 1
+            newlines = 0
+        }
+    }
+    give back docs
+}
+
+-- Docs of the definition under the cursor, when it is in this file.
+task v4_editor_hover_docs(path: word, text: word, offset: int) -> word {
+    pilot defn_id = v4_definition_at_text_cached(path, text, offset)
+    if defn_id < 0 { give back "" }
+    if v4_definition_at_found(defn_id) != 1 { give back "" }
+    pilot span = v4_definition_at_span(defn_id)
+    if v4_span_end(span) <= v4_span_start(span) { give back "" }
+    pilot stream_id = v4_lex_text_cached(path, text)
+    if stream_id < 0 { give back "" }
+    give back v4_editor_doc_comment_at(stream_id, v4_span_start(span))
+}
+
+-- Hover markdown with the docs placed before the cache footer.
+task v4_editor_hover_with_docs(markdown: word, docs: word) -> word {
+    if docs == "" { give back markdown }
+    pilot footer = "\n\nYuuko cache:"
+    pilot at = markdown.length() - footer.length()
+    repeat until at < 0 {
+        if v4_slice(markdown, at, at + footer.length()) == footer {
+            give back v4_slice(markdown, 0, at) + "\n\n" + docs + v4_slice(markdown, at, markdown.length())
+        }
+        at -= 1
+    }
+    give back markdown + "\n\n" + docs
+}
+
 task v4_hover_text_cached(path: word, text: word, offset: int) -> int {
     v4_editor_init()
 
@@ -2495,7 +2621,7 @@ task v4_hover_text_cached(path: word, text: word, offset: int) -> int {
     pilot name = v4_semantic_at_name(semantic_id)
     pilot kind = v4_semantic_at_kind(semantic_id)
     pilot type_display = v4_semantic_at_type(semantic_id)
-    pilot markdown = v4_hover_markdown_for_semantic(semantic_id)
+    pilot markdown = v4_editor_hover_with_docs(v4_hover_markdown_for_semantic(semantic_id), v4_editor_hover_docs(path, text, offset))
     pilot hover_id = v4_editor_hover_new(path, offset, semantic_id, name, kind, type_display, markdown)
 
     v4_query_store(key, fingerprint, word_from_int(hover_id))
