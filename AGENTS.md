@@ -576,6 +576,8 @@ packaging/                      Homebrew, Scoop, Winget, release assets
 .github/workflows/              CI, V4 CI, and release workflows
 ```
 
+For RAILGUN backend work, follow `src/compiler/v4/railgun/AGENTS.md`.
+
 For syntax, types, annotations, stdlib inventory, and error voices, read the
 bible and audit rather than copying snapshots here. For commands, installation,
 and package-manager usage, read `README.md` and native CLI help. For release
