@@ -17,6 +17,12 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   Euler tour).
 - `slamfire.fk` is SLAMFIRE's first cut: rgir straight to MUZZLE
   instructions (no assembly text), one frame slot per value, SysV calls.
+- `rgir_import.fk` turns the LLVM text module into rgir (`--import`):
+  aggregates split into scalar leaves (an aggregate return becomes a hidden
+  first `ptr` parameter), phis become block parameters, `select` becomes
+  branchless masking, overflow intrinsics become plain scalar sequences,
+  narrow zeroext values travel as i32, and memset/memcpy calls go to libc.
+  Anything it does not know fails loudly; nothing goes back to LLVM.
 - `rgir_tests/` holds rgir programs (each names its expected exit status
   or stdout) and `bad/` modules the verifier must refuse with a given code.
 
@@ -26,12 +32,15 @@ railgun module.ll -o module.o         # MUZZLE: the object, encoded by RAILGUN
 railgun --rgir f.rgir --print         # read rgir, print it back
 railgun --rgir f.rgir --verify        # CONDENSER verifier: "rgir-verify: ok" or RAILGUN-FAIL E0xx
 railgun --rgir f.rgir -o f.o          # SLAMFIRE + MUZZLE: the object from rgir
+railgun --import module.ll            # the module as rgir text
+railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
 ```
 - `railgun_gate.py` is its differential gate (CI: "V4 LLVM bridge" job).
 
 ## What the gate checks
 
-1. V4 builds RAILGUN from `railgun.fk`, `muzzle.fk`, `rgir.fk` and `slamfire.fk`.
+1. V4 builds RAILGUN from `railgun.fk`, `muzzle.fk`, `rgir.fk`, `slamfire.fk`
+   and `rgir_import.fk`.
 2. RAILGUN builds itself: the V4-built RAILGUN turns RAILGUN's own module
    into assembly, that links into a second RAILGUN, and the second one must
    write the same assembly byte for byte (a fixed point).
@@ -52,6 +61,11 @@ railgun --rgir f.rgir -o f.o          # SLAMFIRE + MUZZLE: the object from rgir
 6. rgir: every program in `rgir_tests/` prints back byte for byte, and
    SLAMFIRE's object links and runs to the exit status or stdout the file
    names; every file in `rgir_tests/bad/` fails `--verify` with its code.
+7. The rgir route: every example's module goes through `--import`, the
+   rgir text prints back byte for byte, SLAMFIRE writes the object, and the
+   program must behave exactly like the Clang -O0 one. RAILGUN's own module
+   goes the same way into a third RAILGUN, which must write the same
+   assembly, the same rgir and the same SLAMFIRE object as the others.
 
 ```
 python -B -u src/compiler/v4/railgun/railgun_gate.py            # everything
@@ -67,7 +81,7 @@ compare and passes; Windows x64 and AArch64 are later slices.
 
 This is slice 0 and the first shot of the RAILGUN Master Bible v4 (`bible/`),
 built the quickest way: the LLVM text front is still how V4 code reaches
-RAILGUN (rgir and SLAMFIRE run from `.rgir` text for now; V4 writing rgir
+RAILGUN (`--import` turns it into rgir inside RAILGUN; V4 writing rgir
 directly comes next), no register allocator (every SSA value has a frame
 slot), single threaded, no content hashes. Work follows
 `RAILGUN_CHECKLIST.html` in order: the pre-slice-2 hotfixes, then rgir as the
