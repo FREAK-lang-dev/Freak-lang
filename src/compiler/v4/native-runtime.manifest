@@ -14,6 +14,7 @@ header freak_v4_compiler_array_runtime.h
 header freak_v4_numeric_runtime.h
 header freak_v4_unicode_runtime.h
 header freak_v4_unicode_lower_tables.h
+header freak_v4_unicode_upper_tables.h
 header freak_v4_system_runtime.h
 header freak_v4_panic_runtime.h
 header freak_v35_process.inc
