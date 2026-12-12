@@ -1030,7 +1030,63 @@ task tc_set_global(name: word, shape_name: word) -> void {
     tc_global_count += 1
 }
 
+-- Small scopes can compare their few names directly. At 128 live names a
+-- flat scope already needs over 8,000 comparisons. Keep the index lazy so
+-- ordinary short tasks do not pay for a hash table.
+pilot tc_local_index_threshold = 128
+pilot tc_local_heads = 0
+pilot tc_local_previous = 0
+pilot tc_local_indexed = 0
+
+task tc_release_local_index() -> void {
+    if tc_local_heads == 0 { give back }
+    array_release(tc_local_heads)
+    array_release(tc_local_previous)
+    tc_local_heads = 0
+    tc_local_previous = 0
+    tc_local_indexed = 0
+}
+
+task tc_local_bucket(name: word) -> int {
+    pilot capacity = array_len(tc_local_heads)
+    pilot bucket = name.checksum() % capacity
+    if bucket < 0 { bucket += capacity }
+    give back bucket
+}
+
+-- Scopes restore tc_local_count by moving the boundary of the live prefix.
+-- Unwind retired bindings before their slots are reused by another scope.
+task tc_trim_local_index() -> void {
+    repeat until tc_local_indexed <= tc_local_count {
+        tc_local_indexed -= 1
+        pilot bucket = tc_local_bucket(array_get(tc_local_names, tc_local_indexed))
+        array_set(tc_local_heads, bucket, array_get(tc_local_previous, tc_local_indexed))
+    }
+}
+
+task tc_sync_local_index() -> void {
+    if tc_local_heads == 0 or tc_local_count > array_len(tc_local_heads) {
+        tc_release_local_index()
+        tc_local_heads = array_new()
+        tc_local_previous = array_new()
+        -- Double on growth, keeping at most one live entry per bucket on
+        -- average. Full-name comparisons disambiguate checksum collisions.
+        repeat tc_local_count * 2 + 1 times { array_push(tc_local_heads, "-1") }
+    }
+    tc_trim_local_index()
+    repeat until tc_local_indexed >= tc_local_count {
+        pilot bucket = tc_local_bucket(array_get(tc_local_names, tc_local_indexed))
+        pilot previous: word = array_get(tc_local_heads, bucket)
+        if tc_local_indexed < array_len(tc_local_previous) {
+            array_set(tc_local_previous, tc_local_indexed, previous)
+        } else { array_push(tc_local_previous, previous) }
+        array_set(tc_local_heads, bucket, word_from_int(tc_local_indexed))
+        tc_local_indexed += 1
+    }
+}
+
 task tc_set_local(name: word, shape_name: word) -> void {
+    if tc_local_indexed > tc_local_count { tc_trim_local_index() }
     if tc_local_mut == 0 { tc_local_mut = array_new() }
     if tc_local_count < array_len(tc_local_mut) { array_set(tc_local_mut, tc_local_count, "1") }
     else { array_push(tc_local_mut, "1") }
@@ -1050,6 +1106,15 @@ task tc_reset_locals() -> void {
 }
 
 task tc_local_in_current_scope(name: word) -> bool {
+    if tc_local_count - tc_local_scope_start >= tc_local_index_threshold {
+        tc_sync_local_index()
+        pilot entry = word_to_int(array_get(tc_local_heads, tc_local_bucket(name)))
+        repeat until entry < tc_local_scope_start {
+            if array_get(tc_local_names, entry) == name { give back true }
+            entry = word_to_int(array_get(tc_local_previous, entry))
+        }
+        give back false
+    }
     pilot i = tc_local_count - 1
     repeat until i < tc_local_scope_start {
         if array_get(tc_local_names, i) == name { give back true }
@@ -4316,6 +4381,7 @@ task tc_run_program() -> void {
         }
         i += 1
     }
+    tc_release_local_index()
 }
 
 -- ---------- Top-level entry -----------------------------------------
