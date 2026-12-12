@@ -212,6 +212,14 @@ task emit_c_value_decl(id: word, name: word) -> void {
     emit_line(";")
 }
 
+-- __freak_recv as a plain copy of a list binding's handle (no retain, no
+-- cleanup): only for tc_index_is_plain accesses.
+task emit_c_borrowed_receiver(receiver: word) -> void {
+    emit("int64_t __freak_recv = ")
+    emit_expr(receiver)
+    emit_line(";")
+}
+
 task emit_c_word_drop(id: word, name: word) -> void {
     if emt_expr_type_code(id) == "w" { emit_line("freak_word_release_owned(&" + name + ");") }
 }
@@ -260,7 +268,10 @@ task emit_c_get_named(receiver: word, index: word, code: word, is_shape: bool, s
 
 task emit_c_container_get(id: word, receiver: word, index: word, code: word, is_shape: bool) -> void {
     emit("(\{ ")
-    emit_c_value_decl(receiver, "__freak_recv")
+    -- A list binding indexed by a plain int keeps its list alive for the
+    -- whole read: no reference is taken or dropped around it.
+    if not is_shape and tc_index_is_plain(receiver, index) { emit_c_borrowed_receiver(receiver) }
+    else { emit_c_value_decl(receiver, "__freak_recv") }
     emit("int64_t __freak_index = ")
     if is_shape { emit(index) } else { emit_expr(index) }
     emit_line(";")
@@ -382,7 +393,11 @@ task emit_c_projection_assign(lhs: word, rhs: word, op: word) -> void {
         site_arg = ", " + site
     }
     emit("\{ ")
-    emit_c_value_decl(receiver, "__freak_recv")
+    -- A list binding stored through with a plain index and value keeps its
+    -- list alive for the whole store: no reference around it.
+    if not is_shape and tc_index_is_plain(receiver, array_get(ast_expr_rights, lid)) and tc_expr_is_plain_scalar(rhs) {
+        emit_c_borrowed_receiver(receiver)
+    } else { emit_c_value_decl(receiver, "__freak_recv") }
     emit("int64_t __freak_index = ")
     if is_shape { emit(word_from_int(get_shape_field_index(tc_expr_type(word_to_int(receiver)), array_get(ast_expr_vals, lid)))) }
     else { emit_expr(array_get(ast_expr_rights, lid)) }
