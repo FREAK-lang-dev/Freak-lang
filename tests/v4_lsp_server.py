@@ -40,6 +40,36 @@ task main() -> int {
 }
 """
 
+DOCS_URI = "file:///workspace/lsp_docs.fk"
+# Doc comments (bible 13.1) show in hover: `---` above a shape, a task and
+# an attributed task; a parameter never shows its task's docs.
+DOCS_SOURCE = """--- A pilot of the squadron.
+shape Pilot {
+    --- The callsign.
+    name: word
+}
+
+---- banner
+--- Says hi.
+---
+--- Twice, if asked.
+task greet(who: word) -> word {
+    give back "hi " + who
+}
+
+--- Old and tired.
+@deprecated
+task old() -> int {
+    give back 1
+}
+
+task main() -> int {
+    pilot p = Pilot { name: "Takeru" }
+    pilot callsign = greet(p.name)
+    give back old()
+}
+"""
+
 
 class Client:
     def __init__(self, command: list[str], env: dict | None = None) -> None:
@@ -226,6 +256,25 @@ def run(server: Path) -> None:
     hover = client.request("textDocument/hover", {"textDocument": doc, "position": position_of(SOURCE, "greet", 1, 1)})
     value = (hover.get("result") or {}).get("contents", {}).get("value", "")
     check("greet" in value and "Task" in value, "hover on a call shows the task", hover)
+
+    docs_doc = {"uri": DOCS_URI}
+    client.notify("textDocument/didOpen", {"textDocument": {**docs_doc, "languageId": "freak", "version": 1, "text": DOCS_SOURCE}})
+    client.wait_notification("textDocument/publishDiagnostics")
+
+    def hover_text(needle: str, occurrence: int) -> str:
+        reply = client.request("textDocument/hover", {"textDocument": docs_doc, "position": position_of(DOCS_SOURCE, needle, occurrence, 1)})
+        return (reply.get("result") or {}).get("contents", {}).get("value", "")
+
+    value = hover_text("greet", 1)
+    check("Says hi.\n\nTwice, if asked." in value and "banner" not in value,
+          "hover on a call shows the task's --- doc comment", value)
+    value = hover_text("old", 1)
+    check("Old and tired." in value, "hover docs skip attribute lines", value)
+    value = hover_text("Pilot", 1)
+    check("A pilot of the squadron." in value and "The callsign." not in value,
+          "hover on a shape shows its doc comment, not its fields'", value)
+    value = hover_text("who", 1)
+    check("Says hi." not in value, "hover on a parameter does not show its task's docs", value)
 
     definition = client.request("textDocument/definition", {"textDocument": doc, "position": position_of(SOURCE, "greet", 1, 1)})
     target = definition.get("result") or {}
