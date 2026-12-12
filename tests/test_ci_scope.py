@@ -54,6 +54,8 @@ class CiScope(unittest.TestCase):
             "freak-full-bible.md",
             "freak-conformance-audit.md",
             ".github/workflows/v4-ci.yml",
+            "formal/rocq/theories/Soundness.v",
+            ".github/workflows/formal.yml",
         ]
         v3, reason = ci_scope.needs_v3("pull_request", files)
         self.assertFalse(v3, reason)
