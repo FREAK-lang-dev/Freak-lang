@@ -407,12 +407,43 @@ task fdoc_member_kind_for(owner_kind: word) -> word {
     give back "method"
 }
 
+-- The next real (non-trivia) token at or after k, or stop.
+task fdoc_next_real(k: int, stop: int) -> int {
+    pilot j = k
+    repeat until j >= stop {
+        if fdoc_token_type(j) != v4_tok_trivia and fdoc_token_is_real(j) { give back j }
+        j += 1
+    }
+    give back stop
+}
+
+-- `@name` or `@name(args)` starting at the `@` token: its last token.
+task fdoc_attribute_end(at: int, stop: int) -> int {
+    pilot name_token = fdoc_next_real(at + 1, stop)
+    if name_token >= stop { give back at }
+    pilot after = fdoc_next_real(name_token + 1, stop)
+    if after >= stop or fdoc_token_value(after) != "(" { give back name_token }
+    pilot depth = 0
+    pilot j = after
+    repeat until j >= stop {
+        if fdoc_token_type(j) == v4_tok_symbol and fdoc_token_value(j) == "(" { depth += 1 }
+        if fdoc_token_type(j) == v4_tok_symbol and fdoc_token_value(j) == ")" {
+            depth -= 1
+            if depth == 0 { give back j }
+        }
+        j += 1
+    }
+    give back stop - 1
+}
+
 task fdoc_add_member(owner: int, kind: word, first: int, stop: int, docs: word) -> void {
     pilot k = first
     pilot name = ""
     pilot saw_task = false
     repeat until k >= stop or name != "" {
-        if fdoc_token_type(k) == v4_tok_ident {
+        if fdoc_token_type(k) == v4_tok_symbol and fdoc_token_value(k) == "@" {
+            k = fdoc_attribute_end(k, stop)
+        } else if fdoc_token_type(k) == v4_tok_ident {
             name = fdoc_token_value(k)
         } else if fdoc_token_type(k) == v4_tok_keyword and fdoc_token_value(k) == "task" {
             saw_task = true
@@ -433,7 +464,8 @@ task fdoc_add_member(owner: int, kind: word, first: int, stop: int, docs: word) 
 
 -- Members of a braced body: each starts at depth 1 after a newline or a
 -- comma; a task member's own body is skipped. Doc lines right above a
--- member (no blank line between) document it.
+-- member (no blank line between) document it. Attributes (`@deprecated`)
+-- belong to the member they precede, on its line or on lines above it.
 task fdoc_scan_members(owner: int, open_token: int, item_end: int, owner_kind: word) -> void {
     pilot kind = fdoc_member_kind_for(owner_kind)
     pilot depth = 1
@@ -447,6 +479,8 @@ task fdoc_scan_members(owner: int, open_token: int, item_end: int, owner_kind: w
     pilot member_docs = ""
     pilot member_is_task = false
     pilot member_stop = 0 - 1
+    pilot member_only_attrs = false
+    pilot attr_state = 0
     repeat until k >= count {
         if fdoc_token_start(k) >= item_end and fdoc_token_type(k) != v4_tok_trivia { give back }
         pilot kind_k = fdoc_token_type(k)
@@ -454,7 +488,7 @@ task fdoc_scan_members(owner: int, open_token: int, item_end: int, owner_kind: w
         if kind_k == v4_tok_trivia {
             if value == "\n" {
                 newlines += 1
-                if member_first >= 0 and depth == 1 and parens == 0 {
+                if member_first >= 0 and depth == 1 and parens == 0 and not member_only_attrs {
                     pilot stop_at = k
                     if member_stop >= 0 { stop_at = member_stop }
                     fdoc_add_member(owner, kind, member_first, stop_at, member_docs)
@@ -509,8 +543,24 @@ task fdoc_scan_members(owner: int, open_token: int, item_end: int, owner_kind: w
                 member_first = k
                 member_docs = pending
                 member_is_task = false
+                member_only_attrs = true
+                attr_state = 0
                 pending = ""
                 have_pending = false
+            }
+            -- While a member is only attributes so far, a newline does not
+            -- end it: attr_state 1 = after `@`, 2 = after the name.
+            if member_first >= 0 and depth == 1 and member_only_attrs {
+                if kind_k == v4_tok_symbol and value == "@" and parens == 0 {
+                    attr_state = 1
+                } else if attr_state == 1 {
+                    attr_state = 2
+                } else if attr_state == 2 and (parens > 0 or (kind_k == v4_tok_symbol and value == ")")) {
+                    attr_state = 2
+                } else {
+                    member_only_attrs = false
+                    attr_state = 0
+                }
             }
             if member_first >= 0 and kind_k == v4_tok_keyword and value == "task" {
                 member_is_task = true
