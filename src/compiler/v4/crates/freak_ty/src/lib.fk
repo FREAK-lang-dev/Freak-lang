@@ -15001,6 +15001,9 @@ task v4_ty_v35_array_named_kind(name: word) -> word {
 task v4_ty_bootstrap_intrinsic_member_kind(receiver_ty: word, method_name: word) -> word {
     if receiver_ty != v4_ty_word { give back "" }
     if method_name == "snapshot_lines" or method_name == "snapshot_escape" or method_name == "snapshot_unescape" or method_name == "snapshot_line_count" or method_name == "snapshot_line" or method_name == "snapshot_field_count" or method_name == "snapshot_field_raw" or method_name == "checksum" or method_name == "byte_length" { give back method_name }
+    -- V3.5's lenient word.to_num() (strtod, 0 when nothing parses), the
+    -- method spelling of word_to_num that std::json calls.
+    if method_name == "to_num" { give back "to_num" }
     give back ""
 }
 
