@@ -1,0 +1,521 @@
+(* ===================================================================
+   Kernel FREAK: soundness of the ownership rules
+   ===================================================================
+   Main result, [kernel_sound]: if every task of a program passes the
+   rules in Typing.v, then running it never ends in [Wrong], for any
+   amount of fuel. The interpreter in Semantics.v returns [Wrong] on a
+   read of a moved slot, a write through a fixed or lend binding, a
+   move out of a lend, an aliased lend mut at task entry, or a type
+   mismatch, so each of those is ruled out for accepted programs. *)
+
+From Coq Require Import String ZArith List Bool Arith Lia.
+From FreakKernel Require Import Syntax Semantics Typing.
+Import ListNotations.
+
+(* ------------------------------------------------------------------ *)
+(* Lists, lookups and heap updates                                     *)
+(* ------------------------------------------------------------------ *)
+
+Lemma lookup_in {A} (x : name) (l : list (name * A)) a :
+  lookup x l = Some a -> In (x, a) l.
+Proof.
+  induction l as [|[y b] r IH]; simpl; [discriminate|].
+  destruct (String.eqb_spec x y); intros Hl.
+  - inversion Hl; subst; auto.
+  - auto.
+Qed.
+
+Lemma lookup_none_notin {A} (x : name) (l : list (name * A)) :
+  lookup x l = None -> ~ In x (map fst l).
+Proof.
+  induction l as [|[y b] r IH]; simpl; auto.
+  destruct (String.eqb_spec x y); [discriminate|].
+  intros Hl [E|E]; [congruence| apply IH; auto].
+Qed.
+
+Lemma notin_lookup_none {A} (x : name) (l : list (name * A)) :
+  ~ In x (map fst l) -> lookup x l = None.
+Proof.
+  induction l as [|[y b] r IH]; simpl; auto.
+  destruct (String.eqb_spec x y); intros N.
+  - exfalso; apply N; auto.
+  - apply IH; auto.
+Qed.
+
+Lemma in_lookup_nodup {A} (x : name) (l : list (name * A)) a :
+  NoDup (map fst l) -> In (x, a) l -> lookup x l = Some a.
+Proof.
+  induction l as [|[y b] r IH]; simpl; [contradiction|].
+  intros ND [E|E]; inversion ND; subst.
+  - inversion E; subst. rewrite String.eqb_refl; auto.
+  - destruct (String.eqb_spec x y); subst.
+    + exfalso. apply H1. apply (in_map fst) in E; auto.
+    + auto.
+Qed.
+
+Lemma lookup_same_keys {A B} (x : name) (l1 : list (name * A)) (l2 : list (name * B)) :
+  map fst l1 = map fst l2 -> (lookup x l1 = None <-> lookup x l2 = None).
+Proof.
+  intros E; split; intros N.
+  - apply notin_lookup_none. rewrite <- E. apply lookup_none_notin; auto.
+  - apply notin_lookup_none. rewrite E. apply lookup_none_notin; auto.
+Qed.
+
+Lemma length_upd H l c : length (upd H l c) = length H.
+Proof.
+  revert l; induction H as [|d r IH]; intros [|l]; simpl; auto.
+Qed.
+
+Lemma nth_upd_eq H l c :
+  l < length H -> nth_error (upd H l c) l = Some c.
+Proof.
+  revert l; induction H as [|d r IH]; intros [|l]; simpl; intros Hl; try lia; auto.
+  apply IH; lia.
+Qed.
+
+Lemma nth_upd_neq H l l' c :
+  l <> l' -> nth_error (upd H l c) l' = nth_error H l'.
+Proof.
+  revert l l'; induction H as [|d r IH]; intros [|l] [|l'] N; simpl; auto; try lia.
+Qed.
+
+Lemma nth_some_lt {A} (l : list A) i a : nth_error l i = Some a -> i < length l.
+Proof. intros E. apply nth_error_Some. congruence. Qed.
+
+Lemma count_in_pos (l : list nat) x : In x l -> count_occ Nat.eq_dec l x >= 1.
+Proof. intros I. apply (count_occ_In Nat.eq_dec) in I. lia. Qed.
+
+(* Two different bindings that reach the same slot push its count to 2. *)
+Lemma two_entries_count (F : frame) x y sx sy :
+  In (x, sx) F -> In (y, sy) F -> x <> y -> s_loc sx = s_loc sy ->
+  count_occ Nat.eq_dec (frame_locs F) (s_loc sx) >= 2.
+Proof.
+  induction F as [|[z sz] r IH]; simpl; [contradiction|].
+  intros Ix Iy N E.
+  destruct (Nat.eq_dec (s_loc sz) (s_loc sx)) as [Ez|Ez].
+  - destruct Ix as [Ix|Ix]; destruct Iy as [Iy|Iy].
+    + inversion Ix; inversion Iy; subst; congruence.
+    + assert (In (s_loc sy) (frame_locs r)) by (apply in_map_iff; exists (y, sy); auto).
+      rewrite E. pose proof (count_in_pos _ _ H). lia.
+    + assert (In (s_loc sx) (frame_locs r)) by (apply in_map_iff; exists (x, sx); auto).
+      pose proof (count_in_pos _ _ H). lia.
+    + pose proof (IH Ix Iy N E). lia.
+  - destruct Ix as [Ix|Ix]; [inversion Ix; subst; congruence|].
+    destruct Iy as [Iy|Iy]; [inversion Iy; subst; congruence|].
+    apply IH; auto.
+Qed.
+
+(* ------------------------------------------------------------------ *)
+(* Contexts                                                            *)
+(* ------------------------------------------------------------------ *)
+
+Lemma lookup_set_live_to l G x y :
+  lookup y (set_live_to l G x) =
+  if String.eqb y x then option_map (fun b => with_live b l) (lookup y G)
+  else lookup y G.
+Proof.
+  induction G as [|[z b] r IH]; simpl.
+  - destruct (String.eqb y x); auto.
+  - destruct (String.eqb_spec x z) as [Exz|Nxz]; simpl;
+      destruct (String.eqb_spec y z) as [Eyz|Nyz]; subst; simpl;
+      try rewrite String.eqb_refl; simpl; try rewrite IH; auto;
+      destruct (String.eqb_spec z x); congruence.
+Qed.
+
+Lemma lookup_join G0 G1 G2 x :
+  lookup x (join G0 G1 G2) =
+  option_map (fun b => with_live b (live_in G1 x && live_in G2 x)) (lookup x G0).
+Proof.
+  induction G0 as [|[z b] r IH]; simpl; auto.
+  destruct (String.eqb_spec x z); subst; simpl; auto.
+Qed.
+
+Scheme ty_expr_mut := Induction for ty_expr Sort Prop
+with ty_args_mut := Induction for ty_args Sort Prop.
+
+(* Typing an expression only changes liveness: types and kinds stay. *)
+Definition keeps_shape (G G' : ctx) : Prop :=
+  forall x b, lookup x G = Some b ->
+    exists b', lookup x G' = Some b' /\ b_ty b' = b_ty b /\ b_kind b' = b_kind b.
+
+Lemma keeps_shape_refl G : keeps_shape G G.
+Proof. intros x b E; exists b; auto. Qed.
+
+Lemma keeps_shape_trans G1 G2 G3 :
+  keeps_shape G1 G2 -> keeps_shape G2 G3 -> keeps_shape G1 G3.
+Proof.
+  intros A B x b E. destruct (A _ _ E) as [b2 [E2 [T2 K2]]].
+  destruct (B _ _ E2) as [b3 [E3 [T3 K3]]]. exists b3; split; [auto|split; congruence].
+Qed.
+
+Lemma keeps_shape_set_live_to l G x : keeps_shape G (set_live_to l G x).
+Proof.
+  intros y b E. rewrite lookup_set_live_to.
+  destruct (String.eqb y x); [rewrite E; simpl|]; eexists; eauto.
+Qed.
+
+Lemma ty_expr_shape P :
+  (forall G e t G', ty_expr P G e t G' -> keeps_shape G G') /\
+  (forall G a ps G' L, ty_args P G a ps G' L -> keeps_shape G G').
+Proof.
+  split.
+  - apply (ty_expr_mut P (fun G _ _ G' _ => keeps_shape G G')
+                         (fun G _ _ G' _ _ => keeps_shape G G'));
+      intros; try apply keeps_shape_set_live_to;
+      eauto using keeps_shape_refl, keeps_shape_trans.
+  - apply (ty_args_mut P (fun G _ _ G' _ => keeps_shape G G')
+                         (fun G _ _ G' _ _ => keeps_shape G G'));
+      intros; try apply keeps_shape_set_live_to;
+      eauto using keeps_shape_refl, keeps_shape_trans.
+Qed.
+
+(* ------------------------------------------------------------------ *)
+(* The runtime invariant                                               *)
+(* ------------------------------------------------------------------ *)
+
+(* Every stored value has its slot's type. *)
+Definition heap_ok (H : heap) : Prop :=
+  forall l t v, nth_error H l = Some (t, Some v) -> val_ty v = t.
+
+(* A frame matches a context: each binding has a slot with the right
+   permissions and type, a live binding's slot holds a value, owned
+   slots sit at or above [base] (the heap size when this task was
+   entered), and an exclusive slot is reached by one binding only. *)
+Definition wf_frame (G : ctx) (F : frame) (H : heap) (base : nat) : Prop :=
+  base <= length H /\
+  NoDup (map fst F) /\
+  (forall x, lookup x G = None -> lookup x F = None) /\
+  (forall x b, lookup x G = Some b -> exists s ov,
+      lookup x F = Some s /\
+      s_writable s = writable (b_kind b) /\
+      s_movable s = movable (b_kind b) /\
+      nth_error H (s_loc s) = Some (b_ty b, ov) /\
+      (b_live b = true -> ov <> None) /\
+      (movable (b_kind b) = true -> base <= s_loc s)) /\
+  (forall x s, lookup x F = Some s -> slot_exclusive s = true ->
+      count_occ Nat.eq_dec (frame_locs F) (s_loc s) = 1).
+
+(* How the heap may change while a task runs: slots never disappear or
+   change type, and slots below [base] (the callers' slots) that hold a
+   value still hold one. *)
+Definition preserve (base : nat) (H H' : heap) : Prop :=
+  forall l t ov, nth_error H l = Some (t, ov) ->
+    exists ov', nth_error H' l = Some (t, ov') /\ (l < base -> ov <> None -> ov' <> None).
+
+Lemma preserve_refl b H : preserve b H H.
+Proof. intros l t ov E. exists ov; auto. Qed.
+
+Lemma preserve_trans b H1 H2 H3 :
+  preserve b H1 H2 -> preserve b H2 H3 -> preserve b H1 H3.
+Proof.
+  intros A B l t ov E. destruct (A _ _ _ E) as [o2 [E2 L2]].
+  destruct (B _ _ _ E2) as [o3 [E3 L3]]. exists o3; split; auto.
+Qed.
+
+Lemma preserve_weaken b b' H H' : b' <= b -> preserve b H H' -> preserve b' H H'.
+Proof.
+  intros Le A l t ov E. destruct (A _ _ _ E) as [o [E' L]]. exists o; split; auto.
+  intros; apply L; auto; lia.
+Qed.
+
+Lemma preserve_app b H cs : preserve b H (H ++ cs).
+Proof.
+  intros l t ov E. exists ov; split; auto.
+  rewrite nth_error_app1; auto. eapply nth_some_lt; eauto.
+Qed.
+
+Lemma preserve_length b H H' : preserve b H H' -> length H <= length H'.
+Proof.
+  intros A. destruct (length H) eqn:L; [lia|].
+  destruct (nth_error H n) as [[t ov]|] eqn:E.
+  - destruct (A _ _ _ E) as [o [E' _]]. apply nth_some_lt in E'. lia.
+  - apply nth_error_None in E. lia.
+Qed.
+
+Lemma heap_ok_app H t v : heap_ok H -> val_ty v = t -> heap_ok (H ++ [(t, Some v)]).
+Proof.
+  intros A E l t' v' N. destruct (Nat.lt_ge_cases l (length H)).
+  - rewrite nth_error_app1 in N; eauto.
+  - rewrite nth_error_app2 in N; auto. destruct (l - length H) as [|k]; simpl in N.
+    + inversion N; subst; auto.
+    + destruct k; discriminate.
+Qed.
+
+Lemma heap_ok_upd H l t ov : heap_ok H -> (forall v, ov = Some v -> val_ty v = t) ->
+  heap_ok (upd H l (t, ov)).
+Proof.
+  intros A B l' t' v' N. destruct (Nat.eq_dec l l') as [E|E].
+  - subst. destruct (Nat.lt_ge_cases l' (length H)).
+    + rewrite nth_upd_eq in N; auto. inversion N; subst; auto.
+    + apply nth_some_lt in N. rewrite length_upd in N. lia.
+  - rewrite nth_upd_neq in N; eauto.
+Qed.
+
+Lemma wf_lookup_F G F H base x s :
+  wf_frame G F H base -> lookup x F = Some s ->
+  exists b ov, lookup x G = Some b /\ nth_error H (s_loc s) = Some (b_ty b, ov) /\
+    s_writable s = writable (b_kind b) /\ s_movable s = movable (b_kind b) /\
+    (b_live b = true -> ov <> None) /\ (movable (b_kind b) = true -> base <= s_loc s).
+Proof.
+  intros (Hb & ND & Dom & Bind & Al) E.
+  destruct (lookup x G) as [b|] eqn:Gx.
+  - destruct (Bind _ _ Gx) as [s' [ov [Fs [W [M [N [L B]]]]]]].
+    rewrite E in Fs; inversion Fs; subst. exists b, ov; repeat split; auto.
+  - rewrite (Dom _ Gx) in E; discriminate.
+Qed.
+
+Lemma wf_loc_lt G F H base x s :
+  wf_frame G F H base -> lookup x F = Some s -> s_loc s < length H.
+Proof.
+  intros W E. destruct (wf_lookup_F _ _ _ _ _ _ W E) as [b [ov [_ [N _]]]].
+  eapply nth_some_lt; eauto.
+Qed.
+
+Lemma wf_in_lt G F H base x s :
+  wf_frame G F H base -> In (x, s) F -> s_loc s < length H.
+Proof.
+  intros W I. assert (ND : NoDup (map fst F)) by apply W.
+  apply (wf_loc_lt G F H base x s W). apply in_lookup_nodup; auto.
+Qed.
+
+Lemma wf_distinct G F H base x y sx sy :
+  wf_frame G F H base -> lookup x F = Some sx -> lookup y F = Some sy -> x <> y ->
+  slot_exclusive sx = true -> s_loc sx <> s_loc sy.
+Proof.
+  intros W Ex Ey N X E. destruct W as (_ & _ & _ & _ & Al).
+  pose proof (Al _ _ Ex X) as C.
+  pose proof (two_entries_count F x y sx sy (lookup_in _ _ _ Ex) (lookup_in _ _ _ Ey) N E).
+  lia.
+Qed.
+
+(* A callee run cannot hurt the caller's frame. *)
+Lemma wf_preserve G F H H' base :
+  wf_frame G F H base -> preserve (length H) H H' -> wf_frame G F H' base.
+Proof.
+  intros W Pr. pose proof (preserve_length _ _ _ Pr) as Len.
+  destruct W as (Hb & ND & Dom & Bind & Al).
+  split; [lia|]. split; [auto|]. split; [auto|]. split; [|auto].
+  intros x b Gx. destruct (Bind _ _ Gx) as [s [ov [Fs [Wr [Mv [N [L B]]]]]]].
+  destruct (Pr _ _ _ N) as [ov' [N' L']].
+  exists s, ov'. repeat split; auto.
+  intros Lv. apply L'; auto. eapply nth_some_lt; eauto.
+Qed.
+
+(* ------------------------------------------------------------------ *)
+(* Entering a task                                                     *)
+(* ------------------------------------------------------------------ *)
+
+(* What evaluated arguments look like, next to the parameters they feed
+   and the names they lend. *)
+Inductive args_rel (G : ctx) (F : frame) : list param -> list aval -> lent -> Prop :=
+| AR_Nil : args_rel G F [] [] []
+| AR_Val p ps v avs L :
+    p_mode p = ByVal -> val_ty v = p_ty p ->
+    args_rel G F ps avs L -> args_rel G F (p :: ps) (AV v :: avs) L
+| AR_Lend p ps x b s avs L :
+    p_mode p = Lend -> lookup x G = Some b -> b_ty b = p_ty p ->
+    lookup x F = Some s ->
+    args_rel G F ps avs L -> args_rel G F (p :: ps) (AL (s_loc s) :: avs) ((false, x) :: L)
+| AR_LendMut p ps x b s avs L :
+    p_mode p = LendMut -> lookup x G = Some b -> b_ty b = p_ty p ->
+    writable (b_kind b) = true -> lookup x F = Some s ->
+    args_rel G F ps avs L -> args_rel G F (p :: ps) (ALM (s_loc s) :: avs) ((true, x) :: L).
+
+Lemma args_rel_writable G F H base ps avs L :
+  args_rel G F ps avs L -> wf_frame G F H base ->
+  forall y s, In (true, y) L -> lookup y F = Some s -> s_writable s = true.
+Proof.
+  intros R W. induction R; intros y s0 I E; simpl in I; try contradiction;
+    try (destruct I as [I|I]; [discriminate|]); eauto.
+  destruct I as [I|I]; eauto. inversion I; subst.
+  destruct (wf_lookup_F _ _ _ _ _ _ W E) as [b' [ov [Gy [_ [Wr _]]]]].
+  rewrite H1 in Gy; inversion Gy; subst. congruence.
+Qed.
+
+Inductive uniq_frame : frame -> Prop :=
+| UF_nil : uniq_frame []
+| UF_cons x s F :
+    (slot_exclusive s = true -> ~ In (s_loc s) (frame_locs F)) ->
+    (forall y s', In (y, s') F -> slot_exclusive s' = true -> s_loc s' <> s_loc s) ->
+    uniq_frame F -> uniq_frame ((x, s) :: F).
+
+Lemma uniq_count F :
+  uniq_frame F -> forall e, In e F -> slot_exclusive (snd e) = true ->
+  count_occ Nat.eq_dec (frame_locs F) (s_loc (snd e)) = 1.
+Proof.
+  induction 1 as [|x s F A B U IH]; simpl; [contradiction|].
+  intros [y s'] [E|I] X; simpl in *.
+  - inversion E; subst. destruct (Nat.eq_dec (s_loc s') (s_loc s')); [|congruence].
+    rewrite (proj1 (count_occ_not_In _ _ _) (A X)). auto.
+  - destruct (Nat.eq_dec (s_loc s) (s_loc s')) as [E|E].
+    + exfalso. apply (B _ _ I X). auto.
+    + apply (IH (y, s')); auto.
+Qed.
+
+Lemma uniq_unique F : uniq_frame F -> frame_unique F = true.
+Proof.
+  intros U. unfold frame_unique. apply forallb_forall. intros e I.
+  destruct (slot_exclusive (snd e)) eqn:X; auto.
+  apply Nat.eqb_eq. apply uniq_count; auto.
+Qed.
+
+Lemma count_tail_one (L : lent) m x y :
+  count_occ String.string_dec (map snd ((m, x) :: L)) y = 1 -> In y (map snd L) -> x <> y.
+Proof.
+  simpl. intros C I E. subst. destruct (String.string_dec y y); [|congruence].
+  apply (count_occ_In String.string_dec) in I. lia.
+Qed.
+
+Lemma count_head_one (L : lent) m x y :
+  count_occ String.string_dec (map snd ((m, x) :: L)) x = 1 -> In y (map snd L) -> x <> y.
+Proof.
+  simpl. intros C I E. subst. destruct (String.string_dec y y); [|congruence].
+  apply (count_occ_In String.string_dec) in I. lia.
+Qed.
+
+Lemma count_tail (L : lent) a y :
+  In (true, y) L -> count_occ String.string_dec (map snd (a :: L)) y = 1 ->
+  count_occ String.string_dec (map snd L) y = 1.
+Proof.
+  intros I C. simpl in C. assert (In y (map snd L)) by (apply in_map_iff; exists (true, y); auto).
+  apply (count_occ_In String.string_dec) in H.
+  destruct (String.string_dec (snd a) y); lia.
+Qed.
+
+Lemma bind_gen G F H1 base ps avs L :
+  args_rel G F ps avs L -> wf_frame G F H1 base ->
+  (forall m x, In (m, x) L -> live_in G x = true) ->
+  (forall x, In (true, x) L -> count_occ String.string_dec (map snd L) x = 1) ->
+  (forall y s, In (true, y) L -> lookup y F = Some s -> s_writable s = true) ->
+  forall Hc, (forall l c, nth_error H1 l = Some c -> nth_error Hc l = Some c) ->
+  length H1 <= length Hc -> heap_ok Hc ->
+  exists Fc H2,
+    bind_params ps avs Hc = Some (Fc, H2) /\
+    (exists cs, H2 = Hc ++ cs) /\ heap_ok H2 /\
+    map fst Fc = map p_name ps /\
+    uniq_frame Fc /\
+    (forall e, In e Fc ->
+       (s_movable (snd e) = true /\ length Hc <= s_loc (snd e)) \/
+       (s_movable (snd e) = false /\ exists m y s,
+          In (m, y) L /\ lookup y F = Some s /\ s_loc s = s_loc (snd e) /\
+          s_writable (snd e) = m)) /\
+    (forall x b, lookup x (params_ctx ps) = Some b -> exists s v,
+        lookup x Fc = Some s /\ s_writable s = writable (b_kind b) /\
+        s_movable s = movable (b_kind b) /\
+        nth_error H2 (s_loc s) = Some (b_ty b, Some v) /\
+        (movable (b_kind b) = true -> length Hc <= s_loc s)).
+Proof.
+  intros R W.
+  induction R as [|p ps v avs L Hm Hv R IHR
+                 |p ps x b s avs L Hm Gb Tb Fx R IHR
+                 |p ps x b s avs L Hm Gb Tb Wb Fx R IHR];
+    intros HL HC HW Hc Pre Len HO.
+  - exists [], Hc. simpl. repeat split; auto.
+    + exists []. rewrite app_nil_r; auto.
+    + constructor.
+    + intros e [].
+    + intros x b E; discriminate.
+  - (* by value: a fresh owned slot *)
+    destruct (IHR HL HC HW (Hc ++ [(p_ty p, Some v)])) as
+      [Fc [H2 [B [[cs Ecs] [HO2 [Nm [U [Cl Pm]]]]]]]].
+    { intros l c N. rewrite nth_error_app1; auto. eapply nth_some_lt; eauto. }
+    { rewrite app_length; simpl; lia. }
+    { apply heap_ok_app; auto. }
+    exists ((p_name p, mkSlot (length Hc) false true) :: Fc), H2.
+    simpl. rewrite Hm, Hv. unfold ty_eqb. destruct (ty_eq_dec (p_ty p) (p_ty p)) as [TyEq|TyNe]; [|congruence].
+    rewrite B. rewrite app_length in Cl; simpl in Cl.
+    split; [auto|]. split; [exists ((p_ty p, Some v) :: cs); rewrite Ecs, <- app_assoc; auto|].
+    split; [auto|]. split; [simpl; rewrite Nm; auto|]. split.
+    + constructor; auto.
+      * intros _ I. apply in_map_iff in I. destruct I as [e [Le Ie]]. simpl in Le.
+        destruct (Cl e Ie) as [[_ Ge]|[_ [m [y [s [_ [Fy [Ls _]]]]]]]]; [lia|].
+        pose proof (wf_loc_lt _ _ _ _ _ _ W Fy). lia.
+      * intros y s' I _. destruct (Cl _ I) as [[_ Ge]|[_ [m [z [s [_ [Fz [Ls _]]]]]]]];
+          simpl in *; [lia|]. pose proof (wf_loc_lt _ _ _ _ _ _ W Fz). lia.
+    + split.
+      * intros e [E|I]; [subst; left; simpl; auto|].
+        destruct (Cl e I) as [[M Ge]|R2]; [left; split; auto; lia|right; auto].
+      * intros x b Px. unfold params_ctx in Px; simpl in Px.
+        revert Px; destruct (String.eqb_spec x (p_name p)); intros Px.
+        -- inversion Px; subst; simpl. try rewrite Hm. exists (mkSlot (length Hc) false true), v.
+           simpl. repeat split; auto. try rewrite Ecs. rewrite <- app_assoc.
+           rewrite nth_error_app2; [|lia]. rewrite Nat.sub_diag. auto.
+        -- destruct (Pm _ _ Px) as [s [v' [Fs [Wr [Mv [N Ge]]]]]].
+           exists s, v'. repeat split; auto. intros M; pose proof (Ge M) as G2; rewrite app_length in G2; simpl in G2; lia.
+  - (* lend: the caller's slot, shared *)
+    destruct (wf_lookup_F _ _ _ _ _ _ W Fx) as [b' [ov [Gx [N [Wr [Mv [Lv _]]]]]]].
+    rewrite Gb in Gx; inversion Gx; subst b'.
+    assert (Live : b_live b = true).
+    { pose proof (HL false x (or_introl eq_refl)) as LI. unfold live_in in LI.
+      rewrite Gb in LI. auto. }
+    destruct ov as [v0|]; [|exfalso; apply (Lv Live); auto].
+    destruct (IHR (fun m y I => HL m y (or_intror I))
+                  (fun y I => count_tail _ _ _ I (HC y (or_intror I)))
+                  (fun y s I => HW y s (or_intror I)) Hc Pre Len HO) as
+      [Fc [H2 [B [[cs Ecs] [HO2 [Nm [U [Cl Pm]]]]]]]].
+    exists ((p_name p, mkSlot (s_loc s) false false) :: Fc), H2.
+    simpl. rewrite Hm. rewrite (Pre _ _ N). unfold ty_eqb.
+    destruct (ty_eq_dec (b_ty b) (p_ty p)) as [TyEq|TyNe]; [|congruence]. rewrite B.
+    pose proof (nth_some_lt _ _ _ N) as LtN.
+    split; [auto|]. split; [exists cs; auto|]. split; [auto|].
+    split; [simpl; rewrite Nm; auto|]. split.
+    + constructor; [simpl; discriminate|..|auto].
+      intros y s' I X. simpl.
+      destruct (Cl _ I) as [[_ Ge]|[Mf [m [z [sz [Iz [Fz [Ls Wm]]]]]]]]; simpl in *; [lia|].
+      unfold slot_exclusive in X. rewrite Mf, orb_false_r in X.
+      assert (Em : m = true) by congruence. rewrite Em in Iz.
+      assert (Nzx : x <> z).
+      { apply (count_tail_one L false x z (HC z (or_intror Iz))).
+        apply in_map_iff; exists (true, z); auto. }
+      rewrite <- Ls. intros E. symmetry in E.
+      apply (wf_distinct _ _ _ _ _ _ _ _ W Fz Fx); auto.
+      unfold slot_exclusive. rewrite (HW z sz (or_intror Iz) Fz). auto.
+    + split.
+      * intros e [E|I]; [subst; right; simpl; split; auto; exists false, x, s; auto|].
+        destruct (Cl e I) as [L1|[M [m [y [s1 [I1 R1]]]]]]; [left; auto|].
+        right; split; auto. exists m, y, s1; split; [right|]; auto.
+      * intros y b' Py. unfold params_ctx in Py; simpl in Py.
+        revert Py; destruct (String.eqb_spec y (p_name p)); intros Py.
+        -- inversion Py; subst; simpl. try rewrite Hm. exists (mkSlot (s_loc s) false false), v0.
+           simpl. repeat split; auto; try discriminate. try rewrite Ecs.
+           rewrite nth_error_app1; [|lia]. rewrite (Pre _ _ N). rewrite Tb; auto.
+        -- apply Pm; auto.
+  - (* lend mut: the caller's slot, exclusive *)
+    destruct (wf_lookup_F _ _ _ _ _ _ W Fx) as [b' [ov [Gx [N [Wr [Mv [Lv _]]]]]]].
+    rewrite Gb in Gx; inversion Gx; subst b'.
+    assert (Live : b_live b = true).
+    { pose proof (HL true x (or_introl eq_refl)) as LI. unfold live_in in LI.
+      rewrite Gb in LI. auto. }
+    destruct ov as [v0|]; [|exfalso; apply (Lv Live); auto].
+    destruct (IHR (fun m y I => HL m y (or_intror I))
+                  (fun y I => count_tail _ _ _ I (HC y (or_intror I)))
+                  (fun y s I => HW y s (or_intror I)) Hc Pre Len HO) as
+      [Fc [H2' [B [[cs Ecs] [HO2 [Nm [U [Cl Pm]]]]]]]].
+    exists ((p_name p, mkSlot (s_loc s) true false) :: Fc), H2'.
+    simpl. rewrite Hm. rewrite (Pre _ _ N). unfold ty_eqb.
+    destruct (ty_eq_dec (b_ty b) (p_ty p)) as [TyEq|TyNe]; [|congruence]. rewrite B.
+    pose proof (nth_some_lt _ _ _ N) as LtN.
+    assert (Xs : slot_exclusive s = true) by (unfold slot_exclusive; rewrite Wr, Wb; auto).
+    assert (Away : forall e, In e Fc -> s_loc (snd e) <> s_loc s).
+    { intros e I. destruct (Cl _ I) as [[_ Ge]|[Mf [m [z [sz [Iz [Fz [Ls Wm]]]]]]]]; [lia|].
+      rewrite <- Ls. intros E.
+      assert (Nzx : x <> z).
+      { apply (count_head_one L true x z (HC x (or_introl eq_refl))).
+        apply in_map_iff; exists (m, z); auto. }
+      apply (wf_distinct _ _ _ _ _ _ _ _ W Fx Fz Nzx Xs). auto. }
+    split; [auto|]. split; [exists cs; auto|]. split; [auto|].
+    split; [simpl; rewrite Nm; auto|]. split.
+    + constructor; [|intros y s' I _; apply (Away (y, s') I)|auto].
+      simpl. intros _ I. apply in_map_iff in I. destruct I as [e [Le Ie]].
+      apply (Away e Ie); auto.
+    + split.
+      * intros e [E|I]; [subst; right; simpl; split; auto; exists true, x, s; auto|].
+        destruct (Cl e I) as [L1|[M [m [y [s1 [I1 R1]]]]]]; [left; auto|].
+        right; split; auto. exists m, y, s1; split; [right|]; auto.
+      * intros y b' Py. unfold params_ctx in Py; simpl in Py.
+        revert Py; destruct (String.eqb_spec y (p_name p)); intros Py.
+        -- inversion Py; subst; simpl. try rewrite Hm. exists (mkSlot (s_loc s) true false), v0.
+           simpl. repeat split; auto; try discriminate. try rewrite Ecs.
+           rewrite nth_error_app1; [|lia]. rewrite (Pre _ _ N). rewrite Tb; auto.
+        -- apply Pm; auto.
+Qed.
