@@ -872,7 +872,7 @@ task cli_run_tool_version(executable: word, allow_nonzero: bool) -> word {
     -- Some native linkers (including Apple ld) report an unsupported-option
     -- diagnostic with a normal nonzero exit. Preserve that version identity
     -- while keeping the probe bounded and entirely in argv.
-    pilot state = cli_view_run_command(command, "tool version probe", 10000, 65536, 65536)
+    pilot state = cli_view_run_command(command, "tool version probe", CLI_DRIVER_QUERY_MS, CLI_DRIVER_QUERY_BYTES, CLI_DRIVER_QUERY_BYTES)
     give back cli_run_tool_version_result(command, state, allow_nonzero)
 }
 

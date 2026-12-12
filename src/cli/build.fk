@@ -1554,7 +1554,7 @@ task cli_has_precompiled_runtime(runtime_dir: word) -> bool {
 pilot mut cli_tool_capture_problem = ""
 
 task cli_tool_capture(command: int, include_stderr: bool) -> word {
-    pilot state = cli_view_run_command(command, "toolchain probe", 10000, 65536, 65536)
+    pilot state = cli_view_run_command(command, "toolchain probe", CLI_DRIVER_QUERY_MS, CLI_DRIVER_QUERY_BYTES, CLI_DRIVER_QUERY_BYTES)
     give back cli_tool_capture_result(command, state, include_stderr)
 }
 
