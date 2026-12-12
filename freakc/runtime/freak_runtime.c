@@ -6808,11 +6808,13 @@ void freak_v3_array_push(int64_t h, int64_t value) {
         if (!grown) freak_v3_fail("out of memory growing array");
         p->data = grown; p->capacity = cap;
     }
-    p->data[p->length++] = freak_v3_copy(p->kind, value);
+    p->data[p->length++] = (p->kind == FREAK_V3_INT || p->kind == FREAK_V3_NUM) ? value : freak_v3_copy(p->kind, value);
 }
 void freak_v3_array_set_at(int64_t h, int64_t i, int64_t value, int64_t site) {
     freak_v3_container *p = freak_v3_object(h, false);
     freak_v3_array_index(p, i, (const char *)(intptr_t)site);
+    /* int and num elements own nothing: nothing to copy in or drop out. */
+    if (p->kind == FREAK_V3_INT || p->kind == FREAK_V3_NUM) { p->data[i] = value; return; }
     int64_t copy = freak_v3_copy(p->kind, value);
     freak_v3_drop(p->kind, p->data[i]); p->data[i] = copy;
 }
