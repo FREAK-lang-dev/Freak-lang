@@ -1728,12 +1728,19 @@ task fdoc_parse_args() -> int {
     give back 0 - 1
 }
 
+-- 1 (and the diagnostic printed) for an error, else 0.
+task fdoc_syntax_diag(diag: word) -> int {
+    if v4_diag_severity(diag) < v4_diag_error { give back 0 }
+    say diag
+    give back 1
+}
+
 task fdoc_front_end() -> bool {
-    pilot entry = fs::read(fdoc_entry_path)
-    if entry == "" and not fs::exists(fdoc_entry_path) {
+    if not fs::exists(fdoc_entry_path) {
         say "error: cannot read " + fdoc_entry_path
         give back false
     }
+    pilot entry = fs::read(fdoc_entry_path)
     pilot mode = v4_parse_mode_strict
     if fdoc_root_mode == "bootstrap" { mode = fdoc_root_mode }
     pilot stream = v4_lex_text(0, entry)
@@ -1755,18 +1762,26 @@ task fdoc_front_end() -> bool {
     fdoc_hir = v4_module_graph_joined_hir
     fdoc_input = v4_module_graph_input
     if v4_module_count() == 0 { fdoc_input = entry }
+    -- Syntax errors (lexer, parser, HIR lowering) stop the docs: an item
+    -- the parser recovered from has no trustworthy declaration.
     pilot errors = 0
     pilot d = 0
+    repeat until d >= v4_lex_diag_count(fdoc_stream) {
+        errors += fdoc_syntax_diag(v4_lex_diag(fdoc_stream, d))
+        d += 1
+    }
+    d = 0
     repeat until d >= v4_parse_diag_count(v4_module_graph_joined_tree) {
-        pilot diag = v4_parse_diag(v4_module_graph_joined_tree, d)
-        if v4_diag_severity(diag) >= v4_diag_error {
-            say diag
-            errors += 1
-        }
+        errors += fdoc_syntax_diag(v4_parse_diag(v4_module_graph_joined_tree, d))
+        d += 1
+    }
+    d = 0
+    repeat until d >= v4_hir_diag_count(fdoc_hir) {
+        errors += fdoc_syntax_diag(v4_hir_diag(fdoc_hir, d))
         d += 1
     }
     if errors > 0 {
-        say "error: freak doc needs a file that parses (" + word_from_int(errors) + " parse error(s))"
+        say "error: freak doc needs a file that parses (" + word_from_int(errors) + " syntax error(s))"
         give back false
     }
     fdoc_resolve = v4_resolve_lower_hir(0, fdoc_hir)

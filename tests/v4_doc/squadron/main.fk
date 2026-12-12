@@ -1,0 +1,81 @@
+--! # Squadron
+--! A tiny squadron manager. tests/v4_doc.py checks the docs `freak doc`
+--! writes for it.
+use tactics::{engage, Formation}
+
+--- How ready a pilot is.
+---
+--- Pass it to [`launch_check`] or compare with [Formation].
+launch shape Pilot {
+    --- The callsign, like `Valkyrie`.
+    name: word
+    power: int
+}
+
+--- Mission outcome.
+launch route Outcome {
+    --- Everyone came home.
+    Victory,
+    Retreat { losses: int }
+}
+
+---- a banner with four dashes is an ordinary comment
+--- Checks a pilot before launch.
+---
+--- ```freak
+--- # pilot setup = 1
+--- pilot ok = launch_check(Pilot { name: "A", power: 9001 })
+--- ```
+@deprecated
+launch task launch_check(p: Pilot) -> bool {
+    give back p.power > 9000
+}
+
+--- A doctrine for things that can fly.
+launch doctrine Flyer {
+    --- How high, in meters.
+    task altitude(self) -> int
+}
+
+impl Pilot {
+    --- Doubles power. **Strong** and *fast*; see [Box::get].
+    task boost(self) -> int {
+        give back self.power * 2
+    }
+}
+
+--- Maximum squad size.
+launch fixed pilot MAX_SQUAD: int = 12
+
+--- Wings per pilot; TY infers the type.
+launch fixed pilot WINGS = 2
+
+--- A box of anything. See [Nowhere].
+launch shape Box<T> {
+    value: T
+}
+
+impl Box<T> {
+    --- Takes the value back out.
+    task get(self) -> T {
+        give back self.value
+    }
+}
+
+impl Flyer for Pilot {
+    task altitude(self) -> int {
+        give back self.power
+    }
+}
+
+--- This doc is cut off by the blank line below and documents nothing.
+
+task helper() -> word {
+    give back "--- not a doc comment, a string"
+}
+
+task main() -> int {
+    pilot f = Formation { size: 6 }
+    say "ok {f.size}"
+    give back engage(f) + helper().length()
+}

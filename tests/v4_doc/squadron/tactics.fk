@@ -1,0 +1,11 @@
+--! Battle tactics.
+
+--- A group of pilots.
+launch shape Formation {
+    size: int
+}
+
+--- Engage with a formation; returns the hits.
+launch task engage(f: Formation) -> int {
+    give back f.size * 2
+}
