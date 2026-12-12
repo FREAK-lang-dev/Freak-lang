@@ -1747,6 +1747,7 @@ task fdoc_front_end() -> bool {
     }
     if graph_errors > 0 {
         say "error: the module graph has " + word_from_int(graph_errors) + " error(s)"
+        if fdoc_std_root == "" { say "help: `freak doc` passes the standard library root itself; running freak-doc directly, add --std <root>/std" }
         give back false
     }
     v4_module_graph_lower_joined(mode)
