@@ -538,9 +538,29 @@ task fdoc_module_row(module_id: int) -> int {
     give back 0 - 1
 }
 
+-- Page names the generator writes for itself. A module page must never
+-- take one of them (a module `all` would overwrite all.html). Compared
+-- lowercase, because Windows and macOS file systems ignore case.
+task fdoc_page_name_taken(file: word) -> bool {
+    pilot lower = file.to_lower()
+    if lower == "index.html" or lower == "all.html" { give back true }
+    pilot row = 0
+    repeat until row >= array_len(fdoc_mod_files) {
+        if array_get(fdoc_mod_files, row).to_lower() == lower { give back true }
+        row += 1
+    }
+    give back false
+}
+
+-- The entry module is index.html; any other module gets its dotted path,
+-- with `_` appended until the name is free (`all` becomes all_.html).
 task fdoc_file_for_module(name: word) -> word {
     if name == "" { give back "index.html" }
-    give back name.replace("::", ".") + ".html"
+    pilot base = name.replace("::", ".")
+    repeat until not fdoc_page_name_taken(base + ".html") {
+        base = base + "_"
+    }
+    give back base + ".html"
 }
 
 task fdoc_entry_stem() -> word {
