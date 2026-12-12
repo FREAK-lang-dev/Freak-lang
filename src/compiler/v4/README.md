@@ -110,7 +110,7 @@ Protocol logic, JSON navigation and position mapping are FREAK.
 graph, HIR, resolve and TY, takes `---` / `--!` doc comments and
 declarations from the joined token stream, and writes a static HTML site
 (plus `doc.json` with `--json`). The stylesheet and search script in
-`tools/doc_assets/` are embedded by the build. Rules: bible §13.1.
+`tools/doc_assets/` are embedded by the build. Rules: bible section 13.1.
 
 ```sh
 python src/compiler/v4/build_doc.py          # writes build/freak-doc(.exe)
