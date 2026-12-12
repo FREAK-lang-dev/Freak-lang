@@ -8,6 +8,9 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   ELF64 object itself (MUZZLE, its own encoder: no assembler). The system
   linker finishes the job until FUSE exists. The design notes are at the
   top of the file.
+- `muzzle.fk` is MUZZLE: the x86-64 encoder (branch relaxation included)
+  and the ELF64 relocatable writer. build_v4 flattens it after
+  `railgun.fk` into one program.
 
 ```
 railgun module.ll > module.s       # assembly text
@@ -17,7 +20,7 @@ railgun module.ll -o module.o      # MUZZLE: the object, encoded by RAILGUN
 
 ## What the gate checks
 
-1. V4 builds RAILGUN from `railgun.fk`.
+1. V4 builds RAILGUN from `railgun.fk` and `muzzle.fk`.
 2. RAILGUN builds itself: the V4-built RAILGUN turns RAILGUN's own module
    into assembly, that links into a second RAILGUN, and the second one must
    write the same assembly byte for byte (a fixed point).
