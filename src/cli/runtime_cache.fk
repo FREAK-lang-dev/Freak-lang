@@ -556,10 +556,14 @@ task cli_driver_parallel_fields(executable: word, resolved: word) -> word {
     give back cli_runtime_cache_field(version) + cli_runtime_cache_field(resource) + cli_runtime_cache_field(triple)
 }
 
-task cli_driver_identity_fields(executable: word, resolved: word) -> word {
-    if cli_parallel_probes { give back cli_driver_parallel_fields(executable, resolved) }
+task cli_driver_identity_fields(executable: word, resolved: word, pinned: bool) -> word {
+    if cli_parallel_probes {
+        if not pinned { give back "" }
+        give back cli_driver_parallel_fields(executable, resolved)
+    }
+    -- Keep the original serial version probe and early return on hash failure.
     pilot version = cli_run_tool_version(resolved, false)
-    if version == "" { give back "" }
+    if not pinned or version == "" { give back "" }
     pilot command = process::command_new(executable)
     process::command_arg(command, "-print-resource-dir")
     pilot resource = cli_first_line(cli_tool_capture(command, false)).trim()
@@ -590,8 +594,8 @@ task cli_runtime_cache_tool_identity(executable: word) -> word {
         if hash_tool == "" { give back "" }
     }
     pilot pin = cli_runtime_cache_support_pin(resolved, hash_tool, use_shasum)
-    pilot driver = cli_driver_identity_fields(executable, resolved)
-    if pin == "" or driver == "" { give back "" }
+    pilot driver = cli_driver_identity_fields(executable, resolved, pin != "")
+    if driver == "" { give back "" }
     pilot environment = cli_runtime_cache_environment()
     if environment == "" { give back "" }
     pilot support = ""
