@@ -335,11 +335,20 @@ task cli_runtime_cache_batch_command(canonical: int, hash_tool: word) -> int {
 -- cache reads here. Admission still discovers the complete closure afresh.
 pilot mut cli_pending_hash_command = 0
 pilot mut cli_pending_hash_key = ""
+pilot mut cli_pending_hash_start_ns = 0
+
+-- No command polls run during emission. A child already reaped by the first
+-- poll can report success even if its capture is older than our time limit.
+task cli_runtime_cache_hash_in_time() -> bool {
+    pilot age = time::monotonic_ns() - cli_pending_hash_start_ns
+    give back age >= 0 and age / 1000000 < CLI_RUNTIME_CACHE_HASH_TIMEOUT_MS
+}
 
 task cli_runtime_cache_cancel_hash() -> void {
     if cli_pending_hash_command != 0 { process::command_release(cli_pending_hash_command) }
     cli_pending_hash_command = 0
     cli_pending_hash_key = ""
+    cli_pending_hash_start_ns = 0
 }
 
 -- Only accept an early batch for the same selected utility and the same
@@ -382,6 +391,7 @@ task cli_runtime_cache_start_hash(executable: word) -> void {
         cli_pending_hash_key = cli_runtime_cache_batch_key(utility, paths, stamps)
         if cli_pending_hash_key != "" {
             cli_pending_hash_command = cli_runtime_cache_batch_command(paths, utility)
+            cli_pending_hash_start_ns = time::monotonic_ns()
             process::command_spawn(cli_pending_hash_command, CLI_RUNTIME_CACHE_HASH_TIMEOUT_MS, CLI_RUNTIME_CACHE_HASH_BATCH_LIMIT, CLI_RUNTIME_CACHE_HASH_STDERR_LIMIT)
         }
     }
@@ -421,17 +431,21 @@ task cli_runtime_cache_linux_batch(logical: int, canonical: int, hash_tool: word
     pilot command = 0
     pilot state = 0
     if cli_pending_hash_command != 0 {
-        if cli_pending_hash_key == cli_runtime_cache_batch_key(hash_tool, canonical, stamps) {
+        if cli_runtime_cache_hash_in_time() and cli_pending_hash_key == cli_runtime_cache_batch_key(hash_tool, canonical, stamps) {
             command = cli_pending_hash_command
             cli_pending_hash_command = 0
             pilot wait_lap = sw_begin("cache check: toolchain hash wait")
             state = process::command_poll(command)
-            repeat until state != 1 {
+            repeat until state != 1 or not cli_runtime_cache_hash_in_time() {
                 -- Match the short tool probe poll interval in cli_view_run_command.
                 time::sleep(1)
                 state = process::command_poll(command)
             }
             sw_end(wait_lap)
+            if not cli_runtime_cache_hash_in_time() {
+                process::command_release(command)
+                command = 0
+            }
         }
         cli_runtime_cache_cancel_hash()
     }

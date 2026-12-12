@@ -25,7 +25,7 @@ CACHE_TASKS = (
     "cli_runtime_cache_hash_file_fresh", "cli_runtime_cache_support_pin",
     "cli_runtime_cache_hash_batch_pins", "cli_runtime_cache_parse_batch",
     "cli_runtime_cache_batch_paths", "cli_runtime_cache_batch_command",
-    "cli_runtime_cache_batch_key", "cli_runtime_cache_cancel_hash",
+    "cli_runtime_cache_batch_key", "cli_runtime_cache_hash_in_time", "cli_runtime_cache_cancel_hash",
     "cli_runtime_cache_start_hash", "cli_runtime_cache_linux_batch",
     "cli_runtime_cache_linux_paths", "cli_runtime_cache_linux_support",
     "cli_runtime_cache_macos_support",
@@ -78,6 +78,7 @@ pilot CLI_RUNTIME_CACHE_HASH_TIMEOUT_MS = 10000
 pilot CLI_RUNTIME_CACHE_HASH_STDERR_LIMIT = 65536
 pilot mut cli_pending_hash_command = 0
 pilot mut cli_pending_hash_key = ""
+pilot mut cli_pending_hash_start_ns = 0
 pilot mut control_stamp = ""
 pilot mut control_polls = 0
 pilot mut control_releases = 0
@@ -462,6 +463,14 @@ task main() -> int {
     pilot current = cli_runtime_cache_linux_batch(logical, canonical, utility)
     require(current == early and control_polls == 1 and control_batch_calls == before + 1, "changed stamp uses live batch")
     require(cli_pending_hash_command == 0, "discard stale child")
+    array_release(canonical)
+    canonical = array_new()
+    control_stamp = "3:3:3"
+    cli_runtime_cache_start_hash("clang")
+    cli_pending_hash_start_ns -= CLI_RUNTIME_CACHE_HASH_TIMEOUT_MS * 1000000
+    before = control_batch_calls
+    pilot expired = cli_runtime_cache_linux_batch(logical, canonical, utility)
+    require(expired == early and control_polls == 1 and control_batch_calls == before + 1, "expired batch uses live probe")
     cli_runtime_cache_start_hash("clang")
     pilot releases = control_releases
     cli_runtime_cache_cancel_hash()
