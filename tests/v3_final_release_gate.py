@@ -522,6 +522,10 @@ def assert_archive_contract(
     lsp = f"freak/v4/freak-lsp{extension}"
     if expect_v4 and (release or lsp in files):
         expected.add(lsp)
+    # Release archives ship freak-doc beside it (run as `freak doc`).
+    doc_tool = f"freak/v4/freak-doc{extension}"
+    if expect_v4 and (release or doc_tool in files):
+        expected.add(doc_tool)
     assert set(files) == expected, (
         f"release archive closure mismatch: missing={sorted(expected - set(files))} "
         f"extra={sorted(set(files) - expected)}"

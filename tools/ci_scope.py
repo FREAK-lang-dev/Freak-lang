@@ -55,6 +55,7 @@ V4_ONLY_PATTERNS: tuple[str, ...] = (
     "src/compiler/v4/check_v4.py",
     "src/compiler/v4/build_v4.py",
     "src/compiler/v4/build_lsp.py",
+    "src/compiler/v4/build_doc.py",
     "src/compiler/v4/self_host.py",
     "tests/v4_*",
     "tests/test_v4_*.py",
