@@ -54,7 +54,7 @@ EXPECTED = {
     "word_uppercase.fk": ("a\0b\nA\0B\nA\0B\nSTRASSE \u0399\u0308\u0301 FFI \u02bcN \u01c4\n"
                           "\u03a3\u03a3 \u03a9 \u4e2d\U0001f642 ALREADY UPPER\nGET /\n2\n"),
     # Copy of check_v4.NATIVE_PARITY_BLOCKER_PROGRAMS' list_pop row.
-    "list_pop_native.fk": "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n",
+    "list_pop_native.fk": "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n109\n22\n",
     "word_interpolation.fk": "Ada: count=7; rate=1.25; ready=true\nAda\ninner\nAda\nhi Ada\nleft\0right é\n{} {{name}} {name()}\nopen {name\n",
     # Tier 4 surface rows whose programs own words (copies of their
     # check_v4.py expectations).
@@ -93,6 +93,8 @@ EXPECTED = {
                            'satisfies 0.9.1 [=0.9.1] yes\nsatisfies 3.0.0 [*] yes\nmatches yes\n'),
     # std::json from std/: copy of its check_v4.NATIVE_STD_PROGRAMS row.
     "std_json_native.fk": 'true\no 5\nTakeru\n2.5\n13\n4 -2 true true\ncafé 🙂 "q"\ntrue false tags\n{"name":"Takeru","rank":2.5,"wins":12,"tags":[1,-2,true,null],"note":"café 🙂 \\"q\\""}\n{\n  "squad": "A-01",\n  "list": [\n    7,\n    0.25,\n    false\n  ]\n}\n[[1,[2,[3]]],{"a":{"b":[]}}]\nfalse 12\nexpected \']\' got \'}\'\n["日本 é","aqb\\"",1.5e3,"ü"] 4\n9\nunexpected \'ü\'\nunexpected \'t\'\n',
+    # std::json stays linear on 60,001 literals (two second bound).
+    "std_json_scale_native.fk": "60001\ntrue\n",
     # std::string from std/: word_builder reversals, byte_at scans, trims and offsets.
     "std_string_native.fk": ('repeat hahaha\npad [000042] [hi...] [**mid***]\nreverse KAERF olléh b本日a []\nchars 5 2 0\n'
                              'count 2 3 0\nsplit one|two|three join one-two-three\nclasses yes yes yes no\naffixes yes yes yes no\n'
