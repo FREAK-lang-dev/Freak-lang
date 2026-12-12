@@ -4,3 +4,4 @@ theories/Semantics.v
 theories/Typing.v
 theories/Soundness.v
 theories/Checker.v
+theories/Examples.v
