@@ -1937,14 +1937,17 @@ task llvm_emit_expr(id: word) -> word {
     if kind == EXPR_FIELD { give back llvm_emit_field(val, left) }
     if kind == EXPR_INDEX {
         if llvm_infer_expr_type(left).starts_with("a:") {
+            -- A list binding indexed by a plain int keeps its list alive for
+            -- the whole read: no reference is taken or dropped around it.
+            pilot plain = tc_index_is_plain(left, right)
             pilot obj = llvm_emit_expr(left)
-            if not llvm_v3_temporary(left) { obj = llvm_v3_retain(obj, llvm_infer_expr_type(left)) }
+            if not plain and not llvm_v3_temporary(left) { obj = llvm_v3_retain(obj, llvm_infer_expr_type(left)) }
             pilot offset = llvm_emit_expr(right)
             pilot site = llvm_index_site(id)
             pilot value = next_reg()
             ir_call_3(value, "@freak_v3_array_get_at", obj, offset, site)
             value = llvm_v3_preserve_element(value, llvm_infer_expr_type(id))
-            llvm_v3_release(obj, llvm_infer_expr_type(left))
+            if not plain { llvm_v3_release(obj, llvm_infer_expr_type(left)) }
             give back value
         }
         pilot obj_reg = llvm_emit_expr(left)
@@ -3937,8 +3940,11 @@ task llvm_emit_stmt_assign(eid: word) -> void {
     if lhs_kind == EXPR_INDEX {
         pilot receiver_id: word = array_get(ast_expr_lefts, lhs_idx)
         pilot index_id: word = array_get(ast_expr_rights, lhs_idx)
+        -- A list binding stored through with a plain index and value keeps
+        -- its list alive for the whole store: no reference around it.
+        pilot plain = tc_index_is_plain(receiver_id, index_id) and tc_expr_is_plain_scalar(rhs_w)
         pilot receiver = llvm_emit_expr(receiver_id)
-        if not llvm_v3_temporary(receiver_id) { receiver = llvm_v3_retain(receiver, llvm_infer_expr_type(receiver_id)) }
+        if not plain and not llvm_v3_temporary(receiver_id) { receiver = llvm_v3_retain(receiver, llvm_infer_expr_type(receiver_id)) }
         pilot offset = llvm_emit_expr(index_id)
         pilot element_type = llvm_infer_expr_type(expr_id_w)
         pilot site = llvm_index_site(expr_id_w)
@@ -3972,7 +3978,7 @@ task llvm_emit_stmt_assign(eid: word) -> void {
             ir_call_void_2("@freak_llvm_word_release_replaced", previous, "0")
             ir_call_void_2("@freak_llvm_word_release_replaced", stored, "0")
         }
-        llvm_v3_release(receiver, llvm_infer_expr_type(receiver_id))
+        if not plain { llvm_v3_release(receiver, llvm_infer_expr_type(receiver_id)) }
         give back
     }
 
