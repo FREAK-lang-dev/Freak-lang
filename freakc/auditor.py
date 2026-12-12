@@ -2801,7 +2801,7 @@ def audit_conformance(paths: List[Path]) -> int:
         (".github/workflows/v4-ci.yml",
          ('test_v4_word_lower_codegen.py', 'tests/v4_word_lower_codegen.py --plain',
           'tests/v4_word_lower_codegen.py --work')),
-        ("src/compiler/v4/README.md", ('The W4 `.to_lower()` method',)),
+        ("src/compiler/v4/docs/CODEGEN.md", ('The W4 `.to_lower()` method',)),
     )
     for relative, needles in lower_contracts:
         path = repo / relative
@@ -3259,7 +3259,7 @@ def audit_conformance(paths: List[Path]) -> int:
     closure_docs = (
         (bible, "Yuuko found the environment, Meiya guards the door"),
         (audit_doc, "V4 closure checkpoint"),
-        (repo / "src" / "compiler" / "v4" / "README.md", "Closures now form a complete first-pass frontend/query slice"),
+        (repo / "src" / "compiler" / "v4" / "docs" / "COMPILER-PIPELINE.md", "Closures now form a complete first-pass frontend/query slice"),
     )
     for doc_path, needle in closure_docs:
         if not doc_path.exists() or needle not in doc_path.read_text(encoding="utf-8"):
@@ -3389,7 +3389,7 @@ def audit_conformance(paths: List[Path]) -> int:
     v4_ty_task_return = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
     v4_task_return_smoke = repo / "src" / "compiler" / "v4" / "tests" / "task_return_semantic_boundary_smoke.fk"
     v4_task_return_harness = repo / "src" / "compiler" / "v4" / "check_v4.py"
-    v4_task_return_readme = repo / "src" / "compiler" / "v4" / "README.md"
+    v4_task_return_readme = repo / "src" / "compiler" / "v4" / "docs" / "COMPILER-PIPELINE.md"
     task_return_boundary_missing: List[str] = []
     if v4_hir_task_return.exists():
         hir_src = v4_hir_task_return.read_text(encoding="utf-8")
@@ -3849,7 +3849,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         (
-            repo / "src" / "compiler" / "v4" / "README.md",
+            repo / "src" / "compiler" / "v4" / "docs" / "MEIYA.md",
             "Borrowed return types now carry through TY/MIR.",
             "\nThe first `Shared<T>` / `Weak<T>` ownership surface",
             (
@@ -3941,7 +3941,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         (
-            repo / "src" / "compiler" / "v4" / "README.md",
+            repo / "src" / "compiler" / "v4" / "docs" / "MEIYA.md",
             (
                 (
                     "Borrowed return types now carry through TY/MIR.",
