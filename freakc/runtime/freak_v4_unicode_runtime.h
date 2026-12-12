@@ -14,6 +14,11 @@ extern "C" {
  * Unknown/consumed inputs and allocation/size failures cause a named panic. */
 int64_t freak_v4_word_to_lower(int64_t value);
 
+/* Same ABI and failure contract as freak_v4_word_to_lower. Unicode 17.0.0
+ * default full uppercase is context free and expands one scalar to at most
+ * three (U+00DF to "SS", U+0390 to three scalars). */
+int64_t freak_v4_word_to_upper(int64_t value);
+
 #ifdef __cplusplus
 }
 #endif
