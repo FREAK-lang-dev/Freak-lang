@@ -181,9 +181,9 @@ task preview_capture(command: int, stage: word, timeout_ms: int, limit: int) -> 
     give back text
 }
 
--- The standard library `use std::m` reads, as V3's cli_find_std_dir and
--- build_v4.std_root find it: an explicit FREAK_HOME's std/, else the std/ of
--- the install this bundle sits in (<home>/v4 beside <home>/std). "" when
+-- The standard library `use std::m` reads: an explicit FREAK_HOME's std/
+-- when it has a std.toml (build_v4.std_root's first choice), else the std/
+-- of the install this bundle sits in (<home>/v4 beside <home>/std). "" when
 -- neither has a std.toml; the engine then knows only std::mem and std::ffi.
 task preview_std_root() -> word {
     pilot home = process::env("FREAK_HOME")
@@ -404,6 +404,19 @@ task preview_write(directory: int, relative: word, text: word) -> bool {
     fs::result_release(written)
     if not valid { give back preview_fail("cannot write owned preview module: " + error) }
     give back true
+}
+
+-- A module needs the std::tls units when a `declare` record names a
+-- freak_tls_* symbol; the marker inside a string constant does not count.
+task preview_module_needs_tls(module: word) -> bool {
+    if not module.contains(PREVIEW_TLS_SYMBOL) { give back false }
+    pilot mut index = 0
+    repeat until index >= module.length() {
+        pilot line = preview_line(module, index)
+        index += line.length() + 1
+        if line.starts_with("declare ") and line.contains(PREVIEW_TLS_SYMBOL) { give back true }
+    }
+    give back false
 }
 
 task preview_copy_runtime(directory: int) -> bool {
@@ -640,7 +653,7 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
     pilot stage_root = fs::result_word(owned)
     pilot module = preview_module(source)
     if preview_error == "" { valid = preview_write(owned, "module.ll", module) } else { valid = false }
-    pilot tls = valid and build and module.contains(PREVIEW_TLS_SYMBOL)
+    pilot tls = valid and build and preview_module_needs_tls(module)
     if valid and build { valid = preview_copy_runtime(owned) }
     if valid and tls { valid = preview_copy_tls(owned) }
     if valid and build { valid = preview_compile(stage_root, tls) }
