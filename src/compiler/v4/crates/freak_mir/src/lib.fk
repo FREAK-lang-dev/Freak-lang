@@ -9254,8 +9254,26 @@ task v4_mir_runtime_exit_releases_global(mir_id: int, global_id: int) -> bool {
 task v4_mir_runtime_lend_releases_operand(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if rvalue_id < 0 { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
-    if kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try or kind == v4_mir_rvalue_or_else { give back true }
+    if kind == v4_mir_rvalue_const_word or v4_mir_runtime_rvalue_is_fresh_result(mir_id, body_id, rvalue_id) { give back true }
     give back kind == v4_mir_rvalue_use_symbol and v4_mir_symbol_is_global(mir_id, v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+}
+
+-- The result of an evaluation the reader receives whole: a call's return,
+-- a sum payload take, `?` and `or else`. Owned handles (Shared<T>) are
+-- fresh only through these; a handle read from a place stays its owner's.
+task v4_mir_runtime_rvalue_is_fresh_result(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 { give back false }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    give back kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try or kind == v4_mir_rvalue_or_else
+}
+
+-- A freshly built aggregate the reader owns: a call's return, a shape,
+-- tuple, array, list or map literal, or a value boxed into `dyn`.
+task v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 { give back false }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind == v4_mir_rvalue_unary { give back v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_dyn_box }
+    give back kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_construct or kind == v4_mir_rvalue_tuple or kind == v4_mir_rvalue_array or kind == v4_mir_rvalue_list or kind == v4_mir_rvalue_map
 }
 
 -- A fresh value: evaluating the rvalue hands its result to the reader, who
