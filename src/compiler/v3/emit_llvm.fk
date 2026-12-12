@@ -1196,11 +1196,13 @@ task llvm_infer_expr_type(expr_id: word) -> word {
     if kind == EXPR_ARRAY_LIT {
         pilot items: word = array_get(ast_expr_lefts, i)
         pilot item_type = "w"
-        if tc_arg_count(items) > 0 { item_type = llvm_infer_expr_type(word_from_int(tc_arg_at(items, 0))) }
-        pilot ai = 0
+        pilot cursor = 0
         repeat tc_arg_count(items) times {
-            if llvm_infer_expr_type(word_from_int(tc_arg_at(items, ai))) == "n" { item_type = "n" }
-            ai += 1
+            pilot finish = tc_arg_end(items, cursor)
+            pilot item = word_from_int(tc_arg_id(items.substring(cursor, finish - cursor)))
+            pilot inferred = llvm_infer_expr_type(item)
+            if cursor == 0 or inferred == "n" { item_type = inferred }
+            cursor = finish + 1
         }
         give back "a:" + item_type
     }
@@ -1964,14 +1966,15 @@ task llvm_emit_expr(id: word) -> word {
         pilot arr_type = llvm_infer_expr_type(id)
         pilot element_type = arr_type.substring(2, arr_type.length() - 2)
         ir_call_1(arr_reg, "@freak_v3_array_new", llvm_v3_kind(element_type))
-        pilot ai = 0
+        pilot cursor = 0
         repeat tc_arg_count(left) times {
-            pilot item = word_from_int(tc_arg_at(left, ai))
+            pilot finish = tc_arg_end(left, cursor)
+            pilot item = word_from_int(tc_arg_id(left.substring(cursor, finish - cursor)))
             pilot value = llvm_emit_expr(item)
             if element_type == "n" { value = llvm_coerce_num_bits(value, item) }
             ir_call_void_2("@freak_v3_array_push", arr_reg, value)
             llvm_v3_cleanup_temp(item, value)
-            ai += 1
+            cursor = finish + 1
         }
         give back arr_reg
     }

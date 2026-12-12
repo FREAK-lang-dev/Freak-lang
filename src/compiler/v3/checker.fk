@@ -613,8 +613,10 @@ task bc_check_borrow_alive(symbol: int, use_id: int, use_line: int) -> void {
 task bc_walk_call_args(args: word, use_line: int, borrow_args: bool, consume_first: bool) -> void {
     pilot borrowed_args: word = ""
     pilot index = 0
+    pilot cursor = 0
     repeat tc_arg_count(args) times {
-        pilot arg = tc_arg_at(args, index)
+        pilot finish = tc_arg_end(args, cursor)
+        pilot arg = tc_arg_id(args.substring(cursor, finish - cursor))
         pilot consumes_handle = consume_first and index == 0
         if borrow_args and not consumes_handle {
             pilot borrowed: int = bc_live_borrow_ident(arg)
@@ -630,6 +632,7 @@ task bc_walk_call_args(args: word, use_line: int, borrow_args: bool, consume_fir
             pilot symbol = bc_lookup_idx(array_get(ast_expr_vals, arg))
             if symbol >= 0 { bc_mark_move(symbol, arg) }
         }
+        cursor = finish + 1
         index += 1
     }
     -- Later argument calls can consume an earlier borrowed handle before the
@@ -1010,10 +1013,22 @@ task tc_param_type_at(params: word, wanted: int) -> word {
     give back raw
 }
 
-task tc_arg_at(args: word, wanted: int) -> int {
-    pilot item = tc_list_item(args, wanted)
+-- Sequential consumers keep a local byte offset into the parser's comma-
+-- separated expression IDs. This observer borrows the word in the C bootstrap.
+task tc_arg_end(args: word, start: int) -> int {
+    pilot end = start
+    pilot limit = args.length()
+    repeat until end >= limit or args.char_at(end) == "," { end += 1 }
+    give back end
+}
+
+task tc_arg_id(item: word) -> int {
     if item == "" { give back 0 - 1 }
     give back word_to_int(item)
+}
+
+task tc_arg_at(args: word, wanted: int) -> int {
+    give back tc_arg_id(tc_list_item(args, wanted))
 }
 
 task tc_set_global(name: word, shape_name: word) -> void {
@@ -2006,12 +2021,13 @@ task tc_expr_type_compute(expr_id: int) -> word {
     if kind == EXPR_ARRAY_LIT {
         pilot elements: word = array_get(ast_expr_lefts, expr_id)
         pilot element_type = "?"
-        pilot i = 0
+        pilot cursor = 0
         repeat tc_arg_count(elements) times {
-            pilot item_type = tc_expr_type(tc_arg_at(elements, i))
+            pilot finish = tc_arg_end(elements, cursor)
+            pilot item_type = tc_expr_type(tc_arg_id(elements.substring(cursor, finish - cursor)))
             if element_type == "?" { element_type = item_type }
             else if element_type == "int" and item_type == "num" { element_type = "num" }
-            i += 1
+            cursor = finish + 1
         }
         if element_type == "?" { element_type = "word" }
         give back "List<" + element_type + ">"
@@ -2205,12 +2221,13 @@ task tc_diag_duplicate_callable(name: word, line: int, source_file: word) -> voi
 
 task tc_validate_args(args: word, line: int) -> void {
     pilot count = tc_arg_count(args)
-    pilot i = 0
+    pilot cursor = 0
     repeat count times {
-        pilot argument_id = tc_arg_at(args, i)
+        pilot finish = tc_arg_end(args, cursor)
+        pilot argument_id = tc_arg_id(args.substring(cursor, finish - cursor))
         tc_validate_expr(argument_id, line)
         if tc_expr_type(argument_id) == "CheckedReadResult" { tc_diag("checked read result cannot be passed or stored; use check result", tc_expr_diag_line(argument_id, line), tc_expr_diag_file(argument_id, input_file)) }
-        i += 1
+        cursor = finish + 1
     }
 }
 
@@ -2607,15 +2624,16 @@ task tc_validate_expr(expr_id: int, line: int) -> void {
     if kind == EXPR_ARRAY_LIT {
         tc_validate_args(left, line)
         pilot item_count = tc_arg_count(left)
-        pilot item_index = 0
+        pilot cursor = 0
         repeat item_count times {
-            pilot item_id = tc_arg_at(left, item_index)
+            pilot finish = tc_arg_end(left, cursor)
+            pilot item_id = tc_arg_id(left.substring(cursor, finish - cursor))
             pilot item_type = tc_expr_type(item_id)
             pilot element_type = tc_list_element(tc_expr_type(expr_id))
             if item_type != "" and (not tc_type_assignable(element_type, item_type) or (not tc_is_scalar(item_type) and not is_shape_name(item_type))) {
                 tc_diag("list element expects " + element_type + ", got " + item_type, tc_expr_diag_line(item_id, line), tc_expr_diag_file(item_id, source_file))
             }
-            item_index += 1
+            cursor = finish + 1
         }
         give back
     }
@@ -3285,12 +3303,13 @@ task tc_dependency_expr_type(expr_id: int, local_names: int, local_types: int, l
     if kind == EXPR_ARRAY_LIT {
         pilot elements: word = array_get(ast_expr_lefts, expr_id)
         pilot element_type = "?"
-        pilot i = 0
+        pilot cursor = 0
         repeat tc_arg_count(elements) times {
-            pilot item_type = tc_dependency_expr_type(tc_arg_at(elements, i), local_names, local_types, local_count)
+            pilot finish = tc_arg_end(elements, cursor)
+            pilot item_type = tc_dependency_expr_type(tc_arg_id(elements.substring(cursor, finish - cursor)), local_names, local_types, local_count)
             if element_type == "?" { element_type = item_type }
             else if element_type == "int" and item_type == "num" { element_type = "num" }
-            i += 1
+            cursor = finish + 1
         }
         if element_type == "?" { element_type = "word" }
         give back "List<" + element_type + ">"
@@ -3300,10 +3319,11 @@ task tc_dependency_expr_type(expr_id: int, local_names: int, local_types: int, l
 
 task tc_dependency_walk_args(args: word, local_names: int, local_types: int, local_count: int, global_index: int, global_name: word, visited: int) -> void {
     pilot count = tc_arg_count(args)
-    pilot i = 0
+    pilot cursor = 0
     repeat count times {
-        tc_dependency_walk_expr(tc_arg_at(args, i), local_names, local_types, local_count, global_index, global_name, visited)
-        i += 1
+        pilot finish = tc_arg_end(args, cursor)
+        tc_dependency_walk_expr(tc_arg_id(args.substring(cursor, finish - cursor)), local_names, local_types, local_count, global_index, global_name, visited)
+        cursor = finish + 1
     }
 }
 
@@ -3560,10 +3580,11 @@ task tc_dependency_expr_has_task_call(expr_id: int) -> bool {
     }
     if kind == EXPR_ARRAY_LIT {
         pilot count = tc_arg_count(left)
-        pilot i = 0
+        pilot cursor = 0
         repeat count times {
-            if tc_dependency_expr_has_task_call(tc_arg_at(left, i)) { give back true }
-            i += 1
+            pilot finish = tc_arg_end(left, cursor)
+            if tc_dependency_expr_has_task_call(tc_arg_id(left.substring(cursor, finish - cursor))) { give back true }
+            cursor = finish + 1
         }
     }
     if kind == EXPR_INTERP {

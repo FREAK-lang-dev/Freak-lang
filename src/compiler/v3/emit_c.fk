@@ -274,9 +274,10 @@ task emit_c_container_get(id: word, receiver: word, index: word, code: word, is_
 task emit_c_list_literal(id: word, elements: word) -> void {
     pilot code = emt_raw_type_code(tc_list_element(tc_expr_type(word_to_int(id))))
     emit("(\{ int64_t __freak_list = freak_v3_array_new(" + c_storage_kind(code) + "); ")
-    pilot j = 0
+    pilot cursor = 0
     repeat tc_arg_count(elements) times {
-        pilot element = word_from_int(tc_arg_at(elements, j))
+        pilot finish = tc_arg_end(elements, cursor)
+        pilot element = word_from_int(tc_arg_id(elements.substring(cursor, finish - cursor)))
         emit("\{ ")
         emit_c_value_decl(element, "__freak_element")
         if code == "w" { emit("freak_v3_array_push_word(__freak_list, __freak_element);") }
@@ -287,7 +288,7 @@ task emit_c_list_literal(id: word, elements: word) -> void {
         }
         emit_c_word_drop(element, "__freak_element")
         emit("\} ")
-        j += 1
+        cursor = finish + 1
     }
     emit("__freak_list; \})")
 }
