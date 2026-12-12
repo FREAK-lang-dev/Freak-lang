@@ -412,3 +412,46 @@ before. It gives the Clang route's exact results: 87 the same, 22 fenced,
 smaller (`patterns_native`), all 87 together 4.4 KB smaller. It runs in the
 "V4 LLVM bridge (ubuntu-latest)" job. Clang stays the default wasm route:
 switching `build_v4.py` to the bridge is the wasm lane's call.
+
+### Measurements (2026-12-12)
+
+[`benchmarks/v4/llvm_inprocess_measure.py`](../../../benchmarks/v4/llvm_inprocess_measure.py)
+times the step B2 changes, module text to object, on both routes: median
+wall time, peak resident memory and object size, for every native example
+and for any extra module. Both routes parse text; what B1's structured
+module would save by skipping the printer and the parse is not measured
+until lowering fills the module. The proposal itself is not in the
+repository, so "section 23" is read here as backend time, memory, output
+size and the size of the compiler binary.
+
+Linux x86-64 (4 cores, Clang 22.1.8 from the pinned release for the text
+route, so both routes run the same LLVM; median of 3 runs for the examples,
+1 run for the compiler's module):
+
+| Modules | Level | Text + Clang | In process | Ratio | Peak memory, text / in process | Objects, text / in process |
+|---|---|---|---|---|---|---|
+| 88 native examples (sum) | O0 | 1.39 s | 1.14 s | 0.82x | 49 / 42 MiB | 1,296,632 / 1,286,832 B |
+| 88 native examples (sum) | O2 | 2.84 s | 2.77 s | 0.97x | 59 / 42 MiB | 763,096 / 755,744 B |
+| 88 native examples (sum) | O3 | 2.84 s | 2.68 s | 0.94x | 60 / 42 MiB | 774,808 / 767,456 B |
+| The compiler's own module (32.9 MB of text) | O0 | 2.19 s | 3.02 s | 1.38x | 312 / 262 MiB | 12,629,112 / 12,611,792 B |
+| The compiler's own module | O2 | 19.91 s | 21.48 s | 1.08x | 306 / 253 MiB | 10,088,616 / 10,088,544 B |
+| The compiler's own module | O3 | 21.68 s | 23.78 s | 1.10x | 318 / 263 MiB | 10,668,352 / 10,668,280 B |
+
+Small modules are faster in process (no Clang driver start-up); on the
+largest module the bridge is 8% to 10% slower at O2 and O3 and 38% at O0,
+probably because it runs the LLVM verifier on every module, which a release
+Clang skips. It always uses less memory, 16% to 18% less on the compiler's
+module. Objects match within a few hundred bytes; the gates already show
+the programs behave the same. Against the system's Clang 18 instead (an
+older LLVM), the examples take 0.52x to 0.65x the time in process.
+
+**Binary size.** The V4 compiler binary is 12.0 MB stripped (12.5 MB
+unstripped). The text driver, which is the bridge plus every static LLVM
+library it pulls in (three targets: X86, AArch64, WebAssembly), is 53.3 MB
+stripped (65.7 MB unstripped), 47.8 MB stripped when linked with
+`--gc-sections`. So one `freak` binary carrying LLVM would be about
+60 MB stripped on Linux x86-64, five times today's compiler, before LLD.
+Windows binds `LLVM-C.dll`, whose size the script reports instead. The other
+hosts' figures are printed by the "V4 LLVM bridge (ubuntu-24.04-arm /
+macos-latest / windows-latest)" job (merge queue and nightly) and are
+recorded here after its first run.
