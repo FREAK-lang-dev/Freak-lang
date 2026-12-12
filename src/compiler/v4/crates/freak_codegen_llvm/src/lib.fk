@@ -2514,10 +2514,12 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
     if v4_codegen_llvm_rvalue_is_global_read(mir_id, body_id, rvalue_id) {
         pilot global_ty = v4_codegen_llvm_type(v4_mir_rvalue_ty(mir_id, body_id, rvalue_id))
         pilot global_symbol = v4_codegen_llvm_global_symbol(v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
-        -- A word global keeps its owner; each read yields a shared owned copy.
+        -- A word global keeps its owner; each read yields an owned copy (a
+        -- shared one in bootstrap files; std module globals of a strict
+        -- build clone).
         if v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) == v4_ty_word {
             pilot held = "%global.held." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
-            give back held + " = load i64, ptr " + global_symbol + "\n  " + target + " = call i64 @freak_v4_word_v1_share(i64 " + held + ")"
+            give back held + " = load i64, ptr " + global_symbol + "\n  " + target + " = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 " + held + ")"
         }
         -- A shape, tuple or array global with word leaves keeps its owners
         -- too; each read is a deep copy (bits, then a clone of each word).
@@ -10168,7 +10170,7 @@ task v4_codegen_llvm_move_clear_line(mir_id: int, body_id: int, rvalue_id: int) 
 -- leaves deep-copies through its clone helper, anything else loads bits.
 task v4_codegen_llvm_global_place_copy_lines(mir_id: int, type_text: word, target: word, address: word) -> word {
     pilot llvm_type = v4_codegen_llvm_type(type_text)
-    if type_text == "word" { give back "  " + target + ".held = load i64, ptr " + address + "\n  " + target + " = call i64 @freak_v4_word_v1_share(i64 " + target + ".held)\n" }
+    if type_text == "word" { give back "  " + target + ".held = load i64, ptr " + address + "\n  " + target + " = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 " + target + ".held)\n" }
     if v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0) > 0 { give back "  " + target + " = call " + llvm_type + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, type_text) + "(ptr " + address + ")\n" }
     give back "  " + target + " = load " + llvm_type + ", ptr " + address + "\n"
 }
