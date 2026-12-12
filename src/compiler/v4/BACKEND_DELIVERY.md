@@ -430,9 +430,9 @@ route, so both routes run the same LLVM; median of 3 runs for the examples,
 
 | Modules | Level | Text + Clang | In process | Ratio | Peak memory, text / in process | Objects, text / in process |
 |---|---|---|---|---|---|---|
-| 88 native examples (sum) | O0 | 1.39 s | 1.14 s | 0.82x | 49 / 42 MiB | 1,296,632 / 1,286,832 B |
-| 88 native examples (sum) | O2 | 2.84 s | 2.77 s | 0.97x | 59 / 42 MiB | 763,096 / 755,744 B |
-| 88 native examples (sum) | O3 | 2.84 s | 2.68 s | 0.94x | 60 / 42 MiB | 774,808 / 767,456 B |
+| 88 native examples (sum) | O0 | 1.07 s | 0.80 s | 0.75x | 49 / at most 42 MiB | 1,296,632 / 1,286,832 B |
+| 88 native examples (sum) | O2 | 2.40 s | 2.27 s | 0.94x | 59 / at most 42 MiB | 763,096 / 755,744 B |
+| 88 native examples (sum) | O3 | 2.45 s | 2.29 s | 0.94x | 59 / at most 42 MiB | 774,808 / 767,456 B |
 | The compiler's own module (32.9 MB of text) | O0 | 2.19 s | 3.02 s | 1.38x | 312 / 262 MiB | 12,629,112 / 12,611,792 B |
 | The compiler's own module | O2 | 19.91 s | 21.48 s | 1.08x | 306 / 253 MiB | 10,088,616 / 10,088,544 B |
 | The compiler's own module | O3 | 21.68 s | 23.78 s | 1.10x | 318 / 263 MiB | 10,668,352 / 10,668,280 B |
@@ -441,9 +441,11 @@ Small modules are faster in process (no Clang driver start-up); on the
 largest module the bridge is 8% to 10% slower at O2 and O3 and 38% at O0,
 probably because it runs the LLVM verifier on every module, which a release
 Clang skips. It always uses less memory, 16% to 18% less on the compiler's
-module. Objects match within a few hundred bytes; the gates already show
+module. (A child's peak includes the forking Python process's own resident
+size, about 42 MiB here, so the in-process peak on the examples is only
+known to be at most that.) Objects match within a few hundred bytes; the gates already show
 the programs behave the same. Against the system's Clang 18 instead (an
-older LLVM), the examples take 0.52x to 0.65x the time in process.
+older LLVM), the examples took 0.52x to 0.65x the time in process.
 
 **Binary size.** The V4 compiler binary is 12.0 MB stripped (12.5 MB
 unstripped). The text driver, which is the bridge plus every static LLVM
