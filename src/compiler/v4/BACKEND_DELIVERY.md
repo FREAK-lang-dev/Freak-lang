@@ -455,3 +455,7 @@ Windows binds `LLVM-C.dll`, whose size the script reports instead. The other
 hosts' figures are printed by the "V4 LLVM bridge (ubuntu-24.04-arm /
 macos-latest / windows-latest)" job (merge queue and nightly) and are
 recorded here after its first run.
+
+**Decision: go** (maintainer, 2026-12-12). One `freak` binary carries LLVM
+(and, with B3, LLD); the text route stays as the bootstrap path and the
+fallback, as the lane's target shape says.
