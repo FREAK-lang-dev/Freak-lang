@@ -1,0 +1,133 @@
+"""RAILGUN before/after numbers (x86-64 Linux), as src/compiler/v4/railgun/AGENTS.md asks
+for on every RAILGUN change.
+
+Runtime: bench/fib_collatz_bench.fk (fib(32) + Collatz 1..1M) is compiled by V4 to
+its module once, then built three ways: Clang -O0, Clang -O2, and RAILGUN plus the
+system assembler. All three must print the same thing; the best of N wall times
+is reported.
+
+Compile: RAILGUN (built by V4 at Clang -O0, and built by itself) on its own module,
+against Clang -O0 and -O2 on the same module. The system assembler's time on
+RAILGUN's output is listed apart: MUZZLE replaces it.
+
+    python -B -u src/compiler/v4/railgun/railgun_bench.py [--runs 5]
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import time
+
+V4_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(V4_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import build_v4  # noqa: E402
+import llvm_inprocess_gate as inprocess  # noqa: E402
+import llvm_module_gate  # noqa: E402
+import railgun_gate as gate  # noqa: E402
+
+BENCH_SOURCE = Path(__file__).resolve().parent / "bench" / "fib_collatz_bench.fk"
+WORK = gate.WORK / "bench"
+
+
+def best_of(command: list[str], runs: int) -> tuple[float, str]:
+    """Best wall time in ms and the stdout of the last run."""
+    best = float("inf")
+    out = ""
+    for _ in range(runs):
+        started = time.perf_counter()
+        ran = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        elapsed = (time.perf_counter() - started) * 1000
+        if ran.returncode != 0:
+            raise RuntimeError(f"{command[0]} failed ({ran.returncode}): {(ran.stdout + ran.stderr)[-800:]}")
+        best = min(best, elapsed)
+        out = ran.stdout
+    return best, out
+
+
+def checked(command: list[str], label: str) -> None:
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    if ran.returncode != 0:
+        raise RuntimeError(f"{label} failed:\n{(ran.stdout + ran.stderr)[-2000:]}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--runs", type=int, default=5)
+    args = parser.parse_args()
+    clang = shutil.which("clang")
+    if clang is None:
+        parser.error("clang is required")
+    triple = build_v4.host_target()
+    if triple != gate.SUPPORTED_TRIPLE or platform.machine() not in ("x86_64", "AMD64"):
+        print(f"railgun-bench: RAILGUN targets {gate.SUPPORTED_TRIPLE}; host is {triple}")
+        return 0
+    inprocess.Mode.work = gate.WORK
+    compiler = build_v4.bootstrap(clang)
+    runtime = inprocess.runtime_objects(clang)
+    railgun = gate.build_railgun(clang)
+    self_built = gate.self_build(clang, railgun, runtime)
+    own_module = gate.WORK / "self" / "railgun.ll"
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+
+    _, module = llvm_module_gate.run_compiler(compiler, BENCH_SOURCE, triple, "strict", check=False)
+    module_path = WORK / "bench.ll"
+    module_path.write_text(module, encoding="utf-8")
+    exes: dict[str, Path] = {}
+    for name, opt in (("clang -O0", "-O0"), ("clang -O2", "-O2")):
+        obj = WORK / f"bench{opt}.o"
+        checked([clang, "-w", opt, "-c", "-x", "ir", str(module_path), "-o", str(obj)], name)
+        exes[name] = WORK / f"bench{opt}"
+        if inprocess.link(clang, [obj, *runtime], exes[name]).returncode != 0:
+            raise RuntimeError(f"{name} build did not link")
+    shot = subprocess.run([str(self_built), str(module_path)], capture_output=True, text=True, timeout=600)
+    if shot.returncode != 0:
+        raise RuntimeError(f"RAILGUN refused the bench: {shot.stdout[-500:]}")
+    (WORK / "bench.s").write_text(shot.stdout, encoding="utf-8")
+    checked([clang, "-c", "-x", "assembler", str(WORK / "bench.s"), "-o", str(WORK / "bench-rg.o")], "assemble")
+    exes["RAILGUN"] = WORK / "bench-rg"
+    if inprocess.link(clang, [WORK / "bench-rg.o", *runtime], exes["RAILGUN"]).returncode != 0:
+        raise RuntimeError("RAILGUN build did not link")
+
+    print(f"railgun-bench runtime: {BENCH_SOURCE.name} (best of {args.runs})")
+    expected = None
+    for name, exe in exes.items():
+        ms, out = best_of([str(exe)], args.runs)
+        if expected is None:
+            expected = out
+        elif out != expected:
+            raise RuntimeError(f"{name} printed {out!r}, Clang -O0 printed {expected!r}")
+        print(f"  {name:<28} {ms / 1000:6.2f} s")
+
+    lines = own_module.read_text(encoding="utf-8").count("\n")
+    print(f"railgun-bench compile: RAILGUN's own module ({lines} lines of LLVM text, best of {args.runs})")
+    asm = WORK / "own.s"
+    rows = (
+        ("RAILGUN (V4-built)", [str(railgun), str(own_module)]),
+        ("RAILGUN (self-built)", [str(self_built), str(own_module)]),
+        ("clang -O0 -c", [clang, "-w", "-O0", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own0.o")]),
+        ("clang -O2 -c", [clang, "-w", "-O2", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own2.o")]),
+    )
+    for name, command in rows:
+        ms, out = best_of(command, args.runs)
+        if name.startswith("RAILGUN"):
+            asm.write_text(out, encoding="utf-8")
+        print(f"  {name:<28} {ms:7.0f} ms")
+    ms, _ = best_of([clang, "-c", "-x", "assembler", str(asm), "-o", str(WORK / "own-rg.o")], args.runs)
+    print(f"  {'system as on RAILGUN output':<28} {ms:7.0f} ms")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except RuntimeError as exc:
+        print(f"railgun-bench FAILED {exc}", file=sys.stderr)
+        sys.exit(1)
