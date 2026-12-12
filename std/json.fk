@@ -52,7 +52,6 @@ pilot mut json_edges = 0
 pilot mut json_edge_keys = 0
 
 -- Parser state
-pilot mut json_src = ""
 pilot mut json_pos = 0
 pilot mut json_len = 0
 pilot mut json_depth = 0
@@ -91,7 +90,6 @@ task json_reset() -> void {
     json_cap = 0
     json_edges = 0
     json_edge_keys = 0
-    json_src = ""
     json_count = 0
     json_inited = 0
 }
@@ -350,28 +348,37 @@ task json_obj_set(object: int, key: word, child: int) -> void {
 -- Records "expected 'ch' got 'x'" (or "... but the input ended"). Like the
 -- legacy parser, the error position is just past the offending byte.
 -- Source offsets are BYTE offsets on every compiler (V3.5 words index
--- bytes, V4 words index scalars), so the parser reads json_src through
--- byte_length, byte_at and ByteBuffer slices, never length or substring.
-task json_src_matches(pos: int, literal: word) -> bool {
+-- bytes, V4 words index scalars), so the parser reads its source through
+-- byte_length and its ByteBuffer, never length or substring. The helpers
+-- take that buffer (a handle, so no copy of the source) and leave its read
+-- position where they found it.
+task json_src_matches(buf: ByteBuffer, pos: int, literal: word) -> bool {
     pilot n = literal.byte_length()
     if pos < 0 or pos + n > json_len { give back false }
+    pilot saved_at = buf.position()
+    buf.seek(pos)
+    pilot mut same = true
     pilot mut i = 0
     repeat n times {
-        if json_src.byte_at(pos + i) != literal.byte_at(i) { give back false }
+        if buf.read_byte() != literal.byte_at(i) { same = false }
         i += 1
     }
-    give back true
+    buf.seek(saved_at)
+    give back same
 }
 
 -- The character starting at byte `pos` for diagnostics ("" past the end;
 -- a stray continuation byte reads as U+FFFD).
-task json_src_char(pos: int) -> word {
+task json_src_char(buf: ByteBuffer, pos: int) -> word {
     if pos < 0 or pos >= json_len { give back "" }
-    pilot lead = json_src.byte_at(pos)
-    if lead < 128 { give back char_to_word(lead) }
+    pilot saved_at = buf.position()
+    buf.seek(pos)
+    pilot lead = buf.read_byte()
     pilot mut extra = 0
     pilot mut code = 65533
-    if lead >= 192 and lead < 224 {
+    if lead < 128 {
+        code = lead
+    } else if lead >= 192 and lead < 224 {
         extra = 1
         code = lead - 192
     } else if lead >= 224 and lead < 240 {
@@ -381,17 +388,19 @@ task json_src_char(pos: int) -> word {
         extra = 3
         code = lead - 240
     }
-    if pos + extra >= json_len { give back char_to_word(65533) }
-    pilot mut i = 1
-    repeat extra times {
-        code = code * 64 + (json_src.byte_at(pos + i) - 128)
-        i += 1
+    if pos + extra >= json_len {
+        buf.seek(saved_at)
+        give back char_to_word(65533)
     }
+    repeat extra times {
+        code = code * 64 + (buf.read_byte() - 128)
+    }
+    buf.seek(saved_at)
     give back char_to_word(code)
 }
 
-task json_fail_expected(ch: word, pos: int) -> void {
-    pilot c = json_src_char(pos)
+task json_fail_expected(buf: ByteBuffer, ch: word, pos: int) -> void {
+    pilot c = json_src_char(buf, pos)
     if c == "" {
         json_pos = pos
         json_fail("expected '" + ch + "' but the input ended")
@@ -410,7 +419,6 @@ task json_parse(source: word) -> int {
     pilot len = json_len
     pilot buf = ByteBuffer::with_capacity(len)
     buf.write_word(source.repeated(1))
-    json_src = source
     json_pos = 0
     json_depth = 0
     json_err = ""
@@ -443,7 +451,7 @@ task json_parse(source: word) -> int {
             if b == 58 {
                 pos += 1
             } else {
-                json_fail_expected(":", pos)
+                json_fail_expected(buf, ":", pos)
                 pos += 1
             }
             mode = 0
@@ -460,7 +468,7 @@ task json_parse(source: word) -> int {
                 pos += 1
                 if is_obj { mode = 1 } else { mode = 0 }
             } else {
-                if b != close { json_fail_expected(close_ch, pos) }
+                if b != close { json_fail_expected(buf, close_ch, pos) }
                 pos += 1
                 -- Pack the children collected since the container opened
                 -- into its exact edge slice, then pop them.
@@ -616,7 +624,7 @@ task json_parse(source: word) -> int {
                 node = json_alloc("s", text)
             }
         } else if mode == 1 {
-            json_fail_expected("\"", pos)
+            json_fail_expected(buf, "\"", pos)
             pos += 1
             stack_keys.push("")
             mode = 2
@@ -640,13 +648,13 @@ task json_parse(source: word) -> int {
             pilot digits = buf.slice(start, pos - start)
             node = json_alloc("n", digits.to_word())
             digits.release()
-        } else if b == 116 and json_src_matches(pos, "true") {
+        } else if b == 116 and json_src_matches(buf, pos, "true") {
             pos += 4
             node = json_alloc("b", "true")
-        } else if b == 102 and json_src_matches(pos, "false") {
+        } else if b == 102 and json_src_matches(buf, pos, "false") {
             pos += 5
             node = json_alloc("b", "false")
-        } else if b == 110 and json_src_matches(pos, "null") {
+        } else if b == 110 and json_src_matches(buf, pos, "null") {
             pos += 4
             node = json_alloc("null", "")
         } else if (b == 91 or b == 123) and depth >= 512 {
@@ -672,7 +680,7 @@ task json_parse(source: word) -> int {
             if b < 0 {
                 json_fail("unexpected end of input")
             } else {
-                json_fail("unexpected '" + json_src_char(pos) + "'")
+                json_fail("unexpected '" + json_src_char(buf, pos) + "'")
             }
             node = 0 - 1
         }
@@ -701,7 +709,6 @@ task json_parse(source: word) -> int {
     }
     buf.release()
     json_pos = pos
-    json_src = ""
     give back root
 }
 
