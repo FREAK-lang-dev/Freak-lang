@@ -58,6 +58,11 @@ task main() {
     say 0 - 1 << 63
     say 0x7FFF_FFFF_FFFF_FFFF
     say ~0x7FFF_FFFF_FFFF_FFFF
+    -- 0x / 0b literals take all 64 bits as int's bit pattern (#466).
+    say 0xFFFF_FFFF_FFFF_FFFF
+    say 0x8000_0000_0000_808A
+    say 0x8000_0000_0000_0000 == ~0x7FFF_FFFF_FFFF_FFFF
+    say 5 - 0xFFFF_FFFF_FFFF_FFFF
     say 0b1111_0000 >> 4 ^ 0b11
     say a > b >> 1
     say a & low_nibble

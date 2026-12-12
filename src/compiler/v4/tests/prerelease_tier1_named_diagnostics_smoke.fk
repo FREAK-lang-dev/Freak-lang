@@ -12,7 +12,7 @@ task v4_tier1_named_source(mode: word) -> word {
     if mode == "hex" { body = "pilot n = 0xFF\n give back n\n" }
     if mode == "binary" { body = "pilot n = 0b101\n give back n\n" }
     if mode == "hex-digits" { body = "pilot n = 0xFG\n give back n\n" }
-    if mode == "hex-range" { body = "pilot n = 0x8000_0000_0000_0000\n give back n\n" }
+    if mode == "hex-range" { body = "pilot n = 0x1_0000_0000_0000_0000\n give back n\n" }
     if mode == "octal" { body = "pilot n = 0o17\n give back n\n" }
     if mode == "glued" { body = "pilot n = 12abc\n give back n\n" }
     if mode == "unknown-name" { body = "give back nope\n" }
@@ -26,7 +26,7 @@ task v4_tier1_named_source(mode: word) -> word {
 
 task v4_tier1_named_expected(mode: word) -> word {
     if mode == "hex-digits" { give back "malformed number literal: 0xFG" }
-    if mode == "hex-range" { give back "int literal out of range: 0x8000_0000_0000_0000" }
+    if mode == "hex-range" { give back "int literal out of range: 0x1_0000_0000_0000_0000" }
     if mode == "octal" { give back "octal literals are not part of FREAK: 0o17" }
     if mode == "glued" { give back "malformed number literal: 12abc" }
     if mode == "unknown-name" { give back "unknown name: nope" }
@@ -74,7 +74,7 @@ task v4_tier1_named_run() -> void {
         pilot diag = v4_lex_diag(stream, 0)
         v4_tier1_named_assert(v4_diag_message(diag) == expected, "lex message " + mode + ": " + v4_diag_message(diag))
         pilot literal = "0xFG"
-        if mode == "hex-range" { literal = "0x8000_0000_0000_0000" }
+        if mode == "hex-range" { literal = "0x1_0000_0000_0000_0000" }
         if mode == "octal" { literal = "0o17" }
         if mode == "glued" { literal = "12abc" }
         v4_tier1_named_assert(v4_tier1_named_span_text(source, diag) == literal, "lex span is exactly the literal " + mode)

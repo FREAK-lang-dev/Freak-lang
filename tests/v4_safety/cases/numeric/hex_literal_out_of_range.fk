@@ -1,11 +1,13 @@
--- 0x / 0b literals must fit in int (largest 0x7FFF_FFFF_FFFF_FFFF).
+-- 0x / 0b literals hold at most 64 bits (0x8000_0000_0000_0000 is the
+-- smallest int, 0xFFFF_FFFF_FFFF_FFFF is -1).
 -- expect: reject lex
--- error: int literal out of range: 0x8000_0000_0000_0000
--- at: 9:15
+-- error: int literal out of range: 0x1_0000_0000_0000_0000
+-- at: 11:15
 -- bible: 1.16
 
 task main() -> int {
     pilot ok = 0x7FFF_FFFF_FFFF_FFFF
-    pilot a = 0x8000_0000_0000_0000
+    pilot top = 0xFFFF_FFFF_FFFF_FFFF
+    pilot a = 0x1_0000_0000_0000_0000
     give back 0
 }

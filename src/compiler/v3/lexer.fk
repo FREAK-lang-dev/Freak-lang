@@ -144,18 +144,28 @@ task lex_digit_value(c: word) -> int {
 }
 
 -- 0x / 0b integer literals (underscores allowed between digits). The token
--- carries the decimal spelling, so nothing after the lexer changes.
+-- carries the decimal spelling, so nothing after the lexer reads a radix.
+-- Up to 64 bits are accepted as int's two's-complement bit pattern (#466,
+-- bible 1.16): 0xFFFF_FFFF_FFFF_FFFF is -1. A literal whose top bit is set
+-- is spelled "-<magnitude>", and the parser reads it as a negated literal,
+-- so 0x8000_0000_0000_0000 lowers exactly like -9223372036854775808.
 task lex_radix_number() -> void {
     pilot start = lex_pos
     pilot mark = lex_byte_at(1)
     pilot radix = 16
-    if mark == 98 or mark == 66 { radix = 2 }
+    pilot digit_bits = 4
+    if mark == 98 or mark == 66 {
+        radix = 2
+        digit_bits = 1
+    }
     lex_advance_byte()
     lex_advance_byte()
-    pilot limit = 9223372036854775807
+    -- value holds every significant digit after the first; the first one is
+    -- kept apart so the top bit never has to pass through a checked add.
+    pilot lead = 0 - 1
     pilot value = 0
+    pilot rest_digits = 0
     pilot digits = 0
-    pilot too_big = false
     pilot bad = false
     pilot fin = false
     repeat until fin {
@@ -166,9 +176,12 @@ task lex_radix_number() -> void {
         } else if d >= 0 and d < radix {
             lex_advance_byte()
             digits += 1
-            if not too_big {
-                if value > (limit - d) / radix { too_big = true }
-                else { value = value * radix + d }
+            if lead < 0 {
+                if d > 0 { lead = d }
+            } else {
+                rest_digits += 1
+                -- Past 64 bits the digits only matter for the diagnostic.
+                if rest_digits * digit_bits < 64 { value = value * radix + d }
             }
         } else if is_alnum_byte(b) {
             bad = true
@@ -177,12 +190,43 @@ task lex_radix_number() -> void {
             fin = true
         }
     }
-    push_token(TOK_NUM, word_from_int(value))
+    -- Bits used: the rest digits plus the lead digit's own width.
+    pilot lead_bits = 0
+    if lead >= 1 { lead_bits = 1 }
+    if lead >= 2 { lead_bits = 2 }
+    if lead >= 4 { lead_bits = 3 }
+    if lead >= 8 { lead_bits = 4 }
+    pilot bits = rest_digits * digit_bits + lead_bits
+    pilot spelled_value = "0"
+    if lead > 0 and bits < 64 {
+        pilot scale = 1
+        repeat rest_digits times { scale = scale * radix }
+        spelled_value = word_from_int(lead * scale + value)
+    }
+    if lead > 0 and bits == 64 {
+        -- Top bit set: the pattern is negative. lead - 2^lead_bits is the
+        -- lead digit's signed weight (-8..-1 for hex, -1 for binary), and
+        -- weight * radix^rest_digits + value is the pattern. radix^rest_digits
+        -- is 2^60 or 2^63, so it is built as half * 2 to stay inside int.
+        pilot top = 1
+        repeat lead_bits times { top = top * 2 }
+        pilot weight = lead - top
+        pilot half = radix / 2
+        repeat rest_digits - 1 times { half = half * radix }
+        pilot pattern = weight * half * 2 + value
+        if pattern == (0 - 4611686018427387904) - 4611686018427387904 {
+            -- 2^63 is not an int, so the minimum's magnitude is spelled out.
+            spelled_value = "-9223372036854775808"
+        } else {
+            spelled_value = "-" + word_from_int(0 - pattern)
+        }
+    }
+    push_token(TOK_NUM, spelled_value)
     pilot problem = ""
     if digits == 0 or bad {
         problem = "a 0x literal uses digits 0-9 and a-f; a 0b literal uses 0 and 1"
-    } else if too_big {
-        problem = "the largest int literal is 0x7FFF_FFFF_FFFF_FFFF; write larger bit patterns with ~ or <<"
+    } else if bits > 64 {
+        problem = "a 0x or 0b literal holds at most 64 bits (largest 0xFFFF_FFFF_FFFF_FFFF, which is -1)"
     }
     if problem != "" {
         pilot spelling = lex_source.substring(start, lex_pos - start)
