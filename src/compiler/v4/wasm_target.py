@@ -160,12 +160,20 @@ def link_command(clang: str, module_object: Path, objects: list[Path], output: P
             "-o", str(output)]
 
 
-def link(clang: str, llvm_path: Path, output: Path, cache_root: Path) -> None:
-    """Compile a V4 module and link it with the wasm runtime into output."""
+def link(clang: str, llvm_path: Path, output: Path, cache_root: Path, driver: Path | None = None) -> None:
+    """Compile a V4 module and link it with the wasm runtime into output.
+
+    The module goes through Clang (-Oz) by default. With driver (the LLVM
+    bridge's freak_lb_text_driver, build_llvm_bridge.build_text_driver) it is
+    parsed, optimised at Oz and emitted in process by the pinned LLVM
+    instead; linking is wasm-ld either way."""
     objects = runtime_objects(clang, cache_root)
     module_object = llvm_path.with_suffix(".o")
-    _run([clang, f"--target={TRIPLE}", "-Oz", "-w", "-c", str(llvm_path), "-o", str(module_object)],
-         "wasm module compile")
+    if driver is None:
+        _run([clang, f"--target={TRIPLE}", "-Oz", "-w", "-c", str(llvm_path), "-o", str(module_object)],
+             "wasm module compile")
+    else:
+        _run([str(driver), str(llvm_path), TRIPLE, "z", str(module_object)], "wasm module compile (in process)")
     _run(link_command(clang, module_object, objects, output), "wasm link")
 
 
