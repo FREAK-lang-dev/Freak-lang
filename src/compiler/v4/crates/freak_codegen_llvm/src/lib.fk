@@ -6404,6 +6404,7 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
     if seen == "|" { give back "" }
     pilot out = v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_compare", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_trim", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_replace", "i64, i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_repeated", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_to_upper", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_sqrt", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_pow", "double, double")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_sin", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_cos", "double")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_tan", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_floor", "double")
