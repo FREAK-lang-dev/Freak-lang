@@ -2946,6 +2946,41 @@ task rg_init() -> void {
     rg_symbols = rg_map_new(256)
 }
 
+-- Pass 1 over rg_lines: named types and the module's symbols (1 defined
+-- function, 2 data, 3 external).
+task rg_scan_module() -> void {
+    pilot i = 0
+    repeat until i >= array_len(rg_lines) or rg_failed {
+        pilot text = rg_line_text(i)
+        if text.starts_with("%") and text.contains(" = type ") {
+            rg_tokenize(text)
+            pilot named = rg_named_type(rg_advance())
+            rg_expect(k_eq)
+            rg_expect(k_type)
+            pilot body = rg_parse_type()
+            rg_iset(rg_ty_elem, named, body)
+        } else if text.starts_with("define ") or text.starts_with("declare ") {
+            rg_tokenize(text)
+            pilot defining = rg_at(k_define)
+            repeat until rg_peek_kind() == rg_tk_global or rg_pos >= rg_tk_count { rg_pos += 1 }
+            pilot nm = rg_peek()
+            if defining {
+                rg_map_put(rg_symbols, nm, 1)
+            } else if rg_map_get(rg_symbols, nm) < 0 {
+                rg_map_put(rg_symbols, nm, 3)
+            }
+        } else if text.starts_with("@") {
+            pilot nm = rg_global_name(text)
+            if rg_global_is_external(text) {
+                rg_map_put(rg_symbols, nm, 3)
+            } else {
+                rg_map_put(rg_symbols, nm, 2)
+            }
+        }
+        i += 1
+    }
+}
+
 -- railgun --rgir <file.rgir> --print       the module back, as parsed
 -- railgun --rgir <file.rgir> --verify      CONDENSER's verifier only
 -- railgun --rgir <file.rgir> -o <file.o>   SLAMFIRE + MUZZLE object
@@ -3019,9 +3054,66 @@ task rg_rgir_main() -> int {
     give back 0
 }
 
+-- railgun --import <module.ll>              the module as rgir text
+-- railgun --import <module.ll> -o <file.o>   through rgir and SLAMFIRE
+task rg_import_main() -> int {
+    pilot path = process::arg(2)
+    pilot mode = 0
+    if process::arg(3) == "" { mode = 1 }
+    if process::arg(3) == "-o" and process::arg(4) != "" { mode = 2 }
+    if path == "" or mode == 0 {
+        say "RAILGUN-FAIL usage: railgun --import <module.ll> [-o <file.o>]"
+        give back 2
+    }
+    pilot source = ""
+    pilot readable = false
+    pilot read = fs::read_checked(path)
+    check result read {
+        ok(text) -> {
+            source = text
+            readable = true
+        }
+        err(reason) -> {
+            say "RAILGUN-FAIL cannot read " + path + ": " + reason
+        }
+    }
+    if not readable { give back 1 }
+    rg_lines = rg_split_lines(rg_ascii_module(source))
+    ri_init()
+    ii_module()
+    if rg_failed {
+        say "RAILGUN-FAIL " + rg_error
+        give back 1
+    }
+    rg_mz_init()
+    rg_obj = true
+    rg_out_q = array_new()
+    pilot text_buf = ByteBuffer::new()
+    pilot data_buf = ByteBuffer::new()
+    pilot rodata_buf = ByteBuffer::new()
+    pilot relro_buf = ByteBuffer::new()
+    pilot reloc_buf = ByteBuffer::new()
+    ri_module(ii_out, mode, text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
+    if mode == 2 and not rg_failed {
+        rg_mz_line("    .section .note.GNU-stack,\"\",@progbits", text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
+        rg_mz_write(process::arg(4), text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
+    }
+    text_buf.release()
+    data_buf.release()
+    rodata_buf.release()
+    relro_buf.release()
+    reloc_buf.release()
+    if rg_failed {
+        say "RAILGUN-FAIL " + rg_error
+        give back 1
+    }
+    give back 0
+}
+
 task main() -> int {
     rg_init()
     if process::arg(1) == "--rgir" { give back rg_rgir_main() }
+    if process::arg(1) == "--import" { give back rg_import_main() }
     pilot path = process::arg(1)
     if path == "" {
         say "RAILGUN-FAIL usage: railgun <module.ll> [-o <file.o>]"
@@ -3057,41 +3149,11 @@ task main() -> int {
     }
     if not readable { give back 1 }
     rg_lines = rg_split_lines(rg_ascii_module(source))
-    -- Pass 1: named types and symbols.
-    pilot i = 0
-    repeat until i >= array_len(rg_lines) or rg_failed {
-        pilot text = rg_line_text(i)
-        if text.starts_with("%") and text.contains(" = type ") {
-            rg_tokenize(text)
-            pilot named = rg_named_type(rg_advance())
-            rg_expect(k_eq)
-            rg_expect(k_type)
-            pilot body = rg_parse_type()
-            rg_iset(rg_ty_elem, named, body)
-        } else if text.starts_with("define ") or text.starts_with("declare ") {
-            rg_tokenize(text)
-            pilot defining = rg_at(k_define)
-            repeat until rg_peek_kind() == rg_tk_global or rg_pos >= rg_tk_count { rg_pos += 1 }
-            pilot nm = rg_peek()
-            if defining {
-                rg_map_put(rg_symbols, nm, 1)
-            } else if rg_map_get(rg_symbols, nm) < 0 {
-                rg_map_put(rg_symbols, nm, 3)
-            }
-        } else if text.starts_with("@") {
-            pilot nm = rg_global_name(text)
-            if rg_global_is_external(text) {
-                rg_map_put(rg_symbols, nm, 3)
-            } else {
-                rg_map_put(rg_symbols, nm, 2)
-            }
-        }
-        i += 1
-    }
+    rg_scan_module()
     rg_out("    .intel_syntax noprefix")
     rg_out("    .file \"railgun\"")
     -- Pass 2: functions, then data.
-    i = 0
+    pilot i = 0
     repeat until i >= array_len(rg_lines) or rg_failed {
         pilot text = rg_line_text(i)
         if text.starts_with("define ") {
