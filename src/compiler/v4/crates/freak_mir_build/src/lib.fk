@@ -14238,7 +14238,7 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
     }
     if kind == "" {
         if v4_ty_system_builtin_unsupported(v4_mir_ty_id(mir), root, name) {
-            v4_mir_add_type_error(mir, span, "V3.5 system builtin is not native in V4 yet", name + " has no V4 contract yet; see the std section of the V4 README for the V3.5 builtins V4 lowers")
+            v4_mir_add_type_error(mir, span, "V3.5 system builtin is not native in V4 yet", name + " has no V4 contract yet; see the std section of src/compiler/v4/docs/COMPILER-PIPELINE.md for the V3.5 builtins V4 lowers")
         }
         give back -1
     }

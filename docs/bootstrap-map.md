@@ -6,7 +6,8 @@ owner READMEs:
 - V3 (shipping self-hosted compiler): [`src/compiler/v3/README.md`](../src/compiler/v3/README.md)
   — architecture, ordered-source reconstruction, preservation boundary.
 - V4 Maverick / 00-Unit: [`src/compiler/v4/README.md`](../src/compiler/v4/README.md)
-  — bootstrap completion marker, post-bootstrap sequencing, crate ownership.
+  — the map; [`docs/ARCHITECTURE.md`](../src/compiler/v4/docs/ARCHITECTURE.md) holds the
+  bootstrap completion marker, post-bootstrap sequencing and crate ownership.
 
 If this addendum ever disagrees with either README, the README wins.
 
@@ -32,7 +33,7 @@ promoted feature rather than treating those two commands as blanket evidence:
   (`lex → parse → HIR → TY → MIR → editor/snapshot/LSP → smokes`).
 - **B — Meiya borrow gate.** Ownership, loans, lifetimes, drops, captures,
   and shared ownership close out; the current partial-contract checkpoint in
-  the V4 README promotes to a complete gate.
+  the V4 Meiya doc (`src/compiler/v4/docs/MEIYA.md`) promotes to a complete gate.
 - **C — FFI and systems boundary.** ABI, layout, raw-pointer, and LLVM
   carriage settle on top of stable TY/MIR contracts.
 - **D — Concurrency.** `xm3`, `sortie`, `formation`, `briefing room`, and
