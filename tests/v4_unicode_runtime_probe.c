@@ -34,6 +34,8 @@ static int v4_unicode_failure(const char *mode) {
     if (!strcmp(mode, "consumed")) (void)freak_v4_word_to_lower(0);
     else if (!strcmp(mode, "foreign")) (void)freak_v4_word_to_lower((int64_t)(uintptr_t)"ASCII");
     else if (!strcmp(mode, "foreign-invalid-pointer")) (void)freak_v4_word_to_lower(1);
+    else if (!strcmp(mode, "upper-consumed")) (void)freak_v4_word_to_upper(0);
+    else if (!strcmp(mode, "upper-foreign")) (void)freak_v4_word_to_upper((int64_t)(uintptr_t)"ASCII");
     else if (!strcmp(mode, "size-overflow")) (void)freak_v4_unicode_append_size((size_t)INT64_MAX, 1);
     else if (!strcmp(mode, "size-max")) (void)freak_v4_unicode_append_size(SIZE_MAX, 1);
     else {
@@ -47,6 +49,15 @@ static int v4_unicode_failure(const char *mode) {
         } else if (!strcmp(mode, "mutated-utf8")) {
             ((unsigned char *)(uintptr_t)value)[0] = 0xff;
             (void)freak_v4_word_to_lower(value);
+        } else if (!strcmp(mode, "upper-stale")) {
+            freak_v4_word_drop(value);
+            (void)freak_v4_word_to_upper(value);
+        } else if (!strcmp(mode, "upper-allocation")) {
+            v4_unicode_allocation_failure = 1;
+            (void)freak_v4_word_to_upper(value);
+        } else if (!strcmp(mode, "upper-mutated-utf8")) {
+            ((unsigned char *)(uintptr_t)value)[0] = 0xff;
+            (void)freak_v4_word_to_upper(value);
         } else return 98;
     }
     return 99;
@@ -108,6 +119,17 @@ static void v4_unicode_storage(void) {
     }
     free(large);
     assert(freak_llvm_owned_count == 0 && freak_c_owned_word_count == 0);
+    static const unsigned char mixed[] = {'a', 0, 0xc3,0x9f, 0xce,0x90};
+    static const unsigned char raised[] = {'A', 0, 'S', 'S', 0xce,0x99, 0xcc,0x88, 0xcc,0x81};
+    input = v4_unicode_owner(mixed, sizeof(mixed));
+    int64_t upper = freak_v4_word_to_upper(input);
+    assert(upper != input && freak_llvm_owned_count == 2);
+    v4_unicode_owner_bytes(input, mixed, sizeof(mixed));
+    freak_v4_word_drop(input);
+    v4_unicode_owner_bytes(upper, raised, sizeof(raised));
+    assert(freak_v4_word_length(upper) == 7);
+    freak_v4_word_drop(upper);
+    assert(freak_llvm_owned_count == 0 && freak_c_owned_word_count == 0);
     puts("v4-unicode-storage=ok");
 }
 
@@ -118,7 +140,7 @@ static unsigned v4_unicode_hex(char value) {
     return 0;
 }
 
-static void v4_unicode_batch(void) {
+static void v4_unicode_batch(int64_t (*convert)(int64_t)) {
     char line[131072];
     unsigned char bytes[65536];
     while (fgets(line, sizeof(line), stdin)) {
@@ -131,7 +153,7 @@ static void v4_unicode_batch(void) {
         }
         assert(freak_llvm_owned_count == 0 && freak_c_owned_word_count == 0);
         int64_t input = v4_unicode_owner(bytes, length / 2);
-        int64_t result = freak_v4_word_to_lower(input);
+        int64_t result = convert(input);
         assert(result != input && freak_llvm_owned_count == 2);
         v4_unicode_owner_bytes(input, bytes, length / 2);
         freak_v4_word_drop(input);
@@ -151,7 +173,11 @@ int main(int argc, char **argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     if (argc > 1 && !strcmp(argv[1], "--batch")) {
-        v4_unicode_batch();
+        v4_unicode_batch(freak_v4_word_to_lower);
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "--upper-batch")) {
+        v4_unicode_batch(freak_v4_word_to_upper);
         return 0;
     }
     if (argc > 1) return v4_unicode_failure(argv[1]);
