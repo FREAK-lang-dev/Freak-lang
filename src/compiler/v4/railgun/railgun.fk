@@ -3290,6 +3290,7 @@ task main() -> int {
     if not readable { give back 1 }
     rg_lines = rg_split_lines(rg_ascii_module(source))
     rg_scan_module()
+    rg_mz_coff = rg_win64
     rg_out("    .intel_syntax noprefix")
     rg_out("    .file \"railgun\"")
     -- Pass 2: functions, then data.

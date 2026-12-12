@@ -85,6 +85,24 @@ pilot rg_mz_ogot: [int; 4] = [0; 4]
 pilot rg_mz_oimm: [int; 4] = [0; 4]
 pilot rg_mz_osym = 0
 
+-- COFF (Win64 modules): the object is COFF, and each function's SEH
+-- directives become its UNWIND_INFO in .xdata and its RUNTIME_FUNCTION in
+-- .pdata. Unwind codes of the open function are held until its
+-- .seh_endproc, when branch relaxation has fixed their code offsets.
+pilot rg_mz_coff: bool = false
+pilot rg_mz_xdata = 0
+pilot rg_mz_pd_start = 0
+pilot rg_mz_pd_end = 0
+pilot rg_mz_pd_x = 0
+pilot rg_mz_uw_pos = 0
+pilot rg_mz_uw_br = 0
+pilot rg_mz_uw_op = 0
+pilot rg_mz_uw_info = 0
+pilot rg_mz_uw_size = 0
+pilot rg_mz_uw_end_pos = 0
+pilot rg_mz_uw_end_br = 0
+pilot rg_mz_uw_frame = 0
+
 task rg_mz_init() -> void {
     rg_mz_syms = rg_map_new(1024)
     rg_mz_sym_name = array_new()
@@ -106,7 +124,7 @@ task rg_mz_init() -> void {
     rg_mz_reg_class("rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15", 4)
     rg_mz_reg_class("xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15", 5)
     rg_mz_mnems = rg_map_new(256)
-    pilot names = "push leave ret ud2 nop cqo rep call jmp jz mov movabs add or and sub xor cmp test imul mul div idiv neg shl shr sar lea movzx movsx movsxd cmove btc movq movd addsd subsd mulsd divsd addss subss mulss divss ucomisd ucomiss cvtsi2sd cvtsi2ss cvttsd2si cvttss2si cvtsd2ss cvtss2sd seto setno setb setae sete setne setbe seta sets setns setp setnp setl setge setle setg"
+    pilot names = "push leave ret ud2 nop cqo rep call jmp jz mov movabs add or and sub xor cmp test imul mul div idiv neg shl shr sar lea movzx movsx movsxd cmove btc movq movd addsd subsd mulsd divsd addss subss mulss divss ucomisd ucomiss cvtsi2sd cvtsi2ss cvttsd2si cvttss2si cvtsd2ss cvtss2sd seto setno setb setae sete setne setbe seta sets setns setp setnp setl setge setle setg pop jnz"
     pilot n = names.bytes()
     pilot a = 0
     pilot id = 1
@@ -131,6 +149,15 @@ task rg_mz_init() -> void {
     rg_mz_fx_add = rg_inew()
     rg_mz_fn_labels = rg_map_new(64)
     rg_mz_cache = rg_map_new(4096)
+    rg_mz_xdata = rg_inew()
+    rg_mz_pd_start = rg_inew()
+    rg_mz_pd_end = rg_inew()
+    rg_mz_pd_x = rg_inew()
+    rg_mz_uw_pos = rg_inew()
+    rg_mz_uw_br = rg_inew()
+    rg_mz_uw_op = rg_inew()
+    rg_mz_uw_info = rg_inew()
+    rg_mz_uw_size = rg_inew()
 }
 
 task rg_mz_reg_class(names: word, class: int) -> void {
@@ -195,6 +222,8 @@ pilot mz_cvtss2sd = 51
 -- seto .. setg are 52 .. 67: condition code = id - 52.
 pilot mz_seto = 52
 pilot mz_setg = 67
+pilot mz_pop = 68
+pilot mz_jnz = 69
 
 -- ---- symbols ----
 
@@ -632,6 +661,10 @@ task rg_mz_encode(id: int, text: word) -> void {
         pilot num = rg_mz_oreg[0]
         if num >= 8 { rg_mz_put(65) }
         rg_mz_put(80 + num % 8)
+    } else if id == mz_pop {
+        pilot num = rg_mz_oreg[0]
+        if num >= 8 { rg_mz_put(65) }
+        rg_mz_put(88 + num % 8)
     } else if id == mz_leave {
         rg_mz_put(201)
     } else if id == mz_ret {
@@ -667,6 +700,8 @@ task rg_mz_encode(id: int, text: word) -> void {
         rg_mz_branch(0 - 1, array_get(rg_mz_osym, 0))
     } else if id == mz_jz {
         rg_mz_branch(4, array_get(rg_mz_osym, 0))
+    } else if id == mz_jnz {
+        rg_mz_branch(5, array_get(rg_mz_osym, 0))
     } else if id == mz_mov {
         rg_mz_mov()
     } else if id == mz_movabs {
@@ -827,6 +862,14 @@ task rg_mz_fn_begin(name: word) -> void {
     rg_iclear(rg_mz_fx_add)
     rg_map_drop(rg_mz_fn_labels)
     rg_mz_fn_labels = rg_map_new(64)
+    rg_iclear(rg_mz_uw_pos)
+    rg_iclear(rg_mz_uw_br)
+    rg_iclear(rg_mz_uw_op)
+    rg_iclear(rg_mz_uw_info)
+    rg_iclear(rg_mz_uw_size)
+    rg_mz_uw_end_pos = 0 - 1
+    rg_mz_uw_end_br = 0
+    rg_mz_uw_frame = 0
 }
 
 task rg_mz_fn_label(name: word) -> void {
@@ -921,6 +964,7 @@ task rg_mz_fn_end(text: ByteBuffer, relocs: ByteBuffer) -> void {
         rg_mz_reloc_record(relocs, rg_mz_text, off, rg_iget(rg_mz_fx_type, f), rg_iget(rg_mz_fx_sym, f), rg_iget(rg_mz_fx_add, f))
         f += 1
     }
+    if rg_mz_coff { rg_mz_unwind_info(base, total, pre) }
     rg_irelease(pre)
     rg_mz_fn_open = false
     rg_mz_sec_size[rg_mz_text] = text.length()
@@ -1192,6 +1236,8 @@ task rg_mz_line(line: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuff
             rg_mz_sec = rg_mz_rodata
         } else if arg.starts_with(".data.rel.ro") {
             rg_mz_sec = rg_mz_relro
+        } else if arg.starts_with(".rdata") {
+            rg_mz_sec = rg_mz_rodata
         } else if arg.starts_with(".note.GNU-stack") {
             rg_mz_sec = rg_mz_note
         } else {
@@ -1255,6 +1301,8 @@ task rg_mz_line(line: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuff
     } else if dir == ".float" {
         rg_mz_float_bits(arg, false)
         rg_mz_data_le(data, rodata, relro, rg_mz_lo, 4)
+    } else if dir.starts_with(".seh_") {
+        rg_mz_seh(dir, arg, text, relocs)
     } else if dir == ".intel_syntax" or dir == ".file" {
         pilot nothing = 0
     } else {
@@ -1380,6 +1428,7 @@ task rg_mz_sym_entry(out: ByteBuffer, name: int, info: int, shndx: int, value: i
 
 -- Write the object: header, section contents, section headers at the end.
 task rg_mz_write(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> bool {
+    if rg_mz_coff { give back rg_mz_write_coff(path, text, data, rodata, relocs) }
     if rg_mz_fn_open {
         rg_fail("MUZZLE: the last function has no .size")
         give back false
@@ -1647,4 +1696,510 @@ task rg_mz_jump(cc: int, lab: int) -> void {
     rg_ipush(rg_mz_br_cc, cc)
     rg_ipush(rg_mz_br_lab, lab)
     rg_ipush(rg_mz_br_size, 2)
+}
+
+-- ---- Win64 unwind data ----
+
+-- UNWIND_CODE operations (winnt.h UWOP_*).
+pilot rg_mz_uwop_push = 0
+pilot rg_mz_uwop_alloc_large = 1
+pilot rg_mz_uwop_alloc_small = 2
+pilot rg_mz_uwop_set_fpreg = 3
+
+task rg_mz_unwind(op: int, info: int, size: int) -> void {
+    if not rg_mz_fn_open {
+        rg_fail("MUZZLE: unwind directive outside a function")
+        give back
+    }
+    rg_ipush(rg_mz_uw_pos, rg_ilen(rg_mz_fn_bytes))
+    rg_ipush(rg_mz_uw_br, rg_ilen(rg_mz_br_pos))
+    rg_ipush(rg_mz_uw_op, op)
+    rg_ipush(rg_mz_uw_info, info)
+    rg_ipush(rg_mz_uw_size, size)
+}
+
+task rg_mz_seh(dir: word, arg: word, text: ByteBuffer, relocs: ByteBuffer) -> void {
+    if not rg_mz_coff {
+        rg_fail("MUZZLE: " + dir + " in an ELF object")
+        give back
+    }
+    if not rg_mz_fn_open {
+        rg_fail("MUZZLE: " + dir + " outside a function")
+        give back
+    }
+    if dir == ".seh_proc" {
+        pilot nothing = 0
+    } else if dir == ".seh_pushreg" {
+        rg_mz_unwind(rg_mz_uwop_push, rg_mz_reg_code(arg) % 16, 0)
+    } else if dir == ".seh_setframe" {
+        pilot reg = rg_mz_reg_code(rg_mz_name_at(arg, 0)) % 16
+        pilot off = word_to_int(arg.slice(rg_mz_end + 1, arg.bytes()).trim())
+        if off % 16 != 0 or off > 240 {
+            rg_fail("MUZZLE: frame register offset " + word_from_int(off))
+            give back
+        }
+        rg_mz_uw_frame = reg + 16 * (off / 16)
+        rg_mz_unwind(rg_mz_uwop_set_fpreg, 0, 0)
+    } else if dir == ".seh_stackalloc" {
+        pilot size = word_to_int(arg)
+        if size % 8 != 0 or size <= 0 {
+            rg_fail("MUZZLE: stack allocation of " + arg)
+        } else if size <= 128 {
+            rg_mz_unwind(rg_mz_uwop_alloc_small, 0, size)
+        } else {
+            rg_mz_unwind(rg_mz_uwop_alloc_large, 0, size)
+        }
+    } else if dir == ".seh_endprologue" {
+        rg_mz_uw_end_pos = rg_ilen(rg_mz_fn_bytes)
+        rg_mz_uw_end_br = rg_ilen(rg_mz_br_pos)
+    } else if dir == ".seh_endproc" {
+        rg_mz_fn_end(text, relocs)
+    } else {
+        rg_fail("MUZZLE: unsupported directive: " + dir)
+    }
+}
+
+task rg_mz_x(b: int) -> void {
+    rg_ipush(rg_mz_xdata, b)
+}
+
+task rg_mz_x_le(v: int, n: int) -> void {
+    pilot x = v
+    pilot i = 0
+    repeat until i >= n {
+        rg_mz_x(x % 256)
+        x = x / 256
+        i += 1
+    }
+}
+
+-- The closed function's UNWIND_INFO (version 1, no handler): codes from
+-- the last directive to the first, an odd slot count padded to even.
+task rg_mz_unwind_info(base: int, total: int, pre: int) -> void {
+    if rg_mz_uw_end_pos < 0 {
+        rg_fail("MUZZLE: function has no .seh_endprologue")
+        give back
+    }
+    pilot prolog = rg_mz_uw_end_pos + rg_iget(pre, rg_mz_uw_end_br)
+    pilot n = rg_ilen(rg_mz_uw_op)
+    pilot slots = 0
+    pilot i = 0
+    repeat until i >= n {
+        pilot op = rg_iget(rg_mz_uw_op, i)
+        if op == rg_mz_uwop_alloc_large and rg_iget(rg_mz_uw_size, i) <= 524280 {
+            slots += 2
+        } else if op == rg_mz_uwop_alloc_large {
+            slots += 3
+        } else {
+            slots += 1
+        }
+        i += 1
+    }
+    if prolog > 255 or slots > 255 {
+        rg_fail("MUZZLE: prologue too long for UNWIND_INFO")
+        give back
+    }
+    pilot at = rg_ilen(rg_mz_xdata)
+    rg_mz_x(1)
+    rg_mz_x(prolog)
+    rg_mz_x(slots)
+    rg_mz_x(rg_mz_uw_frame)
+    i = n - 1
+    repeat until i < 0 {
+        pilot off = rg_iget(rg_mz_uw_pos, i) + rg_iget(pre, rg_iget(rg_mz_uw_br, i))
+        pilot op = rg_iget(rg_mz_uw_op, i)
+        pilot size = rg_iget(rg_mz_uw_size, i)
+        rg_mz_x(off)
+        if op == rg_mz_uwop_alloc_large and size <= 524280 {
+            rg_mz_x(op)
+            rg_mz_x_le(size / 8, 2)
+        } else if op == rg_mz_uwop_alloc_large {
+            rg_mz_x(op + 16)
+            rg_mz_x_le(size, 4)
+        } else if op == rg_mz_uwop_alloc_small {
+            rg_mz_x(op + 16 * ((size - 8) / 8))
+        } else {
+            rg_mz_x(op + 16 * rg_iget(rg_mz_uw_info, i))
+        }
+        i -= 1
+    }
+    if slots % 2 == 1 {
+        rg_mz_x(0)
+        rg_mz_x(0)
+    }
+    rg_ipush(rg_mz_pd_start, base)
+    rg_ipush(rg_mz_pd_end, base + total)
+    rg_ipush(rg_mz_pd_x, at)
+}
+
+-- ---- the COFF file ----
+
+-- Section numbers: .text 1, .data 2, .bss 3, .rdata 4, .xdata 5, .pdata 6.
+-- Each has a static section symbol (with its aux record) at symbol index
+-- 2 * (number - 1); the module's own symbols follow from index 12.
+pilot rg_mz_coff_nsec = 6
+
+task rg_mz_coff_num(sec: int) -> int {
+    if sec == rg_mz_text { give back 1 }
+    if sec == rg_mz_data { give back 2 }
+    if sec == rg_mz_bss { give back 3 }
+    if sec == rg_mz_rodata { give back 4 }
+    rg_fail("MUZZLE: section " + word_from_int(sec) + " has no COFF counterpart")
+    give back 0
+}
+
+-- IMAGE_SCN_ALIGN_*: log2(align) + 1 in bits 20..23.
+task rg_mz_coff_align(align: int, least: int) -> int {
+    pilot a = align
+    if a < least { a = least }
+    pilot bits = 1
+    pilot unit = 1
+    repeat until unit >= a {
+        unit = unit * 2
+        bits += 1
+    }
+    give back bits * 1048576
+}
+
+task rg_mz_coff_name(out: ByteBuffer, strtab: ByteBuffer, name: word) -> void {
+    pilot n = name.bytes()
+    if n <= 8 {
+        out.write_word(name)
+        pilot i = n
+        repeat until i >= 8 {
+            out.write_byte(0)
+            i += 1
+        }
+    } else {
+        rg_mz_buf_le(out, 0, 4)
+        rg_mz_buf_le(out, strtab.length() + 4, 4)
+        strtab.write_word(name)
+        strtab.write_byte(0)
+    }
+}
+
+task rg_mz_coff_sym(out: ByteBuffer, strtab: ByteBuffer, name: word, value: int, sec: int, cls: int, naux: int) -> void {
+    rg_mz_coff_name(out, strtab, name)
+    rg_mz_buf_le(out, value, 4)
+    rg_mz_buf_le(out, sec, 2)
+    rg_mz_buf_le(out, 0, 2)
+    out.write_byte(cls)
+    out.write_byte(naux)
+}
+
+-- Section contents with the relocations' in-place addends written in
+-- (COFF keeps them in the field; offsets come in increasing order).
+task rg_mz_coff_copy(from: ByteBuffer, to: ByteBuffer, poff: int, pval: int, pwidth: int) -> void {
+    from.seek(0)
+    pilot n = from.length()
+    pilot p = 0
+    pilot np = rg_ilen(poff)
+    pilot i = 0
+    repeat until i >= n {
+        if p < np and rg_iget(poff, p) == i {
+            pilot w = rg_iget(pwidth, p)
+            rg_mz_buf_le(to, rg_iget(pval, p), w)
+            pilot k = 0
+            repeat until k >= w {
+                from.read_byte()
+                k += 1
+            }
+            i += w
+            p += 1
+        } else {
+            to.write_byte(from.read_byte())
+            i += 1
+        }
+    }
+}
+
+-- One section's relocation table (with the overflow entry past 65535).
+task rg_mz_coff_relocs(body: ByteBuffer, rel: ByteBuffer, count: int) -> void {
+    if count > 65535 {
+        rg_mz_buf_le(body, count + 1, 4)
+        rg_mz_buf_le(body, 0, 4)
+        rg_mz_buf_le(body, 0, 2)
+    }
+    rg_mz_copy(rel, body)
+}
+
+task rg_mz_coff_shdr(out: ByteBuffer, name: word, size: int, raw: int, rels: int, nrel: int, chars: int) -> void {
+    out.write_word(name)
+    pilot i = name.bytes()
+    repeat until i >= 8 {
+        out.write_byte(0)
+        i += 1
+    }
+    rg_mz_buf_le(out, 0, 4)
+    rg_mz_buf_le(out, 0, 4)
+    rg_mz_buf_le(out, size, 4)
+    rg_mz_buf_le(out, raw, 4)
+    pilot c = chars
+    pilot n = nrel
+    if nrel > 65535 {
+        c = c + 16777216
+        n = 65535
+    }
+    if nrel == 0 { rg_mz_buf_le(out, 0, 4) } else { rg_mz_buf_le(out, rels, 4) }
+    rg_mz_buf_le(out, 0, 4)
+    rg_mz_buf_le(out, n, 2)
+    rg_mz_buf_le(out, 0, 2)
+    rg_mz_buf_le(out, c, 4)
+}
+
+task rg_mz_write_coff(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relocs: ByteBuffer) -> bool {
+    if rg_mz_fn_open {
+        rg_fail("MUZZLE: the last function has no .seh_endproc")
+        give back false
+    }
+    pilot strtab = ByteBuffer::new()
+    pilot symtab = ByteBuffer::new()
+    pilot nsym = array_len(rg_mz_sym_name)
+    pilot index = rg_inew_zeros(nsym)
+    -- Section symbols come first; their aux records need the relocation
+    -- counts, so the symbol table is written after the relocations.
+    pilot next = 2 * rg_mz_coff_nsec
+    pilot i = 0
+    repeat until i >= nsym {
+        if not rg_mz_is_label(rg_wget(rg_mz_sym_name, i)) {
+            rg_iset(index, i, next)
+            next += 1
+        }
+        i += 1
+    }
+    -- Relocations and in-place values per section (1..4), then .pdata.
+    pilot rel1 = ByteBuffer::new()
+    pilot rel2 = ByteBuffer::new()
+    pilot rel4 = ByteBuffer::new()
+    pilot n1 = 0
+    pilot n2 = 0
+    pilot n4 = 0
+    pilot poff1 = rg_inew()
+    pilot pval1 = rg_inew()
+    pilot pw1 = rg_inew()
+    pilot poff2 = rg_inew()
+    pilot pval2 = rg_inew()
+    pilot pw2 = rg_inew()
+    pilot poff4 = rg_inew()
+    pilot pval4 = rg_inew()
+    pilot pw4 = rg_inew()
+    relocs.seek(0)
+    pilot r = 0
+    repeat until r >= rg_mz_reloc_count or rg_failed {
+        pilot sec = relocs.read_int()
+        pilot off = relocs.read_int()
+        pilot kind = relocs.read_int()
+        pilot sym = relocs.read_int()
+        pilot addend = relocs.read_int()
+        pilot target = rg_iget(index, sym)
+        pilot name = rg_wget(rg_mz_sym_name, sym)
+        if rg_mz_is_label(name) {
+            pilot where = rg_iget(rg_mz_sym_sec, sym)
+            if where == 0 {
+                rg_fail("MUZZLE: reference to undefined label " + name)
+            } else {
+                target = 2 * (rg_mz_coff_num(where) - 1)
+                addend = addend + rg_iget(rg_mz_sym_value, sym)
+            }
+        }
+        -- IMAGE_REL_AMD64_ADDR64 = 1, REL32 = 4 (relative to the field's
+        -- end, so the ELF addend gains 4).
+        pilot ctype = 1
+        pilot width = 8
+        if kind == rg_mz_r_pc32 or kind == rg_mz_r_plt32 {
+            ctype = 4
+            width = 4
+            addend = addend + 4
+        } else if kind != rg_mz_r_64 {
+            rg_fail("MUZZLE: relocation kind " + word_from_int(kind) + " has no COFF form")
+        }
+        pilot num = rg_mz_coff_num(sec)
+        -- COFF symbols are never preempted: a PC-relative reference to a
+        -- symbol in the same section is resolved here, as the assembler
+        -- does, and needs no relocation.
+        pilot here = rg_iget(rg_mz_sym_sec, sym)
+        if ctype == 4 and here != 0 and here == sec {
+            pilot value = rg_iget(rg_mz_sym_value, sym) + addend - 4 - off
+            if rg_mz_is_label(name) { value = addend - 4 - off }
+            if num == 1 {
+                rg_ipush(poff1, off)
+                rg_ipush(pval1, value)
+                rg_ipush(pw1, 4)
+            } else if num == 2 {
+                rg_ipush(poff2, off)
+                rg_ipush(pval2, value)
+                rg_ipush(pw2, 4)
+            } else {
+                rg_ipush(poff4, off)
+                rg_ipush(pval4, value)
+                rg_ipush(pw4, 4)
+            }
+        } else if num == 1 {
+            rg_mz_buf_le(rel1, off, 4)
+            rg_mz_buf_le(rel1, target, 4)
+            rg_mz_buf_le(rel1, ctype, 2)
+            rg_ipush(poff1, off)
+            rg_ipush(pval1, addend)
+            rg_ipush(pw1, width)
+            n1 += 1
+        } else if num == 2 {
+            rg_mz_buf_le(rel2, off, 4)
+            rg_mz_buf_le(rel2, target, 4)
+            rg_mz_buf_le(rel2, ctype, 2)
+            rg_ipush(poff2, off)
+            rg_ipush(pval2, addend)
+            rg_ipush(pw2, width)
+            n2 += 1
+        } else if num == 4 {
+            rg_mz_buf_le(rel4, off, 4)
+            rg_mz_buf_le(rel4, target, 4)
+            rg_mz_buf_le(rel4, ctype, 2)
+            rg_ipush(poff4, off)
+            rg_ipush(pval4, addend)
+            rg_ipush(pw4, width)
+            n4 += 1
+        } else {
+            rg_fail("MUZZLE: relocation in .bss")
+        }
+        r += 1
+    }
+    -- .xdata and .pdata (IMAGE_REL_AMD64_ADDR32NB = 3 against .text and
+    -- .xdata, with the offsets in place).
+    pilot xdata = ByteBuffer::new()
+    i = 0
+    repeat until i >= rg_ilen(rg_mz_xdata) {
+        xdata.write_byte(rg_iget(rg_mz_xdata, i))
+        i += 1
+    }
+    pilot pdata = ByteBuffer::new()
+    pilot rel6 = ByteBuffer::new()
+    pilot nfn = rg_ilen(rg_mz_pd_start)
+    i = 0
+    repeat until i >= nfn {
+        rg_mz_buf_le(pdata, rg_iget(rg_mz_pd_start, i), 4)
+        rg_mz_buf_le(pdata, rg_iget(rg_mz_pd_end, i), 4)
+        rg_mz_buf_le(pdata, rg_iget(rg_mz_pd_x, i), 4)
+        pilot k = 0
+        repeat until k >= 3 {
+            rg_mz_buf_le(rel6, 12 * i + 4 * k, 4)
+            if k == 2 { rg_mz_buf_le(rel6, 8, 4) } else { rg_mz_buf_le(rel6, 0, 4) }
+            rg_mz_buf_le(rel6, 3, 2)
+            k += 1
+        }
+        i += 1
+    }
+    pilot n6 = 3 * nfn
+    if rg_failed { give back false }
+    -- Contents after the file header and six section headers.
+    pilot top = 20 + 40 * rg_mz_coff_nsec
+    pilot body = ByteBuffer::new()
+    pilot raw1 = top + body.length()
+    rg_mz_coff_copy(text, body, poff1, pval1, pw1)
+    pilot rels1 = top + body.length()
+    rg_mz_coff_relocs(body, rel1, n1)
+    pilot raw2 = top + body.length()
+    rg_mz_coff_copy(data, body, poff2, pval2, pw2)
+    pilot rels2 = top + body.length()
+    rg_mz_coff_relocs(body, rel2, n2)
+    pilot raw4 = top + body.length()
+    rg_mz_coff_copy(rodata, body, poff4, pval4, pw4)
+    pilot rels4 = top + body.length()
+    rg_mz_coff_relocs(body, rel4, n4)
+    pilot raw5 = top + body.length()
+    rg_mz_copy(xdata, body)
+    pilot raw6 = top + body.length()
+    rg_mz_copy(pdata, body)
+    pilot rels6 = top + body.length()
+    rg_mz_coff_relocs(body, rel6, n6)
+    pilot symoff = top + body.length()
+    -- Symbol table: section symbols with aux records, then the rest.
+    pilot sizes = rg_inew_zeros(7)
+    rg_iset(sizes, 1, text.length())
+    rg_iset(sizes, 2, data.length())
+    rg_iset(sizes, 3, rg_mz_sec_size[rg_mz_bss])
+    rg_iset(sizes, 4, rodata.length())
+    rg_iset(sizes, 5, xdata.length())
+    rg_iset(sizes, 6, pdata.length())
+    pilot nrel = rg_inew_zeros(7)
+    rg_iset(nrel, 1, n1)
+    rg_iset(nrel, 2, n2)
+    rg_iset(nrel, 4, n4)
+    rg_iset(nrel, 6, n6)
+    pilot secnames = ".text .data .bss .rdata .xdata .pdata"
+    pilot s = 1
+    pilot a = 0
+    repeat until s > rg_mz_coff_nsec {
+        pilot b = a
+        repeat until b >= secnames.bytes() or secnames.byte_at(b) == 32 { b += 1 }
+        rg_mz_coff_sym(symtab, strtab, secnames.slice(a, b), 0, s, 3, 1)
+        rg_mz_buf_le(symtab, rg_iget(sizes, s), 4)
+        pilot nr = rg_iget(nrel, s)
+        if nr > 65535 { nr = 65535 }
+        rg_mz_buf_le(symtab, nr, 2)
+        rg_mz_buf_le(symtab, 0, 2)
+        rg_mz_buf_le(symtab, 0, 4)
+        rg_mz_buf_le(symtab, s, 2)
+        rg_mz_buf_le(symtab, 0, 4)
+        a = b + 1
+        s += 1
+    }
+    i = 0
+    repeat until i >= nsym {
+        pilot name = rg_wget(rg_mz_sym_name, i)
+        if not rg_mz_is_label(name) {
+            pilot sec = rg_iget(rg_mz_sym_sec, i)
+            pilot num = 0
+            if sec != 0 { num = rg_mz_coff_num(sec) }
+            pilot cls = 3
+            if sec == 0 or rg_iget(rg_mz_sym_global, i) == 1 { cls = 2 }
+            rg_mz_coff_sym(symtab, strtab, name, rg_iget(rg_mz_sym_value, i), num, cls, 0)
+        }
+        i += 1
+    }
+    -- File header, section headers, contents, symbols, string table.
+    pilot file = ByteBuffer::new()
+    rg_mz_buf_le(file, 34404, 2)
+    rg_mz_buf_le(file, rg_mz_coff_nsec, 2)
+    rg_mz_buf_le(file, 0, 4)
+    rg_mz_buf_le(file, symoff, 4)
+    rg_mz_buf_le(file, next, 4)
+    rg_mz_buf_le(file, 0, 2)
+    rg_mz_buf_le(file, 0, 2)
+    rg_mz_coff_shdr(file, ".text", text.length(), raw1, rels1, n1, 1610612768 + rg_mz_coff_align(rg_mz_sec_align[rg_mz_text], 16))
+    rg_mz_coff_shdr(file, ".data", data.length(), raw2, rels2, n2, 3221225536 + rg_mz_coff_align(rg_mz_sec_align[rg_mz_data], 4))
+    rg_mz_coff_shdr(file, ".bss", rg_mz_sec_size[rg_mz_bss], 0, 0, 0, 3221225600 + rg_mz_coff_align(rg_mz_sec_align[rg_mz_bss], 4))
+    rg_mz_coff_shdr(file, ".rdata", rodata.length(), raw4, rels4, n4, 1073741888 + rg_mz_coff_align(rg_mz_sec_align[rg_mz_rodata], 1))
+    rg_mz_coff_shdr(file, ".xdata", xdata.length(), raw5, 0, 0, 1073741888 + rg_mz_coff_align(4, 4))
+    rg_mz_coff_shdr(file, ".pdata", pdata.length(), raw6, rels6, n6, 1073741888 + rg_mz_coff_align(4, 4))
+    rg_mz_copy(body, file)
+    rg_mz_copy(symtab, file)
+    rg_mz_buf_le(file, strtab.length() + 4, 4)
+    rg_mz_copy(strtab, file)
+    pilot written = fs::write_bytes_checked(path, file)
+    pilot ok = fs::result_ok(written)
+    fs::result_release(written)
+    strtab.release()
+    symtab.release()
+    rel1.release()
+    rel2.release()
+    rel4.release()
+    rel6.release()
+    xdata.release()
+    pdata.release()
+    body.release()
+    file.release()
+    rg_irelease(index)
+    rg_irelease(poff1)
+    rg_irelease(pval1)
+    rg_irelease(pw1)
+    rg_irelease(poff2)
+    rg_irelease(pval2)
+    rg_irelease(pw2)
+    rg_irelease(poff4)
+    rg_irelease(pval4)
+    rg_irelease(pw4)
+    rg_irelease(sizes)
+    rg_irelease(nrel)
+    if not ok { rg_fail("MUZZLE: cannot write " + path) }
+    give back ok
 }
