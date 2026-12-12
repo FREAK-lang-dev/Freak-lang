@@ -84,7 +84,10 @@ def check_manifest(repo: Path, entries: list[tuple[str, str]]) -> None:
     for raw in (repo / "src/compiler/v4/native-runtime.manifest").read_text().splitlines():
         if raw and not raw.startswith("#"):
             _, name = raw.split(" ")
-            expected_sources.add(name if name.startswith("third_party/") else "freakc/runtime/" + name)
+            # Vendored trees under freakc/runtime (mbedTLS) resolve there
+            # first, as freakc.v4_native_runtime.runtime_file does.
+            local = "freakc/runtime/" + name
+            expected_sources.add(name if name.startswith("third_party/") and not (repo / local).is_file() else local)
     assert actual_sources == expected_sources, (
         f"manifest missing={sorted(expected_sources - actual_sources)} "
         f"extra={sorted(actual_sources - expected_sources)}"

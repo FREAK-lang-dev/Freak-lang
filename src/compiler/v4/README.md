@@ -1561,7 +1561,9 @@ import cycles end where they began (bible 17.4). Paths:
 after the target, so a default build still spells no panic policy or root
 mode (V4 cannot read FREAK_HOME or its own path, so the caller names it);
 `build_v4.py` passes `FREAK_HOME/std` when FREAK_HOME is set, else this
-checkout's `std/` (V3.5's `cli_find_std_dir` order). Without it only the
+checkout's `std/` (V3.5's `cli_find_std_dir` order); the bundle's launcher
+(`freak build --v4`) passes `FREAK_HOME/std` when it has a `std.toml`, else the `std/` of the install
+the bundle sits in (`<home>/v4` beside `<home>/std`). Without it only the
 `std::mem` and `std::ffi` facades exist. A path with no file stays allowed only when the importing file
 declares file-local `a::` items, as before.
 
@@ -1792,6 +1794,15 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   getters give back fresh owners and the byte getters fresh ByteBuffers. The
   inherit variants flush standard output and error first. Native targets
   only (`std_command_native` is pinned in `tests/v4_wasm_parity.py`).
+- `std::tls`: `std/tls.fk` runs unchanged over the native `tcp::` socket
+  calls and its bare `freak_tls_*` externs. The TLS runtime units
+  (`freak_tls.c`, `freak_tls_core.c`, `freak_tls_extra.c` over the vendored
+  mbedTLS) are the `tls_source`/`tls_file` rows of `native-runtime.manifest`
+  and link only into a module that declares a `freak_tls_*` symbol, as
+  V3.5 links them only for programs that use `std::tls`
+  (`build_v4.native_link_command`, the parity runner, and the bundle's
+  launcher, which compiles them from source like V3.5). tests/suite
+  `13_tls` passes. Native targets only.
 - the word surface (`freak_v4_word_runtime.c`):
 
 | Source | Meaning |
@@ -1812,7 +1823,6 @@ Not native yet, by module (first V4 error):
 | Module | Blocker |
 |---|---|
 | `std::json`, `std::http`, `std::zip` | root `pilot mut` module state: bible 1.14 forbids root-scope mutable `pilot` in every module ("Global mutable state must be explicit through `Shared<Mutex<T>>`, `Atomic<T>`, OS handles, or another runtime type"), so V4 keeps refusing it and these legacy pools need a bible-conformant home first; also `to_num` |
-| `std::tls` | the V4 native link does not carry the TLS runtime units (vendored mbedTLS) yet, so its `freak_tls_*` externs are undefined at link time; the `tcp::` socket calls it builds on are native |
 | `std::json_document`, `std::http_server` | their `json_document::` and `http_server::` runtime builtins have no V4 contract yet |
 | `fs::`, `time::`, `process::`, `tcp::`, `math::` builtins not listed above | refused in MIR as `V3.5 system builtin is not native in V4 yet` (for example `fs::copy`, `math::cbrt`) |
 
