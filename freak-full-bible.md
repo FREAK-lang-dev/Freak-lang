@@ -56,7 +56,7 @@ Pipeline (full compiler):
 | §10 Type Checker | ⚠️ Partial | Most semantic checks listed (power arithmetic, prob ranges, foreshadow strict enforcement, classified redaction, full FFI safety) are V4. V4 now validates route exhaustiveness, first-pass `dyn Doctrine` object-safety/coercion contracts, and the basic `@layout(C)` / `packed` / `transparent` contracts; deeper layout and backend guarantees still expand. |
 | §11 Code Generation | ⚠️ Partial | Basic codegen works on both LLVM and C backends. Since 0.16.0 the V3.5 LLVM backend builds its module in process through LLVM's IRBuilder (LLVM 22.1.8, linked into release `freak`; Windows binds `runtime/LLVM-C.dll`) and hands clang an object to link; `--llvm-text`, `FREAK_IRBUILDER=off` and LTO builds use the textual `.ll`. V4 lowers `Shared<T>`/`Weak<T>` counted boxes with runtime borrow state (§4.4). LLVM emits LineTablesOnly DWARF (DISubprogram per function + per-instruction `!dbg`). Special codegen for `mood`/variants/dyn values in `maybe`/`result`, maps, closures and `for each` (V4 lowers `lend dyn D` fat pointers, vtables, and owned boxed `dyn D` values in locals, parameters, results, aggregates and `List<dyn D>`)/optimization pragmas/classified symbol stripping is V4; extern ABI lowering is partial in V4. JIT (OrcJIT) is V4. |
 | §12 Build Modes | 🔜 V4 | `slice_of_life`/`mecha`/`shonen_jump`/`final_form`/`alternative` modes are V4. v0.13.x has only LLVM `--opt=0..3` and `--c`/`--llvm` backend selection. |
-| §13 Compiler CLI | ⚠️ Partial | Implemented: `run`, `build`, `check`, `transpile`, `version`, `help`, `init`, `flex`, `doctor`, `hangar`, `audit-science`, `audit-trust`, `audit-miracles`, `foreshadow-audit`, `audit-conformance`; current V3.5 development also provides installed native `freak test` for ordinary programs declared in `[tests]`, and `-o`/`--output` for build/run. V4: `freak vibe`, the `test "name" { ... }` framework, `--voice=…`, `--clearance=…`, `--build-mode=…`. |
+| §13 Compiler CLI | ⚠️ Partial | Implemented: `run`, `build`, `check`, `transpile`, `version`, `help`, `init`, `flex`, `doctor`, `hangar`, `audit-science`, `audit-trust`, `audit-miracles`, `foreshadow-audit`, `audit-conformance`, `doc` (V4 front end, §13.1); current V3.5 development also provides installed native `freak test` for ordinary programs declared in `[tests]`, and `-o`/`--output` for build/run. V4: `freak vibe`, the `test "name" { ... }` framework, `--voice=…`, `--clearance=…`, `--build-mode=…`. |
 | §14 Error Voices | 🔜 V4 | Voice routing (Meiya/Yuuko/Sagiri/Sumika/Kasumi/Takeru/Mana/Hayase/00-Unit per error class) is V4. v0.13.x uses generic phrasing; the borrow checker has signature anime lines (`"Shirogane. You gave this away."`) but they are not character-routed. |
 | §15 Cheatsheet | ⚠️ Partial | Reflects §1-§14 status. |
 | §16 FFI | ⚠️ Partial | V3.5 (0.16.0) calls C functions in prebuilt `.so`/`.dylib`/`.dll` libraries on both backends: `extern [C, link="..."]` blocks with std::ffi C widths, raw pointers, `@link_name`, `if target_os` blocks, run-time `load="..."` binding, `ffi::*` C-string/memory/loader helpers, and `--link=`/`--lib-dir=` (§16 V3.5 note, §16.7). V4 has landed substantial section-16 work (extern ABI metadata, layout attributes, callback surface validation + `@extern_callback` task export with trampolines, stack-unwinder import diagnostics, raw-pointer `.is_null()`, trust-me-gated `*ptr`/`.read()` read, `*ptr = value`/`.write(value)` write, `.offset(n)`, `.cast<U>()`, fieldless `@repr(...)` route/variant FFI safety, target-width C integer aliases with sign/zero extension and checked narrowing on extern declarations, `@extern_callback` trampolines and extern function pointer calls, native C variadic calls with the default argument promotions, `lend` word extern parameters as `(const char*, size_t)` (§16.1), the 32-bit `wasm32-unknown-wasip1` target with checked pointer-sized aliases on direct extern calls and named errors for them in callbacks, variadics, C function pointer types, raw pointees and layout queries, and more). Per-landing breakdown lives in [freak-conformance-audit.md §16](freak-conformance-audit.md#§16-system-boundaries-ffi). V4 also lowers native raw allocation and free: `alloc(bytes)` into a `*mut T` binding (zeroed, `alloc(0)` unique, a negative size panics), `free(p)`, `null<T>()`, `zeroed<T>()`, `p.read_unaligned()`, and target-folded `size_of<T>()` / `align_of<T>()` (in constants too, folded when every target agrees, §7.18), all gated by the §16.4 honor matrix. Still V4: runtime panic-catch in trampoline bodies, `copy_nonoverlapping`, `direct_order` inline assembly, `std::os` platform modules, error-code translation. |
@@ -2709,6 +2709,10 @@ keyword classification instead of accidentally lowercasing them.
 ### 8.4 Special Lexer Notes
 
 - `--` starts a line comment, skip to end of line
+- `---` (exactly three dashes) and `--!` start doc comments (13.1). To the
+  compiler they are comments like any other; `freak doc` reads them from
+  the token stream. Four or more dashes (`----`, banner lines) stay plain
+  comments
 - `done` closes blocks (synonym for `}`) when it starts its line; a header
   line without `{` opens a block a `done` at its indentation closes (1.2)
 - `||` in xm3 blocks is branch separator (not OR)
@@ -3088,6 +3092,7 @@ alternative     -- special mode. enables ALL anime features. full causality.
 | `--clearance=TOP_SECRET` flag | 🔜 V4 (depends on `@classified`) |
 | `--build-mode=[mode]` flag | 🔜 V4 (depends on §12) |
 | `-o output_path` flag | 🔜 V4 (output path currently fixed to source basename + `.exe`) |
+| `freak doc file.fk [-o DIR] [--private\|--public] [--json]` | ✅ Implemented on the V4 front end (13.1): runs the bundled `v4/freak-doc`. Doc tests are not run yet |
 
 The table records v0.14.0 behavior. Current V3.5 development provides native
 `freak test`: each source declared in `[tests]` supplies an ordinary `task main()`
@@ -3118,6 +3123,57 @@ freak timeline-diff           -- show causality divergence between timelines
 --build-mode=[mode]           -- override hangar.toml build mode
 --emit-c                      -- emit C instead of native (Lite compatibility)
 ```
+
+### 13.1 Documentation (`freak doc`)
+
+**Status: ✅ Implemented** (V4 front end; `freak doc` runs the bundled
+`v4/freak-doc`).
+
+Doc comments are line comments with a third character:
+
+````freak
+--! # Squadron
+--! Module docs: `--!` lines before the module's first item.
+
+--- How ready a pilot is. Compare with [Formation].
+---
+--- ```freak
+--- pilot ok = launch_check(Pilot { name: "A", power: 9001 })
+--- ```
+@deprecated
+launch shape Pilot {
+    --- The callsign.
+    name: word
+}
+````
+
+- `--- text` documents the item right below it: a task, shape, route,
+  doctrine, impl, alias, constant, global or extern block, and inside a
+  body a field, route case or task. Attributes and `launch` may sit between
+  the doc block and the item; a blank line or an ordinary comment ends the
+  block, and a doc block that a blank line cuts off documents nothing.
+- `--! text` documents the module, written before its first item.
+- The marker and one following space are removed; a bare `---` is a blank
+  line. `----` and longer are ordinary comments.
+- Bodies are Markdown: paragraphs, `#` headings, lists, `>` quotes, code
+  spans, `**strong**`, `*emphasis*`, links and fenced code. A fence with no
+  language, `freak` or `fk` is a FREAK example, highlighted by the V4 lexer;
+  its `# ` lines are setup hidden from the page.
+- Intra-doc links: `[name]` or ``[`name`]`` link to the documented item of
+  that name (the same module first), `[Type::member]` to a field, case or
+  method (impl methods included), `[module::name]` to an item of another
+  module. An unresolved link warns and renders as text.
+
+`freak doc` reads the entry through the V4 module graph, HIR, resolve and
+TY, so it documents what the compiler sees: every user module the entry
+imports (std modules are left out), launched items of a library, and for a
+program (an entry with `main`) private items too, marked private
+(`--private` / `--public` override). Declarations are shown as written,
+with type names linked to their items, a constant's inferred type from TY,
+impl blocks under their type and implementors under their doctrine. Syntax
+errors stop it; name and type errors only warn. Output is a static site
+(`index.html` per entry, one page per module, `all.html`, search) and,
+with `--json`, `doc.json` in format `freak-doc-json-v1`.
 
 ---
 
