@@ -31,18 +31,21 @@ in [`docs/`](docs).
 src/compiler/v4/
 |-- README.md               this page
 |-- docs/                   architecture, pipeline, query system, Meiya, codegen,
-|                           runtime, bootstrap, contributing, qualification
+|   |                       runtime, bootstrap, contributing, qualification
+|   |-- release/            RELEASE_CHECKLIST.md and RELEASE_PROGRESS.md
+|   `-- contracts/          backend checkpoint and delivery, runtime contracts,
+|                           the A2 type text inventory
 |-- crates/                 the compiler crates, one lib.fk each, in
 |                           crate-sources.manifest order
 |-- railgun/                RAILGUN first shot: V4 module -> x86-64 assembly, no LLVM
 |-- tests/                  smoke fixtures that check_v4.py runs against the crates
 |-- examples/               native programs every backend gate builds and runs
-|-- tools/                  entry tools: build_llvm.fk (the compiler), lsp_server.fk,
-|                           preview_launcher.fk, freak_doc.fk, LLVM bridge probes
+|-- tools/                  build_llvm.fk (the compiler), lsp_server.fk,
+|                           preview_launcher.fk, freak_doc.fk, LLVM bridge probes,
+|                           and the Python drivers: check_v4, build_v4, v35_seed,
+|                           self_host, build_lsp, build_doc and the backend gates
 |-- llvm_bridge/  wasm/     in-process LLVM bridge (B2) and the wasm32 runner
-|-- *.py                    build, check, self-host and backend gate drivers
-|-- *.manifest *.lock *.toml  crate order, native runtime inventory, locked bootstrap
-`-- RELEASE_CHECKLIST.md and other *.md   the checklist, progress and evidence records
+`-- *.manifest *.lock *.toml  crate order, native runtime inventory, locked bootstrap
 ```
 
 The native runtime V4 links lives with the other runtimes in
@@ -67,15 +70,15 @@ walks through every stage.
 Run these from the repository root. Clang 15 or newer is required.
 
 ```sh
-python src/compiler/v4/tools/check_v4.py --fast            # structure, boundaries, fixture transpiles
-python src/compiler/v4/tools/check_v4.py --smoke closures  # one family of executable smokes
+python src/compiler/v4/tools/check_v4.py --fast                          # structure, boundaries, fixture transpiles
+python src/compiler/v4/tools/check_v4.py --smoke closures                # one family of executable smokes
 python src/compiler/v4/tools/build_v4.py src/compiler/v4/examples/hello_world.fk -o build/hello-v4
-python src/compiler/v4/tools/build_v4.py prog.fk -o prog.ll --emit-llvm   # stop at LLVM IR
-python src/compiler/v4/tools/self_host.py                  # stage 0 -> 1 -> 2 fixed point (~20 min)
-python src/compiler/v4/tools/build_lsp.py                  # build/freak-lsp
-python src/compiler/v4/tools/build_doc.py                  # build/freak-doc
-python -u tests/v4_safety/run_safety.py              # Meiya and safety corpus
-python -u tests/v4_parity/run_parity.py              # tests/suite + V3 golden corpus on V4
+python src/compiler/v4/tools/build_v4.py prog.fk -o prog.ll --emit-llvm  # stop at LLVM IR
+python src/compiler/v4/tools/self_host.py                                # stage 0 -> 1 -> 2 fixed point (~20 min)
+python src/compiler/v4/tools/build_lsp.py                                # build/freak-lsp
+python src/compiler/v4/tools/build_doc.py                                # build/freak-doc
+python -u tests/v4_safety/run_safety.py                                  # Meiya and safety corpus
+python -u tests/v4_parity/run_parity.py                                  # tests/suite + V3 golden corpus on V4
 ```
 
 From an installed release: `freak build prog.fk --v4`, `freak run prog.fk --v4`,
