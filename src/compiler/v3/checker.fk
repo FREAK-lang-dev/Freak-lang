@@ -1831,6 +1831,7 @@ task tc_builtin_method_allowed(receiver_type: word, name: word) -> bool {
         if name == "write_int" or name == "write_int_be" or name == "write_word" { give back true }
         if name == "read_byte" or name == "read_int" or name == "read_int_be" or name == "read_word" { give back true }
         if name == "slice" or name == "to_word" { give back true }
+        if name == "byte_at" or name == "set_byte" { give back true }
     }
     if receiver_type == "word" {
         if name == "length" or name == "byte_length" or name == "checksum" or name == "trim" { give back true }
@@ -1865,7 +1866,7 @@ task tc_builtin_method_return_type(receiver_type: word, name: word) -> word {
         if name == "slice" { give back "ByteBuffer" }
         if name == "read_word" or name == "to_word" { give back "word" }
         if name == "status" or name == "capacity" or name == "length" or name == "position" or name == "remaining" { give back "int" }
-        if name == "read_byte" or name == "read_int" or name == "read_int_be" { give back "int" }
+        if name == "read_byte" or name == "read_int" or name == "read_int_be" or name == "byte_at" { give back "int" }
         give back "void"
     }
     if name == "snapshot_lines" { give back "int" }
@@ -1889,7 +1890,8 @@ task tc_builtin_method_params(receiver_type: word, name: word) -> word {
         if name == "reserve" or name == "truncate" or name == "seek" or name == "write_byte" { give back "int" }
         if name == "write_int" or name == "write_int_be" or name == "read_word" { give back "int" }
         if name == "write_word" { give back "word" }
-        if name == "slice" { give back "int,int" }
+        if name == "slice" or name == "set_byte" { give back "int,int" }
+        if name == "byte_at" { give back "int" }
         give back ""
     }
     if receiver_type == "num" and name == "to_fixed" { give back "int" }
@@ -1922,7 +1924,7 @@ task tc_builtin_method_arity(name: word) -> int {
     if name == "reserve" or name == "truncate" or name == "seek" or name == "write_byte" or name == "write_int" or name == "write_int_be" or name == "write_word" or name == "read_word" { give back 1 }
     if name == "slice" { give back 2 }
     if name == "snapshot_line" or name == "snapshot_field_raw" { give back 1 }
-    if name == "substring" or name == "replace" { give back 2 }
+    if name == "substring" or name == "replace" or name == "set_byte" { give back 2 }
     give back 0
 }
 

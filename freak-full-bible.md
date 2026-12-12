@@ -2458,6 +2458,14 @@ the native managed representation. Native list conversion, all unsigned-width
 endian APIs and borrowed views are not claimed by this implementation. The
 `maybe`/`result` and list-returning signatures above remain broader API targets.
 
+**Indexed access (V3.5 since 0.16.1; 🔜 V4):** `buf.byte_at(i)` gives back
+byte `i` (0-255) and `buf.set_byte(i, v)` overwrites it in place, for codecs
+and crypto that patch bytes without copying the buffer into a list. Neither
+moves the cursor or changes `length()`. A negative `i` or a `v` outside
+0-255 sets the sticky INVALID_ARGUMENT status (2), an `i` at or past
+`length()` sets OOB (1); the bytes stay untouched and `byte_at` gives back 0
+while the buffer is in a failed state, like `read_byte`.
+
 ### 7.15 std::anime (always available)
 
 ```
