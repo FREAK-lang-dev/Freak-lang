@@ -1,0 +1,9 @@
+-- to_upper takes no arguments: locale tailoring is not part of the method.
+-- bible: 7.2
+-- expect: reject mir
+-- error: word intrinsic argument count mismatch|to_upper expects 0 arguments, got 1
+
+task main() -> int {
+    say "abc".to_upper("tr")
+    give back 0
+}
