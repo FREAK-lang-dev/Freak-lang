@@ -53,6 +53,8 @@ EXPECTED = {
     # Copy of check_v4.NATIVE_PARITY_BLOCKER_PROGRAMS' word_uppercase row.
     "word_uppercase.fk": ("a\0b\nA\0B\nA\0B\nSTRASSE \u0399\u0308\u0301 FFI \u02bcN \u01c4\n"
                           "\u03a3\u03a3 \u03a9 \u4e2d\U0001f642 ALREADY UPPER\nGET /\n2\n"),
+    # Copy of check_v4.NATIVE_PARITY_BLOCKER_PROGRAMS' list_pop row.
+    "list_pop_native.fk": "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n",
     "word_interpolation.fk": "Ada: count=7; rate=1.25; ready=true\nAda\ninner\nAda\nhi Ada\nleft\0right é\n{} {{name}} {name()}\nopen {name\n",
     # Tier 4 surface rows whose programs own words (copies of their
     # check_v4.py expectations).
