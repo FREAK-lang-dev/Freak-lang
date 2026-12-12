@@ -15256,6 +15256,8 @@ task v4_ty_word_intrinsic_named_kind(name: word) -> word {
     if name == "word_to_int" { give back "to_int" }
     if name == "say_err" { give back "say_err" }
     if name == "chr" { give back "from_code" }
+    -- V3.5's char_to_word is chr under its older name (std::json's \u escapes).
+    if name == "char_to_word" { give back "from_code" }
     give back ""
 }
 
