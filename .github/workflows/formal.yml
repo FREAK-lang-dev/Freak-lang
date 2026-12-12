@@ -1,0 +1,42 @@
+name: Rocq proofs
+
+# Machine-checked proofs of the Kernel FREAK ownership rules
+# (formal/rocq). Cheap (about a minute on ubuntu-latest), so it runs on
+# every pull request and push that touches the proofs. It is not a
+# required check, so merge queue groups skip it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: rocq-proofs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  rocq:
+    name: Rocq proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Coq
+        run: sudo apt-get update && sudo apt-get install -y coq
+
+      - name: Build the proofs and reject admits or axioms
+        run: |
+          coqc --version
+          make -C formal/rocq check
