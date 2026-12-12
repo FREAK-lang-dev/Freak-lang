@@ -80,6 +80,9 @@ Profiling PR #452 proved V4's `word` runtime dominates compile time (a Clang `-O
 
 ## 5. Before Merging Any RAILGUN Change
 
+`python -B -u src/compiler/v4/railgun/railgun_gate.py` covers 1, 2 and 4 (it is the CI gate);
+`python -B -u src/compiler/v4/railgun/railgun_bench.py` prints the timings for 3.
+
 Use the repo's normal PR flow—no special template required—just confirm four things before marking ready:
 1. **75 / 75** V4 examples match LLVM output.
 2. **Fixed-point self-host** stays byte-for-byte identical.
