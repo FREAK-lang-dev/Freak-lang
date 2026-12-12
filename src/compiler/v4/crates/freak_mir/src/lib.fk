@@ -9045,6 +9045,33 @@ task v4_mir_runtime_sites_body_error(mir_id: int, body_id: int) -> word {
     give back ""
 }
 
+-- Runtime MIR validation: the shape codegen relies on, checked again at the
+-- seal rather than trusted from the build. Every block ends in exactly one
+-- known terminator whose successors stay in its body, and every statement
+-- sits in a block of its body and names only places and values it has.
+-- Returns "" or the first violation.
+task v4_mir_runtime_body_shape_error(mir_id: int, body_id: int) -> word {
+    pilot blocks = v4_mir_body_block_count(mir_id, body_id)
+    pilot block = 0
+    repeat until block >= blocks {
+        pilot record = v4_mir_body_block(mir_id, body_id, block)
+        pilot term = v4_mir_block_terminator(record)
+        if term != v4_mir_term_return and term != v4_mir_term_unreachable and term != v4_mir_term_goto and term != v4_mir_term_if { give back "native Runtime MIR block has no known terminator" }
+        if (term == v4_mir_term_goto or term == v4_mir_term_if) and not v4_mir_block_target_is_valid(mir_id, body_id, v4_mir_block_target(record)) { give back "native Runtime MIR block jumps out of its body" }
+        if term == v4_mir_term_if and not v4_mir_block_target_is_valid(mir_id, body_id, v4_mir_block_else_target(record)) { give back "native Runtime MIR block jumps out of its body" }
+        block += 1
+    }
+    pilot stmts = v4_mir_body_stmt_count(mir_id, body_id)
+    pilot stmt = 0
+    repeat until stmt >= stmts {
+        pilot stmt_block = v4_mir_stmt_block(mir_id, body_id, stmt)
+        if stmt_block < 0 or stmt_block >= blocks { give back "native Runtime MIR statement sits outside its body" }
+        if v4_mir_stmt_place(mir_id, body_id, stmt) >= v4_mir_body_place_count(mir_id, body_id) or v4_mir_stmt_rvalue(mir_id, body_id, stmt) >= v4_mir_body_rvalue_count(mir_id, body_id) { give back "native Runtime MIR statement names a missing place or value" }
+        stmt += 1
+    }
+    give back ""
+}
+
 -- Seal every cleanup site of Runtime MIR: the control-flow edges, then the
 -- statement and exit lists. On failure nothing stays published.
 task v4_mir_runtime_seal(mir_id: int) -> word {
@@ -9053,7 +9080,8 @@ task v4_mir_runtime_seal(mir_id: int) -> word {
     if v4_mir_runtime_sites_sealed { give back "" }
     pilot body = 0
     repeat until body >= v4_mir_body_count(mir_id) {
-        error = v4_mir_runtime_sites_body_error(mir_id, body)
+        error = v4_mir_runtime_body_shape_error(mir_id, body)
+        if error == "" { error = v4_mir_runtime_sites_body_error(mir_id, body) }
         if error != "" {
             v4_mir_drop_plan_release()
             give back error
