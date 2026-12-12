@@ -65,7 +65,7 @@ WASM_FENCED = {
     "std_algorithm_native": "undefined symbol: freak_v4_word_builder_",
     "std_string_native": "undefined symbol: freak_v4_word_builder_",
     # std::json builds with word_builder:: and ByteBuffer from that file too.
-    "std_json_native": "undefined symbol: freak_v4_",
+    "std_json_native": "undefined symbol: freak_v4_byte_buffer_",
     # V3.5's ByteBuffer table, OS random source and crypto bridges live in
     # freak_runtime.c too (the Web lane's W4 host split brings random).
     "std_bytes_native": "undefined symbol: freak_v4_byte_buffer_",
