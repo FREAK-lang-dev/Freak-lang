@@ -63,6 +63,37 @@ task cli_lsp_forward(arg_start: int) -> int {
     give back cli_v4_run_tool(server, arg_start, "freak-lsp")
 }
 
+-- freak doc: run freak-doc, the V4 documentation generator bundled in
+-- v4/. V4 has no environment access, so the CLI says where std/ is
+-- (`use std::...` resolves there) unless the caller passed --std.
+task cli_doc_forward(arg_start: int) -> int {
+    pilot mut tool = cli_v4_tool_in(cli_executable_payload_home(), "freak-doc")
+    if tool == "" { tool = cli_v4_tool_in(process::env("FREAK_HOME"), "freak-doc") }
+    if tool == "" { tool = cli_v4_tool_in(cli_default_payload_home(), "freak-doc") }
+    if tool == "" {
+        say "  x freak-doc NOT FOUND -- this install has no v4/freak-doc."
+        say "    Newer release archives bundle it. From a checkout: python src/compiler/v4/build_doc.py"
+        give back 1
+    }
+    pilot command = process::command_new(tool)
+    pilot mut has_std = false
+    pilot mut index = arg_start
+    pilot count = process::args_count()
+    repeat until index >= count {
+        pilot arg = process::arg(index)
+        if arg == "--std" or arg.starts_with("--std=") { has_std = true }
+        process::command_arg(command, arg)
+        index += 1
+    }
+    if not has_std {
+        pilot std_dir = cli_find_std_dir()
+        if std_dir != "" and fs::exists(cli_host_path_join(std_dir, "std.toml")) {
+            process::command_arg(command, "--std=" + std_dir)
+        }
+    }
+    give back cli_v4_run_command(command, "freak-doc")
+}
+
 task cli_v4_run_tool(launcher: word, arg_start: int, label: word) -> int {
     pilot command = process::command_new(launcher)
     pilot mut index = arg_start
@@ -71,6 +102,10 @@ task cli_v4_run_tool(launcher: word, arg_start: int, label: word) -> int {
         process::command_arg(command, process::arg(index))
         index += 1
     }
+    give back cli_v4_run_command(command, label)
+}
+
+task cli_v4_run_command(command: int, label: word) -> int {
     pilot status = process::command_run_inherit(command, 0)
     pilot mut code = 1
     if status == 2 {
