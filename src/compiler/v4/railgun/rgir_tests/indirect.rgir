@@ -1,0 +1,56 @@
+; call_indirect through a const table of function addresses (relocated
+; data), local symbols, a quoted name and a variadic call.
+; expect-stdout: 7 12 -1 table
+module "indirect"
+
+global @fmt: align 1, const, local = c"%ld %ld %ld %s\0A\00"
+global @name: align 1, const, local = [0x74, 0x61, 0x62, 0x6C, 0x65, zero 1]
+global @"ops<i64>": align 8, const, local = [ptr @add, ptr @mul, ptr @"sub.or-neg"]
+global @name.ref: align 8, local = [ptr @name, zero 8]
+
+declare sysv @printf(ptr, ...) -> i32
+
+fn local sysv @add(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = add %a, %b
+  ret %r
+}
+
+fn local sysv @mul(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = mul %a, %b
+  ret %r
+}
+
+fn local sysv @"sub.or-neg"(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = sub %b, %a
+  ret %r
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %t = global_addr @"ops<i64>"
+  %c8 = const.i64 8
+  %c16 = const.i64 16
+  %c3 = const.i64 3
+  %c4 = const.i64 4
+  %f0 = load.ptr %t
+  %t1 = ptr_add %t, %c8
+  %f1 = load.ptr %t1
+  %t2 = ptr_add %t, %c16
+  %f2 = load.ptr %t2
+  %x = call_indirect.i64 %f0(%c3, %c4)
+  %y = call_indirect.i64 %f1(%c3, %c4)
+  %z = call_indirect.i64 %f2(%c4, %c3)
+  %r = global_addr @name.ref
+  %n = load.ptr %r
+  %fmt = global_addr @fmt
+  call @printf(%fmt, %x, %y, %z, %n)
+  %zero = const.i32 0
+  ret %zero
+}
