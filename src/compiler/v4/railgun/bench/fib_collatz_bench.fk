@@ -1,0 +1,32 @@
+-- RAILGUN's runtime benchmark (Master Bible v4 / AGENTS.md section 5):
+-- recursive fib(32), then the Collatz step count of every start in
+-- 1..1000000. Calls, compares and integer division dominate, the places a
+-- register allocator pays off. Prints both results so every build can be
+-- checked to compute the same thing.
+
+task fib(n: int) -> int {
+    if n < 2 { give back n }
+    give back fib(n - 1) + fib(n - 2)
+}
+
+task collatz_steps(start: int) -> int {
+    pilot n = start
+    pilot steps = 0
+    repeat until n == 1 {
+        if n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }
+        steps += 1
+    }
+    give back steps
+}
+
+task main() -> int {
+    say fib(32)
+    pilot total = 0
+    pilot start = 1
+    repeat until start > 1000000 {
+        total += collatz_steps(start)
+        start += 1
+    }
+    say total
+    give back 0
+}
