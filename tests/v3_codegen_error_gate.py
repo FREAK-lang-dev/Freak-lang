@@ -944,6 +944,34 @@ def run_direct_compiler(
     )
 
 
+def assert_large_scope_bindings(compiler: Path, repo: Path, work: Path) -> None:
+    """Check shadowing, slot reuse and duplicate diagnostics across index growth."""
+    source = work / "wide_scope.fk"
+    outer = "".join(f"pilot outer_{i} = {i}\n" for i in range(140))
+    inner = "".join(f"pilot inner_{i} = {i}\n" for i in range(420))
+    # Grow the index in a child, then reuse the retired slots in a sibling
+    # and in the parent. The child's outer_0 must not hide the parent's.
+    child = "if true {\n" + inner + "pilot outer_0 = 7\n}\n"
+    body = "task main() {\n" + outer + child * 2 + "pilot inner_0 = 9\n"
+    for extra, duplicate in (
+        ("", ""),
+        ("pilot outer_0 = 1", "outer_0"),
+        ("pilot inner_0 = 1", "inner_0"),
+    ):
+        source.write_text(body + extra + "\n}\n", encoding="utf-8")
+        for flag, suffix in (("--c", ".c"), ("--llvm", ".ll")):
+            artifact = Path(str(source) + suffix)
+            artifact.unlink(missing_ok=True)
+            result = run_direct_compiler(compiler, repo, str(source), flag)
+            output = result.stdout + result.stderr
+            if duplicate:
+                assert result.returncode != 0, output
+                assert f"duplicate binding '{duplicate}' in the same scope" in output, output
+                assert not artifact.exists()
+            else:
+                assert result.returncode == 0 and artifact.is_file(), output
+
+
 def assert_word_compare_extern_contract(
     freak: Path, repo: Path, tmp_path: Path, direct_compiler: Path | None
 ) -> None:
@@ -1055,6 +1083,8 @@ def main() -> int:
         tmp_path = Path(tmp).resolve()
         private_fixture = WindowsPrivateFixture(tmp_path)
         assert_word_compare_extern_contract(freak, repo, tmp_path, direct_compiler)
+        if direct_compiler is not None:
+            assert_large_scope_bindings(direct_compiler, repo, tmp_path)
         for name, source_text, diagnostic in (
             ("root_execution", 'say "outside entry"\ntask main() {}\n', "executable statement at top level is unsupported"),
             ("missing_entry", 'task helper() { say "no entry" }\n', "requires a usable task main() entry"),
