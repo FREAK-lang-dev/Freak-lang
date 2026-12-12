@@ -681,3 +681,282 @@ Proof.
   rewrite (FF _ _ Fs) in Fsi. inversion Fsi; subst si.
   rewrite Ns' in Nsi. inversion Nsi; subst. auto.
 Qed.
+
+(* ------------------------------------------------------------------ *)
+(* The main induction, on fuel                                         *)
+(* ------------------------------------------------------------------ *)
+
+Definition expr_safe (n : nat) : Prop :=
+  forall P G e t G' F H base,
+    program_ok P -> ty_expr P G e t G' -> wf_frame G F H base -> heap_ok H ->
+    match eval_expr n P F H e with
+    | Ok (H', v) => val_ty v = t /\ wf_frame G' F H' base /\ heap_ok H' /\ preserve base H H'
+    | Wrong => False
+    | Timeout => True
+    end.
+
+Definition args_safe (n : nat) : Prop :=
+  forall P G a ps G' L F H base,
+    program_ok P -> ty_args P G a ps G' L -> wf_frame G F H base -> heap_ok H ->
+    match eval_args n P F H a with
+    | Ok (H', avs) => wf_frame G' F H' base /\ heap_ok H' /\ preserve base H H' /\
+                      args_rel G' F ps avs L
+    | Wrong => False
+    | Timeout => True
+    end.
+
+Definition stmt_safe (n : nat) : Prop :=
+  forall P G s G' F H base,
+    program_ok P -> ty_stmt P G s G' -> wf_frame G F H base -> heap_ok H ->
+    match eval_stmt n P F H s with
+    | Ok (F', H') => wf_frame G' F' H' base /\ heap_ok H' /\ preserve base H H' /\
+                     (forall x sl, lookup x F = Some sl -> lookup x F' = Some sl)
+    | Wrong => False
+    | Timeout => True
+    end.
+
+Lemma val_ty_int v : val_ty v = TInt -> exists z, v = VInt z.
+Proof. destruct v; simpl; intros E; try discriminate; eauto. Qed.
+
+Lemma val_ty_bool v : val_ty v = TBool -> exists b, v = VBool b.
+Proof. destruct v; simpl; intros E; try discriminate; eauto. Qed.
+
+Lemma val_ty_word v : val_ty v = TWord -> exists w, v = VWord w.
+Proof. destruct v; simpl; intros E; try discriminate; eauto. Qed.
+
+Lemma ty_eqb_refl t : ty_eqb t t = true.
+Proof. unfold ty_eqb. destruct (ty_eq_dec t t); congruence. Qed.
+
+(* Split only the top-level conjunctions of the goal, never the
+   invariants defined above. *)
+Ltac splits := repeat match goal with |- _ /\ _ => split end.
+
+Theorem safe_all : forall n, expr_safe n /\ args_safe n /\ stmt_safe n.
+Proof.
+  induction n as [|n [IHe [IHa IHs]]].
+  { split; [|split]; unfold expr_safe, args_safe, stmt_safe; intros; simpl; exact I. }
+  split; [|split].
+  (* ---------------- expressions ---------------- *)
+  - intros P G e t G' F H base PO T W HO.
+    destruct T as [G z|G b|G s|G x b Gx Lx Cx|G x b Gx Lx Cx Mx|G x b Gx Lx Tx
+                  |G G1 G2 op e1 e2 T1 T2|G G' f tk a L Pf TA LO]; simpl.
+    + splits; auto using preserve_refl.
+    + splits; auto using preserve_refl.
+    + splits; auto using preserve_refl.
+    + (* copy *)
+      pose proof W as (_ & _ & _ & Bind & _).
+      destruct (Bind _ _ Gx) as [s [ov [Fs [_ [_ [Ns [Ls _]]]]]]].
+      rewrite Fs, Ns. destruct ov as [v|]; [|exfalso; apply (Ls Lx); auto].
+      rewrite Cx. splits; eauto using preserve_refl.
+    + (* move *)
+      pose proof W as (_ & _ & _ & Bind & _).
+      destruct (Bind _ _ Gx) as [s [ov [Fs [_ [Ms [Ns [Ls _]]]]]]].
+      rewrite Fs, Ns. destruct ov as [v|]; [|exfalso; apply (Ls Lx); auto].
+      rewrite Cx, Ms, Mx.
+      destruct (wf_move _ _ _ _ _ _ _ _ _ W Gx Mx Fs Ns) as [W' Pr].
+      splits; eauto.
+      apply heap_ok_upd; auto. intros v' E; discriminate.
+    + (* length *)
+      pose proof W as (_ & _ & _ & Bind & _).
+      destruct (Bind _ _ Gx) as [s [ov [Fs [_ [_ [Ns [Ls _]]]]]]].
+      rewrite Fs, Ns. destruct ov as [v|]; [|exfalso; apply (Ls Lx); auto].
+      rewrite Tx in Ns. destruct (val_ty_word v (HO _ _ _ Ns)) as [w Ew]; subst v.
+      splits; auto using preserve_refl.
+    + (* binary operator *)
+      destruct (eval_expr n P F H e1) as [[H1 v1]| |] eqn:E1;
+        pose proof (IHe P G e1 TInt G1 F H base PO T1 W HO) as R1; rewrite E1 in R1;
+        [|contradiction|exact I].
+      destruct R1 as [V1 [W1 [HO1 Pr1]]].
+      destruct (eval_expr n P F H1 e2) as [[H2 v2]| |] eqn:E2;
+        pose proof (IHe P G1 e2 TInt G2 F H1 base PO T2 W1 HO1) as R2; rewrite E2 in R2;
+        [|contradiction|exact I].
+      destruct R2 as [V2 [W2 [HO2 Pr2]]].
+      destruct (val_ty_int _ V1) as [i1 ->]. destruct (val_ty_int _ V2) as [i2 ->].
+      destruct op; simpl; splits; eauto using preserve_trans.
+    + (* call *)
+      rewrite Pf.
+      destruct (eval_args n P F H a) as [[H1 avs]| |] eqn:EA;
+        pose proof (IHa P G a (t_params tk) G' L F H base PO TA W HO) as RA; rewrite EA in RA;
+        [|contradiction|exact I].
+      destruct RA as [W1 [HO1 [Pr1 AR]]].
+      destruct (PO f tk Pf) as [ND [Gb [Gr [Tb Tr]]]].
+      destruct (enter_task _ _ _ _ _ _ _ AR W1 HO1 LO ND) as
+        [Fc [H2 [B [U [Wc [HO2 [cs Ecs]]]]]]].
+      rewrite B, U.
+      destruct (eval_stmt n P Fc H2 (t_body tk)) as [[Fc' H3]| |] eqn:ES;
+        pose proof (IHs P _ _ _ Fc H2 (length H1) PO Tb Wc HO2) as RS; rewrite ES in RS;
+        [|contradiction|exact I].
+      destruct RS as [W3 [HO3 [Pr3 _]]].
+      destruct (eval_expr n P Fc' H3 (t_ret tk)) as [[H4 v]| |] eqn:ER;
+        pose proof (IHe P _ _ _ _ Fc' H3 (length H1) PO Tr W3 HO3) as RR; rewrite ER in RR;
+        [|contradiction|exact I].
+      destruct RR as [V4 [W4 [HO4 Pr4]]].
+      rewrite V4, ty_eqb_refl.
+      assert (PrC : preserve (length H1) H1 H4).
+      { subst H2. eapply preserve_trans; [apply preserve_app|].
+        eapply preserve_trans; eauto. }
+      pose proof W1 as (Hb1 & _).
+      splits; auto.
+      * apply (wf_preserve _ _ _ _ _ W1 PrC).
+      * eapply preserve_trans; [exact Pr1|]. eapply preserve_weaken; eauto.
+  (* ---------------- arguments ---------------- *)
+  - intros P G a ps G' L F H base PO T W HO.
+    destruct T as [G|G G1 G2 e p ps rest L Hm Te Tr|G G2 x b p ps rest L Hm Gx Tb Tr
+                  |G G2 x b p ps rest L Hm Gx Tb Wb Tr]; simpl.
+    + splits; auto using preserve_refl. constructor.
+    + destruct (eval_expr n P F H e) as [[H1 v]| |] eqn:E1;
+        pose proof (IHe P G e (p_ty p) G1 F H base PO Te W HO) as R1; rewrite E1 in R1;
+        [|contradiction|exact I].
+      destruct R1 as [V1 [W1 [HO1 Pr1]]].
+      destruct (eval_args n P F H1 rest) as [[H2 avs]| |] eqn:E2;
+        pose proof (IHa P G1 rest ps G2 L F H1 base PO Tr W1 HO1) as R2; rewrite E2 in R2;
+        [|contradiction|exact I].
+      destruct R2 as [W2 [HO2 [Pr2 AR]]].
+      splits; eauto using preserve_trans. constructor; auto.
+    + pose proof W as (_ & _ & _ & Bind & _).
+      destruct (Bind _ _ Gx) as [s [ov [Fs _]]]. rewrite Fs.
+      destruct (eval_args n P F H rest) as [[H2 avs]| |] eqn:E2;
+        pose proof (IHa P G rest ps G2 L F H base PO Tr W HO) as R2; rewrite E2 in R2;
+        [|contradiction|exact I].
+      destruct R2 as [W2 [HO2 [Pr2 AR]]].
+      destruct (proj2 (ty_expr_shape P) _ _ _ _ _ Tr _ _ Gx) as [b' [Gx' [Tb' Kb']]].
+      splits; auto. eapply AR_Lend; eauto. congruence.
+    + pose proof W as (_ & _ & _ & Bind & _).
+      destruct (Bind _ _ Gx) as [s [ov [Fs [Ws _]]]]. rewrite Fs, Ws, Wb.
+      destruct (eval_args n P F H rest) as [[H2 avs]| |] eqn:E2;
+        pose proof (IHa P G rest ps G2 L F H base PO Tr W HO) as R2; rewrite E2 in R2;
+        [|contradiction|exact I].
+      destruct R2 as [W2 [HO2 [Pr2 AR]]].
+      destruct (proj2 (ty_expr_shape P) _ _ _ _ _ Tr _ _ Gx) as [b' [Gx' [Tb' Kb']]].
+      splits; auto. eapply AR_LendMut; eauto; congruence.
+  (* ---------------- statements ---------------- *)
+  - intros P G s G' F H base PO T W HO.
+    destruct T as [G|G G1 m x e t Nx Te|G G1 x e b Te Gx Wb|G G1 e t Te
+                  |G G1 G2 s1 s2 T1 T2|G G0 G1 G2 c s1 s2 Tc T1 T2|G G1 c body Tc Tb Le];
+      simpl.
+    + splits; auto using preserve_refl.
+    + (* let *)
+      destruct (eval_expr n P F H e) as [[H1 v]| |] eqn:E1;
+        pose proof (IHe P G e t G1 F H base PO Te W HO) as R1; rewrite E1 in R1;
+        [|contradiction|exact I].
+      destruct R1 as [V1 [W1 [HO1 Pr1]]].
+      pose proof W as (_ & _ & Dom & _).
+      pose proof (Dom _ Nx) as Fx. subst t.
+      splits.
+      * apply wf_let; auto.
+      * apply heap_ok_app; auto.
+      * eapply preserve_trans; eauto using preserve_app.
+      * intros y sl Fy. simpl. destruct (String.eqb_spec y x); [subst; congruence|auto].
+    + (* assignment *)
+      destruct (eval_expr n P F H e) as [[H1 v]| |] eqn:E1;
+        pose proof (IHe P G e (b_ty b) G1 F H base PO Te W HO) as R1; rewrite E1 in R1;
+        [|contradiction|exact I].
+      destruct R1 as [V1 [W1 [HO1 Pr1]]].
+      pose proof W1 as (_ & _ & _ & Bind & _).
+      destruct (Bind _ _ Gx) as [s [ov [Fs [Ws [_ [Ns _]]]]]].
+      rewrite Fs, Ws, Wb, Ns, V1, ty_eqb_refl.
+      destruct (wf_write _ _ _ _ _ _ _ v W1 Ns V1) as [W2 Pr2].
+      splits.
+      * apply (wf_set_live _ _ _ _ _ b W2 Gx).
+        intros s' Fs'. rewrite Fs in Fs'. inversion Fs'; subst s'.
+        exists (b_ty b), v. apply nth_upd_eq. eapply nth_some_lt; eauto.
+      * apply heap_ok_upd; auto. intros v' E; inversion E; subst; auto.
+      * eapply preserve_trans; eauto.
+      * auto.
+    + (* expression statement *)
+      destruct (eval_expr n P F H e) as [[H1 v]| |] eqn:E1;
+        pose proof (IHe P G e t G1 F H base PO Te W HO) as R1; rewrite E1 in R1;
+        [|contradiction|exact I].
+      destruct R1 as [V1 [W1 [HO1 Pr1]]]. splits; auto.
+    + (* sequence *)
+      destruct (eval_stmt n P F H s1) as [[F1 H1]| |] eqn:E1;
+        pose proof (IHs P G s1 G1 F H base PO T1 W HO) as R1; rewrite E1 in R1;
+        [|contradiction|exact I].
+      destruct R1 as [W1 [HO1 [Pr1 FF1]]].
+      pose proof (IHs P G1 s2 G2 F1 H1 base PO T2 W1 HO1) as R2.
+      destruct (eval_stmt n P F1 H1 s2) as [[F2 H2]| |]; [|contradiction|exact I].
+      destruct R2 as [W2 [HO2 [Pr2 FF2]]].
+      splits; eauto using preserve_trans.
+    + (* if *)
+      destruct (eval_expr n P F H c) as [[H1 v]| |] eqn:E1;
+        pose proof (IHe P G c TBool G0 F H base PO Tc W HO) as R1; rewrite E1 in R1;
+        [|contradiction|exact I].
+      destruct R1 as [V1 [W1 [HO1 Pr1]]].
+      destruct (val_ty_bool _ V1) as [bb ->].
+      assert (Arm : forall s' Gi, ty_stmt P G0 s' Gi ->
+                    (forall y, live_in (join G0 G1 G2) y = true -> live_in Gi y = true) ->
+                    match eval_stmt n P F H1 s' with
+                    | Ok (_, H2) => wf_frame (join G0 G1 G2) F H2 base /\ heap_ok H2 /\
+                                    preserve base H H2
+                    | Wrong => False
+                    | Timeout => True
+                    end).
+      { intros s' Gi Ti Li.
+        pose proof (IHs P G0 s' Gi F H1 base PO Ti W1 HO1) as R.
+        destruct (eval_stmt n P F H1 s') as [[Fi H2]| |]; [|contradiction|exact I].
+        destruct R as [Wi [HOi [Pri FFi]]].
+        splits; eauto using preserve_trans.
+        apply (wf_restore G0 F H1 H2 base Gi Fi); auto.
+        - intros y N. rewrite lookup_join in N. destruct (lookup y G0); [discriminate|auto].
+        - intros y b' J. pose proof J as J'. rewrite lookup_join in J.
+          destruct (lookup y G0) as [b|] eqn:G0y; [|discriminate].
+          simpl in J. inversion J; subst b'. exists b. simpl. splits; auto.
+          intros L1. apply Li. unfold live_in. rewrite J'. simpl. auto. }
+      assert (LJ : forall y, live_in (join G0 G1 G2) y = true ->
+                     live_in G1 y = true /\ live_in G2 y = true).
+      { intros y L. unfold live_in in L. rewrite lookup_join in L.
+        destruct (lookup y G0); simpl in L; [apply andb_prop; exact L|discriminate]. }
+      destruct bb.
+      * pose proof (Arm s1 G1 T1 (fun y Ly => proj1 (LJ y Ly))) as A. simpl.
+        destruct (eval_stmt n P F H1 s1) as [[F2 H2]| |]; [|exact A|exact I].
+        destruct A as [W2 [HO2 Pr2]]. simpl. splits; auto.
+      * pose proof (Arm s2 G2 T2 (fun y Ly => proj2 (LJ y Ly))) as A. simpl.
+        destruct (eval_stmt n P F H1 s2) as [[F2 H2]| |]; [|exact A|exact I].
+        destruct A as [W2 [HO2 Pr2]]. simpl. splits; auto.
+    + (* while *)
+      destruct (eval_expr n P F H c) as [[H1 v]| |] eqn:E1;
+        pose proof (IHe P G c TBool G F H base PO Tc W HO) as R1; rewrite E1 in R1;
+        [|contradiction|exact I].
+      destruct R1 as [V1 [W1 [HO1 Pr1]]].
+      destruct (val_ty_bool _ V1) as [bb ->]. destruct bb.
+      * destruct (eval_stmt n P F H1 body) as [[Fb H2]| |] eqn:EB;
+          pose proof (IHs P G body G1 F H1 base PO Tb W1 HO1) as RB; rewrite EB in RB;
+          [|contradiction|exact I].
+        destruct RB as [WB [HOB [PrB FFB]]].
+        assert (W2 : wf_frame G F H2 base).
+        { apply (wf_restore G F H1 H2 base G1 Fb); auto.
+          intros y b' Gy. exists b'. splits; auto.
+          intros Lv. destruct (Le _ _ Gy Lv) as [b1 [G1y L1]].
+          unfold live_in. rewrite G1y. auto. }
+        pose proof (IHs P G (SWhile c body) G F H2 base PO (TS_While P G G1 c body Tc Tb Le)
+                      W2 HOB) as RW.
+        destruct (eval_stmt n P F H2 (SWhile c body)) as [[F3 H3]| |]; [|contradiction|exact I].
+        destruct RW as [W3 [HO3 [Pr3 FF3]]].
+        splits; eauto using preserve_trans.
+      * splits; auto.
+Qed.
+
+(* ------------------------------------------------------------------ *)
+(* The headline theorems                                               *)
+(* ------------------------------------------------------------------ *)
+
+(* A program whose tasks all pass the rules, with a `main()` that takes
+   no parameters, never goes wrong, whatever the fuel. *)
+Theorem kernel_sound : forall P tmain n,
+  program_ok P ->
+  lookup "main"%string P = Some tmain -> t_params tmain = [] ->
+  run n P <> Wrong.
+Proof.
+  intros P tmain n PO Pm Np. unfold run.
+  assert (T : ty_expr P [] (ECall "main"%string ANil) (t_ret_ty tmain) []).
+  { eapply T_Call; eauto.
+    - rewrite Np. constructor.
+    - split; simpl; intros; contradiction. }
+  assert (W : wf_frame [] [] [] 0).
+  { split; [simpl; lia|]. split; [constructor|]. split; [auto|].
+    split; intros; simpl in *; discriminate. }
+  assert (HO : heap_ok []) by (intros l t v N; destruct l; discriminate).
+  pose proof (proj1 (safe_all n) P [] _ _ [] [] [] 0 PO T W HO) as R.
+  destruct (eval_expr n P [] [] (ECall "main"%string ANil)) as [[H v]| |];
+    [discriminate|contradiction|discriminate].
+Qed.
