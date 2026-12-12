@@ -8,3 +8,9 @@
 CoqMakefile
 CoqMakefile.conf
 .CoqMakefile.d
+Assumptions.vo
+Assumptions.vok
+Assumptions.vos
+Assumptions.glob
+.Assumptions.aux
+assumptions.out
