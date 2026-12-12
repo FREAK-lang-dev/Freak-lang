@@ -464,6 +464,12 @@ jobs:
         if: runner.os == 'Linux'
         run: python -B -u src/compiler/v4/llvm_inprocess_gate.py --sanitize
 
+      # B2 measurements per platform (report only: times, peak memory, object
+      # sizes, and the binary size LLVM adds). The runner's Clang is not the
+      # pinned LLVM, so the times compare two LLVM versions.
+      - name: Measure the in-process route (report only)
+        run: python -B -u benchmarks/v4/llvm_inprocess_measure.py --runs 1
+
   v4-runtime-helpers:
     name: V4 native runtime helpers (${{ matrix.os }})
     if: github.event_name != 'push'
