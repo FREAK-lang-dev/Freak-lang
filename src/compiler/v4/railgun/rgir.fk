@@ -1,0 +1,1691 @@
+-- ===================================================================
+-- rgir: RAILGUN's own IR (Master Bible v4, doc 02)
+-- ===================================================================
+-- Scalar-only SSA in flat arenas: every function lives in int vectors
+-- indexed by u32-style handles (blocks, instructions, values, stack
+-- slots), with block arguments instead of phis and side pools for
+-- call arguments, branch edges and constants. This file holds:
+--
+--   * the arenas and the module tables (functions, globals);
+--   * the textual .rgir form (doc 02 section 7.1): a lexer, a parser and
+--     a printer that writes a parsed module back byte for byte;
+--   * CONDENSER's verifier (doc 02 section 5, E001-E012), with
+--     Cooper-Harvey-Kennedy dominators and Euler-tour dominance queries.
+--
+-- slamfire.fk turns a verified function into machine code through
+-- MUZZLE. Text form, in short (`;` starts a comment):
+--
+--   module "demo"
+--   global @msg: align 1, const = c"sum %ld\0A\00"
+--   global @table: align 8 = [0x01, 0x00]
+--   global @zeros: align 8 = zero 64
+--   declare sysv @printf(ptr, ...) -> i32
+--   fn sysv @sum_to(i64 %n) -> i64 {
+--     slot %s0: size 16, align 8
+--   entry(%n: i64):
+--     %c0 = const.i64 0
+--     br loop(%c0, %c0)
+--   ...
+--   }
+--
+-- Instructions: const.T, null, global_addr @g, func_addr @f, copy, add sub
+-- mul sdiv udiv srem urem and or xor shl ashr lshr, fadd fsub fmul fdiv
+-- fneg, icmp.CC, fcmp.CC, sext.T zext.T trunc.T sitofp.T uitofp.T
+-- fptosi.T fptoui.T fpext.T fptrunc.T bitcast.T inttoptr.ptr
+-- ptrtoint.i64, stack_addr %s, ptr_add, load.T %p[, align N],
+-- store %v, %p[, align N], call @f(args), br b(args),
+-- cond_br %c, t(args), f(args), ret [%v], trap [code].
+-- Float constants are written as their IEEE bits (const.f64 0x...), so
+-- the text round-trips exactly. `, const` on a global (read-only data),
+-- `zero N` and c"..." initializers are RAILGUN additions to doc 02.
+
+-- ---- types (doc 02 section 1.1) ----
+pilot ri_void = 0
+pilot ri_i1 = 1
+pilot ri_i8 = 2
+pilot ri_i16 = 3
+pilot ri_i32 = 4
+pilot ri_i64 = 5
+pilot ri_f32 = 6
+pilot ri_f64 = 7
+pilot ri_ptr = 8
+
+task ri_type_name(t: int) -> word {
+    if t == ri_i1 { give back "i1" }
+    if t == ri_i8 { give back "i8" }
+    if t == ri_i16 { give back "i16" }
+    if t == ri_i32 { give back "i32" }
+    if t == ri_i64 { give back "i64" }
+    if t == ri_f32 { give back "f32" }
+    if t == ri_f64 { give back "f64" }
+    if t == ri_ptr { give back "ptr" }
+    give back "void"
+}
+
+-- The type a name spells, or -1.
+task ri_type_of(name: word) -> int {
+    if name == "void" { give back ri_void }
+    if name == "i1" { give back ri_i1 }
+    if name == "i8" { give back ri_i8 }
+    if name == "i16" { give back ri_i16 }
+    if name == "i32" { give back ri_i32 }
+    if name == "i64" { give back ri_i64 }
+    if name == "f32" { give back ri_f32 }
+    if name == "f64" { give back ri_f64 }
+    if name == "ptr" { give back ri_ptr }
+    give back 0 - 1
+}
+
+task ri_type_bytes(t: int) -> int {
+    if t == ri_i1 or t == ri_i8 { give back 1 }
+    if t == ri_i16 { give back 2 }
+    if t == ri_i32 or t == ri_f32 { give back 4 }
+    if t == ri_void { give back 0 }
+    give back 8
+}
+
+task ri_is_int(t: int) -> bool {
+    give back t >= ri_i1 and t <= ri_i64
+}
+
+task ri_is_fp(t: int) -> bool {
+    give back t == ri_f32 or t == ri_f64
+}
+
+-- ---- opcodes (doc 02 section 2) ----
+pilot ro_consti = 1
+pilot ro_constf = 2
+pilot ro_null = 3
+pilot ro_gaddr = 4
+pilot ro_faddr = 5
+pilot ro_copy = 6
+pilot ro_add = 10
+pilot ro_sub = 11
+pilot ro_mul = 12
+pilot ro_sdiv = 13
+pilot ro_udiv = 14
+pilot ro_srem = 15
+pilot ro_urem = 16
+pilot ro_and = 17
+pilot ro_or = 18
+pilot ro_xor = 19
+pilot ro_shl = 20
+pilot ro_ashr = 21
+pilot ro_lshr = 22
+pilot ro_fadd = 30
+pilot ro_fsub = 31
+pilot ro_fmul = 32
+pilot ro_fdiv = 33
+pilot ro_fneg = 34
+pilot ro_icmp = 40
+pilot ro_fcmp = 41
+pilot ro_sext = 50
+pilot ro_zext = 51
+pilot ro_trunc = 52
+pilot ro_sitofp = 53
+pilot ro_uitofp = 54
+pilot ro_fptosi = 55
+pilot ro_fptoui = 56
+pilot ro_fpext = 57
+pilot ro_fptrunc = 58
+pilot ro_bitcast = 59
+pilot ro_inttoptr = 60
+pilot ro_ptrtoint = 61
+pilot ro_stackaddr = 70
+pilot ro_ptradd = 71
+pilot ro_load = 72
+pilot ro_store = 73
+pilot ro_call = 80
+pilot ro_br = 82
+pilot ro_condbr = 83
+pilot ro_ret = 84
+pilot ro_trap = 85
+
+pilot ri_ops = 0
+pilot ri_op_name = 0
+pilot ri_icmp_cc = 0
+pilot ri_fcmp_cc = 0
+pilot ri_icmp_names = "eq ne slt sle sgt sge ult ule ugt uge"
+pilot ri_fcmp_names = "oeq olt ole ogt oge one ord uno"
+
+task ri_is_terminator(op: int) -> bool {
+    give back op == ro_br or op == ro_condbr or op == ro_ret or op == ro_trap
+}
+
+task ri_is_binary(op: int) -> bool {
+    give back (op >= ro_add and op <= ro_lshr) or (op >= ro_fadd and op <= ro_fdiv)
+}
+
+task ri_is_cast(op: int) -> bool {
+    give back op >= ro_sext and op <= ro_ptrtoint
+}
+
+-- The n-th space-separated word of a list.
+task ri_nth(list: word, n: int) -> word {
+    pilot len = list.bytes()
+    pilot a = 0
+    pilot k = 0
+    repeat until a >= len {
+        pilot b = a
+        repeat until b >= len or list.byte_at(b) == 32 { b += 1 }
+        if k == n { give back list.slice(a, b) }
+        k += 1
+        a = b + 1
+    }
+    give back ""
+}
+
+task ri_list_map(list: word) -> int {
+    pilot map = rg_map_new(32)
+    pilot k = 0
+    pilot name = ri_nth(list, 0)
+    repeat until name == "" {
+        rg_map_put(map, name, k)
+        k += 1
+        name = ri_nth(list, k)
+    }
+    give back map
+}
+
+task ri_op(name: word, id: int) -> void {
+    rg_map_put(ri_ops, name, id)
+    repeat until array_len(ri_op_name) > id { array_push(ri_op_name, "") }
+    array_set(ri_op_name, id, name)
+}
+
+task ri_init_ops() -> void {
+    ri_ops = rg_map_new(128)
+    ri_op_name = array_new()
+    ri_op("const", ro_consti)
+    ri_op("null", ro_null)
+    ri_op("global_addr", ro_gaddr)
+    ri_op("func_addr", ro_faddr)
+    ri_op("copy", ro_copy)
+    pilot names = "add sub mul sdiv udiv srem urem and or xor shl ashr lshr"
+    pilot k = 0
+    repeat until k > 12 {
+        ri_op(ri_nth(names, k), ro_add + k)
+        k += 1
+    }
+    ri_op("fadd", ro_fadd)
+    ri_op("fsub", ro_fsub)
+    ri_op("fmul", ro_fmul)
+    ri_op("fdiv", ro_fdiv)
+    ri_op("fneg", ro_fneg)
+    ri_op("icmp", ro_icmp)
+    ri_op("fcmp", ro_fcmp)
+    pilot casts = "sext zext trunc sitofp uitofp fptosi fptoui fpext fptrunc bitcast inttoptr ptrtoint"
+    k = 0
+    repeat until k > 11 {
+        ri_op(ri_nth(casts, k), ro_sext + k)
+        k += 1
+    }
+    ri_op("stack_addr", ro_stackaddr)
+    ri_op("ptr_add", ro_ptradd)
+    ri_op("load", ro_load)
+    ri_op("store", ro_store)
+    ri_op("call", ro_call)
+    ri_op("br", ro_br)
+    ri_op("cond_br", ro_condbr)
+    ri_op("ret", ro_ret)
+    ri_op("trap", ro_trap)
+    -- const.f64 prints as "const" too: the type tells int from float.
+    ri_op("const", ro_consti)
+    array_set(ri_op_name, ro_constf, "const")
+    ri_icmp_cc = ri_list_map(ri_icmp_names)
+    ri_fcmp_cc = ri_list_map(ri_fcmp_names)
+}
+
+-- ---- module tables ----
+-- Calling conventions: 1 sysv, 2 win64, 3 fast.
+pilot ri_fn_map = 0
+pilot ri_fn_name = 0
+pilot ri_fn_ret = 0
+pilot ri_fn_params = 0
+pilot ri_fn_var = 0
+pilot ri_fn_conv = 0
+pilot ri_fn_def = 0
+pilot ri_gl_map = 0
+pilot ri_gl_name = 0
+pilot ri_gl_def = 0
+
+task ri_conv_of(name: word) -> int {
+    if name == "sysv" { give back 1 }
+    if name == "win64" { give back 2 }
+    if name == "fast" { give back 3 }
+    give back 0 - 1
+}
+
+task ri_conv_name(c: int) -> word {
+    if c == 2 { give back "win64" }
+    if c == 3 { give back "fast" }
+    give back "sysv"
+}
+
+-- ---- function arenas ----
+-- Values: type, how they are defined (0 block parameter, 1 instruction
+-- result, -1 named but not defined yet), owner (block or instruction)
+-- and parameter index. Instructions form a doubly linked list per block
+-- (prev/next, -1 at the ends), as doc 02 section 1.3 lays out.
+pilot ri_fn = 0 - 1
+pilot ri_v_ty = 0
+pilot ri_v_kind = 0
+pilot ri_v_owner = 0
+pilot ri_v_index = 0
+pilot ri_v_name = 0
+pilot ri_v_map = 0
+pilot ri_b_name = 0
+pilot ri_b_map = 0
+pilot ri_b_pstart = 0
+pilot ri_b_plen = 0
+pilot ri_b_first = 0
+pilot ri_b_last = 0
+pilot ri_b_defined = 0
+-- Blocks in the order the text defines them (the entry first).
+pilot ri_b_order = 0
+pilot ri_i_op = 0
+pilot ri_i_flags = 0
+pilot ri_i_ty = 0
+pilot ri_i_res = 0
+pilot ri_i_a0 = 0
+pilot ri_i_a1 = 0
+pilot ri_i_aux = 0
+pilot ri_i_prev = 0
+pilot ri_i_next = 0
+pilot ri_i_block = 0
+pilot ri_vpool = 0
+pilot ri_cpool = 0
+pilot ri_br_target = 0
+pilot ri_br_start = 0
+pilot ri_br_len = 0
+pilot ri_call_callee = 0
+pilot ri_call_start = 0
+pilot ri_call_len = 0
+pilot ri_s_size = 0
+pilot ri_s_align = 0
+pilot ri_s_name = 0
+pilot ri_s_map = 0
+-- Where the function header and the closing brace are, for the printer.
+pilot ri_fn_line = 0
+pilot ri_fn_end = 0
+
+task ri_init() -> void {
+    ri_init_ops()
+    ri_fn_map = rg_map_new(256)
+    ri_fn_name = array_new()
+    ri_fn_ret = rg_inew()
+    ri_fn_params = rg_inew()
+    ri_fn_var = rg_inew()
+    ri_fn_conv = rg_inew()
+    ri_fn_def = rg_inew()
+    ri_gl_map = rg_map_new(256)
+    ri_gl_name = array_new()
+    ri_gl_def = rg_inew()
+    ri_v_ty = rg_inew()
+    ri_v_kind = rg_inew()
+    ri_v_owner = rg_inew()
+    ri_v_index = rg_inew()
+    ri_v_name = array_new()
+    ri_v_map = rg_map_new(64)
+    ri_b_name = array_new()
+    ri_b_map = rg_map_new(16)
+    ri_b_pstart = rg_inew()
+    ri_b_plen = rg_inew()
+    ri_b_first = rg_inew()
+    ri_b_last = rg_inew()
+    ri_b_defined = rg_inew()
+    ri_b_order = rg_inew()
+    ri_i_op = rg_inew()
+    ri_i_flags = rg_inew()
+    ri_i_ty = rg_inew()
+    ri_i_res = rg_inew()
+    ri_i_a0 = rg_inew()
+    ri_i_a1 = rg_inew()
+    ri_i_aux = rg_inew()
+    ri_i_prev = rg_inew()
+    ri_i_next = rg_inew()
+    ri_i_block = rg_inew()
+    ri_vpool = rg_inew()
+    ri_cpool = rg_inew()
+    ri_br_target = rg_inew()
+    ri_br_start = rg_inew()
+    ri_br_len = rg_inew()
+    ri_call_callee = rg_inew()
+    ri_call_start = rg_inew()
+    ri_call_len = rg_inew()
+    ri_s_size = rg_inew()
+    ri_s_align = rg_inew()
+    ri_s_name = array_new()
+    ri_s_map = rg_map_new(16)
+    ri_tk_kind = rg_inew()
+    ri_tk_text = array_new()
+}
+
+task ri_reset() -> void {
+    rg_iclear(ri_v_ty)
+    rg_iclear(ri_v_kind)
+    rg_iclear(ri_v_owner)
+    rg_iclear(ri_v_index)
+    array_release(ri_v_name)
+    ri_v_name = array_new()
+    rg_map_drop(ri_v_map)
+    ri_v_map = rg_map_new(64)
+    array_release(ri_b_name)
+    ri_b_name = array_new()
+    rg_map_drop(ri_b_map)
+    ri_b_map = rg_map_new(16)
+    rg_iclear(ri_b_pstart)
+    rg_iclear(ri_b_plen)
+    rg_iclear(ri_b_first)
+    rg_iclear(ri_b_last)
+    rg_iclear(ri_b_defined)
+    rg_iclear(ri_b_order)
+    rg_iclear(ri_i_op)
+    rg_iclear(ri_i_flags)
+    rg_iclear(ri_i_ty)
+    rg_iclear(ri_i_res)
+    rg_iclear(ri_i_a0)
+    rg_iclear(ri_i_a1)
+    rg_iclear(ri_i_aux)
+    rg_iclear(ri_i_prev)
+    rg_iclear(ri_i_next)
+    rg_iclear(ri_i_block)
+    rg_iclear(ri_vpool)
+    rg_iclear(ri_cpool)
+    rg_iclear(ri_br_target)
+    rg_iclear(ri_br_start)
+    rg_iclear(ri_br_len)
+    rg_iclear(ri_call_callee)
+    rg_iclear(ri_call_start)
+    rg_iclear(ri_call_len)
+    rg_iclear(ri_s_size)
+    rg_iclear(ri_s_align)
+    array_release(ri_s_name)
+    ri_s_name = array_new()
+    rg_map_drop(ri_s_map)
+    ri_s_map = rg_map_new(16)
+}
+
+task ri_value_count() -> int {
+    give back rg_ilen(ri_v_ty)
+}
+
+task ri_block_count() -> int {
+    give back rg_ilen(ri_b_first)
+}
+
+task ri_inst_count() -> int {
+    give back rg_ilen(ri_i_op)
+}
+
+-- ---- lexer ----
+-- Token kinds: 1 word (keywords, opcodes, block names), 2 %local,
+-- 3 @global, 4 number, 5 punctuation, 6 string, 7 `->`, 8 `...`.
+pilot ri_tk_kind = 0
+pilot ri_tk_text = 0
+pilot ri_tk_n = 0
+pilot ri_pos = 0
+
+task ri_name_byte(b: int) -> bool {
+    give back (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b == 46 or b == 36
+}
+
+task ri_push_tk(kind: int, text: word) -> void {
+    rg_ipush(ri_tk_kind, kind)
+    array_push(ri_tk_text, text)
+}
+
+task ri_lex(line: word) -> void {
+    rg_iclear(ri_tk_kind)
+    array_release(ri_tk_text)
+    ri_tk_text = array_new()
+    ri_pos = 0
+    pilot n = line.bytes()
+    pilot i = 0
+    repeat until i >= n {
+        pilot b = line.byte_at(i)
+        pilot nb = 0
+        if i + 1 < n { nb = line.byte_at(i + 1) }
+        if b == 59 {
+            i = n
+        } else if b == 32 or b == 9 or b == 13 {
+            i += 1
+        } else if b == 37 or b == 64 {
+            pilot kind = 2
+            if b == 64 { kind = 3 }
+            pilot j = i + 1
+            if j < n and line.byte_at(j) == 34 {
+                pilot k = j + 1
+                repeat until k >= n or line.byte_at(k) == 34 { k += 1 }
+                ri_push_tk(kind, line.slice(j + 1, k))
+                i = k + 1
+            } else {
+                pilot k = j
+                repeat until k >= n or not ri_name_byte(line.byte_at(k)) { k += 1 }
+                ri_push_tk(kind, line.slice(j, k))
+                i = k
+            }
+        } else if b == 45 and nb == 62 {
+            ri_push_tk(7, "->")
+            i += 2
+        } else if b == 46 and nb == 46 {
+            ri_push_tk(8, "...")
+            i += 3
+        } else if b == 34 or (b == 99 and nb == 34) {
+            pilot j = i + 1
+            if b == 99 { j = i + 2 }
+            pilot k = j
+            repeat until k >= n or line.byte_at(k) == 34 { k += 1 }
+            ri_push_tk(6, line.slice(j, k))
+            i = k + 1
+        } else if (b >= 48 and b <= 57) or (b == 45 and nb >= 48 and nb <= 57) {
+            pilot k = i + 1
+            repeat until k >= n or not ri_name_byte(line.byte_at(k)) { k += 1 }
+            ri_push_tk(4, line.slice(i, k))
+            i = k
+        } else if ri_name_byte(b) {
+            pilot k = i + 1
+            repeat until k >= n or not ri_name_byte(line.byte_at(k)) { k += 1 }
+            ri_push_tk(1, line.slice(i, k))
+            i = k
+        } else {
+            ri_push_tk(5, line.slice(i, i + 1))
+            i += 1
+        }
+    }
+    ri_tk_n = rg_ilen(ri_tk_kind)
+}
+
+task ri_kind_at(k: int) -> int {
+    if k >= ri_tk_n { give back 0 }
+    give back rg_iget(ri_tk_kind, k)
+}
+
+task ri_text_at(k: int) -> word {
+    if k >= ri_tk_n { give back "" }
+    give back rg_wget(ri_tk_text, k)
+}
+
+task ri_peek() -> word {
+    give back ri_text_at(ri_pos)
+}
+
+task ri_peek_kind() -> int {
+    give back ri_kind_at(ri_pos)
+}
+
+task ri_next() -> word {
+    pilot t = ri_text_at(ri_pos)
+    ri_pos += 1
+    give back t
+}
+
+task ri_accept(text: word) -> bool {
+    if ri_pos < ri_tk_n and ri_kind_at(ri_pos) != 2 and ri_kind_at(ri_pos) != 3 and ri_kind_at(ri_pos) != 6 and ri_text_at(ri_pos) == text {
+        ri_pos += 1
+        give back true
+    }
+    give back false
+}
+
+task ri_expect(text: word) -> void {
+    if not ri_accept(text) {
+        ri_error("expected '" + text + "', found '" + ri_peek() + "'")
+    }
+}
+
+-- A token of one kind; its text.
+task ri_expect_kind(kind: int, what: word) -> word {
+    if ri_peek_kind() != kind {
+        ri_error("expected " + what + ", found '" + ri_peek() + "'")
+        give back ""
+    }
+    give back ri_next()
+}
+
+task ri_expect_end() -> void {
+    if ri_pos < ri_tk_n { ri_error("unexpected '" + ri_peek() + "' at the end of the line") }
+}
+
+pilot ri_line_no = 0
+
+task ri_error(message: word) -> void {
+    rg_fail("rgir line " + word_from_int(ri_line_no + 1) + ": " + message)
+}
+
+-- A number token as the 64-bit pattern it names (decimal or 0x hex).
+task ri_number(text: word) -> int {
+    if text.starts_with("0x") or text.starts_with("0X") {
+        rg_mz_hex(text)
+        if rg_mz_hi >= 2147483648 { give back (rg_mz_hi - 4294967296) * 4294967296 + rg_mz_lo }
+        give back rg_mz_hi * 4294967296 + rg_mz_lo
+    }
+    give back rg_mz_dec(text)
+}
+
+task ri_expect_number() -> int {
+    give back ri_number(ri_expect_kind(4, "a number"))
+}
+
+task ri_expect_type() -> int {
+    pilot name = ri_expect_kind(1, "a type")
+    pilot t = ri_type_of(name)
+    if t < 0 { ri_error("unknown type '" + name + "'") }
+    give back t
+}
+
+-- ---- module scan: every function and global, before any body ----
+
+-- Parse a function header at the current token: conv @name(params) -> ret.
+-- Params are types, each maybe followed by a %name; `...` ends a varargs
+-- list. Registers the function (or checks it against an earlier header).
+task ri_header(defining: bool) -> int {
+    pilot conv = ri_conv_of(ri_expect_kind(1, "a calling convention"))
+    if conv < 0 { ri_error("unknown calling convention") }
+    pilot name = ri_expect_kind(3, "a function name")
+    ri_expect("(")
+    pilot params = rg_inew()
+    pilot var = 0
+    if not ri_accept(")") {
+        pilot going = true
+        repeat until not going or rg_failed {
+            if ri_accept("...") {
+                var = 1
+            } else {
+                rg_ipush(params, ri_expect_type())
+                if ri_peek_kind() == 2 { ri_next() }
+            }
+            if not ri_accept(",") { going = false }
+        }
+        ri_expect(")")
+    }
+    ri_expect("->")
+    pilot ret = ri_expect_type()
+    pilot id = rg_map_get(ri_fn_map, name)
+    if id < 0 {
+        id = array_len(ri_fn_name)
+        array_push(ri_fn_name, name)
+        rg_ipush(ri_fn_ret, ret)
+        rg_ipush(ri_fn_params, params)
+        rg_ipush(ri_fn_var, var)
+        rg_ipush(ri_fn_conv, conv)
+        rg_ipush(ri_fn_def, 0)
+        rg_map_put(ri_fn_map, name, id)
+    } else {
+        rg_irelease(params)
+    }
+    if defining {
+        if rg_iget(ri_fn_def, id) == 1 { ri_error("function @" + name + " is defined twice") }
+        rg_iset(ri_fn_def, id, 1)
+    }
+    give back id
+}
+
+task ri_scan(lines: int) -> void {
+    pilot i = 0
+    pilot n = array_len(lines)
+    repeat until i >= n or rg_failed {
+        ri_line_no = i
+        ri_lex(rg_wget(lines, i))
+        pilot head = ri_text_at(0)
+        if ri_kind_at(0) == 1 and head == "fn" {
+            ri_pos = 1
+            ri_header(true)
+        } else if ri_kind_at(0) == 1 and head == "declare" {
+            ri_pos = 1
+            ri_header(false)
+        } else if ri_kind_at(0) == 1 and head == "global" {
+            pilot name = ri_text_at(1)
+            if rg_map_get(ri_gl_map, name) >= 0 { ri_error("global @" + name + " is defined twice") }
+            rg_map_put(ri_gl_map, name, array_len(ri_gl_name))
+            array_push(ri_gl_name, name)
+            rg_ipush(ri_gl_def, 1)
+        }
+        i += 1
+    }
+}
+
+-- ---- function bodies ----
+
+task ri_new_value(name: word) -> int {
+    pilot id = rg_ilen(ri_v_ty)
+    rg_ipush(ri_v_ty, 0)
+    rg_ipush(ri_v_kind, 0 - 1)
+    rg_ipush(ri_v_owner, 0 - 1)
+    rg_ipush(ri_v_index, 0)
+    array_push(ri_v_name, name)
+    rg_map_put(ri_v_map, name, id)
+    give back id
+}
+
+-- A use of %name: the value, created undefined when the name is new.
+task ri_use(name: word) -> int {
+    pilot id = rg_map_get(ri_v_map, name)
+    if id >= 0 { give back id }
+    give back ri_new_value(name)
+}
+
+-- A use whose type the instruction needs now (operands of typed ops).
+task ri_use_typed(name: word) -> int {
+    pilot id = ri_use(name)
+    if rg_iget(ri_v_kind, id) < 0 {
+        rg_fail("rgir-verify E009 @" + rg_wget(ri_fn_name, ri_fn) + ": %" + name + " is used before its definition")
+    }
+    give back id
+}
+
+task ri_define(name: word, ty: int, kind: int, owner: int, index: int) -> int {
+    pilot id = ri_use(name)
+    if rg_iget(ri_v_kind, id) >= 0 {
+        ri_error("%" + name + " is defined twice")
+        give back id
+    }
+    rg_iset(ri_v_ty, id, ty)
+    rg_iset(ri_v_kind, id, kind)
+    rg_iset(ri_v_owner, id, owner)
+    rg_iset(ri_v_index, id, index)
+    give back id
+}
+
+task ri_block_named(name: word) -> int {
+    pilot id = rg_map_get(ri_b_map, name)
+    if id >= 0 { give back id }
+    id = array_len(ri_b_name)
+    array_push(ri_b_name, name)
+    rg_ipush(ri_b_pstart, 0)
+    rg_ipush(ri_b_plen, 0)
+    rg_ipush(ri_b_first, 0 - 1)
+    rg_ipush(ri_b_last, 0 - 1)
+    rg_ipush(ri_b_defined, 0)
+    rg_map_put(ri_b_map, name, id)
+    give back id
+}
+
+-- Append an instruction to block b; its id.
+task ri_append(b: int, op: int, flags: int, ty: int, a0: int, a1: int, aux: int) -> int {
+    pilot id = rg_ilen(ri_i_op)
+    rg_ipush(ri_i_op, op)
+    rg_ipush(ri_i_flags, flags)
+    rg_ipush(ri_i_ty, ty)
+    rg_ipush(ri_i_res, 0 - 1)
+    rg_ipush(ri_i_a0, a0)
+    rg_ipush(ri_i_a1, a1)
+    rg_ipush(ri_i_aux, aux)
+    pilot last = rg_iget(ri_b_last, b)
+    rg_ipush(ri_i_prev, last)
+    rg_ipush(ri_i_next, 0 - 1)
+    rg_ipush(ri_i_block, b)
+    if last < 0 { rg_iset(ri_b_first, b, id) } else { rg_iset(ri_i_next, last, id) }
+    rg_iset(ri_b_last, b, id)
+    give back id
+}
+
+-- `name(%a, %b)` as a branch edge; its branch_pool index.
+task ri_edge() -> int {
+    pilot target = ri_block_named(ri_expect_kind(1, "a block name"))
+    pilot start = rg_ilen(ri_vpool)
+    if ri_accept("(") {
+        if not ri_accept(")") {
+            pilot going = true
+            repeat until not going or rg_failed {
+                rg_ipush(ri_vpool, ri_use(ri_expect_kind(2, "a value")))
+                if not ri_accept(",") { going = false }
+            }
+            ri_expect(")")
+        }
+    }
+    pilot id = rg_ilen(ri_br_target)
+    rg_ipush(ri_br_target, target)
+    rg_ipush(ri_br_start, start)
+    rg_ipush(ri_br_len, rg_ilen(ri_vpool) - start)
+    give back id
+}
+
+-- Optional `, align N`; the type's size when absent.
+task ri_align_suffix(ty: int) -> int {
+    if ri_accept(",") {
+        ri_expect("align")
+        give back ri_expect_number()
+    }
+    give back ri_type_bytes(ty)
+}
+
+-- One instruction line into block b.
+task ri_instruction(b: int) -> void {
+    pilot res_name = ""
+    if ri_peek_kind() == 2 {
+        res_name = ri_next()
+        ri_expect("=")
+    }
+    pilot mn = ri_expect_kind(1, "an opcode")
+    if rg_failed { give back }
+    pilot dot = 0
+    pilot mlen = mn.bytes()
+    repeat until dot >= mlen or mn.byte_at(dot) == 46 { dot += 1 }
+    pilot base = mn.slice(0, dot)
+    pilot suffix = ""
+    if dot < mlen { suffix = mn.slice(dot + 1, mlen) }
+    pilot op = rg_map_get(ri_ops, base)
+    if op < 0 {
+        ri_error("unknown opcode '" + mn + "'")
+        give back
+    }
+    pilot none = 0 - 1
+    pilot inst = none
+    pilot ty = ri_void
+    if op == ro_consti {
+        ty = ri_type_of(suffix)
+        if ty <= ri_void { ri_error("const needs an integer or float type: '" + mn + "'") }
+        if ri_is_fp(ty) { op = ro_constf }
+        rg_ipush(ri_cpool, ri_expect_number())
+        inst = ri_append(b, op, 0, ty, none, none, rg_ilen(ri_cpool) - 1)
+    } else if op == ro_null {
+        ty = ri_ptr
+        inst = ri_append(b, op, 0, ty, none, none, 0)
+    } else if op == ro_gaddr {
+        ty = ri_ptr
+        pilot name = ri_expect_kind(3, "a global")
+        pilot g = rg_map_get(ri_gl_map, name)
+        if g < 0 { rg_fail("rgir-verify E004 @" + rg_wget(ri_fn_name, ri_fn) + ": unknown global @" + name) }
+        inst = ri_append(b, op, 0, ty, none, none, g)
+    } else if op == ro_faddr {
+        ty = ri_ptr
+        pilot name = ri_expect_kind(3, "a function")
+        pilot f = rg_map_get(ri_fn_map, name)
+        if f < 0 { rg_fail("rgir-verify E004 @" + rg_wget(ri_fn_name, ri_fn) + ": unknown function @" + name) }
+        inst = ri_append(b, op, 0, ty, none, none, f)
+    } else if op == ro_copy or op == ro_fneg {
+        pilot a = ri_use_typed(ri_expect_kind(2, "a value"))
+        ty = rg_iget(ri_v_ty, a)
+        inst = ri_append(b, op, 0, ty, a, none, 0)
+    } else if ri_is_binary(op) or op == ro_ptradd {
+        pilot a = ri_use_typed(ri_expect_kind(2, "a value"))
+        ri_expect(",")
+        pilot c = ri_use_typed(ri_expect_kind(2, "a value"))
+        ty = rg_iget(ri_v_ty, a)
+        if op == ro_ptradd { ty = ri_ptr }
+        inst = ri_append(b, op, 0, ty, a, c, 0)
+    } else if op == ro_icmp or op == ro_fcmp {
+        pilot cc = 0 - 1
+        if op == ro_icmp { cc = rg_map_get(ri_icmp_cc, suffix) } else { cc = rg_map_get(ri_fcmp_cc, suffix) }
+        if cc < 0 { ri_error("unknown condition in '" + mn + "'") }
+        pilot a = ri_use_typed(ri_expect_kind(2, "a value"))
+        ri_expect(",")
+        pilot c = ri_use_typed(ri_expect_kind(2, "a value"))
+        ty = ri_i1
+        inst = ri_append(b, op, cc, ty, a, c, 0)
+    } else if ri_is_cast(op) {
+        ty = ri_type_of(suffix)
+        if ty <= ri_void { ri_error("a cast needs its result type: '" + mn + "'") }
+        pilot a = ri_use_typed(ri_expect_kind(2, "a value"))
+        inst = ri_append(b, op, 0, ty, a, none, 0)
+    } else if op == ro_stackaddr {
+        ty = ri_ptr
+        pilot name = ri_expect_kind(2, "a stack slot")
+        pilot s = rg_map_get(ri_s_map, name)
+        if s < 0 { rg_fail("rgir-verify E004 @" + rg_wget(ri_fn_name, ri_fn) + ": unknown stack slot %" + name) }
+        inst = ri_append(b, op, 0, ty, none, none, s)
+    } else if op == ro_load {
+        ty = ri_type_of(suffix)
+        if ty <= ri_void { ri_error("load needs its type: '" + mn + "'") }
+        pilot p = ri_use_typed(ri_expect_kind(2, "an address"))
+        inst = ri_append(b, op, 0, ty, p, none, ri_align_suffix(ty))
+    } else if op == ro_store {
+        pilot v = ri_use_typed(ri_expect_kind(2, "a value"))
+        ri_expect(",")
+        pilot p = ri_use_typed(ri_expect_kind(2, "an address"))
+        inst = ri_append(b, op, 0, ri_void, v, p, ri_align_suffix(rg_iget(ri_v_ty, v)))
+    } else if op == ro_call {
+        pilot name = ri_expect_kind(3, "a function")
+        pilot f = rg_map_get(ri_fn_map, name)
+        if f < 0 {
+            rg_fail("rgir-verify E004 @" + rg_wget(ri_fn_name, ri_fn) + ": unknown function @" + name)
+            give back
+        }
+        ri_expect("(")
+        pilot start = rg_ilen(ri_vpool)
+        if not ri_accept(")") {
+            pilot going = true
+            repeat until not going or rg_failed {
+                rg_ipush(ri_vpool, ri_use_typed(ri_expect_kind(2, "a value")))
+                if not ri_accept(",") { going = false }
+            }
+            ri_expect(")")
+        }
+        rg_ipush(ri_call_callee, f)
+        rg_ipush(ri_call_start, start)
+        rg_ipush(ri_call_len, rg_ilen(ri_vpool) - start)
+        ty = rg_iget(ri_fn_ret, f)
+        inst = ri_append(b, op, 0, ty, none, none, rg_ilen(ri_call_callee) - 1)
+    } else if op == ro_br {
+        inst = ri_append(b, op, 0, ri_void, none, none, ri_edge())
+    } else if op == ro_condbr {
+        pilot c = ri_use(ri_expect_kind(2, "a condition"))
+        ri_expect(",")
+        pilot first = ri_edge()
+        ri_expect(",")
+        ri_edge()
+        inst = ri_append(b, op, 0, ri_void, c, none, first)
+    } else if op == ro_ret {
+        pilot v = none
+        if ri_peek_kind() == 2 { v = ri_use(ri_next()) }
+        inst = ri_append(b, op, 0, ri_void, v, none, 0)
+    } else if op == ro_trap {
+        pilot code = 0
+        if ri_peek_kind() == 4 { code = ri_expect_number() }
+        inst = ri_append(b, op, 0, ri_void, none, none, code)
+    }
+    ri_expect_end()
+    if rg_failed { give back }
+    if res_name != "" {
+        if ty == ri_void {
+            ri_error("'" + base + "' has no result to name")
+            give back
+        }
+        pilot v = ri_define(res_name, ty, 1, inst, 0)
+        rg_iset(ri_i_res, inst, v)
+    } else if ty != ri_void and op != ro_call {
+        ri_error("the result of '" + base + "' needs a name")
+    }
+}
+
+-- Parse the function whose header is at line `start`; the line of its
+-- closing brace.
+task ri_function(lines: int, start: int) -> int {
+    ri_reset()
+    ri_line_no = start
+    ri_lex(rg_wget(lines, start))
+    ri_pos = 1
+    -- ri_scan registered (and defined) the function already.
+    ri_fn = ri_header(false)
+    ri_expect("{")
+    ri_fn_line = start
+    pilot n = array_len(lines)
+    pilot i = start + 1
+    pilot cur = 0 - 1
+    pilot closed = false
+    repeat until closed or i >= n or rg_failed {
+        ri_line_no = i
+        ri_lex(rg_wget(lines, i))
+        if ri_tk_n == 0 {
+            pilot nothing = 0
+        } else if ri_kind_at(0) == 5 and ri_text_at(0) == "}" {
+            closed = true
+        } else if ri_kind_at(0) == 1 and ri_text_at(0) == "slot" {
+            ri_pos = 1
+            pilot name = ri_expect_kind(2, "a slot name")
+            ri_expect(":")
+            ri_expect("size")
+            pilot size = ri_expect_number()
+            ri_expect(",")
+            ri_expect("align")
+            pilot align = ri_expect_number()
+            ri_expect_end()
+            if rg_map_get(ri_s_map, name) >= 0 { ri_error("slot %" + name + " is defined twice") }
+            rg_map_put(ri_s_map, name, rg_ilen(ri_s_size))
+            array_push(ri_s_name, name)
+            rg_ipush(ri_s_size, size)
+            rg_ipush(ri_s_align, align)
+        } else if ri_kind_at(0) == 1 and (ri_text_at(1) == "(" or ri_text_at(1) == ":") and ri_kind_at(1) == 5 {
+            cur = ri_block_named(ri_text_at(0))
+            if rg_iget(ri_b_defined, cur) == 1 { ri_error("block " + ri_text_at(0) + " is defined twice") }
+            rg_iset(ri_b_defined, cur, 1)
+            rg_ipush(ri_b_order, cur)
+            ri_pos = 1
+            pilot pstart = rg_ilen(ri_vpool)
+            if ri_accept("(") {
+                if not ri_accept(")") {
+                    pilot going = true
+                    pilot k = 0
+                    repeat until not going or rg_failed {
+                        pilot pname = ri_expect_kind(2, "a parameter")
+                        ri_expect(":")
+                        pilot pty = ri_expect_type()
+                        rg_ipush(ri_vpool, ri_define(pname, pty, 0, cur, k))
+                        k += 1
+                        if not ri_accept(",") { going = false }
+                    }
+                    ri_expect(")")
+                }
+            }
+            ri_expect(":")
+            ri_expect_end()
+            rg_iset(ri_b_pstart, cur, pstart)
+            rg_iset(ri_b_plen, cur, rg_ilen(ri_vpool) - pstart)
+        } else {
+            if cur < 0 {
+                ri_error("instruction before the first block")
+            } else {
+                pilot last = rg_iget(ri_b_last, cur)
+                if last >= 0 and ri_is_terminator(rg_iget(ri_i_op, last)) {
+                    rg_fail("rgir-verify E003 @" + rg_wget(ri_fn_name, ri_fn) + ": block " + rg_wget(ri_b_name, cur) + " goes on after its terminator")
+                } else {
+                    ri_instruction(cur)
+                }
+            }
+        }
+        if not closed { i += 1 }
+    }
+    if not closed and not rg_failed { ri_error("function @" + rg_wget(ri_fn_name, ri_fn) + " has no closing brace") }
+    ri_fn_end = i
+    give back i
+}
+
+-- ---- CONDENSER verify (doc 02 section 5) ----
+
+pilot ri_rpo = 0
+pilot ri_rpo_num = 0
+pilot ri_idom = 0
+pilot ri_dom_in = 0
+pilot ri_dom_out = 0
+pilot ri_inst_pos = 0
+
+task ri_vfail(code: word, message: word) -> void {
+    rg_fail("rgir-verify " + code + " @" + rg_wget(ri_fn_name, ri_fn) + ": " + message)
+}
+
+task ri_vname(v: int) -> word {
+    give back "%" + rg_wget(ri_v_name, v)
+}
+
+-- Successor edges of block b's terminator: branch_pool indices.
+task ri_edge_count(b: int) -> int {
+    pilot last = rg_iget(ri_b_last, b)
+    if last < 0 { give back 0 }
+    pilot op = rg_iget(ri_i_op, last)
+    if op == ro_br { give back 1 }
+    if op == ro_condbr { give back 2 }
+    give back 0
+}
+
+task ri_edge_at(b: int, k: int) -> int {
+    give back rg_iget(ri_i_aux, rg_iget(ri_b_last, b)) + k
+}
+
+task ri_pow2(v: int) -> bool {
+    if v <= 0 { give back false }
+    pilot x = v
+    repeat until x % 2 == 1 { x = x / 2 }
+    give back x == 1
+}
+
+-- RPO from the entry (true edge before false edge), CHK dominators by
+-- RPO number, then an Euler tour of the dominator tree.
+task ri_dominators() -> void {
+    pilot nb = ri_block_count()
+    if ri_rpo != 0 {
+        rg_irelease(ri_rpo)
+        rg_irelease(ri_rpo_num)
+        rg_irelease(ri_idom)
+        rg_irelease(ri_dom_in)
+        rg_irelease(ri_dom_out)
+    }
+    ri_rpo = rg_inew()
+    ri_rpo_num = rg_inew()
+    pilot seen = rg_inew()
+    pilot b = 0
+    repeat until b >= nb {
+        rg_ipush(ri_rpo_num, 0 - 1)
+        rg_ipush(seen, 0)
+        b += 1
+    }
+    -- Iterative DFS: stack of (block, next edge index).
+    pilot post = rg_inew()
+    pilot stack_b = rg_inew()
+    pilot stack_e = rg_inew()
+    rg_ipush(stack_b, 0)
+    rg_ipush(stack_e, 0)
+    rg_iset(seen, 0, 1)
+    repeat until rg_ilen(stack_b) == 0 {
+        pilot top = rg_ilen(stack_b) - 1
+        pilot cur = rg_iget(stack_b, top)
+        pilot e = rg_iget(stack_e, top)
+        if e < ri_edge_count(cur) {
+            rg_iset(stack_e, top, e + 1)
+            pilot succ = rg_iget(ri_br_target, ri_edge_at(cur, e))
+            if rg_iget(seen, succ) == 0 {
+                rg_iset(seen, succ, 1)
+                rg_ipush(stack_b, succ)
+                rg_ipush(stack_e, 0)
+            }
+        } else {
+            rg_ipush(post, cur)
+            rg_vec_len[stack_b] = top
+            rg_vec_len[stack_e] = top
+        }
+    }
+    pilot np = rg_ilen(post)
+    pilot k = np - 1
+    repeat until k < 0 {
+        rg_iset(ri_rpo_num, rg_iget(post, k), rg_ilen(ri_rpo))
+        rg_ipush(ri_rpo, rg_iget(post, k))
+        k -= 1
+    }
+    -- Predecessors by RPO number.
+    pilot pred_start = rg_inew_zeros(np + 1)
+    pilot pred_list = rg_inew()
+    pilot counts = rg_inew_zeros(np)
+    pilot r = 0
+    repeat until r >= np {
+        pilot from = rg_iget(ri_rpo, r)
+        pilot e = 0
+        repeat until e >= ri_edge_count(from) {
+            pilot to = rg_iget(ri_rpo_num, rg_iget(ri_br_target, ri_edge_at(from, e)))
+            rg_iset(counts, to, rg_iget(counts, to) + 1)
+            e += 1
+        }
+        r += 1
+    }
+    pilot total = 0
+    r = 0
+    repeat until r >= np {
+        rg_iset(pred_start, r, total)
+        total += rg_iget(counts, r)
+        rg_iset(counts, r, 0)
+        r += 1
+    }
+    rg_iset(pred_start, np, total)
+    pilot fill = 0
+    repeat until fill >= total {
+        rg_ipush(pred_list, 0)
+        fill += 1
+    }
+    r = 0
+    repeat until r >= np {
+        pilot from = rg_iget(ri_rpo, r)
+        pilot e = 0
+        repeat until e >= ri_edge_count(from) {
+            pilot to = rg_iget(ri_rpo_num, rg_iget(ri_br_target, ri_edge_at(from, e)))
+            rg_iset(pred_list, rg_iget(pred_start, to) + rg_iget(counts, to), r)
+            rg_iset(counts, to, rg_iget(counts, to) + 1)
+            e += 1
+        }
+        r += 1
+    }
+    ri_idom = rg_inew()
+    r = 0
+    repeat until r >= np {
+        rg_ipush(ri_idom, 0 - 1)
+        r += 1
+    }
+    if np > 0 { rg_iset(ri_idom, 0, 0) }
+    pilot changed = true
+    repeat until not changed {
+        changed = false
+        r = 1
+        repeat until r >= np {
+            pilot best = 0 - 1
+            pilot p = rg_iget(pred_start, r)
+            repeat until p >= rg_iget(pred_start, r + 1) {
+                pilot q = rg_iget(pred_list, p)
+                if rg_iget(ri_idom, q) >= 0 {
+                    if best < 0 {
+                        best = q
+                    } else {
+                        pilot b1 = q
+                        pilot b2 = best
+                        repeat until b1 == b2 {
+                            repeat until b1 <= b2 { b1 = rg_iget(ri_idom, b1) }
+                            repeat until b2 <= b1 { b2 = rg_iget(ri_idom, b2) }
+                        }
+                        best = b1
+                    }
+                }
+                p += 1
+            }
+            if rg_iget(ri_idom, r) != best {
+                rg_iset(ri_idom, r, best)
+                changed = true
+            }
+            r += 1
+        }
+    }
+    -- Euler tour: children by RPO number, DFS with timestamps.
+    pilot child_start = rg_inew_zeros(np + 1)
+    pilot child_list = rg_inew_zeros(np)
+    pilot ccount = rg_inew_zeros(np)
+    r = 1
+    repeat until r >= np {
+        pilot parent = rg_iget(ri_idom, r)
+        rg_iset(ccount, parent, rg_iget(ccount, parent) + 1)
+        r += 1
+    }
+    total = 0
+    r = 0
+    repeat until r >= np {
+        rg_iset(child_start, r, total)
+        total += rg_iget(ccount, r)
+        rg_iset(ccount, r, 0)
+        r += 1
+    }
+    rg_iset(child_start, np, total)
+    r = 1
+    repeat until r >= np {
+        pilot parent = rg_iget(ri_idom, r)
+        rg_iset(child_list, rg_iget(child_start, parent) + rg_iget(ccount, parent), r)
+        rg_iset(ccount, parent, rg_iget(ccount, parent) + 1)
+        r += 1
+    }
+    ri_dom_in = rg_inew_zeros(np)
+    ri_dom_out = rg_inew_zeros(np)
+    pilot clock = 0
+    rg_iclear(stack_b)
+    rg_iclear(stack_e)
+    if np > 0 {
+        rg_ipush(stack_b, 0)
+        rg_ipush(stack_e, 0)
+        rg_iset(ri_dom_in, 0, clock)
+        clock += 1
+    }
+    repeat until rg_ilen(stack_b) == 0 {
+        pilot top = rg_ilen(stack_b) - 1
+        pilot node = rg_iget(stack_b, top)
+        pilot e = rg_iget(stack_e, top)
+        if rg_iget(child_start, node) + e < rg_iget(child_start, node + 1) {
+            rg_iset(stack_e, top, e + 1)
+            pilot kid = rg_iget(child_list, rg_iget(child_start, node) + e)
+            rg_iset(ri_dom_in, kid, clock)
+            clock += 1
+            rg_ipush(stack_b, kid)
+            rg_ipush(stack_e, 0)
+        } else {
+            rg_iset(ri_dom_out, node, clock)
+            clock += 1
+            rg_vec_len[stack_b] = top
+            rg_vec_len[stack_e] = top
+        }
+    }
+    rg_irelease(seen)
+    rg_irelease(post)
+    rg_irelease(stack_b)
+    rg_irelease(stack_e)
+    rg_irelease(pred_start)
+    rg_irelease(pred_list)
+    rg_irelease(counts)
+    rg_irelease(child_start)
+    rg_irelease(child_list)
+    rg_irelease(ccount)
+}
+
+-- Does block a dominate block b? Both reachable.
+task ri_dominates(a: int, b: int) -> bool {
+    pilot ra = rg_iget(ri_rpo_num, a)
+    pilot rb = rg_iget(ri_rpo_num, b)
+    give back rg_iget(ri_dom_in, ra) <= rg_iget(ri_dom_in, rb) and rg_iget(ri_dom_out, rb) <= rg_iget(ri_dom_out, ra)
+}
+
+-- Value v used by instruction `user` (in block ub): defined, and its
+-- definition dominates the use (E004, E009, E010).
+task ri_check_use(v: int, user: int) -> void {
+    if v < 0 or v >= ri_value_count() {
+        ri_vfail("E004", "an instruction names a value that does not exist")
+        give back
+    }
+    pilot kind = rg_iget(ri_v_kind, v)
+    if kind < 0 {
+        ri_vfail("E004", ri_vname(v) + " is never defined")
+        give back
+    }
+    pilot ub = rg_iget(ri_i_block, user)
+    if rg_iget(ri_rpo_num, ub) < 0 { give back }
+    pilot db = 0
+    if kind == 0 { db = rg_iget(ri_v_owner, v) } else { db = rg_iget(ri_i_block, rg_iget(ri_v_owner, v)) }
+    if db == ub {
+        if kind == 1 and rg_iget(ri_inst_pos, rg_iget(ri_v_owner, v)) >= rg_iget(ri_inst_pos, user) {
+            ri_vfail("E009", ri_vname(v) + " is used before its definition in block " + rg_wget(ri_b_name, ub))
+        }
+        give back
+    }
+    if rg_iget(ri_rpo_num, db) < 0 or not ri_dominates(db, ub) {
+        ri_vfail("E010", ri_vname(v) + " (defined in " + rg_wget(ri_b_name, db) + ") does not dominate its use in " + rg_wget(ri_b_name, ub))
+    }
+}
+
+task ri_check_edge(e: int, user: int) -> void {
+    pilot target = rg_iget(ri_br_target, e)
+    if rg_iget(ri_b_defined, target) == 0 {
+        ri_vfail("E004", "branch to undefined block " + rg_wget(ri_b_name, target))
+        give back
+    }
+    if target == 0 {
+        ri_vfail("E001", "the entry block has a predecessor")
+        give back
+    }
+    pilot n = rg_iget(ri_br_len, e)
+    if n != rg_iget(ri_b_plen, target) {
+        ri_vfail("E008", "edge to " + rg_wget(ri_b_name, target) + " passes " + word_from_int(n) + " values for " + word_from_int(rg_iget(ri_b_plen, target)) + " parameters")
+        give back
+    }
+    pilot k = 0
+    repeat until k >= n or rg_failed {
+        pilot v = rg_iget(ri_vpool, rg_iget(ri_br_start, e) + k)
+        ri_check_use(v, user)
+        pilot param = rg_iget(ri_vpool, rg_iget(ri_b_pstart, target) + k)
+        if not rg_failed and rg_iget(ri_v_ty, v) != rg_iget(ri_v_ty, param) {
+            ri_vfail("E008", "edge to " + rg_wget(ri_b_name, target) + " passes " + ri_vname(v) + " (" + ri_type_name(rg_iget(ri_v_ty, v)) + ") for " + ri_vname(param) + " (" + ri_type_name(rg_iget(ri_v_ty, param)) + ")")
+        }
+        k += 1
+    }
+}
+
+task ri_type_fail(i: int, message: word) -> void {
+    ri_vfail("E005", rg_wget(ri_op_name, rg_iget(ri_i_op, i)) + ": " + message)
+}
+
+-- Operand and result types of instruction i (E005, E006, E007, E011, E012).
+task ri_check_types(i: int) -> void {
+    pilot op = rg_iget(ri_i_op, i)
+    pilot ty = rg_iget(ri_i_ty, i)
+    pilot a0 = rg_iget(ri_i_a0, i)
+    pilot a1 = rg_iget(ri_i_a1, i)
+    pilot t0 = 0
+    pilot t1 = 0
+    if a0 >= 0 { t0 = rg_iget(ri_v_ty, a0) }
+    if a1 >= 0 { t1 = rg_iget(ri_v_ty, a1) }
+    if op == ro_consti and not ri_is_int(ty) { ri_type_fail(i, "needs an integer type") }
+    if (op >= ro_add and op <= ro_lshr) and (not ri_is_int(t0) or t0 != t1) {
+        ri_type_fail(i, "needs two integers of one type, got " + ri_type_name(t0) + " and " + ri_type_name(t1))
+    }
+    if (op >= ro_fadd and op <= ro_fdiv) and (not ri_is_fp(t0) or t0 != t1) {
+        ri_type_fail(i, "needs two floats of one type, got " + ri_type_name(t0) + " and " + ri_type_name(t1))
+    }
+    if op == ro_fneg and not ri_is_fp(t0) { ri_type_fail(i, "needs a float") }
+    if op == ro_icmp and (t0 != t1 or not (ri_is_int(t0) or t0 == ri_ptr)) {
+        ri_type_fail(i, "compares " + ri_type_name(t0) + " with " + ri_type_name(t1))
+    }
+    if op == ro_fcmp and (t0 != t1 or not ri_is_fp(t0)) {
+        ri_type_fail(i, "compares " + ri_type_name(t0) + " with " + ri_type_name(t1))
+    }
+    if ri_is_cast(op) {
+        pilot fine = true
+        if op == ro_sext or op == ro_zext { fine = ri_is_int(t0) and ri_is_int(ty) and ty > t0 }
+        if op == ro_trunc { fine = ri_is_int(t0) and ri_is_int(ty) and ty < t0 }
+        if op == ro_sitofp or op == ro_uitofp { fine = ri_is_int(t0) and ri_is_fp(ty) }
+        if op == ro_fptosi or op == ro_fptoui { fine = ri_is_fp(t0) and ri_is_int(ty) }
+        if op == ro_fpext { fine = t0 == ri_f32 and ty == ri_f64 }
+        if op == ro_fptrunc { fine = t0 == ri_f64 and ty == ri_f32 }
+        if op == ro_bitcast { fine = ri_type_bytes(t0) == ri_type_bytes(ty) and t0 != ri_i1 and ty != ri_i1 and t0 != ri_ptr and ty != ri_ptr }
+        if op == ro_inttoptr { fine = t0 == ri_i64 and ty == ri_ptr }
+        if op == ro_ptrtoint { fine = t0 == ri_ptr and ty == ri_i64 }
+        if not fine { ri_type_fail(i, ri_type_name(t0) + " to " + ri_type_name(ty) + " is not allowed") }
+    }
+    if op == ro_ptradd and (t0 != ri_ptr or t1 != ri_i64) {
+        ri_vfail("E007", "ptr_add needs a ptr and an i64 offset")
+    }
+    if op == ro_load and t0 != ri_ptr { ri_vfail("E007", "load address " + ri_vname(a0) + " is not a ptr") }
+    if op == ro_store and t1 != ri_ptr { ri_vfail("E007", "store address " + ri_vname(a1) + " is not a ptr") }
+    if (op == ro_load or op == ro_store) and not ri_pow2(rg_iget(ri_i_aux, i)) {
+        ri_vfail("E011", "alignment " + word_from_int(rg_iget(ri_i_aux, i)) + " is not a power of two")
+    }
+    if op == ro_condbr and t0 != ri_i1 { ri_type_fail(i, "the condition " + ri_vname(a0) + " is not i1") }
+    if op == ro_ret {
+        pilot want = rg_iget(ri_fn_ret, ri_fn)
+        pilot given_ty = ri_void
+        if a0 >= 0 { given_ty = t0 }
+        if given_ty != want { ri_vfail("E006", "ret gives " + ri_type_name(given_ty) + ", the function returns " + ri_type_name(want)) }
+    }
+    if op == ro_call {
+        pilot c = rg_iget(ri_i_aux, i)
+        pilot f = rg_iget(ri_call_callee, c)
+        pilot params = rg_iget(ri_fn_params, f)
+        pilot np = rg_ilen(params)
+        pilot na = rg_iget(ri_call_len, c)
+        if na < np or (na > np and rg_iget(ri_fn_var, f) == 0) {
+            ri_vfail("E012", "call to @" + rg_wget(ri_fn_name, f) + " passes " + word_from_int(na) + " arguments for " + word_from_int(np))
+        }
+        pilot k = 0
+        repeat until k >= np or k >= na or rg_failed {
+            pilot v = rg_iget(ri_vpool, rg_iget(ri_call_start, c) + k)
+            if rg_iget(ri_v_ty, v) != rg_iget(params, k) {
+                ri_vfail("E012", "argument " + word_from_int(k + 1) + " of @" + rg_wget(ri_fn_name, f) + " is " + ri_type_name(rg_iget(ri_v_ty, v)) + ", wants " + ri_type_name(rg_iget(params, k)))
+            }
+            k += 1
+        }
+    }
+}
+
+task ri_verify() -> void {
+    pilot nb = ri_block_count()
+    if nb == 0 {
+        ri_vfail("E001", "the function has no blocks")
+        give back
+    }
+    -- The entry block's parameters are the function's.
+    pilot params = rg_iget(ri_fn_params, ri_fn)
+    pilot np = rg_ilen(params)
+    if rg_iget(ri_b_plen, 0) != np {
+        ri_vfail("E001", "the entry block takes " + word_from_int(rg_iget(ri_b_plen, 0)) + " parameters, the function " + word_from_int(np))
+        give back
+    }
+    pilot k = 0
+    repeat until k >= np {
+        pilot v = rg_iget(ri_vpool, rg_iget(ri_b_pstart, 0) + k)
+        if rg_iget(ri_v_ty, v) != rg_iget(params, k) {
+            ri_vfail("E001", "entry parameter " + ri_vname(v) + " is " + ri_type_name(rg_iget(ri_v_ty, v)) + ", the function's is " + ri_type_name(rg_iget(params, k)))
+            give back
+        }
+        k += 1
+    }
+    -- E002/E003 and positions inside each block.
+    if ri_inst_pos != 0 { rg_irelease(ri_inst_pos) }
+    ri_inst_pos = rg_inew_zeros(ri_inst_count())
+    pilot b = 0
+    repeat until b >= nb or rg_failed {
+        if rg_iget(ri_b_defined, b) == 0 {
+            ri_vfail("E004", "block " + rg_wget(ri_b_name, b) + " is used but never defined")
+            give back
+        }
+        pilot i = rg_iget(ri_b_first, b)
+        if i < 0 {
+            ri_vfail("E002", "block " + rg_wget(ri_b_name, b) + " is empty")
+            give back
+        }
+        pilot pos = 0
+        repeat until i < 0 {
+            rg_iset(ri_inst_pos, i, pos)
+            pos += 1
+            if ri_is_terminator(rg_iget(ri_i_op, i)) and rg_iget(ri_i_next, i) >= 0 {
+                ri_vfail("E003", "block " + rg_wget(ri_b_name, b) + " has a terminator before its end")
+                give back
+            }
+            i = rg_iget(ri_i_next, i)
+        }
+        if not ri_is_terminator(rg_iget(ri_i_op, rg_iget(ri_b_last, b))) {
+            ri_vfail("E002", "block " + rg_wget(ri_b_name, b) + " does not end in a terminator")
+            give back
+        }
+        b += 1
+    }
+    pilot s = 0
+    repeat until s >= rg_ilen(ri_s_size) {
+        if not ri_pow2(rg_iget(ri_s_align, s)) {
+            ri_vfail("E011", "slot %" + rg_wget(ri_s_name, s) + " has alignment " + word_from_int(rg_iget(ri_s_align, s)))
+            give back
+        }
+        s += 1
+    }
+    ri_dominators()
+    b = 0
+    repeat until b >= nb or rg_failed {
+        pilot i = rg_iget(ri_b_first, b)
+        repeat until i < 0 or rg_failed {
+            pilot op = rg_iget(ri_i_op, i)
+            if rg_iget(ri_i_a0, i) >= 0 { ri_check_use(rg_iget(ri_i_a0, i), i) }
+            if rg_iget(ri_i_a1, i) >= 0 and not rg_failed { ri_check_use(rg_iget(ri_i_a1, i), i) }
+            if op == ro_call {
+                pilot c = rg_iget(ri_i_aux, i)
+                pilot a = 0
+                repeat until a >= rg_iget(ri_call_len, c) or rg_failed {
+                    ri_check_use(rg_iget(ri_vpool, rg_iget(ri_call_start, c) + a), i)
+                    a += 1
+                }
+            }
+            if op == ro_br or op == ro_condbr {
+                pilot e = 0
+                repeat until e >= ri_edge_count(b) or rg_failed {
+                    ri_check_edge(ri_edge_at(b, e), i)
+                    e += 1
+                }
+            }
+            if not rg_failed { ri_check_types(i) }
+            i = rg_iget(ri_i_next, i)
+        }
+        b += 1
+    }
+}
+
+-- ---- printer (round-trips the parsed text) ----
+
+task ri_value_list(start: int, count: int) -> word {
+    pilot out = ""
+    pilot k = 0
+    repeat until k >= count {
+        if k > 0 { out = out + ", " }
+        out = out + ri_vname(rg_iget(ri_vpool, start + k))
+        k += 1
+    }
+    give back out
+}
+
+task ri_edge_text(e: int) -> word {
+    pilot out = rg_wget(ri_b_name, rg_iget(ri_br_target, e))
+    if rg_iget(ri_br_len, e) > 0 { out = out + "(" + ri_value_list(rg_iget(ri_br_start, e), rg_iget(ri_br_len, e)) + ")" }
+    give back out
+}
+
+task ri_hex8(v: int) -> word {
+    pilot digits = "0123456789ABCDEF"
+    pilot out = ""
+    pilot x = v
+    pilot k = 0
+    repeat until k >= 8 {
+        out = digits.slice(x % 16, x % 16 + 1) + out
+        x = x / 16
+        k += 1
+    }
+    give back out
+}
+
+task ri_hex64(v: int) -> word {
+    pilot lo = ((v % 4294967296) + 4294967296) % 4294967296
+    pilot hi = (v - lo) / 4294967296
+    if hi < 0 { hi = hi + 4294967296 }
+    give back "0x" + ri_hex8(hi) + ri_hex8(lo)
+}
+
+task ri_align_text(i: int, ty: int) -> word {
+    pilot align = rg_iget(ri_i_aux, i)
+    if align == ri_type_bytes(ty) { give back "" }
+    give back ", align " + word_from_int(align)
+}
+
+task ri_inst_text(i: int) -> word {
+    pilot op = rg_iget(ri_i_op, i)
+    pilot ty = rg_iget(ri_i_ty, i)
+    pilot a0 = rg_iget(ri_i_a0, i)
+    pilot a1 = rg_iget(ri_i_a1, i)
+    pilot aux = rg_iget(ri_i_aux, i)
+    pilot res = rg_iget(ri_i_res, i)
+    pilot head = "  "
+    if res >= 0 { head = "  " + ri_vname(res) + " = " }
+    pilot name = rg_wget(ri_op_name, op)
+    if op == ro_consti { give back head + "const." + ri_type_name(ty) + " " + word_from_int(rg_iget(ri_cpool, aux)) }
+    if op == ro_constf { give back head + "const." + ri_type_name(ty) + " " + ri_hex64(rg_iget(ri_cpool, aux)) }
+    if op == ro_null { give back head + "null" }
+    if op == ro_gaddr { give back head + "global_addr @" + rg_wget(ri_gl_name, aux) }
+    if op == ro_faddr { give back head + "func_addr @" + rg_wget(ri_fn_name, aux) }
+    if op == ro_copy or op == ro_fneg { give back head + name + " " + ri_vname(a0) }
+    if ri_is_binary(op) or op == ro_ptradd { give back head + name + " " + ri_vname(a0) + ", " + ri_vname(a1) }
+    if op == ro_icmp { give back head + "icmp." + ri_nth(ri_icmp_names, rg_iget(ri_i_flags, i)) + " " + ri_vname(a0) + ", " + ri_vname(a1) }
+    if op == ro_fcmp { give back head + "fcmp." + ri_nth(ri_fcmp_names, rg_iget(ri_i_flags, i)) + " " + ri_vname(a0) + ", " + ri_vname(a1) }
+    if ri_is_cast(op) { give back head + name + "." + ri_type_name(ty) + " " + ri_vname(a0) }
+    if op == ro_stackaddr { give back head + "stack_addr %" + rg_wget(ri_s_name, aux) }
+    if op == ro_load { give back head + "load." + ri_type_name(ty) + " " + ri_vname(a0) + ri_align_text(i, ty) }
+    if op == ro_store { give back head + "store " + ri_vname(a0) + ", " + ri_vname(a1) + ri_align_text(i, rg_iget(ri_v_ty, a0)) }
+    if op == ro_call {
+        give back head + "call @" + rg_wget(ri_fn_name, rg_iget(ri_call_callee, aux)) + "(" + ri_value_list(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux)) + ")"
+    }
+    if op == ro_br { give back "  br " + ri_edge_text(aux) }
+    if op == ro_condbr { give back "  cond_br " + ri_vname(a0) + ", " + ri_edge_text(aux) + ", " + ri_edge_text(aux + 1) }
+    if op == ro_ret {
+        if a0 < 0 { give back "  ret" }
+        give back "  ret " + ri_vname(a0)
+    }
+    if op == ro_trap {
+        if aux == 0 { give back "  trap" }
+        give back "  trap " + word_from_int(aux)
+    }
+    give back "  ; unknown instruction"
+}
+
+task ri_header_text(f: int, names: bool) -> word {
+    pilot params = rg_iget(ri_fn_params, f)
+    pilot out = ri_conv_name(rg_iget(ri_fn_conv, f)) + " @" + rg_wget(ri_fn_name, f) + "("
+    pilot k = 0
+    repeat until k >= rg_ilen(params) {
+        if k > 0 { out = out + ", " }
+        out = out + ri_type_name(rg_iget(params, k))
+        if names { out = out + " " + ri_vname(rg_iget(ri_vpool, rg_iget(ri_b_pstart, 0) + k)) }
+        k += 1
+    }
+    if rg_iget(ri_fn_var, f) == 1 {
+        if k > 0 { out = out + ", " }
+        out = out + "..."
+    }
+    give back out + ") -> " + ri_type_name(rg_iget(ri_fn_ret, f))
+}
+
+-- Print the parsed function in .rgir form (blocks in definition order).
+task ri_print_function() -> void {
+    say "fn " + ri_header_text(ri_fn, true) + " {"
+    pilot s = 0
+    repeat until s >= rg_ilen(ri_s_size) {
+        say "  slot %" + rg_wget(ri_s_name, s) + ": size " + word_from_int(rg_iget(ri_s_size, s)) + ", align " + word_from_int(rg_iget(ri_s_align, s))
+        s += 1
+    }
+    pilot ord = 0
+    repeat until ord >= rg_ilen(ri_b_order) {
+        pilot b = rg_iget(ri_b_order, ord)
+        say ""
+        pilot head = rg_wget(ri_b_name, b)
+        pilot plen = rg_iget(ri_b_plen, b)
+        if plen > 0 {
+            head = head + "("
+            pilot k = 0
+            repeat until k >= plen {
+                pilot v = rg_iget(ri_vpool, rg_iget(ri_b_pstart, b) + k)
+                if k > 0 { head = head + ", " }
+                head = head + ri_vname(v) + ": " + ri_type_name(rg_iget(ri_v_ty, v))
+                k += 1
+            }
+            head = head + ")"
+        }
+        say head + ":"
+        pilot i = rg_iget(ri_b_first, b)
+        repeat until i < 0 {
+            say ri_inst_text(i)
+            i = rg_iget(ri_i_next, i)
+        }
+        ord += 1
+    }
+    say "}"
+}
+
+-- ---- globals ----
+-- global @name: align N[, const] = [b, b, ...] | zero N | c"text\0A\00"
+pilot ri_g_name = ""
+pilot ri_g_align = 1
+pilot ri_g_const = false
+pilot ri_g_kind = 0
+pilot ri_g_bytes = 0
+pilot ri_g_raw = ""
+
+task ri_global_line() -> void {
+    ri_pos = 1
+    ri_g_name = ri_expect_kind(3, "a global name")
+    ri_expect(":")
+    ri_expect("align")
+    ri_g_align = ri_expect_number()
+    ri_g_const = false
+    if ri_accept(",") {
+        ri_expect("const")
+        ri_g_const = true
+    }
+    ri_expect("=")
+    if ri_g_bytes != 0 { rg_irelease(ri_g_bytes) }
+    ri_g_bytes = rg_inew()
+    ri_g_raw = ""
+    if ri_accept("[") {
+        ri_g_kind = 1
+        if not ri_accept("]") {
+            pilot going = true
+            repeat until not going or rg_failed {
+                pilot v = ri_expect_number()
+                if v < 0 or v > 255 { ri_error("a byte must be 0..255") }
+                rg_ipush(ri_g_bytes, v)
+                if not ri_accept(",") { going = false }
+            }
+            ri_expect("]")
+        }
+    } else if ri_accept("zero") {
+        ri_g_kind = 2
+        ri_g_raw = word_from_int(ri_expect_number())
+    } else if ri_peek_kind() == 6 {
+        ri_g_kind = 3
+        ri_g_raw = ri_next()
+        pilot n = ri_g_raw.bytes()
+        pilot i = 0
+        repeat until i >= n {
+            pilot b = ri_g_raw.byte_at(i)
+            if b == 92 and i + 2 < n {
+                rg_ipush(ri_g_bytes, rg_hex_value(ri_g_raw.byte_at(i + 1)) * 16 + rg_hex_value(ri_g_raw.byte_at(i + 2)))
+                i += 3
+            } else {
+                rg_ipush(ri_g_bytes, b)
+                i += 1
+            }
+        }
+    } else {
+        ri_error("a global needs [bytes], zero N or c\"...\"")
+    }
+    ri_expect_end()
+    if not ri_pow2(ri_g_align) { rg_fail("rgir-verify E011 @" + ri_g_name + ": alignment " + word_from_int(ri_g_align) + " is not a power of two") }
+}
+
+task ri_global_text() -> word {
+    pilot out = "global @" + ri_g_name + ": align " + word_from_int(ri_g_align)
+    if ri_g_const { out = out + ", const" }
+    out = out + " = "
+    if ri_g_kind == 2 { give back out + "zero " + ri_g_raw }
+    if ri_g_kind == 3 { give back out + "c\"" + ri_g_raw + "\"" }
+    out = out + "["
+    pilot k = 0
+    repeat until k >= rg_ilen(ri_g_bytes) {
+        if k > 0 { out = out + ", " }
+        out = out + "0x" + ri_hex8(rg_iget(ri_g_bytes, k)).slice(6, 8)
+        k += 1
+    }
+    give back out + "]"
+}
+
+-- ---- module driver ----
+-- mode 1: print the module back (.rgir round trip); mode 2: verify and
+-- compile every function through SLAMFIRE into MUZZLE's buffers.
+task ri_module(lines: int, mode: int, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> void {
+    ri_scan(lines)
+    pilot n = array_len(lines)
+    pilot i = 0
+    repeat until i >= n or rg_failed {
+        ri_line_no = i
+        pilot line = rg_wget(lines, i)
+        ri_lex(line)
+        pilot head = ri_text_at(0)
+        if ri_tk_n == 0 {
+            if mode == 1 { say line }
+        } else if ri_kind_at(0) == 1 and head == "module" {
+            ri_pos = 1
+            pilot name = ri_expect_kind(6, "a module name")
+            ri_expect_end()
+            if mode == 1 { say "module \"" + name + "\"" }
+        } else if ri_kind_at(0) == 1 and head == "global" {
+            ri_global_line()
+            if not rg_failed {
+                if mode == 1 { say ri_global_text() } else { sf_global(text, data, rodata, relro, relocs) }
+            }
+        } else if ri_kind_at(0) == 1 and head == "declare" {
+            ri_pos = 1
+            pilot f = ri_header(false)
+            ri_expect_end()
+            if mode == 1 and not rg_failed { say "declare " + ri_header_text(f, false) }
+        } else if ri_kind_at(0) == 1 and head == "fn" {
+            i = ri_function(lines, i)
+            if not rg_failed { ri_verify() }
+            if not rg_failed {
+                if mode == 1 { ri_print_function() } else { sf_function(text, data, rodata, relro, relocs) }
+            }
+        } else {
+            ri_error("expected module, global, declare or fn, found '" + head + "'")
+        }
+        i += 1
+    }
+}
