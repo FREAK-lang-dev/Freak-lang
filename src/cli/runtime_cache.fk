@@ -533,6 +533,9 @@ task cli_driver_parallel_fields(executable: word, resolved: word) -> word {
         if version_state == 1 { version_state = process::command_poll(version_cmd) }
         if resource_state == 1 { resource_state = process::command_poll(resource_cmd) }
         if triple_state == 1 { triple_state = process::command_poll(triple_cmd) }
+        if version_state == 2 and process::command_exit_code(version_cmd) != 0 { break }
+        if resource_state == 2 and process::command_exit_code(resource_cmd) != 0 { break }
+        if triple_state == 2 and process::command_exit_code(triple_cmd) != 0 { break }
         pilot age = time::monotonic_ns() - started
         if age < 0 or age / 1000000 >= CLI_DRIVER_QUERY_MS { break }
         if version_state == 2 and resource_state == 2 and triple_state == 2 { completed = true break }

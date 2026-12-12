@@ -555,6 +555,8 @@ case "$0:$1" in
   *resolved:--version) touch version.ready ;;
   *driver:-print-resource-dir) touch resource.ready ;;
   *driver:-dumpmachine) touch triple.ready ;;
+  *cancel:-print-resource-dir) exit 7 ;;
+  *cancel:-dumpmachine) exec sleep 5 ;;
   *fail:-dumpmachine) exit 7 ;;
   *invalid:-dumpmachine) printf '\377'; exit 0 ;;
   *slow:-dumpmachine) exec sleep 5 ;;
@@ -567,7 +569,7 @@ case "$1" in
 esac
 """)
     driver.chmod(0o700)
-    for name in ("resolved", "fail", "invalid", "slow"):
+    for name in ("resolved", "fail", "invalid", "slow", "cancel"):
         (work / f"probe-{name}").symlink_to(driver)
     return "\n".join([
         # Use a shorter deadline in the control so a stalled probe is cheap.
@@ -590,6 +592,9 @@ task main() -> int {
     if cli_driver_parallel_fields("./probe-invalid", "./probe-resolved") != "" { give back 3 }
     if cli_driver_parallel_fields("./probe-slow", "./probe-resolved") != "" { give back 4 }
     if cli_driver_parallel_fields("./probe-driver", "./probe-resolved") != expected { give back 5 }
+    pilot start = time::monotonic_ns()
+    if cli_driver_parallel_fields("./probe-cancel", "./probe-resolved") != "" { give back 6 }
+    if time::monotonic_ns() - start >= 900000000 { give back 7 }
     say "parallel probe controls passed"
     give back 0
 }
