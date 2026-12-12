@@ -1427,6 +1427,14 @@ the rest is V4.
 The borrow checker enforces memory safety without a garbage collector.
 It runs as a separate pass after type checking, before code generation.
 
+> **Formal model.** [`formal/rocq`](formal/rocq/README.md) proves rules 4.1
+> and 4.2 sound in the Rocq prover for Kernel FREAK (Copy and Move types,
+> `pilot` / `fixed pilot`, `if`, `while`, and tasks with `lend` /
+> `lend mut` arguments). Theorem `kernel_sound`: a program that passes the
+> rules never reads a moved value, writes a fixed binding or a `lend`,
+> moves out of a lend, or aliases a `lend mut`. Lend locals, returned
+> loans and lifetimes (§4.3) are not modelled yet.
+
 ### 4.1 Ownership Rules
 
 1. Every value has exactly ONE owner at any time.
