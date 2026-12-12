@@ -1581,3 +1581,70 @@ task rg_mz_shdr(out: ByteBuffer, name: int, kind: int, flags: int, off: int, siz
     rg_mz_buf_le(out, align, 8)
     rg_mz_buf_le(out, entsize, 8)
 }
+
+-- ---- structured encoding (no text) ----
+-- SLAMFIRE sets the operands of one instruction and encodes it with the
+-- same tables the text front uses: rg_x_reg / rg_x_mem / rg_x_rip /
+-- rg_x_imm / rg_x_sym fill operand slot k, rg_x encodes mnemonic id.
+-- Branches and labels go by label id.
+
+task rg_x_reg(k: int, num: int, size: int) -> void {
+    rg_mz_okind[k] = 1
+    rg_mz_oreg[k] = num
+    rg_mz_osize[k] = size
+}
+
+task rg_x_mem(k: int, base: int, disp: int, size: int) -> void {
+    rg_mz_okind[k] = 2
+    rg_mz_obase[k] = base
+    rg_mz_odisp[k] = disp
+    rg_mz_osize[k] = size
+    rg_mz_ogot[k] = 0
+}
+
+task rg_x_rip(k: int, name: word, size: int, via_got: bool) -> void {
+    rg_mz_okind[k] = 2
+    rg_mz_obase[k] = 0 - 1
+    rg_mz_odisp[k] = 0
+    rg_mz_osize[k] = size
+    rg_mz_ogot[k] = 0
+    if via_got { rg_mz_ogot[k] = 1 }
+    array_set(rg_mz_osym, k, name)
+}
+
+task rg_x_imm(k: int, v: int) -> void {
+    rg_mz_okind[k] = 3
+    rg_mz_oimm[k] = v
+    rg_mz_osize[k] = 0
+}
+
+task rg_x_sym(k: int, name: word) -> void {
+    rg_mz_okind[k] = 4
+    rg_mz_osize[k] = 0
+    array_set(rg_mz_osym, k, name)
+}
+
+task rg_x(id: int, nops: int) -> void {
+    rg_mz_nops = nops
+    rg_mz_encode(id, "(SLAMFIRE)")
+}
+
+task rg_mz_new_label() -> int {
+    pilot id = rg_ilen(rg_mz_lab_pos)
+    rg_ipush(rg_mz_lab_pos, 0 - 1)
+    rg_ipush(rg_mz_lab_br, 0)
+    give back id
+}
+
+task rg_mz_bind(lab: int) -> void {
+    rg_iset(rg_mz_lab_pos, lab, rg_ilen(rg_mz_fn_bytes))
+    rg_iset(rg_mz_lab_br, lab, rg_ilen(rg_mz_br_pos))
+}
+
+-- jmp (cc = -1) or jcc to a label id.
+task rg_mz_jump(cc: int, lab: int) -> void {
+    rg_ipush(rg_mz_br_pos, rg_ilen(rg_mz_fn_bytes))
+    rg_ipush(rg_mz_br_cc, cc)
+    rg_ipush(rg_mz_br_lab, lab)
+    rg_ipush(rg_mz_br_size, 2)
+}
