@@ -4,9 +4,15 @@ RAILGUN is FREAK's own backend: no LLVM between V4 codegen and the machine.
 This directory holds its first shot, written in FREAK and compiled by V4:
 
 - `railgun.fk` reads the module V4 codegen emits for x86-64 Linux and writes
-  x86-64 assembly (Intel syntax, System V AMD64 ABI). The system assembler
-  and linker finish the job until MUZZLE (direct encoding) and FUSE (the
-  linker) exist. The design notes are at the top of the file.
+  x86-64 assembly (Intel syntax, System V AMD64 ABI), or with `-o` the
+  ELF64 object itself (MUZZLE, its own encoder: no assembler). The system
+  linker finishes the job until FUSE exists. The design notes are at the
+  top of the file.
+
+```
+railgun module.ll > module.s       # assembly text
+railgun module.ll -o module.o      # MUZZLE: the object, encoded by RAILGUN
+```
 - `railgun_gate.py` is its differential gate (CI: "V4 LLVM bridge" job).
 
 ## What the gate checks
@@ -24,11 +30,17 @@ This directory holds its first shot, written in FREAK and compiled by V4:
    twice: Clang -O0 on the module, and the self-built RAILGUN plus the
    assembler. Both programs link against the same runtime objects and must
    give the same exit status, stdout and stderr.
+5. MUZZLE: for RAILGUN's own module, the V3.5 compiler and every example,
+   `railgun -o` writes the object, and the linked result must load exactly
+   the same bytes (every SHF_ALLOC section) as the Clang-assembled route.
+   Clang's assembler is the oracle for each instruction MUZZLE encodes.
+   The self-built RAILGUN must write the same object as the V4-built one.
 
 ```
 python -B -u src/compiler/v4/railgun/railgun_gate.py            # everything
 python -B -u src/compiler/v4/railgun/railgun_gate.py --only hello_world.fk
-RAILGUN_GATE_KEEP=1 ...   # keep build/v4_smoke/railgun_gate/<example>/ (module, .s, both programs)
+RAILGUN_GATE_KEEP=1 ...   # keep build/v4_smoke/railgun_gate/<example>/ (module, .s, .o, the programs)
+python -B -u src/compiler/v4/railgun/railgun_bench.py           # before/after timings (AGENTS.md)
 ```
 
 On hosts other than x86-64 Linux the gate reports that it has nothing to
@@ -40,6 +52,6 @@ This is slice 0 and the first shot of the RAILGUN Master Bible v4 (`bible/`),
 built the quickest way: no rgir yet, no register allocator (every SSA value
 has a frame slot), single threaded, no content hashes. Work follows
 `RAILGUN_CHECKLIST.html` in order: the pre-slice-2 hotfixes, then rgir as the
-direct input (instead of LLVM text), MUZZLE (direct x86-64 encoding into
-ELF/COFF objects), RECOIL's Win64 ABI, then MAGNETO register allocation and
-the APFSDS (`--release`) tier. `AGENTS.md` has the rules for working here.
+direct input (instead of LLVM text), MUZZLE (x86-64 encoding into ELF64 is
+in; COFF follows with Windows), RECOIL's Win64 ABI, then MAGNETO register
+allocation and the APFSDS (`--release`) tier. `AGENTS.md` has the rules for working here.
