@@ -340,6 +340,10 @@ Lowercase keyword names differ in both directions:
   got unknown`), and on `main` `say "{back}"` prints `{back}` literally. On
   `claude/rv3-surface2`, interpolating one is named: `'back' is a FREAK
   keyword (it belongs to 'give back'), so it can't be used as a value name`.
+- A comparison or compound assignment on such a binding (`back < 3`,
+  `back += 1`) gets past the checks and stops in codegen as `native rvalue
+  not yet supported: Unknown`. std/string.fk's `string_reverse` named its
+  counter `back`, and now names it `walked`.
 
 Fix: rename any binding that spells a keyword, as V3.5 suggests (`back_`,
 `result_`, or a longer name):
@@ -429,9 +433,9 @@ Other module differences (#416 and `claude/rv3-modules2`):
   that calls such a task without declaring or importing it gets that std
   module joined, whole. A strict V4 file writes the import,
   `use std::math::{std_abs}`; without it V4 says `unknown task: std_abs`. A
-  task the program declares itself always wins over the std one. `std::string`
-  and `std::json` do not build on V4 yet (their own checklist rows), so a
-  prelude call into them still fails.
+  task the program declares itself always wins over the std one. `std::json`
+  does not build on V4 yet (its own checklist row), so a prelude call into it
+  still fails.
 
 ## 11. Runtime failures (on `main`)
 

@@ -879,6 +879,20 @@ pilot first = text.byte_at(0)      -- 0-255, or -1 past the end
   and get a "spelled `and` / `or` / `not`" diagnostic. An infix `|` is
   bitwise OR; closures `|x| => ...` and the pipe `|>` are separate tokens.
 - `0x` / `0b` literals must fit in `int` (largest `0x7FFF_FFFF_FFFF_FFFF`).
+- Bit-level `int` methods, for hashes and ciphers that need modular 64-bit
+  words:
+
+  ```
+  pilot sum  = a.wrapping_add(b)     -- also wrapping_sub, wrapping_mul
+  pilot low  = x.shr_logical(7)      -- right shift that fills with zeros
+  pilot spun = x.rotate_left(13)     -- also rotate_right
+  ```
+
+  `wrapping_*` work modulo 2^64 in two's complement and never trap, unlike
+  `+`, `-` and `*`. Shift and rotate counts use their low six bits, like
+  `<<` and `>>`, so `x.rotate_left(64) == x`. The receiver is evaluated
+  before the argument. Status: V3.5 since 0.16.1 (both backends,
+  `tests/v3_v35_language.py`); 🔜 V4.
 - Status: V3.5 since 0.16.1. V4 lowers the same surface natively
   (`src/compiler/v4/examples/bitwise_native.fk`); the one difference is
   the pipe's precedence above.

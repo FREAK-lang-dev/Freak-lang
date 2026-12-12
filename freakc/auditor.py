@@ -2549,7 +2549,10 @@ def audit_conformance(paths: List[Path]) -> int:
         for raw in (repo / "src/compiler/v4/native-runtime.manifest").read_text().splitlines():
             if raw and not raw.startswith("#"):
                 _, name = raw.split(" ")
-                expected_sources.add(name if name.startswith("third_party/") else "freakc/runtime/" + name)
+                # Vendored trees under freakc/runtime (mbedTLS) resolve there
+                # first, as freakc.v4_native_runtime.runtime_file does.
+                local = "freakc/runtime/" + name
+                expected_sources.add(name if name.startswith("third_party/") and not (repo / local).is_file() else local)
         for missing_source in sorted(expected_sources - manifest_sources):
             distribution_missing.append(
                 f"required file absent from manifest: {missing_source}"

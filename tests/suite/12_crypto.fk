@@ -1,6 +1,7 @@
 -- std::crypto: SHA-256 (FIPS 180-4), HMAC-SHA-256 (RFC 4231) and
--- PBKDF2-HMAC-SHA-256 (RFC 7914 vectors); std::random byte fill.
-use std::crypto::{crypto_sha256, crypto_hmac_sha256, crypto_pbkdf2_sha256}
+-- PBKDF2-HMAC-SHA-256 (RFC 7914 vectors); std::random byte fill;
+-- crypto_wipe empties a secret buffer and leaves it usable.
+use std::crypto::{crypto_sha256, crypto_hmac_sha256, crypto_pbkdf2_sha256, crypto_wipe}
 use std::random::{random_secure_fill}
 
 task hex_of(b: ByteBuffer) -> word {
@@ -57,6 +58,19 @@ task main() -> void {
     say r.length()
     say random_secure_fill(r, -1)
     say r.length()
+    pilot mut secret = ByteBuffer::with_capacity(64)
+    secret.write_word("hunter2 hunter2 hunter2")
+    say crypto_wipe(secret)
+    say secret.length()
+    say secret.capacity()
+    secret.write_byte(7)
+    say secret.length()
+    secret.seek(1)
+    secret.read_byte()
+    say secret.status()
+    say crypto_wipe(secret)
+    say secret.length()
+    secret.release()
     out.release()
     abc.release()
     empty.release()

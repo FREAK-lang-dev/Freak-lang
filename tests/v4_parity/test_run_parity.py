@@ -15,6 +15,14 @@ def manifest() -> dict:
     return json.loads(run_parity.MANIFEST.read_text(encoding="utf-8"))
 
 
+def with_listed_failure(document: dict) -> str:
+    """List one valid failure, so manifest tests don't depend on the live
+    manifest listing any (every lane can be green)."""
+    ident = "suite/01_hello"
+    document["expected_failures"][ident] = {"lane": "std", "row": "a row", "kind": "k"}
+    return ident
+
+
 def programs_with(document: dict) -> dict[str, run_parity.Program]:
     loaded = run_parity.load_manifest(run_parity.discover_corpora(), document)
     return {p.ident: p for p in loaded}
@@ -48,14 +56,14 @@ class ManifestTests(unittest.TestCase):
 
     def test_lane_is_a_closed_set(self):
         document = manifest()
-        ident = next(iter(document["expected_failures"]))
+        ident = with_listed_failure(document)
         document["expected_failures"][ident]["lane"] = "someone"
         with self.assertRaises(run_parity.ManifestError):
             programs_with(document)
 
     def test_entry_needs_row_lane_and_kind(self):
         document = manifest()
-        ident = next(iter(document["expected_failures"]))
+        ident = with_listed_failure(document)
         del document["expected_failures"][ident]["kind"]
         with self.assertRaises(run_parity.ManifestError):
             programs_with(document)
@@ -76,8 +84,10 @@ class ManifestTests(unittest.TestCase):
 
     def test_stale_row_text_is_reported(self):
         document = copy.deepcopy(manifest())
-        ident = next(k for k, v in document["expected_failures"].items() if v["lane"] != "no-row")
-        document["expected_failures"][ident]["row"] = "a row nobody wrote"
+        # Build the stale entry here: the live manifest may list no failure
+        # that names a checklist row (every lane can be green).
+        ident = "suite/01_hello"
+        document["expected_failures"][ident] = {"lane": "std", "row": "a row nobody wrote", "kind": "k"}
         loaded = programs_with(document)
         stale = run_parity.stale_rows(list(loaded.values()), run_parity.CHECKLIST.read_text(encoding="utf-8"))
         self.assertEqual(len(stale), 1)

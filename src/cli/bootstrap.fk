@@ -209,13 +209,13 @@ task cli_bootstrap_runtime(content: word) -> bool {
             if split == line.length() { give back cli_bootstrap_fail("runtime inventory requires role and relative path") }
             pilot role = line.substring(0, split)
             pilot path = line.substring(split + 1, line.length() - split - 1)
-            if role != "source" and role != "header" and role != "asset" and role != "marker" { give back cli_bootstrap_fail("unsupported native runtime role: " + role) }
+            if role != "source" and role != "header" and role != "asset" and role != "marker" and role != "tls_source" and role != "tls_file" { give back cli_bootstrap_fail("unsupported native runtime role: " + role) }
             if not cli_bootstrap_add_path(cli_bootstrap_runtime_paths, path) { give back false }
             array_push(cli_bootstrap_runtime_roles, role)
-            if role == "source" {
+            if role == "source" or role == "tls_source" {
                 if not path.ends_with(".c") or path.contains("/") { give back cli_bootstrap_fail("native runtime source must name a top-level C source") }
-                source_count += 1
             }
+            if role == "source" { source_count += 1 }
             if role == "marker" {
                 if path != "freak_abi" and path != "freak_runtime_api" { give back cli_bootstrap_fail("unsupported native runtime marker: " + path) }
                 markers += 1
@@ -414,6 +414,11 @@ pilot mut cli_bootstrap_runtime_hashes = 0
 pilot mut cli_bootstrap_input_sha256 = ""
 pilot mut cli_bootstrap_runtime_inventory = ""
 pilot mut cli_bootstrap_runtime_sources = ""
+-- std::tls rows (tls_source/tls_file): snapshotted and shipped like the rest,
+-- but kept out of the always-admitted inventory above. The launcher checks,
+-- copies and links them only for a module that declares a freak_tls_* symbol.
+pilot mut cli_bootstrap_runtime_tls_inventory = ""
+pilot mut cli_bootstrap_runtime_tls_sources = ""
 -- Packaged runtime objects (release checklist tier 8): each runtime source
 -- compiled once for the host target at the V3 default build level, so a
 -- default `freak build --v4` links objects instead of compiling C. The
@@ -515,6 +520,8 @@ task cli_bootstrap_input_arrays() -> void {
     cli_bootstrap_runtime_hashes = array_new()
     cli_bootstrap_runtime_inventory = ""
     cli_bootstrap_runtime_sources = ""
+    cli_bootstrap_runtime_tls_inventory = ""
+    cli_bootstrap_runtime_tls_sources = ""
     cli_bootstrap_runtime_objects = ""
     cli_bootstrap_git_verified = false
 }
@@ -547,6 +554,8 @@ task cli_bootstrap_release() -> void {
     cli_bootstrap_input_sha256 = ""
     cli_bootstrap_runtime_inventory = ""
     cli_bootstrap_runtime_sources = ""
+    cli_bootstrap_runtime_tls_inventory = ""
+    cli_bootstrap_runtime_tls_sources = ""
     cli_bootstrap_runtime_objects = ""
     cli_bootstrap_clang_host_triple = ""
     cli_bootstrap_git_verified = false
@@ -711,8 +720,13 @@ task cli_bootstrap_snapshot_runtime(runtime: int, owned: int) -> bool {
         bytes.release()
         if not valid { cli_bootstrap_fail("native runtime snapshot failed or exceeds 64 MiB: " + relative) }
         array_push(cli_bootstrap_runtime_hashes, hash)
-        cli_bootstrap_runtime_inventory = cli_bootstrap_runtime_inventory + hash + " " + relative + "\n"
+        if role == "tls_source" or role == "tls_file" {
+            cli_bootstrap_runtime_tls_inventory = cli_bootstrap_runtime_tls_inventory + hash + " " + relative + "\n"
+        } else {
+            cli_bootstrap_runtime_inventory = cli_bootstrap_runtime_inventory + hash + " " + relative + "\n"
+        }
         if role == "source" { cli_bootstrap_runtime_sources = cli_bootstrap_runtime_sources + relative + "\n" }
+        if role == "tls_source" { cli_bootstrap_runtime_tls_sources = cli_bootstrap_runtime_tls_sources + relative + "\n" }
         index += 1
     }
     if cli_bootstrap_error != "" { give back false }
@@ -1005,12 +1019,18 @@ task cli_bootstrap_destination(source_root: word, output: word) -> word {
     give back destination
 }
 
+-- Every hashed runtime file the bundle ships: the admitted inventory (with
+-- packaged objects) followed by the std::tls rows.
+task cli_bootstrap_runtime_shipped() -> word {
+    give back cli_bootstrap_runtime_inventory + cli_bootstrap_runtime_tls_inventory
+}
+
 task cli_bootstrap_preview_source(template: word, builder_hash: word, engine_hash: word, target: word, locked: bool) -> word {
     pilot mut lock_mode = "unlocked-development"
     if locked { lock_mode = "byte-verified" }
     pilot generated = template.replace("@@SOURCE_COMMIT@@", cli_bootstrap_source_commit).replace("@@SOURCE_INPUT_SHA256@@", cli_bootstrap_input_sha256).replace("@@LOCKED_SOURCE@@", lock_mode).replace("@@BUILDER_SHA256@@", builder_hash).replace("@@BUILDER_ID@@", FREAK_V35_BUILD_ID).replace("@@HOST_TARGET@@", target).replace("@@ENGINE_SHA256@@", engine_hash)
     -- Replace the complete quoted placeholder with a quoted, escaped inventory.
-    give back generated.replace("\"@@RUNTIME_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_inventory)).replace("\"@@RUNTIME_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_sources)).replace("\"@@RUNTIME_OBJECTS@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_objects))
+    give back generated.replace("\"@@RUNTIME_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_inventory)).replace("\"@@RUNTIME_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_sources)).replace("\"@@RUNTIME_OBJECTS@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_objects)).replace("\"@@RUNTIME_TLS_INVENTORY@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_tls_inventory)).replace("\"@@RUNTIME_TLS_SOURCES@@\"", cli_bootstrap_quote(cli_bootstrap_runtime_tls_sources))
 }
 
 task cli_bootstrap_report(owned: int, builder: word, builder_hash: word, engine_hash: word, launcher_hash: word, target: word, clang: word, clang_version: word, locked: bool) -> bool {
@@ -1019,8 +1039,8 @@ task cli_bootstrap_report(owned: int, builder: word, builder_hash: word, engine_
     pilot mut git_mode = "not-checked"
     if locked { git_mode = "archive-or-git-unavailable" }
     if cli_bootstrap_git_verified { git_mode = "commit-source-bytes-verified" }
-    pilot report = "{\n  \"schema\": 1,\n  \"status\": \"verified\",\n  \"compiler_capability\": \"native-v4-bootstrap-v1\",\n  \"compatibility\": \"v4-host-bootstrap-v1\",\n  \"panic\": \"abort\",\n  \"source_commit\": \"" + cli_bootstrap_source_commit + "\",\n  \"source_input_sha256\": \"" + cli_bootstrap_input_sha256 + "\",\n  \"source_inventory\": \"" + lock_mode + "\",\n  \"git_verification\": \"" + git_mode + "\",\n  \"builder_executable\": \"" + cli_doctor_json_escape(builder) + "\",\n  \"builder_sha256\": \"" + builder_hash + "\",\n  \"builder_id\": \"" + FREAK_V35_BUILD_ID + "\",\n  \"builder_version\": \"" + FREAK_VERSION + "\",\n  \"runtime_abi\": \"" + FREAK_V3_ABI + "\",\n  \"runtime_api\": \"" + FREAK_V3_RUNTIME_API + "\",\n  \"std_api\": \"" + FREAK_V3_STD_API + "\",\n  \"clang_host_triple\": \"" + cli_bootstrap_clang_host_triple + "\",\n  \"host_target\": \"" + target + "\",\n  \"clang_executable\": \"" + cli_doctor_json_escape(clang) + "\",\n  \"clang_version\": \"" + cli_doctor_json_escape(clang_version.trim()) + "\",\n  \"engine_sha256\": \"" + engine_hash + "\",\n  \"launcher_sha256\": \"" + launcher_hash + "\",\n  \"runtime_inventory_sha256\": \"" + cli_bootstrap_hash_text(cli_bootstrap_runtime_inventory) + "\",\n  \"verification\": [\"native-identity\", \"query-store-invalidation\", \"scalar-stdio\", \"task-arithmetic-branch\", \"preview-version\", \"preview-check\"]\n}\n"
-    give back cli_bootstrap_write(owned, "bootstrap-report.json", report) and cli_bootstrap_write(owned, "runtime-sha256.manifest", cli_bootstrap_runtime_inventory)
+    pilot report = "{\n  \"schema\": 1,\n  \"status\": \"verified\",\n  \"compiler_capability\": \"native-v4-bootstrap-v1\",\n  \"compatibility\": \"v4-host-bootstrap-v1\",\n  \"panic\": \"abort\",\n  \"source_commit\": \"" + cli_bootstrap_source_commit + "\",\n  \"source_input_sha256\": \"" + cli_bootstrap_input_sha256 + "\",\n  \"source_inventory\": \"" + lock_mode + "\",\n  \"git_verification\": \"" + git_mode + "\",\n  \"builder_executable\": \"" + cli_doctor_json_escape(builder) + "\",\n  \"builder_sha256\": \"" + builder_hash + "\",\n  \"builder_id\": \"" + FREAK_V35_BUILD_ID + "\",\n  \"builder_version\": \"" + FREAK_VERSION + "\",\n  \"runtime_abi\": \"" + FREAK_V3_ABI + "\",\n  \"runtime_api\": \"" + FREAK_V3_RUNTIME_API + "\",\n  \"std_api\": \"" + FREAK_V3_STD_API + "\",\n  \"clang_host_triple\": \"" + cli_bootstrap_clang_host_triple + "\",\n  \"host_target\": \"" + target + "\",\n  \"clang_executable\": \"" + cli_doctor_json_escape(clang) + "\",\n  \"clang_version\": \"" + cli_doctor_json_escape(clang_version.trim()) + "\",\n  \"engine_sha256\": \"" + engine_hash + "\",\n  \"launcher_sha256\": \"" + launcher_hash + "\",\n  \"runtime_inventory_sha256\": \"" + cli_bootstrap_hash_text(cli_bootstrap_runtime_shipped()) + "\",\n  \"verification\": [\"native-identity\", \"query-store-invalidation\", \"scalar-stdio\", \"task-arithmetic-branch\", \"preview-version\", \"preview-check\"]\n}\n"
+    give back cli_bootstrap_write(owned, "bootstrap-report.json", report) and cli_bootstrap_write(owned, "runtime-sha256.manifest", cli_bootstrap_runtime_shipped())
 }
 
 task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {

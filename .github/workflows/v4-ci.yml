@@ -385,6 +385,16 @@ jobs:
       - name: Compare the in-process route with text plus Clang, sanitized
         run: python -B -u src/compiler/v4/llvm_inprocess_gate.py --sanitize
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # wasm32 through the bridge: the wasm lane's parity runner with every
+      # module compiled in process (Oz) instead of by Clang; it must match
+      # the Clang route's results before the bridge becomes wasm's default.
+      - name: Native and wasm32 parity with in-process wasm modules
+        run: python -B -u tests/v4_wasm_parity.py --in-process
+
       # RAILGUN, FREAK's own backend written in FREAK: it builds itself to a
       # fixed point, then writes x86-64 assembly for every example's module;
       # each program must behave as the Clang -O0 build of the same module.

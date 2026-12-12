@@ -1,4 +1,3 @@
----
 category: v4
 ---
 V4 builds programs that call V3.5's `fs::make_dir`, `fs::list_dir`,

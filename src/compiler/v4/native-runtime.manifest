@@ -35,3 +35,18 @@ asset third_party/llhttp/PATCHES.md
 asset third_party/llhttp/SHA256SUMS
 marker freak_abi
 marker freak_runtime_api
+# std::tls: linked only into programs that declare a freak_tls_* symbol, as
+# V3.5 links them only for programs that use std::tls. tls_source rows are
+# top-level C units; tls_file rows are what they include or must ship with
+# (vendored mbedTLS, generated and pinned by its SHA256SUMS).
+tls_source freak_tls.c
+tls_source freak_tls_core.c
+tls_source freak_tls_extra.c
+tls_file third_party/mbedtls/freak_mbedtls_config.h
+tls_file third_party/mbedtls/mbedtls_core.inc
+tls_file third_party/mbedtls/mbedtls_extra.inc
+tls_file third_party/mbedtls/mbedtls_keys.inc
+tls_file third_party/mbedtls/LICENSE
+tls_file third_party/mbedtls/UPSTREAM.json
+tls_file third_party/mbedtls/README.freak.md
+tls_file third_party/mbedtls/SHA256SUMS

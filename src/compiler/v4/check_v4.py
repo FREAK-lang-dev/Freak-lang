@@ -20019,7 +20019,7 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
      0, "bootstrap"),
     # V3.5's std prelude: the script calls always-module tasks without use;
     # its own std_min wins over std::math's.
-    ("std_prelude", "std_prelude_native.fk", "5\n7\n-1\n6\n1024\nff\ntrue\n-1\n", 0, "bootstrap"),
+    ("std_prelude", "std_prelude_native.fk", "5\n7\n-1\n6\n1024\nff\ntrue\n-1\nedulerp\n", 0, "bootstrap"),
     # Next to imports: only names the entry binds stay out of the prelude
     # (an alias, a selection); a helper's private task does not, and a
     # call inside an interpolation hole joins too.
@@ -21337,6 +21337,21 @@ NATIVE_STD_PROGRAMS = (
         'satisfies 0.9.1 [=0.9.1] yes\n'
         'satisfies 3.0.0 [*] yes\n'
         'matches yes\n'
+    ), 0),
+    ("std_string_native.fk", ("string.fk",), (
+        'repeat hahaha\n'
+        'pad [000042] [hi...] [**mid***]\n'
+        'reverse KAERF olléh b本日a []\n'
+        'chars 5 2 0\n'
+        'count 2 3 0\n'
+        'split one|two|three join one-two-three\n'
+        'classes yes yes yes no\n'
+        'affixes yes yes yes no\n'
+        'trim [x y] [x ] [ x] yes\n'
+        'replace a+b+c bcd\n'
+        'index 2 5 4 -1\n'
+        'strip body body\n'
+        'big 100000\n'
     ), 0),
     # The first failing assertion names itself and exits with status 1.
     ("std_test_native.fk", ("test.fk",), (
