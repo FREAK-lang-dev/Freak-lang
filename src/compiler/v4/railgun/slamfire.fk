@@ -1,0 +1,678 @@
+-- ===================================================================
+-- SLAMFIRE, first cut: verified rgir -> x86-64 through MUZZLE
+-- ===================================================================
+-- One pass over each function's blocks, encoding straight into MUZZLE's
+-- function buffer (no assembly text). Like RAILGUN's LLVM route it has
+-- no register allocator yet: every SSA value has an 8-byte frame slot,
+-- and each instruction loads its operands into rax/rcx/xmm0/xmm1,
+-- computes, and stores the result. Integers narrower than 64 bits sit in
+-- their slot sign-extended (i1 as 0 or 1), so compares and divisions can
+-- work on the whole register. Block arguments move through staging
+-- slots, so `br loop(%b, %a)` swaps safely (doc 02 section 3.1).
+--
+-- Calls follow System V AMD64. A case this cut cannot encode yet (Win64,
+-- uitofp/fptoui on 64-bit values, slots aligned past 16) refuses the
+-- module with a RAILGUN-FAIL line; nothing falls back to another
+-- compiler.
+--
+-- Frame: [rbp - 8*(v+1)] holds value v; stack slots and the staging
+-- area follow, and the frame is rounded up to 16 bytes.
+
+pilot sf_rax = 0
+pilot sf_rcx = 1
+pilot sf_rdx = 2
+pilot sf_rsp = 4
+pilot sf_rbp = 5
+pilot sf_rsi = 6
+pilot sf_rdi = 7
+pilot sf_r8 = 8
+pilot sf_r9 = 9
+
+pilot sf_slot_base = 0
+pilot sf_stage_base = 0
+pilot sf_slot_off = 0
+pilot sf_labels = 0
+
+task sf_fail(message: word) -> void {
+    rg_fail("SLAMFIRE @" + rg_wget(ri_fn_name, ri_fn) + ": " + message)
+}
+
+task sf_quote(name: word) -> word {
+    give back "\"" + name + "\""
+}
+
+task sf_val(v: int) -> int {
+    give back 0 - 8 * (v + 1)
+}
+
+-- mov reg64, qword [rbp + slot of v]
+task sf_load(reg: int, v: int) -> void {
+    rg_x_reg(0, reg, 8)
+    rg_x_mem(1, sf_rbp, sf_val(v), 8)
+    rg_x(mz_mov, 2)
+}
+
+task sf_store(v: int, reg: int) -> void {
+    rg_x_mem(0, sf_rbp, sf_val(v), 8)
+    rg_x_reg(1, reg, 8)
+    rg_x(mz_mov, 2)
+}
+
+task sf_fload(xmm: int, v: int, ty: int) -> void {
+    rg_x_reg(0, xmm, 16)
+    if ty == ri_f32 {
+        rg_x_mem(1, sf_rbp, sf_val(v), 4)
+        rg_x(mz_movd, 2)
+    } else {
+        rg_x_mem(1, sf_rbp, sf_val(v), 8)
+        rg_x(mz_movq, 2)
+    }
+}
+
+task sf_fstore(v: int, xmm: int, ty: int) -> void {
+    rg_x_reg(1, xmm, 16)
+    if ty == ri_f32 {
+        rg_x_mem(0, sf_rbp, sf_val(v), 4)
+        rg_x(mz_movd, 2)
+    } else {
+        rg_x_mem(0, sf_rbp, sf_val(v), 8)
+        rg_x(mz_movq, 2)
+    }
+}
+
+task sf_rr(id: int, a: int, sa: int, b: int, sb: int) -> void {
+    rg_x_reg(0, a, sa)
+    rg_x_reg(1, b, sb)
+    rg_x(id, 2)
+}
+
+task sf_ri(id: int, a: int, sa: int, imm: int) -> void {
+    rg_x_reg(0, a, sa)
+    rg_x_imm(1, imm)
+    rg_x(id, 2)
+}
+
+-- Bring rax back to the slot form of type ty (sign-extended; i1 0/1).
+task sf_norm(ty: int) -> void {
+    if ty == ri_i32 { sf_rr(mz_movsxd, sf_rax, 8, sf_rax, 4) }
+    if ty == ri_i16 { sf_rr(mz_movsx, sf_rax, 8, sf_rax, 2) }
+    if ty == ri_i8 { sf_rr(mz_movsx, sf_rax, 8, sf_rax, 1) }
+    if ty == ri_i1 { sf_ri(mz_and, sf_rax, 4, 1) }
+}
+
+-- Zero-extend register reg from type ty (its slot form) to 64 bits.
+task sf_zext(reg: int, ty: int) -> void {
+    if ty == ri_i32 { sf_rr(mz_mov, reg, 4, reg, 4) }
+    if ty == ri_i16 { sf_rr(mz_movzx, reg, 4, reg, 2) }
+    if ty == ri_i8 { sf_rr(mz_movzx, reg, 4, reg, 1) }
+}
+
+-- A constant in the slot form of its type.
+task sf_const_form(v: int, ty: int) -> int {
+    if ty == ri_i1 { give back ((v % 2) + 2) % 2 }
+    pilot span = 0
+    if ty == ri_i8 { span = 256 }
+    if ty == ri_i16 { span = 65536 }
+    if ty == ri_i32 { span = 4294967296 }
+    if span == 0 { give back v }
+    pilot x = ((v % span) + span) % span
+    if x >= span / 2 { x = x - span }
+    give back x
+}
+
+-- rax = imm (any 64-bit value).
+task sf_mov_imm(v: int) -> void {
+    if v >= 0 - 2147483648 and v <= 2147483647 {
+        sf_ri(mz_mov, sf_rax, 8, v)
+    } else {
+        sf_ri(mz_movabs, sf_rax, 8, v)
+    }
+}
+
+-- ---- data ----
+
+task sf_line(line: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> void {
+    rg_mz_line(line, text, data, rodata, relro, relocs)
+}
+
+task sf_log2(v: int) -> int {
+    pilot k = 0
+    pilot x = 1
+    repeat until x >= v {
+        x = x * 2
+        k += 1
+    }
+    give back k
+}
+
+task sf_global(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> void {
+    pilot sym = sf_quote(ri_g_name)
+    if ri_g_kind == 2 {
+        sf_line("    .bss", text, data, rodata, relro, relocs)
+    } else if ri_g_const {
+        sf_line("    .section .rodata", text, data, rodata, relro, relocs)
+    } else {
+        sf_line("    .data", text, data, rodata, relro, relocs)
+    }
+    sf_line("    .p2align " + word_from_int(sf_log2(ri_g_align)), text, data, rodata, relro, relocs)
+    sf_line("    .globl " + sym, text, data, rodata, relro, relocs)
+    sf_line("    .type " + sym + ",@object", text, data, rodata, relro, relocs)
+    sf_line(sym + ":", text, data, rodata, relro, relocs)
+    pilot size = rg_ilen(ri_g_bytes)
+    if ri_g_kind == 2 {
+        size = word_to_int(ri_g_raw)
+        sf_line("    .zero " + ri_g_raw, text, data, rodata, relro, relocs)
+    } else {
+        pilot line = ""
+        pilot k = 0
+        repeat until k >= size {
+            if line == "" { line = "    .byte " } else { line = line + "," }
+            line = line + word_from_int(rg_iget(ri_g_bytes, k))
+            k += 1
+            if k % 16 == 0 or k == size {
+                sf_line(line, text, data, rodata, relro, relocs)
+                line = ""
+            }
+        }
+    }
+    sf_line("    .size " + sym + ", " + word_from_int(size), text, data, rodata, relro, relocs)
+}
+
+-- ---- functions ----
+
+task sf_block_label(b: int) -> int {
+    give back rg_iget(sf_labels, b)
+}
+
+-- Parallel move of edge e's arguments into its target's parameters.
+task sf_edge_moves(e: int) -> void {
+    pilot target = rg_iget(ri_br_target, e)
+    pilot n = rg_iget(ri_br_len, e)
+    pilot k = 0
+    repeat until k >= n {
+        sf_load(sf_rax, rg_iget(ri_vpool, rg_iget(ri_br_start, e) + k))
+        rg_x_mem(0, sf_rbp, sf_stage_base - 8 * (k + 1), 8)
+        rg_x_reg(1, sf_rax, 8)
+        rg_x(mz_mov, 2)
+        k += 1
+    }
+    k = 0
+    repeat until k >= n {
+        rg_x_reg(0, sf_rax, 8)
+        rg_x_mem(1, sf_rbp, sf_stage_base - 8 * (k + 1), 8)
+        rg_x(mz_mov, 2)
+        sf_store(rg_iget(ri_vpool, rg_iget(ri_b_pstart, target) + k), sf_rax)
+        k += 1
+    }
+}
+
+task sf_int_arg_reg(k: int) -> int {
+    if k == 0 { give back sf_rdi }
+    if k == 1 { give back sf_rsi }
+    if k == 2 { give back sf_rdx }
+    if k == 3 { give back sf_rcx }
+    if k == 4 { give back sf_r8 }
+    give back sf_r9
+}
+
+-- icmp condition -> x86 condition code (setcc = mz_seto + cc).
+task sf_icc(flags: int) -> int {
+    if flags == 0 { give back 4 }
+    if flags == 1 { give back 5 }
+    if flags == 2 { give back 12 }
+    if flags == 3 { give back 14 }
+    if flags == 4 { give back 15 }
+    if flags == 5 { give back 13 }
+    if flags == 6 { give back 2 }
+    if flags == 7 { give back 6 }
+    if flags == 8 { give back 7 }
+    give back 3
+}
+
+task sf_setcc(cc: int, reg: int) -> void {
+    rg_x_reg(0, reg, 1)
+    rg_x(mz_seto + cc, 1)
+}
+
+task sf_call(i: int) -> void {
+    pilot c = rg_iget(ri_i_aux, i)
+    pilot f = rg_iget(ri_call_callee, c)
+    if rg_iget(ri_fn_conv, f) == 2 {
+        sf_fail("calls to win64 functions come with RECOIL's Win64 ABI")
+        give back
+    }
+    pilot start = rg_iget(ri_call_start, c)
+    pilot na = rg_iget(ri_call_len, c)
+    -- Classify: count register and stack arguments.
+    pilot ni = 0
+    pilot nf = 0
+    pilot nstack = 0
+    pilot k = 0
+    repeat until k >= na {
+        pilot t = rg_iget(ri_v_ty, rg_iget(ri_vpool, start + k))
+        if ri_is_fp(t) {
+            if nf < 8 { nf += 1 } else { nstack += 1 }
+        } else {
+            if ni < 6 { ni += 1 } else { nstack += 1 }
+        }
+        k += 1
+    }
+    pilot area = rg_round_up(nstack * 8, 16)
+    if area > 0 { sf_ri(mz_sub, sf_rsp, 8, area) }
+    -- Stack arguments first (they use rax), then the registers.
+    ni = 0
+    nf = 0
+    pilot at = 0
+    k = 0
+    repeat until k >= na {
+        pilot v = rg_iget(ri_vpool, start + k)
+        pilot t = rg_iget(ri_v_ty, v)
+        pilot on_stack = false
+        if ri_is_fp(t) {
+            if nf < 8 { nf += 1 } else { on_stack = true }
+        } else {
+            if ni < 6 { ni += 1 } else { on_stack = true }
+        }
+        if on_stack {
+            sf_load(sf_rax, v)
+            rg_x_mem(0, sf_rsp, at, 8)
+            rg_x_reg(1, sf_rax, 8)
+            rg_x(mz_mov, 2)
+            at += 8
+        }
+        k += 1
+    }
+    ni = 0
+    nf = 0
+    k = 0
+    repeat until k >= na {
+        pilot v = rg_iget(ri_vpool, start + k)
+        pilot t = rg_iget(ri_v_ty, v)
+        if ri_is_fp(t) {
+            if nf < 8 {
+                -- A variadic float travels as a double.
+                if t == ri_f32 and k >= rg_ilen(rg_iget(ri_fn_params, f)) {
+                    rg_x_reg(0, nf, 16)
+                    rg_x_mem(1, sf_rbp, sf_val(v), 4)
+                    rg_x(mz_cvtss2sd, 2)
+                } else {
+                    sf_fload(nf, v, t)
+                }
+                nf += 1
+            }
+        } else if ni < 6 {
+            sf_load(sf_int_arg_reg(ni), v)
+            ni += 1
+        }
+        k += 1
+    }
+    if rg_iget(ri_fn_var, f) == 1 { sf_ri(mz_mov, sf_rax, 4, nf) }
+    rg_x_sym(0, rg_wget(ri_fn_name, f))
+    rg_x(mz_call, 1)
+    if area > 0 { sf_ri(mz_add, sf_rsp, 8, area) }
+    pilot res = rg_iget(ri_i_res, i)
+    pilot ty = rg_iget(ri_i_ty, i)
+    if res >= 0 {
+        if ri_is_fp(ty) {
+            sf_fstore(res, 0, ty)
+        } else {
+            sf_norm(ty)
+            sf_store(res, sf_rax)
+        }
+    }
+}
+
+task sf_fcmp(flags: int, ty: int, a: int, c: int) -> void {
+    -- olt and ole compare the other way round, as ogt and oge.
+    pilot first = a
+    pilot second = c
+    if flags == 1 or flags == 2 {
+        first = c
+        second = a
+    }
+    sf_fload(0, first, ty)
+    sf_fload(1, second, ty)
+    rg_x_reg(0, 0, 16)
+    rg_x_reg(1, 1, 16)
+    if ty == ri_f32 { rg_x(mz_ucomiss, 2) } else { rg_x(mz_ucomisd, 2) }
+    if flags == 0 {
+        sf_setcc(11, sf_rcx)
+        sf_setcc(4, sf_rax)
+        sf_rr(mz_and, sf_rax, 1, sf_rcx, 1)
+    } else if flags == 1 or flags == 3 {
+        sf_setcc(7, sf_rax)
+    } else if flags == 2 or flags == 4 {
+        sf_setcc(3, sf_rax)
+    } else if flags == 5 {
+        sf_setcc(5, sf_rax)
+    } else if flags == 6 {
+        sf_setcc(11, sf_rax)
+    } else {
+        sf_setcc(10, sf_rax)
+    }
+    sf_rr(mz_movzx, sf_rax, 4, sf_rax, 1)
+}
+
+task sf_instruction(i: int) -> void {
+    pilot op = rg_iget(ri_i_op, i)
+    pilot ty = rg_iget(ri_i_ty, i)
+    pilot a = rg_iget(ri_i_a0, i)
+    pilot c = rg_iget(ri_i_a1, i)
+    pilot aux = rg_iget(ri_i_aux, i)
+    pilot res = rg_iget(ri_i_res, i)
+    pilot t0 = 0
+    if a >= 0 { t0 = rg_iget(ri_v_ty, a) }
+    if op == ro_consti {
+        sf_mov_imm(sf_const_form(rg_iget(ri_cpool, aux), ty))
+        sf_store(res, sf_rax)
+    } else if op == ro_constf {
+        sf_mov_imm(rg_iget(ri_cpool, aux))
+        sf_store(res, sf_rax)
+    } else if op == ro_null {
+        sf_rr(mz_xor, sf_rax, 4, sf_rax, 4)
+        sf_store(res, sf_rax)
+    } else if op == ro_gaddr {
+        rg_x_reg(0, sf_rax, 8)
+        rg_x_rip(1, rg_wget(ri_gl_name, aux), 0, false)
+        rg_x(mz_lea, 2)
+        sf_store(res, sf_rax)
+    } else if op == ro_faddr {
+        rg_x_reg(0, sf_rax, 8)
+        if rg_iget(ri_fn_def, aux) == 1 {
+            rg_x_rip(1, rg_wget(ri_fn_name, aux), 0, false)
+            rg_x(mz_lea, 2)
+        } else {
+            rg_x_rip(1, rg_wget(ri_fn_name, aux), 8, true)
+            rg_x(mz_mov, 2)
+        }
+        sf_store(res, sf_rax)
+    } else if op == ro_copy or op == ro_inttoptr or op == ro_ptrtoint {
+        sf_load(sf_rax, a)
+        sf_store(res, sf_rax)
+    } else if op == ro_add or op == ro_sub or op == ro_and or op == ro_or or op == ro_xor or op == ro_mul {
+        sf_load(sf_rax, a)
+        rg_x_reg(0, sf_rax, 8)
+        rg_x_mem(1, sf_rbp, sf_val(c), 8)
+        pilot id = mz_add
+        if op == ro_sub { id = mz_sub }
+        if op == ro_and { id = mz_and }
+        if op == ro_or { id = mz_or }
+        if op == ro_xor { id = mz_xor }
+        if op == ro_mul { id = mz_imul }
+        rg_x(id, 2)
+        sf_norm(ty)
+        sf_store(res, sf_rax)
+    } else if op == ro_sdiv or op == ro_srem {
+        sf_load(sf_rax, a)
+        rg_x(mz_cqo, 0)
+        rg_x_mem(0, sf_rbp, sf_val(c), 8)
+        rg_x(mz_idiv, 1)
+        if op == ro_srem { sf_rr(mz_mov, sf_rax, 8, sf_rdx, 8) }
+        sf_norm(ty)
+        sf_store(res, sf_rax)
+    } else if op == ro_udiv or op == ro_urem {
+        sf_load(sf_rax, a)
+        sf_zext(sf_rax, ty)
+        sf_load(sf_rcx, c)
+        sf_zext(sf_rcx, ty)
+        sf_rr(mz_xor, sf_rdx, 4, sf_rdx, 4)
+        rg_x_reg(0, sf_rcx, 8)
+        rg_x(mz_div, 1)
+        if op == ro_urem { sf_rr(mz_mov, sf_rax, 8, sf_rdx, 8) }
+        sf_norm(ty)
+        sf_store(res, sf_rax)
+    } else if op == ro_shl or op == ro_ashr or op == ro_lshr {
+        sf_load(sf_rcx, c)
+        if ty == ri_i1 or ty == ri_i8 or ty == ri_i16 { sf_ri(mz_and, sf_rcx, 4, ri_type_bytes(ty) * 8 - 1) }
+        sf_load(sf_rax, a)
+        pilot size = 8
+        if ty == ri_i32 { size = 4 }
+        if op == ro_lshr and size == 8 { sf_zext(sf_rax, ty) }
+        pilot id = mz_shl
+        if op == ro_ashr { id = mz_sar }
+        if op == ro_lshr { id = mz_shr }
+        sf_rr(id, sf_rax, size, sf_rcx, 1)
+        sf_norm(ty)
+        sf_store(res, sf_rax)
+    } else if op >= ro_fadd and op <= ro_fdiv {
+        sf_fload(0, a, ty)
+        rg_x_reg(0, 0, 16)
+        pilot id = mz_addsd + (op - ro_fadd)
+        if ty == ri_f32 {
+            id = id + 4
+            rg_x_mem(1, sf_rbp, sf_val(c), 4)
+        } else {
+            rg_x_mem(1, sf_rbp, sf_val(c), 8)
+        }
+        rg_x(id, 2)
+        sf_fstore(res, 0, ty)
+    } else if op == ro_fneg {
+        sf_load(sf_rax, a)
+        if ty == ri_f32 { sf_ri(mz_btc, sf_rax, 4, 31) } else { sf_ri(mz_btc, sf_rax, 8, 63) }
+        sf_store(res, sf_rax)
+    } else if op == ro_icmp {
+        sf_load(sf_rax, a)
+        rg_x_reg(0, sf_rax, 8)
+        rg_x_mem(1, sf_rbp, sf_val(c), 8)
+        rg_x(mz_cmp, 2)
+        sf_setcc(sf_icc(rg_iget(ri_i_flags, i)), sf_rax)
+        sf_rr(mz_movzx, sf_rax, 4, sf_rax, 1)
+        sf_store(res, sf_rax)
+    } else if op == ro_fcmp {
+        sf_fcmp(rg_iget(ri_i_flags, i), t0, a, c)
+        sf_store(res, sf_rax)
+    } else if op == ro_sext {
+        sf_load(sf_rax, a)
+        if t0 == ri_i1 {
+            rg_x_reg(0, sf_rax, 8)
+            rg_x(mz_neg, 1)
+        }
+        sf_store(res, sf_rax)
+    } else if op == ro_zext {
+        sf_load(sf_rax, a)
+        sf_zext(sf_rax, t0)
+        sf_store(res, sf_rax)
+    } else if op == ro_trunc {
+        sf_load(sf_rax, a)
+        sf_norm(ty)
+        sf_store(res, sf_rax)
+    } else if op == ro_sitofp or op == ro_uitofp {
+        if op == ro_uitofp and t0 == ri_i64 {
+            sf_fail("uitofp from i64 is not supported yet")
+            give back
+        }
+        sf_load(sf_rax, a)
+        if op == ro_uitofp { sf_zext(sf_rax, t0) }
+        rg_x_reg(0, 0, 16)
+        rg_x_reg(1, sf_rax, 8)
+        if ty == ri_f32 { rg_x(mz_cvtsi2ss, 2) } else { rg_x(mz_cvtsi2sd, 2) }
+        sf_fstore(res, 0, ty)
+    } else if op == ro_fptosi or op == ro_fptoui {
+        if op == ro_fptoui and ty == ri_i64 {
+            sf_fail("fptoui to i64 is not supported yet")
+            give back
+        }
+        rg_x_reg(0, sf_rax, 8)
+        if t0 == ri_f32 {
+            rg_x_mem(1, sf_rbp, sf_val(a), 4)
+            rg_x(mz_cvttss2si, 2)
+        } else {
+            rg_x_mem(1, sf_rbp, sf_val(a), 8)
+            rg_x(mz_cvttsd2si, 2)
+        }
+        sf_norm(ty)
+        sf_store(res, sf_rax)
+    } else if op == ro_fpext {
+        rg_x_reg(0, 0, 16)
+        rg_x_mem(1, sf_rbp, sf_val(a), 4)
+        rg_x(mz_cvtss2sd, 2)
+        sf_fstore(res, 0, ri_f64)
+    } else if op == ro_fptrunc {
+        rg_x_reg(0, 0, 16)
+        rg_x_mem(1, sf_rbp, sf_val(a), 8)
+        rg_x(mz_cvtsd2ss, 2)
+        sf_fstore(res, 0, ri_f32)
+    } else if op == ro_bitcast {
+        sf_load(sf_rax, a)
+        if ty == ri_i32 { sf_norm(ty) }
+        sf_store(res, sf_rax)
+    } else if op == ro_stackaddr {
+        rg_x_reg(0, sf_rax, 8)
+        rg_x_mem(1, sf_rbp, sf_slot_base - rg_iget(sf_slot_off, aux), 8)
+        rg_x(mz_lea, 2)
+        sf_store(res, sf_rax)
+    } else if op == ro_ptradd {
+        sf_load(sf_rax, a)
+        rg_x_reg(0, sf_rax, 8)
+        rg_x_mem(1, sf_rbp, sf_val(c), 8)
+        rg_x(mz_add, 2)
+        sf_store(res, sf_rax)
+    } else if op == ro_load {
+        sf_load(sf_rcx, a)
+        if ty == ri_i64 or ty == ri_ptr or ty == ri_f64 {
+            rg_x_reg(0, sf_rax, 8)
+            rg_x_mem(1, sf_rcx, 0, 8)
+            rg_x(mz_mov, 2)
+        } else if ty == ri_i32 {
+            rg_x_reg(0, sf_rax, 8)
+            rg_x_mem(1, sf_rcx, 0, 4)
+            rg_x(mz_movsxd, 2)
+        } else if ty == ri_f32 {
+            rg_x_reg(0, sf_rax, 4)
+            rg_x_mem(1, sf_rcx, 0, 4)
+            rg_x(mz_mov, 2)
+        } else if ty == ri_i1 {
+            rg_x_reg(0, sf_rax, 4)
+            rg_x_mem(1, sf_rcx, 0, 1)
+            rg_x(mz_movzx, 2)
+            sf_ri(mz_and, sf_rax, 4, 1)
+        } else {
+            rg_x_reg(0, sf_rax, 8)
+            rg_x_mem(1, sf_rcx, 0, ri_type_bytes(ty))
+            rg_x(mz_movsx, 2)
+        }
+        sf_store(res, sf_rax)
+    } else if op == ro_store {
+        sf_load(sf_rcx, c)
+        sf_load(sf_rax, a)
+        pilot size = ri_type_bytes(t0)
+        rg_x_mem(0, sf_rcx, 0, size)
+        rg_x_reg(1, sf_rax, size)
+        rg_x(mz_mov, 2)
+    } else if op == ro_call {
+        sf_call(i)
+    } else if op == ro_br {
+        sf_edge_moves(aux)
+        rg_mz_jump(0 - 1, sf_block_label(rg_iget(ri_br_target, aux)))
+    } else if op == ro_condbr {
+        sf_load(sf_rax, a)
+        sf_rr(mz_test, sf_rax, 4, sf_rax, 4)
+        pilot other = rg_mz_new_label()
+        rg_mz_jump(4, other)
+        sf_edge_moves(aux)
+        rg_mz_jump(0 - 1, sf_block_label(rg_iget(ri_br_target, aux)))
+        rg_mz_bind(other)
+        sf_edge_moves(aux + 1)
+        rg_mz_jump(0 - 1, sf_block_label(rg_iget(ri_br_target, aux + 1)))
+    } else if op == ro_ret {
+        if a >= 0 {
+            if ri_is_fp(t0) { sf_fload(0, a, t0) } else { sf_load(sf_rax, a) }
+        }
+        rg_x(mz_leave, 0)
+        rg_x(mz_ret, 0)
+    } else if op == ro_trap {
+        rg_x(mz_ud2, 0)
+    } else {
+        sf_fail("cannot compile opcode " + word_from_int(op))
+    }
+}
+
+task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> void {
+    if rg_iget(ri_fn_conv, ri_fn) == 2 {
+        sf_fail("win64 functions come with RECOIL's Win64 ABI")
+        give back
+    }
+    -- Frame layout.
+    pilot nv = ri_value_count()
+    sf_slot_base = 0 - 8 * nv
+    if sf_slot_off != 0 { rg_irelease(sf_slot_off) }
+    sf_slot_off = rg_inew()
+    pilot used = 0
+    pilot s = 0
+    repeat until s >= rg_ilen(ri_s_size) {
+        pilot align = rg_iget(ri_s_align, s)
+        if align > 16 {
+            sf_fail("stack slots aligned past 16 bytes are not supported yet")
+            give back
+        }
+        used = rg_round_up(used + rg_iget(ri_s_size, s), align)
+        rg_ipush(sf_slot_off, used)
+        s += 1
+    }
+    used = rg_round_up(used, 8)
+    sf_stage_base = sf_slot_base - used
+    pilot most = 0
+    pilot b = 0
+    repeat until b >= ri_block_count() {
+        if rg_iget(ri_b_plen, b) > most { most = rg_iget(ri_b_plen, b) }
+        b += 1
+    }
+    pilot frame = rg_round_up(8 * nv + used + 8 * most, 16)
+    pilot sym = sf_quote(rg_wget(ri_fn_name, ri_fn))
+    sf_line("    .text", text, data, rodata, relro, relocs)
+    sf_line("    .p2align 4", text, data, rodata, relro, relocs)
+    sf_line("    .globl " + sym, text, data, rodata, relro, relocs)
+    sf_line("    .type " + sym + ",@function", text, data, rodata, relro, relocs)
+    sf_line(sym + ":", text, data, rodata, relro, relocs)
+    if sf_labels != 0 { rg_irelease(sf_labels) }
+    sf_labels = rg_inew()
+    b = 0
+    repeat until b >= ri_block_count() {
+        rg_ipush(sf_labels, rg_mz_new_label())
+        b += 1
+    }
+    -- Prologue, then the parameters into their slots.
+    rg_x_reg(0, sf_rbp, 8)
+    rg_x(mz_push, 1)
+    sf_rr(mz_mov, sf_rbp, 8, sf_rsp, 8)
+    if frame > 0 { sf_ri(mz_sub, sf_rsp, 8, frame) }
+    pilot ni = 0
+    pilot nf = 0
+    pilot above = 16
+    pilot k = 0
+    repeat until k >= rg_iget(ri_b_plen, 0) {
+        pilot v = rg_iget(ri_vpool, rg_iget(ri_b_pstart, 0) + k)
+        pilot t = rg_iget(ri_v_ty, v)
+        if ri_is_fp(t) and nf < 8 {
+            sf_fstore(v, nf, t)
+            nf += 1
+        } else if not ri_is_fp(t) and ni < 6 {
+            sf_rr(mz_mov, sf_rax, 8, sf_int_arg_reg(ni), 8)
+            sf_norm(t)
+            sf_store(v, sf_rax)
+            ni += 1
+        } else {
+            rg_x_reg(0, sf_rax, 8)
+            rg_x_mem(1, sf_rbp, above, 8)
+            rg_x(mz_mov, 2)
+            if not ri_is_fp(t) { sf_norm(t) }
+            sf_store(v, sf_rax)
+            above += 8
+        }
+        k += 1
+    }
+    -- Blocks in text order (the verifier made sure every one is defined).
+    pilot ord = 0
+    repeat until ord >= rg_ilen(ri_b_order) or rg_failed {
+        b = rg_iget(ri_b_order, ord)
+        rg_mz_bind(sf_block_label(b))
+        pilot i = rg_iget(ri_b_first, b)
+        repeat until i < 0 or rg_failed {
+            sf_instruction(i)
+            i = rg_iget(ri_i_next, i)
+        }
+        ord += 1
+    }
+    if rg_failed { give back }
+    sf_line("    .size " + sym + ", .-" + sym, text, data, rodata, relro, relocs)
+}
