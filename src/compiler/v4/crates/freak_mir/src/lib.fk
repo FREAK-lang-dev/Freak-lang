@@ -8350,6 +8350,24 @@ task v4_mir_sum_list_push_row_error(ty: int, values: int, locals: int, value: in
     give back ""
 }
 
+-- `xs.pop()` on a List of a carrier: the closed list call over a `lend mut`
+-- loan of that List, giving back exactly the element's carrier type.
+task v4_mir_sum_list_pop_row_error(ty: int, values: int, locals: int, value: int) -> word {
+    pilot row: word = array_get(values, value)
+    pilot args = v4_mir_snapshot_field(row, 12)
+    pilot returned = v4_mir_snapshot_field(row, 10)
+    if v4_mir_snapshot_field(row, 6) != "builtin::list::pop" or v4_mir_snapshot_field_raw(row, 7) != "-1" or v4_mir_snapshot_field_raw(row, 8) != "-1" or v4_mir_snapshot_field(row, 11) != "" or v4_mir_call_args_payload_count(args) != 1 { give back "invalid native list pop contract" }
+    pilot loan = v4_mir_call_args_payload_at(args, 0)
+    if loan < 0 or loan >= value { give back "invalid native list pop contract" }
+    pilot loan_ty = v4_mir_control_row_type(values, loan)
+    if not v4_ty_is_lend_type(loan_ty) or v4_ty_lend_mode(loan_ty) != v4_ty_param_mode_lend_mut or not v4_mir_sum_list_holds(ty, loan_ty, returned) { give back "invalid native list pop contract" }
+    pilot loan_kind = v4_mir_snapshot_field(array_get(values, loan), 4)
+    if loan_kind == v4_mir_rvalue_use_local {
+        if v4_mir_sum_row_local(values, locals, loan) < 0 { give back "invalid native list pop contract" }
+    } else if loan_kind != v4_mir_rvalue_lend_mut { give back "invalid native list pop contract" }
+    give back ""
+}
+
 task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) -> word {
     pilot row: word = array_get(values, value)
     if v4_mir_snapshot_field(row, 4) != v4_mir_rvalue_call { give back "" }
@@ -8375,6 +8393,7 @@ task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) ->
     }
     if identity == v4_mir_builtin_weak_upgrade or identity == v4_mir_builtin_shared_borrow_mut or identity == v4_mir_builtin_shared_get_mut { give back v4_mir_sum_row_shared_error(ty, values, value) }
     if identity == "builtin::list::push" { give back v4_mir_sum_list_push_row_error(ty, values, locals, value) }
+    if identity == "builtin::list::pop" { give back v4_mir_sum_list_pop_row_error(ty, values, locals, value) }
     if identity != "" or v4_mir_snapshot_field_raw(row, 7) != "-1" or v4_mir_snapshot_field_raw(row, 8) != "-1" { give back "scalar sum calls require a resolved ordinary static task" }
     -- A generic instance call answers with its substitution applied.
     pilot signature = v4_mir_task_call_signature(ty, v4_mir_snapshot_field(row, 6))
