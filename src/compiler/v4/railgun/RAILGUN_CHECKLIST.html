@@ -1,0 +1,1193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RAILGUN v4 — Tactical Engineering Checklist</title>
+<style>
+  :root {
+    --bg: #08080f;
+    --bg-grid: rgba(168, 85, 247, 0.045);
+    --surface: rgba(18, 16, 30, 0.72);
+    --surface-solid: #12101e;
+    --surface-hover: rgba(28, 24, 46, 0.85);
+    --border: rgba(168, 85, 247, 0.22);
+    --border-bright: rgba(192, 132, 252, 0.5);
+    --text: #ece9f7;
+    --text-dim: #9d96b8;
+    --text-muted: #6c6487;
+    --purple: #a855f7;
+    --purple-bright: #c084fc;
+    --purple-deep: #6b21a8;
+    --purple-glow: rgba(168, 85, 247, 0.25);
+    --green: #22c55e;
+    --green-bg: rgba(34, 197, 94, 0.12);
+    --amber: #f59e0b;
+    --amber-bg: rgba(245, 158, 11, 0.12);
+    --cyan: #38bdf8;
+    --cyan-bg: rgba(56, 189, 248, 0.12);
+    --red: #f43f5e;
+    --red-bg: rgba(244, 63, 94, 0.12);
+    --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(124, 58, 237, 0.22), transparent 65%),
+      linear-gradient(var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+    background-size: 100% 100%, 36px 36px, 36px 36px;
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.5;
+    min-height: 100vh;
+    padding: 24px 18px 80px;
+  }
+
+  .container {
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+
+  /* Glass HUD Panels */
+  .panel {
+    background: var(--surface);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  /* Header HUD */
+  .hero {
+    padding: 24px 28px;
+    margin-bottom: 20px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 20px;
+    align-items: center;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--purple), var(--amber), transparent);
+  }
+
+  .hud-kicker {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--purple-bright);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .pulse-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 10px var(--green);
+    animation: pulse 2.2s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+
+  h1 {
+    font-size: clamp(24px, 3.2vw, 34px);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .v4-badge {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(168, 85, 247, 0.18);
+    border: 1px solid var(--border-bright);
+    color: var(--purple-bright);
+    letter-spacing: 0.06em;
+  }
+  .hero-sub {
+    color: var(--text-dim);
+    font-size: 14px;
+    margin-top: 6px;
+  }
+  .hero-sub code {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--purple-bright);
+    background: rgba(168, 85, 247, 0.12);
+    padding: 1px 6px;
+    border-radius: 5px;
+  }
+
+  /* Radial Progress Ring */
+  .ring-wrap {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    background: rgba(10, 9, 18, 0.65);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 18px;
+  }
+  .ring-svg { width: 72px; height: 72px; transform: rotate(-90deg); }
+  .ring-bg { fill: none; stroke: rgba(168, 85, 247, 0.15); stroke-width: 7; }
+  .ring-fg {
+    fill: none;
+    stroke: url(#purpleGrad);
+    stroke-width: 7;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.4s ease;
+  }
+  .ring-stats .big-pct {
+    font-family: var(--mono);
+    font-size: 26px;
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.1;
+  }
+  .ring-stats .small-cnt {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-top: 2px;
+  }
+
+  /* Visual Pipeline Map */
+  .section-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .pipeline-panel {
+    padding: 18px 22px;
+    margin-bottom: 20px;
+  }
+  .pipeline-flow {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(120px, 1fr));
+    gap: 10px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .stage-node {
+    background: rgba(12, 11, 22, 0.8);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 11px;
+    position: relative;
+    cursor: pointer;
+    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .stage-node:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-bright);
+    box-shadow: 0 6px 20px rgba(168, 85, 247, 0.18);
+  }
+  .stage-node.st-live { border-color: rgba(34, 197, 94, 0.45); }
+  .stage-node.st-partial { border-color: rgba(245, 158, 11, 0.5); }
+  .stage-node.st-next { border-color: rgba(168, 85, 247, 0.55); }
+
+  .stage-name {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .stage-desc {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    margin-top: 5px;
+    line-height: 1.35;
+  }
+  .pill {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 2px 7px;
+    border-radius: 999px;
+    display: inline-block;
+  }
+  .pill-green { background: var(--green-bg); color: var(--green); border: 1px solid rgba(34,197,94,0.35); }
+  .pill-amber { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(245,158,11,0.35); }
+  .pill-purple { background: rgba(168,85,247,0.16); color: var(--purple-bright); border: 1px solid rgba(168,85,247,0.4); }
+  .pill-cyan { background: var(--cyan-bg); color: var(--cyan); border: 1px solid rgba(56,189,248,0.35); }
+  .pill-dim { background: rgba(148,163,184,0.1); color: var(--text-dim); border: 1px solid rgba(148,163,184,0.2); }
+
+  /* Visual Benchmark Grid */
+  .bench-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+  .bench-card {
+    padding: 16px 18px;
+  }
+  .bench-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 3px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .bench-sub {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 12px;
+  }
+  .bar-row {
+    margin-bottom: 8px;
+  }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-meta {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 11px;
+    margin-bottom: 3px;
+  }
+  .bar-meta .lbl { color: var(--text-dim); }
+  .bar-meta .val { color: var(--text); font-weight: 700; }
+  .bar-track {
+    height: 7px;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+  }
+  .bf-purple { background: linear-gradient(90deg, var(--purple-deep), var(--purple-bright)); }
+  .bf-amber { background: linear-gradient(90deg, #b45309, var(--amber)); }
+  .bf-cyan { background: linear-gradient(90deg, #0284c7, var(--cyan)); }
+  .bf-green { background: linear-gradient(90deg, #15803d, var(--green)); }
+  .bf-red { background: linear-gradient(90deg, #be123c, var(--red)); }
+
+  /* Controls Bar */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    padding: 12px 16px;
+  }
+  .filter-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .btn {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-dim);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    padding: 6px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .btn:hover {
+    color: var(--text);
+    border-color: var(--border-bright);
+    background: rgba(168, 85, 247, 0.12);
+  }
+  .btn.active {
+    color: #fff;
+    background: linear-gradient(135deg, var(--purple-deep), var(--purple));
+    border-color: var(--purple-bright);
+    box-shadow: 0 0 14px var(--purple-glow);
+  }
+  .right-controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .search-box {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text);
+    background: rgba(8, 8, 15, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    width: 210px;
+    outline: none;
+  }
+  .search-box:focus {
+    border-color: var(--purple-bright);
+    box-shadow: 0 0 0 2px var(--purple-glow);
+  }
+
+  /* Slice Cards */
+  .slices-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .slice-card {
+    overflow: hidden;
+    transition: border-color 0.2s ease;
+  }
+  .slice-card.all-done {
+    border-color: rgba(34, 197, 94, 0.35);
+  }
+  .slice-header {
+    padding: 16px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    cursor: pointer;
+    user-select: none;
+    background: rgba(255, 255, 255, 0.015);
+  }
+  .slice-header:hover {
+    background: rgba(168, 85, 247, 0.06);
+  }
+  .slice-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .slice-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 800;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: rgba(168, 85, 247, 0.16);
+    border: 1px solid rgba(168, 85, 247, 0.4);
+    color: var(--purple-bright);
+    letter-spacing: 0.05em;
+  }
+  .slice-tag.tag-hotfix { background: var(--amber-bg); border-color: rgba(245,158,11,0.45); color: var(--amber); }
+  .slice-tag.tag-frontend { background: var(--cyan-bg); border-color: rgba(56,189,248,0.45); color: var(--cyan); }
+  .slice-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .slice-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .mini-bar {
+    width: 96px;
+    height: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .mini-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--purple), var(--purple-bright));
+    transition: width 0.25s ease;
+  }
+  .slice-card.all-done .mini-bar-fill {
+    background: linear-gradient(90deg, #16a34a, var(--green));
+  }
+  .slice-count {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    min-width: 44px;
+    text-align: right;
+  }
+  .chevron {
+    font-family: var(--mono);
+    color: var(--text-muted);
+    transition: transform 0.2s ease;
+  }
+  .slice-card.collapsed .chevron { transform: rotate(-90deg); }
+  .slice-card.collapsed .slice-body { display: none; }
+
+  .slice-body {
+    padding: 4px 20px 18px;
+    border-top: 1px solid rgba(168, 85, 247, 0.12);
+  }
+
+  .subhead {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--purple-bright);
+    margin: 14px 0 8px;
+  }
+
+  .task-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .task-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    background: rgba(10, 9, 18, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.045);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .task-item:hover {
+    background: var(--surface-hover);
+    border-color: rgba(168, 85, 247, 0.3);
+  }
+  .task-item input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    border-radius: 5px;
+    border: 1.5px solid rgba(192, 132, 252, 0.5);
+    background: rgba(8, 8, 15, 0.9);
+    flex-shrink: 0;
+    cursor: pointer;
+    position: relative;
+    transition: all 0.15s ease;
+  }
+  .task-item input[type="checkbox"]:checked {
+    background: var(--green);
+    border-color: var(--green);
+    box-shadow: 0 0 10px rgba(34, 197, 94, 0.35);
+  }
+  .task-item input[type="checkbox"]:checked::after {
+    content: "✓";
+    position: absolute;
+    color: #05130a;
+    font-size: 13px;
+    font-weight: 900;
+    top: -1px;
+    left: 3px;
+  }
+  .task-content {
+    flex: 1;
+    font-size: 13.5px;
+  }
+  .task-item.done .task-title {
+    text-decoration: line-through;
+    color: var(--text-muted);
+  }
+  .task-item.done .task-detail {
+    color: #554f6b;
+  }
+  .task-title {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .task-detail {
+    font-size: 12.5px;
+    color: var(--text-dim);
+    margin-top: 2px;
+  }
+  .task-detail code, .task-title code, .exit-gate code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--purple-bright);
+    background: rgba(168, 85, 247, 0.13);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  .exit-gate {
+    margin-top: 14px;
+    padding: 11px 14px;
+    border-radius: 9px;
+    background: linear-gradient(90deg, rgba(168, 85, 247, 0.12), rgba(245, 158, 11, 0.08));
+    border-left: 3px solid var(--amber);
+    font-size: 12.5px;
+    color: var(--text);
+  }
+  .exit-gate strong {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--amber);
+    margin-right: 8px;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 22px;
+    right: 22px;
+    background: #1b1530;
+    border: 1px solid var(--purple-bright);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 10px 16px;
+    border-radius: 9px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+    opacity: 0;
+    transform: translateY(10px);
+    pointer-events: none;
+    transition: all 0.2s ease;
+    z-index: 999;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  @media (max-width: 760px) {
+    .hero { grid-template-columns: 1fr; }
+    .mini-bar { display: none; }
+    .search-box { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- HERO HUD -->
+  <header class="panel hero">
+    <div>
+      <div class="hud-kicker">
+        <span class="pulse-dot"></span>
+        <span>FREAK-LANG // RAILGUN BACKEND // MASTER BIBLE V4 CANON</span>
+      </div>
+      <h1>
+        RAILGUN Tactical Roadmap
+        <span class="v4-badge">PR #452 SYNCED</span>
+      </h1>
+      <p class="hero-sub">
+        4 core tiers (<code>SLAMFIRE</code> <code>APFSDS</code> <code>HEAT-FS</code> <code>HESH</code>) · 12 vertical slices · 25 composable ordnance modes · Click tasks to save progress locally.
+      </p>
+    </div>
+
+    <div class="ring-wrap">
+      <svg class="ring-svg" viewBox="0 0 80 80">
+        <defs>
+          <linearGradient id="purpleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#a855f7" />
+            <stop offset="100%" stop-color="#22c55e" />
+          </linearGradient>
+        </defs>
+        <circle class="ring-bg" cx="40" cy="40" r="32"></circle>
+        <circle class="ring-fg" id="ringFg" cx="40" cy="40" r="32" stroke-dasharray="201.06" stroke-dashoffset="201.06"></circle>
+      </svg>
+      <div class="ring-stats">
+        <div class="big-pct" id="totalPct">0%</div>
+        <div class="small-cnt" id="totalCnt">0 / 0 tasks</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- VISUAL PIPELINE MAP -->
+  <section class="panel pipeline-panel">
+    <div class="section-label">
+      <span>BACKEND PIPELINE TELEMETRY — CLICK A STAGE TO FILTER</span>
+      <span style="color:var(--purple-bright)">ZERO LLVM AFTER CODEGEN</span>
+    </div>
+    <div class="pipeline-flow">
+      <div class="stage-node st-partial" onclick="quickSearch('rgir')">
+        <div class="stage-name">rgir <span class="pill pill-amber">Bridge</span></div>
+        <div class="stage-desc">Flat u32 handle SSA arena. Currently parses LLVM text.</div>
+      </div>
+      <div class="stage-node st-next" onclick="quickSearch('CONDENSER')">
+        <div class="stage-name">CONDENSER <span class="pill pill-purple">Slice 2</span></div>
+        <div class="stage-desc">Verifier, BLAKE3 canon, O(V+E) fold & DCE.</div>
+      </div>
+      <div class="stage-node st-partial" onclick="quickSearch('BREECH')">
+        <div class="stage-name">BREECH <span class="pill pill-amber">Basic</span></div>
+        <div class="stage-desc">VCode lowering. Full pattern & LEA folding in Slice 3.</div>
+      </div>
+      <div class="stage-node st-next" onclick="quickSearch('MAGNETO')">
+        <div class="stage-name">MAGNETO <span class="pill pill-purple">Slice 2</span></div>
+        <div class="stage-desc">AVX2 liveness, linear scan, O(M) Windmill cycle breaker.</div>
+      </div>
+      <div class="stage-node st-live" onclick="quickSearch('RECOIL')">
+        <div class="stage-name">RECOIL <span class="pill pill-green">Active</span></div>
+        <div class="stage-desc">SysV AMD64 working; Win64 shadow-space parity next.</div>
+      </div>
+      <div class="stage-node st-partial" onclick="quickSearch('MUZZLE')">
+        <div class="stage-name">MUZZLE <span class="pill pill-amber">ASM .s</span></div>
+        <div class="stage-desc">Emits x86-64 text. Raw ELF/COFF .o closes Slice 1.</div>
+      </div>
+      <div class="stage-node" onclick="quickSearch('FUSE')">
+        <div class="stage-name">FUSE <span class="pill pill-dim">Slice 4</span></div>
+        <div class="stage-desc">Native ELF64/PE32+ linker. Zero external toolchain.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VISUAL BENCHMARK BARS -->
+  <section class="bench-grid">
+    <div class="panel bench-card">
+      <div class="bench-title">
+        <span>Runtime Speed</span>
+        <span class="pill pill-purple">MAGNETO Target</span>
+      </div>
+      <div class="bench-sub">fib(32) + Collatz 1..1M (lower is faster)</div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">RAILGUN (no regalloc)</span><span class="val">1.90 s</span></div>
+        <div class="bar-track"><div class="bar-fill bf-purple" style="width:100%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">Clang -O0</span><span class="val">1.20 s</span></div>
+        <div class="bar-track"><div class="bar-fill bf-amber" style="width:63%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">Clang -O2</span><span class="val">0.95 s</span></div>
+        <div class="bar-track"><div class="bar-fill bf-green" style="width:50%"></div></div>
+      </div>
+    </div>
+
+    <div class="panel bench-card">
+      <div class="bench-title">
+        <span>Compile: RAILGUN (15k IR)</span>
+        <span class="pill pill-amber">Unbox Ints</span>
+      </div>
+      <div class="bench-sub">Backend time vs Clang (lower is faster)</div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">Clang -O2</span><span class="val">0.83 s</span></div>
+        <div class="bar-track"><div class="bar-fill bf-cyan" style="width:100%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">RAILGUN (PR #452)</span><span class="val">0.58 s</span></div>
+        <div class="bar-track"><div class="bar-fill bf-purple" style="width:70%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">Clang -O0</span><span class="val">0.10 s</span></div>
+        <div class="bar-track"><div class="bar-fill bf-green" style="width:12%"></div></div>
+      </div>
+    </div>
+
+    <div class="panel bench-card">
+      <div class="bench-title">
+        <span>Compile: V4 Self-Host (677k IR)</span>
+        <span class="pill pill-amber">word Runtime</span>
+      </div>
+      <div class="bench-sub">Full compiler backend lowering (lower is faster)</div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">RAILGUN + sys as</span><span class="val">28.0s + 5.4s</span></div>
+        <div class="bar-track"><div class="bar-fill bf-purple" style="width:100%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">Clang -O0</span><span class="val">5.8 s</span></div>
+        <div class="bar-track"><div class="bar-fill bf-green" style="width:17%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">V4 Frontend (Overdrive)</span><span class="val">~16 min</span></div>
+        <div class="bar-track"><div class="bar-fill bf-red" style="width:100%"></div></div>
+      </div>
+    </div>
+
+    <div class="panel bench-card">
+      <div class="bench-title">
+        <span>Correctness & Bootstrap</span>
+        <span class="pill pill-green">GREEN IN CI</span>
+      </div>
+      <div class="bench-sub">Verified PR #452 differential gates</div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">V4 Examples vs LLVM</span><span class="val">75 / 75 (100%)</span></div>
+        <div class="bar-track"><div class="bar-fill bf-green" style="width:100%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">V3.5 Comparable Suite</span><span class="val">39 / 39 (100%)</span></div>
+        <div class="bar-track"><div class="bar-fill bf-green" style="width:100%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span class="lbl">Fixed-Point Bootstrap</span><span class="val">BYTE-IDENTICAL</span></div>
+        <div class="bar-track"><div class="bar-fill bf-green" style="width:100%"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FILTER & ACTION BAR -->
+  <div class="panel controls">
+    <div class="filter-group" id="filterBtns">
+      <button class="btn active" data-filter="all">All Tracks</button>
+      <button class="btn" data-filter="open">Remaining Only</button>
+      <button class="btn" data-filter="done">Completed</button>
+      <button class="btn" data-filter="hotfix">Pre-Slice 2 Hotfixes</button>
+      <button class="btn" data-filter="core">Core Slices (0–5)</button>
+      <button class="btn" data-filter="advanced">Advanced (6–12)</button>
+      <button class="btn" data-filter="frontend">Overdrive V4</button>
+    </div>
+    <div class="right-controls">
+      <input type="text" id="searchInput" class="search-box" placeholder="Filter (MAGNETO, MUZZLE...)" />
+      <button class="btn" onclick="toggleAll(false)">Expand All</button>
+      <button class="btn" onclick="toggleAll(true)">Collapse All</button>
+      <button class="btn" onclick="copyMarkdown()">Copy Status</button>
+      <button class="btn" onclick="resetDefaults()">Reset</button>
+    </div>
+  </div>
+
+  <!-- SLICES CONTAINER -->
+  <main class="slices-stack" id="slicesContainer"></main>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const STORAGE_KEY = "railgun_v4_checklist_state_v1";
+
+const ROADMAP = [
+  {
+    id: "hotfix",
+    tag: "HOTFIX",
+    tagClass: "tag-hotfix",
+    track: "hotfix",
+    title: "Immediate Pre-Slice 2 High-ROI Wins",
+    exitGate: "RAILGUN compiles its own 15k module faster than Clang -O0 (< 0.10 s) and V1 naming leaks are purged.",
+    groups: [
+      {
+        label: "Fast Compound Speedups & Hygiene",
+        tasks: [
+          { id: "hf-unbox", done: false, title: "Unbox integers directly instead of routing through V4 word handles", detail: "Profiling proved V4 word lookups/clones dominate compile time (0.58 s -> target < 0.10 s)." },
+          { id: "hf-v1name", done: true, title: "Purge V1 naming drift (replace SABOT with APFSDS / MAGNETO)", detail: "Align all code, comments, flags, and benchmark readouts with Master Bible v4 canon." },
+          { id: "hf-mathbug", done: true, title: "File std/math.fk UTF-8 module end-offset issue (3958 bytes vs 3956 scalars)", detail: "Tracks scalar-vs-byte discrepancy between V3.5-built and V4-built compilers." },
+          { id: "hf-clangir", done: true, title: "Finish V3.5 Clang -O0 C-IR self-compile torture test", detail: "Complete label comments, byval structs, typed pointers, metadata skips; verify byte-for-byte self-compile." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "slice-0-1",
+    tag: "SLICE 0 + 1",
+    tagClass: "",
+    track: "core",
+    title: "SLAMFIRE (--fast) Native Execution & Zero-Assembler Bootstrap",
+    exitGate: "freak build --backend=railgun --fast compiles 75/75 examples & self-hosts to byte-identical .o files with zero LLVM and zero external assembler.",
+    groups: [
+      {
+        label: "Already Shipped in PR #452",
+        tasks: [
+          { id: "s1-loc", done: true, title: "Native FREAK V4 backend (~2,500 LOC, 0 V4 compilation errors)", detail: "Full calls, control flow, structs, locals, globals, unicode strings, narrow ints, linkage, reserved names (double)." },
+          { id: "s1-75", done: true, title: "75 / 75 V4 examples match LLVM byte-for-byte", detail: "Zero LLVM runs after V4 codegen; 66 matched on first try, 4 small fixes sealed the remaining 9." },
+          { id: "s1-v35", done: true, title: "39 / 39 comparable V3.5 tests match Clang build", detail: "V3.5 compiler module (296k lines) assembles and links cleanly through RAILGUN." },
+          { id: "s1-fp", done: true, title: "Byte-for-byte fixed-point RAILGUN self-host (< 1 s)", detail: "Compiles its own ~45k lines of x86-64 asm identically across bootstrap stages." },
+          { id: "s1-v4self", done: true, title: "Full 677k-line V4 compiler self-host matches Clang V4 on 75/75", detail: "Compiles in 28 s (+5.4 s asm); resulting binary runs 75 examples in 194 s vs Clang's 186 s (~5% diff)." },
+          { id: "s1-ci", done: true, title: "CI gate ('V4 LLVM bridge': fixed point + 75/75) green", detail: "Automated regression protection active on PR #452." }
+        ]
+      },
+      {
+        label: "Remaining to Formally Seal Slices 0 + 1",
+        tasks: [
+          { id: "s1-rgir", done: false, title: "Direct flat u32-handle rgir arena handoff (kill LLVM text parsing)", detail: "Emit Module/Func/Block/Inst/Type/Const arenas directly from V4; keep LLVM text importer behind test flag." },
+          { id: "s1-muzzle-enc", done: false, title: "MUZZLE raw x86-64 binary instruction encoder", detail: "Exact REX/ModRM/SIB/disp/imm encoding, branch relaxation, and RIP-relative relocations verified against objdump." },
+          { id: "s1-muzzle-obj", done: false, title: "MUZZLE native ELF64 (Linux) & COFF (Windows) .o writer", detail: "Emit .text/.rodata/.data/.symtab/.rela.text directly and delete system assembler (as) shell-out." },
+          { id: "s1-recoil-abi", done: false, title: "RECOIL full dual-ABI parity (SysV AMD64 + Win64)", detail: "Verify 16-byte stack alignment, Win64 32-byte shadow space, callee-saved XMM6-15, and chkstk (> 4 KB frames)." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "slice-2",
+    tag: "SLICE 2",
+    tagClass: "",
+    track: "core",
+    title: "CONDENSER Hygiene & MAGNETO Register Allocation",
+    exitGate: "fib(32) + Collatz 1..1M drops from 1.90 s to < 1.10 s (beating Clang -O0's 1.20 s) while keeping 75/75 & fixed-point green.",
+    groups: [
+      {
+        label: "CONDENSER (Pre-Lowering IR Pass)",
+        tasks: [
+          { id: "s2-verify", done: false, title: "rgir structural verifier", detail: "Validate SSA dominance, operand types, block terminators, and u32 handle bounds." },
+          { id: "s2-blake3", done: false, title: "Deterministic BLAKE3 canonicalization & per-function hashing", detail: "Canonicalize IR graphs to produce stable digests for incremental builds & MAGAZINE." },
+          { id: "s2-fold", done: false, title: "Strict O(V + E) constant folding, algebraic identities & DCE", detail: "Fold constants, x+0 / x*1 / x^x identities, constant branches, and prune unreachable blocks." }
+        ]
+      },
+      {
+        label: "MAGNETO (Register Allocation Engine)",
+        tasks: [
+          { id: "s2-live", done: false, title: "Bitset liveness analysis (with AVX2 vectorized union/diff hot path)", detail: "Compute live-in/live-out sets and call-clobber interference across basic blocks." },
+          { id: "s2-lscan", done: false, title: "Linear scan allocator over x86-64 GPRs & XMM registers", detail: "Loop-depth weighted spill heuristics + caller/callee-saved split points." },
+          { id: "s2-windmill", done: false, title: "Strict O(M) Rideau–Serpette–Leroy Windmill cycle breaker", detail: "Resolve parallel moves with explicit mixed-stack edge safety (reg cycles, stack cycles, mixed reg<->stack chains)." },
+          { id: "s2-wmtest", done: false, title: "1,000+ randomized parallel-move symbolic stress tests", detail: "Prove zero clobbered live registers or stack slots across edge-case move graphs." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "slice-3",
+    tag: "SLICE 3",
+    tagClass: "",
+    track: "core",
+    title: "BREECH Instruction Selection & APFSDS (--release) Optimizer",
+    exitGate: "fib(32) + Collatz 1..1M matches or beats Clang -O2 (<= 0.95 s) and RAILGUN-built V4 beats Clang -O0 V4 (< 186 s).",
+    groups: [
+      {
+        label: "BREECH Lowering & APFSDS Passes",
+        tasks: [
+          { id: "s3-addr", done: false, title: "x86-64 addressing mode folding & LEA arithmetic fusion", detail: "Fold [base + index*scale + disp], power-of-2 shifts, magic-multiplier constant division, and cmov/setcc." },
+          { id: "s3-mem2reg", done: false, title: "mem2reg stack-slot SSA promotion + GVN / CSE", detail: "Promote addressable stack locals to virtual registers and eliminate redundant computations." },
+          { id: "s3-licm", done: false, title: "Loop-Invariant Code Motion (LICM), inlining & TCO", detail: "Hoist invariant loop expressions, cost-model inline small hot functions, optimize tail calls." },
+          { id: "s3-avx2", done: false, title: "AVX2 loop vectorization for contiguous numeric kernels", detail: "Auto-vectorize hot reduction and elementwise loops." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "slice-4",
+    tag: "SLICE 4",
+    tagClass: "",
+    track: "core",
+    title: "FUSE Native Linker (Zero External Toolchain)",
+    exitGate: "Compile, link, and execute standalone Linux ELF64 and Windows PE32+ binaries with zero LLVM, zero as, zero ld/lld.",
+    groups: [
+      {
+        label: "Executable Emitters & Relocation Resolver",
+        tasks: [
+          { id: "s4-elf", done: false, title: "ELF64 executable emitter (Linux)", detail: "Program headers (PT_LOAD/PT_INTERP/PT_DYNAMIC), PLT/GOT dynamic libc stubs, _start entry." },
+          { id: "s4-pe", done: false, title: "PE32+ executable emitter (Windows)", detail: "DOS/PE headers, Import Address Table (IAT) for kernel32/CRT, base relocations." },
+          { id: "s4-gc", done: false, title: "Multi-object / archive (.a/.lib) resolution & dead-section GC", detail: "Resolve R_X86_64_* / IMAGE_REL_AMD64_* relocations and strip unreferenced sections." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "slice-5",
+    tag: "SLICE 5",
+    tagClass: "",
+    track: "core",
+    title: "RANGE Verification, Fuzzing & CI Fortress",
+    exitGate: "Automated differential fuzzer + deterministic BLAKE3 build reproducibility + CI perf regression guards active.",
+    groups: [
+      {
+        label: "Automated Torture & Reproducibility",
+        tasks: [
+          { id: "s5-fuzz", done: false, title: "Differential random rgir / FREAK program fuzzer (RAILGUN vs LLVM)", detail: "Continuously execute random valid programs and assert identical stdout + exit codes." },
+          { id: "s5-det", done: false, title: "Deterministic BLAKE3 binary hash reproducibility checker", detail: "Verify identical output hashes across different timestamps, paths, and runners." },
+          { id: "s5-perf", done: false, title: "CI benchmark regression tracker (compile + runtime budgets)", detail: "Flag regressions automatically on PRs." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "slice-6-7",
+    tag: "SLICE 6 & 7",
+    tagClass: "",
+    track: "advanced",
+    title: "HESH Hardened/Size Tier & HEAT-FS / SALVO GPU Offload",
+    exitGate: "HESH beats APFSDS binary size with hardening on; --heat-fs SPIR-V compute kernels pass spirv-val and match CPU bit-for-bit.",
+    groups: [
+      {
+        label: "Slice 6 — HESH Tier",
+        tasks: [
+          { id: "s6-size", done: false, title: "Compact instruction encoding & cold-block outlining", detail: "Prefer imm8 sign-extended forms and smallest valid x86-64 encodings." },
+          { id: "s6-sec", done: false, title: "Stack canaries, bounds checks, CET endbr64 & forward-edge CFI", detail: "Security hardening toggles verified by fault-injection tests." }
+        ]
+      },
+      {
+        label: "Slice 7 — HEAT-FS & SALVO (MUZZLE SPIR-V)",
+        tasks: [
+          { id: "s7-spirv", done: false, title: "MUZZLE SPIR-V binary emitter (OpCapability Shader + structured CFG)", detail: "Validate emitted compute shaders with spirv-val." },
+          { id: "s7-salvo", done: false, title: "SALVO Vulkan compute dispatch & host/device buffer staging", detail: "End-to-end GPU matrix/vector kernel matching CPU reference output." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "slice-8-11",
+    tag: "SLICE 8–11",
+    tagClass: "",
+    track: "advanced",
+    title: "RADAR, MAGAZINE, AUTOLOADER & BORESIGHT",
+    exitGate: "All four flagship v4 super-subsystems pass their standalone quantitative benchmarks.",
+    groups: [
+      {
+        label: "Advanced Flagship Subsystems",
+        tasks: [
+          { id: "s8-radar", done: false, title: "Slice 8 — RADAR OoO CPU pipeline simulator & scheduler", detail: "Zen 3/4/5 & Intel port/latency models + --radar-report bottleneck profiler." },
+          { id: "s9-mag", done: false, title: "Slice 9 — MAGAZINE BLAKE3 P2P build cache swarm", detail: "Function-level incremental cache (< 500 ms warm rebuild) + LAN/Tailscale P2P chunk pull." },
+          { id: "s10-auto", done: false, title: "Slice 10 — AUTOLOADER live hot-patching (< 50 ms swap)", detail: "Patchable prologues, atomic trampoline swap, and struct ABI compatibility check." },
+          { id: "s11-bore", done: false, title: "Slice 11 — BORESIGHT binary-to-rgir cross-language LTO lifter", detail: "Lift C/C++/Rust .o leaf functions into rgir SSA and inline across language boundaries." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "slice-12",
+    tag: "SLICE 12",
+    tagClass: "",
+    track: "advanced",
+    title: "Full 25-Ordnance Matrix & Standalone Repo Graduation",
+    exitGate: "All 25 ordnance modes composition-tested, rgir v1.0 ABI frozen, and compiler/railgun extracted to FREAK-lang-dev/railgun.",
+    groups: [
+      {
+        label: "Final Doctrine & Extraction",
+        tasks: [
+          { id: "s12-25", done: false, title: "Implement & conflict-matrix test all 25 composable ordnance modes", detail: "TP, ILLUM, ATGM, CANISTER, APCBC, SMOKE, W48, FLAK, RODS-FROM-GOD, SALVO, etc." },
+          { id: "s12-abi", done: false, title: "Freeze versioned rgir v1.0 binary spec + C/FREAK FFI header", detail: "Enable external languages to target RAILGUN as an LLVM replacement." },
+          { id: "s12-split", done: false, title: "git subtree split into standalone FREAK-lang-dev/railgun repo", detail: "Preserves full commit history cleanly once ABI stabilizes." }
+        ]
+      }
+    ]
+  },
+  {
+    id: "overdrive-v4",
+    tag: "OVERDRIVE V4",
+    tagClass: "tag-frontend",
+    track: "frontend",
+    title: "Parallel Frontend Track — Murder V4's Quadratic Bottlenecks",
+    exitGate: "V4 compiles RAILGUN (2,500 LOC) in < 0.5 s (from 9.1–23.5 s) and self-compiles in < 10 s (from ~16 min), unlocking CI gating.",
+    groups: [
+      {
+        label: "Antigravity Full-Autopsy & Optimization Sweep",
+        tasks: [
+          { id: "ov-autopsy", done: false, title: "Full V4 frontend call-graph autopsy & quadratic hotspot ranking", detail: "Profile V4 on RAILGUN (2,500 LOC) and V4 itself (677k IR) before touching code." },
+          { id: "ov-bytes", done: false, title: "Replace UTF-8 scalar scans with raw byte offsets + ASCII fast paths", detail: "Eliminates O(N^2) lexer/parser/IR string walks and resolves std/math.fk offset mismatch." },
+          { id: "ov-clones", done: false, title: "Eliminate word/array clones & O(N^2) symbol/type lookups", detail: "Intern strings/identifiers and switch linear table scans to flat indices / hash maps." }
+        ]
+      }
+    ]
+  }
+];
+
+let state = {};
+let activeFilter = "all";
+let searchQuery = "";
+let collapsedSet = new Set(["slice-6-7", "slice-8-11", "slice-12"]);
+
+function loadState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    state = saved;
+  } catch { state = {}; }
+  ROADMAP.forEach(s => s.groups.forEach(g => g.tasks.forEach(t => {
+    if (typeof state[t.id] !== "boolean") state[t.id] = t.done;
+  })));
+}
+
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+function updateHeroStats() {
+  let total = 0, done = 0;
+  ROADMAP.forEach(s => s.groups.forEach(g => g.tasks.forEach(t => {
+    total++;
+    if (state[t.id]) done++;
+  })));
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  document.getElementById("totalPct").textContent = pct + "%";
+  document.getElementById("totalCnt").textContent = `${done} / ${total} tasks`;
+  const circ = 201.06;
+  document.getElementById("ringFg").style.strokeDashoffset = (circ - (circ * pct) / 100).toFixed(2);
+}
+
+function matchesSearch(slice, task) {
+  if (!searchQuery) return true;
+  const q = searchQuery.toLowerCase();
+  return (
+    slice.title.toLowerCase().includes(q) ||
+    slice.tag.toLowerCase().includes(q) ||
+    task.title.toLowerCase().includes(q) ||
+    task.detail.toLowerCase().includes(q)
+  );
+}
+
+function matchesFilter(slice, task) {
+  const isDone = !!state[task.id];
+  if (activeFilter === "open" && isDone) return false;
+  if (activeFilter === "done" && !isDone) return false;
+  if (["hotfix", "core", "advanced", "frontend"].includes(activeFilter) && slice.track !== activeFilter) return false;
+  return true;
+}
+
+function render() {
+  const container = document.getElementById("slicesContainer");
+  container.innerHTML = "";
+
+  ROADMAP.forEach(slice => {
+    let sliceTotal = 0, sliceDone = 0;
+    const visibleGroups = [];
+
+    slice.groups.forEach(g => {
+      const visibleTasks = [];
+      g.tasks.forEach(t => {
+        sliceTotal++;
+        if (state[t.id]) sliceDone++;
+        if (matchesFilter(slice, t) && matchesSearch(slice, t)) {
+          visibleTasks.push(t);
+        }
+      });
+      if (visibleTasks.length) visibleGroups.push({ label: g.label, tasks: visibleTasks });
+    });
+
+    if (!visibleGroups.length) return;
+
+    const pct = sliceTotal ? Math.round((sliceDone / sliceTotal) * 100) : 0;
+    const isAllDone = sliceTotal > 0 && sliceDone === sliceTotal;
+    const isCollapsed = collapsedSet.has(slice.id) && !searchQuery;
+
+    const card = document.createElement("section");
+    card.className = `panel slice-card ${isAllDone ? "all-done" : ""} ${isCollapsed ? "collapsed" : ""}`;
+
+    card.innerHTML = `
+      <div class="slice-header" data-slice="${slice.id}">
+        <div class="slice-title-wrap">
+          <span class="slice-tag ${slice.tagClass}">${slice.tag}</span>
+          <span class="slice-title">${slice.title}</span>
+        </div>
+        <div class="slice-right">
+          <div class="mini-bar"><div class="mini-bar-fill" style="width:${pct}%"></div></div>
+          <span class="slice-count">${sliceDone}/${sliceTotal}</span>
+          <span class="chevron">▾</span>
+        </div>
+      </div>
+      <div class="slice-body">
+        ${visibleGroups.map(g => `
+          <div class="subhead">${g.label}</div>
+          <ul class="task-list">
+            ${g.tasks.map(t => {
+              const checked = !!state[t.id];
+              return `
+                <li class="task-item ${checked ? "done" : ""}" data-task="${t.id}">
+                  <input type="checkbox" ${checked ? "checked" : ""} aria-label="${t.title}" />
+                  <div class="task-content">
+                    <div class="task-title">${t.title}</div>
+                    <div class="task-detail">${t.detail}</div>
+                  </div>
+                </li>
+              `;
+            }).join("")}
+          </ul>
+        `).join("")}
+        <div class="exit-gate"><strong>EXIT GATE</strong>${slice.exitGate}</div>
+      </div>
+    `;
+
+    card.querySelector(".slice-header").addEventListener("click", () => {
+      if (collapsedSet.has(slice.id)) collapsedSet.delete(slice.id);
+      else collapsedSet.add(slice.id);
+      render();
+    });
+
+    card.querySelectorAll(".task-item").forEach(li => {
+      li.addEventListener("click", (e) => {
+        const id = li.getAttribute("data-task");
+        state[id] = !state[id];
+        saveState();
+        updateHeroStats();
+        render();
+      });
+    });
+
+    container.appendChild(card);
+  });
+
+  updateHeroStats();
+}
+
+function quickSearch(term) {
+  const input = document.getElementById("searchInput");
+  if (searchQuery.toLowerCase() === term.toLowerCase()) {
+    searchQuery = "";
+    input.value = "";
+  } else {
+    searchQuery = term;
+    input.value = term;
+  }
+  render();
+}
+
+function toggleAll(collapse) {
+  if (collapse) ROADMAP.forEach(s => collapsedSet.add(s.id));
+  else collapsedSet.clear();
+  render();
+}
+
+function resetDefaults() {
+  localStorage.removeItem(STORAGE_KEY);
+  state = {};
+  loadState();
+  render();
+  showToast("Reset to PR #452 baseline");
+}
+
+function copyMarkdown() {
+  let md = "# RAILGUN v4 Checklist Status\n\n";
+  ROADMAP.forEach(s => {
+    md += `## ${s.tag} — ${s.title}\n`;
+    s.groups.forEach(g => {
+      g.tasks.forEach(t => {
+        md += `- [${state[t.id] ? "x" : " "}] ${t.title}\n`;
+      });
+    });
+    md += "\n";
+  });
+  navigator.clipboard.writeText(md).then(
+    () => showToast("Copied checklist Markdown to clipboard"),
+    () => showToast("Clipboard blocked — copy manually")
+  );
+}
+
+document.getElementById("filterBtns").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-filter]");
+  if (!btn) return;
+  document.querySelectorAll("#filterBtns .btn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  activeFilter = btn.getAttribute("data-filter");
+  render();
+});
+
+document.getElementById("searchInput").addEventListener("input", (e) => {
+  searchQuery = e.target.value.trim();
+  render();
+});
+
+loadState();
+render();
+</script>
+</body>
+</html>
