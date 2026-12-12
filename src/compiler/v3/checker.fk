@@ -1964,6 +1964,43 @@ task tc_expr_type(expr_id: int) -> word {
     give back computed
 }
 
+-- True when evaluating expression `id` cannot run user code: int/bool
+-- literals and bindings, built-in int/bool operators on such operands, and
+-- reads of int/bool list elements through a binding. Nothing in it can
+-- rebind or release a list, so the emitters may index a list binding
+-- without first taking a reference to it (list access hot path).
+task tc_expr_is_plain_scalar(id: word) -> bool {
+    pilot i = word_to_int(id)
+    if i < 0 { give back false }
+    pilot kind: word = array_get(ast_expr_kinds, i)
+    if kind == EXPR_INT or kind == EXPR_BOOL { give back true }
+    pilot t = tc_expr_type(i)
+    if t != "int" and t != "bool" { give back false }
+    if kind == EXPR_IDENT { give back true }
+    if kind == EXPR_UNARYOP { give back tc_expr_is_plain_scalar(array_get(ast_expr_lefts, i)) }
+    if kind == EXPR_BINOP {
+        pilot l: word = array_get(ast_expr_lefts, i)
+        pilot r: word = array_get(ast_expr_rights, i)
+        pilot lt = tc_expr_type(word_to_int(l))
+        pilot rt = tc_expr_type(word_to_int(r))
+        if (lt != "int" and lt != "bool") or (rt != "int" and rt != "bool") { give back false }
+        give back tc_expr_is_plain_scalar(l) and tc_expr_is_plain_scalar(r)
+    }
+    if kind == EXPR_INDEX { give back tc_index_is_plain(array_get(ast_expr_lefts, i), array_get(ast_expr_rights, i)) }
+    give back false
+}
+
+-- `receiver[index]` where the receiver is a list binding and the index is
+-- plain (tc_expr_is_plain_scalar): the binding keeps the list alive for the
+-- whole access, so no extra reference is needed around it.
+task tc_index_is_plain(receiver: word, index: word) -> bool {
+    pilot r = word_to_int(receiver)
+    if r < 0 { give back false }
+    if array_get(ast_expr_kinds, r) != EXPR_IDENT { give back false }
+    if not tc_is_list(tc_expr_type(r)) { give back false }
+    give back tc_expr_is_plain_scalar(index)
+}
+
 task tc_expr_type_compute(expr_id: int) -> word {
     if expr_id < 0 { give back "" }
     pilot kind: word = array_get(ast_expr_kinds, expr_id)
