@@ -312,6 +312,10 @@ task cli_prepare_source(src_file: word, target: word) -> word {
 }
 
 task cli_transpile(src_file: word, source: word, target: word) -> word {
+    give back cli_transpile_for_build(src_file, source, target, "")
+}
+
+task cli_transpile_for_build(src_file: word, source: word, target: word, hash_driver: word) -> word {
     -- Returns the output file path (.c or .ll), or "" on error.
     -- An output from an older invocation is not evidence that this invocation
     -- succeeded. Remove the selected backend artifact before any frontend work.
@@ -369,6 +373,7 @@ task cli_transpile(src_file: word, source: word, target: word) -> word {
         give back ""
     }
 
+    if hash_driver != "" { cli_runtime_cache_start_hash(hash_driver) }
     pilot emit_label = "Emit C"
     if target == "llvm" { emit_label = "Emit LLVM IR" }
     pilot emit_lap = cli_view_step_begin(emit_label, true)
@@ -2376,7 +2381,8 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     if not cli_invalidate_backend_output(src_file, target) { give back "" }
     if not cli_invalidate_build_outputs(src_file) { give back "" }
     -- No Clang means no native binary. Say so before parsing anything.
-    if cli_clang_preflight() == "" {
+    pilot hash_driver = cli_clang_preflight()
+    if hash_driver == "" {
         cli_build_report_failure(owns_clock)
         give back ""
     }
@@ -2444,8 +2450,10 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     ffi_target_os = cli_ffi_target_os(cross)
     ffi_target_arch = cli_ffi_target_arch(cross)
     cli_ib_prepare(src_file, target, opt, lto, cross)
-    pilot transpiled: word = cli_transpile(src_file, source, target)
+    if not owns_clock or cross != "" { hash_driver = "" }
+    pilot transpiled: word = cli_transpile_for_build(src_file, source, target, hash_driver)
     if transpiled == "" {
+        cli_runtime_cache_cancel_hash()
         cli_project_binding_release()
         cli_build_report_failure(owns_clock)
         give back ""
@@ -2453,6 +2461,7 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
 
     pilot native_lap = cli_view_step_begin("Native binary", false)
     pilot binary: word = cli_build_binary(transpiled, src_file, target, opt, lto, cross)
+    cli_runtime_cache_cancel_hash()
     if binary == "" {
         cli_view_step_fail(native_lap, "Native binary")
         cli_build_report_failure(owns_clock)

@@ -65,9 +65,18 @@ replace('build.fk','''    pilot binary: word = cli_build_binary(transpiled, src_
 # Current main requires the legacy Clang preflight at both entry points.
 # Only the separately selected/admitted ELF route uses qualified embedded
 # toolchain and pack evidence instead. Preserve ordinary build/run/doctor.
-if "task cli_clang_preflight() -> word {" in (src/"build.fk").read_text():
-    replace("build.fk", '    if cli_clang_preflight() == "" {\n',
-            '    if not cli_elf2 and cli_clang_preflight() == "" {\n')
+build_source = (src / "build.fk").read_text()
+if "task cli_clang_preflight() -> word {" in build_source:
+    if "pilot hash_driver = cli_clang_preflight()" in build_source:
+        # Keep the driver empty on the embedded route so code generation
+        # cannot start a speculative Clang library hash either.
+        replace("build.fk", '    pilot hash_driver = cli_clang_preflight()\n    if hash_driver == "" {\n',
+                '    pilot hash_driver = ""\n'
+                '    if not cli_elf2 { hash_driver = cli_clang_preflight() }\n'
+                '    if not cli_elf2 and hash_driver == "" {\n')
+    else:
+        replace("build.fk", '    if cli_clang_preflight() == "" {\n',
+                '    if not cli_elf2 and cli_clang_preflight() == "" {\n')
     replace("run.fk", '    if cli_clang_preflight() == "" { give back 1 }\n',
             '    if not cli_elf2 and cli_clang_preflight() == "" { give back 1 }\n')
 replace('run.fk','''    -- Every decision admits live inputs again, including locked/frozen modes.

@@ -23,13 +23,19 @@ CACHE_TASKS = (
     "cli_runtime_cache_stamp_settled_at",
     "cli_runtime_cache_memo_put", "cli_runtime_cache_hash_file",
     "cli_runtime_cache_hash_file_fresh", "cli_runtime_cache_support_pin",
-    "cli_runtime_cache_hash_batch_pins", "cli_runtime_cache_linux_batch",
+    "cli_runtime_cache_hash_batch_pins", "cli_runtime_cache_parse_batch",
+    "cli_runtime_cache_batch_paths", "cli_runtime_cache_batch_command",
+    "cli_runtime_cache_batch_key", "cli_runtime_cache_hash_in_time", "cli_runtime_cache_cancel_hash",
+    "cli_runtime_cache_start_hash", "cli_runtime_cache_linux_batch",
     "cli_runtime_cache_linux_paths", "cli_runtime_cache_linux_support",
     "cli_runtime_cache_macos_support",
     "cli_runtime_cache_tool_identity", "cli_runtime_cache_trace_cc1",
     "cli_runtime_cache_prepare",
 )
 BOUNDARIES = {
+    "process::command_spawn(": "control_command_spawn(",
+    "process::command_poll(": "control_command_poll(",
+    "process::platform_name(": "control_platform_name(",
     "process::command_new(": "control_command_new(",
     "process::command_arg(": "control_command_arg(",
     "process::command_exit_code(": "control_command_exit_code(",
@@ -68,6 +74,14 @@ CONTROL_STUBS = r'''
 pilot CLI_RUNTIME_CACHE_SCHEMA = "freak-runtime-object-v1"
 pilot CLI_RUNTIME_CACHE_META_LIMIT = 1048576
 pilot CLI_RUNTIME_CACHE_HASH_BATCH_LIMIT = 65536
+pilot CLI_RUNTIME_CACHE_HASH_TIMEOUT_MS = 10000
+pilot CLI_RUNTIME_CACHE_HASH_STDERR_LIMIT = 65536
+pilot mut cli_pending_hash_command = 0
+pilot mut cli_pending_hash_key = ""
+pilot mut cli_pending_hash_start_ns = 0
+pilot mut control_stamp = ""
+pilot mut control_polls = 0
+pilot mut control_releases = 0
 pilot FREAK_V3_ABI = "control-abi"
 pilot FREAK_V3_RUNTIME_API = "control-api"
 pilot CLI_VERSION = "control-cli"
@@ -107,7 +121,13 @@ task require(value: bool, label: word) -> void {
 task cli_is_windows() -> bool { give back control_windows }
 -- The control paths are not real files: no stamp, so the in-process digest
 -- memo never stands in for bytes and every pass hashes afresh.
-task cli_runtime_cache_stamp(path: word) -> word { give back "" }
+task cli_runtime_cache_stamp(path: word) -> word { give back control_stamp }
+task control_platform_name() -> word { give back "linux" }
+task control_command_spawn(command: int, timeout: int, stdout_limit: int, stderr_limit: int) -> int {
+    require(timeout == 10000 and stdout_limit == 65536 and stderr_limit == 65536, "early batch bounds")
+    give back 1
+}
+task control_command_poll(command: int) -> int { control_polls += 1 give back 2 }
 task cli_run_tools_note(path: word) -> void {}
 -- Nothing is read in process; the controlled hash utilities do the work.
 task cli_run_file_sha256_in_process(path: word) -> word { give back "" }
@@ -197,7 +217,7 @@ task control_command_stdout_bytes(command: int) -> ByteBuffer {
     output.seek(0)
     give back output
 }
-task control_command_release(command: int) -> void {}
+task control_command_release(command: int) -> void { control_releases += 1 }
 task control_batch_parser(first_path: word, second_path: word) -> void {
     pilot paths = array_new()
     array_push(paths, first_path)
@@ -235,7 +255,9 @@ task control_batch_parser(first_path: word, second_path: word) -> void {
     control_write_record(extra, second_path, second_digest)
     extra.write_byte(0)
     extra.seek(0)
+    array_set(stamps, 0, "1:1:1")
     require(cli_runtime_cache_hash_batch_pins(extra, paths, stamps) == "", "extra records refused")
+    require(cli_runtime_cache_memo_get(first_path, "1:1:1") == "", "invalid suffix published a digest")
     extra.release()
     array_release(stamps)
     array_release(paths)
@@ -417,6 +439,45 @@ task main() -> int {
     require(control_lookup_count == 0 and control_windows_hash_count == 1, "Windows retains native SHA utility path")
     require(array_len(control_hash_paths) == 0, "no POSIX utility hashing on Windows")
 
+    control_windows = false
+    control_generation = 0
+    control_sha_mode = 0
+    reset_pass()
+    cli_runtime_cache_start_hash("clang")
+    require(cli_pending_hash_command == 0, "no early reuse without stable stamps")
+    control_stamp = "1:1:1"
+    pilot logical = array_new()
+    array_push(logical, "/libs/one")
+    array_push(logical, "/libs/two")
+    pilot canonical = array_new()
+    pilot utility = "/cwd/./first path/'sha256sum"
+    cli_runtime_cache_start_hash("clang")
+    require(cli_pending_hash_command != 0, "early batch started")
+    pilot early = cli_runtime_cache_linux_batch(logical, canonical, utility)
+    require(early != "" and control_polls == 1 and cli_pending_hash_command == 0, "matching batch consumed once")
+    array_release(canonical)
+    canonical = array_new()
+    cli_runtime_cache_start_hash("clang")
+    control_stamp = "2:2:2"
+    pilot before = control_batch_calls
+    pilot current = cli_runtime_cache_linux_batch(logical, canonical, utility)
+    require(current == early and control_polls == 1 and control_batch_calls == before + 1, "changed stamp uses live batch")
+    require(cli_pending_hash_command == 0, "discard stale child")
+    array_release(canonical)
+    canonical = array_new()
+    control_stamp = "3:3:3"
+    cli_runtime_cache_start_hash("clang")
+    cli_pending_hash_start_ns -= CLI_RUNTIME_CACHE_HASH_TIMEOUT_MS * 1000000
+    before = control_batch_calls
+    pilot expired = cli_runtime_cache_linux_batch(logical, canonical, utility)
+    require(expired == early and control_polls == 1 and control_batch_calls == before + 1, "expired batch uses live probe")
+    cli_runtime_cache_start_hash("clang")
+    pilot releases = control_releases
+    cli_runtime_cache_cancel_hash()
+    cli_runtime_cache_cancel_hash()
+    require(control_releases == releases + 1, "cancel owns one command")
+    array_release(canonical)
+    array_release(logical)
     array_release(control_hash_paths)
     array_release(control_hash_tools)
     if control_arguments != 0 { array_release(control_arguments) }
