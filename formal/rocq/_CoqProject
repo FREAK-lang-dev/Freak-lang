@@ -1,0 +1,5 @@
+-R theories FreakKernel
+theories/Syntax.v
+theories/Semantics.v
+theories/Typing.v
+theories/Soundness.v
