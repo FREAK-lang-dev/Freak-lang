@@ -6023,6 +6023,7 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "tcp_socket_receive" { give back 290 }
     if kind == "tcp_socket_set_timeout" { give back 291 }
     if kind == "tcp_socket_close" { give back 292 }
+    if kind == "to_upper" { give back 293 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
