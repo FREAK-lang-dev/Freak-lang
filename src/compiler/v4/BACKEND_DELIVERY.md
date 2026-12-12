@@ -401,5 +401,14 @@ with `E_TARGET` when the DLL cannot be loaded. V4 targets
 `x86_64-w64-windows-gnu` there, but the runner's LLVM Clang links
 MSVC-style (no MinGW `__main`), and `freak build` already lets Clang
 override the module's triple; the gate does the same explicitly for both
-routes (`x86_64-pc-windows-msvc`, one data layout). wasm32 (through
-`tests/v4_wasm_parity.py`) is still to come.
+routes (`x86_64-pc-windows-msvc`, one data layout).
+
+wasm32 (2026-12-12): `tests/v4_wasm_parity.py --in-process` compiles every
+wasm module with the text driver (the pinned LLVM, `Oz`, features
+`+sign-ext,+mutable-globals`) instead of `clang -Oz`; wasm-ld links as
+before. It gives the Clang route's exact results: 87 the same, 22 fenced,
+7 skipped, 0 failed, with the same fences and skips, `hello_world.wasm`
+6037 bytes either way; 31 modules differ in size, the largest by 1.2 KB
+smaller (`patterns_native`), all 87 together 4.4 KB smaller. It runs in the
+"V4 LLVM bridge (ubuntu-latest)" job. Clang stays the default wasm route:
+switching `build_v4.py` to the bridge is the wasm lane's call.
