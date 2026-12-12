@@ -20001,6 +20001,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_module_scopes()
     check_v4_native_packages()
     check_v4_native_std()
+    check_v4_native_std_http()
 
 
 # V3 parity blockers in native lowering (tier 3, "V3 parity blockers" rows).
@@ -21656,6 +21657,75 @@ def check_v4_native_std() -> None:
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
             raise RuntimeError(f"V4 std case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
     print(f"V4 native std: programs={len(NATIVE_STD_PROGRAMS)} run=exact rejections={len(NATIVE_STD_REJECTED)}")
+
+
+# std::http through V4 against tests/v3_std_library.py's loopback server.
+# The strict example's stdout was recorded from a V3.5 0.16.0 LLVM build of
+# the same source (port read without V4's result types), never from V4.
+NATIVE_STD_HTTP_EXPECTED = (
+    "chunked 200 [hello, world]\n"
+    "x-test [yes]\n"
+    "utf8 200 [\u65e5\u672c \u00e9]\n"
+    "crlf 202 [line1\r\n\r\nline2]\n"
+    "post 201 [ok]\n"
+    "options 201 [ok]\n"
+    "big 300000\n"
+)
+# Request bytes the server must see from the strict example, in order.
+NATIVE_STD_HTTP_COMMON = b"Host: 127.0.0.1\r\nConnection: close\r\nUser-Agent: FREAK/0.8\r\n"
+NATIVE_STD_HTTP_REQUESTS = (
+    b"GET /chunked HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /chunked-utf8 HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /crlfbody HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"POST /post HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"Content-Type: text/plain\r\nContent-Length: 6\r\n\r\n" + "\u65e5\u672c".encode(),
+    b"OPTIONS /opt HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /big HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+)
+# tests/v35_std_http_client.fk's own check counts (offline, then online),
+# the same numbers tests/v3_std_library.py expects from V3.5.
+NATIVE_STD_HTTP_FIXTURE_CHECKS = (10, 18)
+
+
+def check_v4_native_std_http() -> None:
+    """std::http through V4: a strict example and V3.5's own client fixture, both against a loopback server."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import v3_std_library  # noqa: E402  (the shared loopback server)
+    native = ".exe" if sys.platform == "win32" else ".native"
+    example = RUNTIME_BUILD_ROOT / ("tier4_std_http_native" + native)
+    fixture_source = RUNTIME_BUILD_ROOT / "tier4_std_http_fixture.fk"
+    # V3.5's CLI joins std::http for LLVM builds without a use line.
+    fixture_source.write_text("use std::http\n" + (ROOT / "tests" / "v35_std_http_client.fk").read_text(encoding="utf-8"), encoding="utf-8")
+    fixture = RUNTIME_BUILD_ROOT / ("tier4_std_http_fixture" + native)
+    for source, output, extra in ((V4_ROOT / "examples" / "std_http_native.fk", example, []),
+                                  (fixture_source, fixture, ["--bootstrap-root"])):
+        output.unlink(missing_ok=True)
+        built = run_with_heartbeat([sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output), *extra],
+                                   label=f"V4 build command: {source.name}", timeout_seconds=180, memory_limit_mb=512)
+        if built.returncode != 0 or not output.exists():
+            raise RuntimeError(f"V4 rejected the std::http program {source.name}:\n{built.stdout}{built.stderr}")
+    offline = run_with_heartbeat([str(fixture)], label="V4 std::http fixture offline", timeout_seconds=30, memory_limit_mb=128)
+    summary = f"std http checks {NATIVE_STD_HTTP_FIXTURE_CHECKS[0]} failed 0"
+    if offline.returncode != 0 or summary not in offline.stdout:
+        raise RuntimeError(f"V4 std::http fixture failed offline: exit={offline.returncode} stdout={offline.stdout[-2000:]!r}")
+    server = v3_std_library.LoopbackServer()
+    try:
+        ran = subprocess.run([str(example), str(server.port)], capture_output=True, timeout=60)
+    finally:
+        server.close()
+    stdout = ran.stdout.decode("utf-8", errors="replace")
+    if server.errors or ran.returncode != 0 or stdout != NATIVE_STD_HTTP_EXPECTED:
+        raise RuntimeError(f"V4 std::http example: exit={ran.returncode} stdout={stdout!r} server errors={server.errors}")
+    if tuple(server.requests) != NATIVE_STD_HTTP_REQUESTS:
+        raise RuntimeError(f"V4 std::http example sent other request bytes: {server.requests!r}")
+    server = v3_std_library.LoopbackServer()
+    try:
+        online = subprocess.run([str(fixture), str(server.port)], capture_output=True, timeout=120)
+    finally:
+        server.close()
+    summary = f"std http checks {NATIVE_STD_HTTP_FIXTURE_CHECKS[1]} failed 0".encode()
+    if server.errors or online.returncode != 0 or summary not in online.stdout:
+        raise RuntimeError(f"V4 std::http fixture failed online: exit={online.returncode} stdout={online.stdout[-2000:]!r} server errors={server.errors}")
+    print(f"V4 native std::http: example=exact requests={len(NATIVE_STD_HTTP_REQUESTS)} fixture={sum(NATIVE_STD_HTTP_FIXTURE_CHECKS)} checks")
 
 
 def check_v4_native_dyn() -> None:
