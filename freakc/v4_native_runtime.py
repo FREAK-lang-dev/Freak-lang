@@ -52,8 +52,12 @@ def runtime_file(runtime_root: Path, name: str) -> Path:
 # use std::tls, as V3.5 does (src/cli/build.fk cli_link_tls).
 TLS_SOURCE_NAMES = tuple(name for role, name in RUNTIME_INVENTORY if role == "tls_source")
 # Every std::tls extern is named freak_tls_* (std/tls.fk), so a module that
-# declares one of these symbols is a module that needs the TLS units.
+# declares one of these symbols is a module that needs the TLS units. Only
+# `declare` records count: the marker inside a string constant does not.
 TLS_SYMBOL_MARKER = "@freak_tls_"
 
 def module_needs_tls(module_text: str) -> bool:
-    return TLS_SYMBOL_MARKER in module_text
+    if TLS_SYMBOL_MARKER not in module_text:
+        return False
+    return any(line.startswith("declare ") and TLS_SYMBOL_MARKER in line
+               for line in module_text.splitlines())
