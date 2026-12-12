@@ -19,7 +19,7 @@ while keeping engineering decisions precise.
 | Normative language semantics | `freak-full-bible.md` |
 | Tracked implementation gaps | `freak-conformance-audit.md`, verified against code and executable checks |
 | V4 architecture | `freakc-v4-00-unit-architecture.md` |
-| V4 crate boundaries and protocols | `src/compiler/v4/README.md` |
+| V4 crate boundaries and protocols | `src/compiler/v4/README.md` and `src/compiler/v4/docs/` |
 | Public usage and installation | `README.md` |
 | Distribution and LLVM history | `freak-distribution-llvm-plan.md` |
 | Current COCKPIT implementation | `packages/cockpit/` |

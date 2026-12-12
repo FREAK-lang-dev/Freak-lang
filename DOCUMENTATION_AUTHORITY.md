@@ -10,7 +10,7 @@ drift) — enforced via `CODEOWNERS` team review, not personal fiefdoms.
 |---|---|---|
 | Language semantics (normative) | `freak-full-bible.md` | Maintainers |
 | Bible-vs-implementation status | `freak-conformance-audit.md` + `freakc/auditor.py` | Maintainers |
-| V4 architecture & crate protocols | `src/compiler/v4/README.md` | Maintainers |
+| V4 architecture & crate protocols | `src/compiler/v4/README.md` + `src/compiler/v4/docs/` | Maintainers |
 | V3 architecture & reconstruction | `src/compiler/v3/README.md` | Maintainers |
 | Public usage & installation | `README.md` | Maintainers |
 | Contributing, labels, local gates | `CONTRIBUTING.md`, `.github/labels.yml`, `tools/check_contributor.py` | Maintainers |

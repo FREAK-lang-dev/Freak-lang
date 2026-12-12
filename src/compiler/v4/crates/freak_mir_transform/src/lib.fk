@@ -5,7 +5,7 @@
 --
 -- Analysis MIR (Built MIR plus Meiya's side facts for the same revision)
 -- becomes Runtime MIR here, between Meiya and codegen. The target is the
--- "Runtime MIR contract" in the V4 README: every ownership action explicit,
+-- "Runtime MIR contract" in docs/MEIYA.md: every ownership action explicit,
 -- and a consumer that never asks Meiya anything.
 --
 -- This stage owns the Meiya handoff: a
