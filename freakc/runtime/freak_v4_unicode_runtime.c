@@ -1,5 +1,6 @@
 #include "freak_v4_unicode_runtime.h"
 #include "freak_v4_unicode_lower_tables.h"
+#include "freak_v4_unicode_upper_tables.h"
 #include "freak_v4_word_runtime.h"
 #include "freak_runtime.h"
 
@@ -66,7 +67,7 @@ static size_t freak_v4_unicode_width(uint32_t scalar) {
 static size_t freak_v4_unicode_append_size(size_t size, size_t width) {
     if (size > (size_t)INT64_MAX || size >= SIZE_MAX ||
             width > (size_t)INT64_MAX - size || width >= SIZE_MAX - size) {
-        freak_v4_unicode_panic("lowercase byte length overflow");
+        freak_v4_unicode_panic("case mapping byte length overflow");
     }
     return size + width;
 }
@@ -127,18 +128,59 @@ static size_t freak_v4_unicode_lower_pass(const unsigned char *data,
     return written;
 }
 
-int64_t freak_v4_word_to_lower(int64_t value) {
+static const freak_v4_unicode_upper_mapping *freak_v4_unicode_upper(uint32_t scalar) {
+    size_t first = 0, last = sizeof(freak_v4_unicode_upper_mappings) / sizeof(freak_v4_unicode_upper_mappings[0]);
+    while (first < last) {
+        size_t middle = first + (last - first) / 2;
+        const freak_v4_unicode_upper_mapping *entry = &freak_v4_unicode_upper_mappings[middle];
+        if (scalar < entry->source) last = middle;
+        else if (scalar > entry->source) first = middle + 1;
+        else return entry;
+    }
+    return NULL;
+}
+
+static size_t freak_v4_unicode_upper_pass(const unsigned char *data,
+        size_t length, unsigned char *output) {
+    size_t offset = 0, written = 0;
+    while (offset < length) {
+        uint32_t scalar = freak_v4_unicode_decode(data, &offset);
+        const freak_v4_unicode_upper_mapping *mapping = freak_v4_unicode_upper(scalar);
+        unsigned count = mapping ? mapping->length : 1;
+        for (unsigned index = 0; index < count; index++) {
+            uint32_t mapped = mapping ? mapping->output[index] : scalar;
+            size_t end = freak_v4_unicode_append_size(written, freak_v4_unicode_width(mapped));
+            if (output) (void)freak_v4_unicode_encode(output, written, mapped);
+            written = end;
+        }
+    }
+    return written;
+}
+
+typedef size_t (*freak_v4_unicode_case_pass)(const unsigned char *, size_t, unsigned char *);
+
+/* Two passes: size first, then write into exactly that many bytes. */
+static int64_t freak_v4_unicode_case_word(int64_t value, freak_v4_unicode_case_pass pass,
+        const char *out_of_memory) {
     size_t length = 0;
     if (!value) freak_v4_unicode_panic("word value has been consumed");
     if (!freak_llvm_word_owned_size(value, &length)) freak_v4_unicode_panic("word value is not a live owner");
     (void)freak_v4_word_bytes(value);
     const unsigned char *data = (const unsigned char *)(uintptr_t)value;
-    size_t size = freak_v4_unicode_lower_pass(data, length, NULL);
-    unsigned char *lower = (unsigned char *)malloc(size + 1);
-    if (!lower) freak_v4_unicode_panic("out of memory lowercasing word");
-    (void)freak_v4_unicode_lower_pass(data, length, lower);
-    lower[size] = 0;
-    int64_t result = freak_v4_word_from_bytes((int64_t)(uintptr_t)lower, (int64_t)size);
-    free(lower);
+    size_t size = pass(data, length, NULL);
+    unsigned char *mapped = (unsigned char *)malloc(size + 1);
+    if (!mapped) freak_v4_unicode_panic(out_of_memory);
+    (void)pass(data, length, mapped);
+    mapped[size] = 0;
+    int64_t result = freak_v4_word_from_bytes((int64_t)(uintptr_t)mapped, (int64_t)size);
+    free(mapped);
     return result;
+}
+
+int64_t freak_v4_word_to_lower(int64_t value) {
+    return freak_v4_unicode_case_word(value, freak_v4_unicode_lower_pass, "out of memory lowercasing word");
+}
+
+int64_t freak_v4_word_to_upper(int64_t value) {
+    return freak_v4_unicode_case_word(value, freak_v4_unicode_upper_pass, "out of memory uppercasing word");
 }
