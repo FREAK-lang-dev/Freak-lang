@@ -274,7 +274,7 @@ that size. Repeated restore and allocation-failure fixtures run under the
 existing 1,024 live-array ceiling and 64 MiB memory guard.
 
 The measured before/after results, crate diagnostics, and remaining handoff
-contracts are tracked in [BACKEND_CHECKPOINT.md](BACKEND_CHECKPOINT.md).
+contracts are tracked in [BACKEND_CHECKPOINT.md](../BACKEND_CHECKPOINT.md).
 
 ### Owned word checkpoint (W2)
 
@@ -1107,7 +1107,7 @@ or ownership capability controls. Fourteen adversarial oracle tests guard exact
 outputs, failure status and complete coverage. `--plain` is a separate portability
 run; the workflow keeps both modes' work directories and result JSON separate.
 
-The [checked integer runtime report](../../../benchmarks/v4/int_checked_speed.md)
+The [checked integer runtime report](../../../../benchmarks/v4/int_checked_speed.md)
 records the actual `d31c096` candidate: the original gate passes 150 native
 executions and 141 compiler contracts in each plain/sanitized mode. The new
 `tests/v4_int_inline_runtime_bench.py` gate proves 29 dynamic signed and ordered
