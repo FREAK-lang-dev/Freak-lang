@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test actual owned-word Unicode lowercase against pinned Unicode 17 UCD.
+"""Test actual owned-word Unicode lower/uppercase against pinned Unicode 17 UCD.
 
 The reference parser and backwards/forwards context oracle are independent of
 the generator's range tables and the native linear state machine. No host
@@ -67,6 +67,68 @@ def reference(inputs: dict[str, str]) -> tuple[dict[int, tuple[int, ...]], set[i
     cased, ignorable = properties["Cased"], properties["Case_Ignorable"]
     assert len(cased) == 4632 and len(ignorable) == 2794 and len(cased & ignorable) == 268
     return lower, cased, ignorable
+
+
+def upper_reference(inputs: dict[str, str]) -> dict[int, tuple[int, ...]]:
+    upper = {}
+    for record in inputs["UnicodeData.txt"].splitlines():
+        fields = record.split(";")
+        if fields[12]:
+            upper[int(fields[0], 16)] = (int(fields[12], 16),)
+    default_context = []
+    for record in inputs["SpecialCasing.txt"].splitlines():
+        content = record.partition("#")[0].strip()
+        if not content:
+            continue
+        fields = content.split(";")
+        condition = fields[4].strip()
+        if not condition:
+            upper[int(fields[0], 16)] = tuple(int(cp, 16) for cp in fields[3].split())
+        elif not set(condition.split()) & {"lt", "tr", "az"}:
+            default_context.append((int(fields[0], 16), condition, fields[3].strip()))
+    # Final_Sigma keeps capital sigma, so default uppercase has no context.
+    assert default_context == [(0x03A3, "Final_Sigma", "03A3")]
+    return upper
+
+
+def uppercase(text: str, mapping: dict[int, tuple[int, ...]]) -> str:
+    return "".join("".join(map(chr, mapping.get(ord(scalar), (ord(scalar),)))) for scalar in text)
+
+
+def upper_vectors(mapping: dict[int, tuple[int, ...]]) -> list[tuple[str, str]]:
+    manual = {
+        "": "", "ALREADY UPPER": "ALREADY UPPER", "ascii": "ASCII", "get": "GET",
+        "àéçⱥⱦı": "ÀÉÇȺȾI", "σς": "ΣΣ", "ß": "SS", "ﬃ": "FFI", "\u0390": "\u0399\u0308\u0301",
+        "ŉ": "ʼN", "ǆǅ": "ǄǄ", "a\0b": "A\0B", "i\u0307": "I\u0307",
+        "中🙂": "中🙂", "\U00010428": "\U00010400", "\U00016EBB": "\U00016EA0",
+    }
+    cases = {}
+    for source, expected in manual.items():
+        assert uppercase(source, mapping) == expected, (source, expected)
+        cases[source] = "specified expansion/script/ownership semantics"
+    for scalar in sorted(mapping):
+        cases.setdefault(chr(scalar), "every UCD uppercase mapping source")
+    chunk = []
+    for scalar in range(0x110000):
+        if 0xD800 <= scalar <= 0xDFFF:
+            continue
+        chunk.append(chr(scalar))
+        if len(chunk) == 1024:
+            cases.setdefault("".join(chunk), "complete Unicode scalar domain")
+            chunk.clear()
+    if chunk:
+        cases.setdefault("".join(chunk), "complete Unicode scalar domain")
+    random_source = random.Random("FREAK Unicode 17 default uppercase")
+    alphabet = tuple(sorted(set(mapping) | {0, 0x20, 0x1F642, 0x10FFFF}))
+    for _ in range(4000):
+        source = []
+        for _ in range(random_source.randrange(1, 25)):
+            scalar = random_source.choice(alphabet) if random_source.randrange(4) else random_source.randrange(0x110000)
+            if not 0xD800 <= scalar <= 0xDFFF:
+                source.append(chr(scalar))
+        cases.setdefault("".join(source), "arbitrary mixed Unicode reference oracle")
+    cases["ΐ" * 4096] = "long triple expansion"
+    return list(cases.items())
 
 
 def lowercase(text: str, mapping: dict[int, tuple[int, ...]], cased: set[int], ignorable: set[int]) -> str:
@@ -156,6 +218,12 @@ def main() -> int:
         generator.download_inputs(args.ucd_dir)
     inputs = generator.verified_inputs(args.ucd_dir)
     assert (runtime / "freak_v4_unicode_lower_tables.h").read_bytes() == generator.render(inputs).encode("utf-8"), "Unicode tables are stale or non-deterministic"
+    upper_generator_path = repo / "tools/generate_v4_unicode_upper.py"
+    sys.path.insert(0, str(upper_generator_path.parent))
+    upper_spec = importlib.util.spec_from_file_location("freak_unicode_upper_generator", upper_generator_path)
+    upper_generator = importlib.util.module_from_spec(upper_spec)
+    upper_spec.loader.exec_module(upper_generator)
+    assert (runtime / "freak_v4_unicode_upper_tables.h").read_bytes() == upper_generator.render(inputs).encode("utf-8"), "Unicode uppercase tables are stale or non-deterministic"
     # A changed upstream input must fail its digest guard before parsing it.
     with tempfile.TemporaryDirectory(prefix="freak-unicode-pin-") as changed:
         directory = Path(changed)
@@ -171,6 +239,13 @@ def main() -> int:
             raise AssertionError("modified Unicode input was accepted")
     mapping, cased, ignorable = reference(inputs)
     cases = vectors(mapping, cased, ignorable)
+    upper_mapping = upper_reference(inputs)
+    upper_cases = upper_vectors(upper_mapping)
+    upper_payload = "\n".join(source.encode("utf-8").hex() for source, _ in upper_cases) + "\n"
+    upper_expected = []
+    for source, _ in upper_cases:
+        encoded = uppercase(source, upper_mapping).encode("utf-8")
+        upper_expected.append(f"{encoded.hex()} {len(encoded)} {len(uppercase(source, upper_mapping))}")
     payload = "\n".join(source.encode("utf-8").hex() for source, _ in cases) + "\n"
     expected = []
     for source, _ in cases:
@@ -188,10 +263,15 @@ def main() -> int:
         "foreign": "FREAK: V4 Unicode panic: word value is not a live owner\n",
         "foreign-invalid-pointer": "FREAK: V4 Unicode panic: word value is not a live owner\n",
         "stale": "FREAK: V4 Unicode panic: word value is not a live owner\n",
-        "size-overflow": "FREAK: V4 Unicode panic: lowercase byte length overflow\n",
-        "size-max": "FREAK: V4 Unicode panic: lowercase byte length overflow\n",
+        "size-overflow": "FREAK: V4 Unicode panic: case mapping byte length overflow\n",
+        "size-max": "FREAK: V4 Unicode panic: case mapping byte length overflow\n",
         "allocation": "FREAK: V4 Unicode panic: out of memory lowercasing word\n",
         "mutated-utf8": "FREAK: V4 word panic: invalid UTF-8\n",
+        "upper-consumed": "FREAK: V4 Unicode panic: word value has been consumed\n",
+        "upper-foreign": "FREAK: V4 Unicode panic: word value is not a live owner\n",
+        "upper-stale": "FREAK: V4 Unicode panic: word value is not a live owner\n",
+        "upper-allocation": "FREAK: V4 Unicode panic: out of memory uppercasing word\n",
+        "upper-mutated-utf8": "FREAK: V4 word panic: invalid UTF-8\n",
     }
     with tempfile.TemporaryDirectory(prefix="freak-v4-unicode-") as temporary:
         binary = Path(temporary) / ("unicode.exe" if sys.platform == "win32" else "unicode")
@@ -212,22 +292,28 @@ def main() -> int:
         assert len(actual) == len(expected), (len(actual), len(expected))
         for index, (result, wanted) in enumerate(zip(actual, expected)):
             assert result == wanted, (cases[index][1], cases[index][0].encode("unicode_escape"), result, wanted)
+        tested = execute("--upper-batch", data=upper_payload.encode("ascii"))
+        assert tested.returncode == 0 and not tested.stderr, (tested.returncode, tested.stderr)
+        actual = tested.stdout.decode("ascii").splitlines()
+        assert len(actual) == len(upper_expected), (len(actual), len(upper_expected))
+        for index, (result, wanted) in enumerate(zip(actual, upper_expected)):
+            assert result == wanted, (upper_cases[index][1], upper_cases[index][0].encode("unicode_escape"), result, wanted)
         for mode, diagnostic in rejected.items():
             failed = execute(mode)
             assert_named_panic(failed, diagnostic)
     report = {
         "unicode_version": generator.VERSION, "mode": "plain" if args.plain else "ASan+UBSan", "status": "pass",
         "reference_inputs_sha256": generator.INPUT_SHA256, "official_ucd": generator.OFFICIAL_BASE, "official_mirror": generator.MIRROR_BASE,
-        "cases": len(cases), "source_scalars": sum(len(source) for source, _ in cases), "categories": dict(Counter(label for _, label in cases)),
+        "cases": len(cases), "upper_cases": len(upper_cases), "source_scalars": sum(len(source) for source, _ in cases), "categories": dict(Counter(label for _, label in cases)),
         "all_unicode_scalars": 0x110000 - 0x800, "cased_property_scalars": len(cased), "case_ignorable_property_scalars": len(ignorable), "property_overlap": len(cased & ignorable),
         "named_failures": len(rejected), "exact_panic_status_and_output": True,
         "large_word_cleanup_iterations": 32, "both_ownership_audits": True,
-        "source_sha256": {str(path.relative_to(repo)) if path.is_relative_to(repo) else str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in [generator_path, Path(__file__).resolve(), repo / "tests/v4_unicode_runtime_probe.c", runtime / "freak_v4_unicode_runtime.c", runtime / "freak_v4_unicode_runtime.h", runtime / "freak_v4_unicode_lower_tables.h", runtime / "freak_v4_word_runtime.c", runtime / "freak_v4_word_runtime.h", runtime / "freak_runtime.c", runtime / "freak_runtime.h"]},
+        "source_sha256": {str(path.relative_to(repo)) if path.is_relative_to(repo) else str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in [generator_path, Path(__file__).resolve(), repo / "tests/v4_unicode_runtime_probe.c", runtime / "freak_v4_unicode_runtime.c", runtime / "freak_v4_unicode_runtime.h", runtime / "freak_v4_unicode_lower_tables.h", upper_generator_path, runtime / "freak_v4_unicode_upper_tables.h", runtime / "freak_v4_word_runtime.c", runtime / "freak_v4_word_runtime.h", runtime / "freak_runtime.c", runtime / "freak_runtime.h"]},
     }
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"Unicode 17 owned lowercase: {len(cases)} oracle cases, complete scalar domain, 8 named failures, zero owners; {report['mode']} PASS", flush=True)
+    print(f"Unicode 17 owned lower/uppercase: {len(cases)} + {len(upper_cases)} oracle cases, complete scalar domain, {len(rejected)} named failures, zero owners; {report['mode']} PASS", flush=True)
     return 0
 
 
