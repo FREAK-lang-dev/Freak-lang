@@ -1105,6 +1105,29 @@ pilot rg_r10_slot = 0
 pilot rg_edge_count = 0
 pilot rg_lines = 0
 
+-- RECOIL's Win64 ABI, chosen by the module's target triple: arguments by
+-- position in rcx, rdx, r8, r9 / xmm0-xmm3, 32 bytes of shadow space,
+-- rdi and rsi saved (rep movsb/stosb use them), SEH unwind directives, and
+-- stack probes for frames of a page or more. The outgoing argument area
+-- sits at the bottom of the frame (rg_call_area, the largest call's need),
+-- so rsp never moves after the prologue.
+pilot rg_win64: bool = false
+pilot rg_call_area = 0
+-- Win64 stack parameters start above rbp: saved rsi, rdi, rbp, the return
+-- address, then the caller's 32-byte shadow space.
+pilot rg_win_param_base = 64
+
+-- Scratch xmm for float conversions: xmm15 is callee-saved on Win64.
+task rg_fp_tmp() -> word {
+    if rg_win64 { give back "xmm5" }
+    give back "xmm15"
+}
+
+task rg_need_call_area(bytes: int) -> void {
+    pilot area = rg_round_up(bytes, 16)
+    if area > rg_call_area { rg_call_area = area }
+}
+
 task rg_emit(text: word) -> void {
     array_push(rg_body, "    " + text)
 }
@@ -1432,7 +1455,7 @@ task rg_fp_label(literal: word) -> word {
 }
 
 task rg_sym_addr(name: word, reg: word, extra: int) -> void {
-    if rg_is_external(name) {
+    if rg_is_external(name) and not rg_win64 {
         rg_emit("mov " + reg + ", qword ptr [rip + " + rg_sym(name) + "@GOTPCREL]")
         if extra != 0 { rg_emit("add " + reg + ", " + word_from_int(extra)) }
     } else if extra != 0 {
@@ -1458,9 +1481,10 @@ task rg_load(k: int, reg: word) -> void {
         pilot label = rg_fp_label(rg_op_text_of(k))
         rg_emit("mov " + reg + ", qword ptr [rip + " + label + "]")
         if rg_kind(ty) == rg_kind_float {
-            rg_emit("movq xmm15, " + reg)
-            rg_emit("cvtsd2ss xmm15, xmm15")
-            rg_emit("movd " + rg_reg(reg, 4) + ", xmm15")
+            pilot tmp = rg_fp_tmp()
+            rg_emit("movq " + tmp + ", " + reg)
+            rg_emit("cvtsd2ss " + tmp + ", " + tmp)
+            rg_emit("movd " + rg_reg(reg, 4) + ", " + tmp)
         }
     } else if kind == rg_v_zero {
         rg_emit("xor " + rg_reg(reg, 4) + ", " + rg_reg(reg, 4))
@@ -1536,6 +1560,12 @@ task rg_leaves_reset() -> void {
 }
 
 task rg_int_arg_reg(index: int) -> word {
+    if rg_win64 {
+        if index == 0 { give back "rcx" }
+        if index == 1 { give back "rdx" }
+        if index == 2 { give back "r8" }
+        give back "r9"
+    }
     if index == 0 { give back "rdi" }
     if index == 1 { give back "rsi" }
     if index == 2 { give back "rdx" }
@@ -2101,6 +2131,16 @@ task rg_inst_freeze(res: word) -> void {
 }
 
 task rg_epilogue() -> void {
+    if rg_win64 {
+        -- The one epilogue shape the Win64 unwinder reads: lea rsp from the
+        -- frame register, pops in reverse, ret.
+        rg_emit("lea rsp, [rbp]")
+        rg_emit("pop rsi")
+        rg_emit("pop rdi")
+        rg_emit("pop rbp")
+        rg_emit("ret")
+        give back
+    }
     rg_emit("leave")
     rg_emit("ret")
 }
@@ -2242,6 +2282,12 @@ task rg_inst_call(res: word) -> void {
             rg_load(rg_iget(args, 2), "rcx")
             rg_load(rg_iget(args, 1), "rax")
             rg_emit("rep stosb")
+        } else if rg_win64 and (callee.starts_with("llvm.memcpy") or callee.starts_with("llvm.memmove")) {
+            rg_load(rg_iget(args, 0), "rcx")
+            rg_load(rg_iget(args, 1), "rdx")
+            rg_load(rg_iget(args, 2), "r8")
+            rg_need_call_area(32)
+            if callee.starts_with("llvm.memcpy") { rg_emit("call memcpy") } else { rg_emit("call memmove") }
         } else if callee.starts_with("llvm.memcpy") or callee.starts_with("llvm.memmove") {
             rg_load(rg_iget(args, 0), "rdi")
             rg_load(rg_iget(args, 1), "rsi")
@@ -2266,6 +2312,7 @@ task rg_inst_call(res: word) -> void {
     pilot leaf_loc = rg_inew()
     pilot next_int = 0
     pilot next_fp = 0
+    pilot next_slot = 0
     pilot stack_count = 0
     pilot i = 0
     repeat until i >= rg_ilen(args) {
@@ -2289,7 +2336,21 @@ task rg_inst_call(res: word) -> void {
             rg_ipush(leaf_arg, i)
             rg_ipush(leaf_off, rg_iget(rg_leaf_off, j))
             rg_ipush(leaf_ty, lty)
-            if rg_iget(rg_leaf_off, j) == 0 - 2 {
+            if rg_win64 {
+                -- Win64: one slot per leaf, by position.
+                if rg_iget(rg_leaf_off, j) == 0 - 2 {
+                    rg_fail("byval arguments are not supported on Win64")
+                }
+                if next_slot < 4 and rg_is_fp(lty) {
+                    rg_ipush(leaf_loc, 100 + next_slot)
+                } else if next_slot < 4 {
+                    rg_ipush(leaf_loc, next_slot)
+                } else {
+                    rg_ipush(leaf_loc, 1000 + stack_count)
+                    stack_count += 1
+                }
+                next_slot += 1
+            } else if rg_iget(rg_leaf_off, j) == 0 - 2 {
                 rg_ipush(leaf_loc, 1000 + stack_count)
                 stack_count += rg_round_up(rg_size(lty), 8) / 8
             } else if rg_is_fp(lty) {
@@ -2312,6 +2373,14 @@ task rg_inst_call(res: word) -> void {
         i += 1
     }
     pilot stack_bytes = rg_round_up(stack_count * 8, 16)
+    -- Win64 writes stack arguments above the shadow space, in the frame's
+    -- own argument area.
+    pilot stack_base = 0
+    if rg_win64 {
+        stack_base = 32
+        rg_need_call_area(32 + stack_count * 8)
+        stack_bytes = 0
+    }
     if stack_bytes > 0 { rg_emit("sub rsp, " + word_from_int(stack_bytes)) }
     -- Stack leaves first (they use rax and r11 as scratch), then SSE, then
     -- integer registers.
@@ -2342,7 +2411,7 @@ task rg_inst_call(res: word) -> void {
                 }
                 if pass == 2 and rg_iget(zexts, rg_iget(leaf_arg, l)) == 1 { rg_zext(reg, lty) }
                 if pass == 0 and off != 0 - 2 {
-                    rg_emit("mov qword ptr [rsp + " + word_from_int((loc - 1000) * 8) + "], rax")
+                    rg_emit("mov qword ptr [rsp + " + word_from_int(stack_base + (loc - 1000) * 8) + "], rax")
                 } else if pass == 1 {
                     pilot xmm = "xmm" + word_from_int(loc - 100)
                     if rg_kind(lty) == rg_kind_float {
@@ -2350,6 +2419,8 @@ task rg_inst_call(res: word) -> void {
                     } else {
                         rg_emit("movq " + xmm + ", rax")
                     }
+                    -- A Win64 variadic callee reads the integer register too.
+                    if rg_win64 and variadic { rg_emit("mov " + rg_int_arg_reg(loc - 100) + ", rax") }
                 }
             }
             l += 1
@@ -2360,10 +2431,10 @@ task rg_inst_call(res: word) -> void {
     if callee_op >= 0 {
         rg_emit("mov r11, qword ptr " + rg_mem(rg_slot(callee, rg_t_ptr)))
     }
-    if variadic { rg_emit("mov eax, " + word_from_int(next_fp)) }
+    if variadic and not rg_win64 { rg_emit("mov eax, " + word_from_int(next_fp)) }
     if callee_op >= 0 {
         rg_emit("call r11")
-    } else if rg_is_external(callee) {
+    } else if rg_is_external(callee) and not rg_win64 {
         rg_emit("call " + rg_sym(callee) + "@PLT")
     } else {
         rg_emit("call " + rg_sym(callee))
@@ -2470,6 +2541,36 @@ task rg_unnamed_count(names: int) -> int {
     give back count
 }
 
+-- Win64 prologue with its SEH unwind directives. A frame of a page or more
+-- is probed page by page from the top (Windows commits the stack through
+-- one guard page), the way __chkstk does, without a CRT call.
+task rg_win64_prologue(sym: word, frame: int) -> void {
+    rg_out("    .seh_proc " + sym)
+    rg_out("    push rbp")
+    rg_out("    .seh_pushreg rbp")
+    rg_out("    push rdi")
+    rg_out("    .seh_pushreg rdi")
+    rg_out("    push rsi")
+    rg_out("    .seh_pushreg rsi")
+    rg_out("    mov rbp, rsp")
+    rg_out("    .seh_setframe rbp, 0")
+    pilot page = 4096
+    if frame >= page {
+        pilot probe = ".Lrg" + word_from_int(rg_fn_index) + "_probe"
+        rg_out("    mov eax, " + word_from_int(frame / page))
+        rg_out(probe + ":")
+        rg_out("    sub rsp, " + word_from_int(page))
+        rg_out("    test qword ptr [rsp], rsp")
+        rg_out("    sub eax, 1")
+        rg_out("    jnz " + probe)
+        if frame % page > 0 { rg_out("    sub rsp, " + word_from_int(frame % page)) }
+    } else if frame > 0 {
+        rg_out("    sub rsp, " + word_from_int(frame))
+    }
+    if frame > 0 { rg_out("    .seh_stackalloc " + word_from_int(frame)) }
+    rg_out("    .seh_endprologue")
+}
+
 task rg_function(start: int) -> int {
     rg_tokenize(rg_line_text(start))
     rg_op_count = 0
@@ -2549,6 +2650,7 @@ task rg_function(start: int) -> int {
     }
     rg_body = array_new()
     rg_frame = 0
+    rg_call_area = 0
     rg_r10_slot = 0
     if rg_is_agg(rg_fn_ret) {
         rg_r10_slot = rg_alloc(8, 8)
@@ -2557,6 +2659,7 @@ task rg_function(start: int) -> int {
     -- Parameters: flattened leaves from registers and the caller's stack.
     pilot next_int = 0
     pilot next_fp = 0
+    pilot next_slot = 0
     pilot stack_index = 0
     pilot p = 0
     repeat until p >= array_len(param_names) {
@@ -2567,7 +2670,9 @@ task rg_function(start: int) -> int {
         rg_leaves_reset()
         pilot whole = not rg_is_agg(ty)
         pilot byval_ty = rg_iget(param_byvals, p)
-        if byval_ty >= 0 {
+        if byval_ty >= 0 and rg_win64 {
+            rg_fail("byval parameters are not supported on Win64")
+        } else if byval_ty >= 0 {
             -- The caller's copy is on the stack; the parameter is its address.
             rg_emit("lea rax, [rbp + " + word_from_int(16 + stack_index * 8) + "]")
             rg_emit("mov qword ptr " + rg_mem(slot) + ", rax")
@@ -2585,7 +2690,22 @@ task rg_function(start: int) -> int {
             pilot sz = 8
             if not whole { sz = rg_size(lty) }
             pilot dest = rg_mem_at(slot, off)
-            if rg_is_fp(lty) and next_fp < 8 {
+            if rg_win64 {
+                if next_slot < 4 and rg_is_fp(lty) {
+                    pilot xmm = "xmm" + word_from_int(next_slot)
+                    if sz == 4 {
+                        rg_emit("movd dword ptr " + dest + ", " + xmm)
+                    } else {
+                        rg_emit("movq qword ptr " + dest + ", " + xmm)
+                    }
+                } else if next_slot < 4 {
+                    rg_emit("mov " + rg_ptr_word(sz) + dest + ", " + rg_reg(rg_int_arg_reg(next_slot), sz))
+                } else {
+                    rg_emit("mov rax, qword ptr [rbp + " + word_from_int(rg_win_param_base + (next_slot - 4) * 8) + "]")
+                    rg_emit("mov " + rg_ptr_word(sz) + dest + ", " + rg_reg("rax", sz))
+                }
+                next_slot += 1
+            } else if rg_is_fp(lty) and next_fp < 8 {
                 pilot xmm = "xmm" + word_from_int(next_fp)
                 if sz == 4 {
                     rg_emit("movd dword ptr " + dest + ", " + xmm)
@@ -2632,22 +2752,32 @@ task rg_function(start: int) -> int {
     }
     -- Print: header, prologue, then the buffered body.
     pilot frame = rg_round_up(rg_frame, 16)
+    if rg_win64 { frame = frame + rg_call_area }
     pilot sym = rg_sym(name)
     rg_out("")
     rg_out("    .text")
     rg_out("    .p2align 4")
     if not is_local { rg_out("    .globl " + sym) }
-    rg_out("    .type " + sym + ",@function")
-    rg_out(sym + ":")
-    rg_out("    push rbp")
-    rg_out("    mov rbp, rsp")
-    if frame > 0 { rg_out("    sub rsp, " + word_from_int(frame)) }
+    if rg_win64 {
+        rg_out(sym + ":")
+        rg_win64_prologue(sym, frame)
+    } else {
+        rg_out("    .type " + sym + ",@function")
+        rg_out(sym + ":")
+        rg_out("    push rbp")
+        rg_out("    mov rbp, rsp")
+        if frame > 0 { rg_out("    sub rsp, " + word_from_int(frame)) }
+    }
     pilot b = 0
     repeat until b >= array_len(rg_body) {
         rg_out(rg_wget(rg_body, b))
         b += 1
     }
-    rg_out("    .size " + sym + ", .-" + sym)
+    if rg_win64 {
+        rg_out("    .seh_endproc")
+    } else {
+        rg_out("    .size " + sym + ", .-" + sym)
+    }
     array_release(rg_body)
     pilot bp = 0
     repeat until bp >= rg_ilen(rg_block_phis) {
@@ -2834,7 +2964,9 @@ task rg_global(text: word) -> void {
     pilot ty = rg_parse_type()
     pilot al = rg_align(ty)
     pilot sym = rg_sym(name)
-    if is_const and not rg_global_has_pointer(text) {
+    if is_const and rg_win64 {
+        rg_out("    .section .rdata,\"dr\"")
+    } else if is_const and not rg_global_has_pointer(text) {
         rg_out("    .section .rodata")
     } else if is_const {
         rg_out("    .section .data.rel.ro,\"aw\"")
@@ -2860,10 +2992,10 @@ task rg_global(text: word) -> void {
     }
     rg_out("    .p2align " + word_from_int(log))
     if not is_local { rg_out("    .globl " + sym) }
-    rg_out("    .type " + sym + ",@object")
+    if not rg_win64 { rg_out("    .type " + sym + ",@object") }
     rg_out(sym + ":")
     rg_emit_init(ty)
-    rg_out("    .size " + sym + ", " + word_from_int(rg_size(ty)))
+    if not rg_win64 { rg_out("    .size " + sym + ", " + word_from_int(rg_size(ty))) }
 }
 
 -- ---- module ----
@@ -2952,7 +3084,9 @@ task rg_scan_module() -> void {
     pilot i = 0
     repeat until i >= array_len(rg_lines) or rg_failed {
         pilot text = rg_line_text(i)
-        if text.starts_with("%") and text.contains(" = type ") {
+        if text.starts_with("target triple = ") {
+            rg_win64 = text.contains("windows")
+        } else if text.starts_with("%") and text.contains(" = type ") {
             rg_tokenize(text)
             pilot named = rg_named_type(rg_advance())
             rg_expect(k_eq)
@@ -3079,6 +3213,12 @@ task rg_import_main() -> int {
     }
     if not readable { give back 1 }
     rg_lines = rg_split_lines(rg_ascii_module(source))
+    -- SLAMFIRE lowers for System V only so far; a Win64 module is refused
+    -- rather than given the wrong calling convention.
+    if array_len(rg_lines) > 0 and rg_line_text(0).starts_with("target triple = ") and rg_line_text(0).contains("windows") {
+        say "RAILGUN-FAIL rgir: SLAMFIRE has no Win64 lowering yet"
+        give back 1
+    }
     ri_init()
     ii_module()
     if rg_failed {
@@ -3172,7 +3312,7 @@ task main() -> int {
         i += 1
     }
     if array_len(rg_fp_pool) > 0 {
-        rg_out("    .section .rodata")
+        if rg_win64 { rg_out("    .section .rdata,\"dr\"") } else { rg_out("    .section .rodata") }
         rg_out("    .p2align 3")
         pilot f = 0
         repeat until f >= array_len(rg_fp_pool) {
@@ -3180,7 +3320,7 @@ task main() -> int {
             f += 1
         }
     }
-    rg_out("    .section .note.GNU-stack,\"\",@progbits")
+    if not rg_win64 { rg_out("    .section .note.GNU-stack,\"\",@progbits") }
     rg_mz_drain(text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
     if rg_obj and not rg_failed {
         rg_mz_write(obj_path, text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
