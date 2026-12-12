@@ -1898,6 +1898,10 @@ CRLF bodies, a POST of a UTF-8 body, `options`, a 300 KB body) and V3.5's own
 `tests/v35_std_http_client.fk` fixture in bootstrap mode, runs both against
 `tests/v3_std_library.py`'s loopback server and checks stdout and the exact
 request bytes.
+Known gap: `http_send` receives through the legacy `tcp_recv_all`, which on
+V4 gives back a UTF-8 word, so a scalar split across two chunks of a chunked
+reply reads as U+FFFD (V3.5 keeps the raw bytes). Closing it means receiving
+into a `ByteBuffer` and dechunking bytes before the body becomes a word.
 
 ## Post-Bootstrap Sequencing
 
