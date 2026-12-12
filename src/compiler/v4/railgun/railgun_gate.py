@@ -35,6 +35,12 @@ its own module, byte for byte: a fixed point. MUZZLE's object for that
 module must link to the same loaded sections, and the self-built RAILGUN
 must write the same object bytes. The examples then run through the
 self-built RAILGUN.
+
+The rgir side (RAILGUN's own IR, read from its .rgir text form) is gated
+on rgir_tests/: every program prints back byte for byte, passes the
+CONDENSER verifier, and SLAMFIRE lowers it straight to a MUZZLE object
+that links and runs to the result the file names; every file in bad/ is
+refused by the verifier with the code it names.
 """
 from __future__ import annotations
 
@@ -59,11 +65,16 @@ import llvm_module_gate  # noqa: E402
 import v35_seed  # noqa: E402
 
 # RAILGUN's sources, flattened by build_v4 in this order: the core (LLVM text
-# front, instruction selection, main), then MUZZLE (encoder + ELF writer).
+# front, instruction selection, main), MUZZLE (encoder + ELF writer), rgir
+# (arenas, text form, CONDENSER verifier) and SLAMFIRE (rgir -> MUZZLE).
 RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk"))
 # Programs that pin a RAILGUN fix the examples do not cover; compared like
 # the examples.
 REGRESSIONS = Path(__file__).resolve().parent / "regressions"
+# rgir programs: each prints back byte for byte (--print), and SLAMFIRE's
+# object links and runs to the "; expect-stdout:" / "; expect-exit:" lines.
+# Every file in bad/ must fail --verify with its "; expect-fail:" code.
+RGIR_TESTS = Path(__file__).resolve().parent / "rgir_tests"
 # Inputs RAILGUN must refuse (exit status 1, a RAILGUN-FAIL line) instead
 # of writing assembly: a module it cannot read, one cut off inside a
 # function body, and a renamed symbol that would alias another.
@@ -277,6 +288,52 @@ def check_refusals(railgun: Path) -> None:
     print(f"railgun-gate refusals: {len(REFUSALS)} refused as expected")
 
 
+def expectation(text: str, key: str) -> str | None:
+    for line in text.splitlines():
+        if line.startswith(f"; {key}:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def check_rgir(clang: str, railgun: Path) -> None:
+    work = WORK / "rgir"
+    work.mkdir(parents=True, exist_ok=True)
+    programs = sorted(RGIR_TESTS.glob("*.rgir"))
+    for program in programs:
+        text = program.read_text(encoding="utf-8")
+        printed = run([str(railgun), "--rgir", str(program), "--print"], f"rgir print {program.name}")
+        if printed.returncode != 0 or printed.stdout != text:
+            raise RuntimeError(f"rgir {program.name} does not print back as written:\n{printed.stdout[-1000:]}")
+        obj = work / (program.stem + ".o")
+        exe = work / program.stem
+        shot = run([str(railgun), "--rgir", str(program), "-o", str(obj)], f"SLAMFIRE {program.name}")
+        if shot.returncode != 0:
+            raise RuntimeError(f"SLAMFIRE failed on {program.name}:\n{shot.stdout[-1000:]}")
+        linked = run([clang, str(obj), "-o", str(exe)], f"link {program.name}")
+        if linked.returncode != 0:
+            raise RuntimeError(f"SLAMFIRE object for {program.name} does not link:\n{linked.stderr[-1000:]}")
+        ran = run([str(exe)], f"run {program.name}")
+        wanted_exit = expectation(text, "expect-exit")
+        wanted_out = expectation(text, "expect-stdout")
+        if wanted_exit is None and wanted_out is None:
+            raise RuntimeError(f"rgir {program.name} names no expect-exit or expect-stdout line")
+        if wanted_exit is not None and ran.returncode != int(wanted_exit):
+            raise RuntimeError(f"rgir {program.name} exited {ran.returncode}, expected {wanted_exit}")
+        if wanted_out is not None:
+            if ran.returncode != 0:
+                raise RuntimeError(f"rgir {program.name} exited {ran.returncode}")
+            if ran.stdout.removesuffix("\n") != wanted_out.replace("\\n", "\n"):
+                raise RuntimeError(f"rgir {program.name} printed {ran.stdout!r}, expected {wanted_out!r}")
+    bad = sorted((RGIR_TESTS / "bad").glob("*.rgir"))
+    for program in bad:
+        code = expectation(program.read_text(encoding="utf-8"), "expect-fail")
+        ran = run([str(railgun), "--rgir", str(program), "--verify"], f"rgir verify {program.name}")
+        if code is None or ran.returncode != 1 or f"RAILGUN-FAIL rgir-verify {code} " not in ran.stdout:
+            raise RuntimeError(f"rgir verifier did not refuse {program.name} with {code}:\n{ran.stdout[-1000:]}")
+    print(f"railgun-gate rgir: {len(programs)} programs print back and run as expected through SLAMFIRE + MUZZLE, "
+          f"{len(bad)} refused by the verifier with their codes")
+
+
 # RAILGUN prints its assembly on stdout; the V3.5 compiler's is about 20 MB.
 STEP_OUTPUT_LIMIT_MB = 64
 
@@ -373,6 +430,7 @@ def main() -> int:
         runtime = inprocess.runtime_objects(clang)
         railgun = self_build(clang, build_railgun(clang), runtime)
         check_refusals(railgun)
+        check_rgir(clang, railgun)
         v35_build(clang, railgun)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
