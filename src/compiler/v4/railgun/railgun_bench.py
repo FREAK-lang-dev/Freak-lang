@@ -96,6 +96,10 @@ def main() -> int:
     exes["RAILGUN"] = WORK / "bench-rg"
     if inprocess.link(clang, [WORK / "bench-rg.o", *runtime], exes["RAILGUN"]).returncode != 0:
         raise RuntimeError("RAILGUN build did not link")
+    checked([str(self_built), "--import", str(module_path), "-o", str(WORK / "bench-sf.o")], "SLAMFIRE")
+    exes["RAILGUN rgir + SLAMFIRE"] = WORK / "bench-sf"
+    if inprocess.link(clang, [WORK / "bench-sf.o", *runtime], exes["RAILGUN rgir + SLAMFIRE"]).returncode != 0:
+        raise RuntimeError("SLAMFIRE build did not link")
 
     print(f"railgun-bench runtime: {BENCH_SOURCE.name} (best of {args.runs})")
     expected = None
@@ -115,12 +119,14 @@ def main() -> int:
         ("RAILGUN (self-built)", [str(self_built), str(own_module)]),
         ("RAILGUN -o (V4-built)", [str(railgun), str(own_module), "-o", str(WORK / "own-mz.o")]),
         ("RAILGUN -o (self-built)", [str(self_built), str(own_module), "-o", str(WORK / "own-mz.o")]),
+        ("RAILGUN --import (rgir text)", [str(railgun), "--import", str(own_module)]),
+        ("RAILGUN --import -o", [str(railgun), "--import", str(own_module), "-o", str(WORK / "own-sf.o")]),
         ("clang -O0 -c", [clang, "-w", "-O0", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own0.o")]),
         ("clang -O2 -c", [clang, "-w", "-O2", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own2.o")]),
     )
     for name, command in rows:
         ms, out = best_of(command, args.runs)
-        if name.startswith("RAILGUN") and "-o" not in command:
+        if name.startswith("RAILGUN") and "-o" not in command and "--import" not in command:
             asm.write_text(out, encoding="utf-8")
         print(f"  {name:<28} {ms:7.0f} ms")
     ms, _ = best_of([clang, "-c", "-x", "assembler", str(asm), "-o", str(WORK / "own-rg.o")], args.runs)
