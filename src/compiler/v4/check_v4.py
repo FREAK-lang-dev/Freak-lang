@@ -21518,6 +21518,34 @@ NATIVE_STD_PROGRAMS = (
         'shadowed 7\n'
     ), 0),
     # V3.5's TCP calls over loopback: managed handles and the bare legacy calls.
+    # std::json from std/ in a strict file: its root pools parse as
+    # bootstrap mode, its parse stacks pop, raw UTF-8 is read by bytes.
+    ("std_json_native.fk", ("json.fk",), (
+        'true\n'
+        'o 5\n'
+        'Takeru\n'
+        '2.5\n'
+        '13\n'
+        '4 -2 true true\n'
+        'café 🙂 "q"\n'
+        'true false tags\n'
+        '{"name":"Takeru","rank":2.5,"wins":12,"tags":[1,-2,true,null],"note":"café 🙂 \\"q\\""}\n'
+        '{\n'
+        '  "squad": "A-01",\n'
+        '  "list": [\n'
+        '    7,\n'
+        '    0.25,\n'
+        '    false\n'
+        '  ]\n'
+        '}\n'
+        '[[1,[2,[3]]],{"a":{"b":[]}}]\n'
+        'false 12\n'
+        "expected ']' got '}'\n"
+        '["日本 é","aqb\\"",1.5e3,"ü"] 4\n'
+        '9\n'
+        "unexpected 'ü'\n"
+        "unexpected 't'\n"
+    ), 0),
     ("std_tcp_native.fk", (), (
         'listen status 0\n'
         'port chosen yes\n'
