@@ -1,0 +1,1583 @@
+-- ===================================================================
+-- MUZZLE: x86-64 machine code and ELF64 relocatable objects
+-- ===================================================================
+-- In object mode (`railgun <module.ll> -o <file.o>`) RAILGUN writes the
+-- object itself. Every line the text mode would print goes through
+-- MUZZLE instead, which encodes the instruction subset RAILGUN emits
+-- (Intel syntax, exactly as printed) and lays out sections, symbols and
+-- relocations, so that the object links to the same program bytes as
+-- Clang's assembler makes from the same text (railgun_gate.py checks this
+-- on every module). A line MUZZLE cannot encode refuses the module:
+-- nothing falls back to an assembler.
+--
+-- Choices that keep the bytes equal to the assembler's: the store form
+-- (89 /r) for register moves, the sign-extended imm8 form when an
+-- immediate fits and the accumulator form for rax/eax, rel8 branches
+-- widened to rel32 only when the target is out of reach (the same fixed
+-- point), and long NOPs for .p2align padding in .text.
+--
+-- Section bytes live in ByteBuffers that main owns and passes down
+-- (bootstrap globals cannot hold handles): text, data, rodata,
+-- data.rel.ro, and one buffer of relocation records. A function's bytes,
+-- labels, branches and fixups are held in int vectors until its `.size`
+-- line, then relaxed and copied into the text buffer.
+
+-- Section ids (index into the arrays below).
+pilot rg_mz_text = 1
+pilot rg_mz_data = 2
+pilot rg_mz_bss = 3
+pilot rg_mz_rodata = 4
+pilot rg_mz_relro = 5
+pilot rg_mz_note = 6
+pilot rg_mz_sec = 1
+pilot rg_mz_sec_size: [int; 8] = [0; 8]
+pilot rg_mz_sec_align: [int; 8] = [1; 8]
+pilot rg_mz_reloc_count = 0
+
+-- Relocation types (ELF x86-64).
+pilot rg_mz_r_64 = 1
+pilot rg_mz_r_pc32 = 2
+pilot rg_mz_r_plt32 = 4
+pilot rg_mz_r_gotpcrelx = 42
+
+-- Symbols: name -> id. Section 0 = undefined; type (ELF STT_*) 0 none,
+-- 1 object, 2 function; `.L` names are labels (no symbol of their own:
+-- a reference becomes section symbol + offset, as the assembler does).
+pilot rg_mz_syms = 0
+pilot rg_mz_sym_name = 0
+pilot rg_mz_sym_sec = 0
+pilot rg_mz_sym_value = 0
+pilot rg_mz_sym_size = 0
+pilot rg_mz_sym_type = 0
+pilot rg_mz_sym_global = 0
+
+-- Registers: name -> number + 16 * class (1 = 8-bit, 2 = 16, 3 = 32,
+-- 4 = 64, 5 = xmm). Mnemonics: name -> id.
+pilot rg_mz_regs = 0
+pilot rg_mz_mnems = 0
+
+-- The open function (text section): its bytes and what relaxation needs.
+pilot rg_mz_fn_open: bool = false
+pilot rg_mz_fn_sym = 0
+pilot rg_mz_fn_bytes = 0
+pilot rg_mz_fn_labels = 0
+pilot rg_mz_lab_pos = 0
+pilot rg_mz_lab_br = 0
+pilot rg_mz_br_pos = 0
+pilot rg_mz_br_cc = 0
+pilot rg_mz_br_lab = 0
+pilot rg_mz_br_size = 0
+pilot rg_mz_fx_pos = 0
+pilot rg_mz_fx_br = 0
+pilot rg_mz_fx_type = 0
+pilot rg_mz_fx_sym = 0
+pilot rg_mz_fx_add = 0
+
+-- Parsed operands of the current instruction (up to three).
+-- kind: 1 register, 2 memory, 3 immediate, 4 symbol or label.
+pilot rg_mz_nops = 0
+pilot rg_mz_okind: [int; 4] = [0; 4]
+pilot rg_mz_oreg: [int; 4] = [0; 4]
+pilot rg_mz_osize: [int; 4] = [0; 4]
+pilot rg_mz_obase: [int; 4] = [0; 4]
+pilot rg_mz_odisp: [int; 4] = [0; 4]
+pilot rg_mz_ogot: [int; 4] = [0; 4]
+pilot rg_mz_oimm: [int; 4] = [0; 4]
+pilot rg_mz_osym = 0
+
+task rg_mz_init() -> void {
+    rg_mz_syms = rg_map_new(1024)
+    rg_mz_sym_name = array_new()
+    rg_mz_sym_sec = rg_inew()
+    rg_mz_sym_value = rg_inew()
+    rg_mz_sym_size = rg_inew()
+    rg_mz_sym_type = rg_inew()
+    rg_mz_sym_global = rg_inew()
+    rg_mz_osym = array_new()
+    pilot i = 0
+    repeat until i >= 4 {
+        array_push(rg_mz_osym, "")
+        i += 1
+    }
+    rg_mz_regs = rg_map_new(256)
+    rg_mz_reg_class("al cl dl bl spl bpl sil dil r8b r9b r10b r11b r12b r13b r14b r15b", 1)
+    rg_mz_reg_class("ax cx dx bx sp bp si di r8w r9w r10w r11w r12w r13w r14w r15w", 2)
+    rg_mz_reg_class("eax ecx edx ebx esp ebp esi edi r8d r9d r10d r11d r12d r13d r14d r15d", 3)
+    rg_mz_reg_class("rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15", 4)
+    rg_mz_reg_class("xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15", 5)
+    rg_mz_mnems = rg_map_new(256)
+    pilot names = "push leave ret ud2 nop cqo rep call jmp jz mov movabs add or and sub xor cmp test imul mul div idiv neg shl shr sar lea movzx movsx movsxd cmove btc movq movd addsd subsd mulsd divsd addss subss mulss divss ucomisd ucomiss cvtsi2sd cvtsi2ss cvttsd2si cvttss2si cvtsd2ss cvtss2sd seto setno setb setae sete setne setbe seta sets setns setp setnp setl setge setle setg"
+    pilot n = names.bytes()
+    pilot a = 0
+    pilot id = 1
+    repeat until a >= n {
+        pilot b = a
+        repeat until b >= n or names.byte_at(b) == 32 { b += 1 }
+        rg_map_put(rg_mz_mnems, names.slice(a, b), id)
+        id += 1
+        a = b + 1
+    }
+    rg_mz_fn_bytes = rg_inew()
+    rg_mz_lab_pos = rg_inew()
+    rg_mz_lab_br = rg_inew()
+    rg_mz_br_pos = rg_inew()
+    rg_mz_br_cc = rg_inew()
+    rg_mz_br_lab = rg_inew()
+    rg_mz_br_size = rg_inew()
+    rg_mz_fx_pos = rg_inew()
+    rg_mz_fx_br = rg_inew()
+    rg_mz_fx_type = rg_inew()
+    rg_mz_fx_sym = rg_inew()
+    rg_mz_fx_add = rg_inew()
+    rg_mz_fn_labels = rg_map_new(64)
+    rg_mz_cache = rg_map_new(4096)
+}
+
+task rg_mz_reg_class(names: word, class: int) -> void {
+    pilot n = names.bytes()
+    pilot a = 0
+    pilot num = 0
+    repeat until a >= n {
+        pilot b = a
+        repeat until b >= n or names.byte_at(b) == 32 { b += 1 }
+        rg_map_put(rg_mz_regs, names.slice(a, b), num + 16 * class)
+        num += 1
+        a = b + 1
+    }
+}
+
+-- Mnemonic ids, in the order of rg_mz_init's list.
+pilot mz_push = 1
+pilot mz_leave = 2
+pilot mz_ret = 3
+pilot mz_ud2 = 4
+pilot mz_nop = 5
+pilot mz_cqo = 6
+pilot mz_rep = 7
+pilot mz_call = 8
+pilot mz_jmp = 9
+pilot mz_jz = 10
+pilot mz_mov = 11
+pilot mz_movabs = 12
+pilot mz_add = 13
+pilot mz_or = 14
+pilot mz_and = 15
+pilot mz_sub = 16
+pilot mz_xor = 17
+pilot mz_cmp = 18
+pilot mz_test = 19
+pilot mz_imul = 20
+pilot mz_mul = 21
+pilot mz_div = 22
+pilot mz_idiv = 23
+pilot mz_neg = 24
+pilot mz_shl = 25
+pilot mz_shr = 26
+pilot mz_sar = 27
+pilot mz_lea = 28
+pilot mz_movzx = 29
+pilot mz_movsx = 30
+pilot mz_movsxd = 31
+pilot mz_cmove = 32
+pilot mz_btc = 33
+pilot mz_movq = 34
+pilot mz_movd = 35
+pilot mz_addsd = 36
+pilot mz_divss = 43
+pilot mz_ucomisd = 44
+pilot mz_ucomiss = 45
+pilot mz_cvtsi2sd = 46
+pilot mz_cvtsi2ss = 47
+pilot mz_cvttsd2si = 48
+pilot mz_cvttss2si = 49
+pilot mz_cvtsd2ss = 50
+pilot mz_cvtss2sd = 51
+-- seto .. setg are 52 .. 67: condition code = id - 52.
+pilot mz_seto = 52
+pilot mz_setg = 67
+
+-- ---- symbols ----
+
+task rg_mz_symbol(name: word) -> int {
+    pilot found = rg_map_get(rg_mz_syms, name)
+    if found >= 0 { give back found }
+    pilot id = array_len(rg_mz_sym_name)
+    array_push(rg_mz_sym_name, name)
+    rg_ipush(rg_mz_sym_sec, 0)
+    rg_ipush(rg_mz_sym_value, 0)
+    rg_ipush(rg_mz_sym_size, 0)
+    rg_ipush(rg_mz_sym_type, 0)
+    rg_ipush(rg_mz_sym_global, 0)
+    rg_map_put(rg_mz_syms, name, id)
+    give back id
+}
+
+task rg_mz_is_label(name: word) -> bool {
+    give back name.starts_with(".L")
+}
+
+task rg_mz_define(name: word, sec: int, value: int) -> void {
+    pilot id = rg_mz_symbol(name)
+    if rg_iget(rg_mz_sym_sec, id) != 0 {
+        rg_fail("MUZZLE: symbol defined twice: " + name)
+        give back
+    }
+    rg_iset(rg_mz_sym_sec, id, sec)
+    rg_iset(rg_mz_sym_value, id, value)
+}
+
+-- A symbol name at byte i of text (quoted or bare); rg_mz_end is left at
+-- the byte after it.
+pilot rg_mz_end = 0
+
+task rg_mz_name_at(text: word, i: int) -> word {
+    pilot n = text.bytes()
+    if i < n and text.byte_at(i) == 34 {
+        pilot j = i + 1
+        repeat until j >= n or text.byte_at(j) == 34 { j += 1 }
+        rg_mz_end = j + 1
+        give back text.slice(i + 1, j)
+    }
+    pilot j = i
+    repeat until j >= n or rg_mz_name_stop(text.byte_at(j)) { j += 1 }
+    rg_mz_end = j
+    give back text.slice(i, j)
+}
+
+task rg_mz_name_stop(b: int) -> bool {
+    give back b == 44 or b == 58 or b == 32 or b == 64 or b == 43 or b == 93 or b == 9
+}
+
+-- ---- bytes ----
+
+task rg_mz_put(b: int) -> void {
+    rg_ipush(rg_mz_fn_bytes, b)
+}
+
+-- n little-endian bytes of v (any int64; two's complement for negatives).
+task rg_mz_le(v: int, n: int) -> void {
+    pilot x = v
+    pilot i = 0
+    repeat until i >= n {
+        pilot b = x % 256
+        if b < 0 { b = b + 256 }
+        rg_mz_put(b)
+        x = (x - b) / 256
+        i += 1
+    }
+}
+
+task rg_mz_buf_le(buf: ByteBuffer, v: int, n: int) -> void {
+    pilot x = v
+    pilot i = 0
+    repeat until i >= n {
+        pilot b = x % 256
+        if b < 0 { b = b + 256 }
+        buf.write_byte(b)
+        x = (x - b) / 256
+        i += 1
+    }
+}
+
+task rg_mz_fits8(v: int) -> bool {
+    give back v >= 0 - 128 and v <= 127
+}
+
+-- A relocation at the current byte of the open function.
+task rg_mz_fixup(kind: int, name: word, addend: int) -> void {
+    rg_ipush(rg_mz_fx_pos, rg_ilen(rg_mz_fn_bytes))
+    rg_ipush(rg_mz_fx_br, rg_ilen(rg_mz_br_pos))
+    rg_ipush(rg_mz_fx_type, kind)
+    rg_ipush(rg_mz_fx_sym, rg_mz_symbol(name))
+    rg_ipush(rg_mz_fx_add, addend)
+}
+
+task rg_mz_reloc_record(relocs: ByteBuffer, sec: int, off: int, kind: int, sym: int, addend: int) -> void {
+    relocs.write_int(sec)
+    relocs.write_int(off)
+    relocs.write_int(kind)
+    relocs.write_int(sym)
+    relocs.write_int(addend)
+    rg_mz_reloc_count += 1
+}
+
+-- ---- operands ----
+
+task rg_mz_reg_code(name: word) -> int {
+    give back rg_map_get(rg_mz_regs, name)
+}
+
+task rg_mz_trim(text: word) -> word {
+    give back text.trim()
+}
+
+-- Parse one operand into slot k.
+task rg_mz_operand(k: int, raw: word) -> void {
+    pilot text = rg_mz_trim(raw)
+    rg_mz_okind[k] = 0
+    rg_mz_osize[k] = 0
+    rg_mz_ogot[k] = 0
+    rg_mz_odisp[k] = 0
+    array_set(rg_mz_osym, k, "")
+    pilot code = rg_mz_reg_code(text)
+    if code >= 0 {
+        rg_mz_okind[k] = 1
+        rg_mz_oreg[k] = code % 16
+        pilot class = code / 16
+        if class == 1 { rg_mz_osize[k] = 1 }
+        if class == 2 { rg_mz_osize[k] = 2 }
+        if class == 3 { rg_mz_osize[k] = 4 }
+        if class == 4 { rg_mz_osize[k] = 8 }
+        if class == 5 { rg_mz_osize[k] = 16 }
+        give back
+    }
+    pilot n = text.bytes()
+    pilot open = 0
+    repeat until open >= n or text.byte_at(open) == 91 or text.byte_at(open) == 34 { open += 1 }
+    if open < n and text.byte_at(open) == 91 {
+        rg_mz_okind[k] = 2
+        if text.starts_with("qword") { rg_mz_osize[k] = 8 }
+        if text.starts_with("dword") { rg_mz_osize[k] = 4 }
+        if text.starts_with("word") { rg_mz_osize[k] = 2 }
+        if text.starts_with("byte") { rg_mz_osize[k] = 1 }
+        rg_mz_memory(k, text, open + 1)
+        give back
+    }
+    pilot first = text.byte_at(0)
+    if (first >= 48 and first <= 57) or first == 45 {
+        rg_mz_okind[k] = 3
+        rg_mz_oimm[k] = rg_mz_dec(text)
+        give back
+    }
+    rg_mz_okind[k] = 4
+    pilot name = rg_mz_name_at(text, 0)
+    array_set(rg_mz_osym, k, name)
+}
+
+-- [rip + sym], [rip + sym + N], [rip + sym@GOTPCREL], [reg], [reg +/- N]
+task rg_mz_memory(k: int, text: word, start: int) -> void {
+    pilot n = text.bytes()
+    pilot i = start
+    pilot j = i
+    repeat until j >= n or text.byte_at(j) == 32 or text.byte_at(j) == 93 { j += 1 }
+    pilot base = text.slice(i, j)
+    i = j
+    if base == "rip" {
+        rg_mz_obase[k] = 0 - 1
+        -- " + name"
+        i += 3
+        pilot name = rg_mz_name_at(text, i)
+        array_set(rg_mz_osym, k, name)
+        i = rg_mz_end
+        if i < n and text.byte_at(i) == 64 {
+            -- @GOTPCREL
+            rg_mz_ogot[k] = 1
+            repeat until i >= n or text.byte_at(i) == 93 { i += 1 }
+        }
+    } else {
+        pilot code = rg_mz_reg_code(base)
+        if code < 0 or code / 16 != 4 {
+            rg_fail("MUZZLE: unsupported memory base in '" + text + "'")
+            give back
+        }
+        rg_mz_obase[k] = code % 16
+    }
+    if i + 2 < n and (text.byte_at(i + 1) == 43 or text.byte_at(i + 1) == 45) {
+        pilot negative = text.byte_at(i + 1) == 45
+        pilot a = i + 3
+        pilot b = a
+        repeat until b >= n or text.byte_at(b) == 93 { b += 1 }
+        pilot digits = text.slice(a, b)
+        if not rg_mz_digits(digits) {
+            rg_fail("MUZZLE: cannot read memory operand '" + text + "'")
+            give back
+        }
+        pilot disp = word_to_int(digits)
+        if negative { disp = 0 - disp }
+        rg_mz_odisp[k] = disp
+        i = b
+    }
+    if i >= n or text.byte_at(i) != 93 { rg_fail("MUZZLE: cannot read memory operand '" + text + "'") }
+}
+
+task rg_mz_digits(text: word) -> bool {
+    pilot n = text.bytes()
+    if n == 0 { give back false }
+    pilot i = 0
+    repeat until i >= n {
+        pilot b = text.byte_at(i)
+        if b < 48 or b > 57 { give back false }
+        i += 1
+    }
+    give back true
+}
+
+-- ---- encoding ----
+
+-- One instruction with a ModRM byte: [pfx] [REX] op1 [op2 [op3]] ModRM
+-- [SIB] [disp] [imm]. regf is the ModRM reg field (register number or
+-- opcode digit); rm names the operand slot in the r/m field. Byte
+-- registers spl, bpl, sil and dil need a REX prefix even without bits:
+-- bytes = 1 when the r/m operand may be a byte register, 2 when the reg
+-- field is one too.
+task rg_mz_enc(pfx: int, w: bool, o1: int, o2: int, o3: int, regf: int, rm: int, bytes: int, imm_size: int, imm: int) -> void {
+    pilot rex = 0
+    if w { rex = rex + 8 }
+    if regf >= 8 { rex = rex + 4 }
+    pilot kind = rg_mz_okind[rm]
+    pilot rmnum = 0
+    if kind == 1 {
+        rmnum = rg_mz_oreg[rm]
+    } else if kind == 2 {
+        if rg_mz_obase[rm] >= 0 { rmnum = rg_mz_obase[rm] }
+    } else {
+        rg_fail("MUZZLE: operand is not a register or memory")
+        give back
+    }
+    if rmnum >= 8 { rex = rex + 1 }
+    pilot force = false
+    if bytes >= 1 and kind == 1 and rg_mz_osize[rm] == 1 and rmnum >= 4 and rmnum <= 7 { force = true }
+    if bytes == 2 and regf >= 4 and regf <= 7 { force = true }
+    if pfx > 0 { rg_mz_put(pfx) }
+    if rex > 0 or force { rg_mz_put(64 + rex) }
+    rg_mz_put(o1)
+    if o2 >= 0 { rg_mz_put(o2) }
+    if o3 >= 0 { rg_mz_put(o3) }
+    pilot r = regf % 8
+    if kind == 1 {
+        rg_mz_put(192 + r * 8 + rmnum % 8)
+    } else if rg_mz_obase[rm] < 0 {
+        rg_mz_put(r * 8 + 5)
+        pilot name: word = array_get(rg_mz_osym, rm)
+        if rg_mz_ogot[rm] == 1 {
+            rg_mz_fixup(rg_mz_r_gotpcrelx, name, 0 - 4 - imm_size)
+        } else {
+            rg_mz_fixup(rg_mz_r_pc32, name, rg_mz_odisp[rm] - 4 - imm_size)
+        }
+        rg_mz_le(0, 4)
+    } else {
+        pilot base = rg_mz_obase[rm] % 8
+        pilot disp = rg_mz_odisp[rm]
+        pilot mode = 2
+        if disp == 0 and base != 5 {
+            mode = 0
+        } else if rg_mz_fits8(disp) {
+            mode = 1
+        }
+        rg_mz_put(mode * 64 + r * 8 + base)
+        if base == 4 { rg_mz_put(36) }
+        if mode == 1 { rg_mz_le(disp, 1) }
+        if mode == 2 { rg_mz_le(disp, 4) }
+    }
+    if imm_size > 0 { rg_mz_le(imm, imm_size) }
+}
+
+task rg_mz_bytes2(size: int) -> int {
+    if size == 1 { give back 2 }
+    give back 0
+}
+
+task rg_mz_size_pfx(size: int) -> int {
+    if size == 2 { give back 102 }
+    give back 0
+}
+
+-- add/or/and/sub/xor/cmp: base = 0, 8, 32, 40, 48, 56 (digit = base / 8).
+task rg_mz_alu(base: int) -> void {
+    pilot a = 0
+    pilot b = 1
+    pilot size = rg_mz_osize[a]
+    if rg_mz_okind[a] == 2 and size == 0 { size = rg_mz_osize[b] }
+    pilot w = size == 8
+    pilot pfx = rg_mz_size_pfx(size)
+    pilot bk = rg_mz_okind[b]
+    if bk == 1 and rg_mz_okind[a] != 0 {
+        -- r/m, r
+        pilot op = base + 1
+        if size == 1 { op = base }
+        rg_mz_enc(pfx, w, op, 0 - 1, 0 - 1, rg_mz_oreg[b], a, rg_mz_bytes2(size), 0, 0)
+    } else if bk == 2 and rg_mz_okind[a] == 1 {
+        pilot op = base + 3
+        if size == 1 { op = base + 2 }
+        rg_mz_enc(pfx, w, op, 0 - 1, 0 - 1, rg_mz_oreg[a], b, rg_mz_bytes2(size), 0, 0)
+    } else if bk == 3 {
+        pilot imm = rg_mz_oimm[b]
+        pilot digit = base / 8
+        if size == 1 {
+            if rg_mz_okind[a] == 1 and rg_mz_oreg[a] == 0 {
+                rg_mz_put(base + 4)
+                rg_mz_le(imm, 1)
+            } else {
+                rg_mz_enc(pfx, w, 128, 0 - 1, 0 - 1, digit, a, 1, 1, imm)
+            }
+        } else if rg_mz_fits8(imm) {
+            rg_mz_enc(pfx, w, 131, 0 - 1, 0 - 1, digit, a, 0, 1, imm)
+        } else if rg_mz_okind[a] == 1 and rg_mz_oreg[a] == 0 {
+            if pfx > 0 { rg_mz_put(pfx) }
+            if w { rg_mz_put(72) }
+            rg_mz_put(base + 5)
+            if size == 2 { rg_mz_le(imm, 2) } else { rg_mz_le(imm, 4) }
+        } else {
+            pilot isz = 4
+            if size == 2 { isz = 2 }
+            rg_mz_enc(pfx, w, 129, 0 - 1, 0 - 1, digit, a, 0, isz, imm)
+        }
+    } else {
+        rg_fail("MUZZLE: unsupported operands for an arithmetic instruction")
+    }
+}
+
+task rg_mz_mov() -> void {
+    pilot ak = rg_mz_okind[0]
+    pilot bk = rg_mz_okind[1]
+    pilot size = rg_mz_osize[0]
+    if size == 0 { size = rg_mz_osize[1] }
+    pilot w = size == 8
+    pilot pfx = rg_mz_size_pfx(size)
+    if bk == 1 and (ak == 1 or ak == 2) {
+        pilot op = 137
+        if size == 1 { op = 136 }
+        rg_mz_enc(pfx, w, op, 0 - 1, 0 - 1, rg_mz_oreg[1], 0, rg_mz_bytes2(size), 0, 0)
+    } else if ak == 1 and bk == 2 {
+        pilot op = 139
+        if size == 1 { op = 138 }
+        rg_mz_enc(pfx, w, op, 0 - 1, 0 - 1, rg_mz_oreg[0], 1, rg_mz_bytes2(size), 0, 0)
+    } else if ak == 2 and bk == 3 and size == 1 {
+        rg_mz_enc(0, false, 198, 0 - 1, 0 - 1, 0, 0, 0, 1, rg_mz_oimm[1])
+    } else if ak == 2 and bk == 3 and size == 2 {
+        rg_mz_enc(102, false, 199, 0 - 1, 0 - 1, 0, 0, 0, 2, rg_mz_oimm[1])
+    } else if ak == 2 and bk == 3 and (size == 4 or size == 8) {
+        rg_mz_enc(0, size == 8, 199, 0 - 1, 0 - 1, 0, 0, 0, 4, rg_mz_oimm[1])
+    } else if ak == 1 and bk == 3 and size == 4 {
+        pilot num = rg_mz_oreg[0]
+        if num >= 8 { rg_mz_put(65) }
+        rg_mz_put(184 + num % 8)
+        rg_mz_le(rg_mz_oimm[1], 4)
+    } else if ak == 1 and bk == 3 and size == 8 and rg_mz_oimm[1] >= 0 - 2147483648 and rg_mz_oimm[1] <= 2147483647 {
+        rg_mz_enc(0, true, 199, 0 - 1, 0 - 1, 0, 0, 0, 4, rg_mz_oimm[1])
+    } else {
+        rg_fail("MUZZLE: unsupported mov operands")
+    }
+}
+
+-- SSE: pfx 0F op /r with reg = operand `regop`, r/m = operand `rmop`.
+task rg_mz_sse(pfx: int, w: bool, op: int, regop: int, rmop: int) -> void {
+    rg_mz_enc(pfx, w, 15, op, 0 - 1, rg_mz_oreg[regop], rmop, 0, 0, 0)
+}
+
+-- Branches to labels of the open function: rel8 until relaxation widens
+-- them. cc = condition code, or -1 for jmp.
+task rg_mz_branch(cc: int, label: word) -> void {
+    rg_ipush(rg_mz_br_pos, rg_ilen(rg_mz_fn_bytes))
+    rg_ipush(rg_mz_br_cc, cc)
+    rg_ipush(rg_mz_br_lab, rg_mz_label_id(label))
+    rg_ipush(rg_mz_br_size, 2)
+}
+
+task rg_mz_label_id(name: word) -> int {
+    pilot found = rg_map_get(rg_mz_fn_labels, name)
+    if found >= 0 { give back found }
+    pilot id = rg_ilen(rg_mz_lab_pos)
+    rg_ipush(rg_mz_lab_pos, 0 - 1)
+    rg_ipush(rg_mz_lab_br, 0)
+    rg_map_put(rg_mz_fn_labels, name, id)
+    give back id
+}
+
+task rg_mz_instruction(text: word) -> void {
+    if not rg_mz_fn_open {
+        rg_fail("MUZZLE: instruction outside a function: " + text)
+        give back
+    }
+    pilot n = text.bytes()
+    pilot i = 0
+    repeat until i >= n or text.byte_at(i) != 32 { i += 1 }
+    pilot j = i
+    repeat until j >= n or text.byte_at(j) == 32 { j += 1 }
+    pilot mn = text.slice(i, j)
+    pilot id = rg_map_get(rg_mz_mnems, mn)
+    -- Operands: split on commas outside brackets and quotes.
+    rg_mz_nops = 0
+    pilot a = j + 1
+    pilot depth = 0
+    pilot quoted = false
+    pilot k = a
+    repeat until k > n or a >= n {
+        pilot b = 44
+        if k < n { b = text.byte_at(k) }
+        if b == 34 { quoted = not quoted }
+        if b == 91 { depth += 1 }
+        if b == 93 { depth -= 1 }
+        if k == n or (b == 44 and depth == 0 and not quoted) {
+            if rg_mz_nops < 3 { rg_mz_operand(rg_mz_nops, text.slice(a, k)) }
+            rg_mz_nops += 1
+            a = k + 1
+        }
+        k += 1
+    }
+    if rg_failed { give back }
+    if id < 0 {
+        rg_fail("MUZZLE: cannot encode '" + mn + "' in: " + text)
+        give back
+    }
+    rg_mz_encode(id, text)
+}
+
+task rg_mz_encode(id: int, text: word) -> void {
+    pilot s0 = rg_mz_osize[0]
+    pilot s1 = rg_mz_osize[1]
+    pilot k0 = rg_mz_okind[0]
+    pilot k1 = rg_mz_okind[1]
+    if id == mz_push {
+        pilot num = rg_mz_oreg[0]
+        if num >= 8 { rg_mz_put(65) }
+        rg_mz_put(80 + num % 8)
+    } else if id == mz_leave {
+        rg_mz_put(201)
+    } else if id == mz_ret {
+        rg_mz_put(195)
+    } else if id == mz_ud2 {
+        rg_mz_put(15)
+        rg_mz_put(11)
+    } else if id == mz_nop {
+        rg_mz_put(144)
+    } else if id == mz_cqo {
+        rg_mz_put(72)
+        rg_mz_put(153)
+    } else if id == mz_rep {
+        pilot what: word = array_get(rg_mz_osym, 0)
+        rg_mz_put(243)
+        if what == "movsb" {
+            rg_mz_put(164)
+        } else if what == "stosb" {
+            rg_mz_put(170)
+        } else {
+            rg_fail("MUZZLE: unsupported rep form: " + text)
+        }
+    } else if id == mz_call {
+        if k0 == 1 {
+            rg_mz_enc(0, false, 255, 0 - 1, 0 - 1, 2, 0, 0, 0, 0)
+        } else {
+            pilot name: word = array_get(rg_mz_osym, 0)
+            rg_mz_put(232)
+            rg_mz_fixup(rg_mz_r_plt32, name, 0 - 4)
+            rg_mz_le(0, 4)
+        }
+    } else if id == mz_jmp {
+        rg_mz_branch(0 - 1, array_get(rg_mz_osym, 0))
+    } else if id == mz_jz {
+        rg_mz_branch(4, array_get(rg_mz_osym, 0))
+    } else if id == mz_mov {
+        rg_mz_mov()
+    } else if id == mz_movabs {
+        pilot num = rg_mz_oreg[0]
+        pilot rex = 72
+        if num >= 8 { rex = 73 }
+        rg_mz_put(rex)
+        rg_mz_put(184 + num % 8)
+        rg_mz_le(rg_mz_oimm[1], 8)
+    } else if id == mz_add {
+        rg_mz_alu(0)
+    } else if id == mz_or {
+        rg_mz_alu(8)
+    } else if id == mz_and {
+        rg_mz_alu(32)
+    } else if id == mz_sub {
+        rg_mz_alu(40)
+    } else if id == mz_xor {
+        rg_mz_alu(48)
+    } else if id == mz_cmp {
+        rg_mz_alu(56)
+    } else if id == mz_test and k1 == 3 {
+        if s0 < 4 {
+            rg_fail("MUZZLE: unsupported test form: " + text)
+        } else if k0 == 1 and rg_mz_oreg[0] == 0 {
+            if s0 == 8 { rg_mz_put(72) }
+            rg_mz_put(169)
+            rg_mz_le(rg_mz_oimm[1], 4)
+        } else {
+            rg_mz_enc(0, s0 == 8, 247, 0 - 1, 0 - 1, 0, 0, 0, 4, rg_mz_oimm[1])
+        }
+    } else if id == mz_test {
+        pilot op = 133
+        if s0 == 1 { op = 132 }
+        rg_mz_enc(rg_mz_size_pfx(s0), s0 == 8, op, 0 - 1, 0 - 1, rg_mz_oreg[1], 0, rg_mz_bytes2(s0), 0, 0)
+    } else if id == mz_imul {
+        if rg_mz_nops == 3 {
+            pilot imm = rg_mz_oimm[2]
+            if rg_mz_fits8(imm) {
+                rg_mz_enc(0, s0 == 8, 107, 0 - 1, 0 - 1, rg_mz_oreg[0], 1, 0, 1, imm)
+            } else {
+                rg_mz_enc(0, s0 == 8, 105, 0 - 1, 0 - 1, rg_mz_oreg[0], 1, 0, 4, imm)
+            }
+        } else {
+            rg_mz_enc(0, s0 == 8, 15, 175, 0 - 1, rg_mz_oreg[0], 1, 0, 0, 0)
+        }
+    } else if id == mz_mul or id == mz_div or id == mz_idiv or id == mz_neg {
+        pilot digit = 4
+        if id == mz_div { digit = 6 }
+        if id == mz_idiv { digit = 7 }
+        if id == mz_neg { digit = 3 }
+        if s0 < 4 {
+            rg_fail("MUZZLE: unsupported operand size: " + text)
+            give back
+        }
+        rg_mz_enc(0, s0 == 8, 247, 0 - 1, 0 - 1, digit, 0, 0, 0, 0)
+    } else if id == mz_shl or id == mz_shr or id == mz_sar {
+        pilot digit = 4
+        if id == mz_shr { digit = 5 }
+        if id == mz_sar { digit = 7 }
+        if s0 == 1 or s0 == 2 {
+            rg_fail("MUZZLE: unsupported shift size: " + text)
+        } else if k1 == 3 and rg_mz_oimm[1] == 1 {
+            rg_mz_enc(0, s0 == 8, 209, 0 - 1, 0 - 1, digit, 0, 0, 0, 0)
+        } else if k1 == 3 {
+            rg_mz_enc(0, s0 == 8, 193, 0 - 1, 0 - 1, digit, 0, 0, 1, rg_mz_oimm[1])
+        } else {
+            rg_mz_enc(0, s0 == 8, 211, 0 - 1, 0 - 1, digit, 0, 0, 0, 0)
+        }
+    } else if id == mz_lea {
+        rg_mz_enc(0, s0 == 8, 141, 0 - 1, 0 - 1, rg_mz_oreg[0], 1, 0, 0, 0)
+    } else if id == mz_movzx {
+        pilot op = 182
+        if s1 == 2 { op = 183 }
+        rg_mz_enc(0, s0 == 8, 15, op, 0 - 1, rg_mz_oreg[0], 1, 1, 0, 0)
+    } else if id == mz_movsx {
+        pilot op = 190
+        if s1 == 2 { op = 191 }
+        rg_mz_enc(0, s0 == 8, 15, op, 0 - 1, rg_mz_oreg[0], 1, 1, 0, 0)
+    } else if id == mz_movsxd {
+        rg_mz_enc(0, true, 99, 0 - 1, 0 - 1, rg_mz_oreg[0], 1, 0, 0, 0)
+    } else if id == mz_cmove {
+        rg_mz_enc(0, s0 == 8, 15, 68, 0 - 1, rg_mz_oreg[0], 1, 0, 0, 0)
+    } else if id == mz_btc {
+        rg_mz_enc(0, s0 == 8, 15, 186, 0 - 1, 7, 0, 0, 1, rg_mz_oimm[1])
+    } else if id == mz_movq {
+        if k0 == 1 and s0 == 16 and k1 == 1 and s1 == 16 {
+            rg_mz_sse(243, false, 126, 0, 1)
+        } else if k0 == 1 and s0 == 16 and k1 == 1 {
+            rg_mz_sse(102, true, 110, 0, 1)
+        } else if k0 == 1 and s1 == 16 {
+            rg_mz_sse(102, true, 126, 1, 0)
+        } else if k0 == 2 and s1 == 16 {
+            rg_mz_sse(102, false, 214, 1, 0)
+        } else if s0 == 16 and k1 == 2 {
+            rg_mz_sse(243, false, 126, 0, 1)
+        } else {
+            rg_fail("MUZZLE: unsupported movq form: " + text)
+        }
+    } else if id == mz_movd {
+        if s0 == 16 {
+            rg_mz_sse(102, false, 110, 0, 1)
+        } else if s1 == 16 {
+            rg_mz_sse(102, false, 126, 1, 0)
+        } else {
+            rg_fail("MUZZLE: unsupported movd form: " + text)
+        }
+    } else if id >= mz_addsd and id <= mz_divss {
+        -- addsd subsd mulsd divsd addss subss mulss divss
+        pilot at = id - mz_addsd
+        pilot pfx = 242
+        if at >= 4 { pfx = 243 }
+        pilot ops = at % 4
+        pilot op = 88
+        if ops == 1 { op = 92 }
+        if ops == 2 { op = 89 }
+        if ops == 3 { op = 94 }
+        rg_mz_sse(pfx, false, op, 0, 1)
+    } else if id == mz_ucomisd {
+        rg_mz_sse(102, false, 46, 0, 1)
+    } else if id == mz_ucomiss {
+        rg_mz_enc(0, false, 15, 46, 0 - 1, rg_mz_oreg[0], 1, 0, 0, 0)
+    } else if id == mz_cvtsi2sd or id == mz_cvtsi2ss {
+        pilot pfx = 242
+        if id == mz_cvtsi2ss { pfx = 243 }
+        rg_mz_sse(pfx, s1 == 8, 42, 0, 1)
+    } else if id == mz_cvttsd2si or id == mz_cvttss2si {
+        pilot pfx = 242
+        if id == mz_cvttss2si { pfx = 243 }
+        rg_mz_sse(pfx, s0 == 8, 44, 0, 1)
+    } else if id == mz_cvtsd2ss {
+        rg_mz_sse(242, false, 90, 0, 1)
+    } else if id == mz_cvtss2sd {
+        rg_mz_sse(243, false, 90, 0, 1)
+    } else if id >= mz_seto and id <= mz_setg {
+        rg_mz_enc(0, false, 15, 144 + id - mz_seto, 0 - 1, 0, 0, 1, 0, 0)
+    } else {
+        rg_fail("MUZZLE: cannot encode: " + text)
+    }
+}
+
+-- ---- functions: relaxation and flush ----
+
+task rg_mz_fn_begin(name: word) -> void {
+    rg_mz_fn_open = true
+    rg_mz_fn_sym = rg_mz_symbol(name)
+    rg_iclear(rg_mz_fn_bytes)
+    rg_iclear(rg_mz_lab_pos)
+    rg_iclear(rg_mz_lab_br)
+    rg_iclear(rg_mz_br_pos)
+    rg_iclear(rg_mz_br_cc)
+    rg_iclear(rg_mz_br_lab)
+    rg_iclear(rg_mz_br_size)
+    rg_iclear(rg_mz_fx_pos)
+    rg_iclear(rg_mz_fx_br)
+    rg_iclear(rg_mz_fx_type)
+    rg_iclear(rg_mz_fx_sym)
+    rg_iclear(rg_mz_fx_add)
+    rg_map_drop(rg_mz_fn_labels)
+    rg_mz_fn_labels = rg_map_new(64)
+}
+
+task rg_mz_fn_label(name: word) -> void {
+    pilot id = rg_mz_label_id(name)
+    if rg_iget(rg_mz_lab_pos, id) >= 0 {
+        rg_fail("MUZZLE: label defined twice: " + name)
+        give back
+    }
+    rg_iset(rg_mz_lab_pos, id, rg_ilen(rg_mz_fn_bytes))
+    rg_iset(rg_mz_lab_br, id, rg_ilen(rg_mz_br_pos))
+}
+
+-- Relax the open function's branches, then copy it into the text buffer
+-- (already aligned) with its relocations.
+task rg_mz_fn_end(text: ByteBuffer, relocs: ByteBuffer) -> void {
+    pilot nbr = rg_ilen(rg_mz_br_pos)
+    pilot nlab = rg_ilen(rg_mz_lab_pos)
+    pilot l = 0
+    repeat until l >= nlab {
+        if rg_iget(rg_mz_lab_pos, l) < 0 {
+            rg_fail("MUZZLE: branch to an undefined label")
+            give back
+        }
+        l += 1
+    }
+    -- pre[k] = bytes of branches 0..k-1.
+    pilot pre = rg_inew_zeros(nbr + 1)
+    pilot changed = true
+    repeat until not changed {
+        changed = false
+        pilot k = 0
+        pilot sum = 0
+        repeat until k >= nbr {
+            rg_iset(pre, k, sum)
+            sum += rg_iget(rg_mz_br_size, k)
+            k += 1
+        }
+        rg_iset(pre, nbr, sum)
+        k = 0
+        repeat until k >= nbr {
+            if rg_iget(rg_mz_br_size, k) == 2 {
+                pilot finish = rg_iget(rg_mz_br_pos, k) + rg_iget(pre, k) + 2
+                pilot lab = rg_iget(rg_mz_br_lab, k)
+                pilot target = rg_iget(rg_mz_lab_pos, lab) + rg_iget(pre, rg_iget(rg_mz_lab_br, lab))
+                if not rg_mz_fits8(target - finish) {
+                    if rg_iget(rg_mz_br_cc, k) < 0 { rg_iset(rg_mz_br_size, k, 5) } else { rg_iset(rg_mz_br_size, k, 6) }
+                    changed = true
+                }
+            }
+            k += 1
+        }
+    }
+    pilot base = text.length()
+    rg_iset(rg_mz_sym_value, rg_mz_fn_sym, base)
+    rg_iset(rg_mz_sym_sec, rg_mz_fn_sym, rg_mz_text)
+    pilot nbytes = rg_ilen(rg_mz_fn_bytes)
+    pilot at = 0
+    pilot k = 0
+    repeat until k > nbr {
+        pilot stop = nbytes
+        if k < nbr { stop = rg_iget(rg_mz_br_pos, k) }
+        repeat until at >= stop {
+            text.write_byte(rg_iget(rg_mz_fn_bytes, at))
+            at += 1
+        }
+        if k < nbr {
+            pilot size = rg_iget(rg_mz_br_size, k)
+            pilot cc = rg_iget(rg_mz_br_cc, k)
+            pilot lab = rg_iget(rg_mz_br_lab, k)
+            pilot target = rg_iget(rg_mz_lab_pos, lab) + rg_iget(pre, rg_iget(rg_mz_lab_br, lab))
+            pilot finish = at + rg_iget(pre, k) + size
+            pilot disp = target - finish
+            if size == 2 {
+                if cc < 0 { text.write_byte(235) } else { text.write_byte(112 + cc) }
+                rg_mz_buf_le(text, disp, 1)
+            } else if size == 5 {
+                text.write_byte(233)
+                rg_mz_buf_le(text, disp, 4)
+            } else {
+                text.write_byte(15)
+                text.write_byte(128 + cc)
+                rg_mz_buf_le(text, disp, 4)
+            }
+        }
+        k += 1
+    }
+    pilot total = nbytes + rg_iget(pre, nbr)
+    rg_iset(rg_mz_sym_size, rg_mz_fn_sym, total)
+    pilot f = 0
+    repeat until f >= rg_ilen(rg_mz_fx_pos) {
+        pilot off = base + rg_iget(rg_mz_fx_pos, f) + rg_iget(pre, rg_iget(rg_mz_fx_br, f))
+        rg_mz_reloc_record(relocs, rg_mz_text, off, rg_iget(rg_mz_fx_type, f), rg_iget(rg_mz_fx_sym, f), rg_iget(rg_mz_fx_add, f))
+        f += 1
+    }
+    rg_irelease(pre)
+    rg_mz_fn_open = false
+    rg_mz_sec_size[rg_mz_text] = text.length()
+}
+
+-- Clang's NOP fill for code alignment: 10-byte NOPs, then one shorter.
+-- (GNU as reaches 11 bytes; the gate's reference is clang -c.)
+task rg_mz_nops_fill(text: ByteBuffer, count: int) -> void {
+    pilot left = count
+    repeat until left <= 0 {
+        pilot n = left
+        if n > 10 { n = 10 }
+        if n == 1 { text.write_byte(144) }
+        if n == 2 { rg_mz_bytes(text, "102 144") }
+        if n == 3 { rg_mz_bytes(text, "15 31 0") }
+        if n == 4 { rg_mz_bytes(text, "15 31 64 0") }
+        if n == 5 { rg_mz_bytes(text, "15 31 68 0 0") }
+        if n == 6 { rg_mz_bytes(text, "102 15 31 68 0 0") }
+        if n == 7 { rg_mz_bytes(text, "15 31 128 0 0 0 0") }
+        if n == 8 { rg_mz_bytes(text, "15 31 132 0 0 0 0 0") }
+        if n == 9 { rg_mz_bytes(text, "102 15 31 132 0 0 0 0 0") }
+        if n == 10 { rg_mz_bytes(text, "102 46 15 31 132 0 0 0 0 0") }
+        left -= n
+    }
+}
+
+task rg_mz_bytes(buf: ByteBuffer, list: word) -> void {
+    pilot n = list.bytes()
+    pilot a = 0
+    repeat until a >= n {
+        pilot b = a
+        repeat until b >= n or list.byte_at(b) == 32 { b += 1 }
+        buf.write_byte(word_to_int(list.slice(a, b)))
+        a = b + 1
+    }
+}
+
+-- ---- data ----
+
+-- The buffer of a data section (text is never written here).
+task rg_mz_pad_data(data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, count: int) -> void {
+    pilot i = 0
+    repeat until i >= count {
+        rg_mz_data_byte(data, rodata, relro, 0)
+        i += 1
+    }
+}
+
+task rg_mz_data_byte(data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, b: int) -> void {
+    pilot s = rg_mz_sec
+    if s == rg_mz_data {
+        data.write_byte(b)
+    } else if s == rg_mz_rodata {
+        rodata.write_byte(b)
+    } else if s == rg_mz_relro {
+        relro.write_byte(b)
+    } else if s == rg_mz_bss {
+        if b != 0 { rg_fail("MUZZLE: non-zero data in .bss") }
+    } else {
+        rg_fail("MUZZLE: data outside a data section")
+    }
+    rg_mz_sec_size[s] = rg_mz_sec_size[s] + 1
+}
+
+task rg_mz_data_le(data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, v: int, n: int) -> void {
+    pilot x = v
+    pilot i = 0
+    repeat until i >= n {
+        pilot b = x % 256
+        if b < 0 { b = b + 256 }
+        rg_mz_data_byte(data, rodata, relro, b)
+        x = (x - b) / 256
+        i += 1
+    }
+}
+
+-- A decimal literal as the 64-bit pattern it names: values past the
+-- int range (u64 constants such as 18446744073709551615) wrap the way
+-- the assembler stores them. Built from 32-bit halves so no step
+-- overflows.
+task rg_mz_dec(lit: word) -> int {
+    pilot n = lit.bytes()
+    pilot i = 0
+    pilot negative = false
+    if n > 0 and lit.byte_at(0) == 45 {
+        negative = true
+        i = 1
+    }
+    if not rg_mz_digits(lit.slice(i, n)) {
+        rg_fail("MUZZLE: cannot read number '" + lit + "'")
+        give back 0
+    }
+    pilot lo = 0
+    pilot hi = 0
+    repeat until i >= n {
+        pilot wide = lo * 10 + (lit.byte_at(i) - 48)
+        lo = wide % 4294967296
+        hi = (hi * 10 + wide / 4294967296) % 4294967296
+        i += 1
+    }
+    if negative {
+        pilot borrow = 1
+        if lo != 0 { borrow = 0 }
+        lo = (4294967296 - lo) % 4294967296
+        hi = (4294967295 - hi + borrow) % 4294967296
+    }
+    if hi >= 2147483648 { give back (hi - 4294967296) * 4294967296 + lo }
+    give back hi * 4294967296 + lo
+}
+
+-- A hex literal (0x...) as the low and high 32-bit halves of its value.
+pilot rg_mz_lo = 0
+pilot rg_mz_hi = 0
+
+task rg_mz_hex(lit: word) -> void {
+    rg_mz_lo = 0
+    rg_mz_hi = 0
+    pilot n = lit.bytes()
+    pilot i = 2
+    pilot digits = n - 2
+    repeat until i >= n {
+        pilot d = rg_hex_value(lit.byte_at(i))
+        pilot place = n - 1 - i
+        if place < 8 {
+            rg_mz_lo = rg_mz_lo * 16 + d
+        } else if place < 16 {
+            rg_mz_hi = rg_mz_hi * 16 + d
+        } else if d != 0 {
+            rg_fail("MUZZLE: hex literal wider than 64 bits: " + lit)
+        }
+        i += 1
+    }
+    if digits > 16 { rg_mz_hi = rg_mz_hi % 4294967296 }
+}
+
+-- IEEE bits of a decimal literal as a double (halves) or a float (lo).
+-- Scaling by two is exact, so the bits come out of plain num arithmetic.
+task rg_mz_float_bits(lit: word, double: bool) -> void {
+    pilot x = word_to_num(lit)
+    pilot sign = 0
+    if lit.starts_with("-") { sign = 1 }
+    if x < 0.0 { x = 0.0 - x }
+    rg_mz_lo = 0
+    rg_mz_hi = 0
+    if x == 0.0 {
+        if double { rg_mz_hi = sign * 2147483648 } else { rg_mz_lo = sign * 2147483648 }
+        give back
+    }
+    pilot e = 0
+    repeat until x < 2.0 {
+        x = x / 2.0
+        e += 1
+    }
+    repeat until x >= 1.0 {
+        x = x * 2.0
+        e -= 1
+    }
+    pilot frac = x - 1.0
+    if double {
+        if e < 0 - 1022 or e > 1023 {
+            rg_fail("MUZZLE: double literal out of the normal range: " + lit)
+            give back
+        }
+        pilot mant = (frac * 4503599627370496.0).to_int()
+        rg_mz_lo = mant % 4294967296
+        rg_mz_hi = sign * 2147483648 + (e + 1023) * 1048576 + mant / 4294967296
+    } else {
+        if e < 0 - 126 or e > 127 {
+            rg_fail("MUZZLE: float literal out of the normal range: " + lit)
+            give back
+        }
+        pilot scaled = frac * 8388608.0
+        pilot mant = scaled.to_int()
+        if mant.to_num() != scaled {
+            rg_fail("MUZZLE: float literal is not exact: " + lit)
+            give back
+        }
+        rg_mz_lo = sign * 2147483648 + (e + 127) * 8388608 + mant
+    }
+}
+
+-- ---- lines ----
+
+-- Feed the queued lines to MUZZLE (object mode only).
+task rg_mz_drain(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> void {
+    if not rg_obj { give back }
+    pilot i = 0
+    pilot n = array_len(rg_out_q)
+    repeat until i >= n or rg_failed {
+        rg_mz_line(rg_wget(rg_out_q, i), text, data, rodata, relro, relocs)
+        i += 1
+    }
+    array_release(rg_out_q)
+    rg_out_q = array_new()
+}
+
+-- Most instruction lines repeat (the same stack slot moves in every
+-- function), so a line whose encoding needs no relocation or branch and
+-- fits 7 bytes is kept, packed into one int (length in the low 3 bits,
+-- then the bytes): the next time the same line comes it is copied, not
+-- parsed again.
+pilot rg_mz_cache = 0
+
+task rg_mz_cached(line: word) -> void {
+    if not rg_mz_fn_open {
+        rg_fail("MUZZLE: instruction outside a function: " + line.trim())
+        give back
+    }
+    pilot hit = rg_map_get(rg_mz_cache, line)
+    if hit >= 0 {
+        pilot len = hit % 8
+        pilot rest = hit / 8
+        pilot i = 0
+        repeat until i >= len {
+            rg_mz_put(rest % 256)
+            rest = rest / 256
+            i += 1
+        }
+        give back
+    }
+    pilot start = rg_ilen(rg_mz_fn_bytes)
+    pilot fixups = rg_ilen(rg_mz_fx_pos)
+    pilot branches = rg_ilen(rg_mz_br_pos)
+    rg_mz_instruction(line.trim())
+    if rg_failed { give back }
+    pilot len = rg_ilen(rg_mz_fn_bytes) - start
+    if len > 7 or rg_ilen(rg_mz_fx_pos) != fixups or rg_ilen(rg_mz_br_pos) != branches { give back }
+    pilot packed = 0
+    pilot i = len - 1
+    repeat until i < 0 {
+        packed = packed * 256 + rg_iget(rg_mz_fn_bytes, start + i)
+        i -= 1
+    }
+    rg_map_put(rg_mz_cache, line, packed * 8 + len)
+}
+
+-- Feed one line of RAILGUN's assembly text to MUZZLE.
+task rg_mz_line(line: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> void {
+    if rg_failed { give back }
+    pilot n = line.bytes()
+    if n == 0 { give back }
+    if line.byte_at(0) != 32 {
+        -- "name:" with maybe a directive after it.
+        pilot name = rg_mz_name_at(line, 0)
+        pilot rest = line.slice(rg_mz_end + 1, n).trim()
+        rg_mz_label(name, text, relocs)
+        if rest != "" { rg_mz_line("    " + rest, text, data, rodata, relro, relocs) }
+        give back
+    }
+    if n > 4 and line.byte_at(4) != 46 {
+        rg_mz_cached(line)
+        give back
+    }
+    pilot body = line.trim()
+    pilot m = body.bytes()
+    pilot j = 0
+    repeat until j >= m or body.byte_at(j) == 32 { j += 1 }
+    pilot dir = body.slice(0, j)
+    pilot arg = ""
+    if j < m { arg = body.slice(j + 1, m) }
+    if dir == ".text" {
+        rg_mz_sec = rg_mz_text
+    } else if dir == ".data" {
+        rg_mz_sec = rg_mz_data
+    } else if dir == ".bss" {
+        rg_mz_sec = rg_mz_bss
+    } else if dir == ".section" {
+        if arg.starts_with(".rodata") {
+            rg_mz_sec = rg_mz_rodata
+        } else if arg.starts_with(".data.rel.ro") {
+            rg_mz_sec = rg_mz_relro
+        } else if arg.starts_with(".note.GNU-stack") {
+            rg_mz_sec = rg_mz_note
+        } else {
+            rg_fail("MUZZLE: unknown section " + arg)
+        }
+    } else if dir == ".p2align" {
+        pilot log = word_to_int(arg)
+        pilot unit = 1
+        pilot i = 0
+        repeat until i >= log {
+            unit = unit * 2
+            i += 1
+        }
+        if unit > rg_mz_sec_align[rg_mz_sec] { rg_mz_sec_align[rg_mz_sec] = unit }
+        if rg_mz_sec == rg_mz_text {
+            if rg_mz_fn_open {
+                rg_fail("MUZZLE: alignment inside a function")
+                give back
+            }
+            pilot size = text.length()
+            rg_mz_nops_fill(text, rg_round_up(size, unit) - size)
+            rg_mz_sec_size[rg_mz_text] = text.length()
+        } else {
+            pilot size = rg_mz_sec_size[rg_mz_sec]
+            rg_mz_pad_data(data, rodata, relro, rg_round_up(size, unit) - size)
+        }
+    } else if dir == ".globl" {
+        rg_iset(rg_mz_sym_global, rg_mz_symbol(rg_mz_name_at(arg, 0)), 1)
+    } else if dir == ".type" {
+        pilot id = rg_mz_symbol(rg_mz_name_at(arg, 0))
+        if arg.ends_with("@function") { rg_iset(rg_mz_sym_type, id, 2) } else { rg_iset(rg_mz_sym_type, id, 1) }
+    } else if dir == ".size" {
+        pilot id = rg_mz_symbol(rg_mz_name_at(arg, 0))
+        pilot value = arg.slice(rg_mz_end + 2, arg.bytes())
+        if value.starts_with(".-") {
+            if not rg_mz_fn_open or id != rg_mz_fn_sym {
+                rg_fail("MUZZLE: .size of a function that is not open: " + arg)
+                give back
+            }
+            rg_mz_fn_end(text, relocs)
+        } else {
+            rg_iset(rg_mz_sym_size, id, word_to_int(value))
+        }
+    } else if dir == ".zero" {
+        pilot count = word_to_int(arg)
+        if rg_mz_sec == rg_mz_bss {
+            rg_mz_sec_size[rg_mz_bss] = rg_mz_sec_size[rg_mz_bss] + count
+        } else {
+            rg_mz_pad_data(data, rodata, relro, count)
+        }
+    } else if dir == ".byte" or dir == ".short" or dir == ".long" or dir == ".quad" {
+        pilot width = 1
+        if dir == ".short" { width = 2 }
+        if dir == ".long" { width = 4 }
+        if dir == ".quad" { width = 8 }
+        rg_mz_values(arg, width, data, rodata, relro, relocs)
+    } else if dir == ".double" {
+        rg_mz_float_bits(arg, true)
+        rg_mz_data_le(data, rodata, relro, rg_mz_lo, 4)
+        rg_mz_data_le(data, rodata, relro, rg_mz_hi, 4)
+    } else if dir == ".float" {
+        rg_mz_float_bits(arg, false)
+        rg_mz_data_le(data, rodata, relro, rg_mz_lo, 4)
+    } else if dir == ".intel_syntax" or dir == ".file" {
+        pilot nothing = 0
+    } else {
+        rg_fail("MUZZLE: unsupported directive: " + body)
+    }
+}
+
+task rg_mz_label(name: word, text: ByteBuffer, relocs: ByteBuffer) -> void {
+    if rg_mz_sec == rg_mz_text {
+        if rg_mz_is_label(name) {
+            if not rg_mz_fn_open {
+                rg_fail("MUZZLE: code label outside a function: " + name)
+                give back
+            }
+            rg_mz_fn_label(name)
+        } else {
+            if rg_mz_fn_open {
+                rg_fail("MUZZLE: function " + name + " starts before the last one ended")
+                give back
+            }
+            rg_mz_fn_begin(name)
+        }
+        give back
+    }
+    rg_mz_define(name, rg_mz_sec, rg_mz_sec_size[rg_mz_sec])
+}
+
+-- `.byte 1,2,3`, `.quad 5`, `.quad sym`, `.quad sym + 8`, `.quad 0x...`.
+task rg_mz_values(arg: word, width: int, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> void {
+    pilot n = arg.bytes()
+    pilot a = 0
+    repeat until a >= n {
+        pilot b = a
+        repeat until b >= n or arg.byte_at(b) == 44 { b += 1 }
+        pilot item = arg.slice(a, b).trim()
+        pilot first = item.byte_at(0)
+        if item.starts_with("0x") or item.starts_with("0X") {
+            rg_mz_hex(item)
+            if width == 8 {
+                rg_mz_data_le(data, rodata, relro, rg_mz_lo, 4)
+                rg_mz_data_le(data, rodata, relro, rg_mz_hi, 4)
+            } else {
+                rg_mz_data_le(data, rodata, relro, rg_mz_lo, width)
+            }
+        } else if (first >= 48 and first <= 57) or first == 45 {
+            rg_mz_data_le(data, rodata, relro, rg_mz_dec(item), width)
+        } else {
+            if width != 8 {
+                rg_fail("MUZZLE: symbol in data narrower than 8 bytes")
+                give back
+            }
+            pilot name = rg_mz_name_at(item, 0)
+            pilot addend = 0
+            pilot m = item.bytes()
+            if rg_mz_end + 3 < m {
+                pilot extra = word_to_int(item.slice(rg_mz_end + 3, m))
+                if item.byte_at(rg_mz_end + 1) == 45 { addend = 0 - extra } else { addend = extra }
+            }
+            rg_mz_reloc_record(relocs, rg_mz_sec, rg_mz_sec_size[rg_mz_sec], rg_mz_r_64, rg_mz_symbol(name), addend)
+            rg_mz_data_le(data, rodata, relro, 0, 8)
+        }
+        a = b + 1
+    }
+}
+
+-- ---- the ELF64 file ----
+
+-- Section header indices in the file.
+pilot rg_mz_sh_text = 1
+pilot rg_mz_sh_data = 3
+pilot rg_mz_sh_bss = 5
+pilot rg_mz_sh_rodata = 6
+pilot rg_mz_sh_relro = 8
+pilot rg_mz_sh_note = 10
+pilot rg_mz_sh_symtab = 11
+pilot rg_mz_sh_strtab = 12
+pilot rg_mz_sh_shstrtab = 13
+pilot rg_mz_sh_count = 14
+
+task rg_mz_sh_of(sec: int) -> int {
+    if sec == rg_mz_text { give back rg_mz_sh_text }
+    if sec == rg_mz_data { give back rg_mz_sh_data }
+    if sec == rg_mz_bss { give back rg_mz_sh_bss }
+    if sec == rg_mz_rodata { give back rg_mz_sh_rodata }
+    if sec == rg_mz_relro { give back rg_mz_sh_relro }
+    give back rg_mz_sh_note
+}
+
+-- Symbol table index of each content section's section symbol: 2..6.
+task rg_mz_secsym(sec: int) -> int {
+    give back 1 + sec
+}
+
+task rg_mz_copy(from: ByteBuffer, to: ByteBuffer) -> void {
+    from.seek(0)
+    pilot n = from.length()
+    pilot i = 0
+    repeat until i >= n {
+        to.write_byte(from.read_byte())
+        i += 1
+    }
+}
+
+task rg_mz_pad_to(out: ByteBuffer, align: int) -> void {
+    repeat until out.length() % align == 0 { out.write_byte(0) }
+}
+
+task rg_mz_strtab_add(strtab: ByteBuffer, name: word) -> int {
+    pilot at = strtab.length()
+    strtab.write_word(name)
+    strtab.write_byte(0)
+    give back at
+}
+
+task rg_mz_sym_entry(out: ByteBuffer, name: int, info: int, shndx: int, value: int, size: int) -> void {
+    rg_mz_buf_le(out, name, 4)
+    out.write_byte(info)
+    out.write_byte(0)
+    rg_mz_buf_le(out, shndx, 2)
+    rg_mz_buf_le(out, value, 8)
+    rg_mz_buf_le(out, size, 8)
+}
+
+-- Write the object: header, section contents, section headers at the end.
+task rg_mz_write(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> bool {
+    if rg_mz_fn_open {
+        rg_fail("MUZZLE: the last function has no .size")
+        give back false
+    }
+    -- Symbol table: null, file, section symbols, locals, then globals.
+    pilot nsym = array_len(rg_mz_sym_name)
+    pilot index = rg_inew_zeros(nsym)
+    pilot strtab = ByteBuffer::new()
+    strtab.write_byte(0)
+    pilot symtab = ByteBuffer::new()
+    rg_mz_sym_entry(symtab, 0, 0, 0, 0, 0)
+    rg_mz_sym_entry(symtab, rg_mz_strtab_add(strtab, "railgun"), 4, 65521, 0, 0)
+    pilot s = 1
+    repeat until s > 5 {
+        rg_mz_sym_entry(symtab, 0, 3, rg_mz_sh_of(s), 0, 0)
+        s += 1
+    }
+    pilot next = 7
+    pilot pass = 0
+    pilot first_global = 0
+    repeat until pass >= 2 {
+        if pass == 1 { first_global = next }
+        pilot i = 0
+        repeat until i >= nsym {
+            pilot name = rg_wget(rg_mz_sym_name, i)
+            pilot global = rg_iget(rg_mz_sym_global, i) == 1 or rg_iget(rg_mz_sym_sec, i) == 0
+            pilot wanted = (pass == 0 and not global) or (pass == 1 and global)
+            if wanted and not rg_mz_is_label(name) {
+                pilot bind = 0
+                if global { bind = 1 }
+                pilot sec = rg_iget(rg_mz_sym_sec, i)
+                pilot shndx = 0
+                if sec != 0 { shndx = rg_mz_sh_of(sec) }
+                rg_mz_sym_entry(symtab, rg_mz_strtab_add(strtab, name), bind * 16 + rg_iget(rg_mz_sym_type, i), shndx, rg_iget(rg_mz_sym_value, i), rg_iget(rg_mz_sym_size, i))
+                rg_iset(index, i, next)
+                next += 1
+            }
+            i += 1
+        }
+        pass += 1
+    }
+    -- Relocations per section, from the records.
+    pilot rela_text = ByteBuffer::new()
+    pilot rela_data = ByteBuffer::new()
+    pilot rela_rodata = ByteBuffer::new()
+    pilot rela_relro = ByteBuffer::new()
+    relocs.seek(0)
+    pilot r = 0
+    repeat until r >= rg_mz_reloc_count or rg_failed {
+        pilot sec = relocs.read_int()
+        pilot off = relocs.read_int()
+        pilot kind = relocs.read_int()
+        pilot sym = relocs.read_int()
+        pilot addend = relocs.read_int()
+        pilot target = rg_iget(index, sym)
+        pilot name = rg_wget(rg_mz_sym_name, sym)
+        if rg_mz_is_label(name) {
+            pilot where = rg_iget(rg_mz_sym_sec, sym)
+            if where == 0 {
+                rg_fail("MUZZLE: reference to undefined label " + name)
+            } else {
+                target = rg_mz_secsym(where)
+                addend = addend + rg_iget(rg_mz_sym_value, sym)
+            }
+        }
+        if sec == rg_mz_text {
+            rg_mz_rela(rela_text, off, target, kind, addend)
+        } else if sec == rg_mz_data {
+            rg_mz_rela(rela_data, off, target, kind, addend)
+        } else if sec == rg_mz_rodata {
+            rg_mz_rela(rela_rodata, off, target, kind, addend)
+        } else {
+            rg_mz_rela(rela_relro, off, target, kind, addend)
+        }
+        r += 1
+    }
+    if rg_failed { give back false }
+    pilot shstr = ByteBuffer::new()
+    shstr.write_byte(0)
+    -- Contents and their file offsets, in section header order.
+    pilot out = ByteBuffer::new()
+    repeat until out.length() >= 64 { out.write_byte(0) }
+    pilot offs = rg_inew_zeros(rg_mz_sh_count)
+    pilot sizes = rg_inew_zeros(rg_mz_sh_count)
+    rg_mz_place(out, text, rg_mz_sh_text, rg_mz_sec_align[rg_mz_text], offs, sizes)
+    rg_mz_place(out, rela_text, rg_mz_sh_text + 1, 8, offs, sizes)
+    rg_mz_place(out, data, rg_mz_sh_data, rg_mz_sec_align[rg_mz_data], offs, sizes)
+    rg_mz_place(out, rela_data, rg_mz_sh_data + 1, 8, offs, sizes)
+    rg_iset(offs, rg_mz_sh_bss, out.length())
+    rg_iset(sizes, rg_mz_sh_bss, rg_mz_sec_size[rg_mz_bss])
+    rg_mz_place(out, rodata, rg_mz_sh_rodata, rg_mz_sec_align[rg_mz_rodata], offs, sizes)
+    rg_mz_place(out, rela_rodata, rg_mz_sh_rodata + 1, 8, offs, sizes)
+    rg_mz_place(out, relro, rg_mz_sh_relro, rg_mz_sec_align[rg_mz_relro], offs, sizes)
+    rg_mz_place(out, rela_relro, rg_mz_sh_relro + 1, 8, offs, sizes)
+    rg_iset(offs, rg_mz_sh_note, out.length())
+    rg_mz_place(out, symtab, rg_mz_sh_symtab, 8, offs, sizes)
+    rg_mz_place(out, strtab, rg_mz_sh_strtab, 1, offs, sizes)
+    -- Section names (written into shstr before it is placed).
+    pilot names = rg_inew_zeros(rg_mz_sh_count)
+    rg_iset(names, 1, rg_mz_strtab_add(shstr, ".text"))
+    rg_iset(names, 2, rg_mz_strtab_add(shstr, ".rela.text"))
+    rg_iset(names, 3, rg_mz_strtab_add(shstr, ".data"))
+    rg_iset(names, 4, rg_mz_strtab_add(shstr, ".rela.data"))
+    rg_iset(names, 5, rg_mz_strtab_add(shstr, ".bss"))
+    rg_iset(names, 6, rg_mz_strtab_add(shstr, ".rodata"))
+    rg_iset(names, 7, rg_mz_strtab_add(shstr, ".rela.rodata"))
+    rg_iset(names, 8, rg_mz_strtab_add(shstr, ".data.rel.ro"))
+    rg_iset(names, 9, rg_mz_strtab_add(shstr, ".rela.data.rel.ro"))
+    rg_iset(names, 10, rg_mz_strtab_add(shstr, ".note.GNU-stack"))
+    rg_iset(names, 11, rg_mz_strtab_add(shstr, ".symtab"))
+    rg_iset(names, 12, rg_mz_strtab_add(shstr, ".strtab"))
+    rg_iset(names, 13, rg_mz_strtab_add(shstr, ".shstrtab"))
+    rg_mz_place(out, shstr, rg_mz_sh_shstrtab, 1, offs, sizes)
+    rg_mz_pad_to(out, 8)
+    pilot shoff = out.length()
+    -- Section headers.
+    rg_mz_shdr(out, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    rg_mz_shdr(out, rg_iget(names, 1), 1, 6, rg_iget(offs, 1), rg_iget(sizes, 1), 0, 0, rg_mz_sec_align[rg_mz_text], 0)
+    rg_mz_shdr(out, rg_iget(names, 2), 4, 64, rg_iget(offs, 2), rg_iget(sizes, 2), rg_mz_sh_symtab, 1, 8, 24)
+    rg_mz_shdr(out, rg_iget(names, 3), 1, 3, rg_iget(offs, 3), rg_iget(sizes, 3), 0, 0, rg_mz_sec_align[rg_mz_data], 0)
+    rg_mz_shdr(out, rg_iget(names, 4), 4, 64, rg_iget(offs, 4), rg_iget(sizes, 4), rg_mz_sh_symtab, 3, 8, 24)
+    rg_mz_shdr(out, rg_iget(names, 5), 8, 3, rg_iget(offs, 5), rg_iget(sizes, 5), 0, 0, rg_mz_sec_align[rg_mz_bss], 0)
+    rg_mz_shdr(out, rg_iget(names, 6), 1, 2, rg_iget(offs, 6), rg_iget(sizes, 6), 0, 0, rg_mz_sec_align[rg_mz_rodata], 0)
+    rg_mz_shdr(out, rg_iget(names, 7), 4, 64, rg_iget(offs, 7), rg_iget(sizes, 7), rg_mz_sh_symtab, 6, 8, 24)
+    rg_mz_shdr(out, rg_iget(names, 8), 1, 3, rg_iget(offs, 8), rg_iget(sizes, 8), 0, 0, rg_mz_sec_align[rg_mz_relro], 0)
+    rg_mz_shdr(out, rg_iget(names, 9), 4, 64, rg_iget(offs, 9), rg_iget(sizes, 9), rg_mz_sh_symtab, 8, 8, 24)
+    rg_mz_shdr(out, rg_iget(names, 10), 1, 0, rg_iget(offs, 10), 0, 0, 0, 1, 0)
+    rg_mz_shdr(out, rg_iget(names, 11), 2, 0, rg_iget(offs, 11), rg_iget(sizes, 11), rg_mz_sh_strtab, first_global, 8, 24)
+    rg_mz_shdr(out, rg_iget(names, 12), 3, 0, rg_iget(offs, 12), rg_iget(sizes, 12), 0, 0, 1, 0)
+    rg_mz_shdr(out, rg_iget(names, 13), 3, 0, rg_iget(offs, 13), rg_iget(sizes, 13), 0, 0, 1, 0)
+    -- The ELF header goes first: write it into its own buffer, then the rest.
+    pilot file = ByteBuffer::new()
+    rg_mz_bytes(file, "127 69 76 70 2 1 1 0 0 0 0 0 0 0 0 0")
+    rg_mz_buf_le(file, 1, 2)
+    rg_mz_buf_le(file, 62, 2)
+    rg_mz_buf_le(file, 1, 4)
+    rg_mz_buf_le(file, 0, 8)
+    rg_mz_buf_le(file, 0, 8)
+    rg_mz_buf_le(file, shoff, 8)
+    rg_mz_buf_le(file, 0, 4)
+    rg_mz_buf_le(file, 64, 2)
+    rg_mz_buf_le(file, 0, 2)
+    rg_mz_buf_le(file, 0, 2)
+    rg_mz_buf_le(file, 64, 2)
+    rg_mz_buf_le(file, rg_mz_sh_count, 2)
+    rg_mz_buf_le(file, rg_mz_sh_shstrtab, 2)
+    out.seek(64)
+    pilot total = out.length()
+    pilot i = 64
+    repeat until i >= total {
+        file.write_byte(out.read_byte())
+        i += 1
+    }
+    pilot written = fs::write_bytes_checked(path, file)
+    pilot ok = fs::result_ok(written)
+    fs::result_release(written)
+    strtab.release()
+    symtab.release()
+    shstr.release()
+    rela_text.release()
+    rela_data.release()
+    rela_rodata.release()
+    rela_relro.release()
+    out.release()
+    file.release()
+    rg_irelease(index)
+    rg_irelease(offs)
+    rg_irelease(sizes)
+    rg_irelease(names)
+    if not ok { rg_fail("MUZZLE: cannot write " + path) }
+    give back ok
+}
+
+task rg_mz_rela(out: ByteBuffer, off: int, sym: int, kind: int, addend: int) -> void {
+    rg_mz_buf_le(out, off, 8)
+    rg_mz_buf_le(out, kind, 4)
+    rg_mz_buf_le(out, sym, 4)
+    rg_mz_buf_le(out, addend, 8)
+}
+
+task rg_mz_place(out: ByteBuffer, from: ByteBuffer, sh: int, align: int, offs: int, sizes: int) -> void {
+    pilot a = align
+    if a < 1 { a = 1 }
+    rg_mz_pad_to(out, a)
+    rg_iset(offs, sh, out.length())
+    rg_iset(sizes, sh, from.length())
+    rg_mz_copy(from, out)
+}
+
+task rg_mz_shdr(out: ByteBuffer, name: int, kind: int, flags: int, off: int, size: int, link: int, info: int, align: int, entsize: int) -> void {
+    rg_mz_buf_le(out, name, 4)
+    rg_mz_buf_le(out, kind, 4)
+    rg_mz_buf_le(out, flags, 8)
+    rg_mz_buf_le(out, 0, 8)
+    rg_mz_buf_le(out, off, 8)
+    rg_mz_buf_le(out, size, 8)
+    rg_mz_buf_le(out, link, 4)
+    rg_mz_buf_le(out, info, 4)
+    rg_mz_buf_le(out, align, 8)
+    rg_mz_buf_le(out, entsize, 8)
+}

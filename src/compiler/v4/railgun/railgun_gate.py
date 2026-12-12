@@ -1,7 +1,7 @@
 """Differential gate for RAILGUN's first shot (x86-64 Linux).
 
 RAILGUN is FREAK's own backend, written in FREAK and compiled by V4
-(railgun/railgun.fk). Its first shot reads the LLVM text module V4 emits
+(railgun/railgun.fk and muzzle.fk). Its first shot reads the LLVM text module V4 emits
 and writes x86-64 assembly itself (Intel syntax, System V ABI); no LLVM
 pass touches the code. With -o it writes the ELF64 object itself instead
 (MUZZLE, RAILGUN's own encoder); the system linker still finishes the job
@@ -28,7 +28,7 @@ turns that into assembly, and the result must compile V3.5's source to
 the same C and the same LLVM text as the reference V3.5 compiler. Its
 MUZZLE object must link to the same loaded sections too.
 
-Before the examples, RAILGUN builds itself: V4 compiles railgun.fk to a
+Before the examples, RAILGUN builds itself: V4 compiles its sources to a
 module, the V4-built RAILGUN turns that module into assembly, and the
 linked result (RAILGUN built by RAILGUN) must write the same assembly for
 its own module, byte for byte: a fixed point. MUZZLE's object for that
@@ -58,7 +58,9 @@ import llvm_inprocess_gate as inprocess  # noqa: E402
 import llvm_module_gate  # noqa: E402
 import v35_seed  # noqa: E402
 
-RAILGUN_SOURCE = Path(__file__).resolve().parent / "railgun.fk"
+# RAILGUN's sources, flattened by build_v4 in this order: the core (LLVM text
+# front, instruction selection, main), then MUZZLE (encoder + ELF writer).
+RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name for name in ("railgun.fk", "muzzle.fk"))
 # Programs that pin a RAILGUN fix the examples do not cover; compared like
 # the examples.
 REGRESSIONS = Path(__file__).resolve().parent / "regressions"
@@ -95,7 +97,8 @@ def build_railgun(clang: str) -> Path:
     output = WORK / "railgun"
     output.parent.mkdir(parents=True, exist_ok=True)
     built = checks.run_with_heartbeat(
-        [sys.executable, "-u", str(V4_ROOT / "build_v4.py"), str(RAILGUN_SOURCE), "-o", str(output), "--bootstrap-root"],
+        [sys.executable, "-u", str(V4_ROOT / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(output),
+         "--bootstrap-root"],
         label="RAILGUN build", timeout_seconds=STEP_TIMEOUT_SECONDS, memory_limit_mb=STEP_MEMORY_LIMIT_MB,
     )
     if built.returncode != 0:
@@ -108,7 +111,7 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     work = WORK / "self"
     work.mkdir(parents=True, exist_ok=True)
     module = work / "railgun.ll"
-    built = run([sys.executable, "-u", str(V4_ROOT / "build_v4.py"), str(RAILGUN_SOURCE), "-o", str(module),
+    built = run([sys.executable, "-u", str(V4_ROOT / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(module),
                  "--emit-llvm", "--bootstrap-root"], "RAILGUN module")
     if built.returncode != 0:
         raise RuntimeError(f"V4 did not emit RAILGUN's module:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
@@ -127,7 +130,7 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
         raise RuntimeError(f"RAILGUN built by RAILGUN did not link:\n{linked.stderr[-2000:]}")
     second = run([str(self_built), str(module)], "RAILGUN (self-built) on itself")
     if second.returncode != 0 or second.stdout != first.stdout:
-        raise RuntimeError("RAILGUN built by RAILGUN is not a fixed point: its assembly for railgun.fk differs")
+        raise RuntimeError("RAILGUN built by RAILGUN is not a fixed point: its assembly for its own module differs")
     lines = first.stdout.count("\n")
     print(f"railgun-gate self-build: fixed point ({lines} lines of assembly for its own module)")
     muzzled = work / "railgun-muzzle.o"
@@ -140,7 +143,7 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     again = work / "railgun-muzzle-self.o"
     muzzle_object(self_built, module, again, "RAILGUN's own module (self-built RAILGUN)")
     if again.read_bytes() != muzzled.read_bytes():
-        raise RuntimeError("RAILGUN built by RAILGUN writes a different object for railgun.fk")
+        raise RuntimeError("RAILGUN built by RAILGUN writes a different object for its own module")
     print(f"railgun-gate MUZZLE: RAILGUN's own object ({muzzled.stat().st_size} bytes) links to the assembler's "
           "loaded sections; the self-built RAILGUN writes the same object")
     return self_built
