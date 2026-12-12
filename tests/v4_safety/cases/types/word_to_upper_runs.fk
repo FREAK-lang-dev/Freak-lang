@@ -1,0 +1,14 @@
+-- to_upper maps every scalar to its Unicode 17 default full uppercase (no
+-- locale tailoring), so one scalar can become several; the receiver is
+-- only lent.
+-- bible: 7.2
+-- expect: run
+-- stdout: STRASSE GET
+-- stdout: get 8
+
+task main() -> int {
+    pilot verb = "get"
+    say "straße".to_upper() + " " + verb.to_upper()
+    say verb + " " + word_from_int("ǆΐ".to_upper().length() + 4)
+    give back 0
+}
