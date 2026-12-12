@@ -543,7 +543,7 @@ yet known.
 
 ## Backend delivery lane (deferred)
 
-Source: `freak-v4-rust-style-in-memory-llvm-proposal.md` and the maintainer's
+Source: `freak-v4-rust-style-in-memory-llvm-proposal.md` (never committed) and the maintainer's
 direction of 2026-10-05. Target shape:
 
 ```
@@ -560,8 +560,7 @@ second backend is real.
 **Gates for B1 onward:** A4 complete (Runtime MIR exists and codegen makes no
 ownership decision) and Tier 2 complete (V4 compiles V4). B0 has no gate.
 
-**Go or no-go** is taken after B2's measurements, on the proposal's sections
-38 and 39. **Rollback:** delete B2 onward; B1 and every semantic layer are
+**Go or no-go** is taken after B2's measurements (taken 2026-12-12: go). **Rollback:** delete B2 onward; B1 and every semantic layer are
 unaffected.
 
 ### B0: no-regret work on the text backend (any time)
@@ -585,7 +584,7 @@ unaffected.
 - [ ] **M** Optimisation pipeline for O0 to O3 through the shim; `--emit-llvm-before-opt` and `--emit-llvm-after-opt`. Progress: codegen's modules run `default<O0..O3>` in process through the bridge (`freak_lb_module_from_text`, `llvm_bridge/freak_lb_text_driver.c`) and match text plus Clang in the differential gate; the two flags remain
 - [ ] **M** Object emission through a target machine; sizes, alignments and data layout asked of the target instead of hard-coded. Progress: the bridge emits objects through the session's target machine and answers sizes, alignments and field offsets from its data layout for all four release targets and `wasm32-unknown-wasip1` (features pinned to the Web lane's `+sign-ext,+mutable-globals`, `Os`/`Oz` pipelines, wasm objects checked by the gate). Codegen's host modules are emitted as objects through it in the differential gate, and its wasm32 modules in the wasm parity lane (`tests/v4_wasm_parity.py --in-process`: same results as Clang, 87 same, 22 fenced); `freak build` does not use it yet, and codegen still hard-codes its layouts
 - [x] **M** Differential gate: text plus Clang against in-process, every native gate program at O0, O2 and O3, plain and sanitized, comparing exit status, stdout and stderr. Done 2026-12-07: Linux x86-64 and arm64 plain and sanitized, macOS arm64 and Windows x64 plain: `llvm_inprocess_gate.py` and `--sanitize` (CI jobs "V4 LLVM bridge"; arm64, macOS and Windows in the merge queue and nightly) compare every native example at O0, O2 and O3 (69 on Linux x86-64, none skipped; the two C ABI examples link the helpers `check_v4.py` keeps); sanitized runs instrument the module with AddressSanitizer in both routes and the runtime with ASan and UBSan, and any report fails. Sanitized runs stay on Linux, where Clang links the upstream ASan runtime the pinned LLVM's pass targets (Apple's has its own ABI; Windows is not tried). See [BACKEND_DELIVERY.md](BACKEND_DELIVERY.md#codegens-modules-in-process-2026-12-06)
-- [ ] **M** Measurements from the proposal's section 23, plus compiler binary size per platform; go or no-go recorded here. Progress: `benchmarks/v4/llvm_inprocess_measure.py` measured Linux x86-64 on the same LLVM: module text to object in process takes 0.82x to 0.97x of text plus Clang on the 88 native examples and 1.08x to 1.38x on the compiler's own 32.9 MB module, with 16% to 18% less peak memory; LLVM adds about 48 MB stripped to a 12 MB compiler. **Go** (maintainer, 2026-12-12): LLVM goes inside the `freak` binary, and the text plus Clang route stays as the bootstrap and fallback. The other hosts report from the bridge job; their sizes remain. See [BACKEND_DELIVERY.md](BACKEND_DELIVERY.md#measurements-2026-12-12)
+- [ ] **M** Measurements: backend time, peak memory and object size of both routes, plus compiler binary size per platform; go or no-go recorded here. Progress: `benchmarks/v4/llvm_inprocess_measure.py` measured Linux x86-64 on the same LLVM: module text to object in process takes 0.82x to 0.97x of text plus Clang on the 88 native examples and 1.08x to 1.38x on the compiler's own 32.9 MB module, with 16% to 18% less peak memory; LLVM adds about 48 MB stripped to a 12 MB compiler. **Go** (maintainer, 2026-12-12): LLVM goes inside the `freak` binary, and the text plus Clang route stays as the bootstrap and fallback. The other hosts report from the bridge job; their sizes remain. See [BACKEND_DELIVERY.md](BACKEND_DELIVERY.md#measurements-2026-12-12)
 
 ### B3: linking without Clang
 

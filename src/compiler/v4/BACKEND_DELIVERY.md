@@ -420,9 +420,9 @@ times the step B2 changes, module text to object, on both routes: median
 wall time, peak resident memory and object size, for every native example
 and for any extra module. Both routes parse text; what B1's structured
 module would save by skipping the printer and the parse is not measured
-until lowering fills the module. The proposal itself is not in the
-repository, so "section 23" is read here as backend time, memory, output
-size and the size of the compiler binary.
+until lowering fills the module. The proposal the checklist once cited is
+not in the repository, so the row is defined as these four: backend time,
+peak memory, object size and the size of the compiler binary.
 
 Linux x86-64 (4 cores, Clang 22.1.8 from the pinned release for the text
 route, so both routes run the same LLVM; median of 3 runs for the examples,
