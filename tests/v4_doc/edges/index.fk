@@ -1,0 +1,6 @@
+--! A module named like the entry page.
+
+--- Peeks.
+launch task peek(x: int) -> int {
+    give back x
+}
