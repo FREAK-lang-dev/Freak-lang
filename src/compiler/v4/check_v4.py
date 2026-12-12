@@ -20027,6 +20027,12 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # Interpolation holes alone: a tab before `(` still reads as a call, and
     # a `{value: ...}` body is text, the same split MIR lowers.
     ("std_prelude_holes", "std_prelude_holes.fk", "hex ff\n{value: std_abs(1)} stays text\n", 0, "bootstrap"),
+    # word.to_upper() (std::http's request line): Unicode 17 default full
+    # uppercase, the counterpart of to_lower. ASCII lines match V3.5; the
+    # rest is checked against the UCD oracle in tests/v4_unicode_runtime.py.
+    ("word_uppercase", "word_uppercase.fk",
+     "a\0b\nA\0B\nA\0B\nSTRASSE \u0399\u0308\u0301 FFI \u02bcN \u01c4\n\u03a3\u03a3 \u03a9 \u4e2d\U0001f642 ALREADY UPPER\nGET /\n2\n",
+     0, "strict"),
 )
 
 # Route constants used to be refused in codegen; a read now lowers the
