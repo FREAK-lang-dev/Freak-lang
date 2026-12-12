@@ -36,8 +36,10 @@ compare and passes; Windows x64 and AArch64 are later slices.
 
 ## Where this sits in the RAILGUN plan
 
-This is slice 0 and the first shot of the RAILGUN master bible, built the
-quickest way: no rgir yet, no register allocator (every SSA value has a
-frame slot), single threaded, no content hashes. The next steps are rgir
-v0.2 as the input (from the B1 typed module instead of text), then SABOT's
-register allocation, then MUZZLE, Win64 and AArch64.
+This is slice 0 and the first shot of the RAILGUN Master Bible v4 (`bible/`),
+built the quickest way: no rgir yet, no register allocator (every SSA value
+has a frame slot), single threaded, no content hashes. Work follows
+`RAILGUN_CHECKLIST.html` in order: the pre-slice-2 hotfixes, then rgir as the
+direct input (instead of LLVM text), MUZZLE (direct x86-64 encoding into
+ELF/COFF objects), RECOIL's Win64 ABI, then MAGNETO register allocation and
+the APFSDS (`--release`) tier. `AGENTS.md` has the rules for working here.
