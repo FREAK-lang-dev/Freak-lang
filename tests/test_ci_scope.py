@@ -142,7 +142,7 @@ class CiScope(unittest.TestCase):
             with self.subTest(script=relative):
                 self.assertFalse(ci_scope.is_v4_only(relative), "ci.yml runs a V4-only file")
         forbidden = re.compile(
-            r"compiler/v4/(crates|tests|examples|check_v4|build_v4|build_lsp|self_host)"
+            r"compiler/v4/(crates|tests|examples|check_v4|build_v4|build_lsp|build_doc|self_host)"
             r"|tests/v4_|benchmarks/v4|v4_scale_bench"
         )
         # freakc/auditor.py reads check_v4.py for audit-conformance, which

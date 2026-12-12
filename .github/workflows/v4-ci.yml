@@ -334,6 +334,35 @@ jobs:
       - name: Build freak-lsp and run its JSON-RPC contracts
         run: python -u tests/v4_lsp_server.py
 
+  v4-doc:
+    name: freak doc generator (${{ matrix.os }})
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests: Linux only; merge queue and manual runs: all three.
+        os: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Clang (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+
+      - name: Install LLVM (Windows)
+        if: runner.os == 'Windows'
+        run: choco install llvm -y
+
+      - name: Build freak-doc and run its contracts
+        run: python -u tests/v4_doc.py
+
   v4-llvm-bridge:
     # Backend delivery lane B2: FREAK drives the pinned LLVM in process.
     # Linux x86-64 first; the other release hosts follow with their archives.

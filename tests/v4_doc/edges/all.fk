@@ -1,0 +1,11 @@
+--! A module named like the all-items page.
+
+--- Counts with [helper].
+launch task tally(x: int) -> int {
+    give back helper(x)
+}
+
+--- A private helper.
+task helper(x: int) -> int {
+    give back x + 1
+}

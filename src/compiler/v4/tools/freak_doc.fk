@@ -1,0 +1,1996 @@
+-- ===================================================================
+-- freak-doc - Maverick documentation generator (`freak doc`)
+-- ===================================================================
+-- Reads a program or library through the V4 front end (module graph,
+-- HIR, resolve, TY) and writes a static HTML site plus an optional JSON
+-- dump. Nothing here re-parses FREAK by hand: items, visibility,
+-- attributes, modules and impl/doctrine facts come from the crates, and
+-- declarations, doc comments and code examples are read from the
+-- lexer's token stream, so `---` inside a string is never a doc.
+--
+-- Doc comments (bible "Doc comments"):
+--   --- text     documents the item (or member) right below it
+--   --! text     documents the module; written before its first item
+--   ----...      four or more dashes stay an ordinary comment (banners)
+-- Bodies are Markdown (CommonMark subset). [`name`] and [name] are
+-- intra-doc links, resolved against the documented items.
+--
+-- The build prepends fdoc_release_version, fdoc_style_css and
+-- fdoc_search_js (see build_doc.py), so the assets in tools/doc_assets/
+-- ship inside the binary.
+-- ===================================================================
+
+-- Literal braces: V3.5 reads {name} inside a string as interpolation.
+pilot fdoc_lb = "{"
+pilot fdoc_rb = "}"
+
+-- Command line.
+pilot fdoc_entry_path = ""
+pilot fdoc_out_dir = "doc"
+pilot fdoc_std_root = ""
+pilot fdoc_title = ""
+-- "auto": a program (entry has `main`) documents private items too, like
+-- cargo doc does for binaries; a library documents launched items only.
+pilot fdoc_visibility_mode = "auto"
+pilot fdoc_want_json = false
+pilot fdoc_quiet = false
+pilot fdoc_root_mode = "strict"
+
+-- Front-end handles.
+pilot fdoc_stream = 0 - 1
+pilot fdoc_hir = 0 - 1
+pilot fdoc_resolve = 0 - 1
+pilot fdoc_ty = 0 - 1
+pilot fdoc_input = ""
+pilot fdoc_snippet_file = 60000
+
+-- Modules: one row per documented module (std modules are skipped).
+pilot fdoc_mod_ids = 0
+pilot fdoc_mod_names = 0
+pilot fdoc_mod_files = 0
+pilot fdoc_mod_docs = 0
+pilot fdoc_mod_paths = 0
+
+-- Items.
+pilot fdoc_item_kinds = 0
+pilot fdoc_item_names = 0
+pilot fdoc_item_mods = 0
+pilot fdoc_item_headers = 0
+pilot fdoc_item_header_starts = 0
+pilot fdoc_item_header_ends = 0
+pilot fdoc_item_docs = 0
+pilot fdoc_item_attrs = 0
+pilot fdoc_item_public = 0
+pilot fdoc_item_lines = 0
+pilot fdoc_item_targets = 0
+pilot fdoc_item_doctrines = 0
+pilot fdoc_item_shown = 0
+pilot fdoc_item_defs = 0
+-- An impl's target as written (`Box<T>`); fdoc_item_targets keeps the
+-- base name (`Box`) that matches the type's item.
+pilot fdoc_item_target_texts = 0
+
+-- Members (fields, route cases, doctrine/impl/extern tasks).
+pilot fdoc_mem_owners = 0
+pilot fdoc_mem_kinds = 0
+pilot fdoc_mem_names = 0
+pilot fdoc_mem_headers = 0
+pilot fdoc_mem_starts = 0
+pilot fdoc_mem_ends = 0
+pilot fdoc_mem_docs = 0
+
+-- Diagnostics of the doc build itself.
+pilot fdoc_warnings = 0
+pilot fdoc_broken_links = 0
+pilot fdoc_current_item = 0 - 1
+-- Summaries render a paragraph a second time; only the full render warns.
+pilot fdoc_links_quiet = false
+
+-- ===================================================================
+-- Small text helpers
+-- ===================================================================
+
+task fdoc_is_space(ch: word) -> bool {
+    give back ch == " " or ch == "\t" or ch == "\r"
+}
+
+task fdoc_trim(text: word) -> word {
+    pilot start = 0
+    pilot finish = text.length()
+    repeat until start >= finish or not (fdoc_is_space(text.char_at(start)) or text.char_at(start) == "\n") {
+        start += 1
+    }
+    repeat until finish <= start or not (fdoc_is_space(text.char_at(finish - 1)) or text.char_at(finish - 1) == "\n") {
+        finish -= 1
+    }
+    give back v4_slice(text, start, finish)
+}
+
+task fdoc_starts(text: word, prefix: word) -> bool {
+    if prefix.length() > text.length() { give back false }
+    give back v4_slice(text, 0, prefix.length()) == prefix
+}
+
+-- First index of `needle` (any length) at or after `from`, or -1.
+-- (v4_index_of_from matches one character only.)
+task fdoc_find(text: word, needle: word, from: int) -> int {
+    pilot n = needle.length()
+    if n == 0 { give back from }
+    pilot first_ch = needle.char_at(0)
+    pilot i = from
+    if i < 0 { i = 0 }
+    pilot last = text.length() - n
+    repeat until i > last {
+        if text.char_at(i) == first_ch {
+            if n == 1 { give back i }
+            if v4_slice(text, i, i + n) == needle { give back i }
+        }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+task fdoc_is_ident_char(ch: word) -> bool {
+    if ch == "_" { give back true }
+    if ch >= "a" and ch <= "z" { give back true }
+    if ch >= "A" and ch <= "Z" { give back true }
+    if ch >= "0" and ch <= "9" { give back true }
+    give back false
+}
+
+task fdoc_is_digit(ch: word) -> bool {
+    give back ch >= "0" and ch <= "9"
+}
+
+task fdoc_escape(text: word) -> word {
+    pilot out = ""
+    pilot i = 0
+    pilot run_start = 0
+    pilot n = text.length()
+    repeat until i >= n {
+        pilot ch = text.char_at(i)
+        pilot rep = ""
+        if ch == "&" { rep = "&amp;" }
+        if ch == "<" { rep = "&lt;" }
+        if ch == ">" { rep = "&gt;" }
+        if ch == "\"" { rep = "&quot;" }
+        if rep != "" {
+            out = out + v4_slice(text, run_start, i) + rep
+            run_start = i + 1
+        }
+        i += 1
+    }
+    give back out + v4_slice(text, run_start, n)
+}
+
+task fdoc_json_str(text: word) -> word {
+    pilot out = "\""
+    pilot i = 0
+    pilot run_start = 0
+    pilot n = text.length()
+    repeat until i >= n {
+        pilot ch = text.char_at(i)
+        pilot rep = ""
+        if ch == "\\" { rep = "\\\\" }
+        if ch == "\"" { rep = "\\\"" }
+        if ch == "\n" { rep = "\\n" }
+        if ch == "\r" { rep = "\\r" }
+        if ch == "\t" { rep = "\\t" }
+        if ch == "<" { rep = "\\u003c" }
+        if rep != "" {
+            out = out + v4_slice(text, run_start, i) + rep
+            run_start = i + 1
+        }
+        i += 1
+    }
+    give back out + v4_slice(text, run_start, n) + "\""
+}
+
+-- Line number (1-based) of a byte offset in the joined input.
+task fdoc_line_of(offset: int) -> int {
+    pilot line_no = 1
+    pilot i = 0
+    repeat until i >= offset or i >= fdoc_input.length() {
+        if fdoc_input.char_at(i) == "\n" { line_no += 1 }
+        i += 1
+    }
+    give back line_no
+}
+
+task fdoc_warn(message: word) -> void {
+    fdoc_warnings += 1
+    if not fdoc_quiet { say "warning: " + message }
+}
+
+-- ===================================================================
+-- Doc comments
+-- ===================================================================
+
+task fdoc_is_outer_doc(comment: word) -> bool {
+    if not fdoc_starts(comment, "---") { give back false }
+    if fdoc_starts(comment, "----") { give back false }
+    give back true
+}
+
+task fdoc_is_inner_doc(comment: word) -> bool {
+    give back fdoc_starts(comment, "--!")
+}
+
+-- The text of a doc line: the marker and one following space removed.
+task fdoc_doc_line_text(comment: word) -> word {
+    pilot rest = v4_slice(comment, 3, comment.length())
+    if fdoc_starts(rest, " ") { rest = v4_slice(rest, 1, rest.length()) }
+    pilot n = rest.length()
+    repeat until n <= 0 or not fdoc_is_space(rest.char_at(n - 1)) {
+        n -= 1
+    }
+    give back v4_slice(rest, 0, n)
+}
+
+task fdoc_token_type(token_id: int) -> word {
+    give back v4_lex_token_type(fdoc_stream, token_id)
+}
+
+task fdoc_token_value(token_id: int) -> word {
+    give back v4_lex_token_value(fdoc_stream, token_id)
+}
+
+task fdoc_token_start(token_id: int) -> int {
+    give back v4_span_start(v4_lex_token_span(fdoc_stream, token_id))
+}
+
+task fdoc_token_end(token_id: int) -> int {
+    give back v4_span_end(v4_lex_token_span(fdoc_stream, token_id))
+}
+
+-- A real (non-synthetic) token: the lexer inserts zero-width `{` tokens
+-- for some block forms; they are not source text.
+task fdoc_token_is_real(token_id: int) -> bool {
+    give back fdoc_token_end(token_id) > fdoc_token_start(token_id)
+}
+
+task fdoc_is_comment_token(token_id: int) -> bool {
+    if fdoc_token_type(token_id) != v4_tok_trivia { give back false }
+    give back fdoc_starts(fdoc_token_value(token_id), "--")
+}
+
+task fdoc_is_newline_token(token_id: int) -> bool {
+    give back fdoc_token_type(token_id) == v4_tok_trivia and fdoc_token_value(token_id) == "\n"
+}
+
+task fdoc_first_token_at(offset: int) -> int {
+    give back v4_lex_first_boundary(fdoc_stream, offset, false)
+}
+
+-- The `---` block right above token `first` (blank lines and ordinary
+-- comments end it), oldest line first, joined by newlines.
+task fdoc_outer_docs_before(first: int) -> word {
+    pilot lines = ""
+    pilot have = false
+    pilot newlines = 0
+    pilot k = first - 1
+    repeat until k < 0 {
+        pilot kind = fdoc_token_type(k)
+        if kind != v4_tok_trivia { give back lines }
+        pilot value = fdoc_token_value(k)
+        if value == "\n" {
+            newlines += 1
+            if newlines >= 2 { give back lines }
+        } else if fdoc_starts(value, "--") {
+            if not fdoc_is_outer_doc(value) { give back lines }
+            if have {
+                lines = fdoc_doc_line_text(value) + "\n" + lines
+            } else {
+                lines = fdoc_doc_line_text(value)
+                have = true
+            }
+            newlines = 0
+        }
+        k -= 1
+    }
+    give back lines
+}
+
+-- Where an item's lead starts: its attributes, then `launch` and its
+-- optional (package)/(universe) scope on the same line.
+task fdoc_lead_token(item_id: int) -> int {
+    pilot start = v4_span_start(v4_hir_item_span(fdoc_hir, item_id))
+    pilot attr = 0
+    repeat until attr >= v4_hir_item_attribute_count(fdoc_hir, item_id) {
+        pilot attr_item = v4_hir_item_attribute_item(fdoc_hir, item_id, attr)
+        if attr_item >= 0 {
+            pilot attr_start = v4_span_start(v4_hir_item_span(fdoc_hir, attr_item))
+            if attr_start < start { start = attr_start }
+        }
+        attr += 1
+    }
+    pilot first = fdoc_first_token_at(start)
+    give back fdoc_launch_token_before(first)
+}
+
+-- Step back over `launch`, `launch(package)` on the token's own line.
+task fdoc_launch_token_before(first: int) -> int {
+    pilot best = first
+    pilot k = first - 1
+    repeat until k < 0 {
+        pilot kind = fdoc_token_type(k)
+        pilot value = fdoc_token_value(k)
+        if kind == v4_tok_trivia {
+            if value == "\n" or fdoc_starts(value, "--") { give back best }
+        } else if value == "launch" {
+            give back k
+        } else if value == "(" or value == ")" or value == "package" or value == "universe" {
+            -- part of launch(...) when a launch precedes it
+        } else {
+            give back best
+        }
+        k -= 1
+    }
+    give back best
+}
+
+-- `--!` lines before the first token of a module that is not trivia.
+task fdoc_inner_docs(start: int, finish: int) -> word {
+    pilot lines = ""
+    pilot have = false
+    pilot k = fdoc_first_token_at(start)
+    pilot count = v4_lex_token_count(fdoc_stream)
+    repeat until k >= count {
+        if fdoc_token_start(k) >= finish { give back lines }
+        if fdoc_token_type(k) != v4_tok_trivia { give back lines }
+        pilot value = fdoc_token_value(k)
+        if fdoc_is_inner_doc(value) {
+            if have {
+                lines = lines + "\n" + fdoc_doc_line_text(value)
+            } else {
+                lines = fdoc_doc_line_text(value)
+                have = true
+            }
+        }
+        k += 1
+    }
+    give back lines
+}
+
+-- ===================================================================
+-- Declarations from the token stream
+-- ===================================================================
+
+-- Source text of tokens [first, stop) with trivia collapsed to one
+-- space and comments dropped.
+task fdoc_tokens_text(first: int, stop: int) -> word {
+    pilot out = ""
+    pilot gap = false
+    pilot k = first
+    repeat until k >= stop {
+        if fdoc_token_type(k) == v4_tok_trivia {
+            if out != "" { gap = true }
+        } else if fdoc_token_type(k) != v4_tok_eof and fdoc_token_is_real(k) {
+            if gap { out = out + " " }
+            out = out + fdoc_source_of(k)
+            gap = false
+        }
+        k += 1
+    }
+    give back out
+}
+
+-- A token as written (string tokens keep their quotes).
+task fdoc_source_of(token_id: int) -> word {
+    give back v4_slice(fdoc_input, fdoc_token_start(token_id), fdoc_token_end(token_id))
+}
+
+-- Where an item's declaration header ends: the body's `{` at depth 0, a
+-- `=>` arrow body, or the item's last token.
+task fdoc_header_stop(first: int, item_end: int, kind: word) -> int {
+    pilot parens = 0
+    pilot k = first
+    pilot count = v4_lex_token_count(fdoc_stream)
+    pilot stops_at_brace = kind == v4_hir_task or kind == v4_hir_shape or kind == v4_hir_route or kind == v4_hir_doctrine or kind == v4_hir_impl or kind == v4_hir_extern
+    repeat until k >= count {
+        if fdoc_token_start(k) >= item_end { give back k }
+        if fdoc_token_type(k) == v4_tok_symbol {
+            pilot value = fdoc_token_value(k)
+            if value == "(" or value == "[" { parens += 1 }
+            if value == ")" or value == "]" { parens -= 1 }
+            if parens <= 0 and stops_at_brace and value == "{" { give back k }
+            if parens <= 0 and kind == v4_hir_task and value == "=>" { give back k }
+        }
+        k += 1
+    }
+    give back k
+}
+
+task fdoc_member_kind_for(owner_kind: word) -> word {
+    if owner_kind == v4_hir_shape { give back "field" }
+    if owner_kind == v4_hir_route { give back "case" }
+    give back "method"
+}
+
+-- The next real (non-trivia) token at or after k, or stop.
+task fdoc_next_real(k: int, stop: int) -> int {
+    pilot j = k
+    repeat until j >= stop {
+        if fdoc_token_type(j) != v4_tok_trivia and fdoc_token_is_real(j) { give back j }
+        j += 1
+    }
+    give back stop
+}
+
+-- `@name` or `@name(args)` starting at the `@` token: its last token.
+task fdoc_attribute_end(at: int, stop: int) -> int {
+    pilot name_token = fdoc_next_real(at + 1, stop)
+    if name_token >= stop { give back at }
+    pilot after = fdoc_next_real(name_token + 1, stop)
+    if after >= stop or fdoc_token_value(after) != "(" { give back name_token }
+    pilot depth = 0
+    pilot j = after
+    repeat until j >= stop {
+        if fdoc_token_type(j) == v4_tok_symbol and fdoc_token_value(j) == "(" { depth += 1 }
+        if fdoc_token_type(j) == v4_tok_symbol and fdoc_token_value(j) == ")" {
+            depth -= 1
+            if depth == 0 { give back j }
+        }
+        j += 1
+    }
+    give back stop - 1
+}
+
+task fdoc_add_member(owner: int, kind: word, first: int, stop: int, docs: word) -> void {
+    pilot k = first
+    pilot name = ""
+    pilot saw_task = false
+    repeat until k >= stop or name != "" {
+        if fdoc_token_type(k) == v4_tok_symbol and fdoc_token_value(k) == "@" {
+            k = fdoc_attribute_end(k, stop)
+        } else if fdoc_token_type(k) == v4_tok_ident {
+            name = fdoc_token_value(k)
+        } else if fdoc_token_type(k) == v4_tok_keyword and fdoc_token_value(k) == "task" {
+            saw_task = true
+        }
+        k += 1
+    }
+    if name == "" { give back }
+    pilot member_kind = kind
+    if kind == "method" and not saw_task { give back }
+    array_push(fdoc_mem_owners, word_from_int(owner))
+    array_push(fdoc_mem_kinds, member_kind)
+    array_push(fdoc_mem_names, name)
+    array_push(fdoc_mem_headers, fdoc_tokens_text(first, stop))
+    array_push(fdoc_mem_starts, word_from_int(first))
+    array_push(fdoc_mem_ends, word_from_int(stop))
+    array_push(fdoc_mem_docs, docs)
+}
+
+-- Members of a braced body: each starts at depth 1 after a newline or a
+-- comma; a task member's own body is skipped. Doc lines right above a
+-- member (no blank line between) document it. Attributes (`@deprecated`)
+-- belong to the member they precede, on its line or on lines above it.
+task fdoc_scan_members(owner: int, open_token: int, item_end: int, owner_kind: word) -> void {
+    pilot kind = fdoc_member_kind_for(owner_kind)
+    pilot depth = 1
+    pilot parens = 0
+    pilot k = open_token + 1
+    pilot count = v4_lex_token_count(fdoc_stream)
+    pilot pending = ""
+    pilot have_pending = false
+    pilot newlines = 0
+    pilot member_first = 0 - 1
+    pilot member_docs = ""
+    pilot member_is_task = false
+    pilot member_stop = 0 - 1
+    pilot member_only_attrs = false
+    pilot attr_state = 0
+    repeat until k >= count {
+        if fdoc_token_start(k) >= item_end and fdoc_token_type(k) != v4_tok_trivia { give back }
+        pilot kind_k = fdoc_token_type(k)
+        pilot value = fdoc_token_value(k)
+        if kind_k == v4_tok_trivia {
+            if value == "\n" {
+                newlines += 1
+                if member_first >= 0 and depth == 1 and parens == 0 and not member_only_attrs {
+                    pilot stop_at = k
+                    if member_stop >= 0 { stop_at = member_stop }
+                    fdoc_add_member(owner, kind, member_first, stop_at, member_docs)
+                    member_first = 0 - 1
+                    member_stop = 0 - 1
+                }
+                if newlines >= 2 and member_first < 0 {
+                    pending = ""
+                    have_pending = false
+                }
+            } else if fdoc_starts(value, "--") and depth == 1 and member_first < 0 {
+                if fdoc_is_outer_doc(value) {
+                    if have_pending {
+                        pending = pending + "\n" + fdoc_doc_line_text(value)
+                    } else {
+                        pending = fdoc_doc_line_text(value)
+                        have_pending = true
+                    }
+                    newlines = 0
+                } else {
+                    pending = ""
+                    have_pending = false
+                }
+            }
+        } else if kind_k != v4_tok_eof {
+            if kind_k == v4_tok_symbol and (value == "(" or value == "[") { parens += 1 }
+            if kind_k == v4_tok_symbol and (value == ")" or value == "]") { parens -= 1 }
+            if kind_k == v4_tok_symbol and value == "}" {
+                depth -= 1
+                if depth == 0 {
+                    if member_first >= 0 {
+                        pilot stop_close = k
+                        if member_stop >= 0 { stop_close = member_stop }
+                        fdoc_add_member(owner, kind, member_first, stop_close, member_docs)
+                    }
+                    give back
+                }
+            } else if kind_k == v4_tok_symbol and value == "{" {
+                if depth == 1 and member_is_task and member_stop < 0 and parens == 0 {
+                    member_stop = k
+                }
+                depth += 1
+            } else if kind_k == v4_tok_symbol and value == "," and depth == 1 and parens == 0 {
+                if member_first >= 0 {
+                    pilot stop_comma = k
+                    if member_stop >= 0 { stop_comma = member_stop }
+                    fdoc_add_member(owner, kind, member_first, stop_comma, member_docs)
+                    member_first = 0 - 1
+                    member_stop = 0 - 1
+                }
+            } else if depth == 1 and member_first < 0 and fdoc_token_is_real(k) {
+                member_first = k
+                member_docs = pending
+                member_is_task = false
+                member_only_attrs = true
+                attr_state = 0
+                pending = ""
+                have_pending = false
+            }
+            -- While a member is only attributes so far, a newline does not
+            -- end it: attr_state 1 = after `@`, 2 = after the name.
+            if member_first >= 0 and depth == 1 and member_only_attrs {
+                if kind_k == v4_tok_symbol and value == "@" and parens == 0 {
+                    attr_state = 1
+                } else if attr_state == 1 {
+                    attr_state = 2
+                } else if attr_state == 2 and (parens > 0 or (kind_k == v4_tok_symbol and value == ")")) {
+                    attr_state = 2
+                } else {
+                    member_only_attrs = false
+                    attr_state = 0
+                }
+            }
+            if member_first >= 0 and kind_k == v4_tok_keyword and value == "task" {
+                member_is_task = true
+            }
+            newlines = 0
+        }
+        k += 1
+    }
+}
+
+-- ===================================================================
+-- Collecting items
+-- ===================================================================
+
+task fdoc_documented_kind(kind: word) -> bool {
+    give back kind == v4_hir_task or kind == v4_hir_shape or kind == v4_hir_route or kind == v4_hir_alias or kind == v4_hir_const or kind == v4_hir_global or kind == v4_hir_impl or kind == v4_hir_doctrine or kind == v4_hir_extern
+}
+
+task fdoc_module_row(module_id: int) -> int {
+    pilot row = 0
+    repeat until row >= array_len(fdoc_mod_ids) {
+        if word_to_int(array_get(fdoc_mod_ids, row)) == module_id { give back row }
+        row += 1
+    }
+    give back 0 - 1
+}
+
+-- Page names the generator writes for itself. A module page must never
+-- take one of them (a module `all` would overwrite all.html). Compared
+-- lowercase, because Windows and macOS file systems ignore case.
+task fdoc_page_name_taken(file: word) -> bool {
+    pilot lower = file.to_lower()
+    if lower == "index.html" or lower == "all.html" { give back true }
+    pilot row = 0
+    repeat until row >= array_len(fdoc_mod_files) {
+        if array_get(fdoc_mod_files, row).to_lower() == lower { give back true }
+        row += 1
+    }
+    give back false
+}
+
+-- The entry module is index.html; any other module gets its dotted path,
+-- with `_` appended until the name is free (`all` becomes all_.html).
+task fdoc_file_for_module(name: word) -> word {
+    if name == "" { give back "index.html" }
+    pilot base = name.replace("::", ".")
+    repeat until not fdoc_page_name_taken(base + ".html") {
+        base = base + "_"
+    }
+    give back base + ".html"
+}
+
+task fdoc_entry_stem() -> word {
+    pilot path = fdoc_entry_path.replace("\\", "/")
+    pilot slash = 0 - 1
+    pilot i = 0
+    repeat until i >= path.length() {
+        if path.char_at(i) == "/" { slash = i }
+        i += 1
+    }
+    pilot base = v4_slice(path, slash + 1, path.length())
+    if base.ends_with(".fk") { base = v4_slice(base, 0, base.length() - 3) }
+    give back base
+}
+
+task fdoc_collect_modules() -> void {
+    pilot module_id = 0
+    pilot count = v4_module_count()
+    if count == 0 {
+        array_push(fdoc_mod_ids, "0")
+        array_push(fdoc_mod_names, "")
+        array_push(fdoc_mod_files, "index.html")
+        array_push(fdoc_mod_paths, fdoc_entry_path)
+        array_push(fdoc_mod_docs, fdoc_inner_docs(0, fdoc_input.length()))
+        give back
+    }
+    repeat until module_id >= count {
+        pilot origin = v4_module_origin(module_id)
+        if origin != v4_module_origin_std {
+            pilot name = v4_module_name(module_id)
+            if origin == v4_module_origin_entry { name = "" }
+            array_push(fdoc_mod_ids, word_from_int(module_id))
+            array_push(fdoc_mod_names, name)
+            array_push(fdoc_mod_files, fdoc_file_for_module(name))
+            array_push(fdoc_mod_paths, v4_module_path(module_id))
+            array_push(fdoc_mod_docs, fdoc_inner_docs(v4_module_start(module_id), v4_module_end(module_id)))
+        }
+        module_id += 1
+    }
+}
+
+task fdoc_module_of_offset(offset: int) -> int {
+    if v4_module_count() == 0 { give back 0 }
+    give back fdoc_module_row(v4_module_at_offset(offset))
+}
+
+task fdoc_item_is_program() -> bool {
+    pilot item_id = 0
+    repeat until item_id >= v4_hir_item_count(fdoc_hir) {
+        if v4_hir_item_kind(fdoc_hir, item_id) == v4_hir_task and v4_hir_item_name(fdoc_hir, item_id) == "main" {
+            pilot start = v4_span_start(v4_hir_item_span(fdoc_hir, item_id))
+            if fdoc_module_of_offset(start) == 0 { give back true }
+        }
+        item_id += 1
+    }
+    give back false
+}
+
+task fdoc_attribute_text(item_id: int) -> word {
+    pilot out = ""
+    pilot attr = 0
+    repeat until attr >= v4_hir_item_attribute_count(fdoc_hir, item_id) {
+        pilot name = v4_hir_item_attribute_name(fdoc_hir, item_id, attr)
+        pilot arg = v4_hir_item_attribute_arg(fdoc_hir, item_id, attr)
+        pilot one = "@" + name
+        if arg != "" { one = one + "(" + arg + ")" }
+        if out != "" { out = out + " " }
+        out = out + one
+        attr += 1
+    }
+    give back out
+}
+
+-- HIR names private items of an imported module `mod::name`; docs show
+-- and link them by the name written in the source.
+task fdoc_local_item_name(name: word, kind: word, row: int) -> word {
+    if kind == v4_hir_impl { give back name }
+    pilot prefix = array_get(fdoc_mod_names, row) + "::"
+    if prefix != "::" and name.starts_with(prefix) {
+        give back v4_slice(name, prefix.length(), name.length())
+    }
+    give back name
+}
+
+-- Any item (shown or not, never an impl) with this name: the same module
+-- first, then anywhere.
+task fdoc_find_any_item(name: word, prefer_mod: int) -> int {
+    pilot found = 0 - 1
+    pilot i = 0
+    repeat until i >= array_len(fdoc_item_kinds) {
+        if array_get(fdoc_item_kinds, i) != v4_hir_impl and array_get(fdoc_item_names, i) == name {
+            if word_to_int(array_get(fdoc_item_mods, i)) == prefer_mod { give back i }
+            if found < 0 { found = i }
+        }
+        i += 1
+    }
+    give back found
+}
+
+-- True when `name` is a documented item that the current filter hides.
+-- Types from std, packages or the language itself are never hidden.
+task fdoc_names_hidden_item(name: word, prefer_mod: int) -> bool {
+    if name == "" { give back false }
+    pilot i = fdoc_find_any_item(name, prefer_mod)
+    if i < 0 { give back false }
+    give back array_get(fdoc_item_shown, i) != "1"
+}
+
+-- An impl block is shown only when neither its target type nor its
+-- doctrine is a hidden item, so `--public` docs never list methods of a
+-- private type or impls of a private doctrine.
+task fdoc_settle_impl_visibility() -> void {
+    pilot i = 0
+    repeat until i >= array_len(fdoc_item_kinds) {
+        if array_get(fdoc_item_kinds, i) == v4_hir_impl {
+            pilot row = word_to_int(array_get(fdoc_item_mods, i))
+            pilot hidden = fdoc_names_hidden_item(array_get(fdoc_item_targets, i), row) or fdoc_names_hidden_item(array_get(fdoc_item_doctrines, i), row)
+            if hidden { array_set(fdoc_item_shown, i, "0") } else { array_set(fdoc_item_shown, i, "1") }
+        }
+        i += 1
+    }
+}
+
+task fdoc_collect_items() -> void {
+    pilot show_private = fdoc_visibility_mode == "private"
+    if fdoc_visibility_mode == "auto" { show_private = fdoc_item_is_program() }
+    pilot item_id = 0
+    repeat until item_id >= v4_hir_item_count(fdoc_hir) {
+        pilot kind = v4_hir_item_kind(fdoc_hir, item_id)
+        if fdoc_documented_kind(kind) {
+            pilot span = v4_hir_item_span(fdoc_hir, item_id)
+            pilot start = v4_span_start(span)
+            pilot item_end = v4_span_end(span)
+            pilot row = fdoc_module_of_offset(start)
+            if row >= 0 {
+                pilot vis = v4_hir_item_visibility(fdoc_hir, item_id)
+                pilot is_public = vis != ""
+                pilot lead = fdoc_lead_token(item_id)
+                pilot docs = fdoc_outer_docs_before(lead)
+                pilot decl_first = fdoc_launch_token_before(fdoc_first_token_at(start))
+                pilot stop = fdoc_header_stop(decl_first, item_end, kind)
+                pilot shown = is_public or show_private or kind == v4_hir_impl
+                pilot index = array_len(fdoc_item_kinds)
+                array_push(fdoc_item_kinds, kind)
+                array_push(fdoc_item_names, fdoc_local_item_name(v4_hir_item_name(fdoc_hir, item_id), kind, row))
+                array_push(fdoc_item_defs, v4_hir_item_def(fdoc_hir, item_id))
+                array_push(fdoc_item_mods, word_from_int(row))
+                array_push(fdoc_item_headers, fdoc_tokens_text(decl_first, stop))
+                array_push(fdoc_item_header_starts, word_from_int(decl_first))
+                array_push(fdoc_item_header_ends, word_from_int(stop))
+                array_push(fdoc_item_docs, docs)
+                array_push(fdoc_item_attrs, fdoc_attribute_text(item_id))
+                if is_public { array_push(fdoc_item_public, "1") } else { array_push(fdoc_item_public, "0") }
+                array_push(fdoc_item_lines, word_from_int(fdoc_line_of(start) - fdoc_line_of(fdoc_module_start(row)) + 1))
+                pilot target = ""
+                pilot doctrine_name = ""
+                if kind == v4_hir_impl {
+                    target = v4_ty_impl_target_type_from_hir(fdoc_ty, item_id)
+                    if target == "" or target == v4_ty_unknown { target = v4_hir_item_name(fdoc_hir, item_id) }
+                    doctrine_name = v4_ty_impl_doctrine_name_from_hir(fdoc_ty, item_id)
+                }
+                array_push(fdoc_item_targets, fdoc_base_type(target))
+                array_push(fdoc_item_target_texts, target)
+                array_push(fdoc_item_doctrines, doctrine_name)
+                if shown { array_push(fdoc_item_shown, "1") } else { array_push(fdoc_item_shown, "0") }
+                if stop < v4_lex_token_count(fdoc_stream) and fdoc_token_value(stop) == "{" and kind != v4_hir_task {
+                    fdoc_scan_members(index, stop, item_end, kind)
+                }
+            }
+        }
+        item_id += 1
+    }
+    fdoc_settle_impl_visibility()
+}
+
+task fdoc_module_start(row: int) -> int {
+    if v4_module_count() == 0 { give back 0 }
+    give back v4_module_start(word_to_int(array_get(fdoc_mod_ids, row)))
+}
+
+task fdoc_item_count() -> int {
+    give back array_len(fdoc_item_kinds)
+}
+
+task fdoc_item_kind(i: int) -> word { give back array_get(fdoc_item_kinds, i) }
+task fdoc_item_name(i: int) -> word { give back array_get(fdoc_item_names, i) }
+task fdoc_item_mod(i: int) -> int { give back word_to_int(array_get(fdoc_item_mods, i)) }
+task fdoc_item_doc(i: int) -> word { give back array_get(fdoc_item_docs, i) }
+task fdoc_item_is_shown(i: int) -> bool { give back array_get(fdoc_item_shown, i) == "1" }
+
+task fdoc_kind_label(kind: word) -> word {
+    if kind == v4_hir_task { give back "task" }
+    if kind == v4_hir_shape { give back "shape" }
+    if kind == v4_hir_route { give back "route" }
+    if kind == v4_hir_alias { give back "alias" }
+    if kind == v4_hir_const { give back "const" }
+    if kind == v4_hir_global { give back "global" }
+    if kind == v4_hir_impl { give back "impl" }
+    if kind == v4_hir_doctrine { give back "doctrine" }
+    if kind == v4_hir_extern { give back "extern" }
+    give back "item"
+}
+
+task fdoc_item_anchor(i: int) -> word {
+    pilot kind = fdoc_item_kind(i)
+    if kind == v4_hir_impl { give back "impl." + word_from_int(i) }
+    give back fdoc_kind_label(kind) + "." + fdoc_item_name(i)
+}
+
+task fdoc_item_href(i: int) -> word {
+    give back array_get(fdoc_mod_files, fdoc_item_mod(i)) + "#" + fdoc_item_anchor(i)
+}
+
+task fdoc_is_type_kind(kind: word) -> bool {
+    give back kind == v4_hir_shape or kind == v4_hir_route or kind == v4_hir_alias or kind == v4_hir_doctrine
+}
+
+-- The shown item a name refers to: the same module first, then anywhere.
+-- Impl blocks are never link targets.
+task fdoc_find_item(name: word, prefer_mod: int) -> int {
+    pilot found = 0 - 1
+    pilot i = 0
+    repeat until i >= fdoc_item_count() {
+        if fdoc_item_is_shown(i) and fdoc_item_kind(i) != v4_hir_impl and fdoc_item_name(i) == name {
+            if fdoc_item_mod(i) == prefer_mod { give back i }
+            if found < 0 { found = i }
+        }
+        i += 1
+    }
+    give back found
+}
+
+-- A member `Owner::member` (or `Owner.member`): its href, or "".
+task fdoc_find_member_href(owner: word, member: word, prefer_mod: int) -> word {
+    pilot owner_item = fdoc_find_item(owner, prefer_mod)
+    if owner_item < 0 { give back "" }
+    pilot m = 0
+    repeat until m >= array_len(fdoc_mem_names) {
+        if array_get(fdoc_mem_names, m) == member {
+            pilot mem_owner = word_to_int(array_get(fdoc_mem_owners, m))
+            if mem_owner == owner_item {
+                give back fdoc_item_href(owner_item) + "." + member
+            }
+            if fdoc_item_kind(mem_owner) == v4_hir_impl and fdoc_item_is_shown(mem_owner) and array_get(fdoc_item_targets, mem_owner) == owner {
+                give back array_get(fdoc_mod_files, fdoc_item_mod(owner_item)) + "#" + fdoc_item_anchor(owner_item) + "." + member
+            }
+        }
+        m += 1
+    }
+    give back ""
+}
+
+-- Resolve an intra-doc link path to an href: an item, Owner::member, a
+-- module (`mod::name` or a module name).
+task fdoc_resolve_link(path: word, prefer_mod: int) -> word {
+    if path == "" { give back "" }
+    pilot sep = fdoc_find(path, "::", 0)
+    pilot dot = fdoc_find(path, ".", 0)
+    if sep < 0 and dot < 0 {
+        pilot hit = fdoc_find_item(path, prefer_mod)
+        if hit >= 0 { give back fdoc_item_href(hit) }
+        pilot row = 0
+        repeat until row >= array_len(fdoc_mod_names) {
+            if array_get(fdoc_mod_names, row) == path and path != "" { give back array_get(fdoc_mod_files, row) }
+            row += 1
+        }
+        give back ""
+    }
+    -- Module-qualified item: the longest module prefix that matches.
+    pilot last = 0 - 1
+    pilot i = 0
+    repeat until i >= path.length() - 1 {
+        if v4_slice(path, i, i + 2) == "::" { last = i }
+        i += 1
+    }
+    if last >= 0 {
+        pilot head = v4_slice(path, 0, last)
+        pilot tail = v4_slice(path, last + 2, path.length())
+        pilot row2 = 0
+        repeat until row2 >= array_len(fdoc_mod_names) {
+            if array_get(fdoc_mod_names, row2) == head {
+                pilot in_mod = fdoc_find_item(tail, row2)
+                if in_mod >= 0 and fdoc_item_mod(in_mod) == row2 { give back fdoc_item_href(in_mod) }
+            }
+            row2 += 1
+        }
+        pilot member_href = fdoc_find_member_href(head, tail, prefer_mod)
+        if member_href != "" { give back member_href }
+    }
+    if dot > 0 {
+        give back fdoc_find_member_href(v4_slice(path, 0, dot), v4_slice(path, dot + 1, path.length()), prefer_mod)
+    }
+    give back ""
+}
+
+-- ===================================================================
+-- Highlighting with the V4 lexer
+-- ===================================================================
+
+task fdoc_token_class(kind: word, value: word) -> word {
+    if kind == v4_tok_keyword or kind == v4_tok_bool { give back "kw" }
+    if kind == v4_tok_string or kind == v4_tok_char { give back "str" }
+    if kind == v4_tok_int or kind == v4_tok_float { give back "num" }
+    if kind == v4_tok_lifetime { give back "lt" }
+    if kind == v4_tok_trivia and fdoc_starts(value, "--") { give back "cm" }
+    if kind == v4_tok_symbol and value == "@" { give back "attr" }
+    give back ""
+}
+
+-- One token as HTML; identifiers that name a documented item link to it.
+task fdoc_token_html(kind: word, text: word, value: word, prefer_mod: int, self_name: word) -> word {
+    if kind == v4_tok_ident and value != self_name {
+        pilot hit = fdoc_find_item(value, prefer_mod)
+        if hit >= 0 and fdoc_is_type_kind(fdoc_item_kind(hit)) {
+            give back "<a class=\"ty\" href=\"" + fdoc_item_href(hit) + "\">" + fdoc_escape(text) + "</a>"
+        }
+    }
+    pilot cls = fdoc_token_class(kind, value)
+    if cls == "" { give back fdoc_escape(text) }
+    give back "<span class=\"" + cls + "\">" + fdoc_escape(text) + "</span>"
+}
+
+-- A declaration header [first, stop) of the program stream as HTML.
+task fdoc_header_html(first: int, stop: int, prefer_mod: int, self_name: word) -> word {
+    pilot out = ""
+    pilot gap = false
+    pilot k = first
+    repeat until k >= stop {
+        pilot kind = fdoc_token_type(k)
+        if kind == v4_tok_trivia {
+            if out != "" { gap = true }
+        } else if kind != v4_tok_eof and fdoc_token_is_real(k) {
+            if gap { out = out + " " }
+            pilot value = fdoc_token_value(k)
+            pilot shown_name = self_name
+            if value == self_name { out = out + "<span class=\"nm\">" + fdoc_escape(fdoc_source_of(k)) + "</span>" } else { out = out + fdoc_token_html(kind, fdoc_source_of(k), value, prefer_mod, shown_name) }
+            gap = false
+        }
+        k += 1
+    }
+    give back out
+}
+
+-- A code example highlighted by lexing it with the V4 lexer.
+task fdoc_code_html(code: word, prefer_mod: int) -> word {
+    fdoc_snippet_file += 1
+    pilot stream = v4_lex_text(fdoc_snippet_file, code)
+    pilot out = ""
+    pilot k = 0
+    pilot count = v4_lex_token_count(stream)
+    pilot covered = 0
+    repeat until k >= count {
+        pilot kind = v4_lex_token_type(stream, k)
+        pilot span = v4_lex_token_span(stream, k)
+        pilot start = v4_span_start(span)
+        pilot finish = v4_span_end(span)
+        if kind != v4_tok_eof and finish > start and start >= covered {
+            if start > covered { out = out + fdoc_escape(v4_slice(code, covered, start)) }
+            pilot text = v4_slice(code, start, finish)
+            out = out + fdoc_token_html(kind, text, v4_lex_token_value(stream, k), prefer_mod, "")
+            covered = finish
+        }
+        k += 1
+    }
+    if covered < code.length() { out = out + fdoc_escape(v4_slice(code, covered, code.length())) }
+    give back out
+}
+
+-- ===================================================================
+-- Markdown (CommonMark subset) with intra-doc links
+-- ===================================================================
+
+-- Index of the next `delim` at or after `from` in `text`, or -1.
+task fdoc_md_close(text: word, delim: word, from: int) -> int {
+    give back fdoc_find(text, delim, from)
+}
+
+task fdoc_strip_ticks(text: word) -> word {
+    pilot t = text
+    if t.length() >= 2 and fdoc_starts(t, "`") and t.ends_with("`") { t = v4_slice(t, 1, t.length() - 1) }
+    give back t
+}
+
+task fdoc_looks_like_path(text: word) -> bool {
+    if text == "" { give back false }
+    pilot i = 0
+    repeat until i >= text.length() {
+        pilot ch = text.char_at(i)
+        if not (fdoc_is_ident_char(ch) or ch == ":" or ch == ".") { give back false }
+        i += 1
+    }
+    give back true
+}
+
+task fdoc_inline(text: word, prefer_mod: int) -> word {
+    pilot out = ""
+    pilot i = 0
+    pilot n = text.length()
+    pilot run_start = 0
+    repeat until i >= n {
+        pilot ch = text.char_at(i)
+        pilot handled = false
+        if ch == "\\" and i + 1 < n {
+            out = out + fdoc_escape(v4_slice(text, run_start, i)) + fdoc_escape(text.char_at(i + 1))
+            i += 2
+            run_start = i
+            handled = true
+        } else if ch == "`" {
+            pilot close = fdoc_md_close(text, "`", i + 1)
+            if close > i {
+                out = out + fdoc_escape(v4_slice(text, run_start, i)) + "<code>" + fdoc_escape(v4_slice(text, i + 1, close)) + "</code>"
+                i = close + 1
+                run_start = i
+                handled = true
+            }
+        } else if ch == "[" {
+            pilot close_br = fdoc_md_close(text, "]", i + 1)
+            if close_br > i {
+                pilot label = v4_slice(text, i + 1, close_br)
+                pilot rendered = ""
+                pilot consumed = close_br + 1
+                if close_br + 1 < n and text.char_at(close_br + 1) == "(" {
+                    pilot close_par = fdoc_md_close(text, ")", close_br + 2)
+                    if close_par > close_br {
+                        pilot url = v4_slice(text, close_br + 2, close_par)
+                        pilot target = fdoc_strip_ticks(url)
+                        pilot href = url
+                        if fdoc_looks_like_path(target) and fdoc_find(url, "/", 0) < 0 {
+                            pilot resolved = fdoc_resolve_link(target, prefer_mod)
+                            if resolved != "" { href = resolved }
+                        }
+                        rendered = "<a href=\"" + fdoc_escape(href) + "\">" + fdoc_inline(label, prefer_mod) + "</a>"
+                        consumed = close_par + 1
+                    }
+                } else {
+                    pilot target2 = fdoc_strip_ticks(label)
+                    if fdoc_looks_like_path(target2) {
+                        pilot resolved2 = fdoc_resolve_link(target2, prefer_mod)
+                        if resolved2 != "" {
+                            rendered = "<a href=\"" + resolved2 + "\">" + fdoc_inline(label, prefer_mod) + "</a>"
+                        } else if fdoc_links_quiet {
+                            rendered = fdoc_inline(label, prefer_mod)
+                        } else {
+                            fdoc_broken_links += 1
+                            pilot place = "the module docs"
+                            if fdoc_current_item >= 0 { place = fdoc_item_name(fdoc_current_item) }
+                            fdoc_warn("unresolved doc link [" + label + "] in " + place)
+                            rendered = fdoc_inline(label, prefer_mod)
+                        }
+                    }
+                }
+                if rendered != "" {
+                    out = out + fdoc_escape(v4_slice(text, run_start, i)) + rendered
+                    i = consumed
+                    run_start = i
+                    handled = true
+                }
+            }
+        } else if ch == "*" and i + 1 < n and text.char_at(i + 1) == "*" {
+            pilot close_strong = fdoc_md_close(text, "**", i + 2)
+            if close_strong > i + 2 {
+                out = out + fdoc_escape(v4_slice(text, run_start, i)) + "<strong>" + fdoc_inline(v4_slice(text, i + 2, close_strong), prefer_mod) + "</strong>"
+                i = close_strong + 2
+                run_start = i
+                handled = true
+            }
+        } else if (ch == "*" or ch == "_") and i + 1 < n and text.char_at(i + 1) != " " {
+            pilot before_ok = i == 0 or not fdoc_is_ident_char(text.char_at(i - 1))
+            pilot close_em = fdoc_md_close(text, ch, i + 1)
+            if before_ok and close_em > i + 1 {
+                pilot after_ok = close_em + 1 >= n or not fdoc_is_ident_char(text.char_at(close_em + 1))
+                if after_ok {
+                    out = out + fdoc_escape(v4_slice(text, run_start, i)) + "<em>" + fdoc_inline(v4_slice(text, i + 1, close_em), prefer_mod) + "</em>"
+                    i = close_em + 1
+                    run_start = i
+                    handled = true
+                }
+            }
+        } else if ch == "<" and (fdoc_starts(v4_slice(text, i + 1, n), "http://") or fdoc_starts(v4_slice(text, i + 1, n), "https://")) {
+            pilot close_auto = fdoc_md_close(text, ">", i + 1)
+            if close_auto > i {
+                pilot auto_url = v4_slice(text, i + 1, close_auto)
+                out = out + fdoc_escape(v4_slice(text, run_start, i)) + "<a href=\"" + fdoc_escape(auto_url) + "\">" + fdoc_escape(auto_url) + "</a>"
+                i = close_auto + 1
+                run_start = i
+                handled = true
+            }
+        }
+        if not handled { i += 1 }
+    }
+    give back out + fdoc_escape(v4_slice(text, run_start, n))
+}
+
+task fdoc_line_at(lines: int, i: int) -> word {
+    give back array_get(lines, i)
+}
+
+-- Split on "\n" into an array handle.
+task fdoc_split_lines(text: word) -> int {
+    pilot lines = array_new()
+    pilot start = 0
+    pilot i = 0
+    repeat until i >= text.length() {
+        if text.char_at(i) == "\n" {
+            array_push(lines, v4_slice(text, start, i))
+            start = i + 1
+        }
+        i += 1
+    }
+    array_push(lines, v4_slice(text, start, text.length()))
+    give back lines
+}
+
+task fdoc_heading_level(line: word) -> int {
+    pilot level = 0
+    repeat until level >= line.length() or line.char_at(level) != "#" {
+        level += 1
+    }
+    if level == 0 or level > 6 { give back 0 }
+    if level < line.length() and line.char_at(level) != " " { give back 0 }
+    give back level
+}
+
+-- "ul", "ol" or "" for a list item line; ordered items are "1. text".
+task fdoc_list_kind(line: word) -> word {
+    pilot t = fdoc_trim(line)
+    if fdoc_starts(t, "- ") or fdoc_starts(t, "* ") or fdoc_starts(t, "+ ") { give back "ul" }
+    pilot i = 0
+    repeat until i >= t.length() or not fdoc_is_digit(t.char_at(i)) {
+        i += 1
+    }
+    if i > 0 and i + 1 < t.length() and t.char_at(i) == "." and t.char_at(i + 1) == " " { give back "ol" }
+    give back ""
+}
+
+task fdoc_list_text(line: word) -> word {
+    pilot t = fdoc_trim(line)
+    if fdoc_list_kind(t) == "ul" { give back v4_slice(t, 2, t.length()) }
+    pilot dot = fdoc_find(t, ". ", 0)
+    give back v4_slice(t, dot + 2, t.length())
+}
+
+task fdoc_is_fence(line: word) -> bool {
+    give back fdoc_starts(fdoc_trim(line), "```")
+}
+
+task fdoc_is_freak_lang(lang: word) -> bool {
+    give back lang == "" or lang == "freak" or lang == "fk" or lang == "freak,ignore" or lang == "ignore" or lang == "no_run"
+}
+
+task fdoc_slug(text: word) -> word {
+    pilot out = ""
+    pilot i = 0
+    repeat until i >= text.length() {
+        pilot ch = text.char_at(i)
+        if fdoc_is_ident_char(ch) {
+            if ch >= "A" and ch <= "Z" { out = out + ch } else { out = out + ch }
+        } else if ch == " " or ch == "-" {
+            out = out + "-"
+        }
+        i += 1
+    }
+    give back out
+}
+
+task fdoc_markdown(text: word, prefer_mod: int) -> word {
+    if fdoc_trim(text) == "" { give back "" }
+    pilot lines = fdoc_split_lines(text)
+    pilot count = array_len(lines)
+    pilot out = ""
+    pilot para = ""
+    pilot list_kind = ""
+    pilot item = ""
+    pilot i = 0
+    repeat until i >= count {
+        pilot line = fdoc_line_at(lines, i)
+        pilot t = fdoc_trim(line)
+        pilot lk = fdoc_list_kind(line)
+        pilot level = fdoc_heading_level(t)
+        pilot is_block_start = t == "" or fdoc_is_fence(line) or level > 0 or fdoc_starts(t, ">") or lk != ""
+        -- Close an open paragraph.
+        if para != "" and is_block_start {
+            out = out + "<p>" + fdoc_inline(para, prefer_mod) + "</p>\n"
+            para = ""
+        }
+        -- An open list continues with indented lines and further items.
+        if list_kind != "" {
+            pilot continues = t != "" and lk == "" and not fdoc_is_fence(line) and level == 0 and (fdoc_starts(line, "  ") or fdoc_starts(line, "\t"))
+            if continues {
+                item = item + " " + t
+                i += 1
+                continue
+            }
+            if item != "" { out = out + "<li>" + fdoc_inline(item, prefer_mod) + "</li>\n" }
+            item = ""
+            if lk != list_kind {
+                out = out + "</" + list_kind + ">\n"
+                list_kind = ""
+            }
+        }
+        if fdoc_is_fence(line) {
+            pilot lang = fdoc_trim(v4_slice(t, 3, t.length()))
+            pilot code = ""
+            pilot first_code = true
+            i += 1
+            repeat until i >= count or fdoc_is_fence(fdoc_line_at(lines, i)) {
+                pilot code_line = fdoc_line_at(lines, i)
+                -- `# ` lines are setup hidden from the page (rustdoc style).
+                pilot hidden = fdoc_is_freak_lang(lang) and (fdoc_trim(code_line) == "#" or fdoc_starts(fdoc_trim(code_line), "# "))
+                if not hidden {
+                    if first_code { code = code_line } else { code = code + "\n" + code_line }
+                    first_code = false
+                }
+                i += 1
+            }
+            if fdoc_is_freak_lang(lang) {
+                out = out + "<pre class=\"code freak\"><code>" + fdoc_code_html(code, prefer_mod) + "</code></pre>\n"
+            } else {
+                out = out + "<pre class=\"code\"><code>" + fdoc_escape(code) + "</code></pre>\n"
+            }
+        } else if level > 0 {
+            pilot shown_level = level + 2
+            if shown_level > 6 { shown_level = 6 }
+            pilot heading = fdoc_trim(v4_slice(t, level, t.length()))
+            out = out + "<h" + word_from_int(shown_level) + " class=\"md\" id=\"" + fdoc_slug(heading) + "\">" + fdoc_inline(heading, prefer_mod) + "</h" + word_from_int(shown_level) + ">\n"
+        } else if fdoc_starts(t, ">") {
+            pilot quote = ""
+            repeat until i >= count or not fdoc_starts(fdoc_trim(fdoc_line_at(lines, i)), ">") {
+                pilot q = fdoc_trim(fdoc_line_at(lines, i))
+                q = fdoc_trim(v4_slice(q, 1, q.length()))
+                if quote == "" { quote = q } else { quote = quote + "\n" + q }
+                i += 1
+            }
+            out = out + "<blockquote>" + fdoc_markdown(quote, prefer_mod) + "</blockquote>\n"
+            continue
+        } else if lk != "" {
+            if list_kind == "" {
+                list_kind = lk
+                out = out + "<" + lk + ">\n"
+            }
+            item = fdoc_list_text(line)
+        } else if t != "" {
+            if para == "" { para = t } else { para = para + " " + t }
+        }
+        i += 1
+    }
+    if para != "" { out = out + "<p>" + fdoc_inline(para, prefer_mod) + "</p>\n" }
+    if list_kind != "" {
+        if item != "" { out = out + "<li>" + fdoc_inline(item, prefer_mod) + "</li>\n" }
+        out = out + "</" + list_kind + ">\n"
+    }
+    array_release(lines)
+    give back out
+}
+
+-- The first paragraph as plain text (for summaries and the search index).
+task fdoc_summary_text(text: word) -> word {
+    pilot lines = fdoc_split_lines(text)
+    pilot out = ""
+    pilot i = 0
+    repeat until i >= array_len(lines) {
+        pilot t = fdoc_trim(fdoc_line_at(lines, i))
+        if t == "" or fdoc_is_fence(t) or fdoc_heading_level(t) > 0 {
+            if out != "" { give back out }
+        } else {
+            if out == "" { out = t } else { out = out + " " + t }
+        }
+        i += 1
+    }
+    give back out
+}
+
+task fdoc_summary_html(text: word, prefer_mod: int) -> word {
+    pilot summary = fdoc_summary_text(text)
+    if summary == "" { give back "" }
+    fdoc_links_quiet = true
+    pilot html = fdoc_inline(summary, prefer_mod)
+    fdoc_links_quiet = false
+    give back html
+}
+
+-- ===================================================================
+-- HTML pages
+-- ===================================================================
+
+task fdoc_crate_title() -> word {
+    if fdoc_title != "" { give back fdoc_title }
+    if v4_module_count() > 0 {
+        pilot named = v4_module_graph_fact(0, "project.name")
+        if named == "" { named = v4_module_graph_fact(0, "package.name") }
+        if named != "" { give back named }
+    }
+    pilot stem = fdoc_entry_stem()
+    if stem == "main" or stem == "lib" {
+        pilot dir_name = fdoc_parent_dir_name()
+        if dir_name != "" and dir_name != "src" { give back dir_name }
+    }
+    give back stem
+}
+
+-- The entry's directory name (`app` for app/main.fk), skipping a src/.
+task fdoc_parent_dir_name() -> word {
+    pilot path = fdoc_entry_path.replace("\\", "/")
+    pilot parts = fdoc_split_on(path, "/")
+    pilot n = array_len(parts)
+    pilot answer = ""
+    if n >= 2 { answer = array_get(parts, n - 2) }
+    if answer == "src" and n >= 3 { answer = array_get(parts, n - 3) }
+    if answer == "." or answer == ".." { answer = "" }
+    array_release(parts)
+    give back answer
+}
+
+task fdoc_split_on(text: word, sep: word) -> int {
+    pilot parts = array_new()
+    pilot start = 0
+    pilot at = fdoc_find(text, sep, 0)
+    repeat until at < 0 {
+        array_push(parts, v4_slice(text, start, at))
+        start = at + sep.length()
+        at = fdoc_find(text, sep, start)
+    }
+    array_push(parts, v4_slice(text, start, text.length()))
+    give back parts
+}
+
+task fdoc_module_title(row: int) -> word {
+    pilot name = array_get(fdoc_mod_names, row)
+    if name == "" { give back fdoc_crate_title() }
+    give back name
+}
+
+task fdoc_page_head(title: word) -> word {
+    pilot out = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+    out = out + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+    out = out + "<meta name=\"generator\" content=\"freak-doc " + fdoc_escape(fdoc_release_version) + "\">\n"
+    out = out + "<title>" + fdoc_escape(title) + "</title>\n"
+    out = out + "<link rel=\"stylesheet\" href=\"style.css\">\n"
+    out = out + "<script defer src=\"search-index.js\"></script>\n<script defer src=\"search.js\"></script>\n"
+    out = out + "</head>\n<body>\n"
+    give back out
+}
+
+task fdoc_sidebar(active_row: int) -> word {
+    pilot out = "<nav class=\"side\">\n<a class=\"crate\" href=\"index.html\">" + fdoc_escape(fdoc_crate_title()) + "</a>\n"
+    out = out + "<input id=\"search\" type=\"search\" placeholder=\"Search (press /)\" autocomplete=\"off\">\n"
+    out = out + "<div id=\"results\"></div>\n"
+    if array_len(fdoc_mod_names) > 1 {
+        out = out + "<h3>Modules</h3>\n<ul>\n"
+        pilot row = 0
+        repeat until row >= array_len(fdoc_mod_names) {
+            pilot cls = ""
+            if row == active_row { cls = " class=\"on\"" }
+            out = out + "<li><a" + cls + " href=\"" + array_get(fdoc_mod_files, row) + "\">" + fdoc_escape(fdoc_module_title(row)) + "</a></li>\n"
+            row += 1
+        }
+        out = out + "</ul>\n"
+    }
+    if active_row >= 0 {
+        out = out + "<h3>In this module</h3>\n<ul>\n"
+        pilot i = 0
+        repeat until i >= fdoc_item_count() {
+            if fdoc_item_mod(i) == active_row and fdoc_item_is_shown(i) and fdoc_item_kind(i) != v4_hir_impl {
+                out = out + "<li><a class=\"k-" + fdoc_kind_label(fdoc_item_kind(i)) + "\" href=\"#" + fdoc_item_anchor(i) + "\">" + fdoc_escape(fdoc_item_name(i)) + "</a></li>\n"
+            }
+            i += 1
+        }
+        out = out + "</ul>\n"
+    }
+    out = out + "<p class=\"all\"><a href=\"all.html\">All items</a></p>\n</nav>\n"
+    give back out
+}
+
+task fdoc_page_foot() -> word {
+    give back "<footer>Generated by freak doc " + fdoc_escape(fdoc_release_version) + " from the Maverick (V4) front end.</footer>\n</main>\n</body>\n</html>\n"
+}
+
+task fdoc_attr_badges(i: int) -> word {
+    pilot attrs = array_get(fdoc_item_attrs, i)
+    if attrs == "" { give back "" }
+    pilot cls = "attr"
+    if fdoc_starts(attrs, "@deprecated") or fdoc_find(attrs, " @deprecated", 0) >= 0 { cls = "attr deprecated" }
+    give back "<div class=\"" + cls + "\">" + fdoc_escape(attrs) + "</div>\n"
+}
+
+task fdoc_member_html(m: int, prefer_mod: int, anchor_prefix: word) -> word {
+    pilot name = array_get(fdoc_mem_names, m)
+    pilot first = word_to_int(array_get(fdoc_mem_starts, m))
+    pilot stop = word_to_int(array_get(fdoc_mem_ends, m))
+    pilot docs = array_get(fdoc_mem_docs, m)
+    pilot anchor = anchor_prefix + "." + name
+    pilot out = "<div class=\"member\" id=\"" + fdoc_escape(anchor) + "\">\n"
+    out = out + "<a class=\"anchor\" href=\"#" + fdoc_escape(anchor) + "\">#</a><code class=\"decl\">" + fdoc_header_html(first, stop, prefer_mod, name) + "</code>\n"
+    if docs != "" { out = out + "<div class=\"docs\">" + fdoc_markdown(docs, prefer_mod) + "</div>\n" }
+    out = out + "</div>\n"
+    give back out
+}
+
+task fdoc_members_html(owner: int, prefer_mod: int, title: word, anchor_prefix: word) -> word {
+    pilot out = ""
+    pilot m = 0
+    repeat until m >= array_len(fdoc_mem_owners) {
+        if word_to_int(array_get(fdoc_mem_owners, m)) == owner {
+            out = out + fdoc_member_html(m, prefer_mod, anchor_prefix)
+        }
+        m += 1
+    }
+    if out == "" { give back "" }
+    give back "<h4>" + title + "</h4>\n" + out
+}
+
+task fdoc_base_type(name: word) -> word {
+    pilot open_angle = fdoc_find(name, "<", 0)
+    if open_angle > 0 { give back fdoc_trim(v4_slice(name, 0, open_angle)) }
+    give back fdoc_trim(name)
+}
+
+task fdoc_impl_title_html(i: int, prefer_mod: int) -> word {
+    pilot doctrine_name = array_get(fdoc_item_doctrines, i)
+    pilot target = array_get(fdoc_item_target_texts, i)
+    pilot out = "<span class=\"kw\">impl</span> "
+    if doctrine_name != "" {
+        out = out + fdoc_token_html(v4_tok_ident, doctrine_name, doctrine_name, prefer_mod, "") + " <span class=\"kw\">for</span> "
+    }
+    pilot base = fdoc_base_type(target)
+    give back out + fdoc_token_html(v4_tok_ident, base, base, prefer_mod, "") + fdoc_escape(v4_slice(target, base.length(), target.length()))
+}
+
+-- Impl blocks for a type (and implementors of a doctrine_name).
+task fdoc_impls_html(owner: int, prefer_mod: int) -> word {
+    pilot name = fdoc_item_name(owner)
+    pilot is_doctrine = fdoc_item_kind(owner) == v4_hir_doctrine
+    pilot out = ""
+    pilot implementors = ""
+    pilot i = 0
+    repeat until i >= fdoc_item_count() {
+        if fdoc_item_kind(i) == v4_hir_impl and fdoc_item_is_shown(i) {
+            if array_get(fdoc_item_targets, i) == name {
+                out = out + "<div class=\"impl\" id=\"" + fdoc_item_anchor(i) + "\">\n<h4><code>" + fdoc_impl_title_html(i, prefer_mod) + "</code></h4>\n"
+                if fdoc_item_doc(i) != "" { out = out + "<div class=\"docs\">" + fdoc_markdown(fdoc_item_doc(i), prefer_mod) + "</div>\n" }
+                pilot m = 0
+                repeat until m >= array_len(fdoc_mem_owners) {
+                    if word_to_int(array_get(fdoc_mem_owners, m)) == i {
+                        out = out + fdoc_member_html(m, prefer_mod, fdoc_item_anchor(owner))
+                    }
+                    m += 1
+                }
+                out = out + "</div>\n"
+            }
+            if is_doctrine and array_get(fdoc_item_doctrines, i) == name {
+                implementors = implementors + "<li><code>" + fdoc_impl_title_html(i, prefer_mod) + "</code></li>\n"
+            }
+        }
+        i += 1
+    }
+    if out != "" { out = "<h4>Implementations</h4>\n" + out }
+    if implementors != "" { out = out + "<h4>Implementors</h4>\n<ul class=\"implementors\">\n" + implementors + "</ul>\n" }
+    give back out
+}
+
+task fdoc_item_html(i: int) -> word {
+    fdoc_current_item = i
+    pilot row = fdoc_item_mod(i)
+    pilot kind = fdoc_item_kind(i)
+    pilot anchor = fdoc_item_anchor(i)
+    pilot first = word_to_int(array_get(fdoc_item_header_starts, i))
+    pilot stop = word_to_int(array_get(fdoc_item_header_ends, i))
+    pilot out = "<section class=\"item k-" + fdoc_kind_label(kind) + "\" id=\"" + fdoc_escape(anchor) + "\">\n"
+    out = out + "<h3><a class=\"anchor\" href=\"#" + fdoc_escape(anchor) + "\">#</a><span class=\"kind\">" + fdoc_kind_label(kind) + "</span> " + fdoc_escape(fdoc_item_name(i))
+    if array_get(fdoc_item_public, i) != "1" { out = out + " <span class=\"private\">private</span>" }
+    out = out + "<span class=\"src\">" + fdoc_escape(fdoc_module_file_label(row)) + ":" + array_get(fdoc_item_lines, i) + "</span></h3>\n"
+    out = out + fdoc_attr_badges(i)
+    out = out + "<pre class=\"decl\"><code>" + fdoc_header_html(first, stop, row, fdoc_item_name(i)) + fdoc_body_outline(i, row) + fdoc_inferred_type(i) + "</code></pre>\n"
+    pilot docs = fdoc_item_doc(i)
+    if docs != "" {
+        out = out + "<div class=\"docs\">" + fdoc_markdown(docs, row) + "</div>\n"
+    } else {
+        out = out + "<div class=\"docs missing\"><p>No documentation yet.</p></div>\n"
+    }
+    pilot title = "Methods"
+    if kind == v4_hir_shape { title = "Fields" }
+    if kind == v4_hir_route { title = "Cases" }
+    if kind == v4_hir_extern { title = "Declarations" }
+    if kind == v4_hir_doctrine { title = "Required and provided tasks" }
+    out = out + fdoc_members_html(i, row, title, anchor)
+    if fdoc_is_type_kind(kind) { out = out + fdoc_impls_html(i, row) }
+    out = out + "</section>\n"
+    fdoc_current_item = 0 - 1
+    give back out
+}
+
+-- The members of a shape, route, doctrine or extern block inside its
+-- declaration, the way the source spells them (bodies left out).
+task fdoc_body_outline(i: int, row: int) -> word {
+    pilot kind = fdoc_item_kind(i)
+    if not (kind == v4_hir_shape or kind == v4_hir_route or kind == v4_hir_doctrine or kind == v4_hir_extern) { give back "" }
+    pilot lines = ""
+    pilot m = 0
+    pilot sep = ""
+    if kind == v4_hir_route { sep = "," }
+    repeat until m >= array_len(fdoc_mem_owners) {
+        if word_to_int(array_get(fdoc_mem_owners, m)) == i {
+            pilot first = word_to_int(array_get(fdoc_mem_starts, m))
+            pilot stop = word_to_int(array_get(fdoc_mem_ends, m))
+            lines = lines + "\n    " + fdoc_header_html(first, stop, row, "") + sep
+        }
+        m += 1
+    }
+    if lines == "" { give back " " + fdoc_lb + fdoc_rb }
+    if sep != "" { lines = v4_slice(lines, 0, lines.length() - sep.length()) }
+    give back " " + fdoc_lb + lines + "\n" + fdoc_rb
+}
+
+-- A constant or global without a type annotation: the type TY inferred.
+task fdoc_inferred_type(i: int) -> word {
+    pilot kind = fdoc_item_kind(i)
+    if not (kind == v4_hir_const or kind == v4_hir_global) { give back "" }
+    pilot def_id = array_get(fdoc_item_defs, i)
+    pilot sig = v4_ty_lookup_signature(fdoc_ty, def_id)
+    if sig < 0 { give back "" }
+    if v4_ty_const_declared_type_for_sig(fdoc_ty, sig) != "" { give back "" }
+    pilot inferred = v4_ty_const_value_type_for_sig(fdoc_ty, sig)
+    if inferred == "" or inferred == v4_ty_unknown { give back "" }
+    give back "  <span class=\"cm\">-- inferred: " + fdoc_escape(inferred) + "</span>"
+}
+
+task fdoc_module_file_label(row: int) -> word {
+    pilot path = array_get(fdoc_mod_paths, row).replace("\\", "/")
+    pilot slash = 0 - 1
+    pilot i = 0
+    repeat until i >= path.length() {
+        if path.char_at(i) == "/" { slash = i }
+        i += 1
+    }
+    give back v4_slice(path, slash + 1, path.length())
+}
+
+task fdoc_section_order(index: int) -> word {
+    if index == 0 { give back v4_hir_shape }
+    if index == 1 { give back v4_hir_route }
+    if index == 2 { give back v4_hir_doctrine }
+    if index == 3 { give back v4_hir_alias }
+    if index == 4 { give back v4_hir_task }
+    if index == 5 { give back v4_hir_const }
+    if index == 6 { give back v4_hir_global }
+    if index == 7 { give back v4_hir_extern }
+    give back ""
+}
+
+task fdoc_section_title(kind: word) -> word {
+    if kind == v4_hir_shape { give back "Shapes" }
+    if kind == v4_hir_route { give back "Routes" }
+    if kind == v4_hir_doctrine { give back "Doctrines" }
+    if kind == v4_hir_alias { give back "Aliases" }
+    if kind == v4_hir_task { give back "Tasks" }
+    if kind == v4_hir_const { give back "Constants" }
+    if kind == v4_hir_global { give back "Globals" }
+    if kind == v4_hir_extern { give back "Extern blocks" }
+    give back "Items"
+}
+
+-- Impl blocks whose target is not a documented type of this build (say
+-- `impl Shout for word`) are listed on their own module page.
+task fdoc_orphan_impls_html(row: int) -> word {
+    pilot out = ""
+    pilot i = 0
+    repeat until i >= fdoc_item_count() {
+        if fdoc_item_kind(i) == v4_hir_impl and fdoc_item_mod(i) == row and fdoc_item_is_shown(i) {
+            pilot target_item = fdoc_find_item(array_get(fdoc_item_targets, i), row)
+            if target_item < 0 or not fdoc_is_type_kind(fdoc_item_kind(target_item)) {
+                out = out + "<section class=\"item k-impl\" id=\"" + fdoc_item_anchor(i) + "\">\n<h3><span class=\"kind\">impl</span> <code>" + fdoc_impl_title_html(i, row) + "</code></h3>\n"
+                if fdoc_item_doc(i) != "" { out = out + "<div class=\"docs\">" + fdoc_markdown(fdoc_item_doc(i), row) + "</div>\n" }
+                out = out + fdoc_members_html(i, row, "Methods", fdoc_item_anchor(i)) + "</section>\n"
+            }
+        }
+        i += 1
+    }
+    if out == "" { give back "" }
+    give back "<h2 id=\"impls\">Implementations</h2>\n" + out
+}
+
+task fdoc_module_page(row: int) -> word {
+    pilot title = fdoc_module_title(row)
+    pilot out = fdoc_page_head(title + " - FREAK docs")
+    out = out + fdoc_sidebar(row) + "<main>\n"
+    pilot heading = "Module"
+    if array_get(fdoc_mod_names, row) == "" {
+        heading = "Program"
+        if not fdoc_item_is_program() { heading = "Package" }
+    }
+    out = out + "<header><span class=\"kind\">" + heading + "</span><h1>" + fdoc_escape(title) + "</h1><span class=\"src\">" + fdoc_escape(fdoc_module_file_label(row)) + "</span></header>\n"
+    pilot mod_docs = array_get(fdoc_mod_docs, row)
+    if mod_docs != "" { out = out + "<div class=\"docs module-docs\">" + fdoc_markdown(mod_docs, row) + "</div>\n" }
+    if row == 0 and array_len(fdoc_mod_names) > 1 {
+        out = out + "<h2 id=\"modules\">Modules</h2>\n<table class=\"summary\">\n"
+        pilot r = 1
+        repeat until r >= array_len(fdoc_mod_names) {
+            out = out + "<tr><td><a href=\"" + array_get(fdoc_mod_files, r) + "\">" + fdoc_escape(fdoc_module_title(r)) + "</a></td><td>" + fdoc_summary_html(array_get(fdoc_mod_docs, r), r) + "</td></tr>\n"
+            r += 1
+        }
+        out = out + "</table>\n"
+    }
+    -- Summary table, then each section.
+    pilot section = 0
+    repeat until section >= 8 {
+        pilot kind = fdoc_section_order(section)
+        pilot rows = ""
+        pilot bodies = ""
+        pilot i = 0
+        repeat until i >= fdoc_item_count() {
+            if fdoc_item_mod(i) == row and fdoc_item_kind(i) == kind and fdoc_item_is_shown(i) {
+                fdoc_current_item = i
+                rows = rows + "<tr><td><a class=\"k-" + fdoc_kind_label(kind) + "\" href=\"#" + fdoc_item_anchor(i) + "\">" + fdoc_escape(fdoc_item_name(i)) + "</a></td><td>" + fdoc_summary_html(fdoc_item_doc(i), row) + "</td></tr>\n"
+                bodies = bodies + fdoc_item_html(i)
+            }
+            i += 1
+        }
+        if bodies != "" {
+            pilot sec_id = fdoc_kind_label(kind) + "s"
+            out = out + "<h2 id=\"" + sec_id + "\">" + fdoc_section_title(kind) + "</h2>\n<table class=\"summary\">\n" + rows + "</table>\n" + bodies
+        }
+        section += 1
+    }
+    fdoc_current_item = 0 - 1
+    out = out + fdoc_orphan_impls_html(row)
+    give back out + fdoc_page_foot()
+}
+
+task fdoc_all_page() -> word {
+    pilot out = fdoc_page_head("All items - " + fdoc_crate_title())
+    out = out + fdoc_sidebar(0 - 1) + "<main>\n<header><span class=\"kind\">Index</span><h1>All items</h1></header>\n<table class=\"summary\">\n"
+    pilot i = 0
+    repeat until i >= fdoc_item_count() {
+        if fdoc_item_is_shown(i) and fdoc_item_kind(i) != v4_hir_impl {
+            pilot row = fdoc_item_mod(i)
+            pilot qual = fdoc_item_name(i)
+            if array_get(fdoc_mod_names, row) != "" { qual = array_get(fdoc_mod_names, row) + "::" + qual }
+            out = out + "<tr><td><span class=\"kind\">" + fdoc_kind_label(fdoc_item_kind(i)) + "</span></td><td><a href=\"" + fdoc_item_href(i) + "\">" + fdoc_escape(qual) + "</a></td><td>" + fdoc_summary_html(fdoc_item_doc(i), row) + "</td></tr>\n"
+        }
+        i += 1
+    }
+    out = out + "</table>\n"
+    give back out + fdoc_page_foot()
+}
+
+-- search-index.js: rows of [name, kind, path, href, summary].
+task fdoc_search_index() -> word {
+    pilot out = "window.FREAK_DOC_INDEX = [\n"
+    pilot i = 0
+    repeat until i >= fdoc_item_count() {
+        if fdoc_item_is_shown(i) and fdoc_item_kind(i) != v4_hir_impl {
+            pilot row = fdoc_item_mod(i)
+            out = out + "[" + fdoc_json_str(fdoc_item_name(i)) + "," + fdoc_json_str(fdoc_kind_label(fdoc_item_kind(i))) + "," + fdoc_json_str(array_get(fdoc_mod_names, row)) + "," + fdoc_json_str(fdoc_item_href(i)) + "," + fdoc_json_str(fdoc_summary_text(fdoc_item_doc(i))) + "],\n"
+        }
+        i += 1
+    }
+    pilot m = 0
+    repeat until m >= array_len(fdoc_mem_owners) {
+        pilot owner = word_to_int(array_get(fdoc_mem_owners, m))
+        if fdoc_item_is_shown(owner) {
+            pilot owner_name = fdoc_item_name(owner)
+            pilot href = fdoc_item_href(owner) + "." + array_get(fdoc_mem_names, m)
+            if fdoc_item_kind(owner) == v4_hir_impl {
+                owner_name = array_get(fdoc_item_targets, owner)
+                pilot target_item = fdoc_find_item(owner_name, fdoc_item_mod(owner))
+                if target_item >= 0 and fdoc_is_type_kind(fdoc_item_kind(target_item)) {
+                    href = fdoc_item_href(target_item) + "." + array_get(fdoc_mem_names, m)
+                }
+            }
+            out = out + "[" + fdoc_json_str(owner_name + "::" + array_get(fdoc_mem_names, m)) + "," + fdoc_json_str(array_get(fdoc_mem_kinds, m)) + "," + fdoc_json_str(array_get(fdoc_mod_names, fdoc_item_mod(owner))) + "," + fdoc_json_str(href) + "," + fdoc_json_str(fdoc_summary_text(array_get(fdoc_mem_docs, m))) + "],\n"
+        }
+        m += 1
+    }
+    give back out + "];\n"
+}
+
+-- doc.json: the same facts for other tools (format freak-doc-json-v1).
+task fdoc_json() -> word {
+    pilot out = fdoc_lb + "\"format\":\"freak-doc-json-v1\",\"generator\":" + fdoc_json_str("freak-doc " + fdoc_release_version) + ",\"title\":" + fdoc_json_str(fdoc_crate_title()) + ",\"modules\":["
+    pilot row = 0
+    repeat until row >= array_len(fdoc_mod_names) {
+        if row > 0 { out = out + "," }
+        out = out + fdoc_lb + "\"name\":" + fdoc_json_str(array_get(fdoc_mod_names, row)) + ",\"file\":" + fdoc_json_str(fdoc_module_file_label(row)) + ",\"page\":" + fdoc_json_str(array_get(fdoc_mod_files, row)) + ",\"docs\":" + fdoc_json_str(array_get(fdoc_mod_docs, row)) + fdoc_rb
+        row += 1
+    }
+    out = out + "],\"items\":["
+    pilot first_item = true
+    pilot i = 0
+    repeat until i >= fdoc_item_count() {
+        if fdoc_item_is_shown(i) {
+            if not first_item { out = out + "," }
+            first_item = false
+            out = out + fdoc_lb + "\"name\":" + fdoc_json_str(fdoc_item_name(i)) + ",\"kind\":" + fdoc_json_str(fdoc_kind_label(fdoc_item_kind(i))) + ",\"module\":" + fdoc_json_str(array_get(fdoc_mod_names, fdoc_item_mod(i)))
+            pilot public_json = "false"
+            if array_get(fdoc_item_public, i) == "1" { public_json = "true" }
+            out = out + ",\"public\":" + public_json + ",\"line\":" + array_get(fdoc_item_lines, i)
+            out = out + ",\"declaration\":" + fdoc_json_str(array_get(fdoc_item_headers, i)) + ",\"attributes\":" + fdoc_json_str(array_get(fdoc_item_attrs, i)) + ",\"docs\":" + fdoc_json_str(fdoc_item_doc(i))
+            if fdoc_item_kind(i) == v4_hir_impl {
+                out = out + ",\"target\":" + fdoc_json_str(array_get(fdoc_item_target_texts, i)) + ",\"doctrine\":" + fdoc_json_str(array_get(fdoc_item_doctrines, i))
+            }
+            out = out + ",\"members\":["
+            pilot first_member = true
+            pilot m = 0
+            repeat until m >= array_len(fdoc_mem_owners) {
+                if word_to_int(array_get(fdoc_mem_owners, m)) == i {
+                    if not first_member { out = out + "," }
+                    first_member = false
+                    out = out + fdoc_lb + "\"name\":" + fdoc_json_str(array_get(fdoc_mem_names, m)) + ",\"kind\":" + fdoc_json_str(array_get(fdoc_mem_kinds, m)) + ",\"declaration\":" + fdoc_json_str(array_get(fdoc_mem_headers, m)) + ",\"docs\":" + fdoc_json_str(array_get(fdoc_mem_docs, m)) + fdoc_rb
+                }
+                m += 1
+            }
+            out = out + "]" + fdoc_rb
+        }
+        i += 1
+    }
+    give back out + "]" + fdoc_rb + "\n"
+}
+
+-- ===================================================================
+-- Files
+-- ===================================================================
+
+task fdoc_join(dir: word, name: word) -> word {
+    if dir == "" { give back name }
+    if dir.ends_with("/") or dir.ends_with("\\") { give back dir + name }
+    give back dir + "/" + name
+}
+
+task fdoc_make_dirs(dir: word) -> bool {
+    pilot path = dir.replace("\\", "/")
+    pilot i = 1
+    repeat until i > path.length() {
+        if i == path.length() or path.char_at(i) == "/" {
+            pilot part = v4_slice(dir, 0, i)
+            if part != "" and not part.ends_with(":") and not fs::exists(part) {
+                fs::make_dir(part)
+            }
+        }
+        i += 1
+    }
+    give back fs::exists(dir)
+}
+
+task fdoc_write(name: word, text: word) -> bool {
+    pilot path = fdoc_join(fdoc_out_dir, name)
+    pilot written = fs::write_checked(path, text)
+    pilot valid = fs::result_ok(written)
+    pilot error = fs::result_error(written)
+    fs::result_release(written)
+    if not valid {
+        say "error: cannot write " + path + ": " + error
+        give back false
+    }
+    give back true
+}
+
+-- ===================================================================
+-- Driver
+-- ===================================================================
+
+task fdoc_usage() -> void {
+    say "freak doc - documentation from the Maverick (V4) front end"
+    say ""
+    say "usage: freak doc <entry.fk> [options]"
+    say ""
+    say "  -o, --out <dir>     output directory (default: doc)"
+    say "  --title <name>      title of the docs (default: the entry file name)"
+    say "  --private           document items that are not launched"
+    say "  --public            document launched items only (default for libraries)"
+    say "  --json              also write doc.json (format freak-doc-json-v1)"
+    say "  --std <root>        standard library root, for `use std::...`"
+    say "  --bootstrap         read the entry in V3.5 bootstrap mode"
+    say "  -q, --quiet         no warnings"
+    say "  --version           print the version"
+    say ""
+    say "Doc comments: --- documents the item below it, --! documents the module."
+}
+
+task fdoc_parse_args() -> int {
+    pilot i = 1
+    pilot count = process::args_count()
+    repeat until i >= count {
+        pilot arg = process::arg(i)
+        if arg == "--version" or arg == "-V" {
+            say "freak-doc " + fdoc_release_version
+            give back 0
+        } else if arg == "--help" or arg == "-h" {
+            fdoc_usage()
+            give back 0
+        } else if arg == "-o" or arg == "--out" {
+            if i + 1 >= count { say "error: " + arg + " needs a directory"
+                give back 2 }
+            fdoc_out_dir = process::arg(i + 1)
+            i += 1
+        } else if fdoc_starts(arg, "--out=") {
+            fdoc_out_dir = v4_slice(arg, 6, arg.length())
+        } else if arg == "--title" {
+            if i + 1 >= count { say "error: --title needs a name"
+                give back 2 }
+            fdoc_title = process::arg(i + 1)
+            i += 1
+        } else if fdoc_starts(arg, "--title=") {
+            fdoc_title = v4_slice(arg, 8, arg.length())
+        } else if arg == "--std" {
+            if i + 1 >= count { say "error: --std needs a directory"
+                give back 2 }
+            fdoc_std_root = process::arg(i + 1)
+            i += 1
+        } else if fdoc_starts(arg, "--std=") {
+            fdoc_std_root = v4_slice(arg, 6, arg.length())
+        } else if arg == "--private" or arg == "--document-private-items" {
+            fdoc_visibility_mode = "private"
+        } else if arg == "--public" {
+            fdoc_visibility_mode = "public"
+        } else if arg == "--json" {
+            fdoc_want_json = true
+        } else if arg == "--bootstrap" {
+            fdoc_root_mode = "bootstrap"
+        } else if arg == "-q" or arg == "--quiet" {
+            fdoc_quiet = true
+        } else if fdoc_starts(arg, "-") {
+            say "error: unknown option " + arg + " (see freak doc --help)"
+            give back 2
+        } else if fdoc_entry_path == "" {
+            fdoc_entry_path = arg
+        } else {
+            say "error: one entry file, got " + fdoc_entry_path + " and " + arg
+            give back 2
+        }
+        i += 1
+    }
+    if fdoc_entry_path == "" {
+        fdoc_usage()
+        give back 2
+    }
+    give back 0 - 1
+}
+
+-- 1 (and the diagnostic printed) for an error, else 0.
+task fdoc_syntax_diag(diag: word) -> int {
+    if v4_diag_severity(diag) < v4_diag_error { give back 0 }
+    say diag
+    give back 1
+}
+
+task fdoc_front_end() -> bool {
+    if not fs::exists(fdoc_entry_path) {
+        say "error: cannot read " + fdoc_entry_path
+        give back false
+    }
+    pilot entry = fs::read(fdoc_entry_path)
+    pilot mode = v4_parse_mode_strict
+    if fdoc_root_mode == "bootstrap" { mode = fdoc_root_mode }
+    pilot stream = v4_lex_text(0, entry)
+    pilot tree = v4_parse_stream_mode(0, stream, mode)
+    pilot hir = v4_hir_lower_tree(0, tree)
+    pilot graph_errors = v4_module_graph_build(fdoc_entry_path, entry, stream, tree, hir, fdoc_std_root)
+    pilot diag_id = 0
+    repeat until diag_id >= v4_module_graph_diag_count() {
+        say v4_module_graph_diag(diag_id)
+        diag_id += 1
+    }
+    if graph_errors > 0 {
+        say "error: the module graph has " + word_from_int(graph_errors) + " error(s)"
+        if fdoc_std_root == "" { say "help: `freak doc` passes the standard library root itself; running freak-doc directly, add --std <root>/std" }
+        give back false
+    }
+    v4_module_graph_lower_joined(mode)
+    fdoc_stream = v4_module_graph_joined_stream
+    fdoc_hir = v4_module_graph_joined_hir
+    fdoc_input = v4_module_graph_input
+    if v4_module_count() == 0 { fdoc_input = entry }
+    -- Syntax errors (lexer, parser, HIR lowering) stop the docs: an item
+    -- the parser recovered from has no trustworthy declaration.
+    pilot errors = 0
+    pilot d = 0
+    repeat until d >= v4_lex_diag_count(fdoc_stream) {
+        errors += fdoc_syntax_diag(v4_lex_diag(fdoc_stream, d))
+        d += 1
+    }
+    d = 0
+    repeat until d >= v4_parse_diag_count(v4_module_graph_joined_tree) {
+        errors += fdoc_syntax_diag(v4_parse_diag(v4_module_graph_joined_tree, d))
+        d += 1
+    }
+    d = 0
+    repeat until d >= v4_hir_diag_count(fdoc_hir) {
+        errors += fdoc_syntax_diag(v4_hir_diag(fdoc_hir, d))
+        d += 1
+    }
+    if errors > 0 {
+        say "error: freak doc needs a file that parses (" + word_from_int(errors) + " syntax error(s))"
+        give back false
+    }
+    fdoc_resolve = v4_resolve_lower_hir(0, fdoc_hir)
+    fdoc_ty = v4_ty_lower_resolve(0, fdoc_resolve)
+    -- Name and type errors do not stop the docs; they are counted.
+    pilot semantic = 0
+    d = 0
+    repeat until d >= v4_resolve_diag_count(fdoc_resolve) {
+        if v4_diag_severity(v4_resolve_diag(fdoc_resolve, d)) >= v4_diag_error { semantic += 1 }
+        d += 1
+    }
+    d = 0
+    repeat until d >= v4_ty_diag_count(fdoc_ty) {
+        if v4_diag_severity(v4_ty_diag(fdoc_ty, d)) >= v4_diag_error { semantic += 1 }
+        d += 1
+    }
+    if semantic > 0 {
+        fdoc_warn(word_from_int(semantic) + " name/type error(s) in the source; run freak check --v4 for details")
+    }
+    give back true
+}
+
+task fdoc_init_tables() -> void {
+    fdoc_mod_ids = array_new()
+    fdoc_mod_names = array_new()
+    fdoc_mod_files = array_new()
+    fdoc_mod_docs = array_new()
+    fdoc_mod_paths = array_new()
+    fdoc_item_kinds = array_new()
+    fdoc_item_names = array_new()
+    fdoc_item_mods = array_new()
+    fdoc_item_headers = array_new()
+    fdoc_item_header_starts = array_new()
+    fdoc_item_header_ends = array_new()
+    fdoc_item_docs = array_new()
+    fdoc_item_attrs = array_new()
+    fdoc_item_public = array_new()
+    fdoc_item_lines = array_new()
+    fdoc_item_targets = array_new()
+    fdoc_item_doctrines = array_new()
+    fdoc_item_shown = array_new()
+    fdoc_item_defs = array_new()
+    fdoc_item_target_texts = array_new()
+    fdoc_mem_owners = array_new()
+    fdoc_mem_kinds = array_new()
+    fdoc_mem_names = array_new()
+    fdoc_mem_headers = array_new()
+    fdoc_mem_starts = array_new()
+    fdoc_mem_ends = array_new()
+    fdoc_mem_docs = array_new()
+}
+
+task fdoc_main() -> int {
+    pilot parsed = fdoc_parse_args()
+    if parsed >= 0 { give back parsed }
+    fdoc_init_tables()
+    if not fdoc_front_end() { give back 1 }
+    fdoc_collect_modules()
+    fdoc_collect_items()
+    if not fdoc_make_dirs(fdoc_out_dir) {
+        say "error: cannot create " + fdoc_out_dir
+        give back 1
+    }
+    pilot row = 0
+    repeat until row >= array_len(fdoc_mod_names) {
+        if not fdoc_write(array_get(fdoc_mod_files, row), fdoc_module_page(row)) { give back 1 }
+        row += 1
+    }
+    if not fdoc_write("all.html", fdoc_all_page()) { give back 1 }
+    if not fdoc_write("style.css", fdoc_style_css) { give back 1 }
+    if not fdoc_write("search.js", fdoc_search_js) { give back 1 }
+    if not fdoc_write("search-index.js", fdoc_search_index()) { give back 1 }
+    if fdoc_want_json {
+        if not fdoc_write("doc.json", fdoc_json()) { give back 1 }
+    }
+    pilot shown = 0
+    pilot undocumented = 0
+    pilot i = 0
+    repeat until i >= fdoc_item_count() {
+        if fdoc_item_is_shown(i) and fdoc_item_kind(i) != v4_hir_impl {
+            shown += 1
+            if fdoc_trim(fdoc_item_doc(i)) == "" { undocumented += 1 }
+        }
+        i += 1
+    }
+    say "freak doc: " + word_from_int(shown) + " item(s) in " + word_from_int(array_len(fdoc_mod_names)) + " module(s), " + word_from_int(undocumented) + " without docs, " + word_from_int(fdoc_broken_links) + " broken link(s)"
+    say "freak doc: wrote " + fdoc_join(fdoc_out_dir, "index.html")
+    give back 0
+}
+
+process::exit(fdoc_main())
