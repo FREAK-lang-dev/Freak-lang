@@ -204,15 +204,9 @@ pilot rg_map_hashes = 0
 pilot rg_map_vals = 0
 pilot rg_map_tables = 0
 
+-- The runtime's 63-bit FNV-1a of the bytes (never negative).
 task rg_hash(key: word) -> int {
-    pilot h = 7
-    pilot n = key.bytes()
-    pilot i = 0
-    repeat until i >= n {
-        h = (h * 31 + key.byte_at(i)) % 1000000007
-        i += 1
-    }
-    give back h
+    give back key.checksum()
 }
 
 task rg_map_new(capacity: int) -> int {
@@ -302,10 +296,200 @@ task rg_map_drop(map: int) -> void {
     rg_iset(rg_map_tables, map, 0)
 }
 
+-- ---- token ids ----
+-- Every punctuation byte and every word the parser tests for has an int id,
+-- given once when a line is tokenized, so the parser compares ints instead
+-- of words (V4 words cost a copy and a scalar count each). Id 0 is "not a
+-- known word"; locals, globals, numbers and strings always get 0.
+
+pilot rg_kw_map = 0
+-- Index = id: the spelling (for messages), the attribute class (1 = an
+-- attribute or flag the parser skips, 2 = one followed by a parenthesised
+-- argument), the opcode class (1 = binary, 2 = cast) and the type a type
+-- keyword names (-1 for none).
+pilot rg_kw_text = 0
+pilot rg_kw_attr = 0
+pilot rg_kw_op = 0
+pilot rg_kw_type = 0
+-- Id of each ASCII punctuation byte (0 when the parser never tests it).
+pilot rg_punct_id: [int; 128] = [0; 128]
+
+task rg_kw(text: word) -> int {
+    pilot found = rg_map_get(rg_kw_map, text)
+    if found >= 0 { give back found }
+    pilot id = array_len(rg_kw_text)
+    array_push(rg_kw_text, text)
+    rg_ipush(rg_kw_attr, 0)
+    rg_ipush(rg_kw_op, 0)
+    rg_ipush(rg_kw_type, 0 - 1)
+    rg_map_put(rg_kw_map, text, id)
+    if text.bytes() == 1 and text.byte_at(0) < 128 and not rg_word_byte(text.byte_at(0)) {
+        rg_punct_id[text.byte_at(0)] = id
+    }
+    give back id
+}
+
+task rg_kw_class(text: word, attr: int, op: int) -> void {
+    pilot id = rg_kw(text)
+    rg_iset(rg_kw_attr, id, attr)
+    rg_iset(rg_kw_op, id, op)
+}
+
+-- rg_kw_class for each space-separated word of `words`.
+task rg_kw_class_all(words: word, attr: int, op: int) -> void {
+    pilot n = words.bytes()
+    pilot i = 0
+    repeat until i >= n {
+        pilot j = i
+        repeat until j >= n or words.byte_at(j) == 32 { j += 1 }
+        if j > i { rg_kw_class(words.slice(i, j), attr, op) }
+        i = j + 1
+    }
+}
+
+task rg_kw_text_of(id: int) -> word {
+    give back rg_wget(rg_kw_text, id)
+}
+
+pilot k_comma = 0
+pilot k_lparen = 0
+pilot k_rparen = 0
+pilot k_eq = 0
+pilot k_lbrack = 0
+pilot k_rbrack = 0
+pilot k_lbrace = 0
+pilot k_rbrace = 0
+pilot k_star = 0
+pilot k_hash = 0
+pilot k_dot = 0
+pilot k_ellipsis = 0
+pilot k_to = 0
+pilot k_x = 0
+pilot k_type = 0
+pilot k_phi = 0
+pilot k_define = 0
+pilot k_internal = 0
+pilot k_private = 0
+pilot k_external = 0
+pilot k_label = 0
+pilot k_align = 0
+pilot k_zeroext = 0
+pilot k_signext = 0
+pilot k_byval = 0
+pilot k_zeroinitializer = 0
+pilot k_undef = 0
+pilot k_poison = 0
+pilot k_true = 0
+pilot k_false = 0
+pilot k_null = 0
+pilot k_ptrtoint = 0
+pilot k_inttoptr = 0
+pilot k_bitcast = 0
+pilot k_getelementptr = 0
+pilot k_void = 0
+pilot k_ptr = 0
+pilot k_double = 0
+pilot k_float = 0
+pilot k_call = 0
+pilot k_load = 0
+pilot k_store = 0
+pilot k_alloca = 0
+pilot k_br = 0
+pilot k_ret = 0
+pilot k_icmp = 0
+pilot k_fcmp = 0
+pilot k_extractvalue = 0
+pilot k_insertvalue = 0
+pilot k_select = 0
+pilot k_unreachable = 0
+pilot k_freeze = 0
+pilot k_fneg = 0
+pilot k_tail = 0
+pilot k_musttail = 0
+pilot k_notail = 0
+
+-- The words with ids. Type words get their types in rg_types_init.
+task rg_kw_init() -> void {
+    rg_kw_map = rg_map_new(512)
+    rg_kw_text = array_new()
+    rg_kw_attr = rg_inew()
+    rg_kw_op = rg_inew()
+    rg_kw_type = rg_inew()
+    -- Id 0 stands for every word without an id.
+    array_push(rg_kw_text, "")
+    rg_ipush(rg_kw_attr, 0)
+    rg_ipush(rg_kw_op, 0)
+    rg_ipush(rg_kw_type, 0 - 1)
+    k_comma = rg_kw(",")
+    k_lparen = rg_kw("(")
+    k_rparen = rg_kw(")")
+    k_eq = rg_kw("=")
+    k_lbrack = rg_kw("[")
+    k_rbrack = rg_kw("]")
+    k_lbrace = rg_kw("{")
+    k_rbrace = rg_kw("}")
+    k_star = rg_kw("*")
+    k_hash = rg_kw("#")
+    k_dot = rg_kw(".")
+    k_ellipsis = rg_kw("...")
+    k_to = rg_kw("to")
+    k_x = rg_kw("x")
+    k_type = rg_kw("type")
+    k_phi = rg_kw("phi")
+    k_define = rg_kw("define")
+    k_label = rg_kw("label")
+    k_align = rg_kw("align")
+    k_zeroext = rg_kw("zeroext")
+    k_signext = rg_kw("signext")
+    k_byval = rg_kw("byval")
+    k_zeroinitializer = rg_kw("zeroinitializer")
+    k_undef = rg_kw("undef")
+    k_poison = rg_kw("poison")
+    k_true = rg_kw("true")
+    k_false = rg_kw("false")
+    k_null = rg_kw("null")
+    k_ptrtoint = rg_kw("ptrtoint")
+    k_inttoptr = rg_kw("inttoptr")
+    k_bitcast = rg_kw("bitcast")
+    k_getelementptr = rg_kw("getelementptr")
+    k_void = rg_kw("void")
+    k_ptr = rg_kw("ptr")
+    k_double = rg_kw("double")
+    k_float = rg_kw("float")
+    k_call = rg_kw("call")
+    k_load = rg_kw("load")
+    k_store = rg_kw("store")
+    k_alloca = rg_kw("alloca")
+    k_br = rg_kw("br")
+    k_ret = rg_kw("ret")
+    k_icmp = rg_kw("icmp")
+    k_fcmp = rg_kw("fcmp")
+    k_extractvalue = rg_kw("extractvalue")
+    k_insertvalue = rg_kw("insertvalue")
+    k_select = rg_kw("select")
+    k_unreachable = rg_kw("unreachable")
+    k_freeze = rg_kw("freeze")
+    k_fneg = rg_kw("fneg")
+    -- Attributes, linkage and flags the parser skips (class 1), and those
+    -- that take a parenthesised argument (class 2). internal, private,
+    -- external and tail are skipped too, but tested by name first.
+    k_internal = rg_kw("internal")
+    k_private = rg_kw("private")
+    k_external = rg_kw("external")
+    k_tail = rg_kw("tail")
+    k_musttail = rg_kw("musttail")
+    k_notail = rg_kw("notail")
+    rg_kw_class_all("sret dereferenceable dereferenceable_or_null elementtype memory nofpclass range allocsize captures", 2, 0)
+    rg_kw_class_all("noalias nonnull noundef nocapture readonly writeonly readnone inreg returned noreturn nounwind alwaysinline noinline inbounds nuw nsw exact disjoint tail musttail notail nnan ninf nsz arcp contract afn reassoc fast ccc internal private dso_local unnamed_addr local_unnamed_addr willreturn cold hot optnone nofree nosync mustprogress nusw volatile external linkonce_odr weak hidden sanitize_address uwtable nonlazybind dead_on_unwind writable nobuiltin builtin dso_preemptable", 1, 0)
+    rg_kw_class_all("add sub mul sdiv srem udiv urem and or xor shl lshr ashr fadd fsub fmul fdiv", 0, 1)
+    rg_kw_class_all("zext sext trunc ptrtoint inttoptr bitcast sitofp uitofp fptosi fptoui fpext fptrunc", 0, 2)
+}
+
 -- ---- tokens of one line ----
 
 pilot rg_tk_kind = 0
 pilot rg_tk_text = 0
+pilot rg_tk_id = 0
 pilot rg_tk_count = 0
 pilot rg_pos = 0
 
@@ -323,15 +507,24 @@ task rg_tk_text_at(k: int) -> word {
     give back t
 }
 
-task rg_tk_add(kind: int, text: word) -> void {
+task rg_tk_add(kind: int, text: word, id: int) -> void {
     if rg_tk_count < rg_ilen(rg_tk_kind) {
         rg_iset(rg_tk_kind, rg_tk_count, kind)
+        rg_iset(rg_tk_id, rg_tk_count, id)
         array_set(rg_tk_text, rg_tk_count, text)
     } else {
         rg_ipush(rg_tk_kind, kind)
+        rg_ipush(rg_tk_id, id)
         array_push(rg_tk_text, text)
     }
     rg_tk_count += 1
+}
+
+-- A word token's id: 0 unless the parser tests for it.
+task rg_word_id(text: word) -> int {
+    pilot id = rg_map_get(rg_kw_map, text)
+    if id < 0 { give back 0 }
+    give back id
 }
 
 task rg_is_alnum(b: int) -> bool {
@@ -356,22 +549,24 @@ task rg_number_byte(line: word, j: int) -> bool {
     give back false
 }
 
+-- Lines are ASCII: rg_ascii_module escaped the module first.
 task rg_tokenize(line: word) -> void {
+    rg_tokenize_head(line, 0)
+}
+
+-- Tokenize the first `limit` tokens of a line (all of it when limit is 0).
+task rg_tokenize_head(line: word, limit: int) -> void {
     rg_tk_count = 0
     rg_pos = 0
     pilot n = line.bytes()
-    if line.length() != n {
-        rg_fail("non-ASCII line: " + line)
-        give back
-    }
     pilot i = 0
-    repeat until i >= n {
+    repeat until i >= n or (limit > 0 and rg_tk_count >= limit) {
         pilot b = line.byte_at(i)
         if b == 32 or b == 9 or b == 13 {
             i += 1
         } else if b == 59 or b == 33 {
             -- Metadata attachments (`, !dbg !5`) end the line, comma too.
-            if b == 33 and rg_tk_count > 0 and rg_tk_text_at(rg_tk_count - 1) == "," { rg_tk_count -= 1 }
+            if b == 33 and rg_tk_count > 0 and rg_iget(rg_tk_id, rg_tk_count - 1) == k_comma { rg_tk_count -= 1 }
             i = n
         } else if b == 37 or b == 64 {
             pilot kind = rg_tk_local
@@ -379,36 +574,39 @@ task rg_tokenize(line: word) -> void {
             if i + 1 < n and line.byte_at(i + 1) == 34 {
                 pilot j = i + 2
                 repeat until j >= n or line.byte_at(j) == 34 { j += 1 }
-                rg_tk_add(kind, line.slice(i + 2, j))
+                rg_tk_add(kind, line.slice(i + 2, j), 0)
                 i = j + 1
             } else {
                 pilot j = i + 1
                 repeat until j >= n or not rg_name_byte(line.byte_at(j)) { j += 1 }
-                rg_tk_add(kind, line.slice(i + 1, j))
+                rg_tk_add(kind, line.slice(i + 1, j), 0)
                 i = j
             }
         } else if b == 99 and i + 1 < n and line.byte_at(i + 1) == 34 {
             pilot j = i + 2
             repeat until j >= n or line.byte_at(j) == 34 { j += 1 }
-            rg_tk_add(rg_tk_cstring, line.slice(i + 2, j))
+            rg_tk_add(rg_tk_cstring, line.slice(i + 2, j), 0)
             i = j + 1
         } else if b == 34 {
             pilot j = i + 1
             repeat until j >= n or line.byte_at(j) == 34 { j += 1 }
-            rg_tk_add(rg_tk_string, line.slice(i + 1, j))
+            rg_tk_add(rg_tk_string, line.slice(i + 1, j), 0)
             i = j + 1
         } else if (b >= 48 and b <= 57) or (b == 45 and i + 1 < n and line.byte_at(i + 1) >= 48 and line.byte_at(i + 1) <= 57) {
             pilot j = i + 1
             repeat until j >= n or not rg_number_byte(line, j) { j += 1 }
-            rg_tk_add(rg_tk_number, line.slice(i, j))
+            rg_tk_add(rg_tk_number, line.slice(i, j), 0)
             i = j
         } else if rg_word_byte(b) {
             pilot j = i + 1
             repeat until j >= n or not rg_word_byte(line.byte_at(j)) { j += 1 }
-            rg_tk_add(rg_tk_word, line.slice(i, j))
+            pilot text = line.slice(i, j)
+            rg_tk_add(rg_tk_word, text, rg_word_id(text))
             i = j
         } else {
-            rg_tk_add(rg_tk_punct, line.slice(i, i + 1))
+            pilot id = 0
+            if b < 128 { id = rg_punct_id[b] }
+            rg_tk_add(rg_tk_punct, line.slice(i, i + 1), id)
             i += 1
         }
     }
@@ -435,29 +633,39 @@ task rg_advance() -> word {
     give back text
 }
 
-task rg_at(text: word) -> bool {
-    pilot kind = rg_peek_kind()
-    give back (kind == rg_tk_word or kind == rg_tk_punct) and rg_peek() == text
+-- The id of the token at rg_pos + offset (0 past the end).
+task rg_peek_id_at(offset: int) -> int {
+    if rg_pos + offset < rg_tk_count { give back rg_iget(rg_tk_id, rg_pos + offset) }
+    give back 0
 }
 
-task rg_accept(text: word) -> bool {
-    if rg_at(text) {
+task rg_peek_id() -> int {
+    give back rg_peek_id_at(0)
+}
+
+task rg_at(id: int) -> bool {
+    give back rg_pos < rg_tk_count and rg_iget(rg_tk_id, rg_pos) == id
+}
+
+task rg_accept(id: int) -> bool {
+    if rg_at(id) {
         rg_pos += 1
         give back true
     }
     give back false
 }
 
-task rg_expect(text: word) -> void {
-    if not rg_accept(text) { rg_fail("expected '" + text + "' but found '" + rg_peek() + "'") }
+task rg_expect(id: int) -> void {
+    if not rg_accept(id) { rg_fail("expected '" + rg_kw_text_of(id) + "' but found '" + rg_peek() + "'") }
 }
 
 task rg_skip_parens() -> void {
-    if not rg_accept("(") { give back }
+    if not rg_accept(k_lparen) { give back }
     pilot depth = 1
     repeat until depth == 0 or rg_pos >= rg_tk_count {
-        if rg_at("(") { depth += 1 }
-        if rg_at(")") { depth -= 1 }
+        pilot id = rg_iget(rg_tk_id, rg_pos)
+        if id == k_lparen { depth += 1 }
+        if id == k_rparen { depth -= 1 }
         rg_pos += 1
     }
 }
@@ -475,33 +683,29 @@ task rg_skip_attrs() -> void {
     rg_attr_sext = false
     rg_attr_byval = 0 - 1
     pilot going = true
-    repeat until not going {
-        pilot t = rg_peek()
-        pilot kind = rg_peek_kind()
-        if kind != rg_tk_word {
-            if kind == rg_tk_punct and t == "#" {
-                rg_pos += 2
-            } else {
-                going = false
-            }
-        } else if t == "zeroext" {
+    repeat until not going or rg_pos >= rg_tk_count {
+        pilot id = rg_iget(rg_tk_id, rg_pos)
+        pilot cls = rg_iget(rg_kw_attr, id)
+        if id == k_hash {
+            rg_pos += 2
+        } else if id == k_zeroext {
             rg_attr_zext = true
             rg_pos += 1
-        } else if t == "signext" {
+        } else if id == k_signext {
             rg_attr_sext = true
             rg_pos += 1
-        } else if t == "align" {
+        } else if id == k_align {
             rg_pos += 2
-        } else if t == "byval" {
+        } else if id == k_byval {
             rg_pos += 1
-            rg_expect("(")
+            rg_expect(k_lparen)
             pilot pointee = rg_parse_type()
-            rg_expect(")")
+            rg_expect(k_rparen)
             rg_attr_byval = pointee
-        } else if t == "sret" or t == "dereferenceable" or t == "dereferenceable_or_null" or t == "elementtype" or t == "memory" or t == "nofpclass" or t == "range" or t == "allocsize" or t == "captures" {
+        } else if cls == 2 {
             rg_pos += 1
             rg_skip_parens()
-        } else if t == "noalias" or t == "nonnull" or t == "noundef" or t == "nocapture" or t == "readonly" or t == "writeonly" or t == "readnone" or t == "inreg" or t == "returned" or t == "noreturn" or t == "nounwind" or t == "alwaysinline" or t == "noinline" or t == "inbounds" or t == "nuw" or t == "nsw" or t == "exact" or t == "disjoint" or t == "tail" or t == "musttail" or t == "notail" or t == "nnan" or t == "ninf" or t == "nsz" or t == "arcp" or t == "contract" or t == "afn" or t == "reassoc" or t == "fast" or t == "ccc" or t == "internal" or t == "private" or t == "dso_local" or t == "unnamed_addr" or t == "local_unnamed_addr" or t == "willreturn" or t == "cold" or t == "hot" or t == "optnone" or t == "nofree" or t == "nosync" or t == "mustprogress" or t == "nusw" or t == "volatile" or t == "external" or t == "linkonce_odr" or t == "weak" or t == "hidden" or t == "sanitize_address" or t == "uwtable" or t == "nonlazybind" or t == "dead_on_unwind" or t == "writable" or t == "nobuiltin" or t == "builtin" or t == "dso_preemptable" {
+        } else if cls == 1 {
             rg_pos += 1
         } else {
             going = false
@@ -616,6 +820,17 @@ task rg_types_init() -> void {
     rg_t_i1 = rg_int_type(1)
     rg_t_i8 = rg_int_type(8)
     rg_t_i64 = rg_int_type(64)
+    -- Type words parse by id (rg_kw_init ran first).
+    rg_iset(rg_kw_type, k_void, rg_t_void)
+    rg_iset(rg_kw_type, k_ptr, rg_t_ptr)
+    rg_iset(rg_kw_type, k_double, rg_t_double)
+    rg_iset(rg_kw_type, k_float, rg_t_float)
+    rg_iset(rg_kw_type, k_label, rg_t_label)
+    rg_iset(rg_kw_type, rg_kw("i1"), rg_t_i1)
+    rg_iset(rg_kw_type, rg_kw("i8"), rg_t_i8)
+    rg_iset(rg_kw_type, rg_kw("i16"), rg_int_type(16))
+    rg_iset(rg_kw_type, rg_kw("i32"), rg_int_type(32))
+    rg_iset(rg_kw_type, rg_kw("i64"), rg_t_i64)
 }
 
 task rg_resolve(ty: int) -> int {
@@ -739,12 +954,12 @@ task rg_parse_type() -> int {
     pilot ty = rg_parse_base_type()
     pilot going = true
     repeat until not going or rg_failed {
-        if rg_accept("*") {
+        if rg_accept(k_star) {
             ty = rg_t_ptr
-        } else if rg_at("(") {
+        } else if rg_at(k_lparen) {
             pilot saved = rg_pos
             rg_skip_parens()
-            if rg_accept("*") {
+            if rg_accept(k_star) {
                 ty = rg_t_ptr
             } else {
                 rg_pos = saved
@@ -759,28 +974,13 @@ task rg_parse_type() -> int {
 
 task rg_parse_base_type() -> int {
     pilot kind = rg_peek_kind()
+    pilot known = rg_iget(rg_kw_type, rg_peek_id())
+    if known >= 0 {
+        rg_pos += 1
+        give back known
+    }
     pilot t = rg_peek()
     if kind == rg_tk_word {
-        if t == "void" {
-            rg_pos += 1
-            give back rg_t_void
-        }
-        if t == "ptr" {
-            rg_pos += 1
-            give back rg_t_ptr
-        }
-        if t == "double" {
-            rg_pos += 1
-            give back rg_t_double
-        }
-        if t == "float" {
-            rg_pos += 1
-            give back rg_t_float
-        }
-        if t == "label" {
-            rg_pos += 1
-            give back rg_t_label
-        }
         if t.starts_with("i") and t.length() > 1 {
             rg_pos += 1
             give back rg_int_type(word_to_int(t.slice(1, t.length())))
@@ -790,24 +990,24 @@ task rg_parse_base_type() -> int {
         rg_pos += 1
         give back rg_named_type(t)
     }
-    if rg_accept("{") {
+    if rg_accept(k_lbrace) {
         pilot members = rg_inew()
-        if not rg_at("}") {
+        if not rg_at(k_rbrace) {
             rg_ipush(members, rg_parse_type())
-            repeat until not rg_accept(",") or rg_failed {
+            repeat until not rg_accept(k_comma) or rg_failed {
                 rg_ipush(members, rg_parse_type())
             }
         }
-        rg_expect("}")
+        rg_expect(k_rbrace)
         pilot st = rg_struct_type(members)
         rg_irelease(members)
         give back st
     }
-    if rg_accept("[") {
+    if rg_accept(k_lbrack) {
         pilot count = word_to_int(rg_advance())
-        rg_expect("x")
+        rg_expect(k_x)
         pilot elem = rg_parse_type()
-        rg_expect("]")
+        rg_expect(k_rbrack)
         give back rg_array_type(count, elem)
     }
     rg_fail("unsupported type at '" + t + "'")
@@ -1142,39 +1342,40 @@ task rg_parse_value(ty: int) -> int {
         give back rg_new_op(rg_v_int, rg_canon_literal(t, ty), 0, ty)
     }
     if kind == rg_tk_word {
-        if t == "true" {
+        pilot id = rg_peek_id()
+        if id == k_true {
             rg_pos += 1
             give back rg_new_op(rg_v_int, "1", 0, ty)
         }
-        if t == "false" or t == "null" or t == "zeroinitializer" or t == "undef" or t == "poison" {
+        if id == k_false or id == k_null or id == k_zeroinitializer or id == k_undef or id == k_poison {
             rg_pos += 1
             give back rg_new_op(rg_v_zero, "", 0, ty)
         }
-        if t == "ptrtoint" or t == "inttoptr" or t == "bitcast" {
+        if id == k_ptrtoint or id == k_inttoptr or id == k_bitcast {
             rg_pos += 1
-            rg_expect("(")
+            rg_expect(k_lparen)
             pilot inner_ty = rg_parse_type()
             pilot inner = rg_parse_value(inner_ty)
-            rg_expect("to")
+            rg_expect(k_to)
             rg_parse_type()
-            rg_expect(")")
+            rg_expect(k_rparen)
             give back rg_new_op(rg_op_kind_of(inner), rg_op_text_of(inner), rg_op_num_of(inner), ty)
         }
-        if t == "getelementptr" {
+        if id == k_getelementptr {
             rg_pos += 1
             rg_skip_attrs()
-            rg_expect("(")
+            rg_expect(k_lparen)
             pilot elem_ty = rg_parse_type()
-            rg_expect(",")
+            rg_expect(k_comma)
             pilot base_ty = rg_parse_type()
             pilot base = rg_parse_value(base_ty)
             pilot indices = rg_inew()
-            repeat until not rg_accept(",") or rg_failed {
+            repeat until not rg_accept(k_comma) or rg_failed {
                 rg_skip_attrs()
                 pilot index_ty = rg_parse_type()
                 rg_ipush(indices, rg_parse_value(index_ty))
             }
-            rg_expect(")")
+            rg_expect(k_rparen)
             pilot off = rg_gep_const_offset(elem_ty, indices)
             rg_irelease(indices)
             pilot base_kind = rg_op_kind_of(base)
@@ -1332,37 +1533,35 @@ task rg_line_text(index: int) -> word {
     give back rg_wget(rg_lines, index)
 }
 
-task rg_trim(text: word) -> word {
-    pilot n = text.bytes()
-    pilot a = 0
-    repeat until a >= n or (text.byte_at(a) != 32 and text.byte_at(a) != 9) { a += 1 }
-    pilot b = n
-    repeat until b <= a or (text.byte_at(b - 1) != 32 and text.byte_at(b - 1) != 9 and text.byte_at(b - 1) != 13) { b -= 1 }
-    give back text.slice(a, b)
+-- What a body line is, from one scan of its first word: 0 blank or a
+-- comment, 1 an instruction, 2 a label (`name:`, maybe with a `; preds`
+-- comment after it, as Clang writes), 3 the closing brace. The label's
+-- name is left in rg_line_name.
+pilot rg_line_name = ""
+
+task rg_space_byte(b: int) -> bool {
+    give back b == 32 or b == 9 or b == 13
 }
 
--- Clang writes `if.then:   ; preds = %entry`: a label line keeps its
--- label and drops the comment. Any other line is returned as it is.
-task rg_label_part(text: word) -> word {
+task rg_line_class(text: word) -> int {
+    rg_line_name = ""
     pilot n = text.bytes()
     pilot i = 0
-    repeat until i >= n or text.byte_at(i) == 59 or text.byte_at(i) == 34 { i += 1 }
-    if i >= n or text.byte_at(i) == 34 { give back text }
-    pilot head = rg_trim(text.slice(0, i))
-    if rg_is_label_line(head) { give back head }
-    give back text
-}
-
-task rg_is_label_line(text: word) -> bool {
-    pilot n = text.bytes()
-    if n < 2 or text.byte_at(n - 1) != 58 { give back false }
-    pilot i = 0
-    repeat until i >= n - 1 {
-        pilot b = text.byte_at(i)
-        if b == 32 or b == 59 { give back false }
-        i += 1
+    repeat until i >= n or not rg_space_byte(text.byte_at(i)) { i += 1 }
+    if i >= n or text.byte_at(i) == 59 { give back 0 }
+    pilot first = text.byte_at(i)
+    pilot j = i
+    repeat until j >= n or text.byte_at(j) == 58 or rg_space_byte(text.byte_at(j)) or text.byte_at(j) == 59 { j += 1 }
+    pilot k = j
+    if j < n and text.byte_at(j) == 58 { k = j + 1 }
+    repeat until k >= n or not rg_space_byte(text.byte_at(k)) { k += 1 }
+    pilot rest_empty = k >= n or text.byte_at(k) == 59
+    if first == 125 and j == i + 1 and rest_empty { give back 3 }
+    if j < n and text.byte_at(j) == 58 and j > i and rest_empty {
+        rg_line_name = text.slice(i, j)
+        give back 2
     }
-    give back true
+    give back 1
 }
 
 task rg_block_label(index: int) -> word {
@@ -1389,20 +1588,20 @@ task rg_edge_moves(target: int) -> void {
         rg_tokenize(rg_line_text(rg_iget(phis, p)))
         rg_op_count = 0
         pilot name = rg_advance()
-        rg_expect("=")
-        rg_expect("phi")
+        rg_expect(k_eq)
+        rg_expect(k_phi)
         rg_skip_attrs()
         pilot ty = rg_parse_type()
         pilot chosen = 0 - 1
         pilot going = true
         repeat until not going or rg_failed {
-            rg_expect("[")
+            rg_expect(k_lbrack)
             pilot value = rg_parse_value(ty)
-            rg_expect(",")
+            rg_expect(k_comma)
             pilot label = rg_advance()
-            rg_expect("]")
+            rg_expect(k_rbrack)
             if label == from { chosen = value }
-            if not rg_accept(",") { going = false }
+            if not rg_accept(k_comma) { going = false }
         }
         if chosen < 0 {
             rg_fail("phi " + name + " has no value for %" + from)
@@ -1484,7 +1683,7 @@ task rg_inst_binary(res: word, opc: word) -> void {
     rg_skip_attrs()
     pilot ty = rg_parse_type()
     pilot a = rg_parse_value(ty)
-    rg_expect(",")
+    rg_expect(k_comma)
     pilot b = rg_parse_value(ty)
     if rg_is_agg(ty) {
         rg_fail("vector or aggregate arithmetic is not supported")
@@ -1532,7 +1731,7 @@ task rg_inst_icmp(res: word) -> void {
     pilot pred = rg_advance()
     pilot ty = rg_parse_type()
     pilot a = rg_parse_value(ty)
-    rg_expect(",")
+    rg_expect(k_comma)
     pilot b = rg_parse_value(ty)
     rg_load(a, "rax")
     rg_load(b, "rcx")
@@ -1547,7 +1746,7 @@ task rg_inst_fcmp(res: word) -> void {
     pilot pred = rg_advance()
     pilot ty = rg_parse_type()
     pilot a = rg_parse_value(ty)
-    rg_expect(",")
+    rg_expect(k_comma)
     pilot b = rg_parse_value(ty)
     pilot ucom = "ucomi" + rg_fp_suffix(ty)
     pilot swap = pred == "olt" or pred == "ole" or pred == "ugt" or pred == "uge"
@@ -1602,7 +1801,7 @@ task rg_inst_cast(res: word, opc: word) -> void {
     rg_skip_attrs()
     pilot from_ty = rg_parse_type()
     pilot v = rg_parse_value(from_ty)
-    rg_expect("to")
+    rg_expect(k_to)
     pilot to_ty = rg_parse_type()
     if rg_is_agg(from_ty) or rg_is_agg(to_ty) {
         rg_fail("aggregate casts are not supported")
@@ -1665,10 +1864,10 @@ task rg_inst_fneg(res: word) -> void {
 task rg_inst_select(res: word) -> void {
     pilot cond_ty = rg_parse_type()
     pilot c = rg_parse_value(cond_ty)
-    rg_expect(",")
+    rg_expect(k_comma)
     pilot ty = rg_parse_type()
     pilot a = rg_parse_value(ty)
-    rg_expect(",")
+    rg_expect(k_comma)
     rg_parse_type()
     pilot b = rg_parse_value(ty)
     if rg_is_agg(ty) {
@@ -1694,8 +1893,8 @@ task rg_inst_alloca(res: word) -> void {
     rg_skip_attrs()
     pilot ty = rg_parse_type()
     pilot al = rg_align(ty)
-    if rg_accept(",") {
-        if rg_at("align") {
+    if rg_accept(k_comma) {
+        if rg_at(k_align) {
             rg_pos += 1
             pilot asked = word_to_int(rg_advance())
             if asked > al { al = asked }
@@ -1713,7 +1912,7 @@ task rg_inst_alloca(res: word) -> void {
 task rg_inst_load(res: word) -> void {
     rg_skip_attrs()
     pilot ty = rg_parse_type()
-    rg_expect(",")
+    rg_expect(k_comma)
     pilot pty = rg_parse_type()
     pilot p = rg_parse_value(pty)
     rg_load(p, "rsi")
@@ -1730,7 +1929,7 @@ task rg_inst_store() -> void {
     rg_skip_attrs()
     pilot ty = rg_parse_type()
     pilot v = rg_parse_value(ty)
-    rg_expect(",")
+    rg_expect(k_comma)
     pilot pty = rg_parse_type()
     pilot p = rg_parse_value(pty)
     if rg_is_agg(ty) {
@@ -1752,13 +1951,13 @@ task rg_inst_store() -> void {
 task rg_inst_gep(res: word) -> void {
     rg_skip_attrs()
     pilot elem_ty = rg_parse_type()
-    rg_expect(",")
+    rg_expect(k_comma)
     pilot base_ty = rg_parse_type()
     pilot base = rg_parse_value(base_ty)
     rg_load(base, "rax")
     pilot cur = elem_ty
     pilot first = true
-    repeat until not rg_accept(",") or rg_failed {
+    repeat until not rg_accept(k_comma) or rg_failed {
         rg_skip_attrs()
         pilot index_ty = rg_parse_type()
         pilot index = rg_parse_value(index_ty)
@@ -1803,7 +2002,7 @@ pilot rg_walk_ty = 0
 task rg_walk_indices(ty: int) -> int {
     pilot off = 0
     pilot cur = ty
-    repeat until not rg_accept(",") or rg_failed {
+    repeat until not rg_accept(k_comma) or rg_failed {
         pilot index = word_to_int(rg_advance())
         off += rg_member_offset(cur, index)
         cur = rg_member(cur, index)
@@ -1841,7 +2040,7 @@ task rg_inst_extractvalue(res: word) -> void {
 task rg_inst_insertvalue(res: word) -> void {
     pilot ty = rg_parse_type()
     pilot base = rg_parse_value(ty)
-    rg_expect(",")
+    rg_expect(k_comma)
     pilot field_ty0 = rg_parse_type()
     pilot v = rg_parse_value(field_ty0)
     pilot off = rg_walk_indices(ty)
@@ -1914,7 +2113,7 @@ task rg_inst_ret() -> void {
 }
 
 task rg_inst_br() -> void {
-    if rg_accept("label") {
+    if rg_accept(k_label) {
         pilot target = rg_label_index(rg_advance())
         rg_edge_moves(target)
         rg_emit("jmp " + rg_block_label(target))
@@ -1922,11 +2121,11 @@ task rg_inst_br() -> void {
     }
     pilot cond_ty = rg_parse_type()
     pilot c = rg_parse_value(cond_ty)
-    rg_expect(",")
-    rg_expect("label")
+    rg_expect(k_comma)
+    rg_expect(k_label)
     pilot yes_target = rg_label_index(rg_advance())
-    rg_expect(",")
-    rg_expect("label")
+    rg_expect(k_comma)
+    rg_expect(k_label)
     pilot no_target = rg_label_index(rg_advance())
     rg_load(c, "rax")
     rg_emit("test eax, eax")
@@ -1979,15 +2178,15 @@ task rg_inst_call(res: word) -> void {
     rg_skip_attrs()
     pilot variadic = false
     -- An explicit function type: (params, ...)
-    if rg_at("(") {
+    if rg_at(k_lparen) {
         rg_pos += 1
-        repeat until rg_at(")") or rg_pos >= rg_tk_count {
-            if rg_at("...") or (rg_at(".") and rg_peek_at(1) == "." ) {
+        repeat until rg_at(k_rparen) or rg_pos >= rg_tk_count {
+            if rg_at(k_ellipsis) or (rg_at(k_dot) and rg_peek_id_at(1) == k_dot) {
                 variadic = true
             }
             rg_pos += 1
         }
-        rg_expect(")")
+        rg_expect(k_rparen)
     }
     pilot callee_kind = rg_peek_kind()
     pilot callee = rg_advance()
@@ -2002,8 +2201,8 @@ task rg_inst_call(res: word) -> void {
     pilot args = rg_inew()
     pilot zexts = rg_inew()
     pilot byvals = rg_inew()
-    rg_expect("(")
-    if not rg_at(")") {
+    rg_expect(k_lparen)
+    if not rg_at(k_rparen) {
         pilot going = true
         repeat until not going or rg_failed {
             pilot ty = rg_parse_type()
@@ -2013,10 +2212,10 @@ task rg_inst_call(res: word) -> void {
             pilot arg = rg_parse_value(ty)
             rg_ipush(args, arg)
             if zx { rg_ipush(zexts, 1) } else { rg_ipush(zexts, 0) }
-            if not rg_accept(",") { going = false }
+            if not rg_accept(k_comma) { going = false }
         }
     }
-    rg_expect(")")
+    rg_expect(k_rparen)
     if rg_failed { give back }
     if callee_kind == rg_tk_global and callee.starts_with("llvm.") {
         if callee.starts_with("llvm.sadd.with.overflow") or callee.starts_with("llvm.ssub.with.overflow") or callee.starts_with("llvm.smul.with.overflow") or callee.starts_with("llvm.uadd.with.overflow") or callee.starts_with("llvm.usub.with.overflow") or callee.starts_with("llvm.umul.with.overflow") {
@@ -2181,50 +2380,56 @@ task rg_instruction(text: word) -> void {
     rg_op_count = 0
     if rg_failed { give back }
     pilot res = ""
-    if rg_peek_kind() == rg_tk_local and rg_peek_at(1) == "=" {
+    if rg_peek_kind() == rg_tk_local and rg_peek_id_at(1) == k_eq {
         res = rg_advance()
         rg_pos += 1
     }
-    pilot opc = rg_advance()
-    if opc == "tail" or opc == "musttail" or opc == "notail" { opc = rg_advance() }
-    if opc == "call" {
+    pilot op = rg_peek_id()
+    if op == k_tail or op == k_musttail or op == k_notail {
+        rg_pos += 1
+        op = rg_peek_id()
+    }
+    rg_pos += 1
+    pilot op_class = rg_iget(rg_kw_op, op)
+    if op == k_call {
         rg_inst_call(res)
-    } else if opc == "load" {
+    } else if op == k_load {
         rg_inst_load(res)
-    } else if opc == "store" {
+    } else if op == k_store {
         rg_inst_store()
-    } else if opc == "getelementptr" {
+    } else if op == k_getelementptr {
         rg_inst_gep(res)
-    } else if opc == "alloca" {
+    } else if op == k_alloca {
         rg_inst_alloca(res)
-    } else if opc == "br" {
+    } else if op == k_br {
         rg_inst_br()
-    } else if opc == "ret" {
+    } else if op == k_ret {
         rg_inst_ret()
-    } else if opc == "icmp" {
+    } else if op == k_icmp {
         rg_inst_icmp(res)
-    } else if opc == "fcmp" {
+    } else if op == k_fcmp {
         rg_inst_fcmp(res)
-    } else if opc == "extractvalue" {
+    } else if op == k_extractvalue {
         rg_inst_extractvalue(res)
-    } else if opc == "insertvalue" {
+    } else if op == k_insertvalue {
         rg_inst_insertvalue(res)
-    } else if opc == "select" {
+    } else if op == k_select {
         rg_inst_select(res)
-    } else if opc == "phi" {
+    } else if op == k_phi {
         pilot nothing = 0
-    } else if opc == "unreachable" {
+    } else if op == k_unreachable {
         rg_emit("ud2")
-    } else if opc == "freeze" {
+    } else if op == k_freeze {
         rg_inst_freeze(res)
-    } else if opc == "fneg" {
+    } else if op == k_fneg {
         rg_inst_fneg(res)
-    } else if opc == "add" or opc == "sub" or opc == "mul" or opc == "sdiv" or opc == "srem" or opc == "udiv" or opc == "urem" or opc == "and" or opc == "or" or opc == "xor" or opc == "shl" or opc == "lshr" or opc == "ashr" or opc == "fadd" or opc == "fsub" or opc == "fmul" or opc == "fdiv" {
-        rg_inst_binary(res, opc)
-    } else if opc == "zext" or opc == "sext" or opc == "trunc" or opc == "ptrtoint" or opc == "inttoptr" or opc == "bitcast" or opc == "sitofp" or opc == "uitofp" or opc == "fptosi" or opc == "fptoui" or opc == "fpext" or opc == "fptrunc" {
-        rg_inst_cast(res, opc)
+    } else if op_class == 1 {
+        rg_inst_binary(res, rg_kw_text_of(op))
+    } else if op_class == 2 {
+        rg_inst_cast(res, rg_kw_text_of(op))
     } else {
-        rg_fail("unsupported instruction '" + opc + "'")
+        rg_pos -= 1
+        rg_fail("unsupported instruction '" + rg_peek() + "'")
     }
 }
 
@@ -2251,21 +2456,21 @@ task rg_unnamed_count(names: int) -> int {
 task rg_function(start: int) -> int {
     rg_tokenize(rg_line_text(start))
     rg_op_count = 0
-    rg_expect("define")
+    rg_expect(k_define)
     pilot is_local = false
-    if rg_at("internal") or rg_at("private") { is_local = true }
+    if rg_at(k_internal) or rg_at(k_private) { is_local = true }
     rg_skip_attrs()
     rg_fn_ret_zext = rg_attr_zext
     rg_fn_ret = rg_parse_type()
     pilot name = rg_advance()
-    rg_expect("(")
+    rg_expect(k_lparen)
     pilot param_names = array_new()
     pilot param_types = rg_inew()
     pilot param_byvals = rg_inew()
-    if not rg_at(")") {
+    if not rg_at(k_rparen) {
         pilot going = true
         repeat until not going or rg_failed {
-            if rg_at(".") {
+            if rg_at(k_dot) {
                 rg_fail("variadic definitions are not supported")
                 going = false
             } else {
@@ -2276,43 +2481,54 @@ task rg_function(start: int) -> int {
                 if rg_peek_kind() == rg_tk_local { pname = rg_advance() }
                 array_push(param_names, pname)
                 rg_ipush(param_types, ty)
-                if not rg_accept(",") { going = false }
+                if not rg_accept(k_comma) { going = false }
             }
         }
     }
-    -- Find the body, its blocks and their phis.
-    pilot last = start + 1
-    repeat until last >= array_len(rg_lines) or rg_trim(rg_line_text(last)) == "}" { last += 1 }
-    if last >= array_len(rg_lines) {
-        rg_fail("function body has no closing brace: " + rg_line_text(start))
-        give back last
-    }
+    -- Find the body (up to the closing brace), its blocks and their phis.
     rg_fn_vals = rg_map_new(64)
     rg_fn_labels = rg_map_new(32)
     rg_block_phis = rg_inew()
     rg_block_count = 0
     pilot line = start + 1
     pilot first_label = ""
-    repeat until line >= last or rg_failed {
-        pilot text = rg_label_part(rg_trim(rg_line_text(line)))
-        if rg_is_label_line(text) {
-            pilot label = text.slice(0, text.length() - 1)
+    -- Per body line: -1 nothing, -2 an instruction, else the block it opens.
+    pilot line_kinds = rg_inew()
+    pilot block_names = array_new()
+    pilot last = 0 - 1
+    repeat until last >= 0 or line >= array_len(rg_lines) or rg_failed {
+        pilot text = rg_line_text(line)
+        pilot cls = rg_line_class(text)
+        if cls == 3 {
+            last = line
+        } else if cls == 2 {
+            pilot label = rg_line_name
             if rg_block_count == 0 { first_label = label }
             rg_map_put(rg_fn_labels, label, rg_block_count)
+            rg_ipush(line_kinds, rg_block_count)
+            array_push(block_names, label)
             rg_ipush(rg_block_phis, rg_inew())
             rg_block_count += 1
-        } else if text != "" and not text.starts_with(";") {
+        } else if cls == 1 {
+            rg_ipush(line_kinds, 0 - 2)
             if rg_block_count == 0 {
                 -- An unlabelled entry block takes the next unnamed number,
                 -- after the unnamed parameters (%0 and %1 make it %2).
                 first_label = word_from_int(rg_unnamed_count(param_names))
                 rg_map_put(rg_fn_labels, first_label, 0)
+                array_push(block_names, first_label)
                 rg_ipush(rg_block_phis, rg_inew())
                 rg_block_count = 1
             }
             if text.contains(" = phi ") { rg_ipush(rg_iget(rg_block_phis, rg_block_count - 1), line) }
+        } else {
+            rg_ipush(line_kinds, 0 - 1)
         }
         line += 1
+    }
+    if last < 0 {
+        rg_fail("function body has no closing brace: " + rg_line_text(start))
+        give back array_len(rg_lines)
     }
     rg_body = array_new()
     rg_frame = 0
@@ -2383,17 +2599,17 @@ task rg_function(start: int) -> int {
     line = start + 1
     pilot started = false
     repeat until line >= last or rg_failed {
-        pilot text = rg_label_part(rg_trim(rg_line_text(line)))
-        if rg_is_label_line(text) {
-            rg_cur_label = text.slice(0, text.length() - 1)
-            rg_emit_label(rg_block_label(rg_label_index(rg_cur_label)))
+        pilot kind = rg_iget(line_kinds, line - start - 1)
+        if kind >= 0 {
+            rg_cur_label = rg_wget(block_names, kind)
+            rg_emit_label(rg_block_label(kind))
             started = true
-        } else if text != "" and not text.starts_with(";") {
+        } else if kind == 0 - 2 {
             if not started {
                 rg_emit_label(rg_block_label(0))
                 started = true
             }
-            rg_instruction(text)
+            rg_instruction(rg_line_text(line))
         }
         line += 1
     }
@@ -2424,6 +2640,8 @@ task rg_function(start: int) -> int {
     rg_irelease(rg_block_phis)
     rg_map_drop(rg_fn_vals)
     rg_map_drop(rg_fn_labels)
+    rg_irelease(line_kinds)
+    array_release(block_names)
     array_release(param_names)
     rg_irelease(param_types)
     rg_irelease(param_byvals)
@@ -2480,7 +2698,7 @@ task rg_emit_cstring(text: word) -> void {
 task rg_emit_init(ty: int) -> void {
     pilot sz = rg_size(ty)
     pilot kind = rg_kind(ty)
-    if rg_at("zeroinitializer") or rg_at("undef") or rg_at("poison") {
+    if rg_at(k_zeroinitializer) or rg_at(k_undef) or rg_at(k_poison) {
         rg_pos += 1
         if sz > 0 { say "    .zero " + word_from_int(sz) }
         give back
@@ -2490,12 +2708,12 @@ task rg_emit_init(ty: int) -> void {
         give back
     }
     if kind == rg_kind_struct {
-        rg_expect("{")
+        rg_expect(k_lbrace)
         pilot count = rg_iget(rg_ty_count, rg_resolve(ty))
         pilot at = 0
         pilot i = 0
         repeat until i >= count or rg_failed {
-            if i > 0 { rg_expect(",") }
+            if i > 0 { rg_expect(k_comma) }
             pilot member_ty = rg_parse_type()
             pilot off = rg_member_offset(ty, i)
             if off > at { say "    .zero " + word_from_int(off - at) }
@@ -2503,21 +2721,21 @@ task rg_emit_init(ty: int) -> void {
             at = off + rg_size(member_ty)
             i += 1
         }
-        rg_expect("}")
+        rg_expect(k_rbrace)
         if sz > at { say "    .zero " + word_from_int(sz - at) }
         give back
     }
     if kind == rg_kind_array {
-        rg_expect("[")
+        rg_expect(k_lbrack)
         pilot count = rg_iget(rg_ty_count, rg_resolve(ty))
         pilot i = 0
         repeat until i >= count or rg_failed {
-            if i > 0 { rg_expect(",") }
+            if i > 0 { rg_expect(k_comma) }
             pilot elem_ty = rg_parse_type()
             rg_emit_init(elem_ty)
             i += 1
         }
-        rg_expect("]")
+        rg_expect(k_rbrack)
         give back
     }
     rg_op_count = 0
@@ -2573,7 +2791,7 @@ task rg_global(text: word) -> void {
     rg_tokenize(text)
     rg_op_count = 0
     pilot name = rg_advance()
-    rg_expect("=")
+    rg_expect(k_eq)
     pilot is_local = false
     pilot is_const = false
     pilot going = true
@@ -2603,7 +2821,7 @@ task rg_global(text: word) -> void {
         say "    .section .rodata"
     } else if is_const {
         say "    .section .data.rel.ro,\"aw\""
-    } else if rg_at("zeroinitializer") {
+    } else if rg_at(k_zeroinitializer) {
         -- Zeroed writable data takes no room in the object file.
         say "    .bss"
     } else {
@@ -2641,6 +2859,7 @@ task rg_global(text: word) -> void {
 -- scalar index.
 task rg_ascii_module(text: word) -> word {
     pilot out = text
+    if out.length() == out.bytes() { give back out }
     pilot i = 0
     repeat until i >= out.bytes() {
         if out.byte_at(i) >= 128 {
@@ -2663,14 +2882,14 @@ task rg_ascii_module(text: word) -> word {
 -- linkage is the word right after `=`: a string constant that merely
 -- contains " external " is still data this module defines.
 task rg_global_is_external(text: word) -> bool {
-    rg_tokenize(text)
+    rg_tokenize_head(text, 3)
     rg_advance()
-    rg_expect("=")
-    give back rg_at("external")
+    rg_expect(k_eq)
+    give back rg_at(k_external)
 }
 
 task rg_global_name(text: word) -> word {
-    rg_tokenize(text)
+    rg_tokenize_head(text, 1)
     give back rg_advance()
 }
 
@@ -2696,6 +2915,7 @@ task rg_init() -> void {
     rg_map_vals = rg_inew()
     rg_map_tables = rg_inew()
     rg_tk_kind = rg_inew()
+    rg_tk_id = rg_inew()
     rg_tk_text = array_new()
     rg_op_kind = rg_inew()
     rg_op_text = array_new()
@@ -2704,6 +2924,7 @@ task rg_init() -> void {
     rg_leaf_off = rg_inew()
     rg_leaf_ty = rg_inew()
     rg_fp_pool = array_new()
+    rg_kw_init()
     rg_types_init()
     rg_symbols = rg_map_new(256)
 }
@@ -2736,13 +2957,13 @@ task main() -> int {
         if text.starts_with("%") and text.contains(" = type ") {
             rg_tokenize(text)
             pilot named = rg_named_type(rg_advance())
-            rg_expect("=")
-            rg_expect("type")
+            rg_expect(k_eq)
+            rg_expect(k_type)
             pilot body = rg_parse_type()
             rg_iset(rg_ty_elem, named, body)
         } else if text.starts_with("define ") or text.starts_with("declare ") {
             rg_tokenize(text)
-            pilot defining = rg_at("define")
+            pilot defining = rg_at(k_define)
             repeat until rg_peek_kind() == rg_tk_global or rg_pos >= rg_tk_count { rg_pos += 1 }
             pilot nm = rg_peek()
             if defining {
