@@ -1,0 +1,9 @@
+; expect-fail: E006
+module "bad"
+
+fn sysv @f() -> i64 {
+
+entry:
+  %x = const.i32 1
+  ret %x
+}

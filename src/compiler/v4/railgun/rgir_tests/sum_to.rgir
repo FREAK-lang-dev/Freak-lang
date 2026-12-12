@@ -1,0 +1,37 @@
+; Slice 1 acceptance (bible 09): @sum_to(1000) through block arguments.
+; expect-stdout: 500500
+module "sum_to"
+
+global @fmt: align 1, const = c"%ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @sum_to(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %c0 = const.i64 0
+  %c1 = const.i64 1
+  br loop(%c0, %c0)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.sle %i, %n
+  cond_br %cond, body(%i, %acc), exit(%acc)
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %acc2, %i2
+  %next_i = add %i2, %c1
+  br loop(%next_i, %next_acc)
+
+exit(%res: i64):
+  ret %res
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %n = const.i64 1000
+  %s = call @sum_to(%n)
+  %f = global_addr @fmt
+  %p = call @printf(%f, %s)
+  %z = const.i32 0
+  ret %z
+}

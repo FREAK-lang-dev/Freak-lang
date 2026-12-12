@@ -1,0 +1,37 @@
+; Slice 1 acceptance (bible 09): recursive fib(30).
+; expect-stdout: 832040
+module "fib"
+
+global @fmt: align 1, const = c"%ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @fib(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %two = const.i64 2
+  %small = icmp.slt %n, %two
+  cond_br %small, base, rec
+
+base:
+  ret %n
+
+rec:
+  %one = const.i64 1
+  %a = sub %n, %one
+  %fa = call @fib(%a)
+  %b = sub %n, %two
+  %fb = call @fib(%b)
+  %s = add %fa, %fb
+  ret %s
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %n = const.i64 30
+  %r = call @fib(%n)
+  %f = global_addr @fmt
+  call @printf(%f, %r)
+  %z = const.i32 0
+  ret %z
+}

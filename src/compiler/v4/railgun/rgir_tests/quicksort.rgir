@@ -1,0 +1,141 @@
+; Slice 1 acceptance (bible 09): quicksort on a stack array, puts/printf.
+; expect-stdout: 0 1 2 3 4 5 6 7 8 9 \nsorted
+module "quicksort"
+
+global @fmt: align 1, const = c"%ld \00"
+global @done_msg: align 1, const = c"\0Asorted\00"
+declare sysv @printf(ptr, ...) -> i32
+declare sysv @puts(ptr) -> i32
+
+fn sysv @swap(ptr %a, i64 %i, i64 %j) -> void {
+
+entry(%a: ptr, %i: i64, %j: i64):
+  %eight = const.i64 8
+  %oi = mul %i, %eight
+  %oj = mul %j, %eight
+  %pi = ptr_add %a, %oi
+  %pj = ptr_add %a, %oj
+  %vi = load.i64 %pi
+  %vj = load.i64 %pj
+  store %vj, %pi
+  store %vi, %pj
+  ret
+}
+
+fn sysv @quicksort(ptr %a, i64 %lo, i64 %hi) -> void {
+
+entry(%a: ptr, %lo: i64, %hi: i64):
+  %go = icmp.slt %lo, %hi
+  cond_br %go, part, finish
+
+part:
+  %eight = const.i64 8
+  %oh = mul %hi, %eight
+  %ph = ptr_add %a, %oh
+  %pivot = load.i64 %ph
+  %one = const.i64 1
+  %i0 = sub %lo, %one
+  br scan(%lo, %i0)
+
+scan(%j: i64, %i: i64):
+  %more = icmp.slt %j, %hi
+  cond_br %more, look(%j, %i), place(%i)
+
+look(%j2: i64, %i2: i64):
+  %oj = mul %j2, %eight
+  %pj = ptr_add %a, %oj
+  %vj = load.i64 %pj
+  %le = icmp.sle %vj, %pivot
+  %j3 = add %j2, %one
+  cond_br %le, take(%j2, %i2, %j3), scan(%j3, %i2)
+
+take(%j4: i64, %i3: i64, %j5: i64):
+  %i4 = add %i3, %one
+  call @swap(%a, %i4, %j4)
+  br scan(%j5, %i4)
+
+place(%i5: i64):
+  %p = add %i5, %one
+  call @swap(%a, %p, %hi)
+  %left = sub %p, %one
+  call @quicksort(%a, %lo, %left)
+  %right = add %p, %one
+  call @quicksort(%a, %right, %hi)
+  br finish
+
+finish:
+  ret
+}
+
+fn sysv @main() -> i32 {
+  slot %s0: size 80, align 8
+
+entry:
+  %arr = stack_addr %s0
+  %v0 = const.i64 5
+  %o0 = const.i64 0
+  %p0 = ptr_add %arr, %o0
+  store %v0, %p0
+  %v1 = const.i64 3
+  %o1 = const.i64 8
+  %p1 = ptr_add %arr, %o1
+  store %v1, %p1
+  %v2 = const.i64 9
+  %o2 = const.i64 16
+  %p2 = ptr_add %arr, %o2
+  store %v2, %p2
+  %v3 = const.i64 1
+  %o3 = const.i64 24
+  %p3 = ptr_add %arr, %o3
+  store %v3, %p3
+  %v4 = const.i64 7
+  %o4 = const.i64 32
+  %p4 = ptr_add %arr, %o4
+  store %v4, %p4
+  %v5 = const.i64 2
+  %o5 = const.i64 40
+  %p5 = ptr_add %arr, %o5
+  store %v5, %p5
+  %v6 = const.i64 8
+  %o6 = const.i64 48
+  %p6 = ptr_add %arr, %o6
+  store %v6, %p6
+  %v7 = const.i64 6
+  %o7 = const.i64 56
+  %p7 = ptr_add %arr, %o7
+  store %v7, %p7
+  %v8 = const.i64 4
+  %o8 = const.i64 64
+  %p8 = ptr_add %arr, %o8
+  store %v8, %p8
+  %v9 = const.i64 0
+  %o9 = const.i64 72
+  %p9 = ptr_add %arr, %o9
+  store %v9, %p9
+  %zero = const.i64 0
+  %nine = const.i64 9
+  call @quicksort(%arr, %zero, %nine)
+  %f = global_addr @fmt
+  br print(%zero)
+
+print(%k: i64):
+  %ten = const.i64 10
+  %more = icmp.slt %k, %ten
+  cond_br %more, show, end
+
+show:
+  %eight = const.i64 8
+  %off = mul %k, %eight
+  %pk = ptr_add %arr, %off
+  %vk = load.i64 %pk
+  call @printf(%f, %vk)
+  %one = const.i64 1
+  %k2 = add %k, %one
+  br print(%k2)
+
+end:
+  %m = global_addr @done_msg
+  call @puts(%m)
+  %z = const.i32 0
+  ret %z
+}

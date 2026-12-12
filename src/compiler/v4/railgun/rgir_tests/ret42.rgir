@@ -1,0 +1,10 @@
+; Slice 0 acceptance (bible 09): main returns 42.
+; expect-exit: 42
+module "ret42"
+
+fn sysv @main() -> i32 {
+
+entry:
+  %r = const.i32 42
+  ret %r
+}
