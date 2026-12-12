@@ -1549,8 +1549,14 @@ task cli_has_precompiled_runtime(runtime_dir: word) -> bool {
 pilot mut cli_tool_capture_problem = ""
 
 task cli_tool_capture(command: int, include_stderr: bool) -> word {
-    cli_tool_capture_problem = ""
     pilot state = cli_view_run_command(command, "toolchain probe", 10000, 65536, 65536)
+    give back cli_tool_capture_result(command, state, include_stderr)
+}
+
+-- Consume and release a completed query under the same capture rules for
+-- sequential and concurrent callers.
+task cli_tool_capture_result(command: int, state: int, include_stderr: bool) -> word {
+    cli_tool_capture_problem = ""
     pilot exit_code = process::command_exit_code(command)
     pilot error = process::command_error(command)
     pilot mut text = ""

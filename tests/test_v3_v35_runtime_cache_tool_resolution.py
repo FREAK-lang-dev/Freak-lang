@@ -26,7 +26,7 @@ CACHE_TASKS = (
     "cli_runtime_cache_hash_batch_pins", "cli_runtime_cache_linux_batch",
     "cli_runtime_cache_linux_paths", "cli_runtime_cache_linux_support",
     "cli_runtime_cache_macos_support",
-    "cli_runtime_cache_tool_identity", "cli_runtime_cache_trace_cc1",
+    "cli_driver_identity_fields", "cli_runtime_cache_tool_identity", "cli_runtime_cache_trace_cc1",
     "cli_runtime_cache_prepare",
 )
 BOUNDARIES = {
@@ -141,7 +141,13 @@ task cli_runtime_cache_canonical(path: word) -> word {
     give back path
 }
 task cli_current_dir() -> word { give back "/cwd" }
-task cli_run_tool_version(path: word, allow_nonzero: bool) -> word { give back "clang version 19" }
+pilot cli_parallel_probes = false
+pilot control_version_calls = 0
+task cli_driver_parallel_fields(executable: word, resolved: word) -> word {
+    require(false, "serial controls must not spawn parallel children")
+    give back ""
+}
+task cli_run_tool_version(path: word, allow_nonzero: bool) -> word { control_version_calls += 1 give back "clang version 19" }
 task control_digest(path: word) -> word {
     if path == "/clang" {
         if control_driver_changed { give back "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
@@ -268,6 +274,7 @@ task cli_tool_capture(command: int, include_stderr: bool) -> word {
         }
         give back path + ":\n"
     }
+    require(control_hash_failure == 0, "failed pin must skip remaining driver probes")
     if array_get(control_arguments, 0) == "-print-resource-dir" { give back "/sdk/clang/19\n" }
     if array_get(control_arguments, 0) == "-dumpmachine" { give back "x86_64-control-linux\n" }
     if array_get(control_arguments, 0) == "-###" { give back "clang version 19\n \"/clang\" \"-cc1\"\n" }
@@ -392,14 +399,19 @@ task main() -> int {
     control_sha_mode = 0
 
     reset_pass()
+    control_version_calls = 0
     control_hash_failure = 1
     require(cli_runtime_cache_tool_identity("clang") == "" and not cli_runtime_cache_tool_complete, "failed hash utility refuses admission")
     require(control_lookup_count == 1 and array_len(control_hash_paths) == 1, "failed hash does not skip to support images")
 
     reset_pass()
+    require(control_version_calls == 1, "failed pin keeps the serial version query")
+    cli_parallel_probes = true
     control_hash_failure = 2
     require(cli_runtime_cache_tool_identity("clang") == "" and not cli_runtime_cache_tool_complete, "malformed digest refuses admission")
     require(control_lookup_count == 1 and array_len(control_hash_paths) == 1, "malformed hash does not skip to support images")
+    require(control_version_calls == 1, "failed pin skips the parallel query group")
+    cli_parallel_probes = false
     control_hash_failure = 0
 
     reset_pass()
