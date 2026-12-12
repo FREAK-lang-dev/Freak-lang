@@ -136,6 +136,19 @@ task v4_runtime_cleanup_test_sites_bad(site: int, index: int, expected: word) ->
     give back "ok"
 }
 
+-- Shape validation: a block whose terminator codegen cannot lower, or
+-- whose successor leaves the body, keeps Runtime MIR from sealing even when
+-- no cleanup sits on it.
+task v4_runtime_cleanup_test_shape_bad(term: word, target: int, expected: word) -> word {
+    pilot mir = v4_runtime_cleanup_test_sites_graph()
+    v4_mir_set_body_block(mir, 0, 2, v4_mir_block_new(2, term, target))
+    if not v4_runtime_cleanup_test_seed(mir) or v4_mir_drop_plan_seal(mir) != "" { give back "drop plan did not seal" }
+    pilot error = v4_mir_runtime_seal(mir)
+    if error != expected { give back "unexpected error: " + error }
+    if v4_mir_runtime_ready(mir) or v4_mir_drop_plan_ready(mir) { give back "failed seal left published cleanup" }
+    give back "ok"
+}
+
 say "cleanup-edges=" + v4_runtime_cleanup_test_good()
 say "cleanup-invalid-edge=" + v4_runtime_cleanup_test_bad(1, "native Runtime MIR cleanup has no matching branch edge")
 say "cleanup-invalid-target=" + v4_runtime_cleanup_test_bad(9, "native Runtime MIR cleanup target is out of range")
@@ -145,3 +158,5 @@ say "cleanup-return-site=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_
 say "cleanup-replace-site=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_replace, 2, "native Runtime MIR replacement cleanup is not on a store")
 say "cleanup-default-site=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_default, 0, "native Runtime MIR default return cleanup is not on a return")
 say "cleanup-default-value-return=" + v4_runtime_cleanup_test_sites_bad(v4_mir_drop_site_default, 1, "native Runtime MIR default return cleanup is on a block that returns a value")
+say "shape-unknown-terminator=" + v4_runtime_cleanup_test_shape_bad("Bogus", -1, "native Runtime MIR block has no known terminator")
+say "shape-goto-out=" + v4_runtime_cleanup_test_shape_bad(v4_mir_term_goto, 9, "native Runtime MIR block jumps out of its body")

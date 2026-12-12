@@ -352,6 +352,10 @@ CRATE_BOUNDARY_REQUIRED = {
         ("Runtime MIR flag clear at moves", "v4_mir_runtime_move_clears_flag("),
         ("Runtime MIR flag clear at takes", "v4_mir_runtime_take_clears_flag("),
         ("Runtime MIR flag clear at cleanup", "v4_mir_runtime_cleanup_clears_flag("),
+        ("Runtime MIR word global store release", "v4_mir_runtime_store_releases_global("),
+        ("Runtime MIR word global exit release", "v4_mir_runtime_exit_releases_global("),
+        ("Runtime MIR loan temporary release", "v4_mir_runtime_lend_releases_operand("),
+        ("Runtime MIR fresh owned value", "v4_mir_runtime_rvalue_is_fresh_value("),
         ("Runtime MIR release after bodies", "v4_mir_transform_release()"),
     ],
     "freak_macro_api": [
@@ -11056,6 +11060,8 @@ EXECUTABLE_SMOKES = [
             "cleanup-replace-site=ok",
             "cleanup-default-site=ok",
             "cleanup-default-value-return=ok",
+            "shape-unknown-terminator=ok",
+            "shape-goto-out=ok",
         ],
     },
     {

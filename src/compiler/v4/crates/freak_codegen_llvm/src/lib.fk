@@ -2922,8 +2922,8 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
                 pilot global_ty = v4_mir_place_ty(mir_id, body_id, place_id)
                 pilot value_lines = v4_codegen_llvm_rvalue_tree_lines(mir_id, body_id, rvalue_id, v4_codegen_llvm_temp_value(body_id, rvalue_id))
                 value_lines = value_lines + v4_codegen_llvm_expected_lines(mir_id, body_id, rvalue_id, global_ty, expected_temp)
-                if global_ty == v4_ty_word {
-                    -- Replacing a word global drops its previous owner (zero at first store).
+                if v4_mir_runtime_store_releases_global(mir_id, body_id, stmt_id) {
+                    -- Runtime MIR: the store releases the global's previous word.
                     pilot old = "%global.old." + word_from_int(body_id) + "." + word_from_int(stmt_id)
                     value_lines = value_lines + "  " + old + " = load i64, ptr " + v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)) + "\n  call void @freak_v4_word_drop(i64 " + old + ")\n"
                 } else if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_leaf_count(mir_id, global_ty, 0) > 0 {
@@ -2985,7 +2985,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             }
             if v4_codegen_llvm_active_owned_mir == mir_id and kind == v4_mir_stmt_expr and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_lend {
                 pilot child = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
-                if v4_codegen_llvm_lend_word_temporary_is_fresh(mir_id, body_id, child) { out = out + "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n" }
+                if v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) { out = out + "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n" }
             }
             give back out
         }
@@ -6293,8 +6293,7 @@ task v4_codegen_llvm_word_rvalue_is_owned(mir_id: int, body_id: int, rvalue_id: 
     if not v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), value_ty) { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if kind == v4_mir_rvalue_use_local { give back v4_codegen_llvm_word_local_is_owned(mir_id, body_id, v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id)) }
-    if v4_codegen_llvm_rvalue_is_global_read(mir_id, body_id, rvalue_id) { give back true }
-    give back kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try or kind == v4_mir_rvalue_or_else or kind == v4_mir_rvalue_some or kind == v4_mir_rvalue_nobody or kind == v4_mir_rvalue_ok or kind == v4_mir_rvalue_err
+    give back v4_mir_runtime_rvalue_is_fresh_value(mir_id, body_id, rvalue_id)
 }
 
 task v4_codegen_llvm_rvalue_is_owned_move_out(mir_id: int, body_id: int, rvalue_id: int) -> bool {
@@ -6304,14 +6303,6 @@ task v4_codegen_llvm_rvalue_is_owned_move_out(mir_id: int, body_id: int, rvalue_
     if not v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back false }
     pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     give back v4_codegen_llvm_word_leaf_count(mir_id, value_ty, 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, value_ty) != "" or v4_codegen_llvm_is_list(mir_id, value_ty)
-}
-
--- A word a loan observes that no local owns: the full expression releases
--- it after the observer. Sum extractions and `or else` yield fresh owners.
-task v4_codegen_llvm_lend_word_temporary_is_fresh(mir_id: int, body_id: int, child: int) -> bool {
-    pilot child_kind = v4_mir_rvalue_kind(mir_id, body_id, child)
-    if child_kind == v4_mir_rvalue_const_word or child_kind == v4_mir_rvalue_call or child_kind == v4_mir_rvalue_sum_take or child_kind == v4_mir_rvalue_try or child_kind == v4_mir_rvalue_or_else { give back true }
-    give back v4_codegen_llvm_rvalue_is_global_read(mir_id, body_id, child)
 }
 
 task v4_codegen_llvm_word_flag_slot(local_id: int) -> word {
@@ -7833,7 +7824,7 @@ task v4_codegen_llvm_map_lookup_key_value(mir_id: int, body_id: int, key: int, k
 task v4_codegen_llvm_map_key_release_lines(mir_id: int, body_id: int, key: int) -> word {
     if v4_mir_rvalue_kind(mir_id, body_id, key) != v4_mir_rvalue_lend { give back "" }
     pilot child = v4_mir_rvalue_lhs(mir_id, body_id, key)
-    if v4_mir_rvalue_ty(mir_id, body_id, child) != v4_ty_word or not v4_codegen_llvm_lend_word_temporary_is_fresh(mir_id, body_id, child) { give back "" }
+    if v4_mir_rvalue_ty(mir_id, body_id, child) != v4_ty_word or not v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) { give back "" }
     give back "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n"
 }
 
@@ -10122,7 +10113,7 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
             pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
             if v4_mir_rvalue_kind(mir_id, body_id, arg) == v4_mir_rvalue_lend {
                 pilot child = v4_mir_rvalue_lhs(mir_id, body_id, arg)
-                if v4_mir_rvalue_ty(mir_id, body_id, child) == v4_ty_word and v4_codegen_llvm_lend_word_temporary_is_fresh(mir_id, body_id, child) {
+                if v4_mir_rvalue_ty(mir_id, body_id, child) == v4_ty_word and v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) {
                     v4_codegen_llvm_fragment_push(parts, "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n")
                 }
             }
@@ -11622,12 +11613,13 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
     give back out + "}\n"
 }
 
--- After a normal return from main, globals release the words they own.
+-- After a normal return from main, the word globals Runtime MIR names
+-- release their owners, and aggregate globals release their word leaves.
 task v4_codegen_llvm_global_release_lines(mir_id: int) -> word {
     pilot out = ""
     pilot idx = 0
     repeat until idx >= v4_mir_global_count(mir_id) {
-        if v4_mir_global_ty(mir_id, idx) == v4_ty_word {
+        if v4_mir_runtime_exit_releases_global(mir_id, idx) {
             pilot symbol = v4_codegen_llvm_global_symbol(v4_mir_global_name(mir_id, idx))
             pilot held = "%global.fini." + word_from_int(idx)
             out = out + "  " + held + " = load i64, ptr " + symbol + "\n  call void @freak_v4_word_drop(i64 " + held + ")\n  store i64 0, ptr " + symbol + "\n"
