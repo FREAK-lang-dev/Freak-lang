@@ -1,0 +1,24 @@
+-- word.to_upper(): Unicode 17 default full uppercase (no locale tailoring).
+-- The receiver is lent; the result is a fresh owned word.
+task uppercase(lend source: word) -> word {
+    give back source.to_upper()
+}
+
+task method_of(verb: word) -> word {
+    give back verb.to_upper() + " /"
+}
+
+task main() -> int {
+    pilot mut source: word = "a\0b"
+    pilot independent = uppercase(lend source)
+    say source
+    source = source.to_upper()
+    say source
+    say independent
+    say "straße ΐ ﬃ ŉ ǆ".to_upper()
+    say "σς Ω 中🙂 already UPPER".to_upper()
+    say method_of("get")
+    pilot expanded = "ß".to_upper()
+    say expanded.length()
+    give back 0
+}
