@@ -478,6 +478,7 @@ freak transpile file.fk          # transpile only (emit .c or .ll)
 freak --version                  # show version
 freak help                       # show help
 freak test                       # run regression suite (wraps tests/suite/run_tests.py)
+freak doc file.fk -o doc         # HTML docs from --- / --! doc comments (V4 front end, bible §13.1)
 
 # Hangar package manager (standalone or via freak)
 hangar init                       # create project skeleton + hangar.toml

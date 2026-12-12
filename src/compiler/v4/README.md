@@ -104,6 +104,20 @@ active positional or named argument using compiler call and type facts.
 escapes, URI decoding, `freak check` capture and worker process control.
 Protocol logic, JSON navigation and position mapping are FREAK.
 
+## Documentation generator (freak-doc)
+
+`tools/freak_doc.fk` is `freak doc`: it reads the entry through the module
+graph, HIR, resolve and TY, takes `---` / `--!` doc comments and
+declarations from the joined token stream, and writes a static HTML site
+(plus `doc.json` with `--json`). The stylesheet and search script in
+`tools/doc_assets/` are embedded by the build. Rules: bible §13.1.
+
+```sh
+python src/compiler/v4/build_doc.py          # writes build/freak-doc(.exe)
+python tests/v4_doc.py                       # builds, then runs the contracts
+build/freak-doc app/main.fk -o doc --std std --json
+```
+
 ## MIR authority and construction boundary
 
 `freak_mir` owns persistent Built-MIR identities, records, local/place/rvalue
