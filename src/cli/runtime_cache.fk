@@ -1184,6 +1184,7 @@ task cli_runtime_cache_prepare(executable: word, tool: word, unit: word, stage: 
     material = material + cli_runtime_cache_field(CLI_VERSION) + cli_runtime_cache_field(FREAKC_VERSION) + cli_runtime_cache_field(cli_runtime_cache_profile) + cli_runtime_cache_field(cli_runtime_cache_policy) + cli_runtime_cache_field(cli_runtime_cache_stats)
     material = material + cli_runtime_cache_field(tool) + cli_runtime_cache_field(opt) + cli_runtime_cache_field(lto) + cli_runtime_cache_field(cross) + cli_runtime_cache_field(word_from_bool(ui)) + cli_runtime_cache_field(trace) + cli_runtime_cache_field(hash) + cli_runtime_cache_field(deps)
     if cli_size_sections { material = material + cli_runtime_cache_field("section-gc") }
+    if cli_no_clang_debug { material = material + cli_runtime_cache_field("no-clang-debug") }
     if material.length() > CLI_RUNTIME_CACHE_META_LIMIT { give back "" }
     give back cli_runtime_cache_digest(material)
 }

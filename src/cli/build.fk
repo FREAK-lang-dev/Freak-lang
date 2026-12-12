@@ -1843,9 +1843,13 @@ task cli_build_lto_args(command: int, lto: word) -> void {
 }
 
 pilot cli_size_sections = false
+pilot cli_no_clang_debug = false
 
 task cli_build_common_args(command: int, output: word, input: word, runtime_dir: word, opt: word, cross: word) -> void {
-    process::command_arg(command, "-g")
+    -- This controls Clang-generated debug data only. Keep the LLVM
+    -- emitter's metadata and debug data in supplied objects intact.
+    if cli_no_clang_debug { process::command_arg(command, "-g0") }
+    else { process::command_arg(command, "-g") }
     process::command_arg(command, "-o")
     process::command_arg(command, output)
     process::command_arg(command, input)
