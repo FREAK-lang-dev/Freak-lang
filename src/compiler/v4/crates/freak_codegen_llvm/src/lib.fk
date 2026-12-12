@@ -7136,6 +7136,19 @@ task v4_codegen_llvm_list_operation_lines(parts: int, mir_id: int, body_id: int,
     }
     -- V3.5's capacity hint: V4 lists grow on push, so nothing to emit.
     if list_kind == "reserve" { give back }
+    if list_kind == "pop" {
+        -- The last element moves out: the length drops first, so the list
+        -- never drops it. An empty list panics like an index past the end.
+        pilot label = v4_slice(prefix, 1, prefix.length())
+        pilot lenp = prefix + ".poplenp"
+        v4_codegen_llvm_fragment_push(parts, "  " + lenp + " = getelementptr inbounds " + header_ty + ", ptr " + header + ", i32 0, i32 1\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".poplen = load i64, ptr " + lenp + "\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".last = sub i64 " + prefix + ".poplen, 1\n")
+        pilot at = v4_codegen_llvm_list_element_lines(parts, label, header, element_llvm, prefix + ".last")
+        v4_codegen_llvm_fragment_push(parts, "  store i64 " + prefix + ".last, ptr " + lenp + "\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + target + " = load " + element_llvm + ", ptr " + at + "\n")
+        give back
+    }
     if list_kind == "push" {
         -- The item moves into the slot push_slot opens at the end.
         pilot item = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1)
