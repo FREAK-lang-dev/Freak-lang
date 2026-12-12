@@ -108,6 +108,50 @@ task main() {
     say box.label
 }
 ''', ["old!", CLEAN], False),
+    "plain_index_hot_path": (WATCH + '''pilot mut table: List<int> = [5, 6, 7, 8]
+task mix(xs: List<int>, i: int) -> int {
+    xs[i] = xs[i] ^ xs[i + 1]
+    xs[i] += 100
+    give back xs[i] - xs[i + 1]
+}
+task main() {
+    array_review_watch_exit()
+    pilot xs: List<int> = [1, 2, 3, 4]
+    pilot ys: List<int> = [3, 2, 1, 0]
+    say xs[ys[0]]
+    say mix(xs, 1)
+    say xs[1]
+    table[2] = table[table.length() - 4 + 1] * 2
+    say table[2]
+    pilot flags: List<bool> = [true, false]
+    flags[1] = not flags[0] or xs[0] == 1
+    say flags[1]
+    pilot mut i = 0
+    pilot mut acc = 0
+    repeat while i < 4 {
+        acc = acc + xs[i] * ys[3 - i]
+        i += 1
+    }
+    say acc
+}
+''', ["4", "98", "101", "12", "true", "119", CLEAN], False),
+    "index_call_rebinds_global": (WATCH + '''pilot mut g: List<int> = [10, 20, 30]
+task pick() -> int {
+    g = [7, 8, 9]
+    give back 1
+}
+task store() -> int {
+    g = [1, 2, 3]
+    give back 5
+}
+task main() {
+    array_review_watch_exit()
+    say g[pick()]
+    say g[1]
+    g[0] = store()
+    say g[0]
+}
+''', ["20", "8", "1", CLEAN], False),
     "list_word_assignment_snapshot": (WATCH + '''pilot mut words = ["old" + ""]
 task suffix() -> word {
     words[0] = "new"
