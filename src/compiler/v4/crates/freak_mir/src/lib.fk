@@ -9219,6 +9219,17 @@ task v4_mir_runtime_exit_releases_global(mir_id: int, global_id: int) -> bool {
     give back global_id >= 0 and global_id < v4_mir_global_count(mir_id) and v4_mir_global_ty(mir_id, global_id) == v4_ty_word
 }
 
+-- Owned temporaries a loan observes. When no local owns the operand of a
+-- Lend (a word literal, a call result, a sum take, `?`, `or else`, or the
+-- fresh copy a word global's read yields), Runtime MIR releases it right
+-- after the loan's observer.
+task v4_mir_runtime_lend_releases_operand(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 { give back false }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try or kind == v4_mir_rvalue_or_else { give back true }
+    give back kind == v4_mir_rvalue_use_symbol and v4_mir_symbol_is_global(mir_id, v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+}
+
 task v4_mir_drop_local_owned(mir_id: int, body_id: int, local_id: int) -> bool {
     if not v4_mir_drop_plan_ready(mir_id) { give back false }
     pilot cell = v4_mir_drop_local_cell(mir_id, body_id, local_id)

@@ -2985,7 +2985,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             }
             if v4_codegen_llvm_active_owned_mir == mir_id and kind == v4_mir_stmt_expr and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_lend {
                 pilot child = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
-                if v4_codegen_llvm_lend_word_temporary_is_fresh(mir_id, body_id, child) { out = out + "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n" }
+                if v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) { out = out + "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n" }
             }
             give back out
         }
@@ -6306,14 +6306,6 @@ task v4_codegen_llvm_rvalue_is_owned_move_out(mir_id: int, body_id: int, rvalue_
     give back v4_codegen_llvm_word_leaf_count(mir_id, value_ty, 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, value_ty) != "" or v4_codegen_llvm_is_list(mir_id, value_ty)
 }
 
--- A word a loan observes that no local owns: the full expression releases
--- it after the observer. Sum extractions and `or else` yield fresh owners.
-task v4_codegen_llvm_lend_word_temporary_is_fresh(mir_id: int, body_id: int, child: int) -> bool {
-    pilot child_kind = v4_mir_rvalue_kind(mir_id, body_id, child)
-    if child_kind == v4_mir_rvalue_const_word or child_kind == v4_mir_rvalue_call or child_kind == v4_mir_rvalue_sum_take or child_kind == v4_mir_rvalue_try or child_kind == v4_mir_rvalue_or_else { give back true }
-    give back v4_codegen_llvm_rvalue_is_global_read(mir_id, body_id, child)
-}
-
 task v4_codegen_llvm_word_flag_slot(local_id: int) -> word {
     give back "%word." + word_from_int(local_id) + ".live"
 }
@@ -7833,7 +7825,7 @@ task v4_codegen_llvm_map_lookup_key_value(mir_id: int, body_id: int, key: int, k
 task v4_codegen_llvm_map_key_release_lines(mir_id: int, body_id: int, key: int) -> word {
     if v4_mir_rvalue_kind(mir_id, body_id, key) != v4_mir_rvalue_lend { give back "" }
     pilot child = v4_mir_rvalue_lhs(mir_id, body_id, key)
-    if v4_mir_rvalue_ty(mir_id, body_id, child) != v4_ty_word or not v4_codegen_llvm_lend_word_temporary_is_fresh(mir_id, body_id, child) { give back "" }
+    if v4_mir_rvalue_ty(mir_id, body_id, child) != v4_ty_word or not v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) { give back "" }
     give back "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n"
 }
 
@@ -10122,7 +10114,7 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
             pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
             if v4_mir_rvalue_kind(mir_id, body_id, arg) == v4_mir_rvalue_lend {
                 pilot child = v4_mir_rvalue_lhs(mir_id, body_id, arg)
-                if v4_mir_rvalue_ty(mir_id, body_id, child) == v4_ty_word and v4_codegen_llvm_lend_word_temporary_is_fresh(mir_id, body_id, child) {
+                if v4_mir_rvalue_ty(mir_id, body_id, child) == v4_ty_word and v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) {
                     v4_codegen_llvm_fragment_push(parts, "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n")
                 }
             }
