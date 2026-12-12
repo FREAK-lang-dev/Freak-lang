@@ -34,6 +34,8 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,33 +69,59 @@ def peak_rss_bytes(rusage) -> int | None:
 
 
 def timed(command: list[str]) -> tuple[float, int | None]:
-    """(wall seconds, peak resident bytes or None) of one run; raises on failure."""
-    started = time.perf_counter()
-    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    if hasattr(os, "wait4"):
-        deadline = started + STEP_TIMEOUT_SECONDS
-        while True:
-            pid, status, rusage = os.wait4(process.pid, os.WNOHANG)
-            if pid:
-                break
-            if time.perf_counter() > deadline:
-                process.kill()
-                raise RuntimeError(f"timed out after {STEP_TIMEOUT_SECONDS} s: {' '.join(command)}")
-            time.sleep(0.005)
-        elapsed = time.perf_counter() - started
-        process.returncode = os.waitstatus_to_exitcode(status)
-        stderr = process.stderr.read().decode("utf-8", "replace") if process.stderr else ""
-        if process.stderr:
-            process.stderr.close()
-        peak = peak_rss_bytes(rusage)
-    else:
-        _, stderr_bytes = process.communicate(timeout=STEP_TIMEOUT_SECONDS)
-        elapsed = time.perf_counter() - started
-        stderr = stderr_bytes.decode("utf-8", "replace")
-        peak = None
-    if process.returncode != 0:
-        raise RuntimeError(f"exit {process.returncode}: {' '.join(command)}\n{stderr[-2000:]}")
+    """(wall seconds, peak resident bytes or None) of one run; raises on failure.
+
+    The peak is the child's ru_maxrss, which on Linux and macOS starts from
+    the forking Python process's own resident size; a peak at or below
+    harness_floor() therefore only says "no more than this".
+
+    stderr goes to a file, so a chatty backend never blocks on a full pipe.
+    Where os.wait4 exists the wait blocks until the child exits (no polling
+    tick in the time) and a timer kills the child on timeout; elsewhere
+    (Windows) communicate() times out and the child is killed and reaped."""
+    with tempfile.TemporaryFile() as errors:
+        started = time.perf_counter()
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+        timed_out = threading.Event()
+
+        def expire() -> None:
+            timed_out.set()
+            process.kill()
+
+        if hasattr(os, "wait4"):
+            timer = threading.Timer(STEP_TIMEOUT_SECONDS, expire)
+            timer.start()
+            try:
+                _, status, rusage = os.wait4(process.pid, 0)
+            finally:
+                timer.cancel()
+            elapsed = time.perf_counter() - started
+            process.returncode = os.waitstatus_to_exitcode(status)
+            peak = peak_rss_bytes(rusage)
+        else:
+            try:
+                process.wait(timeout=STEP_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                expire()
+                process.wait()
+            elapsed = time.perf_counter() - started
+            peak = None
+        if timed_out.is_set():
+            raise RuntimeError(f"timed out after {STEP_TIMEOUT_SECONDS} s: {' '.join(command)}")
+        if process.returncode != 0:
+            errors.seek(0)
+            stderr = errors.read().decode("utf-8", "replace")
+            raise RuntimeError(f"exit {process.returncode}: {' '.join(command)}\n{stderr[-2000:]}")
     return elapsed, peak
+
+
+def harness_floor() -> int | None:
+    """This process's peak resident size, which every child's ru_maxrss
+    inherits through fork."""
+    if not hasattr(os, "wait4"):
+        return None
+    import resource
+    return peak_rss_bytes(resource.getrusage(resource.RUSAGE_SELF))
 
 
 def measure_route(command: list[str], output: Path, runs: int) -> dict:
@@ -108,6 +136,7 @@ def measure_route(command: list[str], output: Path, runs: int) -> dict:
     return {
         "seconds": statistics.median(times),
         "peak_bytes": max(peaks) if peaks else None,
+        "floor_bytes": harness_floor(),
         "object_bytes": output.stat().st_size,
     }
 
@@ -189,12 +218,16 @@ def report(result: dict) -> str:
     def row(label: str, modules: list[dict], level: str) -> str:
         text = sum(module["levels"][level]["text"]["seconds"] for module in modules)
         bridge = sum(module["levels"][level]["in_process"]["seconds"] for module in modules)
-        peaks_text = [module["levels"][level]["text"]["peak_bytes"] or 0 for module in modules]
-        peaks_bridge = [module["levels"][level]["in_process"]["peak_bytes"] or 0 for module in modules]
+        def peak(route: str) -> str:
+            measured = [module["levels"][level][route] for module in modules]
+            value = max((entry["peak_bytes"] or 0) for entry in measured)
+            floor = max((entry["floor_bytes"] or 0) for entry in measured)
+            if not value:
+                return "-"
+            return f"<= {mib(floor)}" if value <= floor else mib(value)
         object_text = sum(module["levels"][level]["text"]["object_bytes"] for module in modules)
         object_bridge = sum(module["levels"][level]["in_process"]["object_bytes"] for module in modules)
-        return (f"| {label} | O{level} | {text:.2f} s | {bridge:.2f} s | {bridge / text:.2f}x | {mib(max(peaks_text) or None)} | "
-                f"{mib(max(peaks_bridge) or None)} | {object_text:,} | {object_bridge:,} |")
+        return (f"| {label} | O{level} | {text:.2f} s | {bridge:.2f} s | {bridge / text:.2f}x | {peak('text')} | {peak('in_process')} | {object_text:,} | {object_bridge:,} |")
 
     for level in result["levels"]:
         if examples:
@@ -244,10 +277,12 @@ def main() -> int:
         modules: list[tuple[Path, bool]] = []
         if not args.no_examples:
             modules += [(path, True) for path in example_modules(compiler, triple, link_triple, WORK)]
-        for extra in args.module:
-            copy = WORK / extra.name
-            if extra.resolve() != copy.resolve():
-                shutil.copyfile(extra, copy)
+        # Each supplied module gets its own directory, so two modules with
+        # one file name, or one named like an example, never overwrite each other.
+        for index, extra in enumerate(args.module):
+            copy = WORK / "modules" / str(index) / extra.name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(extra, copy)
             modules.append((copy, False))
         try:
             for path, example in modules:
