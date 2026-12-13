@@ -91,6 +91,10 @@ class LoopbackServer:
                         # 80,000 two-byte chunks: decoding must stay linear.
                         conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                                      + (b"2\r\n" + "é".encode() + b"\r\n") * 80000 + b"0\r\n\r\n")
+                    elif path == b"/chunked-many-nul":
+                        # 40,000 chunks of a two-byte scalar then NUL.
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                     + (b"3\r\n" + "é".encode() + b"\x00\r\n") * 40000 + b"0\r\n\r\n")
                     elif path == b"/big":
                         conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 300000\r\n\r\n" + b"x" * 300000)
                     elif path == b"/crlfbody":
