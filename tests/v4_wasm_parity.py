@@ -476,7 +476,7 @@ def build_case(compiler: Path, clang: str, source: Path, work: Path, driver: Pat
         # The lane's own programs must always build; only examples may skip.
         case["fail" if source.stem in GENERATED_SOURCES else "skip"] = reason
         return case
-    linked = run(build_v4.native_link_command(clang, native_ll, native_bin), timeout=180)
+    linked = run(build_v4.cached_native_link_command(clang, native_ll, native_bin), timeout=180)
     if linked.returncode != 0:
         diagnostic = (linked.stderr or linked.stdout or b"").decode(errors="replace").strip()
         lines = diagnostic.splitlines()
@@ -583,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
     probe = run([node[0], "--version"])
     print(f"V4 wasm lane: {wasm_target._clang_identity(clang)}; node {probe.stdout.decode().strip()}")
     build_v4.require_supported_clang(clang)
-    compiler = build_v4.bootstrap(clang, 0)
+    compiler = build_v4.bootstrap(clang, 2)
     driver = linker = None
     if args.in_process:
         import build_llvm_bridge  # noqa: E402 - only this route needs the pinned LLVM

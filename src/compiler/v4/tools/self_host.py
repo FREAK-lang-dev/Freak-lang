@@ -100,8 +100,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", type=Path, default=checks.RUNTIME_BUILD_ROOT / "self_host",
                         help="directory for the flat source, modules and stage 1 binary")
-    parser.add_argument("--opt", type=int, choices=(0, 1, 2, 3), default=1,
-                        help="clang optimization level for the stage 1 link (default 1)")
+    parser.add_argument("--opt", type=int, choices=(0, 1, 2, 3), default=2,
+                        help="clang optimization level for stage 0 and stage 1 compilers (default 2)")
     parser.add_argument("--check-build", action="store_true",
                         help="after the fixed point, run check_v4's build-command checks on stage 1")
     parser.add_argument("--stage1", type=Path, default=None,
@@ -121,7 +121,7 @@ def main() -> int:
     print(f"flattened compiler: {flat} ({flat.stat().st_size} bytes)")
 
     # Stage 0 is always the V3.5-built compiler, even if FREAK_V4_COMPILER is set.
-    tool = build_v4.bootstrap(clang, allow_prebuilt=False)
+    tool = build_v4.bootstrap(clang, compiler_opt=args.opt, allow_prebuilt=False)
     stage0_out = work / "stage0.out"
     code = timed([str(tool), str(flat), target, "unwind", "bootstrap"], stage0_out, "stage 0 compile")
     if code != 0:
@@ -134,8 +134,7 @@ def main() -> int:
     stage0_ll.write_bytes(stage0)
 
     stage1 = work / ("freak_v4_stage1" + (".exe" if sys.platform == "win32" else ""))
-    link = build_v4.native_link_command(clang, stage0_ll, stage1)
-    link[2] = f"-O{args.opt}"
+    link = build_v4.cached_native_link_command(clang, stage0_ll, stage1, opt=args.opt)
     linked = subprocess.run(link, capture_output=True, text=True)
     if linked.returncode != 0:
         print(f"stage 1 link failed:\n{linked.stdout}{linked.stderr}", file=sys.stderr)

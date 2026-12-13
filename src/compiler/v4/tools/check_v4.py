@@ -20009,7 +20009,8 @@ def check_v4_native_shapes() -> None:
          "Meiya cannot store a lend in parameter 1 of Eq::equals yet"),
     ) + NATIVE_LEND_ABI_REJECTED + NATIVE_LISTS_REJECTED + NATIVE_MAPS_REJECTED + NATIVE_SHARED_REJECTED + NATIVE_GENERICS_REJECTED + NATIVE_NESTED_LISTS_REJECTED \
         + NATIVE_LIST_SUMS_REJECTED + NATIVE_RAW_ALLOC_REJECTED + NATIVE_LEND_SLOTS_REJECTED + NATIVE_DYN_OWNED_REJECTED
-    for stem, text, reason in rejected_cases:
+    def _run_shape_rejection(item: tuple[str, str, str]) -> None:
+        stem, text, reason = item
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
         rejected_source.write_text(text, encoding="utf-8")
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
@@ -20020,36 +20021,48 @@ def check_v4_native_shapes() -> None:
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
             raise RuntimeError(f"V4 shape case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool_workers = max(1, min(os.cpu_count() or 1, 4))
+    with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+        list(pool.map(_run_shape_rejection, rejected_cases))
     if abi_probes == 0:
         raise RuntimeError("V4 native shapes emitted no aggregate ABI notes")
     print(f"V4 native shapes: programs={len(programs)} run=exact bounds=panics layout-probes={probes} abi-probes={abi_probes} "
           f"targets={len(NATIVE_LAYOUT_TRIPLES)} rejections={len(rejected_cases)}")
-    check_v4_native_drops()
-    check_v4_native_patterns()
-    check_v4_native_c_widths()
-    check_v4_native_maybe_result()
-    check_v4_native_c_abi()
-    check_v4_native_c_words()
-    check_v4_native_closures()
-    check_v4_native_closures_nested()
-    check_v4_native_closures_generic()
-    check_v4_native_dyn()
-    check_v4_native_bitwise()
-    check_v4_native_scalar_conversions()
-    check_v4_native_modules()
-    check_v4_native_parity_blockers()
-    check_v4_native_v35_additions()
-    check_v4_native_eventually()
-    check_v4_native_anime_operators()
-    check_v4_native_call_prefixes()
-    check_v4_native_done_blocks()
-    check_v4_native_isekai()
-    check_v4_native_foreshadow()
-    check_v4_native_annotations()
-    check_v4_native_module_scopes()
-    check_v4_native_packages()
-    check_v4_native_std()
-    check_v4_native_std_http()
+    native_suites = (
+        check_v4_native_drops,
+        check_v4_native_patterns,
+        check_v4_native_c_widths,
+        check_v4_native_maybe_result,
+        check_v4_native_c_abi,
+        check_v4_native_c_words,
+        check_v4_native_closures,
+        check_v4_native_closures_nested,
+        check_v4_native_closures_generic,
+        check_v4_native_dyn,
+        check_v4_native_bitwise,
+        check_v4_native_scalar_conversions,
+        check_v4_native_modules,
+        check_v4_native_parity_blockers,
+        check_v4_native_v35_additions,
+        check_v4_native_eventually,
+        check_v4_native_anime_operators,
+        check_v4_native_call_prefixes,
+        check_v4_native_done_blocks,
+        check_v4_native_isekai,
+        check_v4_native_foreshadow,
+        check_v4_native_annotations,
+        check_v4_native_module_scopes,
+        check_v4_native_packages,
+        check_v4_native_std,
+        check_v4_native_std_http,
+    )
+    with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+        futures = [pool.submit(suite) for suite in native_suites]
+        for future in futures:
+            future.result()
 
 
 # V3 parity blockers in native lowering (tier 3, "V3 parity blockers" rows).
@@ -22600,7 +22613,7 @@ def native_c_signatures(text: str, keyword: str) -> dict[str, str]:
 
 def check_v4_native_c_widths() -> None:
     """Tier 3 C widths: real C on the host, Clang's own signatures on all four targets."""
-    from build_v4 import host_target, native_link_command
+    from build_v4 import cached_native_link_command, host_target
 
     clang = shutil.which("clang")
     source = V4_ROOT / "examples" / "c_widths_native.fk"
@@ -22639,8 +22652,7 @@ def check_v4_native_c_widths() -> None:
     module_path = RUNTIME_BUILD_ROOT / f"tier3_c_widths_{host}.ll"
     executable = RUNTIME_BUILD_ROOT / ("tier3_c_widths.exe" if sys.platform == "win32" else "tier3_c_widths.native")
     executable.unlink(missing_ok=True)
-    command = native_link_command(clang, module_path, executable)
-    command.insert(command.index("-o"), str(helpers))
+    command = cached_native_link_command(clang, module_path, executable, extra_sources=(str(helpers),))
     linked = run_with_heartbeat(command, label="V4 C widths link", timeout_seconds=180, memory_limit_mb=1024)
     if linked.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 C widths program did not link with real C:\n{linked.stdout}{linked.stderr}")
@@ -22866,7 +22878,7 @@ def native_c_abi_facts(text: str, callees: str = NATIVE_C_ABI_CALLEES) -> set[tu
 def check_v4_native_c_abi() -> None:
     """Tier 3 C ABI rows: real C on the host, Clang's own lowering on the four
     64-bit targets, and the pinned pointer-sized fence on wasm32."""
-    from build_v4 import host_target, native_link_command
+    from build_v4 import cached_native_link_command, host_target
 
     clang = shutil.which("clang")
     source = V4_ROOT / "examples" / "c_abi_native.fk"
@@ -22923,8 +22935,7 @@ def check_v4_native_c_abi() -> None:
     module_path = RUNTIME_BUILD_ROOT / f"tier3_c_abi_{host}.ll"
     executable = RUNTIME_BUILD_ROOT / ("tier3_c_abi.exe" if sys.platform == "win32" else "tier3_c_abi.native")
     executable.unlink(missing_ok=True)
-    command = native_link_command(clang, module_path, executable)
-    command.insert(command.index("-o"), str(helpers))
+    command = cached_native_link_command(clang, module_path, executable, extra_sources=(str(helpers),))
     linked = run_with_heartbeat(command, label="V4 C ABI link", timeout_seconds=180, memory_limit_mb=1024)
     if linked.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 C ABI program did not link with real C:\n{linked.stdout}{linked.stderr}")
@@ -23046,7 +23057,7 @@ NATIVE_C_WORDS_REJECTED = (
 
 def check_v4_native_c_words() -> None:
     """Tier 3 C ABI: lend word extern parameters as (const char*, size_t), checked against Clang."""
-    from build_v4 import host_target, native_link_command
+    from build_v4 import cached_native_link_command, host_target
 
     clang = shutil.which("clang")
     source = V4_ROOT / "examples" / "c_words_native.fk"
@@ -23093,8 +23104,7 @@ def check_v4_native_c_words() -> None:
     module_path = RUNTIME_BUILD_ROOT / f"tier3_c_words_{host}.ll"
     executable = RUNTIME_BUILD_ROOT / ("tier3_c_words.exe" if sys.platform == "win32" else "tier3_c_words.native")
     executable.unlink(missing_ok=True)
-    command = native_link_command(clang, module_path, executable)
-    command.insert(command.index("-o"), str(helpers))
+    command = cached_native_link_command(clang, module_path, executable, extra_sources=(str(helpers),))
     linked = run_with_heartbeat(command, label="V4 C words link", timeout_seconds=180, memory_limit_mb=1024)
     if linked.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 C words program did not link with real C:\n{linked.stdout}{linked.stderr}")
@@ -23117,9 +23127,29 @@ def check_v4_native_c_words() -> None:
 
 
 def check_v4_build_command() -> None:
-    from build_v4 import bootstrap, host_target
+    from concurrent.futures import ThreadPoolExecutor
+    from build_v4 import COMPILER_ENV, bootstrap, host_target, native_runtime_objects
 
-    compiler = bootstrap(shutil.which("clang"))
+    clang = shutil.which("clang")
+    previous_compiler_env = os.environ.get(COMPILER_ENV)
+    if previous_compiler_env:
+        compiler = bootstrap(clang)
+    else:
+        compiler = bootstrap(clang, compiler_opt=2)
+        os.environ[COMPILER_ENV] = str(compiler)
+    native_runtime_objects(clang, opt=2)
+    try:
+        _check_v4_build_command_body(compiler, ThreadPoolExecutor)
+    finally:
+        if previous_compiler_env is None:
+            os.environ.pop(COMPILER_ENV, None)
+        else:
+            os.environ[COMPILER_ENV] = previous_compiler_env
+
+
+def _check_v4_build_command_body(compiler: Path, ThreadPoolExecutor) -> None:
+    from build_v4 import host_target
+
     source_paths = checked_source_fixture_paths()
     for arguments in ([], [source_paths[0]], [source_paths[2], host_target()], [source_paths[3], host_target()]):
         rejected = run_with_heartbeat(
@@ -23323,7 +23353,8 @@ def check_v4_build_command() -> None:
             'task main() -> int { give back outside() }\n',
             "native entry symbol conflicts with explicit ABI declaration",
         ))
-    for label, target, source_text, reason in contract_cases:
+    def _check_contract_case(item: tuple[str, str, str, str]) -> str:
+        label, target, source_text, reason = item
         source = RUNTIME_BUILD_ROOT / f"llvm_contract_{label}.fk"
         output = RUNTIME_BUILD_ROOT / f"llvm_contract_{label}.ll"
         source.write_text(source_text, encoding="utf-8")
@@ -23348,7 +23379,11 @@ def check_v4_build_command() -> None:
             or "@@V4-MODULE" in rejected.stdout + rejected.stderr
         ):
             raise RuntimeError(f"V4 CLI native-contract rejection mismatch:\n{rejected.stdout}{rejected.stderr}")
-        print(f"V4 native contract rejection: {label} named=true no-module=true no-output=true")
+        return f"V4 native contract rejection: {label} named=true no-module=true no-output=true"
+
+    with ThreadPoolExecutor(max_workers=max(1, min(os.cpu_count() or 1, 4))) as pool:
+        for line in pool.map(_check_contract_case, contract_cases):
+            print(line)
     executed = run_with_heartbeat([str(executable)], label="V4 warning-only execute", timeout_seconds=10, memory_limit_mb=128)
     if executed.returncode != 42 or executed.stdout or executed.stderr:
         raise RuntimeError("warning-only V4 build did not execute correctly")
@@ -23513,7 +23548,8 @@ def check_v4_build_command() -> None:
          '}\n',
          "h\u00e9llo\nh\u00e9llo!\nab abc\n\u00e9\ntrue\nlo\ntrue\n6\n", 5),
     )
-    for label, source_text, expected, expected_exit in bootstrap_cases:
+    def _check_bootstrap_case(item: tuple[str, str, str, int]) -> str:
+        label, source_text, expected, expected_exit = item
         source = RUNTIME_BUILD_ROOT / f"llvm_{label}.fk"
         source.write_text(source_text, encoding="utf-8")
         output = RUNTIME_BUILD_ROOT / (label + (".exe" if sys.platform == "win32" else ".native"))
@@ -23534,7 +23570,11 @@ def check_v4_build_command() -> None:
                                       timeout_seconds=10, memory_limit_mb=128)
         if executed.returncode != expected_exit or executed.stdout != expected_native_stdout(expected) or executed.stderr:
             raise RuntimeError(f"V4 {label} stdout/exit mismatch ({executed.returncode}):\n{executed.stdout}{executed.stderr}")
-        print(f"V4 build command: {label} strict-rejected bootstrap-exact")
+        return f"V4 build command: {label} strict-rejected bootstrap-exact"
+
+    with ThreadPoolExecutor(max_workers=max(1, min(os.cpu_count() or 1, 4))) as pool:
+        for line in pool.map(_check_bootstrap_case, bootstrap_cases):
+            print(line)
     # Multi-file build: sources flatten in the given order, and diagnostics
     # name the original file, line and column.
     multi_a = RUNTIME_BUILD_ROOT / "llvm_multi_a.fk"
@@ -23958,6 +23998,7 @@ def check_executable_smokes(
             raise SystemExit(1)
 
         if smoke.get("llvm_programs"):
+            from build_v4 import cached_native_link_command
             modules = extract_llvm_modules(output)
             if len(modules) != len(smoke["llvm_programs"]):
                 raise RuntimeError("LLVM module smoke emitted the wrong number of modules")
@@ -23967,10 +24008,7 @@ def check_executable_smokes(
                 native_path = ll_path.with_suffix(".exe" if sys.platform == "win32" else ".native")
                 ll_path.write_bytes(module.encode("utf-8"))
                 linked = run_with_heartbeat(
-                    [clang, "-w", "-O2", str(ll_path),
-                     *(str(RUNTIME_ROOT / source) for source in V4_NATIVE_RUNTIME_SOURCES),
-                     include_arg, "-o", str(native_path),
-                     *runtime_platform_final_link_args()],
+                    cached_native_link_command(clang, ll_path, native_path),
                     label=f"LLVM module link: {name}", timeout_seconds=120, memory_limit_mb=512,
                 )
                 if linked.returncode != 0:

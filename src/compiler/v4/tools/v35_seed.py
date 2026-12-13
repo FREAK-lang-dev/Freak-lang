@@ -83,11 +83,25 @@ def _run(command: list[str], label: str, timeout: int = 900, memory_mb: int = 40
                            f"{result.stdout[-8000:]}{result.stderr[-8000:]}")
 
 
+def _clang_cache_id(clang: str) -> str:
+    """Canonicalize real Clang paths so 'clang' and '/usr/bin/clang' share caches."""
+    resolved = shutil.which(clang) or clang
+    path = Path(resolved)
+    if path.is_file():
+        try:
+            st = path.stat()
+            return f"{path.resolve()}:{st.st_size}:{st.st_mtime_ns}"
+        except OSError:
+            return str(path.resolve())
+    return clang
+
+
 def _clang_c(clang: str, sources: list[Path], output: Path, opt: int, label: str,
              extra: tuple[str, ...] = (), libraries: tuple[str, ...] = ()) -> None:
+    linker = ["-fuse-ld=lld"] if (sys.platform.startswith("linux") and shutil.which("ld.lld")) else []
     command = [clang, f"-O{opt}", *C_FLAGS, *extra, *(str(path) for path in sources),
                f"-I{checks.RUNTIME_ROOT}", "-o", str(output),
-               *checks.runtime_platform_final_link_args(), *libraries]
+               *linker, *checks.runtime_platform_final_link_args(), *libraries]
     _run(command, label, timeout=900, memory_mb=4096)
 
 
@@ -96,14 +110,22 @@ def v35_compiler(clang: str) -> Path:
     work = work_root() / "v3"
     work.mkdir(parents=True, exist_ok=True)
     aggregate_text = b"".join(path.read_bytes() for path in V3_SOURCES)
-    key = _digest("v35-compiler-v1", clang, SEED_C.read_bytes(), aggregate_text, _runtime_key(),
+    clang_id = _clang_cache_id(clang)
+    key = _digest("v35-compiler-v1", clang_id, SEED_C.read_bytes(), aggregate_text, _runtime_key(),
                   *C_FLAGS, *checks.runtime_platform_final_link_args())
     compiler = work / f"freakc_v35{EXE}"
     stamp = work / "freakc_v35.sha256"
     if _cached(stamp, compiler, key):
         return compiler
+    runtime_obj = work / ("freak_runtime.obj" if sys.platform.startswith("win") else "freak_runtime.o")
+    _run(
+        [clang, "-O2", *C_FLAGS, "-c", str(_runtime_c()), f"-I{checks.RUNTIME_ROOT}", "-o", str(runtime_obj)],
+        "V3.5 runtime object",
+        timeout=300,
+        memory_mb=1024,
+    )
     seed = work / f"freakc_seed{EXE}"
-    _clang_c(clang, [SEED_C, _runtime_c()], seed, 2, "V3 seed compile")
+    _clang_c(clang, [SEED_C, runtime_obj], seed, 2, "V3 seed compile")
     aggregate = work / "freakc_v3.fk"
     aggregate.write_bytes(aggregate_text)
     previous = seed
@@ -115,7 +137,7 @@ def v35_compiler(clang: str) -> Path:
         stage_c = work / f"freakc_gen{generation}.c"
         shutil.copyfile(emitted, stage_c)
         stage = work / f"freakc_gen{generation}{EXE}"
-        _clang_c(clang, [stage_c, _runtime_c()], stage, 2, f"V3.5 generation {generation} compile")
+        _clang_c(clang, [stage_c, runtime_obj], stage, 2, f"V3.5 generation {generation} compile")
         previous = stage
     shutil.copyfile(previous, compiler)
     compiler.chmod(0o755)
@@ -143,7 +165,7 @@ def build_tool(clang: str, entry: Path, name: str, opt: int = 0,
     text = tool_source(entry) if source is None else source
     inputs = [path.read_bytes() for path in (*extra_sources, *key_files)]
     # Section markers keep an argument from matching one in another section.
-    key = _digest("v35-tool-v1", clang, compiler.read_bytes(), text, _runtime_key(), str(opt),
+    key = _digest("v35-tool-v1", _clang_cache_id(clang), compiler.read_bytes(), text, _runtime_key(), str(opt),
                   HOST_PROFILE, *C_FLAGS, *checks.runtime_platform_final_link_args(),
                   "extra", *extra, "sources", *(str(path) for path in extra_sources), *inputs,
                   "libraries", *libraries, "keys", *(str(path) for path in key_files))
