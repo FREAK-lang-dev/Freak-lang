@@ -434,7 +434,10 @@ task cli_source_uses_ui_depth(source: word, depth: int) -> bool {
                 i += 1
             }
             pilot id_len = i - id_start
-            if id_len == 2 and source.byte_at(id_start) == 117 and source.byte_at(id_start + 1) == 105 {
+            if id_len >= 9 and source.substring(id_start, 9) == "freak_ui_" {
+                -- Native C runtime UI symbol (for example raw `extern [C] { task freak_ui_... }`).
+                give back true
+            } else if id_len == 2 and source.byte_at(id_start) == 117 and source.byte_at(id_start + 1) == 105 {
                 -- Identifier "ui": check for optional ws/comments followed by "::" (58, 58).
                 pilot j = cli_ui_skip_ws_comments(source, i)
                 if j + 1 < n and source.byte_at(j) == 58 and source.byte_at(j + 1) == 58 {
@@ -519,10 +522,13 @@ task cli_transpile_for_build(src_file: word, source: word, target: word, hash_dr
         pilot mut eui = 0
         pilot eui_n = array_len(ast_expr_vals)
         repeat until eui >= eui_n {
-            pilot ev: word = array_get(ast_expr_vals, eui)
-            if ev.starts_with("ui::") {
-                cli_link_ui = true
-                eui = eui_n
+            pilot ek: word = array_get(ast_expr_kinds, eui)
+            if ek == EXPR_CALL or ek == EXPR_IDENT {
+                pilot ev: word = array_get(ast_expr_vals, eui)
+                if ev.starts_with("ui::") or ev.starts_with("freak_ui_") {
+                    cli_link_ui = true
+                    eui = eui_n
+                }
             }
             eui += 1
         }
@@ -1835,42 +1841,48 @@ task cli_lp_word_less_or_eq(a: word, b: word) -> bool {
 }
 
 task cli_lp_cfg_dir_listing_field(dir_path: word, norm_dir: word) -> word {
-    if not cli_lp_is_directory(dir_path) {
+    pilot info = fs::stat_checked(dir_path)
+    pilot missing = fs::result_missing(info)
+    pilot stat_ok = fs::result_ok(info)
+    pilot mut kind = 0
+    if stat_ok { kind = fs::result_kind(info) }
+    fs::result_release(info)
+    if missing {
         give back cli_runtime_cache_field("missing") + cli_runtime_cache_field(norm_dir)
     }
-    pilot entries: word = fs::list_dir(dir_path)
-    pilot cfgs = array_new()
-    pilot mut seg_start = 0
-    pilot mut i = 0
-    pilot n = entries.length()
-    repeat until i > n {
-        pilot mut at_sep = i == n
-        if not at_sep {
-            -- 124 = '|'
-            if entries.byte_at(i) == 124 { at_sep = true }
-        }
-        if at_sep {
-            if i > seg_start {
-                pilot name = entries.substring(seg_start, i - seg_start)
-                pilot lower = name.to_lower()
-                if lower.ends_with(".cfg") {
-                    -- Insertion-sort lowercased .cfg names for deterministic digest.
-                    array_push(cfgs, lower)
-                    pilot mut k = array_len(cfgs) - 1
-                    repeat until k <= 0 {
-                        pilot prev: word = array_get(cfgs, k - 1)
-                        pilot cur: word = array_get(cfgs, k)
-                        if cli_lp_word_less_or_eq(prev, cur) { break }
-                        array_set(cfgs, k - 1, cur)
-                        array_set(cfgs, k, prev)
-                        k -= 1
-                    }
-                }
-            }
-            seg_start = i + 1
-        }
-        i += 1
+    if not stat_ok { give back CLI_LP_CFG_INVALID }
+    if kind != 2 {
+        give back cli_runtime_cache_field("missing") + cli_runtime_cache_field(norm_dir)
     }
+    pilot canon = cli_runtime_cache_canonical(dir_path)
+    if canon == "" { give back CLI_LP_CFG_INVALID }
+    pilot listing = fs::list_dir_checked(canon)
+    if not fs::result_ok(listing) {
+        fs::result_release(listing)
+        give back CLI_LP_CFG_INVALID
+    }
+    pilot cfgs = array_new()
+    pilot mut idx = 0
+    pilot count = fs::result_count(listing)
+    repeat until idx >= count {
+        pilot name = fs::result_entry(listing, idx)
+        pilot lower = name.to_lower()
+        if lower.ends_with(".cfg") {
+            -- Insertion-sort lowercased .cfg names for deterministic digest.
+            array_push(cfgs, lower)
+            pilot mut k = array_len(cfgs) - 1
+            repeat until k <= 0 {
+                pilot prev: word = array_get(cfgs, k - 1)
+                pilot cur: word = array_get(cfgs, k)
+                if cli_lp_word_less_or_eq(prev, cur) { break }
+                array_set(cfgs, k - 1, cur)
+                array_set(cfgs, k, prev)
+                k -= 1
+            }
+        }
+        idx += 1
+    }
+    fs::result_release(listing)
     pilot wb = word_builder::with_capacity(CLI_LP_CFG_MATERIAL_INIT_CAP)
     pilot mut ci = 0
     pilot cn = array_len(cfgs)
@@ -1930,14 +1942,24 @@ task cli_lp_cfg_state_sha256(clang_exe: word, resolved: word, cfg_files_tab: wor
         }
     }
     pilot wb = word_builder::with_capacity(CLI_LP_CFG_MATERIAL_INIT_CAP)
+    pilot mut dir_ok = true
     pilot mut di = 0
     pilot dn = array_len(dirs)
-    repeat until di >= dn {
-        word_builder::append(wb, cli_lp_cfg_dir_listing_field(array_get(dirs, di), array_get(norms, di)))
+    repeat until di >= dn or not dir_ok {
+        pilot dir_field = cli_lp_cfg_dir_listing_field(array_get(dirs, di), array_get(norms, di))
+        if dir_field == CLI_LP_CFG_INVALID {
+            dir_ok = false
+        } else {
+            word_builder::append(wb, dir_field)
+        }
         di += 1
     }
     array_release(dirs)
     array_release(norms)
+    if not dir_ok {
+        pilot unused_dir_mat = word_builder::finish(wb)
+        give back CLI_LP_CFG_INVALID
+    }
     if cfg_files_tab != "" {
         pilot closure_sha = cli_lp_cfg_closure_sha256(cfg_files_tab)
         if closure_sha == "" or closure_sha == CLI_LP_CFG_INVALID {

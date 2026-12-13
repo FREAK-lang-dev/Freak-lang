@@ -239,6 +239,7 @@ def test_windows_universal(
         ("bare-ui-comment", 'task main() {\n    ui -- gap\n      :: poll_events(0)\n    say "UI_CMT_OK"\n}\n'),
         ("interp-ui", 'task main() {\n    say "{ui::poll_events(0)}_UI_INTERP_OK"\n}\n'),
         ("interp-ui-ws", 'task main() {\n    say "{ui :: poll_events(0)}_UI_INTERP_WS_OK"\n}\n'),
+        ("extern-freak-ui", 'use std::ffi\nextern [C] { task freak_ui_poll_events(wait_ms: c_isize) -> c_isize }\ntask main() {\n    pilot _ = freak_ui_poll_events(0)\n    say "UI_EXTERN_OK"\n}\n'),
     ):
         ui_src = work / f"{label}.fk"
         ui_src.write_text(code, encoding="utf-8")
@@ -246,7 +247,7 @@ def test_windows_universal(
             out_ui = work / f"{label}_{backend}.exe"
             r_ui = run([str(installed), "build", str(ui_src), *flags, "-o", str(out_ui)], work, env)
             assert run([str(out_ui)], work, env).stdout.strip().endswith("_OK"), (label, backend, r_ui.stdout)
-    print("PASS Windows positive UI builds (use std::ui, bare ui::, whitespace ui ::, and string interpolation across --llvm/--c)", flush=True)
+    print("PASS Windows positive UI builds (use std::ui, bare ui::, whitespace ui ::, interpolation, and extern freak_ui_* across --llvm/--c)", flush=True)
 
 
 def test_windows_synthetic_fallback_and_cfg(
@@ -329,10 +330,48 @@ int main(int argc, char **argv) {
     }
     const char *real_clang = getenv("SHIM_REAL_CLANG");
     const char **new_argv = (const char **)malloc((size_t)(argc + 1) * sizeof(char *));
-    new_argv[0] = real_clang;
-    for (int i = 1; i < argc; ++i) new_argv[i] = argv[i];
+    char **owned = (char **)malloc((size_t)argc * sizeof(char *));
+    for (int i = 0; i < argc; ++i) {
+        const char *s = (i == 0) ? real_clang : argv[i];
+        size_t len = strlen(s);
+        int need_q = (len == 0);
+        for (size_t k = 0; k < len && !need_q; ++k) {
+            if (s[k] == ' ' || s[k] == '\t' || s[k] == '"') need_q = 1;
+        }
+        if (!need_q) {
+            owned[i] = NULL;
+            new_argv[i] = s;
+        } else {
+            char *buf = (char *)malloc(len * 2 + 4);
+            size_t pos = 0;
+            buf[pos++] = '"';
+            size_t bs = 0;
+            for (size_t k = 0; k < len; ++k) {
+                if (s[k] == '\\') {
+                    bs++;
+                } else if (s[k] == '"') {
+                    for (size_t b = 0; b < bs * 2 + 1; ++b) buf[pos++] = '\\';
+                    buf[pos++] = '"';
+                    bs = 0;
+                } else {
+                    for (size_t b = 0; b < bs; ++b) buf[pos++] = '\\';
+                    bs = 0;
+                    buf[pos++] = s[k];
+                }
+            }
+            for (size_t b = 0; b < bs * 2; ++b) buf[pos++] = '\\';
+            buf[pos++] = '"';
+            buf[pos] = '\0';
+            owned[i] = buf;
+            new_argv[i] = buf;
+        }
+    }
     new_argv[argc] = NULL;
-    return (int)_spawnv(_P_WAIT, real_clang, (const char *const *)new_argv);
+    int rc = (int)_spawnv(_P_WAIT, real_clang, (const char *const *)new_argv);
+    for (int i = 0; i < argc; ++i) free(owned[i]);
+    free(owned);
+    free(new_argv);
+    return rc;
 }
 ''',
         encoding="utf-8",
@@ -535,18 +574,29 @@ def test_windows_mingw_linkplan_and_direct_lld(
     assert run([str(out_nb)], work, env_nobundle).stdout.strip() == "DIRECT_LLD_OK"
     print("PASS FREAK_DIRECT_LINK=off and FREAK_RUNTIME_BUNDLE=off kill switches", flush=True)
 
-    # 5. Non-UI console builds with noui bundle do NOT link freak_ui_win32.obj.
+    # 5. Non-UI console builds (including a string literal containing "ui::disabled")
+    # with the noui bundle succeed directly via ld.lld without linking freak_ui_win32.obj
+    # or falling back to runtime sources.
     ui_obj = runtime / "freak_ui_win32.obj"
     saved_ui = ui_obj.read_bytes()
+    str_ui_src = work / "console_str_ui.fk"
+    str_ui_src.write_text('task main() {\n    say "ui::disabled"\n}\n', encoding="utf-8")
     try:
         ui_obj.write_bytes(b"NOT A VALID COFF OBJECT")
-        out_noui = work / "console_noui.exe"
-        r_noui = run([str(installed), "build", str(src), "--O0", "-o", str(out_noui)], work, env)
-        assert "Linking packaged Windows runtime objects (direct lld)" in r_noui.stdout, r_noui.stdout
-        assert run([str(out_noui)], work, env).stdout.strip() == "DIRECT_LLD_OK"
+        for label, fk_src, expected_out in (
+            ("console", src, "DIRECT_LLD_OK"),
+            ("str-literal-ui", str_ui_src, "ui::disabled"),
+        ):
+            out_noui = work / f"console_noui_{label}.exe"
+            r_noui = run([str(installed), "build", str(fk_src), "--O0", "-o", str(out_noui)], work, env)
+            assert "Linking packaged Windows runtime objects (direct lld)" in r_noui.stdout, (label, r_noui.stdout)
+            assert r_noui.stdout.count("Linking packaged Windows runtime objects") == 1, (label, r_noui.stdout)
+            assert "retrying with runtime sources" not in r_noui.stdout, (label, r_noui.stdout)
+            assert "Compiling native binary" not in r_noui.stdout, (label, r_noui.stdout)
+            assert run([str(out_noui)], work, env).stdout.strip() == expected_out, label
     finally:
         ui_obj.write_bytes(saved_ui)
-    print("PASS selective Win32 UI linking omits freak_ui_win32.obj for console apps", flush=True)
+    print("PASS selective Win32 UI linking omits freak_ui_win32.obj without fallback (incl. string literal 'ui::disabled')", flush=True)
 
     # 6. Real FFI link= / --lib-dir bypasses direct ld.lld cleanly and links via Clang driver.
     ffi_dir = work / "ffi_lib"
@@ -677,6 +727,8 @@ def main() -> int:
     env = dict(os.environ)
     env["NO_COLOR"] = "1"
     env.pop("FREAK_HOME", None)
+    if args.clang:
+        env["FREAK_CLANG"] = args.clang
     with tempfile.TemporaryDirectory(prefix="freak-driver-linkplan-") as td:
         work = Path(td).resolve()
         payload = work / "payload"
