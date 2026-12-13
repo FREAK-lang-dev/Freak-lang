@@ -1,0 +1,101 @@
+; CONDENSER's passes, one function each; passes.condensed.rgir is the
+; expected --condense output, and both must print the same numbers.
+; expect-stdout: 42 12 7 99 19 4
+module "condense_passes"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+; Pass 2: constants fold through arithmetic, a cast and a compare.
+fn sysv @fold() -> i64 {
+
+entry:
+  %m = const.i64 42
+  ret %m
+}
+
+; Pass 2: identities. x*8 -> shl, x+0 / x|0 / x^0 -> x, x-x -> 0,
+; udiv/urem by a power of two -> lshr / and.
+fn sysv @ident(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %cd.0 = const.i64 3
+  %f = shl %x, %cd.0
+  %cd.1 = const.i64 2
+  %g = lshr %f, %cd.1
+  %cd.2 = const.i64 7
+  %h = and %g, %cd.2
+  %sum = add %g, %h
+  ret %sum
+}
+
+; Pass 2 folds the branch; pass 1 drops the block it cut off; pass 3
+; merges the single-edge chain.
+fn sysv @branch() -> i64 {
+
+entry:
+  %y = const.i64 7
+  ret %y
+}
+
+; Pass 3: copies vanish and a parameter fed one value everywhere is
+; replaced by it; pass 4 drops the dead parameter and its arguments.
+fn sysv @params(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %k = const.i64 99
+  %z = const.i64 0
+  br loop(%z)
+
+loop(%i: i64):
+  %one = const.i64 1
+  %i2 = add %i, %one
+  %more = icmp.slt %i2, %n
+  cond_br %more, loop(%i2), out
+
+out:
+  ret %k
+}
+
+; Pass 1: the loop body is laid out right after its header, the exit
+; after the loop, whatever order the text gives.
+fn sysv @layout(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %z = const.i64 0
+  br head(%z, %z)
+
+head(%i: i64, %s: i64):
+  %c = icmp.slt %i, %n
+  cond_br %c, body, exit
+
+body:
+  %one = const.i64 1
+  %j2 = add %i, %one
+  %acc2 = add %s, %i
+  br head(%j2, %acc2)
+
+exit:
+  ret %s
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %a = call @fold()
+  %x = const.i64 3
+  %b = call @ident(%x)
+  %c = call @branch()
+  %five = const.i64 5
+  %d = call @params(%five)
+  %e = const.i64 16
+  %ten = const.i64 10
+  %f = call @layout(%ten)
+  %g = sub %f, %e
+  %h = sub %g, %ten
+  %ff = global_addr @fmt
+  %fmt6 = const.i64 4
+  %fifth = call @printf(%ff, %a, %b, %c, %d, %h, %fmt6)
+  %r = const.i32 0
+  ret %r
+}

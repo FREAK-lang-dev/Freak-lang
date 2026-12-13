@@ -1,0 +1,129 @@
+; CONDENSER's passes, one function each; passes.condensed.rgir is the
+; expected --condense output, and both must print the same numbers.
+; expect-stdout: 42 12 7 99 19 4
+module "condense_passes"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+; Pass 2: constants fold through arithmetic, a cast and a compare.
+fn sysv @fold() -> i64 {
+
+entry:
+  %a = const.i32 40
+  %b = const.i32 2
+  %s = add %a, %b
+  %w = sext.i64 %s
+  %one = const.i64 1
+  %m = mul %w, %one
+  ret %m
+}
+
+; Pass 2: identities. x*8 -> shl, x+0 / x|0 / x^0 -> x, x-x -> 0,
+; udiv/urem by a power of two -> lshr / and.
+fn sysv @ident(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %zero = const.i64 0
+  %eight = const.i64 8
+  %four = const.i64 4
+  %p = add %x, %zero
+  %q = or %p, %zero
+  %r = xor %q, %zero
+  %d = sub %r, %r
+  %e = add %d, %r
+  %f = mul %e, %eight
+  %g = udiv %f, %four
+  %h = urem %g, %eight
+  %sum = add %g, %h
+  ret %sum
+}
+
+; Pass 2 folds the branch; pass 1 drops the block it cut off; pass 3
+; merges the single-edge chain.
+fn sysv @branch() -> i64 {
+
+entry:
+  %t = const.i1 1
+  cond_br %t, yes, no
+
+no:
+  %n = const.i64 0
+  ret %n
+
+yes:
+  %y = const.i64 7
+  br done(%y)
+
+done(%v: i64):
+  ret %v
+}
+
+; Pass 3: copies vanish and a parameter fed one value everywhere is
+; replaced by it; pass 4 drops the dead parameter and its arguments.
+fn sysv @params(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %k = const.i64 99
+  %c = copy %k
+  %z = const.i64 0
+  br loop(%z, %c, %z)
+
+loop(%i: i64, %keep: i64, %dead: i64):
+  %one = const.i64 1
+  %i2 = add %i, %one
+  %dead2 = add %dead, %one
+  %more = icmp.slt %i2, %n
+  cond_br %more, loop(%i2, %keep, %dead2), out
+
+out:
+  ret %keep
+}
+
+; Pass 1: the loop body is laid out right after its header, the exit
+; after the loop, whatever order the text gives.
+fn sysv @layout(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %z = const.i64 0
+  br head(%z, %z)
+
+exit(%r: i64):
+  ret %r
+
+body(%j: i64, %acc: i64):
+  %one = const.i64 1
+  %j2 = add %j, %one
+  %acc2 = add %acc, %j
+  br head(%j2, %acc2)
+
+head(%i: i64, %s: i64):
+  %c = icmp.slt %i, %n
+  cond_br %c, body(%i, %s), exit(%s)
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %a = call @fold()
+  %x = const.i64 3
+  %b = call @ident(%x)
+  %c = call @branch()
+  %five = const.i64 5
+  %d = call @params(%five)
+  %e = const.i64 16
+  %ten = const.i64 10
+  %f = call @layout(%ten)
+  %g = sub %f, %e
+  %h = sub %g, %ten
+  %two = const.i64 2
+  %five2 = add %two, %two
+  %five3 = add %five2, %two
+  %five4 = sub %five3, %two
+  %ff = global_addr @fmt
+  %fmt5 = add %five4, %two
+  %fmt6 = sub %fmt5, %two
+  %fifth = call @printf(%ff, %a, %b, %c, %d, %h, %fmt6)
+  %r = const.i32 0
+  ret %r
+}

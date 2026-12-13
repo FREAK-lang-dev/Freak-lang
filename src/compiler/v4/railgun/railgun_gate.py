@@ -39,8 +39,9 @@ self-built RAILGUN.
 Every example (and RAILGUN itself) also goes through rgir: `railgun
 --import` turns the module into rgir text, which must print back byte for
 byte; SLAMFIRE compiles it to a MUZZLE object, and the program must behave
-like the LLVM route. RAILGUN built that way must write the same assembly,
-rgir and objects as the V4-built one.
+like the LLVM route, and again after CONDENSER's passes (--condense).
+RAILGUN built either way must write the same assembly, rgir and objects as
+the V4-built one.
 
 The rgir side (RAILGUN's own IR, read from its .rgir text form) is gated
 on rgir_tests/: every program prints back byte for byte, passes the
@@ -242,6 +243,28 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     shot = run([str(rgir_built), "--rgir", str(work / "railgun-rgir.rgir"), "-o", str(again)], "SLAMFIRE (built through rgir)")
     if shot.returncode != 0 or again.read_bytes() != rgir_obj.read_bytes():
         raise RuntimeError("RAILGUN built through rgir writes a different SLAMFIRE object for its own module")
+    # RAILGUN built through CONDENSER: the same rgir after CONDENSER's
+    # passes. It must agree with the others on every route, CONDENSER's own
+    # output included.
+    own_rgir = work / "railgun-rgir.rgir"
+    condensed = condensed_text(railgun, own_rgir, work, "RAILGUN's own rgir")
+    condensed_obj = condensed_object(railgun, own_rgir, work / "railgun-condensed.o", "RAILGUN's own rgir")
+    condensed_built = exe(work / "railgun-condensed")
+    linked = inprocess.link(clang, [condensed_obj, *runtime], condensed_built)
+    if linked.returncode != 0:
+        raise RuntimeError(f"RAILGUN built through CONDENSER did not link:\n{linked.stderr[-2000:]}")
+    fourth = run([str(condensed_built), str(module)], "RAILGUN (built through CONDENSER) on itself")
+    if fourth.returncode != 0 or fourth.stdout != first.stdout:
+        raise RuntimeError("RAILGUN built through CONDENSER writes different assembly for its own module")
+    recondensed = run([str(condensed_built), "--rgir", str(own_rgir), "--condense"], "CONDENSER (built through CONDENSER)")
+    if recondensed.returncode != 0 or recondensed.stdout != condensed:
+        raise RuntimeError("RAILGUN built through CONDENSER condenses its own rgir differently")
+    again = work / "railgun-condensed-self.o"
+    shot = run([str(condensed_built), "--rgir", str(own_rgir), "--condense", "-o", str(again)], "SLAMFIRE (built through CONDENSER)")
+    if shot.returncode != 0 or again.read_bytes() != condensed_obj.read_bytes():
+        raise RuntimeError("RAILGUN built through CONDENSER writes a different object for its own condensed rgir")
+    print(f"railgun-gate CONDENSER self-build: RAILGUN's own rgir condensed from {rgir_text.count(chr(10))} to "
+          f"{condensed.count(chr(10))} lines; RAILGUN built from it writes the same assembly, condensed rgir and object")
     own = hashes(railgun, work / "railgun-rgir.rgir", "RAILGUN's own rgir")
     functions = sum(1 for line in rgir_text.splitlines() if line.startswith("fn "))
     if len(own) != functions or hashes(rgir_built, work / "railgun-rgir.rgir", "RAILGUN's own rgir (built through rgir)") != own:
@@ -268,6 +291,28 @@ def rgir_object(railgun: Path, module: Path, work: Path, stem: str, what: str) -
     if shot.returncode != 0 or not obj.exists():
         raise RuntimeError(f"SLAMFIRE refused the rgir of {what}: {(shot.stdout + shot.stderr).strip()[-500:]}")
     return obj, imported.stdout
+
+
+def condensed_object(railgun: Path, rgir: Path, obj: Path, what: str) -> Path:
+    """CONDENSER route: the rgir through CONDENSER's passes (which verify
+    their result), then SLAMFIRE + MUZZLE."""
+    shot = run([str(railgun), "--rgir", str(rgir), "--condense", "-o", str(obj)], f"CONDENSER {what}")
+    if shot.returncode != 0 or not obj.exists():
+        raise RuntimeError(f"CONDENSER + SLAMFIRE refused the rgir of {what}: {(shot.stdout + shot.stderr).strip()[-500:]}")
+    return obj
+
+
+def condensed_text(railgun: Path, rgir: Path, work: Path, what: str) -> str:
+    """CONDENSER's printed result, which must read back and verify."""
+    shot = run([str(railgun), "--rgir", str(rgir), "--condense"], f"CONDENSER print {what}")
+    if shot.returncode != 0:
+        raise RuntimeError(f"CONDENSER refused {what}: {shot.stdout[-500:]}")
+    text = work / (rgir.stem + ".condensed.rgir")
+    text.write_text(shot.stdout, encoding="utf-8")
+    verified = run([str(railgun), "--rgir", str(text), "--verify"], f"verify condensed {what}")
+    if verified.returncode != 0:
+        raise RuntimeError(f"CONDENSER's printed rgir for {what} does not verify: {verified.stdout[-500:]}")
+    return shot.stdout
 
 
 def muzzle_object(railgun: Path, module: Path, obj: Path, what: str) -> None:
@@ -593,6 +638,22 @@ def check_hash(railgun: Path) -> None:
           f"{pairs} canonical-hash variants agree or differ as written")
 
 
+def expect_run(program: Path, text: str, what: str) -> None:
+    """Run `program`; it must match the "; expect-exit:" / "; expect-stdout:" lines of `text`."""
+    ran = run([str(program)], f"run {what}")
+    wanted_exit = expectation(text, "expect-exit")
+    wanted_out = expectation(text, "expect-stdout")
+    if wanted_exit is None and wanted_out is None:
+        raise RuntimeError(f"{what} names no expect-exit or expect-stdout line")
+    if wanted_exit is not None and ran.returncode != int(wanted_exit):
+        raise RuntimeError(f"{what} exited {ran.returncode}, expected {wanted_exit}")
+    if wanted_out is not None:
+        if ran.returncode != 0:
+            raise RuntimeError(f"{what} exited {ran.returncode}")
+        if ran.stdout.removesuffix("\n") != wanted_out.replace("\\n", "\n"):
+            raise RuntimeError(f"{what} printed {ran.stdout!r}, expected {wanted_out!r}")
+
+
 def check_rgir(clang: str, railgun: Path) -> None:
     if ON_WIN64:
         print("railgun-gate rgir: not run (SLAMFIRE lowers System V only so far)")
@@ -613,18 +674,28 @@ def check_rgir(clang: str, railgun: Path) -> None:
         linked = run([clang, str(obj), "-o", str(exe)], f"link {program.name}")
         if linked.returncode != 0:
             raise RuntimeError(f"SLAMFIRE object for {program.name} does not link:\n{linked.stderr[-1000:]}")
-        ran = run([str(exe)], f"run {program.name}")
-        wanted_exit = expectation(text, "expect-exit")
-        wanted_out = expectation(text, "expect-stdout")
-        if wanted_exit is None and wanted_out is None:
-            raise RuntimeError(f"rgir {program.name} names no expect-exit or expect-stdout line")
-        if wanted_exit is not None and ran.returncode != int(wanted_exit):
-            raise RuntimeError(f"rgir {program.name} exited {ran.returncode}, expected {wanted_exit}")
-        if wanted_out is not None:
-            if ran.returncode != 0:
-                raise RuntimeError(f"rgir {program.name} exited {ran.returncode}")
-            if ran.stdout.removesuffix("\n") != wanted_out.replace("\\n", "\n"):
-                raise RuntimeError(f"rgir {program.name} printed {ran.stdout!r}, expected {wanted_out!r}")
+        condensed_text(railgun, program, work, program.name)
+        condensed = condensed_object(railgun, program, work / (program.stem + "-condensed.o"), program.name)
+        condensed_exe = work / (program.stem + "-condensed")
+        linked = run([clang, str(condensed), "-o", str(condensed_exe)], f"link condensed {program.name}")
+        if linked.returncode != 0:
+            raise RuntimeError(f"CONDENSER's object for {program.name} does not link:\n{linked.stderr[-1000:]}")
+        for built, route in ((exe, "SLAMFIRE"), (condensed_exe, "CONDENSER + SLAMFIRE")):
+            expect_run(built, text, f"rgir {program.name} ({route})")
+    # CONDENSER's passes: each program condenses to exactly its
+    # .condensed.rgir, and runs the same either way.
+    condense = sorted(path for path in (RGIR_TESTS / "condense").glob("*.rgir") if not path.name.endswith(".condensed.rgir"))
+    for program in condense:
+        text = program.read_text(encoding="utf-8")
+        wanted = program.with_name(program.stem + ".condensed.rgir").read_text(encoding="utf-8")
+        if condensed_text(railgun, program, work, program.name) != wanted:
+            raise RuntimeError(f"CONDENSER's output for {program.name} differs from {program.stem}.condensed.rgir")
+        for flags, stem in (([], program.stem), (["--condense"], program.stem + "-condensed")):
+            obj = work / (stem + ".o")
+            shot = run([str(railgun), "--rgir", str(program), *flags, "-o", str(obj)], f"SLAMFIRE {stem}")
+            if shot.returncode != 0 or run([clang, str(obj), "-o", str(work / stem)], f"link {stem}").returncode != 0:
+                raise RuntimeError(f"{stem}: no program: {shot.stdout[-500:]}")
+            expect_run(work / stem, text, f"rgir {stem}")
     bad = sorted((RGIR_TESTS / "bad").glob("*.rgir"))
     for program in bad:
         code = expectation(program.read_text(encoding="utf-8"), "expect-fail")
@@ -632,6 +703,8 @@ def check_rgir(clang: str, railgun: Path) -> None:
         if code is None or ran.returncode != 1 or f"RAILGUN-FAIL rgir-verify {code} " not in ran.stdout:
             raise RuntimeError(f"rgir verifier did not refuse {program.name} with {code}:\n{ran.stdout[-1000:]}")
     print(f"railgun-gate rgir: {len(programs)} programs print back and run as expected through SLAMFIRE + MUZZLE, "
+          "with and without CONDENSER's passes (whose printed result verifies), "
+          f"{len(condense)} condense to their pinned output, "
           f"{len(bad)} refused by the verifier with their codes")
 
 
@@ -704,20 +777,24 @@ def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], sour
             raise RuntimeError(f"{source.name}: the MUZZLE object did not link:\n{muzzle_link.stderr[-2000:]}")
         same_loaded(railgun_exe, muzzle_exe, source.name)
     llvm_run, railgun_run = inprocess.outcome(llvm_exe), inprocess.outcome(railgun_exe)
-    rgir_run = llvm_run
+    routes: list[tuple[str, tuple]] = []
     if not ON_WIN64:
         rgir_obj, _ = rgir_object(railgun, module_path, work, "rgir", source.name)
-        rgir_exe = work / "rgir.exe"
-        rgir_link = inprocess.link(clang, [rgir_obj, *extra, *runtime], rgir_exe)
-        if rgir_link.returncode != 0:
-            raise RuntimeError(f"{source.name}: the rgir route did not link:\n{rgir_link.stderr[-2000:]}")
-        rgir_run = inprocess.outcome(rgir_exe)
-    if rgir_run != llvm_run:
-        if llvm_run[0] != rgir_run[0]:
-            raise RuntimeError(f"{source.name}: exit status LLVM {llvm_run[0]}, rgir route {rgir_run[0]}")
-        for name, left, right in (("stdout", llvm_run[1], rgir_run[1]), ("stderr", llvm_run[2], rgir_run[2])):
+        condensed_obj = condensed_object(railgun, work / "rgir.rgir", work / "condensed.o", source.name)
+        for route, obj in (("rgir route", rgir_obj), ("CONDENSER route", condensed_obj)):
+            route_exe = work / (obj.stem + ".exe")
+            route_link = inprocess.link(clang, [obj, *extra, *runtime], route_exe)
+            if route_link.returncode != 0:
+                raise RuntimeError(f"{source.name}: the {route} did not link:\n{route_link.stderr[-2000:]}")
+            routes.append((route, inprocess.outcome(route_exe)))
+    for route, route_run in routes:
+        if route_run == llvm_run:
+            continue
+        if llvm_run[0] != route_run[0]:
+            raise RuntimeError(f"{source.name}: exit status LLVM {llvm_run[0]}, {route} {route_run[0]}")
+        for name, left, right in (("stdout", llvm_run[1], route_run[1]), ("stderr", llvm_run[2], route_run[2])):
             if left != right:
-                raise RuntimeError(f"{source.name}: rgir route: {inprocess.first_difference(name, left, right).replace('text', 'LLVM', 1).replace('in-process', 'rgir')}")
+                raise RuntimeError(f"{source.name}: {route}: {inprocess.first_difference(name, left, right).replace('text', 'LLVM', 1).replace('in-process', route)}")
     if llvm_run != railgun_run:
         if llvm_run[0] != railgun_run[0]:
             raise RuntimeError(f"{source.name}: exit status LLVM {llvm_run[0]}, RAILGUN {railgun_run[0]}")
