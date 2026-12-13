@@ -2204,7 +2204,7 @@ task v4_semantic_at_text_cached(path: word, text: word, offset: int) -> int {
         -- Field names may be keywords (`max: int`).
         if not named_param_handled and hir_item >= 0 and (token_kind == v4_tok_ident or token_kind == v4_tok_keyword) {
             pilot field_body = v4_editor_body_for_offset(hir_id, stream_id, ty_id, mir_id, hir_item, offset)
-            pilot field_owner = v4_editor_field_owner_type_at_token(ty_id, mir_id, field_body, stream_id, token_id, offset)
+            pilot field_owner = v4_editor_field_owner_type_at_token(hir_id, hir_item, ty_id, mir_id, field_body, stream_id, token_id, offset)
             if field_owner != "" {
                 pilot field_shape_sig = v4_ty_shape_signature_id_for_name(ty_id, field_owner)
                 pilot field_id = v4_ty_shape_field_id_for_name(ty_id, field_owner, token_value)
@@ -2539,14 +2539,14 @@ task v4_editor_next_real_token(stream_id: int, token_id: int) -> int {
 -- The shape type that owns the field named by token_id, or "". Covers a
 -- field access on a local (`p.name`, `p.inner.name`) and a key inside
 -- braces (`Pilot { name: ... }`, the shape's own declaration included).
-task v4_editor_field_owner_type_at_token(ty_id: int, mir_id: int, body_id: int, stream_id: int, token_id: int, offset: int) -> word {
+task v4_editor_field_owner_type_at_token(hir_id: int, hir_item: int, ty_id: int, mir_id: int, body_id: int, stream_id: int, token_id: int, offset: int) -> word {
     if token_id < 0 { give back "" }
     pilot prev = v4_editor_prev_real_token(stream_id, token_id - 1)
     pilot next = v4_editor_next_real_token(stream_id, token_id + 1)
     pilot next_value = ""
     if next >= 0 { next_value = v4_lex_token_syntax_value(stream_id, next) }
     if prev >= 0 and v4_lex_token_syntax_value(stream_id, prev) == "." {
-        if next_value == "(" or body_id < 0 { give back "" }
+        -- `x.f()` may call a callable field; a method name finds no field.
         -- Walk back to the root of `root.a.b.token`, then type it forward.
         pilot root = token_id
         pilot walking = true
@@ -2565,9 +2565,19 @@ task v4_editor_field_owner_type_at_token(ty_id: int, mir_id: int, body_id: int, 
             }
         }
         pilot root_name = v4_lex_token_value(stream_id, root)
-        pilot local_id = v4_mir_find_local_visible_at(mir_id, body_id, root_name, offset)
-        if local_id < 0 or not v4_editor_local_visible_at(mir_id, body_id, local_id, offset) { give back "" }
-        pilot owner = v4_mir_local_ty(mir_id, body_id, local_id)
+        pilot root_offset = v4_span_start(v4_lex_token_span(stream_id, root))
+        pilot owner = ""
+        -- A typed closure parameter shadows any outer local of that name.
+        pilot closure_id = v4_hir_closure_at_offset(hir_id, hir_item, root_offset)
+        pilot closure_param = v4_editor_closure_param_id_for_name(hir_id, hir_item, closure_id, root_name)
+        if closure_param >= 0 {
+            owner = v4_editor_closure_param_type(ty_id, hir_id, hir_item, closure_id, closure_param)
+        } else {
+            if body_id < 0 { give back "" }
+            pilot local_id = v4_editor_root_local_at(mir_id, body_id, root_name, root_offset)
+            if local_id < 0 { give back "" }
+            owner = v4_mir_local_ty(mir_id, body_id, local_id)
+        }
         pilot at = root
         repeat until at < 0 {
             if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
@@ -2640,6 +2650,25 @@ task v4_editor_field_owner_type_at_token(ty_id: int, mir_id: int, body_id: int, 
         k -= 1
     }
     give back ""
+}
+
+-- The local a read of `name` at `offset` sees. A binding is not visible
+-- inside its own declaration, so `pilot x = x.value` reads the outer `x`.
+task v4_editor_root_local_at(mir_id: int, body_id: int, name: word, offset: int) -> int {
+    pilot local_id = v4_mir_find_local_visible_at(mir_id, body_id, name, offset)
+    repeat until local_id < 0 {
+        if not v4_editor_local_visible_at(mir_id, body_id, local_id, offset) { give back 0 - 1 }
+        pilot decl = v4_mir_local_span(mir_id, body_id, local_id)
+        if offset < v4_span_start(decl) or offset >= v4_span_end(decl) { give back local_id }
+        pilot earlier = 0 - 1
+        pilot k = local_id - 1
+        repeat until k < 0 or earlier >= 0 {
+            if v4_mir_local_name(mir_id, body_id, k) == name and v4_mir_local_visible_at(mir_id, body_id, k, offset) { earlier = k }
+            k -= 1
+        }
+        local_id = earlier
+    }
+    give back 0 - 1
 }
 
 -- The last non-trivia token at or before token_id, or -1.
