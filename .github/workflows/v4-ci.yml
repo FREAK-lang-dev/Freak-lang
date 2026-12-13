@@ -269,10 +269,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Do not pass --no-install-recommends: gcc-x86-64-linux-gnu relies on
+          # recommended libc6-dev-amd64-cross for the cross-linking sysroot.
           if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 \
-              || ! command -v x86_64-linux-gnu-ld >/dev/null 2>&1 || ! command -v qemu-x86_64 >/dev/null 2>&1; then
+              || ! command -v x86_64-linux-gnu-ld >/dev/null 2>&1 || ! command -v qemu-x86_64 >/dev/null 2>&1 \
+              || ! dpkg -s libc6-dev-amd64-cross >/dev/null 2>&1; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends clang lld gcc-x86-64-linux-gnu qemu-user
+            sudo apt-get install -y clang lld gcc-x86-64-linux-gnu qemu-user
           fi
           # Clang asks for a linker named after the exact --target triple.
           mkdir -p "$RUNNER_TEMP/cross-bin"

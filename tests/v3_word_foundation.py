@@ -514,6 +514,7 @@ def cached_runtime_objects(
             st = clang_path.stat()
             clang_id += f":{st.st_size}:{st.st_mtime_ns}"
         except OSError:
+            # Stat metadata only strengthens cache invalidation; keep the resolved path identity on failure.
             pass
     cache_env = os.environ.get("FREAK_V3_TEST_OBJ_CACHE")
     cache_dir = (
