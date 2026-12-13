@@ -587,13 +587,16 @@ def main(argv: list[str] | None = None) -> int:
             check_v4.RUNTIME_BUILD_ROOT / ("freak_lb_text_driver" + (".exe" if sys.platform == "win32" else "")))
         print(f"V4 wasm lane: modules compiled in process by {driver.name}")
         try:
+            build_llvm_bridge.lld_host()
+        except RuntimeError as exc:
+            # LLD in process is not built on every host yet (B3): link with
+            # the system's wasm-ld there and say so. On a host where it is
+            # built, a failed build of the link driver fails the run.
+            print(f"V4 wasm lane: linked by the system's wasm-ld ({exc})")
+        else:
             linker = build_llvm_bridge.build_link_driver(
                 clang, build_llvm_bridge.resolve_root(None), check_v4.RUNTIME_BUILD_ROOT / "freak_lb_link_driver")
             print(f"V4 wasm lane: linked in process by {linker.name} (LLD's wasm driver)")
-        except RuntimeError as exc:
-            # LLD in process is not built on every host yet (B3): link with
-            # the system's wasm-ld there and say so.
-            print(f"V4 wasm lane: linked by the system's wasm-ld ({exc})")
 
     sources = sorted((V4_ROOT / "examples").glob("*.fk"))
     if args.examples:
