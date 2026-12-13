@@ -667,7 +667,14 @@ task sf_instruction(i: int) -> void {
         rg_x_reg(0, ra, 8)
         sf_x_val(1, c, 8)
         rg_x(mz_cmp, 2)
-        pilot cc = sf_icc(rg_iget(ri_i_flags, i))
+        pilot flags = rg_iget(ri_i_flags, i)
+        -- An i1 sits in its slot as 0/1, but its signed value is 0/-1: a
+        -- signed order on i1 is the reversed unsigned order on 0/1
+        -- (slt -> ugt, sle -> uge, sgt -> ult, sge -> ule).
+        if t0 == ri_i1 and flags >= 2 and flags <= 5 {
+            if flags == 2 { flags = 8 } else if flags == 3 { flags = 9 } else if flags == 4 { flags = 6 } else { flags = 7 }
+        }
+        pilot cc = sf_icc(flags)
         pilot next = rg_iget(ri_i_next, i)
         if mg_on and next >= 0 and rg_iget(ri_i_op, next) == ro_condbr and rg_iget(ri_i_a0, next) == res and rg_iget(sf_nuse, res) == 1 {
             -- the cond_br right after jumps on the flags
