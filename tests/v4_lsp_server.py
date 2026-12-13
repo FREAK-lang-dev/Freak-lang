@@ -221,6 +221,14 @@ task main() -> int {
     pilot nested = |gauge: Dial| {
         pilot inner = || { say gauge.max + "!" }
     }
+    pilot show = |n: int| {
+        pilot gauge = Dial { max: "show" }
+        say gauge.max
+    }
+    pilot crew = [Pilot { name: "Sumika" }]
+    for each mate in crew {
+        say mate.name
+    }
     pilot loose = Crate { cargo: 9 }
     pilot typed: Crate<word> = Crate { cargo: "x" }
     say latch.value()
@@ -510,6 +518,11 @@ def run(server: Path) -> None:
     value = hover_text("max + \"!\"", 0)
     check("The dial's top mark." in value and "```freak\nword\n```" in value,
           "an enclosing closure's parameter decides a field read in a nested closure", value)
+    value = hover_text("max\n    }\n    pilot crew", 0)
+    check("The upper bound." not in value,
+          "a typed closure's local rebinding hides an outer task local's field docs", value)
+    value = hover_text(".name\n    }", 0)
+    check("ShapeField" in value and "The callsign." in value, "a field read through a for each binding shows its docs", value)
     value = hover_text("cargo: 9", 0)
     check("```freak\nint\n```" in value and "What is inside." in value,
           "an inferred generic literal key shows the inferred type", value)
