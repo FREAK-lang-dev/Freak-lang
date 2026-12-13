@@ -69,9 +69,9 @@ task main() -> int {
     p.x = 2
     give back p.x
 }""")
-        self.assertIn("(call $mk_P_x_w (val (int 1)) (val (var a)))", out)
-        self.assertIn("(call $set_P_x (lendmut p) (val (int 2)))", out)
-        self.assertIn("(call $get_P_x (lend p))", out)
+        self.assertIn("(call $mk.P.x.w (val (int 1)) (val (var a)))", out)
+        self.assertIn("(call $set.P.x (lendmut p) (val (int 2)))", out)
+        self.assertIn("(call $get.P.x (lend p))", out)
 
     def test_repeat_becomes_a_counted_while(self):
         out = fk2kernel.translate(EAT + """
@@ -149,6 +149,44 @@ task main() -> int {
         if KCHECK.exists():
             self.assertEqual(kcheck(out), "check=accept run=ok")
 
+    def test_escaped_backslash_before_a_hole_still_reads(self):
+        # "\\{a}" is an escaped backslash and then a hole, as in V4's HIR scan;
+        # "\{a}" stays literal text.
+        out = fk2kernel.translate(EAT + r"""
+task main() -> int {
+    pilot a = "hi"
+    eat(a)
+    say "\\{a}"
+    give back 0
+}""")
+        self.assertIn("(expr (len a))", out)
+        out = fk2kernel.translate(EAT + r"""
+task main() -> int {
+    pilot a = "hi"
+    eat(a)
+    say "\{a}"
+    give back 0
+}""")
+        self.assertNotIn("(expr (len a))", out)
+
+    def test_huge_int_literal_is_out_of_fragment(self):
+        with self.assertRaises(fk2kernel.OutOfFragment) as caught:
+            fk2kernel.translate("task main() -> int {\n    pilot x = " + "9" * 5000
+                                + "\n    give back 0\n}")
+        self.assertIn("int range", str(caught.exception))
+
+    def test_shape_helper_names_do_not_collide(self):
+        out = fk2kernel.translate("""
+shape A_B { c: int }
+shape A { B_c: bool }
+task main() -> int {
+    pilot p = A_B { c: 1 }
+    pilot q = A { B_c: true }
+    give back p.c
+}""")
+        self.assertIn("(call $mk.A_B.c (val (int 1)))", out)
+        self.assertIn("(call $mk.A.B_c (val (bool true)))", out)
+
     def test_out_of_fragment_reasons(self):
         cases = {
             "use std::io\ntask main() -> int { give back 0 }": "top-level 'use'",
@@ -178,6 +216,12 @@ class DiffDriverTests(unittest.TestCase):
         import diff_meiya
         crashed = subprocess.CompletedProcess([], -11, stdout="", stderr="")
         with unittest.mock.patch.object(diff_meiya.subprocess, "run", return_value=crashed):
+            verdict = diff_meiya.meiya_verdict(Path("freak_v4_compiler"), "x86_64", Path("case.fk"))
+        self.assertEqual(verdict[0], "crash")
+        # A signal after a borrowck diagnostic is still a crash, not a reject.
+        diag = subprocess.CompletedProcess(
+            [], -11, stdout="v4-build-stage=borrowck diagnostics=1\n2|0@1:1|moved\n", stderr="")
+        with unittest.mock.patch.object(diff_meiya.subprocess, "run", return_value=diag):
             verdict = diff_meiya.meiya_verdict(Path("freak_v4_compiler"), "x86_64", Path("case.fk"))
         self.assertEqual(verdict[0], "crash")
         row = diff_meiya.Row("area/case", "check", kernel="accept", meiya="crash")

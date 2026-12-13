@@ -11,11 +11,11 @@ What maps, and how:
   int, bool           Copy types, as in the kernel
   word                the kernel's Move type
   shape S { ... }     an opaque Move value (kernel type word). Building one
-                      is a call to a synthetic task $mk_S that takes every
+                      is a call to a synthetic task $mk.S that takes every
                       field by value, so moving a word into a field moves it
                       in the kernel too. A Copy field read p.f is a call to
-                      $get_S_f(lend p); a field write p.f = e is a call to
-                      $set_S_f(lend mut p, e), which needs p live, writable
+                      $get.S.f(lend p); a field write p.f = e is a call to
+                      $set.S.f(lend mut p, e), which needs p live, writable
                       and not lent elsewhere, as a field write does in V4.
   x.clone()           $clone_T(lend x): reads x, returns a fresh value
   x.length()          the kernel's ELen x (a word read that does not move)
@@ -90,6 +90,27 @@ BOOL_WORDS = {"true": "true", "yes": "true", "hai": "true",
 STMT_KEYWORDS = {"pilot", "fixed", "if", "else", "while", "repeat", "say", "give",
                  "for", "loop", "when", "check", "break", "continue", "eventually",
                  "isekai", "trust", "training", "foreshadow", "payoff"}
+
+
+def interpolation_holes(raw: str) -> list[str] | None:
+    r"""The {..} hole bodies of a word literal's raw text, scanned like V4's HIR
+    (freak_hir v4_hir_word_plan): a backslash always skips the next character,
+    so `\\{w}` is an escaped backslash then a hole, and `\{w}` is literal.
+    None when a `{` is never closed."""
+    holes: list[str] = []
+    index = 0
+    while index < len(raw):
+        if raw[index] == "\\":
+            index += 2
+        elif raw[index] == "{":
+            close = raw.find("}", index + 1)
+            if close < 0:
+                return None
+            holes.append(raw[index + 1:close])
+            index = close + 1
+        else:
+            index += 1
+    return holes
 
 
 def sexp_str(text: str) -> str:
@@ -428,7 +449,10 @@ class Translator:
         if tok.kind == "string":
             self.take()
             reads = []
-            for name in re.findall(r"(?<!\\)\{([^{}]*)\}", tok.text[1:-1]):
+            holes = interpolation_holes(tok.text[1:-1])
+            if holes is None:
+                raise OutOfFragment("unclosed { in a word literal")
+            for name in holes:
                 name = name.strip()
                 if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
                     raise OutOfFragment("interpolation of a non-name")
@@ -510,14 +534,15 @@ class Translator:
     def parse_postfix(self, scope: dict[str, str]) -> tuple[str, str]:
         tok = self.take()
         if tok.kind == "number":
-            value = int(tok.text.replace('_', ''))
-            # kcheck extracts Z to OCaml's 63-bit int (ExtrOcamlZInt).
-            if value >= 2 ** 62:
+            digits = tok.text.replace('_', '').lstrip('0') or '0'
+            # kcheck extracts Z to OCaml's 63-bit int (ExtrOcamlZInt). Check the
+            # length first: int() refuses strings past Python's digit limit.
+            if len(digits) > len(str(2 ** 62)) or int(digits) >= 2 ** 62:
                 raise OutOfFragment("int literal beyond the extracted kernel's int range")
-            return f"(int {value})", "int"
+            return f"(int {int(digits)})", "int"
         if tok.kind == "string":
             body = tok.text[1:-1]
-            if re.search(r"(?<!\\)\{", body):
+            if interpolation_holes(body) != []:
                 raise OutOfFragment("interpolated word value")
             return f"(word {sexp_str(body)})", "word"
         if tok.text == "(":
@@ -637,15 +662,17 @@ class Translator:
         return f"(call {name}{' ' if out else ''}{' '.join(out)})", ret
 
     # ---- synthetic tasks ------------------------------------------------
+    # Name parts are joined with `.`, which no FREAK identifier contains, so
+    # A_B { c } and A { B_c } get different helpers.
     def maker(self, shape: Shape, order: list[str]) -> str:
-        name = f"{GEN}mk_{shape.name}_" + "_".join(order)
+        name = f"{GEN}mk.{shape.name}." + ".".join(order)
         if name not in self.synthetic:
             params = " ".join(f"(val {f} {self.kernel_type(shape.field_type(f))})" for f in order)
             self.synthetic[name] = f"(task {name} ({params}) (skip) (word {sexp_str(shape.name)}) word)"
         return name
 
     def getter(self, shape: Shape, field: str) -> str:
-        name = f"{GEN}get_{shape.name}_{field}"
+        name = f"{GEN}get.{shape.name}.{field}"
         if name not in self.synthetic:
             fty = shape.field_type(field)
             dummy = "(int 0)" if fty == "int" else "(bool false)"
@@ -653,7 +680,7 @@ class Translator:
         return name
 
     def setter(self, shape: Shape, field: str) -> str:
-        name = f"{GEN}set_{shape.name}_{field}"
+        name = f"{GEN}set.{shape.name}.{field}"
         if name not in self.synthetic:
             fty = self.kernel_type(shape.field_type(field))
             self.synthetic[name] = f"(task {name} ((lendmut p word) (val v {fty})) (skip) (int 0) int)"
