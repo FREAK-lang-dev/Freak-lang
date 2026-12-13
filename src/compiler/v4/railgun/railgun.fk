@@ -3122,16 +3122,24 @@ task rg_scan_module() -> void {
 -- railgun --rgir <file.rgir> -o <file.o>   SLAMFIRE + MUZZLE object
 -- railgun --rgir <file.rgir> --hash        CONDENSER's canonical BLAKE3
 --                                           hash of each function
+-- railgun --rgir <file.rgir> --condense [--print | -o <file.o>]
+--                                           CONDENSER's passes first
 task rg_rgir_main() -> int {
     pilot path = process::arg(2)
-    pilot what = process::arg(3)
+    pilot at = 3
+    if process::arg(3) == "--condense" {
+        cd_on = true
+        at = 4
+    }
+    pilot what = process::arg(at)
+    pilot out_path = process::arg(at + 1)
     pilot mode = 0
-    if what == "--print" { mode = 1 }
-    if what == "--verify" { mode = 3 }
-    if what == "--hash" { mode = 4 }
-    if what == "-o" and process::arg(4) != "" { mode = 2 }
+    if what == "--print" or (cd_on and what == "") { mode = 1 }
+    if what == "--verify" and not cd_on { mode = 3 }
+    if what == "--hash" and not cd_on { mode = 4 }
+    if what == "-o" and out_path != "" { mode = 2 }
     if path == "" or mode == 0 {
-        say "RAILGUN-FAIL usage: railgun --rgir <file.rgir> (--print | --verify | --hash | -o <file.o>)"
+        say "RAILGUN-FAIL usage: railgun --rgir <file.rgir> [--condense] (--print | --verify | --hash | -o <file.o>)"
         give back 2
     }
     pilot source = ""
@@ -3182,7 +3190,7 @@ task rg_rgir_main() -> int {
     }
     if mode == 2 and not rg_failed {
         rg_mz_line("    .section .note.GNU-stack,\"\",@progbits", text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
-        rg_mz_write(process::arg(4), text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
+        rg_mz_write(out_path, text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
     }
     text_buf.release()
     data_buf.release()
@@ -3201,11 +3209,17 @@ task rg_rgir_main() -> int {
 -- railgun --import <module.ll> -o <file.o>   through rgir and SLAMFIRE
 task rg_import_main() -> int {
     pilot path = process::arg(2)
+    pilot at = 3
+    if process::arg(3) == "--condense" {
+        cd_on = true
+        at = 4
+    }
+    pilot out_path = process::arg(at + 1)
     pilot mode = 0
-    if process::arg(3) == "" { mode = 1 }
-    if process::arg(3) == "-o" and process::arg(4) != "" { mode = 2 }
+    if process::arg(at) == "" { mode = 1 }
+    if process::arg(at) == "-o" and out_path != "" { mode = 2 }
     if path == "" or mode == 0 {
-        say "RAILGUN-FAIL usage: railgun --import <module.ll> [-o <file.o>]"
+        say "RAILGUN-FAIL usage: railgun --import <module.ll> [--condense] [-o <file.o>]"
         give back 2
     }
     pilot source = ""
@@ -3245,7 +3259,7 @@ task rg_import_main() -> int {
     ri_module(ii_out, mode, text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
     if mode == 2 and not rg_failed {
         rg_mz_line("    .section .note.GNU-stack,\"\",@progbits", text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
-        rg_mz_write(process::arg(4), text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
+        rg_mz_write(out_path, text_buf, data_buf, rodata_buf, relro_buf, reloc_buf)
     }
     text_buf.release()
     data_buf.release()
