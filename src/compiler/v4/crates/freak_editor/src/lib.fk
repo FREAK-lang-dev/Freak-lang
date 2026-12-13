@@ -2584,6 +2584,13 @@ task v4_editor_matching_open_paren(stream_id: int, close_token: int) -> int {
 task v4_editor_doc_comment_at(stream_id: int, start: int) -> word {
     pilot first = v4_lex_first_boundary(stream_id, start, false)
     pilot line_first = v4_editor_line_first_token(stream_id, first)
+    -- `@deprecated(\n "old"\n) task foo()`: the line opens with the `)` of
+    -- a multi-line attribute, so step back to the line holding its `@`.
+    repeat until line_first < 0 or v4_lex_token_value(stream_id, line_first) != ")" {
+        pilot open_paren = v4_editor_matching_open_paren(stream_id, line_first)
+        if open_paren < 0 { give back "" }
+        line_first = v4_editor_line_first_token(stream_id, open_paren)
+    }
     pilot j = v4_editor_skip_attributes(stream_id, line_first, first)
     repeat until j >= first {
         pilot kind = v4_lex_token_type(stream_id, j)
