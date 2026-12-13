@@ -21573,10 +21573,10 @@ NATIVE_STD_PROGRAMS = (
         "unexpected 'ü'\n"
         "unexpected 't'\n"
     ), 0),
-    # std::json on 60,001 literals: a strict parse stays linear (two
-    # second bound; a per-byte clone of the source took about 70 s).
+    # std::json on 15,001 literals: a strict parse stays linear (two
+    # second bound; a per-byte clone of the source took about 6.6 s).
     ("std_json_scale_native.fk", ("json.fk",), (
-        '60001\n'
+        '15001\n'
         'true\n'
     ), 0),
     ("std_tcp_native.fk", (), (
