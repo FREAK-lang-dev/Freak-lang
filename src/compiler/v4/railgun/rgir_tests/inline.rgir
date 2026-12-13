@@ -1,0 +1,92 @@
+; `fn inline` bodies copied into their callers by CONDENSER: two returns,
+; a slot, a void callee, an unnamed result, calls inside a loop and a
+; callee that calls another inline function.
+; expect-stdout: 3830 7 -5 3 11
+module "inline"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn local inline sysv @clamp(i64 %x, i64 %lo, i64 %hi) -> i64 {
+
+entry(%x: i64, %lo: i64, %hi: i64):
+  %below = icmp.slt %x, %lo
+  cond_br %below, low, check
+
+low:
+  ret %lo
+
+check:
+  %above = icmp.sgt %x, %hi
+  cond_br %above, high, mid(%x)
+
+high:
+  br mid(%hi)
+
+mid(%m: i64):
+  ret %m
+}
+
+fn local inline sysv @bump(ptr %p, i64 %by) -> void {
+  slot %t: size 8, align 8
+
+entry(%p: ptr, %by: i64):
+  %tp = stack_addr %t
+  %old = load.i64 %p
+  store %old, %tp
+  %again = load.i64 %tp
+  %new = add %again, %by
+  store %new, %p
+  ret
+}
+
+fn local inline sysv @clamp_twice(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %lo = const.i64 0
+  %hi = const.i64 11
+  %a = call @clamp(%x, %lo, %hi)
+  %b = call @clamp(%a, %lo, %hi)
+  ret %b
+}
+
+fn sysv @main() -> i32 {
+  slot %acc: size 8, align 8
+
+entry:
+  %p = stack_addr %acc
+  %zero = const.i64 0
+  store %zero, %p
+  %one = const.i64 1
+  %end = const.i64 100
+  br loop(%zero)
+
+loop(%i: i64):
+  %done = icmp.sgt %i, %end
+  cond_br %done, out, body
+
+body:
+  %lo = const.i64 10
+  %hi = const.i64 50
+  %c = call @clamp(%i, %lo, %hi)
+  call @bump(%p, %c)
+  %n = add %i, %one
+  br loop(%n)
+
+out:
+  %total = load.i64 %p
+  %seven = const.i64 7
+  %m5 = const.i64 -5
+  %r1 = call @clamp(%seven, %zero, %end)
+  %lo2 = const.i64 -9
+  %r2 = call @clamp(%m5, %lo2, %end)
+  %three = const.i64 3
+  call @clamp(%three, %zero, %end)
+  %r3 = call @clamp_twice(%three)
+  %big = const.i64 99
+  %r4 = call @clamp_twice(%big)
+  %f = global_addr @fmt
+  %pr = call @printf(%f, %total, %r1, %r2, %r3, %r4)
+  %z = const.i32 0
+  ret %z
+}
