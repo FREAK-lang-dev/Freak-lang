@@ -220,6 +220,26 @@ static void check_table_growth_slice(void) {
     }
 }
 
+static void check_write_byte_in_place(void) {
+    /* write_byte stores in place while there is room, then grows. */
+    freak_byte_buffer_handle buffer = freak_byte_buffer_with_capacity(2);
+    freak_byte_buffer_write_byte(buffer, 0x11);
+    freak_byte_buffer_write_byte(buffer, 0x22);
+    expect(freak_byte_buffer_capacity(buffer) == 2, "in-place writes keep capacity");
+    freak_byte_buffer_write_byte(buffer, 0x33);
+    expect(freak_byte_buffer_length(buffer) == 3, "write past capacity appends");
+    expect(freak_byte_buffer_capacity(buffer) > 2, "write past capacity grows");
+    expect(freak_byte_buffer_byte_at(buffer, 0) == 0x11, "first in-place byte");
+    expect(freak_byte_buffer_byte_at(buffer, 1) == 0x22, "second in-place byte");
+    expect(freak_byte_buffer_byte_at(buffer, 2) == 0x33, "grown byte");
+    /* A sticky status still blocks a write that would fit. */
+    freak_byte_buffer_write_byte(buffer, 300);
+    expect(freak_byte_buffer_status(buffer) == 2, "range status before room write");
+    freak_byte_buffer_write_byte(buffer, 0x44);
+    expect(freak_byte_buffer_length(buffer) == 3, "sticky status blocks room write");
+    freak_byte_buffer_release(buffer);
+}
+
 static int normal(void) {
     freak_byte_buffer_handle buffer = freak_byte_buffer_with_capacity(2);
     expect(buffer < 0, "ByteBuffer handle uses negative domain");
@@ -295,6 +315,7 @@ static int normal(void) {
     freak_byte_buffer_release(valid);
 
     check_table_growth_slice();
+    check_write_byte_in_place();
 
     puts("runtime-ok");
     return 0;
@@ -716,10 +737,10 @@ def main() -> int:
         assert executed.stdout.strip() == "runtime-ok", executed.stdout
         assert_stats(
             executed.stderr,
-            creations=87,
-            minimum_allocations=24,
-            minimum_growths=21,
-            minimum_copied_bytes=77,
+            creations=88,
+            minimum_allocations=25,
+            minimum_growths=22,
+            minimum_copied_bytes=80,
         )
 
         for case in (
