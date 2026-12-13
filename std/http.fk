@@ -465,6 +465,12 @@ task http_words_count_scalars() -> bool {
     give back char_to_word(233).length() == 1
 }
 
+-- Most bytes one socket_receive asks for. The runtime reserves the whole
+-- request up front, so a small step keeps a short reply from reserving
+-- http_max_response (8 MiB) at once; the buffer still grows to that cap.
+-- Any positive size is correct; it only trades reservations for calls.
+fixed pilot HTTP_RECEIVE_STEP_BYTES: int = 65536
+
 task http_send_bytes(host: word, port: int, req: word) -> int {
     pilot sock = tcp::socket_connect(host.repeated(1), port)
     if tcp::socket_status(sock) != 0 {
@@ -479,7 +485,7 @@ task http_send_bytes(host: word, port: int, req: word) -> int {
     pilot mut reading = true
     repeat until not reading or resp.length() >= http_max_response {
         pilot mut want = http_max_response - resp.length()
-        if want > 65536 { want = 65536 }
+        if want > HTTP_RECEIVE_STEP_BYTES { want = HTTP_RECEIVE_STEP_BYTES }
         if tcp::socket_receive(sock, resp, want) <= 0 { reading = false }
     }
     tcp::socket_close(sock)
