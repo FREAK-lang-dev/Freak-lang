@@ -1990,6 +1990,19 @@ task tc_expr_is_plain_scalar(id: word) -> bool {
     give back false
 }
 
+
+-- `receiver.push(value)` where the receiver is a list binding and the value
+-- is plain (tc_expr_is_plain_scalar): evaluating the value runs no user
+-- code, so the binding keeps the list alive for the whole push and no extra
+-- reference is needed around it (list push hot path).
+task tc_push_is_plain(receiver: word, value: word) -> bool {
+    pilot r = word_to_int(receiver)
+    if r < 0 { give back false }
+    if array_get(ast_expr_kinds, r) != EXPR_IDENT { give back false }
+    if not tc_is_list(tc_expr_type(r)) { give back false }
+    give back tc_expr_is_plain_scalar(value)
+}
+
 -- `receiver[index]` where the receiver is a list binding and the index is
 -- plain (tc_expr_is_plain_scalar): the binding keeps the list alive for the
 -- whole access, so no extra reference is needed around it.
