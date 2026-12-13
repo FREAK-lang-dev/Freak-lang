@@ -2558,6 +2558,24 @@ task v4_editor_skip_attributes(stream_id: int, token_id: int, stop: int) -> int 
     give back k
 }
 
+-- The `(` matching the `)` at close_token, scanning backward, or -1.
+task v4_editor_matching_open_paren(stream_id: int, close_token: int) -> int {
+    pilot depth = 0
+    pilot k = close_token
+    repeat until k < 0 {
+        if v4_lex_token_type(stream_id, k) != v4_tok_trivia {
+            pilot value = v4_lex_token_value(stream_id, k)
+            if value == ")" { depth += 1 }
+            if value == "(" {
+                depth -= 1
+                if depth == 0 { give back k }
+            }
+        }
+        k -= 1
+    }
+    give back 0 - 1
+}
+
 -- The `---` block documenting a declaration that starts at `start`, or "".
 -- On the declaration's line only attributes (`@deprecated task ...`),
 -- keywords and a launch scope may precede it, so a parameter never shows
@@ -2598,8 +2616,15 @@ task v4_editor_doc_comment_at(stream_id: int, start: int) -> word {
             }
             k -= 1
         } else {
-            -- An attribute line (`@name ...`) between docs and declaration.
-            pilot line_first = v4_editor_line_first_token(stream_id, k)
+            -- An attribute (`@name ...`, its arguments possibly spanning
+            -- lines) between docs and declaration: from a closing `)` jump
+            -- back to its `(` so the attribute's own line is checked.
+            pilot attr_token = k
+            if v4_lex_token_value(stream_id, k) == ")" {
+                attr_token = v4_editor_matching_open_paren(stream_id, k)
+                if attr_token < 0 { give back docs }
+            }
+            pilot line_first = v4_editor_line_first_token(stream_id, attr_token)
             if v4_lex_token_value(stream_id, line_first) != "@" { give back docs }
             k = line_first - 1
             newlines = 0
