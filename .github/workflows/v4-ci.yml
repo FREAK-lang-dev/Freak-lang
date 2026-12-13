@@ -48,7 +48,11 @@ jobs:
         run: python -B -u -m unittest discover -s tests/v4_differential -p "test_*.py" -v
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: Build current V3 CLI in isolation
         shell: bash
@@ -66,20 +70,21 @@ jobs:
             src/compiler/v3/emit_llvm.fk \
             src/compiler/v3/main.fk \
             > "$root/freakc_v3.fk"
+          clang -c freakc/runtime/freak_runtime.c -Ifreakc/runtime -w -O2 -o "$root/freak_runtime.o"
           clang -o "$root/freakc_seed" build/freakc_v3.fk.c \
-            freakc/runtime/freak_runtime.c -Ifreakc/runtime -w -O0 -lm
+            "$root/freak_runtime.o" -Ifreakc/runtime -w -O0 -fuse-ld=lld -lm
           "$root/freakc_seed" "$root/freakc_v3.fk" --c
           clang -o "$root/freakc_stage2" "$root/freakc_v3.fk.c" \
-            freakc/runtime/freak_runtime.c -Ifreakc/runtime -w -O0 -lm
+            "$root/freak_runtime.o" -Ifreakc/runtime -w -O0 -fuse-ld=lld -lm
           "$root/freakc_stage2" "$root/freakc_v3.fk" --c
           clang -o "$root/freakc_stage2" "$root/freakc_v3.fk.c" \
-            freakc/runtime/freak_runtime.c -Ifreakc/runtime -w -O0 -lm
+            "$root/freak_runtime.o" -Ifreakc/runtime -w -O0 -fuse-ld=lld -lm
           while IFS= read -r source; do
             cat "$source" >> "$root/freakc_cli.fk"
           done < packaging/cli-sources.manifest
           "$root/freakc_stage2" "$root/freakc_cli.fk" --c
           clang -o "$root/freak" "$root/freakc_cli.fk.c" \
-            freakc/runtime/freak_runtime.c -Ifreakc/runtime -w -O0 -lm
+            "$root/freak_runtime.o" -Ifreakc/runtime -w -O0 -fuse-ld=lld -lm
           echo "FREAK_DIFFERENTIAL_V3=$root/freak" >> "$GITHUB_ENV"
 
       - name: Generated V4 probe contract
@@ -189,7 +194,11 @@ jobs:
           node-version: "22"
 
       - name: Install Clang and wasm-ld
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v wasm-ld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: Native and wasm32 parity for every V4 example
         run: python -u tests/v4_wasm_parity.py
@@ -260,11 +269,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y clang lld gcc-x86-64-linux-gnu qemu-user
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 \
+              || ! command -v x86_64-linux-gnu-ld >/dev/null 2>&1 || ! command -v qemu-x86_64 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang lld gcc-x86-64-linux-gnu qemu-user
+          fi
           # Clang asks for a linker named after the exact --target triple.
           mkdir -p "$RUNNER_TEMP/cross-bin"
-          ln -s "$(command -v x86_64-linux-gnu-ld)" "$RUNNER_TEMP/cross-bin/x86_64-unknown-linux-gnu-ld"
+          ln -sf "$(command -v x86_64-linux-gnu-ld)" "$RUNNER_TEMP/cross-bin/x86_64-unknown-linux-gnu-ld"
           echo "$RUNNER_TEMP/cross-bin" >> "$GITHUB_PATH"
           # tests/v4_cli_route.py must then link and run this triple.
           echo "FREAK_V4_REQUIRED_CROSS_TARGETS=x86_64-unknown-linux-gnu" >> "$GITHUB_ENV"
@@ -325,7 +337,11 @@ jobs:
 
       - name: Install Clang (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: Install LLVM (Windows)
         if: runner.os == 'Windows'
@@ -354,7 +370,11 @@ jobs:
 
       - name: Install Clang (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: Install LLVM (Windows)
         if: runner.os == 'Windows'
@@ -378,7 +398,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang lld libzstd-dev
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 || ! dpkg -s libzstd-dev >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld libzstd-dev
+          fi
 
       - name: Read the LLVM trim version (part of the cache key)
         id: llvm-trim
@@ -468,7 +492,12 @@ jobs:
 
       - name: Install Clang and the sanitizer runtimes
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld libzstd-dev libclang-rt-18-dev
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 \
+              || ! dpkg -s libzstd-dev >/dev/null 2>&1 || ! dpkg -s libclang-rt-18-dev >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld libzstd-dev libclang-rt-18-dev
+          fi
 
       - name: Install Clang (Windows)
         if: runner.os == 'Windows'
@@ -530,195 +559,113 @@ jobs:
 
       - name: Install Clang (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: Install LLVM (Windows)
         if: runner.os == 'Windows'
         run: choco install llvm -y
 
-      - name: Target C integer oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_c_integer_oracle.py -v
+      - name: V4 runtime helper oracle unit tests (parallel)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tasks=$(cat <<'EOF'
+          [word-bounds-oracle] python -B -u -m unittest discover -s tests -p test_v4_word_bounds_codegen.py -v
+          [c-integer-oracle] python -B -u -m unittest discover -s tests -p test_v4_c_integer_oracle.py -v
+          [c-integer-runtime] python -B -u -m unittest discover -s tests -p test_v4_c_integer_runtime.py -v
+          [fs-read-bridge] python -B -u -m unittest discover -s tests -p test_v4_fs_read_bridge.py -v
+          [compiler-array] python -B -u -m unittest discover -s tests -p test_v4_compiler_array_runtime.py -v
+          [word-parse] python -B -u -m unittest discover -s tests -p test_v4_word_parse_runtime.py -v
+          [unicode-runtime] python -B -u -m unittest discover -s tests -p test_v4_unicode_runtime.py -v
+          [checked-numeric] python -B -u -m unittest discover -s tests -p test_v4_checked_numeric_codegen.py -v
+          [int-inline-bench] python -B -u -m unittest discover -s tests -p test_v4_int_inline_runtime_bench.py -v
+          [owned-word] python -B -u -m unittest discover -s tests -p test_v4_owned_word_codegen.py -v
+          [word-lower] python -B -u -m unittest discover -s tests -p test_v4_word_lower_codegen.py -v
+          [scalar-sum] python -B -u -m unittest discover -s tests -p test_v4_scalar_sum_codegen.py -v
+          [typed-os-entry] python -B -u -m unittest discover -s tests -p test_v4_typed_os_entry_codegen.py -v
+          [panic-abort] python -B -u -m unittest discover -s tests -p test_v4_panic_abort_codegen.py -v
+          [say-err] python -B -u -m unittest discover -s tests -p test_v4_say_err_codegen.py -v
+          [cold-init] python -B -u -m unittest discover -s tests -p test_v4_cold_init_admission.py -v
+          EOF
+          )
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            tasks+=$'\n'"[windows-suite-runner] python -B -u tests/test_windows_suite_runner.py"
+          fi
+          printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
 
-      - name: Target C integer layouts against four-target Clang IR
-        run: python -B -u tests/v4_c_integer_oracle.py --output "${{ runner.temp }}/c-integer-oracle"
+      - name: Pre-warm V4 compiler and runtime object caches
+        shell: bash
+        run: |
+          python -B -u - <<'PY'
+          import shutil, sys
+          sys.path.insert(0, "src/compiler/v4")
+          import build_v4
+          clang = shutil.which("clang") or "clang"
+          build_v4.bootstrap(clang, 0)
+          build_v4.bootstrap(clang, 2)
+          build_v4.native_runtime_objects(clang, opt=2)
+          PY
 
-      - name: Checked32 C helper oracle and failure-retention regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_c_integer_runtime.py -v
-
-      - name: Checked32 C helper native portability at O0, O2 and O3
-        run: python -B -u tests/v4_c_integer_runtime.py --plain --work "${{ runner.temp }}/checked32-runtime-plain"
-
-      - name: Filesystem read bridge exact oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_fs_read_bridge.py -v
-
-      - name: Filesystem read bridge native portability and ownership audits
-        run: python -B -u tests/v4_fs_read_bridge.py --plain --work "${{ runner.temp }}/fs-read-bridge-plain"
-
-      - name: Private compiler array exact oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_compiler_array_runtime.py -v
-
-      - name: Private compiler array native portability and ownership audits
-        run: python -B -u tests/v4_compiler_array_runtime.py --plain --work "${{ runner.temp }}/compiler-arrays-plain"
-
-      - name: Owned UTF-8 word runtime portability and ownership audits
-        run: python -B -u tests/v4_word_runtime.py --plain
-
-      - name: Checked word integer parser oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_word_parse_runtime.py -v
-
-      - name: Checked word integer parser portability and ownership audits
-        run: python -B -u tests/v4_word_parse_runtime.py --plain --work "${{ runner.temp }}/word-parse-plain"
-
-      - name: Unicode fatal-error oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_unicode_runtime.py -v
-
-      - name: Checked numeric helpers at O0, O2 and O3
-        run: python -B -u tests/v4_numeric_runtime.py
-
-      - name: Checked numeric native gate oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_checked_numeric_codegen.py -v
-
-      - name: Checked numeric native lowering at O0, O2 and O3
-        run: python -B -u tests/v4_checked_numeric_codegen.py --plain --snapshot-control --work "${{ runner.temp }}/numeric-codegen-plain" --json "${{ runner.temp }}/numeric-codegen-plain.json"
-
-      - name: Checked integer runtime benchmark oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_int_inline_runtime_bench.py -v
+      - name: V4 native runtime helper gates (parallel)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tasks=$(cat <<EOF
+          [word-bounds-plain] python -B -u tests/v4_word_bounds_codegen.py --plain --work "$RUNNER_TEMP/word-bounds-codegen-plain"
+          [owned-word-plain] python -B -u tests/v4_owned_word_codegen.py --plain
+          [word-lower-plain] python -B -u tests/v4_word_lower_codegen.py --plain --work "$RUNNER_TEMP/word-lower-codegen-plain" --report "$RUNNER_TEMP/word-lower-codegen-plain.json"
+          [numeric-codegen-plain] python -B -u tests/v4_checked_numeric_codegen.py --plain --snapshot-control --work "$RUNNER_TEMP/numeric-codegen-plain" --json "$RUNNER_TEMP/numeric-codegen-plain.json"
+          [scalar-sum-plain] python -B -u tests/v4_scalar_sum_codegen.py --plain --work "$RUNNER_TEMP/scalar-sum-codegen-plain" --report "$RUNNER_TEMP/scalar-sum-codegen-plain/report.json"
+          [typed-os-entry-plain] FREAK_TYPED_OS_ENTRY_ROOT_GRANT=typed-os-entry-native-gate-v1 python -B -u tests/v4_typed_os_entry_codegen.py --plain --work "$RUNNER_TEMP/typed-os-entry-codegen-plain"
+          [training-if-plain] python -B -u tests/v4_training_if_native.py --plain --work "$RUNNER_TEMP/training-if-native-plain"
+          [panic-abort-plain] python -B -u tests/v4_panic_abort_codegen.py --plain --work "$RUNNER_TEMP/panic-abort-codegen-plain" --report "$RUNNER_TEMP/panic-abort-codegen-plain/report.json"
+          [say-err-plain] python -B -u tests/v4_say_err_codegen.py --plain --work "$RUNNER_TEMP/say-err-codegen-plain"
+          [c-integer-oracle] python -B -u tests/v4_c_integer_oracle.py --output "$RUNNER_TEMP/c-integer-oracle"
+          [checked32-plain] python -B -u tests/v4_c_integer_runtime.py --plain --work "$RUNNER_TEMP/checked32-runtime-plain"
+          [fs-read-bridge-plain] python -B -u tests/v4_fs_read_bridge.py --plain --work "$RUNNER_TEMP/fs-read-bridge-plain"
+          [compiler-arrays-plain] python -B -u tests/v4_compiler_array_runtime.py --plain --work "$RUNNER_TEMP/compiler-arrays-plain"
+          [word-runtime-plain] python -B -u tests/v4_word_runtime.py --plain
+          [word-parse-plain] python -B -u tests/v4_word_parse_runtime.py --plain --work "$RUNNER_TEMP/word-parse-plain"
+          [numeric-runtime-plain] python -B -u tests/v4_numeric_runtime.py
+          [cold-init-admission] python -B -u tests/v4_cold_init_admission.py --output-dir "$RUNNER_TEMP/cold-init-admission"
+          [system-runtime-plain] python -B -u tests/v4_system_runtime.py --plain
+          EOF
+          )
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            tasks+=$'\n'$(cat <<EOF
+          [word-bounds-sanitized] python -B -u tests/v4_word_bounds_codegen.py --work "$RUNNER_TEMP/word-bounds-codegen-sanitized"
+          [owned-word-sanitized] python -B -u tests/v4_owned_word_codegen.py
+          [word-lower-sanitized] python -B -u tests/v4_word_lower_codegen.py --work "$RUNNER_TEMP/word-lower-codegen-sanitized" --report "$RUNNER_TEMP/word-lower-codegen-sanitized.json"
+          [numeric-codegen-sanitized] python -B -u tests/v4_checked_numeric_codegen.py --snapshot-control --work "$RUNNER_TEMP/numeric-codegen-sanitized" --json "$RUNNER_TEMP/numeric-codegen-sanitized.json"
+          [scalar-sum-sanitized] python -B -u tests/v4_scalar_sum_codegen.py --work "$RUNNER_TEMP/scalar-sum-codegen-sanitized" --report "$RUNNER_TEMP/scalar-sum-codegen-sanitized/report.json"
+          [typed-os-entry-sanitized] FREAK_TYPED_OS_ENTRY_ROOT_GRANT=typed-os-entry-native-gate-v1 python -B -u tests/v4_typed_os_entry_codegen.py --work "$RUNNER_TEMP/typed-os-entry-codegen-sanitized"
+          [training-if-sanitized] python -B -u tests/v4_training_if_native.py --work "$RUNNER_TEMP/training-if-native-sanitized"
+          [panic-abort-sanitized] python -B -u tests/v4_panic_abort_codegen.py --work "$RUNNER_TEMP/panic-abort-codegen-sanitized" --report "$RUNNER_TEMP/panic-abort-codegen-sanitized/report.json"
+          [say-err-sanitized] python -B -u tests/v4_say_err_codegen.py --work "$RUNNER_TEMP/say-err-codegen-sanitized"
+          [checked32-ubsan] python -B -u tests/v4_c_integer_runtime.py --work "$RUNNER_TEMP/checked32-runtime-ubsan"
+          [fs-read-bridge-sanitized] python -B -u tests/v4_fs_read_bridge.py --work "$RUNNER_TEMP/fs-read-bridge-sanitized"
+          [compiler-arrays-sanitized] python -B -u tests/v4_compiler_array_runtime.py --work "$RUNNER_TEMP/compiler-arrays-sanitized"
+          [word-runtime-sanitized] python -B -u tests/v4_word_runtime.py
+          [word-parse-sanitized] python -B -u tests/v4_word_parse_runtime.py --work "$RUNNER_TEMP/word-parse-sanitized"
+          [system-runtime-sanitized] python -B -u tests/v4_system_runtime.py
+          [numeric-runtime-ubsan] python -B -u tests/v4_numeric_runtime.py --optimization 2 --sanitize
+          [unicode-runtime-plain-and-sanitized] python -B -u tests/v4_unicode_runtime.py --plain --download --ucd-dir "$RUNNER_TEMP/freak-unicode-17" --report "$RUNNER_TEMP/unicode-lower-plain.json" && python -B -u tests/v4_unicode_runtime.py --download --ucd-dir "$RUNNER_TEMP/freak-unicode-17" --report "$RUNNER_TEMP/unicode-lower-sanitized.json"
+          EOF
+            )
+          else
+            tasks+=$'\n'$(cat <<EOF
+          [unicode-runtime-plain] python -B -u tests/v4_unicode_runtime.py --plain --download --ucd-dir "$RUNNER_TEMP/freak-unicode-17" --report "$RUNNER_TEMP/unicode-lower-plain.json"
+          EOF
+            )
+          fi
+          printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
 
       - name: Checked integer hot-loop native portability and measured helper control
         run: python -B -u tests/v4_int_inline_runtime_bench.py --plain --work "${{ runner.temp }}/int-inline-runtime-plain"
-
-      - name: Generated owned word programs with C and LLVM ownership audits
-        run: python -B -u -m unittest discover -s tests -p test_v4_owned_word_codegen.py -v
-
-      - name: Generated owned word native portability
-        run: python -B -u tests/v4_owned_word_codegen.py --plain
-
-      - name: Unicode lowercase generated-code oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_word_lower_codegen.py -v
-
-      - name: Unicode lowercase generated-code native portability
-        run: python -B -u tests/v4_word_lower_codegen.py --plain --work "${{ runner.temp }}/word-lower-codegen-plain" --report "${{ runner.temp }}/word-lower-codegen-plain.json"
-
-      - name: Word bounds generated-code oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_word_bounds_codegen.py -v
-
-      - name: Word bounds native portability, exact bounds and receiver lifetime
-        run: python -B -u tests/v4_word_bounds_codegen.py --plain --work "${{ runner.temp }}/word-bounds-codegen-plain"
-
-      - name: Closed scalar Sum generated-code oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_scalar_sum_codegen.py -v
-
-      - name: Closed scalar Sum native portability and ownership audits
-        run: python -B -u tests/v4_scalar_sum_codegen.py --plain --work "${{ runner.temp }}/scalar-sum-codegen-plain" --report "${{ runner.temp }}/scalar-sum-codegen-plain/report.json"
-
-      - name: Training caps and conditional chains native portability
-        run: python -B -u tests/v4_training_if_native.py --plain --work "${{ runner.temp }}/training-if-native-plain"
-
-      - name: Typed OS and entry generated-code oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_typed_os_entry_codegen.py -v
-
-      - name: Typed OS and entry native portability and ownership audits
-        env:
-          FREAK_TYPED_OS_ENTRY_ROOT_GRANT: typed-os-entry-native-gate-v1
-        run: python -B -u tests/v4_typed_os_entry_codegen.py --plain --work "${{ runner.temp }}/typed-os-entry-codegen-plain"
-
-      - name: Panic abort generated-code oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_panic_abort_codegen.py -v
-
-      - name: Panic abort generated-code native portability
-        run: python -B -u tests/v4_panic_abort_codegen.py --plain --work "${{ runner.temp }}/panic-abort-codegen-plain" --report "${{ runner.temp }}/panic-abort-codegen-plain/report.json"
-
-      - name: SayErr generated-code oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_say_err_codegen.py -v
-
-      - name: SayErr generated-code native portability
-        run: python -B -u tests/v4_say_err_codegen.py --plain --work "${{ runner.temp }}/say-err-codegen-plain"
-
-      - name: Cold admission fault-proof oracle regressions
-        run: python -B -u -m unittest discover -s tests -p test_v4_cold_init_admission.py -v
-
-      - name: Cold query and expansion singleton-fault recovery
-        run: python -B -u tests/v4_cold_init_admission.py --output-dir "${{ runner.temp }}/cold-init-admission"
-
-      - name: Owned process and checked filesystem runtime portability
-        run: python -B -u tests/v4_system_runtime.py --plain
-
-      - name: Unicode lowercase runtime portability
-        run: python -B -u tests/v4_unicode_runtime.py --plain --download --ucd-dir "${{ runner.temp }}/freak-unicode-17" --report "${{ runner.temp }}/unicode-lower-plain.json"
-
-      - name: Windows suite fresh-build and exit-status regressions
-        if: runner.os == 'Windows'
-        run: python -B -u tests/test_windows_suite_runner.py
-
-      - name: Checked32 C helper mandatory UndefinedBehaviorSanitizer gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_c_integer_runtime.py --work "${{ runner.temp }}/checked32-runtime-ubsan"
-
-      - name: Filesystem read bridge mandatory sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_fs_read_bridge.py --work "${{ runner.temp }}/fs-read-bridge-sanitized"
-
-      - name: Private compiler array mandatory sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_compiler_array_runtime.py --work "${{ runner.temp }}/compiler-arrays-sanitized"
-
-      - name: Owned word AddressSanitizer and UndefinedBehaviorSanitizer gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_word_runtime.py
-
-      - name: Checked word integer parser sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_word_parse_runtime.py --work "${{ runner.temp }}/word-parse-sanitized"
-
-      - name: Generated owned word AddressSanitizer and UndefinedBehaviorSanitizer gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_owned_word_codegen.py
-
-      - name: Unicode lowercase generated-code sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_word_lower_codegen.py --work "${{ runner.temp }}/word-lower-codegen-sanitized" --report "${{ runner.temp }}/word-lower-codegen-sanitized.json"
-
-      - name: Word bounds mandatory sanitizer, ownership and receiver lifetime gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_word_bounds_codegen.py --work "${{ runner.temp }}/word-bounds-codegen-sanitized"
-
-      - name: Closed scalar Sum mandatory sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_scalar_sum_codegen.py --work "${{ runner.temp }}/scalar-sum-codegen-sanitized" --report "${{ runner.temp }}/scalar-sum-codegen-sanitized/report.json"
-
-      - name: Training caps and conditional chains mandatory sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_training_if_native.py --work "${{ runner.temp }}/training-if-native-sanitized"
-
-      - name: Typed OS and entry mandatory sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        env:
-          FREAK_TYPED_OS_ENTRY_ROOT_GRANT: typed-os-entry-native-gate-v1
-        run: python -B -u tests/v4_typed_os_entry_codegen.py --work "${{ runner.temp }}/typed-os-entry-codegen-sanitized"
-
-      - name: Panic abort generated-code sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_panic_abort_codegen.py --work "${{ runner.temp }}/panic-abort-codegen-sanitized" --report "${{ runner.temp }}/panic-abort-codegen-sanitized/report.json"
-
-      - name: SayErr generated-code sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_say_err_codegen.py --work "${{ runner.temp }}/say-err-codegen-sanitized"
-
-      - name: Owned process and filesystem sanitizer gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_system_runtime.py
-
-      - name: Unicode lowercase sanitizer gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_unicode_runtime.py --download --ucd-dir "${{ runner.temp }}/freak-unicode-17" --report "${{ runner.temp }}/unicode-lower-sanitized.json"
-
-      - name: Checked numeric UndefinedBehaviorSanitizer gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_numeric_runtime.py --optimization 2 --sanitize
-
-      - name: Checked numeric generated-code sanitizer and ownership gate
-        if: runner.os == 'Linux'
-        run: python -B -u tests/v4_checked_numeric_codegen.py --snapshot-control --work "${{ runner.temp }}/numeric-codegen-sanitized" --json "${{ runner.temp }}/numeric-codegen-sanitized.json"
 
       - name: Checked integer hot-loop mandatory sanitizer and ownership gate
         if: runner.os == 'Linux'
@@ -865,7 +812,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 || ! command -v llvm-as >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm
+          fi
 
       - name: Benchmark failure and instrumentation regressions
         run: python -B -u -m unittest discover -s tests -p test_v4_scale_bench.py -v
@@ -901,7 +852,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       # Stage 0 (the Python-built V4) needs about 6 GB; stage 2 about 2 GB.
       - name: Self-host to a fixed point, then run the V4 build checks on stage 1
@@ -924,7 +879,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: V4 executable smoke shard
         run: >
@@ -947,7 +906,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: V4 unit snapshot runtime smoke
         run: python -u src/compiler/v4/tools/check_v4.py --smoke unit_snapshot_smoke
@@ -965,7 +928,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: V4 unit snapshot diff runtime smoke
         run: python -u src/compiler/v4/tools/check_v4.py --smoke unit_snapshot_diff_smoke
@@ -983,7 +950,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
 
       - name: V4 unit snapshot const runtime smoke
         run: python -u src/compiler/v4/tools/check_v4.py --smoke unit_snapshot_const_smoke

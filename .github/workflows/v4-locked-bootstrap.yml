@@ -46,13 +46,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
           # The arm64 Linux cross toolchain and qemu let tests/v4_cli_route.py
           # link `freak build --v4 --target=aarch64-unknown-linux-gnu` and run it.
-          sudo apt-get install -y clang lld gcc-aarch64-linux-gnu qemu-user
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 \
+              || ! command -v aarch64-linux-gnu-ld >/dev/null 2>&1 || ! command -v qemu-aarch64 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang lld gcc-aarch64-linux-gnu qemu-user
+          fi
           # Clang asks for a linker named after the exact --target triple.
           mkdir -p "$RUNNER_TEMP/cross-bin"
-          ln -s "$(command -v aarch64-linux-gnu-ld)" "$RUNNER_TEMP/cross-bin/aarch64-unknown-linux-gnu-ld"
+          ln -sf "$(command -v aarch64-linux-gnu-ld)" "$RUNNER_TEMP/cross-bin/aarch64-unknown-linux-gnu-ld"
           echo "$RUNNER_TEMP/cross-bin" >> "$GITHUB_PATH"
           # tests/v4_cli_route.py must then link and run this triple.
           echo "FREAK_V4_REQUIRED_CROSS_TARGETS=aarch64-unknown-linux-gnu" >> "$GITHUB_ENV"
@@ -77,74 +80,50 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $triple -notmatch '^x86_64-.*windows-gnu$') {
             throw "Locked V4 bootstrap requires the GNU Windows host profile: $triple"
           }
-      - name: Checked source runtime platform and fault regressions
-        run: >
-          python -B -u tests/v4_bootstrap_runtime_ci.py
-          --clang "${{ env.FREAK_V4_CI_CLANG }}"
-          --report "${{ runner.temp }}/freak-v4-runtime-ci.json"
-      - name: Verify POSIX failed launch diagnostics (Linux)
-        if: runner.os == 'Linux'
-        run: >
-          python -B -u tests/v3_v35_process_launch_diagnostic_native.py
-          --clang "${{ env.FREAK_V4_CI_CLANG }}" --sanitize
-          --report "${{ runner.temp }}/freak-v4-posix-launch-diagnostic.json"
-      - name: Verify POSIX failed launch diagnostics (macOS)
-        if: runner.os == 'macOS'
-        run: >
-          python -B -u tests/v3_v35_process_launch_diagnostic_native.py
-          --clang "${{ env.FREAK_V4_CI_CLANG }}"
-          --report "${{ runner.temp }}/freak-v4-posix-launch-diagnostic.json"
-      - name: Verify ticket word ownership (Linux)
-        if: runner.os == 'Linux'
-        run: >
-          python -B -u tests/v3_v35_ticket_word_ownership_native.py
-          --clang "${{ env.FREAK_V4_CI_CLANG }}" --sanitize
-          --report "${{ runner.temp }}/freak-v4-ticket-word-ownership.json"
-      - name: Verify ticket word ownership (macOS and Windows)
-        if: runner.os != 'Linux'
-        run: >
-          python -B -u tests/v3_v35_ticket_word_ownership_native.py
-          --clang "${{ env.FREAK_V4_CI_CLANG }}"
-          --report "${{ runner.temp }}/freak-v4-ticket-word-ownership.json"
-      - name: Verify Windows owned-temp failure controls (Linux)
-        if: runner.os == 'Linux'
-        run: >
-          python -B -u tests/v3_v35_windows_temp_owner.py
-          --clang "${{ env.FREAK_V4_CI_CLANG }}" --sanitize
-          --evidence "${{ runner.temp }}/freak-v4-windows-temp-owner.json"
-      - name: Observe native Windows bootstrap directory operations
-        if: runner.os == 'Windows'
-        run: >
-          python -B -u tests/v4_bootstrap_fs_probe.py
-          --clang "${{ env.FREAK_V4_CI_CLANG }}"
-          --windows-handle-diagnostics
-          --windows-no-privilege-lookup
-          --work "${{ runner.temp }}/freak-v4-bootstrap-fs-probe-work"
-          --report "${{ runner.temp }}/freak-v4-bootstrap-fs-probe.json"
+      - name: Pre-bootstrap runtime, launch diagnostic, ownership and filesystem checks (parallel)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tasks=$(cat <<EOF
+          [runtime-ci] python -B -u tests/v4_bootstrap_runtime_ci.py --clang "$FREAK_V4_CI_CLANG" --report "$RUNNER_TEMP/freak-v4-runtime-ci.json"
+          EOF
+          )
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            tasks+=$'\n'$(cat <<EOF
+          [posix-launch-diag] python -B -u tests/v3_v35_process_launch_diagnostic_native.py --clang "$FREAK_V4_CI_CLANG" --sanitize --report "$RUNNER_TEMP/freak-v4-posix-launch-diagnostic.json"
+          [ticket-word-ownership] python -B -u tests/v3_v35_ticket_word_ownership_native.py --clang "$FREAK_V4_CI_CLANG" --sanitize --report "$RUNNER_TEMP/freak-v4-ticket-word-ownership.json"
+          [windows-temp-owner] python -B -u tests/v3_v35_windows_temp_owner.py --clang "$FREAK_V4_CI_CLANG" --sanitize --evidence "$RUNNER_TEMP/freak-v4-windows-temp-owner.json"
+          EOF
+            )
+          elif [[ "$RUNNER_OS" == "macOS" ]]; then
+            tasks+=$'\n'$(cat <<EOF
+          [posix-launch-diag] python -B -u tests/v3_v35_process_launch_diagnostic_native.py --clang "$FREAK_V4_CI_CLANG" --report "$RUNNER_TEMP/freak-v4-posix-launch-diagnostic.json"
+          [ticket-word-ownership] python -B -u tests/v3_v35_ticket_word_ownership_native.py --clang "$FREAK_V4_CI_CLANG" --report "$RUNNER_TEMP/freak-v4-ticket-word-ownership.json"
+          EOF
+            )
+          else
+            tasks+=$'\n'$(cat <<EOF
+          [ticket-word-ownership] python -B -u tests/v3_v35_ticket_word_ownership_native.py --clang "$FREAK_V4_CI_CLANG" --report "$RUNNER_TEMP/freak-v4-ticket-word-ownership.json"
+          [bootstrap-fs-probe] python -B -u tests/v4_bootstrap_fs_probe.py --clang "$FREAK_V4_CI_CLANG" --windows-handle-diagnostics --windows-no-privilege-lookup --work "$RUNNER_TEMP/freak-v4-bootstrap-fs-probe-work" --report "$RUNNER_TEMP/freak-v4-bootstrap-fs-probe.json"
+          [windows-fs-barriers] python -B -u tests/v3_v35_windows_fs.py --clang "$FREAK_V4_CI_CLANG" --optimization 0 --optimization 2 --optimization 3 --report "$RUNNER_TEMP/freak-v4-windows-fs.json"
+          EOF
+            )
+          fi
+          printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
       - name: Reconstruct CLI and verify installed public locked bootstrap
         run: >
           python -B -u tests/v3_v4_bootstrap_ci.py
           --clang "${{ env.FREAK_V4_CI_CLANG }}"
           --output "${{ runner.temp }}/freak-v4-locked-bootstrap"
-      - name: Verify native Windows checked filesystem barriers
-        if: runner.os == 'Windows'
-        run: >
-          python -B -u tests/v3_v35_windows_fs.py
-          --clang "${{ env.FREAK_V4_CI_CLANG }}"
-          --optimization 0 --optimization 2 --optimization 3
-          --report "${{ runner.temp }}/freak-v4-windows-fs.json"
-      - name: Verify native project-directory admission
+      - name: Prepare project-directory admission payload
         shell: bash
         env:
           FREAK_PROJECT_WORK: ${{ runner.temp }}/freak-v4-project-admission
-          FREAK_PROJECT_STAGE2: ${{ runner.temp }}/freak-v4-locked-bootstrap/reconstruction/freakc_stage2
         run: |
           python -B -u - <<'PY'
           import os
           from pathlib import Path
           import shutil
-          import subprocess
-          import sys
           work = Path(os.environ['FREAK_PROJECT_WORK'])
           payload = work / 'payload'
           payload.mkdir(parents=True, exist_ok=False)
@@ -165,28 +144,30 @@ jobs:
               ('freakc/runtime/runtime2freak/admit.py', 'runtime/runtime2freak/admit.py'),
               ('freakc/runtime/runtime2freak/runtime_library.py', 'runtime/runtime2freak/runtime_library.py'),
           }
-          compiler = os.environ['FREAK_PROJECT_STAGE2'] + ('.exe' if os.name == 'nt' else '')
-          clang = shutil.which(os.environ['FREAK_V4_CI_CLANG']) or os.environ['FREAK_V4_CI_CLANG']
-          subprocess.run([sys.executable, '-B', '-u', 'tests/v3_v35_project_admission.py',
-                          '--compiler', compiler, '--clang', clang,
-                          '--payload-home', str(payload), '--probe-root', str(work / 'probes')], check=True)
           PY
-      - name: Verify native word-call ownership and copied bytes (Linux)
-        if: runner.os == 'Linux'
-        run: >
-          python -B -u tests/v3_v4_word_call_borrowing.py
-          --compiler "${{ runner.temp }}/freak-v4-locked-bootstrap/reconstruction/freakc_stage2"
-          --clang "${{ env.FREAK_V4_CI_CLANG }}"
-          --sanitize --optimization O2
-          --report "${{ runner.temp }}/freak-v4-word-call-ownership.json"
-      - name: Verify bounded C emission and write failures (Linux)
-        if: runner.os == 'Linux'
-        run: >
-          python -B -u tests/v3_v35_c_emit_batch.py
-          --compiler "${{ runner.temp }}/freak-v4-locked-bootstrap/reconstruction/freakc_stage2"
-          --clang "${{ env.FREAK_V4_CI_CLANG }}"
-          --optimization O2 --sanitize
-          --output "${{ runner.temp }}/freak-v4-c-emission"
+      - name: Post-bootstrap admission, word-call ownership and C emission checks (parallel)
+        shell: bash
+        env:
+          FREAK_PROJECT_WORK: ${{ runner.temp }}/freak-v4-project-admission
+          FREAK_PROJECT_STAGE2: ${{ runner.temp }}/freak-v4-locked-bootstrap/reconstruction/freakc_stage2
+        run: |
+          set -euo pipefail
+          EXT=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
+          STAGE2="${FREAK_PROJECT_STAGE2}${EXT}"
+          CLANG_PATH="$(command -v "$FREAK_V4_CI_CLANG" || printf '%s' "$FREAK_V4_CI_CLANG")"
+          tasks=$(cat <<EOF
+          [project-admission] python -B -u tests/v3_v35_project_admission.py --compiler "$STAGE2" --clang "$CLANG_PATH" --payload-home "$FREAK_PROJECT_WORK/payload" --probe-root "$FREAK_PROJECT_WORK/probes"
+          EOF
+          )
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            tasks+=$'\n'$(cat <<EOF
+          [word-call-borrowing] python -B -u tests/v3_v4_word_call_borrowing.py --compiler "$STAGE2" --clang "$FREAK_V4_CI_CLANG" --sanitize --optimization O2 --report "$RUNNER_TEMP/freak-v4-word-call-ownership.json"
+          [c-emit-batch] python -B -u tests/v3_v35_c_emit_batch.py --compiler "$STAGE2" --clang "$FREAK_V4_CI_CLANG" --optimization O2 --sanitize --output "$RUNNER_TEMP/freak-v4-c-emission"
+          EOF
+            )
+          fi
+          printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
       - uses: actions/upload-artifact@v4
         if: always()
         with:
