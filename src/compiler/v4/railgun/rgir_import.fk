@@ -42,6 +42,10 @@ pilot ii_lists = 0
 pilot ii_count = 0
 pilot ii_slot_count = 0
 pilot ii_dead: bool = false
+-- True while the entry block is imported: an alloca anywhere else may run
+-- more than once and needs a fresh allocation each time, which a fixed
+-- stack slot can't give.
+pilot ii_in_entry: bool = false
 pilot ii_cur = ""
 pilot ii_labels = 0
 pilot ii_phis = 0
@@ -563,6 +567,10 @@ task ii_insertvalue(res: word) -> void {
 }
 
 task ii_alloca(res: word) -> void {
+    if not ii_in_entry {
+        ii_fail("alloca outside the entry block is not supported yet (it may run more than once)")
+        give back
+    }
     rg_skip_attrs()
     pilot ty = rg_parse_type()
     pilot al = rg_align(ty)
@@ -1318,6 +1326,7 @@ task ii_function(start: int) -> int {
         b = rg_iget(post, r)
         ii_cur = rg_wget(names, b)
         ii_dead = false
+        ii_in_entry = b == 0
         pilot head = "b" + word_from_int(b)
         pilot bparams = ""
         if b == 0 {
@@ -1617,7 +1626,16 @@ task ii_module() -> void {
         pilot text = rg_line_text(i)
         if text.starts_with("declare ") {
             ii_header(text)
-            if not ii_h_name.starts_with("llvm.") and not rg_failed { array_push(ii_out, ii_declare()) }
+            if not ii_h_name.starts_with("llvm.") and not rg_failed {
+                -- Inside the module an aggregate return becomes a hidden
+                -- output pointer on both sides; a separately compiled
+                -- callee still returns it in registers.
+                if rg_is_agg(ii_h_ret) {
+                    ii_fail("external @" + ii_h_name + " returns an aggregate (register returns across the ABI boundary are not supported yet)")
+                } else {
+                    array_push(ii_out, ii_declare())
+                }
+            }
         }
         i += 1
     }
