@@ -145,6 +145,31 @@ task pull(hook: Hook) -> int {
     give back hook.fire()
 }
 
+--- A left box.
+shape a::Box {
+    --- The left value.
+    value: int
+}
+
+--- A right box.
+shape b::Box {
+    --- The right value.
+    value: word
+}
+
+--- A latch.
+shape Latch {
+    --- The latch count.
+    value: int
+}
+
+impl Latch {
+    --- Reads the latch aloud.
+    task value(self) -> word {
+        give back "latched"
+    }
+}
+
 task stow<'a>(lend 'a pilot: Pilot) -> int {
     pilot kept = Crate<lend 'a Pilot> { cargo: lend pilot }
     give back 0
@@ -171,6 +196,13 @@ task main() -> int {
         say p
     }
     pilot read_dial = |gauge: Dial| { say gauge.max }
+    pilot reset_dial = |gauge: Gauge| {
+        pilot gauge = Dial { max: "top" }
+        say gauge.max
+    }
+    pilot right = b::Box { value: "b" }
+    pilot latch = Latch { value: 1 }
+    say latch.value()
     give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead() + box.cargo + gauge.max
 }
 """
@@ -435,6 +467,15 @@ def run(server: Path) -> None:
     value = hover_text(".max }", 0)
     check("The dial's top mark." in value and "```freak\nword\n```" in value,
           "a typed closure parameter shadows an outer local for field hover", value)
+    value = hover_text("max\n    }", 0)
+    check("The upper bound." not in value,
+          "a closure-local rebinding hides the parameter's field docs", value)
+    value = hover_text("value: \"b\"", 0)
+    check("ShapeField" in value and "The right value." in value and "```freak\nword\n```" in value,
+          "a key in a qualified shape literal resolves the qualified shape", value)
+    value = hover_text("value()", 0)
+    check("ShapeField" not in value and "The latch count." not in value,
+          "a method call is not taken for a same-named data field", value)
     value = hover_text(".fire()", 0)
     check("ShapeField" in value and "Fires the hook." in value, "hover on an invoked callable field shows its docs", value)
 
