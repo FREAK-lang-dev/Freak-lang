@@ -1014,6 +1014,10 @@ task ii_instruction(text: word) -> void {
     pilot op_class = rg_iget(rg_kw_op, op)
     if op == k_call {
         ii_call(res)
+    } else if (op == k_load or op == k_store) and rg_wget(rg_tk_text, rg_pos) == "volatile" {
+        -- rgir has no volatile access yet, and CONDENSER may drop an
+        -- unused load: refuse rather than lose an observable access.
+        ii_fail("volatile memory access is not supported yet: " + text)
     } else if op == k_load {
         ii_load(res)
     } else if op == k_store {
@@ -1431,10 +1435,11 @@ task ii_halves_items(lo: int, hi: int) -> word {
     give back ii_le_items(lo, 4) + ", " + ii_le_items(hi, 4)
 }
 
-task ii_items_join(a: word, b: word) -> word {
-    if a == "" { give back b }
-    if b == "" { give back a }
-    give back a + ", " + b
+-- Append item text to the parts list, comma-separated.
+task ii_item_add(parts: int, item: word) -> void {
+    if item == "" { give back }
+    if array_len(parts) > 0 { array_push(parts, ", ") }
+    array_push(parts, item)
 }
 
 -- One LLVM global as an rgir global line: RAILGUN's own data emission
@@ -1457,7 +1462,8 @@ task ii_global(text: word) -> void {
     pilot bss = false
     pilot local = true
     pilot align = 1
-    pilot items = ""
+    -- Items as parts, joined once at the end (no quadratic concatenation).
+    pilot items = array_new()
     pilot size = 0
     pilot i = 0
     repeat until i >= array_len(lines) or rg_failed {
@@ -1484,30 +1490,30 @@ task ii_global(text: word) -> void {
                 pilot e = a
                 repeat until e >= rest.bytes() or rest.byte_at(e) == 44 { e += 1 }
                 pilot v = word_to_int(ii_trim(rest.slice(a, e)))
-                items = ii_items_join(items, ii_le_items(v, 1))
+                ii_item_add(items, ii_le_items(v, 1))
                 size += 1
                 a = e + 1
             }
         } else if l.starts_with(".zero ") {
             pilot n = word_to_int(l.slice(6, l.bytes()))
-            items = ii_items_join(items, "zero " + word_from_int(n))
+            ii_item_add(items, "zero " + word_from_int(n))
             size += n
         } else if l.starts_with(".short ") or l.starts_with(".long ") {
             pilot sp = 0
             repeat until l.byte_at(sp) == 32 { sp += 1 }
             pilot width = 2
             if l.starts_with(".long ") { width = 4 }
-            items = ii_items_join(items, ii_le_items(rg_mz_dec(ii_trim(l.slice(sp + 1, l.bytes()))), width))
+            ii_item_add(items, ii_le_items(rg_mz_dec(ii_trim(l.slice(sp + 1, l.bytes()))), width))
             size += width
         } else if l.starts_with(".quad ") {
             pilot arg = ii_trim(l.slice(6, l.bytes()))
             pilot b0 = arg.byte_at(0)
             if arg.starts_with("0x") or arg.starts_with("0X") {
                 rg_mz_hex(arg)
-                items = ii_items_join(items, ii_halves_items(rg_mz_lo, rg_mz_hi))
+                ii_item_add(items, ii_halves_items(rg_mz_lo, rg_mz_hi))
             } else if (b0 >= 48 and b0 <= 57) or b0 == 45 {
                 pilot v = rg_mz_dec(arg)
-                items = ii_items_join(items, ii_le_items(v, 8))
+                ii_item_add(items, ii_le_items(v, 8))
             } else {
                 -- sym or sym + N (the symbol as RAILGUN spells it).
                 pilot sym = arg
@@ -1521,7 +1527,7 @@ task ii_global(text: word) -> void {
                 if sym.starts_with("\"") { sym = sym.slice(1, sym.bytes() - 1) }
                 pilot item = "ptr " + ri_sym_text(sym)
                 if addend != "" and addend != "0" { item = item + " + " + addend }
-                items = ii_items_join(items, item)
+                ii_item_add(items, item)
             }
             size += 8
         } else if l.starts_with(".double ") or l.starts_with(".float ") {
@@ -1530,10 +1536,10 @@ task ii_global(text: word) -> void {
             if double { lit = ii_trim(l.slice(8, l.bytes())) }
             rg_mz_float_bits(lit, double)
             if double {
-                items = ii_items_join(items, ii_halves_items(rg_mz_lo, rg_mz_hi))
+                ii_item_add(items, ii_halves_items(rg_mz_lo, rg_mz_hi))
                 size += 8
             } else {
-                items = ii_items_join(items, ii_le_items(rg_mz_lo, 4))
+                ii_item_add(items, ii_le_items(rg_mz_lo, 4))
                 size += 4
             }
         } else {
@@ -1548,8 +1554,9 @@ task ii_global(text: word) -> void {
     if bss {
         out = out + " = zero " + word_from_int(size)
     } else {
-        out = out + " = [" + items + "]"
+        out = out + " = [" + word_join(items) + "]"
     }
+    array_release(items)
     array_push(ii_out, out)
 }
 
@@ -1567,6 +1574,13 @@ task ii_trim(text: word) -> word {
 task ii_module() -> void {
     ii_init()
     rg_scan_module()
+    -- The importer writes sysv signatures and SLAMFIRE lowers System V
+    -- only so far: a Win64 module (its triple anywhere in the header) is
+    -- refused rather than given the wrong calling convention.
+    if rg_win64 {
+        ii_fail("SLAMFIRE has no Win64 lowering yet (the module's target triple names Windows)")
+        give back
+    }
     array_push(ii_out, "module \"import\"")
     pilot n = array_len(rg_lines)
     -- Symbols and signatures first: any line may name any symbol.
