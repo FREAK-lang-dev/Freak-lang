@@ -38,6 +38,10 @@ description = "A tiny greeting library for FREAK."
   optional but recommended — `hangar publish` surfaces them.
 - `[dependencies]` starts empty. Each entry maps a package name to a Git
   source plus a version constraint (section 3).
+- `[native]` (optional) lists the native C libraries your `extern [C]`
+  blocks bind, each with its mode: `sqlite3 = "link"` or `greet = "load"`.
+  A dependency's extern block whose library isn't listed here fails to
+  build. See [native-ffi.md](native-ffi.md#in-a-hangar-project).
 - Consumers of your package get your source tree vendored under their
   `hangar_modules/<your-name>/`. Keep the root tidy: source files at the top
   level (or `src/`), one entry-point `<name>.fk` matching the package name.
