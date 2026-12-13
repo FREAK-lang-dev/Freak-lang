@@ -21741,7 +21741,7 @@ def check_v4_native_std_http() -> None:
     for source, output, extra in ((V4_ROOT / "examples" / "std_http_native.fk", example, []),
                                   (fixture_source, fixture, ["--bootstrap-root"])):
         output.unlink(missing_ok=True)
-        built = run_with_heartbeat([sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output), *extra],
+        built = run_with_heartbeat([sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output), *extra],
                                    label=f"V4 build command: {source.name}", timeout_seconds=180, memory_limit_mb=512)
         if built.returncode != 0 or not output.exists():
             raise RuntimeError(f"V4 rejected the std::http program {source.name}:\n{built.stdout}{built.stderr}")
