@@ -126,15 +126,39 @@ A block whose condition doesn't match the build target (including
 
 A project's own entry and modules may declare extern blocks, so an app built
 inside a project (`freak build src/main.fk` next to `hangar.toml`) can call C.
-A package used as a dependency may not: the build refuses its extern blocks
-with "extern declarations are unsupported in package modules", because two
-packages could bind the same C symbol. Wrap C calls in the app and pass plain
-FREAK values to your packages.
+
+A package used as a dependency may declare extern blocks too, once its
+`hangar.toml` names every native library they bind in a `[native]` table,
+with the same mode as the blocks:
+
+```toml
+[native]
+sqlite3 = "link"   # extern [C, link="sqlite3"] { ... }
+greet = "load"     # extern [C, load="greet"] { ... }
+```
+
+The build refuses a package extern block whose library is missing from
+`[native]` or declared with the other mode, so a package's manifest always
+shows which native libraries it uses. A library project's own `freak test`
+follows the same rule, so you see the error before you publish.
+`extern [C]` blocks with neither `link=` nor `load=` bind the C library every
+program already links and need no entry.
+
+Rules for packages:
+
+- Libraries are named, never vendored: `link="native/libfoo.a"` and other
+  paths or file names are refused. The library comes from the system (or
+  from `--lib-dir=` / the app's source folder, like any `link=` library).
+- Only typed `extern [C, ...]` blocks; the bootstrap `extern task` form is
+  refused.
+- Extern members stay private to the package: export a FREAK task that
+  wraps the call. Each package's members get their own names, so two
+  packages (and the app) can bind the same C symbol without clashing.
 
 ## Not yet (V4)
 
 Variadic functions (`printf`), callbacks into FREAK, `@layout(C)` shapes
 passed by value, calling conventions other than the platform C one,
-`trust me` gating of pointer helpers, checked narrowing of out-of-range
-integers, and extern declarations inside Hangar dependencies all arrive
-with the V4 compiler.
+`trust me` gating of pointer helpers, and checked narrowing of out-of-range
+integers arrive with the V4 compiler. Vendored library files inside Hangar
+packages are not supported yet.
