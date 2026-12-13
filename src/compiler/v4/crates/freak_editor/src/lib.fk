@@ -2671,6 +2671,22 @@ task v4_editor_field_owner_type_at_token(hir_id: int, hir_item: int, ty_id: int,
                 if before_owner >= 0 { before_value = v4_lex_token_syntax_value(stream_id, before_owner) }
                 if before_value == "->" { give back "" }
                 if before_value == "shape" { give back owner_name }
+                -- `Box { value: 1 }` infers its arguments: use the literal's
+                -- MIR type when one starts here, else the written name.
+                if generic_args == "" and body_id >= 0 {
+                    pilot literal_start = v4_span_start(v4_lex_token_span(stream_id, path_start))
+                    pilot rvalue_count = v4_mir_body_rvalue_count(mir_id, body_id)
+                    pilot r = 0
+                    repeat until r >= rvalue_count {
+                        -- MIR spans keep leading trivia; match the first real token.
+                        pilot literal_span = v4_mir_rvalue_span(mir_id, body_id, r)
+                        if literal_start >= v4_span_start(literal_span) and literal_start < v4_span_end(literal_span) and v4_editor_first_nontrivia_token_in_span(stream_id, literal_span) == path_start {
+                            pilot literal_ty = v4_mir_rvalue_ty(mir_id, body_id, r)
+                            if literal_ty.starts_with(owner_name + "<") { give back literal_ty }
+                        }
+                        r += 1
+                    }
+                }
                 give back owner_name + generic_args
             }
             depth -= 1
