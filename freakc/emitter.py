@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, fields, is_dataclass
-from typing import Dict, List, Optional, Set
+from functools import lru_cache
+from pathlib import Path
+from typing import Dict, FrozenSet, List, Optional, Set
 
 from .parser import (
     Annotation,
@@ -168,6 +170,16 @@ class BaseEmitState:
     uses_ui: bool
 
 
+@lru_cache(maxsize=1)
+def _runtime_header_freak_funcs() -> FrozenSet[str]:
+    """Return unprefixed `freak_<name>` callable identifiers declared in freak_runtime.h."""
+    header = Path(__file__).resolve().parent / "runtime" / "freak_runtime.h"
+    if not header.is_file():
+        return frozenset()
+    text = header.read_text(encoding="utf-8", errors="ignore")
+    return frozenset(re.findall(r"\bfreak_([A-Za-z0-9_]+)\s*\(", text))
+
+
 @dataclass(frozen=True)
 class BaseEmitResult:
     """Header, implementation TU, and reusable emitter state for a base program."""
@@ -230,6 +242,8 @@ class CEmitter:
         self._uses_ui: bool = False  # tracks if use std::ui is present
         self._in_main: bool = False  # True when emitting inside freak_main
         self._export_tasks: bool = False  # True when emitting a linkable base TU
+        self._checking_base_calls: bool = False  # True while validating emit_base calls
+        self._base_unresolved_calls: Set[str] = set()
 
     def emit(self, program: Program) -> str:
         """Emit a complete C translation unit for ``program``."""
@@ -250,6 +264,8 @@ class CEmitter:
         self._includes = set()
         self._uses_ui = False
         self._export_tasks = False
+        self._checking_base_calls = False
+        self._base_unresolved_calls = set()
 
         # Pre-register built-in function return types
         self.func_sigs["parse_num"] = "double"
@@ -445,6 +461,8 @@ class CEmitter:
         self._includes = set()
         self._uses_ui = False
         self._export_tasks = True
+        self._checking_base_calls = True
+        self._base_unresolved_calls = set()
 
         self.func_sigs["parse_num"] = "double"
         self.func_sigs["format_num"] = "freak_word"
@@ -533,6 +551,10 @@ class CEmitter:
             extern_global_decls.append(f"extern {c_type} {name};")
             global_inits.append(f"    {name} = {init};")
 
+        self._checking_base_calls = False
+        if self._base_unresolved_calls:
+            return None
+
         header_lines: List[str] = [
             "#ifndef FREAK_INCREMENTAL_BASE_H",
             "#define FREAK_INCREMENTAL_BASE_H",
@@ -553,7 +575,7 @@ class CEmitter:
             header_lines.append("/* --- Forward declarations --- */")
             header_lines.extend(self._forward_decls)
             header_lines.append("")
-        header_lines.append("void freak_base_init_globals(void);")
+        header_lines.append("void __freak_base_init_globals(void);")
         header_lines.append("#endif")
         header_lines.append("")
 
@@ -583,7 +605,7 @@ class CEmitter:
             impl_lines.append("/* --- Function definitions --- */")
             impl_lines.extend(self._func_defs)
             impl_lines.append("")
-        impl_lines.append("void freak_base_init_globals(void) {")
+        impl_lines.append("void __freak_base_init_globals(void) {")
         impl_lines.extend(global_inits)
         impl_lines.append("}")
         impl_lines.append("")
@@ -628,6 +650,8 @@ class CEmitter:
         self._includes = set()
         self._uses_ui = base.uses_ui
         self._export_tasks = False
+        self._checking_base_calls = False
+        self._base_unresolved_calls = set()
 
         top_stmts: list = []
         task_decls: list = []
@@ -715,7 +739,7 @@ class CEmitter:
             global_inits.append(f"    {name} = {init};")
 
         self._main_body.append("int freak_main(int argc, char** argv) {")
-        self._main_body.append("    freak_base_init_globals();")
+        self._main_body.append("    __freak_base_init_globals();")
         for gi in global_inits:
             self._main_body.append(gi)
         self.indent = 1
@@ -1604,6 +1628,13 @@ class CEmitter:
                 return f"freak_ask({args_c})"
             if expr.func.name == "chr":
                 return f"freak_char_to_word({args_c})"
+            if self._checking_base_calls:
+                name = expr.func.name
+                if (
+                    name not in self._user_task_names
+                    and name not in _runtime_header_freak_funcs()
+                ):
+                    self._base_unresolved_calls.add(name)
             # User function -- add freak_ prefix
             return f"freak_{expr.func.name}({args_c})"
 

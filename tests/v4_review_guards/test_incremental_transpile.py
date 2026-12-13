@@ -22,7 +22,7 @@ class IncrementalTranspileTests(unittest.TestCase):
         base = prepare_incremental_base(BASE_SOURCE, Path("base.fk"))
         self.assertIsNotNone(base)
         assert base is not None
-        self.assertIn("void freak_base_init_globals(void);", base.emit_result.header_c)
+        self.assertIn("void __freak_base_init_globals(void);", base.emit_result.header_c)
         self.assertIn("freak_base_add", base.emit_result.header_c)
 
         ext_source = """
@@ -40,8 +40,23 @@ task main() -> void {
         self.assertEqual(diagnostics, [])
         self.assertFalse(uses_ui)
         self.assertIn('#include "base.h"', ext_c)
-        self.assertIn("freak_base_init_globals();", ext_c)
+        self.assertIn("__freak_base_init_globals();", ext_c)
         self.assertIn("freak_base_add", ext_c)
+
+    def test_user_task_named_base_init_globals_does_not_collide(self) -> None:
+        base = prepare_incremental_base(
+            "task base_init_globals() -> int { give back 7 }\n", Path("base.fk")
+        )
+        self.assertIsNotNone(base)
+        assert base is not None
+        self.assertIn("int64_t freak_base_init_globals(void);", base.emit_result.header_c)
+        self.assertIn("void __freak_base_init_globals(void);", base.emit_result.header_c)
+
+    def test_base_calling_undeclared_extension_helper_falls_back_to_none(self) -> None:
+        base = prepare_incremental_base(
+            "task bridge() -> word { give back helper() }\n", Path("base.fk")
+        )
+        self.assertIsNone(base)
 
     def test_redeclaration_in_extension_falls_back_to_none(self) -> None:
         base = prepare_incremental_base(BASE_SOURCE, Path("base.fk"))
@@ -63,8 +78,10 @@ task main() -> void {
         self.assertIsNotNone(base)
         assert base is not None
 
-        with_use = "use std::ui::{Window}\ntask main() -> void { say 1 }\n"
-        self.assertIsNone(transpile_extension(base, with_use, Path("ext.fk"), "base.h"))
+        with_resolved_use = "use std::ui::{Window}\ntask main() -> void { say 1 }\n"
+        self.assertIsNone(transpile_extension(base, with_resolved_use, Path("ext.fk"), "base.h"))
+        with_unresolved_use = "use std::math::{sqrt}\ntask main() -> void { say 1 }\n"
+        self.assertIsNone(transpile_extension(base, with_unresolved_use, Path("ext.fk"), "base.h"))
         with_ui = "task main() -> void { ui::quit() }\n"
         self.assertIsNone(transpile_extension(base, with_ui, Path("ext.fk"), "base.h"))
 

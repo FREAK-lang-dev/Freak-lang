@@ -74,6 +74,27 @@ class RunCiGroupTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([rc for _, rc, _, _ in results], [0, 0])
 
+    def test_parse_tasks_preserves_unlabeled_shell_test_commands(self) -> None:
+        raw = "[ 1 = 1 ] && echo ok\n[[ -n x ]] && echo yes\n"
+        self.assertEqual(
+            run_ci_group.parse_tasks(raw),
+            [
+                ("[ 1 = 1 ] && echo ok", "[ 1 = 1 ] && echo ok"),
+                ("[[ -n x ]] && echo yes", "[[ -n x ]] && echo yes"),
+            ],
+        )
+
+    def test_run_group_converts_launch_and_parse_errors_to_failed_results(self) -> None:
+        tasks = [
+            ("missing-bin", "__definitely_missing_binary_freak_test__ --version"),
+            ("bad-quote", "echo 'unterminated"),
+        ]
+        code, results = run_ci_group.run_group(tasks, jobs=2, shell="exec")
+        self.assertEqual(code, 1)
+        self.assertEqual([rc for _, rc, _, _ in results], [127, 127])
+        self.assertIn("FileNotFoundError", results[0][3])
+        self.assertIn("ValueError", results[1][3])
+
     def test_run_group_shell_bash(self) -> None:
         tasks = [
             ("env-echo", "FOO=bar && printf '%s' \"$FOO\""),

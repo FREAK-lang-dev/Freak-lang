@@ -16636,6 +16636,7 @@ def fixture_transpile_jobs(count: int) -> int:
 def check_fixture_transpile(base_source: str, fixtures: list[Path]) -> None:
     if not fixtures:
         return
+    jobs = fixture_transpile_jobs(len(fixtures))
     base_ctx = prepare_incremental_base(base_source, V4_ROOT / "v4_crates_base.fk")
     if base_ctx is not None:
         base_c_bytes = len(base_ctx.emit_result.impl_c)
@@ -16674,7 +16675,6 @@ def check_fixture_transpile(base_source: str, fixtures: list[Path]) -> None:
         check_runner_retained_memory()
         return
 
-    jobs = fixture_transpile_jobs(len(fixtures))
     if jobs <= 1:
         for fixture in fixtures:
             label = rel(fixture)
@@ -19231,12 +19231,15 @@ def check_native_layout_oracle(module: str, triple: str) -> int:
                 for label, expression in size_align_probes(f"{prefix}", llvm_type):
                     lines.append(f"define i64 @union_{index}_{label}() {{ ret i64 ptrtoint (ptr {expression} to i64) }}")
             unions.append((index, name, len(members) - 1))
-    probe = RUNTIME_BUILD_ROOT / f"shape_layout_{triple}.ll"
+    probe = RUNTIME_BUILD_ROOT / f"shape_layout_{triple}_{os.getpid()}_{threading.get_ident()}.ll"
     probe.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    result = run_with_heartbeat(
-        [clang, f"--target={triple}", "-O2", "-S", "-emit-llvm", str(probe), "-o", "-"],
-        label=f"V4 shape layout oracle {triple}", timeout_seconds=60, memory_limit_mb=512,
-    )
+    try:
+        result = run_with_heartbeat(
+            [clang, f"--target={triple}", "-O2", "-S", "-emit-llvm", str(probe), "-o", "-"],
+            label=f"V4 shape layout oracle {triple}", timeout_seconds=60, memory_limit_mb=512,
+        )
+    finally:
+        probe.unlink(missing_ok=True)
     if result.returncode != 0:
         raise RuntimeError(f"Clang rejected the shape layout probe for {triple}:\n{result.stderr}")
     folded = dict(re.findall(r"define[^@]*@(probe_\w+)\(\)[^{]*\{\s*ret i64 (\d+)", result.stdout))
@@ -19409,12 +19412,15 @@ def check_native_abi_oracle(module: str, triple: str) -> int:
     for index, (_, _, _, _, llvm_type) in enumerate(claims):
         probe_lines.append(f"define i64 @abi_{index}_size() {{ ret i64 ptrtoint (ptr getelementptr ({llvm_type}, ptr null, i32 1) to i64) }}")
         probe_lines.append(f"define i64 @abi_{index}_align() {{ ret i64 ptrtoint (ptr getelementptr ({{ i1, {llvm_type} }}, ptr null, i32 0, i32 1) to i64) }}")
-    probe = RUNTIME_BUILD_ROOT / f"shape_abi_{triple}.ll"
+    probe = RUNTIME_BUILD_ROOT / f"shape_abi_{triple}_{os.getpid()}_{threading.get_ident()}.ll"
     probe.write_text("\n".join(probe_lines) + "\n", encoding="utf-8")
-    result = run_with_heartbeat(
-        [clang, f"--target={triple}", "-O2", "-S", "-emit-llvm", str(probe), "-o", "-"],
-        label=f"V4 aggregate ABI oracle {triple}", timeout_seconds=60, memory_limit_mb=512,
-    )
+    try:
+        result = run_with_heartbeat(
+            [clang, f"--target={triple}", "-O2", "-S", "-emit-llvm", str(probe), "-o", "-"],
+            label=f"V4 aggregate ABI oracle {triple}", timeout_seconds=60, memory_limit_mb=512,
+        )
+    finally:
+        probe.unlink(missing_ok=True)
     if result.returncode != 0:
         raise RuntimeError(f"Clang rejected the aggregate ABI probe for {triple}:\n{result.stderr}")
     folded = dict(re.findall(r"define[^@]*@(abi_\w+)\(\)[^{]*\{\s*ret i64 (\d+)", result.stdout))
@@ -23137,8 +23143,8 @@ def check_v4_build_command() -> None:
     else:
         compiler = bootstrap(clang, compiler_opt=2)
         os.environ[COMPILER_ENV] = str(compiler)
-    native_runtime_objects(clang, opt=2)
     try:
+        native_runtime_objects(clang, opt=2)
         _check_v4_build_command_body(compiler, ThreadPoolExecutor)
     finally:
         if previous_compiler_env is None:
@@ -23836,7 +23842,7 @@ def check_executable_smokes(
             rt_obj = rt_limit_obj if is_limited else rt_default_obj
             rt_key = rt_limit_key if is_limited else rt_default_key
             c_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}.ext.c"
-            exe_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}{exe_ext}"
+            exe_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}.ext{exe_ext}"
             stamp_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}.ext.compile.sha256"
             compile_key = hash_text(
                 "v4-runtime-smoke-ext-v1",
