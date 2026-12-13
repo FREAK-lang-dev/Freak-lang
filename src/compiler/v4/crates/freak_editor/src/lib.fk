@@ -2684,8 +2684,12 @@ task v4_editor_field_owner_type_at_token(hir_id: int, hir_item: int, ty_id: int,
 -- inside its own declaration, so `pilot x = x.value` reads the outer `x`.
 task v4_editor_root_local_at(mir_id: int, body_id: int, name: word, offset: int) -> int {
     pilot local_id = v4_mir_find_local_visible_at(mir_id, body_id, name, offset)
+    -- Parameters come first and are seeded with their whole signature (or
+    -- method) span, so only later locals can contain their own use.
+    pilot param_count = v4_mir_body_callable_param_count(mir_id, body_id)
     repeat until local_id < 0 {
         if not v4_editor_local_visible_at(mir_id, body_id, local_id, offset) { give back 0 - 1 }
+        if local_id < param_count { give back local_id }
         pilot decl = v4_mir_local_span(mir_id, body_id, local_id)
         if offset < v4_span_start(decl) or offset >= v4_span_end(decl) { give back local_id }
         pilot earlier = 0 - 1
