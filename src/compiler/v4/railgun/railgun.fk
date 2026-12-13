@@ -3117,29 +3117,46 @@ task rg_scan_module() -> void {
     }
 }
 
+-- --condense and --magneto (in any order, right after the input) turn on
+-- CONDENSER's passes and MAGNETO's register allocation; the position of
+-- the first argument after them.
+task rg_pipeline_flags(at: int) -> int {
+    pilot k = at
+    pilot going = true
+    repeat until not going {
+        if process::arg(k) == "--condense" {
+            cd_on = true
+            k += 1
+        } else if process::arg(k) == "--magneto" {
+            mg_on = true
+            k += 1
+        } else {
+            going = false
+        }
+    }
+    give back k
+}
+
 -- railgun --rgir <file.rgir> --print       the module back, as parsed
 -- railgun --rgir <file.rgir> --verify      CONDENSER's verifier only
 -- railgun --rgir <file.rgir> -o <file.o>   SLAMFIRE + MUZZLE object
 -- railgun --rgir <file.rgir> --hash        CONDENSER's canonical BLAKE3
 --                                           hash of each function
--- railgun --rgir <file.rgir> --condense [--print | -o <file.o>]
---                                           CONDENSER's passes first
+-- railgun --rgir <file.rgir> [--condense] [--magneto] [--print | -o <file.o>]
+--                                           CONDENSER's passes first;
+--                                           MAGNETO allocates registers
 task rg_rgir_main() -> int {
     pilot path = process::arg(2)
-    pilot at = 3
-    if process::arg(3) == "--condense" {
-        cd_on = true
-        at = 4
-    }
+    pilot at = rg_pipeline_flags(3)
     pilot what = process::arg(at)
     pilot out_path = process::arg(at + 1)
     pilot mode = 0
-    if what == "--print" or (cd_on and what == "") { mode = 1 }
-    if what == "--verify" and not cd_on { mode = 3 }
-    if what == "--hash" and not cd_on { mode = 4 }
+    if what == "--print" or ((cd_on or mg_on) and what == "") { mode = 1 }
+    if what == "--verify" and not cd_on and not mg_on { mode = 3 }
+    if what == "--hash" and not cd_on and not mg_on { mode = 4 }
     if what == "-o" and out_path != "" { mode = 2 }
     if path == "" or mode == 0 {
-        say "RAILGUN-FAIL usage: railgun --rgir <file.rgir> [--condense] (--print | --verify | --hash | -o <file.o>)"
+        say "RAILGUN-FAIL usage: railgun --rgir <file.rgir> [--condense] [--magneto] (--print | --verify | --hash | -o <file.o>)"
         give back 2
     }
     pilot source = ""
@@ -3209,17 +3226,13 @@ task rg_rgir_main() -> int {
 -- railgun --import <module.ll> -o <file.o>   through rgir and SLAMFIRE
 task rg_import_main() -> int {
     pilot path = process::arg(2)
-    pilot at = 3
-    if process::arg(3) == "--condense" {
-        cd_on = true
-        at = 4
-    }
+    pilot at = rg_pipeline_flags(3)
     pilot out_path = process::arg(at + 1)
     pilot mode = 0
     if process::arg(at) == "" { mode = 1 }
     if process::arg(at) == "-o" and out_path != "" { mode = 2 }
     if path == "" or mode == 0 {
-        say "RAILGUN-FAIL usage: railgun --import <module.ll> [--condense] [-o <file.o>]"
+        say "RAILGUN-FAIL usage: railgun --import <module.ll> [--condense] [--magneto] [-o <file.o>]"
         give back 2
     }
     pilot source = ""
@@ -3277,6 +3290,7 @@ task main() -> int {
     rg_init()
     if process::arg(1) == "--rgir" { give back rg_rgir_main() }
     if process::arg(1) == "--blake3" { give back cd_blake3_main() }
+    if process::arg(1) == "--windmill-test" { give back wm_test_main() }
     if process::arg(1) == "--import" { give back rg_import_main() }
     pilot path = process::arg(1)
     if path == "" {
