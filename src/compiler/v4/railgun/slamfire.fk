@@ -30,6 +30,10 @@ pilot sf_r9 = 9
 
 pilot sf_slot_base = 0
 pilot sf_stage_base = 0
+-- MAGNETO: where the used callee-saved registers are saved, and the
+-- Windmill's emergency slot.
+pilot sf_save_base = 0
+pilot sf_emergency = 0
 pilot sf_slot_off = 0
 pilot sf_labels = 0
 
@@ -45,15 +49,29 @@ task sf_val(v: int) -> int {
     give back 0 - 8 * (v + 1)
 }
 
--- mov reg64, qword [rbp + slot of v]
+-- The register MAGNETO gave v, or -1 for its frame slot.
+task sf_home(v: int) -> int {
+    if not mg_on or v < 0 { give back 0 - 1 }
+    give back rg_iget(mg_home, v)
+}
+
+-- Operand k = v at size bytes: its register, or its frame slot.
+task sf_x_val(k: int, v: int, size: int) -> void {
+    pilot home = sf_home(v)
+    if home >= 0 { rg_x_reg(k, home, size) } else { rg_x_mem(k, sf_rbp, sf_val(v), size) }
+}
+
+-- mov reg64, v
 task sf_load(reg: int, v: int) -> void {
+    if sf_home(v) == reg { give back }
     rg_x_reg(0, reg, 8)
-    rg_x_mem(1, sf_rbp, sf_val(v), 8)
+    sf_x_val(1, v, 8)
     rg_x(mz_mov, 2)
 }
 
 task sf_store(v: int, reg: int) -> void {
-    rg_x_mem(0, sf_rbp, sf_val(v), 8)
+    if sf_home(v) == reg { give back }
+    sf_x_val(0, v, 8)
     rg_x_reg(1, reg, 8)
     rg_x(mz_mov, 2)
 }
@@ -216,9 +234,43 @@ task sf_block_label(b: int) -> int {
 }
 
 -- Parallel move of edge e's arguments into its target's parameters.
+-- MAGNETO's location id of v for the Windmill: its register, or 16 +
+-- v for its frame slot (the emergency slot is 16 + the value count).
+task sf_loc(v: int) -> int {
+    pilot home = sf_home(v)
+    if home >= 0 { give back home }
+    give back 16 + v
+}
+
+task sf_loc_operand(k: int, loc: int) -> void {
+    if loc < 16 {
+        rg_x_reg(k, loc, 8)
+    } else if loc - 16 >= ri_value_count() {
+        rg_x_mem(k, sf_rbp, sf_emergency, 8)
+    } else {
+        rg_x_mem(k, sf_rbp, sf_val(loc - 16), 8)
+    }
+}
+
 task sf_edge_moves(e: int) -> void {
     pilot target = rg_iget(ri_br_target, e)
     pilot n = rg_iget(ri_br_len, e)
+    if mg_on {
+        pilot m = 0
+        repeat until m >= n {
+            wm_add(sf_loc(rg_iget(ri_vpool, rg_iget(ri_br_start, e) + m)), sf_loc(rg_iget(ri_vpool, rg_iget(ri_b_pstart, target) + m)))
+            m += 1
+        }
+        wm_resolve()
+        m = 0
+        repeat until m >= rg_ilen(wm_out_src) {
+            sf_loc_operand(0, rg_iget(wm_out_dst, m))
+            sf_loc_operand(1, rg_iget(wm_out_src, m))
+            rg_x(mz_mov, 2)
+            m += 1
+        }
+        give back
+    }
     pilot k = 0
     repeat until k >= n {
         sf_load(sf_rax, rg_iget(ri_vpool, rg_iget(ri_br_start, e) + k))
@@ -433,7 +485,7 @@ task sf_instruction(i: int) -> void {
     } else if op == ro_add or op == ro_sub or op == ro_and or op == ro_or or op == ro_xor or op == ro_mul {
         sf_load(sf_rax, a)
         rg_x_reg(0, sf_rax, 8)
-        rg_x_mem(1, sf_rbp, sf_val(c), 8)
+        sf_x_val(1, c, 8)
         pilot id = mz_add
         if op == ro_sub { id = mz_sub }
         if op == ro_and { id = mz_and }
@@ -446,7 +498,7 @@ task sf_instruction(i: int) -> void {
     } else if op == ro_sdiv or op == ro_srem {
         sf_load(sf_rax, a)
         rg_x(mz_cqo, 0)
-        rg_x_mem(0, sf_rbp, sf_val(c), 8)
+        sf_x_val(0, c, 8)
         rg_x(mz_idiv, 1)
         if op == ro_srem { sf_rr(mz_mov, sf_rax, 8, sf_rdx, 8) }
         sf_norm(ty)
@@ -494,7 +546,7 @@ task sf_instruction(i: int) -> void {
     } else if op == ro_icmp {
         sf_load(sf_rax, a)
         rg_x_reg(0, sf_rax, 8)
-        rg_x_mem(1, sf_rbp, sf_val(c), 8)
+        sf_x_val(1, c, 8)
         rg_x(mz_cmp, 2)
         sf_setcc(sf_icc(rg_iget(ri_i_flags, i)), sf_rax)
         sf_rr(mz_movzx, sf_rax, 4, sf_rax, 1)
@@ -565,7 +617,7 @@ task sf_instruction(i: int) -> void {
     } else if op == ro_ptradd {
         sf_load(sf_rax, a)
         rg_x_reg(0, sf_rax, 8)
-        rg_x_mem(1, sf_rbp, sf_val(c), 8)
+        sf_x_val(1, c, 8)
         rg_x(mz_add, 2)
         sf_store(res, sf_rax)
     } else if op == ro_load {
@@ -619,12 +671,32 @@ task sf_instruction(i: int) -> void {
         if a >= 0 {
             if ri_is_fp(t0) { sf_fload(0, a, t0) } else { sf_load(sf_rax, a) }
         }
+        sf_saves(false)
         rg_x(mz_leave, 0)
         rg_x(mz_ret, 0)
     } else if op == ro_trap {
         rg_x(mz_ud2, 0)
     } else {
         sf_fail("cannot compile opcode " + word_from_int(op))
+    }
+}
+
+-- Save (or restore) the callee-saved registers MAGNETO used.
+task sf_saves(saving: bool) -> void {
+    if not mg_on { give back }
+    pilot k = 0
+    repeat until k >= mg_pool_n {
+        if (mg_used & (1 << k)) != 0 {
+            if saving {
+                rg_x_mem(0, sf_rbp, sf_save_base - 8 * (k + 1), 8)
+                rg_x_reg(1, mg_pool[k], 8)
+            } else {
+                rg_x_reg(0, mg_pool[k], 8)
+                rg_x_mem(1, sf_rbp, sf_save_base - 8 * (k + 1), 8)
+            }
+            rg_x(mz_mov, 2)
+        }
+        k += 1
     }
 }
 
@@ -659,6 +731,13 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
         b += 1
     }
     pilot frame = rg_round_up(8 * nv + used + 8 * most, 16)
+    if mg_on {
+        mg_allocate()
+        sf_save_base = sf_stage_base - 8 * most
+        sf_emergency = sf_save_base - 8 * (mg_pool_n + 1)
+        frame = rg_round_up(8 * nv + used + 8 * most + 8 * (mg_pool_n + 1), 16)
+        wm_init(16 + nv + 1, 16 + nv)
+    }
     pilot sym = sf_quote(rg_wget(ri_fn_name, ri_fn))
     sf_line("    .text", text, data, rodata, relro, relocs)
     sf_line("    .p2align 4", text, data, rodata, relro, relocs)
@@ -679,6 +758,7 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
     rg_x(mz_push, 1)
     sf_rr(mz_mov, sf_rbp, 8, sf_rsp, 8)
     if frame > 0 { sf_ri(mz_sub, sf_rsp, 8, frame) }
+    sf_saves(true)
     pilot ni = 0
     pilot nf = 0
     pilot above = 16
@@ -716,6 +796,7 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
         }
         ord += 1
     }
+    if mg_on { wm_release() }
     if rg_failed { give back }
     sf_line("    .size " + sym + ", .-" + sym, text, data, rodata, relro, relocs)
 }
