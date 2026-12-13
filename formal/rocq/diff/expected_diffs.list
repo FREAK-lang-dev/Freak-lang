@@ -1,0 +1,10 @@
+# Known verdict differences between the proven Kernel FREAK checker and
+# Meiya on tests/v4_safety, one per line: <area/case> <why>.
+#
+# diff_meiya.py fails on a difference that is not listed here, and on a
+# listed case that no longer differs. Only ownership differences belong
+# here (bucket kernel-only or meiya-borrowck); cases Meiya rejects before
+# borrowck (types, literals, names) are rules the kernel does not model
+# and are reported, not listed.
+#
+# Empty: on the current corpus every translated case agrees.
