@@ -100,6 +100,11 @@ class LoopbackServer:
                         # that cuts the last scalar: the payload is not UTF-8.
                         conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                                      + (b"2\r\n" + "é".encode() + b"\r\n") * 80000 + b"1\r\n" + "é".encode())
+                    elif path == b"/chunked-overlong":
+                        # Raw bytes that are not UTF-8 only because they are an
+                        # overlong U+0001 (e0 80 81). V3.5 words keep them.
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                     b"3\r\n\xe0\x80\x81\r\n0\r\n\r\n")
                     elif path == b"/big":
                         conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 300000\r\n\r\n" + b"x" * 300000)
                     elif path == b"/crlfbody":
@@ -152,6 +157,17 @@ def main() -> int:
             if server.requests != expected:
                 raise AssertionError(f"request bytes differ:\n{server.requests!r}\n!=\n{expected!r}")
             print("PASS std http request bytes", flush=True)
+            # V3.5 only (V4 words are UTF-8): a chunked payload that is not
+            # UTF-8 keeps its raw bytes.
+            source = leaf / "v35_std_http_raw.fk"
+            shutil.copyfile(ROOT / "tests" / "v35_std_http_raw.fk", source)
+            binary = build(freak, source, "llvm")
+            server = LoopbackServer()
+            try:
+                run(binary, str(server.port), expected=1)
+            finally:
+                server.close()
+            assert not server.errors, server.errors
     print("PASS std library contracts")
     return 0
 

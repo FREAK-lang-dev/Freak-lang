@@ -1,0 +1,31 @@
+-- std::http raw-byte contract on V3.5 (LLVM: std/http.fk is loaded only for
+-- LLVM builds). V3.5 words hold raw bytes, so a chunked payload that is not
+-- UTF-8 only because it is an overlong encoding of U+0001 (e0 80 81) comes
+-- back byte for byte, not decoded to U+0001. tests/v3_std_library.py passes
+-- the loopback server's port.
+
+pilot mut checks = 0
+pilot mut fails = 0
+
+task ck(label: word, cond: bool) -> void {
+    checks += 1
+    if not cond {
+        fails += 1
+        say "FAIL " + label
+    }
+}
+
+task check_online(port: int) -> void {
+    pilot body = http_resp_body(http_get("127.0.0.1", "/chunked-overlong", port))
+    pilot n = body.byte_length()
+    ck("raw bytes kept", n == 3 and body.byte_at(0) == 224 and body.byte_at(1) == 128 and body.byte_at(2) == 129)
+    if n != 3 { say "got " + word_from_int(n) + " bytes" }
+}
+
+-- With no port (the corpus runners build every tests/*.fk) it checks
+-- nothing and passes.
+task main() {
+    if process::arg(1) != "" { check_online(word_to_int(process::arg(1))) }
+    say "std http checks " + word_from_int(checks) + " failed " + word_from_int(fails)
+    if fails > 0 { process::exit(1) }
+}
