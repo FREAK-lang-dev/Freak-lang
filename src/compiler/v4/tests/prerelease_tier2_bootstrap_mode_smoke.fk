@@ -2,6 +2,9 @@
 -- Bootstrap mode is explicit per file and admits V3 root pilots and root
 -- statements as their own parse nodes; HIR lowers them to Global and
 -- RootStatement items, which MIR runs in the module init.
+-- Script mode (V3 script entries, bible 1.1) admits the same root forms in
+-- the entry file but is not bootstrap mode: no prelude, builtins or V3.5
+-- word semantics.
 task v4_tier2_mode_assert(condition: bool, label: word) -> void {
     if not condition { panic("tier2 mode: " + label) }
 }
@@ -10,8 +13,8 @@ task v4_tier2_mode_source(mode: word) -> word {
     pilot open = chr(123)
     pilot close = chr(125)
     pilot main_task = "task main() -> int " + open + "\n give back 0\n" + close + "\n"
-    if mode == "strict-pilot" or mode == "pilot" { give back "pilot counter: int = 5 -- note\n" + main_task }
-    if mode == "strict-stmt" or mode == "stmt" { give back "say \"boot\"\n" + main_task }
+    if mode == "strict-pilot" or mode == "pilot" or mode == "script-pilot" { give back "pilot counter: int = 5 -- note\n" + main_task }
+    if mode == "strict-stmt" or mode == "stmt" or mode == "script-stmt" { give back "say \"boot\"\n" + main_task }
     if mode == "mut" { give back "pilot mut label = \"x\"\n" + main_task }
     if mode == "if-else" { give back "if 1 > 0 " + open + "\n say \"a\"\n" + close + "\nelse " + open + "\n say \"b\"\n" + close + "\n" + main_task }
     if mode == "empty-word" { give back "pilot label = \"\"\n" + main_task }
@@ -27,6 +30,7 @@ task v4_tier2_mode_source(mode: word) -> word {
 task v4_tier2_mode_parse_mode(mode: word) -> word {
     if mode == "strict-pilot" or mode == "strict-stmt" or mode == "strict-clean" { give back v4_parse_mode_strict }
     if mode == "unknown" { give back "loose" }
+    if mode == "script-pilot" or mode == "script-stmt" { give back v4_parse_mode_script }
     give back v4_parse_mode_bootstrap
 }
 
@@ -74,6 +78,20 @@ task v4_tier2_mode_run() -> void {
         v4_tier2_mode_assert(v4_parse_diag_count(tree) == 1, "unknown mode diag")
         v4_tier2_mode_assert(v4_diag_message(v4_parse_diag(tree, 0)) == "unknown parse mode", "unknown mode message")
         v4_tier2_mode_assert(v4_parse_tree_mode(tree) == v4_parse_mode_strict, "unknown mode stays strict")
+    } else if mode == "script-pilot" or mode == "script-stmt" {
+        v4_tier2_mode_assert(v4_parse_tree_mode(tree) == v4_parse_mode_script, "script tree mode " + mode)
+        v4_tier2_mode_assert(v4_parse_node_kind(tree, 1) == v4_node_script_mode, "script marker is node 1 " + mode)
+        v4_tier2_mode_assert(not v4_parse_tree_is_bootstrap(tree), "script is not bootstrap " + mode)
+        v4_tier2_mode_assert(v4_parse_diag_count(tree) == 0, "script parse clean " + mode)
+        v4_tier2_mode_assert(v4_tier2_mode_count_kind(tree, v4_node_task) == 1, "main parsed " + mode)
+        pilot hir = v4_hir_lower_tree(0, tree)
+        v4_tier2_mode_assert(v4_hir_diag_count(hir) == 0, "HIR lowers the script root form " + mode)
+        v4_tier2_mode_assert(not v4_hir_file_is_bootstrap(hir), "script HIR is not bootstrap " + mode)
+        if mode == "script-pilot" {
+            v4_tier2_mode_assert(v4_tier2_mode_count_kind(tree, v4_node_root_pilot) == 1, "one script root pilot")
+        } else {
+            v4_tier2_mode_assert(v4_tier2_mode_count_kind(tree, v4_node_root_stmt) == 1, "one script root statement")
+        }
     } else if mode == "missing-init" or mode == "semi-only" {
         v4_tier2_mode_assert(v4_parse_diag_count(tree) == 1, "missing initializer diag")
         v4_tier2_mode_assert(v4_diag_help(v4_parse_diag(tree, 0)) == "expected initializer after =", "missing initializer help: " + v4_diag_help(v4_parse_diag(tree, 0)))
