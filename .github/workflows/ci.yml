@@ -685,6 +685,13 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
           python -u tests/v3_ffi.py ./build/freak$EXT
 
+      - name: Driver preflight, linkplan-v1, and selective Win32 UI
+        shell: bash
+        run: |
+          EXT=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
+          python -u tests/v3_driver_linkplan.py ./build/freak$EXT
+
       - name: Linux size profile through all native backends
         if: runner.os == 'Linux'
         run: python -u tests/v3_size_sections.py ./build/freak
