@@ -21708,6 +21708,7 @@ NATIVE_STD_HTTP_EXPECTED = (
     "many 200 160000\n"
     "many nul 120000 0 0\n"
     "cut 195 169\n"
+    "split [\u00e9]\n"
     "big 300000\n"
 )
 # Request bytes the server must see from the strict example, in order.
@@ -21721,6 +21722,7 @@ NATIVE_STD_HTTP_REQUESTS = (
     b"GET /chunked-many HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
     b"GET /chunked-many-nul HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
     b"GET /chunked-cut HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /chunked-split HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
     b"GET /big HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
 )
 # tests/v35_std_http_client.fk's own check counts (offline, then online),
