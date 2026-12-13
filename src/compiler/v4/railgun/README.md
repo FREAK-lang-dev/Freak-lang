@@ -26,8 +26,16 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   branchless masking, overflow intrinsics become plain scalar sequences,
   narrow zeroext values travel as i32, and memset/memcpy calls go to libc.
   Anything it does not know fails loudly; nothing goes back to LLVM.
+- `condenser.fk` is CONDENSER's hashing (bible doc 02 section 4): BLAKE3
+  in plain FREAK and the alpha-normalized per-function stream (values and
+  blocks renumbered in RPO, slots on first reference, constants as raw
+  bits, symbols by name + signature), digested to 128 bits. Renamed values
+  and blocks, another block order, unreachable blocks and unused slots
+  leave the hash alone; anything that changes what the function computes
+  changes it.
 - `rgir_tests/` holds rgir programs (each names its expected exit status
-  or stdout) and `bad/` modules the verifier must refuse with a given code.
+  or stdout), `bad/` modules the verifier must refuse with a given code,
+  and `hash/` functions named `<group>__<variant>` for the hash checks.
 
 ```
 railgun module.ll > module.s          # assembly text
@@ -35,6 +43,8 @@ railgun module.ll -o module.o         # MUZZLE: the object, encoded by RAILGUN
 railgun --rgir f.rgir --print         # read rgir, print it back
 railgun --rgir f.rgir --verify        # CONDENSER verifier: "rgir-verify: ok" or RAILGUN-FAIL E0xx
 railgun --rgir f.rgir -o f.o          # SLAMFIRE + MUZZLE: the object from rgir
+railgun --rgir f.rgir --hash          # CONDENSER: "<function> <128-bit BLAKE3 hex>" per function
+railgun --blake3 <len>...             # BLAKE3-256 of the official test-vector input of each length
 railgun --import module.ll            # the module as rgir text
 railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
 ```
@@ -42,8 +52,8 @@ railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
 
 ## What the gate checks
 
-1. V4 builds RAILGUN from `railgun.fk`, `muzzle.fk`, `rgir.fk`, `slamfire.fk`
-   and `rgir_import.fk`.
+1. V4 builds RAILGUN from `railgun.fk`, `muzzle.fk`, `rgir.fk`, `slamfire.fk`,
+   `rgir_import.fk` and `condenser.fk`.
 2. RAILGUN builds itself: the V4-built RAILGUN turns RAILGUN's own module
    into assembly, that links into a second RAILGUN, and the second one must
    write the same assembly byte for byte (a fixed point).
@@ -64,11 +74,16 @@ railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
 6. rgir: every program in `rgir_tests/` prints back byte for byte, and
    SLAMFIRE's object links and runs to the exit status or stdout the file
    names; every file in `rgir_tests/bad/` fails `--verify` with its code.
+   CONDENSER's hashing: `--blake3` reproduces the official BLAKE3 test
+   vectors, every alpha-equivalent variant in `rgir_tests/hash/` hashes
+   like its base and every `diff_*` one does not, and one digest is pinned
+   so a change to the stream format is deliberate.
 7. The rgir route: every example's module goes through `--import`, the
    rgir text prints back byte for byte, SLAMFIRE writes the object, and the
    program must behave exactly like the Clang -O0 one. RAILGUN's own module
    goes the same way into a third RAILGUN, which must write the same
-   assembly, the same rgir and the same SLAMFIRE object as the others.
+   assembly, the same rgir, the same SLAMFIRE object and the same function
+   hashes as the others.
 8. Win64: every example's Windows module, and RAILGUN's own, goes through
    RAILGUN's Win64 assembly (Clang assembles it for x86_64-w64-windows-gnu)
    and MUZZLE's COFF object; both must hold the same sections, bytes,
