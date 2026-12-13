@@ -77,10 +77,14 @@ task elder() -> int {
     give back 2
 }
 
+--- Belongs to first only.
+@deprecated task first() -> int { give back 3 }
+task second() -> int { give back 4 }
+
 task main() -> int {
     pilot p = Pilot { name: "Takeru" }
     pilot callsign = greet(p.name)
-    give back old() + relic(1) + elder()
+    give back old() + relic(1) + elder() + first() + second()
 }
 """
 
@@ -288,6 +292,10 @@ def run(server: Path) -> None:
     check("Inline and retired." in value, "hover docs skip an inline attribute", value)
     value = hover_text("elder", 1)
     check("Spelled out at length." in value, "hover docs skip a multi-line attribute", value)
+    value = hover_text("second", 1)
+    check("Belongs to first only." not in value, "an attributed one-line item above does not lend its docs", value)
+    value = hover_text("first", 1)
+    check("Belongs to first only." in value, "a one-line attributed item keeps its docs", value)
     value = hover_text("age", 0)
     check("Inline and retired." not in value, "a parameter of an attributed task does not show its docs", value)
     value = hover_text("Pilot", 1)
