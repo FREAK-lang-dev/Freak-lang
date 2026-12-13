@@ -89,12 +89,12 @@ def sha256_file(path: Path) -> str:
 # The trimmed tree's layout version, recorded in the stamp next to the
 # archive's checksum: bump it whenever kept_member keeps something new, so a
 # cached tree trimmed by the older rule is extracted again.
-TRIM_VERSION = "trim-3"
+TRIM_VERSION = "trim-4"
 
 
 def kept_member(name: str) -> bool:
-    """Headers, llvm-config, static libraries, macOS's libLTO and Windows's
-    LLVM-C.dll; nothing else is extracted."""
+    """Headers, llvm-config, static libraries (LLVM's and LLD's), macOS's
+    libLTO and Windows's LLVM-C.dll; nothing else is extracted."""
     parts = name.split("/", 1)
     if len(parts) != 2:
         return False
@@ -107,7 +107,10 @@ def kept_member(name: str) -> bool:
             # The Windows release ships MSVC static libraries, which the MinGW
             # toolchain cannot link; the bridge binds the C API DLL instead.
             or rest == "bin/LLVM-C.dll"
-            or (rest.startswith("lib/libLLVM") and rest.endswith(".a")))
+            or (rest.startswith("lib/libLLVM") and rest.endswith(".a"))
+            # LLD's drivers and their headers, for linking in process (B3).
+            or rest.startswith("include/lld/")
+            or (rest.startswith("lib/liblld") and rest.endswith(".a")))
 
 
 def fetch_llvm(work: Path) -> Path:
