@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 
@@ -229,19 +228,23 @@ def test_windows_universal(
         assert run([str(out)], work, env).stdout.strip() == "STD3_OK", label
     print("PASS Windows standard 3-file release bundle (--llvm and --c)", flush=True)
 
-    # 3. Positive UI builds (both `use std::ui` and bare `ui::poll_events(0)`) link freak_ui_win32.obj
-    # even when the 7-file noui bundle is installed.
+    # 3. Positive UI builds (`use std::ui`, bare `ui::`, and whitespace-separated `ui ::`
+    # across both `--llvm` and `--c`) link freak_ui_win32.obj even when the 7-file noui
+    # bundle is installed.
     build_win_bundle(clang, runtime, base_env, extended=True)
     for label, code in (
         ("use-std-ui", 'use std::ui\ntask main() {\n    ui::poll_events(0)\n    say "UI_USE_OK"\n}\n'),
         ("bare-ui", 'task main() {\n    ui::poll_events(0)\n    say "UI_BARE_OK"\n}\n'),
+        ("bare-ui-ws", 'task main() {\n    ui :: poll_events(0)\n    say "UI_WS_OK"\n}\n'),
+        ("bare-ui-comment", 'task main() {\n    ui -- gap\n      :: poll_events(0)\n    say "UI_CMT_OK"\n}\n'),
     ):
         ui_src = work / f"{label}.fk"
         ui_src.write_text(code, encoding="utf-8")
-        out_ui = work / f"{label}.exe"
-        r_ui = run([str(installed), "build", str(ui_src), "--O0", "-o", str(out_ui)], work, env)
-        assert run([str(out_ui)], work, env).stdout.strip().endswith("_OK"), (label, r_ui.stdout)
-    print("PASS Windows positive UI builds (use std::ui and bare ui::) link freak_ui_win32.obj", flush=True)
+        for backend, flags in (("llvm", ["--O0"]), ("c", ["--c", "--O0"])):
+            out_ui = work / f"{label}_{backend}.exe"
+            r_ui = run([str(installed), "build", str(ui_src), *flags, "-o", str(out_ui)], work, env)
+            assert run([str(out_ui)], work, env).stdout.strip().endswith("_OK"), (label, backend, r_ui.stdout)
+    print("PASS Windows positive UI builds (use std::ui, bare ui::, and whitespace ui :: across --llvm/--c)", flush=True)
 
 
 def test_windows_synthetic_fallback_and_cfg(
@@ -301,8 +304,15 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "-###") == 0) is_probe = 1;
     }
     if (is_probe) {
+        const char *hi_cfg = getenv("SHIM_CFG_HI");
+        FILE *fhi = hi_cfg ? fopen(hi_cfg, "rb") : NULL;
         fprintf(stderr, "clang version 22.1.0\n");
-        fprintf(stderr, "Configuration file: %s\n", getenv("SHIM_CFG_MAIN"));
+        if (fhi) {
+            fclose(fhi);
+            fprintf(stderr, "Configuration file: %s\n", hi_cfg);
+        } else {
+            fprintf(stderr, "Configuration file: %s\n", getenv("SHIM_CFG_MAIN"));
+        }
         fprintf(stderr, " \"%s\" \"-cc1\" \"-triple\" \"%s\" \"-target-cpu\" \"%s\" \"-mrelocation-model\" \"pic\" \"-o\" \"C:\\\\temp\\\\probe.o\"\n",
                 getenv("SHIM_CLANG_SELF"), getenv("SHIM_TRIPLE"), getenv("SHIM_CPU"));
         fprintf(stderr, " \"%s\" \"-m\" \"i386pep\" \"-L%s\" \"%s\" \"C:\\\\temp\\\\probe.o\" \"-o\" \"freak-linkplan-probe.exe\" \"-lmingw32\"\n",
@@ -330,6 +340,8 @@ int main(int argc, char **argv) {
     shim_env["SHIM_CLANG_SELF"] = shim_clang.as_posix()
     shim_env["SHIM_LLD_SELF"] = shim_lld.as_posix()
     shim_env["SHIM_CFG_MAIN"] = str(cfg_main)
+    cfg_hi = shim_bin / "x86_64-w64-windows-gnu-clang.cfg"
+    shim_env["SHIM_CFG_HI"] = str(cfg_hi)
     shim_env["SHIM_LIB_DIR"] = shim_lib.as_posix()
     shim_env["SHIM_CRT_OBJ"] = crt_obj.as_posix()
     shim_env["SHIM_TRIPLE"] = cc1_triple
@@ -363,7 +375,20 @@ int main(int argc, char **argv) {
     rec2 = recs[0].read_text(encoding="utf-8").splitlines()
     assert len(rec2) == EXPECTED_RECORD_FIELDS, rec2
     assert rec2[6] != cfg_sha_before, "P1-3/P1-4 regression: editing included .cfg did not refresh linkplan-v1 record"
-    print("PASS direct ld.lld silent fallback (P2-1), quoted .cfg closure (P1-3), and in-place refresh (P1-4)", flush=True)
+    # Higher-priority config selection regression: add <triple>-clang.cfg beside the
+    # original config WITHOUT touching the original file; cache must invalidate and
+    # switch to the higher-priority config in place!
+    cfg_hi.write_text("# higher-priority target+driver config\n-fuse-ld=lld\n", encoding="utf-8")
+    out3 = work / "shim_app3.exe"
+    run([str(installed), "build", str(src), "--O0", "-o", str(out3)], work, shim_env)
+    assert run([str(out3)], work, base_env).stdout.strip() == "FALLBACK_OK"
+    rec3 = recs[0].read_text(encoding="utf-8").splitlines()
+    assert len(rec3) == EXPECTED_RECORD_FIELDS, rec3
+    assert "x86_64-w64-windows-gnu-clang.cfg" in rec3[5].lower(), (
+        f"Config-selection regression: adding higher-priority .cfg did not invalidate linkplan-v1!\nREC3={rec3}"
+    )
+    assert rec3[6] != rec2[6], "Config-selection regression: cfg_sha did not update for higher-priority .cfg"
+    print("PASS direct ld.lld silent fallback (P2-1), quoted .cfg closure (P1-3), in-place refresh (P1-4), and higher-priority .cfg invalidation", flush=True)
 
 
 def test_windows_mingw_linkplan_and_direct_lld(
@@ -484,14 +509,20 @@ def test_windows_mingw_linkplan_and_direct_lld(
     junc_dir = work / "scoop_current"
     mkj = run(["cmd", "/c", "mklink", "/J", str(junc_dir), str(real_tc_root)], work, env, expect_ok=False)
     if mkj.returncode == 0 and (junc_dir / "bin" / "clang.exe").is_file():
-        junc_cache = work / "junc_localappdata"
-        junc_cache.mkdir(parents=True, exist_ok=True)
-        junc_env = dict(env, LOCALAPPDATA=str(junc_cache), FREAK_CLANG=str(junc_dir / "bin" / "clang.exe"))
-        out_junc = work / "console_junc.exe"
-        rj = run([str(installed), "build", str(src), "--O0", "-o", str(out_junc)], work, junc_env)
-        assert "Linking packaged Windows runtime objects (direct lld)" in rj.stdout, rj.stdout
-        assert run([str(out_junc)], work, junc_env).stdout.strip() == "DIRECT_LLD_OK"
-        print("PASS P1-1 Scoop-style NTFS junction canonicalizes -L inside tc_root", flush=True)
+        try:
+            junc_cache = work / "junc_localappdata"
+            junc_cache.mkdir(parents=True, exist_ok=True)
+            junc_env = dict(env, LOCALAPPDATA=str(junc_cache), FREAK_CLANG=str(junc_dir / "bin" / "clang.exe"))
+            out_junc = work / "console_junc.exe"
+            rj = run([str(installed), "build", str(src), "--O0", "-o", str(out_junc)], work, junc_env)
+            assert "Linking packaged Windows runtime objects (direct lld)" in rj.stdout, rj.stdout
+            assert run([str(out_junc)], work, junc_env).stdout.strip() == "DIRECT_LLD_OK"
+            print("PASS P1-1 Scoop-style NTFS junction canonicalizes -L inside tc_root", flush=True)
+        finally:
+            try:
+                os.rmdir(junc_dir)
+            except OSError:
+                pass
 
     # 8. Comprehensive poison-rejection tests (incl. P1-2 sibling .exe, cc1_spec-only, cleared .cfg,
     # and P1-4 in-place refresh verification).
