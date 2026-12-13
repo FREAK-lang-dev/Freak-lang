@@ -2523,30 +2523,59 @@ task v4_editor_line_first_token(stream_id: int, token_id: int) -> int {
     give back first
 }
 
--- The `---` block documenting a declaration that starts at `start`, or "".
--- Only keywords (and a launch scope) may precede the declaration on its
--- line, so a parameter never shows its task's docs. Attribute lines may
--- sit between the block and the declaration; a blank line or an ordinary
--- comment ends the block.
-task v4_editor_doc_comment_at(stream_id: int, start: int) -> word {
-    pilot first = v4_lex_first_boundary(stream_id, start, false)
-    pilot k = first - 1
-    pilot on_line = true
-    repeat until k < 0 or not on_line {
-        pilot kind = v4_lex_token_type(stream_id, k)
-        pilot value = v4_lex_token_value(stream_id, k)
-        if kind == v4_tok_trivia {
-            if value == "\n" or v4_slice(value, 0, 2) == "--" {
-                on_line = false
-            } else {
-                k -= 1
+-- The next non-trivia token at or after token_id, or stop.
+task v4_editor_next_real_token(stream_id: int, token_id: int, stop: int) -> int {
+    pilot k = token_id
+    repeat until k >= stop {
+        if v4_lex_token_type(stream_id, k) != v4_tok_trivia { give back k }
+        k += 1
+    }
+    give back stop
+}
+
+-- Skips `@name` and `@name(args)` attributes starting at token_id; gives
+-- back the first token after them (or stop).
+task v4_editor_skip_attributes(stream_id: int, token_id: int, stop: int) -> int {
+    pilot k = v4_editor_next_real_token(stream_id, token_id, stop)
+    repeat until k >= stop or v4_lex_token_value(stream_id, k) != "@" {
+        pilot name_token = v4_editor_next_real_token(stream_id, k + 1, stop)
+        k = v4_editor_next_real_token(stream_id, name_token + 1, stop)
+        if k < stop and v4_lex_token_value(stream_id, k) == "(" {
+            pilot depth = 0
+            pilot closed = false
+            repeat until k >= stop or closed {
+                pilot value = v4_lex_token_value(stream_id, k)
+                if value == "(" { depth += 1 }
+                if value == ")" {
+                    depth -= 1
+                    if depth == 0 { closed = true }
+                }
+                k += 1
             }
-        } else if kind == v4_tok_keyword or value == "(" or value == ")" or value == "package" or value == "universe" {
-            k -= 1
-        } else {
-            give back ""
+            k = v4_editor_next_real_token(stream_id, k, stop)
         }
     }
+    give back k
+}
+
+-- The `---` block documenting a declaration that starts at `start`, or "".
+-- On the declaration's line only attributes (`@deprecated task ...`),
+-- keywords and a launch scope may precede it, so a parameter never shows
+-- its task's docs. Attribute lines may sit between the block and the
+-- declaration; a blank line or an ordinary comment ends the block.
+task v4_editor_doc_comment_at(stream_id: int, start: int) -> word {
+    pilot first = v4_lex_first_boundary(stream_id, start, false)
+    pilot line_first = v4_editor_line_first_token(stream_id, first)
+    pilot j = v4_editor_skip_attributes(stream_id, line_first, first)
+    repeat until j >= first {
+        pilot kind = v4_lex_token_type(stream_id, j)
+        pilot value = v4_lex_token_value(stream_id, j)
+        if kind != v4_tok_trivia and kind != v4_tok_keyword and value != "(" and value != ")" and value != "package" and value != "universe" {
+            give back ""
+        }
+        j += 1
+    }
+    pilot k = line_first - 1
     pilot docs = ""
     pilot have = false
     pilot newlines = 0
