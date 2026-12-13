@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -174,10 +175,9 @@ task main() -> int {
 
 class DiffDriverTests(unittest.TestCase):
     def test_compiler_crash_is_its_own_failing_bucket(self):
-        from unittest import mock
         import diff_meiya
         crashed = subprocess.CompletedProcess([], -11, stdout="", stderr="")
-        with mock.patch.object(diff_meiya.subprocess, "run", return_value=crashed):
+        with unittest.mock.patch.object(diff_meiya.subprocess, "run", return_value=crashed):
             verdict = diff_meiya.meiya_verdict(Path("freak_v4_compiler"), "x86_64", Path("case.fk"))
         self.assertEqual(verdict[0], "crash")
         row = diff_meiya.Row("area/case", "check", kernel="accept", meiya="crash")
