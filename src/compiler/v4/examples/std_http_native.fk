@@ -28,6 +28,8 @@ task main() -> int {
     -- reads it as U+FFFD; both keep every whole chunk, in linear time.
     pilot cut_body = http_resp_body(http_get("127.0.0.1", "/chunked-cut", port))
     say "cut " + word_from_int(cut_body.byte_at(0)) + " " + word_from_int(cut_body.byte_at(159999))
+    -- Chunks of one byte each that only make a scalar together.
+    say "split [" + http_resp_body(http_get("127.0.0.1", "/chunked-split", port)) + "]"
     pilot big = http_get("127.0.0.1", "/big", port)
     say "big " + word_from_int(http_resp_body(big).length())
     give back 0

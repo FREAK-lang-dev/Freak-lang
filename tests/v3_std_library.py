@@ -100,6 +100,11 @@ class LoopbackServer:
                         # that cuts the last scalar: the payload is not UTF-8.
                         conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                                      + (b"2\r\n" + "é".encode() + b"\r\n") * 80000 + b"1\r\n" + "é".encode())
+                    elif path == b"/chunked-split":
+                        # Each chunk holds one byte of é (c3, then a9): the
+                        # scalar only exists once the framing is gone.
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                     b"1\r\n\xc3\r\n1\r\n\xa9\r\n0\r\n\r\n")
                     elif path == b"/chunked-overlong":
                         # Raw bytes that are not UTF-8 only because they are an
                         # overlong U+0001 (e0 80 81). V3.5 words keep them.
