@@ -363,10 +363,14 @@ task cli_ui_skip_ws_comments(source: word, start_i: int) -> int {
     give back i
 }
 
-task cli_source_uses_ui(source: word) -> bool {
-    -- Lexical scan matching lexer.fk whitespace/comment/string rules: detects
-    -- bare `ui :: ...` (with optional whitespace/comments before `::`) and
-    -- `use std :: ui` imports before transpilation.
+-- Maximum nested string-interpolation recursion depth for UI lexical scan.
+pilot CLI_UI_SCAN_MAX_DEPTH = 16
+
+task cli_source_uses_ui_depth(source: word, depth: int) -> bool {
+    -- Lexical scan matching lexer.fk whitespace/comment/string/interpolation
+    -- rules: detects bare `ui :: ...` (including inside `{...}` string
+    -- interpolations) and `use std :: ui` imports before transpilation.
+    if depth > CLI_UI_SCAN_MAX_DEPTH { give back true }
     pilot mut i = 0
     pilot n = source.length()
     repeat until i >= n {
@@ -374,7 +378,7 @@ task cli_source_uses_ui(source: word) -> bool {
         if i >= n { break }
         pilot b: int = source.byte_at(i)
         if b == 34 {
-            -- Skip double-quoted string literal respecting backslash escapes.
+            -- Scan double-quoted string literal respecting escapes and `{...}` interpolations.
             i += 1
             repeat until i >= n {
                 pilot sb: int = source.byte_at(i)
@@ -383,6 +387,41 @@ task cli_source_uses_ui(source: word) -> bool {
                 } else if sb == 34 {
                     i += 1
                     break
+                } else if sb == 123 {
+                    -- 123 = '{', 125 = '}': extract balanced interpolation body and scan it.
+                    i += 1
+                    pilot expr_start = i
+                    pilot mut brace_depth = 1
+                    pilot mut in_inner_str = false
+                    repeat until i >= n or brace_depth <= 0 {
+                        pilot ib: int = source.byte_at(i)
+                        if in_inner_str {
+                            if ib == 92 and i + 1 < n {
+                                i += 2
+                            } else if ib == 34 {
+                                in_inner_str = false
+                                i += 1
+                            } else {
+                                i += 1
+                            }
+                        } else if ib == 34 {
+                            in_inner_str = true
+                            i += 1
+                        } else if ib == 123 {
+                            brace_depth += 1
+                            i += 1
+                        } else if ib == 125 {
+                            brace_depth -= 1
+                            i += 1
+                        } else {
+                            i += 1
+                        }
+                    }
+                    pilot mut expr_end = i
+                    if brace_depth == 0 and expr_end > expr_start { expr_end -= 1 }
+                    if expr_end > expr_start and cli_source_uses_ui_depth(source.substring(expr_start, expr_end - expr_start), depth + 1) {
+                        give back true
+                    }
                 } else {
                     i += 1
                 }
@@ -425,6 +464,10 @@ task cli_source_uses_ui(source: word) -> bool {
         }
     }
     give back false
+}
+
+task cli_source_uses_ui(source: word) -> bool {
+    give back cli_source_uses_ui_depth(source, 0)
 }
 
 task cli_transpile(src_file: word, source: word, target: word) -> word {
@@ -472,6 +515,18 @@ task cli_transpile_for_build(src_file: word, source: word, target: word, hash_dr
 
     pilot parse_lap = cli_view_step_begin("Parsing", false)
     parse_program()
+    if not cli_link_ui {
+        pilot mut eui = 0
+        pilot eui_n = array_len(ast_expr_vals)
+        repeat until eui >= eui_n {
+            pilot ev: word = array_get(ast_expr_vals, eui)
+            if ev.starts_with("ui::") {
+                cli_link_ui = true
+                eui = eui_n
+            }
+            eui += 1
+        }
+    }
     if error_count == 0 { cli_project_bind_ast() }
     if error_count > 0 {
         cli_view_step_fail(parse_lap, "Parsing")
@@ -2269,6 +2324,59 @@ task cli_lp_is_safe_lib_flag(tok: word) -> bool {
     give back true
 }
 
+task cli_lp_canonicalize_absent_dir(raw_dir: word) -> word {
+    -- Resolve a missing absolute directory path by canonicalizing its deepest
+    -- existing directory ancestor (handling Scoop/NTFS junctions) and rejoining
+    -- the missing relative segments without allowing '..' traversal.
+    if raw_dir == "" or not cli_path_is_absolute(raw_dir) or raw_dir.contains("..") {
+        give back ""
+    }
+    pilot tails = array_new()
+    pilot mut cur = cli_lp_strip_verbatim(raw_dir)
+    -- Strip trailing slashes while preserving drive roots like "C:/".
+    repeat until cur.length() <= 3 or (not cur.ends_with("/") and not cur.ends_with("\\")) {
+        cur = cur.substring(0, cur.length() - 1)
+    }
+    pilot mut base_canon = ""
+    pilot mut steps = 0
+    repeat until cur == "" or steps >= 32 {
+        pilot canon = cli_runtime_cache_canonical(cur)
+        if canon != "" {
+            if cli_lp_is_directory(canon) {
+                base_canon = cli_lp_strip_verbatim(canon)
+            }
+            break
+        }
+        pilot parent = cli_path_parent(cur)
+        if parent == "" or parent == cur { break }
+        pilot mut seg_start = parent.length()
+        repeat until seg_start >= cur.length() {
+            pilot sb: int = cur.byte_at(seg_start)
+            -- 47 = '/', 92 = '\\'
+            if sb != 47 and sb != 92 { break }
+            seg_start += 1
+        }
+        pilot seg = cur.substring(seg_start, cur.length() - seg_start)
+        if seg == "" or seg == "." or seg == ".." or seg.contains("/") or seg.contains("\\") {
+            base_canon = ""
+            break
+        }
+        array_push(tails, seg)
+        cur = parent
+        steps += 1
+    }
+    pilot mut out = base_canon
+    if out != "" {
+        pilot mut ti = array_len(tails) - 1
+        repeat until ti < 0 {
+            out = cli_host_path_join(out, array_get(tails, ti))
+            ti -= 1
+        }
+    }
+    array_release(tails)
+    give back out
+}
+
 task cli_lp_validate_tokens(joined: word, tc_root: word, expect_emul: bool) -> bool {
     if joined == "" { give back not expect_emul }
     if tc_root == "" { give back false }
@@ -2302,13 +2410,26 @@ task cli_lp_validate_tokens(joined: word, tc_root: word, expect_emul: bool) -> b
                 -- Allowed static Windows PE/MinGW linker mode flag.
             } else if tok.starts_with("-L") {
                 pilot raw_dir = tok.substring(2, tok.length() - 2)
+                if not cli_path_is_absolute(raw_dir) { give back false }
                 pilot canon_dir = cli_runtime_cache_canonical(raw_dir)
-                if canon_dir == "" or not cli_lp_is_directory(canon_dir) { give back false }
-                pilot ldir = cli_lp_norm_path(canon_dir)
-                if not ldir.starts_with(root_prefix) and ldir != tc_root { give back false }
+                if canon_dir != "" {
+                    if not cli_lp_is_directory(canon_dir) { give back false }
+                    pilot ldir = cli_lp_norm_path(canon_dir)
+                    if not ldir.starts_with(root_prefix) and ldir != tc_root { give back false }
+                } else {
+                    pilot dir_info = fs::stat_checked(raw_dir)
+                    pilot dir_missing = fs::result_missing(dir_info)
+                    fs::result_release(dir_info)
+                    if not dir_missing { give back false }
+                    pilot canon_absent = cli_lp_canonicalize_absent_dir(raw_dir)
+                    if canon_absent == "" { give back false }
+                    pilot labs = cli_lp_norm_path(canon_absent)
+                    if not labs.starts_with(root_prefix) and labs != tc_root { give back false }
+                }
             } else if tok.starts_with("-l") {
                 if not cli_lp_is_safe_lib_flag(tok) { give back false }
             } else if not tok.starts_with("-") {
+                if not cli_path_is_absolute(tok) { give back false }
                 pilot canon_f = cli_runtime_cache_canonical(tok)
                 if canon_f == "" or not cli_lp_is_regular_file(canon_f) { give back false }
                 pilot norm_f = cli_lp_norm_path(canon_f)
@@ -2735,33 +2856,47 @@ task cli_lp_prepare(opt: word, cross: word) -> void {
                     } else if tk == "-m" {
                         prev_was_m = true
                     } else if tk.starts_with("-L") and tk.length() > 2 {
-                        -- Canonicalize existing -L dirs (supporting Scoop junctions and
-                        -- rejecting outside junctions); omit nonexistent dirs such as
-                        -- LLVM-MinGW's absent mingw/lib search entry.
+                        -- Reject cwd-relative -L paths (cwd-dependent plans fall back to Clang).
+                        -- Preserve absent absolute -L dirs (canonicalized through their deepest
+                        -- existing ancestor) so ld.lld searches them immediately if populated later
+                        -- while live token validation rejects any junction escaping tc_root.
                         pilot raw_dir = tk.substring(2, tk.length() - 2)
-                        pilot canon_dir = cli_runtime_cache_canonical(raw_dir)
-                        if canon_dir != "" {
-                            if cli_lp_is_directory(canon_dir) {
-                                emit_tok = "-L" + cli_lp_strip_verbatim(canon_dir)
-                            } else {
-                                tokens_ok = false
-                            }
+                        if not cli_path_is_absolute(raw_dir) {
+                            tokens_ok = false
                         } else {
-                            pilot dir_info = fs::stat_checked(raw_dir)
-                            pilot dir_missing = fs::result_missing(dir_info)
-                            fs::result_release(dir_info)
-                            if dir_missing {
-                                keep_tok = false
+                            pilot canon_dir = cli_runtime_cache_canonical(raw_dir)
+                            if canon_dir != "" {
+                                if cli_lp_is_directory(canon_dir) {
+                                    emit_tok = "-L" + cli_lp_strip_verbatim(canon_dir)
+                                } else {
+                                    tokens_ok = false
+                                }
                             } else {
-                                tokens_ok = false
+                                pilot dir_info = fs::stat_checked(raw_dir)
+                                pilot dir_missing = fs::result_missing(dir_info)
+                                fs::result_release(dir_info)
+                                if dir_missing {
+                                    pilot canon_absent = cli_lp_canonicalize_absent_dir(raw_dir)
+                                    if canon_absent != "" {
+                                        emit_tok = "-L" + canon_absent
+                                    } else {
+                                        tokens_ok = false
+                                    }
+                                } else {
+                                    tokens_ok = false
+                                }
                             }
                         }
                     } else if not tk.starts_with("-") {
-                        pilot canon_f = cli_runtime_cache_canonical(tk)
-                        if canon_f != "" and cli_lp_is_regular_file(canon_f) {
-                            emit_tok = cli_lp_strip_verbatim(canon_f)
-                        } else {
+                        if not cli_path_is_absolute(tk) {
                             tokens_ok = false
+                        } else {
+                            pilot canon_f = cli_runtime_cache_canonical(tk)
+                            if canon_f != "" and cli_lp_is_regular_file(canon_f) {
+                                emit_tok = cli_lp_strip_verbatim(canon_f)
+                            } else {
+                                tokens_ok = false
+                            }
                         }
                     }
                     if tokens_ok and keep_tok {
