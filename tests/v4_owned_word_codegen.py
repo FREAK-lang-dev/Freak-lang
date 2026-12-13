@@ -140,7 +140,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clang", default=os.environ.get("FREAK_CLANG") or shutil.which("clang"))
     parser.add_argument("--plain", action="store_true")
-    parser.add_argument("--compiler-opt", type=int, choices=(0, 1, 2, 3), default=0)
+    parser.add_argument("--compiler-opt", type=int, choices=(0, 1, 2, 3), default=2)
+    parser.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 1)))
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if not args.clang:
@@ -160,22 +161,35 @@ def main() -> int:
             os.environ["ASAN_OPTIONS"] = "halt_on_error=1:detect_leaks=1:exitcode=86"
             os.environ["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1:exitcode=85"
         with tempfile.TemporaryDirectory(prefix="freak-v4-owned-codegen-") as temporary:
+            from concurrent.futures import ThreadPoolExecutor
+
             directory = Path(temporary)
-            for name, expected in EXPECTED.items():
+            audit_flags = (
+                "-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1",
+                "-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1",
+            )
+            extra_cflags = audit_flags if args.plain else (
+                *audit_flags,
+                "-g",
+                "-fsanitize=address,undefined",
+                "-fno-omit-frame-pointer",
+            )
+            # Precompile the shared runtime objects once before fanning out across programs.
+            build.native_runtime_objects(args.clang, opt=2, extra_cflags=extra_cflags)
+
+            def run_one(item: tuple[str, str]) -> tuple[dict, str]:
+                name, expected = item
                 source = checks.V4_ROOT / "examples" / name
                 module = build.emit_module(compiler, source, target,
                                            root_mode="bootstrap" if name in BOOTSTRAP_ROOT else "strict")
                 llvm_path = directory / (name + ".ll")
                 llvm_path.write_bytes(module.encode("utf-8"))
                 binary = directory / (name + (".exe" if os.name == "nt" else ".native"))
-                command = build.native_link_command(args.clang, llvm_path, binary)
-                if name in C_HELPERS:
-                    command.insert(command.index("-o"), str(checks.V4_ROOT / "examples" / C_HELPERS[name]))
-                command += ["-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1",
-                            "-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1"]
-                if not args.plain:
-                    command += ["-g", "-fsanitize=address,undefined",
-                                "-fno-omit-frame-pointer"]
+                extra_sources = (str(checks.V4_ROOT / "examples" / C_HELPERS[name]),) if name in C_HELPERS else ()
+                command = build.cached_native_link_command(
+                    args.clang, llvm_path, binary,
+                    opt=2, extra_cflags=extra_cflags, extra_sources=extra_sources,
+                )
                 linked = checks.run_with_heartbeat(
                     command, label=f"owned word native link: {name}",
                     timeout_seconds=120, memory_limit_mb=512,
@@ -187,15 +201,23 @@ def main() -> int:
                     timeout_seconds=30, memory_limit_mb=128,
                 )
                 actual = assert_native_output(native, expected)
-                report["programs"].append({
+                entry = {
                     "source": name,
                     "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                     "module_sha256": hashlib.sha256(module.encode("utf-8")).hexdigest(),
                     "stdout_sha256": hashlib.sha256(actual.encode("utf-8")).hexdigest(),
                     "status": "pass",
-                })
-                print(f"{name}: exact native output, zero owners, "
-                      + ("plain portability PASS" if args.plain else "ASan + UBSan PASS"), flush=True)
+                }
+                msg = (f"{name}: exact native output, zero owners, "
+                       + ("plain portability PASS" if args.plain else "ASan + UBSan PASS"))
+                return entry, msg
+
+            items = list(EXPECTED.items())
+            workers = max(1, min(args.jobs, len(items)))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for entry, msg in pool.map(run_one, items):
+                    report["programs"].append(entry)
+                    print(msg, flush=True)
     finally:
         for name, value in previous.items():
             if value is None:

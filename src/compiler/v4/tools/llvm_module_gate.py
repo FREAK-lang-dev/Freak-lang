@@ -134,7 +134,7 @@ def main() -> int:
     if clang is None:
         parser.error("clang is required to build the V4 compiler")
     started = time.monotonic()
-    compiler = build_v4.bootstrap(clang)
+    compiler = build_v4.bootstrap(clang, 2)
     cases = [] if args.skip_examples else [(source, target) for source in examples() for target in TARGETS]
     failures: list[str] = []
     reports: list[str] = []

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import os
 from pathlib import Path
 import shlex
@@ -129,22 +130,8 @@ def exe_name(stem: str) -> str:
 
 def runtime_objects(clang: str) -> list[Path]:
     """The V4 runtime as objects, built once at -O2 for both routes."""
-    out = Mode.work / "runtime"
-    out.mkdir(parents=True, exist_ok=True)
-    objects = []
-    for name in SOURCE_NAMES:
-        source = checks.RUNTIME_ROOT / name
-        target = out / (Path(name).stem + ".o")
-        built = checks.run_with_heartbeat(
-            [clang, "-w", "-O2", *(SANITIZE_COMPILE if Mode.sanitize else ()), "-c", str(source),
-             f"-I{checks.RUNTIME_ROOT}", "-o", str(target)],
-            label=f"V4 runtime object {name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
-            memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
-        )
-        if built.returncode != 0:
-            raise RuntimeError(f"runtime source {name} did not compile:\n{built.stdout}{built.stderr}")
-        objects.append(target)
-    return objects
+    extra = SANITIZE_COMPILE if Mode.sanitize else ()
+    return build_v4.native_runtime_objects(clang, opt=2, extra_cflags=extra)
 
 
 def check_sanitizer_link(clang: str) -> None:
@@ -216,15 +203,49 @@ class Skipped(Exception):
     """No comparison is possible for this program (listed, not failed)."""
 
 
-def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], source: Path,
-            triple: str, link_triple: str, levels: tuple[str, ...]) -> str:
+def _std_digest() -> str:
+    root = build_v4.std_root()
+    sha = hashlib.sha256()
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                sha.update(path.relative_to(root).as_posix().encode("utf-8"))
+                sha.update(path.read_bytes())
+    return sha.hexdigest()[:24]
+
+
+def cached_emit_module(compiler: Path, compiler_key: str, source: Path, triple: str) -> str:
+    """Reuse an unchanged example's emitted LLVM module across plain/sanitize/lld passes."""
+    cache_dir = WORK / "module-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    mode = llvm_module_gate.root_mode(source)
+    key = hashlib.sha256(
+        f"{compiler_key}\0{triple}\0{mode}\0{source.name}\0".encode("utf-8") + source.read_bytes()
+    ).hexdigest()[:24]
+    cached_ll = cache_dir / f"{source.stem}.{key}.ll"
+    cached_refusal = cache_dir / f"{source.stem}.{key}.refused"
+    if cached_refusal.is_file():
+        raise Skipped(cached_refusal.read_text(encoding="utf-8"))
+    if cached_ll.is_file():
+        return cached_ll.read_text(encoding="utf-8")
     try:
-        _, module = llvm_module_gate.run_compiler(compiler, source, triple, llvm_module_gate.root_mode(source), check=False)
+        _, module = llvm_module_gate.run_compiler(compiler, source, triple, mode, check=False)
     except RuntimeError as exc:
         refusal = llvm_module_gate.NATIVE_REFUSAL.search(str(exc))
         if refusal is None:
             raise
-        raise Skipped(f"{source.name}: refused by codegen: {refusal.group(1)}") from exc
+        reason = f"{source.name}: refused by codegen: {refusal.group(1)}"
+        cached_refusal.write_text(reason, encoding="utf-8")
+        raise Skipped(reason) from exc
+    tmp = cached_ll.with_suffix(f".tmp.{os.getpid()}")
+    tmp.write_text(module, encoding="utf-8")
+    os.replace(tmp, cached_ll)
+    return module
+
+
+def compare(clang: str, compiler: Path, compiler_key: str, driver: Path, runtime: list[Path], source: Path,
+            triple: str, link_triple: str, levels: tuple[str, ...]) -> str:
+    module = cached_emit_module(compiler, compiler_key, source, triple)
     work = Mode.work / source.stem
     if work.exists():
         shutil.rmtree(work)
@@ -350,7 +371,8 @@ def main() -> int:
         driver = build_llvm_bridge.build_text_driver(clang, root, WORK / exe_name("freak_lb_text_driver"))
         if args.lld:
             Mode.lld = build_llvm_bridge.build_link_driver(clang, root, WORK / exe_name("freak_lb_link_driver"))
-        compiler = build_v4.bootstrap(clang)
+        compiler = build_v4.bootstrap(clang, 2)
+        compiler_key = hashlib.sha256(compiler.read_bytes()).hexdigest()[:24] + ":" + _std_digest()
         if Mode.sanitize:
             check_sanitizer_link(clang)
         runtime = runtime_objects(clang)
@@ -369,7 +391,7 @@ def main() -> int:
 
     def one(source: Path) -> None:
         try:
-            reports.append(compare(clang, compiler, driver, runtime, source, triple, link_triple, levels))
+            reports.append(compare(clang, compiler, compiler_key, driver, runtime, source, triple, link_triple, levels))
         except Skipped as exc:
             skipped.append(str(exc))
         except RuntimeError as exc:

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import os
 from pathlib import Path
 import platform
@@ -10,10 +12,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 import check_v4 as checks
 
-from freakc.v4_native_runtime import SOURCE_NAMES, TLS_SOURCE_NAMES, module_needs_tls
+from freakc.v4_native_runtime import HEADER_NAMES, SOURCE_NAMES, TLS_SOURCE_NAMES, module_needs_tls
 
 
 def v35_seed_module():
@@ -90,6 +93,156 @@ def require_distinct_output(source: Path, output: Path) -> None:
             raise RuntimeError(f"output aliases source file: {output}")
     except OSError as exc:
         raise RuntimeError(f"could not establish source/output identity: {exc}") from exc
+
+
+_RUNTIME_OBJ_LOCKS_GUARD = threading.Lock()
+_RUNTIME_OBJ_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _runtime_obj_lock(key: str) -> threading.Lock:
+    with _RUNTIME_OBJ_LOCKS_GUARD:
+        lock = _RUNTIME_OBJ_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _RUNTIME_OBJ_LOCKS[key] = lock
+        return lock
+
+
+def _clang_executable_path(clang: str) -> Path | None:
+    resolved = shutil.which(clang) or clang
+    path = Path(resolved)
+    return path if path.is_file() else None
+
+
+def native_runtime_objects(
+    clang: str,
+    *,
+    opt: int = 2,
+    extra_cflags: tuple[str, ...] = (),
+    needs_tls: bool = False,
+) -> list[Path]:
+    """Compile and hash-cache V4 native runtime objects once per compiler/flags/source."""
+    sources = (*SOURCE_NAMES, *TLS_SOURCE_NAMES) if needs_tls else SOURCE_NAMES
+    obj_ext = ".obj" if sys.platform.startswith("win") else ".o"
+    header_digest = hashlib.sha256()
+    for name in sorted(HEADER_NAMES):
+        path = checks.RUNTIME_ROOT / name
+        if path.is_file():
+            header_digest.update(name.encode("utf-8"))
+            header_digest.update(path.read_bytes())
+    # Include all .inc files under RUNTIME_ROOT (freak_runtime.c includes them).
+    for inc in sorted(checks.RUNTIME_ROOT.glob("*.inc")):
+        header_digest.update(inc.name.encode("utf-8"))
+        header_digest.update(inc.read_bytes())
+    headers_key = header_digest.hexdigest()
+
+    clang_path = _clang_executable_path(clang)
+    clang_id = str(clang_path.resolve()) if clang_path is not None else clang
+    if clang_path is not None:
+        try:
+            st = clang_path.stat()
+            clang_id += f":{st.st_size}:{st.st_mtime_ns}"
+        except OSError:
+            pass
+
+    cache_root = checks.RUNTIME_BUILD_ROOT / "v4_runtime_objs"
+    cache_root.mkdir(parents=True, exist_ok=True)
+
+    plan: list[tuple[Path, Path, Path, str]] = []
+    for name in sources:
+        src = checks.RUNTIME_ROOT / name
+        key = hashlib.sha256(
+            "\0".join([
+                "v4-runtime-obj-v1",
+                clang_id,
+                f"-O{opt}",
+                *extra_cflags,
+                headers_key,
+                name,
+            ]).encode("utf-8") + src.read_bytes()
+        ).hexdigest()[:24]
+        stem = name.replace("/", "__").removesuffix(".c")
+        obj = cache_root / f"{stem}.{key}{obj_ext}"
+        stamp = cache_root / f"{stem}.{key}.sha256"
+        plan.append((src, obj, stamp, key))
+
+    def ensure_one(item: tuple[Path, Path, Path, str]) -> Path:
+        src, obj, stamp, key = item
+        with _runtime_obj_lock(str(obj)):
+            if obj.is_file() and stamp.is_file():
+                try:
+                    if stamp.read_text(encoding="utf-8").strip() == key:
+                        return obj
+                except OSError:
+                    pass
+            tmp = obj.with_name(f"{obj.name}.tmp.{os.getpid()}.{threading.get_ident()}{obj_ext}")
+            cmd = [
+                clang, "-w", f"-O{opt}", *extra_cflags,
+                "-c", str(src), f"-I{checks.RUNTIME_ROOT}", "-o", str(tmp),
+            ]
+            result = checks.run_with_heartbeat(
+                cmd, label=f"V4 runtime object: {src.name}",
+                timeout_seconds=120, memory_limit_mb=1024,
+            )
+            if result.returncode != 0:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError(f"V4 runtime object compile failed for {src.name}:\n{result.stdout}{result.stderr}")
+            if not tmp.is_file():
+                raise RuntimeError(f"V4 runtime object compiler did not produce {tmp}")
+            os.replace(tmp, obj)
+            stamp.write_text(key, encoding="utf-8")
+            return obj
+
+    missing = [item for item in plan if not (item[1].is_file() and item[2].is_file())]
+    if len(missing) > 1:
+        workers = max(1, min(len(missing), os.cpu_count() or 1, 4))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(ensure_one, missing))
+    return [ensure_one(item) for item in plan]
+
+
+def cached_native_link_command(
+    clang: str,
+    llvm_path: Path,
+    output: Path,
+    *,
+    opt: int = 2,
+    extra_cflags: tuple[str, ...] = (),
+    extra_sources: tuple[str, ...] = (),
+) -> list[str]:
+    """Link an LLVM module using hash-cached precompiled V4 runtime objects.
+
+    Falls back to native_link_command when clang is not a real host executable
+    (e.g. unit-test mocks).
+    """
+    if _clang_executable_path(clang) is None:
+        cmd = native_link_command(clang, llvm_path, output)
+        if opt != 2:
+            cmd[2] = f"-O{opt}"
+        if extra_sources:
+            idx = cmd.index("-o")
+            for src in reversed(extra_sources):
+                cmd.insert(idx, src)
+        if extra_cflags:
+            cmd.extend(extra_cflags)
+        return cmd
+
+    needs_tls = llvm_path.is_file() and module_needs_tls(
+        llvm_path.read_text(encoding="utf-8", errors="replace")
+    )
+    runtime_objs = native_runtime_objects(
+        clang, opt=opt, extra_cflags=extra_cflags, needs_tls=needs_tls,
+    )
+    linker_args = ["-fuse-ld=lld"] if (sys.platform.startswith("linux") and shutil.which("ld.lld")) else []
+    return [
+        clang, "-w", f"-O{opt}", *extra_cflags,
+        str(llvm_path), *extra_sources,
+        *(str(obj) for obj in runtime_objs),
+        f"-I{checks.RUNTIME_ROOT}",
+        "-o", str(output),
+        *linker_args,
+        *checks.runtime_platform_final_link_args(),
+    ]
 
 
 def native_link_command(clang: str, llvm_path: Path, output: Path, extra: tuple[Path, ...] = ()) -> list[str]:
@@ -415,7 +568,10 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
                     result = None
                 else:
                     result = checks.run_with_heartbeat(
-                        native_link_command(clang, llvm_path, args.output, tuple(args.link_input)),
+                        cached_native_link_command(
+                            clang, llvm_path, args.output,
+                            extra_sources=tuple(str(path) for path in args.link_input),
+                        ),
                         label="V4 native link", timeout_seconds=120, memory_limit_mb=1024,
                     )
             if result is not None and result.returncode != 0:
