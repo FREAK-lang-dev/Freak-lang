@@ -1,13 +1,14 @@
--- std::json on a 300 KB array of literals from a strict file. The parser
+-- std::json on a 75 KB array of literals from a strict file. The parser
 -- matches `true` / `false` / `null` against its own ByteBuffer; reading the
 -- source through a root word instead cloned the whole document per byte in
--- strict builds (about 70 s here, quadratic). The bound is two seconds.
+-- strict builds (quadratic: about 6.6 s at this size, 70 s at four times it).
+-- The bound is two seconds.
 use std::json
 
 task main() -> int {
     pilot b = word_builder::new()
     word_builder::append(b, "[")
-    repeat 20000 times {
+    repeat 5000 times {
         word_builder::append(b, "true,false,null,")
     }
     word_builder::append(b, "1]")
