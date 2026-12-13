@@ -23752,6 +23752,16 @@ def check_executable_smokes(
         write_text_if_changed(base_c_path, impl_c)
 
         runtime_h_source = read_text(RUNTIME_ROOT / "freak_runtime.h")
+        runtime_inc_sources = [
+            f"{p.name}\0{read_text(p)}" for p in sorted(RUNTIME_ROOT.glob("*.inc"))
+        ]
+        llhttp_root = ROOT / "third_party" / "llhttp"
+        if llhttp_root.is_dir():
+            runtime_inc_sources.extend(
+                f"{p.relative_to(ROOT).as_posix()}\0{read_text(p)}"
+                for p in sorted(llhttp_root.rglob("*"))
+                if p.is_file()
+            )
         platform_cache = runtime_platform_cache_parts(include_arg)
         platform_link_args = runtime_platform_link_args()
         linker_args = _fast_linker_args()
@@ -23762,12 +23772,16 @@ def check_executable_smokes(
 
         rt_default_obj = RUNTIME_BUILD_ROOT / f"freak_runtime_v4_smoke.default{obj_ext}"
         rt_default_stamp = RUNTIME_BUILD_ROOT / "freak_runtime_v4_smoke.default.obj.sha256"
-        rt_default_key = hash_text("v4-runtime-obj-v1", clang, runtime_h_source, runtime_source, *platform_cache)
+        rt_default_key = hash_text(
+            "v4-runtime-obj-v1", clang, runtime_h_source, runtime_source, *runtime_inc_sources, *platform_cache
+        )
 
         rt_limit_obj = RUNTIME_BUILD_ROOT / f"freak_runtime_v4_smoke.limit1024{obj_ext}"
         rt_limit_stamp = RUNTIME_BUILD_ROOT / "freak_runtime_v4_smoke.limit1024.obj.sha256"
         limit_flags = (f"-DFREAK_ARRAY_LIVE_LIMIT={C_ARRAY_HANDLE_RESOURCE_LIMIT}",)
-        rt_limit_key = hash_text("v4-runtime-obj-v1", clang, runtime_h_source, runtime_source, *limit_flags, *platform_cache)
+        rt_limit_key = hash_text(
+            "v4-runtime-obj-v1", clang, runtime_h_source, runtime_source, *runtime_inc_sources, *limit_flags, *platform_cache
+        )
 
         precompile_jobs = [
             (base_c_path, base_obj_path, base_stamp_path, base_obj_key, [include_arg], (), "precompile V4 crates base object"),

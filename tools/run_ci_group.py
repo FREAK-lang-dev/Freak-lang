@@ -47,17 +47,23 @@ def parse_tasks(text: str) -> list[tuple[str, str]]:
 
 
 def resolve_bash() -> str:
-    """Find a bash executable for --shell bash (Git Bash on Windows, /bin/bash on POSIX)."""
-    bash = shutil.which("bash")
-    if bash:
-        return bash
+    """Find a bash executable for --shell bash (prefer Git Bash over WSL on Windows)."""
     if sys.platform == "win32":
+        bash = shutil.which("bash")
+        if bash and not Path(bash).resolve().as_posix().lower().endswith("/system32/bash.exe"):
+            return bash
         for candidate in (
             Path("C:/Program Files/Git/bin/bash.exe"),
             Path("C:/Program Files/Git/usr/bin/bash.exe"),
         ):
             if candidate.is_file():
                 return str(candidate)
+        if bash:
+            return bash
+    else:
+        bash = shutil.which("bash")
+        if bash:
+            return bash
     raise RuntimeError("bash executable not found for --shell bash")
 
 

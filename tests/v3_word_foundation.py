@@ -477,7 +477,7 @@ def _obj_cache_lock(key: str) -> threading.Lock:
         return lock
 
 
-def _runtime_headers_digest(runtime_root: Path) -> str:
+def _runtime_headers_digest(runtime_root: Path, repo: Path | None = None) -> str:
     digest = hashlib.sha256()
     for path in sorted(runtime_root.rglob("*")):
         if not path.is_file():
@@ -488,6 +488,17 @@ def _runtime_headers_digest(runtime_root: Path) -> str:
             digest.update(b"\0")
             digest.update(path.read_bytes())
             digest.update(b"\0")
+    # In development checkouts third_party/llhttp lives at repo root rather than under freakc/runtime.
+    if repo is not None:
+        llhttp_root = repo / "third_party" / "llhttp"
+        if llhttp_root.is_dir():
+            for path in sorted(llhttp_root.rglob("*")):
+                if path.is_file():
+                    rel = path.relative_to(repo).as_posix()
+                    digest.update(rel.encode("utf-8"))
+                    digest.update(b"\0")
+                    digest.update(path.read_bytes())
+                    digest.update(b"\0")
     return digest.hexdigest()
 
 
@@ -517,13 +528,18 @@ def cached_runtime_objects(
             # Stat metadata only strengthens cache invalidation; keep the resolved path identity on failure.
             pass
     cache_env = os.environ.get("FREAK_V3_TEST_OBJ_CACHE")
+    default_cache_name = (
+        f"freak-v3-test-obj-cache-{os.getuid()}"
+        if hasattr(os, "getuid")
+        else "freak-v3-test-obj-cache"
+    )
     cache_dir = (
         Path(cache_env)
         if cache_env
-        else (Path(tempfile.gettempdir()) / "freak-v3-test-obj-cache")
+        else (Path(tempfile.gettempdir()) / default_cache_name)
     )
     cache_dir.mkdir(parents=True, exist_ok=True)
-    headers_key = _runtime_headers_digest(runtime_root)
+    headers_key = _runtime_headers_digest(runtime_root, repo=repo)
     obj_ext = ".obj" if sys.platform == "win32" else ".o"
     result_objs: list[Path] = []
     for name in sources:
