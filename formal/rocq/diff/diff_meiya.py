@@ -87,14 +87,17 @@ def kernel_verdict(kcheck: Path, sexp: str, name: str) -> tuple[str, str]:
 def meiya_verdict(compiler: Path, target: str, case_path: Path) -> tuple[str, str, str]:
     proc = subprocess.run([str(compiler), str(case_path), target], capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=120)
+    # A signal is a compiler crash, never a verdict, even after diagnostics.
+    if proc.returncode < 0:
+        return "crash", "", f"exit {proc.returncode}"
     compiled = run_safety.parse_compiler_output(proc.stdout)
     errors = [d for d in compiled.errors() if d.stage in CHECK_STAGES]
     if errors:
         return "reject", errors[0].stage, errors[0].message
-    # A signal, or a nonzero exit before borrowck reported anything, is a
-    # compiler crash, never a verdict (codegen refusals after a clean
-    # borrowck still exit nonzero and count as accept).
-    if proc.returncode < 0 or (proc.returncode != 0 and "borrowck" not in compiled.stages):
+    # A nonzero exit before borrowck reported anything is a crash too
+    # (codegen refusals after a clean borrowck still exit nonzero and count
+    # as accept).
+    if proc.returncode != 0 and "borrowck" not in compiled.stages:
         return "crash", "", f"exit {proc.returncode}"
     return "accept", "", ""
 
