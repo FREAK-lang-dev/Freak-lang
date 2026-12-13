@@ -21702,6 +21702,7 @@ NATIVE_STD_HTTP_EXPECTED = (
     "post 201 [ok]\n"
     "options 201 [ok]\n"
     "many 200 160000\n"
+    "many nul 120000 0 0\n"
     "big 300000\n"
 )
 # Request bytes the server must see from the strict example, in order.
@@ -21713,6 +21714,7 @@ NATIVE_STD_HTTP_REQUESTS = (
     b"POST /post HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"Content-Type: text/plain\r\nContent-Length: 6\r\n\r\n" + "\u65e5\u672c".encode(),
     b"OPTIONS /opt HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
     b"GET /chunked-many HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /chunked-many-nul HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
     b"GET /big HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
 )
 # tests/v35_std_http_client.fk's own check counts (offline, then online),
