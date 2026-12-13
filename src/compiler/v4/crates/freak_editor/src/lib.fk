@@ -2508,183 +2508,115 @@ task v4_editor_doc_line_text(value: word) -> word {
     give back v4_slice(value, start, finish)
 }
 
--- The first non-trivia token of the line holding token_id.
-task v4_editor_line_first_token(stream_id: int, token_id: int) -> int {
-    pilot first = token_id
-    pilot k = token_id - 1
+-- The last non-trivia token at or before token_id, or -1.
+task v4_editor_prev_real_token(stream_id: int, token_id: int) -> int {
+    pilot k = token_id
     repeat until k < 0 {
-        if v4_lex_token_type(stream_id, k) == v4_tok_trivia {
-            if v4_lex_token_value(stream_id, k) == "\n" { give back first }
-        } else {
-            first = k
-        }
+        if v4_lex_token_type(stream_id, k) != v4_tok_trivia { give back k }
         k -= 1
     }
-    give back first
-}
-
--- The next non-trivia token at or after token_id, or stop.
-task v4_editor_next_real_token(stream_id: int, token_id: int, stop: int) -> int {
-    pilot k = token_id
-    repeat until k >= stop {
-        if v4_lex_token_type(stream_id, k) != v4_tok_trivia { give back k }
-        k += 1
-    }
-    give back stop
-}
-
--- Skips `@name` and `@name(args)` attributes starting at token_id; gives
--- back the first token after them (or stop).
-task v4_editor_skip_attributes(stream_id: int, token_id: int, stop: int) -> int {
-    pilot k = v4_editor_next_real_token(stream_id, token_id, stop)
-    repeat until k >= stop or v4_lex_token_syntax_value(stream_id, k) != "@" {
-        pilot name_token = v4_editor_next_real_token(stream_id, k + 1, stop)
-        k = v4_editor_next_real_token(stream_id, name_token + 1, stop)
-        if k < stop and v4_lex_token_syntax_value(stream_id, k) == "(" {
-            pilot depth = 0
-            pilot closed = false
-            repeat until k >= stop or closed {
-                pilot value = v4_lex_token_syntax_value(stream_id, k)
-                if value == "(" { depth += 1 }
-                if value == ")" {
-                    depth -= 1
-                    if depth == 0 { closed = true }
-                }
-                k += 1
-            }
-            k = v4_editor_next_real_token(stream_id, k, stop)
-        }
-    }
-    give back k
-}
-
--- Skips an item prefix of attributes and a `launch`, `launch(package)` or
--- `launch(universe)` visibility, in any order, before stop.
-task v4_editor_skip_item_prefix(stream_id: int, token: int, stop: int) -> int {
-    pilot k = token
-    pilot moved = true
-    repeat until not moved or k >= stop {
-        moved = false
-        pilot after_attrs = v4_editor_skip_attributes(stream_id, k, stop)
-        if after_attrs != k {
-            k = after_attrs
-            moved = true
-        }
-        if k < stop and v4_lex_token_syntax_value(stream_id, k) == "launch" {
-            k = v4_editor_next_real_token(stream_id, k + 1, stop)
-            moved = true
-            if k < stop and v4_lex_token_syntax_value(stream_id, k) == "(" {
-                pilot scope_tok = v4_editor_next_real_token(stream_id, k + 1, stop)
-                pilot close_tok = stop
-                if scope_tok < stop {
-                    close_tok = v4_editor_next_real_token(stream_id, scope_tok + 1, stop)
-                }
-                pilot scope_word = ""
-                if scope_tok < stop { scope_word = v4_lex_token_syntax_value(stream_id, scope_tok) }
-                if close_tok < stop and v4_lex_token_syntax_value(stream_id, close_tok) == ")" and (scope_word == "package" or scope_word == "universe") {
-                    k = v4_editor_next_real_token(stream_id, close_tok + 1, stop)
-                }
-            }
-        }
-    }
-    give back k
+    give back 0 - 1
 }
 
 -- The `(` matching the `)` at close_token, scanning backward, or -1.
+-- Syntax values only, so a "(" or ")" string never counts.
 task v4_editor_matching_open_paren(stream_id: int, close_token: int) -> int {
     pilot depth = 0
     pilot k = close_token
     repeat until k < 0 {
-        if v4_lex_token_type(stream_id, k) != v4_tok_trivia {
-            pilot value = v4_lex_token_syntax_value(stream_id, k)
-            if value == ")" { depth += 1 }
-            if value == "(" {
-                depth -= 1
-                if depth == 0 { give back k }
-            }
+        pilot value = v4_lex_token_syntax_value(stream_id, k)
+        if value == ")" { depth += 1 }
+        if value == "(" {
+            depth -= 1
+            if depth == 0 { give back k }
         }
         k -= 1
     }
     give back 0 - 1
 }
 
--- First token of the line holding token_id, stepping back while that line
--- opens with the `)` of a multi-line attribute (`) @next(` or `) task x`)
--- until it reaches the line of the attribute's `@`. -1 if unmatched.
-task v4_editor_prefix_line_start(stream_id: int, token_id: int) -> int {
-    pilot line_first = v4_editor_line_first_token(stream_id, token_id)
-    repeat until line_first < 0 or v4_lex_token_syntax_value(stream_id, line_first) != ")" {
-        pilot open_paren = v4_editor_matching_open_paren(stream_id, line_first)
-        if open_paren < 0 { give back 0 - 1 }
-        line_first = v4_editor_line_first_token(stream_id, open_paren)
-    }
-    give back line_first
-}
-
--- The `---` block documenting a declaration that starts at `start`, or "".
--- On the declaration's line only attributes (`@deprecated task ...`),
--- keywords and a launch scope may precede it, so a parameter never shows
--- its task's docs. Attribute and `launch` lines may sit between the block
--- and the declaration; a blank line or an ordinary comment ends the block.
-task v4_editor_doc_comment_at(stream_id: int, start: int) -> word {
-    pilot first = v4_lex_first_boundary(stream_id, start, false)
-    -- `@deprecated(\n "old"\n) task foo()`: the line opens with the `)` of
-    -- a multi-line attribute, so start from the line holding its `@`.
-    pilot line_first = v4_editor_prefix_line_start(stream_id, first)
-    if line_first < 0 { give back "" }
-    pilot j = v4_editor_skip_attributes(stream_id, line_first, first)
-    repeat until j >= first {
-        pilot kind = v4_lex_token_type(stream_id, j)
-        pilot value = v4_lex_token_syntax_value(stream_id, j)
-        if kind != v4_tok_trivia and kind != v4_tok_keyword and value != "(" and value != ")" and value != "package" and value != "universe" {
-            give back ""
-        }
-        j += 1
-    }
-    pilot k = line_first - 1
+-- The `---` lines ending at token k (a doc comment), oldest first. A blank
+-- line, an ordinary comment or code above ends the block.
+task v4_editor_doc_lines_before(stream_id: int, last: int) -> word {
+    pilot k = last
     pilot docs = ""
     pilot have = false
     pilot newlines = 0
     repeat until k < 0 {
-        pilot kind = v4_lex_token_type(stream_id, k)
+        if v4_lex_token_type(stream_id, k) != v4_tok_trivia { give back docs }
         pilot value = v4_lex_token_value(stream_id, k)
+        if value == "\n" {
+            newlines += 1
+            if newlines >= 2 { give back docs }
+        } else if v4_slice(value, 0, 2) == "--" {
+            if not v4_editor_is_outer_doc_comment(value) { give back docs }
+            if have {
+                docs = v4_editor_doc_line_text(value) + "\n" + docs
+            } else {
+                docs = v4_editor_doc_line_text(value)
+                have = true
+            }
+            newlines = 0
+        }
+        k -= 1
+    }
+    give back docs
+}
+
+-- The `---` block documenting a declaration that starts at `start`, or "".
+-- Walks back over the item's prefix one token at a time: attributes
+-- (`@name`, `@name(args)` with args on any lines), `launch`,
+-- `launch(package)`, `launch(universe)`, and keywords on the declaration's
+-- own line. The doc block must sit right above that prefix; a blank line,
+-- an ordinary comment or any other code ends the search, so a parameter or
+-- the item after a one-line item never borrows docs.
+task v4_editor_doc_comment_at(stream_id: int, start: int) -> word {
+    pilot first = v4_lex_first_boundary(stream_id, start, false)
+    pilot k = first - 1
+    pilot newlines = 0
+    pilot same_line = true
+    repeat until k < 0 {
+        pilot kind = v4_lex_token_type(stream_id, k)
         if kind == v4_tok_trivia {
-            if value == "\n" {
+            pilot trivia_text = v4_lex_token_value(stream_id, k)
+            if trivia_text == "\n" {
                 newlines += 1
-                if newlines >= 2 { give back docs }
-            } else if v4_slice(value, 0, 2) == "--" {
-                if not v4_editor_is_outer_doc_comment(value) { give back docs }
-                if have {
-                    docs = v4_editor_doc_line_text(value) + "\n" + docs
-                } else {
-                    docs = v4_editor_doc_line_text(value)
-                    have = true
-                }
-                newlines = 0
+                same_line = false
+                if newlines >= 2 { give back "" }
+            } else if v4_slice(trivia_text, 0, 2) == "--" {
+                if not v4_editor_is_outer_doc_comment(trivia_text) { give back "" }
+                give back v4_editor_doc_lines_before(stream_id, k)
             }
             k -= 1
         } else {
-            -- An attribute (`@name ...`, its arguments possibly spanning
-            -- lines) or a `launch` prefix between docs and declaration: from
-            -- a closing `)` jump back to its `(` so its own line is checked.
-            pilot attr_token = k
-            if v4_lex_token_syntax_value(stream_id, k) == ")" {
-                attr_token = v4_editor_matching_open_paren(stream_id, k)
-                if attr_token < 0 { give back docs }
-            }
-            pilot line_first = v4_editor_prefix_line_start(stream_id, attr_token)
-            if line_first < 0 { give back docs }
-            pilot opener = v4_lex_token_syntax_value(stream_id, line_first)
-            if opener != "@" and opener != "launch" { give back docs }
-            -- Everything from the line start through token k must be item
-            -- prefix; a one-line `@deprecated task first() ...` above is its
-            -- own item.
-            if v4_editor_skip_item_prefix(stream_id, line_first, k + 1) <= k { give back docs }
-            k = line_first - 1
             newlines = 0
+            pilot value = v4_lex_token_syntax_value(stream_id, k)
+            pilot prev = v4_editor_prev_real_token(stream_id, k - 1)
+            if value == ")" {
+                -- `@name(...)` or `launch(...)`: step over the whole group.
+                pilot open_paren = v4_editor_matching_open_paren(stream_id, k)
+                if open_paren < 0 { give back "" }
+                pilot head = v4_editor_prev_real_token(stream_id, open_paren - 1)
+                if head < 0 { give back "" }
+                if v4_lex_token_syntax_value(stream_id, head) == "launch" {
+                    k = head - 1
+                } else {
+                    pilot at = v4_editor_prev_real_token(stream_id, head - 1)
+                    if at < 0 or v4_lex_token_syntax_value(stream_id, at) != "@" { give back "" }
+                    k = at - 1
+                }
+            } else if value == "launch" {
+                k -= 1
+            } else if prev >= 0 and v4_lex_token_syntax_value(stream_id, prev) == "@" {
+                k = prev - 1
+            } else if same_line and kind == v4_tok_keyword {
+                k -= 1
+            } else {
+                give back ""
+            }
         }
     }
-    give back docs
+    give back ""
 }
 
 -- Docs of the definition under the cursor, when it is in this file.
