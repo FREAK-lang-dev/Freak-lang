@@ -26,6 +26,12 @@ pilot v4_node_incomplete = "IncompleteNode"
 -- node under the root, so the mode travels with the tree's own records,
 -- and admits V3 root `pilot` globals and executable root statements.
 pilot v4_node_bootstrap_mode = "BootstrapMode"
+-- Script entry mode (V3 script entries, bible 1.1): the entry file's root
+-- statements and root pilots are the program, run in order. Unlike
+-- bootstrap mode it changes nothing else: imported user modules keep strict
+-- root scope, there is no std prelude, no compiler builtins and no V3.5
+-- word semantics. Its marker node sits where the bootstrap one would.
+pilot v4_node_script_mode = "ScriptMode"
 pilot v4_node_root_pilot = "RootPilotDecl"
 pilot v4_node_root_stmt = "RootStmt"
 -- A `launch` prefix (bible 17.5) is one child of the item it publishes; its
@@ -35,6 +41,7 @@ pilot v4_visibility_universe = "universe"
 pilot v4_visibility_package = "package"
 pilot v4_parse_mode_strict = "strict"
 pilot v4_parse_mode_bootstrap = "bootstrap"
+pilot v4_parse_mode_script = "script"
 pilot v4_parse_snapshot_format = "freak-parse-snapshot-v1"
 
 pilot v4_parse_tree_files = 0
@@ -2321,7 +2328,7 @@ task v4_parse_stream(file_id: int, stream_id: int) -> int {
 }
 
 task v4_parse_mode_is_known(mode: word) -> bool {
-    give back mode == v4_parse_mode_strict or mode == v4_parse_mode_bootstrap
+    give back mode == v4_parse_mode_strict or mode == v4_parse_mode_bootstrap or mode == v4_parse_mode_script
 }
 
 -- The marker, when present, is always node 1: the first child of the root.
@@ -2329,6 +2336,9 @@ task v4_parse_tree_mode(tree_id: int) -> word {
     if not v4_parse_tree_exists(tree_id) { give back "" }
     if v4_parse_node_count(tree_id) > 1 and v4_parse_node_kind(tree_id, 1) == v4_node_bootstrap_mode and v4_parse_node_parent(tree_id, 1) == 0 {
         give back v4_parse_mode_bootstrap
+    }
+    if v4_parse_node_count(tree_id) > 1 and v4_parse_node_kind(tree_id, 1) == v4_node_script_mode and v4_parse_node_parent(tree_id, 1) == 0 {
+        give back v4_parse_mode_script
     }
     give back v4_parse_mode_strict
 }
@@ -2427,16 +2437,32 @@ task v4_parse_token_in_std_module(file_id: int, stream_id: int, token_id: int) -
     give back v4_module_offset_is_std(v4_span_start(v4_lex_token_span(stream_id, token_id)))
 }
 
--- Strict mode keeps bible 17.4 root scope. Bootstrap mode is explicit, per
--- file, and only reachable through the uncached build pipeline; driver and
+-- Script mode admits root statements in the entry file only: in a joined
+-- multi-module input, is this token inside the entry module's text?
+task v4_parse_token_in_entry_module(file_id: int, stream_id: int, token_id: int) -> bool {
+    if file_id != 0 { give back false }
+    give back v4_module_offset_is_entry(v4_span_start(v4_lex_token_span(stream_id, token_id)))
+}
+
+-- Root pilots and root statements parse here in bootstrap mode, in std
+-- modules, and in the entry module of a script-mode build.
+task v4_parse_root_code_allowed(file_id: int, stream_id: int, token_id: int, mode: word) -> bool {
+    if mode == v4_parse_mode_bootstrap { give back true }
+    if v4_parse_token_in_std_module(file_id, stream_id, token_id) { give back true }
+    give back mode == v4_parse_mode_script and v4_parse_token_in_entry_module(file_id, stream_id, token_id)
+}
+
+-- Strict mode keeps bible 17.4 root scope. Bootstrap and script modes are
+-- explicit, per build, and only reachable through the uncached build pipeline; driver and
 -- editor queries stay strict because their cache keys carry no mode.
 task v4_parse_stream_mode(file_id: int, stream_id: int, mode: word) -> int {
     v4_parse_init()
     pilot tree_id = v4_parse_tree_new(file_id, stream_id)
     pilot root_id = v4_parse_add_node(tree_id, v4_node_source_file, word_from_int(file_id), V4_NO_SPAN, 0 - 1)
-    pilot bootstrap: bool = mode == v4_parse_mode_bootstrap
-    if bootstrap {
+    if mode == v4_parse_mode_bootstrap {
         v4_parse_add_node(tree_id, v4_node_bootstrap_mode, mode, V4_NO_SPAN, root_id)
+    } else if mode == v4_parse_mode_script {
+        v4_parse_add_node(tree_id, v4_node_script_mode, mode, V4_NO_SPAN, root_id)
     } else if not v4_parse_mode_is_known(mode) {
         v4_parse_add_diag(tree_id, v4_diag_error, V4_NO_SPAN, "unknown parse mode", mode)
     }
@@ -2464,12 +2490,12 @@ task v4_parse_stream_mode(file_id: int, stream_id: int, mode: word) -> int {
         } else if tok_type == v4_tok_unknown {
             idx = v4_parse_parse_error(tree_id, stream_id, idx, root_id)
         } else if tok_type == v4_tok_keyword and tok_value == "pilot" {
-            if bootstrap or v4_parse_token_in_std_module(file_id, stream_id, idx) {
+            if v4_parse_root_code_allowed(file_id, stream_id, idx, mode) {
                 idx = v4_parse_parse_root_pilot(tree_id, stream_id, idx, root_id)
             } else {
                 idx = v4_parse_parse_strict_root_pilot(tree_id, stream_id, idx, root_id)
             }
-        } else if bootstrap or v4_parse_token_in_std_module(file_id, stream_id, idx) {
+        } else if v4_parse_root_code_allowed(file_id, stream_id, idx, mode) {
             idx = v4_parse_parse_root_stmt(tree_id, stream_id, idx, root_id)
         } else {
             idx = v4_parse_parse_error(tree_id, stream_id, idx, root_id)
