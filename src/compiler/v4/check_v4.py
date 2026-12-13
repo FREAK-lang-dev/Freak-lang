@@ -21576,6 +21576,10 @@ NATIVE_STD_PROGRAMS = (
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
+    # Std modules keep V3.5's root scope (bible 1.14/17.4 std exception);
+    # the user's own strict file next to them does not.
+    ("tier4_std_user_root_pilot_strict", "use std::json\n\npilot mut hits = 0\n\ntask main() -> int {\n    pilot doc = json_parse(\"[1]\")\n    hits += doc\n    give back 0\n}\n",
+     "root pilot needs bootstrap mode|strict root scope allows declarations and fixed pilot constants only"),
     ("tier4_std_word_order_mixed", "task main() -> int {\n    if \"a\" < 1 { say \"x\" }\n    give back 0\n}\n",
      "invalid binary operation|Lt between word and int"),
     ("tier4_std_word_trim_arguments", "task main() -> int {\n    say \" a \".trim(1)\n    give back 0\n}\n",
