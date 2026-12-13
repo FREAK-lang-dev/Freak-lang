@@ -334,8 +334,97 @@ task cli_prepare_source(src_file: word, target: word) -> word {
         cli_project_binding_release()
         give back ""
     }
-    if not cli_link_ui and source.contains("ui::") { cli_link_ui = true }
+    if not cli_link_ui and cli_source_uses_ui(source) { cli_link_ui = true }
     give back source
+}
+
+task cli_ui_skip_ws_comments(source: word, start_i: int) -> int {
+    pilot mut i = start_i
+    pilot n = source.length()
+    repeat until i >= n {
+        pilot b: int = source.byte_at(i)
+        -- space (32), '\n' (10), '\r' (13), '\t' (9)
+        if b == 32 or b == 10 or b == 13 or b == 9 {
+            i += 1
+        } else if b == 45 and i + 1 < n and source.byte_at(i + 1) == 45 {
+            -- '--' line comment through '\n' or EOF
+            i += 2
+            repeat until i >= n {
+                if source.byte_at(i) == 10 {
+                    i += 1
+                    break
+                }
+                i += 1
+            }
+        } else {
+            break
+        }
+    }
+    give back i
+}
+
+task cli_source_uses_ui(source: word) -> bool {
+    -- Lexical scan matching lexer.fk whitespace/comment/string rules: detects
+    -- bare `ui :: ...` (with optional whitespace/comments before `::`) and
+    -- `use std :: ui` imports before transpilation.
+    pilot mut i = 0
+    pilot n = source.length()
+    repeat until i >= n {
+        i = cli_ui_skip_ws_comments(source, i)
+        if i >= n { break }
+        pilot b: int = source.byte_at(i)
+        if b == 34 {
+            -- Skip double-quoted string literal respecting backslash escapes.
+            i += 1
+            repeat until i >= n {
+                pilot sb: int = source.byte_at(i)
+                if sb == 92 and i + 1 < n {
+                    i += 2
+                } else if sb == 34 {
+                    i += 1
+                    break
+                } else {
+                    i += 1
+                }
+            }
+        } else if is_alpha_byte(b) {
+            pilot id_start = i
+            i += 1
+            repeat until i >= n {
+                if not is_alnum_byte(source.byte_at(i)) { break }
+                i += 1
+            }
+            pilot id_len = i - id_start
+            if id_len == 2 and source.byte_at(id_start) == 117 and source.byte_at(id_start + 1) == 105 {
+                -- Identifier "ui": check for optional ws/comments followed by "::" (58, 58).
+                pilot j = cli_ui_skip_ws_comments(source, i)
+                if j + 1 < n and source.byte_at(j) == 58 and source.byte_at(j + 1) == 58 {
+                    give back true
+                }
+            } else if id_len == 3 and source.byte_at(id_start) == 117 and source.byte_at(id_start + 1) == 115 and source.byte_at(id_start + 2) == 101 {
+                -- Identifier "use": check for `std :: ui`.
+                pilot j1 = cli_ui_skip_ws_comments(source, i)
+                if j1 + 3 <= n and source.byte_at(j1) == 115 and source.byte_at(j1 + 1) == 116 and source.byte_at(j1 + 2) == 100 {
+                    pilot after_std = j1 + 3
+                    if after_std >= n or not is_alnum_byte(source.byte_at(after_std)) {
+                        pilot j2 = cli_ui_skip_ws_comments(source, after_std)
+                        if j2 + 1 < n and source.byte_at(j2) == 58 and source.byte_at(j2 + 1) == 58 {
+                            pilot j3 = cli_ui_skip_ws_comments(source, j2 + 2)
+                            if j3 + 2 <= n and source.byte_at(j3) == 117 and source.byte_at(j3 + 1) == 105 {
+                                pilot after_ui = j3 + 2
+                                if after_ui >= n or not is_alnum_byte(source.byte_at(after_ui)) {
+                                    give back true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            i += 1
+        }
+    }
+    give back false
 }
 
 task cli_transpile(src_file: word, source: word, target: word) -> word {
@@ -362,6 +451,16 @@ task cli_transpile_for_build(src_file: word, source: word, target: word, hash_dr
 
     pilot lex_lap = cli_view_step_begin("Lexing", false)
     tokenize(source)
+    if not cli_link_ui {
+        pilot mut tui = 0
+        repeat until tui + 1 >= tokens_count {
+            if array_get(tok_types, tui) == TOK_IDENT and array_get(tok_vals, tui) == "ui" and array_get(tok_vals, tui + 1) == "::" {
+                cli_link_ui = true
+                tui = tokens_count
+            }
+            tui += 1
+        }
+    }
     adjust_token_lines(source_line_offset)
     if not cli_project_bind_tokens() {
         cli_view_live_abandon()
@@ -1357,7 +1456,7 @@ pilot CLI_LP_RECORD_FIELDS = 14
 -- Per-env-var bound matching cli_runtime_cache_environment (64 KiB).
 pilot CLI_LP_ENV_VALUE_LIMIT = 65536
 -- Driver/linker-affecting env vars beyond cli_runtime_cache_environment.
-pilot CLI_LP_EXTRA_ENV_NAMES = "FREAK_CLANG|FREAK_CC|LLVM_HOME|LIBRARY_PATH|COMPILER_PATH|GCC_EXEC_PREFIX|USERPROFILE"
+pilot CLI_LP_EXTRA_ENV_NAMES = "FREAK_CLANG|FREAK_CC|LLVM_HOME|LIBRARY_PATH|COMPILER_PATH|GCC_EXEC_PREFIX|USERPROFILE|LOCALAPPDATA|ProgramData|XDG_CONFIG_HOME|CLANG_NO_DEFAULT_CONFIG"
 -- Invalid-closure sentinel (cannot match any 64-hex SHA-256 digest).
 pilot CLI_LP_CFG_INVALID = "!invalid"
 -- Finite deadline (2 min) and capture cap (1 MiB) shared by native build/link spawns.
@@ -1620,18 +1719,184 @@ task cli_lp_is_valid_linker_exe(resolved_clang: word, candidate: word) -> bool {
     give back cli_lp_basename_lower(canon) == "ld.lld.exe"
 }
 
-task cli_lp_default_cfg_present(resolved_clang: word) -> bool {
-    -- When a cached record claims zero .cfg files, refuse cache hit if a
-    -- standard Clang default config file exists beside clang.exe.
+task cli_lp_cc1_spec_triple(spec: word) -> word {
+    pilot mut i = 0
+    pilot n = spec.length()
+    repeat until i >= n {
+        -- 59 = ';'
+        if spec.byte_at(i) == 59 { give back spec.substring(0, i) }
+        i += 1
+    }
+    give back spec
+}
+
+task cli_lp_default_cfg_present(resolved_clang: word, cc1_spec: word) -> bool {
+    -- Defense-in-depth: when a cached record claims zero .cfg files, refuse
+    -- cache hit if a standard Clang default config file exists beside clang.exe.
     pilot bin_dir = cli_lp_strip_verbatim(cli_path_parent(resolved_clang))
     if bin_dir == "" { give back false }
     if fs::exists(cli_host_path_join(bin_dir, "clang.cfg")) { give back true }
+    pilot triple = cli_lp_cc1_spec_triple(cc1_spec)
+    if triple != "" {
+        if fs::exists(cli_host_path_join(bin_dir, triple + ".cfg")) { give back true }
+        if fs::exists(cli_host_path_join(bin_dir, triple + "-clang.cfg")) { give back true }
+    }
     if fs::exists(cli_host_path_join(bin_dir, "x86_64-w64-windows-gnu.cfg")) { give back true }
+    if fs::exists(cli_host_path_join(bin_dir, "x86_64-w64-windows-gnu-clang.cfg")) { give back true }
     if fs::exists(cli_host_path_join(bin_dir, "x86_64-pc-windows-gnu.cfg")) { give back true }
     if fs::exists(cli_host_path_join(bin_dir, "x86_64-pc-windows-msvc.cfg")) { give back true }
     if fs::exists(cli_host_path_join(bin_dir, "i686-w64-windows-gnu.cfg")) { give back true }
     if fs::exists(cli_host_path_join(bin_dir, "aarch64-w64-windows-gnu.cfg")) { give back true }
     give back false
+}
+
+task cli_lp_add_unique_dir(dirs: int, norms: int, raw_dir: word) -> void {
+    pilot cleaned = cli_lp_strip_verbatim(raw_dir)
+    if cleaned == "" { give back }
+    pilot norm = cli_lp_norm_path(cleaned)
+    if norm == "" { give back }
+    pilot mut i = 0
+    pilot n = array_len(norms)
+    repeat until i >= n {
+        if array_get(norms, i) == norm { give back }
+        i += 1
+    }
+    array_push(dirs, cleaned)
+    array_push(norms, norm)
+}
+
+task cli_lp_word_less_or_eq(a: word, b: word) -> bool {
+    pilot na = a.length()
+    pilot nb = b.length()
+    pilot mut i = 0
+    repeat until i >= na or i >= nb {
+        pilot ba: int = a.byte_at(i)
+        pilot bb: int = b.byte_at(i)
+        if ba < bb { give back true }
+        if ba > bb { give back false }
+        i += 1
+    }
+    give back na <= nb
+}
+
+task cli_lp_cfg_dir_listing_field(dir_path: word, norm_dir: word) -> word {
+    if not cli_lp_is_directory(dir_path) {
+        give back cli_runtime_cache_field("missing") + cli_runtime_cache_field(norm_dir)
+    }
+    pilot entries: word = fs::list_dir(dir_path)
+    pilot cfgs = array_new()
+    pilot mut seg_start = 0
+    pilot mut i = 0
+    pilot n = entries.length()
+    repeat until i > n {
+        pilot mut at_sep = i == n
+        if not at_sep {
+            -- 124 = '|'
+            if entries.byte_at(i) == 124 { at_sep = true }
+        }
+        if at_sep {
+            if i > seg_start {
+                pilot name = entries.substring(seg_start, i - seg_start)
+                pilot lower = name.to_lower()
+                if lower.ends_with(".cfg") {
+                    -- Insertion-sort lowercased .cfg names for deterministic digest.
+                    array_push(cfgs, lower)
+                    pilot mut k = array_len(cfgs) - 1
+                    repeat until k <= 0 {
+                        pilot prev: word = array_get(cfgs, k - 1)
+                        pilot cur: word = array_get(cfgs, k)
+                        if cli_lp_word_less_or_eq(prev, cur) { break }
+                        array_set(cfgs, k - 1, cur)
+                        array_set(cfgs, k, prev)
+                        k -= 1
+                    }
+                }
+            }
+            seg_start = i + 1
+        }
+        i += 1
+    }
+    pilot wb = word_builder::with_capacity(CLI_LP_CFG_MATERIAL_INIT_CAP)
+    pilot mut ci = 0
+    pilot cn = array_len(cfgs)
+    repeat until ci >= cn {
+        if ci > 0 { word_builder::append(wb, "|") }
+        word_builder::append(wb, array_get(cfgs, ci))
+        ci += 1
+    }
+    array_release(cfgs)
+    pilot joined = word_builder::finish(wb)
+    give back cli_runtime_cache_field("dir") + cli_runtime_cache_field(norm_dir) + cli_runtime_cache_field(joined)
+}
+
+task cli_lp_cfg_state_sha256(clang_exe: word, resolved: word, cfg_files_tab: word) -> word {
+    -- Authenticate BOTH (1) the complete set of *.cfg files present across
+    -- Clang's Windows config search directories (so adding a higher-priority
+    -- config such as <triple>-clang.cfg beside clang.cfg always invalidates)
+    -- and (2) the full recursive content closure of active .cfg files.
+    pilot dirs = array_new()
+    pilot norms = array_new()
+    cli_lp_add_unique_dir(dirs, norms, cli_path_parent(resolved))
+    if clang_exe != "" {
+        pilot invoked = cli_run_resolve_program(clang_exe)
+        if invoked != "" { cli_lp_add_unique_dir(dirs, norms, cli_path_parent(invoked)) }
+        else if clang_exe.contains("/") or clang_exe.contains("\\") {
+            cli_lp_add_unique_dir(dirs, norms, cli_path_parent(clang_exe))
+        }
+    }
+    pilot tc_root = cli_lp_toolchain_root(cli_runtime_cache_canonical(resolved))
+    if tc_root != "" {
+        cli_lp_add_unique_dir(dirs, norms, cli_host_path_join(tc_root, "etc/clang"))
+    }
+    pilot user_prof = process::env("USERPROFILE")
+    if user_prof != "" { cli_lp_add_unique_dir(dirs, norms, cli_host_path_join(user_prof, ".config/clang")) }
+    pilot xdg_cfg = process::env("XDG_CONFIG_HOME")
+    if xdg_cfg != "" { cli_lp_add_unique_dir(dirs, norms, cli_host_path_join(xdg_cfg, "clang")) }
+    pilot local_app = process::env("LOCALAPPDATA")
+    if local_app != "" { cli_lp_add_unique_dir(dirs, norms, cli_host_path_join(local_app, "clang")) }
+    pilot prog_data = process::env("ProgramData")
+    if prog_data != "" { cli_lp_add_unique_dir(dirs, norms, cli_host_path_join(prog_data, "clang")) }
+    if cfg_files_tab != "" {
+        pilot mut seg_start = 0
+        pilot mut si = 0
+        pilot sn = cfg_files_tab.length()
+        repeat until si > sn {
+            pilot mut at_sep = si == sn
+            if not at_sep {
+                if cfg_files_tab.byte_at(si) == 9 { at_sep = true }
+            }
+            if at_sep {
+                if si > seg_start {
+                    cli_lp_add_unique_dir(dirs, norms, cli_path_parent(cfg_files_tab.substring(seg_start, si - seg_start)))
+                }
+                seg_start = si + 1
+            }
+            si += 1
+        }
+    }
+    pilot wb = word_builder::with_capacity(CLI_LP_CFG_MATERIAL_INIT_CAP)
+    pilot mut di = 0
+    pilot dn = array_len(dirs)
+    repeat until di >= dn {
+        word_builder::append(wb, cli_lp_cfg_dir_listing_field(array_get(dirs, di), array_get(norms, di)))
+        di += 1
+    }
+    array_release(dirs)
+    array_release(norms)
+    if cfg_files_tab != "" {
+        pilot closure_sha = cli_lp_cfg_closure_sha256(cfg_files_tab)
+        if closure_sha == "" or closure_sha == CLI_LP_CFG_INVALID {
+            pilot unused_mat = word_builder::finish(wb)
+            give back CLI_LP_CFG_INVALID
+        }
+        word_builder::append(wb, cli_runtime_cache_field("closure") + cli_runtime_cache_field(closure_sha))
+    } else {
+        word_builder::append(wb, cli_runtime_cache_field("closure") + cli_runtime_cache_field(""))
+    }
+    pilot material = word_builder::finish(wb)
+    pilot digest = cli_run_word_sha256(material)
+    if digest == "" { give back CLI_LP_CFG_INVALID }
+    give back digest
 }
 
 task cli_lp_cc1_spec_valid(spec: word) -> bool {
@@ -2194,21 +2459,20 @@ task cli_lp_try_load_cache(clang_exe: word, resolved: word, clang_sha: word, opt
         if r_resolved != resolved or r_clang_sha != clang_sha { rec_ok = false }
         if r_version == "" or not cli_lp_cc1_spec_valid(r_cc1_spec) { rec_ok = false }
         if not cli_doctor_clang_version_supported(r_version) { rec_ok = false }
-        if r_cfg_files == "" and r_cfg_sha != "" { rec_ok = false }
+        if r_cfg_sha == "" { rec_ok = false }
         if r_linker_exe == "" and (r_linker_sha != "" or r_prefix != "" or r_suffix != "") { rec_ok = false }
     }
     array_release(lines)
     if not rec_ok { give back false }
-    -- Cryptographically re-authenticate cc1, full .cfg closure, and ld.lld on every build.
+    -- Cryptographically re-authenticate cc1, config-dir selection + .cfg closure, and ld.lld on every build.
     if not cli_lp_is_valid_cc1_exe(resolved, r_cc1_exe) { give back false }
     pilot live_cc1_sha = cli_lp_hash_file(r_cc1_exe)
     if live_cc1_sha == "" or live_cc1_sha != r_cc1_sha { give back false }
-    if r_cfg_files != "" {
-        pilot live_cfg_sha = cli_lp_cfg_closure_sha256(r_cfg_files)
-        if live_cfg_sha == "" or live_cfg_sha == CLI_LP_CFG_INVALID or live_cfg_sha != r_cfg_sha { give back false }
-    } else if cli_lp_default_cfg_present(resolved) {
+    if r_cfg_files == "" and cli_lp_default_cfg_present(resolved, r_cc1_spec) {
         give back false
     }
+    pilot live_cfg_sha = cli_lp_cfg_state_sha256(clang_exe, resolved, r_cfg_files)
+    if live_cfg_sha == "" or live_cfg_sha == CLI_LP_CFG_INVALID or live_cfg_sha != r_cfg_sha { give back false }
     if r_linker_exe != "" {
         if not cli_lp_is_valid_linker_exe(resolved, r_linker_exe) { give back false }
         pilot live_ld_sha = cli_lp_hash_file(r_linker_exe)
@@ -2237,11 +2501,8 @@ task cli_lp_publish_cache(resolved: word, clang_sha: word, cc1_exe: word, cfg_fi
     if not cli_lp_is_valid_cc1_exe(resolved, cc1_exe) { give back }
     pilot cc1_sha = cli_lp_hash_file(cc1_exe)
     if cc1_sha == "" { give back }
-    pilot mut cfg_sha = ""
-    if cfg_files != "" {
-        cfg_sha = cli_lp_cfg_closure_sha256(cfg_files)
-        if cfg_sha == "" or cfg_sha == CLI_LP_CFG_INVALID { give back }
-    }
+    pilot cfg_sha = cli_lp_cfg_state_sha256(cli_lp_clang, resolved, cfg_files)
+    if cfg_sha == "" or cfg_sha == CLI_LP_CFG_INVALID { give back }
     pilot mut ld_sha = ""
     if cli_lp_linker != "" {
         if not cli_lp_is_valid_linker_exe(resolved, cli_lp_linker) { give back }
@@ -3674,7 +3935,7 @@ task cli_load_std(source: word, target: word, builder: int) -> void {
     pilot std_dir: word = cli_find_std_dir()
     sl_reset()
     cli_link_tls = false
-    cli_link_ui = source.contains("ui::")
+    cli_link_ui = cli_source_uses_ui(source)
     if std_dir == "" { give back }
     if not cli_std_plan() { give back }
     -- Only the runtime installed with this executable can use selective
@@ -3730,9 +3991,10 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     if not cli_invalidate_backend_output(src_file, target) { give back "" }
     if not cli_invalidate_build_outputs(src_file) { give back "" }
     -- No Clang means no native binary. Say so before parsing anything.
-    -- On POSIX --c/LTO builds neither IRBuilder cc1_spec nor Windows direct
-    -- ld.lld is used, so skip -### and let cli_clang_preflight cache --version.
-    if cli_is_windows() or (target == "llvm" and lto == "off") {
+    -- On Windows, linkplan-v1 consolidates Clang probes and enables direct
+    -- ld.lld linking; on POSIX, cli_clang_works_seen already caches --version
+    -- and IRBuilder probes -### lazily only when linked and enabled.
+    if cli_is_windows() {
         cli_lp_prepare(opt, cross)
     } else {
         cli_lp_clear_plan()
@@ -3800,7 +4062,7 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
         cli_build_report_failure(owns_clock)
         give back ""
     }
-    if not cli_link_ui and source.contains("ui::") { cli_link_ui = true }
+    if not cli_link_ui and cli_source_uses_ui(source) { cli_link_ui = true }
     cli_view_step_end(sources_lap, "Sources & packages")
     cli_std_say_build_line()
 
