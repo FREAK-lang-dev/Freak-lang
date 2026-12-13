@@ -931,9 +931,10 @@ a 300 KB body) and V3.5's own `tests/v35_std_http_client.fk` fixture in
 bootstrap mode, runs both against `tests/v3_std_library.py`'s loopback server
 and checks stdout and the exact request bytes.
 On V4 `http_send` receives the whole response into a `ByteBuffer` through the
-managed `tcp::socket_*` calls (`http_send_bytes`), splits it and dechunks it
-as bytes, and builds each word once: the legacy `tcp_recv_all` gives back a
-UTF-8 word, which would read a scalar split across two chunks as U+FFFD.
+managed `tcp::socket_*` calls (`http_client_send_bytes`), splits it and
+dechunks it as bytes, and builds each word once: the legacy `tcp_recv_all`
+gives back a UTF-8 word, which would read a scalar split across two chunks as
+U+FFFD.
 V3.5 keeps `tcp_recv_all`, whose words hold the raw bytes; `http_send` tells
 the two apart at run time (`char_to_word(233).length()` is 1 only on V4).
 
