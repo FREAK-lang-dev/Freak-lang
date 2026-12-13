@@ -214,6 +214,13 @@ task main() -> int {
         pilot left = b::Box { value: "c" }
         say value
     }
+    pilot ring = || {
+        pilot gauge = Dial { max: "ring" }
+        say gauge.max
+    }
+    pilot nested = |gauge: Dial| {
+        pilot inner = || { say gauge.max + "!" }
+    }
     pilot loose = Crate { cargo: 9 }
     pilot typed: Crate<word> = Crate { cargo: "x" }
     say latch.value()
@@ -497,6 +504,12 @@ def run(server: Path) -> None:
     value = hover_text("value: \"c\"", 0)
     check("ShapeField" in value and "The right value." in value,
           "a literal key wins over a same-named closure parameter", value)
+    value = hover_text("max\n    }\n    pilot nested", 0)
+    check("The upper bound." not in value,
+          "a closure-local rebinding hides an outer task local's field docs", value)
+    value = hover_text("max + \"!\"", 0)
+    check("The dial's top mark." in value and "```freak\nword\n```" in value,
+          "an enclosing closure's parameter decides a field read in a nested closure", value)
     value = hover_text("cargo: 9", 0)
     check("```freak\nint\n```" in value and "What is inside." in value,
           "an inferred generic literal key shows the inferred type", value)
