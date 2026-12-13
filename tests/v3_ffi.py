@@ -386,6 +386,11 @@ def check_dependencies(freak: str, directory: Path) -> None:
     (consumer / "src" / "main.fk").write_text(CONSUMER_MAIN, encoding="utf-8")
     for name in library_names():
         shutil.copy(directory / name, consumer / "src" / name)
+    # ffi-other links greet: on Windows the linker needs its import library
+    # (greet.lib from an MSVC-target Clang, libgreet.dll.a from MinGW).
+    for name in ("greet.lib", "libgreet.dll.a"):
+        if (directory / name).exists():
+            shutil.copy(directory / name, consumer / "src" / name)
     updated = run([freak, "hangar", "update"], consumer)
     require(updated.returncode == 0, "consumer: hangar update failed", updated)
     for backend in ([], ["--c"]):
