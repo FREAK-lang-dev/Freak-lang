@@ -249,6 +249,9 @@ pilot ri_fn_conv = 0
 pilot ri_fn_def = 0
 -- 1 when the symbol stays local to the object (`fn local ...`).
 pilot ri_fn_local = 0
+-- 1 when CONDENSER may copy the body into its callers (`fn inline ...`,
+-- from LLVM's alwaysinline).
+pilot ri_fn_inline = 0
 pilot ri_gl_map = 0
 pilot ri_gl_name = 0
 pilot ri_gl_def = 0
@@ -323,6 +326,7 @@ task ri_init() -> void {
     ri_fn_conv = rg_inew()
     ri_fn_def = rg_inew()
     ri_fn_local = rg_inew()
+    ri_fn_inline = rg_inew()
     ri_gl_map = rg_map_new(256)
     ri_gl_name = array_new()
     ri_gl_def = rg_inew()
@@ -587,6 +591,8 @@ task ri_expect_type() -> int {
 task ri_header(defining: bool) -> int {
     pilot local = 0
     if ri_accept("local") { local = 1 }
+    pilot inl = 0
+    if ri_accept("inline") { inl = 1 }
     pilot conv = ri_conv_of(ri_expect_kind(1, "a calling convention"))
     if conv < 0 { ri_error("unknown calling convention") }
     pilot name = ri_expect_kind(3, "a function name")
@@ -618,6 +624,7 @@ task ri_header(defining: bool) -> int {
         rg_ipush(ri_fn_conv, conv)
         rg_ipush(ri_fn_def, 0)
         rg_ipush(ri_fn_local, local)
+        rg_ipush(ri_fn_inline, inl)
         rg_map_put(ri_fn_map, name, id)
     } else {
         rg_irelease(params)
@@ -1591,6 +1598,7 @@ task ri_header_text(f: int, names: bool) -> word {
 task ri_print_function() -> void {
     pilot local = ""
     if rg_iget(ri_fn_local, ri_fn) == 1 { local = "local " }
+    if rg_iget(ri_fn_inline, ri_fn) == 1 { local = local + "inline " }
     say "fn " + local + ri_header_text(ri_fn, true) + " {"
     pilot s = 0
     repeat until s >= rg_ilen(ri_s_size) {
@@ -1806,6 +1814,7 @@ task ri_module(lines: int, mode: int, text: ByteBuffer, data: ByteBuffer, rodata
             i = ri_function(lines, i)
             if not rg_failed { ri_verify() }
             if cd_on and not rg_failed { cd_condense() }
+            if cd_on and not rg_failed and rg_iget(ri_fn_inline, ri_fn) == 1 { cd_snapshot() }
             if not rg_failed {
                 if mode == 1 { ri_print_function() } else { sf_function(text, data, rodata, relro, relocs) }
             }
