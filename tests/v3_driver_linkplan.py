@@ -237,6 +237,8 @@ def test_windows_universal(
         ("bare-ui", 'task main() {\n    ui::poll_events(0)\n    say "UI_BARE_OK"\n}\n'),
         ("bare-ui-ws", 'task main() {\n    ui :: poll_events(0)\n    say "UI_WS_OK"\n}\n'),
         ("bare-ui-comment", 'task main() {\n    ui -- gap\n      :: poll_events(0)\n    say "UI_CMT_OK"\n}\n'),
+        ("interp-ui", 'task main() {\n    say "{ui::poll_events(0)}_UI_INTERP_OK"\n}\n'),
+        ("interp-ui-ws", 'task main() {\n    say "{ui :: poll_events(0)}_UI_INTERP_WS_OK"\n}\n'),
     ):
         ui_src = work / f"{label}.fk"
         ui_src.write_text(code, encoding="utf-8")
@@ -244,7 +246,7 @@ def test_windows_universal(
             out_ui = work / f"{label}_{backend}.exe"
             r_ui = run([str(installed), "build", str(ui_src), *flags, "-o", str(out_ui)], work, env)
             assert run([str(out_ui)], work, env).stdout.strip().endswith("_OK"), (label, backend, r_ui.stdout)
-    print("PASS Windows positive UI builds (use std::ui, bare ui::, and whitespace ui :: across --llvm/--c)", flush=True)
+    print("PASS Windows positive UI builds (use std::ui, bare ui::, whitespace ui ::, and string interpolation across --llvm/--c)", flush=True)
 
 
 def test_windows_synthetic_fallback_and_cfg(
@@ -313,10 +315,16 @@ int main(int argc, char **argv) {
         } else {
             fprintf(stderr, "Configuration file: %s\n", getenv("SHIM_CFG_MAIN"));
         }
+        const char *extra_l = getenv("SHIM_EXTRA_L");
         fprintf(stderr, " \"%s\" \"-cc1\" \"-triple\" \"%s\" \"-target-cpu\" \"%s\" \"-mrelocation-model\" \"pic\" \"-o\" \"C:\\\\temp\\\\probe.o\"\n",
                 getenv("SHIM_CLANG_SELF"), getenv("SHIM_TRIPLE"), getenv("SHIM_CPU"));
-        fprintf(stderr, " \"%s\" \"-m\" \"i386pep\" \"-L%s\" \"%s\" \"C:\\\\temp\\\\probe.o\" \"-o\" \"freak-linkplan-probe.exe\" \"-lmingw32\"\n",
-                getenv("SHIM_LLD_SELF"), getenv("SHIM_LIB_DIR"), getenv("SHIM_CRT_OBJ"));
+        if (extra_l && extra_l[0]) {
+            fprintf(stderr, " \"%s\" \"-m\" \"i386pep\" \"-L%s\" \"-L%s\" \"%s\" \"C:\\\\temp\\\\probe.o\" \"-o\" \"freak-linkplan-probe.exe\" \"-lmingw32\"\n",
+                    getenv("SHIM_LLD_SELF"), getenv("SHIM_LIB_DIR"), extra_l, getenv("SHIM_CRT_OBJ"));
+        } else {
+            fprintf(stderr, " \"%s\" \"-m\" \"i386pep\" \"-L%s\" \"%s\" \"C:\\\\temp\\\\probe.o\" \"-o\" \"freak-linkplan-probe.exe\" \"-lmingw32\"\n",
+                    getenv("SHIM_LLD_SELF"), getenv("SHIM_LIB_DIR"), getenv("SHIM_CRT_OBJ"));
+        }
         return 0;
     }
     const char *real_clang = getenv("SHIM_REAL_CLANG");
@@ -342,6 +350,8 @@ int main(int argc, char **argv) {
     shim_env["SHIM_CFG_MAIN"] = str(cfg_main)
     cfg_hi = shim_bin / "x86_64-w64-windows-gnu-clang.cfg"
     shim_env["SHIM_CFG_HI"] = str(cfg_hi)
+    opt_absent_lib = shim_tc / "opt_absent_lib"
+    shim_env["SHIM_EXTRA_L"] = opt_absent_lib.as_posix()
     shim_env["SHIM_LIB_DIR"] = shim_lib.as_posix()
     shim_env["SHIM_CRT_OBJ"] = crt_obj.as_posix()
     shim_env["SHIM_TRIPLE"] = cc1_triple
@@ -388,7 +398,26 @@ int main(int argc, char **argv) {
         f"Config-selection regression: adding higher-priority .cfg did not invalidate linkplan-v1!\nREC3={rec3}"
     )
     assert rec3[6] != rec2[6], "Config-selection regression: cfg_sha did not update for higher-priority .cfg"
-    print("PASS direct ld.lld silent fallback (P2-1), quoted .cfg closure (P1-3), in-place refresh (P1-4), and higher-priority .cfg invalidation", flush=True)
+    # Absent -L preservation + escape rejection regression:
+    # 1. Verify opt_absent_lib was PRESERVED in r_prefix (not silently omitted).
+    assert "opt_absent_lib" in rec3[11].lower(), (
+        f"Absent -L regression: missing search dir was silently dropped from prefix!\nREC3={rec3}"
+    )
+    # 2. Populate opt_absent_lib inside shim_tc -> still valid & passed to ld.lld.
+    opt_absent_lib.mkdir(parents=True, exist_ok=True)
+    out4 = work / "shim_app4.exe"
+    r4 = run([str(installed), "build", str(src), "--O0", "-o", str(out4)], work, shim_env)
+    assert "Linking packaged Windows runtime objects (direct lld)" in r4.stdout, r4.stdout
+    assert run([str(out4)], work, base_env).stdout.strip() == "FALLBACK_OK"
+    # 3. Relative -L (cwd-dependent) must NOT produce a cached direct-lld plan!
+    rel_cache = work / "shim_rel_localappdata"
+    rel_cache.mkdir(parents=True, exist_ok=True)
+    rel_env = dict(shim_env, LOCALAPPDATA=str(rel_cache), SHIM_EXTRA_L="rel_libs")
+    out5 = work / "shim_app5.exe"
+    r5 = run([str(installed), "build", str(src), "--O0", "-o", str(out5)], work, rel_env)
+    assert "(direct lld)" not in r5.stdout, f"cwd-relative -L must not use direct lld:\n{r5.stdout}"
+    assert run([str(out5)], work, base_env).stdout.strip() == "FALLBACK_OK"
+    print("PASS direct ld.lld silent fallback, quoted .cfg closure, higher-priority .cfg, absent -L preservation, and cwd-relative -L rejection", flush=True)
 
 
 def test_windows_mingw_linkplan_and_direct_lld(
@@ -521,8 +550,8 @@ def test_windows_mingw_linkplan_and_direct_lld(
         finally:
             try:
                 os.rmdir(junc_dir)
-            except OSError:
-                pass
+            except OSError as exc:
+                print(f"INFO junction cleanup deferred to TemporaryDirectory: {exc}", flush=True)
 
     # 8. Comprehensive poison-rejection tests (incl. P1-2 sibling .exe, cc1_spec-only, cleared .cfg,
     # and P1-4 in-place refresh verification).
