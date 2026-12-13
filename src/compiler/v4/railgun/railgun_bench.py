@@ -105,6 +105,10 @@ def main() -> int:
     exes["RAILGUN rgir + CONDENSER"] = WORK / "bench-cd"
     if inprocess.link(clang, [WORK / "bench-cd.o", *runtime], exes["RAILGUN rgir + CONDENSER"]).returncode != 0:
         raise RuntimeError("CONDENSER build did not link")
+    checked([str(self_built), "--import", str(module_path), "--condense", "--magneto", "-o", str(WORK / "bench-mg.o")], "MAGNETO")
+    exes["RAILGUN CONDENSER + MAGNETO"] = WORK / "bench-mg"
+    if inprocess.link(clang, [WORK / "bench-mg.o", *runtime], exes["RAILGUN CONDENSER + MAGNETO"]).returncode != 0:
+        raise RuntimeError("MAGNETO build did not link")
 
     print(f"railgun-bench runtime: {BENCH_SOURCE.name} (best of {args.runs})")
     expected = None
@@ -127,6 +131,7 @@ def main() -> int:
         ("RAILGUN --import (rgir text)", [str(railgun), "--import", str(own_module)]),
         ("RAILGUN --import -o", [str(railgun), "--import", str(own_module), "-o", str(WORK / "own-sf.o")]),
         ("RAILGUN --import --condense -o", [str(railgun), "--import", str(own_module), "--condense", "-o", str(WORK / "own-cd.o")]),
+        ("RAILGUN ... --magneto -o", [str(railgun), "--import", str(own_module), "--condense", "--magneto", "-o", str(WORK / "own-mg.o")]),
         ("clang -O0 -c", [clang, "-w", "-O0", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own0.o")]),
         ("clang -O2 -c", [clang, "-w", "-O2", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own2.o")]),
     )
