@@ -37,7 +37,11 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   folding with the local identities (x*2^k -> shl, udiv/urem by 2^k ->
   lshr/and, x+0, x-x, ...), constant branches, trivial block parameters,
   single-edge block merging, dead code and dead block parameters, and a
-  loop-contiguous block layout. The result is verified again; folds that
+  loop-contiguous block layout. Before those passes it inlines: a
+  `fn inline` function (the importer marks LLVM's `alwaysinline`, which
+  V4 puts on its overflow-checked int helpers) is kept once condensed,
+  and every later call to it is replaced by a copy of its body, the
+  arguments standing in for its parameters. The result is verified again; folds that
   would overflow FREAK's own i64 math, divide by zero or over-shift are
   left for run time. Float folding comes later.
 - `magneto.fk` is MAGNETO, the register allocator (bible doc 04,
@@ -47,7 +51,12 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   lighter range goes back to its frame slot; no splitting yet, floats stay
   in slots). Block-edge copies are parallel moves, resolved by the
   Rideau-Serpette-Leroy Windmill with r11 as scratch and an emergency frame
-  slot for stack-to-stack cycles. `--windmill-test` checks random move sets
+  slot for stack-to-stack cycles. With MAGNETO on, SLAMFIRE
+  rematerializes imm32 constants and stack slot addresses at each use
+  (immediate operands, `[rbp - offset]` loads and stores) instead of
+  keeping them, builds results in their register, jumps on the flags of
+  an icmp whose only use is the next cond_br, and falls through to the
+  next block. `--windmill-test` checks random move sets
   on a symbolic machine. The AVX2 liveness kernel and XMM allocation come
   later.
 - `rgir_tests/` holds rgir programs (each names its expected exit status
