@@ -13,7 +13,7 @@ If this addendum ever disagrees with either README, the README wins.
 
 ## Delivery gates
 
-The [release checklist](../src/compiler/v4/RELEASE_CHECKLIST.md) distinguishes
+The [release checklist](../src/compiler/v4/docs/release/RELEASE_CHECKLIST.md) distinguishes
 the tier-1 preview, self-hosting, V3 replacement (tiers 1–4 and 8), and complete
 bible conformance (tiers 1–8). V3 replacement requires executable parity with
 everything V3 ships, a self-hosting fixed point, preservation tests, and the

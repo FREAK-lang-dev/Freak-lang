@@ -72,10 +72,10 @@ public C ABI for FREAK values.
   line on Windows) before the source `main` runs, and releases it at exit.
 
 The detailed contracts and their evidence are in this directory:
-[COMPILER_ARRAY_RUNTIME_CONTRACT.md](../COMPILER_ARRAY_RUNTIME_CONTRACT.md),
-[C_INTEGER_RUNTIME_CONTRACT.md](../C_INTEGER_RUNTIME_CONTRACT.md),
-[FS_READ_BRIDGE_CONTRACT.md](../FS_READ_BRIDGE_CONTRACT.md) and
-[TYPED_OS_ENTRY_CONTRACT.md](../TYPED_OS_ENTRY_CONTRACT.md).
+[COMPILER_ARRAY_RUNTIME_CONTRACT.md](contracts/COMPILER_ARRAY_RUNTIME_CONTRACT.md),
+[C_INTEGER_RUNTIME_CONTRACT.md](contracts/C_INTEGER_RUNTIME_CONTRACT.md),
+[FS_READ_BRIDGE_CONTRACT.md](contracts/FS_READ_BRIDGE_CONTRACT.md) and
+[TYPED_OS_ENTRY_CONTRACT.md](contracts/TYPED_OS_ENTRY_CONTRACT.md).
 
 ## Panics
 

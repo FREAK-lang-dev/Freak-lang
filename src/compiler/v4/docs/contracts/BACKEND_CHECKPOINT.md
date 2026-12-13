@@ -70,7 +70,7 @@ callback oracle. Report and documentation changes preserve the tested compiler,
 check_v4 harness and fixtures.
 
 Portable baseline/tool hashes, source hashes and gate evidence are in
-[`benchmarks/v4/correctness_handoff6.json`](../../../benchmarks/v4/correctness_handoff6.json).
+[`benchmarks/v4/correctness_handoff6.json`](../../../../../benchmarks/v4/correctness_handoff6.json).
 Raw captures and independent reviews remain in `/workspace/v4-correctness6`.
 
 ```sh
@@ -89,7 +89,7 @@ the final measured compiler and independently reviewed integration is
 and its tests relative to the baseline; generated compiler C is identical.
 The portable measurements, complete nine-stage timings, source/module hashes,
 compiler/runtime hashes, growth factors and selected profile counts are in
-[`benchmarks/v4/scaling_handoff5.json`](../../../benchmarks/v4/scaling_handoff5.json).
+[`benchmarks/v4/scaling_handoff5.json`](../../../../../benchmarks/v4/scaling_handoff5.json).
 
 All six shapes run at sizes 200, 400 and 800, plus task sizes 3,200 and 8,000.
 Every one of these 20 inputs reports zero diagnostics in all nine phases,
@@ -515,7 +515,7 @@ of the final pointer-write and early-abort changes found no actionable issue.
 ## Original handoff contracts
 
 This table records the backend checkpoint before the release follow-up. See
-[`RELEASE_PROGRESS.md`](RELEASE_PROGRESS.md) for the current implemented slices,
+[`RELEASE_PROGRESS.md`](../release/RELEASE_PROGRESS.md) for the current implemented slices,
 independently verified scopes and remaining release gates.
 
 | Handoff step | Checkpoint status |
@@ -579,7 +579,7 @@ built from `tools/build_llvm.fk` that keeps going after errors and stops after
 Meiya, a 2 GiB memory limit and a 60 s timeout per crate. Every crate now
 finishes Meiya; the slowest is `freak_ty` at 13.9 s and 496 MiB peak. Times,
 peaks and a before/after comparison are in
-[meiya_error_heavy.md](../../../benchmarks/v4/meiya_error_heavy.md). At the
+[meiya_error_heavy.md](../../../../../benchmarks/v4/meiya_error_heavy.md). At the
 previous baseline (probe built at `4f895d6`) freak_lex, parse, expand, hir, mir,
 borrowck, codegen_llvm, query, editor and snapshot did not finish Meiya, and
 freak_ty did not finish MIR.
