@@ -68,9 +68,9 @@ task main() -> int {
     p.x = 2
     give back p.x
 }""")
-        self.assertIn("(call __mk_P_x_w (val (int 1)) (val (var a)))", out)
-        self.assertIn("(call __set_P_x (lendmut p) (val (int 2)))", out)
-        self.assertIn("(call __get_P_x (lend p))", out)
+        self.assertIn("(call $mk_P_x_w (val (int 1)) (val (var a)))", out)
+        self.assertIn("(call $set_P_x (lendmut p) (val (int 2)))", out)
+        self.assertIn("(call $get_P_x (lend p))", out)
 
     def test_repeat_becomes_a_counted_while(self):
         out = fk2kernel.translate(EAT + """
@@ -79,7 +79,8 @@ task main() -> int {
     repeat 3 times { eat(a) }
     give back 0
 }""")
-        self.assertIn("(while (lt (var __rep1) (int 3))", out)
+        self.assertIn("(let fixed $count2 (int 3))", out)
+        self.assertIn("(while (lt (var $rep1) (var $count2))", out)
 
     def test_word_concatenation_reads_both_sides(self):
         out = fk2kernel.translate("""
@@ -88,7 +89,64 @@ task main() -> int {
     a = a + "x"
     give back a.length()
 }""")
-        self.assertIn("(call __concat_lend_val (lend a) (val (word \"x\")))", out)
+        self.assertIn("(call $concat_lend_val (lend a) (val (word \"x\")))", out)
+
+    def test_repeat_count_is_evaluated_once(self):
+        # V4 evaluates the count before the first pass, so a count that
+        # moves a word is fine; in the loop condition it would not be.
+        out = fk2kernel.translate(EAT + """
+task main() -> int {
+    pilot w = "hi"
+    repeat eat(w) times { say "x" }
+    give back 0
+}""")
+        self.assertIn("(let fixed $count2 (call eat (val (var w))))", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_word_compound_addition_reads_both_sides(self):
+        out = fk2kernel.translate("""
+task main() -> int {
+    pilot w = "a"
+    w += "b"
+    give back w.length()
+}""")
+        self.assertIn("(assign w (call $concat_lend_val (lend w) (val (word \"b\"))))", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
+
+    def test_greater_than_keeps_evaluation_order(self):
+        source = EAT + """
+task peek(lend w: word) -> int { give back 0 }
+task main() -> int {
+    pilot w = "hi"
+    pilot b = peek(lend w) > eat(w)
+    give back 0
+}"""
+        with self.assertRaises(fk2kernel.OutOfFragment) as caught:
+            fk2kernel.translate(source)
+        self.assertIn("evaluation order", str(caught.exception))
+        out = fk2kernel.translate("""
+task main() -> int {
+    pilot a = 1
+    pilot w = "hi"
+    pilot b = w.length() > a
+    give back 0
+}""")
+        self.assertIn("(lt (var a) (len w))", out)
+
+    def test_generated_names_cannot_collide_with_source_names(self):
+        out = fk2kernel.translate("""
+task __clone_word() -> int { give back 0 }
+task main() -> int {
+    pilot w = "hi"
+    pilot c = w.clone()
+    give back __clone_word()
+}""")
+        self.assertIn("(call $clone_word (lend w))", out)
+        self.assertIn("(task __clone_word () (skip) (int 0) int)", out)
+        if KCHECK.exists():
+            self.assertEqual(kcheck(out), "check=accept run=ok")
 
     def test_out_of_fragment_reasons(self):
         cases = {
@@ -112,6 +170,18 @@ task main() -> int {
     def test_generator_is_deterministic(self):
         self.assertEqual(gen_programs.generate(7), gen_programs.generate(7))
         self.assertNotEqual(gen_programs.generate(7), gen_programs.generate(8))
+
+
+class DiffDriverTests(unittest.TestCase):
+    def test_compiler_crash_is_its_own_failing_bucket(self):
+        from unittest import mock
+        import diff_meiya
+        crashed = subprocess.CompletedProcess([], -11, stdout="", stderr="")
+        with mock.patch.object(diff_meiya.subprocess, "run", return_value=crashed):
+            verdict = diff_meiya.meiya_verdict(Path("freak_v4_compiler"), "x86_64", Path("case.fk"))
+        self.assertEqual(verdict[0], "crash")
+        row = diff_meiya.Row("area/case", "check", kernel="accept", meiya="crash")
+        self.assertEqual(diff_meiya.classify(row), "crash")
 
 
 @unittest.skipUnless(KCHECK.exists(), "kcheck not built (make -C formal/rocq kcheck)")
