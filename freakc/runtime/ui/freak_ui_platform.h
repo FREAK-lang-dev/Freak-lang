@@ -203,6 +203,16 @@ void freak_ui_draw_line(int64_t handle, int64_t x1, int64_t y1, int64_t x2, int6
 void freak_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
                           const uint8_t* rgba, int64_t length);
 
+/* Move the pixels of the rectangle (x, y, width, height) by (dx, dy) inside
+   the frame. The frame keeps its pixels from one frame to the next, so a
+   scrolled view can move what it already shows and repaint only the strip
+   that scrolled in. The source is cut to the window; the destination to the
+   window and the active clip rectangle. Pixels the move uncovers keep their
+   old values. Source and destination may overlap. Backends must keep frame
+   pixels between frames for this to mean anything. */
+void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                          int64_t dx, int64_t dy);
+
 /* ------------------------------------------------------------------ */
 /*  Drawing — GDI text rendering (Windows)                             */
 /* ------------------------------------------------------------------ */
