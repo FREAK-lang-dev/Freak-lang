@@ -456,6 +456,13 @@ def probe_case(clang: str, node: list[str], objects: list[Path], work: Path, fix
     return case
 
 
+# Script entries (check_v4's parity rows in root mode "script") build in that
+# mode here too: they are the shape of a Freak Academy lesson, which runs as
+# wasm in the browser. Bootstrap rows stay strict, so they are skipped.
+SCRIPT_ENTRY_EXAMPLES = {file_name: mode for _, file_name, _, _, mode in check_v4.NATIVE_PARITY_BLOCKER_PROGRAMS
+                         if mode == "script"}
+
+
 def node_command() -> list[str]:
     node = shutil.which("node")
     if node is None:
@@ -466,7 +473,7 @@ def node_command() -> list[str]:
 def build_case(compiler: Path, clang: str, source: Path, work: Path, driver: Path | None = None,
                linker: Path | None = None) -> dict:
     case = {"name": source.stem}
-    root_mode = GENERATED_SOURCES.get(source.stem, "strict")
+    root_mode = GENERATED_SOURCES.get(source.stem, SCRIPT_ENTRY_EXAMPLES.get(source.name, "strict"))
     native_bin = work / (source.stem + (".exe" if sys.platform == "win32" else ".native"))
     try:
         native_ll = work / (source.stem + ".native.ll")
