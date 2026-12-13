@@ -48,10 +48,13 @@ jobs:
           set -euo pipefail
           # The arm64 Linux cross toolchain and qemu let tests/v4_cli_route.py
           # link `freak build --v4 --target=aarch64-unknown-linux-gnu` and run it.
+          # Do not pass --no-install-recommends: gcc-aarch64-linux-gnu relies on
+          # recommended libc6-dev-arm64-cross for the cross-linking sysroot.
           if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 \
-              || ! command -v aarch64-linux-gnu-ld >/dev/null 2>&1 || ! command -v qemu-aarch64 >/dev/null 2>&1; then
+              || ! command -v aarch64-linux-gnu-ld >/dev/null 2>&1 || ! command -v qemu-aarch64 >/dev/null 2>&1 \
+              || ! dpkg -s libc6-dev-arm64-cross >/dev/null 2>&1; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends clang lld gcc-aarch64-linux-gnu qemu-user
+            sudo apt-get install -y clang lld gcc-aarch64-linux-gnu qemu-user
           fi
           # Clang asks for a linker named after the exact --target triple.
           mkdir -p "$RUNNER_TEMP/cross-bin"

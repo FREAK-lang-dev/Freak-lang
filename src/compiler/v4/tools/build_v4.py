@@ -143,6 +143,7 @@ def native_runtime_objects(
             st = clang_path.stat()
             clang_id += f":{st.st_size}:{st.st_mtime_ns}"
         except OSError:
+            # Stat metadata only strengthens cache invalidation; path identity is sufficient if stat fails.
             pass
 
     cache_root = checks.RUNTIME_BUILD_ROOT / "v4_runtime_objs"
@@ -174,6 +175,7 @@ def native_runtime_objects(
                     if stamp.read_text(encoding="utf-8").strip() == key:
                         return obj
                 except OSError:
+                    # Treat unreadable stamp files as a cache miss and rebuild the object.
                     pass
             tmp = obj.with_name(f"{obj.name}.tmp.{os.getpid()}.{threading.get_ident()}{obj_ext}")
             cmd = [
