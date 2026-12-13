@@ -21,6 +21,7 @@ from gen_programs.py, where any disagreement fails the run):
                    lost something.
   meiya-other      Meiya rejects before borrowck (types, literals, names):
                    rules the kernel does not model at all.
+  crash            the V4 compiler crashed; always a failure.
 
 Every case outside both "agree" and "meiya-other" must be listed in
 expected_diffs.list with a one-line reason; an unlisted one fails the run,
@@ -90,7 +91,10 @@ def meiya_verdict(compiler: Path, target: str, case_path: Path) -> tuple[str, st
     errors = [d for d in compiled.errors() if d.stage in CHECK_STAGES]
     if errors:
         return "reject", errors[0].stage, errors[0].message
-    if proc.returncode != 0 and "borrowck" not in compiled.stages:
+    # A signal, or a nonzero exit before borrowck reported anything, is a
+    # compiler crash, never a verdict (codegen refusals after a clean
+    # borrowck still exit nonzero and count as accept).
+    if proc.returncode < 0 or (proc.returncode != 0 and "borrowck" not in compiled.stages):
         return "crash", "", f"exit {proc.returncode}"
     return "accept", "", ""
 
@@ -98,6 +102,8 @@ def meiya_verdict(compiler: Path, target: str, case_path: Path) -> tuple[str, st
 def classify(row: Row) -> str:
     if row.kernel == "out":
         return "out"
+    if row.meiya == "crash":
+        return "crash"
     if row.kernel == row.meiya:
         return "agree"
     if row.kernel == "reject":
@@ -174,6 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     expected = load_expected()
     flagged = [r for r in rows if r.bucket in ("kernel-only", "meiya-borrowck")]
     unexplained = [r for r in flagged if r.case not in expected]
+    crashed = [r for r in rows if r.bucket == "crash"]
     stale = sorted(c for c in expected if c not in {r.case for r in flagged})
 
     counts: dict[str, int] = {}
@@ -196,12 +203,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"STALE expected_diffs.list entry {case}: the case no longer differs")
     for row in broken:
         print(f"SOUNDNESS kernel accepted {row.case} but its run went wrong")
+    for row in crashed:
+        print(f"CRASH the V4 compiler crashed on {row.case}: {row.meiya_error}")
 
     if args.json:
         args.json.write_text(json.dumps([dataclasses.asdict(r) for r in rows], indent=1) + "\n")
     if args.report:
         args.report.write_text(render_report(rows, counts, expected), encoding="utf-8")
-    return 1 if (unexplained or stale or broken) else 0
+    return 1 if (unexplained or stale or broken or crashed) else 0
 
 
 def fuzz(args: argparse.Namespace) -> int:
@@ -241,7 +250,8 @@ def fuzz(args: argparse.Namespace) -> int:
     broken = [r for r in rows if r.kernel == "accept" and r.kernel_run == "wrong"]
     for row in rows:
         if row.bucket not in ("agree", "meiya-other"):
-            print(f"{row.bucket} {row.case}: kernel={row.kernel} meiya={row.meiya}@{row.meiya_stage} {row.meiya_error}")
+            print(f"{row.bucket.upper() if row.bucket == 'crash' else row.bucket} {row.case}: "
+                  f"kernel={row.kernel} meiya={row.meiya}@{row.meiya_stage} {row.meiya_error}")
     for row in broken:
         print(f"SOUNDNESS kernel accepted {row.case} but its run went wrong")
     print(f"fuzz seeds {args.seed}..{args.seed + args.fuzz - 1}: "
