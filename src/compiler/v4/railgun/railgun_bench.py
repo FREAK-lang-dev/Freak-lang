@@ -65,8 +65,9 @@ def main() -> int:
     if clang is None:
         parser.error("clang is required")
     triple = build_v4.host_target()
-    if triple != gate.SUPPORTED_TRIPLE or platform.machine() not in ("x86_64", "AMD64"):
-        print(f"railgun-bench: RAILGUN targets {gate.SUPPORTED_TRIPLE}; host is {triple}")
+    # The SLAMFIRE and CONDENSER rows lower System V code only so far.
+    if triple != gate.LINUX_TRIPLE or platform.machine() not in ("x86_64", "AMD64"):
+        print(f"railgun-bench: the bench runs on {gate.LINUX_TRIPLE}; host is {triple}")
         return 0
     inprocess.Mode.work = gate.WORK
     compiler = build_v4.bootstrap(clang)
@@ -100,6 +101,10 @@ def main() -> int:
     exes["RAILGUN rgir + SLAMFIRE"] = WORK / "bench-sf"
     if inprocess.link(clang, [WORK / "bench-sf.o", *runtime], exes["RAILGUN rgir + SLAMFIRE"]).returncode != 0:
         raise RuntimeError("SLAMFIRE build did not link")
+    checked([str(self_built), "--import", str(module_path), "--condense", "-o", str(WORK / "bench-cd.o")], "CONDENSER")
+    exes["RAILGUN rgir + CONDENSER"] = WORK / "bench-cd"
+    if inprocess.link(clang, [WORK / "bench-cd.o", *runtime], exes["RAILGUN rgir + CONDENSER"]).returncode != 0:
+        raise RuntimeError("CONDENSER build did not link")
 
     print(f"railgun-bench runtime: {BENCH_SOURCE.name} (best of {args.runs})")
     expected = None
@@ -121,6 +126,7 @@ def main() -> int:
         ("RAILGUN -o (self-built)", [str(self_built), str(own_module), "-o", str(WORK / "own-mz.o")]),
         ("RAILGUN --import (rgir text)", [str(railgun), "--import", str(own_module)]),
         ("RAILGUN --import -o", [str(railgun), "--import", str(own_module), "-o", str(WORK / "own-sf.o")]),
+        ("RAILGUN --import --condense -o", [str(railgun), "--import", str(own_module), "--condense", "-o", str(WORK / "own-cd.o")]),
         ("clang -O0 -c", [clang, "-w", "-O0", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own0.o")]),
         ("clang -O2 -c", [clang, "-w", "-O2", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own2.o")]),
     )
