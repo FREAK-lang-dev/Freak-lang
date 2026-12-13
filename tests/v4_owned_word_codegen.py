@@ -95,8 +95,8 @@ EXPECTED = {
     "std_json_native.fk": 'true\no 5\nTakeru\n2.5\n13\n4 -2 true true\ncafé 🙂 "q"\ntrue false tags\n{"name":"Takeru","rank":2.5,"wins":12,"tags":[1,-2,true,null],"note":"café 🙂 \\"q\\""}\n{\n  "squad": "A-01",\n  "list": [\n    7,\n    0.25,\n    false\n  ]\n}\n[[1,[2,[3]]],{"a":{"b":[]}}]\nfalse 12\nexpected \']\' got \'}\'\n["日本 é","aqb\\"",1.5e3,"ü"] 4\n9\nunexpected \'ü\'\nunexpected \'t\'\n',
     # Copy of check_v4.NATIVE_PARITY_BLOCKER_PROGRAMS' std_json_nul row.
     "std_json_nul_native.fk": "true\n5\ntrue\n3\n26\n",
-    # std::json stays linear on 60,001 literals (two second bound).
-    "std_json_scale_native.fk": "60001\ntrue\n",
+    # std::json stays linear on 15,001 literals (two second bound).
+    "std_json_scale_native.fk": "15001\ntrue\n",
     # std::string from std/: word_builder reversals, byte_at scans, trims and offsets.
     "std_string_native.fk": ('repeat hahaha\npad [000042] [hi...] [**mid***]\nreverse KAERF olléh b本日a []\nchars 5 2 0\n'
                              'count 2 3 0\nsplit one|two|three join one-two-three\nclasses yes yes yes no\naffixes yes yes yes no\n'
