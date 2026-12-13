@@ -103,7 +103,7 @@ separate strict oracles; a real diagnostic with the wrong exit policy fails.
 The guarded driver reuses the independently accepted checked32 source's Runner,
 bounded secondary-error retention, sanitizer restoration and Conservation
 machinery, loaded from frozen source with SHA
-`1fe37e9bf8f33c72193e85cfa87ffef78ed29bc0663ff447acd35a42f6fbd8e2`.
+`fa70c0ff2da8dbdfe5cb4def6d877155a4ebf0e495e5a9129986fe479580f113`.
 No cached bytecode or preloaded support/guard namespace may substitute it. The
 freeze includes all five new files, six unchanged runtime source/header files,
 that support source and the central process guard: 13 inputs. Original/copy,
