@@ -21698,6 +21698,7 @@ NATIVE_STD_HTTP_EXPECTED = (
     "crlf 202 [line1\r\n\r\nline2]\n"
     "post 201 [ok]\n"
     "options 201 [ok]\n"
+    "many 200 160000\n"
     "big 300000\n"
 )
 # Request bytes the server must see from the strict example, in order.
@@ -21708,6 +21709,7 @@ NATIVE_STD_HTTP_REQUESTS = (
     b"GET /crlfbody HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
     b"POST /post HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"Content-Type: text/plain\r\nContent-Length: 6\r\n\r\n" + "\u65e5\u672c".encode(),
     b"OPTIONS /opt HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /chunked-many HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
     b"GET /big HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
 )
 # tests/v35_std_http_client.fk's own check counts (offline, then online),
@@ -21742,7 +21744,13 @@ def check_v4_native_std_http() -> None:
     finally:
         server.close()
     stdout = ran.stdout.decode("utf-8", errors="replace")
-    if server.errors or ran.returncode != 0 or stdout != NATIVE_STD_HTTP_EXPECTED:
+    expected = NATIVE_STD_HTTP_EXPECTED
+    if sys.platform == "win32":
+        # Windows stdout is text mode: every LF prints as CRLF, so a body's
+        # own CRLF arrives as CR CR LF. Translate the expectation, not the
+        # output, so the body's carriage returns stay checked.
+        expected = expected.replace("\n", "\r\n")
+    if server.errors or ran.returncode != 0 or stdout != expected:
         raise RuntimeError(f"V4 std::http example: exit={ran.returncode} stdout={stdout!r} server errors={server.errors}")
     if tuple(server.requests) != NATIVE_STD_HTTP_REQUESTS:
         raise RuntimeError(f"V4 std::http example sent other request bytes: {server.requests!r}")
