@@ -114,17 +114,19 @@ task http_parse_status(line: word) -> int {
 
 -- Decode a chunked body: hex size line, data, CRLF ... until a 0 chunk.
 -- Malformed framing keeps what was decoded so far. Chunk sizes count
--- bytes, so one ByteBuffer cursor walks the bytes and copies each chunk's
--- bytes; `unit` tracks the same point as a word offset for the substring
--- fallback (bytes on V3.5 and for ASCII text, scalars for other text on
--- V4), which keeps embedded NULs intact.
+-- bytes, so one ByteBuffer cursor walks the bytes and copies every chunk's
+-- payload into a second buffer, which becomes the word once (a scalar cut
+-- by a chunk edge joins up again). `unit` tracks the same point as a word
+-- offset (bytes on V3.5 and for ASCII text, scalars for other text on V4)
+-- for the raw fallback in http_payload_word.
 task http_decode_chunked(body: word) -> word {
     pilot blen = body.byte_length()
     pilot same_units = body.length() == blen
     pilot buf = ByteBuffer::with_capacity(blen)
     buf.write_word(body.repeated(1))
     buf.seek(0)
-    pilot b = word_builder::new()
+    pilot payload = ByteBuffer::with_capacity(blen)
+    pilot mut chunk_units: List<int> = []
     pilot mut pos = 0
     pilot mut unit = 0
     pilot mut running = true
@@ -177,22 +179,13 @@ task http_decode_chunked(body: word) -> word {
             pilot first_unit = unit
             repeat take times {
                 pilot v = buf.read_byte()
+                payload.write_byte(v)
                 if same_units or v < 128 or v >= 192 { unit += 1 }
             }
             pos += take
             if take > 0 {
-                -- The chunk's own bytes, without rescanning the body: V4's
-                -- substring walks scalars from the start, so substring per
-                -- chunk is quadratic. to_word refuses NUL and a scalar cut
-                -- at the chunk edge; those chunks take the substring.
-                pilot piece = buf.slice(pos - take, take)
-                pilot text = piece.to_word()
-                if piece.status() == 0 {
-                    word_builder::append(b, text)
-                } else {
-                    word_builder::append(b, body.substring(first_unit, unit - first_unit))
-                }
-                piece.release()
+                chunk_units.push(first_unit)
+                chunk_units.push(unit - first_unit)
             }
             -- The CRLF after the data.
             if running and pos < blen {
@@ -219,7 +212,71 @@ task http_decode_chunked(body: word) -> word {
         }
     }
     buf.release()
-    give back word_builder::finish(b)
+    pilot decoded = http_payload_word(payload, body, chunk_units)
+    payload.release()
+    give back decoded
+}
+
+-- The word for a dechunked payload. to_word takes valid UTF-8 without NUL
+-- in one copy. A payload holding NUL is rebuilt scalar by scalar (linear;
+-- NUL stays NUL). Bytes that are not UTF-8 only come from V3.5, whose words
+-- hold raw bytes and whose substring counts bytes, so those payloads join
+-- the chunks' own substrings of `body` (`chunk_units`: start, count pairs).
+task http_payload_word(payload: ByteBuffer, body: word, chunk_units: List<int>) -> word {
+    pilot text = payload.to_word()
+    if payload.status() == 0 { give back text }
+    payload.clear_status()
+    pilot plen = payload.length()
+    payload.seek(0)
+    pilot sb = word_builder::new()
+    pilot mut malformed = false
+    pilot mut left = plen
+    repeat until malformed or left <= 0 {
+        pilot lead = payload.read_byte()
+        left -= 1
+        pilot mut extra = 0
+        pilot mut code = 0 - 1
+        if lead < 128 {
+            code = lead
+        } else if lead >= 194 and lead < 224 {
+            extra = 1
+            code = lead - 192
+        } else if lead >= 224 and lead < 240 {
+            extra = 2
+            code = lead - 224
+        } else if lead >= 240 and lead < 245 {
+            extra = 3
+            code = lead - 240
+        }
+        if code < 0 or extra > left { malformed = true }
+        repeat until malformed or extra <= 0 {
+            pilot c = payload.read_byte()
+            left -= 1
+            extra -= 1
+            if c < 128 or c >= 192 {
+                malformed = true
+            } else {
+                code = code * 64 + (c - 128)
+            }
+        }
+        if not malformed and (code > 1114111 or (code >= 55296 and code <= 57343)) { malformed = true }
+        if not malformed {
+            if code == 0 {
+                word_builder::append(sb, char_to_word(0))
+            } else {
+                word_builder::append_char(sb, code)
+            }
+        }
+    }
+    if not malformed { give back word_builder::finish(sb) }
+    word_builder::discard(sb)
+    pilot raw = word_builder::new()
+    pilot mut i = 0
+    repeat until i >= chunk_units.length() {
+        word_builder::append(raw, body.substring(chunk_units[i], chunk_units[i + 1]))
+        i += 2
+    }
+    give back word_builder::finish(raw)
 }
 
 task http_split_response(raw: word) -> int {
