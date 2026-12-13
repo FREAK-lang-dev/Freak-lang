@@ -1273,8 +1273,492 @@ task cd_layout() -> void {
     cd_loops_release()
 }
 
+-- ---- inlining (`fn inline`, LLVM's alwaysinline) ----
+-- After an inline function is condensed its arenas are kept here, and
+-- CONDENSER copies that body into every later caller before its own
+-- passes: the call's block splits at the call, the call becomes a branch
+-- to the copied entry (the arguments replace its parameters), and every
+-- copied `ret` branches to the continuation, whose parameter is the call's
+-- result. Callees must come before their callers (V4 writes its inline
+-- helpers first); a function never inlines itself, and bodies over
+-- cd_inline_budget instructions stay calls.
+pilot cd_inline_budget = 256
+pilot cd_snap_ready = false
+pilot cd_snap_map = 0
+-- Per snapshot: where each arena starts in the snapshot vectors, and how
+-- long it is.
+pilot cn_v0 = 0
+pilot cn_nv = 0
+pilot cn_b0 = 0
+pilot cn_nb = 0
+pilot cn_i0 = 0
+pilot cn_ni = 0
+pilot cn_p0 = 0
+pilot cn_np = 0
+pilot cn_c0 = 0
+pilot cn_nc = 0
+pilot cn_e0 = 0
+pilot cn_ne = 0
+pilot cn_k0 = 0
+pilot cn_nk = 0
+pilot cn_s0 = 0
+pilot cn_ns = 0
+pilot cn_size = 0
+-- The snapshot arenas, every inline function one after another.
+pilot cv_ty = 0
+pilot cv_kind = 0
+pilot cv_owner = 0
+pilot cv_index = 0
+pilot cv_name = 0
+pilot cb_name = 0
+pilot cb_pstart = 0
+pilot cb_plen = 0
+pilot cb_first = 0
+pilot cb_last = 0
+pilot cb_defined = 0
+pilot ci_op = 0
+pilot ci_flags = 0
+pilot ci_ty = 0
+pilot ci_res = 0
+pilot ci_a0 = 0
+pilot ci_a1 = 0
+pilot ci_aux = 0
+pilot ci_prev = 0
+pilot ci_next = 0
+pilot ci_block = 0
+pilot cp_pool = 0
+pilot cc_pool = 0
+pilot ce_target = 0
+pilot ce_start = 0
+pilot ce_len = 0
+pilot ck_callee = 0
+pilot ck_start = 0
+pilot ck_len = 0
+pilot cs_size = 0
+pilot cs_align = 0
+pilot cs_name = 0
+pilot cd_inl_n = 0
+pilot cd_inlined = 0
+
+task cd_snap_init() -> void {
+    if cd_snap_ready { give back }
+    cd_snap_ready = true
+    cd_snap_map = rg_map_new(64)
+    cn_v0 = rg_inew()
+    cn_nv = rg_inew()
+    cn_b0 = rg_inew()
+    cn_nb = rg_inew()
+    cn_i0 = rg_inew()
+    cn_ni = rg_inew()
+    cn_p0 = rg_inew()
+    cn_np = rg_inew()
+    cn_c0 = rg_inew()
+    cn_nc = rg_inew()
+    cn_e0 = rg_inew()
+    cn_ne = rg_inew()
+    cn_k0 = rg_inew()
+    cn_nk = rg_inew()
+    cn_s0 = rg_inew()
+    cn_ns = rg_inew()
+    cn_size = rg_inew()
+    cv_ty = rg_inew()
+    cv_kind = rg_inew()
+    cv_owner = rg_inew()
+    cv_index = rg_inew()
+    cv_name = array_new()
+    cb_name = array_new()
+    cb_pstart = rg_inew()
+    cb_plen = rg_inew()
+    cb_first = rg_inew()
+    cb_last = rg_inew()
+    cb_defined = rg_inew()
+    ci_op = rg_inew()
+    ci_flags = rg_inew()
+    ci_ty = rg_inew()
+    ci_res = rg_inew()
+    ci_a0 = rg_inew()
+    ci_a1 = rg_inew()
+    ci_aux = rg_inew()
+    ci_prev = rg_inew()
+    ci_next = rg_inew()
+    ci_block = rg_inew()
+    cp_pool = rg_inew()
+    cc_pool = rg_inew()
+    ce_target = rg_inew()
+    ce_start = rg_inew()
+    ce_len = rg_inew()
+    ck_callee = rg_inew()
+    ck_start = rg_inew()
+    ck_len = rg_inew()
+    cs_size = rg_inew()
+    cs_align = rg_inew()
+    cs_name = array_new()
+}
+
+-- Append int vector src to dst; dst's length before.
+task cd_keep(dst: int, src: int) -> int {
+    pilot at = rg_ilen(dst)
+    pilot k = 0
+    pilot n = rg_ilen(src)
+    repeat until k >= n {
+        rg_ipush(dst, rg_iget(src, k))
+        k += 1
+    }
+    give back at
+}
+
+task cd_keep_words(dst: int, src: int) -> void {
+    pilot k = 0
+    pilot n = array_len(src)
+    repeat until k >= n {
+        array_push(dst, rg_wget(src, k))
+        k += 1
+    }
+}
+
+-- Keep the condensed function in the arenas for its later callers.
+task cd_snapshot() -> void {
+    cd_snap_init()
+    pilot size = 0
+    pilot b = 0
+    repeat until b >= ri_block_count() {
+        if rg_iget(ri_b_defined, b) == 1 {
+            pilot i = rg_iget(ri_b_first, b)
+            repeat until i < 0 {
+                size += 1
+                i = rg_iget(ri_i_next, i)
+            }
+        }
+        b += 1
+    }
+    rg_map_put(cd_snap_map, rg_wget(ri_fn_name, ri_fn), rg_ilen(cn_v0))
+    rg_ipush(cn_size, size)
+    rg_ipush(cn_nv, ri_value_count())
+    rg_ipush(cn_v0, cd_keep(cv_ty, ri_v_ty))
+    cd_keep(cv_kind, ri_v_kind)
+    cd_keep(cv_owner, ri_v_owner)
+    cd_keep(cv_index, ri_v_index)
+    cd_keep_words(cv_name, ri_v_name)
+    rg_ipush(cn_nb, ri_block_count())
+    rg_ipush(cn_b0, cd_keep(cb_pstart, ri_b_pstart))
+    cd_keep_words(cb_name, ri_b_name)
+    cd_keep(cb_plen, ri_b_plen)
+    cd_keep(cb_first, ri_b_first)
+    cd_keep(cb_last, ri_b_last)
+    cd_keep(cb_defined, ri_b_defined)
+    rg_ipush(cn_ni, rg_ilen(ri_i_op))
+    rg_ipush(cn_i0, cd_keep(ci_op, ri_i_op))
+    cd_keep(ci_flags, ri_i_flags)
+    cd_keep(ci_ty, ri_i_ty)
+    cd_keep(ci_res, ri_i_res)
+    cd_keep(ci_a0, ri_i_a0)
+    cd_keep(ci_a1, ri_i_a1)
+    cd_keep(ci_aux, ri_i_aux)
+    cd_keep(ci_prev, ri_i_prev)
+    cd_keep(ci_next, ri_i_next)
+    cd_keep(ci_block, ri_i_block)
+    rg_ipush(cn_np, rg_ilen(ri_vpool))
+    rg_ipush(cn_p0, cd_keep(cp_pool, ri_vpool))
+    rg_ipush(cn_nc, rg_ilen(ri_cpool))
+    rg_ipush(cn_c0, cd_keep(cc_pool, ri_cpool))
+    rg_ipush(cn_ne, rg_ilen(ri_br_target))
+    rg_ipush(cn_e0, cd_keep(ce_target, ri_br_target))
+    cd_keep(ce_start, ri_br_start)
+    cd_keep(ce_len, ri_br_len)
+    rg_ipush(cn_nk, rg_ilen(ri_call_callee))
+    rg_ipush(cn_k0, cd_keep(ck_callee, ri_call_callee))
+    cd_keep(ck_start, ri_call_start)
+    cd_keep(ck_len, ri_call_len)
+    rg_ipush(cn_ns, rg_ilen(ri_s_size))
+    rg_ipush(cn_s0, cd_keep(cs_size, ri_s_size))
+    cd_keep(cs_align, ri_s_align)
+    cd_keep_words(cs_name, ri_s_name)
+}
+
+-- The snapshot of call instruction i's callee, or -1.
+task cd_snap_of(i: int) -> int {
+    if not cd_snap_ready { give back 0 - 1 }
+    if rg_iget(ri_i_op, i) != ro_call { give back 0 - 1 }
+    pilot f = rg_iget(ri_call_callee, rg_iget(ri_i_aux, i))
+    if f == ri_fn { give back 0 - 1 }
+    pilot s = rg_map_get(cd_snap_map, rg_wget(ri_fn_name, f))
+    if s < 0 { give back s }
+    if rg_iget(cn_size, s) > cd_inline_budget { give back 0 - 1 }
+    give back s
+}
+
+-- A name prefix no copied value, block or slot of snapshot s collides
+-- with; the continuation block is named the prefix without its dot.
+task cd_inline_prefix(s: int) -> word {
+    pilot found = false
+    pilot prefix = ""
+    repeat until found {
+        prefix = "in" + word_from_int(cd_inl_n)
+        cd_inl_n += 1
+        found = rg_map_get(ri_b_map, prefix) < 0
+        prefix = prefix + "."
+        pilot k = 0
+        pilot n = rg_iget(cn_nv, s)
+        pilot base = rg_iget(cn_v0, s)
+        repeat until not found or k >= n {
+            if rg_map_get(ri_v_map, prefix + rg_wget(cv_name, base + k)) >= 0 { found = false }
+            k += 1
+        }
+        k = 0
+        n = rg_iget(cn_nb, s)
+        base = rg_iget(cn_b0, s)
+        repeat until not found or k >= n {
+            if rg_map_get(ri_b_map, prefix + rg_wget(cb_name, base + k)) >= 0 { found = false }
+            k += 1
+        }
+        k = 0
+        n = rg_iget(cn_ns, s)
+        base = rg_iget(cn_s0, s)
+        repeat until not found or k >= n {
+            if rg_map_get(ri_s_map, prefix + rg_wget(cs_name, base + k)) >= 0 { found = false }
+            k += 1
+        }
+    }
+    give back prefix
+}
+
+task cd_shift(x: int, by: int) -> int {
+    if x < 0 { give back x }
+    give back x + by
+}
+
+-- Copied value ids: the call's arguments stand in for the entry
+-- parameters, so the folds see constant arguments.
+pilot cd_vmap = 0
+
+task cd_mapv(x: int) -> int {
+    if x < 0 { give back x }
+    give back rg_iget(cd_vmap, x)
+}
+
+-- Copy snapshot s into call instruction i's place.
+task cd_inline_call(i: int, s: int) -> void {
+    pilot prefix = cd_inline_prefix(s)
+    pilot vb = ri_value_count()
+    pilot bb = ri_block_count()
+    pilot ib = rg_ilen(ri_i_op)
+    pilot pb = rg_ilen(ri_vpool)
+    pilot cb = rg_ilen(ri_cpool)
+    pilot eb = rg_ilen(ri_br_target)
+    pilot kb = rg_ilen(ri_call_callee)
+    pilot sb = rg_ilen(ri_s_size)
+    pilot call = rg_iget(ri_i_aux, i)
+    -- values
+    pilot base = rg_iget(cn_v0, s)
+    pilot n = rg_iget(cn_nv, s)
+    cd_vmap = rg_inew()
+    pilot k = 0
+    repeat until k >= n {
+        rg_ipush(cd_vmap, vb + k)
+        k += 1
+    }
+    pilot b0 = rg_iget(cn_b0, s)
+    pilot p0 = rg_iget(cn_p0, s)
+    k = 0
+    repeat until k >= rg_iget(cb_plen, b0) {
+        pilot param = rg_iget(cp_pool, p0 + rg_iget(cb_pstart, b0) + k)
+        rg_iset(cd_vmap, param, rg_iget(ri_vpool, rg_iget(ri_call_start, call) + k))
+        k += 1
+    }
+    k = 0
+    repeat until k >= n {
+        pilot g = base + k
+        pilot kind = rg_iget(cv_kind, g)
+        pilot owner = rg_iget(cv_owner, g)
+        if kind == 0 { owner = cd_shift(owner, bb) }
+        if kind == 1 { owner = cd_shift(owner, ib) }
+        pilot name = prefix + rg_wget(cv_name, g)
+        rg_map_put(ri_v_map, name, vb + k)
+        array_push(ri_v_name, name)
+        rg_ipush(ri_v_ty, rg_iget(cv_ty, g))
+        rg_ipush(ri_v_kind, kind)
+        rg_ipush(ri_v_owner, owner)
+        rg_ipush(ri_v_index, rg_iget(cv_index, g))
+        k += 1
+    }
+    -- blocks
+    base = rg_iget(cn_b0, s)
+    n = rg_iget(cn_nb, s)
+    k = 0
+    repeat until k >= n {
+        pilot g = base + k
+        pilot name = prefix + rg_wget(cb_name, g)
+        rg_map_put(ri_b_map, name, bb + k)
+        array_push(ri_b_name, name)
+        rg_ipush(ri_b_pstart, rg_iget(cb_pstart, g) + pb)
+        -- the entry's parameters are the arguments now
+        if k == 0 { rg_ipush(ri_b_plen, 0) } else { rg_ipush(ri_b_plen, rg_iget(cb_plen, g)) }
+        rg_ipush(ri_b_first, cd_shift(rg_iget(cb_first, g), ib))
+        rg_ipush(ri_b_last, cd_shift(rg_iget(cb_last, g), ib))
+        pilot defined = rg_iget(cb_defined, g)
+        rg_ipush(ri_b_defined, defined)
+        if defined == 1 { rg_ipush(ri_b_order, bb + k) }
+        k += 1
+    }
+    -- instructions
+    base = rg_iget(cn_i0, s)
+    n = rg_iget(cn_ni, s)
+    k = 0
+    repeat until k >= n {
+        pilot g = base + k
+        pilot op = rg_iget(ci_op, g)
+        pilot aux = rg_iget(ci_aux, g)
+        if op == ro_consti or op == ro_constf { aux += cb }
+        if op == ro_stackaddr { aux += sb }
+        if op == ro_call or op == ro_callind { aux += kb }
+        if op == ro_br or op == ro_condbr { aux += eb }
+        rg_ipush(ri_i_op, op)
+        rg_ipush(ri_i_flags, rg_iget(ci_flags, g))
+        rg_ipush(ri_i_ty, rg_iget(ci_ty, g))
+        rg_ipush(ri_i_res, cd_shift(rg_iget(ci_res, g), vb))
+        rg_ipush(ri_i_a0, cd_mapv(rg_iget(ci_a0, g)))
+        rg_ipush(ri_i_a1, cd_mapv(rg_iget(ci_a1, g)))
+        rg_ipush(ri_i_aux, aux)
+        rg_ipush(ri_i_prev, cd_shift(rg_iget(ci_prev, g), ib))
+        rg_ipush(ri_i_next, cd_shift(rg_iget(ci_next, g), ib))
+        rg_ipush(ri_i_block, rg_iget(ci_block, g) + bb)
+        k += 1
+    }
+    -- pools, edges, calls, slots
+    base = rg_iget(cn_p0, s)
+    n = rg_iget(cn_np, s)
+    k = 0
+    repeat until k >= n {
+        rg_ipush(ri_vpool, cd_mapv(rg_iget(cp_pool, base + k)))
+        k += 1
+    }
+    base = rg_iget(cn_c0, s)
+    n = rg_iget(cn_nc, s)
+    k = 0
+    repeat until k >= n {
+        rg_ipush(ri_cpool, rg_iget(cc_pool, base + k))
+        k += 1
+    }
+    base = rg_iget(cn_e0, s)
+    n = rg_iget(cn_ne, s)
+    k = 0
+    repeat until k >= n {
+        rg_ipush(ri_br_target, rg_iget(ce_target, base + k) + bb)
+        rg_ipush(ri_br_start, rg_iget(ce_start, base + k) + pb)
+        rg_ipush(ri_br_len, rg_iget(ce_len, base + k))
+        k += 1
+    }
+    base = rg_iget(cn_k0, s)
+    n = rg_iget(cn_nk, s)
+    k = 0
+    repeat until k >= n {
+        rg_ipush(ri_call_callee, rg_iget(ck_callee, base + k))
+        rg_ipush(ri_call_start, rg_iget(ck_start, base + k) + pb)
+        rg_ipush(ri_call_len, rg_iget(ck_len, base + k))
+        k += 1
+    }
+    base = rg_iget(cn_s0, s)
+    n = rg_iget(cn_ns, s)
+    k = 0
+    repeat until k >= n {
+        pilot name = prefix + rg_wget(cs_name, base + k)
+        rg_map_put(ri_s_map, name, sb + k)
+        array_push(ri_s_name, name)
+        rg_ipush(ri_s_size, rg_iget(cs_size, base + k))
+        rg_ipush(ri_s_align, rg_iget(cs_align, base + k))
+        k += 1
+    }
+    -- the continuation: everything after the call, the result its parameter
+    pilot b = rg_iget(ri_i_block, i)
+    pilot c = ri_block_count()
+    pilot cname = prefix.slice(0, prefix.bytes() - 1)
+    rg_map_put(ri_b_map, cname, c)
+    array_push(ri_b_name, cname)
+    rg_ipush(ri_b_pstart, rg_ilen(ri_vpool))
+    pilot r = rg_iget(ri_i_res, i)
+    if r >= 0 {
+        rg_ipush(ri_vpool, r)
+        rg_iset(ri_v_kind, r, 0)
+        rg_iset(ri_v_owner, r, c)
+        rg_iset(ri_v_index, r, 0)
+        rg_ipush(ri_b_plen, 1)
+    } else {
+        rg_ipush(ri_b_plen, 0)
+    }
+    pilot after = rg_iget(ri_i_next, i)
+    rg_ipush(ri_b_first, after)
+    rg_ipush(ri_b_last, rg_iget(ri_b_last, b))
+    rg_ipush(ri_b_defined, 1)
+    rg_ipush(ri_b_order, c)
+    rg_iset(ri_i_prev, after, 0 - 1)
+    pilot x = after
+    repeat until x < 0 {
+        rg_iset(ri_i_block, x, c)
+        x = rg_iget(ri_i_next, x)
+    }
+    rg_iset(ri_b_last, b, i)
+    rg_iset(ri_i_next, i, 0 - 1)
+    -- the call branches to the copied entry
+    rg_ipush(ri_br_target, bb)
+    rg_ipush(ri_br_start, rg_ilen(ri_vpool))
+    rg_ipush(ri_br_len, 0)
+    rg_iset(ri_i_op, i, ro_br)
+    rg_iset(ri_i_flags, i, 0)
+    rg_iset(ri_i_ty, i, ri_void)
+    rg_iset(ri_i_res, i, 0 - 1)
+    rg_iset(ri_i_a0, i, 0 - 1)
+    rg_iset(ri_i_a1, i, 0 - 1)
+    rg_iset(ri_i_aux, i, rg_ilen(ri_br_target) - 1)
+    -- copied rets branch to the continuation
+    k = ib
+    repeat until k >= ib + rg_iget(cn_ni, s) {
+        if rg_iget(ri_i_op, k) == ro_ret {
+            pilot start = rg_ilen(ri_vpool)
+            pilot v = rg_iget(ri_i_a0, k)
+            if r >= 0 and v >= 0 { rg_ipush(ri_vpool, v) }
+            rg_ipush(ri_br_target, c)
+            rg_ipush(ri_br_start, start)
+            rg_ipush(ri_br_len, rg_ilen(ri_vpool) - start)
+            rg_iset(ri_i_op, k, ro_br)
+            rg_iset(ri_i_a0, k, 0 - 1)
+            rg_iset(ri_i_aux, k, rg_ilen(ri_br_target) - 1)
+        }
+        k += 1
+    }
+    rg_irelease(cd_vmap)
+    cd_inlined += 1
+}
+
+-- Inline every call to a kept inline function; true when any was.
+task cd_inline_calls() -> bool {
+    if not cd_snap_ready { give back false }
+    pilot calls = rg_inew()
+    pilot r = 0
+    repeat until r >= rg_ilen(ri_b_order) {
+        pilot b = rg_iget(ri_b_order, r)
+        if rg_iget(ri_b_defined, b) == 1 {
+            pilot i = rg_iget(ri_b_first, b)
+            repeat until i < 0 {
+                if cd_snap_of(i) >= 0 { rg_ipush(calls, i) }
+                i = rg_iget(ri_i_next, i)
+            }
+        }
+        r += 1
+    }
+    pilot k = 0
+    repeat until k >= rg_ilen(calls) {
+        pilot i = rg_iget(calls, k)
+        cd_inline_call(i, cd_snap_of(i))
+        k += 1
+    }
+    pilot any = rg_ilen(calls) > 0
+    rg_irelease(calls)
+    give back any
+}
+
 task cd_condense() -> void {
     cd_min = 0 - cd_max - 1
+    if cd_inline_calls() { ri_dominators() }
     pilot nv = ri_value_count()
     pilot nb = ri_block_count()
     cd_res = rg_inew()
