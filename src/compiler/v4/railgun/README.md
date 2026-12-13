@@ -40,6 +40,16 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   loop-contiguous block layout. The result is verified again; folds that
   would overflow FREAK's own i64 math, divide by zero or over-shift are
   left for run time. Float folding comes later.
+- `magneto.fk` is MAGNETO, the register allocator (bible doc 04,
+  `--magneto`): block liveness as bitsets iterated to a fixed point, live
+  ranges with holes weighted by loop depth (CONDENSER's loop finder), and
+  linear scan of integer values into the callee-saved rbx and r12-r15 (the
+  lighter range goes back to its frame slot; no splitting yet, floats stay
+  in slots). Block-edge copies are parallel moves, resolved by the
+  Rideau-Serpette-Leroy Windmill with r11 as scratch and an emergency frame
+  slot for stack-to-stack cycles. `--windmill-test` checks random move sets
+  on a symbolic machine. The AVX2 liveness kernel and XMM allocation come
+  later.
 - `rgir_tests/` holds rgir programs (each names its expected exit status
   or stdout), `bad/` modules the verifier must refuse with a given code,
   `hash/` functions named `<group>__<variant>` for the hash checks, and
@@ -54,6 +64,8 @@ railgun --rgir f.rgir -o f.o          # SLAMFIRE + MUZZLE: the object from rgir
 railgun --rgir f.rgir --hash          # CONDENSER: "<function> <128-bit BLAKE3 hex>" per function
 railgun --rgir f.rgir --condense      # CONDENSER's passes, printed as rgir (add -o f.o for the object)
 railgun --import module.ll --condense -o f.o   # LLVM text -> rgir -> CONDENSER -> SLAMFIRE -> MUZZLE
+railgun --import module.ll --condense --magneto -o f.o   # ... with MAGNETO's registers (also for --rgir)
+railgun --windmill-test <cases> <seed>   # MAGNETO: random parallel moves through the Windmill
 railgun --blake3 <len>...             # BLAKE3-256 of the official test-vector input of each length
 railgun --import module.ll            # the module as rgir text
 railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
@@ -63,7 +75,7 @@ railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
 ## What the gate checks
 
 1. V4 builds RAILGUN from `railgun.fk`, `muzzle.fk`, `rgir.fk`, `slamfire.fk`,
-   `rgir_import.fk` and `condenser.fk`.
+   `rgir_import.fk`, `condenser.fk` and `magneto.fk`.
 2. RAILGUN builds itself: the V4-built RAILGUN turns RAILGUN's own module
    into assembly, that links into a second RAILGUN, and the second one must
    write the same assembly byte for byte (a fixed point).
@@ -83,22 +95,26 @@ railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
    The self-built RAILGUN must write the same object as the V4-built one.
 6. rgir: every program in `rgir_tests/` prints back byte for byte, and
    SLAMFIRE's object links and runs to the exit status or stdout the file
-   names, with and without `--condense` (CONDENSER's printed result must
-   verify); every program in `rgir_tests/condense/` condenses to exactly
+   names, plain, with `--condense` (CONDENSER's printed result must
+   verify), with `--magneto` and with both; every program in `rgir_tests/condense/` condenses to exactly
    its `.condensed.rgir`; every file in `rgir_tests/bad/` fails `--verify`
    with its code.
    CONDENSER's hashing: `--blake3` reproduces the official BLAKE3 test
    vectors, every alpha-equivalent variant in `rgir_tests/hash/` hashes
    like its base and every `diff_*` one does not, and one digest is pinned
    so a change to the stream format is deliberate.
+   MAGNETO's Windmill: 2000 random parallel-move sets (registers, stack
+   slots, cycles of every mix) must leave every destination holding its
+   source and nothing else clobbered.
 7. The rgir route: every example's module goes through `--import`, the
    rgir text prints back byte for byte, SLAMFIRE writes the object (once
-   straight, once after CONDENSER), and both programs must behave exactly
-   like the Clang -O0 one. RAILGUN's own module
+   straight, once after CONDENSER, once after CONDENSER + MAGNETO), and
+   every program must behave exactly like the Clang -O0 one. RAILGUN's own module
    goes the same way into a third RAILGUN, which must write the same
    assembly, the same rgir, the same SLAMFIRE object and the same function
-   hashes as the others; a fourth RAILGUN, built from the condensed rgir,
-   must write the same assembly, condensed rgir and object.
+   hashes as the others; a fourth RAILGUN, built from the condensed rgir
+   with MAGNETO's registers, must write the same assembly, condensed rgir
+   and CONDENSER + MAGNETO object.
 8. Win64: every example's Windows module, and RAILGUN's own, goes through
    RAILGUN's Win64 assembly (Clang assembles it for x86_64-w64-windows-gnu)
    and MUZZLE's COFF object; both must hold the same sections, bytes,
@@ -121,9 +137,9 @@ it has nothing to compare and passes; AArch64 is a later slice.
 This is slice 0 and the first shot of the RAILGUN Master Bible v4 (`bible/`),
 built the quickest way: the LLVM text front is still how V4 code reaches
 RAILGUN (`--import` turns it into rgir inside RAILGUN; V4 writing rgir
-directly comes next), no register allocator (every SSA value has a frame
-slot), single threaded, no content hashes. Work follows
+directly comes next), MAGNETO's first cut behind `--magneto` (otherwise
+every SSA value has a frame slot), single threaded. Work follows
 `RAILGUN_CHECKLIST.html` in order: the pre-slice-2 hotfixes, then rgir as the
 direct input (instead of LLVM text), MUZZLE (x86-64 encoding into ELF64 is
-in, and COFF with Win64 unwind data), RECOIL's Win64 ABI, then MAGNETO register
-allocation and the APFSDS (`--release`) tier. `AGENTS.md` has the rules for working here.
+in, and COFF with Win64 unwind data), RECOIL's Win64 ABI, CONDENSER and MAGNETO
+(slice 2, in progress) and the APFSDS (`--release`) tier. `AGENTS.md` has the rules for working here.
