@@ -136,8 +136,11 @@ Inductive ty_stmt (P : program) : ctx -> stmt -> ctx -> Prop :=
     ty_stmt P G body G1 -> ctx_le G G1 ->
     ty_stmt P G (SWhile c body) G.
 
+(* A by-value parameter is an owned, writable binding: V4's Meiya lets a
+   task reassign `w: word` like a plain `pilot` (found by diffing this
+   checker against Meiya, formal/rocq/diff). *)
 Definition kind_of_mode (m : mode) : kind :=
-  match m with ByVal => KOwn Fixed | Lend => KLend | LendMut => KLendMut end.
+  match m with ByVal => KOwn Mut | Lend => KLend | LendMut => KLendMut end.
 
 Definition params_ctx (ps : list param) : ctx :=
   map (fun p => (p_name p, mkBinding (p_ty p) (kind_of_mode (p_mode p)) true)) ps.

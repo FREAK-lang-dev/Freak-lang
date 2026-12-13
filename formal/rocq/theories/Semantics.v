@@ -77,8 +77,9 @@ Definition frame_unique (F : frame) : bool :=
     else true) F.
 
 (* Build the callee frame. By-value parameters get fresh slots (they are
-   fixed bindings the callee owns); lends reuse the caller's slot, which
-   must hold a value of the parameter's type. *)
+   bindings the callee owns and, as in V4, may reassign like a plain
+   `pilot`); lends reuse the caller's slot, which must hold a value of the
+   parameter's type. *)
 Fixpoint bind_params (ps : list param) (avs : list aval) (H : heap)
   : option (frame * heap) :=
   match ps, avs with
@@ -89,7 +90,7 @@ Fixpoint bind_params (ps : list param) (avs : list aval) (H : heap)
           if ty_eqb (val_ty v) (p_ty p) then
             let l := length H in
             match bind_params ps' avs' (H ++ [(p_ty p, Some v)]) with
-            | Some (F, H') => Some ((p_name p, mkSlot l false true) :: F, H')
+            | Some (F, H') => Some ((p_name p, mkSlot l true true) :: F, H')
             | None => None
             end
           else None
