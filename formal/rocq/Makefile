@@ -24,7 +24,7 @@ check: all
 
 # The proven checker as a program: extract Checker.check_program and the
 # interpreter to OCaml (extract/kernel.ml) and link the kcheck driver.
-# Needs ocamlfind + ocamlopt (Ubuntu: ocaml-nox ocaml-findlib).
+# Needs ocamlfind + ocamlopt (Ubuntu: ocaml ocaml-findlib).
 kcheck: extract/kcheck
 
 extract/kernel.ml: all extract/Extract.v

@@ -65,7 +65,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Coq and OCaml
-        run: sudo apt-get update && sudo apt-get install -y coq ocaml-nox ocaml-findlib
+        run: sudo apt-get update && sudo apt-get install -y coq ocaml ocaml-findlib
 
       - name: Extract and build kcheck
         run: make -C formal/rocq kcheck

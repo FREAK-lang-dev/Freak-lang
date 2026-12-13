@@ -81,7 +81,7 @@ returned loans and lifetimes are slice 3.
 
 `make -C formal/rocq kcheck` extracts `Checker.check_program`, the checker
 `check_program_sound` covers, to OCaml and links `extract/kcheck`. It
-needs `ocamlfind` and `ocamlopt` (Ubuntu: `ocaml-nox ocaml-findlib`). The
+needs `ocamlfind` and `ocamlopt` (Ubuntu: `ocaml ocaml-findlib`). The
 only code outside the proof is the extraction mapping (Coq strings and `Z`
 to OCaml `string` and `int`) and kcheck's s-expression reader.
 
