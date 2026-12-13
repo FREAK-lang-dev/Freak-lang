@@ -1543,15 +1543,11 @@ task ii_global(text: word) -> void {
     array_push(ii_out, out)
 }
 
-task ii_space(b: int) -> bool {
-    give back b == 32 or b == 9 or b == 13
-}
-
 task ii_trim(text: word) -> word {
     pilot a = 0
     pilot e = text.bytes()
-    repeat until a >= e or not ii_space(text.byte_at(a)) { a += 1 }
-    repeat until e <= a or not ii_space(text.byte_at(e - 1)) { e -= 1 }
+    repeat until a >= e or not rg_space_byte(text.byte_at(a)) { a += 1 }
+    repeat until e <= a or not rg_space_byte(text.byte_at(e - 1)) { e -= 1 }
     give back text.slice(a, e)
 }
 
