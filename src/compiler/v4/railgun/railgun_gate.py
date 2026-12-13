@@ -146,6 +146,17 @@ REFUSALS = (
      'declare i64 @"rg$f$5cC3$5cA9"()\ndefine i64 @"f\\C3\\A9"() {\nentry:\n'
      '  %r = call i64 @"rg$f$5cC3$5cA9"()\n  ret i64 %r\n}\n',
      "RAILGUN-FAIL renamed symbol rg$f$5cC3$5cA9 collides"),
+    # The importer (an optional fourth element: the flags before the
+    # module): rgir has no volatile access, so a volatile load is refused
+    # rather than left for CONDENSER to drop; and a Windows triple after a
+    # header line still refuses the module (SLAMFIRE is System V only).
+    ("volatile load in --import",
+     "define void @f(ptr %p) {\nentry:\n  %v = load volatile i64, ptr %p\n  ret void\n}\n",
+     "RAILGUN-FAIL rgir import: volatile memory access is not supported yet", ("--import",)),
+    ("Win64 triple after a header in --import",
+     '; ModuleID = "m"\nsource_filename = "m"\ntarget triple = "x86_64-w64-windows-gnu"\n'
+     "define i64 @f() {\nentry:\n  ret i64 7\n}\n",
+     "RAILGUN-FAIL rgir import: SLAMFIRE has no Win64 lowering yet", ("--import",)),
 )
 WORK = checks.RUNTIME_BUILD_ROOT / "railgun_gate"
 # RAILGUN targets x86-64: System V in ELF objects (Linux) and Win64 in COFF
@@ -591,13 +602,13 @@ def v35_build(clang: str, railgun: Path) -> None:
 def check_refusals(railgun: Path) -> None:
     work = WORK / "refusals"
     work.mkdir(parents=True, exist_ok=True)
-    for name, text, wanted in REFUSALS:
+    for name, text, wanted, *flags in REFUSALS:
         module = work / "module.ll"
         if text is None:
             module.unlink(missing_ok=True)
         else:
             module.write_text(text, encoding="utf-8")
-        ran = run([str(railgun), str(module)], f"RAILGUN refusal: {name}")
+        ran = run([str(railgun), *(flags[0] if flags else ()), str(module)], f"RAILGUN refusal: {name}")
         if ran.returncode != 1 or wanted not in ran.stdout:
             raise RuntimeError(f"RAILGUN did not refuse the {name} as expected:\n{ran.stdout[-1000:]}")
     print(f"railgun-gate refusals: {len(REFUSALS)} refused as expected")
