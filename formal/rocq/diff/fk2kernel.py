@@ -11,15 +11,15 @@ What maps, and how:
   int, bool           Copy types, as in the kernel
   word                the kernel's Move type
   shape S { ... }     an opaque Move value (kernel type word). Building one
-                      is a call to a synthetic task __mk_S that takes every
+                      is a call to a synthetic task $mk_S that takes every
                       field by value, so moving a word into a field moves it
                       in the kernel too. A Copy field read p.f is a call to
-                      __get_S_f(lend p); a field write p.f = e is a call to
-                      __set_S_f(lend mut p, e), which needs p live, writable
+                      $get_S_f(lend p); a field write p.f = e is a call to
+                      $set_S_f(lend mut p, e), which needs p live, writable
                       and not lent elsewhere, as a field write does in V4.
-  x.clone()           __clone_T(lend x): reads x, returns a fresh value
+  x.clone()           $clone_T(lend x): reads x, returns a fresh value
   x.length()          the kernel's ELen x (a word read that does not move)
-  a + b (words)       __concat(lend a, lend b): Meiya reads both operands of a
+  a + b (words)       $concat(lend a, lend b): Meiya reads both operands of a
                       word concatenation and moves neither (checked on V4)
   say e               a read: ELen for a word name, the expression itself
                       for int/bool, one read per {name} in a string
@@ -81,6 +81,10 @@ def tokenize(source: str) -> list[Tok]:
 
 
 KERNEL_TYPES = {"int": "int", "bool": "bool", "word": "word"}
+# Prefix of every name the translator makes up (helper tasks, loop
+# counters). FREAK identifiers cannot contain `$`, so a source task or
+# binding can never collide with one; kcheck's reader accepts it in names.
+GEN = "$"
 BOOL_WORDS = {"true": "true", "yes": "true", "hai": "true",
               "false": "false", "no": "false", "iie": "false"}
 STMT_KEYWORDS = {"pilot", "fixed", "if", "else", "while", "repeat", "say", "give",
@@ -305,7 +309,7 @@ class Translator:
 
     def fresh(self, stem: str) -> str:
         self.counter += 1
-        return f"__{stem}{self.counter}"
+        return f"{GEN}{stem}{self.counter}"
 
     def parse_stmt(self, scope: dict[str, str]) -> list[str]:
         tok = self.peek()
@@ -346,11 +350,14 @@ class Translator:
             if ty != "int":
                 raise OutOfFragment("repeat count is not an int")
             self.expect("times")
+            # V4 evaluates the count once, before the first pass.
             counter = self.fresh("rep")
+            limit = self.fresh("count")
             body = self.nested_block(scope)
             step = f"(assign {counter} (add (var {counter}) (int 1)))"
-            return [f"(let mut {counter} (int 0))",
-                    f"(while (lt (var {counter}) {count}) (seq {body} {step}))"]
+            return [f"(let fixed {limit} {count})",
+                    f"(let mut {counter} (int 0))",
+                    f"(while (lt (var {counter}) (var {limit})) (seq {body} {step}))"]
         if self.at("say"):
             self.take()
             return self.parse_say(scope)
@@ -365,9 +372,19 @@ class Translator:
             expr, ty = self.parse_expr(scope)
             if self.kernel_type(ty) != self.kernel_type(scope[name]):
                 raise OutOfFragment("assignment type mismatch")
-            if op == "+=":
+            if op != "=" and scope[name] == "word":
+                if op == "-=" or ty != "word":
+                    raise OutOfFragment(f"word {op}")
+                # As for word `+`: both sides are read, neither is moved.
+                right = self.read_arg(expr)
+                expr = f"(call {self.concat('(lend x)', right)} (lend {name}) {right})"
+            elif op == "+=":
+                if scope[name] != "int":
+                    raise OutOfFragment(f"+= on {scope[name]}")
                 expr = f"(add (var {name}) {expr})"
             elif op == "-=":
+                if scope[name] != "int":
+                    raise OutOfFragment(f"-= on {scope[name]}")
                 expr = f"(sub (var {name}) {expr})"
             return [f"(assign {name} {expr})"]
         if tok.kind == "name" and self.at(".", 1) and self.peek(2).kind == "name" \
@@ -450,6 +467,11 @@ class Translator:
             if op == "<":
                 return f"(lt {left} {right})", "bool"
             if op == ">":
+                # The kernel has only <, so a > b is b < a. That swaps the
+                # evaluation order, which only matters if an operand calls
+                # a task (and so may move or lend something).
+                if "(call " in left or "(call " in right:
+                    raise OutOfFragment("> with a call operand (evaluation order)")
                 return f"(lt {right} {left})", "bool"
             return f"(eq {left} {right})", "bool"
         if tok.kind == "name" and tok.text in ("and", "or", "not"):
@@ -616,14 +638,14 @@ class Translator:
 
     # ---- synthetic tasks ------------------------------------------------
     def maker(self, shape: Shape, order: list[str]) -> str:
-        name = f"__mk_{shape.name}_" + "_".join(order)
+        name = f"{GEN}mk_{shape.name}_" + "_".join(order)
         if name not in self.synthetic:
             params = " ".join(f"(val {f} {self.kernel_type(shape.field_type(f))})" for f in order)
             self.synthetic[name] = f"(task {name} ({params}) (skip) (word {sexp_str(shape.name)}) word)"
         return name
 
     def getter(self, shape: Shape, field: str) -> str:
-        name = f"__get_{shape.name}_{field}"
+        name = f"{GEN}get_{shape.name}_{field}"
         if name not in self.synthetic:
             fty = shape.field_type(field)
             dummy = "(int 0)" if fty == "int" else "(bool false)"
@@ -631,7 +653,7 @@ class Translator:
         return name
 
     def setter(self, shape: Shape, field: str) -> str:
-        name = f"__set_{shape.name}_{field}"
+        name = f"{GEN}set_{shape.name}_{field}"
         if name not in self.synthetic:
             fty = self.kernel_type(shape.field_type(field))
             self.synthetic[name] = f"(task {name} ((lendmut p word) (val v {fty})) (skip) (int 0) int)"
@@ -645,14 +667,14 @@ class Translator:
 
     def concat(self, a: str, b: str) -> str:
         modes = [arg[1:arg.index(" ")] for arg in (a, b)]
-        name = "__concat_" + "_".join(modes)
+        name = f"{GEN}concat_" + "_".join(modes)
         if name not in self.synthetic:
             params = " ".join(f"({m} {n} word)" for m, n in zip(modes, "ab"))
             self.synthetic[name] = f"(task {name} ({params}) (skip) (word \"\") word)"
         return name
 
     def cloner(self, ty: str) -> str:
-        name = f"__clone_{ty}"
+        name = f"{GEN}clone_{ty}"
         if name not in self.synthetic:
             self.synthetic[name] = f"(task {name} ((lend s word)) (skip) (word {sexp_str(ty)}) word)"
         return name
@@ -666,7 +688,8 @@ def translate(source: str) -> str:
 if __name__ == "__main__":
     import sys
     try:
-        sys.stdout.write(translate(open(sys.argv[1], encoding="utf-8").read()))
+        with open(sys.argv[1], encoding="utf-8") as source_file:
+            sys.stdout.write(translate(source_file.read()))
     except OutOfFragment as error:
         print(f"out of fragment: {error}", file=sys.stderr)
         sys.exit(3)
