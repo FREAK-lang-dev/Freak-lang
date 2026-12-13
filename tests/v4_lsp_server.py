@@ -84,6 +84,19 @@ task elder() -> int {
     give back 5
 }
 
+--- Launched on its own line.
+launch
+task hoisted() -> int {
+    give back 6
+}
+
+--- Scoped and attributed.
+@deprecated
+launch(package)
+task fenced() -> int {
+    give back 7
+}
+
 --- Belongs to first only.
 @deprecated task first() -> int { give back 3 }
 task second() -> int { give back 4 }
@@ -91,7 +104,7 @@ task second() -> int { give back 4 }
 task main() -> int {
     pilot p = Pilot { name: "Takeru" }
     pilot callsign = greet(p.name)
-    give back old() + relic(1) + elder() + first() + second() + tail()
+    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced()
 }
 """
 
@@ -301,6 +314,10 @@ def run(server: Path) -> None:
     check("Spelled out at length." in value, "hover docs skip a multi-line attribute", value)
     value = hover_text("tail", 1)
     check("Closed on its own line." in value, "hover docs skip a multi-line attribute that ends on the declaration's line", value)
+    value = hover_text("hoisted", 1)
+    check("Launched on its own line." in value, "hover docs skip a launch line", value)
+    value = hover_text("fenced", 1)
+    check("Scoped and attributed." in value, "hover docs skip attribute and launch(package) lines", value)
     value = hover_text("second", 1)
     check("Belongs to first only." not in value, "an attributed one-line item above does not lend its docs", value)
     value = hover_text("first", 1)
