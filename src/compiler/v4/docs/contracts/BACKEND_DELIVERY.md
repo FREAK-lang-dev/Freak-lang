@@ -465,7 +465,7 @@ fallback, as the lane's target shape says.
 ## B3: LLD in process
 
 LLD has no C API, so the bridge gains its only C++:
-[`llvm_bridge/freak_lld_shim.cpp`](llvm_bridge/freak_lld_shim.cpp) wraps
+[`llvm_bridge/freak_lld_shim.cpp`](../../llvm_bridge/freak_lld_shim.cpp) wraps
 `lld::lldMain` behind a C entry point (`freak_lld_shim.h`):
 `freak_lld_link(argc, argv, &messages)` takes a linker command line whose
 first argument names the flavour (`ld.lld`, `ld64.lld`, `lld-link` or
