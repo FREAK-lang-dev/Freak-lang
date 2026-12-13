@@ -212,9 +212,7 @@ task http_decode_chunked(body: word) -> word {
         }
     }
     buf.release()
-    pilot decoded = http_payload_word(payload, body, chunk_units)
-    payload.release()
-    give back decoded
+    give back http_payload_word(payload, body, chunk_units)
 }
 
 -- The word for a dechunked payload. to_word takes valid UTF-8 without NUL
@@ -222,9 +220,14 @@ task http_decode_chunked(body: word) -> word {
 -- NUL stays NUL). Bytes that are not UTF-8 only come from V3.5, whose words
 -- hold raw bytes and whose substring counts bytes, so those payloads join
 -- the chunks' own substrings of `body` (`chunk_units`: start, count pairs).
+-- The payload moves in (a ByteBuffer passed to a task moves under
+-- --strict-borrow), so this task releases it.
 task http_payload_word(payload: ByteBuffer, body: word, chunk_units: List<int>) -> word {
     pilot text = payload.to_word()
-    if payload.status() == 0 { give back text }
+    if payload.status() == 0 {
+        payload.release()
+        give back text
+    }
     payload.clear_status()
     pilot plen = payload.length()
     payload.seek(0)
@@ -268,6 +271,7 @@ task http_payload_word(payload: ByteBuffer, body: word, chunk_units: List<int>) 
             }
         }
     }
+    payload.release()
     if not malformed { give back word_builder::finish(sb) }
     word_builder::discard(sb)
     pilot raw = word_builder::new()
