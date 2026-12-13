@@ -411,6 +411,13 @@ task v4_module_offset_is_std(offset: int) -> bool {
     give back false
 }
 
+-- Script mode (freak_parse): is this byte offset of the build input inside
+-- the entry module's own text? A single-file build is all entry.
+task v4_module_offset_is_entry(offset: int) -> bool {
+    if not v4_module_build_active() { give back true }
+    give back offset >= v4_module_start(0) and offset < v4_module_end(0)
+}
+
 -- A module's name as diagnostics spell it.
 task v4_module_display(module_id: int) -> word {
     pilot name = v4_module_name(module_id)
