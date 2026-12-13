@@ -221,14 +221,22 @@ jobs:
           assert doc["checks"]["stdlib"]["modules_expected"] == 18
           assert "clang" in doc["checks"]
           PY
-          ./build/freak$EXT build tests/hello.fk && ./tests/hello$EXT
-          ./build/freak$EXT build tests/hello.fk --c && ./tests/hello$EXT
-          ./build/freak$EXT build tests/control_flow.fk && ./tests/control_flow$EXT
-          ./build/freak$EXT build tests/control_flow.fk --c && ./tests/control_flow$EXT
-          ./build/freak$EXT build tests/std_test.fk && ./tests/std_test$EXT
-          ./build/freak$EXT build tests/std_test.fk --c && ./tests/std_test$EXT
-          ./build/freak$EXT build tests/json_test.fk && ./tests/json_test$EXT
-          ./build/freak$EXT build tests/fs_runtime_test.fk && ./tests/fs_runtime_test$EXT
+          ./build/freak$EXT build tests/hello.fk
+          ./tests/hello$EXT
+          ./build/freak$EXT build tests/hello.fk --c
+          ./tests/hello$EXT
+          ./build/freak$EXT build tests/control_flow.fk
+          ./tests/control_flow$EXT
+          ./build/freak$EXT build tests/control_flow.fk --c
+          ./tests/control_flow$EXT
+          ./build/freak$EXT build tests/std_test.fk
+          ./tests/std_test$EXT
+          ./build/freak$EXT build tests/std_test.fk --c
+          ./tests/std_test$EXT
+          ./build/freak$EXT build tests/json_test.fk
+          ./tests/json_test$EXT
+          ./build/freak$EXT build tests/fs_runtime_test.fk
+          ./tests/fs_runtime_test$EXT
 
       - name: V3 parser/type errors gate code generation
         shell: bash
@@ -774,14 +782,22 @@ jobs:
           assert doc["checks"]["stdlib"]["modules_expected"] == 18
           assert "clang" in doc["checks"]
           PY
-          ./build/freak$EXT build tests/hello.fk && ./tests/hello$EXT
-          ./build/freak$EXT build tests/hello.fk --c && ./tests/hello$EXT
-          ./build/freak$EXT build tests/control_flow.fk && ./tests/control_flow$EXT
-          ./build/freak$EXT build tests/control_flow.fk --c && ./tests/control_flow$EXT
-          ./build/freak$EXT build tests/std_test.fk && ./tests/std_test$EXT
-          ./build/freak$EXT build tests/std_test.fk --c && ./tests/std_test$EXT
-          ./build/freak$EXT build tests/json_test.fk && ./tests/json_test$EXT
-          ./build/freak$EXT build tests/fs_runtime_test.fk && ./tests/fs_runtime_test$EXT
+          ./build/freak$EXT build tests/hello.fk
+          ./tests/hello$EXT
+          ./build/freak$EXT build tests/hello.fk --c
+          ./tests/hello$EXT
+          ./build/freak$EXT build tests/control_flow.fk
+          ./tests/control_flow$EXT
+          ./build/freak$EXT build tests/control_flow.fk --c
+          ./tests/control_flow$EXT
+          ./build/freak$EXT build tests/std_test.fk
+          ./tests/std_test$EXT
+          ./build/freak$EXT build tests/std_test.fk --c
+          ./tests/std_test$EXT
+          ./build/freak$EXT build tests/json_test.fk
+          ./tests/json_test$EXT
+          ./build/freak$EXT build tests/fs_runtime_test.fk
+          ./tests/fs_runtime_test$EXT
 
       - name: V3 parser/type errors gate code generation
         shell: bash

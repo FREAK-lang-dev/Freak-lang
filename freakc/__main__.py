@@ -40,7 +40,15 @@ from .diagnostics import (
     format_parse_error,
 )
 from .emitter import BaseEmitResult, CEmitter, EmitError
-from .parser import Annotation, ParseError, Parser, PilotDecl, ShapeDecl, TaskDecl
+from .parser import (
+    Annotation,
+    ParseError,
+    Parser,
+    PilotDecl,
+    ShapeDecl,
+    TaskDecl,
+    UseImport,
+)
 from .type_checker import BaseTypeCheckState, TypeChecker
 
 if sys.platform == "win32":
@@ -399,6 +407,8 @@ def prepare_incremental_base(source: str, path: Path) -> IncrementalBase | None:
         program = Parser.from_source(source)
     except ParseError:
         return None
+    if any(isinstance(stmt, UseImport) for stmt in program.statements):
+        return None
     checker = TypeChecker()
     diagnostics = checker.check(program)
     if diagnostics:
@@ -437,6 +447,8 @@ def transpile_extension(
     except ParseError as e:
         formatted = format_parse_error(str(e), source=ext_source, file_path=file_path)
         return None, [formatted], uses_ui
+    if any(isinstance(stmt, UseImport) for stmt in ext_program.statements):
+        return None
 
     base_state = base.emit_result.state
     for stmt in ext_program.statements:

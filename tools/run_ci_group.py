@@ -34,7 +34,7 @@ def parse_tasks(text: str) -> list[tuple[str, str]]:
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith("[") and "]" in line:
+        if line.startswith("[") and not line.startswith(("[ ", "[[")) and "]" in line:
             end = line.index("]")
             label = line[1:end].strip()
             command = line[end + 1 :].strip()
@@ -84,46 +84,52 @@ def run_group(
 
     def run_one(index: int, label: str, command: str) -> tuple[int, str, int, float, str]:
         started = time.monotonic()
-        if shell == "bash":
-            assert bash_exe is not None
-            argv: list[str] | str = [bash_exe, "-euo", "pipefail", "-c", command]
-            use_shell = False
-        elif shell == "system":
-            argv = command
-            use_shell = True
-        else:
-            raw_tokens = shlex.split(command, posix=(os.name != "nt"))
-            if os.name == "nt":
-                argv = [
-                    tok[1:-1]
-                    if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"')
-                    else tok
-                    for tok in raw_tokens
-                ]
+        try:
+            if shell == "bash":
+                assert bash_exe is not None
+                argv: list[str] | str = [bash_exe, "-euo", "pipefail", "-c", command]
+                use_shell = False
+            elif shell == "system":
+                argv = command
+                use_shell = True
             else:
-                argv = raw_tokens
-            use_shell = False
-        proc = subprocess.run(
-            argv,
-            shell=use_shell,
-            cwd=cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+                raw_tokens = shlex.split(command, posix=(os.name != "nt"))
+                if os.name == "nt":
+                    argv = [
+                        tok[1:-1]
+                        if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"')
+                        else tok
+                        for tok in raw_tokens
+                    ]
+                else:
+                    argv = raw_tokens
+                use_shell = False
+            proc = subprocess.run(
+                argv,
+                shell=use_shell,
+                cwd=cwd,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            returncode = proc.returncode
+            output = proc.stdout
+        except (OSError, ValueError) as exc:
+            returncode = 127
+            output = f"{type(exc).__name__}: {exc}\n"
         elapsed = time.monotonic() - started
-        status = "PASS" if proc.returncode == 0 else f"FAIL (exit {proc.returncode})"
+        status = "PASS" if returncode == 0 else f"FAIL (exit {returncode})"
         with print_lock:
             print(f"{status} [{label}] ({elapsed:.1f}s)", flush=True)
-            if proc.returncode != 0 and proc.stdout:
+            if returncode != 0 and output:
                 print(f"--- output: {label} ---", flush=True)
-                print(proc.stdout.rstrip(), flush=True)
+                print(output.rstrip(), flush=True)
                 print(f"--- end: {label} ---", flush=True)
-        return index, label, proc.returncode, elapsed, proc.stdout
+        return index, label, returncode, elapsed, output
 
     indexed_results: dict[int, tuple[str, int, float, str]] = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
