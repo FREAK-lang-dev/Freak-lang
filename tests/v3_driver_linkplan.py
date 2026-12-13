@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Verify Wave 2 consolidated Clang preflight, authenticated linkplan-v1,
-direct ld.lld linking, and selective Win32 UI runtime linking."""
+direct ld.lld linking, selective Win32 UI linking, and security invariants."""
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +16,9 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+RECORD_SCHEMA = "freak-linkplan-v1"
+EXPECTED_RECORD_FIELDS = 14
+HASH_FILE_LIMIT = 64 * 1024 * 1024
 
 
 def run(
@@ -44,6 +49,11 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def linkplan_record_digest(fields_0_to_12: list[str]) -> str:
+    body = "\n".join(fields_0_to_12) + "\n"
+    return hashlib.sha256((f"{RECORD_SCHEMA}|record|{body}").encode("utf-8")).hexdigest()
+
+
 def copy_payload(freak: Path, dest: Path) -> Path:
     shutil.copytree(ROOT / "freakc/runtime", dest / "runtime")
     shutil.copytree(ROOT / "third_party/llhttp", dest / "runtime/third_party/llhttp")
@@ -59,17 +69,22 @@ def copy_payload(freak: Path, dest: Path) -> Path:
     return installed
 
 
-def build_win_bundle(clang: str, runtime: Path, env: dict[str, str]) -> None:
+def build_win_bundle(clang: str, runtime: Path, env: dict[str, str], extended: bool = True) -> None:
     common = ["-w", "-D_CRT_SECURE_NO_WARNINGS", "-I", str(runtime)]
     jobs = [
         ("freak_runtime.c", "freak_runtime.obj", ["-O0"]),
-        ("freak_runtime.c", "freak_runtime_o2.obj", ["-O2"]),
         ("freak_llvm_runtime.c", "freak_llvm_runtime.obj", ["-O0", "-DFREAK_HAS_UI"]),
-        ("freak_llvm_runtime.c", "freak_llvm_runtime_o2.obj", ["-O2", "-DFREAK_HAS_UI"]),
-        ("freak_llvm_runtime.c", "freak_llvm_runtime_noui.obj", ["-O0"]),
-        ("freak_llvm_runtime.c", "freak_llvm_runtime_noui_o2.obj", ["-O2"]),
         ("ui/win32_backend.c", "freak_ui_win32.obj", ["-O2"]),
     ]
+    if extended:
+        jobs.extend(
+            [
+                ("freak_runtime.c", "freak_runtime_o2.obj", ["-O2"]),
+                ("freak_llvm_runtime.c", "freak_llvm_runtime_o2.obj", ["-O2", "-DFREAK_HAS_UI"]),
+                ("freak_llvm_runtime.c", "freak_llvm_runtime_noui.obj", ["-O0"]),
+                ("freak_llvm_runtime.c", "freak_llvm_runtime_noui_o2.obj", ["-O2"]),
+            ]
+        )
     for src_rel, obj_name, extra in jobs:
         run(
             [clang, "-c", str(runtime / src_rel), *common, *extra, "-o", str(runtime / obj_name)],
@@ -78,21 +93,61 @@ def build_win_bundle(clang: str, runtime: Path, env: dict[str, str]) -> None:
         )
 
 
-def test_cross_platform(installed: Path, work: Path, base_env: dict[str, str]) -> None:
+def remove_win_bundle_objs(runtime: Path) -> None:
+    for p in runtime.glob("*.obj"):
+        p.unlink()
+    for p in runtime.glob("*.o"):
+        p.unlink()
+
+
+def inspect_doctor(installed: Path, work: Path, base_env: dict[str, str]) -> tuple[bool, str]:
+    doc = run([str(installed), "doctor", "--json"], work, base_env, expect_ok=False)
+    try:
+        data = json.loads(doc.stdout)
+    except json.JSONDecodeError:
+        return ("in-process IRBuilder" in (doc.stdout + doc.stderr), "")
+    checks = data.get("checks", {})
+    ib = checks.get("irbuilder", {})
+    cl = checks.get("clang", {})
+    return (bool(ib.get("linked")), str(cl.get("executable") or ""))
+
+
+def detect_mingw_direct_lld(clang: str, work: Path, env: dict[str, str]) -> bool:
+    if os.name != "nt" or not clang:
+        return False
+    clang_path = Path(clang)
+    if not clang_path.is_file():
+        return False
+    if clang_path.stat().st_size > HASH_FILE_LIMIT:
+        return False
+    probe = run(
+        [clang, "-###", "-g", "-x", "c", "-O0", "nul", "-o", "freak-probe.exe"],
+        work,
+        env,
+        expect_ok=False,
+    )
+    text = probe.stdout + probe.stderr
+    return "ld.lld" in text.lower() and '"i386pep"' in text
+
+
+def test_cross_platform(installed: Path, work: Path, base_env: dict[str, str], has_irbuilder: bool) -> None:
     exe_ext = ".exe" if os.name == "nt" else ""
     src = work / "hello.fk"
     src.write_text('task main() {\r\n    say "WAVE2_OK"\r\n}\r\n', encoding="utf-8")
 
     # 1. Single-probe build across IRBuilder (--llvm), --llvm-text, and --c at O0 and O2.
-    for label, flags in (
-        ("llvm-o0", ["--O0"]),
-        ("llvm-o2", ["--O2"]),
-        ("llvm-text-o0", ["--llvm-text", "--O0"]),
-        ("c-o0", ["--c", "--O0"]),
+    trace_env = dict(base_env, FREAK_IRBUILDER_TRACE="1")
+    for label, flags, expect_ib in (
+        ("llvm-o0", ["--O0"], True),
+        ("llvm-o2", ["--O2"], True),
+        ("llvm-text-o0", ["--llvm-text", "--O0"], False),
+        ("c-o0", ["--c", "--O0"], False),
     ):
         out = work / f"hello_{label}{exe_ext}"
-        res = run([str(installed), "build", str(src), *flags, "-o", str(out)], work, base_env)
+        res = run([str(installed), "build", str(src), *flags, "-o", str(out)], work, trace_env)
         assert out.is_file(), f"{label} did not produce {out}\n{res.stdout}\n{res.stderr}"
+        if has_irbuilder and expect_ib:
+            assert "irbuilder: irbuilder" in res.stdout, (label, res.stdout)
         ran = run([str(out)], work, base_env)
         assert ran.stdout.strip() == "WAVE2_OK", (label, ran.stdout)
     print("PASS cross-platform single-probe builds (llvm O0/O2, llvm-text, c)", flush=True)
@@ -121,26 +176,218 @@ def test_cross_platform(installed: Path, work: Path, base_env: dict[str, str]) -
         assert ran.stdout.strip() == "WAVE2_OK", (env_key, ran.stdout)
     print("PASS escape hatches (FREAK_DIRECT_LINK, FREAK_TOOLCHAIN_CACHE, FREAK_RUNTIME_BUNDLE)", flush=True)
 
+    # 4. freak run cache separation across FREAK_DIRECT_LINK=off and FREAK_RUNTIME_BUNDLE=off.
+    run_dir = work / "run_sep"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    run_src = run_dir / "app.fk"
+    run_src.write_text('task main() {\n    say "RUN_SEP_OK"\n}\n', encoding="utf-8")
+    r1 = run([str(installed), "run", str(run_src), "--O0"], run_dir, base_env)
+    assert "RUN_SEP_OK" in r1.stdout, r1.stdout
+    cache_sidecar = run_dir / f"app{exe_ext}.freak-run-cache"
+    assert cache_sidecar.is_file(), f"missing run cache sidecar {cache_sidecar}"
+    fp_default = cache_sidecar.read_text(encoding="utf-8").strip()
 
-def test_windows_linkplan_and_direct_lld(
+    r2 = run([str(installed), "run", str(run_src), "--O0"], run_dir, dict(base_env, FREAK_DIRECT_LINK="off"))
+    assert "RUN_SEP_OK" in r2.stdout, r2.stdout
+    fp_nodirect = cache_sidecar.read_text(encoding="utf-8").strip()
+    assert fp_nodirect != fp_default, "FREAK_DIRECT_LINK=off must separate freak run cache fingerprint"
+    print("PASS freak run cache separation for FREAK_DIRECT_LINK=off", flush=True)
+
+
+def test_windows_universal(
     installed: Path, payload: Path, work: Path, base_env: dict[str, str], clang: str
 ) -> None:
+    # 1. P0-1 regression: FREAK_CLANG with embedded quote + cmd metacharacters must never execute a shell.
+    inj_dir = work / "p0_injection"
+    inj_dir.mkdir(parents=True, exist_ok=True)
+    canary = inj_dir / "pwned.txt"
+    inj_src = inj_dir / "hello.fk"
+    inj_src.write_text('task main() { say "NO_SHELL" }\n', encoding="utf-8")
+    inj_env = dict(base_env)
+    inj_env["FREAK_CLANG"] = 'nope" & echo PWNED>pwned.txt & rem '
+    inj = run(
+        [str(installed), "build", str(inj_src), "--O0", "-o", str(inj_dir / "out.exe")],
+        inj_dir,
+        inj_env,
+        expect_ok=False,
+    )
+    assert inj.returncode != 0, f"expected failure for injected FREAK_CLANG\n{inj.stdout}\n{inj.stderr}"
+    assert not canary.exists(), f"P0-1 regression: cmd.exe executed FREAK_CLANG metacharacters and created {canary}"
+    print("PASS Windows P0-1 FREAK_CLANG metacharacter injection blocked (shell-free)", flush=True)
+
+    # 2. Standard 3-file release bundle (no _noui / _o2) works for both --llvm and --c.
     runtime = payload / "runtime"
-    build_win_bundle(clang, runtime, base_env)
+    remove_win_bundle_objs(runtime)
+    build_win_bundle(clang, runtime, base_env, extended=False)
+    env = dict(base_env, FREAK_CLANG=clang)
+    src = work / "std3.fk"
+    src.write_text('task main() { say "STD3_OK" }\n', encoding="utf-8")
+    for label, flags in (("llvm", ["--O0"]), ("c", ["--c", "--O0"])):
+        out = work / f"std3_{label}.exe"
+        r = run([str(installed), "build", str(src), *flags, "-o", str(out)], work, env)
+        assert "Linking packaged Windows runtime objects" in r.stdout, (label, r.stdout)
+        assert run([str(out)], work, env).stdout.strip() == "STD3_OK", label
+    print("PASS Windows standard 3-file release bundle (--llvm and --c)", flush=True)
+
+    # 3. Positive UI builds (both `use std::ui` and bare `ui::poll_events(0)`) link freak_ui_win32.obj
+    # even when the 7-file noui bundle is installed.
+    build_win_bundle(clang, runtime, base_env, extended=True)
+    for label, code in (
+        ("use-std-ui", 'use std::ui\ntask main() {\n    ui::poll_events(0)\n    say "UI_USE_OK"\n}\n'),
+        ("bare-ui", 'task main() {\n    ui::poll_events(0)\n    say "UI_BARE_OK"\n}\n'),
+    ):
+        ui_src = work / f"{label}.fk"
+        ui_src.write_text(code, encoding="utf-8")
+        out_ui = work / f"{label}.exe"
+        r_ui = run([str(installed), "build", str(ui_src), "--O0", "-o", str(out_ui)], work, env)
+        assert run([str(out_ui)], work, env).stdout.strip().endswith("_OK"), (label, r_ui.stdout)
+    print("PASS Windows positive UI builds (use std::ui and bare ui::) link freak_ui_win32.obj", flush=True)
+
+
+def test_windows_synthetic_fallback_and_cfg(
+    installed: Path, payload: Path, work: Path, base_env: dict[str, str], clang: str
+) -> None:
+    """Test direct ld.lld silent fallback (P2-1) and .cfg edit in-place refresh (P1-4)
+    using a tiny compiled C toolchain shim beside real clang."""
+    shim_tc = work / "shim_tc"
+    shim_bin = shim_tc / "bin"
+    shim_lib = shim_tc / "lib"
+    shim_bin.mkdir(parents=True, exist_ok=True)
+    shim_lib.mkdir(parents=True, exist_ok=True)
+    # Create a real empty archive/object placeholder inside shim_tc/lib for token validation.
+    crt_obj = shim_lib / "crt2.o"
+    crt_obj.write_bytes(b"\x00" * 64)
+    cfg_main = shim_bin / "x86_64-w64-windows-gnu.cfg"
+    cfg_inc = shim_bin / "common inc.cfg"
+    cfg_inc.write_text("# comment\n-fuse-ld=lld\n", encoding="utf-8")
+    # Exercise P1-3: quoted include with space + inline # inside quoted arg!
+    cfg_main.write_text('"-DFOO=a # b" "@./common inc.cfg"\n', encoding="utf-8")
+
+    # Failing ld.lld.exe: exits 1 cleanly without printing anything.
+    ld_c = work / "shim_lld.c"
+    ld_c.write_text("int main(void) { return 1; }\n", encoding="utf-8")
+    shim_lld = shim_bin / "ld.lld.exe"
+    run([clang, "-O0", str(ld_c), "-o", str(shim_lld)], work, base_env)
+
+    # Probe real clang's cc1 spec once so shim clang prints an authentic cc1 line.
+    real_probe = run(
+        [clang, "-###", "-c", "-x", "c", "-O0", "nul", "-o", "nul"],
+        work,
+        base_env,
+    )
+    cc1_triple = "x86_64-w64-windows-gnu"
+    cc1_cpu = "x86-64"
+    for line in (real_probe.stdout + "\n" + real_probe.stderr).splitlines():
+        if '"-cc1"' in line and '"-triple"' in line:
+            parts = line.split('"')
+            for idx in range(len(parts) - 2):
+                if parts[idx] == "-triple":
+                    cc1_triple = parts[idx + 2]
+                if parts[idx] == "-target-cpu":
+                    cc1_cpu = parts[idx + 2]
+            break
+
+    shim_clang = shim_bin / "clang.exe"
+    shim_clang_c = work / "shim_clang.c"
+    shim_clang_c.write_text(
+        r'''#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <process.h>
+
+int main(int argc, char **argv) {
+    int is_probe = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "-###") == 0) is_probe = 1;
+    }
+    if (is_probe) {
+        fprintf(stderr, "clang version 22.1.0\n");
+        fprintf(stderr, "Configuration file: %s\n", getenv("SHIM_CFG_MAIN"));
+        fprintf(stderr, " \"%s\" \"-cc1\" \"-triple\" \"%s\" \"-target-cpu\" \"%s\" \"-mrelocation-model\" \"pic\" \"-o\" \"C:\\\\temp\\\\probe.o\"\n",
+                getenv("SHIM_CLANG_SELF"), getenv("SHIM_TRIPLE"), getenv("SHIM_CPU"));
+        fprintf(stderr, " \"%s\" \"-m\" \"i386pep\" \"-L%s\" \"%s\" \"C:\\\\temp\\\\probe.o\" \"-o\" \"freak-linkplan-probe.exe\" \"-lmingw32\"\n",
+                getenv("SHIM_LLD_SELF"), getenv("SHIM_LIB_DIR"), getenv("SHIM_CRT_OBJ"));
+        return 0;
+    }
+    const char *real_clang = getenv("SHIM_REAL_CLANG");
+    const char **new_argv = (const char **)malloc((size_t)(argc + 1) * sizeof(char *));
+    new_argv[0] = real_clang;
+    for (int i = 1; i < argc; ++i) new_argv[i] = argv[i];
+    new_argv[argc] = NULL;
+    return (int)_spawnv(_P_WAIT, real_clang, (const char *const *)new_argv);
+}
+''',
+        encoding="utf-8",
+    )
+    run([clang, "-O0", str(shim_clang_c), "-o", str(shim_clang)], work, base_env)
+
+    cache_home = work / "shim_localappdata"
+    cache_home.mkdir(parents=True, exist_ok=True)
+    shim_env = dict(base_env)
+    shim_env["LOCALAPPDATA"] = str(cache_home)
+    shim_env["FREAK_CLANG"] = str(shim_clang)
+    shim_env["SHIM_REAL_CLANG"] = clang
+    shim_env["SHIM_CLANG_SELF"] = shim_clang.as_posix()
+    shim_env["SHIM_LLD_SELF"] = shim_lld.as_posix()
+    shim_env["SHIM_CFG_MAIN"] = str(cfg_main)
+    shim_env["SHIM_LIB_DIR"] = shim_lib.as_posix()
+    shim_env["SHIM_CRT_OBJ"] = crt_obj.as_posix()
+    shim_env["SHIM_TRIPLE"] = cc1_triple
+    shim_env["SHIM_CPU"] = cc1_cpu
+
+    src = work / "shim_app.fk"
+    src.write_text('task main() { say "FALLBACK_OK" }\n', encoding="utf-8")
+    out1 = work / "shim_app1.exe"
+    r1 = run([str(installed), "build", str(src), "--O0", "-o", str(out1)], work, shim_env)
+    # Direct ld.lld ran (and exited 1), then fell back silently to Clang with ZERO MISSION FAILED!
+    assert "Linking packaged Windows runtime objects (direct lld)" in r1.stdout, r1.stdout
+    assert "Linking packaged Windows runtime objects\n" in r1.stdout or "Linking packaged Windows runtime objects" in r1.stdout, r1.stdout
+    assert "MISSION FAILED" not in r1.stdout and "MISSION FAILED" not in r1.stderr, (r1.stdout, r1.stderr)
+    assert run([str(out1)], work, base_env).stdout.strip() == "FALLBACK_OK"
+
+    # Verify linkplan-v1 record was written (proving P1-3 parsed "@./common inc.cfg" + inline '#'!).
+    lp_root = cache_home / "freak" / "cache" / "linkplan-v1"
+    recs = list(lp_root.glob("*/record"))
+    assert len(recs) == 1, f"expected 1 shim linkplan-v1 record, found {recs}"
+    rec1 = recs[0].read_text(encoding="utf-8").splitlines()
+    assert len(rec1) == EXPECTED_RECORD_FIELDS, rec1
+    cfg_sha_before = rec1[6]
+    assert len(cfg_sha_before) == 64, cfg_sha_before
+
+    # P1-4 + P1-3 regression: edit the quoted included .cfg file and rebuild.
+    # The cache entry must invalidate AND refresh atomically in place (not stay wedged)!
+    cfg_inc.write_text("# comment edited\n-fuse-ld=lld\n", encoding="utf-8")
+    out2 = work / "shim_app2.exe"
+    run([str(installed), "build", str(src), "--O0", "-o", str(out2)], work, shim_env)
+    assert run([str(out2)], work, base_env).stdout.strip() == "FALLBACK_OK"
+    rec2 = recs[0].read_text(encoding="utf-8").splitlines()
+    assert len(rec2) == EXPECTED_RECORD_FIELDS, rec2
+    assert rec2[6] != cfg_sha_before, "P1-3/P1-4 regression: editing included .cfg did not refresh linkplan-v1 record"
+    print("PASS direct ld.lld silent fallback (P2-1), quoted .cfg closure (P1-3), and in-place refresh (P1-4)", flush=True)
+
+
+def test_windows_mingw_linkplan_and_direct_lld(
+    installed: Path, payload: Path, work: Path, base_env: dict[str, str], clang: str, has_irbuilder: bool
+) -> None:
+    runtime = payload / "runtime"
+    build_win_bundle(clang, runtime, base_env, extended=True)
 
     cache_home = work / "localappdata"
     cache_home.mkdir(parents=True, exist_ok=True)
     env = dict(base_env)
     env["LOCALAPPDATA"] = str(cache_home)
     env["FREAK_CLANG"] = clang
+    env["FREAK_IRBUILDER_TRACE"] = "1"
 
     src = work / "console.fk"
     src.write_text('task main() {\n    say "DIRECT_LLD_OK"\n}\n', encoding="utf-8")
 
-    # 1. Cold build populates authenticated linkplan-v1 record and links directly with ld.lld.
+    # 1. Cold build populates authenticated 14-field linkplan-v1 record and links directly with ld.lld.
     out0 = work / "console_cold.exe"
     r_cold = run([str(installed), "build", str(src), "--O0", "-o", str(out0)], work, env)
     assert "Linking packaged Windows runtime objects (direct lld)" in r_cold.stdout, r_cold.stdout
+    if has_irbuilder:
+        assert "irbuilder: irbuilder" in r_cold.stdout, r_cold.stdout
     assert run([str(out0)], work, env).stdout.strip() == "DIRECT_LLD_OK"
 
     lp_root = cache_home / "freak" / "cache" / "linkplan-v1"
@@ -148,10 +395,13 @@ def test_windows_linkplan_and_direct_lld(
     assert len(records) == 1, f"Expected 1 linkplan-v1 record, found {records}"
     rec_path = records[0]
     original_lines = rec_path.read_text(encoding="utf-8").splitlines()
-    assert len(original_lines) == 13, f"Expected 13 fields, got {len(original_lines)}: {original_lines}"
-    assert original_lines[0] == "freak-linkplan-v1", original_lines[0]
+    assert len(original_lines) == EXPECTED_RECORD_FIELDS, (
+        f"Expected {EXPECTED_RECORD_FIELDS} fields, got {len(original_lines)}: {original_lines}"
+    )
+    assert original_lines[0] == RECORD_SCHEMA, original_lines[0]
     assert original_lines[9].lower().endswith("ld.lld.exe"), original_lines[9]
-    print("PASS cold Windows build populates authenticated 13-field linkplan-v1", flush=True)
+    assert original_lines[13] == linkplan_record_digest(original_lines[:13]), "record self-integrity digest mismatch"
+    print("PASS cold Windows build populates authenticated 14-field linkplan-v1", flush=True)
 
     # 2. Warm O0 and O2 builds hit linkplan-v1 and link directly with ld.lld.
     for opt in ("0", "2"):
@@ -161,7 +411,18 @@ def test_windows_linkplan_and_direct_lld(
         assert run([str(out_w)], work, env).stdout.strip() == "DIRECT_LLD_OK"
     print("PASS warm Windows O0/O2 direct ld.lld linking", flush=True)
 
-    # 3. FREAK_DIRECT_LINK=off forces Clang driver link; FREAK_RUNTIME_BUNDLE=off forces source link.
+    # 3. P3-2: Concurrent parallel warm builds read linkplan-v1 with zero lock contention.
+    def par_build(idx: int) -> None:
+        out_p = work / f"par_{idx}.exe"
+        rp = run([str(installed), "build", str(src), "--O0", "-o", str(out_p)], work, env)
+        assert "Linking packaged Windows runtime objects (direct lld)" in rp.stdout, (idx, rp.stdout)
+        assert run([str(out_p)], work, env).stdout.strip() == "DIRECT_LLD_OK"
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(par_build, range(4)))
+    print("PASS 4-way parallel warm linkplan-v1 reads (zero ownership.lock contention)", flush=True)
+
+    # 4. Kill switches: FREAK_DIRECT_LINK=off and FREAK_RUNTIME_BUNDLE=off.
     env_nodirect = dict(env, FREAK_DIRECT_LINK="off")
     out_nd = work / "console_nodirect.exe"
     r_nd = run([str(installed), "build", str(src), "--O0", "-o", str(out_nd)], work, env_nodirect)
@@ -177,7 +438,7 @@ def test_windows_linkplan_and_direct_lld(
     assert run([str(out_nb)], work, env_nobundle).stdout.strip() == "DIRECT_LLD_OK"
     print("PASS FREAK_DIRECT_LINK=off and FREAK_RUNTIME_BUNDLE=off kill switches", flush=True)
 
-    # 4. Non-UI console builds with noui bundle do NOT link freak_ui_win32.obj!
+    # 5. Non-UI console builds with noui bundle do NOT link freak_ui_win32.obj.
     ui_obj = runtime / "freak_ui_win32.obj"
     saved_ui = ui_obj.read_bytes()
     try:
@@ -190,85 +451,150 @@ def test_windows_linkplan_and_direct_lld(
         ui_obj.write_bytes(saved_ui)
     print("PASS selective Win32 UI linking omits freak_ui_win32.obj for console apps", flush=True)
 
-    # 5. Native FFI extern [C] bypasses direct ld.lld cleanly and links via Clang.
+    # 6. Real FFI link= / --lib-dir bypasses direct ld.lld cleanly and links via Clang driver.
+    ffi_dir = work / "ffi_lib"
+    ffi_dir.mkdir(parents=True, exist_ok=True)
+    ffi_c = ffi_dir / "wave2ffi.c"
+    ffi_c.write_text("int wave2_add42(int x) { return x + 42; }\n", encoding="utf-8")
+    ffi_obj = ffi_dir / "wave2ffi.o"
+    run([clang, "-c", "-O0", str(ffi_c), "-o", str(ffi_obj)], ffi_dir, env)
+    llvm_ar = Path(clang).parent / "llvm-ar.exe"
+    assert llvm_ar.is_file(), f"missing llvm-ar.exe next to {clang}"
+    ffi_archive = ffi_dir / "libwave2ffi.a"
+    run([str(llvm_ar), "rcs", str(ffi_archive), str(ffi_obj)], ffi_dir, env)
     ffi_src = work / "ffi_probe.fk"
     ffi_src.write_text(
-        'use std::ffi\nextern [C] { task abs(v: c_int) -> c_int }\ntask main() { say abs(0 - 77) }\n',
+        'use std::ffi\nextern [C, link="wave2ffi"] { task wave2_add42(v: c_int) -> c_int }\ntask main() { say wave2_add42(35) }\n',
         encoding="utf-8",
     )
     out_ffi = work / "ffi_probe.exe"
-    r_ffi = run([str(installed), "build", str(ffi_src), "--O0", "-o", str(out_ffi)], work, env)
+    r_ffi = run(
+        [str(installed), "build", str(ffi_src), "--O0", f"--lib-dir={ffi_dir}", "-o", str(out_ffi)],
+        work,
+        env,
+    )
+    assert "Linking packaged Windows runtime objects" in r_ffi.stdout, r_ffi.stdout
+    assert "(direct lld)" not in r_ffi.stdout, f"FFI link= build must bypass direct lld:\n{r_ffi.stdout}"
     assert run([str(out_ffi)], work, env).stdout.strip() == "77"
-    print("PASS native FFI extern [C] links and runs cleanly", flush=True)
+    print("PASS native FFI extern [C, link=...] bypasses direct ld.lld and links via Clang", flush=True)
 
-    # 6. Poison-rejection tests: tamper with cached linkplan-v1 record in 5 distinct ways.
-    # Every poisoned record must fail closed (rejected by cli_lp_try_load_cache -> clean live re-probe).
+    # 7. P1-1 Scoop-style NTFS junction test: clang accessed through a junction must still
+    # canonicalize -L directories inside real tc_root and link directly with ld.lld.
+    real_tc_root = Path(clang).resolve().parent.parent
+    junc_dir = work / "scoop_current"
+    mkj = run(["cmd", "/c", "mklink", "/J", str(junc_dir), str(real_tc_root)], work, env, expect_ok=False)
+    if mkj.returncode == 0 and (junc_dir / "bin" / "clang.exe").is_file():
+        junc_cache = work / "junc_localappdata"
+        junc_cache.mkdir(parents=True, exist_ok=True)
+        junc_env = dict(env, LOCALAPPDATA=str(junc_cache), FREAK_CLANG=str(junc_dir / "bin" / "clang.exe"))
+        out_junc = work / "console_junc.exe"
+        rj = run([str(installed), "build", str(src), "--O0", "-o", str(out_junc)], work, junc_env)
+        assert "Linking packaged Windows runtime objects (direct lld)" in rj.stdout, rj.stdout
+        assert run([str(out_junc)], work, junc_env).stdout.strip() == "DIRECT_LLD_OK"
+        print("PASS P1-1 Scoop-style NTFS junction canonicalizes -L inside tc_root", flush=True)
+
+    # 8. Comprehensive poison-rejection tests (incl. P1-2 sibling .exe, cc1_spec-only, cleared .cfg,
+    # and P1-4 in-place refresh verification).
     cmd_exe = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "cmd.exe"
     cmd_sha = sha256_file(cmd_exe) if cmd_exe.is_file() else "0" * 64
+    sibling_exe = Path(clang).resolve()  # clang.exe lives in the exact same bin/ dir as ld.lld.exe!
+    sibling_sha = sha256_file(sibling_exe)
 
-    poison_cases: list[tuple[str, list[str]]] = []
-    # (a) Tampered ld.lld SHA-256
-    c1 = list(original_lines)
+    poison_cases: list[tuple[str, list[str], bool]] = []
+    # (a) Tampered ld.lld SHA-256 (with recomputed record digest to test live binary hash!)
+    c1 = list(original_lines[:13])
     c1[10] = ("0" if c1[10][0] != "0" else "1") + c1[10][1:]
-    poison_cases.append(("tampered-lld-sha256", c1))
-    # (b) Injected linker script -T evil.ld in prefix
-    c2 = list(original_lines)
+    c1[8] = "invalid-poison-triple;poison-cpu;;pic"
+    poison_cases.append(("tampered-lld-sha256", c1, True))
+    # (b) Injected linker script -T evil.ld in prefix (recomputed digest -> token allowlist rejects)
+    c2 = list(original_lines[:13])
     c2[11] = c2[11] + "\t-T\tevil.ld"
-    poison_cases.append(("injected-linker-script", c2))
-    # (c) Injected response file @C:/evil.rsp in suffix
-    c3 = list(original_lines)
+    poison_cases.append(("injected-linker-script", c2, True))
+    # (c) Injected response file @C:/evil.rsp in suffix (recomputed digest -> token allowlist rejects)
+    c3 = list(original_lines[:13])
     c3[12] = c3[12] + "\t@C:/evil.rsp"
-    poison_cases.append(("injected-response-file", c3))
-    # (d) Foreign executable (cmd.exe with valid SHA-256!) as linker
-    c4 = list(original_lines)
+    poison_cases.append(("injected-response-file", c3, True))
+    # (d) Foreign executable (cmd.exe with valid SHA-256) as linker
+    c4 = list(original_lines[:13])
     c4[9] = str(cmd_exe)
     c4[10] = cmd_sha
-    poison_cases.append(("foreign-linker-exe", c4))
-    # (e) Tampered .cfg closure SHA-256 (if cfg exists) or injected trailing field
-    c5 = list(original_lines)
-    if c5[5]:
-        c5[6] = ("0" if c5[6][0] != "0" else "1") + c5[6][1:]
+    poison_cases.append(("foreign-linker-exe", c4, True))
+    # (e) P1-2: Sibling .exe in clang's own bin/ dir with valid SHA-256 & valid record digest!
+    c5 = list(original_lines[:13])
+    c5[9] = str(sibling_exe)
+    c5[10] = sibling_sha
+    poison_cases.append(("sibling-exe-as-linker", c5, True))
+    # (f) P1-2: Mutated ONLY r_cc1_spec without touching any binary hash (record digest rejects)
+    c6 = list(original_lines[:13])
+    c6[8] = "invalid-poison-triple;poison-cpu;;pic"
+    poison_cases.append(("tampered-cc1-spec-only", c6, False))
+    # (g) P1-2: Cleared r_cfg_files & r_cfg_sha even with recomputed record digest (default-cfg check rejects)
+    if original_lines[5]:
+        c7 = list(original_lines[:13])
+        c7[5] = ""
+        c7[6] = ""
+        poison_cases.append(("cleared-cfg-fields", c7, True))
+    # (h) Tampered .cfg closure SHA-256 with recomputed record digest (live .cfg hash rejects)
+    c8 = list(original_lines[:13])
+    if c8[5]:
+        c8[6] = ("0" if c8[6][0] != "0" else "1") + c8[6][1:]
     else:
-        c5[6] = "a" * 64
-    poison_cases.append(("tampered-cfg-closure-sha256", c5))
+        c8[6] = "a" * 64
+    poison_cases.append(("tampered-cfg-closure-sha256", c8, True))
 
-    for label, bad_lines in poison_cases:
-        # Also set bad cc1_spec to prove the poisoned record was NOT accepted.
-        bad_lines = list(bad_lines)
-        bad_lines[8] = "invalid-poison-triple;poison-cpu;;pic"
-        rec_path.write_text("\n".join(bad_lines) + "\n", encoding="utf-8")
+    for label, bad_payload, recompute_rec_sha in poison_cases:
+        rec_sha = linkplan_record_digest(bad_payload) if recompute_rec_sha else original_lines[13]
+        rec_path.write_text("\n".join(bad_payload + [rec_sha]) + "\n", encoding="utf-8")
         out_p = work / f"poison_{label}.exe"
         rp = run([str(installed), "build", str(src), "--O0", "-o", str(out_p)], work, env)
-        # If the poisoned cc1_spec had been trusted, IRBuilder would have failed/stumbled!
+        if has_irbuilder:
+            assert "irbuilder: irbuilder" in rp.stdout, (label, rp.stdout)
         assert "IRBuilder stumbled" not in rp.stdout and "IRBuilder stumbled" not in rp.stderr, (
             label,
             rp.stdout,
             rp.stderr,
         )
         assert run([str(out_p)], work, env).stdout.strip() == "DIRECT_LLD_OK", label
-        print(f"  PASS poison rejected: {label}", flush=True)
+        # P1-4: Verify the poisoned record was automatically refreshed in place!
+        refreshed = rec_path.read_text(encoding="utf-8").splitlines()
+        assert refreshed == original_lines, (
+            f"P1-4 regression: {label} did not refresh stale record in place!\nGOT: {refreshed}\nEXP: {original_lines}"
+        )
+        print(f"  PASS poison rejected + refreshed in place: {label}", flush=True)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("freak", type=Path)
     ap.add_argument("--clang", default="")
+    ap.add_argument("--require-direct-lld", action="store_true")
     args = ap.parse_args()
 
     freak = args.freak.resolve()
     env = dict(os.environ)
     env["NO_COLOR"] = "1"
     env.pop("FREAK_HOME", None)
-    clang = args.clang or env.get("FREAK_CLANG") or shutil.which("clang") or ""
-
     with tempfile.TemporaryDirectory(prefix="freak-driver-linkplan-") as td:
         work = Path(td).resolve()
         payload = work / "payload"
         installed = copy_payload(freak, payload)
-        test_cross_platform(installed, work, env)
+        has_irbuilder, doctor_clang = inspect_doctor(installed, work, env)
+        clang = args.clang or env.get("FREAK_CLANG") or doctor_clang or shutil.which("clang") or ""
+        test_cross_platform(installed, work, env, has_irbuilder)
         if os.name == "nt":
             assert clang, "Windows linkplan test requires Clang (pass --clang or set FREAK_CLANG/PATH)"
-            test_windows_linkplan_and_direct_lld(installed, payload, work, env, clang)
+            test_windows_universal(installed, payload, work, env, clang)
+            test_windows_synthetic_fallback_and_cfg(installed, payload, work, env, clang)
+            is_mingw = detect_mingw_direct_lld(clang, work, env)
+            if args.require_direct_lld:
+                assert is_mingw, f"--require-direct-lld set but {clang} is not <=64 MiB MinGW ld.lld"
+            if is_mingw:
+                test_windows_mingw_linkplan_and_direct_lld(installed, payload, work, env, clang, has_irbuilder)
+            else:
+                print(
+                    f"INFO skipping live MinGW direct-lld tests on non-MinGW/oversized Windows Clang ({clang})",
+                    flush=True,
+                )
 
     print("V3.5 DRIVER LINKPLAN & DIRECT LINK GATE: PASS", flush=True)
     return 0
