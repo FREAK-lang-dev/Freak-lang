@@ -117,6 +117,12 @@ task closer() -> int {
     give back 11
 }
 
+--- Arguments lead the line.
+@deprecated(
+    "stale") task lead() -> int {
+    give back 12
+}
+
 --- Belongs to first only.
 @deprecated task first() -> int { give back 3 }
 task second() -> int { give back 4 }
@@ -124,7 +130,7 @@ task second() -> int { give back 4 }
 task main() -> int {
     pilot p = Pilot { name: "Takeru" }
     pilot callsign = greet(p.name)
-    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer()
+    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead()
 }
 """
 
@@ -346,6 +352,8 @@ def run(server: Path) -> None:
     check("Paren in a string." in value, "an attribute string holding ( keeps its item's docs", value)
     value = hover_text("closer", 1)
     check("Closing paren in a string." in value, "a ) inside an attribute string keeps the docs", value)
+    value = hover_text("lead()", 1)
+    check("Arguments lead the line." in value, "hover docs skip an attribute whose last argument shares the declaration's line", value)
     value = hover_text("second", 1)
     check("Belongs to first only." not in value, "an attributed one-line item above does not lend its docs", value)
     value = hover_text("first", 1)
