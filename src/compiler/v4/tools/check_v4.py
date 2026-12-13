@@ -20062,7 +20062,14 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # std::json string runs holding NUL keep their bytes (output matches
     # V3.5's C and LLVM routes on the same source).
     ("std_json_nul", "std_json_nul_native.fk", "true\n5\ntrue\n3\n26\n", 0, "bootstrap"),
+    # Script entry mode (--script-root): a lesson-shaped script with no main
+    # (bible 1.1), alone and next to an imported strict module.
+    ("script_entry", "script_entry_native.fk", "Valkyrie Takeru\n10\nbig\n4\nSortie!\nSortie!\n", 0, "script"),
+    ("script_entry_modules", "script_entry_modules/main.fk", "Meiya leads 3\n3\n", 0, "script"),
 )
+
+# Root mode -> build_v4.py flag (strict is the default and has none).
+ROOT_MODE_FLAGS = {"strict": (), "bootstrap": ("--bootstrap-root",), "script": ("--script-root",)}
 
 # Route constants used to be refused in codegen; a read now lowers the
 # constant's initializer. (stem, source, exit status): START is East, and a
@@ -20086,6 +20093,8 @@ NATIVE_PARITY_BLOCKER_REJECTED = (
     # The std prelude is bootstrap root mode only: a strict file writes use.
     ("tier4_std_prelude_strict", 'task main() -> int {\n say std_abs(0 - 5)\n give back 0\n}\n',
      "unknown task: std_abs", "mir", "strict"),
+    # Script mode is not bootstrap mode: no prelude there either.
+    ("tier4_std_prelude_script", 'say std_abs(0 - 5)\n', "unknown task: std_abs", "mir", "script"),
     # Globals that own lists stay refused: Meiya does not track globals, and
     # only words (deep-copied on read) are kept safe by codegen.
     ("tier3_parity_word_list_shape_global", 'shape H {\n ns: List<word>\n}\npilot h = H { ns: ["a"] }\nsay h.ns.length()\n',
@@ -20123,6 +20132,11 @@ NATIVE_PARITY_BLOCKER_REJECTED = (
      "Meiya refuses this rewrite while the value is borrowed", "borrowck", "strict"),
 )
 
+# (stem, entry file, reason, stage), built with --script-root.
+NATIVE_SCRIPT_ENTRY_REJECTED_FILES = (
+    ("tier4_script_entry_module_roots", "script_entry_module_roots/main.fk", "unexpected token at top level", "parse"),
+)
+
 
 def check_v4_native_parity_blockers() -> None:
     """Tier 3 V3 parity blockers: run both programs exactly, then the named refusals."""
@@ -20131,8 +20145,7 @@ def check_v4_native_parity_blockers() -> None:
         executable = RUNTIME_BUILD_ROOT / (f"tier3_native_{stem}.exe" if sys.platform == "win32" else f"tier3_native_{stem}.native")
         executable.unlink(missing_ok=True)
         command = [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)]
-        if root_mode == "bootstrap":
-            command.append("--bootstrap-root")
+        command.extend(ROOT_MODE_FLAGS[root_mode])
         built = run_with_heartbeat(command, label=f"V4 build command: native {stem}", timeout_seconds=180, memory_limit_mb=512)
         if built.returncode != 0 or not executable.exists():
             raise RuntimeError(f"V4 rejected the native {stem} program:\n{built.stdout}{built.stderr}")
@@ -20157,15 +20170,25 @@ def check_v4_native_parity_blockers() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         command = [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"]
-        if root_mode == "bootstrap":
-            command.append("--bootstrap-root")
+        command.extend(ROOT_MODE_FLAGS[root_mode])
         rejected = run_with_heartbeat(command, label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512)
         combined = rejected.stdout + rejected.stderr
         if rejected.returncode == 0 or output.exists() or reason not in combined or f"v4-aborted-after={stage}" not in combined:
             raise RuntimeError(f"V4 parity case {stem} was not rejected at {stage} with: {reason}\n{combined}")
+    # Script mode keeps bible 17.4 for imported modules: a root statement
+    # there is refused at parse, while the entry's own still run.
+    for stem, file_name, reason, stage in NATIVE_SCRIPT_ENTRY_REJECTED_FILES:
+        output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
+        output.unlink(missing_ok=True)
+        command = [sys.executable, str(V4_ROOT / "build_v4.py"), str(V4_ROOT / "examples" / file_name), "-o", str(output),
+                   "--emit-llvm", "--script-root"]
+        rejected = run_with_heartbeat(command, label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512)
+        combined = rejected.stdout + rejected.stderr
+        if rejected.returncode == 0 or output.exists() or reason not in combined or f"v4-aborted-after={stage}" not in combined:
+            raise RuntimeError(f"V4 script entry case {stem} was not rejected at {stage} with: {reason}\n{combined}")
     print(f"V4 native parity blockers: programs={len(NATIVE_PARITY_BLOCKER_PROGRAMS)} run=exact "
           f"route_constants={len(NATIVE_PARITY_BLOCKER_ROUTE_CONSTANTS)} "
-          f"rejections={len(NATIVE_PARITY_BLOCKER_REJECTED)}")
+          f"rejections={len(NATIVE_PARITY_BLOCKER_REJECTED) + len(NATIVE_SCRIPT_ENTRY_REJECTED_FILES)}")
 
 
 NATIVE_DYN_VTABLE_NOTE = re.compile(r"^; freak\.vtable (@\S+) type=(.+) size=(\d+) align=(\d+) type_id=(\d+)$", re.MULTILINE)

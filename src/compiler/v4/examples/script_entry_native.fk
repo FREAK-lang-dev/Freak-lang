@@ -1,0 +1,41 @@
+-- Script entry mode (build_v4.py --script-root, compiler root mode
+-- "script"): a V3-style script with no `task main`, the shape of a
+-- Freak Academy lesson. Its root statements and root pilots are the
+-- program and run in source order (bible 1.1); declarations still work
+-- anywhere in the file.
+-- Everything else is plain V4, unlike bootstrap mode: no std prelude, no
+-- compiler builtins, `.length()` counts characters, and imported user
+-- modules keep strict root scope (bible 17.4; script_entry_modules/ and
+-- script_entry_module_roots/).
+-- check_v4_native_parity_blockers runs it exactly.
+
+shape Pilot {
+    name: word
+    callsign: word
+}
+
+task greet(p: Pilot) -> word {
+    give back "{p.callsign} {p.name}"
+}
+
+pilot takeru = Pilot { name: "Takeru", callsign: "Valkyrie" }
+say greet(takeru)
+
+pilot mut total = 0
+for each n in [1, 2, 3, 4] {
+    total = total + n
+}
+say total
+
+if total > 5 {
+    say "big"
+} else {
+    say "small"
+}
+
+pilot squad = "日本 é"
+say squad.length()
+
+repeat 2 times {
+    say "Sortie!"
+}

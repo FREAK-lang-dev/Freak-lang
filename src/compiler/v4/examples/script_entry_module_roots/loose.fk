@@ -1,0 +1,7 @@
+-- Imported by script_entry_module_roots/main.fk. A root statement in an
+-- imported module is refused in script mode (only the entry is a script).
+say "module init"
+
+launch task answer() -> int {
+    give back 42
+}

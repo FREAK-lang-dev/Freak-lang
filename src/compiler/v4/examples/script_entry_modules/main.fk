@@ -1,0 +1,10 @@
+-- Script entry mode with an import (build_v4.py --script-root): the entry's
+-- root statements run as the program; the imported module is an ordinary
+-- strict module (declarations only, bible 17.4). No std prelude: std names
+-- come in through `use`.
+use squad::{Wing, roll_call}
+use std::math::{std_max}
+
+pilot wing = Wing { leader: "Meiya", size: 3 }
+say roll_call(wing)
+say std_max(wing.size, 2)
