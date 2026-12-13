@@ -199,7 +199,7 @@ def source_paths() -> tuple[Path, ...]:
         "freakc/runtime/freak_v4_word_runtime.h", "freakc/runtime/freak_v4_compiler_array_runtime.c",
         "freakc/runtime/freak_v4_compiler_array_runtime.h", "tests/v4_compiler_array_runtime_probe.c",
         "tests/v4_compiler_array_runtime.py", "tests/test_v4_compiler_array_runtime.py",
-        "src/compiler/v4/COMPILER_ARRAY_RUNTIME_CONTRACT.md", "src/compiler/v4/tools/check_v4.py",
+        "src/compiler/v4/docs/contracts/COMPILER_ARRAY_RUNTIME_CONTRACT.md", "src/compiler/v4/tools/check_v4.py",
     )
     return tuple(ROOT / path for path in relative) + tuple(sorted((ROOT / "freakc").glob("**/*.py")))
 

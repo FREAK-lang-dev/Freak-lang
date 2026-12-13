@@ -22,7 +22,7 @@ in [`docs/`](docs).
 - **Replacing V3 is the open line.** Tiers 0 to 2 of the release checklist
   are done; tier 3 (native lowering) is nearly done and tier 4 ("everything
   V3 ships") is in progress. Live row counts are in
-  [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md); this page does not copy
+  [`RELEASE_CHECKLIST.md`](docs/release/RELEASE_CHECKLIST.md); this page does not copy
   them, so it cannot drift.
 
 ## Layout
@@ -96,13 +96,13 @@ preview from the locked source.
 | [CONTRIBUTING](docs/CONTRIBUTING.md) | You are about to send a V4 change |
 | [QUALIFICATION](docs/QUALIFICATION.md) | You need to know which gate proves what, and what CI runs |
 
-Other records in this directory: [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md)
+Other records in this directory: [`RELEASE_CHECKLIST.md`](docs/release/RELEASE_CHECKLIST.md)
 (the V4 release plan, tiers 0 to 8 and the A/B/W lanes),
-[`RELEASE_PROGRESS.md`](RELEASE_PROGRESS.md),
-[`BACKEND_DELIVERY.md`](BACKEND_DELIVERY.md) and
-[`BACKEND_CHECKPOINT.md`](BACKEND_CHECKPOINT.md) (backend evidence), the
+[`RELEASE_PROGRESS.md`](docs/release/RELEASE_PROGRESS.md),
+[`BACKEND_DELIVERY.md`](docs/contracts/BACKEND_DELIVERY.md) and
+[`BACKEND_CHECKPOINT.md`](docs/contracts/BACKEND_CHECKPOINT.md) (backend evidence), the
 `*_CONTRACT.md` runtime contracts, and
-[`A2_TYPE_TEXT_INVENTORY.md`](A2_TYPE_TEXT_INVENTORY.md). For users moving
+[`A2_TYPE_TEXT_INVENTORY.md`](docs/contracts/A2_TYPE_TEXT_INVENTORY.md). For users moving
 programs from V3.5, see [`docs/v4-migration.md`](../../../docs/v4-migration.md).
 
 ## Ground rules

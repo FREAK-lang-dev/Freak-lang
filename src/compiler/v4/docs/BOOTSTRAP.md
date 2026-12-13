@@ -111,5 +111,5 @@ publication rules and measurements are in
 ## Where the bootstrap story is told
 
 - `docs/bootstrap-map.md` (repository docs): how V1, V3, V3.5 and V4 relate.
-- [`RELEASE_CHECKLIST.md`](../RELEASE_CHECKLIST.md) tier 2: the self-hosting
+- [`RELEASE_CHECKLIST.md`](release/RELEASE_CHECKLIST.md) tier 2: the self-hosting
   rows and their evidence.

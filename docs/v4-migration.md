@@ -3,7 +3,7 @@
 This guide is for programs that build today with the shipping compiler
 (V3.5, `freak build`, 0.16.x) and are moving to the V4 compiler. It lists
 every difference the "Replaces V3" line has pinned so far
-([release checklist](../src/compiler/v4/RELEASE_CHECKLIST.md), tier 8), with a
+([release checklist](../src/compiler/v4/docs/release/RELEASE_CHECKLIST.md), tier 8), with a
 before/after snippet for each.
 
 Most V3.5 programs need no change at all: V4 keeps V3.5's semantics unless the

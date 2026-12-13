@@ -76,7 +76,7 @@ The text module uses opaque `ptr` types, so it needs **LLVM/Clang 15 or
 newer**, and must never use typed pointers or syntax only a newer LLVM parses.
 `llvm_text_floor.py` enforces both on every module `build_v4.py` emits;
 `freak doctor` checks the same floor. Evidence is in
-[BACKEND_DELIVERY.md](../BACKEND_DELIVERY.md) (B0).
+[BACKEND_DELIVERY.md](contracts/BACKEND_DELIVERY.md) (B0).
 
 ## From module to object: three routes
 
@@ -103,8 +103,8 @@ types, one terminator per block, defined operands, matching calls and
 returns) and prints it back; `llvm_module_gate.py` requires the round trip to
 be byte-identical for every example on every target. This is the step toward
 lowering into the typed module directly. The B lane plan and evidence are in
-[BACKEND_DELIVERY.md](../BACKEND_DELIVERY.md) and
-[BACKEND_CHECKPOINT.md](../BACKEND_CHECKPOINT.md).
+[BACKEND_DELIVERY.md](contracts/BACKEND_DELIVERY.md) and
+[BACKEND_CHECKPOINT.md](contracts/BACKEND_CHECKPOINT.md).
 
 ## Panic policy
 
@@ -274,7 +274,7 @@ that size. Repeated restore and allocation-failure fixtures run under the
 existing 1,024 live-array ceiling and 64 MiB memory guard.
 
 The measured before/after results, crate diagnostics, and remaining handoff
-contracts are tracked in [BACKEND_CHECKPOINT.md](../BACKEND_CHECKPOINT.md).
+contracts are tracked in [BACKEND_CHECKPOINT.md](contracts/BACKEND_CHECKPOINT.md).
 
 ### Owned word checkpoint (W2)
 

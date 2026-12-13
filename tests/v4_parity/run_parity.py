@@ -2,7 +2,7 @@
 """Run the V3 parity corpora through V4 and compare with the V3 expectations.
 
 Two corpora are the "replaces V3" parity proof (tier 4 of
-src/compiler/v4/RELEASE_CHECKLIST.md):
+src/compiler/v4/docs/release/RELEASE_CHECKLIST.md):
 
 * ``suite``: every ``tests/suite`` program. ``NN_*.fk`` programs compare
   with their ``.expected`` file (what ``run_tests.sh`` checks against the
@@ -57,7 +57,7 @@ V4_ROOT = ROOT / "src" / "compiler" / "v4"
 RUNTIME_ROOT = ROOT / "freakc" / "runtime"
 SUITE_ROOT = ROOT / "tests" / "suite"
 GOLDEN_ROOT = ROOT / "tests" / "v3_legacy" / "golden"
-CHECKLIST = V4_ROOT / "RELEASE_CHECKLIST.md"
+CHECKLIST = V4_ROOT / "docs" / "release" / "RELEASE_CHECKLIST.md"
 MANIFEST = HERE / "parity.json"
 WORK_ROOT = ROOT / "build" / "v4_parity"
 
