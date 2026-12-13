@@ -2594,7 +2594,7 @@ task v4_editor_field_owner_type_at_token(hir_id: int, hir_item: int, ty_id: int,
             owner = v4_editor_closure_param_type(ty_id, hir_id, hir_item, closure_id, closure_param)
         } else {
             if body_id < 0 { give back "" }
-            pilot local_id = v4_editor_root_local_at(mir_id, body_id, root_name, root_offset)
+            pilot local_id = v4_editor_root_local_at(mir_id, body_id, stream_id, root_name, root_offset)
             if local_id < 0 { give back "" }
             owner = v4_mir_local_ty(mir_id, body_id, local_id)
         }
@@ -2754,18 +2754,20 @@ task v4_editor_token_is_literal_key(hir_id: int, hir_item: int, ty_id: int, mir_
     give back v4_ty_shape_field_id_for_name(ty_id, owner, token_value) >= 0
 }
 
--- The local a read of `name` at `offset` sees. A binding is not visible
--- inside its own declaration, so `pilot x = x.value` reads the outer `x`.
-task v4_editor_root_local_at(mir_id: int, body_id: int, name: word, offset: int) -> int {
+-- The local a read of `name` at `offset` sees. A `pilot` binding is not
+-- visible inside its own declaration, so `pilot x = x.value` reads the
+-- outer `x`. Other bindings (parameters, `for each` items) record a span
+-- that covers their whole scope, so they stay visible inside it.
+task v4_editor_root_local_at(mir_id: int, body_id: int, stream_id: int, name: word, offset: int) -> int {
     pilot local_id = v4_mir_find_local_visible_at(mir_id, body_id, name, offset)
-    -- Parameters come first and are seeded with their whole signature (or
-    -- method) span, so only later locals can contain their own use.
-    pilot param_count = v4_mir_body_callable_param_count(mir_id, body_id)
     repeat until local_id < 0 {
         if not v4_editor_local_visible_at(mir_id, body_id, local_id, offset) { give back 0 - 1 }
-        if local_id < param_count { give back local_id }
         pilot decl = v4_mir_local_span(mir_id, body_id, local_id)
         if offset < v4_span_start(decl) or offset >= v4_span_end(decl) { give back local_id }
+        pilot decl_token = v4_editor_first_nontrivia_token_in_span(stream_id, decl)
+        pilot decl_word = ""
+        if decl_token >= 0 { decl_word = v4_lex_token_syntax_value(stream_id, decl_token) }
+        if decl_word != "pilot" and decl_word != "fixed" and decl_word != "grounded" { give back local_id }
         pilot earlier = 0 - 1
         pilot k = local_id - 1
         repeat until k < 0 or earlier >= 0 {
