@@ -88,7 +88,7 @@ preview from the locked source.
 | --- | --- |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | You need the crate map, the dependency order or the boundary rules |
 | [COMPILER-PIPELINE](docs/COMPILER-PIPELINE.md) | You are adding or changing a language form anywhere from lexer to MIR |
-| [QUERY-SYSTEM](docs/QUERY-SYSTEM.md) | You touch caching, invalidation, snapshots, editor facts or the language server |
+| [QUERY-SYSTEM](docs/QUERY-SYSTEM.md) | You touch caching, invalidation, snapshots, editor facts, the language server or freak doc |
 | [MEIYA](docs/MEIYA.md) | You touch ownership, borrows, lifetimes, drops or the Runtime MIR handoff |
 | [CODEGEN](docs/CODEGEN.md) | You touch LLVM lowering, ABI, targets, the LLVM bridge, wasm32 or RAILGUN |
 | [RUNTIME](docs/RUNTIME.md) | You touch the C runtime V4 programs link, panics or the word/array ABI |
