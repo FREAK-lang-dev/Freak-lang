@@ -2583,7 +2583,16 @@ task v4_editor_field_owner_type_at_token(hir_id: int, hir_item: int, ty_id: int,
             if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
             pilot dot_token = v4_editor_next_real_token(stream_id, at + 1)
             pilot field_token = v4_editor_next_real_token(stream_id, dot_token + 1)
-            if field_token == token_id { give back owner }
+            if field_token == token_id {
+                -- `x.f()` names the field only when the field is callable;
+                -- otherwise it is a method call, even beside a same-named field.
+                if next_value == "(" {
+                    pilot field_type = v4_ty_shape_field_type_for_name(ty_id, owner, v4_lex_token_value(stream_id, token_id))
+                    if v4_ty_is_lend_type(field_type) { field_type = v4_ty_lend_target_type(field_type) }
+                    if not v4_ty_is_surface_task_function_type(field_type) and not v4_ty_is_closure_type(field_type) { give back "" }
+                }
+                give back owner
+            }
             if field_token < 0 or field_token > token_id { give back "" }
             owner = v4_ty_shape_field_type_for_name(ty_id, owner, v4_lex_token_value(stream_id, field_token))
             at = field_token
