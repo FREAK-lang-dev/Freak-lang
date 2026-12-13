@@ -117,7 +117,7 @@ EXPECTED = {
     "std_tcp_native.fk": "listen status 0\nport chosen yes\nconnected 0 0\nsent 8\nreceived [Valkyrie]\npartial yes\nanswer 2 [ck]\nafter close 0 eof yes\nlegacy sent 6\nlegacy heard [Takeru] 6\nlegacy recv [Meiya]\nlegacy accent [\u00e9] 1\nlegacy invalid 65533\nlegacy whole 1 128169\nlegacy rest []\n",
 }
 # V3-shaped scripts build in bootstrap root mode (build_v4.py --bootstrap-root).
-BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk", "owned_roots_native.fk"}
+BOOTSTRAP_ROOT = {"bootstrap_roots_native.fk", "owned_roots_native.fk", "std_json_nul_native.fk"}
 
 # Programs that lend words to C link their real C helpers from examples/.
 C_HELPERS = {
