@@ -47,6 +47,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import build_llvm_bridge
@@ -235,11 +236,21 @@ def cached_emit_module(compiler: Path, compiler_key: str, source: Path, triple: 
         if refusal is None:
             raise
         reason = f"{source.name}: refused by codegen: {refusal.group(1)}"
-        cached_refusal.write_text(reason, encoding="utf-8")
+        refusal_tmp = cached_refusal.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
+        refusal_tmp.write_text(reason, encoding="utf-8")
+        try:
+            os.replace(refusal_tmp, cached_refusal)
+        except PermissionError:
+            # Another concurrent process cached the identical refusal on Windows.
+            refusal_tmp.unlink(missing_ok=True)
         raise Skipped(reason) from exc
-    tmp = cached_ll.with_suffix(f".tmp.{os.getpid()}")
+    tmp = cached_ll.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
     tmp.write_text(module, encoding="utf-8")
-    os.replace(tmp, cached_ll)
+    try:
+        os.replace(tmp, cached_ll)
+    except PermissionError:
+        # Another concurrent process cached the identical module on Windows.
+        tmp.unlink(missing_ok=True)
     return module
 
 

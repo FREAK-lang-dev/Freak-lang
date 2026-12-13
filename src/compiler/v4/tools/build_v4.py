@@ -16,7 +16,14 @@ import threading
 
 import check_v4 as checks
 
-from freakc.v4_native_runtime import HEADER_NAMES, SOURCE_NAMES, TLS_SOURCE_NAMES, module_needs_tls
+from freakc.v4_native_runtime import (
+    HEADER_NAMES,
+    RUNTIME_INVENTORY,
+    SOURCE_NAMES,
+    TLS_SOURCE_NAMES,
+    module_needs_tls,
+    runtime_file,
+)
 
 
 def v35_seed_module():
@@ -125,15 +132,22 @@ def native_runtime_objects(
     sources = (*SOURCE_NAMES, *TLS_SOURCE_NAMES) if needs_tls else SOURCE_NAMES
     obj_ext = ".obj" if sys.platform.startswith("win") else ".o"
     header_digest = hashlib.sha256()
-    for name in sorted(HEADER_NAMES):
-        path = checks.RUNTIME_ROOT / name
+    dep_roles = {"header", "tls_file"} if needs_tls else {"header"}
+    for role, name in sorted(RUNTIME_INVENTORY):
+        if role not in dep_roles:
+            continue
+        path = runtime_file(checks.RUNTIME_ROOT, name)
         if path.is_file():
             header_digest.update(name.encode("utf-8"))
+            header_digest.update(b"\0")
             header_digest.update(path.read_bytes())
+            header_digest.update(b"\0")
     # Include all .inc files under RUNTIME_ROOT (freak_runtime.c includes them).
     for inc in sorted(checks.RUNTIME_ROOT.glob("*.inc")):
         header_digest.update(inc.name.encode("utf-8"))
+        header_digest.update(b"\0")
         header_digest.update(inc.read_bytes())
+        header_digest.update(b"\0")
     headers_key = header_digest.hexdigest()
 
     clang_path = _clang_executable_path(clang)
@@ -191,8 +205,20 @@ def native_runtime_objects(
                 raise RuntimeError(f"V4 runtime object compile failed for {src.name}:\n{result.stdout}{result.stderr}")
             if not tmp.is_file():
                 raise RuntimeError(f"V4 runtime object compiler did not produce {tmp}")
-            os.replace(tmp, obj)
-            stamp.write_text(key, encoding="utf-8")
+            try:
+                os.replace(tmp, obj)
+            except PermissionError:
+                # Another concurrent process finished populating this content-addressed object on Windows.
+                tmp.unlink(missing_ok=True)
+                if not obj.is_file():
+                    raise
+            stamp_tmp = stamp.with_name(f"{stamp.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+            stamp_tmp.write_text(key, encoding="utf-8")
+            try:
+                os.replace(stamp_tmp, stamp)
+            except PermissionError:
+                # Another concurrent process wrote the identical content-addressed stamp on Windows.
+                stamp_tmp.unlink(missing_ok=True)
             return obj
 
     missing = [item for item in plan if not (item[1].is_file() and item[2].is_file())]
