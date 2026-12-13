@@ -417,7 +417,50 @@ int main(int argc, char **argv) {
     r5 = run([str(installed), "build", str(src), "--O0", "-o", str(out5)], work, rel_env)
     assert "(direct lld)" not in r5.stdout, f"cwd-relative -L must not use direct lld:\n{r5.stdout}"
     assert run([str(out5)], work, base_env).stdout.strip() == "FALLBACK_OK"
-    print("PASS direct ld.lld silent fallback, quoted .cfg closure, higher-priority .cfg, absent -L preservation, and cwd-relative -L rejection", flush=True)
+    # 4. Warm-cache junction-retargeting regression: preserve original -L<junction> in the
+    # cached plan, accept live retargeting inside tc_root, and fail closed when retargeted
+    # outside tc_root.
+    lib_v1 = shim_tc / "lib_v1"
+    lib_v2 = shim_tc / "lib_v2"
+    lib_out = work / "outside_lib"
+    lib_v1.mkdir(parents=True, exist_ok=True)
+    lib_v2.mkdir(parents=True, exist_ok=True)
+    lib_out.mkdir(parents=True, exist_ok=True)
+    lib_junc = shim_tc / "lib_junc"
+    mk_lj = run(["cmd", "/c", "mklink", "/J", str(lib_junc), str(lib_v1)], work, base_env, expect_ok=False)
+    if mk_lj.returncode == 0 and lib_junc.is_dir():
+        try:
+            lj_cache = work / "shim_lj_localappdata"
+            lj_cache.mkdir(parents=True, exist_ok=True)
+            lj_env = dict(shim_env, LOCALAPPDATA=str(lj_cache), SHIM_EXTRA_L=lib_junc.as_posix())
+            out6 = work / "shim_app6.exe"
+            r6 = run([str(installed), "build", str(src), "--O0", "-o", str(out6)], work, lj_env)
+            assert "Linking packaged Windows runtime objects (direct lld)" in r6.stdout, r6.stdout
+            lj_recs = list((lj_cache / "freak" / "cache" / "linkplan-v1").glob("*/record"))
+            assert len(lj_recs) == 1, lj_recs
+            lj_rec = lj_recs[0].read_text(encoding="utf-8").splitlines()
+            assert "lib_junc" in lj_rec[11].lower() and "lib_v1" not in lj_rec[11].lower(), (
+                f"Junction path regression: cached plan replaced original junction with target!\nREC={lj_rec}"
+            )
+            # Retarget junction to lib_v2 (inside shim_tc): direct lld stays valid and uses lib_junc -> lib_v2.
+            os.rmdir(lib_junc)
+            run(["cmd", "/c", "mklink", "/J", str(lib_junc), str(lib_v2)], work, base_env)
+            out7 = work / "shim_app7.exe"
+            r7 = run([str(installed), "build", str(src), "--O0", "-o", str(out7)], work, lj_env)
+            assert "Linking packaged Windows runtime objects (direct lld)" in r7.stdout, r7.stdout
+            # Retarget junction OUTSIDE shim_tc: live validation must reject direct lld and fall back cleanly.
+            os.rmdir(lib_junc)
+            run(["cmd", "/c", "mklink", "/J", str(lib_junc), str(lib_out)], work, base_env)
+            out8 = work / "shim_app8.exe"
+            r8 = run([str(installed), "build", str(src), "--O0", "-o", str(out8)], work, lj_env)
+            assert "(direct lld)" not in r8.stdout, f"Out-of-tree retargeted junction must reject direct lld:\n{r8.stdout}"
+            assert run([str(out8)], work, base_env).stdout.strip() == "FALLBACK_OK"
+        finally:
+            try:
+                os.rmdir(lib_junc)
+            except OSError as exc:
+                print(f"INFO lib_junc cleanup deferred to TemporaryDirectory: {exc}", flush=True)
+    print("PASS direct ld.lld silent fallback, quoted .cfg closure, higher-priority .cfg, absent -L, cwd-relative -L, and junction retargeting", flush=True)
 
 
 def test_windows_mingw_linkplan_and_direct_lld(

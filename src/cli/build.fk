@@ -2856,45 +2856,35 @@ task cli_lp_prepare(opt: word, cross: word) -> void {
                     } else if tk == "-m" {
                         prev_was_m = true
                     } else if tk.starts_with("-L") and tk.length() > 2 {
-                        -- Reject cwd-relative -L paths (cwd-dependent plans fall back to Clang).
-                        -- Preserve absent absolute -L dirs (canonicalized through their deepest
-                        -- existing ancestor) so ld.lld searches them immediately if populated later
-                        -- while live token validation rejects any junction escaping tc_root.
+                        -- Reject cwd-relative -L paths (cwd-dependent plans fall back to Clang)
+                        -- and '..' traversal. Preserve the original -L path in the cached plan
+                        -- while live validation resolves its current canonical target inside
+                        -- tc_root, so retargeted in-tree junctions or newly populated absent
+                        -- dirs take effect immediately and out-of-tree escapes fail closed.
                         pilot raw_dir = tk.substring(2, tk.length() - 2)
-                        if not cli_path_is_absolute(raw_dir) {
+                        if not cli_path_is_absolute(raw_dir) or raw_dir.contains("..") {
                             tokens_ok = false
                         } else {
                             pilot canon_dir = cli_runtime_cache_canonical(raw_dir)
                             if canon_dir != "" {
-                                if cli_lp_is_directory(canon_dir) {
-                                    emit_tok = "-L" + cli_lp_strip_verbatim(canon_dir)
-                                } else {
+                                if not cli_lp_is_directory(canon_dir) {
                                     tokens_ok = false
                                 }
                             } else {
                                 pilot dir_info = fs::stat_checked(raw_dir)
                                 pilot dir_missing = fs::result_missing(dir_info)
                                 fs::result_release(dir_info)
-                                if dir_missing {
-                                    pilot canon_absent = cli_lp_canonicalize_absent_dir(raw_dir)
-                                    if canon_absent != "" {
-                                        emit_tok = "-L" + canon_absent
-                                    } else {
-                                        tokens_ok = false
-                                    }
-                                } else {
+                                if not dir_missing or cli_lp_canonicalize_absent_dir(raw_dir) == "" {
                                     tokens_ok = false
                                 }
                             }
                         }
                     } else if not tk.starts_with("-") {
-                        if not cli_path_is_absolute(tk) {
+                        if not cli_path_is_absolute(tk) or tk.contains("..") {
                             tokens_ok = false
                         } else {
                             pilot canon_f = cli_runtime_cache_canonical(tk)
-                            if canon_f != "" and cli_lp_is_regular_file(canon_f) {
-                                emit_tok = cli_lp_strip_verbatim(canon_f)
-                            } else {
+                            if canon_f == "" or not cli_lp_is_regular_file(canon_f) {
                                 tokens_ok = false
                             }
                         }
