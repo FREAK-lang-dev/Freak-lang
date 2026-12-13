@@ -2626,6 +2626,9 @@ task v4_editor_doc_comment_at(stream_id: int, start: int) -> word {
             }
             pilot line_first = v4_editor_line_first_token(stream_id, attr_token)
             if v4_lex_token_value(stream_id, line_first) != "@" { give back docs }
+            -- Everything from the `@` through token k must be attributes; a
+            -- one-line `@deprecated task first() ...` above is its own item.
+            if v4_editor_skip_attributes(stream_id, line_first, k + 1) <= k { give back docs }
             k = line_first - 1
             newlines = 0
         }
