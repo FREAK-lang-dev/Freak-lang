@@ -123,6 +123,12 @@ shape Crate<T> {
     cargo: T
 }
 
+--- A gauge.
+shape Gauge {
+    --- The upper bound.
+    max: int
+}
+
 --- Arguments lead the line.
 @deprecated(
     "stale") task lead() -> int {
@@ -137,7 +143,9 @@ task main() -> int {
     pilot p = Pilot { name: "Takeru" }
     pilot callsign = greet(p.name)
     pilot box = Crate<int> { cargo: 7 }
-    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead() + box.cargo
+    pilot gauge = Gauge { max: 3 }
+    pilot held = Crate<lend Pilot> { cargo: lend p }
+    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead() + box.cargo + gauge.max
 }
 """
 
@@ -386,6 +394,13 @@ def run(server: Path) -> None:
     value = hover_text("cargo: 7", 0)
     check("```freak\nint\n```" in value and "What is inside." in value,
           "hover on a generic literal key shows the instantiated type", value)
+    value = hover_text(".max", 0)
+    check("ShapeField" in value and "The upper bound." in value, "hover on a keyword-named field access shows its docs", value)
+    value = hover_text("max: 3", 0)
+    check("ShapeField" in value and "The upper bound." in value, "hover on a keyword-named literal key shows its docs", value)
+    value = hover_text("cargo: lend", 0)
+    check("lend Pilot" in value and "lendPilot" not in value,
+          "a multi-word generic argument keeps its spaces in the field type", value)
 
     definition = client.request("textDocument/definition", {"textDocument": doc, "position": position_of(SOURCE, "greet", 1, 1)})
     target = definition.get("result") or {}
