@@ -418,7 +418,7 @@ jobs:
       # bridge's link driver, given the linker arguments Clang would pass)
       # instead of by Clang's system linker.
       - name: Compare the in-process route with text plus Clang, linked by LLD in process
-        run: python -B -u src/compiler/v4/llvm_inprocess_gate.py --lld
+        run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld
 
       - uses: actions/setup-node@v4
         with:
@@ -503,7 +503,7 @@ jobs:
       # B3: LLD in process is built for ELF so far; Mach-O and COFF follow.
       - name: Compare the in-process route with text plus Clang, linked by LLD in process
         if: runner.os == 'Linux'
-        run: python -B -u src/compiler/v4/llvm_inprocess_gate.py --lld
+        run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld
 
       # B2 measurements per platform (report only: times, peak memory, object
       # sizes, and the binary size LLVM adds). The runner's Clang is not the
