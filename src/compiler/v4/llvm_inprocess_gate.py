@@ -28,6 +28,13 @@ pipeline, the runtime is built with -fsanitize=address,undefined, and a
 sanitizer report from either program is a failure, not only a difference.
 UndefinedBehaviorSanitizer is a Clang front-end check, so it covers the
 runtime's C, not the module.
+
+With --lld the in-process route also links in process: its objects go to
+LLD through the bridge's C++ shim (freak_lb_link_driver, B3) with the
+arguments Clang would pass its linker (`clang -###`, so the same C runtime
+start files and libraries), instead of to the system linker through Clang.
+The text route still links through Clang, so each program is compared
+across both the object and the link.
 """
 from __future__ import annotations
 
@@ -35,6 +42,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -67,6 +75,8 @@ class Mode:
     """Plain or sanitized; set once by main before any comparison."""
     sanitize = False
     work = WORK
+    # The LLD link driver when --lld links the in-process route in process.
+    lld: Path | None = None
 
 
 def sanitized_module(module: str) -> str:
@@ -163,6 +173,32 @@ def link(clang: str, objects: list[Path], output: Path) -> subprocess.CompletedP
     )
 
 
+# The LLD driver that takes the system linker's place, by host: Clang's
+# linker command line is GNU ld's on Linux and Apple ld64's on macOS.
+LLD_FLAVOR = {"linux": "ld.lld", "darwin": "ld64.lld"}
+
+
+def lld_link(clang: str, objects: list[Path], output: Path) -> subprocess.CompletedProcess[str]:
+    """Link through LLD in process with the arguments Clang would give its
+    linker for the same link (`clang -###` prints them without running)."""
+    plan = subprocess.run(
+        [clang, "-###", "-w", *(SANITIZE_LINK if Mode.sanitize else ()), *(str(path) for path in objects),
+         "-o", str(output), *checks.runtime_platform_final_link_args()],
+        capture_output=True, text=True, check=False,
+    )
+    lines = [line for line in plan.stderr.splitlines() if line.startswith(' "')]
+    if plan.returncode != 0 or not lines:
+        return subprocess.CompletedProcess(plan.args, plan.returncode or 1, plan.stdout,
+                                           f"clang -### printed no linker command:\n{plan.stderr}")
+    linker = shlex.split(lines[-1])
+    flavor = LLD_FLAVOR[build_llvm_bridge.lld_host()]
+    return checks.run_with_heartbeat(
+        [str(Mode.lld), flavor, *linker[1:]],
+        label=f"V4 link in process {output.name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
+        memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+    )
+
+
 def outcome(executable: Path) -> tuple[int, str, str]:
     ran = checks.run_with_heartbeat([str(executable)], label=f"run {executable.name}",
                                     timeout_seconds=RUN_TIMEOUT_SECONDS, memory_limit_mb=RUN_MEMORY_LIMIT_MB)
@@ -233,7 +269,7 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
         text_exe = work / exe_name(f"text-O{level}")
         bridge_exe = work / exe_name(f"bridge-O{level}")
         text_link = link(clang, [text_object, *extra, *runtime], text_exe)
-        bridge_link = link(clang, [bridge_object, *extra, *runtime], bridge_exe)
+        bridge_link = (lld_link if Mode.lld else link)(clang, [bridge_object, *extra, *runtime], bridge_exe)
         if text_link.returncode != 0 and bridge_link.returncode != 0:
             reason = next((line for line in text_link.stderr.splitlines() if line.strip()), "")
             raise Skipped(f"{source.name}: neither route links (needs C the gate does not build): {reason[-200:]}")
@@ -253,7 +289,8 @@ def compare(clang: str, compiler: Path, driver: Path, runtime: list[Path], sourc
                 raise RuntimeError(f"{source.name} O{level}: {first_difference('stdout', text_run[1], bridge_run[1])}")
             raise RuntimeError(f"{source.name} O{level}: {first_difference('stderr', text_run[2], bridge_run[2])}")
     shutil.rmtree(work, ignore_errors=True)
-    return f"{source.name}: same at O{', O'.join(levels)}{' (sanitized)' if Mode.sanitize else ''}"
+    return (f"{source.name}: same at O{', O'.join(levels)}{' (sanitized)' if Mode.sanitize else ''}"
+            f"{' (linked by LLD in process)' if Mode.lld else ''}")
 
 
 # Modules the in-process route must refuse, with the stage and bridge code
@@ -288,6 +325,8 @@ def main() -> int:
                         help=f"an extracted LLVM release matching llvm.lock (or set {build_llvm_bridge.ROOT_ENV})")
     parser.add_argument("--sanitize", action="store_true",
                         help="compare under AddressSanitizer and UndefinedBehaviorSanitizer (Linux only)")
+    parser.add_argument("--lld", action="store_true",
+                        help="link the in-process route through LLD in process too (Linux and macOS)")
     parser.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 1)))
     args = parser.parse_args()
     levels = tuple(level.strip() for level in args.levels.split(",") if level.strip())
@@ -309,6 +348,8 @@ def main() -> int:
     try:
         root = build_llvm_bridge.resolve_root(args.llvm_root)
         driver = build_llvm_bridge.build_text_driver(clang, root, WORK / exe_name("freak_lb_text_driver"))
+        if args.lld:
+            Mode.lld = build_llvm_bridge.build_link_driver(clang, root, WORK / exe_name("freak_lb_link_driver"))
         compiler = build_v4.bootstrap(clang)
         if Mode.sanitize:
             check_sanitizer_link(clang)
@@ -344,7 +385,8 @@ def main() -> int:
         print(f"llvm-inprocess-gate FAILED {failure}", file=sys.stderr)
     elapsed = time.monotonic() - started
     objects = f" (objects for {link_triple})" if link_triple != triple else ""
-    print(f"llvm-inprocess-gate {triple}{objects}{' sanitized' if Mode.sanitize else ''}: {len(reports)} same, {len(skipped)} not compared, "
+    print(f"llvm-inprocess-gate {triple}{objects}{' sanitized' if Mode.sanitize else ''}"
+          f"{' linked by LLD in process' if Mode.lld else ''}: {len(reports)} same, {len(skipped)} not compared, "
           f"{len(failures)} failed, {elapsed:.0f} s")
     if not reports and not failures:
         print("llvm-inprocess-gate FAILED nothing was compared", file=sys.stderr)
