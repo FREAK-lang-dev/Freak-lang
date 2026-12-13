@@ -1,5 +1,5 @@
 category: perf
-perf: Kekkai ML-KEM-768 keygen + encaps + decaps on LLVM -O3 (callgrind instructions, net of the driver): 17.2 M -> 15.7 M; C backend alike.
+perf: Kekkai ML-KEM-768 keygen + encaps + decaps on LLVM -O3 (callgrind instructions, net of the driver): 17.2 M -> 15.7 M; C backend alike ([measurements](https://github.com/FREAK-lang-dev/Freak-lang/pull/503#issuecomment-7673717519)).
 ---
 V3.5 `xs.push(v)` on a list binding with a plain value no longer takes and
 drops a reference to the list around the push: one runtime call instead of
