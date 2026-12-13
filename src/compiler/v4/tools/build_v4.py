@@ -388,7 +388,7 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
                 root_mode: str = "strict") -> str:
     if panic not in ("unwind", "abort"):
         raise RuntimeError(f"unsupported V4 panic policy: {panic}")
-    if root_mode not in ("strict", "bootstrap"):
+    if root_mode not in ("strict", "bootstrap", "script"):
         raise RuntimeError(f"unsupported V4 root mode: {root_mode}")
     # Panic policy and root mode stay positional and are spelled only when
     # they differ from the compiler's defaults. The std root is a named
@@ -488,10 +488,16 @@ def main() -> int:
     parser.add_argument("--link-input", type=Path, action="append", default=[],
                         help="an extra assembly, C or object file to link into the native program "
                              "(repeatable; RAILGUN's AVX2 kernels)")
+    parser.add_argument("--script-root", action="store_true",
+                        help="build this file as a script: its root statements and root pilots "
+                             "are the program, run in order (V3 script entries, bible 1.1); "
+                             "imported modules keep strict root scope")
     parser.add_argument("--with-crates", action="store_true",
                         help="prepend the V4 crates in CRATE_ORDER (crate-sources.manifest) "
                              "to the sources; implies --bootstrap-root")
     args = parser.parse_args()
+    if args.script_root and (args.bootstrap_root or args.with_crates):
+        parser.error("--script-root cannot be combined with --bootstrap-root or --with-crates")
     if args.compiler is not None:
         os.environ[COMPILER_ENV] = str(args.compiler)
     clang = shutil.which("clang")
@@ -557,7 +563,7 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
         if prebuilt is not None:
             require_distinct_output(prebuilt, args.output)
         compiler = bootstrap(clang, args.compiler_opt)
-        root_mode = "bootstrap" if args.bootstrap_root else "strict"
+        root_mode = "bootstrap" if args.bootstrap_root else ("script" if args.script_root else "strict")
         if root_mode != "strict":
             module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode)
         elif args.panic == "unwind":

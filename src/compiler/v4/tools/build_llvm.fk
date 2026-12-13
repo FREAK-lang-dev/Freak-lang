@@ -54,7 +54,8 @@ task v4_build_llvm_panic_policy() -> word {
 }
 
 -- Root scope mode for the one source file. Missing means strict (bible 17.4);
--- "bootstrap" is the explicit per-file compatibility mode for compiler crates.
+-- "bootstrap" is the explicit per-file compatibility mode for compiler crates;
+-- "script" runs the entry file's root statements as the program (bible 1.1).
 task v4_build_llvm_root_mode() -> word {
     if not v4_build_llvm_has_positional(1) { give back v4_parse_mode_strict }
     give back v4_build_llvm_positional(1)
