@@ -70,10 +70,11 @@ def examples() -> list[Path]:
 
 
 def root_mode(source: Path) -> str:
-    """The root mode an example builds in: bootstrap for the V3-shaped
-    scripts check_v4.py builds with --bootstrap-root, strict otherwise."""
-    bootstrap = {file_name for _, file_name, _, _, mode in checks.NATIVE_PARITY_BLOCKER_PROGRAMS if mode == "bootstrap"}
-    return "bootstrap" if source.name in bootstrap else "strict"
+    """The root mode an example builds in: the mode check_v4.py builds it
+    with (bootstrap for the V3-shaped scripts, script for script entries),
+    strict otherwise."""
+    modes = {file_name: mode for _, file_name, _, _, mode in checks.NATIVE_PARITY_BLOCKER_PROGRAMS}
+    return modes.get(source.name, "strict")
 
 
 def run_compiler(compiler: Path, source: Path, target: str, root_mode: str, check: bool) -> tuple[str, str]:
