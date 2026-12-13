@@ -769,6 +769,15 @@ Rules:
     `main` (entry first, then modules in load order), and the std tasks
     that use the state still initialize it lazily on first call. A strict
     file that reads a std word global receives its own copy.
+  - V4 script entries (maintainer decision, 2026-12-13): a build in
+    `script` root mode (`build_v4.py --script-root`, compiler root mode
+    `script`) treats its entry file as a V3-style script: root `pilot`
+    bindings and root statements in that one file are the program and run
+    in source order, with or without a `task main` (Freak Academy lessons
+    have the shape). Nothing else changes: modules the entry imports keep
+    the rules above, there is no std prelude (`use std::...` as in a strict
+    file), and words keep V4 semantics. Bootstrap root mode is the separate,
+    wider compatibility mode for the compiler's own crates.
 - Constants have static lifetime, may be placed in read-only data, and have no destructor.
 - Taking a raw pointer to a constant is FFI-safe only if the constant's type is FFI-safe.
 - Cycles in constant evaluation are compile errors:
@@ -3949,7 +3958,9 @@ Cyclic imports:
   The standard library's own modules are the one exception (see 1.14): in
   V4 they keep the V3.5 root scope (root `pilot mut` state and root
   statements, run once before `main`) whatever the entry's mode; user
-  modules and packages follow this rule.
+  modules and packages follow this rule. The entry file of a `script`
+  root mode build is the other exception (see 1.14): its root statements
+  are the program.
 
 Namespace collisions:
 
