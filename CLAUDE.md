@@ -479,6 +479,7 @@ freak --version                  # show version
 freak help                       # show help
 freak test                       # run regression suite (wraps tests/suite/run_tests.py)
 freak doc file.fk -o doc         # HTML docs from --- / --! doc comments (V4 front end, bible §13.1)
+freak doc file.fk --test         # build and run the ```freak examples in those docs
 
 # Hangar package manager (standalone or via freak)
 hangar init                       # create project skeleton + hangar.toml
