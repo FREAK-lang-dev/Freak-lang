@@ -8767,8 +8767,8 @@ pilot v4_mir_runtime_sites_sealed: bool = false
 pilot v4_mir_drop_plan_failed = ""
 -- Two arrays hold the whole plan, so it costs two handles whatever the
 -- program size (codegen's admission contracts count handles). The table is
--- [3 bases per body][a flag per local][move, partial per rvalue][head, tail
--- per site]; rows are [body, local, mode, next] four cells each. Once the
+-- [3 bases per body][a flag per local][move, partial, discard per rvalue]
+-- [head, tail per site]; rows are [body, local, mode, next] four cells each. Once the
 -- transform seals a cleanup edge, its pair is [first statement, Goto target].
 -- The builder's tail is dead by then and can hold the target without adding
 -- a handle or changing the IDs of Built MIR blocks and statements.
@@ -8840,11 +8840,11 @@ task v4_mir_drop_plan_begin(mir_id: int) -> bool {
     v4_mir_drop_plan_body_total = v4_mir_body_count(mir_id)
     v4_mir_drop_plan_local_at = v4_mir_body_count(mir_id) * 3
     v4_mir_drop_plan_rvalue_at = v4_mir_drop_plan_local_at + locals
-    v4_mir_drop_plan_site_at = v4_mir_drop_plan_rvalue_at + values * 2
+    v4_mir_drop_plan_site_at = v4_mir_drop_plan_rvalue_at + values * 3
     filled = filled and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, locals, "0")
     pilot value = 0
     repeat until value >= values or not filled {
-        filled = v4_mir_drop_plan_fill(v4_mir_drop_plan_table, 1, "-1") and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, 1, "0")
+        filled = v4_mir_drop_plan_fill(v4_mir_drop_plan_table, 1, "-1") and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, 2, "0")
         value += 1
     }
     filled = filled and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, sites * 2, "-1")
@@ -8895,7 +8895,7 @@ task v4_mir_drop_local_cell(mir_id: int, body_id: int, local_id: int) -> int {
 
 task v4_mir_drop_rvalue_cell(mir_id: int, body_id: int, rvalue_id: int) -> int {
     if not v4_mir_drop_plan_body_valid(mir_id, body_id) or rvalue_id < 0 or rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) { give back 0 - 1 }
-    give back v4_mir_drop_plan_rvalue_at + (word_to_int(array_get(v4_mir_drop_plan_table, body_id * 3 + 1)) + rvalue_id) * 2
+    give back v4_mir_drop_plan_rvalue_at + (word_to_int(array_get(v4_mir_drop_plan_table, body_id * 3 + 1)) + rvalue_id) * 3
 }
 
 -- An owned local of this body; flag says it carries a runtime drop flag.
@@ -8918,6 +8918,26 @@ task v4_mir_drop_plan_add_move(mir_id: int, body_id: int, rvalue_id: int, local_
     array_set(v4_mir_drop_plan_table, cell, word_from_int(local_id))
     if partial { array_set(v4_mir_drop_plan_table, cell + 1, "1") }
     give back true
+}
+
+-- An expression statement whose discarded value it owns: the value is
+-- released right after the statement (a fresh word, sum, handle or
+-- aggregate, or an owned local or part moved into the discard).
+task v4_mir_drop_plan_add_discard(mir_id: int, body_id: int, stmt_id: int) -> bool {
+    if not v4_mir_drop_plan_open(mir_id, body_id) { give back v4_mir_drop_plan_fail("drop plan is not open for this MIR") }
+    if stmt_id < 0 or stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) or v4_mir_stmt_kind(mir_id, body_id, stmt_id) != v4_mir_stmt_expr { give back v4_mir_drop_plan_fail("drop plan discard is not an expression statement") }
+    pilot cell = v4_mir_drop_rvalue_cell(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, stmt_id))
+    if cell < 0 { give back v4_mir_drop_plan_fail("drop plan discard has no value") }
+    array_set(v4_mir_drop_plan_table, cell + 2, "1")
+    give back true
+}
+
+-- While Meiya builds the plan: the rvalue moves part of a local out.
+task v4_mir_drop_plan_moves_part(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    pilot cell = v4_mir_drop_rvalue_cell(mir_id, body_id, rvalue_id)
+    if cell < 0 { give back false }
+    pilot partial: word = array_get(v4_mir_drop_plan_table, cell + 1)
+    give back partial == "1"
 }
 
 -- Append a row to a site. Rows of one site must arrive together.
@@ -9270,6 +9290,17 @@ task v4_mir_runtime_store_releases_global(mir_id: int, body_id: int, stmt_id: in
 
 task v4_mir_runtime_exit_releases_global(mir_id: int, global_id: int) -> bool {
     give back global_id >= 0 and global_id < v4_mir_global_count(mir_id) and v4_mir_global_ty(mir_id, global_id) == v4_ty_word
+}
+
+-- Runtime MIR: this expression statement releases the value it discards,
+-- right after evaluating it. Codegen picks the release glue by type.
+task v4_mir_runtime_discard_releases_value(mir_id: int, body_id: int, stmt_id: int) -> bool {
+    if not v4_mir_drop_plan_ready(mir_id) or stmt_id < 0 or stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) { give back false }
+    if v4_mir_stmt_kind(mir_id, body_id, stmt_id) != v4_mir_stmt_expr { give back false }
+    pilot cell = v4_mir_drop_rvalue_cell(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, stmt_id))
+    if cell < 0 { give back false }
+    pilot discard: word = array_get(v4_mir_drop_plan_table, cell + 2)
+    give back discard == "1"
 }
 
 -- Owned temporaries a loan observes. When no local owns the operand of a
