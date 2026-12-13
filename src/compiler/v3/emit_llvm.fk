@@ -2759,9 +2759,11 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
         -- A list binding pushed a plain value keeps its list alive for the
         -- whole push: no reference is taken or dropped around it.
         pilot plain = tc_push_is_plain(left, push_id)
+        -- Otherwise the value may call a task that rebinds the receiver:
+        -- hold the list first, as the C emitter and indexing do.
+        if not plain and not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
         pilot push_reg = llvm_emit_expr(push_id)
         if elem_ty == "n" { push_reg = llvm_coerce_num_bits(push_reg, push_id) }
-        if not plain and not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
         ir_call_void_2("@freak_v3_array_push", obj_reg, push_reg)
         llvm_v3_cleanup_temp(push_id, push_reg)
         if not plain { llvm_v3_release(obj_reg, recv_ty) }
