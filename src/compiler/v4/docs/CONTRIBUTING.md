@@ -8,7 +8,7 @@ fragments, hardcoded values) are in the root
 ## Before you start
 
 1. **Find the row.** Almost every V4 change answers a row in
-   [`RELEASE_CHECKLIST.md`](../RELEASE_CHECKLIST.md) (tiers 0 to 8, or the
+   [`RELEASE_CHECKLIST.md`](release/RELEASE_CHECKLIST.md) (tiers 0 to 8, or the
    A, B and Web lanes). Read the row: it names the scope, what stays
    refused, and the evidence it expects.
 2. **Read the doc that owns the topic** (see the map in the

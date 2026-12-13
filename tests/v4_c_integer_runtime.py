@@ -39,7 +39,7 @@ OWNED_SOURCE_NAMES = (
     "tests/v4_c_integer_runtime.py",
     "tests/v4_c_integer_runtime_vectors.json",
     "tests/test_v4_c_integer_runtime.py",
-    "src/compiler/v4/C_INTEGER_RUNTIME_CONTRACT.md",
+    "src/compiler/v4/docs/contracts/C_INTEGER_RUNTIME_CONTRACT.md",
 )
 GUARD_SOURCE_NAME = "src/compiler/v4/tools/check_v4.py"
 VECTOR_PATH = ROOT / "tests/v4_c_integer_runtime_vectors.json"

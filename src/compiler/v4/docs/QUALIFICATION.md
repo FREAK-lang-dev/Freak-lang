@@ -2,7 +2,7 @@
 
 What proves that V4 works, which command or CI lane runs each proof, and what
 a change has to pass before it lands. A row in
-[`RELEASE_CHECKLIST.md`](../RELEASE_CHECKLIST.md) is ticked only with
+[`RELEASE_CHECKLIST.md`](release/RELEASE_CHECKLIST.md) is ticked only with
 evidence from these gates.
 
 ## The gates
