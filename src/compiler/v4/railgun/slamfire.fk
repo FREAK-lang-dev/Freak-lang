@@ -710,6 +710,11 @@ task sf_instruction(i: int) -> void {
         }
         sf_load(sf_rax, a)
         if op == ro_uitofp { sf_zext(sf_rax, t0) }
+        if op == ro_sitofp and t0 == ri_i1 {
+            -- An i1 slot holds 0/1; as a signed value true is -1.
+            rg_x_reg(0, sf_rax, 8)
+            rg_x(mz_neg, 1)
+        }
         rg_x_reg(0, 0, 16)
         rg_x_reg(1, sf_rax, 8)
         if ty == ri_f32 { rg_x(mz_cvtsi2ss, 2) } else { rg_x(mz_cvtsi2sd, 2) }
@@ -918,7 +923,9 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
             sf_fail("stack slots aligned past 16 bytes are not supported yet")
             give back
         }
-        used = rg_round_up(used + rg_iget(ri_s_size, s), align)
+        -- Align the slot's distance from rbp (16-aligned), not just its
+        -- offset in the slot area: the SSA area above it is 8 * nv bytes.
+        used = rg_round_up(8 * nv + used + rg_iget(ri_s_size, s), align) - 8 * nv
         rg_ipush(sf_slot_off, used)
         s += 1
     }
