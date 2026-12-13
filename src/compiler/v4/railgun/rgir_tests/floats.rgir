@@ -1,0 +1,43 @@
+; Floats: f64 arithmetic, f32 round trip, compares, int conversions,
+; a variadic double.
+; expect-stdout: 6.25 6 1 0 -2.0 3
+module "floats"
+
+global @fmt: align 1, const = c"%.2f %ld %ld %ld %.1f %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @scale(f64 %x, f32 %y) -> f64 {
+
+entry(%x: f64, %y: f32):
+  %wide = fpext.f64 %y
+  %r = fmul %x, %wide
+  ret %r
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %a = const.f64 0x3FF8000000000000
+  %b = const.f64 0x4010000000000000
+  %c = const.f64 0x3FD0000000000000
+  %bs = fptrunc.f32 %b
+  %ab = call @scale(%a, %bs)
+  %r = fadd %ab, %c
+  %ri = fptosi.i64 %r
+  %gt = fcmp.ogt %r, %a
+  %g = zext.i64 %gt
+  %uno = fcmp.uno %r, %a
+  %u = zext.i64 %uno
+  %n = fneg %a
+  %nn = fsub %n, %b
+  %h = fadd %nn, %b
+  %neg = fsub %h, %c
+  %neg2 = fsub %neg, %c
+  %three = const.i32 3
+  %tf = sitofp.f32 %three
+  %ti = fptosi.i64 %tf
+  %f = global_addr @fmt
+  call @printf(%f, %r, %ri, %g, %u, %neg2, %ti)
+  %z = const.i32 0
+  ret %z
+}

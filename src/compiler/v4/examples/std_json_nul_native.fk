@@ -1,0 +1,17 @@
+-- std::json keeps NUL bytes inside strings (a bootstrap root script, since
+-- char_to_word is a bootstrap builtin): a ByteBuffer refuses NUL in to_word,
+-- so those runs are rebuilt scalar by scalar instead of read as "".
+use std::json
+
+task main() -> int {
+    pilot src = "[\"a" + char_to_word(0) + "bé\",\"c" + char_to_word(0) + "\\n\"]"
+    pilot root = json_parse(src)
+    say json_ok()
+    pilot first = json_get_str(json_arr_get(root, 0))
+    say first.byte_length()
+    say first == "a" + char_to_word(0) + "bé"
+    pilot second = json_get_str(json_arr_get(root, 1))
+    say second.byte_length()
+    say json_stringify(root).byte_length()
+    give back 0
+}

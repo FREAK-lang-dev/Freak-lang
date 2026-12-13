@@ -7,8 +7,9 @@ system assembler. All three must print the same thing; the best of N wall times
 is reported.
 
 Compile: RAILGUN (built by V4 at Clang -O0, and built by itself) on its own module,
-against Clang -O0 and -O2 on the same module. The system assembler's time on
-RAILGUN's output is listed apart: MUZZLE replaces it.
+against Clang -O0 and -O2 on the same module, as assembly text and as an object
+written by MUZZLE (-o). Clang's assembler time on RAILGUN's text is listed apart:
+the text route needs it, the MUZZLE route does not.
 
     python -B -u src/compiler/v4/railgun/railgun_bench.py [--runs 5]
 """
@@ -64,8 +65,9 @@ def main() -> int:
     if clang is None:
         parser.error("clang is required")
     triple = build_v4.host_target()
-    if triple != gate.SUPPORTED_TRIPLE or platform.machine() not in ("x86_64", "AMD64"):
-        print(f"railgun-bench: RAILGUN targets {gate.SUPPORTED_TRIPLE}; host is {triple}")
+    # The SLAMFIRE and CONDENSER rows lower System V code only so far.
+    if triple != gate.LINUX_TRIPLE or platform.machine() not in ("x86_64", "AMD64"):
+        print(f"railgun-bench: the bench runs on {gate.LINUX_TRIPLE}; host is {triple}")
         return 0
     inprocess.Mode.work = gate.WORK
     compiler = build_v4.bootstrap(clang)
@@ -95,6 +97,18 @@ def main() -> int:
     exes["RAILGUN"] = WORK / "bench-rg"
     if inprocess.link(clang, [WORK / "bench-rg.o", *runtime], exes["RAILGUN"]).returncode != 0:
         raise RuntimeError("RAILGUN build did not link")
+    checked([str(self_built), "--import", str(module_path), "-o", str(WORK / "bench-sf.o")], "SLAMFIRE")
+    exes["RAILGUN rgir + SLAMFIRE"] = WORK / "bench-sf"
+    if inprocess.link(clang, [WORK / "bench-sf.o", *runtime], exes["RAILGUN rgir + SLAMFIRE"]).returncode != 0:
+        raise RuntimeError("SLAMFIRE build did not link")
+    checked([str(self_built), "--import", str(module_path), "--condense", "-o", str(WORK / "bench-cd.o")], "CONDENSER")
+    exes["RAILGUN rgir + CONDENSER"] = WORK / "bench-cd"
+    if inprocess.link(clang, [WORK / "bench-cd.o", *runtime], exes["RAILGUN rgir + CONDENSER"]).returncode != 0:
+        raise RuntimeError("CONDENSER build did not link")
+    checked([str(self_built), "--import", str(module_path), "--condense", "--magneto", "-o", str(WORK / "bench-mg.o")], "MAGNETO")
+    exes["RAILGUN CONDENSER + MAGNETO"] = WORK / "bench-mg"
+    if inprocess.link(clang, [WORK / "bench-mg.o", *runtime], exes["RAILGUN CONDENSER + MAGNETO"]).returncode != 0:
+        raise RuntimeError("MAGNETO build did not link")
 
     print(f"railgun-bench runtime: {BENCH_SOURCE.name} (best of {args.runs})")
     expected = None
@@ -112,16 +126,22 @@ def main() -> int:
     rows = (
         ("RAILGUN (V4-built)", [str(railgun), str(own_module)]),
         ("RAILGUN (self-built)", [str(self_built), str(own_module)]),
+        ("RAILGUN -o (V4-built)", [str(railgun), str(own_module), "-o", str(WORK / "own-mz.o")]),
+        ("RAILGUN -o (self-built)", [str(self_built), str(own_module), "-o", str(WORK / "own-mz.o")]),
+        ("RAILGUN --import (rgir text)", [str(railgun), "--import", str(own_module)]),
+        ("RAILGUN --import -o", [str(railgun), "--import", str(own_module), "-o", str(WORK / "own-sf.o")]),
+        ("RAILGUN --import --condense -o", [str(railgun), "--import", str(own_module), "--condense", "-o", str(WORK / "own-cd.o")]),
+        ("RAILGUN ... --magneto -o", [str(railgun), "--import", str(own_module), "--condense", "--magneto", "-o", str(WORK / "own-mg.o")]),
         ("clang -O0 -c", [clang, "-w", "-O0", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own0.o")]),
         ("clang -O2 -c", [clang, "-w", "-O2", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own2.o")]),
     )
     for name, command in rows:
         ms, out = best_of(command, args.runs)
-        if name.startswith("RAILGUN"):
+        if name.startswith("RAILGUN") and "-o" not in command and "--import" not in command:
             asm.write_text(out, encoding="utf-8")
         print(f"  {name:<28} {ms:7.0f} ms")
     ms, _ = best_of([clang, "-c", "-x", "assembler", str(asm), "-o", str(WORK / "own-rg.o")], args.runs)
-    print(f"  {'system as on RAILGUN output':<28} {ms:7.0f} ms")
+    print(f"  {'clang as on RAILGUN text':<28} {ms:7.0f} ms")
     return 0
 
 

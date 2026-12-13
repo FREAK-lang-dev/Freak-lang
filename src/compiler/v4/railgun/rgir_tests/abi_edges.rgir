@@ -1,0 +1,46 @@
+; sitofp of i1 true is -1.0 (uitofp is 1.0), and a 16-aligned slot is
+; 16-aligned whatever the function's value count (even in @al_a, odd in
+; @al_b).
+; expect-stdout: -1 1 0 0
+module "abi_edges"
+declare sysv @printf(ptr, ...) -> i32
+global @fmt: align 1, const = c"%ld %ld %ld %ld\0A\00"
+
+fn sysv @al_a() -> i64 {
+  slot %s: size 16, align 16
+
+entry:
+  %p = stack_addr %s
+  %i = ptrtoint.i64 %p
+  %m = const.i64 15
+  %r = and %i, %m
+  ret %r
+}
+
+fn sysv @al_b(i64 %x) -> i64 {
+  slot %s: size 16, align 16
+
+entry(%x: i64):
+  %p = stack_addr %s
+  %i = ptrtoint.i64 %p
+  %m = const.i64 15
+  %r = and %i, %m
+  ret %r
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %t = const.i1 1
+  %sf = sitofp.f64 %t
+  %uf = uitofp.f64 %t
+  %si = fptosi.i64 %sf
+  %ui = fptosi.i64 %uf
+  %zero = const.i64 0
+  %a = call @al_a()
+  %b = call @al_b(%zero)
+  %p = global_addr @fmt
+  %r = call @printf(%p, %si, %ui, %a, %b)
+  %z = const.i32 0
+  ret %z
+}

@@ -14196,6 +14196,8 @@ task v4_mir_try_lower_word_named_intrinsic(mir_id: int, body_id: int, stream_id:
 task v4_mir_try_lower_word_instance_intrinsic(mir_id: int, body_id: int, stream_id: int, receiver: int, receiver_ty: word, method: word, open_token: int, close_token: int, span: word, text: word) -> int {
     pilot kind = v4_ty_word_intrinsic_member_kind(receiver_ty, method)
     if kind == "" and v4_mir_file_is_bootstrap(mir_id) { kind = v4_ty_bootstrap_intrinsic_member_kind(receiver_ty, method) }
+    -- Std modules keep V3.5's lenient word.to_num() in strict builds too.
+    if kind == "" and method == "to_num" and v4_module_offset_is_std(v4_span_start(span)) { kind = v4_ty_bootstrap_intrinsic_member_kind(receiver_ty, method) }
     if kind == "" { give back 0 - 1 }
     pilot args = v4_mir_lower_word_intrinsic_args(mir_id, body_id, stream_id, kind, receiver, open_token, close_token, span)
     give back v4_mir_add_word_intrinsic(mir_id, body_id, kind, args, text, span)
@@ -14328,11 +14330,11 @@ task v4_mir_add_list_intrinsic(mir_id: int, body_id: int, kind: word, args: word
 
 task v4_mir_try_lower_list_method(mir_id: int, body_id: int, stream_id: int, first: int, dot_token: int, receiver: int, receiver_ty: word, method: word, open_token: int, close_token: int, span: word, text: word) -> int {
     pilot list_ty = v4_mir_list_receiver_type(mir_id, receiver_ty)
-    if list_ty == "" or (method != "push" and method != "length" and method != "get" and method != "reserve") { give back 0 - 1 }
+    if list_ty == "" or (method != "push" and method != "length" and method != "get" and method != "reserve" and method != "pop") { give back 0 - 1 }
     pilot element_ty = v4_ty_list_element_type(list_ty)
     pilot actual = v4_mir_call_arg_count(stream_id, open_token, close_token)
     pilot wanted = 1
-    if method == "length" { wanted = 0 }
+    if method == "length" or method == "pop" { wanted = 0 }
     if actual != wanted {
         v4_mir_add_type_error(mir_id, span, "list method argument count mismatch", list_ty + "." + method + " expects " + word_from_int(wanted) + " arguments, got " + word_from_int(actual))
         v4_mir_lower_ignored_call_args(mir_id, body_id, stream_id, open_token, close_token)
@@ -14341,6 +14343,10 @@ task v4_mir_try_lower_list_method(mir_id: int, body_id: int, stream_id: int, fir
     if method == "length" {
         pilot loan = v4_mir_list_receiver_loan(mir_id, body_id, receiver, false, method, span)
         give back v4_mir_add_list_intrinsic(mir_id, body_id, "length", v4_mir_call_args_payload_append("", loan), text, span, v4_ty_int)
+    }
+    if method == "pop" {
+        pilot loan = v4_mir_list_receiver_loan(mir_id, body_id, receiver, true, method, span)
+        give back v4_mir_add_list_intrinsic(mir_id, body_id, "pop", v4_mir_call_args_payload_append("", loan), text, span, element_ty)
     }
     pilot arg_start = v4_mir_skip_trivia(stream_id, open_token + 1)
     pilot arg_end = v4_mir_call_arg_end(stream_id, arg_start, close_token)

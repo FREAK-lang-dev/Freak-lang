@@ -15,8 +15,9 @@ but not as wasm, or that behaves differently, fails the lane.
 Needs clang 18+ with wasm-ld (lld) and Node 20+. FREAK_WASM_LANE_SHOW=1
 also prints each passing program's stdout. --in-process compiles every
 wasm module with the LLVM bridge (the pinned LLVM, in process) instead of
-Clang; linking stays wasm-ld. The Clang route stays the default until this
-one has the same results.
+Clang, and links it with LLD's wasm driver in process (the bridge's link
+driver, B3) where that is built (Linux and macOS), else with wasm-ld. The
+Clang route stays the default.
 """
 from __future__ import annotations
 
@@ -64,6 +65,12 @@ WASM_FENCED = {
     # runtime does not link.
     "std_algorithm_native": "undefined symbol: freak_v4_word_builder_",
     "std_string_native": "undefined symbol: freak_v4_word_builder_",
+    # std::json builds with word_builder:: and ByteBuffer from that file too.
+    "std_json_native": "undefined symbol: freak_v4_byte_buffer_",
+    "std_json_scale_native": "undefined symbol: freak_v4_byte_buffer_",
+    "std_json_nul_native": "undefined symbol: freak_v4_byte_buffer_",
+    # std::http splits responses with ByteBuffer and needs the TCP layer.
+    "std_http_native": "undefined symbol: freak_v4_byte_buffer_",
     # V3.5's ByteBuffer table, OS random source and crypto bridges live in
     # freak_runtime.c too (the Web lane's W4 host split brings random).
     "std_bytes_native": "undefined symbol: freak_v4_byte_buffer_",
@@ -456,7 +463,8 @@ def node_command() -> list[str]:
     return [node, "--no-warnings", str(RUNNER)]
 
 
-def build_case(compiler: Path, clang: str, source: Path, work: Path, driver: Path | None = None) -> dict:
+def build_case(compiler: Path, clang: str, source: Path, work: Path, driver: Path | None = None,
+               linker: Path | None = None) -> dict:
     case = {"name": source.stem}
     root_mode = GENERATED_SOURCES.get(source.stem, "strict")
     native_bin = work / (source.stem + (".exe" if sys.platform == "win32" else ".native"))
@@ -479,7 +487,8 @@ def build_case(compiler: Path, clang: str, source: Path, work: Path, driver: Pat
     try:
         wasm_ll = work / (source.stem + ".wasm.ll")
         wasm_ll.write_text(build_v4.emit_module(compiler, source, WASM, root_mode=root_mode), encoding="utf-8")
-        wasm_target.link(clang, wasm_ll, work / (source.stem + ".wasm"), check_v4.RUNTIME_BUILD_ROOT / "wasm_runtime", driver)
+        wasm_target.link(clang, wasm_ll, work / (source.stem + ".wasm"), check_v4.RUNTIME_BUILD_ROOT / "wasm_runtime", driver,
+                         linker)
     except RuntimeError as exc:
         reason = WASM_FENCED.get(source.stem)
         if reason and reason in str(exc):
@@ -561,7 +570,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("examples", nargs="*", help="example or generated program stems to run (default: all)")
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 2))
     parser.add_argument("--in-process", action="store_true",
-                        help="compile the wasm modules with the LLVM bridge instead of Clang (B2)")
+                        help="compile the wasm modules with the LLVM bridge instead of Clang (B2) "
+                             "and link them with LLD in process where it is built (B3)")
     args = parser.parse_args(argv)
     clang = shutil.which("clang")
     if clang is None:
@@ -574,7 +584,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"V4 wasm lane: {wasm_target._clang_identity(clang)}; node {probe.stdout.decode().strip()}")
     build_v4.require_supported_clang(clang)
     compiler = build_v4.bootstrap(clang, 0)
-    driver = None
+    driver = linker = None
     if args.in_process:
         import build_llvm_bridge  # noqa: E402 - only this route needs the pinned LLVM
 
@@ -582,6 +592,17 @@ def main(argv: list[str] | None = None) -> int:
             clang, build_llvm_bridge.resolve_root(None),
             check_v4.RUNTIME_BUILD_ROOT / ("freak_lb_text_driver" + (".exe" if sys.platform == "win32" else "")))
         print(f"V4 wasm lane: modules compiled in process by {driver.name}")
+        try:
+            build_llvm_bridge.lld_host()
+        except RuntimeError as exc:
+            # LLD in process is not built on every host yet (B3): link with
+            # the system's wasm-ld there and say so. On a host where it is
+            # built, a failed build of the link driver fails the run.
+            print(f"V4 wasm lane: linked by the system's wasm-ld ({exc})")
+        else:
+            linker = build_llvm_bridge.build_link_driver(
+                clang, build_llvm_bridge.resolve_root(None), check_v4.RUNTIME_BUILD_ROOT / "freak_lb_link_driver")
+            print(f"V4 wasm lane: linked in process by {linker.name} (LLD's wasm driver)")
 
     sources = sorted((V4_ROOT / "examples").glob("*.fk"))
     if args.examples:
@@ -601,7 +622,7 @@ def main(argv: list[str] | None = None) -> int:
             generated.write_text(text, encoding="utf-8")
             sources.append(generated)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            built = list(pool.map(lambda source: build_case(compiler, clang, source, work, driver), sources))
+            built = list(pool.map(lambda source: build_case(compiler, clang, source, work, driver, linker), sources))
             results = list(pool.map(lambda case: compare(case, node, fixture), built))
             if not args.examples or "wasm_pal_probe" in args.examples:
                 results.append(probe_case(clang, node, objects, work, fixture))

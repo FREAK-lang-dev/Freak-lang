@@ -20023,6 +20023,7 @@ def check_v4_native_shapes() -> None:
     check_v4_native_module_scopes()
     check_v4_native_packages()
     check_v4_native_std()
+    check_v4_native_std_http()
 
 
 # V3 parity blockers in native lowering (tier 3, "V3 parity blockers" rows).
@@ -20049,6 +20050,18 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # Interpolation holes alone: a tab before `(` still reads as a call, and
     # a `{value: ...}` body is text, the same split MIR lowers.
     ("std_prelude_holes", "std_prelude_holes.fk", "hex ff\n{value: std_abs(1)} stays text\n", 0, "bootstrap"),
+    # word.to_upper() (std::http's request line): Unicode 17 default full
+    # uppercase, the counterpart of to_lower. ASCII lines match V3.5; the
+    # rest is checked against the UCD oracle in tests/v4_unicode_runtime.py.
+    ("word_uppercase", "word_uppercase.fk",
+     "a\0b\nA\0B\nA\0B\nSTRASSE \u0399\u0308\u0301 FFI \u02bcN \u01c4\n\u03a3\u03a3 \u03a9 \u4e2d\U0001f642 ALREADY UPPER\nGET /\n2\n",
+     0, "strict"),
+    # List.pop() (std::json's parse stacks): moves the last element out of
+    # ints, words, shapes and nested lists through a lend mut loan.
+    ("list_pop", "list_pop_native.fk", "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n109\n22\n", 0, "strict"),
+    # std::json string runs holding NUL keep their bytes (output matches
+    # V3.5's C and LLVM routes on the same source).
+    ("std_json_nul", "std_json_nul_native.fk", "true\n5\ntrue\n3\n26\n", 0, "bootstrap"),
 )
 
 # Route constants used to be refused in codegen; a read now lowers the
@@ -21532,6 +21545,40 @@ NATIVE_STD_PROGRAMS = (
         'shadowed 7\n'
     ), 0),
     # V3.5's TCP calls over loopback: managed handles and the bare legacy calls.
+    # std::json from std/ in a strict file: its root pools parse as
+    # bootstrap mode, its parse stacks pop, raw UTF-8 is read by bytes.
+    ("std_json_native.fk", ("json.fk",), (
+        'true\n'
+        'o 5\n'
+        'Takeru\n'
+        '2.5\n'
+        '13\n'
+        '4 -2 true true\n'
+        'café 🙂 "q"\n'
+        'true false tags\n'
+        '{"name":"Takeru","rank":2.5,"wins":12,"tags":[1,-2,true,null],"note":"café 🙂 \\"q\\""}\n'
+        '{\n'
+        '  "squad": "A-01",\n'
+        '  "list": [\n'
+        '    7,\n'
+        '    0.25,\n'
+        '    false\n'
+        '  ]\n'
+        '}\n'
+        '[[1,[2,[3]]],{"a":{"b":[]}}]\n'
+        'false 12\n'
+        "expected ']' got '}'\n"
+        '["日本 é","aqb\\"",1.5e3,"ü"] 4\n'
+        '9\n'
+        "unexpected 'ü'\n"
+        "unexpected 't'\n"
+    ), 0),
+    # std::json on 15,001 literals: a strict parse stays linear (two
+    # second bound; a per-byte clone of the source took about 6.6 s).
+    ("std_json_scale_native.fk", ("json.fk",), (
+        '15001\n'
+        'true\n'
+    ), 0),
     ("std_tcp_native.fk", (), (
         'listen status 0\n'
         'port chosen yes\n'
@@ -21552,6 +21599,10 @@ NATIVE_STD_PROGRAMS = (
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
+    # Std modules keep V3.5's root scope (bible 1.14/17.4 std exception);
+    # the user's own strict file next to them does not.
+    ("tier4_std_user_root_pilot_strict", "use std::json\n\npilot mut hits = 0\n\ntask main() -> int {\n    pilot doc = json_parse(\"[1]\")\n    hits += doc\n    give back 0\n}\n",
+     "root pilot needs bootstrap mode|strict root scope allows declarations and fixed pilot constants only"),
     ("tier4_std_word_order_mixed", "task main() -> int {\n    if \"a\" < 1 { say \"x\" }\n    give back 0\n}\n",
      "invalid binary operation|Lt between word and int"),
     ("tier4_std_word_trim_arguments", "task main() -> int {\n    say \" a \".trim(1)\n    give back 0\n}\n",
@@ -21642,6 +21693,87 @@ def check_v4_native_std() -> None:
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
             raise RuntimeError(f"V4 std case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
     print(f"V4 native std: programs={len(NATIVE_STD_PROGRAMS)} run=exact rejections={len(NATIVE_STD_REJECTED)}")
+
+
+# std::http through V4 against tests/v3_std_library.py's loopback server.
+# The strict example's stdout was recorded from a V3.5 0.16.0 LLVM build of
+# the same source (port read without V4's result types), never from V4.
+NATIVE_STD_HTTP_EXPECTED = (
+    "chunked 200 [hello, world]\n"
+    "x-test [yes]\n"
+    "utf8 200 [\u65e5\u672c \u00e9]\n"
+    "crlf 202 [line1\r\n\r\nline2]\n"
+    "post 201 [ok]\n"
+    "options 201 [ok]\n"
+    "many 200 160000\n"
+    "many nul 120000 0 0\n"
+    "cut 195 169\n"
+    "big 300000\n"
+)
+# Request bytes the server must see from the strict example, in order.
+NATIVE_STD_HTTP_COMMON = b"Host: 127.0.0.1\r\nConnection: close\r\nUser-Agent: FREAK/0.8\r\n"
+NATIVE_STD_HTTP_REQUESTS = (
+    b"GET /chunked HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /chunked-utf8 HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /crlfbody HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"POST /post HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"Content-Type: text/plain\r\nContent-Length: 6\r\n\r\n" + "\u65e5\u672c".encode(),
+    b"OPTIONS /opt HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /chunked-many HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /chunked-many-nul HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /chunked-cut HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+    b"GET /big HTTP/1.1\r\n" + NATIVE_STD_HTTP_COMMON + b"\r\n",
+)
+# tests/v35_std_http_client.fk's own check counts (offline, then online),
+# the same numbers tests/v3_std_library.py expects from V3.5.
+NATIVE_STD_HTTP_FIXTURE_CHECKS = (10, 18)
+
+
+def check_v4_native_std_http() -> None:
+    """std::http through V4: a strict example and V3.5's own client fixture, both against a loopback server."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import v3_std_library  # noqa: E402  (the shared loopback server)
+    native = ".exe" if sys.platform == "win32" else ".native"
+    example = RUNTIME_BUILD_ROOT / ("tier4_std_http_native" + native)
+    fixture_source = RUNTIME_BUILD_ROOT / "tier4_std_http_fixture.fk"
+    # V3.5's CLI joins std::http for LLVM builds without a use line.
+    fixture_source.write_text("use std::http\n" + (ROOT / "tests" / "v35_std_http_client.fk").read_text(encoding="utf-8"), encoding="utf-8")
+    fixture = RUNTIME_BUILD_ROOT / ("tier4_std_http_fixture" + native)
+    for source, output, extra in ((V4_ROOT / "examples" / "std_http_native.fk", example, []),
+                                  (fixture_source, fixture, ["--bootstrap-root"])):
+        output.unlink(missing_ok=True)
+        built = run_with_heartbeat([sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output), *extra],
+                                   label=f"V4 build command: {source.name}", timeout_seconds=180, memory_limit_mb=512)
+        if built.returncode != 0 or not output.exists():
+            raise RuntimeError(f"V4 rejected the std::http program {source.name}:\n{built.stdout}{built.stderr}")
+    offline = run_with_heartbeat([str(fixture)], label="V4 std::http fixture offline", timeout_seconds=30, memory_limit_mb=128)
+    summary = f"std http checks {NATIVE_STD_HTTP_FIXTURE_CHECKS[0]} failed 0"
+    if offline.returncode != 0 or summary not in offline.stdout:
+        raise RuntimeError(f"V4 std::http fixture failed offline: exit={offline.returncode} stdout={offline.stdout[-2000:]!r}")
+    server = v3_std_library.LoopbackServer()
+    try:
+        ran = subprocess.run([str(example), str(server.port)], capture_output=True, timeout=60)
+    finally:
+        server.close()
+    stdout = ran.stdout.decode("utf-8", errors="replace")
+    expected = NATIVE_STD_HTTP_EXPECTED
+    if sys.platform == "win32":
+        # Windows stdout is text mode: every LF prints as CRLF, so a body's
+        # own CRLF arrives as CR CR LF. Translate the expectation, not the
+        # output, so the body's carriage returns stay checked.
+        expected = expected.replace("\n", "\r\n")
+    if server.errors or ran.returncode != 0 or stdout != expected:
+        raise RuntimeError(f"V4 std::http example: exit={ran.returncode} stdout={stdout!r} server errors={server.errors}")
+    if tuple(server.requests) != NATIVE_STD_HTTP_REQUESTS:
+        raise RuntimeError(f"V4 std::http example sent other request bytes: {server.requests!r}")
+    server = v3_std_library.LoopbackServer()
+    try:
+        online = subprocess.run([str(fixture), str(server.port)], capture_output=True, timeout=120)
+    finally:
+        server.close()
+    summary = f"std http checks {NATIVE_STD_HTTP_FIXTURE_CHECKS[1]} failed 0".encode()
+    if server.errors or online.returncode != 0 or summary not in online.stdout:
+        raise RuntimeError(f"V4 std::http fixture failed online: exit={online.returncode} stdout={online.stdout[-2000:]!r} server errors={server.errors}")
+    print(f"V4 native std::http: example=exact requests={len(NATIVE_STD_HTTP_REQUESTS)} fixture={sum(NATIVE_STD_HTTP_FIXTURE_CHECKS)} checks")
 
 
 def check_v4_native_dyn() -> None:

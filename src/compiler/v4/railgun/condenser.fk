@@ -1,0 +1,1884 @@
+-- ===================================================================
+-- CONDENSER: BLAKE3 and alpha-normalized function hashing
+-- (Master Bible v4, doc 02 section 4)
+-- ===================================================================
+-- cd_hash_function() streams the current rgir function (the arenas in
+-- rgir.fk, after ri_verify) into BLAKE3 in canonical form and gives
+-- back its 128-bit digest as 32 lowercase hex digits. Two functions
+-- that differ only in value names, block names, block text order,
+-- unreachable blocks or unused stack slots hash the same; any change
+-- to what the function computes changes the digest.
+--
+-- The stream, all integers little-endian:
+--   "rgir-hash v1" tag,
+--   header: conv, ret type, param count, param types, variadic flag;
+--   per reachable block in RPO: marker 0xB10C, param count, param types
+--     (the params get the next canonical value numbers);
+--   per live instruction: opcode, flags, result type, then its operands
+--     (canonical value numbers, constants as raw u64 bits, stack slots
+--     by first-reference number plus (size, align) on first use, symbol
+--     names as length + bytes plus the callee signature, edges as the
+--     target's RPO number + argument values, true edge first),
+--     then the canonical number of its result if it has one.
+--
+-- BLAKE3 itself is the reference streaming algorithm (chunks of 1024
+-- bytes, 64-byte blocks, 7 rounds, a stack of chaining values merged by
+-- the trailing zeros of the chunk count), checked against the official
+-- test vectors by railgun_gate.py through `railgun --blake3 <len>...`.
+
+-- ---- BLAKE3 ----
+pilot cd_mask = 4294967295
+pilot cd_iv: [int; 8] = [0; 8]
+pilot cd_perm: [int; 16] = [0; 16]
+pilot cd_ready = false
+-- compress() inputs and output
+pilot cd_st: [int; 16] = [0; 16]
+pilot cd_m: [int; 16] = [0; 16]
+pilot cd_pm: [int; 16] = [0; 16]
+pilot cd_in_cv: [int; 8] = [0; 8]
+-- chunk state
+pilot cd_cv: [int; 8] = [0; 8]
+pilot cd_blk: [int; 64] = [0; 64]
+pilot cd_blk_len = 0
+pilot cd_blocks = 0
+pilot cd_chunk = 0
+-- the chaining value stack (54 levels cover 2^64 bytes)
+pilot cd_stack: [int; 432] = [0; 432]
+pilot cd_stack_len = 0
+-- a pending output node
+pilot cd_o_cv: [int; 8] = [0; 8]
+pilot cd_o_m: [int; 16] = [0; 16]
+pilot cd_o_counter = 0
+pilot cd_o_len = 0
+pilot cd_o_flags = 0
+-- a scratch chaining value
+pilot cd_t_cv: [int; 8] = [0; 8]
+pilot cd_bytes_in = 0
+
+task cd_init() -> void {
+    if cd_ready { give back }
+    cd_iv[0] = 1779033703
+    cd_iv[1] = 3144134277
+    cd_iv[2] = 1013904242
+    cd_iv[3] = 2773480762
+    cd_iv[4] = 1359893119
+    cd_iv[5] = 2600822924
+    cd_iv[6] = 528734635
+    cd_iv[7] = 1541459225
+    pilot perm = "2 6 3 10 7 0 4 13 1 11 12 5 9 14 15 8"
+    pilot k = 0
+    repeat until k >= 16 {
+        cd_perm[k] = word_to_int(ri_nth(perm, k))
+        k += 1
+    }
+    cd_ready = true
+}
+
+task cd_rotr(x: int, n: int) -> int {
+    give back ((x >> n) | (x << (32 - n))) & cd_mask
+}
+
+task cd_g(a: int, b: int, c: int, d: int, mx: int, my: int) -> void {
+    cd_st[a] = (cd_st[a] + cd_st[b] + mx) & cd_mask
+    cd_st[d] = cd_rotr(cd_st[d] ^ cd_st[a], 16)
+    cd_st[c] = (cd_st[c] + cd_st[d]) & cd_mask
+    cd_st[b] = cd_rotr(cd_st[b] ^ cd_st[c], 12)
+    cd_st[a] = (cd_st[a] + cd_st[b] + my) & cd_mask
+    cd_st[d] = cd_rotr(cd_st[d] ^ cd_st[a], 8)
+    cd_st[c] = (cd_st[c] + cd_st[d]) & cd_mask
+    cd_st[b] = cd_rotr(cd_st[b] ^ cd_st[c], 7)
+}
+
+-- Compress cd_in_cv with the block cd_m; the 16 output words land in
+-- cd_st. cd_m is permuted in place.
+task cd_compress(counter: int, block_len: int, flags: int) -> void {
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_st[k] = cd_in_cv[k]
+        k += 1
+    }
+    cd_st[8] = cd_iv[0]
+    cd_st[9] = cd_iv[1]
+    cd_st[10] = cd_iv[2]
+    cd_st[11] = cd_iv[3]
+    cd_st[12] = counter & cd_mask
+    cd_st[13] = (counter >> 32) & cd_mask
+    cd_st[14] = block_len
+    cd_st[15] = flags
+    pilot r = 0
+    repeat until r >= 7 {
+        cd_g(0, 4, 8, 12, cd_m[0], cd_m[1])
+        cd_g(1, 5, 9, 13, cd_m[2], cd_m[3])
+        cd_g(2, 6, 10, 14, cd_m[4], cd_m[5])
+        cd_g(3, 7, 11, 15, cd_m[6], cd_m[7])
+        cd_g(0, 5, 10, 15, cd_m[8], cd_m[9])
+        cd_g(1, 6, 11, 12, cd_m[10], cd_m[11])
+        cd_g(2, 7, 8, 13, cd_m[12], cd_m[13])
+        cd_g(3, 4, 9, 14, cd_m[14], cd_m[15])
+        k = 0
+        repeat until k >= 16 {
+            cd_pm[k] = cd_m[cd_perm[k]]
+            k += 1
+        }
+        k = 0
+        repeat until k >= 16 {
+            cd_m[k] = cd_pm[k]
+            k += 1
+        }
+        r += 1
+    }
+    k = 0
+    repeat until k >= 8 {
+        cd_st[k] = cd_st[k] ^ cd_st[k + 8]
+        cd_st[k + 8] = cd_st[k + 8] ^ cd_in_cv[k]
+        k += 1
+    }
+}
+
+task cd_block_words() -> void {
+    pilot k = 0
+    repeat until k >= 16 {
+        pilot b = k * 4
+        cd_m[k] = cd_blk[b] | (cd_blk[b + 1] << 8) | (cd_blk[b + 2] << 16) | (cd_blk[b + 3] << 24)
+        k += 1
+    }
+}
+
+task cd_chunk_reset(counter: int) -> void {
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_cv[k] = cd_iv[k]
+        k += 1
+    }
+    k = 0
+    repeat until k >= 64 {
+        cd_blk[k] = 0
+        k += 1
+    }
+    cd_blk_len = 0
+    cd_blocks = 0
+    cd_chunk = counter
+}
+
+task cd_start_flag() -> int {
+    if cd_blocks == 0 { give back 1 }
+    give back 0
+}
+
+-- The chunk's pending output node (CHUNK_END over the last block).
+task cd_chunk_output() -> void {
+    cd_block_words()
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_o_cv[k] = cd_cv[k]
+        k += 1
+    }
+    k = 0
+    repeat until k >= 16 {
+        cd_o_m[k] = cd_m[k]
+        k += 1
+    }
+    cd_o_counter = cd_chunk
+    cd_o_len = cd_blk_len
+    cd_o_flags = cd_start_flag() | 2
+}
+
+-- Chaining value of the pending output node, into cd_t_cv.
+task cd_output_cv() -> void {
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_in_cv[k] = cd_o_cv[k]
+        k += 1
+    }
+    k = 0
+    repeat until k >= 16 {
+        cd_m[k] = cd_o_m[k]
+        k += 1
+    }
+    cd_compress(cd_o_counter, cd_o_len, cd_o_flags)
+    k = 0
+    repeat until k >= 8 {
+        cd_t_cv[k] = cd_st[k]
+        k += 1
+    }
+}
+
+-- Make the parent of stack entry `left` and cd_t_cv the pending output.
+task cd_parent_output(left: int) -> void {
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_o_m[k] = cd_stack[left * 8 + k]
+        cd_o_m[k + 8] = cd_t_cv[k]
+        cd_o_cv[k] = cd_iv[k]
+        k += 1
+    }
+    cd_o_counter = 0
+    cd_o_len = 64
+    cd_o_flags = 4
+}
+
+task cd_push_cv(total: int) -> void {
+    pilot t = total
+    repeat until (t & 1) != 0 {
+        cd_stack_len -= 1
+        cd_parent_output(cd_stack_len)
+        cd_output_cv()
+        t = t >> 1
+    }
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_stack[cd_stack_len * 8 + k] = cd_t_cv[k]
+        k += 1
+    }
+    cd_stack_len += 1
+}
+
+task cd_begin() -> void {
+    cd_init()
+    cd_chunk_reset(0)
+    cd_stack_len = 0
+    cd_bytes_in = 0
+}
+
+task cd_byte(v: int) -> void {
+    if cd_blk_len == 64 {
+        pilot chunk_full = cd_blocks == 15
+        if chunk_full {
+            cd_chunk_output()
+            cd_output_cv()
+            pilot total = cd_chunk + 1
+            cd_push_cv(total)
+            cd_chunk_reset(total)
+        } else {
+            cd_block_words()
+            pilot k = 0
+            repeat until k >= 8 {
+                cd_in_cv[k] = cd_cv[k]
+                k += 1
+            }
+            cd_compress(cd_chunk, 64, cd_start_flag())
+            k = 0
+            repeat until k >= 8 {
+                cd_cv[k] = cd_st[k]
+                k += 1
+            }
+            cd_blocks += 1
+            k = 0
+            repeat until k >= 64 {
+                cd_blk[k] = 0
+                k += 1
+            }
+            cd_blk_len = 0
+        }
+    }
+    cd_blk[cd_blk_len] = v & 255
+    cd_blk_len += 1
+    cd_bytes_in += 1
+}
+
+task cd_u32(v: int) -> void {
+    cd_byte(v)
+    cd_byte(v >> 8)
+    cd_byte(v >> 16)
+    cd_byte(v >> 24)
+}
+
+task cd_u64(v: int) -> void {
+    cd_u32(v & cd_mask)
+    cd_u32((v >> 32) & cd_mask)
+}
+
+task cd_text(text: word) -> void {
+    pilot n = text.byte_length()
+    cd_u32(n)
+    pilot k = 0
+    repeat until k >= n {
+        cd_byte(text.byte_at(k))
+        k += 1
+    }
+}
+
+task cd_hex_byte(v: int) -> word {
+    pilot digits = "0123456789abcdef"
+    give back digits.slice(v / 16, v / 16 + 1) + digits.slice(v % 16, v % 16 + 1)
+}
+
+-- Finish the stream; the first `count` output bytes as hex.
+task cd_finish(count: int) -> word {
+    cd_chunk_output()
+    pilot left = cd_stack_len
+    repeat until left <= 0 {
+        left -= 1
+        cd_output_cv()
+        cd_parent_output(left)
+    }
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_in_cv[k] = cd_o_cv[k]
+        k += 1
+    }
+    k = 0
+    repeat until k >= 16 {
+        cd_m[k] = cd_o_m[k]
+        k += 1
+    }
+    cd_compress(0, cd_o_len, cd_o_flags | 8)
+    pilot out = ""
+    k = 0
+    repeat until k >= count {
+        pilot w = cd_st[k / 4]
+        out = out + cd_hex_byte((w >> (8 * (k % 4))) & 255)
+        k += 1
+    }
+    give back out
+}
+
+-- ---- canonical function stream ----
+pilot cd_canon_v = 0
+pilot cd_canon_s = 0
+pilot cd_next_v = 0
+pilot cd_next_s = 0
+
+task cd_value(v: int) -> void {
+    pilot c = rg_iget(cd_canon_v, v)
+    if v < 0 or c < 0 {
+        rg_fail("CONDENSER hash: value " + ri_vname(v) + " is used before its definition in RPO")
+        give back
+    }
+    cd_u32(c)
+}
+
+task cd_define(v: int) -> void {
+    rg_iset(cd_canon_v, v, cd_next_v)
+    cd_next_v += 1
+}
+
+task cd_values(start: int, count: int) -> void {
+    cd_u32(count)
+    pilot k = 0
+    repeat until k >= count {
+        cd_value(rg_iget(ri_vpool, start + k))
+        k += 1
+    }
+}
+
+task cd_sig(f: int) -> void {
+    cd_u32(rg_iget(ri_fn_conv, f))
+    cd_u32(rg_iget(ri_fn_ret, f))
+    pilot params = rg_iget(ri_fn_params, f)
+    cd_u32(rg_ilen(params))
+    pilot k = 0
+    repeat until k >= rg_ilen(params) {
+        cd_u32(rg_iget(params, k))
+        k += 1
+    }
+    cd_u32(rg_iget(ri_fn_var, f))
+}
+
+task cd_function_ref(f: int) -> void {
+    cd_text(rg_wget(ri_fn_name, f))
+    cd_sig(f)
+}
+
+task cd_edge(e: int) -> void {
+    cd_u32(rg_iget(ri_rpo_num, rg_iget(ri_br_target, e)))
+    cd_values(rg_iget(ri_br_start, e), rg_iget(ri_br_len, e))
+}
+
+task cd_slot(s: int) -> void {
+    pilot c = rg_iget(cd_canon_s, s)
+    if c < 0 {
+        c = cd_next_s
+        cd_next_s += 1
+        rg_iset(cd_canon_s, s, c)
+        cd_u32(c)
+        cd_u64(rg_iget(ri_s_size, s))
+        cd_u32(rg_iget(ri_s_align, s))
+    } else {
+        cd_u32(c)
+    }
+}
+
+task cd_inst(i: int) -> void {
+    pilot op = rg_iget(ri_i_op, i)
+    pilot a0 = rg_iget(ri_i_a0, i)
+    pilot a1 = rg_iget(ri_i_a1, i)
+    pilot aux = rg_iget(ri_i_aux, i)
+    cd_u32(op)
+    cd_u32(rg_iget(ri_i_flags, i))
+    cd_u32(rg_iget(ri_i_ty, i))
+    if op == ro_consti or op == ro_constf {
+        cd_u64(rg_iget(ri_cpool, aux))
+    } else if op == ro_gaddr {
+        cd_text(rg_wget(ri_gl_name, aux))
+    } else if op == ro_faddr {
+        cd_function_ref(aux)
+    } else if op == ro_copy or op == ro_fneg or ri_is_cast(op) {
+        cd_value(a0)
+    } else if ri_is_binary(op) or op == ro_ptradd or op == ro_icmp or op == ro_fcmp {
+        cd_value(a0)
+        cd_value(a1)
+    } else if op == ro_stackaddr {
+        cd_slot(aux)
+    } else if op == ro_load {
+        cd_value(a0)
+        cd_u32(aux)
+    } else if op == ro_store {
+        cd_value(a0)
+        cd_value(a1)
+        cd_u32(aux)
+    } else if op == ro_call {
+        cd_function_ref(rg_iget(ri_call_callee, aux))
+        cd_values(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux))
+    } else if op == ro_callind {
+        cd_value(a0)
+        cd_values(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux))
+    } else if op == ro_br {
+        cd_edge(aux)
+    } else if op == ro_condbr {
+        cd_value(a0)
+        cd_edge(aux)
+        cd_edge(aux + 1)
+    } else if op == ro_ret {
+        if a0 < 0 { cd_u32(0) } else {
+            cd_u32(1)
+            cd_value(a0)
+        }
+    } else if op == ro_trap {
+        cd_u32(aux)
+    } else if op != ro_null {
+        rg_fail("CONDENSER hash: no canonical form for opcode " + word_from_int(op))
+    }
+    pilot res = rg_iget(ri_i_res, i)
+    if res >= 0 { cd_define(res) }
+}
+
+-- Canonical BLAKE3-128 of the current function (call after ri_verify,
+-- which leaves ri_rpo / ri_rpo_num for it).
+task cd_hash_function() -> word {
+    cd_begin()
+    cd_canon_v = rg_inew()
+    cd_canon_s = rg_inew()
+    pilot k = 0
+    repeat until k >= ri_value_count() {
+        rg_ipush(cd_canon_v, 0 - 1)
+        k += 1
+    }
+    k = 0
+    repeat until k >= rg_ilen(ri_s_size) {
+        rg_ipush(cd_canon_s, 0 - 1)
+        k += 1
+    }
+    cd_next_v = 0
+    cd_next_s = 0
+    cd_text("rgir-hash v1")
+    cd_sig(ri_fn)
+    pilot r = 0
+    repeat until r >= rg_ilen(ri_rpo) or rg_failed {
+        pilot b = rg_iget(ri_rpo, r)
+        cd_u32(45324)
+        pilot start = rg_iget(ri_b_pstart, b)
+        pilot plen = rg_iget(ri_b_plen, b)
+        cd_u32(plen)
+        k = 0
+        repeat until k >= plen {
+            pilot v = rg_iget(ri_vpool, start + k)
+            cd_u32(rg_iget(ri_v_ty, v))
+            cd_define(v)
+            k += 1
+        }
+        pilot i = rg_iget(ri_b_first, b)
+        repeat until i < 0 or rg_failed {
+            cd_inst(i)
+            i = rg_iget(ri_i_next, i)
+        }
+        r += 1
+    }
+    rg_irelease(cd_canon_v)
+    rg_irelease(cd_canon_s)
+    give back cd_finish(16)
+}
+
+-- railgun --blake3 <len> [<len>...]: BLAKE3-256 of the official test
+-- vector input (byte i is i % 251) for each length, one "len hex" line.
+task cd_blake3_main() -> int {
+    pilot a = 2
+    repeat until process::arg(a) == "" {
+        pilot n = word_to_int(process::arg(a))
+        cd_begin()
+        pilot k = 0
+        repeat until k >= n {
+            cd_byte(k % 251)
+            k += 1
+        }
+        say process::arg(a) + " " + cd_finish(32)
+        a += 1
+    }
+    give back 0
+}
+
+-- ===================================================================
+-- CONDENSER's linear passes (bible doc 02 section 6)
+-- ===================================================================
+-- cd_condense() rewrites the current, verified function in its arenas:
+--
+--   copies     every `copy` is elided through the resolve table
+--              (union-find with path compression);
+--   fold       one forward RPO pass folds integer arithmetic, shifts,
+--              icmp and int casts on constants, applies the local
+--              identities (x+0, x-x, x*1, x*0, x*2^k -> shl, udiv/urem by
+--              2^k -> lshr/and, x&0, x&-1, x|0, x^x, x^0) and turns a
+--              cond_br on a constant into a br;
+--   params     a block parameter whose every incoming argument is one
+--              value (or the parameter itself) becomes that value;
+--   merge      a block reached by a single edge, from a br, is spliced
+--              onto its predecessor;
+--   dce        backward liveness from effectful roots (store, calls,
+--              ret, trap, branches) drops dead instructions and dead
+--              block parameters together with their edge arguments;
+--   layout     unreachable blocks go; loop bodies sit contiguously right
+--              after their header (loop nesting from the back edges of
+--              the dominator tree), exits after the loop.
+--
+-- Each pass is one sweep over the function (the loop-nest walk climbs
+-- the nest, so it is linear for a bounded depth); none iterates to a
+-- fixpoint. Integer folds that would overflow FREAK's own i64
+-- arithmetic, divide by zero, or shift by the width or more are left
+-- for run time, so the result never differs from the unfolded program.
+-- Float folding is a later step. The function is verified again
+-- afterwards: an invalid result is a CONDENSER bug and fails loudly.
+
+pilot cd_on = false
+pilot cd_res = 0
+pilot cd_gone = 0
+pilot cd_in_start = 0
+pilot cd_in_list = 0
+pilot cd_live = 0
+pilot cd_work = 0
+pilot cd_val = 0
+pilot cd_max = 9223372036854775807
+pilot cd_min = 0
+pilot cd_names = 0
+
+task cd_vec(count: int, value: int) -> int {
+    pilot v = rg_inew()
+    pilot k = 0
+    repeat until k >= count {
+        rg_ipush(v, value)
+        k += 1
+    }
+    give back v
+}
+
+task cd_find(v: int) -> int {
+    if v < 0 { give back v }
+    pilot r = v
+    repeat until rg_iget(cd_res, r) == r { r = rg_iget(cd_res, r) }
+    pilot x = v
+    repeat until x == r {
+        pilot nx = rg_iget(cd_res, x)
+        rg_iset(cd_res, x, r)
+        x = nx
+    }
+    give back r
+}
+
+task cd_unlink(i: int) -> void {
+    pilot p = rg_iget(ri_i_prev, i)
+    pilot n = rg_iget(ri_i_next, i)
+    pilot b = rg_iget(ri_i_block, i)
+    if p < 0 { rg_iset(ri_b_first, b, n) } else { rg_iset(ri_i_next, p, n) }
+    if n < 0 { rg_iset(ri_b_last, b, p) } else { rg_iset(ri_i_prev, n, p) }
+    rg_iset(ri_i_prev, i, 0 - 1)
+    rg_iset(ri_i_next, i, 0 - 1)
+}
+
+-- Replace instruction i's result by v everywhere and drop i.
+task cd_replace(i: int, v: int) -> void {
+    rg_iset(cd_res, rg_iget(ri_i_res, i), cd_find(v))
+    cd_unlink(i)
+}
+
+-- Turn instruction i into `const.T bits`.
+task cd_make_const(i: int, bits: int) -> void {
+    rg_iset(ri_i_op, i, ro_consti)
+    rg_iset(ri_i_flags, i, 0)
+    rg_iset(ri_i_a0, i, 0 - 1)
+    rg_iset(ri_i_a1, i, 0 - 1)
+    rg_ipush(ri_cpool, bits)
+    rg_iset(ri_i_aux, i, rg_ilen(ri_cpool) - 1)
+}
+
+-- A new `const.T bits` right before instruction `at`; its value.
+task cd_const_before(at: int, ty: int, bits: int) -> int {
+    pilot id = rg_ilen(ri_i_op)
+    pilot b = rg_iget(ri_i_block, at)
+    pilot p = rg_iget(ri_i_prev, at)
+    rg_ipush(ri_cpool, bits)
+    rg_ipush(ri_i_op, ro_consti)
+    rg_ipush(ri_i_flags, 0)
+    rg_ipush(ri_i_ty, ty)
+    rg_ipush(ri_i_res, 0 - 1)
+    rg_ipush(ri_i_a0, 0 - 1)
+    rg_ipush(ri_i_a1, 0 - 1)
+    rg_ipush(ri_i_aux, rg_ilen(ri_cpool) - 1)
+    rg_ipush(ri_i_prev, p)
+    rg_ipush(ri_i_next, at)
+    rg_ipush(ri_i_block, b)
+    if p < 0 { rg_iset(ri_b_first, b, id) } else { rg_iset(ri_i_next, p, id) }
+    rg_iset(ri_i_prev, at, id)
+    pilot name = "cd." + word_from_int(cd_names)
+    repeat until rg_map_get(ri_v_map, name) < 0 {
+        cd_names += 1
+        name = "cd." + word_from_int(cd_names)
+    }
+    cd_names += 1
+    pilot v = ri_new_value(name)
+    rg_iset(ri_v_ty, v, ty)
+    rg_iset(ri_v_kind, v, 1)
+    rg_iset(ri_v_owner, v, id)
+    rg_iset(ri_i_res, id, v)
+    rg_ipush(cd_res, v)
+    give back v
+}
+
+task cd_width(t: int) -> int {
+    if t == ri_i1 { give back 1 }
+    if t == ri_i8 { give back 8 }
+    if t == ri_i16 { give back 16 }
+    if t == ri_i32 { give back 32 }
+    if t == ri_i64 { give back 64 }
+    give back 0
+}
+
+task cd_sx(w: int, x: int) -> int {
+    if w >= 64 { give back x }
+    pilot s = x & ((1 << w) - 1)
+    if s >= (1 << (w - 1)) { s = s - (1 << w) }
+    give back s
+}
+
+task cd_zx(w: int, x: int) -> int {
+    if w >= 64 { give back x }
+    give back x & ((1 << w) - 1)
+}
+
+-- The canonical constant of type t: sign-extended, i1 as 0 or 1.
+task cd_norm(t: int, x: int) -> int {
+    pilot w = cd_width(t)
+    if w == 1 { give back x & 1 }
+    give back cd_sx(w, x)
+}
+
+task cd_is_const(v: int) -> bool {
+    if v < 0 or rg_iget(ri_v_kind, v) != 1 { give back false }
+    give back rg_iget(ri_i_op, rg_iget(ri_v_owner, v)) == ro_consti
+}
+
+task cd_cval(v: int) -> int {
+    give back rg_iget(ri_cpool, rg_iget(ri_i_aux, rg_iget(ri_v_owner, v)))
+}
+
+task cd_log2(v: int) -> int {
+    if v <= 0 or (v & (v - 1)) != 0 { give back 0 - 1 }
+    pilot k = 0
+    repeat until (1 << k) == v { k += 1 }
+    give back k
+}
+
+task cd_abs(x: int) -> int {
+    if x < 0 { give back 0 - x }
+    give back x
+}
+
+-- Fold `op a, b` at type t into cd_val; false when it must wait for run
+-- time (overflow in FREAK's own arithmetic, division by zero, shift by
+-- the width or more).
+task cd_fold_bin(op: int, t: int, a: int, b: int) -> bool {
+    pilot w = cd_width(t)
+    if w == 0 { give back false }
+    pilot sa = cd_sx(w, a)
+    pilot sb = cd_sx(w, b)
+    pilot za = cd_zx(w, a)
+    pilot zb = cd_zx(w, b)
+    pilot r = 0
+    if op == ro_add {
+        if w == 64 and ((sb > 0 and sa > cd_max - sb) or (sb < 0 and sa < cd_min - sb)) { give back false }
+        r = sa + sb
+    } else if op == ro_sub {
+        if w == 64 and ((sb < 0 and sa > cd_max + sb) or (sb > 0 and sa < cd_min + sb)) { give back false }
+        r = sa - sb
+    } else if op == ro_mul {
+        pilot lim = 2147483648
+        if w == 64 and (sa >= lim or sa <= 0 - lim or sb >= lim or sb <= 0 - lim) { give back false }
+        r = sa * sb
+    } else if op == ro_sdiv or op == ro_srem {
+        if sb == 0 { give back false }
+        if w == 64 and (sa == cd_min or sb == cd_min) { give back false }
+        if w < 64 and sa == 0 - (1 << (w - 1)) and sb == 0 - 1 { give back false }
+        pilot ma = cd_abs(sa)
+        pilot mb = cd_abs(sb)
+        if op == ro_sdiv {
+            r = ma / mb
+            if (sa < 0) != (sb < 0) { r = 0 - r }
+        } else {
+            r = ma % mb
+            if sa < 0 { r = 0 - r }
+        }
+    } else if op == ro_udiv or op == ro_urem {
+        if zb == 0 or za < 0 or zb < 0 { give back false }
+        if op == ro_udiv { r = za / zb } else { r = za % zb }
+    } else if op == ro_and {
+        r = sa & sb
+    } else if op == ro_or {
+        r = sa | sb
+    } else if op == ro_xor {
+        r = sa ^ sb
+    } else if op == ro_shl or op == ro_ashr or op == ro_lshr {
+        if zb < 0 or zb >= w { give back false }
+        if op == ro_shl {
+            if w == 64 {
+                if sa < 0 or zb > 62 or sa >= (1 << (62 - zb)) { give back false }
+                r = sa << zb
+            } else {
+                r = za << zb
+            }
+        } else if op == ro_ashr {
+            r = sa >> zb
+        } else if w < 64 or zb == 0 {
+            r = za >> zb
+        } else {
+            r = ((sa >> 1) & cd_max) >> (zb - 1)
+        }
+    } else {
+        give back false
+    }
+    cd_val = cd_norm(t, r)
+    give back true
+}
+
+-- icmp.CC on constants of type t: 0 or 1 in cd_val.
+task cd_fold_icmp(cc: int, t: int, a: int, b: int) -> bool {
+    pilot w = cd_width(t)
+    if w == 0 { give back false }
+    pilot sa = cd_sx(w, a)
+    pilot sb = cd_sx(w, b)
+    pilot ua = cd_zx(w, a) ^ cd_min
+    pilot ub = cd_zx(w, b) ^ cd_min
+    pilot r = false
+    if cc == 0 { r = sa == sb }
+    if cc == 1 { r = sa != sb }
+    if cc == 2 { r = sa < sb }
+    if cc == 3 { r = sa <= sb }
+    if cc == 4 { r = sa > sb }
+    if cc == 5 { r = sa >= sb }
+    if cc == 6 { r = ua < ub }
+    if cc == 7 { r = ua <= ub }
+    if cc == 8 { r = ua > ub }
+    if cc == 9 { r = ua >= ub }
+    if r { cd_val = 1 } else { cd_val = 0 }
+    give back true
+}
+
+-- Local identities on `op a, b` (a and b resolved); true when i went.
+task cd_identity(i: int, op: int, t: int, a: int, b: int) -> bool {
+    pilot w = cd_width(t)
+    if w == 0 { give back false }
+    pilot x = a
+    pilot c = b
+    if (op == ro_add or op == ro_mul or op == ro_and or op == ro_or or op == ro_xor) and cd_is_const(a) and not cd_is_const(b) {
+        x = b
+        c = a
+    }
+    if (op == ro_sub or op == ro_xor) and a == b {
+        cd_make_const(i, 0)
+        give back true
+    }
+    if not cd_is_const(c) { give back false }
+    pilot sc = cd_sx(w, cd_cval(c))
+    pilot zc = cd_zx(w, cd_cval(c))
+    if (op == ro_add or op == ro_sub or op == ro_or or op == ro_xor) and sc == 0 {
+        cd_replace(i, x)
+        give back true
+    }
+    if (op == ro_mul or op == ro_and) and sc == 0 {
+        cd_make_const(i, 0)
+        give back true
+    }
+    if op == ro_and and sc == cd_sx(w, 0 - 1) {
+        cd_replace(i, x)
+        give back true
+    }
+    if (op == ro_mul or op == ro_udiv) and zc == 1 {
+        cd_replace(i, x)
+        give back true
+    }
+    if op == ro_urem and zc == 1 {
+        cd_make_const(i, 0)
+        give back true
+    }
+    pilot k = cd_log2(zc)
+    if k < 1 or k >= w { give back false }
+    if op == ro_mul {
+        rg_iset(ri_i_op, i, ro_shl)
+        rg_iset(ri_i_a0, i, x)
+        rg_iset(ri_i_a1, i, cd_const_before(i, t, k))
+        give back true
+    }
+    if op == ro_udiv {
+        rg_iset(ri_i_op, i, ro_lshr)
+        rg_iset(ri_i_a0, i, x)
+        rg_iset(ri_i_a1, i, cd_const_before(i, t, k))
+        give back true
+    }
+    if op == ro_urem {
+        rg_iset(ri_i_op, i, ro_and)
+        rg_iset(ri_i_a0, i, x)
+        rg_iset(ri_i_a1, i, cd_const_before(i, t, cd_norm(t, zc - 1)))
+        give back true
+    }
+    give back false
+}
+
+task cd_fold(i: int) -> void {
+    pilot op = rg_iget(ri_i_op, i)
+    pilot t = rg_iget(ri_i_ty, i)
+    pilot a = cd_find(rg_iget(ri_i_a0, i))
+    pilot b = cd_find(rg_iget(ri_i_a1, i))
+    if op == ro_condbr {
+        if cd_is_const(a) {
+            pilot e = rg_iget(ri_i_aux, i)
+            if (cd_cval(a) & 1) == 0 { e = e + 1 }
+            rg_iset(ri_i_op, i, ro_br)
+            rg_iset(ri_i_a0, i, 0 - 1)
+            rg_iset(ri_i_aux, i, e)
+        }
+        give back
+    }
+    if op >= ro_add and op <= ro_lshr {
+        if cd_is_const(a) and cd_is_const(b) {
+            if cd_fold_bin(op, t, cd_cval(a), cd_cval(b)) { cd_make_const(i, cd_val) }
+            give back
+        }
+        if cd_identity(i, op, t, a, b) { give back }
+        give back
+    }
+    if op == ro_icmp and cd_is_const(a) and cd_is_const(b) {
+        if cd_fold_icmp(rg_iget(ri_i_flags, i), rg_iget(ri_v_ty, a), cd_cval(a), cd_cval(b)) { cd_make_const(i, cd_val) }
+        give back
+    }
+    if (op == ro_sext or op == ro_zext or op == ro_trunc) and cd_is_const(a) {
+        pilot w0 = cd_width(rg_iget(ri_v_ty, a))
+        if w0 == 0 or cd_width(t) == 0 { give back }
+        pilot x = cd_cval(a)
+        if op == ro_sext { x = cd_sx(w0, x) }
+        if op == ro_zext { x = cd_zx(w0, x) }
+        cd_make_const(i, cd_norm(t, x))
+    }
+}
+
+-- Incoming edges of every reachable block (by edge id), from the
+-- terminators of the blocks in ri_rpo.
+task cd_in_edges() -> void {
+    pilot nb = ri_block_count()
+    if cd_in_start != 0 {
+        rg_irelease(cd_in_start)
+        rg_irelease(cd_in_list)
+    }
+    pilot counts = cd_vec(nb + 1, 0)
+    pilot r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot b = rg_iget(ri_rpo, r)
+        pilot e = 0
+        repeat until e >= ri_edge_count(b) {
+            pilot t = rg_iget(ri_br_target, ri_edge_at(b, e))
+            rg_iset(counts, t, rg_iget(counts, t) + 1)
+            e += 1
+        }
+        r += 1
+    }
+    cd_in_start = cd_vec(nb + 1, 0)
+    pilot total = 0
+    pilot b = 0
+    repeat until b >= nb {
+        rg_iset(cd_in_start, b, total)
+        total += rg_iget(counts, b)
+        rg_iset(counts, b, rg_iget(cd_in_start, b))
+        b += 1
+    }
+    rg_iset(cd_in_start, nb, total)
+    cd_in_list = cd_vec(total, 0)
+    r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot src = rg_iget(ri_rpo, r)
+        pilot e = 0
+        repeat until e >= ri_edge_count(src) {
+            pilot edge = ri_edge_at(src, e)
+            pilot t = rg_iget(ri_br_target, edge)
+            rg_iset(cd_in_list, rg_iget(counts, t), edge)
+            rg_iset(counts, t, rg_iget(counts, t) + 1)
+            e += 1
+        }
+        r += 1
+    }
+    rg_irelease(counts)
+}
+
+task cd_in_count(b: int) -> int {
+    give back rg_iget(cd_in_start, b + 1) - rg_iget(cd_in_start, b)
+}
+
+task cd_in_at(b: int, k: int) -> int {
+    give back rg_iget(cd_in_list, rg_iget(cd_in_start, b) + k)
+}
+
+task cd_arg(e: int, k: int) -> int {
+    give back rg_iget(ri_vpool, rg_iget(ri_br_start, e) + k)
+}
+
+task cd_param(b: int, k: int) -> int {
+    give back rg_iget(ri_vpool, rg_iget(ri_b_pstart, b) + k)
+}
+
+-- A parameter whose incoming values are all one value (or itself).
+task cd_trivial_params(b: int) -> void {
+    pilot n = rg_iget(ri_b_plen, b)
+    pilot k = 0
+    repeat until k >= n {
+        pilot p = cd_param(b, k)
+        pilot only = 0 - 1
+        pilot plain = true
+        pilot e = 0
+        repeat until e >= cd_in_count(b) or not plain {
+            pilot a = cd_find(cd_arg(cd_in_at(b, e), k))
+            if a != p {
+                if only < 0 {
+                    only = a
+                } else if a != only {
+                    plain = false
+                }
+            }
+            e += 1
+        }
+        if plain and only >= 0 and cd_find(only) != p { rg_iset(cd_res, p, cd_find(only)) }
+        k += 1
+    }
+}
+
+-- Splice blocks reached by one edge from a br onto their predecessor.
+task cd_merge(a: int) -> void {
+    pilot going = true
+    repeat until not going {
+        going = false
+        pilot t = rg_iget(ri_b_last, a)
+        if t >= 0 and rg_iget(ri_i_op, t) == ro_br {
+            pilot e = rg_iget(ri_i_aux, t)
+            pilot b = rg_iget(ri_br_target, e)
+            if b != a and b != 0 and rg_iget(cd_gone, b) == 0 and cd_in_count(b) == 1 {
+                pilot k = 0
+                repeat until k >= rg_iget(ri_b_plen, b) {
+                    rg_iset(cd_res, cd_param(b, k), cd_find(cd_arg(e, k)))
+                    k += 1
+                }
+                cd_unlink(t)
+                pilot first = rg_iget(ri_b_first, b)
+                pilot i = first
+                repeat until i < 0 {
+                    rg_iset(ri_i_block, i, a)
+                    i = rg_iget(ri_i_next, i)
+                }
+                pilot last = rg_iget(ri_b_last, a)
+                if last < 0 { rg_iset(ri_b_first, a, first) } else { rg_iset(ri_i_next, last, first) }
+                rg_iset(ri_i_prev, first, last)
+                rg_iset(ri_b_last, a, rg_iget(ri_b_last, b))
+                rg_iset(ri_b_first, b, 0 - 1)
+                rg_iset(ri_b_last, b, 0 - 1)
+                rg_iset(cd_gone, b, 1)
+                going = true
+            }
+        }
+    }
+}
+
+task cd_mark(v: int) -> void {
+    pilot r = cd_find(v)
+    if r < 0 or rg_iget(cd_live, r) == 1 { give back }
+    rg_iset(cd_live, r, 1)
+    rg_ipush(cd_work, r)
+}
+
+task cd_mark_inst(i: int) -> void {
+    if rg_iget(ri_i_a0, i) >= 0 { cd_mark(rg_iget(ri_i_a0, i)) }
+    if rg_iget(ri_i_a1, i) >= 0 { cd_mark(rg_iget(ri_i_a1, i)) }
+    pilot op = rg_iget(ri_i_op, i)
+    if op == ro_call or op == ro_callind {
+        pilot c = rg_iget(ri_i_aux, i)
+        pilot k = 0
+        repeat until k >= rg_iget(ri_call_len, c) {
+            cd_mark(rg_iget(ri_vpool, rg_iget(ri_call_start, c) + k))
+            k += 1
+        }
+    }
+}
+
+task cd_root(op: int) -> bool {
+    give back op == ro_store or op == ro_call or op == ro_callind or ri_is_terminator(op)
+}
+
+-- Point every operand at its resolved value.
+task cd_rewrite(i: int) -> void {
+    rg_iset(ri_i_a0, i, cd_find(rg_iget(ri_i_a0, i)))
+    rg_iset(ri_i_a1, i, cd_find(rg_iget(ri_i_a1, i)))
+    pilot op = rg_iget(ri_i_op, i)
+    pilot start = 0
+    pilot len = 0
+    if op == ro_call or op == ro_callind {
+        start = rg_iget(ri_call_start, rg_iget(ri_i_aux, i))
+        len = rg_iget(ri_call_len, rg_iget(ri_i_aux, i))
+    }
+    pilot k = 0
+    repeat until k >= len {
+        rg_iset(ri_vpool, start + k, cd_find(rg_iget(ri_vpool, start + k)))
+        k += 1
+    }
+    if op == ro_br or op == ro_condbr {
+        pilot n = 1
+        if op == ro_condbr { n = 2 }
+        pilot e = 0
+        repeat until e >= n {
+            pilot edge = rg_iget(ri_i_aux, i) + e
+            start = rg_iget(ri_br_start, edge)
+            k = 0
+            repeat until k >= rg_iget(ri_br_len, edge) {
+                rg_iset(ri_vpool, start + k, cd_find(rg_iget(ri_vpool, start + k)))
+                k += 1
+            }
+            e += 1
+        }
+    }
+}
+
+-- Drop the parameters of b that went (resolved or dead), with the
+-- matching argument of every incoming edge.
+task cd_compact_params(b: int) -> void {
+    pilot n = rg_iget(ri_b_plen, b)
+    pilot keep = cd_vec(n, 0)
+    pilot kept = 0
+    pilot k = 0
+    repeat until k >= n {
+        pilot p = cd_param(b, k)
+        if b == 0 or (cd_find(p) == p and rg_iget(cd_live, p) == 1) {
+            rg_iset(keep, k, 1)
+            kept += 1
+        }
+        k += 1
+    }
+    if kept < n {
+        pilot start = rg_iget(ri_b_pstart, b)
+        pilot out = 0
+        k = 0
+        repeat until k >= n {
+            if rg_iget(keep, k) == 1 {
+                pilot p = rg_iget(ri_vpool, start + k)
+                rg_iset(ri_vpool, start + out, p)
+                rg_iset(ri_v_index, p, out)
+                out += 1
+            }
+            k += 1
+        }
+        rg_iset(ri_b_plen, b, kept)
+        pilot e = 0
+        repeat until e >= cd_in_count(b) {
+            pilot edge = cd_in_at(b, e)
+            pilot es = rg_iget(ri_br_start, edge)
+            out = 0
+            k = 0
+            repeat until k >= n {
+                if rg_iget(keep, k) == 1 {
+                    rg_iset(ri_vpool, es + out, rg_iget(ri_vpool, es + k))
+                    out += 1
+                }
+                k += 1
+            }
+            rg_iset(ri_br_len, edge, kept)
+            e += 1
+        }
+    }
+    rg_irelease(keep)
+}
+
+-- Loop-contiguous block order over the current RPO (pass 1).
+pilot cd_lists = 0
+pilot cd_list_start = 0
+pilot cd_order = 0
+pilot cd_loop_of = 0
+pilot cd_header = 0
+pilot cd_lsrc = 0
+
+task cd_emit(owner: int) -> void {
+    pilot k = rg_iget(cd_list_start, owner)
+    repeat until k >= rg_iget(cd_list_start, owner + 1) {
+        pilot b = rg_iget(cd_lists, k)
+        if b != owner and rg_iget(cd_header, b) == 1 {
+            cd_emit(b)
+        } else {
+            rg_ipush(cd_order, b)
+        }
+        k += 1
+    }
+}
+
+-- Loop nesting over the current RPO: cd_loop_of[b] is the header of
+-- b's innermost loop (for a header, of the loop around it; -1 at the
+-- top), cd_header[b] is 1 for loop headers. Headers are taken in
+-- decreasing RPO number, each walking back from its latches without
+-- passing the header; blocks already in an inner loop are skipped by
+-- climbing to that loop's outermost header so far. cd_lsrc maps an
+-- edge to its source block. Release with cd_loops_release().
+
+task cd_find_loops() -> void {
+    pilot nb = ri_block_count()
+    pilot np = rg_ilen(ri_rpo)
+    cd_in_edges()
+    cd_lsrc = cd_vec(rg_ilen(ri_br_target), 0 - 1)
+    pilot r = 0
+    repeat until r >= np {
+        pilot b = rg_iget(ri_rpo, r)
+        pilot e = 0
+        repeat until e >= ri_edge_count(b) {
+            rg_iset(cd_lsrc, ri_edge_at(b, e), b)
+            e += 1
+        }
+        r += 1
+    }
+    cd_loop_of = cd_vec(nb, 0 - 1)
+    cd_header = cd_vec(nb, 0)
+    pilot stack = rg_inew()
+    r = np - 1
+    repeat until r < 0 {
+        pilot h = rg_iget(ri_rpo, r)
+        pilot e = 0
+        repeat until e >= cd_in_count(h) {
+            pilot u = rg_iget(cd_lsrc, cd_in_at(h, e))
+            if ri_dominates(h, u) {
+                rg_iset(cd_header, h, 1)
+                rg_ipush(stack, u)
+            }
+            e += 1
+        }
+        repeat until rg_ilen(stack) == 0 {
+            pilot x = rg_iget(stack, rg_ilen(stack) - 1)
+            rg_vec_len[stack] = rg_ilen(stack) - 1
+            repeat until rg_iget(cd_loop_of, x) < 0 { x = rg_iget(cd_loop_of, x) }
+            if x != h and ri_dominates(h, x) {
+                rg_iset(cd_loop_of, x, h)
+                pilot q = 0
+                repeat until q >= cd_in_count(x) {
+                    rg_ipush(stack, rg_iget(cd_lsrc, cd_in_at(x, q)))
+                    q += 1
+                }
+            }
+        }
+        r -= 1
+    }
+    rg_irelease(stack)
+}
+
+task cd_loops_release() -> void {
+    rg_irelease(cd_loop_of)
+    rg_irelease(cd_header)
+    rg_irelease(cd_lsrc)
+    rg_irelease(cd_in_start)
+    rg_irelease(cd_in_list)
+    cd_loop_of = 0
+    cd_header = 0
+    cd_lsrc = 0
+    cd_in_start = 0
+    cd_in_list = 0
+}
+
+-- Loop depth of block b (0 outside every loop).
+task cd_depth(b: int) -> int {
+    pilot d = 0
+    pilot x = b
+    if rg_iget(cd_header, x) == 0 { x = rg_iget(cd_loop_of, x) }
+    repeat until x < 0 {
+        d += 1
+        x = rg_iget(cd_loop_of, x)
+    }
+    give back d
+}
+
+task cd_layout() -> void {
+    pilot nb = ri_block_count()
+    pilot np = rg_ilen(ri_rpo)
+    cd_find_loops()
+    pilot loop_of = cd_loop_of
+    pilot r = 0
+    -- Lists: each header owns its loop (itself first); nb is the root.
+    pilot counts = cd_vec(nb + 2, 0)
+    r = 0
+    repeat until r >= np {
+        pilot b = rg_iget(ri_rpo, r)
+        pilot owner = rg_iget(loop_of, b)
+        if owner < 0 { owner = nb }
+        rg_iset(counts, owner, rg_iget(counts, owner) + 1)
+        if rg_iget(cd_header, b) == 1 { rg_iset(counts, b, rg_iget(counts, b) + 1) }
+        r += 1
+    }
+    cd_list_start = cd_vec(nb + 2, 0)
+    pilot total = 0
+    pilot o = 0
+    repeat until o > nb {
+        rg_iset(cd_list_start, o, total)
+        total += rg_iget(counts, o)
+        rg_iset(counts, o, rg_iget(cd_list_start, o))
+        o += 1
+    }
+    rg_iset(cd_list_start, nb + 1, total)
+    cd_lists = cd_vec(total, 0)
+    r = 0
+    repeat until r >= np {
+        pilot b = rg_iget(ri_rpo, r)
+        if rg_iget(cd_header, b) == 1 {
+            rg_iset(cd_lists, rg_iget(counts, b), b)
+            rg_iset(counts, b, rg_iget(counts, b) + 1)
+        }
+        pilot owner = rg_iget(loop_of, b)
+        if owner < 0 { owner = nb }
+        rg_iset(cd_lists, rg_iget(counts, owner), b)
+        rg_iset(counts, owner, rg_iget(counts, owner) + 1)
+        r += 1
+    }
+    cd_order = rg_inew()
+    cd_emit(nb)
+    if rg_ilen(cd_order) != np {
+        rg_fail("CONDENSER layout placed " + word_from_int(rg_ilen(cd_order)) + " of " + word_from_int(np) + " blocks in @" + rg_wget(ri_fn_name, ri_fn))
+    }
+    rg_iclear(ri_b_order)
+    r = 0
+    repeat until r >= rg_ilen(cd_order) {
+        rg_ipush(ri_b_order, rg_iget(cd_order, r))
+        r += 1
+    }
+    pilot b = 0
+    repeat until b >= nb {
+        if rg_iget(ri_rpo_num, b) < 0 { rg_iset(ri_b_defined, b, 2) }
+        b += 1
+    }
+    rg_irelease(cd_order)
+    rg_irelease(cd_lists)
+    rg_irelease(cd_list_start)
+    rg_irelease(counts)
+    cd_loops_release()
+}
+
+-- ---- inlining (`fn inline`, LLVM's alwaysinline) ----
+-- After an inline function is condensed its arenas are kept here, and
+-- CONDENSER copies that body into every later caller before its own
+-- passes: the call's block splits at the call, the call becomes a branch
+-- to the copied entry (the arguments replace its parameters), and every
+-- copied `ret` branches to the continuation, whose parameter is the call's
+-- result. Callees must come before their callers (V4 writes its inline
+-- helpers first); a function never inlines itself, and bodies over
+-- cd_inline_budget instructions stay calls.
+pilot cd_inline_budget = 256
+pilot cd_snap_ready = false
+pilot cd_snap_map = 0
+-- Per snapshot: where each arena starts in the snapshot vectors, and how
+-- long it is.
+pilot cn_v0 = 0
+pilot cn_nv = 0
+pilot cn_b0 = 0
+pilot cn_nb = 0
+pilot cn_i0 = 0
+pilot cn_ni = 0
+pilot cn_p0 = 0
+pilot cn_np = 0
+pilot cn_c0 = 0
+pilot cn_nc = 0
+pilot cn_e0 = 0
+pilot cn_ne = 0
+pilot cn_k0 = 0
+pilot cn_nk = 0
+pilot cn_s0 = 0
+pilot cn_ns = 0
+pilot cn_size = 0
+-- The snapshot arenas, every inline function one after another.
+pilot cv_ty = 0
+pilot cv_kind = 0
+pilot cv_owner = 0
+pilot cv_index = 0
+pilot cv_name = 0
+pilot cb_name = 0
+pilot cb_pstart = 0
+pilot cb_plen = 0
+pilot cb_first = 0
+pilot cb_last = 0
+pilot cb_defined = 0
+pilot ci_op = 0
+pilot ci_flags = 0
+pilot ci_ty = 0
+pilot ci_res = 0
+pilot ci_a0 = 0
+pilot ci_a1 = 0
+pilot ci_aux = 0
+pilot ci_prev = 0
+pilot ci_next = 0
+pilot ci_block = 0
+pilot cp_pool = 0
+pilot cc_pool = 0
+pilot ce_target = 0
+pilot ce_start = 0
+pilot ce_len = 0
+pilot ck_callee = 0
+pilot ck_start = 0
+pilot ck_len = 0
+pilot cs_size = 0
+pilot cs_align = 0
+pilot cs_name = 0
+pilot cd_inl_n = 0
+pilot cd_inlined = 0
+
+task cd_snap_init() -> void {
+    if cd_snap_ready { give back }
+    cd_snap_ready = true
+    cd_snap_map = rg_map_new(64)
+    cn_v0 = rg_inew()
+    cn_nv = rg_inew()
+    cn_b0 = rg_inew()
+    cn_nb = rg_inew()
+    cn_i0 = rg_inew()
+    cn_ni = rg_inew()
+    cn_p0 = rg_inew()
+    cn_np = rg_inew()
+    cn_c0 = rg_inew()
+    cn_nc = rg_inew()
+    cn_e0 = rg_inew()
+    cn_ne = rg_inew()
+    cn_k0 = rg_inew()
+    cn_nk = rg_inew()
+    cn_s0 = rg_inew()
+    cn_ns = rg_inew()
+    cn_size = rg_inew()
+    cv_ty = rg_inew()
+    cv_kind = rg_inew()
+    cv_owner = rg_inew()
+    cv_index = rg_inew()
+    cv_name = array_new()
+    cb_name = array_new()
+    cb_pstart = rg_inew()
+    cb_plen = rg_inew()
+    cb_first = rg_inew()
+    cb_last = rg_inew()
+    cb_defined = rg_inew()
+    ci_op = rg_inew()
+    ci_flags = rg_inew()
+    ci_ty = rg_inew()
+    ci_res = rg_inew()
+    ci_a0 = rg_inew()
+    ci_a1 = rg_inew()
+    ci_aux = rg_inew()
+    ci_prev = rg_inew()
+    ci_next = rg_inew()
+    ci_block = rg_inew()
+    cp_pool = rg_inew()
+    cc_pool = rg_inew()
+    ce_target = rg_inew()
+    ce_start = rg_inew()
+    ce_len = rg_inew()
+    ck_callee = rg_inew()
+    ck_start = rg_inew()
+    ck_len = rg_inew()
+    cs_size = rg_inew()
+    cs_align = rg_inew()
+    cs_name = array_new()
+}
+
+-- Append int vector src to dst; dst's length before.
+task cd_keep(dst: int, src: int) -> int {
+    pilot at = rg_ilen(dst)
+    pilot k = 0
+    pilot n = rg_ilen(src)
+    repeat until k >= n {
+        rg_ipush(dst, rg_iget(src, k))
+        k += 1
+    }
+    give back at
+}
+
+task cd_keep_words(dst: int, src: int) -> void {
+    pilot k = 0
+    pilot n = array_len(src)
+    repeat until k >= n {
+        array_push(dst, rg_wget(src, k))
+        k += 1
+    }
+}
+
+-- Keep the condensed function in the arenas for its later callers.
+task cd_snapshot() -> void {
+    cd_snap_init()
+    pilot size = 0
+    pilot b = 0
+    repeat until b >= ri_block_count() {
+        if rg_iget(ri_b_defined, b) == 1 {
+            pilot i = rg_iget(ri_b_first, b)
+            repeat until i < 0 {
+                size += 1
+                i = rg_iget(ri_i_next, i)
+            }
+        }
+        b += 1
+    }
+    rg_map_put(cd_snap_map, rg_wget(ri_fn_name, ri_fn), rg_ilen(cn_v0))
+    rg_ipush(cn_size, size)
+    rg_ipush(cn_nv, ri_value_count())
+    rg_ipush(cn_v0, cd_keep(cv_ty, ri_v_ty))
+    cd_keep(cv_kind, ri_v_kind)
+    cd_keep(cv_owner, ri_v_owner)
+    cd_keep(cv_index, ri_v_index)
+    cd_keep_words(cv_name, ri_v_name)
+    rg_ipush(cn_nb, ri_block_count())
+    rg_ipush(cn_b0, cd_keep(cb_pstart, ri_b_pstart))
+    cd_keep_words(cb_name, ri_b_name)
+    cd_keep(cb_plen, ri_b_plen)
+    cd_keep(cb_first, ri_b_first)
+    cd_keep(cb_last, ri_b_last)
+    cd_keep(cb_defined, ri_b_defined)
+    rg_ipush(cn_ni, rg_ilen(ri_i_op))
+    rg_ipush(cn_i0, cd_keep(ci_op, ri_i_op))
+    cd_keep(ci_flags, ri_i_flags)
+    cd_keep(ci_ty, ri_i_ty)
+    cd_keep(ci_res, ri_i_res)
+    cd_keep(ci_a0, ri_i_a0)
+    cd_keep(ci_a1, ri_i_a1)
+    cd_keep(ci_aux, ri_i_aux)
+    cd_keep(ci_prev, ri_i_prev)
+    cd_keep(ci_next, ri_i_next)
+    cd_keep(ci_block, ri_i_block)
+    rg_ipush(cn_np, rg_ilen(ri_vpool))
+    rg_ipush(cn_p0, cd_keep(cp_pool, ri_vpool))
+    rg_ipush(cn_nc, rg_ilen(ri_cpool))
+    rg_ipush(cn_c0, cd_keep(cc_pool, ri_cpool))
+    rg_ipush(cn_ne, rg_ilen(ri_br_target))
+    rg_ipush(cn_e0, cd_keep(ce_target, ri_br_target))
+    cd_keep(ce_start, ri_br_start)
+    cd_keep(ce_len, ri_br_len)
+    rg_ipush(cn_nk, rg_ilen(ri_call_callee))
+    rg_ipush(cn_k0, cd_keep(ck_callee, ri_call_callee))
+    cd_keep(ck_start, ri_call_start)
+    cd_keep(ck_len, ri_call_len)
+    rg_ipush(cn_ns, rg_ilen(ri_s_size))
+    rg_ipush(cn_s0, cd_keep(cs_size, ri_s_size))
+    cd_keep(cs_align, ri_s_align)
+    cd_keep_words(cs_name, ri_s_name)
+}
+
+-- The snapshot of call instruction i's callee, or -1.
+task cd_snap_of(i: int) -> int {
+    if not cd_snap_ready { give back 0 - 1 }
+    if rg_iget(ri_i_op, i) != ro_call { give back 0 - 1 }
+    pilot f = rg_iget(ri_call_callee, rg_iget(ri_i_aux, i))
+    if f == ri_fn { give back 0 - 1 }
+    pilot s = rg_map_get(cd_snap_map, rg_wget(ri_fn_name, f))
+    if s < 0 { give back s }
+    if rg_iget(cn_size, s) > cd_inline_budget { give back 0 - 1 }
+    give back s
+}
+
+-- A name prefix no copied value, block or slot of snapshot s collides
+-- with; the continuation block is named the prefix without its dot.
+task cd_inline_prefix(s: int) -> word {
+    pilot found = false
+    pilot prefix = ""
+    repeat until found {
+        prefix = "in" + word_from_int(cd_inl_n)
+        cd_inl_n += 1
+        found = rg_map_get(ri_b_map, prefix) < 0
+        prefix = prefix + "."
+        pilot k = 0
+        pilot n = rg_iget(cn_nv, s)
+        pilot base = rg_iget(cn_v0, s)
+        repeat until not found or k >= n {
+            if rg_map_get(ri_v_map, prefix + rg_wget(cv_name, base + k)) >= 0 { found = false }
+            k += 1
+        }
+        k = 0
+        n = rg_iget(cn_nb, s)
+        base = rg_iget(cn_b0, s)
+        repeat until not found or k >= n {
+            if rg_map_get(ri_b_map, prefix + rg_wget(cb_name, base + k)) >= 0 { found = false }
+            k += 1
+        }
+        k = 0
+        n = rg_iget(cn_ns, s)
+        base = rg_iget(cn_s0, s)
+        repeat until not found or k >= n {
+            if rg_map_get(ri_s_map, prefix + rg_wget(cs_name, base + k)) >= 0 { found = false }
+            k += 1
+        }
+    }
+    give back prefix
+}
+
+task cd_shift(x: int, by: int) -> int {
+    if x < 0 { give back x }
+    give back x + by
+}
+
+-- Copied value ids: the call's arguments stand in for the entry
+-- parameters, so the folds see constant arguments.
+pilot cd_vmap = 0
+
+task cd_mapv(x: int) -> int {
+    if x < 0 { give back x }
+    give back rg_iget(cd_vmap, x)
+}
+
+-- Copy snapshot s into call instruction i's place.
+task cd_inline_call(i: int, s: int) -> void {
+    -- Out of cells: the arenas stopped growing, so links read past the end.
+    if rg_failed { give back }
+    pilot prefix = cd_inline_prefix(s)
+    pilot vb = ri_value_count()
+    pilot bb = ri_block_count()
+    pilot ib = rg_ilen(ri_i_op)
+    pilot pb = rg_ilen(ri_vpool)
+    pilot cb = rg_ilen(ri_cpool)
+    pilot eb = rg_ilen(ri_br_target)
+    pilot kb = rg_ilen(ri_call_callee)
+    pilot sb = rg_ilen(ri_s_size)
+    pilot call = rg_iget(ri_i_aux, i)
+    -- values
+    pilot base = rg_iget(cn_v0, s)
+    pilot n = rg_iget(cn_nv, s)
+    cd_vmap = rg_inew()
+    pilot k = 0
+    repeat until k >= n {
+        rg_ipush(cd_vmap, vb + k)
+        k += 1
+    }
+    pilot b0 = rg_iget(cn_b0, s)
+    pilot p0 = rg_iget(cn_p0, s)
+    k = 0
+    repeat until k >= rg_iget(cb_plen, b0) {
+        pilot param = rg_iget(cp_pool, p0 + rg_iget(cb_pstart, b0) + k)
+        rg_iset(cd_vmap, param, rg_iget(ri_vpool, rg_iget(ri_call_start, call) + k))
+        k += 1
+    }
+    k = 0
+    repeat until k >= n {
+        pilot g = base + k
+        pilot kind = rg_iget(cv_kind, g)
+        pilot owner = rg_iget(cv_owner, g)
+        if kind == 0 { owner = cd_shift(owner, bb) }
+        if kind == 1 { owner = cd_shift(owner, ib) }
+        pilot name = prefix + rg_wget(cv_name, g)
+        rg_map_put(ri_v_map, name, vb + k)
+        array_push(ri_v_name, name)
+        rg_ipush(ri_v_ty, rg_iget(cv_ty, g))
+        rg_ipush(ri_v_kind, kind)
+        rg_ipush(ri_v_owner, owner)
+        rg_ipush(ri_v_index, rg_iget(cv_index, g))
+        k += 1
+    }
+    -- blocks
+    base = rg_iget(cn_b0, s)
+    n = rg_iget(cn_nb, s)
+    k = 0
+    repeat until k >= n {
+        pilot g = base + k
+        pilot name = prefix + rg_wget(cb_name, g)
+        rg_map_put(ri_b_map, name, bb + k)
+        array_push(ri_b_name, name)
+        rg_ipush(ri_b_pstart, rg_iget(cb_pstart, g) + pb)
+        -- the entry's parameters are the arguments now
+        if k == 0 { rg_ipush(ri_b_plen, 0) } else { rg_ipush(ri_b_plen, rg_iget(cb_plen, g)) }
+        rg_ipush(ri_b_first, cd_shift(rg_iget(cb_first, g), ib))
+        rg_ipush(ri_b_last, cd_shift(rg_iget(cb_last, g), ib))
+        pilot defined = rg_iget(cb_defined, g)
+        rg_ipush(ri_b_defined, defined)
+        if defined == 1 { rg_ipush(ri_b_order, bb + k) }
+        k += 1
+    }
+    -- instructions
+    base = rg_iget(cn_i0, s)
+    n = rg_iget(cn_ni, s)
+    k = 0
+    repeat until k >= n {
+        pilot g = base + k
+        pilot op = rg_iget(ci_op, g)
+        pilot aux = rg_iget(ci_aux, g)
+        if op == ro_consti or op == ro_constf { aux += cb }
+        if op == ro_stackaddr { aux += sb }
+        if op == ro_call or op == ro_callind { aux += kb }
+        if op == ro_br or op == ro_condbr { aux += eb }
+        rg_ipush(ri_i_op, op)
+        rg_ipush(ri_i_flags, rg_iget(ci_flags, g))
+        rg_ipush(ri_i_ty, rg_iget(ci_ty, g))
+        rg_ipush(ri_i_res, cd_shift(rg_iget(ci_res, g), vb))
+        rg_ipush(ri_i_a0, cd_mapv(rg_iget(ci_a0, g)))
+        rg_ipush(ri_i_a1, cd_mapv(rg_iget(ci_a1, g)))
+        rg_ipush(ri_i_aux, aux)
+        rg_ipush(ri_i_prev, cd_shift(rg_iget(ci_prev, g), ib))
+        rg_ipush(ri_i_next, cd_shift(rg_iget(ci_next, g), ib))
+        rg_ipush(ri_i_block, rg_iget(ci_block, g) + bb)
+        k += 1
+    }
+    -- pools, edges, calls, slots
+    base = rg_iget(cn_p0, s)
+    n = rg_iget(cn_np, s)
+    k = 0
+    repeat until k >= n {
+        rg_ipush(ri_vpool, cd_mapv(rg_iget(cp_pool, base + k)))
+        k += 1
+    }
+    base = rg_iget(cn_c0, s)
+    n = rg_iget(cn_nc, s)
+    k = 0
+    repeat until k >= n {
+        rg_ipush(ri_cpool, rg_iget(cc_pool, base + k))
+        k += 1
+    }
+    base = rg_iget(cn_e0, s)
+    n = rg_iget(cn_ne, s)
+    k = 0
+    repeat until k >= n {
+        rg_ipush(ri_br_target, rg_iget(ce_target, base + k) + bb)
+        rg_ipush(ri_br_start, rg_iget(ce_start, base + k) + pb)
+        rg_ipush(ri_br_len, rg_iget(ce_len, base + k))
+        k += 1
+    }
+    base = rg_iget(cn_k0, s)
+    n = rg_iget(cn_nk, s)
+    k = 0
+    repeat until k >= n {
+        rg_ipush(ri_call_callee, rg_iget(ck_callee, base + k))
+        rg_ipush(ri_call_start, rg_iget(ck_start, base + k) + pb)
+        rg_ipush(ri_call_len, rg_iget(ck_len, base + k))
+        k += 1
+    }
+    base = rg_iget(cn_s0, s)
+    n = rg_iget(cn_ns, s)
+    k = 0
+    repeat until k >= n {
+        pilot name = prefix + rg_wget(cs_name, base + k)
+        rg_map_put(ri_s_map, name, sb + k)
+        array_push(ri_s_name, name)
+        rg_ipush(ri_s_size, rg_iget(cs_size, base + k))
+        rg_ipush(ri_s_align, rg_iget(cs_align, base + k))
+        k += 1
+    }
+    -- the continuation: everything after the call, the result its parameter
+    pilot b = rg_iget(ri_i_block, i)
+    pilot c = ri_block_count()
+    pilot cname = prefix.slice(0, prefix.bytes() - 1)
+    rg_map_put(ri_b_map, cname, c)
+    array_push(ri_b_name, cname)
+    rg_ipush(ri_b_pstart, rg_ilen(ri_vpool))
+    pilot r = rg_iget(ri_i_res, i)
+    if r >= 0 {
+        rg_ipush(ri_vpool, r)
+        rg_iset(ri_v_kind, r, 0)
+        rg_iset(ri_v_owner, r, c)
+        rg_iset(ri_v_index, r, 0)
+        rg_ipush(ri_b_plen, 1)
+    } else {
+        rg_ipush(ri_b_plen, 0)
+    }
+    pilot after = rg_iget(ri_i_next, i)
+    rg_ipush(ri_b_first, after)
+    rg_ipush(ri_b_last, rg_iget(ri_b_last, b))
+    rg_ipush(ri_b_defined, 1)
+    rg_ipush(ri_b_order, c)
+    rg_iset(ri_i_prev, after, 0 - 1)
+    pilot x = after
+    repeat until x < 0 or rg_failed {
+        rg_iset(ri_i_block, x, c)
+        x = rg_iget(ri_i_next, x)
+    }
+    rg_iset(ri_b_last, b, i)
+    rg_iset(ri_i_next, i, 0 - 1)
+    -- the call branches to the copied entry
+    rg_ipush(ri_br_target, bb)
+    rg_ipush(ri_br_start, rg_ilen(ri_vpool))
+    rg_ipush(ri_br_len, 0)
+    rg_iset(ri_i_op, i, ro_br)
+    rg_iset(ri_i_flags, i, 0)
+    rg_iset(ri_i_ty, i, ri_void)
+    rg_iset(ri_i_res, i, 0 - 1)
+    rg_iset(ri_i_a0, i, 0 - 1)
+    rg_iset(ri_i_a1, i, 0 - 1)
+    rg_iset(ri_i_aux, i, rg_ilen(ri_br_target) - 1)
+    -- copied rets branch to the continuation
+    k = ib
+    repeat until k >= ib + rg_iget(cn_ni, s) {
+        if rg_iget(ri_i_op, k) == ro_ret {
+            pilot start = rg_ilen(ri_vpool)
+            pilot v = rg_iget(ri_i_a0, k)
+            if r >= 0 and v >= 0 { rg_ipush(ri_vpool, v) }
+            rg_ipush(ri_br_target, c)
+            rg_ipush(ri_br_start, start)
+            rg_ipush(ri_br_len, rg_ilen(ri_vpool) - start)
+            rg_iset(ri_i_op, k, ro_br)
+            rg_iset(ri_i_a0, k, 0 - 1)
+            rg_iset(ri_i_aux, k, rg_ilen(ri_br_target) - 1)
+        }
+        k += 1
+    }
+    rg_irelease(cd_vmap)
+    cd_inlined += 1
+}
+
+-- Inline every call to a kept inline function; true when any was.
+task cd_inline_calls() -> bool {
+    if not cd_snap_ready { give back false }
+    pilot calls = rg_inew()
+    pilot r = 0
+    repeat until r >= rg_ilen(ri_b_order) {
+        pilot b = rg_iget(ri_b_order, r)
+        if rg_iget(ri_b_defined, b) == 1 {
+            pilot i = rg_iget(ri_b_first, b)
+            repeat until i < 0 {
+                if cd_snap_of(i) >= 0 { rg_ipush(calls, i) }
+                i = rg_iget(ri_i_next, i)
+            }
+        }
+        r += 1
+    }
+    -- Back to front: each split then walks only up to the previous call's
+    -- branch, so a block with many inline calls stays linear.
+    pilot k = rg_ilen(calls) - 1
+    repeat until k < 0 or rg_failed {
+        pilot i = rg_iget(calls, k)
+        cd_inline_call(i, cd_snap_of(i))
+        k -= 1
+    }
+    pilot any = rg_ilen(calls) > 0
+    rg_irelease(calls)
+    give back any
+}
+
+task cd_condense() -> void {
+    cd_min = 0 - cd_max - 1
+    if cd_inline_calls() { ri_dominators() }
+    if rg_failed { give back }
+    pilot nv = ri_value_count()
+    pilot nb = ri_block_count()
+    cd_res = rg_inew()
+    pilot v = 0
+    repeat until v >= nv {
+        rg_ipush(cd_res, v)
+        v += 1
+    }
+    cd_gone = cd_vec(nb, 0)
+    -- copies
+    pilot r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot i = rg_iget(ri_b_first, rg_iget(ri_rpo, r))
+        repeat until i < 0 {
+            pilot next = rg_iget(ri_i_next, i)
+            if rg_iget(ri_i_op, i) == ro_copy { cd_replace(i, rg_iget(ri_i_a0, i)) }
+            i = next
+        }
+        r += 1
+    }
+    -- fold, forward in RPO
+    r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot i = rg_iget(ri_b_first, rg_iget(ri_rpo, r))
+        repeat until i < 0 {
+            pilot next = rg_iget(ri_i_next, i)
+            cd_fold(i)
+            i = next
+        }
+        r += 1
+    }
+    -- folded branches may have cut blocks off
+    ri_dominators()
+    cd_in_edges()
+    -- trivial block parameters, then single-edge merges
+    r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot b = rg_iget(ri_rpo, r)
+        if b != 0 { cd_trivial_params(b) }
+        r += 1
+    }
+    r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot b = rg_iget(ri_rpo, r)
+        if rg_iget(cd_gone, b) == 0 { cd_merge(b) }
+        r += 1
+    }
+    -- dead code: roots, then operands; a live parameter keeps its
+    -- argument on every incoming edge
+    cd_live = cd_vec(ri_value_count(), 0)
+    cd_work = rg_inew()
+    pilot k = 0
+    repeat until k >= rg_iget(ri_b_plen, 0) {
+        cd_mark(cd_param(0, k))
+        k += 1
+    }
+    r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot b = rg_iget(ri_rpo, r)
+        if rg_iget(cd_gone, b) == 0 {
+            pilot i = rg_iget(ri_b_first, b)
+            repeat until i < 0 {
+                if cd_root(rg_iget(ri_i_op, i)) { cd_mark_inst(i) }
+                i = rg_iget(ri_i_next, i)
+            }
+        }
+        r += 1
+    }
+    repeat until rg_ilen(cd_work) == 0 {
+        pilot x = rg_iget(cd_work, rg_ilen(cd_work) - 1)
+        rg_vec_len[cd_work] = rg_ilen(cd_work) - 1
+        if rg_iget(ri_v_kind, x) == 1 {
+            pilot def = rg_iget(ri_v_owner, x)
+            if not cd_root(rg_iget(ri_i_op, def)) { cd_mark_inst(def) }
+        } else {
+            pilot b = rg_iget(ri_v_owner, x)
+            pilot idx = rg_iget(ri_v_index, x)
+            pilot e = 0
+            repeat until e >= cd_in_count(b) {
+                cd_mark(cd_arg(cd_in_at(b, e), idx))
+                e += 1
+            }
+        }
+    }
+    r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot b = rg_iget(ri_rpo, r)
+        if rg_iget(cd_gone, b) == 0 {
+            pilot i = rg_iget(ri_b_first, b)
+            repeat until i < 0 {
+                pilot next = rg_iget(ri_i_next, i)
+                pilot res = rg_iget(ri_i_res, i)
+                if not cd_root(rg_iget(ri_i_op, i)) and (res < 0 or rg_iget(cd_live, res) == 0) {
+                    cd_unlink(i)
+                } else {
+                    cd_rewrite(i)
+                }
+                i = next
+            }
+        }
+        r += 1
+    }
+    r = 0
+    repeat until r >= rg_ilen(ri_rpo) {
+        pilot b = rg_iget(ri_rpo, r)
+        if rg_iget(cd_gone, b) == 0 { cd_compact_params(b) }
+        r += 1
+    }
+    -- layout over the final graph
+    ri_dominators()
+    cd_layout()
+    rg_irelease(cd_live)
+    rg_irelease(cd_work)
+    rg_irelease(cd_gone)
+    rg_irelease(cd_res)
+    ri_verify()
+    if rg_failed { rg_error = "CONDENSER left invalid rgir in @" + rg_wget(ri_fn_name, ri_fn) + ": " + rg_error }
+}

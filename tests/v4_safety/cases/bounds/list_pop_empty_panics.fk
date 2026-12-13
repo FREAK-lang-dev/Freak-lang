@@ -1,0 +1,14 @@
+-- Popping an empty list panics like reading past its end; the length
+-- stays 0 and nothing is moved out.
+-- bible: 7.4
+-- expect: panic
+-- panic: index -1 out of bounds (len 0)
+
+task main() -> int {
+    pilot mut names: List<word> = ["only"]
+    pilot first = names.pop()
+    say first
+    pilot second = names.pop()
+    say second
+    give back 0
+}

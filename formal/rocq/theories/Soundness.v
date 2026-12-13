@@ -421,7 +421,7 @@ Proof.
     { intros l c N. rewrite nth_error_app1; auto. eapply nth_some_lt; eauto. }
     { rewrite app_length; simpl; lia. }
     { apply heap_ok_app; auto. }
-    exists ((p_name p, mkSlot (length Hc) false true) :: Fc), H2.
+    exists ((p_name p, mkSlot (length Hc) true true) :: Fc), H2.
     simpl. rewrite Hm, Hv. unfold ty_eqb. destruct (ty_eq_dec (p_ty p) (p_ty p)) as [TyEq|TyNe]; [|congruence].
     rewrite B. rewrite app_length in Cl; simpl in Cl.
     split; [auto|]. split; [exists ((p_ty p, Some v) :: cs); rewrite Ecs, <- app_assoc; auto|].
@@ -437,7 +437,7 @@ Proof.
         destruct (Cl e I) as [[M Ge]|R2]; [left; split; auto; lia|right; auto].
       * intros x b Px. unfold params_ctx in Px; simpl in Px.
         revert Px; destruct (String.eqb_spec x (p_name p)); intros Px.
-        -- inversion Px; subst; simpl. try rewrite Hm. exists (mkSlot (length Hc) false true), v.
+        -- inversion Px; subst; simpl. try rewrite Hm. exists (mkSlot (length Hc) true true), v.
            simpl. repeat split; auto. try rewrite Ecs. rewrite <- app_assoc.
            rewrite nth_error_app2; [|lia]. rewrite Nat.sub_diag. auto.
         -- destruct (Pm _ _ Px) as [s [v' [Fs [Wr [Mv [N Ge]]]]]].
@@ -682,6 +682,12 @@ Proof.
   rewrite Ns' in Nsi. inversion Nsi; subst. auto.
 Qed.
 
+Lemma ctx_weaker_refl G : ctx_weaker G G.
+Proof.
+  split; [auto|]. intros y b' E. exists b'. repeat split; auto.
+  intros L. unfold live_in. rewrite E. auto.
+Qed.
+
 (* ------------------------------------------------------------------ *)
 (* The main induction, on fuel                                         *)
 (* ------------------------------------------------------------------ *)
@@ -832,7 +838,7 @@ Proof.
   (* ---------------- statements ---------------- *)
   - intros P G s G' F H base PO T W HO.
     destruct T as [G|G G1 m x e t Nx Te|G G1 x e b Te Gx Wb|G G1 e t Te
-                  |G G1 G2 s1 s2 T1 T2|G G0 G1 G2 c s1 s2 Tc T1 T2|G G1 c body Tc Tb Le];
+                  |G G1 G2 s1 s2 T1 T2|G G0 G1 G2 c s1 s2 Tc T1 T2|G Gi G1 c body Wk Tc Tb Le];
       simpl.
     + splits; auto using preserve_refl.
     + (* let *)
@@ -913,22 +919,26 @@ Proof.
       * pose proof (Arm s2 G2 T2 (fun y Ly => proj2 (LJ y Ly))) as A. simpl.
         destruct (eval_stmt n P F H1 s2) as [[F2 H2]| |]; [|exact A|exact I].
         destruct A as [W2 [HO2 Pr2]]. simpl. splits; auto.
-    + (* while *)
+    + (* while: every pass starts from the loop invariant Gi *)
+      assert (Wi : wf_frame Gi F H base).
+      { destruct Wk as [Dk Bk].
+        apply (wf_restore G F H H base G F Gi); auto using preserve_refl. }
       destruct (eval_expr n P F H c) as [[H1 v]| |] eqn:E1;
-        pose proof (IHe P G c TBool G F H base PO Tc W HO) as R1; rewrite E1 in R1;
+        pose proof (IHe P Gi c TBool Gi F H base PO Tc Wi HO) as R1; rewrite E1 in R1;
         [|contradiction|exact I].
       destruct R1 as [V1 [W1 [HO1 Pr1]]].
       destruct (val_ty_bool _ V1) as [bb ->]. destruct bb.
       * destruct (eval_stmt n P F H1 body) as [[Fb H2]| |] eqn:EB;
-          pose proof (IHs P G body G1 F H1 base PO Tb W1 HO1) as RB; rewrite EB in RB;
+          pose proof (IHs P Gi body G1 F H1 base PO Tb W1 HO1) as RB; rewrite EB in RB;
           [|contradiction|exact I].
         destruct RB as [WB [HOB [PrB FFB]]].
-        assert (W2 : wf_frame G F H2 base).
-        { apply (wf_restore G F H1 H2 base G1 Fb); auto.
+        assert (W2 : wf_frame Gi F H2 base).
+        { apply (wf_restore Gi F H1 H2 base G1 Fb); auto.
           intros y b' Gy. exists b'. splits; auto.
           intros Lv. destruct (Le _ _ Gy Lv) as [b1 [G1y L1]].
           unfold live_in. rewrite G1y. auto. }
-        pose proof (IHs P G (SWhile c body) G F H2 base PO (TS_While P G G1 c body Tc Tb Le)
+        pose proof (IHs P Gi (SWhile c body) Gi F H2 base PO
+                      (TS_While P Gi Gi G1 c body (ctx_weaker_refl Gi) Tc Tb Le)
                       W2 HOB) as RW.
         destruct (eval_stmt n P F H2 (SWhile c body)) as [[F3 H3]| |]; [|contradiction|exact I].
         destruct RW as [W3 [HO3 [Pr3 FF3]]].

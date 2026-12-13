@@ -22,7 +22,22 @@ check: all
 	@test "$$(grep -c 'Closed under the global context' assumptions.out)" = 3 || \
 	  { echo "error: a headline theorem depends on an axiom"; exit 1; }
 
+# The proven checker as a program: extract Checker.check_program and the
+# interpreter to OCaml (extract/kernel.ml) and link the kcheck driver.
+# Needs ocamlfind + ocamlopt (Ubuntu: ocaml ocaml-findlib).
+kcheck: extract/kcheck
+
+extract/kernel.ml: all extract/Extract.v
+	cd extract && $(COQC) -R ../theories FreakKernel Extract.v
+
+extract/kcheck: extract/kernel.ml extract/kcheck.ml
+	cd extract && ocamlfind ocamlopt -package str kernel.mli kernel.ml kcheck.ml -o kcheck
+
+# Run the proven checker and Meiya side by side on tests/v4_safety.
+diff: kcheck
+	python3 -u diff/diff_meiya.py --kcheck extract/kcheck
+
 clean:
 	if [ -f CoqMakefile ]; then $(MAKE) -f CoqMakefile clean; fi
 
-.PHONY: all check clean
+.PHONY: all check kcheck diff clean

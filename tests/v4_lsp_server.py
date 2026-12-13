@@ -40,6 +40,100 @@ task main() -> int {
 }
 """
 
+DOCS_URI = "file:///workspace/lsp_docs.fk"
+# Doc comments (bible 13.1) show in hover: `---` above a shape, a task and
+# an attributed task (attribute on its own line or inline); a parameter never
+# shows its task's docs.
+DOCS_SOURCE = """--- A pilot of the squadron.
+shape Pilot {
+    --- The callsign.
+    name: word
+}
+
+---- banner
+--- Says hi.
+---
+--- Twice, if asked.
+task greet(who: word) -> word {
+    give back "hi " + who
+}
+
+--- Old and tired.
+@deprecated
+task old() -> int {
+    give back 1
+}
+
+--- Inline and retired.
+@deprecated task relic(age: int) -> int {
+    give back age
+}
+
+--- Spelled out at length.
+@deprecated(
+    "Retired early."
+)
+task elder() -> int {
+    give back 2
+}
+
+--- Closed on its own line.
+@deprecated(
+    "Retired late."
+) task tail() -> int {
+    give back 5
+}
+
+--- Launched on its own line.
+launch
+task hoisted() -> int {
+    give back 6
+}
+
+--- Scoped and attributed.
+@deprecated
+launch(package)
+task fenced() -> int {
+    give back 7
+}
+
+--- Joined attributes.
+@deprecated(
+    "one"
+) @protagonist(
+    "two"
+)
+task joined() -> int {
+    give back 8
+}
+
+--- Paren in a string.
+@deprecated("(") task pinch() -> int { give back 9 }
+task beyond() -> int { give back 10 }
+
+--- Closing paren in a string.
+@deprecated(")")
+task closer() -> int {
+    give back 11
+}
+
+--- Arguments lead the line.
+@deprecated(
+    "stale") task lead() -> int {
+    give back 12
+}
+
+--- Belongs to first only.
+@deprecated task first() -> int { give back 3 }
+task second() -> int { give back 4 }
+
+task main() -> int {
+    pilot p = Pilot { name: "Takeru" }
+    pilot callsign = greet(p.name)
+    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead()
+}
+"""
+
 
 class Client:
     def __init__(self, command: list[str], env: dict | None = None) -> None:
@@ -226,6 +320,51 @@ def run(server: Path) -> None:
     hover = client.request("textDocument/hover", {"textDocument": doc, "position": position_of(SOURCE, "greet", 1, 1)})
     value = (hover.get("result") or {}).get("contents", {}).get("value", "")
     check("greet" in value and "Task" in value, "hover on a call shows the task", hover)
+
+    docs_doc = {"uri": DOCS_URI}
+    client.notify("textDocument/didOpen", {"textDocument": {**docs_doc, "languageId": "freak", "version": 1, "text": DOCS_SOURCE}})
+    client.wait_notification("textDocument/publishDiagnostics")
+
+    def hover_text(needle: str, occurrence: int) -> str:
+        reply = client.request("textDocument/hover", {"textDocument": docs_doc, "position": position_of(DOCS_SOURCE, needle, occurrence, 1)})
+        return (reply.get("result") or {}).get("contents", {}).get("value", "")
+
+    value = hover_text("greet", 1)
+    check("Says hi.\n\nTwice, if asked." in value and "banner" not in value,
+          "hover on a call shows the task's --- doc comment", value)
+    value = hover_text("old", 1)
+    check("Old and tired." in value, "hover docs skip attribute lines", value)
+    value = hover_text("relic", 1)
+    check("Inline and retired." in value, "hover docs skip an inline attribute", value)
+    value = hover_text("elder", 1)
+    check("Spelled out at length." in value, "hover docs skip a multi-line attribute", value)
+    value = hover_text("tail", 1)
+    check("Closed on its own line." in value, "hover docs skip a multi-line attribute that ends on the declaration's line", value)
+    value = hover_text("hoisted", 1)
+    check("Launched on its own line." in value, "hover docs skip a launch line", value)
+    value = hover_text("fenced", 1)
+    check("Scoped and attributed." in value, "hover docs skip attribute and launch(package) lines", value)
+    value = hover_text("joined", 1)
+    check("Joined attributes." in value, "hover docs skip joined multi-line attributes", value)
+    value = hover_text("beyond", 1)
+    check("Paren in a string." not in value, "a ( inside an attribute string does not swallow the next item", value)
+    value = hover_text("pinch", 1)
+    check("Paren in a string." in value, "an attribute string holding ( keeps its item's docs", value)
+    value = hover_text("closer", 1)
+    check("Closing paren in a string." in value, "a ) inside an attribute string keeps the docs", value)
+    value = hover_text("lead()", 1)
+    check("Arguments lead the line." in value, "hover docs skip an attribute whose last argument shares the declaration's line", value)
+    value = hover_text("second", 1)
+    check("Belongs to first only." not in value, "an attributed one-line item above does not lend its docs", value)
+    value = hover_text("first", 1)
+    check("Belongs to first only." in value, "a one-line attributed item keeps its docs", value)
+    value = hover_text("age", 0)
+    check("Inline and retired." not in value, "a parameter of an attributed task does not show its docs", value)
+    value = hover_text("Pilot", 1)
+    check("A pilot of the squadron." in value and "The callsign." not in value,
+          "hover on a shape shows its doc comment, not its fields'", value)
+    value = hover_text("who", 1)
+    check("Says hi." not in value, "hover on a parameter does not show its task's docs", value)
 
     definition = client.request("textDocument/definition", {"textDocument": doc, "position": position_of(SOURCE, "greet", 1, 1)})
     target = definition.get("result") or {}

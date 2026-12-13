@@ -1,0 +1,12 @@
+; expect-fail: E008
+module "bad"
+
+fn sysv @f() -> i64 {
+
+entry:
+  %x = const.i64 1
+  br next(%x, %x)
+
+next(%y: i64):
+  ret %y
+}

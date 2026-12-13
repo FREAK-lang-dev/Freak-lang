@@ -1,0 +1,10 @@
+-- pop takes no arguments: it always moves the last element out.
+-- bible: 7.4
+-- expect: reject mir
+-- error: list method argument count mismatch|List<int>.pop expects 0 arguments, got 1
+
+task main() -> int {
+    pilot mut xs: List<int> = [1, 2]
+    say xs.pop(0)
+    give back 0
+}

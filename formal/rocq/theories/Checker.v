@@ -114,6 +114,48 @@ Defined.
 Definition ctx_leb (G G' : ctx) : bool :=
   forallb (fun e : name * binding => if b_live (snd e) then live_in G' (fst e) else true) G.
 
+(* Loop invariants. Start from the context before the loop; while the
+   body does not leave live everything the invariant has live, give up
+   (mark moved) the bindings it did not leave live and try again. Each
+   failed try marks at least one more binding moved, so `length G + 1`
+   tries always suffice. Soundness does not depend on the search: the
+   checker re-checks the invariant it returns against TS_While. *)
+Definition ctx_meet (Gi G1 : ctx) : ctx :=
+  map (fun e : name * binding =>
+         (fst e, with_live (snd e) (b_live (snd e) && live_in G1 (fst e)))) Gi.
+
+Fixpoint loop_search (k : nat) (P : program) (c : expr) (f : ctx -> option ctx)
+    (Gi : ctx) : option ctx :=
+  match k with
+  | O => None
+  | S k' =>
+      match check_expr P Gi c with
+      | Some (TBool, G') =>
+          if ctx_eq_dec G' Gi then
+            match f Gi with
+            | Some G1 => if ctx_leb Gi G1 then Some Gi
+                         else loop_search k' P c f (ctx_meet Gi G1)
+            | None => None
+            end
+          else None
+      | _ => None
+      end
+  end.
+
+(* Keep `simpl` from unrolling the search in proofs about check_stmt. *)
+Arguments loop_search : simpl never.
+
+Definition ctx_weakerb (G Gw : ctx) : bool :=
+  forallb (fun e : name * binding =>
+             match lookup (fst e) Gw with Some _ => true | None => false end) G &&
+  forallb (fun e : name * binding =>
+             match lookup (fst e) G with
+             | Some b => ty_eqb (b_ty (snd e)) (b_ty b) &&
+                         (if kind_eq_dec (b_kind (snd e)) (b_kind b) then true else false) &&
+                         (negb (b_live (snd e)) || live_in G (fst e))
+             | None => false
+             end) Gw.
+
 Fixpoint check_stmt (P : program) (G : ctx) (s : stmt) : option ctx :=
   match s with
   | SSkip => Some G
@@ -156,15 +198,9 @@ Fixpoint check_stmt (P : program) (G : ctx) (s : stmt) : option ctx :=
       | _ => None
       end
   | SWhile c body =>
-      match check_expr P G c with
-      | Some (TBool, G') =>
-          if ctx_eq_dec G' G then
-            match check_stmt P G body with
-            | Some G1 => if ctx_leb G G1 then Some G else None
-            | None => None
-            end
-          else None
-      | _ => None
+      match loop_search (S (length G)) P c (fun Gi => check_stmt P Gi body) G with
+      | Some Gi => if ctx_weakerb G Gi then Some Gi else None
+      | None => None
       end
   end.
 
@@ -266,6 +302,34 @@ Proof.
   exists b'; auto.
 Qed.
 
+Lemma loop_search_sound k P c f : forall Gi Gf,
+  loop_search k P c f Gi = Some Gf ->
+  check_expr P Gf c = Some (TBool, Gf) /\
+  exists G1, f Gf = Some G1 /\ ctx_leb Gf G1 = true.
+Proof.
+  induction k as [|k IH]; intros Gi Gf E; unfold loop_search in E; fold loop_search in E; [discriminate|].
+  destruct (check_expr P Gi c) as [[t G']|] eqn:Ec; [|discriminate].
+  destruct t; try discriminate.
+  destruct (ctx_eq_dec G' Gi); [subst G'|discriminate].
+  destruct (f Gi) as [G1|] eqn:Ef; [|discriminate].
+  destruct (ctx_leb Gi G1) eqn:Le.
+  - inversion E; subst Gf. eauto.
+  - eapply IH; eauto.
+Qed.
+
+Lemma ctx_weakerb_sound G Gw : ctx_weakerb G Gw = true -> ctx_weaker G Gw.
+Proof.
+  unfold ctx_weakerb. rewrite andb_true_iff, !forallb_forall. intros [A B]. split.
+  - intros y N. destruct (lookup y G) as [b|] eqn:Gy; [|auto].
+    pose proof (A _ (lookup_in _ _ _ Gy)) as Ay. simpl in Ay. rewrite N in Ay. discriminate.
+  - intros y b' Gwy. pose proof (B _ (lookup_in _ _ _ Gwy)) as By. simpl in By.
+    destruct (lookup y G) as [b|] eqn:Gy; [|discriminate].
+    rewrite !andb_true_iff in By. destruct By as [[Tb Kb] Lb].
+    exists b. split; [auto|]. split; [apply ty_eqb_eq; auto|].
+    split; [destruct (kind_eq_dec (b_kind b') (b_kind b)); [auto|discriminate]|].
+    intros Lv. rewrite Lv in Lb. simpl in Lb. auto.
+Qed.
+
 Lemma check_stmt_sound P s : forall G G', check_stmt P G s = Some G' -> ty_stmt P G s G'.
 Proof.
   pose proof (proj1 (check_expr_sound P)) as CE.
@@ -288,12 +352,12 @@ Proof.
     destruct (check_stmt P G0 s1) as [G1|] eqn:E1; [|discriminate].
     destruct (check_stmt P G0 s2) as [G2|] eqn:E2; [|discriminate].
     inversion E; subst. econstructor; eauto.
-  - destruct (check_expr P G c) as [[t G0]|] eqn:Ec; [|discriminate].
-    destruct t; try discriminate.
-    destruct (ctx_eq_dec G0 G); [subst|discriminate].
-    destruct (check_stmt P G s) as [G1|] eqn:E1; [|discriminate].
-    destruct (ctx_leb G G1) eqn:Le; [|discriminate].
-    inversion E; subst. econstructor; eauto. apply ctx_leb_sound; auto.
+  - destruct (loop_search (S (length G)) P c (fun Gi => check_stmt P Gi s) G)
+      as [Gi|] eqn:Ls; [|discriminate].
+    destruct (ctx_weakerb G Gi) eqn:Wk; [|discriminate].
+    inversion E; subst.
+    destruct (loop_search_sound _ _ _ _ _ _ Ls) as [Ec [G1 [E1 Le]]].
+    econstructor; eauto using ctx_weakerb_sound, ctx_leb_sound.
 Qed.
 
 Lemma nodupb_sound l : nodupb l = true -> NoDup l.

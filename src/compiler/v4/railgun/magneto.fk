@@ -1,0 +1,854 @@
+-- ===================================================================
+-- MAGNETO: register allocation for SLAMFIRE (Master Bible v4, doc 04)
+-- ===================================================================
+-- First cut, `--magneto`, over the verified rgir SLAMFIRE is lowering:
+--
+--   liveness   per-block live-in bitsets over the integer and pointer
+--              values (63 bits a word, so no word ever needs its sign
+--              bit), iterated backward over the block layout to a fixed
+--              point; block parameters are definitions at the block's
+--              start and edge arguments are uses at its terminator;
+--   intervals  one backward walk builds each value's sorted, disjoint
+--              live ranges (gaps are lifetime holes) over half-point
+--              positions: an operand is used at 2i, a result defined at
+--              2i+1, so a value dying at i can hand its register to i's
+--              result. Every use and definition weighs 10^loop depth;
+--   scan       Wimmer-Franz linear scan with active and inactive sets
+--              (an interval inside a hole frees its register): a full
+--              fit takes the register that stays free longest, otherwise
+--              the cheapest set of conflicting intervals is evicted to
+--              its frame slot when it weighs less than the newcomer,
+--              which is spilled otherwise. Intervals are not split yet;
+--   moves      edge arguments become parallel moves resolved by the
+--              Rideau-Serpette-Leroy "Windmill" in O(M) (wm_resolve).
+--
+-- The pool is the System V callee-saved registers rbx and r12-r15:
+-- SLAMFIRE's instruction patterns use rax, rcx, rdx, the argument
+-- registers, r11 and xmm0/xmm1 as temporaries, and values in callee-
+-- saved registers survive calls, so the prologue saves only the ones
+-- used. Floating-point values stay in their frame slots in this cut;
+-- XMM allocation and interval splitting are the next steps. A function
+-- whose live-in bitsets would pass MG_BITSET_BUDGET cells keeps every
+-- value in its frame slot (SLAMFIRE's plain form, still RAILGUN's own
+-- code) rather than exhaust RAILGUN's int heap.
+
+pilot mg_on = false
+-- Allocatable registers, in preference order.
+pilot mg_pool: [int; 5] = [3, 12, 13, 14, 15]
+pilot mg_pool_n = 5
+-- Live-in bitsets of one function may use this many heap cells.
+pilot MG_BITSET_BUDGET = 262144
+pilot mg_big = 4611686018427387904
+pilot mg_home = 0
+pilot mg_used = 0
+-- positions
+pilot mg_order = 0
+pilot mg_lpos = 0
+pilot mg_bfrom = 0
+pilot mg_bto = 0
+pilot mg_ipos = 0
+-- candidates: dense index per value and back
+pilot mg_ci = 0
+pilot mg_cv = 0
+pilot mg_words = 0
+pilot mg_live = 0
+pilot mg_tmp = 0
+-- ranges
+pilot mg_r_start = 0
+pilot mg_r_end = 0
+pilot mg_r_next = 0
+pilot mg_head = 0
+pilot mg_end = 0
+pilot mg_weight = 0
+pilot mg_cursor = 0
+pilot mg_wt = 1
+pilot mg_free: [int; 5] = [0; 5]
+pilot mg_wsum: [int; 5] = [0; 5]
+
+-- ---- bitsets ----
+
+task mg_bit(c: int) -> int {
+    give back 1 << (c % 63)
+}
+
+task mg_set(set: int, base: int, c: int) -> void {
+    pilot w = base + c / 63
+    rg_iset(set, w, rg_iget(set, w) | mg_bit(c))
+}
+
+task mg_clear(set: int, base: int, c: int) -> void {
+    pilot w = base + c / 63
+    rg_iset(set, w, rg_iget(set, w) & (mg_bit(c) ^ (0 - 1)))
+}
+
+-- Values SLAMFIRE rematerializes at each use instead of keeping them in
+-- a register or slot: integer constants that fit a sign-extended imm32,
+-- and stack slot addresses ([rbp - offset]).
+task mg_remat(v: int) -> bool {
+    if not mg_on or v < 0 { give back false }
+    if rg_iget(ri_v_kind, v) != 1 { give back false }
+    pilot i = rg_iget(ri_v_owner, v)
+    pilot op = rg_iget(ri_i_op, i)
+    if op == ro_stackaddr { give back true }
+    if op != ro_consti { give back false }
+    pilot x = sf_const_form(rg_iget(ri_cpool, rg_iget(ri_i_aux, i)), rg_iget(ri_i_ty, i))
+    give back x >= 0 - 2147483648 and x <= 2147483647
+}
+
+-- A rematerialized integer constant (its slot-form value is sf_imm_of).
+task mg_imm(v: int) -> bool {
+    give back mg_remat(v) and rg_iget(ri_i_op, rg_iget(ri_v_owner, v)) == ro_consti
+}
+
+task mg_cand(v: int) -> int {
+    if v < 0 { give back 0 - 1 }
+    give back rg_iget(mg_ci, v)
+}
+
+-- tmp |= live_in of every successor of b
+task mg_out(b: int) -> void {
+    pilot w = 0
+    repeat until w >= mg_words {
+        rg_iset(mg_tmp, w, 0)
+        w += 1
+    }
+    pilot e = 0
+    repeat until e >= ri_edge_count(b) {
+        pilot s = rg_iget(mg_lpos, rg_iget(ri_br_target, ri_edge_at(b, e)))
+        if s >= 0 {
+            w = 0
+            repeat until w >= mg_words {
+                rg_iset(mg_tmp, w, rg_iget(mg_tmp, w) | rg_iget(mg_live, s * mg_words + w))
+                w += 1
+            }
+        }
+        e += 1
+    }
+}
+
+-- The values instruction i reads: a0, a1, call arguments and, for a
+-- branch, its edge arguments. task(v) is applied through mg_use_one.
+task mg_uses(i: int, b: int, from: int, mode: int) -> void {
+    pilot op = rg_iget(ri_i_op, i)
+    mg_use_one(rg_iget(ri_i_a0, i), b, from, i, mode)
+    mg_use_one(rg_iget(ri_i_a1, i), b, from, i, mode)
+    if op == ro_call or op == ro_callind {
+        pilot c = rg_iget(ri_i_aux, i)
+        pilot k = 0
+        repeat until k >= rg_iget(ri_call_len, c) {
+            mg_use_one(rg_iget(ri_vpool, rg_iget(ri_call_start, c) + k), b, from, i, mode)
+            k += 1
+        }
+    }
+    if op == ro_br or op == ro_condbr {
+        pilot e = 0
+        repeat until e >= ri_edge_count(b) {
+            pilot edge = ri_edge_at(b, e)
+            pilot k = 0
+            repeat until k >= rg_iget(ri_br_len, edge) {
+                mg_use_one(rg_iget(ri_vpool, rg_iget(ri_br_start, edge) + k), b, from, i, mode)
+                k += 1
+            }
+            e += 1
+        }
+    }
+}
+
+-- mode 0: liveness (set the bit in tmp); mode 1: ranges.
+task mg_use_one(v: int, b: int, from: int, i: int, mode: int) -> void {
+    pilot c = mg_cand(v)
+    if c < 0 { give back }
+    if mode == 0 {
+        mg_set(mg_tmp, 0, c)
+    } else {
+        mg_add_range(v, from, rg_iget(mg_ipos, i) + 1)
+        rg_iset(mg_weight, v, rg_iget(mg_weight, v) + mg_wt)
+    }
+}
+
+-- ---- ranges ----
+
+task mg_add_range(v: int, s: int, e: int) -> void {
+    pilot h = rg_iget(mg_head, v)
+    if h >= 0 and rg_iget(mg_r_start, h) <= e {
+        if s < rg_iget(mg_r_start, h) { rg_iset(mg_r_start, h, s) }
+        give back
+    }
+    pilot id = rg_ilen(mg_r_start)
+    rg_ipush(mg_r_start, s)
+    rg_ipush(mg_r_end, e)
+    rg_ipush(mg_r_next, h)
+    rg_iset(mg_head, v, id)
+    if h < 0 { rg_iset(mg_end, v, e) }
+}
+
+task mg_def(v: int, s: int) -> void {
+    if mg_cand(v) < 0 { give back }
+    pilot h = rg_iget(mg_head, v)
+    if h < 0 {
+        mg_add_range(v, s, s + 1)
+    } else {
+        rg_iset(mg_r_start, h, s)
+    }
+    rg_iset(mg_weight, v, rg_iget(mg_weight, v) + mg_wt)
+}
+
+task mg_start(v: int) -> int {
+    give back rg_iget(mg_r_start, rg_iget(mg_head, v))
+}
+
+-- Does v's interval cover position p? Its cursor only moves forward,
+-- as the scan's positions do.
+task mg_covers(v: int, p: int) -> bool {
+    pilot r = rg_iget(mg_cursor, v)
+    repeat until r < 0 or rg_iget(mg_r_end, r) > p { r = rg_iget(mg_r_next, r) }
+    rg_iset(mg_cursor, v, r)
+    give back r >= 0 and rg_iget(mg_r_start, r) <= p
+}
+
+-- First position at or after p where a and b both live; mg_big if none.
+task mg_intersect(a: int, b: int, p: int) -> int {
+    pilot x = rg_iget(mg_cursor, a)
+    pilot y = rg_iget(mg_head, b)
+    repeat until x < 0 or y < 0 {
+        pilot lo = rg_iget(mg_r_start, x)
+        if rg_iget(mg_r_start, y) > lo { lo = rg_iget(mg_r_start, y) }
+        if p > lo { lo = p }
+        pilot hi = rg_iget(mg_r_end, x)
+        if rg_iget(mg_r_end, y) < hi { hi = rg_iget(mg_r_end, y) }
+        if lo < hi { give back lo }
+        if rg_iget(mg_r_end, x) <= rg_iget(mg_r_end, y) { x = rg_iget(mg_r_next, x) } else { y = rg_iget(mg_r_next, y) }
+    }
+    give back mg_big
+}
+
+-- ---- the allocator ----
+
+task mg_slot_of(r: int) -> int {
+    pilot k = 0
+    repeat until k >= mg_pool_n {
+        if mg_pool[k] == r { give back k }
+        k += 1
+    }
+    give back 0 - 1
+}
+
+task mg_scan(order: int) -> void {
+    pilot active = rg_inew()
+    pilot inactive = rg_inew()
+    pilot next = rg_inew()
+    pilot n = 0
+    repeat until n >= rg_ilen(order) {
+        pilot cur = rg_iget(order, n)
+        pilot s = mg_start(cur)
+        -- active -> handled / inactive
+        rg_iclear(next)
+        pilot k = 0
+        repeat until k >= rg_ilen(active) {
+            pilot a = rg_iget(active, k)
+            if rg_iget(mg_end, a) > s {
+                if mg_covers(a, s) { rg_ipush(next, a) } else { rg_ipush(inactive, a) }
+            }
+            k += 1
+        }
+        rg_iclear(active)
+        k = 0
+        repeat until k >= rg_ilen(next) {
+            rg_ipush(active, rg_iget(next, k))
+            k += 1
+        }
+        -- inactive -> handled / active
+        rg_iclear(next)
+        k = 0
+        repeat until k >= rg_ilen(inactive) {
+            pilot a = rg_iget(inactive, k)
+            if rg_iget(mg_end, a) > s {
+                if mg_covers(a, s) { rg_ipush(active, a) } else { rg_ipush(next, a) }
+            }
+            k += 1
+        }
+        rg_iclear(inactive)
+        k = 0
+        repeat until k >= rg_ilen(next) {
+            rg_ipush(inactive, rg_iget(next, k))
+            k += 1
+        }
+        -- free_until per register
+        k = 0
+        repeat until k >= mg_pool_n {
+            mg_free[k] = mg_big
+            mg_wsum[k] = 0
+            k += 1
+        }
+        k = 0
+        repeat until k >= rg_ilen(active) {
+            pilot a = rg_iget(active, k)
+            pilot slot = mg_slot_of(rg_iget(mg_home, a))
+            mg_free[slot] = 0
+            mg_wsum[slot] = mg_wsum[slot] + rg_iget(mg_weight, a)
+            k += 1
+        }
+        k = 0
+        repeat until k >= rg_ilen(inactive) {
+            pilot a = rg_iget(inactive, k)
+            pilot slot = mg_slot_of(rg_iget(mg_home, a))
+            pilot t = mg_intersect(a, cur, s)
+            if t < mg_free[slot] { mg_free[slot] = t }
+            if t < mg_big { mg_wsum[slot] = mg_wsum[slot] + rg_iget(mg_weight, a) }
+            k += 1
+        }
+        pilot best = 0
+        k = 1
+        repeat until k >= mg_pool_n {
+            if mg_free[k] > mg_free[best] { best = k }
+            k += 1
+        }
+        if mg_free[best] >= rg_iget(mg_end, cur) {
+            rg_iset(mg_home, cur, mg_pool[best])
+            rg_ipush(active, cur)
+        } else {
+            -- No register is free for the whole interval: evict the
+            -- lightest register's conflicting intervals if they weigh
+            -- less than cur, else cur keeps its frame slot.
+            pilot cheap = 0
+            k = 1
+            repeat until k >= mg_pool_n {
+                if mg_wsum[k] < mg_wsum[cheap] { cheap = k }
+                k += 1
+            }
+            if mg_wsum[cheap] < rg_iget(mg_weight, cur) {
+                pilot reg = mg_pool[cheap]
+                rg_iclear(next)
+                k = 0
+                repeat until k >= rg_ilen(active) {
+                    pilot a = rg_iget(active, k)
+                    if rg_iget(mg_home, a) == reg { rg_iset(mg_home, a, 0 - 1) } else { rg_ipush(next, a) }
+                    k += 1
+                }
+                rg_iclear(active)
+                k = 0
+                repeat until k >= rg_ilen(next) {
+                    rg_ipush(active, rg_iget(next, k))
+                    k += 1
+                }
+                rg_iclear(next)
+                k = 0
+                repeat until k >= rg_ilen(inactive) {
+                    pilot a = rg_iget(inactive, k)
+                    if rg_iget(mg_home, a) == reg and mg_intersect(a, cur, s) < mg_big {
+                        rg_iset(mg_home, a, 0 - 1)
+                    } else {
+                        rg_ipush(next, a)
+                    }
+                    k += 1
+                }
+                rg_iclear(inactive)
+                k = 0
+                repeat until k >= rg_ilen(next) {
+                    rg_ipush(inactive, rg_iget(next, k))
+                    k += 1
+                }
+                rg_iset(mg_home, cur, reg)
+                rg_ipush(active, cur)
+            }
+        }
+        n += 1
+    }
+    rg_irelease(active)
+    rg_irelease(inactive)
+    rg_irelease(next)
+}
+
+-- Allocate the current function: fills mg_home (register or -1 per
+-- value) and mg_used (the pool registers taken, as a bit mask).
+task mg_allocate() -> void {
+    pilot nv = ri_value_count()
+    mg_used = 0
+    if mg_home != 0 { rg_irelease(mg_home) }
+    mg_home = cd_vec(nv, 0 - 1)
+    -- Layout: SLAMFIRE's block order, reachable blocks only.
+    pilot nb = ri_block_count()
+    mg_lpos = cd_vec(nb, 0 - 1)
+    mg_order = rg_inew()
+    pilot k = 0
+    repeat until k >= rg_ilen(ri_b_order) {
+        pilot b = rg_iget(ri_b_order, k)
+        if rg_iget(ri_rpo_num, b) >= 0 {
+            rg_iset(mg_lpos, b, rg_ilen(mg_order))
+            rg_ipush(mg_order, b)
+        }
+        k += 1
+    }
+    pilot nl = rg_ilen(mg_order)
+    -- Candidates: integer and pointer values.
+    mg_ci = cd_vec(nv, 0 - 1)
+    mg_cv = rg_inew()
+    pilot v = 0
+    repeat until v >= nv {
+        pilot t = rg_iget(ri_v_ty, v)
+        if rg_iget(ri_v_kind, v) >= 0 and not ri_is_fp(t) and t != ri_void and not mg_remat(v) {
+            rg_iset(mg_ci, v, rg_ilen(mg_cv))
+            rg_ipush(mg_cv, v)
+        }
+        v += 1
+    }
+    mg_words = (rg_ilen(mg_cv) + 62) / 63
+    if nl * mg_words > MG_BITSET_BUDGET or nl == 0 or mg_words == 0 {
+        rg_irelease(mg_lpos)
+        rg_irelease(mg_order)
+        rg_irelease(mg_ci)
+        rg_irelease(mg_cv)
+        give back
+    }
+    -- Positions: a block's parameters at its first position, then two
+    -- per instruction.
+    mg_bfrom = cd_vec(nb, 0)
+    mg_bto = cd_vec(nb, 0)
+    mg_ipos = cd_vec(ri_inst_count(), 0)
+    pilot pos = 0
+    k = 0
+    repeat until k >= nl {
+        pilot b = rg_iget(mg_order, k)
+        rg_iset(mg_bfrom, b, pos)
+        pos += 2
+        pilot i = rg_iget(ri_b_first, b)
+        repeat until i < 0 {
+            rg_iset(mg_ipos, i, pos)
+            pos += 2
+            i = rg_iget(ri_i_next, i)
+        }
+        rg_iset(mg_bto, b, pos)
+        k += 1
+    }
+    -- Liveness to a fixed point, blocks backward.
+    mg_live = cd_vec(nl * mg_words, 0)
+    mg_tmp = cd_vec(mg_words, 0)
+    pilot changed = true
+    repeat until not changed {
+        changed = false
+        k = nl - 1
+        repeat until k < 0 {
+            pilot b = rg_iget(mg_order, k)
+            mg_out(b)
+            pilot i = rg_iget(ri_b_last, b)
+            repeat until i < 0 {
+                pilot res = rg_iget(ri_i_res, i)
+                if mg_cand(res) >= 0 { mg_clear(mg_tmp, 0, mg_cand(res)) }
+                mg_uses(i, b, 0, 0)
+                i = rg_iget(ri_i_prev, i)
+            }
+            pilot p = 0
+            repeat until p >= rg_iget(ri_b_plen, b) {
+                pilot pv = rg_iget(ri_vpool, rg_iget(ri_b_pstart, b) + p)
+                if mg_cand(pv) >= 0 { mg_clear(mg_tmp, 0, mg_cand(pv)) }
+                p += 1
+            }
+            pilot w = 0
+            repeat until w >= mg_words {
+                if rg_iget(mg_live, k * mg_words + w) != rg_iget(mg_tmp, w) {
+                    rg_iset(mg_live, k * mg_words + w, rg_iget(mg_tmp, w))
+                    changed = true
+                }
+                w += 1
+            }
+            k -= 1
+        }
+    }
+    -- Ranges and weights, blocks backward.
+    cd_find_loops()
+    mg_r_start = rg_inew()
+    mg_r_end = rg_inew()
+    mg_r_next = rg_inew()
+    mg_head = cd_vec(nv, 0 - 1)
+    mg_end = cd_vec(nv, 0)
+    mg_weight = cd_vec(nv, 0)
+    k = nl - 1
+    repeat until k < 0 {
+        pilot b = rg_iget(mg_order, k)
+        pilot from = rg_iget(mg_bfrom, b)
+        pilot depth = cd_depth(b)
+        if depth > 4 { depth = 4 }
+        mg_wt = 1
+        repeat until depth <= 0 {
+            mg_wt = mg_wt * 10
+            depth -= 1
+        }
+        mg_out(b)
+        pilot w = 0
+        repeat until w >= mg_words {
+            pilot word = rg_iget(mg_tmp, w)
+            if word != 0 {
+                pilot bit = 0
+                repeat until bit >= 63 {
+                    if (word & (1 << bit)) != 0 { mg_add_range(rg_iget(mg_cv, w * 63 + bit), from, rg_iget(mg_bto, b)) }
+                    bit += 1
+                }
+            }
+            w += 1
+        }
+        pilot i = rg_iget(ri_b_last, b)
+        repeat until i < 0 {
+            pilot res = rg_iget(ri_i_res, i)
+            if res >= 0 { mg_def(res, rg_iget(mg_ipos, i) + 1) }
+            mg_uses(i, b, from, 1)
+            i = rg_iget(ri_i_prev, i)
+        }
+        pilot p = 0
+        repeat until p >= rg_iget(ri_b_plen, b) {
+            mg_def(rg_iget(ri_vpool, rg_iget(ri_b_pstart, b) + p), from)
+            p += 1
+        }
+        k -= 1
+    }
+    cd_loops_release()
+    -- Intervals sorted by start (counting sort over positions).
+    pilot counts = cd_vec(pos + 2, 0)
+    pilot c = 0
+    repeat until c >= rg_ilen(mg_cv) {
+        v = rg_iget(mg_cv, c)
+        if rg_iget(mg_head, v) >= 0 {
+            pilot st = mg_start(v)
+            rg_iset(counts, st + 1, rg_iget(counts, st + 1) + 1)
+        }
+        c += 1
+    }
+    pilot q = 1
+    repeat until q >= pos + 2 {
+        rg_iset(counts, q, rg_iget(counts, q) + rg_iget(counts, q - 1))
+        q += 1
+    }
+    pilot total = rg_iget(counts, pos + 1)
+    pilot sorted = cd_vec(total, 0)
+    c = 0
+    repeat until c >= rg_ilen(mg_cv) {
+        v = rg_iget(mg_cv, c)
+        if rg_iget(mg_head, v) >= 0 {
+            pilot st = mg_start(v)
+            rg_iset(sorted, rg_iget(counts, st), v)
+            rg_iset(counts, st, rg_iget(counts, st) + 1)
+        }
+        c += 1
+    }
+    mg_cursor = rg_inew()
+    v = 0
+    repeat until v >= nv {
+        rg_ipush(mg_cursor, rg_iget(mg_head, v))
+        v += 1
+    }
+    mg_scan(sorted)
+    v = 0
+    repeat until v >= nv {
+        pilot r = rg_iget(mg_home, v)
+        if r >= 0 { mg_used = mg_used | (1 << mg_slot_of(r)) }
+        v += 1
+    }
+    rg_irelease(sorted)
+    rg_irelease(counts)
+    rg_irelease(mg_cursor)
+    rg_irelease(mg_r_start)
+    rg_irelease(mg_r_end)
+    rg_irelease(mg_r_next)
+    rg_irelease(mg_head)
+    rg_irelease(mg_end)
+    rg_irelease(mg_weight)
+    rg_irelease(mg_live)
+    rg_irelease(mg_tmp)
+    rg_irelease(mg_ipos)
+    rg_irelease(mg_bfrom)
+    rg_irelease(mg_bto)
+    rg_irelease(mg_lpos)
+    rg_irelease(mg_order)
+    rg_irelease(mg_ci)
+    rg_irelease(mg_cv)
+}
+
+-- ---- Windmill: parallel moves in O(M) (doc 04 section 4.2) ----
+-- Locations are dense ids: 0-15 the GPRs, 16 and up stack slots. The
+-- moves (wm_src[k] -> wm_dst[k], every destination distinct) become a
+-- sequence of plain moves in wm_out_src/wm_out_dst, none of them stack
+-- to stack: those go through the scratch register r11, which no move
+-- may name. A cycle breaks through r11 when it holds at most one stack
+-- to stack move (pivoting on that one), through wm_emergency otherwise.
+pilot wm_scratch = 11
+pilot wm_emergency = 0
+pilot wm_writer = 0
+pilot wm_count = 0
+pilot wm_src = 0
+pilot wm_dst = 0
+pilot wm_done = 0
+pilot wm_ready = 0
+pilot wm_out_src = 0
+pilot wm_out_dst = 0
+-- statistics for the stress test
+pilot wm_cycles = 0
+pilot wm_s2s: [int; 3] = [0; 3]
+
+-- Scratch for location ids below `locs`; the emergency slot's id.
+task wm_init(locs: int, emergency: int) -> void {
+    wm_writer = cd_vec(locs, 0 - 1)
+    wm_count = cd_vec(locs, 0)
+    wm_src = rg_inew()
+    wm_dst = rg_inew()
+    wm_done = rg_inew()
+    wm_ready = rg_inew()
+    wm_out_src = rg_inew()
+    wm_out_dst = rg_inew()
+    wm_emergency = emergency
+}
+
+task wm_release() -> void {
+    rg_irelease(wm_writer)
+    rg_irelease(wm_count)
+    rg_irelease(wm_src)
+    rg_irelease(wm_dst)
+    rg_irelease(wm_done)
+    rg_irelease(wm_ready)
+    rg_irelease(wm_out_src)
+    rg_irelease(wm_out_dst)
+}
+
+task wm_is_stack(loc: int) -> bool {
+    give back loc >= 16
+}
+
+task wm_emit(s: int, d: int) -> void {
+    if s == d { give back }
+    if wm_is_stack(s) and wm_is_stack(d) {
+        rg_ipush(wm_out_src, s)
+        rg_ipush(wm_out_dst, wm_scratch)
+        rg_ipush(wm_out_src, wm_scratch)
+        rg_ipush(wm_out_dst, d)
+    } else {
+        rg_ipush(wm_out_src, s)
+        rg_ipush(wm_out_dst, d)
+    }
+}
+
+task wm_add(s: int, d: int) -> void {
+    rg_ipush(wm_src, s)
+    rg_ipush(wm_dst, d)
+}
+
+-- Resolve the moves added since the last call; the plain moves are in
+-- wm_out_src/wm_out_dst (cleared first).
+task wm_resolve() -> void {
+    pilot m = rg_ilen(wm_src)
+    rg_iclear(wm_out_src)
+    rg_iclear(wm_out_dst)
+    rg_iclear(wm_done)
+    rg_iclear(wm_ready)
+    pilot i = 0
+    repeat until i >= m {
+        pilot s = rg_iget(wm_src, i)
+        pilot d = rg_iget(wm_dst, i)
+        if s == d {
+            rg_ipush(wm_done, 1)
+        } else {
+            rg_ipush(wm_done, 0)
+            rg_iset(wm_writer, d, i)
+            rg_iset(wm_count, s, rg_iget(wm_count, s) + 1)
+        }
+        i += 1
+    }
+    i = 0
+    repeat until i >= m {
+        if rg_iget(wm_done, i) == 0 and rg_iget(wm_count, rg_iget(wm_dst, i)) == 0 { rg_ipush(wm_ready, i) }
+        i += 1
+    }
+    -- Phase 1: chains and trees.
+    repeat until rg_ilen(wm_ready) == 0 {
+        i = rg_iget(wm_ready, rg_ilen(wm_ready) - 1)
+        rg_vec_len[wm_ready] = rg_ilen(wm_ready) - 1
+        pilot s = rg_iget(wm_src, i)
+        pilot d = rg_iget(wm_dst, i)
+        rg_iset(wm_done, i, 1)
+        rg_iset(wm_writer, d, 0 - 1)
+        wm_emit(s, d)
+        rg_iset(wm_count, s, rg_iget(wm_count, s) - 1)
+        if rg_iget(wm_count, s) == 0 {
+            pilot pred = rg_iget(wm_writer, s)
+            if pred >= 0 { rg_ipush(wm_ready, pred) }
+        }
+    }
+    -- Phase 2: what is left are disjoint simple cycles.
+    pilot start = 0
+    repeat until start >= m {
+        if rg_iget(wm_done, start) == 0 {
+            wm_cycles += 1
+            pilot s2s = 0
+            pilot pivot = start
+            pilot cur = start
+            pilot going = true
+            repeat until not going {
+                pilot s = rg_iget(wm_src, cur)
+                if wm_is_stack(s) and wm_is_stack(rg_iget(wm_dst, cur)) {
+                    s2s += 1
+                    pivot = cur
+                }
+                cur = rg_iget(wm_writer, s)
+                if cur == start { going = false }
+            }
+            if s2s >= 2 { wm_s2s[2] = wm_s2s[2] + 1 } else { wm_s2s[s2s] = wm_s2s[s2s] + 1 }
+            pilot temp = wm_scratch
+            if s2s >= 2 { temp = wm_emergency }
+            pilot ps = rg_iget(wm_src, pivot)
+            pilot pd = rg_iget(wm_dst, pivot)
+            wm_emit(ps, temp)
+            rg_iset(wm_done, pivot, 1)
+            cur = rg_iget(wm_writer, ps)
+            repeat until cur == pivot {
+                pilot s = rg_iget(wm_src, cur)
+                wm_emit(s, rg_iget(wm_dst, cur))
+                rg_iset(wm_done, cur, 1)
+                cur = rg_iget(wm_writer, s)
+            }
+            wm_emit(temp, pd)
+        }
+        start += 1
+    }
+    -- Cleanup: touch only the ids used.
+    i = 0
+    repeat until i >= m {
+        rg_iset(wm_count, rg_iget(wm_src, i), 0)
+        rg_iset(wm_writer, rg_iget(wm_dst, i), 0 - 1)
+        i += 1
+    }
+    rg_iclear(wm_src)
+    rg_iclear(wm_dst)
+}
+
+-- railgun --windmill-test <cases> <seed>: random parallel-move sets over
+-- 7 registers and 8 stack slots, resolved, then run on a symbolic
+-- machine: every destination must end up with its source's old value,
+-- every other location (r11 and the emergency slot aside) unchanged,
+-- and no plain move may go stack to stack.
+pilot wm_rng = 1
+
+task wm_rand(n: int) -> int {
+    wm_rng = (wm_rng * 1103515245 + 12345) % 2147483648
+    give back (wm_rng / 65536) % n
+}
+
+task wm_test_main() -> int {
+    pilot cases = word_to_int(process::arg(2))
+    wm_rng = word_to_int(process::arg(3))
+    if cases <= 0 {
+        say "RAILGUN-FAIL usage: railgun --windmill-test <cases> <seed>"
+        give back 2
+    }
+    -- Locations: GPRs 0-3 and 5-7, stack ids 16-23; emergency 24.
+    pilot locs = rg_inew()
+    pilot k = 0
+    repeat until k >= 8 {
+        if k != 4 { rg_ipush(locs, k) }
+        k += 1
+    }
+    k = 16
+    repeat until k >= 24 {
+        rg_ipush(locs, k)
+        k += 1
+    }
+    pilot nloc = rg_ilen(locs)
+    wm_init(25, 24)
+    pilot val = cd_vec(25, 0)
+    pilot is_dst = cd_vec(25, 0)
+    pilot ms = rg_inew()
+    pilot md = rg_inew()
+    pilot moves = 0
+    pilot n = 0
+    repeat until n >= cases {
+        -- destinations: a random subset; sources: a permutation of them
+        -- (pure cycles), sometimes re-aimed at any location.
+        pilot pick = rg_inew()
+        k = 0
+        repeat until k >= nloc {
+            rg_ipush(pick, rg_iget(locs, k))
+            k += 1
+        }
+        k = nloc - 1
+        repeat until k <= 0 {
+            pilot j = wm_rand(k + 1)
+            pilot t = rg_iget(pick, k)
+            rg_iset(pick, k, rg_iget(pick, j))
+            rg_iset(pick, j, t)
+            k -= 1
+        }
+        pilot m = 1 + wm_rand(12)
+        if m > nloc { m = nloc }
+        rg_iclear(ms)
+        rg_iclear(md)
+        k = 0
+        repeat until k >= m {
+            rg_ipush(md, rg_iget(pick, k))
+            rg_ipush(ms, rg_iget(pick, k))
+            k += 1
+        }
+        k = m - 1
+        repeat until k <= 0 {
+            pilot j = wm_rand(k + 1)
+            pilot t = rg_iget(ms, k)
+            rg_iset(ms, k, rg_iget(ms, j))
+            rg_iset(ms, j, t)
+            k -= 1
+        }
+        pilot mode = wm_rand(3)
+        if mode > 0 {
+            k = 0
+            repeat until k >= m {
+                if wm_rand(3) < mode { rg_iset(ms, k, rg_iget(locs, wm_rand(nloc))) }
+                k += 1
+            }
+        }
+        -- run
+        k = 0
+        repeat until k >= 25 {
+            rg_iset(val, k, 100 + k)
+            rg_iset(is_dst, k, 0)
+            k += 1
+        }
+        rg_iset(val, wm_scratch, 0 - 1)
+        rg_iset(val, 24, 0 - 2)
+        k = 0
+        repeat until k >= m {
+            wm_add(rg_iget(ms, k), rg_iget(md, k))
+            rg_iset(is_dst, rg_iget(md, k), 1)
+            k += 1
+        }
+        moves += m
+        wm_resolve()
+        pilot bad = ""
+        k = 0
+        repeat until k >= rg_ilen(wm_out_src) {
+            pilot s = rg_iget(wm_out_src, k)
+            pilot d = rg_iget(wm_out_dst, k)
+            if wm_is_stack(s) and wm_is_stack(d) { bad = "a stack-to-stack move" }
+            rg_iset(val, d, rg_iget(val, s))
+            k += 1
+        }
+        k = 0
+        repeat until k >= m {
+            if rg_iget(val, rg_iget(md, k)) != 100 + rg_iget(ms, k) { bad = "a destination lost its source" }
+            k += 1
+        }
+        k = 0
+        repeat until k >= nloc {
+            pilot l = rg_iget(locs, k)
+            if rg_iget(is_dst, l) == 0 and rg_iget(val, l) != 100 + l { bad = "a location no move names changed" }
+            k += 1
+        }
+        if bad != "" {
+            pilot text = ""
+            k = 0
+            repeat until k >= m {
+                text = text + " " + word_from_int(rg_iget(ms, k)) + "->" + word_from_int(rg_iget(md, k))
+                k += 1
+            }
+            say "RAILGUN-FAIL windmill case " + word_from_int(n) + ": " + bad + ":" + text
+            give back 1
+        }
+        rg_irelease(pick)
+        n += 1
+    }
+    say "windmill: " + word_from_int(cases) + " cases, " + word_from_int(moves) + " moves, " + word_from_int(wm_cycles) + " cycles (stack-to-stack moves per cycle 0: " + word_from_int(wm_s2s[0]) + ", 1: " + word_from_int(wm_s2s[1]) + ", 2+: " + word_from_int(wm_s2s[2]) + "), all ok"
+    give back 0
+}

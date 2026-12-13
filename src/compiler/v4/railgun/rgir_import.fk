@@ -1,0 +1,1659 @@
+-- ===================================================================
+-- rgir importer: V4's LLVM text module -> rgir (railgun --import)
+-- ===================================================================
+-- Until V4 writes rgir itself, this importer turns the LLVM text module
+-- V4 emits into rgir, so every program the gate runs also runs through
+-- rgir, CONDENSER's verifier and SLAMFIRE. It reuses RAILGUN's LLVM
+-- reader (tokens, types, layouts, operands) and writes .rgir text lines,
+-- which rgir.fk then parses, verifies, prints or compiles: the importer
+-- never builds machine code itself.
+--
+-- rgir is scalar-only (Master Bible v4, doc 02), so the importer lowers
+-- what LLVM says with more:
+--
+--   * a first-class aggregate value becomes its scalar leaves, one rgir
+--     value each (extractvalue and insertvalue pick and replace leaves, a
+--     phi becomes one block parameter per leaf);
+--   * an aggregate argument passes its leaves, as RAILGUN's text route
+--     does; an aggregate result comes back through a hidden first `ptr`
+--     parameter that points at the caller's slot (only RAILGUN code
+--     returns aggregates, the C runtime never does);
+--   * select becomes branch-free masking, the overflow intrinsics become
+--     the add/sub/mul plus the scalar test for their flag (the multiply's
+--     high half built from 32-bit halves);
+--   * a phi becomes a block parameter, filled on each edge;
+--   * a narrow zeroext parameter or result travels as i32 (zero-extended
+--     by the side that hands it over), the C ABI's promotion;
+--   * llvm.memset / memcpy / memmove call the C functions; llvm.trap and
+--     unreachable trap.
+--
+-- Blocks are imported in reverse postorder, so every definition is seen
+-- before its uses; blocks no path reaches are dropped. Anything else
+-- (switch, byval, wider-than-i64 integers, aggregate constants written
+-- out field by field, ...) is refused with a RAILGUN-FAIL line naming it.
+
+pilot ii_out = 0
+pilot ii_body = 0
+pilot ii_slots = 0
+-- LLVM local name -> its rgir values (space-separated: an aggregate's
+-- leaves), through an index into ii_lists.
+pilot ii_names = 0
+pilot ii_lists = 0
+pilot ii_count = 0
+pilot ii_slot_count = 0
+pilot ii_dead: bool = false
+-- True while the entry block is imported: an alloca anywhere else may run
+-- more than once and needs a fresh allocation each time, which a fixed
+-- stack slot can't give.
+pilot ii_in_entry: bool = false
+pilot ii_cur = ""
+pilot ii_labels = 0
+pilot ii_phis = 0
+pilot ii_ret_ty = 0
+pilot ii_ret_zext: bool = false
+-- LLVM global name -> 1 function, 2 data.
+pilot ii_kinds = 0
+-- Per function name: does its result / each parameter travel as i32?
+pilot ii_sig_map = 0
+pilot ii_sig_rzx = 0
+pilot ii_sig_pzx = 0
+pilot ii_extras = 0
+pilot ii_extra_lines = 0
+pilot ii_lf_off = 0
+pilot ii_lf_types = ""
+-- The most scalar leaves an aggregate SSA value may have: each leaf is
+-- an rgir value (a frame slot under SLAMFIRE). V4's largest is a shape
+-- holding [300 x i8] (zero_fill_native); bigger ones belong in memory.
+pilot ii_leaf_cap = 1024
+
+task ii_fail(message: word) -> void {
+    if not rg_failed { rg_fail("rgir import: " + message) }
+}
+
+task ii_init() -> void {
+    ii_out = array_new()
+    ii_kinds = rg_map_new(256)
+    ii_sig_map = rg_map_new(256)
+    ii_sig_rzx = rg_inew()
+    ii_sig_pzx = rg_inew()
+    ii_extras = rg_map_new(8)
+    ii_extra_lines = array_new()
+    ii_lf_off = rg_inew()
+}
+
+task ii_fresh() -> word {
+    pilot name = "v" + word_from_int(ii_count)
+    ii_count += 1
+    give back name
+}
+
+task ii_emit(line: word) -> void {
+    array_push(ii_body, "  " + line)
+}
+
+-- `%v = text` for a fresh v; the new value's name.
+task ii_def(text: word) -> word {
+    pilot v = ii_fresh()
+    ii_emit("%" + v + " = " + text)
+    give back v
+}
+
+task ii_bind(name: word, list: word) -> void {
+    rg_map_put(ii_names, name, array_len(ii_lists))
+    array_push(ii_lists, list)
+}
+
+task ii_lookup(name: word) -> word {
+    pilot at = rg_map_get(ii_names, name)
+    if at < 0 {
+        ii_fail("%" + name + " is used before its definition was imported")
+        give back "undef"
+    }
+    give back rg_wget(ii_lists, at)
+}
+
+-- ---- value lists (space-separated rgir names) ----
+
+task ii_len(list: word) -> int {
+    if list == "" { give back 0 }
+    pilot n = 1
+    pilot i = 0
+    repeat until i >= list.bytes() {
+        if list.byte_at(i) == 32 { n += 1 }
+        i += 1
+    }
+    give back n
+}
+
+task ii_join(a: word, b: word) -> word {
+    if a == "" { give back b }
+    if b == "" { give back a }
+    give back a + " " + b
+}
+
+task ii_sub(list: word, start: int, count: int) -> word {
+    pilot out = ""
+    pilot k = 0
+    repeat until k >= count {
+        out = ii_join(out, ri_nth(list, start + k))
+        k += 1
+    }
+    give back out
+}
+
+-- "%a, %b, %c" for a list.
+task ii_args(list: word) -> word {
+    pilot out = ""
+    pilot k = 0
+    pilot n = ii_len(list)
+    repeat until k >= n {
+        if k > 0 { out = out + ", " }
+        out = out + "%" + ri_nth(list, k)
+        k += 1
+    }
+    give back out
+}
+
+-- ---- types ----
+
+task ii_rt(ty: int) -> word {
+    pilot kind = rg_kind(ty)
+    if kind == rg_kind_int {
+        pilot bits = rg_bits(ty)
+        if bits == 1 { give back "i1" }
+        if bits == 8 { give back "i8" }
+        if bits == 16 { give back "i16" }
+        if bits == 32 { give back "i32" }
+        if bits == 64 { give back "i64" }
+        ii_fail("i" + word_from_int(bits) + " has no rgir type")
+        give back "i64"
+    }
+    if kind == rg_kind_ptr { give back "ptr" }
+    if kind == rg_kind_double { give back "f64" }
+    if kind == rg_kind_float { give back "f32" }
+    ii_fail("a value of a type rgir has no scalar for")
+    give back "i64"
+}
+
+-- An integer narrower than 32 bits (what zeroext widens).
+task ii_narrow(ty: int) -> bool {
+    give back rg_kind(ty) == rg_kind_int and rg_bits(ty) < 32
+}
+
+task ii_leaf_count(ty: int) -> int {
+    pilot t = rg_resolve(ty)
+    pilot kind = rg_iget(rg_ty_kind, t)
+    if kind == rg_kind_array { give back rg_iget(rg_ty_count, t) * ii_leaf_count(rg_member(t, 0)) }
+    if kind == rg_kind_struct {
+        pilot n = 0
+        pilot i = 0
+        repeat until i >= rg_iget(rg_ty_count, t) {
+            n += ii_leaf_count(rg_member(t, i))
+            i += 1
+        }
+        give back n
+    }
+    give back 1
+}
+
+-- The leaves of an aggregate: ii_lf_types (rgir type names) and
+-- ii_lf_off (byte offsets). Their count.
+task ii_leaves(ty: int) -> int {
+    pilot n = ii_leaf_count(ty)
+    if n > ii_leaf_cap {
+        ii_fail("an aggregate value with " + word_from_int(n) + " scalar leaves")
+        give back 0
+    }
+    rg_leaves_reset()
+    rg_leaves(ty, 0)
+    rg_iclear(ii_lf_off)
+    ii_lf_types = ""
+    pilot k = 0
+    repeat until k >= rg_ilen(rg_leaf_ty) {
+        rg_ipush(ii_lf_off, rg_iget(rg_leaf_off, k))
+        ii_lf_types = ii_join(ii_lf_types, ii_rt(rg_iget(rg_leaf_ty, k)))
+        k += 1
+    }
+    give back rg_ilen(rg_leaf_ty)
+}
+
+-- Constant member indices after an aggregate operand (`, 1, 0`): the
+-- first leaf they select; the member type is left in ii_walk_ty.
+pilot ii_walk_ty = 0
+
+task ii_walk(ty: int) -> int {
+    pilot start = 0
+    pilot cur = ty
+    repeat until not rg_accept(k_comma) or rg_failed {
+        pilot index = word_to_int(rg_advance())
+        pilot t = rg_resolve(cur)
+        if rg_iget(rg_ty_kind, t) == rg_kind_array {
+            start += index * ii_leaf_count(rg_member(t, 0))
+        } else {
+            pilot j = 0
+            repeat until j >= index {
+                start += ii_leaf_count(rg_member(t, j))
+                j += 1
+            }
+        }
+        cur = rg_member(t, index)
+    }
+    ii_walk_ty = cur
+    give back start
+}
+
+-- ---- operands ----
+
+-- The rgir spelling of an LLVM global's symbol (RAILGUN's renaming of
+-- names the assembler could not spell), unquoted.
+task ii_sym(name: word) -> word {
+    pilot s = rg_sym(name)
+    if s.starts_with("\"") { give back s.slice(1, s.bytes() - 1) }
+    give back s
+}
+
+task ii_addr(name: word) -> word {
+    pilot kind = rg_map_get(ii_kinds, name)
+    if kind == 1 { give back ii_def("func_addr " + ri_sym_text(ii_sym(name))) }
+    if kind != 2 { ii_fail("unknown symbol @" + name) }
+    give back ii_def("global_addr " + ri_sym_text(ii_sym(name)))
+}
+
+task ii_zero(rt: word) -> word {
+    if rt == "ptr" { give back ii_def("null") }
+    if rt == "f64" or rt == "f32" { give back ii_def("const." + rt + " 0x0000000000000000") }
+    give back ii_def("const." + rt + " 0")
+}
+
+-- IEEE bits of an LLVM float literal for rgir type rt, as 0x + 16 hex
+-- digits. LLVM writes a float constant as the double it equals.
+task ii_fbits(lit: word, rt: word) -> word {
+    pilot lo = 0
+    pilot hi = 0
+    if lit.starts_with("0x") or lit.starts_with("0X") {
+        rg_mz_hex(lit)
+        lo = rg_mz_lo
+        hi = rg_mz_hi
+        if rt == "f32" {
+            pilot sign = hi / 2147483648
+            pilot dexp = (hi / 1048576) % 2048
+            pilot dm = hi % 1048576
+            if dexp == 0 and dm == 0 and lo == 0 {
+                lo = sign * 2147483648
+            } else {
+                pilot e = dexp - 1023 + 127
+                if dexp == 2047 { e = 255 }
+                if e < 1 or e > 255 or lo % 536870912 != 0 {
+                    ii_fail("float constant " + lit + " is not a normal float")
+                }
+                lo = sign * 2147483648 + e * 8388608 + dm * 8 + lo / 536870912
+            }
+            hi = 0
+        }
+    } else {
+        rg_mz_float_bits(lit, rt == "f64")
+        lo = rg_mz_lo
+        hi = rg_mz_hi
+        if rt == "f32" { hi = 0 }
+    }
+    give back "0x" + ri_hex8(hi) + ri_hex8(lo)
+}
+
+-- A scalar operand of LLVM type ty: its rgir value, constants made here.
+task ii_value(k: int, ty: int) -> word {
+    pilot kind = rg_op_kind_of(k)
+    pilot rt = ii_rt(ty)
+    if kind == rg_v_local {
+        pilot list = ii_lookup(rg_op_text_of(k))
+        if ii_len(list) != 1 { ii_fail("%" + rg_op_text_of(k) + " is an aggregate where a scalar is expected") }
+        give back list
+    }
+    if kind == rg_v_fp { give back ii_def("const." + rt + " " + ii_fbits(rg_op_text_of(k), rt)) }
+    if kind == rg_v_zero { give back ii_zero(rt) }
+    if kind == rg_v_int or kind == rg_v_const {
+        pilot text = word_from_int(rg_op_num_of(k))
+        if kind == rg_v_int { text = rg_op_text_of(k) }
+        if rt == "ptr" { give back ii_def("inttoptr.ptr %" + ii_def("const.i64 " + text)) }
+        if rt == "f64" or rt == "f32" {
+            ii_fail("an integer literal where a float is expected")
+            give back "undef"
+        }
+        if rt == "i1" and text != "0" { text = "1" }
+        give back ii_def("const." + rt + " " + text)
+    }
+    if kind == rg_v_global or kind == rg_v_symoff {
+        pilot p = ii_addr(rg_op_text_of(k))
+        if kind == rg_v_symoff and rg_op_num_of(k) != 0 {
+            pilot off = ii_def("const.i64 " + word_from_int(rg_op_num_of(k)))
+            p = ii_def("ptr_add %" + p + ", %" + off)
+        }
+        if rt == "ptr" { give back p }
+        pilot whole = ii_def("ptrtoint.i64 %" + p)
+        if rt == "i64" { give back whole }
+        if rt == "i32" or rt == "i16" or rt == "i8" { give back ii_def("trunc." + rt + " %" + whole) }
+        ii_fail("an address where a " + rt + " is expected")
+        give back whole
+    }
+    ii_fail("unsupported operand")
+    give back "undef"
+}
+
+-- An aggregate operand: its leaves.
+task ii_agg(k: int, ty: int) -> word {
+    pilot kind = rg_op_kind_of(k)
+    if kind == rg_v_local { give back ii_lookup(rg_op_text_of(k)) }
+    if kind == rg_v_zero {
+        pilot n = ii_leaves(ty)
+        pilot types = ii_lf_types
+        pilot out = ""
+        pilot j = 0
+        repeat until j >= n {
+            out = ii_join(out, ii_zero(ri_nth(types, j)))
+            j += 1
+        }
+        give back out
+    }
+    ii_fail("aggregate constants written out field by field are not imported yet")
+    give back ""
+}
+
+task ii_operand(k: int, ty: int) -> word {
+    if rg_is_agg(ty) { give back ii_agg(k, ty) }
+    give back ii_value(k, ty)
+}
+
+-- p + off as a ptr (p itself for 0).
+task ii_at(p: word, off: int) -> word {
+    if off == 0 { give back p }
+    pilot c = ii_def("const.i64 " + word_from_int(off))
+    give back ii_def("ptr_add %" + p + ", %" + c)
+}
+
+task ii_slot(size: int, align: int) -> word {
+    pilot name = "s" + word_from_int(ii_slot_count)
+    ii_slot_count += 1
+    pilot sz = size
+    if sz < 1 { sz = 1 }
+    array_push(ii_slots, "  slot %" + name + ": size " + word_from_int(sz) + ", align " + word_from_int(align))
+    give back name
+}
+
+-- A C function the importer calls (memset, memcpy, memmove).
+task ii_extra(name: word, line: word) -> void {
+    if rg_map_get(ii_extras, name) >= 0 { give back }
+    if rg_map_get(ii_kinds, name) >= 0 {
+        ii_fail("the module declares @" + name + " itself")
+        give back
+    }
+    rg_map_put(ii_extras, name, 1)
+    array_push(ii_extra_lines, line)
+}
+
+-- ---- instructions ----
+
+task ii_binary(res: word, opc: word) -> void {
+    rg_skip_attrs()
+    pilot ty = rg_parse_type()
+    pilot a = rg_parse_value(ty)
+    rg_expect(k_comma)
+    pilot b = rg_parse_value(ty)
+    if rg_failed { give back }
+    if rg_is_agg(ty) or opc == "frem" {
+        ii_fail("unsupported arithmetic: " + opc)
+        give back
+    }
+    pilot pa = ii_value(a, ty)
+    pilot pb = ii_value(b, ty)
+    ii_bind(res, ii_def(opc + " %" + pa + ", %" + pb))
+}
+
+task ii_cast(res: word, opc: word) -> void {
+    rg_skip_attrs()
+    pilot from_ty = rg_parse_type()
+    pilot v = rg_parse_value(from_ty)
+    rg_expect(k_to)
+    pilot to_ty = rg_parse_type()
+    if rg_failed { give back }
+    if rg_is_agg(from_ty) or rg_is_agg(to_ty) or opc == "addrspacecast" {
+        ii_fail("unsupported cast: " + opc)
+        give back
+    }
+    pilot rf = ii_rt(from_ty)
+    pilot rt = ii_rt(to_ty)
+    pilot a = ii_value(v, from_ty)
+    if opc == "bitcast" {
+        if rf == rt {
+            ii_bind(res, a)
+        } else {
+            ii_bind(res, ii_def("bitcast." + rt + " %" + a))
+        }
+    } else if opc == "ptrtoint" {
+        pilot whole = ii_def("ptrtoint.i64 %" + a)
+        if rt != "i64" { whole = ii_def("trunc." + rt + " %" + whole) }
+        ii_bind(res, whole)
+    } else if opc == "inttoptr" {
+        pilot x = a
+        if rf != "i64" { x = ii_def("zext.i64 %" + a) }
+        ii_bind(res, ii_def("inttoptr.ptr %" + x))
+    } else {
+        ii_bind(res, ii_def(opc + "." + rt + " %" + a))
+    }
+}
+
+task ii_icmp(res: word) -> void {
+    pilot pred = rg_advance()
+    pilot ty = rg_parse_type()
+    pilot a = rg_parse_value(ty)
+    rg_expect(k_comma)
+    pilot b = rg_parse_value(ty)
+    if rg_failed { give back }
+    pilot pa = ii_value(a, ty)
+    pilot pb = ii_value(b, ty)
+    ii_bind(res, ii_def("icmp." + pred + " %" + pa + ", %" + pb))
+}
+
+task ii_fcmp(res: word) -> void {
+    rg_skip_attrs()
+    pilot pred = rg_advance()
+    pilot ty = rg_parse_type()
+    pilot a = rg_parse_value(ty)
+    rg_expect(k_comma)
+    pilot b = rg_parse_value(ty)
+    if rg_failed { give back }
+    if pred == "true" or pred == "false" {
+        pilot bit = "0"
+        if pred == "true" { bit = "1" }
+        ii_bind(res, ii_def("const.i1 " + bit))
+        give back
+    }
+    pilot pa = ii_value(a, ty)
+    pilot pb = ii_value(b, ty)
+    if rg_map_get(ri_fcmp_cc, pred) >= 0 {
+        ii_bind(res, ii_def("fcmp." + pred + " %" + pa + ", %" + pb))
+        give back
+    }
+    -- The unordered predicates are the negations of ordered ones.
+    pilot inverse = ""
+    if pred == "ueq" { inverse = "one" }
+    if pred == "une" { inverse = "oeq" }
+    if pred == "ult" { inverse = "oge" }
+    if pred == "ule" { inverse = "ogt" }
+    if pred == "ugt" { inverse = "ole" }
+    if pred == "uge" { inverse = "olt" }
+    if inverse == "" {
+        ii_fail("unsupported fcmp predicate " + pred)
+        give back
+    }
+    pilot ordered = ii_def("fcmp." + inverse + " %" + pa + ", %" + pb)
+    pilot one = ii_def("const.i1 1")
+    ii_bind(res, ii_def("xor %" + ordered + ", %" + one))
+}
+
+-- c ? a : b without a branch: b ^ ((a ^ b) & mask), mask = -zext(c).
+task ii_select1(c: word, a: word, b: word, rt: word) -> word {
+    if rt == "ptr" {
+        pilot ia = ii_def("ptrtoint.i64 %" + a)
+        pilot ib = ii_def("ptrtoint.i64 %" + b)
+        give back ii_def("inttoptr.ptr %" + ii_select1(c, ia, ib, "i64"))
+    }
+    if rt == "f64" or rt == "f32" {
+        pilot it = "i64"
+        if rt == "f32" { it = "i32" }
+        pilot fa = ii_def("bitcast." + it + " %" + a)
+        pilot fb = ii_def("bitcast." + it + " %" + b)
+        give back ii_def("bitcast." + rt + " %" + ii_select1(c, fa, fb, it))
+    }
+    pilot mask = c
+    if rt != "i1" {
+        pilot z = ii_def("zext." + rt + " %" + c)
+        pilot zero = ii_def("const." + rt + " 0")
+        mask = ii_def("sub %" + zero + ", %" + z)
+    }
+    pilot d = ii_def("xor %" + a + ", %" + b)
+    pilot m = ii_def("and %" + d + ", %" + mask)
+    give back ii_def("xor %" + b + ", %" + m)
+}
+
+task ii_select(res: word) -> void {
+    pilot cond_ty = rg_parse_type()
+    pilot c = rg_parse_value(cond_ty)
+    rg_expect(k_comma)
+    pilot ty = rg_parse_type()
+    pilot a = rg_parse_value(ty)
+    rg_expect(k_comma)
+    rg_parse_type()
+    pilot b = rg_parse_value(ty)
+    if rg_failed { give back }
+    pilot cc = ii_value(c, cond_ty)
+    if rg_is_agg(ty) {
+        pilot la = ii_agg(a, ty)
+        pilot lb = ii_agg(b, ty)
+        pilot n = ii_leaves(ty)
+        pilot types = ii_lf_types
+        pilot out = ""
+        pilot j = 0
+        repeat until j >= n {
+            out = ii_join(out, ii_select1(cc, ri_nth(la, j), ri_nth(lb, j), ri_nth(types, j)))
+            j += 1
+        }
+        ii_bind(res, out)
+        give back
+    }
+    ii_bind(res, ii_select1(cc, ii_value(a, ty), ii_value(b, ty), ii_rt(ty)))
+}
+
+task ii_extractvalue(res: word) -> void {
+    pilot ty = rg_parse_type()
+    pilot agg = rg_parse_value(ty)
+    pilot start = ii_walk(ty)
+    if rg_failed { give back }
+    pilot list = ii_agg(agg, ty)
+    ii_bind(res, ii_sub(list, start, ii_leaf_count(ii_walk_ty)))
+}
+
+task ii_insertvalue(res: word) -> void {
+    pilot ty = rg_parse_type()
+    pilot base = rg_parse_value(ty)
+    rg_expect(k_comma)
+    pilot vty = rg_parse_type()
+    pilot v = rg_parse_value(vty)
+    pilot start = ii_walk(ty)
+    if rg_failed { give back }
+    pilot n = ii_leaf_count(ii_walk_ty)
+    pilot total = ii_leaf_count(ty)
+    pilot lb = ii_agg(base, ty)
+    pilot lv = ii_operand(v, vty)
+    ii_bind(res, ii_join(ii_join(ii_sub(lb, 0, start), lv), ii_sub(lb, start + n, total - start - n)))
+}
+
+task ii_alloca(res: word) -> void {
+    if not ii_in_entry {
+        ii_fail("alloca outside the entry block is not supported yet (it may run more than once)")
+        give back
+    }
+    rg_skip_attrs()
+    pilot ty = rg_parse_type()
+    pilot al = rg_align(ty)
+    if rg_accept(k_comma) {
+        if rg_at(k_align) {
+            rg_pos += 1
+            pilot asked = word_to_int(rg_advance())
+            if asked > al { al = asked }
+        } else {
+            ii_fail("alloca with an element count")
+            give back
+        }
+    }
+    pilot slot = ii_slot(rg_size(ty), al)
+    ii_bind(res, ii_def("stack_addr %" + slot))
+}
+
+task ii_load(res: word) -> void {
+    rg_skip_attrs()
+    pilot ty = rg_parse_type()
+    rg_expect(k_comma)
+    pilot pty = rg_parse_type()
+    pilot p = rg_parse_value(pty)
+    if rg_failed { give back }
+    pilot pp = ii_value(p, pty)
+    if rg_is_agg(ty) {
+        pilot n = ii_leaves(ty)
+        pilot types = ii_lf_types
+        pilot offs = rg_inew()
+        pilot j = 0
+        repeat until j >= n {
+            rg_ipush(offs, rg_iget(ii_lf_off, j))
+            j += 1
+        }
+        pilot out = ""
+        j = 0
+        repeat until j >= n {
+            pilot q = ii_at(pp, rg_iget(offs, j))
+            out = ii_join(out, ii_def("load." + ri_nth(types, j) + " %" + q))
+            j += 1
+        }
+        rg_irelease(offs)
+        ii_bind(res, out)
+        give back
+    }
+    ii_bind(res, ii_def("load." + ii_rt(ty) + " %" + pp))
+}
+
+-- Store the leaves of `list` (an aggregate of type ty) at p.
+task ii_store_leaves(list: word, ty: int, p: word) -> void {
+    pilot n = ii_leaves(ty)
+    pilot offs = rg_inew()
+    pilot j = 0
+    repeat until j >= n {
+        rg_ipush(offs, rg_iget(ii_lf_off, j))
+        j += 1
+    }
+    j = 0
+    repeat until j >= n {
+        pilot q = ii_at(p, rg_iget(offs, j))
+        ii_emit("store %" + ri_nth(list, j) + ", %" + q)
+        j += 1
+    }
+    rg_irelease(offs)
+}
+
+task ii_store() -> void {
+    rg_skip_attrs()
+    pilot ty = rg_parse_type()
+    pilot v = rg_parse_value(ty)
+    rg_expect(k_comma)
+    pilot pty = rg_parse_type()
+    pilot p = rg_parse_value(pty)
+    if rg_failed { give back }
+    pilot pp = ii_value(p, pty)
+    if rg_is_agg(ty) {
+        if rg_op_kind_of(v) == rg_v_zero and ii_leaf_count(ty) > 16 {
+            ii_memset(pp, ii_def("const.i32 0"), ii_def("const.i64 " + word_from_int(rg_size(ty))))
+            give back
+        }
+        ii_store_leaves(ii_agg(v, ty), ty, pp)
+        give back
+    }
+    ii_emit("store %" + ii_value(v, ty) + ", %" + pp)
+}
+
+task ii_memset(p: word, byte32: word, n: word) -> void {
+    ii_extra("memset", "declare sysv @memset(ptr, i32, i64) -> ptr")
+    ii_emit("call @memset(%" + p + ", %" + byte32 + ", %" + n + ")")
+}
+
+task ii_gep(res: word) -> void {
+    rg_skip_attrs()
+    pilot elem_ty = rg_parse_type()
+    rg_expect(k_comma)
+    pilot base_ty = rg_parse_type()
+    pilot base = rg_parse_value(base_ty)
+    pilot index_ops = rg_inew()
+    pilot index_tys = rg_inew()
+    repeat until not rg_accept(k_comma) or rg_failed {
+        rg_skip_attrs()
+        pilot ity = rg_parse_type()
+        rg_ipush(index_tys, ity)
+        rg_ipush(index_ops, rg_parse_value(ity))
+    }
+    if rg_failed { give back }
+    pilot p = ii_value(base, base_ty)
+    pilot cur = elem_ty
+    pilot off = 0
+    pilot i = 0
+    repeat until i >= rg_ilen(index_ops) or rg_failed {
+        pilot index = rg_iget(index_ops, i)
+        pilot unit = 0
+        if i == 0 {
+            unit = rg_size(elem_ty)
+        } else if rg_kind(cur) == rg_kind_struct {
+            pilot field = rg_const_value(index)
+            off += rg_member_offset(cur, field)
+            cur = rg_member(cur, field)
+        } else if rg_kind(cur) == rg_kind_array {
+            unit = rg_size(rg_member(cur, 0))
+            cur = rg_member(cur, 0)
+        } else {
+            ii_fail("getelementptr index into a scalar")
+        }
+        if i == 0 or unit > 0 {
+            if rg_is_const_int(index) {
+                off += rg_const_value(index) * unit
+            } else {
+                pilot ity = rg_iget(index_tys, i)
+                pilot x = ii_value(index, ity)
+                if rg_bits(ity) < 64 { x = ii_def("sext.i64 %" + x) }
+                if unit != 1 { x = ii_def("mul %" + x + ", %" + ii_def("const.i64 " + word_from_int(unit))) }
+                p = ii_def("ptr_add %" + p + ", %" + x)
+            }
+        }
+        i += 1
+    }
+    rg_irelease(index_ops)
+    rg_irelease(index_tys)
+    ii_bind(res, ii_at(p, off))
+}
+
+-- `bK(args)`: the edge to the block labelled `label` from the current
+-- block, with the values its phis take on this edge.
+task ii_edge(label: word) -> word {
+    pilot b = rg_map_get(ii_labels, label)
+    if b < 0 {
+        ii_fail("unknown label %" + label)
+        give back "b0"
+    }
+    pilot phis = rg_iget(ii_phis, b)
+    pilot args = ""
+    pilot p = 0
+    repeat until p >= rg_ilen(phis) or rg_failed {
+        rg_tokenize(rg_line_text(rg_iget(phis, p)))
+        rg_op_count = 0
+        pilot name = rg_advance()
+        rg_expect(k_eq)
+        rg_expect(k_phi)
+        rg_skip_attrs()
+        pilot ty = rg_parse_type()
+        pilot chosen = 0 - 1
+        pilot going = true
+        repeat until not going or rg_failed {
+            rg_expect(k_lbrack)
+            pilot value = rg_parse_value(ty)
+            rg_expect(k_comma)
+            pilot from = rg_advance()
+            rg_expect(k_rbrack)
+            if from == ii_cur { chosen = value }
+            if not rg_accept(k_comma) { going = false }
+        }
+        if chosen < 0 {
+            ii_fail("phi %" + name + " has no value for %" + ii_cur)
+        } else {
+            args = ii_join(args, ii_operand(chosen, ty))
+        }
+        p += 1
+    }
+    pilot out = "b" + word_from_int(b)
+    if args != "" { out = out + "(" + ii_args(args) + ")" }
+    give back out
+}
+
+task ii_br() -> void {
+    if rg_accept(k_label) {
+        pilot target = rg_advance()
+        ii_emit("br " + ii_edge(target))
+        ii_dead = true
+        give back
+    }
+    pilot cond_ty = rg_parse_type()
+    pilot c = rg_parse_value(cond_ty)
+    rg_expect(k_comma)
+    rg_expect(k_label)
+    pilot yes_label = rg_advance()
+    rg_expect(k_comma)
+    rg_expect(k_label)
+    pilot no_label = rg_advance()
+    if rg_failed { give back }
+    pilot cc = ii_value(c, cond_ty)
+    pilot yes_edge = ii_edge(yes_label)
+    pilot no_edge = ii_edge(no_label)
+    ii_emit("cond_br %" + cc + ", " + yes_edge + ", " + no_edge)
+    ii_dead = true
+}
+
+task ii_ret() -> void {
+    pilot ty = rg_parse_type()
+    ii_dead = true
+    if rg_kind(ty) == rg_kind_void {
+        ii_emit("ret")
+        give back
+    }
+    pilot v = rg_parse_value(ty)
+    if rg_failed { give back }
+    if rg_is_agg(ty) {
+        ii_store_leaves(ii_agg(v, ty), ty, "sret")
+        ii_emit("ret")
+        give back
+    }
+    pilot x = ii_value(v, ty)
+    if ii_ret_zext { x = ii_def("zext.i32 %" + x) }
+    ii_emit("ret %" + x)
+}
+
+-- The high 64 bits of the unsigned 128-bit product a * b, from 32-bit
+-- halves (every partial product fits in 64 bits).
+task ii_umulh(a: word, b: word) -> word {
+    pilot m32 = ii_def("const.i64 4294967295")
+    pilot s32 = ii_def("const.i64 32")
+    pilot a0 = ii_def("and %" + a + ", %" + m32)
+    pilot a1 = ii_def("lshr %" + a + ", %" + s32)
+    pilot b0 = ii_def("and %" + b + ", %" + m32)
+    pilot b1 = ii_def("lshr %" + b + ", %" + s32)
+    pilot p00 = ii_def("mul %" + a0 + ", %" + b0)
+    pilot p01 = ii_def("mul %" + a0 + ", %" + b1)
+    pilot p10 = ii_def("mul %" + a1 + ", %" + b0)
+    pilot p11 = ii_def("mul %" + a1 + ", %" + b1)
+    pilot mid = ii_def("lshr %" + p00 + ", %" + s32)
+    mid = ii_def("add %" + mid + ", %" + ii_def("and %" + p01 + ", %" + m32))
+    mid = ii_def("add %" + mid + ", %" + ii_def("and %" + p10 + ", %" + m32))
+    pilot hi = ii_def("add %" + p11 + ", %" + ii_def("lshr %" + p01 + ", %" + s32))
+    hi = ii_def("add %" + hi + ", %" + ii_def("lshr %" + p10 + ", %" + s32))
+    give back ii_def("add %" + hi + ", %" + ii_def("lshr %" + mid + ", %" + s32))
+}
+
+-- llvm.{s,u}{add,sub,mul}.with.overflow.i64: the leaves (result, flag).
+task ii_overflow(callee: word, a: word, b: word) -> word {
+    pilot zero = ii_def("const.i64 0")
+    pilot r = ""
+    pilot flag = ""
+    if callee.starts_with("llvm.sadd") {
+        r = ii_def("add %" + a + ", %" + b)
+        pilot m = ii_def("and %" + ii_def("xor %" + a + ", %" + r) + ", %" + ii_def("xor %" + b + ", %" + r))
+        flag = ii_def("icmp.slt %" + m + ", %" + zero)
+    } else if callee.starts_with("llvm.ssub") {
+        r = ii_def("sub %" + a + ", %" + b)
+        pilot m = ii_def("and %" + ii_def("xor %" + a + ", %" + b) + ", %" + ii_def("xor %" + a + ", %" + r))
+        flag = ii_def("icmp.slt %" + m + ", %" + zero)
+    } else if callee.starts_with("llvm.uadd") {
+        r = ii_def("add %" + a + ", %" + b)
+        flag = ii_def("icmp.ult %" + r + ", %" + a)
+    } else if callee.starts_with("llvm.usub") {
+        r = ii_def("sub %" + a + ", %" + b)
+        flag = ii_def("icmp.ult %" + a + ", %" + b)
+    } else if callee.starts_with("llvm.umul") {
+        r = ii_def("mul %" + a + ", %" + b)
+        flag = ii_def("icmp.ne %" + ii_umulh(a, b) + ", %" + zero)
+    } else {
+        -- Signed high half = unsigned high half - (a < 0 ? b : 0) - (b < 0 ? a : 0);
+        -- the product fits when it equals the sign of the low half.
+        r = ii_def("mul %" + a + ", %" + b)
+        pilot s63 = ii_def("const.i64 63")
+        pilot hi = ii_umulh(a, b)
+        hi = ii_def("sub %" + hi + ", %" + ii_def("and %" + b + ", %" + ii_def("ashr %" + a + ", %" + s63)))
+        hi = ii_def("sub %" + hi + ", %" + ii_def("and %" + a + ", %" + ii_def("ashr %" + b + ", %" + s63)))
+        flag = ii_def("icmp.ne %" + hi + ", %" + ii_def("ashr %" + r + ", %" + s63))
+    }
+    give back r + " " + flag
+}
+
+task ii_intrinsic(res: word, ret_ty: int, callee: word, args: int, tys: int) -> void {
+    pilot overflow = false
+    if callee.starts_with("llvm.sadd.with.overflow") or callee.starts_with("llvm.ssub.with.overflow") or callee.starts_with("llvm.smul.with.overflow") { overflow = true }
+    if callee.starts_with("llvm.uadd.with.overflow") or callee.starts_with("llvm.usub.with.overflow") or callee.starts_with("llvm.umul.with.overflow") { overflow = true }
+    if overflow {
+        if rg_bits(rg_member(ret_ty, 0)) != 64 {
+            ii_fail("overflow intrinsics narrower than i64: " + callee)
+            give back
+        }
+        pilot a = ii_value(rg_iget(args, 0), rg_iget(tys, 0))
+        pilot b = ii_value(rg_iget(args, 1), rg_iget(tys, 1))
+        ii_bind(res, ii_overflow(callee, a, b))
+    } else if callee.starts_with("llvm.memset") {
+        pilot p = ii_value(rg_iget(args, 0), rg_iget(tys, 0))
+        pilot v = ii_def("zext.i32 %" + ii_value(rg_iget(args, 1), rg_iget(tys, 1)))
+        pilot n = ii_value(rg_iget(args, 2), rg_iget(tys, 2))
+        ii_memset(p, v, n)
+    } else if callee.starts_with("llvm.memcpy") or callee.starts_with("llvm.memmove") {
+        pilot fname = "memcpy"
+        if callee.starts_with("llvm.memmove") { fname = "memmove" }
+        ii_extra(fname, "declare sysv @" + fname + "(ptr, ptr, i64) -> ptr")
+        pilot d = ii_value(rg_iget(args, 0), rg_iget(tys, 0))
+        pilot s = ii_value(rg_iget(args, 1), rg_iget(tys, 1))
+        pilot n = ii_value(rg_iget(args, 2), rg_iget(tys, 2))
+        ii_emit("call @" + fname + "(%" + d + ", %" + s + ", %" + n + ")")
+    } else if callee.starts_with("llvm.trap") {
+        ii_emit("trap")
+        ii_dead = true
+    } else if callee.starts_with("llvm.lifetime") or callee.starts_with("llvm.assume") {
+        pilot nothing = 0
+    } else {
+        ii_fail("unsupported intrinsic " + callee)
+    }
+}
+
+task ii_call(res: word) -> void {
+    rg_skip_attrs()
+    pilot site_rzx = rg_attr_zext
+    pilot ret_ty = rg_parse_type()
+    rg_skip_attrs()
+    if rg_attr_zext { site_rzx = true }
+    if rg_at(k_lparen) {
+        rg_pos += 1
+        repeat until rg_at(k_rparen) or rg_pos >= rg_tk_count { rg_pos += 1 }
+        rg_expect(k_rparen)
+    }
+    pilot callee_kind = rg_peek_kind()
+    pilot callee = rg_advance()
+    rg_op_count = 0
+    pilot callee_op = 0 - 1
+    if callee_kind == rg_tk_local {
+        callee_op = rg_new_op(rg_v_local, callee, 0, rg_t_ptr)
+    } else if callee_kind != rg_tk_global {
+        ii_fail("unsupported callee " + callee)
+        give back
+    }
+    pilot args = rg_inew()
+    pilot tys = rg_inew()
+    pilot zexts = rg_inew()
+    rg_expect(k_lparen)
+    if not rg_at(k_rparen) {
+        pilot going = true
+        repeat until not going or rg_failed {
+            pilot ty = rg_parse_type()
+            rg_skip_attrs()
+            if rg_attr_byval >= 0 { ii_fail("byval arguments") }
+            pilot zx = 0
+            if rg_attr_zext { zx = 1 }
+            rg_ipush(zexts, zx)
+            rg_ipush(tys, ty)
+            rg_ipush(args, rg_parse_value(ty))
+            if not rg_accept(k_comma) { going = false }
+        }
+    }
+    rg_expect(k_rparen)
+    if not rg_failed and callee_kind == rg_tk_global and callee.starts_with("llvm.") {
+        ii_intrinsic(res, ret_ty, callee, args, tys)
+    } else if not rg_failed {
+        -- A direct call follows the callee's own signature for zeroext;
+        -- an indirect one, the call site.
+        pilot sig = 0 - 1
+        if callee_kind == rg_tk_global { sig = rg_map_get(ii_sig_map, callee) }
+        pilot rzx = site_rzx
+        if sig >= 0 { rzx = rg_iget(ii_sig_rzx, sig) == 1 }
+        pilot list = ""
+        pilot buffer = ""
+        if rg_is_agg(ret_ty) {
+            buffer = ii_def("stack_addr %" + ii_slot(rg_size(ret_ty), rg_align(ret_ty)))
+            list = buffer
+        }
+        pilot i = 0
+        repeat until i >= rg_ilen(args) or rg_failed {
+            pilot ty = rg_iget(tys, i)
+            pilot names = ii_operand(rg_iget(args, i), ty)
+            pilot zx = rg_iget(zexts, i)
+            if sig >= 0 {
+                zx = 0
+                pilot flags = rg_iget(ii_sig_pzx, sig)
+                if i < rg_ilen(flags) { zx = rg_iget(flags, i) }
+            }
+            if zx == 1 and ii_narrow(ty) { names = ii_def("zext.i32 %" + names) }
+            list = ii_join(list, names)
+            i += 1
+        }
+        pilot rt = ""
+        if not rg_is_agg(ret_ty) and rg_kind(ret_ty) != rg_kind_void {
+            rt = ii_rt(ret_ty)
+            if rzx and ii_narrow(ret_ty) { rt = "i32" }
+        }
+        pilot text = ""
+        if callee_op >= 0 {
+            text = "call_indirect"
+            if rt != "" { text = text + "." + rt }
+            text = text + " %" + ii_value(callee_op, rg_t_ptr) + "(" + ii_args(list) + ")"
+        } else {
+            text = "call " + ri_sym_text(ii_sym(callee)) + "(" + ii_args(list) + ")"
+        }
+        if rt == "" or res == "" {
+            ii_emit(text)
+        } else {
+            pilot v = ii_def(text)
+            if rt != ii_rt(ret_ty) { v = ii_def("trunc." + ii_rt(ret_ty) + " %" + v) }
+            ii_bind(res, v)
+        }
+        if buffer != "" {
+            pilot n = ii_leaves(ret_ty)
+            pilot types = ii_lf_types
+            pilot offs = rg_inew()
+            pilot j = 0
+            repeat until j >= n {
+                rg_ipush(offs, rg_iget(ii_lf_off, j))
+                j += 1
+            }
+            pilot out = ""
+            j = 0
+            repeat until j >= n {
+                pilot q = ii_at(buffer, rg_iget(offs, j))
+                out = ii_join(out, ii_def("load." + ri_nth(types, j) + " %" + q))
+                j += 1
+            }
+            rg_irelease(offs)
+            if res != "" { ii_bind(res, out) }
+        }
+    }
+    rg_irelease(args)
+    rg_irelease(tys)
+    rg_irelease(zexts)
+}
+
+task ii_instruction(text: word) -> void {
+    if text.contains("@llvm.dbg.") or text.contains("@llvm.experimental.noalias.scope.decl(") { give back }
+    rg_tokenize(text)
+    rg_op_count = 0
+    if rg_failed { give back }
+    pilot res = ""
+    if rg_peek_kind() == rg_tk_local and rg_peek_id_at(1) == k_eq {
+        res = rg_advance()
+        rg_pos += 1
+    }
+    pilot op = rg_peek_id()
+    if op == k_tail or op == k_musttail or op == k_notail {
+        rg_pos += 1
+        op = rg_peek_id()
+    }
+    rg_pos += 1
+    pilot op_class = rg_iget(rg_kw_op, op)
+    if op == k_call {
+        ii_call(res)
+    } else if (op == k_load or op == k_store) and rg_wget(rg_tk_text, rg_pos) == "volatile" {
+        -- rgir has no volatile access yet, and CONDENSER may drop an
+        -- unused load: refuse rather than lose an observable access.
+        ii_fail("volatile memory access is not supported yet: " + text)
+    } else if op == k_load {
+        ii_load(res)
+    } else if op == k_store {
+        ii_store()
+    } else if op == k_getelementptr {
+        ii_gep(res)
+    } else if op == k_alloca {
+        ii_alloca(res)
+    } else if op == k_br {
+        ii_br()
+    } else if op == k_ret {
+        ii_ret()
+    } else if op == k_icmp {
+        ii_icmp(res)
+    } else if op == k_fcmp {
+        ii_fcmp(res)
+    } else if op == k_extractvalue {
+        ii_extractvalue(res)
+    } else if op == k_insertvalue {
+        ii_insertvalue(res)
+    } else if op == k_select {
+        ii_select(res)
+    } else if op == k_phi {
+        pilot nothing = 0
+    } else if op == k_unreachable {
+        ii_emit("trap")
+        ii_dead = true
+    } else if op == k_freeze {
+        pilot ty = rg_parse_type()
+        pilot v = rg_parse_value(ty)
+        if not rg_failed { ii_bind(res, ii_operand(v, ty)) }
+    } else if op == k_fneg {
+        rg_skip_attrs()
+        pilot ty = rg_parse_type()
+        pilot v = rg_parse_value(ty)
+        if not rg_failed { ii_bind(res, ii_def("fneg %" + ii_value(v, ty))) }
+    } else if op_class == 1 {
+        ii_binary(res, rg_kw_text_of(op))
+    } else if op_class == 2 {
+        ii_cast(res, rg_kw_text_of(op))
+    } else {
+        rg_pos -= 1
+        ii_fail("unsupported instruction '" + rg_peek() + "'")
+    }
+}
+
+-- ---- signatures ----
+
+pilot ii_h_name = ""
+pilot ii_h_ret = 0
+pilot ii_h_rzx: bool = false
+pilot ii_h_local: bool = false
+pilot ii_h_inline: bool = false
+pilot ii_h_var: bool = false
+pilot ii_h_ptys = 0
+pilot ii_h_pzx = 0
+pilot ii_h_pnames = 0
+
+-- Read a define/declare line's signature into ii_h_*.
+task ii_header(text: word) -> void {
+    rg_tokenize(text)
+    rg_op_count = 0
+    rg_pos += 1
+    ii_h_local = rg_at(k_internal) or rg_at(k_private)
+    rg_skip_attrs()
+    ii_h_rzx = rg_attr_zext
+    ii_h_ret = rg_parse_type()
+    rg_skip_attrs()
+    ii_h_name = rg_advance()
+    rg_expect(k_lparen)
+    if ii_h_ptys != 0 {
+        rg_irelease(ii_h_ptys)
+        rg_irelease(ii_h_pzx)
+        array_release(ii_h_pnames)
+    }
+    ii_h_ptys = rg_inew()
+    ii_h_pzx = rg_inew()
+    ii_h_pnames = array_new()
+    ii_h_var = false
+    if not rg_at(k_rparen) {
+        pilot going = true
+        repeat until not going or rg_failed {
+            if rg_at(k_ellipsis) or rg_at(k_dot) {
+                ii_h_var = true
+                repeat until rg_at(k_rparen) or rg_pos >= rg_tk_count { rg_pos += 1 }
+                going = false
+            } else {
+                pilot ty = rg_parse_type()
+                rg_skip_attrs()
+                if rg_attr_byval >= 0 { ii_fail("byval parameters (@" + ii_h_name + ")") }
+                pilot zx = 0
+                if rg_attr_zext and ii_narrow(ty) { zx = 1 }
+                pilot pname = ""
+                if rg_peek_kind() == rg_tk_local { pname = rg_advance() }
+                rg_ipush(ii_h_ptys, ty)
+                rg_ipush(ii_h_pzx, zx)
+                array_push(ii_h_pnames, pname)
+                if not rg_accept(k_comma) { going = false }
+            }
+        }
+    }
+    rg_expect(k_rparen)
+    -- Function attributes written inline (V4 writes `alwaysinline` there;
+    -- attribute groups `#N` are not read).
+    ii_h_inline = false
+    pilot at = rg_pos
+    repeat until at >= rg_tk_count {
+        if rg_wget(rg_tk_text, at) == "alwaysinline" { ii_h_inline = true }
+        at += 1
+    }
+}
+
+-- The rgir result type of the signature in ii_h_*.
+task ii_h_ret_text() -> word {
+    if rg_kind(ii_h_ret) == rg_kind_void or rg_is_agg(ii_h_ret) { give back "void" }
+    if ii_h_rzx and ii_narrow(ii_h_ret) { give back "i32" }
+    give back ii_rt(ii_h_ret)
+}
+
+-- The rgir types of parameter p's values (space-separated).
+task ii_h_param_types(p: int) -> word {
+    pilot ty = rg_iget(ii_h_ptys, p)
+    if rg_is_agg(ty) {
+        ii_leaves(ty)
+        give back ii_lf_types
+    }
+    if rg_iget(ii_h_pzx, p) == 1 { give back "i32" }
+    give back ii_rt(ty)
+}
+
+task ii_declare() -> word {
+    pilot out = "declare sysv " + ri_sym_text(ii_sym(ii_h_name)) + "("
+    pilot first = true
+    if rg_is_agg(ii_h_ret) {
+        out = out + "ptr"
+        first = false
+    }
+    pilot p = 0
+    repeat until p >= rg_ilen(ii_h_ptys) {
+        pilot types = ii_h_param_types(p)
+        pilot k = 0
+        repeat until k >= ii_len(types) {
+            if not first { out = out + ", " }
+            out = out + ri_nth(types, k)
+            first = false
+            k += 1
+        }
+        p += 1
+    }
+    if ii_h_var {
+        if not first { out = out + ", " }
+        out = out + "..."
+    }
+    give back out + ") -> " + ii_h_ret_text()
+}
+
+-- ---- functions ----
+
+-- Body lines of the function at `start`, block by block in reverse
+-- postorder; its closing brace line.
+task ii_function(start: int) -> int {
+    ii_header(rg_line_text(start))
+    if rg_failed { give back array_len(rg_lines) }
+    ii_labels = rg_map_new(32)
+    ii_phis = rg_inew()
+    pilot from_line = rg_inew()
+    pilot to_line = rg_inew()
+    pilot names = array_new()
+    pilot nb = 0
+    pilot line = start + 1
+    pilot last = 0 - 1
+    repeat until last >= 0 or line >= array_len(rg_lines) or rg_failed {
+        pilot text = rg_line_text(line)
+        pilot cls = rg_line_class(text)
+        if cls == 3 {
+            last = line
+        } else if cls == 2 {
+            if nb > 0 { rg_ipush(to_line, line) }
+            rg_map_put(ii_labels, rg_line_name, nb)
+            array_push(names, rg_line_name)
+            rg_ipush(ii_phis, rg_inew())
+            rg_ipush(from_line, line + 1)
+            nb += 1
+        } else if cls == 1 {
+            if nb == 0 {
+                -- An unlabelled entry block takes the next unnamed number.
+                pilot first_label = word_from_int(rg_unnamed_count(ii_h_pnames))
+                rg_map_put(ii_labels, first_label, 0)
+                array_push(names, first_label)
+                rg_ipush(ii_phis, rg_inew())
+                rg_ipush(from_line, line)
+                nb = 1
+            }
+            if text.contains(" = phi ") { rg_ipush(rg_iget(ii_phis, nb - 1), line) }
+        }
+        line += 1
+    }
+    if last < 0 {
+        ii_fail("function body has no closing brace: " + rg_line_text(start))
+        give back array_len(rg_lines)
+    }
+    if nb > 0 { rg_ipush(to_line, last) }
+    -- Successors from each block's last instruction, then reverse postorder.
+    pilot succ = rg_inew()
+    pilot b = 0
+    repeat until b >= nb or rg_failed {
+        pilot targets = rg_inew()
+        pilot l = rg_iget(to_line, b) - 1
+        repeat until l < rg_iget(from_line, b) or rg_line_class(rg_line_text(l)) == 1 { l -= 1 }
+        if l >= rg_iget(from_line, b) {
+            rg_tokenize(rg_line_text(l))
+            pilot t = 0
+            repeat until t + 1 >= rg_tk_count {
+                if rg_iget(rg_tk_id, t) == k_label {
+                    pilot target = rg_map_get(ii_labels, rg_wget(rg_tk_text, t + 1))
+                    if target < 0 { ii_fail("unknown label %" + rg_wget(rg_tk_text, t + 1)) } else { rg_ipush(targets, target) }
+                }
+                t += 1
+            }
+        }
+        rg_ipush(succ, targets)
+        b += 1
+    }
+    pilot seen = rg_inew_zeros(nb)
+    pilot post = rg_inew()
+    pilot stack_b = rg_inew()
+    pilot stack_i = rg_inew()
+    if nb > 0 {
+        rg_ipush(stack_b, 0)
+        rg_ipush(stack_i, 0)
+        rg_iset(seen, 0, 1)
+    }
+    repeat until rg_ilen(stack_b) == 0 {
+        pilot top = rg_ilen(stack_b) - 1
+        pilot cur = rg_iget(stack_b, top)
+        pilot k = rg_iget(stack_i, top)
+        pilot targets = rg_iget(succ, cur)
+        if k < rg_ilen(targets) {
+            rg_iset(stack_i, top, k + 1)
+            pilot s = rg_iget(targets, k)
+            if rg_iget(seen, s) == 0 {
+                rg_iset(seen, s, 1)
+                rg_ipush(stack_b, s)
+                rg_ipush(stack_i, 0)
+            }
+        } else {
+            rg_ipush(post, cur)
+            rg_vec_len[stack_b] = top
+            rg_vec_len[stack_i] = top
+        }
+    }
+    -- Per-function state.
+    ii_names = rg_map_new(64)
+    ii_lists = array_new()
+    ii_count = 0
+    ii_slot_count = 0
+    ii_body = array_new()
+    ii_slots = array_new()
+    ii_ret_ty = ii_h_ret
+    ii_ret_zext = ii_h_rzx and ii_narrow(ii_h_ret)
+    -- Parameters: the entry block's, and the header's.
+    pilot params = ""
+    pilot head_params = ""
+    pilot entry_code = array_new()
+    if rg_is_agg(ii_h_ret) {
+        params = "%sret: ptr"
+        head_params = "ptr %sret"
+    }
+    pilot p = 0
+    repeat until p >= rg_ilen(ii_h_ptys) or rg_failed {
+        pilot ty = rg_iget(ii_h_ptys, p)
+        pilot pname = rg_wget(ii_h_pnames, p)
+        if pname == "" { pname = word_from_int(p) }
+        pilot types = ii_h_param_types(p)
+        pilot list = ""
+        pilot k = 0
+        repeat until k >= ii_len(types) {
+            pilot v = ii_fresh()
+            if params != "" {
+                params = params + ", "
+                head_params = head_params + ", "
+            }
+            params = params + "%" + v + ": " + ri_nth(types, k)
+            head_params = head_params + ri_nth(types, k) + " %" + v
+            list = ii_join(list, v)
+            k += 1
+        }
+        if rg_iget(ii_h_pzx, p) == 1 {
+            pilot narrow = ii_fresh()
+            array_push(entry_code, "  %" + narrow + " = trunc." + ii_rt(ty) + " %" + list)
+            list = narrow
+        }
+        ii_bind(pname, list)
+        p += 1
+    }
+    pilot r = rg_ilen(post) - 1
+    repeat until r < 0 or rg_failed {
+        b = rg_iget(post, r)
+        ii_cur = rg_wget(names, b)
+        ii_dead = false
+        ii_in_entry = b == 0
+        pilot head = "b" + word_from_int(b)
+        pilot bparams = ""
+        if b == 0 {
+            bparams = params
+        } else {
+            pilot phis = rg_iget(ii_phis, b)
+            pilot q = 0
+            repeat until q >= rg_ilen(phis) or rg_failed {
+                rg_tokenize(rg_line_text(rg_iget(phis, q)))
+                rg_op_count = 0
+                pilot pname = rg_advance()
+                rg_expect(k_eq)
+                rg_expect(k_phi)
+                rg_skip_attrs()
+                pilot ty = rg_parse_type()
+                pilot types = ""
+                if rg_is_agg(ty) {
+                    ii_leaves(ty)
+                    types = ii_lf_types
+                } else {
+                    types = ii_rt(ty)
+                }
+                pilot list = ""
+                pilot k = 0
+                repeat until k >= ii_len(types) {
+                    pilot v = ii_fresh()
+                    if bparams != "" { bparams = bparams + ", " }
+                    bparams = bparams + "%" + v + ": " + ri_nth(types, k)
+                    list = ii_join(list, v)
+                    k += 1
+                }
+                ii_bind(pname, list)
+                q += 1
+            }
+        }
+        if bparams != "" { head = head + "(" + bparams + ")" }
+        array_push(ii_body, "")
+        array_push(ii_body, head + ":")
+        if b == 0 {
+            pilot e = 0
+            repeat until e >= array_len(entry_code) {
+                array_push(ii_body, rg_wget(entry_code, e))
+                e += 1
+            }
+        }
+        pilot l = rg_iget(from_line, b)
+        repeat until l >= rg_iget(to_line, b) or ii_dead or rg_failed {
+            pilot text = rg_line_text(l)
+            if rg_line_class(text) == 1 { ii_instruction(text) }
+            l += 1
+        }
+        if not ii_dead and not rg_failed { ii_fail("block %" + ii_cur + " of @" + ii_h_name + " has no terminator") }
+        r -= 1
+    }
+    -- The function: header, slots, blocks.
+    pilot local = ""
+    if ii_h_local { local = "local " }
+    if ii_h_inline { local = local + "inline " }
+    array_push(ii_out, "")
+    array_push(ii_out, "fn " + local + "sysv " + ri_sym_text(ii_sym(ii_h_name)) + "(" + head_params + ") -> " + ii_h_ret_text() + " {")
+    pilot s = 0
+    repeat until s >= array_len(ii_slots) {
+        array_push(ii_out, rg_wget(ii_slots, s))
+        s += 1
+    }
+    pilot bl = 0
+    repeat until bl >= array_len(ii_body) {
+        array_push(ii_out, rg_wget(ii_body, bl))
+        bl += 1
+    }
+    array_push(ii_out, "}")
+    -- Release the function's state.
+    b = 0
+    repeat until b >= nb {
+        rg_irelease(rg_iget(ii_phis, b))
+        rg_irelease(rg_iget(succ, b))
+        b += 1
+    }
+    rg_irelease(ii_phis)
+    rg_irelease(succ)
+    rg_irelease(seen)
+    rg_irelease(post)
+    rg_irelease(stack_b)
+    rg_irelease(stack_i)
+    rg_irelease(from_line)
+    rg_irelease(to_line)
+    array_release(names)
+    array_release(entry_code)
+    array_release(ii_body)
+    array_release(ii_slots)
+    array_release(ii_lists)
+    rg_map_drop(ii_names)
+    rg_map_drop(ii_labels)
+    give back last
+}
+
+-- ---- globals ----
+
+-- Little-endian bytes of v (size bytes) as rgir items.
+task ii_le_items(v: int, size: int) -> word {
+    pilot out = ""
+    pilot x = v
+    pilot k = 0
+    repeat until k >= size {
+        pilot b = ((x % 256) + 256) % 256
+        if out != "" { out = out + ", " }
+        out = out + "0x" + ri_hex8(b).slice(6, 8)
+        x = (x - b) / 256
+        k += 1
+    }
+    give back out
+}
+
+task ii_halves_items(lo: int, hi: int) -> word {
+    give back ii_le_items(lo, 4) + ", " + ii_le_items(hi, 4)
+}
+
+-- Append item text to the parts list, comma-separated.
+task ii_item_add(parts: int, item: word) -> void {
+    if item == "" { give back }
+    if array_len(parts) > 0 { array_push(parts, ", ") }
+    array_push(parts, item)
+}
+
+-- One LLVM global as an rgir global line: RAILGUN's own data emission
+-- (rg_global) writes the directives, which become rgir items.
+task ii_global(text: word) -> void {
+    pilot saved_q = rg_out_q
+    pilot saved_obj = rg_obj
+    rg_out_q = array_new()
+    rg_obj = true
+    pilot name = rg_global_name(text)
+    rg_global(text)
+    pilot lines = rg_out_q
+    rg_out_q = saved_q
+    rg_obj = saved_obj
+    if rg_failed {
+        array_release(lines)
+        give back
+    }
+    pilot is_const = false
+    pilot bss = false
+    pilot local = true
+    pilot align = 1
+    -- Items as parts, joined once at the end (no quadratic concatenation).
+    pilot items = array_new()
+    pilot size = 0
+    pilot i = 0
+    repeat until i >= array_len(lines) or rg_failed {
+        pilot l = ii_trim(rg_wget(lines, i))
+        if l.starts_with(".section .rodata") or l.starts_with(".section .data.rel.ro") {
+            is_const = true
+        } else if l == ".bss" {
+            bss = true
+        } else if l.starts_with(".p2align ") {
+            pilot log = word_to_int(l.slice(9, l.bytes()))
+            align = 1
+            repeat until log <= 0 {
+                align = align * 2
+                log -= 1
+            }
+        } else if l.starts_with(".globl ") {
+            local = false
+        } else if l == ".data" or l.starts_with(".type ") or l.starts_with(".size ") or l.ends_with(":") {
+            pilot nothing = 0
+        } else if l.starts_with(".byte ") {
+            pilot rest = l.slice(6, l.bytes())
+            pilot a = 0
+            repeat until a >= rest.bytes() {
+                pilot e = a
+                repeat until e >= rest.bytes() or rest.byte_at(e) == 44 { e += 1 }
+                pilot v = word_to_int(ii_trim(rest.slice(a, e)))
+                ii_item_add(items, ii_le_items(v, 1))
+                size += 1
+                a = e + 1
+            }
+        } else if l.starts_with(".zero ") {
+            pilot n = word_to_int(l.slice(6, l.bytes()))
+            ii_item_add(items, "zero " + word_from_int(n))
+            size += n
+        } else if l.starts_with(".short ") or l.starts_with(".long ") {
+            pilot sp = 0
+            repeat until l.byte_at(sp) == 32 { sp += 1 }
+            pilot width = 2
+            if l.starts_with(".long ") { width = 4 }
+            ii_item_add(items, ii_le_items(rg_mz_dec(ii_trim(l.slice(sp + 1, l.bytes()))), width))
+            size += width
+        } else if l.starts_with(".quad ") {
+            pilot arg = ii_trim(l.slice(6, l.bytes()))
+            pilot b0 = arg.byte_at(0)
+            if arg.starts_with("0x") or arg.starts_with("0X") {
+                rg_mz_hex(arg)
+                ii_item_add(items, ii_halves_items(rg_mz_lo, rg_mz_hi))
+            } else if (b0 >= 48 and b0 <= 57) or b0 == 45 {
+                pilot v = rg_mz_dec(arg)
+                ii_item_add(items, ii_le_items(v, 8))
+            } else {
+                -- sym or sym + N (the symbol as RAILGUN spells it).
+                pilot sym = arg
+                pilot addend = ""
+                pilot plus = arg.bytes() - 1
+                repeat until plus <= 0 or arg.byte_at(plus) == 43 or arg.byte_at(plus) == 34 { plus -= 1 }
+                if plus > 0 and arg.byte_at(plus) == 43 {
+                    sym = ii_trim(arg.slice(0, plus))
+                    addend = ii_trim(arg.slice(plus + 1, arg.bytes()))
+                }
+                if sym.starts_with("\"") { sym = sym.slice(1, sym.bytes() - 1) }
+                pilot item = "ptr " + ri_sym_text(sym)
+                if addend != "" and addend != "0" { item = item + " + " + addend }
+                ii_item_add(items, item)
+            }
+            size += 8
+        } else if l.starts_with(".double ") or l.starts_with(".float ") {
+            pilot double = l.starts_with(".double ")
+            pilot lit = ii_trim(l.slice(7, l.bytes()))
+            if double { lit = ii_trim(l.slice(8, l.bytes())) }
+            rg_mz_float_bits(lit, double)
+            if double {
+                ii_item_add(items, ii_halves_items(rg_mz_lo, rg_mz_hi))
+                size += 8
+            } else {
+                ii_item_add(items, ii_le_items(rg_mz_lo, 4))
+                size += 4
+            }
+        } else {
+            ii_fail("global @" + name + ": unexpected data line '" + l + "'")
+        }
+        i += 1
+    }
+    array_release(lines)
+    pilot out = "global " + ri_sym_text(ii_sym(name)) + ": align " + word_from_int(align)
+    if is_const { out = out + ", const" }
+    if local { out = out + ", local" }
+    if bss {
+        out = out + " = zero " + word_from_int(size)
+    } else {
+        out = out + " = [" + word_join(items) + "]"
+    }
+    array_release(items)
+    array_push(ii_out, out)
+}
+
+task ii_trim(text: word) -> word {
+    pilot a = 0
+    pilot e = text.bytes()
+    repeat until a >= e or not rg_space_byte(text.byte_at(a)) { a += 1 }
+    repeat until e <= a or not rg_space_byte(text.byte_at(e - 1)) { e -= 1 }
+    give back text.slice(a, e)
+}
+
+-- ---- module ----
+
+-- The module in rg_lines as rgir lines (ii_out).
+task ii_module() -> void {
+    ii_init()
+    rg_scan_module()
+    -- The importer writes sysv signatures and SLAMFIRE lowers System V
+    -- only so far: a Win64 module (its triple anywhere in the header) is
+    -- refused rather than given the wrong calling convention.
+    if rg_win64 {
+        ii_fail("SLAMFIRE has no Win64 lowering yet (the module's target triple names Windows)")
+        give back
+    }
+    array_push(ii_out, "module \"import\"")
+    pilot n = array_len(rg_lines)
+    -- Symbols and signatures first: any line may name any symbol.
+    pilot i = 0
+    repeat until i >= n or rg_failed {
+        pilot text = rg_line_text(i)
+        if text.starts_with("define ") or text.starts_with("declare ") {
+            ii_header(text)
+            if not rg_failed and rg_map_get(ii_sig_map, ii_h_name) < 0 {
+                rg_map_put(ii_kinds, ii_h_name, 1)
+                rg_map_put(ii_sig_map, ii_h_name, rg_ilen(ii_sig_rzx))
+                pilot rzx = 0
+                if ii_h_rzx and ii_narrow(ii_h_ret) { rzx = 1 }
+                rg_ipush(ii_sig_rzx, rzx)
+                pilot flags = rg_inew()
+                pilot p = 0
+                repeat until p >= rg_ilen(ii_h_pzx) {
+                    rg_ipush(flags, rg_iget(ii_h_pzx, p))
+                    p += 1
+                }
+                rg_ipush(ii_sig_pzx, flags)
+            }
+        } else if text.starts_with("@") {
+            if rg_global_is_external(text) {
+                ii_fail("external data " + rg_global_name(text) + " (rgir has no external globals yet)")
+            } else {
+                rg_map_put(ii_kinds, rg_global_name(text), 2)
+            }
+        }
+        i += 1
+    }
+    i = 0
+    repeat until i >= n or rg_failed {
+        pilot text = rg_line_text(i)
+        if text.starts_with("declare ") {
+            ii_header(text)
+            if not ii_h_name.starts_with("llvm.") and not rg_failed {
+                -- Inside the module an aggregate return becomes a hidden
+                -- output pointer on both sides; a separately compiled
+                -- callee still returns it in registers.
+                if rg_is_agg(ii_h_ret) {
+                    ii_fail("external @" + ii_h_name + " returns an aggregate (register returns across the ABI boundary are not supported yet)")
+                } else {
+                    array_push(ii_out, ii_declare())
+                }
+            }
+        }
+        i += 1
+    }
+    i = 0
+    repeat until i >= n or rg_failed {
+        pilot text = rg_line_text(i)
+        if text.starts_with("@") { ii_global(text) }
+        i += 1
+    }
+    i = 0
+    repeat until i >= n or rg_failed {
+        pilot text = rg_line_text(i)
+        if text.starts_with("define ") { i = ii_function(i) }
+        i += 1
+    }
+    i = 0
+    repeat until i >= array_len(ii_extra_lines) {
+        array_push(ii_out, rg_wget(ii_extra_lines, i))
+        i += 1
+    }
+}

@@ -1,0 +1,47 @@
+-- List.pop(): moves the last element out through a lend mut loan (V3.5's
+-- List.pop, std::json's parse stack). Popping an empty list panics
+-- (tests/v4_safety/cases/types/list_pop_empty_panics.fk).
+shape Pilot {
+    name: word
+    rank: int
+}
+
+task drain(lend mut names: List<word>) -> word {
+    pilot mut joined = ""
+    repeat until names.length() == 0 {
+        joined = joined + names.pop() + ";"
+    }
+    give back joined
+}
+
+task main() -> int {
+    pilot mut stack: List<int> = [1, 2, 3]
+    pilot top = stack.pop()
+    say "{top} left {stack.length()}"
+    stack.push(9)
+    pilot nine = stack.pop()
+    say nine + stack.pop()
+    pilot mut names: List<word> = ["Takeru", "Meiya", "Sumika"]
+    pilot last = names.pop()
+    say last
+    names.push(last + "!")
+    say drain(lend mut names)
+    say names.length()
+    pilot mut squad: List<Pilot> = [Pilot { name: "Kei", rank: 2 }]
+    squad.push(Pilot { name: "Yui", rank: 7 })
+    pilot p = squad.pop()
+    say p.name + " " + word_from_int(p.rank) + " " + word_from_int(squad.length())
+    pilot mut nested: List<List<word>> = [["a", "b"], ["c"]]
+    pilot mut inner = nested.pop()
+    say inner.pop() + word_from_int(nested.length())
+    -- Carrier elements: pop gives back the maybe or result itself.
+    pilot mut maybes: List<maybe<int>> = [some(7), nobody, some(9)]
+    pilot nine_back = maybes.pop()
+    pilot none_back = maybes.pop()
+    say (nine_back or else 0) + (none_back or else 100)
+    pilot mut results: List<result<int, word>> = [ok(1), err("bad")]
+    pilot failed = results.pop()
+    pilot passed = results.pop()
+    say (failed or else 20) + (passed or else 300) + maybes.length()
+    give back 0
+}

@@ -14629,9 +14629,10 @@ task v4_ty_surface_word_intrinsic_known(kind: word) -> bool {
 -- std::version, std::string, std::http): byte-wise ordering for `<`, `<=`,
 -- `>`, `>=` (memcmp over the UTF-8 bytes, then the shorter word first, as
 -- V3.5's freak_word_compare), `trim()` (ASCII whitespace, as V3.5),
--- `replace(old, new)` and `repeated(count)`.
+-- `replace(old, new)`, `repeated(count)` and `to_upper()` (Unicode 17
+-- default full uppercase, matching V4's `to_lower()`; V3.5 maps ASCII only).
 task v4_ty_word_v35_intrinsic_known(kind: word) -> bool {
-    give back kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "word_compare" or kind == "trim" or kind == "replace" or kind == "repeated" or v4_ty_math_intrinsic_kind(kind) or v4_ty_v35_system_kind(kind)
+    give back kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "word_compare" or kind == "trim" or kind == "replace" or kind == "repeated" or kind == "to_upper" or v4_ty_math_intrinsic_kind(kind) or v4_ty_v35_system_kind(kind)
 }
 
 -- V3.5's time::, process:: and fs:: builtins beyond the typed fs::read and
@@ -15000,6 +15001,9 @@ task v4_ty_v35_array_named_kind(name: word) -> word {
 task v4_ty_bootstrap_intrinsic_member_kind(receiver_ty: word, method_name: word) -> word {
     if receiver_ty != v4_ty_word { give back "" }
     if method_name == "snapshot_lines" or method_name == "snapshot_escape" or method_name == "snapshot_unescape" or method_name == "snapshot_line_count" or method_name == "snapshot_line" or method_name == "snapshot_field_count" or method_name == "snapshot_field_raw" or method_name == "checksum" or method_name == "byte_length" { give back method_name }
+    -- V3.5's lenient word.to_num() (strtod, 0 when nothing parses), the
+    -- method spelling of word_to_num that std::json calls.
+    if method_name == "to_num" { give back "to_num" }
     give back ""
 }
 
@@ -15038,7 +15042,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "word_compare" { give back v4_ty_int }
     if v4_ty_word_builder_kind(kind) { give back v4_ty_word_builder_result_type(kind) }
     if v4_ty_byte_buffer_kind(kind) { give back v4_ty_byte_buffer_result_type(kind) }
-    if kind == "trim" or kind == "replace" or kind == "repeated" { give back v4_ty_word }
+    if kind == "trim" or kind == "replace" or kind == "repeated" or kind == "to_upper" { give back v4_ty_word }
     if v4_ty_math_intrinsic_kind(kind) { give back v4_ty_num }
     if kind == "time_now_ms" or kind == "time_monotonic_ns" or kind == "process_pid" { give back v4_ty_int }
     if kind == "time_sleep" or kind == "process_exit" or kind == "fs_write" or kind == "fs_append" { give back v4_ty_void }
@@ -15079,7 +15083,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "code" or kind == "from_code" or kind == "io_write" or kind == "io_write_err" { give back 1 }
     if kind == "byte_at" or kind == "to_fixed" { give back 2 }
     if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "word_compare" or kind == "repeated" { give back 2 }
-    if kind == "trim" { give back 1 }
+    if kind == "trim" or kind == "to_upper" { give back 1 }
     if kind == "replace" { give back 3 }
     if kind == "math_pow" { give back 2 }
     if v4_ty_math_intrinsic_kind(kind) { give back 1 }
@@ -15189,7 +15193,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "word_compare" {
         if param_id == 0 or param_id == 1 { give back v4_ty_word }
     }
-    if kind == "trim" {
+    if kind == "trim" or kind == "to_upper" {
         if param_id == 0 { give back v4_ty_word }
     }
     if kind == "replace" {
@@ -15252,6 +15256,8 @@ task v4_ty_word_intrinsic_named_kind(name: word) -> word {
     if name == "word_to_int" { give back "to_int" }
     if name == "say_err" { give back "say_err" }
     if name == "chr" { give back "from_code" }
+    -- V3.5's char_to_word is chr under its older name (std::json's \u escapes).
+    if name == "char_to_word" { give back "from_code" }
     give back ""
 }
 
@@ -15271,6 +15277,7 @@ task v4_ty_word_intrinsic_member_kind(receiver_ty: word, method_name: word) -> w
         if method_name == "byte_at" { give back "byte_at" }
         if method_name == "code" { give back "code" }
         if method_name == "trim" { give back "trim" }
+        if method_name == "to_upper" { give back "to_upper" }
         if method_name == "replace" { give back "replace" }
         if method_name == "repeated" { give back "repeated" }
         -- V3.5's byte count of a word (V4's length() counts scalars).

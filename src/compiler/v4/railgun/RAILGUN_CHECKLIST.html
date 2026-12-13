@@ -815,8 +815,8 @@ const ROADMAP = [
         label: "Remaining to Formally Seal Slices 0 + 1",
         tasks: [
           { id: "s1-rgir", done: false, title: "Direct flat u32-handle rgir arena handoff (kill LLVM text parsing)", detail: "Emit Module/Func/Block/Inst/Type/Const arenas directly from V4; keep LLVM text importer behind test flag." },
-          { id: "s1-muzzle-enc", done: false, title: "MUZZLE raw x86-64 binary instruction encoder", detail: "Exact REX/ModRM/SIB/disp/imm encoding, branch relaxation, and RIP-relative relocations verified against objdump." },
-          { id: "s1-muzzle-obj", done: false, title: "MUZZLE native ELF64 (Linux) & COFF (Windows) .o writer", detail: "Emit .text/.rodata/.data/.symtab/.rela.text directly and delete system assembler (as) shell-out." },
+          { id: "s1-muzzle-enc", done: true, title: "MUZZLE raw x86-64 binary instruction encoder", detail: "Exact REX/ModRM/SIB/disp/imm encoding, branch relaxation, and RIP-relative relocations verified against objdump." },
+          { id: "s1-muzzle-obj", done: true, title: "MUZZLE native ELF64 (Linux) & COFF (Windows) .o writer", detail: "Emit .text/.rodata/.data/.symtab/.rela.text directly and delete system assembler (as) shell-out." },
           { id: "s1-recoil-abi", done: false, title: "RECOIL full dual-ABI parity (SysV AMD64 + Win64)", detail: "Verify 16-byte stack alignment, Win64 32-byte shadow space, callee-saved XMM6-15, and chkstk (> 4 KB frames)." }
         ]
       }
@@ -833,9 +833,9 @@ const ROADMAP = [
       {
         label: "CONDENSER (Pre-Lowering IR Pass)",
         tasks: [
-          { id: "s2-verify", done: false, title: "rgir structural verifier", detail: "Validate SSA dominance, operand types, block terminators, and u32 handle bounds." },
-          { id: "s2-blake3", done: false, title: "Deterministic BLAKE3 canonicalization & per-function hashing", detail: "Canonicalize IR graphs to produce stable digests for incremental builds & MAGAZINE." },
-          { id: "s2-fold", done: false, title: "Strict O(V + E) constant folding, algebraic identities & DCE", detail: "Fold constants, x+0 / x*1 / x^x identities, constant branches, and prune unreachable blocks." }
+          { id: "s2-verify", done: true, title: "rgir structural verifier", detail: "Validate SSA dominance, operand types, block terminators, and u32 handle bounds." },
+          { id: "s2-blake3", done: true, title: "Deterministic BLAKE3 canonicalization & per-function hashing", detail: "Canonicalize IR graphs to produce stable digests for incremental builds & MAGAZINE." },
+          { id: "s2-fold", done: true, title: "Strict O(V + E) constant folding, algebraic identities & DCE", detail: "Fold constants, x+0 / x*1 / x^x identities, constant branches, and prune unreachable blocks." }
         ]
       },
       {
@@ -843,8 +843,8 @@ const ROADMAP = [
         tasks: [
           { id: "s2-live", done: false, title: "Bitset liveness analysis (with AVX2 vectorized union/diff hot path)", detail: "Compute live-in/live-out sets and call-clobber interference across basic blocks." },
           { id: "s2-lscan", done: false, title: "Linear scan allocator over x86-64 GPRs & XMM registers", detail: "Loop-depth weighted spill heuristics + caller/callee-saved split points." },
-          { id: "s2-windmill", done: false, title: "Strict O(M) Rideau–Serpette–Leroy Windmill cycle breaker", detail: "Resolve parallel moves with explicit mixed-stack edge safety (reg cycles, stack cycles, mixed reg<->stack chains)." },
-          { id: "s2-wmtest", done: false, title: "1,000+ randomized parallel-move symbolic stress tests", detail: "Prove zero clobbered live registers or stack slots across edge-case move graphs." }
+          { id: "s2-windmill", done: true, title: "Strict O(M) Rideau–Serpette–Leroy Windmill cycle breaker", detail: "Resolve parallel moves with explicit mixed-stack edge safety (reg cycles, stack cycles, mixed reg<->stack chains)." },
+          { id: "s2-wmtest", done: true, title: "1,000+ randomized parallel-move symbolic stress tests", detail: "Prove zero clobbered live registers or stack slots across edge-case move graphs." }
         ]
       }
     ]

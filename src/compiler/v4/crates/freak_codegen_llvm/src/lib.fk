@@ -2514,10 +2514,12 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
     if v4_codegen_llvm_rvalue_is_global_read(mir_id, body_id, rvalue_id) {
         pilot global_ty = v4_codegen_llvm_type(v4_mir_rvalue_ty(mir_id, body_id, rvalue_id))
         pilot global_symbol = v4_codegen_llvm_global_symbol(v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
-        -- A word global keeps its owner; each read yields a shared owned copy.
+        -- A word global keeps its owner; each read yields an owned copy (a
+        -- shared one in bootstrap files; std module globals of a strict
+        -- build clone).
         if v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) == v4_ty_word {
             pilot held = "%global.held." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
-            give back held + " = load i64, ptr " + global_symbol + "\n  " + target + " = call i64 @freak_v4_word_v1_share(i64 " + held + ")"
+            give back held + " = load i64, ptr " + global_symbol + "\n  " + target + " = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 " + held + ")"
         }
         -- A shape, tuple or array global with word leaves keeps its owners
         -- too; each read is a deep copy (bits, then a clone of each word).
@@ -6404,6 +6406,7 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
     if seen == "|" { give back "" }
     pilot out = v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_compare", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_trim", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_replace", "i64, i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_repeated", "i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "word_to_upper", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_sqrt", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_pow", "double, double")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_sin", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_cos", "double")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_tan", "double") + v4_codegen_llvm_std_bridge_declare(seen, "double", "math_floor", "double")
@@ -7135,6 +7138,19 @@ task v4_codegen_llvm_list_operation_lines(parts: int, mir_id: int, body_id: int,
     }
     -- V3.5's capacity hint: V4 lists grow on push, so nothing to emit.
     if list_kind == "reserve" { give back }
+    if list_kind == "pop" {
+        -- The last element moves out: the length drops first, so the list
+        -- never drops it. An empty list panics like an index past the end.
+        pilot label = v4_slice(prefix, 1, prefix.length())
+        pilot lenp = prefix + ".poplenp"
+        v4_codegen_llvm_fragment_push(parts, "  " + lenp + " = getelementptr inbounds " + header_ty + ", ptr " + header + ", i32 0, i32 1\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".poplen = load i64, ptr " + lenp + "\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".last = sub i64 " + prefix + ".poplen, 1\n")
+        pilot at = v4_codegen_llvm_list_element_lines(parts, label, header, element_llvm, prefix + ".last")
+        v4_codegen_llvm_fragment_push(parts, "  store i64 " + prefix + ".last, ptr " + lenp + "\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + target + " = load " + element_llvm + ", ptr " + at + "\n")
+        give back
+    }
     if list_kind == "push" {
         -- The item moves into the slot push_slot opens at the end.
         pilot item = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1)
@@ -10144,7 +10160,7 @@ task v4_codegen_llvm_move_clear_line(mir_id: int, body_id: int, rvalue_id: int) 
 -- leaves deep-copies through its clone helper, anything else loads bits.
 task v4_codegen_llvm_global_place_copy_lines(mir_id: int, type_text: word, target: word, address: word) -> word {
     pilot llvm_type = v4_codegen_llvm_type(type_text)
-    if type_text == "word" { give back "  " + target + ".held = load i64, ptr " + address + "\n  " + target + " = call i64 @freak_v4_word_v1_share(i64 " + target + ".held)\n" }
+    if type_text == "word" { give back "  " + target + ".held = load i64, ptr " + address + "\n  " + target + " = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 " + target + ".held)\n" }
     if v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0) > 0 { give back "  " + target + " = call " + llvm_type + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, type_text) + "(ptr " + address + ")\n" }
     give back "  " + target + " = load " + llvm_type + ", ptr " + address + "\n"
 }

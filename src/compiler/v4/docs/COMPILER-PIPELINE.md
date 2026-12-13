@@ -861,7 +861,7 @@ Not native yet, by module (first V4 error):
 
 | Module | Blocker |
 |---|---|
-| `std::json`, `std::http`, `std::zip` | root `pilot mut` module state: bible 1.14 forbids root-scope mutable `pilot` in every module ("Global mutable state must be explicit through `Shared<Mutex<T>>`, `Atomic<T>`, OS handles, or another runtime type"), so V4 keeps refusing it and these legacy pools need a bible-conformant home first; also `to_num` |
+| `std::zip` | its root `pilot mut` state now parses (std modules keep bootstrap root mode, see below), but `fs::read(path).trim()` stops in MIR: V4's `fs::read` gives back `result<word, word>`, V3.5's the word |
 | `std::json_document`, `std::http_server` | their `json_document::` and `http_server::` runtime builtins have no V4 contract yet |
 | `fs::`, `time::`, `process::`, `tcp::`, `math::` builtins not listed above | refused in MIR as `V3.5 system builtin is not native in V4 yet` (for example `fs::copy`, `math::cbrt`) |
 
@@ -899,8 +899,41 @@ a hole alone, a tab before `(`, a `{value: ...}` body that MIR keeps as
 text and so joins nothing) and the strict refusal `tier4_std_prelude_strict` in
 `check_v4_native_parity_blockers`; `tests/suite/07_math_stdlib` passes the
 parity runner, and `string_reverse` comes through std::string the same way.
-`std::json` still stops in MIR, so prelude calls into it fail until its row
-lands.
+Prelude calls into `std::json` work the same way now that it builds.
+
+Std modules keep V3.5's root scope in strict builds (TeRiRi's decision,
+2026-12-12; bible 1.14 and 17.4 record the std exception): `std::json` and
+`std::http` hold their pools in root `pilot mut` state, which a strict user
+file may not. The module graph joins every module into one text, so the
+parser asks which module a root token belongs to
+(`v4_parse_token_in_std_module`, over `v4_module_offset_is_std` in
+freak_session) and parses root pilots and root statements of a std module as
+bootstrap mode does, whatever the entry's mode. The user's own files stay
+strict: a strict entry with a root `pilot` is still refused
+(`tier4_std_user_root_pilot_strict`). Inside a std module `word.to_num()`
+keeps V3.5's surface too (MIR 300's `to_num`), and a strict file that reads a
+std word global clones it with `freak_v4_word_clone`.
+
+`std::json` and `std::http` count in bytes, so V3.5 and V4 agree: V4's
+`length`, `char_at` and `substring` count Unicode scalars and panic out of
+range, V3.5's LLVM route counts bytes. `std/json.fk` walks its input with
+`byte_length` / `byte_at`, decodes a scalar where it needs one and copies
+runs through `ByteBuffer` slices. `std/http.fk` sends `Content-Length` as
+`byte_length()`, splits headers with a byte cursor that also counts word
+units (`same_units` when the response is ASCII), and dechunks a chunked body
+into one payload `ByteBuffer` that becomes the word once. Evidence:
+`examples/std_json_native.fk` (strict, output recorded from V3.5's C route,
+in `check_v4_native_std`) and `check_v4_native_std_http`, which builds the
+strict `examples/std_http_native.fk` (chunked and UTF-8 chunked bodies,
+80,000-chunk bodies with and without NUL or a cut scalar, CRLF bodies, a
+POST of a UTF-8 body, `options`, a 300 KB body) and V3.5's own
+`tests/v35_std_http_client.fk` fixture in bootstrap mode, runs both against
+`tests/v3_std_library.py`'s loopback server and checks stdout and the exact
+request bytes.
+Known gap: `http_send` receives through the legacy `tcp_recv_all`, which on
+V4 gives back a UTF-8 word, so a scalar split across two chunks of a chunked
+reply reads as U+FFFD (V3.5 keeps the raw bytes). Closing it means receiving
+into a `ByteBuffer` and dechunking bytes before the body becomes a word.
 
 ## Keyword Casing Contract
 

@@ -1,0 +1,34 @@
+-- std::http from std/ in a strict file, against the loopback server of
+-- tests/v3_std_library.py (its port is argument 1): the module's root
+-- response pools parse as bootstrap mode, the request line upper-cases its
+-- method, and lengths and chunks count bytes. 80,000 small chunks decode in
+-- linear time (the test's 60 s budget), also when every chunk holds NUL.
+use std::http
+
+task show(label: word, response: int) -> void {
+    say label + " " + word_from_int(http_resp_status(response)) + " [" + http_resp_body(response) + "]"
+}
+
+task main() -> int {
+    pilot port_text = process::arg(1) or else "0"
+    pilot port = port_text.to_int() or else 0
+    pilot chunked = http_get("127.0.0.1", "/chunked", port)
+    show("chunked", chunked)
+    say "x-test [" + http_resp_header(chunked, "X-TEST") + "]"
+    show("utf8", http_get("127.0.0.1", "/chunked-utf8", port))
+    show("crlf", http_get("127.0.0.1", "/crlfbody", port))
+    show("post", http_post("127.0.0.1", "/post", port, "text/plain", "日本"))
+    show("options", http_request("options", "127.0.0.1", "/opt", port, "", ""))
+    pilot many = http_get("127.0.0.1", "/chunked-many", port)
+    say "many " + word_from_int(http_resp_status(many)) + " " + word_from_int(http_resp_body(many).byte_length())
+    pilot many_nul = http_get("127.0.0.1", "/chunked-many-nul", port)
+    pilot nul_body = http_resp_body(many_nul)
+    say "many nul " + word_from_int(nul_body.byte_length()) + " " + word_from_int(nul_body.byte_at(2)) + " " + word_from_int(nul_body.byte_at(119999))
+    -- A chunk size that cuts the last scalar: V3.5 keeps the raw byte, V4
+    -- reads it as U+FFFD; both keep every whole chunk, in linear time.
+    pilot cut_body = http_resp_body(http_get("127.0.0.1", "/chunked-cut", port))
+    say "cut " + word_from_int(cut_body.byte_at(0)) + " " + word_from_int(cut_body.byte_at(159999))
+    pilot big = http_get("127.0.0.1", "/big", port)
+    say "big " + word_from_int(http_resp_body(big).length())
+    give back 0
+}

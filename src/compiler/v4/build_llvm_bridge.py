@@ -89,12 +89,16 @@ def sha256_file(path: Path) -> str:
 # The trimmed tree's layout version, recorded in the stamp next to the
 # archive's checksum: bump it whenever kept_member keeps something new, so a
 # cached tree trimmed by the older rule is extracted again.
-TRIM_VERSION = "trim-3"
+TRIM_VERSION = "trim-4"
+
+
+# The LLVM C++ header directories the LLD shim's includes reach.
+LLD_SHIM_HEADER_DIRS = ("ADT", "Support", "Demangle")
 
 
 def kept_member(name: str) -> bool:
-    """Headers, llvm-config, static libraries, macOS's libLTO and Windows's
-    LLVM-C.dll; nothing else is extracted."""
+    """Headers, llvm-config, static libraries (LLVM's and LLD's), macOS's
+    libLTO and Windows's LLVM-C.dll; nothing else is extracted."""
     parts = name.split("/", 1)
     if len(parts) != 2:
         return False
@@ -107,7 +111,16 @@ def kept_member(name: str) -> bool:
             # The Windows release ships MSVC static libraries, which the MinGW
             # toolchain cannot link; the bridge binds the C API DLL instead.
             or rest == "bin/LLVM-C.dll"
-            or (rest.startswith("lib/libLLVM") and rest.endswith(".a")))
+            or (rest.startswith("lib/libLLVM") and rest.endswith(".a"))
+            # LLD's drivers and their headers, for linking in process (B3).
+            # LLD has no C API: its shim is C++ against lld/Common/Driver.h,
+            # which needs LLVM's ADT and Support headers (and what they include).
+            or rest.startswith("include/lld/")
+            or rest.startswith(tuple(f"include/llvm/{part}/" for part in LLD_SHIM_HEADER_DIRS))
+            or (rest.startswith("lib/liblld") and rest.endswith(".a"))
+            # LLD's LTO path (libLLVMLTO) calls into Polly where the release
+            # links Polly statically (the Linux archive does).
+            or (rest.startswith("lib/libPolly") and rest.endswith(".a")))
 
 
 def fetch_llvm(work: Path) -> Path:
@@ -508,6 +521,77 @@ def build_text_driver(clang: str, root: Path, output: Path) -> Path:
     if built.returncode != 0:
         raise RuntimeError(f"the LLVM bridge text driver did not build:\n{built.stdout}{built.stderr}")
     identity.write_text("\n".join(command), encoding="utf-8")
+    return output
+
+
+LLD_SHIM = BRIDGE / "freak_lld_shim.cpp"
+LINK_DRIVER = BRIDGE / "freak_lb_link_driver.c"
+
+# The LLD drivers each host links (freak_lld_shim.cpp's FREAK_LLD_* macros)
+# and their libraries: a host links the format it produces natively plus
+# wasm. COFF also needs libxml2 off Windows, so it waits for the Windows
+# host, where the release's libraries are MSVC objects (see link_libraries).
+LLD_HOST_DRIVERS = {
+    "linux": (("FREAK_LLD_ELF",), ("lldELF", "lldWasm", "lldCommon")),
+    "darwin": (("FREAK_LLD_MACHO",), ("lldMachO", "lldWasm", "lldCommon")),
+}
+
+
+# Resource envelope for each of build_link_driver's three steps (shim
+# compile, driver compile, static link). The link dominates: on Linux x86-64
+# (4 cores, system linker through Clang) it took 11 s and 0.8 GiB peak while
+# linking every static LLVM library into a 140 MB program. The budget is
+# about 80x that time and 7x that memory so a cold, slower CI runner (or a
+# linker hungrier than the one measured, such as ld64 on macOS) still fits on
+# a 16 GiB GitHub runner; raise them only if a host's measured link needs it.
+LLD_DRIVER_BUILD_TIMEOUT_SECONDS = 900
+LLD_DRIVER_BUILD_MEMORY_MIB = 6144
+
+
+def lld_host() -> str:
+    host = "darwin" if sys.platform == "darwin" else ("linux" if sys.platform.startswith("linux") else sys.platform)
+    if host not in LLD_HOST_DRIVERS:
+        raise RuntimeError(f"LLD in process is not built on {sys.platform} yet (B3)")
+    return host
+
+
+def build_link_driver(clang: str, root: Path, output: Path) -> Path:
+    """LLD in process as a command (`freak_lb_link_driver <ld.lld|ld64.lld|
+    wasm-ld> args...`): the C++ shim over lld::lldMain, the host's LLD
+    drivers and every static LLVM library they reach (LLD's LTO path pulls in
+    most of LLVM). Rebuilt like the text driver."""
+    check_llvm_version(root)
+    macros, lld_libraries = LLD_HOST_DRIVERS[lld_host()]
+    include = llvm_config(root, "--includedir")[0]
+    libdir = Path(llvm_config(root, "--libdir")[0])
+    # llvm-config lists every library the release was built with; the trimmed
+    # tree keeps the static ones, so skip any that is not there.
+    llvm_libraries = [path for path in llvm_config(root, "--libfiles", "all", "--link-static") if Path(path).is_file()]
+    work = output.parent / (output.stem + "-objects")
+    shim_object = work / "freak_lld_shim.o"
+    driver_object = work / "freak_lb_link_driver.o"
+    commands = [
+        [clang, "--driver-mode=g++", "-c", "-O1", "-w", "-std=c++17", "-fno-exceptions", "-fno-rtti",
+         *(f"-D{macro}" for macro in macros), f"-I{BRIDGE}", f"-I{include}", str(LLD_SHIM), "-o", str(shim_object)],
+        [clang, "-c", "-O1", "-w", f"-I{BRIDGE}", str(LINK_DRIVER), "-o", str(driver_object)],
+        [clang, "--driver-mode=g++", str(driver_object), str(shim_object),
+         *(str(libdir / f"lib{name}.a") for name in lld_libraries), *llvm_libraries, *system_libraries(root),
+         "-o", str(output)],
+    ]
+    identity = output.with_name(output.name + ".command")
+    signature = "\n\n".join("\n".join(command) for command in commands)
+    inputs = (LLD_SHIM, BRIDGE / "freak_lld_shim.h", LINK_DRIVER, LOCK)
+    if (output.exists() and identity.is_file() and identity.read_text(encoding="utf-8") == signature
+            and all(path.stat().st_mtime <= output.stat().st_mtime for path in inputs)):
+        return output
+    work.mkdir(parents=True, exist_ok=True)
+    identity.unlink(missing_ok=True)
+    for command, label in zip(commands, ("LLD shim", "LLD link driver object", "LLD link driver")):
+        built = checks.run_with_heartbeat(command, label=label, timeout_seconds=LLD_DRIVER_BUILD_TIMEOUT_SECONDS,
+                                          memory_limit_mb=LLD_DRIVER_BUILD_MEMORY_MIB)
+        if built.returncode != 0:
+            raise RuntimeError(f"the {label} did not build:\n{built.stdout}{built.stderr[-4000:]}")
+    identity.write_text(signature, encoding="utf-8")
     return output
 
 

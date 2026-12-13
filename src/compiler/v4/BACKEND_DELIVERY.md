@@ -461,3 +461,49 @@ recorded here after its first run.
 **Decision: go** (maintainer, 2026-12-12). One `freak` binary carries LLVM
 (and, with B3, LLD); the text route stays as the bootstrap path and the
 fallback, as the lane's target shape says.
+
+## B3: LLD in process
+
+LLD has no C API, so the bridge gains its only C++:
+[`llvm_bridge/freak_lld_shim.cpp`](llvm_bridge/freak_lld_shim.cpp) wraps
+`lld::lldMain` behind a C entry point (`freak_lld_shim.h`):
+`freak_lld_link(argc, argv, &messages)` takes a linker command line whose
+first argument names the flavour (`ld.lld`, `ld64.lld`, `lld-link` or
+`wasm-ld`) and answers LLD's exit code, with everything LLD printed handed
+back as one C string. No C++ exception crosses it (built with
+`-fno-exceptions -fno-rtti`), an unknown or unbuilt flavour is a named
+refusal (`FREAK_LLD_E_FLAVOR`), and once LLD reports that a crash it
+recovered from may have left its globals corrupt, every later link is
+refused (`FREAK_LLD_E_SPENT`). `llvm_bridge/freak_lb_link_driver.c` is the
+shim as a program, the way `freak_lb_text_driver` is the bridge's text route
+as one, so gates can link with it before `freak` itself carries it.
+
+Each host links only the LLD drivers for the formats it produces: ELF on
+Linux, Mach-O on macOS, and wasm everywhere (every host can target
+`wasm32-unknown-wasip1`). COFF and MinGW are left out off Windows because
+COFF's manifest merging pulls in libxml2; Windows itself binds `LLVM-C.dll`,
+which carries no LLD, so it needs its own route (next). `build_llvm_bridge.py`
+keeps LLD's static libraries and headers in the trimmed LLVM (trim 4) and
+`build_link_driver` builds the driver against them.
+
+The command line is the one Clang would run: the gates ask `clang -###` for
+the linker invocation of the same link (same runtime objects, same platform
+flags, sanitizer runtimes included) and hand its arguments to the driver
+under LLD's flavour name. So what changes is only who links, not what is
+linked; dropping Clang's own planning (crt objects, library paths) is the
+next rows' work.
+
+Linux x86-64, 2026-12-13:
+
+- `llvm_inprocess_gate.py --lld`: every native example at O0, O2 and O3,
+  module made an object in process and the program linked by LLD in process,
+  against text plus Clang: 88 same, 0 failed (113 s; each link starts the
+  driver binary). CI: job "V4 LLVM bridge (ubuntu-latest)" on every PR,
+  Linux arm64 in the merge queue and nightly.
+- `tests/v4_wasm_parity.py --in-process` now also links every wasm module
+  with LLD's wasm driver in process: 87 same, 22 fenced, 7 skipped (the same
+  native-side skips as the Clang route), 0 failed.
+- The link driver is 140.5 MB unstripped, 122.2 MB stripped: it links every
+  static LLVM library `llvm-config` lists, since LLD's LTO pulls in all
+  registered targets and Polly. Cutting it to the release targets is
+  packaging work (B4).
