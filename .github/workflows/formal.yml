@@ -1,19 +1,26 @@
 name: Rocq proofs
 
 # Machine-checked proofs of the Kernel FREAK ownership rules
-# (formal/rocq). Cheap (about a minute on ubuntu-latest), so it runs on
-# every pull request and push that touches the proofs. It is not a
-# required check, so merge queue groups skip it.
+# (formal/rocq), and the proven checker run beside Meiya. Cheap (a few
+# minutes on ubuntu-latest), so it runs on every pull request and push
+# that touches the proofs, the safety corpus or Meiya's inputs. It is not
+# a required check, so merge queue groups skip it.
 on:
   push:
     branches: [main]
     paths:
       - "formal/**"
+      - "tests/v4_safety/**"
+      - "src/compiler/v4/crates/freak_borrowck/**"
+      - "src/compiler/v4/crates/freak_mir_build/**"
       - ".github/workflows/formal.yml"
   pull_request:
     branches: [main]
     paths:
       - "formal/**"
+      - "tests/v4_safety/**"
+      - "src/compiler/v4/crates/freak_borrowck/**"
+      - "src/compiler/v4/crates/freak_mir_build/**"
       - ".github/workflows/formal.yml"
   workflow_dispatch:
 
@@ -40,3 +47,42 @@ jobs:
         run: |
           coqc --version
           make -C formal/rocq check
+
+  # The extracted checker (check_program_sound) and Meiya on the same
+  # programs: the translatable tests/v4_safety cases, then generated ones.
+  # A verdict difference that formal/rocq/diff/expected_diffs.list does not
+  # explain fails the job; see formal/rocq/README.md.
+  kernel-diff:
+    name: Rocq checker vs Meiya
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Coq and OCaml
+        run: sudo apt-get update && sudo apt-get install -y coq ocaml-nox ocaml-findlib
+
+      - name: Extract and build kcheck
+        run: make -C formal/rocq kcheck
+
+      - name: Translator tests
+        run: python -B -u -m unittest discover -s formal/rocq/diff -p "test_*.py" -v
+
+      - name: Diff on tests/v4_safety
+        run: python -u formal/rocq/diff/diff_meiya.py --kcheck formal/rocq/extract/kcheck --report "${{ runner.temp }}/rocq-diff.md"
+
+      - name: Diff on 3000 generated programs
+        run: python -u formal/rocq/diff/diff_meiya.py --kcheck formal/rocq/extract/kcheck --fuzz 3000
+
+      - name: Findings
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rocq-diff-findings
+          path: build/rocq_diff/findings
+          if-no-files-found: ignore
