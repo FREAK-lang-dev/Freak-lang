@@ -1745,11 +1745,13 @@ task cd_inline_calls() -> bool {
         }
         r += 1
     }
-    pilot k = 0
-    repeat until k >= rg_ilen(calls) {
+    -- Back to front: each split then walks only up to the previous call's
+    -- branch, so a block with many inline calls stays linear.
+    pilot k = rg_ilen(calls) - 1
+    repeat until k < 0 {
         pilot i = rg_iget(calls, k)
         cd_inline_call(i, cd_snap_of(i))
-        k += 1
+        k -= 1
     }
     pilot any = rg_ilen(calls) > 0
     rg_irelease(calls)
