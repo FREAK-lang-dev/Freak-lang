@@ -50,7 +50,7 @@ def resolve_bash() -> str:
     """Find a bash executable for --shell bash (prefer Git Bash over WSL on Windows)."""
     if sys.platform == "win32":
         bash = shutil.which("bash")
-        if bash and not Path(bash).resolve().as_posix().lower().endswith("/system32/bash.exe"):
+        if bash and not Path(bash).resolve().as_posix().replace("\\", "/").lower().endswith("/system32/bash.exe"):
             return bash
         for candidate in (
             Path("C:/Program Files/Git/bin/bash.exe"),
