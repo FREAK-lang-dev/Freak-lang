@@ -41,7 +41,7 @@ import sys
 import time
 
 V4_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(V4_ROOT))
+sys.path.insert(0, str(V4_ROOT / "tools"))
 
 import build_v4  # noqa: E402
 import check_v4 as checks  # noqa: E402
@@ -86,7 +86,7 @@ def build_railgun(clang: str) -> Path:
     output = WORK / "railgun"
     output.parent.mkdir(parents=True, exist_ok=True)
     built = checks.run_with_heartbeat(
-        [sys.executable, "-u", str(V4_ROOT / "build_v4.py"), str(RAILGUN_SOURCE), "-o", str(output), "--bootstrap-root"],
+        [sys.executable, "-u", str(V4_ROOT / "tools" / "build_v4.py"), str(RAILGUN_SOURCE), "-o", str(output), "--bootstrap-root"],
         label="RAILGUN build", timeout_seconds=STEP_TIMEOUT_SECONDS, memory_limit_mb=STEP_MEMORY_LIMIT_MB,
     )
     if built.returncode != 0:
@@ -99,7 +99,7 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     work = WORK / "self"
     work.mkdir(parents=True, exist_ok=True)
     module = work / "railgun.ll"
-    built = run([sys.executable, "-u", str(V4_ROOT / "build_v4.py"), str(RAILGUN_SOURCE), "-o", str(module),
+    built = run([sys.executable, "-u", str(V4_ROOT / "tools" / "build_v4.py"), str(RAILGUN_SOURCE), "-o", str(module),
                  "--emit-llvm", "--bootstrap-root"], "RAILGUN module")
     if built.returncode != 0:
         raise RuntimeError(f"V4 did not emit RAILGUN's module:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")

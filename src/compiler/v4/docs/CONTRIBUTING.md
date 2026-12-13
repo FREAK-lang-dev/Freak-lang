@@ -62,7 +62,7 @@ runs, and `tests/v4_safety` cases for what it must refuse.
 
 **A smoke fixture.** Add `tests/<name>_smoke.fk`, then its `EXECUTABLE_SMOKES`
 entry in `check_v4.py` (fixture, arguments, expected output lines). Run it with
-`python src/compiler/v4/check_v4.py --smoke <name>`.
+`python src/compiler/v4/tools/check_v4.py --smoke <name>`.
 
 **A native example.** A program in `examples/` is picked up by the module
 round-trip, in-process bridge, RAILGUN and wasm gates automatically. Give it an
@@ -101,8 +101,8 @@ Run what proves your change ([QUALIFICATION.md](QUALIFICATION.md) has the
 table). The usual minimum:
 
 ```sh
-python src/compiler/v4/check_v4.py --fast
-python src/compiler/v4/check_v4.py --smoke <the smokes you touched>
+python src/compiler/v4/tools/check_v4.py --fast
+python src/compiler/v4/tools/check_v4.py --smoke <the smokes you touched>
 python -m freakc audit-conformance
 ```
 

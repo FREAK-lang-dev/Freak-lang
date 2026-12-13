@@ -23,7 +23,7 @@ import sys
 import time
 
 V4_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(V4_ROOT))
+sys.path.insert(0, str(V4_ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_v4  # noqa: E402

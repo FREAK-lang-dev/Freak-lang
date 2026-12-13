@@ -12,7 +12,7 @@
 -- freak_word buffers that the compiled FREAK code owns and releases itself,
 -- like any other word, so this file never frees them by hand.
 -- Everything else, including JSON navigation and position mapping, is FREAK.
--- Build with: python src/compiler/v4/build_lsp.py
+-- Build with: python src/compiler/v4/tools/build_lsp.py
 
 extern task lspio_init() -> void
 extern task lspio_client_init() -> void

@@ -8,7 +8,7 @@ recommended wording. The row stays open until the maintainer (TeRiRi) signs
 off.
 
 Checked at `main` `6d4c065e` (2026-12-05), Linux x86_64, Clang 18. Every repro
-below was built with `python3 src/compiler/v4/build_v4.py X.fk -o X` and run
+below was built with `python3 src/compiler/v4/tools/build_v4.py X.fk -o X` and run
 there.
 
 ## Verdict

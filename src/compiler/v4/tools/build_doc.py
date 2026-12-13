@@ -5,7 +5,7 @@ native V3.5 compiler like every other V4 tool (see v35_seed.py). The
 stylesheet and search script in tools/doc_assets/ are embedded as string
 constants, so the binary is self-contained.
 
-    python src/compiler/v4/build_doc.py -o build/freak-doc
+    python src/compiler/v4/tools/build_doc.py -o build/freak-doc
 """
 from __future__ import annotations
 

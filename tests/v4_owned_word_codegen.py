@@ -18,7 +18,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src/compiler/v4"))
+sys.path.insert(0, str(ROOT / "src/compiler/v4/tools"))
 import build_v4 as build  # noqa: E402
 
 

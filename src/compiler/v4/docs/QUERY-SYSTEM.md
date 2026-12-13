@@ -118,7 +118,7 @@ the V4 crates. It speaks JSON-RPC 2.0 with Content-Length framing and answers
 from the same incremental queries as the `freak_lsp` facade.
 
 ```sh
-python src/compiler/v4/build_lsp.py          # writes build/freak-lsp(.exe)
+python src/compiler/v4/tools/build_lsp.py          # writes build/freak-lsp(.exe)
 python tests/v4_lsp_server.py                # builds, then runs the contracts
 python tests/v4_lsp_server.py build/freak-lsp --compiler path/to/freak
 ```
@@ -164,7 +164,7 @@ declarations from the joined token stream, and writes a static HTML site
 `tools/doc_assets/` are embedded by the build. Rules: bible section 13.1.
 
 ```sh
-python src/compiler/v4/build_doc.py          # writes build/freak-doc(.exe)
+python src/compiler/v4/tools/build_doc.py          # writes build/freak-doc(.exe)
 python tests/v4_doc.py                       # builds, then runs the contracts
 build/freak-doc app/main.fk -o doc --std std --json
 ```

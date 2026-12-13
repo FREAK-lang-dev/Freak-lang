@@ -4,7 +4,7 @@ The server is the V4 crates plus tools/lsp_server.fk, compiled to C by the
 native V3.5 compiler like every other V4 tool (see v35_seed.py), and linked
 with the C runtime and the byte-exact stdio helpers in tools/lsp_stdio.c.
 
-    python src/compiler/v4/build_lsp.py -o build/freak-lsp
+    python src/compiler/v4/tools/build_lsp.py -o build/freak-lsp
 """
 from __future__ import annotations
 

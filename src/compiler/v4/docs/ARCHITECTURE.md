@@ -244,13 +244,13 @@ When adding a new V4 tool endpoint:
 2. Put every line format, validator, restore helper, manifest field, diff field, and health field in `freak_snapshot`.
 3. Add only the transport method name and wrapper in `freak_lsp`.
 4. Add a smoke fixture under `src/compiler/v4/tests`.
-5. Run `python src/compiler/v4/check_v4.py`.
+5. Run `python src/compiler/v4/tools/check_v4.py`.
 
 ## Bootstrap Completion Marker
 
 The **Bootstrap V4** finish line is considered met when all of the following remain true in the tree:
 
-- `python src/compiler/v4/check_v4.py` passes from the repository root.
+- `python src/compiler/v4/tools/check_v4.py` passes from the repository root.
 - `freak_driver` stays limited to source orchestration, core query access, diagnostics, and restore accessors needed by snapshot restore.
 - `freak_editor` owns semantic-at, hover, definition, document-symbol, and completion fact storage plus their query APIs.
 - `freak_snapshot` owns snapshot formats, manifests, diffs, health reports, restore coordination, and invalidation contract reporting.

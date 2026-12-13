@@ -24,7 +24,7 @@ concurrency or advanced features that V3 never shipped.
 
 These phases describe the broader bible-conformance target and its dependency
 order. They remain open independently of V3 parity. Verify applicable gates
-with `python src/compiler/v4/check_v4.py` plus
+with `python src/compiler/v4/tools/check_v4.py` plus
 `python -u -m freakc audit-conformance`; record executable coverage for each
 promoted feature rather than treating those two commands as blanket evidence:
 

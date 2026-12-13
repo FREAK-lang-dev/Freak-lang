@@ -41,7 +41,7 @@ OWNED_SOURCE_NAMES = (
     "tests/test_v4_c_integer_runtime.py",
     "src/compiler/v4/C_INTEGER_RUNTIME_CONTRACT.md",
 )
-GUARD_SOURCE_NAME = "src/compiler/v4/check_v4.py"
+GUARD_SOURCE_NAME = "src/compiler/v4/tools/check_v4.py"
 VECTOR_PATH = ROOT / "tests/v4_c_integer_runtime_vectors.json"
 INVALID_ARGUMENTS = (
     (), ("i32_add", "1"), ("u32_neg", "-1"),

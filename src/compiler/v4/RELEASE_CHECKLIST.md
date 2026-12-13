@@ -1031,7 +1031,7 @@ grep -oE 'v4_mir_[a-z_]*(_ty|type)[a-z_]*\(' src/compiler/v4/crates/freak_borrow
 grep -oE '(ty|type)[a-z_]* (==|!=) "' src/compiler/v4/crates/freak_borrowck/src/lib.fk src/compiler/v4/crates/freak_codegen_llvm/src/lib.fk | wc -l
 
 # Gate, and scaling with correctness checks
-python src/compiler/v4/check_v4.py
+python src/compiler/v4/tools/check_v4.py
 python v4_scale_bench.py --check
 ```
 

@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / 'src/compiler/v4'), str(ROOT / 'tests')]
+sys.path[:0] = [str(ROOT), str(ROOT / 'src/compiler/v4/tools'), str(ROOT / 'tests')]
 from v4_owned_word_codegen import assert_native_output
 from v4_checked_numeric_codegen import (AUDIT_FLAGS, SANITIZER_FLAGS, Runner,
     exact_result, sanitizer_environment, validate_build_flags, validate_sanitizer_probe)

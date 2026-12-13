@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from freakc import auditor
 
-HARNESS = ROOT / "src/compiler/v4/check_v4.py"
+HARNESS = ROOT / "src/compiler/v4/tools/check_v4.py"
 FIXTURE = ROOT / "src/compiler/v4/tests/hir_snapshot_scaling_smoke.fk"
 SPEC = importlib.util.spec_from_file_location("pr94_guard_harness", HARNESS)
 guard = importlib.util.module_from_spec(SPEC)
