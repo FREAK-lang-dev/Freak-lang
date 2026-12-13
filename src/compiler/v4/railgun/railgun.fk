@@ -3120,15 +3120,18 @@ task rg_scan_module() -> void {
 -- railgun --rgir <file.rgir> --print       the module back, as parsed
 -- railgun --rgir <file.rgir> --verify      CONDENSER's verifier only
 -- railgun --rgir <file.rgir> -o <file.o>   SLAMFIRE + MUZZLE object
+-- railgun --rgir <file.rgir> --hash        CONDENSER's canonical BLAKE3
+--                                           hash of each function
 task rg_rgir_main() -> int {
     pilot path = process::arg(2)
     pilot what = process::arg(3)
     pilot mode = 0
     if what == "--print" { mode = 1 }
     if what == "--verify" { mode = 3 }
+    if what == "--hash" { mode = 4 }
     if what == "-o" and process::arg(4) != "" { mode = 2 }
     if path == "" or mode == 0 {
-        say "RAILGUN-FAIL usage: railgun --rgir <file.rgir> (--print | --verify | -o <file.o>)"
+        say "RAILGUN-FAIL usage: railgun --rgir <file.rgir> (--print | --verify | --hash | -o <file.o>)"
         give back 2
     }
     pilot source = ""
@@ -3156,7 +3159,7 @@ task rg_rgir_main() -> int {
     pilot reloc_buf = ByteBuffer::new()
     pilot run_mode = mode
     if mode == 3 { run_mode = 2 }
-    if mode == 3 {
+    if mode == 3 or mode == 4 {
         ri_scan(lines)
         pilot i = 0
         repeat until i >= array_len(lines) or rg_failed {
@@ -3165,6 +3168,10 @@ task rg_rgir_main() -> int {
             if ri_kind_at(0) == 1 and ri_text_at(0) == "fn" {
                 i = ri_function(lines, i)
                 if not rg_failed { ri_verify() }
+                if mode == 4 and not rg_failed {
+                    pilot digest = cd_hash_function()
+                    if not rg_failed { say rg_wget(ri_fn_name, ri_fn) + " " + digest }
+                }
             } else if ri_kind_at(0) == 1 and ri_text_at(0) == "global" {
                 ri_global_line()
             }
@@ -3255,6 +3262,7 @@ task rg_import_main() -> int {
 task main() -> int {
     rg_init()
     if process::arg(1) == "--rgir" { give back rg_rgir_main() }
+    if process::arg(1) == "--blake3" { give back cd_blake3_main() }
     if process::arg(1) == "--import" { give back rg_import_main() }
     pilot path = process::arg(1)
     if path == "" {

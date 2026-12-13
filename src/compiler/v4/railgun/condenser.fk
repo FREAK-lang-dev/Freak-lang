@@ -1,0 +1,518 @@
+-- ===================================================================
+-- CONDENSER: BLAKE3 and alpha-normalized function hashing
+-- (Master Bible v4, doc 02 section 4)
+-- ===================================================================
+-- cd_hash_function() streams the current rgir function (the arenas in
+-- rgir.fk, after ri_verify) into BLAKE3 in canonical form and gives
+-- back its 128-bit digest as 32 lowercase hex digits. Two functions
+-- that differ only in value names, block names, block text order,
+-- unreachable blocks or unused stack slots hash the same; any change
+-- to what the function computes changes the digest.
+--
+-- The stream, all integers little-endian:
+--   "rgir-hash v1" tag,
+--   header: conv, ret type, param count, param types, variadic flag;
+--   per reachable block in RPO: marker 0xB10C, param count, param types
+--     (the params get the next canonical value numbers);
+--   per live instruction: opcode, flags, result type, then its operands
+--     (canonical value numbers, constants as raw u64 bits, stack slots
+--     by first-reference number plus (size, align) on first use, symbol
+--     names as length + bytes plus the callee signature, edges as the
+--     target's RPO number + argument values, true edge first),
+--     then the canonical number of its result if it has one.
+--
+-- BLAKE3 itself is the reference streaming algorithm (chunks of 1024
+-- bytes, 64-byte blocks, 7 rounds, a stack of chaining values merged by
+-- the trailing zeros of the chunk count), checked against the official
+-- test vectors by railgun_gate.py through `railgun --blake3 <len>...`.
+
+-- ---- BLAKE3 ----
+pilot cd_mask = 4294967295
+pilot cd_iv: [int; 8] = [0; 8]
+pilot cd_perm: [int; 16] = [0; 16]
+pilot cd_ready = false
+-- compress() inputs and output
+pilot cd_st: [int; 16] = [0; 16]
+pilot cd_m: [int; 16] = [0; 16]
+pilot cd_pm: [int; 16] = [0; 16]
+pilot cd_in_cv: [int; 8] = [0; 8]
+-- chunk state
+pilot cd_cv: [int; 8] = [0; 8]
+pilot cd_blk: [int; 64] = [0; 64]
+pilot cd_blk_len = 0
+pilot cd_blocks = 0
+pilot cd_chunk = 0
+-- the chaining value stack (54 levels cover 2^64 bytes)
+pilot cd_stack: [int; 432] = [0; 432]
+pilot cd_stack_len = 0
+-- a pending output node
+pilot cd_o_cv: [int; 8] = [0; 8]
+pilot cd_o_m: [int; 16] = [0; 16]
+pilot cd_o_counter = 0
+pilot cd_o_len = 0
+pilot cd_o_flags = 0
+-- a scratch chaining value
+pilot cd_t_cv: [int; 8] = [0; 8]
+pilot cd_bytes_in = 0
+
+task cd_init() -> void {
+    if cd_ready { give back }
+    cd_iv[0] = 1779033703
+    cd_iv[1] = 3144134277
+    cd_iv[2] = 1013904242
+    cd_iv[3] = 2773480762
+    cd_iv[4] = 1359893119
+    cd_iv[5] = 2600822924
+    cd_iv[6] = 528734635
+    cd_iv[7] = 1541459225
+    pilot perm = "2 6 3 10 7 0 4 13 1 11 12 5 9 14 15 8"
+    pilot k = 0
+    repeat until k >= 16 {
+        cd_perm[k] = word_to_int(ri_nth(perm, k))
+        k += 1
+    }
+    cd_ready = true
+}
+
+task cd_rotr(x: int, n: int) -> int {
+    give back ((x >> n) | (x << (32 - n))) & cd_mask
+}
+
+task cd_g(a: int, b: int, c: int, d: int, mx: int, my: int) -> void {
+    cd_st[a] = (cd_st[a] + cd_st[b] + mx) & cd_mask
+    cd_st[d] = cd_rotr(cd_st[d] ^ cd_st[a], 16)
+    cd_st[c] = (cd_st[c] + cd_st[d]) & cd_mask
+    cd_st[b] = cd_rotr(cd_st[b] ^ cd_st[c], 12)
+    cd_st[a] = (cd_st[a] + cd_st[b] + my) & cd_mask
+    cd_st[d] = cd_rotr(cd_st[d] ^ cd_st[a], 8)
+    cd_st[c] = (cd_st[c] + cd_st[d]) & cd_mask
+    cd_st[b] = cd_rotr(cd_st[b] ^ cd_st[c], 7)
+}
+
+-- Compress cd_in_cv with the block cd_m; the 16 output words land in
+-- cd_st. cd_m is permuted in place.
+task cd_compress(counter: int, block_len: int, flags: int) -> void {
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_st[k] = cd_in_cv[k]
+        k += 1
+    }
+    cd_st[8] = cd_iv[0]
+    cd_st[9] = cd_iv[1]
+    cd_st[10] = cd_iv[2]
+    cd_st[11] = cd_iv[3]
+    cd_st[12] = counter & cd_mask
+    cd_st[13] = (counter >> 32) & cd_mask
+    cd_st[14] = block_len
+    cd_st[15] = flags
+    pilot r = 0
+    repeat until r >= 7 {
+        cd_g(0, 4, 8, 12, cd_m[0], cd_m[1])
+        cd_g(1, 5, 9, 13, cd_m[2], cd_m[3])
+        cd_g(2, 6, 10, 14, cd_m[4], cd_m[5])
+        cd_g(3, 7, 11, 15, cd_m[6], cd_m[7])
+        cd_g(0, 5, 10, 15, cd_m[8], cd_m[9])
+        cd_g(1, 6, 11, 12, cd_m[10], cd_m[11])
+        cd_g(2, 7, 8, 13, cd_m[12], cd_m[13])
+        cd_g(3, 4, 9, 14, cd_m[14], cd_m[15])
+        k = 0
+        repeat until k >= 16 {
+            cd_pm[k] = cd_m[cd_perm[k]]
+            k += 1
+        }
+        k = 0
+        repeat until k >= 16 {
+            cd_m[k] = cd_pm[k]
+            k += 1
+        }
+        r += 1
+    }
+    k = 0
+    repeat until k >= 8 {
+        cd_st[k] = cd_st[k] ^ cd_st[k + 8]
+        cd_st[k + 8] = cd_st[k + 8] ^ cd_in_cv[k]
+        k += 1
+    }
+}
+
+task cd_block_words() -> void {
+    pilot k = 0
+    repeat until k >= 16 {
+        pilot b = k * 4
+        cd_m[k] = cd_blk[b] | (cd_blk[b + 1] << 8) | (cd_blk[b + 2] << 16) | (cd_blk[b + 3] << 24)
+        k += 1
+    }
+}
+
+task cd_chunk_reset(counter: int) -> void {
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_cv[k] = cd_iv[k]
+        k += 1
+    }
+    k = 0
+    repeat until k >= 64 {
+        cd_blk[k] = 0
+        k += 1
+    }
+    cd_blk_len = 0
+    cd_blocks = 0
+    cd_chunk = counter
+}
+
+task cd_start_flag() -> int {
+    if cd_blocks == 0 { give back 1 }
+    give back 0
+}
+
+-- The chunk's pending output node (CHUNK_END over the last block).
+task cd_chunk_output() -> void {
+    cd_block_words()
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_o_cv[k] = cd_cv[k]
+        k += 1
+    }
+    k = 0
+    repeat until k >= 16 {
+        cd_o_m[k] = cd_m[k]
+        k += 1
+    }
+    cd_o_counter = cd_chunk
+    cd_o_len = cd_blk_len
+    cd_o_flags = cd_start_flag() | 2
+}
+
+-- Chaining value of the pending output node, into cd_t_cv.
+task cd_output_cv() -> void {
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_in_cv[k] = cd_o_cv[k]
+        k += 1
+    }
+    k = 0
+    repeat until k >= 16 {
+        cd_m[k] = cd_o_m[k]
+        k += 1
+    }
+    cd_compress(cd_o_counter, cd_o_len, cd_o_flags)
+    k = 0
+    repeat until k >= 8 {
+        cd_t_cv[k] = cd_st[k]
+        k += 1
+    }
+}
+
+-- Make the parent of stack entry `left` and cd_t_cv the pending output.
+task cd_parent_output(left: int) -> void {
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_o_m[k] = cd_stack[left * 8 + k]
+        cd_o_m[k + 8] = cd_t_cv[k]
+        cd_o_cv[k] = cd_iv[k]
+        k += 1
+    }
+    cd_o_counter = 0
+    cd_o_len = 64
+    cd_o_flags = 4
+}
+
+task cd_push_cv(total: int) -> void {
+    pilot t = total
+    repeat until (t & 1) != 0 {
+        cd_stack_len -= 1
+        cd_parent_output(cd_stack_len)
+        cd_output_cv()
+        t = t >> 1
+    }
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_stack[cd_stack_len * 8 + k] = cd_t_cv[k]
+        k += 1
+    }
+    cd_stack_len += 1
+}
+
+task cd_begin() -> void {
+    cd_init()
+    cd_chunk_reset(0)
+    cd_stack_len = 0
+    cd_bytes_in = 0
+}
+
+task cd_byte(v: int) -> void {
+    if cd_blk_len == 64 {
+        pilot chunk_full = cd_blocks == 15
+        if chunk_full {
+            cd_chunk_output()
+            cd_output_cv()
+            pilot total = cd_chunk + 1
+            cd_push_cv(total)
+            cd_chunk_reset(total)
+        } else {
+            cd_block_words()
+            pilot k = 0
+            repeat until k >= 8 {
+                cd_in_cv[k] = cd_cv[k]
+                k += 1
+            }
+            cd_compress(cd_chunk, 64, cd_start_flag())
+            k = 0
+            repeat until k >= 8 {
+                cd_cv[k] = cd_st[k]
+                k += 1
+            }
+            cd_blocks += 1
+            k = 0
+            repeat until k >= 64 {
+                cd_blk[k] = 0
+                k += 1
+            }
+            cd_blk_len = 0
+        }
+    }
+    cd_blk[cd_blk_len] = v & 255
+    cd_blk_len += 1
+    cd_bytes_in += 1
+}
+
+task cd_u32(v: int) -> void {
+    cd_byte(v)
+    cd_byte(v >> 8)
+    cd_byte(v >> 16)
+    cd_byte(v >> 24)
+}
+
+task cd_u64(v: int) -> void {
+    cd_u32(v & cd_mask)
+    cd_u32((v >> 32) & cd_mask)
+}
+
+task cd_text(text: word) -> void {
+    pilot n = text.byte_length()
+    cd_u32(n)
+    pilot k = 0
+    repeat until k >= n {
+        cd_byte(text.byte_at(k))
+        k += 1
+    }
+}
+
+task cd_hex_byte(v: int) -> word {
+    pilot digits = "0123456789abcdef"
+    give back digits.slice(v / 16, v / 16 + 1) + digits.slice(v % 16, v % 16 + 1)
+}
+
+-- Finish the stream; the first `count` output bytes as hex.
+task cd_finish(count: int) -> word {
+    cd_chunk_output()
+    pilot left = cd_stack_len
+    repeat until left <= 0 {
+        left -= 1
+        cd_output_cv()
+        cd_parent_output(left)
+    }
+    pilot k = 0
+    repeat until k >= 8 {
+        cd_in_cv[k] = cd_o_cv[k]
+        k += 1
+    }
+    k = 0
+    repeat until k >= 16 {
+        cd_m[k] = cd_o_m[k]
+        k += 1
+    }
+    cd_compress(0, cd_o_len, cd_o_flags | 8)
+    pilot out = ""
+    k = 0
+    repeat until k >= count {
+        pilot w = cd_st[k / 4]
+        out = out + cd_hex_byte((w >> (8 * (k % 4))) & 255)
+        k += 1
+    }
+    give back out
+}
+
+-- ---- canonical function stream ----
+pilot cd_canon_v = 0
+pilot cd_canon_s = 0
+pilot cd_next_v = 0
+pilot cd_next_s = 0
+
+task cd_value(v: int) -> void {
+    pilot c = rg_iget(cd_canon_v, v)
+    if v < 0 or c < 0 {
+        rg_fail("CONDENSER hash: value " + ri_vname(v) + " is used before its definition in RPO")
+        give back
+    }
+    cd_u32(c)
+}
+
+task cd_define(v: int) -> void {
+    rg_iset(cd_canon_v, v, cd_next_v)
+    cd_next_v += 1
+}
+
+task cd_values(start: int, count: int) -> void {
+    cd_u32(count)
+    pilot k = 0
+    repeat until k >= count {
+        cd_value(rg_iget(ri_vpool, start + k))
+        k += 1
+    }
+}
+
+task cd_sig(f: int) -> void {
+    cd_u32(rg_iget(ri_fn_conv, f))
+    cd_u32(rg_iget(ri_fn_ret, f))
+    pilot params = rg_iget(ri_fn_params, f)
+    cd_u32(rg_ilen(params))
+    pilot k = 0
+    repeat until k >= rg_ilen(params) {
+        cd_u32(rg_iget(params, k))
+        k += 1
+    }
+    cd_u32(rg_iget(ri_fn_var, f))
+}
+
+task cd_function_ref(f: int) -> void {
+    cd_text(rg_wget(ri_fn_name, f))
+    cd_sig(f)
+}
+
+task cd_edge(e: int) -> void {
+    cd_u32(rg_iget(ri_rpo_num, rg_iget(ri_br_target, e)))
+    cd_values(rg_iget(ri_br_start, e), rg_iget(ri_br_len, e))
+}
+
+task cd_slot(s: int) -> void {
+    pilot c = rg_iget(cd_canon_s, s)
+    if c < 0 {
+        c = cd_next_s
+        cd_next_s += 1
+        rg_iset(cd_canon_s, s, c)
+        cd_u32(c)
+        cd_u64(rg_iget(ri_s_size, s))
+        cd_u32(rg_iget(ri_s_align, s))
+    } else {
+        cd_u32(c)
+    }
+}
+
+task cd_inst(i: int) -> void {
+    pilot op = rg_iget(ri_i_op, i)
+    pilot a0 = rg_iget(ri_i_a0, i)
+    pilot a1 = rg_iget(ri_i_a1, i)
+    pilot aux = rg_iget(ri_i_aux, i)
+    cd_u32(op)
+    cd_u32(rg_iget(ri_i_flags, i))
+    cd_u32(rg_iget(ri_i_ty, i))
+    if op == ro_consti or op == ro_constf {
+        cd_u64(rg_iget(ri_cpool, aux))
+    } else if op == ro_gaddr {
+        cd_text(rg_wget(ri_gl_name, aux))
+    } else if op == ro_faddr {
+        cd_function_ref(aux)
+    } else if op == ro_copy or op == ro_fneg or ri_is_cast(op) {
+        cd_value(a0)
+    } else if ri_is_binary(op) or op == ro_ptradd or op == ro_icmp or op == ro_fcmp {
+        cd_value(a0)
+        cd_value(a1)
+    } else if op == ro_stackaddr {
+        cd_slot(aux)
+    } else if op == ro_load {
+        cd_value(a0)
+        cd_u32(aux)
+    } else if op == ro_store {
+        cd_value(a0)
+        cd_value(a1)
+        cd_u32(aux)
+    } else if op == ro_call {
+        cd_function_ref(rg_iget(ri_call_callee, aux))
+        cd_values(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux))
+    } else if op == ro_callind {
+        cd_value(a0)
+        cd_values(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux))
+    } else if op == ro_br {
+        cd_edge(aux)
+    } else if op == ro_condbr {
+        cd_value(a0)
+        cd_edge(aux)
+        cd_edge(aux + 1)
+    } else if op == ro_ret {
+        if a0 < 0 { cd_u32(0) } else {
+            cd_u32(1)
+            cd_value(a0)
+        }
+    } else if op == ro_trap {
+        cd_u32(aux)
+    } else if op != ro_null {
+        rg_fail("CONDENSER hash: no canonical form for opcode " + word_from_int(op))
+    }
+    pilot res = rg_iget(ri_i_res, i)
+    if res >= 0 { cd_define(res) }
+}
+
+-- Canonical BLAKE3-128 of the current function (call after ri_verify,
+-- which leaves ri_rpo / ri_rpo_num for it).
+task cd_hash_function() -> word {
+    cd_begin()
+    cd_canon_v = rg_inew()
+    cd_canon_s = rg_inew()
+    pilot k = 0
+    repeat until k >= ri_value_count() {
+        rg_ipush(cd_canon_v, 0 - 1)
+        k += 1
+    }
+    k = 0
+    repeat until k >= rg_ilen(ri_s_size) {
+        rg_ipush(cd_canon_s, 0 - 1)
+        k += 1
+    }
+    cd_next_v = 0
+    cd_next_s = 0
+    cd_text("rgir-hash v1")
+    cd_sig(ri_fn)
+    pilot r = 0
+    repeat until r >= rg_ilen(ri_rpo) or rg_failed {
+        pilot b = rg_iget(ri_rpo, r)
+        cd_u32(45324)
+        pilot start = rg_iget(ri_b_pstart, b)
+        pilot plen = rg_iget(ri_b_plen, b)
+        cd_u32(plen)
+        k = 0
+        repeat until k >= plen {
+            pilot v = rg_iget(ri_vpool, start + k)
+            cd_u32(rg_iget(ri_v_ty, v))
+            cd_define(v)
+            k += 1
+        }
+        pilot i = rg_iget(ri_b_first, b)
+        repeat until i < 0 or rg_failed {
+            cd_inst(i)
+            i = rg_iget(ri_i_next, i)
+        }
+        r += 1
+    }
+    rg_irelease(cd_canon_v)
+    rg_irelease(cd_canon_s)
+    give back cd_finish(16)
+}
+
+-- railgun --blake3 <len> [<len>...]: BLAKE3-256 of the official test
+-- vector input (byte i is i % 251) for each length, one "len hex" line.
+task cd_blake3_main() -> int {
+    pilot a = 2
+    repeat until process::arg(a) == "" {
+        pilot n = word_to_int(process::arg(a))
+        cd_begin()
+        pilot k = 0
+        repeat until k >= n {
+            cd_byte(k % 251)
+            k += 1
+        }
+        say process::arg(a) + " " + cd_finish(32)
+        a += 1
+    }
+    give back 0
+}
