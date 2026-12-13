@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 
@@ -462,6 +464,126 @@ def sanitizer_env(*, detect_leaks: bool = True) -> dict[str, str]:
     return env
 
 
+_OBJ_CACHE_LOCKS_GUARD = threading.Lock()
+_OBJ_CACHE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _obj_cache_lock(key: str) -> threading.Lock:
+    with _OBJ_CACHE_LOCKS_GUARD:
+        lock = _OBJ_CACHE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _OBJ_CACHE_LOCKS[key] = lock
+        return lock
+
+
+def _runtime_headers_digest(runtime_root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(runtime_root.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.suffix in (".h", ".inc") or "third_party" in path.parts:
+            rel = path.relative_to(runtime_root).as_posix()
+            digest.update(rel.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def fast_linker_flags() -> list[str]:
+    if sys.platform.startswith("linux") and shutil.which("ld.lld"):
+        return ["-fuse-ld=lld"]
+    return []
+
+
+def cached_runtime_objects(
+    *,
+    clang: str,
+    repo: Path,
+    runtime_root: Path,
+    sources: tuple[str, ...],
+    cflags: tuple[str, ...],
+) -> list[Path]:
+    """Compile and hash-cache V3 test runtime objects once per compiler/flags/sources."""
+    resolved = shutil.which(clang) or clang
+    clang_path = Path(resolved)
+    clang_id = str(clang_path.resolve()) if clang_path.is_file() else clang
+    if clang_path.is_file():
+        try:
+            st = clang_path.stat()
+            clang_id += f":{st.st_size}:{st.st_mtime_ns}"
+        except OSError:
+            pass
+    cache_env = os.environ.get("FREAK_V3_TEST_OBJ_CACHE")
+    cache_dir = (
+        Path(cache_env)
+        if cache_env
+        else (Path(tempfile.gettempdir()) / "freak-v3-test-obj-cache")
+    )
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    headers_key = _runtime_headers_digest(runtime_root)
+    obj_ext = ".obj" if sys.platform == "win32" else ".o"
+    result_objs: list[Path] = []
+    for name in sources:
+        src = runtime_root / name
+        key = hashlib.sha256(
+            "\0".join([
+                "v3-test-runtime-obj-v1",
+                sys.platform,
+                clang_id,
+                headers_key,
+                *cflags,
+                name,
+            ]).encode("utf-8")
+            + src.read_bytes()
+        ).hexdigest()[:24]
+        stem = name.replace("/", "__").removesuffix(".c")
+        obj = cache_dir / f"{stem}.{key}{obj_ext}"
+        stamp = cache_dir / f"{stem}.{key}.sha256"
+        with _obj_cache_lock(str(obj)):
+            cached = False
+            if obj.is_file() and stamp.is_file():
+                try:
+                    cached = stamp.read_text(encoding="utf-8").strip() == key
+                except OSError:
+                    cached = False
+            if not cached:
+                tmp = obj.with_name(
+                    f"{obj.name}.tmp.{os.getpid()}.{threading.get_ident()}{obj_ext}"
+                )
+                cmd = [
+                    clang,
+                    *cflags,
+                    "-c",
+                    str(src),
+                    "-I",
+                    str(runtime_root),
+                    "-o",
+                    str(tmp),
+                ]
+                built = run(cmd, repo)
+                if built.returncode != 0:
+                    tmp.unlink(missing_ok=True)
+                    assert False, built.stdout + built.stderr
+                try:
+                    os.replace(tmp, obj)
+                except PermissionError:
+                    tmp.unlink(missing_ok=True)
+                    if not obj.is_file():
+                        raise
+                stamp_tmp = stamp.with_name(
+                    f"{stamp.name}.tmp.{os.getpid()}.{threading.get_ident()}"
+                )
+                stamp_tmp.write_text(key, encoding="utf-8")
+                try:
+                    os.replace(stamp_tmp, stamp)
+                except PermissionError:
+                    stamp_tmp.unlink(missing_ok=True)
+        result_objs.append(obj)
+    return result_objs
+
+
 def compile_generated(
     *,
     clang: str,
@@ -471,29 +593,37 @@ def compile_generated(
     backend: str,
     binary: Path,
 ) -> None:
+    compile_flags = ["-g", "-O1", "-DFREAK_WORD_FOUNDATION_AUDIT=1"]
+    if backend == "llvm":
+        compile_flags.append("-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1")
+        sources = ("freak_llvm_runtime.c", "freak_runtime.c")
+    else:
+        compile_flags.append("-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1")
+        sources = ("freak_runtime.c",)
+    if sys.platform != "win32":
+        compile_flags.extend(["-fsanitize=address", "-fno-omit-frame-pointer"])
+    runtime_objs = cached_runtime_objects(
+        clang=clang,
+        repo=repo,
+        runtime_root=runtime_root,
+        sources=sources,
+        cflags=tuple(compile_flags),
+    )
     command = [
         clang,
-        "-g",
-        "-O1",
-        "-DFREAK_WORD_FOUNDATION_AUDIT=1",
+        *compile_flags,
         "-o",
         str(binary),
         str(generated),
+        *(str(obj) for obj in runtime_objs),
+        "-I",
+        str(runtime_root),
+        *fast_linker_flags(),
     ]
-    if backend == "llvm":
-        command.extend(
-            [
-                "-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1",
-                str(runtime_root / "freak_llvm_runtime.c"),
-            ]
-        )
-    else:
-        command.append("-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1")
-    command.extend([str(runtime_root / "freak_runtime.c"), "-I", str(runtime_root)])
     if sys.platform == "win32":
         command.append("-lws2_32")
     else:
-        command.extend(["-lm", "-fsanitize=address", "-fno-omit-frame-pointer"])
+        command.append("-lm")
     compiled = run(command, repo)
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
 
@@ -502,12 +632,19 @@ def build_fresh_cli(*, clang: str, repo: Path, root: Path, runtime_root: Path) -
     """Reconstruct an exact-current-source V3 compiler and full CLI outside the repo."""
     executable_suffix = ".exe" if sys.platform == "win32" else ""
     link_flags = ["-lws2_32"] if sys.platform == "win32" else ["-lm"]
+    compile_flags = ("-O2", "-w", "-D_CRT_SECURE_NO_WARNINGS")
+    runtime_obj = cached_runtime_objects(
+        clang=clang,
+        repo=repo,
+        runtime_root=runtime_root,
+        sources=("freak_runtime.c",),
+        cflags=compile_flags,
+    )[0]
     common = [
-        "-O2",
-        "-w",
-        "-D_CRT_SECURE_NO_WARNINGS",
+        *compile_flags,
         "-I",
         str(runtime_root),
+        *fast_linker_flags(),
         *link_flags,
     ]
     compiler_aggregate = root / "freakc_v3.fk"
@@ -521,7 +658,7 @@ def build_fresh_cli(*, clang: str, repo: Path, root: Path, runtime_root: Path) -
             "-o",
             str(seed),
             str(repo / "build/freakc_v3.fk.c"),
-            str(runtime_root / "freak_runtime.c"),
+            str(runtime_obj),
             *common,
         ],
         root,
@@ -544,7 +681,7 @@ def build_fresh_cli(*, clang: str, repo: Path, root: Path, runtime_root: Path) -
                 "-o",
                 str(stage),
                 str(stage_c),
-                str(runtime_root / "freak_runtime.c"),
+                str(runtime_obj),
                 *common,
             ],
             root,
@@ -567,7 +704,7 @@ def build_fresh_cli(*, clang: str, repo: Path, root: Path, runtime_root: Path) -
             "-o",
             str(cli),
             str(Path(str(cli_aggregate) + ".c")),
-            str(runtime_root / "freak_runtime.c"),
+            str(runtime_obj),
             *common,
         ],
         root,

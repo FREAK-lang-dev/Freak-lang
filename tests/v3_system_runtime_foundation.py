@@ -431,22 +431,36 @@ def compile_generated(
     binary: Path,
     backend: str,
 ) -> None:
-    command = [
-        compiler,
+    compile_flags = [
         "-O1",
         "-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1",
         "-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1",
+    ]
+    if sys.platform != "win32":
+        compile_flags.extend(["-fsanitize=address", "-fno-omit-frame-pointer"])
+    sources = ("freak_llvm_runtime.c", "freak_runtime.c") if backend == "llvm" else ("freak_runtime.c",)
+    runtime_objs = foundation.cached_runtime_objects(
+        clang=compiler,
+        repo=repo,
+        runtime_root=runtime,
+        sources=sources,
+        cflags=tuple(compile_flags),
+    )
+    command = [
+        compiler,
+        *compile_flags,
         "-o",
         str(binary),
         str(generated),
+        *(str(obj) for obj in runtime_objs),
+        "-I",
+        str(runtime),
+        *foundation.fast_linker_flags(),
     ]
-    if backend == "llvm":
-        command.append(str(runtime / "freak_llvm_runtime.c"))
-    command.extend([str(runtime / "freak_runtime.c"), "-I", str(runtime)])
     if sys.platform == "win32":
         command.append("-lws2_32")
     else:
-        command.extend(["-lm", "-fsanitize=address", "-fno-omit-frame-pointer"])
+        command.append("-lm")
     result = run(command, repo)
     assert result.returncode == 0, result.stdout + result.stderr
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -14,11 +15,28 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
 
 from v3_v35_acceptance import run_command
+
+_CHILD_PRINT_LOCK = threading.Lock()
+# Longest-running child gates scheduled first so 4-core execution avoids
+# tail stragglers without skipping or weakening any child check.
+_HEAVY_CHILD_PRIORITY = {
+    "installed runtime object reuse": 0,
+    "installed optimization and LTO aliases": 1,
+    "Word embedded-NUL parity": 2,
+    "managed TCP sockets": 3,
+    "installed HTTP transport floor": 4,
+    "ordinary FREAK installed HTTP consumer": 5,
+    "installed V3.5 templates": 6,
+    "word repetition and builder": 7,
+    "concat scaling suite": 8,
+    "word ownership suite": 9,
+}
 
 
 def run(
@@ -1176,9 +1194,10 @@ def run_child_gate(
                          records=records, timeout=timeout, expected=None, on_record=checkpoint)
     output = (result.stdout + result.stderr).decode("utf-8", errors="replace").strip()
     assert result.returncode == 0, f"{label} failed ({result.returncode})\n{output}"
-    if output:
-        print(output)
-    print(f"PASS final component [{label}]")
+    with _CHILD_PRINT_LOCK:
+        if output:
+            print(output)
+        print(f"PASS final component [{label}]", flush=True)
 
 
 def main() -> int:
@@ -1499,9 +1518,22 @@ def main() -> int:
         # Several child suites compile with `freak build --llvm` and then read or
         # relink the generated .ll. IRBuilder builds only write that text when
         # FREAK_IRBUILDER_SHADOW=1, so the children ask for it explicitly.
-        child_env = isolated_env.copy()
-        child_env["FREAK_IRBUILDER_SHADOW"] = "1"
-        for label, command, timeout in children:
+        # Share one atomic test runtime-object cache across the parallel children
+        # while giving each child its own isolated HOME/APPDATA/LOCALAPPDATA dirs.
+        shared_obj_cache = root / "v3-test-obj-cache"
+        shared_obj_cache.mkdir(exist_ok=True)
+        scheduled_children = sorted(
+            enumerate(children),
+            key=lambda item: (_HEAVY_CHILD_PRIORITY.get(item[1][0], 50), item[0]),
+        )
+
+        def execute_child(indexed: tuple[int, tuple[str, list[str], int]]) -> None:
+            index, (label, command, timeout) = indexed
+            child_root = root / f"child-env-{index}"
+            child_root.mkdir(exist_ok=True)
+            child_env = isolated_runtime_env(child_root, install_env)
+            child_env["FREAK_IRBUILDER_SHADOW"] = "1"
+            child_env["FREAK_V3_TEST_OBJ_CACHE"] = str(shared_obj_cache)
             run_child_gate(
                 label=label,
                 command=command,
@@ -1511,6 +1543,10 @@ def main() -> int:
                 timeout=timeout,
                 evidence_dir=evidence,
             )
+
+        workers = max(1, min(len(scheduled_children), os.cpu_count() or 1, 4))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(execute_child, scheduled_children))
         assert_exact_archive_upgrade(
             repo=repo,
             freak=installed_freak,

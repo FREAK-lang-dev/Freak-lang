@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 import re
@@ -14,6 +15,8 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+
+import v3_word_foundation as foundation
 
 
 PROGRAM = """task identity(value: word) -> word {
@@ -943,9 +946,11 @@ def main() -> int:
             ("predicate_ownership", PREDICATE_OWNERSHIP_PROGRAM, [], ["if", "2", "1"], ("c", "llvm")),
         )
         # Every case links the same audited runtime with the same flags, so
-        # build each backend's runtime objects once instead of recompiling
+        # build/reuse each backend's runtime objects once instead of recompiling
         # ~7.5k lines of runtime (with ASan) for all ~80 case binaries.
-        runtime_objects: dict[str, list[str]] = {}
+        clang_exe = os.environ.get("FREAK_CLANG") or shutil.which("clang")
+        assert clang_exe, "clang is required for the ownership regression"
+        linker_flags = foundation.fast_linker_flags()
 
         def sanitizer_flags() -> list[str]:
             return [] if sys.platform == "win32" else ["-fsanitize=address", "-fno-omit-frame-pointer"]
@@ -954,21 +959,26 @@ def main() -> int:
             return ("-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1" if backend == "llvm"
                     else "-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1")
 
-        def audited_runtime(clang: str, backend: str) -> list[str]:
-            if backend not in runtime_objects:
-                sources = (["freak_llvm_runtime.c", "freak_runtime.c"] if backend == "llvm"
-                           else ["freak_runtime.c"])
-                objects = []
-                for name in sources:
-                    obj = root / f"ownership_runtime_{backend}_{Path(name).stem}.o"
-                    built = run([clang, "-g", "-O1", "-c", "-o", str(obj), str(runtime_root / name),
-                                 *sanitizer_flags(), audit_define(backend), "-I", str(runtime_root)], repo)
-                    assert built.returncode == 0, built.stdout + built.stderr
-                    objects.append(str(obj))
-                runtime_objects[backend] = objects
-            return runtime_objects[backend]
+        runtime_objects: dict[str, list[str]] = {
+            backend: [
+                str(obj)
+                for obj in foundation.cached_runtime_objects(
+                    clang=clang_exe,
+                    repo=repo,
+                    runtime_root=runtime_root,
+                    sources=(
+                        ("freak_llvm_runtime.c", "freak_runtime.c")
+                        if backend == "llvm"
+                        else ("freak_runtime.c",)
+                    ),
+                    cflags=("-g", "-O1", *sanitizer_flags(), audit_define(backend)),
+                )
+            ]
+            for backend in ("c", "llvm")
+        }
 
-        for case_name, program, extra_flags, expected_output, backends in cases:
+        def run_ownership_case(case: tuple) -> None:
+            case_name, program, extra_flags, expected_output, backends = case
             source = root / f"replace_owned_{case_name}.fk"
             source.write_text(program, encoding="utf-8")
             for backend, flag, suffix in (("c", "--c", ".c"), ("llvm", "--llvm", ".ll")):
@@ -1216,11 +1226,9 @@ def main() -> int:
                     continue
 
                 binary = root / (f"replace_owned_{case_name}_{backend}.exe" if sys.platform == "win32" else f"replace_owned_{case_name}_{backend}")
-                clang = os.environ.get("FREAK_CLANG") or shutil.which("clang")
-                assert clang, "clang is required for the ownership regression"
-                command = [clang, "-g", "-O1", "-o", str(binary), str(generated)]
+                command = [clang_exe, "-g", "-O1", "-o", str(binary), str(generated)]
                 if case_name == "numeric_shape":
-                    extern_probe = root / "extern_numeric_probe.c"
+                    extern_probe = root / f"extern_numeric_probe_{backend}.c"
                     extern_probe.write_text(
                         "#include <stdint.h>\n"
                         + ("int64_t echo_num(int64_t value) { return value; }\n" if backend == "llvm"
@@ -1230,8 +1238,8 @@ def main() -> int:
                     command.append(str(extern_probe))
                 command.extend(sanitizer_flags())
                 command.append(audit_define(backend))
-                command.extend(audited_runtime(clang, backend))
-                command.extend(["-I", str(runtime_root)])
+                command.extend(runtime_objects[backend])
+                command.extend(["-I", str(runtime_root), *linker_flags])
                 if sys.platform == "win32":
                     command.append("-lws2_32")
                 else:
@@ -1252,6 +1260,10 @@ def main() -> int:
                     assert executed.stderr == "PANIC: word ownership control\n", executed.stderr
                 assert "LeakSanitizer" not in executed.stderr
                 assert "ownership audit found" not in executed.stderr
+
+        workers = max(1, min(len(cases), os.cpu_count() or 1, 4))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(run_ownership_case, cases))
 
         tcp_server.join(timeout=30)
         assert not tcp_server.is_alive(), "TCP ownership probe server did not finish"

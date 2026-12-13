@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +13,7 @@ import sys
 import tempfile
 
 from v3_checked_parsing import build_stage2
+import v3_word_foundation as foundation
 
 
 POSITIVE = {
@@ -436,30 +438,51 @@ def main() -> int:
             args.compiler.resolve(strict=True) if args.compiler
             else build_stage2(clang=args.clang, repo=repo, root=root)
         )
-        for backend in backends:
-            for name, (program, expected) in POSITIVE.items():
-                if args.case and args.case != name:
-                    continue
+        compile_flags = ("-" + args.optimization,)
+        linker_flags = foundation.fast_linker_flags()
+        runtime_objs_by_backend = {
+            backend: foundation.cached_runtime_objects(
+                clang=args.clang,
+                repo=repo,
+                runtime_root=runtime,
+                sources=(
+                    ("freak_llvm_runtime.c", "freak_runtime.c")
+                    if backend == "llvm"
+                    else ("freak_runtime.c",)
+                ),
+                cflags=compile_flags,
+            )
+            for backend in backends
+        }
+
+        def run_case(kind: str, backend: str, name: str) -> tuple[str, str]:
+            if kind == "positive":
+                program, expected = POSITIVE[name]
                 source = root / f"{name}_{backend}.fk"
                 source.write_text(program, encoding="utf-8")
                 require_ok(run([str(compiler), str(source), f"--{backend}"], root), name)
                 generated = Path(str(source) + (".c" if backend == "c" else ".ll"))
                 binary = root / f"{name}_{backend}{suffix}"
-                command = [args.clang, "-" + args.optimization, "-o", str(binary), str(generated)]
-                if backend == "llvm":
-                    command.append(str(runtime / "freak_llvm_runtime.c"))
-                command.extend([str(runtime / "freak_runtime.c"), "-I", str(runtime)])
+                command = [
+                    args.clang,
+                    "-" + args.optimization,
+                    "-o",
+                    str(binary),
+                    str(generated),
+                    *(str(obj) for obj in runtime_objs_by_backend[backend]),
+                    "-I",
+                    str(runtime),
+                    *linker_flags,
+                ]
                 command.extend(["-lws2_32"] if sys.platform == "win32" else ["-lm"])
                 require_ok(run(command, root), f"link {name} {backend}")
                 executed = run([str(binary)], root)
                 require_ok(executed, f"execute {name} {backend}")
                 assert executed.stdout == expected, (name, backend, expected, executed.stdout)
                 assert executed.stderr == "", (name, backend, executed.stderr)
-                executed_cases.append((backend, name))
-                print(f"PASS {backend} {name}", flush=True)
-            for name, (program, diagnostic, offending_token) in NEGATIVE.items():
-                if args.case and args.case != name:
-                    continue
+                return (backend, name)
+            if kind == "negative":
+                program, diagnostic, offending_token = NEGATIVE[name]
                 source = root / f"{name}_{backend}.fk"
                 source.write_text(program, encoding="utf-8")
                 artifact = Path(str(source) + (".c" if backend == "c" else ".ll"))
@@ -471,11 +494,9 @@ def main() -> int:
                 column = program.index(offending_token) + 1 if offending_token else 1
                 assert f"{source}:1:{column}" in output, (name, backend, column, output)
                 assert not artifact.exists(), (name, backend, "stale output survived")
-                executed_cases.append((backend, name))
-                print(f"PASS {backend} {name}", flush=True)
-            for name, (program, required, forbidden, errors) in CASCADE.items():
-                if args.case and args.case != name:
-                    continue
+                return (backend, name)
+            if kind == "cascade":
+                program, required, forbidden, errors = CASCADE[name]
                 source = root / f"{name}_{backend}.fk"
                 source.write_text(program, encoding="utf-8")
                 rejected = run([str(compiler), str(source), f"--{backend}"], root)
@@ -486,28 +507,54 @@ def main() -> int:
                 for text in forbidden:
                     assert text not in output, (name, backend, text, output)
                 assert output.count("error\x1b[0m: ") == errors, (name, backend, errors, output)
-                executed_cases.append((backend, name))
-                print(f"PASS {backend} {name}", flush=True)
-            for name, program in FAULT.items():
-                if args.case and args.case != name:
-                    continue
-                source = root / f"{name}_{backend}.fk"
-                source.write_text(program, encoding="utf-8")
-                require_ok(run([str(compiler), str(source), f"--{backend}"], root), name)
-                generated = Path(str(source) + (".c" if backend == "c" else ".ll"))
-                binary = root / f"{name}_{backend}{suffix}"
-                command = [args.clang, "-" + args.optimization, "-o", str(binary), str(generated)]
-                if backend == "llvm":
-                    command.append(str(runtime / "freak_llvm_runtime.c"))
-                command.extend([str(runtime / "freak_runtime.c"), "-I", str(runtime)])
-                command.extend(["-lws2_32"] if sys.platform == "win32" else ["-lm"])
-                require_ok(run(command, root), f"link fault {name} {backend}")
-                executed = run([str(binary)], root)
-                assert executed.returncode == 1, (name, backend, executed.returncode, executed.stderr)
-                assert executed.stdout == "", (name, backend, executed.stdout)
-                assert "PANIC: range step must be positive" in executed.stderr, (name, backend, executed.stderr)
-                executed_cases.append((backend, name))
-                print(f"PASS {backend} {name}", flush=True)
+                return (backend, name)
+            program = FAULT[name]
+            source = root / f"{name}_{backend}.fk"
+            source.write_text(program, encoding="utf-8")
+            require_ok(run([str(compiler), str(source), f"--{backend}"], root), name)
+            generated = Path(str(source) + (".c" if backend == "c" else ".ll"))
+            binary = root / f"{name}_{backend}{suffix}"
+            command = [
+                args.clang,
+                "-" + args.optimization,
+                "-o",
+                str(binary),
+                str(generated),
+                *(str(obj) for obj in runtime_objs_by_backend[backend]),
+                "-I",
+                str(runtime),
+                *linker_flags,
+            ]
+            command.extend(["-lws2_32"] if sys.platform == "win32" else ["-lm"])
+            require_ok(run(command, root), f"link fault {name} {backend}")
+            executed = run([str(binary)], root)
+            assert executed.returncode == 1, (name, backend, executed.returncode, executed.stderr)
+            assert executed.stdout == "", (name, backend, executed.stdout)
+            assert "PANIC: range step must be positive" in executed.stderr, (name, backend, executed.stderr)
+            return (backend, name)
+
+        work_items: list[tuple[str, str, str]] = []
+        for backend in backends:
+            for kind, table in (
+                ("positive", POSITIVE),
+                ("negative", NEGATIVE),
+                ("cascade", CASCADE),
+                ("fault", FAULT),
+            ):
+                for name in table:
+                    if args.case and args.case != name:
+                        continue
+                    work_items.append((kind, backend, name))
+
+        workers = max(1, min(len(work_items), os.cpu_count() or 1, 4))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(lambda item: run_case(*item), work_items))
+        else:
+            results = [run_case(*item) for item in work_items]
+        for backend, name in results:
+            executed_cases.append((backend, name))
+            print(f"PASS {backend} {name}", flush=True)
     expected_names = [args.case] if args.case else list(POSITIVE) + list(NEGATIVE) + list(CASCADE) + list(FAULT)
     expected_inventory = {(backend, name) for backend in backends for name in expected_names}
     assert len(executed_cases) == len(expected_inventory)
