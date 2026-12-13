@@ -157,6 +157,18 @@ REFUSALS = (
      '; ModuleID = "m"\nsource_filename = "m"\ntarget triple = "x86_64-w64-windows-gnu"\n'
      "define i64 @f() {\nentry:\n  ret i64 7\n}\n",
      "RAILGUN-FAIL rgir import: SLAMFIRE has no Win64 lowering yet", ("--import",)),
+    # An alloca in a loop needs a fresh allocation per run; a fixed slot
+    # would hand every iteration the same address.
+    ("alloca outside the entry block in --import",
+     "define i64 @f(i1 %c) {\nentry:\n  br i1 %c, label %a, label %b\na:\n  %p = alloca i64\n"
+     "  store i64 1, ptr %p\n  br label %b\nb:\n  ret i64 0\n}\n",
+     "RAILGUN-FAIL rgir import: alloca outside the entry block is not supported yet", ("--import",)),
+    # A separately compiled callee returns small aggregates in registers,
+    # not through the hidden pointer RAILGUN uses inside a module.
+    ("external aggregate return in --import",
+     "declare { i64, i64 } @make_pair()\ndefine i64 @f() {\nentry:\n  %p = call { i64, i64 } @make_pair()\n"
+     "  %a = extractvalue { i64, i64 } %p, 0\n  ret i64 %a\n}\n",
+     "RAILGUN-FAIL rgir import: external @make_pair returns an aggregate", ("--import",)),
 )
 WORK = checks.RUNTIME_BUILD_ROOT / "railgun_gate"
 # RAILGUN targets x86-64: System V in ELF objects (Linux) and Win64 in COFF
