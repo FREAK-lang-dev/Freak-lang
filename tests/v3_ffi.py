@@ -427,6 +427,10 @@ def check_dependencies(freak: str, directory: Path) -> None:
     (dep / "tests").mkdir(exist_ok=True)
     (dep / "tests" / "core_test.fk").write_text(
         "use self::core::{add}\ntask main() {\n    say word_from_int(add(1, 2))\n}\n", encoding="utf-8")
+    # Declared, not discovered: fallback tests/ discovery refuses this temp
+    # directory on Windows ("requires an ordinary tests/ directory").
+    with (dep / "hangar.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write('\n[tests]\ncore = "tests/core_test.fk"\n')
     tested = run([freak, "test"], dep)
     require(tested.returncode != 0, "a library's own undeclared native library must be refused", tested)
     require("native library 'greet' is not declared in hangar.toml" in tested.stdout,
