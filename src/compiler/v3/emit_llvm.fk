@@ -2756,12 +2756,15 @@ task llvm_emit_method(expr_id: word, val: word, left: word, right: word) -> word
     if val == "push" and recv_ty.starts_with("a:") {
         pilot elem_ty = recv_ty.substring(2, recv_ty.length() - 2)
         pilot push_id = word_from_int(tc_arg_at(right, 0))
+        -- A list binding pushed a plain value keeps its list alive for the
+        -- whole push: no reference is taken or dropped around it.
+        pilot plain = tc_push_is_plain(left, push_id)
         pilot push_reg = llvm_emit_expr(push_id)
         if elem_ty == "n" { push_reg = llvm_coerce_num_bits(push_reg, push_id) }
-        if not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
+        if not plain and not llvm_v3_temporary(left) { obj_reg = llvm_v3_retain(obj_reg, recv_ty) }
         ir_call_void_2("@freak_v3_array_push", obj_reg, push_reg)
         llvm_v3_cleanup_temp(push_id, push_reg)
-        llvm_v3_release(obj_reg, recv_ty)
+        if not plain { llvm_v3_release(obj_reg, recv_ty) }
         give back "0"
     }
     if (val == "contains" or val == "join") and recv_ty.starts_with("a:") {
