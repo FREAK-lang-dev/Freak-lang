@@ -1629,6 +1629,40 @@ task pb_bind_stmt(unit: int, stmt: int, top: bool) -> void {
     }
 }
 
+-- Dependencies, and a library project testing itself, must declare every
+-- native library their extern [C] blocks bind in hangar.toml [native], with
+-- the same link/load mode, so the manifest shows a package's native surface
+-- before anyone builds it. The root application keeps free-form extern
+-- blocks (file paths, --link= flags) as before.
+task pb_native_checked(node: int) -> bool {
+    if node > 0 { give back true }
+    give back node == 0 and hangar_graph_fact(0, "project.kind") == "lib"
+}
+
+task pb_check_package_extern(unit: int, stmt: int, name: word) -> void {
+    pilot node = word_to_int(array_get(pb_units, unit))
+    pilot extra = array_get(ast_stmt_extras, stmt)
+    if not extra.starts_with("ffi|") {
+        pb_stmt_error(stmt, name, "package modules declare C functions in extern [C] blocks, not extern task")
+        give back
+    }
+    pilot mode = ffi_field(extra, 1)
+    -- extern [C] with neither link= nor load= binds the C library every
+    -- program already links; there is no extra library to declare.
+    if mode != "link" and mode != "load" { give back }
+    pilot library = ffi_field(extra, 2)
+    if not hangar_graph_native_library(library) {
+        pb_stmt_error(stmt, name, "package extern blocks name native libraries, not files: " + mode + "=\"" + library + "\"")
+        give back
+    }
+    pilot declared = hangar_graph_fact(node, "native." + library)
+    if declared == "" {
+        pb_stmt_error(stmt, name, "native library '" + library + "' is not declared in hangar.toml; add " + library + " = \"" + mode + "\" under [native]")
+    } else if declared != mode {
+        pb_stmt_error(stmt, name, "native library '" + library + "' is declared as \"" + declared + "\" in hangar.toml [native], but this extern block uses " + mode + "=")
+    }
+}
+
 task cli_project_bind_ast() -> bool {
     if not pb_active { give back true }
     pilot i = 0
@@ -1646,9 +1680,7 @@ task cli_project_bind_ast() -> bool {
             if kind == STMT_TASK and tc_internal_runtime_task_name(name) and not tc_internal_runtime_source(array_get(ast_stmt_files, stmt)) { pb_stmt_error(stmt, name, "callable '" + name + "' conflicts with a compiler builtin") }
         }
         if kind == STMT_TASK or kind == STMT_PILOT or kind == STMT_SHAPE or kind == STMT_EXTERN {
-            -- The root project (graph node 0) may call C; dependencies may not
-            -- yet, because two packages could bind the same C symbol.
-            if unit >= 0 and word_to_int(array_get(pb_units, unit)) > 0 and kind == STMT_EXTERN { pb_stmt_error(stmt, name, "extern declarations are unsupported in package modules") }
+            if unit >= 0 and kind == STMT_EXTERN and pb_native_checked(word_to_int(array_get(pb_units, unit))) { pb_check_package_extern(unit, stmt, name) }
             pilot duplicate = pb_decl(unit, name, kind) >= 0
             if duplicate or pb_fixed_callable_collision(unit, name, kind, stmt) {
                 pilot message = "duplicate module declaration '" + name + "'"
@@ -1662,7 +1694,11 @@ task cli_project_bind_ast() -> bool {
             pilot generated = name
             if unit >= 0 {
                 generated = array_get(pb_prefixes, unit) + name
-                if kind == STMT_EXTERN { generated = name }
+                -- A typed extern [C] member keeps its C symbol in its ffi|
+                -- extra, so a dependency's members take the module prefix
+                -- like tasks: two packages may then bind the same C symbol.
+                -- Root project and plain bootstrap externs keep their names.
+                if kind == STMT_EXTERN and not (word_to_int(array_get(pb_units, unit)) > 0 and array_get(ast_stmt_extras, stmt).starts_with("ffi|")) { generated = name }
                 if unit == pb_entry_unit and name == "main" and kind == STMT_TASK { generated = "main" }
                 if array_get(ast_stmt_extras, stmt).starts_with("impl:") {
                     pilot owner = array_get(ast_stmt_extras, stmt).substring(5, array_get(ast_stmt_extras, stmt).length() - 5)
