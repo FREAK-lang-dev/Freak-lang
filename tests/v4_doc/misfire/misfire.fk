@@ -1,0 +1,23 @@
+--! Doc examples that fail on purpose: tests/v4_doc.py checks that
+--! `freak doc --test` reports each one and exits 1.
+
+--- The answer, off by one.
+---
+--- ```freak
+--- if answer() != 42 { give back 1 }
+--- ```
+---
+--- ```compile_fail
+--- pilot n = answer()
+--- ```
+---
+--- ```freak
+--- pilot n: int = "words"
+--- ```
+---
+--- ```freak,should_panic
+--- pilot n = answer()
+--- ```
+launch task answer() -> int {
+    give back 41
+}

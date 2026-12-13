@@ -1,0 +1,81 @@
+--! # Drills
+--! Training drills. tests/v4_doc.py runs these examples with
+--! `freak doc --test`.
+--!
+--! ```freak
+--! pilot n = double(4)
+--! if n != 8 { give back 1 }
+--! ```
+
+--- Doubles `x`.
+---
+--- ```freak
+--- # pilot base = 21
+--- pilot n = double(base)
+--- if n != 42 { give back 1 }
+--- ```
+---
+--- An example can bring its own `main`:
+---
+--- ```fk
+--- task twice(x: int) -> int {
+---     give back double(double(x))
+--- }
+---
+--- task main() -> int {
+---     if twice(1) != 4 { give back 1 }
+---     give back 0
+--- }
+--- ```
+---
+--- `use` lines at the left margin stay outside the wrapper:
+---
+--- ```
+--- use drills::{double}
+---
+--- if double(1) != 2 { give back 1 }
+--- ```
+launch task double(x: int) -> int {
+    give back x * 2
+}
+
+--- A drill sergeant.
+launch shape Sergeant {
+    --- Push-ups per set.
+    ---
+    --- ```freak,no_run
+    --- pilot s = Sergeant { reps: 10 }
+    --- if s.reps != 10 { give back 1 }
+    --- ```
+    reps: int
+}
+
+--- Exits non-zero on purpose.
+---
+--- ```freak,should_panic
+--- give back fail_hard()
+--- ```
+---
+--- ```compile_fail
+--- pilot n: int = "not a number"
+--- ```
+---
+--- ```ignore
+--- this is not FREAK at all
+--- ```
+---
+--- ```text
+--- plain text, never built
+--- ```
+launch task fail_hard() -> int {
+    give back 3
+}
+
+--- Not launched, so a program outside this module cannot call it.
+---
+--- ```freak
+--- pilot n = secret()
+--- ```
+task secret() -> int {
+    give back 7
+}
