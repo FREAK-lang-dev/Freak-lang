@@ -1762,23 +1762,30 @@ task ri_global_text() -> word {
     out = out + " = "
     if ri_g_kind == 2 { give back out + "zero " + ri_g_raw }
     if ri_g_kind == 3 { give back out + "c\"" + ri_g_raw + "\"" }
-    out = out + "["
+    -- Items as parts, joined once: a big initialized array printed by
+    -- concatenation was quadratic in its item count.
+    pilot parts = array_new()
+    array_push(parts, out + "[")
     pilot k = 0
     repeat until k >= rg_ilen(ri_g_ik) {
-        if k > 0 { out = out + ", " }
+        if k > 0 { array_push(parts, ", ") }
         pilot kind = rg_iget(ri_g_ik, k)
         pilot v = rg_iget(ri_g_iv, k)
         if kind == 1 {
-            out = out + "0x" + ri_hex8(v).slice(6, 8)
+            array_push(parts, "0x" + ri_hex8(v).slice(6, 8))
         } else if kind == 2 {
-            out = out + "zero " + word_from_int(v)
+            array_push(parts, "zero " + word_from_int(v))
         } else {
-            out = out + "ptr " + ri_sym_text(rg_wget(ri_g_in, k))
-            if v != 0 { out = out + " + " + word_from_int(v) }
+            pilot item = "ptr " + ri_sym_text(rg_wget(ri_g_in, k))
+            if v != 0 { item = item + " + " + word_from_int(v) }
+            array_push(parts, item)
         }
         k += 1
     }
-    give back out + "]"
+    array_push(parts, "]")
+    pilot joined = word_join(parts)
+    array_release(parts)
+    give back joined
 }
 
 -- ---- module driver ----
