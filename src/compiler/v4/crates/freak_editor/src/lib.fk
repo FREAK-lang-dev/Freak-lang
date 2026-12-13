@@ -2201,6 +2201,22 @@ task v4_semantic_at_text_cached(path: word, text: word, offset: int) -> int {
                 named_param_handled = true
             }
         }
+        if not named_param_handled and hir_item >= 0 and token_kind == v4_tok_ident {
+            pilot field_body = v4_editor_body_for_offset(hir_id, stream_id, ty_id, mir_id, hir_item, offset)
+            pilot field_owner = v4_editor_field_owner_type_at_token(ty_id, mir_id, field_body, stream_id, token_id, offset)
+            if field_owner != "" {
+                pilot field_shape_sig = v4_ty_shape_signature_id_for_name(ty_id, field_owner)
+                pilot field_id = v4_ty_shape_field_id_for_name(ty_id, field_owner, token_value)
+                if field_shape_sig >= 0 and field_id >= 0 {
+                    name = token_value
+                    kind = "ShapeField"
+                    def_id = v4_editor_shape_field_def(ty_id, field_shape_sig, field_id)
+                    type_display = v4_ty_shape_field_type_for_name(ty_id, field_owner, token_value)
+                    symbol_id = 0 - 1
+                    named_param_handled = true
+                }
+            }
+        }
         if not named_param_handled {
             if symbol_id < 0 and v4_editor_is_builtin_type_name(token_value) {
                 name = token_value
@@ -2506,6 +2522,112 @@ task v4_editor_doc_line_text(value: word) -> word {
         }
     }
     give back v4_slice(value, start, finish)
+}
+
+-- The first non-trivia token at or after token_id, or -1.
+task v4_editor_next_real_token(stream_id: int, token_id: int) -> int {
+    pilot k = token_id
+    pilot count = v4_lex_token_count(stream_id)
+    repeat until k >= count {
+        if v4_lex_token_type(stream_id, k) != v4_tok_trivia { give back k }
+        k += 1
+    }
+    give back 0 - 1
+}
+
+-- The shape type that owns the field named by token_id, or "". Covers a
+-- field access on a local (`p.name`, `p.inner.name`) and a key inside
+-- braces (`Pilot { name: ... }`, the shape's own declaration included).
+task v4_editor_field_owner_type_at_token(ty_id: int, mir_id: int, body_id: int, stream_id: int, token_id: int, offset: int) -> word {
+    if token_id < 0 { give back "" }
+    pilot prev = v4_editor_prev_real_token(stream_id, token_id - 1)
+    pilot next = v4_editor_next_real_token(stream_id, token_id + 1)
+    pilot next_value = ""
+    if next >= 0 { next_value = v4_lex_token_syntax_value(stream_id, next) }
+    if prev >= 0 and v4_lex_token_syntax_value(stream_id, prev) == "." {
+        if next_value == "(" or body_id < 0 { give back "" }
+        -- Walk back to the root of `root.a.b.token`, then type it forward.
+        pilot root = token_id
+        pilot walking = true
+        repeat until not walking {
+            pilot dot = v4_editor_prev_real_token(stream_id, root - 1)
+            if dot >= 0 and v4_lex_token_syntax_value(stream_id, dot) == "." {
+                pilot before = v4_editor_prev_real_token(stream_id, dot - 1)
+                if before < 0 or v4_lex_token_type(stream_id, before) != v4_tok_ident { give back "" }
+                root = before
+            } else {
+                walking = false
+            }
+        }
+        pilot root_name = v4_lex_token_value(stream_id, root)
+        pilot local_id = v4_mir_find_local_visible_at(mir_id, body_id, root_name, offset)
+        if local_id < 0 or not v4_editor_local_visible_at(mir_id, body_id, local_id, offset) { give back "" }
+        pilot owner = v4_mir_local_ty(mir_id, body_id, local_id)
+        pilot at = root
+        repeat until at < 0 {
+            if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
+            pilot dot_token = v4_editor_next_real_token(stream_id, at + 1)
+            pilot field_token = v4_editor_next_real_token(stream_id, dot_token + 1)
+            if field_token == token_id { give back owner }
+            if field_token < 0 or field_token > token_id { give back "" }
+            owner = v4_ty_shape_field_type_for_name(ty_id, owner, v4_lex_token_value(stream_id, field_token))
+            at = field_token
+        }
+        give back ""
+    }
+    if next_value != ":" { give back "" }
+    if prev >= 0 and v4_lex_token_type(stream_id, prev) == v4_tok_keyword { give back "" }
+    -- A key: find the brace that encloses it and the type written before it.
+    pilot depth = 0
+    pilot k = token_id - 1
+    repeat until k < 0 {
+        pilot value = v4_lex_token_syntax_value(stream_id, k)
+        if value == ")" or value == "]" or value == "}" {
+            depth += 1
+        } else if value == "(" or value == "[" {
+            if depth == 0 { give back "" }
+            depth -= 1
+        } else if value == "{" {
+            if depth == 0 {
+                pilot owner_token = v4_editor_prev_real_token(stream_id, k - 1)
+                pilot generic_args = ""
+                if owner_token >= 0 and v4_lex_token_syntax_value(stream_id, owner_token) == ">" {
+                    -- `Box<int> { ... }`: keep the arguments so the field
+                    -- type is instantiated (`int`, not `T`).
+                    pilot angle = 1
+                    pilot j = owner_token - 1
+                    generic_args = ">"
+                    repeat until j < 0 or angle == 0 {
+                        pilot angle_value = v4_lex_token_syntax_value(stream_id, j)
+                        if angle_value == ">" { angle += 1 }
+                        if angle_value == "<" { angle -= 1 }
+                        if v4_lex_token_type(stream_id, j) != v4_tok_trivia {
+                            if angle_value == "," {
+                                generic_args = ", " + generic_args
+                            } else {
+                                generic_args = angle_value + generic_args
+                            }
+                        }
+                        j -= 1
+                    }
+                    if angle != 0 { give back "" }
+                    owner_token = v4_editor_prev_real_token(stream_id, j)
+                }
+                if owner_token < 0 or v4_lex_token_type(stream_id, owner_token) != v4_tok_ident { give back "" }
+                -- `task f() -> Pilot {` opens a body, not a literal, and
+                -- `shape Box<T> {` names parameters, not arguments.
+                pilot before_owner = v4_editor_prev_real_token(stream_id, owner_token - 1)
+                pilot before_value = ""
+                if before_owner >= 0 { before_value = v4_lex_token_syntax_value(stream_id, before_owner) }
+                if before_value == "->" { give back "" }
+                if before_value == "shape" { give back v4_lex_token_value(stream_id, owner_token) }
+                give back v4_lex_token_value(stream_id, owner_token) + generic_args
+            }
+            depth -= 1
+        }
+        k -= 1
+    }
+    give back ""
 }
 
 -- The last non-trivia token at or before token_id, or -1.
