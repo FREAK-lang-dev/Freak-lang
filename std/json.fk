@@ -350,30 +350,59 @@ task json_obj_set(object: int, key: word, child: int) -> void {
 -- Source offsets are BYTE offsets on every compiler (V3.5 words index
 -- bytes, V4 words index scalars), so the parser reads its source through
 -- byte_length and its ByteBuffer, never length or substring. The helpers
--- take that buffer (a handle, so no copy of the source) and leave its read
--- position where they found it.
-task json_src_matches(buf: ByteBuffer, pos: int, literal: word) -> bool {
+-- below take a short slice of that buffer (`json_piece`), never the buffer
+-- itself: a ByteBuffer passed to a task moves under --strict-borrow, and a
+-- slice leaves the parser's read position alone. Each helper releases the
+-- slice it was given.
+
+-- The longest source window a helper reads: a 4-byte UTF-8 scalar, or the
+-- 5 bytes of "false".
+fixed pilot JSON_PIECE_BYTES: int = 5
+
+-- The byte where a piece at `pos` starts, clamped into the source so the
+-- slice never fails (a failed slice would set the parser buffer's status).
+task json_piece_at(pos: int) -> int {
+    if pos < 0 { give back 0 }
+    if pos > json_len { give back json_len }
+    give back pos
+}
+
+-- How many of the `n` bytes from `pos` the source still holds (0 past the
+-- end or before the start).
+task json_piece_len(pos: int, n: int) -> int {
+    if pos < 0 or pos >= json_len { give back 0 }
+    if pos + n > json_len { give back json_len - pos }
+    give back n
+}
+
+-- Whether `piece` (the source bytes from some position) starts with
+-- `literal`.
+task json_src_matches(piece: ByteBuffer, literal: word) -> bool {
     pilot n = literal.byte_length()
-    if pos < 0 or pos + n > json_len { give back false }
-    pilot saved_at = buf.position()
-    buf.seek(pos)
-    pilot mut same = true
-    pilot mut i = 0
-    repeat n times {
-        if buf.read_byte() != literal.byte_at(i) { same = false }
-        i += 1
+    pilot mut same = piece.length() >= n
+    if same {
+        piece.seek(0)
+        pilot mut i = 0
+        repeat n times {
+            if piece.read_byte() != literal.byte_at(i) { same = false }
+            i += 1
+        }
     }
-    buf.seek(saved_at)
+    piece.release()
     give back same
 }
 
--- The character starting at byte `pos` for diagnostics ("" past the end;
--- a stray continuation byte reads as U+FFFD).
-task json_src_char(buf: ByteBuffer, pos: int) -> word {
-    if pos < 0 or pos >= json_len { give back "" }
-    pilot saved_at = buf.position()
-    buf.seek(pos)
-    pilot lead = buf.read_byte()
+-- The character starting at the first byte of `piece`, for diagnostics
+-- ("" for an empty piece, past the end of the source; a stray
+-- continuation byte or a cut-off scalar reads as U+FFFD).
+task json_src_char(piece: ByteBuffer) -> word {
+    pilot have = piece.length()
+    if have == 0 {
+        piece.release()
+        give back ""
+    }
+    piece.seek(0)
+    pilot lead = piece.read_byte()
     pilot mut extra = 0
     pilot mut code = 65533
     if lead < 128 {
@@ -388,34 +417,33 @@ task json_src_char(buf: ByteBuffer, pos: int) -> word {
         extra = 3
         code = lead - 240
     }
-    if pos + extra >= json_len {
-        buf.seek(saved_at)
+    if extra >= have {
+        piece.release()
         give back char_to_word(65533)
     }
     repeat extra times {
-        code = code * 64 + (buf.read_byte() - 128)
+        code = code * 64 + (piece.read_byte() - 128)
     }
-    buf.seek(saved_at)
+    piece.release()
     give back char_to_word(code)
 }
 
--- The word for `n` source bytes at byte `at` of `buf`. A ByteBuffer's
--- to_word refuses NUL bytes and bytes that are not UTF-8 (it gives back ""
--- and sets the slice's status), so such a run is rebuilt scalar by scalar:
--- NUL stays NUL, a malformed sequence reads as U+FFFD. The read position
--- is left where it was.
-task json_bytes_word(buf: ByteBuffer, at: int, n: int) -> word {
-    pilot run = buf.slice(at, n)
+-- The word for the bytes of `run` (a slice of source or value bytes). A
+-- ByteBuffer's to_word refuses NUL bytes and bytes that are not UTF-8 (it
+-- gives back "" and sets the slice's status), so such a run is rebuilt
+-- scalar by scalar: NUL stays NUL, a malformed sequence reads as U+FFFD.
+task json_bytes_word(run: ByteBuffer) -> word {
     pilot text = run.to_word()
-    pilot clean = run.status() == 0
-    run.release()
-    if clean { give back text }
-    pilot saved_at = buf.position()
-    buf.seek(at)
+    if run.status() == 0 {
+        run.release()
+        give back text
+    }
+    run.clear_status()
+    run.seek(0)
     pilot sb = word_builder::new()
-    pilot mut left = n
+    pilot mut left = run.length()
     repeat until left <= 0 {
-        pilot lead = buf.read_byte()
+        pilot lead = run.read_byte()
         left -= 1
         pilot mut extra = 0
         pilot mut code = 65533
@@ -436,7 +464,7 @@ task json_bytes_word(buf: ByteBuffer, at: int, n: int) -> word {
             code = 65533
         }
         repeat extra times {
-            pilot c = buf.read_byte()
+            pilot c = run.read_byte()
             left -= 1
             if c < 128 or c >= 192 { code = 0 - 1 }
             if code >= 0 { code = code * 64 + (c - 128) }
@@ -448,12 +476,13 @@ task json_bytes_word(buf: ByteBuffer, at: int, n: int) -> word {
             word_builder::append_char(sb, code)
         }
     }
-    buf.seek(saved_at)
+    run.release()
     give back word_builder::finish(sb)
 }
 
-task json_fail_expected(buf: ByteBuffer, ch: word, pos: int) -> void {
-    pilot c = json_src_char(buf, pos)
+-- `piece` is the source window at `pos` (see json_piece_at/json_piece_len).
+task json_fail_expected(piece: ByteBuffer, ch: word, pos: int) -> void {
+    pilot c = json_src_char(piece)
     if c == "" {
         json_pos = pos
         json_fail("expected '" + ch + "' but the input ended")
@@ -504,7 +533,7 @@ task json_parse(source: word) -> int {
             if b == 58 {
                 pos += 1
             } else {
-                json_fail_expected(buf, ":", pos)
+                json_fail_expected(buf.slice(json_piece_at(pos), json_piece_len(pos, JSON_PIECE_BYTES)), ":", pos)
                 pos += 1
             }
             mode = 0
@@ -521,7 +550,7 @@ task json_parse(source: word) -> int {
                 pos += 1
                 if is_obj { mode = 1 } else { mode = 0 }
             } else {
-                if b != close { json_fail_expected(buf, close_ch, pos) }
+                if b != close { json_fail_expected(buf.slice(json_piece_at(pos), json_piece_len(pos, JSON_PIECE_BYTES)), close_ch, pos) }
                 pos += 1
                 -- Pack the children collected since the container opened
                 -- into its exact edge slice, then pop them.
@@ -559,13 +588,13 @@ task json_parse(source: word) -> int {
                 pilot v = buf.read_byte()
                 if v == 34 {
                     if pos > run_start {
-                        word_builder::append(sb, json_bytes_word(buf, run_start, pos - run_start))
+                        word_builder::append(sb, json_bytes_word(buf.slice(run_start, pos - run_start)))
                     }
                     pos += 1
                     closed = true
                 } else if v == 92 {
                     if pos > run_start {
-                        word_builder::append(sb, json_bytes_word(buf, run_start, pos - run_start))
+                        word_builder::append(sb, json_bytes_word(buf.slice(run_start, pos - run_start)))
                     }
                     pilot mut esc = 0 - 1
                     pilot mut keep_escaped = false
@@ -658,7 +687,7 @@ task json_parse(source: word) -> int {
             }
             if not closed {
                 if len > run_start {
-                    word_builder::append(sb, json_bytes_word(buf, run_start, len - run_start))
+                    word_builder::append(sb, json_bytes_word(buf.slice(run_start, len - run_start)))
                 }
                 json_pos = len
                 json_fail("unterminated string")
@@ -671,7 +700,7 @@ task json_parse(source: word) -> int {
                 node = json_alloc("s", text)
             }
         } else if mode == 1 {
-            json_fail_expected(buf, "\"", pos)
+            json_fail_expected(buf.slice(json_piece_at(pos), json_piece_len(pos, JSON_PIECE_BYTES)), "\"", pos)
             pos += 1
             stack_keys.push("")
             mode = 2
@@ -695,13 +724,13 @@ task json_parse(source: word) -> int {
             pilot digits = buf.slice(start, pos - start)
             node = json_alloc("n", digits.to_word())
             digits.release()
-        } else if b == 116 and json_src_matches(buf, pos, "true") {
+        } else if b == 116 and json_src_matches(buf.slice(json_piece_at(pos), json_piece_len(pos, JSON_PIECE_BYTES)), "true") {
             pos += 4
             node = json_alloc("b", "true")
-        } else if b == 102 and json_src_matches(buf, pos, "false") {
+        } else if b == 102 and json_src_matches(buf.slice(json_piece_at(pos), json_piece_len(pos, JSON_PIECE_BYTES)), "false") {
             pos += 5
             node = json_alloc("b", "false")
-        } else if b == 110 and json_src_matches(buf, pos, "null") {
+        } else if b == 110 and json_src_matches(buf.slice(json_piece_at(pos), json_piece_len(pos, JSON_PIECE_BYTES)), "null") {
             pos += 4
             node = json_alloc("null", "")
         } else if (b == 91 or b == 123) and depth >= 512 {
@@ -727,7 +756,7 @@ task json_parse(source: word) -> int {
             if b < 0 {
                 json_fail("unexpected end of input")
             } else {
-                json_fail("unexpected '" + json_src_char(buf, pos) + "'")
+                json_fail("unexpected '" + json_src_char(buf.slice(json_piece_at(pos), json_piece_len(pos, JSON_PIECE_BYTES))) + "'")
             }
             node = 0 - 1
         }
@@ -778,7 +807,7 @@ task json_write_quoted(b: int, value: word) -> int {
         pilot v = buf.read_byte()
         if v == 34 or v == 92 or v < 32 {
             if i > run_start {
-                word_builder::append(b, json_bytes_word(buf, run_start, i - run_start))
+                word_builder::append(b, json_bytes_word(buf.slice(run_start, i - run_start)))
             }
             if v == 34 {
                 word_builder::append(b, "\\\"")
@@ -805,7 +834,7 @@ task json_write_quoted(b: int, value: word) -> int {
     if run_start == 0 {
         word_builder::append(b, value)
     } else if vlen > run_start {
-        word_builder::append(b, json_bytes_word(buf, run_start, vlen - run_start))
+        word_builder::append(b, json_bytes_word(buf.slice(run_start, vlen - run_start)))
     }
     buf.release()
     word_builder::append(b, "\"")
