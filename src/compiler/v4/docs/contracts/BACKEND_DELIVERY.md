@@ -1,7 +1,7 @@
 # Backend delivery lane: evidence
 
 Evidence for the rows of the release checklist's
-[Backend delivery lane](RELEASE_CHECKLIST.md#backend-delivery-lane-deferred)
+[Backend delivery lane](../release/RELEASE_CHECKLIST.md#backend-delivery-lane-deferred)
 (B0 to B5). Each section names the row it answers.
 
 ## B0: the minimum LLVM the text backend supports
@@ -15,8 +15,8 @@ must keep to the syntax LLVM 15 already parses and must never go back to
 typed pointers.
 
 Measured on 2026-11-23 with
-[`benchmarks/v4/llvm_major_matrix.py`](../../../benchmarks/v4/llvm_major_matrix.py)
-([receipt](../../../benchmarks/v4/llvm_major_matrix.json)): V4 emits a module
+[`benchmarks/v4/llvm_major_matrix.py`](../../../../../benchmarks/v4/llvm_major_matrix.py)
+([receipt](../../../../../benchmarks/v4/llvm_major_matrix.json)): V4 emits a module
 for 50 of the 55 programs in `examples/` (the other five are V3.5-only
 counted-loop programs that V4 refuses by name). Every one of the 50 compiles
 with Clang 15.0.7, 16.0.6, 17.0.6, 18.1.3, 19.1.7 and 20.1.2, and the 48
@@ -29,7 +29,7 @@ rejects the same modules with `ptr type is only supported in
 
 What keeps it true:
 
-- [`llvm_text_floor.py`](tools/llvm_text_floor.py) holds `MIN_LLVM_MAJOR = 15`, a
+- [`llvm_text_floor.py`](../../tools/llvm_text_floor.py) holds `MIN_LLVM_MAJOR = 15`, a
   list of IR syntax that only newer LLVM parses (`memory(...)`, `zext nneg`,
   `or disjoint`, `trunc nuw`, `getelementptr nuw`, `range(...)`,
   `icmp samesign`, `captures(...)` and others) and a typed-pointer check.
@@ -207,7 +207,7 @@ They answer the first problem as text.
 **The gate.** The V4 compiler takes a third positional argument after the panic policy and root mode, `module-check`: after
 codegen it reads the module text, checks it, prints it, compares the result
 with the text inside FREAK, reports `v4-module-check=ok` with counts, and
-emits the printed module. [`llvm_module_gate.py`](tools/llvm_module_gate.py) runs
+emits the printed module. [`llvm_module_gate.py`](../../tools/llvm_module_gate.py) runs
 that mode for every native example and every V4 target (the four release
 targets and `wasm32-unknown-wasip1`) and also compares the printed module
 byte for byte with the plain mode's output. Programs codegen refuses for a
@@ -229,7 +229,7 @@ bridge is new code beside codegen and changes nothing the text backend
 emits. B1 (the typed module inside `freak_codegen_llvm`) still waits for
 tier 3 and A4.
 
-**Pinned LLVM: 22.1.8** ([`llvm.lock`](llvm.lock)). 22.1.8 is the last
+**Pinned LLVM: 22.1.8** ([`llvm.lock`](../../llvm.lock)). 22.1.8 is the last
 point release of 22 (checked 2026-11-23: there is no 22.1.9). 23 also
 qualifies under decision 16 (it is at 23.1.6), but its point series is still
 running; moving to it is a one-line lock change plus checksums. The lock holds one
@@ -241,7 +241,7 @@ arm64, macOS arm64 (plus its `libLTO.dylib`) and Windows x64 (`LLVM-C.dll`
 only, see "Other hosts" below), the same archives the 0.16.0 V3.5 IRBuilder
 uses (`tools/irbuilder_cli.py`).
 
-**The bridge** is [`llvm_bridge/freak_llvm_bridge.c`](llvm_bridge/freak_llvm_bridge.c)
+**The bridge** is [`llvm_bridge/freak_llvm_bridge.c`](../../llvm_bridge/freak_llvm_bridge.c)
 over LLVM's C API; its header states the contract:
 
 - A session owns one LLVM context, module, builder, target machine and data
@@ -284,7 +284,7 @@ over LLVM's C API; its header states the contract:
   alignments and field offsets.
 
 **The gate** (`build_llvm_bridge.py --check`, CI job "V4 LLVM bridge"):
-[`tools/llvm_bridge_probe.fk`](tools/llvm_bridge_probe.fk) builds a module
+[`tools/llvm_bridge_probe.fk`](../../tools/llvm_bridge_probe.fk) builds a module
 in FREAK (a loop with phis, select, calls between its own functions, a float
 conversion, struct field loads, a call to the C library's `puts` on a
 private string, a `switch` with line-table locations, a `fastcc` internal
@@ -297,7 +297,7 @@ conventions and debug metadata, links each object with a C driver and
 checks its output exactly.
 
 With `--v4` (CI runs `--check --v4`) the gate also builds
-[`tools/llvm_bridge_v4_probe.fk`](tools/llvm_bridge_v4_probe.fk) with V4
+[`tools/llvm_bridge_v4_probe.fk`](../../tools/llvm_bridge_v4_probe.fk) with V4
 itself (`build_v4.py`) and links it with `freak_llvm_bridge.c` alone, no
 V3.5 adapter. That probe lends run-time-built names, a path built from its
 argument and a 9-byte global holding a NUL to the bridge, builds a loop with
@@ -337,12 +337,12 @@ Before lowering builds LLVM modules through tickets, codegen's own modules
 already take the in-process route: `freak_lb_module_from_text` parses the
 text backend's `.ll` into a session's still-empty module (the text's triple
 must be the session's, the data layout is the target machine's), and
-[`llvm_bridge/freak_lb_text_driver.c`](llvm_bridge/freak_lb_text_driver.c)
+[`llvm_bridge/freak_lb_text_driver.c`](../../llvm_bridge/freak_lb_text_driver.c)
 verifies it, runs `default<O0..O3>` (or `Os`, `Oz`) and writes the object,
 with no Clang. `build_llvm_bridge.build_text_driver` links it against the
 same static LLVM as the probes.
 
-**The differential gate** ([`llvm_inprocess_gate.py`](tools/llvm_inprocess_gate.py),
+**The differential gate** ([`llvm_inprocess_gate.py`](../../tools/llvm_inprocess_gate.py),
 CI job "V4 LLVM bridge") compiles every native example once to its host
 module, then at O0, O2 and O3 makes an object of it twice, through
 `clang -O<n> -c` and through the driver. Both are linked against the same
@@ -415,7 +415,7 @@ switching `build_v4.py` to the bridge is the wasm lane's call.
 
 ### Measurements (2026-12-12)
 
-[`benchmarks/v4/llvm_inprocess_measure.py`](../../../benchmarks/v4/llvm_inprocess_measure.py)
+[`benchmarks/v4/llvm_inprocess_measure.py`](../../../../../benchmarks/v4/llvm_inprocess_measure.py)
 times the step B2 changes, module text to object, on both routes: median
 wall time, peak resident memory and object size, for every native example
 and for any extra module. Both routes parse text; what B1's structured

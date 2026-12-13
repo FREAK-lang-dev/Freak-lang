@@ -123,7 +123,7 @@ task cli_v4_run_command(command: int, label: word) -> int {
 -- freak build / run / check --v4: the V4 route
 -- ===================================================================
 -- The V3.5 pipeline stays the default until the parity rows of
--- src/compiler/v4/RELEASE_CHECKLIST.md pass. --v4 sends one source file
+-- src/compiler/v4/docs/release/RELEASE_CHECKLIST.md pass. --v4 sends one source file
 -- through the bundled preview launcher instead, which verifies its engine
 -- and runtime bytes, renders V4 diagnostics with source snippets, and links
 -- with Clang. Only the flags below have V4 meaning today; every other V3

@@ -46,7 +46,7 @@ class CiScope(unittest.TestCase):
             "src/compiler/v4/tests/mir_smoke.fk",
             "src/compiler/v4/examples/hello.fk",
             "src/compiler/v4/tools/check_v4.py",
-            "src/compiler/v4/RELEASE_CHECKLIST.md",
+            "src/compiler/v4/docs/release/RELEASE_CHECKLIST.md",
             "tests/v4_safety/cases/move.fk",
             "tests/v4_owned_word_codegen.py",
             "tests/test_v4_word_bounds_codegen.py",

@@ -28,7 +28,7 @@ OPTS = (0, 2, 3)
 SCOPE = "private fs void/outslot helper prerequisite; no typed fs204 admission"
 OWNED_NAMES = ("tests/v4_fs_read_bridge_probe.c", "tests/v4_fs_read_bridge.py",
                "tests/test_v4_fs_read_bridge.py", "tests/v4_fs_read_bridge_vectors.json",
-               "src/compiler/v4/FS_READ_BRIDGE_CONTRACT.md")
+               "src/compiler/v4/docs/contracts/FS_READ_BRIDGE_CONTRACT.md")
 SUPPORT_NAME = "tests/v4_c_integer_runtime.py"
 SUPPORT_SHA = "1fe37e9bf8f33c72193e85cfa87ffef78ed29bc0663ff447acd35a42f6fbd8e2"
 GUARD_NAME = "src/compiler/v4/tools/check_v4.py"
