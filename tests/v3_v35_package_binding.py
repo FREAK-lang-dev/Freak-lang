@@ -477,7 +477,7 @@ def main() -> None:
         'call-before-fixed': ('task api() -> int { give back 5 }\nfixed pilot api: int = 4\n', 'use left::{api}\ntask main() {}\n', 'duplicate module declaration', 'left/src/core.fk', 2, 13),
         'duplicate-private-task': ('task api() -> int { give back 4 }\ntask api() -> int { give back 5 }\n', 'use left::{api}\ntask main() {}\n', 'duplicate module declaration', 'left/src/core.fk', 2, 6),
         'dependency-source-import': ('\n\nuse rogue::{helper}\ntask api() -> int { give back 4 }\n', 'use left::{api}\ntask main() {}\n', 'undeclared direct dependency', 'left/src/core.fk', 3, 5),
-        'extern-export': ('extern task api() -> int\n', 'use left::{api}\ntask main() {}\n', 'extern declarations are unsupported', 'left/src/core.fk', 1, 13),
+        'extern-export': ('extern task api() -> int\n', 'use left::{api}\ntask main() {}\n', 'package modules declare C functions in extern [C] blocks', 'left/src/core.fk', 1, 13),
         'fixed-before-extern': ('fixed pilot api: int = 4\nextern task api() -> int\n', 'use left::{api}\ntask main() {}\n', 'duplicate module declaration', 'left/src/core.fk', 2, 13),
         'extern-before-fixed': ('extern task api() -> int\nfixed pilot api: int = 4\n', 'use left::{api}\ntask main() {}\n', 'duplicate module declaration', 'left/src/core.fk', 2, 13),
         'grounded-before-call': ('grounded pilot api: int = 4\ntask api() -> int { give back 5 }\n', 'use left::{api}\ntask main() {}\n', 'duplicate module declaration', 'left/src/core.fk', 2, 6),
@@ -499,7 +499,7 @@ def main() -> None:
             if result.returncode == 0 or message.encode() not in log or location not in log:
                 raise RuntimeError(f'{case}/{backend} missing original source rejection {location!r}: {log!r}')
             if case in ('fixed-before-extern', 'extern-before-fixed', 'grounded-before-extern', 'extern-before-grounded'):
-                if b'extern declarations are unsupported' not in log or (work / f'negative-{case}-{backend}').exists():
+                if b'package modules declare C functions in extern [C] blocks' not in log or (work / f'negative-{case}-{backend}').exists():
                     raise RuntimeError(f'{case}/{backend} weakened active extern rejection or emitted output: {log!r}')
             records.append({'case': case, 'backend': backend, 'status': 'rejected', 'file': str(root / relative), 'line': line, 'column': column})
     # A dependency export can admit a callable without accidentally exposing
