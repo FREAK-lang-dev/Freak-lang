@@ -24,6 +24,10 @@ task main() -> int {
     pilot many_nul = http_get("127.0.0.1", "/chunked-many-nul", port)
     pilot nul_body = http_resp_body(many_nul)
     say "many nul " + word_from_int(nul_body.byte_length()) + " " + word_from_int(nul_body.byte_at(2)) + " " + word_from_int(nul_body.byte_at(119999))
+    -- A chunk size that cuts the last scalar: V3.5 keeps the raw byte, V4
+    -- reads it as U+FFFD; both keep every whole chunk, in linear time.
+    pilot cut_body = http_resp_body(http_get("127.0.0.1", "/chunked-cut", port))
+    say "cut " + word_from_int(cut_body.byte_at(0)) + " " + word_from_int(cut_body.byte_at(159999))
     pilot big = http_get("127.0.0.1", "/big", port)
     say "big " + word_from_int(http_resp_body(big).length())
     give back 0
