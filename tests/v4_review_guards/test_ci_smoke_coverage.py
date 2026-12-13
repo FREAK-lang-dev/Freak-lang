@@ -9,7 +9,7 @@ import shlex
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("ci_smoke_coverage_guard", ROOT / "src/compiler/v4/check_v4.py")
+SPEC = importlib.util.spec_from_file_location("ci_smoke_coverage_guard", ROOT / "src/compiler/v4/tools/check_v4.py")
 guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 MATRIX_SHARD = "__V4_MATRIX_SHARD__"
@@ -31,11 +31,11 @@ class CiSmokeCoverage(unittest.TestCase):
                     parts.append(continuation.strip())
                 command = " ".join(parts)
             tokens = shlex.split(command.replace("${{ matrix.shard }}", MATRIX_SHARD))
-            if "src/compiler/v4/check_v4.py" in tokens:
+            if "src/compiler/v4/tools/check_v4.py" in tokens:
                 commands.append(tokens)
         self.assertEqual(len(commands), 1, "Each runtime job needs one executable checker command")
         tokens = commands[0]
-        self.assertEqual(tokens[:3], ["python", "-u", "src/compiler/v4/check_v4.py"])
+        self.assertEqual(tokens[:3], ["python", "-u", "src/compiler/v4/tools/check_v4.py"])
         selectors = {"--smoke": [], "--smoke-exclude": [], "--smoke-shard": []}
         arguments = tokens[3:]
         self.assertEqual(len(arguments) % 2, 0, "Unsupported executable-gate flags")

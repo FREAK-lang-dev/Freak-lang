@@ -18,7 +18,7 @@ import sys
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "src/compiler/v4"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT), str(ROOT / "src/compiler/v4/tools"), str(ROOT / "tests")]
 import build_v4 as build  # noqa: E402
 from v4_owned_word_codegen import assert_native_output  # noqa: E402
 from freakc.v4_native_runtime import HEADER_NAMES  # noqa: E402

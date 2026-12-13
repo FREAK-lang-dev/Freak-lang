@@ -202,7 +202,7 @@ def runtime_tree_mtime(root: Path) -> float:
 def std_root() -> Path:
     """The std root build_v4.py gives the compiler (FREAK_HOME/std or this
     checkout's std/): V4 has no default for it."""
-    sys.path.insert(0, str(V4_ROOT))
+    sys.path.insert(0, str(V4_ROOT / "tools"))
     import build_v4
     return build_v4.std_root()
 
@@ -276,7 +276,7 @@ class Runner:
 
     def prepare_runtime(self) -> None:
         """Compile the native runtime once, as build_v4.py links it."""
-        sys.path.insert(0, str(V4_ROOT))
+        sys.path.insert(0, str(V4_ROOT / "tools"))
         sys.path.insert(0, str(ROOT))
         import check_v4
         from freakc.v4_native_runtime import SOURCE_NAMES
@@ -375,7 +375,7 @@ def find_compiler(explicit: Path | None, clang: str) -> Path:
         return explicit.resolve()
     if os.environ.get("FREAK_V4_COMPILER"):
         return Path(os.environ["FREAK_V4_COMPILER"]).resolve()
-    sys.path.insert(0, str(V4_ROOT))
+    sys.path.insert(0, str(V4_ROOT / "tools"))
     sys.path.insert(0, str(ROOT))
     import build_v4
     return build_v4.bootstrap(clang)
@@ -428,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
 
     clang = args.clang or os.environ.get("CLANG") or shutil.which("clang") or "clang"
     compiler = find_compiler(args.compiler, clang)
-    sys.path.insert(0, str(V4_ROOT))
+    sys.path.insert(0, str(V4_ROOT / "tools"))
     sys.path.insert(0, str(ROOT))
     import build_v4
     runner = Runner(compiler, clang, build_v4.host_target(), args.root_mode, keep=args.keep)

@@ -46,7 +46,7 @@ import check_v4 as checks
 import llvm_module_gate
 from freakc.v4_native_runtime import SOURCE_NAMES
 
-V4_ROOT = Path(__file__).resolve().parent
+V4_ROOT = Path(__file__).resolve().parents[1]
 WORK = checks.RUNTIME_BUILD_ROOT / "llvm_inprocess_gate"
 # Sanitized runs (--sanitize). Frame pointers keep reports readable; leaks
 # count, since V4 frees what it allocates; the first UB report ends the run.

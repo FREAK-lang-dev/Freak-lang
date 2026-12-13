@@ -195,9 +195,9 @@ keeps emission in the backend and uses clang to verify emitted IR and link
 native programs for the host:
 
 ```sh
-python src/compiler/v4/build_v4.py src/compiler/v4/examples/fib_collatz.fk -o build/v4-demo
-python src/compiler/v4/build_v4.py src/compiler/v4/examples/fib_collatz.fk --emit-llvm -o build/v4-demo.ll
-python src/compiler/v4/check_v4.py --smoke "LLVM module execution"
+python src/compiler/v4/tools/build_v4.py src/compiler/v4/examples/fib_collatz.fk -o build/v4-demo
+python src/compiler/v4/tools/build_v4.py src/compiler/v4/examples/fib_collatz.fk --emit-llvm -o build/v4-demo.ll
+python src/compiler/v4/tools/check_v4.py --smoke "LLVM module execution"
 ```
 
 `--compiler-opt 2` optimizes the bootstrapped compiler for faster compilation;
@@ -1031,7 +1031,7 @@ pointer, a user alias, an aggregate or a field of a shape behind a pointer
 fail closed by name until the JS bridge row.
 
 ```
-python src/compiler/v4/build_v4.py hello.fk -o hello.wasm --target wasm32-unknown-wasip1
+python src/compiler/v4/tools/build_v4.py hello.fk -o hello.wasm --target wasm32-unknown-wasip1
 node --no-warnings src/compiler/v4/wasm/run_wasi.mjs hello.wasm
 ```
 
@@ -1137,7 +1137,7 @@ task main() -> int {
 ```
 
 ```sh
-python src/compiler/v4/build_v4.py src/compiler/v4/examples/hello_world.fk -o build/hello-world-v4
+python src/compiler/v4/tools/build_v4.py src/compiler/v4/examples/hello_world.fk -o build/hello-world-v4
 ./build/hello-world-v4
 ```
 

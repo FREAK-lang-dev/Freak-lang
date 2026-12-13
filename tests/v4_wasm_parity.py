@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 V4_ROOT = ROOT / "src" / "compiler" / "v4"
-sys.path.insert(0, str(V4_ROOT))
+sys.path.insert(0, str(V4_ROOT / "tools"))
 sys.path.insert(0, str(ROOT))
 
 import build_v4  # noqa: E402

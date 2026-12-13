@@ -47,7 +47,7 @@ KEEP_GOING = 'task v4_build_llvm_abort(errors: int, stage: word) -> bool {\n    
 
 def build_probe(out_dir: Path) -> Path:
     # Only the build step imports the bootstrap checks (and their memory).
-    sys.path.insert(0, str(V4))
+    sys.path.insert(0, str(V4 / "tools"))
     import check_v4 as checks
 
     source = (V4 / "tools/build_llvm.fk").read_text(encoding="utf-8")

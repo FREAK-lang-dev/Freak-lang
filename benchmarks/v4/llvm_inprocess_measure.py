@@ -40,7 +40,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 V4 = ROOT / "src" / "compiler" / "v4"
-sys.path.insert(0, str(V4))
+sys.path.insert(0, str(V4 / "tools"))
 sys.path.insert(0, str(ROOT))
 
 import build_llvm_bridge  # noqa: E402

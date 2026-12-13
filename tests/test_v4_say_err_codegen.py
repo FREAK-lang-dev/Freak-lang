@@ -166,7 +166,7 @@ class SayErrOracles(unittest.TestCase):
         from freakc.v4_native_runtime import SOURCE_NAMES
         checks = SimpleNamespace(TESTS_ROOT=FIXTURE.parent, RUNTIME_ROOT=ROOT / "freakc/runtime",
                                  RUNTIME_BUILD_ROOT=directory / "unused",
-                                 __file__=str(ROOT / "src/compiler/v4/check_v4.py"),
+                                 __file__=str(ROOT / "src/compiler/v4/tools/check_v4.py"),
                                  CRATE_ORDER=("freak_ty",),
                                  crate_path=lambda name: ROOT / "src/compiler/v4/crates" / name / "src/lib.fk",
                                  read_text=lambda path: path.read_text(encoding="utf-8"),
@@ -179,7 +179,7 @@ class SayErrOracles(unittest.TestCase):
             return binary, False
         checks.compile_runtime_smoke = compile_probe
         build = SimpleNamespace(checks=checks, SOURCE_NAMES=SOURCE_NAMES, host_target=lambda: "x86_64-unknown-linux-gnu",
-                                __file__=str(ROOT / "src/compiler/v4/build_v4.py"))
+                                __file__=str(ROOT / "src/compiler/v4/tools/build_v4.py"))
         commands = []
         class MockRunner:
             def __init__(self, checks, directory):
