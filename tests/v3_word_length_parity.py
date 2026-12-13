@@ -156,14 +156,22 @@ def main() -> int:
             assert proc.returncode == 0, proc.stdout + proc.stderr
             generated = Path(str(path) + (".c" if backend == "c" else ".ll"))
             binary = root / (name + "_" + backend + suffix)
-            command = [clang, "-O1", "-g", "-DFREAK_WORD_CONCAT_FORCE_MOVE=1",
-                       "-DFREAK_WORD_FOUNDATION_AUDIT=1", "-I", str(runtime),
-                       str(generated), str(runtime / "freak_runtime.c")]
+            compile_flags = ["-O1", "-g", "-DFREAK_WORD_CONCAT_FORCE_MOVE=1",
+                             "-DFREAK_WORD_FOUNDATION_AUDIT=1"]
             if audit:
-                command += ["-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1",
-                            "-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1"]
-            if backend == "llvm": command.append(str(runtime / "freak_llvm_runtime.c"))
-            command += ["-lws2_32"] if sys.platform == "win32" else ["-lm", "-fsanitize=address"]
+                compile_flags += ["-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1",
+                                  "-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1"]
+            if sys.platform != "win32":
+                compile_flags.append("-fsanitize=address")
+            sources = ("freak_runtime.c", "freak_llvm_runtime.c") if backend == "llvm" else ("freak_runtime.c",)
+            runtime_objs = foundation.cached_runtime_objects(
+                clang=clang, repo=repo, runtime_root=runtime,
+                sources=sources, cflags=tuple(compile_flags),
+            )
+            command = [clang, *compile_flags, "-I", str(runtime),
+                       str(generated), *(str(obj) for obj in runtime_objs),
+                       *foundation.fast_linker_flags()]
+            command += ["-lws2_32"] if sys.platform == "win32" else ["-lm"]
             proc = subprocess.run(command + ["-o", str(binary)], capture_output=True, timeout=90)
             assert proc.returncode == 0, proc.stdout + proc.stderr
             return binary

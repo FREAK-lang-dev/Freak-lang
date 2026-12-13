@@ -232,6 +232,9 @@ def sanitizer_env() -> dict[str, str]:
     return env
 
 
+import v3_word_foundation as foundation
+
+
 def compile_generated(
     *,
     clang: str,
@@ -256,28 +259,41 @@ def compile_generated(
         audit (bool): Whether to enable word-concatenation auditing.
         force_move (bool): Whether to enable forced-move concatenation behavior.
     """
-    command = [clang, "-g", "-O1", "-o", str(binary), str(generated)]
+    compile_flags = ["-g", "-O1"]
     if backend == "llvm":
-        command.append("-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1")
+        compile_flags.append("-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1")
+        sources = ("freak_llvm_runtime.c", "freak_runtime.c")
     else:
-        command.append("-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1")
+        compile_flags.append("-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1")
+        sources = ("freak_runtime.c",)
     if audit:
-        command.append("-DFREAK_WORD_CONCAT_AUDIT=1")
+        compile_flags.append("-DFREAK_WORD_CONCAT_AUDIT=1")
     if force_move:
-        command.append("-DFREAK_WORD_CONCAT_FORCE_MOVE=1")
-    if backend == "llvm":
-        command.append(str(runtime_root / "freak_llvm_runtime.c"))
-    command.extend(
-        [
-            str(runtime_root / "freak_runtime.c"),
-            "-I",
-            str(runtime_root),
-        ]
+        compile_flags.append("-DFREAK_WORD_CONCAT_FORCE_MOVE=1")
+    if sys.platform != "win32":
+        compile_flags.extend(["-fsanitize=address", "-fno-omit-frame-pointer"])
+    runtime_objs = foundation.cached_runtime_objects(
+        clang=clang,
+        repo=repo,
+        runtime_root=runtime_root,
+        sources=sources,
+        cflags=tuple(compile_flags),
     )
+    command = [
+        clang,
+        *compile_flags,
+        "-o",
+        str(binary),
+        str(generated),
+        *(str(obj) for obj in runtime_objs),
+        "-I",
+        str(runtime_root),
+        *foundation.fast_linker_flags(),
+    ]
     if sys.platform == "win32":
         command.append("-lws2_32")
     else:
-        command.extend(["-lm", "-fsanitize=address", "-fno-omit-frame-pointer"])
+        command.append("-lm")
     compiled = run(command, repo)
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
 

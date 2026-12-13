@@ -387,25 +387,37 @@ def compile_generated(
     binary: Path,
     backend: str,
 ) -> None:
+    compile_flags = ["-O1", "-DFREAK_WORD_FOUNDATION_AUDIT=1"]
+    if backend == "llvm":
+        compile_flags.append("-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1")
+        sources = ("freak_llvm_runtime.c", "freak_runtime.c")
+    else:
+        compile_flags.append("-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1")
+        sources = ("freak_runtime.c",)
+    if sys.platform != "win32":
+        compile_flags.extend(["-fsanitize=address", "-fno-omit-frame-pointer"])
+    runtime_objs = foundation.cached_runtime_objects(
+        clang=compiler,
+        repo=repo,
+        runtime_root=runtime,
+        sources=sources,
+        cflags=tuple(compile_flags),
+    )
     command = [
         compiler,
-        "-O1",
-        "-DFREAK_WORD_FOUNDATION_AUDIT=1",
+        *compile_flags,
         "-o",
         str(binary),
         str(generated),
+        *(str(obj) for obj in runtime_objs),
+        "-I",
+        str(runtime),
+        *foundation.fast_linker_flags(),
     ]
-    if backend == "llvm":
-        command.extend(
-            ["-DFREAK_RUNTIME_OWNERSHIP_AUDIT=1", str(runtime / "freak_llvm_runtime.c")]
-        )
-    else:
-        command.append("-DFREAK_C_RUNTIME_OWNERSHIP_AUDIT=1")
-    command.extend([str(runtime / "freak_runtime.c"), "-I", str(runtime)])
     if sys.platform == "win32":
         command.append("-lws2_32")
     else:
-        command.extend(["-lm", "-fsanitize=address", "-fno-omit-frame-pointer"])
+        command.append("-lm")
     result = run(command, repo)
     assert result.returncode == 0, result.stdout + result.stderr
 
