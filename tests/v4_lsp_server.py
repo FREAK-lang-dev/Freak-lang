@@ -145,6 +145,11 @@ task pull(hook: Hook) -> int {
     give back hook.fire()
 }
 
+task stow<'a>(lend 'a pilot: Pilot) -> int {
+    pilot kept = Crate<lend 'a Pilot> { cargo: lend pilot }
+    give back 0
+}
+
 --- Arguments lead the line.
 @deprecated(
     "stale") task lead() -> int {
@@ -419,9 +424,11 @@ def run(server: Path) -> None:
     check("ShapeField" in value and "The upper bound." in value, "hover on a keyword-named field access shows its docs", value)
     value = hover_text("max: 3", 0)
     check("ShapeField" in value and "The upper bound." in value, "hover on a keyword-named literal key shows its docs", value)
-    value = hover_text("cargo: lend", 0)
+    value = hover_text("cargo: lend p }", 0)
     check("lend Pilot" in value and "lendPilot" not in value,
           "a multi-word generic argument keeps its spaces in the field type", value)
+    value = hover_text("cargo: lend pilot", 0)
+    check("lend 'a Pilot" in value, "a lifetime in a generic argument keeps its spaces in the field type", value)
     value = hover_text(".name", 1)
     check("ShapeField" in value and "The callsign." in value,
           "a shadowing initializer reads the field of the outer binding", value)
