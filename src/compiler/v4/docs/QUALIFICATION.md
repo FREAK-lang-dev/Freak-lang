@@ -71,14 +71,14 @@ The rest of this doc is the record for `check_v4.py` itself.
 Run the V4 bootstrap checks from the repository root:
 
 ```powershell
-python src/compiler/v4/check_v4.py
+python src/compiler/v4/tools/check_v4.py
 ```
 
 The harness verifies crate existence/order, ASCII source, individual parser acceptance, flattened-crate type checking, and transpilation of every `src/compiler/v4/tests/*.fk` smoke fixture.
 
 The bootstrap contract is now stricter: every `src/compiler/v4/tests/*.fk`
 fixture must also appear in `EXECUTABLE_SMOKES` inside
-`src/compiler/v4/check_v4.py`. If a fixture exists without a runtime smoke
+`src/compiler/v4/tools/check_v4.py`. If a fixture exists without a runtime smoke
 entry, the harness fails before transpilation.
 
 The harness also machine-checks the 00-Unit crate boundaries: `freak_driver`
@@ -94,14 +94,14 @@ sync with the implementation.
 For faster local iteration, the harness also supports:
 
 ```powershell
-python src/compiler/v4/check_v4.py --fast
-python src/compiler/v4/check_v4.py --smoke "query invalidation"
-python src/compiler/v4/check_v4.py --smoke extern --smoke module
-python src/compiler/v4/check_v4.py --smoke-shard 1/6
-python src/compiler/v4/check_v4.py --smoke unit_snapshot_smoke
-python src/compiler/v4/check_v4.py --smoke unit_snapshot_const_smoke
-python src/compiler/v4/check_v4.py --smoke unit_snapshot_diff_smoke
-python src/compiler/v4/check_v4.py --smoke-exclude unit_snapshot --smoke-shard 1/6
+python src/compiler/v4/tools/check_v4.py --fast
+python src/compiler/v4/tools/check_v4.py --smoke "query invalidation"
+python src/compiler/v4/tools/check_v4.py --smoke extern --smoke module
+python src/compiler/v4/tools/check_v4.py --smoke-shard 1/6
+python src/compiler/v4/tools/check_v4.py --smoke unit_snapshot_smoke
+python src/compiler/v4/tools/check_v4.py --smoke unit_snapshot_const_smoke
+python src/compiler/v4/tools/check_v4.py --smoke unit_snapshot_diff_smoke
+python src/compiler/v4/tools/check_v4.py --smoke-exclude unit_snapshot --smoke-shard 1/6
 ```
 
 - `--fast` keeps the full front-end and fixture-transpile coverage, but skips runtime executable smokes.

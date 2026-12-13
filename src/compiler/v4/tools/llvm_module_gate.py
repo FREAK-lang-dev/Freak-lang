@@ -33,7 +33,7 @@ import time
 import build_v4
 import check_v4 as checks
 
-V4_ROOT = Path(__file__).resolve().parent
+V4_ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = V4_ROOT / "examples"
 # Every V4 target codegen emits for: the four 64-bit release targets and
 # the Web lane's wasm32 (the same list the layout oracles use).

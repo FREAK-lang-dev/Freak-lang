@@ -667,7 +667,7 @@ class IntRuntimeOracles(unittest.TestCase):
         names = gate.runtime_inventory_names()
         checks = SimpleNamespace(RUNTIME_ROOT=ROOT / "freakc/runtime",
                                  TESTS_ROOT=ROOT / "src/compiler/v4/tests",
-                                 __file__=str(ROOT / "src/compiler/v4/check_v4.py"),
+                                 __file__=str(ROOT / "src/compiler/v4/tools/check_v4.py"),
                                  CRATE_ORDER=())
         build = SimpleNamespace(checks=checks)
         numeric = SimpleNamespace(Runner=Runner)

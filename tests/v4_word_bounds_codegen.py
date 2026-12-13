@@ -244,10 +244,10 @@ def literal_assignment(path, name):
 
 def source_names():
     inventory = ROOT / "freakc/v4_native_runtime.py"
-    crates = literal_assignment(ROOT / "src/compiler/v4/check_v4.py", "CRATE_ORDER")
+    crates = literal_assignment(ROOT / "src/compiler/v4/tools/check_v4.py", "CRATE_ORDER")
     names = ["tests/v4_word_bounds_codegen.py", "tests/test_v4_word_bounds_codegen.py",
              "tests/v4_checked_numeric_codegen.py", "src/compiler/v4/tests/word_bounds_execute_smoke.fk",
-             "src/compiler/v4/check_v4.py", "src/compiler/v4/build_v4.py",
+             "src/compiler/v4/tools/check_v4.py", "src/compiler/v4/tools/build_v4.py",
              "src/compiler/v4/crate-sources.manifest", "src/compiler/v4/native-runtime.manifest",
              *(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "third_party/llhttp").rglob("*")) if path.is_file()),
              *("src/compiler/v4/crates/" + name + "/src/lib.fk" for name in crates),
@@ -269,7 +269,7 @@ class FrozenProject(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def find_spec(self, fullname, path=None, target=None):
         if fullname not in ("check_v4", "build_v4", "freakc") and not fullname.startswith("freakc."):
             return None
-        relative = "src/compiler/v4/" + fullname + ".py" if fullname in ("check_v4", "build_v4") else fullname.replace(".", "/")
+        relative = "src/compiler/v4/tools/" + fullname + ".py" if fullname in ("check_v4", "build_v4") else fullname.replace(".", "/")
         source = self.frozen / relative
         package = source.is_dir()
         source = source / "__init__.py" if package else source.with_suffix(".py")

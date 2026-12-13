@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-SPEC = importlib.util.spec_from_file_location("shape_field_guard_harness", ROOT / "src/compiler/v4/check_v4.py")
+SPEC = importlib.util.spec_from_file_location("shape_field_guard_harness", ROOT / "src/compiler/v4/tools/check_v4.py")
 guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from freakc import auditor
 
-SPEC = importlib.util.spec_from_file_location("extern_return_guard", ROOT / "src/compiler/v4/check_v4.py")
+SPEC = importlib.util.spec_from_file_location("extern_return_guard", ROOT / "src/compiler/v4/tools/check_v4.py")
 guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
@@ -176,7 +176,7 @@ class ExternReturnAuditGuards(unittest.TestCase):
         """Read the registered fixture and literal harness once for mutations."""
         cls.tests = ROOT / "src/compiler/v4/tests"
         cls.fixture = cls.tests / cls.fixture_name
-        cls.harness = ROOT / "src/compiler/v4/check_v4.py"
+        cls.harness = ROOT / "src/compiler/v4/tools/check_v4.py"
         cls.source = cls.fixture.read_text(encoding="utf-8")
         cls.manifest = cls.harness.read_text(encoding="utf-8")
         cls.labels = next(

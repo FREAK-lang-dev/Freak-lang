@@ -4,7 +4,7 @@
 Usage:
     python tests/v4_lsp_server.py [path/to/freak-lsp] [--compiler path/to/freak]
 
-Without a server path it is built first with src/compiler/v4/build_lsp.py.
+Without a server path it is built first with src/compiler/v4/tools/build_lsp.py.
 With --compiler, `freak check` diagnostics are exercised too.
 With --launcher, exercise `freak lsp` in the installed layout.
 """
@@ -849,7 +849,7 @@ def main() -> int:
     if args:
         server = Path(args[0])
     else:
-        subprocess.run([sys.executable, str(ROOT / "src" / "compiler" / "v4" / "build_lsp.py")], check=True)
+        subprocess.run([sys.executable, str(ROOT / "src" / "compiler" / "v4" / "tools" / "build_lsp.py")], check=True)
         server = ROOT / "build" / ("freak-lsp.exe" if sys.platform.startswith("win") else "freak-lsp")
     run_member_completion(server)
     run(server)

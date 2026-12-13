@@ -8,7 +8,7 @@ Meiya, and emits LLVM IR.
 The design it builds toward is `freakc-v4-00-unit-architecture.md` (repository
 root). The language it compiles is `freak-full-bible.md`; when the two
 disagree with the code, the bible wins. This page is the map. The detail lives
-in [`docs/`](docs/).
+in [`docs/`](docs).
 
 ## Where V4 stands
 
@@ -67,13 +67,13 @@ walks through every stage.
 Run these from the repository root. Clang 15 or newer is required.
 
 ```sh
-python src/compiler/v4/check_v4.py --fast            # structure, boundaries, fixture transpiles
-python src/compiler/v4/check_v4.py --smoke closures  # one family of executable smokes
-python src/compiler/v4/build_v4.py src/compiler/v4/examples/hello_world.fk -o build/hello-v4
-python src/compiler/v4/build_v4.py prog.fk -o prog.ll --emit-llvm   # stop at LLVM IR
-python src/compiler/v4/self_host.py                  # stage 0 -> 1 -> 2 fixed point (~20 min)
-python src/compiler/v4/build_lsp.py                  # build/freak-lsp
-python src/compiler/v4/build_doc.py                  # build/freak-doc
+python src/compiler/v4/tools/check_v4.py --fast            # structure, boundaries, fixture transpiles
+python src/compiler/v4/tools/check_v4.py --smoke closures  # one family of executable smokes
+python src/compiler/v4/tools/build_v4.py src/compiler/v4/examples/hello_world.fk -o build/hello-v4
+python src/compiler/v4/tools/build_v4.py prog.fk -o prog.ll --emit-llvm   # stop at LLVM IR
+python src/compiler/v4/tools/self_host.py                  # stage 0 -> 1 -> 2 fixed point (~20 min)
+python src/compiler/v4/tools/build_lsp.py                  # build/freak-lsp
+python src/compiler/v4/tools/build_doc.py                  # build/freak-doc
 python -u tests/v4_safety/run_safety.py              # Meiya and safety corpus
 python -u tests/v4_parity/run_parity.py              # tests/suite + V3 golden corpus on V4
 ```

@@ -31,7 +31,7 @@ OWNED_NAMES = ("tests/v4_fs_read_bridge_probe.c", "tests/v4_fs_read_bridge.py",
                "src/compiler/v4/FS_READ_BRIDGE_CONTRACT.md")
 SUPPORT_NAME = "tests/v4_c_integer_runtime.py"
 SUPPORT_SHA = "1fe37e9bf8f33c72193e85cfa87ffef78ed29bc0663ff447acd35a42f6fbd8e2"
-GUARD_NAME = "src/compiler/v4/check_v4.py"
+GUARD_NAME = "src/compiler/v4/tools/check_v4.py"
 INVENTORY_NAMES = ("src/compiler/v4/native-runtime.manifest", "freakc/v4_native_runtime.py")
 RUNTIME_SOURCE_NAMES = tuple(runtime_file(ROOT / "freakc/runtime", name).relative_to(ROOT).as_posix()
                              for name in RUNTIME_FILE_NAMES)

@@ -358,7 +358,7 @@ def sha(path: Path) -> str:
 
 
 def load_build():
-    sys.path.insert(0, str(ROOT / "src/compiler/v4"))
+    sys.path.insert(0, str(ROOT / "src/compiler/v4/tools"))
     import build_v4
     return build_v4
 

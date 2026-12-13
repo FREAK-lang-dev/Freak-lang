@@ -142,7 +142,7 @@ def main() -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     if any(args.output.iterdir()):
         parser.error("--output must be empty so old artifacts cannot satisfy this run")
-    spec = importlib.util.spec_from_file_location("c_integer_oracle_checks", ROOT / "src/compiler/v4/check_v4.py")
+    spec = importlib.util.spec_from_file_location("c_integer_oracle_checks", ROOT / "src/compiler/v4/tools/check_v4.py")
     checks = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checks)
     commands: list[dict[str, object]] = []

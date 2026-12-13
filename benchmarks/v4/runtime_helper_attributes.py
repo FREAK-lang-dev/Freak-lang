@@ -75,7 +75,7 @@ def clang_path_env(clang: str, shim_dir: Path) -> tuple:
 
 
 def build_module(source: Path, out: Path, env: dict) -> str:
-    result = subprocess.run([sys.executable, "-B", str(V4 / "build_v4.py"), str(source), "-o", str(out),
+    result = subprocess.run([sys.executable, "-B", str(V4 / "tools" / "build_v4.py"), str(source), "-o", str(out),
                              "--emit-llvm"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, env=env, check=False)
     if result.returncode != 0:
@@ -84,7 +84,7 @@ def build_module(source: Path, out: Path, env: dict) -> str:
 
 
 def link(clang: str, module: Path, exe: Path) -> None:
-    sys.path.insert(0, str(V4))
+    sys.path.insert(0, str(V4 / "tools"))
     import build_v4  # noqa: E402
     result = subprocess.run(build_v4.native_link_command(clang, module, exe), cwd=ROOT,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

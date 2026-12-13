@@ -276,7 +276,7 @@ into a sequence of crate completions.
 
 Integration-owned files normally stay with the lead: `AGENTS.md`, root
 `README.md`, bible/audit documents, `freakc/auditor.py`,
-`src/compiler/v4/check_v4.py`, and workflow files. If a worker owns one, record
+`src/compiler/v4/tools/check_v4.py`, and workflow files. If a worker owns one, record
 the exception in the lane ledger. Ownership returns to the lead only after the
 worker's committed handoff is accepted.
 
@@ -479,7 +479,7 @@ diagnostic; add editor/invalidation/snapshot coverage when tooling facts change.
 
 ### Crate Ownership
 
-V4 crate order is defined in `src/compiler/v4/check_v4.py`. Core boundaries:
+V4 crate order is defined in `src/compiler/v4/tools/check_v4.py`. Core boundaries:
 
 | Crate | Owns |
 |---|---|
@@ -518,16 +518,16 @@ Choose the smallest check that proves the edit, then broaden at integration.
 
 ```powershell
 # Focused V4 executable smoke
-python -u src/compiler/v4/check_v4.py --smoke "name"
+python -u src/compiler/v4/tools/check_v4.py --smoke "name"
 
 # Deterministic runtime shard
-python -u src/compiler/v4/check_v4.py --smoke-shard 1/6
+python -u src/compiler/v4/tools/check_v4.py --smoke-shard 1/6
 
 # Broad parse/transpile gate
-python -u src/compiler/v4/check_v4.py --fast
+python -u src/compiler/v4/tools/check_v4.py --fast
 
 # Full local V4 runtime gate when justified
-python -u src/compiler/v4/check_v4.py
+python -u src/compiler/v4/tools/check_v4.py
 
 # Baseline language/conformance contract
 python -u -m freakc audit-conformance

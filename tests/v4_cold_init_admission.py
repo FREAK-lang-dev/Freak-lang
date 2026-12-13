@@ -224,7 +224,7 @@ def main() -> int:
     out = args.output_dir or Path(tempfile.mkdtemp(prefix="v4-cold-init-admission-"))
     out.mkdir(parents=True, exist_ok=True)
     sys.path[:0] = [str(root), str(root / "src/compiler/v4")]
-    spec = importlib.util.spec_from_file_location("v4_cold_init_check", root / "src/compiler/v4/check_v4.py")
+    spec = importlib.util.spec_from_file_location("v4_cold_init_check", root / "src/compiler/v4/tools/check_v4.py")
     assert spec is not None and spec.loader is not None
     harness = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = harness

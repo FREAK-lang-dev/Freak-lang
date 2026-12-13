@@ -11,10 +11,10 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("llvm_framing_guard", ROOT / "src/compiler/v4/check_v4.py")
+SPEC = importlib.util.spec_from_file_location("llvm_framing_guard", ROOT / "src/compiler/v4/tools/check_v4.py")
 guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
-BUILD_SPEC = importlib.util.spec_from_file_location("v4_build_framing_guard", ROOT / "src/compiler/v4/build_v4.py")
+BUILD_SPEC = importlib.util.spec_from_file_location("v4_build_framing_guard", ROOT / "src/compiler/v4/tools/build_v4.py")
 build = importlib.util.module_from_spec(BUILD_SPEC)
 with patch.dict(sys.modules, {"check_v4": guard}):
     BUILD_SPEC.loader.exec_module(build)

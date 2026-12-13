@@ -10,10 +10,10 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("panic_cli_checks", ROOT / "src/compiler/v4/check_v4.py")
+SPEC = importlib.util.spec_from_file_location("panic_cli_checks", ROOT / "src/compiler/v4/tools/check_v4.py")
 checks = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(checks)
-SPEC = importlib.util.spec_from_file_location("panic_cli_build", ROOT / "src/compiler/v4/build_v4.py")
+SPEC = importlib.util.spec_from_file_location("panic_cli_build", ROOT / "src/compiler/v4/tools/build_v4.py")
 build = importlib.util.module_from_spec(SPEC)
 with patch.dict(sys.modules, {"check_v4": checks}):
     SPEC.loader.exec_module(build)

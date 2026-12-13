@@ -381,7 +381,7 @@ class WordBoundsOracles(unittest.TestCase):
         # function source. Only the central guard and transpiler are inert.
         checks = ModuleType('word_bounds_inert_checks')
         checks.__dict__.update(TESTS_ROOT=FIXTURE.parent, RUNTIME_ROOT=ROOT / 'freakc/runtime',
-                               RUNTIME_BUILD_ROOT=directory / 'unused', __file__=str(ROOT / 'src/compiler/v4/check_v4.py'),
+                               RUNTIME_BUILD_ROOT=directory / 'unused', __file__=str(ROOT / 'src/compiler/v4/tools/check_v4.py'),
                                read_text=lambda path: path.read_text(encoding='utf-8'), check_flattened_crates=lambda: 'inert crates',
                                transpile_fixture=lambda crates, fixture: ('inert C source', False),
                                transpile=lambda *args: None, Parser=type('InertParser', (), {}),
@@ -391,7 +391,7 @@ class WordBoundsOracles(unittest.TestCase):
                                rel=lambda path: path.name,
                                hash_text=lambda *parts: hashlib.sha256(''.join(parts).encode()).hexdigest(),
                                write_text_if_changed=lambda path, text: path.write_text(text, encoding='utf-8'))
-        tree = ast.parse((ROOT / 'src/compiler/v4/check_v4.py').read_bytes())
+        tree = ast.parse((ROOT / 'src/compiler/v4/tools/check_v4.py').read_bytes())
         original = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'compile_runtime_smoke')
         exec(compile(ast.Module(body=[original], type_ignores=[]), 'inert-original-bootstrap-source', 'exec'), checks.__dict__)
         finder = gate.FrozenProject(directory / 'frozen-source')
@@ -649,10 +649,10 @@ class WordBoundsOracles(unittest.TestCase):
             for name in ('build_v4', 'check_v4', 'freakc', 'freakc.lexer'):
                 foreign = ModuleType(name); foreign.__file__ = '/external/impostor.py'
                 with patch.dict(sys.modules, {name: foreign}), self.assertRaises(gate.GateError): gate.load_build(frozen)
-            (frozen / 'src/compiler/v4').mkdir(parents=True)
+            (frozen / 'src/compiler/v4/tools').mkdir(parents=True)
             (frozen / 'freakc').mkdir()
-            (frozen / 'src/compiler/v4/build_v4.py').write_text('import check_v4 as checks\n')
-            (frozen / 'src/compiler/v4/check_v4.py').write_text('from freakc.lexer import literal\n')
+            (frozen / 'src/compiler/v4/tools/build_v4.py').write_text('import check_v4 as checks\n')
+            (frozen / 'src/compiler/v4/tools/check_v4.py').write_text('from freakc.lexer import literal\n')
             (frozen / 'freakc/__init__.py').write_text('')
             (frozen / 'freakc/lexer.py').write_text('literal = "exact frozen source"\n')
             before = dict(sys.modules); before_meta = list(sys.meta_path)

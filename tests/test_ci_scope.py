@@ -45,7 +45,7 @@ class CiScope(unittest.TestCase):
             "src/compiler/v4/crates/freak_mir/src/lib.fk",
             "src/compiler/v4/tests/mir_smoke.fk",
             "src/compiler/v4/examples/hello.fk",
-            "src/compiler/v4/check_v4.py",
+            "src/compiler/v4/tools/check_v4.py",
             "src/compiler/v4/RELEASE_CHECKLIST.md",
             "tests/v4_safety/cases/move.fk",
             "tests/v4_owned_word_codegen.py",
@@ -66,7 +66,7 @@ class CiScope(unittest.TestCase):
             "src/compiler/v4/tools/preview_protocol.fk",
             "src/compiler/v4/native-runtime.manifest",
             "src/compiler/v4/bootstrap.lock",
-            "src/compiler/v4/v35_seed.py",
+            "src/compiler/v4/tools/v35_seed.py",
             "freakc/runtime/freak_runtime.c",
             "std/json.fk",
             "tools/ci_scope.py",
@@ -77,7 +77,7 @@ class CiScope(unittest.TestCase):
             "src/compiler/v4/../v3/main.fk",
         ]:
             with self.subTest(path=path):
-                self.assertTrue(ci_scope.needs_v3("pull_request", ["src/compiler/v4/check_v4.py", path])[0])
+                self.assertTrue(ci_scope.needs_v3("pull_request", ["src/compiler/v4/tools/check_v4.py", path])[0])
 
     def test_unknown_or_truncated_lists_keep_v3(self) -> None:
         self.assertTrue(ci_scope.needs_v3("pull_request", None)[0])
@@ -144,7 +144,7 @@ class CiScope(unittest.TestCase):
             with self.subTest(script=relative):
                 self.assertFalse(ci_scope.is_v4_only(relative), "ci.yml runs a V4-only file")
         forbidden = re.compile(
-            r"compiler/v4/(crates|tests|examples|check_v4|build_v4|build_lsp|build_doc|self_host)"
+            r"compiler/v4/(crates|tests|examples|(tools/)?(check_v4|build_v4|build_lsp|build_doc|self_host))"
             r"|tests/v4_|benchmarks/v4|v4_scale_bench"
         )
         # freakc/auditor.py reads check_v4.py for audit-conformance, which

@@ -19,7 +19,7 @@ import sys
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / 'tests'), str(ROOT / 'src/compiler/v4')]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests'), str(ROOT / 'src/compiler/v4/tools')]
 from v4_checked_numeric_codegen import (AUDIT_FLAGS, OPTS, SANITIZER_FLAGS, Runner,
     exact_result, normalized, sanitizer_environment, sha, validate_build_flags,
     validate_sanitizer_probe)
@@ -176,7 +176,7 @@ def run_gate(args, report: dict) -> None:
     paths = [checks.crate_path(name) for name in checks.CRATE_ORDER]
     paths += [checks.TESTS_ROOT / name for name in FIXTURES.values()]
     paths += [path for group in runtime_paths.values() for path in group.values()]
-    paths += [Path(__file__), Path(checks.__file__), ROOT / 'src/compiler/v4/build_v4.py',
+    paths += [Path(__file__), Path(checks.__file__), ROOT / 'src/compiler/v4/tools/build_v4.py',
               ROOT / 'src/compiler/v4/native-runtime.manifest',
               ROOT / 'freakc/v4_native_runtime.py', ROOT / 'tests/v4_checked_numeric_codegen.py',
               ROOT / 'tests/v4_scalar_sum_codegen.py', ROOT / 'tests/test_v4_training_if_native.py']

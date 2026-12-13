@@ -2191,7 +2191,7 @@ def audit_conformance(paths: List[Path]) -> int:
              "unterminated interpolation expression"),
         ),
         "V4 gate": (
-            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py",
             ("NATIVE_V35_ADDITIONS_EXPECTED", "NATIVE_V35_ADDITIONS_REJECTED",
              "check_v4_native_v35_additions()"),
         ),
@@ -2281,7 +2281,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ("v4_mir_run_eventually", "v4_mir_lower_eventually_stmt", "'give back' cannot leave an eventually block"),
         ),
         "V4 gate": (
-            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py",
             ("NATIVE_EVENTUALLY_EXPECTED", "NATIVE_EVENTUALLY_REJECTED", "check_v4_native_eventually()"),
         ),
         "V4 example": (repo / "src" / "compiler" / "v4" / "examples" / "eventually_native.fk", ("eventually if failed",)),
@@ -2318,7 +2318,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ("v4_parse_surface_starts_statement", "prefix goes at the start of a call statement"),
         ),
         "V4 gate": (
-            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py",
             ("NATIVE_CALL_PREFIXES_EXPECTED", "NATIVE_CALL_PREFIXES_REJECTED", "check_v4_native_call_prefixes()"),
         ),
     }
@@ -2348,7 +2348,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ("v4_lex_done_closes_block", "v4_lex_done_header_opens"),
         ),
         "V4 gate": (
-            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py",
             ("NATIVE_DONE_BLOCKS_EXPECTED", "NATIVE_DONE_BLOCKS_REJECTED", "check_v4_native_done_blocks()"),
         ),
     }
@@ -2378,7 +2378,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ("v4_mir_lower_isekai_stmt", "v4_mir_isekai_bring_back", "'give back' cannot leave an isekai block"),
         ),
         "V4 gate": (
-            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py",
             ("NATIVE_ISEKAI_EXPECTED", "NATIVE_ISEKAI_REJECTED", "check_v4_native_isekai()"),
         ),
     }
@@ -2408,7 +2408,7 @@ def audit_conformance(paths: List[Path]) -> int:
             ("v4_mir_lower_foreshadow_stmt", "v4_mir_check_payoff_stmt", "which no foreshadow set up"),
         ),
         "V4 gate": (
-            repo / "src" / "compiler" / "v4" / "check_v4.py",
+            repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py",
             ("NATIVE_FORESHADOW_EXPECTED", "NATIVE_FORESHADOW_REJECTED", "check_v4_native_foreshadow()"),
         ),
     }
@@ -2748,7 +2748,7 @@ def audit_conformance(paths: List[Path]) -> int:
     )
     v4_codegen_lib_isn = repo / "src" / "compiler" / "v4" / "crates" / "freak_codegen_llvm" / "src" / "lib.fk"
     v4_isn_smoke = repo / "src" / "compiler" / "v4" / "tests" / "raw_pointer_is_null_smoke.fk"
-    v4_check_harness_isn = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_isn = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     isn_missing: List[str] = []
     if v4_mir_combined_src is not None:
         mir_src = v4_mir_combined_src
@@ -2797,7 +2797,7 @@ def audit_conformance(paths: List[Path]) -> int:
         ("tests/v4_word_lower_codegen.py",
          ('OPTIMIZATIONS = (0, 2, 3)', '-fsanitize=address,undefined',
           'memory_limit_mb=64', 'assert_native_output(native, EXPECTED)')),
-        ("src/compiler/v4/check_v4.py",
+        ("src/compiler/v4/tools/check_v4.py",
          ('word_lower_semantic_smoke.fk', 'word_lower_contract_smoke.fk',
           'word_lower_loan_contract_smoke.fk', 'word_lower_editor_smoke.fk',
           'word_lower_execute_smoke.fk')),
@@ -2832,7 +2832,7 @@ def audit_conformance(paths: List[Path]) -> int:
     v4_deref_write_smoke = repo / "src" / "compiler" / "v4" / "tests" / "raw_pointer_deref_write_smoke.fk"
     v4_raw_methods_smoke = repo / "src" / "compiler" / "v4" / "tests" / "raw_pointer_methods_smoke.fk"
     v4_raw_offset_cast_smoke = repo / "src" / "compiler" / "v4" / "tests" / "raw_pointer_offset_cast_smoke.fk"
-    v4_check_harness_tm = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_tm = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     tm_missing: List[str] = []
     if v4_mir_combined_src is not None:
         mir_src = v4_mir_combined_src
@@ -2956,7 +2956,7 @@ def audit_conformance(paths: List[Path]) -> int:
     v4_ty_lib_sc = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
     v4_editor_lib_sc = repo / "src" / "compiler" / "v4" / "crates" / "freak_editor" / "src" / "lib.fk"
     v4_codegen_lib_sc = repo / "src" / "compiler" / "v4" / "crates" / "freak_codegen_llvm" / "src" / "lib.fk"
-    v4_check_harness_sc = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_sc = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     v4_primitive_smoke = repo / "src" / "compiler" / "v4" / "tests" / "primitive_types_smoke.fk"
     v4_named_call_smoke = repo / "src" / "compiler" / "v4" / "tests" / "mir_named_call_smoke.fk"
     v4_named_call_editor_smoke = repo / "src" / "compiler" / "v4" / "tests" / "named_call_editor_smoke.fk"
@@ -3233,7 +3233,7 @@ def audit_conformance(paths: List[Path]) -> int:
             if needle not in smoke_src:
                 closure_capture_missing.append(f"{smoke_path.name}: {needle}")
 
-    closure_harness = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    closure_harness = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     if closure_harness.exists():
         closure_harness_src = closure_harness.read_text(encoding="utf-8")
         for needle in (
@@ -3287,7 +3287,7 @@ def audit_conformance(paths: List[Path]) -> int:
     v4_ty_lib = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
     v4_codegen_lib = repo / "src" / "compiler" / "v4" / "crates" / "freak_codegen_llvm" / "src" / "lib.fk"
     v4_smoke = repo / "src" / "compiler" / "v4" / "tests" / "extern_callback_export_smoke.fk"
-    v4_check_harness = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     ec_missing: List[str] = []
     if v4_ty_lib.exists():
         ty_src = v4_ty_lib.read_text(encoding="utf-8")
@@ -3336,7 +3336,7 @@ def audit_conformance(paths: List[Path]) -> int:
     v4_unwinder_smoke = repo / "src" / "compiler" / "v4" / "tests" / "extern_unwinder_smoke.fk"
     v4_allow_unwinder_smoke = repo / "src" / "compiler" / "v4" / "tests" / "extern_allow_unwinder_smoke.fk"
     v4_unwinder_call_site_smoke = repo / "src" / "compiler" / "v4" / "tests" / "extern_unwinder_call_site_smoke.fk"
-    v4_check_harness_unw = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_unw = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     unw_missing: List[str] = []
     if v4_ty_lib_unw.exists():
         ty_src = v4_ty_lib_unw.read_text(encoding="utf-8")
@@ -3391,7 +3391,7 @@ def audit_conformance(paths: List[Path]) -> int:
     v4_hir_task_return = repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk"
     v4_ty_task_return = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
     v4_task_return_smoke = repo / "src" / "compiler" / "v4" / "tests" / "task_return_semantic_boundary_smoke.fk"
-    v4_task_return_harness = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_task_return_harness = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     v4_task_return_readme = repo / "src" / "compiler" / "v4" / "docs" / "COMPILER-PIPELINE.md"
     task_return_boundary_missing: List[str] = []
     if v4_hir_task_return.exists():
@@ -3596,7 +3596,7 @@ def audit_conformance(paths: List[Path]) -> int:
     # Shape-field ownership is an architectural promotion, not new syntax.
     shape_missing: List[str] = []
     shape_tests = repo / "src/compiler/v4/tests"
-    shape_harness = repo / "src/compiler/v4/check_v4.py"
+    shape_harness = repo / "src/compiler/v4/tools/check_v4.py"
     shape_missing.extend(_hir_lookup_probe_errors(
         shape_tests / "shape_field_semantic_boundary_smoke.fk", shape_harness,
         tuple("shape-boundary-" + label for label in (
@@ -3759,7 +3759,7 @@ def audit_conformance(paths: List[Path]) -> int:
     v4_named_lifetime_diagnostics_smoke = v4_tests_return / "named_lifetime_diagnostics_smoke.fk"
     v4_named_lifetime_editor_smoke = v4_tests_return / "named_lifetime_editor_smoke.fk"
     v4_named_lifetime_invalidation_smoke = v4_tests_return / "named_lifetime_query_invalidation_smoke.fk"
-    v4_check_harness_return = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_return = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     contract_region_missing: List[str] = []
     contract_region_docs = (
         (
@@ -6989,7 +6989,7 @@ def audit_conformance(paths: List[Path]) -> int:
     # Check 15: V4 training arc growth checks
     growth_missing: List[str] = []
     v4_growth_smoke = repo / "src" / "compiler" / "v4" / "tests" / "mir_loop_desugar_smoke.fk"
-    v4_check_harness_growth = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_growth = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     if v4_mir_build_src is not None:
         mir_src = v4_mir_build_src
         for needle in (
@@ -7052,7 +7052,7 @@ def audit_conformance(paths: List[Path]) -> int:
     alias_nominality_missing: List[str] = []
     v4_ty_lib_alias_nominality = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
     v4_alias_nominality_smoke = repo / "src" / "compiler" / "v4" / "tests" / "alias_nominality_smoke.fk"
-    v4_check_harness_alias_nominality = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_alias_nominality = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     if v4_ty_lib_alias_nominality.exists():
         ty_src = v4_ty_lib_alias_nominality.read_text(encoding="utf-8")
         for needle in (
@@ -7118,7 +7118,7 @@ def audit_conformance(paths: List[Path]) -> int:
     v4_dyn_mir_diagnostics_smoke = repo / "src" / "compiler" / "v4" / "tests" / "mir_dyn_doctrine_diagnostics_smoke.fk"
     v4_dyn_lend_erasure_smoke = repo / "src" / "compiler" / "v4" / "tests" / "dyn_doctrine_lend_erasure_smoke.fk"
     v4_dyn_editor_smoke = repo / "src" / "compiler" / "v4" / "tests" / "dyn_doctrine_editor_smoke.fk"
-    v4_check_harness_dyn = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_dyn = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     if v4_lex_dyn.exists():
         lex_src = v4_lex_dyn.read_text(encoding="utf-8")
         if 'lower == "dyn"' not in lex_src:
@@ -7266,7 +7266,7 @@ def audit_conformance(paths: List[Path]) -> int:
     type_recursion_missing: List[str] = []
     v4_ty_type_recursion = repo / "src" / "compiler" / "v4" / "crates" / "freak_ty" / "src" / "lib.fk"
     v4_type_recursion_smoke = repo / "src" / "compiler" / "v4" / "tests" / "type_recursion_smoke.fk"
-    v4_check_harness_type_recursion = repo / "src" / "compiler" / "v4" / "check_v4.py"
+    v4_check_harness_type_recursion = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
     if v4_ty_type_recursion.exists():
         ty_src = v4_ty_type_recursion.read_text(encoding="utf-8")
         for needle in (

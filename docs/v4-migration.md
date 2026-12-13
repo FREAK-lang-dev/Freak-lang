@@ -17,7 +17,7 @@ and number printing (4).
 |---|---|
 | 0.16.0 release archives (preview bundle) | `freak v4 build /abs/app.fk --output=/abs/app` |
 | CLI route, PR [#418](https://github.com/FREAK-lang-dev/Freak-lang/pull/418) (open) | `freak build app.fk --v4`, also `run` and `check`, with `-o`, `--opt=N`, `--target=TRIPLE`, `--emit-llvm`, `--bootstrap-root` |
-| A source checkout | `python3 src/compiler/v4/build_v4.py app.fk -o app [--bootstrap-root]` |
+| A source checkout | `python3 src/compiler/v4/tools/build_v4.py app.fk -o app [--bootstrap-root]` |
 
 `freak build` without `--v4` still runs V3.5. V3.5 stays the default until the
 parity rows of the checklist pass.
@@ -25,7 +25,7 @@ parity rows of the checklist pass.
 ## How this guide was checked
 
 Every "after" snippet below was built with
-`python3 src/compiler/v4/build_v4.py X.fk -o X` and run on Linux x86_64,
+`python3 src/compiler/v4/tools/build_v4.py X.fk -o X` and run on Linux x86_64,
 Clang 18. Every "before" snippet was built and run with a V3.5 `freak` built
 from the `v0.16.0` tag and, where it differs, with one built from `main`
 (the unreleased 0.16.1). The output shown is what the programs printed.

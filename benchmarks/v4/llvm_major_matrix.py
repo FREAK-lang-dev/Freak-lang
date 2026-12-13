@@ -68,7 +68,7 @@ def main() -> int:
     modules: list[Path] = []
     for source in sorted((V4 / "examples").glob("*.fk")):
         module = work / "ll" / (source.stem + ".ll")
-        result = run([sys.executable, str(V4 / "build_v4.py"), str(source), "-o", str(module), "--emit-llvm"])
+        result = run([sys.executable, str(V4 / "tools" / "build_v4.py"), str(source), "-o", str(module), "--emit-llvm"])
         if result.returncode == 0:
             modules.append(module)
         else:

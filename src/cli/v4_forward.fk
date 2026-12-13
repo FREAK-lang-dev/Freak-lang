@@ -57,7 +57,7 @@ task cli_lsp_forward(arg_start: int) -> int {
     if server == "" { server = cli_v4_tool_in(cli_default_payload_home(), "freak-lsp") }
     if server == "" {
         say "  x freak-lsp NOT FOUND -- this install has no v4/freak-lsp."
-        say "    Release archives from 0.16.1 bundle it. From a checkout: python src/compiler/v4/build_lsp.py"
+        say "    Release archives from 0.16.1 bundle it. From a checkout: python src/compiler/v4/tools/build_lsp.py"
         give back 1
     }
     give back cli_v4_run_tool(server, arg_start, "freak-lsp")
@@ -72,7 +72,7 @@ task cli_doc_forward(arg_start: int) -> int {
     if tool == "" { tool = cli_v4_tool_in(cli_default_payload_home(), "freak-doc") }
     if tool == "" {
         say "  x freak-doc NOT FOUND -- this install has no v4/freak-doc."
-        say "    Newer release archives bundle it. From a checkout: python src/compiler/v4/build_doc.py"
+        say "    Newer release archives bundle it. From a checkout: python src/compiler/v4/tools/build_doc.py"
         give back 1
     }
     pilot command = process::command_new(tool)

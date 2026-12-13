@@ -212,7 +212,7 @@ def sha(path: Path) -> str:
 
 
 def load_checks():
-    path = ROOT / "src/compiler/v4/check_v4.py"
+    path = ROOT / "src/compiler/v4/tools/check_v4.py"
     spec = importlib.util.spec_from_file_location("word_parse_runtime_checks", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -253,7 +253,7 @@ def run_gate(args, directory: Path, report: dict) -> None:
     paths = [runtime / name for name in ("freak_runtime.c", "freak_runtime.h",
                                         "freak_v4_word_runtime.c", "freak_v4_word_runtime.h")]
     paths += [Path(__file__).resolve(), ROOT / "tests/v4_word_parse_runtime_probe.c",
-              ROOT / "tests/test_v4_word_parse_runtime.py", ROOT / "src/compiler/v4/check_v4.py"]
+              ROOT / "tests/test_v4_word_parse_runtime.py", ROOT / "src/compiler/v4/tools/check_v4.py"]
     report["source_hashes"] = {str(path.relative_to(ROOT)): sha(path) for path in paths}
     clang = Path(shutil.which(args.clang) or args.clang).resolve(strict=True)
     report["clang"] = {"requested": args.clang, "resolved": str(clang), "sha256": sha(clang)}

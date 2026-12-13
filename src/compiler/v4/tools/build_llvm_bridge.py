@@ -15,8 +15,8 @@ V4 declares the bridge's entry points directly, with `lend word` parameters
 lowered to (const char*, size_t), so it links freak_llvm_bridge.c without the
 V3.5 word adapter.
 
-    python src/compiler/v4/build_llvm_bridge.py -o build/llvm_bridge_probe
-    python src/compiler/v4/build_llvm_bridge.py --check --v4
+    python src/compiler/v4/tools/build_llvm_bridge.py -o build/llvm_bridge_probe
+    python src/compiler/v4/tools/build_llvm_bridge.py --check --v4
 """
 from __future__ import annotations
 
@@ -438,7 +438,7 @@ def build_v4_probe(clang: str, root: Path, output: Path) -> Path:
     module = output.with_suffix(".ll")
     module.unlink(missing_ok=True)
     emitted = checks.run_with_heartbeat(
-        [sys.executable, str(V4 / "build_v4.py"), str(V4_PROBE), "-o", str(module), "--emit-llvm"],
+        [sys.executable, str(V4 / "tools" / "build_v4.py"), str(V4_PROBE), "-o", str(module), "--emit-llvm"],
         label="V4 LLVM bridge probe module", timeout_seconds=1800, memory_limit_mb=2048,
     )
     if emitted.returncode != 0 or not module.exists():
