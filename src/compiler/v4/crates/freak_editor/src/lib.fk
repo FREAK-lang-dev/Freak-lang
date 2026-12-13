@@ -2648,14 +2648,30 @@ task v4_editor_field_owner_type_at_token(hir_id: int, hir_item: int, ty_id: int,
                     owner_token = v4_editor_prev_real_token(stream_id, j)
                 }
                 if owner_token < 0 or v4_lex_token_type(stream_id, owner_token) != v4_tok_ident { give back "" }
+                -- Keep a qualified path whole (`b::Box { ... }`).
+                pilot owner_name = v4_lex_token_value(stream_id, owner_token)
+                pilot path_start = owner_token
+                pilot qualified = true
+                repeat until not qualified {
+                    qualified = false
+                    pilot separator = v4_editor_prev_real_token(stream_id, path_start - 1)
+                    if separator >= 0 and v4_lex_token_syntax_value(stream_id, separator) == "::" {
+                        pilot segment = v4_editor_prev_real_token(stream_id, separator - 1)
+                        if segment >= 0 and v4_lex_token_type(stream_id, segment) == v4_tok_ident {
+                            owner_name = v4_lex_token_value(stream_id, segment) + "::" + owner_name
+                            path_start = segment
+                            qualified = true
+                        }
+                    }
+                }
                 -- `task f() -> Pilot {` opens a body, not a literal, and
                 -- `shape Box<T> {` names parameters, not arguments.
-                pilot before_owner = v4_editor_prev_real_token(stream_id, owner_token - 1)
+                pilot before_owner = v4_editor_prev_real_token(stream_id, path_start - 1)
                 pilot before_value = ""
                 if before_owner >= 0 { before_value = v4_lex_token_syntax_value(stream_id, before_owner) }
                 if before_value == "->" { give back "" }
-                if before_value == "shape" { give back v4_lex_token_value(stream_id, owner_token) }
-                give back v4_lex_token_value(stream_id, owner_token) + generic_args
+                if before_value == "shape" { give back owner_name }
+                give back owner_name + generic_args
             }
             depth -= 1
         }
