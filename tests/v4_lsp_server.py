@@ -168,6 +168,14 @@ impl Latch {
     task value(self) -> word {
         give back "latched"
     }
+
+    task count(self) -> int {
+        give back self.value
+    }
+
+    task merge(self, other: Gauge) -> int {
+        give back other.max
+    }
 }
 
 task stow<'a>(lend 'a pilot: Pilot) -> int {
@@ -202,6 +210,12 @@ task main() -> int {
     }
     pilot right = b::Box { value: "b" }
     pilot latch = Latch { value: 1 }
+    pilot label_box = |value: int| {
+        pilot left = b::Box { value: "c" }
+        say value
+    }
+    pilot loose = Crate { cargo: 9 }
+    pilot typed: Crate<word> = Crate { cargo: "x" }
     say latch.value()
     give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead() + box.cargo + gauge.max
 }
@@ -467,7 +481,7 @@ def run(server: Path) -> None:
     value = hover_text(".max }", 0)
     check("The dial's top mark." in value and "```freak\nword\n```" in value,
           "a typed closure parameter shadows an outer local for field hover", value)
-    value = hover_text("max\n    }", 0)
+    value = hover_text("gauge.max\n    }", 0)
     check("The upper bound." not in value,
           "a closure-local rebinding hides the parameter's field docs", value)
     value = hover_text("value: \"b\"", 0)
@@ -476,6 +490,19 @@ def run(server: Path) -> None:
     value = hover_text("value()", 0)
     check("ShapeField" not in value and "The latch count." not in value,
           "a method call is not taken for a same-named data field", value)
+    value = hover_text(".value\n    }", 0)
+    check("ShapeField" in value and "The latch count." in value, "a field read through self shows its docs", value)
+    value = hover_text(".max\n    }\n}", 0)
+    check("ShapeField" in value and "The upper bound." in value, "a field read through a method parameter shows its docs", value)
+    value = hover_text("value: \"c\"", 0)
+    check("ShapeField" in value and "The right value." in value,
+          "a literal key wins over a same-named closure parameter", value)
+    value = hover_text("cargo: 9", 0)
+    check("```freak\nint\n```" in value and "What is inside." in value,
+          "an inferred generic literal key shows the inferred type", value)
+    value = hover_text("cargo: \"x\"", 0)
+    check("```freak\nword\n```" in value and "What is inside." in value,
+          "a generic literal typed by its binding shows that type", value)
     value = hover_text(".fire()", 0)
     check("ShapeField" in value and "Fires the hook." in value, "hover on an invoked callable field shows its docs", value)
 
