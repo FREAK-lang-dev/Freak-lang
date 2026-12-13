@@ -37,8 +37,10 @@ nominal type identity, and displays source names in diagnostics. Fixed and
 grounded root pilots and ordinary task/extern declarations share value-name collision checks
 where those declarations are admitted. A lexical local value shadows a callable;
 calling a non-callable value fails before emission. Source references cannot
-gain access through generated private names. Package extern declarations remain
-unsupported. Unloaded export headers validate the supported task/immutable-pilot/shape
+gain access through generated private names. Package extern declarations are
+admitted as typed `extern [C, ...]` members whose `link=`/`load=` libraries
+the package declares in its hangar.toml `[native]` table; they take the
+module prefix like tasks and are never exported. Unloaded export headers validate the supported task/immutable-pilot/shape
 surface and retain unsupported extern names solely for value-name collision
 checks. This closes the unused extern-collision case in
 [issue #151](https://github.com/FREAK-lang-dev/Freak-lang/issues/151), without
