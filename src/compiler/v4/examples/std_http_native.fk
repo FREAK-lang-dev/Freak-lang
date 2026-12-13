@@ -1,7 +1,8 @@
 -- std::http from std/ in a strict file, against the loopback server of
 -- tests/v3_std_library.py (its port is argument 1): the module's root
 -- response pools parse as bootstrap mode, the request line upper-cases its
--- method, and lengths and chunks count bytes.
+-- method, and lengths and chunks count bytes. 80,000 small chunks decode in
+-- linear time (the test's 60 s budget).
 use std::http
 
 task show(label: word, response: int) -> void {
@@ -18,6 +19,8 @@ task main() -> int {
     show("crlf", http_get("127.0.0.1", "/crlfbody", port))
     show("post", http_post("127.0.0.1", "/post", port, "text/plain", "日本"))
     show("options", http_request("options", "127.0.0.1", "/opt", port, "", ""))
+    pilot many = http_get("127.0.0.1", "/chunked-many", port)
+    say "many " + word_from_int(http_resp_status(many)) + " " + word_from_int(http_resp_body(many).byte_length())
     pilot big = http_get("127.0.0.1", "/big", port)
     say "big " + word_from_int(http_resp_body(big).length())
     give back 0

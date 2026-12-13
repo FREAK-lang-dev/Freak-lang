@@ -87,6 +87,10 @@ class LoopbackServer:
                         # Chunk sizes count bytes: V4 words count scalars.
                         conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                                      + b"6\r\n" + "日本".encode() + b"\r\n3\r\n" + " é".encode() + b"\r\n0\r\n\r\n")
+                    elif path == b"/chunked-many":
+                        # 80,000 two-byte chunks: decoding must stay linear.
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                     + (b"2\r\n" + "é".encode() + b"\r\n") * 80000 + b"0\r\n\r\n")
                     elif path == b"/big":
                         conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 300000\r\n\r\n" + b"x" * 300000)
                     elif path == b"/crlfbody":
