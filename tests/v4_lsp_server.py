@@ -496,9 +496,16 @@ def run(server: Path) -> None:
     value = hover_text(".max }", 0)
     check("The dial's top mark." in value and "```freak\nword\n```" in value,
           "a typed closure parameter shadows an outer local for field hover", value)
-    value = hover_text("gauge.max\n    }", 0)
+    value = hover_text("max\n    }\n    pilot right", 0)
     check("The upper bound." not in value,
           "a closure-local rebinding hides the parameter's field docs", value)
+    reply = client.request("textDocument/definition", {"textDocument": docs_doc, "position": position_of(DOCS_SOURCE, "max\n    }\n    pilot right", 0, 1)})
+    targets = reply.get("result") or []
+    if isinstance(targets, dict):
+        targets = [targets]
+    gauge_max_line = DOCS_SOURCE[:DOCS_SOURCE.index("    max: int")].count("\n")
+    check(all(target.get("range", target.get("targetRange", {})).get("start", {}).get("line") != gauge_max_line for target in targets),
+          "a closure-local rebinding keeps definition off the parameter's field", targets)
     value = hover_text("value: \"b\"", 0)
     check("ShapeField" in value and "The right value." in value and "```freak\nword\n```" in value,
           "a key in a qualified shape literal resolves the qualified shape", value)
