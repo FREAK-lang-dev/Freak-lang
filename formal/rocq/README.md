@@ -105,6 +105,14 @@ case fails the run. On generated programs every such case is saved under
 `build/rocq_diff/findings`. Both modes also check `kernel_sound` on the
 spot: an accepted program whose interpreter run goes wrong fails the run.
 
+The loop search re-checks a body once per try, and nested loops repeat
+their own searches inside each try, so the worst-case work grows
+exponentially with loop nesting depth. Real programs need one or two tries
+per loop and nest a few levels deep. The corpus and the fuzzer stay well
+inside that, and kcheck runs under a 60 s timeout. Sharing results across
+tries would mean a stateful checker and a reworked
+`check_program_sound`, which is left for later.
+
 `fk2kernel.py` reaches the cases built from words, ints, bools, shapes
 (as opaque Move values whose construction, Copy field reads and field
 writes become calls), `lend` / `lend mut` arguments, `if`, `while`,
