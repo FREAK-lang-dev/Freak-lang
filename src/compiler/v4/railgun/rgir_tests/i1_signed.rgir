@@ -1,0 +1,24 @@
+; Signed order on i1: 1 is -1 (SLAMFIRE and CONDENSER must agree).
+; expect-stdout: 1 0 1 0
+module "i1"
+declare sysv @printf(ptr, ...) -> i32
+global @fmt: align 1, const = c"%ld %ld %ld %ld\0A\00"
+
+fn sysv @main() -> i32 {
+
+entry:
+  %t = const.i1 1
+  %f = const.i1 0
+  %a = icmp.slt %t, %f
+  %b = icmp.sle %f, %t
+  %c = icmp.sgt %f, %t
+  %d = icmp.sge %t, %f
+  %a1 = zext.i64 %a
+  %b1 = zext.i64 %b
+  %c1 = zext.i64 %c
+  %d1 = zext.i64 %d
+  %p = global_addr @fmt
+  %r = call @printf(%p, %a1, %b1, %c1, %d1)
+  %z = const.i32 0
+  ret %z
+}
