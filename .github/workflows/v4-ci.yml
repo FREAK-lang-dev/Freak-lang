@@ -472,7 +472,7 @@ jobs:
     # host independent, so it stays on the Linux x86-64 job. Windows binds
     # LLVM-C.dll at run time (its release libraries are MSVC objects).
     name: V4 LLVM bridge (${{ matrix.os }})
-    if: github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -532,9 +532,10 @@ jobs:
         if: runner.os == 'Linux'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --sanitize
 
-      # B3: LLD in process is built for ELF so far; Mach-O and COFF follow.
+      # B3: LLD in process links ELF on Linux and Mach-O on macOS; COFF
+      # (Windows binds LLVM-C.dll, which carries no LLD) follows.
       - name: Compare the in-process route with text plus Clang, linked by LLD in process
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld
 
       # B2 measurements per platform (report only: times, peak memory, object
