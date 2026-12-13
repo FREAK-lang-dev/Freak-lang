@@ -2571,6 +2571,9 @@ task v4_editor_field_owner_type_at_token(hir_id: int, hir_item: int, ty_id: int,
         pilot closure_id = v4_hir_closure_at_offset(hir_id, hir_item, root_offset)
         pilot closure_param = v4_editor_closure_param_id_for_name(hir_id, hir_item, closure_id, root_name)
         if closure_param >= 0 {
+            -- A closure-local rebinding lives in scratch MIR; like member
+            -- completion, don't guess which binding the body sees.
+            if v4_completion_closure_param_is_shadowed(stream_id, v4_hir_closure_span(hir_id, hir_item, closure_id), root, root_name) { give back "" }
             owner = v4_editor_closure_param_type(ty_id, hir_id, hir_item, closure_id, closure_param)
         } else {
             if body_id < 0 { give back "" }
