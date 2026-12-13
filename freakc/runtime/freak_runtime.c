@@ -4801,6 +4801,15 @@ void freak_byte_buffer_write_byte(freak_byte_buffer_handle handle, int64_t value
         buffer->status = FREAK_BYTE_BUFFER_INVALID_ARGUMENT;
         return;
     }
+    /* One byte with room left: store it in place. length < capacity, and
+       capacity never passes the size limit, so the limit check in
+       freak_byte_buffer_ensure_append can't fail here. */
+    if (buffer->length < buffer->capacity) {
+        buffer->data[buffer->length] = (uint8_t)value;
+        buffer->length += 1;
+        freak_word_foundation_audit_byte_buffer_copy(1);
+        return;
+    }
     uint8_t byte = (uint8_t)value;
     freak_byte_buffer_append_bytes(buffer, &byte, 1);
 }
