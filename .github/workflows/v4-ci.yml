@@ -184,7 +184,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -420,7 +420,7 @@ jobs:
       - name: Compare the in-process route with text plus Clang, linked by LLD in process
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
