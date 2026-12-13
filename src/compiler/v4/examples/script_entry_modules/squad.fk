@@ -1,0 +1,9 @@
+-- Imported by script_entry_modules/main.fk: a strict module.
+launch shape Wing {
+    leader: word
+    size: int
+}
+
+launch task roll_call(w: Wing) -> word {
+    give back "{w.leader} leads {w.size}"
+}

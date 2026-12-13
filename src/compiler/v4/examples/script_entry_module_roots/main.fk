@@ -1,0 +1,5 @@
+-- Script entry mode keeps bible 17.4 for imported modules: loose.fk's root
+-- statement is refused even though the entry's own root statements run.
+use loose::{answer}
+
+say answer()
