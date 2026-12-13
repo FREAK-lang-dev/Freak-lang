@@ -48,6 +48,12 @@ CONDENSER verifier, and SLAMFIRE lowers it straight to a MUZZLE object
 that links and runs to the result the file names; every file in bad/ is
 refused by the verifier with the code it names.
 
+CONDENSER's hashing: `railgun --blake3` must reproduce the official BLAKE3
+test vectors; in rgir_tests/hash/ every alpha-equivalent variant of a
+function (renamed values and blocks, another block order, an unreachable
+block, an unused slot) must hash like the original and every real change
+must not; RAILGUN's own rgir hashes the same through both RAILGUN builds.
+
 Win64 (RECOIL): on any host, every example's Windows module and RAILGUN's
 own go through RAILGUN's Win64 assembly, which Clang assembles for
 x86_64-w64-windows-gnu, and through MUZZLE's COFF object; the two objects
@@ -80,9 +86,10 @@ import v35_seed  # noqa: E402
 
 # RAILGUN's sources, flattened by build_v4 in this order: the core (LLVM text
 # front, instruction selection, main), MUZZLE (encoder + ELF writer), rgir
-# (arenas, text form, CONDENSER verifier), SLAMFIRE (rgir -> MUZZLE) and the
-# LLVM-text importer (railgun --import).
-RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk"))
+# (arenas, text form, CONDENSER verifier), SLAMFIRE (rgir -> MUZZLE), the
+# LLVM-text importer (railgun --import) and CONDENSER's BLAKE3 hashing.
+RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name
+                        for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk", "condenser.fk"))
 # Programs that pin a RAILGUN fix the examples do not cover; compared like
 # the examples.
 REGRESSIONS = Path(__file__).resolve().parent / "regressions"
@@ -90,6 +97,38 @@ REGRESSIONS = Path(__file__).resolve().parent / "regressions"
 # object links and runs to the "; expect-stdout:" / "; expect-exit:" lines.
 # Every file in bad/ must fail --verify with its "; expect-fail:" code.
 RGIR_TESTS = Path(__file__).resolve().parent / "rgir_tests"
+# CONDENSER hashing (bible doc 02 section 4). Functions in hash/*.rgir are
+# named <group>__<variant>: each variant must hash like <group>__base,
+# except diff_* variants, which must not.
+HASH_TESTS = RGIR_TESTS / "hash"
+# Canonical stream v1 digests, pinned so a change to the stream format (the
+# key of every cache built on it) is deliberate: bump the "rgir-hash v1"
+# tag in condenser.fk and these together.
+HASH_V1_PINS = {"sum__base": "98390ab6c073907eee485756460a865c"}
+# BLAKE3-256 of the official test vector inputs (byte i is i % 251), from
+# BLAKE3's test_vectors.json (first 32 bytes of each "hash"): `railgun
+# --blake3 <len>` must reproduce them. Literal on purpose: a known answer.
+BLAKE3_VECTORS = {
+    0: "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+    1: "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213",
+    63: "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b",
+    64: "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
+    65: "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee",
+    1023: "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11",
+    1024: "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+    1025: "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444",
+    2048: "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a",
+    2049: "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030",
+    3072: "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2",
+    3073: "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3",
+    4096: "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969",
+    4097: "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995",
+    8192: "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63",
+    8193: "bab6c09cb8ce8cf459261398d2e7aef35700bf488116ceb94a36d0f5f1b7bc3b",
+    16384: "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4",
+    31744: "62b6960e1a44bcc1eb1a611a8d6235b6b4b78f32e7abc4fb4c6cdcce94895c47",
+    102400: "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085",
+}
 # Inputs RAILGUN must refuse (exit status 1, a RAILGUN-FAIL line) instead
 # of writing assembly: a module it cannot read, one cut off inside a
 # function body, and a renamed symbol that would alias another.
@@ -203,8 +242,13 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     shot = run([str(rgir_built), "--rgir", str(work / "railgun-rgir.rgir"), "-o", str(again)], "SLAMFIRE (built through rgir)")
     if shot.returncode != 0 or again.read_bytes() != rgir_obj.read_bytes():
         raise RuntimeError("RAILGUN built through rgir writes a different SLAMFIRE object for its own module")
+    own = hashes(railgun, work / "railgun-rgir.rgir", "RAILGUN's own rgir")
+    functions = sum(1 for line in rgir_text.splitlines() if line.startswith("fn "))
+    if len(own) != functions or hashes(rgir_built, work / "railgun-rgir.rgir", "RAILGUN's own rgir (built through rgir)") != own:
+        raise RuntimeError("RAILGUN built through rgir hashes its own functions differently (or some went unhashed)")
     print(f"railgun-gate rgir self-build: RAILGUN imported ({rgir_text.count(chr(10))} lines of rgir), verified and "
-          "compiled by SLAMFIRE writes the same assembly, rgir and object as the V4-built RAILGUN")
+          "compiled by SLAMFIRE writes the same assembly, rgir, object and function hashes "
+          f"({functions} functions) as the V4-built RAILGUN")
     return self_built
 
 
@@ -507,6 +551,48 @@ def expectation(text: str, key: str) -> str | None:
     return None
 
 
+def hashes(railgun: Path, program: Path, what: str) -> dict[str, str]:
+    ran = run([str(railgun), "--rgir", str(program), "--hash"], f"rgir hash {what}")
+    if ran.returncode != 0:
+        raise RuntimeError(f"CONDENSER could not hash {what}: {ran.stdout[-500:]}")
+    digests: dict[str, str] = {}
+    for line in ran.stdout.splitlines():
+        name, digest = line.split(" ")
+        if len(digest) != 32 or name in digests:
+            raise RuntimeError(f"CONDENSER printed a bad hash line for {what}: {line!r}")
+        digests[name] = digest
+    return digests
+
+
+def check_hash(railgun: Path) -> None:
+    lengths = [str(n) for n in BLAKE3_VECTORS]
+    ran = run([str(railgun), "--blake3", *lengths], "BLAKE3 test vectors")
+    got = dict(line.split(" ") for line in ran.stdout.splitlines()) if ran.returncode == 0 else {}
+    wrong = [n for n in lengths if got.get(n) != BLAKE3_VECTORS[int(n)]]
+    if wrong:
+        raise RuntimeError(f"BLAKE3 disagrees with the official test vectors at lengths {', '.join(wrong)}:\n{ran.stdout[-1000:]}")
+    pairs = 0
+    for program in sorted(HASH_TESTS.glob("*.rgir")):
+        digests = hashes(railgun, program, program.name)
+        for name, digest in digests.items():
+            group, variant = name.split("__", 1)
+            base = digests.get(group + "__base")
+            if base is None:
+                raise RuntimeError(f"{program.name}: {name} has no {group}__base to compare with")
+            if variant == "base":
+                continue
+            pairs += 1
+            if variant.startswith("diff_") and digest == base:
+                raise RuntimeError(f"{program.name}: {name} hashes like {group}__base but computes something else")
+            if not variant.startswith("diff_") and digest != base:
+                raise RuntimeError(f"{program.name}: {name} is alpha-equivalent to {group}__base but hashes differently")
+        for name, pinned in HASH_V1_PINS.items():
+            if name in digests and digests[name] != pinned:
+                raise RuntimeError(f"{program.name}: {name} hashes to {digests[name]}, pinned {pinned} (stream format changed?)")
+    print(f"railgun-gate hash: BLAKE3 matches {len(lengths)} official test vectors; "
+          f"{pairs} canonical-hash variants agree or differ as written")
+
+
 def check_rgir(clang: str, railgun: Path) -> None:
     if ON_WIN64:
         print("railgun-gate rgir: not run (SLAMFIRE lowers System V only so far)")
@@ -663,6 +749,7 @@ def main() -> int:
         railgun = self_build(clang, build_railgun(clang), runtime)
         check_refusals(railgun)
         check_rgir(clang, railgun)
+        check_hash(railgun)
         v35_build(clang, railgun)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)

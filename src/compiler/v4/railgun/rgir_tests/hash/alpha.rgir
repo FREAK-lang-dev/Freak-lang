@@ -1,0 +1,299 @@
+; CONDENSER canonical hashing (bible doc 02 section 4).
+; Functions are named <group>__<variant>. railgun_gate.py checks that
+; every variant of a group hashes like <group>__base, except variants
+; named diff_*, which must hash differently from it.
+module "hash_alpha"
+
+declare sysv @other(i64) -> i64
+declare sysv @twin(i64) -> i64
+declare sysv @wide(i64, i64) -> i64
+
+fn sysv @sum__base(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %c0 = const.i64 0
+  %c1 = const.i64 1
+  br loop(%c0, %c0)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.sle %i, %n
+  cond_br %cond, body(%i, %acc), exit(%acc)
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %acc2, %i2
+  %next_i = add %i2, %c1
+  br loop(%next_i, %next_acc)
+
+exit(%res: i64):
+  ret %res
+}
+
+; Every value and block renamed.
+fn sysv @sum__renamed(i64 %limit) -> i64 {
+
+start(%limit: i64):
+  %zero = const.i64 0
+  %one = const.i64 1
+  br head(%zero, %zero)
+
+head(%k: i64, %total: i64):
+  %again = icmp.sle %k, %limit
+  cond_br %again, step(%k, %total), done(%total)
+
+step(%k2: i64, %total2: i64):
+  %t3 = add %total2, %k2
+  %k3 = add %k2, %one
+  br head(%k3, %t3)
+
+done(%out: i64):
+  ret %out
+}
+
+; Blocks written in another order: hashing walks RPO, not the text.
+fn sysv @sum__reordered(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %c0 = const.i64 0
+  %c1 = const.i64 1
+  br loop(%c0, %c0)
+
+exit(%res: i64):
+  ret %res
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %acc2, %i2
+  %next_i = add %i2, %c1
+  br loop(%next_i, %next_acc)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.sle %i, %n
+  cond_br %cond, body(%i, %acc), exit(%acc)
+}
+
+; An unreachable block and an unused stack slot change nothing.
+fn sysv @sum__dead(i64 %n) -> i64 {
+  slot %unused: size 32, align 8
+
+entry(%n: i64):
+  %c0 = const.i64 0
+  %c1 = const.i64 1
+  br loop(%c0, %c0)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.sle %i, %n
+  cond_br %cond, body(%i, %acc), exit(%acc)
+
+orphan:
+  %junk = const.i64 99
+  ret %junk
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %acc2, %i2
+  %next_i = add %i2, %c1
+  br loop(%next_i, %next_acc)
+
+exit(%res: i64):
+  ret %res
+}
+
+fn sysv @sum__diff_const(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %c0 = const.i64 0
+  %c1 = const.i64 2
+  br loop(%c0, %c0)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.sle %i, %n
+  cond_br %cond, body(%i, %acc), exit(%acc)
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %acc2, %i2
+  %next_i = add %i2, %c1
+  br loop(%next_i, %next_acc)
+
+exit(%res: i64):
+  ret %res
+}
+
+fn sysv @sum__diff_cmp(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %c0 = const.i64 0
+  %c1 = const.i64 1
+  br loop(%c0, %c0)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.slt %i, %n
+  cond_br %cond, body(%i, %acc), exit(%acc)
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %acc2, %i2
+  %next_i = add %i2, %c1
+  br loop(%next_i, %next_acc)
+
+exit(%res: i64):
+  ret %res
+}
+
+; Operands swapped: add %i2, %acc2 instead of add %acc2, %i2.
+fn sysv @sum__diff_operands(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %c0 = const.i64 0
+  %c1 = const.i64 1
+  br loop(%c0, %c0)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.sle %i, %n
+  cond_br %cond, body(%i, %acc), exit(%acc)
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %i2, %acc2
+  %next_i = add %i2, %c1
+  br loop(%next_i, %next_acc)
+
+exit(%res: i64):
+  ret %res
+}
+
+; Edge arguments swapped.
+fn sysv @sum__diff_edge_args(i64 %n) -> i64 {
+
+entry(%n: i64):
+  %c0 = const.i64 0
+  %c1 = const.i64 1
+  br loop(%c0, %c0)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.sle %i, %n
+  cond_br %cond, body(%i, %acc), exit(%acc)
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %acc2, %i2
+  %next_i = add %i2, %c1
+  br loop(%next_acc, %next_i)
+
+exit(%res: i64):
+  ret %res
+}
+
+fn sysv @sum__diff_sig(i32 %n) -> i64 {
+
+entry(%n: i32):
+  %c0 = const.i64 0
+  %c1 = const.i64 1
+  %nw = sext.i64 %n
+  br loop(%c0, %c0)
+
+loop(%i: i64, %acc: i64):
+  %cond = icmp.sle %i, %nw
+  cond_br %cond, body(%i, %acc), exit(%acc)
+
+body(%i2: i64, %acc2: i64):
+  %next_acc = add %acc2, %i2
+  %next_i = add %i2, %c1
+  br loop(%next_i, %next_acc)
+
+exit(%res: i64):
+  ret %res
+}
+
+; Calls hash the callee's name and signature.
+fn sysv @call__base(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %r = call @other(%x)
+  ret %r
+}
+
+fn sysv @call__renamed(i64 %arg) -> i64 {
+
+top(%arg: i64):
+  %result = call @other(%arg)
+  ret %result
+}
+
+fn sysv @call__diff_callee(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %r = call @twin(%x)
+  ret %r
+}
+
+fn sysv @call__diff_args(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %r = call @wide(%x, %x)
+  ret %r
+}
+
+; Stack slots are numbered on first reference, not by declaration.
+fn sysv @slots__base(i64 %v) -> i64 {
+  slot %a: size 8, align 8
+  slot %b: size 16, align 8
+
+entry(%v: i64):
+  %pa = stack_addr %a
+  %pb = stack_addr %b
+  store %v, %pa
+  store %v, %pb
+  %r = load.i64 %pa
+  ret %r
+}
+
+fn sysv @slots__swapped_decls(i64 %v) -> i64 {
+  slot %b: size 16, align 8
+  slot %a: size 8, align 8
+
+entry(%v: i64):
+  %pa = stack_addr %a
+  %pb = stack_addr %b
+  store %v, %pa
+  store %v, %pb
+  %r = load.i64 %pa
+  ret %r
+}
+
+fn sysv @slots__diff_size(i64 %v) -> i64 {
+  slot %a: size 8, align 8
+  slot %b: size 24, align 8
+
+entry(%v: i64):
+  %pa = stack_addr %a
+  %pb = stack_addr %b
+  store %v, %pa
+  store %v, %pb
+  %r = load.i64 %pa
+  ret %r
+}
+
+fn sysv @slots__diff_align(i64 %v) -> i64 {
+  slot %a: size 8, align 8
+  slot %b: size 16, align 8
+
+entry(%v: i64):
+  %pa = stack_addr %a
+  %pb = stack_addr %b
+  store %v, %pa, align 4
+  store %v, %pb
+  %r = load.i64 %pa
+  ret %r
+}
+
+; Float constants hash their raw bits: -0.0 is not +0.0.
+fn sysv @zero__base(f64 %x) -> f64 {
+
+entry(%x: f64):
+  %z = const.f64 0x0000000000000000
+  %r = fadd %x, %z
+  ret %r
+}
+
+fn sysv @zero__diff_negative(f64 %x) -> f64 {
+
+entry(%x: f64):
+  %z = const.f64 0x8000000000000000
+  %r = fadd %x, %z
+  ret %r
+}
