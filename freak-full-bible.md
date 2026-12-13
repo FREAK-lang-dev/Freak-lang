@@ -3447,7 +3447,10 @@ only on TrueRoute from result { }
 > calls or pointer helpers behind `trust me`, check narrowing, or support
 > variadics, callbacks, `@layout(C)` shapes or other calling conventions —
 > those remain V4. The legacy bare `extern task f(x: int) -> int` form
-> (all-i64, runtime bridge) still works. Tests: `tests/v3_ffi.py`.
+> (all-i64, runtime bridge) still works. Hangar dependencies may declare
+> typed extern blocks too when their hangar.toml `[native]` table names each
+> `link=`/`load=` library (`sqlite3 = "link"`); see `docs/native-ffi.md`.
+> Tests: `tests/v3_ffi.py`.
 > V4 accepts the bare form with the same meaning: a FREAK runtime bridge
 > whose parameters are `int` or `ByteBuffer` by value and whose result is
 > `int`, `ByteBuffer` or `void`, all passed as 64-bit integers with the C

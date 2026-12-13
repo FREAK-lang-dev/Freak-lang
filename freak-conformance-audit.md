@@ -59,7 +59,10 @@ Fixed root value/callable collisions and calls through lexical non-callable
 values are rejected by both CLI binding and the direct V3 checker. Generated
 private names do not provide source-level access to package declarations.
 Supported unloaded task/fixed/shape export headers remain narrower than full
-validation of unused unsupported declarations; package externs are unsupported.
+validation of unused unsupported declarations. Package externs are admitted
+as typed `extern [C, ...]` members whose libraries are declared in the
+package's hangar.toml `[native]` table (`tests/v3_ffi.py`); they are not
+exportable.
 Original names retain builtin type/namespace/callable reservations before
 flattening. The public CLI supports forward shape constructors through header
 registration; the legacy direct parser's order limitation remains separately
