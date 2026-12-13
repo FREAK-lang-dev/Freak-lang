@@ -13992,7 +13992,12 @@ EXECUTABLE_SMOKES = [
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from freakc.__main__ import transpile  # noqa: E402
+from freakc.__main__ import (  # noqa: E402
+    IncrementalBase,
+    prepare_incremental_base,
+    transpile,
+    transpile_extension,
+)
 from freakc.parser import Parser  # noqa: E402
 from freakc.lexer import Lexer, LexerError, TokenType  # noqa: E402
 from freakc.type_checker import TypeChecker  # noqa: E402
@@ -14283,9 +14288,7 @@ def architecture_lane_violations(ty_source: str, codegen_source: str) -> list[st
     for name, text in chunks.items():
         if name in TY_SOURCE_IDENTITY_SHIM:
             continue
-        leaked = sorted(
-            helper for helper in shim_helpers if re.search(rf"\b{re.escape(helper)}\b", text)
-        )
+        leaked = sorted(set(_FREAK_IDENT_RE.findall(text)) & shim_helpers)
         if leaked:
             violations.append(
                 f"boundary violation: freak_ty.{name or '<top level>'} bypasses the source identity shim: "
@@ -14489,11 +14492,11 @@ def check_crate_boundaries() -> None:
         re.findall(r"(?m)^task\s+([A-Za-z0-9_]+)\s*\(", mir_build_text)
     )
     mir_authority_text = read_text(crate_path("freak_mir"))
-    for builder_task in sorted(builder_tasks):
-        if re.search(rf"\b{re.escape(builder_task)}\b", mir_authority_text):
-            violations.append(
-                f"boundary violation: freak_mir authority references builder task {builder_task}"
-            )
+    mir_authority_idents = set(_FREAK_IDENT_RE.findall(mir_authority_text))
+    for builder_task in sorted(builder_tasks & mir_authority_idents):
+        violations.append(
+            f"boundary violation: freak_mir authority references builder task {builder_task}"
+        )
     mir_build_bodies: dict[str, str] = {}
     for builder_task in sorted(builder_tasks):
         body = freak_task_body(mir_build_text, builder_task)
@@ -14502,7 +14505,7 @@ def check_crate_boundaries() -> None:
                 f"boundary violation: could not parse freak_mir_build task body {builder_task}"
             )
             continue
-        mir_build_bodies[builder_task] = re.sub(r"(?m)--.*$", "", body)
+        mir_build_bodies[builder_task] = _LINE_COMMENT_STRIP_RE.sub("", body) if "--" in body else body
 
     # These are the production post-build consumers. The editor's transitional
     # source-view dependency is documented separately and intentionally allowed.
@@ -14518,11 +14521,9 @@ def check_crate_boundaries() -> None:
                     f"boundary violation: could not parse {consumer} task body {consumer_task}"
                 )
                 continue
-            body_without_comments = re.sub(r"(?m)--.*$", "", body)
+            body_without_comments = _LINE_COMMENT_STRIP_RE.sub("", body) if "--" in body else body
             builder_calls = sorted(
-                task_name
-                for task_name in builder_tasks
-                if re.search(rf"\b{re.escape(task_name)}\s*\(", body_without_comments)
+                set(_FREAK_CALL_RE.findall(body_without_comments)) & builder_tasks
             )
             if builder_calls:
                 violations.append(
@@ -14568,6 +14569,28 @@ def check_crate_boundaries() -> None:
     print(f"boundary rules: {', '.join(boundary_crates)}")
 
 
+_FREAK_IDENT_RE = re.compile(r"\b[A-Za-z0-9_]+\b")
+_FREAK_CALL_RE = re.compile(r"\b([A-Za-z0-9_]+)\s*\(")
+_LINE_COMMENT_STRIP_RE = re.compile(r"(?m)--.*$")
+_TASK_NAME_RE = re.compile(r"(?m)^task\s+([A-Za-z0-9_]+)\s*\(")
+_TASK_BOUNDARY_RE = re.compile(r"(?m)^task[ \t]+(?:([A-Za-z0-9_]+)[ \t]*\()?")
+_DONE_LINE_RE = re.compile(r"(?m)^done[ \t]*$")
+# Single-pass lexer regex matching double-quoted strings (including escapes and
+# unterminated strings at EOF), FREAK char literals (exact match to
+# freak_char_literal_length), or -- line comments.
+_MASK_LINE_COMMENTS_RE = re.compile(
+    r'"(?:\\[\s\S]|[^"\\])*(?:"|$)'
+    r"|'(?:\\[nrt0'\"\\]|[^\\\n])'"
+    r"|--[^\r\n]*"
+)
+_BRACE_SCAN_RE = re.compile(
+    r'"(?:\\[\s\S]|[^"\\])*(?:"|$)'
+    r"|'(?:\\[nrt0'\"\\]|[^\\\n])'"
+    r"|--[^\r\n]*"
+    r"|[{}]"
+)
+
+
 def freak_char_literal_length(source: str, index: int, limit: int) -> int:
     if index + 2 >= limit or source[index] != "'":
         return 0
@@ -14583,46 +14606,22 @@ def freak_char_literal_length(source: str, index: int, limit: int) -> int:
 
 def freak_matching_brace(source: str, open_index: int, limit: int) -> int | None:
     depth = 0
-    literal_quote: str | None = None
-    escaped = False
-    in_comment = False
-    index = open_index
-    while index < limit:
-        char = source[index]
-        if in_comment:
-            if char == "\n":
-                in_comment = False
-            index += 1
-            continue
-        if literal_quote is not None:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == literal_quote:
-                literal_quote = None
-            index += 1
-            continue
-        if char == '"':
-            literal_quote = char
-            index += 1
-            continue
-        char_literal_length = freak_char_literal_length(source, index, limit)
-        if char_literal_length > 0:
-            index += char_literal_length
-            continue
-        if char == "-" and index + 1 < limit and source[index + 1] == "-":
-            in_comment = True
-            index += 2
-            continue
-        if char == "{":
+    for match in _BRACE_SCAN_RE.finditer(source, open_index, limit):
+        token = match.group(0)
+        if token == "{":
             depth += 1
-        elif char == "}":
+        elif token == "}":
             depth -= 1
             if depth == 0:
-                return index
-        index += 1
+                return match.start()
     return None
+
+
+def _mask_comment_match(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if token.startswith("--"):
+        return " " * len(token)
+    return token
 
 
 @lru_cache(maxsize=1)
@@ -14630,82 +14629,71 @@ def freak_mask_line_comments(source: str) -> str:
     """Mask comments without changing offsets or quoted literal contents."""
     # Boundary checks inspect hundreds of tasks per crate. Retain only the
     # active immutable source/mask pair, never one copy per task or revision.
-    chars = list(source)
-    index = 0
-    while index < len(source):
-        if source[index] == '"':
-            index += 1
-            while index < len(source):
-                if source[index] == "\\":
-                    index += 2
-                elif source[index] == '"':
-                    index += 1
-                    break
-                else:
-                    index += 1
-            continue
-        char_length = freak_char_literal_length(source, index, len(source))
-        if char_length:
-            index += char_length
-            continue
-        if source.startswith("--", index):
-            while index < len(source) and source[index] not in "\r\n":
-                chars[index] = " "
-                index += 1
-            continue
-        index += 1
-    return "".join(chars)
+    return _MASK_LINE_COMMENTS_RE.sub(_mask_comment_match, source)
 
 
-def freak_task_body(source: str, task_name: str) -> str | None:
-    source = freak_mask_line_comments(source)
-    match = re.search(rf"(?m)^task[ \t]+{re.escape(task_name)}[ \t]*\(", source)
-    if match is None:
+@lru_cache(maxsize=4)
+def _freak_task_header_index(masked: str) -> dict[str, tuple[int, int]]:
+    """Map each top-level task name to (header_start, next_task_start) in one pass."""
+    headers = list(_TASK_BOUNDARY_RE.finditer(masked))
+    index: dict[str, tuple[int, int]] = {}
+    total = len(masked)
+    for pos, header in enumerate(headers):
+        name = header.group(1)
+        if name is not None and name not in index:
+            end = headers[pos + 1].start() if pos + 1 < len(headers) else total
+            index[name] = (header.start(), end)
+    return index
+
+
+def _freak_task_body_from_masked(masked: str, task_name: str) -> str | None:
+    span = _freak_task_header_index(masked).get(task_name)
+    if span is None:
         return None
+    start, limit = span
 
-    next_task = re.search(r"(?m)^task[ \t]+", source[match.end() :])
-    if next_task is not None:
-        source = source[: match.end() + next_task.start()]
-
-    signature_end = source.find("\n", match.start())
+    signature_end = masked.find("\n", start, limit)
     if signature_end < 0:
-        signature_end = len(source)
-    signature = source[match.start() : signature_end]
+        signature_end = limit
+    signature = masked[start:signature_end]
 
     arrow_index = signature.find("=>")
     brace_index = signature.find("{")
     if arrow_index >= 0 and (brace_index < 0 or arrow_index < brace_index):
         return signature[arrow_index + 2 :]
     if brace_index >= 0:
-        open_index = match.start() + brace_index
-        close_index = freak_matching_brace(source, open_index, len(source))
+        open_index = start + brace_index
+        close_index = freak_matching_brace(masked, open_index, limit)
         if close_index is None:
             return None
-        return source[open_index + 1 : close_index]
+        return masked[open_index + 1 : close_index]
 
     marker_index = signature_end + 1
-    while marker_index < len(source) and source[marker_index] in " \t\r\n":
+    while marker_index < limit and masked[marker_index] in " \t\r\n":
         marker_index += 1
-    if source.startswith("=>", marker_index):
-        arrow_end = source.find("\n", marker_index)
+    if masked.startswith("=>", marker_index):
+        arrow_end = masked.find("\n", marker_index, limit)
         if arrow_end < 0:
-            arrow_end = len(source)
-        return source[marker_index + 2 : arrow_end]
-    if marker_index < len(source) and source[marker_index] == "{":
-        close_index = freak_matching_brace(source, marker_index, len(source))
+            arrow_end = limit
+        return masked[marker_index + 2 : arrow_end]
+    if marker_index < limit and masked[marker_index] == "{":
+        close_index = freak_matching_brace(masked, marker_index, limit)
         if close_index is None:
             return None
-        return source[marker_index + 1 : close_index]
+        return masked[marker_index + 1 : close_index]
 
-    done_match = re.search(r"(?m)^done[ \t]*$", source[signature_end + 1 :])
+    done_match = _DONE_LINE_RE.search(masked, signature_end + 1, limit)
     if done_match is not None:
-        body_start = signature_end + 1
-        return source[body_start : body_start + done_match.start()]
+        return masked[signature_end + 1 : done_match.start()]
     return None
 
 
+def freak_task_body(source: str, task_name: str) -> str | None:
+    return _freak_task_body_from_masked(freak_mask_line_comments(source), task_name)
+
+
 def freak_tasks_containing(source: str, needle: str) -> set[str]:
-    task_names = set(re.findall(r"(?m)^task\s+([A-Za-z0-9_]+)\s*\(", source))
+    task_names = set(_TASK_NAME_RE.findall(source))
     return {
         task_name
         for task_name in task_names
@@ -14714,15 +14702,11 @@ def freak_tasks_containing(source: str, needle: str) -> set[str]:
 
 
 def freak_task_names(source: str) -> set[str]:
-    return set(re.findall(r"(?m)^task\s+([A-Za-z0-9_]+)\s*\(", source))
+    return set(_TASK_NAME_RE.findall(source))
 
 
 def freak_task_calls(task_names: set[str], body: str) -> set[str]:
-    return {
-        task_name
-        for task_name in task_names
-        if re.search(rf"\b{re.escape(task_name)}\s*\(", body) is not None
-    }
+    return set(_FREAK_CALL_RE.findall(body)) & task_names
 
 
 def freak_task_call_closure(
@@ -15431,13 +15415,14 @@ def shape_field_boundary_violations(hir_source: str, ty_source: str) -> list[str
     }
     sources = {}
     for source in (hir_source, ty_source):
-        for name in freak_task_names(freak_mask_line_comments(source)):
-            sources[name] = source
+        masked = freak_mask_line_comments(source)
+        for name in freak_task_names(masked):
+            sources[name] = masked
     edges: dict[str, set[str]] = {}
 
     def calls(name: str) -> set[str]:
         if name not in edges:
-            body = freak_task_body(sources.get(name, ""), name)
+            body = _freak_task_body_from_masked(sources.get(name, ""), name)
             if body is None:
                 violations.append(f"shape field storage task missing: {name}")
                 edges[name] = set()
@@ -15509,10 +15494,11 @@ def const_boundary_violations(hir_source: str, ty_source: str) -> list[str]:
         "v4_ty_const_declared_type_span_for_sig": "v4_hir_const_type_span",
         "v4_ty_const_name_span": "v4_hir_const_name_span",
     }
-    sources = {
-        name: source for source in (hir_source, ty_source)
-        for name in freak_task_names(freak_mask_line_comments(source))
-    }
+    sources = {}
+    for source in (hir_source, ty_source):
+        masked = freak_mask_line_comments(source)
+        for name in freak_task_names(masked):
+            sources[name] = masked
     violations: set[str] = set()
     edges: dict[str, set[str]] = {}
 
@@ -15535,7 +15521,7 @@ def const_boundary_violations(hir_source: str, ty_source: str) -> list[str]:
             if name not in sources and name != root:
                 continue
             if name not in edges:
-                body = freak_task_body(sources.get(name, ""), name)
+                body = _freak_task_body_from_masked(sources.get(name, ""), name)
                 edges[name] = set()
                 if body is None:
                     violations.add(f"Const storage task missing: {name}")
@@ -15592,10 +15578,11 @@ def route_boundary_violations(hir_source: str, ty_source: str, editor_source: st
         "v4_editor_route_case_name_span": "v4_ty_route_case_name_span",
         "v4_editor_route_field_name_span": "v4_ty_route_case_field_name_span",
     })
-    sources = {
-        name: source for source in (hir_source, ty_source, editor_source)
-        for name in freak_task_names(freak_mask_line_comments(source))
-    }
+    sources = {}
+    for source in (hir_source, ty_source, editor_source):
+        masked = freak_mask_line_comments(source)
+        for name in freak_task_names(masked):
+            sources[name] = masked
     violations: set[str] = set()
     edges: dict[str, set[str]] = {}
     terminals = {
@@ -15606,7 +15593,7 @@ def route_boundary_violations(hir_source: str, ty_source: str, editor_source: st
     def calls(name: str) -> set[str]:
         if name not in edges:
             edges[name] = set()
-            body = freak_task_body(sources.get(name, ""), name)
+            body = _freak_task_body_from_masked(sources.get(name, ""), name)
             if body is None:
                 violations.add(f"route storage task missing: {name}")
             else:
@@ -15718,10 +15705,11 @@ def extern_return_boundary_violations(hir_source: str, ty_source: str) -> list[s
     display/signature dispatchers. Required calls and branches use lexer tokens,
     so comments and string literals cannot satisfy the architecture contract.
     """
-    sources = {
-        name: source for source in (hir_source, ty_source)
-        for name in freak_task_names(freak_mask_line_comments(source))
-    }
+    sources = {}
+    for source in (hir_source, ty_source):
+        masked = freak_mask_line_comments(source)
+        for name in freak_task_names(masked):
+            sources[name] = masked
     violations: set[str] = set()
     token_cache: dict[str, list] = {}
     edges: dict[str, set[str]] = {}
@@ -15730,7 +15718,7 @@ def extern_return_boundary_violations(hir_source: str, ty_source: str) -> list[s
     def tokens_for(name: str) -> list:
         """Cache active body tokens and report missing or unlexable tasks."""
         if name not in token_cache:
-            body = freak_task_body(sources.get(name, ""), name)
+            body = _freak_task_body_from_masked(sources.get(name, ""), name)
             token_cache[name] = []
             if body is None:
                 violations.add(f"extern return task missing: {name}")
@@ -16646,6 +16634,46 @@ def fixture_transpile_jobs(count: int) -> int:
 
 
 def check_fixture_transpile(base_source: str, fixtures: list[Path]) -> None:
+    if not fixtures:
+        return
+    base_ctx = prepare_incremental_base(base_source, V4_ROOT / "v4_crates_base.fk")
+    if base_ctx is not None:
+        base_c_bytes = len(base_ctx.emit_result.impl_c)
+        print(f"fixture transpile: {len(fixtures)} fixtures (incremental base)")
+        for index, fixture in enumerate(fixtures):
+            label = rel(fixture)
+            ext_result = transpile_extension(
+                base_ctx,
+                read_text(fixture),
+                fixture.with_suffix(".flat.fk"),
+                "v4_crates_base.h",
+            )
+            if ext_result is None:
+                c_source, uses_ui = transpile_fixture(base_source, fixture)
+                c_bytes = len(c_source)
+                del c_source
+            else:
+                ext_c, diagnostics, uses_ui = ext_result
+                if diagnostics:
+                    print(f"transpile failed: {label}")
+                    for diag in diagnostics[:40]:
+                        print(diag)
+                    if len(diagnostics) > 40:
+                        print(f"... {len(diagnostics) - 40} more diagnostics")
+                    raise SystemExit(1)
+                if ext_c is None:
+                    print(f"transpile failed: {label}")
+                    print("transpile returned no C source")
+                    raise SystemExit(1)
+                c_bytes = base_c_bytes + len(ext_c)
+                del ext_c
+            print(f"fixture transpile: {label} c_bytes={c_bytes} uses_ui={uses_ui}")
+            if (index + 1) % 32 == 0:
+                check_runner_retained_memory()
+        del base_ctx
+        check_runner_retained_memory()
+        return
+
     jobs = fixture_transpile_jobs(len(fixtures))
     if jobs <= 1:
         for fixture in fixtures:
@@ -23591,10 +23619,51 @@ def smoke_execution_cases(smokes: list[dict[str, object]]):
             yield expanded
 
 
+def _compile_cached_object(
+    clang: str,
+    source_path: Path,
+    obj_path: Path,
+    stamp_path: Path,
+    cache_key: str,
+    include_args: list[str],
+    extra_cflags: tuple[str, ...],
+    label: str,
+) -> Path:
+    if obj_path.exists() and stamp_path.exists() and read_text(stamp_path).strip() == cache_key:
+        return obj_path
+    cmd = [
+        clang,
+        "-c",
+        str(source_path),
+        "-o",
+        str(obj_path),
+        *include_args,
+        "-w",
+        "-O0",
+        *extra_cflags,
+    ]
+    compiled = run_with_heartbeat(cmd, label=label, memory_limit_mb=1024)
+    if compiled.returncode != 0:
+        print(f"{label} failed")
+        print(compiled.stdout)
+        print(compiled.stderr)
+        raise SystemExit(1)
+    stamp_path.write_text(cache_key, encoding="utf-8")
+    return obj_path
+
+
+def _fast_linker_args() -> list[str]:
+    if sys.platform.startswith("linux") and shutil.which("ld.lld"):
+        return ["-fuse-ld=lld"]
+    return []
+
+
 def check_executable_smokes(
     base_source: str,
     smokes: list[dict[str, object]],
 ) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
     clang = shutil.which("clang")
     if clang is None:
         print("runtime smoke failed: clang not found")
@@ -23612,43 +23681,221 @@ def check_executable_smokes(
     check_native_snapshot_lines(clang)
     check_v3_llvm_substring_pipeline(clang, include_arg)
 
+    expanded_smokes = list(smoke_execution_cases(smokes))
+    unique_fixtures: list[Path] = []
+    seen_fixtures: set[Path] = set()
+    for smoke in expanded_smokes:
+        fixture = TESTS_ROOT / str(smoke["fixture"])
+        if fixture not in seen_fixtures:
+            seen_fixtures.add(fixture)
+            unique_fixtures.append(fixture)
+
+    # Incremental base-object path: compile the 22 V4 crates and freak_runtime.c
+    # once into cached object files, then compile only each fixture's small
+    # extension C file in parallel and link against the precompiled objects.
+    base_ctx = prepare_incremental_base(base_source, V4_ROOT / "v4_crates_base.fk")
+    compiled_binaries: dict[Path, tuple[Path, bool, int, bool]] = {}
+    if base_ctx is not None:
+        obj_ext = ".obj" if sys.platform.startswith("win") else ".o"
+        exe_ext = ".exe" if sys.platform.startswith("win") else ""
+        base_h_name = "v4_crates_base.h"
+        base_h_path = RUNTIME_BUILD_ROOT / base_h_name
+        base_c_path = RUNTIME_BUILD_ROOT / "v4_crates_base.c"
+        base_obj_path = RUNTIME_BUILD_ROOT / f"v4_crates_base{obj_ext}"
+        base_stamp_path = RUNTIME_BUILD_ROOT / "v4_crates_base.obj.sha256"
+        header_c = base_ctx.emit_result.header_c
+        impl_c = base_ctx.emit_result.impl_c
+        base_c_bytes = len(impl_c)
+        write_text_if_changed(base_h_path, header_c)
+        write_text_if_changed(base_c_path, impl_c)
+
+        runtime_h_source = read_text(RUNTIME_ROOT / "freak_runtime.h")
+        platform_cache = runtime_platform_cache_parts(include_arg)
+        platform_link_args = runtime_platform_link_args()
+        linker_args = _fast_linker_args()
+
+        base_obj_key = hash_text("v4-crates-base-obj-v1", clang, runtime_h_source, impl_c, *platform_cache)
+        need_limit = any(f.name in C_ARRAY_HANDLE_RESOURCE_FIXTURES for f in unique_fixtures)
+        need_default = any(f.name not in C_ARRAY_HANDLE_RESOURCE_FIXTURES for f in unique_fixtures)
+
+        rt_default_obj = RUNTIME_BUILD_ROOT / f"freak_runtime_v4_smoke.default{obj_ext}"
+        rt_default_stamp = RUNTIME_BUILD_ROOT / "freak_runtime_v4_smoke.default.obj.sha256"
+        rt_default_key = hash_text("v4-runtime-obj-v1", clang, runtime_h_source, runtime_source, *platform_cache)
+
+        rt_limit_obj = RUNTIME_BUILD_ROOT / f"freak_runtime_v4_smoke.limit1024{obj_ext}"
+        rt_limit_stamp = RUNTIME_BUILD_ROOT / "freak_runtime_v4_smoke.limit1024.obj.sha256"
+        limit_flags = (f"-DFREAK_ARRAY_LIVE_LIMIT={C_ARRAY_HANDLE_RESOURCE_LIMIT}",)
+        rt_limit_key = hash_text("v4-runtime-obj-v1", clang, runtime_h_source, runtime_source, *limit_flags, *platform_cache)
+
+        precompile_jobs = [
+            (base_c_path, base_obj_path, base_stamp_path, base_obj_key, [include_arg], (), "precompile V4 crates base object"),
+        ]
+        if need_default:
+            precompile_jobs.append(
+                (runtime_smoke_c, rt_default_obj, rt_default_stamp, rt_default_key, [include_arg], (), "precompile V4 runtime object"),
+            )
+        if need_limit:
+            precompile_jobs.append(
+                (runtime_smoke_c, rt_limit_obj, rt_limit_stamp, rt_limit_key, [include_arg], limit_flags, "precompile V4 runtime object (handle-limit)"),
+            )
+        with ThreadPoolExecutor(max_workers=min(len(precompile_jobs), os.cpu_count() or 1, 4)) as pool:
+            list(pool.map(lambda job: _compile_cached_object(clang, *job), precompile_jobs))
+
+        ext_tasks: list[tuple[Path, str, bool]] = []
+        fallback_fixtures: list[Path] = []
+        for fixture in unique_fixtures:
+            label = rel(fixture)
+            ext_result = transpile_extension(
+                base_ctx,
+                read_text(fixture),
+                fixture.with_suffix(".flat.fk"),
+                base_h_name,
+            )
+            if ext_result is None:
+                fallback_fixtures.append(fixture)
+                continue
+            ext_c, diagnostics, uses_ui = ext_result
+            if diagnostics:
+                print(f"transpile failed: {label}")
+                for diag in diagnostics[:40]:
+                    print(diag)
+                if len(diagnostics) > 40:
+                    print(f"... {len(diagnostics) - 40} more diagnostics")
+                raise SystemExit(1)
+            if ext_c is None:
+                print(f"transpile failed: {label}")
+                print("transpile returned no C source")
+                raise SystemExit(1)
+            if uses_ui:
+                print(f"runtime smoke failed: {label} unexpectedly requires UI")
+                raise SystemExit(1)
+            ext_tasks.append((fixture, ext_c, uses_ui))
+
+        del base_ctx
+
+        def _compile_ext_fixture(item: tuple[Path, str, bool]) -> tuple[Path, Path, bool, int, bool]:
+            fixture, ext_c, uses_ui = item
+            label = rel(fixture)
+            is_limited = fixture.name in C_ARRAY_HANDLE_RESOURCE_FIXTURES
+            rt_obj = rt_limit_obj if is_limited else rt_default_obj
+            rt_key = rt_limit_key if is_limited else rt_default_key
+            c_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}.ext.c"
+            exe_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}{exe_ext}"
+            stamp_path = RUNTIME_BUILD_ROOT / f"{fixture.stem}.ext.compile.sha256"
+            compile_key = hash_text(
+                "v4-runtime-smoke-ext-v1",
+                clang,
+                base_obj_key,
+                rt_key,
+                header_c,
+                ext_c,
+                *linker_args,
+                *platform_link_args,
+            )
+            write_text_if_changed(c_path, ext_c)
+            if exe_path.exists() and stamp_path.exists() and read_text(stamp_path).strip() == compile_key:
+                return fixture, exe_path, False, base_c_bytes + len(ext_c), uses_ui
+            cmd = [
+                clang,
+                "-o",
+                str(exe_path),
+                str(c_path),
+                str(base_obj_path),
+                str(rt_obj),
+                include_arg,
+                f"-I{RUNTIME_BUILD_ROOT}",
+                "-w",
+                "-O0",
+                *linker_args,
+                *platform_link_args,
+            ]
+            compiled = run_with_heartbeat(
+                cmd,
+                label=f"runtime compile: {label}",
+                memory_limit_mb=1024,
+            )
+            if compiled.returncode != 0:
+                print(f"runtime compile failed: {label}")
+                print(compiled.stdout)
+                print(compiled.stderr)
+                raise SystemExit(1)
+            stamp_path.write_text(compile_key, encoding="utf-8")
+            return fixture, exe_path, True, base_c_bytes + len(ext_c), uses_ui
+
+        if ext_tasks:
+            compile_workers = max(1, min(os.cpu_count() or 1, 4, len(ext_tasks)))
+            with ThreadPoolExecutor(max_workers=compile_workers) as pool:
+                for fixture, exe_path, was_compiled, c_bytes, uses_ui in pool.map(_compile_ext_fixture, ext_tasks):
+                    compiled_binaries[fixture] = (exe_path, was_compiled, c_bytes, uses_ui)
+
+        for fixture in fallback_fixtures:
+            c_source, uses_ui = transpile_fixture(base_source, fixture)
+            if uses_ui:
+                print(f"runtime smoke failed: {rel(fixture)} unexpectedly requires UI")
+                raise SystemExit(1)
+            extra_cflags: tuple[str, ...] = (
+                (f"-DFREAK_ARRAY_LIVE_LIMIT={C_ARRAY_HANDLE_RESOURCE_LIMIT}",)
+                if fixture.name in C_ARRAY_HANDLE_RESOURCE_FIXTURES
+                else ()
+            )
+            exe_path, was_compiled = compile_runtime_smoke(
+                clang,
+                include_arg,
+                runtime_smoke_c,
+                runtime_source,
+                fixture,
+                c_source,
+                extra_cflags,
+            )
+            compiled_binaries[fixture] = (exe_path, was_compiled, len(c_source), uses_ui)
+            del c_source
+
     # Expanded runtime cases of one smoke share its fixture, and the
     # transpile is a pure function of (crates, fixture). Reuse the previous
     # fixture's C instead of re-transpiling ~5 MB of C once per argv case.
     previous_fixture: Path | None = None
     previous_transpile: tuple[str, bool] | None = None
-    for smoke in smoke_execution_cases(smokes):
+    seen_logged_fixtures: set[Path] = set()
+    for smoke in expanded_smokes:
         fixture = TESTS_ROOT / str(smoke["fixture"])
         label = rel(fixture)
-        if fixture == previous_fixture and previous_transpile is not None:
-            c_source, uses_ui = previous_transpile
-            transpile_mode = "reused"
+        if fixture in compiled_binaries:
+            exe_path, compiled, c_bytes, uses_ui = compiled_binaries[fixture]
+            transpile_mode = "reused" if fixture in seen_logged_fixtures else "incremental"
+            seen_logged_fixtures.add(fixture)
+            print(f"fixture transpile: {label} c_bytes={c_bytes} uses_ui={uses_ui} transpile={transpile_mode}")
+            print(f"runtime smoke start: {smoke['name']} fixture={label}")
+            c_source = ""
         else:
-            previous_transpile = None
-            c_source, uses_ui = transpile_fixture(base_source, fixture)
-            previous_fixture = fixture
-            previous_transpile = (c_source, uses_ui)
-            transpile_mode = "fresh"
-        print(f"fixture transpile: {label} c_bytes={len(c_source)} uses_ui={uses_ui} transpile={transpile_mode}")
-        if uses_ui:
-            print(f"runtime smoke failed: {label} unexpectedly requires UI")
-            raise SystemExit(1)
+            if fixture == previous_fixture and previous_transpile is not None:
+                c_source, uses_ui = previous_transpile
+                transpile_mode = "reused"
+            else:
+                previous_transpile = None
+                c_source, uses_ui = transpile_fixture(base_source, fixture)
+                previous_fixture = fixture
+                previous_transpile = (c_source, uses_ui)
+                transpile_mode = "fresh"
+            print(f"fixture transpile: {label} c_bytes={len(c_source)} uses_ui={uses_ui} transpile={transpile_mode}")
+            if uses_ui:
+                print(f"runtime smoke failed: {label} unexpectedly requires UI")
+                raise SystemExit(1)
 
-        print(f"runtime smoke start: {smoke['name']} fixture={label}")
-        extra_cflags: tuple[str, ...] = ()
-        if fixture.name in C_ARRAY_HANDLE_RESOURCE_FIXTURES:
-            extra_cflags = (
-                f"-DFREAK_ARRAY_LIVE_LIMIT={C_ARRAY_HANDLE_RESOURCE_LIMIT}",
+            print(f"runtime smoke start: {smoke['name']} fixture={label}")
+            extra_cflags = ()
+            if fixture.name in C_ARRAY_HANDLE_RESOURCE_FIXTURES:
+                extra_cflags = (
+                    f"-DFREAK_ARRAY_LIVE_LIMIT={C_ARRAY_HANDLE_RESOURCE_LIMIT}",
+                )
+            exe_path, compiled = compile_runtime_smoke(
+                clang,
+                include_arg,
+                runtime_smoke_c,
+                runtime_source,
+                fixture,
+                c_source,
+                extra_cflags,
             )
-        exe_path, compiled = compile_runtime_smoke(
-            clang,
-            include_arg,
-            runtime_smoke_c,
-            runtime_source,
-            fixture,
-            c_source,
-            extra_cflags,
-        )
         timeout_seconds = int(smoke.get("timeout", 60))
         default_memory_limit_mb = 128 if "snapshot" in fixture.stem else 512
         command = [str(exe_path)]

@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -1301,7 +1302,8 @@ _MANIFEST_GUARD_READ_ONLY_SELF_CHECKS = (
 )
 
 
-def _manifest_guard_self_check() -> List[str]:
+@lru_cache(maxsize=1)
+def _manifest_guard_self_check() -> Tuple[str, ...]:
     failures: List[str] = []
     for case_name, source, required_fragment in _MANIFEST_GUARD_SELF_CHECKS:
         module = ast.parse(source, filename=f"manifest-guard:{case_name}")
@@ -1324,23 +1326,19 @@ def _manifest_guard_self_check() -> List[str]:
                 "auditor manifest guard self-check rejected read-only case "
                 f"{case_name}: {visitor.errors!r}"
             )
-    return failures
+    return tuple(failures)
 
 
-def _literal_executable_smokes(
-    path: Path,
-) -> Tuple[Dict[str, _LiteralExecutableSmoke], List[str]]:
-    """Read EXECUTABLE_SMOKES without importing or executing the harness."""
+@lru_cache(maxsize=4)
+def _parse_literal_executable_smokes(
+    source: str,
+    filename: str,
+) -> Tuple[Tuple[Tuple[str, _LiteralExecutableSmoke], ...], Tuple[str, ...]]:
     try:
-        source = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        return {}, [f"check_v4.py could not be read: {exc}"]
-
-    try:
-        module = ast.parse(source, filename=str(path))
+        module = ast.parse(source, filename=filename)
     except SyntaxError as exc:
         location = f"line {exc.lineno}" if exc.lineno is not None else "unknown line"
-        return {}, [f"check_v4.py AST parse failed at {location}: {exc.msg}"]
+        return (), (f"check_v4.py AST parse failed at {location}: {exc.msg}",)
 
     manifests: List[Tuple[int, ast.expr]] = []
     for body_index, node in enumerate(module.body):
@@ -1359,23 +1357,23 @@ def _literal_executable_smokes(
             manifests.append((body_index, node.value))
 
     if not manifests:
-        return {}, ["check_v4.py: literal EXECUTABLE_SMOKES assignment missing"]
+        return (), ("check_v4.py: literal EXECUTABLE_SMOKES assignment missing",)
     if len(manifests) != 1:
-        return {}, [
-            f"check_v4.py: EXECUTABLE_SMOKES assigned {len(manifests)} times; expected once"
-        ]
+        return (), (
+            f"check_v4.py: EXECUTABLE_SMOKES assigned {len(manifests)} times; expected once",
+        )
 
     try:
         manifest_index, manifest_expression = manifests[0]
         manifest = ast.literal_eval(manifest_expression)
     except (SyntaxError, TypeError, ValueError) as exc:
-        return {}, [
+        return (), (
             "check_v4.py: EXECUTABLE_SMOKES must be a literal manifest "
-            f"({type(exc).__name__}: {exc})"
-        ]
+            f"({type(exc).__name__}: {exc})",
+        )
 
     if not isinstance(manifest, list):
-        return {}, ["check_v4.py: EXECUTABLE_SMOKES must be a literal list"]
+        return (), ("check_v4.py: EXECUTABLE_SMOKES must be a literal list",)
 
     mutation_visitor = _TopLevelManifestMutationVisitor()
     for body_index, node in enumerate(module.body):
@@ -1469,7 +1467,19 @@ def _literal_executable_smokes(
             expect_unique=expect_unique,
         )
 
-    return smokes, errors
+    return tuple(smokes.items()), tuple(errors)
+
+
+def _literal_executable_smokes(
+    path: Path,
+) -> Tuple[Dict[str, _LiteralExecutableSmoke], List[str]]:
+    """Read EXECUTABLE_SMOKES without importing or executing the harness."""
+    try:
+        source = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return {}, [f"check_v4.py could not be read: {exc}"]
+    smoke_items, errors = _parse_literal_executable_smokes(source, str(path))
+    return dict(smoke_items), list(errors)
 
 
 def _explicit_strict_smoke_errors(

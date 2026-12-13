@@ -325,6 +325,15 @@ class Diagnostic:
 # ===================================================================
 
 
+@dataclass(frozen=True)
+class BaseTypeCheckState:
+    """Immutable snapshot of top-level symbols after checking a clean base program."""
+
+    symbols: Dict[str, Symbol]
+    functions: Dict[str, FuncSignature]
+    shapes: Dict[str, ShapeDecl]
+
+
 class TypeChecker:
     """
     Walk the AST and collect type errors/warnings.
@@ -371,6 +380,44 @@ class TypeChecker:
                     self._register_shape(stmt.target)
 
         # Second pass: check all statements
+        for stmt in program.statements:
+            self._check_statement(stmt)
+
+        return self.diagnostics
+
+    def snapshot_base_state(self) -> BaseTypeCheckState:
+        """Capture top-level symbol tables after checking a clean base program."""
+        return BaseTypeCheckState(
+            symbols=dict(self.scope.symbols),
+            functions=dict(self.functions),
+            shapes=dict(self.shapes),
+        )
+
+    def check_extension(
+        self, base: BaseTypeCheckState, program: Program
+    ) -> List[Diagnostic]:
+        """Type-check an extension program on top of an already-checked base snapshot."""
+        self.scope = Scope()
+        self.scope.symbols = dict(base.symbols)
+        self.functions = dict(base.functions)
+        self.shapes = dict(base.shapes)
+        self.diagnostics = []
+        self._current_return_type = None
+
+        for stmt in program.statements:
+            if isinstance(stmt, TaskDecl):
+                self._register_task(stmt)
+            elif isinstance(stmt, ShapeDecl):
+                self._register_shape(stmt)
+            elif isinstance(stmt, ImplBlock):
+                for m in stmt.methods:
+                    self._register_method(stmt.target_type, m)
+            elif isinstance(stmt, Annotation) and stmt.target:
+                if isinstance(stmt.target, TaskDecl):
+                    self._register_task(stmt.target)
+                elif isinstance(stmt.target, ShapeDecl):
+                    self._register_shape(stmt.target)
+
         for stmt in program.statements:
             self._check_statement(stmt)
 
