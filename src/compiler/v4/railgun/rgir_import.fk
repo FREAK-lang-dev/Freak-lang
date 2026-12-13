@@ -1066,6 +1066,7 @@ pilot ii_h_name = ""
 pilot ii_h_ret = 0
 pilot ii_h_rzx: bool = false
 pilot ii_h_local: bool = false
+pilot ii_h_inline: bool = false
 pilot ii_h_var: bool = false
 pilot ii_h_ptys = 0
 pilot ii_h_pzx = 0
@@ -1115,6 +1116,14 @@ task ii_header(text: word) -> void {
         }
     }
     rg_expect(k_rparen)
+    -- Function attributes written inline (V4 writes `alwaysinline` there;
+    -- attribute groups `#N` are not read).
+    ii_h_inline = false
+    pilot at = rg_pos
+    repeat until at >= rg_tk_count {
+        if rg_wget(rg_tk_text, at) == "alwaysinline" { ii_h_inline = true }
+        at += 1
+    }
 }
 
 -- The rgir result type of the signature in ii_h_*.
@@ -1362,6 +1371,7 @@ task ii_function(start: int) -> int {
     -- The function: header, slots, blocks.
     pilot local = ""
     if ii_h_local { local = "local " }
+    if ii_h_inline { local = local + "inline " }
     array_push(ii_out, "")
     array_push(ii_out, "fn " + local + "sysv " + ri_sym_text(ii_sym(ii_h_name)) + "(" + head_params + ") -> " + ii_h_ret_text() + " {")
     pilot s = 0
