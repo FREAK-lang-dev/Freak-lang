@@ -1,8 +1,9 @@
 # Kernel FREAK in Rocq
 
 Machine-checked proofs that FREAK's ownership and borrow rules (bible §4)
-do what they promise. This is slice 1 of the plan in the
-[scoping doc](https://claude.ai/artifact/LEgi7vLGmHeXtNoW7M3rVA).
+do what they promise, and a proven checker that runs beside V4's borrow
+checker (Meiya) to find where the two disagree. Slices 1 and 2 of the plan
+in the [scoping doc](https://claude.ai/artifact/LEgi7vLGmHeXtNoW7M3rVA).
 
 **Headline result:** `kernel_sound` (in `theories/Soundness.v`). If every
 task of a program passes the rules, running the program never goes wrong,
@@ -39,7 +40,7 @@ Kernel FREAK is the part of V4 that ownership is about:
 | `pilot x = e`, `fixed pilot x = e` | `SLet Mut`, `SLet Fixed` |
 | `x = e` | `SAssign` |
 | `if` / `else`, `while` | `SIf`, `SWhile` |
-| `task f(a: T, lend b: T, lend mut c: T) -> T { ...; give back e }` | `task` with `ByVal` / `Lend` / `LendMut` params, body, return expression |
+| `task f(a: T, lend b: T, lend mut c: T) -> T { ...; give back e }` | `task` with `ByVal` / `Lend` / `LendMut` params, body, return expression; a by-value parameter is owned and writable, like a plain `pilot` |
 | `f(x, lend y, lend mut z)` | `ECall` with `AVal`, `ALend`, `ALendMut` |
 | `w.length` | `ELen` (reads a word without moving it) |
 
@@ -58,7 +59,7 @@ returned loans and lifetimes are slice 3.
 | §4.2 "Can have ONLY ONE mutable borrow at a time" | `lent_ok`: a `lend mut` name appears once among a call's lends | `frame_unique` at task entry |
 | §4.2 "Cannot move while borrowed" | `lent_ok`: every lent name is still live after all arguments | task entry needs each lent slot to hold a value |
 | `if` arms join | `TS_If` keeps a binding live only if both arms leave it live | |
-| Loops | `TS_While`: the body leaves live what was live, the condition moves nothing | |
+| Loops | `TS_While`: from a loop invariant (the context with some bindings given up as moved), the body leaves live what the invariant has live and the condition moves nothing; `check_stmt` finds the invariant | |
 
 ## Files
 
@@ -70,12 +71,65 @@ returned loans and lifetimes are slice 3.
 | `theories/Soundness.v` | the runtime invariant (`wf_frame`, `preserve`) and `kernel_sound` |
 | `theories/Checker.v` | `check_program`, a runnable checker, and `check_program_sound` (it accepts only programs the rules accept) |
 | `theories/Examples.v` | 16 programs mirroring cases in `tests/v4_safety` (by name): the 5 accepted ones check and run, the 11 rejected ones are refused and go `Wrong` when run |
+| `extract/Extract.v`, `extract/kcheck.ml` | `check_program` and `run` extracted to OCaml, and `kcheck`, a command-line driver around them |
+| `diff/fk2kernel.py` | translates FREAK source in the kernel's reach into kcheck's input |
+| `diff/gen_programs.py` | random FREAK programs inside that reach |
+| `diff/diff_meiya.py` | runs kcheck and Meiya on the same programs and sorts the verdicts |
+| `diff/expected_diffs.list` | known, explained differences on the corpus (empty today) |
+
+## The proven checker beside Meiya
+
+`make -C formal/rocq kcheck` extracts `Checker.check_program`, the checker
+`check_program_sound` covers, to OCaml and links `extract/kcheck`. It
+needs `ocamlfind` and `ocamlopt` (Ubuntu: `ocaml-nox ocaml-findlib`). The
+only code outside the proof is the extraction mapping (Coq strings and `Z`
+to OCaml `string` and `int`) and kcheck's s-expression reader.
+
+`diff/diff_meiya.py` runs it and the V4 compiler (lex through borrowck) on
+the same programs:
+
+```sh
+make -C formal/rocq kcheck
+python -u formal/rocq/diff/diff_meiya.py --kcheck formal/rocq/extract/kcheck              # tests/v4_safety
+python -u formal/rocq/diff/diff_meiya.py --kcheck formal/rocq/extract/kcheck --fuzz 5000  # generated programs
+python -B -m unittest discover -s formal/rocq/diff -p "test_*.py"                           # translator tests
+```
+
+Each program lands in one bucket: `agree`; `kernel-only` (the proven rules
+reject, Meiya accepts: a Meiya soundness hole or a kernel rule stricter
+than V4); `meiya-borrowck` (Meiya's borrow checker rejects, the proven
+rules accept: Meiya stricter than needed, or a translation gap); or
+`meiya-other` (Meiya rejects before borrowck, for rules the kernel does
+not model). On the corpus, an unlisted `kernel-only` or `meiya-borrowck`
+case fails the run. On generated programs every such case is saved under
+`build/rocq_diff/findings`. Both modes also check `kernel_sound` on the
+spot: an accepted program whose interpreter run goes wrong fails the run.
+
+`fk2kernel.py` reaches the cases built from words, ints, bools, shapes
+(as opaque Move values whose construction, Copy field reads and field
+writes become calls), `lend` / `lend mut` arguments, `if`, `while`,
+`repeat`, `say`, `.length()`, `.clone()` and word `+`. Its docstring lists
+the mapping and what it refuses.
+
+Results (2026-12-13, Meiya at `c00d64a`): 42 of 546 safety cases are in
+reach and all 39 ownership verdicts agree; 3 are `meiya-other` (an infinite
+shape, a reserved shape name, a keyword as a binding name). 25,000
+generated programs agree as well (2,784 accepted by both, 22,216 rejected
+by both). Building the diff found two real differences, both in the kernel,
+not in Meiya, and the kernel now follows V4 on both, with the proofs redone:
+
+- V4 lets a task reassign a by-value parameter (`r = "x"` for `r: word`);
+  the kernel treated parameters as `fixed`.
+- V4 accepts a loop whose body leaves a word moved when nothing reads it
+  before it is reassigned; the kernel required every pass to leave
+  everything live. `TS_While` now types the loop from an invariant.
 
 ## Next slices
 
-1. A proven reference checker extracted to OCaml and run beside Meiya on
-   `tests/v4_safety` (the checker itself is already here).
-2. Lend locals, returned loans and lifetimes (§4.3).
-3. Shapes, routes, `maybe` / `result`, partial moves, `when` exhaustiveness.
-4. Drops: every owned value dropped exactly once.
-5. MIR semantics and verified MIR passes.
+1. Lend locals, returned loans and lifetimes (§4.3).
+2. Shapes, routes, `maybe` / `result`, partial moves, `when` exhaustiveness.
+3. Drops: every owned value dropped exactly once.
+4. MIR semantics and verified MIR passes.
+
+Each slice widens what `fk2kernel.py` reaches, so the diff covers more of
+the corpus as the kernel grows.
