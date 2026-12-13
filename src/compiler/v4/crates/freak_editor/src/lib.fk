@@ -2603,14 +2603,14 @@ task v4_editor_field_owner_type_at_token(ty_id: int, mir_id: int, body_id: int, 
                     pilot j = owner_token - 1
                     generic_args = ">"
                     -- Two words in a row keep their space (`lend mut Ship`).
-                    pilot right_is_word = false
+                    pilot right_is_word: bool = false
                     repeat until j < 0 or angle == 0 {
                         pilot angle_value = v4_lex_token_syntax_value(stream_id, j)
                         if angle_value == ">" { angle += 1 }
                         if angle_value == "<" { angle -= 1 }
                         pilot arg_type = v4_lex_token_type(stream_id, j)
                         if arg_type != v4_tok_trivia {
-                            pilot is_word = arg_type == v4_tok_ident or arg_type == v4_tok_keyword
+                            pilot is_word: bool = arg_type == v4_tok_ident or arg_type == v4_tok_keyword
                             if angle_value == "," {
                                 generic_args = ", " + generic_args
                             } else if is_word and right_is_word {
