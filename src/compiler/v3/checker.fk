@@ -1988,9 +1988,36 @@ task tc_expr_is_plain_scalar(id: word) -> bool {
         give back tc_expr_is_plain_scalar(l) and tc_expr_is_plain_scalar(r)
     }
     if kind == EXPR_INDEX { give back tc_index_is_plain(array_get(ast_expr_lefts, i), array_get(ast_expr_rights, i)) }
+    if kind == EXPR_METHOD { give back tc_method_is_plain_scalar(i) }
     give back false
 }
 
+-- A built-in method that only reads runtime state and returns an int:
+-- the int bit methods (wrapping_add, shr_logical, ...) on a plain receiver,
+-- and ByteBuffer reads on a ByteBuffer binding. With plain arguments none
+-- of them runs user code, rebinds a binding or releases a list.
+task tc_method_is_plain_scalar(i: int) -> bool {
+    pilot name: word = array_get(ast_expr_vals, i)
+    pilot receiver: word = array_get(ast_expr_lefts, i)
+    pilot args: word = array_get(ast_expr_rights, i)
+    pilot r = word_to_int(receiver)
+    if r < 0 { give back false }
+    pilot rt = tc_expr_type(r)
+    pilot allowed = false
+    if rt == "int" and tc_int_bit_method(name) { allowed = tc_expr_is_plain_scalar(receiver) }
+    if rt == "ByteBuffer" and array_get(ast_expr_kinds, r) == EXPR_IDENT {
+        if name == "read_byte" or name == "read_int" or name == "read_int_be" or name == "byte_at" { allowed = true }
+        if name == "length" or name == "status" or name == "position" or name == "remaining" or name == "capacity" { allowed = true }
+    }
+    if not allowed { give back false }
+    pilot n = tc_arg_count(args)
+    pilot k = 0
+    repeat until k >= n {
+        if not tc_expr_is_plain_scalar(word_from_int(tc_arg_at(args, k))) { give back false }
+        k += 1
+    }
+    give back true
+}
 
 -- `receiver.push(value)` where the receiver is a list binding and the value
 -- is plain (tc_expr_is_plain_scalar): evaluating the value runs no user
