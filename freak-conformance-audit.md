@@ -67,7 +67,15 @@ verified alongside public C/LLVM construction and field access.
 The established V3 non-fixed root pilot/task contextual lookup remains a legacy
 compatibility boundary, without a new namespace or bootstrap-flag exception.
 The normative V4 value namespace and mutable-root prohibition in bible §17.4
-remain unchanged; full V4 namespace/root-constant conformance stays partial.
+remain unchanged for user files; full V4 namespace/root-constant conformance
+stays partial. The one V4 exception is the standard library itself (bible
+§1.14/§17.4, maintainer decision 2026-12-12): std modules keep the V3.5 root
+scope (root `pilot mut` pools and root statements, run once in module
+initialization before `main`) even under a strict entry, decided per module
+(`v4_parse_token_in_std_module`). A strict user root `pilot` is still refused next to
+them (`tier4_std_user_root_pilot_strict` in `check_v4_native_std`); the std
+examples `std_json_native.fk` and `std_http_native.fk` build strict entries
+over those modules (`check_v4_native_std`, `check_v4_native_std_http`).
 Six filesystem/process/JSON/HTTP ticket getters now return independently owned
 words that survive ticket release, reuse and table growth. Generic literal
 cloning keeps its existing sharing semantics. Focused C/LLVM and sanitizer
