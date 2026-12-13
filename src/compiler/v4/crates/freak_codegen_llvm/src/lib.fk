@@ -2105,7 +2105,7 @@ task v4_codegen_llvm_discard_needs_slot(mir_id: int, body_id: int, stmt_id: int)
     if v4_codegen_llvm_is_list(mir_id, value_ty) or v4_codegen_llvm_is_map(mir_id, value_ty) or v4_codegen_llvm_is_shared_handle(mir_id, value_ty) { give back false }
     if not v4_codegen_llvm_type_has_route_words(mir_id, value_ty, 0) and not v4_codegen_llvm_type_holds_dyn(mir_id, value_ty, 0) { give back false }
     if v4_codegen_llvm_call_is_freak_abi(mir_id, body_id, root) and v4_codegen_llvm_call_returns_aggregate(mir_id, body_id, root) { give back false }
-    give back v4_codegen_llvm_rvalue_needs_instruction(mir_id, body_id, root) and v4_codegen_llvm_word_rvalue_is_owned(mir_id, body_id, root)
+    give back v4_codegen_llvm_rvalue_needs_instruction(mir_id, body_id, root) and v4_mir_runtime_discard_releases_value(mir_id, body_id, stmt_id)
 }
 
 -- Temporary projections (`f(x).y`, `f(x).0`, `f(x)[i]`). A Project reads
@@ -2982,7 +2982,8 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
     if kind == v4_mir_stmt_expr or kind == v4_mir_stmt_branch or kind == v4_mir_stmt_loop {
         if v4_codegen_llvm_rvalue_needs_instruction(mir_id, body_id, rvalue_id) {
             pilot out = v4_codegen_llvm_rvalue_tree_lines(mir_id, body_id, rvalue_id, v4_codegen_llvm_temp_value(body_id, rvalue_id))
-            if v4_codegen_llvm_active_owned_mir == mir_id and kind == v4_mir_stmt_expr and v4_codegen_llvm_word_rvalue_is_owned(mir_id, body_id, rvalue_id) {
+            -- Runtime MIR: the statement releases the value it discards.
+            if v4_codegen_llvm_active_owned_mir == mir_id and v4_mir_runtime_discard_releases_value(mir_id, body_id, stmt_id) {
                 out = out + v4_codegen_llvm_owned_temporary_drop(mir_id, body_id, rvalue_id, "discard." + word_from_int(stmt_id))
             }
             if v4_codegen_llvm_active_owned_mir == mir_id and kind == v4_mir_stmt_expr and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_lend {
@@ -6274,36 +6275,6 @@ task v4_codegen_llvm_word_local_is_owned(mir_id: int, body_id: int, local_id: in
     if local_id < 0 or local_id >= v4_mir_body_local_count(mir_id, body_id) or v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value { give back false }
     pilot local_ty = v4_mir_local_ty(mir_id, body_id, local_id)
     give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), local_ty) or (v4_codegen_llvm_active_owned_mir == mir_id and (v4_codegen_llvm_type_owns_words(mir_id, local_ty) or v4_mir_local_is_shared_view(mir_id, body_id, local_id)))
-}
-
-task v4_codegen_llvm_word_rvalue_is_owned(mir_id: int, body_id: int, rvalue_id: int) -> bool {
-    pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
-    -- A read Meiya's plan marks as a partial move (a field or element moved
-    -- out, its slot nulled) is the full expression's own value.
-    if v4_codegen_llvm_rvalue_is_owned_move_out(mir_id, body_id, rvalue_id) { give back true }
-    if v4_codegen_llvm_is_shared_handle(mir_id, value_ty) {
-        pilot handle_kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
-        if handle_kind == v4_mir_rvalue_use_local { give back v4_codegen_llvm_word_local_is_owned(mir_id, body_id, v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id)) }
-        give back v4_mir_runtime_rvalue_is_fresh_result(mir_id, body_id, rvalue_id)
-    }
-    if v4_codegen_llvm_active_owned_mir == mir_id and v4_ty_canonical_type(v4_mir_ty_id(mir_id), value_ty) != v4_ty_word and v4_codegen_llvm_type_owns_words(mir_id, value_ty) {
-        pilot aggregate_kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
-        if aggregate_kind == v4_mir_rvalue_use_local { give back v4_codegen_llvm_word_local_is_owned(mir_id, body_id, v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id)) }
-        give back v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id, body_id, rvalue_id)
-    }
-    if not v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), value_ty) { give back false }
-    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
-    if kind == v4_mir_rvalue_use_local { give back v4_codegen_llvm_word_local_is_owned(mir_id, body_id, v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id)) }
-    give back v4_mir_runtime_rvalue_is_fresh_value(mir_id, body_id, rvalue_id)
-}
-
-task v4_codegen_llvm_rvalue_is_owned_move_out(mir_id: int, body_id: int, rvalue_id: int) -> bool {
-    if v4_codegen_llvm_active_owned_mir != mir_id or v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_use_place { give back false }
-    pilot place_kind = v4_mir_place_kind(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))
-    if place_kind != v4_mir_place_field and place_kind != v4_mir_place_index { give back false }
-    if not v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back false }
-    pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
-    give back v4_codegen_llvm_word_leaf_count(mir_id, value_ty, 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, value_ty) != "" or v4_codegen_llvm_is_list(mir_id, value_ty)
 }
 
 task v4_codegen_llvm_word_flag_slot(local_id: int) -> word {
