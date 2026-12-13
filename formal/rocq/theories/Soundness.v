@@ -421,7 +421,7 @@ Proof.
     { intros l c N. rewrite nth_error_app1; auto. eapply nth_some_lt; eauto. }
     { rewrite app_length; simpl; lia. }
     { apply heap_ok_app; auto. }
-    exists ((p_name p, mkSlot (length Hc) false true) :: Fc), H2.
+    exists ((p_name p, mkSlot (length Hc) true true) :: Fc), H2.
     simpl. rewrite Hm, Hv. unfold ty_eqb. destruct (ty_eq_dec (p_ty p) (p_ty p)) as [TyEq|TyNe]; [|congruence].
     rewrite B. rewrite app_length in Cl; simpl in Cl.
     split; [auto|]. split; [exists ((p_ty p, Some v) :: cs); rewrite Ecs, <- app_assoc; auto|].
@@ -437,7 +437,7 @@ Proof.
         destruct (Cl e I) as [[M Ge]|R2]; [left; split; auto; lia|right; auto].
       * intros x b Px. unfold params_ctx in Px; simpl in Px.
         revert Px; destruct (String.eqb_spec x (p_name p)); intros Px.
-        -- inversion Px; subst; simpl. try rewrite Hm. exists (mkSlot (length Hc) false true), v.
+        -- inversion Px; subst; simpl. try rewrite Hm. exists (mkSlot (length Hc) true true), v.
            simpl. repeat split; auto. try rewrite Ecs. rewrite <- app_assoc.
            rewrite nth_error_app2; [|lia]. rewrite Nat.sub_diag. auto.
         -- destruct (Pm _ _ Px) as [s [v' [Fs [Wr [Mv [N Ge]]]]]].
