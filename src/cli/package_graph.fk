@@ -207,6 +207,18 @@ task hangar_graph_symbol(name: word) -> bool {
     give back true
 }
 
+-- A [native] key names a library the way extern [C, link="..."] does with a
+-- bare name (-lname, or lib<name>.so/.dylib/name.dll for load=). Paths and
+-- file names are refused: a package binds libraries by name, never by file.
+-- TOML keys already limit the bytes to letters, digits, '_', '-' and '.'.
+-- 64 matches the package and symbol name limit (hangar_graph_symbol).
+task hangar_graph_native_library(name: word) -> bool {
+    if name == "" or name.length() > 64 { give back false }
+    if name.starts_with("-") or name.starts_with(".") or name.ends_with(".") { give back false }
+    if name.ends_with(".so") or name.contains(".so.") or name.ends_with(".dylib") or name.ends_with(".dll") { give back false }
+    give back not name.ends_with(".a") and not name.ends_with(".lib")
+}
+
 task hangar_graph_relative_file(path: word) -> bool {
     if path == "" or path.starts_with("/") or path.contains("\\") or path.contains(":") { give back false }
     if path.starts_with("../") or path.contains("/../") or path.ends_with("/..") or path == ".." { give back false }
@@ -240,6 +252,13 @@ task hangar_graph_validate_surface() -> bool {
             if not hangar_graph_symbol(key.substring(6, key.length() - 6)) or not hangar_graph_relative_file(value) { hangar_graph_fail("tests must be a flat name-to-relative-source map: " + key) give back false }
         } else if key.starts_with("assets.") {
             if not hangar_graph_symbol(key.substring(7, key.length() - 7)) { hangar_graph_fail("assets must be a flat name-to-relative-file map: " + key) give back false }
+        } else if key == "native" or key.starts_with("native.") {
+            pilot library = ""
+            if key != "native" { library = key.substring(7, key.length() - 7) }
+            if not hangar_graph_native_library(library) or (value != "link" and value != "load") {
+                hangar_graph_fail("[native] maps a library name to \"link\" or \"load\": " + key)
+                give back false
+            }
         }
         if key.starts_with("modules.") {
             pilot name = key.substring(8, key.length())
