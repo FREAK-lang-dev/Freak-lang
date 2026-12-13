@@ -120,10 +120,18 @@ task http_parse_status(line: word) -> int {
 -- offset (bytes on V3.5 and for ASCII text, scalars for other text on V4)
 -- for the raw fallback in http_payload_word.
 task http_decode_chunked(body: word) -> word {
-    pilot blen = body.byte_length()
-    pilot same_units = body.length() == blen
-    pilot buf = ByteBuffer::with_capacity(blen)
+    pilot same_units = body.length() == body.byte_length()
+    pilot buf = ByteBuffer::with_capacity(body.byte_length())
     buf.write_word(body.repeated(1))
+    give back http_dechunk(buf, body, same_units)
+}
+
+-- The chunk decoder over the body's bytes in `buf`, which it releases.
+-- `body` and `same_units` feed http_payload_word's raw fallback; the
+-- byte path in http_send_bytes passes "" and false (its payload never
+-- needs that fallback).
+task http_dechunk(buf: ByteBuffer, body: word, same_units: bool) -> word {
+    pilot blen = buf.length()
     buf.seek(0)
     pilot payload = ByteBuffer::with_capacity(blen)
     pilot mut chunk_units: List<int> = []
@@ -398,6 +406,86 @@ task http_split_response(raw: word) -> int {
     give back http_alloc_resp(status, body, headers)
 }
 
+-- http_split_response over the response's bytes, which it releases. The
+-- split, the chunk framing and the payload all stay bytes, and each word
+-- is built once at the end (a scalar a chunk edge cuts joins up again).
+task http_split_bytes(resp: ByteBuffer) -> int {
+    pilot rlen = resp.length()
+    resp.seek(0)
+    pilot mut header_end = 0 - 1
+    pilot mut status_end = 0 - 1
+    pilot mut ri = 0
+    pilot mut prev = 0 - 1
+    pilot mut prev2 = 0 - 1
+    repeat until ri >= rlen or header_end >= 0 {
+        pilot v = resp.read_byte()
+        if v == 10 {
+            if status_end < 0 {
+                status_end = ri
+                if prev == 13 { status_end = ri - 1 }
+            }
+            if prev == 10 or (prev == 13 and prev2 == 10) { header_end = ri + 1 }
+        }
+        prev2 = prev
+        prev = v
+        ri += 1
+    }
+    if status_end < 0 {
+        status_end = rlen
+        if prev == 13 { status_end = rlen - 1 }
+    }
+    pilot status = http_parse_status(http_bytes_word(resp.slice(0, status_end)))
+    if header_end <= 0 {
+        give back http_alloc_resp(status, "", http_bytes_word(resp))
+    }
+    pilot headers = http_bytes_word(resp.slice(0, header_end))
+    pilot mut body = ""
+    if http_raw_header_value(headers.repeated(1), "transfer-encoding").to_lower().contains("chunked") {
+        body = http_dechunk(resp.slice(header_end, rlen - header_end), "", false)
+    } else {
+        body = http_bytes_word(resp.slice(header_end, rlen - header_end))
+    }
+    resp.release()
+    give back http_alloc_resp(status, body, headers)
+}
+
+-- Bytes as a word (http_payload_word without the raw fallback: malformed
+-- UTF-8 reads as U+FFFD, NUL stays NUL). Releases the bytes.
+task http_bytes_word(bytes: ByteBuffer) -> word {
+    pilot none: List<int> = []
+    give back http_payload_word(bytes, "", none, false)
+}
+
+-- V4's words hold UTF-8 only, so its legacy tcp_recv_all turns a scalar
+-- that chunk framing splits (c3, CRLF, size line, a9) into U+FFFD before
+-- the chunk decoder sees it. On V4 http_send reads the response into a
+-- ByteBuffer through the managed socket calls instead. V3.5's words hold
+-- raw bytes and its length counts them, which is how this tells them apart.
+task http_words_count_scalars() -> bool {
+    give back char_to_word(233).length() == 1
+}
+
+task http_send_bytes(host: word, port: int, req: word) -> int {
+    pilot sock = tcp::socket_connect(host.repeated(1), port)
+    if tcp::socket_status(sock) != 0 {
+        tcp::socket_close(sock)
+        give back http_alloc_resp(0, "Connection failed", "")
+    }
+    pilot out = ByteBuffer::new()
+    out.write_word(req.repeated(1))
+    tcp::socket_send_all(sock, out, 0, out.length())
+    out.release()
+    pilot resp = ByteBuffer::new()
+    pilot mut reading = true
+    repeat until not reading or resp.length() >= http_max_response {
+        pilot mut want = http_max_response - resp.length()
+        if want > 65536 { want = 65536 }
+        if tcp::socket_receive(sock, resp, want) <= 0 { reading = false }
+    }
+    tcp::socket_close(sock)
+    give back http_split_bytes(resp)
+}
+
 -- === HTTP methods ===
 
 -- Send one request and read the whole response. with_body adds
@@ -405,16 +493,19 @@ task http_split_response(raw: word) -> int {
 task http_send(method: word, host: word, path: word, port: int, content_type: word, body: word, with_body: bool) -> int {
     http_init()
 
-    pilot fd = tcp_connect(host.repeated(1), port)
-    if fd < 0 {
-        give back http_alloc_resp(0, "Connection failed", "")
-    }
-
     pilot mut req = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nUser-Agent: FREAK/0.8\r\n"
     if with_body {
         req = req + "Content-Type: " + content_type + "\r\nContent-Length: " + word_from_int(body.byte_length()) + "\r\n\r\n" + body
     } else {
         req = req + "\r\n"
+    }
+    if http_words_count_scalars() {
+        give back http_send_bytes(host.repeated(1), port, req.repeated(1))
+    }
+
+    pilot fd = tcp_connect(host.repeated(1), port)
+    if fd < 0 {
+        give back http_alloc_resp(0, "Connection failed", "")
     }
     tcp_send(fd, req)
 
