@@ -1350,7 +1350,10 @@ task emit_c_method(expr_id: word, val: word, left: word, right: word) -> void {
             pilot elem_code = emt_raw_type_code(tc_list_element(tc_expr_type(word_to_int(left))))
             pilot push_value = word_from_int(tc_arg_at(right, 0))
             emit("(\{ ")
-            emit_c_value_decl(left, "__freak_recv")
+            -- A list binding pushed a plain value keeps its list alive for
+            -- the whole push: no reference is taken or dropped around it.
+            if tc_push_is_plain(left, push_value) { emit_c_borrowed_receiver(left) }
+            else { emit_c_value_decl(left, "__freak_recv") }
             emit_c_value_decl(push_value, "__freak_value")
             if elem_code == "w" { emit_line("freak_v3_array_push_word(__freak_recv, __freak_value);") }
             else {
