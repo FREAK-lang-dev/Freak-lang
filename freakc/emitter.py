@@ -151,6 +151,32 @@ def _sanitize_name(name: str) -> str:
     return name
 
 
+@dataclass(frozen=True)
+class BaseEmitState:
+    """Immutable snapshot of CEmitter state after emitting a library-only base program."""
+
+    vars: Dict[str, VarInfo]
+    shapes: Dict[str, ShapeDecl]
+    impl_methods: Dict[str, List[TaskDecl]]
+    impl_doctrines: Dict[str, Set[str]]
+    func_sigs: Dict[str, str]
+    user_task_names: Set[str]
+    global_names: Set[str]
+    lambda_counter: int
+    temp_counter: int
+    includes: Set[str]
+    uses_ui: bool
+
+
+@dataclass(frozen=True)
+class BaseEmitResult:
+    """Header, implementation TU, and reusable emitter state for a base program."""
+
+    header_c: str
+    impl_c: str
+    state: BaseEmitState
+
+
 class CEmitter:
     """
     FREAK Lite -> C emitter.
@@ -203,6 +229,7 @@ class CEmitter:
         self._includes: Set[str] = set()  # extra #include from use imports
         self._uses_ui: bool = False  # tracks if use std::ui is present
         self._in_main: bool = False  # True when emitting inside freak_main
+        self._export_tasks: bool = False  # True when emitting a linkable base TU
 
     def emit(self, program: Program) -> str:
         """Emit a complete C translation unit for ``program``."""
@@ -222,6 +249,7 @@ class CEmitter:
         self._temp_counter = 0
         self._includes = set()
         self._uses_ui = False
+        self._export_tasks = False
 
         # Pre-register built-in function return types
         self.func_sigs["parse_num"] = "double"
@@ -393,6 +421,353 @@ class CEmitter:
 
         return "\n".join(lines)
 
+    def emit_base(self, program: Program) -> Optional[BaseEmitResult]:
+        """Emit a library-only base program as a reusable header + C object TU.
+
+        Returns None when the base program defines `main` or top-level
+        executable statements (in which case callers fall back to whole-program
+        emission).
+        """
+        self.indent = 0
+        self.vars = {}
+        self.shapes = {}
+        self.impl_methods = {}
+        self.impl_doctrines = {}
+        self.func_sigs = {}
+        self._user_task_names = set()
+        self._shape_defs = []
+        self._forward_decls = []
+        self._func_defs = []
+        self._main_body = []
+        self._lambda_counter = 0
+        self._lambda_defs = []
+        self._temp_counter = 0
+        self._includes = set()
+        self._uses_ui = False
+        self._export_tasks = True
+
+        self.func_sigs["parse_num"] = "double"
+        self.func_sigs["format_num"] = "freak_word"
+        self.func_sigs["math_sqrt"] = "double"
+        self.func_sigs["math_pow"] = "double"
+        self.func_sigs["math_sin"] = "double"
+        self.func_sigs["math_cos"] = "double"
+        self.func_sigs["math_tan"] = "double"
+        self.func_sigs["math_floor"] = "double"
+        self.func_sigs["math_ceil"] = "double"
+
+        top_stmts: list = []
+        task_decls: list = []
+        global_pilots: list = []
+        for stmt in program.statements:
+            if isinstance(stmt, ShapeDecl):
+                self.shapes[stmt.name] = stmt
+            elif isinstance(stmt, ImplBlock):
+                self.impl_methods.setdefault(stmt.target_type, []).extend(stmt.methods)
+                if stmt.doctrine:
+                    self.impl_doctrines.setdefault(stmt.target_type, set()).add(
+                        stmt.doctrine
+                    )
+            elif isinstance(stmt, TaskDecl):
+                task_decls.append(stmt)
+            elif isinstance(stmt, Annotation):
+                if isinstance(stmt.target, TaskDecl):
+                    task_decls.append(stmt.target)
+                elif isinstance(stmt.target, ShapeDecl):
+                    self.shapes[stmt.target.name] = stmt.target
+                else:
+                    top_stmts.append(stmt)
+            elif isinstance(stmt, DoctrineDecl):
+                pass
+            elif isinstance(stmt, PilotDecl):
+                global_pilots.append(stmt)
+            else:
+                top_stmts.append(stmt)
+
+        if top_stmts or any(td.name == "main" for td in task_decls):
+            return None
+
+        self._user_task_names = {td.name for td in task_decls}
+
+        for _name, shape in self.shapes.items():
+            self._emit_shape_def(shape)
+
+        for td in task_decls:
+            self._forward_decls.append(self._task_forward_decl(td) + ";")
+
+        for type_name, methods in self.impl_methods.items():
+            for m in methods:
+                sig = self._impl_method_signature(type_name, m)
+                self._forward_decls.append(sig + ";")
+
+        for gp in global_pilots:
+            c_type = self._infer_c_type(gp.value, gp.type_ann)
+            self.vars[gp.name] = VarInfo(c_type=c_type)
+
+        for td in task_decls:
+            self._emit_task_def(td)
+
+        for type_name, methods in self.impl_methods.items():
+            for m in methods:
+                self._emit_impl_method_def(type_name, m)
+
+        self._global_decls = []
+        extern_global_decls: List[str] = []
+        global_inits: List[str] = []
+        self.indent = 0
+        _C_ZERO_INIT = {
+            "int64_t": "0",
+            "double": "0.0",
+            "bool": "false",
+        }
+        for gp in global_pilots:
+            name = _sanitize_name(gp.name)
+            c_type = self._infer_c_type(gp.value, gp.type_ann)
+            init = self._expr_to_c(gp.value)
+            self.vars[gp.name] = VarInfo(c_type=c_type)
+            zero = _C_ZERO_INIT.get(c_type)
+            if zero is not None:
+                self._global_decls.append(f"{c_type} {name} = {zero};")
+            else:
+                self._global_decls.append(f"{c_type} {name} = {{ 0 }};")
+            extern_global_decls.append(f"extern {c_type} {name};")
+            global_inits.append(f"    {name} = {init};")
+
+        header_lines: List[str] = [
+            "#ifndef FREAK_INCREMENTAL_BASE_H",
+            "#define FREAK_INCREMENTAL_BASE_H",
+            '#include "freak_runtime.h"',
+            "#include <string.h>",
+            *sorted(self._includes),
+            "",
+        ]
+        if self._shape_defs:
+            header_lines.append("/* --- Shape definitions --- */")
+            header_lines.extend(self._shape_defs)
+            header_lines.append("")
+        if extern_global_decls:
+            header_lines.append("/* --- Extern global variables --- */")
+            header_lines.extend(extern_global_decls)
+            header_lines.append("")
+        if self._forward_decls:
+            header_lines.append("/* --- Forward declarations --- */")
+            header_lines.extend(self._forward_decls)
+            header_lines.append("")
+        header_lines.append("void freak_base_init_globals(void);")
+        header_lines.append("#endif")
+        header_lines.append("")
+
+        impl_lines: List[str] = [
+            '#include "freak_runtime.h"',
+            "#include <string.h>",
+            *sorted(self._includes),
+            "",
+        ]
+        if self._shape_defs:
+            impl_lines.append("/* --- Shape definitions --- */")
+            impl_lines.extend(self._shape_defs)
+            impl_lines.append("")
+        if self._lambda_defs:
+            impl_lines.append("/* --- Closure support --- */")
+            impl_lines.extend(self._lambda_defs)
+            impl_lines.append("")
+        if self._global_decls:
+            impl_lines.append("/* --- Global variables --- */")
+            impl_lines.extend(self._global_decls)
+            impl_lines.append("")
+        if self._forward_decls:
+            impl_lines.append("/* --- Forward declarations --- */")
+            impl_lines.extend(self._forward_decls)
+            impl_lines.append("")
+        if self._func_defs:
+            impl_lines.append("/* --- Function definitions --- */")
+            impl_lines.extend(self._func_defs)
+            impl_lines.append("")
+        impl_lines.append("void freak_base_init_globals(void) {")
+        impl_lines.extend(global_inits)
+        impl_lines.append("}")
+        impl_lines.append("")
+
+        state = BaseEmitState(
+            vars=dict(self.vars),
+            shapes=dict(self.shapes),
+            impl_methods={k: list(v) for k, v in self.impl_methods.items()},
+            impl_doctrines={k: set(v) for k, v in self.impl_doctrines.items()},
+            func_sigs=dict(self.func_sigs),
+            user_task_names=set(self._user_task_names),
+            global_names={gp.name for gp in global_pilots},
+            lambda_counter=self._lambda_counter,
+            temp_counter=self._temp_counter,
+            includes=set(self._includes),
+            uses_ui=self._uses_ui,
+        )
+        return BaseEmitResult(
+            header_c="\n".join(header_lines),
+            impl_c="\n".join(impl_lines),
+            state=state,
+        )
+
+    def emit_extension(
+        self, base: BaseEmitState, program: Program, base_header_name: str
+    ) -> str:
+        """Emit an extension C translation unit linking against a precompiled base."""
+        self.indent = 0
+        self.vars = dict(base.vars)
+        self.shapes = dict(base.shapes)
+        self.impl_methods = {k: list(v) for k, v in base.impl_methods.items()}
+        self.impl_doctrines = {k: set(v) for k, v in base.impl_doctrines.items()}
+        self.func_sigs = dict(base.func_sigs)
+        self._user_task_names = set(base.user_task_names)
+        self._shape_defs = []
+        self._forward_decls = []
+        self._func_defs = []
+        self._main_body = []
+        self._lambda_counter = base.lambda_counter
+        self._lambda_defs = []
+        self._temp_counter = base.temp_counter
+        self._includes = set()
+        self._uses_ui = base.uses_ui
+        self._export_tasks = False
+
+        top_stmts: list = []
+        task_decls: list = []
+        global_pilots: list = []
+        ext_shapes: List[ShapeDecl] = []
+        ext_impl_methods: List[tuple[str, TaskDecl]] = []
+        for stmt in program.statements:
+            if isinstance(stmt, ShapeDecl):
+                self.shapes[stmt.name] = stmt
+                ext_shapes.append(stmt)
+            elif isinstance(stmt, ImplBlock):
+                self.impl_methods.setdefault(stmt.target_type, []).extend(stmt.methods)
+                for m in stmt.methods:
+                    ext_impl_methods.append((stmt.target_type, m))
+                if stmt.doctrine:
+                    self.impl_doctrines.setdefault(stmt.target_type, set()).add(
+                        stmt.doctrine
+                    )
+            elif isinstance(stmt, TaskDecl):
+                task_decls.append(stmt)
+            elif isinstance(stmt, Annotation):
+                if isinstance(stmt.target, TaskDecl):
+                    task_decls.append(stmt.target)
+                elif isinstance(stmt.target, ShapeDecl):
+                    self.shapes[stmt.target.name] = stmt.target
+                    ext_shapes.append(stmt.target)
+                else:
+                    top_stmts.append(stmt)
+            elif isinstance(stmt, DoctrineDecl):
+                pass
+            elif isinstance(stmt, PilotDecl):
+                global_pilots.append(stmt)
+            else:
+                top_stmts.append(stmt)
+
+        self._user_task_names.update(td.name for td in task_decls)
+
+        for shape in ext_shapes:
+            self._emit_shape_def(shape)
+
+        for td in task_decls:
+            if td.name != "main":
+                self._forward_decls.append(self._task_forward_decl(td) + ";")
+
+        for type_name, m in ext_impl_methods:
+            sig = self._impl_method_signature(type_name, m)
+            self._forward_decls.append(sig + ";")
+
+        for gp in global_pilots:
+            c_type = self._infer_c_type(gp.value, gp.type_ann)
+            self.vars[gp.name] = VarInfo(c_type=c_type)
+
+        main_task = None
+        other_tasks = []
+        for td in task_decls:
+            if td.name == "main":
+                main_task = td
+            else:
+                other_tasks.append(td)
+
+        for td in other_tasks:
+            self._emit_task_def(td)
+
+        for type_name, m in ext_impl_methods:
+            self._emit_impl_method_def(type_name, m)
+
+        self._global_decls = []
+        global_inits: List[str] = []
+        self.indent = 0
+        _C_ZERO_INIT = {
+            "int64_t": "0",
+            "double": "0.0",
+            "bool": "false",
+        }
+        for gp in global_pilots:
+            name = _sanitize_name(gp.name)
+            c_type = self._infer_c_type(gp.value, gp.type_ann)
+            init = self._expr_to_c(gp.value)
+            self.vars[gp.name] = VarInfo(c_type=c_type)
+            zero = _C_ZERO_INIT.get(c_type)
+            if zero is not None:
+                self._global_decls.append(f"{c_type} {name} = {zero};")
+            else:
+                self._global_decls.append(f"{c_type} {name} = {{ 0 }};")
+            global_inits.append(f"    {name} = {init};")
+
+        self._main_body.append("int freak_main(int argc, char** argv) {")
+        self._main_body.append("    freak_base_init_globals();")
+        for gi in global_inits:
+            self._main_body.append(gi)
+        self.indent = 1
+        self._in_main = True
+        if main_task and isinstance(main_task.body, Block):
+            for s in main_task.body.statements:
+                self._emit_statement(s, self._main_body)
+        else:
+            for stmt in top_stmts:
+                self._emit_statement(stmt, self._main_body)
+        self._in_main = False
+        self._main_body.append("    return 0;")
+        self._main_body.append("}")
+
+        lines: List[str] = [f'#include "{base_header_name}"']
+        for inc in sorted(self._includes - base.includes):
+            lines.append(inc)
+        lines.append("")
+
+        if self._shape_defs:
+            lines.append("/* --- Shape definitions --- */")
+            lines.extend(self._shape_defs)
+            lines.append("")
+        if self._lambda_defs:
+            lines.append("/* --- Closure support --- */")
+            lines.extend(self._lambda_defs)
+            lines.append("")
+        if self._global_decls:
+            lines.append("/* --- Global variables --- */")
+            lines.extend(self._global_decls)
+            lines.append("")
+        if self._forward_decls:
+            lines.append("/* --- Forward declarations --- */")
+            lines.extend(self._forward_decls)
+            lines.append("")
+        if self._func_defs:
+            lines.append("/* --- Function definitions --- */")
+            lines.extend(self._func_defs)
+            lines.append("")
+
+        lines.extend(self._main_body)
+        lines.append("")
+        lines.append("int main(int argc, char** argv) {")
+        lines.append("    freak_argc = argc;")
+        lines.append("    freak_argv = argv;")
+        lines.append("    (void)argc; (void)argv;")
+        lines.append("    return freak_main(argc, argv);")
+        lines.append("}")
+        lines.append("")
+
+        return "\n".join(lines)
+
     # ===================================================================
     #  Shape Definitions
     # ===================================================================
@@ -468,7 +843,7 @@ class CEmitter:
         if not params_c:
             params_c = ["void"]
         params_str = ", ".join(params_c)
-        prefix = "" if td.is_launch else "static "
+        prefix = "" if (td.is_launch or self._export_tasks) else "static "
         return f"{prefix}{ret} freak_{td.name}({params_str})"
 
     def _emit_task_def(self, td: TaskDecl) -> None:

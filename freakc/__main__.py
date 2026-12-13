@@ -24,6 +24,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from .auditor import (
@@ -38,9 +39,9 @@ from .diagnostics import (
     format_legacy_diagnostic,
     format_parse_error,
 )
-from .emitter import CEmitter, EmitError
-from .parser import ParseError, Parser
-from .type_checker import TypeChecker
+from .emitter import BaseEmitResult, CEmitter, EmitError
+from .parser import Annotation, ParseError, Parser, PilotDecl, ShapeDecl, TaskDecl
+from .type_checker import BaseTypeCheckState, TypeChecker
 
 if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
@@ -374,6 +375,107 @@ def transpile_checked(source: str, path: Path):
         return None, diag_msgs, uses_ui, True
 
     return c_source, diag_msgs, uses_ui, has_errors
+
+
+@dataclass(frozen=True)
+class IncrementalBase:
+    """Reusable parsed/checked/emitted state for a library-only base source."""
+
+    type_state: BaseTypeCheckState
+    emit_result: BaseEmitResult
+    uses_ui: bool
+
+
+def prepare_incremental_base(source: str, path: Path) -> IncrementalBase | None:
+    """Parse, type-check, and emit a library-only base source once for reuse.
+
+    Returns None when the base has imports, diagnostics, or a `main` / top-level
+    statements so callers cleanly fall back to whole-program transpile.
+    """
+    resolved, uses_ui = resolve_imports(source, path)
+    if resolved != source or uses_ui:
+        return None
+    try:
+        program = Parser.from_source(source)
+    except ParseError:
+        return None
+    checker = TypeChecker()
+    diagnostics = checker.check(program)
+    if diagnostics:
+        return None
+    try:
+        emit_result = CEmitter().emit_base(program)
+    except EmitError:
+        return None
+    if emit_result is None:
+        return None
+    return IncrementalBase(
+        type_state=checker.snapshot_base_state(),
+        emit_result=emit_result,
+        uses_ui=uses_ui,
+    )
+
+
+def transpile_extension(
+    base: IncrementalBase,
+    ext_source: str,
+    path: Path,
+    base_header_name: str,
+) -> tuple[str | None, list[str], bool] | None:
+    """Incrementally transpile an extension source against a prepared base.
+
+    Returns None when the extension requires whole-program fallback (e.g.
+    `use` imports, `ui::`, or redeclaring a base symbol). Otherwise returns the
+    same `(c_source, diagnostics, uses_ui)` tuple shape as `transpile()`.
+    """
+    file_path = str(path)
+    resolved, uses_ui = resolve_imports(ext_source, path)
+    if resolved != ext_source or uses_ui:
+        return None
+    try:
+        ext_program = Parser.from_source(ext_source)
+    except ParseError as e:
+        formatted = format_parse_error(str(e), source=ext_source, file_path=file_path)
+        return None, [formatted], uses_ui
+
+    base_state = base.emit_result.state
+    for stmt in ext_program.statements:
+        target = stmt.target if isinstance(stmt, Annotation) else stmt
+        if isinstance(target, TaskDecl) and target.name in base_state.user_task_names:
+            return None
+        if isinstance(target, ShapeDecl) and target.name in base_state.shapes:
+            return None
+        if isinstance(target, PilotDecl) and target.name in base_state.global_names:
+            return None
+
+    checker = TypeChecker()
+    diagnostics = checker.check_extension(base.type_state, ext_program)
+    diag_msgs = []
+    has_errors = False
+    for d in diagnostics:
+        formatted = format_legacy_diagnostic(
+            level=d.level,
+            message=d.message,
+            source=ext_source,
+            file_path=file_path,
+            line=d.line,
+            column=d.column,
+        )
+        diag_msgs.append(formatted)
+        if d.level == "error":
+            has_errors = True
+    if has_errors:
+        return None, diag_msgs, uses_ui
+
+    emitter = CEmitter()
+    try:
+        c_source = emitter.emit_extension(base_state, ext_program, base_header_name)
+    except EmitError as e:
+        formatted = format_emit_error(str(e), source=ext_source, file_path=file_path)
+        diag_msgs.append(formatted)
+        return None, diag_msgs, uses_ui
+
+    return c_source, diag_msgs, uses_ui
 
 
 def compile_c(c_path: Path, out_bin: Path, runtime_dir: Path,
