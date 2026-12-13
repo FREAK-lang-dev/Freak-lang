@@ -2201,7 +2201,8 @@ task v4_semantic_at_text_cached(path: word, text: word, offset: int) -> int {
                 named_param_handled = true
             }
         }
-        if not named_param_handled and hir_item >= 0 and token_kind == v4_tok_ident {
+        -- Field names may be keywords (`max: int`).
+        if not named_param_handled and hir_item >= 0 and (token_kind == v4_tok_ident or token_kind == v4_tok_keyword) {
             pilot field_body = v4_editor_body_for_offset(hir_id, stream_id, ty_id, mir_id, hir_item, offset)
             pilot field_owner = v4_editor_field_owner_type_at_token(ty_id, mir_id, field_body, stream_id, token_id, offset)
             if field_owner != "" {
@@ -2553,7 +2554,11 @@ task v4_editor_field_owner_type_at_token(ty_id: int, mir_id: int, body_id: int, 
             pilot dot = v4_editor_prev_real_token(stream_id, root - 1)
             if dot >= 0 and v4_lex_token_syntax_value(stream_id, dot) == "." {
                 pilot before = v4_editor_prev_real_token(stream_id, dot - 1)
-                if before < 0 or v4_lex_token_type(stream_id, before) != v4_tok_ident { give back "" }
+                if before < 0 { give back "" }
+                pilot before_type = v4_lex_token_type(stream_id, before)
+                -- An inner field may be a keyword (`g.max.value`); the root
+                -- must still be a visible local, checked below.
+                if before_type != v4_tok_ident and before_type != v4_tok_keyword { give back "" }
                 root = before
             } else {
                 walking = false
@@ -2597,16 +2602,23 @@ task v4_editor_field_owner_type_at_token(ty_id: int, mir_id: int, body_id: int, 
                     pilot angle = 1
                     pilot j = owner_token - 1
                     generic_args = ">"
+                    -- Two words in a row keep their space (`lend mut Ship`).
+                    pilot right_is_word = false
                     repeat until j < 0 or angle == 0 {
                         pilot angle_value = v4_lex_token_syntax_value(stream_id, j)
                         if angle_value == ">" { angle += 1 }
                         if angle_value == "<" { angle -= 1 }
-                        if v4_lex_token_type(stream_id, j) != v4_tok_trivia {
+                        pilot arg_type = v4_lex_token_type(stream_id, j)
+                        if arg_type != v4_tok_trivia {
+                            pilot is_word = arg_type == v4_tok_ident or arg_type == v4_tok_keyword
                             if angle_value == "," {
                                 generic_args = ", " + generic_args
+                            } else if is_word and right_is_word {
+                                generic_args = angle_value + " " + generic_args
                             } else {
                                 generic_args = angle_value + generic_args
                             }
+                            right_is_word = is_word
                         }
                         j -= 1
                     }
