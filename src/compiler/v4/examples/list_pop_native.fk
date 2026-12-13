@@ -1,6 +1,6 @@
 -- List.pop(): moves the last element out through a lend mut loan (V3.5's
 -- List.pop, std::json's parse stack). Popping an empty list panics
--- (tests/v4_safety/cases/types/list_pop_empty_panics.fk).
+-- (tests/v4_safety/cases/bounds/list_pop_empty_panics.fk).
 shape Pilot {
     name: word
     rank: int
