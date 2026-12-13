@@ -3591,6 +3591,12 @@ task cli_build_selected_clang() -> word {
 task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: word, lto: word, cross: word) -> word {
     -- Compile the transpiled .c or .ll file into a native binary.
     -- Returns the output binary path, or "" on error.
+    if cli_ib_x64pe_binary != "" {
+        pilot fast_bin = cli_ib_x64pe_binary
+        cli_ib_x64pe_binary = ""
+        cli_ib_disable_x64pe()
+        give back fast_bin
+    }
 
     pilot runtime_dir: word = cli_find_runtime_dir()
     if runtime_dir == "" {
@@ -4137,25 +4143,35 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     -- the source does not end in .fk, so never apply binary cleanup there.
     if not cli_invalidate_backend_output(src_file, target) { give back "" }
     if not cli_invalidate_build_outputs(src_file) { give back "" }
-    -- No Clang means no native binary. Say so before parsing anything.
-    -- On Windows, linkplan-v1 consolidates Clang probes and enables direct
-    -- ld.lld linking; on POSIX, cli_clang_works_seen already caches --version
-    -- and IRBuilder probes -### lazily only when linked and enabled.
-    if cli_is_windows() {
-        cli_lp_prepare(opt, cross)
-    } else {
-        cli_lp_clear_plan()
+    -- When the authenticated Win64 x64 PE base is available for an eligible O0
+    -- build, skip upfront Clang preflight; any fallback (UI/TLS/FFI) runs it lazily.
+    -- Always enforce ABI, runtime/stdlib API, and pending-upgrade gates.
+    pilot fast_pe_ready = cli_ib_try_bind_x64pe(target, opt, lto, runtime_policy, runtime_stats, cross)
+    pilot hash_driver = ""
+    if not fast_pe_ready {
+        -- No Clang means no native binary. Say so before parsing anything.
+        -- On Windows, linkplan-v1 consolidates Clang probes and enables direct
+        -- ld.lld linking; on POSIX, cli_clang_works_seen already caches --version
+        -- and IRBuilder probes -### lazily only when linked and enabled.
+        if cli_is_windows() {
+            cli_lp_prepare(opt, cross)
+        } else {
+            cli_lp_clear_plan()
+        }
+        hash_driver = cli_clang_preflight()
+        if hash_driver == "" {
+            cli_build_report_failure(owns_clock)
+            give back ""
+        }
     }
-    pilot hash_driver = cli_clang_preflight()
-    if hash_driver == "" {
-        cli_build_report_failure(owns_clock)
+    if not cli_build_environment_ready() {
+        if cli_ib_x64pe_active { cli_ib_disable_x64pe() }
         give back ""
     }
 
-    if not cli_build_environment_ready() { give back "" }
-
     pilot source_ticket = fs::read_source_ticket(src_file)
     if not fs::result_ok(source_ticket) {
+        if cli_ib_x64pe_active { cli_ib_disable_x64pe() }
         pilot source_error = fs::result_error(source_ticket)
         fs::result_release(source_ticket)
         say ""
@@ -4195,6 +4211,7 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     parse_error_count = 0
     pilot sources_lap = cli_view_step_begin("Sources & packages", false)
     if not package_prepare_project_sources(src_file) {
+        if cli_ib_x64pe_active { cli_ib_disable_x64pe() }
         say "Package error: " + hangar_graph_error
         cli_view_step_fail(sources_lap, "Sources & packages")
         cli_build_report_failure(owns_clock)
@@ -4202,6 +4219,7 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     }
     source = cli_load_project_source(src_file, source, target)
     if cli_project_source_error != "" {
+        if cli_ib_x64pe_active { cli_ib_disable_x64pe() }
         say "Package binding error: " + cli_project_source_error
         say "Code generation skipped due to source admission errors."
         cli_project_binding_release()
@@ -4215,11 +4233,20 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
 
     ffi_target_os = cli_ffi_target_os(cross)
     ffi_target_arch = cli_ffi_target_arch(cross)
+    if cli_ib_x64pe_active and (cli_link_tls or source.contains("ui::") or source.contains("use std::ui")) {
+        cli_ib_disable_x64pe()
+        if cli_clang_preflight() == "" {
+            cli_project_binding_release()
+            cli_build_report_failure(owns_clock)
+            give back ""
+        }
+    }
     cli_ib_prepare(src_file, target, opt, lto, cross)
     if not owns_clock or cross != "" { hash_driver = "" }
     pilot transpiled: word = cli_transpile_for_build(src_file, source, target, hash_driver)
     if transpiled == "" {
         cli_runtime_cache_cancel_hash()
+        if cli_ib_x64pe_active { cli_ib_disable_x64pe() }
         cli_project_binding_release()
         cli_build_report_failure(owns_clock)
         give back ""
