@@ -114,9 +114,10 @@ task http_parse_status(line: word) -> int {
 
 -- Decode a chunked body: hex size line, data, CRLF ... until a 0 chunk.
 -- Malformed framing keeps what was decoded so far. Chunk sizes count
--- bytes, so one ByteBuffer cursor walks the bytes; `unit` tracks the same
--- point as a word offset for substring (bytes on V3.5 and for ASCII text,
--- scalars for other text on V4), which keeps embedded NULs intact.
+-- bytes, so one ByteBuffer cursor walks the bytes and copies each chunk's
+-- bytes; `unit` tracks the same point as a word offset for the substring
+-- fallback (bytes on V3.5 and for ASCII text, scalars for other text on
+-- V4), which keeps embedded NULs intact.
 task http_decode_chunked(body: word) -> word {
     pilot blen = body.byte_length()
     pilot same_units = body.length() == blen
@@ -179,7 +180,20 @@ task http_decode_chunked(body: word) -> word {
                 if same_units or v < 128 or v >= 192 { unit += 1 }
             }
             pos += take
-            if take > 0 { word_builder::append(b, body.substring(first_unit, unit - first_unit)) }
+            if take > 0 {
+                -- The chunk's own bytes, without rescanning the body: V4's
+                -- substring walks scalars from the start, so substring per
+                -- chunk is quadratic. to_word refuses NUL and a scalar cut
+                -- at the chunk edge; those chunks take the substring.
+                pilot piece = buf.slice(pos - take, take)
+                pilot text = piece.to_word()
+                if piece.status() == 0 {
+                    word_builder::append(b, text)
+                } else {
+                    word_builder::append(b, body.substring(first_unit, unit - first_unit))
+                }
+                piece.release()
+            }
             -- The CRLF after the data.
             if running and pos < blen {
                 pilot v = buf.read_byte()
