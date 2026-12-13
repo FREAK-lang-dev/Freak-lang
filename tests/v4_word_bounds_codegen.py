@@ -227,7 +227,7 @@ def sanitizer_environment(sanitize):
 def literal_assignment(path, name):
     # Read frozen declarative inventories without executing the candidate.
     if name == "CRATE_ORDER" and path.name == "check_v4.py":
-        rows = (path.parent / "crate-sources.manifest").read_text().splitlines()
+        rows = (path.parent.parent / "crate-sources.manifest").read_text().splitlines()
         return tuple(row.split("/")[1] for row in rows if row and not row.startswith("#"))
     if name in {"SOURCE_NAMES", "HEADER_NAMES"} and path.name == "v4_native_runtime.py":
         manifest = path.parent.parent / "src/compiler/v4/native-runtime.manifest"
