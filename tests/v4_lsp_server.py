@@ -97,6 +97,26 @@ task fenced() -> int {
     give back 7
 }
 
+--- Joined attributes.
+@deprecated(
+    "one"
+) @protagonist(
+    "two"
+)
+task joined() -> int {
+    give back 8
+}
+
+--- Paren in a string.
+@deprecated("(") task pinch() -> int { give back 9 }
+task beyond() -> int { give back 10 }
+
+--- Closing paren in a string.
+@deprecated(")")
+task closer() -> int {
+    give back 11
+}
+
 --- Belongs to first only.
 @deprecated task first() -> int { give back 3 }
 task second() -> int { give back 4 }
@@ -104,7 +124,7 @@ task second() -> int { give back 4 }
 task main() -> int {
     pilot p = Pilot { name: "Takeru" }
     pilot callsign = greet(p.name)
-    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced()
+    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer()
 }
 """
 
@@ -318,6 +338,14 @@ def run(server: Path) -> None:
     check("Launched on its own line." in value, "hover docs skip a launch line", value)
     value = hover_text("fenced", 1)
     check("Scoped and attributed." in value, "hover docs skip attribute and launch(package) lines", value)
+    value = hover_text("joined", 1)
+    check("Joined attributes." in value, "hover docs skip joined multi-line attributes", value)
+    value = hover_text("beyond", 1)
+    check("Paren in a string." not in value, "a ( inside an attribute string does not swallow the next item", value)
+    value = hover_text("pinch", 1)
+    check("Paren in a string." in value, "an attribute string holding ( keeps its item's docs", value)
+    value = hover_text("closer", 1)
+    check("Closing paren in a string." in value, "a ) inside an attribute string keeps the docs", value)
     value = hover_text("second", 1)
     check("Belongs to first only." not in value, "an attributed one-line item above does not lend its docs", value)
     value = hover_text("first", 1)
