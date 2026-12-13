@@ -81,6 +81,25 @@ task mg_clear(set: int, base: int, c: int) -> void {
     rg_iset(set, w, rg_iget(set, w) & (mg_bit(c) ^ (0 - 1)))
 }
 
+-- Values SLAMFIRE rematerializes at each use instead of keeping them in
+-- a register or slot: integer constants that fit a sign-extended imm32,
+-- and stack slot addresses ([rbp - offset]).
+task mg_remat(v: int) -> bool {
+    if not mg_on or v < 0 { give back false }
+    if rg_iget(ri_v_kind, v) != 1 { give back false }
+    pilot i = rg_iget(ri_v_owner, v)
+    pilot op = rg_iget(ri_i_op, i)
+    if op == ro_stackaddr { give back true }
+    if op != ro_consti { give back false }
+    pilot x = sf_const_form(rg_iget(ri_cpool, rg_iget(ri_i_aux, i)), rg_iget(ri_i_ty, i))
+    give back x >= 0 - 2147483648 and x <= 2147483647
+}
+
+-- A rematerialized integer constant (its slot-form value is sf_imm_of).
+task mg_imm(v: int) -> bool {
+    give back mg_remat(v) and rg_iget(ri_i_op, rg_iget(ri_v_owner, v)) == ro_consti
+}
+
 task mg_cand(v: int) -> int {
     if v < 0 { give back 0 - 1 }
     give back rg_iget(mg_ci, v)
@@ -367,7 +386,7 @@ task mg_allocate() -> void {
     pilot v = 0
     repeat until v >= nv {
         pilot t = rg_iget(ri_v_ty, v)
-        if rg_iget(ri_v_kind, v) >= 0 and not ri_is_fp(t) and t != ri_void {
+        if rg_iget(ri_v_kind, v) >= 0 and not ri_is_fp(t) and t != ri_void and not mg_remat(v) {
             rg_iset(mg_ci, v, rg_ilen(mg_cv))
             rg_ipush(mg_cv, v)
         }

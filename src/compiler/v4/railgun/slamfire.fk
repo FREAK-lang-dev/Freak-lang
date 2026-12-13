@@ -36,6 +36,13 @@ pilot sf_save_base = 0
 pilot sf_emergency = 0
 pilot sf_slot_off = 0
 pilot sf_labels = 0
+-- MAGNETO-only peepholes: uses per value, the icmp whose flags the next
+-- cond_br jumps on (and its condition), and the label bound right after
+-- the current block (a branch there falls through).
+pilot sf_nuse = 0
+pilot sf_fused = 0 - 1
+pilot sf_fused_cc = 0
+pilot sf_next_label = 0 - 1
 
 task sf_fail(message: word) -> void {
     rg_fail("SLAMFIRE @" + rg_wget(ri_fn_name, ri_fn) + ": " + message)
@@ -55,18 +62,83 @@ task sf_home(v: int) -> int {
     give back rg_iget(mg_home, v)
 }
 
--- Operand k = v at size bytes: its register, or its frame slot.
+-- The slot-form value of a rematerialized constant.
+task sf_imm_of(v: int) -> int {
+    pilot i = rg_iget(ri_v_owner, v)
+    give back sf_const_form(rg_iget(ri_cpool, rg_iget(ri_i_aux, i)), rg_iget(ri_i_ty, i))
+}
+
+-- The frame offset a rematerialized stack_addr names.
+task sf_addr_of(v: int) -> int {
+    give back sf_slot_base - rg_iget(sf_slot_off, rg_iget(ri_i_aux, rg_iget(ri_v_owner, v)))
+}
+
+-- Before an instruction takes v through sf_x_val: a rematerialized
+-- stack address goes into r11 first.
+task sf_pre(v: int) -> void {
+    if mg_remat(v) and not mg_imm(v) {
+        rg_x_reg(0, 11, 8)
+        rg_x_mem(1, sf_rbp, sf_addr_of(v), 8)
+        rg_x(mz_lea, 2)
+    }
+}
+
+-- Operand k = v at size bytes: its register, its frame slot, or (when
+-- rematerialized) its immediate or r11 (after sf_pre).
 task sf_x_val(k: int, v: int, size: int) -> void {
+    if mg_remat(v) {
+        if mg_imm(v) { rg_x_imm(k, sf_imm_of(v)) } else { rg_x_reg(k, 11, size) }
+        give back
+    }
     pilot home = sf_home(v)
     if home >= 0 { rg_x_reg(k, home, size) } else { rg_x_mem(k, sf_rbp, sf_val(v), size) }
 }
 
 -- mov reg64, v
 task sf_load(reg: int, v: int) -> void {
+    if mg_remat(v) {
+        rg_x_reg(0, reg, 8)
+        if mg_imm(v) {
+            rg_x_imm(1, sf_imm_of(v))
+            rg_x(mz_mov, 2)
+        } else {
+            rg_x_mem(1, sf_rbp, sf_addr_of(v), 8)
+            rg_x(mz_lea, 2)
+        }
+        give back
+    }
     if sf_home(v) == reg { give back }
     rg_x_reg(0, reg, 8)
     sf_x_val(1, v, 8)
     rg_x(mz_mov, 2)
+}
+
+-- The register an integer result is built in: its MAGNETO register,
+-- unless that holds `keep` (an operand still to be read); else rax.
+task sf_work(res: int, keep: int) -> int {
+    pilot h = sf_home(res)
+    if h < 0 { give back sf_rax }
+    if keep >= 0 and sf_home(keep) == h { give back sf_rax }
+    give back h
+}
+
+-- The register v is read from: its MAGNETO register, or `scratch` after
+-- loading it there.
+task sf_reg_of(v: int, scratch: int) -> int {
+    pilot h = sf_home(v)
+    if h >= 0 and not mg_remat(v) { give back h }
+    sf_load(scratch, v)
+    give back scratch
+}
+
+-- A memory operand k for the address in ptr value p (size bytes):
+-- [rbp - offset] for a stack address, [home], or [rcx] after loading it.
+task sf_x_addr(k: int, p: int, size: int) -> void {
+    if mg_remat(p) and not mg_imm(p) {
+        rg_x_mem(k, sf_rbp, sf_addr_of(p), size)
+    } else {
+        rg_x_mem(k, sf_reg_of(p, sf_rcx), 0, size)
+    }
 }
 
 task sf_store(v: int, reg: int) -> void {
@@ -112,10 +184,14 @@ task sf_ri(id: int, a: int, sa: int, imm: int) -> void {
 
 -- Bring rax back to the slot form of type ty (sign-extended; i1 0/1).
 task sf_norm(ty: int) -> void {
-    if ty == ri_i32 { sf_rr(mz_movsxd, sf_rax, 8, sf_rax, 4) }
-    if ty == ri_i16 { sf_rr(mz_movsx, sf_rax, 8, sf_rax, 2) }
-    if ty == ri_i8 { sf_rr(mz_movsx, sf_rax, 8, sf_rax, 1) }
-    if ty == ri_i1 { sf_ri(mz_and, sf_rax, 4, 1) }
+    sf_norm_in(sf_rax, ty)
+}
+
+task sf_norm_in(r: int, ty: int) -> void {
+    if ty == ri_i32 { sf_rr(mz_movsxd, r, 8, r, 4) }
+    if ty == ri_i16 { sf_rr(mz_movsx, r, 8, r, 2) }
+    if ty == ri_i8 { sf_rr(mz_movsx, r, 8, r, 1) }
+    if ty == ri_i1 { sf_ri(mz_and, r, 4, 1) }
 }
 
 -- Zero-extend register reg from type ty (its slot form) to 64 bits.
@@ -258,7 +334,8 @@ task sf_edge_moves(e: int) -> void {
     if mg_on {
         pilot m = 0
         repeat until m >= n {
-            wm_add(sf_loc(rg_iget(ri_vpool, rg_iget(ri_br_start, e) + m)), sf_loc(rg_iget(ri_vpool, rg_iget(ri_b_pstart, target) + m)))
+            pilot src = rg_iget(ri_vpool, rg_iget(ri_br_start, e) + m)
+            if not mg_remat(src) { wm_add(sf_loc(src), sf_loc(rg_iget(ri_vpool, rg_iget(ri_b_pstart, target) + m))) }
             m += 1
         }
         wm_resolve()
@@ -267,6 +344,23 @@ task sf_edge_moves(e: int) -> void {
             sf_loc_operand(0, rg_iget(wm_out_dst, m))
             sf_loc_operand(1, rg_iget(wm_out_src, m))
             rg_x(mz_mov, 2)
+            m += 1
+        }
+        -- Rematerialized sources last: their destinations may still have
+        -- been read as sources above.
+        m = 0
+        repeat until m >= n {
+            pilot src = rg_iget(ri_vpool, rg_iget(ri_br_start, e) + m)
+            if mg_remat(src) {
+                pilot dst = rg_iget(ri_vpool, rg_iget(ri_b_pstart, target) + m)
+                pilot home = sf_home(dst)
+                if home >= 0 {
+                    sf_load(home, src)
+                } else {
+                    sf_load(11, src)
+                    sf_store(dst, 11)
+                }
+            }
             m += 1
         }
         give back
@@ -455,7 +549,10 @@ task sf_instruction(i: int) -> void {
     pilot res = rg_iget(ri_i_res, i)
     pilot t0 = 0
     if a >= 0 { t0 = rg_iget(ri_v_ty, a) }
-    if op == ro_consti {
+    if mg_remat(res) {
+        -- rematerialized at each use
+        pilot nothing = 0
+    } else if op == ro_consti {
         sf_mov_imm(sf_const_form(rg_iget(ri_cpool, aux), ty))
         sf_store(res, sf_rax)
     } else if op == ro_constf {
@@ -483,22 +580,33 @@ task sf_instruction(i: int) -> void {
         sf_load(sf_rax, a)
         sf_store(res, sf_rax)
     } else if op == ro_add or op == ro_sub or op == ro_and or op == ro_or or op == ro_xor or op == ro_mul {
-        sf_load(sf_rax, a)
-        rg_x_reg(0, sf_rax, 8)
-        sf_x_val(1, c, 8)
-        pilot id = mz_add
-        if op == ro_sub { id = mz_sub }
-        if op == ro_and { id = mz_and }
-        if op == ro_or { id = mz_or }
-        if op == ro_xor { id = mz_xor }
-        if op == ro_mul { id = mz_imul }
-        rg_x(id, 2)
-        sf_norm(ty)
-        sf_store(res, sf_rax)
+        pilot w = sf_work(res, c)
+        if op == ro_mul and mg_imm(c) {
+            sf_load(w, a)
+            rg_x_reg(0, w, 8)
+            rg_x_reg(1, w, 8)
+            rg_x_imm(2, sf_imm_of(c))
+            rg_x(mz_imul, 3)
+        } else {
+            sf_pre(c)
+            sf_load(w, a)
+            rg_x_reg(0, w, 8)
+            sf_x_val(1, c, 8)
+            pilot id = mz_add
+            if op == ro_sub { id = mz_sub }
+            if op == ro_and { id = mz_and }
+            if op == ro_or { id = mz_or }
+            if op == ro_xor { id = mz_xor }
+            if op == ro_mul { id = mz_imul }
+            rg_x(id, 2)
+        }
+        sf_norm_in(w, ty)
+        sf_store(res, w)
     } else if op == ro_sdiv or op == ro_srem {
+        if mg_remat(c) { sf_load(sf_rcx, c) }
         sf_load(sf_rax, a)
         rg_x(mz_cqo, 0)
-        sf_x_val(0, c, 8)
+        if mg_remat(c) { rg_x_reg(0, sf_rcx, 8) } else { sf_x_val(0, c, 8) }
         rg_x(mz_idiv, 1)
         if op == ro_srem { sf_rr(mz_mov, sf_rax, 8, sf_rdx, 8) }
         sf_norm(ty)
@@ -515,18 +623,28 @@ task sf_instruction(i: int) -> void {
         sf_norm(ty)
         sf_store(res, sf_rax)
     } else if op == ro_shl or op == ro_ashr or op == ro_lshr {
-        sf_load(sf_rcx, c)
-        if ty == ri_i1 or ty == ri_i8 or ty == ri_i16 { sf_ri(mz_and, sf_rcx, 4, ri_type_bytes(ty) * 8 - 1) }
-        sf_load(sf_rax, a)
         pilot size = 8
         if ty == ri_i32 { size = 4 }
-        if op == ro_lshr and size == 8 { sf_zext(sf_rax, ty) }
+        pilot mask = 63
+        if ty == ri_i32 { mask = 31 }
+        if ty == ri_i1 or ty == ri_i8 or ty == ri_i16 { mask = ri_type_bytes(ty) * 8 - 1 }
         pilot id = mz_shl
         if op == ro_ashr { id = mz_sar }
         if op == ro_lshr { id = mz_shr }
-        sf_rr(id, sf_rax, size, sf_rcx, 1)
-        sf_norm(ty)
-        sf_store(res, sf_rax)
+        pilot w = sf_work(res, c)
+        if mg_imm(c) {
+            sf_load(w, a)
+            if op == ro_lshr and size == 8 { sf_zext(w, ty) }
+            sf_ri(id, w, size, sf_imm_of(c) & mask)
+        } else {
+            sf_load(sf_rcx, c)
+            if mask < 31 { sf_ri(mz_and, sf_rcx, 4, mask) }
+            sf_load(w, a)
+            if op == ro_lshr and size == 8 { sf_zext(w, ty) }
+            sf_rr(id, w, size, sf_rcx, 1)
+        }
+        sf_norm_in(w, ty)
+        sf_store(res, w)
     } else if op >= ro_fadd and op <= ro_fdiv {
         sf_fload(0, a, ty)
         rg_x_reg(0, 0, 16)
@@ -544,13 +662,22 @@ task sf_instruction(i: int) -> void {
         if ty == ri_f32 { sf_ri(mz_btc, sf_rax, 4, 31) } else { sf_ri(mz_btc, sf_rax, 8, 63) }
         sf_store(res, sf_rax)
     } else if op == ro_icmp {
-        sf_load(sf_rax, a)
-        rg_x_reg(0, sf_rax, 8)
+        sf_pre(c)
+        pilot ra = sf_reg_of(a, sf_rax)
+        rg_x_reg(0, ra, 8)
         sf_x_val(1, c, 8)
         rg_x(mz_cmp, 2)
-        sf_setcc(sf_icc(rg_iget(ri_i_flags, i)), sf_rax)
-        sf_rr(mz_movzx, sf_rax, 4, sf_rax, 1)
-        sf_store(res, sf_rax)
+        pilot cc = sf_icc(rg_iget(ri_i_flags, i))
+        pilot next = rg_iget(ri_i_next, i)
+        if mg_on and next >= 0 and rg_iget(ri_i_op, next) == ro_condbr and rg_iget(ri_i_a0, next) == res and rg_iget(sf_nuse, res) == 1 {
+            -- the cond_br right after jumps on the flags
+            sf_fused = res
+            sf_fused_cc = cc
+        } else {
+            sf_setcc(cc, sf_rax)
+            sf_rr(mz_movzx, sf_rax, 4, sf_rax, 1)
+            sf_store(res, sf_rax)
+        }
     } else if op == ro_fcmp {
         sf_fcmp(rg_iget(ri_i_flags, i), t0, a, c)
         sf_store(res, sf_rax)
@@ -610,53 +737,86 @@ task sf_instruction(i: int) -> void {
         if ty == ri_i32 { sf_norm(ty) }
         sf_store(res, sf_rax)
     } else if op == ro_stackaddr {
+        -- (MAGNETO rematerializes these; see the top)
         rg_x_reg(0, sf_rax, 8)
         rg_x_mem(1, sf_rbp, sf_slot_base - rg_iget(sf_slot_off, aux), 8)
         rg_x(mz_lea, 2)
         sf_store(res, sf_rax)
     } else if op == ro_ptradd {
-        sf_load(sf_rax, a)
-        rg_x_reg(0, sf_rax, 8)
+        pilot w = sf_work(res, c)
+        sf_pre(c)
+        sf_load(w, a)
+        rg_x_reg(0, w, 8)
         sf_x_val(1, c, 8)
         rg_x(mz_add, 2)
-        sf_store(res, sf_rax)
+        sf_store(res, w)
     } else if op == ro_load {
-        sf_load(sf_rcx, a)
+        pilot w = sf_work(res, 0 - 1)
         if ty == ri_i64 or ty == ri_ptr or ty == ri_f64 {
-            rg_x_reg(0, sf_rax, 8)
-            rg_x_mem(1, sf_rcx, 0, 8)
+            sf_x_addr(1, a, 8)
+            rg_x_reg(0, w, 8)
             rg_x(mz_mov, 2)
         } else if ty == ri_i32 {
-            rg_x_reg(0, sf_rax, 8)
-            rg_x_mem(1, sf_rcx, 0, 4)
+            sf_x_addr(1, a, 4)
+            rg_x_reg(0, w, 8)
             rg_x(mz_movsxd, 2)
         } else if ty == ri_f32 {
-            rg_x_reg(0, sf_rax, 4)
-            rg_x_mem(1, sf_rcx, 0, 4)
+            sf_x_addr(1, a, 4)
+            rg_x_reg(0, w, 4)
             rg_x(mz_mov, 2)
         } else if ty == ri_i1 {
-            rg_x_reg(0, sf_rax, 4)
-            rg_x_mem(1, sf_rcx, 0, 1)
+            sf_x_addr(1, a, 1)
+            rg_x_reg(0, w, 4)
             rg_x(mz_movzx, 2)
-            sf_ri(mz_and, sf_rax, 4, 1)
+            sf_ri(mz_and, w, 4, 1)
         } else {
-            rg_x_reg(0, sf_rax, 8)
-            rg_x_mem(1, sf_rcx, 0, ri_type_bytes(ty))
+            sf_x_addr(1, a, ri_type_bytes(ty))
+            rg_x_reg(0, w, 8)
             rg_x(mz_movsx, 2)
         }
-        sf_store(res, sf_rax)
+        sf_store(res, w)
     } else if op == ro_store {
-        sf_load(sf_rcx, c)
-        sf_load(sf_rax, a)
         pilot size = ri_type_bytes(t0)
-        rg_x_mem(0, sf_rcx, 0, size)
-        rg_x_reg(1, sf_rax, size)
+        pilot rv = sf_reg_of(a, sf_rax)
+        sf_x_addr(0, c, size)
+        rg_x_reg(1, rv, size)
         rg_x(mz_mov, 2)
     } else if op == ro_call or op == ro_callind {
         sf_call(i)
     } else if op == ro_br {
         sf_edge_moves(aux)
-        rg_mz_jump(0 - 1, sf_block_label(rg_iget(ri_br_target, aux)))
+        pilot to = sf_block_label(rg_iget(ri_br_target, aux))
+        if not mg_on or to != sf_next_label { rg_mz_jump(0 - 1, to) }
+    } else if op == ro_condbr and mg_on {
+        -- cc: the x86 condition for the true edge
+        pilot cc = 5
+        if sf_fused == a {
+            cc = sf_fused_cc
+        } else {
+            pilot ra = sf_reg_of(a, sf_rax)
+            sf_rr(mz_test, ra, 4, ra, 4)
+        }
+        sf_fused = 0 - 1
+        pilot tl = sf_block_label(rg_iget(ri_br_target, aux))
+        pilot fl = sf_block_label(rg_iget(ri_br_target, aux + 1))
+        if rg_iget(ri_br_len, aux) == 0 and rg_iget(ri_br_len, aux + 1) == 0 {
+            if fl == sf_next_label {
+                rg_mz_jump(cc, tl)
+            } else if tl == sf_next_label {
+                rg_mz_jump(cc ^ 1, fl)
+            } else {
+                rg_mz_jump(cc, tl)
+                rg_mz_jump(0 - 1, fl)
+            }
+        } else {
+            pilot other = rg_mz_new_label()
+            rg_mz_jump(cc ^ 1, other)
+            sf_edge_moves(aux)
+            rg_mz_jump(0 - 1, tl)
+            rg_mz_bind(other)
+            sf_edge_moves(aux + 1)
+            if fl != sf_next_label { rg_mz_jump(0 - 1, fl) }
+        }
     } else if op == ro_condbr {
         sf_load(sf_rax, a)
         sf_rr(mz_test, sf_rax, 4, sf_rax, 4)
@@ -678,6 +838,39 @@ task sf_instruction(i: int) -> void {
         rg_x(mz_ud2, 0)
     } else {
         sf_fail("cannot compile opcode " + word_from_int(op))
+    }
+}
+
+task sf_use(v: int) -> void {
+    if v >= 0 { rg_iset(sf_nuse, v, rg_iget(sf_nuse, v) + 1) }
+}
+
+task sf_use_range(start: int, n: int) -> void {
+    pilot k = 0
+    repeat until k >= n {
+        sf_use(rg_iget(ri_vpool, start + k))
+        k += 1
+    }
+}
+
+-- How often each value is read (operands, call and edge arguments).
+task sf_count_uses() -> void {
+    if sf_nuse != 0 { rg_irelease(sf_nuse) }
+    sf_nuse = cd_vec(ri_value_count(), 0)
+    pilot ord = 0
+    repeat until ord >= rg_ilen(ri_b_order) {
+        pilot i = rg_iget(ri_b_first, rg_iget(ri_b_order, ord))
+        repeat until i < 0 {
+            pilot op = rg_iget(ri_i_op, i)
+            pilot aux = rg_iget(ri_i_aux, i)
+            sf_use(rg_iget(ri_i_a0, i))
+            sf_use(rg_iget(ri_i_a1, i))
+            if op == ro_call or op == ro_callind { sf_use_range(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux)) }
+            if op == ro_br or op == ro_condbr { sf_use_range(rg_iget(ri_br_start, aux), rg_iget(ri_br_len, aux)) }
+            if op == ro_condbr { sf_use_range(rg_iget(ri_br_start, aux + 1), rg_iget(ri_br_len, aux + 1)) }
+            i = rg_iget(ri_i_next, i)
+        }
+        ord += 1
     }
 }
 
@@ -770,9 +963,10 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
             sf_fstore(v, nf, t)
             nf += 1
         } else if not ri_is_fp(t) and ni < 6 {
-            sf_rr(mz_mov, sf_rax, 8, sf_int_arg_reg(ni), 8)
-            sf_norm(t)
-            sf_store(v, sf_rax)
+            pilot w = sf_work(v, 0 - 1)
+            sf_rr(mz_mov, w, 8, sf_int_arg_reg(ni), 8)
+            sf_norm_in(w, t)
+            sf_store(v, w)
             ni += 1
         } else {
             rg_x_reg(0, sf_rax, 8)
@@ -784,10 +978,14 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
         }
         k += 1
     }
+    if mg_on { sf_count_uses() }
+    sf_fused = 0 - 1
     -- Blocks in text order (the verifier made sure every one is defined).
     pilot ord = 0
     repeat until ord >= rg_ilen(ri_b_order) or rg_failed {
         b = rg_iget(ri_b_order, ord)
+        sf_next_label = 0 - 1
+        if ord + 1 < rg_ilen(ri_b_order) { sf_next_label = sf_block_label(rg_iget(ri_b_order, ord + 1)) }
         rg_mz_bind(sf_block_label(b))
         pilot i = rg_iget(ri_b_first, b)
         repeat until i < 0 or rg_failed {
