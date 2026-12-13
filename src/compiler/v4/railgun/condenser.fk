@@ -1110,8 +1110,10 @@ task cd_compact_params(b: int) -> void {
 -- Loop-contiguous block order over the current RPO (pass 1).
 pilot cd_lists = 0
 pilot cd_list_start = 0
-pilot cd_header = 0
 pilot cd_order = 0
+pilot cd_loop_of = 0
+pilot cd_header = 0
+pilot cd_lsrc = 0
 
 task cd_emit(owner: int) -> void {
     pilot k = rg_iget(cd_list_start, owner)
@@ -1126,25 +1128,30 @@ task cd_emit(owner: int) -> void {
     }
 }
 
-task cd_layout() -> void {
+-- Loop nesting over the current RPO: cd_loop_of[b] is the header of
+-- b's innermost loop (for a header, of the loop around it; -1 at the
+-- top), cd_header[b] is 1 for loop headers. Headers are taken in
+-- decreasing RPO number, each walking back from its latches without
+-- passing the header; blocks already in an inner loop are skipped by
+-- climbing to that loop's outermost header so far. cd_lsrc maps an
+-- edge to its source block. Release with cd_loops_release().
+
+task cd_find_loops() -> void {
     pilot nb = ri_block_count()
     pilot np = rg_ilen(ri_rpo)
-    -- Predecessors (block ids) of reachable blocks.
     cd_in_edges()
-    pilot src = cd_vec(rg_ilen(ri_br_target), 0 - 1)
+    cd_lsrc = cd_vec(rg_ilen(ri_br_target), 0 - 1)
     pilot r = 0
     repeat until r >= np {
         pilot b = rg_iget(ri_rpo, r)
         pilot e = 0
         repeat until e >= ri_edge_count(b) {
-            rg_iset(src, ri_edge_at(b, e), b)
+            rg_iset(cd_lsrc, ri_edge_at(b, e), b)
             e += 1
         }
         r += 1
     }
-    -- Innermost loop of every block: headers in decreasing RPO number,
-    -- each walking back from its latches without passing the header.
-    pilot loop_of = cd_vec(nb, 0 - 1)
+    cd_loop_of = cd_vec(nb, 0 - 1)
     cd_header = cd_vec(nb, 0)
     pilot stack = rg_inew()
     r = np - 1
@@ -1152,7 +1159,7 @@ task cd_layout() -> void {
         pilot h = rg_iget(ri_rpo, r)
         pilot e = 0
         repeat until e >= cd_in_count(h) {
-            pilot u = rg_iget(src, cd_in_at(h, e))
+            pilot u = rg_iget(cd_lsrc, cd_in_at(h, e))
             if ri_dominates(h, u) {
                 rg_iset(cd_header, h, 1)
                 rg_ipush(stack, u)
@@ -1162,18 +1169,52 @@ task cd_layout() -> void {
         repeat until rg_ilen(stack) == 0 {
             pilot x = rg_iget(stack, rg_ilen(stack) - 1)
             rg_vec_len[stack] = rg_ilen(stack) - 1
-            repeat until rg_iget(loop_of, x) < 0 { x = rg_iget(loop_of, x) }
+            repeat until rg_iget(cd_loop_of, x) < 0 { x = rg_iget(cd_loop_of, x) }
             if x != h and ri_dominates(h, x) {
-                rg_iset(loop_of, x, h)
+                rg_iset(cd_loop_of, x, h)
                 pilot q = 0
                 repeat until q >= cd_in_count(x) {
-                    rg_ipush(stack, rg_iget(src, cd_in_at(x, q)))
+                    rg_ipush(stack, rg_iget(cd_lsrc, cd_in_at(x, q)))
                     q += 1
                 }
             }
         }
         r -= 1
     }
+    rg_irelease(stack)
+}
+
+task cd_loops_release() -> void {
+    rg_irelease(cd_loop_of)
+    rg_irelease(cd_header)
+    rg_irelease(cd_lsrc)
+    rg_irelease(cd_in_start)
+    rg_irelease(cd_in_list)
+    cd_loop_of = 0
+    cd_header = 0
+    cd_lsrc = 0
+    cd_in_start = 0
+    cd_in_list = 0
+}
+
+-- Loop depth of block b (0 outside every loop).
+task cd_depth(b: int) -> int {
+    pilot d = 0
+    pilot x = b
+    if rg_iget(cd_header, x) == 0 { x = rg_iget(cd_loop_of, x) }
+    repeat until x < 0 {
+        d += 1
+        x = rg_iget(cd_loop_of, x)
+    }
+    give back d
+}
+
+task cd_layout() -> void {
+    pilot nb = ri_block_count()
+    pilot np = rg_ilen(ri_rpo)
+    cd_find_loops()
+    pilot loop_of = cd_loop_of
+    pilot r = 0
     -- Lists: each header owns its loop (itself first); nb is the root.
     pilot counts = cd_vec(nb + 2, 0)
     r = 0
@@ -1229,10 +1270,7 @@ task cd_layout() -> void {
     rg_irelease(cd_lists)
     rg_irelease(cd_list_start)
     rg_irelease(counts)
-    rg_irelease(stack)
-    rg_irelease(loop_of)
-    rg_irelease(cd_header)
-    rg_irelease(src)
+    cd_loops_release()
 }
 
 task cd_condense() -> void {
@@ -1352,10 +1390,6 @@ task cd_condense() -> void {
     rg_irelease(cd_work)
     rg_irelease(cd_gone)
     rg_irelease(cd_res)
-    rg_irelease(cd_in_start)
-    rg_irelease(cd_in_list)
-    cd_in_start = 0
-    cd_in_list = 0
     ri_verify()
     if rg_failed { rg_error = "CONDENSER left invalid rgir in @" + rg_wget(ri_fn_name, ri_fn) + ": " + rg_error }
 }
