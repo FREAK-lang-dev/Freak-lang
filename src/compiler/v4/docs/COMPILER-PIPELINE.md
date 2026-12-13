@@ -136,7 +136,7 @@ conditions. `v35_native_while_casing_execute_smoke.fk` adds three actual LLVM
 programs with case-preserving scalar task, alias and local names. Aggregate
 constructors and global values retain their existing native lowering limits.
 Run their gate with
-`python src/compiler/v4/check_v4.py --smoke v35_while_contract --smoke v35_native_while_execute --smoke v35_native_while_casing_execute`.
+`python src/compiler/v4/tools/check_v4.py --smoke v35_while_contract --smoke v35_native_while_execute --smoke v35_native_while_casing_execute`.
 V3.5's counted forms lower too: `for each i in a..b` (with `..=` and `step`),
 `repeat N times with i` and `for (pilot i = 0; cond; step)`. Bounds, counts
 and steps evaluate once, in source order; each iteration binds a fresh,
@@ -147,7 +147,7 @@ step must be positive`. A range is two touching `.` tokens (and `=` for
 frontend, scope, Meiya and snapshot cases and
 `v35_native_counted_execute_smoke.fk` runs five native programs
 (`examples/v35_counted_*`); run them with
-`python src/compiler/v4/check_v4.py --smoke v35_counted_contract --smoke v35_native_counted_execute`.
+`python src/compiler/v4/tools/check_v4.py --smoke v35_counted_contract --smoke v35_native_counted_execute`.
 Ungrouped multiline condition continuation remains separate; the frozen
 bootstrap source pin is unchanged.
 
@@ -560,7 +560,7 @@ not extend aggregate native lowering; semicolon-separated arms retain their
 existing syntax boundary.
 
 ```powershell
-python -B -u src/compiler/v4/check_v4.py --smoke v35_when_terminal_contract
+python -B -u src/compiler/v4/tools/check_v4.py --smoke v35_when_terminal_contract
 ```
 
 The two compiler fixtures have 33 process-isolated contracts under the
@@ -570,7 +570,7 @@ requires real ASan/UBSan controls. It retains source, sealed/restored LLVM,
 compiler images, commands, raw outputs and a report in a fresh work directory.
 
 ```powershell
-python -B -u src/compiler/v4/check_v4.py --smoke mir_training_cap_contract --smoke mir_if_terminal_contract
+python -B -u src/compiler/v4/tools/check_v4.py --smoke mir_training_cap_contract --smoke mir_if_terminal_contract
 python -B -u tests/v4_training_if_native.py --plain --work build/training-if-plain
 python -B -u tests/v4_training_if_native.py --work build/training-if-sanitized
 ```

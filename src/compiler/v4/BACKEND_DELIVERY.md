@@ -29,7 +29,7 @@ rejects the same modules with `ptr type is only supported in
 
 What keeps it true:
 
-- [`llvm_text_floor.py`](llvm_text_floor.py) holds `MIN_LLVM_MAJOR = 15`, a
+- [`llvm_text_floor.py`](tools/llvm_text_floor.py) holds `MIN_LLVM_MAJOR = 15`, a
   list of IR syntax that only newer LLVM parses (`memory(...)`, `zext nneg`,
   `or disjoint`, `trunc nuw`, `getelementptr nuw`, `range(...)`,
   `icmp samesign`, `captures(...)` and others) and a typed-pointer check.
@@ -207,7 +207,7 @@ They answer the first problem as text.
 **The gate.** The V4 compiler takes a third positional argument after the panic policy and root mode, `module-check`: after
 codegen it reads the module text, checks it, prints it, compares the result
 with the text inside FREAK, reports `v4-module-check=ok` with counts, and
-emits the printed module. [`llvm_module_gate.py`](llvm_module_gate.py) runs
+emits the printed module. [`llvm_module_gate.py`](tools/llvm_module_gate.py) runs
 that mode for every native example and every V4 target (the four release
 targets and `wasm32-unknown-wasip1`) and also compares the printed module
 byte for byte with the plain mode's output. Programs codegen refuses for a
@@ -342,7 +342,7 @@ verifies it, runs `default<O0..O3>` (or `Os`, `Oz`) and writes the object,
 with no Clang. `build_llvm_bridge.build_text_driver` links it against the
 same static LLVM as the probes.
 
-**The differential gate** ([`llvm_inprocess_gate.py`](llvm_inprocess_gate.py),
+**The differential gate** ([`llvm_inprocess_gate.py`](tools/llvm_inprocess_gate.py),
 CI job "V4 LLVM bridge") compiles every native example once to its host
 module, then at O0, O2 and O3 makes an object of it twice, through
 `clang -O<n> -c` and through the driver. Both are linked against the same

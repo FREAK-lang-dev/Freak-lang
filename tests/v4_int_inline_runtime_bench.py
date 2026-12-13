@@ -276,15 +276,15 @@ def source_imports(work: Path):
 
 
 def dependencies():
-    sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(ROOT / "src/compiler/v4")]
+    sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(ROOT / "src/compiler/v4/tools")]
     import v4_checked_numeric_codegen as numeric
     import v4_scalar_sum_codegen as scalar
     import build_v4 as build
     from freakc import v4_native_runtime as inventory
     expected = ((numeric, ROOT / "tests/v4_checked_numeric_codegen.py"),
                 (scalar, ROOT / "tests/v4_scalar_sum_codegen.py"),
-                (build, ROOT / "src/compiler/v4/build_v4.py"),
-                (build.checks, ROOT / "src/compiler/v4/check_v4.py"),
+                (build, ROOT / "src/compiler/v4/tools/build_v4.py"),
+                (build.checks, ROOT / "src/compiler/v4/tools/check_v4.py"),
                 (inventory, ROOT / "freakc/v4_native_runtime.py"))
     if any(Path(module.__file__).resolve() != path.resolve() for module, path in expected):
         raise GateError("native runtime gate imported a different checkout's compiler/harness")
@@ -996,7 +996,7 @@ def run_gate(args, report: dict) -> None:
     vendor_paths = [ROOT / name for name in vendor_names]
     inputs = [SOURCE, Path(__file__), ROOT / "tests/test_v4_int_inline_runtime_bench.py",
               ROOT / "tests/v4_checked_numeric_codegen.py", ROOT / "tests/v4_scalar_sum_codegen.py",
-              Path(checks.__file__), ROOT / "src/compiler/v4/build_v4.py",
+              Path(checks.__file__), ROOT / "src/compiler/v4/tools/build_v4.py",
               ROOT / "src/compiler/v4/native-runtime.manifest",
               checks.TESTS_ROOT / "checked_numeric_execute_smoke.fk", checks.TESTS_ROOT / "checked_numeric_contract_smoke.fk",
               *runtime_paths, *header_paths, *vendor_paths,

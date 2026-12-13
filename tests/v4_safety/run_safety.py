@@ -282,7 +282,7 @@ class Runner:
 
     def link_args(self) -> list[str]:
         # The same final link flags build_v4.py uses for native programs.
-        sys.path.insert(0, str(V4_ROOT))
+        sys.path.insert(0, str(V4_ROOT / "tools"))
         sys.path.insert(0, str(ROOT))
         import check_v4
         return list(check_v4.runtime_platform_final_link_args())
@@ -394,14 +394,14 @@ def find_compiler(explicit: Path | None, clang: str) -> Path:
     env = os.environ.get("FREAK_V4_COMPILER", "")
     if env:
         return Path(env).resolve()
-    sys.path.insert(0, str(V4_ROOT))
+    sys.path.insert(0, str(V4_ROOT / "tools"))
     sys.path.insert(0, str(ROOT))
     import build_v4
     return build_v4.bootstrap(clang)
 
 
 def host_target() -> str:
-    sys.path.insert(0, str(V4_ROOT))
+    sys.path.insert(0, str(V4_ROOT / "tools"))
     sys.path.insert(0, str(ROOT))
     import build_v4
     return build_v4.host_target()

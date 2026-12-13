@@ -74,8 +74,8 @@ Portable baseline/tool hashes, source hashes and gate evidence are in
 Raw captures and independent reviews remain in `/workspace/v4-correctness6`.
 
 ```sh
-python src/compiler/v4/check_v4.py --smoke H6
-python src/compiler/v4/check_v4.py
+python src/compiler/v4/tools/check_v4.py --smoke H6
+python src/compiler/v4/tools/check_v4.py
 python -u -m freakc audit-conformance
 python -u tools/release_version.py check
 ```
@@ -250,7 +250,7 @@ follow-ups; they do not change the tested compiler or smoke harness.
 python v4_scale_bench.py --sizes 200 400 800 --check --mem-limit-mb 5000 --timeout 400 --json /tmp/v4-six.json
 python v4_scale_bench.py --shapes tasks --sizes 3200 8000 --check --mem-limit-mb 5000 --timeout 400 --json /tmp/v4-big.json
 python v4_scale_bench.py --shapes impl --sizes 400 --profile --check --json /tmp/v4-impl-profile.json
-python src/compiler/v4/check_v4.py
+python src/compiler/v4/tools/check_v4.py
 python -u -m freakc audit-conformance
 python tools/release_version.py check
 ```
@@ -409,8 +409,8 @@ the integrated compiler, optimization flag and auditor-only budget delta
 does not change the tested compiler sources.
 
 ```sh
-python src/compiler/v4/build_v4.py --compiler-opt 2 src/compiler/v4/examples/hello_world.fk -o /tmp/hello-v4
-python src/compiler/v4/check_v4.py
+python src/compiler/v4/tools/build_v4.py --compiler-opt 2 src/compiler/v4/examples/hello_world.fk -o /tmp/hello-v4
+python src/compiler/v4/tools/check_v4.py
 python -u -m freakc audit-conformance
 python tools/release_version.py check
 ```
@@ -494,11 +494,11 @@ and strict root rejection. Host linking is tested; complete cross-platform FFI
 ABI behavior is not established.
 
 ```sh
-python src/compiler/v4/check_v4.py
-python src/compiler/v4/check_v4.py --smoke "LLVM module execution"
+python src/compiler/v4/tools/check_v4.py
+python src/compiler/v4/tools/check_v4.py --smoke "LLVM module execution"
 python -u -m freakc audit-conformance
 python tools/release_version.py check
-python src/compiler/v4/build_v4.py src/compiler/v4/examples/fib_collatz.fk -o build/v4-demo
+python src/compiler/v4/tools/build_v4.py src/compiler/v4/examples/fib_collatz.fk -o build/v4-demo
 ```
 
 The full gate passes all 268 executable smokes at the final W1 checkpoint,

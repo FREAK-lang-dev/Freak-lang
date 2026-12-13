@@ -34,7 +34,7 @@ CRATES = ("freak_span", "freak_diag", "freak_macro_api", "freak_arena", "freak_i
 OWNED_NAMES = ("src/compiler/v4/tests/typed_os_entry_contract_smoke.fk", "src/compiler/v4/tests/typed_os_entry_execute_smoke.fk", "tests/v4_typed_os_entry_codegen.py", "tests/test_v4_typed_os_entry_codegen.py", "src/compiler/v4/TYPED_OS_ENTRY_CONTRACT.md")
 SUPPORT_NAME = "tests/v4_c_integer_runtime.py"
 SUPPORT_SHA = "1fe37e9bf8f33c72193e85cfa87ffef78ed29bc0663ff447acd35a42f6fbd8e2"
-GUARD_NAME = "src/compiler/v4/check_v4.py"
+GUARD_NAME = "src/compiler/v4/tools/check_v4.py"
 SCOPE = "Only prelude maybe<int>/result<word,word>, parser120/process202203/fs204 and zero-parameter native entry; broader sums/List/B01/native unwind remain fenced."
 BRIDGE_COUNTS = {
     "argument_bounds": (6, 0, 0, 2), "argument_parser": (1, 1, 0, 1),

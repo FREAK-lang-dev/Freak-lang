@@ -23,7 +23,7 @@ from pathlib import Path
 # bootstrap.lock), so new crates are added here only; check_crate_boundaries
 # requires the frozen list to stay an ordered subsequence of this one.
 CRATE_SOURCE_PATHS = tuple(
-    (Path(__file__).resolve().parent / "crate-sources.manifest")
+    (Path(__file__).resolve().parents[1] / "crate-sources.manifest")
     .read_text(encoding="utf-8").splitlines()
 )
 if (not CRATE_SOURCE_PATHS or len(set(CRATE_SOURCE_PATHS)) != len(CRATE_SOURCE_PATHS)
@@ -16170,7 +16170,7 @@ def check_snapshot_inventories() -> None:
     llvm_runtime_source = read_text(RUNTIME_ROOT / "freak_llvm_runtime.c")
     emitter_source = read_text(ROOT / "freakc" / "emitter.py")
     llvm_emitter_source = read_text(ROOT / "src" / "compiler" / "v3" / "emit_llvm.fk")
-    check_source = read_text(V4_ROOT / "check_v4.py")
+    check_source = read_text(V4_ROOT / "tools" / "check_v4.py")
     violations: list[str] = []
 
     expected_section_count = len(UNIT_SNAPSHOT_SECTIONS)
@@ -18100,7 +18100,7 @@ def expected_native_stdout(text: str) -> str:
 def llvm_text_floor_module():
     """llvm_text_floor, imported on first use so frozen-source loaders of
     this file need nothing beside it."""
-    here = str(V4_ROOT)
+    here = str(V4_ROOT / "tools")
     if here not in sys.path:
         sys.path.insert(0, here)
     import llvm_text_floor
@@ -19406,7 +19406,7 @@ def check_v4_native_maybe_result() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier3_native_maybe_result.exe" if sys.platform == "win32" else "tier3_native_maybe_result.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native maybe/result", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -19421,7 +19421,7 @@ def check_v4_native_maybe_result() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_native_maybe_result_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 maybe/result module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -19487,7 +19487,7 @@ def check_v4_native_maybe_result() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -19728,7 +19728,7 @@ def check_v4_native_shapes() -> None:
         executable = RUNTIME_BUILD_ROOT / (f"tier3_native_{stem}.exe" if sys.platform == "win32" else f"tier3_native_{stem}.native")
         executable.unlink(missing_ok=True)
         built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
             label=f"V4 build command: native {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if built.returncode != 0 or not executable.exists():
@@ -19754,7 +19754,7 @@ def check_v4_native_shapes() -> None:
             module_path = RUNTIME_BUILD_ROOT / f"tier3_native_{stem}_{triple}.ll"
             module_path.unlink(missing_ok=True)
             emitted = run_with_heartbeat(
-                [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+                [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
                 label=f"V4 {stem} module {triple}", timeout_seconds=180, memory_limit_mb=512,
             )
             if emitted.returncode != 0 or not module_path.exists():
@@ -19989,7 +19989,7 @@ def check_v4_native_shapes() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -20130,7 +20130,7 @@ def check_v4_native_parity_blockers() -> None:
         source = V4_ROOT / "examples" / file_name
         executable = RUNTIME_BUILD_ROOT / (f"tier3_native_{stem}.exe" if sys.platform == "win32" else f"tier3_native_{stem}.native")
         executable.unlink(missing_ok=True)
-        command = [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)]
+        command = [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)]
         if root_mode == "bootstrap":
             command.append("--bootstrap-root")
         built = run_with_heartbeat(command, label=f"V4 build command: native {stem}", timeout_seconds=180, memory_limit_mb=512)
@@ -20144,7 +20144,7 @@ def check_v4_native_parity_blockers() -> None:
         route_source.write_text(text, encoding="utf-8")
         executable = RUNTIME_BUILD_ROOT / (f"{stem}.exe" if sys.platform == "win32" else f"{stem}.native")
         executable.unlink(missing_ok=True)
-        built = run_with_heartbeat([sys.executable, str(V4_ROOT / "build_v4.py"), str(route_source), "-o", str(executable)],
+        built = run_with_heartbeat([sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(route_source), "-o", str(executable)],
                                    label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512)
         if built.returncode != 0 or not executable.exists():
             raise RuntimeError(f"V4 rejected the route constant program {stem}:\n{built.stdout}{built.stderr}")
@@ -20156,7 +20156,7 @@ def check_v4_native_parity_blockers() -> None:
         rejected_source.write_text(text, encoding="utf-8")
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
-        command = [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"]
+        command = [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"]
         if root_mode == "bootstrap":
             command.append("--bootstrap-root")
         rejected = run_with_heartbeat(command, label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512)
@@ -20504,7 +20504,7 @@ def check_v4_native_v35_additions() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_v35_additions.exe" if sys.platform == "win32" else "tier4_native_v35_additions.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native V3.5 additions", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20560,7 +20560,7 @@ def check_v4_native_eventually() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_eventually.exe" if sys.platform == "win32" else "tier4_native_eventually.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native eventually", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20598,7 +20598,7 @@ def check_v4_native_call_prefixes() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_call_prefixes.exe" if sys.platform == "win32" else "tier4_native_call_prefixes.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native call prefixes", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20626,7 +20626,7 @@ def check_v4_native_done_blocks() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_done_blocks.exe" if sys.platform == "win32" else "tier4_native_done_blocks.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native done blocks", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20671,7 +20671,7 @@ def check_v4_native_isekai() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_isekai.exe" if sys.platform == "win32" else "tier4_native_isekai.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native isekai", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20722,7 +20722,7 @@ def check_v4_native_anime_operators() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_anime_operators.exe" if sys.platform == "win32" else "tier4_native_anime_operators.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native anime operators", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20754,7 +20754,7 @@ def check_v4_native_foreshadow() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_foreshadow.exe" if sys.platform == "win32" else "tier4_native_foreshadow.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native foreshadow", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20789,7 +20789,7 @@ def check_v4_native_annotations() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_annotations.exe" if sys.platform == "win32" else "tier4_native_annotations.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native annotations", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20800,7 +20800,7 @@ def check_v4_native_annotations() -> None:
     module_path = RUNTIME_BUILD_ROOT / "tier4_native_annotations.ll"
     module_path.unlink(missing_ok=True)
     emitted = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
         label="V4 annotations module", timeout_seconds=180, memory_limit_mb=512,
     )
     if emitted.returncode != 0 or not module_path.exists():
@@ -20821,7 +20821,7 @@ def check_v4_native_rejections(cases: tuple, label: str) -> int:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -20835,7 +20835,7 @@ def check_v4_native_bitwise() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_bitwise.exe" if sys.platform == "win32" else "tier4_native_bitwise.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native bitwise", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20846,7 +20846,7 @@ def check_v4_native_bitwise() -> None:
     module_path = RUNTIME_BUILD_ROOT / "tier4_native_bitwise.ll"
     module_path.unlink(missing_ok=True)
     emitted = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
         label="V4 bitwise module", timeout_seconds=180, memory_limit_mb=512,
     )
     if emitted.returncode != 0 or not module_path.exists():
@@ -20865,7 +20865,7 @@ def check_v4_native_scalar_conversions() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_scalar_conversions.exe" if sys.platform == "win32" else "tier4_native_scalar_conversions.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native scalar conversions", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20947,7 +20947,7 @@ def check_v4_native_modules() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_modules.exe" if sys.platform == "win32" else "tier4_native_modules.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native modules", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -20963,7 +20963,7 @@ def check_v4_native_modules() -> None:
     module_path = RUNTIME_BUILD_ROOT / "tier4_native_modules.ll"
     module_path.unlink(missing_ok=True)
     emitted = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
         label="V4 modules module", timeout_seconds=180, memory_limit_mb=512,
     )
     if emitted.returncode != 0 or not module_path.exists():
@@ -20982,7 +20982,7 @@ def check_v4_native_modules() -> None:
     single_ll = RUNTIME_BUILD_ROOT / "tier4_modules_single.ll"
     single_ll.unlink(missing_ok=True)
     emitted = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(single), "-o", str(single_ll), "--emit-llvm"],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(single), "-o", str(single_ll), "--emit-llvm"],
         label="V4 modules one-file module", timeout_seconds=180, memory_limit_mb=512,
     )
     if emitted.returncode != 0 or not single_ll.exists() or "v4-module " in emitted.stdout:
@@ -20999,7 +20999,7 @@ def check_v4_native_modules() -> None:
             (root / relative).write_text(text, encoding="utf-8")
         output = root / "main.ll"
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(root / "main.fk"), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(root / "main.fk"), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         text = rejected.stdout + rejected.stderr
@@ -21071,7 +21071,7 @@ def check_v4_native_module_scopes() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_module_scopes.exe" if sys.platform == "win32" else "tier4_module_scopes.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: module scopes", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -21082,7 +21082,7 @@ def check_v4_native_module_scopes() -> None:
     module_path = RUNTIME_BUILD_ROOT / "tier4_module_scopes.ll"
     module_path.unlink(missing_ok=True)
     emitted = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
         label="V4 module scopes module", timeout_seconds=180, memory_limit_mb=512,
     )
     if emitted.returncode != 0 or not module_path.exists():
@@ -21100,7 +21100,7 @@ def check_v4_native_module_scopes() -> None:
             (root / relative).write_text(text, encoding="utf-8")
         output = root / "main.ll"
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(root / "main.fk"), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(root / "main.fk"), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         text = rejected.stdout + rejected.stderr
@@ -21252,7 +21252,7 @@ def check_v4_native_packages() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_packages.exe" if sys.platform == "win32" else "tier4_native_packages.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native packages", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -21273,7 +21273,7 @@ def check_v4_native_packages() -> None:
         (case_root / "app" / "src" / "main.fk").write_text(main_text, encoding="utf-8")
         output = case_root / "main.ll"
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(case_root / "app" / "src" / "main.fk"), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(case_root / "app" / "src" / "main.fk"), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         text = rejected.stdout + rejected.stderr
@@ -21290,7 +21290,7 @@ def check_v4_native_packages() -> None:
             (tree / relative).write_text(text, encoding="utf-8")
         tree_exe = tree / ("main.exe" if sys.platform == "win32" else "main.native")
         tree_built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(tree / entry), "-o", str(tree_exe)],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(tree / entry), "-o", str(tree_exe)],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if isinstance(expected_exit, str):
@@ -21669,7 +21669,7 @@ def check_v4_native_std() -> None:
         executable = RUNTIME_BUILD_ROOT / (stem + (".exe" if sys.platform == "win32" else ".native"))
         executable.unlink(missing_ok=True)
         built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
             label=f"V4 build command: {name}", timeout_seconds=180, memory_limit_mb=512,
         )
         if built.returncode != 0 or not executable.exists():
@@ -21687,7 +21687,7 @@ def check_v4_native_std() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -21783,7 +21783,7 @@ def check_v4_native_dyn() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier3_native_dyn.exe" if sys.platform == "win32" else "tier3_native_dyn.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native dyn", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -21799,7 +21799,7 @@ def check_v4_native_dyn() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_native_dyn_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 dyn module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -21863,7 +21863,7 @@ def check_v4_native_dyn() -> None:
     dispatch_exe = RUNTIME_BUILD_ROOT / ("tier3_dyn_dispatch_only.exe" if sys.platform == "win32" else "tier3_dyn_dispatch_only.native")
     dispatch_exe.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(dispatch_source), "-o", str(dispatch_exe)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(dispatch_source), "-o", str(dispatch_exe)],
         label="V4 build command: dyn dispatch only", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not dispatch_exe.exists():
@@ -21875,7 +21875,7 @@ def check_v4_native_dyn() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_dyn_dispatch_only_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(dispatch_source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(dispatch_source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 dyn dispatch-only module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -21896,7 +21896,7 @@ def check_v4_native_dyn() -> None:
     consuming_exe = RUNTIME_BUILD_ROOT / ("tier3_dyn_borrowed_consuming.exe" if sys.platform == "win32" else "tier3_dyn_borrowed_consuming.native")
     consuming_exe.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(consuming_source), "-o", str(consuming_exe)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(consuming_source), "-o", str(consuming_exe)],
         label="V4 build command: dyn borrowed consuming", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not consuming_exe.exists():
@@ -21908,7 +21908,7 @@ def check_v4_native_dyn() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_dyn_borrowed_consuming_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(consuming_source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(consuming_source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 dyn borrowed consuming module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -21932,7 +21932,7 @@ def check_v4_native_dyn() -> None:
         lend_only_exe = RUNTIME_BUILD_ROOT / (f"{stem}.exe" if sys.platform == "win32" else f"{stem}.native")
         lend_only_exe.unlink(missing_ok=True)
         built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(lend_only_source), "-o", str(lend_only_exe)],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(lend_only_source), "-o", str(lend_only_exe)],
             label=f"V4 build command: dyn lend-only {lend_stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if built.returncode != 0 or not lend_only_exe.exists():
@@ -21944,7 +21944,7 @@ def check_v4_native_dyn() -> None:
             module_path = RUNTIME_BUILD_ROOT / f"{stem}_{triple}.ll"
             module_path.unlink(missing_ok=True)
             emitted = run_with_heartbeat(
-                [sys.executable, str(V4_ROOT / "build_v4.py"), str(lend_only_source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+                [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(lend_only_source), "-o", str(module_path), "--emit-llvm", "--target", triple],
                 label=f"V4 dyn lend-only {lend_stem} module {triple}", timeout_seconds=180, memory_limit_mb=512,
             )
             if emitted.returncode != 0 or not module_path.exists():
@@ -21972,7 +21972,7 @@ def check_v4_native_dyn() -> None:
         native_exe = RUNTIME_BUILD_ROOT / (f"{stem}.exe" if sys.platform == "win32" else f"{stem}.native")
         native_exe.unlink(missing_ok=True)
         built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(native_source), "-o", str(native_exe)],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(native_source), "-o", str(native_exe)],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if built.returncode != 0 or not native_exe.exists():
@@ -21986,7 +21986,7 @@ def check_v4_native_dyn() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         reasons = reason if isinstance(reason, tuple) else (reason,)
@@ -22003,7 +22003,7 @@ def check_v4_native_closures() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier3_native_closures.exe" if sys.platform == "win32" else "tier3_native_closures.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native closures", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -22018,7 +22018,7 @@ def check_v4_native_closures() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_native_closures_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 closures module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -22129,7 +22129,7 @@ def check_v4_native_closures() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -22145,7 +22145,7 @@ def check_v4_native_closures_nested() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier3_native_closures_nested.exe" if sys.platform == "win32" else "tier3_native_closures_nested.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native nested closures", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -22159,7 +22159,7 @@ def check_v4_native_closures_nested() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_native_closures_nested_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 nested closures module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -22229,7 +22229,7 @@ def check_v4_native_closures_nested() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -22244,7 +22244,7 @@ def check_v4_native_closures_generic() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier3_native_closures_generic.exe" if sys.platform == "win32" else "tier3_native_closures_generic.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native generic closures", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -22258,7 +22258,7 @@ def check_v4_native_closures_generic() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_native_closures_generic_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 generic closures module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -22307,7 +22307,7 @@ def check_v4_native_closures_generic() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -22356,7 +22356,7 @@ def check_v4_native_drops() -> None:
     module_path = RUNTIME_BUILD_ROOT / "tier3_native_drops_plan.ll"
     module_path.unlink(missing_ok=True)
     emitted = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
         label="V4 drops plan module", timeout_seconds=180, memory_limit_mb=512,
     )
     if emitted.returncode != 0 or not module_path.exists():
@@ -22395,7 +22395,7 @@ def check_v4_native_drops() -> None:
     try_path = RUNTIME_BUILD_ROOT / "tier3_native_drops_try_plan.ll"
     try_path.unlink(missing_ok=True)
     emitted = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(try_source), "-o", str(try_path), "--emit-llvm"],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(try_source), "-o", str(try_path), "--emit-llvm"],
         label="V4 drops try module", timeout_seconds=180, memory_limit_mb=512,
     )
     if emitted.returncode != 0 or not try_path.exists():
@@ -22414,7 +22414,7 @@ def check_v4_native_drops() -> None:
         native_exe = RUNTIME_BUILD_ROOT / (f"{stem}.exe" if sys.platform == "win32" else f"{stem}.native")
         native_exe.unlink(missing_ok=True)
         built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(native_source), "-o", str(native_exe)],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(native_source), "-o", str(native_exe)],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if built.returncode != 0 or not native_exe.exists():
@@ -22438,7 +22438,7 @@ def check_v4_native_drops() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -22463,7 +22463,7 @@ def check_v4_native_patterns() -> None:
     executable = RUNTIME_BUILD_ROOT / ("tier3_native_patterns.exe" if sys.platform == "win32" else "tier3_native_patterns.native")
     executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
         label="V4 build command: native patterns", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not executable.exists():
@@ -22477,7 +22477,7 @@ def check_v4_native_patterns() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_native_patterns_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 patterns module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -22518,7 +22518,7 @@ def check_v4_native_patterns() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -22581,7 +22581,7 @@ def check_v4_native_c_widths() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_c_widths_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 C widths module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -22649,7 +22649,7 @@ def check_v4_native_c_widths() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -22849,7 +22849,7 @@ def check_v4_native_c_abi() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_c_abi_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 C ABI module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if triple == "wasm32-unknown-wasip1":
@@ -22942,7 +22942,7 @@ def check_v4_native_c_abi() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -23028,7 +23028,7 @@ def check_v4_native_c_words() -> None:
         module_path = RUNTIME_BUILD_ROOT / f"tier3_c_words_{triple}.ll"
         module_path.unlink(missing_ok=True)
         emitted = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm", "--target", triple],
             label=f"V4 C words module {triple}", timeout_seconds=180, memory_limit_mb=512,
         )
         if emitted.returncode != 0 or not module_path.exists():
@@ -23077,7 +23077,7 @@ def check_v4_native_c_words() -> None:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(rejected_source), "-o", str(output), "--emit-llvm"],
             label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
         )
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
@@ -23150,7 +23150,7 @@ def check_v4_build_command() -> None:
         (Path(source_paths[3]), RUNTIME_BUILD_ROOT / "llvm_directory_source.ll", False, None),
     ):
         output.unlink(missing_ok=True)
-        command = [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output)]
+        command = [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output)]
         if not expected_success:
             command.append("--emit-llvm")
         result = run_with_heartbeat(command, label="V4 build command", timeout_seconds=180, memory_limit_mb=512)
@@ -23188,7 +23188,7 @@ def check_v4_build_command() -> None:
     panic_executable = RUNTIME_BUILD_ROOT / ("llvm_panic_unwind.exe" if sys.platform == "win32" else "llvm_panic_unwind.native")
     panic_executable.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(panic_source), "-o", str(panic_executable)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(panic_source), "-o", str(panic_executable)],
         label="V4 build command: default panic", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not panic_executable.exists():
@@ -23308,7 +23308,7 @@ def check_v4_build_command() -> None:
         ):
             raise RuntimeError(f"V4 bootstrap published an invalid native contract:\n{raw.stdout}{raw.stderr}")
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output),
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output),
              "--emit-llvm", "--target", target],
             label=f"V4 native contract CLI: {label}", timeout_seconds=180, memory_limit_mb=512,
         )
@@ -23325,7 +23325,7 @@ def check_v4_build_command() -> None:
     hello = RUNTIME_BUILD_ROOT / ("hello_world.exe" if sys.platform == "win32" else "hello_world.native")
     hello.unlink(missing_ok=True)
     built = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(V4_ROOT / "examples" / "hello_world.fk"), "-o", str(hello)],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(V4_ROOT / "examples" / "hello_world.fk"), "-o", str(hello)],
         label="V4 hello world build command", timeout_seconds=180, memory_limit_mb=512,
     )
     if built.returncode != 0 or not hello.exists():
@@ -23342,7 +23342,7 @@ def check_v4_build_command() -> None:
         output = RUNTIME_BUILD_ROOT / (label + (".exe" if sys.platform == "win32" else ".native"))
         output.unlink(missing_ok=True)
         built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output)],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output)],
             label=f"V4 {label} build command", timeout_seconds=180, memory_limit_mb=512,
         )
         if built.returncode != 0 or not output.exists() or "v4-errors=0" not in built.stdout:
@@ -23489,13 +23489,13 @@ def check_v4_build_command() -> None:
         output = RUNTIME_BUILD_ROOT / (label + (".exe" if sys.platform == "win32" else ".native"))
         output.unlink(missing_ok=True)
         strict = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm"],
             label=f"V4 {label} strict build command", timeout_seconds=180, memory_limit_mb=512,
         )
         if strict.returncode == 0 or output.exists() or "v4-aborted-after=parse" not in strict.stdout + strict.stderr:
             raise RuntimeError(f"V4 {label} built without bootstrap mode:\n{strict.stdout}{strict.stderr}")
         built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output), "--bootstrap-root"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output), "--bootstrap-root"],
             label=f"V4 {label} build command", timeout_seconds=180, memory_limit_mb=512,
         )
         if built.returncode != 0 or not output.exists() or "v4-errors=0" not in built.stdout:
@@ -23515,7 +23515,7 @@ def check_v4_build_command() -> None:
         multi_b.write_text('pilot base = 40\ntask main() -> int {\n give back base + helper()' + (' + missing' if broken else '') + '\n}\n', encoding="utf-8")
         multi_output.unlink(missing_ok=True)
         built = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(multi_a), str(multi_b), "-o", str(multi_output), "--bootstrap-root"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(multi_a), str(multi_b), "-o", str(multi_output), "--bootstrap-root"],
             label="V4 multi-file build command", timeout_seconds=180, memory_limit_mb=512,
         )
         combined = built.stdout + built.stderr
@@ -23536,7 +23536,7 @@ def check_v4_build_command() -> None:
     strict_array_output = RUNTIME_BUILD_ROOT / "llvm_strict_array.ll"
     strict_array_output.unlink(missing_ok=True)
     rejected = run_with_heartbeat(
-        [sys.executable, str(V4_ROOT / "build_v4.py"), str(strict_array_source), "-o", str(strict_array_output), "--emit-llvm"],
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(strict_array_source), "-o", str(strict_array_output), "--emit-llvm"],
         label="V4 strict array builtin build command", timeout_seconds=180, memory_limit_mb=512,
     )
     combined = rejected.stdout + rejected.stderr
@@ -23563,7 +23563,7 @@ def check_v4_build_command() -> None:
         output = RUNTIME_BUILD_ROOT / f"llvm_bootstrap_{label}.ll"
         output.unlink(missing_ok=True)
         rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm", "--bootstrap-root"],
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm", "--bootstrap-root"],
             label=f"V4 bootstrap {label} build command", timeout_seconds=180, memory_limit_mb=512,
         )
         combined = rejected.stdout + rejected.stderr

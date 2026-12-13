@@ -3,7 +3,7 @@
 
     python tests/v4_doc.py [path/to/freak-doc]
 
-Without a path the tool is built first with src/compiler/v4/build_doc.py.
+Without a path the tool is built first with src/compiler/v4/tools/build_doc.py.
 The fixtures live in tests/v4_doc/: `squadron` is a two-module program
 (private items documented, like cargo doc for binaries) and `armory` a
 library (launched items only).
@@ -230,7 +230,7 @@ def main() -> int:
     else:
         suffix = ".exe" if sys.platform.startswith("win") else ""
         tool = ROOT / "build" / f"freak-doc{suffix}"
-        subprocess.run([sys.executable, str(ROOT / "src" / "compiler" / "v4" / "build_doc.py"), "-o", str(tool)], check=True)
+        subprocess.run([sys.executable, str(ROOT / "src" / "compiler" / "v4" / "tools" / "build_doc.py"), "-o", str(tool)], check=True)
     with tempfile.TemporaryDirectory(prefix="freak-doc-") as temp:
         work = Path(temp)
         squadron(tool, work)

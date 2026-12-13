@@ -306,7 +306,7 @@ jobs:
         shell: bash
         run: |
           ext="${{ matrix.ext }}"
-          python -u src/compiler/v4/build_lsp.py -o "dist/freak/v4/freak-lsp$ext"
+          python -u src/compiler/v4/tools/build_lsp.py -o "dist/freak/v4/freak-lsp$ext"
           if [[ "$RUNNER_OS" != "Windows" ]]; then chmod 755 "dist/freak/v4/freak-lsp$ext"; fi
           env -u FREAK_HOME python -u tests/v4_lsp_server.py "dist/freak/v4/freak-lsp$ext" --launcher "$PWD/dist/freak/bin/freak$ext"
 
@@ -316,7 +316,7 @@ jobs:
         shell: bash
         run: |
           ext="${{ matrix.ext }}"
-          python -u src/compiler/v4/build_doc.py -o "dist/freak/v4/freak-doc$ext"
+          python -u src/compiler/v4/tools/build_doc.py -o "dist/freak/v4/freak-doc$ext"
           if [[ "$RUNNER_OS" != "Windows" ]]; then chmod 755 "dist/freak/v4/freak-doc$ext"; fi
           env -u FREAK_HOME python -u tests/v4_doc.py "dist/freak/v4/freak-doc$ext"
           version=$(env -u FREAK_HOME "dist/freak/bin/freak$ext" doc --version | tr -d '\r')

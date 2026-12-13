@@ -176,7 +176,7 @@ GENERATORS = {"tasks": gen_tasks, "long": gen_long, "calls": gen_calls,
 
 
 def load_build(repo: Path):
-    sys.path.insert(0, str(repo / "src/compiler/v4"))
+    sys.path.insert(0, str(repo / "src/compiler/v4/tools"))
     import build_v4
     if build_v4.checks.ROOT.resolve() != repo:
         raise RuntimeError("benchmark imported a different checkout's build tool")
@@ -235,7 +235,7 @@ def require_success(result, label):
 
 
 # The compiler is the V3.5-generated C for the crates plus tools/build_llvm.fk
-# (src/compiler/v4/v35_seed.py). Build stages are calls in v4_build_llvm_source.
+# (src/compiler/v4/tools/v35_seed.py). Build stages are calls in v4_build_llvm_source.
 # The Runtime MIR transform is a call nested inside codegen.
 RUNTIME_HEADER = '#include "freak_runtime.h"\n'
 SOURCE_ENTRY = "void __freak_user_v4_build_llvm_source(freak_word __freak_param_0, freak_word __freak_param_1) {"
