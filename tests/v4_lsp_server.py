@@ -42,7 +42,8 @@ task main() -> int {
 
 DOCS_URI = "file:///workspace/lsp_docs.fk"
 # Doc comments (bible 13.1) show in hover: `---` above a shape, a task and
-# an attributed task; a parameter never shows its task's docs.
+# an attributed task (attribute on its own line or inline); a parameter never
+# shows its task's docs.
 DOCS_SOURCE = """--- A pilot of the squadron.
 shape Pilot {
     --- The callsign.
@@ -63,10 +64,15 @@ task old() -> int {
     give back 1
 }
 
+--- Inline and retired.
+@deprecated task relic(age: int) -> int {
+    give back age
+}
+
 task main() -> int {
     pilot p = Pilot { name: "Takeru" }
     pilot callsign = greet(p.name)
-    give back old()
+    give back old() + relic(1)
 }
 """
 
@@ -270,6 +276,10 @@ def run(server: Path) -> None:
           "hover on a call shows the task's --- doc comment", value)
     value = hover_text("old", 1)
     check("Old and tired." in value, "hover docs skip attribute lines", value)
+    value = hover_text("relic", 1)
+    check("Inline and retired." in value, "hover docs skip an inline attribute", value)
+    value = hover_text("age", 0)
+    check("Inline and retired." not in value, "a parameter of an attributed task does not show its docs", value)
     value = hover_text("Pilot", 1)
     check("A pilot of the squadron." in value and "The callsign." not in value,
           "hover on a shape shows its doc comment, not its fields'", value)
