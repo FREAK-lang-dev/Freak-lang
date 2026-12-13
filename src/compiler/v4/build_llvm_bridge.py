@@ -537,6 +537,17 @@ LLD_HOST_DRIVERS = {
 }
 
 
+# Resource envelope for each of build_link_driver's three steps (shim
+# compile, driver compile, static link). The link dominates: on Linux x86-64
+# (4 cores, system linker through Clang) it took 11 s and 0.8 GiB peak while
+# linking every static LLVM library into a 140 MB program. The budget is
+# about 80x that time and 7x that memory so a cold, slower CI runner (or a
+# linker hungrier than the one measured, such as ld64 on macOS) still fits on
+# a 16 GiB GitHub runner; raise them only if a host's measured link needs it.
+LLD_DRIVER_BUILD_TIMEOUT_SECONDS = 900
+LLD_DRIVER_BUILD_MEMORY_MIB = 6144
+
+
 def lld_host() -> str:
     host = "darwin" if sys.platform == "darwin" else ("linux" if sys.platform.startswith("linux") else sys.platform)
     if host not in LLD_HOST_DRIVERS:
@@ -576,7 +587,8 @@ def build_link_driver(clang: str, root: Path, output: Path) -> Path:
     work.mkdir(parents=True, exist_ok=True)
     identity.unlink(missing_ok=True)
     for command, label in zip(commands, ("LLD shim", "LLD link driver object", "LLD link driver")):
-        built = checks.run_with_heartbeat(command, label=label, timeout_seconds=900, memory_limit_mb=6144)
+        built = checks.run_with_heartbeat(command, label=label, timeout_seconds=LLD_DRIVER_BUILD_TIMEOUT_SECONDS,
+                                          memory_limit_mb=LLD_DRIVER_BUILD_MEMORY_MIB)
         if built.returncode != 0:
             raise RuntimeError(f"the {label} did not build:\n{built.stdout}{built.stderr[-4000:]}")
     identity.write_text(signature, encoding="utf-8")
