@@ -117,6 +117,12 @@ task closer() -> int {
     give back 11
 }
 
+--- A crate of cargo.
+shape Crate<T> {
+    --- What is inside.
+    cargo: T
+}
+
 --- Arguments lead the line.
 @deprecated(
     "stale") task lead() -> int {
@@ -130,7 +136,8 @@ task second() -> int { give back 4 }
 task main() -> int {
     pilot p = Pilot { name: "Takeru" }
     pilot callsign = greet(p.name)
-    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead()
+    pilot box = Crate<int> { cargo: 7 }
+    give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead() + box.cargo
 }
 """
 
@@ -365,6 +372,20 @@ def run(server: Path) -> None:
           "hover on a shape shows its doc comment, not its fields'", value)
     value = hover_text("who", 1)
     check("Says hi." not in value, "hover on a parameter does not show its task's docs", value)
+    value = hover_text("name", 0)
+    check("ShapeField" in value and "word" in value and "The callsign." in value,
+          "hover on a field declaration shows its type and docs", value)
+    value = hover_text("name", 1)
+    check("ShapeField" in value and "The callsign." in value, "hover on a shape literal key shows the field's docs", value)
+    value = hover_text(".name", 0)
+    check("ShapeField" in value and "The callsign." in value and "A pilot of" not in value,
+          "hover on a field access shows the field's docs", value)
+    value = hover_text(".cargo", 0)
+    check("```freak\nint\n```" in value and "What is inside." in value,
+          "hover on a generic field access shows the instantiated type and docs", value)
+    value = hover_text("cargo: 7", 0)
+    check("```freak\nint\n```" in value and "What is inside." in value,
+          "hover on a generic literal key shows the instantiated type", value)
 
     definition = client.request("textDocument/definition", {"textDocument": doc, "position": position_of(SOURCE, "greet", 1, 1)})
     target = definition.get("result") or {}
