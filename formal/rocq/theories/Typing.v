@@ -60,6 +60,17 @@ Definition live_in (G : ctx) (x : name) : bool :=
 Definition join (G0 G1 G2 : ctx) : ctx :=
   map (fun e => (fst e, with_live (snd e) (live_in G1 (fst e) && live_in G2 (fst e)))) G0.
 
+(* Gw is G with some bindings given up as moved: same names, types and
+   kinds, and a binding live in Gw is live in G. A loop is typed from such
+   a loop invariant (TS_While), so a body may leave a binding moved as
+   long as no later pass and nothing after the loop reads it before
+   reassigning it. This matches what V4's Meiya accepts. *)
+Definition ctx_weaker (G Gw : ctx) : Prop :=
+  (forall y, lookup y Gw = None -> lookup y G = None) /\
+  (forall y b', lookup y Gw = Some b' -> exists b, lookup y G = Some b /\
+      b_ty b' = b_ty b /\ b_kind b' = b_kind b /\
+      (b_live b' = true -> live_in G y = true)).
+
 (* Everything live in G is still live in G'. *)
 Definition ctx_le (G G' : ctx) : Prop :=
   forall x b, lookup x G = Some b -> b_live b = true ->
@@ -131,10 +142,11 @@ Inductive ty_stmt (P : program) : ctx -> stmt -> ctx -> Prop :=
     ty_expr P G c TBool G0 ->
     ty_stmt P G0 s1 G1 -> ty_stmt P G0 s2 G2 ->
     ty_stmt P G (SIf c s1 s2) (join G0 G1 G2)
-| TS_While G G1 c body :
-    ty_expr P G c TBool G ->
-    ty_stmt P G body G1 -> ctx_le G G1 ->
-    ty_stmt P G (SWhile c body) G.
+| TS_While G Gi G1 c body :
+    ctx_weaker G Gi ->
+    ty_expr P Gi c TBool Gi ->
+    ty_stmt P Gi body G1 -> ctx_le Gi G1 ->
+    ty_stmt P G (SWhile c body) Gi.
 
 (* A by-value parameter is an owned, writable binding: V4's Meiya lets a
    task reassign `w: word` like a plain `pilot` (found by diffing this
