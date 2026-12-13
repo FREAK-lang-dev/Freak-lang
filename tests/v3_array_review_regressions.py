@@ -152,6 +152,50 @@ task main() {
     say g[0]
 }
 ''', ["20", "8", "1", CLEAN], False),
+    "plain_push_hot_path": (WATCH + '''pilot mut table: List<int> = []
+task fill(xs: List<int>, buf: ByteBuffer, n: int) -> void {
+    pilot mut b = buf
+    b.seek(0)
+    pilot mut i = 0
+    repeat while i < n {
+        xs.push(b.read_byte())
+        xs.push(b.byte_at(i).rotate_left(4) ^ i.wrapping_mul(3))
+        i += 1
+    }
+    b.seek(0)
+}
+task main() {
+    array_review_watch_exit()
+    pilot bytes = ByteBuffer::new()
+    repeat 4 times { bytes.write_byte(bytes.length() + 1) }
+    pilot xs: List<int> = []
+    fill(xs, bytes, 4)
+    say xs.length()
+    say xs[1]
+    say xs[7]
+    table.push(bytes.length())
+    table.push(table[0] * 2)
+    say table[1]
+    pilot flags: List<bool> = []
+    flags.push(xs[0] == 1 and not (xs[2] == 9))
+    say flags[0]
+    bytes.release()
+}
+''', ["8", "16", "73", "8", "true", CLEAN], False),
+    "push_value_call_rebinds_global": (WATCH + '''pilot mut g: List<int> = [10, 20, 30]
+task grow() -> int {
+    g = [7, 8, 9]
+    give back 5
+}
+task main() {
+    array_review_watch_exit()
+    g.push(grow())
+    say g.length()
+    say g[2]
+    g.push(g.length() + g[0])
+    say g[3]
+}
+''', ["3", "9", "10", CLEAN], False),
     "list_word_assignment_snapshot": (WATCH + '''pilot mut words = ["old" + ""]
 task suffix() -> word {
     words[0] = "new"
