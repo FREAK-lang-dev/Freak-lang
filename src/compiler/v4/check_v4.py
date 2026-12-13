@@ -20037,6 +20037,9 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # List.pop() (std::json's parse stacks): moves the last element out of
     # ints, words, shapes and nested lists through a lend mut loan.
     ("list_pop", "list_pop_native.fk", "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n109\n22\n", 0, "strict"),
+    # std::json string runs holding NUL keep their bytes (output matches
+    # V3.5's C and LLVM routes on the same source).
+    ("std_json_nul", "std_json_nul_native.fk", "true\n5\ntrue\n3\n26\n", 0, "bootstrap"),
 )
 
 # Route constants used to be refused in codegen; a read now lowers the
