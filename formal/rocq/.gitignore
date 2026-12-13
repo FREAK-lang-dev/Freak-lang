@@ -14,3 +14,9 @@ Assumptions.vos
 Assumptions.glob
 .Assumptions.aux
 assumptions.out
+extract/kernel.ml
+extract/kernel.mli
+extract/kcheck
+extract/*.cm*
+extract/*.o
+diff/__pycache__/
