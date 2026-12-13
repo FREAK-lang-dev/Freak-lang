@@ -176,9 +176,11 @@ address-of rvalues.
 - Whether a value is moved, live or needs a drop. The statements say so.
 - Where a temporary or a word global is released. Word global releases, loan
   temporaries and which rvalues yield a fresh owned value are Runtime MIR
-  facts (`v4_mir_runtime_*_releases_*`, `v4_mir_runtime_rvalue_is_fresh_*`);
-  codegen still places the release of a discarded expression value and of a
-  call result observed in place.
+  facts (`v4_mir_runtime_*_releases_*`, `v4_mir_runtime_rvalue_is_fresh_*`),
+  and so is whether an expression statement releases the value it discards
+  (Meiya records it in the drop plan's per-rvalue discard cell; codegen asks
+  `v4_mir_runtime_discard_releases_value`). Codegen still places the release
+  of a call result observed in place.
 - HIR, Resolve, the lexer or the parser (guarded, see Crate Boundary Rules in ARCHITECTURE.md).
 - A callee, method, operator or generic substitution by name (A3 seals these
   in MIR; codegen's remaining TY name lookups are an exact, shrinking
