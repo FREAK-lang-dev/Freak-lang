@@ -633,6 +633,9 @@ int64_t freak_llvm_ui_measure_text(int64_t text, int64_t size, int64_t bold, int
 void freak_llvm_ui_draw_pixels(int64_t h, int64_t x, int64_t y, int64_t w, int64_t hh, int64_t pixels) {
     freak_ui_draw_pixels_buffer(h, x, y, w, hh, pixels);
 }
+void freak_llvm_ui_move_pixels(int64_t h, int64_t x, int64_t y, int64_t w, int64_t hh, int64_t dx, int64_t dy) {
+    freak_ui_move_pixels(h, x, y, w, hh, dx, dy);
+}
 #else /* !FREAK_HAS_UI — no-op stubs so non-UI builds still link */
 int64_t freak_llvm_ui_create_native(int64_t t, int64_t w, int64_t h) { return 0; }
 int64_t freak_llvm_ui_poll_events(int64_t h)  { return 0; }

@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Verify ui::draw_pixels: V3 lowering, argument checks and Win32 pixels.
+"""Verify ui::draw_pixels and ui::move_pixels: V3 lowering, argument checks
+and Win32 pixels.
 
 ui::draw_pixels(window, x, y, width, height, pixels: ByteBuffer) copies a
 block of RGBA bytes (alpha ignored) into the window's frame, clipped to the
 window and the active clip rectangle. Software painters use it to hand over a
 frame they drew themselves, in bands if they want to stay small.
+
+ui::move_pixels(window, x, y, width, height, dx, dy) moves what the frame
+shows in a rectangle, so a scrolled view repaints only the strip that
+scrolled in. The frame keeps its pixels between frames.
 """
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ PROGRAM = '''task main() {
         pixels.write_byte(255)
     }
     ui::draw_pixels(handle, 1, 2, 2, 2, pixels)
+    ui::move_pixels(handle, 0, 0, 8, 8, 1, -1)
     pixels.release()
     ui::destroy_window(handle)
     say "pixels-ok"
@@ -80,6 +86,10 @@ static int ink(void) {
     for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) if (pixel(x, y)) ++count;
     return count;
 }
+static void move(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy) {
+    if (bridge) freak_llvm_ui_move_pixels(handle, x, y, w, h, dx, dy);
+    else freak_ui_move_pixels(handle, x, y, w, h, dx, dy);
+}
 static void draw(int64_t x, int64_t y, int64_t w, int64_t h) {
     if (bridge) freak_llvm_ui_draw_pixels(handle, x, y, w, h, block);
     else freak_ui_draw_pixels_buffer(handle, x, y, w, h, block);
@@ -119,9 +129,34 @@ int main(int argc, char** argv) {
     freak_ui_draw_pixels(handle, 0, 0, 1, 1, bytes, -1);
     expect(ink() == 0, "empty, huge or invalid blocks draw nothing");
 
+    /* move: the block at (3, 4) goes up two rows, down three, sideways */
+    black(); draw(3, 4, 2, 2); move(0, 0, 64, 64, 0, -2);
+    expect(pixel(3, 2) == 0xff0000 && pixel(4, 3) == 0xffffff, "move up keeps the block");
+    expect(pixel(3, 4) == 0 && pixel(4, 5) == 0 && ink() == 4, "rows the block left are refilled from below");
+    black(); draw(3, 4, 2, 2); move(0, 0, 64, 64, 0, 3);
+    expect(pixel(3, 7) == 0xff0000 && pixel(4, 8) == 0xffffff, "move down");
+    expect(pixel(3, 4) == 0 && ink() == 4, "rows the block left are refilled from above");
+    black(); draw(3, 4, 2, 2); move(3, 4, 2, 2, 0, 1);
+    expect(pixel(3, 5) == 0xff0000 && pixel(3, 6) == 0x0000ff && pixel(4, 6) == 0xffffff, "move down (overlapping rows)");
+    expect(pixel(3, 4) == 0xff0000 && pixel(4, 4) == 0x00ff00 && ink() == 6, "uncovered rows keep their old pixels");
+    black(); draw(3, 4, 2, 2); move(3, 4, 2, 2, 1, 0);
+    expect(pixel(4, 4) == 0xff0000 && pixel(5, 4) == 0x00ff00 && pixel(5, 5) == 0xffffff, "move right (overlapping columns)");
+    black(); draw(3, 4, 2, 2); move(3, 4, 1, 2, 10, 10);
+    expect(pixel(13, 14) == 0xff0000 && pixel(13, 15) == 0x0000ff && pixel(14, 14) == 0, "only the source rectangle moves");
+    black(); draw(3, 4, 2, 2); freak_ui_set_clip(handle, 0, 0, 64, 4); move(0, 0, 64, 64, 0, -1);
+    expect(pixel(3, 3) == 0xff0000 && pixel(3, 4) == 0xff0000 && pixel(3, 5) == 0x0000ff, "clip cuts the destination");
+    black(); draw(62, 62, 2, 2); move(62, 62, 8, 8, -2, -2);
+    expect(pixel(60, 60) == 0xff0000 && pixel(61, 61) == 0xffffff, "source past the edge is cut to the window");
+    black(); draw(3, 4, 2, 2);
+    move(0, 0, 64, 64, 64, 0); move(0, 0, 64, 64, 0, -64); move(0, 0, 64, 64, INT64_MAX, 0);
+    move(0, 0, 64, 64, INT64_MIN, INT64_MIN); move(0, 0, 0, 64, 1, 1); move(0, 0, 64, -1, 1, 1);
+    move(INT64_MAX, INT64_MAX, 1, 1, -1, -1); move(-100, -100, 10, 10, 50, 50);
+    expect(pixel(3, 4) == 0xff0000 && ink() == 4, "empty or off-window moves change nothing");
+
     int64_t stale = handle;
     freak_ui_destroy_window(handle);
     freak_ui_draw_pixels_buffer(stale, 0, 0, 2, 2, block);
+    freak_ui_move_pixels(stale, 0, 0, 2, 2, 1, 1);
     freak_byte_buffer_release(block);
     puts("pixel-probe-ok");
     return 0;
@@ -152,12 +187,13 @@ def main() -> int:
         os.environ["FREAK_HOME"] = str(root)
         os.environ["FREAK_CLANG"] = clang
         print(f"UI pixels CLI: {freak}", flush=True)
-        for backend, symbol in (("c", "freak_ui_draw_pixels_buffer("),
-                                ("llvm", "@freak_llvm_ui_draw_pixels")):
+        for backend, symbols in (("c", ("freak_ui_draw_pixels_buffer(", "freak_ui_move_pixels(")),
+                                 ("llvm", ("@freak_llvm_ui_draw_pixels", "@freak_llvm_ui_move_pixels"))):
             source = root / f"pixels_{backend}.fk"
             source.write_text(PROGRAM, encoding="utf-8")
             generated, text = foundation.transpile(freak=freak, repo=repo, source=source, backend=backend)
-            assert symbol in text, (backend, symbol)
+            for symbol in symbols:
+                assert symbol in text, (backend, symbol)
             if sys.platform == "win32":
                 binary = root / f"pixels_{backend}.exe"
                 command = [clang, "-O1", "-DFREAK_HAS_UI=1", str(generated),
@@ -175,6 +211,8 @@ def main() -> int:
             ("ui::draw_pixels(0, 1, 2, 3, 4)", "expects 6 argument(s), got 5"),
             ('ui::draw_pixels(0, 1, 2, 3, 4, "rgba")', "argument 6 expects ByteBuffer, got word"),
             ("ui::draw_pixels(0, 1.5, 2, 3, 4, ByteBuffer::new())", "argument 2 expects int, got num"),
+            ("ui::move_pixels(0, 1, 2, 3, 4, 5)", "expects 7 argument(s), got 6"),
+            ('ui::move_pixels(0, 1, 2, 3, 4, 5, "up")', "argument 7 expects int, got word"),
         ):
             source = root / "pixels_negative.fk"
             source.write_text("task main() { " + call + " }\n", encoding="utf-8")
@@ -192,6 +230,8 @@ def main() -> int:
 int main(void) {
     freak_ui_draw_pixels_buffer(0, 0, 0, 1, 1, 0);
     freak_llvm_ui_draw_pixels(0, 0, 0, 1, 1, 0);
+    freak_ui_move_pixels(0, 0, 0, 1, 1, 0, 0);
+    freak_llvm_ui_move_pixels(0, 0, 0, 1, 1, 0, 0);
     return 0;
 }
 ''', encoding="utf-8")
@@ -201,7 +241,8 @@ int main(void) {
                            *(["-lws2_32"] if sys.platform == "win32" else ["-lm"])], repo)
         unavailable_output = unavailable.stdout + unavailable.stderr
         assert unavailable.returncode != 0, unavailable_output
-        for symbol in ("freak_ui_draw_pixels_buffer", "freak_llvm_ui_draw_pixels"):
+        for symbol in ("freak_ui_draw_pixels_buffer", "freak_llvm_ui_draw_pixels",
+                       "freak_ui_move_pixels"):
             assert symbol in unavailable_output, unavailable_output
 
         if sys.platform == "win32":

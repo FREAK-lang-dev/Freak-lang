@@ -564,6 +564,32 @@ void freak_ui_draw_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, i
     }
 }
 
+void freak_ui_move_pixels(int64_t handle, int64_t x, int64_t y, int64_t width, int64_t height,
+                          int64_t dx, int64_t dy) {
+    if (!valid_window(handle) || !g_win->pixels) return;
+    /* A move of a whole window or more shows nothing of the source. */
+    if (dx <= -(int64_t)g_win->width || dx >= g_win->width ||
+        dy <= -(int64_t)g_win->height || dy >= g_win->height) return;
+    RECT source = client_rect(x, y, width, height), moved, visible;
+    if (IsRectEmpty(&source)) return;
+    moved.left = source.left + (LONG)dx; moved.right = source.right + (LONG)dx;
+    moved.top = source.top + (LONG)dy; moved.bottom = source.bottom + (LONG)dy;
+    if (!IntersectRect(&visible, &moved, &g_win->clip)) return;
+    GdiFlush();
+
+    uint32_t* p = g_win->pixels;
+    size_t count = (size_t)(visible.right - visible.left) * sizeof(uint32_t);
+    /* Walk rows away from the destination so overlapping rows are read
+       before they are written; memmove handles overlap within a row. */
+    int rows = visible.bottom - visible.top;
+    for (int i = 0; i < rows; i++) {
+        int row = dy > 0 ? visible.bottom - 1 - i : visible.top + i;
+        uint32_t* dst = p + (size_t)row * g_win->width + visible.left;
+        const uint32_t* src = p + (size_t)(row - dy) * g_win->width + (visible.left - dx);
+        memmove(dst, src, count);
+    }
+}
+
 void freak_ui_stroke_rect(int64_t handle, int64_t x, int64_t y, int64_t w, int64_t h,
                           int64_t r, int64_t g, int64_t b, int64_t a, int64_t thickness) {
     if (!valid_window(handle) || w <= 0 || h <= 0) return;
