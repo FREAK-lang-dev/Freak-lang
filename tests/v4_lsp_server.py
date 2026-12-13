@@ -129,6 +129,22 @@ shape Gauge {
     max: int
 }
 
+--- A dial.
+shape Dial {
+    --- The dial's top mark.
+    max: word
+}
+
+--- A hook table.
+shape Hook {
+    --- Fires the hook.
+    fire: extern [C] task() -> int
+}
+
+task pull(hook: Hook) -> int {
+    give back hook.fire()
+}
+
 --- Arguments lead the line.
 @deprecated(
     "stale") task lead() -> int {
@@ -145,6 +161,11 @@ task main() -> int {
     pilot box = Crate<int> { cargo: 7 }
     pilot gauge = Gauge { max: 3 }
     pilot held = Crate<lend Pilot> { cargo: lend p }
+    if true {
+        pilot p = p.name
+        say p
+    }
+    pilot read_dial = |gauge: Dial| { say gauge.max }
     give back old() + relic(1) + elder() + first() + second() + tail() + hoisted() + fenced() + joined() + pinch() + beyond() + closer() + lead() + box.cargo + gauge.max
 }
 """
@@ -394,13 +415,21 @@ def run(server: Path) -> None:
     value = hover_text("cargo: 7", 0)
     check("```freak\nint\n```" in value and "What is inside." in value,
           "hover on a generic literal key shows the instantiated type", value)
-    value = hover_text(".max", 0)
+    value = hover_text(".max\n}", 0)
     check("ShapeField" in value and "The upper bound." in value, "hover on a keyword-named field access shows its docs", value)
     value = hover_text("max: 3", 0)
     check("ShapeField" in value and "The upper bound." in value, "hover on a keyword-named literal key shows its docs", value)
     value = hover_text("cargo: lend", 0)
     check("lend Pilot" in value and "lendPilot" not in value,
           "a multi-word generic argument keeps its spaces in the field type", value)
+    value = hover_text(".name", 1)
+    check("ShapeField" in value and "The callsign." in value,
+          "a shadowing initializer reads the field of the outer binding", value)
+    value = hover_text(".max }", 0)
+    check("The dial's top mark." in value and "```freak\nword\n```" in value,
+          "a typed closure parameter shadows an outer local for field hover", value)
+    value = hover_text(".fire()", 0)
+    check("ShapeField" in value and "Fires the hook." in value, "hover on an invoked callable field shows its docs", value)
 
     definition = client.request("textDocument/definition", {"textDocument": doc, "position": position_of(SOURCE, "greet", 1, 1)})
     target = definition.get("result") or {}
