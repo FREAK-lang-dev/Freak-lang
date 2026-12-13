@@ -125,7 +125,11 @@ jobs:
 
       - name: Install Clang (Ubuntu)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld strace
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 || ! command -v strace >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld strace
+          fi
 
       - name: Install Clang (Windows)
         if: runner.os == 'Windows'
@@ -147,52 +151,53 @@ jobs:
             echo "EXT=" >> "$GITHUB_ENV"
           fi
 
-      - name: V3 clean self-host fixed point
-        shell: bash
-        run: python -u tests/v3_fixed_point.py
-
-      - name: Bootstrap format temporary ownership
+      - name: V3 self-host fixed point and bootstrap format ownership (parallel)
         shell: bash
         run: |
-          python -u tests/v3_checked_parsing.py --case format_temporary_audit
-          python -u tests/v3_checked_parsing.py --case format_escape_boundaries
-          python -u tests/v3_checked_parsing.py --case format_temporary_name_collision
-          python -u tests/v3_checked_parsing.py --case format_shadowed_task
-          python -u tests/v3_checked_parsing.py --case format_annotated_shadowed_task
-          python -u tests/v3_checked_parsing.py --case format_loop_binding_collision
+          python -B -u tools/run_ci_group.py --shell bash <<'EOF'
+          [fixed-point] python -u tests/v3_fixed_point.py
+          [format-temp-audit] python -u tests/v3_checked_parsing.py --case format_temporary_audit
+          [format-escape-bounds] python -u tests/v3_checked_parsing.py --case format_escape_boundaries
+          [format-temp-collision] python -u tests/v3_checked_parsing.py --case format_temporary_name_collision
+          [format-shadowed-task] python -u tests/v3_checked_parsing.py --case format_shadowed_task
+          [format-annotated-shadow] python -u tests/v3_checked_parsing.py --case format_annotated_shadowed_task
+          [format-loop-collision] python -u tests/v3_checked_parsing.py --case format_loop_binding_collision
+          EOF
 
       - name: Build V3 compiler (two current-source generations)
         shell: bash
         run: |
+          set -euo pipefail
+          LD_FLAG=""
+          if [[ "$RUNNER_OS" == "Linux" ]] && command -v ld.lld >/dev/null 2>&1; then LD_FLAG="-fuse-ld=lld"; fi
+          OBJ_EXT=".o"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then OBJ_EXT=".obj"; fi
           cat src/compiler/v3/globals.fk src/compiler/v3/helpers.fk src/compiler/v3/lexer.fk src/compiler/v3/parser.fk src/compiler/v3/checker.fk src/compiler/v3/emit_c.fk src/compiler/v3/emit_llvm.fk src/compiler/v3/main.fk > build/freakc_v3.fk
-          clang -o build/freakc_v3$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS -o build/freak_runtime_v3$OBJ_EXT
+          clang -o build/freakc_v3$EXT build/freakc_v3.fk.c build/freak_runtime_v3$OBJ_EXT -Ifreakc/runtime $CLANG_FLAGS $LD_FLAG $LINK_FLAGS
           ./build/freakc_v3$EXT build/freakc_v3.fk --c
-          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c build/freak_runtime_v3$OBJ_EXT -Ifreakc/runtime $CLANG_FLAGS $LD_FLAG $LINK_FLAGS
           # Generation one still carries the seed emitter's ownership lowering.
           ./build/freakc_v3_stage2$EXT build/freakc_v3.fk --c
-          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c build/freak_runtime_v3$OBJ_EXT -Ifreakc/runtime $CLANG_FLAGS $LD_FLAG $LINK_FLAGS
 
       - name: Build full CLI (Stage 2 — current V3 compiler + CLI + Hangar)
         shell: bash
         run: |
+          set -euo pipefail
+          LD_FLAG=""
+          if [[ "$RUNNER_OS" == "Linux" ]] && command -v ld.lld >/dev/null 2>&1; then LD_FLAG="-fuse-ld=lld"; fi
+          OBJ_EXT=".o"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then OBJ_EXT=".obj"; fi
           mkdir -p build
           rm -f build/freakc_cli.fk
           while IFS= read -r source; do
             cat "$source" >> build/freakc_cli.fk
           done < packaging/cli-sources.manifest
           ./build/freakc_v3_stage2$EXT build/freakc_cli.fk --c
-          clang -o build/freak$EXT build/freakc_cli.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -o build/freak$EXT build/freakc_cli.fk.c build/freak_runtime_v3$OBJ_EXT -Ifreakc/runtime $CLANG_FLAGS $LD_FLAG $LINK_FLAGS
           # Create hangar binary (BusyBox pattern)
           cp build/freak$EXT build/hangar$EXT
-
-      - name: Linux x86-64 standalone runtime ABI-1
-        if: runner.os == 'Linux' && runner.arch == 'X64'
-        shell: bash
-        run: |
-          clang_path="$(command -v clang)"
-          python -B -u tests/r2f_runtime_admission.py -v
-          python -B -u tests/r2f_runtime_pointer_abi.py --compiler ./build/freakc_v3_stage2 --clang "$clang_path" --gcc /usr/bin/gcc
-          python -B -u tests/r2f_runtime_cli.py --cli ./build/freak --llvm-driver "$clang_path" --matrix --expect-no-embedded
 
       - name: Pre-compile Windows runtime objects
         if: runner.os == 'Windows'
@@ -202,152 +207,11 @@ jobs:
           clang -c freakc/runtime/freak_llvm_runtime.c -Ifreakc/runtime $CLANG_FLAGS -DFREAK_HAS_UI -o freakc/runtime/freak_llvm_runtime.obj
           clang -c freakc/runtime/ui/win32_backend.c -Ifreakc/runtime/ui $CLANG_FLAGS -o freakc/runtime/freak_ui_win32.obj
 
-      - name: CLI smoke test — version
-        shell: bash
-        run: ./build/freak$EXT version
-
-      - name: V3 Windows UI clipping
-        if: runner.os == 'Windows'
-        shell: bash
-        run: python -u tests/v3_ui_clipping.py ./build/freak$EXT
-
-      - name: V3 Windows UI pixel upload
-        if: runner.os == 'Windows'
-        shell: bash
-        run: python -u tests/v3_ui_pixels.py ./build/freak$EXT
-
-      - name: V3 parser/type errors gate code generation
-        shell: bash
-        run: python -u tests/v3_codegen_error_gate.py ./build/freak$EXT
-
-      - name: V3 build timers and plain/live view
-        shell: bash
-        run: python -u tests/v3_build_timers.py ./build/freak$EXT
-
-      - name: V3 std bundles (signed std updates, store, hangar std)
-        shell: bash
-        run: python -u tests/v3_std_bundles.py ./build/freak$EXT
-
-      - name: V3 selective stdlib lowering in an installed payload
-        if: runner.os == 'Linux'
-        env:
-          FREAK_RUNTIME_CACHE: "off"
-        run: python -u tests/v3_selective_stdlib.py ./build/freak --backend c --backend llvm-text --smoke
-
-      - name: V3 word replacement ownership
-        shell: bash
-        run: python -u tests/v3_word_ownership.py ./build/freak$EXT
-
-      - name: V3 typed arrays and owned runtime
+      - name: CLI smoke tests (version, doctor, hello, control_flow, std, json, fs)
         shell: bash
         run: |
-          python -u tests/v3_array_runtime.py --sanitize
-          python -u tests/v3_array_rescue.py ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_array_torture.py ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_array_review_regressions.py ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_list_equality_word_sharing.py ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_array_benchmarks.py ./build/freakc_v3_stage2$EXT --output array-benchmarks.json
-
-      - name: Preserve V3 array performance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: array-benchmarks-${{ matrix.os }}
-          path: array-benchmarks.json
-          if-no-files-found: ignore
-
-      - name: V3 repeated word concat scaling
-        shell: bash
-        run: python -u tests/v3_word_concat.py ./build/freak$EXT
-
-      - name: V3 path interpolation
-        shell: bash
-        run: python -u tests/v3_interpolation.py ./build/freak$EXT
-
-      - name: V3 array bounds diagnostics (C and LLVM text, --opt=0/3)
-        shell: bash
-        run: python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT
-
-      - name: V3 shape-list extrema
-        shell: bash
-        run: python -u tests/v3_list_extrema.py ./build/freak$EXT
-
-      - name: V3 eventually at scope exit (C and LLVM text)
-        shell: bash
-        run: python -u tests/v3_eventually.py ./build/freak$EXT
-
-      - name: V3 package block binding scopes and spans
-        shell: bash
-        run: python -u tests/v3_v35_package_block_binding.py ./build/freak$EXT --size 16 --checks-only
-
-      - name: V3 native FFI (C shared libraries)
-        shell: bash
-        run: python -u tests/v3_ffi.py ./build/freak$EXT
-
-      - name: V3 legacy preservation corpus
-        shell: bash
-        run: python -u tests/v3_legacy_golden.py ./build/freak$EXT
-
-      - name: V3.5 nested return flow and diagnostics
-        shell: bash
-        run: python -u tests/v3_return_flow.py ./build/freak$EXT --check-only
-
-      - name: V3.5 native statement separators
-        shell: bash
-        run: python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
-
-      - name: V3.5 prerelease language and scalar contracts
-        shell: bash
-        run: |
-          python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
-          python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2
-          python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
-
-      - name: V3.5 truthful Hangar failures
-        shell: bash
-        run: |
-          python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT \
-            --hangar ./build/hangar$EXT --clang "$(command -v clang)"
-
-      - name: V3.5 registry package install
-        shell: bash
-        run: |
-          python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT \
-            --hangar ./build/hangar$EXT
-
-      - name: V3.5 process and CLI contracts
-        shell: bash
-        run: |
-          python -u tests/v3_v35_process_builtins.py --compiler ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_v35_process.py --clang "$(command -v clang)"
-          python -u tests/v3_v35_cli.py ./build/freak$EXT --clang "$(command -v clang)"
-          python -B -u tests/v3_v35_hangar_shared_project.py ./build/freak$EXT
-
-      - name: V3.5 checked filesystem contracts
-        shell: bash
-        run: |
-          python -B -u tests/v3_v35_fs_builtins.py --compiler ./build/freakc_v3_stage2$EXT --clang "$(command -v "clang$EXT")"
-          python -B -u tests/v3_v35_anchored_fs.py --clang "$(command -v "clang$EXT")" --report "$RUNNER_TEMP/v35-anchored-filesystem.json"
-
-      - name: Upload anchored filesystem evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: v35-anchored-filesystem-${{ runner.os }}
-          path: ${{ runner.temp }}/v35-anchored-filesystem.json
-          if-no-files-found: ignore
-
-      - name: V3.5 oni green tasks
-        shell: bash
-        run: python -u tests/v3_oni.py ./build/freak$EXT
-
-      - name: V3 frozen UI surface
-        shell: bash
-        run: python -u tests/v3_ui_surface.py ./build/freak$EXT
-
-      - name: CLI smoke test - doctor JSON
-        shell: bash
-        run: |
+          set -euo pipefail
+          ./build/freak$EXT version
           ./build/freak$EXT doctor --json > doctor.json
           python - <<'PY'
           import json
@@ -357,76 +221,86 @@ jobs:
           assert doc["checks"]["stdlib"]["modules_expected"] == 18
           assert "clang" in doc["checks"]
           PY
+          ./build/freak$EXT build tests/hello.fk && ./tests/hello$EXT
+          ./build/freak$EXT build tests/hello.fk --c && ./tests/hello$EXT
+          ./build/freak$EXT build tests/control_flow.fk && ./tests/control_flow$EXT
+          ./build/freak$EXT build tests/control_flow.fk --c && ./tests/control_flow$EXT
+          ./build/freak$EXT build tests/std_test.fk && ./tests/std_test$EXT
+          ./build/freak$EXT build tests/std_test.fk --c && ./tests/std_test$EXT
+          ./build/freak$EXT build tests/json_test.fk && ./tests/json_test$EXT
+          ./build/freak$EXT build tests/fs_runtime_test.fk && ./tests/fs_runtime_test$EXT
 
-      - name: CLI smoke test — build + run hello.fk
+      - name: V3 compiler, CLI, runtime and language suites (parallel)
         shell: bash
         run: |
-          ./build/freak$EXT build tests/hello.fk
-          ./tests/hello$EXT
+          set -euo pipefail
+          export FREAK_V3_TEST_OBJ_CACHE="$RUNNER_TEMP/v3-test-obj-cache"
+          CLANG_PATH="$(command -v "clang$EXT")"
+          tasks=$(cat <<EOF
+          [run-tool-identity] python -B -u tests/v3_run_tool_identity.py --freak ./build/freak$EXT --json run-tool-identity.json
+          [run-graph-freshness] python -B -u tests/v3_v35_run_freshness.py ./build/freak$EXT --clang "$CLANG_PATH" --backend both --evidence "$RUNNER_TEMP/v35-run-graph-freshness.json"
+          [run-tool-facts] python -u tests/v3_run_tool_facts.py ./build/freak$EXT
+          [build-profiles] python -u tests/v3_build_profiles.py ./build/freak$EXT
+          [oni-green-tasks] python -u tests/v3_oni.py ./build/freak$EXT
+          [word-concat] python -u tests/v3_word_concat.py ./build/freak$EXT
+          [word-ownership] python -u tests/v3_word_ownership.py ./build/freak$EXT
+          [v35-language] python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
+          [hangar-lock-preservation] python -B -u tests/v3_v35_hangar_lock_preservation.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" --probe-root "$RUNNER_TEMP/v35-hangar-preservation"
+          [anchored-fs] python -B -u tests/v3_v35_anchored_fs.py --clang "$CLANG_PATH" --report "$RUNNER_TEMP/v35-anchored-filesystem.json"
+          [fs-builtins] python -B -u tests/v3_v35_fs_builtins.py --compiler ./build/freakc_v3_stage2$EXT --clang "$CLANG_PATH"
+          [process-and-cli] python -u tests/v3_v35_process_builtins.py --compiler ./build/freakc_v3_stage2$EXT && python -u tests/v3_v35_process.py --clang "$CLANG_PATH" && python -u tests/v3_v35_cli.py ./build/freak$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_hangar_shared_project.py ./build/freak$EXT
+          [hangar-and-registry] python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT
+          [prerelease-scalars] python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2 && python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2 && python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
+          [array-suites] python -u tests/v3_array_runtime.py --sanitize && python -u tests/v3_array_rescue.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_torture.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_review_regressions.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_list_equality_word_sharing.py ./build/freakc_v3_stage2$EXT
+          [codegen-error-gate] python -u tests/v3_codegen_error_gate.py ./build/freak$EXT
+          [build-timers] python -u tests/v3_build_timers.py ./build/freak$EXT
+          [std-bundles] python -u tests/v3_std_bundles.py ./build/freak$EXT
+          [interpolation] python -u tests/v3_interpolation.py ./build/freak$EXT
+          [bounds-diagnostics] python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT
+          [list-extrema] python -u tests/v3_list_extrema.py ./build/freak$EXT
+          [eventually] python -u tests/v3_eventually.py ./build/freak$EXT
+          [package-block-binding] python -u tests/v3_v35_package_block_binding.py ./build/freak$EXT --size 16 --checks-only
+          [ffi] python -u tests/v3_ffi.py ./build/freak$EXT
+          [legacy-golden] python -u tests/v3_legacy_golden.py ./build/freak$EXT
+          [return-flow] python -u tests/v3_return_flow.py ./build/freak$EXT --check-only
+          [ui-surface] python -u tests/v3_ui_surface.py ./build/freak$EXT
+          [std-library] python -u tests/v3_std_library.py --freak ./build/freak$EXT
+          [run-freshness] python -u tests/v3_run_freshness.py ./build/freak$EXT
+          [install-doctor-upgrade] python -u tests/v3_install_doctor_upgrade.py ./build/freak$EXT
+          [platform-helpers] FREAK_PROFILE_NATIVE_CLANG="$CLANG_PATH" python -B -u tests/test_v3_build_profiles_helpers.py && python -B -u tests/test_v3_v35_bootstrap_native_helpers.py && python -B -u tests/test_v3_v35_acceptance_helpers.py && python -B -u tests/test_v3_final_component_evidence.py && python -B -u tests/test_v3_v35_http_progress.py && python -B -u tests/v3_v35_cli_flag_aliases.py --static && python -B -u tests/v3_v35_runtime_cache.py --pure && python -B -u tests/test_v3_v35_runtime_cache_launcher.py && python -B -u tests/test_v3_v35_runtime_cache_tool_resolution.py && python -B -u tests/test_v3_v35_http_deadline_helpers.py && python -B -u tests/test_v3_v35_template_progress.py && python -B -u tests/test_v3_v35_diagnostic_facts_helpers.py && python -B -u tests/test_v3_v35_test_temp_helpers.py && python -B -u tests/test_v3_v35_run_freshness_helpers.py && python -B -u tests/test_v3_performance_process_state.py && python -B -u tests/test_v3_performance_platform_helpers.py && python -B -u tests/v3_std_marker_transport.py
+          EOF
+          )
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            tasks+=$'\n'"[selective-stdlib] FREAK_RUNTIME_CACHE=off python -u tests/v3_selective_stdlib.py ./build/freak --backend c --backend llvm-text --smoke"
+            if [[ "$RUNNER_ARCH" == "X64" ]]; then
+              tasks+=$'\n'"[r2f-standalone-abi] python -B -u tests/r2f_runtime_admission.py -v && python -B -u tests/r2f_runtime_pointer_abi.py --compiler ./build/freakc_v3_stage2 --clang \"$CLANG_PATH\" --gcc /usr/bin/gcc && python -B -u tests/r2f_runtime_cli.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --matrix --expect-no-embedded"
+            fi
+          fi
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            tasks+=$'\n'"[windows-ui-clipping] python -u tests/v3_ui_clipping.py ./build/freak$EXT"
+            tasks+=$'\n'"[windows-ui-pixels] python -u tests/v3_ui_pixels.py ./build/freak$EXT"
+          fi
+          printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
 
-      - name: Test — hello.fk (LLVM backend)
+      - name: V3 array performance evidence
         shell: bash
-        run: |
-          ./build/freak$EXT build tests/hello.fk
-          ./tests/hello$EXT
+        run: python -u tests/v3_array_benchmarks.py ./build/freakc_v3_stage2$EXT --output array-benchmarks.json
 
-      - name: Test — hello.fk (C backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/hello.fk --c
-          ./tests/hello$EXT
+      - name: Preserve V3 array performance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: array-benchmarks-${{ matrix.os }}
+          path: array-benchmarks.json
+          if-no-files-found: ignore
 
-      - name: Test — control_flow.fk (LLVM backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/control_flow.fk
-          ./tests/control_flow$EXT
-
-      - name: Test — control_flow.fk (C backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/control_flow.fk --c
-          ./tests/control_flow$EXT
-
-      - name: Test — std library (LLVM backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/std_test.fk
-          ./tests/std_test$EXT
-
-      - name: Test — std library (C backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/std_test.fk --c
-          ./tests/std_test$EXT
-
-      - name: Test — JSON parser
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/json_test.fk
-          ./tests/json_test$EXT
-
-      - name: Test — std library contracts (string/json/algorithm/convert/version/http)
-        shell: bash
-        run: python -u tests/v3_std_library.py --freak ./build/freak$EXT
-
-      - name: Test — file I/O runtime
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/fs_runtime_test.fk
-          ./tests/fs_runtime_test$EXT
-
-      - name: Test - V3 run freshness and installer cleanup
-        shell: bash
-        run: python -u tests/v3_run_freshness.py ./build/freak$EXT
-
-      - name: Test - V3 run toolchain facts
-        shell: bash
-        run: python -u tests/v3_run_tool_facts.py ./build/freak$EXT
-
-      - name: Test - V3 run tool identity
-        shell: bash
-        run: python -B -u tests/v3_run_tool_identity.py --freak ./build/freak$EXT --json run-tool-identity.json
+      - name: Upload anchored filesystem evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v35-anchored-filesystem-${{ runner.os }}
+          path: ${{ runner.temp }}/v35-anchored-filesystem.json
+          if-no-files-found: ignore
 
       - name: Retain V3 run tool identity evidence
         if: always()
@@ -435,45 +309,6 @@ jobs:
           name: run-tool-identity-${{ matrix.os }}
           path: run-tool-identity.json
           if-no-files-found: ignore
-
-      - name: Test - V3 platform helper regressions
-        shell: bash
-        run: |
-          python -B -u - <<'PY'
-          import os, shutil, subprocess, sys
-          clang = shutil.which("clang")
-          if clang is None:
-              raise SystemExit("native Clang alias witness requires clang")
-          os.environ["FREAK_PROFILE_NATIVE_CLANG"] = clang
-          subprocess.run([sys.executable, "-B", "-u", "tests/test_v3_build_profiles_helpers.py"], check=True)
-          PY
-          python -B -u tests/test_v3_v35_bootstrap_native_helpers.py
-          python -B -u tests/test_v3_v35_acceptance_helpers.py
-          python -B -u tests/test_v3_final_component_evidence.py
-          python -B -u tests/test_v3_v35_http_progress.py
-          python -B -u tests/v3_v35_cli_flag_aliases.py --static
-          python -B -u tests/v3_v35_runtime_cache.py --pure
-          python -B -u tests/test_v3_v35_runtime_cache_launcher.py
-          python -B -u tests/test_v3_v35_runtime_cache_tool_resolution.py
-          python -B -u tests/test_v3_v35_http_deadline_helpers.py
-          python -B -u tests/test_v3_v35_template_progress.py
-          python -B -u tests/test_v3_v35_diagnostic_facts_helpers.py
-          python -B -u tests/test_v3_v35_test_temp_helpers.py
-          python -B -u tests/test_v3_v35_run_freshness_helpers.py
-          python -B -u tests/test_v3_performance_process_state.py
-          python -B -u tests/test_v3_performance_platform_helpers.py
-          python -B -u tests/v3_std_marker_transport.py
-
-      - name: Test - V3 build profiles and LTO
-        shell: bash
-        run: python -u tests/v3_build_profiles.py ./build/freak$EXT
-
-      - name: Test - V3 package graph run freshness
-        shell: bash
-        run: >-
-          python -B -u tests/v3_v35_run_freshness.py ./build/freak$EXT
-          --clang "$(command -v "clang$EXT")" --backend both
-          --evidence "$RUNNER_TEMP/v35-run-graph-freshness.json"
 
       - name: Upload graph freshness evidence
         if: always()
@@ -485,14 +320,6 @@ jobs:
             ${{ runner.temp }}/v35-run-graph-freshness-raw/*.raw
           if-no-files-found: ignore
 
-      - name: Test - V3 legacy Hangar lock preservation
-        shell: bash
-        run: >-
-          python -B -u tests/v3_v35_hangar_lock_preservation.py
-          --freak ./build/freak$EXT --hangar ./build/hangar$EXT
-          --clang "$(command -v "clang$EXT")"
-          --probe-root "$RUNNER_TEMP/v35-hangar-preservation"
-
       - name: Upload Hangar preservation evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -502,10 +329,6 @@ jobs:
             ${{ runner.temp }}/v35-hangar-preservation/receipt.json
             ${{ runner.temp }}/v35-hangar-preservation/*.raw
           if-no-files-found: ignore
-
-      - name: Test - V3 install, doctor, and upgrade
-        shell: bash
-        run: python -u tests/v3_install_doctor_upgrade.py ./build/freak$EXT
 
       - name: Test - PR-built release-shaped V3 acceptance
         shell: bash
@@ -562,7 +385,11 @@ jobs:
 
       - name: Install Clang (Ubuntu)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld strace
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 || ! command -v strace >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld strace
+          fi
 
       - name: Install Clang (Windows)
         if: runner.os == 'Windows'
@@ -581,16 +408,23 @@ jobs:
       - name: Build V3 compiler and CLI C
         shell: bash
         run: |
+          set -euo pipefail
           LINK_FLAGS=""
           EXT=""
-          if [[ "$RUNNER_OS" == "Linux" ]]; then LINK_FLAGS="-lm"; fi
-          if [[ "$RUNNER_OS" == "Windows" ]]; then LINK_FLAGS="-lws2_32"; EXT=".exe"; fi
+          LD_FLAG=""
+          OBJ_EXT=".o"
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            LINK_FLAGS="-lm"
+            if command -v ld.lld >/dev/null 2>&1; then LD_FLAG="-fuse-ld=lld"; fi
+          fi
+          if [[ "$RUNNER_OS" == "Windows" ]]; then LINK_FLAGS="-lws2_32"; EXT=".exe"; OBJ_EXT=".obj"; fi
           cat src/compiler/v3/globals.fk src/compiler/v3/helpers.fk src/compiler/v3/lexer.fk src/compiler/v3/parser.fk src/compiler/v3/checker.fk src/compiler/v3/emit_c.fk src/compiler/v3/emit_llvm.fk src/compiler/v3/main.fk > build/freakc_v3.fk
-          clang -o build/freakc_v3$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS -o build/freak_runtime_v3$OBJ_EXT
+          clang -o build/freakc_v3$EXT build/freakc_v3.fk.c build/freak_runtime_v3$OBJ_EXT -Ifreakc/runtime $CLANG_FLAGS $LD_FLAG $LINK_FLAGS
           ./build/freakc_v3$EXT build/freakc_v3.fk --c
-          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c build/freak_runtime_v3$OBJ_EXT -Ifreakc/runtime $CLANG_FLAGS $LD_FLAG $LINK_FLAGS
           ./build/freakc_v3_stage2$EXT build/freakc_v3.fk --c
-          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c build/freak_runtime_v3$OBJ_EXT -Ifreakc/runtime $CLANG_FLAGS $LD_FLAG $LINK_FLAGS
           rm -f build/freakc_cli.fk
           while IFS= read -r source; do
             cat "$source" >> build/freakc_cli.fk
@@ -635,46 +469,31 @@ jobs:
           (cd "$RUNNER_TEMP/ib-run" && FREAK_IRBUILDER_TRACE=1 "$FREAK" run hello.fk --llvm-text) | tee "$RUNNER_TEMP/ib-run-2.log"
           grep -q "irbuilder: text (--llvm-text)" "$RUNNER_TEMP/ib-run-2.log"
 
-      - name: V3 selective stdlib lowering through the IRBuilder
-        if: runner.os == 'Linux'
-        env:
-          FREAK_RUNTIME_CACHE: "off"
-        run: python -u tests/v3_selective_stdlib.py ./build/freak --backend llvm --require-irbuilder --smoke
-
       - name: Text vs IRBuilder differential
         shell: bash
         run: |
           EXT=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
-          python -u tests/v3_irbuilder_differential.py --freak ./build/freak$EXT --jobs 3
+          python -u tests/v3_irbuilder_differential.py --freak ./build/freak$EXT --jobs 4
 
-      - name: LLVM debug definition order and shadow parity
+      - name: IRBuilder contract suites (parallel)
         shell: bash
         run: |
+          set -euo pipefail
           EXT=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
-          python -u tests/v3_llvm_debug_metadata.py ./build/freak$EXT --require-irbuilder
-
-      - name: Array bounds diagnostics through the IRBuilder
-        shell: bash
-        run: |
-          EXT=""
-          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
-          python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT --require-irbuilder
-
-      - name: Shape-list extrema through the IRBuilder
-        shell: bash
-        run: |
-          EXT=""
-          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
-          python -u tests/v3_list_extrema.py ./build/freak$EXT --require-irbuilder
-
-      - name: eventually at scope exit through the IRBuilder
-        shell: bash
-        run: |
-          EXT=""
-          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
-          python -u tests/v3_eventually.py ./build/freak$EXT --require-irbuilder
+          export FREAK_V3_TEST_OBJ_CACHE="$RUNNER_TEMP/v3-test-obj-cache"
+          tasks=$(cat <<EOF
+          [llvm-debug-metadata] python -u tests/v3_llvm_debug_metadata.py ./build/freak$EXT --require-irbuilder
+          [bounds-diagnostics] python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT --require-irbuilder
+          [list-extrema] python -u tests/v3_list_extrema.py ./build/freak$EXT --require-irbuilder
+          [eventually] python -u tests/v3_eventually.py ./build/freak$EXT --require-irbuilder
+          EOF
+          )
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            tasks+=$'\n'"[selective-stdlib] FREAK_RUNTIME_CACHE=off python -u tests/v3_selective_stdlib.py ./build/freak --backend llvm --require-irbuilder --smoke"
+          fi
+          printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
 
       - name: Native FFI through the IRBuilder
         shell: bash
@@ -839,41 +658,43 @@ jobs:
             echo "EXT=" >> "$GITHUB_ENV"
           fi
 
-      - name: V3 clean self-host fixed point
-        shell: bash
-        run: python -u tests/v3_fixed_point.py
-
-      - name: Bootstrap format temporary ownership
+      - name: V3 self-host fixed point and bootstrap format ownership (parallel)
         shell: bash
         run: |
-          python -u tests/v3_checked_parsing.py --case format_temporary_audit
-          python -u tests/v3_checked_parsing.py --case format_escape_boundaries
-          python -u tests/v3_checked_parsing.py --case format_temporary_name_collision
-          python -u tests/v3_checked_parsing.py --case format_shadowed_task
-          python -u tests/v3_checked_parsing.py --case format_annotated_shadowed_task
-          python -u tests/v3_checked_parsing.py --case format_loop_binding_collision
+          python -B -u tools/run_ci_group.py --shell bash <<'EOF'
+          [fixed-point] python -u tests/v3_fixed_point.py
+          [format-temp-audit] python -u tests/v3_checked_parsing.py --case format_temporary_audit
+          [format-escape-bounds] python -u tests/v3_checked_parsing.py --case format_escape_boundaries
+          [format-temp-collision] python -u tests/v3_checked_parsing.py --case format_temporary_name_collision
+          [format-shadowed-task] python -u tests/v3_checked_parsing.py --case format_shadowed_task
+          [format-annotated-shadow] python -u tests/v3_checked_parsing.py --case format_annotated_shadowed_task
+          [format-loop-collision] python -u tests/v3_checked_parsing.py --case format_loop_binding_collision
+          EOF
 
       - name: Build V3 compiler (two current-source generations)
         shell: bash
         run: |
+          set -euo pipefail
           cat src/compiler/v3/globals.fk src/compiler/v3/helpers.fk src/compiler/v3/lexer.fk src/compiler/v3/parser.fk src/compiler/v3/checker.fk src/compiler/v3/emit_c.fk src/compiler/v3/emit_llvm.fk src/compiler/v3/main.fk > build/freakc_v3.fk
-          clang -o build/freakc_v3$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS -o build/freak_runtime_v3.obj
+          clang -o build/freakc_v3$EXT build/freakc_v3.fk.c build/freak_runtime_v3.obj -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
           ./build/freakc_v3$EXT build/freakc_v3.fk --c
-          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c build/freak_runtime_v3.obj -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
           # Generation one still carries the seed emitter's ownership lowering.
           ./build/freakc_v3_stage2$EXT build/freakc_v3.fk --c
-          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -o build/freakc_v3_stage2$EXT build/freakc_v3.fk.c build/freak_runtime_v3.obj -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
 
       - name: Build full CLI (Stage 2 — current V3 compiler + CLI + Hangar)
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p build
           rm -f build/freakc_cli.fk
           while IFS= read -r source; do
             cat "$source" >> build/freakc_cli.fk
           done < packaging/cli-sources.manifest
           ./build/freakc_v3_stage2$EXT build/freakc_cli.fk --c
-          clang -o build/freak$EXT build/freakc_cli.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
+          clang -o build/freak$EXT build/freakc_cli.fk.c build/freak_runtime_v3.obj -Ifreakc/runtime $CLANG_FLAGS $LINK_FLAGS
           # Create hangar binary (BusyBox pattern)
           cp build/freak$EXT build/hangar$EXT
 
@@ -931,138 +752,11 @@ jobs:
         with:
           name: windows-bootstrap-build
           path: .
-      - name: CLI smoke test — version
-        shell: bash
-        run: ./build/freak$EXT version
-
-      - name: V3 Windows UI clipping
-        if: runner.os == 'Windows'
-        shell: bash
-        run: python -u tests/v3_ui_clipping.py ./build/freak$EXT
-
-      - name: V3 Windows UI pixel upload
-        if: runner.os == 'Windows'
-        shell: bash
-        run: python -u tests/v3_ui_pixels.py ./build/freak$EXT
-
-      - name: V3 parser/type errors gate code generation
-        shell: bash
-        run: python -u tests/v3_codegen_error_gate.py ./build/freak$EXT
-
-      - name: V3 build timers and plain/live view
-        shell: bash
-        run: python -u tests/v3_build_timers.py ./build/freak$EXT
-
-      - name: V3 std bundles (signed std updates, store, hangar std)
-        shell: bash
-        run: python -u tests/v3_std_bundles.py ./build/freak$EXT
-
-      - name: V3 word replacement ownership
-        shell: bash
-        run: python -u tests/v3_word_ownership.py ./build/freak$EXT
-
-      - name: V3 typed arrays and owned runtime
+      - name: CLI smoke tests (version, doctor, hello, control_flow, std, json, fs)
         shell: bash
         run: |
-          python -u tests/v3_array_runtime.py --sanitize
-          python -u tests/v3_array_rescue.py ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_array_torture.py ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_array_review_regressions.py ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_list_equality_word_sharing.py ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_array_benchmarks.py ./build/freakc_v3_stage2$EXT --output array-benchmarks.json
-
-      - name: Preserve V3 array performance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: array-benchmarks-windows-latest
-          path: array-benchmarks.json
-          if-no-files-found: ignore
-
-      - name: V3 repeated word concat scaling
-        shell: bash
-        run: python -u tests/v3_word_concat.py ./build/freak$EXT
-
-      - name: V3 path interpolation
-        shell: bash
-        run: python -u tests/v3_interpolation.py ./build/freak$EXT
-
-      - name: V3 array bounds diagnostics (C and LLVM text, --opt=0/3)
-        shell: bash
-        run: python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT
-
-      - name: V3 shape-list extrema
-        shell: bash
-        run: python -u tests/v3_list_extrema.py ./build/freak$EXT
-
-      - name: V3 eventually at scope exit (C and LLVM text)
-        shell: bash
-        run: python -u tests/v3_eventually.py ./build/freak$EXT
-
-      - name: V3 native FFI (C shared libraries)
-        shell: bash
-        run: python -u tests/v3_ffi.py ./build/freak$EXT
-
-      - name: V3 legacy preservation corpus
-        shell: bash
-        run: python -u tests/v3_legacy_golden.py ./build/freak$EXT
-
-      - name: V3.5 native statement separators
-        shell: bash
-        run: python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
-
-      - name: V3.5 prerelease language and scalar contracts
-        shell: bash
-        run: |
-          python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
-          python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2
-          python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
-
-      - name: V3.5 truthful Hangar failures
-        shell: bash
-        run: |
-          python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT \
-            --hangar ./build/hangar$EXT --clang "$(command -v clang)"
-
-      - name: V3.5 registry package install
-        shell: bash
-        run: |
-          python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT \
-            --hangar ./build/hangar$EXT
-
-      - name: V3.5 process and CLI contracts
-        shell: bash
-        run: |
-          python -u tests/v3_v35_process_builtins.py --compiler ./build/freakc_v3_stage2$EXT
-          python -u tests/v3_v35_process.py --clang "$(command -v clang)"
-          python -u tests/v3_v35_cli.py ./build/freak$EXT --clang "$(command -v clang)"
-          python -B -u tests/v3_v35_hangar_shared_project.py ./build/freak$EXT
-
-      - name: V3.5 checked filesystem contracts
-        shell: bash
-        run: |
-          python -B -u tests/v3_v35_fs_builtins.py --compiler ./build/freakc_v3_stage2$EXT --clang "$(command -v "clang$EXT")"
-          python -B -u tests/v3_v35_anchored_fs.py --clang "$(command -v "clang$EXT")" --report "$RUNNER_TEMP/v35-anchored-filesystem.json"
-
-      - name: Upload anchored filesystem evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: v35-anchored-filesystem-${{ runner.os }}
-          path: ${{ runner.temp }}/v35-anchored-filesystem.json
-          if-no-files-found: ignore
-
-      - name: V3.5 oni green tasks
-        shell: bash
-        run: python -u tests/v3_oni.py ./build/freak$EXT
-
-      - name: V3 frozen UI surface
-        shell: bash
-        run: python -u tests/v3_ui_surface.py ./build/freak$EXT
-
-      - name: CLI smoke test - doctor JSON
-        shell: bash
-        run: |
+          set -euo pipefail
+          ./build/freak$EXT version
           ./build/freak$EXT doctor --json > doctor.json
           python - <<'PY'
           import json
@@ -1072,76 +766,73 @@ jobs:
           assert doc["checks"]["stdlib"]["modules_expected"] == 18
           assert "clang" in doc["checks"]
           PY
+          ./build/freak$EXT build tests/hello.fk && ./tests/hello$EXT
+          ./build/freak$EXT build tests/hello.fk --c && ./tests/hello$EXT
+          ./build/freak$EXT build tests/control_flow.fk && ./tests/control_flow$EXT
+          ./build/freak$EXT build tests/control_flow.fk --c && ./tests/control_flow$EXT
+          ./build/freak$EXT build tests/std_test.fk && ./tests/std_test$EXT
+          ./build/freak$EXT build tests/std_test.fk --c && ./tests/std_test$EXT
+          ./build/freak$EXT build tests/json_test.fk && ./tests/json_test$EXT
+          ./build/freak$EXT build tests/fs_runtime_test.fk && ./tests/fs_runtime_test$EXT
 
-      - name: CLI smoke test — build + run hello.fk
+      - name: V3 Windows suites (parallel)
         shell: bash
         run: |
-          ./build/freak$EXT build tests/hello.fk
-          ./tests/hello$EXT
+          set -euo pipefail
+          export FREAK_V3_TEST_OBJ_CACHE="$RUNNER_TEMP/v3-test-obj-cache"
+          CLANG_PATH="$(command -v "clang$EXT")"
+          python -B -u tools/run_ci_group.py --shell bash <<EOF
+          [run-tool-identity] python -B -u tests/v3_run_tool_identity.py --freak ./build/freak$EXT --json run-tool-identity.json
+          [run-graph-freshness] python -B -u tests/v3_v35_run_freshness.py ./build/freak$EXT --clang "$CLANG_PATH" --backend both --evidence "$RUNNER_TEMP/v35-run-graph-freshness.json"
+          [run-tool-facts] python -u tests/v3_run_tool_facts.py ./build/freak$EXT
+          [build-profiles] python -u tests/v3_build_profiles.py ./build/freak$EXT
+          [oni-green-tasks] python -u tests/v3_oni.py ./build/freak$EXT
+          [word-concat] python -u tests/v3_word_concat.py ./build/freak$EXT
+          [word-ownership] python -u tests/v3_word_ownership.py ./build/freak$EXT
+          [v35-language] python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
+          [hangar-lock-preservation] python -B -u tests/v3_v35_hangar_lock_preservation.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" --probe-root "$RUNNER_TEMP/v35-hangar-preservation"
+          [anchored-fs] python -B -u tests/v3_v35_anchored_fs.py --clang "$CLANG_PATH" --report "$RUNNER_TEMP/v35-anchored-filesystem.json"
+          [fs-builtins] python -B -u tests/v3_v35_fs_builtins.py --compiler ./build/freakc_v3_stage2$EXT --clang "$CLANG_PATH"
+          [process-and-cli] python -u tests/v3_v35_process_builtins.py --compiler ./build/freakc_v3_stage2$EXT && python -u tests/v3_v35_process.py --clang "$CLANG_PATH" && python -u tests/v3_v35_cli.py ./build/freak$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_hangar_shared_project.py ./build/freak$EXT
+          [hangar-and-registry] python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT
+          [prerelease-scalars] python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2 && python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2 && python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
+          [array-suites] python -u tests/v3_array_runtime.py --sanitize && python -u tests/v3_array_rescue.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_torture.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_review_regressions.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_list_equality_word_sharing.py ./build/freakc_v3_stage2$EXT
+          [windows-ui-clipping] python -u tests/v3_ui_clipping.py ./build/freak$EXT
+          [windows-ui-pixels] python -u tests/v3_ui_pixels.py ./build/freak$EXT
+          [codegen-error-gate] python -u tests/v3_codegen_error_gate.py ./build/freak$EXT
+          [build-timers] python -u tests/v3_build_timers.py ./build/freak$EXT
+          [std-bundles] python -u tests/v3_std_bundles.py ./build/freak$EXT
+          [interpolation] python -u tests/v3_interpolation.py ./build/freak$EXT
+          [bounds-diagnostics] python -u tests/v3_bounds_diagnostics.py ./build/freak$EXT
+          [list-extrema] python -u tests/v3_list_extrema.py ./build/freak$EXT
+          [eventually] python -u tests/v3_eventually.py ./build/freak$EXT
+          [ffi] python -u tests/v3_ffi.py ./build/freak$EXT
+          [legacy-golden] python -u tests/v3_legacy_golden.py ./build/freak$EXT
+          [ui-surface] python -u tests/v3_ui_surface.py ./build/freak$EXT
+          [std-library] python -u tests/v3_std_library.py --freak ./build/freak$EXT
+          [run-freshness] python -u tests/v3_run_freshness.py ./build/freak$EXT
+          [platform-helpers] FREAK_PROFILE_NATIVE_CLANG="$CLANG_PATH" python -B -u tests/test_v3_build_profiles_helpers.py && python -B -u tests/test_v3_v35_bootstrap_native_helpers.py && python -B -u tests/test_v3_v35_acceptance_helpers.py && python -B -u tests/test_v3_final_component_evidence.py && python -B -u tests/test_v3_v35_http_progress.py && python -B -u tests/v3_v35_cli_flag_aliases.py --static && python -B -u tests/v3_v35_runtime_cache.py --pure && python -B -u tests/test_v3_v35_runtime_cache_launcher.py && python -B -u tests/test_v3_v35_runtime_cache_tool_resolution.py && python -B -u tests/test_v3_v35_http_deadline_helpers.py && python -B -u tests/test_v3_v35_template_progress.py && python -B -u tests/test_v3_v35_diagnostic_facts_helpers.py && python -B -u tests/test_v3_v35_test_temp_helpers.py && python -B -u tests/test_v3_v35_run_freshness_helpers.py && python -B -u tests/test_v3_performance_process_state.py && python -B -u tests/test_v3_performance_platform_helpers.py && python -B -u tests/v3_std_marker_transport.py
+          EOF
 
-      - name: Test — hello.fk (LLVM backend)
+      - name: V3 array performance evidence
         shell: bash
-        run: |
-          ./build/freak$EXT build tests/hello.fk
-          ./tests/hello$EXT
+        run: python -u tests/v3_array_benchmarks.py ./build/freakc_v3_stage2$EXT --output array-benchmarks.json
 
-      - name: Test — hello.fk (C backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/hello.fk --c
-          ./tests/hello$EXT
+      - name: Preserve V3 array performance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: array-benchmarks-windows-latest
+          path: array-benchmarks.json
+          if-no-files-found: ignore
 
-      - name: Test — control_flow.fk (LLVM backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/control_flow.fk
-          ./tests/control_flow$EXT
-
-      - name: Test — control_flow.fk (C backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/control_flow.fk --c
-          ./tests/control_flow$EXT
-
-      - name: Test — std library (LLVM backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/std_test.fk
-          ./tests/std_test$EXT
-
-      - name: Test — std library (C backend)
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/std_test.fk --c
-          ./tests/std_test$EXT
-
-      - name: Test — JSON parser
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/json_test.fk
-          ./tests/json_test$EXT
-
-      - name: Test — std library contracts (string/json/algorithm/convert/version/http)
-        shell: bash
-        run: python -u tests/v3_std_library.py --freak ./build/freak$EXT
-
-      - name: Test — file I/O runtime
-        shell: bash
-        run: |
-          ./build/freak$EXT build tests/fs_runtime_test.fk
-          ./tests/fs_runtime_test$EXT
-
-      - name: Test - V3 run freshness and installer cleanup
-        shell: bash
-        run: python -u tests/v3_run_freshness.py ./build/freak$EXT
-
-      - name: Test - V3 run toolchain facts
-        shell: bash
-        run: python -u tests/v3_run_tool_facts.py ./build/freak$EXT
-
-      - name: Test - V3 run tool identity
-        shell: bash
-        run: python -B -u tests/v3_run_tool_identity.py --freak ./build/freak$EXT --json run-tool-identity.json
+      - name: Upload anchored filesystem evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v35-anchored-filesystem-${{ runner.os }}
+          path: ${{ runner.temp }}/v35-anchored-filesystem.json
+          if-no-files-found: ignore
 
       - name: Retain V3 run tool identity evidence
         if: always()
@@ -1150,45 +841,6 @@ jobs:
           name: run-tool-identity-windows
           path: run-tool-identity.json
           if-no-files-found: ignore
-
-      - name: Test - V3 platform helper regressions
-        shell: bash
-        run: |
-          python -B -u - <<'PY'
-          import os, shutil, subprocess, sys
-          clang = shutil.which("clang")
-          if clang is None:
-              raise SystemExit("native Clang alias witness requires clang")
-          os.environ["FREAK_PROFILE_NATIVE_CLANG"] = clang
-          subprocess.run([sys.executable, "-B", "-u", "tests/test_v3_build_profiles_helpers.py"], check=True)
-          PY
-          python -B -u tests/test_v3_v35_bootstrap_native_helpers.py
-          python -B -u tests/test_v3_v35_acceptance_helpers.py
-          python -B -u tests/test_v3_final_component_evidence.py
-          python -B -u tests/test_v3_v35_http_progress.py
-          python -B -u tests/v3_v35_cli_flag_aliases.py --static
-          python -B -u tests/v3_v35_runtime_cache.py --pure
-          python -B -u tests/test_v3_v35_runtime_cache_launcher.py
-          python -B -u tests/test_v3_v35_runtime_cache_tool_resolution.py
-          python -B -u tests/test_v3_v35_http_deadline_helpers.py
-          python -B -u tests/test_v3_v35_template_progress.py
-          python -B -u tests/test_v3_v35_diagnostic_facts_helpers.py
-          python -B -u tests/test_v3_v35_test_temp_helpers.py
-          python -B -u tests/test_v3_v35_run_freshness_helpers.py
-          python -B -u tests/test_v3_performance_process_state.py
-          python -B -u tests/test_v3_performance_platform_helpers.py
-          python -B -u tests/v3_std_marker_transport.py
-
-      - name: Test - V3 build profiles and LTO
-        shell: bash
-        run: python -u tests/v3_build_profiles.py ./build/freak$EXT
-
-      - name: Test - V3 package graph run freshness
-        shell: bash
-        run: >-
-          python -B -u tests/v3_v35_run_freshness.py ./build/freak$EXT
-          --clang "$(command -v "clang$EXT")" --backend both
-          --evidence "$RUNNER_TEMP/v35-run-graph-freshness.json"
 
       - name: Upload graph freshness evidence
         if: always()
@@ -1199,14 +851,6 @@ jobs:
             ${{ runner.temp }}/v35-run-graph-freshness.json
             ${{ runner.temp }}/v35-run-graph-freshness-raw/*.raw
           if-no-files-found: ignore
-
-      - name: Test - V3 legacy Hangar lock preservation
-        shell: bash
-        run: >-
-          python -B -u tests/v3_v35_hangar_lock_preservation.py
-          --freak ./build/freak$EXT --hangar ./build/hangar$EXT
-          --clang "$(command -v "clang$EXT")"
-          --probe-root "$RUNNER_TEMP/v35-hangar-preservation"
 
       - name: Upload Hangar preservation evidence
         if: always()
