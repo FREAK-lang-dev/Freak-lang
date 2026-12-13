@@ -39,9 +39,11 @@ self-built RAILGUN.
 Every example (and RAILGUN itself) also goes through rgir: `railgun
 --import` turns the module into rgir text, which must print back byte for
 byte; SLAMFIRE compiles it to a MUZZLE object, and the program must behave
-like the LLVM route, and again after CONDENSER's passes (--condense).
-RAILGUN built either way must write the same assembly, rgir and objects as
-the V4-built one.
+like the LLVM route, again after CONDENSER's passes (--condense) and again
+with MAGNETO's registers on top (--magneto). RAILGUN built through rgir, and
+through CONDENSER + MAGNETO, must write the same assembly, rgir and objects
+as the V4-built one. MAGNETO's Windmill also runs a seeded stress test of
+random parallel moves on a symbolic machine.
 
 The rgir side (RAILGUN's own IR, read from its .rgir text form) is gated
 on rgir_tests/: every program prints back byte for byte, passes the
@@ -88,9 +90,10 @@ import v35_seed  # noqa: E402
 # RAILGUN's sources, flattened by build_v4 in this order: the core (LLVM text
 # front, instruction selection, main), MUZZLE (encoder + ELF writer), rgir
 # (arenas, text form, CONDENSER verifier), SLAMFIRE (rgir -> MUZZLE), the
-# LLVM-text importer (railgun --import) and CONDENSER's BLAKE3 hashing.
+# LLVM-text importer (railgun --import), CONDENSER (hashing and passes) and
+# MAGNETO (register allocation, Windmill).
 RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name
-                        for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk", "condenser.fk"))
+                        for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk", "condenser.fk", "magneto.fk"))
 # Programs that pin a RAILGUN fix the examples do not cover; compared like
 # the examples.
 REGRESSIONS = Path(__file__).resolve().parent / "regressions"
@@ -243,12 +246,13 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     shot = run([str(rgir_built), "--rgir", str(work / "railgun-rgir.rgir"), "-o", str(again)], "SLAMFIRE (built through rgir)")
     if shot.returncode != 0 or again.read_bytes() != rgir_obj.read_bytes():
         raise RuntimeError("RAILGUN built through rgir writes a different SLAMFIRE object for its own module")
-    # RAILGUN built through CONDENSER: the same rgir after CONDENSER's
-    # passes. It must agree with the others on every route, CONDENSER's own
-    # output included.
+    # RAILGUN built through CONDENSER and MAGNETO: the same rgir after
+    # CONDENSER's passes, registers allocated by MAGNETO. It must agree with
+    # the others on every route, CONDENSER's and MAGNETO's own output
+    # included.
     own_rgir = work / "railgun-rgir.rgir"
     condensed = condensed_text(railgun, own_rgir, work, "RAILGUN's own rgir")
-    condensed_obj = condensed_object(railgun, own_rgir, work / "railgun-condensed.o", "RAILGUN's own rgir")
+    condensed_obj = condensed_object(railgun, own_rgir, work / "railgun-condensed.o", "RAILGUN's own rgir", CONDENSE_MAGNETO)
     condensed_built = exe(work / "railgun-condensed")
     linked = inprocess.link(clang, [condensed_obj, *runtime], condensed_built)
     if linked.returncode != 0:
@@ -260,11 +264,12 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     if recondensed.returncode != 0 or recondensed.stdout != condensed:
         raise RuntimeError("RAILGUN built through CONDENSER condenses its own rgir differently")
     again = work / "railgun-condensed-self.o"
-    shot = run([str(condensed_built), "--rgir", str(own_rgir), "--condense", "-o", str(again)], "SLAMFIRE (built through CONDENSER)")
+    shot = run([str(condensed_built), "--rgir", str(own_rgir), *CONDENSE_MAGNETO, "-o", str(again)], "SLAMFIRE (built through CONDENSER)")
     if shot.returncode != 0 or again.read_bytes() != condensed_obj.read_bytes():
-        raise RuntimeError("RAILGUN built through CONDENSER writes a different object for its own condensed rgir")
+        raise RuntimeError("RAILGUN built through CONDENSER + MAGNETO writes a different object for its own rgir")
     print(f"railgun-gate CONDENSER self-build: RAILGUN's own rgir condensed from {rgir_text.count(chr(10))} to "
-          f"{condensed.count(chr(10))} lines; RAILGUN built from it writes the same assembly, condensed rgir and object")
+          f"{condensed.count(chr(10))} lines; RAILGUN built from it with MAGNETO writes the same assembly, condensed rgir and "
+          "CONDENSER + MAGNETO object")
     own = hashes(railgun, work / "railgun-rgir.rgir", "RAILGUN's own rgir")
     functions = sum(1 for line in rgir_text.splitlines() if line.startswith("fn "))
     if len(own) != functions or hashes(rgir_built, work / "railgun-rgir.rgir", "RAILGUN's own rgir (built through rgir)") != own:
@@ -293,12 +298,21 @@ def rgir_object(railgun: Path, module: Path, work: Path, stem: str, what: str) -
     return obj, imported.stdout
 
 
-def condensed_object(railgun: Path, rgir: Path, obj: Path, what: str) -> Path:
-    """CONDENSER route: the rgir through CONDENSER's passes (which verify
-    their result), then SLAMFIRE + MUZZLE."""
-    shot = run([str(railgun), "--rgir", str(rgir), "--condense", "-o", str(obj)], f"CONDENSER {what}")
+# Optimizing routes over rgir: CONDENSER's passes (which verify their
+# result), then MAGNETO's register allocation on top.
+CONDENSE = ("--condense",)
+CONDENSE_MAGNETO = ("--condense", "--magneto")
+# Windmill stress test: random parallel-move sets run on a symbolic
+# machine (bible checklist: 1,000+ cases); fixed seed, so reproducible.
+WINDMILL_CASES = 2000
+WINDMILL_SEED = 20261213
+
+
+def condensed_object(railgun: Path, rgir: Path, obj: Path, what: str, flags: tuple[str, ...] = CONDENSE) -> Path:
+    """The rgir through `flags`' passes, then SLAMFIRE + MUZZLE."""
+    shot = run([str(railgun), "--rgir", str(rgir), *flags, "-o", str(obj)], f"{' '.join(flags)} {what}")
     if shot.returncode != 0 or not obj.exists():
-        raise RuntimeError(f"CONDENSER + SLAMFIRE refused the rgir of {what}: {(shot.stdout + shot.stderr).strip()[-500:]}")
+        raise RuntimeError(f"{' '.join(flags)} + SLAMFIRE refused the rgir of {what}: {(shot.stdout + shot.stderr).strip()[-500:]}")
     return obj
 
 
@@ -654,6 +668,13 @@ def expect_run(program: Path, text: str, what: str) -> None:
             raise RuntimeError(f"{what} printed {ran.stdout!r}, expected {wanted_out!r}")
 
 
+def check_windmill(railgun: Path) -> None:
+    ran = run([str(railgun), "--windmill-test", str(WINDMILL_CASES), str(WINDMILL_SEED)], "Windmill stress test")
+    if ran.returncode != 0 or not ran.stdout.startswith("windmill: ") or "all ok" not in ran.stdout:
+        raise RuntimeError(f"MAGNETO's Windmill failed its stress test:\n{ran.stdout[-1000:]}")
+    print(f"railgun-gate MAGNETO {ran.stdout.strip()}")
+
+
 def check_rgir(clang: str, railgun: Path) -> None:
     if ON_WIN64:
         print("railgun-gate rgir: not run (SLAMFIRE lowers System V only so far)")
@@ -675,13 +696,14 @@ def check_rgir(clang: str, railgun: Path) -> None:
         if linked.returncode != 0:
             raise RuntimeError(f"SLAMFIRE object for {program.name} does not link:\n{linked.stderr[-1000:]}")
         condensed_text(railgun, program, work, program.name)
-        condensed = condensed_object(railgun, program, work / (program.stem + "-condensed.o"), program.name)
-        condensed_exe = work / (program.stem + "-condensed")
-        linked = run([clang, str(condensed), "-o", str(condensed_exe)], f"link condensed {program.name}")
-        if linked.returncode != 0:
-            raise RuntimeError(f"CONDENSER's object for {program.name} does not link:\n{linked.stderr[-1000:]}")
-        for built, route in ((exe, "SLAMFIRE"), (condensed_exe, "CONDENSER + SLAMFIRE")):
-            expect_run(built, text, f"rgir {program.name} ({route})")
+        expect_run(exe, text, f"rgir {program.name} (SLAMFIRE)")
+        for flags in (CONDENSE, ("--magneto",), CONDENSE_MAGNETO):
+            stem = program.stem + "-" + "-".join(flag.strip("-") for flag in flags)
+            built = condensed_object(railgun, program, work / (stem + ".o"), program.name, flags)
+            linked = run([clang, str(built), "-o", str(work / stem)], f"link {stem}")
+            if linked.returncode != 0:
+                raise RuntimeError(f"the {' '.join(flags)} object for {program.name} does not link:\n{linked.stderr[-1000:]}")
+            expect_run(work / stem, text, f"rgir {program.name} ({' '.join(flags)})")
     # CONDENSER's passes: each program condenses to exactly its
     # .condensed.rgir, and runs the same either way.
     condense = sorted(path for path in (RGIR_TESTS / "condense").glob("*.rgir") if not path.name.endswith(".condensed.rgir"))
@@ -690,7 +712,8 @@ def check_rgir(clang: str, railgun: Path) -> None:
         wanted = program.with_name(program.stem + ".condensed.rgir").read_text(encoding="utf-8")
         if condensed_text(railgun, program, work, program.name) != wanted:
             raise RuntimeError(f"CONDENSER's output for {program.name} differs from {program.stem}.condensed.rgir")
-        for flags, stem in (([], program.stem), (["--condense"], program.stem + "-condensed")):
+        for flags, stem in (([], program.stem), (["--condense"], program.stem + "-condensed"),
+                            (list(CONDENSE_MAGNETO), program.stem + "-magneto")):
             obj = work / (stem + ".o")
             shot = run([str(railgun), "--rgir", str(program), *flags, "-o", str(obj)], f"SLAMFIRE {stem}")
             if shot.returncode != 0 or run([clang, str(obj), "-o", str(work / stem)], f"link {stem}").returncode != 0:
@@ -703,7 +726,7 @@ def check_rgir(clang: str, railgun: Path) -> None:
         if code is None or ran.returncode != 1 or f"RAILGUN-FAIL rgir-verify {code} " not in ran.stdout:
             raise RuntimeError(f"rgir verifier did not refuse {program.name} with {code}:\n{ran.stdout[-1000:]}")
     print(f"railgun-gate rgir: {len(programs)} programs print back and run as expected through SLAMFIRE + MUZZLE, "
-          "with and without CONDENSER's passes (whose printed result verifies), "
+          "plain, with CONDENSER's passes (whose printed result verifies), with MAGNETO and with both, "
           f"{len(condense)} condense to their pinned output, "
           f"{len(bad)} refused by the verifier with their codes")
 
@@ -781,7 +804,8 @@ def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], sour
     if not ON_WIN64:
         rgir_obj, _ = rgir_object(railgun, module_path, work, "rgir", source.name)
         condensed_obj = condensed_object(railgun, work / "rgir.rgir", work / "condensed.o", source.name)
-        for route, obj in (("rgir route", rgir_obj), ("CONDENSER route", condensed_obj)):
+        magneto_obj = condensed_object(railgun, work / "rgir.rgir", work / "magneto.o", source.name, CONDENSE_MAGNETO)
+        for route, obj in (("rgir route", rgir_obj), ("CONDENSER route", condensed_obj), ("MAGNETO route", magneto_obj)):
             route_exe = work / (obj.stem + ".exe")
             route_link = inprocess.link(clang, [obj, *extra, *runtime], route_exe)
             if route_link.returncode != 0:
@@ -827,6 +851,7 @@ def main() -> int:
         check_refusals(railgun)
         check_rgir(clang, railgun)
         check_hash(railgun)
+        check_windmill(railgun)
         v35_build(clang, railgun)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
