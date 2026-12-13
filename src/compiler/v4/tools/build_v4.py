@@ -17,7 +17,6 @@ import threading
 import check_v4 as checks
 
 from freakc.v4_native_runtime import (
-    HEADER_NAMES,
     RUNTIME_INVENTORY,
     SOURCE_NAMES,
     TLS_SOURCE_NAMES,
