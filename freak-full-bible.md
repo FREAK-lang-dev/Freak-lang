@@ -3148,7 +3148,7 @@ alternative     -- special mode. enables ALL anime features. full causality.
 | `--clearance=TOP_SECRET` flag | 🔜 V4 (depends on `@classified`) |
 | `--build-mode=[mode]` flag | 🔜 V4 (depends on §12) |
 | `-o output_path` flag | 🔜 V4 (output path currently fixed to source basename + `.exe`) |
-| `freak doc file.fk [-o DIR] [--private\|--public] [--json]` | ✅ Implemented on the V4 front end (13.1): runs the bundled `v4/freak-doc`. Doc tests are not run yet |
+| `freak doc file.fk [-o DIR] [--private\|--public] [--json] [--test]` | ✅ Implemented on the V4 front end (13.1): runs the bundled `v4/freak-doc`. `--test` builds and runs the doc examples |
 
 The table records v0.14.0 behavior. Current V3.5 development provides native
 `freak test`: each source declared in `[tests]` supplies an ordinary `task main()`
@@ -3230,6 +3230,27 @@ impl blocks under their type and implementors under their doctrine. Syntax
 errors stop it; name and type errors only warn. Output is a static site
 (`index.html` per entry, one page per module, `all.html`, search) and,
 with `--json`, `doc.json` in format `freak-doc-json-v1`.
+
+**Doc tests.** `freak doc file.fk --test` writes no pages; it builds and
+runs every FREAK example in module docs and in the docs of launched items
+and their members, with the bundled V4 compiler (`v4/freak-v4`;
+`--compiler PATH` picks another). Each example is its own program, built
+next to the module it documents with `use <module>::*` in front, so it sees
+what the module launches, as a user would:
+
+- An example without `task main` is wrapped in `task main() -> int { ...
+  give back 0 }`; `use` lines at its left margin stay outside the wrapper.
+  `give back 1` inside it fails the test.
+- Its hidden `# ` lines are part of the program.
+- It passes when it builds and exits 0. Fence attributes, after the
+  language and comma or space separated (```` ```freak,no_run ````):
+  `ignore` (not built), `no_run` (built only), `compile_fail` (must not
+  build), `should_panic` (must build and exit non-zero).
+- Examples on items that are not launched are skipped: no program outside
+  the module can reach those items.
+
+It prints one line per example, the program and the compiler or program
+output for each failure, and a summary, and exits 1 if any example failed.
 
 ---
 
