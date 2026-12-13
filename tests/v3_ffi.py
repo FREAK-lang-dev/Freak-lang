@@ -305,8 +305,7 @@ def library_names() -> list[str]:
 
 
 def check_project(freak: str, directory: Path) -> None:
-    """A Hangar project's own sources may declare extern blocks; its
-    dependencies may not (two packages could bind the same C symbol)."""
+    """A Hangar project's own sources may declare extern blocks."""
     project = directory / "project"
     (project / "src").mkdir(parents=True)
     (project / "hangar.toml").write_text(
@@ -323,27 +322,118 @@ def check_project(freak: str, directory: Path) -> None:
         require(output_lines(ran.stdout) == EXPECTED, f"{label}: unexpected output", ran)
         print(f"ok {label}: extern in the root project")
 
-    dependency = directory / "dep"
-    (dependency / "src").mkdir(parents=True)
-    (dependency / "hangar.toml").write_text(
-        '[project]\nname = "ffi-dep"\nversion = "0.1.0"\nkind = "lib"\n\n[modules]\ncore = "src/core.fk"\n\n'
-        '[exports]\nadd = "core::greet_add"\n', encoding="utf-8")
-    (dependency / "src" / "core.fk").write_text(
-        'extern [C, load="greet"] {\n    task greet_add(a: c_int, b: c_int) -> c_int\n}\n', encoding="utf-8")
+    check_dependencies(freak, directory)
+
+
+DEP_MANIFEST = (
+    '[project]\nname = "{name}"\nversion = "0.1.0"\nkind = "lib"\n\n[modules]\ncore = "src/core.fk"\n\n'
+    '[exports]\n{export} = "core::{export}"\n{native}')
+
+# Two packages and the application all bind the C symbol greet_add under
+# the same FREAK name, one package through link= and one through load=.
+LOAD_DEP = """extern [C, load="greet"] {
+    task greet_add(a: c_int, b: c_int) -> c_int
+}
+task add(a: int, b: int) -> int {
+    give back greet_add(a, b)
+}
+"""
+
+LINK_DEP = """extern [C, link="greet"] {
+    task greet_add(a: c_int, b: c_int) -> c_int
+    @link_name("greet_pair")
+    task pair(a: c_int, b: c_int) -> c_int
+}
+task pair_sum(a: int, b: int) -> int {
+    give back greet_add(a, b) + pair(a, b)
+}
+"""
+
+CONSUMER_MAIN = """use ffi_dep::{add}
+use ffi_other::{pair_sum}
+extern [C, load="greet"] {
+    task greet_add(a: c_int, b: c_int) -> c_int
+}
+task main() {
+    say "dep add: " + word_from_int(add(1, 2))
+    say "other pair_sum: " + word_from_int(pair_sum(3, 4))
+    say "app add: " + word_from_int(greet_add(5, 6))
+}
+"""
+
+CONSUMER_EXPECTED = ["dep add: 3", "other pair_sum: 41", "app add: 11"]
+
+
+def write_dependency(path: Path, name: str, export: str, native: str, source: str) -> None:
+    (path / "src").mkdir(parents=True, exist_ok=True)
+    (path / "hangar.toml").write_text(
+        DEP_MANIFEST.format(name=name, export=export, native=native), encoding="utf-8")
+    (path / "src" / "core.fk").write_text(source, encoding="utf-8")
+
+
+def check_dependencies(freak: str, directory: Path) -> None:
+    """Hangar dependencies may declare extern [C] blocks when their
+    hangar.toml [native] table names each library with its link/load mode."""
+    dep = directory / "dep"
+    other = directory / "other"
+    write_dependency(dep, "ffi-dep", "add", '\n[native]\ngreet = "load"\n', LOAD_DEP)
+    write_dependency(other, "ffi-other", "pair_sum", '\n[native]\ngreet = "link"\n', LINK_DEP)
     consumer = directory / "consumer"
     (consumer / "src").mkdir(parents=True)
     (consumer / "hangar.toml").write_text(
         '[project]\nname = "ffi-consumer"\nversion = "0.1.0"\nkind = "app"\nentry = "src/main.fk"\n\n'
-        '[dependencies]\nffi-dep = { path = "../dep" }\n', encoding="utf-8")
-    (consumer / "src" / "main.fk").write_text(
-        'use ffi_dep::{add}\ntask main() {\n    say word_from_int(add(1, 2))\n}\n', encoding="utf-8")
+        '[dependencies]\nffi-dep = { path = "../dep" }\nffi-other = { path = "../other" }\n', encoding="utf-8")
+    (consumer / "src" / "main.fk").write_text(CONSUMER_MAIN, encoding="utf-8")
+    for name in library_names():
+        shutil.copy(directory / name, consumer / "src" / name)
     updated = run([freak, "hangar", "update"], consumer)
     require(updated.returncode == 0, "consumer: hangar update failed", updated)
-    built = run([freak, "build", "src/main.fk", "--c"], consumer)
-    require(built.returncode != 0, "an extern block in a dependency must be rejected", built)
-    require("extern declarations are unsupported in package modules" in built.stdout,
-            "dependency extern: missing diagnostic", built)
-    print("ok extern in a dependency rejected by name")
+    for backend in ([], ["--c"]):
+        label = f"dependency extern {' '.join(backend) or '--llvm'}"
+        built = run([freak, "build", "src/main.fk", *backend], consumer)
+        require(built.returncode == 0, f"{label}: build failed", built)
+        ran = run([str(executable(consumer / "src", "main"))], ROOT)
+        require(ran.returncode == 0, f"{label}: program exited {ran.returncode}", ran)
+        require(output_lines(ran.stdout) == CONSUMER_EXPECTED, f"{label}: unexpected output", ran)
+        print(f"ok {label}: two packages and the app bind greet_add")
+
+    refusals = [
+        ("undeclared library", "", LOAD_DEP,
+         "native library 'greet' is not declared in hangar.toml; add greet = \"load\" under [native]"),
+        ("mode mismatch", '\n[native]\ngreet = "link"\n', LOAD_DEP,
+         "native library 'greet' is declared as \"link\" in hangar.toml [native], but this extern block uses load="),
+        ("library file", '\n[native]\ngreet = "load"\n', LOAD_DEP.replace('load="greet"', 'load="./libgreet.so"'),
+         "package extern blocks name native libraries, not files"),
+        ("extern task", '\n[native]\ngreet = "load"\n',
+         "extern task greet_add(a: int, b: int) -> int\ntask add(a: int, b: int) -> int {\n    give back greet_add(a, b)\n}\n",
+         "package modules declare C functions in extern [C] blocks, not extern task"),
+    ]
+    for label, native, source, message in refusals:
+        write_dependency(dep, "ffi-dep", "add", native, source)
+        updated = run([freak, "hangar", "update"], consumer)
+        require(updated.returncode == 0, f"{label}: hangar update failed", updated)
+        built = run([freak, "build", "src/main.fk", "--c"], consumer)
+        require(built.returncode != 0, f"{label}: the dependency's extern block must be refused", built)
+        require(message in built.stdout, f"{label}: missing diagnostic", built)
+        print(f"ok dependency extern refused: {label}")
+
+    # A library testing itself as the root project follows the same rule.
+    write_dependency(dep, "ffi-dep", "add", "", LOAD_DEP)
+    (dep / "tests").mkdir(exist_ok=True)
+    (dep / "tests" / "core_test.fk").write_text(
+        "use self::core::{add}\ntask main() {\n    say word_from_int(add(1, 2))\n}\n", encoding="utf-8")
+    tested = run([freak, "test"], dep)
+    require(tested.returncode != 0, "a library's own undeclared native library must be refused", tested)
+    require("native library 'greet' is not declared in hangar.toml" in tested.stdout,
+            "library self-test: missing diagnostic", tested)
+    print("ok library self-test refuses an undeclared native library")
+
+    write_dependency(dep, "ffi-dep", "add", '\n[native]\ngreet = "static"\n', LOAD_DEP)
+    updated = run([freak, "hangar", "update"], consumer)
+    require(updated.returncode != 0, "a [native] value other than link/load must be refused", updated)
+    require('[native] maps a library name to "link" or "load": native.greet' in updated.stdout,
+            "invalid [native] value: missing diagnostic", updated)
+    print("ok invalid [native] value refused")
 
 
 def check_diagnostics(freak: str, directory: Path) -> None:
