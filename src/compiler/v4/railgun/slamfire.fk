@@ -669,7 +669,9 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
     sf_labels = rg_inew()
     b = 0
     repeat until b >= ri_block_count() {
-        rg_ipush(sf_labels, rg_mz_new_label())
+        -- Blocks CONDENSER removed (defined 2) get no label: MUZZLE wants
+        -- every label it hands out bound.
+        if rg_iget(ri_b_defined, b) == 2 { rg_ipush(sf_labels, 0 - 1) } else { rg_ipush(sf_labels, rg_mz_new_label()) }
         b += 1
     }
     -- Prologue, then the parameters into their slots.

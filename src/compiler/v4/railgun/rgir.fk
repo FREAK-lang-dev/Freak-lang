@@ -1285,7 +1285,7 @@ task ri_check_use(v: int, user: int) -> void {
 
 task ri_check_edge(e: int, user: int) -> void {
     pilot target = rg_iget(ri_br_target, e)
-    if rg_iget(ri_b_defined, target) == 0 {
+    if rg_iget(ri_b_defined, target) != 1 {
         ri_vfail("E004", "branch to undefined block " + rg_wget(ri_b_name, target))
         give back
     }
@@ -1414,28 +1414,31 @@ task ri_verify() -> void {
     ri_inst_pos = rg_inew_zeros(ri_inst_count())
     pilot b = 0
     repeat until b >= nb or rg_failed {
-        if rg_iget(ri_b_defined, b) == 0 {
-            ri_vfail("E004", "block " + rg_wget(ri_b_name, b) + " is used but never defined")
-            give back
-        }
-        pilot i = rg_iget(ri_b_first, b)
-        if i < 0 {
-            ri_vfail("E002", "block " + rg_wget(ri_b_name, b) + " is empty")
-            give back
-        }
-        pilot pos = 0
-        repeat until i < 0 {
-            rg_iset(ri_inst_pos, i, pos)
-            pos += 1
-            if ri_is_terminator(rg_iget(ri_i_op, i)) and rg_iget(ri_i_next, i) >= 0 {
-                ri_vfail("E003", "block " + rg_wget(ri_b_name, b) + " has a terminator before its end")
+        -- CONDENSER marks the blocks it removed with 2.
+        if rg_iget(ri_b_defined, b) != 2 {
+            if rg_iget(ri_b_defined, b) == 0 {
+                ri_vfail("E004", "block " + rg_wget(ri_b_name, b) + " is used but never defined")
                 give back
             }
-            i = rg_iget(ri_i_next, i)
-        }
-        if not ri_is_terminator(rg_iget(ri_i_op, rg_iget(ri_b_last, b))) {
-            ri_vfail("E002", "block " + rg_wget(ri_b_name, b) + " does not end in a terminator")
-            give back
+            pilot i = rg_iget(ri_b_first, b)
+            if i < 0 {
+                ri_vfail("E002", "block " + rg_wget(ri_b_name, b) + " is empty")
+                give back
+            }
+            pilot pos = 0
+            repeat until i < 0 {
+                rg_iset(ri_inst_pos, i, pos)
+                pos += 1
+                if ri_is_terminator(rg_iget(ri_i_op, i)) and rg_iget(ri_i_next, i) >= 0 {
+                    ri_vfail("E003", "block " + rg_wget(ri_b_name, b) + " has a terminator before its end")
+                    give back
+                }
+                i = rg_iget(ri_i_next, i)
+            }
+            if not ri_is_terminator(rg_iget(ri_i_op, rg_iget(ri_b_last, b))) {
+                ri_vfail("E002", "block " + rg_wget(ri_b_name, b) + " does not end in a terminator")
+                give back
+            }
         }
         b += 1
     }
@@ -1451,6 +1454,7 @@ task ri_verify() -> void {
     b = 0
     repeat until b >= nb or rg_failed {
         pilot i = rg_iget(ri_b_first, b)
+        if rg_iget(ri_b_defined, b) == 2 { i = 0 - 1 }
         repeat until i < 0 or rg_failed {
             pilot op = rg_iget(ri_i_op, i)
             if rg_iget(ri_i_a0, i) >= 0 { ri_check_use(rg_iget(ri_i_a0, i), i) }
@@ -1801,6 +1805,7 @@ task ri_module(lines: int, mode: int, text: ByteBuffer, data: ByteBuffer, rodata
         } else if ri_kind_at(0) == 1 and head == "fn" {
             i = ri_function(lines, i)
             if not rg_failed { ri_verify() }
+            if cd_on and not rg_failed { cd_condense() }
             if not rg_failed {
                 if mode == 1 { ri_print_function() } else { sf_function(text, data, rodata, relro, relocs) }
             }
