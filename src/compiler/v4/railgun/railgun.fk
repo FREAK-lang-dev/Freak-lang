@@ -3249,12 +3249,6 @@ task rg_import_main() -> int {
     }
     if not readable { give back 1 }
     rg_lines = rg_split_lines(rg_ascii_module(source))
-    -- SLAMFIRE lowers for System V only so far; a Win64 module is refused
-    -- rather than given the wrong calling convention.
-    if array_len(rg_lines) > 0 and rg_line_text(0).starts_with("target triple = ") and rg_line_text(0).contains("windows") {
-        say "RAILGUN-FAIL rgir: SLAMFIRE has no Win64 lowering yet"
-        give back 1
-    }
     ri_init()
     ii_module()
     if rg_failed {
