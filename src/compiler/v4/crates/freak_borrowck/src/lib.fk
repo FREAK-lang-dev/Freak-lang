@@ -10250,6 +10250,27 @@ task v4_borrowck_drop_plan_fill(count: int, text: word) -> bool {
     give back true
 }
 
+-- An expression statement owns the value it discards when the value is
+-- fresh (Runtime MIR names fresh words and sums, Shared<T> results and
+-- word-owning aggregates), a by-value local of an owned type, or a part
+-- this plan moves out of a local. The statement then releases it.
+task v4_borrowck_drop_plan_discard_owned(mir_id: int, body_id: int, stmt_id: int) -> bool {
+    if v4_mir_stmt_kind(mir_id, body_id, stmt_id) != v4_mir_stmt_expr { give back false }
+    pilot root = v4_mir_stmt_rvalue(mir_id, body_id, stmt_id)
+    if root < 0 { give back false }
+    pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, root)
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, root)
+    if kind == v4_mir_rvalue_use_place and v4_mir_drop_plan_moves_part(mir_id, body_id, root) { give back v4_borrowck_type_is_owned_storage(mir_id, value_ty) }
+    if not v4_borrowck_type_is_owned_storage(mir_id, value_ty) { give back false }
+    if kind == v4_mir_rvalue_use_local {
+        pilot local = v4_mir_rvalue_local_id(mir_id, body_id, root)
+        give back local >= 0 and local < v4_mir_body_local_count(mir_id, body_id) and v4_mir_local_mode(mir_id, body_id, local) == v4_ty_param_mode_value
+    }
+    if v4_borrowck_type_is_shared_handle(mir_id, value_ty) { give back v4_mir_runtime_rvalue_is_fresh_result(mir_id, body_id, root) }
+    if v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), value_ty) { give back v4_mir_runtime_rvalue_is_fresh_value(mir_id, body_id, root) }
+    give back v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id, body_id, root)
+}
+
 task v4_borrowck_drop_plan_body(mir_id: int, body_id: int) -> bool {
     v4_borrowck_drop_plan_scratch_release()
     v4_borrowck_drop_plan_fixed = array_new()
@@ -10282,6 +10303,7 @@ task v4_borrowck_drop_plan_body(mir_id: int, body_id: int) -> bool {
     repeat until stmt >= stmt_count {
         v4_borrowck_drop_plan_budget = 8192
         if not v4_borrowck_drop_plan_walk(mir_id, body_id, stmt, v4_mir_stmt_rvalue(mir_id, body_id, stmt), false, false, 0) { give back false }
+        if v4_borrowck_drop_plan_discard_owned(mir_id, body_id, stmt) and not v4_mir_drop_plan_add_discard(mir_id, body_id, stmt) { give back v4_borrowck_drop_plan_fail(v4_mir_drop_plan_failed) }
         pilot kind = v4_mir_stmt_kind(mir_id, body_id, stmt)
         pilot place = v4_mir_stmt_place(mir_id, body_id, stmt)
         if (kind == v4_mir_stmt_local or kind == v4_mir_stmt_assign) and place >= 0 and v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_local {
