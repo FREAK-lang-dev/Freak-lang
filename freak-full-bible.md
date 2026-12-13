@@ -757,6 +757,18 @@ Rules:
 
 - Root-scope `fixed pilot` initializers must be constant expressions: literals, arithmetic on constants, arrays/tuples/shapes/variants made from constants, and calls to `const task`s.
 - Root-scope mutable `pilot` is forbidden. Global mutable state must be explicit through `Shared<Mutex<T>>`, `Atomic<T>`, OS handles, or another runtime type that owns its synchronization story.
+  - V4 standard-library exception (maintainer decision, 2026-12-12): the
+    files of the shipped standard library (modules resolved under the std
+    root, `use std::...`) keep the V3.5 root scope in every build, so a std
+    module may hold root `pilot mut` state and root statements (`std::json`
+    and `std::http` keep their pools there). The exception follows the
+    module a root token belongs to, not the build: a user's own files,
+    including a strict entry and its user modules and packages, are still
+    refused a root mutable `pilot`. A std module's root initializers and
+    statements run once, in the program's module initialization before
+    `main` (entry first, then modules in load order), and the std tasks
+    that use the state still initialize it lazily on first call. A strict
+    file that reads a std word global receives its own copy.
 - Constants have static lifetime, may be placed in read-only data, and have no destructor.
 - Taking a raw pointer to a constant is FFI-safe only if the constant's type is FFI-safe.
 - Cycles in constant evaluation are compile errors:
@@ -3931,6 +3943,10 @@ Cyclic imports:
 - Direct recursive shapes or variants are rejected unless recursion goes through indirection.
 - Constant evaluation cycles are compile errors.
 - Runtime module initialization cycles are forbidden. Root scope may contain declarations and constants only, not arbitrary executable statements.
+  The standard library's own modules are the one exception (see 1.14): in
+  V4 they keep the V3.5 root scope (root `pilot mut` state and root
+  statements, run once before `main`) whatever the entry's mode; user
+  modules and packages follow this rule.
 
 Namespace collisions:
 
