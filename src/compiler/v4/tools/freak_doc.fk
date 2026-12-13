@@ -35,6 +35,13 @@ pilot fdoc_visibility_mode = "auto"
 pilot fdoc_want_json = false
 pilot fdoc_quiet = false
 pilot fdoc_root_mode = "strict"
+-- --test: build and run the ```freak examples instead of writing pages.
+pilot fdoc_test_mode = false
+-- The V4 compiler the examples are built with (`<compiler> build <src>
+-- --output=<exe> --opt=0`), and arguments placed before `build`.
+-- "" means freak-v4 beside this tool, as release archives ship it.
+pilot fdoc_compiler = ""
+pilot fdoc_compiler_args = 0
 
 -- Front-end handles.
 pilot fdoc_stream = 0 - 1
@@ -1157,8 +1164,44 @@ task fdoc_is_fence(line: word) -> bool {
     give back fdoc_starts(fdoc_trim(line), "```")
 }
 
+-- The words of a fence's info string (`freak,no_run`, `ignore`), split on
+-- commas and spaces, one per line between newlines.
+task fdoc_fence_words(lang: word) -> word {
+    pilot out = "\n"
+    pilot part = ""
+    pilot i = 0
+    repeat until i > lang.length() {
+        pilot ch = ","
+        if i < lang.length() { ch = lang.char_at(i) }
+        if ch == "," or ch == " " or ch == "\t" {
+            if part != "" { out = out + part + "\n" }
+            part = ""
+        } else {
+            part = part + ch
+        }
+        i += 1
+    }
+    give back out
+}
+
+task fdoc_fence_has(lang: word, attr: word) -> bool {
+    give back fdoc_find(fdoc_fence_words(lang), "\n" + attr + "\n", 0) >= 0
+}
+
+-- A FREAK example: no language, `freak` or `fk`, plus the doc test
+-- attributes (`ignore`, `no_run`, `compile_fail`, `should_panic`).
 task fdoc_is_freak_lang(lang: word) -> bool {
-    give back lang == "" or lang == "freak" or lang == "fk" or lang == "freak,ignore" or lang == "ignore" or lang == "no_run"
+    pilot words = fdoc_fence_words(lang)
+    pilot lines = fdoc_split_lines(words)
+    pilot valid = true
+    pilot i = 0
+    repeat until i >= array_len(lines) {
+        pilot part = fdoc_line_at(lines, i)
+        if part != "" and part != "freak" and part != "fk" and part != "ignore" and part != "no_run" and part != "compile_fail" and part != "should_panic" { valid = false }
+        i += 1
+    }
+    array_release(lines)
+    give back valid
 }
 
 task fdoc_slug(text: word) -> word {
@@ -1768,6 +1811,321 @@ task fdoc_write(name: word, text: word) -> bool {
 }
 
 -- ===================================================================
+-- Doc examples as tests (`freak doc --test`)
+-- ===================================================================
+-- Every ```freak block (also a bare ``` or ```fk block) in module docs and
+-- in the docs of launched items and their members is a test. It is built
+-- as its own program next to the module it documents, with `use <module>::*`
+-- in front, so it sees what the module launches, the way a user would.
+-- An example without `task main` is wrapped in `task main() -> int`; `use`
+-- lines at its left margin stay outside the wrapper. `# ` lines, hidden on
+-- the page, are part of the test. The test passes when the program builds
+-- and exits 0. Fence attributes: `ignore` (not built), `no_run` (built
+-- only), `compile_fail` (must not build), `should_panic` (must build and
+-- exit non-zero). Examples on items that are not launched are skipped: a
+-- program outside the module cannot reach them.
+
+pilot fdoc_ex_codes = 0
+pilot fdoc_ex_langs = 0
+pilot fdoc_ex_labels = 0
+pilot fdoc_ex_rows = 0
+pilot fdoc_ex_hidden = 0
+
+-- Collect the FREAK examples of one doc text.
+task fdoc_collect_examples(text: word, row: int, label: word, reachable: bool) -> void {
+    if fdoc_trim(text) == "" { give back }
+    pilot lines = fdoc_split_lines(text)
+    pilot count = array_len(lines)
+    pilot number = 0
+    pilot i = 0
+    repeat until i >= count {
+        pilot line = fdoc_line_at(lines, i)
+        if fdoc_is_fence(line) {
+            pilot t = fdoc_trim(line)
+            pilot lang = fdoc_trim(v4_slice(t, 3, t.length()))
+            pilot code = ""
+            i += 1
+            repeat until i >= count or fdoc_is_fence(fdoc_line_at(lines, i)) {
+                pilot code_line = fdoc_line_at(lines, i)
+                pilot ct = fdoc_trim(code_line)
+                if ct == "#" or fdoc_starts(ct, "# ") {
+                    -- A hidden setup line: keep its indentation, drop `# `.
+                    pilot hash = fdoc_find(code_line, "#", 0)
+                    pilot rest = v4_slice(code_line, hash + 1, code_line.length())
+                    if fdoc_starts(rest, " ") { rest = v4_slice(rest, 1, rest.length()) }
+                    code_line = v4_slice(code_line, 0, hash) + rest
+                }
+                code = code + code_line + "\n"
+                i += 1
+            }
+            if fdoc_is_freak_lang(lang) {
+                number += 1
+                array_push(fdoc_ex_codes, code)
+                array_push(fdoc_ex_langs, lang)
+                array_push(fdoc_ex_labels, label + " example " + word_from_int(number))
+                array_push(fdoc_ex_rows, word_from_int(row))
+                if reachable { array_push(fdoc_ex_hidden, "0") } else { array_push(fdoc_ex_hidden, "1") }
+            }
+        }
+        i += 1
+    }
+    array_release(lines)
+}
+
+-- The directory part of a path ("." when there is none) and its file stem.
+task fdoc_path_dir(path: word) -> word {
+    pilot slash = 0 - 1
+    pilot i = 0
+    repeat until i >= path.length() {
+        if path.char_at(i) == "/" or path.char_at(i) == "\\" { slash = i }
+        i += 1
+    }
+    if slash < 0 { give back "." }
+    if slash == 0 { give back v4_slice(path, 0, 1) }
+    give back v4_slice(path, 0, slash)
+}
+
+task fdoc_path_stem(path: word) -> word {
+    pilot dir = fdoc_path_dir(path)
+    pilot base = path
+    if dir != "." or fdoc_starts(path, "./") { base = v4_slice(path, dir.length() + 1, path.length()) }
+    if base.ends_with(".fk") { base = v4_slice(base, 0, base.length() - 3) }
+    give back base
+}
+
+task fdoc_is_ident(text: word) -> bool {
+    if text == "" or fdoc_is_digit(text.char_at(0)) { give back false }
+    pilot i = 0
+    repeat until i >= text.length() {
+        if not fdoc_is_ident_char(text.char_at(i)) { give back false }
+        i += 1
+    }
+    give back true
+}
+
+-- The program an example builds as. `stem` is the module's file stem.
+task fdoc_example_program(code: word, stem: word) -> word {
+    pilot lines = fdoc_split_lines(code)
+    pilot uses = ""
+    pilot body = ""
+    pilot has_main = false
+    pilot names_module = false
+    pilot i = 0
+    repeat until i >= array_len(lines) {
+        pilot line = fdoc_line_at(lines, i)
+        pilot t = fdoc_trim(line)
+        if fdoc_starts(t, "task main(") or fdoc_starts(t, "launch task main(") { has_main = true }
+        if fdoc_starts(line, "use ") {
+            uses = uses + line + "\n"
+            if fdoc_starts(t, "use " + stem + "::") or t == "use " + stem { names_module = true }
+        } else if i + 1 < array_len(lines) or t != "" {
+            body = body + line + "\n"
+        }
+        i += 1
+    }
+    array_release(lines)
+    pilot head = ""
+    if not names_module and fdoc_is_ident(stem) { head = "use " + stem + "::*\n" }
+    head = head + uses
+    if has_main { give back head + body }
+    pilot wrapped = ""
+    pilot body_lines = fdoc_split_lines(body)
+    pilot j = 0
+    repeat until j >= array_len(body_lines) {
+        pilot body_line = fdoc_line_at(body_lines, j)
+        if body_line != "" { wrapped = wrapped + "    " + body_line + "\n" } else if j + 1 < array_len(body_lines) { wrapped = wrapped + "\n" }
+        j += 1
+    }
+    array_release(body_lines)
+    give back head + "task main() -> int " + fdoc_lb + "\n" + wrapped + "    give back 0\n" + fdoc_rb + "\n"
+}
+
+task fdoc_is_windows() -> bool {
+    give back process::platform_is_windows()
+}
+
+task fdoc_default_compiler() -> word {
+    pilot name = "freak-v4"
+    if fdoc_is_windows() { name = name + ".exe" }
+    give back fdoc_join(fdoc_path_dir(process::executable_path()), name)
+}
+
+-- The captured output of a finished command, indented, at most 40 lines.
+task fdoc_command_output(command: int) -> word {
+    pilot text = fdoc_trim(process::command_stdout(command) + "\n" + process::command_stderr(command))
+    if text == "" { give back "" }
+    pilot lines = fdoc_split_lines(text)
+    pilot first = 0
+    if array_len(lines) > 40 { first = array_len(lines) - 40 }
+    pilot out = ""
+    if first > 0 { out = "    ...\n" }
+    pilot i = first
+    repeat until i >= array_len(lines) {
+        out = out + "    " + fdoc_line_at(lines, i) + "\n"
+        i += 1
+    }
+    array_release(lines)
+    give back out
+}
+
+task fdoc_delete_if_there(path: word) -> void {
+    if fs::exists(path) { fs::delete(path) }
+}
+
+-- Build (and run) example `k`. "" when it passed, else why it failed.
+task fdoc_run_example(k: int) -> word {
+    pilot lang = array_get(fdoc_ex_langs, k)
+    pilot row = word_to_int(array_get(fdoc_ex_rows, k))
+    pilot module_path = array_get(fdoc_mod_paths, row)
+    pilot dir = fdoc_path_dir(module_path)
+    pilot canonical = fs::canonical_path(dir)
+    if fs::result_ok(canonical) { dir = fs::result_word(canonical) }
+    fs::result_release(canonical)
+    pilot base = ".freak-doctest-" + word_from_int(k + 1)
+    pilot source = fdoc_join(dir, base + ".fk")
+    pilot program = fdoc_join(dir, base)
+    if fdoc_is_windows() { program = program + ".exe" }
+    pilot text = fdoc_example_program(array_get(fdoc_ex_codes, k), fdoc_path_stem(module_path))
+    pilot written = fs::write_checked(source, text)
+    pilot wrote = fs::result_ok(written)
+    pilot write_error = fs::result_error(written)
+    fs::result_release(written)
+    if not wrote { give back "cannot write " + source + ": " + write_error + "\n" }
+    pilot build = process::command_new(fdoc_compiler)
+    pilot a = 0
+    repeat until a >= array_len(fdoc_compiler_args) {
+        process::command_arg(build, array_get(fdoc_compiler_args, a))
+        a += 1
+    }
+    process::command_arg(build, "build")
+    process::command_arg(build, source)
+    process::command_arg(build, "--output=" + program)
+    process::command_arg(build, "--opt=0")
+    pilot build_status = process::command_run(build, 600000, 1048576, 1048576)
+    pilot built = build_status == 2 and process::command_exit_code(build) == 0
+    pilot why = ""
+    if build_status != 2 {
+        why = "the compiler did not finish (" + fdoc_compiler + ": " + process::command_error(build) + ")\n"
+    } else if fdoc_fence_has(lang, "compile_fail") {
+        if built { why = "built, but the example is marked compile_fail\n" }
+    } else if not built {
+        why = "build failed\n" + fdoc_command_output(build)
+    }
+    process::command_release(build)
+    if why == "" and built and not fdoc_fence_has(lang, "no_run") and not fdoc_fence_has(lang, "compile_fail") {
+        pilot run_command = process::command_new(program)
+        pilot run_status = process::command_run(run_command, 120000, 1048576, 1048576)
+        pilot code = process::command_exit_code(run_command)
+        if fdoc_fence_has(lang, "should_panic") {
+            if run_status == 2 and code == 0 { why = "exited 0, but the example is marked should_panic\n" }
+        } else if run_status != 2 {
+            why = "did not exit normally (status " + word_from_int(run_status) + ")\n" + fdoc_command_output(run_command)
+        } else if code != 0 {
+            why = "exited " + word_from_int(code) + "\n" + fdoc_command_output(run_command)
+        }
+        process::command_release(run_command)
+    }
+    fdoc_delete_if_there(source)
+    fdoc_delete_if_there(program)
+    if why != "" { why = why + "  program:\n" + fdoc_indent(text) }
+    give back why
+}
+
+task fdoc_indent(text: word) -> word {
+    pilot lines = fdoc_split_lines(fdoc_trim(text))
+    pilot out = ""
+    pilot i = 0
+    repeat until i >= array_len(lines) {
+        out = out + "    " + fdoc_line_at(lines, i) + "\n"
+        i += 1
+    }
+    array_release(lines)
+    give back out
+}
+
+task fdoc_run_examples() -> int {
+    fdoc_ex_codes = array_new()
+    fdoc_ex_langs = array_new()
+    fdoc_ex_labels = array_new()
+    fdoc_ex_rows = array_new()
+    fdoc_ex_hidden = array_new()
+    pilot row = 0
+    repeat until row >= array_len(fdoc_mod_names) {
+        pilot module_label = fdoc_path_stem(array_get(fdoc_mod_paths, row)) + ".fk - module docs"
+        fdoc_collect_examples(array_get(fdoc_mod_docs, row), row, module_label, true)
+        row += 1
+    }
+    pilot i = 0
+    repeat until i >= fdoc_item_count() {
+        pilot kind = fdoc_item_kind(i)
+        pilot reachable = array_get(fdoc_item_public, i) == "1"
+        pilot item_row = fdoc_item_mod(i)
+        pilot file_label = fdoc_path_stem(array_get(fdoc_mod_paths, item_row)) + ".fk - "
+        pilot owner_label = fdoc_item_name(i)
+        if kind == v4_hir_impl { owner_label = "impl " + array_get(fdoc_item_target_texts, i) }
+        if kind != v4_hir_impl {
+            fdoc_collect_examples(fdoc_item_doc(i), item_row, file_label + owner_label + " (line " + array_get(fdoc_item_lines, i) + ")", reachable)
+        }
+        pilot m = 0
+        repeat until m >= array_len(fdoc_mem_owners) {
+            if word_to_int(array_get(fdoc_mem_owners, m)) == i {
+                pilot member_reachable = reachable or kind == v4_hir_impl
+                fdoc_collect_examples(array_get(fdoc_mem_docs, m), item_row, file_label + owner_label + "::" + array_get(fdoc_mem_names, m), member_reachable)
+            }
+            m += 1
+        }
+        i += 1
+    }
+    pilot total = array_len(fdoc_ex_codes)
+    if total == 0 {
+        say "freak doc --test: no ```freak examples in the docs"
+        give back 0
+    }
+    if fdoc_compiler == "" { fdoc_compiler = fdoc_default_compiler() }
+    -- A bare name is looked up on PATH when it runs.
+    pilot has_dir = fdoc_find(fdoc_compiler, "/", 0) >= 0 or fdoc_find(fdoc_compiler, "\\", 0) >= 0
+    if has_dir and not fs::exists(fdoc_compiler) {
+        say "error: freak doc --test builds examples with the V4 compiler, and " + fdoc_compiler + " does not exist"
+        say "help: pass --compiler <path to freak-v4>"
+        give back 2
+    }
+    say "running " + word_from_int(total) + " doc example(s)"
+    pilot passed = 0
+    pilot failed = 0
+    pilot ignored = 0
+    pilot skipped = 0
+    pilot report = ""
+    pilot k = 0
+    repeat until k >= total {
+        pilot label = array_get(fdoc_ex_labels, k)
+        if fdoc_fence_has(array_get(fdoc_ex_langs, k), "ignore") {
+            ignored += 1
+            say "test " + label + " ... ignored"
+        } else if array_get(fdoc_ex_hidden, k) == "1" {
+            skipped += 1
+            say "test " + label + " ... skipped (not launched)"
+        } else {
+            pilot why = fdoc_run_example(k)
+            if why == "" {
+                passed += 1
+                say "test " + label + " ... ok"
+            } else {
+                failed += 1
+                say "test " + label + " ... FAILED"
+                report = report + "\n---- " + label + " ----\n  " + why
+            }
+        }
+        k += 1
+    }
+    if report != "" { say report }
+    pilot verdict = "ok"
+    if failed > 0 { verdict = "FAILED" }
+    say "doc examples: " + verdict + ". " + word_from_int(passed) + " passed; " + word_from_int(failed) + " failed; " + word_from_int(ignored) + " ignored; " + word_from_int(skipped) + " skipped"
+    if failed > 0 { give back 1 }
+    give back 0
+}
+
+-- ===================================================================
 -- Driver
 -- ===================================================================
 
@@ -1784,12 +2142,16 @@ task fdoc_usage() -> void {
     say "  --std <root>        standard library root, for `use std::...`"
     say "  --bootstrap         read the entry in V3.5 bootstrap mode"
     say "  -q, --quiet         no warnings"
+    say "  --test              build and run the ```freak examples in the docs"
+    say "  --compiler <path>   V4 compiler for --test (default: freak-v4 beside freak-doc)"
+    say "  --compiler-arg <a>  argument placed before `build` (repeatable)"
     say "  --version           print the version"
     say ""
     say "Doc comments: --- documents the item below it, --! documents the module."
 }
 
 task fdoc_parse_args() -> int {
+    fdoc_compiler_args = array_new()
     pilot i = 1
     pilot count = process::args_count()
     repeat until i >= count {
@@ -1829,6 +2191,15 @@ task fdoc_parse_args() -> int {
             fdoc_want_json = true
         } else if arg == "--bootstrap" {
             fdoc_root_mode = "bootstrap"
+        } else if arg == "--test" {
+            fdoc_test_mode = true
+        } else if arg == "--compiler" or arg == "--compiler-arg" {
+            if i + 1 >= count { say "error: " + arg + " needs a value"
+                give back 2 }
+            if arg == "--compiler" { fdoc_compiler = process::arg(i + 1) } else { array_push(fdoc_compiler_args, process::arg(i + 1)) }
+            i += 1
+        } else if fdoc_starts(arg, "--compiler=") {
+            fdoc_compiler = v4_slice(arg, 11, arg.length())
         } else if arg == "-q" or arg == "--quiet" {
             fdoc_quiet = true
         } else if fdoc_starts(arg, "-") {
@@ -1962,6 +2333,7 @@ task fdoc_main() -> int {
     if not fdoc_front_end() { give back 1 }
     fdoc_collect_modules()
     fdoc_collect_items()
+    if fdoc_test_mode { give back fdoc_run_examples() }
     if not fdoc_make_dirs(fdoc_out_dir) {
         say "error: cannot create " + fdoc_out_dir
         give back 1
