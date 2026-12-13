@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -160,13 +161,28 @@ def link_command(clang: str, module_object: Path, objects: list[Path], output: P
             "-o", str(output)]
 
 
-def link(clang: str, llvm_path: Path, output: Path, cache_root: Path, driver: Path | None = None) -> None:
+def lld_link_command(clang: str, linker: Path, module_object: Path, objects: list[Path], output: Path) -> list[str]:
+    """link_command run through LLD in process: the wasm-ld arguments Clang
+    would pass (`clang -###` prints them without running), handed to the
+    bridge's link driver (build_llvm_bridge.build_link_driver) as wasm-ld."""
+    command = link_command(clang, module_object, objects, output)
+    plan = subprocess.run([command[0], "-###", *command[1:]], capture_output=True, text=True, timeout=60)
+    lines = [line for line in plan.stderr.splitlines() if line.startswith(' "')]
+    if plan.returncode != 0 or not lines:
+        raise RuntimeError(f"clang -### printed no wasm-ld command:\n{plan.stderr[-2000:]}")
+    return [str(linker), "wasm-ld", *shlex.split(lines[-1])[1:]]
+
+
+def link(clang: str, llvm_path: Path, output: Path, cache_root: Path, driver: Path | None = None,
+         linker: Path | None = None) -> None:
     """Compile a V4 module and link it with the wasm runtime into output.
 
     The module goes through Clang (-Oz) by default. With driver (the LLVM
     bridge's freak_lb_text_driver, build_llvm_bridge.build_text_driver) it is
     parsed, optimised at Oz and emitted in process by the pinned LLVM
-    instead; linking is wasm-ld either way."""
+    instead. Linking is the system's wasm-ld through Clang, or with linker
+    (the bridge's freak_lb_link_driver) LLD's wasm driver in process, given
+    the same arguments."""
     objects = runtime_objects(clang, cache_root)
     module_object = llvm_path.with_suffix(".o")
     if driver is None:
@@ -174,7 +190,10 @@ def link(clang: str, llvm_path: Path, output: Path, cache_root: Path, driver: Pa
              "wasm module compile")
     else:
         _run([str(driver), str(llvm_path), TRIPLE, "z", str(module_object)], "wasm module compile (in process)")
-    _run(link_command(clang, module_object, objects, output), "wasm link")
+    if linker is None:
+        _run(link_command(clang, module_object, objects, output), "wasm link")
+    else:
+        _run(lld_link_command(clang, linker, module_object, objects, output), "wasm link (in process)")
 
 
 def linker_error(clang: str) -> str:
