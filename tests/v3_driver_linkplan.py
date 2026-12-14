@@ -425,7 +425,7 @@ int main(int argc, char **argv) {
     r1 = run([str(installed), "build", str(src), "--O0", "-o", str(out1)], work, shim_env)
     # Direct ld.lld ran (and exited 1), then fell back silently to Clang with ZERO MISSION FAILED!
     assert "Linking packaged Windows runtime objects (direct lld)" in r1.stdout, r1.stdout
-    assert PACKAGED_LINK in r1.stdout.splitlines(), r1.stdout
+    assert any(PACKAGED_LINK + "..." in line for line in r1.stdout.splitlines()), r1.stdout
     assert_packaged_link(r1)
     assert "MISSION FAILED" not in r1.stdout and "MISSION FAILED" not in r1.stderr, (r1.stdout, r1.stderr)
     assert run([str(out1)], work, base_env).stdout.strip() == "FALLBACK_OK"
