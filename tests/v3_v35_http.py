@@ -679,6 +679,8 @@ class Server:
             raise AssertionError(f'server refused a connection (exit status {code}): {tail!r}') from error
         s.settimeout(4);return s
     def exchange(self, data: bytes, *, split: int|None=None, eof=False, slow=False):
+        started=time.monotonic()
+        terminal='eof'
         with self.connect() as s:
             if split is None:s.sendall(data)
             else:
@@ -687,12 +689,23 @@ class Server:
             chunks=[];read_count=0
             while True:
                 try: chunk=s.recv(17 if slow else 65536)
-                except ConnectionResetError:break
+                except ConnectionResetError:
+                    terminal='reset'
+                    break
                 if not chunk:break
                 chunks.append(chunk);read_count+=len(chunk)
                 if slow and read_count<4096:time.sleep(.0001)
         self.cases+=1
-        return parse_response(b''.join(chunks))
+        raw=b''.join(chunks)
+        try:
+            return parse_response(raw)
+        except AssertionError as error:
+            elapsed_ms=(time.monotonic()-started)*1000
+            raise AssertionError(
+                f'HTTP exchange {self.cases}: {len(raw)} response bytes before {terminal}, '
+                f'{elapsed_ms:.1f} ms elapsed, server exit={self.process.poll()}, '
+                f'request_bytes={len(data)}, split={split}, half_closed={eof}'
+            ) from error
     def stop(self):
         self.exchange(request('/stop',headers=[('Connection','close')]))
         out,err=self.process.communicate(timeout=5)
@@ -701,7 +714,7 @@ class Server:
         return list(map(int,out.split()[1:]))
     def abort(self):
         if self.process.poll() is None:self.process.kill()
-        self.process.communicate(timeout=5)
+        return self.process.communicate(timeout=5)
 
 def request(path='/',method='GET',body=b'',headers=(),version='HTTP/1.1'):
     fields=[('Host','localhost'),*headers]
@@ -804,11 +817,19 @@ def head_rejection_corpus(s:Server):
          (request('/health','HEAD',headers=[('Expect','unrecognized')]),417),
          (request('/health','HEAD',headers=[('Content-Encoding','gzip')]),501),
          (request('/health','HEAD',version='HTTP/2.0'),505)]
-    for wire,status in bad:
-        control=s.exchange(b'GET'+wire[4:],eof=True)
-        assert_rejection(control,status)
-        headers=assert_rejection(s.exchange(wire,eof=True),status,head=True)
-        assert headers[b'content-length']==control[1][b'content-length'],(wire,headers,control)
+    for case,(wire,status) in enumerate(bad):
+        method='GET'
+        try:
+            control=s.exchange(b'GET'+wire[4:],eof=True)
+            assert_rejection(control,status)
+            method='HEAD'
+            headers=assert_rejection(s.exchange(wire,eof=True),status,head=True)
+            assert headers[b'content-length']==control[1][b'content-length'],(wire,headers,control)
+        except (AssertionError,OSError) as error:
+            s.checkpoint('parser-rejections','confirmed-head-controls',case=case)
+            raise AssertionError(
+                f'confirmed HEAD fixture {case} ({method}, expected HTTP {status}): {error}'
+            ) from error
     # Reused request slots must clear the confirmed method along with ownership.
     assert_rejection(s.exchange(request('/health').replace(b'Host: localhost\r\n',b'')),400)
 
@@ -1355,7 +1376,14 @@ def exercise(exe:Path,env,soak:int,progress:HttpProgress|None=None):
             # Partial kernel sends must occur; send failures are no longer
             # visible to the handler once a response is queued.
             if profile=='normal' and os.sys.platform.startswith('linux'):assert counts[1]>0,counts
-        finally:
+        except BaseException:
+            try:
+                _,stderr=s.abort()
+                if stderr:print(f'HTTP {exe.name} {profile} server stderr tail: {stderr[-2000:]!r}',flush=True)
+            except Exception as cleanup_error:
+                print(f'HTTP harness cleanup failed: {cleanup_error!r}',flush=True)
+            raise
+        else:
             s.abort()
     report['workers']=workers_corpus(exe,env,progress)
     return report
