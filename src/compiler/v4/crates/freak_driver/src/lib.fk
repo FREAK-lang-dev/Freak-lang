@@ -1663,9 +1663,14 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
     -- (TeRiRi 2026-12-09): strict files write `use std::...`.
     if std_root != "" and v4_parse_tree_is_bootstrap(entry_tree) {
         pilot before = v4_module_count()
-        v4_module_graph_prelude(entry_stream, entry_hir, std_root)
+        v4_module_graph_prelude(0, v4_module_graph_prelude_calls(entry_stream, v4_module_graph_entry_bound(entry_hir)), std_root)
         v4_module_graph_discover(before, entry_hir, root_dir, std_root)
     }
+    -- Std modules parse as bootstrap files in every build (decided
+    -- 2026-12-12), so each one gets the prelude too: std/zip.fk calls
+    -- json_parse as V3.5's pasted std did. Rows the prelude adds are std
+    -- rows themselves and are visited in turn.
+    if std_root != "" { v4_module_graph_std_prelude(entry_hir, root_dir, std_root) }
     v4_module_graph_input = v4_module_graph_join_texts()
     give back array_len(v4_module_graph_diags)
 }
@@ -1874,8 +1879,7 @@ task v4_module_graph_prelude_tasks(text: word) -> word {
 -- calls without declaring or importing it, and let the entry see that
 -- module whole (V3.5 pasted these modules into every build). A name the
 -- program declares itself always wins: it is never a candidate.
-task v4_module_graph_prelude(entry_stream: int, entry_hir: int, std_root: word) -> void {
-    pilot calls = v4_module_graph_prelude_calls(entry_stream, v4_module_graph_entry_bound(entry_hir))
+task v4_module_graph_prelude(importer: int, calls: word, std_root: word) -> void {
     if calls == "\n" { give back }
     pilot idx = 0
     repeat until idx >= array_len(v4_module_graph_std_names) {
@@ -1903,11 +1907,28 @@ task v4_module_graph_prelude(entry_stream: int, entry_hir: int, std_root: word) 
                         v4_module_graph_read_text = text
                         target = v4_module_graph_module_for(path, std_name, v4_module_origin_std, v4_span_new("0", 0, 0))
                     }
-                    if target >= 0 { v4_module_prelude_add(0, target) }
+                    if target >= 0 and target != importer { v4_module_prelude_add(importer, target) }
                 }
             }
         }
         idx += 1
+    }
+}
+
+-- The prelude of every std module row: the calls a std module makes to a
+-- task it does not declare itself (std modules import nothing).
+task v4_module_graph_std_prelude(entry_hir: int, root_dir: word, std_root: word) -> void {
+    pilot module_id = 1
+    repeat until module_id >= v4_module_count() {
+        if v4_module_origin(module_id) == v4_module_origin_std {
+            pilot text: word = array_get(v4_module_graph_texts, module_id)
+            pilot stream = v4_lex_text(v4_module_input_file_id + module_id, text)
+            pilot calls = v4_module_graph_prelude_calls(stream, v4_module_graph_module_names(module_id, "\n"))
+            pilot before = v4_module_count()
+            v4_module_graph_prelude(module_id, calls, std_root)
+            v4_module_graph_discover(before, entry_hir, root_dir, std_root)
+        }
+        module_id += 1
     }
 }
 
