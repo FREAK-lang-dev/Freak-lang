@@ -417,9 +417,16 @@ static pool_snapshot pools(void) {
     return (pool_snapshot){(size_t)freak_byte_buffer_table_capacity,(size_t)freak_byte_buffer_count,
         freak_json_document_capacity,freak_json_document_slot_count,freak_llvm_owned_bucket_count};
 }
-static void same_pools(pool_snapshot a,pool_snapshot b) {
-    REQUIRE(a.byte_capacity==b.byte_capacity&&a.byte_slots==b.byte_slots&&
-        a.json_capacity==b.json_capacity&&a.json_slots==b.json_slots&&a.word_buckets==b.word_buckets);
+static void same_pools(pool_snapshot a,pool_snapshot b,size_t requests) {
+    bool stable=a.byte_capacity==b.byte_capacity&&a.byte_slots==b.byte_slots&&
+        a.json_capacity==b.json_capacity&&a.json_slots==b.json_slots&&a.word_buckets==b.word_buckets;
+    if(!stable) {
+        fprintf(stderr,"shared pool changed after request %zu: ByteBuffer cap/slots %zu/%zu -> %zu/%zu, "
+            "JSON cap/slots %zu/%zu -> %zu/%zu, LLVM word buckets %zu -> %zu\n",
+            requests,a.byte_capacity,a.byte_slots,b.byte_capacity,b.byte_slots,a.json_capacity,a.json_slots,
+            b.json_capacity,b.json_slots,a.word_buckets,b.word_buckets);
+    }
+    REQUIRE(stable);
 }
 static size_t shared_pool_bytes(pool_snapshot p) {
     return p.byte_capacity*sizeof(*freak_byte_buffers)+p.json_capacity*sizeof(*freak_json_documents)+
@@ -583,7 +590,7 @@ static void service(const char *profile) {
         /* By 512 requests JSON, binary, malformed and large-body paths have all
            run; table sizes must then stay flat through the remaining soak. */
         if(requests==512) warmed=pools();
-        if(requests>512) { same_pools(warmed,pools());pool_checks++; }
+        if(requests>512) { same_pools(warmed,pools(),requests);pool_checks++; }
     }
     H(stop)(server);H(close)(server);base();REQUIRE(fds()==initial_fds);
     pool_snapshot final=pools();

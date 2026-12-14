@@ -44,6 +44,21 @@ def run(
     return res
 
 
+PACKAGED_LINK = "Linking packaged Windows runtime objects"
+DIRECT_LINK = PACKAGED_LINK + " (direct lld)"
+
+
+def assert_packaged_link(result: subprocess.CompletedProcess[str]) -> None:
+    output = result.stdout
+    assert PACKAGED_LINK in output, output
+    assert "retrying with runtime sources" not in output and "Compiling native binary" not in output, output
+
+
+def assert_direct_link(result: subprocess.CompletedProcess[str]) -> None:
+    assert_packaged_link(result)
+    assert DIRECT_LINK in result.stdout and result.stdout.count(PACKAGED_LINK) == 1, result.stdout
+
+
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -180,13 +195,16 @@ def test_cross_platform(installed: Path, work: Path, base_env: dict[str, str], h
     run_dir.mkdir(parents=True, exist_ok=True)
     run_src = run_dir / "app.fk"
     run_src.write_text('task main() {\n    say "RUN_SEP_OK"\n}\n', encoding="utf-8")
-    r1 = run([str(installed), "run", str(run_src), "--O0"], run_dir, base_env)
+    run_default = dict(base_env)
+    run_default.pop("FREAK_DIRECT_LINK", None)
+    run_default.pop("FREAK_RUNTIME_BUNDLE", None)
+    r1 = run([str(installed), "run", str(run_src), "--O0"], run_dir, run_default)
     assert "RUN_SEP_OK" in r1.stdout, r1.stdout
     cache_sidecar = run_dir / f"app{exe_ext}.freak-run-cache"
     assert cache_sidecar.is_file(), f"missing run cache sidecar {cache_sidecar}"
     fp_default = cache_sidecar.read_text(encoding="utf-8").strip()
 
-    r2 = run([str(installed), "run", str(run_src), "--O0"], run_dir, dict(base_env, FREAK_DIRECT_LINK="off"))
+    r2 = run([str(installed), "run", str(run_src), "--O0"], run_dir, dict(run_default, FREAK_DIRECT_LINK="off"))
     assert "RUN_SEP_OK" in r2.stdout, r2.stdout
     fp_nodirect = cache_sidecar.read_text(encoding="utf-8").strip()
     assert fp_nodirect != fp_default, "FREAK_DIRECT_LINK=off must separate freak run cache fingerprint"
@@ -224,7 +242,7 @@ def test_windows_universal(
     for label, flags in (("llvm", ["--O0"]), ("c", ["--c", "--O0"])):
         out = work / f"std3_{label}.exe"
         r = run([str(installed), "build", str(src), *flags, "-o", str(out)], work, env)
-        assert "Linking packaged Windows runtime objects" in r.stdout, (label, r.stdout)
+        assert_packaged_link(r)
         assert run([str(out)], work, env).stdout.strip() == "STD3_OK", label
     print("PASS Windows standard 3-file release bundle (--llvm and --c)", flush=True)
 
@@ -232,6 +250,7 @@ def test_windows_universal(
     # across both `--llvm` and `--c`) link freak_ui_win32.obj even when the 7-file noui
     # bundle is installed.
     build_win_bundle(clang, runtime, base_env, extended=True)
+    ui_env = dict(env, FREAK_IRBUILDER_TRACE="1")
     for label, code in (
         ("use-std-ui", 'use std::ui\ntask main() {\n    ui::poll_events(0)\n    say "UI_USE_OK"\n}\n'),
         ("bare-ui", 'task main() {\n    ui::poll_events(0)\n    say "UI_BARE_OK"\n}\n'),
@@ -240,12 +259,16 @@ def test_windows_universal(
         ("interp-ui", 'task main() {\n    say "{ui::poll_events(0)}_UI_INTERP_OK"\n}\n'),
         ("interp-ui-ws", 'task main() {\n    say "{ui :: poll_events(0)}_UI_INTERP_WS_OK"\n}\n'),
         ("extern-freak-ui", 'use std::ffi\nextern [C] { task freak_ui_poll_events(wait_ms: c_isize) -> c_isize }\ntask main() {\n    pilot _ = freak_ui_poll_events(0)\n    say "UI_EXTERN_OK"\n}\n'),
+        ("aliased-extern-ui", 'use std::ffi\nextern [C] { @link_name("freak_ui_poll_events") task poll(wait_ms: c_isize) -> c_isize }\ntask main() {\n    pilot _ = poll(0)\n    say "UI_EXTERN_OK"\n}\n'),
     ):
         ui_src = work / f"{label}.fk"
         ui_src.write_text(code, encoding="utf-8")
         for backend, flags in (("llvm", ["--O0"]), ("c", ["--c", "--O0"])):
             out_ui = work / f"{label}_{backend}.exe"
-            r_ui = run([str(installed), "build", str(ui_src), *flags, "-o", str(out_ui)], work, env)
+            r_ui = run([str(installed), "build", str(ui_src), *flags, "-o", str(out_ui)], work, ui_env)
+            assert_packaged_link(r_ui)
+            assert any(line.startswith("linkplan: Win32 UI runtime ") and line.endswith("freak_ui_win32.obj")
+                       for line in r_ui.stdout.splitlines()), (label, backend, r_ui.stdout)
             assert run([str(out_ui)], work, env).stdout.strip().endswith("_OK"), (label, backend, r_ui.stdout)
     print("PASS Windows positive UI builds (use std::ui, bare ui::, whitespace ui ::, interpolation, and extern freak_ui_* across --llvm/--c)", flush=True)
 
@@ -402,7 +425,8 @@ int main(int argc, char **argv) {
     r1 = run([str(installed), "build", str(src), "--O0", "-o", str(out1)], work, shim_env)
     # Direct ld.lld ran (and exited 1), then fell back silently to Clang with ZERO MISSION FAILED!
     assert "Linking packaged Windows runtime objects (direct lld)" in r1.stdout, r1.stdout
-    assert "Linking packaged Windows runtime objects\n" in r1.stdout or "Linking packaged Windows runtime objects" in r1.stdout, r1.stdout
+    assert PACKAGED_LINK in r1.stdout.splitlines(), r1.stdout
+    assert_packaged_link(r1)
     assert "MISSION FAILED" not in r1.stdout and "MISSION FAILED" not in r1.stderr, (r1.stdout, r1.stderr)
     assert run([str(out1)], work, base_env).stdout.strip() == "FALLBACK_OK"
 
@@ -471,7 +495,8 @@ int main(int argc, char **argv) {
         try:
             lj_cache = work / "shim_lj_localappdata"
             lj_cache.mkdir(parents=True, exist_ok=True)
-            lj_env = dict(shim_env, LOCALAPPDATA=str(lj_cache), SHIM_EXTRA_L=lib_junc.as_posix())
+            lj_env = dict(shim_env, LOCALAPPDATA=str(lj_cache), SHIM_EXTRA_L=lib_junc.as_posix(),
+                          FREAK_IRBUILDER_TRACE="1")
             out6 = work / "shim_app6.exe"
             r6 = run([str(installed), "build", str(src), "--O0", "-o", str(out6)], work, lj_env)
             assert "Linking packaged Windows runtime objects (direct lld)" in r6.stdout, r6.stdout
@@ -486,7 +511,8 @@ int main(int argc, char **argv) {
             run(["cmd", "/c", "mklink", "/J", str(lib_junc), str(lib_v2)], work, base_env)
             out7 = work / "shim_app7.exe"
             r7 = run([str(installed), "build", str(src), "--O0", "-o", str(out7)], work, lj_env)
-            assert "Linking packaged Windows runtime objects (direct lld)" in r7.stdout, r7.stdout
+            assert DIRECT_LINK in r7.stdout and "linkplan: cache hit" in r7.stdout, r7.stdout
+            assert_packaged_link(r7)
             # Retarget junction OUTSIDE shim_tc: live validation must reject direct lld and fall back cleanly.
             os.rmdir(lib_junc)
             run(["cmd", "/c", "mklink", "/J", str(lib_junc), str(lib_out)], work, base_env)
@@ -521,7 +547,7 @@ def test_windows_mingw_linkplan_and_direct_lld(
     # 1. Cold build populates authenticated 14-field linkplan-v1 record and links directly with ld.lld.
     out0 = work / "console_cold.exe"
     r_cold = run([str(installed), "build", str(src), "--O0", "-o", str(out0)], work, env)
-    assert "Linking packaged Windows runtime objects (direct lld)" in r_cold.stdout, r_cold.stdout
+    assert_direct_link(r_cold)
     if has_irbuilder:
         assert "irbuilder: irbuilder" in r_cold.stdout, r_cold.stdout
     assert run([str(out0)], work, env).stdout.strip() == "DIRECT_LLD_OK"
@@ -539,11 +565,14 @@ def test_windows_mingw_linkplan_and_direct_lld(
     assert original_lines[13] == linkplan_record_digest(original_lines[:13]), "record self-integrity digest mismatch"
     print("PASS cold Windows build populates authenticated 14-field linkplan-v1", flush=True)
 
-    # 2. Warm O0 and O2 builds hit linkplan-v1 and link directly with ld.lld.
+    # 2. Prime the O2 key separately, then test both warm keys.
+    assert_direct_link(run([str(installed), "build", str(src), "--O2", "-o",
+                            str(work / "console_prime_o2.exe")], work, env))
     for opt in ("0", "2"):
         out_w = work / f"console_warm_o{opt}.exe"
         rw = run([str(installed), "build", str(src), f"--O{opt}", "-o", str(out_w)], work, env)
-        assert "Linking packaged Windows runtime objects (direct lld)" in rw.stdout, rw.stdout
+        assert_direct_link(rw)
+        assert "linkplan: cache hit" in rw.stdout, rw.stdout
         assert run([str(out_w)], work, env).stdout.strip() == "DIRECT_LLD_OK"
     print("PASS warm Windows O0/O2 direct ld.lld linking", flush=True)
 
@@ -551,7 +580,8 @@ def test_windows_mingw_linkplan_and_direct_lld(
     def par_build(idx: int) -> None:
         out_p = work / f"par_{idx}.exe"
         rp = run([str(installed), "build", str(src), "--O0", "-o", str(out_p)], work, env)
-        assert "Linking packaged Windows runtime objects (direct lld)" in rp.stdout, (idx, rp.stdout)
+        assert_direct_link(rp)
+        assert "linkplan: cache hit" in rp.stdout, (idx, rp.stdout)
         assert run([str(out_p)], work, env).stdout.strip() == "DIRECT_LLD_OK"
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -723,18 +753,31 @@ def main() -> int:
     ap.add_argument("--require-direct-lld", action="store_true")
     args = ap.parse_args()
 
+    if args.require_direct_lld and os.name != "nt":
+        ap.error("--require-direct-lld requires Windows")
+    clang_override = ""
+    if args.clang:
+        if os.path.dirname(args.clang):
+            candidate = Path(args.clang).resolve()
+            clang_override = str(candidate) if candidate.is_file() else ""
+        else:
+            clang_override = shutil.which(args.clang) or ""
+            if clang_override:
+                clang_override = str(Path(clang_override).resolve())
+        if not clang_override:
+            ap.error(f"--clang does not name an available executable: {args.clang}")
     freak = args.freak.resolve()
     env = dict(os.environ)
     env["NO_COLOR"] = "1"
     env.pop("FREAK_HOME", None)
-    if args.clang:
-        env["FREAK_CLANG"] = args.clang
+    if clang_override:
+        env["FREAK_CLANG"] = clang_override
     with tempfile.TemporaryDirectory(prefix="freak-driver-linkplan-") as td:
         work = Path(td).resolve()
         payload = work / "payload"
         installed = copy_payload(freak, payload)
         has_irbuilder, doctor_clang = inspect_doctor(installed, work, env)
-        clang = args.clang or env.get("FREAK_CLANG") or doctor_clang or shutil.which("clang") or ""
+        clang = clang_override or env.get("FREAK_CLANG") or doctor_clang or shutil.which("clang") or ""
         test_cross_platform(installed, work, env, has_irbuilder)
         if os.name == "nt":
             assert clang, "Windows linkplan test requires Clang (pass --clang or set FREAK_CLANG/PATH)"
