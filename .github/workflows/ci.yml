@@ -492,6 +492,13 @@ jobs:
           (cd "$RUNNER_TEMP/ib-run" && FREAK_IRBUILDER_TRACE=1 "$FREAK" run hello.fk --llvm-text) | tee "$RUNNER_TEMP/ib-run-2.log"
           grep -q "irbuilder: text (--llvm-text)" "$RUNNER_TEMP/ib-run-2.log"
 
+      - name: V3 automatic demand-driven stdlib stripping
+        shell: bash
+        run: |
+          EXT=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
+          python -u tests/v3_auto_stdlib.py ./build/freak$EXT --backend llvm --backend c --require-irbuilder
+
       - name: Text vs IRBuilder differential
         shell: bash
         run: |

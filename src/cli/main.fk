@@ -16,6 +16,7 @@ pilot cli_requested_locked = false
 pilot cli_requested_offline = false
 pilot cli_requested_frozen = false
 pilot cli_requested_selective_std = false
+pilot cli_requested_full_std = false
 
 task cli_flag_value(flag: word, start_idx: int) -> word {
     pilot value = ""
@@ -55,6 +56,7 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
     pilot size_sections_requested = false
     pilot no_clang_debug_requested = false
     pilot selective_std_requested = false
+    pilot full_std_requested = false
     pilot output_requested = ""
     pilot graph_requested = ""
     pilot manifest_requested = ""
@@ -151,6 +153,8 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
         } else if flag == "--selective-stdlib" {
             if subcommand_mode != "build" { give back cli_flag_error("--selective-stdlib is only valid for build") }
             selective_std_requested = true
+        } else if flag == "--full-stdlib" {
+            full_std_requested = true
         } else if flag == "--locked" {
             locked_requested = true
         } else if flag == "--offline" {
@@ -230,6 +234,9 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
         fi += 1
     }
 
+    if selective_std_requested and full_std_requested {
+        give back cli_flag_error("--selective-stdlib cannot be combined with --full-stdlib")
+    }
     if plus03_seen and opt_seen != "" {
         give back cli_flag_error("+03 cannot be combined with --opt")
     }
@@ -279,6 +286,7 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
     cli_requested_offline = offline_requested
     cli_requested_frozen = frozen_requested
     cli_requested_selective_std = selective_std_requested
+    cli_requested_full_std = full_std_requested
     cli_requested_diagnostic_cast = diagnostic_cast_requested
     give back "ok:" + target + ":" + profile + ":" + opt + ":" + lto + ":" + runtime_policy + ":" + runtime_stats + ":" + cross
 }
@@ -706,7 +714,7 @@ task freakc_cli_main() -> void {
             pilot sources_lap = sw_begin("Sources & packages")
             pilot source: word = cli_prepare_source(src_file, target)
             sw_end(sources_lap)
-            if cli_project_source_error != "" or hangar_graph_error != "" { cli_diagnostic_cast_emit_compiler_failure() sw_exit(1) }
+            if cli_project_source_error != "" or hangar_graph_error != "" { sl_reset() cli_diagnostic_cast_emit_compiler_failure() sw_exit(1) }
             if view_live {
                 cli_view_header("check", src_file, "type and borrow rules, no code generation")
                 view_steps_done = 1
@@ -723,13 +731,15 @@ task freakc_cli_main() -> void {
             init_arrays()
             pilot lex_lap = cli_view_step_begin("Lexing", false)
             tokenize(source)
-            if not cli_project_bind_tokens() { cli_view_live_abandon() cli_project_binding_release() cli_check_report(false, "syntax errors found") cli_diagnostic_cast_emit_compiler_failure() sw_exit(1) }
+            if not cli_project_bind_tokens() { cli_view_live_abandon() sl_reset() cli_project_binding_release() cli_check_report(false, "syntax errors found") cli_diagnostic_cast_emit_compiler_failure() sw_exit(1) }
             cli_view_step_end(lex_lap, "Lexing")
             pilot parse_lap = cli_view_step_begin("Parsing", false)
             parse_program()
             if error_count == 0 { cli_project_bind_ast() }
             if error_count > 0 {
                 cli_view_step_fail(parse_lap, "Parsing")
+                sl_reset()
+                cli_project_binding_release()
                 cli_check_report(false, "syntax errors found")
                 cli_diagnostic_cast_emit_compiler_failure()
                 sw_exit(1)
@@ -739,11 +749,14 @@ task freakc_cli_main() -> void {
             check_program()
             if error_count > 0 {
                 cli_view_step_fail(check_lap, "Type checking")
+                sl_reset()
+                cli_project_binding_release()
                 cli_check_report(false, "type/borrow errors found")
                 cli_diagnostic_cast_emit_compiler_failure()
                 sw_exit(1)
             }
             cli_view_step_end(check_lap, "Type checking")
+            sl_reset()
             cli_project_binding_release()
             cli_check_report(true, "no type errors found")
         } else if subcmd == "transpile" {
@@ -756,7 +769,7 @@ task freakc_cli_main() -> void {
             cli_view_begin("transpile", src_file, 5)
             pilot sources_lap = cli_view_step_begin("Sources & packages", false)
             pilot source: word = cli_prepare_source(src_file, target)
-            if cli_project_source_error != "" or hangar_graph_error != "" { cli_diagnostic_cast_emit_compiler_failure() sw_exit(1) }
+            if cli_project_source_error != "" or hangar_graph_error != "" { sl_reset() cli_diagnostic_cast_emit_compiler_failure() sw_exit(1) }
             if view_live {
                 pilot emit_kind = "LLVM IR"
                 if target == "c" { emit_kind = "C" }
