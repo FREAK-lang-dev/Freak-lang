@@ -728,6 +728,13 @@ task fu_read_libs() -> void {
         }
         i += 1
     }
+    -- FUSE's _start passes no init/fini to __libc_start_main: from glibc
+    -- 2.34 on, __libc_start_main@GLIBC_2.34 runs .init_array itself. An
+    -- older glibc would skip the program's constructors, so refuse it.
+    pilot start_ver = rg_iget(fu_g_ver, fu_libc_start)
+    if not rg_failed and (start_ver < 0 or rg_wget(fu_ver_name, start_ver) != "GLIBC_2.34") {
+        rg_fail("FUSE: this C library's __libc_start_main is not the GLIBC_2.34 one (glibc older than 2.34 would skip .init_array); FUSE needs glibc 2.34 or later")
+    }
     -- .gnu.version_r: one Verneed per library with versions, a Vernaux each.
     lib = 1
     repeat until lib > 2 {
