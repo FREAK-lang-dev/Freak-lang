@@ -515,6 +515,94 @@ task sf_setcc(cc: int, reg: int) -> void {
     rg_x(mz_seto + cc, 1)
 }
 
+-- ---- signed division by a constant ----
+-- sf_magic(d) picks the multiplier for n / d (3 <= d < 2^30, not a power
+-- of two) the way GCC's choose_multiplier does for 64-bit signed
+-- division: m_high = floor((2^(64+l) + 2^(l+1)) / d) with l = ceil(log2
+-- d), halved while m_low = floor(2^(64+l) / d) halves to something
+-- smaller. Numbers are three 32-bit limbs (hi, mid, lo), so FREAK's i64
+-- never overflows. sf_magic_add: the multiplier is >= 2^63 and stands for
+-- m - 2^64, so n is added to the high half.
+pilot sf_magic_m = 0
+pilot sf_magic_sh = 0
+pilot sf_magic_add = false
+pilot sf_lb: [int; 3] = [0; 3]
+pilot sf_hb: [int; 3] = [0; 3]
+pilot SF_LIMB = 4294967296
+
+-- limbs of (x2, x1, x0) / d into sf_lb (to_high false) or sf_hb
+task sf_limb_div(x2: int, x1: int, x0: int, d: int, to_high: bool) -> void {
+    pilot q2 = x2 / d
+    pilot t = (x2 % d) * SF_LIMB + x1
+    pilot q1 = t / d
+    t = (t % d) * SF_LIMB + x0
+    pilot q0 = t / d
+    if to_high {
+        sf_hb[0] = q0
+        sf_hb[1] = q1
+        sf_hb[2] = q2
+    } else {
+        sf_lb[0] = q0
+        sf_lb[1] = q1
+        sf_lb[2] = q2
+    }
+}
+
+-- (a2, a1, a0) >> 1 < (b2, b1, b0) >> 1
+task sf_limb_half_less() -> bool {
+    pilot k = 2
+    pilot a = 0
+    pilot b = 0
+    pilot decided = false
+    pilot less = false
+    repeat until k < 0 or decided {
+        a = sf_lb[k] >> 1
+        b = sf_hb[k] >> 1
+        if k < 2 {
+            a = a | ((sf_lb[k + 1] & 1) << 31)
+            b = b | ((sf_hb[k + 1] & 1) << 31)
+        }
+        if a != b {
+            decided = true
+            less = a < b
+        }
+        k -= 1
+    }
+    give back less
+}
+
+task sf_limb_halve() -> void {
+    sf_lb[0] = (sf_lb[0] >> 1) | ((sf_lb[1] & 1) << 31)
+    sf_lb[1] = (sf_lb[1] >> 1) | ((sf_lb[2] & 1) << 31)
+    sf_lb[2] = sf_lb[2] >> 1
+    sf_hb[0] = (sf_hb[0] >> 1) | ((sf_hb[1] & 1) << 31)
+    sf_hb[1] = (sf_hb[1] >> 1) | ((sf_hb[2] & 1) << 31)
+    sf_hb[2] = sf_hb[2] >> 1
+}
+
+task sf_magic(d: int) -> bool {
+    if d < 3 or d >= 1073741824 or cd_log2(d) >= 0 { give back false }
+    pilot l = 0
+    repeat until (1 << l) >= d { l += 1 }
+    sf_limb_div(1 << l, 0, 0, d, false)
+    sf_limb_div(1 << l, 0, 1 << (l + 1), d, true)
+    pilot sh = l
+    repeat until sh == 0 or not sf_limb_half_less() {
+        sf_limb_halve()
+        sh -= 1
+    }
+    if sf_hb[2] != 0 { give back false }
+    sf_magic_sh = sh
+    if sf_hb[1] < 2147483648 {
+        sf_magic_m = sf_hb[1] * SF_LIMB + sf_hb[0]
+        sf_magic_add = false
+    } else {
+        sf_magic_m = (sf_hb[1] - SF_LIMB) * SF_LIMB + sf_hb[0]
+        sf_magic_add = true
+    }
+    give back true
+}
+
 -- The instruction after i that emits code: rematerialized values in
 -- between (MAGNETO's constants and slot addresses) emit nothing and keep
 -- the flags.
@@ -860,6 +948,30 @@ task sf_instruction(i: int) -> void {
             pilot w = sf_work(res, a)
             if w != rx { sf_rr(mz_mov, w, 8, rx, 8) }
             sf_rr(mz_sub, w, 8, sf_rcx, 8)
+            sf_store(res, w)
+        }
+    } else if (op == ro_sdiv or op == ro_srem) and ty == ri_i64 and mg_imm(c) and sf_magic(sf_imm_of(c)) {
+        -- by a constant: the high half of n * magic, shifted, plus one
+        -- for negative n (Granlund-Montgomery); srem takes n - q * d
+        pilot rx = sf_reg_of(a, sf_rcx)
+        sf_mov_imm(sf_magic_m)
+        rg_x_reg(0, rx, 8)
+        rg_x(mz_imul, 1)
+        if sf_magic_add { sf_rr(mz_add, sf_rdx, 8, rx, 8) }
+        if sf_magic_sh > 0 { sf_ri(mz_sar, sf_rdx, 8, sf_magic_sh) }
+        sf_rr(mz_mov, sf_rax, 8, rx, 8)
+        sf_ri(mz_shr, sf_rax, 8, 63)
+        sf_rr(mz_add, sf_rdx, 8, sf_rax, 8)
+        if op == ro_sdiv {
+            sf_store(res, sf_rdx)
+        } else {
+            rg_x_reg(0, sf_rdx, 8)
+            rg_x_reg(1, sf_rdx, 8)
+            rg_x_imm(2, sf_imm_of(c))
+            rg_x(mz_imul, 3)
+            pilot w = sf_work(res, a)
+            if w != rx { sf_rr(mz_mov, w, 8, rx, 8) }
+            sf_rr(mz_sub, w, 8, sf_rdx, 8)
             sf_store(res, w)
         }
     } else if op == ro_sdiv or op == ro_srem {
