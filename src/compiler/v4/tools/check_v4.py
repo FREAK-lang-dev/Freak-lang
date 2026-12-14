@@ -20183,7 +20183,7 @@ def check_v4_native_parity_blockers() -> None:
     for stem, file_name, reason, stage in NATIVE_SCRIPT_ENTRY_REJECTED_FILES:
         output = RUNTIME_BUILD_ROOT / f"{stem}.ll"
         output.unlink(missing_ok=True)
-        command = [sys.executable, str(V4_ROOT / "build_v4.py"), str(V4_ROOT / "examples" / file_name), "-o", str(output),
+        command = [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(V4_ROOT / "examples" / file_name), "-o", str(output),
                    "--emit-llvm", "--script-root"]
         rejected = run_with_heartbeat(command, label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512)
         combined = rejected.stdout + rejected.stderr
