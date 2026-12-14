@@ -105,6 +105,10 @@ class LoopbackServer:
                         # scalar only exists once the framing is gone.
                         conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                                      b"1\r\n\xc3\r\n1\r\n\xa9\r\n0\r\n\r\n")
+                    elif path == b"/malformed-text":
+                        # A lone lead byte, then ASCII: only the lead byte is
+                        # malformed, so A and Z must survive.
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n\xc3AZ")
                     elif path == b"/chunked-overlong":
                         # Raw bytes that are not UTF-8 only because they are an
                         # overlong U+0001 (e0 80 81). V3.5 words keep them.
@@ -136,7 +140,7 @@ def main() -> int:
             leaf.mkdir()
             source = leaf / "v35_std_library.fk"
             shutil.copyfile(ROOT / "tests" / "v35_std_library.fk", source)
-            run(build(freak, source, backend), expected=156)
+            run(build(freak, source, backend), expected=157)
         if "llvm" in args.backends:
             leaf = work / "http"
             leaf.mkdir()
