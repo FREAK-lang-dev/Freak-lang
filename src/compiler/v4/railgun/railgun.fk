@@ -3286,6 +3286,7 @@ task main() -> int {
     if process::arg(1) == "--blake3" { give back cd_blake3_main() }
     if process::arg(1) == "--windmill-test" { give back wm_test_main() }
     if process::arg(1) == "--import" { give back rg_import_main() }
+    if process::arg(1) == "--fuse" { give back fu_main() }
     pilot path = process::arg(1)
     if path == "" {
         say "RAILGUN-FAIL usage: railgun <module.ll> [-o <file.o>]"
