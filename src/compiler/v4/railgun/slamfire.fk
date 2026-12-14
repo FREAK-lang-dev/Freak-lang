@@ -515,6 +515,15 @@ task sf_setcc(cc: int, reg: int) -> void {
     rg_x(mz_seto + cc, 1)
 }
 
+-- The instruction after i that emits code: rematerialized values in
+-- between (MAGNETO's constants and slot addresses) emit nothing and keep
+-- the flags.
+task sf_next_real(i: int) -> int {
+    pilot n = rg_iget(ri_i_next, i)
+    repeat until n < 0 or not mg_remat(rg_iget(ri_i_res, n)) { n = rg_iget(ri_i_next, n) }
+    give back n
+}
+
 -- ovf.<kind> a, c as an x86 flag: o for the signed kinds and umul, c
 -- (below) for uadd/usub. Right after the matching add/sub/mul on the same
 -- operands the flags are already set (that op's lowering ends with the
@@ -564,7 +573,7 @@ task sf_ovf(i: int, res: int, a: int, c: int, t0: int) -> void {
     }
     pilot cc = 0
     if kind == 3 or kind == 4 { cc = 2 }
-    pilot next = rg_iget(ri_i_next, i)
+    pilot next = sf_next_real(i)
     if mg_on and next >= 0 and rg_iget(ri_i_op, next) == ro_condbr and rg_iget(ri_i_a0, next) == res and rg_iget(sf_nuse, res) == 1 {
         sf_fused = res
         sf_fused_cc = cc
@@ -824,6 +833,21 @@ task sf_instruction(i: int) -> void {
         -- or mask and subtract (srem); no idiv
         pilot k = cd_log2(sf_imm_of(c))
         pilot rx = sf_reg_of(a, sf_rax)
+        pilot next = sf_next_real(i)
+        pilot zero_test = false
+        if op == ro_srem and mg_on and next >= 0 and rg_iget(sf_nuse, res) == 1 and rg_iget(ri_i_op, next) == ro_icmp and rg_iget(ri_i_a0, next) == res and rg_iget(ri_i_flags, next) <= 1 {
+            pilot z = rg_iget(ri_i_a1, next)
+            zero_test = mg_imm(z) and sf_imm_of(z) == 0
+        }
+        if zero_test {
+            -- x srem 2^k is 0 exactly when x's low k bits are: test them
+            -- and leave ZF for the icmp (the remainder itself is unused)
+            rg_x_reg(0, rx, 8)
+            rg_x_imm(1, (1 << k) - 1)
+            rg_x(mz_test, 2)
+            sf_tested = res
+            give back
+        }
         sf_rr(mz_mov, sf_rcx, 8, rx, 8)
         sf_ri(mz_sar, sf_rcx, 8, 63)
         sf_ri(mz_shr, sf_rcx, 8, 64 - k)
@@ -928,7 +952,7 @@ task sf_instruction(i: int) -> void {
             if flags == 2 { flags = 8 } else if flags == 3 { flags = 9 } else if flags == 4 { flags = 6 } else { flags = 7 }
         }
         pilot cc = sf_icc(flags)
-        pilot next = rg_iget(ri_i_next, i)
+        pilot next = sf_next_real(i)
         if mg_on and next >= 0 and rg_iget(ri_i_op, next) == ro_condbr and rg_iget(ri_i_a0, next) == res and rg_iget(sf_nuse, res) == 1 {
             -- the cond_br right after jumps on the flags
             sf_fused = res
