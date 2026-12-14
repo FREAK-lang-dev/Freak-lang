@@ -774,7 +774,8 @@ Rules:
     `script`) treats its entry file as a V3-style script: root `pilot`
     bindings and root statements in that one file are the program and run
     in source order, with or without a `task main` (Freak Academy lessons
-    have the shape). Nothing else changes: modules the entry imports keep
+    have the shape). Imported modules, std included, finish initializing
+    before the first root statement runs. Nothing else changes: modules the entry imports keep
     the rules above, there is no std prelude (`use std::...` as in a strict
     file), and words keep V4 semantics. Bootstrap root mode is the separate,
     wider compatibility mode for the compiler's own crates.
