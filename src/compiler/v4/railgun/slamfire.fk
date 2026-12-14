@@ -757,6 +757,25 @@ task sf_instruction(i: int) -> void {
         }
         sf_norm_in(w, ty)
         sf_store(res, w)
+    } else if (op == ro_sdiv or op == ro_srem) and mg_imm(c) and cd_log2(sf_imm_of(c)) >= 1 and cd_log2(sf_imm_of(c)) <= 31 {
+        -- by 2^k: bias negative dividends by 2^k - 1, then shift (sdiv)
+        -- or mask and subtract (srem); no idiv
+        pilot k = cd_log2(sf_imm_of(c))
+        pilot rx = sf_reg_of(a, sf_rax)
+        sf_rr(mz_mov, sf_rcx, 8, rx, 8)
+        sf_ri(mz_sar, sf_rcx, 8, 63)
+        sf_ri(mz_shr, sf_rcx, 8, 64 - k)
+        sf_rr(mz_add, sf_rcx, 8, rx, 8)
+        if op == ro_sdiv {
+            sf_ri(mz_sar, sf_rcx, 8, k)
+            sf_store(res, sf_rcx)
+        } else {
+            sf_ri(mz_and, sf_rcx, 8, 0 - (1 << k))
+            pilot w = sf_work(res, a)
+            if w != rx { sf_rr(mz_mov, w, 8, rx, 8) }
+            sf_rr(mz_sub, w, 8, sf_rcx, 8)
+            sf_store(res, w)
+        }
     } else if op == ro_sdiv or op == ro_srem {
         if mg_remat(c) { sf_load(sf_rcx, c) }
         sf_load(sf_rax, a)
