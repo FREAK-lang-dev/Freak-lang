@@ -67,9 +67,12 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   (immediate operands, `[rbp - offset]` loads and stores) instead of
   keeping them, builds results in their register, jumps on the flags of
   an icmp or ovf whose only use is the next cond_br (an ovf right after
-  its add/sub/mul reads that op's own flags: jo/jc), and falls through to the
-  next block. `--windmill-test` checks random move sets
-  on a symbolic machine. Splitting a partly fitting interval at the
+  its add/sub/mul reads that op's own flags: jo/jc), compares against 0
+  with `test`, divides by constants without idiv (shifts for 2^k, a
+  multiply-high otherwise), folds a single-use ptr_add (and a shl by 1..3
+  feeding it) into the next load or store as `[base + index * scale]`,
+  and falls through to the next block. `--windmill-test` checks random
+  move sets on a symbolic machine. Splitting a partly fitting interval at the
   point its register runs out is still to come.
 - `apfsds.fk` is APFSDS, the `--release` tier (CONDENSER + APFSDS +
   MAGNETO). Inside CONDENSER, after inlining, mem2reg promotes every
@@ -204,4 +207,5 @@ every SSA value has a frame slot), single threaded. Work follows
 direct input (instead of LLVM text), MUZZLE (x86-64 encoding into ELF64 is
 in, and COFF with Win64 unwind data), RECOIL's Win64 ABI, CONDENSER and MAGNETO
 (slice 2), then the APFSDS (`--release`) tier (slice 3, in progress:
-mem2reg, GVN, constant division and overflow checks on the flags are in). `AGENTS.md` has the rules for working here.
+mem2reg, GVN, constant division, overflow checks on the flags and
+indexed addressing are in). `AGENTS.md` has the rules for working here.
