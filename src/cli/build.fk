@@ -2623,15 +2623,18 @@ task cli_lp_try_load_cache(clang_exe: word, resolved: word, clang_sha: word, opt
         if r_linker_exe == "" and (r_linker_sha != "" or r_prefix != "" or r_suffix != "") { rec_ok = false }
     }
     array_release(lines)
-    if not rec_ok { give back false }
-    -- Cryptographically re-authenticate cc1, config-dir selection + .cfg closure, and ld.lld on every build.
+    -- A legacy record derived from a mutable configuration is never reusable.
+    if not rec_ok or r_cfg_files != "" { give back false }
+    -- Revalidate cc1, negative configuration lookup, and ld.lld on every build.
     if not cli_lp_is_valid_cc1_exe(resolved, r_cc1_exe) { give back false }
+    -- Keep this live check at record admission. Canonical path equality alone
+    -- cannot establish that the same mutable file survived key construction.
     pilot live_cc1_sha = cli_lp_hash_file(r_cc1_exe)
     if live_cc1_sha == "" or live_cc1_sha != r_cc1_sha { give back false }
-    if r_cfg_files == "" and cli_lp_default_cfg_present(resolved, r_cc1_spec) {
+    if cli_lp_default_cfg_present(resolved, r_cc1_spec) {
         give back false
     }
-    pilot live_cfg_sha = cli_lp_cfg_state_sha256(clang_exe, resolved, r_cfg_files)
+    pilot live_cfg_sha = cli_lp_cfg_state_sha256(clang_exe, resolved, "")
     if live_cfg_sha == "" or live_cfg_sha == CLI_LP_CFG_INVALID or live_cfg_sha != r_cfg_sha { give back false }
     if r_linker_exe != "" {
         if not cli_lp_is_valid_linker_exe(resolved, r_linker_exe) { give back false }
@@ -2656,13 +2659,14 @@ task cli_lp_try_load_cache(clang_exe: word, resolved: word, clang_sha: word, opt
     give back true
 }
 
-task cli_lp_publish_cache(resolved: word, clang_sha: word, cc1_exe: word, cfg_files: word, opt: word, cross: word) -> void {
+task cli_lp_publish_cache(resolved: word, clang_sha: word, cc1_exe: word, opt: word, cross: word) -> void {
     if not cli_lp_cache_enabled() or not cli_lp_ready { give back }
     if not cli_lp_cc1_spec_valid(cli_lp_cc1_spec) { give back }
     if not cli_lp_is_valid_cc1_exe(resolved, cc1_exe) { give back }
     pilot cc1_sha = cli_lp_hash_file(cc1_exe)
     if cc1_sha == "" { give back }
-    pilot cfg_sha = cli_lp_cfg_state_sha256(cli_lp_clang, resolved, cfg_files)
+    if cli_lp_default_cfg_present(resolved, cli_lp_cc1_spec) { give back }
+    pilot cfg_sha = cli_lp_cfg_state_sha256(cli_lp_clang, resolved, "")
     if cfg_sha == "" or cfg_sha == CLI_LP_CFG_INVALID { give back }
     pilot mut ld_sha = ""
     if cli_lp_linker != "" {
@@ -2672,7 +2676,7 @@ task cli_lp_publish_cache(resolved: word, clang_sha: word, cc1_exe: word, cfg_fi
     }
     pilot key = cli_lp_cache_key(resolved, clang_sha, opt, cross)
     if key == "" { give back }
-    pilot payload_body = CLI_LP_SCHEMA + "\n" + resolved + "\n" + clang_sha + "\n" + cc1_exe + "\n" + cc1_sha + "\n" + cfg_files + "\n" + cfg_sha + "\n" + cli_lp_version + "\n" + cli_lp_cc1_spec + "\n" + cli_lp_linker + "\n" + ld_sha + "\n" + cli_lp_prefix + "\n" + cli_lp_suffix + "\n"
+    pilot payload_body = CLI_LP_SCHEMA + "\n" + resolved + "\n" + clang_sha + "\n" + cc1_exe + "\n" + cc1_sha + "\n\n" + cfg_sha + "\n" + cli_lp_version + "\n" + cli_lp_cc1_spec + "\n" + cli_lp_linker + "\n" + ld_sha + "\n" + cli_lp_prefix + "\n" + cli_lp_suffix + "\n"
     pilot rec_sha = cli_lp_record_digest(payload_body)
     if rec_sha == "" { give back }
     pilot body = payload_body + rec_sha + "\n"
@@ -2807,9 +2811,8 @@ task cli_lp_prepare(opt: word, cross: word) -> void {
     pilot trace = cli_tool_capture(command, true)
     if cli_tool_capture_problem != "" or trace == "" { give back }
 
-    pilot cfg_prefix_len = CLI_LP_CFG_LINE_PREFIX.length()
     pilot mut version = ""
-    pilot mut cfg_files = ""
+    pilot mut has_cfg = false
     pilot mut cc1_exe = ""
     pilot mut cc1_spec = ""
     pilot mut cc1_temp_obj = ""
@@ -2831,11 +2834,7 @@ task cli_lp_prepare(opt: word, cross: word) -> void {
                     if version == "" and cli_doctor_clang_version_major(line) > 0 {
                         version = line
                     } else if is_win and line.starts_with(CLI_LP_CFG_LINE_PREFIX) {
-                        pilot cf = line.substring(cfg_prefix_len, line.byte_length() - cfg_prefix_len).trim()
-                        if cf != "" {
-                            if cfg_files != "" { cfg_files = cfg_files + "\t" }
-                            cfg_files = cfg_files + cf
-                        }
+                        has_cfg = true
                     } else if cc1_spec == "" and line.contains("\"-cc1\"") {
                         cc1_exe = cli_trace_executable_token(line)
                         if is_win and cc1_exe != "" and not fs::exists(cc1_exe) and fs::exists(cc1_exe + ".exe") {
@@ -2859,6 +2858,12 @@ task cli_lp_prepare(opt: word, cross: word) -> void {
             line_start = i + 1
         }
         i += 1
+    }
+    -- A probe does not bind the exact bytes Clang read from mutable .cfg
+    -- files. Leave both target selection and linking to the ordinary driver.
+    if has_cfg {
+        if process::env("FREAK_IRBUILDER_TRACE") == "1" { say "linkplan: using driver for Clang configuration" }
+        give back
     }
     if version == "" or not cli_doctor_clang_version_supported(version) or not cli_lp_cc1_spec_valid(cc1_spec) { give back }
 
@@ -2965,7 +2970,7 @@ task cli_lp_prepare(opt: word, cross: word) -> void {
     cli_lp_ready = true
     cli_lp_remember_clang(clang_exe)
     if is_win and resolved != "" and clang_sha != "" {
-        cli_lp_publish_cache(resolved, clang_sha, cc1_exe, cfg_files, opt, cross)
+        cli_lp_publish_cache(resolved, clang_sha, cc1_exe, opt, cross)
     }
 }
 

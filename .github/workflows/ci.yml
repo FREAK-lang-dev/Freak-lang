@@ -520,12 +520,38 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
           python -u tests/v3_ffi.py ./build/freak$EXT
 
-      - name: Driver preflight, linkplan-v1, and selective Win32 UI
+      - name: Driver preflight and link plan
+        if: runner.os != 'Windows'
+        run: python -u tests/v3_driver_linkplan.py ./build/freak
+
+      # MSVC Clang is not a MinGW linker witness. Keep the existing MSVC
+      # tests and qualify the shipping CLI against an actual second driver.
+      - name: Driver preflight and link plan (Windows MSVC)
+        if: runner.os == 'Windows'
         shell: bash
+        run: python -u tests/v3_driver_linkplan.py ./build/freak.exe
+
+      - name: Install native MinGW Clang and LLD
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: CLANG64
+          path-type: inherit
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-llvm
+
+      - name: Require live MinGW direct linking
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
         run: |
-          EXT=""
-          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
-          python -u tests/v3_driver_linkplan.py ./build/freak$EXT
+          set -euo pipefail
+          pacman -Q mingw-w64-clang-x86_64-{clang,lld,llvm}
+          clang_path="$(cygpath -am "$MINGW_PREFIX/bin/clang.exe")"
+          export MSYS2_ARG_CONV_EXCL='*'
+          python.exe -u tests/v3_driver_linkplan.py ./build/freak.exe \
+            --clang "$clang_path" --require-direct-lld
 
       - name: Linux size profile through all native backends
         if: runner.os == 'Linux'
