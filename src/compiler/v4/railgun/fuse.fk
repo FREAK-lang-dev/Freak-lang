@@ -293,6 +293,24 @@ task fu_read_object(inp: ByteBuffer, path: word, b: int, size: int) -> void {
     pilot shoff = fu_le(inp, b + 40, 8)
     pilot nsec = fu_le(inp, b + 60, 2)
     pilot shstr = fu_le(inp, b + 62, 2)
+    -- Every header, and the bytes of every section that has bytes, must lie
+    -- inside this object (a bad offset would read the next object's bytes).
+    if shoff < 64 or shoff + nsec * 64 > size or shstr >= nsec {
+        rg_fail("FUSE: " + path + " has its section headers outside the file")
+        give back
+    }
+    pilot c = 1
+    repeat until c >= nsec {
+        pilot ch = b + shoff + c * 64
+        pilot off = fu_le(inp, ch + 24, 8)
+        pilot len = fu_le(inp, ch + 32, 8)
+        if fu_le(inp, ch + 4, 4) != 8 and (off < 0 or len < 0 or off + len > size) {
+            rg_fail("FUSE: section " + word_from_int(c) + " of " + path + " lies outside the file")
+            give back
+        }
+        c += 1
+    }
+    pilot shstr_size = fu_le(inp, b + shoff + shstr * 64 + 32, 8)
     pilot strtab_off = b + fu_le(inp, b + shoff + shstr * 64 + 24, 8)
     pilot obj = array_len(fu_obj_name)
     pilot sec0 = rg_ilen(fu_sec_obj)
@@ -304,6 +322,10 @@ task fu_read_object(inp: ByteBuffer, path: word, b: int, size: int) -> void {
     pilot i = 0
     repeat until i >= nsec {
         pilot sh = b + shoff + i * 64
+        if fu_le(inp, sh, 4) >= shstr_size {
+            rg_fail("FUSE: a section name of " + path + " lies outside its string table")
+            give back
+        }
         pilot name = fu_cstr(inp, strtab_off + fu_le(inp, sh, 4))
         pilot kind = fu_le(inp, sh + 4, 4)
         pilot flags = fu_le(inp, sh + 8, 8)
@@ -330,6 +352,10 @@ task fu_read_object(inp: ByteBuffer, path: word, b: int, size: int) -> void {
         pilot kind = fu_le(inp, sh + 4, 4)
         if kind == 9 { rg_fail("FUSE: REL relocations (no addend) in " + path + " are not supported") }
         if kind == 4 {
+            if fu_le(inp, sh + 44, 4) >= nsec {
+                rg_fail("FUSE: a relocation section of " + path + " patches a section that does not exist")
+                give back
+            }
             pilot target = sec0 + fu_le(inp, sh + 44, 4)
             rg_iset(fu_sec_rela, target, b + fu_le(inp, sh + 24, 8))
             rg_iset(fu_sec_nrela, target, fu_le(inp, sh + 32, 8) / 24)
@@ -345,13 +371,23 @@ task fu_read_object(inp: ByteBuffer, path: word, b: int, size: int) -> void {
     pilot ssh = b + shoff + symtab * 64
     pilot sym_off = b + fu_le(inp, ssh + 24, 8)
     pilot nsym = fu_le(inp, ssh + 32, 8) / 24
-    pilot names_off = b + fu_le(inp, b + shoff + fu_le(inp, ssh + 40, 4) * 64 + 24, 8)
+    pilot names_sec = fu_le(inp, ssh + 40, 4)
+    if names_sec >= nsec {
+        rg_fail("FUSE: the symbol table of " + path + " names a string table that does not exist")
+        give back
+    }
+    pilot names_off = b + fu_le(inp, b + shoff + names_sec * 64 + 24, 8)
+    pilot names_size = fu_le(inp, b + shoff + names_sec * 64 + 32, 8)
     rg_ipush(fu_obj_nsym, nsym)
     pilot s = 0
     repeat until s >= nsym {
         pilot at = sym_off + s * 24
         pilot info = fu_le(inp, at + 4, 1)
         pilot shndx = fu_le(inp, at + 6, 2)
+        if fu_le(inp, at, 4) >= names_size or (shndx < 65280 and shndx >= nsec) {
+            rg_fail("FUSE: symbol " + word_from_int(s) + " of " + path + " points outside the object")
+            give back
+        }
         pilot sec = 0 - 1
         if shndx == 65521 {
             sec = 0 - 2
@@ -520,6 +556,13 @@ task fu_scan_relocs(inp: ByteBuffer) -> void {
                 pilot info = fu_le(inp, rela + r * 24 + 8, 8)
                 pilot kind = info & 4294967295
                 pilot s = sym0 + (info >> 32)
+                pilot width = 4
+                if kind == 1 or kind == 24 { width = 8 }
+                pilot at = fu_le(inp, rela + r * 24, 8)
+                if (info >> 32) >= rg_iget(fu_obj_nsym, obj) or at < 0 or at + width > rg_iget(fu_sec_size, sec) {
+                    rg_fail("FUSE: a relocation in " + rg_wget(fu_sec_name, sec) + " of " + rg_wget(fu_obj_name, obj) + " points outside its section or symbol table")
+                    give back
+                }
                 if not fu_reloc_supported(kind) {
                     rg_fail("FUSE: relocation type " + word_from_int(kind) + " in " + rg_wget(fu_sec_name, sec) + " of " + rg_wget(fu_obj_name, obj) + " is not supported yet")
                 }
@@ -1346,6 +1389,7 @@ task fu_main() -> int {
             pilot b = inp.length()
             fu_copy(bytes, inp, 0, bytes.length())
             fu_read_object(inp, path, b, bytes.length())
+            if inp.status() != 0 and not rg_failed { rg_fail("FUSE: reading " + path + " ran past the end of the input") }
             bytes.release()
         } else {
             rg_fail("FUSE: cannot read " + path + ": " + fs::result_error(read))
@@ -1355,6 +1399,7 @@ task fu_main() -> int {
     }
     if not rg_failed { fu_resolve() }
     if not rg_failed { fu_scan_relocs(inp) }
+    if inp.status() != 0 and not rg_failed { rg_fail("FUSE: reading the relocations ran past the end of the input") }
     if not rg_failed { fu_read_libs() }
     if not rg_failed { fu_write(inp, out_path) }
     inp.release()
