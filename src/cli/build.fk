@@ -2331,46 +2331,721 @@ task cli_append_mapped_source(builder: int, path: word, contents: word) -> void 
     word_builder::append(builder, "\n")
 }
 
-task cli_load_std(source: word, target: word, builder: int) -> void {
-    -- Append libraries in manifest order. Updated bundles replace only
-    -- unpinned modules (see std_store.fk).
-    pilot std_dir: word = cli_find_std_dir()
-    sl_reset()
-    cli_link_tls = false
-    if std_dir == "" { give back }
-    if not cli_std_plan() { give back }
-    -- Only the runtime installed with this executable can use selective
-    -- lowering. A custom runtime can reference task symbols from native code
-    -- without an extern declaration in the program.
-    if cli_requested_selective_std and process::env("FREAK_HOME") == "" and cli_executable_payload_home() != "" and cli_std_active_dir == std_dir and cli_requested_link_libs == "" and cli_requested_lib_dirs == "" {
-        sl_sources = array_new()
+-- Demand-driven bundled stdlib export index (populated dynamically from the
+-- active std manifest's always/llvm modules so new stdlib helpers never drift).
+pilot mut cli_std_exp_ready = false
+pilot mut cli_std_exp_dir = ""
+pilot mut cli_std_exp_target = ""
+pilot mut cli_std_exp_plan_count = 0
+pilot mut cli_std_exp_heads = 0
+pilot mut cli_std_exp_names = 0
+pilot mut cli_std_exp_mods = 0
+pilot mut cli_std_exp_nexts = 0
+pilot mut cli_std_exp_texts = 0
+pilot mut cli_std_exp_always = 0
+
+task cli_std_export_reset() -> void {
+    if cli_std_exp_ready {
+        array_release(cli_std_exp_heads)
+        array_release(cli_std_exp_names)
+        array_release(cli_std_exp_mods)
+        array_release(cli_std_exp_nexts)
+        array_release(cli_std_exp_texts)
+        array_release(cli_std_exp_always)
+    }
+    cli_std_exp_ready = false
+    cli_std_exp_dir = ""
+    cli_std_exp_target = ""
+    cli_std_exp_plan_count = 0
+    cli_std_exp_heads = 0
+    cli_std_exp_names = 0
+    cli_std_exp_mods = 0
+    cli_std_exp_nexts = 0
+    cli_std_exp_texts = 0
+    cli_std_exp_always = 0
+}
+
+task cli_std_ident_start(b: int) -> bool {
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95
+}
+
+task cli_std_ident_cont(b: int) -> bool {
+    give back (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+}
+
+task cli_std_export_hash(s: word) -> int {
+    pilot mut h = 0
+    pilot mut i = 0
+    pilot n = s.length()
+    repeat until i >= n {
+        h = (h * 33 + s.byte_at(i)) % 512
+        i += 1
+    }
+    give back h
+}
+
+task cli_std_span_eq(text: word, start: int, span_len: int, target: word) -> bool {
+    if target.length() != span_len { give back false }
+    pilot mut i = 0
+    repeat until i >= span_len {
+        if text.byte_at(start + i) != target.byte_at(i) { give back false }
+        i += 1
+    }
+    give back true
+}
+
+task cli_std_export_reg(name: word, plan_idx: int) -> void {
+    if name == "" { give back }
+    pilot h = cli_std_export_hash(name)
+    pilot entry = array_len(cli_std_exp_names)
+    pilot head: word = array_get(cli_std_exp_heads, h)
+    array_push(cli_std_exp_names, name)
+    array_push(cli_std_exp_mods, word_from_int(plan_idx))
+    array_push(cli_std_exp_nexts, head)
+    array_set(cli_std_exp_heads, h, word_from_int(entry))
+}
+
+task cli_std_skip_ws_comments(text: word, start: int, n: int) -> int {
+    pilot mut pos = start
+    repeat until pos >= n {
+        pilot b: int = text.byte_at(pos)
+        if b == 32 or b == 9 or b == 10 or b == 13 {
+            pos += 1
+        } else if b == 45 and pos + 1 < n and text.byte_at(pos + 1) == 45 {
+            pos += 2
+            repeat until pos >= n or text.byte_at(pos) == 10 {
+                pos += 1
+            }
+        } else {
+            break
+        }
+    }
+    give back pos
+}
+
+task cli_std_skip_string(text: word, start: int, n: int) -> int {
+    pilot mut pos = start + 1
+    repeat until pos >= n {
+        pilot b: int = text.byte_at(pos)
+        if b == 92 {
+            pos += 2
+        } else if b == 34 {
+            give back pos + 1
+        } else {
+            pos += 1
+        }
+    }
+    give back n
+}
+
+task cli_std_read_ident_end(text: word, start: int, n: int) -> int {
+    if start >= n or not cli_std_ident_start(text.byte_at(start)) { give back start }
+    pilot mut pos = start + 1
+    repeat until pos >= n or not cli_std_ident_cont(text.byte_at(pos)) {
+        pos += 1
+    }
+    give back pos
+}
+
+task cli_std_skip_block(text: word, open_brace: int, n: int) -> int {
+    pilot mut pos = open_brace + 1
+    pilot mut depth = 1
+    repeat until pos >= n or depth == 0 {
+        pilot b: int = text.byte_at(pos)
+        if b == 34 {
+            pos = cli_std_skip_string(text, pos, n)
+        } else if b == 45 and pos + 1 < n and text.byte_at(pos + 1) == 45 {
+            pos += 2
+            repeat until pos >= n or text.byte_at(pos) == 10 {
+                pos += 1
+            }
+        } else if b == 123 {
+            depth += 1
+            pos += 1
+        } else if b == 125 {
+            depth -= 1
+            pos += 1
+        } else {
+            pos += 1
+        }
+    }
+    if depth != 0 { give back 0 - 1 }
+    give back pos
+}
+
+task cli_std_skip_to_eol(text: word, start: int, n: int) -> int {
+    pilot mut pos = start
+    repeat until pos >= n {
+        pilot b: int = text.byte_at(pos)
+        if b == 34 {
+            pos = cli_std_skip_string(text, pos, n)
+        } else if b == 45 and pos + 1 < n and text.byte_at(pos + 1) == 45 {
+            pos += 2
+            repeat until pos >= n or text.byte_at(pos) == 10 {
+                pos += 1
+            }
+        } else if b == 123 {
+            pilot after = cli_std_skip_block(text, pos, n)
+            if after < 0 { give back 0 - 1 }
+            pos = after
+        } else if b == 10 {
+            give back pos + 1
+        } else {
+            pos += 1
+        }
+    }
+    give back pos
+}
+
+task cli_std_skip_decl_body(text: word, start: int, n: int, allow_arrow: bool) -> int {
+    pilot mut pos = start
+    repeat until pos >= n {
+        pilot b: int = text.byte_at(pos)
+        if b == 34 {
+            pos = cli_std_skip_string(text, pos, n)
+        } else if b == 45 and pos + 1 < n and text.byte_at(pos + 1) == 45 {
+            pos += 2
+            repeat until pos >= n or text.byte_at(pos) == 10 {
+                pos += 1
+            }
+        } else if b == 123 {
+            give back cli_std_skip_block(text, pos, n)
+        } else if allow_arrow and b == 61 and pos + 1 < n and text.byte_at(pos + 1) == 62 {
+            give back cli_std_skip_to_eol(text, pos + 2, n)
+        } else {
+            pos += 1
+        }
+    }
+    give back 0 - 1
+}
+
+-- Index every top-level declaration in a bundled auto-loaded module.
+-- Returns false on unexpected top-level statements or unbalanced braces so the
+-- caller conservatively marks that module always-admitted.
+task cli_std_index_module_decls(text: word, plan_idx: int) -> bool {
+    pilot n = text.length()
+    pilot mut pos = 0
+    pilot mut clean = true
+    repeat until pos >= n or not clean {
+        pos = cli_std_skip_ws_comments(text, pos, n)
+        if pos >= n { break }
+        if text.byte_at(pos) == 59 {
+            pos += 1
+        } else {
+            pilot id_end = cli_std_read_ident_end(text, pos, n)
+            if id_end == pos {
+                clean = false
+            } else {
+                pilot mut kw = text.substring(pos, id_end - pos)
+                pos = cli_std_skip_ws_comments(text, id_end, n)
+                if kw == "export" {
+                    pilot e2 = cli_std_read_ident_end(text, pos, n)
+                    if e2 == pos { clean = false } else {
+                        kw = text.substring(pos, e2 - pos)
+                        pos = cli_std_skip_ws_comments(text, e2, n)
+                    }
+                }
+                if clean and (kw == "fixed" or kw == "grounded") {
+                    pilot e3 = cli_std_read_ident_end(text, pos, n)
+                    if e3 == pos { clean = false } else {
+                        kw = text.substring(pos, e3 - pos)
+                        pos = cli_std_skip_ws_comments(text, e3, n)
+                    }
+                }
+                if clean {
+                    if kw == "task" or kw == "shape" or kw == "doctrine" {
+                        pilot s_end = cli_std_read_ident_end(text, pos, n)
+                        if s_end == pos {
+                            clean = false
+                        } else {
+                            cli_std_export_reg(text.substring(pos, s_end - pos), plan_idx)
+                            pilot after_decl = cli_std_skip_decl_body(text, s_end, n, kw == "task")
+                            if after_decl < 0 { clean = false } else { pos = after_decl }
+                        }
+                    } else if kw == "pilot" {
+                        pilot p_end = cli_std_read_ident_end(text, pos, n)
+                        if p_end == pos {
+                            clean = false
+                        } else {
+                            pilot mut pname = text.substring(pos, p_end - pos)
+                            pos = cli_std_skip_ws_comments(text, p_end, n)
+                            if pname == "mut" {
+                                pilot p2 = cli_std_read_ident_end(text, pos, n)
+                                if p2 == pos { clean = false } else {
+                                    pname = text.substring(pos, p2 - pos)
+                                    pos = cli_std_skip_ws_comments(text, p2, n)
+                                }
+                            }
+                            if clean {
+                                cli_std_export_reg(pname, plan_idx)
+                                pilot after_pilot = cli_std_skip_to_eol(text, pos, n)
+                                if after_pilot < 0 { clean = false } else { pos = after_pilot }
+                            }
+                        }
+                    } else if kw == "extern" {
+                        if pos < n and text.byte_at(pos) == 91 {
+                            pos += 1
+                            repeat until pos >= n or text.byte_at(pos) == 93 {
+                                if text.byte_at(pos) == 34 { pos = cli_std_skip_string(text, pos, n) }
+                                else { pos += 1 }
+                            }
+                            if pos >= n {
+                                clean = false
+                            } else {
+                                pos = cli_std_skip_ws_comments(text, pos + 1, n)
+                                if pos >= n or text.byte_at(pos) != 123 {
+                                    clean = false
+                                } else {
+                                    pos += 1
+                                    pilot mut ext_done = false
+                                    repeat until ext_done or not clean {
+                                        pos = cli_std_skip_ws_comments(text, pos, n)
+                                        if pos >= n {
+                                            clean = false
+                                        } else if text.byte_at(pos) == 125 {
+                                            pos += 1
+                                            ext_done = true
+                                        } else if text.byte_at(pos) == 59 {
+                                            pos += 1
+                                        } else {
+                                            pilot ek_end = cli_std_read_ident_end(text, pos, n)
+                                            if ek_end == pos or not cli_std_span_eq(text, pos, ek_end - pos, "task") {
+                                                clean = false
+                                            } else {
+                                                pos = cli_std_skip_ws_comments(text, ek_end, n)
+                                                pilot es_end = cli_std_read_ident_end(text, pos, n)
+                                                if es_end == pos {
+                                                    clean = false
+                                                } else {
+                                                    cli_std_export_reg(text.substring(pos, es_end - pos), plan_idx)
+                                                    pos = es_end
+                                                    repeat until pos >= n {
+                                                        pilot eb: int = text.byte_at(pos)
+                                                        if eb == 34 { pos = cli_std_skip_string(text, pos, n) }
+                                                        else if eb == 45 and pos + 1 < n and text.byte_at(pos + 1) == 45 {
+                                                            pos += 2
+                                                            repeat until pos >= n or text.byte_at(pos) == 10 { pos += 1 }
+                                                        }
+                                                        else if eb == 10 or eb == 59 { pos += 1 break }
+                                                        else if eb == 125 { break }
+                                                        else { pos += 1 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            pilot ek_end = cli_std_read_ident_end(text, pos, n)
+                            if ek_end == pos or not cli_std_span_eq(text, pos, ek_end - pos, "task") {
+                                clean = false
+                            } else {
+                                pos = cli_std_skip_ws_comments(text, ek_end, n)
+                                pilot es_end = cli_std_read_ident_end(text, pos, n)
+                                if es_end == pos {
+                                    clean = false
+                                } else {
+                                    cli_std_export_reg(text.substring(pos, es_end - pos), plan_idx)
+                                    pilot after_ext = cli_std_skip_to_eol(text, es_end, n)
+                                    if after_ext < 0 { clean = false } else { pos = after_ext }
+                                }
+                            }
+                        }
+                    } else if kw == "impl" {
+                        pilot t1_end = cli_std_read_ident_end(text, pos, n)
+                        if t1_end == pos {
+                            clean = false
+                        } else {
+                            cli_std_export_reg(text.substring(pos, t1_end - pos), plan_idx)
+                            pos = cli_std_skip_ws_comments(text, t1_end, n)
+                            pilot maybe_for = cli_std_read_ident_end(text, pos, n)
+                            if maybe_for > pos and cli_std_span_eq(text, pos, maybe_for - pos, "for") {
+                                pos = cli_std_skip_ws_comments(text, maybe_for, n)
+                                pilot t2_end = cli_std_read_ident_end(text, pos, n)
+                                if t2_end == pos {
+                                    clean = false
+                                } else {
+                                    cli_std_export_reg(text.substring(pos, t2_end - pos), plan_idx)
+                                    pos = t2_end
+                                }
+                            }
+                            if clean {
+                                pilot after_impl = cli_std_skip_decl_body(text, pos, n, false)
+                                if after_impl < 0 { clean = false } else { pos = after_impl }
+                            }
+                        }
+                    } else {
+                        clean = false
+                    }
+                }
+            }
+        }
+    }
+    give back clean
+}
+
+task cli_std_export_init(target: word) -> void {
+    pilot plen = array_len(cli_std_plan_names)
+    if cli_std_exp_ready and cli_std_exp_dir == cli_std_active_dir and cli_std_exp_target == target and cli_std_exp_plan_count == plen {
+        give back
+    }
+    cli_std_export_reset()
+    cli_std_exp_heads = array_new()
+    cli_std_exp_names = array_new()
+    cli_std_exp_mods = array_new()
+    cli_std_exp_nexts = array_new()
+    cli_std_exp_texts = array_new()
+    cli_std_exp_always = array_new()
+    repeat 512 times {
+        array_push(cli_std_exp_heads, "-1")
     }
     pilot mut i = 0
-    repeat until i >= array_len(cli_std_plan_names) {
+    repeat until i >= plen {
+        pilot mode: word = array_get(cli_std_plan_modes, i)
+        pilot path: word = array_get(cli_std_plan_paths, i)
+        array_push(cli_std_exp_texts, "")
+        array_push(cli_std_exp_always, "0")
+        pilot auto_mode = mode == "always" or (mode == "llvm" and target == "llvm")
+        if auto_mode and fs::exists(path) {
+            pilot text = fs::read(path)
+            array_set(cli_std_exp_texts, i, text)
+            if not cli_std_index_module_decls(text, i) {
+                array_set(cli_std_exp_always, i, "1")
+            }
+        }
+        i += 1
+    }
+    cli_std_exp_ready = true
+    cli_std_exp_dir = cli_std_active_dir
+    cli_std_exp_target = target
+    cli_std_exp_plan_count = plen
+}
+
+task cli_std_export_mark(text: word, start: int, span_len: int, hash_bucket: int, needed: int) -> bool {
+    pilot mut cur = word_to_int(array_get(cli_std_exp_heads, hash_bucket))
+    pilot mut added = false
+    repeat until cur < 0 {
+        pilot ename: word = array_get(cli_std_exp_names, cur)
+        if cli_std_span_eq(text, start, span_len, ename) {
+            pilot midx = word_to_int(array_get(cli_std_exp_mods, cur))
+            if array_get(needed, midx) == "0" {
+                array_set(needed, midx, "1")
+                added = true
+            }
+        }
+        cur = word_to_int(array_get(cli_std_exp_nexts, cur))
+    }
+    give back added
+}
+
+-- Returns true if an `oni::summon(...)` call starting after the `oni` token
+-- passes a non-literal / interpolated / compound task name, requiring full stdlib.
+task cli_std_oni_summon_is_dynamic(text: word, after_oni: int, n: int) -> bool {
+    pilot mut p = cli_std_skip_ws_comments(text, after_oni, n)
+    if p + 1 >= n or text.byte_at(p) != 58 or text.byte_at(p + 1) != 58 { give back false }
+    p = cli_std_skip_ws_comments(text, p + 2, n)
+    pilot s_end = cli_std_read_ident_end(text, p, n)
+    if s_end - p != 6 or not cli_std_span_eq(text, p, 6, "summon") { give back false }
+    p = cli_std_skip_ws_comments(text, s_end, n)
+    if p >= n or text.byte_at(p) != 40 { give back false }
+    p = cli_std_skip_ws_comments(text, p + 1, n)
+    if p >= n or text.byte_at(p) != 34 { give back true }
+    -- Inspect the first argument string literal: any unescaped '{' means string
+    -- interpolation, and anything other than ',' or ')' after closing '"' means
+    -- a computed expression such as `"std_" + suffix`.
+    p += 1
+    pilot mut closed = false
+    repeat until p >= n {
+        pilot sb: int = text.byte_at(p)
+        if sb == 92 {
+            p += 2
+        } else if sb == 123 {
+            give back true
+        } else if sb == 34 {
+            p += 1
+            closed = true
+            break
+        } else {
+            p += 1
+        }
+    }
+    if not closed { give back true }
+    p = cli_std_skip_ws_comments(text, p, n)
+    if p >= n { give back true }
+    pilot after_b: int = text.byte_at(p)
+    give back after_b != 44 and after_b != 41
+}
+
+-- Scan `text` for references to indexed bundled stdlib exports.
+-- Returns: 0 = no new modules, 1 = admitted at least one module, 2 = safety
+-- fallback required (extern, ffi::, or dynamic oni::summon in user/package code).
+task cli_std_scan_refs(text: word, needed: int, check_safety: bool) -> int {
+    pilot n = text.length()
+    pilot mut pos = 0
+    pilot mut in_str = false
+    pilot mut added = false
+    repeat until pos >= n {
+        pilot b: int = text.byte_at(pos)
+        if not in_str {
+            if b == 45 and pos + 1 < n and text.byte_at(pos + 1) == 45 {
+                pos += 2
+                repeat until pos >= n or text.byte_at(pos) == 10 {
+                    pos += 1
+                }
+            } else if b == 34 {
+                in_str = true
+                pos += 1
+            } else if cli_std_ident_start(b) {
+                pilot id_start = pos
+                pilot mut h = b % 512
+                pos += 1
+                repeat until pos >= n {
+                    pilot cb: int = text.byte_at(pos)
+                    if cli_std_ident_cont(cb) {
+                        h = (h * 33 + cb) % 512
+                        pos += 1
+                    } else {
+                        break
+                    }
+                }
+                pilot id_len = pos - id_start
+                if array_get(cli_std_exp_heads, h) != "-1" {
+                    if cli_std_export_mark(text, id_start, id_len, h, needed) {
+                        added = true
+                    }
+                }
+                if check_safety {
+                    if id_len == 6 and b == 101 and cli_std_span_eq(text, id_start, 6, "extern") {
+                        give back 2
+                    }
+                    if id_len == 3 and b == 102 and text.byte_at(id_start + 1) == 102 and text.byte_at(id_start + 2) == 105 {
+                        pilot after_ffi = cli_std_skip_ws_comments(text, pos, n)
+                        if after_ffi + 1 < n and text.byte_at(after_ffi) == 58 and text.byte_at(after_ffi + 1) == 58 {
+                            give back 2
+                        }
+                    }
+                    if id_len == 3 and b == 111 and text.byte_at(id_start + 1) == 110 and text.byte_at(id_start + 2) == 105 {
+                        if cli_std_oni_summon_is_dynamic(text, pos, n) {
+                            give back 2
+                        }
+                    }
+                }
+            } else {
+                pos += 1
+            }
+        } else {
+            if b == 92 {
+                pos += 2
+            } else if b == 34 {
+                in_str = false
+                pos += 1
+            } else if cli_std_ident_start(b) {
+                -- Scan identifiers inside string literals too so `oni::summon("std_factorial", 5)`
+                -- and string interpolations `"{std_abs(x)}"` admit their stdlib modules.
+                pilot id_start = pos
+                pilot mut h = b % 512
+                pos += 1
+                repeat until pos >= n {
+                    pilot cb: int = text.byte_at(pos)
+                    if cli_std_ident_cont(cb) {
+                        h = (h * 33 + cb) % 512
+                        pos += 1
+                    } else {
+                        break
+                    }
+                }
+                pilot id_len = pos - id_start
+                if array_get(cli_std_exp_heads, h) != "-1" {
+                    if cli_std_export_mark(text, id_start, id_len, h, needed) {
+                        added = true
+                    }
+                }
+                if check_safety {
+                    if id_len == 3 and b == 102 and text.byte_at(id_start + 1) == 102 and text.byte_at(id_start + 2) == 105 {
+                        if pos + 1 < n and text.byte_at(pos) == 58 and text.byte_at(pos + 1) == 58 {
+                            give back 2
+                        }
+                    }
+                    if id_len == 3 and b == 111 and text.byte_at(id_start + 1) == 110 and text.byte_at(id_start + 2) == 105 {
+                        if cli_std_oni_summon_is_dynamic(text, pos, n) {
+                            give back 2
+                        }
+                    }
+                }
+            } else {
+                pos += 1
+            }
+        }
+    }
+    if added { give back 1 }
+    give back 0
+}
+
+task cli_load_std_full(source: word, sel_padded: word, target: word, builder: int, use_cache: bool) -> void {
+    pilot mut i = 0
+    pilot plen = array_len(cli_std_plan_names)
+    repeat until i >= plen {
         pilot name: word = array_get(cli_std_plan_names, i)
         pilot mode: word = array_get(cli_std_plan_modes, i)
         pilot path: word = array_get(cli_std_plan_paths, i)
         pilot mut wanted = mode == "always"
         if mode == "llvm" { wanted = target == "llvm" }
-        -- `use std::ui` also matches `use std::ui::{...}`, as before.
-        if mode == "use" { wanted = source.contains("use std::" + name) }
-        if wanted and fs::exists(path) {
-            if name == "runtime" { trusted_internal_runtime_source_file = path }
-            if name == "tls" { cli_link_tls = true }
-            if sl_sources != 0 {
-                if name == "algorithm" { sl_algorithm_source = path }
-                -- Optional, explicitly requested and runtime modules keep
-                -- all definitions. Only the reviewed automatic modules are
-                -- eligible for selective lowering.
-                pilot reviewed = name == "math" or name == "string" or name == "convert" or name == "algorithm" or name == "json" or name == "version" or name == "http"
-                if reviewed and mode != "use" and not source.contains("use std::" + name + "\n") {
-                    array_push(sl_sources, path)
-                }
+        if mode == "use" {
+            if pb_active { wanted = sel_padded.contains("\nuse std::" + name + "\n") }
+            else { wanted = source.contains("use std::" + name) }
+        }
+        if wanted {
+            pilot mut contents = ""
+            pilot mut has_contents = false
+            if use_cache and cli_std_exp_ready and i < array_len(cli_std_exp_texts) {
+                contents = array_get(cli_std_exp_texts, i)
+                if contents != "" { has_contents = true }
             }
-            cli_append_mapped_source(builder, path, fs::read(path))
+            if not has_contents and fs::exists(path) {
+                contents = fs::read(path)
+                has_contents = true
+            }
+            if has_contents {
+                if name == "runtime" { trusted_internal_runtime_source_file = path }
+                if name == "tls" { cli_link_tls = true }
+                cli_append_mapped_source(builder, path, contents)
+            }
         }
         i += 1
     }
+}
+
+task cli_load_std(source: word, target: word, builder: int) -> void {
+    -- Append libraries in manifest order. Updated bundles replace only
+    -- unpinned modules (see std_store.fk). Bundled stock payloads automatically
+    -- strip unreferenced auto-loaded modules before lexing and enable per-task
+    -- selective lowering for admitted modules; pass --full-stdlib or set
+    -- FREAK_STD_LOAD_ALL=1 to load and emit every bundled stdlib module.
+    pilot std_dir: word = cli_find_std_dir()
+    sl_reset()
+    cli_link_tls = false
+    trusted_internal_runtime_source_file = ""
+    if std_dir == "" { give back }
+    if not cli_std_plan() { give back }
+    pilot sel_padded = "\n" + source + "\n"
+    -- Only the runtime installed with this executable (or this checkout) uses
+    -- automatic stripping. Custom FREAK_HOME payloads, updated external std
+    -- bundles, native link inputs, and FFI/extern programs retain full stdlib.
+    pilot payload_owned = cli_executable_payload_home() != "" or cli_executable_repo_root() != "" or cli_executable_uses_winget_alias()
+    pilot mut auto_strip = not cli_requested_full_std and process::env("FREAK_STD_LOAD_ALL") != "1" and process::env("FREAK_HOME") == "" and payload_owned and cli_std_active_dir == std_dir and cli_requested_link_libs == "" and cli_requested_lib_dirs == ""
+    if sel_padded.contains("\nuse std::ffi\n") { auto_strip = false }
+    if not pb_active or pb_sources == 0 or pb_order == 0 { auto_strip = false }
+    if not auto_strip {
+        cli_load_std_full(source, sel_padded, target, builder, false)
+        give back
+    }
+
+    cli_std_export_init(target)
+    pilot plen = array_len(cli_std_plan_names)
+    pilot needed = array_new()
+    pilot scanned = array_new()
+    pilot use_texts = array_new()
+    pilot mut i = 0
+    repeat until i >= plen {
+        pilot name: word = array_get(cli_std_plan_names, i)
+        pilot mode: word = array_get(cli_std_plan_modes, i)
+        pilot mut mark = "0"
+        if mode != "use" and array_get(cli_std_exp_always, i) == "1" { mark = "1" }
+        if sel_padded.contains("\nuse std::" + name + "\n") { mark = "1" }
+        array_push(needed, mark)
+        array_push(scanned, "0")
+        array_push(use_texts, "")
+        i += 1
+    }
+
+    pilot mut force_all = false
+    pilot mut ui = 0
+    pilot ulen = array_len(pb_order)
+    repeat until ui >= ulen or force_all {
+        pilot unit = word_to_int(array_get(pb_order, ui))
+        pilot usrc: word = array_get(pb_sources, unit)
+        if cli_std_scan_refs(usrc, needed, true) == 2 {
+            force_all = true
+        }
+        ui += 1
+    }
+    if force_all {
+        array_release(needed)
+        array_release(scanned)
+        array_release(use_texts)
+        cli_load_std_full(source, sel_padded, target, builder, true)
+        give back
+    }
+
+    -- Fixed-point scan of admitted `use`-mode and auto-loaded modules so
+    -- transitive dependencies (e.g., std::zip -> std::json) are admitted too.
+    pilot mut changed = true
+    repeat until not changed {
+        changed = false
+        pilot mut mi = 0
+        repeat until mi >= plen {
+            if array_get(needed, mi) == "1" and array_get(scanned, mi) == "0" {
+                array_set(scanned, mi, "1")
+                pilot mmode: word = array_get(cli_std_plan_modes, mi)
+                pilot mpath: word = array_get(cli_std_plan_paths, mi)
+                pilot mut mtext = ""
+                if mmode == "use" {
+                    if fs::exists(mpath) {
+                        mtext = fs::read(mpath)
+                        array_set(use_texts, mi, mtext)
+                    }
+                } else if mmode == "always" or (mmode == "llvm" and target == "llvm") {
+                    mtext = array_get(cli_std_exp_texts, mi)
+                }
+                if mtext != "" {
+                    if cli_std_scan_refs(mtext, needed, false) == 1 {
+                        changed = true
+                    }
+                }
+            }
+            mi += 1
+        }
+    }
+
+    -- Enable Tier 2 per-task selective lowering on admitted implicit auto-loaded
+    -- modules so uncalled functions inside an admitted module are also stripped.
+    sl_sources = array_new()
+    i = 0
+    repeat until i >= plen {
+        if array_get(needed, i) == "1" {
+            pilot name: word = array_get(cli_std_plan_names, i)
+            pilot mode: word = array_get(cli_std_plan_modes, i)
+            pilot path: word = array_get(cli_std_plan_paths, i)
+            pilot mut eligible = mode == "use" or mode == "always"
+            if mode == "llvm" { eligible = target == "llvm" }
+            if eligible {
+                pilot mut contents = ""
+                if mode == "use" {
+                    contents = array_get(use_texts, i)
+                } else {
+                    contents = array_get(cli_std_exp_texts, i)
+                }
+                if contents == "" and fs::exists(path) {
+                    contents = fs::read(path)
+                }
+                if contents != "" {
+                    if name == "runtime" { trusted_internal_runtime_source_file = path }
+                    if name == "tls" { cli_link_tls = true }
+                    if name == "algorithm" { sl_algorithm_source = path }
+                    pilot reviewed = name == "math" or name == "string" or name == "convert" or name == "algorithm" or name == "json" or name == "version" or name == "http"
+                    if reviewed and mode != "use" and not sel_padded.contains("\nuse std::" + name + "\n") {
+                        array_push(sl_sources, path)
+                    }
+                    cli_append_mapped_source(builder, path, contents)
+                }
+            }
+        }
+        i += 1
+    }
+    array_release(needed)
+    array_release(scanned)
+    array_release(use_texts)
 }
 
 task cli_build_profile(src_file: word, target: word, profile: word, opt: word, lto: word, runtime_policy: word, runtime_stats: word, cross: word) -> word {
