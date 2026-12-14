@@ -766,7 +766,8 @@ Rules:
     including a strict entry and its user modules and packages, are still
     refused a root mutable `pilot`. A std module's root initializers and
     statements run once, in the program's module initialization before
-    `main` (entry first, then modules in load order), and the std tasks
+    `main` (entry first, then modules in load order; a `script` entry is
+    the exception below), and the std tasks
     that use the state still initialize it lazily on first call. A strict
     file that reads a std word global receives its own copy.
   - V4 script entries (maintainer decision, 2026-12-13): a build in
@@ -775,7 +776,7 @@ Rules:
     bindings and root statements in that one file are the program and run
     in source order, with or without a `task main` (Freak Academy lessons
     have the shape). Imported modules, std included, finish initializing
-    before the first root statement runs. Nothing else changes: modules the entry imports keep
+    before the entry's first root binding or statement runs. Nothing else changes: modules the entry imports keep
     the rules above, there is no std prelude (`use std::...` as in a strict
     file), and words keep V4 semantics. Bootstrap root mode is the separate,
     wider compatibility mode for the compiler's own crates.
