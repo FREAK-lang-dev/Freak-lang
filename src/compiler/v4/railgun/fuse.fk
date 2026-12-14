@@ -1196,28 +1196,65 @@ task fu_got(out: ByteBuffer) -> void {
 
 -- ---- the program ----
 
--- Marks the written program executable (rwxr-xr-x).
-task fu_chmod(path: word) -> bool {
+-- The output path split at its last '/': word.slice takes scalar
+-- offsets, so the cut is counted in scalars (bytes that start one, i.e.
+-- not 0x80..0xBF continuation bytes), never in bytes.
+pilot fu_out_dir = "."
+pilot fu_out_name = ""
+
+task fu_split_path(path: word) -> void {
     pilot n = path.bytes()
+    pilot scalars = 0
     pilot cut = 0 - 1
     pilot i = 0
     repeat until i >= n {
-        if path.byte_at(i) == 47 { cut = i }
+        pilot byte = path.byte_at(i)
+        if byte == 47 { cut = scalars }
+        if byte < 128 or byte >= 192 { scalars += 1 }
         i += 1
     }
-    pilot dir = "."
-    pilot name = path
-    if cut == 0 { dir = "/" }
-    if cut > 0 { dir = path.slice(0, cut) }
-    if cut >= 0 { name = path.slice(cut + 1, n) }
-    pilot ticket = fs::open_dir_ticket(dir)
+    fu_out_dir = "."
+    fu_out_name = path
+    if cut == 0 { fu_out_dir = "/" }
+    if cut > 0 { fu_out_dir = path.slice(0, cut) }
+    if cut >= 0 { fu_out_name = path.slice(cut + 1, scalars) }
+}
+
+-- The runtime marks a file executable only inside a directory nobody else
+-- can write (fs::set_mode_relative_checked's safe-parent rule), so a
+-- group- or world-writable output directory (/tmp, umask 002) is refused
+-- before anything is written, instead of leaving a program without its mode.
+task fu_exec_dir_ok(path: word) -> bool {
+    fu_split_path(path)
+    pilot stat = fs::stat_checked(fu_out_dir)
+    pilot ok = fs::result_ok(stat)
+    if not ok {
+        rg_fail("FUSE: cannot use output directory " + fu_out_dir + ": " + fs::result_error(stat))
+    } else if fs::result_mode(stat) & 18 != 0 {
+        ok = false
+        rg_fail("FUSE: output directory " + fu_out_dir + " is group- or world-writable; FUSE marks programs executable only in a directory only you can write (write it elsewhere and move it)")
+    }
+    fs::result_release(stat)
+    give back ok
+}
+
+-- Marks the written program executable (rwxr-xr-x); a failure here is
+-- reported as such: the program itself was written.
+task fu_chmod(path: word) -> bool {
+    fu_split_path(path)
+    pilot ticket = fs::open_dir_ticket(fu_out_dir)
     pilot ok = fs::result_ok(ticket)
+    pilot reason = ""
     if ok {
-        pilot set = fs::set_mode_relative_checked(ticket, name, 493)
+        pilot set = fs::set_mode_relative_checked(ticket, fu_out_name, 493)
         ok = fs::result_ok(set)
+        if not ok { reason = fs::result_error(set) }
         fs::result_release(set)
+    } else {
+        reason = fs::result_error(ticket)
     }
     fs::result_release(ticket)
+    if not ok { rg_fail("FUSE: wrote " + path + " but could not mark it executable: " + reason) }
     give back ok
 }
 
@@ -1262,13 +1299,16 @@ task fu_write(inp: ByteBuffer, path: word) -> bool {
     fu_emit_kind(inp, out, 2)
     fu_pad_to(out, fu_plt_off)
     fu_copy(body, out, fu_plt_off, body.length() - fu_plt_off)
+    if not rg_failed and (inp.status() != 0 or strtab.status() != 0 or body.status() != 0 or out.status() != 0) {
+        rg_fail("FUSE: a link buffer failed (input read or output write); nothing was written")
+    }
     pilot ok = false
-    if not rg_failed {
+    if not rg_failed and fu_exec_dir_ok(path) {
         pilot written = fs::write_bytes_checked(path, out)
         ok = fs::result_ok(written)
+        if not ok { rg_fail("FUSE: cannot write " + path + ": " + fs::result_error(written)) }
         fs::result_release(written)
         if ok { ok = fu_chmod(path) }
-        if not ok { rg_fail("FUSE: cannot write " + path) }
     }
     strtab.release()
     body.release()
