@@ -861,7 +861,7 @@ const ROADMAP = [
         label: "BREECH Lowering & APFSDS Passes",
         tasks: [
           { id: "s3-addr", done: false, title: "x86-64 addressing mode folding & LEA arithmetic fusion", detail: "Fold [base + index*scale + disp], power-of-2 shifts, magic-multiplier constant division, and cmov/setcc." },
-          { id: "s3-mem2reg", done: false, title: "mem2reg stack-slot SSA promotion + GVN / CSE", detail: "Promote addressable stack locals to virtual registers and eliminate redundant computations." },
+          { id: "s3-mem2reg", done: true, title: "mem2reg stack-slot SSA promotion + GVN / CSE", detail: "Promote addressable stack locals to virtual registers and eliminate redundant computations." },
           { id: "s3-licm", done: false, title: "Loop-Invariant Code Motion (LICM), inlining & TCO", detail: "Hoist invariant loop expressions, cost-model inline small hot functions, optimize tail calls." },
           { id: "s3-avx2", done: false, title: "AVX2 loop vectorization for contiguous numeric kernels", detail: "Auto-vectorize hot reduction and elementwise loops." }
         ]

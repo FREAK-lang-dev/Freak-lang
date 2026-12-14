@@ -79,6 +79,9 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   zero). V4's checked runtime division (`freak_v4_int_div/mod`,
   `freak_v4_uint_div/mod`) by a constant other than 0 and -1 becomes a
   plain sdiv/srem (udiv/urem), and SLAMFIRE divides by 2^k with a shift.
+  After folding, GVN numbers pure instructions along the dominator tree:
+  a repeat (commuted operands too) in a dominated block shares the first
+  result.
 - `fuse.fk` is FUSE, RAILGUN's own linker (bible doc 07), ELF64 first:
   `railgun --fuse -o prog a.o b.o ...` reads MUZZLE's object and the V4
   runtime objects and writes a dynamically linked Linux executable with no
@@ -201,4 +204,4 @@ every SSA value has a frame slot), single threaded. Work follows
 direct input (instead of LLVM text), MUZZLE (x86-64 encoding into ELF64 is
 in, and COFF with Win64 unwind data), RECOIL's Win64 ABI, CONDENSER and MAGNETO
 (slice 2), then the APFSDS (`--release`) tier (slice 3, in progress:
-mem2reg, constant division and overflow checks on the flags are in). `AGENTS.md` has the rules for working here.
+mem2reg, GVN, constant division and overflow checks on the flags are in). `AGENTS.md` has the rules for working here.
