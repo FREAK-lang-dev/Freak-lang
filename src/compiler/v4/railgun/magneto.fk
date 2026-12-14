@@ -54,15 +54,27 @@ pilot mg_pool: [int; 5] = [3, 12, 13, 14, 15]
 pilot mg_pool_n = 5
 -- XMM registers for floating-point values, as home ids 16 + n: xmm8-
 -- xmm15 (SLAMFIRE's temporaries are xmm0/xmm1, and call arguments travel
--- in xmm0-xmm7). They are caller-saved, so a value live across a call
--- keeps its frame slot.
+-- in xmm0-xmm7). They are caller-saved: a value live across calls takes
+-- one only when its uses outweigh a store before and a reload after each
+-- of those calls (the split points SLAMFIRE emits from mg_save).
 pilot mg_xpool: [int; 8] = [24, 25, 26, 27, 28, 29, 30, 31]
 pilot mg_xpool_n = 8
 -- The pool the running scan hands out (one of the two above).
 pilot mg_spool: [int; 8] = [0; 8]
 pilot mg_spool_n = 0
--- Positions of the calls, in layout order.
+-- The calls: positions in layout order, their instructions, and (per
+-- instruction) the weight of a call's block.
 pilot mg_calls = 0
+pilot mg_call_i = 0
+pilot mg_iw = 0
+-- Per call instruction, the run [mg_save_at, + mg_save_n) of mg_save:
+-- the XMM-homed values live across it, which SLAMFIRE stores to their
+-- frame slots before the call and reloads after it.
+pilot mg_save_at = 0
+pilot mg_save_n = 0
+pilot mg_save = 0
+-- A float live across more calls than this keeps its frame slot.
+pilot MG_CROSS_LIMIT = 64
 -- Live-in bitsets of one function may use this many heap cells.
 pilot MG_BITSET_BUDGET = 262144
 pilot mg_big = 4611686018427387904
@@ -262,24 +274,41 @@ task mg_scan_pool(order: int, xmm: bool) -> void {
     mg_scan(order)
 }
 
--- Is v live across a call (live at the call's operands and after its
--- result)? The call clobbers every XMM register.
-task mg_crosses(v: int) -> bool {
+-- The first call at or after position s (the call count if none).
+task mg_first_call(s: int) -> int {
+    pilot lo = 0
+    pilot hi = rg_ilen(mg_calls)
+    repeat until lo >= hi {
+        pilot mid = (lo + hi) / 2
+        if rg_iget(mg_calls, mid) < s { lo = mid + 1 } else { hi = mid }
+    }
+    give back lo
+}
+
+-- Walk the calls v is live across (live at the call's operands and
+-- after its result; the call clobbers every XMM register). mode 0: the
+-- cost of keeping v in an XMM register through them, a store and a
+-- reload at each call's weight, or -1 past MG_CROSS_LIMIT calls; mode 1:
+-- count them per call in vec; mode 2: file v in mg_save at vec's cursor.
+task mg_cross_walk(v: int, mode: int, vec: int) -> int {
     pilot n = rg_ilen(mg_calls)
-    if n == 0 { give back false }
+    pilot cost = 0
+    pilot count = 0
     pilot r = rg_iget(mg_head, v)
     repeat until r < 0 {
-        pilot s = rg_iget(mg_r_start, r)
-        pilot lo = 0
-        pilot hi = n
-        repeat until lo >= hi {
-            pilot mid = (lo + hi) / 2
-            if rg_iget(mg_calls, mid) < s { lo = mid + 1 } else { hi = mid }
+        pilot k = mg_first_call(rg_iget(mg_r_start, r))
+        pilot e = rg_iget(mg_r_end, r)
+        repeat until k >= n or rg_iget(mg_calls, k) + 2 > e {
+            count += 1
+            if mode == 0 and count > MG_CROSS_LIMIT { give back 0 - 1 }
+            cost += 2 * rg_iget(mg_iw, rg_iget(mg_call_i, k))
+            if mode == 2 { rg_iset(mg_save, rg_iget(vec, k), v) }
+            if mode >= 1 { rg_iset(vec, k, rg_iget(vec, k) + 1) }
+            k += 1
         }
-        if lo < n and rg_iget(mg_calls, lo) + 2 <= rg_iget(mg_r_end, r) { give back true }
         r = rg_iget(mg_r_next, r)
     }
-    give back false
+    give back cost
 }
 
 task mg_scan(order: int) -> void {
@@ -414,8 +443,16 @@ task mg_scan(order: int) -> void {
 task mg_allocate() -> void {
     pilot nv = ri_value_count()
     mg_used = 0
-    if mg_home != 0 { rg_irelease(mg_home) }
+    if mg_home != 0 {
+        rg_irelease(mg_home)
+        rg_irelease(mg_save_at)
+        rg_irelease(mg_save_n)
+        rg_irelease(mg_save)
+    }
     mg_home = cd_vec(nv, 0 - 1)
+    mg_save_at = cd_vec(ri_inst_count(), 0)
+    mg_save_n = cd_vec(ri_inst_count(), 0)
+    mg_save = rg_inew()
     -- Layout: SLAMFIRE's block order, reachable blocks only.
     pilot nb = ri_block_count()
     mg_lpos = cd_vec(nb, 0 - 1)
@@ -456,6 +493,8 @@ task mg_allocate() -> void {
     mg_bto = cd_vec(nb, 0)
     mg_ipos = cd_vec(ri_inst_count(), 0)
     mg_calls = rg_inew()
+    mg_call_i = rg_inew()
+    mg_iw = cd_vec(ri_inst_count(), 0)
     pilot pos = 0
     k = 0
     repeat until k >= nl {
@@ -466,7 +505,10 @@ task mg_allocate() -> void {
         repeat until i < 0 {
             rg_iset(mg_ipos, i, pos)
             pilot op = rg_iget(ri_i_op, i)
-            if op == ro_call or op == ro_callind { rg_ipush(mg_calls, pos) }
+            if op == ro_call or op == ro_callind {
+                rg_ipush(mg_calls, pos)
+                rg_ipush(mg_call_i, i)
+            }
             pos += 2
             i = rg_iget(ri_i_next, i)
         }
@@ -477,6 +519,8 @@ task mg_allocate() -> void {
     -- successor edges, then the kernel's fixed point.
     if mg_k_begin(nl, mg_words) != 0 {
         rg_irelease(mg_calls)
+        rg_irelease(mg_call_i)
+        rg_irelease(mg_iw)
         rg_irelease(mg_ipos)
         rg_irelease(mg_bfrom)
         rg_irelease(mg_bto)
@@ -548,6 +592,8 @@ task mg_allocate() -> void {
         pilot i = rg_iget(ri_b_last, b)
         repeat until i < 0 {
             pilot res = rg_iget(ri_i_res, i)
+            pilot op = rg_iget(ri_i_op, i)
+            if op == ro_call or op == ro_callind { rg_iset(mg_iw, i, mg_wt) }
             if res >= 0 { mg_def(res, rg_iget(mg_ipos, i) + 1) }
             mg_uses(i, b, from, 1)
             i = rg_iget(ri_i_prev, i)
@@ -595,7 +641,7 @@ task mg_allocate() -> void {
         v += 1
     }
     -- Two scans: integers and pointers over the GPRs, then the floating-
-    -- point values no call clobbers over the XMM registers.
+    -- point values worth an XMM register over xmm8-xmm15.
     pilot gorder = rg_inew()
     pilot xorder = rg_inew()
     c = 0
@@ -603,13 +649,47 @@ task mg_allocate() -> void {
         v = rg_iget(sorted, c)
         if not ri_is_fp(rg_iget(ri_v_ty, v)) {
             rg_ipush(gorder, v)
-        } else if not mg_crosses(v) {
-            rg_ipush(xorder, v)
+        } else {
+            pilot cost = mg_cross_walk(v, 0, 0)
+            if cost >= 0 and cost < rg_iget(mg_weight, v) { rg_ipush(xorder, v) }
         }
         c += 1
     }
     mg_scan_pool(gorder, false)
     mg_scan_pool(xorder, true)
+    -- The split points: per call, the XMM-homed values live across it.
+    pilot nc = rg_ilen(mg_calls)
+    if nc > 0 {
+        pilot at = cd_vec(nc, 0)
+        c = 0
+        repeat until c >= rg_ilen(xorder) {
+            v = rg_iget(xorder, c)
+            if rg_iget(mg_home, v) >= 16 { mg_cross_walk(v, 1, at) }
+            c += 1
+        }
+        pilot sum = 0
+        q = 0
+        repeat until q >= nc {
+            pilot cnt = rg_iget(at, q)
+            rg_iset(mg_save_at, rg_iget(mg_call_i, q), sum)
+            rg_iset(mg_save_n, rg_iget(mg_call_i, q), cnt)
+            rg_iset(at, q, sum)
+            sum += cnt
+            q += 1
+        }
+        q = 0
+        repeat until q >= sum {
+            rg_ipush(mg_save, 0)
+            q += 1
+        }
+        c = 0
+        repeat until c >= rg_ilen(xorder) {
+            v = rg_iget(xorder, c)
+            if rg_iget(mg_home, v) >= 16 { mg_cross_walk(v, 2, at) }
+            c += 1
+        }
+        rg_irelease(at)
+    }
     v = 0
     repeat until v >= nv {
         pilot r = rg_iget(mg_home, v)
@@ -619,6 +699,8 @@ task mg_allocate() -> void {
     rg_irelease(gorder)
     rg_irelease(xorder)
     rg_irelease(mg_calls)
+    rg_irelease(mg_call_i)
+    rg_irelease(mg_iw)
     rg_irelease(sorted)
     rg_irelease(counts)
     rg_irelease(mg_cursor)
