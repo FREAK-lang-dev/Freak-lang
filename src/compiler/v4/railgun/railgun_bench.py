@@ -6,7 +6,7 @@ its module once, then built by Clang -O0, Clang -O2, RAILGUN plus the system
 assembler, and RAILGUN's rgir routes (SLAMFIRE, CONDENSER, MAGNETO, APFSDS).
 All must print the same thing; the best of N wall times is reported.
 
-Compile: RAILGUN (built by V4 at Clang -O0, by itself, and through APFSDS) on its own module,
+Compile: RAILGUN (built by V4 + Clang -O2, by itself, and through APFSDS) on its own module,
 against Clang -O0 and -O2 on the same module, as assembly text and as an object
 written by MUZZLE (-o). Clang's assembler time on RAILGUN's text is listed apart:
 the text route needs it, the MUZZLE route does not.
@@ -126,6 +126,14 @@ def main() -> int:
             raise RuntimeError(f"{name} printed {out!r}, Clang -O0 printed {expected!r}")
         print(f"  {name:<28} {ms / 1000:6.2f} s")
 
+    # RAILGUN itself built by Clang -O0 (the slice 3 gate compares APFSDS's
+    # build against it); the V4 build above links at -O2
+    own0_obj = WORK / "railgun-O0.o"
+    checked([clang, "-w", "-O0", "-c", "-x", "ir", str(own_module), "-o", str(own0_obj)], "RAILGUN at -O0")
+    clang_o0_built = gate.exe(WORK / "railgun-O0")
+    kernels = gate.kernel_objects(clang, WORK)
+    if inprocess.link(clang, [own0_obj, *kernels, *runtime], clang_o0_built).returncode != 0:
+        raise RuntimeError("RAILGUN built by Clang -O0 did not link")
     lines = own_module.read_text(encoding="utf-8").count("\n")
     print(f"railgun-bench compile: RAILGUN's own module ({lines} lines of LLVM text, best of {args.runs})")
     asm = WORK / "own.s"
@@ -133,6 +141,7 @@ def main() -> int:
         ("RAILGUN (V4-built)", [str(railgun), str(own_module)]),
         ("RAILGUN (self-built)", [str(self_built), str(own_module)]),
         ("RAILGUN -o (V4-built)", [str(railgun), str(own_module), "-o", str(WORK / "own-mz.o")]),
+        ("RAILGUN -o (Clang -O0-built)", [str(clang_o0_built), str(own_module), "-o", str(WORK / "own-mz.o")]),
         ("RAILGUN -o (self-built)", [str(self_built), str(own_module), "-o", str(WORK / "own-mz.o")]),
         ("RAILGUN --import (rgir text)", [str(railgun), "--import", str(own_module)]),
         ("RAILGUN --import -o", [str(railgun), "--import", str(own_module), "-o", str(WORK / "own-sf.o")]),
