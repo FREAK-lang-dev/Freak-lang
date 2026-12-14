@@ -572,7 +572,12 @@ static void service(const char *profile) {
             int64_t lease=H(request_body)(request);size_t length=freak_byte_buffer_require(lease,"lease")->length;
             H(request_release)(request);REQUIRE(freak_byte_buffer_length(lease)==(int64_t)length);freak_byte_buffer_release(lease);
             REQUIRE(view(path).length==p.length&&view(method).length==m.length);drop(method);drop(path);drop(target);drop(query);
-        } else H(request_release)(request);
+        } else {
+            /* Failed tickets expose status/error only, never a body. This
+               covers both parser errors with no body and incomplete bodies. */
+            REQUIRE(!freak_http_require_request(request)->body);
+            H(request_release)(request);
+        }
         requests++;
         REQUIRE(H(live_requests)()==0&&H(live_servers)()==1);
         REQUIRE(!freak_c_owned_word_count&&!freak_llvm_owned_count&&!freak_json_live_documents&&!freak_json_live_nodes);
