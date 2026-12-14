@@ -605,7 +605,7 @@ jobs:
         run: |
           python -B -u - <<'PY'
           import shutil, sys
-          sys.path.insert(0, "src/compiler/v4")
+          sys.path.insert(0, "src/compiler/v4/tools")
           import build_v4
           clang = shutil.which("clang") or "clang"
           build_v4.bootstrap(clang, 0)
