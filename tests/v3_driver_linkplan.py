@@ -667,7 +667,7 @@ def test_windows_mingw_linkplan_and_direct_lld(
             junc_env = dict(env, LOCALAPPDATA=str(junc_cache), FREAK_CLANG=str(junc_dir / "bin" / "clang.exe"))
             out_junc = work / "console_junc.exe"
             rj = run([str(installed), "build", str(src), "--O0", "-o", str(out_junc)], work, junc_env)
-            assert "Linking packaged Windows runtime objects (direct lld)" in rj.stdout, rj.stdout
+            assert_direct_link(rj)
             assert run([str(out_junc)], work, junc_env).stdout.strip() == "DIRECT_LLD_OK"
             print("PASS P1-1 Scoop-style NTFS junction canonicalizes -L inside tc_root", flush=True)
         finally:
