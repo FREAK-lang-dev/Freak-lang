@@ -39,3 +39,7 @@ say squad.length()
 repeat 2 times {
     say "Sortie!"
 }
+
+-- `;` ends a root statement too (bible 1.1), at depth zero only.
+pilot wings = 2; say wings
+say "a; b"; say (wings + 1) * 2

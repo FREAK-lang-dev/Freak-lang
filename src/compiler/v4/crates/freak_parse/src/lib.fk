@@ -2347,8 +2347,9 @@ task v4_parse_tree_is_bootstrap(tree_id: int) -> bool {
     give back v4_parse_tree_mode(tree_id) == v4_parse_mode_bootstrap
 }
 
--- One root statement or root pilot: up to a newline outside any bracket,
--- continuing over `else` after a closing brace so if/else chains stay whole.
+-- One root statement or root pilot: up to a newline or `;` outside any
+-- bracket (bible 1.1: statements end at either), continuing over `else`
+-- after a closing brace so if/else chains stay whole.
 task v4_parse_skip_root_statement(stream_id: int, start_token: int) -> int {
     pilot idx = start_token
     pilot depth = 0
@@ -2363,6 +2364,9 @@ task v4_parse_skip_root_statement(stream_id: int, start_token: int) -> int {
                 give back idx + 1
             }
         }
+        if depth == 0 and v4_lex_token_type(stream_id, idx) == v4_tok_symbol and v4_lex_token_value(stream_id, idx) == ";" {
+            give back idx + 1
+        }
         if not v4_parse_token_is_trivia(stream_id, idx) and v4_lex_token_type(stream_id, idx) != v4_tok_string and v4_lex_token_type(stream_id, idx) != v4_tok_char {
             pilot val = v4_lex_token_value(stream_id, idx)
             if val == "{" or val == "(" or val == "[" {
@@ -2376,10 +2380,15 @@ task v4_parse_skip_root_statement(stream_id: int, start_token: int) -> int {
     give back idx
 }
 
--- Span over a root statement's tokens, without the trailing newline/comment.
+-- Span over a root statement's tokens, without the trailing newline/comment
+-- or the `;` that ended it.
 task v4_parse_root_statement_span(stream_id: int, start_token: int, end_token: int) -> word {
     pilot last = end_token
     repeat until last <= start_token + 1 or not v4_parse_token_is_trivia(stream_id, last - 1) { last -= 1 }
+    if last > start_token + 1 and v4_lex_token_type(stream_id, last - 1) == v4_tok_symbol and v4_lex_token_value(stream_id, last - 1) == ";" {
+        last -= 1
+        repeat until last <= start_token + 1 or not v4_parse_token_is_trivia(stream_id, last - 1) { last -= 1 }
+    }
     give back v4_parse_make_span(stream_id, start_token, last)
 }
 
