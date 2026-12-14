@@ -20111,7 +20111,7 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     ("std_json_nul", "std_json_nul_native.fk", "true\n5\ntrue\n3\n26\n", 0, "bootstrap"),
     # Script entry mode (--script-root): a lesson-shaped script with no main
     # (bible 1.1), alone and next to an imported strict module.
-    ("script_entry", "script_entry_native.fk", "Valkyrie Takeru\n10\nbig\n4\nSortie!\nSortie!\n2\na; b\n6\n", 0, "script"),
+    ("script_entry", "script_entry_native.fk", "Valkyrie Takeru\n10\nbig\n4\nSortie!\nSortie!\n2\na; b\n6\n4\n", 0, "script"),
     ("script_entry_modules", "script_entry_modules/main.fk", "Meiya leads 3\n3\n", 0, "script"),
     # Imported (std) module state is initialized before the entry's root
     # statements run, and no initializer resets it afterwards.

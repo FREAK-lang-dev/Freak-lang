@@ -1957,6 +1957,13 @@ task v4_parse_parse_top_item(tree_id: int, stream_id: int, token_id: int, root_i
     pilot node_kind = v4_parse_kind_for_keyword(keyword)
     pilot end_token = v4_parse_skip_item(stream_id, token_id)
     pilot item_span = v4_parse_make_span(stream_id, token_id, end_token)
+    -- A constant has no body: it ends like a root statement, at a newline or
+    -- a `;` outside brackets (`fixed pilot X: int = 1; say X` is two
+    -- statements), and its span drops that `;`.
+    if keyword == "fixed pilot" or keyword == "grounded pilot" {
+        end_token = v4_parse_skip_root_statement(stream_id, token_id)
+        item_span = v4_parse_root_statement_span(stream_id, token_id, end_token)
+    }
     pilot name_value = ""
 
     if (keyword == "fixed pilot" or keyword == "grounded pilot") {
