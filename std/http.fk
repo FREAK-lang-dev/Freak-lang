@@ -337,11 +337,20 @@ task http_payload_lossy(payload: ByteBuffer) -> word {
             extra = 0
             code = 65533
         }
-        repeat extra times {
+        -- A byte that is not a continuation ends the cut sequence (U+FFFD)
+        -- and starts the next one, so it is read again.
+        pilot mut more = extra
+        repeat until more <= 0 {
             pilot c = payload.read_byte()
-            left -= 1
-            if c < 128 or c >= 192 { code = 0 - 1 }
-            if code >= 0 { code = code * 64 + (c - 128) }
+            if c < 128 or c >= 192 {
+                payload.seek(payload.length() - left)
+                code = 65533
+                more = 0
+            } else {
+                left -= 1
+                more -= 1
+                code = code * 64 + (c - 128)
+            }
         }
         if code < least or code > 1114111 or (code >= 55296 and code <= 57343) { code = 65533 }
         if code == 0 {
