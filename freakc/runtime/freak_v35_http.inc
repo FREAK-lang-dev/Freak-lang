@@ -204,7 +204,13 @@ static freak_http_server *freak_http_find_server(int64_t ticket) {
 }
 static bool freak_http_stopping(const freak_http_server *server) { return atomic_load_explicit(&((freak_http_server *)server)->stopping,memory_order_acquire); }
 static void freak_http_error(freak_http_request *request,int status,const char *message) {
-    if(!request->status) { request->status=status; snprintf(request->error,sizeof(request->error),"%s",message); }
+    if(!request->status) {
+        request->status=status; snprintf(request->error,sizeof(request->error),"%s",message);
+        /* Failed requests expose status and error, not a parsed body. Drop
+           partial input before queueing the rejection: the poller may admit
+           the next request before the application collects this ticket. */
+        if(request->body) { freak_byte_buffer_release(request->body); request->body=0; }
+    }
 }
 static void freak_http_text_append(freak_http_text *text,const void *bytes,size_t length,size_t limit) {
     if(length>limit-text->length) freak_http_fail("internal bounded text admission failed");
@@ -295,7 +301,7 @@ static int64_t freak_http_ticket_for(freak_http_request *request) {
     }
     freak_http_ticket *entry=&freak_http_requests[slot]; entry->generation++; entry->request=request;
     request->slot=(uint32_t)(slot+1); freak_http_request_live++;
-    if(!request->body) request->body=freak_byte_buffer_new();
+    if(!request->status && !request->body) request->body=freak_byte_buffer_new();
     return (int64_t)(FREAK_HTTP_REQUEST_DOMAIN|((uint64_t)entry->generation<<32)|(slot+1));
 }
 
