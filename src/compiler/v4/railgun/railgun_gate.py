@@ -95,7 +95,7 @@ import v35_seed  # noqa: E402
 # LLVM-text importer (railgun --import), CONDENSER (hashing and passes) and
 # MAGNETO (register allocation, Windmill).
 RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name
-                        for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk", "condenser.fk", "magneto.fk"))
+                        for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk", "condenser.fk", "magneto.fk", "fuse.fk"))
 # RAILGUN's assembly kernels (AGENTS.md: AVX2 on proven hot paths only),
 # linked into every RAILGUN the gate builds. MAGNETO's block liveness is
 # the first; its C stress test compares it with a plain solver.
@@ -280,6 +280,7 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
         if linked.returncode != 0:
             raise RuntimeError(f"RAILGUN's MUZZLE object did not link:\n{linked.stderr[-2000:]}")
         same_loaded(self_built, muzzle_built, "RAILGUN's own module")
+        fuse_self(railgun, self_built, [muzzled, *runtime], module, first.stdout, work)
     again = work / "railgun-muzzle-self.o"
     muzzle_object(self_built, module, again, "RAILGUN's own module (self-built RAILGUN)")
     if again.read_bytes() != muzzled.read_bytes():
@@ -338,6 +339,30 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
           "compiled by SLAMFIRE writes the same assembly, rgir, object and function hashes "
           f"({functions} functions) as the V4-built RAILGUN")
     return self_built
+
+
+def fuse_link(railgun: Path, objects: list[Path], output: Path, what: str) -> None:
+    """FUSE, RAILGUN's own linker: the objects become a Linux executable
+    with no system linker involved."""
+    linked = run([str(railgun), "--fuse", "-o", str(output), *map(str, objects)], f"FUSE {what}")
+    if linked.returncode != 0 or not output.exists():
+        raise RuntimeError(f"{what}: FUSE did not link: {(linked.stdout + linked.stderr).strip()[-1000:]}")
+
+
+def fuse_self(railgun: Path, self_built: Path, objects: list[Path], module: Path, assembly: str, work: Path) -> None:
+    """RAILGUN linked by FUSE writes the same assembly for its own module,
+    and the self-built RAILGUN's FUSE writes the same executable."""
+    fused = work / "railgun-fused"
+    fuse_link(railgun, objects, fused, "RAILGUN's own objects")
+    shot = run([str(fused), str(module)], "RAILGUN (linked by FUSE) on itself")
+    if shot.returncode != 0 or shot.stdout != assembly:
+        raise RuntimeError("RAILGUN linked by FUSE writes different assembly for its own module")
+    again = work / "railgun-fused-self"
+    fuse_link(self_built, objects, again, "RAILGUN's own objects (self-built RAILGUN)")
+    if again.read_bytes() != fused.read_bytes():
+        raise RuntimeError("the self-built RAILGUN's FUSE writes a different executable")
+    print(f"railgun-gate FUSE: RAILGUN linked by FUSE ({fused.stat().st_size} bytes) writes the same assembly; "
+          "the self-built RAILGUN links the same bytes")
 
 
 def rgir_object(railgun: Path, module: Path, work: Path, stem: str, what: str) -> tuple[Path, str]:
@@ -862,6 +887,10 @@ def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], sour
     llvm_run, railgun_run = inprocess.outcome(llvm_exe), inprocess.outcome(railgun_exe)
     routes: list[tuple[str, tuple]] = []
     if not ON_WIN64:
+        # FUSE: the MUZZLE object and the runtime, linked by RAILGUN itself.
+        fused = work / "fused"
+        fuse_link(railgun, [muzzled, *extra, *runtime], fused, source.name)
+        routes.append(("FUSE route", inprocess.outcome(fused)))
         rgir_obj, _ = rgir_object(railgun, module_path, work, "rgir", source.name)
         condensed_obj = condensed_object(railgun, work / "rgir.rgir", work / "condensed.o", source.name)
         magneto_obj = condensed_object(railgun, work / "rgir.rgir", work / "magneto.o", source.name, CONDENSE_MAGNETO)
