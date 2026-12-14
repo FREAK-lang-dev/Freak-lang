@@ -183,7 +183,11 @@ address-of rvalues.
   call result observed in place releases the rest of that temporary (the
   per-rvalue rest cell, read through
   `v4_mir_runtime_projection_releases_rest`). Codegen only picks the glue by
-  type and runs it at the call's result slot.
+  type and runs it at the call's result slot. Aggregate globals holding
+  owned storage carry a plan flag as well
+  (`v4_mir_runtime_store_releases_global_leaves`,
+  `v4_mir_runtime_global_releases_leaves`); main's exit lines are placed
+  while the plan is sealed.
 - HIR, Resolve, the lexer or the parser (guarded, see Crate Boundary Rules in ARCHITECTURE.md).
 - A callee, method, operator or generic substitution by name (A3 seals these
   in MIR; codegen's remaining TY name lookups are an exact, shrinking
