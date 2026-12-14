@@ -1,0 +1,56 @@
+; APFSDS's GVN: repeats of an expression in blocks its first copy
+; dominates (commuted operands included) share it; a repeat in a block
+; the first copy does not dominate (the xor in join) stays.
+; expect-stdout: 20 73
+module "gvn"
+
+global @fmt: align 1, const = c"%ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @f(i64 %a, i64 %b, i64 %c) -> i64 {
+
+entry(%a: i64, %b: i64, %c: i64):
+  %x1 = add %a, %b
+  %y1 = mul %a, %c
+  %f1 = ovf.sadd %a, %b
+  %lt = icmp.slt %a, %b
+  cond_br %lt, left, right
+
+left:
+  %x2 = add %b, %a
+  %y2 = mul %c, %a
+  %t = sub %x2, %y2
+  br join(%t)
+
+right:
+  %z = xor %a, %c
+  br join(%z)
+
+join(%p: i64):
+  %x3 = add %a, %b
+  %z2 = xor %a, %c
+  %f2 = ovf.sadd %a, %b
+  %zf = zext.i64 %f2
+  %s1 = add %p, %x3
+  %s2 = add %s1, %z2
+  %s3 = add %s2, %zf
+  %s4 = add %s3, %y1
+  ret %s4
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %three = const.i64 3
+  %five = const.i64 5
+  %seven = const.i64 7
+  %nine = const.i64 9
+  %two = const.i64 2
+  %four = const.i64 4
+  %r1 = call @f(%three, %five, %seven)
+  %r2 = call @f(%nine, %two, %four)
+  %fmt = global_addr @fmt
+  call @printf(%fmt, %r1, %r2)
+  %z = const.i32 0
+  ret %z
+}
