@@ -337,7 +337,12 @@ int main(int argc, char **argv) {
             fclose(fhi);
             fprintf(stderr, "Configuration file: %s\n", hi_cfg);
         } else {
-            fprintf(stderr, "Configuration file: %s\n", getenv("SHIM_CFG_MAIN"));
+            const char *main_cfg = getenv("SHIM_CFG_MAIN");
+            FILE *fmain = main_cfg ? fopen(main_cfg, "rb") : NULL;
+            if (fmain) {
+                fclose(fmain);
+                fprintf(stderr, "Configuration file: %s\n", main_cfg);
+            }
         }
         const char *extra_l = getenv("SHIM_EXTRA_L");
         fprintf(stderr, " \"%s\" \"-cc1\" \"-triple\" \"%s\" \"-target-cpu\" \"%s\" \"-mrelocation-model\" \"pic\" \"-o\" \"C:\\\\temp\\\\probe.o\"\n",
@@ -406,6 +411,7 @@ int main(int argc, char **argv) {
     shim_env = dict(base_env)
     shim_env["LOCALAPPDATA"] = str(cache_home)
     shim_env["FREAK_CLANG"] = str(shim_clang)
+    shim_env["FREAK_IRBUILDER_TRACE"] = "1"
     shim_env["SHIM_REAL_CLANG"] = clang
     shim_env["SHIM_CLANG_SELF"] = shim_clang.as_posix()
     shim_env["SHIM_LLD_SELF"] = shim_lld.as_posix()
@@ -422,50 +428,46 @@ int main(int argc, char **argv) {
     src = work / "shim_app.fk"
     src.write_text('task main() { say "FALLBACK_OK" }\n', encoding="utf-8")
     out1 = work / "shim_app1.exe"
+    lp_root = cache_home / "freak" / "cache" / "linkplan-v1"
+
+    def configured_build(out: Path) -> None:
+        result = run([str(installed), "build", str(src), "--O0", "-o", str(out)], work, shim_env)
+        assert "linkplan: using driver for Clang configuration" in result.stdout, result.stdout
+        assert "(direct lld)" not in result.stdout and "linkplan: cache hit" not in result.stdout, result.stdout
+        assert run([str(out)], work, base_env).stdout.strip() == "FALLBACK_OK"
+        assert not list(lp_root.glob("*/record")), "mutable configuration must not produce a cache record"
+
+    configured_build(out1)
+    cfg_inc.write_text("# comment edited\n-fuse-ld=lld\n", encoding="utf-8")
+    configured_build(work / "shim_app2.exe")
+    cfg_hi.write_text("# higher-priority target+driver config\n-fuse-ld=lld\n", encoding="utf-8")
+    configured_build(work / "shim_app3.exe")
+    cfg_hi.unlink()
+    cfg_main.unlink()
+    cfg_inc.unlink()
+
+    # With no selected configuration the original direct/fallback and cache
+    # contracts still apply, including initially absent search directories.
     r1 = run([str(installed), "build", str(src), "--O0", "-o", str(out1)], work, shim_env)
-    # Direct ld.lld ran (and exited 1), then fell back silently to Clang with ZERO MISSION FAILED!
-    assert "Linking packaged Windows runtime objects (direct lld)" in r1.stdout, r1.stdout
+    assert DIRECT_LINK in r1.stdout, r1.stdout
     assert any(PACKAGED_LINK + "..." in line for line in r1.stdout.splitlines()), r1.stdout
     assert_packaged_link(r1)
     assert "MISSION FAILED" not in r1.stdout and "MISSION FAILED" not in r1.stderr, (r1.stdout, r1.stderr)
     assert run([str(out1)], work, base_env).stdout.strip() == "FALLBACK_OK"
-
-    # Verify linkplan-v1 record was written (proving P1-3 parsed "@./common inc.cfg" + inline '#'!).
-    lp_root = cache_home / "freak" / "cache" / "linkplan-v1"
     recs = list(lp_root.glob("*/record"))
-    assert len(recs) == 1, f"expected 1 shim linkplan-v1 record, found {recs}"
-    rec1 = recs[0].read_text(encoding="utf-8").splitlines()
-    assert len(rec1) == EXPECTED_RECORD_FIELDS, rec1
-    cfg_sha_before = rec1[6]
-    assert len(cfg_sha_before) == 64, cfg_sha_before
-
-    # P1-4 + P1-3 regression: edit the quoted included .cfg file and rebuild.
-    # The cache entry must invalidate AND refresh atomically in place (not stay wedged)!
-    cfg_inc.write_text("# comment edited\n-fuse-ld=lld\n", encoding="utf-8")
-    out2 = work / "shim_app2.exe"
-    run([str(installed), "build", str(src), "--O0", "-o", str(out2)], work, shim_env)
-    assert run([str(out2)], work, base_env).stdout.strip() == "FALLBACK_OK"
-    rec2 = recs[0].read_text(encoding="utf-8").splitlines()
-    assert len(rec2) == EXPECTED_RECORD_FIELDS, rec2
-    assert rec2[6] != cfg_sha_before, "P1-3/P1-4 regression: editing included .cfg did not refresh linkplan-v1 record"
-    # Higher-priority config selection regression: add <triple>-clang.cfg beside the
-    # original config WITHOUT touching the original file; cache must invalidate and
-    # switch to the higher-priority config in place!
-    cfg_hi.write_text("# higher-priority target+driver config\n-fuse-ld=lld\n", encoding="utf-8")
-    out3 = work / "shim_app3.exe"
-    run([str(installed), "build", str(src), "--O0", "-o", str(out3)], work, shim_env)
-    assert run([str(out3)], work, base_env).stdout.strip() == "FALLBACK_OK"
-    rec3 = recs[0].read_text(encoding="utf-8").splitlines()
-    assert len(rec3) == EXPECTED_RECORD_FIELDS, rec3
-    assert "x86_64-w64-windows-gnu-clang.cfg" in rec3[5].lower(), (
-        f"Config-selection regression: adding higher-priority .cfg did not invalidate linkplan-v1!\nREC3={rec3}"
-    )
-    assert rec3[6] != rec2[6], "Config-selection regression: cfg_sha did not update for higher-priority .cfg"
-    # Absent -L preservation + escape rejection regression:
-    # 1. Verify opt_absent_lib was PRESERVED in r_prefix (not silently omitted).
-    assert "opt_absent_lib" in rec3[11].lower(), (
-        f"Absent -L regression: missing search dir was silently dropped from prefix!\nREC3={rec3}"
-    )
+    assert len(recs) == 1, recs
+    record = recs[0].read_text(encoding="utf-8").splitlines()
+    assert len(record) == EXPECTED_RECORD_FIELDS and record[5] == "", record
+    assert "opt_absent_lib" in record[11].lower(), record
+    # A formerly config-free key must not hide a newly selected config.
+    before_config = recs[0].read_bytes()
+    cfg_main.write_text("# newly selected configuration\n-fuse-ld=lld\n", encoding="utf-8")
+    switched = run([str(installed), "build", str(src), "--O0", "-o", str(out1)], work, shim_env)
+    assert "linkplan: using driver for Clang configuration" in switched.stdout, switched.stdout
+    assert "linkplan: cache hit" not in switched.stdout and "(direct lld)" not in switched.stdout, switched.stdout
+    assert run([str(out1)], work, base_env).stdout.strip() == "FALLBACK_OK"
+    assert recs[0].read_bytes() == before_config
+    cfg_main.unlink()
     # 2. Populate opt_absent_lib inside shim_tc -> still valid & passed to ld.lld.
     opt_absent_lib.mkdir(parents=True, exist_ok=True)
     out4 = work / "shim_app4.exe"
@@ -525,7 +527,7 @@ int main(int argc, char **argv) {
                 os.rmdir(lib_junc)
             except OSError as exc:
                 print(f"INFO lib_junc cleanup deferred to TemporaryDirectory: {exc}", flush=True)
-    print("PASS direct ld.lld silent fallback, quoted .cfg closure, higher-priority .cfg, absent -L, cwd-relative -L, and junction retargeting", flush=True)
+    print("PASS configured driver bypass, no-config cache, direct ld.lld fallback, absent/relative -L, and junction retargeting", flush=True)
 
 
 def test_windows_mingw_linkplan_and_direct_lld(
