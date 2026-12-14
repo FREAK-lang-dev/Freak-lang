@@ -1834,6 +1834,7 @@ task cd_condense() -> void {
     }
     -- folded branches may have cut blocks off
     ri_dominators()
+    if ap_on { ap_gvn() }
     cd_in_edges()
     -- trivial block parameters, then single-edge merges
     r = 0
