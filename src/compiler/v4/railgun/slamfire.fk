@@ -42,6 +42,8 @@ pilot sf_labels = 0
 pilot sf_nuse = 0
 pilot sf_fused = 0 - 1
 pilot sf_fused_cc = 0
+-- the value whose flags the last instruction left for an icmp against 0
+pilot sf_tested = 0 - 1
 pilot sf_next_label = 0 - 1
 
 task sf_fail(message: word) -> void {
@@ -903,12 +905,22 @@ task sf_instruction(i: int) -> void {
         if ty == ri_f32 { sf_ri(mz_btc, sf_rax, 4, 31) } else { sf_ri(mz_btc, sf_rax, 8, 63) }
         sf_store(res, sf_rax)
     } else if op == ro_icmp {
-        sf_pre(c)
-        pilot ra = sf_reg_of(a, sf_rax)
-        rg_x_reg(0, ra, 8)
-        sf_x_val(1, c, 8)
-        rg_x(mz_cmp, 2)
         pilot flags = rg_iget(ri_i_flags, i)
+        if sf_tested == a and flags <= 1 and mg_imm(c) and sf_imm_of(c) == 0 {
+            -- the srem before it tested the low bits: ZF is set already
+            pilot nothing = 0
+        } else if mg_imm(c) and sf_imm_of(c) == 0 and t0 != ri_i1 {
+            -- test r, r sets every flag cmp r, 0 would
+            pilot ra = sf_reg_of(a, sf_rax)
+            sf_rr(mz_test, ra, 8, ra, 8)
+        } else {
+            sf_pre(c)
+            pilot ra = sf_reg_of(a, sf_rax)
+            rg_x_reg(0, ra, 8)
+            sf_x_val(1, c, 8)
+            rg_x(mz_cmp, 2)
+        }
+        sf_tested = 0 - 1
         -- An i1 sits in its slot as 0/1, but its signed value is 0/-1: a
         -- signed order on i1 is the reversed unsigned order on 0/1
         -- (slt -> ugt, sle -> uge, sgt -> ult, sge -> ule).
@@ -1298,6 +1310,7 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
     }
     if mg_on { sf_count_uses() }
     sf_fused = 0 - 1
+    sf_tested = 0 - 1
     -- Blocks in text order (the verifier made sure every one is defined).
     pilot ord = 0
     repeat until ord >= rg_ilen(ri_b_order) or rg_failed {
