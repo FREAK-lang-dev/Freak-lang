@@ -67,8 +67,8 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   `railgun --fuse -o prog a.o b.o ...` reads MUZZLE's object and the V4
   runtime objects and writes a dynamically linked Linux executable with no
   ld, lld or Clang driver. It resolves symbols with the bible's
-  strong/weak/undefined table (two strong definitions keep the first, as
-  `-z muldefs` does for the V4 link), imports whatever is still undefined
+  strong/weak/undefined table (two strong definitions are an error;
+  `-z muldefs` keeps the first, as ld does), imports whatever is still undefined
   from libc.so.6 and libm.so.6 (read for their exports and symbol
   versions: an unknown name is an undefined-symbol error at link time, and
   every import asks for its default version, as ld does), and writes the synthetic pieces itself:
@@ -78,6 +78,9 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   `.rela.dyn`, and the libc_nonshared.a shims (`atexit`, `at_quick_exit`,
   `pthread_atfork`) with `__dso_handle`. Three PT_LOAD segments (R, RX,
   RW) at 0x400000, every section's relocations patched in offset order.
+  It needs glibc 2.34 or later (`_start` relies on `__libc_start_main`
+  running `.init_array`), and it refuses a group- or world-writable output
+  directory because it marks the program executable there.
   Archives, GC-sections, common symbols, TLS, copy relocations and PE32+
   come next; each refuses loudly today.
 - `rgir_tests/` holds rgir programs (each names its expected exit status
