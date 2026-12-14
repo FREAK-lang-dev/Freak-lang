@@ -453,10 +453,23 @@ library it pulls in (three targets: X86, AArch64, WebAssembly), is 53.3 MB
 stripped (65.7 MB unstripped), 47.8 MB stripped when linked with
 `--gc-sections`. So one `freak` binary carrying LLVM would be about
 60 MB stripped on Linux x86-64, five times today's compiler, before LLD.
-Windows binds `LLVM-C.dll`, whose size the script reports instead. The other
-hosts' figures are printed by the "V4 LLVM bridge (ubuntu-24.04-arm /
-macos-latest / windows-latest)" job (merge queue and nightly) and are
-recorded here after its first run.
+Windows binds `LLVM-C.dll`, whose size the script reports instead.
+
+The other hosts, from the "V4 LLVM bridge (ubuntu-24.04-arm / macos-latest /
+windows-latest)" job (2026-12-13, run on PR #512; 94 native examples by then,
+1 run each). Their text route uses the runner's Clang (Clang 18 on Linux
+arm64, Apple Clang on macOS, Chocolatey's LLVM on Windows), not the pinned
+LLVM 22, so the time ratios compare two LLVM versions; the sizes do not
+depend on that:
+
+| Host | V4 compiler | Bridge + LLVM | Examples O0 / O2 / O3, in process vs text + Clang |
+|---|---|---|---|
+| Linux arm64 | 8.5 MB stripped (9.0 unstripped) | 49.8 MB stripped (64.8 unstripped) | 0.52x / 0.69x / 0.69x |
+| macOS arm64 | 8.4 MB stripped (8.8 unstripped) | 43.8 MB stripped (53.8 unstripped) | 0.40x / 0.60x / 0.57x |
+| Windows x64 | 15.0 MB (not stripped) | `LLVM-C.dll` 71.9 MB, plus a 0.2 MB driver | 0.58x / 0.76x / 0.77x |
+
+Objects match within 2% on every host. So LLVM adds 40 to 50 MB stripped to
+the compiler on the static hosts and 72 MB as `LLVM-C.dll` on Windows.
 
 **Decision: go** (maintainer, 2026-12-12). One `freak` binary carries LLVM
 (and, with B3, LLD); the text route stays as the bootstrap path and the
@@ -503,6 +516,11 @@ Linux x86-64, 2026-12-13:
 - `tests/v4_wasm_parity.py --in-process` now also links every wasm module
   with LLD's wasm driver in process: 87 same, 22 fenced, 7 skipped (the same
   native-side skips as the Clang route), 0 failed.
+- macOS arm64 (2026-12-13, PR #512): the same gate links every native
+  example with LLD's Mach-O driver (`ld64.lld`) in process, given the
+  arguments Apple Clang plans for its own `ld`: 94 same, 0 failed (458 s on
+  the runner). Linux arm64: 94 same, 0 failed (53 s). Both run in the
+  "V4 LLVM bridge" hosts job (merge queue and nightly).
 - The link driver is 140.5 MB unstripped, 122.2 MB stripped: it links every
   static LLVM library `llvm-config` lists, since LLD's LTO pulls in all
   registered targets and Polly. Cutting it to the release targets is
