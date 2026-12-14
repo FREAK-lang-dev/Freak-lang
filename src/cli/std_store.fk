@@ -581,6 +581,7 @@ task cli_std_reset() -> void {
         array_release(cli_std_plan_paths)
     }
     cli_std_plan_ready = false
+    cli_std_export_reset()
 }
 
 -- ===================== load plan =====================

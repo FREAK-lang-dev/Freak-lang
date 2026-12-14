@@ -641,6 +641,13 @@ jobs:
           FREAK_RUNTIME_CACHE: "off"
         run: python -u tests/v3_selective_stdlib.py ./build/freak --backend llvm --require-irbuilder --smoke
 
+      - name: V3 automatic demand-driven stdlib stripping
+        shell: bash
+        run: |
+          EXT=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
+          python -u tests/v3_auto_stdlib.py ./build/freak$EXT --backend llvm --backend c --require-irbuilder
+
       - name: Text vs IRBuilder differential
         shell: bash
         run: |
