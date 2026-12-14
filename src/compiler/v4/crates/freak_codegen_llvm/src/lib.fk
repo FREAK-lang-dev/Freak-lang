@@ -82,6 +82,8 @@ pilot v4_codegen_llvm_fragment_error = ""
 -- This transient mode is used only while sealing a fresh checked MIR plan.
 -- Module readers consume sealed text and never revisit this mutable context.
 pilot v4_codegen_llvm_active_owned_mir = 0 - 1
+-- main's exit release lines, placed while Runtime MIR is sealed.
+pilot v4_codegen_llvm_global_fini = ""
 -- Per-request owned dyn memos: whether a type holds a dyn box (type text
 -- to "1"/"0") and whether the module uses owned dyn at all (-1 unknown).
 -- Every value's type is asked, so each distinct type is walked once.
@@ -11611,9 +11613,6 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
     }
     give back out + "}\n"
 }
-
--- main's exit release lines, placed while Runtime MIR is sealed.
-pilot v4_codegen_llvm_global_fini = ""
 
 -- After a normal return from main, the word globals Runtime MIR names
 -- release their owners, and the aggregate globals it names their leaves.
