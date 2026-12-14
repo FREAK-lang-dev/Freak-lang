@@ -1,0 +1,100 @@
+; MAGNETO's XMM registers: loop-carried f64 and f32 block parameters, a
+; float live across a call (it keeps its frame slot), more live floats
+; than xmm8-xmm15 hold, a float through memory, and edge moves that
+; swap floats (Windmill cycles through XMM registers).
+; expect-stdout: 4950.000 50.0 55.000 90.000 328350.0 50.0 4.0 5.0 1.0
+module "fp_regs"
+
+global @fmt: align 1, const = c"%.3f %.1f %.3f %.3f %.1f %.1f %.1f %.1f %.1f\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @half(f64 %x) -> f64 {
+
+entry(%x: f64):
+  %h = const.f64 0x3FE0000000000000
+  %r = fmul %x, %h
+  ret %r
+}
+
+fn sysv @spread(f64 %x) -> f64 {
+
+entry(%x: f64):
+  %one = const.f64 0x3FF0000000000000
+  %a1 = fadd %x, %one
+  %a2 = fadd %a1, %one
+  %a3 = fadd %a2, %one
+  %a4 = fadd %a3, %one
+  %a5 = fadd %a4, %one
+  %a6 = fadd %a5, %one
+  %a7 = fadd %a6, %one
+  %a8 = fadd %a7, %one
+  %a9 = fadd %a8, %one
+  %a10 = fadd %a9, %one
+  %s1 = fadd %a1, %a2
+  %s2 = fadd %s1, %a3
+  %s3 = fadd %s2, %a4
+  %s4 = fadd %s3, %a5
+  %s5 = fadd %s4, %a6
+  %s6 = fadd %s5, %a7
+  %s7 = fadd %s6, %a8
+  %s8 = fadd %s7, %a9
+  %s9 = fadd %s8, %a10
+  ret %s9
+}
+
+fn sysv @main() -> i32 {
+  slot %m: size 8, align 8
+
+entry:
+  %zero = const.f64 0x0000000000000000
+  %one = const.f64 0x3FF0000000000000
+  %two = const.f64 0x4000000000000000
+  %h64 = const.f64 0x3FE0000000000000
+  %half32 = fptrunc.f32 %h64
+  %z32 = fptrunc.f32 %zero
+  %i0 = const.i64 0
+  %c1 = const.i64 1
+  %n = const.i64 100
+  %ten = const.i64 10
+  br loop(%i0, %zero, %one, %z32)
+
+loop(%i: i64, %sum: f64, %p: f64, %s32: f32):
+  %fi = sitofp.f64 %i
+  %t = fmul %fi, %p
+  %sum2 = fadd %sum, %t
+  %ph = call @half(%p)
+  %p2 = fadd %ph, %ph
+  %s2 = fadd %s32, %half32
+  %i2 = add %i, %c1
+  %more = icmp.slt %i2, %n
+  cond_br %more, loop(%i2, %sum2, %p2, %s2), squares(%i0, %zero, %z32)
+
+squares(%j: i64, %acc: f64, %x32: f32):
+  %fj = sitofp.f64 %j
+  %sq = fmul %fj, %fj
+  %acc2 = fadd %acc, %sq
+  %x2 = fadd %x32, %half32
+  %j2 = add %j, %c1
+  %more2 = icmp.slt %j2, %n
+  cond_br %more2, squares(%j2, %acc2, %x2), swaps(%zero, %zero, %one, %two, %i0)
+
+swaps(%x: f64, %y: f64, %u: f64, %v: f64, %k: i64):
+  %x1 = fadd %x, %one
+  %k2 = add %k, %c1
+  %more3 = icmp.slt %k2, %ten
+  cond_br %more3, swaps(%y, %x1, %v, %u, %k2), done(%x, %y, %u, %v)
+
+done(%fx: f64, %fy: f64, %fu: f64, %fv: f64):
+  %sp = stack_addr %m
+  store %sum2, %sp
+  %back = load.f64 %sp
+  %w32 = fpext.f64 %s2
+  %sp10 = call @spread(%zero)
+  %ratio = fdiv %back, %sp10
+  %wx = fpext.f64 %x2
+  %d = fsub %fu, %fv
+  %f = global_addr @fmt
+  call @printf(%f, %back, %w32, %sp10, %ratio, %acc2, %wx, %fx, %fy, %d)
+  %z = const.i32 0
+  ret %z
+}
