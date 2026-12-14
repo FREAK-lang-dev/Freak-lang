@@ -92,6 +92,8 @@ task check_json() -> void {
     ck("esc encode", json_stringify(esc) == "[\"q\\\"b\\\\s/n\\n\\té😀\\u0001\"]")
     pilot lone = json_parse("\"\\ud800x\"")
     ck("lone surrogate", json_get_str(lone) == "�x")
+    -- A lone lead byte before ASCII: only that byte reads as U+FFFD.
+    ck("malformed run", json_get_str(json_arr_get(json_parse("[\"\xC3AZ\"]"), 0)) == "\xEF\xBF\xBDAZ")
     pilot nums = json_parse("[1.5e3, -2E-2, 0, 12]")
     ck("num text", json_get_str(json_arr_get(nums, 0)) == "1.5e3")
     ck("num val", json_get_num(json_arr_get(nums, 0)) == 1500.0)

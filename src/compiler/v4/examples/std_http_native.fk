@@ -30,6 +30,10 @@ task main() -> int {
     say "cut " + word_from_int(cut_body.byte_at(0)) + " " + word_from_int(cut_body.byte_at(159999))
     -- Chunks of one byte each that only make a scalar together.
     say "split [" + http_resp_body(http_get("127.0.0.1", "/chunked-split", port)) + "]"
+    -- A malformed byte before ASCII text: the text after it survives.
+    pilot bad_body = http_resp_body(http_get("127.0.0.1", "/malformed-text", port))
+    pilot bad_len = bad_body.byte_length()
+    say "malformed " + word_from_int(bad_body.byte_at(bad_len - 2)) + " " + word_from_int(bad_body.byte_at(bad_len - 1))
     pilot big = http_get("127.0.0.1", "/big", port)
     say "big " + word_from_int(http_resp_body(big).length())
     give back 0
