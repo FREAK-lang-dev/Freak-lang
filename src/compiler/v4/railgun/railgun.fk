@@ -3118,8 +3118,9 @@ task rg_scan_module() -> void {
 }
 
 -- --condense and --magneto (in any order, right after the input) turn on
--- CONDENSER's passes and MAGNETO's register allocation; the position of
--- the first argument after them.
+-- CONDENSER's passes and MAGNETO's register allocation; --release is
+-- APFSDS (both, plus APFSDS's passes). The position of the first
+-- argument after them.
 task rg_pipeline_flags(at: int) -> int {
     pilot k = at
     pilot going = true
@@ -3128,6 +3129,12 @@ task rg_pipeline_flags(at: int) -> int {
             cd_on = true
             k += 1
         } else if process::arg(k) == "--magneto" {
+            mg_on = true
+            k += 1
+        } else if process::arg(k) == "--release" {
+            -- APFSDS: CONDENSER + APFSDS's passes + MAGNETO
+            cd_on = true
+            ap_on = true
             mg_on = true
             k += 1
         } else {

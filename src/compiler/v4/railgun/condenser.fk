@@ -841,6 +841,9 @@ task cd_identity(i: int, op: int, t: int, a: int, b: int) -> bool {
 }
 
 task cd_fold(i: int) -> void {
+    if ap_on and rg_iget(ri_i_op, i) == ro_call {
+        if not ap_fold_call(i) { give back }
+    }
     pilot op = rg_iget(ri_i_op, i)
     pilot t = rg_iget(ri_i_ty, i)
     pilot a = cd_find(rg_iget(ri_i_a0, i))
@@ -1764,6 +1767,8 @@ task cd_condense() -> void {
     cd_min = 0 - cd_max - 1
     if cd_inline_calls() { ri_dominators() }
     if rg_failed { give back }
+    -- APFSDS (--release) first; CONDENSER's sweeps clean up after it.
+    if ap_on { ap_mem2reg() }
     pilot nv = ri_value_count()
     pilot nb = ri_block_count()
     cd_res = rg_inew()
