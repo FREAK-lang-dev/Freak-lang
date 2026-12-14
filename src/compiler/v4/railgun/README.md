@@ -51,18 +51,24 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   word at a time without AVX2; `kernels/magneto_liveness_test.c` checks
   both paths against a plain solver), live
   ranges with holes weighted by loop depth (CONDENSER's loop finder), and
-  linear scan of integer values into the callee-saved rbx and r12-r15 and
-  of floating-point values into xmm8-xmm15 (the lighter range goes back to
-  its frame slot; no splitting yet, so a float live across a call keeps
-  its slot, every XMM register being caller-saved). Block-edge copies are parallel moves, resolved by the
+  linear scan of integer values into rsi, rdi, r8-r10 and the
+  callee-saved rbx and r12-r15 (a value live across a call takes only a
+  callee-saved one; parameters and call arguments hint at their argument
+  registers) and of floating-point values into xmm8-xmm15 (caller-saved:
+  a float live across calls takes one only when its uses outweigh a
+  store before and a reload after each call, SLAMFIRE's split points).
+  The lighter range goes back to its frame slot. Block-edge copies,
+  call arguments and incoming parameters are parallel moves, resolved by the
   Rideau-Serpette-Leroy Windmill with r11 as scratch and an emergency frame
-  slot for stack-to-stack cycles. With MAGNETO on, SLAMFIRE
+  slot for stack-to-stack cycles (an indirect callee goes through r10).
+  With MAGNETO on, SLAMFIRE
   rematerializes imm32 constants and stack slot addresses at each use
   (immediate operands, `[rbp - offset]` loads and stores) instead of
   keeping them, builds results in their register, jumps on the flags of
   an icmp whose only use is the next cond_br, and falls through to the
   next block. `--windmill-test` checks random move sets
-  on a symbolic machine. Interval splitting comes next.
+  on a symbolic machine. Splitting a partly fitting interval at the
+  point its register runs out is still to come.
 - `fuse.fk` is FUSE, RAILGUN's own linker (bible doc 07), ELF64 first:
   `railgun --fuse -o prog a.o b.o ...` reads MUZZLE's object and the V4
   runtime objects and writes a dynamically linked Linux executable with no
