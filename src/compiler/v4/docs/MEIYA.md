@@ -179,8 +179,11 @@ address-of rvalues.
   facts (`v4_mir_runtime_*_releases_*`, `v4_mir_runtime_rvalue_is_fresh_*`),
   and so is whether an expression statement releases the value it discards
   (Meiya records it in the drop plan's per-rvalue discard cell; codegen asks
-  `v4_mir_runtime_discard_releases_value`). Codegen still places the release
-  of a call result observed in place.
+  `v4_mir_runtime_discard_releases_value`), and whether a projection of a
+  call result observed in place releases the rest of that temporary (the
+  per-rvalue rest cell, read through
+  `v4_mir_runtime_projection_releases_rest`). Codegen only picks the glue by
+  type and runs it at the call's result slot.
 - HIR, Resolve, the lexer or the parser (guarded, see Crate Boundary Rules in ARCHITECTURE.md).
 - A callee, method, operator or generic substitution by name (A3 seals these
   in MIR; codegen's remaining TY name lookups are an exact, shrinking
