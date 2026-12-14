@@ -2926,9 +2926,9 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
                     -- Runtime MIR: the store releases the global's previous word.
                     pilot old = "%global.old." + word_from_int(body_id) + "." + word_from_int(stmt_id)
                     value_lines = value_lines + "  " + old + " = load i64, ptr " + v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)) + "\n  call void @freak_v4_word_drop(i64 " + old + ")\n"
-                } else if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_leaf_count(mir_id, global_ty, 0) > 0 {
-                    -- Replacing an aggregate global drops each old word leaf
-                    -- (all zero before the module init stores it).
+                } else if v4_codegen_llvm_active_owned_mir == mir_id and v4_mir_runtime_store_releases_global_leaves(mir_id, body_id, stmt_id) {
+                    -- Runtime MIR: replacing this aggregate global drops each
+                    -- old leaf (all zero before the module init stores it).
                     value_lines = value_lines + v4_codegen_llvm_drop_glue_at(mir_id, global_ty, v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)), "", "%global.old." + word_from_int(body_id) + "." + word_from_int(stmt_id), 0)
                 }
                 give back value_lines + v4_codegen_llvm_store_text(v4_codegen_llvm_type(global_ty), v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, global_ty, expected_temp), v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id)))
@@ -5728,6 +5728,8 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
     if native_error == "" {
         v4_codegen_llvm_lower_bodies(codegen_id, mir_id)
         v4_codegen_llvm_lower_callback_trampolines(codegen_id, mir_id, ty_id)
+        -- main's exit releases read Runtime MIR, so they are placed first.
+        v4_codegen_llvm_global_fini = v4_codegen_llvm_global_release_lines(mir_id)
         -- Runtime MIR lives exactly as long as the bodies that emit it.
         v4_mir_transform_release()
         -- Ordinary impls and qualified tasks can share linkage names even
@@ -11588,7 +11590,7 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
         script = script + v4_codegen_llvm_bootstrap_entry_line(mir_id)
         if v4_codegen_llvm_mir_uses_typed_process(mir_id) { script = script + "  call void @freak_v4_process_setup_args(i64 %argc.ext, i64 %argv.int)\n" }
         script = script + "  call void " + v4_codegen_llvm_callable_symbol(mir_id, v4_mir_module_init_name) + "()\n"
-        give back script + v4_codegen_llvm_global_release_lines(mir_id) + "  ret i32 0\n}\n"
+        give back script + v4_codegen_llvm_global_fini + "  ret i32 0\n}\n"
     }
     if main_id < 0 { give back "" }
     pilot out = "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
@@ -11599,7 +11601,7 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
     -- Bootstrap mode: globals and root statements run once, before main.
     if v4_mir_module_init_body(mir_id) >= 0 { out = out + "  call void " + v4_codegen_llvm_callable_symbol(mir_id, v4_mir_module_init_name) + "()\n" }
     pilot cc = v4_codegen_llvm_calling_convention(v4_mir_body_callable_abi(mir_id, main_id))
-    pilot fini = v4_codegen_llvm_global_release_lines(mir_id)
+    pilot fini = v4_codegen_llvm_global_fini
     if v4_mir_body_callable_return_type(mir_id, main_id) == v4_ty_never {
         out = out + "  call " + cc + " void @freak.user.main() noreturn\n  unreachable\n"
     } else if v4_mir_body_callable_return_type(mir_id, main_id) == v4_ty_void {
@@ -11610,8 +11612,11 @@ task v4_codegen_llvm_native_entry(mir_id: int) -> word {
     give back out + "}\n"
 }
 
+-- main's exit release lines, placed while Runtime MIR is sealed.
+pilot v4_codegen_llvm_global_fini = ""
+
 -- After a normal return from main, the word globals Runtime MIR names
--- release their owners, and aggregate globals release their word leaves.
+-- release their owners, and the aggregate globals it names their leaves.
 task v4_codegen_llvm_global_release_lines(mir_id: int) -> word {
     pilot out = ""
     pilot idx = 0
@@ -11620,8 +11625,8 @@ task v4_codegen_llvm_global_release_lines(mir_id: int) -> word {
             pilot symbol = v4_codegen_llvm_global_symbol(v4_mir_global_name(mir_id, idx))
             pilot held = "%global.fini." + word_from_int(idx)
             out = out + "  " + held + " = load i64, ptr " + symbol + "\n  call void @freak_v4_word_drop(i64 " + held + ")\n  store i64 0, ptr " + symbol + "\n"
-        } else if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_leaf_count(mir_id, v4_mir_global_ty(mir_id, idx), 0) > 0 {
-            -- A shape, tuple or array global releases each word leaf.
+        } else if v4_codegen_llvm_active_owned_mir == mir_id and v4_mir_runtime_global_releases_leaves(mir_id, idx) {
+            -- Runtime MIR: this shape, tuple or array global releases its leaves.
             pilot global_ty = v4_mir_global_ty(mir_id, idx)
             pilot symbol = v4_codegen_llvm_global_symbol(v4_mir_global_name(mir_id, idx))
             out = out + v4_codegen_llvm_drop_glue_at(mir_id, global_ty, symbol, "", "%global.fini." + word_from_int(idx), 0)
