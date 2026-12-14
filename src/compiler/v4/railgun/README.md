@@ -24,7 +24,8 @@ This directory holds its first shot, written in FREAK and compiled by V4:
 - `rgir_import.fk` turns the LLVM text module into rgir (`--import`):
   aggregates split into scalar leaves (an aggregate return becomes a hidden
   first `ptr` parameter), phis become block parameters, `select` becomes
-  branchless masking, overflow intrinsics become plain scalar sequences,
+  branchless masking, overflow intrinsics become the op plus an `ovf` flag (`ovf.sadd`,
+  `ovf.umul`, ...: does op(a, b) overflow),
   narrow zeroext values travel as i32, and memset/memcpy calls go to libc.
   Anything it does not know fails loudly; nothing goes back to LLVM.
 - `condenser.fk` is CONDENSER's hashing (bible doc 02 section 4): BLAKE3
@@ -65,10 +66,19 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   rematerializes imm32 constants and stack slot addresses at each use
   (immediate operands, `[rbp - offset]` loads and stores) instead of
   keeping them, builds results in their register, jumps on the flags of
-  an icmp whose only use is the next cond_br, and falls through to the
+  an icmp or ovf whose only use is the next cond_br (an ovf right after
+  its add/sub/mul reads that op's own flags: jo/jc), and falls through to the
   next block. `--windmill-test` checks random move sets
   on a symbolic machine. Splitting a partly fitting interval at the
   point its register runs out is still to come.
+- `apfsds.fk` is APFSDS, the `--release` tier (CONDENSER + APFSDS +
+  MAGNETO). Inside CONDENSER, after inlining, mem2reg promotes every
+  stack slot that is only loaded and stored whole at one type to SSA
+  values: block parameters at the iterated dominance frontier of its
+  stores, renamed along the dominator tree (a load before any store reads
+  zero). V4's checked runtime division (`freak_v4_int_div/mod`,
+  `freak_v4_uint_div/mod`) by a constant other than 0 and -1 becomes a
+  plain sdiv/srem (udiv/urem), and SLAMFIRE divides by 2^k with a shift.
 - `fuse.fk` is FUSE, RAILGUN's own linker (bible doc 07), ELF64 first:
   `railgun --fuse -o prog a.o b.o ...` reads MUZZLE's object and the V4
   runtime objects and writes a dynamically linked Linux executable with no
@@ -104,6 +114,7 @@ railgun --rgir f.rgir --hash          # CONDENSER: "<function> <128-bit BLAKE3 h
 railgun --rgir f.rgir --condense      # CONDENSER's passes, printed as rgir (add -o f.o for the object)
 railgun --import module.ll --condense -o f.o   # LLVM text -> rgir -> CONDENSER -> SLAMFIRE -> MUZZLE
 railgun --import module.ll --condense --magneto -o f.o   # ... with MAGNETO's registers (also for --rgir)
+railgun --import module.ll --release -o f.o   # APFSDS: CONDENSER + mem2reg + MAGNETO (also for --rgir)
 railgun --windmill-test <cases> <seed>   # MAGNETO: random parallel moves through the Windmill
 railgun --blake3 <len>...             # BLAKE3-256 of the official test-vector input of each length
 railgun --import module.ll            # the module as rgir text
@@ -115,7 +126,7 @@ railgun --fuse -o prog f.o runtime/*.o   # FUSE: link a Linux executable, no sys
 ## What the gate checks
 
 1. V4 builds RAILGUN from `railgun.fk`, `muzzle.fk`, `rgir.fk`, `slamfire.fk`,
-   `rgir_import.fk`, `condenser.fk` and `magneto.fk`.
+   `rgir_import.fk`, `condenser.fk`, `magneto.fk` and `apfsds.fk`.
 2. RAILGUN builds itself: the V4-built RAILGUN turns RAILGUN's own module
    into assembly, that links into a second RAILGUN, and the second one must
    write the same assembly byte for byte (a fixed point).
@@ -136,7 +147,7 @@ railgun --fuse -o prog f.o runtime/*.o   # FUSE: link a Linux executable, no sys
 6. rgir: every program in `rgir_tests/` prints back byte for byte, and
    SLAMFIRE's object links and runs to the exit status or stdout the file
    names, plain, with `--condense` (CONDENSER's printed result must
-   verify), with `--magneto` and with both; every program in `rgir_tests/condense/` condenses to exactly
+   verify), with `--magneto`, with both and with `--release`; every program in `rgir_tests/condense/` condenses to exactly
    its `.condensed.rgir`; every file in `rgir_tests/bad/` fails `--verify`
    with its code.
    CONDENSER's hashing: `--blake3` reproduces the official BLAKE3 test
@@ -154,7 +165,9 @@ railgun --fuse -o prog f.o runtime/*.o   # FUSE: link a Linux executable, no sys
    assembly, the same rgir, the same SLAMFIRE object and the same function
    hashes as the others; a fourth RAILGUN, built from the condensed rgir
    with MAGNETO's registers, must write the same assembly, condensed rgir
-   and CONDENSER + MAGNETO object.
+   and CONDENSER + MAGNETO object. APFSDS: every example also runs
+   through `--release`, and a RAILGUN built with `--release` must write
+   the same assembly and the same `--release` object of its own rgir.
 8. Win64: every example's Windows module, and RAILGUN's own, goes through
    RAILGUN's Win64 assembly (Clang assembles it for x86_64-w64-windows-gnu)
    and MUZZLE's COFF object; both must hold the same sections, bytes,
@@ -187,4 +200,5 @@ every SSA value has a frame slot), single threaded. Work follows
 `RAILGUN_CHECKLIST.html` in order: the pre-slice-2 hotfixes, then rgir as the
 direct input (instead of LLVM text), MUZZLE (x86-64 encoding into ELF64 is
 in, and COFF with Win64 unwind data), RECOIL's Win64 ABI, CONDENSER and MAGNETO
-(slice 2, in progress) and the APFSDS (`--release`) tier. `AGENTS.md` has the rules for working here.
+(slice 2), then the APFSDS (`--release`) tier (slice 3, in progress:
+mem2reg, constant division and overflow checks on the flags are in). `AGENTS.md` has the rules for working here.
