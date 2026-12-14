@@ -1,0 +1,1069 @@
+-- ===================================================================
+-- FUSE: RAILGUN's own linker (bible doc 07), ELF64 x86-64 first
+-- ===================================================================
+-- `railgun --fuse -o <program> <a.o> <b.o> ...` reads ELF64 relocatable
+-- objects (MUZZLE's, and the V4 runtime objects) and writes a runnable
+-- Linux executable itself: no ld, no lld, no Clang driver.
+--
+-- What this first cut does, in the bible's phase order:
+--
+--   1. Ingestion: every input goes into one ByteBuffer that main owns
+--      (bootstrap globals cannot hold handles); objects, sections and
+--      symbols become rows of int vectors that point into it.
+--   3. Symbol resolution: the bible's state machine (doc 07 section 2) for
+--      strong, weak and undefined globals. Two strong definitions keep the
+--      first one, as `-z muldefs` does for the V4 runtime link today.
+--      A name nobody defines is imported from the C library.
+--   6. Synthetic sections: .interp, .hash, .dynsym, .dynstr, .rela.dyn,
+--      .plt (one `jmp [rip + got]` per imported function), _start,
+--      .dynamic and .got. Imports bind at load time (BIND_NOW, one
+--      GLOB_DAT per GOT slot), so there is no lazy PLT resolver.
+--   7. Layout: a non-PIE executable at 0x400000 with three PT_LOAD
+--      segments, R (headers, dynamic linking tables, read-only data),
+--      RX (.plt, _start, code) and RW (.dynamic, .got, data, .bss), each
+--      starting on a fresh page; every address is base + file offset.
+--   8. Copy and patch: each section's bytes stream into the output with
+--      its relocations applied in offset order (doc 07 section 3.1).
+--   9. Headers: ELF header and program headers (no section headers).
+--
+-- _start is FUSE's own (glibc's crt1 shape): it hands main, argc, argv
+-- and the loader's rtld_fini to __libc_start_main, which runs
+-- .init_array, calls main and exits with its result. The program needs
+-- libc.so.6 and libm.so.6, found by the dynamic loader at
+-- /lib64/ld-linux-x86-64.so.2.
+--
+-- Not yet (they refuse loudly instead): .a archives, GC-sections, common
+-- symbols, TLS, copy relocations (a PC32 reference to C library data),
+-- GOT references to local symbols, relocation types outside the table
+-- below. .eh_frame is dropped: FREAK code does not unwind.
+
+pilot fu_base = 4194304
+pilot fu_page = 4096
+pilot fu_interp = "/lib64/ld-linux-x86-64.so.2"
+pilot fu_nph = 7
+
+-- Inputs: one row per object.
+pilot fu_obj_name = 0
+pilot fu_obj_base = 0
+pilot fu_obj_sec0 = 0
+pilot fu_obj_nsec = 0
+pilot fu_obj_sym0 = 0
+pilot fu_obj_nsym = 0
+
+-- Sections, numbered across all objects (an object's section i is row
+-- sec0 + i). Kinds: 0 dropped, 1 code, 2 read-only data, 3 data,
+-- 4 zero-filled (.bss), 5 .init_array, 6 .fini_array.
+pilot fu_sec_name = 0
+pilot fu_sec_obj = 0
+pilot fu_sec_off = 0
+pilot fu_sec_size = 0
+pilot fu_sec_align = 0
+pilot fu_sec_kind = 0
+pilot fu_sec_addr = 0
+pilot fu_sec_rela = 0
+pilot fu_sec_nrela = 0
+
+-- Symbols, numbered across all objects. sec: a section row, -1 undefined,
+-- -2 absolute. bind: 0 local, 1 global, 2 weak. gid: the global's row.
+pilot fu_sym_name = 0
+pilot fu_sym_value = 0
+pilot fu_sym_sec = 0
+pilot fu_sym_bind = 0
+pilot fu_sym_type = 0
+pilot fu_sym_gid = 0
+
+-- Globals after resolution. state: 0 undefined, 1 weak, 2 strong,
+-- 3 imported, 4 FUSE's own (a libc_nonshared shim or __dso_handle, at
+-- address g_addr). def: the defining symbol row. strong_ref: some reference
+-- is not weak. got/plt/dyn: slot numbers, -1 when none.
+pilot fu_globals = 0
+pilot fu_g_name = 0
+pilot fu_g_state = 0
+pilot fu_g_def = 0
+pilot fu_g_strong_ref = 0
+pilot fu_g_got = 0
+pilot fu_g_plt = 0
+pilot fu_g_dyn = 0
+pilot fu_g_dynstr = 0
+pilot fu_g_addr = 0
+
+pilot fu_ngot = 0
+pilot fu_nplt = 0
+pilot fu_ndyn = 1
+pilot fu_nabs = 0
+pilot fu_dyn_order = 0
+pilot fu_got_order = 0
+pilot fu_plt_order = 0
+
+-- Addresses of the synthetic pieces (filled by fu_layout).
+pilot fu_interp_off = 0
+pilot fu_hash_off = 0
+pilot fu_dynsym_off = 0
+pilot fu_dynstr_off = 0
+pilot fu_dynstr_size = 0
+pilot fu_rela_off = 0
+pilot fu_nrela = 0
+pilot fu_r_end = 0
+pilot fu_plt_off = 0
+pilot fu_start_off = 0
+pilot fu_start_size = 48
+-- libc_nonshared.a's functions, which libc.so.6 does not export: FUSE
+-- writes each one (16 bytes after _start) when the program calls it.
+-- Each passes __dso_handle to the libc.so.6 routine it wraps.
+pilot fu_shim_names = "atexit at_quick_exit pthread_atfork __pthread_atfork"
+pilot fu_shim_gid = 0
+pilot fu_shim_kind = 0
+pilot fu_shim_target = 0
+pilot fu_x_end = 0
+pilot fu_dyn_off = 0
+pilot fu_ndynent = 0
+pilot fu_got_off = 0
+pilot fu_init_addr = 0
+pilot fu_init_size = 0
+pilot fu_fini_addr = 0
+pilot fu_fini_size = 0
+pilot fu_file_end = 0
+pilot fu_mem_end = 0
+pilot fu_libc_start = 0
+pilot fu_main_gid = 0
+
+-- Dynamic relocations, collected while patching: offset, type, symbol, addend.
+pilot fu_rd_off = 0
+pilot fu_rd_type = 0
+pilot fu_rd_sym = 0
+pilot fu_rd_add = 0
+
+task fu_init() -> void {
+    fu_obj_name = array_new()
+    fu_obj_base = rg_inew()
+    fu_obj_sec0 = rg_inew()
+    fu_obj_nsec = rg_inew()
+    fu_obj_sym0 = rg_inew()
+    fu_obj_nsym = rg_inew()
+    fu_sec_name = array_new()
+    fu_sec_obj = rg_inew()
+    fu_sec_off = rg_inew()
+    fu_sec_size = rg_inew()
+    fu_sec_align = rg_inew()
+    fu_sec_kind = rg_inew()
+    fu_sec_addr = rg_inew()
+    fu_sec_rela = rg_inew()
+    fu_sec_nrela = rg_inew()
+    fu_sym_name = array_new()
+    fu_sym_value = rg_inew()
+    fu_sym_sec = rg_inew()
+    fu_sym_bind = rg_inew()
+    fu_sym_type = rg_inew()
+    fu_sym_gid = rg_inew()
+    fu_globals = rg_map_new(4096)
+    fu_g_name = array_new()
+    fu_g_state = rg_inew()
+    fu_g_def = rg_inew()
+    fu_g_strong_ref = rg_inew()
+    fu_g_got = rg_inew()
+    fu_g_plt = rg_inew()
+    fu_g_dyn = rg_inew()
+    fu_g_dynstr = rg_inew()
+    fu_g_addr = rg_inew()
+    fu_dyn_order = rg_inew()
+    fu_got_order = rg_inew()
+    fu_plt_order = rg_inew()
+    fu_rd_off = rg_inew()
+    fu_rd_type = rg_inew()
+    fu_rd_sym = rg_inew()
+    fu_rd_add = rg_inew()
+    fu_shim_gid = rg_inew()
+    fu_shim_kind = rg_inew()
+    fu_shim_target = rg_inew()
+}
+
+-- ---- reading the input buffer ----
+
+-- n little-endian bytes at `at` (n = 8 gives the raw two's complement).
+task fu_le(inp: ByteBuffer, at: int, n: int) -> int {
+    inp.seek(at)
+    pilot v = 0
+    pilot i = 0
+    repeat until i >= n {
+        v = v | (inp.read_byte() << (8 * i))
+        i += 1
+    }
+    give back v
+}
+
+-- The NUL-terminated name at `at`.
+task fu_cstr(inp: ByteBuffer, at: int) -> word {
+    inp.seek(at)
+    pilot n = 0
+    repeat until inp.read_byte() == 0 or inp.remaining() <= 0 { n += 1 }
+    inp.seek(at)
+    give back inp.read_word(n)
+}
+
+task fu_copy(inp: ByteBuffer, out: ByteBuffer, from: int, count: int) -> void {
+    if count <= 0 { give back }
+    inp.seek(from)
+    pilot i = 0
+    repeat until i >= count {
+        out.write_byte(inp.read_byte())
+        i += 1
+    }
+}
+
+task fu_zeros(out: ByteBuffer, count: int) -> void {
+    pilot i = 0
+    repeat until i >= count {
+        out.write_byte(0)
+        i += 1
+    }
+}
+
+task fu_pad_to(out: ByteBuffer, offset: int) -> void {
+    fu_zeros(out, offset - out.length())
+}
+
+-- ---- ingestion ----
+
+task fu_kind_of(name: word, kind: int, flags: int) -> int {
+    if flags & 2 == 0 { give back 0 }
+    if kind == 1879048193 { give back 0 }
+    if name == ".eh_frame" { give back 0 }
+    if kind == 14 { give back 5 }
+    if kind == 15 { give back 6 }
+    if kind == 8 { give back 4 }
+    if kind != 1 {
+        rg_fail("FUSE: section " + name + " has type " + word_from_int(kind) + ", not supported yet")
+        give back 0
+    }
+    if flags & 1024 != 0 {
+        rg_fail("FUSE: thread-local section " + name + " is not supported yet")
+        give back 0
+    }
+    if flags & 4 != 0 { give back 1 }
+    if flags & 1 != 0 { give back 3 }
+    give back 2
+}
+
+-- Reads the object at `b` (already in the input buffer) into the tables.
+task fu_read_object(inp: ByteBuffer, path: word, b: int, size: int) -> void {
+    if size < 64 or fu_le(inp, b, 4) != 1179403647 {
+        rg_fail("FUSE: " + path + " is not an ELF file")
+        give back
+    }
+    if fu_le(inp, b + 4, 1) != 2 or fu_le(inp, b + 5, 1) != 1 or fu_le(inp, b + 18, 2) != 62 {
+        rg_fail("FUSE: " + path + " is not a little-endian x86-64 ELF64 object")
+        give back
+    }
+    if fu_le(inp, b + 16, 2) != 1 {
+        rg_fail("FUSE: " + path + " is not a relocatable object (.a archives come later)")
+        give back
+    }
+    pilot shoff = fu_le(inp, b + 40, 8)
+    pilot nsec = fu_le(inp, b + 60, 2)
+    pilot shstr = fu_le(inp, b + 62, 2)
+    pilot strtab_off = b + fu_le(inp, b + shoff + shstr * 64 + 24, 8)
+    pilot obj = array_len(fu_obj_name)
+    pilot sec0 = rg_ilen(fu_sec_obj)
+    array_push(fu_obj_name, path)
+    rg_ipush(fu_obj_base, b)
+    rg_ipush(fu_obj_sec0, sec0)
+    rg_ipush(fu_obj_nsec, nsec)
+    pilot symtab = 0 - 1
+    pilot i = 0
+    repeat until i >= nsec {
+        pilot sh = b + shoff + i * 64
+        pilot name = fu_cstr(inp, strtab_off + fu_le(inp, sh, 4))
+        pilot kind = fu_le(inp, sh + 4, 4)
+        pilot flags = fu_le(inp, sh + 8, 8)
+        pilot align = fu_le(inp, sh + 48, 8)
+        if align < 1 { align = 1 }
+        array_push(fu_sec_name, name)
+        rg_ipush(fu_sec_obj, obj)
+        rg_ipush(fu_sec_off, b + fu_le(inp, sh + 24, 8))
+        rg_ipush(fu_sec_size, fu_le(inp, sh + 32, 8))
+        rg_ipush(fu_sec_align, align)
+        rg_ipush(fu_sec_kind, 0)
+        rg_ipush(fu_sec_addr, 0)
+        rg_ipush(fu_sec_rela, 0 - 1)
+        rg_ipush(fu_sec_nrela, 0)
+        if i > 0 { rg_iset(fu_sec_kind, sec0 + i, fu_kind_of(name, kind, flags)) }
+        if kind == 2 { symtab = i }
+        if kind == 17 { rg_fail("FUSE: section groups (COMDAT) in " + path + " are not supported yet") }
+        i += 1
+    }
+    -- Relocation sections attach to the section they patch.
+    i = 0
+    repeat until i >= nsec {
+        pilot sh = b + shoff + i * 64
+        pilot kind = fu_le(inp, sh + 4, 4)
+        if kind == 9 { rg_fail("FUSE: REL relocations (no addend) in " + path + " are not supported") }
+        if kind == 4 {
+            pilot target = sec0 + fu_le(inp, sh + 44, 4)
+            rg_iset(fu_sec_rela, target, b + fu_le(inp, sh + 24, 8))
+            rg_iset(fu_sec_nrela, target, fu_le(inp, sh + 32, 8) / 24)
+        }
+        i += 1
+    }
+    pilot sym0 = array_len(fu_sym_name)
+    rg_ipush(fu_obj_sym0, sym0)
+    if symtab < 0 {
+        rg_ipush(fu_obj_nsym, 0)
+        give back
+    }
+    pilot ssh = b + shoff + symtab * 64
+    pilot sym_off = b + fu_le(inp, ssh + 24, 8)
+    pilot nsym = fu_le(inp, ssh + 32, 8) / 24
+    pilot names_off = b + fu_le(inp, b + shoff + fu_le(inp, ssh + 40, 4) * 64 + 24, 8)
+    rg_ipush(fu_obj_nsym, nsym)
+    pilot s = 0
+    repeat until s >= nsym {
+        pilot at = sym_off + s * 24
+        pilot info = fu_le(inp, at + 4, 1)
+        pilot shndx = fu_le(inp, at + 6, 2)
+        pilot sec = 0 - 1
+        if shndx == 65521 {
+            sec = 0 - 2
+        } else if shndx == 65522 {
+            rg_fail("FUSE: common symbol " + fu_cstr(inp, names_off + fu_le(inp, at, 4)) + " in " + path + " is not supported yet (build with -fno-common)")
+        } else if shndx >= 65280 {
+            rg_fail("FUSE: extended section index in " + path + " is not supported yet")
+        } else if shndx > 0 {
+            sec = sec0 + shndx
+        }
+        array_push(fu_sym_name, fu_cstr(inp, names_off + fu_le(inp, at, 4)))
+        rg_ipush(fu_sym_value, fu_le(inp, at + 8, 8))
+        rg_ipush(fu_sym_sec, sec)
+        rg_ipush(fu_sym_bind, info >> 4)
+        rg_ipush(fu_sym_type, info & 15)
+        rg_ipush(fu_sym_gid, 0 - 1)
+        if info & 15 == 6 { rg_fail("FUSE: thread-local symbol in " + path + " is not supported yet") }
+        s += 1
+    }
+}
+
+-- ---- symbol resolution (doc 07 section 2) ----
+
+task fu_global(name: word) -> int {
+    pilot gid = rg_map_get(fu_globals, name)
+    if gid >= 0 { give back gid }
+    gid = array_len(fu_g_name)
+    array_push(fu_g_name, name)
+    rg_ipush(fu_g_state, 0)
+    rg_ipush(fu_g_def, 0 - 1)
+    rg_ipush(fu_g_strong_ref, 0)
+    rg_ipush(fu_g_got, 0 - 1)
+    rg_ipush(fu_g_plt, 0 - 1)
+    rg_ipush(fu_g_dyn, 0)
+    rg_ipush(fu_g_dynstr, 0)
+    rg_ipush(fu_g_addr, 0)
+    rg_map_put(fu_globals, name, gid)
+    give back gid
+}
+
+task fu_resolve() -> void {
+    pilot nsym = array_len(fu_sym_name)
+    pilot s = 0
+    repeat until s >= nsym {
+        pilot bind = rg_iget(fu_sym_bind, s)
+        pilot kind = rg_iget(fu_sym_type, s)
+        if (bind == 1 or bind == 2) and kind != 3 and kind != 4 {
+            pilot gid = fu_global(rg_wget(fu_sym_name, s))
+            rg_iset(fu_sym_gid, s, gid)
+            pilot cur = rg_iget(fu_g_state, gid)
+            if rg_iget(fu_sym_sec, s) == 0 - 1 {
+                if bind == 1 { rg_iset(fu_g_strong_ref, gid, 1) }
+            } else if bind == 1 {
+                -- Strong: replaces undefined and weak; a second strong
+                -- definition keeps the first (muldefs).
+                if cur < 2 {
+                    rg_iset(fu_g_state, gid, 2)
+                    rg_iset(fu_g_def, gid, s)
+                }
+            } else if cur == 0 {
+                rg_iset(fu_g_state, gid, 1)
+                rg_iset(fu_g_def, gid, s)
+            }
+        }
+        s += 1
+    }
+    -- FUSE's own references: the entry point and the libc start routine.
+    fu_main_gid = fu_global("main")
+    if rg_iget(fu_g_state, fu_main_gid) == 0 { rg_fail("FUSE: no input defines main") }
+    fu_libc_start = fu_global("__libc_start_main")
+    if rg_iget(fu_g_state, fu_libc_start) == 0 { rg_iset(fu_g_strong_ref, fu_libc_start, 1) }
+    fu_shims()
+    -- Whatever is still undefined comes from the C library.
+    pilot g = 0
+    pilot count = array_len(fu_g_name)
+    repeat until g >= count {
+        if rg_iget(fu_g_state, g) == 0 { rg_iset(fu_g_state, g, 3) }
+        g += 1
+    }
+    fu_need_got(fu_libc_start)
+    pilot k = 0
+    repeat until k >= rg_ilen(fu_shim_target) {
+        fu_need_got(rg_iget(fu_shim_target, k))
+        k += 1
+    }
+}
+
+-- Claims each undefined libc_nonshared name the program uses, and
+-- __dso_handle (the executable's handle for __cxa_atexit: its ELF header).
+task fu_shims() -> void {
+    pilot dso = rg_map_get(fu_globals, "__dso_handle")
+    if dso >= 0 and rg_iget(fu_g_state, dso) == 0 {
+        rg_iset(fu_g_state, dso, 4)
+        rg_iset(fu_g_addr, dso, fu_base)
+    }
+    pilot n = fu_shim_names.bytes()
+    pilot a = 0
+    pilot kind = 0
+    repeat until a >= n {
+        pilot b = a
+        repeat until b >= n or fu_shim_names.byte_at(b) == 32 { b += 1 }
+        pilot gid = rg_map_get(fu_globals, fu_shim_names.slice(a, b))
+        if gid >= 0 and rg_iget(fu_g_state, gid) == 0 {
+            pilot target = "__cxa_atexit"
+            if kind == 1 { target = "__cxa_at_quick_exit" }
+            if kind >= 2 { target = "__register_atfork" }
+            pilot t = fu_global(target)
+            rg_iset(fu_g_strong_ref, t, 1)
+            rg_iset(fu_g_state, gid, 4)
+            rg_iset(fu_g_addr, gid, rg_ilen(fu_shim_gid))
+            rg_ipush(fu_shim_gid, gid)
+            rg_ipush(fu_shim_kind, kind)
+            rg_ipush(fu_shim_target, t)
+        }
+        kind += 1
+        a = b + 1
+    }
+}
+
+task fu_need_got(gid: int) -> void {
+    if rg_iget(fu_g_got, gid) >= 0 { give back }
+    rg_iset(fu_g_got, gid, fu_ngot)
+    rg_ipush(fu_got_order, gid)
+    fu_ngot += 1
+    if rg_iget(fu_g_state, gid) == 3 { fu_need_dyn(gid) }
+}
+
+task fu_need_dyn(gid: int) -> void {
+    if rg_iget(fu_g_dyn, gid) > 0 { give back }
+    rg_iset(fu_g_dyn, gid, fu_ndyn)
+    rg_ipush(fu_dyn_order, gid)
+    fu_ndyn += 1
+}
+
+task fu_need_plt(gid: int) -> void {
+    if rg_iget(fu_g_plt, gid) >= 0 { give back }
+    fu_need_got(gid)
+    rg_iset(fu_g_plt, gid, fu_nplt)
+    rg_ipush(fu_plt_order, gid)
+    fu_nplt += 1
+}
+
+task fu_reloc_supported(kind: int) -> bool {
+    give back kind == 1 or kind == 2 or kind == 4 or kind == 9 or kind == 10 or kind == 11 or kind == 24 or kind == 41 or kind == 42
+}
+
+task fu_is_got_reloc(kind: int) -> bool {
+    give back kind == 9 or kind == 41 or kind == 42
+}
+
+-- Pass 1 over every kept section's relocations: which globals need a GOT
+-- slot, a PLT stub or a dynamic symbol.
+task fu_scan_relocs(inp: ByteBuffer) -> void {
+    pilot nsec = rg_ilen(fu_sec_obj)
+    pilot sec = 0
+    repeat until sec >= nsec or rg_failed {
+        pilot rela = rg_iget(fu_sec_rela, sec)
+        if rg_iget(fu_sec_kind, sec) != 0 and rela >= 0 {
+            pilot obj = rg_iget(fu_sec_obj, sec)
+            pilot sym0 = rg_iget(fu_obj_sym0, obj)
+            pilot n = rg_iget(fu_sec_nrela, sec)
+            pilot r = 0
+            repeat until r >= n or rg_failed {
+                pilot info = fu_le(inp, rela + r * 24 + 8, 8)
+                pilot kind = info & 4294967295
+                pilot s = sym0 + (info >> 32)
+                if not fu_reloc_supported(kind) {
+                    rg_fail("FUSE: relocation type " + word_from_int(kind) + " in " + rg_wget(fu_sec_name, sec) + " of " + rg_wget(fu_obj_name, obj) + " is not supported yet")
+                }
+                pilot gid = rg_iget(fu_sym_gid, s)
+                if gid < 0 {
+                    if fu_is_got_reloc(kind) { rg_fail("FUSE: GOT reference to local symbol " + rg_wget(fu_sym_name, s) + " is not supported yet") }
+                } else {
+                    pilot imported = rg_iget(fu_g_state, gid) == 3
+                    if fu_is_got_reloc(kind) { fu_need_got(gid) }
+                    if kind == 4 and imported { fu_need_plt(gid) }
+                    if kind == 1 and imported and rg_iget(fu_sec_kind, sec) == 2 {
+                        rg_fail("FUSE: read-only " + rg_wget(fu_sec_name, sec) + " of " + rg_wget(fu_obj_name, obj) + " holds the address of C library symbol " + rg_wget(fu_g_name, gid) + " (text relocations are not supported)")
+                    }
+                    if kind == 1 and imported {
+                        fu_need_dyn(gid)
+                        fu_nabs += 1
+                    }
+                    if imported and (kind == 2 or kind == 10 or kind == 11 or kind == 24) {
+                        rg_fail("FUSE: " + rg_wget(fu_obj_name, obj) + " refers to C library symbol " + rg_wget(fu_g_name, gid) + " directly (copy relocations are not supported yet)")
+                    }
+                }
+                r += 1
+            }
+        }
+        sec += 1
+    }
+}
+
+-- ---- layout ----
+
+-- Places every section of `kind`, in input order, from `off`; gives back the end.
+task fu_place(kind: int, off: int) -> int {
+    pilot nsec = rg_ilen(fu_sec_obj)
+    pilot at = off
+    pilot sec = 0
+    repeat until sec >= nsec {
+        if rg_iget(fu_sec_kind, sec) == kind {
+            at = rg_round_up(at, rg_iget(fu_sec_align, sec))
+            rg_iset(fu_sec_addr, sec, fu_base + at)
+            at += rg_iget(fu_sec_size, sec)
+        }
+        sec += 1
+    }
+    give back at
+}
+
+task fu_layout(dynstr_size: int) -> void {
+    pilot off = 64 + 56 * fu_nph
+    fu_interp_off = off
+    off += fu_interp.bytes() + 1
+    off = rg_round_up(off, 8)
+    fu_hash_off = off
+    off += 4 * (3 + fu_ndyn)
+    off = rg_round_up(off, 8)
+    fu_dynsym_off = off
+    off += 24 * fu_ndyn
+    fu_dynstr_off = off
+    fu_dynstr_size = dynstr_size
+    off += dynstr_size
+    off = rg_round_up(off, 8)
+    fu_rela_off = off
+    fu_nrela = fu_ngot_imports() + fu_nabs
+    off += 24 * fu_nrela
+    fu_r_end = fu_place(2, off)
+    fu_plt_off = rg_round_up(fu_r_end, fu_page)
+    fu_start_off = fu_plt_off + 16 * fu_nplt
+    pilot k = 0
+    repeat until k >= rg_ilen(fu_shim_gid) {
+        rg_iset(fu_g_addr, rg_iget(fu_shim_gid, k), fu_base + fu_start_off + fu_start_size + 16 * k)
+        k += 1
+    }
+    fu_x_end = fu_place(1, fu_start_off + fu_start_size + 16 * rg_ilen(fu_shim_gid))
+    fu_dyn_off = rg_round_up(fu_x_end, fu_page)
+    -- NEEDED x2, HASH, STRTAB, SYMTAB, STRSZ, SYMENT, DEBUG, FLAGS,
+    -- FLAGS_1, NULL; RELA/RELASZ/RELAENT; room for both init/fini pairs
+    -- (their sizes are only known below; unused ones stay DT_NULL).
+    fu_ndynent = 15
+    if fu_nrela > 0 { fu_ndynent += 3 }
+    off = fu_dyn_off + 16 * fu_ndynent
+    off = rg_round_up(off, 8)
+    fu_got_off = off
+    off += 8 * fu_ngot
+    pilot init_start = rg_round_up(off, 8)
+    off = fu_place(5, init_start)
+    fu_init_addr = fu_base + init_start
+    fu_init_size = off - init_start
+    pilot fini_start = rg_round_up(off, 8)
+    off = fu_place(6, fini_start)
+    fu_fini_addr = fu_base + fini_start
+    fu_fini_size = off - fini_start
+    fu_file_end = fu_place(3, off)
+    fu_mem_end = fu_place(4, fu_file_end)
+}
+
+-- Imported GOT slots: one GLOB_DAT each.
+task fu_ngot_imports() -> int {
+    pilot n = 0
+    pilot i = 0
+    repeat until i >= fu_ngot {
+        if rg_iget(fu_g_state, rg_iget(fu_got_order, i)) == 3 { n += 1 }
+        i += 1
+    }
+    give back n
+}
+
+-- ---- addresses ----
+
+task fu_sym_addr(s: int) -> int {
+    pilot sec = rg_iget(fu_sym_sec, s)
+    pilot value = rg_iget(fu_sym_value, s)
+    if sec == 0 - 2 { give back value }
+    if sec < 0 {
+        rg_fail("FUSE: symbol " + rg_wget(fu_sym_name, s) + " has no definition")
+        give back 0
+    }
+    if rg_iget(fu_sec_kind, sec) == 0 {
+        rg_fail("FUSE: symbol " + rg_wget(fu_sym_name, s) + " lives in dropped section " + rg_wget(fu_sec_name, sec))
+        give back 0
+    }
+    give back rg_iget(fu_sec_addr, sec) + value
+}
+
+task fu_global_addr(gid: int) -> int {
+    pilot state = rg_iget(fu_g_state, gid)
+    if state == 4 { give back rg_iget(fu_g_addr, gid) }
+    if state == 3 {
+        pilot plt = rg_iget(fu_g_plt, gid)
+        if plt >= 0 { give back fu_base + fu_plt_off + 16 * plt }
+        give back 0
+    }
+    give back fu_sym_addr(rg_iget(fu_g_def, gid))
+}
+
+task fu_got_addr(gid: int) -> int {
+    give back fu_base + fu_got_off + 8 * rg_iget(fu_g_got, gid)
+}
+
+-- ---- copy and patch ----
+
+task fu_check_range(value: int, lo: int, hi: int, kind: int, sec: int) -> void {
+    if value < lo or value > hi {
+        rg_fail("FUSE: relocation type " + word_from_int(kind) + " in " + rg_wget(fu_sec_name, sec) + " of " + rg_wget(fu_obj_name, rg_iget(fu_sec_obj, sec)) + " is out of range")
+    }
+}
+
+-- The section's relocations as offset-sorted rows of four int vectors.
+task fu_sorted_relocs(inp: ByteBuffer, sec: int, offs: int, kinds: int, syms: int, adds: int) -> void {
+    pilot rela = rg_iget(fu_sec_rela, sec)
+    if rela < 0 { give back }
+    pilot sym0 = rg_iget(fu_obj_sym0, rg_iget(fu_sec_obj, sec))
+    pilot n = rg_iget(fu_sec_nrela, sec)
+    pilot r = 0
+    repeat until r >= n {
+        pilot at = rela + r * 24
+        pilot off = fu_le(inp, at, 8)
+        pilot info = fu_le(inp, at + 8, 8)
+        pilot add = fu_le(inp, at + 16, 8)
+        -- Insertion keeps them sorted; assemblers already emit them in order.
+        pilot j = rg_ilen(offs)
+        rg_ipush(offs, off)
+        rg_ipush(kinds, info & 4294967295)
+        rg_ipush(syms, sym0 + (info >> 32))
+        rg_ipush(adds, add)
+        repeat until j <= 0 or rg_iget(offs, j - 1) <= off {
+            rg_iset(offs, j, rg_iget(offs, j - 1))
+            rg_iset(kinds, j, rg_iget(kinds, j - 1))
+            rg_iset(syms, j, rg_iget(syms, j - 1))
+            rg_iset(adds, j, rg_iget(adds, j - 1))
+            j -= 1
+        }
+        rg_iset(offs, j, off)
+        rg_iset(kinds, j, info & 4294967295)
+        rg_iset(syms, j, sym0 + (info >> 32))
+        rg_iset(adds, j, add)
+        r += 1
+    }
+}
+
+-- Writes one section's bytes with its relocations applied.
+task fu_emit_section(inp: ByteBuffer, out: ByteBuffer, sec: int) -> void {
+    pilot start = rg_iget(fu_sec_off, sec)
+    pilot size = rg_iget(fu_sec_size, sec)
+    pilot base = rg_iget(fu_sec_addr, sec)
+    pilot offs = rg_inew()
+    pilot kinds = rg_inew()
+    pilot syms = rg_inew()
+    pilot adds = rg_inew()
+    fu_sorted_relocs(inp, sec, offs, kinds, syms, adds)
+    pilot pos = 0
+    pilot n = rg_ilen(offs)
+    pilot r = 0
+    repeat until r >= n or rg_failed {
+        pilot off = rg_iget(offs, r)
+        pilot kind = rg_iget(kinds, r)
+        pilot s = rg_iget(syms, r)
+        pilot a = rg_iget(adds, r)
+        if off < pos {
+            rg_fail("FUSE: overlapping relocations in " + rg_wget(fu_sec_name, sec))
+            give back
+        }
+        fu_copy(inp, out, start + pos, off - pos)
+        pilot p = base + off
+        pilot gid = rg_iget(fu_sym_gid, s)
+        pilot imported = gid >= 0 and rg_iget(fu_g_state, gid) == 3
+        pilot target = 0
+        if gid >= 0 { target = fu_global_addr(gid) } else { target = fu_sym_addr(s) }
+        pilot width = 4
+        pilot value = 0
+        if kind == 1 {
+            width = 8
+            if imported {
+                rg_ipush(fu_rd_off, p)
+                rg_ipush(fu_rd_type, 1)
+                rg_ipush(fu_rd_sym, rg_iget(fu_g_dyn, gid))
+                rg_ipush(fu_rd_add, a)
+                value = a
+            } else {
+                value = target + a
+            }
+        } else if kind == 2 or kind == 4 {
+            value = target + a - p
+            fu_check_range(value, 0 - 2147483648, 2147483647, kind, sec)
+        } else if fu_is_got_reloc(kind) {
+            value = fu_got_addr(gid) + a - p
+            fu_check_range(value, 0 - 2147483648, 2147483647, kind, sec)
+        } else if kind == 10 {
+            value = target + a
+            fu_check_range(value, 0, 4294967295, kind, sec)
+        } else if kind == 11 {
+            value = target + a
+            fu_check_range(value, 0 - 2147483648, 2147483647, kind, sec)
+        } else if kind == 24 {
+            width = 8
+            value = target + a - p
+        }
+        rg_mz_buf_le(out, value, width)
+        pos = off + width
+        r += 1
+    }
+    fu_copy(inp, out, start + pos, size - pos)
+    rg_irelease(offs)
+    rg_irelease(kinds)
+    rg_irelease(syms)
+    rg_irelease(adds)
+}
+
+task fu_emit_kind(inp: ByteBuffer, out: ByteBuffer, kind: int) -> void {
+    pilot nsec = rg_ilen(fu_sec_obj)
+    pilot sec = 0
+    repeat until sec >= nsec or rg_failed {
+        if rg_iget(fu_sec_kind, sec) == kind {
+            fu_pad_to(out, rg_iget(fu_sec_addr, sec) - fu_base)
+            fu_emit_section(inp, out, sec)
+        }
+        sec += 1
+    }
+}
+
+-- ---- synthetic pieces ----
+
+task fu_phdr(out: ByteBuffer, kind: int, flags: int, off: int, filesz: int, memsz: int, align: int) -> void {
+    rg_mz_buf_le(out, kind, 4)
+    rg_mz_buf_le(out, flags, 4)
+    rg_mz_buf_le(out, off, 8)
+    rg_mz_buf_le(out, fu_base + off, 8)
+    rg_mz_buf_le(out, fu_base + off, 8)
+    rg_mz_buf_le(out, filesz, 8)
+    rg_mz_buf_le(out, memsz, 8)
+    rg_mz_buf_le(out, align, 8)
+}
+
+task fu_headers(out: ByteBuffer) -> void {
+    rg_mz_bytes(out, "127 69 76 70 2 1 1 0 0 0 0 0 0 0 0 0")
+    rg_mz_buf_le(out, 2, 2)
+    rg_mz_buf_le(out, 62, 2)
+    rg_mz_buf_le(out, 1, 4)
+    rg_mz_buf_le(out, fu_base + fu_start_off, 8)
+    rg_mz_buf_le(out, 64, 8)
+    rg_mz_buf_le(out, 0, 8)
+    rg_mz_buf_le(out, 0, 4)
+    rg_mz_buf_le(out, 64, 2)
+    rg_mz_buf_le(out, 56, 2)
+    rg_mz_buf_le(out, fu_nph, 2)
+    rg_mz_buf_le(out, 64, 2)
+    rg_mz_buf_le(out, 0, 2)
+    rg_mz_buf_le(out, 0, 2)
+    fu_phdr(out, 6, 4, 64, 56 * fu_nph, 56 * fu_nph, 8)
+    fu_phdr(out, 3, 4, fu_interp_off, fu_interp.bytes() + 1, fu_interp.bytes() + 1, 1)
+    fu_phdr(out, 1, 4, 0, fu_r_end, fu_r_end, fu_page)
+    fu_phdr(out, 1, 5, fu_plt_off, fu_x_end - fu_plt_off, fu_x_end - fu_plt_off, fu_page)
+    fu_phdr(out, 1, 6, fu_dyn_off, fu_file_end - fu_dyn_off, fu_mem_end - fu_dyn_off, fu_page)
+    fu_phdr(out, 2, 6, fu_dyn_off, 16 * fu_ndynent, 16 * fu_ndynent, 8)
+    -- PT_GNU_STACK: a non-executable stack.
+    rg_mz_buf_le(out, 1685382481, 4)
+    rg_mz_buf_le(out, 6, 4)
+    fu_zeros(out, 40)
+    rg_mz_buf_le(out, 16, 8)
+}
+
+-- SysV .hash with one bucket: the chain walks every dynamic symbol.
+task fu_hash(out: ByteBuffer) -> void {
+    rg_mz_buf_le(out, 1, 4)
+    rg_mz_buf_le(out, fu_ndyn, 4)
+    rg_mz_buf_le(out, fu_ndyn - 1, 4)
+    pilot i = 0
+    repeat until i >= fu_ndyn {
+        if i == 0 { rg_mz_buf_le(out, 0, 4) } else { rg_mz_buf_le(out, i - 1, 4) }
+        i += 1
+    }
+}
+
+task fu_dynsym(out: ByteBuffer) -> void {
+    fu_zeros(out, 24)
+    pilot i = 0
+    repeat until i >= fu_ndyn - 1 {
+        pilot gid = rg_iget(fu_dyn_order, i)
+        rg_mz_buf_le(out, rg_iget(fu_g_dynstr, gid), 4)
+        if rg_iget(fu_g_strong_ref, gid) == 1 { rg_mz_buf_le(out, 16, 1) } else { rg_mz_buf_le(out, 32, 1) }
+        fu_zeros(out, 19)
+        i += 1
+    }
+}
+
+-- The dynamic string table: the needed libraries, then each dynamic symbol.
+task fu_dynstr(strtab: ByteBuffer) -> void {
+    strtab.write_byte(0)
+    rg_mz_strtab_add(strtab, "libc.so.6")
+    rg_mz_strtab_add(strtab, "libm.so.6")
+    pilot i = 0
+    repeat until i >= fu_ndyn - 1 {
+        pilot gid = rg_iget(fu_dyn_order, i)
+        rg_iset(fu_g_dynstr, gid, rg_mz_strtab_add(strtab, rg_wget(fu_g_name, gid)))
+        i += 1
+    }
+}
+
+task fu_rela_entry(out: ByteBuffer, off: int, kind: int, sym: int, add: int) -> void {
+    rg_mz_buf_le(out, off, 8)
+    rg_mz_buf_le(out, kind, 4)
+    rg_mz_buf_le(out, sym, 4)
+    rg_mz_buf_le(out, add, 8)
+}
+
+-- GLOB_DAT for each imported GOT slot, then the absolute references the
+-- patch pass collected.
+task fu_rela_dyn(out: ByteBuffer) -> void {
+    pilot i = 0
+    repeat until i >= fu_ngot {
+        pilot gid = rg_iget(fu_got_order, i)
+        if rg_iget(fu_g_state, gid) == 3 { fu_rela_entry(out, fu_got_addr(gid), 6, rg_iget(fu_g_dyn, gid), 0) }
+        i += 1
+    }
+    i = 0
+    repeat until i >= rg_ilen(fu_rd_off) {
+        fu_rela_entry(out, rg_iget(fu_rd_off, i), rg_iget(fu_rd_type, i), rg_iget(fu_rd_sym, i), rg_iget(fu_rd_add, i))
+        i += 1
+    }
+}
+
+-- One 16-byte stub per imported function: jmp [rip + its GOT slot], int3 padding.
+task fu_plt(out: ByteBuffer) -> void {
+    pilot i = 0
+    repeat until i >= fu_nplt {
+        pilot gid = rg_iget(fu_plt_order, i)
+        pilot at = fu_base + fu_plt_off + 16 * i
+        rg_mz_bytes(out, "255 37")
+        rg_mz_buf_le(out, fu_got_addr(gid) - (at + 6), 4)
+        rg_mz_bytes(out, "204 204 204 204 204 204 204 204 204 204")
+        i += 1
+    }
+}
+
+-- _start (glibc crt1 shape): __libc_start_main(main, argc, argv, 0, 0, rtld_fini, stack_end).
+task fu_start(out: ByteBuffer) -> void {
+    pilot at = fu_base + fu_start_off
+    rg_mz_bytes(out, "49 237")
+    rg_mz_bytes(out, "73 137 209")
+    rg_mz_bytes(out, "94")
+    rg_mz_bytes(out, "72 137 226")
+    rg_mz_bytes(out, "72 131 228 240")
+    rg_mz_bytes(out, "80")
+    rg_mz_bytes(out, "84")
+    rg_mz_bytes(out, "69 49 192")
+    rg_mz_bytes(out, "49 201")
+    rg_mz_bytes(out, "72 199 199")
+    rg_mz_buf_le(out, fu_global_addr(fu_main_gid), 4)
+    pilot next = at + out.length() + 6
+    rg_mz_bytes(out, "255 21")
+    rg_mz_buf_le(out, fu_got_addr(fu_libc_start) - next, 4)
+    rg_mz_bytes(out, "244")
+    fu_pad_to(out, fu_start_size)
+    -- The shims: load __dso_handle into the wrapped routine's last
+    -- argument register, then jump through its GOT slot.
+    pilot k = 0
+    repeat until k >= rg_ilen(fu_shim_gid) {
+        pilot kind = rg_iget(fu_shim_kind, k)
+        pilot from = out.length()
+        if kind == 0 {
+            rg_mz_bytes(out, "49 246 186")
+        } else if kind == 1 {
+            rg_mz_bytes(out, "190")
+        } else {
+            rg_mz_bytes(out, "185")
+        }
+        rg_mz_buf_le(out, fu_base, 4)
+        rg_mz_bytes(out, "255 37")
+        rg_mz_buf_le(out, fu_got_addr(rg_iget(fu_shim_target, k)) - (at + out.length() + 4), 4)
+        fu_pad_to(out, from + 16)
+        k += 1
+    }
+}
+
+task fu_dyn_entry(out: ByteBuffer, tag: int, value: int) -> void {
+    rg_mz_buf_le(out, tag, 8)
+    rg_mz_buf_le(out, value, 8)
+}
+
+task fu_dynamic(out: ByteBuffer) -> void {
+    pilot start = out.length()
+    fu_dyn_entry(out, 1, 1)
+    fu_dyn_entry(out, 1, 11)
+    fu_dyn_entry(out, 4, fu_base + fu_hash_off)
+    fu_dyn_entry(out, 5, fu_base + fu_dynstr_off)
+    fu_dyn_entry(out, 6, fu_base + fu_dynsym_off)
+    fu_dyn_entry(out, 10, fu_dynstr_size)
+    fu_dyn_entry(out, 11, 24)
+    if fu_nrela > 0 {
+        fu_dyn_entry(out, 7, fu_base + fu_rela_off)
+        fu_dyn_entry(out, 8, 24 * fu_nrela)
+        fu_dyn_entry(out, 9, 24)
+    }
+    if fu_init_size > 0 {
+        fu_dyn_entry(out, 25, fu_init_addr)
+        fu_dyn_entry(out, 27, fu_init_size)
+    }
+    if fu_fini_size > 0 {
+        fu_dyn_entry(out, 26, fu_fini_addr)
+        fu_dyn_entry(out, 28, fu_fini_size)
+    }
+    fu_dyn_entry(out, 21, 0)
+    fu_dyn_entry(out, 30, 8)
+    fu_dyn_entry(out, 1879048187, 1)
+    fu_pad_to(out, start + 16 * fu_ndynent)
+}
+
+-- GOT slots of FUSE-defined symbols hold their address; imported ones are
+-- filled by the loader (GLOB_DAT).
+task fu_got(out: ByteBuffer) -> void {
+    pilot i = 0
+    repeat until i >= fu_ngot {
+        pilot gid = rg_iget(fu_got_order, i)
+        if rg_iget(fu_g_state, gid) == 3 { rg_mz_buf_le(out, 0, 8) } else { rg_mz_buf_le(out, fu_global_addr(gid), 8) }
+        i += 1
+    }
+}
+
+-- ---- the program ----
+
+-- Marks the written program executable (rwxr-xr-x).
+task fu_chmod(path: word) -> bool {
+    pilot n = path.bytes()
+    pilot cut = 0 - 1
+    pilot i = 0
+    repeat until i >= n {
+        if path.byte_at(i) == 47 { cut = i }
+        i += 1
+    }
+    pilot dir = "."
+    pilot name = path
+    if cut == 0 { dir = "/" }
+    if cut > 0 { dir = path.slice(0, cut) }
+    if cut >= 0 { name = path.slice(cut + 1, n) }
+    pilot ticket = fs::open_dir_ticket(dir)
+    pilot ok = fs::result_ok(ticket)
+    if ok {
+        pilot set = fs::set_mode_relative_checked(ticket, name, 493)
+        ok = fs::result_ok(set)
+        fs::result_release(set)
+    }
+    fs::result_release(ticket)
+    give back ok
+}
+
+task fu_write(inp: ByteBuffer, path: word) -> bool {
+    pilot strtab = ByteBuffer::new()
+    fu_dynstr(strtab)
+    fu_layout(strtab.length())
+    pilot out = ByteBuffer::new()
+    -- Code and data first (the patch pass collects the absolute dynamic
+    -- relocations), into their own buffer at their final offsets.
+    pilot body = ByteBuffer::new()
+    fu_pad_to(body, fu_plt_off)
+    fu_plt(body)
+    pilot head = ByteBuffer::new()
+    fu_start(head)
+    fu_copy(head, body, 0, head.length())
+    head.release()
+    fu_emit_kind(inp, body, 1)
+    fu_pad_to(body, fu_dyn_off)
+    fu_dynamic(body)
+    fu_pad_to(body, fu_got_off)
+    fu_got(body)
+    fu_emit_kind(inp, body, 5)
+    fu_emit_kind(inp, body, 6)
+    fu_emit_kind(inp, body, 3)
+    fu_pad_to(body, fu_file_end)
+    -- Then the read-only segment, which holds .rela.dyn and read-only data.
+    fu_headers(out)
+    fu_pad_to(out, fu_interp_off)
+    rg_mz_strtab_add(out, fu_interp)
+    fu_pad_to(out, fu_hash_off)
+    fu_hash(out)
+    fu_pad_to(out, fu_dynsym_off)
+    fu_dynsym(out)
+    fu_copy(strtab, out, 0, strtab.length())
+    fu_pad_to(out, fu_rela_off)
+    fu_rela_dyn(out)
+    fu_emit_kind(inp, out, 2)
+    fu_pad_to(out, fu_plt_off)
+    fu_copy(body, out, fu_plt_off, body.length() - fu_plt_off)
+    pilot ok = false
+    if not rg_failed {
+        pilot written = fs::write_bytes_checked(path, out)
+        ok = fs::result_ok(written)
+        fs::result_release(written)
+        if ok { ok = fu_chmod(path) }
+        if not ok { rg_fail("FUSE: cannot write " + path) }
+    }
+    strtab.release()
+    body.release()
+    out.release()
+    give back ok
+}
+
+-- railgun --fuse -o <program> <object>...
+task fu_main() -> int {
+    fu_init()
+    pilot out_path = ""
+    pilot inp = ByteBuffer::new()
+    pilot paths = array_new()
+    pilot i = 2
+    repeat until process::arg(i) == "" {
+        pilot arg = process::arg(i)
+        if arg == "-o" {
+            out_path = process::arg(i + 1)
+            i += 1
+        } else {
+            array_push(paths, arg)
+        }
+        i += 1
+    }
+    if out_path == "" or array_len(paths) == 0 {
+        say "RAILGUN-FAIL usage: railgun --fuse -o <program> <object.o>..."
+        give back 2
+    }
+    i = 0
+    repeat until i >= array_len(paths) or rg_failed {
+        pilot path = rg_wget(paths, i)
+        pilot read = fs::read_bytes_ticket(path)
+        if fs::result_ok(read) {
+            pilot bytes = fs::result_bytes(read)
+            pilot b = inp.length()
+            fu_copy(bytes, inp, 0, bytes.length())
+            fu_read_object(inp, path, b, bytes.length())
+            bytes.release()
+        } else {
+            rg_fail("FUSE: cannot read " + path + ": " + fs::result_error(read))
+        }
+        fs::result_release(read)
+        i += 1
+    }
+    if not rg_failed { fu_resolve() }
+    if not rg_failed { fu_scan_relocs(inp) }
+    if not rg_failed { fu_write(inp, out_path) }
+    inp.release()
+    if rg_failed {
+        say "RAILGUN-FAIL " + rg_error
+        give back 1
+    }
+    give back 0
+}
