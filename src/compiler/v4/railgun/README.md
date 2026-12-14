@@ -7,9 +7,10 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   x86-64 assembly (Intel syntax): System V AMD64 for Linux modules, Win64
   (RECOIL: arguments by position, shadow space, SEH unwind directives,
   page probes) for Windows modules. With `-o` it writes the object itself
-  (MUZZLE, its own encoder: no assembler), ELF64 or COFF. The system
-  linker finishes the job until FUSE exists. The design notes are at the
-  top of the file.
+  (MUZZLE, its own encoder: no assembler), ELF64 or COFF. With `--fuse`
+  RAILGUN links Linux programs itself (FUSE, below); elsewhere the system
+  linker still finishes the job. The design notes are at the top of the
+  file.
 - `muzzle.fk` is MUZZLE: the x86-64 encoder (branch relaxation included)
   and the ELF64 and COFF relocatable writers (COFF with the .xdata/.pdata
   unwind data built from the SEH directives). build_v4 flattens it after
@@ -62,6 +63,21 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   next block. `--windmill-test` checks random move sets
   on a symbolic machine. XMM allocation and interval splitting come
   next.
+- `fuse.fk` is FUSE, RAILGUN's own linker (bible doc 07), ELF64 first:
+  `railgun --fuse -o prog a.o b.o ...` reads MUZZLE's object and the V4
+  runtime objects and writes a dynamically linked Linux executable with no
+  ld, lld or Clang driver. It resolves symbols with the bible's
+  strong/weak/undefined table (two strong definitions keep the first, as
+  `-z muldefs` does for the V4 link), imports whatever is still undefined
+  from libc.so.6 and libm.so.6, and writes the synthetic pieces itself:
+  `_start` (handing `main` to `__libc_start_main`), one `jmp [rip + got]`
+  PLT stub per imported function, GOT slots bound at load time
+  (BIND_NOW, no lazy resolver), `.dynamic`, `.hash`, `.dynsym`,
+  `.rela.dyn`, and the libc_nonshared.a shims (`atexit`, `at_quick_exit`,
+  `pthread_atfork`) with `__dso_handle`. Three PT_LOAD segments (R, RX,
+  RW) at 0x400000, every section's relocations patched in offset order.
+  Archives, GC-sections, common symbols, TLS, copy relocations and PE32+
+  come next; each refuses loudly today.
 - `rgir_tests/` holds rgir programs (each names its expected exit status
   or stdout), `bad/` modules the verifier must refuse with a given code,
   `hash/` functions named `<group>__<variant>` for the hash checks, and
@@ -81,6 +97,7 @@ railgun --windmill-test <cases> <seed>   # MAGNETO: random parallel moves throug
 railgun --blake3 <len>...             # BLAKE3-256 of the official test-vector input of each length
 railgun --import module.ll            # the module as rgir text
 railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
+railgun --fuse -o prog f.o runtime/*.o   # FUSE: link a Linux executable, no system linker
 ```
 - `railgun_gate.py` is its differential gate (CI: "V4 LLVM bridge" job).
 
@@ -133,6 +150,11 @@ railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
    relocations, symbols and unwind data. On a Windows host the gate runs
    the examples themselves as Win64 programs (steps 2, 4 and 5 with COFF
    objects; rgir and V3.5 are System V only so far and say so).
+9. FUSE (Linux): every example's MUZZLE object, with the runtime objects,
+   is linked by `railgun --fuse` and must behave exactly like the LLVM
+   route. RAILGUN's own MUZZLE object linked by FUSE must write the same
+   assembly for its own module, and the self-built RAILGUN's FUSE must
+   write the same executable, byte for byte.
 
 ```
 python -B -u src/compiler/v4/railgun/railgun_gate.py            # everything
