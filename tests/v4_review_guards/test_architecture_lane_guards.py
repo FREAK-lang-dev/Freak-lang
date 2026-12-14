@@ -311,6 +311,7 @@ class ArchitectureLaneGuards(unittest.TestCase):
             "Runtime MIR word global exit release": "v4_mir_runtime_exit_releases_global(",
             "Runtime MIR loan temporary release": "v4_mir_runtime_lend_releases_operand(",
             "Runtime MIR discard release": "v4_mir_runtime_discard_releases_value(",
+            "Runtime MIR projection rest release": "v4_mir_runtime_projection_releases_rest(",
         }
         for label, needle in needles.items():
             with self.subTest(label=label):

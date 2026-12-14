@@ -2150,14 +2150,12 @@ task v4_codegen_llvm_projection_needs_check(mir_id: int, body_id: int, rvalue_id
     give back value < 0 or value >= length
 }
 
--- A projection of a call result that owns words, reading a slot that owns
--- none: the temporary sits in the call's result slot, so its drop glue
--- releases every leaf there once the slot is read. A projected slot that
--- owns words would be moved out of the temporary and stays named.
+-- Runtime MIR says the projection releases the rest of the call result it
+-- reads from. The FREAK aggregate ABI leaves that temporary in the call's
+-- result slot, so its drop glue runs there once the slot is read.
 task v4_codegen_llvm_projection_drops_rest(mir_id: int, body_id: int, rvalue_id: int) -> bool {
-    pilot operand = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
-    if v4_codegen_llvm_active_owned_mir != mir_id or operand < 0 or v4_codegen_llvm_type_owns_words(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) { give back false }
-    give back v4_codegen_llvm_type_owns_words(mir_id, v4_mir_rvalue_ty(mir_id, body_id, operand)) and v4_codegen_llvm_call_is_freak_abi(mir_id, body_id, operand) and v4_codegen_llvm_call_returns_aggregate(mir_id, body_id, operand)
+    if v4_codegen_llvm_active_owned_mir != mir_id or not v4_mir_runtime_projection_releases_rest(mir_id, body_id, rvalue_id) { give back false }
+    give back v4_codegen_llvm_call_returns_aggregate(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))
 }
 
 task v4_codegen_llvm_projection_rest_drop(mir_id: int, body_id: int, rvalue_id: int) -> word {
