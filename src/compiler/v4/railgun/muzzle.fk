@@ -81,6 +81,9 @@ pilot rg_mz_oreg: [int; 4] = [0; 4]
 pilot rg_mz_osize: [int; 4] = [0; 4]
 pilot rg_mz_obase: [int; 4] = [0; 4]
 pilot rg_mz_odisp: [int; 4] = [0; 4]
+-- memory operands: index register (-1: none) and log2 of its scale
+pilot rg_mz_oindex: [int; 4] = [0; 4]
+pilot rg_mz_oscale: [int; 4] = [0; 4]
 pilot rg_mz_ogot: [int; 4] = [0; 4]
 pilot rg_mz_oimm: [int; 4] = [0; 4]
 pilot rg_mz_osym = 0
@@ -347,6 +350,7 @@ task rg_mz_operand(k: int, raw: word) -> void {
     rg_mz_osize[k] = 0
     rg_mz_ogot[k] = 0
     rg_mz_odisp[k] = 0
+    rg_mz_oindex[k] = 0 - 1
     array_set(rg_mz_osym, k, "")
     pilot code = rg_mz_reg_code(text)
     if code >= 0 {
@@ -464,6 +468,9 @@ task rg_mz_enc(pfx: int, w: bool, o1: int, o2: int, o3: int, regf: int, rm: int,
         give back
     }
     if rmnum >= 8 { rex = rex + 1 }
+    pilot index = 0 - 1
+    if kind == 2 and rg_mz_obase[rm] >= 0 { index = rg_mz_oindex[rm] }
+    if index >= 8 { rex = rex + 2 }
     pilot force = false
     if bytes >= 1 and kind == 1 and rg_mz_osize[rm] == 1 and rmnum >= 4 and rmnum <= 7 { force = true }
     if bytes == 2 and regf >= 4 and regf <= 7 { force = true }
@@ -493,8 +500,13 @@ task rg_mz_enc(pfx: int, w: bool, o1: int, o2: int, o3: int, regf: int, rm: int,
         } else if rg_mz_fits8(disp) {
             mode = 1
         }
-        rg_mz_put(mode * 64 + r * 8 + base)
-        if base == 4 { rg_mz_put(36) }
+        if index >= 0 {
+            rg_mz_put(mode * 64 + r * 8 + 4)
+            rg_mz_put(rg_mz_oscale[rm] * 64 + (index % 8) * 8 + base)
+        } else {
+            rg_mz_put(mode * 64 + r * 8 + base)
+            if base == 4 { rg_mz_put(36) }
+        }
         if mode == 1 { rg_mz_le(disp, 1) }
         if mode == 2 { rg_mz_le(disp, 4) }
     }
@@ -1656,6 +1668,14 @@ task rg_x_mem(k: int, base: int, disp: int, size: int) -> void {
     rg_mz_odisp[k] = disp
     rg_mz_osize[k] = size
     rg_mz_ogot[k] = 0
+    rg_mz_oindex[k] = 0 - 1
+}
+
+-- [base + index * 2^scale + disp]; index is never rsp
+task rg_x_memx(k: int, base: int, index: int, scale: int, disp: int, size: int) -> void {
+    rg_x_mem(k, base, disp, size)
+    rg_mz_oindex[k] = index
+    rg_mz_oscale[k] = scale
 }
 
 task rg_x_rip(k: int, name: word, size: int, via_got: bool) -> void {
@@ -1664,6 +1684,7 @@ task rg_x_rip(k: int, name: word, size: int, via_got: bool) -> void {
     rg_mz_odisp[k] = 0
     rg_mz_osize[k] = size
     rg_mz_ogot[k] = 0
+    rg_mz_oindex[k] = 0 - 1
     if via_got { rg_mz_ogot[k] = 1 }
     array_set(rg_mz_osym, k, name)
 }
