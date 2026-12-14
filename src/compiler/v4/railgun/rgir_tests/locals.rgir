@@ -1,0 +1,158 @@
+; APFSDS (--release): stack-slot locals promoted to SSA across loops and
+; branches (a join of a stored and an overwritten value), a slot whose
+; address escapes stays in memory, and FREAK's runtime division and
+; remainder by constants (negative dividends included) lowered inline.
+; expect-stdout: -3 -1 3 1 -1 -3 1 -14 0 14 0 -7 0 7 111 9 42 5
+module "locals"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld\0A\00"
+global @fmt2: align 1, const = c"%ld %ld %ld %ld %ld %ld %ld \00"
+declare sysv @printf(ptr, ...) -> i32
+
+; Stand-ins for FREAK's runtime (freak_v4_numeric_runtime.c) without its
+; zero and overflow checks, so every route links without the runtime.
+fn local sysv @freak_v4_int_div(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = sdiv %a, %b
+  ret %r
+}
+
+fn local sysv @freak_v4_int_mod(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = srem %a, %b
+  ret %r
+}
+
+fn local sysv @freak_v4_uint_div(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = udiv %a, %b
+  ret %r
+}
+
+fn sysv @divs(i64 %x, i64 %y) -> i64 {
+
+entry(%x: i64, %y: i64):
+  %two = const.i64 2
+  %four = const.i64 4
+  %f = global_addr @fmt2
+  %d1 = call @freak_v4_int_div(%x, %two)
+  %r1 = call @freak_v4_int_mod(%x, %two)
+  %d2 = call @freak_v4_int_div(%y, %two)
+  %r2 = call @freak_v4_int_mod(%y, %two)
+  %d3 = call @freak_v4_int_div(%x, %four)
+  %r3 = call @freak_v4_int_mod(%x, %four)
+  %d4 = call @freak_v4_uint_div(%y, %four)
+  call @printf(%f, %d1, %r1, %d2, %r2, %d3, %r3, %d4)
+  %z = const.i64 0
+  ret %z
+}
+
+fn sysv @collatz(i64 %start) -> i64 {
+  slot %n: size 8, align 8
+  slot %steps: size 8, align 8
+
+entry(%start: i64):
+  %pn = stack_addr %n
+  %ps = stack_addr %steps
+  store %start, %pn
+  %zero = const.i64 0
+  store %zero, %ps
+  br head
+
+head:
+  %v = load.i64 %pn
+  %one = const.i64 1
+  %done = icmp.eq %v, %one
+  cond_br %done, out, body
+
+body:
+  %two = const.i64 2
+  %r = call @freak_v4_int_mod(%v, %two)
+  %even = icmp.eq %r, %zero
+  cond_br %even, halve, triple
+
+halve:
+  %h = call @freak_v4_int_div(%v, %two)
+  store %h, %pn
+  br step
+
+triple:
+  %three = const.i64 3
+  %t = mul %v, %three
+  %t1 = add %t, %one
+  store %t1, %pn
+  br step
+
+step:
+  %s = load.i64 %ps
+  %s1 = add %s, %one
+  store %s1, %ps
+  br head
+
+out:
+  %res = load.i64 %ps
+  ret %res
+}
+
+fn sysv @poke(ptr %p) -> void {
+
+entry(%p: ptr):
+  %v = const.i64 42
+  store %v, %p
+  ret
+}
+
+fn sysv @escape() -> i64 {
+  slot %x: size 8, align 8
+
+entry:
+  %px = stack_addr %x
+  call @poke(%px)
+  %v = load.i64 %px
+  ret %v
+}
+
+fn sysv @unset(i64 %c) -> i64 {
+  slot %u: size 8, align 8
+
+entry(%c: i64):
+  %pu = stack_addr %u
+  %nine = const.i64 9
+  store %nine, %pu
+  %zero = const.i64 0
+  %big = icmp.sgt %c, %zero
+  cond_br %big, set, read
+
+set:
+  store %c, %pu
+  br read
+
+read:
+  %v = load.i64 %pu
+  ret %v
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %c27 = const.i64 27
+  %steps = call @collatz(%c27)
+  %m7 = const.i64 -7
+  %p7 = const.i64 7
+  %d = call @divs(%m7, %p7)
+  %m28 = const.i64 -28
+  %p28 = const.i64 28
+  %d2 = call @divs(%m28, %p28)
+  %zero = const.i64 0
+  %u0 = call @unset(%zero)
+  %e = call @escape()
+  %five = const.i64 5
+  %u5 = call @unset(%five)
+  %f = global_addr @fmt
+  call @printf(%f, %steps, %u0, %e, %u5)
+  %z = const.i32 0
+  ret %z
+}
