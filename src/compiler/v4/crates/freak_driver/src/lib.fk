@@ -1000,6 +1000,12 @@ task v4_module_graph_import_std(module_text: word, plain: bool, span: word, std_
         v4_module_graph_add_diag(span, "standard library import needs a module", "write use std::" + "name for a module std.toml lists")
         give back
     }
+    -- std/runtime.fk is V3.5's LLVM backend glue: its wrappers take word
+    -- pointers as ints, which V4 words are not. V4 lowers fs:: itself.
+    if std_name == "runtime" {
+        v4_module_graph_add_diag(span, "std::runtime is V3.5 backend glue", "V4 lowers fs::read, fs::write and fs::append natively; call those instead of the llvm_fs_* wrappers")
+        give back
+    }
     pilot file = v4_module_graph_std_file(std_name)
     if file == "" {
         pilot help = "std.toml under the standard library root lists no module " + std_name
