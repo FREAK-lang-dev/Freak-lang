@@ -738,7 +738,14 @@ task rg_mz_encode(id: int, text: word) -> void {
         if s0 == 1 { op = 132 }
         rg_mz_enc(rg_mz_size_pfx(s0), s0 == 8, op, 0 - 1, 0 - 1, rg_mz_oreg[1], 0, rg_mz_bytes2(s0), 0, 0)
     } else if id == mz_imul {
-        if rg_mz_nops == 3 {
+        if rg_mz_nops == 1 {
+            -- one operand: rdx:rax = rax * r/m, signed
+            if s0 < 4 {
+                rg_fail("MUZZLE: unsupported operand size: " + text)
+                give back
+            }
+            rg_mz_enc(0, s0 == 8, 247, 0 - 1, 0 - 1, 5, 0, 0, 0, 0)
+        } else if rg_mz_nops == 3 {
             pilot imm = rg_mz_oimm[2]
             if rg_mz_fits8(imm) {
                 rg_mz_enc(0, s0 == 8, 107, 0 - 1, 0 - 1, rg_mz_oreg[0], 1, 0, 1, imm)
