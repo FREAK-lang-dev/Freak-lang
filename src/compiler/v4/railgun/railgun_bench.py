@@ -2,11 +2,11 @@
 for on every RAILGUN change.
 
 Runtime: bench/fib_collatz_bench.fk (fib(32) + Collatz 1..1M) is compiled by V4 to
-its module once, then built three ways: Clang -O0, Clang -O2, and RAILGUN plus the
-system assembler. All three must print the same thing; the best of N wall times
-is reported.
+its module once, then built by Clang -O0, Clang -O2, RAILGUN plus the system
+assembler, and RAILGUN's rgir routes (SLAMFIRE, CONDENSER, MAGNETO, APFSDS).
+All must print the same thing; the best of N wall times is reported.
 
-Compile: RAILGUN (built by V4 at Clang -O0, and built by itself) on its own module,
+Compile: RAILGUN (built by V4 at Clang -O0, by itself, and through APFSDS) on its own module,
 against Clang -O0 and -O2 on the same module, as assembly text and as an object
 written by MUZZLE (-o). Clang's assembler time on RAILGUN's text is listed apart:
 the text route needs it, the MUZZLE route does not.
@@ -74,6 +74,8 @@ def main() -> int:
     runtime = inprocess.runtime_objects(clang)
     railgun = gate.build_railgun(clang)
     self_built = gate.self_build(clang, railgun, runtime)
+    # the RAILGUN the gate's self-build linked from its own --release object
+    release_built = gate.exe(gate.WORK / "self" / "railgun-release")
     own_module = gate.WORK / "self" / "railgun.ll"
     if WORK.exists():
         shutil.rmtree(WORK)
@@ -109,6 +111,10 @@ def main() -> int:
     exes["RAILGUN CONDENSER + MAGNETO"] = WORK / "bench-mg"
     if inprocess.link(clang, [WORK / "bench-mg.o", *runtime], exes["RAILGUN CONDENSER + MAGNETO"]).returncode != 0:
         raise RuntimeError("MAGNETO build did not link")
+    checked([str(self_built), "--import", str(module_path), *gate.RELEASE, "-o", str(WORK / "bench-rel.o")], "APFSDS")
+    exes["RAILGUN APFSDS (--release)"] = WORK / "bench-rel"
+    if inprocess.link(clang, [WORK / "bench-rel.o", *runtime], exes["RAILGUN APFSDS (--release)"]).returncode != 0:
+        raise RuntimeError("APFSDS build did not link")
 
     print(f"railgun-bench runtime: {BENCH_SOURCE.name} (best of {args.runs})")
     expected = None
@@ -132,6 +138,8 @@ def main() -> int:
         ("RAILGUN --import -o", [str(railgun), "--import", str(own_module), "-o", str(WORK / "own-sf.o")]),
         ("RAILGUN --import --condense -o", [str(railgun), "--import", str(own_module), "--condense", "-o", str(WORK / "own-cd.o")]),
         ("RAILGUN ... --magneto -o", [str(railgun), "--import", str(own_module), "--condense", "--magneto", "-o", str(WORK / "own-mg.o")]),
+        ("RAILGUN --import --release -o", [str(railgun), "--import", str(own_module), *gate.RELEASE, "-o", str(WORK / "own-rel.o")]),
+        ("RAILGUN (APFSDS-built) -o", [str(release_built), str(own_module), "-o", str(WORK / "own-mz.o")]),
         ("clang -O0 -c", [clang, "-w", "-O0", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own0.o")]),
         ("clang -O2 -c", [clang, "-w", "-O2", "-c", "-x", "ir", str(own_module), "-o", str(WORK / "own2.o")]),
     )
