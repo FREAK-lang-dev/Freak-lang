@@ -677,6 +677,34 @@ def _clang_dry_run_checks(temporary: Path) -> None:
     else:
         raise AssertionError("real link accepted without output evidence")
 
+    # Execute the real recorder over a pre-existing artifact. Stub only the
+    # compiler process so the static suite needs no native toolchain.
+    import runpy
+
+    recorder = temporary / "dry_run_control.py"
+    recorder.write_text(LAB._recording_recorder_text(), encoding="utf-8")
+    output = temporary / "probe.exe"
+    output.write_bytes(b"existing artifact")
+    log = temporary / "dry_run_control.jsonl"
+    output_arg = str(output)
+    for probe in (True, False):
+        flags = (["-###"] if probe else []) + ["-x", "c", "-o", output_arg, "-"]
+        with patch.object(sys, "argv", [str(recorder), *flags]), patch.dict(os.environ, {
+            "FREAK_PERF_REAL_CLANG": "test-compiler",
+            "FREAK_PERF_CLANG_LOG": str(log),
+        }), patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(flags, 0)):
+            try:
+                runpy.run_path(str(recorder))
+            except SystemExit as error:
+                assert error.code == 0
+            else:
+                raise AssertionError("recorder returned without forwarding exit status")
+    dry, link = LAB._read_recording_log(log)
+    assert dry["output"] is None
+    assert link["output"]["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+    LAB._invocation_record(dry, "dry run with existing output")
+    LAB._invocation_record(link, "link with observed output")
+
 
 def _static_checks(temporary: Path) -> dict[str, Any]:
     RECORDER_CONTROLS.static_checks(LAB)
