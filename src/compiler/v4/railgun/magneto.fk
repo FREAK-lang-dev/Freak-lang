@@ -3,10 +3,12 @@
 -- ===================================================================
 -- First cut, `--magneto`, over the verified rgir SLAMFIRE is lowering:
 --
---   liveness   per-block live-in bitsets over the integer and pointer
+--   liveness   per-block use/def bitsets over the integer and pointer
 --              values (63 bits a word, so no word ever needs its sign
---              bit), iterated backward over the block layout to a fixed
---              point; block parameters are definitions at the block's
+--              bit), solved to a fixed point backward over the block
+--              layout by the AVX2 kernel kernels/magneto_liveness.S
+--              (four words a step; a word at a time on CPUs without
+--              AVX2); block parameters are definitions at the block's
 --              start and edge arguments are uses at its terminator;
 --   intervals  one backward walk builds each value's sorted, disjoint
 --              live ranges (gaps are lifetime holes) over half-point
@@ -33,6 +35,19 @@
 -- code) rather than exhaust RAILGUN's int heap.
 
 pilot mg_on = false
+
+-- The liveness kernel (kernels/magneto_liveness.S, linked into RAILGUN).
+extern [C] {
+    task mg_k_begin(blocks: std::ffi::c_int, words: std::ffi::c_int) -> std::ffi::c_int
+    task mg_k_use(block: std::ffi::c_int, c: std::ffi::c_int) -> void
+    task mg_k_def(block: std::ffi::c_int, c: std::ffi::c_int) -> void
+    task mg_k_edge(from: std::ffi::c_int, to: std::ffi::c_int) -> void
+    task mg_k_solve() -> std::ffi::c_int
+    task mg_k_out(block: std::ffi::c_int, word: std::ffi::c_int) -> std::ffi::c_size
+}
+
+-- The layout position whose use/def sets the liveness walk is filling.
+pilot mg_kb = 0
 -- Allocatable registers, in preference order.
 pilot mg_pool: [int; 5] = [3, 12, 13, 14, 15]
 pilot mg_pool_n = 5
@@ -51,7 +66,6 @@ pilot mg_ipos = 0
 pilot mg_ci = 0
 pilot mg_cv = 0
 pilot mg_words = 0
-pilot mg_live = 0
 pilot mg_tmp = 0
 -- ranges
 pilot mg_r_start = 0
@@ -64,22 +78,6 @@ pilot mg_cursor = 0
 pilot mg_wt = 1
 pilot mg_free: [int; 5] = [0; 5]
 pilot mg_wsum: [int; 5] = [0; 5]
-
--- ---- bitsets ----
-
-task mg_bit(c: int) -> int {
-    give back 1 << (c % 63)
-}
-
-task mg_set(set: int, base: int, c: int) -> void {
-    pilot w = base + c / 63
-    rg_iset(set, w, rg_iget(set, w) | mg_bit(c))
-}
-
-task mg_clear(set: int, base: int, c: int) -> void {
-    pilot w = base + c / 63
-    rg_iset(set, w, rg_iget(set, w) & (mg_bit(c) ^ (0 - 1)))
-}
 
 -- Values SLAMFIRE rematerializes at each use instead of keeping them in
 -- a register or slot: integer constants that fit a sign-extended imm32,
@@ -105,24 +103,13 @@ task mg_cand(v: int) -> int {
     give back rg_iget(mg_ci, v)
 }
 
--- tmp |= live_in of every successor of b
+-- tmp = live-out of b, from the kernel's solved sets
 task mg_out(b: int) -> void {
+    pilot k = rg_iget(mg_lpos, b)
     pilot w = 0
     repeat until w >= mg_words {
-        rg_iset(mg_tmp, w, 0)
+        rg_iset(mg_tmp, w, mg_k_out(k, w).to_int())
         w += 1
-    }
-    pilot e = 0
-    repeat until e >= ri_edge_count(b) {
-        pilot s = rg_iget(mg_lpos, rg_iget(ri_br_target, ri_edge_at(b, e)))
-        if s >= 0 {
-            w = 0
-            repeat until w >= mg_words {
-                rg_iset(mg_tmp, w, rg_iget(mg_tmp, w) | rg_iget(mg_live, s * mg_words + w))
-                w += 1
-            }
-        }
-        e += 1
     }
 }
 
@@ -159,7 +146,7 @@ task mg_use_one(v: int, b: int, from: int, i: int, mode: int) -> void {
     pilot c = mg_cand(v)
     if c < 0 { give back }
     if mode == 0 {
-        mg_set(mg_tmp, 0, c)
+        mg_k_use(mg_kb, c)
     } else {
         mg_add_range(v, from, rg_iget(mg_ipos, i) + 1)
         rg_iset(mg_weight, v, rg_iget(mg_weight, v) + mg_wt)
@@ -420,40 +407,45 @@ task mg_allocate() -> void {
         rg_iset(mg_bto, b, pos)
         k += 1
     }
-    -- Liveness to a fixed point, blocks backward.
-    mg_live = cd_vec(nl * mg_words, 0)
-    mg_tmp = cd_vec(mg_words, 0)
-    pilot changed = true
-    repeat until not changed {
-        changed = false
-        k = nl - 1
-        repeat until k < 0 {
-            pilot b = rg_iget(mg_order, k)
-            mg_out(b)
-            pilot i = rg_iget(ri_b_last, b)
-            repeat until i < 0 {
-                pilot res = rg_iget(ri_i_res, i)
-                if mg_cand(res) >= 0 { mg_clear(mg_tmp, 0, mg_cand(res)) }
-                mg_uses(i, b, 0, 0)
-                i = rg_iget(ri_i_prev, i)
-            }
-            pilot p = 0
-            repeat until p >= rg_iget(ri_b_plen, b) {
-                pilot pv = rg_iget(ri_vpool, rg_iget(ri_b_pstart, b) + p)
-                if mg_cand(pv) >= 0 { mg_clear(mg_tmp, 0, mg_cand(pv)) }
-                p += 1
-            }
-            pilot w = 0
-            repeat until w >= mg_words {
-                if rg_iget(mg_live, k * mg_words + w) != rg_iget(mg_tmp, w) {
-                    rg_iset(mg_live, k * mg_words + w, rg_iget(mg_tmp, w))
-                    changed = true
-                }
-                w += 1
-            }
-            k -= 1
-        }
+    -- Liveness: each block's use/def sets (walked backward), its
+    -- successor edges, then the kernel's fixed point.
+    if mg_k_begin(nl, mg_words) != 0 {
+        rg_irelease(mg_ipos)
+        rg_irelease(mg_bfrom)
+        rg_irelease(mg_bto)
+        rg_irelease(mg_lpos)
+        rg_irelease(mg_order)
+        rg_irelease(mg_ci)
+        rg_irelease(mg_cv)
+        give back
     }
+    mg_tmp = cd_vec(mg_words, 0)
+    k = 0
+    repeat until k >= nl {
+        pilot b = rg_iget(mg_order, k)
+        mg_kb = k
+        pilot i = rg_iget(ri_b_last, b)
+        repeat until i < 0 {
+            pilot c = mg_cand(rg_iget(ri_i_res, i))
+            if c >= 0 { mg_k_def(k, c) }
+            mg_uses(i, b, 0, 0)
+            i = rg_iget(ri_i_prev, i)
+        }
+        pilot p = 0
+        repeat until p >= rg_iget(ri_b_plen, b) {
+            pilot c = mg_cand(rg_iget(ri_vpool, rg_iget(ri_b_pstart, b) + p))
+            if c >= 0 { mg_k_def(k, c) }
+            p += 1
+        }
+        pilot e = 0
+        repeat until e >= ri_edge_count(b) {
+            pilot s = rg_iget(mg_lpos, rg_iget(ri_br_target, ri_edge_at(b, e)))
+            if s >= 0 { mg_k_edge(k, s) }
+            e += 1
+        }
+        k += 1
+    }
+    mg_k_solve()
     -- Ranges and weights, blocks backward.
     cd_find_loops()
     mg_r_start = rg_inew()
@@ -551,7 +543,6 @@ task mg_allocate() -> void {
     rg_irelease(mg_head)
     rg_irelease(mg_end)
     rg_irelease(mg_weight)
-    rg_irelease(mg_live)
     rg_irelease(mg_tmp)
     rg_irelease(mg_ipos)
     rg_irelease(mg_bfrom)
