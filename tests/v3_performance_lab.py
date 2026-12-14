@@ -662,8 +662,25 @@ def _list_workload_checks(manifest: dict[str, Any]) -> None:
         assert mode["parameters"]["iterations"] == count
 
 
+def _clang_dry_run_checks(temporary: Path) -> None:
+    arguments = ["-###", "-x", "c", "-o", "probe.exe", "-"]
+    record = {"argv": arguments, "cwd": str(temporary), "exit_code": 0, "inputs": [], "output": None}
+    assert not LAB._is_clang_build_invocation(arguments)
+    stored = LAB._invocation_record(record, "dry run")
+    LAB._validate_invocation_record(stored, "dry run")
+    actual_link = [argument for argument in arguments if argument != "-###"]
+    assert LAB._is_clang_build_invocation(actual_link)
+    try:
+        LAB._invocation_record({**record, "argv": actual_link}, "real link")
+    except LAB.LabError as error:
+        assert "lacks output evidence" in str(error)
+    else:
+        raise AssertionError("real link accepted without output evidence")
+
+
 def _static_checks(temporary: Path) -> dict[str, Any]:
     RECORDER_CONTROLS.static_checks(LAB)
+    _clang_dry_run_checks(temporary)
     _linker_identity_timeout_checks()
     manifest = LAB.load_manifest(MANIFEST)
     assert manifest["schema"] == LAB.MANIFEST_SCHEMA

@@ -566,7 +566,7 @@ for index, argument in enumerate(arguments):
 
 completed = subprocess.run([os.environ["FREAK_PERF_REAL_CLANG"], *arguments])
 output = None
-if output_index is not None:
+if output_index is not None and "-###" not in arguments:
     candidate = Path(arguments[output_index + 1])
     if not candidate.is_absolute():
         candidate = cwd / candidate
@@ -1770,6 +1770,11 @@ def _validate_observed_file_record(
     return record
 
 
+def _is_clang_build_invocation(arguments: Sequence[str]) -> bool:
+    # Clang -### can carry -o but only describes commands; it never produces an artifact.
+    return "-o" in arguments and "-###" not in arguments
+
+
 def _validate_invocation_payload(value: Any, context: str, *, stored: bool) -> dict[str, Any]:
     record = _require_dict(value, context)
     _exact_keys(record, _INVOCATION_KEYS if stored else _RAW_INVOCATION_KEYS, context)
@@ -1806,8 +1811,10 @@ def _validate_invocation_payload(value: Any, context: str, *, stored: bool) -> d
 
     output_indexes = [index for index, argument in enumerate(arguments) if argument == "-o"]
     output = record.get("output")
+    if "-###" in arguments and output is not None:
+        raise LabError(f"{context} dry-run probe cannot have output evidence")
     if output is None:
-        if record.get("exit_code") == 0 and len(output_indexes) == 1:
+        if record.get("exit_code") == 0 and len(output_indexes) == 1 and _is_clang_build_invocation(arguments):
             raise LabError(f"{context} successful output invocation lacks output evidence")
     else:
         observed_output = _validate_observed_file_record(output, f"{context}.output", input_record=False)
@@ -1998,8 +2005,8 @@ def _compile_observation(
         _invocation_record(value, f"recorded Clang invocation {index}")
         for index, value in enumerate(raw_invocations)
     ]
-    build_invocations = [invocation for invocation in invocations if "-o" in invocation["argv"]]
-    probe_invocations = [invocation for invocation in invocations if "-o" not in invocation["argv"]]
+    build_invocations = [invocation for invocation in invocations if _is_clang_build_invocation(invocation["argv"])]
+    probe_invocations = [invocation for invocation in invocations if not _is_clang_build_invocation(invocation["argv"])]
     if not build_invocations:
         raise LabError("recording Clang observed no build invocation")
     successful_links = [
@@ -2408,6 +2415,8 @@ def run_lab(args: argparse.Namespace) -> dict[str, Any]:
         environment["FREAK_PERF_CLANG_LOG"] = str(recording_log)
         # Performance lab verifies Clang consumes the emitted textual .ll artifact.
         environment["FREAK_IRBUILDER"] = "off"
+        # This evidence lane verifies an actual Clang link, not an unobserved direct linker.
+        environment["FREAK_DIRECT_LINK"] = "off"
         compiler, help_text = _compiler_identity(cli, identity_environment, work_dir, args.timeout)
         toolchain = _tool_identity(clang, identity_environment, work_dir, args.timeout)
         available_profiles = _available_profiles(help_text)
@@ -2708,7 +2717,12 @@ def _validate_compile_observation(
         _validate_invocation_record(value, f"{context}.probe_invocations[{index}]")
         for index, value in enumerate(probes)
     ]
-    if not any("--version" in invocation["argv"] and invocation["exit_code"] == 0 for invocation in probe_invocations):
+    if any(_is_clang_build_invocation(invocation["argv"]) for invocation in probe_invocations):
+        raise LabError(f"{context} contains a build in the probe records")
+    if not any(
+        ("--version" in invocation["argv"] or "-###" in invocation["argv"])
+        and invocation["exit_code"] == 0 for invocation in probe_invocations
+    ):
         raise LabError(f"{context} lacks the CLI's Clang identity probe")
     raw_invocations = _require_list(observation.get("invocations"), f"{context}.invocations")
     invocations = [
@@ -2717,6 +2731,8 @@ def _validate_compile_observation(
     ]
     if not invocations:
         raise LabError(f"{context} has no build invocations")
+    if not all(_is_clang_build_invocation(invocation["argv"]) for invocation in invocations):
+        raise LabError(f"{context} contains a probe in the build records")
     successful_links = [
         invocation
         for invocation in invocations
