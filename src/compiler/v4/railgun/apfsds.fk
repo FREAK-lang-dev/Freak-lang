@@ -132,6 +132,41 @@ task ap_edge_grow(e: int) -> int {
     give back at + len
 }
 
+-- Dominator-tree children by RPO number: the children of node r are
+-- ap_clist[ap_cstart[r] .. ap_cstart[r + 1]). The caller releases both.
+pilot ap_cstart = 0
+pilot ap_clist = 0
+
+task ap_dom_kids() -> void {
+    pilot np = rg_ilen(ri_rpo)
+    pilot ccount = cd_vec(np + 1, 0)
+    pilot r = 1
+    repeat until r >= np {
+        pilot par = rg_iget(ri_idom, r)
+        rg_iset(ccount, par, rg_iget(ccount, par) + 1)
+        r += 1
+    }
+    ap_cstart = cd_vec(np + 1, 0)
+    pilot total = 0
+    r = 0
+    repeat until r >= np {
+        rg_iset(ap_cstart, r, total)
+        total += rg_iget(ccount, r)
+        rg_iset(ccount, r, 0)
+        r += 1
+    }
+    rg_iset(ap_cstart, np, total)
+    ap_clist = cd_vec(total + 1, 0)
+    r = 1
+    repeat until r >= np {
+        pilot par = rg_iget(ri_idom, r)
+        rg_iset(ap_clist, rg_iget(ap_cstart, par) + rg_iget(ccount, par), r)
+        rg_iset(ccount, par, rg_iget(ccount, par) + 1)
+        r += 1
+    }
+    rg_irelease(ccount)
+}
+
 task ap_mem2reg() -> void {
     pilot ns = rg_ilen(ri_s_size)
     if ns == 0 { give back }
@@ -363,31 +398,9 @@ task ap_mem2reg() -> void {
     }
     -- Rename: walk the dominator tree; cur[s] is the reaching value of
     -- slot s (-1: none yet), restored from the undo log on the way out.
-    pilot ccount = cd_vec(np + 1, 0)
-    r = 1
-    repeat until r >= np {
-        pilot par = rg_iget(ri_idom, r)
-        rg_iset(ccount, par, rg_iget(ccount, par) + 1)
-        r += 1
-    }
-    pilot cstart = cd_vec(np + 1, 0)
-    total = 0
-    r = 0
-    repeat until r >= np {
-        rg_iset(cstart, r, total)
-        total += rg_iget(ccount, r)
-        rg_iset(ccount, r, 0)
-        r += 1
-    }
-    rg_iset(cstart, np, total)
-    pilot clist = cd_vec(total + 1, 0)
-    r = 1
-    repeat until r >= np {
-        pilot par = rg_iget(ri_idom, r)
-        rg_iset(clist, rg_iget(cstart, par) + rg_iget(ccount, par), r)
-        rg_iset(ccount, par, rg_iget(ccount, par) + 1)
-        r += 1
-    }
+    ap_dom_kids()
+    pilot cstart = ap_cstart
+    pilot clist = ap_clist
     pilot t = 0
     repeat until t >= 9 {
         ap_zeros[t] = 0 - 1
@@ -515,7 +528,6 @@ task ap_mem2reg() -> void {
     rg_irelease(cur)
     rg_irelease(clist)
     rg_irelease(cstart)
-    rg_irelease(ccount)
     rg_irelease(ph_count)
     rg_irelease(work)
     rg_irelease(placed)
