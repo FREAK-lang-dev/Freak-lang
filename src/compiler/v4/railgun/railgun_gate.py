@@ -43,7 +43,9 @@ like the LLVM route, again after CONDENSER's passes (--condense) and again
 with MAGNETO's registers on top (--magneto). RAILGUN built through rgir, and
 through CONDENSER + MAGNETO, must write the same assembly, rgir and objects
 as the V4-built one. MAGNETO's Windmill also runs a seeded stress test of
-random parallel moves on a symbolic machine.
+random parallel moves on a symbolic machine, and each assembly kernel in
+kernels/ (MAGNETO's AVX2 block liveness) is checked by its own C stress
+test against a plain solver, on its AVX2 and its scalar path.
 
 The rgir side (RAILGUN's own IR, read from its .rgir text form) is gated
 on rgir_tests/: every program prints back byte for byte, passes the
@@ -94,6 +96,12 @@ import v35_seed  # noqa: E402
 # MAGNETO (register allocation, Windmill).
 RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name
                         for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk", "condenser.fk", "magneto.fk"))
+# RAILGUN's assembly kernels (AGENTS.md: AVX2 on proven hot paths only),
+# linked into every RAILGUN the gate builds. MAGNETO's block liveness is
+# the first; its C stress test compares it with a plain solver.
+KERNELS_DIR = Path(__file__).resolve().parent / "kernels"
+KERNELS = (KERNELS_DIR / "magneto_liveness.S",)
+KERNEL_TESTS = (KERNELS_DIR / "magneto_liveness_test.c",)
 # Programs that pin a RAILGUN fix the examples do not cover; compared like
 # the examples.
 REGRESSIONS = Path(__file__).resolve().parent / "regressions"
@@ -198,7 +206,7 @@ def build_railgun(clang: str) -> Path:
     output.parent.mkdir(parents=True, exist_ok=True)
     built = checks.run_with_heartbeat(
         [sys.executable, "-u", str(V4_ROOT / "tools" / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(output),
-         "--bootstrap-root"],
+         "--bootstrap-root", *(arg for kernel in KERNELS for arg in ("--link-input", str(kernel)))],
         label="RAILGUN build", timeout_seconds=STEP_TIMEOUT_SECONDS, memory_limit_mb=STEP_MEMORY_LIMIT_MB,
     )
     if built.returncode != 0:
@@ -206,10 +214,39 @@ def build_railgun(clang: str) -> Path:
     return output
 
 
+def kernel_objects(clang: str, work: Path) -> list[Path]:
+    """RAILGUN's assembly kernels, assembled for the host."""
+    objects = []
+    for kernel in KERNELS:
+        obj = work / (kernel.stem + ".o")
+        made = run([clang, "-c", str(kernel), "-o", str(obj)], f"assemble {kernel.name}")
+        if made.returncode != 0:
+            raise RuntimeError(f"RAILGUN's kernel {kernel.name} did not assemble:\n{made.stderr[-2000:]}")
+        objects.append(obj)
+    return objects
+
+
+def check_kernels(clang: str) -> None:
+    """Each kernel's own stress test, linked with the kernel."""
+    work = WORK / "kernels"
+    work.mkdir(parents=True, exist_ok=True)
+    for test, kernel in zip(KERNEL_TESTS, KERNELS):
+        program = exe(work / test.stem)
+        made = run([clang, "-w", "-O1", str(test), str(kernel), "-o", str(program)], f"build {test.name}")
+        if made.returncode != 0:
+            raise RuntimeError(f"kernel test {test.name} did not build:\n{made.stderr[-2000:]}")
+        ran = run([str(program)], test.stem)
+        if ran.returncode != 0:
+            raise RuntimeError(f"kernel {kernel.name} failed its stress test:\n{ran.stdout[-1000:]}")
+        print(f"railgun-gate kernel {ran.stdout.strip()}")
+
+
 def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     """RAILGUN built by RAILGUN, checked to be a fixed point."""
     work = WORK / "self"
     work.mkdir(parents=True, exist_ok=True)
+    # Every RAILGUN links its kernels next to the runtime.
+    runtime = [*kernel_objects(clang, work), *runtime]
     module = work / "railgun.ll"
     built = run([sys.executable, "-u", str(V4_ROOT / "tools" / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(module),
                  "--emit-llvm", "--bootstrap-root"], "RAILGUN module")
@@ -875,6 +912,7 @@ def main() -> int:
         check_rgir(clang, railgun)
         check_hash(railgun)
         check_windmill(railgun)
+        check_kernels(clang)
         v35_build(clang, railgun)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)

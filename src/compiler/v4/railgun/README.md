@@ -45,7 +45,10 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   would overflow FREAK's own i64 math, divide by zero or over-shift are
   left for run time. Float folding comes later.
 - `magneto.fk` is MAGNETO, the register allocator (bible doc 04,
-  `--magneto`): block liveness as bitsets iterated to a fixed point, live
+  `--magneto`): block liveness as use/def bitsets solved to a fixed point
+  by the AVX2 kernel `kernels/magneto_liveness.S` (four words a step, a
+  word at a time without AVX2; `kernels/magneto_liveness_test.c` checks
+  both paths against a plain solver), live
   ranges with holes weighted by loop depth (CONDENSER's loop finder), and
   linear scan of integer values into the callee-saved rbx and r12-r15 (the
   lighter range goes back to its frame slot; no splitting yet, floats stay
@@ -57,8 +60,8 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   keeping them, builds results in their register, jumps on the flags of
   an icmp whose only use is the next cond_br, and falls through to the
   next block. `--windmill-test` checks random move sets
-  on a symbolic machine. The AVX2 liveness kernel and XMM allocation come
-  later.
+  on a symbolic machine. XMM allocation and interval splitting come
+  next.
 - `rgir_tests/` holds rgir programs (each names its expected exit status
   or stdout), `bad/` modules the verifier must refuse with a given code,
   `hash/` functions named `<group>__<variant>` for the hash checks, and

@@ -841,7 +841,7 @@ const ROADMAP = [
       {
         label: "MAGNETO (Register Allocation Engine)",
         tasks: [
-          { id: "s2-live", done: false, title: "Bitset liveness analysis (with AVX2 vectorized union/diff hot path)", detail: "Compute live-in/live-out sets and call-clobber interference across basic blocks." },
+          { id: "s2-live", done: true, title: "Bitset liveness analysis (with AVX2 vectorized union/diff hot path)", detail: "Compute live-in/live-out sets and call-clobber interference across basic blocks." },
           { id: "s2-lscan", done: false, title: "Linear scan allocator over x86-64 GPRs & XMM registers", detail: "Loop-depth weighted spill heuristics + caller/callee-saved split points." },
           { id: "s2-windmill", done: true, title: "Strict O(M) Rideau–Serpette–Leroy Windmill cycle breaker", detail: "Resolve parallel moves with explicit mixed-stack edge safety (reg cycles, stack cycles, mixed reg<->stack chains)." },
           { id: "s2-wmtest", done: true, title: "1,000+ randomized parallel-move symbolic stress tests", detail: "Prove zero clobbered live registers or stack slots across edge-case move graphs." }
