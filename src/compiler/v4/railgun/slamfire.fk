@@ -392,6 +392,23 @@ task sf_is_xmm_loc(loc: int) -> bool {
     give back loc >= 16 and loc < 32
 }
 
+-- Does edge e move nothing (every argument already in its parameter's
+-- location)? Then a cond_br can jump straight to the target.
+task sf_edge_trivial(e: int) -> bool {
+    pilot n = rg_iget(ri_br_len, e)
+    if n == 0 { give back true }
+    if not mg_on { give back false }
+    pilot target = rg_iget(ri_br_target, e)
+    pilot m = 0
+    repeat until m >= n {
+        pilot src = rg_iget(ri_vpool, rg_iget(ri_br_start, e) + m)
+        if mg_remat(src) { give back false }
+        if sf_loc(src) != sf_loc(rg_iget(ri_vpool, rg_iget(ri_b_pstart, target) + m)) { give back false }
+        m += 1
+    }
+    give back true
+}
+
 task sf_edge_moves(e: int) -> void {
     pilot target = rg_iget(ri_br_target, e)
     pilot n = rg_iget(ri_br_len, e)
@@ -477,6 +494,27 @@ task sf_setcc(cc: int, reg: int) -> void {
     rg_x(mz_seto + cc, 1)
 }
 
+-- MAGNETO's split points around call i: the XMM-homed floats live
+-- across it go to their frame slots before it (saving) and come back
+-- after it.
+task sf_call_saves(i: int, saving: bool) -> void {
+    if not mg_on { give back }
+    pilot at = rg_iget(mg_save_at, i)
+    pilot k = 0
+    repeat until k >= rg_iget(mg_save_n, i) {
+        pilot v = rg_iget(mg_save, at + k)
+        if saving {
+            rg_x_mem(0, sf_rbp, sf_val(v), 8)
+            rg_x_reg(1, sf_xhome(v), 16)
+        } else {
+            rg_x_reg(0, sf_xhome(v), 16)
+            rg_x_mem(1, sf_rbp, sf_val(v), 8)
+        }
+        rg_x(mz_movq, 2)
+        k += 1
+    }
+}
+
 task sf_call(i: int) -> void {
     pilot c = rg_iget(ri_i_aux, i)
     pilot f = rg_iget(ri_call_callee, c)
@@ -501,6 +539,7 @@ task sf_call(i: int) -> void {
         }
         k += 1
     }
+    sf_call_saves(i, true)
     pilot area = rg_round_up(nstack * 8, 16)
     if area > 0 { sf_ri(mz_sub, sf_rsp, 8, area) }
     -- Stack arguments first (they use rax), then the registers.
@@ -563,6 +602,7 @@ task sf_call(i: int) -> void {
         rg_x(mz_call, 1)
     }
     if area > 0 { sf_ri(mz_add, sf_rsp, 8, area) }
+    sf_call_saves(i, false)
     pilot res = rg_iget(ri_i_res, i)
     pilot ty = rg_iget(ri_i_ty, i)
     if res >= 0 {
@@ -911,7 +951,7 @@ task sf_instruction(i: int) -> void {
         sf_fused = 0 - 1
         pilot tl = sf_block_label(rg_iget(ri_br_target, aux))
         pilot fl = sf_block_label(rg_iget(ri_br_target, aux + 1))
-        if rg_iget(ri_br_len, aux) == 0 and rg_iget(ri_br_len, aux + 1) == 0 {
+        if sf_edge_trivial(aux) and sf_edge_trivial(aux + 1) {
             if fl == sf_next_label {
                 rg_mz_jump(cc, tl)
             } else if tl == sf_next_label {
@@ -920,6 +960,15 @@ task sf_instruction(i: int) -> void {
                 rg_mz_jump(cc, tl)
                 rg_mz_jump(0 - 1, fl)
             }
+        } else if sf_edge_trivial(aux) {
+            -- only the false edge moves: jump on true, move, go on
+            rg_mz_jump(cc, tl)
+            sf_edge_moves(aux + 1)
+            if fl != sf_next_label { rg_mz_jump(0 - 1, fl) }
+        } else if sf_edge_trivial(aux + 1) {
+            rg_mz_jump(cc ^ 1, fl)
+            sf_edge_moves(aux)
+            if tl != sf_next_label { rg_mz_jump(0 - 1, tl) }
         } else {
             pilot other = rg_mz_new_label()
             rg_mz_jump(cc ^ 1, other)
