@@ -357,6 +357,8 @@ CRATE_BOUNDARY_REQUIRED = {
         ("Runtime MIR loan temporary release", "v4_mir_runtime_lend_releases_operand("),
         ("Runtime MIR discard release", "v4_mir_runtime_discard_releases_value("),
         ("Runtime MIR projection rest release", "v4_mir_runtime_projection_releases_rest("),
+        ("Runtime MIR aggregate global store release", "v4_mir_runtime_store_releases_global_leaves("),
+        ("Runtime MIR aggregate global exit release", "v4_mir_runtime_global_releases_leaves("),
         ("Runtime MIR release after bodies", "v4_mir_transform_release()"),
     ],
     "freak_macro_api": [
