@@ -1,0 +1,153 @@
+; Overflow flags: all six ovf kinds as values (right after the matching
+; op, where SLAMFIRE reads the op's own flags, and alone, where the op
+; runs again), checked adds and multiplies whose flag feeds cond_br
+; (jo/jc under MAGNETO), immediate operands, and constant operands that
+; CONDENSER folds.
+; expect-stdout: 1 2 40 16 36 4 5 -1 -1 21 -2 1 1
+module "overflow"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+; bit k set = kind k overflows (sadd ssub smul uadd usub umul); the
+; wrapped sub and add results go to p so they stay live.
+fn sysv @mask(i64 %a, i64 %b, ptr %p) -> i64 {
+
+entry(%a: i64, %b: i64, %p: ptr):
+  %f0 = ovf.sadd %a, %b
+  %r1 = sub %a, %b
+  %f1 = ovf.ssub %a, %b
+  %r2 = mul %a, %b
+  %f2 = ovf.smul %a, %b
+  %r3 = add %a, %b
+  %f3 = ovf.uadd %a, %b
+  %r4 = sub %a, %b
+  %f4 = ovf.usub %a, %b
+  %f5 = ovf.umul %a, %b
+  %one = const.i64 1
+  %z0 = zext.i64 %f0
+  %z1 = zext.i64 %f1
+  %z2 = zext.i64 %f2
+  %z3 = zext.i64 %f3
+  %z4 = zext.i64 %f4
+  %z5 = zext.i64 %f5
+  %s1 = shl %z1, %one
+  %two = const.i64 2
+  %s2 = shl %z2, %two
+  %three = const.i64 3
+  %s3 = shl %z3, %three
+  %four = const.i64 4
+  %s4 = shl %z4, %four
+  %five = const.i64 5
+  %s5 = shl %z5, %five
+  %m1 = or %z0, %s1
+  %m2 = or %m1, %s2
+  %m3 = or %m2, %s3
+  %m4 = or %m3, %s4
+  %m5 = or %m4, %s5
+  %w1 = add %r1, %r2
+  %w2 = add %w1, %r3
+  %w3 = add %w2, %r4
+  store %w3, %p
+  ret %m5
+}
+
+; a + b, or -1 when it overflows
+fn sysv @checked_add(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = add %a, %b
+  %f = ovf.sadd %a, %b
+  cond_br %f, bad, good
+
+good:
+  ret %r
+
+bad:
+  %m = const.i64 -1
+  ret %m
+}
+
+; a * 7 (an immediate), or -1 when it overflows
+fn sysv @checked_mul7(i64 %a) -> i64 {
+
+entry(%a: i64):
+  %k = const.i64 7
+  %r = mul %a, %k
+  %f = ovf.smul %a, %k
+  cond_br %f, bad, good
+
+good:
+  ret %r
+
+bad:
+  %m = const.i64 -1
+  ret %m
+}
+
+; a - b unsigned, or -2 when it borrows (jc)
+fn sysv @checked_usub(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = sub %a, %b
+  %f = ovf.usub %a, %b
+  cond_br %f, bad, good
+
+good:
+  ret %r
+
+bad:
+  %m = const.i64 -2
+  ret %m
+}
+
+; folds: max + 1 (true), 5 * 1 (false)
+fn sysv @folded() -> i64 {
+
+entry:
+  %max = const.i64 9223372036854775807
+  %one = const.i64 1
+  %five = const.i64 5
+  %f = ovf.sadd %max, %one
+  %g = ovf.smul %five, %one
+  %zf = zext.i64 %f
+  %zg = zext.i64 %g
+  %two = const.i64 2
+  %s = shl %zg, %two
+  %r = or %zf, %s
+  ret %r
+}
+
+fn sysv @main() -> i32 {
+  slot %s0: size 8, align 8
+
+entry:
+  %p = stack_addr %s0
+  %max = const.i64 9223372036854775807
+  %negmax = const.i64 -9223372036854775807
+  %one = const.i64 1
+  %min = sub %negmax, %one
+  %m1 = const.i64 -1
+  %two = const.i64 2
+  %three = const.i64 3
+  %big = const.i64 4294967296
+  %root = const.i64 3037000500
+  %x1 = call @mask(%max, %one, %p)
+  %x2 = call @mask(%min, %one, %p)
+  %x3 = call @mask(%m1, %m1, %p)
+  %x4 = call @mask(%one, %two, %p)
+  %x5 = call @mask(%big, %big, %p)
+  %x6 = call @mask(%root, %root, %p)
+  %y1 = call @checked_add(%two, %three)
+  %y2 = call @checked_add(%max, %one)
+  %e61 = const.i64 2305843009213693952
+  %y3 = call @checked_mul7(%e61)
+  %y4 = call @checked_mul7(%three)
+  %y5 = call @checked_usub(%one, %two)
+  %y6 = call @checked_usub(%three, %two)
+  %z = call @folded()
+  %f = global_addr @fmt
+  call @printf(%f, %x1, %x2, %x3, %x4, %x5, %x6, %y1, %y2, %y3, %y4, %y5, %y6, %z)
+  %r = const.i32 0
+  ret %r
+}
