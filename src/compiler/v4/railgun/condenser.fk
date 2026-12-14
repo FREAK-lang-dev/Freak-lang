@@ -415,7 +415,7 @@ task cd_inst(i: int) -> void {
         cd_function_ref(aux)
     } else if op == ro_copy or op == ro_fneg or ri_is_cast(op) {
         cd_value(a0)
-    } else if ri_is_binary(op) or op == ro_ptradd or op == ro_icmp or op == ro_fcmp {
+    } else if ri_is_binary(op) or op == ro_ptradd or op == ro_icmp or op == ro_fcmp or op == ro_ovf {
         cd_value(a0)
         cd_value(a1)
     } else if op == ro_stackaddr {
