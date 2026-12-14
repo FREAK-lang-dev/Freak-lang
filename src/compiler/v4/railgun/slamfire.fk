@@ -56,10 +56,43 @@ task sf_val(v: int) -> int {
     give back 0 - 8 * (v + 1)
 }
 
--- The register MAGNETO gave v, or -1 for its frame slot.
+-- The general-purpose register MAGNETO gave v, or -1 (its frame slot,
+-- or an XMM register: sf_xhome).
 task sf_home(v: int) -> int {
     if not mg_on or v < 0 { give back 0 - 1 }
-    give back rg_iget(mg_home, v)
+    pilot h = rg_iget(mg_home, v)
+    if h >= 16 { give back 0 - 1 }
+    give back h
+}
+
+-- The XMM register MAGNETO gave a floating-point v, or -1.
+task sf_xhome(v: int) -> int {
+    if not mg_on or v < 0 { give back 0 - 1 }
+    pilot h = rg_iget(mg_home, v)
+    if h >= 16 { give back h - 16 }
+    give back 0 - 1
+}
+
+-- Operand k = floating-point v: its XMM register or its frame slot.
+task sf_fx(k: int, v: int, ty: int) -> void {
+    pilot x = sf_xhome(v)
+    if x >= 0 {
+        rg_x_reg(k, x, 16)
+    } else if ty == ri_f32 {
+        rg_x_mem(k, sf_rbp, sf_val(v), 4)
+    } else {
+        rg_x_mem(k, sf_rbp, sf_val(v), 8)
+    }
+}
+
+-- The XMM register a floating-point result is built in: its MAGNETO
+-- register, unless that holds `keep` (an operand still to be read);
+-- else xmm0.
+task sf_fwork(res: int, keep: int) -> int {
+    pilot x = sf_xhome(res)
+    if x < 0 { give back 0 }
+    if keep >= 0 and sf_xhome(keep) == x { give back 0 }
+    give back x
 }
 
 -- The slot-form value of a rematerialized constant.
@@ -90,6 +123,10 @@ task sf_x_val(k: int, v: int, size: int) -> void {
         if mg_imm(v) { rg_x_imm(k, sf_imm_of(v)) } else { rg_x_reg(k, 11, size) }
         give back
     }
+    if sf_xhome(v) >= 0 {
+        sf_fail("an XMM register read as an integer operand")
+        give back
+    }
     pilot home = sf_home(v)
     if home >= 0 { rg_x_reg(k, home, size) } else { rg_x_mem(k, sf_rbp, sf_val(v), size) }
 }
@@ -109,6 +146,11 @@ task sf_load(reg: int, v: int) -> void {
     }
     if sf_home(v) == reg { give back }
     rg_x_reg(0, reg, 8)
+    if sf_xhome(v) >= 0 {
+        rg_x_reg(1, sf_xhome(v), 16)
+        rg_x(mz_movq, 2)
+        give back
+    }
     sf_x_val(1, v, 8)
     rg_x(mz_mov, 2)
 }
@@ -143,14 +185,25 @@ task sf_x_addr(k: int, p: int, size: int) -> void {
 
 task sf_store(v: int, reg: int) -> void {
     if sf_home(v) == reg { give back }
+    if sf_xhome(v) >= 0 {
+        rg_x_reg(0, sf_xhome(v), 16)
+        rg_x_reg(1, reg, 8)
+        rg_x(mz_movq, 2)
+        give back
+    }
     sf_x_val(0, v, 8)
     rg_x_reg(1, reg, 8)
     rg_x(mz_mov, 2)
 }
 
 task sf_fload(xmm: int, v: int, ty: int) -> void {
+    pilot x = sf_xhome(v)
+    if x == xmm { give back }
     rg_x_reg(0, xmm, 16)
-    if ty == ri_f32 {
+    if x >= 0 {
+        rg_x_reg(1, x, 16)
+        rg_x(mz_movq, 2)
+    } else if ty == ri_f32 {
         rg_x_mem(1, sf_rbp, sf_val(v), 4)
         rg_x(mz_movd, 2)
     } else {
@@ -160,8 +213,13 @@ task sf_fload(xmm: int, v: int, ty: int) -> void {
 }
 
 task sf_fstore(v: int, xmm: int, ty: int) -> void {
+    pilot x = sf_xhome(v)
+    if x == xmm { give back }
     rg_x_reg(1, xmm, 16)
-    if ty == ri_f32 {
+    if x >= 0 {
+        rg_x_reg(0, x, 16)
+        rg_x(mz_movq, 2)
+    } else if ty == ri_f32 {
         rg_x_mem(0, sf_rbp, sf_val(v), 4)
         rg_x(mz_movd, 2)
     } else {
@@ -310,22 +368,28 @@ task sf_block_label(b: int) -> int {
 }
 
 -- Parallel move of edge e's arguments into its target's parameters.
--- MAGNETO's location id of v for the Windmill: its register, or 16 +
--- v for its frame slot (the emergency slot is 16 + the value count).
+-- MAGNETO's location id of v for the Windmill: its register (16 + n
+-- for xmm n), or 32 + v for its frame slot (the emergency slot is 32 +
+-- the value count).
 task sf_loc(v: int) -> int {
-    pilot home = sf_home(v)
-    if home >= 0 { give back home }
-    give back 16 + v
+    if mg_on and v >= 0 and rg_iget(mg_home, v) >= 0 { give back rg_iget(mg_home, v) }
+    give back 32 + v
 }
 
 task sf_loc_operand(k: int, loc: int) -> void {
     if loc < 16 {
         rg_x_reg(k, loc, 8)
-    } else if loc - 16 >= ri_value_count() {
+    } else if loc < 32 {
+        rg_x_reg(k, loc - 16, 16)
+    } else if loc - 32 >= ri_value_count() {
         rg_x_mem(k, sf_rbp, sf_emergency, 8)
     } else {
-        rg_x_mem(k, sf_rbp, sf_val(loc - 16), 8)
+        rg_x_mem(k, sf_rbp, sf_val(loc - 32), 8)
     }
+}
+
+task sf_is_xmm_loc(loc: int) -> bool {
+    give back loc >= 16 and loc < 32
 }
 
 task sf_edge_moves(e: int) -> void {
@@ -341,9 +405,11 @@ task sf_edge_moves(e: int) -> void {
         wm_resolve()
         m = 0
         repeat until m >= rg_ilen(wm_out_src) {
-            sf_loc_operand(0, rg_iget(wm_out_dst, m))
-            sf_loc_operand(1, rg_iget(wm_out_src, m))
-            rg_x(mz_mov, 2)
+            pilot d = rg_iget(wm_out_dst, m)
+            pilot s = rg_iget(wm_out_src, m)
+            sf_loc_operand(0, d)
+            sf_loc_operand(1, s)
+            if sf_is_xmm_loc(d) or sf_is_xmm_loc(s) { rg_x(mz_movq, 2) } else { rg_x(mz_mov, 2) }
             m += 1
         }
         -- Rematerialized sources last: their destinations may still have
@@ -471,7 +537,7 @@ task sf_call(i: int) -> void {
                 -- A variadic float travels as a double.
                 if f >= 0 and t == ri_f32 and k >= rg_ilen(rg_iget(ri_fn_params, f)) {
                     rg_x_reg(0, nf, 16)
-                    rg_x_mem(1, sf_rbp, sf_val(v), 4)
+                    sf_fx(1, v, ri_f32)
                     rg_x(mz_cvtss2sd, 2)
                 } else {
                     sf_fload(nf, v, t)
@@ -517,10 +583,13 @@ task sf_fcmp(flags: int, ty: int, a: int, c: int) -> void {
         first = c
         second = a
     }
-    sf_fload(0, first, ty)
-    sf_fload(1, second, ty)
-    rg_x_reg(0, 0, 16)
-    rg_x_reg(1, 1, 16)
+    pilot fr = sf_xhome(first)
+    if fr < 0 {
+        sf_fload(0, first, ty)
+        fr = 0
+    }
+    rg_x_reg(0, fr, 16)
+    sf_fx(1, second, ty)
     if ty == ri_f32 { rg_x(mz_ucomiss, 2) } else { rg_x(mz_ucomisd, 2) }
     if flags == 0 {
         sf_setcc(11, sf_rcx)
@@ -646,17 +715,24 @@ task sf_instruction(i: int) -> void {
         sf_norm_in(w, ty)
         sf_store(res, w)
     } else if op >= ro_fadd and op <= ro_fdiv {
-        sf_fload(0, a, ty)
-        rg_x_reg(0, 0, 16)
-        pilot id = mz_addsd + (op - ro_fadd)
-        if ty == ri_f32 {
-            id = id + 4
-            rg_x_mem(1, sf_rbp, sf_val(c), 4)
-        } else {
-            rg_x_mem(1, sf_rbp, sf_val(c), 8)
+        pilot fa = a
+        pilot fc = c
+        -- fadd and fmul commute: read the operand that shares the
+        -- result's register first, so it is built in place.
+        if (op == ro_fadd or op == ro_fmul) and sf_xhome(c) >= 0 and sf_xhome(c) == sf_xhome(res) {
+            fa = c
+            fc = a
         }
+        pilot keep = fc
+        if fa == fc { keep = 0 - 1 }
+        pilot d = sf_fwork(res, keep)
+        sf_fload(d, fa, ty)
+        rg_x_reg(0, d, 16)
+        sf_fx(1, fc, ty)
+        pilot id = mz_addsd + (op - ro_fadd)
+        if ty == ri_f32 { id = id + 4 }
         rg_x(id, 2)
-        sf_fstore(res, 0, ty)
+        sf_fstore(res, d, ty)
     } else if op == ro_fneg {
         sf_load(sf_rax, a)
         if ty == ri_f32 { sf_ri(mz_btc, sf_rax, 4, 31) } else { sf_ri(mz_btc, sf_rax, 8, 63) }
@@ -708,42 +784,46 @@ task sf_instruction(i: int) -> void {
             sf_fail("uitofp from i64 is not supported yet")
             give back
         }
-        sf_load(sf_rax, a)
-        if op == ro_uitofp { sf_zext(sf_rax, t0) }
-        if op == ro_sitofp and t0 == ri_i1 {
-            -- An i1 slot holds 0/1; as a signed value true is -1.
-            rg_x_reg(0, sf_rax, 8)
-            rg_x(mz_neg, 1)
+        -- A signed integer's slot form is already its 64-bit value.
+        pilot src = sf_rax
+        if op == ro_sitofp and t0 != ri_i1 {
+            src = sf_reg_of(a, sf_rax)
+        } else {
+            sf_load(sf_rax, a)
+            if op == ro_uitofp { sf_zext(sf_rax, t0) }
+            if op == ro_sitofp and t0 == ri_i1 {
+                -- An i1 slot holds 0/1; as a signed value true is -1.
+                rg_x_reg(0, sf_rax, 8)
+                rg_x(mz_neg, 1)
+            }
         }
-        rg_x_reg(0, 0, 16)
-        rg_x_reg(1, sf_rax, 8)
+        pilot d = sf_fwork(res, 0 - 1)
+        rg_x_reg(0, d, 16)
+        rg_x_reg(1, src, 8)
         if ty == ri_f32 { rg_x(mz_cvtsi2ss, 2) } else { rg_x(mz_cvtsi2sd, 2) }
-        sf_fstore(res, 0, ty)
+        sf_fstore(res, d, ty)
     } else if op == ro_fptosi or op == ro_fptoui {
         if op == ro_fptoui and ty == ri_i64 {
             sf_fail("fptoui to i64 is not supported yet")
             give back
         }
         rg_x_reg(0, sf_rax, 8)
-        if t0 == ri_f32 {
-            rg_x_mem(1, sf_rbp, sf_val(a), 4)
-            rg_x(mz_cvttss2si, 2)
-        } else {
-            rg_x_mem(1, sf_rbp, sf_val(a), 8)
-            rg_x(mz_cvttsd2si, 2)
-        }
+        sf_fx(1, a, t0)
+        if t0 == ri_f32 { rg_x(mz_cvttss2si, 2) } else { rg_x(mz_cvttsd2si, 2) }
         sf_norm(ty)
         sf_store(res, sf_rax)
     } else if op == ro_fpext {
-        rg_x_reg(0, 0, 16)
-        rg_x_mem(1, sf_rbp, sf_val(a), 4)
+        pilot d = sf_fwork(res, 0 - 1)
+        rg_x_reg(0, d, 16)
+        sf_fx(1, a, ri_f32)
         rg_x(mz_cvtss2sd, 2)
-        sf_fstore(res, 0, ri_f64)
+        sf_fstore(res, d, ri_f64)
     } else if op == ro_fptrunc {
-        rg_x_reg(0, 0, 16)
-        rg_x_mem(1, sf_rbp, sf_val(a), 8)
+        pilot d = sf_fwork(res, 0 - 1)
+        rg_x_reg(0, d, 16)
+        sf_fx(1, a, ri_f64)
         rg_x(mz_cvtsd2ss, 2)
-        sf_fstore(res, 0, ri_f32)
+        sf_fstore(res, d, ri_f32)
     } else if op == ro_bitcast {
         sf_load(sf_rax, a)
         if ty == ri_i32 { sf_norm(ty) }
@@ -762,6 +842,16 @@ task sf_instruction(i: int) -> void {
         sf_x_val(1, c, 8)
         rg_x(mz_add, 2)
         sf_store(res, w)
+    } else if op == ro_load and sf_xhome(res) >= 0 {
+        -- straight into the result's XMM register
+        rg_x_reg(0, sf_xhome(res), 16)
+        if ty == ri_f32 {
+            sf_x_addr(1, a, 4)
+            rg_x(mz_movd, 2)
+        } else {
+            sf_x_addr(1, a, 8)
+            rg_x(mz_movq, 2)
+        }
     } else if op == ro_load {
         pilot w = sf_work(res, 0 - 1)
         if ty == ri_i64 or ty == ri_ptr or ty == ri_f64 {
@@ -787,6 +877,16 @@ task sf_instruction(i: int) -> void {
             rg_x(mz_movsx, 2)
         }
         sf_store(res, w)
+    } else if op == ro_store and sf_xhome(a) >= 0 {
+        if t0 == ri_f32 {
+            sf_x_addr(0, c, 4)
+            rg_x_reg(1, sf_xhome(a), 16)
+            rg_x(mz_movd, 2)
+        } else {
+            sf_x_addr(0, c, 8)
+            rg_x_reg(1, sf_xhome(a), 16)
+            rg_x(mz_movq, 2)
+        }
     } else if op == ro_store {
         pilot size = ri_type_bytes(t0)
         pilot rv = sf_reg_of(a, sf_rax)
@@ -943,7 +1043,7 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
         sf_save_base = sf_stage_base - 8 * most
         sf_emergency = sf_save_base - 8 * (mg_pool_n + 1)
         frame = rg_round_up(8 * nv + used + 8 * most + 8 * (mg_pool_n + 1), 16)
-        wm_init(16 + nv + 1, 16 + nv)
+        wm_init(32 + nv + 1, 32 + nv)
     }
     pilot sym = sf_quote(rg_wget(ri_fn_name, ri_fn))
     sf_line("    .text", text, data, rodata, relro, relocs)
