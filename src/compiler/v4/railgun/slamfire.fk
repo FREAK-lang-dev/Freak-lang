@@ -941,10 +941,11 @@ task sf_instruction(i: int) -> void {
         sf_rr(mz_xor, sf_rax, 4, sf_rax, 4)
         sf_store(res, sf_rax)
     } else if op == ro_gaddr {
-        rg_x_reg(0, sf_rax, 8)
+        pilot w = sf_work(res, 0 - 1)
+        rg_x_reg(0, w, 8)
         rg_x_rip(1, rg_wget(ri_gl_name, aux), 0, false)
         rg_x(mz_lea, 2)
-        sf_store(res, sf_rax)
+        sf_store(res, w)
     } else if op == ro_faddr {
         rg_x_reg(0, sf_rax, 8)
         if rg_iget(ri_fn_def, aux) == 1 {
@@ -955,9 +956,10 @@ task sf_instruction(i: int) -> void {
             rg_x(mz_mov, 2)
         }
         sf_store(res, sf_rax)
-    } else if op == ro_copy or op == ro_inttoptr or op == ro_ptrtoint {
-        sf_load(sf_rax, a)
-        sf_store(res, sf_rax)
+    } else if op == ro_copy or op == ro_inttoptr or op == ro_ptrtoint or (op == ro_sext and t0 != ri_i1) {
+        -- the same 64 bits (a narrow signed value's slot form is already
+        -- sign-extended): one move at most
+        sf_store(res, sf_reg_of(a, sf_rax))
     } else if op == ro_add or op == ro_sub or op == ro_and or op == ro_or or op == ro_xor or op == ro_mul {
         pilot w = sf_work(res, c)
         if op == ro_mul and mg_imm(c) {
