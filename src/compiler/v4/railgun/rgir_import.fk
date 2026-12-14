@@ -798,59 +798,19 @@ task ii_ret() -> void {
     ii_emit("ret %" + x)
 }
 
--- The high 64 bits of the unsigned 128-bit product a * b, from 32-bit
--- halves (every partial product fits in 64 bits).
-task ii_umulh(a: word, b: word) -> word {
-    pilot m32 = ii_def("const.i64 4294967295")
-    pilot s32 = ii_def("const.i64 32")
-    pilot a0 = ii_def("and %" + a + ", %" + m32)
-    pilot a1 = ii_def("lshr %" + a + ", %" + s32)
-    pilot b0 = ii_def("and %" + b + ", %" + m32)
-    pilot b1 = ii_def("lshr %" + b + ", %" + s32)
-    pilot p00 = ii_def("mul %" + a0 + ", %" + b0)
-    pilot p01 = ii_def("mul %" + a0 + ", %" + b1)
-    pilot p10 = ii_def("mul %" + a1 + ", %" + b0)
-    pilot p11 = ii_def("mul %" + a1 + ", %" + b1)
-    pilot mid = ii_def("lshr %" + p00 + ", %" + s32)
-    mid = ii_def("add %" + mid + ", %" + ii_def("and %" + p01 + ", %" + m32))
-    mid = ii_def("add %" + mid + ", %" + ii_def("and %" + p10 + ", %" + m32))
-    pilot hi = ii_def("add %" + p11 + ", %" + ii_def("lshr %" + p01 + ", %" + s32))
-    hi = ii_def("add %" + hi + ", %" + ii_def("lshr %" + p10 + ", %" + s32))
-    give back ii_def("add %" + hi + ", %" + ii_def("lshr %" + mid + ", %" + s32))
-}
-
--- llvm.{s,u}{add,sub,mul}.with.overflow.i64: the leaves (result, flag).
+-- {s,u}{add,sub,mul}.with.overflow: the plain op and an ovf flag on the
+-- same operands; SLAMFIRE reads the flag off the op's own x86 flags.
 task ii_overflow(callee: word, a: word, b: word) -> word {
-    pilot zero = ii_def("const.i64 0")
-    pilot r = ""
-    pilot flag = ""
-    if callee.starts_with("llvm.sadd") {
-        r = ii_def("add %" + a + ", %" + b)
-        pilot m = ii_def("and %" + ii_def("xor %" + a + ", %" + r) + ", %" + ii_def("xor %" + b + ", %" + r))
-        flag = ii_def("icmp.slt %" + m + ", %" + zero)
-    } else if callee.starts_with("llvm.ssub") {
-        r = ii_def("sub %" + a + ", %" + b)
-        pilot m = ii_def("and %" + ii_def("xor %" + a + ", %" + b) + ", %" + ii_def("xor %" + a + ", %" + r))
-        flag = ii_def("icmp.slt %" + m + ", %" + zero)
-    } else if callee.starts_with("llvm.uadd") {
-        r = ii_def("add %" + a + ", %" + b)
-        flag = ii_def("icmp.ult %" + r + ", %" + a)
-    } else if callee.starts_with("llvm.usub") {
-        r = ii_def("sub %" + a + ", %" + b)
-        flag = ii_def("icmp.ult %" + a + ", %" + b)
-    } else if callee.starts_with("llvm.umul") {
-        r = ii_def("mul %" + a + ", %" + b)
-        flag = ii_def("icmp.ne %" + ii_umulh(a, b) + ", %" + zero)
-    } else {
-        -- Signed high half = unsigned high half - (a < 0 ? b : 0) - (b < 0 ? a : 0);
-        -- the product fits when it equals the sign of the low half.
-        r = ii_def("mul %" + a + ", %" + b)
-        pilot s63 = ii_def("const.i64 63")
-        pilot hi = ii_umulh(a, b)
-        hi = ii_def("sub %" + hi + ", %" + ii_def("and %" + b + ", %" + ii_def("ashr %" + a + ", %" + s63)))
-        hi = ii_def("sub %" + hi + ", %" + ii_def("and %" + a + ", %" + ii_def("ashr %" + b + ", %" + s63)))
-        flag = ii_def("icmp.ne %" + hi + ", %" + ii_def("ashr %" + r + ", %" + s63))
+    pilot kinds = "sadd ssub smul uadd usub umul"
+    pilot ops = "add sub mul add sub mul"
+    pilot k = 0
+    pilot found = 0 - 1
+    repeat until k > 5 {
+        if callee.starts_with("llvm." + ri_nth(kinds, k)) { found = k }
+        k += 1
     }
+    pilot r = ii_def(ri_nth(ops, found) + " %" + a + ", %" + b)
+    pilot flag = ii_def("ovf." + ri_nth(kinds, found) + " %" + a + ", %" + b)
     give back r + " " + flag
 }
 
