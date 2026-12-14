@@ -10226,11 +10226,26 @@ task v4_codegen_llvm_drop_rows_lines(mir_id: int, body_id: int, first: int, labe
 -- The plan must cover exactly the locals whose type has drop glue, every
 -- move out of a word-owning aggregate place, and every store into a
 -- word-owning slot; anything else stays refused by name.
+-- A projection of a word-owning temporary that Runtime MIR does not
+-- release the rest of (its other words would leak) is refused by name.
+task v4_codegen_llvm_projection_rest_error(mir_id: int, body: int) -> word {
+    pilot value = 0
+    repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
+        if v4_mir_rvalue_kind(mir_id, body, value) == v4_mir_rvalue_unary and (v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_project or v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_project_index) {
+            if v4_codegen_llvm_type_owns_words(mir_id, v4_mir_rvalue_ty(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value))) and not v4_codegen_llvm_projection_drops_rest(mir_id, body, value) { give back "native projections of temporaries that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
+        }
+        value += 1
+    }
+    give back ""
+}
+
 task v4_codegen_llvm_drop_plan_error(mir_id: int) -> word {
     if not v4_mir_runtime_ready(mir_id) { give back "native drop plan is not sealed for this MIR" }
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir_id, body)
     repeat until body >= v4_mir_body_count(mir_id) {
+        pilot rest_error = v4_codegen_llvm_projection_rest_error(mir_id, body)
+        if rest_error != "" { give back rest_error }
         pilot local = 0
         repeat until local >= v4_mir_body_local_count(mir_id, body) {
             if v4_codegen_llvm_word_local_is_owned(mir_id, body, local) != v4_mir_runtime_local_owned(mir_id, body, local) { give back "native drop plan does not cover owned local: " + v4_mir_local_name(mir_id, body, local) }
@@ -10571,8 +10586,9 @@ task v4_codegen_llvm_word_boundary_types_error(mir_id: int, body_id: int) -> wor
 
 -- Aggregates that own words move and drop as one value; partial moves and
 -- slot stores follow Meiya's drop plan (v4_codegen_llvm_drop_plan_error).
--- Still refused by name: a projection of a word-owning temporary (its other
--- words would leak) and a repeat fill (one word in many slots).
+-- Still refused by name: a repeat fill (one word in many slots). A
+-- projection of a word-owning temporary is checked against Runtime MIR in
+-- v4_codegen_llvm_projection_rest_error.
 task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> word {
     pilot count = v4_mir_body_rvalue_count(mir_id, body)
     pilot error = ""
@@ -10582,9 +10598,6 @@ task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> w
         pilot type_text = v4_mir_rvalue_ty(mir_id, body, value)
         pilot leaves = v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0)
         if leaves > 256 or leaves < 0 { error = "native aggregates owning more than 256 words are not yet supported: " + type_text }
-        if error == "" and kind == v4_mir_rvalue_unary and (v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_project or v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_project_index) {
-            if v4_codegen_llvm_type_owns_words(mir_id, v4_mir_rvalue_ty(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value))) and not v4_codegen_llvm_projection_drops_rest(mir_id, body, value) { error = "native projections of temporaries that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
-        }
         if error == "" and kind == v4_mir_rvalue_array and leaves > 0 {
             pilot children = v4_mir_rvalue_call_arg_count(mir_id, body, value)
             if children != v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) { error = "native repeat fills of values that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
