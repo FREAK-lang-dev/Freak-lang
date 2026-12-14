@@ -79,6 +79,17 @@ initialization before `main`) even under a strict entry, decided per module
 them (`tier4_std_user_root_pilot_strict` in `check_v4_native_std`); the std
 examples `std_json_native.fk` and `std_http_native.fk` build strict entries
 over those modules (`check_v4_native_std`, `check_v4_native_std_http`).
+The second exception is a `script` root mode build (bible §1.14, maintainer
+decision 2026-12-13; `build_v4.py --script-root`): the entry file's root
+`pilot`s and root statements are the program and run in source order, with or
+without `task main`. Imported modules, std included, finish initializing
+before the entry's first root statement. Everything else stays strict: no std
+prelude, and a root statement in an imported module is still refused at parse.
+Fixtures in `check_v4_native_parity_blockers`: `script_entry`,
+`script_entry_modules`, `script_entry_std_state` (init order) and the refusal
+`tier4_script_entry_module_roots`. Limits: no `freak build` CLI flag yet, and
+the std::json fixture is fenced on wasm32 like the other std::json examples
+(ByteBuffer is not in the wasm runtime).
 Six filesystem/process/JSON/HTTP ticket getters now return independently owned
 words that survive ticket release, reuse and table growth. Generic literal
 cloning keeps its existing sharing semantics. Focused C/LLVM and sanitizer
