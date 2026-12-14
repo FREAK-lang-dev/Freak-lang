@@ -1382,6 +1382,13 @@ task v4_hir_file_is_bootstrap(hir_id: int) -> bool {
     give back v4_expand_tree_is_bootstrap(v4_hir_expansion_id(hir_id))
 }
 
+-- Script root mode (V3 script entries): the module init runs imported
+-- modules' root code before the entry's, which is the program.
+task v4_hir_file_is_script(hir_id: int) -> bool {
+    if not v4_hir_file_exists(hir_id) { give back false }
+    give back v4_expand_tree_is_script(v4_hir_expansion_id(hir_id))
+}
+
 task v4_hir_kind_is_root_binding(kind: word) -> bool {
     give back kind == v4_hir_const or kind == v4_hir_global
 }
