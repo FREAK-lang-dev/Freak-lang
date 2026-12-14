@@ -92,7 +92,7 @@ def require_distinct_output(source: Path, output: Path) -> None:
         raise RuntimeError(f"could not establish source/output identity: {exc}") from exc
 
 
-def native_link_command(clang: str, llvm_path: Path, output: Path) -> list[str]:
+def native_link_command(clang: str, llvm_path: Path, output: Path, extra: tuple[Path, ...] = ()) -> list[str]:
     # Compiler-private V4 helpers supplement the existing adapter/core runtime.
     # std::tls programs also link the TLS units, as V3.5 does.
     # A module that doesn't exist yet links the base runtime only (callers
@@ -102,6 +102,7 @@ def native_link_command(clang: str, llvm_path: Path, output: Path) -> list[str]:
         sources = (*SOURCE_NAMES, *TLS_SOURCE_NAMES)
     return [clang, "-w", "-O2", str(llvm_path),
             *(str(checks.RUNTIME_ROOT / name) for name in sources),
+            *(str(path) for path in extra),
             f"-I{checks.RUNTIME_ROOT}", "-o", str(output),
             *checks.runtime_platform_final_link_args()]
 
@@ -304,6 +305,9 @@ def main() -> int:
     parser.add_argument("--bootstrap-root", action="store_true",
                         help="parse this file in bootstrap compatibility mode: V3 root pilot "
                              "globals and root statements (default: strict root scope, bible 17.4)")
+    parser.add_argument("--link-input", type=Path, action="append", default=[],
+                        help="an extra assembly, C or object file to link into the native program "
+                             "(repeatable; RAILGUN's AVX2 kernels)")
     parser.add_argument("--with-crates", action="store_true",
                         help="prepend the V4 crates in CRATE_ORDER (crate-sources.manifest) "
                              "to the sources; implies --bootstrap-root")
@@ -316,6 +320,9 @@ def main() -> int:
     for source in args.source:
         if not source.is_file():
             parser.error(f"source file does not exist: {source}")
+    for link_input in args.link_input:
+        if not link_input.is_file():
+            parser.error(f"link input does not exist: {link_input}")
     sources = list(args.source)
     if args.with_crates:
         sources = [*checks.crate_paths(), *sources]
@@ -408,7 +415,7 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
                     result = None
                 else:
                     result = checks.run_with_heartbeat(
-                        native_link_command(clang, llvm_path, args.output),
+                        native_link_command(clang, llvm_path, args.output, tuple(args.link_input)),
                         label="V4 native link", timeout_seconds=120, memory_limit_mb=1024,
                     )
             if result is not None and result.returncode != 0:
