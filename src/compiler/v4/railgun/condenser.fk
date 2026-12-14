@@ -840,6 +840,34 @@ task cd_identity(i: int, op: int, t: int, a: int, b: int) -> bool {
     give back false
 }
 
+-- ovf on i64 (kinds: sadd ssub smul uadd usub umul): a signed add or
+-- sub of two constants, and operands that can never overflow (adding 0,
+-- subtracting 0, multiplying by 0 or 1) fold to false.
+task cd_fold_ovf(i: int, kind: int, a: int, b: int) -> void {
+    pilot mulk = kind == 2 or kind == 5
+    pilot never = false
+    if cd_is_const(b) {
+        pilot cb = cd_cval(b)
+        if not mulk and cb == 0 { never = true }
+        if mulk and (cb == 0 or cb == 1) { never = true }
+    }
+    if cd_is_const(a) {
+        pilot ca = cd_cval(a)
+        if (kind == 0 or kind == 3) and ca == 0 { never = true }
+        if mulk and (ca == 0 or ca == 1) { never = true }
+    }
+    if not never and cd_is_const(a) and cd_is_const(b) and (kind == 0 or kind == 1) {
+        pilot sa = cd_cval(a)
+        pilot sb = cd_cval(b)
+        pilot over = false
+        if kind == 0 { over = (sb > 0 and sa > cd_max - sb) or (sb < 0 and sa < cd_min - sb) }
+        if kind == 1 { over = (sb < 0 and sa > cd_max + sb) or (sb > 0 and sa < cd_min + sb) }
+        if over { cd_make_const(i, 1) } else { cd_make_const(i, 0) }
+        give back
+    }
+    if never { cd_make_const(i, 0) }
+}
+
 task cd_fold(i: int) -> void {
     if ap_on and rg_iget(ri_i_op, i) == ro_call {
         if not ap_fold_call(i) { give back }
@@ -868,6 +896,10 @@ task cd_fold(i: int) -> void {
     }
     if op == ro_icmp and cd_is_const(a) and cd_is_const(b) {
         if cd_fold_icmp(rg_iget(ri_i_flags, i), rg_iget(ri_v_ty, a), cd_cval(a), cd_cval(b)) { cd_make_const(i, cd_val) }
+        give back
+    }
+    if op == ro_ovf and rg_iget(ri_v_ty, a) == ri_i64 {
+        cd_fold_ovf(i, rg_iget(ri_i_flags, i), a, b)
         give back
     }
     if (op == ro_sext or op == ro_zext or op == ro_trunc) and cd_is_const(a) {
