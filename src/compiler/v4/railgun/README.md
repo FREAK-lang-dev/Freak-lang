@@ -69,7 +69,9 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   ld, lld or Clang driver. It resolves symbols with the bible's
   strong/weak/undefined table (two strong definitions keep the first, as
   `-z muldefs` does for the V4 link), imports whatever is still undefined
-  from libc.so.6 and libm.so.6, and writes the synthetic pieces itself:
+  from libc.so.6 and libm.so.6 (read for their exports and symbol
+  versions: an unknown name is an undefined-symbol error at link time, and
+  every import asks for its default version, as ld does), and writes the synthetic pieces itself:
   `_start` (handing `main` to `__libc_start_main`), one `jmp [rip + got]`
   PLT stub per imported function, GOT slots bound at load time
   (BIND_NOW, no lazy resolver), `.dynamic`, `.hash`, `.dynsym`,

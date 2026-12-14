@@ -13,7 +13,10 @@
 --   3. Symbol resolution: the bible's state machine (doc 07 section 2) for
 --      strong, weak and undefined globals. Two strong definitions keep the
 --      first one, as `-z muldefs` does for the V4 runtime link today.
---      A name nobody defines is imported from the C library.
+--      A name nobody defines is imported from the C library: FUSE reads
+--      libc.so.6 and libm.so.6 (their .dynsym and version definitions),
+--      refuses a strong import neither defines, and asks for each
+--      import's default version (.gnu.version, .gnu.version_r) as ld does.
 --   6. Synthetic sections: .interp, .hash, .dynsym, .dynstr, .rela.dyn,
 --      .plt (one `jmp [rip + got]` per imported function), _start,
 --      .dynamic and .got. Imports bind at load time (BIND_NOW, one
@@ -86,6 +89,27 @@ pilot fu_g_plt = 0
 pilot fu_g_dyn = 0
 pilot fu_g_dynstr = 0
 pilot fu_g_addr = 0
+-- Imports: which needed library defines the name (1 libc, 2 libm, 0 not
+-- found) and the version it binds to (a row of fu_ver_*, -1 unversioned).
+pilot fu_g_lib = 0
+pilot fu_g_ver = 0
+
+-- The C libraries FUSE links against, in DT_NEEDED order, and where it
+-- looks for them (Debian/Ubuntu multiarch first, then Fedora/Arch layouts).
+pilot fu_libs = "libc.so.6 libm.so.6"
+pilot fu_lib_dirs = "/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu /lib64 /usr/lib64 /usr/lib /lib"
+-- Symbol versions the program needs (.gnu.version_r): library, name,
+-- ELF hash; its .gnu.version index is 2 + row.
+pilot fu_ver_lib = 0
+pilot fu_ver_name = 0
+pilot fu_ver_hash = 0
+pilot fu_ver_str = 0
+pilot fu_vers = 0
+pilot fu_lib_str = 0
+pilot fu_versym_off = 0
+pilot fu_verneed_off = 0
+pilot fu_verneed_size = 0
+pilot fu_nverneed = 0
 
 pilot fu_ngot = 0
 pilot fu_nplt = 0
@@ -165,6 +189,14 @@ task fu_init() -> void {
     fu_g_dyn = rg_inew()
     fu_g_dynstr = rg_inew()
     fu_g_addr = rg_inew()
+    fu_g_lib = rg_inew()
+    fu_g_ver = rg_inew()
+    fu_ver_lib = rg_inew()
+    fu_ver_name = array_new()
+    fu_ver_hash = rg_inew()
+    fu_ver_str = rg_inew()
+    fu_vers = rg_map_new(64)
+    fu_lib_str = rg_inew_zeros(3)
     fu_dyn_order = rg_inew()
     fu_got_order = rg_inew()
     fu_plt_order = rg_inew()
@@ -356,6 +388,8 @@ task fu_global(name: word) -> int {
     rg_ipush(fu_g_dyn, 0)
     rg_ipush(fu_g_dynstr, 0)
     rg_ipush(fu_g_addr, 0)
+    rg_ipush(fu_g_lib, 0)
+    rg_ipush(fu_g_ver, 0 - 1)
     rg_map_put(fu_globals, name, gid)
     give back gid
 }
@@ -514,6 +548,160 @@ task fu_scan_relocs(inp: ByteBuffer) -> void {
     }
 }
 
+-- ---- the C libraries (symbol versions) ----
+-- An unversioned reference binds to a symbol's oldest version (glibc's
+-- realpath@GLIBC_2.2.5 refuses a NULL buffer), so FUSE reads each needed
+-- library's .dynsym, .gnu.version and .gnu.version_d and asks for every
+-- import's default version in .gnu.version_r, as ld does. A strong import
+-- no library defines is an undefined symbol, caught here, not at load.
+
+task fu_word_at(list: word, k: int) -> word {
+    pilot n = list.bytes()
+    pilot a = 0
+    pilot i = 0
+    repeat until a >= n {
+        pilot b = a
+        repeat until b >= n or list.byte_at(b) == 32 { b += 1 }
+        if i == k { give back list.slice(a, b) }
+        i += 1
+        a = b + 1
+    }
+    give back ""
+}
+
+task fu_read_dso(dso: ByteBuffer, lib: int, path: word) -> void {
+    if fu_le(dso, 0, 4) != 1179403647 or fu_le(dso, 18, 2) != 62 or fu_le(dso, 16, 2) != 3 {
+        rg_fail("FUSE: " + path + " is not an x86-64 shared library")
+        give back
+    }
+    pilot shoff = fu_le(dso, 40, 8)
+    pilot nsec = fu_le(dso, 60, 2)
+    pilot dynsym = 0 - 1
+    pilot versym = 0 - 1
+    pilot verdef = 0 - 1
+    pilot i = 0
+    repeat until i >= nsec {
+        pilot kind = fu_le(dso, shoff + i * 64 + 4, 4)
+        if kind == 11 { dynsym = i }
+        if kind == 1879048191 { versym = i }
+        if kind == 1879048189 { verdef = i }
+        i += 1
+    }
+    if dynsym < 0 {
+        rg_fail("FUSE: " + path + " has no dynamic symbol table")
+        give back
+    }
+    pilot sym_off = fu_le(dso, shoff + dynsym * 64 + 24, 8)
+    pilot nsym = fu_le(dso, shoff + dynsym * 64 + 32, 8) / 24
+    pilot str_off = fu_le(dso, shoff + fu_le(dso, shoff + dynsym * 64 + 40, 4) * 64 + 24, 8)
+    -- Version index -> (name, hash) from the version definitions.
+    pilot def_name = array_new()
+    pilot def_hash = rg_inew_zeros(128)
+    i = 0
+    repeat until i >= 128 {
+        array_push(def_name, "")
+        i += 1
+    }
+    if verdef >= 0 {
+        pilot at = fu_le(dso, shoff + verdef * 64 + 24, 8)
+        pilot count = fu_le(dso, shoff + verdef * 64 + 44, 4)
+        i = 0
+        repeat until i >= count {
+            pilot ndx = fu_le(dso, at + 4, 2)
+            pilot flags = fu_le(dso, at + 2, 2)
+            if ndx < 128 and flags & 1 == 0 {
+                array_set(def_name, ndx, fu_cstr(dso, str_off + fu_le(dso, at + fu_le(dso, at + 12, 4), 4)))
+                rg_iset(def_hash, ndx, fu_le(dso, at + 8, 4))
+            }
+            at = at + fu_le(dso, at + 16, 4)
+            i += 1
+        }
+    }
+    pilot s = 1
+    repeat until s >= nsym {
+        pilot at = sym_off + s * 24
+        if fu_le(dso, at + 6, 2) != 0 {
+            pilot gid = rg_map_get(fu_globals, fu_cstr(dso, str_off + fu_le(dso, at, 4)))
+            if gid >= 0 and rg_iget(fu_g_state, gid) == 3 and rg_iget(fu_g_lib, gid) == 0 {
+                pilot v = 1
+                if versym >= 0 { v = fu_le(dso, fu_le(dso, shoff + versym * 64 + 24, 8) + 2 * s, 2) }
+                -- A hidden version (0x8000) is an old one; skip it.
+                if v & 32768 == 0 {
+                    rg_iset(fu_g_lib, gid, lib)
+                    if v >= 2 and v < 128 and rg_wget(def_name, v) != "" {
+                        rg_iset(fu_g_ver, gid, fu_version(lib, rg_wget(def_name, v), rg_iget(def_hash, v)))
+                    }
+                }
+            }
+        }
+        s += 1
+    }
+    array_release(def_name)
+    rg_irelease(def_hash)
+}
+
+task fu_version(lib: int, name: word, hash: int) -> int {
+    pilot key = word_from_int(lib) + ":" + name
+    pilot row = rg_map_get(fu_vers, key)
+    if row >= 0 { give back row }
+    row = rg_ilen(fu_ver_lib)
+    rg_ipush(fu_ver_lib, lib)
+    array_push(fu_ver_name, name)
+    rg_ipush(fu_ver_hash, hash)
+    rg_ipush(fu_ver_str, 0)
+    rg_map_put(fu_vers, key, row)
+    give back row
+}
+
+-- Finds and reads every needed library, then checks each import resolved.
+task fu_read_libs() -> void {
+    pilot lib = 1
+    repeat until lib > 2 or rg_failed {
+        pilot name = fu_word_at(fu_libs, lib - 1)
+        pilot found = false
+        pilot d = 0
+        repeat until found or fu_word_at(fu_lib_dirs, d) == "" {
+            pilot path = fu_word_at(fu_lib_dirs, d) + "/" + name
+            if fs::exists(path) {
+                pilot read = fs::read_bytes_ticket(path)
+                if fs::result_ok(read) {
+                    pilot bytes = fs::result_bytes(read)
+                    fu_read_dso(bytes, lib, path)
+                    bytes.release()
+                    found = true
+                }
+                fs::result_release(read)
+            }
+            d += 1
+        }
+        if not found { rg_fail("FUSE: cannot find " + name + " (looked in " + fu_lib_dirs + ")") }
+        lib += 1
+    }
+    pilot i = 0
+    repeat until i >= fu_ndyn - 1 or rg_failed {
+        pilot gid = rg_iget(fu_dyn_order, i)
+        if rg_iget(fu_g_lib, gid) == 0 and rg_iget(fu_g_strong_ref, gid) == 1 {
+            rg_fail("FUSE: undefined symbol " + rg_wget(fu_g_name, gid) + " (not in the program, libc.so.6 or libm.so.6)")
+        }
+        i += 1
+    }
+    -- .gnu.version_r: one Verneed per library with versions, a Vernaux each.
+    lib = 1
+    repeat until lib > 2 {
+        pilot n = 0
+        pilot v = 0
+        repeat until v >= rg_ilen(fu_ver_lib) {
+            if rg_iget(fu_ver_lib, v) == lib { n += 1 }
+            v += 1
+        }
+        if n > 0 {
+            fu_nverneed += 1
+            fu_verneed_size += 16 + 16 * n
+        }
+        lib += 1
+    }
+}
+
 -- ---- layout ----
 
 -- Places every section of `kind`, in input order, from `off`; gives back the end.
@@ -545,6 +733,12 @@ task fu_layout(dynstr_size: int) -> void {
     fu_dynstr_off = off
     fu_dynstr_size = dynstr_size
     off += dynstr_size
+    off = rg_round_up(off, 2)
+    fu_versym_off = off
+    off += 2 * fu_ndyn
+    off = rg_round_up(off, 8)
+    fu_verneed_off = off
+    off += fu_verneed_size
     off = rg_round_up(off, 8)
     fu_rela_off = off
     fu_nrela = fu_ngot_imports() + fu_nabs
@@ -564,6 +758,7 @@ task fu_layout(dynstr_size: int) -> void {
     -- (their sizes are only known below; unused ones stay DT_NULL).
     fu_ndynent = 15
     if fu_nrela > 0 { fu_ndynent += 3 }
+    if fu_nverneed > 0 { fu_ndynent += 3 }
     off = fu_dyn_off + 16 * fu_ndynent
     off = rg_round_up(off, 8)
     fu_got_off = off
@@ -812,13 +1007,65 @@ task fu_dynsym(out: ByteBuffer) -> void {
 -- The dynamic string table: the needed libraries, then each dynamic symbol.
 task fu_dynstr(strtab: ByteBuffer) -> void {
     strtab.write_byte(0)
-    rg_mz_strtab_add(strtab, "libc.so.6")
-    rg_mz_strtab_add(strtab, "libm.so.6")
+    rg_iset(fu_lib_str, 1, rg_mz_strtab_add(strtab, fu_word_at(fu_libs, 0)))
+    rg_iset(fu_lib_str, 2, rg_mz_strtab_add(strtab, fu_word_at(fu_libs, 1)))
     pilot i = 0
     repeat until i >= fu_ndyn - 1 {
         pilot gid = rg_iget(fu_dyn_order, i)
         rg_iset(fu_g_dynstr, gid, rg_mz_strtab_add(strtab, rg_wget(fu_g_name, gid)))
         i += 1
+    }
+    i = 0
+    repeat until i >= rg_ilen(fu_ver_lib) {
+        rg_iset(fu_ver_str, i, rg_mz_strtab_add(strtab, rg_wget(fu_ver_name, i)))
+        i += 1
+    }
+}
+
+-- .gnu.version: 0 for the null symbol, 1 (global) for an unversioned
+-- import, else 2 + the version's row.
+task fu_versym(out: ByteBuffer) -> void {
+    rg_mz_buf_le(out, 0, 2)
+    pilot i = 0
+    repeat until i >= fu_ndyn - 1 {
+        pilot ver = rg_iget(fu_g_ver, rg_iget(fu_dyn_order, i))
+        if ver < 0 { rg_mz_buf_le(out, 1, 2) } else { rg_mz_buf_le(out, 2 + ver, 2) }
+        i += 1
+    }
+}
+
+task fu_verneed(out: ByteBuffer) -> void {
+    pilot emitted = 0
+    pilot lib = 1
+    repeat until lib > 2 {
+        pilot n = 0
+        pilot v = 0
+        repeat until v >= rg_ilen(fu_ver_lib) {
+            if rg_iget(fu_ver_lib, v) == lib { n += 1 }
+            v += 1
+        }
+        if n > 0 {
+            emitted += 1
+            rg_mz_buf_le(out, 1, 2)
+            rg_mz_buf_le(out, n, 2)
+            rg_mz_buf_le(out, rg_iget(fu_lib_str, lib), 4)
+            rg_mz_buf_le(out, 16, 4)
+            if emitted < fu_nverneed { rg_mz_buf_le(out, 16 + 16 * n, 4) } else { rg_mz_buf_le(out, 0, 4) }
+            pilot k = 0
+            v = 0
+            repeat until v >= rg_ilen(fu_ver_lib) {
+                if rg_iget(fu_ver_lib, v) == lib {
+                    k += 1
+                    rg_mz_buf_le(out, rg_iget(fu_ver_hash, v), 4)
+                    rg_mz_buf_le(out, 0, 2)
+                    rg_mz_buf_le(out, 2 + v, 2)
+                    rg_mz_buf_le(out, rg_iget(fu_ver_str, v), 4)
+                    if k < n { rg_mz_buf_le(out, 16, 4) } else { rg_mz_buf_le(out, 0, 4) }
+                }
+                v += 1
+            }
+        }
+        lib += 1
     }
 }
 
@@ -905,8 +1152,13 @@ task fu_dyn_entry(out: ByteBuffer, tag: int, value: int) -> void {
 
 task fu_dynamic(out: ByteBuffer) -> void {
     pilot start = out.length()
-    fu_dyn_entry(out, 1, 1)
-    fu_dyn_entry(out, 1, 11)
+    fu_dyn_entry(out, 1, rg_iget(fu_lib_str, 1))
+    fu_dyn_entry(out, 1, rg_iget(fu_lib_str, 2))
+    if fu_nverneed > 0 {
+        fu_dyn_entry(out, 1879048176, fu_base + fu_versym_off)
+        fu_dyn_entry(out, 1879048190, fu_base + fu_verneed_off)
+        fu_dyn_entry(out, 1879048191, fu_nverneed)
+    }
     fu_dyn_entry(out, 4, fu_base + fu_hash_off)
     fu_dyn_entry(out, 5, fu_base + fu_dynstr_off)
     fu_dyn_entry(out, 6, fu_base + fu_dynsym_off)
@@ -1001,6 +1253,10 @@ task fu_write(inp: ByteBuffer, path: word) -> bool {
     fu_pad_to(out, fu_dynsym_off)
     fu_dynsym(out)
     fu_copy(strtab, out, 0, strtab.length())
+    fu_pad_to(out, fu_versym_off)
+    fu_versym(out)
+    fu_pad_to(out, fu_verneed_off)
+    fu_verneed(out)
     fu_pad_to(out, fu_rela_off)
     fu_rela_dyn(out)
     fu_emit_kind(inp, out, 2)
@@ -1059,6 +1315,7 @@ task fu_main() -> int {
     }
     if not rg_failed { fu_resolve() }
     if not rg_failed { fu_scan_relocs(inp) }
+    if not rg_failed { fu_read_libs() }
     if not rg_failed { fu_write(inp, out_path) }
     inp.release()
     if rg_failed {
