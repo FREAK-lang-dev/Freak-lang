@@ -13867,22 +13867,35 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
     pilot foreshadowed = v4_mir_foreshadowed
     v4_mir_foreshadowed = ","
     pilot block = 0
-    item = 0
-    repeat until item >= item_count {
-        pilot kind = v4_hir_item_kind(hir_id, item)
-        if (kind == v4_hir_global or kind == v4_hir_root_stmt) and not v4_mir_root_block_is_terminal(mir_id, body_id, block) {
-            pilot span = v4_hir_item_span(hir_id, item)
-            if kind == v4_hir_global {
-                block = v4_mir_lower_global_init(mir_id, body_id, block, stream_id, v4_hir_item_name(hir_id, item), span)
-            } else {
-                pilot first = v4_mir_first_token_at_or_after(stream_id, v4_span_start(span))
-                pilot last = v4_mir_first_token_at_or_after(stream_id, v4_span_end(span))
-                block = v4_mir_lower_root_statement_range(mir_id, body_id, block, stream_id, first, last)
+    -- A script entry's root statements are the program, so in a joined
+    -- script build the imported (std) modules' globals and root statements
+    -- run first (pass 0) and the entry's last (pass 1): the program sees
+    -- initialized module state, and no module initializer overwrites what
+    -- the program wrote. Other builds keep one pass in item order (entry
+    -- first, then modules in load order), as V3.5 does.
+    pilot script_order: bool = v4_hir_file_is_script(hir_id) and v4_module_build_active()
+    pilot pass = 1
+    if script_order { pass = 0 }
+    repeat until pass > 1 {
+        item = 0
+        repeat until item >= item_count {
+            pilot kind = v4_hir_item_kind(hir_id, item)
+            pilot in_pass: bool = not script_order or v4_module_offset_is_entry(v4_span_start(v4_hir_item_span(hir_id, item))) == (pass == 1)
+            if in_pass and (kind == v4_hir_global or kind == v4_hir_root_stmt) and not v4_mir_root_block_is_terminal(mir_id, body_id, block) {
+                pilot span = v4_hir_item_span(hir_id, item)
+                if kind == v4_hir_global {
+                    block = v4_mir_lower_global_init(mir_id, body_id, block, stream_id, v4_hir_item_name(hir_id, item), span)
+                } else {
+                    pilot first = v4_mir_first_token_at_or_after(stream_id, v4_span_start(span))
+                    pilot last = v4_mir_first_token_at_or_after(stream_id, v4_span_end(span))
+                    block = v4_mir_lower_root_statement_range(mir_id, body_id, block, stream_id, first, last)
+                }
+            } else if in_pass and kind == v4_hir_global {
+                v4_mir_check_unreachable_global_init(mir_id, body_id, stream_id, v4_hir_item_name(hir_id, item), v4_hir_item_span(hir_id, item))
             }
-        } else if kind == v4_hir_global {
-            v4_mir_check_unreachable_global_init(mir_id, body_id, stream_id, v4_hir_item_name(hir_id, item), v4_hir_item_span(hir_id, item))
+            item += 1
         }
-        item += 1
+        pass += 1
     }
     -- Root eventually blocks run when the root statements fall off their
     -- end, newest first, as V3.5 does; a root give back already ran them.

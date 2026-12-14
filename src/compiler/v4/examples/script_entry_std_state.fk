@@ -1,0 +1,15 @@
+-- Script entry mode with std module state (build_v4.py --script-root): the
+-- module init runs std::json's root initializers before the entry's root
+-- statements, so the program reads initialized state and no std
+-- initializer resets what the program wrote. task main runs after both and
+-- still sees the failed parse.
+use std::json::{json_parse, json_ok, json_last_error}
+
+pilot v = json_parse("[1, oops")
+say json_ok()
+
+task main() -> int {
+    say json_ok()
+    say json_last_error()
+    give back 0
+}

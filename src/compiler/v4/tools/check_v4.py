@@ -20113,6 +20113,9 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # (bible 1.1), alone and next to an imported strict module.
     ("script_entry", "script_entry_native.fk", "Valkyrie Takeru\n10\nbig\n4\nSortie!\nSortie!\n", 0, "script"),
     ("script_entry_modules", "script_entry_modules/main.fk", "Meiya leads 3\n3\n", 0, "script"),
+    # Imported (std) module state is initialized before the entry's root
+    # statements run, and no initializer resets it afterwards.
+    ("script_entry_std_state", "script_entry_std_state.fk", "false\nfalse\nunexpected 'o'\n", 0, "script"),
 )
 
 # Root mode -> build_v4.py flag (strict is the default and has none).

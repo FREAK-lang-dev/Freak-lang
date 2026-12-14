@@ -287,6 +287,10 @@ task v4_expand_tree_is_bootstrap(expansion_id: int) -> bool {
     give back v4_parse_tree_is_bootstrap(v4_expand_parse_tree_id(expansion_id))
 }
 
+task v4_expand_tree_is_script(expansion_id: int) -> bool {
+    give back v4_parse_tree_mode(v4_expand_parse_tree_id(expansion_id)) == v4_parse_mode_script
+}
+
 task v4_expand_const_type(expansion_id: int, node_id: int) -> word {
     give back v4_parse_const_type(v4_expand_parse_tree_id(expansion_id), node_id)
 }
