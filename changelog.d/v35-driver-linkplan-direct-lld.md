@@ -1,4 +1,0 @@
-category: perf
-compat: Windows direct `ld.lld` linking, `linkplan-v1` toolchain caching, and packaged runtime object bundles can be disabled via `FREAK_DIRECT_LINK=off`, `FREAK_TOOLCHAIN_CACHE=off`, and `FREAK_RUNTIME_BUNDLE=off`; Windows console builds omit `win32_backend` and extra Win32 UI libraries in source builds, `--c` bundled builds, and `--llvm` bundled builds when `freak_llvm_runtime_noui` is packaged (standard 3-file `--llvm` bundles retain `freak_ui_win32.obj`).
----
-Consolidated V3.5 Clang preflight and IRBuilder target probes into a single `clang -###` pass across Linux, macOS, and Windows, added an authenticated private `linkplan-v1` cache with direct `ld.lld` linking and transparent Clang fallback for packaged Windows runtime bundles, added selective Win32 UI linking and optional `-O2`/`noui` bundle selection, and kept non-default runtime policy/stats builds on the source-runtime path.
