@@ -33,10 +33,15 @@ def build(clang: str, output: Path, opt: int) -> None:
     # Use the same release version as the installed compiler. This source is
     # also part of the tool's cache key, so a version bump rebuilds the server.
     source = f'pilot lsp_release_version = "{read_version()}"\n' + v35_seed.tool_source(SERVER)
+    windows = sys.platform.startswith("win")
+    # The forced stdio header can load MinGW headers before freak_runtime.c.
+    # Match the checked filesystem runtime minimum for FileIdInfo (Windows 8).
+    windows_api_target = ("-D_WIN32_WINNT=0x0602",) if windows else ()
     built = v35_seed.build_tool(
         clang, SERVER, "freak-lsp", opt=opt, source=source,
-        extra=("-include", str(STDIO_H)), extra_sources=(STDIO_C,), key_files=(STDIO_H,),
-        libraries=("-lpsapi",) if sys.platform.startswith("win") else (),
+        extra=(*windows_api_target, "-include", str(STDIO_H)),
+        extra_sources=(STDIO_C,), key_files=(STDIO_H,),
+        libraries=("-lpsapi",) if windows else (),
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     if built.resolve() != output.resolve():
