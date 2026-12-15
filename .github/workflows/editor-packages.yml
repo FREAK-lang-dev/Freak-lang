@@ -41,7 +41,7 @@ jobs:
   package:
     needs: version
     # Keep the workflow ref and source revision identical.
-    uses: FREAK-lang-dev/freak-editors/.github/workflows/editor-packages.yml@713cb1355dbed839eff9ec86be43b3a9585b962f
+    uses: FREAK-lang-dev/freak-editors/.github/workflows/editor-packages.yml@f6e5deff544be9b79d3706a561eecb06a17d13a7
     with:
       version: ${{ needs.version.outputs.version }}
-      revision: 713cb1355dbed839eff9ec86be43b3a9585b962f
+      revision: f6e5deff544be9b79d3706a561eecb06a17d13a7
