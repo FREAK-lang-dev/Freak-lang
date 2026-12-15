@@ -20,6 +20,7 @@
  * compiling freak_runtime.c so its stubs step aside).
  */
 #include "freak_runtime.h"
+#include "../native_x64/x64_pe_backend.h"
 
 #include <llvm-c/Analysis.h>
 #include <llvm-c/BitWriter.h>
@@ -377,18 +378,42 @@ static int ib2_loaded = 0;
 /* Static builds carry LLVM inside freak; Windows binds LLVM-C.dll from the
  * installed runtime directory on first use. */
 int64_t freak_ib2_bind(freak_word library) {
+    const char *lib_str = ib2_cstr(library);
+#ifdef FREAK_HAS_X64_PE
+    if (strncmp(lib_str, "x64pe:", 6) == 0) {
+        const char *rest = lib_str + 6;
+        if (strcmp(rest, "off") == 0) {
+            x64pe_unbind();
+            return 1;
+        }
+        const char *bar = strchr(rest, '|');
+        if (!bar) return 0;
+        char dir[2048];
+        size_t dlen = (size_t)(bar - rest);
+        if (dlen == 0 || dlen >= sizeof(dir)) return 0;
+        memcpy(dir, rest, dlen);
+        dir[dlen] = '\0';
+        return x64pe_bind(dir, bar + 1);
+    }
+    x64pe_unbind();
+#else
+    if (strncmp(lib_str, "x64pe:", 6) == 0) return 0;
+#endif
 #ifdef FREAK_IB2_DYNAMIC
     if (ib2_loaded) return ib2_loaded > 0;
-    ib2_loaded = freak_ib2_dynamic_bind(ib2_cstr(library)) ? 1 : -1;
+    ib2_loaded = freak_ib2_dynamic_bind(lib_str) ? 1 : -1;
     return ib2_loaded > 0;
 #else
-    (void)library;
+    (void)lib_str;
     ib2_loaded = 1;
     return 1;
 #endif
 }
 
 int64_t freak_ib2_available(void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return 1;
+#endif
 #ifdef FREAK_IB2_DYNAMIC
     return ib2_loaded > 0;
 #else
@@ -399,6 +424,9 @@ int64_t freak_ib2_available(void) {
 freak_word freak_ib2_version(void) {
     static char text[32];
     unsigned major = 0, minor = 0, patch = 0;
+#ifdef FREAK_IB2_DYNAMIC
+    if (ib2_loaded <= 0) return freak_word_lit("");
+#endif
     if (!freak_ib2_available()) return freak_word_lit("");
     LLVMGetVersion(&major, &minor, &patch);
     snprintf(text, sizeof(text), "%u.%u.%u", major, minor, patch);
@@ -406,6 +434,9 @@ freak_word freak_ib2_version(void) {
 }
 
 freak_word freak_ib2_error(void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return freak_word_lit(x64pe_error());
+#endif
     static char copy[sizeof(ib2.error)];
     memcpy(copy, ib2.error, sizeof(copy));
     return freak_word_lit(copy);
@@ -441,6 +472,9 @@ static void ib2_open_module(freak_word module_name) {
 }
 
 int64_t freak_ib2_open(freak_word module_name, freak_word source_file, freak_word source_dir) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_open(module_name, source_file, source_dir);
+#endif
     ib2_open_module(module_name);
     const char *file = ib2_cstr(source_file);
     const char *dir = ib2_cstr(source_dir);
@@ -458,6 +492,9 @@ int64_t freak_ib2_open(freak_word module_name, freak_word source_file, freak_wor
 }
 
 int64_t freak_ib2_close(void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_close();
+#endif
     ib2_dispose();
     return 1;
 }
@@ -467,12 +504,18 @@ int64_t freak_ib2_close(void) {
 /* ------------------------------------------------------------------ */
 
 int64_t freak_ib2_declare(freak_word name, int64_t returns_void, int64_t parameters) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_declare(name, returns_void, parameters);
+#endif
     if (ib2_failed()) return 0;
     ib2_function(ib2_cstr(name), ib2_i64_function_type((int)returns_void, parameters));
     return 1;
 }
 
 int64_t freak_ib2_declare_support(int64_t kind) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_declare_support(kind);
+#endif
     if (ib2_failed()) return 0;
     if (kind == 1) {
         LLVMTypeRef fail_params[2] = { ib2.ptr, ib2.ptr };
@@ -531,6 +574,9 @@ int64_t freak_ib2_declare_support(int64_t kind) {
 }
 
 int64_t freak_ib2_global(freak_word name) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_global(name);
+#endif
     if (ib2_failed()) return 0;
     const char *bare = ib2_bare(ib2_cstr(name));
     if (LLVMGetNamedGlobal(ib2.module, bare)) return 1;
@@ -557,6 +603,9 @@ static inline int ib2_hex_nibble(unsigned char c) {
 
 /* `text` is the body of an LLVM c"..." literal: \HH escapes, otherwise raw. */
 int64_t freak_ib2_string(freak_word name, freak_word text) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_string(name, text);
+#endif
     if (ib2_failed()) return 0;
     const char *bare = ib2_bare(ib2_cstr(name));
     const unsigned char *src = (const unsigned char *)text.data;
@@ -580,6 +629,9 @@ int64_t freak_ib2_string(freak_word name, freak_word text) {
 
 /* Raw unescaped UTF-8 bytes directly from FREAK without c"..." escaping. */
 int64_t freak_ib2_string_raw(freak_word name, freak_word raw) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_string_raw(name, raw);
+#endif
     if (ib2_failed()) return 0;
     const char *bare = ib2_bare(ib2_cstr(name));
     ib2_private_string(bare, raw.data ? raw.data : "", raw.length, 1);
@@ -588,6 +640,9 @@ int64_t freak_ib2_string_raw(freak_word name, freak_word raw) {
 
 /* FREAK lexer string literal value (\xHH escapes, all other bytes literal). */
 int64_t freak_ib2_string_lit(freak_word name, freak_word val) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_string_lit(name, val);
+#endif
     if (ib2_failed()) return 0;
     const char *bare = ib2_bare(ib2_cstr(name));
     const unsigned char *src = (const unsigned char *)val.data;
@@ -623,6 +678,9 @@ int64_t freak_ib2_string_lit(freak_word name, freak_word val) {
 
 int64_t freak_ib2_begin_function(freak_word symbol, int64_t returns, int64_t parameters,
                                  freak_word debug_name, int64_t line) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_begin_function(symbol, returns, parameters, debug_name, line);
+#endif
     if (ib2_failed()) return 0;
     const char *sym = ib2_bare(ib2_cstr(symbol));
     const char *dbg_name = ib2_cstr(debug_name);
@@ -675,6 +733,9 @@ int64_t freak_ib2_begin_function(freak_word symbol, int64_t returns, int64_t par
 }
 
 int64_t freak_ib2_end_function(void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_end_function();
+#endif
     if (ib2_failed()) return 0;
     if (!ib2.function) { ib2_fail("IRBuilder: end of function without a function"); return 0; }
     /* Every referenced label must have been placed. */
@@ -698,6 +759,9 @@ int64_t freak_ib2_end_function(void) {
 }
 
 int64_t freak_ib2_label(freak_word name) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_label(name);
+#endif
     if (ib2_failed()) return 0;
     if (!ib2.function) { ib2_fail("IRBuilder: label outside a function"); return 0; }
     LLVMBasicBlockRef bb = ib2_block(ib2_cstr(name));
@@ -712,6 +776,9 @@ int64_t freak_ib2_label(freak_word name) {
 }
 
 int64_t freak_ib2_set_line(int64_t line) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_set_line(line);
+#endif
     if (ib2_failed()) return 0;
     if (!ib2.di_scope) return 1;
     if (line <= 0) line = 1;
@@ -769,6 +836,9 @@ static int64_t ib2_do_call_strs(const char *result, const char *name,
 }
 
 int64_t freak_ib2_call(freak_word dest, freak_word callee, freak_word arguments, int64_t returns_void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_call(dest, callee, arguments, returns_void);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *name = ib2_cstr(callee);
@@ -802,6 +872,9 @@ int64_t freak_ib2_call(freak_word dest, freak_word callee, freak_word arguments,
 }
 
 int64_t freak_ib2_call1(freak_word dest, freak_word callee, freak_word a0, int64_t returns_void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_call1(dest, callee, a0, returns_void);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -811,6 +884,9 @@ int64_t freak_ib2_call1(freak_word dest, freak_word callee, freak_word a0, int64
 }
 
 int64_t freak_ib2_call2(freak_word dest, freak_word callee, freak_word a0, freak_word a1, int64_t returns_void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_call2(dest, callee, a0, a1, returns_void);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -820,6 +896,9 @@ int64_t freak_ib2_call2(freak_word dest, freak_word callee, freak_word a0, freak
 }
 
 int64_t freak_ib2_call3(freak_word dest, freak_word callee, freak_word a0, freak_word a1, freak_word a2, int64_t returns_void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_call3(dest, callee, a0, a1, a2, returns_void);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -829,6 +908,9 @@ int64_t freak_ib2_call3(freak_word dest, freak_word callee, freak_word a0, freak
 }
 
 int64_t freak_ib2_load(freak_word dest, freak_word pointer) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_load(dest, pointer);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -839,6 +921,9 @@ int64_t freak_ib2_load(freak_word dest, freak_word pointer) {
 }
 
 int64_t freak_ib2_store(freak_word value, freak_word pointer) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_store(value, pointer);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     LLVMValueRef v = ib2_value(ib2_cstr(value), ib2.i64);
@@ -849,6 +934,9 @@ int64_t freak_ib2_store(freak_word value, freak_word pointer) {
 }
 
 int64_t freak_ib2_alloca(freak_word dest) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_alloca(dest);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -857,6 +945,9 @@ int64_t freak_ib2_alloca(freak_word dest) {
 }
 
 int64_t freak_ib2_int(freak_word dest, freak_word operation, freak_word left, freak_word right) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_int(dest, operation, left, right);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -884,6 +975,9 @@ int64_t freak_ib2_int(freak_word dest, freak_word operation, freak_word left, fr
 }
 
 int64_t freak_ib2_icmp(freak_word dest, freak_word predicate, freak_word left, freak_word right) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_icmp(dest, predicate, left, right);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -908,6 +1002,9 @@ int64_t freak_ib2_icmp(freak_word dest, freak_word predicate, freak_word left, f
 }
 
 int64_t freak_ib2_fcmp(freak_word dest, freak_word predicate, freak_word left, freak_word right) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_fcmp(dest, predicate, left, right);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -934,6 +1031,9 @@ int64_t freak_ib2_fcmp(freak_word dest, freak_word predicate, freak_word left, f
 }
 
 int64_t freak_ib2_float(freak_word dest, freak_word operation, freak_word left, freak_word right) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_float(dest, operation, left, right);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -953,6 +1053,9 @@ int64_t freak_ib2_float(freak_word dest, freak_word operation, freak_word left, 
 }
 
 int64_t freak_ib2_cast(freak_word dest, freak_word kind, freak_word value) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_cast(dest, kind, value);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -989,6 +1092,9 @@ int64_t freak_ib2_cast(freak_word dest, freak_word kind, freak_word value) {
 }
 
 int64_t freak_ib2_and1(freak_word dest, freak_word left, freak_word right) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_and1(dest, left, right);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -1001,6 +1107,9 @@ int64_t freak_ib2_and1(freak_word dest, freak_word left, freak_word right) {
 
 /* With opaque pointers `gep [N x i8], @s, 0, 0` is @s itself. */
 int64_t freak_ib2_string_pointer(freak_word dest, freak_word global_name) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_string_pointer(dest, global_name);
+#endif
     if (!ib2_ready()) return 0;
     const char *result = ib2_cstr(dest);
     LLVMValueRef g = ib2_value(ib2_cstr(global_name), ib2.ptr);
@@ -1010,6 +1119,9 @@ int64_t freak_ib2_string_pointer(freak_word dest, freak_word global_name) {
 }
 
 int64_t freak_ib2_br(freak_word label) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_br(label);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     LLVMBuildBr(ib2.builder, ib2_block(ib2_cstr(label)));
@@ -1017,6 +1129,9 @@ int64_t freak_ib2_br(freak_word label) {
 }
 
 int64_t freak_ib2_cond_br(freak_word condition, freak_word then_label, freak_word else_label, int64_t cold) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_cond_br(condition, then_label, else_label, cold);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     LLVMValueRef c = ib2_value(ib2_cstr(condition), ib2.i1);
@@ -1030,6 +1145,9 @@ int64_t freak_ib2_cond_br(freak_word condition, freak_word then_label, freak_wor
 
 int64_t freak_ib2_phi2(freak_word dest, freak_word first, freak_word first_block,
                        freak_word second, freak_word second_block) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_phi2(dest, first, first_block, second, second_block);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -1046,6 +1164,9 @@ int64_t freak_ib2_phi2(freak_word dest, freak_word first, freak_word first_block
 }
 
 int64_t freak_ib2_overflow(freak_word dest, freak_word operation, freak_word left, freak_word right) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_overflow(dest, operation, left, right);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -1067,6 +1188,9 @@ int64_t freak_ib2_overflow(freak_word dest, freak_word operation, freak_word lef
 }
 
 int64_t freak_ib2_extract(freak_word dest, freak_word pair, int64_t index) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_extract(dest, pair, index);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -1077,6 +1201,9 @@ int64_t freak_ib2_extract(freak_word dest, freak_word pair, int64_t index) {
 }
 
 int64_t freak_ib2_ret(freak_word value) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_ret(value);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     LLVMValueRef v = ib2_value(ib2_cstr(value), ib2.i64);
@@ -1086,6 +1213,9 @@ int64_t freak_ib2_ret(freak_word value) {
 }
 
 int64_t freak_ib2_ret_void(void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_ret_void();
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     LLVMBuildRetVoid(ib2.builder);
@@ -1093,6 +1223,9 @@ int64_t freak_ib2_ret_void(void) {
 }
 
 int64_t freak_ib2_ret_i32(freak_word value) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_ret_i32(value);
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *v = ib2_cstr(value);
@@ -1107,6 +1240,9 @@ int64_t freak_ib2_ret_i32(freak_word value) {
 }
 
 int64_t freak_ib2_unreachable(void) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_unreachable();
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     LLVMBuildUnreachable(ib2.builder);
@@ -1209,6 +1345,9 @@ static int ib2_signature_parse(ib2_signature *sig, const char *ret, const char *
 }
 
 int64_t freak_ib2_declare_typed(freak_word symbol, freak_word ret, freak_word params) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_unsupported("typed FFI declaration");
+#endif
     if (ib2_failed()) return 0;
     const char *bare = ib2_bare(ib2_cstr(symbol));
     if (LLVMGetNamedFunction(ib2.module, bare)) return 1;
@@ -1224,6 +1363,9 @@ int64_t freak_ib2_declare_typed(freak_word symbol, freak_word ret, freak_word pa
 
 /* An internal `ptr` global initialized to null (a load= symbol cache). */
 int64_t freak_ib2_global_pointer(freak_word name) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_unsupported("typed FFI global pointer");
+#endif
     if (ib2_failed()) return 0;
     const char *bare = ib2_bare(ib2_cstr(name));
     if (LLVMGetNamedGlobal(ib2.module, bare)) return 1;
@@ -1236,6 +1378,9 @@ int64_t freak_ib2_global_pointer(freak_word name) {
 /* `define RET @symbol(TYPE ATTR %name, ...)`, no debug scope. */
 static int64_t ib2_begin_function_typed(freak_word symbol, freak_word ret, freak_word params,
                                         LLVMLinkage linkage) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_unsupported("typed FFI wrapper function");
+#endif
     if (ib2_failed()) return 0;
     const char *sym = ib2_bare(ib2_cstr(symbol));
     ib2_signature sig;
@@ -1271,6 +1416,9 @@ int64_t freak_ib2_begin_function_typed(freak_word symbol, freak_word ret, freak_
 /* `call RET CALLEE(TYPE ATTR VALUE, ...)`; CALLEE is @symbol or a local
  * function pointer. The call carries its own function type. */
 int64_t freak_ib2_call_typed(freak_word dest, freak_word callee, freak_word ret, freak_word arguments) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_unsupported("typed FFI call");
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *name = ib2_cstr(callee);
@@ -1315,6 +1463,9 @@ int64_t freak_ib2_call_typed(freak_word dest, freak_word callee, freak_word ret,
 /* `DEST = OP FROM VALUE to TO` for trunc/sext/zext/fptrunc/fpext/inttoptr/
  * ptrtoint/bitcast. */
 int64_t freak_ib2_convert(freak_word dest, freak_word operation, freak_word from, freak_word value, freak_word to) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_unsupported("typed FFI conversion");
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     const char *result = ib2_cstr(dest);
@@ -1339,6 +1490,9 @@ int64_t freak_ib2_convert(freak_word dest, freak_word operation, freak_word from
 }
 
 int64_t freak_ib2_ret_typed(freak_word type, freak_word value) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_unsupported("typed FFI return");
+#endif
     if (!ib2_ready()) return 0;
     ib2_before_instruction();
     LLVMTypeRef t = ib2_type_named(ib2_cstr(type), NULL);
@@ -1363,6 +1517,9 @@ static char *ib2_next_item(char **cursor) {
 
 /* edges: "edge;reason;operation|..." with message names using '_' for ' '. */
 int64_t freak_ib2_integer_failure(freak_word edges) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) return x64pe_integer_failure(edges);
+#endif
     if (ib2_failed()) return 0;
     if (!ib2.function) { ib2_fail("IRBuilder: integer failure block outside a function"); return 0; }
     char *list = strdup(ib2_cstr(edges));
@@ -1452,6 +1609,12 @@ static int ib2_optimize_module(LLVMModuleRef module, LLVMTargetMachineRef tm,
 
 /* kind 0 = object file, 1 = textual IR, 2 = bitcode. */
 int64_t freak_ib2_finish(freak_word output, int64_t kind, freak_word triple, int64_t optimization) {
+#ifdef FREAK_HAS_X64_PE
+    if (x64pe_is_active()) {
+        if (kind != 3) return x64pe_unsupported("non-PE output kind");
+        return x64pe_finish(output);
+    }
+#endif
     if (ib2_failed()) { if (!ib2.error[0]) ib2_fail("IRBuilder: no open module"); ib2_dispose(); return 0; }
     const char *out_path = ib2_cstr(output);
     char *path = strdup(out_path);
