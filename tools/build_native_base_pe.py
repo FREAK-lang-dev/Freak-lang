@@ -143,7 +143,7 @@ def read_runtime_api_marker(runtime_dir: Path) -> str:
     return value
 
 
-def build_base_pe(cc: str, runtime_dir: Path, out_dir: Path, runtime_api: str = "") -> tuple[Path, Path, str]:
+def build_base_pe(cc: str, runtime_dir: Path, out_dir: Path, runtime_api: str = "") -> tuple[Path, Path, str, str]:
     cc_path = Path(cc)
     nm_path = cc_path.parent / ("llvm-nm.exe" if cc_path.suffix.lower() == ".exe" else "llvm-nm")
     if not nm_path.is_file():
@@ -155,8 +155,10 @@ def build_base_pe(cc: str, runtime_dir: Path, out_dir: Path, runtime_api: str = 
     out_exe = out_dir / "freak_rt_noui_base.exe"
     out_sym = out_dir / "freak_rt_noui_base.sym"
 
-    with tempfile.TemporaryDirectory(prefix="freak-base-pe-") as td:
+    with tempfile.TemporaryDirectory(prefix=".freak-base-pe-", dir=out_dir) as td:
         tdir = Path(td)
+        staged_exe = tdir / out_exe.name
+        staged_sym = tdir / out_sym.name
         rt_obj, llvm_rt_obj = _find_or_compile_runtime_objs(cc, runtime_dir, tdir)
         syms = collect_runtime_symbols(str(nm_path), [rt_obj, llvm_rt_obj])
 
@@ -213,50 +215,56 @@ def build_base_pe(cc: str, runtime_dir: Path, out_dir: Path, runtime_api: str = 
                 "-Wl,--nxcompat",
                 "-Wl,--strip-all",
                 f"-Wl,--Map={base_map}",
-                "-o", str(out_exe),
+                "-o", str(staged_exe),
             ],
             check=True,
         )
         sym_rvas = parse_lld_map(base_map)
 
-    pe_bytes = out_exe.read_bytes()
-    slot_rva = sym_rvas.get("__freak_user_main_slot", 0)
-    if slot_rva == 0:
-        raise RuntimeError("Could not locate __freak_user_main_slot in linker map")
-    slot_file_off = rva_to_file_offset(pe_bytes, slot_rva)
-    verify_base_pe_security(pe_bytes, slot_file_off)
+        pe_bytes = staged_exe.read_bytes()
+        slot_rva = sym_rvas.get("__freak_user_main_slot", 0)
+        if slot_rva == 0:
+            raise RuntimeError("Could not locate __freak_user_main_slot in linker map")
+        slot_file_off = rva_to_file_offset(pe_bytes, slot_rva)
+        verify_base_pe_security(pe_bytes, slot_file_off)
 
-    base_sha = hashlib.sha256(pe_bytes).hexdigest()
+        base_sha = hashlib.sha256(pe_bytes).hexdigest()
 
-    # Map every runtime symbol + CRT alias -> RVA
-    export_map: dict[str, int] = {}
-    for s in syms:
-        rva = sym_rvas.get(s, 0)
-        if rva == 0:
-            raise RuntimeError(f"Runtime symbol {s} missing from linker map")
-        export_map[s] = rva
-    for alias, target in (
-        ("puts", "__freak_base_puts"),
-        ("strlen", "__freak_base_strlen"),
-        ("fmod", "__freak_base_fmod"),
-        ("printf", "__freak_base_printf"),
-    ):
-        rva = sym_rvas.get(target, 0)
-        if rva == 0:
-            raise RuntimeError(f"CRT thunk {target} missing from linker map")
-        export_map[alias] = rva
+        # Map every runtime symbol + CRT alias -> RVA
+        export_map: dict[str, int] = {}
+        for s in syms:
+            rva = sym_rvas.get(s, 0)
+            if rva == 0:
+                raise RuntimeError(f"Runtime symbol {s} missing from linker map")
+            export_map[s] = rva
+        for alias, target in (
+            ("puts", "__freak_base_puts"),
+            ("strlen", "__freak_base_strlen"),
+            ("fmod", "__freak_base_fmod"),
+            ("printf", "__freak_base_printf"),
+        ):
+            rva = sym_rvas.get(target, 0)
+            if rva == 0:
+                raise RuntimeError(f"CRT thunk {target} missing from linker map")
+            export_map[alias] = rva
 
-    sym_lines = [
-        "FREAK-RT-BASE-V1",
-        f"runtime_api {runtime_api}",
-        f"base_sha256 {base_sha}",
-        f"entry_slot_rva {slot_rva:x}",
-        f"entry_slot_file_off {slot_file_off:x}",
-    ]
-    for name in sorted(export_map):
-        sym_lines.append(f"sym {name} {export_map[name]:x}")
-    out_sym.write_text("\n".join(sym_lines) + "\n", encoding="utf-8")
-    return out_exe, out_sym, base_sha
+        sym_lines = [
+            "FREAK-RT-BASE-V1",
+            f"runtime_api {runtime_api}",
+            f"base_sha256 {base_sha}",
+            f"entry_slot_rva {slot_rva:x}",
+            f"entry_slot_file_off {slot_file_off:x}",
+        ]
+        for name in sorted(export_map):
+            sym_lines.append(f"sym {name} {export_map[name]:x}")
+        manifest = ("\n".join(sym_lines) + "\n").encode("utf-8")
+        staged_sym.write_bytes(manifest)
+        manifest_sha = hashlib.sha256(manifest).hexdigest()
+        # Both outputs are validated before touching the destination. Each
+        # rename is atomic, not the pair: a mixed pair fails digest validation.
+        staged_exe.replace(out_exe)
+        staged_sym.replace(out_sym)
+    return out_exe, out_sym, base_sha, manifest_sha
 
 
 def main() -> int:
@@ -266,8 +274,9 @@ def main() -> int:
     ap.add_argument("--out-dir", required=True, type=Path)
     ap.add_argument("--runtime-api", default="", help="Defaults to <runtime-dir>/freak_runtime_api")
     args = ap.parse_args()
-    exe, sym, sha = build_base_pe(args.cc, args.runtime_dir, args.out_dir, args.runtime_api)
+    exe, sym, sha, manifest_sha = build_base_pe(args.cc, args.runtime_dir, args.out_dir, args.runtime_api)
     print(f"Built {exe} ({exe.stat().st_size:,} bytes, sha256={sha[:16]}...) + {sym}")
+    print(f"Manifest SHA-256: {manifest_sha}")
     return 0
 
 
