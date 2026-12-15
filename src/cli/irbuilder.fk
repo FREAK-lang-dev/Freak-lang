@@ -274,6 +274,7 @@ task cli_ib_emit() -> bool {
             give back false
         }
         cli_ib_disable_x64pe()
+        if cli_is_windows() { cli_lp_prepare("0", "") }
         if cli_clang_preflight() == "" { give back false }
         cli_ib_prepare(cli_ib_x64pe_src, "llvm", "0", "off", "")
         give back cli_ib_emit()
