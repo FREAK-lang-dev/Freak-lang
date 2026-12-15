@@ -532,9 +532,10 @@ jobs:
         if: runner.os == 'Linux'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --sanitize
 
-      # B3: LLD in process is built for ELF so far; Mach-O and COFF follow.
+      # B3: LLD in process links ELF on Linux and Mach-O on macOS; COFF
+      # (Windows binds LLVM-C.dll, which carries no LLD) follows.
       - name: Compare the in-process route with text plus Clang, linked by LLD in process
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld
 
       # B2 measurements per platform (report only: times, peak memory, object
