@@ -657,6 +657,7 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     pilot ib_label = "text"
     if target == "llvm" and cli_ib_enabled() { ib_label = "irbuilder-" + cli_ib_llvm_version() }
     material = material + "|llvm-emit=" + ib_label
+    if process::env("FREAK_FAST_X64") == "off" { material = material + "|fast-x64=off" }
     -- Native FFI link inputs: the command-line requests, plus the contents of
     -- every library file they and the source's link= values can resolve to.
     material = material + "|ffi-link=" + cli_requested_link_libs + "|ffi-lib-dirs=" + cli_requested_lib_dirs
@@ -719,6 +720,8 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_llvm_runtime_noui_o2.obj")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_ui_win32.obj")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_ui_win32.o")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_rt_noui_base.exe")
+        material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/freak_rt_noui_base.sym")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/ui/win32_backend.c")
         material = material + "|" + cli_run_file_fingerprint(runtime_dir + "/ui/freak_ui_platform.h")
     }

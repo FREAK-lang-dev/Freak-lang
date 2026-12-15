@@ -18,6 +18,13 @@ pilot mut cli_ib_target_spec = ""
 pilot mut cli_ib_opt = 2
 pilot mut cli_ib_object = ""
 pilot mut cli_ib_last = ""
+pilot mut cli_ib_x64pe_active = false
+pilot mut cli_ib_x64pe_binary = ""
+pilot mut cli_ib_x64pe_src = ""
+
+-- Output kind code passed to emit_llvm_program_builder / freak_ib2_finish for
+-- direct Win64 x86-64 PE32+ executable emission (kind 0=obj, 1=ll, 2=bc, 3=PE).
+pilot CLI_IB_OUTPUT_PE32 = 3
 
 pilot mut cli_ib_load_state = 0
 
@@ -157,13 +164,59 @@ task cli_ib_probe_target(clang_executable: word, runtime_dir: word, opt: word, c
     give back ""
 }
 
+-- Direct in-process Win64 x86-64 + PE32+ O0 backend eligibility & bind.
+-- Authenticates runtime/freak_rt_noui_base.exe via live CNG SHA-256 without
+-- loading LLVM-C.dll or spawning Clang/ld.lld. Falls back silently on any
+-- unsupported feature (FFI, UI, TLS, O1+, LTO, cross, size-GC, or mismatch).
+task cli_ib_try_bind_x64pe(target: word, opt: word, lto: word, runtime_policy: word, runtime_stats: word, cross: word) -> bool {
+    cli_ib_x64pe_active = false
+    cli_ib_x64pe_binary = ""
+    cli_ib_x64pe_src = ""
+    if not cli_is_windows() { give back false }
+    if target != "llvm" or opt != "0" or lto != "off" or cross != "" { give back false }
+    if runtime_policy != "default" or runtime_stats != "off" or cli_size_sections { give back false }
+    if cli_requested_link_libs != "" or cli_requested_lib_dirs != "" { give back false }
+    if process::env("FREAK_RUNTIME_BUNDLE") == "off" or process::env("FREAK_RUNTIME") == "source" { give back false }
+    if cli_ib_mode == "off" or process::env("FREAK_IRBUILDER") == "off" { give back false }
+    if process::env("FREAK_FAST_X64") == "off" { give back false }
+    if process::env("FREAK_IRBUILDER_SHADOW") == "1" { give back false }
+    pilot runtime_dir = cli_find_runtime_dir()
+    if runtime_dir == "" { give back false }
+    if freak_ib2_bind("x64pe:" + runtime_dir + "|" + FREAK_V3_RUNTIME_API) == 1 {
+        cli_ib_x64pe_active = true
+        give back true
+    }
+    give back false
+}
+
+task cli_ib_disable_x64pe() -> void {
+    cli_ib_x64pe_active = false
+    cli_ib_x64pe_binary = ""
+    freak_ib2_bind("x64pe:off")
+}
+
 -- Decide, before emission, whether this build lowers through the builder.
 task cli_ib_prepare(src_file: word, target: word, opt: word, lto: word, cross: word) -> void {
     cli_ib_request = false
     cli_ib_request_path = ""
     cli_ib_object = ""
+    cli_ib_x64pe_binary = ""
     cli_ib_last = ""
-    if target != "llvm" { give back }
+    if target != "llvm" {
+        if cli_ib_x64pe_active { cli_ib_disable_x64pe() }
+        give back
+    }
+    if cli_ib_x64pe_active {
+        if cli_link_tls or ffi_link_libs != "" or cli_requested_link_libs != "" or cli_requested_lib_dirs != "" {
+            cli_ib_disable_x64pe()
+        } else {
+            cli_ib_x64pe_src = src_file
+            cli_ib_request_path = cli_binary_path(src_file)
+            cli_ib_opt = 0
+            cli_ib_request = true
+            give back
+        }
+    }
     if lto != "off" {
         cli_ib_last = "text (LTO builds link textual IR)"
         give back
@@ -204,6 +257,27 @@ task cli_ib_emit() -> bool {
         give back true
     }
     cli_ib_request = false
+    if cli_ib_x64pe_active {
+        llvm_builder_shadow_text = false
+        pilot pe_status = emit_llvm_program_builder(cli_ib_request_path, CLI_IB_OUTPUT_PE32, "", 0)
+        llvm_builder_shadow_text = true
+        if pe_status == 1 {
+            cli_ib_x64pe_binary = cli_ib_request_path
+            cli_ib_last = "x64pe"
+            cli_ib_trace()
+            give back true
+        }
+        -- Unsupported construct (FFI, UI, unresolved symbol): fall back cleanly
+        -- to Clang + LLVM IRBuilder.
+        if not cli_delete_derived_artifact(cli_ib_request_path) {
+            cli_ib_disable_x64pe()
+            give back false
+        }
+        cli_ib_disable_x64pe()
+        if cli_clang_preflight() == "" { give back false }
+        cli_ib_prepare(cli_ib_x64pe_src, "llvm", "0", "off", "")
+        give back cli_ib_emit()
+    }
     pilot shadow_requested = process::env("FREAK_IRBUILDER_SHADOW") == "1"
     llvm_builder_shadow_text = shadow_requested
     pilot status = emit_llvm_program_builder(cli_ib_request_path, 0, cli_ib_target_spec, cli_ib_opt)
@@ -234,6 +308,7 @@ task cli_ib_emit() -> bool {
 
 -- Label for the emit step: shows which LLVM path produced the module.
 task cli_ib_step_label() -> word {
+    if cli_ib_x64pe_binary != "" { give back "Emit Native Win64 PE (x64pe)" }
     if cli_ib_object != "" { give back "Emit LLVM (IRBuilder)" }
     give back "Emit LLVM IR"
 }

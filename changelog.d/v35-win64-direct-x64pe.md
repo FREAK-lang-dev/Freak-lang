@@ -1,0 +1,4 @@
+category: perf
+compat: Direct Win64 x86-64 PE32+ `--O0` emission activates only when an authenticated `freak_rt_noui_base.exe` and `freak_rt_noui_base.sym` pair is present in the runtime directory, can be disabled via `FREAK_FAST_X64=off`, and falls back transparently to LLVM IRBuilder and Clang on `--O1`/`--O2`/`--O3`, LTO, cross-compilation, FFI, Win32 UI, `std::tls`, or any base-image mismatch.
+---
+Added an optional direct in-process Win64 x86-64 + SSE2 PE32+ `--O0` backend (`src/compiler/v3/native_x64/`) and build-time base-image generator (`tools/build_native_base_pe.py`) with live Windows CNG SHA-256 base authentication, ASLR/HIGH_ENTROPY_VA/DEP hardening, zero RWX sections, Win64 stack probing, checked integer overflow/division traps, and handle-pinned atomic executable publication.

@@ -38,6 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "src/compiler/v4/llvm.lock"
 BRIDGE = ROOT / "src/compiler/v3/llvm_builder/ib_bridge.c"
+X64_PE_BACKEND = ROOT / "src/compiler/v3/native_x64/x64_pe_backend.c"
 ZSTD_STUBS = ROOT / "src/compiler/v3/llvm_builder/zstd_unavailable.c"
 RUNTIME = ROOT / "freakc/runtime"
 COMPONENTS = ["core", "analysis", "passes", "target", "x86", "aarch64"]
@@ -266,11 +267,14 @@ def link(llvm: Path, cli_c: Path, out: Path, cc: str, extra: list[str],
             write_dynamic_header(include, work / "ib_llvm_dynamic.h")
             bridge_flags += ["-DFREAK_IB2_DYNAMIC", f"-I{work}"]
         objects = []
-        for source, defines, name in (
+        sources = [
             (cli_c, [], "cli"),
             (RUNTIME / "freak_runtime.c", runtime_flags, "runtime"),
             (BRIDGE, bridge_flags, "ib_bridge"),
-        ):
+        ]
+        if key == "windows-x86_64" and X64_PE_BACKEND.is_file():
+            sources.append((X64_PE_BACKEND, runtime_flags, "x64_pe_backend"))
+        for source, defines, name in sources:
             obj = work / f"{name}.o"
             run([cc, "-c", *flags, *defines, str(source), "-o", str(obj)])
             objects.append(str(obj))
