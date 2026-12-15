@@ -3008,6 +3008,11 @@ task cli_lp_run_direct_link(command: int) -> bool {
 -- Run before any build work. Returns the executable, or "" after printing
 -- the report.
 task cli_clang_preflight() -> word {
+    if cli_ib_x64pe_active {
+        cli_clang_problem_kind = ""
+        cli_clang_problem_detail = ""
+        give back "x64pe"
+    }
     pilot executable = cli_find_clang_executable()
     if executable != "" and cli_preflight_cached_exe == executable {
         cli_clang_problem_kind = ""
@@ -4173,23 +4178,19 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     -- build, skip upfront Clang preflight; any fallback (UI/TLS/FFI) runs it lazily.
     -- Always enforce ABI, runtime/stdlib API, and pending-upgrade gates.
     pilot fast_pe_ready = cli_ib_try_bind_x64pe(target, opt, lto, runtime_policy, runtime_stats, cross)
-    pilot hash_driver = ""
-    if not fast_pe_ready {
-        -- No Clang means no native binary. Say so before parsing anything.
-        -- On Windows, linkplan-v1 consolidates Clang probes and enables direct
-        -- ld.lld linking; on POSIX, cli_clang_works_seen already caches --version
-        -- and IRBuilder probes -### lazily only when linked and enabled.
-        if cli_is_windows() {
-            cli_lp_prepare(opt, cross)
-        } else {
-            cli_lp_clear_plan()
-        }
-        hash_driver = cli_clang_preflight()
-        if hash_driver == "" {
-            cli_build_report_failure(owns_clock)
-            give back ""
-        }
+    if fast_pe_ready {
+        cli_lp_clear_plan()
+    } else if cli_is_windows() {
+        cli_lp_prepare(opt, cross)
+    } else {
+        cli_lp_clear_plan()
     }
+    pilot hash_driver = cli_clang_preflight()
+    if hash_driver == "" {
+        cli_build_report_failure(owns_clock)
+        give back ""
+    }
+    if fast_pe_ready { hash_driver = "" }
     if not cli_build_environment_ready() {
         if cli_ib_x64pe_active { cli_ib_disable_x64pe() }
         give back ""
@@ -4259,9 +4260,11 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
 
     ffi_target_os = cli_ffi_target_os(cross)
     ffi_target_arch = cli_ffi_target_arch(cross)
-    if cli_ib_x64pe_active and (cli_link_tls or source.contains("ui::") or source.contains("use std::ui")) {
+    if cli_ib_x64pe_active and (cli_link_tls or cli_link_ui) {
         cli_ib_disable_x64pe()
-        if cli_clang_preflight() == "" {
+        if cli_is_windows() { cli_lp_prepare(opt, cross) }
+        pilot fallback_clang = cli_clang_preflight()
+        if fallback_clang == "" {
             cli_project_binding_release()
             cli_build_report_failure(owns_clock)
             give back ""
