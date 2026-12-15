@@ -658,6 +658,12 @@ task cli_run_fingerprint(src_file: word, target: word, profile: word, opt: word,
     if target == "llvm" and cli_ib_enabled() { ib_label = "irbuilder-" + cli_ib_llvm_version() }
     material = material + "|llvm-emit=" + ib_label
     if process::env("FREAK_FAST_X64") == "off" { material = material + "|fast-x64=off" }
+    if cli_is_windows() {
+        pilot x64pe_pin = process::env("FREAK_X64PE_MANIFEST_SHA256")
+        if cli_run_valid_sha256(x64pe_pin) {
+            material = material + "|x64pe-manifest-sha256=" + x64pe_pin.to_lower()
+        }
+    }
     -- Native FFI link inputs: the command-line requests, plus the contents of
     -- every library file they and the source's link= values can resolve to.
     material = material + "|ffi-link=" + cli_requested_link_libs + "|ffi-lib-dirs=" + cli_requested_lib_dirs

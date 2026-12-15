@@ -42,6 +42,7 @@ jobs:
       v3: ${{ steps.scope.outputs.v3 }}
       v3_os: ${{ steps.scope.outputs.v3_os }}
       windows: ${{ steps.scope.outputs.windows }}
+      win64_pe: ${{ steps.scope.outputs.win64_pe }}
     steps:
       - uses: actions/checkout@v4
 
@@ -91,6 +92,12 @@ jobs:
         shell: bash
         run: |
           python3 -B -u tools/ci_scope.py --event "$GITHUB_EVENT_NAME" --files "$RUNNER_TEMP/changed-files.txt"
+          # Qualify the only native host for direct PE lowering before queue entry.
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]] &&
+             { [[ ! -f "$RUNNER_TEMP/changed-files.txt" ]] ||
+               grep -Eq '^(src/compiler/v3/native_x64/|tests/v3_native_x64_pe\.py$|tools/build_native_base_pe\.py$)' "$RUNNER_TEMP/changed-files.txt"; }; then
+            echo "win64_pe=true" >> "$GITHUB_OUTPUT"
+          fi
 
   build-and-test:
     name: V3 build and test (${{ matrix.os }})
@@ -387,9 +394,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Same split as the other V3 lanes: pull requests run Linux only,
-        # the merge queue group and manual runs add macOS and Windows.
-        os: ${{ fromJSON(needs.scope.outputs.windows == 'true' && '["ubuntu-latest","macos-latest","windows-latest"]' || needs.scope.outputs.v3_os) }}
+        # Ordinary PRs use Linux; direct PE changes also run native Windows.
+        # Full merge-queue and manual runs still qualify all three platforms.
+        os: ${{ fromJSON(needs.scope.outputs.windows == 'true' && '["ubuntu-latest","macos-latest","windows-latest"]' || needs.scope.outputs.win64_pe == 'true' && '["ubuntu-latest","windows-latest"]' || needs.scope.outputs.v3_os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -553,12 +560,19 @@ jobs:
           python.exe -u tests/v3_driver_linkplan.py ./build/freak.exe \
             --clang "$clang_path" --require-direct-lld
 
-      - name: Direct Win64 x86-64 PE32+ backend gate
-        shell: bash
+      - name: Direct Win64 backend inertness (non-Windows)
+        if: runner.os != 'Windows'
+        run: python -u tests/v3_native_x64_pe.py ./build/freak
+
+      - name: Require live Direct Win64 x86-64 PE32+
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
         run: |
-          EXT=""
-          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
-          python -u tests/v3_native_x64_pe.py ./build/freak$EXT
+          set -euo pipefail
+          clang_path="$(cygpath -am "$MINGW_PREFIX/bin/clang.exe")"
+          export MSYS2_ARG_CONV_EXCL='*'
+          python.exe -u tests/v3_native_x64_pe.py ./build/freak.exe \
+            --clang "$clang_path" --require-x64pe
 
       - name: Linux size profile through all native backends
         if: runner.os == 'Linux'

@@ -4,6 +4,7 @@ PE32+ security hardening, semantics parity, tamper rejection, and fallbacks."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -155,10 +156,13 @@ def test_windows_x64pe(
     )
     assert (runtime / "freak_rt_noui_base.exe").is_file()
     assert (runtime / "freak_rt_noui_base.sym").is_file()
-    print("PASS built authenticated freak_rt_noui_base.exe + .sym", flush=True)
+    # CI is the producer: pin the fixture once, before testing any copies.
+    manifest_sha = hashlib.sha256((runtime / "freak_rt_noui_base.sym").read_bytes()).hexdigest()
+    print("PASS built and pinned freak_rt_noui_base.exe + .sym test fixture", flush=True)
 
     no_clang = str(work / "nonexistent-x64pe-verify" / "clang.exe")
-    x64_env = dict(base_env, FREAK_CLANG=no_clang, FREAK_IRBUILDER_TRACE="1")
+    x64_env = dict(base_env, FREAK_CLANG=no_clang, FREAK_IRBUILDER_TRACE="1",
+                   FREAK_X64PE_MANIFEST_SHA256=manifest_sha)
     llvm_env = dict(base_env, FREAK_CLANG=clang, FREAK_FAST_X64="off", FREAK_IRBUILDER_TRACE="1")
 
     # 1. Zero-Clang hello build + PE32+ security check.
@@ -278,7 +282,17 @@ task main() -> void {
     print("PASS checked overflow trap, div-by-zero trap, and >4 KB Win64 stack probe (600 locals)", flush=True)
 
     # 4. Security tamper rejection: 1-byte PE flip, wrong runtime_api, unknown .sym line, broken ABI gate.
-    fallback_env = dict(base_env, FREAK_CLANG=clang, FREAK_IRBUILDER_TRACE="1")
+    fallback_env = dict(x64_env, FREAK_CLANG=clang)
+    for label, pin in (("absent", None), ("malformed", "not-a-digest"), ("wrong", "0" * 64)):
+        untrusted = dict(fallback_env)
+        if pin is None:
+            untrusted.pop("FREAK_X64PE_MANIFEST_SHA256")
+        else:
+            untrusted["FREAK_X64PE_MANIFEST_SHA256"] = pin
+        out = work / f"pin_{label}.exe"
+        res = run([str(installed), "build", str(hello_fk), "--O0", "-o", str(out)], work, untrusted)
+        assert "irbuilder: x64pe" not in res.stdout, res.stdout
+        assert run([str(out)], work, base_env).stdout.strip() == "X64PE_HELLO_OK"
 
     # 4a. 1-byte flip in freak_rt_noui_base.exe
     t1 = work / "tamper_pe"
@@ -308,9 +322,10 @@ task main() -> void {
     t3 = work / "tamper_sym_line"
     shutil.copytree(payload, t3)
     sym3 = t3 / "runtime/freak_rt_noui_base.sym"
-    sym3.write_text(sym3.read_text(encoding="utf-8") + "evil_key 1234\n", encoding="utf-8")
+    sym3.write_bytes(sym3.read_bytes() + b"unexpected_field 1234\n")
+    bad_schema_env = dict(fallback_env, FREAK_X64PE_MANIFEST_SHA256=hashlib.sha256(sym3.read_bytes()).hexdigest())
     out_t3 = work / "t3.exe"
-    rt3 = run([str(t3 / "bin/freak.exe"), "build", str(hello_fk), "--O0", "-o", str(out_t3)], work, fallback_env)
+    rt3 = run([str(t3 / "bin/freak.exe"), "build", str(hello_fk), "--O0", "-o", str(out_t3)], work, bad_schema_env)
     assert "irbuilder: x64pe" not in rt3.stdout, rt3.stdout
     assert run([str(out_t3)], work, base_env).stdout.strip() == "X64PE_HELLO_OK"
 
@@ -367,7 +382,10 @@ def main() -> int:
     freak = args.freak.resolve()
     env = dict(os.environ)
     env["NO_COLOR"] = "1"
-    env.pop("FREAK_HOME", None)
+    for key in ("FREAK_HOME", "FREAK_FAST_X64", "FREAK_X64PE_MANIFEST_SHA256"):
+        env.pop(key, None)
+    if args.require_x64pe and os.name != "nt":
+        ap.error("--require-x64pe requires native Windows")
 
     with tempfile.TemporaryDirectory(prefix="freak-native-x64pe-") as td:
         work = Path(td).resolve()
@@ -375,6 +393,8 @@ def main() -> int:
         installed = copy_payload(freak, payload)
         has_irbuilder, doctor_clang = inspect_doctor(installed, work, env)
         clang = args.clang or env.get("FREAK_CLANG") or doctor_clang or shutil.which("clang") or ""
+        if args.clang:
+            env["FREAK_CLANG"] = args.clang
         test_cross_platform_inert(installed, work, env, has_irbuilder)
         if os.name == "nt":
             eligible = can_build_mingw_base_pe(clang, work, env)

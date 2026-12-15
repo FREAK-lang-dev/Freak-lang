@@ -2,9 +2,9 @@
  * FREAK V3.5 direct in-process baseline x86-64 + PE32+ O0 backend.
  *
  * Plugs directly into the existing freak_ib2_* sink for native Windows x86-64
- * --O0 builds (no LLVM-C.dll load, no clang/lld subprocesses). Authenticates a
- * pre-linked ASLR/DEP-hardened runtime base PE via live Windows CNG SHA-256 on
- * every build, emits 100% RIP-relative PIC machine code into RX .ftext, R
+ * --O0 builds (no LLVM-C.dll load, no clang/lld subprocesses). Requires a
+ * caller-pinned manifest binding the runtime base PE and its symbols; verifies
+ * both via Windows CNG SHA-256 before use. Emits RIP-relative PIC into RX .ftext, R
  * .frdata, and RW .fdata sections (zero RWX), and falls back transparently to
  * LLVM IRBuilder + linker on any unsupported construct (FFI, UI, O1+, LTO,
  * cross, source runtime, or tampered/missing base PE).

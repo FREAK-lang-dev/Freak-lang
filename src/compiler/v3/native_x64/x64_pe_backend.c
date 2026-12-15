@@ -2,8 +2,8 @@
  * FREAK V3.5 direct in-process baseline x86-64 + PE32+ O0 backend.
  *
  * Security & correctness invariants:
- * - Authenticates FREAK_HOME/runtime/freak_rt_noui_base.exe on every bind via
- *   live Windows CNG SHA-256 against freak_rt_noui_base.sym + runtime_api.
+ * - Requires an independently supplied SHA-256 pin for the exact .sym bytes.
+ *   The pinned manifest binds the executable digest, API, and symbol RVAs.
  * - Rejects symlinks/reparse points on base PE and .sym files.
  * - Verifies PE32+ base has DYNAMIC_BASE, HIGH_ENTROPY_VA, NX_COMPAT, zero
  *   RWX sections, header space for 3 sections, and exact 8-byte NOP trampoline.
@@ -488,10 +488,21 @@ int64_t x64pe_bind(const char *runtime_dir, const char *runtime_api) {
     int sn = snprintf(sym_path, sizeof(sym_path), "%s/freak_rt_noui_base.sym", runtime_dir);
     if (pn < 0 || (size_t)pn >= sizeof(pe_path) || sn < 0 || (size_t)sn >= sizeof(sym_path)) return 0;
 
+    /* This pin must come from the trusted producer/operator, not the pair
+     * being checked. No pin means the optional backend is ineligible. */
+    const char *pin = getenv("FREAK_X64PE_MANIFEST_SHA256");
+    uint8_t expected_sym_sha[32], actual_sym_sha[32];
+    if (!pin || !x64_parse_hex32(pin, expected_sym_sha)) return 0;
+
     size_t sym_len = 0;
     uint8_t *sym_buf = x64_read_regular_file(sym_path, &sym_len, X64_BASE_SYM_MAX_BYTES);
     if (!sym_buf) return 0;
-    if (memchr(sym_buf, 0, sym_len) != NULL) { free(sym_buf); return 0; }
+    if (!x64_sha256_bytes(sym_buf, sym_len, actual_sym_sha) ||
+        !x64_ct_equal(actual_sym_sha, expected_sym_sha, sizeof(expected_sym_sha)) ||
+        memchr(sym_buf, 0, sym_len) != NULL) {
+        free(sym_buf);
+        return 0;
+    }
 
     /* Count symbol lines quickly to size the flat open-addressed table once. */
     uint32_t sym_lines = 0;
@@ -1472,8 +1483,11 @@ int64_t x64pe_end_function(void) {
                     uint32_t po = (uint32_t)b->len;
                     x64_emit_u32(b, 0);
                     if (ntramps == cap_tramps) {
-                        cap_tramps = cap_tramps ? cap_tramps * 2 : 16;
-                        tramps = (x64_trampoline *)realloc(tramps, cap_tramps * sizeof(*tramps));
+                        size_t grown_cap = cap_tramps ? cap_tramps * 2 : 16;
+                        x64_trampoline *grown = (x64_trampoline *)realloc(tramps, grown_cap * sizeof(*tramps));
+                        if (!grown) { xm_fail(1, "out of memory growing tramps"); goto branch_cleanup; }
+                        tramps = grown;
+                        cap_tramps = grown_cap;
                     }
                     tramps[ntramps++] = (x64_trampoline){ cur_bb, target, 1, fe, po };
                     break;
@@ -1484,8 +1498,11 @@ int64_t x64pe_end_function(void) {
             uint32_t po = (uint32_t)b->len;
             x64_emit_u32(b, 0);
             if (nfix == cap_fix) {
-                cap_fix = cap_fix ? cap_fix * 2 : 64;
-                fixups = (x64_br_fixup *)realloc(fixups, cap_fix * sizeof(*fixups));
+                size_t grown_cap = cap_fix ? cap_fix * 2 : 64;
+                x64_br_fixup *grown = (x64_br_fixup *)realloc(fixups, grown_cap * sizeof(*fixups));
+                if (!grown) { xm_fail(1, "out of memory growing fixups"); goto branch_cleanup; }
+                fixups = grown;
+                cap_fix = grown_cap;
             }
             fixups[nfix++] = (x64_br_fixup){ po, target };
             break;
@@ -1501,14 +1518,20 @@ int64_t x64pe_end_function(void) {
             int then_fail = (op->bb0 == xm.fail_bb_id) ? xm_find_fail_edge(cur_bb) : -1;
             if (then_fail >= 0 || xm_count_edge_phis(cur_bb, op->bb0) > 0) {
                 if (ntramps == cap_tramps) {
-                    cap_tramps = cap_tramps ? cap_tramps * 2 : 16;
-                    tramps = (x64_trampoline *)realloc(tramps, cap_tramps * sizeof(*tramps));
+                    size_t grown_cap = cap_tramps ? cap_tramps * 2 : 16;
+                    x64_trampoline *grown = (x64_trampoline *)realloc(tramps, grown_cap * sizeof(*tramps));
+                    if (!grown) { xm_fail(1, "out of memory growing tramps"); goto branch_cleanup; }
+                    tramps = grown;
+                    cap_tramps = grown_cap;
                 }
                 tramps[ntramps++] = (x64_trampoline){ cur_bb, op->bb0, then_fail >= 0, then_fail, then_po };
             } else {
                 if (nfix == cap_fix) {
-                    cap_fix = cap_fix ? cap_fix * 2 : 64;
-                    fixups = (x64_br_fixup *)realloc(fixups, cap_fix * sizeof(*fixups));
+                    size_t grown_cap = cap_fix ? cap_fix * 2 : 64;
+                    x64_br_fixup *grown = (x64_br_fixup *)realloc(fixups, grown_cap * sizeof(*fixups));
+                    if (!grown) { xm_fail(1, "out of memory growing fixups"); goto branch_cleanup; }
+                    fixups = grown;
+                    cap_fix = grown_cap;
                 }
                 fixups[nfix++] = (x64_br_fixup){ then_po, op->bb0 };
             }
@@ -1519,8 +1542,11 @@ int64_t x64pe_end_function(void) {
                 uint32_t else_po = (uint32_t)b->len;
                 x64_emit_u32(b, 0);
                 if (ntramps == cap_tramps) {
-                    cap_tramps = cap_tramps ? cap_tramps * 2 : 16;
-                    tramps = (x64_trampoline *)realloc(tramps, cap_tramps * sizeof(*tramps));
+                    size_t grown_cap = cap_tramps ? cap_tramps * 2 : 16;
+                    x64_trampoline *grown = (x64_trampoline *)realloc(tramps, grown_cap * sizeof(*tramps));
+                    if (!grown) { xm_fail(1, "out of memory growing tramps"); goto branch_cleanup; }
+                    tramps = grown;
+                    cap_tramps = grown_cap;
                 }
                 tramps[ntramps++] = (x64_trampoline){ cur_bb, op->bb1, 1, else_fail, else_po };
             } else {
@@ -1529,8 +1555,11 @@ int64_t x64pe_end_function(void) {
                 uint32_t else_po = (uint32_t)b->len;
                 x64_emit_u32(b, 0);
                 if (nfix == cap_fix) {
-                    cap_fix = cap_fix ? cap_fix * 2 : 64;
-                    fixups = (x64_br_fixup *)realloc(fixups, cap_fix * sizeof(*fixups));
+                    size_t grown_cap = cap_fix ? cap_fix * 2 : 64;
+                    x64_br_fixup *grown = (x64_br_fixup *)realloc(fixups, grown_cap * sizeof(*fixups));
+                    if (!grown) { xm_fail(1, "out of memory growing fixups"); goto branch_cleanup; }
+                    fixups = grown;
+                    cap_fix = grown_cap;
                 }
                 fixups[nfix++] = (x64_br_fixup){ else_po, op->bb1 };
             }
@@ -1576,8 +1605,11 @@ int64_t x64pe_end_function(void) {
             uint32_t po = (uint32_t)b->len;
             x64_emit_u32(b, 0);
             if (nfix == cap_fix) {
-                cap_fix = cap_fix ? cap_fix * 2 : 64;
-                fixups = (x64_br_fixup *)realloc(fixups, cap_fix * sizeof(*fixups));
+                size_t grown_cap = cap_fix ? cap_fix * 2 : 64;
+                x64_br_fixup *grown = (x64_br_fixup *)realloc(fixups, grown_cap * sizeof(*fixups));
+                if (!grown) { xm_fail(1, "out of memory growing fixups"); goto branch_cleanup; }
+                fixups = grown;
+                cap_fix = grown_cap;
             }
             fixups[nfix++] = (x64_br_fixup){ po, t->to_bb };
         }
@@ -1591,6 +1623,7 @@ int64_t x64pe_end_function(void) {
         x64_patch_i32(b, fixups[i].patch_off, disp);
     }
 
+branch_cleanup:
     free(fixups);
     free(tramps);
     xm_reset_function();
@@ -1976,8 +2009,15 @@ int64_t x64pe_call(freak_word dest, freak_word callee, freak_word arguments, int
         if (*c != '|') continue;
         *c = '\0';
         if (argc == cap) {
-            cap *= 2;
-            x64_opnd *na = (x64_opnd *)malloc(cap * sizeof(*na));
+            uint32_t grown_cap = cap * 2;
+            x64_opnd *na = (x64_opnd *)malloc(grown_cap * sizeof(*na));
+            if (!na) {
+                if (args != stack_args) free(args);
+                if (copy != stack_copy) free(copy);
+                xm_fail(1, "out of memory growing call arguments");
+                return 0;
+            }
+            cap = grown_cap;
             memcpy(na, args, argc * sizeof(*na));
             if (args != stack_args) free(args);
             args = na;
