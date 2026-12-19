@@ -20062,6 +20062,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_bitwise,
         check_v4_native_scalar_conversions,
         check_v4_native_modules,
+        check_v4_native_debug_lines,
         check_v4_native_parity_blockers,
         check_v4_native_v35_additions,
         check_v4_native_eventually,
@@ -21095,6 +21096,272 @@ def check_v4_native_modules() -> None:
     print(f"V4 native modules: modules={len(rows)} run=exact external={len(NATIVE_MODULES_EXTERNAL)} "
           f"internal={len(NATIVE_MODULES_INTERNAL)} rejections={len(NATIVE_MODULES_REJECTED)}")
 
+
+# DWARF line tables (tier 4 toolchain row; V3.5's LB10 minimal
+# LineTablesOnly). check_v4_native_debug_lines builds each program with
+# `build_v4.py -g` and checks the line table LLVM writes for it.
+DEBUG_LINES_ONE_FILE_SOURCE = Path("examples") / "debug_lines_native.fk"
+DEBUG_LINES_ONE_FILE_EXPECTED = "triple 42\ncount_down 3\n"
+DEBUG_LINES_MODULES_SOURCE = Path("examples") / "modules_native" / "main.fk"
+# (assembly symbol, file, declaration line, statement lines): the
+# function's first .loc is its declaration line (the DISubprogram's, where
+# the prologue sits) and every listed statement line has instructions in
+# it. Literal: these are the source lines of the two programs, not values
+# read back from the compiler.
+DEBUG_LINES_ONE_FILE = (
+    ("triple", "debug_lines_native.fk", 5, (6, 7)),
+    ("count_down", "debug_lines_native.fk", 10, (11, 12, 13, 14, 15, 17)),
+    ("freak.user.main", "debug_lines_native.fk", 20, (21, 22, 23, 24, 25)),
+)
+DEBUG_LINES_MODULES = (
+    ("freak.user.main", "main.fk", 13, (14, 15, 16, 23, 25)),
+    ("engage", "tactics.fk", 24, (25, 26, 27)),
+    ('"tactics::tactics_pick<int>"', "tactics.fk", 20, (21,)),
+    ('"logistics::supply::supply_depot"', "supply.fk", 5, (6,)),
+    ("resupply", "supply.fk", 13, (14,)),
+    ("std_gcd", "math.fk", 58, ()),
+)
+# Launched tasks of imported modules keep a symbol at -O2, so addr2line on
+# the linked -g program names them (from the symbol table: LineTablesOnly
+# keeps no subprogram entries) and places them at their declaration line.
+DEBUG_LINES_ADDR2LINE = (("engage", "tactics.fk", 24), ("ration", "supply.fk", 9))
+# A debugger on the -O0 link: (breakpoint file, line, the function it stops
+# in, the caller's file and line in the backtrace). One user module, one std.
+DEBUG_LINES_GDB = (("tactics.fk", 26, "engage", "main.fk", 15), ("math.fk", 59, "std_gcd", "main.fk", 23))
+DEBUG_LINES_TOOLS = ("opt", "llvm-as", "llvm-dwarfdump", "llvm-nm", "llvm-addr2line", "gdb")
+# Named refusals of the compiler's debug argument: (stem, extra arguments,
+# message).
+NATIVE_DEBUG_LINES_REJECTED = (
+    ("tier4_debug_lines_module_check", ("debug=lines", "module-check"),
+     "module-check does not read debug metadata yet"),
+    ("tier4_debug_lines_unknown_mode", ("debug=full",), "unsupported V4 debug mode: full"),
+)
+_DEBUG_DBG_SUFFIX = re.compile(r", !dbg !\d+$", re.MULTILINE)
+_DEBUG_DEFINE_SUFFIX = re.compile(r" !dbg !\d+ \{$", re.MULTILINE)
+_DEBUG_ASM_FILE = re.compile(r'^\s*\.file\s+(\d+)\s+"([^"]*)"(?:\s+"([^"]*)")?', re.MULTILINE)
+_DEBUG_ASM_LABEL = re.compile(r'^(_?(?:"[^"]+"|[A-Za-z_.$][\w.$]*)):')
+_DEBUG_ASM_LOC = re.compile(r"^\s*\.loc\s+(\d+)\s+(\d+)\s+(\d+)")
+
+
+def debug_lines_tool(clang: str, name: str) -> str | None:
+    """An LLVM tool beside clang (versioned installs keep them in one bin
+    directory), else on PATH; None when this toolchain has none."""
+    real = Path(os.path.realpath(clang))
+    suffix = ".exe" if sys.platform == "win32" else ""
+    sibling = real.parent / (name + suffix)
+    if sibling.is_file():
+        return str(sibling)
+    return shutil.which(name)
+
+
+def debug_lines_strip(module: str) -> str:
+    """A -g module without its line tables: what the plain build emits."""
+    cut = module.find("\n!llvm.dbg.cu = ")
+    if cut < 0:
+        raise RuntimeError("V4 -g module has no compile unit")
+    tail = module[cut + 1:]
+    if not tail.endswith("\n") or any(line and not line.startswith("!") for line in tail.splitlines()):
+        raise RuntimeError("V4 -g module has text after its debug metadata")
+    return _DEBUG_DEFINE_SUFFIX.sub(" {", _DEBUG_DBG_SUFFIX.sub("", module[:cut])) + "\n"
+
+
+def debug_lines_asm_locations(assembly: str) -> dict[str, list[tuple[str, int]]]:
+    """Function label -> (file name, line) of each .loc LLVM wrote in it."""
+    files: dict[str, str] = {}
+    for number, first, second in _DEBUG_ASM_FILE.findall(assembly):
+        files[number] = Path(second or first).name
+    functions: dict[str, list[tuple[str, int]]] = {}
+    current: list[tuple[str, int]] | None = None
+    for line in assembly.splitlines():
+        label = _DEBUG_ASM_LABEL.match(line)
+        if label and not label.group(1).startswith((".L", "Ltmp", "Lfunc", "LBB", "Lset", "Lloh")):
+            name = label.group(1)
+            if sys.platform == "darwin" and name.startswith("_"):
+                name = name[1:]
+            current = functions.setdefault(name, [])
+            continue
+        loc = _DEBUG_ASM_LOC.match(line)
+        if loc and current is not None:
+            current.append((files.get(loc.group(1), "?"), int(loc.group(2))))
+    return functions
+
+
+def debug_lines_check_assembly(label: str, assembly: str, pins: tuple) -> int:
+    functions = debug_lines_asm_locations(assembly)
+    checked = 0
+    for symbol, file_name, declared, statements in pins:
+        locations = functions.get(symbol)
+        if not locations:
+            raise RuntimeError(f"{label}: no line table rows for {symbol} (functions: {sorted(functions)})")
+        if locations[0] != (file_name, declared):
+            raise RuntimeError(f"{label}: {symbol} starts at {locations[0]}, expected {file_name}:{declared}")
+        # Line 0 marks code with no source line (inlined runtime helpers).
+        stray = [place for place in locations if place[1] != 0 and place[0] != file_name]
+        if stray:
+            raise RuntimeError(f"{label}: {symbol} has rows outside {file_name}: {stray}")
+        lines = {line for _, line in locations}
+        missing = [line for line in statements if line not in lines]
+        if missing:
+            raise RuntimeError(f"{label}: {symbol} has no instructions on {file_name} lines {missing}: {sorted(lines)}")
+        checked += 1 + len(statements)
+    return checked
+
+
+def check_v4_native_debug_lines() -> None:
+    """-g: the module is the plain module plus line tables, verifies, and the
+    object's line table maps each task (imported modules and std included)
+    back to its file and lines; the linked program runs and names them."""
+    import build_v4
+
+    clang = shutil.which("clang")
+    if clang is None:
+        raise RuntimeError("clang is required for the V4 debug line gate")
+    tools = {name: debug_lines_tool(clang, name) for name in DEBUG_LINES_TOOLS}
+    work = RUNTIME_BUILD_ROOT / "debug_lines"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    build = [sys.executable, str(V4_ROOT / "tools" / "build_v4.py")]
+
+    def emit(stem: str, source: Path, target: str, debug: bool) -> str:
+        output = work / f"{stem}{'.g' if debug else ''}.ll"
+        emitted = run_with_heartbeat(
+            [*build, str(source), "-o", str(output), "--emit-llvm", "--target", target, *(["-g"] if debug else [])],
+            label=f"V4 debug lines module: {stem}{' -g' if debug else ''}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if emitted.returncode != 0 or not output.exists():
+            raise RuntimeError(f"V4 could not emit {stem}:\n{emitted.stdout}{emitted.stderr}")
+        return output.read_text(encoding="utf-8")
+
+    host = build_v4.host_target()
+    cases = (
+        ("one_file", V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE, DEBUG_LINES_ONE_FILE, ("debug_lines_native.fk",),
+         DEBUG_LINES_ONE_FILE_EXPECTED),
+        ("modules", V4_ROOT / DEBUG_LINES_MODULES_SOURCE, DEBUG_LINES_MODULES,
+         ("main.fk", "tactics.fk", "supply.fk", "math.fk"), NATIVE_MODULES_EXPECTED),
+    )
+    rows = 0
+    verified = 0
+    named = 0
+    for stem, source, pins, files_expected, expected in cases:
+        plain = emit(stem, source, host, False)
+        debug = emit(stem, source, host, True)
+        # Additive: off is the module it always was; on adds metadata only.
+        if "!dbg" in plain or "freak.dbg" in plain:
+            raise RuntimeError(f"V4 {stem} plain module carries debug information")
+        if "; freak.dbg" in debug or "emissionKind: LineTablesOnly" not in debug:
+            raise RuntimeError(f"V4 {stem} -g module kept markers or has no line-table compile unit")
+        if debug_lines_strip(debug) != plain:
+            raise RuntimeError(f"V4 {stem} -g module differs from the plain module beyond its line tables")
+        debug_path = work / f"{stem}.g.ll"
+        for verifier in (("opt", "-passes=verify", "-disable-output"), ("llvm-as", "-o", os.devnull)):
+            if tools[verifier[0]] is None:
+                continue
+            checked = run_with_heartbeat([tools[verifier[0]], *verifier[1:], str(debug_path)],
+                                         label=f"V4 debug lines verify: {stem} {verifier[0]}", timeout_seconds=60, memory_limit_mb=512)
+            if checked.returncode != 0 or checked.stderr.strip():
+                raise RuntimeError(f"{verifier[0]} rejected the V4 {stem} -g module:\n{checked.stdout}{checked.stderr}")
+            verified += 1
+        # Clang's IR reader drops invalid debug info with a warning; the
+        # assembly then has no .loc, so both are checked.
+        assembly_path = work / f"{stem}.s"
+        assembled = run_with_heartbeat(
+            [clang, "-Wno-override-module", "-S", "-O0", str(debug_path), "-o", str(assembly_path)],
+            label=f"V4 debug lines assembly: {stem}", timeout_seconds=120, memory_limit_mb=1024,
+        )
+        if assembled.returncode != 0 or "debug info" in assembled.stderr.lower():
+            raise RuntimeError(f"Clang did not keep the V4 {stem} line tables:\n{assembled.stdout}{assembled.stderr}")
+        rows += debug_lines_check_assembly(f"V4 {stem} -g", assembly_path.read_text(encoding="utf-8"), pins)
+        # The user route: build_v4.py -g links (-O2) and the program runs exactly.
+        executable = work / (f"{stem}.exe" if sys.platform == "win32" else f"{stem}.native")
+        built = run_with_heartbeat([*build, str(source), "-o", str(executable), "-g"],
+                                   label=f"V4 debug lines build: {stem}", timeout_seconds=180, memory_limit_mb=512)
+        if built.returncode != 0 or not executable.exists():
+            raise RuntimeError(f"V4 -g build of {stem} failed:\n{built.stdout}{built.stderr}")
+        ran = run_with_heartbeat([str(executable)], label=f"V4 debug lines run: {stem}", timeout_seconds=10, memory_limit_mb=128)
+        if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != expected:
+            raise RuntimeError(f"V4 -g {stem} printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+        if tools["llvm-dwarfdump"] is not None:
+            info = run_with_heartbeat([tools["llvm-dwarfdump"], "--debug-info", str(executable)],
+                                      label=f"V4 debug lines dwarfdump: {stem}", timeout_seconds=60, memory_limit_mb=512,
+                                      output_limit_mb=64)
+            producers = re.findall(r'DW_AT_producer\s+\("FREAK V4"\)', info.stdout)
+            if info.returncode != 0 or len(producers) != 1:
+                raise RuntimeError(f"llvm-dwarfdump found {len(producers)} FREAK V4 compile units in {stem}")
+            # LineTablesOnly (as V3.5's LB10) writes a compile unit and the
+            # line program, and subprogram entries only for inlined code.
+            unit = re.search(r'DW_AT_producer\s+\("FREAK V4"\)\s+DW_AT_language\s+\(DW_LANG_C\)\s+DW_AT_name\s+\("([^"]*)"\)', info.stdout)
+            if unit is None or unit.group(1) != source.name:
+                raise RuntimeError(f"llvm-dwarfdump: the FREAK V4 compile unit of {stem} does not name {source.name}")
+            line_table = run_with_heartbeat([tools["llvm-dwarfdump"], "--debug-line", str(executable)],
+                                            label=f"V4 debug lines line table: {stem}", timeout_seconds=60, memory_limit_mb=512,
+                                            output_limit_mb=64)
+            listed = set(re.findall(r'name:\s+"([^"]*)"', line_table.stdout))
+            missing_files = [name for name in files_expected if name not in listed]
+            if line_table.returncode != 0 or missing_files:
+                raise RuntimeError(f"llvm-dwarfdump: the {stem} line table lists no {missing_files}")
+            named += 1
+        if stem == "modules" and tools["llvm-nm"] is not None and tools["llvm-addr2line"] is not None:
+            symbols = run_with_heartbeat([tools["llvm-nm"], "--defined-only", str(executable)],
+                                         label="V4 debug lines nm", timeout_seconds=60, memory_limit_mb=256, output_limit_mb=16)
+            addresses = {parts[2]: parts[0] for parts in (line.split() for line in symbols.stdout.splitlines()) if len(parts) == 3}
+            for symbol, file_name, declared in DEBUG_LINES_ADDR2LINE:
+                if symbol not in addresses:
+                    raise RuntimeError(f"V4 -g modules program has no symbol {symbol}")
+                located = run_with_heartbeat([tools["llvm-addr2line"], "-f", "-e", str(executable), "0x" + addresses[symbol]],
+                                             label=f"V4 debug lines addr2line: {symbol}", timeout_seconds=60, memory_limit_mb=256)
+                answer = located.stdout.splitlines()
+                if located.returncode != 0 or len(answer) < 2 or answer[0] != symbol or not answer[1].endswith(f"{file_name}:{declared}"):
+                    raise RuntimeError(f"addr2line placed {symbol} at {answer}, expected {file_name}:{declared}")
+                rows += 1
+        if stem == "modules" and tools["gdb"] is not None:
+            # -O0 keeps every task out of line, so each breakpoint is a stop.
+            unoptimized = work / (f"{stem}.O0.exe" if sys.platform == "win32" else f"{stem}.O0.native")
+            linked = run_with_heartbeat(
+                build_v4.cached_native_link_command(clang, debug_path, unoptimized, opt=0, extra_cflags=("-g",)),
+                label="V4 debug lines -O0 link", timeout_seconds=300, memory_limit_mb=1024,
+            )
+            if linked.returncode != 0:
+                raise RuntimeError(f"V4 -g modules program did not link at -O0:\n{linked.stdout}{linked.stderr}")
+            commands = ["-batch", "-nx", "-ex", "set debuginfod enabled off"]
+            for file_name, line, _, _, _ in DEBUG_LINES_GDB:
+                commands += ["-ex", f"break {file_name}:{line}"]
+            commands += ["-ex", "run"]
+            for _ in DEBUG_LINES_GDB:
+                commands += ["-ex", "bt", "-ex", "continue"]
+            debugged = run_with_heartbeat([tools["gdb"], *commands, str(unoptimized)],
+                                          label="V4 debug lines gdb", timeout_seconds=120, memory_limit_mb=1024)
+            if "ptrace:" in debugged.stdout + debugged.stderr:
+                # A sandbox without ptrace cannot run a debugger at all.
+                tools["gdb"] = None
+            else:
+                for file_name, line, function, caller_file, caller_line in DEBUG_LINES_GDB:
+                    frame = rf"^#0\s+{function} \(\) at \S*{re.escape(file_name)}:{line}\r?\n#1\s+.* at \S*{re.escape(caller_file)}:{caller_line}\r?$"
+                    if not re.search(frame, debugged.stdout, re.MULTILINE):
+                        raise RuntimeError(f"gdb did not stop in {function} at {file_name}:{line} called from {caller_file}:{caller_line}:\n{debugged.stdout}{debugged.stderr}")
+                    rows += 1
+    # wasm32: the same tables, and -g links keep them (no --strip-all).
+    wasm = NativeLayoutTriples.WASM
+    wasm_plain = emit("wasm", V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE, wasm, False)
+    wasm_debug = emit("wasm", V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE, wasm, True)
+    if debug_lines_strip(wasm_debug) != wasm_plain:
+        raise RuntimeError("V4 wasm32 -g module differs from the plain module beyond its line tables")
+    wasm_object = work / "wasm.o"
+    compiled = run_with_heartbeat([clang, f"--target={wasm}", "-O0", "-c", str(work / "wasm.g.ll"), "-o", str(wasm_object)],
+                                  label="V4 debug lines wasm object", timeout_seconds=120, memory_limit_mb=512)
+    if compiled.returncode != 0 or b".debug_line" not in wasm_object.read_bytes():
+        raise RuntimeError(f"V4 wasm32 -g object has no .debug_line section:\n{compiled.stdout}{compiled.stderr}")
+    # The compiler's own refusals.
+    compiler = build_v4.bootstrap(clang)
+    for stem, extra, reason in NATIVE_DEBUG_LINES_REJECTED:
+        refused = run_with_heartbeat(
+            [str(compiler), str((V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE).resolve()), host, "unwind", "strict", *extra],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if "@@V4-MODULE" in refused.stdout or reason not in refused.stdout:
+            raise RuntimeError(f"V4 debug case {stem} was not refused with: {reason}\n{refused.stdout}{refused.stderr}")
+    print(f"V4 native debug lines: programs={len(cases)} rows={rows} verified={verified} dwarfdump={named} "
+          f"wasm=debug_line rejections={len(NATIVE_DEBUG_LINES_REJECTED)} "
+          f"tools={','.join(name for name, path in tools.items() if path) or 'clang-only'}")
 
 NATIVE_MODULE_SCOPES_EXPECTED = (
     "entry helper 1001 cheer 2\nalpha 18\nbeta 63\nshared 46 alpha shared 39\ngcd 6 own abs 488\n"
