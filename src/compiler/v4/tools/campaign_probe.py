@@ -909,13 +909,29 @@ def probe_source(
         return out
 
 
+# The sources the self-test generates. tests/v4_differential/run_execution.py
+# also builds and runs each of them with V3.5 and V4, so the execution stage
+# covers every program the campaign generates.
+OPAQUE_SELF_TEST_SOURCE = (
+    '-- opaque {not_interpolation} "quote" \\ /\t\x00\x01 snowman=☃\r\n'
+    "task main() -> int {\r\n    give back 0\r\n}\r\n"
+)
+# filename -> (bytes, accepted, diagnostic class)
+SELF_TEST_SOURCES = {
+    "opaque-positive.fk": (OPAQUE_SELF_TEST_SOURCE.encode("utf-8"), True, "none"),
+    "syntax-negative.fk": (b"task main() -> int\n", False, "syntax"),
+    "type-negative.fk": (
+        b"fixed pilot ANSWER: int = true\n\ntask main() -> int {\n    give back 0\n}\n",
+        False,
+        "type",
+    ),
+}
+
+
 def self_test(
     *, clang: str | None, timeout_seconds: int, memory_limit_mb: int, output_limit_mb: int
 ) -> None:
-    source = (
-        '-- opaque {not_interpolation} "quote" \\ /\t\x00\x01 snowman=☃\r\n'
-        "task main() -> int {\r\n    give back 0\r\n}\r\n"
-    )
+    source = OPAQUE_SELF_TEST_SOURCE
     fixture = build_probe_fixture(source)
     assert "{not_interpolation}" not in fixture
     assert "snowman=☃" not in fixture
@@ -963,15 +979,7 @@ def self_test(
         raise AssertionError("non-positive process limit was accepted")
     _posix_nested_process_group_self_test()
 
-    sources = {
-        "opaque-positive.fk": (source.encode("utf-8"), True, "none"),
-        "syntax-negative.fk": (b"task main() -> int\n", False, "syntax"),
-        "type-negative.fk": (
-            b"fixed pilot ANSWER: int = true\n\ntask main() -> int {\n    give back 0\n}\n",
-            False,
-            "type",
-        ),
-    }
+    sources = SELF_TEST_SOURCES
     with tempfile.TemporaryDirectory(prefix="freak-v4-campaign-self-test-") as temporary:
         root = Path(temporary)
         for filename, (raw_source, accepted, diagnostic_class) in sources.items():
