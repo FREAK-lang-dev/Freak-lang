@@ -16,6 +16,7 @@ evidence from these gates.
 | Safety corpus | `tests/v4_safety/run_safety.py` | what V4 must accept, refuse with which diagnostic, or trap on (Meiya, bounds, numerics, FFI, `trust me`, ...) |
 | Parity with V3 | `tests/v4_parity/run_parity.py` | `tests/suite` and the V3 legacy golden corpus build and run on V4 with V3.5's output; `parity.json` `expected_failures` can only shrink |
 | Frontend differential | `tests/v4_differential/run_differential.py` | V3 and the V4 front end (through TY) agree on the shared corpus |
+| Differential execution | `tests/v4_differential/run_execution.py` | every program the differential campaign holds or generates builds and runs with V3.5 (`freak build`) and V4 with the same exit status, stdout and stderr; `execution.json` divergences and refusals are reasoned and can only shrink |
 | Self-host | `self_host.py --check-build` | stage 2 module byte-identical to stage 0; build checks pass on the stage 1 compiler |
 | Typed module (B1) | `llvm_module_gate.py` | every example's module round-trips through the typed module byte for byte, on every target |
 | In-process LLVM (B2) | `build_llvm_bridge.py --check --v4`, `llvm_inprocess_gate.py [--sanitize]` | bridge and Clang objects behave identically at O0 to O3, plain and under ASan |
@@ -36,9 +37,9 @@ V4 CI is `.github/workflows/v4-ci.yml`, plus
 `.github/workflows/v4-locked-bootstrap.yml` for the locked bootstrap.
 
 - **Pull requests** run the Linux lanes: V4 fast, safety, parity, wasm, the
-  frontend differential, native arm64, the LLVM bridge (with RAILGUN),
-  runtime helpers, the language server, benchmark instrumentation,
-  self-host and the six
+  frontend differential (with its execution stage), native arm64, the LLVM
+  bridge (with RAILGUN), runtime helpers, the language server, benchmark
+  instrumentation, self-host and the six
   executable smoke shards plus the three unit-snapshot lanes.
 - **The merge queue** tests the exact commit that lands. It adds the
   macOS and Windows V4 fast lanes and the bridge on other hosts.
