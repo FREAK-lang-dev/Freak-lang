@@ -498,14 +498,55 @@ Linux, Mach-O on macOS, and wasm everywhere (every host can target
 COFF's manifest merging pulls in libxml2; Windows itself binds `LLVM-C.dll`,
 which carries no LLD, so it needs its own route (next). `build_llvm_bridge.py`
 keeps LLD's static libraries and headers in the trimmed LLVM (trim 4) and
-`build_link_driver` builds the driver against them.
+`build_link_driver` builds the driver against them. Trim 5 also keeps
+compiler-rt's `clang_rt.crtbegin.o`, `clang_rt.crtend.o` and
+`libclang_rt.builtins.a` (and `libclang_rt.osx.a` on macOS) for freak's own
+link plan; sanitizer runtimes stay out (the release ships none).
 
 The command line is the one Clang would run: the gates ask `clang -###` for
 the linker invocation of the same link (same runtime objects, same platform
 flags, sanitizer runtimes included) and hand its arguments to the driver
 under LLD's flavour name. So what changes is only who links, not what is
-linked; dropping Clang's own planning (crt objects, library paths) is the
-next rows' work.
+linked.
+
+### freak's own link plan (Linux)
+
+[`tools/link_plan.py`](../../tools/link_plan.py) writes the ELF command line
+itself, so no Clang driver plans the link. Decided 2026-12-19: Linux links
+the **system glibc** first; a bundled musl for `--static` executables comes
+later. The plan is Clang's own line with `--rtlib=compiler-rt`, written out:
+
+```
+ld.lld -z relro --hash-style=gnu --build-id --eh-frame-hdr -m <emulation> -pie
+       -dynamic-linker <glibc loader> -o <program>
+       Scrt1.o crti.o clang_rt.crtbegin.o -L<system library dirs>
+       <objects> -lm -z muldefs libclang_rt.builtins.a -lc libclang_rt.builtins.a
+       clang_rt.crtend.o crtn.o
+```
+
+- glibc's start files (`Scrt1.o`, `crti.o`, `crtn.o`), `libc.so` and
+  `libm.so` come from the system: the C library's development files
+  (`libc6-dev` on Debian and Ubuntu, `glibc-devel` on Fedora and SUSE),
+  which the error names when they are missing. Directories are searched
+  in GCC's order: multiarch, then `lib64`, then `lib`.
+- compiler-rt's crtbegin/crtend and builtins come from the pinned LLVM, in
+  place of GCC's `crtbeginS.o`/`crtendS.o` and `libgcc`, so a host needs no
+  GCC either. freak's runtime is C with no unwinding, so no `libgcc_s`.
+- x86-64 (`elf_x86_64`, `/lib64/ld-linux-x86-64.so.2`) and arm64
+  (`aarch64linux`, `/lib/ld-linux-aarch64.so.1`): ABI facts, one table entry
+  per architecture.
+- Sanitized links stay on Clang's plan: they need sanitizer runtimes.
+- `tools/experimental/uncoupling/elf_planner.py` is a separate, stricter
+  experiment (authenticated, staged inputs with GCC's start files) for the
+  V3.5 no-Clang lab; this plan is the V4 bridge's.
+
+Linux x86-64, 2026-12-19: `llvm_inprocess_gate.py --lld --own-link` links
+every native example by LLD in process with this plan at O0, O2 and O3:
+96 same as text plus Clang, 0 failed (196 s). `tests/v4_link_plan.py`
+checks the order and the errors on fake system trees. CI: job "V4 LLVM
+bridge (ubuntu-latest)" on every PR, Linux arm64 in the merge queue and
+nightly. macOS (`ld64.lld` with the SDK), Windows (COFF) and `freak build`
+itself using the plan are next.
 
 Linux x86-64, 2026-12-13:
 
