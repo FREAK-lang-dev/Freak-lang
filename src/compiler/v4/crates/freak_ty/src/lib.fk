@@ -14711,10 +14711,15 @@ task v4_ty_fs_ticket_signature(kind: word) -> word {
 }
 
 -- V3.5 builtins typed from a table of V3.5's checker rows: the checked
--- file system surface and the TCP calls.
+-- file system surface, the TCP calls, std::json_document's documents and
+-- std::http_server's server.
 task v4_ty_v35_table_signature(kind: word) -> word {
     pilot fs_row = v4_ty_fs_ticket_signature(kind)
     if fs_row != "" { give back fs_row }
+    pilot json_row = v4_ty_json_document_signature(kind)
+    if json_row != "" { give back json_row }
+    pilot http_row = v4_ty_http_server_signature(kind)
+    if http_row != "" { give back http_row }
     give back v4_ty_tcp_signature(kind)
 }
 
@@ -14744,6 +14749,67 @@ task v4_ty_tcp_signature(kind: word) -> word {
     give back ""
 }
 
+-- V3.5's json_document:: builtins (std::json_document, strict RFC 8259):
+-- a document is an int ticket into V3.5's generation-checked document table
+-- in freak_runtime.c, nodes are int views into it, and release frees the
+-- document and every view. Word and ByteBuffer arguments are lent; word and
+-- ByteBuffer answers are fresh owners that outlive the document. Rows as
+-- for v4_ty_fs_ticket_signature; "int|" takes no argument.
+task v4_ty_json_document_signature(kind: word) -> word {
+    if not kind.starts_with("json_document_") { give back "" }
+    pilot member = v4_slice(kind, 14, kind.length())
+    if member == "new" { give back "int|" }
+    if member == "parse" { give back "int|word" }
+    if member == "parse_bytes" { give back "int|ByteBuffer" }
+    if member == "ok" or member == "error_position" or member == "root" or member == "make_null" or member == "make_array" or member == "make_object" { give back "int|int" }
+    if member == "error" or member == "serialize_word" { give back "word|int" }
+    if member == "serialize_bytes" { give back "ByteBuffer|int" }
+    if member == "release" { give back "void|int" }
+    if member == "set_root" or member == "kind" or member == "count" or member == "bool_value" or member == "make_bool" { give back "int|int,int" }
+    if member == "number_text" or member == "string_word" { give back "word|int,int" }
+    if member == "string_bytes" { give back "ByteBuffer|int,int" }
+    if member == "array_get" or member == "array_append" { give back "int|int,int,int" }
+    if member == "object_get" { give back "int|int,int,word" }
+    if member == "object_get_bytes" { give back "int|int,int,ByteBuffer" }
+    if member == "object_key_bytes" { give back "ByteBuffer|int,int,int" }
+    if member == "make_number" or member == "make_string" { give back "int|int,word" }
+    if member == "make_string_bytes" { give back "int|int,ByteBuffer" }
+    if member == "object_insert" { give back "int|int,int,word,int" }
+    if member == "object_insert_bytes" { give back "int|int,int,ByteBuffer,int" }
+    give back ""
+}
+
+-- V3.5's http_server:: builtins (std::http_server, a bounded HTTP/1 server
+-- over llhttp and an event loop in freak_runtime.c): servers and requests
+-- are int tickets into generation-checked tables; set_* configure a server,
+-- next_request blocks until the loop has a parsed (or failed) request, the
+-- request_* calls read it, response_* and send_* answer it, and close and
+-- request_release free them. live_* and retained_bytes count what is still
+-- held. Word and ByteBuffer arguments are lent (send_bytes too); request
+-- words and ByteBuffers are fresh owners. Rows as above.
+task v4_ty_http_server_signature(kind: word) -> word {
+    if not kind.starts_with("http_server_") { give back "" }
+    pilot member = v4_slice(kind, 12, kind.length())
+    if member == "live_servers" or member == "live_requests" or member == "live_sockets" or member == "retained_bytes" { give back "int|" }
+    if member == "open" or member == "status" or member == "local_port" or member == "worker_index" or member == "next_request" or member == "request_status" or member == "request_peer_port" or member == "request_header_count" { give back "int|int" }
+    if member == "bind" { give back "int|word,int,int" }
+    if member == "error" or member == "request_error" or member == "request_method" or member == "request_peer_ip" or member == "request_target" or member == "request_path" or member == "request_query" { give back "word|int" }
+    if member == "set_limits" { give back "void|int,int,int,int,int" }
+    if member == "set_timeouts" { give back "void|int,int,int,int" }
+    if member == "set_chunk_limits" or member == "set_keep_alive" { give back "void|int,int,int" }
+    if member == "set_max_connections" or member == "set_workers" { give back "void|int,int" }
+    if member == "stop" or member == "close" or member == "request_release" { give back "void|int" }
+    if member == "request_header_name" or member == "request_header_value" { give back "word|int,int" }
+    if member == "request_header_value_bytes" { give back "ByteBuffer|int,int" }
+    if member == "request_header_is_trailer" or member == "response_status" { give back "int|int,int" }
+    if member == "request_header_find" { give back "int|int,word,int" }
+    if member == "request_body" { give back "ByteBuffer|int" }
+    if member == "response_header" { give back "int|int,word,word" }
+    if member == "send_bytes" { give back "int|int,ByteBuffer" }
+    if member == "send_file" or member == "send_text" { give back "int|int,word" }
+    give back ""
+}
+
 task v4_ty_v35_table_type_named(name: word) -> word {
     if name == "int" { give back v4_ty_int }
     if name == "bool" { give back v4_ty_bool }
@@ -14764,6 +14830,7 @@ task v4_ty_v35_table_param_count(kind: word) -> int {
     pilot signature = v4_ty_v35_table_signature(kind)
     pilot at = v4_index_of_from(signature, "|", 0)
     if at < 0 { give back 0 - 1 }
+    if at + 1 >= signature.length() { give back 0 }
     pilot count = 1
     at = v4_index_of_from(signature, ",", at + 1)
     repeat until at < 0 {
@@ -15338,7 +15405,7 @@ task v4_ty_system_name_unshadowed(ty_id: int, root: word, name: word) -> bool {
 -- these roots that the program does not declare itself is named instead of
 -- typing as unknown and failing late in codegen.
 task v4_ty_system_builtin_root(root: word) -> bool {
-    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder" or root == "ByteBuffer"
+    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder" or root == "ByteBuffer" or root == "json_document" or root == "http_server"
 }
 
 task v4_ty_system_builtin_unsupported(ty_id: int, root: word, name: word) -> bool {
