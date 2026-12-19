@@ -1,0 +1,220 @@
+"""Compiler-free tests for the differential execution stage (run_execution.py)."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from pathlib import Path
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import run_execution as rx  # noqa: E402
+from run_execution import ManifestError, Program, SideResult  # noqa: E402
+
+# Fingerprint of the checked-in generated corpus (execution.json seed 4,
+# 48 programs). A generator change must update it deliberately, because it
+# changes which programs CI compares.
+GENERATED_CORPUS_SHA256 = "c00de783d6172a8eb3d290f688072c1a1e3c7fe17665feaffabc2276a105f63d"
+
+
+def ran(code: int, out: str, err: str = "") -> SideResult:
+    return SideResult(exit=code, stdout=out, stderr=err)
+
+
+def refused(reason: str) -> SideResult:
+    return SideResult(refused=reason)
+
+
+def program(ident: str = "p", accepts=None, divergence=None, refusals=None) -> Program:
+    return Program(ident, "held", b"", ident, accepts or {"v3": True, "v4": True},
+                   divergence, refusals or {})
+
+
+def base_manifest() -> dict:
+    return {
+        "schema": rx.SCHEMA,
+        "generated": {"seed": 1, "count": 2, "reason": "test"},
+        "expected_divergences": {},
+        "expected_refusals": {},
+    }
+
+
+def corpus() -> dict[str, list[Program]]:
+    return {
+        "held": [program("both"), program("v4-only", {"v3": False, "v4": True})],
+        "generated": rx.generate_programs(1, 2),
+    }
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_deterministic_and_distinct(self):
+        first = [p.source for p in rx.generate_programs(4, 8)]
+        again = [p.source for p in rx.generate_programs(4, 8)]
+        self.assertEqual(first, again)
+        self.assertEqual(len(set(first)), len(first))
+        self.assertNotEqual(rx.generate_program(4, 0), rx.generate_program(5, 0))
+
+    def test_checked_in_corpus_fingerprint(self):
+        manifest = json.loads(rx.MANIFEST.read_text(encoding="utf-8"))
+        generated = manifest["generated"]
+        self.assertEqual((generated["seed"], generated["count"]), (4, 48))
+        digest = hashlib.sha256(b"".join(p.source for p in rx.generate_programs(4, 48))).hexdigest()
+        self.assertEqual(digest, GENERATED_CORPUS_SHA256)
+
+    def test_programs_use_the_common_subset(self):
+        text = rx.generate_program(4, 3)
+        self.assertIn("task main() -> int {", text)
+        # No num literals (printing differs: docs/v4-migration.md section 4)
+        # and no braces inside string literals (V1 interpolation).
+        self.assertNotRegex(text, r"\d\.\d")
+        for line in text.splitlines():
+            if '"' in line:
+                quoted = line.split('"')[1::2]
+                self.assertFalse(any("{" in q or "}" in q for q in quoted), line)
+
+
+class ManifestTests(unittest.TestCase):
+    def load(self, manifest: dict):
+        return rx.load_manifest(manifest, corpus())
+
+    def test_real_manifest_loads(self):
+        document = json.loads(rx.MANIFEST.read_text(encoding="utf-8"))
+        _, programs = rx.load_manifest(document)
+        idents = {p.ident for p in programs}
+        self.assertIn("compatible-basic-task", idents)
+        self.assertIn("probe-opaque-positive", idents)
+        self.assertIn("generated-047", idents)
+        for p in programs:
+            if p.divergence:
+                self.assertTrue(p.divergence["basis"].strip())
+
+    def test_real_manifest_bases_name_live_rows(self):
+        document = json.loads(rx.MANIFEST.read_text(encoding="utf-8"))
+        _, programs = rx.load_manifest(document)
+        self.assertEqual(rx.stale_bases(programs, rx.CHECKLIST.read_text(encoding="utf-8")), [])
+
+    def test_attaches_entries(self):
+        manifest = base_manifest()
+        manifest["expected_divergences"]["both"] = {"basis": "bible 1", "streams": ["stdout"], "reason": "r"}
+        manifest["expected_refusals"]["v4-only"] = {"v4": {"basis": "b", "contains": "mir", "reason": "r"}}
+        _, programs = self.load(manifest)
+        by = {p.ident: p for p in programs}
+        self.assertEqual(by["both"].divergence["streams"], ["stdout"])
+        self.assertEqual(by["v4-only"].refusals["v4"]["contains"], "mir")
+
+    def rejects(self, mutate, needle: str):
+        manifest = base_manifest()
+        mutate(manifest)
+        with self.assertRaises(ManifestError) as caught:
+            self.load(manifest)
+        self.assertIn(needle, str(caught.exception))
+
+    def test_rejections(self):
+        self.rejects(lambda m: m.update(schema="x"), "schema")
+        self.rejects(lambda m: m.update(extra=1), "keys differ")
+        self.rejects(lambda m: m["generated"].update(count=0), "positive int count")
+        self.rejects(lambda m: m["expected_divergences"].update(
+            nobody={"basis": "b", "streams": ["exit"], "reason": "r"}), "does not hold")
+        self.rejects(lambda m: m["expected_divergences"].update(
+            both={"basis": " ", "streams": ["exit"], "reason": "r"}), "basis must name")
+        self.rejects(lambda m: m["expected_divergences"].update(
+            both={"basis": "b", "streams": ["timing"], "reason": "r"}), "streams")
+        self.rejects(lambda m: m["expected_divergences"].update(
+            both={"basis": "b", "streams": [], "reason": "r"}), "streams")
+        self.rejects(lambda m: m["expected_divergences"].update(
+            both={"basis": "b", "streams": ["exit"]}), "exactly basis")
+        self.rejects(lambda m: m["expected_divergences"].update(
+            **{"v4-only": {"basis": "b", "streams": ["exit"], "reason": "r"}}), "nothing runs on both")
+        self.rejects(lambda m: m["expected_refusals"].update(
+            **{"v4-only": {"v3": {"basis": "b", "contains": "c", "reason": "r"}}}), "already")
+        self.rejects(lambda m: m["expected_refusals"].update(
+            both={"v5": {"basis": "b", "contains": "c", "reason": "r"}}), "v3 and/or v4")
+        self.rejects(lambda m: m["expected_refusals"].update(
+            both={"v4": {"basis": "b", "contains": "", "reason": "r"}}), "non-empty")
+
+        def both_lists(m):
+            m["expected_divergences"]["both"] = {"basis": "b", "streams": ["exit"], "reason": "r"}
+            m["expected_refusals"]["both"] = {"v4": {"basis": "b", "contains": "c", "reason": "r"}}
+        self.rejects(both_lists, "both as a divergence and as a refusal")
+
+    def test_duplicate_ids_rejected(self):
+        programs = corpus()
+        programs["probe"] = [program("both")]
+        with self.assertRaises(ManifestError):
+            rx.load_manifest(base_manifest(), programs)
+
+    def test_stale_row_basis(self):
+        p = program(divergence={"basis": "row: gone row", "streams": ["exit"], "reason": "r"})
+        self.assertEqual(len(rx.stale_bases([p], "some checklist")), 1)
+        self.assertEqual(rx.stale_bases([p], "has the gone row in it"), [])
+        q = program(divergence={"basis": "bible 4.1", "streams": ["exit"], "reason": "r"})
+        self.assertEqual(rx.stale_bases([q], ""), [])
+
+
+class JudgeTests(unittest.TestCase):
+    def test_same(self):
+        self.assertEqual(rx.judge(program(), ran(0, "a\n"), ran(0, "a\n"))[0], "same")
+
+    def test_unlisted_difference_is_a_mismatch(self):
+        status, note, streams = rx.judge(program(), ran(0, "a\n"), ran(1, "a\n", "boom"))
+        self.assertEqual(status, "mismatch")
+        self.assertEqual(streams, ("exit", "stderr"))
+
+    def test_listed_divergence_only_covers_its_streams(self):
+        listed = {"basis": "bible decision 2", "streams": ["stdout"], "reason": "r"}
+        p = program(divergence=listed)
+        self.assertEqual(rx.judge(p, ran(0, "5\n"), ran(0, "4\n"))[0], "divergence-expected")
+        self.assertEqual(rx.judge(p, ran(0, "5\n"), ran(3, "4\n"))[0], "mismatch")
+        self.assertEqual(rx.judge(p, ran(0, "4\n"), ran(0, "4\n"))[0], "stale")
+
+    def test_refusal_the_frontend_expects(self):
+        p = program(accepts={"v3": False, "v4": True})
+        status, note, _ = rx.judge(p, refused("error: expected '(', found '<'"), ran(0, ""))
+        self.assertEqual(status, "refused")
+        self.assertIn("frontend expects", note)
+        # A frontend-rejected side that builds is not silently accepted.
+        self.assertEqual(rx.judge(p, ran(0, ""), ran(0, ""))[0], "refusal-unexpected")
+
+    def test_listed_refusal(self):
+        entry = {"basis": "bible 4.1", "contains": "borrowck: Meiya", "reason": "r"}
+        p = program(refusals={"v4": entry})
+        status, note, _ = rx.judge(p, ran(0, "x"), refused("borrowck: Meiya remembers the field"))
+        self.assertEqual(status, "refused")
+        self.assertIn("bible 4.1", note)
+        self.assertEqual(rx.judge(p, ran(0, "x"), refused("mir: other"))[0], "refusal-unexpected")
+        self.assertEqual(rx.judge(p, ran(0, "x"), ran(0, "x"))[0], "stale")
+
+    def test_unlisted_refusal_fails(self):
+        status, note, _ = rx.judge(program(), ran(0, ""), refused("codegen: native thing"))
+        self.assertEqual(status, "refusal-unexpected")
+        self.assertIn("codegen: native thing", note)
+        self.assertEqual(rx.judge(program(), refused("type error: x"), ran(0, ""))[0], "refusal-unexpected")
+
+    def test_refusal_table_groups_by_reason(self):
+        outcomes = [
+            rx.Outcome(program("a"), "refused", "", refused("r1"), ran(0, "")),
+            rx.Outcome(program("b"), "refused", "", refused("r1"), refused("r2")),
+        ]
+        table = rx.refusal_table(outcomes)
+        self.assertEqual(table[("v3", "r1")], ["a", "b"])
+        self.assertEqual(table[("v4", "r2")], ["b"])
+
+
+class V3OutputTests(unittest.TestCase):
+    def test_first_error_line(self):
+        output = ("  \u2713  Lexing (8ms)\n"
+                  "\x1b[1;31mtype error\x1b[0m: cannot initialize int binding 'ANSWER' with bool (line 1)\n"
+                  " --> program.fk:1:1\n"
+                  "\x1b[1;31merror\x1b[0m: later\n")
+        self.assertEqual(rx.v3_refusal_reason(output),
+                         "type error: cannot initialize int binding 'ANSWER' with bool")
+        self.assertEqual(rx.v3_refusal_reason("\x1b[1;31merror\x1b[0m: expected '(', found '<'\n"),
+                         "error: expected '(', found '<'")
+        self.assertEqual(rx.v3_refusal_reason("  X 1 FAILED somewhere\n"), "X 1 FAILED somewhere")
+        self.assertEqual(rx.v3_refusal_reason(""), "build failed without an error line")
+
+
+if __name__ == "__main__":
+    unittest.main()

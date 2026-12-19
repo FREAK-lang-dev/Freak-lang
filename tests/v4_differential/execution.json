@@ -1,0 +1,48 @@
+{
+  "schema": "freak.v4.differential-execution.v1",
+  "generated": {
+    "seed": 4,
+    "count": 48,
+    "reason": "Deterministic programs in the subset both compilers build: integer arithmetic with negative division and remainder, branches, when, while/for each/repeat loops, recursion, lists, a shape method and word building. 48 keeps the stage well under its CI budget."
+  },
+  "expected_divergences": {
+    "std-smoke-word-units-non-ascii": {
+      "basis": "bible decision 2 (word length, indexing and slicing count characters); docs/v4-migration.md section 3",
+      "streams": [
+        "stdout"
+      ],
+      "reason": "V3.5's length(), char_at() and substring() count UTF-8 bytes, so \"caf\\u00e9\" has length 5 and the byte-based char_at/substring cut the two-byte character; V4 counts characters. The ASCII line in the same program must still match."
+    },
+    "std-smoke-num-printing": {
+      "basis": "row: `num` printing (`%g` against V3.5's `%.10g`)",
+      "streams": [
+        "stdout"
+      ],
+      "reason": "V4 prints num with %g (six significant digits), V3.5 with %.10g: 10.0 / 3.0 and 123456789.0 differ; 2.5, 3.0 and 0.125 must still match. docs/v4-migration.md section 4."
+    },
+    "std-smoke-index-out-of-bounds": {
+      "basis": "row: Default panic policy. Decided 2026-10-22 (maintainer)",
+      "streams": [
+        "exit",
+        "stderr"
+      ],
+      "reason": "Both stop at the bad index after the earlier output. V3.5 prints its runtime error with a source snippet and exits 1; V4 writes the PANIC report and exits 101 (docs/v4-migration.md section 11). stdout must still match."
+    }
+  },
+  "expected_refusals": {
+    "ownership-move-then-reuse": {
+      "v4": {
+        "basis": "bible 4.1 Ownership Rules (a word, List or shape passed by value moves; the old binding is invalid)",
+        "contains": "borrowck: Meiya",
+        "reason": "V3.5's default build keeps every value alive, so using a list or shape after passing it by value runs; V4's Meiya refuses the use after the move. This is the reuse-after-move difference a V3.5 program meets first."
+      }
+    },
+    "v4-extension-named-lifetime": {
+      "v4": {
+        "basis": "bible 4.3 Lifetimes (a borrowed return is written `give back lend x`)",
+        "contains": "mir: return type mismatch",
+        "reason": "The frontend fixture returns its lend parameter as `give back value`; TY accepts the signature, then MIR refuses the return because the bible's borrowed-return form is `give back lend value` (identity expects lend 'a int but got int)."
+      }
+    }
+  }
+}
