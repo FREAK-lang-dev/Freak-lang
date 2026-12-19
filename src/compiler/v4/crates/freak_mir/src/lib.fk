@@ -6025,6 +6025,79 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "tcp_socket_set_timeout" { give back 291 }
     if kind == "tcp_socket_close" { give back 292 }
     if kind == "to_upper" { give back 293 }
+    -- std::json_document (301 to 331) and std::http_server (332 to 371):
+    -- every builtin V3.5's checker types under those roots, in its order.
+    if kind == "json_document_new" { give back 301 }
+    if kind == "json_document_parse" { give back 302 }
+    if kind == "json_document_parse_bytes" { give back 303 }
+    if kind == "json_document_ok" { give back 304 }
+    if kind == "json_document_error" { give back 305 }
+    if kind == "json_document_error_position" { give back 306 }
+    if kind == "json_document_root" { give back 307 }
+    if kind == "json_document_set_root" { give back 308 }
+    if kind == "json_document_release" { give back 309 }
+    if kind == "json_document_kind" { give back 310 }
+    if kind == "json_document_count" { give back 311 }
+    if kind == "json_document_array_get" { give back 312 }
+    if kind == "json_document_object_get" { give back 313 }
+    if kind == "json_document_object_get_bytes" { give back 314 }
+    if kind == "json_document_object_key_bytes" { give back 315 }
+    if kind == "json_document_bool_value" { give back 316 }
+    if kind == "json_document_number_text" { give back 317 }
+    if kind == "json_document_string_word" { give back 318 }
+    if kind == "json_document_string_bytes" { give back 319 }
+    if kind == "json_document_make_null" { give back 320 }
+    if kind == "json_document_make_bool" { give back 321 }
+    if kind == "json_document_make_number" { give back 322 }
+    if kind == "json_document_make_string" { give back 323 }
+    if kind == "json_document_make_string_bytes" { give back 324 }
+    if kind == "json_document_make_array" { give back 325 }
+    if kind == "json_document_make_object" { give back 326 }
+    if kind == "json_document_array_append" { give back 327 }
+    if kind == "json_document_object_insert" { give back 328 }
+    if kind == "json_document_object_insert_bytes" { give back 329 }
+    if kind == "json_document_serialize_word" { give back 330 }
+    if kind == "json_document_serialize_bytes" { give back 331 }
+    if kind == "http_server_open" { give back 332 }
+    if kind == "http_server_bind" { give back 333 }
+    if kind == "http_server_status" { give back 334 }
+    if kind == "http_server_error" { give back 335 }
+    if kind == "http_server_local_port" { give back 336 }
+    if kind == "http_server_set_limits" { give back 337 }
+    if kind == "http_server_set_timeouts" { give back 338 }
+    if kind == "http_server_set_chunk_limits" { give back 339 }
+    if kind == "http_server_set_keep_alive" { give back 340 }
+    if kind == "http_server_set_max_connections" { give back 341 }
+    if kind == "http_server_set_workers" { give back 342 }
+    if kind == "http_server_worker_index" { give back 343 }
+    if kind == "http_server_stop" { give back 344 }
+    if kind == "http_server_close" { give back 345 }
+    if kind == "http_server_next_request" { give back 346 }
+    if kind == "http_server_request_status" { give back 347 }
+    if kind == "http_server_request_error" { give back 348 }
+    if kind == "http_server_request_method" { give back 349 }
+    if kind == "http_server_request_peer_ip" { give back 350 }
+    if kind == "http_server_request_peer_port" { give back 351 }
+    if kind == "http_server_request_target" { give back 352 }
+    if kind == "http_server_request_path" { give back 353 }
+    if kind == "http_server_request_query" { give back 354 }
+    if kind == "http_server_request_header_count" { give back 355 }
+    if kind == "http_server_request_header_name" { give back 356 }
+    if kind == "http_server_request_header_value" { give back 357 }
+    if kind == "http_server_request_header_value_bytes" { give back 358 }
+    if kind == "http_server_request_header_is_trailer" { give back 359 }
+    if kind == "http_server_request_header_find" { give back 360 }
+    if kind == "http_server_request_body" { give back 361 }
+    if kind == "http_server_response_status" { give back 362 }
+    if kind == "http_server_response_header" { give back 363 }
+    if kind == "http_server_send_bytes" { give back 364 }
+    if kind == "http_server_send_file" { give back 365 }
+    if kind == "http_server_send_text" { give back 366 }
+    if kind == "http_server_request_release" { give back 367 }
+    if kind == "http_server_live_servers" { give back 368 }
+    if kind == "http_server_live_requests" { give back 369 }
+    if kind == "http_server_live_sockets" { give back 370 }
+    if kind == "http_server_retained_bytes" { give back 371 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
