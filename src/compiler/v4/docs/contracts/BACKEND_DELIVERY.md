@@ -468,8 +468,9 @@ depend on that:
 | macOS arm64 | 8.4 MB stripped (8.8 unstripped) | 43.8 MB stripped (53.8 unstripped) | 0.40x / 0.60x / 0.57x |
 | Windows x64 | 15.0 MB (not stripped) | `LLVM-C.dll` 71.9 MB, plus a 0.2 MB driver | 0.58x / 0.76x / 0.77x |
 
-Objects match within 2% on every host. So LLVM adds 40 to 50 MB stripped to
-the compiler on the static hosts and 72 MB as `LLVM-C.dll` on Windows.
+Summed object sizes match within 2% on every host. So LLVM adds 40 to 50 MB
+stripped to the compiler on the static hosts and 72 MB as `LLVM-C.dll` on
+Windows.
 
 **Decision: go** (maintainer, 2026-12-12). One `freak` binary carries LLVM
 (and, with B3, LLD); the text route stays as the bootstrap path and the
