@@ -106,6 +106,66 @@ lowering into the typed module directly. The B lane plan and evidence are in
 [BACKEND_DELIVERY.md](contracts/BACKEND_DELIVERY.md) and
 [BACKEND_CHECKPOINT.md](contracts/BACKEND_CHECKPOINT.md).
 
+## Debug line tables (-g)
+
+V3.5 writes minimal DWARF line tables for every LLVM build (LB10:
+`emissionKind: LineTablesOnly`, a DISubprogram per function and a `!dbg`
+location on each instruction). V4 writes the same kind of tables when a build
+asks for them: `build_v4.py -g`, `freak build|run --v4 -g`, and
+`freak-v4 emit|build -g` all reach the compiler's named argument
+`debug=lines` (`tools/build_llvm.fk`).
+
+- **What the module gets.** One `DICompileUnit` (producer `FREAK V4`,
+  `DW_LANG_C`, `LineTablesOnly`), the module flags `Dwarf Version` 4 (V3.5's
+  value) and `Debug Info Version` 3 (LLVM's metadata version), one `DIFile`
+  per source file, one distinct `DISubprogram` per lowered task body (its
+  FREAK name, its file, the line of its task header) on the `define` line, and
+  a `DILocation` with the statement's line and column on every instruction
+  of that body. The prologue (slots, parameter stores) carries the header
+  line; drops, terminators and cleanup edges carry the location of the
+  statement before them. Runtime helper functions and the C `main` wrapper
+  get no debug information, which LLVM allows.
+- **Module graph builds.** Spans are offsets into the joined input, so each
+  location is mapped to its own module row (`v4_module_at_offset`) and
+  counted from that module's first line: an imported module's tasks point
+  at its own file, `std/` modules included. A one-file build names the
+  entry path. A location in another file than its body's is scoped through
+  a `DILexicalBlockFile` (no lowering produces one today).
+- **Additive.** Lowering only adds `; freak.dbg` comment markers to a body
+  while the mode is on, and `v4_codegen_llvm_debug_attach` turns them into
+  metadata after module assembly. Off, no marker is written and the pass does
+  not run, so the module is byte for byte what it was; the gate checks that
+  a `-g` module with its `!dbg` attachments and metadata removed is exactly
+  the plain module.
+- **Routes.** Text + Clang: the module keeps its tables, and `-g` also
+  reaches Clang's link (the runtime's own tables; on Darwin build_v4.py's
+  link runs dsymutil). wasm32: the same tables; a `-g` link drops
+  `--strip-all`, so the `.debug_*` sections stay. The in-process bridge (B2)
+  parses the text with LLVM's own reader; its gate builds plain modules.
+  Named and fenced: the typed module reader (`module-check`) reads no
+  metadata yet and refuses `debug=lines` by name; RAILGUN reads plain
+  modules only (paused); a byte-verified preview bundle refuses `-g`
+  (its engine predates the argument, like `--bootstrap-root`);
+  flattened `build_v4.py` inputs (several sources, `--with-crates`) refuse
+  `-g` because no file holds their text; the preview launcher links in a
+  staging directory, so a Darwin build keeps no `.dSYM` beside the program.
+- **Differences from V3.5.** V3.5 writes the tables for every build with
+  column 1; V4 writes them on request, with real columns. Neither writes
+  variables or types (`LineTablesOnly`), so debuggers show lines and
+  backtraces, not locals.
+
+Evidence: `check_v4_native_debug_lines` (in `check_v4_native_shapes`)
+builds `examples/debug_lines_native.fk` and `examples/modules_native/` with
+`-g`, checks the module is the plain module plus metadata, verifies it
+(`opt -passes=verify`, `llvm-as`), checks Clang's line program for pinned
+tasks (declaration line, statement lines, nothing in another file;
+`tactics.fk`, `logistics/supply.fk` and `std/math.fk` tasks included), runs
+the programs, and, where the tools exist, reads the unit and file list with
+`llvm-dwarfdump`, places launched imported tasks with `llvm-addr2line`, and
+stops `gdb` in `engage` and `std_gcd` with the caller's line in the
+backtrace; the wasm32 object carries `.debug_line`. `tests/v4_cli_route.py`
+covers `-g` on the `--v4` route.
+
 ## Panic policy
 
 `--panic=unwind` (default) and `--panic=abort` select the runtime entry a
