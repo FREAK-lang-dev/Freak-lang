@@ -1,0 +1,38 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): num (double)
+-- multiply/add/compare in a Mandelbrot escape loop. Only an int count is
+-- printed, so number formatting never decides the output.
+task main() {
+    pilot size: int = 1800 + process::args_count() - 1
+    pilot scale: num = size.to_num()
+    pilot mut inside: int = 0
+    pilot mut steps: int = 0
+    pilot mut y: int = 0
+    repeat until y >= size {
+        pilot ci: num = y.to_num() * 2.0 / scale - 1.0
+        pilot mut x: int = 0
+        repeat until x >= size {
+            pilot cr: num = x.to_num() * 3.0 / scale - 2.0
+            pilot mut zr: num = 0.0
+            pilot mut zi: num = 0.0
+            pilot mut k: int = 0
+            pilot mut escaped: bool = false
+            repeat until k >= 200 or escaped {
+                pilot t: num = zr * zr - zi * zi + cr
+                zi = 2.0 * zr * zi + ci
+                zr = t
+                if zr * zr + zi * zi > 4.0 {
+                    escaped = true
+                }
+                k += 1
+            }
+            steps = steps + k
+            if not escaped {
+                inside += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+    say inside
+    say steps
+}

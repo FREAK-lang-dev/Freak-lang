@@ -1,0 +1,51 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): List<bool> sieve
+-- with indexed stores, List<int> push, indexed reads and for-each sums.
+task main() {
+    pilot n: int = 8000000 + process::args_count() - 1
+    pilot mut sieve: List<bool> = []
+    pilot mut i: int = 0
+    repeat until i > n {
+        sieve.push(true)
+        i += 1
+    }
+    pilot mut p: int = 2
+    repeat until p * p > n {
+        if sieve[p] {
+            pilot mut m: int = p * p
+            repeat until m > n {
+                sieve[m] = false
+                m = m + p
+            }
+        }
+        p += 1
+    }
+    pilot mut primes: int = 0
+    pilot mut k: int = 2
+    repeat until k > n {
+        if sieve[k] {
+            primes += 1
+        }
+        k += 1
+    }
+    pilot mut xs: List<int> = []
+    pilot mut state: int = 7
+    pilot mut j: int = 0
+    repeat until j >= n {
+        state = (state * 75 + 74) % 65537
+        xs.push(state)
+        j += 1
+    }
+    pilot mut indexed: int = 0
+    pilot mut q: int = 0
+    repeat until q >= xs.length() {
+        indexed = (indexed + xs[q] * (q % 7)) % 1000000007
+        q += 1
+    }
+    pilot mut iterated: int = 0
+    for each x in xs {
+        iterated = iterated + x
+    }
+    say primes
+    say indexed
+    say iterated
+}
