@@ -455,6 +455,24 @@ jobs:
       - name: Compare the in-process route with text plus Clang, linked with freak's own link plan
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
 
+      # B3, CI-only build of freak build --v4 without Clang (decided
+      # 2026-12-19, not shipped): freak_lb_build makes each program alone
+      # (module object in process, LLD with freak's own plan in C), then the
+      # development bundle builds and runs a program through it with a Clang
+      # stand-in that fails if called.
+      - name: Compare the in-process route with text plus Clang, each program built by freak_lb_build alone
+        run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --build-driver
+
+      - name: Build freak_lb_build
+        run: python -B -u src/compiler/v4/tools/build_llvm_bridge.py --build-driver "${{ runner.temp }}/freak-lb-build/freak_lb_build"
+
+      - name: freak build and run --v4 through freak_lb_build, no Clang
+        run: >
+          python -B -u tests/v3_v4_bootstrap_ci.py --development-only
+          --build-driver "${{ runner.temp }}/freak-lb-build/freak_lb_build" --build-driver-only
+          --clang clang
+          --output "${{ runner.temp }}/freak-v4-no-clang"
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
