@@ -10612,9 +10612,9 @@ task v4_codegen_llvm_word_boundary_types_error(mir_id: int, body_id: int) -> wor
 
 -- Aggregates that own words move and drop as one value; partial moves and
 -- slot stores follow Meiya's drop plan (v4_codegen_llvm_drop_plan_error).
--- Still refused by name: a repeat fill (one word in many slots). A
--- projection of a word-owning temporary is checked against Runtime MIR in
--- v4_codegen_llvm_projection_rest_error.
+-- Still refused by name: a projection of a word-owning temporary that
+-- moves an owning slot out or is not a FREAK aggregate call result, and a
+-- repeat fill (one word in many slots).
 task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> word {
     pilot count = v4_mir_body_rvalue_count(mir_id, body)
     pilot error = ""
@@ -10624,6 +10624,14 @@ task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> w
         pilot type_text = v4_mir_rvalue_ty(mir_id, body, value)
         pilot leaves = v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0)
         if leaves > 256 or leaves < 0 { error = "native aggregates owning more than 256 words are not yet supported: " + type_text }
+        -- Moving one owning slot out of a temporary, or projecting a temporary
+        -- that is not a FREAK aggregate call result, is not supported yet.
+        -- Which projections release the rest is Runtime MIR's to say
+        -- (v4_codegen_llvm_projection_rest_error checks it once sealed).
+        if error == "" and kind == v4_mir_rvalue_unary and (v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_project or v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_project_index) {
+            pilot operand = v4_mir_rvalue_lhs(mir_id, body, value)
+            if v4_codegen_llvm_type_owns_words(mir_id, v4_mir_rvalue_ty(mir_id, body, operand)) and (v4_codegen_llvm_type_owns_words(mir_id, type_text) or not v4_codegen_llvm_call_returns_aggregate(mir_id, body, operand)) { error = "native projections of temporaries that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
+        }
         if error == "" and kind == v4_mir_rvalue_array and leaves > 0 {
             pilot children = v4_mir_rvalue_call_arg_count(mir_id, body, value)
             if children != v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) { error = "native repeat fills of values that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
