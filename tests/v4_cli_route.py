@@ -3,7 +3,7 @@
 
 Runs an installed `freak` whose V4 bundle (v4/freak-v4 and its engine) is
 found through FREAK_HOME, the way release archives lay it out. Checks that
--o, --opt=N, --target=TRIPLE, --emit-llvm and --bootstrap-root reach V4,
+-o, --opt=N, --target=TRIPLE, --emit-llvm, -g and --bootstrap-root reach V4,
 that a hangar.toml project builds its declared entry and `freak test --v4`
 builds and runs each test with V4,
 that V4 diagnostics render as path:line:col with the source line and carets
@@ -201,6 +201,17 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
         assert seen == expected, (flags, seen)
     checks.append(f"{len(profiles)} V3 optimization profiles (--lto, --flto, --lto=MODE, +03, --size-sections) reach Clang; each program runs")
 
+    # -g: DWARF line tables (V3.5's LB10) in the module, Clang -g on the link.
+    freak("build", "ok.fk", "--v4", "--emit-llvm", "-g", "-o", "debug.ll")
+    debug_module = (work / "debug.ll").read_text(encoding="utf-8")
+    assert "emissionKind: LineTablesOnly" in debug_module and ", !dbg !" in debug_module, debug_module[-2000:]
+    freak("build", "ok.fk", "--v4", "-g", "-o", "debug" + suffix)
+    ran = subprocess.run([str(work / ("debug" + suffix))], capture_output=True, timeout=60)
+    assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", ran
+    argv = links()
+    assert len(argv) == 1 and "-g" in argv[0].split(), argv
+    checks.append("-g: line tables in the emitted module and Clang -g on the link; the program runs")
+
     # check: frontend only, no output written.
     result = freak("check", "ok.fk", "--v4")
     assert text(result.stdout) == "FREAK V4 preview: checked ok.fk\n", result
@@ -210,6 +221,8 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     # (and the linux-arm64 alias), each compiled to an object by Clang.
     freak("build", "ok.fk", "--v4", "--emit-llvm")
     assert (work / "ok.ll").read_text(encoding="utf-8").startswith('target triple = "')
+    # Without -g the module carries no debug metadata.
+    assert "!dbg" not in (work / "ok.ll").read_text(encoding="utf-8")
     for triple in (*NATIVE_TRIPLES, "linux-arm64"):
         module = work / f"cross-{triple}.ll"
         freak("build", "ok.fk", "--v4", "--emit-llvm", f"--target={triple}", "-o", module.name)
@@ -326,6 +339,7 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
         (("build", "ok.fk", "--v4", "--lto", "--target=x86_64-w64-windows-gnu"), "LTO is not supported with --target; use --lto=off"),
         (("build", "ok.fk", "--v4", "--size-sections", "--lto"), "--size-sections requires"),
         (("check", "ok.fk", "--v4", "--lto"), "--lto is only valid for build and run"),
+        (("check", "ok.fk", "--v4", "-g"), "-g is only valid for build and run"),
         (("run", "ok.fk", "--v4", "--emit-llvm"), "--emit-llvm is only valid for freak build --v4"),
         (("run", "ok.fk", "--v4", "--target=x86_64-w64-windows-gnu"), "freak run --v4 executes host programs only"),
         (("check", "ok.fk", "--v4", "-o", "x"), "--output is only valid for build and run"),
