@@ -31,11 +31,15 @@ permissions:
   contents: read
 
 jobs:
+  # The frontend campaign, then its execution stage: every program the
+  # campaign holds or generates is built and run by V3.5 and V4 and must
+  # exit and print the same (tests/v4_differential/execution.json lists the
+  # reasoned divergences and refusals; both lists can only shrink).
   v4-differential-frontend:
     name: V3/V4 frontend differential
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -94,6 +98,12 @@ jobs:
         run: >
           python -u tests/v4_differential/run_differential.py
           "$FREAK_DIFFERENTIAL_V3" --clang clang
+
+      - name: Differential execution stage (V3.5 and V4 build and run)
+        run: >
+          python -u tests/v4_differential/run_execution.py
+          --v3 "$FREAK_DIFFERENTIAL_V3" --clang clang
+          --json "${{ runner.temp }}/v4-differential-execution.json"
 
   v4-fast:
     name: V4 fast (${{ matrix.os }})
