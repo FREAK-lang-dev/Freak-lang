@@ -5216,6 +5216,24 @@ task v4_codegen_llvm_native_symbol_value_error(mir_id: int, text: word, type_tex
     give back ""
 }
 
+-- V3.5's http_server:: and json_document:: builtins (std::http_server,
+-- std::json_document) have no V4 contract yet: MIR keeps each call as an
+-- Unknown rvalue, so Meiya still checks those modules, and codegen names
+-- the builtin instead of the rvalue kind. The answer is "" for any other
+-- text, else `root::member`.
+task v4_codegen_llvm_v35_builtin_call(text: word) -> word {
+    pilot root = ""
+    if text.starts_with("http_server :: ") { root = "http_server" }
+    if text.starts_with("json_document :: ") { root = "json_document" }
+    if root == "" { give back "" }
+    pilot start = root.length() + 4
+    pilot end = start
+    repeat until end >= text.length() or text.char_at(end) == " " or text.char_at(end) == "(" {
+        end += 1
+    }
+    give back root + "::" + v4_slice(text, start, end)
+}
+
 task v4_codegen_llvm_native_rvalue_error(mir_id: int, body_id: int, rvalue_id: int) -> word {
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if kind == v4_mir_rvalue_use_symbol {
@@ -5238,6 +5256,10 @@ task v4_codegen_llvm_native_rvalue_error(mir_id: int, body_id: int, rvalue_id: i
             pilot sum_error = v4_codegen_llvm_unadmitted_sum_error(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id))
             if sum_error == "" and v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id) >= 0 { sum_error = v4_codegen_llvm_unadmitted_sum_error(mir_id, v4_mir_rvalue_ty(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))) }
             if sum_error != "" { give back sum_error }
+        }
+        if kind == v4_mir_rvalue_unknown {
+            pilot builtin = v4_codegen_llvm_v35_builtin_call(v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+            if builtin != "" { give back "V3.5 builtin is not native in V4 yet: " + builtin }
         }
         give back "native rvalue not yet supported: " + kind
     }
