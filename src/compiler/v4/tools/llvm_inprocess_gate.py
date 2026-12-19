@@ -89,6 +89,9 @@ class Mode:
     # own plan (link_plan.py) instead of `clang -###`; the LLVM root holding
     # the compiler-rt pieces that plan links.
     own_link_root: Path | None = None
+    # --build-driver: freak_lb_build makes each in-process program in one
+    # step (module object in process, LLD with freak's own plan in C).
+    build_driver: Path | None = None
 
 
 def sanitized_module(module: str) -> str:
@@ -214,6 +217,23 @@ def own_link(clang: str, objects: list[Path], output: Path) -> subprocess.Comple
     )
 
 
+def check_build_driver_plan(root: Path) -> None:
+    """freak_lb_build's link line (C) must be link_plan.py's, word for word."""
+    assert Mode.build_driver is not None
+    probe = [Path("module-object-placeholder.o"), Path("runtime-object-placeholder.o")]
+    program = Mode.work / "plan-probe"
+    printed = checks.run_with_heartbeat(
+        [str(Mode.build_driver), "--print-link", build_v4.host_target(), "2", "module.ll", str(program),
+         str(probe[1])],
+        label="freak_lb_build --print-link", timeout_seconds=60, memory_limit_mb=1024,
+    )
+    expected = [link_plan.LLD_FLAVOR, *link_plan.elf_link_arguments(
+        root, [Path(f"{program}.module.o"), probe[1]], program, compiler_rt=Mode.build_driver.parent / "compiler-rt")]
+    if printed.returncode != 0 or printed.stdout.split() != expected:
+        raise RuntimeError("freak_lb_build's link line differs from link_plan.py's:\n"
+                           f"  C:      {printed.stdout.strip()}{printed.stderr.strip()}\n  Python: {' '.join(expected)}")
+
+
 def bridge_linker():
     """How the in-process route links: Clang's driver, LLD in process with
     Clang's planned arguments (--lld), or LLD with freak's own (--own-link)."""
@@ -223,6 +243,8 @@ def bridge_linker():
 
 
 def link_label() -> str:
+    if Mode.build_driver is not None:
+        return " (built by freak_lb_build: no Clang)"
     if Mode.own_link_root is not None:
         return " (linked by LLD in process, freak's own link plan)"
     return " (linked by LLD in process)" if Mode.lld else ""
@@ -332,17 +354,31 @@ def compare(clang: str, compiler: Path, compiler_key: str, driver: Path, runtime
         )
         if made.returncode != 0:
             raise RuntimeError(f"{source.name} O{level}: Clang refused the module:\n{made.stderr[-2000:]}")
-        made = checks.run_with_heartbeat(
-            [str(driver), str(module_path), link_triple, level, str(bridge_object), *(("asan",) if Mode.sanitize else ())],
-            label=f"in-process route {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
-            memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
-        )
-        if made.returncode != 0:
-            raise RuntimeError(f"{source.name} O{level}: the in-process route refused the module:\n{made.stderr[-2000:]}")
         text_exe = work / exe_name(f"text-O{level}")
         bridge_exe = work / exe_name(f"bridge-O{level}")
+        if Mode.build_driver is not None:
+            # One step: module object and link, both in process.
+            bridge_link = checks.run_with_heartbeat(
+                [str(Mode.build_driver), link_triple, level, str(module_path), str(bridge_exe),
+                 *(str(path) for path in (*extra, *runtime))],
+                label=f"in-process build {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
+                memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+            )
+            if bridge_link.returncode != 0 and "freak-lb-build: link:" not in bridge_link.stderr:
+                raise RuntimeError(f"{source.name} O{level}: freak_lb_build refused the module:\n"
+                                   f"{bridge_link.stderr[-2000:]}")
+        else:
+            made = checks.run_with_heartbeat(
+                [str(driver), str(module_path), link_triple, level, str(bridge_object),
+                 *(("asan",) if Mode.sanitize else ())],
+                label=f"in-process route {source.name} O{level}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
+                memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
+            )
+            if made.returncode != 0:
+                raise RuntimeError(f"{source.name} O{level}: the in-process route refused the module:\n"
+                                   f"{made.stderr[-2000:]}")
+            bridge_link = bridge_linker()(clang, [bridge_object, *extra, *runtime], bridge_exe)
         text_link = link(clang, [text_object, *extra, *runtime], text_exe)
-        bridge_link = bridge_linker()(clang, [bridge_object, *extra, *runtime], bridge_exe)
         if text_link.returncode != 0 and bridge_link.returncode != 0:
             reason = next((line for line in text_link.stderr.splitlines() if line.strip()), "")
             raise Skipped(f"{source.name}: neither route links (needs C the gate does not build): {reason[-200:]}")
@@ -403,6 +439,9 @@ def main() -> int:
     parser.add_argument("--own-link", action="store_true",
                         help="with --lld: take the link arguments from freak's own plan (link_plan.py), "
                              "not `clang -###` (Linux glibc)")
+    parser.add_argument("--build-driver", action="store_true",
+                        help="make each in-process program with freak_lb_build (module object and LLD link with "
+                             "freak's own plan, one tool, no Clang; Linux glibc)")
     parser.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 1)))
     args = parser.parse_args()
     levels = tuple(level.strip() for level in args.levels.split(",") if level.strip())
@@ -419,6 +458,9 @@ def main() -> int:
                          "sanitized links stay on Clang's plan")
         if not link_plan.supported_host():
             parser.error("--own-link covers Linux glibc on x86-64 and arm64 so far")
+    if args.build_driver and (args.sanitize or args.lld or args.own_link or not link_plan.supported_host()):
+        parser.error("--build-driver stands alone (no --lld, --own-link or --sanitize) and covers Linux glibc "
+                     "on x86-64 and arm64 so far")
     if args.sanitize:
         if not sys.platform.startswith("linux"):
             parser.error("--sanitize runs on Linux only: the bridge's ASan pass must match the linked ASan runtime, "
@@ -436,6 +478,10 @@ def main() -> int:
             Mode.lld = build_llvm_bridge.build_link_driver(clang, root, WORK / exe_name("freak_lb_link_driver"))
         if args.own_link:
             Mode.own_link_root = root
+        if args.build_driver:
+            Mode.build_driver = build_llvm_bridge.build_build_driver(clang, root, WORK / exe_name("freak_lb_build"))
+            build_llvm_bridge.install_compiler_rt(root, Mode.build_driver)
+            check_build_driver_plan(root)
         compiler = build_v4.bootstrap(clang, 2)
         compiler_key = hashlib.sha256(compiler.read_bytes()).hexdigest()[:24] + ":" + _std_digest()
         if Mode.sanitize:
@@ -474,7 +520,8 @@ def main() -> int:
     objects = f" (objects for {link_triple})" if link_triple != triple else ""
     print(f"llvm-inprocess-gate {triple}{objects}{' sanitized' if Mode.sanitize else ''}"
           f"{' linked by LLD in process' if Mode.lld else ''}"
-          f"{' (own link plan)' if Mode.own_link_root is not None else ''}: {len(reports)} same, {len(skipped)} not compared, "
+          f"{' (own link plan)' if Mode.own_link_root is not None else ''}"
+          f"{' built by freak_lb_build' if Mode.build_driver is not None else ''}: {len(reports)} same, {len(skipped)} not compared, "
           f"{len(failures)} failed, {elapsed:.0f} s")
     if not reports and not failures:
         print("llvm-inprocess-gate FAILED nothing was compared", file=sys.stderr)

@@ -123,7 +123,8 @@ def compiler_rt_dir(root: Path, target: ElfTarget) -> Path:
 
 
 def elf_link_arguments(root: Path, objects: list[Path], output: Path, *,
-                       machine: str | None = None, prefix: Path = Path("/")) -> list[str]:
+                       machine: str | None = None, prefix: Path = Path("/"),
+                       compiler_rt: Path | None = None) -> list[str]:
     """ld.lld's arguments (without the program name) to link `objects` into
     a PIE executable `output` against the system glibc.
 
@@ -132,7 +133,9 @@ def elf_link_arguments(root: Path, objects: list[Path], output: Path, *,
     both sides of libc and the end files."""
     target = host_elf_target(machine)
     dirs = glibc_dirs(target, prefix)
-    rt = compiler_rt_dir(root, target)
+    # compiler_rt: a directory already holding the three pieces (where
+    # freak_lb_build finds them, next to itself) instead of the LLVM tree's.
+    rt = compiler_rt if compiler_rt is not None else compiler_rt_dir(root, target)
     builtins = str(rt / BUILTINS)
     return [
         "-z", "relro", "--hash-style=gnu", "--build-id", "--eh-frame-hdr",
