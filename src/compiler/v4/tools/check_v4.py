@@ -20069,6 +20069,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_packages,
         check_v4_native_std,
         check_v4_native_std_http,
+        check_v4_native_std_meiya,
     )
     with ThreadPoolExecutor(max_workers=pool_workers) as pool:
         futures = [pool.submit(suite) for suite in native_suites]
@@ -21769,6 +21770,88 @@ def check_v4_native_std() -> None:
         if rejected.returncode == 0 or output.exists() or reason not in rejected.stdout + rejected.stderr:
             raise RuntimeError(f"V4 std case {stem} was not rejected with: {reason}\n{rejected.stdout}{rejected.stderr}")
     print(f"V4 native std: programs={len(NATIVE_STD_PROGRAMS)} run=exact rejections={len(NATIVE_STD_REJECTED)}")
+
+
+# std/ through Meiya (tier 4 row "std/ files borrow-clean under Meiya").
+# A `use std::<m>::*` probe joins a module whole, so Meiya checks every task
+# of it; each probe must reach codegen with no diagnostic. The inventory is
+# std.toml's [modules] plus every std/*.fk no row names (std/path.fk: V3.5's
+# CLI does not load it either), which the gate lists in a scratch copy of
+# std.toml so the file is still checked. Exceptions, pinned to the stage and
+# the text the build answers with; a module that starts to pass must leave
+# this table:
+#   runtime        V3.5's LLVM backend glue (word pointers as ints).
+#   http_server,   Meiya passes; codegen names the first V3.5 builtin call
+#   json_document  with no V4 contract yet (http_server::, json_document::).
+NATIVE_STD_MEIYA_REFUSED = {
+    "runtime": ("modules", "std::runtime is V3.5 backend glue"),
+    "http_server": ("codegen", "V3.5 builtin is not native in V4 yet: http_server::open"),
+    "json_document": ("codegen", "V3.5 builtin is not native in V4 yet: json_document::new"),
+}
+# Modules another checklist row owns, so this gate does not build them.
+NATIVE_STD_MEIYA_SKIPPED = {"ui": "COCKPIT UI facade row"}
+
+
+def native_std_meiya_inventory(std_dir: Path) -> dict[str, str]:
+    """Module name -> file (relative to std/) for every std module the gate checks."""
+    import tomllib
+    modules = {name: value.split()[-1] for name, value in
+               tomllib.loads((std_dir / "std.toml").read_text(encoding="utf-8"))["modules"].items()}
+    listed = set(modules.values())
+    for path in sorted(std_dir.glob("*.fk")):
+        if path.name not in listed:
+            modules[path.stem] = path.name
+    return modules
+
+
+def check_v4_native_std_meiya() -> None:
+    """Every std/ module through Meiya with no diagnostic, or refused by name at a pinned stage."""
+    std_dir = ROOT / "std"
+    modules = native_std_meiya_inventory(std_dir)
+    unknown = (set(NATIVE_STD_MEIYA_REFUSED) | set(NATIVE_STD_MEIYA_SKIPPED)) - set(modules)
+    if unknown:
+        raise RuntimeError(f"V4 std Meiya exceptions name no std module: {sorted(unknown)}")
+    home = RUNTIME_BUILD_ROOT / "std_meiya"
+    shutil.rmtree(home, ignore_errors=True)
+    shutil.copytree(std_dir, home / "std")
+    listed = (std_dir / "std.toml").read_text(encoding="utf-8")
+    unlisted = [name for name, file in modules.items() if f" {file}\"" not in listed]
+    (home / "std" / "std.toml").write_text(
+        listed + "".join(f'{name} = "use {modules[name]}"\n' for name in unlisted), encoding="utf-8")
+    clean = 0
+    for name, file in modules.items():
+        if name in NATIVE_STD_MEIYA_SKIPPED:
+            continue
+        source = home / f"probe_{name}.fk"
+        source.write_text(f"use std::{name}::*\n\ntask main() {{\n    say \"ok\"\n}}\n", encoding="utf-8")
+        output = home / f"probe_{name}.ll"
+        built = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output), "--emit-llvm",
+             "--std-root", str(home / "std")],
+            label=f"V4 std Meiya: {name}", timeout_seconds=300, memory_limit_mb=1024,
+        )
+        text = built.stdout + built.stderr
+        refused = NATIVE_STD_MEIYA_REFUSED.get(name)
+        if refused is None:
+            if built.returncode != 0 or "v4-build-stage=borrowck diagnostics=0" not in text or "v4-errors=0" not in text:
+                raise RuntimeError(f"std::{name} is not clean through Meiya:\n{text}")
+            clean += 1
+        else:
+            stage, reason = refused
+            if built.returncode == 0 or reason not in text or f"v4-aborted-after={stage}" not in text:
+                raise RuntimeError(f"std::{name} was not refused after {stage} with: {reason}\n{text}")
+            if stage == "codegen" and "v4-build-stage=borrowck diagnostics=0" not in text:
+                raise RuntimeError(f"std::{name} did not pass Meiya before codegen:\n{text}")
+        if not std_module_joined(text, file) and (refused is None or refused[0] != "modules"):
+            raise RuntimeError(f"std::{name} probe did not join std/{file}:\n{text}")
+    print(f"V4 std Meiya: modules={len(modules)} clean={clean} refused={len(NATIVE_STD_MEIYA_REFUSED)} "
+          f"skipped={len(NATIVE_STD_MEIYA_SKIPPED)} unlisted={len(unlisted)}")
+
+
+def std_module_joined(text: str, file: str) -> bool:
+    """Did the build's module rows join std/<file>?"""
+    rows = re.findall(r"^v4-module id=\d+ origin=std start=\d+ end=\d+ path=(.*)$", text, re.MULTILINE)
+    return any(Path(row.strip()).as_posix().endswith("/std/" + file) for row in rows)
 
 
 # std::http through V4 against tests/v3_std_library.py's loopback server.

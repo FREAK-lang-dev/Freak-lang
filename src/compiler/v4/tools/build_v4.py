@@ -329,11 +329,18 @@ def bootstrap(clang: str, compiler_opt: int = 0, allow_prebuilt: bool = True) ->
     return v35_seed_module().build_tool(clang, entry, name, opt=compiler_opt)
 
 
+# --std-root: a standard library folder this build reads instead (gates that
+# check a scratch std copy, such as check_v4's std Meiya gate, set it).
+STD_ROOT_OVERRIDE: Path | None = None
+
+
 def std_root() -> Path:
     """The standard library the module graph reads `use std::m` from.
 
-    An explicit FREAK_HOME is authoritative, as in V3.5's CLI
-    (cli_find_std_dir); otherwise this checkout's std/."""
+    --std-root wins; then an explicit FREAK_HOME is authoritative, as in
+    V3.5's CLI (cli_find_std_dir); otherwise this checkout's std/."""
+    if STD_ROOT_OVERRIDE is not None:
+        return STD_ROOT_OVERRIDE
     home = os.environ.get("FREAK_HOME", "")
     if home:
         return Path(home) / "std"
@@ -495,7 +502,13 @@ def main() -> int:
     parser.add_argument("--with-crates", action="store_true",
                         help="prepend the V4 crates in CRATE_ORDER (crate-sources.manifest) "
                              "to the sources; implies --bootstrap-root")
+    parser.add_argument("--std-root", type=Path, default=None,
+                        help="read `use std::...` modules from this folder (default: FREAK_HOME/std, "
+                             "else this checkout's std/)")
     args = parser.parse_args()
+    if args.std_root is not None:
+        global STD_ROOT_OVERRIDE
+        STD_ROOT_OVERRIDE = args.std_root.resolve()
     if args.script_root and (args.bootstrap_root or args.with_crates):
         parser.error("--script-root cannot be combined with --bootstrap-root or --with-crates")
     if args.compiler is not None:
