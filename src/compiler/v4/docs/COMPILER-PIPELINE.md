@@ -745,22 +745,22 @@ each module whole, so the borrow checker sees every task of it. All 18
 modules (`std.toml`'s rows plus `std/path.fk`, which no row lists and V3.5's
 CLI does not load either) pass Meiya with no diagnostic, except:
 `std::runtime` (V3.5's LLVM backend glue, whose wrappers take word pointers
-as ints) is refused by name in the module graph; `std::http_server` and
-`std::json_document` pass Meiya, then codegen names their first
-`http_server::` / `json_document::` call, V3.5 builtins with no V4 contract
-yet; `std::ui` belongs to the COCKPIT row.
+as ints) is refused by name in the module graph; `std::ui` belongs to the
+COCKPIT row.
 
 Native today, with V3.5's exact output (`check_v4_native_std`):
 `std::math` (`examples/std_math_native.fk`), `std::math3d`
 (`examples/std_math3d_native.fk`), `std::convert` and `std::version`
 (`examples/std_text_native.fk`), `std::test` (`examples/std_test_native.fk`),
 `std::algorithm` (`examples/std_algorithm_native.fk`), `std::string`
-(`examples/std_string_native.fk`) and V3.5's system
+(`examples/std_string_native.fk`), `std::json_document`
+(`examples/std_json_document_native.fk`), `std::http_server`
+(`examples/std_http_server_native.fk`) and V3.5's system
 builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
 `examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`,
 `examples/std_tcp_native.fk`).
 They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
-292):
+293 and 301 to 371):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
@@ -887,6 +887,48 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   Binary data goes through the managed `socket_*` calls and ByteBuffer.
   Native targets only (`std_tcp_native` is pinned in
   `tests/v4_wasm_parity.py`).
+- `std::json_document` (MIR 301 to 331;
+  `examples/std_json_document_native.fk`): `use std::json_document::*`
+  joins `std/json_document.fk` unchanged, and every `json_document::`
+  builtin V3.5's checker types (31: `new`, `parse`, `parse_bytes`, `ok`,
+  `error`, `error_position`, `root`, `set_root`, `release`, `kind`,
+  `count`, `array_get`, `object_get`, `object_get_bytes`,
+  `object_key_bytes`, `bool_value`, `number_text`, `string_word`,
+  `string_bytes`, the `make_*` constructors, `array_append`,
+  `object_insert`, `object_insert_bytes`, `serialize_word`,
+  `serialize_bytes`) is a closed intrinsic over V3.5's strict document
+  table in `freak_runtime.c` (`v4_ty_json_document_signature`, one row per
+  V3.5 checker row). Documents and nodes are int tickets, so a stale or
+  foreign ticket ends the program with V3.5's `JSON document:` message;
+  word and ByteBuffer arguments are lent (the facade's `*_bytes` tasks
+  release theirs, as in V3.5), word and ByteBuffer answers are fresh
+  owners that outlive the document. JSON text is strict UTF-8, so its
+  words need no V4 restriction.
+- `std::http_server` (MIR 332 to 371; `examples/std_http_server_native.fk`,
+  a loopback server and a `tcp::socket_*` client in one process):
+  `use std::http_server::*` joins `std/http_server.fk` unchanged, and every
+  `http_server::` builtin V3.5's checker types (40: `open`, `bind`, the
+  `set_*` limits, timeouts, keep-alive, connection and worker settings,
+  `worker_index`, `status`, `error`, `local_port`, `next_request`, the
+  `request_*` readers, `response_status`, `response_header`, `send_text`,
+  `send_bytes`, `send_file`, `request_release`, `stop`, `close`,
+  `live_servers`, `live_requests`, `live_sockets`, `retained_bytes`) is a
+  closed intrinsic over V3.5's server (llhttp and the event loop in
+  `freak_runtime.c`; `v4_ty_http_server_signature`). Servers and requests
+  are int tickets; words and ByteBuffers are lent (`send_bytes` too, so
+  its caller keeps release responsibility, as V3.5 documents), request
+  words and ByteBuffers are fresh owners. V4 restriction: a V3.5 request
+  word holds the raw bytes (an obs-text header value may carry 0x80 to
+  0xff), but a V4 word holds UTF-8 only, so each byte that does not start
+  a whole UTF-8 scalar reads as U+FFFD, as for the legacy TCP receives;
+  `request_header_value_bytes` and `request_body` keep the raw bytes.
+  V3.5's `oni` green tasks are not native in V4, so `next_request` always
+  blocks the process, as it does outside an oni in V3.5.
+  Both modules are native targets only (`std_json_document_native` and
+  `std_http_server_native` are pinned in `tests/v4_wasm_parity.py`); a
+  member V4 has no row for is refused in MIR as `V3.5 system builtin is
+  not native in V4 yet`, and the bridges' `@freak_v4_json_document_` /
+  `@freak_v4_http_server_` symbols are private.
 - V3.5's shell-free command tickets (MIR 196 to 220;
   `examples/std_command_native.fk`, which runs itself as the child):
   `process::command_new(executable)`, `command_arg(c, w)`,
@@ -933,8 +975,7 @@ Not native yet, by module (first V4 error):
 | Module | Blocker |
 |---|---|
 | `std::zip` | its root `pilot mut` state now parses (std modules keep bootstrap root mode, see below), but `fs::read(path).trim()` stops in MIR: V4's `fs::read` gives back `result<word, word>`, V3.5's the word |
-| `std::json_document`, `std::http_server` | their `json_document::` and `http_server::` runtime builtins have no V4 contract yet |
-| `fs::`, `time::`, `process::`, `tcp::`, `math::` builtins not listed above | refused in MIR as `V3.5 system builtin is not native in V4 yet` (for example `fs::copy`, `math::cbrt`) |
+| `fs::`, `time::`, `process::`, `tcp::`, `math::`, `json_document::`, `http_server::` builtins not listed above | refused in MIR as `V3.5 system builtin is not native in V4 yet` (for example `fs::copy`, `math::cbrt`) |
 
 `std/math3d.fk` now writes `math3d_mat4`'s sixteen parameters on one line:
 V4 does not continue a task header over several lines yet (parse: `expected
