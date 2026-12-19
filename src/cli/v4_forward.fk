@@ -186,6 +186,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     pilot mut lto = ""
     pilot mut plus03 = false
     pilot mut size_sections = false
+    pilot mut debug_lines = false
     pilot mut program_arg_start = args_cnt
     pilot builds = subcmd == "build" or subcmd == "run"
     pilot mut index = flag_start
@@ -227,6 +228,11 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         } else if flag == "--size-sections" {
             if not builds { give back cli_v4_route_fail("--size-sections is only valid for build and run") }
             size_sections = true
+        } else if flag == "-g" {
+            -- DWARF line tables, as V3.5's LB10 writes for every build;
+            -- the V4 route asks for them (the module is unchanged without).
+            if not builds { give back cli_v4_route_fail("-g is only valid for build and run") }
+            debug_lines = true
         } else if flag.starts_with("--target=") {
             pilot requested = cli_flag_value(flag, 9)
             if requested == "" or not cli_cross_target_is_safe(requested) { give back cli_v4_route_fail("--target requires a safe target triple") }
@@ -253,7 +259,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         } else if source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
             source = flag
         } else if flag != "--v4" {
-            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, --target=TRIPLE, --emit-llvm, --manifest-path=PATH and --bootstrap-root")
+            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, -g, --target=TRIPLE, --emit-llvm, --manifest-path=PATH and --bootstrap-root")
         }
         index += 1
     }
@@ -322,6 +328,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             if lto != "off" { process::command_arg(command, "--lto=" + lto) }
             if size_sections { process::command_arg(command, "--size-sections") }
         }
+        if debug_lines { process::command_arg(command, "-g") }
     }
     if cross != "" { process::command_arg(command, "--target=" + cross) }
     if bootstrap_root { process::command_arg(command, "--bootstrap-root") }
