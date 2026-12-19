@@ -1,0 +1,193 @@
+-- Tier 4 standard library through V4: std::http_server, V3.5's bounded
+-- HTTP/1 server, over loopback in one process. `use std::http_server::*`
+-- joins std/http_server.fk unchanged; its facade tasks call V3.5's
+-- http_server:: builtins, which V4 lowers to closed intrinsics over V3.5's
+-- server (llhttp and the event loop in freak_runtime.c). The client side
+-- is the managed tcp::socket_* calls: a request is written whole before
+-- http_next_request runs, and a response of at most 16 KiB is written
+-- before the send returns, so nothing blocks. Ports are the system's
+-- choice, so the output is fixed; it is V3.5's own (the same program
+-- through V3.5 0.16's LLVM backend). Run by check_v4_native_std.
+
+use std::json_document::*
+use std::http_server::*
+
+task yn(b: bool) -> word {
+    if b { give back "yes" }
+    give back "no"
+}
+
+task byte_of(buffer: ByteBuffer, at: int) -> int {
+    pilot mut cursor = buffer
+    cursor.seek(at)
+    give back cursor.read_byte()
+}
+
+-- The byte offset of an ASCII needle in buffer from `from`, or -1.
+task find(buffer: ByteBuffer, needle: word, from: int) -> int {
+    pilot mut at = from
+    repeat until at + needle.length() > buffer.length() {
+        pilot mut hit = 0
+        repeat until hit >= needle.length() or byte_of(buffer, at + hit) != needle.byte_at(hit) {
+            hit += 1
+        }
+        if hit == needle.length() { give back at }
+        at += 1
+    }
+    give back 0 - 1
+}
+
+-- The decimal number at `at` (the Content-Length value).
+task number_at(buffer: ByteBuffer, at: int) -> int {
+    pilot mut value = 0
+    pilot mut cursor = at
+    repeat while cursor < buffer.length() and byte_of(buffer, cursor) >= 48 and byte_of(buffer, cursor) <= 57 {
+        value = value * 10 + byte_of(buffer, cursor) - 48
+        cursor += 1
+    }
+    give back value
+}
+
+task send(client: int, text: word) -> void {
+    pilot wire = ByteBuffer::new()
+    wire.write_word(text)
+    tcp::socket_send_all(client, wire, 0, wire.length())
+    wire.release()
+}
+
+-- One whole response: the head, then Content-Length bytes of body. Prints
+-- the status line, the Content-Type when there is one, and the body.
+task response(client: int) -> void {
+    pilot buffer = ByteBuffer::new()
+    pilot mut total = 0 - 1
+    repeat until total >= 0 and buffer.length() >= total {
+        if tcp::socket_receive(client, buffer, 4096) <= 0 {
+            say "connection ended after " + word_from_int(buffer.length()) + " bytes"
+            buffer.release()
+            give back
+        }
+        if total < 0 {
+            pilot head = find(buffer, "\r\n\r\n", 0)
+            if head >= 0 {
+                pilot length = find(buffer, "Content-Length: ", 0)
+                pilot mut body = 0
+                if length >= 0 and length < head { body = number_at(buffer, length + 16) }
+                total = head + 4 + body
+            }
+        }
+    }
+    pilot head = find(buffer, "\r\n\r\n", 0)
+    pilot status = buffer.slice(0, find(buffer, "\r\n", 0))
+    pilot body = buffer.slice(head + 4, total - head - 4)
+    pilot mut kind = ""
+    pilot type_at = find(buffer, "Content-Type: ", 0)
+    if type_at >= 0 and type_at < head {
+        pilot type_bytes = buffer.slice(type_at + 14, find(buffer, "\r\n", type_at) - type_at - 14)
+        kind = " (" + type_bytes.to_word() + ")"
+        type_bytes.release()
+    }
+    say status.to_word() + kind + " [" + body.to_word() + "]"
+    status.release()
+    body.release()
+    buffer.release()
+}
+
+task describe(request: int) -> void {
+    say "request " + http_request_method(request) + " " + http_request_target(request) + " path " + http_request_path(request) + " query [" + http_request_query(request) + "]"
+    say "peer " + http_request_peer_ip(request) + " port " + yn(http_request_peer_port(request) > 0)
+    pilot mut index = 0
+    repeat until index >= http_header_count(request) {
+        say "  " + http_header_name(request, index) + ": " + http_header_value(request, index) + " trailer " + word_from_int(http_header_is_trailer(request, index))
+        index += 1
+    }
+}
+
+task main() -> int {
+    -- Binding beyond loopback needs the explicit opt-in.
+    pilot refused = http_bind("0.0.0.0", 0, 0)
+    say "refused bind " + word_from_int(http_server_status(refused)) + " [" + http_server_error(refused) + "]"
+    http_close(refused)
+    pilot other = http_server::bind("127.0.0.1", 0, 0)
+    say "bound " + word_from_int(http_server::status(other)) + " port " + yn(http_server::local_port(other) > 0)
+    http_server::close(other)
+
+    pilot server = http_open(0)
+    say "open " + word_from_int(http_server_status(server)) + " [" + http_server_error(server) + "]"
+    http_set_limits(server, 8192, 32768, 100, 65536)
+    http_set_timeouts(server, 5000, 5000, 5000)
+    http_set_chunk_limits(server, 4096, 8192)
+    http_set_keep_alive(server, 5000, 100)
+    http_set_max_connections(server, 16)
+    http_set_workers(server, 1)
+    say "worker " + word_from_int(http_worker_index(server))
+    pilot port = http_local_port(server)
+    pilot client = tcp::socket_connect("127.0.0.1", port)
+    tcp::socket_set_timeout(client, 5000, 5000)
+
+    -- A GET with a query: words for every part of the request.
+    send(client, "GET /hello/Takeru?mood=hype&x=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pilot: Meiya\r\n\r\n")
+    pilot hello = http_next_request(server)
+    say "status " + word_from_int(http_request_status(hello))
+    describe(hello)
+    say "find x-pilot " + word_from_int(http_header_find(hello, "x-pilot", 0)) + " missing " + word_from_int(http_header_find(hello, "X-None", 0))
+    pilot value = http_header_value_bytes(hello, http_header_find(hello, "X-Pilot", 0))
+    say "header bytes " + word_from_int(value.length())
+    value.release()
+    say "response header " + word_from_int(http_response_header(hello, "X-Squad", "Valkyries"))
+    say "sent " + word_from_int(http_send_text(hello, "Hello, " + http_request_path(hello).substring(7, 6) + " é"))
+    http_request_release(hello)
+    response(client)
+
+    -- A chunked POST whose trailer repeats a header: the body comes back
+    -- as an owned ByteBuffer, sent back with the lending builtin.
+    send(client, "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\nX-Repeat: first\r\n\r\n5\r\nhello\r\n0\r\nX-Repeat: third\r\n\r\n")
+    pilot echo = http_next_request(server)
+    describe(echo)
+    say "repeat second " + word_from_int(http_header_find(echo, "X-Repeat", http_header_find(echo, "X-Repeat", 0) + 1))
+    pilot body = http_request_body(echo)
+    say "body " + word_from_int(body.length())
+    say "status set " + word_from_int(http_response_status(echo, 201))
+    say "sent " + word_from_int(http_server::send_bytes(echo, body))
+    say "still mine " + word_from_int(body.length())
+    body.release()
+    http_request_release(echo)
+    response(client)
+
+    -- A JSON body through std::json_document, answered by http_send_json.
+    send(client, "POST /json HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 17\r\n\r\n{\"name\":\"Sumika\"}")
+    pilot posted = http_next_request(server)
+    pilot document = json_document_parse_bytes(http_request_body(posted))
+    say "json ok " + word_from_int(json_document_ok(document)) + " name " + json_document_string_word(document, json_document_object_get(document, json_document_root(document), "name"))
+    say "sent " + word_from_int(http_send_json(posted, document))
+    json_document_release(document)
+    http_request_release(posted)
+    response(client)
+
+    -- A missing file leaves the request unanswered, with the reason.
+    send(client, "GET /download HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    pilot download = http_next_request(server)
+    say "file " + word_from_int(http_send_file(download, "std_http_server_native.missing")) + " [" + http_request_error(download) + "]"
+    http_response_status(download, 404)
+    http_send_text(download, "missing")
+    http_request_release(download)
+    response(client)
+    tcp::socket_close(client)
+
+    -- A malformed request: the floor answers 400 and closes; the
+    -- application still receives and releases the failed request.
+    pilot broken = tcp::socket_connect("127.0.0.1", port)
+    tcp::socket_set_timeout(broken, 5000, 5000)
+    send(broken, "BROKEN\r\n\r\n")
+    pilot failed = http_next_request(server)
+    say "failed status " + word_from_int(http_request_status(failed)) + " [" + http_request_error(failed) + "]"
+    http_request_release(failed)
+    response(broken)
+    tcp::socket_close(broken)
+
+    http_stop(server)
+    http_close(server)
+    -- Nothing is left live; what stays retained is the server's own
+    -- bookkeeping (its exact size depends on the platform).
+    say "live " + word_from_int(http_server::live_servers()) + " " + word_from_int(http_server::live_requests()) + " " + word_from_int(http_server::live_sockets()) + " retained under 64 KiB " + yn(http_server::retained_bytes() < 65536)
+    give back 0
+}
