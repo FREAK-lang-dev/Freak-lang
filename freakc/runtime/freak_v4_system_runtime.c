@@ -747,6 +747,123 @@ int64_t freak_v4_tcp_socket_receive(int64_t handle, int64_t destination, int64_t
 void freak_v4_tcp_socket_set_timeout(int64_t handle, int64_t receive_ms, int64_t send_ms) { freak_tcp_socket_set_timeout(handle, receive_ms, send_ms); }
 void freak_v4_tcp_socket_close(int64_t handle) { freak_tcp_socket_close(handle); }
 
+/* V3.5's json_document:: builtins (std::json_document) over the strict
+   document table in freak_runtime.c: documents and nodes are int tickets,
+   words are lent, and word answers (errors, number text, strings, the
+   serialized document) are strict UTF-8 already and become fresh V4
+   owners; ByteBuffer arguments are lent and ByteBuffer answers are fresh
+   owners, as in V3.5's LLVM wrappers (freak_v35_json.inc). */
+int64_t freak_v4_json_document_new(void) { return freak_json_document_new(); }
+int64_t freak_v4_json_document_parse(int64_t a0) { return freak_json_document_parse(freak_llvm_word_view(a0)); }
+int64_t freak_v4_json_document_parse_bytes(int64_t a0) { return freak_json_document_parse_bytes(a0); }
+int64_t freak_v4_json_document_ok(int64_t a0) { return freak_json_document_ok(a0); }
+int64_t freak_v4_json_document_error(int64_t a0) { return freak_v4_system_adopt_v35_word(freak_json_document_error(a0)); }
+int64_t freak_v4_json_document_error_position(int64_t a0) { return freak_json_document_error_position(a0); }
+int64_t freak_v4_json_document_root(int64_t a0) { return freak_json_document_root(a0); }
+int64_t freak_v4_json_document_set_root(int64_t a0, int64_t a1) { return freak_json_document_set_root(a0, a1); }
+void freak_v4_json_document_release(int64_t a0) { freak_json_document_release(a0); }
+int64_t freak_v4_json_document_kind(int64_t a0, int64_t a1) { return freak_json_document_kind(a0, a1); }
+int64_t freak_v4_json_document_count(int64_t a0, int64_t a1) { return freak_json_document_count(a0, a1); }
+int64_t freak_v4_json_document_array_get(int64_t a0, int64_t a1, int64_t a2) { return freak_json_document_array_get(a0, a1, a2); }
+int64_t freak_v4_json_document_object_get(int64_t a0, int64_t a1, int64_t a2) { return freak_json_document_object_get(a0, a1, freak_llvm_word_view(a2)); }
+int64_t freak_v4_json_document_object_get_bytes(int64_t a0, int64_t a1, int64_t a2) { return freak_json_document_object_get_bytes(a0, a1, a2); }
+int64_t freak_v4_json_document_object_key_bytes(int64_t a0, int64_t a1, int64_t a2) { return freak_json_document_object_key_bytes(a0, a1, a2); }
+int64_t freak_v4_json_document_bool_value(int64_t a0, int64_t a1) { return freak_json_document_bool_value(a0, a1); }
+int64_t freak_v4_json_document_number_text(int64_t a0, int64_t a1) { return freak_v4_system_adopt_v35_word(freak_json_document_number_text(a0, a1)); }
+int64_t freak_v4_json_document_string_word(int64_t a0, int64_t a1) { return freak_v4_system_adopt_v35_word(freak_json_document_string_word(a0, a1)); }
+int64_t freak_v4_json_document_string_bytes(int64_t a0, int64_t a1) { return freak_json_document_string_bytes(a0, a1); }
+int64_t freak_v4_json_document_make_null(int64_t a0) { return freak_json_document_make_null(a0); }
+int64_t freak_v4_json_document_make_bool(int64_t a0, int64_t a1) { return freak_json_document_make_bool(a0, a1); }
+int64_t freak_v4_json_document_make_number(int64_t a0, int64_t a1) { return freak_json_document_make_number(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_json_document_make_string(int64_t a0, int64_t a1) { return freak_json_document_make_string(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_json_document_make_string_bytes(int64_t a0, int64_t a1) { return freak_json_document_make_string_bytes(a0, a1); }
+int64_t freak_v4_json_document_make_array(int64_t a0) { return freak_json_document_make_array(a0); }
+int64_t freak_v4_json_document_make_object(int64_t a0) { return freak_json_document_make_object(a0); }
+int64_t freak_v4_json_document_array_append(int64_t a0, int64_t a1, int64_t a2) { return freak_json_document_array_append(a0, a1, a2); }
+int64_t freak_v4_json_document_object_insert(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return freak_json_document_object_insert(a0, a1, freak_llvm_word_view(a2), a3); }
+int64_t freak_v4_json_document_object_insert_bytes(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { return freak_json_document_object_insert_bytes(a0, a1, a2, a3); }
+int64_t freak_v4_json_document_serialize_word(int64_t a0) { return freak_v4_system_adopt_v35_word(freak_json_document_serialize_word(a0)); }
+int64_t freak_v4_json_document_serialize_bytes(int64_t a0) { return freak_json_document_serialize_bytes(a0); }
+
+/* A V3.5 word answer that may hold bytes a V4 word cannot (an HTTP header
+   value may carry obs-text, 0x80 to 0xff): each byte that does not start a
+   whole UTF-8 scalar reads as U+FFFD, as for the legacy TCP receives. The
+   raw bytes stay available through the ByteBuffer calls. */
+static int64_t freak_v4_system_adopt_v35_text(freak_word value) {
+    int64_t answer = freak_llvm_word_take(value);
+    if (!answer) return freak_v4_word_from_bytes(0, 0);
+    size_t length = 0;
+    int owned = freak_llvm_word_owned_size(answer, &length) != 0;
+    if (!owned) length = freak_llvm_word_size(answer);
+    const unsigned char *data = (const unsigned char *)(uintptr_t)answer;
+    unsigned char *out = malloc(length * 3 + 1);
+    if (!out) { fputs("FREAK: out of memory adopting V3.5 text\n", stderr); abort(); }
+    size_t offset = 0, written = 0;
+    while (offset < length) {
+        int width = freak_v4_tcp_scalar_width(data, length, offset);
+        if (width <= 0) {
+            out[written++] = 0xef; out[written++] = 0xbf; out[written++] = 0xbd;
+            offset += 1;
+            continue;
+        }
+        memcpy(out + written, data + offset, (size_t)width);
+        written += (size_t)width;
+        offset += (size_t)width;
+    }
+    int64_t result = freak_v4_word_from_bytes((int64_t)(uintptr_t)out, (int64_t)written);
+    free(out);
+    if (owned) freak_llvm_word_release_replaced(answer, 0);
+    return result;
+}
+
+/* V3.5's http_server:: builtins (std::http_server) over the server and
+   request tables in freak_runtime.c (llhttp and the event loop): servers
+   and requests are int tickets, words and ByteBuffers are lent
+   (send_bytes too: its caller keeps release responsibility), request words
+   are fresh V4 owners (see freak_v4_system_adopt_v35_text) and request
+   ByteBuffers fresh owners, as in V3.5's LLVM wrappers
+   (freak_v35_http.inc). */
+int64_t freak_v4_http_server_open(int64_t a0) { return freak_http_server_open(a0); }
+int64_t freak_v4_http_server_bind(int64_t a0, int64_t a1, int64_t a2) { return freak_http_server_bind(freak_llvm_word_view(a0), a1, a2); }
+int64_t freak_v4_http_server_status(int64_t a0) { return freak_http_server_status(a0); }
+int64_t freak_v4_http_server_error(int64_t a0) { return freak_v4_system_adopt_v35_text(freak_http_server_error(a0)); }
+int64_t freak_v4_http_server_local_port(int64_t a0) { return freak_http_server_local_port(a0); }
+void freak_v4_http_server_set_limits(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4) { freak_http_server_set_limits(a0, a1, a2, a3, a4); }
+void freak_v4_http_server_set_timeouts(int64_t a0, int64_t a1, int64_t a2, int64_t a3) { freak_http_server_set_timeouts(a0, a1, a2, a3); }
+void freak_v4_http_server_set_chunk_limits(int64_t a0, int64_t a1, int64_t a2) { freak_http_server_set_chunk_limits(a0, a1, a2); }
+void freak_v4_http_server_set_keep_alive(int64_t a0, int64_t a1, int64_t a2) { freak_http_server_set_keep_alive(a0, a1, a2); }
+void freak_v4_http_server_set_max_connections(int64_t a0, int64_t a1) { freak_http_server_set_max_connections(a0, a1); }
+void freak_v4_http_server_set_workers(int64_t a0, int64_t a1) { freak_http_server_set_workers(a0, a1); }
+int64_t freak_v4_http_server_worker_index(int64_t a0) { return freak_http_server_worker_index(a0); }
+void freak_v4_http_server_stop(int64_t a0) { freak_http_server_stop(a0); }
+void freak_v4_http_server_close(int64_t a0) { freak_http_server_close(a0); }
+int64_t freak_v4_http_server_next_request(int64_t a0) { return freak_http_server_next_request(a0); }
+int64_t freak_v4_http_server_request_status(int64_t a0) { return freak_http_server_request_status(a0); }
+int64_t freak_v4_http_server_request_error(int64_t a0) { return freak_v4_system_adopt_v35_text(freak_http_server_request_error(a0)); }
+int64_t freak_v4_http_server_request_method(int64_t a0) { return freak_v4_system_adopt_v35_text(freak_http_server_request_method(a0)); }
+int64_t freak_v4_http_server_request_peer_ip(int64_t a0) { return freak_v4_system_adopt_v35_text(freak_http_server_request_peer_ip(a0)); }
+int64_t freak_v4_http_server_request_peer_port(int64_t a0) { return freak_http_server_request_peer_port(a0); }
+int64_t freak_v4_http_server_request_target(int64_t a0) { return freak_v4_system_adopt_v35_text(freak_http_server_request_target(a0)); }
+int64_t freak_v4_http_server_request_path(int64_t a0) { return freak_v4_system_adopt_v35_text(freak_http_server_request_path(a0)); }
+int64_t freak_v4_http_server_request_query(int64_t a0) { return freak_v4_system_adopt_v35_text(freak_http_server_request_query(a0)); }
+int64_t freak_v4_http_server_request_header_count(int64_t a0) { return freak_http_server_request_header_count(a0); }
+int64_t freak_v4_http_server_request_header_name(int64_t a0, int64_t a1) { return freak_v4_system_adopt_v35_text(freak_http_server_request_header_name(a0, a1)); }
+int64_t freak_v4_http_server_request_header_value(int64_t a0, int64_t a1) { return freak_v4_system_adopt_v35_text(freak_http_server_request_header_value(a0, a1)); }
+int64_t freak_v4_http_server_request_header_value_bytes(int64_t a0, int64_t a1) { return freak_http_server_request_header_value_bytes(a0, a1); }
+int64_t freak_v4_http_server_request_header_is_trailer(int64_t a0, int64_t a1) { return freak_http_server_request_header_is_trailer(a0, a1); }
+int64_t freak_v4_http_server_request_header_find(int64_t a0, int64_t a1, int64_t a2) { return freak_http_server_request_header_find(a0, freak_llvm_word_view(a1), a2); }
+int64_t freak_v4_http_server_request_body(int64_t a0) { return freak_http_server_request_body(a0); }
+int64_t freak_v4_http_server_response_status(int64_t a0, int64_t a1) { return freak_http_server_response_status(a0, a1); }
+int64_t freak_v4_http_server_response_header(int64_t a0, int64_t a1, int64_t a2) { return freak_http_server_response_header(a0, freak_llvm_word_view(a1), freak_llvm_word_view(a2)); }
+int64_t freak_v4_http_server_send_bytes(int64_t a0, int64_t a1) { return freak_http_server_send_bytes(a0, a1); }
+int64_t freak_v4_http_server_send_file(int64_t a0, int64_t a1) { return freak_http_server_send_file(a0, freak_llvm_word_view(a1)); }
+int64_t freak_v4_http_server_send_text(int64_t a0, int64_t a1) { return freak_http_server_send_text(a0, freak_llvm_word_view(a1)); }
+void freak_v4_http_server_request_release(int64_t a0) { freak_http_server_request_release(a0); }
+int64_t freak_v4_http_server_live_servers(void) { return freak_http_server_live_servers(); }
+int64_t freak_v4_http_server_live_requests(void) { return freak_http_server_live_requests(); }
+int64_t freak_v4_http_server_live_sockets(void) { return freak_http_server_live_sockets(); }
+int64_t freak_v4_http_server_retained_bytes(void) { return freak_http_server_retained_bytes(); }
+
 int64_t freak_v4_word_builder_new(void) { return freak_word_builder_new(); }
 int64_t freak_v4_word_builder_with_capacity(int64_t capacity) { return freak_word_builder_with_capacity(capacity); }
 void freak_v4_word_builder_reserve(int64_t builder, int64_t capacity) { freak_word_builder_reserve(builder, capacity); }
