@@ -300,7 +300,13 @@ task fu_read_object(inp: ByteBuffer, path: word, b: int, size: int) -> void {
         rg_fail("FUSE: " + path + " has its section headers outside the file")
         give back
     }
-    pilot c = 1
+    -- Section 0 is checked too, and both string tables must be real
+    -- SHT_STRTAB sections (never section 0's empty header).
+    if fu_le(inp, b + shoff + shstr * 64 + 4, 4) != 3 {
+        rg_fail("FUSE: the section names of " + path + " are not a string table")
+        give back
+    }
+    pilot c = 0
     repeat until c >= nsec {
         pilot ch = b + shoff + c * 64
         pilot off = fu_le(inp, ch + 24, 8)
@@ -373,7 +379,7 @@ task fu_read_object(inp: ByteBuffer, path: word, b: int, size: int) -> void {
     pilot sym_off = b + fu_le(inp, ssh + 24, 8)
     pilot nsym = fu_le(inp, ssh + 32, 8) / 24
     pilot names_sec = fu_le(inp, ssh + 40, 4)
-    if names_sec >= nsec {
+    if names_sec >= nsec or fu_le(inp, b + shoff + names_sec * 64 + 4, 4) != 3 {
         rg_fail("FUSE: the symbol table of " + path + " names a string table that does not exist")
         give back
     }
