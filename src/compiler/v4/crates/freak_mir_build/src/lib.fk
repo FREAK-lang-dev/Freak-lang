@@ -11550,6 +11550,11 @@ task v4_mir_lower_when_pattern_condition(mir_id: int, body_id: int, stmt_span: w
             }
         }
         pilot source_rvalue = v4_mir_place_read_rvalue(mir_id, body_id, source_place, stmt_span)
+        -- A word literal arm compares through the word equality intrinsic,
+        -- exactly as `name == "lit"` does; a raw binary on word handles is
+        -- refused by codegen.
+        pilot word_equal = v4_mir_try_lower_word_binary(mir_id, body_id, source_rvalue, pattern_rvalue, v4_mir_bin_eq, source_text + " == " + pattern, stmt_span)
+        if word_equal >= 0 { give back word_equal }
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, source_text + " == " + pattern, v4_mir_bin_eq, source_rvalue, pattern_rvalue, stmt_span, v4_ty_bool)
     }
 
