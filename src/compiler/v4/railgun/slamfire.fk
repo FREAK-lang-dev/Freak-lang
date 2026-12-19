@@ -35,6 +35,9 @@ pilot sf_stage_base = 0
 pilot sf_save_base = 0
 pilot sf_emergency = 0
 pilot sf_slot_off = 0
+-- MAGNETO: each value's index in the SSA slot area (-1: no slot, it
+-- lives in a general-purpose register)
+pilot sf_vslot = 0
 pilot sf_labels = 0
 -- MAGNETO-only peepholes: uses per value, the icmp whose flags the next
 -- cond_br jumps on (and its condition), and the label bound right after
@@ -58,7 +61,29 @@ task sf_quote(name: word) -> word {
 }
 
 task sf_val(v: int) -> int {
+    if mg_on { give back 0 - 8 * (rg_iget(sf_vslot, v) + 1) }
     give back 0 - 8 * (v + 1)
+}
+
+-- Under MAGNETO only values without a general-purpose register get a
+-- frame slot: those in slots, the rematerialized ones and the XMM-homed
+-- floats (saved around calls). Numbers them; gives back the count.
+task sf_number_slots() -> int {
+    if sf_vslot != 0 { rg_irelease(sf_vslot) }
+    sf_vslot = rg_inew()
+    pilot n = 0
+    pilot v = 0
+    repeat until v >= ri_value_count() {
+        pilot h = rg_iget(mg_home, v)
+        if h >= 0 and h < 16 and not mg_remat(v) {
+            rg_ipush(sf_vslot, 0 - 1)
+        } else {
+            rg_ipush(sf_vslot, n)
+            n += 1
+        }
+        v += 1
+    }
+    give back n
 }
 
 -- The general-purpose register MAGNETO gave v, or -1 (its frame slot,
@@ -1455,6 +1480,10 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
     }
     -- Frame layout.
     pilot nv = ri_value_count()
+    if mg_on {
+        mg_allocate()
+        nv = sf_number_slots()
+    }
     sf_slot_base = 0 - 8 * nv
     if sf_slot_off != 0 { rg_irelease(sf_slot_off) }
     sf_slot_off = rg_inew()
@@ -1482,11 +1511,10 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
     }
     pilot frame = rg_round_up(8 * nv + used + 8 * most, 16)
     if mg_on {
-        mg_allocate()
         sf_save_base = sf_stage_base - 8 * most
         sf_emergency = sf_save_base - 8 * (mg_pool_n + 1)
         frame = rg_round_up(8 * nv + used + 8 * most + 8 * (mg_pool_n + 1), 16)
-        wm_init(32 + nv + 1, 32 + nv)
+        wm_init(32 + ri_value_count() + 1, 32 + ri_value_count())
     }
     pilot sym = sf_quote(rg_wget(ri_fn_name, ri_fn))
     sf_line("    .text", text, data, rodata, relro, relocs)
