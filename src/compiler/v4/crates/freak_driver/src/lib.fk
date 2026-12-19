@@ -1936,3 +1936,28 @@ task v4_module_graph_lower_joined(root_mode: word) -> void {
     v4_module_graph_joined_tree = v4_parse_stream_mode(0, v4_module_graph_joined_stream, root_mode)
     v4_module_graph_joined_hir = v4_hir_lower_tree(0, v4_module_graph_joined_tree)
 }
+
+-- The module row whose source holds a lowered MIR body, for builds that
+-- attribute each emitted definition to one module (incremental objects):
+-- the entry for the module initializer, the closure's own position for a
+-- closure, else the item that declares the task or impl method (a generic
+-- instance reads its generic). -1 when no source position is known.
+task v4_module_body_module(mir_id: int, body_id: int) -> int {
+    if v4_mir_body_is_module_init(mir_id, body_id) { give back 0 }
+    pilot def = v4_mir_body_def(mir_id, body_id)
+    if def.starts_with(v4_mir_closure_def_prefix) {
+        pilot at = v4_mir_closure_def_last(def, "@")
+        pilot hash = v4_mir_closure_def_last(def, "#")
+        if at <= 0 or hash <= at + 1 { give back 0 - 1 }
+        give back v4_module_at_offset(word_to_int(v4_slice(def, at + 1, hash)))
+    }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot hir_id = v4_ty_signature_hir_id(ty_id)
+    if hir_id < 0 { give back 0 - 1 }
+    pilot hir_item = 0 - 1
+    pilot sig_id = v4_mir_body_context_signature_id(mir_id, body_id)
+    if sig_id >= 0 { hir_item = v4_ty_signature_hir_item(ty_id, sig_id) }
+    if hir_item < 0 { hir_item = v4_mir_body_impl_method_index(mir_id, body_id, 0) }
+    if hir_item < 0 or hir_item >= v4_hir_item_count(hir_id) { give back 0 - 1 }
+    give back v4_module_at_offset(v4_span_start(v4_hir_item_span(hir_id, hir_item)))
+}
