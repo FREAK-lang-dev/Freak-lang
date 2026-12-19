@@ -262,8 +262,11 @@ def judge_status(program: Program, failure: str | None) -> str:
 
 class Runner:
     def __init__(self, compiler: Path, clang: str, target: str, root_mode: str,
-                 timeout: float = 120.0, keep: bool = False):
+                 timeout: float = 120.0, keep: bool = False, work_root: Path = WORK_ROOT):
         self.compiler = compiler
+        # tests/v4_differential/run_execution.py reuses this runner with its
+        # own scratch root, so the two gates never share build products.
+        self.work_root = work_root
         self.clang = clang
         self.target = target
         self.root_mode = root_mode
@@ -284,7 +287,7 @@ class Runner:
         self.link_args = tuple(check_v4.runtime_platform_final_link_args())
 
     def runtime_objects(self, names: tuple[str, ...]) -> list[Path]:
-        out_dir = WORK_ROOT / "runtime"
+        out_dir = self.work_root / "runtime"
         out_dir.mkdir(parents=True, exist_ok=True)
         # Runtime sources include headers and *.inc implementations, so a cached
         # object is stale when anything under the runtime tree is newer than it.
@@ -310,8 +313,8 @@ class Runner:
                 self.tls_objects = self.runtime_objects(TLS_SOURCE_NAMES)
         return [*self.objects, *self.tls_objects]
 
-    def compile(self, program: Program) -> run_safety.Compiled:
-        command = [str(self.compiler), str(program.path.resolve()), self.target]
+    def compile(self, source: Path) -> run_safety.Compiled:
+        command = [str(self.compiler), str(source.resolve()), self.target]
         if self.root_mode != "strict":
             command += ["unwind", self.root_mode]
         # Programs that `use std::...` need the std root, as build_v4 passes it.
@@ -321,28 +324,41 @@ class Runner:
         return record_compiler_exit(run_safety.parse_compiler_output(proc.stdout),
                                     proc.returncode, proc.stderr)
 
-    def judge(self, program: Program) -> tuple[str | None, str]:
-        """(failure kind or None, detail)."""
-        compiled = self.compile(program)
+    def build(self, source: Path, work: Path, stem: str) -> tuple[Path | None, str, str]:
+        """Compile and link one program as build_v4.py does.
+
+        (executable, "", "") on success, else (None, failure kind, detail).
+        The .ll is removed unless keep is set; the caller owns the executable."""
+        compiled = self.compile(source)
         kind = classify_compile(compiled)
         if kind is not None:
-            detail = run_safety.describe(compiled, program.path.read_bytes())
+            detail = run_safety.describe(compiled, source.read_bytes())
             if kind.startswith("compiler"):
                 detail += "\n" + compiled.raw[-600:]
-            return kind, detail
-        work = WORK_ROOT / self.root_mode / program.corpus
+            return None, kind, detail
         work.mkdir(parents=True, exist_ok=True)
-        stem = program.path.stem
         ll = work / f"{stem}.ll"
         exe = work / (f"{stem}.exe" if sys.platform == "win32" else stem)
         ll.write_text(compiled.module, encoding="utf-8")
         exe.unlink(missing_ok=True)
-        linked = subprocess.run([self.clang, "-w", LINK_OPT, str(ll),
-                                 *map(str, self.link_objects(compiled.module)),
-                                 "-o", str(exe), *self.link_args],
-                                capture_output=True, text=True, timeout=self.timeout)
+        try:
+            linked = subprocess.run([self.clang, "-w", LINK_OPT, str(ll),
+                                     *map(str, self.link_objects(compiled.module)),
+                                     "-o", str(exe), *self.link_args],
+                                    capture_output=True, text=True, timeout=self.timeout)
+        finally:
+            if not self.keep:
+                ll.unlink(missing_ok=True)
         if linked.returncode != 0:
-            return "link failed", (linked.stdout + linked.stderr)[-1500:]
+            return None, "link failed", (linked.stdout + linked.stderr)[-1500:]
+        return exe, "", ""
+
+    def judge(self, program: Program) -> tuple[str | None, str]:
+        """(failure kind or None, detail)."""
+        work = self.work_root / self.root_mode / program.corpus
+        exe, kind, detail = self.build(program.path, work, program.path.stem)
+        if exe is None:
+            return kind, detail
         try:
             ran = subprocess.run([str(exe)], cwd=work, capture_output=True, text=True,
                                  encoding="utf-8", errors="replace", timeout=self.timeout)
@@ -350,9 +366,7 @@ class Runner:
             return "run timed out", ""
         finally:
             if not self.keep:
-                ll.unlink(missing_ok=True)
-        if not self.keep:
-            exe.unlink(missing_ok=True)
+                exe.unlink(missing_ok=True)
         verdict = compare_run(program, ran.returncode, ran.stdout.replace("\r\n", "\n"), ran.stderr)
         if verdict is None:
             return None, ""
