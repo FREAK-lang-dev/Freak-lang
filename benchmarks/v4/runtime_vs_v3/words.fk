@@ -1,0 +1,22 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): word building,
+-- int formatting, length, contains, substring and equality on fresh
+-- words (word_append.fk times the append chain). ASCII only, so byte and
+-- scalar counts agree.
+task main() {
+    pilot n: int = 2000000 + process::args_count() - 1
+    pilot mut total: int = 0
+    pilot mut i: int = 0
+    repeat until i >= n {
+        pilot w: word = "pilot-" + i.to_word() + "-callsign"
+        total = total + w.length()
+        if w.contains("77") {
+            total = total + 1
+        }
+        pilot head: word = w.substring(0, 5)
+        if head == "pilot" {
+            total = total + 2
+        }
+        i += 1
+    }
+    say total
+}

@@ -1,0 +1,58 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): shape values built,
+-- passed and returned by impl methods, field reads, and a List of shapes.
+shape Body {
+    x: int
+    y: int
+    vx: int
+    vy: int
+}
+
+impl Body {
+    task step(self, bound: int) -> Body {
+        pilot mut nx: int = self.x + self.vx
+        pilot mut ny: int = self.y + self.vy
+        pilot mut nvx: int = self.vx
+        pilot mut nvy: int = self.vy
+        if nx < 0 or nx > bound {
+            nvx = 0 - nvx
+            nx = self.x
+        }
+        if ny < 0 or ny > bound {
+            nvy = 0 - nvy
+            ny = self.y
+        }
+        give back Body { x: nx, y: ny, vx: nvx, vy: nvy }
+    }
+
+    task energy(self) -> int {
+        give back self.vx * self.vx + self.vy * self.vy
+    }
+}
+
+task main() {
+    pilot count: int = 1000 + process::args_count() - 1
+    pilot mut bodies: List<Body> = []
+    pilot mut i: int = 0
+    repeat until i >= count {
+        bodies.push(Body { x: i % 97, y: i % 89, vx: i % 5 + 1, vy: i % 3 + 1 })
+        i += 1
+    }
+    pilot mut energy: int = 0
+    pilot mut positions: int = 0
+    pilot mut round: int = 0
+    repeat until round >= 4000 {
+        pilot mut b: int = 0
+        repeat until b >= count {
+            pilot next: Body = bodies[b].step(1000)
+            energy = energy + next.vx * next.vx + next.vy * next.vy
+            bodies[b] = next
+            b += 1
+        }
+        round += 1
+    }
+    for each body in bodies {
+        positions = positions + body.x + body.y + body.energy()
+    }
+    say energy
+    say positions
+}

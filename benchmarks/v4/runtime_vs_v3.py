@@ -1,0 +1,288 @@
+"""Time the same FREAK programs compiled by V4 and by V3.5 (program runtime).
+
+The programs live in ``benchmarks/v4/runtime_vs_v3/``: ints, nums, calls,
+words, word_append, lists, shapes, table (a hash table over List<int>) and
+json (std::json through the std prelude). Each one reads
+``process::args_count()`` so its trip count is opaque to the optimizer, and
+prints integers only, so number formatting never decides the output. Each
+``NAME.fk`` has a ``NAME.expected`` file recorded from V3.5; every route must
+print exactly that and exit 0. ``v4_only/`` holds V4-only references (V3.5
+has no ``Map``); they are timed on V4 alone.
+
+Routes (each builds the program at Clang -O2, the default of both):
+
+* ``v4``: ``build_v4.py SRC -o BIN --bootstrap-root`` (V3 programs are
+  scripts; parity builds them the same way), with ``--v4-compiler`` or the
+  compiler ``build_v4.bootstrap`` makes.
+* ``v35-llvm``: ``freak build SRC -o BIN`` with the V3.5 CLI (``--freak``),
+  its default LLVM route. A CLI linked without the LLVM IRBuilder takes the
+  textual LLVM path; the report records which one ran.
+* ``v35-c``: ``freak build SRC --c -o BIN``.
+
+Timing: one warmup run per binary, then ``--samples`` rounds; each round runs
+every route once, rotating which route goes first. Each run records wall time
+and the child's user+system CPU time (``os.wait4``); the CPU time is less
+sensitive to other load on a shared host. Medians are per metric.
+
+``--check`` builds every program on every route and compares the output
+with the ``.expected`` file, without timing (no wall-time thresholds).
+
+Run from the repository root::
+
+    python -B -u benchmarks/v4/runtime_vs_v3.py --freak build/freak \\
+        --json benchmarks/v4/runtime_vs_v3.json
+    python -B -u benchmarks/v4/runtime_vs_v3.py --freak build/freak --check
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BENCH_ROOT = ROOT / "benchmarks" / "v4" / "runtime_vs_v3"
+V4_ONLY_ROOT = BENCH_ROOT / "v4_only"
+BUILD_V4 = ROOT / "src" / "compiler" / "v4" / "tools" / "build_v4.py"
+ROUTES = ("v4", "v35-llvm", "v35-c")
+SCHEMA = "freak.v4.runtime-vs-v3.v1"
+# Generous: word_append on a copying lowering is quadratic by design.
+RUN_TIMEOUT_SECONDS = 600
+BUILD_TIMEOUT_SECONDS = 900
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def programs(selected: list[str] | None) -> list[tuple[str, Path, bool]]:
+    """(name, source, v4_only) for every benchmark, in name order."""
+    rows = [(p.stem, p, False) for p in sorted(BENCH_ROOT.glob("*.fk"))]
+    rows += [(p.stem, p, True) for p in sorted(V4_ONLY_ROOT.glob("*.fk"))]
+    if selected:
+        rows = [row for row in rows if row[0] in selected]
+    return rows
+
+
+def expected_output(source: Path) -> str:
+    return source.with_suffix(".expected").read_text(encoding="utf-8")
+
+
+def clean_env() -> dict[str, str]:
+    """The caller's environment minus settings that change how either
+    compiler builds (FREAK_HOME picks another std; the IRBuilder switch
+    picks another V3.5 lowering)."""
+    env = dict(os.environ)
+    for key in ("FREAK_HOME", "FREAK_IRBUILDER", "FREAK_IRBUILDER_TRACE", "FREAK_V4_COMPILER",
+                "FREAK_TIMINGS", "CFLAGS", "LDFLAGS"):
+        env.pop(key, None)
+    return env
+
+
+def build(route: str, source: Path, out: Path, freak: Path, v4_compiler: Path) -> tuple[bool, str, float]:
+    if route == "v4":
+        command = [sys.executable, "-B", str(BUILD_V4), str(source), "-o", str(out),
+                   "--bootstrap-root", "--compiler", str(v4_compiler)]
+    elif route == "v35-llvm":
+        command = [str(freak), "build", str(source), "-o", str(out)]
+    else:
+        command = [str(freak), "build", str(source), "--c", "-o", str(out)]
+    started = time.perf_counter()
+    result = subprocess.run(command, cwd=out.parent, capture_output=True, text=True, errors="replace",
+                            timeout=BUILD_TIMEOUT_SECONDS, env=clean_env())
+    elapsed = time.perf_counter() - started
+    ok = result.returncode == 0 and out.is_file()
+    return ok, (result.stdout + result.stderr)[-3000:], elapsed
+
+
+def run_once(binary: Path) -> dict:
+    """One run: wall seconds, child CPU seconds, exit status and stdout."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        started = time.perf_counter()
+        process = subprocess.Popen([str(binary)], cwd=binary.parent, stdout=out, stderr=err,
+                                   stdin=subprocess.DEVNULL)
+        try:
+            _, status, usage = os.wait4(process.pid, 0)
+        except KeyboardInterrupt:
+            process.kill()
+            raise
+        wall = time.perf_counter() - started
+        process.returncode = os.waitstatus_to_exitcode(status)
+        out.seek(0)
+        err.seek(0)
+        return {"wall": wall, "cpu": usage.ru_utime + usage.ru_stime,
+                "maxrss_kib": usage.ru_maxrss, "exit": process.returncode,
+                "stdout": out.read().decode("utf-8", "replace"),
+                "stderr": err.read().decode("utf-8", "replace")}
+
+
+def loadavg() -> list[float]:
+    try:
+        return [round(value, 2) for value in os.getloadavg()]
+    except OSError:
+        return []
+
+
+def cpu_model() -> str:
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor()
+
+
+def tool_version(command: list[str]) -> str:
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60, env=clean_env())
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"unavailable: {exc}"
+    text = (result.stdout or result.stderr).strip().splitlines()
+    return text[0] if text else ""
+
+
+def git_head() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                              timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def default_v4_compiler(clang: str) -> Path:
+    sys.path.insert(0, str(BUILD_V4.parent))
+    import build_v4
+    return build_v4.bootstrap(clang)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--freak", type=Path, default=ROOT / "build" / "freak", help="the V3.5 CLI")
+    parser.add_argument("--v4-compiler", type=Path, default=None,
+                        help="a built V4 compiler (default: build_v4.bootstrap)")
+    parser.add_argument("--routes", nargs="+", choices=ROUTES, default=list(ROUTES))
+    parser.add_argument("--bench", nargs="+", default=None, help="only these programs (by stem)")
+    parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--warmups", type=int, default=1)
+    parser.add_argument("--check", action="store_true", help="build and compare output only; no timing")
+    parser.add_argument("--work", type=Path, default=None, help="keep binaries here (default: a temp dir)")
+    parser.add_argument("--json", type=Path, default=None)
+    args = parser.parse_args()
+
+    clang = shutil.which("clang") or "clang"
+    freak = args.freak.resolve()
+    if any(route.startswith("v35") for route in args.routes) and not freak.is_file():
+        parser.error(f"V3.5 CLI not found: {freak} (build it with the ci.yml 'Build full CLI' steps)")
+    v4_compiler = (args.v4_compiler or default_v4_compiler(clang)).resolve()
+    selected = programs(args.bench)
+    if not selected:
+        parser.error("no benchmark programs selected")
+
+    report = {
+        "schema": SCHEMA, "mode": "check" if args.check else "timing",
+        "host": platform.platform(), "cpu": cpu_model(), "cpus": os.cpu_count(),
+        "python": platform.python_version(), "git_head": git_head(),
+        "clang": tool_version([clang, "--version"]),
+        "freak": {"path": str(freak), "version": tool_version([str(freak), "--version"]),
+                  "sha256": sha256(freak) if freak.is_file() else ""},
+        "v4_compiler": {"path": str(v4_compiler), "sha256": sha256(v4_compiler)},
+        "samples": args.samples, "warmups": args.warmups,
+        "loadavg_start": loadavg(), "benchmarks": [],
+    }
+    failures = []
+    scratch = tempfile.TemporaryDirectory(prefix="freak-v4-runtime-") if args.work is None else None
+    work = Path(scratch.name) if scratch else args.work.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        for name, source, v4_only in selected:
+            want = expected_output(source)
+            routes = ["v4"] if v4_only else [route for route in args.routes]
+            row = {"name": name, "source": str(source.relative_to(ROOT)), "source_sha256": sha256(source),
+                   "v4_only": v4_only, "expected_sha256": hashlib.sha256(want.encode("utf-8")).hexdigest(),
+                   "routes": {}}
+            binaries = {}
+            for route in routes:
+                directory = work / name / route
+                directory.mkdir(parents=True, exist_ok=True)
+                local = directory / source.name
+                shutil.copyfile(source, local)
+                binary = directory / name
+                binary.unlink(missing_ok=True)
+                ok, log, seconds = build(route, local, binary, freak, v4_compiler)
+                entry = {"build_ok": ok, "build_seconds": round(seconds, 3)}
+                if not ok:
+                    entry["build_log"] = log
+                    failures.append(f"{name}/{route}: build failed")
+                    print(f"{name:<12} {route:<9} BUILD FAILED\n{log}", flush=True)
+                else:
+                    entry["binary_sha256"] = sha256(binary)
+                    probe = run_once(binary)
+                    entry["output_ok"] = probe["exit"] == 0 and probe["stdout"] == want and probe["stderr"] == ""
+                    if not entry["output_ok"]:
+                        entry["observed"] = {k: probe[k] for k in ("exit", "stdout", "stderr")}
+                        failures.append(f"{name}/{route}: output differs from {source.with_suffix('.expected').name}")
+                        print(f"{name:<12} {route:<9} OUTPUT DIFFERS exit={probe['exit']} "
+                              f"stdout={probe['stdout'][:200]!r} stderr={probe['stderr'][:200]!r}", flush=True)
+                    else:
+                        binaries[route] = binary
+                row["routes"][route] = entry
+            if not args.check and binaries:
+                for route, binary in binaries.items():
+                    row["routes"][route]["samples"] = []
+                    for _ in range(args.warmups):
+                        run_once(binary)
+                order = list(binaries)
+                for sample in range(args.samples):
+                    rotated = order[sample % len(order):] + order[:sample % len(order)]
+                    for route in rotated:
+                        run = run_once(binaries[route])
+                        if run["exit"] != 0 or run["stdout"] != want:
+                            failures.append(f"{name}/{route}: sample {sample} output changed")
+                        row["routes"][route]["samples"].append(
+                            {"sample": sample, "position": rotated.index(route), "wall": round(run["wall"], 4),
+                             "cpu": round(run["cpu"], 4), "maxrss_kib": run["maxrss_kib"]})
+                for route in binaries:
+                    entry = row["routes"][route]
+                    walls = [s["wall"] for s in entry["samples"]]
+                    cpus = [s["cpu"] for s in entry["samples"]]
+                    entry["wall_median"] = round(statistics.median(walls), 4)
+                    entry["wall_range"] = [min(walls), max(walls)]
+                    entry["cpu_median"] = round(statistics.median(cpus), 4)
+                    entry["cpu_range"] = [min(cpus), max(cpus)]
+                    entry["maxrss_kib_median"] = statistics.median(s["maxrss_kib"] for s in entry["samples"])
+                cells = []
+                for route in routes:
+                    entry = row["routes"].get(route, {})
+                    cells.append(f"{route}={entry['cpu_median']:.3f}s" if "cpu_median" in entry else f"{route}=-")
+                v4 = row["routes"].get("v4", {}).get("cpu_median")
+                base = [row["routes"][r]["cpu_median"] for r in ("v35-llvm", "v35-c")
+                        if "cpu_median" in row["routes"].get(r, {})]
+                ratio = f" v4/best-v3.5={v4 / min(base):.2f}x" if v4 and base and min(base) > 0 else ""
+                print(f"{name:<12} cpu " + " ".join(cells) + ratio, flush=True)
+            elif args.check:
+                states = " ".join(f"{route}={'ok' if row['routes'][route].get('output_ok') else 'FAIL'}"
+                                  for route in routes)
+                print(f"{name:<12} {states}", flush=True)
+            report["benchmarks"].append(row)
+    finally:
+        report["loadavg_end"] = loadavg()
+        report["failures"] = failures
+        if args.json:
+            args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if scratch:
+            scratch.cleanup()
+    print(f"runtime-vs-v3 mode={report['mode']} programs={len(selected)} failures={len(failures)}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

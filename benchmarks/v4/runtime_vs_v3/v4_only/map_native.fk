@@ -1,0 +1,30 @@
+-- V4-only reference (benchmarks/v4/runtime_vs_v3.md): the table.fk
+-- workload on V4's native Map<int, int>. V3.5 has no Map type, so this
+-- row has no V3.5 time; it shows what the native map costs next to the
+-- FREAK-level table both compilers build.
+task main() {
+    pilot n: int = 2000000 + process::args_count() - 1
+    pilot mut table: Map<int, int> = {}
+    pilot mut i: int = 0
+    repeat until i >= n {
+        pilot key: int = (i * 7919) % 1000003
+        pilot old: int = table.get(key) or else 0
+        table[key] = old + i
+        i += 1
+    }
+    pilot mut found: int = 0
+    pilot mut sum: int = 0
+    pilot mut probe: int = 0
+    repeat until probe >= 3 * n {
+        pilot key: int = (probe * 7919) % 1000003
+        pilot value: int = table.get(key) or else 0 - 1
+        if value >= 0 {
+            found += 1
+            sum = (sum + value) % 1000000007
+        }
+        probe += 1
+    }
+    say found
+    say sum
+    say 4194303
+}

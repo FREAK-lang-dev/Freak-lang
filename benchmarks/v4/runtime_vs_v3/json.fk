@@ -1,0 +1,43 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): std::json (the
+-- std prelude's json_parse, V3.5's always-on module) parses one generated
+-- document many times and walks the result. ASCII text only. The
+-- document is built once with word_builder, so parsing dominates.
+task make_document(rows: int) -> word {
+    pilot builder = word_builder::new()
+    word_builder::append(builder, "[")
+    pilot mut i: int = 0
+    repeat until i >= rows {
+        if i > 0 {
+            word_builder::append(builder, ",")
+        }
+        word_builder::append(builder, "\{\"id\": " + i.to_word() + ", \"name\": \"pilot" + i.to_word())
+        word_builder::append(builder, "\", \"active\": true, \"scores\": [1, 2, " + (i % 10).to_word() + "], \"note\": null\}")
+        i += 1
+    }
+    word_builder::append(builder, "]")
+    give back word_builder::finish(builder)
+}
+
+task main() {
+    pilot rows: int = 400 + process::args_count() - 1
+    pilot document: word = make_document(rows)
+    pilot mut total: int = 0
+    pilot mut round: int = 0
+    repeat until round >= 240 {
+        json_reset()
+        pilot root: int = json_parse(document)
+        pilot length: int = json_arr_len(root)
+        pilot mut k: int = 0
+        repeat until k >= length {
+            pilot item: int = json_arr_get(root, k)
+            total = total + json_get_int(json_obj_get(item, "id"))
+            pilot scores: int = json_obj_get(item, "scores")
+            total = total + json_get_int(json_arr_get(scores, 2))
+            total = total + json_get_str(json_obj_get(item, "name")).length()
+            k += 1
+        }
+        round += 1
+    }
+    say total
+    say document.length()
+}

@@ -1,0 +1,20 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): signed int64
+-- arithmetic, division, remainder and branches in one hot loop.
+-- process::args_count() keeps the trip count opaque to the optimizer.
+task main() {
+    pilot n: int = 100000000 + process::args_count() - 1
+    pilot mut state: int = 17
+    pilot mut acc: int = 0
+    pilot mut i: int = 0
+    repeat until i >= n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        if state % 3 == 0 {
+            acc = acc + state / 7
+        } else {
+            acc = acc - state % 1000
+        }
+        acc = acc % 1000000007
+        i += 1
+    }
+    say acc
+}

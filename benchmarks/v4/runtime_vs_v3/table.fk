@@ -1,0 +1,46 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): an open-addressing
+-- int hash table written in FREAK over List<int>. V3.5 has no Map type,
+-- so this is the map-shaped workload both compilers can build; V4's native
+-- Map is timed on its own in the report (v4_only/map_native.fk).
+task main() {
+    pilot n: int = 2000000 + process::args_count() - 1
+    pilot capacity: int = 4194304
+    pilot mask: int = capacity - 1
+    pilot mut keys: List<int> = []
+    pilot mut values: List<int> = []
+    pilot mut c: int = 0
+    repeat until c >= capacity {
+        keys.push(0 - 1)
+        values.push(0)
+        c += 1
+    }
+    pilot mut i: int = 0
+    repeat until i < 0 or i >= n {
+        pilot key: int = (i * 7919) % 1000003
+        pilot mut slot: int = (key * 40503) % capacity
+        repeat until keys[slot] == key or keys[slot] == 0 - 1 {
+            slot = (slot + 1) % capacity
+        }
+        keys[slot] = key
+        values[slot] = values[slot] + i
+        i += 1
+    }
+    pilot mut found: int = 0
+    pilot mut sum: int = 0
+    pilot mut probe: int = 0
+    repeat until probe >= 3 * n {
+        pilot key: int = (probe * 7919) % 1000003
+        pilot mut slot: int = (key * 40503) % capacity
+        repeat until keys[slot] == key or keys[slot] == 0 - 1 {
+            slot = (slot + 1) % capacity
+        }
+        if keys[slot] == key {
+            found += 1
+            sum = (sum + values[slot]) % 1000000007
+        }
+        probe += 1
+    }
+    say found
+    say sum
+    say mask
+}
