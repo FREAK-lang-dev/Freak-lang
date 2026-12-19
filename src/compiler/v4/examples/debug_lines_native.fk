@@ -1,0 +1,26 @@
+-- DWARF line tables (checklist tier 4). check_v4_native_debug_lines builds
+-- this file with -g and checks, in the linked program's line table, that
+-- each task's instructions point back at the lines below. The gate pins
+-- line numbers: move a statement and update DEBUG_LINES_ONE_FILE with it.
+task triple(n: int) -> int {
+    pilot doubled = n * 2
+    give back doubled + n
+}
+
+task count_down(from: int) -> int {
+    pilot mut left = from
+    pilot mut steps = 0
+    repeat until left <= 0 {
+        left -= 1
+        steps += 1
+    }
+    give back steps
+}
+
+task main() -> int {
+    pilot a = triple(14)
+    say "triple {a}"
+    pilot b = count_down(3)
+    say "count_down {b}"
+    give back 0
+}
