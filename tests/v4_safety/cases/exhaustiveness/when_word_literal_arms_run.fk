@@ -1,0 +1,32 @@
+-- A when over a word with word literal arms compares through the word
+-- equality intrinsic, as `name == "Takeru"` does (V3.5 builds this form;
+-- found by the differential execution campaign, tests/v4_differential).
+-- The scrutinee is a parameter in one task and an owned local in main.
+-- bible: 1.7
+-- expect: run
+-- stdout: 2
+-- stdout: one
+-- stdout: other
+
+task rank(name: word) -> int {
+    when name {
+        "Takeru" -> give back 1
+        "Meiya" -> give back 2
+        _ -> give back 0
+    }
+}
+
+task main() -> int {
+    say rank("Meiya")
+    pilot first = "Sumika"
+    pilot shout = "Sumika"
+    when first {
+        "Sumika" -> say "one"
+        _ -> say "zero"
+    }
+    when shout + "!" {
+        "Sumika" -> say "bare"
+        _ -> say "other"
+    }
+    give back 0
+}
