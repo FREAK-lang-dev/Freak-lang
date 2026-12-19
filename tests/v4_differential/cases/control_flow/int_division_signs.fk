@@ -1,0 +1,38 @@
+-- Integer division and remainder with every sign combination, precedence.
+task show(label: word, value: int) -> void {
+    say label + "=" + word_from_int(value)
+}
+
+task main() -> int {
+    pilot a = 17
+    pilot b = 5
+    pilot na = 0 - 17
+    pilot nb = 0 - 5
+    show("a/b", a / b)
+    show("a%b", a % b)
+    show("na/b", na / b)
+    show("na%b", na % b)
+    show("a/nb", a / nb)
+    show("a%nb", a % nb)
+    show("na/nb", na / nb)
+    show("na%nb", na % nb)
+    show("prec", 2 + 3 * 4 - 10 / 3 % 2)
+    show("paren", (2 + 3) * (4 - 10) / 3)
+    show("neg", 0 - (0 - 9) * 2)
+    pilot mut x = 1
+    x += 4
+    x *= 3
+    x -= 2
+    x /= 2
+    show("x", x)
+    show("big", 1000000007 * 1000)
+    show("cmp", if_val(a > b) + if_val(a == 17) * 2 + if_val(na >= nb) * 4 + if_val(b != 5) * 8)
+    give back x
+}
+
+task if_val(c: bool) -> int {
+    if c {
+        give back 1
+    }
+    give back 0
+}

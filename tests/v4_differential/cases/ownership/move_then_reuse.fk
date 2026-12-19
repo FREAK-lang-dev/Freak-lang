@@ -1,0 +1,28 @@
+-- A list and a shape passed by value, then used again. V3.5's default
+-- build keeps every value alive and accepts this; V4 moves them on the
+-- call (bible 4.1), so Meiya refuses the later uses.
+shape Gauge {
+    level: int
+}
+
+task total(values: List<int>) -> int {
+    pilot mut sum = 0
+    for each v in values {
+        sum += v
+    }
+    give back sum
+}
+
+task read(g: Gauge) -> int {
+    give back g.level
+}
+
+task main() -> int {
+    pilot xs = [1, 2, 3]
+    say word_from_int(total(xs))
+    say word_from_int(xs.length())
+    pilot g = Gauge { level: 7 }
+    say word_from_int(read(g))
+    say word_from_int(g.level)
+    give back 0
+}

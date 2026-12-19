@@ -1,0 +1,10 @@
+-- A checked runtime failure: both stop the program after the earlier
+-- output, with different text and exit status.
+task main() -> int {
+    pilot xs = [1, 2, 3]
+    say "before"
+    pilot i = xs.length() + 2
+    say word_from_int(xs[i])
+    say "after"
+    give back 0
+}
