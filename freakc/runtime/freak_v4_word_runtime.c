@@ -148,15 +148,21 @@ int64_t freak_v4_word_concat(int64_t left, int64_t right) {
             right_length >= SIZE_MAX - left_length) {
         freak_v4_word_panic("concatenation length overflow");
     }
-    (void)freak_v4_word_scalar_count(left);
-    (void)freak_v4_word_scalar_count(right);
+    size_t left_count = freak_v4_word_scalar_count(left);
+    size_t right_count = freak_v4_word_scalar_count(right);
     size_t length = left_length + right_length;
     char* joined = (char*)malloc(length + 1);
     if (!joined) freak_v4_word_panic("out of memory concatenating words");
     if (left_length) memcpy(joined, freak_v4_word_data(left), left_length);
     if (right_length) memcpy(joined + left_length, freak_v4_word_data(right), right_length);
     joined[length] = '\0';
-    return freak_v4_word_adopt(joined, length);
+    int64_t result = freak_v4_word_adopt(joined, length);
+    /* Two complete UTF-8 words join at a scalar boundary, so the counts
+       add. Bootstrap mode then reads the count instead of rescanning the
+       growing word on the next concatenation (the cache is untrusted, and
+       rechecked, everywhere else). */
+    freak_llvm_word_scalar_cache_set(result, left_count + right_count);
+    return result;
 }
 
 int64_t freak_v4_word_equal(int64_t left, int64_t right) {
@@ -184,11 +190,21 @@ void freak_v4_word_drop(int64_t value) {
     freak_llvm_word_release_replaced(value, 0);
 }
 
+/* Decimal digits written directly, as V3.5's word_from_int does: the same
+   text as "%" PRId64 (a '-' for negatives, no padding), without the
+   snprintf call. The magnitude is unsigned, so INT64_MIN needs no special
+   case; 20 digits and a sign always fit. */
 int64_t freak_v4_word_from_int(int64_t value) {
     char buffer[32];
-    int length = snprintf(buffer, sizeof(buffer), "%" PRId64, value);
-    if (length < 0 || (size_t)length >= sizeof(buffer)) freak_v4_word_panic("integer formatting failed");
-    return freak_v4_word_from_bytes((int64_t)(uintptr_t)buffer, length);
+    char* end = buffer + sizeof(buffer);
+    char* start = end;
+    uint64_t magnitude = value < 0 ? (uint64_t)0 - (uint64_t)value : (uint64_t)value;
+    do {
+        *--start = (char)('0' + (int)(magnitude % 10));
+        magnitude /= 10;
+    } while (magnitude);
+    if (value < 0) *--start = '-';
+    return freak_v4_word_from_bytes((int64_t)(uintptr_t)start, (int64_t)(end - start));
 }
 
 int64_t freak_v4_word_from_bool(int64_t value) {
@@ -345,8 +361,17 @@ int64_t freak_v4_word_contains(int64_t value, int64_t needle) {
     if (!needle_length) return 1;
     if (needle_length > length) return 0;
     const unsigned char* data = freak_v4_word_data(value);
-    for (size_t offset = 0; offset <= length - needle_length; offset++) {
-        if (!memcmp(data + offset, freak_v4_word_data(needle), needle_length)) return 1;
+    const unsigned char* pattern = freak_v4_word_data(needle);
+    size_t last = length - needle_length;
+    size_t offset = 0;
+    /* memchr finds each candidate start (the needle's first byte); memcmp
+       checks the rest. Same answer as comparing at every offset. */
+    while (offset <= last) {
+        const unsigned char* hit = (const unsigned char*)memchr(data + offset, pattern[0], last - offset + 1);
+        if (!hit) return 0;
+        offset = (size_t)(hit - data);
+        if (!memcmp(hit, pattern, needle_length)) return 1;
+        offset++;
     }
     return 0;
 }
