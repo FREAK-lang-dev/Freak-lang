@@ -1,9 +1,14 @@
-# V3/V4 compile-phase differential harness
+# V3/V4 differential campaign
 
-This corpus compares the shipping V3 frontend with the V4 bootstrap frontend.
-It intentionally stops after V4 TY. The V4 probe program executes only to ask
-the compiler crates for diagnostics and phase counts; it never emits, links, or
-executes the source program under test.
+The campaign has two stages over one corpus:
+
+- **Frontend** (`run_differential.py`, below): compares the shipping V3
+  frontend with the V4 bootstrap frontend and stops after V4 TY. Its V4 probe
+  program executes only to ask the compiler crates for diagnostics and phase
+  counts; it never emits, links, or executes the source program under test.
+- **Execution** (`run_execution.py`, see [Execution stage](#execution-stage)):
+  builds and runs every program the campaign holds or generates with V3.5 and
+  V4 and compares exit status, stdout and stderr.
 
 Run the complete corpus from the repository root:
 
@@ -97,14 +102,78 @@ does not by itself prove that its value is `2` or that the following implicit
 case has value `3`.
 
 The manifest is closed over every `.fk` file below `cases/`. Runtime fields are
-rejected while `capabilities.v4_native` is false. Exit values, stdout, stderr,
-filesystem effects, ownership/drop observations, object generation, linking,
-and target-program determinism therefore remain outside this bootstrap. They
-must be added only after a real V4 native source-to-executable adapter exists.
+rejected while `capabilities.v4_native` is false: `cases.json` stays the
+frontend contract. Exit values, stdout and stderr are compared by the
+execution stage, whose own manifest is `execution.json`. Filesystem effects
+and ownership/drop observations remain outside both stages.
 
 The harness uses isolated temporary directories and applies per-process time,
 process-tree memory, and output ceilings. V4 work must still be serialized with
-other V4 compiler checks on the same host. The lightweight `V3/V4 frontend
-differential` job in V4 CI builds the current V3 CLI in an isolated runner
-directory, runs the executable probe contract, and then runs the complete
-frontend campaign.
+other V4 compiler checks on the same host. The `V3/V4 frontend differential`
+job in V4 CI builds the current V3 CLI in an isolated runner directory, runs
+the executable probe contract, the complete frontend campaign, and then the
+execution stage with the same V3 CLI.
+
+The runnable fixtures added with the execution stage populate the
+`control_flow`, `std_smoke`, `ownership` and `closures` categories and add one
+aggregate program. All are accepted by both frontends except
+`closures-capture-v4-only` (V3 has no closure grammar: `v4_extension`).
+
+| Family | Cases | Execution result |
+|---|---|---|
+| Control flow | `control-flow-loops-break-continue`, `control-flow-when-word-and-int-arms`, `control-flow-recursion`, `control-flow-int-division-signs` | Same exit, stdout and stderr on both. The word `when` fixture found the V4 gap fixed with it (word literal arms). |
+| Std smoke | `std-smoke-ascii-word-methods`, `std-smoke-interpolation`, `std-smoke-lists` | Same on both. |
+| Documented differences | `std-smoke-word-units-non-ascii`, `std-smoke-num-printing`, `std-smoke-index-out-of-bounds` | Listed divergences: only the named streams differ. |
+| Aggregates | `aggregates-shape-methods-nested` | Same on both. |
+| Ownership | `ownership-move-then-reuse` | V3.5 runs it; V4 refuses the use after a move (bible 4.1), a listed refusal. |
+| Closures | `closures-capture-v4-only` | V3 refuses (frontend expects it); V4 runs it. |
+
+## Execution stage
+
+```sh
+python -u tests/v4_differential/run_execution.py                  # builds V3.5 freak and V4 first
+python -u tests/v4_differential/run_execution.py --v3 path/to/freak
+python -u tests/v4_differential/run_execution.py --case generated-007 --verbose
+python -u tests/v4_differential/run_execution.py --list
+python -u tests/v4_differential/run_execution.py --print-generated 7
+python -u -m unittest discover -s tests/v4_differential -p test_run_execution.py
+```
+
+The corpus is every program the campaign holds or generates:
+
+- `held`: every `cases.json` fixture;
+- `probe`: the sources `campaign_probe.py --self-test` generates
+  (`campaign_probe.SELF_TEST_SOURCES`);
+- `generated`: deterministic programs from `generate_program()` (seed and
+  count in `execution.json`; a fixed LCG, so the corpus never depends on the
+  Python version). Each mixes signed integer division and remainder,
+  branches, `when` over ints and words, `while`/`for each`/`repeat` loops,
+  recursion, a list, a shape method and word building, and returns a
+  computed exit status. `--print-generated N` shows one.
+
+V3.5 is the shipping `freak build`: the CLI from
+`packaging/cli-sources.manifest`, installed with its runtime and std as a
+release lays them out (`--v3`, or `FREAK_DIFFERENTIAL_V3`, or built here from
+the current V3.5 sources). V4 is built, given bootstrap root mode and linked
+exactly as `tests/v4_parity/run_parity.py` does (its `Runner.build`). Both
+programs run under the same time, memory and output bounds.
+
+A program passes when both build it and the runs agree on exit status,
+stdout and stderr. Everything else is decided by `execution.json`:
+
+- A refusal is expected when the frontend manifest says that frontend
+  rejects the program. Any other refusal needs an `expected_refusals` entry
+  (`basis`, a `contains` substring of the refusal, `reason`). Every refusal is
+  printed, grouped per compiler and reason.
+- A difference needs an `expected_divergences` entry naming its `basis` (the
+  bible decision, or `row: <text>` from the release checklist, which the
+  runner checks is still there) and the `streams` allowed to differ; the
+  other streams must still match.
+- Both lists can only shrink: a listed divergence that now agrees, or a
+  listed refusal that now builds, fails the run.
+
+Current divergences: non-ASCII word units (bible decision 2), `num` printing
+(`%g` against `%.10g`) and the index-out-of-bounds failure (V4's panic report
+and exit 101). Listed refusals: the reuse-after-move fixture (bible 4.1) and
+`v4-extension-named-lifetime`, whose `give back value` MIR refuses because a
+borrowed return is written `give back lend value` (bible 4.3).
