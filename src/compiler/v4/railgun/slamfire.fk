@@ -916,6 +916,54 @@ task sf_fcmp(flags: int, ty: int, a: int, c: int) -> void {
     sf_rr(mz_movzx, sf_rax, 4, sf_rax, 1)
 }
 
+-- ---- LEA arithmetic (MAGNETO) ----
+-- An i64 add, sub or mul whose result register differs from its first
+-- operand's (or a mul by 3, 5 or 9 anywhere) is one lea, no copy:
+-- [a + c], [a + imm], [a - imm] or [a + a * 2^k]. lea leaves the flags
+-- alone, so not when the next instruction is an ovf reading them.
+task sf_lea_ok(i: int) -> bool {
+    if not mg_on or rg_iget(ri_i_ty, i) != ri_i64 { give back false }
+    pilot op = rg_iget(ri_i_op, i)
+    if op != ro_add and op != ro_sub and op != ro_mul { give back false }
+    pilot h = sf_home(rg_iget(ri_i_res, i))
+    if h < 0 { give back false }
+    pilot a = rg_iget(ri_i_a0, i)
+    pilot c = rg_iget(ri_i_a1, i)
+    if mg_remat(a) or sf_home(a) < 0 { give back false }
+    pilot n = rg_iget(ri_i_next, i)
+    if n >= 0 and rg_iget(ri_i_op, n) == ro_ovf { give back false }
+    if op == ro_mul {
+        if not mg_imm(c) { give back false }
+        pilot m = sf_imm_of(c)
+        give back m == 3 or m == 5 or m == 9
+    }
+    if sf_home(a) == h { give back false }
+    if mg_imm(c) {
+        pilot x = sf_imm_of(c)
+        give back x > 0 - 2147483647 and x < 2147483647
+    }
+    give back op == ro_add and not mg_remat(c) and sf_home(c) >= 0
+}
+
+task sf_lea(i: int) -> void {
+    pilot op = rg_iget(ri_i_op, i)
+    pilot a = rg_iget(ri_i_a0, i)
+    pilot c = rg_iget(ri_i_a1, i)
+    pilot h = sf_home(rg_iget(ri_i_res, i))
+    pilot ra = sf_home(a)
+    rg_x_reg(0, h, 8)
+    if op == ro_mul {
+        rg_x_memx(1, ra, ra, cd_log2(sf_imm_of(c) - 1), 0, 8)
+    } else if mg_imm(c) {
+        pilot x = sf_imm_of(c)
+        if op == ro_sub { x = 0 - x }
+        rg_x_mem(1, ra, x, 8)
+    } else {
+        rg_x_memx(1, ra, sf_home(c), 0, 0, 8)
+    }
+    rg_x(mz_lea, 2)
+}
+
 task sf_instruction(i: int) -> void {
     pilot op = rg_iget(ri_i_op, i)
     pilot ty = rg_iget(ri_i_ty, i)
@@ -960,6 +1008,8 @@ task sf_instruction(i: int) -> void {
         -- the same 64 bits (a narrow signed value's slot form is already
         -- sign-extended): one move at most
         sf_store(res, sf_reg_of(a, sf_rax))
+    } else if sf_lea_ok(i) {
+        sf_lea(i)
     } else if op == ro_add or op == ro_sub or op == ro_and or op == ro_or or op == ro_xor or op == ro_mul {
         pilot w = sf_work(res, c)
         if op == ro_mul and mg_imm(c) {
