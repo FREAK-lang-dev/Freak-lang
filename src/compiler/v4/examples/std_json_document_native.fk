@@ -1,0 +1,85 @@
+-- Tier 4 standard library through V4: std::json_document, V3.5's strict
+-- RFC 8259 documents. `use std::json_document::*` joins std/json_document.fk
+-- unchanged; its facade tasks call V3.5's json_document:: builtins, which
+-- V4 lowers to closed intrinsics over V3.5's document table. A document is
+-- an int ticket and nodes are int views; words and ByteBuffers that come
+-- back are fresh owners that outlive the document. The output is V3.5's
+-- own (the same program through V3.5 0.16's LLVM backend). Run by
+-- check_v4_native_std.
+
+use std::json_document::*
+
+task line(label: word, value: int) -> void {
+    say label + " " + word_from_int(value)
+}
+
+task main() -> int {
+    pilot doc = json_document_parse("{\"x\":null,\"n\":9007199254740993,\"b\":true,\"a\":[\"hé\",\"a\\u0000b\"]}")
+    line("ok", json_document_ok(doc))
+    pilot root = json_document_root(doc)
+    line("missing kind", json_document_kind(doc, json_document_object_get(doc, root, "missing")))
+    line("null kind", json_document_kind(doc, json_document_object_get(doc, root, "x")))
+    line("count", json_document_count(doc, root))
+    say "number " + json_document_number_text(doc, json_document_object_get(doc, root, "n"))
+    line("bool", json_document_bool_value(doc, json_document_object_get(doc, root, "b")))
+    pilot array = json_document_object_get(doc, root, "a")
+    say "string [" + json_document_string_word(doc, json_document_array_get(doc, array, 0)) + "]"
+    -- string_bytes keeps the NUL that string_word refuses.
+    pilot binary = json_document_string_bytes(doc, json_document_array_get(doc, array, 1))
+    line("nul bytes", binary.length())
+    pilot key = json_document_object_key_bytes(doc, root, 0)
+    say "first key [" + key.to_word() + "]"
+    key.release()
+    -- The facade's parse_bytes consumes its buffer.
+    pilot serialized = json_document_serialize_bytes(doc)
+    pilot second = json_document_parse_bytes(serialized)
+    line("reparsed", json_document_ok(second))
+    json_document_release(second)
+    json_document_release(doc)
+    -- Owned answers outlive the document.
+    line("byte", binary.read_byte())
+    line("byte", binary.read_byte())
+    line("byte", binary.read_byte())
+    binary.release()
+
+    pilot bad = json_document_parse("[1,]")
+    line("bad ok", json_document_ok(bad))
+    line("bad at", json_document_error_position(bad))
+    say "bad [" + json_document_error(bad) + "]"
+    json_document_release(bad)
+    pilot duplicate = json_document::parse("{\"k\":1,\"k\":2}")
+    say "duplicate " + word_from_int(json_document::ok(duplicate)) + " [" + json_document::error(duplicate) + "]"
+    json_document::release(duplicate)
+
+    pilot made = json_document_new()
+    pilot object = json_document_make_object(made)
+    pilot items = json_document_make_array(made)
+    line("append null", json_document_array_append(made, items, json_document_make_null(made)))
+    line("append bool", json_document_array_append(made, items, json_document_make_bool(made, 0)))
+    line("append number", json_document_array_append(made, items, json_document_make_number(made, "-0.0100E+999")))
+    line("append string", json_document_array_append(made, items, json_document_make_string(made, "quote\"\n")))
+    line("insert", json_document_object_insert(made, object, "items", items))
+    pilot zero = ByteBuffer::new()
+    zero.write_byte(0)
+    pilot nul = json_document_make_string_bytes(made, zero.slice(0, zero.length()))
+    line("insert bytes", json_document_object_insert_bytes(made, object, zero.slice(0, zero.length()), nul))
+    line("lookup bytes", json_document_kind(made, json_document_object_get_bytes(made, object, zero.slice(0, zero.length()))))
+    -- The builtins lend their ByteBuffer: zero is still the caller's.
+    line("lent lookup", json_document::kind(made, json_document::object_get_bytes(made, object, zero)))
+    zero.release()
+    pilot accent = json_document::make_string(made, "日本 é")
+    line("insert accent", json_document::object_insert(made, object, "jp", accent))
+    line("set root", json_document_set_root(made, object))
+    say json_document_serialize_word(made)
+    json_document_release(made)
+    -- A child attaches once: the second append fails, and the error stays
+    -- on the document.
+    pilot twice = json_document::new()
+    pilot list = json_document::make_array(twice)
+    pilot child = json_document::make_null(twice)
+    line("attach", json_document::array_append(twice, list, child))
+    line("attach again", json_document::array_append(twice, list, child))
+    say "twice " + word_from_int(json_document::ok(twice)) + " [" + json_document::error(twice) + "]"
+    json_document::release(twice)
+    give back 0
+}
