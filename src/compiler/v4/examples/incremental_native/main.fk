@@ -1,0 +1,14 @@
+-- Multi-module program for per-module incremental objects
+-- (build_v4.py --incremental, run by check_v4_native_incremental). main
+-- imports a and c, a imports b, and c is unrelated to a and b; c reaches
+-- std::math. The gate edits b, then c, and checks which module objects
+-- are compiled again and which are reused.
+use a::{a_report}
+use c::{c_gcd}
+
+task main() -> int {
+    say a_report("alpha")
+    pilot shared = c_gcd(84, 36)
+    say "c {shared}"
+    give back 0
+}

@@ -20064,6 +20064,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_annotations,
         check_v4_native_module_scopes,
         check_v4_native_packages,
+        check_v4_native_incremental,
         check_v4_native_std,
         check_v4_native_std_http,
     )
@@ -21378,6 +21379,116 @@ def check_v4_native_packages() -> None:
             raise RuntimeError(f"V4 package tree {stem} exited {tree_ran.returncode}, expected {expected_exit}")
     print(f"V4 native packages: modules={len(rows)} run=exact trees={len(NATIVE_PACKAGES_TREES)} "
           f"rejections={len(NATIVE_PACKAGES_REJECTED)}")
+
+
+# Per-module incremental objects (tier 4 "Per-module incremental
+# invalidation"): examples/incremental_native/ built with build_v4.py
+# --incremental through a fixed sequence of edits. Each step names the edit
+# (file, old text, new text), extra build flags, whether to build with a
+# copy of the compiler whose bytes differ (a new compiler identity), the
+# exact stdout, and the (state, reason) every module object must report, in
+# module graph order: main, a, c, b, std/math. Literal expectations, never
+# read back from the tool under test.
+NATIVE_INCREMENTAL_MODULES = ("main.fk", "a.fk", "c.fk", "b.fk", "math.fk")
+NATIVE_INCREMENTAL_C_TWIN = "\nlaunch task b_strength(n: int) -> int {\n    give back n\n}\n"
+NATIVE_INCREMENTAL_STEPS = (
+    ("cold", None, (), False, "alpha power 42\nc 12\n",
+     (("compiled", "new"),) * 5),
+    ("unchanged", None, (), False, "alpha power 42\nc 12\n",
+     (("reused", "unchanged"),) * 5),
+    # b changes: b, a (imports b) and main (reaches b through a) compile;
+    # c and std::math are reused.
+    ("edit-b", ("b.fk", "give back 40", "give back 50"), (), False, "alpha power 52\nc 12\n",
+     (("compiled", "dependency"), ("compiled", "dependency"), ("reused", "unchanged"),
+      ("compiled", "text"), ("reused", "unchanged"))),
+    # c changes: only c and main compile.
+    ("edit-c", ("c.fk", "+ 0", "+ 1"), (), False, "alpha power 52\nc 13\n",
+     (("compiled", "dependency"), ("reused", "unchanged"), ("compiled", "text"),
+      ("reused", "unchanged"), ("reused", "unchanged"))),
+    # c now launches a task named like b's: module scopes rename both to
+    # b::b_strength and c::b_strength. Neither a's nor b's files (nor what
+    # they import) changed, but their symbols did, so the link interface
+    # check compiles their objects again.
+    ("interface", ("c.fk", None, NATIVE_INCREMENTAL_C_TWIN), (), False, "alpha power 52\nc 13\n",
+     (("compiled", "dependency"), ("compiled", "interface"), ("compiled", "text"),
+      ("compiled", "interface"), ("reused", "unchanged"))),
+    # Stale-cache safety: another root mode or another compiler binary keys
+    # every module anew.
+    ("root-mode", None, ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+     (("compiled", "root-mode"),) * 5),
+    ("compiler", None, (), True, "alpha power 52\nc 13\n",
+     (("compiled", "compiler"),) * 5),
+)
+NATIVE_INCREMENTAL_LINE = re.compile(r"^v4-incremental module=(\S+) state=(\w+) reason=(\S+) key=[0-9a-f]+\r?$", re.MULTILINE)
+NATIVE_INCREMENTAL_SUMMARY = re.compile(r"^v4-incremental modules=\d+ compiled=\d+ reused=\d+ split_ms=\d+ objects_ms=(\d+)\r?$", re.MULTILINE)
+
+
+def check_v4_native_incremental() -> None:
+    """Per-module incremental objects: an edit compiles only the edited module
+    and the modules that reach it through imports, every other object is
+    reused, each build runs exactly like a clean build of the same sources,
+    and a new compiler identity or root mode invalidates every module."""
+    from build_v4 import bootstrap
+
+    root = RUNTIME_BUILD_ROOT / "tier4_incremental"
+    shutil.rmtree(root, ignore_errors=True)
+    source_root = root / "src"
+    shutil.copytree(V4_ROOT / "examples" / "incremental_native", source_root)
+    source = source_root / "main.fk"
+    cache = root / "cache"
+    suffix = ".exe" if sys.platform == "win32" else ".native"
+    executable = root / ("incremental" + suffix)
+    clean = root / ("clean" + suffix)
+    compiler = Path(bootstrap(shutil.which("clang") or "clang"))
+    other_compiler = root / ("compiler-copy" + (".exe" if sys.platform == "win32" else ""))
+    # Trailing bytes change the binary's identity, not what it does.
+    other_compiler.write_bytes(compiler.read_bytes() + b"\nfreak-v4-incremental-identity\n")
+    other_compiler.chmod(0o755)
+    if sys.platform == "darwin" and shutil.which("codesign"):
+        subprocess.run(["codesign", "--force", "-s", "-", str(other_compiler)], capture_output=True, check=False)
+    timings = []
+    for step, edit, flags, copy, expected, states in NATIVE_INCREMENTAL_STEPS:
+        if edit is not None:
+            name, old, new = edit
+            path = source_root / name
+            text = path.read_text(encoding="utf-8")
+            if old is None:
+                text += new
+            elif text.count(old) != 1:
+                raise RuntimeError(f"V4 incremental step {step}: {name} does not hold {old!r} once")
+            else:
+                text = text.replace(old, new)
+            path.write_text(text, encoding="utf-8")
+        chosen = [str(other_compiler if copy else compiler)]
+        results = {}
+        for label, output, extra in (("incremental", executable, ["--incremental", "--incremental-cache", str(cache)]),
+                                     ("clean", clean, [])):
+            output.unlink(missing_ok=True)
+            built = run_with_heartbeat(
+                [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(output),
+                 "--compiler", *chosen, *flags, *extra],
+                label=f"V4 incremental {step} ({label})", timeout_seconds=300, memory_limit_mb=1024,
+            )
+            if built.returncode != 0 or not output.exists():
+                raise RuntimeError(f"V4 incremental {step} ({label}) build failed:\n{built.stdout}{built.stderr}")
+            ran = run_with_heartbeat([str(output)], label=f"V4 incremental {step} ({label}) execute",
+                                     timeout_seconds=10, memory_limit_mb=128)
+            results[label] = (built.stdout, ran.returncode, ran.stdout.replace("\r\n", "\n"))
+        report, exit_code, stdout = results["incremental"]
+        if (exit_code, stdout) != (0, expected):
+            raise RuntimeError(f"V4 incremental {step} printed the wrong output: exit={exit_code} stdout={stdout!r}")
+        if results["clean"][1:] != (exit_code, stdout):
+            raise RuntimeError(f"V4 incremental {step} differs from a clean build: {results['clean'][1:]!r}")
+        found = tuple((Path(path).name, state, why) for path, state, why in NATIVE_INCREMENTAL_LINE.findall(report))
+        wanted = tuple((name, state, why) for name, (state, why) in zip(NATIVE_INCREMENTAL_MODULES, states))
+        if found != wanted:
+            raise RuntimeError(f"V4 incremental {step} reported {found}, expected {wanted}:\n{report}")
+        summary = NATIVE_INCREMENTAL_SUMMARY.search(report)
+        if summary is None:
+            raise RuntimeError(f"V4 incremental {step} printed no summary:\n{report}")
+        timings.append(f"{step}={summary.group(1)}ms")
+    print(f"V4 native incremental: steps={len(NATIVE_INCREMENTAL_STEPS)} modules={len(NATIVE_INCREMENTAL_MODULES)} "
+          f"run=exact clean=identical objects {' '.join(timings)}")
 
 
 # Tier 4 standard library through V4. Each program imports std modules
