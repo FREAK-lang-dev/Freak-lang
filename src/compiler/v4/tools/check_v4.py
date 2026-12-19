@@ -21790,6 +21790,80 @@ NATIVE_STD_PROGRAMS = (
         'legacy whole 1 128169\n'
         'legacy rest []\n'
     ), 0),
+    # std::json_document: every json_document:: builtin V3.5's checker
+    # types, through the facade and directly (output recorded from V3.5).
+    ("std_json_document_native.fk", ("json_document.fk",), (
+        'ok 1\n'
+        'missing kind 0\n'
+        'null kind 1\n'
+        'count 4\n'
+        'number 9007199254740993\n'
+        'bool 1\n'
+        'string [h\u00e9]\n'
+        'nul bytes 3\n'
+        'first key [x]\n'
+        'reparsed 1\n'
+        'byte 97\n'
+        'byte 0\n'
+        'byte 98\n'
+        'bad ok 0\n'
+        'bad at 3\n'
+        'bad [expected JSON value]\n'
+        'duplicate 0 [duplicate object key]\n'
+        'append null 1\n'
+        'append bool 1\n'
+        'append number 1\n'
+        'append string 1\n'
+        'insert 1\n'
+        'insert bytes 1\n'
+        'lookup bytes 4\n'
+        'lent lookup 4\n'
+        'insert accent 1\n'
+        'set root 1\n'
+        '{"items":[null,false,-0.0100E+999,"quote\\"\\u000a"],"\\u0000":"\\u0000","jp":"\u65e5\u672c \u00e9"}\n'
+        'attach 1\n'
+        'attach again 0\n'
+        'twice 0 [child is already attached or is the root]\n'
+    ), 0),
+    # std::http_server: a loopback server and a tcp::socket_* client in one
+    # process; every http_server:: builtin (output recorded from V3.5).
+    ("std_http_server_native.fk", ("json_document.fk", "http_server.fk"), (
+        'refused bind 2 [non-loopback bind requires explicit opt-in]\n'
+        'bound 0 port yes\n'
+        'open 0 []\n'
+        'worker 0\n'
+        'status 0\n'
+        'request GET /hello/Takeru?mood=hype&x=1 path /hello/Takeru query [mood=hype&x=1]\n'
+        'peer 127.0.0.1 port yes\n'
+        '  host: 127.0.0.1 trailer 0\n'
+        '  x-pilot: Meiya trailer 0\n'
+        'find x-pilot 1 missing -1\n'
+        'header bytes 5\n'
+        'response header 1\n'
+        'sent 1\n'
+        'HTTP/1.1 200 OK (text/plain; charset=utf-8) [Hello, Takeru \u00e9]\n'
+        'request POST /echo path /echo query []\n'
+        'peer 127.0.0.1 port yes\n'
+        '  host: 127.0.0.1 trailer 0\n'
+        '  transfer-encoding: chunked trailer 0\n'
+        '  x-repeat: first trailer 0\n'
+        '  x-repeat: third trailer 1\n'
+        'repeat second 3\n'
+        'body 5\n'
+        'status set 1\n'
+        'sent 1\n'
+        'still mine 5\n'
+        'HTTP/1.1 201 Created (application/octet-stream) [hello]\n'
+        'json ok 1 name Sumika\n'
+        'sent 1\n'
+        'HTTP/1.1 200 OK (application/json) [{"name":"Sumika"}]\n'
+        'file 0 [cannot open response file]\n'
+        'HTTP/1.1 404 Not Found (text/plain; charset=utf-8) [missing]\n'
+        'failed status 400 [malformed HTTP request framing]\n'
+        'HTTP/1.1 400 Bad Request (text/plain; charset=utf-8) [Bad Request\n'
+        ']\n'
+        'live 0 0 0 retained under 64 KiB yes\n'
+    ), 0),
 )
 # The V3.5 word surface std builds on, refused by name where it does not apply.
 NATIVE_STD_REJECTED = (
@@ -21816,6 +21890,22 @@ NATIVE_STD_REJECTED = (
     # The TCP bridges view int arguments as words, so their symbols are private.
     ("tier4_std_tcp_reserved", "extern task freak_v4_tcp_send(socket: int, data: int) -> int\ntask main() -> int { give back 0 }\n",
      "native private runtime symbol conflict: @freak_v4_tcp_send"),
+    # json_document:: and http_server:: are typed from V3.5's checker rows;
+    # a member with no row is named, and their bridges' symbols are private.
+    ("tier4_std_json_document_arguments", "task main() -> int {\n    pilot d = json_document::new()\n    json_document::release(d, d)\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|json_document_release expects 1 arguments, got 2"),
+    ("tier4_std_json_document_new_arguments", "task main() -> int {\n    pilot d = json_document::new(1)\n    give back 0\n}\n",
+     "word intrinsic argument count mismatch|json_document_new expects 0 arguments, got 1"),
+    ("tier4_std_json_document_bytes", "task main() -> int {\n    pilot d = json_document::parse_bytes(\"[]\")\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|json_document_parse_bytes wants ByteBuffer, got word"),
+    ("tier4_std_http_server_body", "task main() -> int {\n    pilot sent = http_server::send_bytes(1, 2)\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|http_server_send_bytes wants ByteBuffer, got int"),
+    ("tier4_std_http_server_unknown", "task main() -> int {\n    http_server::serve(1)\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|http_server::serve has no V4 contract"),
+    ("tier4_std_json_document_reserved", "extern task freak_v4_json_document_parse(source: int) -> int\ntask main() -> int { give back 0 }\n",
+     "native private runtime symbol conflict: @freak_v4_json_document_parse"),
+    ("tier4_std_http_server_reserved", "extern task freak_v4_http_server_send_text(request: int, body: int) -> int\ntask main() -> int { give back 0 }\n",
+     "native private runtime symbol conflict: @freak_v4_http_server_send_text"),
     ("tier4_std_shell_arguments", "task main() -> int {\n    process::set_env(\"A\")\n    give back 0\n}\n",
      "word intrinsic argument count mismatch|process_set_env expects 2 arguments, got 1"),
     ("tier4_std_shell_command_type", "task main() -> int {\n    pilot status = process::exec(7)\n    give back 0\n}\n",
@@ -21898,12 +21988,8 @@ def check_v4_native_std() -> None:
 # the text the build answers with; a module that starts to pass must leave
 # this table:
 #   runtime        V3.5's LLVM backend glue (word pointers as ints).
-#   http_server,   Meiya passes; codegen names the first V3.5 builtin call
-#   json_document  with no V4 contract yet (http_server::, json_document::).
 NATIVE_STD_MEIYA_REFUSED = {
     "runtime": ("modules", "std::runtime is V3.5 backend glue"),
-    "http_server": ("codegen", "V3.5 builtin is not native in V4 yet: http_server::open"),
-    "json_document": ("codegen", "V3.5 builtin is not native in V4 yet: json_document::new"),
 }
 # Modules another checklist row owns, so this gate does not build them.
 NATIVE_STD_MEIYA_SKIPPED = {"ui": "COCKPIT UI facade row"}
