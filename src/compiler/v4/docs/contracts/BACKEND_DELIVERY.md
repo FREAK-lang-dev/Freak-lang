@@ -545,8 +545,38 @@ every native example by LLD in process with this plan at O0, O2 and O3:
 96 same as text plus Clang, 0 failed (196 s). `tests/v4_link_plan.py`
 checks the order and the errors on fake system trees. CI: job "V4 LLVM
 bridge (ubuntu-latest)" on every PR, Linux arm64 in the merge queue and
-nightly. macOS (`ld64.lld` with the SDK), Windows (COFF) and `freak build`
-itself using the plan are next.
+nightly. macOS (`ld64.lld` with the SDK) and Windows (COFF) are next.
+
+### `freak build --v4` without Clang (CI-only build)
+
+Decided 2026-12-19: the path is built and tested in CI first and not
+shipped, so the release's size does not change until the link driver is
+trimmed (B4). Three pieces:
+
+- [`llvm_bridge/freak_lb_build_driver.c`](../../llvm_bridge/freak_lb_build_driver.c)
+  (`freak_lb_build <triple> <level> <module.ll> <program> [object...]`)
+  makes a program alone: the module's text becomes an object in process (the
+  bridge) and LLD links it in process with freak's own Linux plan, written
+  in C. `--print-link` prints the line; the gate checks it equals
+  `link_plan.py`'s word for word. compiler-rt's three pieces sit in a
+  `compiler-rt/` directory beside it, as a shipped layout would carry them
+  (`build_llvm_bridge.py --build-driver PROGRAM` builds both).
+- The V4 launcher (`tools/preview_launcher.fk`) hands the module and the
+  eight packaged runtime objects to it when `FREAK_V4_BUILD_DRIVER` names
+  it (absolute path). Only the profile those objects serve (host, `-O2`, no
+  LTO, no `--size-sections`, no `std::tls`) goes that way; any other build
+  with the variable set is refused by name, never sent to Clang.
+- Evidence: `llvm_inprocess_gate.py --build-driver` makes every example's
+  in-process program with `freak_lb_build` alone (96 same, 0 failed, 106 s
+  on Linux x86-64). `tests/v3_v4_bootstrap_ci.py --development-only
+  --build-driver PROGRAM` bootstraps the development bundle and runs
+  `freak build --v4` and `freak run --v4` through it with `FREAK_CLANG`
+  pointing at a stand-in that fails if called. CI: both in "V4 LLVM bridge
+  (ubuntu-latest)" on every PR.
+
+Left before it can ship: trimming the driver (B4), the other profiles
+(runtime objects per profile or LTO through LLD), `std::tls` units as
+objects, macOS and Windows plans.
 
 Linux x86-64, 2026-12-13:
 
