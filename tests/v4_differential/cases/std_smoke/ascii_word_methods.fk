@@ -1,0 +1,24 @@
+-- Word methods and std helpers on ASCII text (identical units on both).
+task main() -> int {
+    pilot s = "Hello, FREAK pilots"
+    say word_from_int(s.length())
+    say s.char_at(7)
+    say s.substring(7, 12)
+    say word_from_bool(s.starts_with("Hello"))
+    say word_from_bool(s.ends_with("pilots"))
+    say word_from_bool(s.contains("FREAK"))
+    say s.to_upper()
+    say s.to_lower()
+    say "  padded  ".trim() + "|"
+    say s.replace("pilots", "eishi")
+    say string_reverse("Alternative")
+    say string_repeat("ab", 4)
+    say word_from_int(string_count("mississippi", "ss"))
+    say word_from_int(std_gcd(462, 1071))
+    say word_from_int(std_abs(0 - 42))
+    say word_from_int(std_max(3, 9)) + word_from_int(std_min(3, 9))
+    pilot joined = "a" + "b" + "c"
+    say word_from_bool(joined == "abc")
+    say word_from_bool(joined != "abd")
+    give back s.length()
+}

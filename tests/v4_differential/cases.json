@@ -8,13 +8,13 @@
     {"name": "v4_extension", "phase": "frontend_bootstrap", "allow_empty": false},
     {"name": "intentional_divergence", "phase": "semantic_expansion", "allow_empty": true},
     {"name": "negative", "phase": "frontend_bootstrap", "allow_empty": false},
-    {"name": "ownership", "phase": "semantic_expansion", "allow_empty": true},
-    {"name": "closures", "phase": "semantic_expansion", "allow_empty": true},
+    {"name": "ownership", "phase": "semantic_expansion", "allow_empty": false},
+    {"name": "closures", "phase": "semantic_expansion", "allow_empty": false},
     {"name": "aggregates", "phase": "semantic_expansion", "allow_empty": false},
     {"name": "routes", "phase": "semantic_expansion", "allow_empty": false},
     {"name": "generics", "phase": "semantic_expansion", "allow_empty": false},
-    {"name": "control_flow", "phase": "native_runtime", "allow_empty": true},
-    {"name": "std_smoke", "phase": "native_runtime", "allow_empty": true}
+    {"name": "control_flow", "phase": "native_runtime", "allow_empty": false},
+    {"name": "std_smoke", "phase": "native_runtime", "allow_empty": false}
   ],
   "cases": [
     {
@@ -219,6 +219,227 @@
       "expect": {
         "v3": {"accepted": false, "diagnostic_class": "syntax"},
         "v4": {"accepted": false, "diagnostic_class": "type"}
+      }
+    },
+    {
+      "id": "ownership-move-then-reuse",
+      "fixture_category": "ownership",
+      "relationship": "equal",
+      "source": "ownership/move_then_reuse.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "closures-capture-v4-only",
+      "fixture_category": "closures",
+      "relationship": "v4_extension",
+      "source": "closures/closure_capture.fk",
+      "intentional_difference_reason": "V3 has no closure grammar and rejects the '|x: int| => ...' form. V4 accepts closures that capture by copy.",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": false, "diagnostic_class": "syntax"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "aggregates-shape-methods-nested",
+      "fixture_category": "aggregates",
+      "relationship": "equal",
+      "source": "aggregates/shape_methods_nested.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "control-flow-loops-break-continue",
+      "fixture_category": "control_flow",
+      "relationship": "equal",
+      "source": "control_flow/loops_break_continue.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "control-flow-when-word-and-int-arms",
+      "fixture_category": "control_flow",
+      "relationship": "equal",
+      "source": "control_flow/when_word_and_int_arms.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "control-flow-recursion",
+      "fixture_category": "control_flow",
+      "relationship": "equal",
+      "source": "control_flow/recursion.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "control-flow-int-division-signs",
+      "fixture_category": "control_flow",
+      "relationship": "equal",
+      "source": "control_flow/int_division_signs.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "std-smoke-ascii-word-methods",
+      "fixture_category": "std_smoke",
+      "relationship": "equal",
+      "source": "std_smoke/ascii_word_methods.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "std-smoke-interpolation",
+      "fixture_category": "std_smoke",
+      "relationship": "equal",
+      "source": "std_smoke/interpolation.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "std-smoke-lists",
+      "fixture_category": "std_smoke",
+      "relationship": "equal",
+      "source": "std_smoke/lists.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "std-smoke-word-units-non-ascii",
+      "fixture_category": "std_smoke",
+      "relationship": "equal",
+      "source": "std_smoke/word_units_non_ascii.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "std-smoke-num-printing",
+      "fixture_category": "std_smoke",
+      "relationship": "equal",
+      "source": "std_smoke/num_printing.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
+      "id": "std-smoke-index-out-of-bounds",
+      "fixture_category": "std_smoke",
+      "relationship": "equal",
+      "source": "std_smoke/index_out_of_bounds.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
       }
     }
   ]

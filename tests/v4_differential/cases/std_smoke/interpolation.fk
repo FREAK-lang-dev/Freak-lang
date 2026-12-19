@@ -1,0 +1,16 @@
+-- Interpolation of ints, bools, words and fields.
+shape Eishi {
+    name: word
+    kills: int
+}
+
+task main() -> int {
+    pilot p = Eishi { name: "Valkyrie 1", kills: 17 }
+    pilot ready = true
+    pilot n = 3
+    say "pilot={p.name} kills={p.kills}"
+    say "ready={ready} n={n} sum={n}{n}"
+    pilot msg = "squad of {n}"
+    say msg + "!"
+    give back p.kills
+}

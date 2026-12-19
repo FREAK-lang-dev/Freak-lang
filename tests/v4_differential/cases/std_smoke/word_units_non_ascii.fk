@@ -1,0 +1,11 @@
+-- Word length, char_at and substring on non-ASCII text. V3.5 counts
+-- UTF-8 bytes; V4 counts characters (bible decision 2).
+task main() -> int {
+    pilot name = "café"
+    say word_from_int(name.length())
+    say name.char_at(3)
+    say name.substring(1, 3)
+    pilot ascii = "cafe"
+    say word_from_int(ascii.length()) + ascii.char_at(3) + ascii.substring(1, 3)
+    give back 0
+}

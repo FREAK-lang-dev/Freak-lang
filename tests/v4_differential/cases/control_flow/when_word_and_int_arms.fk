@@ -1,0 +1,46 @@
+-- when over ints and words, else-if chains and boolean logic.
+task grade(score: int) -> word {
+    if score >= 90 {
+        give back "S"
+    } else if score >= 75 {
+        give back "A"
+    } else if score >= 50 {
+        give back "B"
+    }
+    give back "C"
+}
+
+task callsign_rank(name: word) -> int {
+    when name {
+        "Takeru" -> give back 1
+        "Meiya" -> give back 2
+        "Sumika" -> give back 3
+        _ -> give back 0
+    }
+}
+
+task main() -> int {
+    pilot scores = [95, 80, 51, 12, 75, 90]
+    pilot mut line = ""
+    for each s in scores {
+        line = line + grade(s)
+    }
+    say "grades=" + line
+    pilot names = ["Meiya", "Takeru", "Yuuko", "Sumika"]
+    pilot mut ranks = 0
+    for each n in names {
+        ranks = ranks * 10 + callsign_rank(n)
+    }
+    say "ranks=" + word_from_int(ranks)
+    pilot a = true
+    pilot b = false
+    say word_from_bool(a and not b)
+    say word_from_bool(a or b and false)
+    say word_from_bool(not (a and b) or b)
+    when ranks % 7 {
+        0 -> say "zero"
+        3 -> say "three"
+        _ -> say "other " + word_from_int(ranks % 7)
+    }
+    give back callsign_rank("Sumika")
+}
