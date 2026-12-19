@@ -1171,8 +1171,12 @@ unsupported, so the complete W3 release row stays open.
 
 Signed-int64 addition, subtraction and multiplication use internal alwaysinline
 LLVM overflow wrappers at every optimization level. Their failure arms call the
-original checked helpers with unchanged operands. Other integer operations and
-conversions retain checked helpers. Overflow and division by zero produce named runtime errors;
+original checked helpers with unchanged operands. Signed-int64 division and
+remainder use alwaysinline wrappers too: divisor zero and `INT64_MIN` by -1
+branch to the original helper (same operands, same message and exit status),
+every other pair is one `sdiv`/`srem`, so a constant divisor folds to a
+multiply and shift (`benchmarks/v4/runtime_vs_v3.md`). Negation, unsigned and
+tiny operations and conversions retain checked helpers. Overflow and division by zero produce named runtime errors;
 float-to-integer conversions validate range before conversion. The repository
 gate `python tests/v4_checked_numeric_codegen.py --snapshot-control` requires
 sanitizers and both ownership audits. Its reviewed `13a0991` run covers 141
