@@ -953,14 +953,18 @@ task sf_fcmp(flags: int, ty: int, a: int, c: int) -> void {
 }
 
 -- ---- LEA arithmetic (MAGNETO) ----
--- An i64 add, sub or mul whose result register differs from its first
--- operand's (or a mul by 3, 5 or 9 anywhere) is one lea, no copy:
+-- An i64 add, sub or mul (or a ptr_add) whose result register differs
+-- from its first operand's (or a mul by 3, 5 or 9 anywhere) is one lea:
 -- [a + c], [a + imm], [a - imm] or [a + a * 2^k]. lea leaves the flags
 -- alone, so not when the next instruction is an ovf reading them.
 task sf_lea_ok(i: int) -> bool {
-    if not mg_on or rg_iget(ri_i_ty, i) != ri_i64 { give back false }
+    if not mg_on { give back false }
     pilot op = rg_iget(ri_i_op, i)
-    if op != ro_add and op != ro_sub and op != ro_mul { give back false }
+    if op == ro_ptradd {
+        if rg_iget(ri_i_ty, i) != ri_ptr { give back false }
+    } else if rg_iget(ri_i_ty, i) != ri_i64 or (op != ro_add and op != ro_sub and op != ro_mul) {
+        give back false
+    }
     pilot h = sf_home(rg_iget(ri_i_res, i))
     if h < 0 { give back false }
     pilot a = rg_iget(ri_i_a0, i)
@@ -978,7 +982,7 @@ task sf_lea_ok(i: int) -> bool {
         pilot x = sf_imm_of(c)
         give back x > 0 - 2147483647 and x < 2147483647
     }
-    give back op == ro_add and not mg_remat(c) and sf_home(c) >= 0
+    give back (op == ro_add or op == ro_ptradd) and not mg_remat(c) and sf_home(c) >= 0
 }
 
 task sf_lea(i: int) -> void {
