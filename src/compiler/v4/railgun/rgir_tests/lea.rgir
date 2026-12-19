@@ -1,0 +1,81 @@
+; i64 add, sub and mul by 3, 5 or 9 whose operands stay live: under
+; MAGNETO each becomes one lea into the result's register (no copy), in
+; straight-line code and in a loop.
+; expect-stdout: 1234478 1234667 -96 1234517 3703701 -445 11110302 17282832 664734
+module "lea"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @mix(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %s = add %a, %b
+  %c100 = const.i64 100
+  %t = add %a, %c100
+  %c7 = const.i64 7
+  %u = sub %b, %c7
+  %cm50 = const.i64 -50
+  %n = add %a, %cm50
+  %c3 = const.i64 3
+  %m3 = mul %a, %c3
+  %c5 = const.i64 5
+  %m5 = mul %b, %c5
+  %c9 = const.i64 9
+  %m9 = mul %s, %c9
+  %r1 = xor %s, %t
+  %r2 = add %r1, %u
+  %r3 = add %r2, %n
+  %r4 = add %r3, %m3
+  %r5 = add %r4, %m5
+  %r6 = add %r5, %m9
+  %r7 = add %r6, %a
+  %r8 = sub %r7, %b
+  %fmt = global_addr @fmt
+  %x = call @loop()
+  call @printf(%fmt, %s, %t, %u, %n, %m3, %m5, %m9, %r8, %x)
+  ret %r8
+}
+
+fn sysv @loop() -> i64 {
+
+entry:
+  %x0 = const.i64 1
+  %i0 = const.i64 0
+  br body(%i0, %x0)
+
+body(%i: i64, %x: i64):
+  %c3 = const.i64 3
+  %x3 = mul %x, %c3
+  %c5 = const.i64 5
+  %i5 = mul %i, %c5
+  %c7 = const.i64 7
+  %i7 = add %i, %c7
+  %c11 = const.i64 11
+  %xm = sub %x, %c11
+  %c9 = const.i64 9
+  %x9 = mul %xm, %c9
+  %s1 = add %x3, %i5
+  %s2 = add %s1, %i7
+  %s3 = add %s2, %x9
+  %mask = const.i64 1048575
+  %x2 = and %s3, %mask
+  %one = const.i64 1
+  %i2 = add %i, %one
+  %n = const.i64 100000
+  %again = icmp.slt %i2, %n
+  cond_br %again, body(%i2, %x2), done(%x2)
+
+done(%r: i64):
+  ret %r
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %a = const.i64 1234567
+  %b = const.i64 -89
+  %r = call @mix(%a, %b)
+  %z = const.i32 0
+  ret %z
+}
