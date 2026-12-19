@@ -66,8 +66,8 @@ task sf_val(v: int) -> int {
 }
 
 -- Under MAGNETO only values without a general-purpose register get a
--- frame slot: those in slots, the rematerialized ones and the XMM-homed
--- floats (saved around calls). Numbers them; gives back the count.
+-- frame slot: those in slots, the rematerialized ones, the XMM-homed
+-- floats and the integers saved around cold calls. Numbers them; gives back the count.
 task sf_number_slots() -> int {
     if sf_vslot != 0 { rg_irelease(sf_vslot) }
     sf_vslot = rg_inew()
@@ -75,7 +75,7 @@ task sf_number_slots() -> int {
     pilot v = 0
     repeat until v >= ri_value_count() {
         pilot h = rg_iget(mg_home, v)
-        if h >= 0 and h < 16 and not mg_remat(v) {
+        if h >= 0 and h < 16 and not mg_remat(v) and rg_iget(mg_saved, v) == 0 {
             rg_ipush(sf_vslot, 0 - 1)
         } else {
             rg_ipush(sf_vslot, n)
@@ -768,14 +768,25 @@ task sf_call_saves(i: int, saving: bool) -> void {
     pilot k = 0
     repeat until k >= rg_iget(mg_save_n, i) {
         pilot v = rg_iget(mg_save, at + k)
-        if saving {
+        if sf_xhome(v) >= 0 {
+            if saving {
+                rg_x_mem(0, sf_rbp, sf_val(v), 8)
+                rg_x_reg(1, sf_xhome(v), 16)
+            } else {
+                rg_x_reg(0, sf_xhome(v), 16)
+                rg_x_mem(1, sf_rbp, sf_val(v), 8)
+            }
+            rg_x(mz_movq, 2)
+        } else if saving {
+            -- an integer in a caller-saved register across a cold call
             rg_x_mem(0, sf_rbp, sf_val(v), 8)
-            rg_x_reg(1, sf_xhome(v), 16)
+            rg_x_reg(1, sf_home(v), 8)
+            rg_x(mz_mov, 2)
         } else {
-            rg_x_reg(0, sf_xhome(v), 16)
+            rg_x_reg(0, sf_home(v), 8)
             rg_x_mem(1, sf_rbp, sf_val(v), 8)
+            rg_x(mz_mov, 2)
         }
-        rg_x(mz_movq, 2)
         k += 1
     }
 }
