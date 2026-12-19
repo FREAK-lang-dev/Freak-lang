@@ -1,0 +1,37 @@
+-- Lists: literals, push, indexing, length, iteration, lists of words.
+task sum(values: List<int>) -> int {
+    pilot mut total = 0
+    for each v in values {
+        total += v
+    }
+    give back total
+}
+
+task main() -> int {
+    pilot mut xs = [4, 8, 15]
+    xs.push(16)
+    xs.push(23)
+    xs.push(42)
+    say "len=" + word_from_int(xs.length())
+    say "first=" + word_from_int(xs[0]) + " last=" + word_from_int(xs[xs.length() - 1])
+    pilot mut names = ["Takeru"]
+    names.push("Sumika")
+    names.push("Meiya")
+    pilot mut roll = ""
+    for each n in names {
+        roll = roll + n.char_at(0)
+    }
+    say "roll=" + roll
+    pilot mut i = 0
+    pilot mut evens = 0
+    while i < xs.length() {
+        if xs[i] % 2 == 0 {
+            evens += 1
+        }
+        i += 1
+    }
+    say "evens=" + word_from_int(evens)
+    -- Last use of xs: the call takes it.
+    say "sum=" + word_from_int(sum(xs))
+    give back evens
+}

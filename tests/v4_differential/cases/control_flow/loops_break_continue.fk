@@ -1,0 +1,51 @@
+-- Nested loops with break and continue, training arc and repeat until.
+task first_multiple(base: int, limit: int) -> int {
+    pilot mut n = 1
+    while n < limit {
+        if n % base == 0 {
+            break
+        }
+        n += 1
+    }
+    give back n
+}
+
+task main() -> int {
+    pilot mut odd_sum = 0
+    pilot mut i = 0
+    while i < 20 {
+        i += 1
+        if i % 2 == 0 {
+            continue
+        }
+        odd_sum += i
+    }
+    say "odd_sum=" + word_from_int(odd_sum)
+    pilot mut grid = ""
+    pilot mut row = 0
+    while row < 4 {
+        pilot mut col = 0
+        while col < 4 {
+            if col > row {
+                break
+            }
+            grid = grid + word_from_int(row * col)
+            col += 1
+        }
+        grid = grid + "/"
+        row += 1
+    }
+    say "grid=" + grid
+    say "first=" + word_from_int(first_multiple(7, 100))
+    pilot mut energy = 1
+    training arc until energy >= 50 max 10 sessions {
+        energy = energy * 3
+    }
+    say "energy=" + word_from_int(energy)
+    pilot mut countdown = 10
+    repeat until countdown <= 3 {
+        countdown -= 2
+    }
+    say "countdown=" + word_from_int(countdown)
+    give back odd_sum % 50
+}

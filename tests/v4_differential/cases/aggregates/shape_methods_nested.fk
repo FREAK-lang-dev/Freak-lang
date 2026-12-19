@@ -1,0 +1,52 @@
+-- Shapes nested in shapes, methods, shapes as arguments and results.
+-- Each shape value is used once: passing one by value moves it on V4
+-- (bible 4.1); ownership/move_then_reuse.fk covers reuse after a move.
+shape Vec2 {
+    x: int
+    y: int
+}
+
+shape Squad {
+    lead: Vec2
+    wing: Vec2
+    name: word
+}
+
+impl Vec2 {
+    task dot(self, other: Vec2) -> int {
+        give back self.x * other.x + self.y * other.y
+    }
+    task manhattan(self) -> int {
+        pilot mut ax = self.x
+        pilot mut ay = self.y
+        if ax < 0 {
+            ax = 0 - ax
+        }
+        if ay < 0 {
+            ay = 0 - ay
+        }
+        give back ax + ay
+    }
+}
+
+task add(a: Vec2, b: Vec2) -> Vec2 {
+    give back Vec2 { x: a.x + b.x, y: a.y + b.y }
+}
+
+task make(x: int, y: int) -> Vec2 {
+    give back Vec2 { x: x, y: y }
+}
+
+task main() -> int {
+    pilot r = add(make(3, 0 - 4), make(0 - 2, 6))
+    say "r=" + word_from_int(r.x) + "," + word_from_int(r.y)
+    say "dot=" + word_from_int(make(3, 0 - 4).dot(make(0 - 2, 6)))
+    say "man=" + word_from_int(make(3, 0 - 4).manhattan())
+    pilot squad = Squad { lead: make(3, 0 - 4), wing: r, name: "Valkyries" }
+    say squad.name + " lead.y=" + word_from_int(squad.lead.y) + " wing.x=" + word_from_int(squad.wing.x)
+    pilot mut m = Vec2 { x: 1, y: 1 }
+    m.x = m.x + 10
+    m.y = m.y * 7
+    say "m=" + word_from_int(m.x) + "," + word_from_int(m.y)
+    give back squad.wing.manhattan()
+}

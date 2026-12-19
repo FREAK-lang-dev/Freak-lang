@@ -1,0 +1,14 @@
+-- Closures that capture by copy and are called several times.
+task main() -> int {
+    pilot base = 10
+    pilot add_base = |x: int| => x + base
+    pilot twice = |x: int| => x * 2
+    say word_from_int(add_base(5))
+    say word_from_int(twice(add_base(1)))
+    pilot mut acc = 0
+    repeat 3 times {
+        acc = add_base(acc)
+    }
+    say word_from_int(acc)
+    give back acc % 64
+}

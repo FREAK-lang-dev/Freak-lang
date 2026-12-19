@@ -1,0 +1,40 @@
+-- Mutual and deep recursion, early returns.
+task is_even(n: int) -> bool {
+    if n == 0 {
+        give back true
+    }
+    give back is_odd(n - 1)
+}
+
+task is_odd(n: int) -> bool {
+    if n == 0 {
+        give back false
+    }
+    give back is_even(n - 1)
+}
+
+task ackermann(m: int, n: int) -> int {
+    if m == 0 {
+        give back n + 1
+    }
+    if n == 0 {
+        give back ackermann(m - 1, 1)
+    }
+    give back ackermann(m - 1, ackermann(m, n - 1))
+}
+
+task fib(n: int) -> int {
+    if n < 2 {
+        give back n
+    }
+    give back fib(n - 1) + fib(n - 2)
+}
+
+task main() -> int {
+    say word_from_bool(is_even(10))
+    say word_from_bool(is_odd(7))
+    say word_from_bool(is_even(3))
+    say "ack=" + word_from_int(ackermann(2, 3))
+    say "fib=" + word_from_int(fib(20))
+    give back fib(10) % 64
+}
