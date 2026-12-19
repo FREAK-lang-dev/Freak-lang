@@ -19,12 +19,38 @@ task v4_build_llvm_std_argument(index: int) -> bool {
     give back text.starts_with("std=")
 }
 
+-- `debug=lines` asks codegen for DWARF line tables (V3.5's LB10 minimal
+-- LineTablesOnly). Named, like std=, so the positional arguments keep
+-- their meaning; a build without it emits no debug information.
+task v4_build_llvm_debug_argument(index: int) -> bool {
+    pilot text = process::arg(index)
+    give back text.starts_with("debug=")
+}
+
+task v4_build_llvm_named_argument(index: int) -> bool {
+    give back v4_build_llvm_std_argument(index) or v4_build_llvm_debug_argument(index)
+}
+
+-- The value of the last debug= argument, or "" (no debug information).
+task v4_build_llvm_debug_mode() -> word {
+    pilot mode = ""
+    pilot index = 3
+    repeat until index >= process::args_count() {
+        if v4_build_llvm_debug_argument(index) {
+            pilot text = process::arg(index)
+            mode = text.substring(6, text.length() - 6)
+        }
+        index += 1
+    }
+    give back mode
+}
+
 -- The n-th positional argument after the target, or "" when absent.
 task v4_build_llvm_positional(position: int) -> word {
     pilot index = 3
     pilot seen = 0
     repeat until index >= process::args_count() {
-        if not v4_build_llvm_std_argument(index) {
+        if not v4_build_llvm_named_argument(index) {
             if seen == position { give back process::arg(index) }
             seen += 1
         }
@@ -38,7 +64,7 @@ task v4_build_llvm_has_positional(position: int) -> bool {
     pilot index = 3
     pilot seen = 0
     repeat until index >= process::args_count() {
-        if not v4_build_llvm_std_argument(index) {
+        if not v4_build_llvm_named_argument(index) {
             if seen == position { give back true }
             seen += 1
         }
@@ -190,6 +216,12 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         v4_build_llvm_abort(1, "entry")
         give back
     }
+    if v4_build_llvm_debug_mode() != "" {
+        -- Spans are offsets into the joined input of a module build.
+        pilot debug_input = entry
+        if v4_module_build_active() { debug_input = v4_module_graph_input }
+        v4_codegen_llvm_debug_lines_enable(path, debug_input)
+    }
     pilot codegen = v4_codegen_llvm_lower_owned_mir_with_borrow(0, mir, v4_build_llvm_panic_policy(), borrowck)
     errors += v4_codegen_llvm_diag_count(codegen)
     say "v4-build-stage=codegen diagnostics=" + word_from_int(v4_codegen_llvm_diag_count(codegen))
@@ -247,6 +279,18 @@ task v4_build_llvm_run() -> void {
     }
     if v4_build_llvm_module_mode() != "" and v4_build_llvm_module_mode() != "module-check" {
         say "v4-native-contract-error=unsupported V4 module mode: " + v4_build_llvm_module_mode()
+        v4_build_llvm_abort(1, "module-mode")
+        give back
+    }
+    if v4_build_llvm_debug_mode() != "" and v4_build_llvm_debug_mode() != "lines" {
+        say "v4-native-contract-error=unsupported V4 debug mode: " + v4_build_llvm_debug_mode() + " (debug=lines is the one mode)"
+        v4_build_llvm_abort(1, "debug-mode")
+        give back
+    }
+    -- The typed module reader (B1) reads no metadata yet: a line-table
+    -- build is refused by name instead of failing its round trip.
+    if v4_build_llvm_debug_mode() != "" and v4_build_llvm_module_mode() == "module-check" {
+        say "v4-native-contract-error=module-check does not read debug metadata yet; build without debug=lines"
         v4_build_llvm_abort(1, "module-mode")
         give back
     }
