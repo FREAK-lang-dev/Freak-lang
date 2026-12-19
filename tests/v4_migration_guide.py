@@ -56,7 +56,9 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import dataclasses
+import io
 import json
 import os
 from pathlib import Path
@@ -354,7 +356,9 @@ def main(argv: list[str] | None = None) -> int:
     v35 = V35(args.v35.resolve()) if args.v35 else None
 
     results: dict[str, list[str]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+    # build_v4 prints each module's diagnostic summary; keep it unless asked.
+    quiet = contextlib.nullcontext() if args.verbose else contextlib.redirect_stdout(io.StringIO())
+    with quiet, concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         futures = {pool.submit(run_case, case, v4, v35, WORK_ROOT): case for case in cases}
         for future in concurrent.futures.as_completed(futures):
             case = futures[future]
