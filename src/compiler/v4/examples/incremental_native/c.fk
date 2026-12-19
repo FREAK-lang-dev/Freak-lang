@@ -1,0 +1,6 @@
+-- Module c: unrelated to a and b; only the entry imports it.
+use std::math::{std_gcd}
+
+launch task c_gcd(x: int, y: int) -> int {
+    give back std_gcd(x, y) + 0
+}

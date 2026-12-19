@@ -1,0 +1,8 @@
+-- Module a: imports b, so a change to b compiles a's object again.
+use b::{Squad, b_strength, b_pick, b_squad}
+
+launch task a_report(name: word) -> word {
+    pilot squad: Squad = b_squad(name)
+    pilot power = b_pick(b_strength(squad.size))
+    give back squad.name + " power " + power.to_word()
+}
