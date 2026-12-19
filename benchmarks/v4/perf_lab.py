@@ -122,7 +122,8 @@ def parity_cases() -> list[Case]:
                                         json.loads(run_parity.MANIFEST.read_text(encoding="utf-8")))
     cases = []
     for program in programs:
-        if program.v35_rejected:
+        # The bench corpus is runtime benchmarks, timed by runtime_vs_v3.py.
+        if program.v35_rejected or program.corpus not in ("suite", "golden"):
             continue
         text = program.path.read_text(encoding="utf-8")
         cases.append(Case("parity", program.ident, program.path, True, text.count("\n")))

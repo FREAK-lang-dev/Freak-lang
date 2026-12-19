@@ -10,6 +10,11 @@ src/compiler/v4/docs/release/RELEASE_CHECKLIST.md):
   ``-- EXPECT:`` header lines.
 * ``golden``: the V3 legacy golden corpus, ``tests/v3_legacy/golden``
   (``cases.json`` and each case's ``.stdout``).
+* ``bench``: the runtime benchmark programs of
+  ``benchmarks/v4/runtime_vs_v3/`` (``runtime_vs_v3.py`` times them). Each
+  ``NAME.fk`` compares with its ``NAME.expected``, recorded from V3.5 (its C
+  and LLVM routes print the same). This keeps every benchmark building and
+  printing V3.5's output on V4 without any timing threshold.
 
 V3.5 is the behaviour reference. Where V3.5 differs from a recorded
 expectation, ``parity.json`` says so explicitly: ``v35_oracle`` replaces a
@@ -57,13 +62,14 @@ V4_ROOT = ROOT / "src" / "compiler" / "v4"
 RUNTIME_ROOT = ROOT / "freakc" / "runtime"
 SUITE_ROOT = ROOT / "tests" / "suite"
 GOLDEN_ROOT = ROOT / "tests" / "v3_legacy" / "golden"
+BENCH_ROOT = ROOT / "benchmarks" / "v4" / "runtime_vs_v3"
 CHECKLIST = V4_ROOT / "docs" / "release" / "RELEASE_CHECKLIST.md"
 MANIFEST = HERE / "parity.json"
 WORK_ROOT = ROOT / "build" / "v4_parity"
 
 SCHEMA = "freak.v4.parity.v1"
 GOLDEN_SCHEMA = "freak.v3.legacy-golden.v2"
-CORPORA = ("suite", "golden")
+CORPORA = ("suite", "golden", "bench")
 # Owner lanes of the "replaces V3" push; "no-row" marks a gap no checklist
 # row covers yet. Closed so a typo cannot hide a failure from its lane.
 LANES = ("surface", "modules", "std", "toolchain", "t3", "architecture", "no-row")
@@ -141,6 +147,12 @@ def discover_corpora() -> list[Program]:
             raise ManifestError(f"golden case {case.get('name')!r} names a missing file")
         programs.append(Program(f"golden/{path.stem}", "golden", path,
                                 expected_lines(stdout.read_text(encoding="utf-8")), "golden .stdout"))
+    for path in sorted(BENCH_ROOT.glob("*.fk")):
+        expected = path.with_suffix(".expected")
+        if not expected.is_file():
+            raise ManifestError(f"{path}: benchmark program has no .expected file")
+        programs.append(Program(f"bench/{path.stem}", "bench", path,
+                                expected_lines(expected.read_text(encoding="utf-8")), "V3.5 .expected"))
     return programs
 
 
