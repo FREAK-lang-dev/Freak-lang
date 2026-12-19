@@ -2543,7 +2543,7 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
             v4_codegen_llvm_numeric_runtime_used = true
             pilot operand = v4_codegen_llvm_numeric_helper_type(numeric_kind, false)
             pilot helper_suffix = suffix
-            if numeric_kind == "int" and (suffix == "add" or suffix == "sub" or suffix == "mul") { helper_suffix = suffix + "_inline" }
+            if numeric_kind == "int" and (suffix == "add" or suffix == "sub" or suffix == "mul" or suffix == "div" or suffix == "mod") { helper_suffix = suffix + "_inline" }
             give back target + " = call " + v4_codegen_llvm_numeric_helper_type(numeric_kind, true) + " @freak_v4_" + numeric_kind + "_" + helper_suffix + "(" + operand + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 0) + ", " + operand + " " + v4_codegen_llvm_binary_arg_value(mir_id, body_id, rvalue_id, 1) + ")"
         }
         pilot op = v4_codegen_llvm_typed_binary_opcode(v4_mir_rvalue_op(mir_id, body_id, rvalue_id), source_ty)
@@ -10707,6 +10707,32 @@ task v4_codegen_llvm_int_inline_runtime_lines() -> word {
         out = out + "  br i1 %overflow, label %failure, label %success\nfailure:\n"
         out = out + "  %unused = call i64 @freak_v4_int_" + suffix + "(i64 %lhs, i64 %rhs)\n  unreachable\nsuccess:\n"
         out = out + "  %result = extractvalue " + pair_ty + " %checked, 0\n  ret i64 %result\n}\n"
+        operation += 1
+    }
+    give back out + v4_codegen_llvm_int_inline_division_lines()
+}
+
+-- Division and remainder the same way: LLVM sees sdiv/srem (a constant
+-- divisor becomes a multiply and shift) and the two operand checks fold
+-- away for a constant divisor. Divisor zero, and INT64_MIN by -1 (C's
+-- remainder shares division's precondition), fail in the legacy helper
+-- with the same operands, so its message and exit(1) stay the contract.
+task v4_codegen_llvm_int_inline_division_lines() -> word {
+    pilot out = ""
+    pilot operation = 0
+    repeat until operation >= 2 {
+        pilot suffix = "div"
+        pilot opcode = "sdiv"
+        if operation == 1 {
+            suffix = "mod"
+            opcode = "srem"
+        }
+        out = out + "define internal i64 @freak_v4_int_" + suffix + "_inline(i64 %lhs, i64 %rhs) alwaysinline {\nentry:\n"
+        out = out + "  %zero = icmp eq i64 %rhs, 0\n  br i1 %zero, label %failure, label %nonzero\nnonzero:\n"
+        out = out + "  %minus_one = icmp eq i64 %rhs, -1\n  br i1 %minus_one, label %negated, label %success\nnegated:\n"
+        out = out + "  %least = icmp eq i64 %lhs, -9223372036854775808\n  br i1 %least, label %failure, label %success\nfailure:\n"
+        out = out + "  %unused = call i64 @freak_v4_int_" + suffix + "(i64 %lhs, i64 %rhs)\n  unreachable\nsuccess:\n"
+        out = out + "  %result = " + opcode + " i64 %lhs, %rhs\n  ret i64 %result\n}\n"
         operation += 1
     }
     give back out

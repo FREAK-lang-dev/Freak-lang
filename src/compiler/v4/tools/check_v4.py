@@ -11598,13 +11598,13 @@ EXECUTABLE_SMOKES = [
      'memory_limit_mb': 64,
      'expect_mode': 'line',
      'expect_unique': True,
-     'expect': ['int-inline-shape wrappers=3 intrinsics=3 overflow-branches=true legacy-failure-operands=true',
-                'int-inline-contract uint=true tiny=true neg-div-mod=true conversions=true float=true',
+     'expect': ['int-inline-shape wrappers=5 intrinsics=3 overflow-branches=true legacy-failure-operands=true',
+                'int-inline-contract uint=true tiny=true neg=true conversions=true float=true',
                 'int-inline-seal snapshot=true restored=true old-exact=true fresh-exact=true repeated=true'],
      'runtime_cases': [{'argv': ['0'],
-                        'expect': ['int-inline-shape wrappers=3 intrinsics=3 overflow-branches=true '
+                        'expect': ['int-inline-shape wrappers=5 intrinsics=3 overflow-branches=true '
                                    'legacy-failure-operands=true',
-                                   'int-inline-contract uint=true tiny=true neg-div-mod=true conversions=true '
+                                   'int-inline-contract uint=true tiny=true neg=true conversions=true '
                                    'float=true',
                                    'int-inline-seal snapshot=true restored=true old-exact=true fresh-exact=true '
                                    'repeated=true']},
