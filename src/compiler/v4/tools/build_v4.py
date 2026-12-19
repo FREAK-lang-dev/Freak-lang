@@ -391,8 +391,13 @@ def annotate_output(text: str) -> str:
     return annotate_diagnostics(text)
 
 
+# The compiler's named argument for DWARF line tables (build_llvm.fk); a
+# build without it emits no debug metadata and its module is unchanged.
+DEBUG_LINES_ARGUMENT = "debug=lines"
+
+
 def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind",
-                root_mode: str = "strict") -> str:
+                root_mode: str = "strict", debug_lines: bool = False) -> str:
     if panic not in ("unwind", "abort"):
         raise RuntimeError(f"unsupported V4 panic policy: {panic}")
     if root_mode not in ("strict", "bootstrap", "script"):
@@ -407,6 +412,8 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
     if root_mode != "strict":
         command.append(root_mode)
     command.append("std=" + str(std_root()))
+    if debug_lines:
+        command.append(DEBUG_LINES_ARGUMENT)
     result = checks.run_with_heartbeat(
         command,
         label=f"V4 compile: {source.name}", timeout_seconds=900,
@@ -499,6 +506,9 @@ def main() -> int:
                         help="build this file as a script: its root statements and root pilots "
                              "are the program, run in order (V3 script entries, bible 1.1); "
                              "imported modules keep strict root scope")
+    parser.add_argument("-g", "--debug-lines", action="store_true",
+                        help="emit DWARF line tables (V3.5's LB10: a DISubprogram per task and a "
+                             "file:line:column on every instruction, imported modules included)")
     parser.add_argument("--with-crates", action="store_true",
                         help="prepend the V4 crates in CRATE_ORDER (crate-sources.manifest) "
                              "to the sources; implies --bootstrap-root")
@@ -511,6 +521,10 @@ def main() -> int:
         STD_ROOT_OVERRIDE = args.std_root.resolve()
     if args.script_root and (args.bootstrap_root or args.with_crates):
         parser.error("--script-root cannot be combined with --bootstrap-root or --with-crates")
+    if args.debug_lines and (len(args.source) > 1 or args.with_crates):
+        # Line tables name the files of one entry's module graph; a flattened
+        # input is a temporary file with no source to point back at.
+        parser.error("-g needs one entry source: flattened sources (several paths, --with-crates) have no file for line tables")
     if args.compiler is not None:
         os.environ[COMPILER_ENV] = str(args.compiler)
     clang = shutil.which("clang")
@@ -577,7 +591,9 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
             require_distinct_output(prebuilt, args.output)
         compiler = bootstrap(clang, args.compiler_opt)
         root_mode = "bootstrap" if args.bootstrap_root else ("script" if args.script_root else "strict")
-        if root_mode != "strict":
+        if args.debug_lines:
+            module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode, debug_lines=True)
+        elif root_mode != "strict":
             module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode)
         elif args.panic == "unwind":
             module = emit_module(compiler, args.source, target)
@@ -610,12 +626,17 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
                     # One self-contained module: V4 core runtime plus FREAK's
                     # own WASI platform layer, no wasi-libc (wasm_target.py).
                     wasm_target_module().link(clang, llvm_path, args.output,
-                                              checks.RUNTIME_BUILD_ROOT / "wasm_runtime")
+                                              checks.RUNTIME_BUILD_ROOT / "wasm_runtime",
+                                              keep_debug=args.debug_lines)
                     result = None
                 else:
+                    # -g also reaches Clang: the runtime gets its own line
+                    # tables, and on Darwin the driver keeps the module's
+                    # (dsymutil) instead of dropping them with the object.
                     result = checks.run_with_heartbeat(
                         cached_native_link_command(
                             clang, llvm_path, args.output,
+                            extra_cflags=("-g",) if args.debug_lines else (),
                             extra_sources=tuple(str(path) for path in args.link_input),
                         ),
                         label="V4 native link", timeout_seconds=120, memory_limit_mb=1024,
