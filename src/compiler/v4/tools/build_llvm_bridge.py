@@ -772,6 +772,9 @@ def main() -> int:
     parser.add_argument("--v4", action="store_true",
                         help="also build the V4-native probe with V4 (and run it with --check)")
     parser.add_argument("--v4-output", type=Path, default=checks.ROOT / "build" / "llvm_bridge_v4_probe")
+    parser.add_argument("--build-driver", type=Path, default=None, metavar="PROGRAM",
+                        help="build freak_lb_build (compile and link a V4 program with no Clang) at PROGRAM, with "
+                             "compiler-rt/ beside it, then stop (Linux glibc)")
     args = parser.parse_args()
     if args.trim_version:
         print(TRIM_VERSION)
@@ -783,6 +786,11 @@ def main() -> int:
         root = resolve_root(args.llvm_root)
         if args.fetch_only:
             print(f"llvm {root}")
+            return 0
+        if args.build_driver is not None:
+            program = build_build_driver(clang, root, args.build_driver.resolve())
+            install_compiler_rt(root, program)
+            print(f"built {program}")
             return 0
         build(clang, root, args.output, args.opt)
         if args.check:
