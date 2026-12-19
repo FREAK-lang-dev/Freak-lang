@@ -478,9 +478,14 @@ def annotate_output(text: str) -> str:
     return annotate_diagnostics(text)
 
 
+# The compiler's named argument for DWARF line tables (build_llvm.fk); a
+# build without it emits no debug metadata and its module is unchanged.
+DEBUG_LINES_ARGUMENT = "debug=lines"
+
+
 def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind",
-                root_mode: str = "strict") -> str:
-    return emit_module_output(compiler, source, target, panic, root_mode)[0]
+                root_mode: str = "strict", debug_lines: bool = False) -> str:
+    return emit_module_output(compiler, source, target, panic, root_mode, debug_lines=debug_lines)[0]
 
 
 # Lines `units=on` adds for incremental builds; they are build-tool input,
@@ -489,7 +494,8 @@ UNIT_LINE = re.compile(r"^v4-unit-(?:edge|body) .*(?:\r?\n|$)", re.MULTILINE)
 
 
 def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "unwind",
-                       root_mode: str = "strict", units: bool = False) -> tuple[str, str]:
+                       root_mode: str = "strict", units: bool = False,
+                       debug_lines: bool = False) -> tuple[str, str]:
     """The emitted LLVM module and the compiler's output before it."""
     if panic not in ("unwind", "abort"):
         raise RuntimeError(f"unsupported V4 panic policy: {panic}")
@@ -507,6 +513,8 @@ def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "
     command.append("std=" + str(std_root()))
     if units:
         command.append("units=on")
+    if debug_lines:
+        command.append(DEBUG_LINES_ARGUMENT)
     result = checks.run_with_heartbeat(
         command,
         label=f"V4 compile: {source.name}", timeout_seconds=900,
@@ -609,6 +617,9 @@ def main() -> int:
                              "the joined program)")
     parser.add_argument("--incremental-cache", type=Path, default=None,
                         help="directory of the --incremental object cache (default: build/v4_smoke/v4_incremental)")
+    parser.add_argument("-g", "--debug-lines", action="store_true",
+                        help="emit DWARF line tables (V3.5's LB10: a DISubprogram per task and a "
+                             "file:line:column on every instruction, imported modules included)")
     parser.add_argument("--with-crates", action="store_true",
                         help="prepend the V4 crates in CRATE_ORDER (crate-sources.manifest) "
                              "to the sources; implies --bootstrap-root")
@@ -623,6 +634,14 @@ def main() -> int:
         parser.error("--script-root cannot be combined with --bootstrap-root or --with-crates")
     if args.incremental and args.emit_llvm:
         parser.error("--incremental links native objects; it cannot be combined with --emit-llvm")
+    if args.debug_lines and (len(args.source) > 1 or args.with_crates):
+        # Line tables name the files of one entry's module graph; a flattened
+        # input is a temporary file with no source to point back at.
+        parser.error("-g needs one entry source: flattened sources (several paths, --with-crates) have no file for line tables")
+    if args.incremental and args.debug_lines:
+        # Cached module objects carry no record of debug metadata; keep the
+        # two apart until the cache key names it.
+        parser.error("-g cannot be combined with --incremental")
     if args.compiler is not None:
         os.environ[COMPILER_ENV] = str(args.compiler)
     clang = shutil.which("clang")
@@ -694,6 +713,8 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
         if incremental:
             module, compiler_output = emit_module_output(compiler, args.source, target, args.panic,
                                                          root_mode=root_mode, units=flattened is None)
+        elif args.debug_lines:
+            module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode, debug_lines=True)
         elif root_mode != "strict":
             module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode)
         elif args.panic == "unwind":
@@ -733,12 +754,17 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
                     # One self-contained module: V4 core runtime plus FREAK's
                     # own WASI platform layer, no wasi-libc (wasm_target.py).
                     wasm_target_module().link(clang, llvm_path, args.output,
-                                              checks.RUNTIME_BUILD_ROOT / "wasm_runtime")
+                                              checks.RUNTIME_BUILD_ROOT / "wasm_runtime",
+                                              keep_debug=args.debug_lines)
                     result = None
                 else:
+                    # -g also reaches Clang: the runtime gets its own line
+                    # tables, and on Darwin the driver keeps the module's
+                    # (dsymutil) instead of dropping them with the object.
                     result = checks.run_with_heartbeat(
                         cached_native_link_command(
                             clang, llvm_path, args.output,
+                            extra_cflags=("-g",) if args.debug_lines else (),
                             extra_sources=tuple(str(path) for path in args.link_input),
                         ),
                         label="V4 native link", timeout_seconds=120, memory_limit_mb=1024,
