@@ -238,8 +238,9 @@ int main(int argc, char **argv) {
     line[n++] = crti;
     line[n++] = crtbegin;
     for (int i = 0; i < dir_count; i++) {
-        search[i] = join("-L", dirs[i]);
+        search[i] = malloc(strlen(dirs[i]) + 3);
         if (!search[i]) return fail("memory", "out of memory");
+        sprintf(search[i], "-L%s", dirs[i]);
         line[n++] = search[i];
     }
     line[n++] = module_object;
