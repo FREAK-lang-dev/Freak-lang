@@ -29,7 +29,7 @@ def programs_with(document: dict) -> dict[str, run_parity.Program]:
 
 
 class CorpusTests(unittest.TestCase):
-    def test_both_corpora_are_discovered_with_expectations(self):
+    def test_every_corpus_is_discovered_with_expectations(self):
         programs = run_parity.discover_corpora()
         corpora = {p.corpus for p in programs}
         self.assertEqual(corpora, set(run_parity.CORPORA))
@@ -39,6 +39,9 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(sum(p.corpus == "golden" for p in programs), len(golden["cases"]))
         suite = [*run_parity.SUITE_ROOT.glob("[0-9]*.fk"), *run_parity.SUITE_ROOT.glob("test_*.fk")]
         self.assertEqual(sum(p.corpus == "suite" for p in programs), len(suite))
+        bench = list(run_parity.BENCH_ROOT.glob("*.fk"))
+        self.assertTrue(bench)
+        self.assertEqual(sum(p.corpus == "bench" for p in programs), len(bench))
 
     def test_checked_in_manifest_loads_and_names_live_rows(self):
         loaded = programs_with(manifest())
