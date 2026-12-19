@@ -197,19 +197,19 @@ task main() {
 **`std::string` follows the same rule.** Its lengths, pad widths and offsets
 count each compiler's word units, so they differ for non-ASCII text:
 
-<!-- check: {"name": "string-pad", "v4": {"stdout": ["[0\u00e9]", "4"]}, "v35": {"stdout": ["[\u00e9]", "5"]}} -->
+<!-- check: {"name": "string-pad", "v4": {"stdout": ["[0\u00e9]", "4"]}, "v35": {"stdout": ["[\u00e9]", "4"]}} -->
 ```fk
 use std::string::{string_pad_left, string_char_count}
 
 task main() {
     say "[" + string_pad_left("é", 2, "0") + "]"
-    say "café".length()
+    say string_char_count("café")
 }
 ```
 
 V4 pads `é` to two characters (`[0é]`); V3.5 sees two bytes already and
 prints `[é]`. `string_reverse` and `string_char_count` read bytes on both and
-give the same results.
+give the same results: both count 4 characters in `café`.
 
 ## 4. `num` prints with six significant digits
 
@@ -361,9 +361,10 @@ task main() {
 V4 prints `3.5`, `3`, `3`, `3`. `say` displays `word`, `int`, `num` and
 `bool` only, so convert a `uint` or `tiny` with `.to_int()` before printing it.
 
-**A word's `.to_int()` gives back a `maybe<int>` on V4**, which is `none`
-when the text is not a number. V3.5 gives back the `int` itself, `0` for
-text that is not a number:
+**A word's `.to_int()` gives back a `maybe<int>` on V4**, which is `nobody`
+unless the whole text is a number. V3.5 gives back the `int` itself: the
+number at the start of the text, or `0` (`"12x"` gives `12`, `"abc"` gives
+`0`; on V4 both are `nobody`).
 
 <!-- check: {"name": "word-to-int-before", "v4": {"refuses": ["n expects int but got maybe<int>"]}, "v35": {"stdout": ["43"]}} -->
 ```fk
@@ -374,13 +375,15 @@ task main() {
 ```
 
 V4 refuses it: `local declaration type mismatch` (`n expects int but got
-maybe<int>`). After (both print `43`):
+maybe<int>`). After (V4 prints `43`, `-1`, `-1`):
 
-<!-- check: {"name": "word-to-int-after", "v4": {"stdout": ["43"]}, "v35": {"refuses": ["unexpected 'or else'"]}} -->
+<!-- check: {"name": "word-to-int-after", "v4": {"stdout": ["43", "-1", "-1"]}, "v35": {"refuses": ["unexpected 'or else'"]}} -->
 ```fk
 task main() {
     pilot n = "42".to_int() or else 0
     say n + 1
+    say "12x".to_int() or else -1
+    say "abc".to_int() or else -1
 }
 ```
 
@@ -405,8 +408,8 @@ that uses such a name does not build on V3.5.
 
 Lowercase keywords are the other way round. V4's lexer reserves `alias`,
 `arc`, `back`, `bringing`, `dyn`, `give`, `me`, `training`, `trust` and
-`variant`, which V3.5 accepts as names (they are only keywords next to
-another word there, as in `give back` or `trust me`). V4 refuses such a
+`variant`, which V3.5 accepts as names (`back`, `me` and `arc` are keywords
+there only after `give`, `trust` and `training`). V4 refuses such a
 binding by name only for `bringing`; for the others it accepts the
 declaration and `say name` alone, and then:
 
@@ -859,9 +862,10 @@ V4 yet: http_server::open`), and `std::ui`.
 
 ## 16. Borrows are written `lend`, at both ends
 
-V3.5 has no borrows: `lend` is a reserved word it refuses everywhere. V4
-follows bible 4.2: a parameter declared `lend p: T` borrows its argument, and
-**the call writes `lend` too**:
+V3.5 has no borrows: `lend` is a reserved word it refuses everywhere. On V4
+a parameter declared `lend p: T` borrows its argument (bible 4.2), and **the
+call writes `lend` too**. (Bible 4.2's own example, `print_name(takeru)`,
+leaves it out; V4 refuses that form.)
 
 <!-- check: {"name": "lend-call", "v4": {"refuses": ["borrowed call argument needs lend", "total.scores expects lend; pass lend scores or lend mut scores explicitly"]}, "v35": {"refuses": ["'lend' is a FREAK keyword (it marks ownership)"]}} -->
 ```fk
@@ -939,8 +943,8 @@ task main() {
 }
 ```
 
-Until they land, write the loop yourself (for example over `char_at` and
-`index_of`-free scans), or keep the program on V3.5.
+Until they land, write the scan yourself over `char_at` or `byte_at`, or keep
+the program on V3.5.
 
 ## What did not change
 
@@ -995,7 +999,16 @@ task main() {
 ```
 
 - **`main` takes no parameters.** Both refuse `task main(args: List<word>)`
-  and point to `process::args_count()` / `process::arg(i)`.
+  (`main must not declare parameters`); V4 points to `process::args_count()`
+  / `process::arg(i)`.
+
+<!-- check: {"name": "same-main-params", "v4": {"refuses": ["main must not declare parameters", "process::args_count() and process::arg(i)"]}, "v35": {"refuses": ["main must not declare parameters"]}} -->
+```fk
+task main(args: List<word>) {
+    say 1
+}
+```
+
 - **Counted loops**: `for each i in a..b` (with `..=` and `step`), `repeat N
   times with i` and C-style `for (pilot i = 0; i < n; i += 1)` behave the same:
 
