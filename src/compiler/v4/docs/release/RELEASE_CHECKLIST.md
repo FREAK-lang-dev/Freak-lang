@@ -507,7 +507,7 @@ Meiya, remaining:
 - [ ] **M** Receiver and lend ABI ownership rules
 - [ ] **L** Generic ownership after monomorphization
 - [ ] **M** Panic-path ownership facts (once unwinding exists)
-- [ ] **S** Guard: codegen performs no borrow, move or liveness analysis
+- [x] **S** Guard: codegen performs no borrow, move or liveness analysis. Which locals own storage, which moves and takes clear a flag, which drops run where, and which values a reader owns all come from Runtime MIR (`v4_mir_runtime_*`); codegen's own type-based ownership test (`v4_codegen_llvm_word_local_is_owned`) is gone, and the closure capture refusal reads `v4_mir_runtime_local_owned` once the plan is sealed. `check_v4.py` forbids `v4_borrowck_` calls, `v4_mir_drop_` plan reads and `_local_is_owned(` / `_rvalue_is_owned` helpers in `freak_codegen_llvm` (adverse controls in `tests/v4_review_guards/test_architecture_lane_guards.py`). Codegen keeps only the release glue for each type and admission refusals by name (IR byte-identical on the 104 single-file V4 examples, 223 safety cases and `tests/suite/test_shapes.fk`)
 
 ### A5: `freak_ty_build` (split plan phase B, deferred)
 
