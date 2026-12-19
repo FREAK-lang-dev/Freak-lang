@@ -1342,6 +1342,7 @@ task fu_write(inp: ByteBuffer, path: word) -> bool {
     pilot head = ByteBuffer::new()
     fu_start(head)
     fu_copy(head, body, 0, head.length())
+    if head.status() != 0 and not rg_failed { rg_fail("FUSE: writing _start failed; nothing was written") }
     head.release()
     fu_emit_kind(inp, body, 1)
     fu_pad_to(body, fu_dyn_off)
