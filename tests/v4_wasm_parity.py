@@ -61,6 +61,11 @@ WASM_FENCED = {
     "std_command_native": "undefined symbol: freak_v4_process_command_",
     "std_fs_checked_native": "undefined symbol: freak_v4_fs_",
     "std_tcp_native": "undefined symbol: freak_v4_tcp_",
+    # V3.5's json_document:: table and http_server:: event loop live in
+    # freak_runtime.c too; the server example's ByteBuffer and TCP client
+    # calls fail first (wasm-ld stops listing before the server's).
+    "std_json_document_native": "undefined symbol: freak_v4_json_document_",
+    "std_http_server_native": "undefined symbol: freak_v4_byte_buffer_",
     # V3.5's word_builder:: table lives in freak_runtime.c, which the wasm32
     # runtime does not link.
     "std_algorithm_native": "undefined symbol: freak_v4_word_builder_",
