@@ -101,7 +101,10 @@ salsa-style database. What exists is the executable skeleton of it:
 - **One-shot builds bypass the cache** and call the stages directly (see
   [COMPILER-PIPELINE.md](COMPILER-PIPELINE.md)); only editor and tool
   requests use it. There is no on-disk cache between processes except
-  explicit snapshots, and no parallel (XM3) query execution.
+  explicit snapshots and the per-module native objects of
+  `build_v4.py --incremental` (below the compiler, see "Per-module
+  incremental objects" in COMPILER-PIPELINE.md), and no parallel (XM3)
+  query execution.
 
 These are the next steps for this subsystem, in roughly that order. The
 boundary they must keep: storage and queries in the owning crate, wire
