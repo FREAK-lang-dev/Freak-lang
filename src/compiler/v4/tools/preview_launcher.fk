@@ -34,6 +34,10 @@ pilot mut preview_opt = "0"
 -- section garbage collection (--size-sections, native Linux only).
 pilot mut preview_lto = "off"
 pilot mut preview_size_sections = false
+-- -g: DWARF line tables (the engine's debug=lines, V3.5's LB10) in the
+-- module, and Clang -g on the link. Off, the engine call and the link are
+-- exactly what they were.
+pilot mut preview_debug_lines = false
 pilot mut preview_root_mode = ""
 -- Diagnostic rendering reads the user's source once, only to quote it.
 pilot mut preview_source_text = ""
@@ -206,6 +210,7 @@ task preview_module(source: word) -> word {
     if preview_root_mode != "" { process::command_arg(command, preview_root_mode) }
     pilot std_root = preview_std_root()
     if std_root != "" { process::command_arg(command, "std=" + std_root) }
+    if preview_debug_lines { process::command_arg(command, "debug=lines") }
     pilot output = preview_capture(command, "V4 frontend/codegen", 120000, 33554432)
     if preview_error != "" { give back "" }
     pilot module = preview_protocol_module(output)
@@ -578,6 +583,7 @@ task preview_compile(stage_root: word, tls: bool) -> bool {
     if executable == "" { give back false }
     pilot command = process::command_new(executable)
     process::command_arg(command, "-O" + preview_opt)
+    if preview_debug_lines { process::command_arg(command, "-g") }
     process::command_arg(command, "--target=" + preview_selected_target)
     -- As V3 (cli_build_lto_args): thin is -flto=thin, full is -flto, linked
     -- by Apple's ld on Darwin and by LLD everywhere else.
@@ -676,7 +682,7 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
 -- Trailing options after the fixed positions. Each may appear once.
 -- --opt=N is the Clang level for build; --target=TRIPLE selects the module
 -- and link target (cross links need a sysroot for it); --bootstrap-root admits V3-style
--- root pilots and root statements for this one file.
+-- root pilots and root statements for this one file; -g adds line tables.
 task preview_options(command: word, first: int) -> bool {
     pilot argc = process::args_count()
     pilot mut index = first
@@ -692,6 +698,8 @@ task preview_options(command: word, first: int) -> bool {
             preview_lto = option.substring(6, option.length() - 6)
         } else if option == "--size-sections" and command == "build" and not preview_size_sections {
             preview_size_sections = true
+        } else if option == "-g" and (command == "build" or command == "emit") and not preview_debug_lines {
+            preview_debug_lines = true
         } else if option.starts_with("--target=") and not target_seen {
             preview_selected_target = option.substring(9, option.length() - 9)
             if preview_selected_target == "" { give back false }
@@ -717,8 +725,8 @@ task preview_main() -> void {
         say "FREAK V4 native preview (task main, panic abort)"
         say "  freak-v4 --version"
         say "  freak-v4 check SOURCE.fk [--target=TRIPLE] [--bootstrap-root]"
-        say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [--target=TRIPLE] [--bootstrap-root]"
-        say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--lto=thin|full] [--size-sections] [--target=TRIPLE] [--bootstrap-root]"
+        say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [-g] [--target=TRIPLE] [--bootstrap-root]"
+        say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--lto=thin|full] [--size-sections] [-g] [--target=TRIPLE] [--bootstrap-root]"
         give back
     }
     pilot command = process::arg(1)
@@ -737,6 +745,12 @@ task preview_main() -> void {
     -- commit, which predates root modes and would ignore the extra argument.
     if preview_root_mode != "" and preview_locked_source == "byte-verified" {
         say "FREAK V4 preview: --bootstrap-root needs an unlocked-development V4 bundle; the byte-verified engine predates root modes"
+        process::exit(1)
+    }
+    -- The same for line tables: that engine would read debug=lines as a
+    -- positional root mode.
+    if preview_debug_lines and preview_locked_source == "byte-verified" {
+        say "FREAK V4 preview: -g needs an unlocked-development V4 bundle; the byte-verified engine predates line tables"
         process::exit(1)
     }
     if preview_admit() {
