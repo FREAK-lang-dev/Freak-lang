@@ -571,6 +571,41 @@ def build_link_driver(clang: str, root: Path, output: Path) -> Path:
     wasm-ld> args...`): the C++ shim over lld::lldMain, the host's LLD
     drivers and every static LLVM library they reach (LLD's LTO path pulls in
     most of LLVM). Rebuilt like the text driver."""
+    return _build_lld_program(clang, root, output, LINK_DRIVER, with_bridge=False, label="LLD link driver")
+
+
+BUILD_DRIVER = BRIDGE / "freak_lb_build_driver.c"
+
+
+def build_build_driver(clang: str, root: Path, output: Path) -> Path:
+    """`freak_lb_build <triple> <level> <module.ll> <program> [object...]`:
+    the module made an object in process (the bridge) and the program linked
+    by LLD in process with freak's own link plan, so no Clang takes part
+    (B3, CI-only build of freak build --v4). Next to the program, put a
+    compiler-rt/ directory with compiler-rt's crtbegin, crtend and builtins
+    (install_compiler_rt), or set FREAK_LB_COMPILER_RT. Linux glibc only."""
+    return _build_lld_program(clang, root, output, BUILD_DRIVER, with_bridge=True, label="LLVM build driver")
+
+
+def install_compiler_rt(root: Path, program: Path) -> Path:
+    """Copy the host's compiler-rt crtbegin, crtend and builtins from the
+    pinned LLVM to compiler-rt/ next to `program` (where freak_lb_build looks
+    for them, as a shipped layout would carry them)."""
+    import link_plan  # sibling tool; imported here so this module loads without it
+    source = link_plan.compiler_rt_dir(root, link_plan.host_elf_target())
+    destination = program.parent / "compiler-rt"
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in (link_plan.CRT_BEGIN, link_plan.CRT_END, link_plan.BUILTINS):
+        shutil.copy2(source / name, destination / name)
+    return destination
+
+
+def _build_lld_program(clang: str, root: Path, output: Path, main_source: Path, *, with_bridge: bool,
+                       label: str) -> Path:
+    """A C program over the LLD shim (and, with_bridge, the LLVM bridge):
+    the host's LLD drivers and every static LLVM library they reach. Rebuilt
+    only when its sources, headers or llvm.lock are newer, or its commands
+    changed."""
     check_llvm_version(root)
     macros, lld_libraries = LLD_HOST_DRIVERS[lld_host()]
     include = llvm_config(root, "--includedir")[0]
@@ -580,28 +615,37 @@ def build_link_driver(clang: str, root: Path, output: Path) -> Path:
     llvm_libraries = [path for path in llvm_config(root, "--libfiles", "all", "--link-static") if Path(path).is_file()]
     work = output.parent / (output.stem + "-objects")
     shim_object = work / "freak_lld_shim.o"
-    driver_object = work / "freak_lb_link_driver.o"
+    main_object = work / (main_source.stem + ".o")
+    bridge_object = work / "freak_llvm_bridge.o"
+    c_flags = [*bridge_compile_flags(root)] if with_bridge else [f"-I{BRIDGE}"]
     commands = [
         [clang, "--driver-mode=g++", "-c", "-O1", "-w", "-std=c++17", "-fno-exceptions", "-fno-rtti",
          *(f"-D{macro}" for macro in macros), f"-I{BRIDGE}", f"-I{include}", str(LLD_SHIM), "-o", str(shim_object)],
-        [clang, "-c", "-O1", "-w", f"-I{BRIDGE}", str(LINK_DRIVER), "-o", str(driver_object)],
-        [clang, "--driver-mode=g++", str(driver_object), str(shim_object),
-         *(str(libdir / f"lib{name}.a") for name in lld_libraries), *llvm_libraries, *system_libraries(root),
-         "-o", str(output)],
+        [clang, "-c", "-O1", "-w", *c_flags, str(main_source), "-o", str(main_object)],
     ]
+    objects = [main_object]
+    if with_bridge:
+        commands.append([clang, "-c", "-O1", "-w", *c_flags, str(BRIDGE / "freak_llvm_bridge.c"), "-o",
+                         str(bridge_object)])
+        objects.append(bridge_object)
+    commands.append([clang, "--driver-mode=g++", *(str(path) for path in objects), str(shim_object),
+                     *(str(libdir / f"lib{name}.a") for name in lld_libraries), *llvm_libraries,
+                     *system_libraries(root), "-o", str(output)])
     identity = output.with_name(output.name + ".command")
     signature = "\n\n".join("\n".join(command) for command in commands)
-    inputs = (LLD_SHIM, BRIDGE / "freak_lld_shim.h", LINK_DRIVER, LOCK)
+    inputs = (LLD_SHIM, BRIDGE / "freak_lld_shim.h", main_source, LOCK,
+              *((BRIDGE / "freak_llvm_bridge.c", BRIDGE / "freak_llvm_bridge.h") if with_bridge else ()))
     if (output.exists() and identity.is_file() and identity.read_text(encoding="utf-8") == signature
             and all(path.stat().st_mtime <= output.stat().st_mtime for path in inputs)):
         return output
     work.mkdir(parents=True, exist_ok=True)
     identity.unlink(missing_ok=True)
-    for command, label in zip(commands, ("LLD shim", "LLD link driver object", "LLD link driver")):
-        built = checks.run_with_heartbeat(command, label=label, timeout_seconds=LLD_DRIVER_BUILD_TIMEOUT_SECONDS,
+    for step, command in enumerate(commands):
+        step_label = f"{label} (step {step + 1} of {len(commands)})"
+        built = checks.run_with_heartbeat(command, label=step_label, timeout_seconds=LLD_DRIVER_BUILD_TIMEOUT_SECONDS,
                                           memory_limit_mb=LLD_DRIVER_BUILD_MEMORY_MIB)
         if built.returncode != 0:
-            raise RuntimeError(f"the {label} did not build:\n{built.stdout}{built.stderr[-4000:]}")
+            raise RuntimeError(f"the {step_label} did not build:\n{built.stdout}{built.stderr[-4000:]}")
     identity.write_text(signature, encoding="utf-8")
     return output
 
