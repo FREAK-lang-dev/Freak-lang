@@ -64,7 +64,7 @@ task v4_int_inline_shape() -> void {
     pilot module = v4_codegen_llvm_module_text(plan, target)
     v4_int_inline_assert(v4_codegen_llvm_native_module_error(plan) == "" and module != "", "clean native module")
     pilot pair_ty = "{" + " i64, i1 " + "}"
-    v4_int_inline_assert(v4_int_inline_line_prefix_count(module, "define internal i64 @freak_v4_int_") == 3, "exactly three private wrappers")
+    v4_int_inline_assert(v4_int_inline_line_prefix_count(module, "define internal i64 @freak_v4_int_") == 5, "exactly five private wrappers")
     v4_int_inline_assert(v4_int_inline_line_prefix_count(module, "declare " + pair_ty + " @llvm.s") == 3, "exactly three overflow intrinsics")
     pilot operation = 0
     repeat until operation >= 3 {
@@ -81,7 +81,26 @@ task v4_int_inline_shape() -> void {
         operation += 1
     }
     v4_int_inline_assert(not module.contains(" nsw ") and not module.contains(" nuw "), "no poison-based overflow assumptions")
-    say "int-inline-shape wrappers=3 intrinsics=3 overflow-branches=true legacy-failure-operands=true"
+    pilot division = 0
+    repeat until division >= 2 {
+        pilot div_suffix = "div"
+        pilot div_opcode = "sdiv"
+        if division == 1 {
+            div_suffix = "mod"
+            div_opcode = "srem"
+        }
+        pilot div_body = v4_int_inline_body(plan, "arith_" + div_suffix)
+        v4_int_inline_assert(div_body.contains(" = call i64 @freak_v4_int_" + div_suffix + "_inline(i64 ") and not div_body.contains(" = call i64 @freak_v4_int_" + div_suffix + "(i64 "), "division uses only its inline wrapper")
+        pilot div_wrapper = "define internal i64 @freak_v4_int_" + div_suffix + "_inline(i64 %lhs, i64 %rhs) alwaysinline " + "{" + "\nentry:\n"
+        div_wrapper = div_wrapper + "  %zero = icmp eq i64 %rhs, 0\n  br i1 %zero, label %failure, label %nonzero\nnonzero:\n"
+        div_wrapper = div_wrapper + "  %minus_one = icmp eq i64 %rhs, -1\n  br i1 %minus_one, label %negated, label %success\nnegated:\n"
+        div_wrapper = div_wrapper + "  %least = icmp eq i64 %lhs, -9223372036854775808\n  br i1 %least, label %failure, label %success\nfailure:\n"
+        div_wrapper = div_wrapper + "  %unused = call i64 @freak_v4_int_" + div_suffix + "(i64 %lhs, i64 %rhs)\n  unreachable\nsuccess:\n"
+        div_wrapper = div_wrapper + "  %result = " + div_opcode + " i64 %lhs, %rhs\n  ret i64 %result\n" + "}"
+        v4_int_inline_assert(module.contains(div_wrapper), "zero and INT64_MIN by -1 alone reach the original helper")
+        division += 1
+    }
+    say "int-inline-shape wrappers=5 intrinsics=3 overflow-branches=true legacy-failure-operands=true"
 
     pilot unsigned_body = v4_int_inline_body(plan, "arith_uint")
     pilot tiny_body = v4_int_inline_body(plan, "arith_tiny")
@@ -89,10 +108,10 @@ task v4_int_inline_shape() -> void {
     v4_int_inline_assert(unsigned_body.contains("@freak_v4_uint_add(") and unsigned_body.contains("@freak_v4_uint_sub(") and unsigned_body.contains("@freak_v4_uint_mul(") and not unsigned_body.contains("_inline("), "uint helpers preserved")
     v4_int_inline_assert(tiny_body.contains("call zeroext i8 @freak_v4_tiny_add(i8 zeroext ") and tiny_body.contains("call zeroext i8 @freak_v4_tiny_sub(i8 zeroext ") and tiny_body.contains("call zeroext i8 @freak_v4_tiny_mul(i8 zeroext ") and not tiny_body.contains("_inline("), "tiny extension ABI preserved")
     v4_int_inline_assert(num_body.contains(" = fadd double ") and num_body.contains(" = fsub double ") and num_body.contains(" = fmul double ") and not num_body.contains("_inline("), "floating arithmetic preserved")
-    v4_int_inline_assert(v4_int_inline_body(plan, "arith_neg").contains("call i64 @freak_v4_int_neg(") and v4_int_inline_body(plan, "arith_div").contains("call i64 @freak_v4_int_div(") and v4_int_inline_body(plan, "arith_mod").contains("call i64 @freak_v4_int_mod("), "other checked signed operations preserved")
+    v4_int_inline_assert(v4_int_inline_body(plan, "arith_neg").contains("call i64 @freak_v4_int_neg(") and not v4_int_inline_body(plan, "arith_neg").contains("_inline("), "checked negation keeps its helper")
     pilot mixed_body = v4_int_inline_body(plan, "arith_mixed")
     v4_int_inline_assert(mixed_body.contains(" = call i64 @freak_v4_int_from_uint(") and mixed_body.contains("call i64 @freak_v4_int_add_inline("), "mixed conversion still checked before signed arithmetic")
-    say "int-inline-contract uint=true tiny=true neg-div-mod=true conversions=true float=true"
+    say "int-inline-contract uint=true tiny=true neg=true conversions=true float=true"
 
     pilot snapshot = v4_mir_snapshot()
     v4_int_inline_assert(v4_mir_snapshot_validate(snapshot).starts_with("mir-snapshot-import ok=1") and v4_mir_snapshot_restore_component(snapshot).starts_with("mir-snapshot-restore ok=1"), "numeric snapshot restores")
