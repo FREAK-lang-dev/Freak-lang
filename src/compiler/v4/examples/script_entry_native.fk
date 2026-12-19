@@ -43,3 +43,4 @@ repeat 2 times {
 -- `;` ends a root statement too (bible 1.1), at depth zero only.
 pilot wings = 2; say wings
 say "a; b"; say (wings + 1) * 2
+fixed pilot SQUAD: [int; 2] = [3, 4]; say SQUAD[1]
