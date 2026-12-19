@@ -153,10 +153,14 @@ def runtime_objects(clang: str, cache_root: Path) -> list[Path]:
     return objects
 
 
-def link_command(clang: str, module_object: Path, objects: list[Path], output: Path) -> list[str]:
+def link_command(clang: str, module_object: Path, objects: list[Path], output: Path,
+                 keep_debug: bool = False) -> list[str]:
     # --fatal-warnings: a function signature mismatch (a C declaration that
     # disagrees with the runtime's definition) would otherwise link and trap.
-    return [clang, f"--target={TRIPLE}", "-nostdlib", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--fatal-warnings",
+    # --strip-all drops the DWARF custom sections too, so a -g build (line
+    # tables, keep_debug) links without it; every other build is unchanged.
+    strip = () if keep_debug else ("-Wl,--strip-all",)
+    return [clang, f"--target={TRIPLE}", "-nostdlib", "-Wl,--gc-sections", *strip, "-Wl,--fatal-warnings",
             f"-Wl,-z,stack-size={STACK_BYTES}", str(module_object), *(str(path) for path in objects),
             "-o", str(output)]
 
@@ -174,7 +178,7 @@ def lld_link_command(clang: str, linker: Path, module_object: Path, objects: lis
 
 
 def link(clang: str, llvm_path: Path, output: Path, cache_root: Path, driver: Path | None = None,
-         linker: Path | None = None) -> None:
+         linker: Path | None = None, keep_debug: bool = False) -> None:
     """Compile a V4 module and link it with the wasm runtime into output.
 
     The module goes through Clang (-Oz) by default. With driver (the LLVM
@@ -191,7 +195,7 @@ def link(clang: str, llvm_path: Path, output: Path, cache_root: Path, driver: Pa
     else:
         _run([str(driver), str(llvm_path), TRIPLE, "z", str(module_object)], "wasm module compile (in process)")
     if linker is None:
-        _run(link_command(clang, module_object, objects, output), "wasm link")
+        _run(link_command(clang, module_object, objects, output, keep_debug), "wasm link")
     else:
         _run(lld_link_command(clang, linker, module_object, objects, output), "wasm link (in process)")
 
