@@ -1,0 +1,21 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): calls and
+-- recursion (naive Fibonacci and Takeuchi), no heap traffic.
+task fib(n: int) -> int {
+    if n < 2 {
+        give back n
+    }
+    give back fib(n - 1) + fib(n - 2)
+}
+
+task tak(x: int, y: int, z: int) -> int {
+    if y < x {
+        give back tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y))
+    }
+    give back z
+}
+
+task main() {
+    pilot extra: int = process::args_count() - 1
+    say fib(38 + extra)
+    say tak(28 + extra, 20, 10)
+}

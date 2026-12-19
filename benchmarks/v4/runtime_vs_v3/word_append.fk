@@ -1,0 +1,14 @@
+-- Runtime benchmark (benchmarks/v4/runtime_vs_v3.md): one word grown by
+-- `text = text + piece` in a loop, the V3 idiom for building output.
+-- V3.5 lowers this statement to an in-place append (amortized O(1));
+-- the size is kept small enough that a copying lowering still finishes.
+task main() {
+    pilot n: int = 40000 + process::args_count() - 1
+    pilot mut text: word = ""
+    pilot mut j: int = 0
+    repeat until j >= n {
+        text = text + "ab"
+        j += 1
+    }
+    say text.length()
+}
