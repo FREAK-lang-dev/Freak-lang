@@ -2,60 +2,49 @@
 
 This guide is for programs that build today with the shipping compiler
 (V3.5, `freak build`, 0.16.x) and are moving to the V4 compiler. It lists
-every difference the "Replaces V3" line has pinned so far
-([release checklist](../src/compiler/v4/docs/release/RELEASE_CHECKLIST.md), tier 8), with a
-before/after snippet for each.
+every difference the "Replaces V3" line of the
+[release checklist](../src/compiler/v4/docs/release/RELEASE_CHECKLIST.md)
+has pinned, with a before/after snippet for each.
 
-Most V3.5 programs need no change at all: V4 keeps V3.5's semantics unless the
+Most V3.5 programs need few changes: V4 keeps V3.5's semantics unless the
 bible says otherwise. The changes you are most likely to hit are, in order:
-root statements (section 1), `|>` precedence (2), word length and indexing (3)
-and number printing (4).
+root statements (section 1), using a word, list or shape after giving it
+away (14), `use std::...` for standard library calls (15), `|>` precedence
+(2), word length and indexing (3) and number printing (4).
 
 ## How to build with V4
 
 | Where | Command |
 |---|---|
+| The `freak` CLI | `freak build app.fk --v4`, also `run`, `check` and `test`, with `-o`, `--opt=N`, `--target=TRIPLE`, `--emit-llvm`, `--bootstrap-root` and V3's LTO flags |
 | 0.16.0 release archives (preview bundle) | `freak v4 build /abs/app.fk --output=/abs/app` |
-| CLI route, PR [#418](https://github.com/FREAK-lang-dev/Freak-lang/pull/418) (open) | `freak build app.fk --v4`, also `run` and `check`, with `-o`, `--opt=N`, `--target=TRIPLE`, `--emit-llvm`, `--bootstrap-root` |
-| A source checkout | `python3 src/compiler/v4/tools/build_v4.py app.fk -o app [--bootstrap-root]` |
+| A source checkout | `python3 src/compiler/v4/tools/build_v4.py app.fk -o app [--bootstrap-root \| --script-root]` |
 
 `freak build` without `--v4` still runs V3.5. V3.5 stays the default until the
 parity rows of the checklist pass.
 
 ## How this guide was checked
 
-Every "after" snippet below was built with
-`python3 src/compiler/v4/tools/build_v4.py X.fk -o X` and run on Linux x86_64,
-Clang 18. Every "before" snippet was built and run with a V3.5 `freak` built
-from the `v0.16.0` tag and, where it differs, with one built from `main`
-(the unreleased 0.16.1). The output shown is what the programs printed.
+Every snippet carries a check comment (hidden when the page is rendered) with
+what V4 and V3.5 do with it, and
+[`tests/v4_migration_guide.py`](../tests/v4_migration_guide.py) builds and
+runs them all. CI runs the V4 side in the "V4 parity with V3" job; the V3.5
+side runs with `--v35 PATH`.
 
-Each item says where its V4 behaviour lives:
-
-- **on `main`**: checked at `6d4c065e`.
-- **open PR**: checked on the PR's branch. These items change when the PR
-  merges; this guide is updated then. The branches checked:
-  - [#414](https://github.com/FREAK-lang-dev/Freak-lang/pull/414)
-    (`claude/rv3-surface`, bitwise operators, `0x`/`0b`, scalar conversions),
-    checked through `claude/rv3-surface2` at `ef6b8ad2`, which contains it.
-  - `claude/rv3-surface2` at `ef6b8ad2` (no PR yet; stacked on #414):
-    `eventually`, `{expr}` interpolation, keyword-name diagnostics, `isekai`,
-    `foreshadow`/`payoff`, call prefixes, `done`, annotations.
-  - [#416](https://github.com/FREAK-lang-dev/Freak-lang/pull/416)
-    (`claude/rv3-modules`, module graph and `launch`), checked through
-    `claude/rv3-modules2` at `2d00ca9b` (no PR yet; adds module scopes and
-    Hangar packages on top of #416).
-  - [#418](https://github.com/FREAK-lang-dev/Freak-lang/pull/418)
-    (`claude/rv3-toolchain`, `freak build --v4`). The same root-mode switch is
-    `build_v4.py --bootstrap-root` on `main`, which is what was run.
+The current text was checked at `5e1baf97` on Linux x86_64 with Clang 18:
+V4 through `build_v4.py` (the compiler that `freak build --v4` bundles), and
+V3.5 through a `freak` CLI built from the same commit (0.16.1-dev), with both
+its LLVM backend (the default) and `--c`. The two V3.5 backends agree on every
+snippet. Statements about 0.16.0 come from the guide's earlier check against a
+`freak` built from the `v0.16.0` tag.
 
 V4 diagnostics are quoted by their message text. `build_v4.py` prints them as
-raw records; `freak build --v4` (#418) renders them like V3.5 does, with
-`--> file:line:col`, the source line and carets.
+raw records (`2|0@start:end|message|help`); `freak build --v4` renders them
+like V3.5 does, with `--> file:line:col`, the source line and carets.
 
 ---
 
-## 1. Statements at the top level need `task main()` (on `main`)
+## 1. Statements at the top level need `task main()`
 
 V4 builds in **strict root mode** (bible 17.4): the top level of a file holds
 declarations and `fixed pilot` constants only. V3.5 runs root `pilot`s and
@@ -63,17 +52,19 @@ root statements in source order, like a script.
 
 Before (V3.5 prints `hello`):
 
+<!-- check: {"name": "root-before", "v4": {"refuses": ["root pilot needs bootstrap mode", "unexpected token at top level"]}, "v35": {"stdout": ["hello"]}} -->
 ```fk
 pilot greeting = "hello"
 say greeting
 ```
 
 V4 refuses it: `root pilot needs bootstrap mode` and
-`unexpected token at top level`. #418 adds a note to both naming the two fixes
-below.
+`unexpected token at top level`. `freak build --v4` adds a note to both naming
+the two fixes below.
 
 After (V4 and V3.5 both print `hello`):
 
+<!-- check: {"name": "root-after", "v4": {"stdout": ["hello"]}, "v35": {"stdout": ["hello"]}} -->
 ```fk
 task main() {
     pilot greeting = "hello"
@@ -84,6 +75,7 @@ task main() {
 A root variable that tasks update becomes a local of `main` that is passed
 around. Root constants can stay where they are as `fixed pilot`:
 
+<!-- check: {"name": "root-fixed", "v4": {"stdout": ["tick", "tick", "tick"]}, "v35": {"stdout": ["tick", "tick", "tick"]}} -->
 ```fk
 fixed pilot LIMIT = 3
 
@@ -94,12 +86,21 @@ task main() {
 }
 ```
 
-**Keeping a script as it is.** `--bootstrap-root` (`build_v4.py
---bootstrap-root` today, `freak build --v4 --bootstrap-root` with #418) builds
-the file in bootstrap compatibility mode, which runs root pilots and root
-statements in source order as V3.5 does. This V3 script prints `12` on V3.5
-and on V4 with `--bootstrap-root`:
+**Keeping a script as it is.** Two modes build a V3 script unchanged:
 
+- `--bootstrap-root` (`freak build --v4 --bootstrap-root`, `build_v4.py
+  --bootstrap-root`) runs root pilots and root statements in source order,
+  as V3.5 does, and gives the file V3.5's other script-era rules: the std
+  prelude (section 15) and V3.5's word-typed `fs::read` / `process::arg`
+  (section 13).
+- `--script-root` (`build_v4.py --script-root` only) runs the entry file's
+  root statements and root pilots as the program, and keeps everything else
+  strict: imported modules keep declarations-only root scope, and std comes
+  in through `use`.
+
+This V3 script prints `12` on V3.5 and on V4 in either mode:
+
+<!-- check: {"name": "root-script", "v4": [{"refuses": ["root pilot needs bootstrap mode"]}, {"flags": ["--bootstrap-root"], "stdout": ["12"]}, {"flags": ["--script-root"], "stdout": ["12"]}], "v35": {"stdout": ["12"]}} -->
 ```fk
 pilot score = 0
 
@@ -112,15 +113,19 @@ add(7)
 say score
 ```
 
-A locked V4 bundle refuses `--bootstrap-root` (#418), and whether the eventual
-default `freak build` stays strict is an open maintainer decision.
+In bootstrap root mode, root pilots may hold words, shapes, tuples and fixed
+arrays (a read copies the global, a write frees the old words); root pilots
+holding lists, maps or handles are still refused by name. A locked V4 bundle
+refuses `--bootstrap-root`, and whether the eventual default `freak build`
+stays strict is an open maintainer decision.
 
-## 2. `|>` binds looser than every other operator (on `main`)
+## 2. `|>` binds looser than every other operator
 
 In V4 the pipe takes the whole expression on its left: `2 * 3 |> inc` is
 `inc(2 * 3)`. V3.5 parses `|>` as a postfix step on the operand next to it, so
 the same text is `2 * inc(3)`.
 
+<!-- check: {"name": "pipe", "v4": {"stdout": ["7", "8"]}, "v35": {"stdout": ["8", "8"]}} -->
 ```fk
 task inc(x: int) -> int {
     give back x + 1
@@ -138,14 +143,13 @@ V3.5 prints `8` and `8`. V4 prints `7` and `8`. To keep the V3.5 meaning,
 parenthesize the pipe, as `b` does; that form means the same thing on both
 compilers. `m or else 0 |> f` pipes the whole fallback in V4.
 
-## 3. Word length and indexing count characters (on `main`)
+## 3. Word length and offsets count characters
 
 Bible decision 2: word length, indexing and slicing use characters (Unicode
 scalar values). V3.5's `length()`, `char_at()`, `substring()` and `w[i]` count
 UTF-8 bytes. ASCII text behaves the same on both; anything else does not.
 
-Before (V3.5):
-
+<!-- check: {"name": "word-length", "v4": {"stdout": ["4", "\u00e9", "af\u00e9"]}, "v35": {"stdout": ["5", "\ufffd", "af\ufffd"]}} -->
 ```fk
 task main() {
     pilot name = "café"
@@ -161,6 +165,15 @@ V3.5 prints `5`, a broken byte, and `af` followed by a broken byte. V4 prints
 V4 has no `w[i]` indexing for words yet (`word is not indexable`). Use
 `char_at(i)`, which is what `w[i]` should have meant:
 
+<!-- check: {"name": "word-index", "v4": {"refuses": ["word is not indexable"]}, "v35": {"stdout": ["\ufffd"]}} -->
+```fk
+task main() {
+    pilot name = "café"
+    say name[3]
+}
+```
+
+<!-- check: {"name": "word-char-at", "v4": {"stdout": ["\u00e9"]}, "v35": {"stdout": ["\ufffd"]}} -->
 ```fk
 task main() {
     pilot name = "café"
@@ -168,15 +181,42 @@ task main() {
 }
 ```
 
-V4 prints `é`; V3.5's `name[3]` printed a broken byte. Byte access in V4 user
-code is `word.byte_at(i)` (open: `claude/rv3-surface2`), which V3.5 0.16.1 also
-has.
+V4 prints `é`. When a program needs bytes, both compilers count bytes with
+`w.byte_length()` and `w.byte_at(i)`:
 
-## 4. `num` prints with six significant digits (on `main`)
+<!-- check: {"name": "word-bytes", "v4": {"stdout": ["5", "195", "169"]}, "v35": {"stdout": ["5", "195", "169"]}} -->
+```fk
+task main() {
+    pilot name = "café"
+    say name.byte_length()
+    say name.byte_at(3)
+    say name.byte_at(4)
+}
+```
+
+**`std::string` follows the same rule.** Its lengths, pad widths and offsets
+count each compiler's word units, so they differ for non-ASCII text:
+
+<!-- check: {"name": "string-pad", "v4": {"stdout": ["[0\u00e9]", "4"]}, "v35": {"stdout": ["[\u00e9]", "5"]}} -->
+```fk
+use std::string::{string_pad_left, string_char_count}
+
+task main() {
+    say "[" + string_pad_left("é", 2, "0") + "]"
+    say "café".length()
+}
+```
+
+V4 pads `é` to two characters (`[0é]`); V3.5 sees two bytes already and
+prints `[é]`. `string_reverse` and `string_char_count` read bytes on both and
+give the same results.
+
+## 4. `num` prints with six significant digits
 
 V4 prints a `num` with C's `%g`; V3.5 prints up to ten significant digits
 (`%.10g`).
 
+<!-- check: {"name": "num-print", "v4": {"stdout": ["2.5", "3", "3.33333", "1.23457e+08"]}, "v35": {"stdout": ["2.5", "3", "3.333333333", "123456789"]}} -->
 ```fk
 task main() {
     say 2.5
@@ -194,17 +234,28 @@ task main() {
 | `10.0 / 3.0` | `3.333333333` | `3.33333` |
 | `123456789.0` | `123456789` | `1.23457e+08` |
 
-`num.to_fixed(digits)` (V3.5 0.16.1; V4 on `claude/rv3-surface2`) prints a
-fixed number of decimals on both, if output has to match exactly. Integers
-(`int`) print the same on both.
+`num.to_fixed(digits)` prints a fixed number of decimals on both, if output
+has to match exactly:
 
-## 5. `eventually` runs at scope exit, newest first (open: `claude/rv3-surface2`)
+<!-- check: {"name": "num-to-fixed", "v4": {"stdout": ["3.333", "123456789.00"]}, "v35": {"stdout": ["3.333", "123456789.00"]}} -->
+```fk
+task main() {
+    say (10.0 / 3.0).to_fixed(3)
+    pilot big = 123456789.0
+    say big.to_fixed(2)
+}
+```
+
+Integers (`int`) print the same on both.
+
+## 5. `eventually` runs at scope exit, newest first
 
 An `eventually` body runs when its scope exits: at the end of the block, on
 `give back` (after the return value is computed), and on `break` and
-`continue`, newest registration first. V3.5 0.16.1 does the same (PR #365).
+`continue`, newest registration first. V4 and V3.5 0.16.1 (PR #365) agree.
 **V3.5 0.16.0 and older ran the body inline, where it was written.**
 
+<!-- check: {"name": "eventually", "v4": {"stdout": ["open save.dat", "read save.dat", "close save.dat", "42", "open empty", "close empty", "0"]}, "v35": {"stdout": ["open save.dat", "read save.dat", "close save.dat", "42", "open empty", "close empty", "0"]}} -->
 ```fk
 task load(name: word) -> int {
     say "open {name}"
@@ -229,18 +280,16 @@ V4 and V3.5 0.16.1 print `open save.dat`, `read save.dat`, `close save.dat`,
 `42`, `open empty`, `close empty`, `0`. If a program relied on the inline
 order, move the statements out of the `eventually` block. `give back`,
 `break` and `continue` that would leave an `eventually` body are rejected on
-both.
+both. V4 does not support `?` while an `eventually` body is pending yet, and
+says so.
 
-On `main`, V4 still refuses every `eventually` block by name (`eventually
-blocks are not supported by V4 yet`).
+## 6. Bitwise operators and `0x` / `0b` literals
 
-## 6. Bitwise operators and `0x` / `0b` literals (open: #414)
-
-V3.5 0.16.1 and V4 (#414) both have `& | ^ ~ << >>`, the compound forms
+V4 and V3.5 0.16.1 both have `& | ^ ~ << >>`, the compound forms
 `&= |= ^= <<= >>=` on `int` with Rust's precedence, and `0x` / `0b` literals
-with `_` separators. 0.16.0 has none of them, and V4 on `main` names each one
-(`hexadecimal literals are not part of FREAK`, `unknown character`).
+with `_` separators. 0.16.0 has none of them.
 
+<!-- check: {"name": "bitwise", "v4": {"stdout": ["2", "11", "240", "16", "-1"]}, "v35": {"stdout": ["2", "11", "240", "16", "-1"]}} -->
 ```fk
 task main() {
     pilot flags = 0b1010
@@ -253,23 +302,20 @@ task main() {
 }
 ```
 
-V4 (#414) and V3.5 0.16.1 print `2`, `11`, `240`, `16`, `-1`.
-
-Two things to watch:
+Both print `2`, `11`, `240`, `16`, `-1`. Two things to watch:
 
 - `|` right after an operand (a name, literal, `)`, `]` or `?`) is bitwise OR;
   any other `|` still opens a closure. `|>` is unchanged.
 - V4 masks a shift count to its low six bits, so no shift is undefined.
 
-## 7. Number conversions are explicit (`.to_int` on `main`; the rest open: #414)
+## 7. Number conversions are explicit
 
 A `num` never narrows to an integer by itself; V3.5 0.16.0 already refuses
-this, so programs that build on 0.16 need no change. V4 names the fix:
-`FREAK never drops a fraction silently; convert explicitly with .to_int(),
-which traps if the value does not fit`.
+this, so programs that build on 0.16 need no change. V4 names the fix.
 
 Before (refused by both):
 
+<!-- check: {"name": "narrow-before", "v4": {"refuses": ["FREAK never drops a fraction silently; convert explicitly with .to_int(), which traps if the value does not fit"]}, "v35": {"refuses": ["cannot initialize int binding 'n' with num"]}} -->
 ```fk
 task main() {
     pilot ratio = 2.5
@@ -280,6 +326,7 @@ task main() {
 
 After (both print `2`):
 
+<!-- check: {"name": "narrow-after", "v4": {"stdout": ["2"]}, "v35": {"stdout": ["2"]}} -->
 ```fk
 task main() {
     pilot ratio = 2.5
@@ -288,14 +335,15 @@ task main() {
 }
 ```
 
-The same holds for call arguments (`show(ratio)` into `n: int`) and
-assignments. `.to_int()` truncates toward zero (`-2.7` gives `-2`) and stops
-the program when the value is out of range, on both compilers.
+The same holds for call arguments and assignments. `.to_int()` truncates
+toward zero (`-2.7` gives `-2`) and stops the program when the value is out
+of range, on both compilers.
 
-V4 (#414) also converts between all four scalar types with `.to_num()`,
+V4 also converts between all four scalar types with `.to_num()`,
 `.to_int()`, `.to_uint()` and `.to_tiny()`, each checked. V3.5 has no `uint`
 or `tiny` bindings and no `.to_uint()` / `.to_tiny()`:
 
+<!-- check: {"name": "scalar-conversions", "v4": {"stdout": ["3.5", "3", "3", "3"]}, "v35": {"refuses": ["non-shape value has no method 'to_tiny'", "non-shape value has no method 'to_uint'"]}} -->
 ```fk
 task main() {
     pilot count: int = 7
@@ -310,15 +358,41 @@ task main() {
 }
 ```
 
-V4 (#414) prints `3.5`, `3`, `3`, `3`. `say` displays `word`, `int`, `num` and
+V4 prints `3.5`, `3`, `3`, `3`. `say` displays `word`, `int`, `num` and
 `bool` only, so convert a `uint` or `tiny` with `.to_int()` before printing it.
 
-## 8. Names that spell a keyword (on `main`; diagnostics open: `claude/rv3-surface2`)
+**A word's `.to_int()` gives back a `maybe<int>` on V4**, which is `none`
+when the text is not a number. V3.5 gives back the `int` itself, `0` for
+text that is not a number:
+
+<!-- check: {"name": "word-to-int-before", "v4": {"refuses": ["n expects int but got maybe<int>"]}, "v35": {"stdout": ["43"]}} -->
+```fk
+task main() {
+    pilot n: int = "42".to_int()
+    say n + 1
+}
+```
+
+V4 refuses it: `local declaration type mismatch` (`n expects int but got
+maybe<int>`). After (both print `43`):
+
+<!-- check: {"name": "word-to-int-after", "v4": {"stdout": ["43"]}, "v35": {"refuses": ["unexpected 'or else'"]}} -->
+```fk
+task main() {
+    pilot n = "42".to_int() or else 0
+    say n + 1
+}
+```
+
+V3.5 refuses `or else` on its plain `int`, so this line builds on V4 only.
+
+## 8. Names that spell a keyword
 
 V4 reserves keywords in **lowercase only**. `Task`, `Pilot`, `IF` are ordinary
 names in V4; V3.5 matches keywords in any case and refuses them (`'Task' is a
-FREAK keyword, so it can't be used as a binding name`).
+FREAK keyword, so it can't be used as a binding name`), shape names included.
 
+<!-- check: {"name": "keyword-case", "v4": {"stdout": ["3"]}, "v35": {"refuses": ["'Task' is a FREAK keyword"]}} -->
 ```fk
 task main() {
     pilot Task = 3
@@ -326,65 +400,103 @@ task main() {
 }
 ```
 
-V4 prints `3`. V3.5 refuses it. This only loosens: no V3.5 program breaks,
-but a V4 program that uses such a name does not build on V3.5.
+V4 prints `3`. This only loosens: no V3.5 program breaks, but a V4 program
+that uses such a name does not build on V3.5.
 
-Lowercase keyword names differ in both directions:
+Lowercase keywords are the other way round. V4's lexer reserves `alias`,
+`arc`, `back`, `bringing`, `dyn`, `give`, `me`, `training`, `trust` and
+`variant`, which V3.5 accepts as names (they are only keywords next to
+another word there, as in `give back` or `trust me`). V4 refuses such a
+binding by name only for `bringing`; for the others it accepts the
+declaration and `say name` alone, and then:
 
-- V3.5 refuses `pilot if = 2`, `pilot task = 1` and `pilot result = 1`. V4 on
-  `main` accepts the declaration and `say if` prints `2`.
-- V3.5 accepts `pilot back = 3` (`back` is only a keyword after `give`), and
-  `say back + 1` prints `4`. V4 accepts the declaration and `say back` alone,
-  but a keyword-named binding inside a larger expression (`back + 1`,
-  `task + 1`) fails to type (`say currently displays word, int, num, or bool;
-  got unknown`), and on `main` `say "{back}"` prints `{back}` literally. On
-  `claude/rv3-surface2`, interpolating one is named: `'back' is a FREAK
-  keyword (it belongs to 'give back'), so it can't be used as a value name`.
-- A comparison or compound assignment on such a binding (`back < 3`,
-  `back += 1`) gets past the checks and stops in codegen as `native rvalue
-  not yet supported: Unknown`. std/string.fk's `string_reverse` named its
-  counter `back`, and now names it `walked`.
+- the name inside a larger expression (`back + 1`) fails to type: `say value
+  has no supported display contract` (`got unknown`);
+- a comparison or compound assignment (`back < 4`, `back += 1`) gets past the
+  checks and stops in codegen as `native rvalue not yet supported: Unknown`.
+
+<!-- check: {"name": "keyword-back", "v4": {"refuses": ["native rvalue not yet supported: Unknown"]}, "v35": {"stdout": ["small"]}} -->
+```fk
+task main() {
+    pilot back = 3
+    if back < 4 {
+        say "small"
+    }
+}
+```
+
+Interpolating a keyword is named, as V3.5 names it: `'back' is a FREAK
+keyword (it belongs to 'give back'), so it can't be used as a value name`.
+
+<!-- check: {"name": "keyword-interp", "v4": {"refuses": ["'back' is a FREAK keyword (it belongs to 'give back'), so it can't be used as a value name"]}, "v35": {"stdout": ["3"]}} -->
+```fk
+task main() {
+    pilot back = 3
+    say "{back}"
+}
+```
+
+Every other lowercase keyword (`result`, `done`, `got`, `each`, `if`,
+`task`, `times`, `max`, `route`, ...) V3.5 already refuses as a name, so no
+V3.5 program has one. V4 refuses `done`, `eventually`, `isekai`,
+`foreshadow`, `payoff`, `sadly`, `deus_ex_machina` and `while` by name too;
+the rest fail later, as above. `self`, `sessions` and `nobody` work as plain
+local names on V4.
 
 Fix: rename any binding that spells a keyword, as V3.5 suggests (`back_`,
 `result_`, or a longer name):
 
+<!-- check: {"name": "keyword-rename", "v4": {"stdout": ["small", "4"]}, "v35": {"stdout": ["small", "4"]}} -->
 ```fk
 task main() {
     pilot back_ = 3
+    if back_ < 4 {
+        say "small"
+    }
     say back_ + 1
 }
 ```
 
-V4 prints `4`.
+## 9. `{expr}` interpolation
 
-## 9. `{expr}` interpolation (open: `claude/rv3-surface2`)
+V4 and V3.5 0.16.1 interpolate any expression: `say "{n * 2}"`. 0.16.0
+refuses anything but a name (`unsupported interpolation expression`).
 
-V3.5 0.16.1 interpolates any expression: `say "{n * 2}"`. 0.16.0 refuses
-anything but a name (`unsupported interpolation expression`). V4 on `main`
-interpolates names only and prints any other brace body literally, so
-`say "{2.5} and {3.0}"` prints `{2.5} and {3.0}`. On `claude/rv3-surface2`, V4
-lowers `{expr}` and prints `2.5 and 3`, as V3.5 0.16.1 does. Until that lands,
-bind the value to a name first:
-
+<!-- check: {"name": "interpolation", "v4": {"stdout": ["twice is 6", "2.5 and 3"]}, "v35": {"stdout": ["twice is 6", "2.5 and 3"]}} -->
 ```fk
 task main() {
     pilot n = 3
-    pilot doubled = n * 2
-    say "twice is {doubled}"
+    say "twice is {n * 2}"
+    say "{2.5} and {3.0}"
 }
 ```
 
-## 10. Modules need `launch` (open: #416)
+Both print `twice is 6` and `2.5 and 3`. For 0.16.0, bind the value to a name
+first.
 
-V4 builds multi-file programs through a module graph (#416): `use a::b::{x}`
+## 10. Modules need `launch`
+
+V4 builds multi-file programs through a module graph: `use a::b::{x}`
 loads `a/b.fk` beside the entry file, `self::` is V3.5's spelling of the same
 root, and `use std::m` loads the file `std/std.toml` lists. An item another
 module imports **must be marked `launch`** in its own module; V3.5 has no
 `launch` (its parser refuses it) and exports through `hangar.toml`.
 
-Before (V3.5, `hangar.toml` with `[modules] tactics = "src/tactics.fk"`,
-prints `12`):
+Before (V3.5, prints `12`):
 
+<!-- check: {"group": ["modules-before", "modules-after"], "file": "hangar.toml"} -->
+```toml
+[project]
+name = "squad"
+version = "0.1.0"
+kind = "app"
+entry = "src/main.fk"
+
+[modules]
+tactics = "src/tactics.fk"
+```
+
+<!-- check: {"group": "modules-before", "file": "src/tactics.fk"} -->
 ```fk
 -- src/tactics.fk
 task engage(size: int) -> int {
@@ -392,6 +504,7 @@ task engage(size: int) -> int {
 }
 ```
 
+<!-- check: {"group": ["modules-before", "modules-after"], "file": "src/main.fk"} -->
 ```fk
 -- src/main.fk
 use self::tactics::{engage}
@@ -401,11 +514,14 @@ task main() {
 }
 ```
 
+<!-- check-group: {"group": "modules-before", "entry": "src/main.fk", "v4": {"refuses": ["'engage' is private to tactics; mark it launch there to import it"]}, "v35": {"stdout": ["12"]}} -->
+
 V4 refuses the import: `'engage' is private to tactics; mark it launch there
 to import it`.
 
 After (V4 prints `12`):
 
+<!-- check: {"group": "modules-after", "file": "src/tactics.fk"} -->
 ```fk
 -- src/tactics.fk
 launch task engage(size: int) -> int {
@@ -413,55 +529,89 @@ launch task engage(size: int) -> int {
 }
 ```
 
+<!-- check-group: {"group": "modules-after", "entry": "src/main.fk", "v4": {"stdout": ["12"]}, "v35": {"refuses": ["unexpected 'launch'"]}} -->
+
 V3.5 refuses this file (`unexpected 'launch'`), so a module with imported items
 cannot build on both compilers from one source yet. Keep a V3.5 branch, or
 move the program to V4 in one step.
 
-Other module differences (#416 and `claude/rv3-modules2`):
+Other module differences:
 
 - Import cycles between modules are allowed (bible 17.4); V3.5 rejects them.
 - A `use` of a module file that does not exist is an error (`module not
-  found`); V4 on `main` used to accept it silently.
-- In a multi-file build, tasks no `launch` publishes get internal linkage.
-- Hangar packages: `claude/rv3-modules2` loads `[modules]`, path
-  dependencies and `hangar_modules/<name>` installs, and checks each import
-  against `[exports]`; #416 alone names Hangar imports as not loaded yet.
-- The std prelude (open: `claude/rv3-prelude`). V3.5's CLI pastes the
-  `always` modules of `std.toml` (math, string, convert, algorithm, json,
-  version) into every build, so `say std_abs(0 - 5)` needs no `use` there.
-  V4 keeps that in bootstrap root mode only (`--bootstrap-root`): a script
-  that calls such a task without declaring or importing it gets that std
-  module joined, whole. A strict V4 file writes the import,
-  `use std::math::{std_abs}`; without it V4 says `unknown task: std_abs`. A
-  task the program declares itself always wins over the std one. `std::json`
-  does not build on V4 yet (its own checklist row), so a prelude call into it
-  still fails.
+  found`).
+- In a multi-file build, tasks no `launch` publishes get internal linkage,
+  and each module may have its own private task of a given name (V4 gives
+  them module-qualified symbols such as `ops::alpha::helper`). Types,
+  constants and globals still share one namespace across modules.
+- `launch(package)` items are importable by every module of their Hangar
+  package and refused to a dependent (`imported item is package-private`).
+- Hangar packages: V4 reads the project's `hangar.toml` `[modules]` and
+  `[dependencies]`, path dependencies and `hangar_modules/<name>` installs,
+  and checks each import against `[exports]`. Git and registry packages from
+  Hangar's store and namespace imports (`use dep`) are refused by name.
 
-## 11. Runtime failures (on `main`)
+## 11. Runtime failures
 
 Checked failures stop the program on both compilers, with different text and,
 for some, a different exit status:
 
 | Failure | V3.5 | V4 |
 |---|---|---|
-| list index out of range | `Runtime error: array index out of bounds` with a source snippet, exit 1 | `PANIC: index 5 out of bounds (len 3)`, exit 101 |
+| list index out of range | `Runtime error: array index out of bounds` with the file, line, source snippet, index and length, exit 1 | `PANIC: index 5 out of bounds (len 3)`, exit 101 |
 | `int` overflow | `FREAK: integer overflow in addition`, exit 1 | `FREAK V4: int addition overflow`, exit 1 |
 | division by zero | `FREAK: integer division by zero in division`, exit 1 | `FREAK V4: int division by zero`, exit 1 |
 | `num.to_int()` out of range | `FREAK: num to int conversion out of range`, exit 1 | `FREAK V4: num to int conversion out of range`, exit 1 |
 
+<!-- check: {"name": "panic-index", "v4": {"exit": 101, "stdout": ["start"], "stderr": ["PANIC: index 5 out of bounds (len 3)"]}, "v35": {"exit": 1, "stdout": ["start"], "stderr": ["array index out of bounds"]}} -->
+```fk
+task main() {
+    pilot xs = [1, 2, 3]
+    pilot i = 5
+    say "start"
+    say xs[i]
+}
+```
+
+<!-- check: {"name": "panic-overflow", "v4": {"exit": 1, "stderr": ["FREAK V4: int addition overflow"]}, "v35": {"exit": 1, "stderr": ["FREAK: integer overflow in addition"]}} -->
+```fk
+task main() {
+    pilot big = 9223372036854775807
+    say big + 1
+}
+```
+
+<!-- check: {"name": "panic-divide", "v4": {"exit": 1, "stderr": ["FREAK V4: int division by zero"]}, "v35": {"exit": 1, "stderr": ["FREAK: integer division by zero in division"]}} -->
+```fk
+task main() {
+    pilot zero = 0
+    say 10 / zero
+}
+```
+
+<!-- check: {"name": "panic-to-int", "v4": {"exit": 1, "stderr": ["FREAK V4: num to int conversion out of range"]}, "v35": {"exit": 1, "stderr": ["FREAK: num to int conversion out of range"]}} -->
+```fk
+task main() {
+    pilot huge = 100000000000000000000.0
+    say huge.to_int()
+}
+```
+
 Scripts that test the exit status of a failing program need the V4 values.
 `build_v4.py --panic abort` raises SIGABRT instead of exiting 101.
 
-## 12. Anime operators follow the bible (open: `claude/rv3-surface2`)
+## 12. Anime operators follow the bible
 
 V3.5 reads `PLUS ULTRA`, `FINAL FORM` and `TSUNDERE` as prefix operators on
-`int`, and `PLUS ULTRA x` doubles `x`. V4 follows bible 5.4: `a PLUS ULTRA b`
-is `a * (1 + b * b)` between two operands, and `FINAL FORM` and `TSUNDERE` go
-after their operand. `NAKAMA` is unchanged on `int` (`a + b + a * b / 10`).
-V4 also takes `num` operands, and `TSUNDERE` on a `bool` flips it.
+`int`, and `PLUS ULTRA x` doubles `x`. V4 follows bible 5.4 (maintainer
+decision, 2026-12-06): `a PLUS ULTRA b` is `a * (1 + b * b)` between two
+operands, and `FINAL FORM` and `TSUNDERE` go after their operand. `NAKAMA` is
+unchanged on `int` (`a + b + a * b / 10`). V4 also takes `num` operands, and
+`TSUNDERE` on a `bool` flips it.
 
-Before (V3.5 0.16.0, prints `10`, `25`, `-5`, `50`):
+Before (V3.5 prints `10`, `25`, `-5`, `50`):
 
+<!-- check: {"name": "anime-before", "v4": {"refuses": ["PLUS ULTRA goes between two operands, as in a PLUS ULTRA b", "FINAL FORM goes after its operand, as in x FINAL FORM"]}, "v35": {"stdout": ["10", "25", "-5", "50"]}} -->
 ```fk
 task main() {
     pilot power = 5
@@ -476,8 +626,9 @@ V4 refuses each prefix use and names the V4 spelling, for example
 `PLUS ULTRA goes between two operands, as in a PLUS ULTRA b` and
 `FINAL FORM goes after its operand, as in x FINAL FORM`.
 
-After (V4, prints the same four lines):
+After (V4 prints the same four lines; V3.5 refuses the postfix forms):
 
+<!-- check: {"name": "anime-after", "v4": {"stdout": ["10", "25", "-5", "50"]}, "v35": {"refuses": ["unexpected 'say'"]}} -->
 ```fk
 task main() {
     pilot power = 5
@@ -490,20 +641,21 @@ task main() {
 
 `x PLUS ULTRA 1` is `x * 2`, the V3.5 meaning. Both operands of `NAKAMA`, the
 right operand of `PLUS ULTRA` and the operand of `FINAL FORM` are read twice,
-so V4 refuses one that calls a task; bind the call to a pilot first. A build that uses `FINAL FORM` prints
+so V4 refuses one that calls a task; bind the call to a pilot first. A sign
+after `NAKAMA` or `PLUS ULTRA` belongs to the right operand (`3 PLUS ULTRA -2`
+is 15). A build that uses `FINAL FORM` prints
 `...FINAL FORM activating. Please stand by.`
 
----
-
-## 13. `fs::read` and `process::arg` give back results (on `main`)
+## 13. `fs::read` and `process::arg` give back results
 
 Bible 7.7 types `fs::read(path)` as `result<word, word>`, and V4 does the
-same for `process::arg(i)`. V3.5 gives back the word itself, `""` when the
-file cannot be read or the index is out of range.
+same for `process::arg(i)` in strict files. V3.5 gives back the word itself,
+`""` when the file cannot be read or the index is out of range.
 
 Before (V3.5 prints `read [Meiya]` and `arg []`):
 
-```freak
+<!-- check: {"name": "fs-read-before", "v4": [{"refuses": ["+ between word and result<word,word>"]}, {"flags": ["--bootstrap-root"], "stdout": ["read [Meiya]", "arg []"]}], "v35": {"stdout": ["read [Meiya]", "arg []"]}} -->
+```fk
 task main() -> int {
     fs::write("rd_probe.txt", "Meiya")
     pilot text = fs::read("rd_probe.txt")
@@ -515,9 +667,11 @@ task main() -> int {
 ```
 
 V4 refuses it: `invalid binary operation: + between word and
-result<word,word>`. After (both lines the same on V4):
+result<word,word>`. After (V4 prints both lines; V3.5 refuses `check result`
+on a plain `fs::read`, `check result target must be a checked read result`):
 
-```freak
+<!-- check: {"name": "fs-read-after", "v4": {"stdout": ["read [Meiya]", "arg []"]}, "v35": {"refuses": ["check result target must be a checked read result"]}} -->
+```fk
 task main() -> int {
     fs::write("rd_probe.txt", "Meiya")
     check result fs::read("rd_probe.txt") {
@@ -534,57 +688,386 @@ task main() -> int {
 ```
 
 `fs::read_checked(path)`, which V3.5 only lets `check result` take apart, is
-`fs::read` on V4, so V3.5 code that uses it builds unchanged, unless the
-file declares or imports its own `fs::read`: V4 then refuses the call with
-`fs::read_checked needs the built-in fs::read`, and the fix is to rename
-that `fs::read` (open: PR #460). A V3-shaped script built in bootstrap root
-mode (`build_v4.py --bootstrap-root`, `freak build --v4 --bootstrap-root`) keeps
-V3.5's words for both calls and prints what V3.5 prints. V3.5's other
-`fs::` and `process::` builtins (`fs::list_dir`, the `fs::*_checked` result
-handles, `process::exec`, the `process::command_*` tickets ...) keep V3.5's
-types on V4 (open: same PR).
+`fs::read` on V4, so V3.5 code that uses it builds unchanged:
+
+<!-- check: {"name": "fs-read-checked", "v4": {"stdout": ["read [Meiya]"]}, "v35": {"stdout": ["read [Meiya]"]}} -->
+```fk
+task main() -> int {
+    fs::write("rd_checked.txt", "Meiya")
+    check result fs::read_checked("rd_checked.txt") {
+        ok(text) -> { say "read [" + text + "]" }
+        err(problem) -> { say "read failed: " + problem }
+    }
+    fs::delete("rd_checked.txt")
+    give back 0
+}
+```
+
+The exception is a file that declares or imports its own `fs::read`: V4 then
+refuses the call with `fs::read_checked needs the built-in fs::read`; rename
+that `fs::read`.
+
+A file built in bootstrap root mode (`--bootstrap-root`) and every standard
+library module keep V3.5's words for both calls, so the "before" program
+prints what V3.5 prints there. V3.5's other `fs::` and `process::` builtins
+(`fs::list_dir`, `fs::make_dir`, the `fs::*_checked` / `fs::*_ticket` result
+handles, `process::exec`, `process::exec_capture`, the `process::command_*`
+tickets, `process::input` ...) and the TCP calls keep V3.5's types on V4. V4
+flushes what the program printed before it runs a shell command, so the
+command's output always comes after it.
+
+## 14. A word, list or shape you gave away is gone
+
+V4's borrow checker, Meiya, is always on. Passing a `word`, `List`, `Map` or
+shape to a task by value **moves** it (bible 4.1), and using the binding
+afterwards is refused. V3.5 checks moves only under `--strict-borrow`; its
+default build lets the program keep using the binding.
+
+Before (V3.5 prints `hello!` and `hello`):
+
+<!-- check: {"name": "move-word", "v4": {"refuses": ["Meiya remembers the field you already moved", "greeting was moved at statement 1, so statement 3 cannot use greeting yet", "Meiya refuses a use of an unavailable word binding"]}, "v35": [{"stdout": ["hello!", "hello"]}, {"flags": ["--strict-borrow"], "refuses": ["Shirogane. You gave this away. It no longer belongs to you. 'greeting' (line 9)"]}]} -->
+```fk
+task shout(text: word) -> word {
+    give back text + "!"
+}
+
+task main() {
+    pilot greeting = "hello"
+    pilot loud = shout(greeting)
+    say loud
+    say greeting
+}
+```
+
+V4 refuses it with two diagnostics:
+
+- `Meiya remembers the field you already moved`: `greeting was moved at
+  statement 1, so statement 3 cannot use greeting yet`
+- `Meiya refuses a use of an unavailable word binding`: `greeting`
+
+(A list gets `... unavailable list binding`; a shape field read after the
+move names the field, `... cannot use takeru.kills yet`.) V3.5 with
+`--strict-borrow` refuses the same program: `Shirogane. You gave this away.
+It no longer belongs to you. 'greeting' (line 9)`, with a note pointing at the
+move.
+
+After, on both compilers: pass a copy with `.clone()` (both print `hello!` and
+`hello`):
+
+<!-- check: {"name": "move-clone", "v4": {"stdout": ["hello!", "hello"]}, "v35": [{"stdout": ["hello!", "hello"]}, {"flags": ["--strict-borrow"], "stdout": ["hello!", "hello"]}]} -->
+```fk
+task shout(text: word) -> word {
+    give back text + "!"
+}
+
+task main() {
+    pilot greeting = "hello"
+    pilot loud = shout(greeting.clone())
+    say loud
+    say greeting
+}
+```
+
+Or, on V4 only, lend the value instead of moving it (section 16):
+
+<!-- check: {"name": "move-lend", "v4": {"stdout": ["12", "3", "Takeru", "2"]}, "v35": {"refuses": ["'lend' is a FREAK keyword (it marks ownership)"]}} -->
+```fk
+shape Eishi {
+    name: word
+    kills: int
+}
+
+task total(lend scores: List<int>) -> int {
+    pilot sum = 0
+    for each s in scores {
+        sum = sum + s
+    }
+    give back sum
+}
+
+task report(lend p: Eishi) -> void {
+    say p.name
+}
+
+task main() {
+    pilot scores = [3, 4, 5]
+    say total(lend scores)
+    say scores.length()
+    pilot takeru = Eishi { name: "Takeru", kills: 2 }
+    report(lend takeru)
+    say takeru.kills
+}
+```
+
+The same program without the four `lend`s prints the same on V3.5 and is
+refused by V4 (`scores was moved at statement 1, so statement 2 cannot use
+scores yet`, `takeru was moved at statement 4, so statement 5 cannot use
+takeru.kills yet`). `int`, `num`, `bool` and the other scalars are copied, not
+moved, on both.
+
+## 15. Standard library calls need `use std::...`
+
+V3.5's CLI pastes the `always` modules of `std.toml` (math, string, convert,
+algorithm, json, version) into every build, so V3 programs call `std_abs`,
+`string_reverse` or `json_parse` without importing them. A strict V4 file
+imports what it calls (maintainer decision, 2026-12-09):
+
+<!-- check: {"name": "std-before", "v4": [{"refuses": ["unknown task: std_abs"]}, {"flags": ["--script-root"], "refuses": ["unknown task: std_abs"]}], "v35": {"stdout": ["5", "ayieM"]}} -->
+```fk
+task main() {
+    say std_abs(0 - 5)
+    say string_reverse("Meiya")
+}
+```
+
+V4 refuses it: `unknown task: std_abs` (`no task called std_abs is declared or
+imported; check the spelling, or declare it with task`). After (both print
+`5` and `ayieM`):
+
+<!-- check: {"name": "std-after", "v4": {"stdout": ["5", "ayieM"]}, "v35": {"stdout": ["5", "ayieM"]}} -->
+```fk
+use std::math::{std_abs}
+use std::string::{string_reverse}
+
+task main() {
+    say std_abs(0 - 5)
+    say string_reverse("Meiya")
+}
+```
+
+The prelude stays in **bootstrap root mode only**: a `--bootstrap-root` file
+that calls a task it neither declares nor imports gets the `always` module
+that declares it joined, whole, as V3.5 does. `--script-root` files and
+modules a program imports do not get it. A task the program declares itself
+always wins over the std one.
+
+<!-- check: {"name": "std-prelude", "v4": {"flags": ["--bootstrap-root"], "stdout": ["5", "ayieM"]}, "v35": {"stdout": ["5", "ayieM"]}} -->
+```fk
+say std_abs(0 - 5)
+say string_reverse("Meiya")
+```
+
+What builds from std on V4: `std::math`, `std::string`, `std::convert`,
+`std::algorithm`, `std::version`, `std::json`, `std::http`, `std::math3d`,
+`std::random`, `std::crypto`, `std::tls`, `std::test`, `std::zip` and
+`std::path`, with V3.5's output (apart from word units, section 3). Std
+modules keep V3.5's root `pilot` state and word-typed `fs::read` /
+`process::arg` even when the program that imports them is strict. Refused by
+name: `use std::runtime` (V3.5 backend glue), calls into V3.5's
+`http_server::` and `json_document::` builtins (`V3.5 builtin is not native in
+V4 yet: http_server::open`), and `std::ui`.
+
+## 16. Borrows are written `lend`, at both ends
+
+V3.5 has no borrows: `lend` is a reserved word it refuses everywhere. V4
+follows bible 4.2: a parameter declared `lend p: T` borrows its argument, and
+**the call writes `lend` too**:
+
+<!-- check: {"name": "lend-call", "v4": {"refuses": ["borrowed call argument needs lend", "total.scores expects lend; pass lend scores or lend mut scores explicitly"]}, "v35": {"refuses": ["'lend' is a FREAK keyword (it marks ownership)"]}} -->
+```fk
+task total(lend scores: List<int>) -> int {
+    pilot sum = 0
+    for each s in scores {
+        sum = sum + s
+    }
+    give back sum
+}
+
+task main() {
+    pilot scores = [3, 4, 5]
+    say total(scores)
+}
+```
+
+V4 refuses the call: `borrowed call argument needs lend` (`total.scores
+expects lend; pass lend scores or lend mut scores explicitly`). Write
+`total(lend scores)`, as section 14 does.
+
+A task that gives back a borrow says so in its type and in its `give back`:
+
+<!-- check: {"name": "lend-return", "v4": {"refuses": ["return type mismatch", "pick expects lend word but got word"]}, "v35": {"refuses": ["'lend' is a FREAK keyword (it marks ownership)"]}} -->
+```fk
+task pick(lend s: word) -> lend word {
+    give back s
+}
+
+task main() {
+    pilot line = "hello brave world"
+    pilot first = pick(lend line)
+    say line
+}
+```
+
+V4 refuses `give back s` here (`return type mismatch`: `pick expects lend word
+but got word`); `give back lend s` builds. V4 cannot print a `lend word` or
+call word methods on one yet (`say currently displays word, int, num, or
+bool; got lend word`, `lend word offers no method length`), and `+` between a
+`lend word` and a `word` is refused, so for words `.clone()` (section 14) is
+the practical fix today.
+
+## 17. V3.5 methods V4 does not have yet
+
+These V3.5 methods are refused by V4 with `receiver has no matching method`
+(`word offers no method split` and so on): `word.split(sep)`,
+`word.parse_int()`, `word.to_num()`, `int.wrapping_add` / `wrapping_sub` /
+`wrapping_mul` / `shr_logical` / `rotate_left` / `rotate_right` (V3.5 0.16.1),
+and `ByteBuffer.byte_at(i)` / `set_byte(i, v)` (V3.5 0.16.1).
+
+<!-- check: {"name": "missing-split", "v4": {"refuses": ["word offers no method split"]}, "v35": {"stdout": ["3"]}} -->
+```fk
+task main() {
+    pilot parts = "a,b,c".split(",")
+    say parts.length()
+}
+```
+
+<!-- check: {"name": "missing-wrapping", "v4": {"refuses": ["int offers no method wrapping_add"]}, "v35": {"stdout": ["-9223372036854775808"]}} -->
+```fk
+task main() {
+    pilot n = 9223372036854775807
+    say n.wrapping_add(1)
+}
+```
+
+<!-- check: {"name": "missing-byte-at", "v4": {"refuses": ["ByteBuffer offers no method set_byte", "ByteBuffer offers no method byte_at"]}, "v35": {"stdout": ["9"]}} -->
+```fk
+task main() {
+    pilot b = ByteBuffer::new()
+    b.write_byte(7)
+    b.set_byte(0, 9)
+    say b.byte_at(0)
+}
+```
+
+Until they land, write the loop yourself (for example over `char_at` and
+`index_of`-free scans), or keep the program on V3.5.
 
 ## What did not change
 
-These items were listed as V3 differences when the checklist was written. Each
-was checked again on V3.5 0.16.0, V3.5 `main` and V4 `main`, and all three
-agree, so a program that builds on 0.16 needs nothing here:
+These items were listed as V3 differences when the checklist was written, or
+have since been closed on V4. Each builds and prints the same on V3.5 and V4:
 
-- **A task with no return type is `-> void`** (decision 13). Both refuse
-  `give back n * 2` in `task twice(n: int)`; write `task twice(n: int) -> int`.
+<!-- check: {"name": "same-void", "v4": {"refuses": ["twice expects void but got int"]}, "v35": {"refuses": ["void task 'twice' cannot give back a value"]}} -->
+```fk
+task twice(n: int) {
+    give back n * 2
+}
+
+task main() {
+    say twice(4)
+}
+```
+
+- **A task with no return type is `-> void`** (decision 13). Both refuse the
+  snippet above; write `task twice(n: int) -> int`.
 - **`num` never narrows implicitly** (section 7). Both refuse
   `pilot n: int = 2.5`.
-- **`TRUE` and `Yes` mean true.** V3.5 0.16.0, V3.5 `main`, the Python
-  bootstrap lexer and V4 all print `true` for `say TRUE` and `say Yes`. The
-  checklist's note that V3 reads them as false does not reproduce on any
-  current compiler.
-- **Semicolons and `pilot mut`.** `pilot mut count = 1;` and
-  `count = count + 1;` build and print `2` on both.
+- **`TRUE` and `Yes` mean true**, and **semicolons and `pilot mut`** are
+  accepted:
+
+<!-- check: {"name": "same-bool-semicolon", "v4": {"stdout": ["true", "true", "2"]}, "v35": {"stdout": ["true", "true", "2"]}} -->
+```fk
+task main() {
+    say TRUE
+    say Yes
+    pilot mut count = 1;
+    count = count + 1;
+    say count
+}
+```
+
+  The checklist's note that V3 reads `TRUE`/`Yes` as false does not reproduce
+  on any current compiler.
 - **Pilots are mutable and inner blocks may shadow** (decisions 12 and 14).
-  `pilot x = 1` then `x = 5` works on both, `--strict-borrow` included, and an
-  inner `pilot x = 2` shadows the outer `x` on both. `fixed pilot` is
-  immutable on both.
+  `fixed pilot` is immutable on both:
+
+<!-- check: {"name": "same-shadow", "v4": {"stdout": ["2", "5"]}, "v35": {"stdout": ["2", "5"]}} -->
+```fk
+task main() {
+    pilot x = 1
+    x = 5
+    if x > 0 {
+        pilot x = 2
+        say x
+    }
+    say x
+}
+```
+
 - **`main` takes no parameters.** Both refuse `task main(args: List<word>)`
   and point to `process::args_count()` / `process::arg(i)`.
+- **Counted loops**: `for each i in a..b` (with `..=` and `step`), `repeat N
+  times with i` and C-style `for (pilot i = 0; i < n; i += 1)` behave the same:
+
+<!-- check: {"name": "same-loops", "v4": {"stdout": ["1", "3", "5", "0", "1", "0", "1"]}, "v35": {"stdout": ["1", "3", "5", "0", "1", "0", "1"]}} -->
+```fk
+task main() {
+    for each i in 1..=5 step 2 {
+        say i
+    }
+    repeat 2 times with k {
+        say k
+    }
+    for (pilot j = 0; j < 2; j += 1) {
+        say j
+    }
+}
+```
+
+- **Word ordering and the V3.5 word helpers**: `<`, `<=`, `>`, `>=` compare
+  words byte by byte, and `trim()`, `replace(old, new)`, `repeated(n)`,
+  `to_upper()`, `to_lower()`, `contains`, `starts_with` and `ends_with` give
+  the same results for ASCII text:
+
+<!-- check: {"name": "same-words", "v4": {"stdout": ["true", "a;b", "abab", "MEIYA", "true"]}, "v35": {"stdout": ["true", "a;b", "abab", "MEIYA", "true"]}} -->
+```fk
+task main() {
+    say "apple" < "banana"
+    say "  a,b ".trim().replace(",", ";")
+    say "ab".repeated(2)
+    say "meiya".to_upper()
+    say "takeru".starts_with("ta")
+}
+```
+
+- **The system builtins** `time::now_ms`, `time::sleep`, `process::env`,
+  `process::exit`, `fs::write` / `append` / `exists` / `delete`, `ByteBuffer`
+  and its 21 V3.5 methods, `io::write`, `chr(code)` and `word.code()`.
 
 ## New in V4 that V3.5 refuses
 
 These do not change any V3.5 program, but a program that uses them builds on
-V4 only. All are on `claude/rv3-surface2` (open):
+V4 only:
 
 - `isekai { ... } bringing back { a, b }` (bible 5.7)
 - `foreshadow pilot x = ...` and `payoff x` / `payoff { a, b }` (bible 5.2)
 - call prefixes `knowing this will hurt,`, `sadly`, `for science,` (bible 5.1)
 - `done` as a block closer (bible 1.2)
+- `uint` and `tiny` bindings and their conversions (section 7)
+- `lend` / `lend mut` parameters and arguments (section 16)
 - item annotations such as `@deprecated` kept on tasks, and `@link_name` on
   extern members linked as the C symbol, as V3.5 does
 
+<!-- check: {"name": "new-in-v4", "v4": {"stdout": ["fresh", "7"]}, "v35": {"refuses": ["unexpected 'isekai'", "unexpected 'foreshadow'"]}} -->
+```fk
+task main() {
+    isekai {
+        pilot found = 7
+        say "fresh"
+    } bringing back { found }
+    foreshadow pilot debt = 1
+    payoff debt
+    say found
+}
+```
+
 ## Checking a whole program
 
-The V4 parity runner (#409, open) builds every `tests/suite` program and the
-V3 golden corpus with V4 in bootstrap root mode and compares exit status,
-stderr and stdout with V3. At that PR, 16 of 33 programs pass and every
-failure is a named compile-time rejection, not a miscompile; in strict root
-mode 4 of 30 pass, which is section 1 at work. The same approach works for
-your program: build it with `--bootstrap-root` first to separate root-mode
-changes from everything else, then move the root statements into `main`.
+The V4 parity runner (`tests/v4_parity/run_parity.py`, CI job "V4 parity
+with V3") builds every `tests/suite` program and the V3 golden corpus with V4
+in bootstrap root mode and compares exit status, stderr and stdout with V3:
+all 24 suite programs in the contract and all 6 golden cases pass. The same
+approach works for your program: build it with `--bootstrap-root` first to
+separate root-mode changes from everything else, then move the root
+statements into `main`, import what it calls from std (section 15), and fix
+what Meiya reports (sections 14 and 16).
