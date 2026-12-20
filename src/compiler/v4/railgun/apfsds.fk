@@ -555,6 +555,9 @@ task ap_mem2reg() -> void {
 -- the signed pair), so the call is exactly sdiv/srem (udiv/urem), which
 -- CONDENSER folds further and SLAMFIRE lowers without a call. Called
 -- from cd_fold on every call; true when i became that instruction.
+-- V4's alwaysinline freak_v4_int_div_inline / _mod_inline wrappers need
+-- no name here: CONDENSER inlines them first, and a constant divisor
+-- folds their checks away (rgir_tests/condense/inline_div.rgir).
 task ap_fold_call(i: int) -> bool {
     pilot c = rg_iget(ri_i_aux, i)
     pilot f = rg_iget(ri_call_callee, c)
