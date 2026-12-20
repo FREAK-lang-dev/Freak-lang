@@ -41,6 +41,7 @@ import json
 import os
 import platform
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -57,6 +58,8 @@ SCHEMA = "freak.v4.runtime-vs-v3.v1"
 # Generous: word_append on a copying lowering is quadratic by design.
 RUN_TIMEOUT_SECONDS = 600
 BUILD_TIMEOUT_SECONDS = 900
+# How long an interrupted build gets to close its own process trees.
+STOP_GRACE_SECONDS = 30
 
 
 def sha256(path: Path) -> str:
@@ -87,6 +90,30 @@ def clean_env() -> dict[str, str]:
     return env
 
 
+def stop_tree(process: subprocess.Popen) -> None:
+    """Stop an interrupted or timed-out build and reap it.
+
+    build_v4.py runs the compiler and Clang through check_v4's ProcessTree,
+    which starts each in its own session, so killing the wrapper's process
+    group would leave them running. SIGINT lets the wrapper's
+    run_with_heartbeat close those trees itself; whatever is left of the
+    wrapper's group after STOP_GRACE_SECONDS is killed.
+    """
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGINT)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=STOP_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+
 def build(route: str, source: Path, out: Path, freak: Path, v4_compiler: Path) -> tuple[bool, str, float]:
     if route == "v4":
         command = [sys.executable, "-B", str(BUILD_V4), str(source), "-o", str(out),
@@ -96,11 +123,25 @@ def build(route: str, source: Path, out: Path, freak: Path, v4_compiler: Path) -
     else:
         command = [str(freak), "build", str(source), "--c", "-o", str(out)]
     started = time.perf_counter()
-    result = subprocess.run(command, cwd=out.parent, capture_output=True, text=True, errors="replace",
-                            timeout=BUILD_TIMEOUT_SECONDS, env=clean_env())
-    elapsed = time.perf_counter() - started
-    ok = result.returncode == 0 and out.is_file()
-    return ok, (result.stdout + result.stderr)[-3000:], elapsed
+    with tempfile.TemporaryFile() as log:
+        # Own session, so stop_tree can signal the wrapper's whole group.
+        process = subprocess.Popen(command, cwd=out.parent, stdout=log, stderr=subprocess.STDOUT,
+                                   stdin=subprocess.DEVNULL, env=clean_env(), start_new_session=True)
+        try:
+            returncode = process.wait(timeout=BUILD_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            stop_tree(process)
+            returncode = None
+        except BaseException:
+            stop_tree(process)
+            raise
+        elapsed = time.perf_counter() - started
+        log.seek(0)
+        text = log.read().decode("utf-8", "replace")
+    if returncode is None:
+        text += f"\nbuild stopped after {BUILD_TIMEOUT_SECONDS} s"
+    ok = returncode == 0 and out.is_file()
+    return ok, text[-3000:], elapsed
 
 
 def run_once(binary: Path) -> dict:
