@@ -54,7 +54,9 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -80,6 +82,8 @@ REAL_PROGRAM = ROOT / "benchmarks" / "v4" / "runtime_vs_v3" / "json.fk"
 # The V4 host profile V3.5 compiles the V4 crates with (v35_seed.HOST_PROFILE).
 HOST_PROFILE = "--bootstrap-compat=v4-host-bootstrap-v1"
 BUILD_TIMEOUT_SECONDS = 3600
+# build_v4.emit_module's module start marker in build_llvm.fk's output.
+MODULE_MARKER = re.compile(r"^@@V4-MODULE\r?$", re.MULTILINE)
 
 
 def sha256(path: Path) -> str:
@@ -98,18 +102,31 @@ def timed(command: list[str], cwd: Path) -> dict:
     """Wall and process-tree CPU seconds of one build, with its exit and log tail."""
     with tempfile.TemporaryFile() as log:
         started = time.perf_counter()
+        # Own session, so an interrupt can stop the whole build tree
+        # (build_v4.py starts the compiler and Clang as its children).
         process = subprocess.Popen(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
-                                   stdin=subprocess.DEVNULL, env=clean_env())
+                                   stdin=subprocess.DEVNULL, env=clean_env(), start_new_session=True)
         try:
             _, status, usage = os.wait4(process.pid, 0)
         except BaseException:
-            process.kill()
+            stop_tree(process)
             raise
         wall = time.perf_counter() - started
         log.seek(0)
-        tail = log.read()[-2000:].decode("utf-8", "replace")
+        output = log.read()
+    text = output.decode("utf-8", "replace")
     return {"wall": wall, "cpu": usage.ru_utime + usage.ru_stime,
-            "maxrss_kib": usage.ru_maxrss, "exit": os.waitstatus_to_exitcode(status), "log": tail}
+            "maxrss_kib": usage.ru_maxrss, "exit": os.waitstatus_to_exitcode(status),
+            "log": text[-2000:], "module_markers": len(MODULE_MARKER.findall(text))}
+
+
+def stop_tree(process: subprocess.Popen) -> None:
+    """Kill the build's process group and reap the wrapper."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
 
 
 class Case:
@@ -211,7 +228,11 @@ def measure_case(case: Case, routes: list[str], samples: int, work: Path, args) 
                 out = directory / (case.source.name + ".c")
                 out.unlink(missing_ok=True)
             result = timed(route_command(route, case, out, args), directory)
-            ok = result["exit"] == 0 and (route == "v4-front" or out.is_file())
+            # build_llvm.fk exits 0 after printing v4-errors for a rejected
+            # source, so a frontend sample counts only with exactly one module
+            # (the contract build_v4.emit_module checks).
+            produced = result["module_markers"] == 1 if route == "v4-front" else out.is_file()
+            ok = result["exit"] == 0 and produced
             entry = {"sample": sample, "wall": round(result["wall"], 4), "cpu": round(result["cpu"], 4),
                      "maxrss_kib": result["maxrss_kib"], "ok": ok}
             if not ok:
@@ -389,7 +410,9 @@ def main() -> int:
 def print_row(row: dict, routes: list[str]) -> None:
     label = f"{row['group']}/{row['name']}"[:28]
     if not row.get("ok"):
-        bad = {route: [e.get("exit") for e in row["routes"][route] if not e["ok"]] for route in routes}
+        # A large row measures only the native routes, not the frontend ones.
+        bad = {route: [e.get("exit") for e in row["routes"][route] if not e["ok"]]
+               for route in routes if route in row["routes"]}
         print(f"{label:<28} {row['lines']:>6} FAILED {bad}", flush=True)
         return
     cells = " ".join(f"{row[route + '_cpu']:>9.3f}" for route in routes if route + "_cpu" in row)
