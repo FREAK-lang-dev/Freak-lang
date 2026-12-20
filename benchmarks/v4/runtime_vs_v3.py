@@ -148,6 +148,11 @@ def build(route: str, source: Path, out: Path, freak: Path, v4_compiler: Path) -
     return ok, text[-3000:], elapsed
 
 
+def maxrss_kib(usage) -> int:
+    """Peak resident set in KiB: getrusage reports bytes on macOS, KiB elsewhere."""
+    return usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
+
+
 def run_once(binary: Path) -> dict:
     """One run: wall seconds, child CPU seconds, exit status and stdout.
 
@@ -159,11 +164,19 @@ def run_once(binary: Path) -> dict:
         process = subprocess.Popen([str(binary)], cwd=binary.parent, stdout=out, stderr=err,
                                    stdin=subprocess.DEVNULL)
         timed_out = threading.Event()
+        finished = threading.Event()
 
         def stop_at_deadline() -> None:
+            # wait4 below is the only reaper: os.kill, unlike Popen.kill,
+            # never polls (and so never reaps) the child itself.
+            if finished.is_set():
+                return
             timed_out.set()
-            # Popen.kill skips a process that wait4 already reaped.
-            process.kill()
+            try:
+                os.kill(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                # The program exited on its own just before the deadline.
+                pass
 
         deadline = threading.Timer(RUN_TIMEOUT_SECONDS, stop_at_deadline)
         deadline.daemon = True
@@ -171,12 +184,14 @@ def run_once(binary: Path) -> dict:
         try:
             _, status, usage = os.wait4(process.pid, 0)
         except BaseException:
+            finished.set()
+            deadline.cancel()
             # The benchmark program starts no children: kill and reap it.
             process.kill()
             process.wait()
             raise
-        finally:
-            deadline.cancel()
+        finished.set()
+        deadline.cancel()
         wall = time.perf_counter() - started
         process.returncode = os.waitstatus_to_exitcode(status)
         # A timer that fires just as the program exits on its own kills nothing.
@@ -187,7 +202,7 @@ def run_once(binary: Path) -> dict:
         if stopped:
             stderr += f"\nstopped after {RUN_TIMEOUT_SECONDS} s"
         return {"wall": wall, "cpu": usage.ru_utime + usage.ru_stime,
-                "maxrss_kib": usage.ru_maxrss, "exit": process.returncode,
+                "maxrss_kib": maxrss_kib(usage), "exit": process.returncode,
                 "timed_out": stopped,
                 "stdout": out.read().decode("utf-8", "replace"),
                 "stderr": stderr}
@@ -258,21 +273,25 @@ def main() -> int:
                         help="a built V4 compiler (default: build_v4.bootstrap)")
     parser.add_argument("--routes", nargs="+", choices=ROUTES, default=list(ROUTES))
     parser.add_argument("--bench", nargs="+", default=None, help="only these programs (by stem)")
-    parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--samples", type=int, default=3, help="timed runs per route (at least 1)")
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--check", action="store_true", help="build and compare output only; no timing")
     parser.add_argument("--work", type=Path, default=None, help="keep binaries here (default: a temp dir)")
     parser.add_argument("--json", type=Path, default=None)
     args = parser.parse_args()
+    if not args.check and args.samples < 1:
+        parser.error(f"--samples must be at least 1 when timing, got {args.samples}")
 
     clang = shutil.which("clang") or "clang"
     freak = args.freak.resolve()
-    if any(route.startswith("v35") for route in args.routes) and not freak.is_file():
-        parser.error(f"V3.5 CLI not found: {freak} (build it with the ci.yml 'Build full CLI' steps)")
-    v4_compiler = (args.v4_compiler or default_v4_compiler(clang)).resolve()
     selected = programs(args.bench)
     if not selected:
         parser.error("no benchmark programs selected")
+    # V4-only programs run on the v4 route whatever --routes says.
+    effective = {route for _, _, v4_only in selected for route in (["v4"] if v4_only else args.routes)}
+    if any(route.startswith("v35") for route in effective) and not freak.is_file():
+        parser.error(f"V3.5 CLI not found: {freak} (build it with the ci.yml 'Build full CLI' steps)")
+    v4_compiler = (args.v4_compiler or default_v4_compiler(clang)).resolve() if "v4" in effective else None
 
     report = {
         "schema": SCHEMA, "mode": "check" if args.check else "timing",
@@ -281,7 +300,7 @@ def main() -> int:
         "clang": tool_version([clang, "--version"]),
         "freak": {"path": str(freak), "version": tool_version([str(freak), "--version"]),
                   "sha256": sha256(freak) if freak.is_file() else ""},
-        "v4_compiler": {"path": str(v4_compiler), "sha256": sha256(v4_compiler)},
+        "v4_compiler": {"path": str(v4_compiler), "sha256": sha256(v4_compiler)} if v4_compiler else None,
         "samples": args.samples, "warmups": args.warmups,
         "loadavg_start": loadavg(), "benchmarks": [],
     }
