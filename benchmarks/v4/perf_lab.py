@@ -61,6 +61,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -82,6 +83,9 @@ REAL_PROGRAM = ROOT / "benchmarks" / "v4" / "runtime_vs_v3" / "json.fk"
 # The V4 host profile V3.5 compiles the V4 crates with (v35_seed.HOST_PROFILE).
 HOST_PROFILE = "--bootstrap-compat=v4-host-bootstrap-v1"
 BUILD_TIMEOUT_SECONDS = 3600
+# The exit a build stopped at BUILD_TIMEOUT_SECONDS reports if its wrapper
+# still exited 0 (coreutils timeout's convention), so callers count it failed.
+TIMEOUT_EXIT = 124
 # How long an interrupted build gets to close its own process trees.
 STOP_GRACE_SECONDS = 30
 # build_v4.emit_module's module start marker in build_llvm.fk's output.
@@ -107,17 +111,55 @@ def timed(command: list[str], cwd: Path) -> dict:
         # Own session, so stop_tree can signal the wrapper's whole group.
         process = subprocess.Popen(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
                                    stdin=subprocess.DEVNULL, env=clean_env(), start_new_session=True)
+        # os.wait4 has no timeout. At the deadline a timer signals the build's
+        # group like stop_tree does (SIGINT, then SIGKILL after the grace
+        # period) but leaves the reaping to wait4 below.
+        finished = threading.Event()
+        timed_out = threading.Event()
+
+        def stop_at_deadline() -> None:
+            if finished.is_set():
+                return
+            timed_out.set()
+            for signum in (signal.SIGINT, signal.SIGKILL):
+                try:
+                    os.killpg(process.pid, signum)
+                except ProcessLookupError:
+                    # The whole group has already exited.
+                    return
+                if finished.wait(STOP_GRACE_SECONDS):
+                    return
+
+        deadline = threading.Timer(BUILD_TIMEOUT_SECONDS, stop_at_deadline)
+        deadline.daemon = True
+        deadline.start()
         try:
             _, status, usage = os.wait4(process.pid, 0)
         except BaseException:
+            finished.set()
+            deadline.cancel()
             stop_tree(process)
             raise
+        finished.set()
+        deadline.cancel()
+        process.returncode = os.waitstatus_to_exitcode(status)
+        if timed_out.is_set():
+            # Children the wrapper left behind in its group.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                # Nothing of the group is left to kill.
+                pass
         wall = time.perf_counter() - started
         log.seek(0)
         output = log.read()
     text = output.decode("utf-8", "replace")
+    exit_code = process.returncode
+    if timed_out.is_set():
+        text += f"\nbuild stopped after {BUILD_TIMEOUT_SECONDS} s"
+        exit_code = exit_code or TIMEOUT_EXIT
     return {"wall": wall, "cpu": usage.ru_utime + usage.ru_stime,
-            "maxrss_kib": usage.ru_maxrss, "exit": os.waitstatus_to_exitcode(status),
+            "maxrss_kib": usage.ru_maxrss, "exit": exit_code, "timed_out": timed_out.is_set(),
             "log": text[-2000:], "module_markers": len(MODULE_MARKER.findall(text))}
 
 
