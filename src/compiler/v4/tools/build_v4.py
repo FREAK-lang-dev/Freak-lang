@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 import check_v4 as checks
 
@@ -283,6 +284,81 @@ def cached_native_link_command(
     ]
 
 
+def cached_native_objects_link_command(
+    clang: str,
+    objects: list[Path],
+    output: Path,
+    module_text: str,
+    *,
+    extra_sources: tuple[str, ...] = (),
+) -> list[str]:
+    """Link per-module objects (`--incremental`) with the cached runtime objects.
+
+    The same command as cached_native_link_command, with the program's
+    objects in place of its one LLVM module; TLS units are linked when the
+    whole program's module declares them."""
+    runtime_objs = native_runtime_objects(clang, opt=2, needs_tls=module_needs_tls(module_text))
+    linker_args = ["-fuse-ld=lld"] if (sys.platform.startswith("linux") and shutil.which("ld.lld")) else []
+    return [
+        clang, "-w", "-O2",
+        *(str(obj) for obj in objects), *extra_sources,
+        *(str(obj) for obj in runtime_objs),
+        f"-I{checks.RUNTIME_ROOT}",
+        "-o", str(output),
+        *linker_args,
+        *checks.runtime_platform_final_link_args(),
+    ]
+
+
+def incremental_module():
+    """v4_incremental, imported on first use (only --incremental needs it)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import v4_incremental
+    return v4_incremental
+
+
+def incremental_link(args: argparse.Namespace, clang: str, compiler: Path, module: str, compiler_output: str,
+                     root_mode: str, target: str) -> bool:
+    """Link through per-module objects; False when the build cannot be split
+    (the caller then links the whole module, as without --incremental)."""
+    incremental = incremental_module()
+    identity = {
+        "schema": incremental.SCHEMA,
+        "compiler": incremental.file_sha256(compiler),
+        "root_mode": root_mode,
+        "target": target,
+        "panic": args.panic,
+        # Objects and the link use -O2, as the whole-module link does.
+        "opt": "2",
+        "clang": incremental.clang_identity(clang),
+    }
+    cache = args.incremental_cache or (checks.RUNTIME_BUILD_ROOT / "v4_incremental")
+
+    def run(command: list[str], label: str):
+        return checks.run_with_heartbeat(command, label=label, timeout_seconds=120, memory_limit_mb=1024)
+
+    try:
+        result = incremental.build_objects(
+            clang=clang, module_text=module, compiler_output=compiler_output, cache=cache,
+            identity=identity, output=args.output, opt=2, run=run, display=display_path)
+    except incremental.Fallback as reason:
+        print(f"v4-incremental=off reason={reason}")
+        return False
+    for line in result.lines:
+        print(line)
+    command = cached_native_objects_link_command(clang, result.objects, args.output, module,
+                                                 extra_sources=tuple(str(path) for path in args.link_input))
+    started = time.perf_counter()
+    linked = checks.run_with_heartbeat(command, label="V4 native link (incremental)",
+                                       timeout_seconds=120, memory_limit_mb=1024)
+    if linked.returncode != 0:
+        raise RuntimeError(f"LLVM native link failed:\n{linked.stdout}{linked.stderr}")
+    print(f"v4-incremental link_ms={(time.perf_counter() - started) * 1000:.0f}")
+    return True
+
+
 def native_link_command(clang: str, llvm_path: Path, output: Path, extra: tuple[Path, ...] = ()) -> list[str]:
     # Compiler-private V4 helpers supplement the existing adapter/core runtime.
     # std::tls programs also link the TLS units, as V3.5 does.
@@ -404,6 +480,17 @@ def annotate_output(text: str) -> str:
 
 def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind",
                 root_mode: str = "strict") -> str:
+    return emit_module_output(compiler, source, target, panic, root_mode)[0]
+
+
+# Lines `units=on` adds for incremental builds; they are build-tool input,
+# not output for the person running the build.
+UNIT_LINE = re.compile(r"^v4-unit-(?:edge|body) .*(?:\r?\n|$)", re.MULTILINE)
+
+
+def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "unwind",
+                       root_mode: str = "strict", units: bool = False) -> tuple[str, str]:
+    """The emitted LLVM module and the compiler's output before it."""
     if panic not in ("unwind", "abort"):
         raise RuntimeError(f"unsupported V4 panic policy: {panic}")
     if root_mode not in ("strict", "bootstrap", "script"):
@@ -418,6 +505,8 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
     if root_mode != "strict":
         command.append(root_mode)
     command.append("std=" + str(std_root()))
+    if units:
+        command.append("units=on")
     result = checks.run_with_heartbeat(
         command,
         label=f"V4 compile: {source.name}", timeout_seconds=900,
@@ -429,9 +518,9 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
     marker = markers[0]
     prefix = result.stdout[:marker.start()]
     module = result.stdout[marker.end():]
-    print(annotate_output(prefix.strip()))
+    print(annotate_output(UNIT_LINE.sub("", prefix).strip()))
     llvm_text_floor_module().require_text_floor(module, f"V4 compile: {source.name}")
-    return module
+    return module, prefix
 
 
 class FlattenedSource:
@@ -513,6 +602,13 @@ def main() -> int:
                         help="build this file as a script: its root statements and root pilots "
                              "are the program, run in order (V3 script entries, bible 1.1); "
                              "imported modules keep strict root scope")
+    parser.add_argument("--incremental", action="store_true",
+                        help="link a multi-module program from one cached native object per module: "
+                             "only modules whose text, or the text of a module they import (transitively), "
+                             "or the build identity changed are recompiled (the V4 compiler still lowers "
+                             "the joined program)")
+    parser.add_argument("--incremental-cache", type=Path, default=None,
+                        help="directory of the --incremental object cache (default: build/v4_smoke/v4_incremental)")
     parser.add_argument("--with-crates", action="store_true",
                         help="prepend the V4 crates in CRATE_ORDER (crate-sources.manifest) "
                              "to the sources; implies --bootstrap-root")
@@ -525,6 +621,8 @@ def main() -> int:
         STD_ROOT_OVERRIDE = args.std_root.resolve()
     if args.script_root and (args.bootstrap_root or args.with_crates):
         parser.error("--script-root cannot be combined with --bootstrap-root or --with-crates")
+    if args.incremental and args.emit_llvm:
+        parser.error("--incremental links native objects; it cannot be combined with --emit-llvm")
     if args.compiler is not None:
         os.environ[COMPILER_ENV] = str(args.compiler)
     clang = shutil.which("clang")
@@ -591,7 +689,12 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
             require_distinct_output(prebuilt, args.output)
         compiler = bootstrap(clang, args.compiler_opt)
         root_mode = "bootstrap" if args.bootstrap_root else ("script" if args.script_root else "strict")
-        if root_mode != "strict":
+        incremental = getattr(args, "incremental", False) and not args.emit_llvm and not wasm
+        compiler_output = ""
+        if incremental:
+            module, compiler_output = emit_module_output(compiler, args.source, target, args.panic,
+                                                         root_mode=root_mode, units=flattened is None)
+        elif root_mode != "strict":
             module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode)
         elif args.panic == "unwind":
             module = emit_module(compiler, args.source, target)
@@ -624,7 +727,9 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
             with tempfile.TemporaryDirectory(prefix="freak-v4-link-") as temporary:
                 llvm_path = Path(temporary) / "module.ll"
                 llvm_path.write_bytes(module.encode("utf-8"))
-                if wasm:
+                if incremental and incremental_link(args, clang, compiler, module, compiler_output, root_mode, target):
+                    result = None
+                elif wasm:
                     # One self-contained module: V4 core runtime plus FREAK's
                     # own WASI platform layer, no wasi-libc (wasm_target.py).
                     wasm_target_module().link(clang, llvm_path, args.output,
