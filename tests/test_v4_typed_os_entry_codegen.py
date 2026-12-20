@@ -365,12 +365,6 @@ class PureGateTests(unittest.TestCase):
                 fallback = source_task_ast(Parser, builder, "v4_mir_lower_expr_expected").body.statements[-1]
                 self.assertEqual(fallback.value.args[2].name,"v4_mir_rvalue_unknown")
                 native = source_task_ast(Parser, llvm, "v4_codegen_llvm_native_rvalue_error")
-                builtin = source_task_ast(Parser, llvm, "v4_codegen_llvm_v35_builtin_call")
-                # The Unknown rvalue is the shadowed call itself, not a V3.5
-                # http_server:: / json_document:: builtin, so the real helper
-                # answers "" and the generic fence stays.
-                leaves.update({"v4_mir_rvalue_text":lambda *args:"process :: arg ( 1 )",
-                               "v4_codegen_llvm_v35_builtin_call":lambda text:evaluate_source_branch(builtin,[text],{},{})})
                 mir_source = (core / "src/compiler/v4/crates/freak_mir/src/lib.fk").read_text()
                 constants = {node.name:node.value.value for node in Parser.from_source(mir_source.split("\ntask ",1)[0]).statements
                              if type(node).__name__ == "PilotDecl" and type(node.value).__name__ == "StrLit"}
@@ -493,9 +487,6 @@ class PureGateTests(unittest.TestCase):
             self.assertEqual(fallback.value.args[4].value, "")
             self.assertEqual(fallback.value.args[8].name, "v4_ty_unknown")
             native = source_task_ast(Parser, llvm, "v4_codegen_llvm_native_rvalue_error")
-            builtin = source_task_ast(Parser, llvm, "v4_codegen_llvm_v35_builtin_call")
-            helpers.update({"v4_mir_rvalue_text": lambda *args: "process :: arg ( 1 )",
-                            "v4_codegen_llvm_v35_builtin_call": lambda text: evaluate_source_branch(builtin, [text], {}, {})})
             self.assertEqual(evaluate_source_branch(native, [0, 0, 0], helpers, constants), case["expected"])
 
     def test_formal_shadow_actual_fixture_protocol_rejects_all_wrong_facts(self):
