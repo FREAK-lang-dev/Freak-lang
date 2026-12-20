@@ -464,20 +464,29 @@ def judge(program: Program, v3: SideResult, v4: SideResult) -> tuple[str, str, t
 # Compilers
 
 
+# Banners src/cli/build.fk prints only when the toolchain or the CLI's own
+# payload fails (a Clang or link step, an LTO link, runtime payload lookup),
+# never for a diagnostic in the program. A rejected program prints its error
+# lines and then the general "BUILD FAILED" summary, which is not listed.
+V3_TOOLCHAIN_FAILURE_MARKERS = ("MISSION FAILED", "LTO BUILD FAILED", "PAYLOAD RESOLUTION FAILED")
+
+
 def v3_refusal_reason(output: str) -> str:
-    """The first error message of a failed V3.5 `freak build`."""
-    for raw in ANSI_RE.sub("", output).splitlines():
+    """The first error message of a failed V3.5 `freak build`, or a
+    "build failed: " reason when the toolchain, not the program, failed."""
+    lines = ANSI_RE.sub("", output).splitlines()
+    for raw in lines:
+        if any(marker in raw for marker in V3_TOOLCHAIN_FAILURE_MARKERS):
+            return "build failed: " + raw.strip()
+    for raw in lines:
         match = V3_ERROR_RE.match(raw)
         if match:
             return re.sub(r"\s*\(line \d+\)\s*$", "", raw.strip())
-    for raw in ANSI_RE.sub("", output).splitlines():
-        if "FAILED" in raw:
-            return raw.strip()
     return "build failed without an error line"
 
 
-# V3Builder.build's reasons when the CLI gave no diagnostic.
-V3_BROKEN_PREFIXES = ("build stopped: ", "build failed without an error line")
+# V3Builder.build's reasons when the build did not end in a diagnostic.
+V3_BROKEN_PREFIXES = ("build stopped: ", "build failed: ", "build failed without an error line")
 # run_parity.Runner.build's failure kinds that are not V4 diagnostics.
 V4_BROKEN_PREFIXES = ("compiler ", "no module emitted", "link failed")
 
