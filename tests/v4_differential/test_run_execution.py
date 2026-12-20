@@ -1,7 +1,6 @@
 """Compiler-free tests for the differential execution stage (run_execution.py)."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 from pathlib import Path
@@ -11,7 +10,6 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run_execution as rx  # noqa: E402
-from run_execution import ManifestError, Program, SideResult  # noqa: E402
 
 # Fingerprint of the checked-in generated corpus (execution.json seed 4,
 # 48 programs). A generator change must update it deliberately, because it
@@ -19,16 +17,16 @@ from run_execution import ManifestError, Program, SideResult  # noqa: E402
 GENERATED_CORPUS_SHA256 = "c00de783d6172a8eb3d290f688072c1a1e3c7fe17665feaffabc2276a105f63d"
 
 
-def ran(code: int, out: str, err: str = "") -> SideResult:
-    return SideResult(exit=code, stdout=out, stderr=err)
+def ran(code: int, out: str, err: str = "") -> rx.SideResult:
+    return rx.SideResult(exit=code, stdout=out, stderr=err)
 
 
-def refused(reason: str) -> SideResult:
-    return SideResult(refused=reason)
+def refused(reason: str) -> rx.SideResult:
+    return rx.SideResult(refused=reason)
 
 
-def program(ident: str = "p", accepts=None, divergence=None, refusals=None) -> Program:
-    return Program(ident, "held", b"", ident, accepts or {"v3": True, "v4": True},
+def program(ident: str = "p", accepts=None, divergence=None, refusals=None) -> rx.Program:
+    return rx.Program(ident, "held", b"", ident, accepts or {"v3": True, "v4": True},
                    divergence, refusals or {})
 
 
@@ -41,7 +39,7 @@ def base_manifest() -> dict:
     }
 
 
-def corpus() -> dict[str, list[Program]]:
+def corpus() -> dict[str, list[rx.Program]]:
     return {
         "held": [program("both"), program("v4-only", {"v3": False, "v4": True})],
         "generated": rx.generate_programs(1, 2),
@@ -107,7 +105,7 @@ class ManifestTests(unittest.TestCase):
     def rejects(self, mutate, needle: str):
         manifest = base_manifest()
         mutate(manifest)
-        with self.assertRaises(ManifestError) as caught:
+        with self.assertRaises(rx.ManifestError) as caught:
             self.load(manifest)
         self.assertIn(needle, str(caught.exception))
 
@@ -142,7 +140,7 @@ class ManifestTests(unittest.TestCase):
     def test_duplicate_ids_rejected(self):
         programs = corpus()
         programs["probe"] = [program("both")]
-        with self.assertRaises(ManifestError):
+        with self.assertRaises(rx.ManifestError):
             rx.load_manifest(base_manifest(), programs)
 
     def test_stale_row_basis(self):
