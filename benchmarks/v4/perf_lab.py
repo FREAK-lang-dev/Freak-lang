@@ -139,6 +139,7 @@ def stop_tree(process: subprocess.Popen) -> None:
         try:
             process.wait(timeout=STOP_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
+            # The wrapper did not finish its cleanup in time: SIGKILL below.
             pass
     try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -372,7 +373,11 @@ def main() -> int:
     sys.path.insert(0, str(TOOLS))
     import build_v4
     args.target = build_v4.host_target()
-    args.std_root = build_v4.std_root()
+    # Every build route runs under clean_env(), which drops FREAK_HOME, so
+    # build_v4 children read this checkout's std/. The v4-front route
+    # names the same root rather than build_v4.std_root(), which would
+    # follow an inherited FREAK_HOME.
+    args.std_root = ROOT / "std"
 
     scratch = tempfile.TemporaryDirectory(prefix="freak-perf-lab-") if args.work is None else None
     work = Path(scratch.name) if scratch else args.work.resolve()
