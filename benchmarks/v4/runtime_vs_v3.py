@@ -323,11 +323,15 @@ def main() -> int:
                         binaries[route] = binary
                 row["routes"][route] = entry
             if not args.check and binaries:
+                # A route with any failed warmup or sample gets no timing
+                # summary: its samples are not valid measurements.
+                runs_ok = {route: True for route in binaries}
                 for route, binary in binaries.items():
                     row["routes"][route]["samples"] = []
                     for warmup in range(args.warmups):
                         problem = run_problem(run_once(binary), want)
                         if problem:
+                            runs_ok[route] = False
                             failures.append(f"{name}/{route}: warmup {warmup}: {problem}")
                 order = list(binaries)
                 for sample in range(args.samples):
@@ -336,12 +340,16 @@ def main() -> int:
                         run = run_once(binaries[route])
                         problem = run_problem(run, want)
                         if problem:
+                            runs_ok[route] = False
                             failures.append(f"{name}/{route}: sample {sample}: {problem}")
                         row["routes"][route]["samples"].append(
                             {"sample": sample, "position": rotated.index(route), "wall": round(run["wall"], 4),
-                             "cpu": round(run["cpu"], 4), "maxrss_kib": run["maxrss_kib"]})
+                             "cpu": round(run["cpu"], 4), "maxrss_kib": run["maxrss_kib"], "ok": problem is None})
                 for route in binaries:
                     entry = row["routes"][route]
+                    entry["runs_ok"] = runs_ok[route]
+                    if not runs_ok[route]:
+                        continue
                     walls = [s["wall"] for s in entry["samples"]]
                     cpus = [s["cpu"] for s in entry["samples"]]
                     entry["wall_median"] = round(statistics.median(walls), 4)
