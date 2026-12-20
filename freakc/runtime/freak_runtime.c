@@ -2364,11 +2364,23 @@ int64_t freak_word_length(freak_word w) {
     return (int64_t)w.char_count;
 }
 
+static inline char freak_ascii_upper(unsigned char c) {
+    return (unsigned)(c - (unsigned char)'a') < 26u ? (char)(c - 32u) : (char)c;
+}
+
+static inline char freak_ascii_lower(unsigned char c) {
+    return (unsigned)(c - (unsigned char)'A') < 26u ? (char)(c + 32u) : (char)c;
+}
+
+static inline bool freak_ascii_isspace(unsigned char c) {
+    return c == ' ' || (unsigned)(c - (unsigned char)'\t') <= 4u;
+}
+
 freak_word freak_word_to_upper(freak_word w) {
     char* buf = freak_word_buf_alloc(w.length + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     for (size_t i = 0; i < w.length; i++) {
-        buf[i] = (char)toupper((unsigned char)w.data[i]);
+        buf[i] = freak_ascii_upper((unsigned char)w.data[i]);
     }
     buf[w.length] = '\0';
     return freak_word_own(buf, w.length);
@@ -2378,7 +2390,7 @@ freak_word freak_word_to_lower(freak_word w) {
     char* buf = freak_word_buf_alloc(w.length + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     for (size_t i = 0; i < w.length; i++) {
-        buf[i] = (char)tolower((unsigned char)w.data[i]);
+        buf[i] = freak_ascii_lower((unsigned char)w.data[i]);
     }
     buf[w.length] = '\0';
     return freak_word_own(buf, w.length);
@@ -2418,9 +2430,9 @@ bool freak_word_ends_with(freak_word w, freak_word suffix) {
 
 freak_word freak_word_trim(freak_word w) {
     size_t start = 0;
-    while (start < w.length && isspace((unsigned char)w.data[start])) start++;
+    while (start < w.length && freak_ascii_isspace((unsigned char)w.data[start])) start++;
     size_t end = w.length;
-    while (end > start && isspace((unsigned char)w.data[end - 1])) end--;
+    while (end > start && freak_ascii_isspace((unsigned char)w.data[end - 1])) end--;
     size_t new_len = end - start;
     char* buf = freak_word_buf_alloc(new_len + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
@@ -7396,12 +7408,34 @@ static freak_word freak_v3_join_piece(freak_v3_container *p, int64_t x, int64_t 
 static char *freak_v3_join_bytes(int64_t h, const char *sep, size_t sep_len, int64_t tag, size_t *out_len) {
     freak_v3_container *p = freak_v3_object(h, false);
     if (p->kind == FREAK_V3_SHAPE) freak_v3_fail("join on a list of shapes is not supported");
-    bool owned_pieces = p->kind == FREAK_V3_INT || p->kind == FREAK_V3_NUM;
     size_t total = 0, capacity = 64;
     char *buffer = freak_v3_alloc(capacity, 1);
+    char num_tmp[64];
     for (int64_t i = 0; i < p->length; i++) {
-        freak_word piece = freak_v3_join_piece(p, p->data[i], tag);
-        size_t need = piece.length + (i ? sep_len : 0);
+        const char *piece_data;
+        size_t piece_len;
+        if (p->kind == FREAK_V3_INT || p->kind == FREAK_V3_NUM) {
+            if (p->kind == FREAK_V3_NUM || tag == 1) {
+                double d;
+                memcpy(&d, &p->data[i], sizeof(d));
+                int formatted = snprintf(num_tmp, sizeof(num_tmp), "%.10g", d);
+                if (formatted < 0) formatted = 0;
+                if ((size_t)formatted >= sizeof(num_tmp)) formatted = (int)(sizeof(num_tmp) - 1);
+                piece_data = num_tmp;
+                piece_len = (size_t)formatted;
+            } else if (tag == 2) {
+                piece_data = p->data[i] ? "true" : "false";
+                piece_len = p->data[i] ? 4u : 5u;
+            } else {
+                piece_data = num_tmp;
+                piece_len = freak_format_int64_buf(num_tmp, p->data[i]);
+            }
+        } else {
+            freak_word piece = freak_v3_join_piece(p, p->data[i], tag);
+            piece_data = piece.data;
+            piece_len = piece.length;
+        }
+        size_t need = piece_len + (i ? sep_len : 0);
         if (need > SIZE_MAX - total - 1) freak_v3_fail("joined word is too large");
         if (total + need + 1 > capacity) {
             while (total + need + 1 > capacity) {
@@ -7413,8 +7447,7 @@ static char *freak_v3_join_bytes(int64_t h, const char *sep, size_t sep_len, int
             buffer = grown;
         }
         if (i && sep_len) { memcpy(buffer + total, sep, sep_len); total += sep_len; }
-        if (piece.length) { memcpy(buffer + total, piece.data, piece.length); total += piece.length; }
-        if (owned_pieces) freak_word_release_owned(&piece);
+        if (piece_len) { memcpy(buffer + total, piece_data, piece_len); total += piece_len; }
     }
     buffer[total] = '\0';
     *out_len = total;
