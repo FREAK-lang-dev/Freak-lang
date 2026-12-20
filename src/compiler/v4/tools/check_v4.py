@@ -526,6 +526,12 @@ CRATE_BOUNDARY_FORBIDDEN = {
         ("analysis drop move access", "v4_mir_drop_rvalue_"),
         ("analysis drop row access", "v4_mir_drop_row_"),
         ("analysis drop plan access", "v4_mir_drop_plan_"),
+        # A4 guard: codegen performs no borrow, move or liveness analysis.
+        # Which locals it owns, moves, flags and releases all come from
+        # Runtime MIR (v4_mir_runtime_*); codegen never derives them from
+        # types itself (its old v4_codegen_llvm_word_local_is_owned did).
+        ("codegen local ownership analysis", "_local_is_owned("),
+        ("codegen rvalue ownership analysis", "_rvalue_is_owned"),
     ],
     # Architecture lane A4: the Runtime MIR stage reads Built MIR, Meiya and
     # TY facts. No syntax, HIR or Resolve, and no LLVM emission.

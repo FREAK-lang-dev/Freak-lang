@@ -40,6 +40,9 @@ task v4_runtime_cleanup_test_good() -> word {
     pilot first = v4_mir_runtime_cleanup_edge_first(mir, 0, 0, 0)
     pilot second = v4_mir_drop_row_next(first)
     if v4_mir_drop_row_mode(first) != v4_mir_drop_mode_drop_if or v4_mir_drop_row_local(first) != 1 or v4_mir_drop_row_mode(second) != v4_mir_drop_mode_drop or v4_mir_drop_row_local(second) != 0 or v4_mir_drop_row_next(second) >= 0 { give back "wrong cleanup statement order" }
+    -- Codegen lowers only sealed Runtime MIR: which locals own storage is
+    -- read from it (v4_mir_runtime_local_owned), not derived from types.
+    if v4_mir_runtime_seal(mir) != "" or not v4_mir_runtime_ready(mir) { give back "Runtime MIR did not seal" }
     v4_codegen_llvm_active_owned_mir = mir
     pilot llvm = v4_codegen_llvm_block_terminator_line(mir, 0, 0)
     pilot inline_edge = v4_codegen_llvm_block_terminator_line(mir, 0, 1)

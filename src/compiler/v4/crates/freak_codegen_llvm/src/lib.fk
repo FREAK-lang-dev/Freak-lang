@@ -2967,7 +2967,7 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             pilot old = "%lent.old." + word_from_int(body_id) + "." + word_from_int(stmt_id)
             value_lines = value_lines + "  " + old + " = load i64, ptr " + v4_codegen_llvm_local_slot(local_id) + "\n  call void @freak_v4_word_drop(i64 " + old + ")\n"
         }
-        if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_local_is_owned(mir_id, body_id, local_id) {
+        if v4_codegen_llvm_active_owned_mir == mir_id and v4_mir_runtime_local_owned(mir_id, body_id, local_id) {
             value_lines = value_lines + v4_codegen_llvm_drop_rows_lines(mir_id, body_id, v4_mir_runtime_replace_cleanup_first(mir_id, body_id, stmt_id), "replace." + word_from_int(stmt_id))
             value_lines = value_lines + v4_codegen_llvm_store_text(local_ty, v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp), v4_codegen_llvm_local_slot(local_id))
             give back value_lines + v4_codegen_llvm_flag_store_line(v4_mir_runtime_store_sets_flag(mir_id, body_id, stmt_id), "true")
@@ -3086,7 +3086,7 @@ task v4_codegen_llvm_body_line_from_mir(mir_id: int, body_id: int) -> word {
         -- writes of the local (through `lend mut`) reach that place directly.
         pilot aggregate_param: bool = v4_codegen_llvm_param_is_aggregate(mir_id, body_id, local_id) or v4_codegen_llvm_local_is_lent_param(mir_id, body_id, local_id)
         if v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id) { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_closure_capture_slot_lines(mir_id, body_id, local_id)) } else if aggregate_param { v4_codegen_llvm_fragment_push(parts, "  " + v4_codegen_llvm_local_slot(local_id) + " = getelementptr inbounds i8, ptr %arg." + word_from_int(local_id) + ", i64 0\n") } else { v4_codegen_llvm_fragment_push(parts, "  " + v4_codegen_llvm_local_slot(local_id) + " = alloca " + local_ty + "\n") }
-        if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_word_local_is_owned(mir_id, body_id, local_id) {
+        if v4_codegen_llvm_active_owned_mir == mir_id and v4_mir_runtime_local_owned(mir_id, body_id, local_id) {
             pilot initial_value = "0"
             if v4_mir_scalar_sum_kind(mir_id, v4_mir_local_ty(mir_id, body_id, local_id)) != "" or local_ty != "i64" { initial_value = "zeroinitializer" }
             -- An aggregate parameter's storage already holds the caller's copy.
@@ -6293,14 +6293,6 @@ task v4_codegen_llvm_scalar_sum_runtime_lines(mir: int) -> word {
     give back out
 }
 
--- Owned storage: words, the two Sum carriers, and native aggregates that
--- hold words (one drop flag per local; the aggregate moves as one value).
-task v4_codegen_llvm_word_local_is_owned(mir_id: int, body_id: int, local_id: int) -> bool {
-    if local_id < 0 or local_id >= v4_mir_body_local_count(mir_id, body_id) or v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value { give back false }
-    pilot local_ty = v4_mir_local_ty(mir_id, body_id, local_id)
-    give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), local_ty) or (v4_codegen_llvm_active_owned_mir == mir_id and (v4_codegen_llvm_type_owns_words(mir_id, local_ty) or v4_mir_local_is_shared_view(mir_id, body_id, local_id)))
-}
-
 task v4_codegen_llvm_word_flag_slot(local_id: int) -> word {
     give back "%word." + word_from_int(local_id) + ".live"
 }
@@ -9004,10 +8996,6 @@ task v4_codegen_llvm_native_closure_rvalue_error(mir_id: int, body_id: int, rval
         pilot owns: bool = v4_codegen_llvm_type_is_word_handle(capture_ty) or v4_codegen_llvm_type_owns_words(mir_id, capture_ty)
         if owns and (capture_kind == v4_mir_rvalue_capture_copy or capture_kind == v4_mir_rvalue_capture_move) { give back "native closure captures that move words are not yet supported: " + name }
         if owns and capture_kind == v4_mir_rvalue_capture_borrow_mut { give back "native mutable closure captures of words are not yet supported: " + name }
-        -- A value capture lives in the environment, which has no drop flag:
-        -- body entry would reset an owned local's slot. Refuse every owned
-        -- carrier (scalar sums included) until environments own values.
-        if v4_codegen_llvm_word_local_is_owned(mir_id, closure_body, inner) { give back "native closure captures that move or copy owned values are not yet supported: " + name }
         error = v4_codegen_llvm_native_type_error(capture_ty, false)
         if error != "" { give back error }
         capture_id += 1
@@ -10192,7 +10180,7 @@ task v4_codegen_llvm_slot_replace_lines(mir_id: int, body_id: int, stmt_id: int,
 task v4_codegen_llvm_word_drop_local_lines(mir_id: int, body_id: int, row: int, site: word) -> word {
     pilot local = v4_mir_runtime_cleanup_local(row)
     pilot mode = v4_mir_runtime_cleanup_mode(row)
-    if not v4_codegen_llvm_word_local_is_owned(mir_id, body_id, local) { give back "" }
+    if not v4_mir_runtime_local_owned(mir_id, body_id, local) { give back "" }
     pilot clear = v4_codegen_llvm_flag_store_line(v4_mir_runtime_cleanup_clears_flag(mir_id, body_id, row), "false")
     pilot shared_lines = v4_codegen_llvm_shared_local_drop_lines(mir_id, body_id, local, site, mode)
     if shared_lines != "" { give back shared_lines + clear }
@@ -10252,6 +10240,27 @@ task v4_codegen_llvm_drop_rows_lines(mir_id: int, body_id: int, first: int, labe
 -- The plan must cover exactly the locals whose type has drop glue, every
 -- move out of a word-owning aggregate place, and every store into a
 -- word-owning slot; anything else stays refused by name.
+-- A value capture lives in the closure environment, which has no drop
+-- flag: body entry would reset an owned local's slot. Every capture local
+-- Runtime MIR owns (scalar sums included) is refused until environments own
+-- values.
+task v4_codegen_llvm_closure_capture_owned_error(mir_id: int, body: int) -> word {
+    pilot value = 0
+    repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
+        if v4_mir_rvalue_kind(mir_id, body, value) == v4_mir_rvalue_closure {
+            pilot closure_body = v4_mir_closure_rvalue_body(mir_id, body, value)
+            pilot capture_id = 0
+            repeat until closure_body < 0 or capture_id >= v4_mir_closure_capture_count(mir_id, body, value) {
+                pilot inner = v4_mir_body_closure_capture_local(mir_id, closure_body, capture_id)
+                if v4_mir_runtime_local_owned(mir_id, closure_body, inner) { give back "native closure captures that move or copy owned values are not yet supported: " + v4_mir_local_name(mir_id, closure_body, inner) }
+                capture_id += 1
+            }
+        }
+        value += 1
+    }
+    give back ""
+}
+
 -- A projection of a word-owning temporary that Runtime MIR does not
 -- release the rest of (its other words would leak) is refused by name.
 task v4_codegen_llvm_projection_rest_error(mir_id: int, body: int) -> word {
@@ -10272,11 +10281,8 @@ task v4_codegen_llvm_drop_plan_error(mir_id: int) -> word {
     repeat until body >= v4_mir_body_count(mir_id) {
         pilot rest_error = v4_codegen_llvm_projection_rest_error(mir_id, body)
         if rest_error != "" { give back rest_error }
-        pilot local = 0
-        repeat until local >= v4_mir_body_local_count(mir_id, body) {
-            if v4_codegen_llvm_word_local_is_owned(mir_id, body, local) != v4_mir_runtime_local_owned(mir_id, body, local) { give back "native drop plan does not cover owned local: " + v4_mir_local_name(mir_id, body, local) }
-            local += 1
-        }
+        pilot capture_error = v4_codegen_llvm_closure_capture_owned_error(mir_id, body)
+        if capture_error != "" { give back capture_error }
         pilot count = v4_mir_body_rvalue_count(mir_id, body)
         pilot lent = v4_codegen_llvm_fragment_new()
         pilot value = 0
@@ -10612,9 +10618,9 @@ task v4_codegen_llvm_word_boundary_types_error(mir_id: int, body_id: int) -> wor
 
 -- Aggregates that own words move and drop as one value; partial moves and
 -- slot stores follow Meiya's drop plan (v4_codegen_llvm_drop_plan_error).
--- Still refused by name: a repeat fill (one word in many slots). A
--- projection of a word-owning temporary is checked against Runtime MIR in
--- v4_codegen_llvm_projection_rest_error.
+-- Still refused by name: a projection of a word-owning temporary that
+-- moves an owning slot out or is not a FREAK aggregate call result, and a
+-- repeat fill (one word in many slots).
 task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> word {
     pilot count = v4_mir_body_rvalue_count(mir_id, body)
     pilot error = ""
@@ -10624,6 +10630,14 @@ task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> w
         pilot type_text = v4_mir_rvalue_ty(mir_id, body, value)
         pilot leaves = v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0)
         if leaves > 256 or leaves < 0 { error = "native aggregates owning more than 256 words are not yet supported: " + type_text }
+        -- Moving one owning slot out of a temporary, or projecting a temporary
+        -- that is not a FREAK aggregate call result, is not supported yet.
+        -- Which projections release the rest is Runtime MIR's to say
+        -- (v4_codegen_llvm_projection_rest_error checks it once sealed).
+        if error == "" and kind == v4_mir_rvalue_unary and (v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_project or v4_mir_rvalue_op(mir_id, body, value) == v4_mir_unary_project_index) {
+            pilot operand = v4_mir_rvalue_lhs(mir_id, body, value)
+            if v4_codegen_llvm_type_owns_words(mir_id, v4_mir_rvalue_ty(mir_id, body, operand)) and (v4_codegen_llvm_type_owns_words(mir_id, type_text) or not v4_codegen_llvm_call_returns_aggregate(mir_id, body, operand)) { error = "native projections of temporaries that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
+        }
         if error == "" and kind == v4_mir_rvalue_array and leaves > 0 {
             pilot children = v4_mir_rvalue_call_arg_count(mir_id, body, value)
             if children != v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) { error = "native repeat fills of values that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }

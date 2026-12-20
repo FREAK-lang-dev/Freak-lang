@@ -573,7 +573,53 @@ task preview_program_name() -> word {
     give back "program"
 }
 
+-- CI-only build of freak build --v4 without Clang (B3, decided 2026-12-19,
+-- not shipped): FREAK_V4_BUILD_DRIVER names an absolute freak_lb_build
+-- (src/compiler/v4/llvm_bridge/freak_lb_build_driver.c), which makes the
+-- module an object with the LLVM inside it and links it with LLD in process
+-- and freak's own Linux link plan. It covers the profile the packaged runtime
+-- objects serve (host target, -O2, no LTO, no --size-sections, no std::tls);
+-- any other build with it set is refused, so a test never passes through
+-- Clang by accident.
+task preview_build_driver() -> word {
+    give back process::env("FREAK_V4_BUILD_DRIVER")
+}
+
+task preview_build_in_process(stage_root: word, tls: bool, driver: word) -> bool {
+    if not preview_absolute(driver) { give back preview_fail("FREAK_V4_BUILD_DRIVER must be an absolute path") }
+    if preview_selected_target != preview_target or preview_opt != PREVIEW_RUNTIME_OBJECT_OPT or preview_lto != "off" or preview_size_sections or tls or preview_runtime_objects == "" or preview_runtime_objects.starts_with("@@") {
+        give back preview_fail("FREAK_V4_BUILD_DRIVER builds only the packaged-objects profile (host target, --opt=" + PREVIEW_RUNTIME_OBJECT_OPT + ", no LTO, no --size-sections, no std::tls)")
+    }
+    pilot command = process::command_new(driver)
+    process::command_arg(command, preview_selected_target)
+    process::command_arg(command, preview_opt)
+    process::command_arg(command, preview_join(stage_root, "module.ll"))
+    pilot program_name = preview_program_name()
+    process::command_arg(command, preview_join(stage_root, program_name))
+    pilot mut index = 0
+    pilot mut objects = 0
+    repeat until index >= preview_runtime_objects.length() {
+        pilot object = preview_line(preview_runtime_objects, index)
+        index += object.length() + 1
+        if object != "" {
+            process::command_arg(command, preview_join(stage_root, "runtime/" + object))
+            objects += 1
+        }
+    }
+    if objects != 8 { process::command_release(command)
+        give back preview_fail("private runtime does not declare eight native objects") }
+    preview_capture(command, "in-process LLVM build and LLD link", 120000, 1048576)
+    if preview_error != "" { give back false }
+    pilot produced = fs::stat_checked(preview_join(stage_root, program_name))
+    pilot valid = fs::result_ok(produced) and fs::result_kind(produced) == 1 and fs::result_size(produced) > 0
+    fs::result_release(produced)
+    if not valid { give back preview_fail("freak_lb_build did not produce an ordinary nonempty program") }
+    give back true
+}
+
 task preview_compile(stage_root: word, tls: bool) -> bool {
+    pilot build_driver = preview_build_driver()
+    if build_driver != "" { give back preview_build_in_process(stage_root, tls, build_driver) }
     pilot executable = preview_clang()
     if executable == "" { give back false }
     pilot command = process::command_new(executable)

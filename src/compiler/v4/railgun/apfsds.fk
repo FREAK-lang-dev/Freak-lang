@@ -710,3 +710,102 @@ task ap_gvn() -> void {
     rg_irelease(ap_cstart)
     rg_irelease(gv_tab)
 }
+
+-- ---- LICM ----
+-- Loop-invariant code motion over the final graph (after CONDENSER's
+-- sweeps, so parameters every edge passes the same value are already
+-- gone): an instruction in a loop whose operands are all defined
+-- outside it moves to the end of the loop's preheader, the one block
+-- outside the loop that enters it with a plain br. Only operations that
+-- cannot trap or read memory move: integer arithmetic except division,
+-- shifts, float arithmetic, casts, constants, ptr_add and global/function
+-- addresses (MAGNETO still rematerializes imm32 constants at each use).
+-- Compares and ovf stay: their flags fuse into the branch next to them. Inner
+-- loops go first, so a value can climb through every enclosing loop.
+
+task lm_movable(op: int) -> bool {
+    if op == ro_add or op == ro_sub or op == ro_mul { give back true }
+    if op >= ro_and and op <= ro_lshr { give back true }
+    if op >= ro_fadd and op <= ro_fneg { give back true }
+    if op == ro_consti or op == ro_constf or op == ro_null { give back true }
+    give back op == ro_ptradd or op == ro_gaddr or op == ro_faddr or ri_is_cast(op)
+}
+
+-- block x is in the loop headed by h
+task lm_in_loop(x: int, h: int) -> bool {
+    if x == h { give back true }
+    pilot y = rg_iget(cd_loop_of, x)
+    repeat until y < 0 {
+        if y == h { give back true }
+        y = rg_iget(cd_loop_of, y)
+    }
+    give back false
+}
+
+-- value v is defined outside the loop headed by h (or is no value)
+task lm_outside(v: int, h: int) -> bool {
+    if v < 0 { give back true }
+    pilot b = rg_iget(ri_v_owner, v)
+    if rg_iget(ri_v_kind, v) == 1 { b = rg_iget(ri_i_block, b) }
+    give back not lm_in_loop(b, h)
+}
+
+-- h's preheader, or -1
+task lm_preheader(h: int) -> int {
+    pilot pre = 0 - 1
+    pilot k = 0
+    repeat until k >= cd_in_count(h) {
+        pilot u = rg_iget(cd_lsrc, cd_in_at(h, k))
+        if u >= 0 and not lm_in_loop(u, h) {
+            if pre >= 0 { give back 0 - 1 }
+            pre = u
+        }
+        k += 1
+    }
+    if pre < 0 or ri_edge_count(pre) != 1 { give back 0 - 1 }
+    if rg_iget(ri_i_op, rg_iget(ri_b_last, pre)) != ro_br { give back 0 - 1 }
+    give back pre
+}
+
+-- move instruction i to just before block p's terminator
+task lm_hoist(i: int, p: int) -> void {
+    cd_unlink(i)
+    pilot t = rg_iget(ri_b_last, p)
+    pilot before = rg_iget(ri_i_prev, t)
+    rg_iset(ri_i_prev, i, before)
+    rg_iset(ri_i_next, i, t)
+    rg_iset(ri_i_prev, t, i)
+    if before < 0 { rg_iset(ri_b_first, p, i) } else { rg_iset(ri_i_next, before, i) }
+    rg_iset(ri_i_block, i, p)
+}
+
+task ap_licm() -> void {
+    pilot np = rg_ilen(ri_rpo)
+    if np == 0 { give back }
+    cd_find_loops()
+    pilot hr = np - 1
+    repeat until hr < 0 {
+        pilot h = rg_iget(ri_rpo, hr)
+        pilot p = 0 - 1
+        if rg_iget(cd_header, h) == 1 { p = lm_preheader(h) }
+        if p >= 0 {
+            pilot r = hr
+            repeat until r >= np {
+                pilot b = rg_iget(ri_rpo, r)
+                if lm_in_loop(b, h) {
+                    pilot i = rg_iget(ri_b_first, b)
+                    repeat until i < 0 {
+                        pilot nx = rg_iget(ri_i_next, i)
+                        if lm_movable(rg_iget(ri_i_op, i)) and rg_iget(ri_i_res, i) >= 0 and lm_outside(rg_iget(ri_i_a0, i), h) and lm_outside(rg_iget(ri_i_a1, i), h) {
+                            lm_hoist(i, p)
+                        }
+                        i = nx
+                    }
+                }
+                r += 1
+            }
+        }
+        hr -= 1
+    }
+    cd_loops_release()
+}
