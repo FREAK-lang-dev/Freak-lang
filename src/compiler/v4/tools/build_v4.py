@@ -86,6 +86,17 @@ def require_supported_clang(clang: str) -> None:
 annotate_diagnostics = lambda text: text
 
 
+def require_keep_llvm_path(keep_llvm: Path, protected: list[Path]) -> None:
+    """--keep-llvm writes module text: it must not replace a source, a
+    --link-input, the program being linked or the compiler doing the build
+    (symlinks and hard links included)."""
+    for path in protected:
+        if path.resolve() == keep_llvm.resolve():
+            raise RuntimeError(f"--keep-llvm aliases {path}: {keep_llvm}")
+        if path.exists():
+            require_distinct_output(path, keep_llvm)
+
+
 def require_distinct_output(source: Path, output: Path) -> None:
     """Reject canonical-path and physical-file aliases before modifying output."""
     try:
@@ -481,6 +492,9 @@ def main() -> int:
                         help="one source, or several flattened in the given order")
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--emit-llvm", action="store_true", help="write .ll without linking")
+    parser.add_argument("--keep-llvm", type=Path, default=None,
+                        help="when linking, also write the module's .ll here, so a caller that needs "
+                             "both the program and its module runs the front end once (RAILGUN's gate)")
     parser.add_argument("--target", default=None, help="canonical freak_target triple")
     parser.add_argument("--compiler-opt", type=int, choices=(0, 1, 2, 3), default=0,
                         help="bootstrap compiler optimization level (default: 0)")
@@ -589,6 +603,10 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
         for source in sources:
             require_distinct_output(source, args.output)
         args.output.parent.mkdir(parents=True, exist_ok=True)
+        if args.keep_llvm is not None:
+            require_keep_llvm_path(args.keep_llvm, [args.source, *sources, *args.link_input, args.output, compiler])
+            args.keep_llvm.parent.mkdir(parents=True, exist_ok=True)
+            args.keep_llvm.write_bytes(module.encode("utf-8"))
         if args.emit_llvm:
             llvm_path = args.output
             llvm_path.write_bytes(module.encode("utf-8"))

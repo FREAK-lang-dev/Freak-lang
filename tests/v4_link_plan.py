@@ -93,5 +93,56 @@ class LinkPlanTests(unittest.TestCase):
             link_plan.host_elf_target("riscv64")
 
 
+class MachoLinkPlanTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.llvm = self.base / "llvm"
+        self.sdk = self.base / "MacOSX.sdk"
+        touch(self.sdk / "usr/lib/libSystem.tbd")
+        (self.sdk / "SDKSettings.json").write_text('{"Version": "15.2", "DisplayName": "macOS 15.2"}')
+        self.rt = touch(self.llvm / "lib/clang/22/lib/darwin" / link_plan.DARWIN_BUILTINS)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_arm64_line_matches_clang_shape(self) -> None:
+        args = link_plan.macho_link_arguments(self.llvm, [Path("a.o"), Path("b.o")], Path("prog"),
+                                              machine="arm64", sdk=self.sdk, environ={})
+        self.assertEqual(args, ["-demangle", "-dynamic", "-arch", "arm64",
+                                "-platform_version", "macos", "15.2", "15.2", "-syslibroot", str(self.sdk),
+                                "-o", "prog", "a.o", "b.o", "-lSystem", str(self.rt)])
+
+    def test_deployment_target_from_the_environment(self) -> None:
+        args = link_plan.macho_link_arguments(self.llvm, [Path("a.o")], Path("prog"), machine="arm64",
+                                              sdk=self.sdk, environ={"MACOSX_DEPLOYMENT_TARGET": "13.0"})
+        index = args.index("-platform_version")
+        self.assertEqual(args[index:index + 4], ["-platform_version", "macos", "13.0", "15.2"])
+
+    def test_sdk_from_sdkroot(self) -> None:
+        self.assertEqual(link_plan.macos_sdk({"SDKROOT": str(self.sdk)}), self.sdk)
+
+    def test_not_an_sdk_is_refused(self) -> None:
+        with self.assertRaisesRegex(link_plan.LinkPlanError, "libSystem.tbd"):
+            link_plan.macos_sdk({"SDKROOT": str(self.base)})
+
+    def test_bad_versions_are_refused(self) -> None:
+        with self.assertRaisesRegex(link_plan.LinkPlanError, "MACOSX_DEPLOYMENT_TARGET"):
+            link_plan.deployment_target("15.2", {"MACOSX_DEPLOYMENT_TARGET": "fifteen"})
+        (self.sdk / "SDKSettings.json").write_text('{"DisplayName": "macOS"}')
+        with self.assertRaisesRegex(link_plan.LinkPlanError, "SDK version"):
+            link_plan.sdk_version(self.sdk)
+
+    def test_missing_builtins_ask_for_a_fresh_fetch(self) -> None:
+        self.rt.unlink()
+        with self.assertRaisesRegex(link_plan.LinkPlanError, "trim-5"):
+            link_plan.macho_link_arguments(self.llvm, [Path("a.o")], Path("prog"), machine="arm64",
+                                           sdk=self.sdk, environ={})
+
+    def test_intel_is_refused_until_the_release_ships_it(self) -> None:
+        with self.assertRaisesRegex(link_plan.LinkPlanError, "x86_64"):
+            link_plan.macho_arch("x86_64")
+
+
 if __name__ == "__main__":
     unittest.main()
