@@ -202,7 +202,14 @@ address-of rvalues.
 **The transform may read** Built MIR, Meiya's sealed queries (is moved, needs
 drop, drop mode, flag required, loan set, return-loan origins, cleanup
 requirement) and TY layout facts. It references no lexer, parser, HIR,
-Resolve or LLVM emission task.
+Resolve or LLVM emission task. Today it asks Meiya only to run or reuse a
+check, read that check's diagnostics and per-body results, validate each
+local's drop fact, and publish the drop plan; whether a value is moved,
+needs a drop, its drop mode, whether it needs a flag and where cleanup runs
+arrive sealed inside that plan. `check_v4.py` holds the exact list
+(`MIR_TRANSFORM_MEIYA_QUERIES`). Loan sets and return-loan origins are not
+read, because Runtime MIR carries no loans; they join the list with their
+first Runtime MIR consumer.
 
 **Validation before codegen.** Every owned value is dropped exactly once or
 moved on every path to every exit, including a value dropped by replacement
