@@ -40,6 +40,15 @@ class DebugLinesLabelTests(unittest.TestCase):
         self.assertEqual(check_v4.debug_lines_asm_locations(DARWIN_ASSEMBLY, darwin=True), want)
         self.assertEqual(check_v4.debug_lines_asm_locations(LINUX_ASSEMBLY, darwin=False), want)
 
+    def test_darwin_nm_listing_gives_the_pinned_symbol_names(self):
+        # llvm-nm --defined-only keeps Mach-O's prefix; ELF has none.
+        darwin = "0000000100003f50 T _engage\n0000000100003f80 T _resupply\n"
+        linux = "0000000000001150 T engage\n0000000000001180 T resupply\n"
+        self.assertEqual(check_v4.debug_lines_nm_addresses(darwin, True),
+                         {"engage": "0000000100003f50", "resupply": "0000000100003f80"})
+        self.assertEqual(check_v4.debug_lines_nm_addresses(linux, False),
+                         {"engage": "0000000000001150", "resupply": "0000000000001180"})
+
 
 if __name__ == "__main__":
     unittest.main()

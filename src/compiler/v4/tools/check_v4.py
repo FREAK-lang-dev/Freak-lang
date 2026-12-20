@@ -21179,6 +21179,13 @@ def debug_lines_label_name(name: str, darwin: bool) -> str:
     return name
 
 
+def debug_lines_nm_addresses(listing: str, darwin: bool) -> dict[str, str]:
+    """Symbol -> address from `llvm-nm --defined-only`, names spelled as in
+    DEBUG_LINES_ADDR2LINE (Mach-O's `_` prefix dropped)."""
+    return {debug_lines_label_name(parts[2], darwin): parts[0]
+            for parts in (line.split() for line in listing.splitlines()) if len(parts) == 3}
+
+
 def debug_lines_asm_locations(assembly: str, darwin: bool | None = None) -> dict[str, list[tuple[str, int]]]:
     """Function label -> (file name, line) of each .loc LLVM wrote in it."""
     if darwin is None:
@@ -21317,14 +21324,16 @@ def check_v4_native_debug_lines() -> None:
         if stem == "modules" and tools["llvm-nm"] is not None and tools["llvm-addr2line"] is not None:
             symbols = run_with_heartbeat([tools["llvm-nm"], "--defined-only", str(executable)],
                                          label="V4 debug lines nm", timeout_seconds=60, memory_limit_mb=256, output_limit_mb=16)
-            addresses = {parts[2]: parts[0] for parts in (line.split() for line in symbols.stdout.splitlines()) if len(parts) == 3}
+            darwin = sys.platform == "darwin"
+            addresses = debug_lines_nm_addresses(symbols.stdout, darwin)
             for symbol, file_name, declared in DEBUG_LINES_ADDR2LINE:
                 if symbol not in addresses:
                     raise RuntimeError(f"V4 -g modules program has no symbol {symbol}")
                 located = run_with_heartbeat([tools["llvm-addr2line"], "-f", "-e", str(executable), "0x" + addresses[symbol]],
                                              label=f"V4 debug lines addr2line: {symbol}", timeout_seconds=60, memory_limit_mb=256)
                 answer = located.stdout.splitlines()
-                if located.returncode != 0 or len(answer) < 2 or answer[0] != symbol or not answer[1].endswith(f"{file_name}:{declared}"):
+                if (located.returncode != 0 or len(answer) < 2 or debug_lines_label_name(answer[0], darwin) != symbol
+                        or not answer[1].endswith(f"{file_name}:{declared}")):
                     raise RuntimeError(f"addr2line placed {symbol} at {answer}, expected {file_name}:{declared}")
                 rows += 1
         if stem == "modules" and tools["gdb"] is not None:
