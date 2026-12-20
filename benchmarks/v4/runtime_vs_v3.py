@@ -111,8 +111,10 @@ def run_once(binary: Path) -> dict:
                                    stdin=subprocess.DEVNULL)
         try:
             _, status, usage = os.wait4(process.pid, 0)
-        except KeyboardInterrupt:
+        except BaseException:
+            # The benchmark program starts no children: kill and reap it.
             process.kill()
+            process.wait()
             raise
         wall = time.perf_counter() - started
         process.returncode = os.waitstatus_to_exitcode(status)
