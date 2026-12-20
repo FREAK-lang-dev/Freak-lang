@@ -87,9 +87,9 @@ annotate_diagnostics = lambda text: text
 
 
 def require_keep_llvm_path(keep_llvm: Path, protected: list[Path]) -> None:
-    """--keep-llvm writes module text: it must not replace a source, the
-    program being linked or the compiler doing the build (symlinks and
-    hard links included)."""
+    """--keep-llvm writes module text: it must not replace a source, a
+    --link-input, the program being linked or the compiler doing the build
+    (symlinks and hard links included)."""
     for path in protected:
         if path.resolve() == keep_llvm.resolve():
             raise RuntimeError(f"--keep-llvm aliases {path}: {keep_llvm}")
@@ -604,7 +604,7 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
             require_distinct_output(source, args.output)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         if args.keep_llvm is not None:
-            require_keep_llvm_path(args.keep_llvm, [args.source, *sources, args.output, compiler])
+            require_keep_llvm_path(args.keep_llvm, [args.source, *sources, *args.link_input, args.output, compiler])
             args.keep_llvm.parent.mkdir(parents=True, exist_ok=True)
             args.keep_llvm.write_bytes(module.encode("utf-8"))
         if args.emit_llvm:
