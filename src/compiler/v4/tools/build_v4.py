@@ -481,6 +481,9 @@ def main() -> int:
                         help="one source, or several flattened in the given order")
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--emit-llvm", action="store_true", help="write .ll without linking")
+    parser.add_argument("--keep-llvm", type=Path, default=None,
+                        help="when linking, also write the module's .ll here, so a caller that needs "
+                             "both the program and its module runs the front end once (RAILGUN's gate)")
     parser.add_argument("--target", default=None, help="canonical freak_target triple")
     parser.add_argument("--compiler-opt", type=int, choices=(0, 1, 2, 3), default=0,
                         help="bootstrap compiler optimization level (default: 0)")
@@ -589,6 +592,14 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
         for source in sources:
             require_distinct_output(source, args.output)
         args.output.parent.mkdir(parents=True, exist_ok=True)
+        if args.keep_llvm is not None:
+            require_distinct_output(args.source, args.keep_llvm)
+            for source in sources:
+                require_distinct_output(source, args.keep_llvm)
+            if args.keep_llvm.resolve() == args.output.resolve():
+                raise RuntimeError("--keep-llvm must name a file other than the output")
+            args.keep_llvm.parent.mkdir(parents=True, exist_ok=True)
+            args.keep_llvm.write_bytes(module.encode("utf-8"))
         if args.emit_llvm:
             llvm_path = args.output
             llvm_path.write_bytes(module.encode("utf-8"))
