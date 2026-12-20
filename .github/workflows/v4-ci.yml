@@ -570,10 +570,11 @@ jobs:
       - name: Measure the in-process route (report only)
         run: python -B -u benchmarks/v4/llvm_inprocess_measure.py --runs 1
 
-      # B3: freak's own Linux link plan on arm64 (glibc's loader and
-      # compiler-rt's aarch64 builtins); macOS and Windows plans follow.
+      # B3: freak's own link plan on arm64 Linux (glibc's loader and
+      # compiler-rt's aarch64 builtins) and macOS (ld64.lld against the SDK's
+      # libSystem, compiler-rt's osx builtins); the Windows plan follows.
       - name: Compare the in-process route with text plus Clang, linked with freak's own link plan
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
 
   v4-runtime-helpers:
