@@ -165,11 +165,12 @@ def link_command(clang: str, module_object: Path, objects: list[Path], output: P
             "-o", str(output)]
 
 
-def lld_link_command(clang: str, linker: Path, module_object: Path, objects: list[Path], output: Path) -> list[str]:
+def lld_link_command(clang: str, linker: Path, module_object: Path, objects: list[Path], output: Path,
+                     keep_debug: bool = False) -> list[str]:
     """link_command run through LLD in process: the wasm-ld arguments Clang
     would pass (`clang -###` prints them without running), handed to the
     bridge's link driver (build_llvm_bridge.build_link_driver) as wasm-ld."""
-    command = link_command(clang, module_object, objects, output)
+    command = link_command(clang, module_object, objects, output, keep_debug)
     plan = subprocess.run([command[0], "-###", *command[1:]], capture_output=True, text=True, timeout=60)
     lines = [line for line in plan.stderr.splitlines() if line.startswith(' "')]
     if plan.returncode != 0 or not lines:
@@ -197,7 +198,7 @@ def link(clang: str, llvm_path: Path, output: Path, cache_root: Path, driver: Pa
     if linker is None:
         _run(link_command(clang, module_object, objects, output, keep_debug), "wasm link")
     else:
-        _run(lld_link_command(clang, linker, module_object, objects, output), "wasm link (in process)")
+        _run(lld_link_command(clang, linker, module_object, objects, output, keep_debug), "wasm link (in process)")
 
 
 def linker_error(clang: str) -> str:
