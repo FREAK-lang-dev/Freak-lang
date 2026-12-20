@@ -1274,22 +1274,58 @@ const char* freak_word_to_cstr(freak_word w) {
 /*  Conversions to word                                               */
 /* ------------------------------------------------------------------ */
 
+static size_t freak_format_int64_buf(char out[24], int64_t n) {
+    static const char digits2[200] =
+        "00010203040506070809"
+        "10111213141516171819"
+        "20212223242526272829"
+        "30313233343536373839"
+        "40414243444546474849"
+        "50515253545556575859"
+        "60616263646566676869"
+        "70717273747576777879"
+        "80818283848586878889"
+        "90919293949596979899";
+    if (n >= 0 && n < 10) {
+        out[0] = (char)('0' + n);
+        out[1] = '\0';
+        return 1;
+    }
+    if (n >= 10 && n < 100) {
+        memcpy(out, digits2 + (size_t)n * 2u, 2);
+        out[2] = '\0';
+        return 2;
+    }
+    char tmp[24];
+    size_t pos = sizeof(tmp);
+    uint64_t mag = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
+    while (mag >= 100u) {
+        uint64_t q = mag / 100u;
+        uint64_t r = mag - q * 100u;
+        mag = q;
+        pos -= 2;
+        memcpy(tmp + pos, digits2 + (size_t)r * 2u, 2);
+    }
+    if (mag >= 10u) {
+        pos -= 2;
+        memcpy(tmp + pos, digits2 + (size_t)mag * 2u, 2);
+    } else {
+        tmp[--pos] = (char)('0' + mag);
+    }
+    if (n < 0) {
+        tmp[--pos] = '-';
+    }
+    size_t len = sizeof(tmp) - pos;
+    memcpy(out, tmp + pos, len);
+    out[len] = '\0';
+    return len;
+}
+
 freak_word freak_word_from_int(int64_t n) {
     char* buf = freak_word_buf_alloc(32);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    /* Same text as "%lld", without the printf machinery. */
-    char digits[24];
-    int count = 0;
-    uint64_t magnitude = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
-    do {
-        digits[count++] = (char)('0' + (int)(magnitude % 10));
-        magnitude /= 10;
-    } while (magnitude != 0);
-    int len = 0;
-    if (n < 0) buf[len++] = '-';
-    while (count > 0) buf[len++] = digits[--count];
-    buf[len] = '\0';
-    return freak_word_own(buf, (size_t)len);
+    size_t len = freak_format_int64_buf(buf, n);
+    return freak_word_own(buf, len);
 }
 
 freak_word freak_word_from_double(double n) {
@@ -4084,18 +4120,7 @@ int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, int64_t r
 int64_t freak_llvm_word_from_int(int64_t n) {
     char* buf = freak_word_buf_alloc(32);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    /* Same text as "%lld", without the printf machinery or a strlen. */
-    char digits[24];
-    int count = 0;
-    uint64_t magnitude = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
-    do {
-        digits[count++] = (char)('0' + (int)(magnitude % 10));
-        magnitude /= 10;
-    } while (magnitude != 0);
-    size_t len = 0;
-    if (n < 0) buf[len++] = '-';
-    while (count > 0) buf[len++] = digits[--count];
-    buf[len] = '\0';
+    size_t len = freak_format_int64_buf(buf, n);
     return freak_llvm_word_adopt_sized((int64_t)buf, len);
 }
 
@@ -4137,6 +4162,7 @@ int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
 }
 
 int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
+    if (a == b) return 1;
     return freak_word_eq(freak_llvm_word_view(a), freak_llvm_word_view(b)) ? 1 : 0;
 }
 
@@ -4251,7 +4277,8 @@ int64_t freak_llvm_word_replace(int64_t a, int64_t b, int64_t c) {
 int64_t freak_llvm_word_to_int(int64_t a) {
     const char* sa = (const char*)a;
     if (!sa) return 0;
-    return (int64_t)atoll(sa);
+    freak_word view = { sa, 0, 0, false };
+    return freak_word_to_int(view);
 }
 
 void freak_llvm_say(int64_t msg) {
@@ -4275,15 +4302,12 @@ void freak_llvm_print_str(int64_t msg) {
 }
 
 void freak_llvm_print_int(int64_t n) {
-    char buf[32];
-    int len = snprintf(buf, sizeof(buf), "%lld", (long long)n);
-    if (len < 0) {
-        return;
-    }
+    char buf[24];
+    size_t len = freak_format_int64_buf(buf, n);
 #ifdef _WIN32
-    freak_write_stream_utf8(stdout, GetStdHandle(STD_OUTPUT_HANDLE), buf, (size_t)len, false);
+    freak_write_stream_utf8(stdout, GetStdHandle(STD_OUTPUT_HANDLE), buf, len, false);
 #else
-    freak_write_stream_utf8(stdout, buf, (size_t)len, false);
+    freak_write_stream_utf8(stdout, buf, len, false);
 #endif
 }
 
@@ -4636,13 +4660,10 @@ void freak_word_builder_append_char(int64_t handle, int64_t scalar) {
 }
 
 void freak_word_builder_append_int(int64_t handle, int64_t value) {
-    char formatted[32];
-    int length = snprintf(formatted, sizeof(formatted), "%lld", (long long)value);
-    if (length < 0 || (size_t)length >= sizeof(formatted)) {
-        freak_word_builder_fail("could not format integer for word builder");
-    }
+    char formatted[24];
+    size_t length = freak_format_int64_buf(formatted, value);
     freak_word_builder_append_bytes(
-        handle, formatted, (size_t)length, "append_int");
+        handle, formatted, length, "append_int");
 }
 
 freak_word freak_word_builder_finish(int64_t handle) {
