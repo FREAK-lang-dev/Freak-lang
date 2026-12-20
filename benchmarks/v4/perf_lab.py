@@ -70,8 +70,12 @@ TOOLS = ROOT / "src" / "compiler" / "v4" / "tools"
 BUILD_V4 = TOOLS / "build_v4.py"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests" / "v4_parity"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import v4_scale_bench as scale  # noqa: E402
 import run_parity  # noqa: E402
+# One stop policy for both benchmark drivers: how long an interrupted build
+# gets to close its own process trees.
+from runtime_vs_v3 import STOP_GRACE_SECONDS  # noqa: E402
 
 SCHEMA = "freak.v4.perf-lab.v1"
 # The shapes and sizes named in the release checklist row's brief: the
@@ -80,14 +84,10 @@ SCHEMA = "freak.v4.perf-lab.v1"
 SHAPE_CASES = (("loops", 16), ("loops", 64), ("loops", 128), ("loops", 256),
                ("tasks", 800), ("long", 800), ("calls", 800))
 REAL_PROGRAM = ROOT / "benchmarks" / "v4" / "runtime_vs_v3" / "json.fk"
-# The V4 host profile V3.5 compiles the V4 crates with (v35_seed.HOST_PROFILE).
-HOST_PROFILE = "--bootstrap-compat=v4-host-bootstrap-v1"
 BUILD_TIMEOUT_SECONDS = 3600
 # The exit a build stopped at BUILD_TIMEOUT_SECONDS reports if its wrapper
 # still exited 0 (coreutils timeout's convention), so callers count it failed.
 TIMEOUT_EXIT = 124
-# How long an interrupted build gets to close its own process trees.
-STOP_GRACE_SECONDS = 30
 # build_v4.emit_module's module start marker in build_llvm.fk's output.
 MODULE_MARKER = re.compile(r"^@@V4-MODULE\r?$", re.MULTILINE)
 
@@ -343,7 +343,7 @@ def large_row(args, work: Path) -> dict:
     v35 = v35_seed.v35_compiler(clang)
     emitted = directory / "freak_v4_compiler.fk.c"
     emitted.unlink(missing_ok=True)
-    transpile = timed([str(v35), str(flat), "--c", HOST_PROFILE], directory)
+    transpile = timed([str(v35), str(flat), "--c", v35_seed.HOST_PROFILE], directory)
     v35_out = directory / "v35_c_program"
     link = timed([clang, "-O2", *v35_seed.C_FLAGS, str(emitted), str(check_v4.RUNTIME_ROOT / "freak_runtime.c"),
                   f"-I{check_v4.RUNTIME_ROOT}", "-o", str(v35_out),
