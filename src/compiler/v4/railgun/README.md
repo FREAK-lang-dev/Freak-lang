@@ -134,7 +134,7 @@ railgun --import module.ll            # the module as rgir text
 railgun --import module.ll -o f.o     # LLVM text -> rgir -> SLAMFIRE -> MUZZLE
 railgun --fuse -o prog f.o runtime/*.o   # FUSE: link a Linux executable, no system linker
 ```
-- `railgun_gate.py` is its differential gate (CI: "V4 LLVM bridge" job).
+- `railgun_gate.py` is its differential gate (CI: "RAILGUN gate" job in v4-ci.yml).
 
 ## What the gate checks
 

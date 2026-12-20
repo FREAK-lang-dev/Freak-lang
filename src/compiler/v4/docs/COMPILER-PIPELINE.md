@@ -673,6 +673,60 @@ sources in Hangar's private store, and lock verification, are not read by V4
 yet). Evidence: `check_v4_native_packages` (`examples/packages_native/`:
 a path dependency, an installed package, a project module, exact output).
 
+**Per-module incremental objects** (`build_v4.py --incremental`, tier 4
+"Per-module incremental invalidation"). The compiler still lowers the
+joined program in one pass; what is per module is the native object. With
+the named argument `units=on`, a multi-module build prints one
+`v4-unit-edge <importer> <target>` line per dependency the graph recorded
+(`v4_module_edges` in freak_session: uses, items selected through a
+package's `[exports]`, prelude pairs) and one
+`v4-unit-body module=<id> kind=task|instance|init symbol=<symbol>` line per
+emitted body (`v4_module_body_module` in freak_driver: the item that
+declares the task or impl method, a closure's own position, the generic of
+an instance, the entry for the module initializer). One-file builds and
+builds without `units=on` print neither. `tools/v4_incremental.py` then:
+
+1. keys each module on the SHA-256 of its text, the texts of every module
+   it reaches through those edges (transitively, so cycles are fine; each
+   std module also reaches every other std module of the build, because
+   std files write no `use`) and the build identity: the compiler binary's
+   hash, root mode, target, panic policy, optimization level, Clang and the
+   tool's schema;
+2. splits the program's LLVM module into one LLVM module per source
+   module: its own bodies (hidden linkage: module scopes already make every
+   task name unique in the program), copies of the private helpers and
+   constants they use, generic instances as `linkonce_odr` copies in each
+   module that calls them, mutable globals defined once in the entry's
+   object and declared `external` elsewhere, and declarations for
+   everything else;
+3. reuses the cached object of each module whose key is unchanged and whose
+   fresh split declares and defines the same symbols as when it was cached
+   (its link interface), compiles the others with Clang, and links all
+   objects with the runtime.
+
+The interface check covers the whole-program facts a source key cannot
+see: a task name that another module starts to declare renames both tasks
+(`b::b_strength`), which recompiles the modules whose symbols changed even
+though no file they reach changed. Every build reports each module as
+`v4-incremental module=<path> state=compiled|reused reason=<why>` with
+`new`, `unchanged`, `text`, `dependency`, `interface`, `missing`,
+`compiler`, `root-mode`, `target`, `panic`, `opt`, `clang` or `schema`
+(against the previous build of the same output), then the totals. A build
+that cannot be split (one module, debug info, an LLVM line the splitter
+does not know, a body with no source module) says
+`v4-incremental=off reason=...` and links the whole module as before; wasm
+and `--emit-llvm` builds do not split. Objects are content addressed under
+`build/v4_smoke/v4_incremental/` (or `--incremental-cache DIR`), so two
+programs share the object of a std module they both reach unchanged.
+Evidence: `check_v4_native_incremental` (`examples/incremental_native/`:
+main imports a and c, a imports b; editing b compiles b, a and main and
+reuses c and std::math, editing c compiles c and main, a module-scope
+rename compiles a and b by interface, and another root mode or compiler
+binary compiles every module; each step runs exactly and like a clean
+build). Next: module-level reuse inside the compiler (MIR, Meiya and
+codegen per module against the interfaces of the modules it reaches),
+which is where most of a build's time goes.
+
 ### Standard library through V4 (tier 4 std lane)
 
 A program reaches std through the module graph: `use std::math::{std_gcd}`

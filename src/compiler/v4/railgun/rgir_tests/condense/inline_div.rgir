@@ -1,0 +1,118 @@
+; V4's checked signed division and remainder (codegen's alwaysinline
+; freak_v4_int_div_inline / _mod_inline wrappers): once CONDENSER copies a
+; wrapper into its caller, a constant divisor folds both checks away and
+; leaves a bare sdiv / srem for SLAMFIRE's magic-number lowering. A -1
+; divisor keeps the INT64_MIN check and its failure call.
+; expect-stdout: -1763 -5 14109 5 12345
+module "condense_inline_div"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+; Stand-ins for the runtime's checked helpers (they panic on a zero
+; divisor and on INT64_MIN by -1; never reached here).
+fn local sysv @freak_v4_int_div(i64 %x, i64 %c) -> i64 {
+
+entry(%x: i64, %c: i64):
+  %q = sdiv %x, %c
+  ret %q
+}
+
+fn local sysv @freak_v4_int_mod(i64 %x, i64 %c) -> i64 {
+
+entry(%x: i64, %c: i64):
+  %r = srem %x, %c
+  ret %r
+}
+
+fn local inline sysv @freak_v4_int_div_inline(i64 %lhs, i64 %rhs) -> i64 {
+
+entry(%lhs: i64, %rhs: i64):
+  %zero = const.i64 0
+  %is_zero = icmp.eq %rhs, %zero
+  cond_br %is_zero, failure, nonzero
+
+nonzero:
+  %minus_one = const.i64 -1
+  %is_minus_one = icmp.eq %rhs, %minus_one
+  cond_br %is_minus_one, negated, success
+
+negated:
+  %least = const.i64 -9223372036854775808
+  %is_least = icmp.eq %lhs, %least
+  cond_br %is_least, failure, success
+
+success:
+  %result = sdiv %lhs, %rhs
+  ret %result
+
+failure:
+  %unused = call @freak_v4_int_div(%lhs, %rhs)
+  trap
+}
+
+fn local inline sysv @freak_v4_int_mod_inline(i64 %lhs, i64 %rhs) -> i64 {
+
+entry(%lhs: i64, %rhs: i64):
+  %zero = const.i64 0
+  %is_zero = icmp.eq %rhs, %zero
+  cond_br %is_zero, failure, nonzero
+
+nonzero:
+  %minus_one = const.i64 -1
+  %is_minus_one = icmp.eq %rhs, %minus_one
+  cond_br %is_minus_one, negated, success
+
+negated:
+  %least = const.i64 -9223372036854775808
+  %is_least = icmp.eq %lhs, %least
+  cond_br %is_least, failure, success
+
+success:
+  %result = srem %lhs, %rhs
+  ret %result
+
+failure:
+  %unused = call @freak_v4_int_mod(%lhs, %rhs)
+  trap
+}
+
+fn sysv @div7(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %c = const.i64 7
+  %q = call @freak_v4_int_div_inline(%x, %c)
+  ret %q
+}
+
+fn sysv @mod10(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %c = const.i64 10
+  %r = call @freak_v4_int_mod_inline(%x, %c)
+  ret %r
+}
+
+fn sysv @negate(i64 %x) -> i64 {
+
+entry(%x: i64):
+  %c = const.i64 -1
+  %q = call @freak_v4_int_div_inline(%x, %c)
+  ret %q
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %a = const.i64 -12345
+  %b = const.i64 98765
+  %qa = call @div7(%a)
+  %ra = call @mod10(%a)
+  %qb = call @div7(%b)
+  %rb = call @mod10(%b)
+  %na = call @negate(%a)
+  %fmt = global_addr @fmt
+  %p = call @printf(%fmt, %qa, %ra, %qb, %rb, %na)
+  %z = const.i32 0
+  ret %z
+}

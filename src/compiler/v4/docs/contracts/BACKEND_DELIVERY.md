@@ -545,7 +545,33 @@ every native example by LLD in process with this plan at O0, O2 and O3:
 96 same as text plus Clang, 0 failed (196 s). `tests/v4_link_plan.py`
 checks the order and the errors on fake system trees. CI: job "V4 LLVM
 bridge (ubuntu-latest)" on every PR, Linux arm64 in the merge queue and
-nightly. macOS (`ld64.lld` with the SDK) and Windows (COFF) are next.
+nightly. Windows (COFF) is next.
+
+### freak's own link plan (macOS)
+
+The same module writes the Mach-O line for macOS arm64, again Clang's own
+line written out:
+
+```
+ld64.lld -demangle -dynamic -arch arm64
+         -platform_version macos <deployment target> <SDK version>
+         -syslibroot <SDK> -o <program> <objects> -lSystem libclang_rt.osx.a
+```
+
+- The SDK holds `usr/lib/libSystem.tbd`, which every program links. It is
+  `$SDKROOT` when set, else what `xcrun --sdk macosx --show-sdk-path`
+  prints: the Command Line Tools' SDK locator, not a Clang driver. Its
+  version comes from the SDK's `SDKSettings.json`, the file Clang reads.
+- The deployment target is `$MACOSX_DEPLOYMENT_TARGET` when set, else the
+  SDK's version: Clang's own default, so the runtime objects Clang compiled
+  carry the same minimum and LLD has nothing to warn about.
+- No start files: dyld calls `main` through `LC_MAIN`. compiler-rt's
+  `libclang_rt.osx.a` comes from the pinned LLVM (kept by trim-5).
+- arm64 only, like the release; x86-64 joins its table when the release
+  ships it.
+
+CI: the `--own-link` step of job "V4 LLVM bridge (macos-latest)" in the
+merge queue and nightly. `freak_lb_build` (below) stays Linux glibc only.
 
 ### `freak build --v4` without Clang (CI-only build)
 

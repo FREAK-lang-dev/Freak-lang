@@ -153,6 +153,8 @@ jobs:
   # built and run through V4 against the V3 expectations. The checked-in
   # expected-failure list (tests/v4_parity/parity.json) can only shrink: an
   # unexpected pass or a new failure fails the job. Linux only for now.
+  # The same job builds and runs every snippet of docs/v4-migration.md with
+  # the V4 compiler the parity step already built (tests/v4_migration_guide.py).
   v4-parity:
     name: V4 parity with V3 (ubuntu-latest)
     if: github.event_name != 'push'
@@ -171,6 +173,12 @@ jobs:
 
       - name: tests/suite and V3 legacy golden corpus through V4
         run: python -u tests/v4_parity/run_parity.py --json "${{ runner.temp }}/v4-parity.json"
+
+      - name: Migration guide runner self-tests
+        run: python -B -u -m unittest discover -s tests -p test_v4_migration_guide.py -v
+
+      - name: Migration guide snippets through V4
+        run: python -u tests/v4_migration_guide.py --json "${{ runner.temp }}/v4-migration-guide.json"
 
   # Web lane (wasm32-unknown-wasip1): every runnable V4 example is built as a
   # native program and as a wasm module, and both must exit, print and fail
@@ -484,9 +492,32 @@ jobs:
       - name: Native and wasm32 parity with in-process wasm modules
         run: python -B -u tests/v4_wasm_parity.py --in-process
 
-      # RAILGUN, FREAK's own backend written in FREAK: it builds itself to a
-      # fixed point, then writes x86-64 assembly for every example's module;
-      # each program must behave as the Clang -O0 build of the same module.
+  railgun:
+    # RAILGUN, FREAK's own backend written in FREAK: it builds itself to a
+    # fixed point, then writes x86-64 assembly for every example's module;
+    # each program must behave as the Clang -O0 build of the same module.
+    # Its own job (it needs Clang, not the pinned LLVM): inside the LLVM
+    # bridge job it pushed that job past 30 minutes. A push to main skips
+    # it, like the other jobs: the merge queue ran it on the same commit.
+    name: RAILGUN gate (ubuntu-latest)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Clang
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang
+          fi
+
       - name: Compare RAILGUN's x86-64 assembly with text plus Clang
         run: python -B -u src/compiler/v4/railgun/railgun_gate.py
 
@@ -570,10 +601,11 @@ jobs:
       - name: Measure the in-process route (report only)
         run: python -B -u benchmarks/v4/llvm_inprocess_measure.py --runs 1
 
-      # B3: freak's own Linux link plan on arm64 (glibc's loader and
-      # compiler-rt's aarch64 builtins); macOS and Windows plans follow.
+      # B3: freak's own link plan on arm64 Linux (glibc's loader and
+      # compiler-rt's aarch64 builtins) and macOS (ld64.lld against the SDK's
+      # libSystem, compiler-rt's osx builtins); the Windows plan follows.
       - name: Compare the in-process route with text plus Clang, linked with freak's own link plan
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
 
   v4-runtime-helpers:
@@ -878,7 +910,10 @@ jobs:
     name: V4 self-host (fixed point, build checks on stage 1)
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Stage 2 (the self-built stage 1 compiling the compiler) takes 60-65 min
+    # on a hosted runner as of 2026-12-20 and the job ~85 min in all, so 90
+    # cancelled runs. Revisit when V4's own compile speed (perf lab) improves.
+    timeout-minutes: 150
 
     steps:
       - uses: actions/checkout@v4
