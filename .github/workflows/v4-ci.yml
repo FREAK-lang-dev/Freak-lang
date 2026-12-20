@@ -910,7 +910,10 @@ jobs:
     name: V4 self-host (fixed point, build checks on stage 1)
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Stage 2 (the self-built stage 1 compiling the compiler) takes 60-65 min
+    # on a hosted runner as of 2026-12-20 and the job ~85 min in all, so 90
+    # cancelled runs. Revisit when V4's own compile speed (perf lab) improves.
+    timeout-minutes: 150
 
     steps:
       - uses: actions/checkout@v4
