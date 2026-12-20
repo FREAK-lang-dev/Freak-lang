@@ -68,6 +68,11 @@ class BoundedResult:
     stdout: str
     stderr: str
     peak_memory_bytes: int
+    # The captured streams as written. stdout/stderr above replace invalid
+    # UTF-8 with U+FFFD, so different bytes can decode to the same text;
+    # compare these when the bytes matter.
+    stdout_bytes: bytes = b""
+    stderr_bytes: bytes = b""
 
 
 class WindowsJob:
@@ -477,6 +482,8 @@ def run_bounded(
             stdout=stdout_bytes.decode("utf-8", errors="replace"),
             stderr=stderr_bytes.decode("utf-8", errors="replace"),
             peak_memory_bytes=peak_memory,
+            stdout_bytes=stdout_bytes,
+            stderr_bytes=stderr_bytes,
         )
 
 

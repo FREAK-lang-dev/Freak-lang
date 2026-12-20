@@ -175,6 +175,24 @@ class V3BuilderTests(unittest.TestCase):
             self.assertTrue(Path(builder.env["XDG_CACHE_HOME"]).is_dir())
 
     @unittest.skipIf(sys.platform == "win32", "the stand-in CLI is a POSIX shell script")
+    def test_crash_after_diagnostic_is_broken(self):
+        # A V3.5 CLI that prints a diagnostic and then dies by a signal did not
+        # refuse the program; the frontend-negative fixture must not pass.
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "freak"
+            cli.write_text("#!/bin/sh\necho 'error: expected expression'\nkill -TERM $$\n", encoding="utf-8")
+            cli.chmod(0o755)
+            campaign = rx.Campaign(rx.V3Builder(cli, Path(tmp) / "cache", "clang"), None,
+                                   Path(tmp) / "work", keep=False)
+            p = program(accepts={"v3": False, "v4": False})
+            v3 = campaign.side("v3", p)
+            self.assertEqual(v3.refused, "")
+            self.assertIn("ended abnormally", v3.broken)
+            self.assertEqual(rx.judge(p, v3, refused("parse: x"))[0], "broken")
+        self.assertTrue(rx.build_crashed(-15))
+        self.assertFalse(rx.build_crashed(1))
+
+    @unittest.skipIf(sys.platform == "win32", "the stand-in CLI is a POSIX shell script")
     def test_toolchain_failure_is_broken_not_refused(self):
         # A frontend-rejected program whose V3.5 build dies in Clang must not
         # pass as the expected rejection.
@@ -191,6 +209,29 @@ class V3BuilderTests(unittest.TestCase):
             self.assertIn("MISSION FAILED", v3.broken)
             status, _, _ = rx.judge(p, v3, refused("parse: x"))
             self.assertEqual(status, "broken")
+
+
+class StreamTests(unittest.TestCase):
+    def test_invalid_utf8_bytes_stay_distinct(self):
+        # Replacement decoding made b"\\xff" and b"\\xfe" (and a real U+FFFD)
+        # compare equal; the campaign compares bytes losslessly.
+        ff, fe = rx.stream_text(b"\xff\n"), rx.stream_text(b"\xfe\n")
+        self.assertNotEqual(ff, fe)
+        self.assertNotEqual(ff, rx.stream_text("\ufffd\n".encode("utf-8")))
+        self.assertEqual(rx.stream_text("é\r\n".encode("utf-8")), "é\n")
+        self.assertEqual(rx.judge(program(), ran(0, ff), ran(0, fe))[0], "mismatch")
+
+    @unittest.skipIf(sys.platform == "win32", "the stand-in program is a POSIX shell script")
+    def test_run_program_keeps_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outs = []
+            for byte in ("377", "376"):
+                exe = Path(tmp) / f"p{byte}"
+                exe.write_text(f"#!/bin/sh\nprintf '\\{byte}'\n", encoding="utf-8")
+                exe.chmod(0o755)
+                outs.append(rx.run_program(exe, Path(tmp)))
+            self.assertNotEqual(outs[0].stdout, outs[1].stdout)
+            self.assertEqual(rx.judge(program(), outs[0], outs[1])[0], "mismatch")
 
 
 class JudgeTests(unittest.TestCase):
