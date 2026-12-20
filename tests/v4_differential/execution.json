@@ -14,7 +14,7 @@
       "reason": "V3.5's length(), char_at() and substring() count UTF-8 bytes, so \"caf\\u00e9\" has length 5 and the byte-based char_at/substring cut the two-byte character; V4 counts characters. The ASCII line in the same program must still match."
     },
     "std-smoke-num-printing": {
-      "basis": "row: `num` printing (`%g` against V3.5's `%.10g`)",
+      "basis": "docs/v4-migration.md section 4 (`num` prints with `%g`; V3.5 uses `%.10g`)",
       "streams": [
         "stdout"
       ],
