@@ -46,6 +46,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -108,6 +109,7 @@ def stop_tree(process: subprocess.Popen) -> None:
         try:
             process.wait(timeout=STOP_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
+            # The wrapper did not finish its cleanup in time: SIGKILL below.
             pass
     try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -147,11 +149,25 @@ def build(route: str, source: Path, out: Path, freak: Path, v4_compiler: Path) -
 
 
 def run_once(binary: Path) -> dict:
-    """One run: wall seconds, child CPU seconds, exit status and stdout."""
+    """One run: wall seconds, child CPU seconds, exit status and stdout.
+
+    os.wait4 has no timeout, so a timer kills the program once it has run
+    RUN_TIMEOUT_SECONDS; the run then reports timed_out and a nonzero exit.
+    """
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         started = time.perf_counter()
         process = subprocess.Popen([str(binary)], cwd=binary.parent, stdout=out, stderr=err,
                                    stdin=subprocess.DEVNULL)
+        timed_out = threading.Event()
+
+        def stop_at_deadline() -> None:
+            timed_out.set()
+            # Popen.kill skips a process that wait4 already reaped.
+            process.kill()
+
+        deadline = threading.Timer(RUN_TIMEOUT_SECONDS, stop_at_deadline)
+        deadline.daemon = True
+        deadline.start()
         try:
             _, status, usage = os.wait4(process.pid, 0)
         except BaseException:
@@ -159,14 +175,22 @@ def run_once(binary: Path) -> dict:
             process.kill()
             process.wait()
             raise
+        finally:
+            deadline.cancel()
         wall = time.perf_counter() - started
         process.returncode = os.waitstatus_to_exitcode(status)
+        # A timer that fires just as the program exits on its own kills nothing.
+        stopped = timed_out.is_set() and process.returncode < 0
         out.seek(0)
         err.seek(0)
+        stderr = err.read().decode("utf-8", "replace")
+        if stopped:
+            stderr += f"\nstopped after {RUN_TIMEOUT_SECONDS} s"
         return {"wall": wall, "cpu": usage.ru_utime + usage.ru_stime,
                 "maxrss_kib": usage.ru_maxrss, "exit": process.returncode,
+                "timed_out": stopped,
                 "stdout": out.read().decode("utf-8", "replace"),
-                "stderr": err.read().decode("utf-8", "replace")}
+                "stderr": stderr}
 
 
 def loadavg() -> list[float]:
@@ -285,13 +309,16 @@ def main() -> int:
                 for route, binary in binaries.items():
                     row["routes"][route]["samples"] = []
                     for _ in range(args.warmups):
-                        run_once(binary)
+                        if run_once(binary)["timed_out"]:
+                            failures.append(f"{name}/{route}: warmup stopped after {RUN_TIMEOUT_SECONDS} s")
                 order = list(binaries)
                 for sample in range(args.samples):
                     rotated = order[sample % len(order):] + order[:sample % len(order)]
                     for route in rotated:
                         run = run_once(binaries[route])
-                        if run["exit"] != 0 or run["stdout"] != want:
+                        if run["timed_out"]:
+                            failures.append(f"{name}/{route}: sample {sample} stopped after {RUN_TIMEOUT_SECONDS} s")
+                        elif run["exit"] != 0 or run["stdout"] != want:
                             failures.append(f"{name}/{route}: sample {sample} output changed")
                         row["routes"][route]["samples"].append(
                             {"sample": sample, "position": rotated.index(route), "wall": round(run["wall"], 4),
