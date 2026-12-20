@@ -305,6 +305,19 @@ class ArchitectureLaneGuards(unittest.TestCase):
                 )
                 self.assertIn(f"boundary violation: freak_codegen_llvm owns {label}", found)
 
+    def test_transform_reads_meiya_only_through_sealed_queries(self):
+        self.assertEqual(guard.mir_transform_meiya_query_violations(guard.read_text(guard.crate_path("freak_mir_transform"))), [])
+        found = self.boundary_violations(
+            "freak_mir_transform",
+            lambda text: text + "\ntask v4_arch_lane_probe(borrow_id: int) -> int {\n    give back v4_borrowck_loan_count(borrow_id)\n}\n",
+        )
+        self.assertIn("boundary violation: freak_mir_transform reads Meiya outside its sealed queries: v4_borrowck_loan_count", found)
+        found = self.boundary_violations(
+            "freak_mir_transform",
+            lambda text: text.replace("v4_borrowck_mention_begin(mir_id, body)", "-- mention begin").replace("v4_borrowck_mention_end()", "-- mention end"),
+        )
+        self.assertIn("boundary missing: freak_mir_transform no longer reads sealed Meiya query v4_borrowck_mention_begin", found)
+
     def test_codegen_lowers_runtime_cleanup_lists(self):
         for needle in ("v4_mir_runtime_return_cleanup_first(", "v4_mir_runtime_stmt_cleanup_first(",
                        "v4_mir_runtime_replace_cleanup_first(", "v4_mir_runtime_default_cleanup_first("):
