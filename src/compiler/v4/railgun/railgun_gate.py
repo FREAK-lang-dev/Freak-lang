@@ -29,7 +29,9 @@ the same C and the same LLVM text as the reference V3.5 compiler. Its
 MUZZLE object must link to the same loaded sections too.
 
 Before the examples, RAILGUN builds itself: V4 compiles its sources to a
-module, the V4-built RAILGUN turns that module into assembly, and the
+module (kept by the build that links RAILGUN, so the V4 front end reads
+RAILGUN's sources once per target; the Win64 module is emitted alongside
+it), the V4-built RAILGUN turns that module into assembly, and the
 linked result (RAILGUN built by RAILGUN) must write the same assembly for
 its own module, byte for byte: a fixed point. MUZZLE's object for that
 module must link to the same loaded sections, and the self-built RAILGUN
@@ -71,7 +73,7 @@ route, the MUZZLE checks compare COFF objects, and the rgir and V3.5 steps
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import os
 from pathlib import Path
 import platform
@@ -201,12 +203,20 @@ class Skipped(Exception):
     """No comparison is possible for this program (listed, not failed)."""
 
 
+# RAILGUN's own module, kept by the build that links RAILGUN, so the V4
+# front end runs over RAILGUN's sources once per target, not twice.
+OWN_MODULE = WORK / "self" / "railgun.ll"
+
+
 def build_railgun(clang: str) -> Path:
-    """RAILGUN itself, compiled by V4 (bootstrap root scope: root pilot globals)."""
+    """RAILGUN itself, compiled by V4 (bootstrap root scope: root pilot globals);
+    its module stays in OWN_MODULE for the self-build."""
     output = exe(WORK / "railgun")
     output.parent.mkdir(parents=True, exist_ok=True)
+    OWN_MODULE.unlink(missing_ok=True)
     built = checks.run_with_heartbeat(
         [sys.executable, "-u", str(V4_ROOT / "tools" / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(output),
+         "--keep-llvm", str(OWN_MODULE),
          "--bootstrap-root", *(arg for kernel in KERNELS for arg in ("--link-input", str(kernel)))],
         label="RAILGUN build", timeout_seconds=STEP_TIMEOUT_SECONDS, memory_limit_mb=STEP_MEMORY_LIMIT_MB,
     )
@@ -248,11 +258,9 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     work.mkdir(parents=True, exist_ok=True)
     # Every RAILGUN links its kernels next to the runtime.
     runtime = [*kernel_objects(clang, work), *runtime]
-    module = work / "railgun.ll"
-    built = run([sys.executable, "-u", str(V4_ROOT / "tools" / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(module),
-                 "--emit-llvm", "--bootstrap-root"], "RAILGUN module")
-    if built.returncode != 0:
-        raise RuntimeError(f"V4 did not emit RAILGUN's module:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
+    module = OWN_MODULE
+    if not module.is_file():
+        raise RuntimeError(f"V4 built RAILGUN but did not keep its module at {module}")
     first = run([str(railgun), str(module)], "RAILGUN (V4-built) on itself")
     if first.returncode != 0:
         raise RuntimeError(f"RAILGUN refused its own module: {first.stdout[-500:]}")
@@ -584,7 +592,20 @@ def win64_object(clang: str, railgun: Path, module: Path, work: Path, what: str)
     return shot.stdout.count("\n")
 
 
-def win64_cross(clang: str, compiler: Path, railgun: Path, sources: list[Path], jobs: int) -> None:
+WIN64_OWN_MODULE = WORK / "win64-own" / "railgun.ll"
+
+
+def emit_win64_module() -> subprocess.CompletedProcess[str]:
+    """RAILGUN's own Win64 module. main starts this next to RAILGUN's build:
+    each is one V4 front-end run over RAILGUN's sources, minutes on CI."""
+    WIN64_OWN_MODULE.parent.mkdir(parents=True, exist_ok=True)
+    return run([sys.executable, "-u", str(V4_ROOT / "tools" / "build_v4.py"), *map(str, RAILGUN_SOURCES),
+                "-o", str(WIN64_OWN_MODULE), "--emit-llvm", "--target", WIN64_TRIPLE, "--bootstrap-root"],
+               "RAILGUN Win64 module")
+
+
+def win64_cross(clang: str, compiler: Path, railgun: Path, sources: list[Path], jobs: int,
+                own_module: Future[subprocess.CompletedProcess[str]]) -> None:
     """Every example's Win64 module, and RAILGUN's own, through RECOIL's
     Win64 assembly and MUZZLE's COFF writer (checked against Clang's
     assembler; the programs run in the gate on a Windows host)."""
@@ -592,9 +613,8 @@ def win64_cross(clang: str, compiler: Path, railgun: Path, sources: list[Path], 
     work.mkdir(parents=True, exist_ok=True)
     own = work / "railgun"
     own.mkdir(exist_ok=True)
-    module = own / "railgun.ll"
-    built = run([sys.executable, "-u", str(V4_ROOT / "tools" / "build_v4.py"), *map(str, RAILGUN_SOURCES), "-o", str(module),
-                 "--emit-llvm", "--target", WIN64_TRIPLE, "--bootstrap-root"], "RAILGUN Win64 module")
+    module = WIN64_OWN_MODULE
+    built = own_module.result()
     if built.returncode != 0:
         raise RuntimeError(f"V4 did not emit RAILGUN's Win64 module:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
     lines = win64_object(clang, railgun, module, own, "RAILGUN's own module")
@@ -955,8 +975,13 @@ def main() -> int:
         return 0
     started = time.monotonic()
     inprocess.Mode.work = WORK
+    background = ThreadPoolExecutor(max_workers=1)
+    win64_module: Future[subprocess.CompletedProcess[str]] | None = None
     try:
         compiler = build_v4.bootstrap(clang)
+        if not ON_WIN64:
+            # The Win64 module's front-end run overlaps RAILGUN's own build.
+            win64_module = background.submit(emit_win64_module)
         runtime = inprocess.runtime_objects(clang)
         railgun = self_build(clang, build_railgun(clang), runtime)
         check_refusals(railgun)
@@ -987,9 +1012,9 @@ def main() -> int:
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         list(pool.map(one, sources))
-    if not ON_WIN64:  # on Windows the examples above already are Win64
+    if win64_module is not None:  # on Windows the examples above already are Win64
         try:
-            win64_cross(clang, compiler, railgun, sources, args.jobs)
+            win64_cross(clang, compiler, railgun, sources, args.jobs, win64_module)
         except RuntimeError as exc:
             failures.append(str(exc))
     for line in sorted(reports):
