@@ -82,6 +82,8 @@ REAL_PROGRAM = ROOT / "benchmarks" / "v4" / "runtime_vs_v3" / "json.fk"
 # The V4 host profile V3.5 compiles the V4 crates with (v35_seed.HOST_PROFILE).
 HOST_PROFILE = "--bootstrap-compat=v4-host-bootstrap-v1"
 BUILD_TIMEOUT_SECONDS = 3600
+# How long an interrupted build gets to close its own process trees.
+STOP_GRACE_SECONDS = 30
 # build_v4.emit_module's module start marker in build_llvm.fk's output.
 MODULE_MARKER = re.compile(r"^@@V4-MODULE\r?$", re.MULTILINE)
 
@@ -102,8 +104,7 @@ def timed(command: list[str], cwd: Path) -> dict:
     """Wall and process-tree CPU seconds of one build, with its exit and log tail."""
     with tempfile.TemporaryFile() as log:
         started = time.perf_counter()
-        # Own session, so an interrupt can stop the whole build tree
-        # (build_v4.py starts the compiler and Clang as its children).
+        # Own session, so stop_tree can signal the wrapper's whole group.
         process = subprocess.Popen(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
                                    stdin=subprocess.DEVNULL, env=clean_env(), start_new_session=True)
         try:
@@ -121,7 +122,23 @@ def timed(command: list[str], cwd: Path) -> dict:
 
 
 def stop_tree(process: subprocess.Popen) -> None:
-    """Kill the build's process group and reap the wrapper."""
+    """Stop an interrupted or timed-out build and reap it.
+
+    build_v4.py runs the compiler and Clang through check_v4's ProcessTree,
+    which starts each in its own session, so killing the wrapper's process
+    group would leave them running. SIGINT lets the wrapper's
+    run_with_heartbeat close those trees itself; whatever is left of the
+    wrapper's group after STOP_GRACE_SECONDS is killed.
+    """
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGINT)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=STOP_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
