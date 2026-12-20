@@ -170,7 +170,17 @@ declarations from the joined token stream, and writes a static HTML site
 python src/compiler/v4/tools/build_doc.py          # writes build/freak-doc(.exe)
 python tests/v4_doc.py                       # builds, then runs the contracts
 build/freak-doc app/main.fk -o doc --std std --json
+build/freak-doc app/main.fk --test --compiler <freak-v4>
 ```
+
+`--test` builds and runs the doc examples instead of writing pages (bible
+13.1): each one becomes `.freak-doctest-N.fk` beside the module it
+documents (removed afterwards) and is built with
+`<compiler> [--compiler-arg ...] build <src> --output=<program> --opt=0`, the
+interface of the `v4/freak-v4` launcher it defaults to. From a checkout,
+`tests/v4_doc.py` passes `tests/v4_doc_builder.py`, which builds with
+`build_v4.py`; fixtures `tests/v4_doc/drills` (all pass) and
+`tests/v4_doc/misfire` (all fail) pin the rules.
 
 ## Public Tooling Protocols
 

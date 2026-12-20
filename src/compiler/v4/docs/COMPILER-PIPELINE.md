@@ -734,6 +734,22 @@ joins `std/math.fk` (the file `std.toml` lists) after the user modules. V4
 compiles the same std sources V3.5 ships, so a std file changes only in ways
 V3.5 still accepts (`tests/v3_std_library.py` keeps V3.5 honest).
 
+Std modules parse as bootstrap files in every build (decided 2026-12-12):
+they keep V3.5's root scope, its lenient `word.to_num()`, its word-returning
+`fs::read` and `process::arg`, and the std prelude (a std module that calls
+an `always` module's task without importing it sees that module, so
+`std/zip.fk` calls `json_parse` as V3.5's pasted std did).
+
+Meiya over std (`check_v4_native_std_meiya`): a `use std::<m>::*` probe joins
+each module whole, so the borrow checker sees every task of it. All 18
+modules (`std.toml`'s rows plus `std/path.fk`, which no row lists and V3.5's
+CLI does not load either) pass Meiya with no diagnostic, except:
+`std::runtime` (V3.5's LLVM backend glue, whose wrappers take word pointers
+as ints) is refused by name in the module graph; `std::http_server` and
+`std::json_document` pass Meiya, then codegen names their first
+`http_server::` / `json_document::` call, V3.5 builtins with no V4 contract
+yet; `std::ui` belongs to the COCKPIT row.
+
 Native today, with V3.5's exact output (`check_v4_native_std`):
 `std::math` (`examples/std_math_native.fk`), `std::math3d`
 (`examples/std_math3d_native.fk`), `std::convert` and `std::version`
@@ -759,7 +775,8 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   wasm32 only `process::exit` links (through the WASI layer's `exit`); the
   others fail at link until the Web lane adds a WASI clock and file layer
   (`std_system_native` is pinned in `tests/v4_wasm_parity.py`). V4's
-  `fs::read` keeps its `result<word, word>` (V3.5 gives back the word).
+  `fs::read` keeps its `result<word, word>` (V3.5 gives back the word), except
+  in std modules, which keep V3.5's word.
 - `word_builder::new()`, `with_capacity(n)`, `reserve(b, n)`,
   `capacity(b)`, `length(b)`, `clear(b)`, `append(b, w)`,
   `append_char(b, scalar)`, `append_int(b, n)`, `finish(b)`, `discard(b)`

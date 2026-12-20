@@ -119,6 +119,8 @@ pilot ro_fdiv = 33
 pilot ro_fneg = 34
 pilot ro_icmp = 40
 pilot ro_fcmp = 41
+-- ovf.<kind> a, b: i1 = does op(a, b) overflow (kinds in ri_ovf_names)
+pilot ro_ovf = 42
 pilot ro_sext = 50
 pilot ro_zext = 51
 pilot ro_trunc = 52
@@ -148,6 +150,8 @@ pilot ri_icmp_cc = 0
 pilot ri_fcmp_cc = 0
 pilot ri_icmp_names = "eq ne slt sle sgt sge ult ule ugt uge"
 pilot ri_fcmp_names = "oeq olt ole ogt oge one ord uno"
+pilot ri_ovf_cc = 0
+pilot ri_ovf_names = "sadd ssub smul uadd usub umul"
 
 task ri_is_terminator(op: int) -> bool {
     give back op == ro_br or op == ro_condbr or op == ro_ret or op == ro_trap
@@ -215,6 +219,7 @@ task ri_init_ops() -> void {
     ri_op("fneg", ro_fneg)
     ri_op("icmp", ro_icmp)
     ri_op("fcmp", ro_fcmp)
+    ri_op("ovf", ro_ovf)
     pilot casts = "sext zext trunc sitofp uitofp fptosi fptoui fpext fptrunc bitcast inttoptr ptrtoint"
     k = 0
     repeat until k > 11 {
@@ -236,6 +241,7 @@ task ri_init_ops() -> void {
     array_set(ri_op_name, ro_constf, "const")
     ri_icmp_cc = ri_list_map(ri_icmp_names)
     ri_fcmp_cc = ri_list_map(ri_fcmp_names)
+    ri_ovf_cc = ri_list_map(ri_ovf_names)
 }
 
 -- ---- module tables ----
@@ -820,9 +826,9 @@ task ri_instruction(b: int) -> void {
         ty = rg_iget(ri_v_ty, a)
         if op == ro_ptradd { ty = ri_ptr }
         inst = ri_append(b, op, 0, ty, a, c, 0)
-    } else if op == ro_icmp or op == ro_fcmp {
+    } else if op == ro_icmp or op == ro_fcmp or op == ro_ovf {
         pilot cc = 0 - 1
-        if op == ro_icmp { cc = rg_map_get(ri_icmp_cc, suffix) } else { cc = rg_map_get(ri_fcmp_cc, suffix) }
+        if op == ro_icmp { cc = rg_map_get(ri_icmp_cc, suffix) } else if op == ro_fcmp { cc = rg_map_get(ri_fcmp_cc, suffix) } else { cc = rg_map_get(ri_ovf_cc, suffix) }
         if cc < 0 { ri_error("unknown condition in '" + mn + "'") }
         pilot a = ri_use_typed(ri_expect_kind(2, "a value"))
         ri_expect(",")
@@ -1342,6 +1348,9 @@ task ri_check_types(i: int) -> void {
     if op == ro_icmp and (t0 != t1 or not (ri_is_int(t0) or t0 == ri_ptr)) {
         ri_type_fail(i, "compares " + ri_type_name(t0) + " with " + ri_type_name(t1))
     }
+    if op == ro_ovf and (t0 != t1 or not ri_is_int(t0) or t0 == ri_i1) {
+        ri_type_fail(i, "needs two integers of one type, got " + ri_type_name(t0) + " and " + ri_type_name(t1))
+    }
     if op == ro_fcmp and (t0 != t1 or not ri_is_fp(t0)) {
         ri_type_fail(i, "compares " + ri_type_name(t0) + " with " + ri_type_name(t1))
     }
@@ -1551,6 +1560,7 @@ task ri_inst_text(i: int) -> word {
     if op == ro_copy or op == ro_fneg { give back head + name + " " + ri_vname(a0) }
     if ri_is_binary(op) or op == ro_ptradd { give back head + name + " " + ri_vname(a0) + ", " + ri_vname(a1) }
     if op == ro_icmp { give back head + "icmp." + ri_nth(ri_icmp_names, rg_iget(ri_i_flags, i)) + " " + ri_vname(a0) + ", " + ri_vname(a1) }
+    if op == ro_ovf { give back head + "ovf." + ri_nth(ri_ovf_names, rg_iget(ri_i_flags, i)) + " " + ri_vname(a0) + ", " + ri_vname(a1) }
     if op == ro_fcmp { give back head + "fcmp." + ri_nth(ri_fcmp_names, rg_iget(ri_i_flags, i)) + " " + ri_vname(a0) + ", " + ri_vname(a1) }
     if ri_is_cast(op) { give back head + name + "." + ri_type_name(ty) + " " + ri_vname(a0) }
     if op == ro_stackaddr { give back head + "stack_addr %" + rg_wget(ri_s_name, aux) }

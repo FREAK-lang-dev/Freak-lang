@@ -1,0 +1,811 @@
+-- ===================================================================
+-- APFSDS: RAILGUN's --release passes (checklist slice 3)
+-- ===================================================================
+-- `--release` is CONDENSER + APFSDS + MAGNETO. APFSDS's passes run on
+-- the verified function inside cd_condense, after inlining and before
+-- CONDENSER's own sweeps, which then clean up after them (copies,
+-- trivial and dead block parameters, dead stack addresses):
+--
+--   mem2reg    a stack slot whose address is only ever the pointer of
+--              loads and stores of one scalar type as wide as the slot
+--              becomes SSA values: block parameters at the iterated
+--              dominance frontier of its stores (Cytron et al.), loads
+--              renamed to the reaching value in one walk of the
+--              dominator tree (they become copies), stores dropped.
+--              A load no store reaches reads zero of its type (the
+--              program read an uninitialized local: any value is
+--              allowed, zero is deterministic).
+--
+-- A function whose dominance frontiers would pass AP_DF_BUDGET entries
+-- keeps its slots (still RAILGUN's own code, just slower).
+
+pilot ap_on = false
+pilot AP_DF_BUDGET = 200000
+pilot ap_names = 0
+
+-- A new zero of type ty at the start of the entry block; its value.
+task ap_zero(ty: int) -> int {
+    pilot op = ro_consti
+    if ri_is_fp(ty) { op = ro_constf }
+    if ty == ri_ptr { op = ro_null }
+    pilot at = rg_iget(ri_b_first, 0)
+    pilot id = rg_ilen(ri_i_op)
+    rg_ipush(ri_cpool, 0)
+    rg_ipush(ri_i_op, op)
+    rg_ipush(ri_i_flags, 0)
+    rg_ipush(ri_i_ty, ty)
+    rg_ipush(ri_i_res, 0 - 1)
+    rg_ipush(ri_i_a0, 0 - 1)
+    rg_ipush(ri_i_a1, 0 - 1)
+    if op == ro_null { rg_ipush(ri_i_aux, 0) } else { rg_ipush(ri_i_aux, rg_ilen(ri_cpool) - 1) }
+    rg_ipush(ri_i_prev, 0 - 1)
+    rg_ipush(ri_i_next, at)
+    rg_ipush(ri_i_block, 0)
+    rg_iset(ri_b_first, 0, id)
+    if at < 0 { rg_iset(ri_b_last, 0, id) } else { rg_iset(ri_i_prev, at, id) }
+    pilot v = ri_new_value(ap_fresh_name())
+    rg_iset(ri_v_ty, v, ty)
+    rg_iset(ri_v_kind, v, 1)
+    rg_iset(ri_v_owner, v, id)
+    rg_iset(ri_i_res, id, v)
+    give back v
+}
+
+task ap_fresh_name() -> word {
+    pilot name = "ap." + word_from_int(ap_names)
+    repeat until rg_map_get(ri_v_map, name) < 0 {
+        ap_names += 1
+        name = "ap." + word_from_int(ap_names)
+    }
+    ap_names += 1
+    give back name
+}
+
+-- ---- mem2reg ----
+
+pilot ap_vslot = 0
+pilot ap_sty = 0
+pilot ap_zeros: [int; 9] = [0; 9]
+
+-- Slot s is accessed as type t.
+task ap_see(s: int, t: int) -> void {
+    pilot cur = rg_iget(ap_sty, s)
+    if cur == 0 - 1 { give back }
+    if cur == 0 - 2 {
+        if t != ri_void and ri_type_bytes(t) == rg_iget(ri_s_size, s) {
+            rg_iset(ap_sty, s, t)
+        } else {
+            rg_iset(ap_sty, s, 0 - 1)
+        }
+    } else if cur != t {
+        rg_iset(ap_sty, s, 0 - 1)
+    }
+}
+
+-- v (if a slot's address) escapes: its slot stays in memory.
+task ap_escape(v: int) -> void {
+    if v < 0 { give back }
+    pilot s = rg_iget(ap_vslot, v)
+    if s >= 0 { rg_iset(ap_sty, s, 0 - 1) }
+}
+
+task ap_escape_range(start: int, n: int) -> void {
+    pilot k = 0
+    repeat until k >= n {
+        ap_escape(rg_iget(ri_vpool, start + k))
+        k += 1
+    }
+}
+
+-- The promotable slot instruction i loads from or stores to, or -1.
+task ap_slot_of(i: int) -> int {
+    pilot op = rg_iget(ri_i_op, i)
+    pilot p = 0 - 1
+    if op == ro_load { p = rg_iget(ri_i_a0, i) }
+    if op == ro_store { p = rg_iget(ri_i_a1, i) }
+    if p < 0 { give back 0 - 1 }
+    pilot s = rg_iget(ap_vslot, p)
+    if s < 0 or rg_iget(ap_sty, s) < 0 { give back 0 - 1 }
+    give back s
+}
+
+-- The reaching value of slot s (cur) or its zero.
+task ap_value(cur: int, s: int) -> int {
+    pilot v = rg_iget(cur, s)
+    if v >= 0 { give back v }
+    pilot t = rg_iget(ap_sty, s)
+    if ap_zeros[t] < 0 { ap_zeros[t] = ap_zero(t) }
+    give back ap_zeros[t]
+}
+
+-- Append n values to edge e's arguments (moved to the end of the pool).
+task ap_edge_grow(e: int) -> int {
+    pilot start = rg_iget(ri_br_start, e)
+    pilot len = rg_iget(ri_br_len, e)
+    pilot at = rg_ilen(ri_vpool)
+    pilot k = 0
+    repeat until k >= len {
+        rg_ipush(ri_vpool, rg_iget(ri_vpool, start + k))
+        k += 1
+    }
+    rg_iset(ri_br_start, e, at)
+    give back at + len
+}
+
+-- Dominator-tree children by RPO number: the children of node r are
+-- ap_clist[ap_cstart[r] .. ap_cstart[r + 1]). The caller releases both.
+pilot ap_cstart = 0
+pilot ap_clist = 0
+
+task ap_dom_kids() -> void {
+    pilot np = rg_ilen(ri_rpo)
+    pilot ccount = cd_vec(np + 1, 0)
+    pilot r = 1
+    repeat until r >= np {
+        pilot par = rg_iget(ri_idom, r)
+        rg_iset(ccount, par, rg_iget(ccount, par) + 1)
+        r += 1
+    }
+    ap_cstart = cd_vec(np + 1, 0)
+    pilot total = 0
+    r = 0
+    repeat until r >= np {
+        rg_iset(ap_cstart, r, total)
+        total += rg_iget(ccount, r)
+        rg_iset(ccount, r, 0)
+        r += 1
+    }
+    rg_iset(ap_cstart, np, total)
+    ap_clist = cd_vec(total + 1, 0)
+    r = 1
+    repeat until r >= np {
+        pilot par = rg_iget(ri_idom, r)
+        rg_iset(ap_clist, rg_iget(ap_cstart, par) + rg_iget(ccount, par), r)
+        rg_iset(ccount, par, rg_iget(ccount, par) + 1)
+        r += 1
+    }
+    rg_irelease(ccount)
+}
+
+task ap_mem2reg() -> void {
+    pilot ns = rg_ilen(ri_s_size)
+    if ns == 0 { give back }
+    pilot nv = ri_value_count()
+    pilot nb = ri_block_count()
+    ap_vslot = cd_vec(nv, 0 - 1)
+    ap_sty = cd_vec(ns, 0 - 2)
+    -- Slot addresses, then how every instruction uses them.
+    pilot b = 0
+    repeat until b >= nb {
+        pilot i = rg_iget(ri_b_first, b)
+        repeat until i < 0 {
+            if rg_iget(ri_i_op, i) == ro_stackaddr { rg_iset(ap_vslot, rg_iget(ri_i_res, i), rg_iget(ri_i_aux, i)) }
+            i = rg_iget(ri_i_next, i)
+        }
+        b += 1
+    }
+    b = 0
+    repeat until b >= nb {
+        pilot i = rg_iget(ri_b_first, b)
+        repeat until i < 0 {
+            pilot op = rg_iget(ri_i_op, i)
+            pilot a0 = rg_iget(ri_i_a0, i)
+            pilot a1 = rg_iget(ri_i_a1, i)
+            if op == ro_load and a0 >= 0 and rg_iget(ap_vslot, a0) >= 0 {
+                ap_see(rg_iget(ap_vslot, a0), rg_iget(ri_i_ty, i))
+            } else if op == ro_store {
+                ap_escape(a0)
+                if a1 >= 0 and rg_iget(ap_vslot, a1) >= 0 { ap_see(rg_iget(ap_vslot, a1), rg_iget(ri_v_ty, a0)) }
+            } else {
+                ap_escape(a0)
+                ap_escape(a1)
+                pilot aux = rg_iget(ri_i_aux, i)
+                if op == ro_call or op == ro_callind { ap_escape_range(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux)) }
+                if op == ro_br or op == ro_condbr { ap_escape_range(rg_iget(ri_br_start, aux), rg_iget(ri_br_len, aux)) }
+                if op == ro_condbr { ap_escape_range(rg_iget(ri_br_start, aux + 1), rg_iget(ri_br_len, aux + 1)) }
+            }
+            i = rg_iget(ri_i_next, i)
+        }
+        b += 1
+    }
+    pilot promoted = 0
+    pilot s = 0
+    repeat until s >= ns {
+        if rg_iget(ap_sty, s) >= 0 { promoted += 1 }
+        s += 1
+    }
+    if promoted == 0 {
+        rg_irelease(ap_vslot)
+        rg_irelease(ap_sty)
+        give back
+    }
+    -- Predecessors and dominator-tree children by RPO number.
+    pilot np = rg_ilen(ri_rpo)
+    pilot pcount = cd_vec(np + 1, 0)
+    pilot r = 0
+    repeat until r >= np {
+        pilot from = rg_iget(ri_rpo, r)
+        pilot e = 0
+        repeat until e >= ri_edge_count(from) {
+            pilot to = rg_iget(ri_rpo_num, rg_iget(ri_br_target, ri_edge_at(from, e)))
+            rg_iset(pcount, to, rg_iget(pcount, to) + 1)
+            e += 1
+        }
+        r += 1
+    }
+    pilot pstart = cd_vec(np + 1, 0)
+    pilot total = 0
+    r = 0
+    repeat until r >= np {
+        rg_iset(pstart, r, total)
+        total += rg_iget(pcount, r)
+        rg_iset(pcount, r, 0)
+        r += 1
+    }
+    rg_iset(pstart, np, total)
+    pilot plist = cd_vec(total + 1, 0)
+    r = 0
+    repeat until r >= np {
+        pilot from = rg_iget(ri_rpo, r)
+        pilot e = 0
+        repeat until e >= ri_edge_count(from) {
+            pilot to = rg_iget(ri_rpo_num, rg_iget(ri_br_target, ri_edge_at(from, e)))
+            rg_iset(plist, rg_iget(pstart, to) + rg_iget(pcount, to), r)
+            rg_iset(pcount, to, rg_iget(pcount, to) + 1)
+            e += 1
+        }
+        r += 1
+    }
+    -- Dominance frontiers (Cooper-Harvey-Kennedy): a join's
+    -- predecessors walk up to its immediate dominator. Lists are linked
+    -- (head per block, next per entry), one entry per (block, join).
+    pilot df_head = cd_vec(np, 0 - 1)
+    pilot df_last = cd_vec(np, 0 - 1)
+    pilot df_next = rg_inew()
+    pilot df_val = rg_inew()
+    pilot over = false
+    r = 0
+    repeat until r >= np or over {
+        if rg_iget(pstart, r + 1) - rg_iget(pstart, r) >= 2 {
+            pilot idom = rg_iget(ri_idom, r)
+            pilot q = rg_iget(pstart, r)
+            repeat until q >= rg_iget(pstart, r + 1) {
+                pilot run = rg_iget(plist, q)
+                repeat until run == idom or run < 0 {
+                    if rg_iget(df_last, run) != r {
+                        rg_iset(df_last, run, r)
+                        rg_ipush(df_val, r)
+                        rg_ipush(df_next, rg_iget(df_head, run))
+                        rg_iset(df_head, run, rg_ilen(df_val) - 1)
+                    }
+                    if run == 0 { run = 0 - 1 } else { run = rg_iget(ri_idom, run) }
+                }
+                q += 1
+            }
+            if rg_ilen(df_val) > AP_DF_BUDGET { over = true }
+        }
+        r += 1
+    }
+    rg_irelease(pstart)
+    rg_irelease(plist)
+    rg_irelease(df_last)
+    if over {
+        rg_irelease(df_head)
+        rg_irelease(df_next)
+        rg_irelease(df_val)
+        rg_irelease(pcount)
+        rg_irelease(ap_vslot)
+        rg_irelease(ap_sty)
+        give back
+    }
+    -- Defining blocks of each promoted slot (linked, by RPO number).
+    pilot def_head = cd_vec(ns, 0 - 1)
+    pilot def_next = rg_inew()
+    pilot def_val = rg_inew()
+    pilot def_seen = cd_vec(np, 0 - 1)
+    r = 0
+    repeat until r >= np {
+        pilot i = rg_iget(ri_b_first, rg_iget(ri_rpo, r))
+        repeat until i < 0 {
+            if rg_iget(ri_i_op, i) == ro_store {
+                s = ap_slot_of(i)
+                if s >= 0 {
+                    rg_ipush(def_val, r)
+                    rg_ipush(def_next, rg_iget(def_head, s))
+                    rg_iset(def_head, s, rg_ilen(def_val) - 1)
+                }
+            }
+            i = rg_iget(ri_i_next, i)
+        }
+        r += 1
+    }
+    -- Iterated frontiers: the (block, slot) pairs that get a parameter,
+    -- linked per block in placement order.
+    pilot ph_head = cd_vec(np, 0 - 1)
+    pilot ph_next = rg_inew()
+    pilot ph_slot = rg_inew()
+    pilot ph_param = rg_inew()
+    pilot placed = cd_vec(np, 0 - 1)
+    pilot work = rg_inew()
+    s = 0
+    repeat until s >= ns {
+        if rg_iget(ap_sty, s) >= 0 {
+            rg_iclear(work)
+            pilot d = rg_iget(def_head, s)
+            repeat until d < 0 {
+                pilot db = rg_iget(def_val, d)
+                if rg_iget(def_seen, db) != s {
+                    rg_iset(def_seen, db, s)
+                    rg_ipush(work, db)
+                }
+                d = rg_iget(def_next, d)
+            }
+            repeat until rg_ilen(work) == 0 {
+                pilot x = rg_iget(work, rg_ilen(work) - 1)
+                rg_vec_len[work] = rg_ilen(work) - 1
+                pilot f = rg_iget(df_head, x)
+                repeat until f < 0 {
+                    pilot y = rg_iget(df_val, f)
+                    if rg_iget(placed, y) != s {
+                        rg_iset(placed, y, s)
+                        rg_ipush(ph_slot, s)
+                        rg_ipush(ph_param, 0 - 1)
+                        rg_ipush(ph_next, rg_iget(ph_head, y))
+                        rg_iset(ph_head, y, rg_ilen(ph_slot) - 1)
+                        if rg_iget(def_seen, y) != s {
+                            rg_iset(def_seen, y, s)
+                            rg_ipush(work, y)
+                        }
+                    }
+                    f = rg_iget(df_next, f)
+                }
+            }
+        }
+        s += 1
+    }
+    -- The new parameters: each block's list moves to the end of the pool.
+    pilot ph_count = cd_vec(np, 0)
+    r = 0
+    repeat until r >= np {
+        if rg_iget(ph_head, r) >= 0 {
+            pilot blk = rg_iget(ri_rpo, r)
+            pilot start = rg_iget(ri_b_pstart, blk)
+            pilot len = rg_iget(ri_b_plen, blk)
+            pilot at = rg_ilen(ri_vpool)
+            pilot k = 0
+            repeat until k >= len {
+                rg_ipush(ri_vpool, rg_iget(ri_vpool, start + k))
+                k += 1
+            }
+            pilot added = 0
+            pilot h = rg_iget(ph_head, r)
+            repeat until h < 0 {
+                pilot pv = ri_new_value(ap_fresh_name())
+                rg_iset(ri_v_ty, pv, rg_iget(ap_sty, rg_iget(ph_slot, h)))
+                rg_iset(ri_v_kind, pv, 0)
+                rg_iset(ri_v_owner, pv, blk)
+                rg_iset(ri_v_index, pv, len + added)
+                rg_ipush(ri_vpool, pv)
+                rg_iset(ph_param, h, pv)
+                added += 1
+                h = rg_iget(ph_next, h)
+            }
+            rg_iset(ri_b_pstart, blk, at)
+            rg_iset(ri_b_plen, blk, len + added)
+            rg_iset(ph_count, r, added)
+        }
+        r += 1
+    }
+    -- Rename: walk the dominator tree; cur[s] is the reaching value of
+    -- slot s (-1: none yet), restored from the undo log on the way out.
+    ap_dom_kids()
+    pilot cstart = ap_cstart
+    pilot clist = ap_clist
+    pilot t = 0
+    repeat until t >= 9 {
+        ap_zeros[t] = 0 - 1
+        t += 1
+    }
+    pilot cur = cd_vec(ns, 0 - 1)
+    pilot undo_s = rg_inew()
+    pilot undo_v = rg_inew()
+    pilot extended = cd_vec(rg_ilen(ri_br_target), 0)
+    pilot st_node = rg_inew()
+    pilot st_kid = rg_inew()
+    pilot st_mark = rg_inew()
+    if np > 0 {
+        rg_ipush(st_node, 0)
+        rg_ipush(st_kid, 0 - 1)
+        rg_ipush(st_mark, 0)
+    }
+    repeat until rg_ilen(st_node) == 0 {
+        pilot top = rg_ilen(st_node) - 1
+        pilot node = rg_iget(st_node, top)
+        pilot kid = rg_iget(st_kid, top)
+        if kid < 0 {
+            -- enter the block
+            rg_iset(st_mark, top, rg_ilen(undo_s))
+            rg_iset(st_kid, top, 0)
+            pilot blk = rg_iget(ri_rpo, node)
+            pilot h = rg_iget(ph_head, node)
+            repeat until h < 0 {
+                pilot ps = rg_iget(ph_slot, h)
+                rg_ipush(undo_s, ps)
+                rg_ipush(undo_v, rg_iget(cur, ps))
+                rg_iset(cur, ps, rg_iget(ph_param, h))
+                h = rg_iget(ph_next, h)
+            }
+            pilot i = rg_iget(ri_b_first, blk)
+            repeat until i < 0 {
+                pilot nx = rg_iget(ri_i_next, i)
+                pilot sl = ap_slot_of(i)
+                if sl >= 0 {
+                    if rg_iget(ri_i_op, i) == ro_load {
+                        rg_iset(ri_i_op, i, ro_copy)
+                        rg_iset(ri_i_a0, i, ap_value(cur, sl))
+                        rg_iset(ri_i_a1, i, 0 - 1)
+                        rg_iset(ri_i_aux, i, 0)
+                        rg_iset(ri_i_flags, i, 0)
+                    } else {
+                        rg_ipush(undo_s, sl)
+                        rg_ipush(undo_v, rg_iget(cur, sl))
+                        rg_iset(cur, sl, rg_iget(ri_i_a0, i))
+                        cd_unlink(i)
+                    }
+                }
+                i = nx
+            }
+            pilot e = 0
+            repeat until e >= ri_edge_count(blk) {
+                pilot edge = ri_edge_at(blk, e)
+                pilot tr = rg_iget(ri_rpo_num, rg_iget(ri_br_target, edge))
+                if tr >= 0 and rg_iget(ph_head, tr) >= 0 and rg_iget(extended, edge) == 0 {
+                    rg_iset(extended, edge, 1)
+                    pilot at = ap_edge_grow(edge)
+                    pilot added = 0
+                    h = rg_iget(ph_head, tr)
+                    repeat until h < 0 {
+                        rg_ipush(ri_vpool, ap_value(cur, rg_iget(ph_slot, h)))
+                        added += 1
+                        h = rg_iget(ph_next, h)
+                    }
+                    rg_iset(ri_br_len, edge, rg_iget(ri_br_len, edge) + added)
+                }
+                e += 1
+            }
+        } else if rg_iget(cstart, node) + kid < rg_iget(cstart, node + 1) {
+            rg_iset(st_kid, top, kid + 1)
+            rg_ipush(st_node, rg_iget(clist, rg_iget(cstart, node) + kid))
+            rg_ipush(st_kid, 0 - 1)
+            rg_ipush(st_mark, 0)
+        } else {
+            -- leave: undo this block's definitions
+            pilot mark = rg_iget(st_mark, top)
+            repeat until rg_ilen(undo_s) <= mark {
+                pilot last = rg_ilen(undo_s) - 1
+                rg_iset(cur, rg_iget(undo_s, last), rg_iget(undo_v, last))
+                rg_vec_len[undo_s] = last
+                rg_vec_len[undo_v] = last
+            }
+            rg_vec_len[st_node] = top
+            rg_vec_len[st_kid] = top
+            rg_vec_len[st_mark] = top
+        }
+    }
+    -- Edges from unreachable blocks into blocks that grew parameters
+    -- carry zeros (the verifier counts every edge's arguments).
+    b = 0
+    repeat until b >= nb {
+        if rg_iget(ri_rpo_num, b) < 0 {
+            pilot e = 0
+            repeat until e >= ri_edge_count(b) {
+                pilot edge = ri_edge_at(b, e)
+                pilot tr = rg_iget(ri_rpo_num, rg_iget(ri_br_target, edge))
+                if tr >= 0 and rg_iget(ph_head, tr) >= 0 and rg_iget(extended, edge) == 0 {
+                    rg_iset(extended, edge, 1)
+                    ap_edge_grow(edge)
+                    pilot h = rg_iget(ph_head, tr)
+                    pilot added = 0
+                    repeat until h < 0 {
+                        rg_iset(cur, rg_iget(ph_slot, h), 0 - 1)
+                        rg_ipush(ri_vpool, ap_value(cur, rg_iget(ph_slot, h)))
+                        added += 1
+                        h = rg_iget(ph_next, h)
+                    }
+                    rg_iset(ri_br_len, edge, rg_iget(ri_br_len, edge) + added)
+                }
+                e += 1
+            }
+        }
+        b += 1
+    }
+    rg_irelease(st_node)
+    rg_irelease(st_kid)
+    rg_irelease(st_mark)
+    rg_irelease(extended)
+    rg_irelease(undo_s)
+    rg_irelease(undo_v)
+    rg_irelease(cur)
+    rg_irelease(clist)
+    rg_irelease(cstart)
+    rg_irelease(ph_count)
+    rg_irelease(work)
+    rg_irelease(placed)
+    rg_irelease(ph_head)
+    rg_irelease(ph_next)
+    rg_irelease(ph_slot)
+    rg_irelease(ph_param)
+    rg_irelease(def_seen)
+    rg_irelease(def_head)
+    rg_irelease(def_next)
+    rg_irelease(def_val)
+    rg_irelease(df_head)
+    rg_irelease(df_next)
+    rg_irelease(df_val)
+    rg_irelease(pcount)
+    rg_irelease(ap_vslot)
+    rg_irelease(ap_sty)
+}
+
+-- ---- FREAK runtime arithmetic with a constant divisor ----
+-- freak_v4_int_div/mod(x, c) are C's x / c and x % c after checking
+-- for c == 0 and (x == INT64_MIN, c == -1); freak_v4_uint_div/mod(x, c)
+-- after checking c == 0 (freakc/runtime/freak_v4_numeric_runtime.c).
+-- With a constant c those checks cannot fire (c != 0, and c != -1 for
+-- the signed pair), so the call is exactly sdiv/srem (udiv/urem), which
+-- CONDENSER folds further and SLAMFIRE lowers without a call. Called
+-- from cd_fold on every call; true when i became that instruction.
+task ap_fold_call(i: int) -> bool {
+    pilot c = rg_iget(ri_i_aux, i)
+    pilot f = rg_iget(ri_call_callee, c)
+    if f < 0 or rg_iget(ri_call_len, c) != 2 or rg_iget(ri_i_ty, i) != ri_i64 { give back false }
+    pilot d = cd_find(rg_iget(ri_vpool, rg_iget(ri_call_start, c) + 1))
+    if not cd_is_const(d) or rg_iget(ri_v_ty, d) != ri_i64 { give back false }
+    pilot x = cd_find(rg_iget(ri_vpool, rg_iget(ri_call_start, c)))
+    if rg_iget(ri_v_ty, x) != ri_i64 { give back false }
+    pilot dv = cd_cval(d)
+    if dv == 0 { give back false }
+    pilot name = rg_wget(ri_fn_name, f)
+    pilot op = 0 - 1
+    if dv != 0 - 1 {
+        if name == "freak_v4_int_div" { op = ro_sdiv }
+        if name == "freak_v4_int_mod" { op = ro_srem }
+    }
+    if name == "freak_v4_uint_div" { op = ro_udiv }
+    if name == "freak_v4_uint_mod" { op = ro_urem }
+    if op < 0 { give back false }
+    rg_iset(ri_i_op, i, op)
+    rg_iset(ri_i_flags, i, 0)
+    rg_iset(ri_i_a0, i, x)
+    rg_iset(ri_i_a1, i, d)
+    rg_iset(ri_i_aux, i, 0)
+    give back true
+}
+
+-- ---- GVN: dominator-scoped value numbering ----
+-- A pure instruction that repeats one in a dominating position (same
+-- op, condition, type, aux and operands, commutative operands in either
+-- order) is replaced by that one's result. The table is open addressing
+-- over instruction ids; a block's entries are removed in reverse order
+-- on the way out of its dominator subtree, which keeps every probe chain
+-- intact. Constants, slot and symbol addresses stay where they are:
+-- SLAMFIRE rematerializes those, so sharing them would only hold a
+-- register longer.
+pilot gv_tab = 0
+pilot gv_mask = 0
+pilot gv_x = 0
+pilot gv_y = 0
+
+task gv_pure(op: int) -> bool {
+    if op >= ro_add and op <= ro_lshr { give back true }
+    if op >= ro_fadd and op <= ro_fneg { give back true }
+    give back op == ro_icmp or op == ro_fcmp or op == ro_ovf or op == ro_ptradd or ri_is_cast(op)
+}
+
+task gv_commutes(op: int, flags: int) -> bool {
+    if op == ro_add or op == ro_mul or op == ro_and or op == ro_or or op == ro_xor { give back true }
+    if op == ro_icmp { give back flags <= 1 }
+    if op == ro_ovf { give back flags == 0 or flags == 2 or flags == 3 or flags == 5 }
+    give back false
+}
+
+-- gv_x, gv_y: instruction i's operands as they stand now, ordered when
+-- the operation commutes.
+task gv_operands(i: int) -> void {
+    gv_x = cd_find(rg_iget(ri_i_a0, i))
+    gv_y = cd_find(rg_iget(ri_i_a1, i))
+    if gv_commutes(rg_iget(ri_i_op, i), rg_iget(ri_i_flags, i)) and gv_y < gv_x {
+        pilot t = gv_x
+        gv_x = gv_y
+        gv_y = t
+    }
+}
+
+task gv_same(i: int, j: int) -> bool {
+    if rg_iget(ri_i_op, i) != rg_iget(ri_i_op, j) { give back false }
+    if rg_iget(ri_i_flags, i) != rg_iget(ri_i_flags, j) { give back false }
+    if rg_iget(ri_i_ty, i) != rg_iget(ri_i_ty, j) { give back false }
+    if rg_iget(ri_i_aux, i) != rg_iget(ri_i_aux, j) { give back false }
+    gv_operands(i)
+    pilot x = gv_x
+    pilot y = gv_y
+    gv_operands(j)
+    give back x == gv_x and y == gv_y
+}
+
+-- Each step keeps the hash under 2^20, so no step can overflow.
+task gv_hash(i: int) -> int {
+    gv_operands(i)
+    pilot h = rg_iget(ri_i_op, i)
+    h = (h * 33 + rg_iget(ri_i_flags, i)) & 1048575
+    h = (h * 33 + rg_iget(ri_i_ty, i)) & 1048575
+    h = (h * 33 + (rg_iget(ri_i_aux, i) & 1048575)) & 1048575
+    h = (h * 33 + ((gv_x + 1) & 1048575)) & 1048575
+    h = (h * 33 + ((gv_y + 1) & 1048575)) & 1048575
+    give back h & gv_mask
+}
+
+task ap_gvn() -> void {
+    pilot np = rg_ilen(ri_rpo)
+    if np == 0 { give back }
+    pilot size = 64
+    repeat until size >= 2 * rg_ilen(ri_i_op) + 2 { size = size * 2 }
+    gv_tab = cd_vec(size, 0 - 1)
+    gv_mask = size - 1
+    ap_dom_kids()
+    pilot undo = rg_inew()
+    pilot st_node = rg_inew()
+    pilot st_kid = rg_inew()
+    pilot st_mark = rg_inew()
+    rg_ipush(st_node, 0)
+    rg_ipush(st_kid, 0 - 1)
+    rg_ipush(st_mark, 0)
+    repeat until rg_ilen(st_node) == 0 {
+        pilot top = rg_ilen(st_node) - 1
+        pilot node = rg_iget(st_node, top)
+        pilot kid = rg_iget(st_kid, top)
+        if kid < 0 {
+            rg_iset(st_mark, top, rg_ilen(undo))
+            rg_iset(st_kid, top, 0)
+            pilot i = rg_iget(ri_b_first, rg_iget(ri_rpo, node))
+            repeat until i < 0 {
+                pilot nx = rg_iget(ri_i_next, i)
+                if gv_pure(rg_iget(ri_i_op, i)) and rg_iget(ri_i_res, i) >= 0 {
+                    pilot p = gv_hash(i)
+                    pilot found = 0 - 1
+                    repeat until found >= 0 or rg_iget(gv_tab, p) < 0 {
+                        if gv_same(i, rg_iget(gv_tab, p)) { found = rg_iget(gv_tab, p) } else { p = (p + 1) & gv_mask }
+                    }
+                    if found >= 0 {
+                        cd_replace(i, rg_iget(ri_i_res, found))
+                    } else {
+                        rg_iset(gv_tab, p, i)
+                        rg_ipush(undo, p)
+                    }
+                }
+                i = nx
+            }
+        } else if rg_iget(ap_cstart, node) + kid < rg_iget(ap_cstart, node + 1) {
+            rg_iset(st_kid, top, kid + 1)
+            rg_ipush(st_node, rg_iget(ap_clist, rg_iget(ap_cstart, node) + kid))
+            rg_ipush(st_kid, 0 - 1)
+            rg_ipush(st_mark, 0)
+        } else {
+            pilot mark = rg_iget(st_mark, top)
+            repeat until rg_ilen(undo) <= mark {
+                pilot last = rg_ilen(undo) - 1
+                rg_iset(gv_tab, rg_iget(undo, last), 0 - 1)
+                rg_vec_len[undo] = last
+            }
+            rg_vec_len[st_node] = top
+            rg_vec_len[st_kid] = top
+            rg_vec_len[st_mark] = top
+        }
+    }
+    rg_irelease(undo)
+    rg_irelease(st_node)
+    rg_irelease(st_kid)
+    rg_irelease(st_mark)
+    rg_irelease(ap_clist)
+    rg_irelease(ap_cstart)
+    rg_irelease(gv_tab)
+}
+
+-- ---- LICM ----
+-- Loop-invariant code motion over the final graph (after CONDENSER's
+-- sweeps, so parameters every edge passes the same value are already
+-- gone): an instruction in a loop whose operands are all defined
+-- outside it moves to the end of the loop's preheader, the one block
+-- outside the loop that enters it with a plain br. Only operations that
+-- cannot trap or read memory move: integer arithmetic except division,
+-- shifts, float arithmetic, casts, constants, ptr_add and global/function
+-- addresses (MAGNETO still rematerializes imm32 constants at each use).
+-- Compares and ovf stay: their flags fuse into the branch next to them. Inner
+-- loops go first, so a value can climb through every enclosing loop.
+
+task lm_movable(op: int) -> bool {
+    if op == ro_add or op == ro_sub or op == ro_mul { give back true }
+    if op >= ro_and and op <= ro_lshr { give back true }
+    if op >= ro_fadd and op <= ro_fneg { give back true }
+    if op == ro_consti or op == ro_constf or op == ro_null { give back true }
+    give back op == ro_ptradd or op == ro_gaddr or op == ro_faddr or ri_is_cast(op)
+}
+
+-- block x is in the loop headed by h
+task lm_in_loop(x: int, h: int) -> bool {
+    if x == h { give back true }
+    pilot y = rg_iget(cd_loop_of, x)
+    repeat until y < 0 {
+        if y == h { give back true }
+        y = rg_iget(cd_loop_of, y)
+    }
+    give back false
+}
+
+-- value v is defined outside the loop headed by h (or is no value)
+task lm_outside(v: int, h: int) -> bool {
+    if v < 0 { give back true }
+    pilot b = rg_iget(ri_v_owner, v)
+    if rg_iget(ri_v_kind, v) == 1 { b = rg_iget(ri_i_block, b) }
+    give back not lm_in_loop(b, h)
+}
+
+-- h's preheader, or -1
+task lm_preheader(h: int) -> int {
+    pilot pre = 0 - 1
+    pilot k = 0
+    repeat until k >= cd_in_count(h) {
+        pilot u = rg_iget(cd_lsrc, cd_in_at(h, k))
+        if u >= 0 and not lm_in_loop(u, h) {
+            if pre >= 0 { give back 0 - 1 }
+            pre = u
+        }
+        k += 1
+    }
+    if pre < 0 or ri_edge_count(pre) != 1 { give back 0 - 1 }
+    if rg_iget(ri_i_op, rg_iget(ri_b_last, pre)) != ro_br { give back 0 - 1 }
+    give back pre
+}
+
+-- move instruction i to just before block p's terminator
+task lm_hoist(i: int, p: int) -> void {
+    cd_unlink(i)
+    pilot t = rg_iget(ri_b_last, p)
+    pilot before = rg_iget(ri_i_prev, t)
+    rg_iset(ri_i_prev, i, before)
+    rg_iset(ri_i_next, i, t)
+    rg_iset(ri_i_prev, t, i)
+    if before < 0 { rg_iset(ri_b_first, p, i) } else { rg_iset(ri_i_next, before, i) }
+    rg_iset(ri_i_block, i, p)
+}
+
+task ap_licm() -> void {
+    pilot np = rg_ilen(ri_rpo)
+    if np == 0 { give back }
+    cd_find_loops()
+    pilot hr = np - 1
+    repeat until hr < 0 {
+        pilot h = rg_iget(ri_rpo, hr)
+        pilot p = 0 - 1
+        if rg_iget(cd_header, h) == 1 { p = lm_preheader(h) }
+        if p >= 0 {
+            pilot r = hr
+            repeat until r >= np {
+                pilot b = rg_iget(ri_rpo, r)
+                if lm_in_loop(b, h) {
+                    pilot i = rg_iget(ri_b_first, b)
+                    repeat until i < 0 {
+                        pilot nx = rg_iget(ri_i_next, i)
+                        if lm_movable(rg_iget(ri_i_op, i)) and rg_iget(ri_i_res, i) >= 0 and lm_outside(rg_iget(ri_i_a0, i), h) and lm_outside(rg_iget(ri_i_a1, i), h) {
+                            lm_hoist(i, p)
+                        }
+                        i = nx
+                    }
+                }
+                r += 1
+            }
+        }
+        hr -= 1
+    }
+    cd_loops_release()
+}

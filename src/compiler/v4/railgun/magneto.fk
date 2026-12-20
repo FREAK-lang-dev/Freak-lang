@@ -3,8 +3,8 @@
 -- ===================================================================
 -- First cut, `--magneto`, over the verified rgir SLAMFIRE is lowering:
 --
---   liveness   per-block use/def bitsets over the integer and pointer
---              values (63 bits a word, so no word ever needs its sign
+--   liveness   per-block use/def bitsets over the integer, pointer and
+--              floating-point values (63 bits a word, so no word ever needs its sign
 --              bit), solved to a fixed point backward over the block
 --              layout by the AVX2 kernel kernels/magneto_liveness.S
 --              (four words a step; a word at a time on CPUs without
@@ -24,12 +24,15 @@
 --   moves      edge arguments become parallel moves resolved by the
 --              Rideau-Serpette-Leroy "Windmill" in O(M) (wm_resolve).
 --
--- The pool is the System V callee-saved registers rbx and r12-r15:
--- SLAMFIRE's instruction patterns use rax, rcx, rdx, the argument
--- registers, r11 and xmm0/xmm1 as temporaries, and values in callee-
--- saved registers survive calls, so the prologue saves only the ones
--- used. Floating-point values stay in their frame slots in this cut;
--- XMM allocation and interval splitting are the next steps. A function
+-- Integers and pointers get rsi, rdi, r8-r10 and the System V callee-
+-- saved rbx and r12-r15 (SLAMFIRE's instruction patterns use rax, rcx,
+-- rdx, r11 and xmm0/xmm1 as temporaries; call arguments and incoming
+-- parameters move through the Windmill too). A value live across a call
+-- takes only a callee-saved register, which the prologue saves when
+-- used; the others prefer the caller-saved ones. Floating-point values
+-- get a second scan over xmm8-xmm15; every XMM register is caller-saved,
+-- so one live across calls takes a register only when its uses outweigh
+-- a store and a reload around each of those calls. A function
 -- whose live-in bitsets would pass MG_BITSET_BUDGET cells keeps every
 -- value in its frame slot (SLAMFIRE's plain form, still RAILGUN's own
 -- code) rather than exhaust RAILGUN's int heap.
@@ -48,9 +51,61 @@ extern [C] {
 
 -- The layout position whose use/def sets the liveness walk is filling.
 pilot mg_kb = 0
--- Allocatable registers, in preference order.
+-- The callee-saved registers MAGNETO allocates (the prologue saves the
+-- ones used, bit k of mg_used for mg_pool[k]).
 pilot mg_pool: [int; 5] = [3, 12, 13, 14, 15]
 pilot mg_pool_n = 5
+-- Every allocatable GPR in preference order: the caller-saved rsi, rdi,
+-- r8-r10 first (free to use, but a call clobbers them), then the callee-
+-- saved pool from index MG_GPOOL_SAFE on, the only ones a value live
+-- across a call may take.
+pilot mg_gpool: [int; 10] = [6, 7, 8, 9, 10, 3, 12, 13, 14, 15]
+pilot mg_gpool_n = 10
+pilot MG_GPOOL_SAFE = 5
+-- XMM registers for floating-point values, as home ids 16 + n: xmm8-
+-- xmm15 (SLAMFIRE's temporaries are xmm0/xmm1, and call arguments travel
+-- in xmm0-xmm7). They are caller-saved: a value live across calls takes
+-- one only when its uses outweigh a store before and a reload after each
+-- of those calls (the split points SLAMFIRE emits from mg_save).
+pilot mg_xpool: [int; 8] = [24, 25, 26, 27, 28, 29, 30, 31]
+pilot mg_xpool_n = 8
+-- The pool the running scan hands out (mg_gpool or mg_xpool), and the
+-- index from which its registers survive calls (0: all may be taken).
+pilot mg_spool: [int; 10] = [0; 10]
+pilot mg_spool_n = 0
+pilot mg_spool_safe = 0
+-- Per value: 1 when it is live across a call.
+pilot mg_xcall = 0
+-- Per value: the register it would rather have (-1 for none): an
+-- incoming parameter's argument register, an argument dying at a call
+-- the register it travels in, so those moves vanish.
+pilot mg_hint = 0
+-- The calls: positions in layout order, their instructions, and (per
+-- instruction) the weight of a call's block.
+pilot mg_calls = 0
+pilot mg_call_i = 0
+pilot mg_iw = 0
+-- Per call instruction, the run [mg_save_at, + mg_save_n) of mg_save:
+-- the XMM-homed values live across it, which SLAMFIRE stores to their
+-- frame slots before the call and reloads after it.
+pilot mg_save_at = 0
+pilot mg_save_n = 0
+pilot mg_save = 0
+-- Per block: 1 when a ret is reachable from it. Calls in the other
+-- (cold) blocks, the panic paths that end in a noreturn call and a trap,
+-- are cold calls: an integer live across cold calls only may still take
+-- a caller-saved register, stored before each cold call it crosses and
+-- reloaded after it (filed in mg_save with the XMM floats). The hot path
+-- then pays no callee-saved prologue for a panic message it never builds.
+pilot mg_warm = 0
+pilot mg_call_cold = 0
+-- Per value: 1 when it is filed in mg_save (it needs a frame slot).
+pilot mg_saved = 0
+-- mg_cross_walk over an integer: mode 0 counts warm calls only, modes 1
+-- and 2 walk cold calls only.
+pilot mg_walk_int = false
+-- A float live across more calls than this keeps its frame slot.
+pilot MG_CROSS_LIMIT = 64
 -- Live-in bitsets of one function may use this many heap cells.
 pilot MG_BITSET_BUDGET = 262144
 pilot mg_big = 4611686018427387904
@@ -76,8 +131,8 @@ pilot mg_end = 0
 pilot mg_weight = 0
 pilot mg_cursor = 0
 pilot mg_wt = 1
-pilot mg_free: [int; 5] = [0; 5]
-pilot mg_wsum: [int; 5] = [0; 5]
+pilot mg_free: [int; 10] = [0; 10]
+pilot mg_wsum: [int; 10] = [0; 10]
 
 -- Values SLAMFIRE rematerializes at each use instead of keeping them in
 -- a register or slot: integer constants that fit a sign-extended imm32,
@@ -211,13 +266,126 @@ task mg_intersect(a: int, b: int, p: int) -> int {
 
 -- ---- the allocator ----
 
+-- r's index in the running scan's pool.
 task mg_slot_of(r: int) -> int {
+    pilot k = 0
+    repeat until k >= mg_spool_n {
+        if mg_spool[k] == r { give back k }
+        k += 1
+    }
+    give back 0 - 1
+}
+
+-- r's index in the GPR pool (sf_saves's bit in mg_used), or -1.
+task mg_gpr_slot(r: int) -> int {
     pilot k = 0
     repeat until k >= mg_pool_n {
         if mg_pool[k] == r { give back k }
         k += 1
     }
     give back 0 - 1
+}
+
+-- Scan with the GPR pool (xmm false) or the XMM pool (xmm true).
+task mg_scan_pool(order: int, xmm: bool) -> void {
+    pilot k = 0
+    if xmm {
+        repeat until k >= mg_xpool_n {
+            mg_spool[k] = mg_xpool[k]
+            k += 1
+        }
+        mg_spool_n = mg_xpool_n
+        mg_spool_safe = 0
+    } else {
+        repeat until k >= mg_gpool_n {
+            mg_spool[k] = mg_gpool[k]
+            k += 1
+        }
+        mg_spool_n = mg_gpool_n
+        mg_spool_safe = MG_GPOOL_SAFE
+    }
+    mg_scan(order)
+}
+
+-- The first call at or after position s (the call count if none).
+task mg_first_call(s: int) -> int {
+    pilot lo = 0
+    pilot hi = rg_ilen(mg_calls)
+    repeat until lo >= hi {
+        pilot mid = (lo + hi) / 2
+        if rg_iget(mg_calls, mid) < s { lo = mid + 1 } else { hi = mid }
+    }
+    give back lo
+}
+
+-- mg_warm over the reachable blocks (layout order, nl of them): a
+-- block is warm when it returns or reaches a warm block.
+task mg_find_warm(nl: int) -> void {
+    mg_warm = cd_vec(ri_block_count(), 0)
+    pilot changed = true
+    repeat until not changed {
+        changed = false
+        pilot k = nl - 1
+        repeat until k < 0 {
+            pilot b = rg_iget(mg_order, k)
+            if rg_iget(mg_warm, b) == 0 {
+                pilot last = rg_iget(ri_b_last, b)
+                pilot w = last >= 0 and rg_iget(ri_i_op, last) == ro_ret
+                pilot e = 0
+                repeat until w or e >= ri_edge_count(b) {
+                    if rg_iget(mg_warm, rg_iget(ri_br_target, ri_edge_at(b, e))) == 1 { w = true }
+                    e += 1
+                }
+                if w {
+                    rg_iset(mg_warm, b, 1)
+                    changed = true
+                }
+            }
+            k -= 1
+        }
+    }
+}
+
+-- An integer in a caller-saved register (it crosses no warm call) that
+-- is stored and reloaded around the cold calls it crosses.
+task mg_cold_saved(v: int) -> bool {
+    pilot r = rg_iget(mg_home, v)
+    give back r >= 0 and r < 16 and mg_gpr_slot(r) < 0
+}
+
+-- Walk the calls v is live across (live at the call's operands and
+-- after its result; the call clobbers every XMM register). mode 0: the
+-- cost of keeping v in an XMM register through them, a store and a
+-- reload at each call's weight, or -1 past MG_CROSS_LIMIT calls; mode 1:
+-- count them per call in vec; mode 2: file v in mg_save at vec's cursor.
+task mg_cross_walk(v: int, mode: int, vec: int) -> int {
+    pilot n = rg_ilen(mg_calls)
+    pilot cost = 0
+    pilot count = 0
+    pilot r = rg_iget(mg_head, v)
+    repeat until r < 0 {
+        pilot k = mg_first_call(rg_iget(mg_r_start, r))
+        pilot e = rg_iget(mg_r_end, r)
+        repeat until k >= n or rg_iget(mg_calls, k) + 2 > e {
+            pilot cold = rg_iget(mg_call_cold, k) == 1
+            if mg_walk_int and (cold == (mode == 0)) {
+                k += 1
+                -- (skipped: a cold call for mode 0, a warm one for 1 and 2)
+            } else {
+            count += 1
+            if mode == 0 and count > MG_CROSS_LIMIT { give back 0 - 1 }
+            cost += 2 * rg_iget(mg_iw, rg_iget(mg_call_i, k))
+            if mode == 2 {
+                rg_iset(mg_save, rg_iget(vec, k), v)
+                rg_iset(mg_saved, v, 1)
+            }
+            if mode >= 1 { rg_iset(vec, k, rg_iget(vec, k) + 1) }
+            k += 1
+            }
+        }
+        r = rg_iget(mg_r_next, r)
+    }
+    give back cost
 }
 
 task mg_scan(order: int) -> void {
@@ -262,7 +430,7 @@ task mg_scan(order: int) -> void {
         }
         -- free_until per register
         k = 0
-        repeat until k >= mg_pool_n {
+        repeat until k >= mg_spool_n {
             mg_free[k] = mg_big
             mg_wsum[k] = 0
             k += 1
@@ -284,27 +452,32 @@ task mg_scan(order: int) -> void {
             if t < mg_big { mg_wsum[slot] = mg_wsum[slot] + rg_iget(mg_weight, a) }
             k += 1
         }
-        pilot best = 0
-        k = 1
-        repeat until k >= mg_pool_n {
+        -- A value live across a call takes only registers that survive it.
+        pilot lo = 0
+        if rg_iget(mg_xcall, cur) == 1 { lo = mg_spool_safe }
+        pilot best = lo
+        k = lo + 1
+        repeat until k >= mg_spool_n {
             if mg_free[k] > mg_free[best] { best = k }
             k += 1
         }
+        pilot hint = mg_slot_of(rg_iget(mg_hint, cur))
+        if hint >= lo and mg_free[hint] >= rg_iget(mg_end, cur) { best = hint }
         if mg_free[best] >= rg_iget(mg_end, cur) {
-            rg_iset(mg_home, cur, mg_pool[best])
+            rg_iset(mg_home, cur, mg_spool[best])
             rg_ipush(active, cur)
         } else {
             -- No register is free for the whole interval: evict the
             -- lightest register's conflicting intervals if they weigh
             -- less than cur, else cur keeps its frame slot.
-            pilot cheap = 0
-            k = 1
-            repeat until k >= mg_pool_n {
+            pilot cheap = lo
+            k = lo + 1
+            repeat until k >= mg_spool_n {
                 if mg_wsum[k] < mg_wsum[cheap] { cheap = k }
                 k += 1
             }
             if mg_wsum[cheap] < rg_iget(mg_weight, cur) {
-                pilot reg = mg_pool[cheap]
+                pilot reg = mg_spool[cheap]
                 rg_iclear(next)
                 k = 0
                 repeat until k >= rg_ilen(active) {
@@ -346,13 +519,74 @@ task mg_scan(order: int) -> void {
     rg_irelease(next)
 }
 
--- Allocate the current function: fills mg_home (register or -1 per
--- value) and mg_used (the pool registers taken, as a bit mask).
+-- The argument register of integer argument k (System V).
+task mg_arg_reg(k: int) -> int {
+    if k == 0 { give back 7 }
+    if k == 1 { give back 6 }
+    if k == 2 { give back 2 }
+    if k == 3 { give back 1 }
+    if k == 4 { give back 8 }
+    give back 9
+}
+
+-- mg_hint: parameters of the entry block, and integer arguments (and an
+-- indirect callee, which SLAMFIRE calls through r10) whose interval ends
+-- at their call.
+task mg_hints() -> void {
+    mg_hint = cd_vec(ri_value_count(), 0 - 1)
+    pilot ni = 0
+    pilot k = 0
+    repeat until k >= rg_iget(ri_b_plen, 0) {
+        pilot v = rg_iget(ri_vpool, rg_iget(ri_b_pstart, 0) + k)
+        if not ri_is_fp(rg_iget(ri_v_ty, v)) and ni < 6 {
+            rg_iset(mg_hint, v, mg_arg_reg(ni))
+            ni += 1
+        }
+        k += 1
+    }
+    pilot q = 0
+    repeat until q >= rg_ilen(mg_call_i) {
+        pilot i = rg_iget(mg_call_i, q)
+        pilot dies = rg_iget(mg_ipos, i) + 1
+        pilot c = rg_iget(ri_i_aux, i)
+        ni = 0
+        k = 0
+        repeat until k >= rg_iget(ri_call_len, c) {
+            pilot v = rg_iget(ri_vpool, rg_iget(ri_call_start, c) + k)
+            if not ri_is_fp(rg_iget(ri_v_ty, v)) and ni < 6 {
+                -- (rdx and rcx are SLAMFIRE temporaries, never homes)
+                pilot r = mg_arg_reg(ni)
+                if r != 2 and r != 1 and mg_cand(v) >= 0 and rg_iget(mg_end, v) == dies { rg_iset(mg_hint, v, r) }
+                ni += 1
+            }
+            k += 1
+        }
+        pilot callee = rg_iget(ri_i_a0, i)
+        if rg_iget(ri_i_op, i) == ro_callind and mg_cand(callee) >= 0 and rg_iget(mg_end, callee) == dies { rg_iset(mg_hint, callee, 10) }
+        q += 1
+    }
+}
+
+-- Allocate the current function: fills mg_home (per value: a GPR 0-15,
+-- 16 + n for xmm n, or -1 for its frame slot) and mg_used (the GPR pool
+-- registers taken, as a bit mask).
 task mg_allocate() -> void {
     pilot nv = ri_value_count()
     mg_used = 0
-    if mg_home != 0 { rg_irelease(mg_home) }
+    if mg_home != 0 {
+        rg_irelease(mg_home)
+        rg_irelease(mg_save_at)
+        rg_irelease(mg_save_n)
+        rg_irelease(mg_save)
+        rg_irelease(mg_saved)
+    }
     mg_home = cd_vec(nv, 0 - 1)
+    mg_saved = cd_vec(nv, 0)
+    if mg_xcall != 0 { rg_irelease(mg_xcall) }
+    mg_xcall = cd_vec(nv, 0)
+    mg_save_at = cd_vec(ri_inst_count(), 0)
+    mg_save_n = cd_vec(ri_inst_count(), 0)
+    mg_save = rg_inew()
     -- Layout: SLAMFIRE's block order, reachable blocks only.
     pilot nb = ri_block_count()
     mg_lpos = cd_vec(nb, 0 - 1)
@@ -367,13 +601,14 @@ task mg_allocate() -> void {
         k += 1
     }
     pilot nl = rg_ilen(mg_order)
-    -- Candidates: integer and pointer values.
+    mg_find_warm(nl)
+    -- Candidates: integer, pointer and floating-point values.
     mg_ci = cd_vec(nv, 0 - 1)
     mg_cv = rg_inew()
     pilot v = 0
     repeat until v >= nv {
         pilot t = rg_iget(ri_v_ty, v)
-        if rg_iget(ri_v_kind, v) >= 0 and not ri_is_fp(t) and t != ri_void and not mg_remat(v) {
+        if rg_iget(ri_v_kind, v) >= 0 and t != ri_void and not mg_remat(v) {
             rg_iset(mg_ci, v, rg_ilen(mg_cv))
             rg_ipush(mg_cv, v)
         }
@@ -381,6 +616,7 @@ task mg_allocate() -> void {
     }
     mg_words = (rg_ilen(mg_cv) + 62) / 63
     if nl * mg_words > MG_BITSET_BUDGET or nl == 0 or mg_words == 0 {
+        rg_irelease(mg_warm)
         rg_irelease(mg_lpos)
         rg_irelease(mg_order)
         rg_irelease(mg_ci)
@@ -392,6 +628,10 @@ task mg_allocate() -> void {
     mg_bfrom = cd_vec(nb, 0)
     mg_bto = cd_vec(nb, 0)
     mg_ipos = cd_vec(ri_inst_count(), 0)
+    mg_calls = rg_inew()
+    mg_call_i = rg_inew()
+    mg_call_cold = rg_inew()
+    mg_iw = cd_vec(ri_inst_count(), 0)
     pilot pos = 0
     k = 0
     repeat until k >= nl {
@@ -401,6 +641,12 @@ task mg_allocate() -> void {
         pilot i = rg_iget(ri_b_first, b)
         repeat until i < 0 {
             rg_iset(mg_ipos, i, pos)
+            pilot op = rg_iget(ri_i_op, i)
+            if op == ro_call or op == ro_callind {
+                rg_ipush(mg_calls, pos)
+                rg_ipush(mg_call_i, i)
+                if rg_iget(mg_warm, b) == 1 { rg_ipush(mg_call_cold, 0) } else { rg_ipush(mg_call_cold, 1) }
+            }
             pos += 2
             i = rg_iget(ri_i_next, i)
         }
@@ -410,6 +656,11 @@ task mg_allocate() -> void {
     -- Liveness: each block's use/def sets (walked backward), its
     -- successor edges, then the kernel's fixed point.
     if mg_k_begin(nl, mg_words) != 0 {
+        rg_irelease(mg_calls)
+        rg_irelease(mg_call_i)
+        rg_irelease(mg_call_cold)
+        rg_irelease(mg_warm)
+        rg_irelease(mg_iw)
         rg_irelease(mg_ipos)
         rg_irelease(mg_bfrom)
         rg_irelease(mg_bto)
@@ -481,6 +732,8 @@ task mg_allocate() -> void {
         pilot i = rg_iget(ri_b_last, b)
         repeat until i < 0 {
             pilot res = rg_iget(ri_i_res, i)
+            pilot op = rg_iget(ri_i_op, i)
+            if op == ro_call or op == ro_callind { rg_iset(mg_iw, i, mg_wt) }
             if res >= 0 { mg_def(res, rg_iget(mg_ipos, i) + 1) }
             mg_uses(i, b, from, 1)
             i = rg_iget(ri_i_prev, i)
@@ -527,13 +780,90 @@ task mg_allocate() -> void {
         rg_ipush(mg_cursor, rg_iget(mg_head, v))
         v += 1
     }
-    mg_scan(sorted)
+    mg_hints()
+    -- Two scans: integers and pointers over the GPRs, then the floating-
+    -- point values worth an XMM register over xmm8-xmm15.
+    pilot gorder = rg_inew()
+    pilot xorder = rg_inew()
+    c = 0
+    repeat until c >= total {
+        v = rg_iget(sorted, c)
+        if not ri_is_fp(rg_iget(ri_v_ty, v)) {
+            mg_walk_int = true
+            if mg_cross_walk(v, 0, 0) != 0 { rg_iset(mg_xcall, v, 1) }
+            mg_walk_int = false
+            rg_ipush(gorder, v)
+        } else {
+            pilot cost = mg_cross_walk(v, 0, 0)
+            if cost >= 0 and cost < rg_iget(mg_weight, v) { rg_ipush(xorder, v) }
+        }
+        c += 1
+    }
+    mg_scan_pool(gorder, false)
+    mg_scan_pool(xorder, true)
+    -- The split points: per call, the XMM-homed values live across it.
+    pilot nc = rg_ilen(mg_calls)
+    if nc > 0 {
+        pilot at = cd_vec(nc, 0)
+        c = 0
+        repeat until c >= rg_ilen(xorder) {
+            v = rg_iget(xorder, c)
+            if rg_iget(mg_home, v) >= 16 { mg_cross_walk(v, 1, at) }
+            c += 1
+        }
+        mg_walk_int = true
+        c = 0
+        repeat until c >= rg_ilen(gorder) {
+            v = rg_iget(gorder, c)
+            if mg_cold_saved(v) { mg_cross_walk(v, 1, at) }
+            c += 1
+        }
+        mg_walk_int = false
+        pilot sum = 0
+        q = 0
+        repeat until q >= nc {
+            pilot cnt = rg_iget(at, q)
+            rg_iset(mg_save_at, rg_iget(mg_call_i, q), sum)
+            rg_iset(mg_save_n, rg_iget(mg_call_i, q), cnt)
+            rg_iset(at, q, sum)
+            sum += cnt
+            q += 1
+        }
+        q = 0
+        repeat until q >= sum {
+            rg_ipush(mg_save, 0)
+            q += 1
+        }
+        c = 0
+        repeat until c >= rg_ilen(xorder) {
+            v = rg_iget(xorder, c)
+            if rg_iget(mg_home, v) >= 16 { mg_cross_walk(v, 2, at) }
+            c += 1
+        }
+        mg_walk_int = true
+        c = 0
+        repeat until c >= rg_ilen(gorder) {
+            v = rg_iget(gorder, c)
+            if mg_cold_saved(v) { mg_cross_walk(v, 2, at) }
+            c += 1
+        }
+        mg_walk_int = false
+        rg_irelease(at)
+    }
     v = 0
     repeat until v >= nv {
         pilot r = rg_iget(mg_home, v)
-        if r >= 0 { mg_used = mg_used | (1 << mg_slot_of(r)) }
+        if r >= 0 and r < 16 and mg_gpr_slot(r) >= 0 { mg_used = mg_used | (1 << mg_gpr_slot(r)) }
         v += 1
     }
+    rg_irelease(mg_hint)
+    rg_irelease(gorder)
+    rg_irelease(xorder)
+    rg_irelease(mg_calls)
+    rg_irelease(mg_call_i)
+    rg_irelease(mg_call_cold)
+    rg_irelease(mg_warm)
+    rg_irelease(mg_iw)
     rg_irelease(sorted)
     rg_irelease(counts)
     rg_irelease(mg_cursor)
@@ -554,7 +884,8 @@ task mg_allocate() -> void {
 }
 
 -- ---- Windmill: parallel moves in O(M) (doc 04 section 4.2) ----
--- Locations are dense ids: 0-15 the GPRs, 16 and up stack slots. The
+-- Locations are dense ids: 0-15 the GPRs, 16-31 xmm0-xmm15, 32 and up
+-- stack slots. The
 -- moves (wm_src[k] -> wm_dst[k], every destination distinct) become a
 -- sequence of plain moves in wm_out_src/wm_out_dst, none of them stack
 -- to stack: those go through the scratch register r11, which no move
@@ -599,7 +930,7 @@ task wm_release() -> void {
 }
 
 task wm_is_stack(loc: int) -> bool {
-    give back loc >= 16
+    give back loc >= 32
 }
 
 task wm_emit(s: int, d: int) -> void {
@@ -709,7 +1040,7 @@ task wm_resolve() -> void {
 }
 
 -- railgun --windmill-test <cases> <seed>: random parallel-move sets over
--- 7 registers and 8 stack slots, resolved, then run on a symbolic
+-- 7 GPRs, 4 XMM registers and 8 stack slots, resolved, then run on a symbolic
 -- machine: every destination must end up with its source's old value,
 -- every other location (r11 and the emergency slot aside) unchanged,
 -- and no plain move may go stack to stack.
@@ -727,22 +1058,28 @@ task wm_test_main() -> int {
         say "RAILGUN-FAIL usage: railgun --windmill-test <cases> <seed>"
         give back 2
     }
-    -- Locations: GPRs 0-3 and 5-7, stack ids 16-23; emergency 24.
+    -- Locations: GPRs 0-3 and 5-7, xmm8-xmm11 (ids 24-27), stack ids
+    -- 32-39; emergency 40.
     pilot locs = rg_inew()
     pilot k = 0
     repeat until k >= 8 {
         if k != 4 { rg_ipush(locs, k) }
         k += 1
     }
-    k = 16
-    repeat until k >= 24 {
+    k = 24
+    repeat until k >= 28 {
+        rg_ipush(locs, k)
+        k += 1
+    }
+    k = 32
+    repeat until k >= 40 {
         rg_ipush(locs, k)
         k += 1
     }
     pilot nloc = rg_ilen(locs)
-    wm_init(25, 24)
-    pilot val = cd_vec(25, 0)
-    pilot is_dst = cd_vec(25, 0)
+    wm_init(41, 40)
+    pilot val = cd_vec(41, 0)
+    pilot is_dst = cd_vec(41, 0)
     pilot ms = rg_inew()
     pilot md = rg_inew()
     pilot moves = 0
@@ -792,13 +1129,13 @@ task wm_test_main() -> int {
         }
         -- run
         k = 0
-        repeat until k >= 25 {
+        repeat until k >= 41 {
             rg_iset(val, k, 100 + k)
             rg_iset(is_dst, k, 0)
             k += 1
         }
         rg_iset(val, wm_scratch, 0 - 1)
-        rg_iset(val, 24, 0 - 2)
+        rg_iset(val, 40, 0 - 2)
         k = 0
         repeat until k >= m {
             wm_add(rg_iget(ms, k), rg_iget(md, k))
