@@ -137,6 +137,7 @@ def cpu_model() -> str:
             if line.startswith("model name"):
                 return line.split(":", 1)[1].strip()
     except OSError:
+        # No /proc/cpuinfo (macOS, Windows): fall back to platform.processor().
         pass
     return platform.processor()
 
