@@ -21232,7 +21232,7 @@ def check_v4_native_debug_lines() -> None:
     """-g: the module is the plain module plus line tables, verifies, and the
     object's line table maps each task (imported modules and std included)
     back to its file and lines; the linked program runs and names them."""
-    import build_v4
+    from build_v4 import bootstrap, cached_native_link_command, host_target
 
     clang = shutil.which("clang")
     if clang is None:
@@ -21253,7 +21253,7 @@ def check_v4_native_debug_lines() -> None:
             raise RuntimeError(f"V4 could not emit {stem}:\n{emitted.stdout}{emitted.stderr}")
         return output.read_text(encoding="utf-8")
 
-    host = build_v4.host_target()
+    host = host_target()
     cases = (
         ("one_file", V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE, DEBUG_LINES_ONE_FILE, ("debug_lines_native.fk",),
          DEBUG_LINES_ONE_FILE_EXPECTED),
@@ -21340,7 +21340,7 @@ def check_v4_native_debug_lines() -> None:
             # -O0 keeps every task out of line, so each breakpoint is a stop.
             unoptimized = work / (f"{stem}.O0.exe" if sys.platform == "win32" else f"{stem}.O0.native")
             linked = run_with_heartbeat(
-                build_v4.cached_native_link_command(clang, debug_path, unoptimized, opt=0, extra_cflags=("-g",)),
+                cached_native_link_command(clang, debug_path, unoptimized, opt=0, extra_cflags=("-g",)),
                 label="V4 debug lines -O0 link", timeout_seconds=300, memory_limit_mb=1024,
             )
             if linked.returncode != 0:
@@ -21374,7 +21374,7 @@ def check_v4_native_debug_lines() -> None:
     if compiled.returncode != 0 or b".debug_line" not in wasm_object.read_bytes():
         raise RuntimeError(f"V4 wasm32 -g object has no .debug_line section:\n{compiled.stdout}{compiled.stderr}")
     # The compiler's own refusals.
-    compiler = build_v4.bootstrap(clang)
+    compiler = bootstrap(clang)
     for stem, extra, reason in NATIVE_DEBUG_LINES_REJECTED:
         refused = run_with_heartbeat(
             [str(compiler), str((V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE).resolve()), host, "unwind", "strict", *extra],
