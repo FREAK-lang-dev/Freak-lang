@@ -21362,17 +21362,19 @@ def check_v4_native_debug_lines() -> None:
                     if not re.search(frame, debugged.stdout, re.MULTILINE):
                         raise RuntimeError(f"gdb did not stop in {function} at {file_name}:{line} called from {caller_file}:{caller_line}:\n{debugged.stdout}{debugged.stderr}")
                     rows += 1
-    # wasm32: the same tables, and -g links keep them (no --strip-all).
+    # wasm32: the same tables, and -g links keep them (no --strip-all), on a Clang
+    # with the WebAssembly backend (Apple's has none: NATIVE_LAYOUT_TRIPLES).
     wasm = NativeLayoutTriples.WASM
-    wasm_plain = emit("wasm", V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE, wasm, False)
-    wasm_debug = emit("wasm", V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE, wasm, True)
-    if debug_lines_strip(wasm_debug) != wasm_plain:
-        raise RuntimeError("V4 wasm32 -g module differs from the plain module beyond its line tables")
-    wasm_object = work / "wasm.o"
-    compiled = run_with_heartbeat([clang, f"--target={wasm}", "-O0", "-c", str(work / "wasm.g.ll"), "-o", str(wasm_object)],
-                                  label="V4 debug lines wasm object", timeout_seconds=120, memory_limit_mb=512)
-    if compiled.returncode != 0 or b".debug_line" not in wasm_object.read_bytes():
-        raise RuntimeError(f"V4 wasm32 -g object has no .debug_line section:\n{compiled.stdout}{compiled.stderr}")
+    if wasm in NATIVE_LAYOUT_TRIPLES:
+        wasm_plain = emit("wasm", V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE, wasm, False)
+        wasm_debug = emit("wasm", V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE, wasm, True)
+        if debug_lines_strip(wasm_debug) != wasm_plain:
+            raise RuntimeError("V4 wasm32 -g module differs from the plain module beyond its line tables")
+        wasm_object = work / "wasm.o"
+        compiled = run_with_heartbeat([clang, f"--target={wasm}", "-O0", "-c", str(work / "wasm.g.ll"), "-o", str(wasm_object)],
+                                      label="V4 debug lines wasm object", timeout_seconds=120, memory_limit_mb=512)
+        if compiled.returncode != 0 or b".debug_line" not in wasm_object.read_bytes():
+            raise RuntimeError(f"V4 wasm32 -g object has no .debug_line section:\n{compiled.stdout}{compiled.stderr}")
     # The compiler's own refusals.
     compiler = bootstrap(clang)
     for stem, extra, reason in NATIVE_DEBUG_LINES_REJECTED:
@@ -21383,7 +21385,8 @@ def check_v4_native_debug_lines() -> None:
         if "@@V4-MODULE" in refused.stdout or reason not in refused.stdout:
             raise RuntimeError(f"V4 debug case {stem} was not refused with: {reason}\n{refused.stdout}{refused.stderr}")
     print(f"V4 native debug lines: programs={len(cases)} rows={rows} verified={verified} dwarfdump={named} "
-          f"wasm=debug_line rejections={len(NATIVE_DEBUG_LINES_REJECTED)} "
+          f"wasm={'debug_line' if wasm in NATIVE_LAYOUT_TRIPLES else 'skipped (no wasm backend)'} "
+          f"rejections={len(NATIVE_DEBUG_LINES_REJECTED)} "
           f"tools={','.join(name for name, path in tools.items() if path) or 'clang-only'}")
 
 NATIVE_MODULE_SCOPES_EXPECTED = (
