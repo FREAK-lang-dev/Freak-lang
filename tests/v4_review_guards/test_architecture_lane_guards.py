@@ -291,6 +291,20 @@ class ArchitectureLaneGuards(unittest.TestCase):
                 )
                 self.assertIn(f"boundary violation: freak_codegen_llvm owns {label}", found)
 
+    def test_codegen_performs_no_ownership_analysis(self):
+        probes = {
+            "codegen local ownership analysis": "v4_codegen_llvm_word_local_is_owned(mir_id, 0, 0)",
+            "codegen rvalue ownership analysis": "v4_codegen_llvm_word_rvalue_is_owned(mir_id, 0, 0)",
+        }
+        for label, call in probes.items():
+            with self.subTest(label=label):
+                self.assertNotIn(call.split("(")[0], self.codegen)
+                found = self.boundary_violations(
+                    "freak_codegen_llvm",
+                    lambda text, call=call: text + f"\ntask v4_arch_lane_probe(mir_id: int) -> bool {{\n    give back {call}\n}}\n",
+                )
+                self.assertIn(f"boundary violation: freak_codegen_llvm owns {label}", found)
+
     def test_codegen_lowers_runtime_cleanup_lists(self):
         for needle in ("v4_mir_runtime_return_cleanup_first(", "v4_mir_runtime_stmt_cleanup_first(",
                        "v4_mir_runtime_replace_cleanup_first(", "v4_mir_runtime_default_cleanup_first("):
@@ -311,6 +325,9 @@ class ArchitectureLaneGuards(unittest.TestCase):
             "Runtime MIR word global exit release": "v4_mir_runtime_exit_releases_global(",
             "Runtime MIR loan temporary release": "v4_mir_runtime_lend_releases_operand(",
             "Runtime MIR discard release": "v4_mir_runtime_discard_releases_value(",
+            "Runtime MIR projection rest release": "v4_mir_runtime_projection_releases_rest(",
+            "Runtime MIR aggregate global store release": "v4_mir_runtime_store_releases_global_leaves(",
+            "Runtime MIR aggregate global exit release": "v4_mir_runtime_global_releases_leaves(",
         }
         for label, needle in needles.items():
             with self.subTest(label=label):

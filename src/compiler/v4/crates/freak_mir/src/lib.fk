@@ -8767,8 +8767,8 @@ pilot v4_mir_runtime_sites_sealed: bool = false
 pilot v4_mir_drop_plan_failed = ""
 -- Two arrays hold the whole plan, so it costs two handles whatever the
 -- program size (codegen's admission contracts count handles). The table is
--- [3 bases per body][a flag per local][move, partial, discard per rvalue]
--- [head, tail per site]; rows are [body, local, mode, next] four cells each. Once the
+-- [3 bases per body][a flag per local][move, partial, discard, rest per
+-- rvalue][head, tail per site][a flag per global]; rows are [body, local, mode, next] four cells each. Once the
 -- transform seals a cleanup edge, its pair is [first statement, Goto target].
 -- The builder's tail is dead by then and can hold the target without adding
 -- a handle or changing the IDs of Built MIR blocks and statements.
@@ -8778,6 +8778,7 @@ pilot v4_mir_drop_plan_body_total = 0
 pilot v4_mir_drop_plan_local_at = 0
 pilot v4_mir_drop_plan_rvalue_at = 0
 pilot v4_mir_drop_plan_site_at = 0
+pilot v4_mir_drop_plan_global_at = 0
 
 task v4_mir_drop_plan_release() -> void {
     if v4_mir_drop_plan_table >= 0 { array_release(v4_mir_drop_plan_table) }
@@ -8788,6 +8789,7 @@ task v4_mir_drop_plan_release() -> void {
     v4_mir_drop_plan_local_at = 0
     v4_mir_drop_plan_rvalue_at = 0
     v4_mir_drop_plan_site_at = 0
+    v4_mir_drop_plan_global_at = 0
     v4_mir_drop_plan_mir = 0 - 1
     v4_mir_drop_plan_sealed = false
     v4_mir_runtime_cleanup_edges_sealed = false
@@ -8840,14 +8842,16 @@ task v4_mir_drop_plan_begin(mir_id: int) -> bool {
     v4_mir_drop_plan_body_total = v4_mir_body_count(mir_id)
     v4_mir_drop_plan_local_at = v4_mir_body_count(mir_id) * 3
     v4_mir_drop_plan_rvalue_at = v4_mir_drop_plan_local_at + locals
-    v4_mir_drop_plan_site_at = v4_mir_drop_plan_rvalue_at + values * 3
+    v4_mir_drop_plan_site_at = v4_mir_drop_plan_rvalue_at + values * 4
     filled = filled and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, locals, "0")
     pilot value = 0
     repeat until value >= values or not filled {
-        filled = v4_mir_drop_plan_fill(v4_mir_drop_plan_table, 1, "-1") and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, 2, "0")
+        filled = v4_mir_drop_plan_fill(v4_mir_drop_plan_table, 1, "-1") and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, 3, "0")
         value += 1
     }
     filled = filled and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, sites * 2, "-1")
+    v4_mir_drop_plan_global_at = v4_mir_drop_plan_site_at + sites * 2
+    filled = filled and v4_mir_drop_plan_fill(v4_mir_drop_plan_table, v4_mir_global_count(mir_id), "0")
     if not filled {
         v4_mir_drop_plan_release()
         give back false
@@ -8895,7 +8899,7 @@ task v4_mir_drop_local_cell(mir_id: int, body_id: int, local_id: int) -> int {
 
 task v4_mir_drop_rvalue_cell(mir_id: int, body_id: int, rvalue_id: int) -> int {
     if not v4_mir_drop_plan_body_valid(mir_id, body_id) or rvalue_id < 0 or rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) { give back 0 - 1 }
-    give back v4_mir_drop_plan_rvalue_at + (word_to_int(array_get(v4_mir_drop_plan_table, body_id * 3 + 1)) + rvalue_id) * 3
+    give back v4_mir_drop_plan_rvalue_at + (word_to_int(array_get(v4_mir_drop_plan_table, body_id * 3 + 1)) + rvalue_id) * 4
 }
 
 -- An owned local of this body; flag says it carries a runtime drop flag.
@@ -8929,6 +8933,28 @@ task v4_mir_drop_plan_add_discard(mir_id: int, body_id: int, stmt_id: int) -> bo
     pilot cell = v4_mir_drop_rvalue_cell(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, stmt_id))
     if cell < 0 { give back v4_mir_drop_plan_fail("drop plan discard has no value") }
     array_set(v4_mir_drop_plan_table, cell + 2, "1")
+    give back true
+}
+
+-- A projection of a call result reading a slot that owns nothing: the
+-- temporary result is released once the slot is read (a projected slot
+-- that owns storage would move out of it, so it is never recorded here).
+task v4_mir_drop_plan_add_rest(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if not v4_mir_drop_plan_open(mir_id, body_id) { give back v4_mir_drop_plan_fail("drop plan is not open for this MIR") }
+    if not v4_mir_runtime_projects_call(mir_id, body_id, rvalue_id) { give back v4_mir_drop_plan_fail("drop plan rest release is not a projection of a call") }
+    pilot cell = v4_mir_drop_rvalue_cell(mir_id, body_id, rvalue_id)
+    if cell < 0 { give back v4_mir_drop_plan_fail("drop plan rest release is out of range") }
+    array_set(v4_mir_drop_plan_table, cell + 3, "1")
+    give back true
+}
+
+-- An aggregate global (a shape, tuple, array or route holding owned
+-- storage) whose leaves are released when a store replaces it and after a
+-- normal return from main. Word globals keep their own plan-free facts.
+task v4_mir_drop_plan_add_global(mir_id: int, global_id: int) -> bool {
+    if v4_mir_drop_plan_mir != mir_id or mir_id < 0 or v4_mir_drop_plan_sealed { give back v4_mir_drop_plan_fail("drop plan is not open for this MIR") }
+    if global_id < 0 or global_id >= v4_mir_global_count(mir_id) or v4_mir_global_ty(mir_id, global_id) == v4_ty_word { give back v4_mir_drop_plan_fail("drop plan global is not an aggregate global") }
+    array_set(v4_mir_drop_plan_table, v4_mir_drop_plan_global_at + global_id, "1")
     give back true
 }
 
@@ -9290,6 +9316,49 @@ task v4_mir_runtime_store_releases_global(mir_id: int, body_id: int, stmt_id: in
 
 task v4_mir_runtime_exit_releases_global(mir_id: int, global_id: int) -> bool {
     give back global_id >= 0 and global_id < v4_mir_global_count(mir_id) and v4_mir_global_ty(mir_id, global_id) == v4_ty_word
+}
+
+-- Runtime MIR: this aggregate global releases its leaves when replaced and
+-- after main returns normally. Codegen reads it while the plan is sealed.
+task v4_mir_runtime_global_releases_leaves(mir_id: int, global_id: int) -> bool {
+    if not v4_mir_drop_plan_ready(mir_id) or global_id < 0 or global_id >= v4_mir_global_count(mir_id) { give back false }
+    pilot flag: word = array_get(v4_mir_drop_plan_table, v4_mir_drop_plan_global_at + global_id)
+    give back flag == "1"
+}
+
+-- Runtime MIR: this Assign replaces an aggregate global whose old leaves it
+-- releases first (all zero before the module init stores it).
+task v4_mir_runtime_store_releases_global_leaves(mir_id: int, body_id: int, stmt_id: int) -> bool {
+    if v4_mir_stmt_kind(mir_id, body_id, stmt_id) != v4_mir_stmt_assign { give back false }
+    pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
+    if place < 0 or v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_global { give back false }
+    pilot name = v4_mir_place_text(mir_id, body_id, place)
+    pilot global_id = 0
+    repeat until global_id >= v4_mir_global_count(mir_id) {
+        if v4_mir_global_name(mir_id, global_id) == name { give back v4_mir_runtime_global_releases_leaves(mir_id, global_id) }
+        global_id += 1
+    }
+    give back false
+}
+
+-- A Project or ProjectIndex whose operand is a call result in place.
+task v4_mir_runtime_projects_call(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 or rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) or v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_unary { give back false }
+    pilot op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
+    if op != v4_mir_unary_project and op != v4_mir_unary_project_index { give back false }
+    pilot operand = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
+    give back operand >= 0 and operand < rvalue_id and v4_mir_rvalue_kind(mir_id, body_id, operand) == v4_mir_rvalue_call
+}
+
+-- Runtime MIR: this projection reads its slot out of a call result it
+-- consumes, then releases the rest of that temporary. Codegen picks the
+-- glue by type at the slot where the call left its result.
+task v4_mir_runtime_projection_releases_rest(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if not v4_mir_drop_plan_ready(mir_id) or not v4_mir_runtime_projects_call(mir_id, body_id, rvalue_id) { give back false }
+    pilot cell = v4_mir_drop_rvalue_cell(mir_id, body_id, rvalue_id)
+    if cell < 0 { give back false }
+    pilot rest: word = array_get(v4_mir_drop_plan_table, cell + 3)
+    give back rest == "1"
 }
 
 -- Runtime MIR: this expression statement releases the value it discards,

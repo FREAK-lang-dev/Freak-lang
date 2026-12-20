@@ -40,9 +40,10 @@ Every example (and RAILGUN itself) also goes through rgir: `railgun
 --import` turns the module into rgir text, which must print back byte for
 byte; SLAMFIRE compiles it to a MUZZLE object, and the program must behave
 like the LLVM route, again after CONDENSER's passes (--condense) and again
-with MAGNETO's registers on top (--magneto). RAILGUN built through rgir, and
-through CONDENSER + MAGNETO, must write the same assembly, rgir and objects
-as the V4-built one. MAGNETO's Windmill also runs a seeded stress test of
+with MAGNETO's registers on top (--magneto), and again through APFSDS
+(--release: CONDENSER + APFSDS's passes + MAGNETO). RAILGUN built through
+rgir, through CONDENSER + MAGNETO and through APFSDS must write the same
+assembly, rgir and objects as the V4-built one. MAGNETO's Windmill also runs a seeded stress test of
 random parallel moves on a symbolic machine, and each assembly kernel in
 kernels/ (MAGNETO's AVX2 block liveness) is checked by its own C stress
 test against a plain solver, on its AVX2 and its scalar path.
@@ -95,7 +96,7 @@ import v35_seed  # noqa: E402
 # LLVM-text importer (railgun --import), CONDENSER (hashing and passes) and
 # MAGNETO (register allocation, Windmill).
 RAILGUN_SOURCES = tuple(Path(__file__).resolve().parent / name
-                        for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk", "condenser.fk", "magneto.fk", "fuse.fk"))
+                        for name in ("railgun.fk", "muzzle.fk", "rgir.fk", "slamfire.fk", "rgir_import.fk", "condenser.fk", "magneto.fk", "apfsds.fk", "fuse.fk"))
 # RAILGUN's assembly kernels (AGENTS.md: AVX2 on proven hot paths only),
 # linked into every RAILGUN the gate builds. MAGNETO's block liveness is
 # the first; its C stress test compares it with a plain solver.
@@ -331,6 +332,22 @@ def self_build(clang: str, railgun: Path, runtime: list[Path]) -> Path:
     print(f"railgun-gate CONDENSER self-build: RAILGUN's own rgir condensed from {rgir_text.count(chr(10))} to "
           f"{condensed.count(chr(10))} lines; RAILGUN built from it with MAGNETO writes the same assembly, condensed rgir and "
           "CONDENSER + MAGNETO object")
+    # RAILGUN built through APFSDS (--release): the same checks, and its
+    # own --release object of its rgir is the V4-built one's (fixed point).
+    release_obj = condensed_object(railgun, own_rgir, work / "railgun-release.o", "RAILGUN's own rgir", RELEASE)
+    release_built = exe(work / "railgun-release")
+    linked = inprocess.link(clang, [release_obj, *runtime], release_built)
+    if linked.returncode != 0:
+        raise RuntimeError(f"RAILGUN built through APFSDS did not link:\n{linked.stderr[-2000:]}")
+    fifth = run([str(release_built), str(module)], "RAILGUN (built through APFSDS) on itself")
+    if fifth.returncode != 0 or fifth.stdout != first.stdout:
+        raise RuntimeError("RAILGUN built through APFSDS writes different assembly for its own module")
+    again = work / "railgun-release-self.o"
+    shot = run([str(release_built), "--rgir", str(own_rgir), *RELEASE, "-o", str(again)], "APFSDS (built through APFSDS)")
+    if shot.returncode != 0 or again.read_bytes() != release_obj.read_bytes():
+        raise RuntimeError("RAILGUN built through APFSDS writes a different --release object for its own rgir")
+    print("railgun-gate APFSDS self-build: RAILGUN built with --release writes the same assembly and the same "
+          "--release object of its own rgir")
     own = hashes(railgun, work / "railgun-rgir.rgir", "RAILGUN's own rgir")
     functions = sum(1 for line in rgir_text.splitlines() if line.startswith("fn "))
     if len(own) != functions or hashes(rgir_built, work / "railgun-rgir.rgir", "RAILGUN's own rgir (built through rgir)") != own:
@@ -387,6 +404,9 @@ def rgir_object(railgun: Path, module: Path, work: Path, stem: str, what: str) -
 # result), then MAGNETO's register allocation on top.
 CONDENSE = ("--condense",)
 CONDENSE_MAGNETO = ("--condense", "--magneto")
+# APFSDS (--release): CONDENSER + APFSDS's passes (mem2reg, runtime
+# division by constants) + MAGNETO.
+RELEASE = ("--release",)
 # Windmill stress test: random parallel-move sets run on a symbolic
 # machine (bible checklist: 1,000+ cases); fixed seed, so reproducible.
 WINDMILL_CASES = 2000
@@ -782,7 +802,7 @@ def check_rgir(clang: str, railgun: Path) -> None:
             raise RuntimeError(f"SLAMFIRE object for {program.name} does not link:\n{linked.stderr[-1000:]}")
         condensed_text(railgun, program, work, program.name)
         expect_run(exe, text, f"rgir {program.name} (SLAMFIRE)")
-        for flags in (CONDENSE, ("--magneto",), CONDENSE_MAGNETO):
+        for flags in (CONDENSE, ("--magneto",), CONDENSE_MAGNETO, RELEASE):
             stem = program.stem + "-" + "-".join(flag.strip("-") for flag in flags)
             built = condensed_object(railgun, program, work / (stem + ".o"), program.name, flags)
             linked = run([clang, str(built), "-o", str(work / stem)], f"link {stem}")
@@ -811,7 +831,7 @@ def check_rgir(clang: str, railgun: Path) -> None:
         if code is None or ran.returncode != 1 or f"RAILGUN-FAIL rgir-verify {code} " not in ran.stdout:
             raise RuntimeError(f"rgir verifier did not refuse {program.name} with {code}:\n{ran.stdout[-1000:]}")
     print(f"railgun-gate rgir: {len(programs)} programs print back and run as expected through SLAMFIRE + MUZZLE, "
-          "plain, with CONDENSER's passes (whose printed result verifies), with MAGNETO and with both, "
+          "plain, with CONDENSER's passes (whose printed result verifies), with MAGNETO, with both and through APFSDS, "
           f"{len(condense)} condense to their pinned output, "
           f"{len(bad)} refused by the verifier with their codes")
 
@@ -894,7 +914,9 @@ def compare(clang: str, compiler: Path, railgun: Path, runtime: list[Path], sour
         rgir_obj, _ = rgir_object(railgun, module_path, work, "rgir", source.name)
         condensed_obj = condensed_object(railgun, work / "rgir.rgir", work / "condensed.o", source.name)
         magneto_obj = condensed_object(railgun, work / "rgir.rgir", work / "magneto.o", source.name, CONDENSE_MAGNETO)
-        for route, obj in (("rgir route", rgir_obj), ("CONDENSER route", condensed_obj), ("MAGNETO route", magneto_obj)):
+        release_obj = condensed_object(railgun, work / "rgir.rgir", work / "release.o", source.name, RELEASE)
+        for route, obj in (("rgir route", rgir_obj), ("CONDENSER route", condensed_obj), ("MAGNETO route", magneto_obj),
+                           ("APFSDS route", release_obj)):
             route_exe = work / (obj.stem + ".exe")
             route_link = inprocess.link(clang, [obj, *extra, *runtime], route_exe)
             if route_link.returncode != 0:

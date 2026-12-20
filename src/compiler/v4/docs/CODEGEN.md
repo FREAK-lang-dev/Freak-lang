@@ -90,12 +90,17 @@ newer**, and must never use typed pointers or syntax only a newer LLVM parses.
    example both ways, at every optimization level, plain and under ASan, and
    requires identical status, stdout and stderr. No LLVM pointer crosses
    into FREAK.
-3. **RAILGUN** (`railgun/`). FREAK's own backend: `railgun.fk`, compiled by
-   V4, reads the module for x86-64 Linux and writes Intel-syntax x86-64
-   assembly for the system assembler. `railgun/railgun_gate.py` requires a
-   self-build fixed point and the same behavior as Clang `-O0` on every
-   example. See [railgun/README.md](../railgun/README.md); work on it is
-   paused until the maintainer resumes it.
+3. **RAILGUN** (`railgun/`). FREAK's own backend, written in FREAK and
+   compiled by V4. `railgun.fk` reads the module for x86-64 and writes
+   Intel-syntax assembly (System V for Linux, Win64 for Windows), or with
+   `-o` the object itself through MUZZLE, its own encoder (ELF64 or COFF,
+   no assembler). Its own IR, rgir, sits behind `--import`: CONDENSER
+   verifies, hashes and simplifies it, MAGNETO allocates registers, and
+   SLAMFIRE encodes it. FUSE (`--fuse`) links Linux executables without a
+   system linker. `railgun/railgun_gate.py` requires a self-build fixed
+   point, V3.5 rebuilt through it, the same behavior as Clang `-O0` on
+   every example and the same loaded bytes as the Clang-assembled route.
+   [railgun/README.md](../railgun/README.md) lists every stage and flag.
 
 **Typed module (B1).** `module-check` mode reads the emitted text into a
 typed module inside FREAK, checks its structure (unique symbols, defined

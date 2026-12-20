@@ -10271,6 +10271,13 @@ task v4_borrowck_drop_plan_discard_owned(mir_id: int, body_id: int, stmt_id: int
     give back v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id, body_id, root)
 }
 
+-- A call result observed in place by a projection that reads a slot owning
+-- nothing: the rest of the temporary is the projection's to release.
+task v4_borrowck_drop_plan_projection_rest(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if not v4_mir_runtime_projects_call(mir_id, body_id, rvalue_id) or v4_borrowck_type_is_owned_storage(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) { give back false }
+    give back v4_borrowck_type_is_owned_storage(mir_id, v4_mir_rvalue_ty(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)))
+}
+
 task v4_borrowck_drop_plan_body(mir_id: int, body_id: int) -> bool {
     v4_borrowck_drop_plan_scratch_release()
     v4_borrowck_drop_plan_fixed = array_new()
@@ -10315,6 +10322,11 @@ task v4_borrowck_drop_plan_body(mir_id: int, body_id: int) -> bool {
         if slot_local >= 0 and not v4_mir_drop_plan_add_drop(mir_id, body_id, v4_mir_drop_site_replace, stmt, slot_local, v4_mir_drop_mode_slot) { give back v4_borrowck_drop_plan_fail(v4_mir_drop_plan_failed) }
         v4_borrowck_drop_plan_set_at(v4_borrowck_drop_plan_stmt_at + stmt * 2 + 1, word_from_int(v4_borrowck_drop_plan_slot_of(v4_borrowck_drop_plan_target_local(mir_id, body_id, stmt))))
         stmt += 1
+    }
+    pilot value = 0
+    repeat until value >= v4_mir_body_rvalue_count(mir_id, body_id) {
+        if v4_borrowck_drop_plan_projection_rest(mir_id, body_id, value) and not v4_mir_drop_plan_add_rest(mir_id, body_id, value) { give back v4_borrowck_drop_plan_fail(v4_mir_drop_plan_failed) }
+        value += 1
     }
     if count == 0 or block_count == 0 { give back true }
     v4_borrowck_drop_plan_block_at = array_len(v4_borrowck_drop_plan_fixed)
@@ -10374,6 +10386,14 @@ task v4_borrowck_publish_drop_plan(borrow_id: int, mir_id: int) -> word {
     repeat until body >= v4_mir_body_count(mir_id) or v4_borrowck_drop_plan_error != "" {
         if not v4_borrowck_drop_plan_body(mir_id, body) and v4_borrowck_drop_plan_error == "" { v4_borrowck_drop_plan_error = "native drop plan failed" }
         body += 1
+    }
+    -- Aggregate globals holding owned storage release their leaves when a
+    -- store replaces them and after main returns (word globals need no plan).
+    pilot global_id = 0
+    repeat until global_id >= v4_mir_global_count(mir_id) or v4_borrowck_drop_plan_error != "" {
+        pilot global_ty = v4_mir_global_ty(mir_id, global_id)
+        if global_ty != v4_ty_word and v4_borrowck_type_is_owned_storage(mir_id, global_ty) and not v4_mir_drop_plan_add_global(mir_id, global_id) { v4_borrowck_drop_plan_error = v4_mir_drop_plan_failed }
+        global_id += 1
     }
     v4_borrowck_drop_plan_scratch_release()
     pilot error = v4_borrowck_drop_plan_error

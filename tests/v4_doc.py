@@ -6,7 +6,8 @@
 Without a path the tool is built first with src/compiler/v4/tools/build_doc.py.
 The fixtures live in tests/v4_doc/: `squadron` is a two-module program
 (private items documented, like cargo doc for binaries) and `armory` a
-library (launched items only).
+library (launched items only). `drills` and `misfire` hold doc examples for
+`freak doc --test`: every drill passes, every misfire fails.
 """
 from __future__ import annotations
 
@@ -211,6 +212,65 @@ def edges(tool: Path, work: Path) -> None:
     check_links(public, "edges --public")
 
 
+def no_leftovers(folder: Path) -> list[str]:
+    return sorted(path.name for path in folder.iterdir() if path.name.startswith(".freak-doctest"))
+
+
+def doc_examples(tool: Path, work: Path) -> None:
+    """`freak doc --test` builds and runs the ```freak examples. From a
+    checkout tests/v4_doc_builder.py stands in for the freak-v4 launcher."""
+    builder = ["--compiler", sys.executable, "--compiler-arg", str(ROOT / "tests" / "v4_doc_builder.py")]
+    drills = FIXTURES / "drills"
+    result = run(tool, str(drills / "drills.fk"), "--test", *builder)
+    out = result.stdout
+    check(result.returncode == 0, "--test: drills exit 0", out + result.stderr)
+    check("running 9 doc example(s)" in out, "--test: every FREAK fence is an example, a text fence is not", out)
+    check("drills.fk - module docs example 1 ... ok" in out, "--test: module docs examples run", out)
+    check(re.search(r"drills\.fk - double \(line \d+\) example 1 \.\.\. ok", out) is not None,
+          "--test: hidden `# ` setup lines are part of the example", out)
+    check(re.search(r"double \(line \d+\) example 2 \.\.\. ok", out) is not None,
+          "--test: an example with its own main runs as written", out)
+    check(re.search(r"double \(line \d+\) example 3 \.\.\. ok", out) is not None,
+          "--test: `use` lines stay outside the main wrapper", out)
+    check("drills.fk - Sergeant::reps example 1 ... ok" in out, "--test: member docs examples run (no_run builds only)", out)
+    check(re.search(r"fail_hard \(line \d+\) example 1 \.\.\. ok", out) is not None
+          and re.search(r"fail_hard \(line \d+\) example 2 \.\.\. ok", out) is not None,
+          "--test: should_panic and compile_fail examples pass when they fail", out)
+    check(re.search(r"fail_hard \(line \d+\) example 3 \.\.\. ignored", out) is not None,
+          "--test: ignore examples are not built", out)
+    check(re.search(r"secret \(line \d+\) example 1 \.\.\. skipped \(not launched\)", out) is not None,
+          "--test: examples on items that are not launched are skipped", out)
+    check("doc examples: ok. 7 passed; 0 failed; 1 ignored; 1 skipped" in out, "--test: drills summary", out)
+    check(no_leftovers(drills) == [], "--test: example sources and programs are removed", no_leftovers(drills))
+
+    misfire = FIXTURES / "misfire"
+    result = run(tool, str(misfire / "misfire.fk"), "--test", *builder)
+    out = result.stdout
+    check(result.returncode == 1, "--test: a failing example exits 1", out + result.stderr)
+    check("doc examples: FAILED. 0 passed; 4 failed; 0 ignored; 0 skipped" in out, "--test: misfire summary", out)
+    for needle, label in [("exited 1", "a non-zero exit fails"),
+                          ("built, but the example is marked compile_fail", "compile_fail must not build"),
+                          ("build failed", "a build error fails and shows the compiler output"),
+                          ("exited 0, but the example is marked should_panic", "should_panic must exit non-zero"),
+                          ("use misfire::*", "the report shows the program that was built")]:
+        check(needle in out, f"--test: {label}", out)
+    check(no_leftovers(misfire) == [], "--test: failed examples leave nothing behind", no_leftovers(misfire))
+
+    squadron_run = run(tool, str(FIXTURES / "squadron" / "main.fk"), "--test", *builder)
+    check(squadron_run.returncode == 0 and "1 passed; 0 failed" in squadron_run.stdout,
+          "--test: a program's entry module is importable by its examples", squadron_run.stdout)
+
+    missing = run(tool, str(drills / "drills.fk"), "--test", "--compiler", str(work / "no" / "freak-v4"))
+    check(missing.returncode == 2 and "does not exist" in missing.stdout, "--test: a missing compiler exits 2", missing.stdout)
+
+    page = work / "drills"
+    result = run(tool, str(drills / "drills.fk"), "-o", str(page))
+    index = page_text(page / "index.html")
+    check(result.returncode == 0 and "pilot base" not in index, "drills: hidden `# ` lines stay off the page", result.stdout)
+    check(index.count('class="code freak"') == 8, "drills: compile_fail, should_panic and no_run fences render as FREAK",
+          index.count('class="code freak"'))
+
+
 def command_line(tool: Path, work: Path) -> None:
     version = run(tool, "--version")
     check(version.stdout.strip() == f"freak-doc {read_version()}", "--version reports the release version", version.stdout)
@@ -236,6 +296,7 @@ def main() -> int:
         squadron(tool, work)
         armory(tool, work)
         edges(tool, work)
+        doc_examples(tool, work)
         command_line(tool, work)
     if failures:
         print(f"{len(failures)} freak-doc contract(s) failed")

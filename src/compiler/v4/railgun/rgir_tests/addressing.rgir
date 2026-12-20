@@ -1,0 +1,122 @@
+; MAGNETO's addressing modes: a ptr_add (and the shl by 1..3 feeding it)
+; folds into the next load or store as [base + index * scale],
+; [rbp - slot + index * scale] for a stack array, or [base + imm]; i64,
+; i32, i16, i8 and f64 elements, loads and stores.
+; expect-stdout: 285 -45 1140 4560 135 22.5
+module "addressing"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld %.1f\0A\00"
+global @g: align 8 = zero 80
+declare sysv @printf(ptr, ...) -> i32
+
+; squares into a stack array and the global, then sums them back
+fn sysv @main() -> i32 {
+  slot %arr: size 80, align 8
+  slot %w: size 40, align 4
+  slot %h: size 20, align 2
+  slot %b: size 10, align 1
+  slot %f: size 80, align 8
+
+entry:
+  %zero = const.i64 0
+  br fill(%zero)
+
+fill(%i: i64):
+  %base = stack_addr %arr
+  %three = const.i64 3
+  %o8 = shl %i, %three
+  %p8 = ptr_add %base, %o8
+  %sq = mul %i, %i
+  store %sq, %p8
+  %gb = global_addr @g
+  %o8g = shl %i, %three
+  %pg = ptr_add %gb, %o8g
+  %neg = sub %zero, %i
+  store %neg, %pg
+  %wb = stack_addr %w
+  %two = const.i64 2
+  %o4 = shl %i, %two
+  %p4 = ptr_add %wb, %o4
+  %i32 = trunc.i32 %sq
+  %k4 = const.i32 4
+  %i32b = mul %i32, %k4
+  store %i32b, %p4
+  %hb = stack_addr %h
+  %one = const.i64 1
+  %o2 = shl %i, %one
+  %p2 = ptr_add %hb, %o2
+  %i16 = trunc.i16 %sq
+  %k16 = const.i16 16
+  %i16b = mul %i16, %k16
+  store %i16b, %p2
+  %bb = stack_addr %b
+  %p1 = ptr_add %bb, %i
+  %i8 = trunc.i8 %i
+  %k8 = const.i8 3
+  %i8b = mul %i8, %k8
+  store %i8b, %p1
+  %fb = stack_addr %f
+  %o8f = shl %i, %three
+  %pf = ptr_add %fb, %o8f
+  %fi = sitofp.f64 %i
+  %half = const.f64 0x3FE0000000000000
+  %fh = fmul %fi, %half
+  store %fh, %pf
+  %i2 = add %i, %one
+  %ten = const.i64 10
+  %more = icmp.slt %i2, %ten
+  cond_br %more, fill(%i2), sum_start
+
+sum_start:
+  %z = const.i64 0
+  %zf = const.f64 0x0000000000000000
+  br sum(%z, %z, %z, %z, %z, %z, %zf)
+
+sum(%j: i64, %s1: i64, %s2: i64, %s3: i64, %s4: i64, %s5: i64, %sf: f64):
+  %abase = stack_addr %arr
+  %sh3 = const.i64 3
+  %q8 = shl %j, %sh3
+  %a8 = ptr_add %abase, %q8
+  %v1 = load.i64 %a8
+  %t1 = add %s1, %v1
+  %gbase = global_addr @g
+  %q8g = shl %j, %sh3
+  %ag = ptr_add %gbase, %q8g
+  %v2 = load.i64 %ag
+  %t2 = add %s2, %v2
+  %wbase = stack_addr %w
+  %sh2 = const.i64 2
+  %q4 = shl %j, %sh2
+  %a4 = ptr_add %wbase, %q4
+  %v3 = load.i32 %a4
+  %v3w = sext.i64 %v3
+  %t3 = add %s3, %v3w
+  %hbase = stack_addr %h
+  %sh1 = const.i64 1
+  %q2 = shl %j, %sh1
+  %a2 = ptr_add %hbase, %q2
+  %v4 = load.i16 %a2
+  %v4w = sext.i64 %v4
+  %t4 = add %s4, %v4w
+  %bbase = stack_addr %b
+  %a1 = ptr_add %bbase, %j
+  %v5 = load.i8 %a1
+  %v5w = sext.i64 %v5
+  %t5 = add %s5, %v5w
+  %fbase = stack_addr %f
+  %q8f = shl %j, %sh3
+  %af = ptr_add %fbase, %q8f
+  %v6 = load.f64 %af
+  %tf = fadd %sf, %v6
+  %one2 = const.i64 1
+  %j2 = add %j, %one2
+  %ten2 = const.i64 10
+  %again = icmp.slt %j2, %ten2
+  cond_br %again, sum(%j2, %t1, %t2, %t3, %t4, %t5, %tf), done
+
+done:
+  %fmt = global_addr @fmt
+  call @printf(%fmt, %t1, %t2, %t3, %t4, %t5, %tf)
+  %r = const.i32 0
+  ret %r
+}

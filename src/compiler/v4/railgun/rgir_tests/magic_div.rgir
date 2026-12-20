@@ -1,0 +1,145 @@
+; Signed division and remainder by constants (multiply-high under
+; MAGNETO) against the same divisors passed in at run time (idiv), over
+; 200000 pseudo-random values, their high halves and the extremes.
+; expect-stdout: 0 0 -3074457345618258602 7
+module "magic_div"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @check(i64 %x, i64 %v3, i64 %v7, i64 %v10, i64 %v641, i64 %v12345, i64 %v1000000007) -> i64 {
+
+entry(%x: i64, %v3: i64, %v7: i64, %v10: i64, %v641: i64, %v12345: i64, %v1000000007: i64):
+  %acc0 = const.i64 0
+  %c3 = const.i64 3
+  %ksdiv3 = sdiv %x, %c3
+  %rsdiv3 = sdiv %x, %v3
+  %nsdiv3 = icmp.ne %ksdiv3, %rsdiv3
+  %zsdiv3 = zext.i64 %nsdiv3
+  %asdiv3 = add %acc0, %zsdiv3
+  %ksrem3 = srem %x, %c3
+  %rsrem3 = srem %x, %v3
+  %nsrem3 = icmp.ne %ksrem3, %rsrem3
+  %zsrem3 = zext.i64 %nsrem3
+  %asrem3 = add %asdiv3, %zsrem3
+  %c7 = const.i64 7
+  %ksdiv7 = sdiv %x, %c7
+  %rsdiv7 = sdiv %x, %v7
+  %nsdiv7 = icmp.ne %ksdiv7, %rsdiv7
+  %zsdiv7 = zext.i64 %nsdiv7
+  %asdiv7 = add %asrem3, %zsdiv7
+  %ksrem7 = srem %x, %c7
+  %rsrem7 = srem %x, %v7
+  %nsrem7 = icmp.ne %ksrem7, %rsrem7
+  %zsrem7 = zext.i64 %nsrem7
+  %asrem7 = add %asdiv7, %zsrem7
+  %c10 = const.i64 10
+  %ksdiv10 = sdiv %x, %c10
+  %rsdiv10 = sdiv %x, %v10
+  %nsdiv10 = icmp.ne %ksdiv10, %rsdiv10
+  %zsdiv10 = zext.i64 %nsdiv10
+  %asdiv10 = add %asrem7, %zsdiv10
+  %ksrem10 = srem %x, %c10
+  %rsrem10 = srem %x, %v10
+  %nsrem10 = icmp.ne %ksrem10, %rsrem10
+  %zsrem10 = zext.i64 %nsrem10
+  %asrem10 = add %asdiv10, %zsrem10
+  %c641 = const.i64 641
+  %ksdiv641 = sdiv %x, %c641
+  %rsdiv641 = sdiv %x, %v641
+  %nsdiv641 = icmp.ne %ksdiv641, %rsdiv641
+  %zsdiv641 = zext.i64 %nsdiv641
+  %asdiv641 = add %asrem10, %zsdiv641
+  %ksrem641 = srem %x, %c641
+  %rsrem641 = srem %x, %v641
+  %nsrem641 = icmp.ne %ksrem641, %rsrem641
+  %zsrem641 = zext.i64 %nsrem641
+  %asrem641 = add %asdiv641, %zsrem641
+  %c12345 = const.i64 12345
+  %ksdiv12345 = sdiv %x, %c12345
+  %rsdiv12345 = sdiv %x, %v12345
+  %nsdiv12345 = icmp.ne %ksdiv12345, %rsdiv12345
+  %zsdiv12345 = zext.i64 %nsdiv12345
+  %asdiv12345 = add %asrem641, %zsdiv12345
+  %ksrem12345 = srem %x, %c12345
+  %rsrem12345 = srem %x, %v12345
+  %nsrem12345 = icmp.ne %ksrem12345, %rsrem12345
+  %zsrem12345 = zext.i64 %nsrem12345
+  %asrem12345 = add %asdiv12345, %zsrem12345
+  %c1000000007 = const.i64 1000000007
+  %ksdiv1000000007 = sdiv %x, %c1000000007
+  %rsdiv1000000007 = sdiv %x, %v1000000007
+  %nsdiv1000000007 = icmp.ne %ksdiv1000000007, %rsdiv1000000007
+  %zsdiv1000000007 = zext.i64 %nsdiv1000000007
+  %asdiv1000000007 = add %asrem12345, %zsdiv1000000007
+  %ksrem1000000007 = srem %x, %c1000000007
+  %rsrem1000000007 = srem %x, %v1000000007
+  %nsrem1000000007 = icmp.ne %ksrem1000000007, %rsrem1000000007
+  %zsrem1000000007 = zext.i64 %nsrem1000000007
+  %asrem1000000007 = add %asdiv1000000007, %zsrem1000000007
+  ret %asrem1000000007
+}
+
+; x and x >> 33 for the next value of an LCG; returns the mismatches
+fn sysv @round(i64 %x, i64 %v3, i64 %v7, i64 %v10, i64 %v641, i64 %v12345, i64 %v1000000007) -> i64 {
+
+entry(%x: i64, %v3: i64, %v7: i64, %v10: i64, %v641: i64, %v12345: i64, %v1000000007: i64):
+  %m1 = call @check(%x, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %s = const.i64 33
+  %hi = ashr %x, %s
+  %m2 = call @check(%hi, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %m = add %m1, %m2
+  ret %m
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %v3 = const.i64 3
+  %v7 = const.i64 7
+  %v10 = const.i64 10
+  %v641 = const.i64 641
+  %v12345 = const.i64 12345
+  %v1000000007 = const.i64 1000000007
+  %zero = const.i64 0
+  %one = const.i64 1
+  %seed = const.i64 88172645463325252
+  %n = const.i64 200000
+  br loop(%zero, %seed, %zero)
+
+loop(%i: i64, %x: i64, %bad: i64):
+  %m = call @round(%x, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %bad2 = add %bad, %m
+  %mul = const.i64 6364136223846793005
+  %inc = const.i64 1442695040888963407
+  %xm = mul %x, %mul
+  %x2 = add %xm, %inc
+  %i2 = add %i, %one
+  %more = icmp.slt %i2, %n
+  cond_br %more, loop(%i2, %x2, %bad2), done
+
+done:
+  %max = const.i64 9223372036854775807
+  %negmax = const.i64 -9223372036854775807
+  %min = sub %negmax, %one
+  %m1 = const.i64 -1
+  %e1 = call @check(%max, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %e2 = call @check(%negmax, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %e3 = call @check(%min, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %e4 = call @check(%m1, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %e5 = call @check(%zero, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %e6 = call @check(%one, %v3, %v7, %v10, %v641, %v12345, %v1000000007)
+  %t1 = add %e1, %e2
+  %t2 = add %t1, %e3
+  %t3 = add %t2, %e4
+  %t4 = add %t3, %e5
+  %t5 = add %t4, %e6
+  %c3 = const.i64 3
+  %q = sdiv %min, %c3
+  %c10 = const.i64 10
+  %r = srem %max, %c10
+  %f = global_addr @fmt
+  call @printf(%f, %bad2, %t5, %q, %r)
+  %ret = const.i32 0
+  ret %ret
+}

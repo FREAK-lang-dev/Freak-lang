@@ -1,0 +1,98 @@
+; MAGNETO's caller-saved registers: incoming parameters and outgoing
+; arguments move in parallel (rotations and swaps between argument
+; registers), narrow parameters keep their slot form, an indirect
+; callee arrives in an argument register, and a value live across a
+; call keeps a callee-saved register.
+; expect-stdout: 312 213 -3 -7 9 209
+module "arg_shuffle"
+
+global @fmt: align 1, const = c"%ld %ld %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @digits(i64 %a, i64 %b, i64 %c) -> i64 {
+
+entry(%a: i64, %b: i64, %c: i64):
+  %h = const.i64 100
+  %t = const.i64 10
+  %ah = mul %a, %h
+  %bt = mul %b, %t
+  %s = add %ah, %bt
+  %r = add %s, %c
+  ret %r
+}
+
+fn sysv @rotate(i64 %a, i64 %b, i64 %c) -> i64 {
+
+entry(%a: i64, %b: i64, %c: i64):
+  %r = call @digits(%c, %a, %b)
+  ret %r
+}
+
+fn sysv @swap(i64 %a, i64 %b, i64 %c) -> i64 {
+
+entry(%a: i64, %b: i64, %c: i64):
+  %r = call @digits(%b, %a, %c)
+  ret %r
+}
+
+fn sysv @narrow(i32 %x, i8 %y) -> i64 {
+
+entry(%x: i32, %y: i8):
+  %wx = sext.i64 %x
+  %wy = sext.i64 %y
+  %r = add %wx, %wy
+  ret %r
+}
+
+fn sysv @narrow2(i8 %y, i32 %x) -> i64 {
+
+entry(%y: i8, %x: i32):
+  %r = call @narrow(%x, %y)
+  ret %r
+}
+
+fn sysv @minus(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %r = sub %a, %b
+  ret %r
+}
+
+fn sysv @apply(ptr %f, i64 %x, i64 %y) -> i64 {
+
+entry(%f: ptr, %x: i64, %y: i64):
+  %r = call_indirect.i64 %f(%y, %x)
+  ret %r
+}
+
+fn sysv @keep(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %c = call @digits(%b, %a, %a)
+  %r = sub %c, %b
+  ret %r
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %one = const.i64 1
+  %two = const.i64 2
+  %three = const.i64 3
+  %twelve = const.i64 12
+  %r1 = call @rotate(%one, %two, %three)
+  %r2 = call @swap(%one, %two, %three)
+  %m1 = const.i32 -1
+  %m2 = const.i8 -2
+  %r3 = call @narrow(%m1, %m2)
+  %m3 = const.i32 -3
+  %m4 = const.i8 -4
+  %r4 = call @narrow2(%m4, %m3)
+  %fm = func_addr @minus
+  %r5 = call @apply(%fm, %three, %twelve)
+  %r6 = call @keep(%one, %two)
+  %f = global_addr @fmt
+  call @printf(%f, %r1, %r2, %r3, %r4, %r5, %r6)
+  %z = const.i32 0
+  ret %z
+}

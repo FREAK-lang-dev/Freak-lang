@@ -457,6 +457,32 @@ jobs:
       - name: Compare the in-process route with text plus Clang, linked by LLD in process
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld
 
+      # B3: the same LLD link with freak's own arguments (link_plan.py: the
+      # system glibc plus compiler-rt from the pinned LLVM), no `clang -###`.
+      - name: Check freak's own link plan
+        run: python -B -u tests/v4_link_plan.py
+
+      - name: Compare the in-process route with text plus Clang, linked with freak's own link plan
+        run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
+
+      # B3, CI-only build of freak build --v4 without Clang (decided
+      # 2026-12-19, not shipped): freak_lb_build makes each program alone
+      # (module object in process, LLD with freak's own plan in C), then the
+      # development bundle builds and runs a program through it with a Clang
+      # stand-in that fails if called.
+      - name: Compare the in-process route with text plus Clang, each program built by freak_lb_build alone
+        run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --build-driver
+
+      - name: Build freak_lb_build
+        run: python -B -u src/compiler/v4/tools/build_llvm_bridge.py --build-driver "${{ runner.temp }}/freak-lb-build/freak_lb_build"
+
+      - name: freak build and run --v4 through freak_lb_build, no Clang
+        run: >
+          python -B -u tests/v3_v4_bootstrap_ci.py --development-only
+          --build-driver "${{ runner.temp }}/freak-lb-build/freak_lb_build" --build-driver-only
+          --clang clang
+          --output "${{ runner.temp }}/freak-v4-no-clang"
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -542,9 +568,10 @@ jobs:
         if: runner.os == 'Linux'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --sanitize
 
-      # B3: LLD in process is built for ELF so far; Mach-O and COFF follow.
+      # B3: LLD in process links ELF on Linux and Mach-O on macOS; COFF
+      # (Windows binds LLVM-C.dll, which carries no LLD) follows.
       - name: Compare the in-process route with text plus Clang, linked by LLD in process
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld
 
       # B2 measurements per platform (report only: times, peak memory, object
@@ -552,6 +579,12 @@ jobs:
       # pinned LLVM, so the times compare two LLVM versions.
       - name: Measure the in-process route (report only)
         run: python -B -u benchmarks/v4/llvm_inprocess_measure.py --runs 1
+
+      # B3: freak's own Linux link plan on arm64 (glibc's loader and
+      # compiler-rt's aarch64 builtins); macOS and Windows plans follow.
+      - name: Compare the in-process route with text plus Clang, linked with freak's own link plan
+        if: runner.os == 'Linux'
+        run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
 
   v4-runtime-helpers:
     name: V4 native runtime helpers (${{ matrix.os }})
