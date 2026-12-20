@@ -570,8 +570,11 @@ ld64.lld -demangle -dynamic -arch arm64
 - arm64 only, like the release; x86-64 joins its table when the release
   ships it.
 
-CI: the `--own-link` step of job "V4 LLVM bridge (macos-latest)" in the
-merge queue and nightly. `freak_lb_build` (below) stays Linux glibc only.
+macOS arm64, 2026-12-20 (job "V4 LLVM bridge (macos-latest)", run by hand
+on the branch): `llvm_inprocess_gate.py --lld --own-link` links every native
+example at O0, O2 and O3 with this plan: 96 same as text plus Clang, 0
+failed (72 s). CI: that step in the merge queue and nightly.
+`freak_lb_build` (below) stays Linux glibc only.
 
 ### `freak build --v4` without Clang (CI-only build)
 
