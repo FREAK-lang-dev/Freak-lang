@@ -435,7 +435,10 @@ def main() -> int:
         if args.freak:
             freak = args.freak.resolve()
             env_fk = env.copy()
-            env_fk["FREAK_HOME"] = str(freak.parent.parent)
+            if (freak.parent.parent / "runtime").is_dir():
+                env_fk["FREAK_HOME"] = str(freak.parent.parent)
+            else:
+                env_fk.setdefault("FREAK_HOME", str(repo))
             expected_total = sum(len(f"X_{i}") + i for i in range(2000))
             for backend in ("c", "llvm"):
                 bdir = root / f"fk_{backend}"
