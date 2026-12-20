@@ -173,6 +173,9 @@ stdout and stderr. Everything else is decided by `execution.json`:
 - A program that builds but whose run is stopped by a bound (time, memory or
   output) fails as `stopped`: its streams are incomplete, so nothing is
   compared.
+- A build that ends without a diagnostic (a build bound, a compiler crash,
+  no module, a failed link, a runner error) fails as `broken`, even for a
+  program the frontend manifest expects to be rejected.
 - Both lists can only shrink: a listed divergence that now agrees, or a
   listed refusal that now builds, fails the run.
 
