@@ -1912,6 +1912,7 @@ task cd_condense() -> void {
     }
     -- layout over the final graph
     ri_dominators()
+    if ap_on { ap_licm() }
     cd_layout()
     rg_irelease(cd_live)
     rg_irelease(cd_work)

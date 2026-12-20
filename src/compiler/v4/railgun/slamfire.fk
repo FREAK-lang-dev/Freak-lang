@@ -35,6 +35,9 @@ pilot sf_stage_base = 0
 pilot sf_save_base = 0
 pilot sf_emergency = 0
 pilot sf_slot_off = 0
+-- MAGNETO: each value's index in the SSA slot area (-1: no slot, it
+-- lives in a general-purpose register)
+pilot sf_vslot = 0
 pilot sf_labels = 0
 -- MAGNETO-only peepholes: uses per value, the icmp whose flags the next
 -- cond_br jumps on (and its condition), and the label bound right after
@@ -58,7 +61,29 @@ task sf_quote(name: word) -> word {
 }
 
 task sf_val(v: int) -> int {
+    if mg_on { give back 0 - 8 * (rg_iget(sf_vslot, v) + 1) }
     give back 0 - 8 * (v + 1)
+}
+
+-- Under MAGNETO only values without a general-purpose register get a
+-- frame slot: those in slots, the rematerialized ones, the XMM-homed
+-- floats and the integers saved around cold calls. Numbers them; gives back the count.
+task sf_number_slots() -> int {
+    if sf_vslot != 0 { rg_irelease(sf_vslot) }
+    sf_vslot = rg_inew()
+    pilot n = 0
+    pilot v = 0
+    repeat until v >= ri_value_count() {
+        pilot h = rg_iget(mg_home, v)
+        if h >= 0 and h < 16 and not mg_remat(v) and rg_iget(mg_saved, v) == 0 {
+            rg_ipush(sf_vslot, 0 - 1)
+        } else {
+            rg_ipush(sf_vslot, n)
+            n += 1
+        }
+        v += 1
+    }
+    give back n
 }
 
 -- The general-purpose register MAGNETO gave v, or -1 (its frame slot,
@@ -743,14 +768,25 @@ task sf_call_saves(i: int, saving: bool) -> void {
     pilot k = 0
     repeat until k >= rg_iget(mg_save_n, i) {
         pilot v = rg_iget(mg_save, at + k)
-        if saving {
+        if sf_xhome(v) >= 0 {
+            if saving {
+                rg_x_mem(0, sf_rbp, sf_val(v), 8)
+                rg_x_reg(1, sf_xhome(v), 16)
+            } else {
+                rg_x_reg(0, sf_xhome(v), 16)
+                rg_x_mem(1, sf_rbp, sf_val(v), 8)
+            }
+            rg_x(mz_movq, 2)
+        } else if saving {
+            -- an integer in a caller-saved register across a cold call
             rg_x_mem(0, sf_rbp, sf_val(v), 8)
-            rg_x_reg(1, sf_xhome(v), 16)
+            rg_x_reg(1, sf_home(v), 8)
+            rg_x(mz_mov, 2)
         } else {
-            rg_x_reg(0, sf_xhome(v), 16)
+            rg_x_reg(0, sf_home(v), 8)
             rg_x_mem(1, sf_rbp, sf_val(v), 8)
+            rg_x(mz_mov, 2)
         }
-        rg_x(mz_movq, 2)
         k += 1
     }
 }
@@ -917,14 +953,18 @@ task sf_fcmp(flags: int, ty: int, a: int, c: int) -> void {
 }
 
 -- ---- LEA arithmetic (MAGNETO) ----
--- An i64 add, sub or mul whose result register differs from its first
--- operand's (or a mul by 3, 5 or 9 anywhere) is one lea, no copy:
+-- An i64 add, sub or mul (or a ptr_add) whose result register differs
+-- from its first operand's (or a mul by 3, 5 or 9 anywhere) is one lea:
 -- [a + c], [a + imm], [a - imm] or [a + a * 2^k]. lea leaves the flags
 -- alone, so not when the next instruction is an ovf reading them.
 task sf_lea_ok(i: int) -> bool {
-    if not mg_on or rg_iget(ri_i_ty, i) != ri_i64 { give back false }
+    if not mg_on { give back false }
     pilot op = rg_iget(ri_i_op, i)
-    if op != ro_add and op != ro_sub and op != ro_mul { give back false }
+    if op == ro_ptradd {
+        if rg_iget(ri_i_ty, i) != ri_ptr { give back false }
+    } else if rg_iget(ri_i_ty, i) != ri_i64 or (op != ro_add and op != ro_sub and op != ro_mul) {
+        give back false
+    }
     pilot h = sf_home(rg_iget(ri_i_res, i))
     if h < 0 { give back false }
     pilot a = rg_iget(ri_i_a0, i)
@@ -942,7 +982,7 @@ task sf_lea_ok(i: int) -> bool {
         pilot x = sf_imm_of(c)
         give back x > 0 - 2147483647 and x < 2147483647
     }
-    give back op == ro_add and not mg_remat(c) and sf_home(c) >= 0
+    give back (op == ro_add or op == ro_ptradd) and not mg_remat(c) and sf_home(c) >= 0
 }
 
 task sf_lea(i: int) -> void {
@@ -1455,6 +1495,10 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
     }
     -- Frame layout.
     pilot nv = ri_value_count()
+    if mg_on {
+        mg_allocate()
+        nv = sf_number_slots()
+    }
     sf_slot_base = 0 - 8 * nv
     if sf_slot_off != 0 { rg_irelease(sf_slot_off) }
     sf_slot_off = rg_inew()
@@ -1482,11 +1526,10 @@ task sf_function(text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: 
     }
     pilot frame = rg_round_up(8 * nv + used + 8 * most, 16)
     if mg_on {
-        mg_allocate()
         sf_save_base = sf_stage_base - 8 * most
         sf_emergency = sf_save_base - 8 * (mg_pool_n + 1)
         frame = rg_round_up(8 * nv + used + 8 * most + 8 * (mg_pool_n + 1), 16)
-        wm_init(32 + nv + 1, 32 + nv)
+        wm_init(32 + ri_value_count() + 1, 32 + ri_value_count())
     }
     pilot sym = sf_quote(rg_wget(ri_fn_name, ri_fn))
     sf_line("    .text", text, data, rodata, relro, relocs)
