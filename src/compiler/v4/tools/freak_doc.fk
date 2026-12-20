@@ -2049,6 +2049,15 @@ task fdoc_run_example(k: int) -> word {
     }
     fdoc_delete_if_there(source)
     fdoc_delete_if_there(program)
+    if fdoc_is_windows() {
+        -- The MSVC-style linker leaves an import library and exports file
+        -- beside an .exe that exports symbols, plus debug files when asked.
+        pilot stem = fdoc_join(dir, base)
+        fdoc_delete_if_there(stem + ".exp")
+        fdoc_delete_if_there(stem + ".lib")
+        fdoc_delete_if_there(stem + ".pdb")
+        fdoc_delete_if_there(stem + ".ilk")
+    }
     if why != "" { why = why + "  program:\n" + fdoc_indent(text) }
     give back why
 }
