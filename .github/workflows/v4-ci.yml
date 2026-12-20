@@ -626,6 +626,7 @@ jobs:
           [panic-abort] python -B -u -m unittest discover -s tests -p test_v4_panic_abort_codegen.py -v
           [say-err] python -B -u -m unittest discover -s tests -p test_v4_say_err_codegen.py -v
           [cold-init] python -B -u -m unittest discover -s tests -p test_v4_cold_init_admission.py -v
+          [debug-lines-asm] python -B -u -m unittest discover -s tests -p test_v4_debug_lines_asm.py -v
           EOF
           )
           if [[ "$RUNNER_OS" == "Windows" ]]; then
