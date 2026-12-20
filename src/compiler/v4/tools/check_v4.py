@@ -796,6 +796,52 @@ CODEGEN_TY_NAME_LOOKUPS = frozenset(
 )
 CODEGEN_TY_NAME_LOOKUP_PATTERN = r"\bv4_ty_[A-Za-z0-9_]*(?:_for_name|_lookup_[A-Za-z0-9_]*)\b"
 
+# Architecture lane A4: Meiya's sealed queries for the Runtime MIR stage.
+# freak_mir_transform reads Meiya only through this exact set: run or reuse
+# a check, read its diagnostics and per-body results, validate each local's
+# drop fact, and have Meiya publish the drop plan. Whether a value is moved,
+# needs a drop, its drop mode, whether it needs a flag and where cleanup runs
+# reach the transform sealed inside that plan (v4_mir_runtime_* afterwards),
+# never as live Meiya queries. Loan sets and return-loan origins are not
+# read: Runtime MIR carries no loans. A new entry needs a Runtime MIR
+# consumer and a line in docs/MEIYA.md ("Runtime MIR contract").
+MIR_TRANSFORM_MEIYA_QUERIES = frozenset(
+    {
+        "v4_borrowck_check_mir",
+        "v4_borrowck_diag",
+        "v4_borrowck_diag_count",
+        "v4_borrowck_mention_begin",
+        "v4_borrowck_mention_end",
+        "v4_borrowck_mir_id",
+        "v4_borrowck_path_drop",
+        "v4_borrowck_path_drop_if",
+        "v4_borrowck_publish_drop_plan",
+        "v4_borrowck_result_def_index_find",
+        "v4_borrowck_result_def_index_new",
+        "v4_borrowck_result_is_current",
+        "v4_borrowck_result_status",
+        "v4_borrowck_word_local_drop_kind",
+    }
+)
+MIR_TRANSFORM_MEIYA_QUERY_PATTERN = r"\bv4_borrowck_[A-Za-z0-9_]*\b"
+
+
+def mir_transform_meiya_query_violations(source: str) -> list[str]:
+    """Meiya names the Runtime MIR stage reads, against the sealed query set."""
+    observed = frozenset(re.findall(MIR_TRANSFORM_MEIYA_QUERY_PATTERN, freak_mask_line_comments(source)))
+    violations = [
+        f"boundary violation: freak_mir_transform reads Meiya outside its sealed queries: {name}"
+        for name in sorted(observed - MIR_TRANSFORM_MEIYA_QUERIES)
+    ]
+    # The set is exact, so it shrinks with the transform and stays a true
+    # list of what Runtime MIR asks Meiya.
+    violations.extend(
+        f"boundary missing: freak_mir_transform no longer reads sealed Meiya query {name}; drop it from MIR_TRANSFORM_MEIYA_QUERIES"
+        for name in sorted(MIR_TRANSFORM_MEIYA_QUERIES - observed)
+    )
+    return violations
+
+
 MIR_BORROWCK_COMPATIBILITY_QUERY_TASKS = frozenset(
     {
         "v4_mir_rvalue_call_borrowed_source_arg",
@@ -14446,6 +14492,7 @@ def check_crate_boundaries() -> None:
     # analysis remain separate even when all crates compile into one source.
     violations.extend(mir_authority_violations(read_text(crate_path("freak_mir"))))
     violations.extend(mir_build_method_type_arg_violations(read_text(crate_path("freak_mir_build"))))
+    violations.extend(mir_transform_meiya_query_violations(read_text(crate_path("freak_mir_transform"))))
     violations.extend(
         architecture_lane_violations(
             read_text(crate_path("freak_ty")), read_text(crate_path("freak_codegen_llvm"))
