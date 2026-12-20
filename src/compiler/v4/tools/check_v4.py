@@ -21165,8 +21165,23 @@ def debug_lines_strip(module: str) -> str:
     return _DEBUG_DEFINE_SUFFIX.sub(" {", _DEBUG_DBG_SUFFIX.sub("", module[:cut])) + "\n"
 
 
-def debug_lines_asm_locations(assembly: str) -> dict[str, list[tuple[str, int]]]:
+def debug_lines_label_name(name: str, darwin: bool) -> str:
+    """An assembly label as DEBUG_LINES_*'s symbols spell it.
+
+    Mach-O prefixes every C symbol with `_`; for a quoted label Clang puts
+    it inside the quotes (`"_tactics::tactics_pick<int>":`)."""
+    if darwin:
+        if name.startswith('"_'):
+            return '"' + name[2:]
+        if name.startswith("_"):
+            return name[1:]
+    return name
+
+
+def debug_lines_asm_locations(assembly: str, darwin: bool | None = None) -> dict[str, list[tuple[str, int]]]:
     """Function label -> (file name, line) of each .loc LLVM wrote in it."""
+    if darwin is None:
+        darwin = sys.platform == "darwin"
     files: dict[str, str] = {}
     for number, first, second in _DEBUG_ASM_FILE.findall(assembly):
         files[number] = Path(second or first).name
@@ -21175,9 +21190,7 @@ def debug_lines_asm_locations(assembly: str) -> dict[str, list[tuple[str, int]]]
     for line in assembly.splitlines():
         label = _DEBUG_ASM_LABEL.match(line)
         if label and not label.group(1).startswith((".L", "Ltmp", "Lfunc", "LBB", "Lset", "Lloh")):
-            name = label.group(1)
-            if sys.platform == "darwin" and name.startswith("_"):
-                name = name[1:]
+            name = debug_lines_label_name(label.group(1), darwin)
             current = functions.setdefault(name, [])
             continue
         loc = _DEBUG_ASM_LOC.match(line)
