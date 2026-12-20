@@ -803,6 +803,21 @@ freak_word freak_word_own(char* s, size_t len) {
 #define FREAK_SLAB_C2_END   (FREAK_SLAB_C1_END + FREAK_SLAB_C2_BYTES)
 #define FREAK_SLAB_TOTAL    (FREAK_SLAB_C2_END + FREAK_SLAB_C3_BYTES)
 #define FREAK_SLAB_COMMIT_STEP (256u * 1024u)
+#define FREAK_SLAB_TLS_MAX   32u
+#define FREAK_SLAB_TLS_BATCH 16u
+
+#if !defined(__wasm__) && !defined(FREAK_SLAB_ASAN_ACTIVE) && (UINTPTR_MAX > 0xFFFFFFFFu)
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_THREADS__)
+#define FREAK_SLAB_TLS _Thread_local
+#define FREAK_SLAB_TLS_ENABLED 1
+#elif defined(__GNUC__) || defined(__clang__)
+#define FREAK_SLAB_TLS __thread
+#define FREAK_SLAB_TLS_ENABLED 1
+#elif defined(_MSC_VER)
+#define FREAK_SLAB_TLS __declspec(thread)
+#define FREAK_SLAB_TLS_ENABLED 1
+#endif
+#endif
 
 static atomic_flag freak_slab_lock = ATOMIC_FLAG_INIT;
 static _Atomic(uintptr_t) freak_slab_base_addr = 0;
@@ -814,6 +829,14 @@ static size_t freak_slab_committed[FREAK_SLAB_CLASS_COUNT] = { 0, 0, 0, 0 };
 static const size_t freak_slab_start_off[FREAK_SLAB_CLASS_COUNT] = { 0, FREAK_SLAB_C0_END, FREAK_SLAB_C1_END, FREAK_SLAB_C2_END };
 static const size_t freak_slab_limit_sz[FREAK_SLAB_CLASS_COUNT]  = { FREAK_SLAB_C0_BYTES, FREAK_SLAB_C1_BYTES, FREAK_SLAB_C2_BYTES, FREAK_SLAB_C3_BYTES };
 static const size_t freak_slab_block_sz[FREAK_SLAB_CLASS_COUNT]  = { 32, 64, 128, FREAK_SLAB_MAX_BLOCK };
+
+#ifdef FREAK_SLAB_TLS_ENABLED
+typedef struct {
+    void* head[FREAK_SLAB_CLASS_COUNT];
+    size_t count[FREAK_SLAB_CLASS_COUNT];
+} freak_slab_tls_cache;
+static FREAK_SLAB_TLS freak_slab_tls_cache freak_slab_tls;
+#endif
 
 static inline void freak_slab_acquire(void) {
     while (atomic_flag_test_and_set_explicit(&freak_slab_lock, memory_order_acquire)) {
@@ -849,6 +872,59 @@ static void freak_slab_init_locked(void) {
     atomic_store_explicit(&freak_slab_state, -1, memory_order_release);
 }
 
+static inline void* freak_slab_alloc_one_locked(int cls) {
+    void* head = freak_slab_free[cls];
+    if (head) {
+        void* next = NULL;
+        memcpy(&next, head, sizeof(next));
+        freak_slab_free[cls] = next;
+        return head;
+    }
+    size_t bsz = freak_slab_block_sz[cls];
+    size_t next_bump = freak_slab_bump[cls] + bsz;
+    if (next_bump <= freak_slab_limit_sz[cls]) {
+        if (next_bump > freak_slab_committed[cls]) {
+#ifdef _WIN32
+            size_t step = FREAK_SLAB_COMMIT_STEP;
+            if (freak_slab_committed[cls] + step > freak_slab_limit_sz[cls]) {
+                step = freak_slab_limit_sz[cls] - freak_slab_committed[cls];
+            }
+            if (!VirtualAlloc(freak_slab_base + freak_slab_start_off[cls] + freak_slab_committed[cls],
+                              step, MEM_COMMIT, PAGE_READWRITE)) {
+                return NULL;
+            }
+            freak_slab_committed[cls] += step;
+#endif
+        }
+        unsigned char* blk = freak_slab_base + freak_slab_start_off[cls] + freak_slab_bump[cls];
+        freak_slab_bump[cls] = next_bump;
+        return (void*)blk;
+    }
+    return NULL;
+}
+
+#ifdef FREAK_SLAB_TLS_ENABLED
+static void* freak_slab_alloc_locked_batch(int cls, void** extra_head_out, size_t* extra_count_out) {
+    void* result = NULL;
+    void* extra_head = NULL;
+    size_t extra_count = 0;
+    for (size_t i = 0; i < FREAK_SLAB_TLS_BATCH; i++) {
+        void* blk = freak_slab_alloc_one_locked(cls);
+        if (!blk) break;
+        if (!result) {
+            result = blk;
+        } else {
+            memcpy(blk, &extra_head, sizeof(extra_head));
+            extra_head = blk;
+            extra_count += 1;
+        }
+    }
+    *extra_head_out = extra_head;
+    *extra_count_out = extra_count;
+    return result;
+}
+#endif
+
 static inline bool freak_word_buf_is_slab(const void* ptr) {
     uintptr_t base = atomic_load_explicit(&freak_slab_base_addr, memory_order_acquire);
     return base != 0 && (((uintptr_t)ptr - base) < (uintptr_t)FREAK_SLAB_TOTAL);
@@ -867,41 +943,72 @@ static inline char* freak_word_buf_alloc(size_t size) {
             int cls = (size <= freak_slab_block_sz[0]) ? 0
                     : (size <= freak_slab_block_sz[1] ? 1
                     : (size <= freak_slab_block_sz[2] ? 2 : 3));
-            freak_slab_acquire();
-            void* head = freak_slab_free[cls];
+#ifdef FREAK_SLAB_TLS_ENABLED
+            void* head = freak_slab_tls.head[cls];
             if (head) {
                 void* next = NULL;
                 memcpy(&next, head, sizeof(next));
-                freak_slab_free[cls] = next;
-                freak_slab_release();
+                freak_slab_tls.head[cls] = next;
+                freak_slab_tls.count[cls] -= 1;
                 return (char*)head;
             }
-            size_t bsz = freak_slab_block_sz[cls];
-            size_t next_bump = freak_slab_bump[cls] + bsz;
-            if (next_bump <= freak_slab_limit_sz[cls]) {
-                if (next_bump > freak_slab_committed[cls]) {
-#ifdef _WIN32
-                    size_t step = FREAK_SLAB_COMMIT_STEP;
-                    if (freak_slab_committed[cls] + step > freak_slab_limit_sz[cls]) {
-                        step = freak_slab_limit_sz[cls] - freak_slab_committed[cls];
-                    }
-                    if (!VirtualAlloc(freak_slab_base + freak_slab_start_off[cls] + freak_slab_committed[cls],
-                                      step, MEM_COMMIT, PAGE_READWRITE)) {
-                        freak_slab_release();
-                        return (char*)malloc(size ? size : 1);
-                    }
-                    freak_slab_committed[cls] += step;
-#endif
-                }
-                unsigned char* blk = freak_slab_base + freak_slab_start_off[cls] + freak_slab_bump[cls];
-                freak_slab_bump[cls] = next_bump;
-                freak_slab_release();
+            void* extra_head = NULL;
+            size_t extra_count = 0;
+            freak_slab_acquire();
+            void* blk = freak_slab_alloc_locked_batch(cls, &extra_head, &extra_count);
+            freak_slab_release();
+            if (blk) {
+                freak_slab_tls.head[cls] = extra_head;
+                freak_slab_tls.count[cls] = extra_count;
                 return (char*)blk;
             }
+#else
+            freak_slab_acquire();
+            void* blk = freak_slab_alloc_one_locked(cls);
             freak_slab_release();
+            if (blk) return (char*)blk;
+#endif
         }
     }
     return (char*)malloc(size ? size : 1);
+}
+
+static inline void freak_word_buf_free_slab_ptr(void* ptr, uintptr_t off) {
+    int cls = (off < FREAK_SLAB_C0_END) ? 0 : (off < FREAK_SLAB_C1_END ? 1 : (off < FREAK_SLAB_C2_END ? 2 : 3));
+#ifdef FREAK_SLAB_TLS_ENABLED
+    if (freak_slab_tls.count[cls] >= FREAK_SLAB_TLS_MAX) {
+        void* batch_head = freak_slab_tls.head[cls];
+        void* tail = batch_head;
+        void* cur = batch_head;
+        size_t flushed = 0;
+        while (cur && flushed < FREAK_SLAB_TLS_BATCH) {
+            tail = cur;
+            void* next = NULL;
+            memcpy(&next, cur, sizeof(next));
+            cur = next;
+            flushed += 1;
+        }
+        if (flushed > 0) {
+            freak_slab_acquire();
+            void* ghead = freak_slab_free[cls];
+            memcpy(tail, &ghead, sizeof(ghead));
+            freak_slab_free[cls] = batch_head;
+            freak_slab_release();
+            freak_slab_tls.head[cls] = cur;
+            freak_slab_tls.count[cls] -= flushed;
+        }
+    }
+    void* next = freak_slab_tls.head[cls];
+    memcpy(ptr, &next, sizeof(next));
+    freak_slab_tls.head[cls] = ptr;
+    freak_slab_tls.count[cls] += 1;
+#else
+    freak_slab_acquire();
+    void* next = freak_slab_free[cls];
+    memcpy(ptr, &next, sizeof(next));
+    freak_slab_free[cls] = ptr;
+    freak_slab_release();
+#endif
 }
 
 static inline void freak_word_buf_free_raw(void* ptr) {
@@ -910,12 +1017,7 @@ static inline void freak_word_buf_free_raw(void* ptr) {
     if (base != 0) {
         uintptr_t off = (uintptr_t)ptr - base;
         if (off < (uintptr_t)FREAK_SLAB_TOTAL) {
-            int cls = (off < FREAK_SLAB_C0_END) ? 0 : (off < FREAK_SLAB_C1_END ? 1 : (off < FREAK_SLAB_C2_END ? 2 : 3));
-            freak_slab_acquire();
-            void* next = freak_slab_free[cls];
-            memcpy(ptr, &next, sizeof(next));
-            freak_slab_free[cls] = ptr;
-            freak_slab_release();
+            freak_word_buf_free_slab_ptr(ptr, off);
             return;
         }
     }
@@ -928,12 +1030,7 @@ static inline void freak_word_buf_free(void* ptr) {
     if (base != 0) {
         uintptr_t off = (uintptr_t)ptr - base;
         if (off < (uintptr_t)FREAK_SLAB_TOTAL) {
-            int cls = (off < FREAK_SLAB_C0_END) ? 0 : (off < FREAK_SLAB_C1_END ? 1 : (off < FREAK_SLAB_C2_END ? 2 : 3));
-            freak_slab_acquire();
-            void* next = freak_slab_free[cls];
-            memcpy(ptr, &next, sizeof(next));
-            freak_slab_free[cls] = ptr;
-            freak_slab_release();
+            freak_word_buf_free_slab_ptr(ptr, off);
             return;
         }
     }
