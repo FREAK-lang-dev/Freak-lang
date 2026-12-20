@@ -1,5 +1,5 @@
-"""build_v4.py --keep-llvm must never overwrite a source, the linked
-program or the compiler (by path, symlink or hard link)."""
+"""build_v4.py --keep-llvm must never overwrite a source, a link input,
+the linked program or the compiler (by path, symlink or hard link)."""
 import importlib.util
 import os
 from pathlib import Path
@@ -24,7 +24,9 @@ class KeepLlvmPath(unittest.TestCase):
         self.source = self.root / "main.fk"
         self.source.write_text("say \"hi\"\n", encoding="utf-8")
         self.output = self.root / "program"
-        self.protected = [self.source, self.output, self.compiler]
+        self.kernel = self.root / "kernel.S"
+        self.kernel.write_text(".text\n", encoding="utf-8")
+        self.protected = [self.source, self.kernel, self.output, self.compiler]
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -33,6 +35,7 @@ class KeepLlvmPath(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             build_v4.require_keep_llvm_path(keep, self.protected)
         self.assertEqual(self.compiler.read_bytes(), b"\x7fELF compiler bytes")
+        self.assertEqual(self.kernel.read_text(encoding="utf-8"), ".text\n")
 
     def test_a_fresh_path_is_accepted(self):
         build_v4.require_keep_llvm_path(self.root / "module.ll", self.protected)
@@ -49,6 +52,15 @@ class KeepLlvmPath(unittest.TestCase):
         link = self.root / "compiler-hard.ll"
         os.link(self.compiler, link)
         self.refused(link)
+
+    def test_a_link_input_and_its_links_are_refused(self):
+        self.refused(self.kernel)
+        symlink = self.root / "kernel-link.ll"
+        symlink.symlink_to(self.kernel)
+        self.refused(symlink)
+        hard = self.root / "kernel-hard.ll"
+        os.link(self.kernel, hard)
+        self.refused(hard)
 
     def test_the_output_and_a_source_are_refused(self):
         self.refused(self.output)
