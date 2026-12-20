@@ -174,6 +174,24 @@ class V3BuilderTests(unittest.TestCase):
             # The CLI does not create its cache parent; the builder does.
             self.assertTrue(Path(builder.env["XDG_CACHE_HOME"]).is_dir())
 
+    @unittest.skipIf(sys.platform == "win32", "the stand-in CLI is a POSIX shell script")
+    def test_toolchain_failure_is_broken_not_refused(self):
+        # A frontend-rejected program whose V3.5 build dies in Clang must not
+        # pass as the expected rejection.
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "freak"
+            cli.write_text("#!/bin/sh\necho '  MISSION FAILED -- clang compilation error'\n"
+                           "echo '  BUILD FAILED'\nexit 1\n", encoding="utf-8")
+            cli.chmod(0o755)
+            builder = rx.V3Builder(cli, Path(tmp) / "cache", "clang")
+            campaign = rx.Campaign(builder, None, Path(tmp) / "work", keep=False)
+            p = program(accepts={"v3": False, "v4": False})
+            v3 = campaign.side("v3", p)
+            self.assertEqual(v3.refused, "")
+            self.assertIn("MISSION FAILED", v3.broken)
+            status, _, _ = rx.judge(p, v3, refused("parse: x"))
+            self.assertEqual(status, "broken")
+
 
 class JudgeTests(unittest.TestCase):
     def test_same(self):
@@ -268,8 +286,20 @@ class V3OutputTests(unittest.TestCase):
                          "type error: cannot initialize int binding 'ANSWER' with bool")
         self.assertEqual(rx.v3_refusal_reason("\x1b[1;31merror\x1b[0m: expected '(', found '<'\n"),
                          "error: expected '(', found '<'")
-        self.assertEqual(rx.v3_refusal_reason("  X 1 FAILED somewhere\n"), "X 1 FAILED somewhere")
         self.assertEqual(rx.v3_refusal_reason(""), "build failed without an error line")
+        # The general summary of a rejected program is not a reason by itself.
+        self.assertEqual(rx.v3_refusal_reason("  \u2620 BUILD FAILED\n"), "build failed without an error line")
+
+    def test_toolchain_failures_are_broken(self):
+        # A Clang or payload failure wins over any error-looking line Clang
+        # printed before it, and never reads as a program refusal.
+        for banner in ("\x1b[1;31m  MISSION FAILED\x1b[0m -- clang compilation error",
+                       "  LTO BUILD FAILED -- selected Clang/linker rejected thin LTO",
+                       "  PAYLOAD RESOLUTION FAILED"):
+            reason = rx.v3_refusal_reason("error: from clang\n" + banner + "\n  \u2620 BUILD FAILED\n")
+            self.assertTrue(reason.startswith("build failed: "), reason)
+            self.assertNotIn("\x1b", reason)
+            self.assertTrue(rx.build_broken("v3", reason))
 
 
 if __name__ == "__main__":
