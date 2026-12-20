@@ -320,7 +320,11 @@ class Splitter:
 
 def file_hash(module: Module) -> str:
     data = module.path.read_bytes()
-    if len(data) != module.end - module.start:
+    # The compiler measures a module row's span with word length: bytes in
+    # a V3.5-built compiler, Unicode scalars in a V4-built one (stage 1).
+    # Either one matching means the file is the one the compiler read.
+    span = module.end - module.start
+    if span != len(data) and span != len(data.decode("utf-8", errors="replace")):
         raise Fallback(f"{module.path.name} changed during the build")
     return hashlib.sha256(data).hexdigest()
 
