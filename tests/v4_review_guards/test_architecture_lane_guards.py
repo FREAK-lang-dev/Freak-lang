@@ -291,6 +291,20 @@ class ArchitectureLaneGuards(unittest.TestCase):
                 )
                 self.assertIn(f"boundary violation: freak_codegen_llvm owns {label}", found)
 
+    def test_codegen_performs_no_ownership_analysis(self):
+        probes = {
+            "codegen local ownership analysis": "v4_codegen_llvm_word_local_is_owned(mir_id, 0, 0)",
+            "codegen rvalue ownership analysis": "v4_codegen_llvm_word_rvalue_is_owned(mir_id, 0, 0)",
+        }
+        for label, call in probes.items():
+            with self.subTest(label=label):
+                self.assertNotIn(call.split("(")[0], self.codegen)
+                found = self.boundary_violations(
+                    "freak_codegen_llvm",
+                    lambda text, call=call: text + f"\ntask v4_arch_lane_probe(mir_id: int) -> bool {{\n    give back {call}\n}}\n",
+                )
+                self.assertIn(f"boundary violation: freak_codegen_llvm owns {label}", found)
+
     def test_codegen_lowers_runtime_cleanup_lists(self):
         for needle in ("v4_mir_runtime_return_cleanup_first(", "v4_mir_runtime_stmt_cleanup_first(",
                        "v4_mir_runtime_replace_cleanup_first(", "v4_mir_runtime_default_cleanup_first("):

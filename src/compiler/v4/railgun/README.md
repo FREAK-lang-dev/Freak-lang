@@ -54,11 +54,15 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   ranges with holes weighted by loop depth (CONDENSER's loop finder), and
   linear scan of integer values into rsi, rdi, r8-r10 and the
   callee-saved rbx and r12-r15 (a value live across a call takes only a
-  callee-saved one; parameters and call arguments hint at their argument
-  registers) and of floating-point values into xmm8-xmm15 (caller-saved:
+  callee-saved one, unless every call it crosses is cold, in a block that
+  cannot reach a ret, like a panic message's: then it may take a
+  caller-saved one, stored before and reloaded after each of those calls,
+  so the hot path saves no callee-saved register; parameters and call
+  arguments hint at their argument registers) and of floating-point values into xmm8-xmm15 (caller-saved:
   a float live across calls takes one only when its uses outweigh a
   store before and a reload after each call, SLAMFIRE's split points).
-  The lighter range goes back to its frame slot. Block-edge copies,
+  The lighter range goes back to its frame slot; only values without a
+  general-purpose register get one. Block-edge copies,
   call arguments and incoming parameters are parallel moves, resolved by the
   Rideau-Serpette-Leroy Windmill with r11 as scratch and an emergency frame
   slot for stack-to-stack cycles (an indirect callee goes through r10).
@@ -71,7 +75,8 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   with `test`, divides by constants without idiv (shifts for 2^k, a
   multiply-high otherwise), folds a single-use ptr_add (and a shl by 1..3
   feeding it) into the next load or store as `[base + index * scale]`,
-  and falls through to the next block. `--windmill-test` checks random
+  builds an add, sub or ptr_add into a new register (and a mul by 3, 5
+  or 9 anywhere) with one `lea`, and falls through to the next block. `--windmill-test` checks random
   move sets on a symbolic machine. Splitting a partly fitting interval at the
   point its register runs out is still to come.
 - `apfsds.fk` is APFSDS, the `--release` tier (CONDENSER + APFSDS +
@@ -84,7 +89,9 @@ This directory holds its first shot, written in FREAK and compiled by V4:
   plain sdiv/srem (udiv/urem), and SLAMFIRE divides by 2^k with a shift.
   After folding, GVN numbers pure instructions along the dominator tree:
   a repeat (commuted operands too) in a dominated block shares the first
-  result.
+  result. Last, LICM moves loop-invariant arithmetic, casts, constants
+  and addresses (nothing that can trap or read memory, no compares) into
+  the loop's preheader, inner loops first.
 - `fuse.fk` is FUSE, RAILGUN's own linker (bible doc 07), ELF64 first:
   `railgun --fuse -o prog a.o b.o ...` reads MUZZLE's object and the V4
   runtime objects and writes a dynamically linked Linux executable with no
@@ -207,5 +214,5 @@ every SSA value has a frame slot), single threaded. Work follows
 direct input (instead of LLVM text), MUZZLE (x86-64 encoding into ELF64 is
 in, and COFF with Win64 unwind data), RECOIL's Win64 ABI, CONDENSER and MAGNETO
 (slice 2), then the APFSDS (`--release`) tier (slice 3, in progress:
-mem2reg, GVN, constant division, overflow checks on the flags and
-indexed addressing are in). `AGENTS.md` has the rules for working here.
+mem2reg, GVN, LICM, constant division, overflow checks on the flags,
+indexed addressing and LEA arithmetic are in). `AGENTS.md` has the rules for working here.
