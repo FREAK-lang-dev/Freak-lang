@@ -103,6 +103,7 @@ def stop_tree(process: subprocess.Popen) -> None:
         try:
             os.killpg(process.pid, signal.SIGINT)
         except ProcessLookupError:
+            # The group already exited between poll() and the signal.
             pass
         try:
             process.wait(timeout=STOP_GRACE_SECONDS)
@@ -111,6 +112,7 @@ def stop_tree(process: subprocess.Popen) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
+        # Nothing of the group is left to kill.
         pass
     process.wait()
 
