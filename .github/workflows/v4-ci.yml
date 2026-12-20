@@ -153,6 +153,8 @@ jobs:
   # built and run through V4 against the V3 expectations. The checked-in
   # expected-failure list (tests/v4_parity/parity.json) can only shrink: an
   # unexpected pass or a new failure fails the job. Linux only for now.
+  # The same job builds and runs every snippet of docs/v4-migration.md with
+  # the V4 compiler the parity step already built (tests/v4_migration_guide.py).
   v4-parity:
     name: V4 parity with V3 (ubuntu-latest)
     if: github.event_name != 'push'
@@ -171,6 +173,12 @@ jobs:
 
       - name: tests/suite and V3 legacy golden corpus through V4
         run: python -u tests/v4_parity/run_parity.py --json "${{ runner.temp }}/v4-parity.json"
+
+      - name: Migration guide runner self-tests
+        run: python -B -u -m unittest discover -s tests -p test_v4_migration_guide.py -v
+
+      - name: Migration guide snippets through V4
+        run: python -u tests/v4_migration_guide.py --json "${{ runner.temp }}/v4-migration-guide.json"
 
   # Web lane (wasm32-unknown-wasip1): every runnable V4 example is built as a
   # native program and as a wasm module, and both must exit, print and fail
@@ -902,7 +910,10 @@ jobs:
     name: V4 self-host (fixed point, build checks on stage 1)
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Stage 2 (the self-built stage 1 compiling the compiler) takes 60-65 min
+    # on a hosted runner as of 2026-12-20 and the job ~85 min in all, so 90
+    # cancelled runs. Revisit when V4's own compile speed (perf lab) improves.
+    timeout-minutes: 150
 
     steps:
       - uses: actions/checkout@v4

@@ -19,12 +19,68 @@ task v4_build_llvm_std_argument(index: int) -> bool {
     give back text.starts_with("std=")
 }
 
+-- `units=on` asks a multi-module build to say which module each emitted
+-- definition belongs to and which modules each module reaches
+-- (v4_build_llvm_units), so an incremental build can key one native object
+-- per module. Named, like std=, so it never shifts the positional arguments.
+task v4_build_llvm_units_argument(index: int) -> bool {
+    pilot text = process::arg(index)
+    give back text.starts_with("units=")
+}
+
+-- Named arguments are skipped when counting positional ones.
+task v4_build_llvm_named_argument(index: int) -> bool {
+    give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index)
+}
+
+-- Whether the build was given `units=on`.
+task v4_build_llvm_units_requested() -> bool {
+    pilot index = 3
+    repeat until index >= process::args_count() {
+        if process::arg(index) == "units=on" { give back true }
+        index += 1
+    }
+    give back false
+}
+
+-- One `v4-unit-edge <importer> <target>` line per module dependency and one
+-- `v4-unit-body module=<id> kind=task|instance|init symbol=<symbol>` line
+-- per emitted body, after a module build succeeded. A one-file build, or a
+-- build without units=on, prints nothing.
+task v4_build_llvm_units(mir: int, codegen: int) -> void {
+    if not v4_build_llvm_units_requested() or not v4_module_build_active() { give back }
+    pilot edges = v4_module_edges()
+    pilot line_start = 1
+    pilot at = 1
+    repeat until at >= edges.length() {
+        if edges.char_at(at) == "\n" {
+            pilot pair = v4_slice(edges, line_start, at)
+            pilot sep = v4_index_of_from(pair, ">", 0)
+            say "v4-unit-edge " + v4_slice(pair, 0, sep) + " " + v4_slice(pair, sep + 1, pair.length())
+            line_start = at + 1
+        }
+        at += 1
+    }
+    pilot body = 0
+    repeat until body >= v4_codegen_llvm_body_count(codegen) {
+        pilot name = v4_codegen_llvm_body_name(codegen, body)
+        pilot mir_body = v4_codegen_llvm_find_mir_body(mir, name)
+        if mir_body >= 0 {
+            pilot kind = "task"
+            if v4_mir_body_is_generic_instance(mir, mir_body) { kind = "instance" }
+            if v4_mir_body_is_module_init(mir, mir_body) { kind = "init" }
+            say "v4-unit-body module=" + word_from_int(v4_module_body_module(mir, mir_body)) + " kind=" + kind + " symbol=" + v4_codegen_llvm_body_symbol(codegen, body)
+        }
+        body += 1
+    }
+}
+
 -- The n-th positional argument after the target, or "" when absent.
 task v4_build_llvm_positional(position: int) -> word {
     pilot index = 3
     pilot seen = 0
     repeat until index >= process::args_count() {
-        if not v4_build_llvm_std_argument(index) {
+        if not v4_build_llvm_named_argument(index) {
             if seen == position { give back process::arg(index) }
             seen += 1
         }
@@ -38,7 +94,7 @@ task v4_build_llvm_has_positional(position: int) -> bool {
     pilot index = 3
     pilot seen = 0
     repeat until index >= process::args_count() {
-        if not v4_build_llvm_std_argument(index) {
+        if not v4_build_llvm_named_argument(index) {
             if seen == position { give back true }
             seen += 1
         }
@@ -227,6 +283,7 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         say "v4-module-check=ok " + v4_codegen_llvm_mod_summary(v4_codegen_llvm_mod_last)
         module = v4_codegen_llvm_mod_print(v4_codegen_llvm_mod_last)
     }
+    v4_build_llvm_units(mir, codegen)
     say "@@V4-MODULE"
     say module
 }

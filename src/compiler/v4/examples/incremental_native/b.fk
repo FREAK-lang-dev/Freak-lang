@@ -1,0 +1,22 @@
+-- Module b: the gate changes b_base's value. b_pick is generic, so a's
+-- object carries its own copy of the int instance.
+launch shape Squad {
+    name: word
+    size: int
+}
+
+task b_base() -> int {
+    give back 40
+}
+
+launch task b_strength(n: int) -> int {
+    give back n + b_base()
+}
+
+launch task b_pick<T>(x: T) -> T {
+    give back x
+}
+
+launch task b_squad(name: word) -> Squad {
+    give back Squad { name: name, size: 2 }
+}
