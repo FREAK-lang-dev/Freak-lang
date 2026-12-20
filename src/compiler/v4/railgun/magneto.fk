@@ -91,6 +91,19 @@ pilot mg_iw = 0
 pilot mg_save_at = 0
 pilot mg_save_n = 0
 pilot mg_save = 0
+-- Per block: 1 when a ret is reachable from it. Calls in the other
+-- (cold) blocks, the panic paths that end in a noreturn call and a trap,
+-- are cold calls: an integer live across cold calls only may still take
+-- a caller-saved register, stored before each cold call it crosses and
+-- reloaded after it (filed in mg_save with the XMM floats). The hot path
+-- then pays no callee-saved prologue for a panic message it never builds.
+pilot mg_warm = 0
+pilot mg_call_cold = 0
+-- Per value: 1 when it is filed in mg_save (it needs a frame slot).
+pilot mg_saved = 0
+-- mg_cross_walk over an integer: mode 0 counts warm calls only, modes 1
+-- and 2 walk cold calls only.
+pilot mg_walk_int = false
 -- A float live across more calls than this keeps its frame slot.
 pilot MG_CROSS_LIMIT = 64
 -- Live-in bitsets of one function may use this many heap cells.
@@ -305,6 +318,41 @@ task mg_first_call(s: int) -> int {
     give back lo
 }
 
+-- mg_warm over the reachable blocks (layout order, nl of them): a
+-- block is warm when it returns or reaches a warm block.
+task mg_find_warm(nl: int) -> void {
+    mg_warm = cd_vec(ri_block_count(), 0)
+    pilot changed = true
+    repeat until not changed {
+        changed = false
+        pilot k = nl - 1
+        repeat until k < 0 {
+            pilot b = rg_iget(mg_order, k)
+            if rg_iget(mg_warm, b) == 0 {
+                pilot last = rg_iget(ri_b_last, b)
+                pilot w = last >= 0 and rg_iget(ri_i_op, last) == ro_ret
+                pilot e = 0
+                repeat until w or e >= ri_edge_count(b) {
+                    if rg_iget(mg_warm, rg_iget(ri_br_target, ri_edge_at(b, e))) == 1 { w = true }
+                    e += 1
+                }
+                if w {
+                    rg_iset(mg_warm, b, 1)
+                    changed = true
+                }
+            }
+            k -= 1
+        }
+    }
+}
+
+-- An integer in a caller-saved register (it crosses no warm call) that
+-- is stored and reloaded around the cold calls it crosses.
+task mg_cold_saved(v: int) -> bool {
+    pilot r = rg_iget(mg_home, v)
+    give back r >= 0 and r < 16 and mg_gpr_slot(r) < 0
+}
+
 -- Walk the calls v is live across (live at the call's operands and
 -- after its result; the call clobbers every XMM register). mode 0: the
 -- cost of keeping v in an XMM register through them, a store and a
@@ -319,12 +367,21 @@ task mg_cross_walk(v: int, mode: int, vec: int) -> int {
         pilot k = mg_first_call(rg_iget(mg_r_start, r))
         pilot e = rg_iget(mg_r_end, r)
         repeat until k >= n or rg_iget(mg_calls, k) + 2 > e {
+            pilot cold = rg_iget(mg_call_cold, k) == 1
+            if mg_walk_int and (cold == (mode == 0)) {
+                k += 1
+                -- (skipped: a cold call for mode 0, a warm one for 1 and 2)
+            } else {
             count += 1
             if mode == 0 and count > MG_CROSS_LIMIT { give back 0 - 1 }
             cost += 2 * rg_iget(mg_iw, rg_iget(mg_call_i, k))
-            if mode == 2 { rg_iset(mg_save, rg_iget(vec, k), v) }
+            if mode == 2 {
+                rg_iset(mg_save, rg_iget(vec, k), v)
+                rg_iset(mg_saved, v, 1)
+            }
             if mode >= 1 { rg_iset(vec, k, rg_iget(vec, k) + 1) }
             k += 1
+            }
         }
         r = rg_iget(mg_r_next, r)
     }
@@ -521,8 +578,10 @@ task mg_allocate() -> void {
         rg_irelease(mg_save_at)
         rg_irelease(mg_save_n)
         rg_irelease(mg_save)
+        rg_irelease(mg_saved)
     }
     mg_home = cd_vec(nv, 0 - 1)
+    mg_saved = cd_vec(nv, 0)
     if mg_xcall != 0 { rg_irelease(mg_xcall) }
     mg_xcall = cd_vec(nv, 0)
     mg_save_at = cd_vec(ri_inst_count(), 0)
@@ -542,6 +601,7 @@ task mg_allocate() -> void {
         k += 1
     }
     pilot nl = rg_ilen(mg_order)
+    mg_find_warm(nl)
     -- Candidates: integer, pointer and floating-point values.
     mg_ci = cd_vec(nv, 0 - 1)
     mg_cv = rg_inew()
@@ -556,6 +616,7 @@ task mg_allocate() -> void {
     }
     mg_words = (rg_ilen(mg_cv) + 62) / 63
     if nl * mg_words > MG_BITSET_BUDGET or nl == 0 or mg_words == 0 {
+        rg_irelease(mg_warm)
         rg_irelease(mg_lpos)
         rg_irelease(mg_order)
         rg_irelease(mg_ci)
@@ -569,6 +630,7 @@ task mg_allocate() -> void {
     mg_ipos = cd_vec(ri_inst_count(), 0)
     mg_calls = rg_inew()
     mg_call_i = rg_inew()
+    mg_call_cold = rg_inew()
     mg_iw = cd_vec(ri_inst_count(), 0)
     pilot pos = 0
     k = 0
@@ -583,6 +645,7 @@ task mg_allocate() -> void {
             if op == ro_call or op == ro_callind {
                 rg_ipush(mg_calls, pos)
                 rg_ipush(mg_call_i, i)
+                if rg_iget(mg_warm, b) == 1 { rg_ipush(mg_call_cold, 0) } else { rg_ipush(mg_call_cold, 1) }
             }
             pos += 2
             i = rg_iget(ri_i_next, i)
@@ -595,6 +658,8 @@ task mg_allocate() -> void {
     if mg_k_begin(nl, mg_words) != 0 {
         rg_irelease(mg_calls)
         rg_irelease(mg_call_i)
+        rg_irelease(mg_call_cold)
+        rg_irelease(mg_warm)
         rg_irelease(mg_iw)
         rg_irelease(mg_ipos)
         rg_irelease(mg_bfrom)
@@ -724,7 +789,9 @@ task mg_allocate() -> void {
     repeat until c >= total {
         v = rg_iget(sorted, c)
         if not ri_is_fp(rg_iget(ri_v_ty, v)) {
+            mg_walk_int = true
             if mg_cross_walk(v, 0, 0) != 0 { rg_iset(mg_xcall, v, 1) }
+            mg_walk_int = false
             rg_ipush(gorder, v)
         } else {
             pilot cost = mg_cross_walk(v, 0, 0)
@@ -744,6 +811,14 @@ task mg_allocate() -> void {
             if rg_iget(mg_home, v) >= 16 { mg_cross_walk(v, 1, at) }
             c += 1
         }
+        mg_walk_int = true
+        c = 0
+        repeat until c >= rg_ilen(gorder) {
+            v = rg_iget(gorder, c)
+            if mg_cold_saved(v) { mg_cross_walk(v, 1, at) }
+            c += 1
+        }
+        mg_walk_int = false
         pilot sum = 0
         q = 0
         repeat until q >= nc {
@@ -765,6 +840,14 @@ task mg_allocate() -> void {
             if rg_iget(mg_home, v) >= 16 { mg_cross_walk(v, 2, at) }
             c += 1
         }
+        mg_walk_int = true
+        c = 0
+        repeat until c >= rg_ilen(gorder) {
+            v = rg_iget(gorder, c)
+            if mg_cold_saved(v) { mg_cross_walk(v, 2, at) }
+            c += 1
+        }
+        mg_walk_int = false
         rg_irelease(at)
     }
     v = 0
@@ -778,6 +861,8 @@ task mg_allocate() -> void {
     rg_irelease(xorder)
     rg_irelease(mg_calls)
     rg_irelease(mg_call_i)
+    rg_irelease(mg_call_cold)
+    rg_irelease(mg_warm)
     rg_irelease(mg_iw)
     rg_irelease(sorted)
     rg_irelease(counts)

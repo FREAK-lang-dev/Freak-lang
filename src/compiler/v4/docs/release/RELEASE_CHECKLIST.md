@@ -588,10 +588,10 @@ unaffected.
 
 ### B3: linking without Clang
 
-- [ ] **M** LLD in process through a shim: ELF, COFF and Mach-O. Progress: `llvm_bridge/freak_lld_shim.cpp` runs `lld::lldMain` behind a C entry point (named refusals for an unknown flavour and after an unrecoverable crash, no exception crosses it), built per host with only the formats it produces. ELF and wasm work on Linux (x86-64 and arm64), Mach-O on macOS arm64: `llvm_inprocess_gate.py --lld` links every native example by LLD in process at O0, O2 and O3 (88 same as text plus Clang on Linux x86-64; 94 on Linux arm64 and on macOS, where `ld64.lld` takes Apple Clang's planned `ld` arguments), and `tests/v4_wasm_parity.py --in-process` links every wasm module with LLD's wasm driver (87 same, 22 fenced). The linker arguments still come from `clang -###`. COFF (Windows, where the bridge binds `LLVM-C.dll`, which carries no LLD) remains. See [BACKEND_DELIVERY.md](../contracts/BACKEND_DELIVERY.md#b3-lld-in-process)
+- [ ] **M** LLD in process through a shim: ELF, COFF and Mach-O. Progress: `llvm_bridge/freak_lld_shim.cpp` runs `lld::lldMain` behind a C entry point (named refusals for an unknown flavour and after an unrecoverable crash, no exception crosses it), built per host with only the formats it produces. ELF and wasm work on Linux (x86-64 and arm64), Mach-O on macOS arm64: `llvm_inprocess_gate.py --lld` links every native example by LLD in process at O0, O2 and O3 (88 same as text plus Clang on Linux x86-64; 94 on Linux arm64 and on macOS, where `ld64.lld` takes Apple Clang's planned `ld` arguments), and `tests/v4_wasm_parity.py --in-process` links every wasm module with LLD's wasm driver (87 same, 22 fenced). On Linux the arguments now come from freak's own plan (`tools/link_plan.py`: system glibc plus compiler-rt from the pinned LLVM; `--lld --own-link`, 96 same on Linux x86-64); macOS still takes them from `clang -###`. COFF (Windows, where the bridge binds `LLVM-C.dll`, which carries no LLD) remains. See [BACKEND_DELIVERY.md](../contracts/BACKEND_DELIVERY.md#b3-lld-in-process)
 - [ ] **M** Link against the packaged runtime objects (tier 8 row is the prerequisite), no C compile during a user build
 - [ ] **M** Windows: bundle the MinGW runtime libraries; a user needs no other toolchain
-- [ ] **M** Linux: decide between the system C library (needs its development files) and a bundled musl for static executables, then implement
+- [ ] **M** Linux: decide between the system C library (needs its development files) and a bundled musl for static executables, then implement. Progress: decided 2026-12-19, system glibc first, bundled musl for `--static` later (decision 19). The system-glibc plan is `tools/link_plan.py`, linking every native example in the gate (`llvm_inprocess_gate.py --lld --own-link`); `freak build` using it and the musl bundle remain. See [BACKEND_DELIVERY.md](../contracts/BACKEND_DELIVERY.md#freaks-own-link-plan-linux)
 - [ ] **S** macOS: link against the system SDK from Apple's command-line tools; document that requirement
 
 ### B4: packaging and release schedule
@@ -989,7 +989,7 @@ FFI completion (phase C):
 16. Closed for direction: one LLVM major per release, changed at most twice a year, never the newest major before it has point releases.
 17. Closed (2026-11-23, measured): the text backend supports Clang / LLVM 15 and newer (B0).
 18. B2: build the LLVM module through builder calls, or write bitcode from FREAK.
-19. B3: Linux links the system C library, or ships musl for static executables.
+19. Closed (2026-12-19): Linux links the system glibc first (its development files are a requirement, like macOS's SDK); a bundled musl for static executables (`--static`) comes later. B3.
 20. Whether any part of B5 (compiled-in passes, full debug information, JIT) is wanted, each on its own.
 
 ## Tracked issues

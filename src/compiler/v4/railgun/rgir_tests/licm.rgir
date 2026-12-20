@@ -1,0 +1,84 @@
+; Loop-invariant code: a product, a shift of it, a float expression and
+; its cast, and a table element's address, all computed from values
+; defined before the loop. APFSDS moves them to the loop's preheader;
+; the load stays in the loop.
+; expect-stdout: -19993904096
+module "licm"
+
+global @tab: align 8 = zero 128
+global @fmt: align 1, const = c"%ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @fill() -> void {
+
+entry:
+  %z = const.i64 0
+  br body(%z)
+
+body(%i: i64):
+  %g = global_addr @tab
+  %c3 = const.i64 3
+  %off = shl %i, %c3
+  %p = ptr_add %g, %off
+  %sq = mul %i, %i
+  store %sq, %p
+  %one = const.i64 1
+  %i2 = add %i, %one
+  %n = const.i64 16
+  %again = icmp.slt %i2, %n
+  cond_br %again, body(%i2), done
+
+done:
+  ret
+}
+
+fn sysv @run(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %z = const.i64 0
+  br body(%z, %z)
+
+body(%i: i64, %acc: i64):
+  %k = mul %a, %b
+  %c2 = const.i64 2
+  %m = shl %k, %c2
+  %x = xor %m, %i
+  %af = sitofp.f64 %a
+  %half = const.f64 0x3FE0000000000000
+  %ah = fadd %af, %half
+  %two = const.f64 0x4000000000000000
+  %f = fmul %ah, %two
+  %fi = fptosi.i64 %f
+  %s = add %a, %b
+  %c15 = const.i64 15
+  %idx = and %s, %c15
+  %c3 = const.i64 3
+  %off = shl %idx, %c3
+  %g = global_addr @tab
+  %p = ptr_add %g, %off
+  %t = load.i64 %p
+  %acc1 = add %acc, %x
+  %acc2 = add %acc1, %t
+  %acc3 = add %acc2, %fi
+  %one = const.i64 1
+  %i2 = add %i, %one
+  %n = const.i64 200000
+  %again = icmp.slt %i2, %n
+  cond_br %again, body(%i2, %acc3), done(%acc3)
+
+done(%r: i64):
+  ret %r
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  call @fill()
+  %a = const.i64 7
+  %b = const.i64 -3
+  %r = call @run(%a, %b)
+  %fmt = global_addr @fmt
+  call @printf(%fmt, %r)
+  %z = const.i32 0
+  ret %z
+}

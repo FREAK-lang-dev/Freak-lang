@@ -748,9 +748,11 @@ class PureGateTests(unittest.TestCase):
                 "v4_mir_body_callable_return_type": lambda mir, body: 0,
                 # Strict modules carry no bootstrap module init or globals.
                 "v4_mir_module_init_body": lambda mir: -1,
-                "v4_codegen_llvm_global_release_lines": lambda mir: "",
                 "v4_codegen_llvm_bootstrap_entry_line": lambda mir: "",
-            }, {"v4_ty_never": -1, "v4_ty_void": -2, "v4_mir_module_init_name": "freak.module.init"})
+            }, {"v4_ty_never": -1, "v4_ty_void": -2, "v4_mir_module_init_name": "freak.module.init",
+                # main's exit release lines, precomputed before the Runtime
+                # MIR is released; empty without globals.
+                "v4_codegen_llvm_global_fini": ""})
             self.assertEqual(calls, [""])
             self.assertIn("%rc = call ccc i64 @freak.user.main()\n", emitted)
             self.assertIn("%rc32 = trunc i64 %rc to i32\n  ret i32 %rc32\n", emitted)

@@ -89,7 +89,7 @@ def sha256_file(path: Path) -> str:
 # The trimmed tree's layout version, recorded in the stamp next to the
 # archive's checksum: bump it whenever kept_member keeps something new, so a
 # cached tree trimmed by the older rule is extracted again.
-TRIM_VERSION = "trim-4"
+TRIM_VERSION = "trim-5"
 
 
 # The LLVM C++ header directories the LLD shim's includes reach.
@@ -120,7 +120,18 @@ def kept_member(name: str) -> bool:
             or (rest.startswith("lib/liblld") and rest.endswith(".a"))
             # LLD's LTO path (libLLVMLTO) calls into Polly where the release
             # links Polly statically (the Linux archive does).
-            or (rest.startswith("lib/libPolly") and rest.endswith(".a")))
+            or (rest.startswith("lib/libPolly") and rest.endswith(".a"))
+            # compiler-rt's start and end objects and builtins library, which
+            # freak's own link plan (link_plan.py) puts around a program in
+            # place of the ones Clang's driver would pick.
+            or COMPILER_RT_MEMBER.fullmatch(rest) is not None)
+
+
+# The compiler-rt files link_plan.py links from the pinned release: under
+# lib/clang/<major>/lib/<target triple or "darwin">/.
+COMPILER_RT_MEMBER = re.compile(
+    r"lib/clang/[0-9]+/lib/[^/]+/(clang_rt\.crtbegin\.o|clang_rt\.crtend\.o|libclang_rt\.builtins\.a"
+    r"|libclang_rt\.osx\.a)")
 
 
 def fetch_llvm(work: Path) -> Path:

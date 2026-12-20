@@ -447,6 +447,14 @@ jobs:
       - name: Compare the in-process route with text plus Clang, linked by LLD in process
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld
 
+      # B3: the same LLD link with freak's own arguments (link_plan.py: the
+      # system glibc plus compiler-rt from the pinned LLVM), no `clang -###`.
+      - name: Check freak's own link plan
+        run: python -B -u tests/v4_link_plan.py
+
+      - name: Compare the in-process route with text plus Clang, linked with freak's own link plan
+        run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -543,6 +551,12 @@ jobs:
       # pinned LLVM, so the times compare two LLVM versions.
       - name: Measure the in-process route (report only)
         run: python -B -u benchmarks/v4/llvm_inprocess_measure.py --runs 1
+
+      # B3: freak's own Linux link plan on arm64 (glibc's loader and
+      # compiler-rt's aarch64 builtins); macOS and Windows plans follow.
+      - name: Compare the in-process route with text plus Clang, linked with freak's own link plan
+        if: runner.os == 'Linux'
+        run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
 
   v4-runtime-helpers:
     name: V4 native runtime helpers (${{ matrix.os }})
