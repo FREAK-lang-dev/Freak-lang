@@ -1776,8 +1776,19 @@ task fdoc_json() -> word {
 -- Files
 -- ===================================================================
 
+-- Windows verbatim paths (`\\?\D:\...`, what fs::canonical_path returns
+-- there) skip separator normalization, so "/" is not a separator in them.
+task fdoc_is_verbatim_path(path: word) -> bool {
+    give back path.starts_with("\\\\?\\")
+}
+
 task fdoc_join(dir: word, name: word) -> word {
     if dir == "" { give back name }
+    if fdoc_is_verbatim_path(dir) {
+        pilot tail = name.replace("/", "\\")
+        if dir.ends_with("\\") { give back dir + tail }
+        give back dir + "\\" + tail
+    }
     if dir.ends_with("/") or dir.ends_with("\\") { give back dir + name }
     give back dir + "/" + name
 }
@@ -1968,6 +1979,17 @@ task fdoc_command_output(command: int) -> word {
     give back out
 }
 
+-- `\\?\D:\x` -> `D:\x` and `\\?\UNC\host\x` -> `\\host\x`, so the paths handed
+-- to the compiler and shown in reports are ordinary Windows paths. Anything
+-- else, including every POSIX path, comes back unchanged.
+task fdoc_plain_windows_path(path: word) -> word {
+    if not fdoc_is_verbatim_path(path) { give back path }
+    pilot rest = v4_slice(path, 4, path.length())
+    if rest.starts_with("UNC\\") { give back "\\" + v4_slice(rest, 3, rest.length()) }
+    if rest.length() >= 3 and rest.char_at(1) == ":" and rest.char_at(2) == "\\" { give back rest }
+    give back path
+}
+
 task fdoc_delete_if_there(path: word) -> void {
     if fs::exists(path) { fs::delete(path) }
 }
@@ -1979,7 +2001,7 @@ task fdoc_run_example(k: int) -> word {
     pilot module_path = array_get(fdoc_mod_paths, row)
     pilot dir = fdoc_path_dir(module_path)
     pilot canonical = fs::canonical_path(dir)
-    if fs::result_ok(canonical) { dir = fs::result_word(canonical) }
+    if fs::result_ok(canonical) { dir = fdoc_plain_windows_path(fs::result_word(canonical)) }
     fs::result_release(canonical)
     pilot base = ".freak-doctest-" + word_from_int(k + 1)
     pilot source = fdoc_join(dir, base + ".fk")
