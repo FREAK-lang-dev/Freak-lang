@@ -193,6 +193,23 @@ def run_once(binary: Path) -> dict:
                 "stderr": stderr}
 
 
+def run_problem(run: dict, want: str) -> str | None:
+    """Why a run fails the output oracle, or None when it passes.
+
+    Every run (probe, warmup, sample) must exit 0 with the expected stdout
+    and empty stderr, as runtime_vs_v3.md states.
+    """
+    if run["timed_out"]:
+        return f"stopped after {RUN_TIMEOUT_SECONDS} s"
+    if run["exit"] != 0:
+        return f"exit {run['exit']}"
+    if run["stdout"] != want:
+        return "stdout differs"
+    if run["stderr"] != "":
+        return "stderr not empty"
+    return None
+
+
 def loadavg() -> list[float]:
     try:
         return [round(value, 2) for value in os.getloadavg()]
@@ -296,7 +313,7 @@ def main() -> int:
                 else:
                     entry["binary_sha256"] = sha256(binary)
                     probe = run_once(binary)
-                    entry["output_ok"] = probe["exit"] == 0 and probe["stdout"] == want and probe["stderr"] == ""
+                    entry["output_ok"] = run_problem(probe, want) is None
                     if not entry["output_ok"]:
                         entry["observed"] = {k: probe[k] for k in ("exit", "stdout", "stderr")}
                         failures.append(f"{name}/{route}: output differs from {source.with_suffix('.expected').name}")
@@ -308,18 +325,18 @@ def main() -> int:
             if not args.check and binaries:
                 for route, binary in binaries.items():
                     row["routes"][route]["samples"] = []
-                    for _ in range(args.warmups):
-                        if run_once(binary)["timed_out"]:
-                            failures.append(f"{name}/{route}: warmup stopped after {RUN_TIMEOUT_SECONDS} s")
+                    for warmup in range(args.warmups):
+                        problem = run_problem(run_once(binary), want)
+                        if problem:
+                            failures.append(f"{name}/{route}: warmup {warmup}: {problem}")
                 order = list(binaries)
                 for sample in range(args.samples):
                     rotated = order[sample % len(order):] + order[:sample % len(order)]
                     for route in rotated:
                         run = run_once(binaries[route])
-                        if run["timed_out"]:
-                            failures.append(f"{name}/{route}: sample {sample} stopped after {RUN_TIMEOUT_SECONDS} s")
-                        elif run["exit"] != 0 or run["stdout"] != want:
-                            failures.append(f"{name}/{route}: sample {sample} output changed")
+                        problem = run_problem(run, want)
+                        if problem:
+                            failures.append(f"{name}/{route}: sample {sample}: {problem}")
                         row["routes"][route]["samples"].append(
                             {"sample": sample, "position": rotated.index(route), "wall": round(run["wall"], 4),
                              "cpu": round(run["cpu"], 4), "maxrss_kib": run["maxrss_kib"]})
