@@ -159,8 +159,13 @@ def timed(command: list[str], cwd: Path) -> dict:
         text += f"\nbuild stopped after {BUILD_TIMEOUT_SECONDS} s"
         exit_code = exit_code or TIMEOUT_EXIT
     return {"wall": wall, "cpu": usage.ru_utime + usage.ru_stime,
-            "maxrss_kib": usage.ru_maxrss, "exit": exit_code, "timed_out": timed_out.is_set(),
+            "maxrss_kib": maxrss_kib(usage), "exit": exit_code, "timed_out": timed_out.is_set(),
             "log": text[-2000:], "module_markers": len(MODULE_MARKER.findall(text))}
+
+
+def maxrss_kib(usage) -> int:
+    """Peak resident set in KiB: getrusage reports bytes on macOS, KiB elsewhere."""
+    return usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
 
 
 def stop_tree(process: subprocess.Popen) -> None:
@@ -392,10 +397,12 @@ def main() -> int:
     parser.add_argument("--case", action="append", default=None, help="only cases whose name contains this")
     parser.add_argument("--large", action="store_true", help="also build the V4 compiler itself (one sample)")
     parser.add_argument("--frontend", action="store_true", help="also time both compilers without Clang")
-    parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--samples", type=int, default=3, help="timed builds per route (at least 1)")
     parser.add_argument("--work", type=Path, default=None)
     parser.add_argument("--json", type=Path, default=None)
     args = parser.parse_args()
+    if args.samples < 1:
+        parser.error(f"--samples must be at least 1, got {args.samples}")
 
     clang = shutil.which("clang") or "clang"
     args.freak = args.freak.resolve()
@@ -447,7 +454,10 @@ def main() -> int:
     try:
         # One untimed build per route fills the runtime caches both routes keep.
         warm = Case("warmup", "hello", ROOT / "tests" / "suite" / "01_hello.fk", True, 0)
-        measure_case(warm, args.routes, 1, work / "warmup", args)
+        warm_row = measure_case(warm, args.routes, 1, work / "warmup", args)
+        report["warmup_ok"] = warm_row["ok"]
+        if not warm_row["ok"]:
+            print_row(warm_row, args.routes)
         header = f"{'case':<28} {'lines':>6} " + " ".join(f"{r + ' s':>9}" for r in args.routes)
         print(header + "  ratios (cpu)", flush=True)
         for case in cases:
@@ -469,6 +479,8 @@ def main() -> int:
         print(f"{key:<26} cases={value['cases']:>3} median={value['median']:.3f} "
               f"worst={value['worst']:.3f} best={value['best']:.3f}")
     failed = [row["name"] for row in report["rows"] if not row.get("ok")]
+    if not report.get("warmup_ok", False):
+        failed.insert(0, "warmup")
     print(f"perf-lab cases={len(report['rows'])} failed={len(failed)} {' '.join(failed)}")
     return 1 if failed else 0
 
