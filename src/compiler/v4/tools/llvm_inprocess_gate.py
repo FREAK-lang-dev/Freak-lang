@@ -36,10 +36,12 @@ start files and libraries), instead of to the system linker through Clang.
 The text route still links through Clang, so each program is compared
 across both the object and the link.
 
---own-link (with --lld, Linux glibc) drops `clang -###` too: the link
-arguments come from freak's own plan (link_plan.py: the system glibc's start
-files and libraries, compiler-rt's crtbegin/crtend and builtins from the
-pinned LLVM), so no Clang driver takes part in the in-process route's link.
+--own-link (with --lld; Linux glibc, macOS arm64) drops `clang -###` too:
+the link arguments come from freak's own plan (link_plan.py: on Linux the
+system glibc's start files and libraries with compiler-rt's crtbegin/crtend
+and builtins from the pinned LLVM; on macOS the SDK's libSystem with
+compiler-rt's libclang_rt.osx.a), so no Clang driver takes part in the
+in-process route's link.
 """
 from __future__ import annotations
 
@@ -207,11 +209,11 @@ def own_link(clang: str, objects: list[Path], output: Path) -> subprocess.Comple
     del clang
     assert Mode.lld is not None and Mode.own_link_root is not None
     try:
-        arguments = link_plan.elf_link_arguments(Mode.own_link_root, objects, output)
+        command = link_plan.host_link_command(Mode.own_link_root, objects, output)
     except link_plan.LinkPlanError as exc:
-        return subprocess.CompletedProcess([link_plan.LLD_FLAVOR], 1, "", f"freak's own link plan: {exc}")
+        return subprocess.CompletedProcess(["link_plan"], 1, "", f"freak's own link plan: {exc}")
     return checks.run_with_heartbeat(
-        [str(Mode.lld), link_plan.LLD_FLAVOR, *arguments],
+        [str(Mode.lld), *command],
         label=f"V4 link in process {output.name}", timeout_seconds=OBJECT_TIMEOUT_SECONDS,
         memory_limit_mb=OBJECT_MEMORY_LIMIT_MB,
     )
@@ -438,7 +440,7 @@ def main() -> int:
                         help="link the in-process route through LLD in process too (Linux and macOS)")
     parser.add_argument("--own-link", action="store_true",
                         help="with --lld: take the link arguments from freak's own plan (link_plan.py), "
-                             "not `clang -###` (Linux glibc)")
+                             "not `clang -###` (Linux glibc, macOS arm64)")
     parser.add_argument("--build-driver", action="store_true",
                         help="make each in-process program with freak_lb_build (module object and LLD link with "
                              "freak's own plan, one tool, no Clang; Linux glibc)")
@@ -457,8 +459,8 @@ def main() -> int:
             parser.error("--own-link does not link sanitizer runtimes (the pinned release ships none); "
                          "sanitized links stay on Clang's plan")
         if not link_plan.supported_host():
-            parser.error("--own-link covers Linux glibc on x86-64 and arm64 so far")
-    if args.build_driver and (args.sanitize or args.lld or args.own_link or not link_plan.supported_host()):
+            parser.error("--own-link covers Linux glibc (x86-64, arm64) and macOS arm64 so far")
+    if args.build_driver and (args.sanitize or args.lld or args.own_link or not link_plan.elf_host()):
         parser.error("--build-driver stands alone (no --lld, --own-link or --sanitize) and covers Linux glibc "
                      "on x86-64 and arm64 so far")
     if args.sanitize:
