@@ -501,7 +501,7 @@ in the lane:
 
 Meiya, remaining:
 
-- [ ] **M** Sealed queries for the transform: is moved, needs drop, drop mode, drop flag required, loan set, return-loan origins, cleanup requirement
+- [ ] **M** Sealed queries for the transform: is moved, needs drop, drop mode, drop flag required, loan set, return-loan origins, cleanup requirement. Progress: `freak_mir_transform` reads Meiya only through an exact list of sealed queries (`MIR_TRANSFORM_MEIYA_QUERIES` in `check_v4.py`, adverse controls in `tests/v4_review_guards/test_architecture_lane_guards.py`). Is moved, needs drop, drop mode, flag required and cleanup requirement reach it sealed in Meiya's published drop plan. Open: loan set and return-loan origins, which have no Runtime MIR consumer yet
 - [ ] **L** Aggregate-aware ownership, including partial move and drop interaction
 - [ ] **M** Closure-environment ownership contract. First slice: a non-escaping env in the creating frame holds no owned words (borrowed word captures stay with their owner), so nothing in it needs a drop. Word moves into an env and escaping closures are named until the contract can drop them
 - [ ] **M** Receiver and lend ABI ownership rules
