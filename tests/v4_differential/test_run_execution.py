@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -150,6 +151,27 @@ class ManifestTests(unittest.TestCase):
         q = program(divergence={"basis": "bible 4.1", "streams": ["exit"], "reason": "r"})
         self.assertEqual(rx.stale_bases([q], ""), [])
 
+    def test_stale_document_section_basis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "docs" / "guide.md").write_text("# Guide\n\n## 4. Printing\n", encoding="utf-8")
+            live = program(divergence={"basis": "docs/guide.md section 4 (printing)",
+                                       "streams": ["stdout"], "reason": "r"})
+            self.assertEqual(rx.stale_bases([live], "", root), [])
+            for basis in ("docs/guide.md section 5 (printing)", "docs/gone.md section 4"):
+                gone = program(divergence={"basis": basis, "streams": ["stdout"], "reason": "r"})
+                self.assertEqual(len(rx.stale_bases([gone], "", root)), 1, basis)
+
+
+class V3BuilderTests(unittest.TestCase):
+    def test_campaign_clang_reaches_the_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clang = Path(tmp) / "clang-custom"
+            clang.write_text("", encoding="utf-8")
+            builder = rx.V3Builder(Path(tmp) / "freak", Path(tmp) / "cache", str(clang))
+            self.assertEqual(builder.env["FREAK_CLANG"], str(clang))
+
 
 class JudgeTests(unittest.TestCase):
     def test_same(self):
@@ -166,6 +188,23 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(rx.judge(p, ran(0, "5\n"), ran(0, "4\n"))[0], "divergence-expected")
         self.assertEqual(rx.judge(p, ran(0, "5\n"), ran(3, "4\n"))[0], "mismatch")
         self.assertEqual(rx.judge(p, ran(0, "4\n"), ran(0, "4\n"))[0], "stale")
+
+    def test_stopped_runs_fail(self):
+        # Both sides time out after printing different text: nothing finished,
+        # so nothing may count as the same.
+        v3 = rx.SideResult(stopped="timed out after 20 s")
+        v4 = rx.SideResult(stopped="timed out after 20 s")
+        status, note, _ = rx.judge(program(), v3, v4)
+        self.assertEqual(status, "stopped")
+        self.assertIn("v3 timed out", note)
+        self.assertIn("stopped", rx.FAILING)
+        # One side stopping fails too, even when a listed divergence covers
+        # every stream.
+        listed = {"basis": "bible decision 2", "streams": ["exit", "stdout", "stderr"], "reason": "r"}
+        self.assertEqual(rx.judge(program(divergence=listed), ran(0, "a\n"), v4)[0], "stopped")
+        # A V4-only fixture: V3 refuses as its frontend expects, V4 stops.
+        p = program(accepts={"v3": False, "v4": True})
+        self.assertEqual(rx.judge(p, refused("error: expected '(', found '<'"), v4)[0], "stopped")
 
     def test_refusal_the_frontend_expects(self):
         p = program(accepts={"v3": False, "v4": True})

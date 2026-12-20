@@ -67,8 +67,10 @@ ORIGINS = ("held", "probe", "generated")
 SIDES = ("v3", "v4")
 STREAMS = ("exit", "stdout", "stderr")
 STATUSES = ("same", "refused", "divergence-expected", "mismatch",
-            "refusal-unexpected", "stale")
-FAILING = frozenset({"mismatch", "refusal-unexpected", "stale"})
+            "refusal-unexpected", "stale", "stopped")
+# "stopped": a built program hit a run bound (time, memory, output). Its
+# streams are incomplete, so nothing can be compared: the run fails.
+FAILING = frozenset({"mismatch", "refusal-unexpected", "stale", "stopped"})
 # Bounds for running one built program. The generated programs finish in
 # milliseconds; the limits only stop a miscompiled loop or a print flood.
 RUN_TIMEOUT_SECONDS = 30
@@ -349,8 +351,14 @@ def load_manifest(document: dict, programs_by_origin: dict[str, list[Program]] |
     return document, programs
 
 
-def stale_bases(programs: list[Program], checklist: str) -> list[str]:
-    """Entries citing a checklist row (basis starting with "row: ") that is gone."""
+# A basis citing a numbered section of a repository document, e.g.
+# "docs/v4-migration.md section 4 (...)": the document must still have a
+# "## 4. " heading.
+DOC_SECTION_BASIS_RE = re.compile(r"^((?:docs|src|tests)/[\w./-]+\.md) section (\d+)\b")
+
+
+def stale_bases(programs: list[Program], checklist: str, root: Path = ROOT) -> list[str]:
+    """Entries citing a checklist row ("row: <text>") or a document section that is gone."""
     notes = []
     for p in programs:
         entries = ([p.divergence] if p.divergence else []) + list(p.refusals.values())
@@ -358,6 +366,13 @@ def stale_bases(programs: list[Program], checklist: str) -> list[str]:
             basis = entry["basis"]
             if basis.startswith("row: ") and basis[len("row: "):] not in checklist:
                 notes.append(f"{p.ident}: basis {basis!r} is not in RELEASE_CHECKLIST.md")
+            cited = DOC_SECTION_BASIS_RE.match(basis)
+            if cited:
+                document = root / cited.group(1)
+                heading = f"## {cited.group(2)}. "
+                text = document.read_text(encoding="utf-8") if document.is_file() else ""
+                if not any(line.startswith(heading) for line in text.splitlines()):
+                    notes.append(f"{p.ident}: basis {basis!r} names no such section")
     return notes
 
 
@@ -372,6 +387,7 @@ class SideResult:
     exit: int | None = None
     stdout: str = ""
     stderr: str = ""
+    stopped: str = ""     # why a bounded run was stopped ("" when it finished)
 
     @property
     def built(self) -> bool:
@@ -416,6 +432,10 @@ def judge(program: Program, v3: SideResult, v4: SideResult) -> tuple[str, str, t
     if problems:
         stale = all("now builds" in p for p in problems)
         return ("stale" if stale else "refusal-unexpected"), "; ".join(problems), ()
+    stopped = [f"{side} {result.stopped}" for side, result in (("v3", v3), ("v4", v4))
+               if result.built and result.stopped]
+    if stopped:
+        return "stopped", "run did not finish: " + "; ".join(stopped), ()
     if not (v3.built and v4.built):
         return "refused", "; ".join(refused_notes), ()
     differing = differing_streams(v3, v4)
@@ -455,9 +475,10 @@ def run_program(exe: Path, cwd: Path) -> SideResult:
                           timeout_seconds=RUN_TIMEOUT_SECONDS,
                           memory_limit_mb=RUN_MEMORY_MB, output_limit_mb=RUN_OUTPUT_MB)
     except RuntimeError as error:
-        # Timeouts and floods are results too: both sides are bounded alike.
+        # A timeout or flood leaves no complete streams to compare; judge()
+        # fails the program instead of comparing what is left.
         first = str(error).splitlines()[0]
-        return SideResult(exit=None, stdout="", stderr=f"<bounded run stopped: {first.split(': ', 1)[-1]}>")
+        return SideResult(exit=None, stopped=first.split(": ", 1)[-1])
     return SideResult(exit=ran.returncode, stdout=ran.stdout.replace("\r\n", "\n"),
                       stderr=ran.stderr.replace("\r\n", "\n"))
 
@@ -471,11 +492,14 @@ def _program_env() -> dict[str, str]:
 class V3Builder:
     """The shipping `freak build`, installed with its runtime and std."""
 
-    def __init__(self, installed: Path, cache: Path):
+    def __init__(self, installed: Path, cache: Path, clang: str):
         self.installed = installed
         self.env = os.environ.copy()
         self.env.pop("FREAK_HOME", None)
         self.env["NO_COLOR"] = "1"
+        # The CLI links with FREAK_CLANG (one executable path) when set: give
+        # it the campaign's Clang, so V3.5 and V4 use the same toolchain.
+        self.env["FREAK_CLANG"] = shutil.which(clang) or clang
         # Runtime objects are cached per user (runtime_cache.fk); keep the
         # campaign's cache private and shared by its own builds.
         self.env["XDG_CACHE_HOME"] = str(cache)
@@ -648,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
     v4 = run_parity.Runner(compiler, clang, build_v4.host_target(), "bootstrap", keep=args.keep,
                            work_root=WORK_ROOT / "v4")
     v4.prepare_runtime()
-    campaign = Campaign(V3Builder(installed, WORK_ROOT / "cache"), v4, WORK_ROOT, args.keep)
+    campaign = Campaign(V3Builder(installed, WORK_ROOT / "cache", clang), v4, WORK_ROOT, args.keep)
 
     started = time.monotonic()
     # One program first, alone: it fills V3.5's runtime object cache that

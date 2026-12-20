@@ -166,9 +166,13 @@ stdout and stderr. Everything else is decided by `execution.json`:
   (`basis`, a `contains` substring of the refusal, `reason`). Every refusal is
   printed, grouped per compiler and reason.
 - A difference needs an `expected_divergences` entry naming its `basis` (the
-  bible decision, or `row: <text>` from the release checklist, which the
-  runner checks is still there) and the `streams` allowed to differ; the
-  other streams must still match.
+  bible decision, `row: <text>` from the release checklist, or
+  `<document>.md section <n>`; the runner checks that a cited row or numbered
+  section is still there) and the `streams` allowed to differ; the other
+  streams must still match.
+- A program that builds but whose run is stopped by a bound (time, memory or
+  output) fails as `stopped`: its streams are incomplete, so nothing is
+  compared.
 - Both lists can only shrink: a listed divergence that now agrees, or a
   listed refusal that now builds, fails the run.
 
