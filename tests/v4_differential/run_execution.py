@@ -67,10 +67,13 @@ ORIGINS = ("held", "probe", "generated")
 SIDES = ("v3", "v4")
 STREAMS = ("exit", "stdout", "stderr")
 STATUSES = ("same", "refused", "divergence-expected", "mismatch",
-            "refusal-unexpected", "stale", "stopped")
+            "refusal-unexpected", "stale", "stopped", "broken")
 # "stopped": a built program hit a run bound (time, memory, output). Its
 # streams are incomplete, so nothing can be compared: the run fails.
-FAILING = frozenset({"mismatch", "refusal-unexpected", "stale", "stopped"})
+# "broken": a build that did not finish with a diagnostic (a build bound, a
+# compiler crash, no module, a failed link, a runner error). That is not a
+# refusal, even for a program the frontend manifest expects to be rejected.
+FAILING = frozenset({"mismatch", "refusal-unexpected", "stale", "stopped", "broken"})
 # Bounds for running one built program. The generated programs finish in
 # milliseconds; the limits only stop a miscompiled loop or a print flood.
 RUN_TIMEOUT_SECONDS = 30
@@ -388,10 +391,11 @@ class SideResult:
     stdout: str = ""
     stderr: str = ""
     stopped: str = ""     # why a bounded run was stopped ("" when it finished)
+    broken: str = ""      # why a build did not finish with a diagnostic
 
     @property
     def built(self) -> bool:
-        return not self.refused
+        return not self.refused and not self.broken
 
 
 @dataclasses.dataclass
@@ -411,6 +415,9 @@ def differing_streams(v3: SideResult, v4: SideResult) -> tuple[str, ...]:
 
 def judge(program: Program, v3: SideResult, v4: SideResult) -> tuple[str, str, tuple[str, ...]]:
     """(status, note, differing streams) for one program's two results."""
+    broken = [f"{side} {result.broken}" for side, result in (("v3", v3), ("v4", v4)) if result.broken]
+    if broken:
+        return "broken", "build did not finish: " + "; ".join(broken), ()
     problems = []
     refused_notes = []
     for side, result in (("v3", v3), ("v4", v4)):
@@ -469,6 +476,17 @@ def v3_refusal_reason(output: str) -> str:
     return "build failed without an error line"
 
 
+# V3Builder.build's reasons when the CLI gave no diagnostic.
+V3_BROKEN_PREFIXES = ("build stopped: ", "build failed without an error line")
+# run_parity.Runner.build's failure kinds that are not V4 diagnostics.
+V4_BROKEN_PREFIXES = ("compiler ", "no module emitted", "link failed")
+
+
+def build_broken(side: str, reason: str) -> bool:
+    """Is a failed build a harness or toolchain failure rather than a refusal?"""
+    return reason.startswith(V3_BROKEN_PREFIXES if side == "v3" else V4_BROKEN_PREFIXES)
+
+
 def run_program(exe: Path, cwd: Path) -> SideResult:
     try:
         ran = run_bounded([str(exe)], cwd=cwd, env=_program_env(),
@@ -501,7 +519,9 @@ class V3Builder:
         # it the campaign's Clang, so V3.5 and V4 use the same toolchain.
         self.env["FREAK_CLANG"] = shutil.which(clang) or clang
         # Runtime objects are cached per user (runtime_cache.fk); keep the
-        # campaign's cache private and shared by its own builds.
+        # campaign's cache private and shared by its own builds. The CLI does
+        # not create the cache's parent, so make it here.
+        cache.mkdir(parents=True, exist_ok=True)
         self.env["XDG_CACHE_HOME"] = str(cache)
 
     def build(self, source: bytes, work: Path, stem: str) -> tuple[Path | None, str, str]:
@@ -566,6 +586,8 @@ class Campaign:
             source.write_bytes(program.source)
             exe, refused, detail = self.v4.build(source, work, "program")
         if exe is None:
+            if build_broken(side, refused):
+                return SideResult(broken=refused, detail=detail)
             return SideResult(refused=refused, detail=detail)
         try:
             return run_program(exe, work)
@@ -580,7 +602,7 @@ class Campaign:
             try:
                 results[side] = self.side(side, program)
             except Exception as error:  # report, keep going
-                results[side] = SideResult(refused=f"runner error: {error!r}")
+                results[side] = SideResult(broken=f"runner error: {error!r}")
         status, note, differing = judge(program, results["v3"], results["v4"])
         return Outcome(program, status, note, results["v3"], results["v4"], differing,
                        time.monotonic() - started)
@@ -595,12 +617,14 @@ def refusal_table(outcomes: list[Outcome]) -> dict[tuple[str, str], list[str]]:
     for o in outcomes:
         for side in SIDES:
             result = getattr(o, side)
-            if not result.built:
+            if result.refused:
                 table.setdefault((side, result.refused), []).append(o.program.ident)
     return table
 
 
 def show_side(name: str, result: SideResult) -> list[str]:
+    if result.broken:
+        return [f"    {name}: build did not finish: {result.broken}"]
     if not result.built:
         return [f"    {name}: refused: {result.refused}"]
     return [f"    {name}: exit {result.exit}",

@@ -169,8 +169,10 @@ class V3BuilderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             clang = Path(tmp) / "clang-custom"
             clang.write_text("", encoding="utf-8")
-            builder = rx.V3Builder(Path(tmp) / "freak", Path(tmp) / "cache", str(clang))
+            builder = rx.V3Builder(Path(tmp) / "freak", Path(tmp) / "work" / "cache", str(clang))
             self.assertEqual(builder.env["FREAK_CLANG"], str(clang))
+            # The CLI does not create its cache parent; the builder does.
+            self.assertTrue(Path(builder.env["XDG_CACHE_HOME"]).is_dir())
 
 
 class JudgeTests(unittest.TestCase):
@@ -205,6 +207,23 @@ class JudgeTests(unittest.TestCase):
         # A V4-only fixture: V3 refuses as its frontend expects, V4 stops.
         p = program(accepts={"v3": False, "v4": True})
         self.assertEqual(rx.judge(p, refused("error: expected '(', found '<'"), v4)[0], "stopped")
+
+    def test_build_failures_are_not_refusals(self):
+        # A frontend-rejected program whose build is stopped or crashes must
+        # not pass as the expected rejection.
+        p = program(accepts={"v3": False, "v4": False})
+        for v3, v4 in ((rx.SideResult(broken="build stopped: timed out after 120 s"), refused("parse: x")),
+                       (refused("error: x"), rx.SideResult(broken="compiler crash (signal 11)"))):
+            status, note, _ = rx.judge(p, v3, v4)
+            self.assertEqual(status, "broken")
+            self.assertIn("did not finish", note)
+        self.assertIn("broken", rx.FAILING)
+        self.assertTrue(rx.build_broken("v3", "build stopped: timed out"))
+        self.assertTrue(rx.build_broken("v3", "build failed without an error line"))
+        self.assertTrue(rx.build_broken("v4", "compiler crash (signal 11)"))
+        self.assertTrue(rx.build_broken("v4", "link failed"))
+        self.assertFalse(rx.build_broken("v3", "error: expected '{', found end of file"))
+        self.assertFalse(rx.build_broken("v4", "parse: incomplete syntax node"))
 
     def test_refusal_the_frontend_expects(self):
         p = program(accepts={"v3": False, "v4": True})
