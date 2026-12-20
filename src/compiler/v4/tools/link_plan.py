@@ -13,8 +13,12 @@ itself, so a host needs no Clang to link:
   LLVM release in place of GCC's crtbeginS.o/crtendS.o and libgcc. Decided
   2026-12-19: system glibc first; a bundled musl for --static links later.
 
-macOS (ld64.lld with the SDK), Windows (COFF) and wasm32 follow; wasm
-already passes its arguments to wasm-ld itself (wasm_target.py).
+* macOS (arm64): ld64.lld against the macOS SDK's libSystem (found through
+  $SDKROOT or `xcrun --show-sdk-path`, the Command Line Tools' SDK locator,
+  not Clang), with compiler-rt's libclang_rt.osx.a from the pinned release.
+
+Windows (COFF) follows; wasm32 already passes its arguments to wasm-ld
+itself (wasm_target.py).
 
 Run it to print the plan for the host:
 
@@ -24,8 +28,12 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import json
+import os
 from pathlib import Path
 import platform
+import re
+import subprocess
 import sys
 
 
@@ -155,11 +163,136 @@ def elf_link_arguments(root: Path, objects: list[Path], output: Path, *,
 # LLD's driver name for each flavour of freak's own plan, passed as the link
 # driver's first argument (freak_lb_link_driver ld.lld ...).
 LLD_FLAVOR = "ld.lld"
+MACHO_LLD_FLAVOR = "ld64.lld"
+
+
+# ---- macOS ------------------------------------------------------------------
+
+# platform.machine() -> ld64's -arch name. freak ships macOS on arm64 only
+# (build_v4.host_target); add x86_64 here with the release.
+MACHO_ARCHES = {"arm64": "arm64", "aarch64": "arm64"}
+
+# compiler-rt's builtins for every Apple platform version live in one
+# archive under lib/clang/<major>/lib/darwin/ (Clang's driver links it last).
+DARWIN_BUILTINS = "libclang_rt.osx.a"
+
+# The SDK to link against, as Apple's tools take it; else xcrun finds it.
+SDK_ENV = "SDKROOT"
+# The oldest macOS the program runs on, as Clang's driver reads it; else the
+# SDK's own version (Clang's choice when nothing names one, so objects Clang
+# compiled for the runtime carry the same minimum and LLD has nothing to warn).
+DEPLOYMENT_ENV = "MACOSX_DEPLOYMENT_TARGET"
+# How long `xcrun --show-sdk-path` may take (it caches after the first run;
+# a cold run on a CI image can take a few seconds).
+XCRUN_TIMEOUT_SECONDS = 60
+
+_VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,2}")
+
+
+def macho_arch(machine: str | None = None) -> str:
+    name = (machine or platform.machine()).lower()
+    try:
+        return MACHO_ARCHES[name]
+    except KeyError:
+        raise LinkPlanError(f"freak's own macOS link plan covers arm64, not {name}") from None
+
+
+def macos_sdk(environ: dict[str, str] | None = None) -> Path:
+    """The macOS SDK: $SDKROOT, else what `xcrun --sdk macosx --show-sdk-path`
+    prints. It holds usr/lib/libSystem.tbd, which every program links."""
+    env = os.environ if environ is None else environ
+    value = env.get(SDK_ENV, "")
+    if not value:
+        try:
+            found = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture_output=True,
+                                   text=True, check=False, timeout=XCRUN_TIMEOUT_SECONDS)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise LinkPlanError(f"no macOS SDK: set {SDK_ENV} or install the Command Line Tools "
+                                f"(xcode-select --install); xcrun failed: {exc}") from None
+        value = found.stdout.strip()
+        if found.returncode != 0 or not value:
+            raise LinkPlanError(f"no macOS SDK: set {SDK_ENV} or install the Command Line Tools "
+                                f"(xcode-select --install); xcrun said: {found.stderr.strip()}")
+    sdk = Path(value)
+    if not (sdk / "usr/lib/libSystem.tbd").is_file():
+        raise LinkPlanError(f"{sdk} is not a macOS SDK (no usr/lib/libSystem.tbd)")
+    return sdk
+
+
+def sdk_version(sdk: Path) -> str:
+    """The SDK's version from its SDKSettings.json ("Version": "15.2"), the
+    file Clang's driver reads for the same number."""
+    settings = sdk / "SDKSettings.json"
+    try:
+        version = str(json.loads(settings.read_text(encoding="utf-8"))["Version"])
+    except (OSError, ValueError, KeyError) as exc:
+        raise LinkPlanError(f"cannot read the SDK version from {settings}: {exc}") from None
+    if not _VERSION.fullmatch(version):
+        raise LinkPlanError(f"{settings} names version {version!r}, not N[.N[.N]]")
+    return version
+
+
+def deployment_target(sdk_version_text: str, environ: dict[str, str] | None = None) -> str:
+    env = os.environ if environ is None else environ
+    value = env.get(DEPLOYMENT_ENV, "") or sdk_version_text
+    if not _VERSION.fullmatch(value):
+        raise LinkPlanError(f"{DEPLOYMENT_ENV}={value!r} is not a macOS version (N[.N[.N]])")
+    return value
+
+
+def darwin_compiler_rt(root: Path) -> Path:
+    found = sorted((root / "lib/clang").glob(f"*/lib/darwin/{DARWIN_BUILTINS}"))
+    if not found:
+        raise LinkPlanError(f"{DARWIN_BUILTINS} not found under {root / 'lib/clang'}: the LLVM tree predates "
+                            "trim-5 or is not the pinned release; fetch it again")
+    return found[-1]
+
+
+def macho_link_arguments(root: Path, objects: list[Path], output: Path, *,
+                         machine: str | None = None, sdk: Path | None = None,
+                         environ: dict[str, str] | None = None) -> list[str]:
+    """ld64.lld's arguments (without the program name) to link `objects`
+    into a macOS executable `output`.
+
+    Same shape as Clang's own line (`clang -###` on macOS): arch, platform
+    version, SDK root, the program, libSystem, then compiler-rt's builtins.
+    No start files: dyld calls main directly (LC_MAIN)."""
+    arch = macho_arch(machine)
+    sdk = sdk if sdk is not None else macos_sdk(environ)
+    version = sdk_version(sdk)
+    return [
+        "-demangle", "-dynamic", "-arch", arch,
+        "-platform_version", "macos", deployment_target(version, environ), version,
+        "-syslibroot", str(sdk),
+        "-o", str(output),
+        *(str(path) for path in objects),
+        "-lSystem", str(darwin_compiler_rt(root)),
+    ]
+
+
+# ---- the host ----------------------------------------------------------------
+
+def elf_host() -> bool:
+    """Linux glibc on an architecture ELF_TARGETS covers."""
+    return sys.platform.startswith("linux") and platform.machine().lower() in ELF_TARGETS
+
+
+def macho_host() -> bool:
+    return sys.platform == "darwin" and platform.machine().lower() in MACHO_ARCHES
 
 
 def supported_host() -> bool:
-    """Whether freak's own plan covers this host (Linux glibc for now)."""
-    return sys.platform.startswith("linux") and platform.machine().lower() in ELF_TARGETS
+    """Whether freak's own plan covers this host: Linux glibc or macOS arm64."""
+    return elf_host() or macho_host()
+
+
+def host_link_command(root: Path, objects: list[Path], output: Path) -> list[str]:
+    """[LLD flavour, *arguments] for the host: the line a link driver runs."""
+    if elf_host():
+        return [LLD_FLAVOR, *elf_link_arguments(root, objects, output)]
+    if macho_host():
+        return [MACHO_LLD_FLAVOR, *macho_link_arguments(root, objects, output)]
+    raise LinkPlanError(f"no own link plan for {sys.platform} {platform.machine()} yet")
 
 
 def main() -> int:
@@ -175,7 +308,7 @@ def main() -> int:
         return 2
     try:
         root = build_llvm_bridge.resolve_root(args.llvm_root)
-        print(" ".join([LLD_FLAVOR, *elf_link_arguments(root, args.objects, args.output)]))
+        print(" ".join(host_link_command(root, args.objects, args.output)))
     except (LinkPlanError, RuntimeError) as exc:
         print(f"link_plan: {exc}", file=sys.stderr)
         return 1
