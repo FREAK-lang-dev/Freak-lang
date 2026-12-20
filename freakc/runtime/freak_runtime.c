@@ -1038,6 +1038,10 @@ static inline void freak_word_buf_free(void* ptr) {
     free(ptr);
 }
 
+char* freak_word_buf_alloc_bytes(size_t size) {
+    return freak_word_buf_alloc(size);
+}
+
 /**
  * Concatenates two words into a newly allocated owned word.
  *
@@ -1073,7 +1077,7 @@ static char* freak_word_repeat_bytes(
         exit(1);
     }
     size_t total = pattern_length * (size_t)repeat_count;
-    char* buffer = (char*)malloc(total + 1);
+    char* buffer = freak_word_buf_alloc(total + 1);
     if (!buffer) {
         fprintf(stderr, "FREAK: out of memory repeating word\n");
         exit(1);
@@ -1289,10 +1293,13 @@ freak_word freak_word_from_int(int64_t n) {
 }
 
 freak_word freak_word_from_double(double n) {
-    char* buf = (char*)malloc(64);
-    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    int len = snprintf(buf, 64, "%g", n);
+    char tmp[64];
+    int len = snprintf(tmp, sizeof(tmp), "%g", n);
     if (len < 0) len = 0;
+    if ((size_t)len >= sizeof(tmp)) len = (int)(sizeof(tmp) - 1);
+    char* buf = freak_word_buf_alloc((size_t)len + 1);
+    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    memcpy(buf, tmp, (size_t)len + 1);
     return freak_word_own(buf, (size_t)len);
 }
 
@@ -1301,7 +1308,7 @@ freak_word freak_word_from_bool(bool b) {
 }
 
 freak_word freak_char_to_word(int64_t code) {
-    char* buf = (char*)malloc(5);
+    char* buf = freak_word_buf_alloc(5);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     size_t len = 0;
     /* Not a Unicode scalar value: U+FFFD, the replacement character. */
@@ -1338,8 +1345,9 @@ freak_word freak_interpolate(const char* fmt, ...) {
     va_start(args, fmt);
     va_copy(args_copy, args);
 
-    /* First pass: determine required size. */
-    int needed = vsnprintf(NULL, 0, fmt, args);
+    /* Single pass for common outputs (<128 bytes); fall back only if truncated. */
+    char tmp[128];
+    int needed = vsnprintf(tmp, sizeof(tmp), fmt, args);
     va_end(args);
 
     if (needed < 0) {
@@ -1347,10 +1355,18 @@ freak_word freak_interpolate(const char* fmt, ...) {
         return freak_word_lit("");
     }
 
-    char* buf = (char*)malloc((size_t)needed + 1);
-    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    char* buf = freak_word_buf_alloc((size_t)needed + 1);
+    if (!buf) {
+        va_end(args_copy);
+        fprintf(stderr, "FREAK: out of memory\n");
+        exit(1);
+    }
 
-    vsnprintf(buf, (size_t)needed + 1, fmt, args_copy);
+    if ((size_t)needed < sizeof(tmp)) {
+        memcpy(buf, tmp, (size_t)needed + 1);
+    } else {
+        vsnprintf(buf, (size_t)needed + 1, fmt, args_copy);
+    }
     va_end(args_copy);
 
     return freak_word_own(buf, (size_t)needed);
@@ -2481,7 +2497,7 @@ freak_word freak_word_index_checked(freak_word w, int64_t index) {
         }
         exit(1);
     }
-    char *byte = (char *)malloc(2);
+    char *byte = freak_word_buf_alloc(2);
     if (!byte) freak_panic(freak_word_lit("out of memory indexing word"));
     byte[0] = w.data[index];
     byte[1] = '\0';
@@ -2571,7 +2587,7 @@ freak_word freak_word_snapshot_escape(freak_word w) {
         }
     }
 
-    char* buf = (char*)malloc(escaped_len + 1);
+    char* buf = freak_word_buf_alloc(escaped_len + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     size_t out = 0;
     for (size_t i = 0; i < w.length; i++) {
@@ -2597,7 +2613,7 @@ freak_word freak_word_snapshot_escape(freak_word w) {
 freak_word freak_word_snapshot_unescape(freak_word w) {
     if (!w.data || w.length == 0) return freak_word_lit("");
 
-    char* buf = (char*)malloc(w.length + 1);
+    char* buf = freak_word_buf_alloc(w.length + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     size_t out = 0;
     size_t i = 0;
@@ -2869,19 +2885,27 @@ double freak_parse_num(freak_word w) {
 freak_word freak_num_to_fixed(double n, int64_t digits) {
     if (digits < 0) digits = 0;
     if (digits > 20) digits = 20;
-    int len = snprintf(NULL, 0, "%.*f", (int)digits, n);
+    char tmp[128];
+    int len = snprintf(tmp, sizeof(tmp), "%.*f", (int)digits, n);
     if (len < 0) len = 0;
-    char* buf = (char*)malloc((size_t)len + 1);
+    char* buf = freak_word_buf_alloc((size_t)len + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    snprintf(buf, (size_t)len + 1, "%.*f", (int)digits, n);
+    if ((size_t)len < sizeof(tmp)) {
+        memcpy(buf, tmp, (size_t)len + 1);
+    } else {
+        snprintf(buf, (size_t)len + 1, "%.*f", (int)digits, n);
+    }
     return freak_word_own(buf, (size_t)len);
 }
 
 freak_word freak_format_num(double n) {
-    char* buf = (char*)malloc(64);
-    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    int len = snprintf(buf, 64, "%.10g", n);
+    char tmp[64];
+    int len = snprintf(tmp, sizeof(tmp), "%.10g", n);
     if (len < 0) len = 0;
+    if ((size_t)len >= sizeof(tmp)) len = (int)(sizeof(tmp) - 1);
+    char* buf = freak_word_buf_alloc((size_t)len + 1);
+    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    memcpy(buf, tmp, (size_t)len + 1);
     return freak_word_own(buf, (size_t)len);
 }
 
@@ -3693,7 +3717,7 @@ int64_t freak_llvm_word_clone(int64_t source) {
     const char* text = (const char*)source;
     if (!text) return 0;
     size_t length = freak_llvm_word_size(source);
-    char* clone = (char*)malloc(length + 1);
+    char* clone = freak_word_buf_alloc(length + 1);
     if (!clone) {
         fprintf(stderr, "FREAK: out of memory cloning a word\n");
         exit(1);
@@ -3853,7 +3877,7 @@ int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, int64_t r
  * @return Owned word containing the decimal representation of `n`.
  */
 int64_t freak_llvm_word_from_int(int64_t n) {
-    char* buf = (char*)malloc(32);
+    char* buf = freak_word_buf_alloc(32);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     /* Same text as "%lld", without the printf machinery or a strlen. */
     char digits[24];
@@ -3891,7 +3915,7 @@ int64_t freak_llvm_word_concat(int64_t a, int64_t b) {
     size_t len = freak_word_concat_required(
         a_len, b_len, "LLVM word concatenation");
     freak_concat_audit_concat(a_len + b_len);
-    char* buf = (char*)malloc(len);
+    char* buf = freak_word_buf_alloc(len);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     memcpy(buf, sa, a_len);
     memcpy(buf + a_len, sb, b_len);
@@ -4777,7 +4801,7 @@ static freak_word freak_byte_buffer_word_from_bytes(
     }
     if (length == 0) return freak_word_lit("");
     if (length == SIZE_MAX) freak_byte_buffer_fail("ByteBuffer word size overflow");
-    char* copy = (char*)malloc(length + 1);
+    char* copy = freak_word_buf_alloc(length + 1);
     if (!copy) freak_byte_buffer_fail("out of memory copying ByteBuffer word");
     memcpy(copy, data, length);
     copy[length] = '\0';
@@ -7193,7 +7217,8 @@ static int64_t freak_v3_split_bytes(const char *text, size_t length, const char 
         if (!hit && !at_end) { i++; continue; }
         size_t end = hit ? i : length;
         size_t piece = end - start;
-        char *copy = freak_v3_alloc(piece + 1, 1);
+        char *copy = freak_word_buf_alloc(piece + 1);
+        if (!copy) freak_v3_fail("out of memory splitting word");
         if (piece) memcpy(copy, text + start, piece);
         copy[piece] = '\0';
         int64_t slot;

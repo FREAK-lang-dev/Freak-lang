@@ -840,7 +840,10 @@ def main() -> int:
     llvm_runtime_source = (runtime_root / "freak_llvm_runtime.c").read_text(
         encoding="utf-8"
     )
-    assert llvm_runtime_source.count("return freak_llvm_word_adopt((int64_t)buf);") >= 2
+    assert (
+        llvm_runtime_source.count("return freak_llvm_word_adopt((int64_t)buf);")
+        + llvm_runtime_source.count("return freak_llvm_word_adopt_sized((int64_t)buf, (size_t)len);")
+    ) >= 2
     assert re.search(r"void freak_llvm_ui_stroke_rect\([^\n]+int64_t thickness\)", llvm_runtime_source)
     assert re.search(r"void freak_llvm_ui_draw_line\([^\n]+int64_t thickness\)", llvm_runtime_source)
     assert "freak_ui_stroke_rect(h, x, y, w, hh, r, g, b, a, thickness);" in llvm_runtime_source

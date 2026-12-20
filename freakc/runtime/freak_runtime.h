@@ -170,6 +170,7 @@ void freak_word_replace_owned(freak_word* slot, freak_word replacement);
 void freak_word_release_owned(freak_word* slot);
 
 void freak_word_release_heap_data(const char* data);
+char* freak_word_buf_alloc_bytes(size_t size);
 
 /* freak_word_replace_owned and freak_word_release_owned stay out of line on
    purpose. Generated programs call them at almost every scope exit (about 950
