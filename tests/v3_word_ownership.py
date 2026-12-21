@@ -1017,6 +1017,7 @@ def main() -> int:
                         "when_collision",
                         "when_stack",
                         "top_level_global",
+                        "script_global",
                         "when_lifetime",
                         "predicate_ownership",
                     }:
