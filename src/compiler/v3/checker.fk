@@ -36,6 +36,8 @@ task bc_is_copy_type(type_ann: word) -> bool {
     if type_ann == "float"   { give back true }
     if type_ann == "float32" { give back true }
     if type_ann == "big"     { give back true }
+    -- An extern task value is a code address (bible 16.5).
+    if ffi_is_fn_type(type_ann) { give back true }
     give back false
 }
 
@@ -932,7 +934,7 @@ task tc_is_known_value_type(type_name: word) -> bool {
     if type_name == "CheckedReadResult" { give back false }
     pilot element = tc_list_element(type_name)
     if element != "" { give back tc_is_scalar(element) or is_shape_name(element) }
-    give back tc_is_scalar(type_name) or type_name == "ByteBuffer" or is_shape_name(type_name)
+    give back tc_is_scalar(type_name) or type_name == "ByteBuffer" or is_shape_name(type_name) or ffi_is_fn_type(type_name)
 }
 
 task tc_is_known_return_type(type_name: word) -> bool {
@@ -949,6 +951,7 @@ task tc_type_assignable(destination: word, source: word) -> bool {
     if destination == "word-array" { give back source == "int" or source == "List<word>" }
     if destination == source and destination != "" { give back true }
     if destination == "num" and source == "int" { give back true }
+    if source == FFI_EXTERN_TASK_ANY { give back ffi_is_fn_type(destination) }
     give back false
 }
 
@@ -2130,7 +2133,18 @@ task tc_expr_type_compute(expr_id: int) -> word {
     if kind == EXPR_FLOAT { give back "num" }
     if kind == EXPR_BOOL { give back "bool" }
     if kind == EXPR_STR or kind == EXPR_INTERP { give back "word" }
-    if kind == EXPR_IDENT { give back tc_lookup_type(val) }
+    if kind == EXPR_IDENT {
+        pilot binding_type = tc_lookup_type(val)
+        if binding_type == "" and not tc_has_binding(val) {
+            -- A bare @extern_callback task is its C entry's address.
+            pilot callback_type = tc_callback_value_type(val)
+            if callback_type != "" { give back callback_type }
+        }
+        give back binding_type
+    }
+    if kind == EXPR_CALL and tc_is_fn_value_call(val) {
+        give back ffi_abi_freak_type(ffi_fn_ret_abi(tc_lookup_type(val)))
+    }
     if kind == EXPR_CALL {
         if val == "List::filled" { give back "List<" + tc_expr_type(tc_arg_at(array_get(ast_expr_lefts, expr_id), 0)) + ">" }
         if val == "List::new" or val == "List::with_capacity" { give back "" }
@@ -2239,7 +2253,10 @@ task tc_diag_source_name(name: word) -> word {
 }
 
 task tc_diag_display(message: word) -> word {
-    if tc_diag_generated_names == 0 { give back message }
+    -- Extern task types travel as xfn__ABI__PARAMS__RET tokens; show them
+    -- as their source spelling.
+    pilot has_fn_tokens = message.contains("xfn__") or message.contains(FFI_EXTERN_TASK_ANY)
+    if tc_diag_generated_names == 0 and not has_fn_tokens { give back message }
     -- char_at uses byte positions and returns an empty word beyond storage.
     -- Count those positions directly so Unicode prose is preserved, while the
     -- historical compiler seed needs only its existing word operations.
@@ -2250,7 +2267,11 @@ task tc_diag_display(message: word) -> word {
         pilot start = i
         if is_alnum_ext(message.substring(i, 1)) {
             repeat until i >= length or not is_alnum_ext(message.substring(i, 1)) { i += 1 }
-            displayed = displayed + tc_diag_source_name(message.substring(start, i - start))
+            pilot token = message.substring(start, i - start)
+            if ffi_is_fn_type(token) { displayed = displayed + ffi_fn_display(token) }
+            else if token == FFI_EXTERN_TASK_ANY { displayed = displayed + "ffi::extern_task(...)" }
+            else if tc_diag_generated_names == 0 { displayed = displayed + token }
+            else { displayed = displayed + tc_diag_source_name(token) }
         } else { displayed = displayed + message.substring(i, 1) i += 1 }
     }
     give back displayed
@@ -2474,6 +2495,69 @@ task tc_validate_list_extremum(receiver_type: word, name: word, args: word, line
     }
 }
 
+-- ---------- C function pointers and @extern_callback (bible 16.5) ----------
+
+-- The extern task type of a bare reference to an @extern_callback task, or ""
+-- when `name` is not one (a binding of that name always wins).
+task tc_callback_value_type(name: word) -> word {
+    pilot entry = tc_callable_entry(name)
+    if entry < 0 { give back "" }
+    pilot extra = ffi_callback_extra(word_to_int(array_get(tc_callable_stmt_ids, entry)))
+    if extra == "" { give back "" }
+    give back ffi_callback_fn_type(extra)
+}
+
+-- `f(args)` where `f` is a binding holding an extern task value.
+task tc_is_fn_value_call(name: word) -> bool {
+    if not tc_has_binding(name) { give back false }
+    give back ffi_is_fn_type(tc_lookup_type(name))
+}
+
+-- A value placed in an extern task slot (argument, binding, assignment or
+-- give back). Gives back true when it reported a callback-specific error so
+-- the caller skips its generic type mismatch. V4 spells these "callback
+-- value must use extern ABI".
+task tc_fn_slot_mismatch(context: word, expected: word, value_id: int, line: int, source_file: word) -> bool {
+    if not ffi_is_fn_type(expected) or value_id < 0 { give back false }
+    pilot kind: word = array_get(ast_expr_kinds, value_id)
+    pilot val: word = array_get(ast_expr_vals, value_id)
+    pilot actual = tc_expr_type(value_id)
+    if kind == EXPR_IDENT and actual == "" and not tc_has_binding(val) and tc_callable_entry(val) >= 0 {
+        tc_diag("callback value must use extern ABI: " + context + " expects " + ffi_fn_display(expected) + "; '" + val + "' is a FREAK task. Mark it @extern_callback(\"" + ffi_fn_abi(expected) + "\") with std::ffi parameter and return types", tc_expr_diag_line(value_id, line), tc_expr_diag_file(value_id, source_file))
+        give back true
+    }
+    if ffi_is_fn_type(actual) and actual != expected {
+        tc_diag("callback value must use extern ABI: " + context + " expects " + ffi_fn_display(expected) + "; the value is " + ffi_fn_display(actual), tc_expr_diag_line(value_id, line), tc_expr_diag_file(value_id, source_file))
+        give back true
+    }
+    give back false
+}
+
+-- Validates `f(args)` through an extern task value: arity and each argument
+-- against the FREAK type its C parameter travels as.
+task tc_validate_fn_value_call(val: word, args: word, line: int, source_file: word) -> void {
+    pilot fn_type = tc_lookup_type(val)
+    pilot count = ffi_fn_param_count(fn_type)
+    pilot actual_count = tc_arg_count(args)
+    if actual_count != count {
+        tc_diag_code("E0005", "callback call arity mismatch: " + val + " expects " + word_from_int(count) + " arguments but got " + word_from_int(actual_count), line, source_file)
+    }
+    pilot common = actual_count
+    if count < common { common = count }
+    pilot i = 0
+    repeat common times {
+        pilot arg_id = tc_arg_at(args, i)
+        pilot arg_type = tc_expr_type(arg_id)
+        pilot expected = ffi_abi_freak_type(ffi_fn_param_abi(fn_type, i))
+        if arg_type == "" {
+            tc_diag_code("E0002", "call through '" + val + "' argument " + word_from_int(i + 1) + " has an unresolved type", tc_expr_diag_line(arg_id, line), tc_expr_diag_file(arg_id, source_file))
+        } else if not tc_type_assignable(expected, arg_type) {
+            tc_diag_code("E0002", "call argument type mismatch: " + val + " argument " + word_from_int(i + 1) + " expects " + expected + " but got " + arg_type, tc_expr_diag_line(arg_id, line), tc_expr_diag_file(arg_id, source_file))
+        }
+        i += 1
+    }
+}
+
 task tc_validate_param_args(label: word, args: word, params: word, offset: int, line: int, source_file: word, raw_i64_abi: bool) -> void {
     pilot actual_count = tc_arg_count(args)
     pilot expected_count = tc_arg_count(params) - offset
@@ -2494,9 +2578,10 @@ task tc_validate_param_args(label: word, args: word, params: word, offset: int, 
         -- equality; ordinary user/extern/impl calls remain exact.
         pilot compatible = tc_type_assignable(expected_type, actual_type)
         if raw_i64_abi { compatible = tc_type_assignable("any", actual_type) }
-        if actual_type == "" {
+        pilot slot_reported = tc_fn_slot_mismatch(label + " argument " + word_from_int(i + 1), expected_type, actual_id, line, source_file)
+        if not slot_reported and actual_type == "" {
             tc_diag_code("E0002", label + " argument " + word_from_int(i + 1) + " has an unresolved type", tc_expr_diag_line(actual_id, line), tc_expr_diag_file(actual_id, source_file))
-        } else if expected_type != "" and not compatible {
+        } else if not slot_reported and expected_type != "" and not compatible {
             tc_diag_code("E0002", label + " argument " + word_from_int(i + 1) + " expects " + expected_type + ", got " + actual_type, tc_expr_diag_line(actual_id, line), tc_expr_diag_file(actual_id, source_file))
         }
         i += 1
@@ -2662,7 +2747,18 @@ task tc_validate_expr(expr_id: int, line: int) -> void {
         give back
     }
     if kind == EXPR_IDENT {
-        if not tc_has_binding(val) { tc_diag_code("E0001", "unknown binding '" + val + "'", line, source_file) }
+        if not tc_has_binding(val) {
+            if tc_callback_value_type(val) != "" {
+                -- A bare @extern_callback task: its C entry's address.
+                if sl_states != 0 { sl_note_callable(tc_callable_entry(val)) }
+                give back
+            }
+            if tc_callable_entry(val) >= 0 and array_get(ast_stmt_kinds, word_to_int(array_get(tc_callable_stmt_ids, tc_callable_entry(val)))) == STMT_TASK {
+                tc_diag_code("E0001", "unknown binding '" + val + "': task '" + val + "' is not a value; only an @extern_callback(\"C\") or @extern_callback(\"system\") task can be named without a call, and it gives back its C entry address", line, source_file)
+                give back
+            }
+            tc_diag_code("E0001", "unknown binding '" + val + "'", line, source_file)
+        }
         give back
     }
     if kind == EXPR_FIELD {
@@ -2700,6 +2796,28 @@ task tc_validate_expr(expr_id: int, line: int) -> void {
             }
         } else {
             tc_diag_unknown_method_receiver(val, line, source_file)
+        }
+        give back
+    }
+    if kind == EXPR_CALL and tc_is_fn_value_call(val) {
+        -- `f(args)` through a binding that holds an extern task value.
+        tc_validate_args(left, line)
+        tc_validate_fn_value_call(val, left, line, source_file)
+        give back
+    }
+    if kind == EXPR_CALL and val == "ffi::address" {
+        tc_validate_args(left, line)
+        if sl_states != 0 { sl_opaque = true }
+        if tc_arg_count(left) != 1 {
+            tc_diag_code("E0005", "call to 'ffi::address' expects 1 argument(s), got " + word_from_int(tc_arg_count(left)), line, source_file)
+            give back
+        }
+        pilot address_arg = tc_arg_at(left, 0)
+        pilot address_type = tc_expr_type(address_arg)
+        if not ffi_is_fn_type(address_type) {
+            pilot shown = address_type
+            if shown == "" { shown = "a value of unknown type" }
+            tc_diag_code("E0002", "ffi::address takes an extern task value (an @extern_callback task or an extern task binding), got " + shown, tc_expr_diag_line(address_arg, line), tc_expr_diag_file(address_arg, source_file))
         }
         give back
     }
@@ -3830,6 +3948,12 @@ task tc_validate_stmt(stmt_id: int) -> void {
                 tc_diag("checked read result requires an inferred local initialized by fs::read_checked; aliases, annotations and global storage are unsupported", line, source_file)
             }
         }
+        pilot fn_slot_reported = tc_fn_slot_mismatch("binding '" + binding_name + "'", binding_type, expr_id, line, source_file)
+        if binding_type == "" and value_type == FFI_EXTERN_TASK_ANY {
+            tc_diag_code("E0002", "ffi::extern_task needs a declared extern task type: annotate binding '" + binding_name + "', e.g. pilot " + binding_name + ": extern [C] task(c_int) -> c_int = ffi::extern_task(address)", tc_expr_diag_line(expr_id, line), tc_expr_diag_file(expr_id, source_file))
+            binding_type = "int"
+        }
+        if fn_slot_reported { value_type = binding_type }
         if binding_type == "" { binding_type = value_type }
         else if not tc_is_known_value_type(binding_type) {
             tc_diag("binding '" + binding_name + "' has unknown or non-value type '" + binding_type + "'", line, source_file)
@@ -3895,7 +4019,9 @@ task tc_validate_stmt(stmt_id: int) -> void {
                 tc_diag_code("E0002", "cannot assign " + rhs_val + "() to " + left_type + " without a known element type", tc_expr_diag_line(right_id, line), tc_expr_diag_file(right_id, source_file))
             }
         }
-        if left_type != "" and right_type != "" {
+        pilot assign_slot_reported = false
+        if op == "=" { assign_slot_reported = tc_fn_slot_mismatch("assignment", left_type, right_id, line, source_file) }
+        if left_type != "" and right_type != "" and not assign_slot_reported {
             if op == "=" {
                 if not tc_type_assignable(left_type, right_type) {
                     tc_diag_code("E0002", "cannot assign " + right_type + " to " + left_type, tc_expr_diag_line(right_id, line), tc_expr_diag_file(right_id, source_file))
@@ -3933,6 +4059,9 @@ task tc_validate_stmt(stmt_id: int) -> void {
             tc_diag("task '" + tc_current_task_name + "' must give back " + tc_current_return_type, line, source_file)
         } else {
             pilot actual_return = tc_expr_type(return_id)
+            if tc_fn_slot_mismatch("task '" + tc_current_task_name + "' give back", tc_current_return_type, return_id, line, source_file) {
+                actual_return = tc_current_return_type
+            }
             if actual_return == "" {
                 tc_diag("task '" + tc_current_task_name + "' gives back a value with no known type; construct it with elements or annotate the binding", tc_expr_diag_line(return_id, line), tc_expr_diag_file(return_id, source_file))
             } else if not tc_type_assignable(tc_current_return_type, actual_return) {
