@@ -8,9 +8,16 @@ commands do not use this route.
     freak runtime compile -o tag.o tag.fk
     freak runtime compile -O2 -o libtag.a tag.fk forward.fk
 
-The command uses the system Python 3.10+ at /usr/bin/python3. The default C
-backend uses the system GCC at /usr/bin/gcc and its assembler. To use the
-separate textual LLVM fallback, explicitly choose a trusted Clang executable:
+The command runs natively in-process inside `freak` on Linux x86-64 with no
+system Python subprocess at compile time (`freakc/runtime/freak_r2f_native.inc`).
+Each module is lexed, parsed, type-checked, borrow-checked, and lowered in a
+single pass, then validated against the typed ABI-1 plan before any backend
+optimization or external driver launch. The reference Python coordinator
+(`freakc/runtime/runtime2freak/runtime_library.py` and `admit.py`) remains
+shipped and tested for byte-for-byte parity. The default C backend uses the
+system GCC at /usr/bin/gcc and its assembler in parallel across available cores.
+To use the separate textual LLVM fallback, explicitly choose a trusted Clang
+executable:
 
     freak runtime compile --backend llvm-text --llvm-driver /usr/bin/clang \
         -O3 -o libtag.a tag.fk forward.fk
@@ -26,10 +33,13 @@ supports two in-process routes, without a Clang driver at runtime:
     freak runtime compile --backend irbuilder -o libtag.a tag.fk forward.fk
 
 The first assembles the compiler's generated LLVM IR inside the embedded
-LLVM library. The second lowers checked FREAK directly through LLVM's
-IRBuilder. Both use the same ABI preflight and native ELF validation as the
-other backends. A compiler built without this capability rejects either
-selection, without trying an external driver or another backend.
+LLVM library across a worker pool sized to `min(modules, nproc)` with
+per-thread target machines and zero child processes. The second lowers checked
+FREAK directly through LLVM's IRBuilder into detached per-module contexts and
+emits objects across the same parallel worker pool. Both use the same ABI
+preflight and native ELF validation as the other backends. A compiler built
+without this capability rejects either selection, without trying an external
+driver or another backend.
 
 To opt in when building the compiler, use the normal V3 CLI C build step,
 then fetch the pinned SDK and link with the additional flag:
