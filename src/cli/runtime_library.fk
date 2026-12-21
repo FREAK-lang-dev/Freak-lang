@@ -1,12 +1,32 @@
 -- Public standalone ABI-1 driver. Neither payload lookup nor tool execution
 -- consults the current project's build configuration.
+extern task freak_r2f_set_say_stderr(enabled: int) -> void
+extern task freak_r2f_session_begin() -> int
+extern task freak_r2f_session_abort() -> void
+extern task freak_r2f_module_count() -> int
+extern task freak_r2f_backend() -> word
+extern task freak_r2f_module_filename(index: int) -> word
+extern task freak_r2f_module_source(index: int) -> word
+extern task freak_r2f_set_module_facts(index: int, facts: word) -> int
+extern task freak_r2f_set_module_code(index: int, code: word) -> int
+extern task freak_r2f_execute_and_publish() -> int
+
+task cli_runtime_library_abort() -> int {
+    r2f_release_module_state()
+    input_file = ""
+    runtime_library_mode = false
+    freak_r2f_set_say_stderr(0)
+    freak_r2f_session_abort()
+    give back 2
+}
+
 task cli_runtime_library() -> int {
     pilot count = process::args_count()
     pilot verb = process::arg(2)
     if count == 2 or verb == "help" or verb == "--help" or verb == "-h" {
         say "Usage: freak runtime compile -o OUTPUT.o|OUTPUT.a [options] INPUT.fk ..."
         say "Checked standalone Linux x86-64 objects and static libraries (ABI-1)."
-        say "Requires system Python 3; run 'freak runtime compile --help' for backend options."
+        say "Runs natively in-process; run 'freak runtime compile --help' for backend options."
         give back 0
     }
     if verb != "compile" {
@@ -43,32 +63,66 @@ task cli_runtime_library() -> int {
         say "freak runtime compile: standalone support files are missing from " + runtime_dir
         give back 2
     }
-    pilot python = "/usr/bin/python3"
-    if not fs::exists(python) {
-        say "freak runtime compile: system Python 3.10+ is required at /usr/bin/python3."
-        give back 2
+
+    pilot session = freak_r2f_session_begin()
+    if session != 1 { give back session }
+
+    pilot mod_count = freak_r2f_module_count()
+    pilot backend = freak_r2f_backend()
+    pilot embedded_ok = freak_ib2_r2f_available() == 1
+    if (backend == "irbuilder" or backend == "llvm") and embedded_ok {
+        freak_ib2_r2f_batch_reset()
     }
-    pilot executable = cli_executable_path()
-    if executable == "" {
-        say "freak runtime compile: could not resolve the running compiler."
-        give back 2
+
+    freak_r2f_set_say_stderr(1)
+    pilot i = 0
+    repeat until i >= mod_count {
+        r2f_reset_module_state()
+        input_file = freak_r2f_module_filename(i)
+        pilot source = freak_r2f_module_source(i)
+        runtime_library_mode = true
+        strict_borrow = true
+        cross_target = "x86_64-unknown-linux-gnu"
+        diagnostic_source = source
+        source_map_register(input_file, source)
+        tokenize(source)
+        parse_program()
+        if error_count > 0 { give back cli_runtime_library_abort() }
+        check_program()
+        if error_count > 0 { give back cli_runtime_library_abort() }
+        if freak_r2f_set_module_facts(i, r2f_abi_facts()) != 1 {
+            give back cli_runtime_library_abort()
+        }
+        if backend == "irbuilder" and embedded_ok {
+            if freak_ib2_r2f_open() != 1 {
+                say "freak runtime compile: " + freak_ib2_error()
+                give back cli_runtime_library_abort()
+            }
+            r2f_lower_llvm_module(0, true)
+            if freak_ib2_r2f_batch_detach(i) != 1 {
+                say "freak runtime compile: " + freak_ib2_error()
+                give back cli_runtime_library_abort()
+            }
+        } else if backend == "llvm" and embedded_ok {
+            if freak_ib2_r2f_batch_set_text(i, r2f_llvm_module_text()) != 1 {
+                say "freak runtime compile: " + freak_ib2_error()
+                give back cli_runtime_library_abort()
+            }
+        } else if backend == "llvm-text" {
+            if freak_r2f_set_module_code(i, r2f_llvm_module_text()) != 1 {
+                give back cli_runtime_library_abort()
+            }
+        } else if backend == "c" {
+            if freak_r2f_set_module_code(i, r2f_c_module_text()) != 1 {
+                give back cli_runtime_library_abort()
+            }
+        }
+        i += 1
     }
-    pilot command = process::command_new(python)
-    process::command_arg(command, "-I")
-    process::command_arg(command, "-S")
-    process::command_arg(command, "-B")
-    process::command_arg(command, script)
-    process::command_arg(command, executable)
-    pilot index = 3
-    repeat until index >= count {
-        process::command_arg(command, process::arg(index))
-        index += 1
-    }
-    pilot status = process::command_run_inherit(command, 0)
-    pilot code = 2
-    if status == 2 { code = process::command_exit_code(command) }
-    else if status == 4 { code = 128 + process::command_signal(command) }
-    else { say "freak runtime compile: could not launch system Python: " + process::command_error(command) }
-    process::command_release(command)
-    give back code
+
+    r2f_release_module_state()
+    input_file = ""
+    runtime_library_mode = false
+    freak_r2f_set_say_stderr(0)
+    give back freak_r2f_execute_and_publish()
 }
