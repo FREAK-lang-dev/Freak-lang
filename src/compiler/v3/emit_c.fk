@@ -3049,8 +3049,7 @@ task r2f_c_expr(eid: int, params: word) -> word {
     give back "(" + left + " " + value + " " + right + ")"
 }
 
-task r2f_c_emit_block(body: word, params: word, scope_depth: int, indent: word) -> word {
-    pilot out = ""
+task r2f_c_emit_block(wb: int, body: word, params: word, scope_depth: int, indent: word) -> void {
     pilot i = 0
     repeat tc_arg_count(body) times {
         pilot sid = tc_arg_at(body, i)
@@ -3060,7 +3059,7 @@ task r2f_c_emit_block(body: word, params: word, scope_depth: int, indent: word) 
             pilot init_eid = word_to_int(array_get(ast_stmt_exprs, sid))
             pilot slot = r2f_slot_for_stmt(sid)
             pilot init_val = r2f_c_expr(init_eid, params)
-            out = out + indent + "__freak_r2f_l" + word_from_int(slot) + " = " + init_val + ";\n"
+            word_builder::append(wb, indent + "__freak_r2f_l" + word_from_int(slot) + " = " + init_val + ";\n")
             r2f_scope_push(lname, "int", "1", slot, scope_depth)
         } else if kind == STMT_ASSIGN {
             pilot op: word = array_get(ast_stmt_names, sid)
@@ -3070,92 +3069,92 @@ task r2f_c_emit_block(body: word, params: word, scope_depth: int, indent: word) 
             pilot lvar = "__freak_r2f_l" + array_get(r2f_local_slots, lidx)
             pilot rval = r2f_c_expr(rhs_eid, params)
             if op == "=" {
-                out = out + indent + lvar + " = " + rval + ";\n"
+                word_builder::append(wb, indent + lvar + " = " + rval + ";\n")
             } else if op == "+=" {
-                out = out + indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") + (uint64_t)(" + rval + ")));\n"
+                word_builder::append(wb, indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") + (uint64_t)(" + rval + ")));\n")
             } else if op == "-=" {
-                out = out + indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") - (uint64_t)(" + rval + ")));\n"
+                word_builder::append(wb, indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") - (uint64_t)(" + rval + ")));\n")
             } else if op == "*=" {
-                out = out + indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") * (uint64_t)(" + rval + ")));\n"
+                word_builder::append(wb, indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") * (uint64_t)(" + rval + ")));\n")
             } else if op == "/=" {
-                out = out + indent + lvar + " = __freak_r2f_sdiv(" + lvar + ", " + rval + ");\n"
+                word_builder::append(wb, indent + lvar + " = __freak_r2f_sdiv(" + lvar + ", " + rval + ");\n")
             } else if op == "%=" {
-                out = out + indent + lvar + " = __freak_r2f_srem(" + lvar + ", " + rval + ");\n"
+                word_builder::append(wb, indent + lvar + " = __freak_r2f_srem(" + lvar + ", " + rval + ");\n")
             }
         } else if kind == STMT_BLOCK {
-            out = out + indent + "\{\n"
-            out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
-            out = out + indent + "\}\n"
+            word_builder::append(wb, indent + "\{\n")
+            r2f_c_emit_block(wb, array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+            word_builder::append(wb, indent + "\}\n")
         } else if kind == STMT_IF {
             pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
-            out = out + indent + "if (" + r2f_c_expr(cond_eid, params) + ") \{\n"
-            out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
-            out = out + indent + "\}"
+            word_builder::append(wb, indent + "if (" + r2f_c_expr(cond_eid, params) + ") \{\n")
+            r2f_c_emit_block(wb, array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+            word_builder::append(wb, indent + "\}")
             pilot else_body: word = array_get(ast_stmt_else_bodies, sid)
             if else_body != "" {
-                out = out + " else \{\n"
-                out = out + r2f_c_emit_block(else_body, params, scope_depth + 1, indent + "    ")
-                out = out + indent + "\}"
+                word_builder::append(wb, " else \{\n")
+                r2f_c_emit_block(wb, else_body, params, scope_depth + 1, indent + "    ")
+                word_builder::append(wb, indent + "\}")
             }
-            out = out + "\n"
+            word_builder::append(wb, "\n")
         } else if kind == STMT_REPEAT {
             pilot mode: word = array_get(ast_stmt_names, sid)
             pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
             if mode == "while" {
-                out = out + indent + "while (" + r2f_c_expr(cond_eid, params) + ") \{\n"
-                out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
-                out = out + indent + "\}\n"
+                word_builder::append(wb, indent + "while (" + r2f_c_expr(cond_eid, params) + ") \{\n")
+                r2f_c_emit_block(wb, array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+                word_builder::append(wb, indent + "\}\n")
             } else if mode == "until" {
-                out = out + indent + "while (!(" + r2f_c_expr(cond_eid, params) + ")) \{\n"
-                out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
-                out = out + indent + "\}\n"
+                word_builder::append(wb, indent + "while (!(" + r2f_c_expr(cond_eid, params) + ")) \{\n")
+                r2f_c_emit_block(wb, array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+                word_builder::append(wb, indent + "\}\n")
             } else if mode == "times" {
                 pilot cnt_var = "__freak_r2f_l" + word_from_int(r2f_slot_for_key("c:" + word_from_int(sid)))
                 pilot lim_var = "__freak_r2f_l" + word_from_int(r2f_slot_for_key("n:" + word_from_int(sid)))
                 pilot lim_expr = r2f_c_expr(cond_eid, params)
-                out = out + indent + "for (" + cnt_var + " = 0, " + lim_var + " = (" + lim_expr + "); " + cnt_var + " < " + lim_var + "; " + cnt_var + " = (int64_t)((uint64_t)" + cnt_var + " + 1)) \{\n"
+                word_builder::append(wb, indent + "for (" + cnt_var + " = 0, " + lim_var + " = (" + lim_expr + "); " + cnt_var + " < " + lim_var + "; " + cnt_var + " = (int64_t)((uint64_t)" + cnt_var + " + 1)) \{\n")
                 pilot binder: word = array_get(ast_stmt_extras, sid)
                 if binder != "" {
                     pilot b_slot = r2f_slot_for_key("b:" + word_from_int(sid))
-                    out = out + indent + "    __freak_r2f_l" + word_from_int(b_slot) + " = " + cnt_var + ";\n"
+                    word_builder::append(wb, indent + "    __freak_r2f_l" + word_from_int(b_slot) + " = " + cnt_var + ";\n")
                     r2f_scope_push(binder, "int", "0", b_slot, scope_depth + 1)
                 }
-                out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
-                out = out + indent + "\}\n"
+                r2f_c_emit_block(wb, array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+                word_builder::append(wb, indent + "\}\n")
             }
         } else if kind == STMT_BREAK {
-            out = out + indent + "break;\n"
+            word_builder::append(wb, indent + "break;\n")
         } else if kind == STMT_CONTINUE {
-            out = out + indent + "continue;\n"
+            word_builder::append(wb, indent + "continue;\n")
         } else if kind == STMT_EXPR {
-            out = out + indent + "(void)(" + r2f_c_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params) + ");\n"
+            word_builder::append(wb, indent + "(void)(" + r2f_c_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params) + ");\n")
         } else if kind == STMT_GIVE_BACK {
-            out = out + indent + "return " + r2f_c_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params) + ";\n"
+            word_builder::append(wb, indent + "return " + r2f_c_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params) + ";\n")
         }
         i += 1
     }
     r2f_scope_pop_depth(scope_depth)
-    give back out
 }
 
 -- Standalone C for the staging writer, which publishes it through the held
 -- staging-directory handle rather than a path.
 task r2f_c_module_text() -> word {
     if not r2f_module_checked { process::exit(1) }
-    pilot text = "#include <stdint.h>\n\n"
-    text = text + "static inline __attribute__((always_inline)) int64_t __freak_r2f_sdiv(int64_t a, int64_t b) \{\n"
-    text = text + "    if (b == 0) return 0;\n"
-    text = text + "    if (a == INT64_MIN && b == -1) return INT64_MIN;\n"
-    text = text + "    return a / b;\n\}\n"
-    text = text + "static inline __attribute__((always_inline)) int64_t __freak_r2f_srem(int64_t a, int64_t b) \{\n"
-    text = text + "    if (b == 0) return 0;\n"
-    text = text + "    if (a == INT64_MIN && b == -1) return 0;\n"
-    text = text + "    return a % b;\n\}\n\n"
+    pilot wb = word_builder::new()
+    word_builder::append(wb, "#include <stdint.h>\n\n")
+    word_builder::append(wb, "static inline __attribute__((always_inline)) int64_t __freak_r2f_sdiv(int64_t a, int64_t b) \{\n")
+    word_builder::append(wb, "    if (b == 0) return 0;\n")
+    word_builder::append(wb, "    if (a == INT64_MIN && b == -1) return INT64_MIN;\n")
+    word_builder::append(wb, "    return a / b;\n\}\n")
+    word_builder::append(wb, "static inline __attribute__((always_inline)) int64_t __freak_r2f_srem(int64_t a, int64_t b) \{\n")
+    word_builder::append(wb, "    if (b == 0) return 0;\n")
+    word_builder::append(wb, "    if (a == INT64_MIN && b == -1) return 0;\n")
+    word_builder::append(wb, "    return a % b;\n\}\n\n")
     pilot i = 0
     repeat array_len(ast_top_stmts) times {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
         if array_get(ast_stmt_kinds, sid) == STMT_EXTERN {
-            text = text + "extern int64_t " + array_get(ast_stmt_names, sid) + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n"
+            word_builder::append(wb, "extern int64_t " + array_get(ast_stmt_names, sid) + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n")
         }
         i += 1
     }
@@ -3165,7 +3164,7 @@ task r2f_c_module_text() -> word {
         if array_get(ast_stmt_kinds, sid) == STMT_TASK {
             pilot tname: word = array_get(ast_stmt_names, sid)
             if r2f_call_edges.contains(">" + tname + "|") {
-                text = text + "static inline __attribute__((always_inline)) int64_t __freak_r2f_in_" + tname + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n"
+                word_builder::append(wb, "static inline __attribute__((always_inline)) int64_t __freak_r2f_in_" + tname + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n")
             }
         }
         i += 1
@@ -3180,25 +3179,25 @@ task r2f_c_module_text() -> word {
             r2f_scope_reset()
             r2f_collect_task_locals(sid)
             if r2f_call_edges.contains(">" + tname + "|") {
-                text = text + "\nstatic inline __attribute__((always_inline)) int64_t __freak_r2f_in_" + tname + "(" + sig + ") \{\n"
+                word_builder::append(wb, "\nstatic inline __attribute__((always_inline)) int64_t __freak_r2f_in_" + tname + "(" + sig + ") \{\n")
             } else {
-                text = text + "\nint64_t " + tname + "(" + sig + ") \{\n"
+                word_builder::append(wb, "\nint64_t " + tname + "(" + sig + ") \{\n")
             }
             pilot s = 0
             repeat r2f_slot_count times {
-                text = text + "    int64_t __attribute__((unused)) __freak_r2f_l" + word_from_int(s) + " = 0;\n"
+                word_builder::append(wb, "    int64_t __attribute__((unused)) __freak_r2f_l" + word_from_int(s) + " = 0;\n")
                 s += 1
             }
-            text = text + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, 1, "    ")
-            text = text + "\}\n"
+            r2f_c_emit_block(wb, array_get(ast_stmt_bodies, sid), params, 1, "    ")
+            word_builder::append(wb, "\}\n")
             if r2f_call_edges.contains(">" + tname + "|") {
-                text = text + "int64_t " + tname + "(" + sig + ") \{\n"
-                text = text + "    return __freak_r2f_in_" + tname + "(" + r2f_c_param_names(params) + ");\n\}\n"
+                word_builder::append(wb, "int64_t " + tname + "(" + sig + ") \{\n")
+                word_builder::append(wb, "    return __freak_r2f_in_" + tname + "(" + r2f_c_param_names(params) + ");\n\}\n")
             }
         }
         i += 1
     }
-    give back text
+    give back word_builder::finish(wb)
 }
 
 task emit_c_program() -> bool {
