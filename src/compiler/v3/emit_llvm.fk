@@ -4874,6 +4874,10 @@ task r2f_llvm_expr(eid: int, params: word, output: int, native: bool) -> word {
     pilot kind: word = array_get(ast_expr_kinds, eid)
     pilot value: word = array_get(ast_expr_vals, eid)
     if kind == EXPR_INT { give back value }
+    if kind == EXPR_BOOL {
+        if value == "true" { give back "1" }
+        give back "0"
+    }
     if kind == EXPR_IDENT { give back "%p" + word_from_int(r2f_parameter_index(params, value)) }
     if kind == EXPR_CALL {
         pilot target = r2f_module_find(value)
@@ -4902,9 +4906,56 @@ task r2f_llvm_expr(eid: int, params: word, output: int, native: bool) -> word {
             pilot opv = r2f_llvm_expr(operand, params, output, native)
             give back r2f_llvm_int(output, native, "xor", opv, "-1")
         }
+        if value == "not" {
+            pilot opv = r2f_llvm_expr(operand, params, output, native)
+            pilot z = r2f_llvm_emit_icmp(output, native, "eq", opv, "0")
+            give back r2f_llvm_emit_zext1(output, native, z)
+        }
+    }
+    if value == "and" {
+        pilot left = r2f_llvm_expr(word_to_int(array_get(ast_expr_lefts, eid)), params, output, native)
+        pilot l_nz = r2f_llvm_emit_icmp(output, native, "ne", left, "0")
+        pilot lhs_bb = r2f_llvm_cur_block
+        pilot rhs_bb = r2f_llvm_next_label("and_rhs")
+        pilot end_bb = r2f_llvm_next_label("and_end")
+        r2f_llvm_emit_cond_br(output, native, l_nz, rhs_bb, end_bb)
+        r2f_llvm_emit_label(output, native, rhs_bb)
+        pilot right = r2f_llvm_expr(word_to_int(array_get(ast_expr_rights, eid)), params, output, native)
+        pilot r_nz = r2f_llvm_emit_icmp(output, native, "ne", right, "0")
+        pilot r_val = r2f_llvm_emit_zext1(output, native, r_nz)
+        pilot rhs_end_bb = r2f_llvm_cur_block
+        r2f_llvm_emit_br(output, native, end_bb)
+        r2f_llvm_emit_label(output, native, end_bb)
+        give back r2f_llvm_emit_phi2(output, native, "0", lhs_bb, r_val, rhs_end_bb)
+    }
+    if value == "or" {
+        pilot left = r2f_llvm_expr(word_to_int(array_get(ast_expr_lefts, eid)), params, output, native)
+        pilot l_nz = r2f_llvm_emit_icmp(output, native, "ne", left, "0")
+        pilot lhs_bb = r2f_llvm_cur_block
+        pilot rhs_bb = r2f_llvm_next_label("or_rhs")
+        pilot end_bb = r2f_llvm_next_label("or_end")
+        r2f_llvm_emit_cond_br(output, native, l_nz, end_bb, rhs_bb)
+        r2f_llvm_emit_label(output, native, rhs_bb)
+        pilot right = r2f_llvm_expr(word_to_int(array_get(ast_expr_rights, eid)), params, output, native)
+        pilot r_nz = r2f_llvm_emit_icmp(output, native, "ne", right, "0")
+        pilot r_val = r2f_llvm_emit_zext1(output, native, r_nz)
+        pilot rhs_end_bb = r2f_llvm_cur_block
+        r2f_llvm_emit_br(output, native, end_bb)
+        r2f_llvm_emit_label(output, native, end_bb)
+        give back r2f_llvm_emit_phi2(output, native, "1", lhs_bb, r_val, rhs_end_bb)
     }
     pilot left = r2f_llvm_expr(word_to_int(array_get(ast_expr_lefts, eid)), params, output, native)
     pilot right = r2f_llvm_expr(word_to_int(array_get(ast_expr_rights, eid)), params, output, native)
+    if value == "==" or value == "!=" or value == "<" or value == "<=" or value == ">" or value == ">=" {
+        pilot pred = "eq"
+        if value == "!=" { pred = "ne" }
+        if value == "<" { pred = "slt" }
+        if value == "<=" { pred = "sle" }
+        if value == ">" { pred = "sgt" }
+        if value == ">=" { pred = "sge" }
+        pilot cmp = r2f_llvm_emit_icmp(output, native, pred, left, right)
+        give back r2f_llvm_emit_zext1(output, native, cmp)
+    }
     if value == "/" or value == "%" {
         pilot is_zero = r2f_llvm_emit_icmp(output, native, "eq", right, "0")
         pilot zero_bb = r2f_llvm_next_label("div_zero")

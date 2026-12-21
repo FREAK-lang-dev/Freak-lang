@@ -2977,6 +2977,10 @@ task r2f_c_expr(eid: int, params: word) -> word {
     pilot kind: word = array_get(ast_expr_kinds, eid)
     pilot value: word = array_get(ast_expr_vals, eid)
     if kind == EXPR_INT { give back "INT64_C(" + value + ")" }
+    if kind == EXPR_BOOL {
+        if value == "true" { give back "INT64_C(1)" }
+        give back "INT64_C(0)"
+    }
     if kind == EXPR_IDENT { give back "__freak_r2f_p" + word_from_int(r2f_parameter_index(params, value)) }
     if kind == EXPR_CALL {
         pilot args: word = array_get(ast_expr_lefts, eid)
@@ -2998,14 +3002,22 @@ task r2f_c_expr(eid: int, params: word) -> word {
         if value == "~" {
             give back "(~(" + r2f_c_expr(operand, params) + "))"
         }
+        if value == "not" {
+            give back "((int64_t)(!(" + r2f_c_expr(operand, params) + ")))"
+        }
     }
-    -- Only a validated, pure int expression can reach this branch.
+    -- Only a validated, pure int/bool expression can reach this branch.
     -- No operand has side effects. Wrap signed +,-,*,- through uint64_t to
     -- match two's-complement LLVM semantics without C UB, guard / and % via
     -- inline helpers, preserve V3's low-six-bit shift count, and rely on SysV
     -- x86-64 GCC/Clang's two's-complement arithmetic right shift.
     pilot left = r2f_c_expr(word_to_int(array_get(ast_expr_lefts, eid)), params)
     pilot right = r2f_c_expr(word_to_int(array_get(ast_expr_rights, eid)), params)
+    if value == "==" or value == "!=" or value == "<" or value == "<=" or value == ">" or value == ">=" {
+        give back "((int64_t)((" + left + ") " + value + " (" + right + ")))"
+    }
+    if value == "and" { give back "((int64_t)((" + left + ") && (" + right + ")))" }
+    if value == "or" { give back "((int64_t)((" + left + ") || (" + right + ")))" }
     if value == "+" { give back "((int64_t)((uint64_t)(" + left + ") + (uint64_t)(" + right + ")))" }
     if value == "-" { give back "((int64_t)((uint64_t)(" + left + ") - (uint64_t)(" + right + ")))" }
     if value == "*" { give back "((int64_t)((uint64_t)(" + left + ") * (uint64_t)(" + right + ")))" }
