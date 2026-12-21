@@ -102,6 +102,7 @@ def compare_once(work: Path, cli: Path, ref_cli: Path, env: dict[str, str],
 
 
 def verify_dag32_oracle(work: Path, archive_path: Path, env: dict[str, str]) -> None:
+    work.mkdir(parents=True, exist_ok=True)
     mask = (1 << 64) - 1
 
     def s64(v: int) -> int:
@@ -171,7 +172,15 @@ def main() -> None:
         home.mkdir()
         env = dict(PATH="/usr/bin:/bin", LANG="C", LC_ALL="C", HOME=str(home), NO_COLOR="1", FREAK_PLAIN="1")
 
-        exp3 = [EXP / "bytebuffer.fk", EXP / "scalar_ops.fk", EXP / "utf8_scalar.fk"]
+        exp_dir = root / "exp"
+        exp_dir.mkdir()
+        bb_path = exp_dir / "bytebuffer.fk"
+        sc_path = exp_dir / "scalar_ops.fk"
+        u8_path = exp_dir / "utf8_scalar.fk"
+        shutil.copyfile(EXP / "bytebuffer_swap64.fk", bb_path)
+        shutil.copyfile(EXP / "scalar_ops.fk", sc_path)
+        shutil.copyfile(EXP / "utf8_scalar.fk", u8_path)
+        exp3 = [bb_path, sc_path, u8_path]
         dag16 = make_dag_modules(root / "dag16", 16)
         dag32 = make_dag_modules(root / "dag32", 32)
         backends = ("c", "llvm-text", "llvm", "irbuilder") if args.embedded else ("c", "llvm-text")
@@ -179,7 +188,7 @@ def main() -> None:
         if args.expect_no_embedded:
             for name in ("llvm", "irbuilder"):
                 p = run_cmd([str(cli), "runtime", "compile", "--backend", name, "-o", "disabled.o",
-                             str(EXP / "bytebuffer.fk")], root, env)
+                             str(bb_path)], root, env)
                 assert p.returncode == 2 and p.stdout == "" and "standalone embedded LLVM is unavailable" in p.stderr, (
                     name, p.returncode, p.stdout, p.stderr
                 )
@@ -188,7 +197,7 @@ def main() -> None:
         for backend in backends:
             for opt in ("0", "2", "3"):
                 compare_once(root / f"m1-{backend}-O{opt}", cli, cli, env,
-                             [EXP / "bytebuffer.fk"], "bytebuffer.o", backend, opt, driver)
+                             [bb_path], "bytebuffer.o", backend, opt, driver)
                 first = compare_once(root / f"m3-{backend}-O{opt}-a", cli, cli, env,
                                      exp3, "exp3.a", backend, opt, driver)
                 second = compare_once(root / f"m3-{backend}-O{opt}-b", cli, cli, env,
