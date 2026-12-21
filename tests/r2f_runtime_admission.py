@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -319,6 +320,47 @@ class NativeAdmissionTests(unittest.TestCase):
         ):
             with self.subTest(pattern=pattern), self.assertRaisesRegex(admit.Reject, pattern):
                 admit.check_archive(bad, objects, candidate)
+
+
+class NativeDriverLimitTests(unittest.TestCase):
+    """admit.py and runtime_library.py own the ABI-1 admission profile. The
+    native driver cannot import Python, so it pins each value as a literal
+    #define; this test is the check that keeps every copy equal."""
+
+    NATIVE = HELPERS.parent / "freak_r2f_native.inc"
+
+    def defines(self):
+        text = self.NATIVE.read_text(encoding="utf-8")
+        found = {}
+        for name, value in re.findall(r"^#define (R2F_[A-Z_]+) (.+?)\s*$", text, re.M):
+            literal = re.fullmatch(r'"([^"]*)"', value)
+            if literal:
+                found[name] = literal.group(1)
+                continue
+            # Only integer forms such as 32, ((size_t)1u << 20) and
+            # ((size_t)128u * 1024u) are pinned here.
+            expr = re.sub(r"\(size_t\)|(?<=\d)u\b", "", value)
+            if re.fullmatch(r"[\d\s()*<+]+", expr):
+                found[name] = eval(expr, {"__builtins__": {}})
+        return found
+
+    def test_native_limits_match_python_authority(self):
+        sys.path.insert(0, str(HELPERS))
+        import runtime_library
+        native = self.defines()
+        expected = {
+            "R2F_TARGET": admit.TARGET,
+            "R2F_PLAN_SCHEMA": admit.PLAN_SCHEMA,
+            "R2F_RECEIPT_SCHEMA": admit.REPORT_SCHEMA,
+            "R2F_MAX_OBJECT": admit.MAX_OBJECT,
+            "R2F_MAX_ARCHIVE": admit.MAX_ARCHIVE,
+            "R2F_MAX_MODULES": admit.MAX_MODULES,
+            "R2F_MAX_SYMBOLS_PER_ROLE": admit.MAX_SYMBOLS_PER_ROLE,
+            "R2F_SOURCE_LIMIT": runtime_library.SOURCE_LIMIT,
+            "R2F_FACTS_LIMIT": runtime_library.FACTS_LIMIT,
+        }
+        for name, value in expected.items():
+            self.assertEqual(native.get(name), value, name)
 
 
 if __name__ == "__main__":

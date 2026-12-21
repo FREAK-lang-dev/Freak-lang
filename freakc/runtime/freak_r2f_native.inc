@@ -16,6 +16,11 @@ extern int64_t freak_ib2_r2f_batch_set_text(int64_t slot, freak_word ir_text);
 extern int64_t freak_ib2_r2f_batch_emit(int64_t count, int64_t opt);
 extern int64_t freak_ib2_r2f_batch_take(int64_t slot, unsigned char **out_bytes, size_t *out_len);
 
+/* ABI-1 admission profile. admit.py (target, schemas, object/archive/module
+ * and symbol limits) and runtime_library.py (source and facts limits) are the
+ * authority; this C driver cannot import them, so each value is pinned here
+ * and NativeDriverLimitTests in tests/r2f_runtime_admission.py fails if a
+ * copy drifts. Change the Python authority first, then these lines. */
 #define R2F_TARGET "x86_64-unknown-linux-gnu"
 #define R2F_PLAN_SCHEMA "runtime2freak-r1.5-plan-v1"
 #define R2F_RECEIPT_SCHEMA "runtime2freak-r1.5-receipt-v1"
@@ -407,6 +412,11 @@ int64_t freak_r2f_session_begin(void) {
                     goto fail;
                 }
                 output = freak_argv[++i];
+                continue;
+            }
+            /* argparse accepts the joined spelling -otag.o as well. */
+            if (arg[1] == 'o' && arg[2] != '\0') {
+                output = arg + 2;
                 continue;
             }
             if ((m = r2f_match_opt_value(&i, arg, "--output", &val)) != 0) {
@@ -976,6 +986,22 @@ static int r2f_run_external_pool(void) {
     const char *code_ext = is_c ? ".c" : ".ll";
     const char *base_tmp = getenv("TMPDIR");
     if (!base_tmp || !base_tmp[0]) base_tmp = "/tmp";
+    /* Resolve a relative TMPDIR the way Python's tempfile does (abspath), so
+     * a directory such as "-scratch" never reaches the compiler as an option. */
+    char abs_tmp[4096];
+    if (base_tmp[0] != '/') {
+        char cwd[4096];
+        if (!getcwd(cwd, sizeof(cwd))) {
+            r2f_set_err("cannot resolve TMPDIR: %s", strerror(errno));
+            return 0;
+        }
+        if (strlen(cwd) + 1 + strlen(base_tmp) + 1 > sizeof(abs_tmp)) {
+            r2f_set_err("TMPDIR path is too long");
+            return 0;
+        }
+        snprintf(abs_tmp, sizeof(abs_tmp), "%s/%s", cwd, base_tmp);
+        base_tmp = abs_tmp;
+    }
     size_t btlen = strlen(base_tmp);
     char work_tmpl[4096];
     if (btlen + 32 >= sizeof(work_tmpl)) {
@@ -2089,9 +2115,12 @@ static int r2f_print_report(const r2f_buf *plan_json, const char plan_sha[65], c
     ok = ok && r2f_buf_append_str(&out, "],\"plan_sha256\":\"") &&
          r2f_buf_append_str(&out, plan_sha) &&
          r2f_buf_append_str(&out, "\",\"schema\":\"" R2F_RECEIPT_SCHEMA "\",\"target\":\"" R2F_TARGET "\"}}\n");
-    if (ok) {
-        fwrite(out.data, 1, out.len, stdout);
-        fflush(stdout);
+    if (!ok) {
+        r2f_set_err("out of memory formatting report");
+    } else if (fwrite(out.data, 1, out.len, stdout) != out.len || fflush(stdout) != 0) {
+        /* The artifact is already published; only the receipt was lost. */
+        r2f_set_err("cannot write report: %s", strerror(errno));
+        ok = 0;
     }
     r2f_buf_free(&out);
     return ok;
