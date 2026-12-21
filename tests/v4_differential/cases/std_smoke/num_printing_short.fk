@@ -1,0 +1,10 @@
+-- num values of at most six significant digits print the same on V3.5
+-- (%.10g) and V4 (%g). Longer ones differ: num_printing.fk.
+task main() -> int {
+    say 2.5
+    say 3.0
+    say 0.125
+    say 0.0 - 1.5
+    say 1234.5
+    give back 0
+}
