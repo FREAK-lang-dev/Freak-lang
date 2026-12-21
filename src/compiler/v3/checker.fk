@@ -4174,33 +4174,65 @@ task r2f_return_expr(sid: int) -> int {
     give back word_to_int(expr)
 }
 
-task r2f_scalar_expr(eid: int, params: word, depth: int) -> bool {
-    if eid < 0 or depth > 64 { give back false }
+task r2f_expr_type(eid: int, params: word, depth: int) -> word {
+    if eid < 0 or depth > 64 { give back "" }
     pilot kind: word = array_get(ast_expr_kinds, eid)
     pilot value: word = array_get(ast_expr_vals, eid)
-    if kind == EXPR_INT { give back tc_integer_literal_legal(value) }
+    if kind == EXPR_INT {
+        if tc_integer_literal_legal(value) { give back "int" }
+        give back ""
+    }
+    if kind == EXPR_BOOL {
+        if value == "true" or value == "false" { give back "bool" }
+        give back ""
+    }
     if kind == EXPR_IDENT {
         pilot p = r2f_parameter_index(params, value)
-        give back p >= 0 and tc_param_type_at(params, p) == "int"
+        if p >= 0 and tc_param_type_at(params, p) == "int" { give back "int" }
+        give back ""
     }
     if kind == EXPR_UNARYOP {
         pilot operand = word_to_int(array_get(ast_expr_lefts, eid))
         if value == "-" {
-            if tc_literal_is_minimum(operand) { give back true }
-            give back r2f_scalar_expr(operand, params, depth + 1)
+            if tc_literal_is_minimum(operand) { give back "int" }
+            if r2f_expr_type(operand, params, depth + 1) == "int" { give back "int" }
+            give back ""
         }
         if value == "~" {
-            give back r2f_scalar_expr(operand, params, depth + 1)
+            if r2f_expr_type(operand, params, depth + 1) == "int" { give back "int" }
+            give back ""
         }
-        give back false
+        if value == "not" {
+            if r2f_expr_type(operand, params, depth + 1) == "bool" { give back "bool" }
+            give back ""
+        }
+        give back ""
     }
-    if kind != EXPR_BINOP { give back false }
-    if value != "+" and value != "-" and value != "*" and value != "/" and value != "%"
-        and value != "&" and value != "|" and value != "^" and value != "<<" and value != ">>" {
-        give back false
+    if kind != EXPR_BINOP { give back "" }
+    pilot lt = r2f_expr_type(word_to_int(array_get(ast_expr_lefts, eid)), params, depth + 1)
+    pilot rt = r2f_expr_type(word_to_int(array_get(ast_expr_rights, eid)), params, depth + 1)
+    if value == "+" or value == "-" or value == "*" or value == "/" or value == "%"
+        or value == "&" or value == "|" or value == "^" or value == "<<" or value == ">>" {
+        if lt == "int" and rt == "int" { give back "int" }
+        give back ""
     }
-    give back r2f_scalar_expr(word_to_int(array_get(ast_expr_lefts, eid)), params, depth + 1)
-        and r2f_scalar_expr(word_to_int(array_get(ast_expr_rights, eid)), params, depth + 1)
+    if value == "<" or value == "<=" or value == ">" or value == ">=" {
+        if lt == "int" and rt == "int" { give back "bool" }
+        give back ""
+    }
+    if value == "==" or value == "!=" {
+        if (lt == "int" or lt == "bool") and lt == rt { give back "bool" }
+        give back ""
+    }
+    if value == "and" or value == "or" {
+        if lt == "bool" and rt == "bool" { give back "bool" }
+        give back ""
+    }
+    give back ""
+}
+
+task r2f_scalar_expr(eid: int, params: word, depth: int) -> bool {
+    give back r2f_expr_type(eid, params, depth) == "int"
 }
 
 task r2f_validate_signature(sid: int) -> bool {
