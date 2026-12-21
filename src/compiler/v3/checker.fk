@@ -4183,8 +4183,22 @@ task r2f_scalar_expr(eid: int, params: word, depth: int) -> bool {
         pilot p = r2f_parameter_index(params, value)
         give back p >= 0 and tc_param_type_at(params, p) == "int"
     }
+    if kind == EXPR_UNARYOP {
+        pilot operand = word_to_int(array_get(ast_expr_lefts, eid))
+        if value == "-" {
+            if tc_literal_is_minimum(operand) { give back true }
+            give back r2f_scalar_expr(operand, params, depth + 1)
+        }
+        if value == "~" {
+            give back r2f_scalar_expr(operand, params, depth + 1)
+        }
+        give back false
+    }
     if kind != EXPR_BINOP { give back false }
-    if value != "&" and value != "|" and value != "^" and value != "<<" and value != ">>" { give back false }
+    if value != "+" and value != "-" and value != "*" and value != "/" and value != "%"
+        and value != "&" and value != "|" and value != "^" and value != "<<" and value != ">>" {
+        give back false
+    }
     give back r2f_scalar_expr(word_to_int(array_get(ast_expr_lefts, eid)), params, depth + 1)
         and r2f_scalar_expr(word_to_int(array_get(ast_expr_rights, eid)), params, depth + 1)
 }
@@ -4256,7 +4270,7 @@ task r2f_validate_import_call(eid: int, params: word, line: int, file: word) -> 
                 give back 0 - 1
             }
         } else if not r2f_scalar_expr(operand, params, 0) {
-            tc_diag_code("E0002", "int argument to '" + name + "' must be an int parameter or pure int bitwise expression", line, file)
+            tc_diag_code("E0002", "int argument to '" + name + "' must be an int parameter or pure int expression", line, file)
             give back 0 - 1
         }
         i += 1
@@ -4306,7 +4320,7 @@ task r2f_validate_module() -> void {
                 if target < 0 { give back }
                 used_imports = used_imports + array_get(ast_stmt_names, target) + "|"
             } else if not r2f_scalar_expr(eid, params, 0) {
-                tc_diag_code("E0002", "standalone runtime export must return an int bitwise expression or one direct import call", line, file)
+                tc_diag_code("E0002", "standalone runtime export must return an int expression or one direct import call", line, file)
                 give back
             }
         }

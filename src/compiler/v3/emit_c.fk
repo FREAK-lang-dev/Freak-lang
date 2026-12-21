@@ -2989,11 +2989,28 @@ task r2f_c_expr(eid: int, params: word) -> word {
         }
         give back rendered + ")"
     }
-    -- Only a validated, pure int bitwise expression can reach this branch.
-    -- No operand has side effects. Preserve V3's low-six-bit shift count and
-    -- SysV x86-64 GCC/Clang's two's-complement arithmetic right shift.
+    if kind == EXPR_UNARYOP {
+        pilot operand = word_to_int(array_get(ast_expr_lefts, eid))
+        if value == "-" {
+            if tc_literal_is_minimum(operand) { give back "INT64_MIN" }
+            give back "((int64_t)(UINT64_C(0) - (uint64_t)(" + r2f_c_expr(operand, params) + ")))"
+        }
+        if value == "~" {
+            give back "(~(" + r2f_c_expr(operand, params) + "))"
+        }
+    }
+    -- Only a validated, pure int expression can reach this branch.
+    -- No operand has side effects. Wrap signed +,-,*,- through uint64_t to
+    -- match two's-complement LLVM semantics without C UB, guard / and % via
+    -- inline helpers, preserve V3's low-six-bit shift count, and rely on SysV
+    -- x86-64 GCC/Clang's two's-complement arithmetic right shift.
     pilot left = r2f_c_expr(word_to_int(array_get(ast_expr_lefts, eid)), params)
     pilot right = r2f_c_expr(word_to_int(array_get(ast_expr_rights, eid)), params)
+    if value == "+" { give back "((int64_t)((uint64_t)(" + left + ") + (uint64_t)(" + right + ")))" }
+    if value == "-" { give back "((int64_t)((uint64_t)(" + left + ") - (uint64_t)(" + right + ")))" }
+    if value == "*" { give back "((int64_t)((uint64_t)(" + left + ") * (uint64_t)(" + right + ")))" }
+    if value == "/" { give back "__freak_r2f_sdiv(" + left + ", " + right + ")" }
+    if value == "%" { give back "__freak_r2f_srem(" + left + ", " + right + ")" }
     if value == "<<" { give back "((int64_t)((uint64_t)(" + left + ") << ((" + right + ") & 63)))" }
     if value == ">>" { give back "((" + left + ") >> ((" + right + ") & 63))" }
     give back "(" + left + " " + value + " " + right + ")"
@@ -3004,6 +3021,14 @@ task r2f_c_expr(eid: int, params: word) -> word {
 task r2f_c_module_text() -> word {
     if not r2f_module_checked { process::exit(1) }
     pilot text = "#include <stdint.h>\n\n"
+    text = text + "static inline __attribute__((always_inline)) int64_t __freak_r2f_sdiv(int64_t a, int64_t b) \{\n"
+    text = text + "    if (b == 0) return 0;\n"
+    text = text + "    if (a == INT64_MIN && b == -1) return INT64_MIN;\n"
+    text = text + "    return a / b;\n\}\n"
+    text = text + "static inline __attribute__((always_inline)) int64_t __freak_r2f_srem(int64_t a, int64_t b) \{\n"
+    text = text + "    if (b == 0) return 0;\n"
+    text = text + "    if (a == INT64_MIN && b == -1) return 0;\n"
+    text = text + "    return a % b;\n\}\n\n"
     pilot i = 0
     repeat array_len(ast_top_stmts) times {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
