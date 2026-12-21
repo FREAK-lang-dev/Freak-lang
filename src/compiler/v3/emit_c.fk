@@ -2973,6 +2973,18 @@ task r2f_c_params(params: word) -> word {
     give back rendered
 }
 
+task r2f_c_param_names(params: word) -> word {
+    if params == "" { give back "" }
+    pilot rendered = ""
+    pilot i = 0
+    repeat tc_arg_count(params) times {
+        if i > 0 { rendered = rendered + ", " }
+        rendered = rendered + "__freak_r2f_p" + word_from_int(i)
+        i += 1
+    }
+    give back rendered
+}
+
 task r2f_c_expr(eid: int, params: word) -> word {
     pilot kind: word = array_get(ast_expr_kinds, eid)
     pilot value: word = array_get(ast_expr_vals, eid)
@@ -2988,7 +3000,12 @@ task r2f_c_expr(eid: int, params: word) -> word {
     }
     if kind == EXPR_CALL {
         pilot args: word = array_get(ast_expr_lefts, eid)
-        pilot rendered = value + "("
+        pilot target = r2f_module_find(value)
+        pilot callee = value
+        if target >= 0 and array_get(ast_stmt_kinds, target) == STMT_TASK {
+            callee = "__freak_r2f_in_" + value
+        }
+        pilot rendered = callee + "("
         pilot i = 0
         repeat tc_arg_count(args) times {
             if i > 0 { rendered = rendered + ", " }
@@ -3148,7 +3165,7 @@ task r2f_c_module_text() -> word {
         if array_get(ast_stmt_kinds, sid) == STMT_TASK {
             pilot tname: word = array_get(ast_stmt_names, sid)
             if r2f_call_edges.contains(">" + tname + "|") {
-                text = text + "int64_t " + tname + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n"
+                text = text + "static inline __attribute__((always_inline)) int64_t __freak_r2f_in_" + tname + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n"
             }
         }
         i += 1
@@ -3157,10 +3174,16 @@ task r2f_c_module_text() -> word {
     repeat array_len(ast_top_stmts) times {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
         if array_get(ast_stmt_kinds, sid) == STMT_TASK {
+            pilot tname: word = array_get(ast_stmt_names, sid)
             pilot params: word = array_get(ast_task_params, sid)
+            pilot sig = r2f_c_params(params)
             r2f_scope_reset()
             r2f_collect_task_locals(sid)
-            text = text + "\nint64_t " + array_get(ast_stmt_names, sid) + "(" + r2f_c_params(params) + ") \{\n"
+            if r2f_call_edges.contains(">" + tname + "|") {
+                text = text + "\nstatic inline __attribute__((always_inline)) int64_t __freak_r2f_in_" + tname + "(" + sig + ") \{\n"
+            } else {
+                text = text + "\nint64_t " + tname + "(" + sig + ") \{\n"
+            }
             pilot s = 0
             repeat r2f_slot_count times {
                 text = text + "    int64_t __attribute__((unused)) __freak_r2f_l" + word_from_int(s) + " = 0;\n"
@@ -3168,6 +3191,10 @@ task r2f_c_module_text() -> word {
             }
             text = text + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, 1, "    ")
             text = text + "\}\n"
+            if r2f_call_edges.contains(">" + tname + "|") {
+                text = text + "int64_t " + tname + "(" + sig + ") \{\n"
+                text = text + "    return __freak_r2f_in_" + tname + "(" + r2f_c_param_names(params) + ");\n\}\n"
+            }
         }
         i += 1
     }
