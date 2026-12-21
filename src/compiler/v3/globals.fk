@@ -26,6 +26,9 @@ pilot r2f_local_count = 0
 pilot r2f_slot_sids = 0
 pilot r2f_slot_ids = 0
 pilot r2f_slot_count = 0
+pilot r2f_llvm_break_labels = 0
+pilot r2f_llvm_cont_labels = 0
+pilot r2f_llvm_loop_depth = 0
 
 -- ===================== TOKENS ======================================
 pilot TOK_EOF = "0"

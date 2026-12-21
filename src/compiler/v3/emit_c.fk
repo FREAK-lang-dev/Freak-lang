@@ -3069,6 +3069,47 @@ task r2f_c_emit_block(body: word, params: word, scope_depth: int, indent: word) 
             out = out + indent + "\{\n"
             out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
             out = out + indent + "\}\n"
+        } else if kind == STMT_IF {
+            pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            out = out + indent + "if (" + r2f_c_expr(cond_eid, params) + ") \{\n"
+            out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+            out = out + indent + "\}"
+            pilot else_body: word = array_get(ast_stmt_else_bodies, sid)
+            if else_body != "" {
+                out = out + " else \{\n"
+                out = out + r2f_c_emit_block(else_body, params, scope_depth + 1, indent + "    ")
+                out = out + indent + "\}"
+            }
+            out = out + "\n"
+        } else if kind == STMT_REPEAT {
+            pilot mode: word = array_get(ast_stmt_names, sid)
+            pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            if mode == "while" {
+                out = out + indent + "while (" + r2f_c_expr(cond_eid, params) + ") \{\n"
+                out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+                out = out + indent + "\}\n"
+            } else if mode == "until" {
+                out = out + indent + "while (!(" + r2f_c_expr(cond_eid, params) + ")) \{\n"
+                out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+                out = out + indent + "\}\n"
+            } else if mode == "times" {
+                pilot cnt_var = "__freak_r2f_l" + word_from_int(r2f_slot_for_key("c:" + word_from_int(sid)))
+                pilot lim_var = "__freak_r2f_l" + word_from_int(r2f_slot_for_key("n:" + word_from_int(sid)))
+                pilot lim_expr = r2f_c_expr(cond_eid, params)
+                out = out + indent + "for (" + cnt_var + " = 0, " + lim_var + " = (" + lim_expr + "); " + cnt_var + " < " + lim_var + "; " + cnt_var + " = (int64_t)((uint64_t)" + cnt_var + " + 1)) \{\n"
+                pilot binder: word = array_get(ast_stmt_extras, sid)
+                if binder != "" {
+                    pilot b_slot = r2f_slot_for_key("b:" + word_from_int(sid))
+                    out = out + indent + "    __freak_r2f_l" + word_from_int(b_slot) + " = " + cnt_var + ";\n"
+                    r2f_scope_push(binder, "int", "0", b_slot, scope_depth + 1)
+                }
+                out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+                out = out + indent + "\}\n"
+            }
+        } else if kind == STMT_BREAK {
+            out = out + indent + "break;\n"
+        } else if kind == STMT_CONTINUE {
+            out = out + indent + "continue;\n"
         } else if kind == STMT_GIVE_BACK {
             out = out + indent + "return " + r2f_c_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params) + ";\n"
         }

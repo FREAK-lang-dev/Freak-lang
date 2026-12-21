@@ -4229,17 +4229,20 @@ task r2f_slot_reset() -> void {
     r2f_slot_count = 0
 }
 
-task r2f_slot_add(sid: int) -> int {
+task r2f_slot_add_key(key: word) -> int {
     if r2f_slot_count >= 64 { give back 0 - 1 }
     pilot slot = r2f_slot_count
-    array_push(r2f_slot_sids, word_from_int(sid))
+    array_push(r2f_slot_sids, key)
     array_push(r2f_slot_ids, word_from_int(slot))
     r2f_slot_count += 1
     give back slot
 }
 
-task r2f_slot_for_stmt(sid: int) -> int {
-    pilot key = word_from_int(sid)
+task r2f_slot_add(sid: int) -> int {
+    give back r2f_slot_add_key(word_from_int(sid))
+}
+
+task r2f_slot_for_key(key: word) -> int {
     pilot i = 0
     repeat array_len(r2f_slot_sids) times {
         if array_get(r2f_slot_sids, i) == key {
@@ -4250,6 +4253,10 @@ task r2f_slot_for_stmt(sid: int) -> int {
     give back 0 - 1
 }
 
+task r2f_slot_for_stmt(sid: int) -> int {
+    give back r2f_slot_for_key(word_from_int(sid))
+}
+
 task r2f_collect_block_locals(body: word) -> bool {
     pilot i = 0
     repeat tc_arg_count(body) times {
@@ -4258,6 +4265,19 @@ task r2f_collect_block_locals(body: word) -> bool {
         if kind == STMT_PILOT {
             if r2f_slot_add(sid) < 0 { give back false }
         } else if kind == STMT_BLOCK {
+            if not r2f_collect_block_locals(array_get(ast_stmt_bodies, sid)) { give back false }
+        } else if kind == STMT_IF {
+            if not r2f_collect_block_locals(array_get(ast_stmt_bodies, sid)) { give back false }
+            pilot else_body: word = array_get(ast_stmt_else_bodies, sid)
+            if else_body != "" and not r2f_collect_block_locals(else_body) { give back false }
+        } else if kind == STMT_REPEAT {
+            if array_get(ast_stmt_names, sid) == "times" {
+                if r2f_slot_add_key("c:" + word_from_int(sid)) < 0 { give back false }
+                if r2f_slot_add_key("n:" + word_from_int(sid)) < 0 { give back false }
+                if array_get(ast_stmt_extras, sid) != "" {
+                    if r2f_slot_add_key("b:" + word_from_int(sid)) < 0 { give back false }
+                }
+            }
             if not r2f_collect_block_locals(array_get(ast_stmt_bodies, sid)) { give back false }
         }
         i += 1
@@ -4515,6 +4535,69 @@ task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: 
                 returned = true
             }
             if error_count > 0 {
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+        } else if kind == STMT_IF {
+            pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            if r2f_expr_type(cond_eid, params, 0) != "bool" {
+                tc_diag_code("E0002", "standalone runtime if condition must be a bool expression", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            pilot then_ret = r2f_validate_block(array_get(ast_stmt_bodies, sid), params, loop_depth, scope_depth + 1)
+            if error_count > 0 {
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            pilot else_body: word = array_get(ast_stmt_else_bodies, sid)
+            pilot else_ret = false
+            if else_body != "" {
+                else_ret = r2f_validate_block(else_body, params, loop_depth, scope_depth + 1)
+                if error_count > 0 {
+                    r2f_scope_pop_depth(scope_depth)
+                    give back false
+                }
+            }
+            if then_ret and else_ret { returned = true }
+        } else if kind == STMT_REPEAT {
+            pilot mode: word = array_get(ast_stmt_names, sid)
+            pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            if mode == "while" or mode == "until" {
+                if r2f_expr_type(cond_eid, params, 0) != "bool" {
+                    tc_diag_code("E0002", "standalone runtime repeat " + mode + " condition must be a bool expression", line, file)
+                    r2f_scope_pop_depth(scope_depth)
+                    give back false
+                }
+                r2f_validate_block(array_get(ast_stmt_bodies, sid), params, loop_depth + 1, scope_depth + 1)
+                if error_count > 0 {
+                    r2f_scope_pop_depth(scope_depth)
+                    give back false
+                }
+            } else if mode == "times" {
+                if r2f_expr_type(cond_eid, params, 0) != "int" {
+                    tc_diag_code("E0002", "standalone runtime repeat count must be an int expression", line, file)
+                    r2f_scope_pop_depth(scope_depth)
+                    give back false
+                }
+                pilot binder: word = array_get(ast_stmt_extras, sid)
+                if binder != "" {
+                    pilot bslot = r2f_slot_for_key("b:" + word_from_int(sid))
+                    r2f_scope_push(binder, "int", "0", bslot, scope_depth + 1)
+                }
+                r2f_validate_block(array_get(ast_stmt_bodies, sid), params, loop_depth + 1, scope_depth + 1)
+                if error_count > 0 {
+                    r2f_scope_pop_depth(scope_depth)
+                    give back false
+                }
+            } else {
+                tc_diag_code("E0005", "unsupported repeat form in standalone runtime", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+        } else if kind == STMT_BREAK or kind == STMT_CONTINUE {
+            if loop_depth <= 0 {
+                tc_diag_code("E0005", "break/continue requires an enclosing repeat loop in standalone runtime", line, file)
                 r2f_scope_pop_depth(scope_depth)
                 give back false
             }
