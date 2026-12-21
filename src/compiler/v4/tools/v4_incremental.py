@@ -100,9 +100,12 @@ def entity_refs(text: str, own: str) -> tuple[str, ...]:
 
 
 def parse_module(text: str) -> list[Entity]:
-    """Top-level entities of the emitted LLVM text, in order."""
+    """Top-level entities of the emitted LLVM text, in order.
+
+    The compiler's stdout is text: on Windows every line ends in CRLF, so a
+    body's closing brace reads "}\r". Lines are split on either ending."""
     entities: list[Entity] = []
-    lines = text.split("\n")
+    lines = text.replace("\r\n", "\n").split("\n")
     index = 0
     while index < len(lines):
         line = lines[index]
