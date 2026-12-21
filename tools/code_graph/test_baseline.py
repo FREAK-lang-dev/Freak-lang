@@ -116,6 +116,25 @@ class BaselineTest(unittest.TestCase):
             self.assertIsNone(baseline.restore(None, self.root, dest / "graph.txt", {}, None, {}))
             self.assertEqual([], list(dest.iterdir()))
 
+    def test_runtime_fragment_invalidates_both_worker_keys(self):
+        import frontends
+
+        includes = frontends.runtime_includes()
+        self.assertIn("freak_v35_json.inc", {path.name for path in includes})
+        self.assertIn("freak_amalgamation.inc", {path.name for path in includes})
+        binary = self.root / "worker"
+        binary.write_bytes(b"native")
+        fragment = self.root / "freak_v35_json.inc"
+        with patch.object(frontends, "runtime_includes", return_value=(fragment,)), \
+             patch.object(frontends.v35_seed, "build_tool", return_value=binary) as native:
+            keys = []
+            for version in (b"before", b"after"):
+                fragment.write_bytes(version)
+                frontends.compile_tool("clang", self.root / "entry.fk", "worker", "same")
+                self.assertIn(fragment, native.call_args.kwargs["key_files"])
+                keys.append(units.worker_key(binary))
+            self.assertNotEqual(*keys)
+
     def test_portable_key_requires_matching_local_executable(self):
         binary = self.root / "worker"
         portable = b"x" * 32
