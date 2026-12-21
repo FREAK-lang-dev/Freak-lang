@@ -2985,6 +2985,27 @@ task r2f_c_param_names(params: word) -> word {
     give back rendered
 }
 
+-- True when an accepted standalone expression contains a call. C leaves
+-- the order of call arguments and of most binary operands unspecified, so
+-- two such operands are sequenced through temporaries in source order (the
+-- LLVM path already evaluates them left to right).
+task r2f_c_expr_has_call(eid: int) -> bool {
+    pilot kind: word = array_get(ast_expr_kinds, eid)
+    if kind == EXPR_CALL { give back true }
+    if kind == EXPR_UNARYOP { give back r2f_c_expr_has_call(word_to_int(array_get(ast_expr_lefts, eid))) }
+    if kind == EXPR_BINOP {
+        if r2f_c_expr_has_call(word_to_int(array_get(ast_expr_lefts, eid))) { give back true }
+        give back r2f_c_expr_has_call(word_to_int(array_get(ast_expr_rights, eid)))
+    }
+    give back false
+}
+
+task r2f_c_temp() -> word {
+    pilot name = "__freak_r2f_t" + word_from_int(r2f_c_temp_count)
+    r2f_c_temp_count += 1
+    give back name
+}
+
 task r2f_c_expr(eid: int, params: word) -> word {
     pilot kind: word = array_get(ast_expr_kinds, eid)
     pilot value: word = array_get(ast_expr_vals, eid)
@@ -3005,13 +3026,28 @@ task r2f_c_expr(eid: int, params: word) -> word {
         if target >= 0 and array_get(ast_stmt_kinds, target) == STMT_TASK {
             callee = "__freak_r2f_in_" + value
         }
+        pilot calls = 0
+        pilot ci = 0
+        repeat tc_arg_count(args) times {
+            if r2f_c_expr_has_call(tc_arg_at(args, ci)) { calls += 1 }
+            ci += 1
+        }
+        pilot prefix = ""
         pilot rendered = callee + "("
         pilot i = 0
         repeat tc_arg_count(args) times {
             if i > 0 { rendered = rendered + ", " }
-            rendered = rendered + r2f_c_expr(tc_arg_at(args, i), params)
+            pilot arg_text = r2f_c_expr(tc_arg_at(args, i), params)
+            if calls >= 2 {
+                pilot temp = r2f_c_temp()
+                prefix = prefix + "int64_t " + temp + " = " + arg_text + "; "
+                rendered = rendered + temp
+            } else {
+                rendered = rendered + arg_text
+            }
             i += 1
         }
+        if calls >= 2 { give back "({ " + prefix + rendered + "); })" }
         give back rendered + ")"
     }
     if kind == EXPR_UNARYOP {
@@ -3027,13 +3063,26 @@ task r2f_c_expr(eid: int, params: word) -> word {
             give back "((int64_t)(!(" + r2f_c_expr(operand, params) + ")))"
         }
     }
-    -- Only a validated, pure int/bool expression can reach this branch.
-    -- No operand has side effects. Wrap signed +,-,*,- through uint64_t to
+    -- Only a validated int/bool expression can reach this branch. Calls are
+    -- its only side effects; two call operands are sequenced below. Wrap signed +,-,*,- through uint64_t to
     -- match two's-complement LLVM semantics without C UB, guard / and % via
     -- inline helpers, preserve V3's low-six-bit shift count, and rely on SysV
     -- x86-64 GCC/Clang's two's-complement arithmetic right shift.
-    pilot left = r2f_c_expr(word_to_int(array_get(ast_expr_lefts, eid)), params)
-    pilot right = r2f_c_expr(word_to_int(array_get(ast_expr_rights, eid)), params)
+    pilot left_eid = word_to_int(array_get(ast_expr_lefts, eid))
+    pilot right_eid = word_to_int(array_get(ast_expr_rights, eid))
+    pilot left = r2f_c_expr(left_eid, params)
+    pilot right = r2f_c_expr(right_eid, params)
+    -- `and`/`or` already sequence their right operand.
+    if value != "and" and value != "or" and r2f_c_expr_has_call(left_eid) and r2f_c_expr_has_call(right_eid) {
+        pilot lt = r2f_c_temp()
+        pilot rt = r2f_c_temp()
+        pilot prefix = "int64_t " + lt + " = " + left + "; int64_t " + rt + " = " + right + "; "
+        give back "({ " + prefix + r2f_c_binary(value, lt, rt) + "; })"
+    }
+    give back r2f_c_binary(value, left, right)
+}
+
+task r2f_c_binary(value: word, left: word, right: word) -> word {
     if value == "==" or value == "!=" or value == "<" or value == "<=" or value == ">" or value == ">=" {
         give back "((int64_t)((" + left + ") " + value + " (" + right + ")))"
     }

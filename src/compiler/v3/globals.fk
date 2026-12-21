@@ -26,6 +26,8 @@ pilot r2f_local_count = 0
 pilot r2f_slot_sids = 0
 pilot r2f_slot_ids = 0
 pilot r2f_slot_count = 0
+-- Standalone C temporaries that sequence call operands in source order.
+pilot r2f_c_temp_count = 0
 pilot r2f_llvm_break_labels = 0
 pilot r2f_llvm_cont_labels = 0
 pilot r2f_llvm_loop_depth = 0

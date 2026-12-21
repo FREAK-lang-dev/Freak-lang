@@ -330,6 +330,33 @@ int main(void) {
 }
 """
 
+# C leaves argument and operand order unspecified; the standalone C output
+# must still evaluate stateful calls left to right, like the LLVM path.
+ORDER_FK = """extern task r2f_ord_next(x: int) -> int
+extern task r2f_ord_pair(a: int, b: int) -> int
+
+task r2f_ord_test(x: int) -> int {
+    pilot a = r2f_ord_pair(r2f_ord_next(1), r2f_ord_next(2))
+    pilot b = r2f_ord_next(3) - r2f_ord_next(4)
+    give back a * 100 + b + x
+}
+"""
+
+ORDER_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+static int64_t g_seq = 0;
+int64_t r2f_ord_next(int64_t x) { g_seq = g_seq * 10 + x; return x; }
+int64_t r2f_ord_pair(int64_t a, int64_t b) { return a * 10 + b; }
+extern int64_t r2f_ord_test(int64_t);
+int main(void) {
+    if (r2f_ord_test(0) != 1199) return 1;
+    if (g_seq != 1234) return 2;
+    puts("R2F_ORDER_OK");
+    return 0;
+}
+"""
+
 
 def run(cmd, cwd, *, expect=None):
     cmd = [str(x) for x in cmd]
@@ -421,6 +448,27 @@ def test_short_circuit_calls(root: Path, compiler: Path, driver: str) -> None:
         print(f"short-circuit call skip {backend}: OK", flush=True)
 
 
+def test_call_order(root: Path, compiler: Path, driver: str) -> None:
+    for backend in ("c", "llvm"):
+        for opt in ("0", "2"):
+            work = root / f"order-{backend}-O{opt}"
+            work.mkdir()
+            (work / "ord.fk").write_text(ORDER_FK, encoding="ascii")
+            (work / "h.c").write_text(ORDER_HARNESS_C, encoding="ascii")
+            run([compiler, "ord.fk", f"--{backend}", "--runtime-library-r15", "--strict-borrow", f"--target={TARGET}"], work)
+            ext = "c" if backend == "c" else "ll"
+            emitted = work / f"ord.fk.r2f-emit/ord.fk.{ext}"
+            if backend == "c":
+                run([GCC, "-std=c11", f"-O{opt}", "-fPIC", "-fno-stack-protector", "-fcf-protection=none", "-Wall", "-Werror",
+                     "-c", emitted, "-o", "ord.o"], work)
+            else:
+                run([driver, f"--target={TARGET}", f"-O{opt}", "-fPIC", "-fno-stack-protector", "-fno-addrsig", "-Werror",
+                     "-c", emitted, "-o", "ord.o"], work)
+            run([GCC, "-std=c11", "-O2", "-Werror", "-Wall", "h.c", "ord.o", "-o", "h"], work)
+            assert "R2F_ORDER_OK" in run([work / "h"], work)
+            print(f"call operand order {backend} -O{opt}: OK", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
@@ -447,6 +495,7 @@ def main() -> None:
         print(f"negatives: {len(NEGATIVES)} refusals verified with no publication", flush=True)
         if args.compiler is not None:
             test_short_circuit_calls(root, args.compiler.resolve(strict=True), driver)
+            test_call_order(root, args.compiler.resolve(strict=True), driver)
 
 
 if __name__ == "__main__":
