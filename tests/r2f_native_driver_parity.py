@@ -8,7 +8,6 @@ import hashlib
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -139,6 +138,49 @@ def verify_dag32_oracle(work: Path, archive_path: Path, env: dict[str, str]) -> 
     assert p_run.returncode == 0 and p_run.stdout.strip() == "DAG32_ORACLE_OK", (p_run.stdout, p_run.stderr)
 
 
+def verify_loop_vec_oracle(work: Path, obj_path: Path, env: dict[str, str]) -> None:
+    work.mkdir(parents=True, exist_ok=True)
+    want = sum(i ^ 17 for i in range(1000))
+    c_src = work / "loop_vec_oracle.c"
+    c_src.write_text(
+        "#include <stdint.h>\n#include <stdio.h>\n"
+        "extern int64_t r2f_loop_vec(int64_t);\n"
+        "int main(void) {\n"
+        f"    if (r2f_loop_vec(1000) != INT64_C({want})) return 1;\n"
+        "    if (r2f_loop_vec(0) != 0) return 2;\n"
+        "    puts(\"LOOP_VEC_ORACLE_OK\");\n"
+        "    return 0;\n"
+        "}\n",
+        encoding="ascii",
+    )
+    exe = work / "loop_vec_oracle"
+    p_cc = run_cmd([GCC, "-std=c11", "-O2", "-Werror", str(c_src), str(obj_path), "-o", str(exe)], work, env)
+    assert p_cc.returncode == 0, (p_cc.stdout, p_cc.stderr)
+    p_run = run_cmd([str(exe)], work, env)
+    assert p_run.returncode == 0 and p_run.stdout.strip() == "LOOP_VEC_ORACLE_OK", (p_run.stdout, p_run.stderr)
+
+
+def verify_dead_imp_oracle(work: Path, archive_path: Path, env: dict[str, str]) -> None:
+    work.mkdir(parents=True, exist_ok=True)
+    c_src = work / "dead_imp_oracle.c"
+    c_src.write_text(
+        "#include <stdint.h>\n#include <stdio.h>\n"
+        "extern int64_t r2f_dead_call(int64_t);\n"
+        "int main(void) {\n"
+        "    if (r2f_dead_call(5) != 12) return 1;\n"
+        "    if (r2f_dead_call(-7) != 0) return 2;\n"
+        "    puts(\"DEAD_IMP_ORACLE_OK\");\n"
+        "    return 0;\n"
+        "}\n",
+        encoding="ascii",
+    )
+    exe = work / "dead_imp_oracle"
+    p_cc = run_cmd([GCC, "-std=c11", "-O2", "-Werror", str(c_src), str(archive_path), "-o", str(exe)], work, env)
+    assert p_cc.returncode == 0, (p_cc.stdout, p_cc.stderr)
+    p_run = run_cmd([str(exe)], work, env)
+    assert p_run.returncode == 0 and p_run.stdout.strip() == "DEAD_IMP_ORACLE_OK", (p_run.stdout, p_run.stderr)
+
+
 def check_strace_zero_children(work: Path, cli: Path, env: dict[str, str],
                                sources: list[Path], backend: str, tracer: Path) -> None:
     out_dir = work / f"strace-{backend}"
@@ -181,6 +223,35 @@ def main() -> None:
         shutil.copyfile(EXP / "scalar_ops.fk", sc_path)
         shutil.copyfile(EXP / "utf8_scalar.fk", u8_path)
         exp3 = [bb_path, sc_path, u8_path]
+        loop_vec_path = exp_dir / "loop_vec.fk"
+        loop_vec_path.write_text(
+            "task r2f_loop_vec(n: int) -> int {\n"
+            "    pilot mut s = 0\n"
+            "    repeat n times with i {\n"
+            "        s += i ^ 17\n"
+            "    }\n"
+            "    give back s\n"
+            "}\n",
+            encoding="ascii",
+        )
+        tag_path = exp_dir / "tag.fk"
+        tag_path.write_text(
+            "task r2f_tag(x: int) -> int {\n"
+            "    give back x * 3 + 1\n"
+            "}\n",
+            encoding="ascii",
+        )
+        dead_imp_path = exp_dir / "dead_imp.fk"
+        dead_imp_path.write_text(
+            "extern task r2f_tag(x: int) -> int\n"
+            "task r2f_dead_call(x: int) -> int {\n"
+            "    if false {\n"
+            "        give back r2f_tag(x)\n"
+            "    }\n"
+            "    give back x + 7\n"
+            "}\n",
+            encoding="ascii",
+        )
         dag16 = make_dag_modules(root / "dag16", 16)
         dag32 = make_dag_modules(root / "dag32", 32)
         backends = ("c", "llvm-text", "llvm", "irbuilder") if args.embedded else ("c", "llvm-text")
@@ -194,10 +265,21 @@ def main() -> None:
                 )
             print("non-embedded build cleanly refuses llvm/irbuilder with exit 2 and empty stdout", flush=True)
 
+        # Dead import with no provider must still be refused before codegen.
+        p_miss = run_cmd([str(cli), "runtime", "compile", "--backend", "c", "-O2", "-o", "miss.o",
+                          str(dead_imp_path)], root, env)
+        assert p_miss.returncode == 2 and "unresolved declared import: r2f_tag" in p_miss.stderr, (
+            p_miss.returncode, p_miss.stdout, p_miss.stderr
+        )
+
         for backend in backends:
             for opt in ("0", "2", "3"):
                 compare_once(root / f"m1-{backend}-O{opt}", cli, cli, env,
                              [bb_path], "bytebuffer.o", backend, opt, driver)
+                compare_once(root / f"lv-{backend}-O{opt}", cli, cli, env,
+                             [loop_vec_path], "loop_vec.o", backend, opt, driver)
+                compare_once(root / f"dead-{backend}-O{opt}", cli, cli, env,
+                             [tag_path, dead_imp_path], "dead.a", backend, opt, driver)
                 first = compare_once(root / f"m3-{backend}-O{opt}-a", cli, cli, env,
                                      exp3, "exp3.a", backend, opt, driver)
                 second = compare_once(root / f"m3-{backend}-O{opt}-b", cli, cli, env,
@@ -205,11 +287,13 @@ def main() -> None:
                 assert first == second, (backend, opt, "order-dependent archive")
             compare_once(root / f"m16-{backend}-O2", cli, cli, env, dag16, "dag16.a", backend, "2", driver)
             compare_once(root / f"m32-{backend}-O2", cli, cli, env, dag32, "dag32.a", backend, "2", driver)
-            print(f"{backend}: 100% byte-identical .o/.a and JSON report across 1/3/16/32 modules", flush=True)
+            print(f"{backend}: 100% byte-identical .o/.a and JSON report across 1/3/16/32 modules + loop_vec/dead_imp", flush=True)
 
         oracle_backend = "irbuilder" if args.embedded else "c"
         verify_dag32_oracle(root / "oracle", root / f"m32-{oracle_backend}-O2/native/dag32.a", env)
-        print(f"DAG32 C oracle passed ({oracle_backend})", flush=True)
+        verify_loop_vec_oracle(root / "oracle-lv", root / f"lv-{oracle_backend}-O3/native/loop_vec.o", env)
+        verify_dead_imp_oracle(root / "oracle-dead", root / f"dead-{oracle_backend}-O3/native/dead.a", env)
+        print(f"DAG32 + loop_vec(-O3) + dead_imp(-O3) C oracles passed ({oracle_backend})", flush=True)
 
         if args.strace and args.embedded:
             for backend in ("llvm", "irbuilder"):
