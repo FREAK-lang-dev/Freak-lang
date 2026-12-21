@@ -65,6 +65,7 @@ def check_manifest(repo: Path, entries: list[tuple[str, str]]) -> None:
             "freakc/runtime/freak_v35_json.inc",
             "freakc/runtime/freak_v35_http.inc",
             "freakc/runtime/freak_v35_oni.inc",
+            "freakc/runtime/freak_r2f_native.inc",
             "freakc/runtime/ui/win32_backend.c",
             "freakc/runtime/ui/freak_ui_platform.h",
             "freakc/runtime/freak_abi",

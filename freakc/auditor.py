@@ -2527,6 +2527,7 @@ def audit_conformance(paths: List[Path]) -> int:
                 "freakc/runtime/freak_v35_json.inc",
                 "freakc/runtime/freak_v35_http.inc",
                 "freakc/runtime/freak_v35_oni.inc",
+                "freakc/runtime/freak_r2f_native.inc",
                 "freakc/runtime/ui/win32_backend.c",
                 "freakc/runtime/ui/freak_ui_platform.h",
                 "freakc/runtime/freak_abi",
@@ -2604,7 +2605,7 @@ def audit_conformance(paths: List[Path]) -> int:
             repo / "src" / "cli" / "doctor.fk",
             (
                 "modules_expected\\\": 18",
-                "files_expected\\\": 52",
+                "files_expected\\\": 53",
                 "FREAK_V3_ABI",
                 "FREAK_V3_RUNTIME_API",
                 "runtime_api",
