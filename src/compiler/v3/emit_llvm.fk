@@ -4797,9 +4797,6 @@ task llvm_emit_result_drop_helper() -> void {
 -- Standalone ABI-1 has no general application prelude or startup. Both
 -- sinks walk the checked module and pass opaque pointer parameters in SSA.
 -- There is no storage, cast, dereference, nonnull, or alignment attribute.
-pilot r2f_llvm_label_counter = 0
-pilot r2f_llvm_cur_block = "entry"
-pilot r2f_llvm_terminated = false
 
 task r2f_llvm_loop_reset() -> void {
     if r2f_llvm_break_labels != 0 { array_release(r2f_llvm_break_labels) }
