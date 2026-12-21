@@ -35,10 +35,10 @@ NEGATIVE = {
         "borrowed parameter only",
     ),
     "pointer-storage": (DECL + " { pilot q = p; give back 3 }", "local storage"),
-    "pointer-return-value": (DECL + " { give back p }", "must return an int bitwise"),
-    "pointer-arithmetic": (DECL + " { give back p ^ 1 }", "must return an int bitwise"),
-    "pointer-read": (DECL + " { give back p.read() }", "must return an int bitwise"),
-    "pointer-compare": (DECL + " { give back p == p }", "must return an int bitwise"),
+    "pointer-return-value": (DECL + " { give back p }", "must return an int expression"),
+    "pointer-arithmetic": (DECL + " { give back p ^ 1 }", "must return an int expression"),
+    "pointer-read": (DECL + " { give back p.read() }", "must return an int expression"),
+    "pointer-compare": (DECL + " { give back p == p }", "must return an int expression"),
     "integer-as-pointer": (
         IMPORT + DECL + " { give back r2f_native_tag(0) }",
         "must be an original opaque_const_ptr parameter",
@@ -50,7 +50,7 @@ NEGATIVE = {
     "pointer-as-integer": (
         "extern task r2f_native_tag(arg: int) -> int\n" + DECL
         + " { give back r2f_native_tag(p) }",
-        "must be an int parameter or pure int bitwise expression",
+        "must be an int parameter or pure int expression",
     ),
     "pointer-arity": (
         IMPORT + DECL + " { give back r2f_native_tag() }", "exact positional argument list",
