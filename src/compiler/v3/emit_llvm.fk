@@ -81,6 +81,9 @@ extern task freak_ib2_r2f_open() -> int
 extern task freak_ib2_r2f_begin_export(symbol: word, params: word) -> int
 extern task freak_ib2_r2f_finish(sink: int, target_spec: word, optimization: int) -> int
 extern task freak_ib2_emit_text_word(input: word, sink: int, target_spec: word, optimization: int) -> int
+extern task freak_ib2_r2f_batch_reset() -> int
+extern task freak_ib2_r2f_batch_detach(slot: int) -> int
+extern task freak_ib2_r2f_batch_set_text(slot: int, ir_text: word) -> int
 
 task llvm_emit(s: word) -> void {
     if llvm_builder_active {
