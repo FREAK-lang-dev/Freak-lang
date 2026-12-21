@@ -1,0 +1,77 @@
+-- Private Runtime2Freak ABI-1 experimental scalar UTF-8 and ASCII kernels.
+
+task r2f_utf8_is_scalar(cp: int) -> int {
+    if cp < 0 or cp > 1114111 {
+        give back 0
+    }
+    if cp >= 55296 and cp <= 57343 {
+        give back 0
+    }
+    give back 1
+}
+
+task r2f_utf8_encoded_len(cp: int) -> int {
+    if r2f_utf8_is_scalar(cp) == 0 {
+        give back 0
+    }
+    if cp <= 127 {
+        give back 1
+    }
+    if cp <= 2047 {
+        give back 2
+    }
+    if cp <= 65535 {
+        give back 3
+    }
+    give back 4
+}
+
+task r2f_utf8_encode_packed(cp: int) -> int {
+    pilot n = r2f_utf8_encoded_len(cp)
+    if n == 0 {
+        give back -1
+    }
+    if n == 1 {
+        give back cp
+    }
+    if n == 2 {
+        pilot b0 = 192 | (cp >> 6)
+        pilot b1 = 128 | (cp & 63)
+        give back b0 | (b1 << 8)
+    }
+    if n == 3 {
+        pilot b0 = 224 | (cp >> 12)
+        pilot b1 = 128 | ((cp >> 6) & 63)
+        pilot b2 = 128 | (cp & 63)
+        give back b0 | (b1 << 8) | (b2 << 16)
+    }
+    pilot b0 = 240 | (cp >> 18)
+    pilot b1 = 128 | ((cp >> 12) & 63)
+    pilot b2 = 128 | ((cp >> 6) & 63)
+    pilot b3 = 128 | (cp & 63)
+    give back b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+task r2f_ascii_upper(b: int) -> int {
+    pilot u = b & 255
+    if u >= 97 and u <= 122 {
+        give back u - 32
+    }
+    give back u
+}
+
+task r2f_ascii_lower(b: int) -> int {
+    pilot u = b & 255
+    if u >= 65 and u <= 90 {
+        give back u + 32
+    }
+    give back u
+}
+
+task r2f_ascii_isspace(b: int) -> int {
+    pilot u = b & 255
+    if u == 32 or (u >= 9 and u <= 13) {
+        give back 1
+    }
+    give back 0
+}

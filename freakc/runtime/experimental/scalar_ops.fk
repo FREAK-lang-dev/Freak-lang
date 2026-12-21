@@ -1,0 +1,91 @@
+-- Private Runtime2Freak ABI-1 experimental scalar kernels.
+-- Signed int64 carries all 64 bits; arithmetic right shifts are masked to
+-- discard sign-fill bits where unsigned logical right shift is required.
+
+task r2f_bucket_mix64(k: int) -> int {
+    pilot z = k
+    z = (z ^ ((z >> 30) & 17179869183)) * -4658895280553007687
+    z = (z ^ ((z >> 27) & 137438953471)) * -7723592293110705685
+    give back z ^ ((z >> 31) & 8589934591)
+}
+
+task r2f_fnv1a_step(h: int, byte_val: int) -> int {
+    give back (h ^ (byte_val & 255)) * 1099511628211
+}
+
+task r2f_append_capacity(cur_cap: int, needed: int) -> int {
+    pilot cap = cur_cap
+    if cap < 16 {
+        cap = 16
+    }
+    if needed <= cap {
+        give back cap
+    }
+    repeat while cap < needed {
+        if cap > 4611686018427387903 {
+            give back needed
+        }
+        cap *= 2
+    }
+    give back cap
+}
+
+task r2f_int64_decimal_len(v: int) -> int {
+    if v == 0 {
+        give back 1
+    }
+    if v == -9223372036854775808 {
+        give back 20
+    }
+    pilot len = 0
+    pilot n = v
+    if n < 0 {
+        len = 1
+        n = -n
+    }
+    repeat while n > 0 {
+        n /= 10
+        len += 1
+    }
+    give back len
+}
+
+task r2f_clamp_i64(v: int, lo: int, hi: int) -> int {
+    if lo > hi {
+        give back lo
+    }
+    if v < lo {
+        give back lo
+    }
+    if v > hi {
+        give back hi
+    }
+    give back v
+}
+
+task r2f_sha256_rotr32(x: int, n: int) -> int {
+    pilot u = x & 4294967295
+    pilot s = n & 31
+    if s == 0 {
+        give back u
+    }
+    pilot shift_l = 32 - s
+    pilot rmask = (1 << shift_l) - 1
+    give back (((u >> s) & rmask) | (u << shift_l)) & 4294967295
+}
+
+task r2f_sha256_ch(x: int, y: int, z: int) -> int {
+    give back ((x & y) ^ ((~x) & z)) & 4294967295
+}
+
+task r2f_sha256_maj(x: int, y: int, z: int) -> int {
+    give back ((x & y) ^ (x & z) ^ (y & z)) & 4294967295
+}
+
+task r2f_sha256_sigma0(x: int) -> int {
+    give back (r2f_sha256_rotr32(x, 2) ^ r2f_sha256_rotr32(x, 13) ^ r2f_sha256_rotr32(x, 22)) & 4294967295
+}
+
+task r2f_sha256_sigma1(x: int) -> int {
+    give back (r2f_sha256_rotr32(x, 6) ^ r2f_sha256_rotr32(x, 11) ^ r2f_sha256_rotr32(x, 25)) & 4294967295
+}
