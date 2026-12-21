@@ -126,17 +126,34 @@ static int ib2_write_object(const char *path, LLVMMemoryBufferRef bytes, const c
     return ok;
 }
 
-/* Standalone-only optimizer: keep vectorization off so GCC/LLVM do not emit
- * .rodata.cst16 constant pools outside the closed ABI-1 ELF64 profile. */
+/* Standalone-only optimizer: LLVM 22's default<O2>/default<O3> aliases
+ * unconditionally overwrite PTO.LoopVectorization and PTO.SLPVectorization
+ * to true, emitting .rodata.cst16 constant pools outside the closed ABI-1
+ * ELF64 profile. Run default<O1> (which leaves vectorization disabled) plus
+ * explicit scalar O2/O3 passes while keeping full O2/O3 TargetMachine codegen. */
+static const char *ib2_r2f_opt_pipeline(int64_t optimization) {
+    if (optimization >= 3) {
+        return "default<O1>,function(aggressive-instcombine,gvn,jump-threading,correlated-propagation,dse,adce,simplifycfg,loop-unroll,instcombine,simplifycfg)";
+    }
+    return "default<O1>,function(gvn,jump-threading,correlated-propagation,dse,adce,simplifycfg,loop-unroll,instcombine,simplifycfg)";
+}
+
+static LLVMPassBuilderOptionsRef ib2_r2f_pass_options(int64_t optimization) {
+    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    LLVMPassBuilderOptionsSetLoopInterleaving(options, 0);
+    LLVMPassBuilderOptionsSetLoopVectorization(options, 0);
+    LLVMPassBuilderOptionsSetSLPVectorization(options, 0);
+    if (optimization >= 3) {
+        LLVMPassBuilderOptionsSetInlinerThreshold(options, 275);
+    }
+    return options;
+}
+
 static int ib2_r2f_optimize_module(LLVMModuleRef module, LLVMTargetMachineRef tm,
                                    int64_t optimization, const char *route) {
     if (optimization == 0) return 1;
-    char pipeline[32];
-    snprintf(pipeline, sizeof(pipeline), "default<O%lld>", (long long)optimization);
-    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
-    LLVMPassBuilderOptionsSetLoopVectorization(options, 0);
-    LLVMPassBuilderOptionsSetSLPVectorization(options, 0);
-    LLVMErrorRef err = LLVMRunPasses(module, pipeline, tm, options);
+    LLVMPassBuilderOptionsRef options = ib2_r2f_pass_options(optimization);
+    LLVMErrorRef err = LLVMRunPasses(module, ib2_r2f_opt_pipeline(optimization), tm, options);
     LLVMDisposePassBuilderOptions(options);
     if (!err) return 1;
     char *text = LLVMGetErrorMessage(err);
@@ -410,12 +427,8 @@ static int ib2_mt_verify_module(LLVMModuleRef module, ib2_mt_diag *diag) {
 static int ib2_mt_optimize_module(LLVMModuleRef module, LLVMTargetMachineRef tm,
                                   int64_t optimization, ib2_mt_diag *diag) {
     if (optimization == 0) return 1;
-    char pipeline[32];
-    snprintf(pipeline, sizeof(pipeline), "default<O%lld>", (long long)optimization);
-    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
-    LLVMPassBuilderOptionsSetLoopVectorization(options, 0);
-    LLVMPassBuilderOptionsSetSLPVectorization(options, 0);
-    LLVMErrorRef err = LLVMRunPasses(module, pipeline, tm, options);
+    LLVMPassBuilderOptionsRef options = ib2_r2f_pass_options(optimization);
+    LLVMErrorRef err = LLVMRunPasses(module, ib2_r2f_opt_pipeline(optimization), tm, options);
     LLVMDisposePassBuilderOptions(options);
     if (!err) return 1;
     char *text = LLVMGetErrorMessage(err);
