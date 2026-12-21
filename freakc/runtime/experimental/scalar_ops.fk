@@ -65,13 +65,7 @@ task r2f_clamp_i64(v: int, lo: int, hi: int) -> int {
 
 task r2f_sha256_rotr32(x: int, n: int) -> int {
     pilot u = x & 4294967295
-    pilot s = n & 31
-    if s == 0 {
-        give back u
-    }
-    pilot shift_l = 32 - s
-    pilot rmask = (1 << shift_l) - 1
-    give back (((u >> s) & rmask) | (u << shift_l)) & 4294967295
+    give back ((u | (u << 32)) >> (n & 31)) & 4294967295
 }
 
 task r2f_sha256_ch(x: int, y: int, z: int) -> int {
