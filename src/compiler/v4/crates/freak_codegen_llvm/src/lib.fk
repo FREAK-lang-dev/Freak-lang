@@ -11842,7 +11842,9 @@ task v4_codegen_llvm_debug_span_offset(span: word) -> int {
 -- The marker naming a body's DISubprogram: its module and line, then its
 -- FREAK name. The line is the earliest scope of the body (parameters and
 -- top-level statements are scoped to the task item, so it is the task
--- header's line); "" when no span of the body can be placed.
+-- header's line). A task with neither (`task idle() -> void {}`) still has
+-- its implicit return, so it takes the span of its own declaration. "" when no
+-- span of the body can be placed.
 task v4_codegen_llvm_debug_body_marker_line(mir_id: int, body_id: int) -> word {
     pilot first = 0 - 1
     pilot local_id = 0
@@ -11858,6 +11860,7 @@ task v4_codegen_llvm_debug_body_marker_line(mir_id: int, body_id: int) -> word {
         if offset >= 0 and (first < 0 or offset < first) { first = offset }
         stmt_id += 1
     }
+    if first < 0 { first = v4_codegen_llvm_debug_span_offset(v4_mir_callable_source_span_for_def(v4_mir_ty_id(mir_id), v4_mir_body_def(mir_id, body_id))) }
     if first < 0 { give back "" }
     pilot place = v4_codegen_llvm_debug_place(first)
     pilot line_end = v4_index_of_from(place, " ", v4_index_of_from(place, " ", 0) + 1)
