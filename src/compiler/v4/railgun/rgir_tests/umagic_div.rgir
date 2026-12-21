@@ -1,0 +1,170 @@
+; Unsigned division and remainder by constants (multiply-high under
+; MAGNETO, including the 65-bit multiplier path for 7) against the same
+; divisors passed in at run time (div), over 200000 pseudo-random
+; values and the extremes.
+; expect-stdout: 0 0 6148914691236517205 5
+module "umagic_div"
+
+global @fmt: align 1, const = c"%ld %ld %lu %lu\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @check(i64 %x, i64 %v3, i64 %v7, i64 %v10, i64 %v25, i64 %v641, i64 %v1000, i64 %v12345, i64 %v1000000007) -> i64 {
+
+entry(%x: i64, %v3: i64, %v7: i64, %v10: i64, %v25: i64, %v641: i64, %v1000: i64, %v12345: i64, %v1000000007: i64):
+  %acc0 = const.i64 0
+  %c3 = const.i64 3
+  %kudiv3 = udiv %x, %c3
+  %rudiv3 = udiv %x, %v3
+  %nudiv3 = icmp.ne %kudiv3, %rudiv3
+  %zudiv3 = zext.i64 %nudiv3
+  %audiv3 = add %acc0, %zudiv3
+  %kurem3 = urem %x, %c3
+  %rurem3 = urem %x, %v3
+  %nurem3 = icmp.ne %kurem3, %rurem3
+  %zurem3 = zext.i64 %nurem3
+  %aurem3 = add %audiv3, %zurem3
+  %c7 = const.i64 7
+  %kudiv7 = udiv %x, %c7
+  %rudiv7 = udiv %x, %v7
+  %nudiv7 = icmp.ne %kudiv7, %rudiv7
+  %zudiv7 = zext.i64 %nudiv7
+  %audiv7 = add %aurem3, %zudiv7
+  %kurem7 = urem %x, %c7
+  %rurem7 = urem %x, %v7
+  %nurem7 = icmp.ne %kurem7, %rurem7
+  %zurem7 = zext.i64 %nurem7
+  %aurem7 = add %audiv7, %zurem7
+  %c10 = const.i64 10
+  %kudiv10 = udiv %x, %c10
+  %rudiv10 = udiv %x, %v10
+  %nudiv10 = icmp.ne %kudiv10, %rudiv10
+  %zudiv10 = zext.i64 %nudiv10
+  %audiv10 = add %aurem7, %zudiv10
+  %kurem10 = urem %x, %c10
+  %rurem10 = urem %x, %v10
+  %nurem10 = icmp.ne %kurem10, %rurem10
+  %zurem10 = zext.i64 %nurem10
+  %aurem10 = add %audiv10, %zurem10
+  %c25 = const.i64 25
+  %kudiv25 = udiv %x, %c25
+  %rudiv25 = udiv %x, %v25
+  %nudiv25 = icmp.ne %kudiv25, %rudiv25
+  %zudiv25 = zext.i64 %nudiv25
+  %audiv25 = add %aurem10, %zudiv25
+  %kurem25 = urem %x, %c25
+  %rurem25 = urem %x, %v25
+  %nurem25 = icmp.ne %kurem25, %rurem25
+  %zurem25 = zext.i64 %nurem25
+  %aurem25 = add %audiv25, %zurem25
+  %c641 = const.i64 641
+  %kudiv641 = udiv %x, %c641
+  %rudiv641 = udiv %x, %v641
+  %nudiv641 = icmp.ne %kudiv641, %rudiv641
+  %zudiv641 = zext.i64 %nudiv641
+  %audiv641 = add %aurem25, %zudiv641
+  %kurem641 = urem %x, %c641
+  %rurem641 = urem %x, %v641
+  %nurem641 = icmp.ne %kurem641, %rurem641
+  %zurem641 = zext.i64 %nurem641
+  %aurem641 = add %audiv641, %zurem641
+  %c1000 = const.i64 1000
+  %kudiv1000 = udiv %x, %c1000
+  %rudiv1000 = udiv %x, %v1000
+  %nudiv1000 = icmp.ne %kudiv1000, %rudiv1000
+  %zudiv1000 = zext.i64 %nudiv1000
+  %audiv1000 = add %aurem641, %zudiv1000
+  %kurem1000 = urem %x, %c1000
+  %rurem1000 = urem %x, %v1000
+  %nurem1000 = icmp.ne %kurem1000, %rurem1000
+  %zurem1000 = zext.i64 %nurem1000
+  %aurem1000 = add %audiv1000, %zurem1000
+  %c12345 = const.i64 12345
+  %kudiv12345 = udiv %x, %c12345
+  %rudiv12345 = udiv %x, %v12345
+  %nudiv12345 = icmp.ne %kudiv12345, %rudiv12345
+  %zudiv12345 = zext.i64 %nudiv12345
+  %audiv12345 = add %aurem1000, %zudiv12345
+  %kurem12345 = urem %x, %c12345
+  %rurem12345 = urem %x, %v12345
+  %nurem12345 = icmp.ne %kurem12345, %rurem12345
+  %zurem12345 = zext.i64 %nurem12345
+  %aurem12345 = add %audiv12345, %zurem12345
+  %c1000000007 = const.i64 1000000007
+  %kudiv1000000007 = udiv %x, %c1000000007
+  %rudiv1000000007 = udiv %x, %v1000000007
+  %nudiv1000000007 = icmp.ne %kudiv1000000007, %rudiv1000000007
+  %zudiv1000000007 = zext.i64 %nudiv1000000007
+  %audiv1000000007 = add %aurem12345, %zudiv1000000007
+  %kurem1000000007 = urem %x, %c1000000007
+  %rurem1000000007 = urem %x, %v1000000007
+  %nurem1000000007 = icmp.ne %kurem1000000007, %rurem1000000007
+  %zurem1000000007 = zext.i64 %nurem1000000007
+  %aurem1000000007 = add %audiv1000000007, %zurem1000000007
+  ret %aurem1000000007
+}
+
+; x and its high half, so small and huge dividends both run
+fn sysv @round(i64 %x, i64 %v3, i64 %v7, i64 %v10, i64 %v25, i64 %v641, i64 %v1000, i64 %v12345, i64 %v1000000007) -> i64 {
+
+entry(%x: i64, %v3: i64, %v7: i64, %v10: i64, %v25: i64, %v641: i64, %v1000: i64, %v12345: i64, %v1000000007: i64):
+  %a = call @check(%x, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %c32 = const.i64 32
+  %h = lshr %x, %c32
+  %b = call @check(%h, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %s = add %a, %b
+  ret %s
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %v3 = const.i64 3
+  %v7 = const.i64 7
+  %v10 = const.i64 10
+  %v25 = const.i64 25
+  %v641 = const.i64 641
+  %v1000 = const.i64 1000
+  %v12345 = const.i64 12345
+  %v1000000007 = const.i64 1000000007
+  %zero = const.i64 0
+  %one = const.i64 1
+  %seed = const.i64 88172645463325252
+  %n = const.i64 200000
+  br loop(%zero, %seed, %zero)
+
+loop(%i: i64, %x: i64, %bad: i64):
+  %m = call @round(%x, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %bad2 = add %bad, %m
+  %mul = const.i64 6364136223846793005
+  %inc = const.i64 1442695040888963407
+  %xm = mul %x, %mul
+  %x2 = add %xm, %inc
+  %i2 = add %i, %one
+  %more = icmp.slt %i2, %n
+  cond_br %more, loop(%i2, %x2, %bad2), done
+
+done:
+  %max = const.i64 9223372036854775807
+  %negmax = const.i64 -9223372036854775807
+  %min = sub %negmax, %one
+  %m1 = const.i64 -1
+  %e1 = call @check(%max, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %e2 = call @check(%negmax, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %e3 = call @check(%min, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %e4 = call @check(%m1, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %e5 = call @check(%zero, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %e6 = call @check(%one, %v3, %v7, %v10, %v25, %v641, %v1000, %v12345, %v1000000007)
+  %t1 = add %e1, %e2
+  %t2 = add %t1, %e3
+  %t3 = add %t2, %e4
+  %t4 = add %t3, %e5
+  %t5 = add %t4, %e6
+  %c3 = const.i64 3
+  %q = udiv %m1, %c3
+  %c10 = const.i64 10
+  %r = urem %m1, %c10
+  %f = global_addr @fmt
+  call @printf(%f, %bad2, %t5, %q, %r)
+  %ret = const.i32 0
+  ret %ret
+}

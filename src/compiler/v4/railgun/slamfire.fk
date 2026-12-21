@@ -690,6 +690,38 @@ task sf_magic(d: int) -> bool {
     give back true
 }
 
+-- ---- unsigned division by a constant ----
+-- sf_umagic(d), 3 <= d < 2^30 not a power of two: GCC's choose_multiplier
+-- for 64-bit unsigned division (precision 64): m_high = floor((2^(64+l)
+-- + 2^l) / d), halved with m_low = floor(2^(64+l) / d) as for the signed
+-- case. sf_magic_add: m_high needs 65 bits; sf_magic_m holds its low 64
+-- (m - 2^64) and the quotient is ((n - t) >> 1 + t) >> (sh - 1) for t =
+-- the high half of n * sf_magic_m. Otherwise q = high half >> sh. Both
+-- hold for every 64-bit n (Granlund-Montgomery, Hacker's Delight 10-8).
+task sf_umagic(d: int) -> bool {
+    if d < 3 or d >= 1073741824 or cd_log2(d) >= 0 { give back false }
+    pilot l = 0
+    repeat until (1 << l) >= d { l += 1 }
+    sf_limb_div(1 << l, 0, 0, d, false)
+    sf_limb_div(1 << l, 0, 1 << l, d, true)
+    pilot sh = l
+    repeat until sh == 0 or not sf_limb_half_less() {
+        sf_limb_halve()
+        sh -= 1
+    }
+    if sf_hb[2] > 1 { give back false }
+    sf_magic_add = sf_hb[2] == 1
+    if sf_magic_add and sh < 1 { give back false }
+    sf_magic_sh = sh
+    -- the low 64 bits as an i64 bit pattern
+    if sf_hb[1] < 2147483648 {
+        sf_magic_m = sf_hb[1] * SF_LIMB + sf_hb[0]
+    } else {
+        sf_magic_m = (sf_hb[1] - SF_LIMB) * SF_LIMB + sf_hb[0]
+    }
+    give back true
+}
+
 -- The instruction after i that emits code: rematerialized values in
 -- between (MAGNETO's constants and slot addresses) emit nothing and keep
 -- the flags.
@@ -1140,6 +1172,34 @@ task sf_instruction(i: int) -> void {
         if op == ro_srem { sf_rr(mz_mov, sf_rax, 8, sf_rdx, 8) }
         sf_norm(ty)
         sf_store(res, sf_rax)
+    } else if (op == ro_udiv or op == ro_urem) and ty == ri_i64 and mg_imm(c) and sf_umagic(sf_imm_of(c)) {
+        -- by a constant: the high half of n * magic (unsigned mul),
+        -- shifted; urem takes n - q * d
+        pilot rx = sf_reg_of(a, sf_rcx)
+        sf_mov_imm(sf_magic_m)
+        rg_x_reg(0, rx, 8)
+        rg_x(mz_mul, 1)
+        if sf_magic_add {
+            sf_rr(mz_mov, sf_rax, 8, rx, 8)
+            sf_rr(mz_sub, sf_rax, 8, sf_rdx, 8)
+            sf_ri(mz_shr, sf_rax, 8, 1)
+            sf_rr(mz_add, sf_rdx, 8, sf_rax, 8)
+            if sf_magic_sh > 1 { sf_ri(mz_shr, sf_rdx, 8, sf_magic_sh - 1) }
+        } else if sf_magic_sh > 0 {
+            sf_ri(mz_shr, sf_rdx, 8, sf_magic_sh)
+        }
+        if op == ro_udiv {
+            sf_store(res, sf_rdx)
+        } else {
+            rg_x_reg(0, sf_rdx, 8)
+            rg_x_reg(1, sf_rdx, 8)
+            rg_x_imm(2, sf_imm_of(c))
+            rg_x(mz_imul, 3)
+            pilot w = sf_work(res, a)
+            if w != rx { sf_rr(mz_mov, w, 8, rx, 8) }
+            sf_rr(mz_sub, w, 8, sf_rdx, 8)
+            sf_store(res, w)
+        }
     } else if op == ro_udiv or op == ro_urem {
         sf_load(sf_rax, a)
         sf_zext(sf_rax, ty)
