@@ -202,6 +202,19 @@ task preview_std_root() -> word {
     give back ""
 }
 
+-- Where a relative source path starts, for the line tables: the program is
+-- debugged from anywhere, and the engine cannot read its own working
+-- directory. "" keeps the relative directory (no worse than leaving it out).
+-- Windows spells a canonical path \\?\C:\..., which debuggers do not open.
+task preview_build_directory() -> word {
+    pilot current = fs::canonical_path(".")
+    pilot mut path = ""
+    if fs::result_ok(current) { path = fs::result_word(current) }
+    fs::result_release(current)
+    if preview_windows() and path.starts_with("\\\\?\\") and path.length() > 6 and path.char_at(5) == ":" { path = path.substring(4, path.length() - 4) }
+    give back path
+}
+
 task preview_module(source: word) -> word {
     pilot command = process::command_new(preview_engine)
     process::command_arg(command, source)
@@ -210,7 +223,13 @@ task preview_module(source: word) -> word {
     if preview_root_mode != "" { process::command_arg(command, preview_root_mode) }
     pilot std_root = preview_std_root()
     if std_root != "" { process::command_arg(command, "std=" + std_root) }
-    if preview_debug_lines { process::command_arg(command, "debug=lines") }
+    if preview_debug_lines {
+        process::command_arg(command, "debug=lines")
+        if not preview_absolute(source) {
+            pilot build_directory = preview_build_directory()
+            if build_directory != "" { process::command_arg(command, "debugdir=" + build_directory) }
+        }
+    }
     pilot output = preview_capture(command, "V4 frontend/codegen", 120000, 33554432)
     if preview_error != "" { give back "" }
     pilot module = preview_protocol_module(output)
@@ -684,6 +703,34 @@ task preview_compile(stage_root: word, tls: bool) -> bool {
     give back true
 }
 
+-- On Darwin the program holds no line tables: Clang -g runs dsymutil, which
+-- writes them to program.dSYM beside the program, here inside the staging
+-- directory. Move the two files debuggers read next to the published program,
+-- under its name (lldb looks for <program>.dSYM/Contents/Resources/DWARF/<program>).
+task preview_publish_dsym(owned: int, parent: int, leaf: word) -> bool {
+    pilot staged = preview_program_name() + ".dSYM/Contents/"
+    pilot tables = fs::open_relative_dir_ticket(owned, staged + "Resources/DWARF")
+    pilot found = fs::result_ok(tables)
+    fs::result_release(tables)
+    if not found { give back preview_fail("Clang -g wrote no .dSYM for the program") }
+    pilot bundle = leaf + ".dSYM/Contents/"
+    if not preview_mkdirs(parent, bundle + "Resources/DWARF/" + leaf) { give back false }
+    if not preview_publish_dsym_file(owned, staged + "Info.plist", parent, bundle + "Info.plist") { give back false }
+    give back preview_publish_dsym_file(owned, staged + "Resources/DWARF/" + preview_program_name(), parent, bundle + "Resources/DWARF/" + leaf)
+}
+
+-- Replace one file of a .dSYM that an earlier build may have left.
+task preview_publish_dsym_file(owned: int, from: word, parent: int, to: word) -> bool {
+    pilot stale = fs::remove_relative_file_checked(parent, to)
+    fs::result_release(stale)
+    pilot moved = fs::rename_relative_new_checked(owned, from, parent, to)
+    pilot valid = fs::result_ok(moved)
+    pilot error = fs::result_error(moved)
+    fs::result_release(moved)
+    if not valid { give back preview_fail("cannot publish " + to + ": " + error) }
+    give back true
+}
+
 task preview_publish(source: word, requested: word, build: bool) -> bool {
     pilot destination = preview_output(source, requested)
     if destination == "" { give back false }
@@ -720,6 +767,7 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
         if not valid { preview_fail("preview publication failed: " + error)
             if completed { say "Preview output was published but its directory durability check failed: " + destination } }
     }
+    if valid and build and preview_debug_lines and preview_selected_target.contains("-apple-") { valid = preview_publish_dsym(owned, parent, leaf) }
     fs::result_release(parent)
     pilot cleaned = preview_cleanup(owned)
     give back valid and cleaned
