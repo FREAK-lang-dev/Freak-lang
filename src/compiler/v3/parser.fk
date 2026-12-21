@@ -93,6 +93,8 @@ task parser_take_ident(context: word) -> word {
 
 -- V3 supports concrete dynamic-list annotations without general generics.
 task parser_take_type(context: word) -> word {
+    -- extern [C] task(x: c_int) -> c_int: a C function pointer (bible 16.5).
+    if cur_tok_type() == TOK_KW and cur_tok_val() == "extern" { give back ffi_parse_fn_type(context) }
     pilot name = parser_take_ident(context)
     if name == "List" and cur_tok_val() == "<" {
         advance_tok()
@@ -1122,12 +1124,43 @@ task parse_stmt() -> int {
     pilot ttype: word = array_get(tok_types, parse_idx)
     pilot tval: word = array_get(tok_vals, parse_idx)
 
-    -- Skip @annotations
-    if ttype == TOK_PUNCT and tval == "@" {
+    -- Skip @annotations. @extern_callback("ABI") turns the task that follows
+    -- into a C callback (bible 16.5); the others are narrative markers.
+    pilot callback_seen = false
+    pilot callback_abi = ""
+    pilot callback_args = 0
+    repeat until not (ttype == TOK_PUNCT and tval == "@") {
         advance_tok()
-        parser_take_ident("annotation name")
+        pilot annotation = parser_take_ident("annotation name")
+        if annotation == "extern_callback" {
+            callback_seen = true
+            if match_tok(TOK_PUNCT, "(") {
+                pilot depth = 0
+                pilot afin = false
+                if match_tok(TOK_PUNCT, ")") { afin = true }
+                else { callback_args = 1 }
+                repeat until afin {
+                    if parser_at_eof() { afin = true }
+                    else if depth == 0 and cur_tok_type() == TOK_PUNCT and cur_tok_val() == ")" { advance_tok() afin = true }
+                    else {
+                        if depth == 0 and cur_tok_type() == TOK_PUNCT and cur_tok_val() == "," { callback_args += 1 }
+                        else if callback_args == 1 and callback_abi == "" { callback_abi = cur_tok_val() }
+                        if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "(" { depth += 1 }
+                        if cur_tok_type() == TOK_PUNCT and cur_tok_val() == ")" { depth -= 1 }
+                        advance_tok()
+                    }
+                }
+            }
+        }
         ttype = array_get(tok_types, parse_idx)
         tval = array_get(tok_vals, parse_idx)
+    }
+    if callback_seen {
+        if ttype == TOK_KW and tval == "task" {
+            advance_tok()
+            give back parse_extern_callback_task(callback_abi, callback_args)
+        }
+        diag_error("@extern_callback applies only to tasks", "remove @extern_callback or move it to a top-level task declaration")
     }
 
     pilot stmt_line = current_source_location()
@@ -1681,6 +1714,13 @@ task ffi_normalize_arch(triple: word) -> word {
 -- Reads one type in an extern [C] signature, returning "ABI|FREAK" or "" after
 -- a diagnostic. Pointers are addresses (FREAK int) and C widths behave as int.
 task ffi_take_c_type(context: word, is_return: bool) -> word {
+    -- A C function pointer travels as an address; its FREAK type keeps the
+    -- signature so calls through it and callback coercions are checked.
+    if cur_tok_type() == TOK_KW and cur_tok_val() == "extern" {
+        pilot fn_type = ffi_parse_fn_type(context)
+        if fn_type == "" { give back "" }
+        give back "ptr|" + fn_type
+    }
     if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "*" {
         advance_tok()
         if cur_tok_type() == TOK_IDENT and cur_tok_val() == "const" { advance_tok() }
@@ -1735,6 +1775,356 @@ task ffi_take_path_ident(context: word) -> word {
     give back name
 }
 
+-- ---------- C function pointers and @extern_callback (bible 16.5) ----------
+-- An extern task type `extern [ABI] task(a: c_int, p: *mut c_void) -> c_int`
+-- is one FREAK type whose value is the function's address. Inside the
+-- compiler it is spelled
+--   xfn__ABI__PARAM_PARAM__RET
+-- with the C ABI codes above (no ',', ':' or '|', so it travels through the
+-- name:type parameter lists unchanged). ABI is C, cdecl, system, win64 or
+-- sysv64 and is part of the type, as in V4: a "system" callback does not fit
+-- an extern [C] slot. Diagnostics show the source spelling (ffi_fn_display).
+pilot ffi_fn_type_depth = 0
+-- Checker-only type of ffi::extern_task(address): it fits any extern task
+-- slot (an annotated binding, a parameter, a give back) and nothing else.
+pilot FFI_EXTERN_TASK_ANY = "extern_task_any"
+
+task ffi_is_fn_type(type_name: word) -> bool {
+    give back type_name.starts_with("xfn__")
+}
+
+-- Part 0 is "xfn", 1 the ABI, 2 the "_"-joined parameter codes, 3 the return.
+task ffi_fn_part(type_name: word, index: int) -> word {
+    pilot current = 0
+    pilot part = ""
+    pilot i = 0
+    pilot n = type_name.length()
+    repeat until i >= n {
+        if i + 1 < n and type_name.char_at(i) == "_" and type_name.char_at(i + 1) == "_" {
+            if current == index { give back part }
+            current += 1
+            part = ""
+            i += 2
+        } else {
+            part = part + type_name.char_at(i)
+            i += 1
+        }
+    }
+    if current == index { give back part }
+    give back ""
+}
+
+task ffi_fn_abi(type_name: word) -> word { give back ffi_fn_part(type_name, 1) }
+task ffi_fn_ret_abi(type_name: word) -> word { give back ffi_fn_part(type_name, 3) }
+
+task ffi_fn_param_count(type_name: word) -> int {
+    pilot params = ffi_fn_part(type_name, 2)
+    if params == "" { give back 0 }
+    pilot count = 1
+    pilot i = 0
+    repeat params.length() times {
+        if params.char_at(i) == "_" { count += 1 }
+        i += 1
+    }
+    give back count
+}
+
+task ffi_fn_param_abi(type_name: word, index: int) -> word {
+    pilot params = ffi_fn_part(type_name, 2)
+    pilot current = 0
+    pilot part = ""
+    pilot i = 0
+    repeat params.length() times {
+        pilot c = params.char_at(i)
+        if c == "_" {
+            if current == index { give back part }
+            current += 1
+            part = ""
+        } else { part = part + c }
+        i += 1
+    }
+    if current == index { give back part }
+    give back ""
+}
+
+-- The FREAK value type a C ABI code travels as (bible 16.7: C integers and
+-- pointers are int, C floats num, c_bool bool).
+task ffi_abi_freak_type(abi: word) -> word {
+    if abi == "void" { give back "void" }
+    if abi == "bool" { give back "bool" }
+    if abi == "f32" or abi == "f64" { give back "num" }
+    give back "int"
+}
+
+task ffi_abi_display(abi: word) -> word {
+    if abi == "i8" or abi == "char" { give back "c_char" }
+    if abi == "u8" { give back "c_uchar" }
+    if abi == "i16" { give back "c_short" }
+    if abi == "u16" { give back "c_ushort" }
+    if abi == "i32" { give back "c_int" }
+    if abi == "u32" { give back "c_uint" }
+    if abi == "i64" { give back "isize" }
+    if abi == "u64" { give back "usize" }
+    if abi == "long" { give back "c_long" }
+    if abi == "ulong" { give back "c_ulong" }
+    if abi == "bool" { give back "c_bool" }
+    if abi == "f32" { give back "c_float" }
+    if abi == "f64" { give back "c_double" }
+    if abi == "ptr" { give back "*mut c_void" }
+    give back abi
+}
+
+task ffi_fn_display(type_name: word) -> word {
+    pilot out = "extern [" + ffi_fn_abi(type_name) + "] task("
+    pilot j = 0
+    repeat ffi_fn_param_count(type_name) times {
+        if j > 0 { out = out + ", " }
+        out = out + ffi_abi_display(ffi_fn_param_abi(type_name, j))
+        j += 1
+    }
+    give back out + ") -> " + ffi_abi_display(ffi_fn_ret_abi(type_name))
+}
+
+-- 32-bit x86 Windows is the one target where "system" (WinAPI stdcall)
+-- differs from the C convention; everywhere else both are the C convention.
+task ffi_system_is_stdcall() -> bool {
+    if ffi_host_target_os() != "windows" { give back false }
+    pilot arch = ffi_host_target_arch()
+    give back arch == "i386" or arch == "i486" or arch == "i586" or arch == "i686" or arch == "x86"
+}
+
+task ffi_abi_is_stdcall(abi: word) -> bool {
+    give back abi == "system" and ffi_system_is_stdcall()
+}
+
+-- Normalizes a callback ABI (an extern task type's [ABI] or the argument of
+-- @extern_callback) the way V4 does, or reports it and gives back "".
+-- `label` is "callback" or "@extern_callback", matching V4's headlines.
+task ffi_check_callback_abi(raw: word, label: word, owner: word) -> word {
+    if raw == "C" or raw == "c" { give back "C" }
+    if raw == "cdecl" or raw == "system" { give back raw }
+    if raw == "win64" or raw == "sysv64" {
+        pilot native_cc = "sysv64"
+        if ffi_host_target_os() == "windows" { native_cc = "win64" }
+        if raw != native_cc or ffi_host_target_arch() != "x86_64" {
+            diag_error("calling convention " + raw + " does not match this target in " + owner, "V3.5 calls with the target's C convention; use \"C\" or \"system\"")
+            give back ""
+        }
+        give back raw
+    }
+    if raw == "stdcall" or raw == "fastcall" or raw == "thiscall" or raw == "vectorcall" {
+        diag_error("calling convention " + raw + " is not supported by V3.5 yet in " + owner, "use \"C\" or \"system\" (system is stdcall on 32-bit x86 Windows and the C convention elsewhere)")
+        give back ""
+    }
+    diag_error(label + " ABI is invalid in " + owner, owner + " uses " + raw + "; use \"C\", \"system\", or a supported calling convention like \"cdecl\"/\"win64\"/\"sysv64\"")
+    give back ""
+}
+
+-- Parses `extern [ABI] task(name: CTYPE, ...) -> CTYPE` (the current token is
+-- `extern`) and gives back its xfn__ type, or "" after a diagnostic.
+task ffi_parse_fn_type(context: word) -> word {
+    pilot nested = ffi_fn_type_depth > 0
+    advance_tok()
+    pilot owner = "extern task type in " + context
+    pilot cc = ""
+    pilot bad = false
+    if not match_tok(TOK_PUNCT, "[") {
+        diag_error("callback type must use extern ABI in " + context, "write extern [C] task(seed: c_int) -> c_int or extern [system] task(...) -> T")
+        give back ""
+    }
+    pilot afin = false
+    if match_tok(TOK_PUNCT, "]") {
+        diag_error("callback ABI is invalid in " + owner, "name one calling convention: extern [C] or extern [system]")
+        bad = true
+        afin = true
+    }
+    repeat until afin {
+        if parser_at_eof() {
+            diag_error("expected ']' to close the ABI list of an " + owner, "")
+            give back ""
+        }
+        pilot opt = cur_tok_val()
+        advance_tok()
+        if opt == "link" or opt == "load" or opt == "if" {
+            diag_error("callback ABI is invalid in " + owner, "an extern task type names only its calling convention; write extern [C] or extern [system] without link=..., load=... or if ...")
+            bad = true
+            repeat until parser_at_eof() or (cur_tok_type() == TOK_PUNCT and (cur_tok_val() == "," or cur_tok_val() == "]")) { advance_tok() }
+        } else if cc != "" {
+            diag_error("callback ABI is invalid in " + owner, "use one calling convention without duplicate entries")
+            bad = true
+        } else {
+            cc = ffi_check_callback_abi(opt, "callback", owner)
+            if cc == "" { bad = true }
+        }
+        if match_tok(TOK_PUNCT, "]") { afin = true }
+        else if not match_tok(TOK_PUNCT, ",") {
+            diag_error("expected ',' or ']' in the ABI list of an " + owner, "")
+            give back ""
+        }
+    }
+    if not match_tok(TOK_KW, "task") {
+        diag_error("expected 'task' after extern [" + cc + "] in " + context, "write extern [C] task(seed: c_int) -> c_int")
+        give back ""
+    }
+    expect_tok(TOK_PUNCT, "(")
+    ffi_fn_type_depth += 1
+    pilot abi_params = ""
+    pilot index = 0
+    pilot pfin = false
+    if match_tok(TOK_PUNCT, ")") { pfin = true }
+    repeat until pfin {
+        if parser_at_eof() {
+            diag_error("expected ')' to close the parameters of an " + owner, "")
+            pfin = true
+            bad = true
+        } else {
+            pilot label = "parameter " + word_from_int(index + 1)
+            if cur_tok_type() == TOK_KW and cur_tok_val() == "lend" {
+                diag_error("callback parameter type is not FFI-safe in " + owner, "a C function pointer cannot lend a word; take *const c_char and a usize length instead")
+                bad = true
+                advance_tok()
+            }
+            if cur_tok_type() == TOK_IDENT and array_get(tok_types, parse_idx + 1) == TOK_PUNCT and array_get(tok_vals, parse_idx + 1) == ":" {
+                label = "parameter '" + cur_tok_val() + "'"
+                advance_tok()
+                advance_tok()
+            }
+            if cur_tok_type() == TOK_PUNCT and cur_tok_val().starts_with(".") {
+                diag_error("variadic extern task types are not supported by V3.5 yet in " + owner, "C function pointers with args: ... are refused, as in V4; declare one fixed signature")
+                bad = true
+                repeat until not (cur_tok_type() == TOK_PUNCT and cur_tok_val().starts_with(".")) { advance_tok() }
+            } else {
+                pilot ptype = ffi_take_c_type("callback " + label + " of an " + owner, false)
+                if ptype == "" { bad = true }
+                else {
+                    if index > 0 { abi_params = abi_params + "_" }
+                    abi_params = abi_params + ffi_abi_part(ptype, 0)
+                    index += 1
+                }
+            }
+            if match_tok(TOK_PUNCT, ")") { pfin = true }
+            else if parser_at_eof() {
+                diag_error("expected ')' to close the parameters of an " + owner, "")
+                pfin = true
+                bad = true
+            } else { expect_tok(TOK_PUNCT, ",") }
+        }
+    }
+    pilot ret = "void|void"
+    if match_tok(TOK_PUNCT, "->") {
+        ret = ffi_take_c_type("callback return of an " + owner, true)
+        if ret == "" { bad = true }
+    }
+    ffi_fn_type_depth -= 1
+    if nested {
+        diag_error("an extern task type inside another extern task type is not supported by V3.5 yet in " + context, "pass the inner function as *mut c_void and convert it with ffi::extern_task inside the callback")
+        give back ""
+    }
+    if bad or cc == "" { give back "" }
+    give back "xfn__" + cc + "__" + abi_params + "__" + ffi_abi_part(ret, 0)
+}
+
+-- `@extern_callback(ABI) task name(p: CTYPE, ...) -> CTYPE { ... }`: a FREAK
+-- task C may call. Parameters and the return use the extern signature types
+-- (bible 16.1); inside the body they are the FREAK types C values travel as.
+-- The statement's extra carries the C side: xcb|ABI|RET_ABI|PARAM,PARAM,...
+-- (ABI is "" when the attribute was refused).
+task parse_extern_callback_task(abi_raw: word, arg_count: int) -> int {
+    pilot stmt_line = current_source_location()
+    pilot name = parser_take_ident("task name")
+    if cur_tok_type() == TOK_PUNCT and cur_tok_val() == "<" {
+        diag_error("@extern_callback tasks cannot be generic", "C calls one concrete signature; write " + name + " with std::ffi types and no type parameters")
+        repeat until parser_at_eof() or (cur_tok_type() == TOK_PUNCT and cur_tok_val() == ">") { advance_tok() }
+        if not parser_at_eof() { advance_tok() }
+    }
+    pilot cc = ""
+    if arg_count == 0 {
+        diag_error("@extern_callback needs an ABI", "write @extern_callback(\"C\") or @extern_callback(\"system\") on " + name)
+    } else if arg_count > 1 {
+        diag_error("@extern_callback takes one ABI", name + " uses extra arguments; @extern_callback accepts exactly one ABI string like \"C\" or \"system\"")
+    } else {
+        cc = ffi_check_callback_abi(abi_raw, "@extern_callback", "@extern_callback task " + name)
+    }
+    pilot params_file = current_source_file()
+    pilot params_line = word_to_int(current_source_line())
+    pilot params_col = current_source_col()
+    expect_tok(TOK_PUNCT, "(")
+    pilot params = ""
+    pilot abi_params = ""
+    pilot bad = false
+    pilot index = 0
+    pilot pfin = false
+    if match_tok(TOK_PUNCT, ")") { pfin = true }
+    repeat until pfin {
+        if parser_at_eof() {
+            parser_diag_unclosed_at("parameter list", ")", params_file, params_line, params_col)
+            pfin = true
+            bad = true
+        } else {
+            pilot lent = false
+            if cur_tok_type() == TOK_KW and cur_tok_val() == "lend" { lent = true advance_tok() }
+            pilot pname = parser_take_ident("parameter name")
+            expect_tok(TOK_PUNCT, ":")
+            if lent {
+                diag_error("@extern_callback parameter type is not FFI-safe", name + "." + pname + " lends a word to a callback; lend word crosses the C ABI only into an extern declaration. Take *const tiny and a std::ffi::c_size length instead.")
+                bad = true
+                ffi_take_path_ident("parameter type")
+            } else if cur_tok_type() == TOK_PUNCT and cur_tok_val().starts_with(".") {
+                diag_error("@extern_callback tasks cannot be variadic", "remove args: ... from " + name + " before exposing it as an FFI callback")
+                bad = true
+                repeat until not (cur_tok_type() == TOK_PUNCT and cur_tok_val().starts_with(".")) { advance_tok() }
+            } else {
+                pilot ptype = ffi_take_c_type("@extern_callback parameter '" + pname + "' of " + name, false)
+                if ptype == "" { bad = true }
+                else {
+                    if index > 0 {
+                        params = params + ","
+                        abi_params = abi_params + ","
+                    }
+                    params = params + pname + ":" + ffi_abi_part(ptype, 1)
+                    abi_params = abi_params + ffi_abi_part(ptype, 0)
+                    index += 1
+                }
+            }
+            if match_tok(TOK_PUNCT, ")") { pfin = true }
+            else if parser_at_eof() {
+                parser_diag_unclosed_at("parameter list", ")", params_file, params_line, params_col)
+                pfin = true
+                bad = true
+            } else { expect_tok(TOK_PUNCT, ",") }
+        }
+    }
+    pilot ret = "void|void"
+    if match_tok(TOK_PUNCT, "->") {
+        ret = ffi_take_c_type("@extern_callback return of " + name, true)
+        if ret == "" {
+            bad = true
+            ret = "void|void"
+        }
+    } else {
+        diag_error("@extern_callback return type is not FFI-safe", name + " must return an explicit FFI-safe type; write -> void when C expects no result")
+        bad = true
+    }
+    pilot body_id = parse_block()
+    pilot extra = ""
+    if cc != "" and not bad { extra = "xcb|" + cc + "|" + ffi_abi_part(ret, 0) + "|" + abi_params }
+    give back alloc_stmt(STMT_TASK, name, "", body_id, "", extra, params, ffi_abi_part(ret, 1), stmt_line)
+}
+
+-- The xcb|... extra of an @extern_callback task, or "".
+task ffi_callback_extra(stmt_id: int) -> word {
+    if stmt_id < 0 { give back "" }
+    if array_get(ast_stmt_kinds, stmt_id) != STMT_TASK { give back "" }
+    pilot extra: word = array_get(ast_stmt_extras, stmt_id)
+    if extra.starts_with("xcb|") { give back extra }
+    give back ""
+}
+
+-- The extern task type a bare reference to an @extern_callback task has.
+task ffi_callback_fn_type(extra: word) -> word {
+    give back "xfn__" + ffi_abi_part(extra, 1) + "__" + ffi_abi_part(extra, 3).replace(",", "_") + "__" + ffi_abi_part(extra, 2)
+}
+
 task ffi_abi_part(entry: word, index: int) -> word {
     pilot current = 0
     pilot part = ""
@@ -1781,6 +2171,10 @@ task ffi_extern_extra(name: word) -> word {
 -- std::ffi builtins: C strings, raw memory and manual library loading.
 task ffi_builtin_ret(name: word) -> word {
     if name == "ffi::cstring" or name == "ffi::alloc" or name == "ffi::open" or name == "ffi::symbol" { give back "int" }
+    -- ffi::address(f) is the address of a callback or C function pointer;
+    -- ffi::extern_task(address) takes the extern task type of its slot.
+    if name == "ffi::address" { give back "int" }
+    if name == "ffi::extern_task" { give back FFI_EXTERN_TASK_ANY }
     if name == "ffi::from_cstring" or name == "ffi::last_error" { give back "word" }
     if name == "ffi::free" or name == "ffi::close" { give back "void" }
     if name == "ffi::read_i8" or name == "ffi::read_u8" or name == "ffi::read_i16" or name == "ffi::read_u16" { give back "int" }
@@ -1808,7 +2202,7 @@ task ffi_builtin_llvm_bridge(name: word) -> bool {
 }
 
 task ffi_builtin_names() -> word {
-    pilot names = "cstring|from_cstring|alloc|free|open|symbol|close|last_error|"
+    pilot names = "cstring|from_cstring|alloc|free|open|symbol|close|last_error|address|extern_task|"
     names = names + "read_i8|read_u8|read_i16|read_u16|read_i32|read_u32|read_i64|read_f32|read_f64|"
     give back names + "write_i8|write_u8|write_i16|write_u16|write_i32|write_u32|write_i64|write_f32|write_f64|"
 }
