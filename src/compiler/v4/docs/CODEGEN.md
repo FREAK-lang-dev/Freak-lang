@@ -118,7 +118,8 @@ V3.5 writes minimal DWARF line tables for every LLVM build (LB10:
 location on each instruction). V4 writes the same kind of tables when a build
 asks for them: `build_v4.py -g`, `freak build|run --v4 -g`, and
 `freak-v4 emit|build -g` all reach the compiler's named argument
-`debug=lines` (`tools/build_llvm.fk`).
+`debug=lines` (`tools/build_llvm.fk`). A task with no parameters and no
+statements takes the line of its own declaration.
 
 - **What the module gets.** One `DICompileUnit` (producer `FREAK V4`,
   `DW_LANG_C`, `LineTablesOnly`), the module flags `Dwarf Version` 4 (V3.5's
@@ -152,8 +153,12 @@ asks for them: `build_v4.py -g`, `freak build|run --v4 -g`, and
   modules only (paused); a byte-verified preview bundle refuses `-g`
   (its engine predates the argument, like `--bootstrap-root`);
   flattened `build_v4.py` inputs (several sources, `--with-crates`) refuse
-  `-g` because no file holds their text; the preview launcher links in a
-  staging directory, so a Darwin build keeps no `.dSYM` beside the program.
+  `-g` because no file holds their text.
+- **Paths.** A relative source path keeps its spelling and records the build
+  directory beside it (`debugdir=`, passed by the preview launcher), so a
+  debugger opened elsewhere finds the file; `build_v4.py` passes absolute
+  paths. The launcher links in a staging directory and, on Darwin, moves the
+  `.dSYM` Clang writes there next to the published program.
 - **Differences from V3.5.** V3.5 writes the tables for every build with
   column 1; V4 writes them on request, with real columns. Neither writes
   variables or types (`LineTablesOnly`), so debuggers show lines and
