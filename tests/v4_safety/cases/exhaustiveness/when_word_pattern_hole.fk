@@ -1,0 +1,13 @@
+-- A pattern has no value to interpolate: "{x}" must not quietly compare
+-- against the three characters it is spelled with.
+-- bible: 1.7
+-- expect: reject mir
+-- error: when word pattern cannot interpolate
+
+task main() -> int {
+    pilot x = "q"
+    when x {
+        "{x}" -> give back 1
+        _ -> give back 0
+    }
+}

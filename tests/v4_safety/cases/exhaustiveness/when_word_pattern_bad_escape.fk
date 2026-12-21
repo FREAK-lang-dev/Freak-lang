@@ -1,0 +1,12 @@
+-- An unknown escape in a word pattern is refused, as in any word literal.
+-- bible: 1.7
+-- expect: reject mir
+-- error: unsupported word literal escape in a when pattern
+
+task main() -> int {
+    pilot x = "q"
+    when x {
+        "\q" -> give back 1
+        _ -> give back 0
+    }
+}
