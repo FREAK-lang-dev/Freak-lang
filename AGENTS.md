@@ -12,6 +12,35 @@ the `.fk` extension and anime/visual-novel vocabulary. That identity is
 load-bearing: preserve it in syntax, diagnostics, documentation, and tooling
 while keeping engineering decisions precise.
 
+## Use the code graph first
+
+In Codex, Claude Code and Antigravity, **query this checkout's `freak_graph`
+MCP tool first** for code navigation, before broad searches or large file
+reads. Ask the smallest useful question and open only the relevant
+source ranges. For example, to see direct callers of the parser, use
+`{"mode":"impact","compiler":"v35","name":"parse_program","depth":1,"limit":5}`.
+
+- Locate symbols with `definition`, `find` or `outline`. Use `callers` and
+  `callees` for call sites, or `impact` for transitive callers. Narrow by
+  repo-relative `path` and page only when needed.
+- Set `compiler` to `v35` for shipping FREAK and the V4 compiler's own source,
+  or `v4` for V4 programs. Use `coverage` when unsure. Ordinary
+  call lookups without a compiler return name-based candidates.
+- **On first use**, if the tool is missing, broken or points at another
+  checkout, run `python -u tools/code_graph/ensure.py CLIENT` from this
+  trusted repo automatically. Replace `CLIENT` with `codex`, `claude` or
+  `antigravity` for the current agent only. Append `--query` and your quoted
+  JSON arguments to get the first answer even before the client reloads MCP.
+  The helper builds as needed and registers missing servers. With authenticated
+  `gh` it tries a verified main graph on cold builds and refreshes it locally.
+  Respect disabled servers and read-only constraints. Set `FREAK_GRAPH_OFFLINE=1`
+  to skip the download when offline. If setup is blocked, use the
+  [local fallback](tools/code_graph/README.md#agent-quick-start) or targeted
+  search. Never load `graph.txt` into context.
+- Verify findings against current source and tests. Use targeted search for
+  stale or missing results, untracked files, dynamic calls and unindexed
+  formats, or when the graph is unavailable. An empty result can miss callers.
+
 ## Ground Truth
 
 | Concern | Authority |

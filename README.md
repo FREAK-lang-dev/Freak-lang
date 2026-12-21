@@ -624,6 +624,8 @@ The language specification is in [`freak-full-bible.md`](freak-full-bible.md). T
 
 ## Contributing
 
+For compact symbol and call-site lookups over MCP, see the [local code graph](tools/code_graph/README.md).
+
 Read the bible first (`freak-full-bible.md`). It is the authoritative source. If something in the code disagrees with the bible, the bible wins.
 
 Then:

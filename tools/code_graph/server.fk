@@ -1,0 +1,167 @@
+-- MCP uses one JSON-RPC request per line, without LSP Content-Length headers.
+extern task lspio_init() -> void
+extern task lspio_read_exact(count: int) -> word
+extern task lspio_read_line() -> word
+extern task lspio_at_eof() -> bool
+extern task lspio_json_escape(text: word) -> word
+
+task graph_quote(text: word) -> word {
+    give back "\"" + lspio_json_escape(text) + "\""
+}
+
+task graph_string(doc: int, obj: int, key: word) -> word {
+    pilot node = json_document::object_get(doc, obj, key)
+    if json_document::kind(doc, node) != 4 { give back "" }
+    -- to_word fails closed on embedded NUL, unlike the trapping string getter.
+    pilot bytes = json_document::string_bytes(doc, node)
+    pilot value = bytes.to_word()
+    bytes.release()
+    give back value
+}
+
+task graph_number(doc: int, obj: int, key: word, fallback: int) -> int {
+    pilot node = json_document::object_get(doc, obj, key)
+    pilot kind = json_document::kind(doc, node)
+    if kind == 0 { give back fallback }
+    if kind != 3 { give back 0 - 1 }
+    pilot raw = json_document::number_text(doc, node)
+    if raw.length() > 9 or raw.contains(".") or raw.to_lower().contains("e") { give back 0 - 1 }
+    give back raw.to_int()
+}
+
+task graph_error(id: word, code: int, message: word) -> void {
+    say "\{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"error\":\{\"code\":" + word_from_int(code) + ",\"message\":" + graph_quote(message) + "}}"
+}
+
+task graph_reply(id: word, payload: word) -> void {
+    say "\{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":" + payload + "}"
+}
+
+task graph_tools() -> word {
+    pilot schema = "\{\"type\":\"object\",\"required\":[\"mode\"],\"properties\":\{"
+    schema = schema + "\"mode\":\{\"type\":\"string\",\"enum\":[\"stats\",\"definition\",\"find\",\"outline\",\"callers\",\"callees\",\"impact\",\"coverage\"]},"
+    schema = schema + "\"name\":\{\"type\":\"string\"},\"path\":\{\"type\":\"string\",\"minLength\":1},"
+    schema = schema + "\"compiler\":\{\"type\":\"string\",\"enum\":[\"v35\",\"v4\"]},\"depth\":\{\"type\":\"integer\",\"minimum\":1,\"maximum\":12},"
+    schema = schema + "\"limit\":\{\"type\":\"integer\",\"minimum\":1,\"maximum\":30},\"offset\":\{\"type\":\"integer\",\"minimum\":0}}}"
+    pilot description = "FREAK repo. Supply name for definition, find (substring), callers, callees or impact (transitive callers, depth 3). Path prefix required for outline. Use compiler v35/v4 for resolved calls and Type::method names. Path then selects the declaration. Impact always uses compiler edges. Otherwise calls are bare-name candidates. Coverage lists front ends per file. Default 10 rows."
+    give back "\{\"tools\":[\{\"name\":\"freak_graph\",\"description\":" + graph_quote(description) + ",\"inputSchema\":" + schema + "}]}"
+}
+
+task graph_call(doc: int, params: int, id: word) -> void {
+    if json_document::kind(doc, params) != 6 or graph_string(doc, params, "name") != "freak_graph" {
+        graph_error(id, 0 - 32602, "Expected freak_graph")
+        give back
+    }
+    pilot args = json_document::object_get(doc, params, "arguments")
+    if json_document::kind(doc, args) != 6 {
+        graph_error(id, 0 - 32602, "Expected arguments object")
+        give back
+    }
+    pilot mode = graph_string(doc, args, "mode")
+    pilot name = graph_string(doc, args, "name")
+    pilot path = graph_string(doc, args, "path")
+    pilot path_node = json_document::object_get(doc, args, "path")
+    if path_node != 0 and path == "" {
+        graph_error(id, 0 - 32602, "Expected a nonempty path prefix")
+        give back
+    }
+    pilot compiler = graph_string(doc, args, "compiler")
+    pilot depth = graph_number(doc, args, "depth", 3)
+    if json_document::object_get(doc, args, "compiler") != 0 and compiler != "v35" and compiler != "v4" {
+        graph_error(id, 0 - 32602, "Expected compiler v35 or v4")
+        give back
+    }
+    if depth < 1 or depth > 12 {
+        graph_error(id, 0 - 32602, "Expected depth 1..12")
+        give back
+    }
+    pilot limit = graph_number(doc, args, "limit", 10)
+    pilot offset = graph_number(doc, args, "offset", 0)
+    if limit < 1 or limit > 30 or offset < 0 {
+        graph_error(id, 0 - 32602, "Expected limit 1..30 and nonnegative offset")
+        give back
+    }
+    if mode == "outline" or mode == "stats" or mode == "coverage" {
+        name = ""
+        if mode == "outline" and path == "" {
+            graph_error(id, 0 - 32602, "Expected path for outline")
+            give back
+        }
+    } else if name == "" or (mode != "find" and mode != "definition" and mode != "callers" and mode != "callees" and mode != "impact") {
+        graph_error(id, 0 - 32602, "Expected a supported mode and nonempty name")
+        give back
+    }
+    pilot answer = ""
+    if mode == "coverage" or mode == "impact" or (compiler != "" and mode != "stats") {
+        answer = graph_checked(mode, name, path, compiler, depth, offset, limit)
+    } else {
+        answer = graph_query(mode, name, path, offset, limit)
+    }
+    graph_reply(id, "\{\"content\":[\{\"type\":\"text\",\"text\":" + graph_quote(answer) + "}]}")
+}
+
+task graph_dispatch(doc: int) -> void {
+    if json_document::ok(doc) == 0 {
+        graph_error("null", 0 - 32700, "Parse error")
+        give back
+    }
+    pilot obj = json_document::root(doc)
+    if json_document::kind(doc, obj) != 6 or graph_string(doc, obj, "jsonrpc") != "2.0" or graph_string(doc, obj, "method") == "" {
+        graph_error("null", 0 - 32600, "Invalid request")
+        give back
+    }
+    pilot node = json_document::object_get(doc, obj, "id")
+    pilot kind = json_document::kind(doc, node)
+    if kind == 0 { give back }
+    pilot id = "null"
+    if kind == 3 {
+        id = json_document::number_text(doc, node)
+    } else if kind == 4 {
+        id = graph_quote(graph_string(doc, obj, "id"))
+    } else {
+        graph_error("null", 0 - 32600, "Invalid id")
+        give back
+    }
+    pilot method = graph_string(doc, obj, "method")
+    pilot params = json_document::object_get(doc, obj, "params")
+    if method == "initialize" {
+        pilot version = "2025-11-25"
+        if json_document::kind(doc, params) == 6 {
+            pilot requested = graph_string(doc, params, "protocolVersion")
+            if requested == "2024-11-05" or requested == "2025-03-26" or requested == "2025-06-18" { version = requested }
+        }
+        graph_reply(id, "\{\"protocolVersion\":" + graph_quote(version) + ",\"capabilities\":\{\"tools\":\{}},\"serverInfo\":\{\"name\":\"freak-graph\",\"version\":\"1.0.0\"}}")
+    } else if method == "ping" {
+        graph_reply(id, "\{}")
+    } else if method == "tools/list" {
+        graph_reply(id, graph_tools())
+    } else if method == "tools/call" {
+        graph_call(doc, params, id)
+    } else {
+        graph_error(id, 0 - 32601, "Method not found")
+    }
+}
+
+task graph_main() -> int {
+    lspio_init()
+    if process::args_count() != 3 { give back 2 }
+    if process::arg(1) == "index" {
+        pilot size = process::arg(2).to_int()
+        pilot source = lspio_read_exact(size)
+        if source.length() != size { give back 2 }
+        graph_index(source)
+        give back 0
+    }
+    if process::arg(1) != "serve" or not graph_load(process::arg(2)) { give back 2 }
+    repeat until lspio_at_eof() {
+        pilot line = lspio_read_line()
+        if line != "" {
+            pilot doc = json_document::parse(line)
+            graph_dispatch(doc)
+            json_document::release(doc)
+        }
+    }
+    give back 0
+}
+
+process::exit(graph_main())

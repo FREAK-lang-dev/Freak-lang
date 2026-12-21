@@ -1,0 +1,84 @@
+-- Keep one immutable snapshot for this connection. The file headers scope
+-- all following rows, so paths are stored once even for very large crates.
+pilot graph_rows = 0
+pilot graph_lex_end = 0
+pilot graph_files = 0
+pilot graph_calls = 0
+pilot graph_symbols = 0
+
+task graph_load(path: word) -> bool {
+    pilot data = fs::read(path)
+    if not data.starts_with("graph-v2|") or not data.ends_with("\nend\n") { give back false }
+    graph_rows = data.snapshot_lines()
+    if graph_rows < 0 { give back false }
+    pilot i = 1
+    repeat until i >= array_len(graph_rows) - 2 {
+        pilot row = array_get(graph_rows, i)
+        if row == "resolved" {
+            graph_lex_end = i
+            give back graph_load_links(i + 1)
+        }
+        if row.starts_with("file|") {
+            graph_files += 1
+        } else if row.starts_with("call|") {
+            graph_calls += 1
+        } else {
+            graph_symbols += 1
+        }
+        i += 1
+    }
+    give back false
+}
+
+task graph_query(mode: word, name: word, prefix: word, offset: int, limit: int) -> word {
+    if mode == "stats" {
+        give back word_from_int(graph_files) + " files, " + word_from_int(graph_symbols) + " symbols, " + word_from_int(graph_calls) + " candidate call sites, " + word_from_int(array_len(graph_in_next)) + " compiler edges"
+    }
+    pilot edges = mode == "callers" or mode == "callees"
+    pilot path = ""
+    pilot include_file = false
+    pilot matches = 0
+    pilot declarations = 0
+    pilot output = ""
+    pilot last_path = ""
+    pilot i = 1
+    repeat until i >= graph_lex_end {
+        pilot row = array_get(graph_rows, i)
+        i += 1
+        if row.starts_with("file|") {
+            -- file|64 hex digits|repo-relative path
+            path = row.substring(70, row.length() - 70)
+            include_file = path.starts_with(prefix)
+        } else if (include_file or edges) and row.contains(name) {
+            pilot kind = row.snapshot_field_raw(0)
+            pilot symbol = row.snapshot_field_raw(1)
+            pilot owner = row.snapshot_field_raw(3)
+            if (kind == "task" or kind == "function") and symbol == name { declarations += 1 }
+            pilot hit = false
+            if kind == "call" {
+                hit = (mode == "callers" and symbol == name) or (mode == "callees" and owner == name)
+            } else {
+                hit = mode == "outline" or (mode == "find" and symbol.contains(name)) or (mode == "definition" and symbol == name)
+            }
+            if include_file and hit {
+                if matches >= offset and matches - offset < limit {
+                    pilot item = kind + " " + symbol
+                    if mode == "callers" { item = owner }
+                    if mode == "callees" { item = symbol }
+                    pilot location = path + ":"
+                    if last_path == path { location = "  " }
+                    last_path = path
+                    output = output + "\n" + location + row.snapshot_field_raw(2) + " " + item
+                }
+                matches += 1
+            }
+        }
+    }
+    pilot summary = word_from_int(matches) + " matches"
+    if matches == 1 { summary = "1 match" }
+    if edges {
+        summary = summary + " (" + mode + " by name), " + word_from_int(declarations) + " declared across repo"
+    }
+    if matches > offset + limit { summary = summary + ", next offset " + word_from_int(offset + limit) }
+    give back summary + output
+}

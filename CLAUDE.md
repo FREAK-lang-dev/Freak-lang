@@ -3,6 +3,11 @@
 
 > This file gives any Claude session everything it needs to continue work on the FREAK project without re-reading every spec file from scratch. It is a living document — update it when significant decisions are made or milestones are completed.
 
+**Use `freak_graph` first for code navigation** before broad searches or large
+file reads. Follow the [shared graph workflow](AGENTS.md#use-the-code-graph-first).
+If the MCP tool is missing, automatically run `python -u tools/code_graph/ensure.py claude`
+from this trusted checkout on first use. See [setup and immediate queries](tools/code_graph/README.md#agent-quick-start).
+
 ---
 
 ## Git Commit Policy
