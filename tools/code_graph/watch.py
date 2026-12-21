@@ -20,9 +20,9 @@ def snapshot_id(path):
 
 
 def inventory(root):
-    from build import tracked
+    import build
 
-    return [(name, stamp(root / name.decode("utf-8"))) for name in tracked(root)]
+    return [(name, stamp(root / name.decode("utf-8"))) for name in build.tracked(root)]
 
 
 def acquire(lock):

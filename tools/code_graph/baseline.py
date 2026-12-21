@@ -37,8 +37,7 @@ def api(endpoint, output=None):
             raise
         if process.returncode:
             raise RuntimeError("GitHub Actions unavailable or gh lacks Actions read access")
-    if output is None:
-        return json.loads(data)
+    return json.loads(data) if output is None else None
 
 
 def latest():
