@@ -8,6 +8,7 @@ ROOT = HERE.parents[1]
 V4 = ROOT / "src/compiler/v4"
 sys.path.insert(0, str(V4 / "tools"))
 import v35_seed
+from freakc.v4_native_runtime import RUNTIME_INVENTORY, runtime_file
 
 
 def inventory(manifest):
@@ -19,11 +20,20 @@ CRATES = ["src/compiler/v4/" + row for row in inventory(V4 / "crate-sources.mani
 V35 = [p.relative_to(ROOT).as_posix() for p in v35_seed.V3_SOURCES]
 
 
+def runtime_includes():
+    # The seed hashes freak_runtime.c and .h. Its V3.5 fragments and their
+    # vendored includes are also compiled directly into each graph worker.
+    return tuple(runtime_file(v35_seed.checks.RUNTIME_ROOT, name)
+                 for role, name in RUNTIME_INVENTORY
+                 if role == "header" and name.startswith(("freak_v35_", "third_party/")))
+
+
 def compile_tool(clang, entry, name, source, opt=0):
     header = V4 / "tools/lsp_stdio.h"
+    key_files = (header, *runtime_includes())
     binary = v35_seed.build_tool(
         clang, entry, name, source=source, opt=opt,
-        extra=("-include", str(header)), key_files=(header,),
+        extra=("-include", str(header)), key_files=key_files,
         extra_sources=(header.with_suffix(".c"),),
         libraries=("-lpsapi",) if sys.platform.startswith("win") else (),
     )
@@ -35,7 +45,7 @@ def compile_tool(clang, entry, name, source, opt=0):
         "graph-worker-v1", source, name, str(opt), v35_seed.HOST_PROFILE,
         Path(v35_seed.__file__).read_bytes(), v35_seed.SEED_C.read_bytes(),
         *(p.read_bytes() for p in v35_seed.V3_SOURCES), v35_seed._runtime_key(),
-        header.read_bytes(), header.with_suffix(".c").read_bytes(),
+        *(p.read_bytes() for p in key_files), header.with_suffix(".c").read_bytes(),
     )
     native = hashlib.sha256(binary.read_bytes()).hexdigest()
     binary.with_suffix(".identity").write_text(f"{native} {portable}\n", encoding="ascii")
