@@ -1404,32 +1404,6 @@ task rg_mz_values(arg: word, width: int, data: ByteBuffer, rodata: ByteBuffer, r
 
 -- ---- the ELF64 file ----
 
--- Section header indices in the file.
-pilot rg_mz_sh_text = 1
-pilot rg_mz_sh_data = 3
-pilot rg_mz_sh_bss = 5
-pilot rg_mz_sh_rodata = 6
-pilot rg_mz_sh_relro = 8
-pilot rg_mz_sh_note = 10
-pilot rg_mz_sh_symtab = 11
-pilot rg_mz_sh_strtab = 12
-pilot rg_mz_sh_shstrtab = 13
-pilot rg_mz_sh_count = 14
-
-task rg_mz_sh_of(sec: int) -> int {
-    if sec == rg_mz_text { give back rg_mz_sh_text }
-    if sec == rg_mz_data { give back rg_mz_sh_data }
-    if sec == rg_mz_bss { give back rg_mz_sh_bss }
-    if sec == rg_mz_rodata { give back rg_mz_sh_rodata }
-    if sec == rg_mz_relro { give back rg_mz_sh_relro }
-    give back rg_mz_sh_note
-}
-
--- Symbol table index of each content section's section symbol: 2..6.
-task rg_mz_secsym(sec: int) -> int {
-    give back 1 + sec
-}
-
 task rg_mz_copy(from: ByteBuffer, to: ByteBuffer) -> void {
     from.seek(0)
     pilot n = from.length()
@@ -1461,26 +1435,113 @@ task rg_mz_sym_entry(out: ByteBuffer, name: int, info: int, shndx: int, value: i
 }
 
 -- Write the object: header, section contents, section headers at the end.
+-- Optional content and relocation sections that have no bytes, symbols, or
+-- relocations are omitted so standalone ELF64 objects stay minimal.
 task rg_mz_write(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuffer, relro: ByteBuffer, relocs: ByteBuffer) -> bool {
     if rg_mz_coff { give back rg_mz_write_coff(path, text, data, rodata, relocs) }
     if rg_mz_fn_open {
         rg_fail("MUZZLE: the last function has no .size")
         give back false
     }
-    -- Symbol table: null, file, section symbols, locals, then globals.
     pilot nsym = array_len(rg_mz_sym_name)
+    -- Pre-scan symbols (including local labels) and relocations to determine
+    -- which optional ELF64 sections must be emitted.
+    pilot sec_has_sym = rg_inew_zeros(6)
+    pilot si = 0
+    repeat until si >= nsym {
+        pilot ssec = rg_iget(rg_mz_sym_sec, si)
+        if ssec >= 1 and ssec <= 5 { rg_iset(sec_has_sym, ssec, 1) }
+        si += 1
+    }
+    pilot sec_has_reloc = rg_inew_zeros(6)
+    relocs.seek(0)
+    pilot ri = 0
+    repeat until ri >= rg_mz_reloc_count {
+        pilot rsec = relocs.read_int()
+        pilot rskip_off = relocs.read_int()
+        pilot rskip_kind = relocs.read_int()
+        pilot rskip_sym = relocs.read_int()
+        pilot rskip_addend = relocs.read_int()
+        if rsec == rg_mz_text or rsec == rg_mz_data or rsec == rg_mz_rodata {
+            rg_iset(sec_has_reloc, rsec, 1)
+        } else {
+            rg_iset(sec_has_reloc, rg_mz_relro, 1)
+        }
+        ri += 1
+    }
+    pilot has_data = data.length() > 0 or rg_iget(sec_has_sym, rg_mz_data) != 0 or rg_iget(sec_has_reloc, rg_mz_data) != 0
+    pilot has_bss = rg_mz_sec_size[rg_mz_bss] > 0 or rg_iget(sec_has_sym, rg_mz_bss) != 0
+    pilot has_rodata = rodata.length() > 0 or rg_iget(sec_has_sym, rg_mz_rodata) != 0 or rg_iget(sec_has_reloc, rg_mz_rodata) != 0
+    pilot has_relro = relro.length() > 0 or rg_iget(sec_has_sym, rg_mz_relro) != 0 or rg_iget(sec_has_reloc, rg_mz_relro) != 0
+    pilot has_rela_text = rg_iget(sec_has_reloc, rg_mz_text) != 0
+    pilot has_rela_data = rg_iget(sec_has_reloc, rg_mz_data) != 0
+    pilot has_rela_rodata = rg_iget(sec_has_reloc, rg_mz_rodata) != 0
+    pilot has_rela_relro = rg_iget(sec_has_reloc, rg_mz_relro) != 0
+    -- Assign sequential section header indices in canonical order.
+    pilot sh_sec = rg_inew_zeros(6)
+    pilot sh_rela = rg_inew_zeros(6)
+    pilot sh_next = 1
+    rg_iset(sh_sec, rg_mz_text, sh_next)
+    sh_next += 1
+    if has_rela_text {
+        rg_iset(sh_rela, rg_mz_text, sh_next)
+        sh_next += 1
+    }
+    if has_data {
+        rg_iset(sh_sec, rg_mz_data, sh_next)
+        sh_next += 1
+    }
+    if has_rela_data {
+        rg_iset(sh_rela, rg_mz_data, sh_next)
+        sh_next += 1
+    }
+    if has_bss {
+        rg_iset(sh_sec, rg_mz_bss, sh_next)
+        sh_next += 1
+    }
+    if has_rodata {
+        rg_iset(sh_sec, rg_mz_rodata, sh_next)
+        sh_next += 1
+    }
+    if has_rela_rodata {
+        rg_iset(sh_rela, rg_mz_rodata, sh_next)
+        sh_next += 1
+    }
+    if has_relro {
+        rg_iset(sh_sec, rg_mz_relro, sh_next)
+        sh_next += 1
+    }
+    if has_rela_relro {
+        rg_iset(sh_rela, rg_mz_relro, sh_next)
+        sh_next += 1
+    }
+    pilot sh_note = sh_next
+    sh_next += 1
+    pilot sh_symtab = sh_next
+    sh_next += 1
+    pilot sh_strtab = sh_next
+    sh_next += 1
+    pilot sh_shstrtab = sh_next
+    sh_next += 1
+    pilot sh_count = sh_next
+    -- Symbol table: null, file, section symbols for emitted sections, locals, then globals.
     pilot index = rg_inew_zeros(nsym)
+    pilot secsym = rg_inew_zeros(6)
     pilot strtab = ByteBuffer::new()
     strtab.write_byte(0)
     pilot symtab = ByteBuffer::new()
     rg_mz_sym_entry(symtab, 0, 0, 0, 0, 0)
     rg_mz_sym_entry(symtab, rg_mz_strtab_add(strtab, "railgun"), 4, 65521, 0, 0)
+    pilot next = 2
     pilot s = 1
     repeat until s > 5 {
-        rg_mz_sym_entry(symtab, 0, 3, rg_mz_sh_of(s), 0, 0)
+        if rg_iget(sh_sec, s) != 0 {
+            rg_mz_sym_entry(symtab, 0, 3, rg_iget(sh_sec, s), 0, 0)
+            rg_iset(secsym, s, next)
+            next += 1
+        }
         s += 1
     }
-    pilot next = 7
     pilot pass = 0
     pilot first_global = 0
     repeat until pass >= 2 {
@@ -1495,7 +1556,7 @@ task rg_mz_write(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuf
                 if global { bind = 1 }
                 pilot sec = rg_iget(rg_mz_sym_sec, i)
                 pilot shndx = 0
-                if sec != 0 { shndx = rg_mz_sh_of(sec) }
+                if sec != 0 { shndx = rg_iget(sh_sec, sec) }
                 rg_mz_sym_entry(symtab, rg_mz_strtab_add(strtab, name), bind * 16 + rg_iget(rg_mz_sym_type, i), shndx, rg_iget(rg_mz_sym_value, i), rg_iget(rg_mz_sym_size, i))
                 rg_iset(index, i, next)
                 next += 1
@@ -1524,7 +1585,7 @@ task rg_mz_write(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuf
             if where == 0 {
                 rg_fail("MUZZLE: reference to undefined label " + name)
             } else {
-                target = rg_mz_secsym(where)
+                target = rg_iget(secsym, where)
                 addend = addend + rg_iget(rg_mz_sym_value, sym)
             }
         }
@@ -1539,60 +1600,131 @@ task rg_mz_write(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuf
         }
         r += 1
     }
-    if rg_failed { give back false }
+    if rg_failed {
+        strtab.release()
+        symtab.release()
+        rela_text.release()
+        rela_data.release()
+        rela_rodata.release()
+        rela_relro.release()
+        rg_irelease(sec_has_sym)
+        rg_irelease(sec_has_reloc)
+        rg_irelease(sh_sec)
+        rg_irelease(sh_rela)
+        rg_irelease(secsym)
+        rg_irelease(index)
+        give back false
+    }
     pilot shstr = ByteBuffer::new()
     shstr.write_byte(0)
     -- Contents and their file offsets, in section header order.
     pilot out = ByteBuffer::new()
     repeat until out.length() >= 64 { out.write_byte(0) }
-    pilot offs = rg_inew_zeros(rg_mz_sh_count)
-    pilot sizes = rg_inew_zeros(rg_mz_sh_count)
-    rg_mz_place(out, text, rg_mz_sh_text, rg_mz_sec_align[rg_mz_text], offs, sizes)
-    rg_mz_place(out, rela_text, rg_mz_sh_text + 1, 8, offs, sizes)
-    rg_mz_place(out, data, rg_mz_sh_data, rg_mz_sec_align[rg_mz_data], offs, sizes)
-    rg_mz_place(out, rela_data, rg_mz_sh_data + 1, 8, offs, sizes)
-    rg_iset(offs, rg_mz_sh_bss, out.length())
-    rg_iset(sizes, rg_mz_sh_bss, rg_mz_sec_size[rg_mz_bss])
-    rg_mz_place(out, rodata, rg_mz_sh_rodata, rg_mz_sec_align[rg_mz_rodata], offs, sizes)
-    rg_mz_place(out, rela_rodata, rg_mz_sh_rodata + 1, 8, offs, sizes)
-    rg_mz_place(out, relro, rg_mz_sh_relro, rg_mz_sec_align[rg_mz_relro], offs, sizes)
-    rg_mz_place(out, rela_relro, rg_mz_sh_relro + 1, 8, offs, sizes)
-    rg_iset(offs, rg_mz_sh_note, out.length())
-    rg_mz_place(out, symtab, rg_mz_sh_symtab, 8, offs, sizes)
-    rg_mz_place(out, strtab, rg_mz_sh_strtab, 1, offs, sizes)
+    pilot offs = rg_inew_zeros(sh_count)
+    pilot sizes = rg_inew_zeros(sh_count)
+    rg_mz_place(out, text, rg_iget(sh_sec, rg_mz_text), rg_mz_sec_align[rg_mz_text], offs, sizes)
+    if has_rela_text {
+        rg_mz_place(out, rela_text, rg_iget(sh_rela, rg_mz_text), 8, offs, sizes)
+    }
+    if has_data {
+        rg_mz_place(out, data, rg_iget(sh_sec, rg_mz_data), rg_mz_sec_align[rg_mz_data], offs, sizes)
+    }
+    if has_rela_data {
+        rg_mz_place(out, rela_data, rg_iget(sh_rela, rg_mz_data), 8, offs, sizes)
+    }
+    if has_bss {
+        rg_iset(offs, rg_iget(sh_sec, rg_mz_bss), out.length())
+        rg_iset(sizes, rg_iget(sh_sec, rg_mz_bss), rg_mz_sec_size[rg_mz_bss])
+    }
+    if has_rodata {
+        rg_mz_place(out, rodata, rg_iget(sh_sec, rg_mz_rodata), rg_mz_sec_align[rg_mz_rodata], offs, sizes)
+    }
+    if has_rela_rodata {
+        rg_mz_place(out, rela_rodata, rg_iget(sh_rela, rg_mz_rodata), 8, offs, sizes)
+    }
+    if has_relro {
+        rg_mz_place(out, relro, rg_iget(sh_sec, rg_mz_relro), rg_mz_sec_align[rg_mz_relro], offs, sizes)
+    }
+    if has_rela_relro {
+        rg_mz_place(out, rela_relro, rg_iget(sh_rela, rg_mz_relro), 8, offs, sizes)
+    }
+    rg_iset(offs, sh_note, out.length())
+    rg_mz_place(out, symtab, sh_symtab, 8, offs, sizes)
+    rg_mz_place(out, strtab, sh_strtab, 1, offs, sizes)
     -- Section names (written into shstr before it is placed).
-    pilot names = rg_inew_zeros(rg_mz_sh_count)
-    rg_iset(names, 1, rg_mz_strtab_add(shstr, ".text"))
-    rg_iset(names, 2, rg_mz_strtab_add(shstr, ".rela.text"))
-    rg_iset(names, 3, rg_mz_strtab_add(shstr, ".data"))
-    rg_iset(names, 4, rg_mz_strtab_add(shstr, ".rela.data"))
-    rg_iset(names, 5, rg_mz_strtab_add(shstr, ".bss"))
-    rg_iset(names, 6, rg_mz_strtab_add(shstr, ".rodata"))
-    rg_iset(names, 7, rg_mz_strtab_add(shstr, ".rela.rodata"))
-    rg_iset(names, 8, rg_mz_strtab_add(shstr, ".data.rel.ro"))
-    rg_iset(names, 9, rg_mz_strtab_add(shstr, ".rela.data.rel.ro"))
-    rg_iset(names, 10, rg_mz_strtab_add(shstr, ".note.GNU-stack"))
-    rg_iset(names, 11, rg_mz_strtab_add(shstr, ".symtab"))
-    rg_iset(names, 12, rg_mz_strtab_add(shstr, ".strtab"))
-    rg_iset(names, 13, rg_mz_strtab_add(shstr, ".shstrtab"))
-    rg_mz_place(out, shstr, rg_mz_sh_shstrtab, 1, offs, sizes)
+    pilot names = rg_inew_zeros(sh_count)
+    rg_iset(names, rg_iget(sh_sec, rg_mz_text), rg_mz_strtab_add(shstr, ".text"))
+    if has_rela_text {
+        rg_iset(names, rg_iget(sh_rela, rg_mz_text), rg_mz_strtab_add(shstr, ".rela.text"))
+    }
+    if has_data {
+        rg_iset(names, rg_iget(sh_sec, rg_mz_data), rg_mz_strtab_add(shstr, ".data"))
+    }
+    if has_rela_data {
+        rg_iset(names, rg_iget(sh_rela, rg_mz_data), rg_mz_strtab_add(shstr, ".rela.data"))
+    }
+    if has_bss {
+        rg_iset(names, rg_iget(sh_sec, rg_mz_bss), rg_mz_strtab_add(shstr, ".bss"))
+    }
+    if has_rodata {
+        rg_iset(names, rg_iget(sh_sec, rg_mz_rodata), rg_mz_strtab_add(shstr, ".rodata"))
+    }
+    if has_rela_rodata {
+        rg_iset(names, rg_iget(sh_rela, rg_mz_rodata), rg_mz_strtab_add(shstr, ".rela.rodata"))
+    }
+    if has_relro {
+        rg_iset(names, rg_iget(sh_sec, rg_mz_relro), rg_mz_strtab_add(shstr, ".data.rel.ro"))
+    }
+    if has_rela_relro {
+        rg_iset(names, rg_iget(sh_rela, rg_mz_relro), rg_mz_strtab_add(shstr, ".rela.data.rel.ro"))
+    }
+    rg_iset(names, sh_note, rg_mz_strtab_add(shstr, ".note.GNU-stack"))
+    rg_iset(names, sh_symtab, rg_mz_strtab_add(shstr, ".symtab"))
+    rg_iset(names, sh_strtab, rg_mz_strtab_add(shstr, ".strtab"))
+    rg_iset(names, sh_shstrtab, rg_mz_strtab_add(shstr, ".shstrtab"))
+    rg_mz_place(out, shstr, sh_shstrtab, 1, offs, sizes)
     rg_mz_pad_to(out, 8)
     pilot shoff = out.length()
     -- Section headers.
     rg_mz_shdr(out, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-    rg_mz_shdr(out, rg_iget(names, 1), 1, 6, rg_iget(offs, 1), rg_iget(sizes, 1), 0, 0, rg_mz_sec_align[rg_mz_text], 0)
-    rg_mz_shdr(out, rg_iget(names, 2), 4, 64, rg_iget(offs, 2), rg_iget(sizes, 2), rg_mz_sh_symtab, 1, 8, 24)
-    rg_mz_shdr(out, rg_iget(names, 3), 1, 3, rg_iget(offs, 3), rg_iget(sizes, 3), 0, 0, rg_mz_sec_align[rg_mz_data], 0)
-    rg_mz_shdr(out, rg_iget(names, 4), 4, 64, rg_iget(offs, 4), rg_iget(sizes, 4), rg_mz_sh_symtab, 3, 8, 24)
-    rg_mz_shdr(out, rg_iget(names, 5), 8, 3, rg_iget(offs, 5), rg_iget(sizes, 5), 0, 0, rg_mz_sec_align[rg_mz_bss], 0)
-    rg_mz_shdr(out, rg_iget(names, 6), 1, 2, rg_iget(offs, 6), rg_iget(sizes, 6), 0, 0, rg_mz_sec_align[rg_mz_rodata], 0)
-    rg_mz_shdr(out, rg_iget(names, 7), 4, 64, rg_iget(offs, 7), rg_iget(sizes, 7), rg_mz_sh_symtab, 6, 8, 24)
-    rg_mz_shdr(out, rg_iget(names, 8), 1, 3, rg_iget(offs, 8), rg_iget(sizes, 8), 0, 0, rg_mz_sec_align[rg_mz_relro], 0)
-    rg_mz_shdr(out, rg_iget(names, 9), 4, 64, rg_iget(offs, 9), rg_iget(sizes, 9), rg_mz_sh_symtab, 8, 8, 24)
-    rg_mz_shdr(out, rg_iget(names, 10), 1, 0, rg_iget(offs, 10), 0, 0, 0, 1, 0)
-    rg_mz_shdr(out, rg_iget(names, 11), 2, 0, rg_iget(offs, 11), rg_iget(sizes, 11), rg_mz_sh_strtab, first_global, 8, 24)
-    rg_mz_shdr(out, rg_iget(names, 12), 3, 0, rg_iget(offs, 12), rg_iget(sizes, 12), 0, 0, 1, 0)
-    rg_mz_shdr(out, rg_iget(names, 13), 3, 0, rg_iget(offs, 13), rg_iget(sizes, 13), 0, 0, 1, 0)
+    pilot sh_i = rg_iget(sh_sec, rg_mz_text)
+    rg_mz_shdr(out, rg_iget(names, sh_i), 1, 6, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), 0, 0, rg_mz_sec_align[rg_mz_text], 0)
+    if has_rela_text {
+        sh_i = rg_iget(sh_rela, rg_mz_text)
+        rg_mz_shdr(out, rg_iget(names, sh_i), 4, 64, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), sh_symtab, rg_iget(sh_sec, rg_mz_text), 8, 24)
+    }
+    if has_data {
+        sh_i = rg_iget(sh_sec, rg_mz_data)
+        rg_mz_shdr(out, rg_iget(names, sh_i), 1, 3, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), 0, 0, rg_mz_sec_align[rg_mz_data], 0)
+    }
+    if has_rela_data {
+        sh_i = rg_iget(sh_rela, rg_mz_data)
+        rg_mz_shdr(out, rg_iget(names, sh_i), 4, 64, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), sh_symtab, rg_iget(sh_sec, rg_mz_data), 8, 24)
+    }
+    if has_bss {
+        sh_i = rg_iget(sh_sec, rg_mz_bss)
+        rg_mz_shdr(out, rg_iget(names, sh_i), 8, 3, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), 0, 0, rg_mz_sec_align[rg_mz_bss], 0)
+    }
+    if has_rodata {
+        sh_i = rg_iget(sh_sec, rg_mz_rodata)
+        rg_mz_shdr(out, rg_iget(names, sh_i), 1, 2, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), 0, 0, rg_mz_sec_align[rg_mz_rodata], 0)
+    }
+    if has_rela_rodata {
+        sh_i = rg_iget(sh_rela, rg_mz_rodata)
+        rg_mz_shdr(out, rg_iget(names, sh_i), 4, 64, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), sh_symtab, rg_iget(sh_sec, rg_mz_rodata), 8, 24)
+    }
+    if has_relro {
+        sh_i = rg_iget(sh_sec, rg_mz_relro)
+        rg_mz_shdr(out, rg_iget(names, sh_i), 1, 3, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), 0, 0, rg_mz_sec_align[rg_mz_relro], 0)
+    }
+    if has_rela_relro {
+        sh_i = rg_iget(sh_rela, rg_mz_relro)
+        rg_mz_shdr(out, rg_iget(names, sh_i), 4, 64, rg_iget(offs, sh_i), rg_iget(sizes, sh_i), sh_symtab, rg_iget(sh_sec, rg_mz_relro), 8, 24)
+    }
+    rg_mz_shdr(out, rg_iget(names, sh_note), 1, 0, rg_iget(offs, sh_note), 0, 0, 0, 1, 0)
+    rg_mz_shdr(out, rg_iget(names, sh_symtab), 2, 0, rg_iget(offs, sh_symtab), rg_iget(sizes, sh_symtab), sh_strtab, first_global, 8, 24)
+    rg_mz_shdr(out, rg_iget(names, sh_strtab), 3, 0, rg_iget(offs, sh_strtab), rg_iget(sizes, sh_strtab), 0, 0, 1, 0)
+    rg_mz_shdr(out, rg_iget(names, sh_shstrtab), 3, 0, rg_iget(offs, sh_shstrtab), rg_iget(sizes, sh_shstrtab), 0, 0, 1, 0)
     -- The ELF header goes first: write it into its own buffer, then the rest.
     pilot file = ByteBuffer::new()
     rg_mz_bytes(file, "127 69 76 70 2 1 1 0 0 0 0 0 0 0 0 0")
@@ -1607,8 +1739,8 @@ task rg_mz_write(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuf
     rg_mz_buf_le(file, 0, 2)
     rg_mz_buf_le(file, 0, 2)
     rg_mz_buf_le(file, 64, 2)
-    rg_mz_buf_le(file, rg_mz_sh_count, 2)
-    rg_mz_buf_le(file, rg_mz_sh_shstrtab, 2)
+    rg_mz_buf_le(file, sh_count, 2)
+    rg_mz_buf_le(file, sh_shstrtab, 2)
     out.seek(64)
     pilot total = out.length()
     pilot i = 64
@@ -1628,6 +1760,11 @@ task rg_mz_write(path: word, text: ByteBuffer, data: ByteBuffer, rodata: ByteBuf
     rela_relro.release()
     out.release()
     file.release()
+    rg_irelease(sec_has_sym)
+    rg_irelease(sec_has_reloc)
+    rg_irelease(sh_sec)
+    rg_irelease(sh_rela)
+    rg_irelease(secsym)
     rg_irelease(index)
     rg_irelease(offs)
     rg_irelease(sizes)
