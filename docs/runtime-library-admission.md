@@ -2,6 +2,12 @@
 
 This is the internal native validation layer for the
 [standalone compiler command](runtime-library.md) on Linux x86-64 SysV.
+`freak runtime compile` executes these same checks, the deterministic GNU `/`
+archive builder, and atomic `linkat` publication natively in-process via
+`freakc/runtime/freak_r2f_native.inc`, verified byte-for-byte identical
+against the reference Python implementation in
+`freakc/runtime/runtime2freak/{runtime_library.py,admit.py}` by
+`tests/r2f_native_driver_parity.py`.
 It checks and publishes already generated relocatable objects; it is not a
 general object loader, native-library importer, or release qualification tool.
 The compiler coordinator must build trusted sources into a private directory
