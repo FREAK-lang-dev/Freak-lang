@@ -21113,6 +21113,8 @@ DEBUG_LINES_ONE_FILE = (
     ("triple", "debug_lines_native.fk", 5, (6, 7)),
     ("count_down", "debug_lines_native.fk", 10, (11, 12, 13, 14, 15, 17)),
     ("freak.user.main", "debug_lines_native.fk", 20, (21, 22, 23, 24, 25)),
+    ("idle", "debug_lines_native.fk", 29, ()),
+    ('"Hangar::closed"', "debug_lines_native.fk", 35, ()),
 )
 DEBUG_LINES_MODULES = (
     ("freak.user.main", "main.fk", 13, (14, 15, 16, 23, 25)),
