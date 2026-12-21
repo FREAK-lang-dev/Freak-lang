@@ -16,6 +16,16 @@ pilot FREAK_V3_STD_API = "freak-v3-std-api-1"
 -- Explicit standalone runtime producer only. Application paths never set it.
 pilot runtime_library_mode = false
 pilot r2f_module_checked = false
+pilot r2f_used_imports = "|"
+pilot r2f_local_names = 0
+pilot r2f_local_types = 0
+pilot r2f_local_muts = 0
+pilot r2f_local_slots = 0
+pilot r2f_local_depths = 0
+pilot r2f_local_count = 0
+pilot r2f_slot_sids = 0
+pilot r2f_slot_ids = 0
+pilot r2f_slot_count = 0
 
 -- ===================== TOKENS ======================================
 pilot TOK_EOF = "0"

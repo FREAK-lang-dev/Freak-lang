@@ -2981,7 +2981,11 @@ task r2f_c_expr(eid: int, params: word) -> word {
         if value == "true" { give back "INT64_C(1)" }
         give back "INT64_C(0)"
     }
-    if kind == EXPR_IDENT { give back "__freak_r2f_p" + word_from_int(r2f_parameter_index(params, value)) }
+    if kind == EXPR_IDENT {
+        pilot lidx = r2f_scope_find(value)
+        if lidx >= 0 { give back "__freak_r2f_l" + array_get(r2f_local_slots, lidx) }
+        give back "__freak_r2f_p" + word_from_int(r2f_parameter_index(params, value))
+    }
     if kind == EXPR_CALL {
         pilot args: word = array_get(ast_expr_lefts, eid)
         pilot rendered = value + "("
@@ -3028,6 +3032,52 @@ task r2f_c_expr(eid: int, params: word) -> word {
     give back "(" + left + " " + value + " " + right + ")"
 }
 
+task r2f_c_emit_block(body: word, params: word, scope_depth: int, indent: word) -> word {
+    pilot out = ""
+    pilot i = 0
+    repeat tc_arg_count(body) times {
+        pilot sid = tc_arg_at(body, i)
+        pilot kind: word = array_get(ast_stmt_kinds, sid)
+        if kind == STMT_PILOT {
+            pilot lname: word = array_get(ast_stmt_names, sid)
+            pilot init_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            pilot slot = r2f_slot_for_stmt(sid)
+            pilot init_val = r2f_c_expr(init_eid, params)
+            out = out + indent + "__freak_r2f_l" + word_from_int(slot) + " = " + init_val + ";\n"
+            r2f_scope_push(lname, "int", "1", slot, scope_depth)
+        } else if kind == STMT_ASSIGN {
+            pilot op: word = array_get(ast_stmt_names, sid)
+            pilot lhs_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            pilot rhs_eid = word_to_int(array_get(ast_stmt_bodies, sid))
+            pilot lidx = r2f_scope_find(array_get(ast_expr_vals, lhs_eid))
+            pilot lvar = "__freak_r2f_l" + array_get(r2f_local_slots, lidx)
+            pilot rval = r2f_c_expr(rhs_eid, params)
+            if op == "=" {
+                out = out + indent + lvar + " = " + rval + ";\n"
+            } else if op == "+=" {
+                out = out + indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") + (uint64_t)(" + rval + ")));\n"
+            } else if op == "-=" {
+                out = out + indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") - (uint64_t)(" + rval + ")));\n"
+            } else if op == "*=" {
+                out = out + indent + lvar + " = ((int64_t)((uint64_t)(" + lvar + ") * (uint64_t)(" + rval + ")));\n"
+            } else if op == "/=" {
+                out = out + indent + lvar + " = __freak_r2f_sdiv(" + lvar + ", " + rval + ");\n"
+            } else if op == "%=" {
+                out = out + indent + lvar + " = __freak_r2f_srem(" + lvar + ", " + rval + ");\n"
+            }
+        } else if kind == STMT_BLOCK {
+            out = out + indent + "\{\n"
+            out = out + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, indent + "    ")
+            out = out + indent + "\}\n"
+        } else if kind == STMT_GIVE_BACK {
+            out = out + indent + "return " + r2f_c_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params) + ";\n"
+        }
+        i += 1
+    }
+    r2f_scope_pop_depth(scope_depth)
+    give back out
+}
+
 -- Standalone C for the staging writer, which publishes it through the held
 -- staging-directory handle rather than a path.
 task r2f_c_module_text() -> word {
@@ -3054,8 +3104,16 @@ task r2f_c_module_text() -> word {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
         if array_get(ast_stmt_kinds, sid) == STMT_TASK {
             pilot params: word = array_get(ast_task_params, sid)
+            r2f_scope_reset()
+            r2f_collect_task_locals(sid)
             text = text + "\nint64_t " + array_get(ast_stmt_names, sid) + "(" + r2f_c_params(params) + ") \{\n"
-            text = text + "    return " + r2f_c_expr(r2f_return_expr(sid), params) + ";\n\}\n"
+            pilot s = 0
+            repeat r2f_slot_count times {
+                text = text + "    int64_t __attribute__((unused)) __freak_r2f_l" + word_from_int(s) + " = 0;\n"
+                s += 1
+            }
+            text = text + r2f_c_emit_block(array_get(ast_stmt_bodies, sid), params, 1, "    ")
+            text = text + "\}\n"
         }
         i += 1
     }
