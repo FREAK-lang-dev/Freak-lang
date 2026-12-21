@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -210,6 +211,28 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     assert ran.returncode == 3 and text(ran.stdout) == "V4_ROUTE_OK\n", ran
     argv = links()
     assert len(argv) == 1 and "-g" in argv[0].split(), argv
+    # ok.fk is a relative path: the tables also carry the directory it starts
+    # from, or a debugger opened elsewhere cannot find the source.
+    files = re.findall(r'!DIFile\(filename: "ok\.fk", directory: "([^"]*)"\)', debug_module)
+    recorded = [name.replace("\\5C", "\\") for name in files]
+    assert recorded and all(os.path.isabs(name) and os.path.samefile(name, work) for name in recorded), files
+    if sys.platform == "darwin":
+        # The program is linked in a staging directory; its .dSYM must follow
+        # it, replace an older one and describe this very program (same UUID).
+        bundle = work / "debug.dSYM" / "Contents"
+        (work / "ok.fk").write_text(PROGRAM + "\n", encoding="utf-8")
+        freak("build", "ok.fk", "--v4", "-g", "-o", "debug")
+        links()
+        (work / "ok.fk").write_text(PROGRAM, encoding="utf-8")
+        tables = bundle / "Resources" / "DWARF" / "debug"
+        assert (bundle / "Info.plist").is_file() and tables.is_file(), sorted(work.rglob("*.dSYM/**/*"))
+        uuids = [re.findall(r"UUID: (\S+)", text(subprocess.run(
+            ["xcrun", "dwarfdump", "--uuid", str(path)], capture_output=True, timeout=60).stdout))
+            for path in (work / "debug", tables)]
+        assert uuids[0] and uuids[0] == uuids[1], uuids
+        lines = text(subprocess.run(["xcrun", "dwarfdump", "--debug-line", str(tables)], capture_output=True, timeout=60).stdout)
+        assert '"ok.fk"' in lines, lines[-2000:]
+        checks.append("-g on Darwin: the .dSYM is published beside the program and matches its UUID")
     checks.append("-g: line tables in the emitted module and Clang -g on the link; the program runs")
 
     # check: frontend only, no output written.
