@@ -1319,7 +1319,11 @@ static void freak_write_stream_utf8(FILE* stream, const char* data, size_t len, 
 }
 #endif
 
+static int freak_say_to_stderr = 0;
+void freak_r2f_set_say_stderr(int64_t enabled) { freak_say_to_stderr = enabled ? 1 : 0; }
+
 void freak_say(freak_word msg) {
+    if (freak_say_to_stderr) { freak_say_err(msg); return; }
 #ifdef _WIN32
     freak_write_stream_utf8(stdout, GetStdHandle(STD_OUTPUT_HANDLE), msg.data, msg.length, true);
 #else
@@ -7458,7 +7462,14 @@ int64_t freak_ib2_r2f_begin_export(freak_word s, freak_word p) { (void)s; (void)
 int64_t freak_ib2_r2f_finish(freak_byte_buffer_handle o, freak_word t, int64_t n) { (void)o; (void)t; (void)n; return 0; }
 int64_t freak_ib2_emit_text_word(freak_word i, freak_byte_buffer_handle o, freak_word t, int64_t n) { (void)i; (void)o; (void)t; (void)n; return 0; }
 int64_t freak_ib2_emit_text_object(freak_word i, freak_word o, freak_word t, int64_t n) { (void)i; (void)o; (void)t; (void)n; return 0; }
+int64_t freak_ib2_r2f_batch_reset(void) { return 0; }
+int64_t freak_ib2_r2f_batch_detach(int64_t slot) { (void)slot; return 0; }
+int64_t freak_ib2_r2f_batch_set_text(int64_t slot, freak_word ir_text) { (void)slot; (void)ir_text; return 0; }
+int64_t freak_ib2_r2f_batch_emit(int64_t count, int64_t opt) { (void)count; (void)opt; return 0; }
+int64_t freak_ib2_r2f_batch_take(int64_t slot, unsigned char **out_bytes, size_t *out_len) { (void)slot; if (out_bytes) *out_bytes = NULL; if (out_len) *out_len = 0; return 0; }
 #endif
+
+#include "freak_r2f_native.inc"
 
 /* ===================================================================
  * Native FFI (bible section 16): dynamic loading and std::ffi helpers.
