@@ -197,6 +197,40 @@ class NativeAdmissionTests(unittest.TestCase):
             admit.publish_object(graph_plan(), objects, self.root / "not_closed.o")
         self.assertFalse((self.root / "not_closed.o").exists())
 
+    def test_intra_module_direct_call_admitted_and_local_rejected(self):
+        good_obj = self.compile(
+            self.root, "intra.o",
+            "__attribute__((noinline)) int64_t r2f_inner(int64_t x) { return x + 17; }\n"
+            "int64_t r2f_outer(int64_t x) { return r2f_inner(x) * 2; }\n",
+            "-O0",
+        )
+        exports, imports = admit.elf_symbols(good_obj)
+        self.assertEqual(exports, {"r2f_inner", "r2f_outer"})
+        self.assertEqual(imports, set())
+        out = self.root / "intra_out.o"
+        admit.publish_object(
+            plan(module("intra.o", {"r2f_inner": SCALAR, "r2f_outer": SCALAR})),
+            {"intra.o": good_obj},
+            out,
+        )
+        (self.root / "intra_main.c").write_text(
+            "#include <stdint.h>\n"
+            "extern int64_t r2f_outer(int64_t);\n"
+            "int main(void) { return r2f_outer(4) != 42; }\n",
+            encoding="ascii",
+        )
+        self.run_tool([CC, "intra_main.c", out.name, "-o", "intra_consume"], self.root)
+        self.run_tool([self.root / "intra_consume"], self.root)
+
+        bad_obj = self.compile(
+            self.root, "local_call.o",
+            "__attribute__((noinline)) static int64_t r2f_priv(int64_t x) { return x + 1; }\n"
+            "int64_t r2f_outer(int64_t x) { return r2f_priv(x); }\n",
+            "-O0",
+        )
+        with self.assertRaisesRegex(admit.Reject, "unexpected ELF local|unexpected ELF code relocation"):
+            admit.elf_symbols(bad_obj)
+
     def test_cet_marked_object_remains_outside_abi_1(self):
         obj = self.compile(self.root, "base.o",
                            "int64_t scalar_base(int64_t x) { return x ^ 29; }",

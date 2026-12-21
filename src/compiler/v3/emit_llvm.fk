@@ -5199,6 +5199,8 @@ task r2f_llvm_emit_block(body: word, params: word, scope_depth: int, output: int
         } else if kind == STMT_CONTINUE {
             r2f_llvm_emit_br(output, native, r2f_llvm_cont_top())
             r2f_llvm_terminated = true
+        } else if kind == STMT_EXPR {
+            r2f_llvm_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params, output, native)
         } else if kind == STMT_GIVE_BACK {
             pilot rendered = r2f_llvm_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params, output, native)
             if native { freak_ib2_ret_typed("i64", rendered) }
@@ -5225,6 +5227,21 @@ task r2f_lower_llvm_module(output: int, native: bool) -> void {
             else { word_builder::append(output, "\ndeclare i64 " + symbol + "(" + ir_typed_list_text(params) + ")\n") }
         }
         i += 1
+    }
+    if native {
+        i = 0
+        repeat array_len(ast_top_stmts) times {
+            pilot sid = word_to_int(array_get(ast_top_stmts, i))
+            if array_get(ast_stmt_kinds, sid) == STMT_TASK {
+                pilot tname: word = array_get(ast_stmt_names, sid)
+                if r2f_call_edges.contains(">" + tname + "|") {
+                    pilot symbol = "@" + tname
+                    pilot params = r2f_llvm_params(array_get(ast_task_params, sid), false)
+                    freak_ib2_declare_typed(symbol, "i64", params)
+                }
+            }
+            i += 1
+        }
     }
     i = 0
     repeat array_len(ast_top_stmts) times {

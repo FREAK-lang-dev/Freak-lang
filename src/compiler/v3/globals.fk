@@ -29,6 +29,9 @@ pilot r2f_slot_count = 0
 pilot r2f_llvm_break_labels = 0
 pilot r2f_llvm_cont_labels = 0
 pilot r2f_llvm_loop_depth = 0
+pilot r2f_call_edges = "|"
+pilot r2f_cur_export_name = ""
+pilot r2f_dfs_visited = "|"
 
 -- ===================== TOKENS ======================================
 pilot TOK_EOF = "0"
