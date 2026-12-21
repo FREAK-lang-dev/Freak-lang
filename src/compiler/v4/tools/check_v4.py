@@ -21386,6 +21386,17 @@ def check_v4_native_debug_lines() -> None:
         )
         if "@@V4-MODULE" in refused.stdout or reason not in refused.stdout:
             raise RuntimeError(f"V4 debug case {stem} was not refused with: {reason}\n{refused.stdout}{refused.stderr}")
+    # A relative source path keeps its spelling beside the build directory it
+    # starts from (the launcher's debugdir=); absolute paths ignore it.
+    relative = (V4_ROOT / DEBUG_LINES_ONE_FILE_SOURCE).relative_to(ROOT).as_posix()
+    directory = ROOT.as_posix()
+    placed = run_with_heartbeat(
+        [str(compiler), relative, host, "debug=lines", "debugdir=" + directory],
+        label="V4 debug lines relative path", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if f'!DIFile(filename: "{relative}", directory: "{directory}")' not in placed.stdout:
+        raise RuntimeError(f"V4 -g lost the build directory of {relative}:\n"
+                           + "\n".join(re.findall(r".*!DIFile.*", placed.stdout)))
     print(f"V4 native debug lines: programs={len(cases)} rows={rows} verified={verified} dwarfdump={named} "
           f"wasm={'debug_line' if wasm in NATIVE_LAYOUT_TRIPLES else 'skipped (no wasm backend)'} "
           f"rejections={len(NATIVE_DEBUG_LINES_REJECTED)} "
