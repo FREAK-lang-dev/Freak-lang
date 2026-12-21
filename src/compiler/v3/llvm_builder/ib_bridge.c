@@ -1386,8 +1386,15 @@ static int64_t ib2_begin_function_typed(freak_word symbol, freak_word ret, freak
     ib2_signature sig;
     if (!ib2_signature_parse(&sig, ib2_cstr(ret), ib2_cstr(params), 1)) { free(sig.copy); return 0; }
     LLVMValueRef fn = LLVMGetNamedFunction(ib2.module, sym);
-    if (fn) { ib2_fail("IRBuilder: @%s defined twice", sym); free(sig.copy); return 0; }
-    fn = LLVMAddFunction(ib2.module, sym, sig.type);
+    if (fn) {
+        if (!ib2.standalone || LLVMCountBasicBlocks(fn) != 0 || LLVMGlobalGetValueType(fn) != sig.type) {
+            ib2_fail("IRBuilder: @%s defined twice", sym);
+            free(sig.copy);
+            return 0;
+        }
+    } else {
+        fn = LLVMAddFunction(ib2.module, sym, sig.type);
+    }
     LLVMSetLinkage(fn, linkage);
     ib2_table_clear(&ib2.values);
     ib2_table_clear(&ib2.blocks);

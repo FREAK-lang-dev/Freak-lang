@@ -3110,6 +3110,8 @@ task r2f_c_emit_block(body: word, params: word, scope_depth: int, indent: word) 
             out = out + indent + "break;\n"
         } else if kind == STMT_CONTINUE {
             out = out + indent + "continue;\n"
+        } else if kind == STMT_EXPR {
+            out = out + indent + "(void)(" + r2f_c_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params) + ");\n"
         } else if kind == STMT_GIVE_BACK {
             out = out + indent + "return " + r2f_c_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params) + ";\n"
         }
@@ -3137,6 +3139,17 @@ task r2f_c_module_text() -> word {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
         if array_get(ast_stmt_kinds, sid) == STMT_EXTERN {
             text = text + "extern int64_t " + array_get(ast_stmt_names, sid) + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n"
+        }
+        i += 1
+    }
+    i = 0
+    repeat array_len(ast_top_stmts) times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if array_get(ast_stmt_kinds, sid) == STMT_TASK {
+            pilot tname: word = array_get(ast_stmt_names, sid)
+            if r2f_call_edges.contains(">" + tname + "|") {
+                text = text + "int64_t " + tname + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n"
+            }
         }
         i += 1
     }

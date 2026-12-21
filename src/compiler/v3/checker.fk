@@ -4290,7 +4290,7 @@ task r2f_collect_task_locals(task_sid: int) -> bool {
     give back r2f_collect_block_locals(array_get(ast_stmt_bodies, task_sid))
 }
 
-task r2f_expr_type(eid: int, params: word, depth: int) -> word {
+task r2f_expr_type_d(eid: int, params: word, depth: int) -> word {
     if eid < 0 or depth > 64 { give back "" }
     pilot kind: word = array_get(ast_expr_kinds, eid)
     pilot value: word = array_get(ast_expr_vals, eid)
@@ -4309,26 +4309,32 @@ task r2f_expr_type(eid: int, params: word, depth: int) -> word {
         if p >= 0 and tc_param_type_at(params, p) == "int" { give back "int" }
         give back ""
     }
+    if kind == EXPR_CALL {
+        pilot call_line = word_to_int(array_get(ast_expr_lines, eid))
+        pilot call_file: word = array_get(ast_expr_files, eid)
+        if r2f_validate_call(eid, params, call_line, call_file, depth + 1) >= 0 { give back "int" }
+        give back ""
+    }
     if kind == EXPR_UNARYOP {
         pilot operand = word_to_int(array_get(ast_expr_lefts, eid))
         if value == "-" {
             if tc_literal_is_minimum(operand) { give back "int" }
-            if r2f_expr_type(operand, params, depth + 1) == "int" { give back "int" }
+            if r2f_expr_type_d(operand, params, depth + 1) == "int" { give back "int" }
             give back ""
         }
         if value == "~" {
-            if r2f_expr_type(operand, params, depth + 1) == "int" { give back "int" }
+            if r2f_expr_type_d(operand, params, depth + 1) == "int" { give back "int" }
             give back ""
         }
         if value == "not" {
-            if r2f_expr_type(operand, params, depth + 1) == "bool" { give back "bool" }
+            if r2f_expr_type_d(operand, params, depth + 1) == "bool" { give back "bool" }
             give back ""
         }
         give back ""
     }
     if kind != EXPR_BINOP { give back "" }
-    pilot lt = r2f_expr_type(word_to_int(array_get(ast_expr_lefts, eid)), params, depth + 1)
-    pilot rt = r2f_expr_type(word_to_int(array_get(ast_expr_rights, eid)), params, depth + 1)
+    pilot lt = r2f_expr_type_d(word_to_int(array_get(ast_expr_lefts, eid)), params, depth + 1)
+    pilot rt = r2f_expr_type_d(word_to_int(array_get(ast_expr_rights, eid)), params, depth + 1)
     if value == "+" or value == "-" or value == "*" or value == "/" or value == "%"
         or value == "&" or value == "|" or value == "^" or value == "<<" or value == ">>" {
         if lt == "int" and rt == "int" { give back "int" }
@@ -4347,6 +4353,10 @@ task r2f_expr_type(eid: int, params: word, depth: int) -> word {
         give back ""
     }
     give back ""
+}
+
+task r2f_expr_type(eid: int, params: word, depth: int) -> word {
+    give back r2f_expr_type_d(eid, params, depth)
 }
 
 task r2f_scalar_expr(eid: int, params: word, depth: int) -> bool {
@@ -4396,10 +4406,19 @@ task r2f_validate_signature(sid: int) -> bool {
     give back true
 }
 
-task r2f_validate_import_call(eid: int, params: word, line: int, file: word) -> int {
+task r2f_validate_call(eid: int, params: word, line: int, file: word, depth: int) -> int {
+    if depth > 64 {
+        tc_diag_code("E0005", "standalone runtime call nesting exceeds maximum depth", line, file)
+        give back 0 - 1
+    }
     pilot name: word = array_get(ast_expr_vals, eid)
     pilot target = r2f_module_find(name)
-    if target < 0 or array_get(ast_stmt_kinds, target) != STMT_EXTERN {
+    if target < 0 {
+        tc_diag_code("E0005", "standalone runtime call to '" + name + "' requires a declared bare extern task import", line, file)
+        give back 0 - 1
+    }
+    pilot tkind: word = array_get(ast_stmt_kinds, target)
+    if tkind != STMT_EXTERN and tkind != STMT_TASK {
         tc_diag_code("E0005", "standalone runtime call to '" + name + "' requires a declared bare extern task import", line, file)
         give back 0 - 1
     }
@@ -4420,13 +4439,44 @@ task r2f_validate_import_call(eid: int, params: word, line: int, file: word) -> 
                 tc_diag_code("E0002", "opaque_const_ptr argument to '" + name + "' must be an original opaque_const_ptr parameter", line, file)
                 give back 0 - 1
             }
-        } else if not r2f_scalar_expr(operand, params, 0) {
-            tc_diag_code("E0002", "int argument to '" + name + "' must be an int parameter or pure int expression", line, file)
+        } else if r2f_expr_type_d(operand, params, depth + 1) != "int" {
+            if error_count == 0 {
+                tc_diag_code("E0002", "int argument to '" + name + "' must be an int parameter or pure int expression", line, file)
+            }
             give back 0 - 1
         }
         i += 1
     }
+    if tkind == STMT_EXTERN {
+        if not r2f_used_imports.contains("|" + name + "|") {
+            r2f_used_imports = r2f_used_imports + name + "|"
+        }
+    } else if r2f_cur_export_name != "" {
+        pilot edge = "|" + r2f_cur_export_name + ">" + name + "|"
+        if not r2f_call_edges.contains(edge) {
+            r2f_call_edges = r2f_call_edges + r2f_cur_export_name + ">" + name + "|"
+        }
+    }
     give back target
+}
+
+task r2f_has_call_cycle(name: word, visiting: word) -> bool {
+    if visiting.contains("|" + name + "|") { give back true }
+    if r2f_dfs_visited.contains("|" + name + "|") { give back false }
+    pilot next_visiting = visiting + name + "|"
+    pilot i = 0
+    repeat array_len(ast_top_stmts) times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if array_get(ast_stmt_kinds, sid) == STMT_TASK {
+            pilot callee: word = array_get(ast_stmt_names, sid)
+            if r2f_call_edges.contains("|" + name + ">" + callee + "|") {
+                if r2f_has_call_cycle(callee, next_visiting) { give back true }
+            }
+        }
+        i += 1
+    }
+    r2f_dfs_visited = r2f_dfs_visited + name + "|"
+    give back false
 }
 
 task r2f_is_ptr_param_expr(eid: int, params: word) -> bool {
@@ -4473,7 +4523,9 @@ task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: 
             }
             pilot init_type = r2f_expr_type(init_eid, params, 0)
             if init_type == "" {
-                tc_diag_code("E0002", "standalone runtime local initializer must be an int or bool expression", line, file)
+                if error_count == 0 {
+                    tc_diag_code("E0002", "standalone runtime local initializer must be an int or bool expression", line, file)
+                }
                 r2f_scope_pop_depth(scope_depth)
                 give back false
             }
@@ -4515,13 +4567,17 @@ task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: 
             pilot rtype = r2f_expr_type(rhs_eid, params, 0)
             if op == "=" {
                 if rtype == "" or rtype != ltype {
-                    tc_diag_code("E0002", "standalone runtime assignment to '" + target_name + "' has mismatched or unsupported type", line, file)
+                    if error_count == 0 {
+                        tc_diag_code("E0002", "standalone runtime assignment to '" + target_name + "' has mismatched or unsupported type", line, file)
+                    }
                     r2f_scope_pop_depth(scope_depth)
                     give back false
                 }
             } else if op == "+=" or op == "-=" or op == "*=" or op == "/=" or op == "%=" {
                 if ltype != "int" or rtype != "int" {
-                    tc_diag_code("E0002", "compound assignment '" + op + "' requires int operands in standalone runtime", line, file)
+                    if error_count == 0 {
+                        tc_diag_code("E0002", "compound assignment '" + op + "' requires int operands in standalone runtime", line, file)
+                    }
                     r2f_scope_pop_depth(scope_depth)
                     give back false
                 }
@@ -4541,7 +4597,9 @@ task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: 
         } else if kind == STMT_IF {
             pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
             if r2f_expr_type(cond_eid, params, 0) != "bool" {
-                tc_diag_code("E0002", "standalone runtime if condition must be a bool expression", line, file)
+                if error_count == 0 {
+                    tc_diag_code("E0002", "standalone runtime if condition must be a bool expression", line, file)
+                }
                 r2f_scope_pop_depth(scope_depth)
                 give back false
             }
@@ -4565,7 +4623,9 @@ task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: 
             pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
             if mode == "while" or mode == "until" {
                 if r2f_expr_type(cond_eid, params, 0) != "bool" {
-                    tc_diag_code("E0002", "standalone runtime repeat " + mode + " condition must be a bool expression", line, file)
+                    if error_count == 0 {
+                        tc_diag_code("E0002", "standalone runtime repeat " + mode + " condition must be a bool expression", line, file)
+                    }
                     r2f_scope_pop_depth(scope_depth)
                     give back false
                 }
@@ -4576,7 +4636,9 @@ task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: 
                 }
             } else if mode == "times" {
                 if r2f_expr_type(cond_eid, params, 0) != "int" {
-                    tc_diag_code("E0002", "standalone runtime repeat count must be an int expression", line, file)
+                    if error_count == 0 {
+                        tc_diag_code("E0002", "standalone runtime repeat count must be an int expression", line, file)
+                    }
                     r2f_scope_pop_depth(scope_depth)
                     give back false
                 }
@@ -4601,6 +4663,17 @@ task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: 
                 r2f_scope_pop_depth(scope_depth)
                 give back false
             }
+        } else if kind == STMT_EXPR {
+            pilot expr_word: word = array_get(ast_stmt_exprs, sid)
+            if expr_word == "" or word_to_int(expr_word) < 0 or array_get(ast_expr_kinds, word_to_int(expr_word)) != EXPR_CALL {
+                tc_diag_code("E0005", "standalone runtime expression statements must be direct calls", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            if r2f_validate_call(word_to_int(expr_word), params, line, file, 0) < 0 {
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
         } else if kind == STMT_GIVE_BACK {
             pilot expr_word: word = array_get(ast_stmt_exprs, sid)
             if expr_word == "" or word_to_int(expr_word) < 0 {
@@ -4609,15 +4682,10 @@ task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: 
                 give back false
             }
             pilot eid = word_to_int(expr_word)
-            if array_get(ast_expr_kinds, eid) == EXPR_CALL {
-                pilot target = r2f_validate_import_call(eid, params, line, file)
-                if target < 0 {
-                    r2f_scope_pop_depth(scope_depth)
-                    give back false
+            if not r2f_scalar_expr(eid, params, 0) {
+                if error_count == 0 {
+                    tc_diag_code("E0002", "standalone runtime export must return an int expression or one direct import call", line, file)
                 }
-                r2f_used_imports = r2f_used_imports + array_get(ast_stmt_names, target) + "|"
-            } else if not r2f_scalar_expr(eid, params, 0) {
-                tc_diag_code("E0002", "standalone runtime export must return an int expression or one direct import call", line, file)
                 r2f_scope_pop_depth(scope_depth)
                 give back false
             }
@@ -4658,6 +4726,8 @@ task r2f_validate_module() -> void {
         give back
     }
     r2f_used_imports = "|"
+    r2f_call_edges = "|"
+    r2f_dfs_visited = "|"
     i = 0
     repeat count times {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
@@ -4665,6 +4735,7 @@ task r2f_validate_module() -> void {
             pilot line = word_to_int(array_get(ast_stmt_lines, sid))
             pilot file: word = array_get(ast_stmt_files, sid)
             pilot params: word = array_get(ast_task_params, sid)
+            r2f_cur_export_name = array_get(ast_stmt_names, sid)
             r2f_scope_reset()
             if not r2f_collect_task_locals(sid) {
                 tc_diag_code("E0005", "standalone runtime ABI-1 allows at most 64 locals per task", line, file)
@@ -4674,6 +4745,19 @@ task r2f_validate_module() -> void {
             if error_count > 0 { give back }
             if not body_returns {
                 tc_diag_code("E0005", "standalone runtime export must return an int on every control-flow path", line, file)
+                give back
+            }
+        }
+        i += 1
+    }
+    r2f_cur_export_name = ""
+    i = 0
+    repeat count times {
+        pilot sid = word_to_int(array_get(ast_top_stmts, i))
+        if array_get(ast_stmt_kinds, sid) == STMT_TASK {
+            pilot name: word = array_get(ast_stmt_names, sid)
+            if r2f_has_call_cycle(name, "|") {
+                tc_diag_code("E0005", "standalone runtime module call cycle involving '" + name + "'", word_to_int(array_get(ast_stmt_lines, sid)), array_get(ast_stmt_files, sid))
                 give back
             }
         }

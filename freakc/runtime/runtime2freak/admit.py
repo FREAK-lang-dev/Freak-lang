@@ -347,13 +347,17 @@ def _relocated_imports(data: bytes, sections: list[Section], symidx: int, symbol
             symbol = symbols[symbol_index]
             if target.name == ".text":
                 # R_X86_64_PC32 / PLT32 for rel32 call/jump is the sole
-                # imported-code shape; this is not a full x86 disassembler.
-                _require(symbol.binding == 1 and symbol.section == 0 and kind in (2, 4)
+                # imported-code or intra-module export-call shape; this is not
+                # a full x86 disassembler.
+                is_import = symbol.section == 0
+                is_intra_export = symbol.section == rel.info and symbol.kind == 2
+                _require(symbol.binding == 1 and (is_import or is_intra_export) and kind in (2, 4)
                          and addend == -4 and any(start < offset and offset + width <= end
                                                  for start, end in intervals)
                          and data[target.offset + offset - 1] in (0xE8, 0xE9),
-                         "unexpected ELF code relocation: need a direct function import")
-                referenced.add(symbol.name)
+                         "unexpected ELF code relocation: need a direct function import or intra-module export")
+                if is_import:
+                    referenced.add(symbol.name)
             elif target.name == ".eh_frame":
                 _require(symbol.binding == 0 and symbol.kind == 3 and kind == 2
                          and sections[symbol.section].name == ".text"
