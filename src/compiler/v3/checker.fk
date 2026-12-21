@@ -4164,14 +4164,110 @@ task r2f_module_find(name: word) -> int {
     give back 0 - 1
 }
 
-task r2f_return_expr(sid: int) -> int {
-    pilot body: word = array_get(ast_stmt_bodies, sid)
-    if tc_arg_count(body) != 1 { give back 0 - 1 }
-    pilot item = tc_arg_at(body, 0)
-    if array_get(ast_stmt_kinds, item) != STMT_GIVE_BACK { give back 0 - 1 }
-    pilot expr: word = array_get(ast_stmt_exprs, item)
-    if expr == "" { give back 0 - 1 }
-    give back word_to_int(expr)
+task r2f_scope_reset() -> void {
+    if r2f_local_names != 0 { array_release(r2f_local_names) }
+    if r2f_local_types != 0 { array_release(r2f_local_types) }
+    if r2f_local_muts != 0 { array_release(r2f_local_muts) }
+    if r2f_local_slots != 0 { array_release(r2f_local_slots) }
+    if r2f_local_depths != 0 { array_release(r2f_local_depths) }
+    r2f_local_names = array_new()
+    r2f_local_types = array_new()
+    r2f_local_muts = array_new()
+    r2f_local_slots = array_new()
+    r2f_local_depths = array_new()
+    r2f_local_count = 0
+}
+
+task r2f_scope_push(name: word, ltype: word, is_mut: word, slot: int, depth: int) -> void {
+    if r2f_local_count < array_len(r2f_local_names) {
+        array_set(r2f_local_names, r2f_local_count, name)
+        array_set(r2f_local_types, r2f_local_count, ltype)
+        array_set(r2f_local_muts, r2f_local_count, is_mut)
+        array_set(r2f_local_slots, r2f_local_count, word_from_int(slot))
+        array_set(r2f_local_depths, r2f_local_count, word_from_int(depth))
+    } else {
+        array_push(r2f_local_names, name)
+        array_push(r2f_local_types, ltype)
+        array_push(r2f_local_muts, is_mut)
+        array_push(r2f_local_slots, word_from_int(slot))
+        array_push(r2f_local_depths, word_from_int(depth))
+    }
+    r2f_local_count += 1
+}
+
+task r2f_scope_pop_depth(depth: int) -> void {
+    repeat until r2f_local_count <= 0 {
+        if word_to_int(array_get(r2f_local_depths, r2f_local_count - 1)) < depth { give back }
+        r2f_local_count -= 1
+    }
+}
+
+task r2f_scope_find(name: word) -> int {
+    pilot i = r2f_local_count - 1
+    repeat until i < 0 {
+        if array_get(r2f_local_names, i) == name { give back i }
+        i -= 1
+    }
+    give back 0 - 1
+}
+
+task r2f_scope_exists_at_depth(name: word, depth: int) -> bool {
+    pilot i = r2f_local_count - 1
+    repeat until i < 0 {
+        if word_to_int(array_get(r2f_local_depths, i)) < depth { give back false }
+        if array_get(r2f_local_names, i) == name { give back true }
+        i -= 1
+    }
+    give back false
+}
+
+task r2f_slot_reset() -> void {
+    if r2f_slot_sids != 0 { array_release(r2f_slot_sids) }
+    if r2f_slot_ids != 0 { array_release(r2f_slot_ids) }
+    r2f_slot_sids = array_new()
+    r2f_slot_ids = array_new()
+    r2f_slot_count = 0
+}
+
+task r2f_slot_add(sid: int) -> int {
+    if r2f_slot_count >= 64 { give back 0 - 1 }
+    pilot slot = r2f_slot_count
+    array_push(r2f_slot_sids, word_from_int(sid))
+    array_push(r2f_slot_ids, word_from_int(slot))
+    r2f_slot_count += 1
+    give back slot
+}
+
+task r2f_slot_for_stmt(sid: int) -> int {
+    pilot key = word_from_int(sid)
+    pilot i = 0
+    repeat array_len(r2f_slot_sids) times {
+        if array_get(r2f_slot_sids, i) == key {
+            give back word_to_int(array_get(r2f_slot_ids, i))
+        }
+        i += 1
+    }
+    give back 0 - 1
+}
+
+task r2f_collect_block_locals(body: word) -> bool {
+    pilot i = 0
+    repeat tc_arg_count(body) times {
+        pilot sid = tc_arg_at(body, i)
+        pilot kind: word = array_get(ast_stmt_kinds, sid)
+        if kind == STMT_PILOT {
+            if r2f_slot_add(sid) < 0 { give back false }
+        } else if kind == STMT_BLOCK {
+            if not r2f_collect_block_locals(array_get(ast_stmt_bodies, sid)) { give back false }
+        }
+        i += 1
+    }
+    give back true
+}
+
+task r2f_collect_task_locals(task_sid: int) -> bool {
+    r2f_slot_reset()
+    give back r2f_collect_block_locals(array_get(ast_stmt_bodies, task_sid))
 }
 
 task r2f_expr_type(eid: int, params: word, depth: int) -> word {
@@ -4187,6 +4283,8 @@ task r2f_expr_type(eid: int, params: word, depth: int) -> word {
         give back ""
     }
     if kind == EXPR_IDENT {
+        pilot lidx = r2f_scope_find(value)
+        if lidx >= 0 { give back array_get(r2f_local_types, lidx) }
         pilot p = r2f_parameter_index(params, value)
         if p >= 0 and tc_param_type_at(params, p) == "int" { give back "int" }
         give back ""
@@ -4296,8 +4394,9 @@ task r2f_validate_import_call(eid: int, params: word, line: int, file: word) -> 
         pilot operand = tc_arg_at(args, i)
         pilot expected_type = tc_param_type_at(expected, i)
         if expected_type == "opaque_const_ptr" {
-            pilot p = r2f_parameter_index(params, array_get(ast_expr_vals, operand))
-            if array_get(ast_expr_kinds, operand) != EXPR_IDENT or p < 0 or tc_param_type_at(params, p) != expected_type {
+            pilot pname_arg: word = array_get(ast_expr_vals, operand)
+            pilot p = r2f_parameter_index(params, pname_arg)
+            if array_get(ast_expr_kinds, operand) != EXPR_IDENT or r2f_scope_find(pname_arg) >= 0 or p < 0 or tc_param_type_at(params, p) != expected_type {
                 tc_diag_code("E0002", "opaque_const_ptr argument to '" + name + "' must be an original opaque_const_ptr parameter", line, file)
                 give back 0 - 1
             }
@@ -4308,6 +4407,147 @@ task r2f_validate_import_call(eid: int, params: word, line: int, file: word) -> 
         i += 1
     }
     give back target
+}
+
+task r2f_is_ptr_param_expr(eid: int, params: word) -> bool {
+    if eid < 0 { give back false }
+    if array_get(ast_expr_kinds, eid) != EXPR_IDENT { give back false }
+    pilot name: word = array_get(ast_expr_vals, eid)
+    if r2f_scope_find(name) >= 0 { give back false }
+    pilot p = r2f_parameter_index(params, name)
+    give back p >= 0 and tc_param_type_at(params, p) == "opaque_const_ptr"
+}
+
+task r2f_validate_block(body: word, params: word, loop_depth: int, scope_depth: int) -> bool {
+    pilot returned = false
+    pilot i = 0
+    repeat tc_arg_count(body) times {
+        pilot sid = tc_arg_at(body, i)
+        pilot kind: word = array_get(ast_stmt_kinds, sid)
+        pilot line = word_to_int(array_get(ast_stmt_lines, sid))
+        pilot file: word = array_get(ast_stmt_files, sid)
+        if kind == STMT_PILOT {
+            pilot lname: word = array_get(ast_stmt_names, sid)
+            pilot type_ann: word = array_get(ast_stmt_extras, sid)
+            pilot init_word: word = array_get(ast_stmt_exprs, sid)
+            if init_word == "" {
+                tc_diag_code("E0005", "standalone runtime local '" + lname + "' requires an initializer", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            pilot init_eid = word_to_int(init_word)
+            if type_ann == "opaque_const_ptr" or r2f_is_ptr_param_expr(init_eid, params) {
+                tc_diag_code("E0002", "standalone runtime ABI-1 does not allow opaque_const_ptr in local storage", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            if type_ann != "" and type_ann != "int" and type_ann != "bool" {
+                tc_diag_code("E0002", "standalone runtime locals require int or bool type", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            if r2f_scope_exists_at_depth(lname, scope_depth) {
+                tc_diag_code("E0005", "duplicate standalone runtime local '" + lname + "' in the same block", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            pilot init_type = r2f_expr_type(init_eid, params, 0)
+            if init_type == "" {
+                tc_diag_code("E0002", "standalone runtime local initializer must be an int or bool expression", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            if type_ann != "" and type_ann != init_type {
+                tc_diag_code("E0002", "standalone runtime local '" + lname + "' initializer type mismatch", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            pilot is_mut = "0"
+            if array_get(ast_pilot_is_mut, sid) == "1" { is_mut = "1" }
+            pilot slot = r2f_slot_for_stmt(sid)
+            r2f_scope_push(lname, init_type, is_mut, slot, scope_depth)
+        } else if kind == STMT_ASSIGN {
+            pilot op: word = array_get(ast_stmt_names, sid)
+            pilot lhs_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            pilot rhs_eid = word_to_int(array_get(ast_stmt_bodies, sid))
+            if array_get(ast_expr_kinds, lhs_eid) != EXPR_IDENT {
+                tc_diag_code("E0005", "standalone runtime assignment requires a local variable target", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            pilot target_name: word = array_get(ast_expr_vals, lhs_eid)
+            pilot lidx = r2f_scope_find(target_name)
+            if lidx < 0 {
+                if r2f_parameter_index(params, target_name) >= 0 {
+                    tc_diag_code("E0004", "cannot assign to standalone runtime parameter '" + target_name + "'", line, file)
+                } else {
+                    tc_diag_code("E0005", "assignment target '" + target_name + "' is not a declared standalone runtime local", line, file)
+                }
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            if array_get(r2f_local_muts, lidx) != "1" {
+                tc_diag_code("E0004", "cannot assign to immutable local '" + target_name + "'", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            pilot ltype: word = array_get(r2f_local_types, lidx)
+            pilot rtype = r2f_expr_type(rhs_eid, params, 0)
+            if op == "=" {
+                if rtype == "" or rtype != ltype {
+                    tc_diag_code("E0002", "standalone runtime assignment to '" + target_name + "' has mismatched or unsupported type", line, file)
+                    r2f_scope_pop_depth(scope_depth)
+                    give back false
+                }
+            } else if op == "+=" or op == "-=" or op == "*=" or op == "/=" or op == "%=" {
+                if ltype != "int" or rtype != "int" {
+                    tc_diag_code("E0002", "compound assignment '" + op + "' requires int operands in standalone runtime", line, file)
+                    r2f_scope_pop_depth(scope_depth)
+                    give back false
+                }
+            } else {
+                tc_diag_code("E0005", "unsupported assignment operator '" + op + "' in standalone runtime", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+        } else if kind == STMT_BLOCK {
+            if r2f_validate_block(array_get(ast_stmt_bodies, sid), params, loop_depth, scope_depth + 1) {
+                returned = true
+            }
+            if error_count > 0 {
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+        } else if kind == STMT_GIVE_BACK {
+            pilot expr_word: word = array_get(ast_stmt_exprs, sid)
+            if expr_word == "" or word_to_int(expr_word) < 0 {
+                tc_diag_code("E0005", "standalone runtime export requires an int give back expression", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            pilot eid = word_to_int(expr_word)
+            if array_get(ast_expr_kinds, eid) == EXPR_CALL {
+                pilot target = r2f_validate_import_call(eid, params, line, file)
+                if target < 0 {
+                    r2f_scope_pop_depth(scope_depth)
+                    give back false
+                }
+                r2f_used_imports = r2f_used_imports + array_get(ast_stmt_names, target) + "|"
+            } else if not r2f_scalar_expr(eid, params, 0) {
+                tc_diag_code("E0002", "standalone runtime export must return an int expression or one direct import call", line, file)
+                r2f_scope_pop_depth(scope_depth)
+                give back false
+            }
+            returned = true
+        } else {
+            tc_diag_code("E0005", "unsupported statement in standalone runtime ABI-1; local storage for opaque pointers and ownership operations are unsupported", line, file)
+            r2f_scope_pop_depth(scope_depth)
+            give back false
+        }
+        i += 1
+    }
+    r2f_scope_pop_depth(scope_depth)
+    give back returned
 }
 
 task r2f_validate_module() -> void {
@@ -4334,7 +4574,7 @@ task r2f_validate_module() -> void {
         tc_diag_code("E0005", "standalone runtime module requires at least one task export", 1, input_file)
         give back
     }
-    pilot used_imports = "|"
+    r2f_used_imports = "|"
     i = 0
     repeat count times {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
@@ -4342,17 +4582,15 @@ task r2f_validate_module() -> void {
             pilot line = word_to_int(array_get(ast_stmt_lines, sid))
             pilot file: word = array_get(ast_stmt_files, sid)
             pilot params: word = array_get(ast_task_params, sid)
-            pilot eid = r2f_return_expr(sid)
-            if eid < 0 {
-                tc_diag_code("E0005", "standalone runtime export requires exactly one give back expression; local storage and ownership operations are unsupported", line, file)
+            r2f_scope_reset()
+            if not r2f_collect_task_locals(sid) {
+                tc_diag_code("E0005", "standalone runtime ABI-1 allows at most 64 locals per task", line, file)
                 give back
             }
-            if array_get(ast_expr_kinds, eid) == EXPR_CALL {
-                pilot target = r2f_validate_import_call(eid, params, line, file)
-                if target < 0 { give back }
-                used_imports = used_imports + array_get(ast_stmt_names, target) + "|"
-            } else if not r2f_scalar_expr(eid, params, 0) {
-                tc_diag_code("E0002", "standalone runtime export must return an int expression or one direct import call", line, file)
+            pilot body_returns = r2f_validate_block(array_get(ast_stmt_bodies, sid), params, 0, 1)
+            if error_count > 0 { give back }
+            if not body_returns {
+                tc_diag_code("E0005", "standalone runtime export must return an int on every control-flow path", line, file)
                 give back
             }
         }
@@ -4363,7 +4601,7 @@ task r2f_validate_module() -> void {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
         if array_get(ast_stmt_kinds, sid) == STMT_EXTERN {
             pilot name: word = array_get(ast_stmt_names, sid)
-            if not used_imports.contains("|" + name + "|") {
+            if not r2f_used_imports.contains("|" + name + "|") {
                 tc_diag_code("E0005", "unused standalone runtime import '" + name + "'", word_to_int(array_get(ast_stmt_lines, sid)), array_get(ast_stmt_files, sid))
                 give back
             }

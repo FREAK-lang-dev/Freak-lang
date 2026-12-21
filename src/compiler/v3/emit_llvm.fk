@@ -4796,6 +4796,58 @@ task llvm_emit_result_drop_helper() -> void {
 -- There is no storage, cast, dereference, nonnull, or alignment attribute.
 pilot r2f_llvm_label_counter = 0
 pilot r2f_llvm_cur_block = "entry"
+pilot r2f_llvm_terminated = false
+
+task r2f_llvm_emit_alloca(output: int, native: bool, dest: word) -> void {
+    if native { freak_ib2_alloca(dest) }
+    else { word_builder::append(output, "    " + dest + " = alloca i64\n") }
+}
+
+task r2f_llvm_emit_load(output: int, native: bool, ptr_reg: word) -> word {
+    pilot rendered = next_reg()
+    if native { freak_ib2_load(rendered, ptr_reg) }
+    else { word_builder::append(output, "    " + rendered + " = load i64, ptr " + ptr_reg + "\n") }
+    give back rendered
+}
+
+task r2f_llvm_emit_store(output: int, native: bool, value: word, ptr_reg: word) -> void {
+    if native { freak_ib2_store(value, ptr_reg) }
+    else { word_builder::append(output, "    store i64 " + value + ", ptr " + ptr_reg + "\n") }
+}
+
+task r2f_llvm_emit_div_guard(output: int, native: bool, op: word, left: word, right: word) -> word {
+    pilot is_zero = r2f_llvm_emit_icmp(output, native, "eq", right, "0")
+    pilot zero_bb = r2f_llvm_next_label("div_zero")
+    pilot chk_bb = r2f_llvm_next_label("div_chk")
+    pilot ovf_bb = r2f_llvm_next_label("div_ovf")
+    pilot do_bb = r2f_llvm_next_label("div_do")
+    pilot nz_bb = r2f_llvm_next_label("div_nz")
+    pilot done_bb = r2f_llvm_next_label("div_done")
+    r2f_llvm_emit_cond_br(output, native, is_zero, zero_bb, chk_bb)
+    r2f_llvm_emit_label(output, native, zero_bb)
+    r2f_llvm_emit_br(output, native, done_bb)
+    r2f_llvm_emit_label(output, native, chk_bb)
+    pilot is_min = r2f_llvm_emit_icmp(output, native, "eq", left, "-9223372036854775808")
+    pilot is_neg1 = r2f_llvm_emit_icmp(output, native, "eq", right, "-1")
+    pilot is_ovf = r2f_llvm_emit_and1(output, native, is_min, is_neg1)
+    r2f_llvm_emit_cond_br(output, native, is_ovf, ovf_bb, do_bb)
+    r2f_llvm_emit_label(output, native, ovf_bb)
+    r2f_llvm_emit_br(output, native, nz_bb)
+    r2f_llvm_emit_label(output, native, do_bb)
+    pilot div_op = "sdiv"
+    pilot ovf_val = "-9223372036854775808"
+    if op == "%" {
+        div_op = "srem"
+        ovf_val = "0"
+    }
+    pilot quot = r2f_llvm_int(output, native, div_op, left, right)
+    r2f_llvm_emit_br(output, native, nz_bb)
+    r2f_llvm_emit_label(output, native, nz_bb)
+    pilot nz_res = r2f_llvm_emit_phi2(output, native, ovf_val, ovf_bb, quot, do_bb)
+    r2f_llvm_emit_br(output, native, done_bb)
+    r2f_llvm_emit_label(output, native, done_bb)
+    give back r2f_llvm_emit_phi2(output, native, "0", zero_bb, nz_res, nz_bb)
+}
 
 task r2f_llvm_next_label(prefix: word) -> word {
     r2f_llvm_label_counter += 1
@@ -4878,7 +4930,13 @@ task r2f_llvm_expr(eid: int, params: word, output: int, native: bool) -> word {
         if value == "true" { give back "1" }
         give back "0"
     }
-    if kind == EXPR_IDENT { give back "%p" + word_from_int(r2f_parameter_index(params, value)) }
+    if kind == EXPR_IDENT {
+        pilot lidx = r2f_scope_find(value)
+        if lidx >= 0 {
+            give back r2f_llvm_emit_load(output, native, "%l" + array_get(r2f_local_slots, lidx))
+        }
+        give back "%p" + word_from_int(r2f_parameter_index(params, value))
+    }
     if kind == EXPR_CALL {
         pilot target = r2f_module_find(value)
         pilot expected: word = array_get(ast_task_params, target)
@@ -4957,37 +5015,7 @@ task r2f_llvm_expr(eid: int, params: word, output: int, native: bool) -> word {
         give back r2f_llvm_emit_zext1(output, native, cmp)
     }
     if value == "/" or value == "%" {
-        pilot is_zero = r2f_llvm_emit_icmp(output, native, "eq", right, "0")
-        pilot zero_bb = r2f_llvm_next_label("div_zero")
-        pilot chk_bb = r2f_llvm_next_label("div_chk")
-        pilot ovf_bb = r2f_llvm_next_label("div_ovf")
-        pilot do_bb = r2f_llvm_next_label("div_do")
-        pilot nz_bb = r2f_llvm_next_label("div_nz")
-        pilot done_bb = r2f_llvm_next_label("div_done")
-        r2f_llvm_emit_cond_br(output, native, is_zero, zero_bb, chk_bb)
-        r2f_llvm_emit_label(output, native, zero_bb)
-        r2f_llvm_emit_br(output, native, done_bb)
-        r2f_llvm_emit_label(output, native, chk_bb)
-        pilot is_min = r2f_llvm_emit_icmp(output, native, "eq", left, "-9223372036854775808")
-        pilot is_neg1 = r2f_llvm_emit_icmp(output, native, "eq", right, "-1")
-        pilot is_ovf = r2f_llvm_emit_and1(output, native, is_min, is_neg1)
-        r2f_llvm_emit_cond_br(output, native, is_ovf, ovf_bb, do_bb)
-        r2f_llvm_emit_label(output, native, ovf_bb)
-        r2f_llvm_emit_br(output, native, nz_bb)
-        r2f_llvm_emit_label(output, native, do_bb)
-        pilot div_op = "sdiv"
-        pilot ovf_val = "-9223372036854775808"
-        if value == "%" {
-            div_op = "srem"
-            ovf_val = "0"
-        }
-        pilot quot = r2f_llvm_int(output, native, div_op, left, right)
-        r2f_llvm_emit_br(output, native, nz_bb)
-        r2f_llvm_emit_label(output, native, nz_bb)
-        pilot nz_res = r2f_llvm_emit_phi2(output, native, ovf_val, ovf_bb, quot, do_bb)
-        r2f_llvm_emit_br(output, native, done_bb)
-        r2f_llvm_emit_label(output, native, done_bb)
-        give back r2f_llvm_emit_phi2(output, native, "0", zero_bb, nz_res, nz_bb)
+        give back r2f_llvm_emit_div_guard(output, native, value, left, right)
     }
     pilot opcode = "and"
     if value == "+" { opcode = "add" }
@@ -5003,10 +5031,59 @@ task r2f_llvm_expr(eid: int, params: word, output: int, native: bool) -> word {
     give back r2f_llvm_int(output, native, opcode, left, right)
 }
 
+task r2f_llvm_emit_block(body: word, params: word, scope_depth: int, output: int, native: bool) -> void {
+    pilot i = 0
+    repeat tc_arg_count(body) times {
+        if r2f_llvm_terminated {
+            r2f_scope_pop_depth(scope_depth)
+            give back
+        }
+        pilot sid = tc_arg_at(body, i)
+        pilot kind: word = array_get(ast_stmt_kinds, sid)
+        if kind == STMT_PILOT {
+            pilot lname: word = array_get(ast_stmt_names, sid)
+            pilot init_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            pilot slot = r2f_slot_for_stmt(sid)
+            pilot init_val = r2f_llvm_expr(init_eid, params, output, native)
+            r2f_llvm_emit_store(output, native, init_val, "%l" + word_from_int(slot))
+            r2f_scope_push(lname, "int", "1", slot, scope_depth)
+        } else if kind == STMT_ASSIGN {
+            pilot op: word = array_get(ast_stmt_names, sid)
+            pilot lhs_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            pilot rhs_eid = word_to_int(array_get(ast_stmt_bodies, sid))
+            pilot lidx = r2f_scope_find(array_get(ast_expr_vals, lhs_eid))
+            pilot ptr_reg = "%l" + array_get(r2f_local_slots, lidx)
+            pilot rval = r2f_llvm_expr(rhs_eid, params, output, native)
+            if op == "=" {
+                r2f_llvm_emit_store(output, native, rval, ptr_reg)
+            } else {
+                pilot cur = r2f_llvm_emit_load(output, native, ptr_reg)
+                pilot updated = cur
+                if op == "+=" { updated = r2f_llvm_int(output, native, "add", cur, rval) }
+                else if op == "-=" { updated = r2f_llvm_int(output, native, "sub", cur, rval) }
+                else if op == "*=" { updated = r2f_llvm_int(output, native, "mul", cur, rval) }
+                else if op == "/=" { updated = r2f_llvm_emit_div_guard(output, native, "/", cur, rval) }
+                else if op == "%=" { updated = r2f_llvm_emit_div_guard(output, native, "%", cur, rval) }
+                r2f_llvm_emit_store(output, native, updated, ptr_reg)
+            }
+        } else if kind == STMT_BLOCK {
+            r2f_llvm_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, output, native)
+        } else if kind == STMT_GIVE_BACK {
+            pilot rendered = r2f_llvm_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params, output, native)
+            if native { freak_ib2_ret_typed("i64", rendered) }
+            else { word_builder::append(output, "    ret i64 " + rendered + "\n") }
+            r2f_llvm_terminated = true
+        }
+        i += 1
+    }
+    r2f_scope_pop_depth(scope_depth)
+}
+
 task r2f_lower_llvm_module(output: int, native: bool) -> void {
     temp_reg_counter = 0
     r2f_llvm_label_counter = 0
     r2f_llvm_cur_block = "entry"
+    r2f_llvm_terminated = false
     pilot i = 0
     repeat array_len(ast_top_stmts) times {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
@@ -5025,6 +5102,9 @@ task r2f_lower_llvm_module(output: int, native: bool) -> void {
             pilot symbol = "@" + array_get(ast_stmt_names, sid)
             pilot params: word = array_get(ast_task_params, sid)
             pilot signature = r2f_llvm_params(params, true)
+            r2f_scope_reset()
+            r2f_collect_task_locals(sid)
+            r2f_llvm_terminated = false
             if native {
                 freak_ib2_r2f_begin_export(symbol, signature)
                 r2f_llvm_emit_label(output, true, "entry")
@@ -5032,13 +5112,14 @@ task r2f_lower_llvm_module(output: int, native: bool) -> void {
                 r2f_llvm_cur_block = "entry"
                 word_builder::append(output, "\ndefine i64 " + symbol + "(" + ir_typed_list_text(signature) + ") \{\nentry:\n")
             }
-            pilot rendered = r2f_llvm_expr(r2f_return_expr(sid), params, output, native)
-            if native {
-                freak_ib2_ret_typed("i64", rendered)
-                freak_ib2_end_function()
-            } else {
-                word_builder::append(output, "    ret i64 " + rendered + "\n\}\n")
+            pilot s = 0
+            repeat r2f_slot_count times {
+                r2f_llvm_emit_alloca(output, native, "%l" + word_from_int(s))
+                s += 1
             }
+            r2f_llvm_emit_block(array_get(ast_stmt_bodies, sid), params, 1, output, native)
+            if native { freak_ib2_end_function() }
+            else { word_builder::append(output, "\}\n") }
         }
         i += 1
     }
