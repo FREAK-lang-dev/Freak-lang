@@ -108,7 +108,7 @@ task cli_runtime_library() -> int {
                 say "freak runtime compile: " + freak_ib2_error()
                 give back cli_runtime_library_abort()
             }
-        } else if backend == "llvm-text" {
+        } else if backend == "llvm-text" or backend == "railgun" {
             if freak_r2f_set_module_code(i, r2f_llvm_module_text()) != 1 {
                 give back cli_runtime_library_abort()
             }
