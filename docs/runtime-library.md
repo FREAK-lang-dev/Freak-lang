@@ -53,10 +53,41 @@ receipt on stdout after publication.
 A module contains top-level task exports and bare extern task imports, using
 r2f_ names. Every callable returns an int (signed 64-bit) and accepts at most
 six fixed parameters. Parameters can be int or opaque_const_ptr (a borrowed,
-nullable const void pointer). An export returns a pure integer bitwise
-expression or makes one direct call to a declared import. The pointer can
-only be forwarded unchanged as an original parameter to a matching import.
-There are no pointer loads, casts, storage, returns, or ownership transfers.
+nullable const void pointer).
+
+Inside an export body, the standalone subset supports:
+
+- Integer arithmetic and bitwise expressions (`+`, `-`, `*`, `/`, `%`, `&`, `|`,
+  `^`, `<<`, `>>`, unary `-`, `~`, and `INT64_MIN`). `+`, `-`, `*`, and unary
+  `-` use wrapping two's-complement 64-bit semantics without C signed-overflow
+  UB; shifts mask the count to 6 bits with arithmetic right shift; `/` and `%`
+  are guarded with no traps (`x / 0 == 0`, `x % 0 == 0`, `INT64_MIN / -1 ==
+  INT64_MIN`, `INT64_MIN % -1 == 0`).
+- Comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), `true`/`false`, `not`, and
+  short-circuit `and`/`or`. `bool` is an internal expression/local type only and
+  cannot be returned from an `-> int` export or compared against `int` or
+  `opaque_const_ptr`.
+- Local `int` and `bool` variables (`pilot`, `pilot mut`, `fixed pilot`,
+  `grounded pilot`), nested `{ ... }` blocks, and assignments (`=`, `+=`, `-=`,
+  `*=`, `/=`, `%=`, plus parser-desugared bitwise compound assignments), up to
+  64 slots per task (including hidden counter/limit/binder slots for
+  `repeat N times`). Tasks with zero locals keep pure-SSA LLVM output with no
+  `alloca`, `load`, or `store`.
+- Structured control flow: `if`/`else if`/`else`, `repeat while`,
+  `repeat until`, `repeat N times` (with optional immutable `with` binder;
+  negative `N` runs 0 iterations), `break`, `continue`, and multiple
+  `give back` statements with definite-return checking on every path.
+- Direct calls to declared bare `extern task` imports and acyclic intra-module
+  `task` exports inside expressions or as standalone call statements (return
+  value discarded). Self-recursion and mutual recursion within a module are
+  rejected.
+
+The opaque pointer can only be forwarded unchanged as an unshadowed original
+parameter to a matching import or intra-module export parameter. There are no
+pointer loads, casts, comparisons, storage, returns, or ownership transfers.
+Experimental pure-FREAK scalar kernels live under
+`freakc/runtime/experimental/` (`bytebuffer_swap64.fk`, `scalar_ops.fk`,
+`utf8_scalar.fk`).
 
 For example, tag.fk can provide this export:
 
@@ -69,7 +100,8 @@ In forward.fk:
 
 A foreign caller can declare r2f_forward as int64_t r2f_forward(const void *).
 An import needs an exact typed provider within this library. Duplicate symbols,
-unresolved imports, initialization code and dependency cycles are rejected.
+unresolved imports, initialization code and dependency cycles (both intra-module
+and cross-module) are rejected.
 A separate [native admission check](runtime-library-admission.md) matches
 the actual ELF symbols and direct relocations to the plan before publication.
 ELF checks do not prove source types, behavior or producer provenance. Only
