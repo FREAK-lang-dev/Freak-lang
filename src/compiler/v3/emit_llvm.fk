@@ -4798,6 +4798,37 @@ pilot r2f_llvm_label_counter = 0
 pilot r2f_llvm_cur_block = "entry"
 pilot r2f_llvm_terminated = false
 
+task r2f_llvm_loop_reset() -> void {
+    if r2f_llvm_break_labels != 0 { array_release(r2f_llvm_break_labels) }
+    if r2f_llvm_cont_labels != 0 { array_release(r2f_llvm_cont_labels) }
+    r2f_llvm_break_labels = array_new()
+    r2f_llvm_cont_labels = array_new()
+    r2f_llvm_loop_depth = 0
+}
+
+task r2f_llvm_loop_push(break_bb: word, cont_bb: word) -> void {
+    if r2f_llvm_loop_depth < array_len(r2f_llvm_break_labels) {
+        array_set(r2f_llvm_break_labels, r2f_llvm_loop_depth, break_bb)
+        array_set(r2f_llvm_cont_labels, r2f_llvm_loop_depth, cont_bb)
+    } else {
+        array_push(r2f_llvm_break_labels, break_bb)
+        array_push(r2f_llvm_cont_labels, cont_bb)
+    }
+    r2f_llvm_loop_depth += 1
+}
+
+task r2f_llvm_loop_pop() -> void {
+    if r2f_llvm_loop_depth > 0 { r2f_llvm_loop_depth -= 1 }
+}
+
+task r2f_llvm_break_top() -> word {
+    give back array_get(r2f_llvm_break_labels, r2f_llvm_loop_depth - 1)
+}
+
+task r2f_llvm_cont_top() -> word {
+    give back array_get(r2f_llvm_cont_labels, r2f_llvm_loop_depth - 1)
+}
+
 task r2f_llvm_emit_alloca(output: int, native: bool, dest: word) -> void {
     if native { freak_ib2_alloca(dest) }
     else { word_builder::append(output, "    " + dest + " = alloca i64\n") }
@@ -5068,6 +5099,106 @@ task r2f_llvm_emit_block(body: word, params: word, scope_depth: int, output: int
             }
         } else if kind == STMT_BLOCK {
             r2f_llvm_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, output, native)
+        } else if kind == STMT_IF {
+            pilot cond_val = r2f_llvm_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params, output, native)
+            pilot cond_i1 = r2f_llvm_emit_icmp(output, native, "ne", cond_val, "0")
+            pilot then_bb = r2f_llvm_next_label("if_then")
+            pilot end_bb = r2f_llvm_next_label("if_end")
+            pilot else_body: word = array_get(ast_stmt_else_bodies, sid)
+            if else_body != "" {
+                pilot else_bb = r2f_llvm_next_label("if_else")
+                r2f_llvm_emit_cond_br(output, native, cond_i1, then_bb, else_bb)
+                r2f_llvm_emit_label(output, native, then_bb)
+                r2f_llvm_terminated = false
+                r2f_llvm_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, output, native)
+                pilot then_term = r2f_llvm_terminated
+                if not then_term { r2f_llvm_emit_br(output, native, end_bb) }
+                r2f_llvm_emit_label(output, native, else_bb)
+                r2f_llvm_terminated = false
+                r2f_llvm_emit_block(else_body, params, scope_depth + 1, output, native)
+                pilot else_term = r2f_llvm_terminated
+                if not else_term { r2f_llvm_emit_br(output, native, end_bb) }
+                if then_term and else_term {
+                    r2f_llvm_terminated = true
+                } else {
+                    r2f_llvm_emit_label(output, native, end_bb)
+                    r2f_llvm_terminated = false
+                }
+            } else {
+                r2f_llvm_emit_cond_br(output, native, cond_i1, then_bb, end_bb)
+                r2f_llvm_emit_label(output, native, then_bb)
+                r2f_llvm_terminated = false
+                r2f_llvm_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, output, native)
+                if not r2f_llvm_terminated { r2f_llvm_emit_br(output, native, end_bb) }
+                r2f_llvm_emit_label(output, native, end_bb)
+                r2f_llvm_terminated = false
+            }
+        } else if kind == STMT_REPEAT {
+            pilot mode: word = array_get(ast_stmt_names, sid)
+            pilot cond_eid = word_to_int(array_get(ast_stmt_exprs, sid))
+            if mode == "while" or mode == "until" {
+                pilot hdr_bb = r2f_llvm_next_label("loop_hdr")
+                pilot body_bb = r2f_llvm_next_label("loop_body")
+                pilot end_bb = r2f_llvm_next_label("loop_end")
+                r2f_llvm_emit_br(output, native, hdr_bb)
+                r2f_llvm_emit_label(output, native, hdr_bb)
+                pilot cond_val = r2f_llvm_expr(cond_eid, params, output, native)
+                pilot cond_i1 = r2f_llvm_emit_icmp(output, native, "ne", cond_val, "0")
+                if mode == "while" {
+                    r2f_llvm_emit_cond_br(output, native, cond_i1, body_bb, end_bb)
+                } else {
+                    r2f_llvm_emit_cond_br(output, native, cond_i1, end_bb, body_bb)
+                }
+                r2f_llvm_emit_label(output, native, body_bb)
+                r2f_llvm_terminated = false
+                r2f_llvm_loop_push(end_bb, hdr_bb)
+                r2f_llvm_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, output, native)
+                r2f_llvm_loop_pop()
+                if not r2f_llvm_terminated { r2f_llvm_emit_br(output, native, hdr_bb) }
+                r2f_llvm_emit_label(output, native, end_bb)
+                r2f_llvm_terminated = false
+            } else if mode == "times" {
+                pilot cnt_ptr = "%l" + word_from_int(r2f_slot_for_key("c:" + word_from_int(sid)))
+                pilot lim_ptr = "%l" + word_from_int(r2f_slot_for_key("n:" + word_from_int(sid)))
+                pilot lim_val = r2f_llvm_expr(cond_eid, params, output, native)
+                r2f_llvm_emit_store(output, native, "0", cnt_ptr)
+                r2f_llvm_emit_store(output, native, lim_val, lim_ptr)
+                pilot hdr_bb = r2f_llvm_next_label("for_hdr")
+                pilot body_bb = r2f_llvm_next_label("for_body")
+                pilot step_bb = r2f_llvm_next_label("for_step")
+                pilot end_bb = r2f_llvm_next_label("for_end")
+                r2f_llvm_emit_br(output, native, hdr_bb)
+                r2f_llvm_emit_label(output, native, hdr_bb)
+                pilot c_val = r2f_llvm_emit_load(output, native, cnt_ptr)
+                pilot n_val = r2f_llvm_emit_load(output, native, lim_ptr)
+                pilot keep = r2f_llvm_emit_icmp(output, native, "slt", c_val, n_val)
+                r2f_llvm_emit_cond_br(output, native, keep, body_bb, end_bb)
+                r2f_llvm_emit_label(output, native, body_bb)
+                r2f_llvm_terminated = false
+                pilot binder: word = array_get(ast_stmt_extras, sid)
+                if binder != "" {
+                    pilot b_slot = r2f_slot_for_key("b:" + word_from_int(sid))
+                    r2f_llvm_emit_store(output, native, c_val, "%l" + word_from_int(b_slot))
+                    r2f_scope_push(binder, "int", "0", b_slot, scope_depth + 1)
+                }
+                r2f_llvm_loop_push(end_bb, step_bb)
+                r2f_llvm_emit_block(array_get(ast_stmt_bodies, sid), params, scope_depth + 1, output, native)
+                r2f_llvm_loop_pop()
+                if not r2f_llvm_terminated { r2f_llvm_emit_br(output, native, step_bb) }
+                r2f_llvm_emit_label(output, native, step_bb)
+                pilot c_step = r2f_llvm_emit_load(output, native, cnt_ptr)
+                pilot c_next = r2f_llvm_int(output, native, "add", c_step, "1")
+                r2f_llvm_emit_store(output, native, c_next, cnt_ptr)
+                r2f_llvm_emit_br(output, native, hdr_bb)
+                r2f_llvm_emit_label(output, native, end_bb)
+                r2f_llvm_terminated = false
+            }
+        } else if kind == STMT_BREAK {
+            r2f_llvm_emit_br(output, native, r2f_llvm_break_top())
+            r2f_llvm_terminated = true
+        } else if kind == STMT_CONTINUE {
+            r2f_llvm_emit_br(output, native, r2f_llvm_cont_top())
+            r2f_llvm_terminated = true
         } else if kind == STMT_GIVE_BACK {
             pilot rendered = r2f_llvm_expr(word_to_int(array_get(ast_stmt_exprs, sid)), params, output, native)
             if native { freak_ib2_ret_typed("i64", rendered) }
@@ -5104,6 +5235,7 @@ task r2f_lower_llvm_module(output: int, native: bool) -> void {
             pilot signature = r2f_llvm_params(params, true)
             r2f_scope_reset()
             r2f_collect_task_locals(sid)
+            r2f_llvm_loop_reset()
             r2f_llvm_terminated = false
             if native {
                 freak_ib2_r2f_begin_export(symbol, signature)
