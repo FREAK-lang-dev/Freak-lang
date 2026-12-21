@@ -24,3 +24,14 @@ task main() -> int {
     say "count_down {b}"
     give back 0
 }
+
+-- No parameters, no statements: the implicit returns still belong here.
+task idle() -> void {
+}
+
+shape Hangar { bays: int }
+
+impl Hangar {
+    task closed() -> void {
+    }
+}
