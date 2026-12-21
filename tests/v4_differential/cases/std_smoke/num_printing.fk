@@ -1,9 +1,7 @@
 -- num printing: V3.5 prints up to ten significant digits (%.10g), V4
--- six (%g). Values that need six or fewer print the same on both.
+-- six (%g). Values that need six or fewer print the same on both and are
+-- compared exactly in num_printing_short.fk.
 task main() -> int {
-    say 2.5
-    say 3.0
-    say 0.125
     say 10.0 / 3.0
     pilot big = 123456789.0
     say big
