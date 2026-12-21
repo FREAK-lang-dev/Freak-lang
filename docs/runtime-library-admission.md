@@ -81,8 +81,13 @@ transaction involving other outputs.
 Each input must be a bounded native ELF64 relocatable object without an entry
 or program headers. Executable content is restricted to `.text`; initialized
 data, TLS, init/fini arrays, linker directives, executable stacks and unknown
-sections are refused. In the admitted producer profile every undefined symbol
-needs a direct rel32 function relocation within a defined function's span.
+sections are refused. In the admitted producer profile every `.text`
+relocation must be a direct rel32 call/jump (`R_X86_64_PC32` or
+`R_X86_64_PLT32`, addend `-4`, opcode `0xE8`/`0xE9`) within a defined
+function's span targeting either a global undefined import or an intra-module
+global `.text` function export (`binding == 1`, `kind == 2`, same `.text`
+section). Every undefined symbol must exactly match the set of imported-symbol
+code relocations; local/static helper relocations remain rejected.
 Debug and unwind metadata can reference local sections only. Actual symbols
 must exactly match their objects' declarations. Duplicate providers and
 cycles, including cycles in actual relocations omitted from the declarations,
