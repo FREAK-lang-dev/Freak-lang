@@ -968,3 +968,190 @@ task index_site_payload(expr_id: word) -> word {
     }
     give back file + "\n" + word_from_int(line) + "\n" + word_from_int(column) + "\n" + word_from_int(span) + "\n" + emit_site_task + "\n" + subject + "\n" + source
 }
+
+task r2f_release_arr(h: int) -> int {
+    if h != 0 { array_release(h) }
+    give back 0
+}
+
+task r2f_release_module_state() -> void {
+    reset_diagnostics()
+    shape_registry_release_index()
+    tc_release_local_index()
+    tok_types = r2f_release_arr(tok_types)
+    tok_vals = r2f_release_arr(tok_vals)
+    tok_lines = r2f_release_arr(tok_lines)
+    tok_cols = r2f_release_arr(tok_cols)
+    tok_origin_files = r2f_release_arr(tok_origin_files)
+    tok_origin_lines = r2f_release_arr(tok_origin_lines)
+    ast_expr_kinds = r2f_release_arr(ast_expr_kinds)
+    ast_expr_vals = r2f_release_arr(ast_expr_vals)
+    ast_expr_lefts = r2f_release_arr(ast_expr_lefts)
+    ast_expr_rights = r2f_release_arr(ast_expr_rights)
+    ast_expr_files = r2f_release_arr(ast_expr_files)
+    ast_expr_lines = r2f_release_arr(ast_expr_lines)
+    ast_ident_columns = r2f_release_arr(ast_ident_columns)
+    ast_expr_labels = r2f_release_arr(ast_expr_labels)
+    ast_expr_spans = r2f_release_arr(ast_expr_spans)
+    site_lex_lines = r2f_release_arr(site_lex_lines)
+    site_diag_lines = r2f_release_arr(site_diag_lines)
+    ast_stmt_kinds = r2f_release_arr(ast_stmt_kinds)
+    ast_stmt_names = r2f_release_arr(ast_stmt_names)
+    ast_stmt_exprs = r2f_release_arr(ast_stmt_exprs)
+    ast_stmt_bodies = r2f_release_arr(ast_stmt_bodies)
+    ast_stmt_else_bodies = r2f_release_arr(ast_stmt_else_bodies)
+    ast_stmt_extras = r2f_release_arr(ast_stmt_extras)
+    ast_task_params = r2f_release_arr(ast_task_params)
+    ast_task_returns = r2f_release_arr(ast_task_returns)
+    ast_stmt_lines = r2f_release_arr(ast_stmt_lines)
+    ast_stmt_files = r2f_release_arr(ast_stmt_files)
+    source_location_lines = r2f_release_arr(source_location_lines)
+    source_location_files = r2f_release_arr(source_location_files)
+    ast_top_stmts = r2f_release_arr(ast_top_stmts)
+    ast_pilot_is_mut = r2f_release_arr(ast_pilot_is_mut)
+    bc_sym_names = r2f_release_arr(bc_sym_names)
+    bc_sym_kinds = r2f_release_arr(bc_sym_kinds)
+    bc_sym_is_mut = r2f_release_arr(bc_sym_is_mut)
+    bc_sym_moves = r2f_release_arr(bc_sym_moves)
+    bc_sym_scopes = r2f_release_arr(bc_sym_scopes)
+    tc_immutable_assignment_stmts = r2f_release_arr(tc_immutable_assignment_stmts)
+    tc_global_names = r2f_release_arr(tc_global_names)
+    tc_global_types = r2f_release_arr(tc_global_types)
+    tc_global_mut = r2f_release_arr(tc_global_mut)
+    tc_global_heads = r2f_release_arr(tc_global_heads)
+    tc_global_next = r2f_release_arr(tc_global_next)
+    tc_local_names = r2f_release_arr(tc_local_names)
+    tc_local_types = r2f_release_arr(tc_local_types)
+    tc_local_mut = r2f_release_arr(tc_local_mut)
+    tc_checked_expr_types = r2f_release_arr(tc_checked_expr_types)
+    tc_diag_generated_names = r2f_release_arr(tc_diag_generated_names)
+    tc_diag_source_names = r2f_release_arr(tc_diag_source_names)
+    tc_callable_bucket_heads = r2f_release_arr(tc_callable_bucket_heads)
+    tc_callable_names = r2f_release_arr(tc_callable_names)
+    tc_callable_returns = r2f_release_arr(tc_callable_returns)
+    tc_callable_params = r2f_release_arr(tc_callable_params)
+    tc_callable_extras = r2f_release_arr(tc_callable_extras)
+    tc_callable_stmt_ids = r2f_release_arr(tc_callable_stmt_ids)
+    tc_callable_next = r2f_release_arr(tc_callable_next)
+    shape_registry_names = r2f_release_arr(shape_registry_names)
+    shape_registry_fields = r2f_release_arr(shape_registry_fields)
+    emt_var_names = r2f_release_arr(emt_var_names)
+    emt_var_types = r2f_release_arr(emt_var_types)
+    emt_var_c_names = r2f_release_arr(emt_var_c_names)
+    emt_global_var_names = r2f_release_arr(emt_global_var_names)
+    emt_global_var_types = r2f_release_arr(emt_global_var_types)
+    emt_global_var_c_names = r2f_release_arr(emt_global_var_c_names)
+    emt_word_tasks = r2f_release_arr(emt_word_tasks)
+    emt_extern_names = r2f_release_arr(emt_extern_names)
+    emt_extern_rets = r2f_release_arr(emt_extern_rets)
+    llvm_lvar_heads = r2f_release_arr(llvm_lvar_heads)
+    llvm_lvar_names = r2f_release_arr(llvm_lvar_names)
+    llvm_lvar_types = r2f_release_arr(llvm_lvar_types)
+    llvm_lvar_buckets = r2f_release_arr(llvm_lvar_buckets)
+    llvm_lvar_next = r2f_release_arr(llvm_lvar_next)
+    llvm_lreg_heads = r2f_release_arr(llvm_lreg_heads)
+    llvm_lreg_names = r2f_release_arr(llvm_lreg_names)
+    llvm_lreg_vals = r2f_release_arr(llvm_lreg_vals)
+    llvm_lreg_buckets = r2f_release_arr(llvm_lreg_buckets)
+    llvm_lreg_next = r2f_release_arr(llvm_lreg_next)
+    llvm_decl_heads = r2f_release_arr(llvm_decl_heads)
+    llvm_decl_names_arr = r2f_release_arr(llvm_decl_names_arr)
+    llvm_decl_next = r2f_release_arr(llvm_decl_next)
+    llvm_global_heads = r2f_release_arr(llvm_global_heads)
+    llvm_global_names_arr = r2f_release_arr(llvm_global_names_arr)
+    llvm_global_types_arr = r2f_release_arr(llvm_global_types_arr)
+    llvm_global_next = r2f_release_arr(llvm_global_next)
+    r2f_local_names = r2f_release_arr(r2f_local_names)
+    r2f_local_types = r2f_release_arr(r2f_local_types)
+    r2f_local_muts = r2f_release_arr(r2f_local_muts)
+    r2f_local_slots = r2f_release_arr(r2f_local_slots)
+    r2f_local_depths = r2f_release_arr(r2f_local_depths)
+    r2f_slot_sids = r2f_release_arr(r2f_slot_sids)
+    r2f_slot_ids = r2f_release_arr(r2f_slot_ids)
+    r2f_llvm_break_labels = r2f_release_arr(r2f_llvm_break_labels)
+    r2f_llvm_cont_labels = r2f_release_arr(r2f_llvm_cont_labels)
+    if source_map_initialized {
+        source_map_paths = r2f_release_arr(source_map_paths)
+        source_map_starts = r2f_release_arr(source_map_starts)
+        source_map_ends = r2f_release_arr(source_map_ends)
+        source_map_contents = r2f_release_arr(source_map_contents)
+        source_map_count = 0
+        source_map_next_line = 1
+        source_map_initialized = false
+        source_map_last_idx = 0 - 1
+        source_map_last_start = 0
+        source_map_last_end = 0
+        source_map_last_path = ""
+    }
+    tokens_count = 0
+    next_expr_id = 0
+    next_stmt_id = 0
+    parse_idx = 0
+    tok_total = 0
+    error_count = 0
+    parse_error_count = 0
+    bc_sym_count = 0
+    bc_scope_depth = 0
+    bc_loop_active = false
+    bc_loop_outer_count = 0
+    bc_loop_exit_states = ""
+    bc_loop_backedge_states = ""
+    bc_loop_backedge_seen = false
+    bc_backedge_rechecking = false
+    bc_current_source_file = ""
+    tc_global_count = 0
+    tc_global_visibility_count = 0 - 1
+    tc_global_indexed_count = 0
+    tc_global_indexed_arr = 0
+    tc_local_count = 0
+    tc_local_scope_start = 0
+    tc_current_task_name = ""
+    tc_current_return_type = ""
+    tc_loop_depth = 0
+    tc_eventually_loop_floor = 0 - 1
+    tc_direct_top_stmt = false
+    tc_callable_count = 0
+    tc_callable_bucket_count = 0
+    tc_expr_type_cache_active = false
+    shape_registry_count = 0
+    emt_var_count = 0
+    emt_global_var_count = 0
+    emt_word_task_count = 0
+    emt_extern_count = 0
+    lex_source = ""
+    lex_len = 0
+    lex_pos = 0
+    lex_line = 1
+    lex_col = 1
+    lex_cached_line = 0 - 1
+    lex_cached_line_w = "1"
+    lex_cached_origin_file = ""
+    lex_cached_origin_line_w = "1"
+    cur_tok_line = 1
+    cur_tok_col = 1
+    diagnostic_source = ""
+    diag_outer_source = ""
+    diag_outer_source_active = false
+    source_line_offset = 0
+    trusted_internal_runtime_source_file = ""
+    r2f_module_checked = false
+    r2f_used_imports = "|"
+    r2f_call_edges = "|"
+    r2f_cur_export_name = ""
+    r2f_dfs_visited = "|"
+    r2f_local_count = 0
+    r2f_slot_count = 0
+    r2f_llvm_loop_depth = 0
+    r2f_llvm_label_counter = 0
+    r2f_llvm_cur_block = "entry"
+    r2f_llvm_terminated = false
+    temp_reg_counter = 0
+    ffi_link_libs = ""
+    ffi_uses_load = false
+}
+
+task r2f_reset_module_state() -> void {
+    r2f_release_module_state()
+    init_arrays()
+    source_map_reset()
+}
