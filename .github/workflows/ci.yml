@@ -296,7 +296,7 @@ jobs:
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             tasks+=$'\n'"[selective-stdlib] FREAK_RUNTIME_CACHE=off python -u tests/v3_selective_stdlib.py ./build/freak --backend c --backend llvm-text --smoke"
             if [[ "$RUNNER_ARCH" == "X64" ]]; then
-              tasks+=$'\n'"[r2f-standalone-abi] python -B -u tests/r2f_runtime_admission.py -v && python -B -u tests/r2f_runtime_pointer_abi.py --compiler ./build/freakc_v3_stage2 --clang \"$CLANG_PATH\" --gcc /usr/bin/gcc && python -B -u tests/r2f_runtime_cli.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --matrix --expect-no-embedded && python -B -u tests/r2f_language_subset.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --compiler ./build/freakc_v3_stage2"
+              tasks+=$'\n'"[r2f-standalone-abi] python -B -u tests/r2f_runtime_admission.py -v && python -B -u tests/r2f_runtime_pointer_abi.py --compiler ./build/freakc_v3_stage2 --clang \"$CLANG_PATH\" --gcc /usr/bin/gcc && python -B -u tests/r2f_runtime_cli.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --matrix --expect-no-embedded && python -B -u tests/r2f_language_subset.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --compiler ./build/freakc_v3_stage2 && python -B -u tests/r2f_native_driver_parity.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --expect-no-embedded"
             fi
           fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -477,6 +477,8 @@ jobs:
             --llvm-driver "$clang_path" --matrix --embedded
           python -B -u tests/r2f_language_subset.py --cli ./build/freak-runtime-llvm \
             --llvm-driver "$clang_path" --embedded
+          python -B -u tests/r2f_native_driver_parity.py --cli ./build/freak-runtime-llvm \
+            --llvm-driver "$clang_path" --embedded --strace "$(command -v strace)"
 
       - name: IRBuilder is live
         shell: bash
