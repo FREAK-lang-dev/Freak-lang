@@ -126,6 +126,25 @@ static int ib2_write_object(const char *path, LLVMMemoryBufferRef bytes, const c
     return ok;
 }
 
+/* Standalone-only optimizer: keep vectorization off so GCC/LLVM do not emit
+ * .rodata.cst16 constant pools outside the closed ABI-1 ELF64 profile. */
+static int ib2_r2f_optimize_module(LLVMModuleRef module, LLVMTargetMachineRef tm,
+                                   int64_t optimization, const char *route) {
+    if (optimization == 0) return 1;
+    char pipeline[32];
+    snprintf(pipeline, sizeof(pipeline), "default<O%lld>", (long long)optimization);
+    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    LLVMPassBuilderOptionsSetLoopVectorization(options, 0);
+    LLVMPassBuilderOptionsSetSLPVectorization(options, 0);
+    LLVMErrorRef err = LLVMRunPasses(module, pipeline, tm, options);
+    LLVMDisposePassBuilderOptions(options);
+    if (!err) return 1;
+    char *text = LLVMGetErrorMessage(err);
+    ib2_fail("%s: optimization failed: %s", route, text);
+    LLVMDisposeErrorMessage(text);
+    return 0;
+}
+
 /* Pin the same target, PIC policy, optimizer and object writer for both
  * producers. This entry point never consults host CPU features or a driver.
  * A sink of 0 publishes to `output`; otherwise the object goes to that
@@ -218,7 +237,7 @@ static int ib2_emit_qualified_object(LLVMModuleRef module, freak_word output,
         }
     }
     if (!ib2_verify_module(module, route)) goto done;
-    if (!ib2_optimize_module(module, machine, optimization, route) || ib2.error[0]) goto done;
+    if (!ib2_r2f_optimize_module(module, machine, optimization, route) || ib2.error[0]) goto done;
     if (optimization != 0 && !ib2_verify_module(module, route)) goto done;
     if (LLVMTargetMachineEmitToMemoryBuffer(machine, module, LLVMObjectFile, &message, &object)) {
         ib2_fail("%s: object emission failed: %s", route, message ? message : "no detail");
@@ -394,6 +413,8 @@ static int ib2_mt_optimize_module(LLVMModuleRef module, LLVMTargetMachineRef tm,
     char pipeline[32];
     snprintf(pipeline, sizeof(pipeline), "default<O%lld>", (long long)optimization);
     LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    LLVMPassBuilderOptionsSetLoopVectorization(options, 0);
+    LLVMPassBuilderOptionsSetSLPVectorization(options, 0);
     LLVMErrorRef err = LLVMRunPasses(module, pipeline, tm, options);
     LLVMDisposePassBuilderOptions(options);
     if (!err) return 1;

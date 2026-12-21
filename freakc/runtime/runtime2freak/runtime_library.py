@@ -158,7 +158,8 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
             tool = llvm_driver
             code_ext = ".ll"
             flags = [f"--target={TARGET}", f"-O{opt}", "-g0", "-fPIC",
-                     "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-addrsig"]
+                     "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-addrsig",
+                     "-fno-vectorize", "-fno-slp-vectorize"]
         elif backend == "c":
             tool = C_COMPILER
             code_ext = ".c"
@@ -166,7 +167,8 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
             # Some GCC distributions enable control-flow protection by default.
             flags = ["-m64", "-march=x86-64", "-mtune=generic", "-std=c11", f"-O{opt}",
                      "-g0", "-fPIC", "-fno-lto", "-fcf-protection=none", "-fno-stack-protector",
-                     "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-ident"]
+                     "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-ident",
+                     "-fno-tree-vectorize"]
         stage = [compiler, *compiler_args]
         raw_backend = "--c" if backend == "c" else "--llvm"
         mode = [raw_backend, f"--target={TARGET}", "--strict-borrow", "--runtime-library-r15"]
@@ -194,8 +196,18 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
                 run([tool, *flags, "-c", emitted_dir / (source.name + code_ext), "-o", stem], work, env)
                 object_path = work / stem
             objects[stem] = bounded_bytes(object_path, admit.MAX_OBJECT)
+        effective_modules = []
+        for module in plan["modules"]:
+            stem = module["object"]
+            _, actual_imports = admit.elf_symbols(objects[stem])
+            # Reconcile declared imports eliminated by dead-branch folding or
+            # optimization; never add undeclared actual ELF imports.
+            filtered = {sym: binding for sym, binding in module["imports"].items() if sym in actual_imports}
+            effective_modules.append(dict(object=stem, exports=module["exports"], imports=filtered))
+        effective_plan = dict(schema=SCHEMA, target=TARGET, modules=effective_modules)
+        admit.validate_plan(effective_plan)
         publish = admit.publish_object if output.suffix == ".o" else admit.publish_archive
-        return plan, publish(plan, objects, output)
+        return effective_plan, publish(effective_plan, objects, output)
 
 
 def main(compiler, argv):

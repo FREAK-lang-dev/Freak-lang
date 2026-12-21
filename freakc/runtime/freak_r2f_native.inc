@@ -528,8 +528,10 @@ int64_t freak_r2f_session_begin(void) {
         r2f_module *m = &r2f_sess.modules[r2f_sess.module_count++];
         memcpy(m->mod_name, base, stem_len);
         m->mod_name[stem_len] = '\0';
-        snprintf(m->fk_name, sizeof(m->fk_name), "%s.fk", m->mod_name);
-        snprintf(m->obj_name, sizeof(m->obj_name), "%s.o", m->mod_name);
+        memcpy(m->fk_name, base, stem_len);
+        memcpy(m->fk_name + stem_len, ".fk", 4);
+        memcpy(m->obj_name, base, stem_len);
+        memcpy(m->obj_name + stem_len, ".o", 3);
         m->input_path = r2f_strdup_c(path);
         if (!m->input_path) {
             r2f_set_err("out of memory");
@@ -1070,7 +1072,7 @@ static int r2f_run_external_pool(void) {
                 posix_spawn_file_actions_addclose(&fa, fds[0]);
                 posix_spawn_file_actions_addclose(&fa, fds[1]);
 
-                char *argv[24];
+                char *argv[28];
                 int a = 0;
                 argv[a++] = (char *)tool;
                 if (is_c) {
@@ -1087,6 +1089,7 @@ static int r2f_run_external_pool(void) {
                     argv[a++] = "-fno-asynchronous-unwind-tables";
                     argv[a++] = "-fno-unwind-tables";
                     argv[a++] = "-fno-ident";
+                    argv[a++] = "-fno-tree-vectorize";
                 } else {
                     argv[a++] = "--target=" R2F_TARGET;
                     argv[a++] = opt_flag;
@@ -1096,6 +1099,8 @@ static int r2f_run_external_pool(void) {
                     argv[a++] = "-fno-asynchronous-unwind-tables";
                     argv[a++] = "-fno-unwind-tables";
                     argv[a++] = "-fno-addrsig";
+                    argv[a++] = "-fno-vectorize";
+                    argv[a++] = "-fno-slp-vectorize";
                 }
                 argv[a++] = "-c";
                 argv[a++] = in_paths[next];
@@ -1682,7 +1687,7 @@ static int r2f_check_all_objects(void) {
     if (!r2f_check_acyclic(1)) return 0;
 
     for (size_t i = 0; i < r2f_sess.module_count; i++) {
-        const r2f_module *m = &r2f_sess.modules[i];
+        r2f_module *m = &r2f_sess.modules[i];
         if (actual_exp_n[i] != m->export_count) {
             r2f_set_err("%s: exports differ", m->obj_name);
             return 0;
@@ -1693,6 +1698,33 @@ static int r2f_check_all_objects(void) {
                 return 0;
             }
         }
+        /* Every actual ELF import must already be declared. Declared imports
+         * removed by dead-branch folding or optimization are pruned so the
+         * effective plan matches runtime_library.py verbatim. */
+        for (size_t a = 0; a < actual_imp_n[i]; a++) {
+            int declared = 0;
+            for (size_t im = 0; im < m->import_count; im++) {
+                if (strcmp(actual_imp[i][a], m->imports[im].name) == 0) { declared = 1; break; }
+            }
+            if (!declared) {
+                r2f_set_err("%s: imports differ", m->obj_name);
+                return 0;
+            }
+        }
+        size_t kept = 0;
+        memset(m->deps, 0, sizeof(m->deps));
+        for (size_t im = 0; im < m->import_count; im++) {
+            int used = 0;
+            for (size_t a = 0; a < actual_imp_n[i]; a++) {
+                if (strcmp(actual_imp[i][a], m->imports[im].name) == 0) { used = 1; break; }
+            }
+            if (used) {
+                if (kept != im) m->imports[kept] = m->imports[im];
+                m->deps[m->imports[kept].provider_idx] = 1;
+                kept++;
+            }
+        }
+        m->import_count = kept;
         if (actual_imp_n[i] != m->import_count) {
             r2f_set_err("%s: imports differ", m->obj_name);
             return 0;
