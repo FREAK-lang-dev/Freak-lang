@@ -1,0 +1,9 @@
+-- The fill value of a refused list is not lost: the panic ends the program.
+-- expect: panic
+-- panic: container length is negative or too large
+
+task main() -> int {
+    pilot n = process::args_count() - 5
+    pilot xs = List::filled("a" + "b", n)
+    give back xs.length()
+}
