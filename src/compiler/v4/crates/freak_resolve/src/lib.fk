@@ -501,8 +501,9 @@ task v4_resolve_lower_hir(file_id: int, hir_id: int) -> int {
     -- Module scopes rename tasks before any symbol records a name.
     if v4_resolve_module_build(file_id) {
         v4_resolve_bind_module_scopes(resolve_id, hir_id)
-    } else if v4_resolve_scope_ready != 0 {
-        v4_resolve_scope_clear()
+    } else {
+        if v4_resolve_scope_ready != 0 { v4_resolve_scope_clear() }
+        if v4_resolve_item_scope_ready != 0 { v4_resolve_item_scope_reset() }
     }
 
     pilot item_idx = 0
@@ -561,10 +562,11 @@ task v4_resolve_lower_hir(file_id: int, hir_id: int) -> int {
 -- Module resolution (bible 1.13, 6.1, 17.4, 17.5). A module build joins
 -- every module file the imports reach into one input (freak_driver's
 -- module graph). Tasks get module scopes first (v4_resolve_bind_module_
--- scopes); other items keep their declared names and share one namespace:
--- two modules may not declare one, and a module may name another module's
--- item only through a use that selects it (or a glob of that module). Only launch publishes an item; standard
--- modules are V3.5's ambient payload, whose items are all public.
+-- scopes); types, constants and globals got theirs before HIR stored them
+-- (v4_resolve_bind_item_scopes). A module may name another module's item
+-- only through a use: one that selects it, a glob of that module, or a
+-- namespace (`m::x`). Only launch publishes an item; standard modules are
+-- V3.5's ambient payload, whose items are all public.
 -- ===================================================================
 -- Names two modules both declare, one per line; their uses are not checked
 -- again once the collision is named.
@@ -583,7 +585,7 @@ task v4_resolve_is_module_import(file_id: int, hir_id: int, item_idx: int) -> bo
     if not v4_resolve_module_build(file_id) { give back false }
     if v4_hir_item_kind(hir_id, item_idx) != v4_hir_import { give back false }
     pilot offset = v4_span_start(v4_hir_item_span(hir_id, item_idx))
-    give back v4_module_import_target(offset) >= 0 or v4_module_import_is_package(offset)
+    give back v4_module_import_target(offset) >= 0 or v4_module_import_is_package(offset) or v4_module_import_is_namespace(offset)
 }
 
 task v4_resolve_duplicate_diag(resolve_id: int, hir_id: int, existing: int, item_idx: int, item_name: word, span: word) -> word {
@@ -592,7 +594,7 @@ task v4_resolve_duplicate_diag(resolve_id: int, hir_id: int, existing: int, item
         pilot this_module = v4_resolve_item_module(hir_id, item_idx)
         if first_module >= 0 and this_module >= 0 and first_module != this_module {
             v4_resolve_module_collisions = v4_resolve_module_collisions + item_name + "\n"
-            give back v4_diag_new(v4_diag_error, span, "item declared in two modules", "'" + item_name + "' is also declared in " + v4_module_display(first_module) + "; tasks have module scopes, but types, constants and globals still share one namespace in V4, so rename one of them")
+            give back v4_diag_new(v4_diag_error, span, "item declared in two modules", "'" + item_name + "' is also declared in " + v4_module_display(first_module) + "; an extern task names its C symbol, which takes no module scope, so declare it in one module and import it")
         }
     }
     give back v4_diag_new(v4_diag_error, span, "duplicate definition", item_name)
@@ -709,7 +711,10 @@ task v4_resolve_check_module_selection(resolve_id: int, hir_id: int, span: word,
         give back
     }
     if v4_resolve_symbol_kind(resolve_id, symbol) != v4_hir_task {
-        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "import aliases are not supported for this item by V4 yet", "only tasks can be imported under another name so far; import '" + name + "' by its own name"))
+        -- Its uses already read the module-scoped name.
+        if v4_resolve_item_declared.contains("\n" + v4_resolve_item_key(bound_as, importer) + "\n") {
+            v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", bound_as))
+        }
         give back
     }
     -- The importer's own private task of that name is bound under its
@@ -730,7 +735,7 @@ task v4_resolve_selected_elsewhere(hir_id: int, span: word, importer: int, targe
         if v4_hir_item_kind(hir_id, item_idx) == v4_hir_import {
             pilot start = v4_span_start(v4_hir_item_span(hir_id, item_idx))
             pilot other = v4_module_import_target(start)
-            if start < here and other >= 0 and other != target and v4_module_at_offset(start) == importer {
+            if start < here and other >= 0 and other != target and v4_module_at_offset(start) == importer and not v4_module_import_is_namespace(start) {
                 pilot import_path = v4_hir_import_path(hir_id, item_idx)
                 if v4_resolve_import_brace(import_path) >= 0 {
                     pilot entries = v4_resolve_import_selections(import_path)
@@ -781,7 +786,9 @@ task v4_resolve_check_package_import(resolve_id: int, hir_id: int, span: word, i
                     v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "imported item is package-private", "'" + symbol_name + "' is launch(package) in package " + v4_package_alias(v4_module_package(target)) + "; only its own modules see it"))
                 } else if bound_as != symbol_name {
                     if v4_resolve_symbol_kind(resolve_id, symbol) != v4_hir_task {
-                        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "import aliases are not supported for this item by V4 yet", "only tasks can be imported under another name so far; import '" + symbol_name + "' by its own name"))
+                        if v4_resolve_item_declared.contains("\n" + v4_resolve_item_key(bound_as, v4_module_at_offset(offset)) + "\n") {
+                            v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", bound_as))
+                        }
                     } else if v4_resolve_lookup_any(resolve_id, bound_as) >= 0 or local_clash >= 0 {
                         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", bound_as))
                     } else {
@@ -832,8 +839,8 @@ task v4_resolve_check_module_imports(resolve_id: int, hir_id: int) -> void {
             if v4_module_import_is_package(v4_span_start(span)) {
                 v4_resolve_check_package_import(resolve_id, hir_id, span, import_path)
             }
-            -- Module-only std imports and globs select nothing to check.
-            if target >= 0 and not v4_resolve_import_is_glob(import_path) {
+            -- Module-only imports and globs select nothing to check.
+            if target >= 0 and not v4_resolve_import_is_glob(import_path) and not v4_module_import_is_namespace(v4_span_start(span)) {
                 pilot importer = v4_module_at_offset(v4_span_start(span))
                 pilot bound_as = v4_hir_import_alias(hir_id, item_idx)
                 if v4_resolve_import_brace(import_path) >= 0 {
@@ -886,7 +893,7 @@ task v4_resolve_module_imports_name(hir_id: int, importer: int, owner: int, name
             if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_is_package(v4_span_start(span)) {
                 if v4_resolve_package_imports_name(v4_span_start(span), v4_hir_import_path(hir_id, item_idx), owner, name, false) { give back true }
             }
-            if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_target(v4_span_start(span)) == owner {
+            if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_target(v4_span_start(span)) == owner and not v4_module_import_is_namespace(v4_span_start(span)) {
                 pilot import_path = v4_hir_import_path(hir_id, item_idx)
                 if v4_resolve_import_is_glob(import_path) and public { give back true }
                 if v4_resolve_import_brace(import_path) >= 0 {
@@ -970,6 +977,9 @@ task v4_resolve_check_module_references(resolve_id: int, hir_id: int) -> void {
                 if symbol < 0 and v4_resolve_scope_plain_set.contains("\n" + name + "\n") {
                     v4_resolve_check_scoped_call(resolve_id, hir_id, stream_id, token_id, module_id, name, span)
                 }
+                if symbol < 0 and v4_resolve_item_scope_plain_set.contains("\n" + name + "\n") {
+                    v4_resolve_check_scoped_item_use(resolve_id, stream_id, token_id, module_id, name, span)
+                }
                 if symbol >= 0 and v4_resolve_is_definition_kind(v4_resolve_symbol_kind(resolve_id, symbol)) {
                     pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
                     pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
@@ -987,7 +997,8 @@ task v4_resolve_check_module_references(resolve_id: int, hir_id: int) -> void {
 -- module's item must come through an import of it.
 task v4_resolve_check_module_name_use(resolve_id: int, hir_id: int, module_id: int, symbol: int, name: word, span: word) -> void {
     pilot diag = v4_resolve_module_name_use_diag(resolve_id, hir_id, module_id, symbol, name, span)
-    if diag != "" { v4_resolve_add_diag(resolve_id, diag) }
+    -- A route case may share its name with another module's item.
+    if diag != "" and not v4_resolve_offset_declares_name(hir_id, v4_span_start(span)) { v4_resolve_add_diag(resolve_id, diag) }
 }
 
 -- The refusal for that use, or "" when the use is allowed. Interpolation
@@ -1054,6 +1065,765 @@ task v4_resolve_record_module_linkage(resolve_id: int, hir_id: int) -> void {
 }
 
 -- ===================================================================
+-- Module scopes for types, constants and globals (bible 6.1, 17.4, 17.5),
+-- and module namespaces (`use tactics` then `tactics::engage(1)`).
+--
+-- HIR stores type texts, so these names are bound before HIR reads them:
+-- the module graph lowers the joined input once, v4_resolve_bind_item_
+-- scopes renames the identifier tokens, and a second lowering
+-- (v4_module_graph_lower_joined) reads the renamed stream. An item gets
+-- the name `<module>__<name>` (an identifier, so `T::m` paths and LLVM type
+-- names stay as they are) when its plain name cannot stand for it alone:
+--   - another module declares the name too,
+--   - a module that does not import it gives the name to a local, or
+--   - a use reaches it under an alias or through a namespace.
+-- Everything else keeps its plain name, and a build with none of these is
+-- lowered once.
+-- ===================================================================
+-- One row per scoped item: plain name, scoped name, module row, "1" when
+-- another module may name it.
+pilot v4_resolve_item_scope_plain = 0
+pilot v4_resolve_item_scope_mangled = 0
+pilot v4_resolve_item_scope_module = 0
+pilot v4_resolve_item_scope_public = 0
+pilot v4_resolve_item_scope_ready = 0
+pilot v4_resolve_item_scope_plain_set = "\n"
+pilot v4_resolve_item_scope_mangled_set = "\n"
+-- One row per name a use binds to another module's item: the importing
+-- module, the name it binds, and the item's module and plain name. A
+-- namespace row has the item name "" and the use's offset for a module.
+pilot v4_resolve_item_use_importer = 0
+pilot v4_resolve_item_use_name = 0
+pilot v4_resolve_item_use_target = 0
+pilot v4_resolve_item_use_item = 0
+pilot v4_resolve_item_use_names = "\n"
+-- "<name>@<module>" rows: every definition; every local and parameter; the
+-- tasks the task scopes below must rename, whoever else declares them.
+pilot v4_resolve_item_declared = "\n"
+pilot v4_resolve_item_locals = "\n"
+pilot v4_resolve_item_tasks_forced = "\n"
+-- Refusals found before a resolve index exists to hold them.
+pilot v4_resolve_item_scope_diags = 0
+
+-- A walk over the nontrivia tokens of one stream, with the context name
+-- binding needs. v4_resolve_walk_next moves to the next token.
+pilot v4_resolve_walk_stream = 0 - 1
+pilot v4_resolve_walk_token = 0 - 1
+pilot v4_resolve_walk_module = 0 - 1
+pilot v4_resolve_walk_module_end = 0 - 1
+-- The two tokens before the current one, nearest first.
+pilot v4_resolve_walk_before = ""
+pilot v4_resolve_walk_before_that = ""
+-- Open brackets, innermost last, one character each: `(`, `[` and `{` as
+-- spelled, or what the bracket holds where that decides what a name in it
+-- is: `t` a task's parameters, `d` a destructuring binding, `p` the arms of
+-- a when or check while in an arm's pattern, `g` in its guard, `w` in its
+-- body, and `b` a body block (`-> {`).
+pilot v4_resolve_walk_brackets = ""
+-- The bracket depth whose next `{` holds arms, or -1; whether the next `(`
+-- holds a task's parameters; whether closure parameters are open.
+pilot v4_resolve_walk_arms_depth = 0 - 1
+pilot v4_resolve_walk_task_head = false
+pilot v4_resolve_walk_in_bar = false
+pilot v4_resolve_walk_operand = false
+
+task v4_resolve_walk_start(stream_id: int) -> void {
+    v4_resolve_walk_stream = stream_id
+    v4_resolve_walk_token = 0 - 1
+    v4_resolve_walk_module = 0 - 1
+    v4_resolve_walk_module_end = 0 - 1
+    v4_resolve_walk_enter_file()
+}
+
+task v4_resolve_walk_enter_file() -> void {
+    v4_resolve_walk_before = ""
+    v4_resolve_walk_before_that = ""
+    v4_resolve_walk_brackets = ""
+    v4_resolve_walk_arms_depth = 0 - 1
+    v4_resolve_walk_task_head = false
+    v4_resolve_walk_in_bar = false
+    v4_resolve_walk_operand = false
+}
+
+task v4_resolve_walk_innermost() -> word {
+    pilot depth = v4_resolve_walk_brackets.length()
+    if depth == 0 { give back "" }
+    give back v4_resolve_walk_brackets.char_at(depth - 1)
+}
+
+-- The innermost bracket now holds something else.
+task v4_resolve_walk_turn(holds: word) -> void {
+    v4_resolve_walk_brackets = v4_slice(v4_resolve_walk_brackets, 0, v4_resolve_walk_brackets.length() - 1) + holds
+}
+
+-- Does the next token start a binding (`pilot x`, `pilot mut x`, `for each
+-- x`)? `lend mut x` uses x.
+task v4_resolve_walk_binds_next() -> bool {
+    pilot before = v4_resolve_walk_before
+    if before == "mut" { before = v4_resolve_walk_before_that }
+    give back before == "pilot" or before == "each"
+}
+
+task v4_resolve_walk_open(value: word) -> void {
+    pilot before = v4_resolve_walk_before
+    pilot innermost = v4_resolve_walk_innermost()
+    pilot holds = value
+    if value == "{" {
+        if v4_resolve_walk_arms_depth == v4_resolve_walk_brackets.length() {
+            holds = "p"
+            v4_resolve_walk_arms_depth = 0 - 1
+        } else if before == "->" and innermost == "w" {
+            holds = "b"
+        }
+    } else if value == "(" and v4_resolve_walk_task_head {
+        holds = "t"
+        v4_resolve_walk_task_head = false
+    } else if innermost == "d" or v4_resolve_walk_binds_next() {
+        holds = "d"
+    }
+    v4_resolve_walk_brackets = v4_resolve_walk_brackets + holds
+}
+
+-- Take the current token into the context of the next one.
+task v4_resolve_walk_leave() -> void {
+    pilot kind = v4_lex_token_type(v4_resolve_walk_stream, v4_resolve_walk_token)
+    pilot value = v4_lex_token_syntax_value(v4_resolve_walk_stream, v4_resolve_walk_token)
+    pilot innermost = v4_resolve_walk_innermost()
+    if kind == v4_tok_symbol {
+        if v4_resolve_scope_is_open(value) {
+            v4_resolve_walk_open(value)
+        } else if v4_resolve_scope_is_close(value) {
+            if innermost != "" { v4_resolve_walk_brackets = v4_slice(v4_resolve_walk_brackets, 0, v4_resolve_walk_brackets.length() - 1) }
+            -- A block body ends its arm; the next pattern follows.
+            if innermost == "b" { v4_resolve_walk_turn("p") }
+        } else if value == "->" and (innermost == "p" or innermost == "g") {
+            v4_resolve_walk_turn("w")
+        } else if value == "," and innermost == "w" {
+            v4_resolve_walk_turn("p")
+        } else if value == "|" {
+            -- A bar after an operand is bitwise or, or between patterns.
+            v4_resolve_walk_in_bar = not v4_resolve_walk_in_bar and not v4_resolve_walk_operand
+        }
+    } else if kind != v4_tok_string {
+        if value == "when" or value == "check" { v4_resolve_walk_arms_depth = v4_resolve_walk_brackets.length() }
+        if value == "task" { v4_resolve_walk_task_head = true }
+        if value == "if" and innermost == "p" { v4_resolve_walk_turn("g") }
+    }
+    v4_resolve_walk_operand = kind == v4_tok_ident or kind == v4_tok_int or kind == v4_tok_float or kind == v4_tok_string or kind == v4_tok_bool or kind == v4_tok_char or value == ")" or value == "]"
+    v4_resolve_walk_before_that = v4_resolve_walk_before
+    v4_resolve_walk_before = value
+}
+
+task v4_resolve_walk_next() -> bool {
+    pilot stream_id = v4_resolve_walk_stream
+    if v4_resolve_walk_token >= 0 and v4_lex_token_type(stream_id, v4_resolve_walk_token) != v4_tok_trivia { v4_resolve_walk_leave() }
+    pilot count = v4_lex_token_count(stream_id)
+    v4_resolve_walk_token += 1
+    repeat until v4_resolve_walk_token >= count {
+        if v4_lex_token_type(stream_id, v4_resolve_walk_token) != v4_tok_trivia {
+            pilot offset = v4_span_start(v4_lex_token_span(stream_id, v4_resolve_walk_token))
+            if offset >= v4_resolve_walk_module_end {
+                v4_resolve_walk_module = v4_module_at_offset(offset)
+                v4_resolve_walk_module_end = v4_module_end(v4_resolve_walk_module)
+                v4_resolve_walk_enter_file()
+            }
+            give back true
+        }
+        -- An arm's expression body ends with its line.
+        if v4_resolve_walk_before != "->" and v4_resolve_walk_innermost() == "w" and v4_lex_token_value(stream_id, v4_resolve_walk_token) == "\n" { v4_resolve_walk_turn("p") }
+        v4_resolve_walk_token += 1
+    }
+    give back false
+}
+
+task v4_resolve_walk_is_ident() -> bool {
+    give back v4_lex_token_type(v4_resolve_walk_stream, v4_resolve_walk_token) == v4_tok_ident
+}
+
+task v4_resolve_walk_value() -> word {
+    give back v4_lex_token_syntax_value(v4_resolve_walk_stream, v4_resolve_walk_token)
+}
+
+task v4_resolve_walk_span() -> word {
+    give back v4_lex_token_span(v4_resolve_walk_stream, v4_resolve_walk_token)
+}
+
+task v4_resolve_walk_after() -> word {
+    give back v4_resolve_reference_neighbor(v4_resolve_walk_stream, v4_resolve_walk_token, 1)
+}
+
+-- A field or argument label (`size: 6`), not a use of the name.
+task v4_resolve_walk_is_label(after: word) -> bool {
+    if after != ":" or v4_resolve_walk_in_bar { give back false }
+    pilot innermost = v4_resolve_walk_innermost()
+    if innermost != "{" and innermost != "(" { give back false }
+    give back not v4_resolve_walk_binds_next()
+}
+
+-- Is the walk in an arm's pattern, inside its brackets too?
+task v4_resolve_walk_in_pattern() -> bool {
+    pilot idx = v4_resolve_walk_brackets.length() - 1
+    repeat until idx < 0 {
+        pilot holds = v4_resolve_walk_brackets.char_at(idx)
+        if holds == "p" { give back true }
+        if holds == "w" or holds == "g" { give back false }
+        idx -= 1
+    }
+    give back false
+}
+
+-- A local the identifier here declares: a binding, parameter, loop item or
+-- pattern name. A binding outside every bracket is a root constant or
+-- global, so an item.
+task v4_resolve_walk_is_local(after: word) -> bool {
+    pilot before = v4_resolve_walk_before
+    if before == "each" { give back true }
+    if v4_resolve_walk_brackets == "" { give back false }
+    if v4_resolve_walk_binds_next() { give back true }
+    if v4_resolve_walk_in_bar { give back (before == "|" or before == "," or before == "mut") and (after == ":" or after == "," or after == "|") }
+    pilot innermost = v4_resolve_walk_innermost()
+    if innermost == "d" { give back true }
+    if innermost == "t" { give back after == ":" }
+    if v4_resolve_walk_in_pattern() { give back after != "(" and after != "{" and after != "::" }
+    give back false
+}
+
+task v4_resolve_item_scope_reset() -> void {
+    if v4_resolve_item_scope_ready != 0 {
+        array_release(v4_resolve_item_scope_plain)
+        array_release(v4_resolve_item_scope_mangled)
+        array_release(v4_resolve_item_scope_module)
+        array_release(v4_resolve_item_scope_public)
+        array_release(v4_resolve_item_use_importer)
+        array_release(v4_resolve_item_use_name)
+        array_release(v4_resolve_item_use_target)
+        array_release(v4_resolve_item_use_item)
+        array_release(v4_resolve_item_scope_diags)
+    }
+    v4_resolve_item_scope_ready = 0
+    v4_resolve_item_scope_plain_set = "\n"
+    v4_resolve_item_scope_mangled_set = "\n"
+    v4_resolve_item_use_names = "\n"
+    v4_resolve_item_declared = "\n"
+    v4_resolve_item_locals = "\n"
+    v4_resolve_item_tasks_forced = "\n"
+}
+
+task v4_resolve_item_scope_begin() -> void {
+    v4_resolve_item_scope_reset()
+    v4_resolve_item_scope_plain = array_new()
+    v4_resolve_item_scope_mangled = array_new()
+    v4_resolve_item_scope_module = array_new()
+    v4_resolve_item_scope_public = array_new()
+    v4_resolve_item_use_importer = array_new()
+    v4_resolve_item_use_name = array_new()
+    v4_resolve_item_use_target = array_new()
+    v4_resolve_item_use_item = array_new()
+    v4_resolve_item_scope_diags = array_new()
+    v4_resolve_item_scope_ready = 1
+}
+
+task v4_resolve_item_scope_count() -> int {
+    if v4_resolve_item_scope_ready == 0 { give back 0 }
+    give back array_len(v4_resolve_item_scope_plain)
+}
+
+task v4_resolve_item_use_count() -> int {
+    if v4_resolve_item_scope_ready == 0 { give back 0 }
+    give back array_len(v4_resolve_item_use_name)
+}
+
+task v4_resolve_item_scope_refuse(span: word, message: word, help: word) -> void {
+    array_push(v4_resolve_item_scope_diags, v4_diag_new(v4_diag_error, span, message, help))
+}
+
+task v4_resolve_item_key(name: word, module_id: int) -> word {
+    give back name + "@" + word_from_int(module_id)
+}
+
+-- Items this section scopes. Tasks have their own scopes below, and the
+-- tasks of an extern block name C symbols, which no scope may rename.
+task v4_resolve_item_is_scopable_kind(kind: word) -> bool {
+    give back v4_resolve_is_definition_kind(kind) and kind != v4_hir_task and kind != v4_hir_extern
+}
+
+-- The scoped name of `plain` declared by `module_id`, or "".
+task v4_resolve_item_scope_of(module_id: int, plain: word) -> word {
+    if not v4_resolve_item_scope_plain_set.contains("\n" + plain + "\n") { give back "" }
+    pilot idx = 0
+    repeat until idx >= v4_resolve_item_scope_count() {
+        if word_to_int(array_get(v4_resolve_item_scope_module, idx)) == module_id {
+            pilot candidate: word = array_get(v4_resolve_item_scope_plain, idx)
+            if candidate == plain { give back array_get(v4_resolve_item_scope_mangled, idx) }
+        }
+        idx += 1
+    }
+    give back ""
+}
+
+-- The item of `module_id` named `name`, or -1.
+task v4_resolve_module_hir_item(hir_id: int, module_id: int, name: word) -> int {
+    if not v4_resolve_item_declared.contains("\n" + v4_resolve_item_key(name, module_id) + "\n") { give back 0 - 1 }
+    pilot item_idx = 0
+    repeat until item_idx >= v4_hir_item_count(hir_id) {
+        -- The second lowering's items already carry their scoped names.
+        if v4_resolve_is_definition_kind(v4_hir_item_kind(hir_id, item_idx)) and v4_resolve_item_module(hir_id, item_idx) == module_id {
+            if v4_resolve_scope_plain_name(v4_hir_item_name(hir_id, item_idx)) == name { give back item_idx }
+        }
+        item_idx += 1
+    }
+    give back 0 - 1
+}
+
+task v4_resolve_item_use_add(importer: int, name: word, target: int, item: word) -> void {
+    array_push(v4_resolve_item_use_importer, word_from_int(importer))
+    array_push(v4_resolve_item_use_name, name)
+    array_push(v4_resolve_item_use_target, word_from_int(target))
+    array_push(v4_resolve_item_use_item, item)
+    v4_resolve_item_use_names = v4_resolve_item_use_names + name + "\n"
+}
+
+-- The use row that binds `name` in `importer`: a namespace row, or an alias
+-- of an item; -1 when none does.
+task v4_resolve_item_use_row(importer: int, name: word, namespace: bool) -> int {
+    if not v4_resolve_item_use_names.contains("\n" + name + "\n") { give back 0 - 1 }
+    pilot idx = 0
+    repeat until idx >= v4_resolve_item_use_count() {
+        pilot candidate: word = array_get(v4_resolve_item_use_name, idx)
+        if candidate == name and word_to_int(array_get(v4_resolve_item_use_importer, idx)) == importer {
+            pilot item: word = array_get(v4_resolve_item_use_item, idx)
+            if (item == "") == namespace { give back idx }
+        }
+        idx += 1
+    }
+    give back 0 - 1
+}
+
+-- The module row and item name `<namespace>::name` reaches, as
+-- "<module>|<item>": a module's item, or what a package exports as `name`;
+-- "" when the package exports no such name.
+task v4_resolve_namespace_item(use_row: int, name: word) -> word {
+    pilot offset = word_to_int(array_get(v4_resolve_item_use_target, use_row))
+    pilot target = v4_module_import_target(offset)
+    if target >= 0 { give back word_from_int(target) + "|" + name }
+    pilot row = v4_module_export_row(offset, name)
+    if row < 0 { give back "" }
+    give back word_from_int(v4_module_export_target(row)) + "|" + v4_module_export_symbol(row)
+}
+
+-- Pass 1: which definitions, aliases and namespaces the modules have.
+-- Gives back the names of scopable items, one per line between newlines.
+task v4_resolve_item_scope_scan_items(hir_id: int) -> word {
+    pilot names = "\n"
+    pilot item_idx = 0
+    repeat until item_idx >= v4_hir_item_count(hir_id) {
+        pilot kind = v4_hir_item_kind(hir_id, item_idx)
+        pilot name = v4_hir_item_name(hir_id, item_idx)
+        pilot module_id = v4_resolve_item_module(hir_id, item_idx)
+        if kind == v4_hir_extern {
+            pilot member_idx = 0
+            repeat until member_idx >= v4_hir_extern_member_count(hir_id, item_idx) {
+                v4_resolve_item_declared = v4_resolve_item_declared + v4_resolve_item_key(v4_hir_extern_member_name(hir_id, item_idx, member_idx), module_id) + "\n"
+                member_idx += 1
+            }
+        } else if name != "" and v4_resolve_is_definition_kind(kind) and v4_resolve_path_scope_separator(name) < 0 {
+            v4_resolve_item_declared = v4_resolve_item_declared + v4_resolve_item_key(name, module_id) + "\n"
+            if v4_resolve_item_is_scopable_kind(kind) or module_id > 0 { names = names + name + "\n" }
+        }
+        item_idx += 1
+    }
+    item_idx = 0
+    repeat until item_idx >= v4_hir_item_count(hir_id) {
+        if v4_hir_item_kind(hir_id, item_idx) == v4_hir_import { v4_resolve_item_scope_scan_import(hir_id, item_idx) }
+        item_idx += 1
+    }
+    give back names
+}
+
+task v4_resolve_item_scope_scan_import(hir_id: int, item_idx: int) -> void {
+    pilot span = v4_hir_item_span(hir_id, item_idx)
+    pilot offset = v4_span_start(span)
+    pilot importer = v4_module_at_offset(offset)
+    pilot import_path = v4_hir_import_path(hir_id, item_idx)
+    pilot target = v4_module_import_target(offset)
+    if v4_module_import_is_namespace(offset) {
+        pilot name = v4_hir_import_alias(hir_id, item_idx)
+        if name == "" { name = v4_resolve_path_leaf(import_path) }
+        if v4_resolve_item_use_row(importer, name, true) >= 0 {
+            v4_resolve_item_scope_refuse(span, "two uses bind one namespace", "'" + name + "' already names a module in " + v4_module_display(importer) + "; import one of them under another name with as")
+        } else {
+            v4_resolve_item_use_add(importer, name, offset, "")
+        }
+        give back
+    }
+    if v4_resolve_import_is_glob(import_path) { give back }
+    if v4_resolve_import_brace(import_path) < 0 {
+        if target >= 0 { v4_resolve_item_scope_scan_alias(hir_id, importer, v4_hir_import_alias(hir_id, item_idx), target, v4_resolve_path_leaf(import_path)) }
+        give back
+    }
+    pilot entries = v4_resolve_import_selections(import_path)
+    pilot entry_idx = 0
+    repeat until entry_idx >= array_len(entries) {
+        pilot entry: word = array_get(entries, entry_idx)
+        pilot selected = v4_resolve_selection_name(entry)
+        pilot bound = v4_resolve_selection_alias(entry)
+        pilot row = v4_module_export_row(offset, selected)
+        if row >= 0 {
+            if bound == "" { bound = selected }
+            v4_resolve_item_scope_scan_alias(hir_id, importer, bound, v4_module_export_target(row), v4_module_export_symbol(row))
+        } else if target >= 0 {
+            v4_resolve_item_scope_scan_alias(hir_id, importer, bound, target, selected)
+        }
+        entry_idx += 1
+    }
+    array_release(entries)
+}
+
+-- An item imported under another name; TY follows a task's alias symbol.
+task v4_resolve_item_scope_scan_alias(hir_id: int, importer: int, bound: word, target: int, name: word) -> void {
+    if bound == "" or bound == name { give back }
+    pilot item = v4_resolve_module_hir_item(hir_id, target, name)
+    if item < 0 or not v4_resolve_item_is_scopable_kind(v4_hir_item_kind(hir_id, item)) { give back }
+    v4_resolve_item_use_add(importer, bound, target, name)
+}
+
+-- Pass 2: the locals that share a name with an item, and the items reached
+-- through a namespace ("<name>@<module>" rows, given back).
+task v4_resolve_item_scope_scan_tokens(hir_id: int, names: word) -> word {
+    pilot reached = "\n"
+    pilot namespaces = false
+    pilot idx = 0
+    repeat until idx >= v4_resolve_item_use_count() {
+        pilot item: word = array_get(v4_resolve_item_use_item, idx)
+        if item == "" { namespaces = true }
+        idx += 1
+    }
+    v4_resolve_walk_start(v4_hir_item_stream_id(hir_id))
+    repeat until not v4_resolve_walk_next() {
+        if v4_resolve_walk_module >= 0 and v4_module_origin(v4_resolve_walk_module) != v4_module_origin_std {
+            if v4_resolve_walk_is_ident() {
+                pilot value = v4_resolve_walk_value()
+                if names.contains("\n" + value + "\n") and v4_resolve_walk_before != "." and v4_resolve_walk_before != "::" {
+                    pilot after = v4_resolve_walk_after()
+                    if v4_resolve_walk_is_local(after) and not v4_resolve_walk_is_label(after) {
+                        pilot key = v4_resolve_item_key(value, v4_resolve_walk_module)
+                        if not v4_resolve_item_locals.contains("\n" + key + "\n") { v4_resolve_item_locals = v4_resolve_item_locals + key + "\n" }
+                    }
+                }
+                if namespaces and v4_resolve_walk_before != "." and v4_resolve_walk_before != "::" {
+                    pilot use_row = v4_resolve_item_use_row(v4_resolve_walk_module, value, true)
+                    if use_row >= 0 and v4_resolve_walk_after() == "::" {
+                        reached = reached + v4_resolve_namespace_reach(use_row, v4_resolve_reference_neighbor(v4_resolve_walk_stream, v4_resolve_walk_token, 2))
+                    }
+                }
+            } else if namespaces and v4_lex_token_type(v4_resolve_walk_stream, v4_resolve_walk_token) == v4_tok_string {
+                reached = reached + v4_resolve_namespace_reach_text(v4_lex_token_value(v4_resolve_walk_stream, v4_resolve_walk_token))
+            }
+        }
+    }
+    give back reached
+}
+
+task v4_resolve_namespace_reach(use_row: int, name: word) -> word {
+    pilot reach = v4_resolve_namespace_item(use_row, name)
+    pilot bar = v4_index_of_from(reach, "|", 0)
+    if bar < 0 { give back "" }
+    give back v4_resolve_item_key(v4_slice(reach, bar + 1, reach.length()), word_to_int(v4_slice(reach, 0, bar))) + "\n"
+}
+
+-- `{geo::LIMIT + 1}` in a word literal: interpolation bodies are lexed when
+-- MIR Build lowers them, too late to choose scopes, so the literal's text is
+-- read for `<namespace>::<name>` here. Text that only looks like one scopes
+-- an item that did not need it, which changes no meaning.
+task v4_resolve_namespace_reach_text(text: word) -> word {
+    pilot reached = ""
+    if not text.contains("::") { give back reached }
+    pilot length = text.length()
+    pilot at = 0
+    repeat until at + 2 >= length {
+        if text.char_at(at) == ":" and text.char_at(at + 1) == ":" {
+            pilot start = at
+            repeat until start <= 0 or not v4_lex_is_ident_continue(text.char_at(start - 1)) { start -= 1 }
+            pilot end = at + 2
+            repeat until end >= length or not v4_lex_is_ident_continue(text.char_at(end)) { end += 1 }
+            pilot use_row = 0 - 1
+            if start < at { use_row = v4_resolve_item_use_row(v4_resolve_walk_module, v4_slice(text, start, at), true) }
+            if use_row >= 0 and end > at + 2 { reached = reached + v4_resolve_namespace_reach(use_row, v4_slice(text, at + 2, end)) }
+            at += 1
+        }
+        at += 1
+    }
+    give back reached
+}
+
+-- Does a local of a module that does not import the item share its name?
+task v4_resolve_item_meets_local(hir_id: int, module_id: int, name: word, public: bool) -> bool {
+    if not v4_resolve_item_locals.contains("\n" + name + "@") { give back false }
+    pilot other = 0
+    repeat until other >= v4_module_count() {
+        if other != module_id and v4_resolve_item_locals.contains("\n" + v4_resolve_item_key(name, other) + "\n") {
+            if not v4_resolve_module_imports_name(hir_id, other, module_id, name, public) { give back true }
+        }
+        other += 1
+    }
+    give back false
+}
+
+task v4_resolve_item_declared_elsewhere(module_id: int, name: word) -> bool {
+    pilot other = 0
+    repeat until other >= v4_module_count() {
+        if other != module_id and v4_resolve_item_declared.contains("\n" + v4_resolve_item_key(name, other) + "\n") { give back true }
+        other += 1
+    }
+    give back false
+}
+
+-- `ops::alpha` scopes `Ship` as `ops__alpha__Ship`, std::json's as
+-- `std_json__...`, the entry module's as `entry__...`.
+task v4_resolve_item_scoped_name(module_id: int, name: word) -> word {
+    if module_id == 0 { give back "entry__" + name }
+    pilot prefix = v4_resolve_scope_prefix(module_id)
+    pilot joined = ""
+    pilot sep = v4_resolve_path_scope_separator(prefix)
+    repeat until sep < 0 {
+        joined = joined + v4_slice(prefix, 0, sep) + "__"
+        prefix = v4_slice(prefix, sep + 2, prefix.length())
+        sep = v4_resolve_path_scope_separator(prefix)
+    }
+    give back joined + prefix + "__" + name
+}
+
+-- Pass 3: choose the scoped items. The entry keeps its names where only
+-- another module declares one too (that module's item is scoped).
+task v4_resolve_item_scope_choose(hir_id: int, reached: word) -> void {
+    pilot aliased = "\n"
+    pilot idx = 0
+    repeat until idx >= v4_resolve_item_use_count() {
+        pilot item: word = array_get(v4_resolve_item_use_item, idx)
+        if item != "" { aliased = aliased + v4_resolve_item_key(item, word_to_int(array_get(v4_resolve_item_use_target, idx))) + "\n" }
+        idx += 1
+    }
+    pilot item_idx = 0
+    repeat until item_idx >= v4_hir_item_count(hir_id) {
+        pilot kind = v4_hir_item_kind(hir_id, item_idx)
+        pilot name = v4_hir_item_name(hir_id, item_idx)
+        pilot module_id = v4_resolve_item_module(hir_id, item_idx)
+        if name != "" and module_id >= 0 and v4_resolve_is_definition_kind(kind) and kind != v4_hir_extern and v4_resolve_path_scope_separator(name) < 0 {
+            pilot key = v4_resolve_item_key(name, module_id)
+            pilot public: bool = v4_resolve_module_item_public(hir_id, module_id, item_idx)
+            pilot scoped: bool = reached.contains("\n" + key + "\n") or aliased.contains("\n" + key + "\n")
+            if not scoped { scoped = v4_resolve_item_meets_local(hir_id, module_id, name, public) }
+            if kind == v4_hir_task {
+                -- The entry's tasks keep their symbols (main is one).
+                if scoped and module_id > 0 { v4_resolve_item_tasks_forced = v4_resolve_item_tasks_forced + key + "\n" }
+            } else {
+                if not scoped and module_id > 0 { scoped = v4_resolve_item_declared_elsewhere(module_id, name) }
+                if scoped { v4_resolve_item_scope_add(hir_id, item_idx, module_id, name, public) }
+            }
+        }
+        item_idx += 1
+    }
+}
+
+task v4_resolve_item_scope_add(hir_id: int, item_idx: int, module_id: int, name: word, public: bool) -> void {
+    if v4_resolve_item_scope_of(module_id, name) != "" { give back }
+    pilot scoped = v4_resolve_item_scoped_name(module_id, name)
+    if v4_resolve_item_declared.contains("\n" + scoped + "@") {
+        v4_resolve_item_scope_refuse(v4_hir_item_span(hir_id, item_idx), "item spells a module-scoped name", "another item is already named '" + scoped + "', the name V4 gives '" + name + "' of " + v4_module_display(module_id) + "; rename one of them")
+        give back
+    }
+    array_push(v4_resolve_item_scope_plain, name)
+    array_push(v4_resolve_item_scope_mangled, scoped)
+    array_push(v4_resolve_item_scope_module, word_from_int(module_id))
+    if public { array_push(v4_resolve_item_scope_public, "1") } else { array_push(v4_resolve_item_scope_public, "0") }
+    v4_resolve_item_scope_plain_set = v4_resolve_item_scope_plain_set + name + "\n"
+    v4_resolve_item_scope_mangled_set = v4_resolve_item_scope_mangled_set + scoped + "\n"
+}
+
+-- The scoped name `plain` binds to in `module_id`: its own item, an alias,
+-- then an item one of its uses brings in. "" leaves the name as spelled.
+task v4_resolve_item_scope_binding(hir_id: int, module_id: int, plain: word) -> word {
+    pilot own = v4_resolve_item_scope_of(module_id, plain)
+    if own != "" { give back own }
+    if v4_resolve_item_declared.contains("\n" + v4_resolve_item_key(plain, module_id) + "\n") { give back "" }
+    pilot use_row = v4_resolve_item_use_row(module_id, plain, false)
+    if use_row >= 0 { give back v4_resolve_item_scope_of(word_to_int(array_get(v4_resolve_item_use_target, use_row)), array_get(v4_resolve_item_use_item, use_row)) }
+    if not v4_resolve_item_scope_plain_set.contains("\n" + plain + "\n") { give back "" }
+    pilot found = ""
+    pilot idx = 0
+    repeat until idx >= v4_resolve_item_scope_count() {
+        pilot candidate: word = array_get(v4_resolve_item_scope_plain, idx)
+        if candidate == plain {
+            pilot owner = word_to_int(array_get(v4_resolve_item_scope_module, idx))
+            pilot public: word = array_get(v4_resolve_item_scope_public, idx)
+            if public == "1" and v4_resolve_scope_import_names(hir_id, module_id, owner, plain) {
+                if found != "" { give back v4_resolve_scope_ambiguous }
+                found = array_get(v4_resolve_item_scope_mangled, idx)
+            }
+        }
+        idx += 1
+    }
+    give back found
+}
+
+-- Is the token at `offset` part of a use item, or a route case's own name?
+-- Both spell names that are not references.
+task v4_resolve_offset_declares_name(hir_id: int, offset: int) -> bool {
+    pilot item_idx = 0
+    repeat until item_idx >= v4_hir_item_count(hir_id) {
+        pilot span = v4_hir_item_span(hir_id, item_idx)
+        if offset >= v4_span_start(span) and offset < v4_span_end(span) {
+            pilot kind = v4_hir_item_kind(hir_id, item_idx)
+            if kind == v4_hir_import { give back true }
+            if kind == v4_hir_route {
+                pilot case_idx = 0
+                repeat until case_idx >= v4_hir_route_case_count(hir_id, item_idx) {
+                    if v4_span_start(v4_hir_route_case_name_span(hir_id, item_idx, case_idx)) == offset { give back true }
+                    case_idx += 1
+                }
+            }
+        }
+        item_idx += 1
+    }
+    give back false
+}
+
+-- `<namespace>::name` at the walk's token becomes the one identifier `name`
+-- binds to. Gives back the refusal, or "".
+task v4_resolve_bind_namespace_path(hir_id: int, use_row: int) -> word {
+    pilot stream_id = v4_resolve_walk_stream
+    pilot space = v4_resolve_walk_value()
+    pilot separator = v4_resolve_neighbor_token(stream_id, v4_resolve_walk_token, 1)
+    pilot leaf = v4_resolve_neighbor_token(stream_id, separator, 1)
+    if leaf < 0 or v4_lex_token_type(stream_id, leaf) != v4_tok_ident {
+        give back v4_diag_new(v4_diag_error, v4_resolve_walk_span(), "module path names no item", "write " + space + "::item for an item of that module")
+    }
+    pilot name = v4_lex_token_value(stream_id, leaf)
+    pilot span = v4_lex_token_span(stream_id, leaf)
+    pilot reach = v4_resolve_namespace_item(use_row, name)
+    if reach == "" { give back v4_diag_new(v4_diag_error, span, "package does not export this item", "the hangar.toml of the package '" + space + "' has no [exports] entry " + name) }
+    pilot bar = v4_index_of_from(reach, "|", 0)
+    pilot target = word_to_int(v4_slice(reach, 0, bar))
+    pilot item_name = v4_slice(reach, bar + 1, reach.length())
+    pilot item = v4_resolve_module_hir_item(hir_id, target, item_name)
+    if item < 0 { give back v4_diag_new(v4_diag_error, span, "module declares no such item", v4_module_display(target) + " declares no item '" + item_name + "'") }
+    pilot offset = word_to_int(array_get(v4_resolve_item_use_target, use_row))
+    if v4_module_import_is_package(offset) {
+        if v4_hir_item_visibility(hir_id, item) == v4_visibility_package { give back v4_diag_new(v4_diag_error, span, "imported item is package-private", "'" + item_name + "' is launch(package) in package " + v4_package_alias(v4_module_package(target)) + "; only its own modules see it") }
+    } else if not v4_resolve_module_item_public(hir_id, target, item) {
+        give back v4_diag_new(v4_diag_error, span, "imported item is private", "'" + item_name + "' is private to " + v4_module_display(target) + "; mark it launch there to name it here")
+    }
+    pilot bound = v4_resolve_item_scope_of(target, item_name)
+    if v4_hir_item_kind(hir_id, item) == v4_hir_task {
+        if target == 0 { give back v4_diag_new(v4_diag_error, span, "entry tasks have no module path", "select '" + item_name + "' in braces instead") }
+        bound = v4_resolve_scope_prefix(target) + "::" + item_name
+    }
+    -- The name was refused a scope; that refusal is already recorded.
+    if bound == "" { give back "" }
+    v4_lex_token_bind_value(stream_id, leaf, bound)
+    v4_lex_token_bind_trivia(stream_id, v4_resolve_walk_token)
+    v4_lex_token_bind_trivia(stream_id, separator)
+    v4_resolve_walk_token = leaf
+    give back ""
+}
+
+task v4_resolve_neighbor_token(stream_id: int, token_id: int, step: int) -> int {
+    if token_id < 0 { give back 0 - 1 }
+    pilot idx = token_id + step
+    repeat until idx < 0 or idx >= v4_lex_token_count(stream_id) {
+        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia { give back idx }
+        idx += step
+    }
+    give back 0 - 1
+}
+
+-- Bind the identifier at the walk's token. Gives back the refusal, or "".
+task v4_resolve_bind_item_token(hir_id: int) -> word {
+    if not v4_resolve_walk_is_ident() or v4_resolve_walk_module < 0 { give back "" }
+    if v4_resolve_walk_before == "." or v4_resolve_walk_before == "::" { give back "" }
+    pilot value = v4_resolve_walk_value()
+    pilot framed = "\n" + value + "\n"
+    if v4_resolve_item_scope_mangled_set.contains(framed) {
+        -- A bound token keeps its source span, so its value outgrew it. A
+        -- cached interpolation stream comes here again after its binding.
+        if v4_span_end(v4_resolve_walk_span()) - v4_span_start(v4_resolve_walk_span()) != value.length() { give back "" }
+        give back v4_diag_new(v4_diag_error, v4_resolve_walk_span(), "name of another module is not imported", "'" + value + "' is the name V4 gives '" + v4_resolve_scope_plain_name(value) + "' of another module; import it with use")
+    }
+    if not v4_resolve_item_scope_plain_set.contains(framed) and not v4_resolve_item_use_names.contains(framed) { give back "" }
+    pilot after = v4_resolve_walk_after()
+    pilot span = v4_resolve_walk_span()
+    if after == "::" {
+        pilot use_row = v4_resolve_item_use_row(v4_resolve_walk_module, value, true)
+        if use_row >= 0 { give back v4_resolve_bind_namespace_path(hir_id, use_row) }
+    }
+    if v4_resolve_walk_is_label(after) or v4_resolve_walk_before == "task" { give back "" }
+    pilot bound = v4_resolve_item_scope_binding(hir_id, v4_resolve_walk_module, value)
+    if bound == "" or v4_resolve_offset_declares_name(hir_id, v4_span_start(span)) { give back "" }
+    if bound == v4_resolve_scope_ambiguous {
+        give back v4_diag_new(v4_diag_error, span, "name is imported from two modules", "'" + value + "' comes in through more than one use in " + v4_module_display(v4_resolve_walk_module) + "; import one of them under another name with as")
+    }
+    if v4_resolve_walk_is_local(after) {
+        give back v4_diag_new(v4_diag_error, span, "local reuses a module-scoped name", "'" + value + "' names the item " + bound + " in " + v4_module_display(v4_resolve_walk_module) + "; rename the local or parameter")
+    }
+    v4_lex_token_bind_value(v4_resolve_walk_stream, v4_resolve_walk_token, bound)
+    give back ""
+}
+
+-- Choose and bind the item scopes of a joined input lowered once as
+-- `hir_id`. True when a token changed, so the input must be parsed and
+-- lowered again.
+task v4_resolve_bind_item_scopes(hir_id: int) -> bool {
+    v4_resolve_item_scope_reset()
+    if not v4_module_build_active() or v4_hir_item_stream_id(hir_id) < 0 { give back false }
+    v4_resolve_item_scope_begin()
+    pilot names = v4_resolve_item_scope_scan_items(hir_id)
+    v4_resolve_item_scope_choose(hir_id, "\n" + v4_resolve_item_scope_scan_tokens(hir_id, names))
+    if v4_resolve_item_scope_count() == 0 and v4_resolve_item_use_count() == 0 { give back false }
+    v4_resolve_walk_start(v4_hir_item_stream_id(hir_id))
+    repeat until not v4_resolve_walk_next() {
+        pilot refusal = v4_resolve_bind_item_token(hir_id)
+        if refusal != "" { array_push(v4_resolve_item_scope_diags, refusal) }
+    }
+    give back true
+}
+
+-- An interpolation expression is its own stream, lexed when MIR Build
+-- lowers it; its names bind the same way. Gives back the refusal, or "".
+task v4_resolve_bind_item_expr_stream(hir_id: int, stream_id: int) -> word {
+    if v4_resolve_item_scope_count() == 0 and v4_resolve_item_use_count() == 0 { give back "" }
+    pilot refusal = ""
+    v4_resolve_walk_start(stream_id)
+    repeat until refusal != "" or not v4_resolve_walk_next() {
+        refusal = v4_resolve_bind_item_token(hir_id)
+    }
+    give back refusal
+}
+
+-- A display path ("{LIMIT}") keeps its root in HIR's word plan.
+task v4_resolve_bind_item_interpolations(hir_id: int) -> void {
+    if v4_resolve_item_scope_count() == 0 { give back }
+    pilot item = 0
+    repeat until item >= v4_hir_item_count(hir_id) {
+        pilot literal = v4_hir_word_literal_start(hir_id, item)
+        pilot literal_end = literal + v4_hir_word_literal_count(hir_id, item)
+        repeat until literal < 0 or literal >= literal_end {
+            pilot piece = 0
+            repeat until piece >= v4_hir_word_piece_count(hir_id, literal) {
+                if v4_hir_word_piece_kind(hir_id, literal, piece) == "DisplayPath" and v4_hir_word_path_part_count(hir_id, literal, piece) > 0 {
+                    pilot name = v4_hir_word_path_part_name(hir_id, literal, piece, 0)
+                    pilot module_id = v4_module_at_offset(v4_span_start(v4_hir_word_path_part_span(hir_id, literal, piece, 0)))
+                    pilot bound = v4_resolve_item_scope_binding(hir_id, module_id, name)
+                    if bound != "" and bound != v4_resolve_scope_ambiguous { v4_hir_word_path_root_bind_name(hir_id, literal, piece, bound) }
+                }
+                piece += 1
+            }
+            literal += 1
+        }
+        item += 1
+    }
+}
+
+-- ===================================================================
 -- Module scopes for tasks (bible 6.1, 17.5). A module build joins every
 -- module into one input, so names that must not meet are given their
 -- module's scope here, before any symbol is recorded: a private task of a
@@ -1063,8 +1833,7 @@ task v4_resolve_record_module_linkage(resolve_id: int, hir_id: int) -> void {
 -- its own module or through a use, are renamed in the HIR item and the
 -- token stream, the way V3.5's package binding renames AST names. TY,
 -- MIR Build and codegen then read one unambiguous name per task, which is
--- also its LLVM symbol. Types, constants and globals still share one
--- namespace (`item declared in two modules`).
+-- also its LLVM symbol. Types, constants and globals were bound above.
 -- ===================================================================
 
 task v4_resolve_scope_reset() -> void {
@@ -1109,6 +1878,7 @@ task v4_resolve_scope_prefix(module_id: int) -> word {
 
 -- Is `name` a module-scoped task name (after renaming)?
 task v4_resolve_is_scoped_name(name: word) -> bool {
+    if v4_resolve_item_scope_ready != 0 and v4_resolve_item_scope_mangled_set.contains("\n" + name + "\n") { give back true }
     if v4_resolve_scope_ready == 0 { give back false }
     give back v4_resolve_scope_mangled_set.contains("\n" + name + "\n")
 }
@@ -1155,6 +1925,12 @@ task v4_resolve_scope_plain_name(name: word) -> word {
         if candidate == name { give back array_get(v4_resolve_scope_plain, idx) }
         idx += 1
     }
+    idx = 0
+    repeat until idx >= v4_resolve_item_scope_count() {
+        pilot candidate: word = array_get(v4_resolve_item_scope_mangled, idx)
+        if candidate == name { give back array_get(v4_resolve_item_scope_plain, idx) }
+        idx += 1
+    }
     give back name
 }
 
@@ -1176,6 +1952,11 @@ task v4_resolve_scope_is_public(module_id: int, plain: word) -> bool {
 -- an alias binds another name (TY follows the alias symbol).
 task v4_resolve_scope_imports(hir_id: int, importer: int, owner: int, plain: word) -> bool {
     if not v4_resolve_scope_is_public(owner, plain) { give back false }
+    give back v4_resolve_scope_import_names(hir_id, importer, owner, plain)
+}
+
+-- The uses alone, for an item known to be public.
+task v4_resolve_scope_import_names(hir_id: int, importer: int, owner: int, plain: word) -> bool {
     -- A bootstrap entry's std prelude module counts as a whole-module use.
     if v4_module_prelude_imports(importer, owner) { give back true }
     pilot item_idx = 0
@@ -1186,7 +1967,7 @@ task v4_resolve_scope_imports(hir_id: int, importer: int, owner: int, plain: wor
             if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_is_package(v4_span_start(span)) {
                 if v4_resolve_package_imports_name(v4_span_start(span), v4_hir_import_path(hir_id, item_idx), owner, plain, true) { give back true }
             }
-            if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_target(v4_span_start(span)) == owner {
+            if v4_module_at_offset(v4_span_start(span)) == importer and v4_module_import_target(v4_span_start(span)) == owner and not v4_module_import_is_namespace(v4_span_start(span)) {
                 pilot import_path = v4_hir_import_path(hir_id, item_idx)
                 if v4_resolve_import_is_glob(import_path) { give back true }
                 if v4_resolve_import_brace(import_path) >= 0 {
@@ -1250,8 +2031,9 @@ task v4_resolve_scope_entry_declares(hir_id: int, plain: word) -> bool {
 
 -- Which tasks get a module scope: every private task of a user module,
 -- and every non-entry task whose name another module also gives a task.
--- A name a module uses for a task and another module for a type or
--- constant stays shared and is refused as before.
+-- A name another module gives a type or constant counts as shared, and so
+-- does one v4_resolve_item_scope_choose asked for (reached through a
+-- namespace, or met by a local of a module that does not import it).
 task v4_resolve_scope_collect(resolve_id: int, hir_id: int) -> void {
     pilot item_count = v4_hir_item_count(hir_id)
     -- Pass 1: which plain names more than one module declares, by kind.
@@ -1275,7 +2057,7 @@ task v4_resolve_scope_collect(resolve_id: int, hir_id: int) -> void {
                 task_names = task_names + name + "\n"
                 task_pairs = task_pairs + pair + "\n"
             } else {
-                other_names = other_names + name + "\n"
+                other_names = other_names + name + "@" + word_from_int(module_id) + "\n"
             }
         }
         item_idx += 1
@@ -1286,12 +2068,13 @@ task v4_resolve_scope_collect(resolve_id: int, hir_id: int) -> void {
         if v4_hir_item_kind(hir_id, item_idx) == v4_hir_task {
             pilot name = v4_hir_item_name(hir_id, item_idx)
             pilot module_id = v4_resolve_item_module(hir_id, item_idx)
-            if name != "" and module_id > 0 and v4_resolve_path_scope_separator(name) < 0 and not other_names.contains("\n" + name + "\n") {
+            if name != "" and module_id > 0 and v4_resolve_path_scope_separator(name) < 0 and not other_names.contains("\n" + name + "@" + word_from_int(module_id) + "\n") {
                 pilot visibility = v4_hir_item_visibility(hir_id, item_idx)
                 -- Package modules export through [exports] (V3.5), so only a
                 -- shared name scopes them, as for std.
                 pilot private_user: bool = v4_module_origin(module_id) == v4_module_origin_user and visibility == ""
-                if private_user or task_shared.contains("\n" + name + "\n") {
+                pilot asked: bool = other_names.contains("\n" + name + "@") or v4_resolve_item_tasks_forced.contains("\n" + v4_resolve_item_key(name, module_id) + "\n")
+                if private_user or asked or task_shared.contains("\n" + name + "\n") {
                     pilot scoped = v4_resolve_scope_prefix(module_id) + "::" + name
                     if all_names.contains("\n" + scoped + "\n") {
                         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, v4_hir_item_span(hir_id, item_idx), "item spells a module-scoped task name", "another item is already named '" + scoped + "', the name V4 gives this task of " + v4_module_display(module_id) + "; rename one of them"))
@@ -1427,6 +2210,8 @@ task v4_resolve_scope_bind_tokens(resolve_id: int, hir_id: int) -> void {
 task v4_resolve_scope_bind_expr_stream(resolve_id: int, stream_id: int) -> word {
     if stream_id < 0 { give back "" }
     pilot hir_id = v4_resolve_hir_id(resolve_id)
+    pilot refusal = v4_resolve_bind_item_expr_stream(hir_id, stream_id)
+    if refusal != "" { give back refusal }
     pilot count = v4_lex_token_count(stream_id)
     pilot token_id = 0
     pilot chain = ""
@@ -1504,7 +2289,38 @@ task v4_resolve_check_scoped_call(resolve_id: int, hir_id: int, stream_id: int, 
     }
 }
 
+-- A plain name that only other modules' scoped items have: say whose it is.
+-- A module with a local of that name means the local.
+task v4_resolve_check_scoped_item_use(resolve_id: int, stream_id: int, token_id: int, module_id: int, name: word, span: word) -> void {
+    pilot before = v4_resolve_reference_neighbor(stream_id, token_id, 0 - 1)
+    pilot after = v4_resolve_reference_neighbor(stream_id, token_id, 1)
+    if before == "." or before == "::" or after == ":" { give back }
+    if v4_resolve_item_locals.contains("\n" + v4_resolve_item_key(name, module_id) + "\n") { give back }
+    if v4_resolve_offset_declares_name(v4_resolve_hir_id(resolve_id), v4_span_start(span)) { give back }
+    pilot idx = 0
+    repeat until idx >= v4_resolve_item_scope_count() {
+        pilot candidate: word = array_get(v4_resolve_item_scope_plain, idx)
+        if candidate == name {
+            pilot owner = word_to_int(array_get(v4_resolve_item_scope_module, idx))
+            pilot help = "'" + name + "' is private to " + v4_module_display(owner) + "; mark it launch there and import it"
+            pilot public: word = array_get(v4_resolve_item_scope_public, idx)
+            if public == "1" { help = "'" + name + "' belongs to " + v4_module_display(owner) + "; import it there with use" }
+            v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "name of another module is not imported", help))
+            give back
+        }
+        idx += 1
+    }
+}
+
 task v4_resolve_bind_module_scopes(resolve_id: int, hir_id: int) -> void {
+    pilot diag_idx = 0
+    if v4_resolve_item_scope_ready != 0 {
+        repeat until diag_idx >= array_len(v4_resolve_item_scope_diags) {
+            v4_resolve_add_diag(resolve_id, array_get(v4_resolve_item_scope_diags, diag_idx))
+            diag_idx += 1
+        }
+        v4_resolve_bind_item_interpolations(hir_id)
+    }
     v4_resolve_scope_reset()
     v4_resolve_scope_collect(resolve_id, hir_id)
     if v4_resolve_scope_count() > 0 { v4_resolve_scope_bind_tokens(resolve_id, hir_id) }
