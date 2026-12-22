@@ -254,8 +254,8 @@ int64_t freak_v4_compiler_array_get_checked(int64_t ticket, int64_t index, int64
        get shares the stored allocation instead of copying its bytes. */
     int64_t cell = array->cells[index];
     if (v4_array_is_int(array, index)) {
-        *out = freak_v4_word_from_int(cell);
-        return FREAK_V4_COMPILER_ARRAY_OK;
+        *out = freak_v4_word_try_from_int(cell);
+        return *out ? FREAK_V4_COMPILER_ARRAY_OK : FREAK_V4_COMPILER_ARRAY_RESOURCE;
     }
     size_t length;
     if (!v4_array_word_size(cell, &length)) return FREAK_V4_COMPILER_ARRAY_RESOURCE;

@@ -49,6 +49,8 @@ void freak_v4_word_say_err(int64_t value);
 void freak_v4_word_drop(int64_t value);
 
 int64_t freak_v4_word_from_int(int64_t value);
+/* The same owner, or 0 when memory runs out. */
+int64_t freak_v4_word_try_from_int(int64_t value);
 /* The text of freak_v4_word_from_int, written into the caller's buffer: 19
    digits and a sign always fit. Answers where it starts; no terminator. */
 #define FREAK_V4_INT_TEXT_BYTES 24

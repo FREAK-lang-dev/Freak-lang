@@ -310,6 +310,24 @@ int64_t freak_v4_word_from_int(int64_t value) {
     return freak_v4_word_copy_counted((const unsigned char*)text, length, length);
 }
 
+int64_t freak_v4_word_try_from_int(int64_t value) {
+    char buffer[FREAK_V4_INT_TEXT_BYTES];
+    size_t length;
+    const char* text = freak_v4_word_int_text(value, buffer, &length);
+    if (length == 1 && freak_v4_word_cache_trusted) {
+        freak_llvm_owned_word* digit = freak_llvm_word_record_ascii((unsigned char)*text);
+        if (digit) return freak_v4_word_value(digit);
+    }
+    bool untracked;
+    freak_llvm_owned_word* owned = freak_llvm_word_record_alloc(length, &untracked);
+    if (!owned) return 0;
+    memcpy(owned->pointer, text, length);
+    ((char*)owned->pointer)[length] = '\0';
+    owned->scalar_length = length;
+    owned->scalar_count = length;
+    return freak_v4_word_value(owned);
+}
+
 int64_t freak_v4_word_from_bool(int64_t value) {
     return freak_v4_word_from_bytes((int64_t)(uintptr_t)(value ? "true" : "false"), value ? 4 : 5);
 }
