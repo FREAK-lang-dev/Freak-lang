@@ -20156,6 +20156,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_std,
         check_v4_native_std_http,
         check_v4_native_std_meiya,
+        check_v4_native_ui,
     )
     with ThreadPoolExecutor(max_workers=pool_workers) as pool:
         futures = [pool.submit(suite) for suite in native_suites]
@@ -22552,6 +22553,12 @@ NATIVE_STD_REJECTED = (
      "native private runtime symbol conflict: @freak_v4_json_document_parse"),
     ("tier4_std_http_server_reserved", "extern task freak_v4_http_server_send_text(request: int, body: int) -> int\ntask main() -> int { give back 0 }\n",
      "native private runtime symbol conflict: @freak_v4_http_server_send_text"),
+    ("tier4_std_ui_pixels", "task main() -> int {\n    ui::draw_pixels(1, 0, 0, 1, 1, \"rgba\")\n    give back 0\n}\n",
+     "word intrinsic argument type mismatch|ui_draw_pixels wants ByteBuffer, got word"),
+    ("tier4_std_ui_unknown", "task main() -> int {\n    ui::show_window(1)\n    give back 0\n}\n",
+     "V3.5 system builtin is not native in V4 yet|ui::show_window has no V4 contract"),
+    ("tier4_std_ui_reserved", "extern task freak_v4_ui_poll_events(window: int) -> int\ntask main() -> int { give back 0 }\n",
+     "native private runtime symbol conflict: @freak_v4_ui_poll_events"),
     ("tier4_std_shell_arguments", "task main() -> int {\n    process::set_env(\"A\")\n    give back 0\n}\n",
      "word intrinsic argument count mismatch|process_set_env expects 2 arguments, got 1"),
     ("tier4_std_shell_command_type", "task main() -> int {\n    pilot status = process::exec(7)\n    give back 0\n}\n",
@@ -22637,8 +22644,6 @@ def check_v4_native_std() -> None:
 NATIVE_STD_MEIYA_REFUSED = {
     "runtime": ("modules", "std::runtime is V3.5 backend glue"),
 }
-# Modules another checklist row owns, so this gate does not build them.
-NATIVE_STD_MEIYA_SKIPPED = {"ui": "COCKPIT UI facade row"}
 
 
 def native_std_meiya_inventory(std_dir: Path) -> dict[str, str]:
@@ -22657,7 +22662,7 @@ def check_v4_native_std_meiya() -> None:
     """Every std/ module through Meiya with no diagnostic, or refused by name at a pinned stage."""
     std_dir = ROOT / "std"
     modules = native_std_meiya_inventory(std_dir)
-    unknown = (set(NATIVE_STD_MEIYA_REFUSED) | set(NATIVE_STD_MEIYA_SKIPPED)) - set(modules)
+    unknown = set(NATIVE_STD_MEIYA_REFUSED) - set(modules)
     if unknown:
         raise RuntimeError(f"V4 std Meiya exceptions name no std module: {sorted(unknown)}")
     home = RUNTIME_BUILD_ROOT / "std_meiya"
@@ -22669,8 +22674,6 @@ def check_v4_native_std_meiya() -> None:
         listed + "".join(f'{name} = "use {modules[name]}"\n' for name in unlisted), encoding="utf-8")
     clean = 0
     for name, file in modules.items():
-        if name in NATIVE_STD_MEIYA_SKIPPED:
-            continue
         source = home / f"probe_{name}.fk"
         source.write_text(f"use std::{name}::*\n\ntask main() {{\n    say \"ok\"\n}}\n", encoding="utf-8")
         output = home / f"probe_{name}.ll"
@@ -22694,13 +22697,24 @@ def check_v4_native_std_meiya() -> None:
         if not std_module_joined(text, file) and (refused is None or refused[0] != "modules"):
             raise RuntimeError(f"std::{name} probe did not join std/{file}:\n{text}")
     print(f"V4 std Meiya: modules={len(modules)} clean={clean} refused={len(NATIVE_STD_MEIYA_REFUSED)} "
-          f"skipped={len(NATIVE_STD_MEIYA_SKIPPED)} unlisted={len(unlisted)}")
+          f"unlisted={len(unlisted)}")
 
 
 def std_module_joined(text: str, file: str) -> bool:
     """Did the build's module rows join std/<file>?"""
     rows = re.findall(r"^v4-module id=\d+ origin=std start=\d+ end=\d+ path=(.*)$", text, re.MULTILINE)
     return any(Path(row.strip()).as_posix().endswith("/std/" + file) for row in rows)
+
+
+def check_v4_native_ui() -> None:
+    """std::ui and the COCKPIT package through V4, with V3.5's LLVM build as the oracle (tools/ui_gate.py)."""
+    here = str(V4_ROOT / "tools")
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import build_v4
+    import ui_gate
+    import v35_seed
+    ui_gate.check(build_v4, v35_seed)
 
 
 # std::http through V4 against tests/v3_std_library.py's loopback server.
