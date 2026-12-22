@@ -1401,6 +1401,15 @@ task v4_mir_place_field(mir_id: int, body_id: int, place_id: int) -> word {
 task v4_mir_shape_signature(mir_id: int, type_text: word) -> int {
     pilot ty_id = v4_mir_ty_id(mir_id)
     if type_text == "" or type_text == v4_ty_unknown { give back 0 - 1 }
+    pilot fact = v4_ty_facts_type_id(ty_id, type_text)
+    pilot known = v4_ty_facts_type_get(fact, v4_ty_facts_type_shape_signature)
+    if known != v4_ty_facts_unset { give back word_to_int(known) }
+    pilot answer = v4_mir_shape_signature_compute(ty_id, type_text)
+    v4_ty_facts_type_put(fact, v4_ty_facts_type_shape_signature, word_from_int(answer))
+    give back answer
+}
+
+task v4_mir_shape_signature_compute(ty_id: int, type_text: word) -> int {
     pilot canonical = v4_ty_canonical_type(ty_id, type_text)
     pilot sig_id = v4_ty_shape_signature_id_for_name(ty_id, canonical)
     if sig_id < 0 { give back 0 - 1 }
@@ -2511,6 +2520,7 @@ task v4_mir_symbol_is_global(mir_id: int, name: word) -> bool {
 task v4_mir_global_count(mir_id: int) -> int {
     if not v4_mir_file_exists(mir_id) { give back 0 }
     pilot ty_id = v4_mir_ty_id(mir_id)
+    if v4_ty_facts_are_sealed(ty_id) { give back array_len(v4_ty_facts_globals) }
     pilot count = 0
     pilot sig = 0
     repeat until sig >= v4_ty_signature_count(ty_id) {
@@ -2523,6 +2533,10 @@ task v4_mir_global_count(mir_id: int) -> int {
 task v4_mir_global_sig_at(mir_id: int, wanted: int) -> int {
     if not v4_mir_file_exists(mir_id) or wanted < 0 { give back 0 - 1 }
     pilot ty_id = v4_mir_ty_id(mir_id)
+    if v4_ty_facts_are_sealed(ty_id) {
+        if wanted >= array_len(v4_ty_facts_globals) { give back 0 - 1 }
+        give back word_to_int(array_get(v4_ty_facts_globals, wanted))
+    }
     pilot seen = 0
     pilot sig = 0
     repeat until sig >= v4_ty_signature_count(ty_id) {
@@ -2531,6 +2545,20 @@ task v4_mir_global_sig_at(mir_id: int, wanted: int) -> int {
             seen += 1
         }
         sig += 1
+    }
+    give back 0 - 1
+}
+
+-- The first mutable global with this name, or -1.
+task v4_mir_global_id_for_name(mir_id: int, name: word) -> int {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    -- The signature index answers unless a `fixed pilot` took the name first.
+    pilot known = v4_ty_facts_sig_int(ty_id, v4_ty_const_signature_id_for_name(ty_id, name), v4_ty_facts_sig_global)
+    if known != 0 { give back known - v4_ty_facts_int_bias }
+    pilot global_id = 0
+    repeat until global_id >= v4_mir_global_count(mir_id) {
+        if v4_mir_global_name(mir_id, global_id) == name { give back global_id }
+        global_id += 1
     }
     give back 0 - 1
 }
@@ -6277,8 +6305,19 @@ task v4_mir_rvalue_is_list_loop_item(mir: int, body: int, value: int) -> bool {
 -- is the empty collection of its sealed result type. `m[k]` is the
 -- checked Index place over the map, not a call.
 task v4_mir_hash_collection_kind(mir: int, type_text: word) -> word {
-    if mir < 0 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back "" }
-    pilot canonical = v4_ty_canonical_type(v4_mir_ty_id(mir), type_text)
+    if mir < 0 { give back "" }
+    pilot ty_id = v4_mir_ty_id(mir)
+    pilot fact = v4_ty_facts_type_id(ty_id, type_text)
+    pilot known = v4_ty_facts_type_get(fact, v4_ty_facts_type_hash_collection)
+    if known != v4_ty_facts_unset { give back known }
+    known = v4_mir_hash_collection_kind_compute(ty_id, type_text)
+    v4_ty_facts_type_put(fact, v4_ty_facts_type_hash_collection, known)
+    give back known
+}
+
+task v4_mir_hash_collection_kind_compute(ty_id: int, type_text: word) -> word {
+    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back "" }
+    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
     if not v4_ty_is_generic_instance_type(canonical) { give back "" }
     pilot base = v4_ty_generic_base_name(canonical)
     if base == "Map" and v4_ty_generic_arg_count(canonical) == 2 { give back "Map" }
@@ -9405,13 +9444,8 @@ task v4_mir_runtime_store_releases_global_leaves(mir_id: int, body_id: int, stmt
     if v4_mir_stmt_kind(mir_id, body_id, stmt_id) != v4_mir_stmt_assign { give back false }
     pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
     if place < 0 or v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_global { give back false }
-    pilot name = v4_mir_place_text(mir_id, body_id, place)
-    pilot global_id = 0
-    repeat until global_id >= v4_mir_global_count(mir_id) {
-        if v4_mir_global_name(mir_id, global_id) == name { give back v4_mir_runtime_global_releases_leaves(mir_id, global_id) }
-        global_id += 1
-    }
-    give back false
+    pilot global_id = v4_mir_global_id_for_name(mir_id, v4_mir_place_text(mir_id, body_id, place))
+    give back global_id >= 0 and v4_mir_runtime_global_releases_leaves(mir_id, global_id)
 }
 
 -- A Project or ProjectIndex whose operand is a call result in place.
