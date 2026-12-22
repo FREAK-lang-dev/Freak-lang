@@ -1,0 +1,12 @@
+-- bible: 1.10
+-- expect: reject mir
+-- error: check maybe missing nobody arm
+
+task f() -> maybe<int> {
+    give back some(1)
+}
+
+task main() -> int {
+    check f() { got v -> say v }
+    give back 0
+}

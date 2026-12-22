@@ -1,0 +1,7 @@
+-- bible: 1.14
+-- expect: reject ty
+-- error: Yuuko infinite variant
+
+variant Tree { Leaf, Branch { left: Tree } }
+
+task main() -> int { give back 0 }

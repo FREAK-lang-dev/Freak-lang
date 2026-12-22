@@ -1,0 +1,17 @@
+-- bible: 1.2
+-- expect: run
+-- stdout: 75% 4 10 {x} {a: 1}
+
+shape P { hp: int }
+
+task luck(n: int) -> int {
+    give back n + 1
+}
+
+task main() -> int {
+    pilot n = 3
+    pilot total = 4
+    pilot p = P { hp: 9 }
+    say "{n * 100 / total}% {luck(n)} {p.hp + 1} \{x\} {a: 1}"
+    give back 0
+}

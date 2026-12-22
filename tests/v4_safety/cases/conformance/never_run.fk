@@ -1,0 +1,19 @@
+-- `never` ends the path, so pick needs no give back after fail().
+-- bible: 1.3
+-- expect: panic
+-- panic: PANIC: no route
+
+task fail() -> never {
+    panic("no route")
+}
+
+task pick(x: int) -> int {
+    if x > 0 { give back x }
+    fail()
+}
+
+task main() -> int {
+    say pick(3)
+    say pick(0)
+    give back 0
+}

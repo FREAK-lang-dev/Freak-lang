@@ -1,0 +1,34 @@
+-- bible: 1.7
+-- expect: run
+-- stdout: medium
+-- stdout: seven
+-- stdout: 1
+-- stdout: 3
+-- stdout: r
+-- stdout: r
+-- stdout: 2
+-- stdout: 6
+
+task main() -> int {
+    pilot x = 7
+    if x > 10 { say "big" } else if x > 5 { say "medium" } else { say "small" }
+    when x {
+        1 -> say "one"
+        7 -> say "seven"
+        _ -> say "other"
+    }
+    pilot xs = [1, 2, 3, 4]
+    for each item in xs {
+        if item == 2 { continue }
+        if item == 4 { break }
+        say item
+    }
+    repeat 2 times { say "r" }
+    pilot i = 0
+    repeat until i == 2 { i += 1 }
+    say i
+    while i < 4 { i += 1 }
+    repeat while i < 6 { i += 1 }
+    say i
+    give back 0
+}

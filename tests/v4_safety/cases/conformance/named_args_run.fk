@@ -1,0 +1,25 @@
+-- bible: 1.2
+-- expect: run
+-- stdout: localhost:8080/30
+-- stdout: 33
+-- stdout: 43
+
+task connect(host: word, port: int, timeout: int) -> word {
+    give back "{host}:{port}/{timeout}"
+}
+
+shape P { x: int }
+
+impl P {
+    task at(self, dx: int, dy: int) -> int {
+        give back self.x + dx * 10 + dy
+    }
+}
+
+task main() -> int {
+    say connect(timeout: 30, host: "localhost", port: 8080)
+    pilot p = P { x: 1 }
+    say p.at(dy: 2, dx: 3)
+    say P::at(P { x: 1 }, dy: 2, dx: 4)
+    give back 0
+}

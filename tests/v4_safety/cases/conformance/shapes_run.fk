@@ -1,0 +1,26 @@
+-- bible: 1.5
+-- expect: run
+-- stdout: 3
+-- stdout: 52
+
+shape Point {
+    x: num
+    y: num
+}
+
+impl Point {
+    task distance_squared(self, other: Point) -> num {
+        pilot dx = self.x - other.x
+        pilot dy = self.y - other.y
+        give back dx * dx + dy * dy
+    }
+}
+
+task main() -> int {
+    pilot p = Point { x: 3.0, y: 4.0 }
+    pilot q = Point { x: 0.0, y: 0.0 }
+    say p.x
+    p.x = 6.0
+    say p.distance_squared(q)
+    give back 0
+}

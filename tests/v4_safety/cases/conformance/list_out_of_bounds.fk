@@ -1,0 +1,9 @@
+-- bible: 1.15 7.4
+-- expect: panic
+-- panic: index 7 out of bounds (len 3)
+
+task main() -> int {
+    pilot xs = [1, 2, 3]
+    say xs[7]
+    give back 0
+}

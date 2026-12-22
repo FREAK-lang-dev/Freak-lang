@@ -1,0 +1,22 @@
+-- bible: 1.6 1.11
+-- expect: run
+-- stdout: (1, 2)
+
+doctrine Displayable {
+    task display(self) -> word
+}
+
+shape Point { x: int, y: int }
+
+impl Displayable for Point {
+    task display(self) -> word { give back "({self.x}, {self.y})" }
+}
+
+task print_it<T: Displayable>(val: T) {
+    say val.display()
+}
+
+task main() -> int {
+    print_it(Point { x: 1, y: 2 })
+    give back 0
+}
