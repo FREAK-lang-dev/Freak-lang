@@ -3674,17 +3674,6 @@ task v4_codegen_llvm_native_lend_slot_error(mir_id: int, slot_ty: word, context:
     give back error
 }
 
--- True when some storage this body reaches belongs to its caller and may
--- hold a loan: a lend parameter's, lend self included.
-task v4_codegen_llvm_body_borrows_loan_holder(mir_id: int, body_id: int) -> bool {
-    pilot local_id = 0
-    repeat until local_id >= v4_mir_body_local_count(mir_id, body_id) {
-        if v4_codegen_llvm_local_is_borrowed_param(mir_id, body_id, local_id) and v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id)) { give back true }
-        local_id += 1
-    }
-    give back false
-}
-
 task v4_codegen_llvm_local_is_borrowed_param(mir_id: int, body_id: int, local_id: int) -> bool {
     give back v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value and not v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id)
 }
@@ -3692,14 +3681,13 @@ task v4_codegen_llvm_local_is_borrowed_param(mir_id: int, body_id: int, local_id
 -- A loan stored into an existing slot (`holder.0 = lend mut b`, `outer =
 -- inner`, a route reassigned) is a pointer store; Meiya ends each loan with
 -- its source's block and keeps the source frozen while the slot's owner
--- lives. A store into a lend parameter's storage would hand the caller a loan
--- it never sees, so it is named until a task has an effect summary. A store
--- through any loan (`h.r = lend t` with h a loan) is named too when the body
--- reaches such storage, since h may stand for it. A closure's stores into its
--- captures pass MIR's effect summary (v4_mir_closure_capture_loan_effect) or
--- never get here.
+-- lives. That holds when the slot is storage of a local of this body. A store
+-- into a lend parameter's storage would hand the caller a loan it never sees,
+-- and a store through any loan (`h.r = lend t` with h or a part of it a loan)
+-- reaches an owner Meiya follows only by h's own text: both are named until a
+-- task has an effect summary. A closure's stores into its captures pass MIR's
+-- effect summary (v4_mir_closure_capture_loan_effect) or never get here.
 task v4_codegen_llvm_native_loan_store_error(mir_id: int, body_id: int) -> word {
-    if not v4_codegen_llvm_body_borrows_loan_holder(mir_id, body_id) { give back "" }
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot place_count = v4_mir_body_place_count(mir_id, body_id)
     pilot stmt = 0
