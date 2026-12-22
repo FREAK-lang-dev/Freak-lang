@@ -1079,7 +1079,8 @@ task emit_expr(id: word) -> void {
         give back
     }
     if kind == EXPR_IDENT {
-        emit(emt_get_var_c_name(val))
+        if emt_is_callback_ident(val) { emit("((int64_t)(intptr_t)&" + c_ffi_callback_symbol(val) + ")") }
+        else { emit(emt_get_var_c_name(val)) }
         give back
     }
 
@@ -1230,6 +1231,14 @@ task emit_c_interp(expr_id: word, segments: word) -> void {
 }
 
 task emit_c_call(expr_id: word, val: word, left: word) -> void {
+    if emt_get_var_type(val).starts_with("f:") {
+        emit_c_fn_value_call(val, left)
+        give back
+    }
+    if ffi_builtin_is_identity(val) {
+        emit_expr(word_from_int(tc_arg_at(left, 0)))
+        give back
+    }
     if emt_is_extern(val) {
         pilot ffi_extra = ffi_extern_extra(val)
         if ffi_extra != "" {
@@ -1298,6 +1307,8 @@ task emt_raw_type_code(type_name: word) -> word {
     if tc_is_list(type_name) { give back "a:" + tc_list_element(type_name) }
     if is_shape_name(type_name) { give back "s:" + type_name }
     if type_name == "float" { give back "d" }
+    -- An extern task value keeps its C signature for calls through it.
+    if ffi_is_fn_type(type_name) { give back "f:" + type_name }
     give back "i"
 }
 
@@ -2661,6 +2672,7 @@ task c_ret_type(returns_w: word) -> word {
     if returns_w == "word" { give back "freak_word" }
     if returns_w == "bool" { give back "bool" }
     if returns_w == "num" { give back "double" }
+    if ffi_is_fn_type(returns_w) { give back "int64_t" }
     give back "void"
 }
 
@@ -2725,6 +2737,7 @@ task register_param_types(params_w: word) -> void {
             }
             else if ptype == "bool" { emt_set_var_type_named(pname, "b", "__freak_param_" + word_from_int(param_index)) }
             else if ptype == "num" { emt_set_var_type_named(pname, "d", "__freak_param_" + word_from_int(param_index)) }
+            else if ffi_is_fn_type(ptype) { emt_set_var_type_named(pname, "f:" + ptype, "__freak_param_" + word_from_int(param_index)) }
             else { emt_set_var_type_named(pname, "i", "__freak_param_" + word_from_int(param_index)) }
             param_index += 1
             pname = ""
@@ -2744,6 +2757,7 @@ task register_param_types(params_w: word) -> void {
         }
         else if ptype == "bool" { emt_set_var_type_named(pname, "b", "__freak_param_" + word_from_int(param_index)) }
         else if ptype == "num" { emt_set_var_type_named(pname, "d", "__freak_param_" + word_from_int(param_index)) }
+        else if ffi_is_fn_type(ptype) { emt_set_var_type_named(pname, "f:" + ptype, "__freak_param_" + word_from_int(param_index)) }
         else { emt_set_var_type_named(pname, "i", "__freak_param_" + word_from_int(param_index)) }
     }
 }
@@ -2904,26 +2918,105 @@ task emit_c_ffi_decl(name_w: word, extra: word) -> void {
     emit_line("extern " + ret + " __freak_ffi_" + safe + "(" + c_ffi_param_list(extra, false) + ") __asm__(__FREAK_FFI_SYMBOL(" + c_ffi_c_string(ffi_field(extra, 3)) + "));")
 }
 
+-- ---------- C function pointers and @extern_callback (bible 16.5) ----------
+
+task c_ffi_callback_symbol(name_w: word) -> word {
+    give back "__freak_callback_" + c_safe_ident(name_w)
+}
+
+-- A bare @extern_callback task name (a binding of that name wins).
+task emt_is_callback_ident(name_w: word) -> bool {
+    if emt_get_var_c_name(name_w) != name_w { give back false }
+    give back tc_callback_value_type(name_w) != ""
+}
+
+task c_ffi_fn_param_list(fn_type: word, named: bool) -> word {
+    pilot count = ffi_fn_param_count(fn_type)
+    if count == 0 { give back "void" }
+    pilot out = ""
+    pilot j = 0
+    repeat count times {
+        if j > 0 { out = out + ", " }
+        out = out + c_ffi_type(ffi_fn_param_abi(fn_type, j))
+        if named { out = out + " __freak_p" + word_from_int(j) }
+        j += 1
+    }
+    give back out
+}
+
+task c_ffi_callback_head(sid: int) -> word {
+    pilot fn_type = ffi_callback_fn_type(ffi_callback_extra(sid))
+    give back "static " + c_ffi_type(ffi_fn_ret_abi(fn_type)) + " " + c_ffi_callback_symbol(array_get(ast_stmt_names, sid)) + "(" + c_ffi_fn_param_list(fn_type, true) + ")"
+}
+
+-- The C entry of one @extern_callback task: converts each C argument to the
+-- FREAK type it travels as, calls the task and converts its result back.
+task emit_c_callback_entry(sid: int) -> void {
+    pilot fn_type = ffi_callback_fn_type(ffi_callback_extra(sid))
+    pilot ret_abi = ffi_fn_ret_abi(fn_type)
+    emit(c_ffi_callback_head(sid) + " \{ ")
+    if ret_abi == "ptr" { emit("return (void *)(intptr_t)") }
+    else if ret_abi != "void" { emit("return (" + c_ffi_type(ret_abi) + ")") }
+    emit(c_user_task_symbol(array_get(ast_stmt_names, sid)) + "(")
+    pilot j = 0
+    repeat ffi_fn_param_count(fn_type) times {
+        pilot abi = ffi_fn_param_abi(fn_type, j)
+        if j > 0 { emit(", ") }
+        emit(c_ffi_carrier_cast(abi) + "__freak_p" + word_from_int(j))
+        j += 1
+    }
+    emit_line("); \}")
+}
+
+-- The cast from a C value to the FREAK value it travels as.
+task c_ffi_carrier_cast(abi: word) -> word {
+    if abi == "ptr" { give back "(int64_t)(intptr_t)" }
+    if abi == "bool" { give back "(bool)" }
+    if ffi_abi_is_float(abi) { give back "(double)" }
+    give back "(int64_t)"
+}
+
+-- `f(args)` through a binding that holds an extern task value.
+task emit_c_fn_value_call(val: word, left: word) -> void {
+    pilot code = emt_get_var_type(val)
+    pilot fn_type = code.substring(2, code.length() - 2)
+    pilot ret_abi = ffi_fn_ret_abi(fn_type)
+    pilot ret = c_ffi_type(ret_abi)
+    pilot types = c_ffi_fn_param_list(fn_type, false)
+    emit("(\{ " + ret + " (*__freak_fn)(" + types + ") = (" + ret + " (*)(" + types + "))(intptr_t)(" + emt_get_var_c_name(val) + "); ")
+    pilot j = 0
+    pilot call = ""
+    repeat tc_arg_count(left) times {
+        emit_c_ffi_arg(j, ffi_fn_param_abi(fn_type, j), word_from_int(tc_arg_at(left, j)))
+        if j > 0 { call = call + ", " }
+        call = call + "__freak_ffi_arg_" + word_from_int(j)
+        j += 1
+    }
+    if ret_abi == "void" { emit("__freak_fn(" + call + "); ((void)0); \})") }
+    else { emit("(" + c_ffi_carrier_cast(ret_abi) + "__freak_fn(" + call + ")); \})") }
+}
+
+-- Declares argument temporary j at its C type.
+task emit_c_ffi_arg(j: int, abi: word, arg_id: word) -> void {
+    pilot argname = "__freak_ffi_arg_" + word_from_int(j)
+    if abi == "ptr" { emit("void *" + argname + " = (void *)(intptr_t)(") }
+    else { emit(c_ffi_type(abi) + " " + argname + " = (" + c_ffi_type(abi) + ")(") }
+    emit_expr(arg_id)
+    emit("); ")
+}
+
 task emit_c_ffi_call(val: word, extra: word, left: word) -> void {
     -- Arguments go into temporaries first so they evaluate in source order
     -- (C leaves the order of call arguments unspecified).
     emit("(\{ ")
     pilot j = 0
     repeat tc_arg_count(left) times {
-        pilot abi = ffi_param_abi(extra, j)
-        pilot argname = "__freak_ffi_arg_" + word_from_int(j)
-        if abi == "ptr" { emit("void *" + argname + " = (void *)(intptr_t)(") }
-        else { emit(c_ffi_type(abi) + " " + argname + " = (" + c_ffi_type(abi) + ")(") }
-        emit_expr(word_from_int(tc_arg_at(left, j)))
-        emit("); ")
+        emit_c_ffi_arg(j, ffi_param_abi(extra, j), word_from_int(tc_arg_at(left, j)))
         j += 1
     }
     pilot ret_abi = ffi_field(extra, 4)
-    if ret_abi == "void" { emit("(") }
-    else if ret_abi == "ptr" { emit("((int64_t)(intptr_t)") }
-    else if ret_abi == "bool" { emit("((bool)") }
-    else if ffi_abi_is_float(ret_abi) { emit("((double)") }
-    else { emit("((int64_t)") }
+    emit("(")
+    if ret_abi != "void" { emit(c_ffi_carrier_cast(ret_abi)) }
     emit("__freak_ffi_" + c_safe_ident(val) + "(")
     j = 0
     repeat tc_arg_count(left) times {
@@ -3064,6 +3157,7 @@ task emit_c_program() -> bool {
         pilot kind: word = array_get(ast_stmt_kinds, word_to_int(cur_id))
         if kind == STMT_TASK and sl_emit_task(word_to_int(cur_id)) { emit_fwd_decl(cur_id) }
         if kind == STMT_EXTERN { emit_extern_decl(cur_id) }
+        if ffi_callback_extra(word_to_int(cur_id)) != "" and sl_emit_task(word_to_int(cur_id)) { emit_c_callback_entry(word_to_int(cur_id)) }
         i += 1
     }
 
