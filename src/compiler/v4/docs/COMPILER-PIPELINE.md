@@ -677,10 +677,7 @@ The entry's project is the nearest enclosing directory with a `hangar.toml`
 (V3.5's `package_prepare_project_sources` walk, depth limit 256). Its
 `[modules]` name project modules (`use self::report::{show}` or
 `use report::{show}`; anything else falls back to the file beside the
-entry), and its `[dependencies]` name packages: a `path` dependency is read
-beside the requesting package, any other (Git, registry) from the project's
-`hangar_modules/<name>/`, where V3.5's `hangar install` lays packages out.
-A dashed name imports with underscores (`geo-kit` as `geo_kit`). Each package
+entry), and its `[dependencies]` name packages. A dashed name imports with underscores (`geo-kit` as `geo_kit`). Each package
 is one Hangar unit (`v4_package_*`, `v4_module_package`); its modules are
 module rows of origin `package` named `<alias>::<module>`, and a module of a
 package resolves `use m::...` against that package only. A dependent selects
@@ -693,10 +690,46 @@ importable by every module of its own unit and refused to dependents
 (`imported item is package-private`, bible 17.5). Named refusals: glob
 and inner-module imports of a package (`package imports need a
 selected list`), `package does not export this item`, `package export names
-an undeclared module`, `dependency package not found` (Git and registry
-sources in Hangar's private store, and lock verification, are not read by V4
-yet). Evidence: `check_v4_native_packages` (`examples/packages_native/`:
-a path dependency, an installed package, a project module, exact output).
+an undeclared module`, `dependency package not found`. V3.5 has no
+glob import either.
+
+Resolution, fetching and verification are Hangar's, not V4's. The build tool
+prepares the project's package graph and hands the compiler two named
+arguments: `graph=FILE`, a lock schema 2 snapshot (`hangar.lock`'s format),
+and `project=DIR`, the project's directory spelled like the entry's path.
+Manifest facts, dependency edges and package roots then all come from the
+snapshot (`v4_module_graph_load_lock`): a local package from its place
+relative to the project, a Git or registry package from
+`.freak/store/<tree sha256>/`, which Hangar fills. The compiler hashes
+nothing; it never reads the store without a snapshot. With no `graph=` it
+reads path dependencies from their manifests and refuses the others by name
+(`dependency needs Hangar's package graph`).
+
+- `freak build|run|check|test --v4` (`cli_v4_prepare_graph` in
+  `src/cli/v4_forward.fk`) runs V3.5's own `package_prepare_project_sources`
+  before the compiler, so it fetches, renews `hangar.lock` and refuses in the
+  same cases and words as `freak build`, including `--locked`, `--offline`,
+  `--frozen` and `--manifest-path`. The launcher takes the result as
+  `--graph=` and `--project=`.
+- `build_v4.py` (`tools/package_graph.py`) neither fetches nor writes package
+  state. It accepts what `hangar install` or `hangar update` left, as
+  `--locked --offline` would: a stale, legacy or unprepared lock and a
+  missing or altered store package are `V4 package error: ...` before the
+  compiler starts. A project with only path dependencies needs no lock there.
+- `freak v4 ...` and `freak doc` pass no graph.
+
+A project builds only a source its manifest declares: `project.entry`, a
+`[modules]` or `[tests]` row, or, with no `[tests]` table, a
+`tests/<name>_test.fk` (`source is not declared by its project`; the CLI says
+it in V3.5's words). `freak_doc` reads any file.
+
+Evidence: `check_v4_native_packages` (`examples/packages_native/`: a path
+dependency, a store package, a project module, exact output; 12 package
+trees, 10 import refusals, 6 lock and store refusals) and
+`tests/v4_package_route.py`, run by `tests/v4_cli_route.py`: one project with
+Git, in-repository, registry and path packages prints the same lines through
+V3.5, `freak build --v4` and `build_v4.py`, and V3.5 and V4 refuse the same
+14 faults with the same words.
 
 **Per-module incremental objects** (`build_v4.py --incremental`, tier 4
 "Per-module incremental invalidation"). The compiler still lowers the
