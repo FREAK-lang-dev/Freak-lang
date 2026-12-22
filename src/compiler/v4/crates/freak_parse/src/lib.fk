@@ -2449,11 +2449,11 @@ task v4_parse_parse_strict_root_pilot(tree_id: int, stream_id: int, token_id: in
     give back end_token
 }
 
--- A token of a std module in the joined input (file 0) of a module build:
--- std modules parse their root scope as bootstrap mode does.
-task v4_parse_token_in_std_module(file_id: int, stream_id: int, token_id: int) -> bool {
+-- A token of a std or alternative-3 module in the joined input (file 0) of
+-- a module build: those parse their root scope as bootstrap mode does.
+task v4_parse_token_in_v3_module(file_id: int, stream_id: int, token_id: int) -> bool {
     if file_id != 0 { give back false }
-    give back v4_module_offset_is_std(v4_span_start(v4_lex_token_span(stream_id, token_id)))
+    give back v4_module_offset_is_v3_source(v4_span_start(v4_lex_token_span(stream_id, token_id)))
 }
 
 -- Script mode admits root statements in the entry file only: in a joined
@@ -2464,10 +2464,10 @@ task v4_parse_token_in_entry_module(file_id: int, stream_id: int, token_id: int)
 }
 
 -- Root pilots and root statements parse here in bootstrap mode, in std
--- modules, and in the entry module of a script-mode build.
+-- and alternative-3 modules, and in the entry of a script-mode build.
 task v4_parse_root_code_allowed(file_id: int, stream_id: int, token_id: int, mode: word) -> bool {
     if mode == v4_parse_mode_bootstrap { give back true }
-    if v4_parse_token_in_std_module(file_id, stream_id, token_id) { give back true }
+    if v4_parse_token_in_v3_module(file_id, stream_id, token_id) { give back true }
     give back mode == v4_parse_mode_script and v4_parse_token_in_entry_module(file_id, stream_id, token_id)
 }
 
