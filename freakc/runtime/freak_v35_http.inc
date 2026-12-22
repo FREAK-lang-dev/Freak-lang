@@ -992,7 +992,7 @@ static int freak_http_on_body(llhttp_t *parser,const char *bytes,size_t length) 
     if(!request->body) request->body=freak_byte_buffer_new();
     freak_byte_buffer_record *body=freak_byte_buffer_require(request->body,"HTTP decoded body");
     /* Read in place (see the READ state): the bytes are already there. */
-    if(body->status==FREAK_BYTE_BUFFER_OK && (const uint8_t *)bytes==body->data+body->length && length<=body->capacity-body->length) { body->length+=length; return 0; }
+    if(body->status==FREAK_BYTE_BUFFER_OK && body->data && (const uint8_t *)bytes==body->data+body->length && length<=body->capacity-body->length) { body->length+=length; return 0; }
     freak_byte_buffer_append_bytes(body,(const uint8_t *)bytes,length); return 0;
 }
 static int freak_http_on_chunk(llhttp_t *parser) {
