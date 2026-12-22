@@ -34,8 +34,8 @@ pilot view_tick_count = 0
 -- In-process phases may draw from the compiler's progress ticks.
 pilot view_ticks_on = false
 pilot view_tick_mark = 0
--- Scene for the current phase; "" draws the status row alone.
-pilot view_scene = ""
+-- Scene for the current phase; 0 (CLI_FX_NONE) draws the status row alone.
+pilot view_scene = 0
 pilot view_step_label = ""
 pilot view_step_lap = -1
 pilot view_activity_label = ""
@@ -258,19 +258,19 @@ task cli_view_progress() -> int {
 }
 
 -- Scene for a phase of the running command.
-task cli_view_pick_scene(label: word) -> word {
-    if sw_command.starts_with("hangar") { give back "hangar" }
-    if sw_command == "test" { give back "range" }
-    if label.starts_with("Emit") { give back "rain" }
+task cli_view_pick_scene(label: word) -> int {
+    if sw_command.starts_with("hangar") { give back CLI_FX_BAY }
+    if sw_command == "test" { give back CLI_FX_RANGE }
+    if label.starts_with("Emit") { give back CLI_FX_RAIN }
     -- Diagnostics print during these, so they get the status row alone.
-    if label == "Lexing" or label == "Parsing" or label == "Type checking" or label == "Borrow checking" { give back "" }
-    if label == "Sources & packages" or label == "Run cache lookup" or label == "Freshness check" { give back "plasma" }
-    give back "afterburner"
+    if label == "Lexing" or label == "Parsing" or label == "Type checking" or label == "Borrow checking" { give back CLI_FX_NONE }
+    if label == "Sources & packages" or label == "Run cache lookup" or label == "Freshness check" { give back CLI_FX_PLASMA }
+    give back CLI_FX_BURNER
 }
 
 -- "⠹  Native binary · clang compile + link     1,234 ms  ▰▰▰▰▰▱ 5/6"
 task cli_view_status_row(frame: int, elapsed_ms: int, detail: word) -> word {
-    pilot moving = cli_fx_motion == CLI_FX_FULL
+    pilot moving = cli_fx_motion >= CLI_FX_FULL
     pilot rail = ""
     if view_steps_total > 0 { rail = "  " + cli_view_rail(view_steps_done, view_steps_total) }
     -- Fixed columns: indent 3, spinner 1, gap 2, gap 1, timer 10.
@@ -310,9 +310,9 @@ task cli_view_frame(detail: word) -> void {
     pilot tail = ""
     if cli_fx_stage_ready() {
         pilot clock = since_start + 4000
-        if view_scene != "" {
-            body = cli_fx_canvas(view_scene, clock, cli_view_progress())
-            tail = "      " + C_DIM + C_ITALIC + cli_fx_chatter(since_start / 2400) + SYM_ELLIPSIS + C_RESET + "\x1b[K\n"
+        if view_scene != CLI_FX_NONE {
+            body = cli_fx_directed(view_scene, elapsed_ms, clock, cli_view_progress())
+            tail = "      " + C_DIM + C_ITALIC + cli_fx_typed(since_start) + C_RESET + "\x1b[K\n"
             rows = CLI_FX_ROWS + 2
         }
     }
@@ -369,7 +369,12 @@ task cli_view_header(command: word, subject: word, detail: word) -> void {
     pilot title = "F R E A K"
     if CLI_ASCII_ART { bolt = ">" arrow = "  " title = "FREAK" }
     pilot left = "  " + C_G1 + bolt + C_RESET + " " + C_BOLD + cli_fx_gradient(title, 0) + "  " + C_BOLD + C_G5 + command + C_RESET
-    if subject != "" { left = left + C_DIM + arrow + C_RESET + C_BWHITE + subject + C_RESET }
+    if subject != "" {
+        -- Keep the version tag in its column: long paths lose their start.
+        pilot room = 54 - cli_view_width(left) - cli_view_width(arrow)
+        if room < 12 { room = 12 }
+        left = left + C_DIM + arrow + C_RESET + C_BWHITE + cli_view_tail(subject, room) + C_RESET
+    }
     pilot tag = C_DIM + "v" + CLI_VERSION + " " + CLI_CODENAME + C_RESET
     view_header_done = true
     cli_view_live_clear()
@@ -471,7 +476,9 @@ task cli_view_run_command_expecting(command: int, label: word, timeout_ms: int, 
     pilot status = process::command_poll(command)
     repeat until status != 1 {
         pilot running_ms = (time::monotonic_ns() - started) / 1000000
-        cli_view_frame(detail)
+        -- Hangar prints between children, so its stage is erased after each
+        -- one: only show it for a child that is worth watching.
+        if not view_command_rows or running_ms >= VIEW_QUIET_MS { cli_view_frame(detail) }
         if running_ms < 20 { time::sleep(1) }
         else if running_ms < 150 { time::sleep(5) }
         else { time::sleep(10) }
@@ -491,6 +498,25 @@ task cli_view_run_command_expecting(command: int, label: word, timeout_ms: int, 
     } else if status != 2 or process::command_exit_code(command) != expected_exit {
         cli_view_live_clear()
     }
+    give back status
+}
+
+-- Child processes of the package layer (curl, tar, git). `row` lists the
+-- child as a finished row in the live Hangar view. The package files are also
+-- compiled on their own by tests/v3_v35_package_sources.py, which supplies a
+-- plain stand-in for this one task.
+task cli_tool_command_run(command: int, label: word, row: bool, timeout_ms: int, stdout_limit: int, stderr_limit: int) -> int {
+    if not view_live { give back process::command_run(command, timeout_ms, stdout_limit, stderr_limit) }
+    pilot rows = view_command_rows
+    pilot lap_label = view_activity_label
+    view_activity_label = label
+    -- Commands without rows are too many and too short to list one by one.
+    view_command_rows = rows and row
+    pilot status = cli_view_run_command(command, label, timeout_ms, stdout_limit, stderr_limit)
+    view_command_rows = rows
+    view_activity_label = lap_label
+    -- Package code prints freely after a child: never leave a stage behind.
+    cli_view_live_clear()
     give back status
 }
 
@@ -609,6 +635,7 @@ task cli_view_success_card(title: word, primary: word, extra: word) -> void {
     pilot clock = C_BYELLOW + "RANK " + cli_fx_rank(total_ms) + C_RESET + "  " + C_BOLD + cli_view_ms(total_ms) + C_RESET
     view_card_failed = false
     cli_view_live_clear()
+    cli_fx_finale(true, title)
     say ""
     say cli_view_card_top()
     say cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)
@@ -630,9 +657,11 @@ task cli_view_success_card(title: word, primary: word, extra: word) -> void {
 task cli_view_failure_card(title: word, reason: word) -> void {
     pilot total_ms = sw_ns_to_ms(sw_total_ns)
     pilot head = C_BRED + SYM_CROSS + " " + title + C_RESET
+    if cli_fx_stage_ready() { head = head + " " + C_BLINK + C_BRED + SYM_SKULL + C_RESET }
     pilot clock = C_DIM + "after " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
     view_card_failed = true
     cli_view_live_abandon()
+    cli_fx_finale(false, title)
     say ""
     say cli_view_card_top()
     say cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)

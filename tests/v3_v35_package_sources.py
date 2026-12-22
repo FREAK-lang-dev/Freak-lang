@@ -236,7 +236,11 @@ def package_probe_source(repo: Path) -> str:
     toml = (repo/'src/cli/toml.fk').read_text()
     for name in ('toml_load', 'toml_write_file'):
         toml = toml.replace(task_source(toml, name), '')
-    return ((repo/'std/version.fk').read_text() + '\n' + toml + '\n' +
+    # The CLI's live view wraps the package layer's child processes; here they
+    # run without a terminal, exactly as its plain path does.
+    tool_run = ('task cli_tool_command_run(command: int, label: word, row: bool, timeout_ms: int, stdout_limit: int, stderr_limit: int) -> int {\n'
+                '    give back process::command_run(command, timeout_ms, stdout_limit, stderr_limit)\n}\n')
+    return ((repo/'std/version.fk').read_text() + '\n' + tool_run + toml + '\n' +
               task_source(hangar, 'hangar_valid_package_name') + '\n' +
               task_source(hangar, 'hangar_checked_fs') + '\n' +
               '\n'.join(task_source(build, name) for name in ('cli_is_windows','cli_host_path_join','cli_output_path_absolute')) + '\n' +
