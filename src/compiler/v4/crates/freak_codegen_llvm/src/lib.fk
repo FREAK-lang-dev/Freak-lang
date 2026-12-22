@@ -11856,7 +11856,8 @@ task v4_codegen_llvm_runtime_symbol_error(codegen_id: int, symbol: word, params:
 }
 
 -- No V4 program can write into a word's bytes: words are immutable, no raw
--- pointer to them exists and they never cross the C ABI. So a compiled
+-- pointer to them exists, and C only ever borrows them read-only (a lend word
+-- parameter is const char* plus a length, bible 16.1). So a compiled
 -- program trusts the scalar count recorded when a word was made, and shares
 -- storage between copies. Only C callers of the runtime (its own probes) run
 -- without this, and have every word checked again on each read.
