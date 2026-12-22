@@ -38,8 +38,12 @@ runs, per body:
    escapes, stored call results that carry loans, lends erased into `dyn`,
    lends in dynamic storage, loan-capturing closures in aggregates, repeated
    `lend mut` in one aggregate, mutable exclusivity, exclusive loans, reads
-   under a mutable loan, explicit moves of loans, partial moves, and uses of
-   moved word bindings.
+   under a mutable loan, explicit moves of loans, loans that outlive the block
+   of their source, partial moves, and uses of moved word bindings.
+
+   Checks compare paths as text. In a body where two locals share a name, each
+   place, use and capture is spelled with its own local id, so an inner binding
+   never stands in for the outer one; diagnostics still print the source name.
 5. **Counts.** Loans, moves and drops per body go into the result, and
    provenance telemetry is stored for the snapshot.
 
