@@ -49,6 +49,9 @@ extern int sendfile(int,int,off_t,off_t *,struct sf_hdtr *,int);
 #define FREAK_HTTP_MAX_WORKERS 256
 #define FREAK_HTTP_EVENTS 256
 #define FREAK_HTTP_SWEEP_MS 10
+/* Up-front reservation for a Content-Length body: covers ordinary API and
+   form bodies in one allocation while capping what a silent client pins. */
+#define FREAK_HTTP_BODY_PRERESERVE (64u*1024u)
 #define FREAK_HTTP_INLINE_HEADERS 8
 #define FREAK_HTTP_DISPATCH_CREDIT 32
 #define FREAK_HTTP_INLINE_ARENA 384
@@ -978,10 +981,13 @@ static int freak_http_on_headers(llhttp_t *parser) {
     if(lengths>1 || transfers>1 || (lengths && transfers)) { freak_http_error(request,400,"ambiguous request framing"); return -1; }
     if(expects>1) { freak_http_error(request,417,"duplicate expectation"); return -1; }
     if((parser->flags&F_CONTENT_LENGTH) && parser->content_length>request->limits.body) { freak_http_error(request,413,"request body exceeds limit"); return -1; }
-    /* A declared body is buffered in one allocation, not grown by doubling. */
+    /* A small declared body is buffered in one allocation, not grown by
+       doubling. Larger ones grow as bytes arrive: a client that declares a
+       big body and sends nothing must not pin limits.body per connection. */
     if((parser->flags&F_CONTENT_LENGTH) && parser->content_length>0) {
-        if(!request->body) request->body=freak_byte_buffer_with_capacity((int64_t)parser->content_length);
-        else { freak_byte_buffer_record *body=freak_byte_buffer_require(request->body,"HTTP decoded body"); if(body->capacity<body->length+parser->content_length) freak_byte_buffer_reserve_exact(body,body->length+(size_t)parser->content_length,true); }
+        size_t reserve=parser->content_length<FREAK_HTTP_BODY_PRERESERVE?(size_t)parser->content_length:FREAK_HTTP_BODY_PRERESERVE;
+        if(!request->body) request->body=freak_byte_buffer_with_capacity((int64_t)reserve);
+        else { freak_byte_buffer_record *body=freak_byte_buffer_require(request->body,"HTTP decoded body"); if(body->capacity<body->length+reserve) freak_byte_buffer_reserve_exact(body,body->length+reserve,true); }
     }
     request->headers_done=true; request->chunk_line=(parser->flags&F_CHUNKED)!=0; request->persistent=llhttp_should_keep_alive(parser)!=0; return 0;
 }
@@ -1090,6 +1096,9 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
     }
     request->idle_deadline=tick+request->limits.idle_ms; freak_http_due(conn->server,request->idle_deadline);
     size_t i=0,n=1;
+    /* Set once a scan finds no blank line in the rest of bytes: later lines
+       of this call skip the scan, so a long header block costs one pass. */
+    bool no_blank=false;
     for(;i<length && !request->status && !request->message_done;i+=n) {
         if(tick>=(request->headers_done?request->body_deadline:request->header_deadline)) { freak_http_error(request,408,"absolute HTTP request deadline exceeded"); break; }
         size_t raw_limit=request->limits.body*16+request->limits.line+request->limits.headers+request->limits.chunk_metadata+request->limits.trailers;
@@ -1114,13 +1123,14 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
                span when they fit the header budget; otherwise one line. */
             const unsigned char *lf=memchr(bytes+i,'\n',length-i);
             n=lf?(size_t)(lf-(bytes+i))+1:length-i;
-            if(lf && n>2 && bytes[i]!='\n') {
+            if(lf && n>2 && bytes[i]!='\n' && !no_blank) {
                 const unsigned char *scan=lf,*end=bytes+length;
                 while(scan) {
                     if(scan+1<end && scan[1]=='\n') { scan+=2; break; }
                     if(scan+2<end && scan[1]=='\r' && scan[2]=='\n') { scan+=3; break; }
                     scan=memchr(scan+1,'\n',(size_t)(end-(scan+1)));
                 }
+                if(!scan) no_blank=true;
                 if(scan) { size_t block=(size_t)(scan-(bytes+i)); if(request->header_wire+block<=request->limits.headers) n=block; }
             }
             if(request->header_wire+n>request->limits.headers) n=1;
@@ -1384,7 +1394,7 @@ static void freak_http_peer_text(const struct sockaddr_storage *peer,char *text,
 }
 static void freak_http_accept(freak_http_server *server) {
     for(int accepted=0;accepted<64;accepted++) {
-        if(server->conn_count+server->detached_queued>=server->max_connections) { freak_http_listener_arm(server,false); return; }
+        if(server->conn_count+server->detached_queued>=server->max_connections) { freak_http_listener_arm(server,false); freak_http_due(server,freak_command_now_ms()+FREAK_HTTP_SWEEP_MS); return; }
         struct sockaddr_storage peer; socklen_t peer_size=sizeof(peer); memset(&peer,0,sizeof(peer));
 #if defined(__linux__)
         freak_native_socket socket_value=accept4(server->listener,(struct sockaddr *)&peer,&peer_size,SOCK_NONBLOCK|SOCK_CLOEXEC);
@@ -1400,7 +1410,7 @@ static void freak_http_accept(freak_http_server *server) {
             if(WSAGetLastError()==WSAECONNRESET) continue;
 #endif
             /* Out of descriptors or memory: back off instead of spinning. */
-            freak_http_listener_arm(server,false); server->accept_pause_until=freak_command_now_ms()+50; return;
+            freak_http_listener_arm(server,false); server->accept_pause_until=freak_command_now_ms()+50; freak_http_due(server,server->accept_pause_until); return;
         }
         freak_http_socket_live++;
         freak_tcp_socket_configure_no_sigpipe(socket_value);
