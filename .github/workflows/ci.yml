@@ -501,6 +501,13 @@ jobs:
           (cd "$RUNNER_TEMP/ib-run" && FREAK_IRBUILDER_TRACE=1 "$FREAK" run hello.fk --llvm-text) | tee "$RUNNER_TEMP/ib-run-2.log"
           grep -q "irbuilder: text (--llvm-text)" "$RUNNER_TEMP/ib-run-2.log"
 
+      - name: Packaged runtime objects and their source fallbacks
+        shell: bash
+        run: |
+          EXT=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
+          python -u tests/v3_prebuilt_runtime.py --v3 ./build/freakc_v3_stage2$EXT --llvm .llvm-irbuilder
+
       - name: V3 automatic demand-driven stdlib stripping
         shell: bash
         run: |
