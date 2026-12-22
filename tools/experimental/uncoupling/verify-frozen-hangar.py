@@ -103,7 +103,7 @@ def main():
     invoke(work, ["/usr/bin/python3", "-I", "-c", verify_namespace])
 
     def freeze(project):
-        invoke(project, [freak, "hangar", "install", "--offline"], qualified=False)
+        invoke(project, [freak.with_name("hangar"), "install", "--offline"], qualified=False)
         lock = project / "hangar.lock"
         snapshot = ".freak/graphs/" + sha(lock) + ".lock"
         assert sha(project / snapshot) == sha(lock)
