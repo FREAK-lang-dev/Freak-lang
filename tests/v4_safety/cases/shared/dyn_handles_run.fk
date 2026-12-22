@@ -1,0 +1,63 @@
+-- Shared<T> erases to Shared<dyn D> with its counts: the box is freed once,
+-- by whichever handle type goes last.
+-- bible: 1.6, 4.4
+-- expect: run
+-- stdout: 3
+-- stdout: 1
+-- stdout: 9
+-- stdout: 12
+-- stdout: gone
+
+use std::mem::{Shared, Weak}
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, n: int) -> void
+}
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, n: int) -> void { self.speed = 0 }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "t" + word_from_int(hp) } }
+
+task total(lend all: List<Shared<dyn Unit>>) -> int {
+    pilot mut sum = 0
+    for each u in all {
+        pilot v = u.borrow()
+        sum += v.power()
+    }
+    give back sum
+}
+
+task main() -> int {
+    pilot t = Shared::new(tank(3))
+    pilot e: Shared<dyn Unit> = t.clone()
+    if true {
+        pilot v = e.borrow()
+        say v.power()
+    }
+    check result e.borrow_mut() {
+        ok(g) -> g.hit(2)
+        err(_) -> say "busy"
+    }
+    if true {
+        pilot v = t.borrow()
+        say v.hp
+    }
+    pilot mut all: List<Shared<dyn Unit>> = [e, Shared::new(Scout { speed: 8 })]
+    say total(lend all)
+    all.push(Shared::new(tank(3)))
+    say total(lend all)
+    pilot w: Weak<dyn Unit> = all[2].downgrade()
+    all = []
+    check w.upgrade() {
+        got u -> say "alive"
+        nobody -> say "gone"
+    }
+    give back 0
+}

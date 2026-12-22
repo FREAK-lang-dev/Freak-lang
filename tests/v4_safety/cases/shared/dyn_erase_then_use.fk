@@ -1,0 +1,28 @@
+-- Erasing a handle moves it; clone it to keep both.
+-- bible: 1.6, 4.4
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved
+
+use std::mem::{Shared, Weak}
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, n: int) -> void
+}
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, n: int) -> void { self.speed = 0 }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "t" + word_from_int(hp) } }
+
+task main() -> int {
+    pilot t = Shared::new(tank(3))
+    pilot e: Shared<dyn Unit> = t
+    pilot v = t.borrow()
+    give back v.hp
+}

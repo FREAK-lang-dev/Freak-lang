@@ -1,0 +1,129 @@
+-- Shared<dyn D> and Weak<dyn D> (bible 1.6, 4.4): one box, one set of
+-- counts, and a vtable beside the pointer. Handles of different types share
+-- a list, a scene graph and a borrow state with their concrete siblings.
+use std::mem::{Shared, Weak}
+
+doctrine Widget {
+    task area(lend self) -> int
+    task grow(lend mut self, n: int) -> void
+    task label(lend self) -> word
+}
+
+shape Button { size: int, text: word }
+shape Icon { side: tiny }
+shape Panel { name: word, kids: List<Shared<dyn Widget>> }
+
+impl Widget for Button {
+    task area(lend self) -> int { give back self.size }
+    task grow(lend mut self, n: int) -> void { self.size += n }
+    task label(lend self) -> word { give back "button " + self.text.clone() }
+}
+
+impl Widget for Icon {
+    task area(lend self) -> int { give back self.side.to_int() * self.side.to_int() }
+    task grow(lend mut self, n: int) -> void { self.side = (self.side.to_int() + n).to_tiny() }
+    task label(lend self) -> word { give back "icon" }
+}
+
+impl Widget for Panel {
+    task area(lend self) -> int {
+        pilot mut total = 0
+        for each kid in self.kids {
+            pilot v = kid.borrow()
+            total += v.area()
+        }
+        give back total
+    }
+    task grow(lend mut self, n: int) -> void { for each kid in self.kids { stretch(lend kid, n) } }
+    task label(lend self) -> word { give back "panel " + self.name.clone() }
+}
+
+task button(size: int, text: word) -> Button { give back Button { size: size, text: text } }
+
+-- A lent handle: borrow_mut answers the runtime borrow state.
+task stretch(lend w: Shared<dyn Widget>, n: int) -> void {
+    check result w.borrow_mut() {
+        ok(g) -> g.grow(n)
+        err(_) -> say "busy"
+    }
+}
+
+-- A view or a guard lends its erased payload like any `dyn D` place.
+task measure(lend w: dyn Widget) -> int { give back w.area() }
+task widen(lend mut w: dyn Widget) -> void { w.grow(100) }
+
+task make(kind: int) -> Shared<dyn Widget> {
+    if kind == 0 { give back Shared::new(Icon { side: 3.to_tiny() }) }
+    give back Shared::new(button(kind, "made"))
+}
+
+task consume(w: Shared<dyn Widget>) -> int {
+    pilot v = w.borrow()
+    give back v.area()
+}
+
+task report(lend w: Weak<dyn Widget>) -> void {
+    check w.upgrade() {
+        got live -> {
+            pilot v = live.borrow()
+            say v.label()
+        }
+        nobody -> say "gone"
+    }
+}
+
+shape Focus { on: Shared<dyn Widget>, last: Weak<dyn Widget> }
+
+task main() -> int {
+    -- One box under two handle types: a write through one shows in the other.
+    pilot ok = Shared::new(button(10, "ok"))
+    pilot erased: Shared<dyn Widget> = ok.clone()
+    stretch(lend erased, 5)
+    if true {
+        pilot v = ok.borrow()
+        say "{v.text} {v.size}"
+    }
+
+    -- A mixed list, pushed and built from literals.
+    pilot mut row: List<Shared<dyn Widget>> = [Shared::new(Icon { side: 2.to_tiny() }), erased.clone()]
+    row.push(make(7))
+    row.push(ok.clone())
+    pilot mut total = 0
+    for each w in row {
+        pilot v = w.borrow()
+        say v.label()
+        total += v.area()
+    }
+    say total
+
+    -- A scene graph: the shared button grows once per path to it.
+    pilot inner: Shared<dyn Widget> = Shared::new(Panel { name: "inner", kids: row })
+    pilot root = Shared<dyn Widget>::new(Panel { name: "root", kids: [inner.clone(), erased.clone()] })
+    say consume(root.clone())
+    stretch(lend root, 1)
+    if true {
+        pilot v = root.borrow()
+        say "{v.label()} {v.area()}"
+        say measure(v)
+        -- A live view makes a second writer an error value, not a race.
+        stretch(lend root, 1)
+    }
+    check result root.borrow_mut() {
+        ok(g) -> {
+            widen(lend mut g)
+            say measure(lend g)
+        }
+        err(_) -> say "busy"
+    }
+
+    -- Weak handles erase too, and answer nobody once the last owner is gone.
+    pilot mut focus = Focus { on: make(4), last: ok.downgrade() }
+    report(lend focus.last)
+    focus.last = focus.on.downgrade()
+    report(lend focus.last)
+    focus.on = make(0)
+    report(lend focus.last)
+    say consume(focus.on)
+    make(9)
+    give back 0
+}

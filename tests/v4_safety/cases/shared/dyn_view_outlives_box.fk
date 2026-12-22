@@ -1,0 +1,32 @@
+-- A loan taken through an erased view ends with the handle's block.
+-- bible: 1.6, 4.4
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+use std::mem::{Shared, Weak}
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, n: int) -> void
+}
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, n: int) -> void { self.speed = 0 }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "t" + word_from_int(hp) } }
+
+task main() -> int {
+    pilot w = tank(1)
+    pilot mut u: lend dyn Unit = lend w
+    if true {
+        pilot e: Shared<dyn Unit> = Shared::new(tank(4))
+        pilot v = e.borrow()
+        u = lend v
+    }
+    give back u.power()
+}
