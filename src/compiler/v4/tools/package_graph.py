@@ -3,7 +3,7 @@
 `freak build --v4` prepares the graph with V3.5's own code
 (src/cli/package_sources.fk) and hands the compiler its snapshot. This
 developer route never fetches, installs or writes package state: it accepts
-only what `hangar install` left in the project, as V3.5's `freak build
+only what `hangar install` or `hangar update` left in the project, as V3.5's `freak build
 --locked --offline` would, and passes hangar.lock itself as the snapshot.
 
 For the project that encloses the source:
@@ -102,7 +102,7 @@ def verify_lock(project: Path, content: bytes) -> bool:
     if all(node["kind"] == "local" for node in nodes):
         return False
     if not (project / ".freak" / "graphs" / (sha256(content) + ".lock")).is_file():
-        raise PackageGraphError("hangar.lock was not prepared in this checkout; run hangar install")
+        raise PackageGraphError("hangar.lock was not prepared in this checkout; run hangar install or hangar update")
     for index, node in enumerate(nodes):
         if node["kind"] == "local":
             # Lock origins are absolute; a moved project keeps its shape.
@@ -118,7 +118,7 @@ def verify_lock(project: Path, content: bytes) -> bool:
             continue
         store = project / ".freak" / "store" / node["tree_sha256"]
         if not store.is_dir():
-            raise PackageGraphError(f"offline cache miss for {node['name']} {node['version']}; run hangar install")
+            raise PackageGraphError(f"offline cache miss for {node['name']} {node['version']}; run hangar install or hangar update")
         inputs = []
         for record in files:
             if record["node"] == index:

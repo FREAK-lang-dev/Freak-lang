@@ -1584,7 +1584,7 @@ task v4_module_graph_dependency(unit: int, dep_alias: word, key: word, span: wor
     if v4_module_graph_lock_active() { give back v4_module_graph_unit_for_node(dep_alias, v4_module_graph_lock_target(unit, dep_alias)) }
     pilot path = v4_module_graph_fact(unit, "dependencies." + key + ".path")
     if path == "" {
-        v4_module_graph_add_diag(span, "dependency needs Hangar's package graph", key + " is a Git or registry dependency, which V4 reads from Hangar's store once hangar.lock is verified; run hangar install, then build the project with freak build --v4")
+        v4_module_graph_add_diag(span, "dependency needs Hangar's package graph", key + " is a Git or registry dependency, which V4 reads from Hangar's store once hangar.lock is verified; run hangar install or hangar update, then build the project with freak build --v4")
         give back 0 - 1
     }
     pilot root = v4_package_root(unit) + "/" + path
