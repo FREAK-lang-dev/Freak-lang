@@ -33,6 +33,10 @@ def run(freak, repo, *args, env=None, timeout=600):
     merged.pop("FREAK_PLAIN", None)
     merged.pop("COLUMNS", None)
     merged.pop("FREAK_MOTION", None)
+    # Windows without a modern terminal (CI has none) gets ASCII art, which has
+    # no scenes. Ask for the same drawings everywhere.
+    merged.pop("FREAK_ASCII", None)
+    merged["FREAK_UNICODE"] = "1"
     if env:
         merged.update(env)
     return subprocess.run([freak, *args], cwd=repo, env=merged, capture_output=True, timeout=timeout)
@@ -138,6 +142,8 @@ def main() -> int:
         for still in (live_build("--no-animation"), live_build("--motion=off", FREAK_MOTION="full")):
             assert not CURSOR_MOVE.search(still) and HALF_BLOCK not in still and BLINK not in still, still
         assert HALF_BLOCK in live_build("--motion=full", FREAK_MOTION="off")
+        plain_letters = live_build(FREAK_ASCII="1", FREAK_UNICODE="")
+        assert HALF_BLOCK not in plain_letters and b"  OK  Lexing" in STYLE.sub(b"", plain_letters), plain_letters
         piped = run(freak, repo, "version", "--motion=full")
         assert piped.returncode == 0 and not CURSOR_MOVE.search(piped.stdout), piped.stdout
         bogus = run(freak, repo, "build", str(hello), "--motion=ludicrous")
