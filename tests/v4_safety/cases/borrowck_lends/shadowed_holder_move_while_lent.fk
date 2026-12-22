@@ -1,0 +1,21 @@
+-- An inner r on every path does not end the outer r's loan of a.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: a is borrowed in block 0
+
+shape Note { text: word, n: int }
+task main() -> int {
+    pilot mut a = Note { text: "keep", n: 3 }
+    pilot r = lend a
+    if a.n == 3 {
+        pilot r = 1
+        say r
+    } else {
+        pilot r = 2
+        say r
+    }
+    pilot taken = a
+    say r.text
+    say taken.text
+    give back 0
+}

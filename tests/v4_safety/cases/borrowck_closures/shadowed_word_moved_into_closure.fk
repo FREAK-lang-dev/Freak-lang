@@ -1,0 +1,16 @@
+-- The closure takes the inner w; using that w afterwards is a use after move.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: w was moved
+
+task main() -> int {
+    pilot w = "outer"
+    if true {
+        pilot w = "in" + "ner"
+        pilot f = move |_| => w
+        say w
+        say f()
+    }
+    say w
+    give back 0
+}
