@@ -1400,7 +1400,8 @@ task v4_resolve_item_use_row(importer: int, name: word, namespace: bool) -> int 
         pilot candidate: word = array_get(v4_resolve_item_use_name, idx)
         if candidate == name and word_to_int(array_get(v4_resolve_item_use_importer, idx)) == importer {
             pilot item: word = array_get(v4_resolve_item_use_item, idx)
-            if (item == "") == namespace { give back idx }
+            pilot names_module: bool = item == ""
+            if names_module == namespace { give back idx }
         }
         idx += 1
     }

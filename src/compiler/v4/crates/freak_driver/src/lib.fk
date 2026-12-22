@@ -1518,7 +1518,7 @@ task v4_module_graph_under_installs(path: word) -> bool {
 -- and `use dep as d` name the package, so every export is `d::item`.
 task v4_module_graph_import_package(unit: int, dep_alias: word, import_path: word, span: word) -> void {
     pilot brace = v4_resolve_import_brace(import_path)
-    pilot namespace = import_path == dep_alias
+    pilot namespace: bool = import_path == dep_alias
     if not namespace and (brace < 0 or v4_slice(import_path, 0, brace) != dep_alias + "::") {
         v4_module_graph_add_diag(span, "package imports need a selected list", "write use " + dep_alias + "::" + "{" + "name" + "}" + " for items its hangar.toml exports, or use " + dep_alias + " to name them " + dep_alias + "::item; glob and inner-module imports of packages are not supported by V4 yet")
         give back
