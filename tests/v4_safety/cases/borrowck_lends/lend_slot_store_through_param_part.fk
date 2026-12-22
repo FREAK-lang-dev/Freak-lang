@@ -1,0 +1,19 @@
+-- A loan inside a by-value parameter reaches the caller's storage: the store
+-- would leave p.r naming a local of a task that has returned.
+-- bible: 4.1
+-- expect: reject codegen
+-- error: native writes that store a loan into storage the task borrows are not yet supported: o . h . r
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+shape Outer { h: lend mut Peek }
+task aim(o: Outer) -> void {
+    pilot t = Ship { hp: 5 }
+    o.h.r = lend t
+}
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    aim(Outer { h: lend mut p })
+    give back p.r.hp
+}

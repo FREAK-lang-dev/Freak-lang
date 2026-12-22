@@ -1,0 +1,23 @@
+-- A pattern binding of a route's lend mut payload stands for the owner too.
+-- bible: 4.1
+-- expect: reject codegen
+-- error: native writes that store a loan into storage the task borrows are not yet supported: h . r
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+route Sight {
+    Got { h: lend mut Peek }
+    Nope
+}
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    pilot mut t = Ship { hp: 5 }
+    pilot w = Sight::Got { h: lend mut p }
+    when w {
+        Sight::Got { h } -> { h.r = lend t }
+        Sight::Nope -> { say 1 }
+    }
+    t.hp = 9
+    give back p.r.hp
+}
