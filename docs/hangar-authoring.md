@@ -51,7 +51,7 @@ description = "A tiny greeting library for FREAK."
 Create and scaffold the project:
 
 ```bash
-freak hangar init greeter
+hangar init greeter
 cd greeter
 ```
 
@@ -68,14 +68,14 @@ task greet(name: word) -> word {
 Set the manifest fields and check the version command:
 
 ```bash
-freak hangar version        # shows: greeter v0.1.0
-freak hangar version minor  # bumps to 0.2.0 (major | minor | patch | <explicit>)
+hangar version        # shows: greeter v0.1.0
+hangar version minor  # bumps to 0.2.0 (major | minor | patch | <explicit>)
 ```
 
 Depend on it from an application using the Git form:
 
 ```bash
-freak hangar add greeter https://github.com/example/greeter.git 0.1.0
+hangar add greeter https://github.com/example/greeter.git 0.1.0
 ```
 
 which records in the application's `hangar.toml`:
@@ -88,8 +88,8 @@ greeter = { git = "https://github.com/example/greeter.git", version = "0.1.0" }
 then installs and pins:
 
 ```bash
-freak hangar install   # clones into hangar_modules/, writes hangar.lock
-freak hangar audit     # verifies installed trees against hangar.lock
+hangar install   # clones into hangar_modules/, writes hangar.lock
+hangar audit     # verifies installed trees against hangar.lock
 ```
 
 `hangar.lock` pins each package (`[[package]]` with `name`, `version`,
@@ -125,8 +125,8 @@ newest release. Prefer `^` ranges in libraries and exact pins in applications.
    another file if yours lives elsewhere; a declared changelog also ships in
    the archive. With a hangar older than 0.16, list it under `[assets]`
    (`changelog = "CHANGELOG.md"`) so the registry finds it in the archive.
-3. `freak hangar publish --dry-run` is clean.
-4. `freak hangar publish` uploads; `hangar.lock` consumers re-resolve on
+3. `hangar publish --dry-run` is clean.
+4. `hangar publish` uploads; `hangar.lock` consumers re-resolve on
    their next `hangar update`. The registry runs its archive checks first
    and refuses an archive that breaks them (links, paths that climb out of
    the package, oversized or malformed archives), listing every problem.
@@ -136,6 +136,6 @@ newest release. Prefer `^` ranges in libraries and exact pins in applications.
    and `--no-ai-review` declines it (a person reviews it instead).
 5. Tag the release in Git so `git`-form consumers can pin it.
 
-Login once with `freak hangar login` before publishing. Transitive
+Login once with `hangar login` before publishing. Transitive
 dependencies are resolved from each dependency's own `hangar.toml` at install
 time — keep yours accurate.
