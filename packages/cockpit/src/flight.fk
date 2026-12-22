@@ -49,7 +49,7 @@ task cockpit_flight_open(width: int, height: int) -> void {
 }
 
 task cockpit_flight_close() -> void {
-    if cockpit_flight_events != 0 { array_release(cockpit_flight_events) cockpit_flight_events = 0 }
+    if cockpit_flight_events != 0 { array_release(cockpit_flight_events); cockpit_flight_events = 0 }
     cockpit_flight_event_count = 0
     cockpit_toasts_release()
     cockpit_blackbox_release()
@@ -168,7 +168,7 @@ task cockpit_flight_type(text: word) -> void {
     pilot bytes = ByteBuffer::new()
     bytes.write_word(text)
     bytes.seek(0)
-    repeat text.length() times { cockpit_flight_char(bytes.read_byte()) }
+    repeat text.byte_length() times { cockpit_flight_char(bytes.read_byte()) }
     bytes.release()
 }
 
