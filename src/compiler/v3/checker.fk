@@ -3800,6 +3800,7 @@ task tc_validate_script_dependencies(stmt_id: int, initialized_globals: int) -> 
 }
 
 task tc_validate_stmt(stmt_id: int) -> void {
+    compiler_progress_tick()
     if stmt_id < 0 { give back }
     pilot kind: word = array_get(ast_stmt_kinds, stmt_id)
     pilot line = word_to_int(array_get(ast_stmt_lines, stmt_id))

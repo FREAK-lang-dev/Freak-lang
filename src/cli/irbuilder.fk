@@ -303,6 +303,7 @@ task cli_ib_emit() -> bool {
     cli_ib_last = "text (IRBuilder: " + reason + ")"
     -- Trace here too, so the differential gate sees a bridge error as one.
     cli_ib_trace()
+    cli_view_live_clear()
     say "  " + C_BYELLOW + SYM_RING + C_RESET + C_DIM + " IRBuilder stumbled, building from textual IR instead: " + reason + C_RESET
     give back true
 }
@@ -315,7 +316,7 @@ task cli_ib_step_label() -> word {
 }
 
 task cli_ib_trace() -> void {
-    if process::env("FREAK_IRBUILDER_TRACE") != "" { say "  irbuilder: " + cli_ib_last }
+    if process::env("FREAK_IRBUILDER_TRACE") != "" { cli_view_live_clear() say "  irbuilder: " + cli_ib_last }
 }
 
 -- The input clang should link for this build: the builder object when one

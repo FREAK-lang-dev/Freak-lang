@@ -19,7 +19,7 @@ task cli_audit_dispatch(subcmd: word, args_cnt: int) -> int {
 
     pilot ai = 2
     repeat until ai >= args_cnt {
-        pilot extra: word = process::arg(ai)
+        pilot extra: word = cli_arg(ai)
         cmd = cmd + " " + extra
         ai += 1
     }

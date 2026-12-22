@@ -3395,6 +3395,7 @@ task llvm_emit_return_dead_block(prefix: word) -> void {
 
 task llvm_emit_stmt(eid: word) -> void {
     if eid.length() == 0 { give back }
+    compiler_progress_tick()
     pilot i = word_to_int(eid)
     pilot kind: word = array_get(ast_stmt_kinds, i)
     pilot name_w: word = array_get(ast_stmt_names, i)

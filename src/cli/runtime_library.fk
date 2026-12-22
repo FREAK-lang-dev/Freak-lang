@@ -21,8 +21,8 @@ task cli_runtime_library_abort() -> int {
 }
 
 task cli_runtime_library() -> int {
-    pilot count = process::args_count()
-    pilot verb = process::arg(2)
+    pilot count = cli_args_count()
+    pilot verb = cli_arg(2)
     if count == 2 or verb == "help" or verb == "--help" or verb == "-h" {
         say "Usage: freak runtime compile -o OUTPUT.o|OUTPUT.a [options] INPUT.fk ..."
         say "Checked standalone Linux x86-64 objects and static libraries (ABI-1)."

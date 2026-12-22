@@ -971,6 +971,7 @@ task cli_run_clang_target(clang_cmd: word) -> word {
     pilot problem = cli_tool_capture_problem
     if target == "" {
         if problem == "" { problem = "tool probe returned an empty target" }
+        cli_view_live_clear()
         say "  " + C_DIM + "Selected compiler target probe failed: " + problem + C_RESET
     }
     if process::env("FREAK_RUN_TOOL_DIAGNOSTICS") == "1" {
@@ -987,6 +988,7 @@ task cli_run_clang_target(clang_cmd: word) -> word {
         receipt = receipt + ",\"state\":" + word_from_int(state) + ",\"exit_code\":" + word_from_int(exit_code) + ",\"signal\":" + word_from_int(signal_number) + ",\"elapsed_ms\":" + word_from_int(elapsed) + ",\"accepted\":" + accepted + ",\"target\":\"" + cli_test_json_escape(target) + "\""
         receipt = receipt + ",\"error\":\"" + cli_test_json_escape(error) + "\",\"problem\":\"" + cli_test_json_escape(problem) + "\",\"stdout_buffer_status\":" + word_from_int(output_status) + ",\"stderr_buffer_status\":" + word_from_int(error_status) + ",\"stdout_text_status\":" + word_from_int(text_status)
         receipt = receipt + ",\"stdout_hex\":\"" + cli_test_bytes_hex(output) + "\",\"stderr_hex\":\"" + cli_test_bytes_hex(errors) + "\",\"pid_scope\":\"CLI caller; child PID unavailable through public command API\",\"stdout_text_status_scope\":\"-1 means strict text conversion was not attempted\"}"
+        cli_view_live_clear()
         say receipt
     }
     process::command_release(command)
@@ -1026,9 +1028,9 @@ task cli_run_program(run_path: word, program_arg_start: int) -> int {
     -- shell text: empty words and metacharacters must reach the child intact.
     pilot command = process::command_new(run_path)
     pilot arg_index = program_arg_start
-    pilot arg_count = process::args_count()
+    pilot arg_count = cli_args_count()
     repeat until arg_index >= arg_count {
-        process::command_arg(command, process::arg(arg_index))
+        process::command_arg(command, cli_arg(arg_index))
         arg_index += 1
     }
     -- User programs inherit the terminal and have no CLI-imposed deadline.
@@ -1049,6 +1051,7 @@ task cli_run_program(run_path: word, program_arg_start: int) -> int {
 -- The launch check refused. Say which side moved and, when the output did,
 -- how to keep concurrent builds apart.
 task cli_run_report_launch_conflict(src_file: word, binary: word, target: word, inputs_changed: bool) -> void {
+    cli_view_live_clear()
     say ""
     if inputs_changed {
         say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " Build inputs changed before launch: " + C_BWHITE + src_file + C_RESET + " or its packages, std, or toolchain."
@@ -1133,6 +1136,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
 
         pilot confirmed = cli_run_fingerprint(src_file, target, profile, opt, lto, runtime_policy, runtime_stats, cross)
         if confirmed == "" or confirmed != fingerprint {
+            cli_view_live_clear()
             say ""
             say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " Build inputs changed while compiling " + C_BWHITE + src_file + C_RESET + "."
             say "  " + C_DIM + "The source, its packages, std, or the toolchain changed during the build." + C_RESET
@@ -1141,6 +1145,7 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
         }
         pilot confirmed_record = cli_run_cache_record(confirmed, binary)
         if confirmed_record == "" {
+            cli_view_live_clear()
             say ""
             say "  " + C_BRED + SYM_CROSS + " RUN ABORTED" + C_RESET + " The built executable could not be hashed."
             give back 1
@@ -1167,8 +1172,8 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
 
     if view_live {
         say ""
-        say "  " + C_G5 + SYM_ARROW + C_RESET + " " + C_BOLD + C_G5 + "RUNNING" + C_RESET + "  " + C_BWHITE + binary + C_RESET + C_DIM + "  (output below is the program's own)" + C_RESET
-        say "  " + C_DIM + cli_box_line(70) + C_RESET
+        say "  " + C_BOLD + cli_fx_gradient(SYM_ARROW + SYM_ARROW + SYM_ARROW + " RUNNING", 0) + "  " + C_BWHITE + binary + C_RESET + C_DIM + "  (output below is the program's own)" + C_RESET
+        say "  " + cli_fx_gradient(cli_box_line(74), 0)
     } else {
         say cli_box_top(45)
         say cli_box_mid(" " + C_G5 + SYM_ARROW + " RUNNING" + C_RESET + "  " + C_BWHITE + binary + C_RESET, 45)
@@ -1190,8 +1195,8 @@ task cli_run(src_file: word, target: word, profile: word, opt: word, lto: word, 
     say ""
     if view_live {
         pilot total_ms = sw_elapsed_ms()
-        say "  " + C_DIM + cli_box_line(70) + C_RESET
-        pilot verdict = C_BGREEN + SYM_CHECK + " DONE" + C_RESET
+        say "  " + cli_fx_gradient(cli_box_line(74), 0)
+        pilot verdict = C_BGREEN + SYM_CHECK + " " + C_RESET + C_BOLD + cli_fx_gradient("DONE", 0)
         if run_code != 0 { verdict = C_BYELLOW + SYM_BOLT + " EXIT " + word_from_int(run_code) + C_RESET }
         say "  " + verdict + C_DIM + "   program " + C_RESET + cli_view_ms(run_elapsed) + C_DIM + "  \xc2\xb7  build + checks " + C_RESET + cli_view_ms(build_ms) + C_DIM + "  \xc2\xb7  total " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
     } else if run_code != 0 {

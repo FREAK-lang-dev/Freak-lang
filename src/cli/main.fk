@@ -71,7 +71,7 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
 
     pilot fi = start_idx
     repeat until fi >= args_cnt {
-        pilot flag: word = process::arg(fi)
+        pilot flag: word = cli_arg(fi)
         if subcommand_mode == "run" and flag == "--" { break }
         pilot timings_mode = sw_flag_mode(flag)
         if timings_mode == "error" {
@@ -112,7 +112,7 @@ task cli_parse_flags(start_idx: int, args_cnt: int, subcommand_mode: word) -> wo
             } else {
                 fi += 1
                 if fi >= args_cnt { give back cli_flag_error("--output requires a file path") }
-                requested = process::arg(fi)
+                requested = cli_arg(fi)
                 if requested.starts_with("--") { give back cli_flag_error("--output requires a file path") }
             }
             if requested == "" { give back cli_flag_error("--output requires a file path") }
@@ -318,6 +318,10 @@ task cli_extract_flag(flags: word, idx: int) -> word {
 
 -- ── Flex Command (easter egg) ────────────────────────
 task cli_flex() -> void {
+    if cli_fx_stage_ready() {
+        say ""
+        cli_fx_show_reel()
+    }
     cli_show_banner()
 
     say cli_box_top(50)
@@ -398,7 +402,7 @@ task cli_init(project_name: word) -> void {
 
 -- ── Standalone Hangar Dispatch ────────────────────────
 -- When invoked as "hangar" (BusyBox pattern), args shift by 1:
---   hangar init   → process::arg(0)="hangar", arg(1)="init"
+--   hangar init   → cli_arg(0)="hangar", arg(1)="init"
 -- vs freak hangar init → arg(0)="freak", arg(1)="hangar", arg(2)="init"
 task cli_check_report(passed: bool, message: word) -> void {
     pilot total_ms = sw_stop(passed)
@@ -424,7 +428,7 @@ task cli_check_report(passed: bool, message: word) -> void {
 task cli_test_json_requested(args_cnt: int) -> bool {
     pilot index = 2
     repeat until index >= args_cnt {
-        if process::arg(index) == "--json" { give back true }
+        if cli_arg(index) == "--json" { give back true }
         index += 1
     }
     give back false
@@ -438,7 +442,7 @@ task cli_hangar_timed(args_cnt: int, offset: int) -> int {
     if count >= 1 {
         pilot last_index = count - 1 - offset
         if last_index >= 2 - offset {
-            pilot trailing = sw_flag_mode(process::arg(last_index))
+            pilot trailing = sw_flag_mode(cli_arg(last_index))
             if trailing == "error" { say "hangar: --timings must be --timings, --timings=json or --timings=off" give back 1 }
             if trailing != "" {
                 sw_mode = trailing
@@ -447,14 +451,17 @@ task cli_hangar_timed(args_cnt: int, offset: int) -> int {
         }
     }
     pilot action = ""
-    if count >= 3 { action = process::arg(2 - offset) }
+    if count >= 3 { action = cli_arg(2 - offset) }
     pilot timed = action == "install" or action == "add" or action == "remove" or action == "update" or action == "outdated" or action == "audit" or action == "publish"
     if not timed {
         give back hangar_dispatch(count)
     }
     cli_view_begin("hangar " + action, "", 0)
     view_command_rows = true
-    if view_live { cli_view_header("hangar", action, "") }
+    if view_live {
+        cli_view_header("hangar", action, "")
+        view_step_label = "hangar " + action
+    }
     pilot status = hangar_dispatch(count)
     -- Plain Hangar output is a tested contract: add the closing time row only
     -- in the live view or when timings were asked for.
@@ -463,10 +470,10 @@ task cli_hangar_timed(args_cnt: int, offset: int) -> int {
 }
 
 task hangar_standalone_main() -> void {
-    pilot args_cnt = process::args_count()
+    pilot args_cnt = cli_args_count()
 
     if args_cnt >= 2 {
-        pilot standalone_flag: word = process::arg(1)
+        pilot standalone_flag: word = cli_arg(1)
         if standalone_flag == "--version" or standalone_flag == "-V" {
             cli_show_version()
             give back
@@ -478,7 +485,7 @@ task hangar_standalone_main() -> void {
         }
     }
 
-    -- Set the global offset so hangar_arg(N) reads process::arg(N-1)
+    -- Set the global offset so hangar_arg(N) reads cli_arg(N-1)
     hangar_arg_offset = 1
 
     -- Adjust args_cnt to match what hangar_dispatch expects
@@ -494,19 +501,24 @@ task freakc_cli_main() -> void {
     cli_configure_output()
     cli_view_configure()
 
-    pilot args_cnt = process::args_count()
+    if cli_fx_flag_error != "" {
+        say "  " + C_BRED + SYM_CROSS + " ERROR" + C_RESET + " " + cli_fx_flag_error
+        process::exit(1)
+    }
+
+    pilot args_cnt = cli_args_count()
 
     -- Private stages authenticate their nonce and held-directory metadata.
-    if args_cnt >= 2 and process::arg(1) == "__bootstrap-stage" {
+    if args_cnt >= 2 and cli_arg(1) == "__bootstrap-stage" {
         if args_cnt != 4 { say "Invalid private bootstrap stage invocation" process::exit(1) }
-        pilot stage_ok = cli_bootstrap_stage(process::arg(2), process::arg(3))
+        pilot stage_ok = cli_bootstrap_stage(cli_arg(2), cli_arg(3))
         cli_bootstrap_release()
         if not stage_ok { say "Bootstrap stage error: " + cli_bootstrap_error process::exit(1) }
         give back
     }
 
     -- BusyBox pattern: check if invoked as "hangar"
-    pilot argv0: word = process::arg(0)
+    pilot argv0: word = cli_arg(0)
     if argv0.ends_with("hangar") or argv0.ends_with("hangar.exe") {
         hangar_standalone_main()
         give back
@@ -517,7 +529,7 @@ task freakc_cli_main() -> void {
         give back
     }
 
-    pilot subcmd: word = process::arg(1)
+    pilot subcmd: word = cli_arg(1)
 
     -- Handle global flags before subcommands
     if subcmd == "--version" or subcmd == "-V" {
@@ -549,7 +561,7 @@ task freakc_cli_main() -> void {
         pilot selected_v4 = subcmd == "bootstrap-v4"
         pilot index = 2
         repeat until index >= args_cnt {
-            pilot flag = process::arg(index)
+            pilot flag = cli_arg(index)
             pilot bootstrap_timings = sw_flag_mode(flag)
             if bootstrap_timings == "error" { say "Bootstrap --timings must be --timings, --timings=json or --timings=off" process::exit(1) }
             else if bootstrap_timings != "" { sw_mode = bootstrap_timings }
@@ -571,12 +583,12 @@ task freakc_cli_main() -> void {
                 if flag == "--source" {
                     if source_seen { say "Duplicate bootstrap --source" process::exit(1) }
                     source_seen = true
-                    source_root = process::arg(index)
+                    source_root = cli_arg(index)
                     if source_root == "" or source_root.starts_with("--") { say "Bootstrap --source requires a path" process::exit(1) }
                 } else {
                     if output_seen { say "Duplicate bootstrap --output" process::exit(1) }
                     output_seen = true
-                    output = process::arg(index)
+                    output = cli_arg(index)
                     if output == "" or output.starts_with("--") { say "Bootstrap --output requires a path" process::exit(1) }
                 }
             } else if flag != "--target=host" {
@@ -616,7 +628,7 @@ task freakc_cli_main() -> void {
 
     -- About / pioneers (optional, non-intrusive)
     if subcmd == "about" {
-        if args_cnt >= 3 and process::arg(2) == "--pioneers" {
+        if args_cnt >= 3 and cli_arg(2) == "--pioneers" {
             cli_pioneers()
         } else {
             cli_about()
@@ -626,29 +638,29 @@ task freakc_cli_main() -> void {
 
     if subcmd == "init" {
         if args_cnt < 3 { say "Usage: freak init <project-name> [--template=cli|lib|http]" process::exit(1) }
-        if process::arg(2) == "-h" or process::arg(2) == "--help" { say "Usage: freak init <project-name> [--template=cli|lib|http]" process::exit(0) }
-        if process::arg(2).starts_with("-") { say "freak init: expected a project name before " + process::arg(2) + " (see: freak init --help)" process::exit(1) }
+        if cli_arg(2) == "-h" or cli_arg(2) == "--help" { say "Usage: freak init <project-name> [--template=cli|lib|http]" process::exit(0) }
+        if cli_arg(2).starts_with("-") { say "freak init: expected a project name before " + cli_arg(2) + " (see: freak init --help)" process::exit(1) }
         pilot template_name = "cli" pilot index = 3
         repeat until index >= args_cnt {
-            pilot flag = process::arg(index)
+            pilot flag = cli_arg(index)
             if flag.starts_with("--template=") { template_name = cli_flag_value(flag, 11) }
             else if flag == "--template" {
                 index += 1
                 if index >= args_cnt { say "--template requires cli, lib, or http" process::exit(1) }
-                template_name = process::arg(index)
+                template_name = cli_arg(index)
             } else { say "Unknown init option " + flag process::exit(1) }
             index += 1
         }
-        if not cli_create_template(template_name, process::arg(2)) { say "Init error: " + cli_template_error process::exit(1) }
-        say "Created project " + process::arg(2)
+        if not cli_create_template(template_name, cli_arg(2)) { say "Init error: " + cli_template_error process::exit(1) }
+        say "Created project " + cli_arg(2)
         give back
     }
 
     -- Subcommands that require a file argument
     if subcmd == "build" or subcmd == "run" or subcmd == "check" or subcmd == "transpile" {
         pilot src_file = "" pilot flag_start = 2
-        if args_cnt > 2 and not process::arg(2).starts_with("-") and process::arg(2) != "+03" {
-            src_file = process::arg(2) flag_start = 3
+        if args_cnt > 2 and not cli_arg(2).starts_with("-") and cli_arg(2) != "+03" {
+            src_file = cli_arg(2) flag_start = 3
         }
         -- --v4 sends this one source through the bundled V4 compiler; the
         -- V3.5 pipeline below stays the default (cli_v4_route, v4_forward.fk).
@@ -699,7 +711,7 @@ task freakc_cli_main() -> void {
             pilot program_arg_start = args_cnt
             pilot separator_index = flag_start
             repeat until separator_index >= args_cnt {
-                if process::arg(separator_index) == "--" {
+                if cli_arg(separator_index) == "--" {
                     program_arg_start = separator_index + 1
                     break
                 }
@@ -729,11 +741,11 @@ task freakc_cli_main() -> void {
             error_count = 0
             parse_error_count = 0
             init_arrays()
-            pilot lex_lap = cli_view_step_begin("Lexing", false)
+            pilot lex_lap = cli_view_step_begin("Lexing", true)
             tokenize(source)
             if not cli_project_bind_tokens() { cli_view_live_abandon() sl_reset() cli_project_binding_release() cli_check_report(false, "syntax errors found") cli_diagnostic_cast_emit_compiler_failure() sw_exit(1) }
             cli_view_step_end(lex_lap, "Lexing")
-            pilot parse_lap = cli_view_step_begin("Parsing", false)
+            pilot parse_lap = cli_view_step_begin("Parsing", true)
             parse_program()
             if error_count == 0 { cli_project_bind_ast() }
             if error_count > 0 {
@@ -745,7 +757,7 @@ task freakc_cli_main() -> void {
                 sw_exit(1)
             }
             cli_view_step_end(parse_lap, "Parsing")
-            pilot check_lap = cli_view_step_begin("Type checking", false)
+            pilot check_lap = cli_view_step_begin("Type checking", true)
             check_program()
             if error_count > 0 {
                 cli_view_step_fail(check_lap, "Type checking")
@@ -816,7 +828,7 @@ task freakc_cli_main() -> void {
         pilot doctor_target = ""
         pilot doctor_arg_i = 2
         repeat until doctor_arg_i >= args_cnt {
-            pilot doctor_arg: word = process::arg(doctor_arg_i)
+            pilot doctor_arg: word = cli_arg(doctor_arg_i)
             if doctor_arg == "--fix" { fix_mode = true }
             else if doctor_arg == "--json" { json_mode = true }
             else if doctor_arg.starts_with("--target=") {
