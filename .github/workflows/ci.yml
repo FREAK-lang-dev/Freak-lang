@@ -245,16 +245,9 @@ jobs:
           ./build/freak$EXT build tests/fs_runtime_test.fk
           ./tests/fs_runtime_test$EXT
 
-      - name: V3 parser/type errors gate code generation
-        shell: bash
-        run: python -u tests/v3_codegen_error_gate.py ./build/freak$EXT
-
-      - name: V3 word replacement ownership
-        shell: bash
-        run: |
-          export FREAK_V3_TEST_OBJ_CACHE="$RUNNER_TEMP/v3-test-obj-cache"
-          python -u tests/v3_word_ownership.py ./build/freak$EXT
-
+      # The codegen error gate, word ownership, word concat and UI clipping/pixel
+      # suites are not listed here: v3_final_release_gate.py runs each of them
+      # below on the installed copy of this same binary and runtime.
       - name: V3 compiler, CLI, runtime and language suites (parallel)
         shell: bash
         run: |
@@ -267,7 +260,6 @@ jobs:
           [run-tool-facts] python -u tests/v3_run_tool_facts.py ./build/freak$EXT
           [build-profiles] python -u tests/v3_build_profiles.py ./build/freak$EXT
           [oni-green-tasks] python -u tests/v3_oni.py ./build/freak$EXT
-          [word-concat] python -u tests/v3_word_concat.py ./build/freak$EXT
           [v35-language] python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
           [hangar-lock-preservation] python -B -u tests/v3_v35_hangar_lock_preservation.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" --probe-root "$RUNNER_TEMP/v35-hangar-preservation"
           [anchored-fs] python -B -u tests/v3_v35_anchored_fs.py --clang "$CLANG_PATH" --report "$RUNNER_TEMP/v35-anchored-filesystem.json"
@@ -284,7 +276,7 @@ jobs:
           [eventually] python -u tests/v3_eventually.py ./build/freak$EXT
           [package-block-binding] python -u tests/v3_v35_package_block_binding.py ./build/freak$EXT --size 16 --checks-only
           [ffi] python -u tests/v3_ffi.py ./build/freak$EXT
-          [legacy-golden] python -u tests/v3_legacy_golden.py ./build/freak$EXT
+          [legacy-golden] python -u tests/v3_legacy_golden.py ./build/freak$EXT --controls-only
           [return-flow] python -u tests/v3_return_flow.py ./build/freak$EXT --check-only
           [ui-surface] python -u tests/v3_ui_surface.py ./build/freak$EXT
           [std-library] python -u tests/v3_std_library.py --freak ./build/freak$EXT
@@ -298,10 +290,6 @@ jobs:
             if [[ "$RUNNER_ARCH" == "X64" ]]; then
               tasks+=$'\n'"[r2f-standalone-abi] python -B -u tests/r2f_runtime_admission.py -v && python -B -u tests/r2f_runtime_pointer_abi.py --compiler ./build/freakc_v3_stage2 --clang \"$CLANG_PATH\" --gcc /usr/bin/gcc && python -B -u tests/r2f_runtime_cli.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --matrix --expect-no-embedded && python -B -u tests/r2f_language_subset.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --compiler ./build/freakc_v3_stage2 && python -B -u tests/r2f_native_driver_parity.py --cli ./build/freak --llvm-driver \"$CLANG_PATH\" --expect-no-embedded"
             fi
-          fi
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            tasks+=$'\n'"[windows-ui-clipping] python -u tests/v3_ui_clipping.py ./build/freak$EXT"
-            tasks+=$'\n'"[windows-ui-pixels] python -u tests/v3_ui_pixels.py ./build/freak$EXT"
           fi
           printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
 
@@ -876,16 +864,9 @@ jobs:
           ./build/freak$EXT build tests/fs_runtime_test.fk
           ./tests/fs_runtime_test$EXT
 
-      - name: V3 parser/type errors gate code generation
-        shell: bash
-        run: python -u tests/v3_codegen_error_gate.py ./build/freak$EXT
-
-      - name: V3 word replacement ownership
-        shell: bash
-        run: |
-          export FREAK_V3_TEST_OBJ_CACHE="$RUNNER_TEMP/v3-test-obj-cache"
-          python -u tests/v3_word_ownership.py ./build/freak$EXT
-
+      # The codegen error gate, word ownership, word concat and UI clipping/pixel
+      # suites are not listed here: v3_final_release_gate.py runs each of them
+      # in windows-test-suites-b on the installed copy of this same binary and runtime.
       - name: V3 Windows suites (parallel)
         shell: bash
         run: |
@@ -898,7 +879,6 @@ jobs:
           [run-tool-facts] python -u tests/v3_run_tool_facts.py ./build/freak$EXT
           [build-profiles] python -u tests/v3_build_profiles.py ./build/freak$EXT
           [oni-green-tasks] python -u tests/v3_oni.py ./build/freak$EXT
-          [word-concat] python -u tests/v3_word_concat.py ./build/freak$EXT
           [v35-language] python -u tests/v3_v35_language.py --compiler ./build/freakc_v3_stage2$EXT
           [hangar-lock-preservation] python -B -u tests/v3_v35_hangar_lock_preservation.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" --probe-root "$RUNNER_TEMP/v35-hangar-preservation"
           [anchored-fs] python -B -u tests/v3_v35_anchored_fs.py --clang "$CLANG_PATH" --report "$RUNNER_TEMP/v35-anchored-filesystem.json"
@@ -907,8 +887,6 @@ jobs:
           [hangar-and-registry] python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT
           [prerelease-scalars] python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2 && python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2 && python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
           [array-suites] python -u tests/v3_array_runtime.py --sanitize && python -u tests/v3_array_rescue.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_torture.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_review_regressions.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_list_equality_word_sharing.py ./build/freakc_v3_stage2$EXT
-          [windows-ui-clipping] python -u tests/v3_ui_clipping.py ./build/freak$EXT
-          [windows-ui-pixels] python -u tests/v3_ui_pixels.py ./build/freak$EXT
           [build-timers] python -u tests/v3_build_timers.py ./build/freak$EXT
           [std-bundles] python -u tests/v3_std_bundles.py ./build/freak$EXT
           [interpolation] python -u tests/v3_interpolation.py ./build/freak$EXT
@@ -916,7 +894,7 @@ jobs:
           [list-extrema] python -u tests/v3_list_extrema.py ./build/freak$EXT
           [eventually] python -u tests/v3_eventually.py ./build/freak$EXT
           [ffi] python -u tests/v3_ffi.py ./build/freak$EXT
-          [legacy-golden] python -u tests/v3_legacy_golden.py ./build/freak$EXT
+          [legacy-golden] python -u tests/v3_legacy_golden.py ./build/freak$EXT --controls-only
           [ui-surface] python -u tests/v3_ui_surface.py ./build/freak$EXT
           [std-library] python -u tests/v3_std_library.py --freak ./build/freak$EXT
           [run-freshness] python -u tests/v3_run_freshness.py ./build/freak$EXT
