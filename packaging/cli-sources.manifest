@@ -10,6 +10,7 @@ src/cli/version.fk
 src/cli/stopwatch.fk
 src/cli/view.fk
 src/cli/fx.fk
+src/cli/skull.fk
 src/cli/waifu.fk
 src/cli/waifu_art.fk
 src/diagnostics/embedded_cast.fk
