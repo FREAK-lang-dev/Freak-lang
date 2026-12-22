@@ -88,6 +88,9 @@ def clean_env() -> dict[str, str]:
     for key in ("FREAK_HOME", "FREAK_IRBUILDER", "FREAK_IRBUILDER_TRACE", "FREAK_V4_COMPILER",
                 "FREAK_TIMINGS", "CFLAGS", "LDFLAGS"):
         env.pop(key, None)
+    # The V3.5 CLI looks for Clang in its own order; V4 takes PATH's. One
+    # comparison uses one Clang, the one the report names.
+    env["FREAK_CLANG"] = shutil.which("clang") or "clang"
     return env
 
 
@@ -263,7 +266,7 @@ def git_head() -> str:
 def default_v4_compiler(clang: str) -> Path:
     sys.path.insert(0, str(BUILD_V4.parent))
     import build_v4
-    return build_v4.bootstrap(clang)
+    return build_v4.bootstrap(clang, allow_prebuilt=False)
 
 
 def main() -> int:
