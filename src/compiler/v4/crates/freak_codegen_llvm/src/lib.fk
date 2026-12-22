@@ -8995,6 +8995,12 @@ task v4_codegen_llvm_type_names_shared(mir_id: int, type_text: word) -> bool {
     give back v4_codegen_llvm_type_names_shared(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, "Ok")) or v4_codegen_llvm_type_names_shared(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, "Err"))
 }
 
+-- A call into the Shared runtime: a builtin value's clone is not one.
+task v4_codegen_llvm_calls_shared_runtime(mir_id: int, body: int, value: int) -> bool {
+    pilot kind = v4_mir_shared_intrinsic_kind(mir_id, body, value)
+    give back kind != "" and kind != "copy"
+}
+
 task v4_codegen_llvm_mir_uses_shared(mir_id: int) -> bool {
     if v4_codegen_llvm_active_owned_mir != mir_id { give back false }
     pilot body = 0
@@ -9008,7 +9014,7 @@ task v4_codegen_llvm_mir_uses_shared(mir_id: int) -> bool {
         }
         pilot value = 0
         repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
-            if v4_codegen_llvm_type_names_shared(mir_id, v4_mir_rvalue_ty(mir_id, body, value)) or v4_mir_shared_intrinsic_kind(mir_id, body, value) != "" { give back true }
+            if v4_codegen_llvm_type_names_shared(mir_id, v4_mir_rvalue_ty(mir_id, body, value)) or v4_codegen_llvm_calls_shared_runtime(mir_id, body, value) { give back true }
             value += 1
         }
         body = v4_codegen_llvm_next_emitted_body(mir_id, body + 1)
@@ -9099,6 +9105,11 @@ task v4_codegen_llvm_native_shared_rvalue_error(mir_id: int, body_id: int, rvalu
     if error != "" { give back error }
     pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
     if arg < 0 or arg >= rvalue_id { give back "invalid native Shared intrinsic operand" }
+    if kind == "copy" {
+        if v4_codegen_llvm_type_holds_dyn(mir_id, type_text, 0) { give back "native clones of values holding owned dyn values are not yet supported: " + type_text }
+        if type_text.contains("lend ") or type_text.contains("SharedMut<") { give back "native clones of values holding loans or guards are not yet supported: " + type_text }
+        give back ""
+    }
     if kind == "new" and v4_codegen_llvm_shared_is_dyn(mir_id, type_text) { give back "native Shared::new of an owned dyn value is not yet supported; share the concrete value: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
     if kind == "new" { give back v4_codegen_llvm_native_conversion_error(v4_mir_rvalue_ty(mir_id, body_id, arg), v4_codegen_llvm_shared_payload(mir_id, type_text)) }
     pilot receiver = v4_ty_lend_target_type(v4_mir_rvalue_ty(mir_id, body_id, arg))
@@ -9189,6 +9200,10 @@ task v4_codegen_llvm_shared_call_lines(parts: int, mir_id: int, body_id: int, rv
         v4_codegen_llvm_fragment_push(parts, label + ".ok:\n")
         v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".payload = getelementptr inbounds " + box + ", ptr " + target + ", i32 0, i32 3\n")
         v4_codegen_llvm_fragment_push(parts, "  store " + v4_codegen_llvm_type(payload) + " " + v4_codegen_llvm_expected_value(mir_id, body_id, arg, payload, prefix + ".item") + ", ptr " + prefix + ".payload\n")
+        give back true
+    }
+    if shared_kind == "copy" {
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_global_place_copy_lines(mir_id, result_ty, target, v4_codegen_llvm_rvalue_value(mir_id, body_id, arg)))
         give back true
     }
     -- Every other method lends its receiver: load the handle from the loan.

@@ -1917,6 +1917,15 @@ task v4_ty_type_has_builtin_clone(ty_id: int, sig_id: int, type_text: word, dept
     give back v4_ty_type_has_builtin_clone(ty_id, sig_id, element, depth + 1)
 }
 
+-- Values with a builtin `.clone()`: a prelude list, maybe or result, a tuple
+-- or a fixed array. The copy is the one a for-each item is: fresh buffers,
+-- cloned words, one more reference per Shared handle.
+task v4_ty_type_is_cloneable_container(ty_id: int, type_text: word) -> bool {
+    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
+    if v4_ty_is_tuple_type(canonical) or v4_ty_is_fixed_array_type(canonical) or v4_ty_is_maybe_type(canonical) or v4_ty_is_result_type(canonical) { give back true }
+    give back v4_ty_list_element_type(canonical) != v4_ty_unknown and v4_ty_type_signature_id_for_name(ty_id, "List") < 0
+}
+
 task v4_ty_type_is_array_repeatable(ty_id: int, sig_id: int, type_text: word) -> bool {
     if v4_ty_type_repeats_by_copy(ty_id, sig_id, type_text) or v4_ty_type_has_builtin_clone(ty_id, sig_id, type_text, 0) {
         give back true
