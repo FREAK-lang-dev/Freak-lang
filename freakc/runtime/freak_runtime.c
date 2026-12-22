@@ -37,6 +37,7 @@
 #undef freak_word_ends_with
 #undef freak_word_byte_at
 #undef freak_array_get
+#undef freak_array_get_int
 #undef freak_array_len
 
 #include <inttypes.h>
@@ -732,6 +733,7 @@ freak_word freak_word_lit(const char* s) {
     w.length     = len;
     w.char_count = len;   /* ASCII assumption for now */
     w.heap       = false;
+    w.borrowed   = false;
     return w;
 }
 
@@ -747,6 +749,7 @@ freak_word freak_word_own(char* s, size_t len) {
     w.length     = len;
     w.char_count = len;
     w.heap       = true;
+    w.borrowed   = false;
     freak_c_ownership_audit_acquire();
     return w;
 }
@@ -1028,7 +1031,9 @@ void freak_word_append_owned(freak_word* slot, freak_word suffix, bool release_s
         old_length, suffix.length, "word append");
     size_t total = required - 1;
     bool same_input = slot->data && slot->data == suffix.data;
-    freak_c_append_buffer* tracked = freak_c_append_find((void*)slot->data);
+    /* A borrowed slot may view a caller's growable buffer: never grow that. */
+    freak_c_append_buffer* tracked =
+        slot->borrowed ? NULL : freak_c_append_find((void*)slot->data);
     freak_concat_audit_append(suffix.length);
 
     if (!tracked) {
@@ -1104,13 +1109,15 @@ freak_word freak_word_concat_consuming(freak_word a, freak_word b, bool release_
 }
 
 freak_word freak_word_clone(freak_word source) {
-    if (!source.heap || !source.data) return source;
+    if ((!source.heap && !source.borrowed) || !source.data) return source;
     char* buf = freak_word_buf_alloc(source.length + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     memcpy(buf, source.data, source.length);
     buf[source.length] = '\0';
     freak_c_ownership_audit_acquire();
     source.data = buf;
+    source.heap = true;
+    source.borrowed = false;
     return source;
 }
 
@@ -2374,6 +2381,7 @@ freak_word freak_word_char_at(freak_word w, int64_t index) {
     out.length = 1;
     out.char_count = 1;
     out.heap = false;
+    out.borrowed = false;
     return out;
 }
 
@@ -2458,6 +2466,7 @@ static freak_word freak_word_copy_range(freak_word w, size_t start, size_t end) 
         out.length = 1;
         out.char_count = 1;
         out.heap = false;
+        out.borrowed = false;
         return out;
     }
     char* buf = freak_word_buf_alloc(len + 1);
@@ -2603,6 +2612,7 @@ freak_word freak_word_substring(freak_word w, int64_t start, int64_t len) {
         out.length = 1;
         out.char_count = 1;
         out.heap = false;
+        out.borrowed = false;
         return out;
     }
     char* buf = freak_word_buf_alloc((size_t)len + 1);
@@ -3053,7 +3063,7 @@ void freak_process_set_env(freak_word name, freak_word value) {
 }
 
 freak_word freak_process_env(freak_word name) {
-    freak_word result;
+    freak_word result = FREAK_WORD_EMPTY;
     (void)freak_process_environment_snapshot(name, &result);
     return result;
 }
@@ -3589,7 +3599,7 @@ size_t freak_llvm_word_size(int64_t pointer) {
 
 freak_word freak_llvm_word_view(int64_t pointer) {
     size_t length = freak_llvm_word_size(pointer);
-    freak_word value = {pointer ? (const char*)pointer : "", length, length, false};
+    freak_word value = {pointer ? (const char*)pointer : "", length, length, false, false};
     return value;
 }
 
@@ -3604,6 +3614,7 @@ int64_t freak_llvm_word_adopt(int64_t pointer) {
 }
 
 int64_t freak_llvm_word_take(freak_word value) {
+    if (value.borrowed) value = freak_word_clone(value);
     if (!value.heap) return (int64_t)(uintptr_t)value.data;
     /* Transfer bookkeeping, not bytes: there remains exactly one owner. */
     if (!freak_word_buf_is_slab(value.data)) freak_c_append_untrack((void*)value.data);
@@ -5245,6 +5256,8 @@ int64_t freak_array_new(void) {
     freak_arrays[h].next_free = -1;
     freak_arrays[h].in_use = true;
     freak_arrays[h].owns_elements = false;
+    freak_arrays[h].ints = NULL;
+    freak_arrays[h].ints_capacity = 0;
     freak_arrays[h].data = (freak_word*)malloc(64 * sizeof(freak_word));
     if (!freak_arrays[h].data) {
         fprintf(stderr, "FREAK: out of memory for array\n");
@@ -5299,6 +5312,8 @@ int64_t freak_word_snapshot_lines(freak_word w) {
     freak_arrays[slot].next_free = -1;
     freak_arrays[slot].in_use = true;
     freak_arrays[slot].owns_elements = true;
+    freak_arrays[slot].ints = NULL;
+    freak_arrays[slot].ints_capacity = 0;
     freak_array_live_count += 1;
     return freak_array_make_handle(slot, freak_arrays[slot].generation);
 fail:
@@ -5383,6 +5398,24 @@ freak_word freak_array_get(int64_t handle, int64_t index) {
     return a->data[index];
 }
 
+int64_t freak_array_get_int(int64_t handle, int64_t index) {
+    int64_t slot = freak_array_slot_for_handle(handle);
+    if (slot < 0) return 0;
+    freak_dyn_array* a = &freak_arrays[slot];
+    if ((uint64_t)index >= (uint64_t)a->length) return 0;
+    if (index >= a->ints_capacity) {
+        /* Cover every current element at once. The element capacity already
+           passed the SIZE_MAX check for a wider element type. */
+        int64_t* grown = (int64_t*)realloc(a->ints, (size_t)a->capacity * sizeof(int64_t));
+        if (!grown) return freak_word_to_int(a->data[index]);
+        for (int64_t i = a->ints_capacity; i < a->capacity; ++i) grown[i] = FREAK_ARRAY_INT_UNKNOWN;
+        a->ints = grown;
+        a->ints_capacity = a->capacity;
+    }
+    if (a->ints[index] == FREAK_ARRAY_INT_UNKNOWN) a->ints[index] = freak_word_to_int(a->data[index]);
+    return a->ints[index];
+}
+
 int64_t freak_array_len(int64_t handle) {
     int64_t slot = freak_array_slot_for_handle(handle);
     if (slot < 0) return 0;
@@ -5398,6 +5431,7 @@ void freak_array_set(int64_t handle, int64_t index, freak_word item) {
                 (long long)index, (long long)a->length);
         exit(1);
     }
+    if (index < a->ints_capacity) a->ints[index] = FREAK_ARRAY_INT_UNKNOWN;
     if (a->owns_elements) {
         /* Clone before releasing the old value, including same-array aliases. */
         freak_word_replace_owned(&a->data[index], freak_word_clone(item));
@@ -5418,6 +5452,7 @@ void freak_array_set_owned(int64_t handle, int64_t index, freak_word item) {
                 (long long)index, (long long)a->length);
         exit(1);
     }
+    if (index < a->ints_capacity) a->ints[index] = FREAK_ARRAY_INT_UNKNOWN;
     freak_word_replace_owned(&a->data[index], item);
 }
 
@@ -5429,7 +5464,10 @@ void freak_array_release(int64_t handle) {
         for (int64_t i = 0; i < a->length; ++i) freak_word_release_owned(&a->data[i]);
     }
     free(a->data);
+    free(a->ints);
     a->data = NULL;
+    a->ints = NULL;
+    a->ints_capacity = 0;
     a->length = 0;
     a->capacity = 0;
     a->in_use = false;

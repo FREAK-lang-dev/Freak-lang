@@ -3,9 +3,10 @@
 -- ===================================================================
 -- Streaming emit through the shared compiler output.
 
--- A word view is legal only for a closed, observation-only user task. The
--- owning task ABI stays unchanged: heap=false already denotes borrowed word
--- storage, so existing parameter cleanup does not consume the caller owner.
+-- A view of a global word is legal only for a closed, observation-only user
+-- task (emit_c_user_call lends local words to any task). The owning task ABI
+-- stays unchanged: heap=false denotes borrowed word storage, so existing
+-- parameter cleanup does not consume the caller owner.
 pilot emt_c_word_observer_states = 0
 pilot emt_c_word_observer_depth = 0
 pilot emt_c_word_observer_nesting = 0
@@ -566,7 +567,10 @@ task emit_c_user_call(id: word, symbol: word, args: word) -> void {
     if args != "" {
         -- Analyze the original source name, not its non-reversible C mangling.
         pilot source_name: word = array_get(ast_expr_vals, word_to_int(id))
-        pilot observe = c_word_observer_args(args) and c_word_observer_task(tc_callable_entry(source_name))
+        -- No task can reach a caller's local, so every local word argument is
+        -- lent: the callee reads the caller's bytes and freak_word_clone copies
+        -- them wherever it keeps one. A global may be reassigned by the callee,
+        -- so it is lent only to a task proven to observe.
         pilot slen = args.length()
         pilot si = 0
         pilot seg_start = 0
@@ -580,9 +584,9 @@ task emit_c_user_call(id: word, symbol: word, args: word) -> void {
                 if si > seg_start {
                     pilot arg: word = args.substring(seg_start, si - seg_start)
                     pilot argname = "__freak_call_arg_" + word_from_int(argc)
-                    if observe and emt_expr_type_code(arg) == "w" and array_get(ast_expr_kinds, word_to_int(arg)) == EXPR_IDENT {
-                        emit("freak_word ") emit(argname) emit(" = ") emit_expr(arg) emit_line(";")
-                        emit(argname) emit_line(".heap = false;")
+                    pilot arg_name: word = array_get(ast_expr_vals, word_to_int(arg))
+                    if emt_expr_type_code(arg) == "w" and array_get(ast_expr_kinds, word_to_int(arg)) == EXPR_IDENT and (tc_global_index(arg_name) < 0 or (c_word_observer_args(args) and c_word_observer_task(tc_callable_entry(source_name)))) {
+                        emit("freak_word ") emit(argname) emit(" = freak_word_borrow(") emit_expr(arg) emit_line(");")
                     } else { emit_c_value_decl(arg, argname) }
                     argc += 1
                 }
@@ -629,6 +633,13 @@ task emt_word_expr_needs_clone(expr_id: word) -> bool {
 task emt_word_expr_is_owned_temporary(expr_id: word) -> bool {
     if emt_expr_type_code(expr_id) != "w" { give back false }
     give back not emt_word_expr_needs_clone(expr_id)
+}
+
+-- A string literal is a temporary with nothing to release: it points into
+-- read-only data.
+task emt_word_expr_needs_release(expr_id: word) -> bool {
+    if array_get(ast_expr_kinds, word_to_int(expr_id)) == EXPR_STR { give back false }
+    give back emt_word_expr_is_owned_temporary(expr_id)
 }
 
 task emit_args(args: word, clone_borrowed_words: bool) -> void {
@@ -753,7 +764,7 @@ task emit_c_borrowed_arg_cleanup(args: word, owner_id: word, word_result_name: w
         if b == 44 {
             if i > seg_start {
                 pilot cur_id = args.substring(seg_start, i - seg_start)
-                if emt_word_expr_is_owned_temporary(cur_id) {
+                if emt_word_expr_needs_release(cur_id) {
                     pilot arg_name = "__freak_borrow_arg_" + owner_id + "_" + word_from_int(arg_index)
                     if word_result_name != "" {
                         emit_line("if (" + arg_name + ".data != " + word_result_name + ".data) \{ freak_word_release_owned(&" + arg_name + "); \}")
@@ -765,7 +776,7 @@ task emit_c_borrowed_arg_cleanup(args: word, owner_id: word, word_result_name: w
         }
         i += 1
     }
-    if seg_start < slen and emt_word_expr_is_owned_temporary(args.substring(seg_start, slen - seg_start)) {
+    if seg_start < slen and emt_word_expr_needs_release(args.substring(seg_start, slen - seg_start)) {
         pilot arg_name = "__freak_borrow_arg_" + owner_id + "_" + word_from_int(arg_index)
         if word_result_name != "" {
             emit_line("if (" + arg_name + ".data != " + word_result_name + ".data) \{ freak_word_release_owned(&" + arg_name + "); \}")
@@ -1229,6 +1240,20 @@ task emit_c_interp(expr_id: word, segments: word) -> void {
     emit(interp_tmp + "; \})")
 }
 
+-- word_to_int(array_get(handle, index)) reads the array's parsed-value cache
+-- instead of parsing the element's digits again.
+task emit_c_array_int_read(arg: word) -> bool {
+    if tc_arg_count(arg) != 1 { give back false }
+    pilot read_id = tc_arg_at(arg, 0)
+    if array_get(ast_expr_kinds, read_id) != EXPR_CALL or array_get(ast_expr_vals, read_id) != "array_get" { give back false }
+    pilot read_args: word = array_get(ast_expr_lefts, read_id)
+    if tc_arg_count(read_args) != 2 or tc_is_list(tc_expr_type(tc_arg_at(read_args, 0))) { give back false }
+    emit("freak_array_get_int(")
+    emit_args(read_args, false)
+    emit(")")
+    give back true
+}
+
 task emit_c_call(expr_id: word, val: word, left: word) -> void {
     if emt_is_extern(val) {
         pilot ffi_extra = ffi_extern_extra(val)
@@ -1249,6 +1274,7 @@ task emit_c_call(expr_id: word, val: word, left: word) -> void {
     pilot mapped = c_map_call(val)
     if mapped != "" {
         pilot aggregate_call = val == "array_push" or val == "array_set"
+        if val == "word_to_int" and emit_c_array_int_read(left) { give back }
         if not aggregate_call and left != "" and emt_args_have_owned_word_temporary(left) {
             emit_c_borrowing_call(expr_id, mapped, left)
             give back
@@ -1722,7 +1748,7 @@ task emit_c_binop(expr_id: word, val: word, left: word, right: word) -> void {
         if emt_expr_type_code(left) == "w" or emt_expr_type_code(right) == "w" {
             if val == "!=" { emit("(!") }
             pilot compare_args = left + "," + right
-            if emt_args_have_owned_word_temporary(compare_args) {
+            if emt_word_expr_needs_release(left) or emt_word_expr_needs_release(right) {
                 emit_c_borrowing_call(expr_id, "freak_word_eq", compare_args)
             } else {
                 emit("freak_word_eq(")
@@ -2158,9 +2184,13 @@ task emit_stmt(eid: word) -> void {
             pilot eventually_pending = emt_eventually_stack != "" and return_kind == EXPR_IDENT
             if eventually_pending { clone_return = true }
             emit("\{ freak_word __freak_return_value = ")
+            -- A returned word param normally moves out, but the caller may only
+            -- have lent it, and a loan must not outlive the call.
+            pilot return_param = not clone_return and return_kind == EXPR_IDENT and emt_active_binding_is_word_param(return_name)
             if clone_return { emit("freak_word_clone(") }
+            if return_param { emit("freak_word_return_param(") }
             emit_expr(expr_id_w)
-            if clone_return { emit(")") }
+            if clone_return or return_param { emit(")") }
             emit_line(";")
             pilot skip_name = ""
             pilot skip_local_c_name = ""
