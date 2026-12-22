@@ -11057,7 +11057,7 @@ EXECUTABLE_SMOKES = [
             "partial-move-help=ship.callsign was moved at statement 0, so statement 1 cannot use ship yet",
             "partial-move-where=7:5",
             "partial-move-render=error at 7:5: Meiya remembers the field you already moved\\nhelp: ship.callsign was moved at statement 0, so statement 1 cannot use ship yet",
-            "partial-move-cycle-message=Meiya remembers the field you already moved",
+            "partial-move-cycle-message=Meiya refuses a move that a loop repeats",
             "partial-move-cross-message=Meiya carries that partial move across the CFG",
             "partial-move-cross-help=ship.callsign was moved in block 0 at statement 0, so block 2 statement 3 cannot use ship yet",
         ],
