@@ -255,6 +255,9 @@ jobs:
             chmod 755 "dist/freak/v4/freak-v4" "dist/freak/v4/freak-v4-engine"
           fi
           cat dist/freak/v4/bootstrap-report.json
+          # The bundle must name the commit it was built from, not the locked pin.
+          grep -qF "\"source_commit\": \"$(git rev-parse HEAD)\"" dist/freak/v4/bootstrap-report.json \
+            || { echo "::error::bundled V4 does not report this release's commit"; exit 1; }
           # Smoke the staged bundle through the public `freak v4` forwarder.
           env -u FREAK_HOME "$freak" v4 --version
           cat > "$smoke/v4_smoke.fk" <<'FK'
