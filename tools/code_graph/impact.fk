@@ -63,6 +63,37 @@ task graph_location(node: word) -> word {
     give back node.snapshot_field_raw(2) + ":" + node.snapshot_field_raw(4)
 }
 
+-- Compiler edges exist only for files a front end accepted. Scan the lexical
+-- calls in the other FREAK files, so a caller there is never silently missing.
+-- names holds the expanded declarations between | marks. Lexical calls keep
+-- only the last part of Type::method.
+task graph_unchecked(names: word) -> word {
+    pilot unchecked = false
+    pilot calls = 0
+    pilot path = ""
+    pilot first = ""
+    -- Coverage rows follow the order of the snapshot's FREAK file sections.
+    pilot coverage = graph_coverage
+    pilot i = 1
+    repeat until i >= graph_lex_end {
+        pilot row = array_get(graph_rows, i)
+        i += 1
+        if row.starts_with("file|") {
+            path = row.substring(70, row.length() - 70)
+            unchecked = coverage < graph_nodes and array_get(graph_rows, coverage) == "C|" + path + "|lexical"
+            if path.ends_with(".fk") { coverage += 1 }
+        } else if unchecked and row.starts_with("call|") {
+            pilot symbol = row.snapshot_field_raw(1)
+            if names.contains("|" + symbol + "|") or names.contains("::" + symbol + "|") {
+                if first == "" { first = path + ":" + row.snapshot_field_raw(2) + " " + symbol }
+                calls += 1
+            }
+        }
+    }
+    if calls == 0 { give back "" }
+    give back "\nNot included: " + word_from_int(calls) + " by-name matches in files no compiler accepted, first " + first + ". List with callers, no compiler."
+}
+
 task graph_walk(root: int, mode: word, depth: int, offset: int, limit: int) -> word {
     pilot impact = mode == "impact"
     pilot queue = array_new()
@@ -75,6 +106,7 @@ task graph_walk(root: int, mode: word, depth: int, offset: int, limit: int) -> w
     pilot cursor = 0
     pilot distance = 0
     pilot rows = ""
+    pilot names = "|"
     pilot matches = 0
     repeat until cursor >= array_len(queue) or distance >= depth {
         distance += 1
@@ -82,6 +114,7 @@ task graph_walk(root: int, mode: word, depth: int, offset: int, limit: int) -> w
         repeat until cursor >= boundary {
             pilot current = word_to_int(array_get(queue, cursor))
             cursor += 1
+            names = names + graph_node(current).snapshot_field_raw(3) + "|"
             pilot edge = word_to_int(array_get(graph_in_head, current))
             if mode == "callees" { edge = word_to_int(array_get(graph_out_head, current)) }
             repeat until edge < 0 {
@@ -120,6 +153,8 @@ task graph_walk(root: int, mode: word, depth: int, offset: int, limit: int) -> w
     pilot origin = graph_node(root)
     pilot label = mode + " " + origin.snapshot_field_raw(1) + " " + graph_location(origin)
     if impact { label = label + " depth " + word_from_int(depth) }
+    -- Callees are complete here: the root itself is in an accepted file.
+    if mode != "callees" { rows = rows + graph_unchecked(names) }
     give back graph_page(matches, offset, limit, label, rows)
 }
 

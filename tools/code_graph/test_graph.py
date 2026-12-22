@@ -249,7 +249,11 @@ run()
         self.assertIn("L10 fs::read_checked <builtin>", calls)
         self.assertIn("L11 word::length <builtin>", calls)
         self.assertEqual(impact.splitlines()[1:], [
-            "1 flow.fk:2 step_it", "2 flow.fk:3 run", "3 flow.fk:1 <root>"])
+            "1 flow.fk:2 step_it", "2 flow.fk:3 run", "3 flow.fk:1 <root>",
+            # Both setUp programs call a bare run() that no declaration matches,
+            # so no front end accepts them.
+            "Not included: 2 by-name matches in files no compiler accepted, first a file.fk:11 run. "
+            "List with callers, no compiler."])
 
     def test_v4_extern_and_indirect_callback(self):
         self.add_sources({"ffi.fk": """extern [C] {
@@ -311,6 +315,32 @@ task create() -> int { give back direct(Box<int>::make(1)) }
         results = self.send(call("coverage", path="app/"), call("callees", compiler="v35", name="main"))
         self.assertNotIn("v35", content(results[0]))
         self.assertIn("No compiler target", content(results[1]))
+
+    def test_unchecked_callers_are_reported(self):
+        self.add_sources({
+            "ship.fk": """shape Ship { hp: int }
+impl Ship { task repair(self) -> int { give back self.hp } }
+task dock() -> int { give back Ship { hp: 3 }.repair() }
+task quiet() {}
+""",
+            "bad.fk": "task one(s: Ship) { missing(); s.repair() }\ntask two() { dock(); dock() }",
+        })
+        method, limited, deep, calls, quiet, listed = map(content, self.send(
+            call("callers", compiler="v35", name="Ship::repair"),
+            call("impact", compiler="v35", name="Ship::repair", depth=1),
+            call("impact", compiler="v35", name="Ship::repair", limit=1),
+            call("callees", compiler="v35", name="dock"),
+            call("callers", compiler="v35", name="quiet"),
+            call("callers", name="dock", path="bad.fk")))
+        self.assertEqual(method.splitlines()[0], "1 callers v35 ship.fk:2")
+        for answer in (method, limited):
+            # dock is listed but not expanded, so its own callers do not count.
+            self.assertIn("Not included: 1 by-name matches", answer)
+        self.assertIn("first bad.fk:1 repair", method)
+        self.assertIn("Not included: 3 by-name matches", deep)
+        self.assertNotIn("Not included", calls)
+        self.assertEqual(quiet, "0 callers v35 ship.fk:4")
+        self.assertIn("bad.fk:2 two", listed)
 
     def test_rejected_programs_and_argument_errors(self):
         self.add_sources({"bad.fk": "task target() {}\ntask bad() { missing(); target() }"})
