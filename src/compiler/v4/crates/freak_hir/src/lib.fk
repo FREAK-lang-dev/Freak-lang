@@ -8954,3 +8954,155 @@ task v4_hir_word_constant_is_single_literal(hir: int, item: int) -> bool {
     }
     give back saw_literal
 }
+
+-- Source forms (architecture lane A1). HIR owns how a source region reads as
+-- a constructor, call, place, pattern or statement; TY and MIR Build ask for
+-- the form and its parts and never look at tokens. A region is a pair of
+-- source positions of one stream. Positions are opaque outside HIR: they
+-- only bound a region or name a part an earlier answer returned.
+
+-- The type spelled by a region, in TY's compact spelling: no spaces except
+-- after lend, mut, dyn and where a lifetime needs one.
+task v4_hir_form_type_text(stream: int, start: int, end: int) -> word {
+    pilot out = ""
+    pilot after_lifetime = false
+    pilot after_lend_lifetime = false
+    pilot idx = start
+    repeat until idx >= end {
+        pilot kind = v4_lex_token_type(stream, idx)
+        if kind != v4_tok_trivia {
+            pilot value = v4_lex_token_value(stream, idx)
+            pilot after_lend: bool = v4_hir_form_text_ends_with_word(out, "lend")
+            pilot after_lend_mut: bool = v4_hir_form_text_ends_with_word(out, "lend mut")
+            pilot spaced = after_lend or after_lend_mut or after_lend_lifetime
+            if v4_hir_form_text_ends_with_word(out, "dyn") { spaced = true }
+            if after_lifetime and value != ":" and value != "+" and value != "," and value != ">" and value != ")" and value != "]" and value != ";" { spaced = true }
+            if spaced { out = out + " " }
+            out = out + value
+            after_lifetime = kind == v4_tok_lifetime
+            after_lend_lifetime = after_lifetime and (after_lend or after_lend_mut)
+        }
+        idx += 1
+    }
+    give back out
+}
+
+-- Text ends with keyword as a word of its own, not as the tail of a name.
+task v4_hir_form_text_ends_with_word(text: word, keyword: word) -> bool {
+    if not text.ends_with(keyword) { give back false }
+    if text.length() == keyword.length() { give back true }
+    pilot before = text.char_at(text.length() - keyword.length() - 1)
+    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":" or before == ">"
+}
+
+-- Nesting depth after a token where `<` and `>` also nest (type arguments).
+task v4_hir_form_depth(depth: int, value: word) -> int {
+    if value == "(" or value == "[" or value == "{" or value == "<" { give back depth + 1 }
+    if depth > 0 and (value == ")" or value == "]" or value == "}" or value == ">") { give back depth - 1 }
+    give back depth
+}
+
+-- The `}` that closes the `{` at open, or end when it is not before end.
+task v4_hir_form_brace_close(stream: int, open: int, end: int) -> int {
+    pilot depth = 0
+    pilot idx = open
+    repeat until idx >= end {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if value == "{" { depth += 1 }
+        if value == "}" {
+            depth -= 1
+            if depth == 0 { give back idx }
+        }
+        idx += 1
+    }
+    give back end
+}
+
+-- Comma lists: constructor fields, call arguments, tuple slots, elements.
+
+-- The first item after position (the opening bracket or the `,` that ended
+-- the item before), or close when there is none.
+task v4_hir_form_item_after(stream: int, position: int, close: int) -> int {
+    give back v4_hir_skip_trivia(stream, position + 1, close)
+}
+
+-- Where the item that starts at item ends: its `,` or close.
+task v4_hir_form_item_end(stream: int, item: int, close: int) -> int {
+    pilot depth = 0
+    pilot idx = item
+    repeat until idx >= close {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if depth == 0 and value == "," { give back idx }
+        depth = v4_hir_form_depth(depth, value)
+        idx += 1
+    }
+    give back close
+}
+
+-- Constructor forms: `Head { field: value, ... }`. The head names a shape or
+-- a route case, type arguments included.
+
+-- The type or case name spelled by [start, end), or "" when the region holds
+-- anything a constructor head cannot.
+task v4_hir_ctor_head_name(stream: int, start: int, end: int) -> word {
+    pilot depth = 0
+    pilot seen = false
+    pilot idx = start
+    repeat until idx >= end {
+        pilot kind = v4_lex_token_type(stream, idx)
+        if kind != v4_tok_trivia {
+            seen = true
+            pilot value = v4_lex_token_syntax_value(stream, idx)
+            pilot named: bool = kind == v4_tok_ident or kind == v4_tok_keyword or kind == v4_tok_lifetime or kind == v4_tok_int or kind == v4_tok_float
+            if not named and value != "::" and value != "<" and value != ">" and value != "," and value != "(" and value != ")" and value != "[" and value != "]" and value != ";" {
+                give back ""
+            }
+            depth = v4_hir_form_depth(depth, value)
+        }
+        idx += 1
+    }
+    if not seen or depth != 0 { give back "" }
+    give back v4_hir_form_type_text(stream, start, end)
+}
+
+-- The `{` of the constructor that [first, last] spells as a whole, or -1.
+task v4_hir_ctor_open(stream: int, first: int, last: int) -> int {
+    if v4_lex_token_syntax_value(stream, last) != "}" { give back 0 - 1 }
+    pilot open = first
+    repeat until open > last or v4_lex_token_syntax_value(stream, open) == "{" { open += 1 }
+    if open <= first or open > last { give back 0 - 1 }
+    if v4_hir_form_brace_close(stream, open, last + 1) != last { give back 0 - 1 }
+    if v4_hir_ctor_head_name(stream, first, open) == "" { give back 0 - 1 }
+    give back open
+}
+
+-- Walk the heads that could own the `{` at open, nearest first: the next name
+-- before `before` and at or after start that begins a head, or -1.
+task v4_hir_ctor_head_before(stream: int, start: int, before: int, open: int) -> int {
+    pilot idx = before - 1
+    repeat until idx < start {
+        pilot kind = v4_lex_token_type(stream, idx)
+        if (kind == v4_tok_ident or kind == v4_tok_keyword) and v4_hir_ctor_head_name(stream, idx, open) != "" { give back idx }
+        idx -= 1
+    }
+    give back 0 - 1
+}
+
+-- The name a field sets, or "" for a malformed field.
+task v4_hir_ctor_field_name(stream: int, field: int, end: int) -> word {
+    if field >= end { give back "" }
+    give back v4_lex_token_syntax_value(stream, field)
+}
+
+-- Where a field's value starts (after its `:`), or -1 for a malformed field.
+task v4_hir_ctor_field_value(stream: int, field: int, end: int) -> int {
+    pilot depth = 0
+    pilot idx = field
+    repeat until idx >= end {
+        pilot value = v4_lex_token_syntax_value(stream, idx)
+        if depth == 0 and value == ":" { give back idx + 1 }
+        depth = v4_hir_form_depth(depth, value)
+        idx += 1
+    }
+    give back 0 - 1
+}
