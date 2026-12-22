@@ -9178,7 +9178,56 @@ task v4_ty_impl_method_param_mode(ty_id: int, hir_item: int, method_id: int, par
     pilot close_token = v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id)
     pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id)
     pilot end_token = v4_ty_param_segment_end_from_tokens(stream_id, start_token, close_token)
-    give back v4_ty_param_mode_from_tokens(stream_id, start_token, end_token)
+    pilot mode = v4_ty_param_mode_from_tokens(stream_id, start_token, end_token)
+    -- V3.5's bare `self` names the caller's own shape: a call neither moves
+    -- it nor copies it, and a field the method sets is set for the caller.
+    -- An inherent impl of an alternative-3 module therefore borrows it,
+    -- exclusively when the method may write through it.
+    if param_id == 0 and mode == v4_ty_param_mode_value and start_token >= 0 and v4_ty_param_name_from_tokens(stream_id, start_token, end_token) == "self" {
+        if v4_module_offset_is_v3_edition(v4_span_start(v4_lex_token_span(stream_id, start_token))) and v4_ty_impl_doctrine_name_from_hir(ty_id, hir_item) == "" {
+            if v4_ty_v3_method_writes_self(ty_id, hir_item, method_id, "\n") { give back v4_ty_param_mode_lend_mut }
+            give back v4_ty_param_mode_lend
+        }
+    }
+    give back mode
+}
+
+-- May this method of an alternative-3 impl write through its bare `self`?
+-- It assigns a field, or calls a method of the same impl that may write; a
+-- longer place (`self.items.push(x)`) or another impl's method counts as a
+-- write too. `visiting` holds the methods being asked about, one per line,
+-- so methods that only call each other read.
+task v4_ty_v3_method_writes_self(ty_id: int, hir_item: int, method_id: int, visiting: word) -> bool {
+    pilot stream_id = v4_ty_signature_stream_id(ty_id)
+    pilot end_token = v4_ty_impl_method_end_token(ty_id, hir_item, method_id)
+    pilot token = v4_ty_impl_method_param_close_token(ty_id, hir_item, method_id)
+    if stream_id < 0 or token < 0 { give back false }
+    pilot asked = visiting + word_from_int(method_id) + "\n"
+    repeat until token >= end_token {
+        pilot dot = v4_ty_skip_trivia(stream_id, token + 1)
+        if v4_lex_token_type(stream_id, token) != v4_tok_trivia and v4_lex_token_type(stream_id, token) != v4_tok_string and v4_lex_token_syntax_value(stream_id, token) == "self" and dot < end_token and v4_lex_token_syntax_value(stream_id, dot) == "." {
+            pilot member = v4_ty_skip_trivia(stream_id, dot + 1)
+            pilot after = v4_lex_token_syntax_value(stream_id, v4_ty_skip_trivia(stream_id, member + 1))
+            if after == "." or after == "[" { give back true }
+            if after.ends_with("=") and after != "==" and after != "!=" and after != "<=" and after != ">=" { give back true }
+            if after == "(" {
+                pilot callee = v4_ty_v3_impl_method_named(ty_id, hir_item, v4_lex_token_value(stream_id, member))
+                if callee < 0 { give back true }
+                if not asked.contains("\n" + word_from_int(callee) + "\n") and v4_ty_v3_method_writes_self(ty_id, hir_item, callee, asked) { give back true }
+            }
+        }
+        token += 1
+    }
+    give back false
+}
+
+task v4_ty_v3_impl_method_named(ty_id: int, hir_item: int, name: word) -> int {
+    pilot method_id = 0
+    repeat until method_id >= v4_ty_impl_method_count(ty_id, hir_item) {
+        if v4_ty_impl_method_name(ty_id, hir_item, method_id) == name { give back method_id }
+        method_id += 1
+    }
+    give back 0 - 1
 }
 
 -- Preserve declared aliases for consumers that must inspect the ABI surface.
