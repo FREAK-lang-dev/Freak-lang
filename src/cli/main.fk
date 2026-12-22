@@ -532,16 +532,16 @@ task freakc_cli_main() -> void {
     pilot subcmd: word = cli_arg(1)
 
     -- Handle global flags before subcommands
-    if subcmd == "--version" or subcmd == "-V" {
-        cli_show_version()
+    if subcmd == "--version" or subcmd == "-V" or subcmd == "version" {
+        if args_cnt == 3 and process::arg(2) == "--verbose" {
+            cli_show_version_verbose()
+        } else {
+            cli_show_version()
+        }
         give back
     }
     if subcmd == "--help" or subcmd == "-h" or subcmd == "help" {
         cli_show_help()
-        give back
-    }
-    if subcmd == "version" {
-        cli_show_version()
         give back
     }
 

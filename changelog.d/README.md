@@ -56,6 +56,22 @@ for `freak build`, *V4* for `freak v4` and the V4 compiler.
 *Compatibility and migration* is filled from the `compat:` lines. A PR that
 makes several unrelated changes adds several fragments.
 
+## Compatibility markers and protocol versions
+
+Every introduction of or change to a compiler/runtime/stdlib API or ABI marker,
+package-lock format, cache schema, compiler snapshot schema, or other named
+inter-component protocol version requires a changelog fragment, even if the
+change is internal and has no language-level breaking change. Record the
+old and new identities (or the first identity when introducing a contract),
+the capability or format change that required the revision, and compatibility
+consequences such as required upgrades, regeneration, cache invalidation or
+supported legacy readers. Use `compat:` for applicable migration steps; do
+not call a payload mismatch a language-level breaking change. A dependency
+version pin or isolated test fixture is not itself an inter-component protocol.
+
+This requirement takes precedence over the docs/refactor exemption below;
+`no-changelog` is not a substitute for recording a contract revision.
+
 ## When no fragment is needed
 
 CI, tests, benchmarks, refactors nobody can observe, planning files and

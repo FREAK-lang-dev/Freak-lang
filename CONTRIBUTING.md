@@ -166,6 +166,8 @@ Hardcoding is not forbidden. Unexplained hardcoding is. These rules apply to eve
 - **Keep deliberate pins pinned.** Security requirements (checksums, minimum versions, permissions), ABI values (layouts, sizes, wire and snapshot formats), and deterministic test expectations stay literal on purpose. Never compute a test's expected result from the implementation being tested.
 - **Audit consumers when an invariant changes.** Before changing a shared value, find every consumer, mirror, document, and CI check that depends on it, and update them in the same PR (or say in the PR why one is left).
 
+- **Record compatibility revisions in the changelog.** New or changed named API, ABI, cache, snapshot, lockfile, and inter-component protocol versions require a [changelog fragment](changelog.d/README.md#compatibility-markers-and-protocol-versions) stating the old/new identity, reason, and compatibility consequences, even for an internal format change.
+
 This is not a call for a repository-wide cleanup. Apply the rules to the code you add or change, and fix existing violations incrementally: when you are already touching that code, or in a small follow-up PR of their own.
 
 ---

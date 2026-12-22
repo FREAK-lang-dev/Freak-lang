@@ -191,6 +191,18 @@ This downloads the latest `freak` and `hangar` binaries to `~/.freak` (or `%APPD
 
 The default installer reports a missing compiler without changing system packages. Opt into dependency installation with `--with-deps` or `FREAK_INSTALL_DEPS=1`. Linux package-manager support covers apt, dnf/yum, pacman, zypper, and apk; macOS uses Homebrew LLVM or Apple Command Line Tools; Windows prefers self-contained LLVM-MinGW so headers and link libraries are present as well as `clang.exe`.
 
+Check version and compatibility metadata (no native compilation probe):
+
+```bash
+freak --version
+freak --version --verbose
+```
+
+The verbose report shows the V3.5 compiler build identity, expected and installed
+runtime/stdlib markers, resolved stdlib bundle, cache schemas and Hangar lock
+contract. Matching markers do not replace toolchain or integrity verification.
+The separately installed V4 preview has its own identity (`freak v4 --version`).
+
 Verify the install:
 
 ```bash
