@@ -98,8 +98,39 @@ task task_values() -> int {
     give back 0
 }
 
+-- Task values over lists as a field, a slot, an element and a parameter.
+shape Ops { make: task(n: int) -> List<word>, n: int }
+
+task size_of_words(xs: List<word>) -> int { give back xs.length() }
+
+task twice(g: task(n: int) -> List<word>) -> int {
+    pilot a = g(1)
+    pilot b = g(2)
+    give back a.length() + b.length()
+}
+
+task with_mk(f: task(g: task(n: int) -> List<word>) -> int) -> int { give back f(mk) }
+
+task stored_task_values() -> int {
+    pilot ops = Ops { make: words, n: 1 }
+    pilot make = ops.make
+    pilot ws = make(2)
+    say ws[0]
+    pilot held = (size_of_words, 1)
+    pilot size = held.0
+    say size(ws)
+    pilot makers: List<task(n: int) -> List<word>> = [words, mk]
+    for each m in makers {
+        pilot made = m(7)
+        say made[0]
+    }
+    say with_mk(twice)
+    give back 0
+}
+
 task main() -> int {
     pilot filled = fills()
     pilot called = task_values()
-    give back filled + called
+    pilot stored = stored_task_values()
+    give back filled + called + stored
 }
