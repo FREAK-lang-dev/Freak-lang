@@ -3,10 +3,17 @@
 
 > This file gives any Claude session everything it needs to continue work on the FREAK project without re-reading every spec file from scratch. It is a living document — update it when significant decisions are made or milestones are completed.
 
-**Use `freak_graph` first for code navigation** before broad searches or large
-file reads. Follow the [shared graph workflow](AGENTS.md#use-the-code-graph-first).
-If the MCP tool is missing, automatically run `python -u tools/code_graph/ensure.py claude`
-from this trusted checkout on first use. See [setup and immediate queries](tools/code_graph/README.md#agent-quick-start).
+**Look up FREAK code with the code graph before grep.** One command answers from
+any directory, in any session, with no setup step:
+
+```sh
+python3 tools/code_graph/ask.py callers parse_program   # or definition, callees, impact, find, outline
+```
+
+Use this checkout's path to the script when you start elsewhere, such as
+`python3 Freak-lang/tools/code_graph/ask.py`. The first call in a new checkout
+starts a background build and answers with a text search until it is done. See
+the [shared graph workflow](AGENTS.md#use-the-code-graph-first).
 
 ---
 
