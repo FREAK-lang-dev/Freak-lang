@@ -2361,14 +2361,20 @@ task v4_ty_native_sum_payload_admitted(ty_id: int, type_text: word) -> bool {
     if v4_ty_native_sum_shared_payload_admitted(ty_id, canonical) { give back true }
     -- An owned `dyn D` is one erased box the carrier's drop releases.
     if v4_ty_is_dyn_type(canonical) { give back true }
-    if v4_ty_is_generic_instance_type(canonical) { give back false }
-    -- An aggregate that holds a word by value has no native drop yet, so it
-    -- keeps the general (non-carrier) Sum facts instead of the sealed proof.
-    if v4_ty_is_tuple_type(canonical) or v4_ty_is_fixed_array_type(canonical) { give back not v4_ty_native_sum_payload_holds_word(ty_id, canonical, 0) }
+    -- A list or map is one owned header, and an aggregate owns what its slots
+    -- own: the carrier's glue walks its payload in place. An instance answers
+    -- by its generic declaration; a bare generic name is not a value type.
+    if v4_ty_list_element_type(canonical) != v4_ty_unknown or v4_ty_map_key_type(canonical) != v4_ty_unknown { give back true }
+    if v4_ty_is_tuple_type(canonical) or v4_ty_is_fixed_array_type(canonical) { give back true }
+    if v4_ty_native_scalar_sum_kind(ty_id, canonical) != "" { give back true }
+    if v4_ty_is_generic_instance_type(canonical) {
+        pilot base = v4_ty_generic_base_name(canonical)
+        give back v4_ty_shape_signature_id_for_name(ty_id, base) >= 0 or v4_ty_route_signature_id_for_name(ty_id, base) >= 0
+    }
     pilot shape_sig = v4_ty_shape_signature_id_for_name(ty_id, canonical)
-    if shape_sig >= 0 { give back v4_ty_signature_generic_count(ty_id, shape_sig) == 0 and not v4_ty_native_sum_payload_holds_word(ty_id, canonical, 0) }
+    if shape_sig >= 0 { give back v4_ty_signature_generic_count(ty_id, shape_sig) == 0 }
     pilot route_sig = v4_ty_route_signature_id_for_name(ty_id, canonical)
-    if route_sig >= 0 { give back v4_ty_signature_generic_count(ty_id, route_sig) == 0 and not v4_ty_native_sum_payload_holds_word(ty_id, canonical, 0) }
+    if route_sig >= 0 { give back v4_ty_signature_generic_count(ty_id, route_sig) == 0 }
     give back false
 }
 
@@ -2390,52 +2396,6 @@ task v4_ty_native_sum_shared_payload_admitted(ty_id: int, canonical: word) -> bo
         if expanded != "" and expanded != base_name and expanded != "std::mem::" + base_name { give back false }
     }
     give back v4_ty_is_known(v4_ty_generic_arg(canonical, 0))
-}
-
--- True when a word lives anywhere inside type_text by value (tuple slots,
--- array elements, shape fields, route payload fields); unresolved is true.
-task v4_ty_native_sum_payload_holds_word(ty_id: int, type_text: word, depth: int) -> bool {
-    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
-    if depth > 32 or canonical == "" or canonical == v4_ty_unknown { give back true }
-    if canonical == v4_ty_word { give back true }
-    if v4_ty_is_raw_pointer_type(canonical) or v4_ty_is_copy_type(canonical) { give back false }
-    if v4_ty_is_tuple_type(canonical) {
-        pilot slot = 0
-        repeat until slot >= v4_ty_tuple_slot_count(canonical) {
-            if v4_ty_native_sum_payload_holds_word(ty_id, v4_ty_tuple_slot_type(canonical, slot), depth + 1) { give back true }
-            slot += 1
-        }
-        give back false
-    }
-    if v4_ty_is_fixed_array_type(canonical) { give back v4_ty_native_sum_payload_holds_word(ty_id, v4_ty_fixed_array_element_type(canonical), depth + 1) }
-    pilot shape_sig = v4_ty_shape_signature_id_for_name(ty_id, canonical)
-    if shape_sig >= 0 {
-        pilot field = 0
-        repeat until field >= v4_ty_shape_field_count(ty_id, shape_sig) {
-            -- A generic shape instance answers for its substituted fields. Substitute
-            -- the written field type first, so an alias that shares a parameter name
-            -- cannot resolve the parameter before the instance arguments do.
-            if v4_ty_native_sum_payload_holds_word(ty_id, v4_ty_apply_signature_generics(ty_id, shape_sig, canonical, v4_ty_shape_field_surface_type(ty_id, shape_sig, field)), depth + 1) { give back true }
-            field += 1
-        }
-        give back false
-    }
-    pilot route_sig = v4_ty_route_signature_id_for_name(ty_id, canonical)
-    if route_sig >= 0 {
-        pilot case_id = 0
-        repeat until case_id >= v4_ty_route_case_count(ty_id, route_sig) {
-            pilot case_name = v4_ty_route_case_name(ty_id, route_sig, case_id)
-            pilot field = 0
-            repeat until field >= v4_ty_route_case_field_count(ty_id, canonical, case_name) {
-                -- The substituted field type, so R<int> answers for int, not for T.
-                if v4_ty_native_sum_payload_holds_word(ty_id, v4_ty_route_case_field_type(ty_id, canonical, case_name, field), depth + 1) { give back true }
-                field += 1
-            }
-            case_id += 1
-        }
-        give back false
-    }
-    give back true
 }
 
 -- "maybe" or "result" for an authenticated carrier kind, else "".
@@ -11897,6 +11857,11 @@ task v4_ty_type_recursion_is_indirect_carrier(ty_id: int, type_text: word) -> bo
     if v4_ty_is_generic_instance_type(type_text) {
         pilot base_name = v4_ty_generic_base_name(type_text)
         pilot expanded_base = v4_ty_type_recursion_expand_import_name(ty_id, base_name)
+        -- `use std::mem::Shared` names the prelude handle itself, and the
+        -- caller may already have spelled the import out.
+        if expanded_base == "std::mem::Shared" or expanded_base == "std::mem::Weak" or expanded_base == "std::mem::SharedMut" {
+            give back true
+        }
         if expanded_base != "" and expanded_base != base_name {
             give back false
         }
