@@ -66,6 +66,8 @@ int64_t freak_v4_process_exec(int64_t command);
 int64_t freak_v4_process_exec_capture(int64_t command);
 void freak_v4_process_set_env(int64_t name, int64_t value);
 int64_t freak_v4_process_input(void);
+/* V3.5's ask(prompt): prints the lent prompt, answers one line of stdin. */
+int64_t freak_v4_ask(int64_t prompt);
 int64_t freak_v4_process_executable_path(void);
 int64_t freak_v4_process_stdout_is_terminal(void);
 int64_t freak_v4_process_platform_is_windows(void);
@@ -305,6 +307,8 @@ int64_t freak_v4_byte_buffer_read_byte(int64_t buffer);
 int64_t freak_v4_byte_buffer_read_int(int64_t buffer);
 int64_t freak_v4_byte_buffer_read_int_be(int64_t buffer);
 int64_t freak_v4_byte_buffer_read_word(int64_t buffer, int64_t length);
+int64_t freak_v4_byte_buffer_byte_at(int64_t buffer, int64_t index);
+void freak_v4_byte_buffer_set_byte(int64_t buffer, int64_t index, int64_t value);
 int64_t freak_v4_byte_buffer_slice(int64_t buffer, int64_t offset, int64_t length);
 int64_t freak_v4_byte_buffer_to_word(int64_t buffer);
 
