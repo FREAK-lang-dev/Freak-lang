@@ -1385,6 +1385,29 @@ task pb_may_hold_extern_task(declared: word, expr: int) -> bool {
     give back kind == EXPR_IDENT or kind == EXPR_CALL or kind == EXPR_FIELD or kind == EXPR_METHOD
 }
 
+-- Write down the extern task type of a module binding that is initialized
+-- with a callback or with another such binding, before names are rewritten:
+-- calls through it are resolved by that type.
+task pb_type_callback_binding(unit: int, stmt: int) -> void {
+    if array_get(ast_stmt_kinds, stmt) != STMT_PILOT or array_get(ast_stmt_extras, stmt) != "" { give back }
+    if array_get(ast_stmt_exprs, stmt) == "" { give back }
+    pilot init = word_to_int(array_get(ast_stmt_exprs, stmt))
+    if init < 0 or array_get(ast_expr_kinds, init) != EXPR_IDENT { give back }
+    pilot name = array_get(ast_expr_vals, init)
+    pilot source = pb_decl(unit, name, STMT_PILOT)
+    if source < 0 { source = pb_import_decl(unit, name, STMT_PILOT) }
+    if source >= 0 {
+        pilot held = array_get(ast_stmt_extras, word_to_int(array_get(pb_decl_stmts, source)))
+        if held.starts_with("xfn__") { array_set(ast_stmt_extras, stmt, held) }
+        give back
+    }
+    source = pb_decl(unit, name, STMT_TASK)
+    if source < 0 { source = pb_import_decl(unit, name, STMT_TASK) }
+    if source < 0 { give back }
+    pilot callback = ffi_callback_extra(word_to_int(array_get(pb_decl_stmts, source)))
+    if callback != "" { array_set(ast_stmt_extras, stmt, ffi_callback_fn_type(callback)) }
+}
+
 -- The declaration a value name or call reaches after its own namespace: a
 -- bare task name can be a value (the checker accepts @extern_callback tasks and
 -- explains the others), and a call may go through a module binding that holds
@@ -1402,17 +1425,7 @@ task pb_other_value_decl(unit: int, name: word, kind: word) -> int {
         if extra.starts_with("impl:") { give back 0 - 1 }
         give back declaration
     }
-    -- An untyped module binding counts only when it names a callback: any
-    -- other one keeps V3's contextual callable lookup.
-    if extra == "" and array_get(ast_stmt_exprs, stmt) != "" {
-        pilot init_expr = word_to_int(array_get(ast_stmt_exprs, stmt))
-        if init_expr < 0 or array_get(ast_expr_kinds, init_expr) != EXPR_IDENT { give back 0 - 1 }
-        pilot owner = word_to_int(array_get(pb_decl_units, declaration))
-        pilot callback = pb_decl(owner, array_get(ast_expr_vals, init_expr), STMT_TASK)
-        if callback < 0 { callback = pb_import_decl(owner, array_get(ast_expr_vals, init_expr), STMT_TASK) }
-        if callback < 0 or ffi_callback_extra(word_to_int(array_get(pb_decl_stmts, callback))) == "" { give back 0 - 1 }
-        give back declaration
-    }
+    -- Any other module binding keeps V3's contextual callable lookup.
     if extra.starts_with("xfn__") { give back declaration }
     give back 0 - 1
 }
@@ -1843,6 +1856,11 @@ task cli_project_bind_ast() -> bool {
                 j += 1
             }
         }
+        i += 1
+    }
+    i = 0
+    repeat until i >= array_len(pb_decl_stmts) {
+        pb_type_callback_binding(word_to_int(array_get(pb_decl_units, i)), word_to_int(array_get(pb_decl_stmts, i)))
         i += 1
     }
     i = 0
