@@ -14,12 +14,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
 
 from v3_checked_parsing import build_stage2, run, sanitizer_env
 from v3_v35_language import require_ok
+
+# Policies whose heap-word clone count must be zero with the current compiler.
+ELIDED = ('elide', 'elide_empty', 'lend')
 
 PREAMBLE = '''extern task v4_word_copy_reset() -> void
 extern task v4_word_copy_calls() -> int
@@ -52,7 +56,7 @@ CASES = {
         ' give back text.length();' + ' }' * 100 + ' give back 0; }\n' + '''
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say read(owner); say owner; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', '14\noriginal owner\n', 'retain'),
+    ''', '14\noriginal owner\n', 'lend'),
     'empty_heap_concat_result': ('''task append(text: word) -> word {
         give back text + ""; }
     task main() { pilot owner = "" + ""; v4_word_copy_reset();
@@ -124,25 +128,25 @@ CASES = {
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         pilot kept = identity(owner); owner = "new" + " owner";
         say kept; say owner; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner\nnew owner\n', 'retain'),
+    ''', 'original owner\nnew owner\n', 'lend'),
     'aliased_return': ('''task identity(text: word) -> word {
         pilot alias = text; give back alias; }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         pilot kept = identity(owner); owner = "new" + " owner";
         say kept; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner\n', 'retain'),
+    ''', 'original owner\n', 'lend'),
     'empty_replace_escape': ('''task identity(text: word) -> word {
         give back text.replace("", "ignored"); }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         pilot kept = identity(owner); owner = "new" + " owner";
         say kept; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner\n', 'retain'),
+    ''', 'original owner\n', 'lend'),
     'transitive_escape': ('''task inner(text: word) -> word { give back text; }
     task outer(text: word) -> word { give back inner(text); }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         pilot kept = outer(owner); owner = "new" + " owner";
         say kept; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner\n', 'retain'),
+    ''', 'original owner\n', 'lend'),
     'parameter_rebinding': ('''task change(text: word, enabled: bool) -> word {
         if enabled { text += " changed"; give back text; }
         give back text;
@@ -150,19 +154,19 @@ CASES = {
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say change(owner, true); say change(owner, false); say owner;
         say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner changed\noriginal owner\noriginal owner\n', 'retain'),
+    ''', 'original owner changed\noriginal owner\noriginal owner\n', 'lend'),
     'parameter_shadow': ('''task read(text: word) -> int {
         { pilot text = text + " extra"; give back text.length(); }
         give back text.length(); }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say read(owner); say owner; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', '20\noriginal owner\n', 'retain'),
+    ''', '20\noriginal owner\n', 'lend'),
     'global_store': ('''pilot saved = "initial" + " owner"
     task save(text: word) -> int { saved = text; give back text.length(); }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say save(owner); owner = "new" + " owner"; say saved;
         say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', '14\noriginal owner\n', 'retain'),
+    ''', '14\noriginal owner\n', 'lend'),
     'later_argument_mutation': (BYTE + '''pilot global_word = "OLD" + " owner"
     task replace_global() -> int { global_word = "NEW" + " owner"; give back 0; }
     task main() { v4_word_copy_reset(); say byte(global_word, replace_global());
@@ -173,25 +177,40 @@ CASES = {
     task main() { pilot owner = "OLD" + " owner"; v4_word_copy_reset();
         say byte(owner, effect()); say counter; say owner;
         say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'O\n1\nOLD owner\n', 'retain'),
+    ''', 'O\n1\nOLD owner\n', 'lend'),
     'unknown_extern': ('''task read(text: word) -> int { give back v4_word_opaque(text); }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say read(owner); say owner; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', '14\noriginal owner\n', 'retain'),
+    ''', '14\noriginal owner\n', 'lend'),
     'recursive': ('''task read(text: word, n: int) -> int {
         if n == 0 { give back text.length(); }
         give back read(text, n - 1); }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say read(owner, 5); say owner; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', '14\noriginal owner\n', 'retain'),
+    ''', '14\noriginal owner\n', 'lend'),
     'mutually_recursive': ('''task first(text: word, n: int) -> int {
         if n == 0 { give back text.length(); } give back second(text, n - 1); }
     task second(text: word, n: int) -> int {
         if n == 0 { give back text.length(); } give back first(text, n - 1); }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say first(owner, 5); say owner; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', '14\noriginal owner\n', 'retain'),
+    ''', '14\noriginal owner\n', 'lend'),
 }
+
+
+def with_global_owner(program: str) -> str:
+    """Move main's `owner` to a global the callee could reassign."""
+    moved, count = re.subn(r'task main\(\) \{ (pilot owner = [^;]+);', r'task main() {', program)
+    owner = re.search(r'task main\(\) \{ (pilot owner = [^;]+);', program)
+    assert count == 1 and owner, program
+    return owner.group(1) + '\n' + moved
+
+
+# A caller's local is out of every callee's reach, so it is lent even to a task
+# that escapes, rebinds or recurses. The same programs with a global owner must
+# still copy it: only a task proven to observe may borrow a global.
+CASES.update({'global_owner_' + name: (with_global_owner(program), expected, 'retain')
+              for name, (program, expected, policy) in list(CASES.items()) if policy == 'lend'})
 
 
 def main() -> int:
@@ -241,11 +260,11 @@ def main() -> int:
                 lines = result.stdout.splitlines(keepends=True)
                 assert ''.join(lines[:-2]) == expected and not result.stderr, (label, name, result)
                 calls, copied = map(int, lines[-2:])
-                if policy == 'retain' or (policy.startswith('elide') and label == 'baseline'):
+                if policy == 'retain' or (policy in ELIDED and label == 'baseline'):
                     assert calls > 0 and copied >= 0, (label, name, calls, copied)
                     if policy != 'elide_empty':
                         assert copied > 0, (label, name, calls, copied)
-                elif policy.startswith('elide'):
+                elif policy in ELIDED:
                     assert calls == 0 and copied == 0, (label, name, calls, copied)
                 records.append({'compiler': label, 'case': name, 'policy': policy,
                                 'calls': calls, 'copied_bytes': copied,
