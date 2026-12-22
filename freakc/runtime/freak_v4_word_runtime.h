@@ -70,6 +70,13 @@ int64_t freak_v4_word_to_int(int64_t value);
    The lenient word_to_int and V3 sticky checked-parser APIs are unchanged. */
 void freak_v4_word_parse_int_checked(int64_t value, int64_t* out_is_some,
                                      int64_t* out_value);
+/* The num counterpart (word.to_num()): V3.5's parse_num grammar, that is an
+   optional sign, decimal digits with an optional point (at least one digit in
+   all) and an optional exponent, over the entire byte input. Text whose value
+   overflows to infinity writes tag 0 and zero, like invalid text; a value too
+   small for a num rounds toward zero. Same slot and owner rules as above. */
+void freak_v4_word_parse_num_checked(int64_t value, int64_t* out_is_some,
+                                     double* out_value);
 
 /* Count Unicode scalars, not grapheme clusters or UTF-8 bytes. */
 int64_t freak_v4_word_length(int64_t value);

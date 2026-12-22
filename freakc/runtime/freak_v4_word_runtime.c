@@ -1,6 +1,7 @@
 #include "freak_v4_word_runtime.h"
 #include "freak_runtime.h"
 
+#include <float.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stddef.h>
@@ -819,6 +820,56 @@ int64_t freak_v4_word_chr(int64_t code) {
 double freak_v4_word_to_num(int64_t value) {
     (void)freak_v4_word_scalar_count(value);
     return freak_word_to_num(freak_llvm_word_view(value));
+}
+
+static size_t freak_v4_word_skip_digits(const unsigned char* data,
+                                        size_t offset, size_t length) {
+    while (offset < length && data[offset] >= '0' && data[offset] <= '9') offset++;
+    return offset;
+}
+
+void freak_v4_word_parse_num_checked(int64_t value, int64_t* out_is_some,
+                                     double* out_value) {
+    if (!out_is_some || !out_value || (void*)out_is_some == (void*)out_value) {
+        freak_v4_word_panic("invalid checked num result slots");
+    }
+    size_t length = freak_v4_word_size(value);
+    if (length == SIZE_MAX) freak_v4_word_panic("byte length overflow");
+    const unsigned char* data = freak_v4_word_data(value);
+    (void)freak_v4_word_count(data, length);
+
+    size_t offset = 0;
+    if (offset < length && (data[offset] == '+' || data[offset] == '-')) offset++;
+    size_t whole = freak_v4_word_skip_digits(data, offset, length);
+    size_t digits = whole - offset;
+    offset = whole;
+    if (offset < length && data[offset] == '.') {
+        size_t fraction = freak_v4_word_skip_digits(data, offset + 1, length);
+        digits += fraction - (offset + 1);
+        offset = fraction;
+    }
+    bool valid = digits > 0;
+    if (valid && offset < length && (data[offset] == 'e' || data[offset] == 'E')) {
+        offset++;
+        if (offset < length && (data[offset] == '+' || data[offset] == '-')) offset++;
+        size_t exponent = freak_v4_word_skip_digits(data, offset, length);
+        valid = exponent > offset;
+        offset = exponent;
+    }
+    valid = valid && offset == length;
+
+    double result = 0.0;
+    if (valid) {
+        /* Every byte is a digit, sign, point or exponent mark, so the view's
+           terminator is where strtod stops. */
+        result = freak_word_to_num(freak_llvm_word_view(value));
+        if (result > DBL_MAX || result < -DBL_MAX) {
+            valid = false;
+            result = 0.0;
+        }
+    }
+    *out_value = result;
+    *out_is_some = valid ? 1 : 0;
 }
 
 /* word.byte_at(i): the UTF-8 byte at byte index i, or -1 outside the word
