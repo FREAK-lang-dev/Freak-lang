@@ -1,0 +1,36 @@
+-- Loans of block-local values are fine while the block runs, and an outer
+-- holder may be pointed at a live value again before its next use.
+-- bible: 4.1
+-- expect: run
+-- stdout: gone
+-- stdout: keep
+-- stdout: gone
+-- stdout: gone
+-- stdout: inner
+-- stdout: keep
+
+shape Note { text: word, n: int }
+task main() -> int {
+    pilot a = Note { text: "keep", n: 3 }
+    pilot mut r = lend a
+    if true {
+        pilot tmp = Note { text: "gone", n: 1 }
+        r = lend tmp
+        say r.text
+    }
+    r = lend a
+    say r.text
+    repeat 2 times {
+        pilot tmp = Note { text: "gone", n: 1 }
+        r = lend tmp
+        say r.text
+    }
+    pilot held = lend a
+    if true {
+        pilot tmp = Note { text: "inner", n: 1 }
+        pilot held = lend tmp
+        say held.text
+    }
+    say held.text
+    give back 0
+}

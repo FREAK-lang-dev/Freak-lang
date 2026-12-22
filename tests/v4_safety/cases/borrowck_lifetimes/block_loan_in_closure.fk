@@ -1,0 +1,15 @@
+-- A closure that borrows a block-local value cannot leave the block either.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+task main() -> int {
+    pilot base = 1
+    pilot mut f = |x: int| => base + x
+    if true {
+        pilot tmp = 5
+        f = |x: int| => tmp + x
+    }
+    say f(1)
+    give back 0
+}

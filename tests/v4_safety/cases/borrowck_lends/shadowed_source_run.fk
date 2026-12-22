@@ -1,0 +1,17 @@
+-- A new binding may reuse the name of a lent value: it is not a write to it.
+-- bible: 4.1
+-- expect: run
+-- stdout: inner
+-- stdout: outer
+
+shape Note { text: word, n: int }
+task main() -> int {
+    pilot tmp = Note { text: "outer", n: 2 }
+    pilot r = lend tmp
+    if true {
+        pilot tmp = Note { text: "inner", n: 9 }
+        say tmp.text
+    }
+    say r.text
+    give back 0
+}

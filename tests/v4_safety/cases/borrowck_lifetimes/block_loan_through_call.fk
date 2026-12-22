@@ -1,0 +1,17 @@
+-- A call that hands its lent argument back keeps the loan alive.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+shape Note { text: word, n: int }
+task pick(lend x: Note) -> lend Note { give back lend x }
+task main() -> int {
+    pilot a = Note { text: "keep", n: 3 }
+    pilot mut r = lend a
+    if true {
+        pilot tmp = Note { text: "gone", n: 1 }
+        r = pick(lend tmp)
+    }
+    say r.text
+    give back 0
+}
