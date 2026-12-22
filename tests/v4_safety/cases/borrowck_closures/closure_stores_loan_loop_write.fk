@@ -1,0 +1,22 @@
+-- A closure may skip its store, so the loan of an earlier pass can still be
+-- in the holder when the loop writes the owner again.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: b is still on loan
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut b = Ship { hp: 2 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    pilot mut i = 0
+    repeat 3 times {
+        b.hp = i
+        pilot aim = mut |k: int| { if k == 0 { p.r = lend b } }
+        aim(i)
+        i += 1
+        say p.r.hp
+    }
+    give back 0
+}

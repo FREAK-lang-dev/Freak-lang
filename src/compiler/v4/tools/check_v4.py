@@ -4792,8 +4792,11 @@ EXECUTABLE_SMOKES = [
             "transferred-alias-source-rebind-status=blocked",
             "closure-aggregate-write-parse-diagnostics=0",
             "closure-aggregate-write-ty-diagnostics=0",
-            "closure-aggregate-write-mir-diagnostics=1",
-            "closure-aggregate-write-rejected=true",
+            "closure-aggregate-write-mir-diagnostics=0",
+            "closure-aggregate-write-borrow-diagnostics=1",
+            "closure-aggregate-write-status=blocked",
+            "closure-local-loan-mir-diagnostics=1",
+            "closure-local-loan-rejected=true",
             "closure-leaf-write-mir-diagnostics=0",
             "closure-leaf-write-borrow-diagnostics=0",
             "closure-leaf-write-status=clean",
@@ -18302,27 +18305,37 @@ NATIVE_CLOSURES_NESTED_EXPECTED = ("14\n11\n106\n12\n7\n201\n202\n6\n202\n4\n3\n
 # Aggregate lend slots: loans stored where a tuple, shape, route payload or
 # generic instance is declared, and closure writes to their lend-free leaves.
 NATIVE_LEND_SLOTS_EXPECTED = "10\n1\n42\n6\n10\n32\n40\n1\n1\n0\nTakeru\n5\n11\n300\n20\n"
+# Loans stored into existing slots, whole aggregates, routes and array elements,
+# in loops and from mut closures.
+NATIVE_LEND_SLOT_STORES_EXPECTED = "40\n30\n72\n13\n5\n6\n1\nMeiya 2\n8\n1\n2\n50\n1\n12\n"
 NATIVE_LEND_SLOT_SHIP = "shape Ship { hp: int }\n"
 NATIVE_LEND_SLOTS_REJECTED = (
-    # A loan enters an aggregate only where it is declared: storing one into
-    # existing storage could outlive a local whose block ends first.
-    ("tier3_lend_slot_rebind", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
-     "    pilot mut b = Ship { hp: 4 }\n    pilot mut holder = (lend mut a, 0)\n    holder.0 = lend mut b\n"
+    # Stores into existing slots run (lend_slot_stores_native.fk); Meiya
+    # keeps the new owner frozen and ends its loan with its block.
+    ("tier3_lend_slot_rebind_owner_write", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
+     "    pilot mut b = Ship { hp: 4 }\n    pilot mut holder = (lend mut a, 0)\n    holder.0 = lend mut b\n    b.hp = 1\n"
      "    give back holder.0.hp\n}\n",
-     "native writes that store a loan into existing aggregate storage are not yet supported: holder.0"),
+     "Meiya refuses this rewrite while the value is borrowed"),
     ("tier3_lend_slot_scope_escape", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
      "    pilot mut outer = (lend mut a, 0)\n    if true {\n        pilot mut tmp = Ship { hp: 1 }\n"
      "        pilot inner = (lend mut tmp, 0)\n        outer = inner\n    }\n    give back outer.0.hp\n}\n",
      "Meiya ends a loan with the block that owns its source"),
-    # The same store with the owner outside the block is only a native fence.
-    ("tier3_lend_slot_scope_store", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
-     "    pilot mut tmp = Ship { hp: 1 }\n    pilot mut outer = (lend mut a, 0)\n    if true {\n"
-     "        pilot inner = (lend mut tmp, 0)\n        outer = inner\n    }\n    give back outer.0.hp\n}\n",
-     "native writes that store a loan into existing aggregate storage are not yet supported: outer"),
-    ("tier3_lend_slot_route_reassign", NATIVE_LEND_SLOT_SHIP + "route Pick {\n    Got { r: lend mut Ship }\n    Nobody\n}\n"
-     "task main() -> int {\n    pilot mut p = Pick::Nobody\n    pilot mut t = Ship { hp: 1 }\n"
-     "    p = Pick::Got { r: lend mut t }\n    give back 0\n}\n",
-     "native writes that store a loan into existing aggregate storage are not yet supported: p"),
+    ("tier3_lend_slot_route_escape", NATIVE_LEND_SLOT_SHIP + "route Pick {\n    Got { r: lend mut Ship }\n    Nobody\n}\n"
+     "task n(p: Pick) -> int {\n    when p {\n        Pick::Got { r } -> give back r.hp\n        Pick::Nobody -> give back 0\n    }\n}\n"
+     "task main() -> int {\n    pilot mut p = Pick::Nobody\n    if true {\n        pilot mut t = Ship { hp: 1 }\n"
+     "        p = Pick::Got { r: lend mut t }\n    }\n    give back n(p)\n}\n",
+     "Meiya ends a loan with the block that owns its source"),
+    # A write to the owner earlier in a loop's block meets last pass's loan.
+    ("tier3_lend_slot_loop_owner_write", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n    pilot mut b = Ship { hp: 4 }\n"
+     "    pilot mut holder = (lend a, 0)\n    repeat 2 times {\n        b.hp = 7\n        holder.1 = holder.0.hp\n"
+     "        holder.0 = lend b\n    }\n    give back holder.1\n}\n",
+     "b is still on loan from statement"),
+    # A method has no effect summary: a loan stored through its lend mut self
+    # would reach a caller that never sees it.
+    ("tier3_lend_slot_store_through_self", NATIVE_LEND_SLOT_SHIP + "shape Peek { r: lend Ship }\n"
+     "impl Peek {\n    task aim(lend mut self) -> void {\n        pilot t = Ship { hp: 5 }\n        self.r = lend t\n    }\n}\n"
+     "task main() -> int { give back 0 }\n",
+     "native writes that store a loan into storage the task borrows are not yet supported: self"),
     # Word, list and dyn loans keep their own carriers; none is a slot yet.
     ("tier3_lend_slot_word", "task main() -> int {\n    pilot w = \"hi\"\n    pilot holder = (lend w, 7)\n    give back holder.1\n}\n",
      "native aggregate lend slots are not yet supported: (lend word,int).0"),
@@ -19806,6 +19819,7 @@ def check_v4_native_shapes() -> None:
         ("raw_alloc", "raw_alloc_native.fk", NATIVE_RAW_ALLOC_EXPECTED),
         ("layout_consts", "layout_consts_native.fk", NATIVE_LAYOUT_CONSTS_EXPECTED),
         ("lend_slots", "lend_slots_native.fk", NATIVE_LEND_SLOTS_EXPECTED),
+        ("lend_slot_stores", "lend_slot_stores_native.fk", NATIVE_LEND_SLOT_STORES_EXPECTED),
         ("dyn_owned", "dyn_owned_native.fk", NATIVE_DYN_OWNED_EXPECTED),
         ("drops_temporaries", "drops_temporaries_native.fk", "40\n6\n50\n9\n3\n"),
         ("zero_fill", "zero_fill_native.fk", "9\n5\n0\n1\n"),
@@ -23196,13 +23210,27 @@ def check_v4_native_closures_nested() -> None:
         ("tier3_closure_returns_disagree_mir", "task main() -> int {\n    pilot t = \"a\"\n    pilot f = |n: int| {\n"
          "        if n > 0 { give back n }\n        give back t\n    }\n    give back 0\n}\n",
          "Yuuko found closure returns that disagree: int and word"),
-        # The effect summary refuses a write that installs a loan into
-        # captured storage; a lend-free leaf write passes it and runs
-        # (closure_leaf_writes in lend_slots_native.fk).
-        ("tier3_closure_installs_loan", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
+        # A closure may store a loan of one capture into another: Meiya then
+        # keeps the source on loan (closure_loan_stores in
+        # lend_slot_stores_native.fk runs one). The effect summary refuses a
+        # loan of the closure's own local, one of a source the closure also
+        # writes, and a loan copied out of another holder.
+        ("tier3_closure_installs_loan_source_write", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
          "    pilot mut holder = (lend mut first, 0)\n    pilot writer = mut |_| { holder.0 = lend mut second }\n    writer()\n"
+         "    second.hp = 9\n    give back holder.0.hp\n}\ntask main() -> int {\n    say run(Ship { hp: 2 }, Ship { hp: 3 })\n    give back 0\n}\n",
+         "Meiya refuses this rewrite while the value is borrowed"),
+        ("tier3_closure_installs_local_loan", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
+         "    pilot mut holder = (lend mut first, 0)\n    pilot writer = mut |_| {\n        pilot mut own = Ship { hp: 4 }\n        holder.0 = lend mut own\n    }\n    writer()\n"
          "    give back holder.0.hp\n}\ntask main() -> int {\n    say run(Ship { hp: 2 }, Ship { hp: 3 })\n    give back 0\n}\n",
-         "Meiya cannot model closure writes into loan-bearing captured storage yet"),
+         "Meiya cannot follow this closure write into loan-bearing captured storage"),
+        ("tier3_closure_installs_loan_source_used", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
+         "    pilot mut holder = (lend mut first, 0)\n    pilot writer = mut |k: int| {\n        if k > 0 { holder.0 = lend mut second } else { second.hp = 1 }\n    }\n    writer(1)\n"
+         "    give back holder.0.hp\n}\ntask main() -> int {\n    say run(Ship { hp: 2 }, Ship { hp: 3 })\n    give back 0\n}\n",
+         "Meiya cannot follow this closure write into loan-bearing captured storage"),
+        ("tier3_closure_installs_copied_loan", "shape Ship { hp: int }\ntask run(first: Ship, second: Ship) -> int {\n"
+         "    pilot mut holder = (lend first, 0)\n    pilot other = lend second\n    pilot writer = mut |_| { holder.0 = other }\n    writer()\n"
+         "    give back holder.0.hp\n}\ntask main() -> int {\n    say run(Ship { hp: 2 }, Ship { hp: 3 })\n    give back 0\n}\n",
+         "Meiya cannot follow this closure write into loan-bearing captured storage"),
     )
     for stem, text, reason in rejected_cases:
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"

@@ -6881,10 +6881,10 @@ task v4_mir_closure_capture_diag(mir_id: int, mode: word, capture_name: word, ca
 }
 
 -- A mut closure writing loan-bearing captured storage could install a loan
--- the creating frame never sees. The closure's effect summary below proves
--- the writes it can; the rest are refused here.
+-- the creating frame never sees. The closure's effect summary below hands the
+-- loans it can follow to Meiya; the rest are refused here.
 task v4_mir_closure_loan_write_diag(mir_id: int, capture_name: word, capture_ty: word, capture_span: word) -> void {
-    v4_mir_add_type_error(mir_id, capture_span, "Meiya cannot model closure writes into loan-bearing captured storage yet", "move the rebind outside the closure or pass the projected slot through an explicit lend mut task; " + capture_name + " has type " + capture_ty + " and this closure's effect summary shows a write that can install a loan")
+    v4_mir_add_type_error(mir_id, capture_span, "Meiya cannot follow this closure write into loan-bearing captured storage", capture_name + " has type " + capture_ty + " and could keep a loan the creating task never sees; a mut closure may store `lend x` of another captured value it uses for nothing else, or move the store outside the closure")
 }
 
 -- The local a place is rooted at, through fields and indexes; -1 for any
@@ -6904,24 +6904,117 @@ task v4_mir_closure_place_root_local(mir_id: int, body_id: int, place_id: int) -
     give back 0 - 1
 }
 
--- Closure effect summary (tier 3): can the lowered closure body install a
--- loan into capture capture_id's storage? Only a write to a loan-bearing
+-- True when a place names storage of its own root local: only fields on the
+-- way, and no step through a loan.
+task v4_mir_closure_place_is_own_storage(mir_id: int, body_id: int, place_id: int) -> bool {
+    pilot place = place_id
+    pilot steps = 0
+    repeat until place < 0 or steps > 64 {
+        if v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local { give back true }
+        if v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_field { give back false }
+        pilot base = v4_mir_place_base(mir_id, body_id, place)
+        if base < 0 or base >= place or v4_ty_is_lend_type(v4_mir_place_ty(mir_id, body_id, base)) { give back false }
+        place = base
+        steps += 1
+    }
+    give back false
+}
+
+-- The capture an rvalue reads, through any place; -1 for anything else.
+task v4_mir_closure_read_root(mir_id: int, body_id: int, value: int) -> int {
+    if value < 0 { give back 0 - 1 }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
+    if kind == v4_mir_rvalue_use_place { give back v4_mir_closure_place_root_local(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value)) }
+    if kind == v4_mir_rvalue_use_local { give back v4_mir_rvalue_local_id(mir_id, body_id, value) }
+    give back 0 - 1
+}
+
+-- How often a closure body names a capture: reads through any place, writes
+-- and nested captures. A read whose root cannot be seen counts by its text.
+task v4_mir_closure_capture_mentions(mir_id: int, body_id: int, inner: int) -> int {
+    pilot name = v4_mir_local_name(mir_id, body_id, inner)
+    pilot mentions = 0
+    pilot value = 0
+    repeat until value >= v4_mir_body_rvalue_count(mir_id, body_id) {
+        pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
+        if kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_use_local {
+            if v4_mir_closure_read_root(mir_id, body_id, value) == inner { mentions += 1 }
+        } else if v4_mir_capture_mode_for_kind(kind) != "" {
+            if v4_mir_rvalue_text(mir_id, body_id, value) == name { mentions += 1 }
+        }
+        value += 1
+    }
+    pilot stmt = 0
+    repeat until stmt >= v4_mir_body_stmt_count(mir_id, body_id) {
+        pilot place = v4_mir_stmt_place(mir_id, body_id, stmt)
+        if place >= 0 and v4_mir_closure_place_root_local(mir_id, body_id, place) == inner { mentions += 1 }
+        stmt += 1
+    }
+    give back mentions
+}
+
+-- The captures a stored value lends, ";id;id;" with repeats, or "?" when the
+-- value holds a loan Meiya could not follow back to the creating frame. A
+-- loan is followed only when it is written there: `lend x` / `lend mut x` of
+-- a capture's own storage, alone or in an aggregate literal. The capture may
+-- hold no loan itself, since loans of loans would need a second step.
+task v4_mir_closure_stored_loans(mir_id: int, body_id: int, value: int, target: int, depth: int) -> word {
+    if value < 0 or depth > 32 { give back "?" }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, value)
+    if value_ty.contains("closure[") { give back "?" }
+    if not v4_ty_type_may_store_lend(ty_id, value_ty) { give back ";" }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
+    if kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut {
+        pilot operand = v4_mir_rvalue_lhs(mir_id, body_id, value)
+        pilot source = v4_mir_closure_read_root(mir_id, body_id, operand)
+        if source < 0 or source == target or not v4_mir_body_local_is_closure_capture(mir_id, body_id, source) { give back "?" }
+        if v4_ty_type_may_store_lend(ty_id, v4_mir_local_ty(mir_id, body_id, source)) { give back "?" }
+        if v4_mir_rvalue_kind(mir_id, body_id, operand) == v4_mir_rvalue_use_place and not v4_mir_closure_place_is_own_storage(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, operand)) { give back "?" }
+        if kind == v4_mir_rvalue_lend_mut { give back ";" + word_from_int(source) + "!;" }
+        give back ";" + word_from_int(source) + ";"
+    }
+    if not v4_mir_rvalue_is_aggregate_kind(kind) or kind == v4_mir_rvalue_closure { give back "?" }
+    pilot out = ";"
+    pilot child = 0
+    repeat until child >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) {
+        pilot stored = v4_mir_closure_stored_loans(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child), target, depth + 1)
+        if stored == "?" { give back "?" }
+        out = out + v4_slice(stored, 1, stored.length())
+        child += 1
+    }
+    give back out
+}
+
+-- Closure effect summary (tier 3): which loans can the lowered closure body
+-- install into capture capture_id's storage? Only a write to a loan-bearing
 -- place rooted at the capture can: an assignment whose written place may
 -- store a lend, `lend mut` of such a place, or a nested mut closure capturing
 -- it. Writes to lend-free leaves of loan-bearing storage (an `int` slot of a
--- tuple that also holds a lend) install nothing. A write whose root the
--- summary cannot see counts as installing one.
-task v4_mir_closure_capture_installs_loan(mir_id: int, closure_body: int, capture_id: int) -> bool {
+-- tuple that also holds a lend) install nothing: ";". An assignment of loans
+-- of other captures answers ";id;id;" (see v4_mir_closure_stored_loans), and
+-- the creating frame treats each source as lent to the capture from then on.
+-- The body runs any number of times and its loans outlive each run, so a
+-- source must be used for nothing else in it, and a `lend mut` source once.
+-- Everything else answers "?", and so does a write whose root the summary
+-- cannot see.
+task v4_mir_closure_capture_loan_effect(mir_id: int, closure_body: int, capture_id: int) -> word {
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot inner = v4_mir_body_closure_capture_local(mir_id, closure_body, capture_id)
-    if inner < 0 { give back true }
+    if inner < 0 { give back "?" }
     pilot name = v4_mir_local_name(mir_id, closure_body, inner)
+    pilot effect = ";"
     pilot stmt = 0
     repeat until stmt >= v4_mir_body_stmt_count(mir_id, closure_body) {
         pilot place = v4_mir_stmt_place(mir_id, closure_body, stmt)
         if v4_mir_stmt_kind(mir_id, closure_body, stmt) == v4_mir_stmt_assign and place >= 0 {
             pilot root = v4_mir_closure_place_root_local(mir_id, closure_body, place)
-            if (root == inner or root < 0) and v4_ty_type_may_store_lend(ty_id, v4_mir_place_ty(mir_id, closure_body, place)) { give back true }
+            if (root == inner or root < 0) and v4_ty_type_may_store_lend(ty_id, v4_mir_place_ty(mir_id, closure_body, place)) {
+                if root < 0 or not v4_mir_closure_place_is_own_storage(mir_id, closure_body, place) { give back "?" }
+                pilot stored = v4_mir_closure_stored_loans(mir_id, closure_body, v4_mir_stmt_rvalue(mir_id, closure_body, stmt), inner, 0)
+                if stored == "?" { give back "?" }
+                effect = effect + v4_slice(stored, 1, stored.length())
+            }
         }
         stmt += 1
     }
@@ -6934,16 +7027,57 @@ task v4_mir_closure_capture_installs_loan(mir_id: int, closure_body: int, captur
                 pilot operand_kind = v4_mir_rvalue_kind(mir_id, closure_body, operand)
                 if operand_kind == v4_mir_rvalue_use_place {
                     pilot root = v4_mir_closure_place_root_local(mir_id, closure_body, v4_mir_rvalue_lhs(mir_id, closure_body, operand))
-                    if root == inner or root < 0 { give back true }
+                    if root == inner or root < 0 { give back "?" }
                 } else if operand_kind != v4_mir_rvalue_use_local or v4_mir_rvalue_text(mir_id, closure_body, operand) == name {
-                    give back true
+                    give back "?"
                 }
             }
         }
-        if kind == v4_mir_rvalue_capture_borrow_mut and v4_mir_rvalue_text(mir_id, closure_body, value) == name and v4_ty_type_may_store_lend(ty_id, v4_mir_rvalue_ty(mir_id, closure_body, value)) { give back true }
+        if kind == v4_mir_rvalue_capture_borrow_mut and v4_mir_rvalue_text(mir_id, closure_body, value) == name and v4_ty_type_may_store_lend(ty_id, v4_mir_rvalue_ty(mir_id, closure_body, value)) { give back "?" }
         value += 1
     }
-    give back false
+    -- Each source is named by its loans in this effect and nowhere else.
+    pilot at = 1
+    repeat until at >= effect.length() {
+        pilot stop = v4_index_of_from(effect, ";", at)
+        pilot entry = v4_slice(effect, at, stop)
+        pilot source_text = entry
+        if entry.ends_with("!") { source_text = v4_slice(entry, 0, entry.length() - 1) }
+        pilot loans = v4_mir_closure_effect_loans_of(effect, source_text)
+        if entry.ends_with("!") and loans != 1 { give back "?" }
+        if v4_mir_closure_capture_mentions(mir_id, closure_body, word_to_int(source_text)) != loans { give back "?" }
+        at = stop + 1
+    }
+    give back effect
+}
+
+-- How many loans of one source an effect lists, shared or mut.
+task v4_mir_closure_effect_loans_of(effect: word, source_text: word) -> int {
+    pilot loans = 0
+    pilot at = 1
+    repeat until at >= effect.length() {
+        pilot stop = v4_index_of_from(effect, ";", at)
+        pilot entry = v4_slice(effect, at, stop)
+        if entry == source_text or entry == source_text + "!" { loans += 1 }
+        at = stop + 1
+    }
+    give back loans
+}
+
+-- Mark the creating frame's captures with a transferred loan: the target
+-- takes it, each source gives it. A capture never does both, since a source
+-- holds no loan itself.
+task v4_mir_closure_mark_loans(mir_id: int, body_id: int, children_handle: int, capture_id: int, param_count: int, effect: word) -> void {
+    if effect == ";" { give back }
+    v4_mir_set_capture_op(mir_id, body_id, word_to_int(array_get(children_handle, capture_id)), v4_mir_capture_op_takes_loan)
+    pilot at = 1
+    repeat until at >= effect.length() {
+        pilot stop = v4_index_of_from(effect, ";", at)
+        pilot entry = v4_slice(effect, at, stop)
+        if entry.ends_with("!") { entry = v4_slice(entry, 0, entry.length() - 1) }
+        v4_mir_set_capture_op(mir_id, body_id, word_to_int(array_get(children_handle, word_to_int(entry) - param_count)), v4_mir_capture_op_gives_loan)
+        at = stop + 1
+    }
 }
 
 -- Generic instances (tier 3, monomorphization). In native lowering a call to
@@ -7654,7 +7788,11 @@ task v4_mir_try_lower_closure_expr(mir_id: int, body_id: int, stream_id: int, fi
         pilot capture_id = 0
         repeat until capture_id >= array_len(children_handle) {
             if v4_mir_name_list_contains(loan_pending, word_from_int(capture_id)) {
-                if summary_body < 0 or v4_mir_closure_capture_installs_loan(summary_mir, summary_body, capture_id) {
+                pilot effect = "?"
+                if summary_body >= 0 { effect = v4_mir_closure_capture_loan_effect(summary_mir, summary_body, capture_id) }
+                if effect != "?" {
+                    v4_mir_closure_mark_loans(mir_id, body_id, children_handle, capture_id, v4_mir_body_callable_param_count(summary_mir, summary_body), effect)
+                } else {
                     pilot capture: int = word_to_int(array_get(children_handle, capture_id))
                     v4_mir_closure_loan_write_diag(mir_id, v4_mir_rvalue_text(mir_id, body_id, capture), v4_mir_rvalue_ty(mir_id, body_id, capture), v4_mir_rvalue_span(mir_id, body_id, capture))
                 }
