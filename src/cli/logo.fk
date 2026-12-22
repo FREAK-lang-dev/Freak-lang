@@ -33,7 +33,7 @@ pilot cli_logo_dice = -1
 task cli_logo_roll() -> int {
     if cli_logo_dice >= 0 { give back cli_logo_dice }
     pilot wanted = process::env("FREAK_LOGO")
-    if wanted != "" and wanted.length() < 6 and is_numeric(wanted) { cli_logo_dice = wanted.to_int() }
+    if cli_fx_decimal(wanted) { cli_logo_dice = wanted.to_int() }
     else { cli_logo_dice = cli_fx_hash(time::now_ms() % 1000003, 29) }
     give back cli_logo_dice
 }
