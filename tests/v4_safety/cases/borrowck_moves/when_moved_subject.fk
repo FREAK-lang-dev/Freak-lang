@@ -1,0 +1,14 @@
+-- The subject is read even when no arm looks at it.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: moved
+
+task eat(w: word) -> void { say w }
+task main() -> int {
+    pilot w = "a" + "b"
+    eat(w)
+    when w {
+        _ -> say "any"
+    }
+    give back 0
+}
