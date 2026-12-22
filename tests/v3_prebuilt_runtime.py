@@ -74,6 +74,18 @@ def main() -> int:
             assert not used(install.build("--opt=0", *flags, **extra)), f"{flags} {extra}: used packaged objects"
         print("ok  builds that need their own runtime objects compile them")
 
+        if sys.platform.startswith("linux"):
+            clang = shutil.which(os.environ.get("FREAK_CLANG", "clang"))
+            arch = os.uname().machine
+            for triple, expected in ((f"{arch}-suse-linux", True), (f"{arch}-alpine-linux-musl", False),
+                                     ("riscv64-unknown-linux-gnu", False)):
+                driver = install.root / f"clang-{triple}"
+                driver.write_text(f'#!/bin/sh\n[ "$*" = -dumpmachine ] && {{ echo {triple}; exit; }}\n'
+                                  f'exec "{clang}" "$@"\n', encoding="utf-8")
+                driver.chmod(0o755)
+                assert used(install.build("--opt=0", FREAK_CLANG=str(driver))) == expected, triple
+            print("ok  only Clangs that link for the packaged target use the objects")
+
         def damaged(name: str, change) -> None:
             install.restore()
             change()

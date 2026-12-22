@@ -60,7 +60,9 @@ task cli_prebuilt_target_matches(wanted: word, clang_executable: word) -> bool {
     if native == "" or cli_tool_capture_problem != "" { give back false }
     if cli_target_arch_family(native) != cli_target_arch_family(wanted) { give back false }
     if cli_target_os_family(native) != cli_target_os_family(wanted) { give back false }
-    if wanted.ends_with("-gnu") and not native.ends_with("-gnu") { give back false }
+    -- Linux objects are for glibc. openSUSE's triple ends in "-linux" with no
+    -- C library named, so refuse the others by name rather than require "-gnu".
+    if native.contains("musl") or native.contains("uclibc") or native.contains("x32") or native.contains("ohos") { give back false }
     give back true
 }
 
