@@ -50,7 +50,7 @@ class ProgramFixture(unittest.TestCase):
         lib, user = str(self.lib), str(self.user)
         self.keys = {lib: units.module_key(IDENTITY, lib, texts[lib], [], []),
                      user: units.module_key(IDENTITY, user, texts[user], [[lib, texts[lib]]], [])}
-        self.record = {"identity": IDENTITY, "clean": True, "facts": "words", "tls": True, "modules": {
+        self.record = {"identity": IDENTITY, "clean": True, "facts": "words", "tls": True, "ui": True, "modules": {
             lib: {"spelling": lib, "text": texts[lib], "key": self.keys[lib], "reaches": []},
             user: {"spelling": user, "text": texts[user], "key": self.keys[user], "reaches": [lib]}}}
         self.cache.mkdir()
@@ -73,6 +73,7 @@ class ReusePlanTests(ProgramFixture):
         plan = self.plan()
         self.assertEqual(plan.keys, self.keys)
         self.assertTrue(plan.tls)
+        self.assertTrue(plan.ui)
         self.assertEqual(plan.arguments(), [f"reuse={self.lib}", f"reuse={self.user}", "facts=words"])
 
     def test_modules_are_named_as_the_compiler_spelled_them(self) -> None:
