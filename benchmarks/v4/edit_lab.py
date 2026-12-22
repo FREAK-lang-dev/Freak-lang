@@ -146,9 +146,9 @@ def build(command: list[str], directory: Path, out: Path, expected: str) -> dict
     if result["exit"] != 0 or not out.is_file():
         raise RuntimeError(f"build failed ({result['exit']}): {' '.join(command)}\n{result['log']}")
     if "--incremental" in command:
-        counts = [line for line in result["log"].splitlines() if line.startswith("v4-incremental modules=")]
+        counts = [line for line in result["output"].splitlines() if line.startswith("v4-incremental modules=")]
         # A build that fell back to the whole module is not the scenario.
-        if len(counts) != 1 or "v4-incremental skip=off" in result["log"]:
+        if len(counts) != 1 or "v4-incremental skip=off" in result["output"]:
             raise RuntimeError(f"not an incremental build:\n{result['log']}")
         fields = dict(field.split("=", 1) for field in counts[0].split()[1:])
         sample.update({key: int(fields[key]) for key in ("compiled", "reused", "skipped")})
@@ -225,7 +225,7 @@ def main() -> int:
     if args.v4_compiler is None:
         sys.path.insert(0, str(perf_lab.TOOLS))
         import build_v4
-        args.v4_compiler = build_v4.bootstrap(clang, perf_lab.shipping_engine_opt())
+        args.v4_compiler = build_v4.bootstrap(clang, perf_lab.shipping_engine_opt(), allow_prebuilt=False)
     args.v4_compiler = args.v4_compiler.resolve()
     report = {"schema": SCHEMA, "host": platform.platform(), "cpu": perf_lab.cpu_model(), "cpus": os.cpu_count(),
               "git_head": perf_lab.first_line(["git", "-C", str(ROOT), "rev-parse", "HEAD"]),
