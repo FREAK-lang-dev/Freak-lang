@@ -14644,8 +14644,8 @@ task v4_mir_try_lower_word_named_intrinsic(mir_id: int, body_id: int, stream_id:
 task v4_mir_try_lower_word_instance_intrinsic(mir_id: int, body_id: int, stream_id: int, receiver: int, receiver_ty: word, method: word, open_token: int, close_token: int, span: word, text: word) -> int {
     pilot kind = v4_ty_word_intrinsic_member_kind(receiver_ty, method)
     if kind == "" and v4_mir_file_is_bootstrap(mir_id) { kind = v4_ty_bootstrap_intrinsic_member_kind(receiver_ty, method) }
-    -- Std modules keep V3.5's lenient word.to_num() in strict builds too.
-    if kind == "" and method == "to_num" and v4_module_offset_is_std(v4_span_start(span)) { kind = v4_ty_bootstrap_intrinsic_member_kind(receiver_ty, method) }
+    -- Std and alternative-3 modules keep V3.5's lenient word.to_num() in strict builds too.
+    if kind == "" and method == "to_num" and v4_module_offset_is_v3_source(v4_span_start(span)) { kind = v4_ty_bootstrap_intrinsic_member_kind(receiver_ty, method) }
     if kind == "" { give back 0 - 1 }
     pilot args = v4_mir_lower_word_intrinsic_args(mir_id, body_id, stream_id, kind, receiver, open_token, close_token, span)
     give back v4_mir_add_word_intrinsic(mir_id, body_id, kind, args, text, span)
@@ -14711,9 +14711,9 @@ task v4_mir_try_lower_system_named_intrinsic(mir: int, body: int, stream: int, f
         start = v4_mir_skip_trivia(stream, end + 1)
     }
     pilot bootstrap_kind = ""
-    -- Std modules parse as bootstrap files (decided 2026-12-12), so they
+    -- Std and alternative-3 modules parse as bootstrap files, so they
     -- keep V3.5's word-returning fs::read and process::arg in strict builds.
-    pilot word_form: bool = v4_mir_file_is_bootstrap(mir) or v4_module_offset_is_std(v4_span_start(span))
+    pilot word_form: bool = v4_mir_file_is_bootstrap(mir) or v4_module_offset_is_v3_source(v4_span_start(span))
     if word_form and not checked_read { bootstrap_kind = v4_ty_bootstrap_system_word_kind(kind) }
     if bootstrap_kind != "" {
         give back v4_mir_add_word_intrinsic(mir, body, bootstrap_kind, args, v4_mir_expr_text(stream, first, last + 1), span)
