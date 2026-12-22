@@ -607,8 +607,10 @@ jobs:
 
       # B2 measurements per platform (report only: times, peak memory, object
       # sizes, and the binary size LLVM adds). The runner's Clang is not the
-      # pinned LLVM, so the times compare two LLVM versions.
+      # pinned LLVM, so the times compare two LLVM versions. No number here can
+      # fail the job, so the merge queue skips it; nightly and manual runs keep it.
       - name: Measure the in-process route (report only)
+        if: github.event_name != 'merge_group'
         run: python -B -u benchmarks/v4/llvm_inprocess_measure.py --runs 1
 
       # B3: freak's own link plan on arm64 Linux (glibc's loader and
