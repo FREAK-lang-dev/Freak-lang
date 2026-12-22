@@ -1,0 +1,10 @@
+-- List::filled takes its value: it becomes the first element.
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved
+
+task main() -> int {
+    pilot name = "Mei" + "ya"
+    pilot xs = List::filled(name, 3)
+    say name
+    give back xs.length()
+}

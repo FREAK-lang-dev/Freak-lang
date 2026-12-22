@@ -1,0 +1,9 @@
+-- A list cannot be made with a negative number of slots.
+-- expect: panic
+-- panic: container length is negative or too large
+
+task main() -> int {
+    pilot n = process::args_count() - 5
+    pilot xs: List<word> = List::with_capacity(n)
+    give back xs.length()
+}
