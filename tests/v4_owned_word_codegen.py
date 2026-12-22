@@ -51,6 +51,10 @@ EXPECTED = {
     "shared_fields_native.fk": ("90\n35\n80\n3\nnew-1 lead-40\nswap-7\n5\n2\nleft-2\nslot-9\nempty\n"
                                 "kid0 under root\nkid1 under root\n12\ndeep-13\nwrapped\n"),
     "shared_views_native.fk": "3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nstart!\nline 1\nline 2\n8\n9\n9\n",
+    "shared_sums_native.fk": ("3\nnow 9\nempty\n5\nnick!\nnick!?\nnick!\ncd\n7\nbad x\n8\nbad zz\n4\n1\n-1\n"),
+    "sum_methods_native.fk": ("9\n7\n41\nover Yukikaze\nYukikaze#1\nquiet\n11\nno tag for Yukikaze-II\n5\n-1\n3 red\nno hull\n6\n0\n6\n77\n"
+                              "Yukikaze-II>new\n12\n12\n0\n"),
+    "when_places_native.fk": ("103\n5\n-1\n3\nLancer1!\n16\n2\nagain blue\nblue\n0\n8\nvhf\nHive8\n"),
     "shared_dyn_native.fk": "ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n",
     "dyn_carriers_native.fk": ("scout\ntank T5\n4\n8\n5\ntank T5\ntank T1\n0\nbad id -1\n1\ntank T1\nbad id -3\nbad id -3\n-3\nno dock -3\n"
                                "tank T9\n2\n7\n3\n0\nskipped\n7\n"),
