@@ -1,27 +1,27 @@
 {
   "schema": "freak.v4.runtime-vs-v3.v1",
   "mode": "timing",
-  "host": "Linux-6.18.44-fc-v3140-x86_64-with-glibc2.39",
+  "host": "Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39",
   "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
   "cpus": 4,
   "python": "3.13.18",
-  "git_head": "7be758053033e063640f13ca5f7aecadaa858f7a",
+  "git_head": "be66796efc5625f431895a6cb26dec6d8cec37cb",
   "clang": "Ubuntu clang version 18.1.3 (1ubuntu1)",
   "freak": {
-    "path": "/home/user/wt/rv3-perf/build/freak",
+    "path": "/home/user/Freak-lang/build/freak",
     "version": "\u001b[38;2;255;100;200mfreak\u001b[0m \u001b[1;37m0.16.1-dev\u001b[0m \u001b[2m(Afterburner)\u001b[0m",
-    "sha256": "92becdf377ef46472ee5eb047c8cfeffee3963bf6f1e40d7a673c26ef966eb26"
+    "sha256": "3a960307bafd2e1df4e4f46a9b0adb26116250bc98914b2b840c5c5530ab7e44"
   },
   "v4_compiler": {
-    "path": "/home/user/wt/rv3-perf/build/v4_smoke/v35_seed/freak_v4_compiler/freak_v4_compiler",
-    "sha256": "156a72f5197793001e26f93631956c2f6cf2357810f772328e8a3f9418e459f2"
+    "path": "/home/user/Freak-lang/build/v4_smoke/v35_seed/freak_v4_compiler/freak_v4_compiler",
+    "sha256": "18e90c0924fcb41eac16c6122fc7c838e389f0964e1212d0e673af3d1c2e9888"
   },
   "samples": 3,
   "warmups": 1,
   "loadavg_start": [
-    0.76,
-    1.12,
-    1.49
+    1.08,
+    1.04,
+    1.0
   ],
   "benchmarks": [
     {
@@ -33,123 +33,135 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.389,
-          "binary_sha256": "05e6486674b98a0499b1bad3bc3a5854029626eaab4f028b0b220473d932efc8",
+          "build_seconds": 0.366,
+          "binary_sha256": "5fa9e9b5eed16ec87eed0e8f863aebcc2f913b355b174dffbfb5f5779b34464a",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.2251,
-              "cpu": 0.2226,
-              "maxrss_kib": 30200
+              "wall": 0.335,
+              "cpu": 0.3322,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 0.231,
-              "cpu": 0.2304,
-              "maxrss_kib": 30200
+              "wall": 0.3231,
+              "cpu": 0.3221,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 0.2916,
-              "cpu": 0.2907,
-              "maxrss_kib": 30200
+              "wall": 0.2992,
+              "cpu": 0.2878,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.231,
+          "runs_ok": true,
+          "wall_median": 0.3231,
           "wall_range": [
-            0.2251,
-            0.2916
+            0.2992,
+            0.335
           ],
-          "cpu_median": 0.2304,
+          "cpu_median": 0.3221,
           "cpu_range": [
-            0.2226,
-            0.2907
+            0.2878,
+            0.3322
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 1.902,
-          "binary_sha256": "8b038251e6eaf5b4fa19e3e071d206bd25567c5e07cd3347228742e90cb2e846",
+          "build_seconds": 1.169,
+          "binary_sha256": "554b0e5c23c62215aa913e1a98e5f8a2057d4736014e86755a50cc9d8c6b8e47",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 1,
-              "wall": 0.2661,
-              "cpu": 0.2641,
-              "maxrss_kib": 30200
+              "wall": 0.3924,
+              "cpu": 0.3892,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.2935,
-              "cpu": 0.2863,
-              "maxrss_kib": 30200
+              "wall": 0.3339,
+              "cpu": 0.3317,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.2921,
-              "cpu": 0.2916,
-              "maxrss_kib": 30200
+              "wall": 0.3809,
+              "cpu": 0.3797,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.2921,
+          "runs_ok": true,
+          "wall_median": 0.3809,
           "wall_range": [
-            0.2661,
-            0.2935
+            0.3339,
+            0.3924
           ],
-          "cpu_median": 0.2863,
+          "cpu_median": 0.3797,
           "cpu_range": [
-            0.2641,
-            0.2916
+            0.3317,
+            0.3892
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.47,
-          "binary_sha256": "47b189ae314a6c4bdccbe4c2b71b0b1f2bcc683d703ad21cf900fae260da289c",
+          "build_seconds": 0.918,
+          "binary_sha256": "22058877505d08538b42d65e3e7757c7e92624da52425f70f64eadb22be08ddc",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.2792,
-              "cpu": 0.2788,
-              "maxrss_kib": 30200
+              "wall": 0.3236,
+              "cpu": 0.3158,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.2386,
-              "cpu": 0.2198,
-              "maxrss_kib": 30200
+              "wall": 0.3145,
+              "cpu": 0.313,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.254,
-              "cpu": 0.2507,
-              "maxrss_kib": 30200
+              "wall": 0.2941,
+              "cpu": 0.2907,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.254,
+          "runs_ok": true,
+          "wall_median": 0.3145,
           "wall_range": [
-            0.2386,
-            0.2792
+            0.2941,
+            0.3236
           ],
-          "cpu_median": 0.2507,
+          "cpu_median": 0.313,
           "cpu_range": [
-            0.2198,
-            0.2788
+            0.2907,
+            0.3158
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         }
       }
     },
@@ -162,123 +174,135 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.362,
-          "binary_sha256": "a74d7f9daf563d5918988cddf4bc6e524df5894f4d7e805cfbb757aa6f1b920a",
+          "build_seconds": 0.366,
+          "binary_sha256": "11a426787d5b855749185a8806dd6d480e2c2faf7e086618e4ebbf417d27161a",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.5034,
-              "cpu": 0.489,
-              "maxrss_kib": 30200
+              "wall": 0.6059,
+              "cpu": 0.6048,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 0.5247,
-              "cpu": 0.5236,
-              "maxrss_kib": 30200
+              "wall": 0.6563,
+              "cpu": 0.6542,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 0.5755,
-              "cpu": 0.575,
-              "maxrss_kib": 30200
+              "wall": 0.5668,
+              "cpu": 0.5607,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.5247,
+          "runs_ok": true,
+          "wall_median": 0.6059,
           "wall_range": [
-            0.5034,
-            0.5755
+            0.5668,
+            0.6563
           ],
-          "cpu_median": 0.5236,
+          "cpu_median": 0.6048,
           "cpu_range": [
-            0.489,
-            0.575
+            0.5607,
+            0.6542
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 1.84,
-          "binary_sha256": "d1026107a951eed77cd14f2e07d10b0426264c0bb8ba30c9867e7828cabe5ffb",
+          "build_seconds": 1.171,
+          "binary_sha256": "df0b02327543ec0127edfe129064d1aa79e277a6526e774b04b862e7e2eb6161",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 1,
-              "wall": 0.5114,
-              "cpu": 0.5079,
-              "maxrss_kib": 30200
+              "wall": 0.6419,
+              "cpu": 0.6386,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.5476,
-              "cpu": 0.5429,
-              "maxrss_kib": 30200
+              "wall": 0.751,
+              "cpu": 0.7505,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.471,
-              "cpu": 0.464,
-              "maxrss_kib": 30200
+              "wall": 0.6438,
+              "cpu": 0.643,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.5114,
+          "runs_ok": true,
+          "wall_median": 0.6438,
           "wall_range": [
-            0.471,
-            0.5476
+            0.6419,
+            0.751
           ],
-          "cpu_median": 0.5079,
+          "cpu_median": 0.643,
           "cpu_range": [
-            0.464,
-            0.5429
+            0.6386,
+            0.7505
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.535,
-          "binary_sha256": "61b04971cbe6b07803185998bf82d6874d017ee347ca95c0f3131038452567f6",
+          "build_seconds": 0.917,
+          "binary_sha256": "a19008e67fd003afc7bc4cae850ab776fc159eb266a53b5d2d568a4044da5552",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.5745,
-              "cpu": 0.5686,
-              "maxrss_kib": 30200
+              "wall": 0.7465,
+              "cpu": 0.7458,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.5948,
-              "cpu": 0.5943,
-              "maxrss_kib": 30200
+              "wall": 0.7093,
+              "cpu": 0.7085,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.5349,
-              "cpu": 0.5293,
-              "maxrss_kib": 30200
+              "wall": 0.613,
+              "cpu": 0.606,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.5745,
+          "runs_ok": true,
+          "wall_median": 0.7093,
           "wall_range": [
-            0.5349,
-            0.5948
+            0.613,
+            0.7465
           ],
-          "cpu_median": 0.5686,
+          "cpu_median": 0.7085,
           "cpu_range": [
-            0.5293,
-            0.5943
+            0.606,
+            0.7458
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         }
       }
     },
@@ -291,123 +315,135 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 3.068,
-          "binary_sha256": "6d1736d55f5c4b371e9833b8caebaf4d295789eff453fcab307edc644a9181fc",
+          "build_seconds": 1.771,
+          "binary_sha256": "89da948311b1427c2f87e5c8704977c260799cbdad7eb6bf678b4f77001f00b7",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 1.6573,
-              "cpu": 1.6562,
-              "maxrss_kib": 30200
+              "wall": 0.4217,
+              "cpu": 0.4152,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 1.8411,
-              "cpu": 1.8264,
-              "maxrss_kib": 30200
+              "wall": 0.4334,
+              "cpu": 0.4287,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 1.7779,
-              "cpu": 1.7765,
-              "maxrss_kib": 30200
+              "wall": 0.4338,
+              "cpu": 0.4326,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 1.7779,
+          "runs_ok": true,
+          "wall_median": 0.4334,
           "wall_range": [
-            1.6573,
-            1.8411
+            0.4217,
+            0.4338
           ],
-          "cpu_median": 1.7765,
+          "cpu_median": 0.4287,
           "cpu_range": [
-            1.6562,
-            1.8264
+            0.4152,
+            0.4326
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 2.094,
-          "binary_sha256": "36dabd79cd82af6046ad986a909d1f6f7130080e583ef09f071e1d46e1f35d43",
+          "build_seconds": 1.369,
+          "binary_sha256": "957cf6880bde679f34f4667fff427184d7af5730e12801c5279f76dadf0150d4",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 1,
-              "wall": 0.7023,
-              "cpu": 0.7005,
-              "maxrss_kib": 30200
+              "wall": 0.8755,
+              "cpu": 0.867,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.7173,
-              "cpu": 0.7164,
-              "maxrss_kib": 30200
+              "wall": 0.8329,
+              "cpu": 0.8261,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.8232,
-              "cpu": 0.8131,
-              "maxrss_kib": 30200
+              "wall": 0.9327,
+              "cpu": 0.9181,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.7173,
+          "runs_ok": true,
+          "wall_median": 0.8755,
           "wall_range": [
-            0.7023,
-            0.8232
+            0.8329,
+            0.9327
           ],
-          "cpu_median": 0.7164,
+          "cpu_median": 0.867,
           "cpu_range": [
-            0.7005,
-            0.8131
+            0.8261,
+            0.9181
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.377,
-          "binary_sha256": "9d90dc15ce4c6c664df4c7bf339c140149a148151b916549dc2f9ecd3faf384b",
+          "build_seconds": 1.219,
+          "binary_sha256": "7cb3e0945b743cb4969893966446f32c18e94af656031c2de9aec5dbb1f620b0",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.4275,
-              "cpu": 0.4258,
-              "maxrss_kib": 30200
+              "wall": 0.5166,
+              "cpu": 0.5154,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.433,
-              "cpu": 0.43,
-              "maxrss_kib": 30200
+              "wall": 0.5433,
+              "cpu": 0.5394,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.4289,
-              "cpu": 0.4208,
-              "maxrss_kib": 30200
+              "wall": 0.4768,
+              "cpu": 0.4707,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.4289,
+          "runs_ok": true,
+          "wall_median": 0.5166,
           "wall_range": [
-            0.4275,
-            0.433
+            0.4768,
+            0.5433
           ],
-          "cpu_median": 0.4258,
+          "cpu_median": 0.5154,
           "cpu_range": [
-            0.4208,
-            0.43
+            0.4707,
+            0.5394
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         }
       }
     },
@@ -420,123 +456,135 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.42,
-          "binary_sha256": "85e6c76eb21a655a781d55fd11a28bcf82f96bc7e74d119c0a1d1f9240cf5bfb",
+          "build_seconds": 0.366,
+          "binary_sha256": "9e01dc3e969b5bc5ac059ef4316e98d3d44ecc65ca4b333dd848b29817af70e1",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.1681,
-              "cpu": 0.1676,
-              "maxrss_kib": 72224
+              "wall": 0.185,
+              "cpu": 0.1846,
+              "maxrss_kib": 72332,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 0.1639,
-              "cpu": 0.1619,
-              "maxrss_kib": 72308
+              "wall": 0.1903,
+              "cpu": 0.1862,
+              "maxrss_kib": 72332,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 0.1803,
-              "cpu": 0.1791,
-              "maxrss_kib": 72308
+              "wall": 0.1877,
+              "cpu": 0.1868,
+              "maxrss_kib": 72332,
+              "ok": true
             }
           ],
-          "wall_median": 0.1681,
+          "runs_ok": true,
+          "wall_median": 0.1877,
           "wall_range": [
-            0.1639,
-            0.1803
+            0.185,
+            0.1903
           ],
-          "cpu_median": 0.1676,
+          "cpu_median": 0.1862,
           "cpu_range": [
-            0.1619,
-            0.1791
+            0.1846,
+            0.1868
           ],
-          "maxrss_kib_median": 72308
+          "maxrss_kib_median": 72332
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 1.814,
-          "binary_sha256": "a03a77dab55f6772398b89e05f4dbf6a46ec7fda66623c6e63784682dead873f",
+          "build_seconds": 1.121,
+          "binary_sha256": "7e452f5eadb258154ddfbd952a55e00368a02be7285f2d523f838101c00b2c51",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 1,
-              "wall": 0.522,
-              "cpu": 0.5181,
-              "maxrss_kib": 127128
+              "wall": 0.4574,
+              "cpu": 0.4541,
+              "maxrss_kib": 127124,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.4733,
-              "cpu": 0.4707,
-              "maxrss_kib": 127136
+              "wall": 0.5245,
+              "cpu": 0.519,
+              "maxrss_kib": 127068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.5905,
-              "cpu": 0.587,
-              "maxrss_kib": 127132
+              "wall": 0.7582,
+              "cpu": 0.7541,
+              "maxrss_kib": 127072,
+              "ok": true
             }
           ],
-          "wall_median": 0.522,
+          "runs_ok": true,
+          "wall_median": 0.5245,
           "wall_range": [
-            0.4733,
-            0.5905
+            0.4574,
+            0.7582
           ],
-          "cpu_median": 0.5181,
+          "cpu_median": 0.519,
           "cpu_range": [
-            0.4707,
-            0.587
+            0.4541,
+            0.7541
           ],
-          "maxrss_kib_median": 127132
+          "maxrss_kib_median": 127072
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.231,
-          "binary_sha256": "ce28d3354f3ef82516855bfa657c813c0bce257b601af06a2c365163db5d394d",
+          "build_seconds": 0.974,
+          "binary_sha256": "0a371e3cba805cece2bde5c2fc7137b5571727d9a9b379fe52e90d524e03349d",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.5149,
-              "cpu": 0.513,
-              "maxrss_kib": 127144
+              "wall": 0.6098,
+              "cpu": 0.6074,
+              "maxrss_kib": 127068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.4894,
-              "cpu": 0.4888,
-              "maxrss_kib": 127188
+              "wall": 0.6684,
+              "cpu": 0.6632,
+              "maxrss_kib": 127112,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.5394,
-              "cpu": 0.5332,
-              "maxrss_kib": 127128
+              "wall": 0.8417,
+              "cpu": 0.8391,
+              "maxrss_kib": 127068,
+              "ok": true
             }
           ],
-          "wall_median": 0.5149,
+          "runs_ok": true,
+          "wall_median": 0.6684,
           "wall_range": [
-            0.4894,
-            0.5394
+            0.6098,
+            0.8417
           ],
-          "cpu_median": 0.513,
+          "cpu_median": 0.6632,
           "cpu_range": [
-            0.4888,
-            0.5332
+            0.6074,
+            0.8391
           ],
-          "maxrss_kib_median": 127144
+          "maxrss_kib_median": 127068
         }
       }
     },
@@ -549,123 +597,135 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.41,
-          "binary_sha256": "5122f5a6812beb08ded4b232ed29686bd169921a0c6c78536874d56b7b0e82c8",
+          "build_seconds": 0.416,
+          "binary_sha256": "26d2e3c027debef24090fedffba5dc2d8096591d5b0360f14101405c458c141a",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.5193,
-              "cpu": 0.5176,
-              "maxrss_kib": 30200
+              "wall": 0.6662,
+              "cpu": 0.6542,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 0.5411,
-              "cpu": 0.54,
-              "maxrss_kib": 30200
+              "wall": 0.6751,
+              "cpu": 0.6633,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 0.5198,
-              "cpu": 0.5178,
-              "maxrss_kib": 30200
+              "wall": 0.663,
+              "cpu": 0.6519,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.5198,
+          "runs_ok": true,
+          "wall_median": 0.6662,
           "wall_range": [
-            0.5193,
-            0.5411
+            0.663,
+            0.6751
           ],
-          "cpu_median": 0.5178,
+          "cpu_median": 0.6542,
           "cpu_range": [
-            0.5176,
-            0.54
+            0.6519,
+            0.6633
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 2.063,
-          "binary_sha256": "e1d47102ba54b661ebd816b7c105cd137dd5e3227d0069d8821b08e94fee415b",
+          "build_seconds": 1.126,
+          "binary_sha256": "0b4fe045ba5fc8bad8e319b81bc2074ebc86cf7c8396531f4b204d03c51437b7",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 1,
-              "wall": 0.539,
-              "cpu": 0.5302,
-              "maxrss_kib": 30200
+              "wall": 0.7467,
+              "cpu": 0.746,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.5296,
-              "cpu": 0.5256,
-              "maxrss_kib": 30200
+              "wall": 0.711,
+              "cpu": 0.7051,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.5296,
-              "cpu": 0.5281,
-              "maxrss_kib": 30200
+              "wall": 0.6639,
+              "cpu": 0.6603,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.5296,
+          "runs_ok": true,
+          "wall_median": 0.711,
           "wall_range": [
-            0.5296,
-            0.539
+            0.6639,
+            0.7467
           ],
-          "cpu_median": 0.5281,
+          "cpu_median": 0.7051,
           "cpu_range": [
-            0.5256,
-            0.5302
+            0.6603,
+            0.746
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.821,
-          "binary_sha256": "4c22136212f47bd479f3035fd9837d815fdde926be4c49a787e8f1e7f4a954bc",
+          "build_seconds": 0.928,
+          "binary_sha256": "feb1360f14f63df917648d4c1090a112fbc6254ab5ecbc98004b99ff5bb2517e",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.5265,
-              "cpu": 0.5235,
-              "maxrss_kib": 30200
+              "wall": 0.7195,
+              "cpu": 0.7128,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.4696,
-              "cpu": 0.4667,
-              "maxrss_kib": 30200
+              "wall": 0.6926,
+              "cpu": 0.6845,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.5133,
-              "cpu": 0.5116,
-              "maxrss_kib": 30200
+              "wall": 0.6573,
+              "cpu": 0.6488,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.5133,
+          "runs_ok": true,
+          "wall_median": 0.6926,
           "wall_range": [
-            0.4696,
-            0.5265
+            0.6573,
+            0.7195
           ],
-          "cpu_median": 0.5116,
+          "cpu_median": 0.6845,
           "cpu_range": [
-            0.4667,
-            0.5235
+            0.6488,
+            0.7128
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         }
       }
     },
@@ -678,123 +738,135 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.506,
-          "binary_sha256": "cd8c29f8519a5660052609281eba64d86d275fd272d6c82d203c6451dac8f0a6",
+          "build_seconds": 0.418,
+          "binary_sha256": "92f056872b63bf1d168ec4f8302e260c46089d5f23ef5bd91c735affa422b44b",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.0102,
-              "cpu": 0.0098,
-              "maxrss_kib": 30200
+              "wall": 0.0172,
+              "cpu": 0.0168,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 0.0148,
-              "cpu": 0.0145,
-              "maxrss_kib": 30200
+              "wall": 0.0158,
+              "cpu": 0.0155,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 0.0089,
-              "cpu": 0.0086,
-              "maxrss_kib": 30200
+              "wall": 0.0113,
+              "cpu": 0.011,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.0102,
+          "runs_ok": true,
+          "wall_median": 0.0158,
           "wall_range": [
-            0.0089,
-            0.0148
+            0.0113,
+            0.0172
           ],
-          "cpu_median": 0.0098,
+          "cpu_median": 0.0155,
           "cpu_range": [
-            0.0086,
-            0.0145
+            0.011,
+            0.0168
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 1.917,
-          "binary_sha256": "ffa253c1b1256a4e5866c0d77c320d4ed72f343954b560e2e899639e0eefa2b0",
+          "build_seconds": 0.977,
+          "binary_sha256": "5a1a0db5214e32a852951dd1ea89dc575c5fb253b53b4e3996390686dcf37a66",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 1,
-              "wall": 0.4506,
-              "cpu": 0.45,
-              "maxrss_kib": 30200
+              "wall": 0.611,
+              "cpu": 0.6101,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.3652,
-              "cpu": 0.3646,
-              "maxrss_kib": 30200
+              "wall": 0.7433,
+              "cpu": 0.7427,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.3742,
-              "cpu": 0.3722,
-              "maxrss_kib": 30200
+              "wall": 0.6003,
+              "cpu": 0.5983,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.3742,
+          "runs_ok": true,
+          "wall_median": 0.611,
           "wall_range": [
-            0.3652,
-            0.4506
+            0.6003,
+            0.7433
           ],
-          "cpu_median": 0.3722,
+          "cpu_median": 0.6101,
           "cpu_range": [
-            0.3646,
-            0.45
+            0.5983,
+            0.7427
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.58,
-          "binary_sha256": "2ad62e69e9efe20f757468befb8838221478c3f137a94be78df3d2bce15a7dd2",
+          "build_seconds": 0.924,
+          "binary_sha256": "b2320a318fb035538e4f630da2e3d9c04f9cf83951f7cb0b49875918bc350c8a",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.5418,
-              "cpu": 0.5411,
-              "maxrss_kib": 30200
+              "wall": 1.2969,
+              "cpu": 1.2948,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.5271,
-              "cpu": 0.5245,
-              "maxrss_kib": 30200
+              "wall": 0.9053,
+              "cpu": 0.9045,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.5271,
-              "cpu": 0.5255,
-              "maxrss_kib": 30200
+              "wall": 1.1004,
+              "cpu": 1.0977,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.5271,
+          "runs_ok": true,
+          "wall_median": 1.1004,
           "wall_range": [
-            0.5271,
-            0.5418
+            0.9053,
+            1.2969
           ],
-          "cpu_median": 0.5255,
+          "cpu_median": 1.0977,
           "cpu_range": [
-            0.5245,
-            0.5411
+            0.9045,
+            1.2948
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         }
       }
     },
@@ -807,123 +879,135 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.414,
-          "binary_sha256": "6466f17c527fcc4025f799f56bf77b6fab931137d6a15eeba10d365985da6449",
+          "build_seconds": 0.419,
+          "binary_sha256": "26aeb4b8afc27ef7033321a654b46db346a9e5f09a36a2dc19d547e01b5ae3a4",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.3544,
-              "cpu": 0.3434,
-              "maxrss_kib": 67552
+              "wall": 0.311,
+              "cpu": 0.31,
+              "maxrss_kib": 67564,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 0.3211,
-              "cpu": 0.3202,
-              "maxrss_kib": 67500
+              "wall": 0.3,
+              "cpu": 0.2995,
+              "maxrss_kib": 67612,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 0.3059,
-              "cpu": 0.3049,
-              "maxrss_kib": 67508
+              "wall": 0.2482,
+              "cpu": 0.2441,
+              "maxrss_kib": 67640,
+              "ok": true
             }
           ],
-          "wall_median": 0.3211,
+          "runs_ok": true,
+          "wall_median": 0.3,
           "wall_range": [
-            0.3059,
-            0.3544
+            0.2482,
+            0.311
           ],
-          "cpu_median": 0.3202,
+          "cpu_median": 0.2995,
           "cpu_range": [
-            0.3049,
-            0.3434
+            0.2441,
+            0.31
           ],
-          "maxrss_kib_median": 67508
+          "maxrss_kib_median": 67612
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 1.96,
-          "binary_sha256": "9e3cb0f1e5b2db9b60f3ba539b225bd85ea50f242996a884549053f99774511d",
+          "build_seconds": 1.075,
+          "binary_sha256": "c578c4020013a2131ca39bb99f1cc0dbb4e0b181a4185602d0d7dec31f1d3fce",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 1,
-              "wall": 1.0818,
-              "cpu": 1.0786,
-              "maxrss_kib": 67600
+              "wall": 0.834,
+              "cpu": 0.8299,
+              "maxrss_kib": 67680,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.7557,
-              "cpu": 0.7477,
-              "maxrss_kib": 67724
+              "wall": 0.6105,
+              "cpu": 0.6086,
+              "maxrss_kib": 67672,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.7777,
-              "cpu": 0.7674,
-              "maxrss_kib": 67728
+              "wall": 0.6701,
+              "cpu": 0.668,
+              "maxrss_kib": 67728,
+              "ok": true
             }
           ],
-          "wall_median": 0.7777,
+          "runs_ok": true,
+          "wall_median": 0.6701,
           "wall_range": [
-            0.7557,
-            1.0818
+            0.6105,
+            0.834
           ],
-          "cpu_median": 0.7674,
+          "cpu_median": 0.668,
           "cpu_range": [
-            0.7477,
-            1.0786
+            0.6086,
+            0.8299
           ],
-          "maxrss_kib_median": 67724
+          "maxrss_kib_median": 67680
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.638,
-          "binary_sha256": "321429311f1c2e52c9d6331e383dd855f7baa9d7d3bae5c1c3e87c013ac926ba",
+          "build_seconds": 0.918,
+          "binary_sha256": "072e6d914675f1906bcd1de77c6b19942cbf46f3c92d8c3391a6bf38f5a1fe10",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.7621,
-              "cpu": 0.7569,
-              "maxrss_kib": 67772
+              "wall": 0.8075,
+              "cpu": 0.8012,
+              "maxrss_kib": 67728,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.7991,
-              "cpu": 0.7918,
-              "maxrss_kib": 67780
+              "wall": 0.7337,
+              "cpu": 0.7285,
+              "maxrss_kib": 67692,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.7021,
-              "cpu": 0.7009,
-              "maxrss_kib": 67836
+              "wall": 0.7514,
+              "cpu": 0.7477,
+              "maxrss_kib": 67728,
+              "ok": true
             }
           ],
-          "wall_median": 0.7621,
+          "runs_ok": true,
+          "wall_median": 0.7514,
           "wall_range": [
-            0.7021,
-            0.7991
+            0.7337,
+            0.8075
           ],
-          "cpu_median": 0.7569,
+          "cpu_median": 0.7477,
           "cpu_range": [
-            0.7009,
-            0.7918
+            0.7285,
+            0.8012
           ],
-          "maxrss_kib_median": 67780
+          "maxrss_kib_median": 67728
         }
       }
     },
@@ -936,48 +1020,52 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.333,
-          "binary_sha256": "238b01a0e412f40d37b455191d2a91dcd25651340d509f4d956353da14ac334c",
+          "build_seconds": 0.366,
+          "binary_sha256": "ff88e6f6e344c5bd45940cdf88cef3fdf0aa68c89fe62c4a846e945663a67850",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.0505,
-              "cpu": 0.048,
-              "maxrss_kib": 30200
+              "wall": 0.0026,
+              "cpu": 0.0024,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 0.0563,
-              "cpu": 0.0561,
-              "maxrss_kib": 30200
+              "wall": 0.0025,
+              "cpu": 0.0024,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 0.0557,
-              "cpu": 0.0553,
-              "maxrss_kib": 30200
+              "wall": 0.0025,
+              "cpu": 0.0023,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.0557,
+          "runs_ok": true,
+          "wall_median": 0.0025,
           "wall_range": [
-            0.0505,
-            0.0563
+            0.0025,
+            0.0026
           ],
-          "cpu_median": 0.0553,
+          "cpu_median": 0.0024,
           "cpu_range": [
-            0.048,
-            0.0561
+            0.0023,
+            0.0024
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 1.777,
-          "binary_sha256": "e6a6e52b4c43d64ce027f858b22ae1ae5c8efbf26d564e98286fef159911e9ba",
+          "build_seconds": 1.072,
+          "binary_sha256": "8d549a677733b7085a7aeccde37a11130b3a68db4190fdd12bf92bf5f6dce393",
           "output_ok": true,
           "samples": [
             {
@@ -985,74 +1073,82 @@
               "position": 1,
               "wall": 0.0027,
               "cpu": 0.0025,
-              "maxrss_kib": 30200
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.0019,
-              "cpu": 0.0016,
-              "maxrss_kib": 30200
+              "wall": 0.0027,
+              "cpu": 0.0025,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.0028,
-              "cpu": 0.0025,
-              "maxrss_kib": 30200
+              "wall": 0.0026,
+              "cpu": 0.0024,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
+          "runs_ok": true,
           "wall_median": 0.0027,
           "wall_range": [
-            0.0019,
-            0.0028
+            0.0026,
+            0.0027
           ],
           "cpu_median": 0.0025,
           "cpu_range": [
-            0.0016,
+            0.0024,
             0.0025
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.367,
-          "binary_sha256": "b9aaf99793fe4a2b887b550734502495a74d7fe394723ebb40972cf4e1afb95c",
+          "build_seconds": 1.077,
+          "binary_sha256": "aa5c89563abe0d4505d60fc4fbae3c0dab4911decc861cbe1a3e44d23abdc612",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.0022,
-              "cpu": 0.0019,
-              "maxrss_kib": 30200
+              "wall": 0.0023,
+              "cpu": 0.0022,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.0026,
-              "cpu": 0.0022,
-              "maxrss_kib": 30200
+              "wall": 0.0024,
+              "cpu": 0.0021,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.0028,
-              "cpu": 0.0026,
-              "maxrss_kib": 30200
+              "wall": 0.0023,
+              "cpu": 0.0021,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.0026,
+          "runs_ok": true,
+          "wall_median": 0.0023,
           "wall_range": [
-            0.0022,
-            0.0028
+            0.0023,
+            0.0024
           ],
-          "cpu_median": 0.0022,
+          "cpu_median": 0.0021,
           "cpu_range": [
-            0.0019,
-            0.0026
+            0.0021,
+            0.0022
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         }
       }
     },
@@ -1065,123 +1161,135 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.36,
-          "binary_sha256": "ff2ff4275227acf1eb1d3e26c30f4dc22e3dda35043d1bd2c7f8d7fb10dd3421",
+          "build_seconds": 0.416,
+          "binary_sha256": "908733862b8968e4b19e3904d85f4bf9330f9af23d6c4ec01b1907d28733a197",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.7566,
-              "cpu": 0.7553,
-              "maxrss_kib": 30200
+              "wall": 0.3475,
+              "cpu": 0.3471,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 2,
-              "wall": 0.7071,
-              "cpu": 0.7025,
-              "maxrss_kib": 30200
+              "wall": 0.3377,
+              "cpu": 0.3351,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 1,
-              "wall": 0.6862,
-              "cpu": 0.6845,
-              "maxrss_kib": 30200
+              "wall": 0.3391,
+              "cpu": 0.3386,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.7071,
+          "runs_ok": true,
+          "wall_median": 0.3391,
           "wall_range": [
-            0.6862,
-            0.7566
+            0.3377,
+            0.3475
           ],
-          "cpu_median": 0.7025,
+          "cpu_median": 0.3386,
           "cpu_range": [
-            0.6845,
-            0.7553
+            0.3351,
+            0.3471
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-llvm": {
           "build_ok": true,
-          "build_seconds": 1.878,
-          "binary_sha256": "f532eaf4cd2925a15e694136b53b463399fd9383bcd77715769835c4f558be18",
+          "build_seconds": 0.971,
+          "binary_sha256": "88fbf4d1e1ec9afd54476087e89c3e5fa04788be2298416f1374000c79430bd8",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 1,
-              "wall": 0.2901,
-              "cpu": 0.2882,
-              "maxrss_kib": 30200
+              "wall": 0.563,
+              "cpu": 0.5624,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.2748,
-              "cpu": 0.2733,
-              "maxrss_kib": 30200
+              "wall": 0.5775,
+              "cpu": 0.5769,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 2,
-              "wall": 0.2821,
-              "cpu": 0.2807,
-              "maxrss_kib": 30200
+              "wall": 0.5633,
+              "cpu": 0.5605,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.2821,
+          "runs_ok": true,
+          "wall_median": 0.5633,
           "wall_range": [
-            0.2748,
-            0.2901
+            0.563,
+            0.5775
           ],
-          "cpu_median": 0.2807,
+          "cpu_median": 0.5624,
           "cpu_range": [
-            0.2733,
-            0.2882
+            0.5605,
+            0.5769
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         },
         "v35-c": {
           "build_ok": true,
-          "build_seconds": 2.55,
-          "binary_sha256": "466e850639c8c85dd7cc8ae4a9c068564fe03e0c3a73a7bf3a7a3dd4f1498ec7",
+          "build_seconds": 0.918,
+          "binary_sha256": "cfdb4692de4c4de87f1ae33215d7733b2a94ae876cec29a64cd259e73c926912",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 2,
-              "wall": 0.3,
-              "cpu": 0.2989,
-              "maxrss_kib": 30200
+              "wall": 0.4172,
+              "cpu": 0.4167,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 1,
-              "wall": 0.2714,
-              "cpu": 0.2704,
-              "maxrss_kib": 30200
+              "wall": 0.3341,
+              "cpu": 0.3287,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.2835,
-              "cpu": 0.2764,
-              "maxrss_kib": 30200
+              "wall": 0.3806,
+              "cpu": 0.3787,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.2835,
+          "runs_ok": true,
+          "wall_median": 0.3806,
           "wall_range": [
-            0.2714,
-            0.3
+            0.3341,
+            0.4172
           ],
-          "cpu_median": 0.2764,
+          "cpu_median": 0.3787,
           "cpu_range": [
-            0.2704,
-            0.2989
+            0.3287,
+            0.4167
           ],
-          "maxrss_kib_median": 30200
+          "maxrss_kib_median": 44068
         }
       }
     },
@@ -1194,51 +1302,55 @@
       "routes": {
         "v4": {
           "build_ok": true,
-          "build_seconds": 0.403,
-          "binary_sha256": "da4dccba874d7acdfe1eed118dba6dececd27b947f8058dbca8e3b5c75fbe6e6",
+          "build_seconds": 0.466,
+          "binary_sha256": "7c17d3cececad79fe39283c1bec9535542b6eab44efb3a87e9cb969310d3eb06",
           "output_ok": true,
           "samples": [
             {
               "sample": 0,
               "position": 0,
-              "wall": 0.337,
-              "cpu": 0.3332,
-              "maxrss_kib": 34116
+              "wall": 0.2556,
+              "cpu": 0.2541,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 1,
               "position": 0,
-              "wall": 0.3603,
-              "cpu": 0.3582,
-              "maxrss_kib": 33952
+              "wall": 0.3567,
+              "cpu": 0.356,
+              "maxrss_kib": 44068,
+              "ok": true
             },
             {
               "sample": 2,
               "position": 0,
-              "wall": 0.3477,
-              "cpu": 0.3462,
-              "maxrss_kib": 34056
+              "wall": 0.2563,
+              "cpu": 0.2549,
+              "maxrss_kib": 44068,
+              "ok": true
             }
           ],
-          "wall_median": 0.3477,
+          "runs_ok": true,
+          "wall_median": 0.2563,
           "wall_range": [
-            0.337,
-            0.3603
+            0.2556,
+            0.3567
           ],
-          "cpu_median": 0.3462,
+          "cpu_median": 0.2549,
           "cpu_range": [
-            0.3332,
-            0.3582
+            0.2541,
+            0.356
           ],
-          "maxrss_kib_median": 34056
+          "maxrss_kib_median": 44068
         }
       }
     }
   ],
   "loadavg_end": [
-    0.99,
-    1.08,
-    1.43
+    2.1,
+    1.37,
+    1.12
   ],
   "failures": []
 }
