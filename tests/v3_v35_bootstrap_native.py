@@ -1286,6 +1286,7 @@ def main() -> int:
             b'00-Unit diff input: freak-00-unit-snapshot-diff-input-v1',
             b'00-Unit health: freak-00-unit-health-v1',
         }
+        assert b"\r\r\n" not in verbose_version.stdout, verbose_version.stdout
         additional = verbose_version.stdout[len(version.stdout):].splitlines()
         assert additional[0].strip() == b'V4 snapshot and wire formats:', additional
         reported = [line.strip() for line in additional[1:]]

@@ -816,7 +816,11 @@ task preview_main() -> void {
                 pilot details = preview_capture(report, "V4 version contract report", PREVIEW_VERSION_REPORT_TIMEOUT_MS, PREVIEW_VERSION_REPORT_MAX_BYTES)
                 if preview_error == "" {
                     if not details.starts_with("V4 snapshot and wire formats:") { preview_fail("private V4 engine did not provide its version contracts") }
-                    else { say details.trim() }
+                    else {
+                        -- Captured native stdout may already contain CRLF. Emit LF
+                        -- internally so Windows text-mode stdout translates it once.
+                        say details.replace("\r\n", "\n").trim()
+                    }
                 }
             }
         } else if command == "check" {
