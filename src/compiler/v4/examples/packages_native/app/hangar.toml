@@ -1,8 +1,10 @@
 # Hangar project for V4 package loading (check_v4_native_packages copies
-# this tree and installs stars/ as hangar_modules/stars, V3.5's layout).
+# this tree and puts stars/ into Hangar's store, .freak/store/, with a
+# hangar.lock, as hangar install does for a Git or registry package).
 [project]
 name = "fleet-app"
 version = "0.1.0"
+kind = "app"
 entry = "src/main.fk"
 
 [modules]
