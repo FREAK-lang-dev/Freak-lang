@@ -72,10 +72,38 @@ task v4_build_llvm_units_argument(index: int) -> bool {
     give back text.starts_with("units=")
 }
 
--- Named arguments (std=, units=, debug=, debugdir=) are skipped when counting
--- positional ones.
+-- `graph=<lock schema 2 snapshot>` and `project=<directory>` name the
+-- package graph the build tool prepared and verified for the entry's
+-- project (V3.5's package_prepare_graph), and that project's directory
+-- spelled like the source path. Without them the module graph reads path
+-- dependencies only (freak_driver's Hangar section).
+task v4_build_llvm_graph_argument(index: int) -> bool {
+    pilot text = process::arg(index)
+    give back text.starts_with("graph=")
+}
+
+task v4_build_llvm_project_argument(index: int) -> bool {
+    pilot text = process::arg(index)
+    give back text.starts_with("project=")
+}
+
+task v4_build_llvm_use_graph() -> void {
+    pilot snapshot = ""
+    pilot project = ""
+    pilot index = 3
+    repeat until index >= process::args_count() {
+        pilot text = process::arg(index)
+        if v4_build_llvm_graph_argument(index) { snapshot = text.substring(6, text.length() - 6) }
+        if v4_build_llvm_project_argument(index) { project = text.substring(8, text.length() - 8) }
+        index += 1
+    }
+    if snapshot != "" and project != "" { v4_module_graph_use_lock(snapshot, project) }
+}
+
+-- Named arguments (std=, units=, debug=, debugdir=, graph=, project=) are
+-- skipped when counting positional ones.
 task v4_build_llvm_named_argument(index: int) -> bool {
-    give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index) or v4_build_llvm_debugdir_argument(index)
+    give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index) or v4_build_llvm_debugdir_argument(index) or v4_build_llvm_graph_argument(index) or v4_build_llvm_project_argument(index)
 }
 
 -- Whether the build was given `units=on`.
@@ -194,6 +222,8 @@ task v4_build_llvm_std_root() -> word {
 -- Join the entry file and the modules its imports reach (freak_driver's
 -- module graph). A one-file build prints nothing here and is unchanged.
 task v4_build_llvm_modules(path: word, entry: word, stream: int, tree: int, hir: int) -> bool {
+    v4_build_llvm_use_graph()
+    v4_module_graph_require_declared_entry()
     pilot errors = v4_module_graph_build(path, entry, stream, tree, hir, v4_build_llvm_std_root())
     if not v4_module_build_active() and errors == 0 { give back true }
     pilot module_id = 0
