@@ -1119,6 +1119,7 @@ task parse_block() -> word {
 }
 
 task parse_stmt() -> int {
+    compiler_progress_tick()
     pilot ttype: word = array_get(tok_types, parse_idx)
     pilot tval: word = array_get(tok_vals, parse_idx)
 

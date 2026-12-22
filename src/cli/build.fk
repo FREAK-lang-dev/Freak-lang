@@ -512,7 +512,7 @@ task cli_transpile_for_build(src_file: word, source: word, target: word, hash_dr
     parse_error_count = 0
     init_arrays()
 
-    pilot lex_lap = cli_view_step_begin("Lexing", false)
+    pilot lex_lap = cli_view_step_begin("Lexing", true)
     tokenize(source)
     if not cli_link_ui {
         pilot mut tui = 0
@@ -533,7 +533,7 @@ task cli_transpile_for_build(src_file: word, source: word, target: word, hash_dr
     }
     cli_view_step_end(lex_lap, "Lexing")
 
-    pilot parse_lap = cli_view_step_begin("Parsing", false)
+    pilot parse_lap = cli_view_step_begin("Parsing", true)
     parse_program()
     if not cli_link_ui {
         pilot mut eui = 0
@@ -563,7 +563,7 @@ task cli_transpile_for_build(src_file: word, source: word, target: word, hash_dr
 
     pilot check_label = "Type checking"
     if strict_borrow { check_label = "Borrow checking" }
-    pilot check_lap = cli_view_step_begin(check_label, false)
+    pilot check_lap = cli_view_step_begin(check_label, true)
     sl_prepare()
     check_program()
     if error_count > 0 {
@@ -2655,7 +2655,7 @@ task cli_lp_try_load_cache(clang_exe: word, resolved: word, clang_sha: word, opt
     cli_lp_suffix = r_suffix
     cli_lp_ready = true
     cli_lp_remember_clang(clang_exe)
-    if process::env("FREAK_IRBUILDER_TRACE") == "1" { say "linkplan: cache hit" }
+    if process::env("FREAK_IRBUILDER_TRACE") == "1" { cli_view_live_clear() say "linkplan: cache hit" }
     give back true
 }
 
@@ -2862,7 +2862,7 @@ task cli_lp_prepare(opt: word, cross: word) -> void {
     -- A probe does not bind the exact bytes Clang read from mutable .cfg
     -- files. Leave both target selection and linking to the ordinary driver.
     if has_cfg {
-        if process::env("FREAK_IRBUILDER_TRACE") == "1" { say "linkplan: using driver for Clang configuration" }
+        if process::env("FREAK_IRBUILDER_TRACE") == "1" { cli_view_live_clear() say "linkplan: using driver for Clang configuration" }
         give back
     }
     if version == "" or not cli_doctor_clang_version_supported(version) or not cli_lp_cc1_spec_valid(cc1_spec) { give back }
@@ -3349,6 +3349,7 @@ task cli_build_command(command: int, phase: word) -> bool {
     pilot output = cli_build_output_text(process::command_stdout_bytes(command))
     pilot diagnostic = cli_build_output_text(process::command_stderr_bytes(command))
     process::command_release(command)
+    if output != "" or diagnostic != "" { cli_view_live_clear() }
     if output != "" { say output }
     if diagnostic != "" { say diagnostic }
     if state == 2 and exit_code == 0 { give back true }
@@ -3711,6 +3712,7 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
         }
         pilot ui_obj = runtime_dir + "/freak_ui_win32" + runtime_obj_ext
         if need_ui_link and process::env("FREAK_IRBUILDER_TRACE") == "1" {
+            cli_view_live_clear()
             say "linkplan: Win32 UI runtime " + ui_obj
         }
         pilot can_direct_lld = cli_is_windows() and cross == "" and lto == "off" and not cli_size_sections and process::env("FREAK_DIRECT_LINK") != "off" and ffi_link_libs == "" and cli_requested_link_libs == "" and cli_requested_lib_dirs == "" and cli_lp_ready and cli_lp_clang == clang_executable and cli_lp_opt == opt and cli_lp_cross == cross and cli_lp_linker != "" and cli_lp_prefix != ""
@@ -3769,6 +3771,7 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
         -- A complete object bundle can still target a different Windows ABI
         -- family than the selected Clang driver. Retry from the packaged
         -- runtime sources so an otherwise supported toolchain is not rejected.
+        cli_view_live_clear()
         say "  " + C_BYELLOW + SYM_RING + C_RESET + " Packaged runtime objects were incompatible; retrying runtime sources."
         if not cli_delete_derived_artifact(out_bin) { give back "" }
         -- The IRBuilder object is the retry's link input; keep it.
