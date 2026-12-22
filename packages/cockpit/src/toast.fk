@@ -83,9 +83,9 @@ task cockpit_toasts_reset() -> void {
 }
 
 task cockpit_toasts_release() -> void {
-    if cockpit_toast_texts != 0 { cockpit_words_release(cockpit_toast_texts) cockpit_toast_texts = 0 }
-    if cockpit_toast_meta != 0 { cockpit_values_release(cockpit_toast_meta) cockpit_toast_meta = 0 }
-    if cockpit_toast_rects != 0 { cockpit_values_release(cockpit_toast_rects) cockpit_toast_rects = 0 }
+    if cockpit_toast_texts != 0 { cockpit_words_release(cockpit_toast_texts); cockpit_toast_texts = 0 }
+    if cockpit_toast_meta != 0 { cockpit_values_release(cockpit_toast_meta); cockpit_toast_meta = 0 }
+    if cockpit_toast_rects != 0 { cockpit_values_release(cockpit_toast_rects); cockpit_toast_rects = 0 }
 }
 
 task cockpit_toast(text: word, kind: int) -> void { cockpit_toast_timed(text, kind, 3000) }
@@ -205,7 +205,7 @@ task cockpit_toast_draw_one(window: int, theme: int, slot: int, now: int, y: int
     pilot created = cockpit_values_get_int(cockpit_toast_meta, slot * 4 + 1)
     pilot duration = cockpit_values_get_int(cockpit_toast_meta, slot * 4 + 2)
     pilot age = now - created
-    pilot width = cockpit_bb_measure(text, font_size, false) + 36
+    pilot width = cockpit_bb_measure(text.clone(), font_size, false) + 36
     -- Slide in from the right over 220 ms; fade toward the background in the last 300 ms.
     pilot slide = cockpit_ease(cockpit_ease_out_cubic, age * 1000 / 220)
     pilot x = screen_w - 12 - width * slide / 1000
