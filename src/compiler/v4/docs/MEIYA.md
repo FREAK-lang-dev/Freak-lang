@@ -54,7 +54,9 @@ A body is `clean` or `blocked`. Any error stops the build after the
 
 - **Moves.** Non-copy values (`word`, lists, maps, shapes that own them,
   owned `dyn`, closures that capture owners) move on assignment, call and
-  return. Use after move is an error, also later in the same statement. A value moved on some paths only gets a
+  return. Use after move is an error, also later in the same statement, and
+  a move the next pass of a loop would repeat is one too, unless the value is
+  filled again first (`x = f(x)`). A task value is a code address and Copy. A value moved on some paths only gets a
   drop flag.
 - **Loans.** `lend` is shared, `lend mut` is exclusive. Loans are tracked
   through locals, aggregate fields (projection-aware holders), closure
@@ -455,8 +457,9 @@ direct `Weak<T>.borrow()` and escaping `SharedMut<T>` guards produce targeted
 diagnostics. Guard escape checks are value-sensitive: an actual
 `SharedMut<T>` return is blocked, while `result<SharedMut<T>, BorrowError>`
 failure paths are not rejected just because the success arm could carry a
-guard. Runtime reference counters, borrow-state guards, `Send`/`Sync`, and
-backend allocation layout remain later slices.
+guard. Runtime counters, borrow-state guards and the box layout are native
+(see CODEGEN.md, "Native Shared and Weak"); `Send`/`Sync` remains a later
+slice.
 `trust me "..." on my honor as .level` now carries the honor ladder in MIR:
 `.cadet`, `.pilot`, `.ace`, `.commander`, and `.humanity` are validated,
 unknown levels diagnose, raw-pointer reads require at least `.cadet`, and
