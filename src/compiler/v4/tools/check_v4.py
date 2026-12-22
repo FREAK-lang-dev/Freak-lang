@@ -18785,6 +18785,9 @@ NATIVE_SHARED_DYN_EXPECTED = ("ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n4
 # Map entries that own handles, dyn values and shapes holding them:
 # examples/map_handles_native.fk, exit 0.
 NATIVE_MAP_HANDLES_EXPECTED = "6\ntank T5\ntrue\n2\n70\n70\n2\n2\n6\ndropped 8\nP4 scout\n5\n5\ntank T1, scout\n"
+# Dyn values and handles that cross task values and closures:
+# examples/dyn_task_values_native.fk, exit 0.
+NATIVE_DYN_TASK_VALUES_EXPECTED = "1\n3\n5\n5\n5\n6\n1\n3\n6\n6\n6\n4\n400\n6\n8\n1031\n20\n60\n"
 # maybe/result carriers of dyn values: examples/dyn_carriers_native.fk, exit 0.
 NATIVE_DYN_CARRIERS_EXPECTED = ("scout\ntank T5\n4\n8\n5\ntank T5\ntank T1\n0\nbad id -1\n1\ntank T1\nbad id -3\nbad id -3\n-3\nno dock -3\n"
                                 "tank T9\n2\n7\n3\n0\nskipped\n7\n")
@@ -18796,8 +18799,10 @@ NATIVE_SHARED_RUNTIME = ("alloc", "retain", "release", "downgrade", "release_wea
                          "begin_read", "end_read", "begin_write", "end_write")
 # Rejected Shared programs: (stem, source, named reason).
 NATIVE_SHARED_REJECTED = (
-    # Handles live in every other type; a guard never does, and task values do
-    # not take handles yet.
+    # Handles live in every other type and cross task values and closures; a
+    # guard never leaves its scope.
+    ("tier3_shared_guard_task_value", "use std::mem::{Shared, SharedMut}\nshape P { x: int }\ntask f(g: SharedMut<P>) -> int { give back g.x }\ntask main() -> int {\n    pilot k = f\n    give back 0\n}\n",
+     "native SharedMut guards inside other types are not supported: SharedMut<P>"),
     ("tier3_shared_guard_shape_field", "use std::mem::{Shared, SharedMut}\nshape P { x: int }\nshape Hold { g: SharedMut<P> }\n"
      "task f(lend s: Shared<P>) -> int {\n    check result s.borrow_mut() {\n        ok(g) -> {\n            pilot h = Hold { g: g }\n            give back h.g.x\n        }\n"
      "        err(e) -> give back 1\n    }\n    give back 2\n}\ntask main() -> int {\n    pilot s = Shared::new(P { x: 1 })\n    give back f(lend s)\n}\n",
@@ -18809,7 +18814,7 @@ NATIVE_SHARED_REJECTED = (
     ("tier3_shared_new_mismatch", "use std::mem::Shared\ntask main() -> int {\n    pilot s: Shared<int> = Shared::new(\"four\")\n    give back 0\n}\n",
      "Shared<int>::new argument 1 wants int, but word arrived"),
     ("tier3_shared_maybe_payload", "use std::mem::{Shared, Weak}\ntask main() -> int {\n    pilot a = Shared<maybe<int>>::new(some(1))\n    give back 0\n}\n",
-     "scalar sum calls require a resolved ordinary static task"),
+     "Shared handles of maybe/result values are not yet supported"),
     # A view and a guard stand for the payload: they lend it, never give it.
     ("tier3_shared_view_whole_move", "use std::mem::Shared\nshape P { x: int }\nimpl P {\n    task into(self) -> int { give back self.x }\n}\nshape Q { name: word }\nimpl Q {\n    task into(self) -> word { give back self.name }\n}\n"
      "task main() -> int {\n    pilot a = Shared::new(Q { name: \"q\" })\n    pilot v = a.borrow()\n    say v.into()\n    give back 0\n}\n",
@@ -19683,8 +19688,14 @@ NATIVE_DYN_OWNED_REJECTED = (
     ("tier3_dyn_owned_shared", "use std::mem::{Shared, Weak}\n" + NATIVE_DYN_OWNED_UNIT
      + "task main() -> int {\n    pilot s = Shared<dyn Unit>::new(make(1))\n    give back 0\n}\n",
      "native Shared::new of an owned dyn value is not yet supported; share the concrete value: Shared < dyn Unit > :: new ( make ( 1 ) )"),
-    ("tier3_dyn_owned_task_value", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot u = make(2)\n    pilot g = consume\n    give back g(u)\n}\n",
-     "native task values and closures with dyn values are not yet supported: task(u:dyn Unit)->int"),
+    # A closure environment has no drop, so it borrows a box and never owns one;
+    # task values and closures take single boxes, not types that hold them.
+    ("tier3_dyn_owned_closure_move", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot u = make(2)\n    pilot g = move |k: int| => k + u.power()\n    give back g(1)\n}\n",
+     "native closure captures that move words are not yet supported: u"),
+    ("tier3_dyn_owned_closure_holder", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n    pilot g = |h: Holder| => h.u.power()\n    give back g(Holder { u: make(2) })\n}\n",
+     "native closures with word-bearing aggregate parameters or results are not yet supported: closure[Callable,borrow](h:Holder)->int"),
+    ("tier3_dyn_owned_task_value_list", NATIVE_DYN_OWNED_UNIT + "task total(us: List<dyn Unit>) -> int { give back us[0].power() }\ntask main() -> int {\n    pilot g = total\n    give back 0\n}\n",
+     "native task values with list parameters or results are not yet supported: List<dyn Unit>"),
     # Projecting a dyn slot out of a temporary would move its box out.
     ("tier3_dyn_owned_temporary_projection", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit, n: int }\n"
      "task hold() -> Holder { give back Holder { u: make(1), n: 2 }\n}\ntask main() -> int {\n    pilot u = hold().u\n    give back u.power()\n}\n",
@@ -19786,6 +19797,7 @@ def check_v4_native_shapes() -> None:
         ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
         ("dyn_carriers", "dyn_carriers_native.fk", NATIVE_DYN_CARRIERS_EXPECTED),
         ("map_handles", "map_handles_native.fk", NATIVE_MAP_HANDLES_EXPECTED),
+        ("dyn_task_values", "dyn_task_values_native.fk", NATIVE_DYN_TASK_VALUES_EXPECTED),
         ("generics", "generics_native.fk", NATIVE_GENERICS_EXPECTED),
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),

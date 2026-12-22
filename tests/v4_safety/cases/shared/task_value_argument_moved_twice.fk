@@ -1,0 +1,19 @@
+-- The first call took the only reference.
+-- bible: 4.4
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved
+use std::mem::Shared
+
+shape Tank { hp: int, name: word }
+task tank(hp: int) -> Shared<Tank> { give back Shared::new(Tank { hp: hp, name: "T" + word_from_int(hp) }) }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task park(t: Shared<Tank>) -> int { give back hp_of(lend t) }
+task main() -> int {
+    pilot f = park
+    pilot home = tank(4)
+    say f(home)
+    give back f(home)
+}

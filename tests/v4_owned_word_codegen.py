@@ -51,6 +51,7 @@ EXPECTED = {
     "shared_dyn_native.fk": "ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n",
     "dyn_carriers_native.fk": ("scout\ntank T5\n4\n8\n5\ntank T5\ntank T1\n0\nbad id -1\n1\ntank T1\nbad id -3\nbad id -3\n-3\nno dock -3\n"
                                "tank T9\n2\n7\n3\n0\nskipped\n7\n"),
+    "dyn_task_values_native.fk": "1\n3\n5\n5\n5\n6\n1\n3\n6\n6\n6\n4\n400\n6\n8\n1031\n20\n60\n",
     "map_handles_native.fk": "6\ntank T5\ntrue\n2\n70\n70\n2\n2\n6\ndropped 8\nP4 scout\n5\n5\ntank T1, scout\n",
     "dyn_lists_native.fk": "pilot P3\ndrone 7\npilot P5\ndrone 7\n23\n-7\npilot P3\n4\nalpha 31\ndrone 2\ndrone 1\nbravo 9\npilot P9\n1\n0\n2\n4\n6\npilot P8\ndrone 8\n",
     "raw_alloc_native.fk": "8\n1\n16\n8\n3\n16\n8\ntrue\nfalse\n285\n0\n7\n7\n5\ntrue\n42\n0\nfalse\nfalse\ndone\n",
