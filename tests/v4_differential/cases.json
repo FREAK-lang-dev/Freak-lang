@@ -426,6 +426,23 @@
       }
     },
     {
+      "id": "std-smoke-num-printing-short",
+      "fixture_category": "std_smoke",
+      "relationship": "equal",
+      "source": "std_smoke/num_printing_short.fk",
+      "intentional_difference_reason": "",
+      "requires_v4_native": false,
+      "compare": [
+        "compile_acceptance",
+        "diagnostic_class",
+        "deterministic_phase_summary"
+      ],
+      "expect": {
+        "v3": {"accepted": true, "diagnostic_class": "none"},
+        "v4": {"accepted": true, "diagnostic_class": "none"}
+      }
+    },
+    {
       "id": "std-smoke-index-out-of-bounds",
       "fixture_category": "std_smoke",
       "relationship": "equal",

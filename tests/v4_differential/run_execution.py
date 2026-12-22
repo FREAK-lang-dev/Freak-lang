@@ -491,6 +491,18 @@ V3_BROKEN_PREFIXES = ("build stopped: ", "build failed: ", "build failed without
 V4_BROKEN_PREFIXES = ("compiler ", "no module emitted", "link failed")
 
 
+# Windows reports a crash as an NTSTATUS error code (severity bits 11, e.g.
+# 0xC0000005 access violation); POSIX reports a signal as a negative status.
+WINDOWS_CRASH_STATUS_MIN = 0xC0000000
+
+
+def build_crashed(returncode: int) -> bool:
+    """Did the V3.5 CLI die (signal or Windows exception) rather than exit?"""
+    if returncode < 0:
+        return True
+    return sys.platform == "win32" and returncode >= WINDOWS_CRASH_STATUS_MIN
+
+
 def build_broken(side: str, reason: str) -> bool:
     """Is a failed build a harness or toolchain failure rather than a refusal?"""
     return reason.startswith(V3_BROKEN_PREFIXES if side == "v3" else V4_BROKEN_PREFIXES)
@@ -506,8 +518,16 @@ def run_program(exe: Path, cwd: Path) -> SideResult:
         # fails the program instead of comparing what is left.
         first = str(error).splitlines()[0]
         return SideResult(exit=None, stopped=first.split(": ", 1)[-1])
-    return SideResult(exit=ran.returncode, stdout=ran.stdout.replace("\r\n", "\n"),
-                      stderr=ran.stderr.replace("\r\n", "\n"))
+    return SideResult(exit=ran.returncode, stdout=stream_text(ran.stdout_bytes),
+                      stderr=stream_text(ran.stderr_bytes))
+
+
+def stream_text(data: bytes) -> str:
+    """A program's output as comparable text that keeps every byte: invalid
+    UTF-8 decodes to lone surrogates (surrogateescape), never to U+FFFD, so
+    two programs printing different invalid bytes, or one printing U+FFFD
+    itself, never compare equal."""
+    return data.decode("utf-8", errors="surrogateescape").replace("\r\n", "\n")
 
 
 def _program_env() -> dict[str, str]:
@@ -546,6 +566,10 @@ class V3Builder:
         except RuntimeError as error:
             return None, "build stopped: " + str(error).splitlines()[0], str(error)[-1500:]
         output = built.stdout + built.stderr
+        if build_crashed(built.returncode):
+            # A crash after a diagnostic is still a crash, not a refusal.
+            return None, f"build failed: CLI ended abnormally (status {built.returncode})", \
+                ANSI_RE.sub("", output)[-1500:]
         if built.returncode != 0 or not exe.is_file():
             return None, v3_refusal_reason(output), ANSI_RE.sub("", output)[-1500:]
         return exe, "", ""

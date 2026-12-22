@@ -1,0 +1,262 @@
+-- Analysis-only V3.5 worker. Never call the CLI entry, emitters, package
+-- downloader or a program being indexed. All sources arrive on stdin.
+extern task lspio_init() -> void
+extern task lspio_read_line() -> word
+extern task lspio_read_exact(count: int) -> word
+
+pilot graph_module_rows = 0
+pilot graph_buffers = 0
+pilot graph_headers_in = 0
+pilot graph_preinitialized = 0
+
+task graph_load_module(node: int, module: word) -> int {
+    pilot i = 0
+    repeat array_len(graph_module_rows) times {
+        pilot row = array_get(graph_module_rows, i)
+        if row.snapshot_field_raw(3) == word_from_int(node) and row.snapshot_field_raw(4) == module {
+            pilot path = row.snapshot_field_raw(1)
+            give back pb_add_unit(node, module, path, path, array_get(graph_buffers, i))
+        }
+        i += 1
+    }
+    pb_fail("missing tracked module")
+    give back 0 - 1
+}
+
+-- Host fixtures are separate translation units. Load only their referenced
+-- headers from a successful check of the actual compiler crate aggregate.
+task graph_seed_headers() -> void {
+    pilot i = 0
+    repeat array_len(graph_headers_in) times {
+        pilot row = array_get(graph_headers_in, i)
+        pilot name = row.snapshot_field_raw(1)
+        if row.starts_with("global|") {
+            tc_set_global(name, row.snapshot_field_raw(2))
+            graph_preinitialized += 1
+            array_set(tc_global_mut, tc_global_count - 1, row.snapshot_field_raw(3))
+        } else {
+            pilot sid = alloc_stmt(STMT_TASK, name, "", "", "", "", row.snapshot_field_raw(2), row.snapshot_field_raw(3), row.snapshot_field_raw(5))
+            tc_index_callable(sid)
+            say "N|" + word_from_int(sid) + "|" + row.snapshot_field_raw(4) + "|" + row.snapshot_field_raw(5) + "|" + name + "|task"
+        }
+        i += 1
+    }
+}
+
+task graph_export_headers() -> void {
+    pilot i = 0
+    repeat tc_callable_count times {
+        pilot stmt = word_to_int(array_get(tc_callable_stmt_ids, i))
+        say "header|" + array_get(tc_callable_names, i) + "|" + array_get(tc_callable_params, i) + "|" + array_get(tc_callable_returns, i) + "|" + array_get(ast_stmt_files, stmt) + "|" + array_get(ast_stmt_lines, stmt)
+        i += 1
+    }
+    i = 0
+    repeat tc_global_count times {
+        say "global|" + array_get(tc_global_names, i) + "|" + array_get(tc_global_types, i) + "|" + array_get(tc_global_mut, i)
+        i += 1
+    }
+}
+
+task graph_task_id(name: word) -> word {
+    pilot entry = tc_callable_entry(name)
+    if entry < 0 { entry = tc_associated_callable_entry(name) }
+    if entry < 0 { give back "" }
+    give back array_get(tc_callable_stmt_ids, entry)
+}
+
+-- The observer runs inside tc_validate_expr, while inferred locals and
+-- shadowing are still available. Discard the entire stream on diagnostics.
+task graph_observe(expr: int) -> void {
+    pilot kind = array_get(ast_expr_kinds, expr)
+    if kind != EXPR_METHOD and kind != EXPR_CALL { give back }
+    pilot name = array_get(ast_expr_vals, expr)
+    pilot left = array_get(ast_expr_lefts, expr)
+    pilot line = array_get(ast_expr_lines, expr)
+    pilot owner = "R" + array_get(ast_expr_files, expr)
+    if tc_current_task_name != "" { owner = graph_task_id(tc_current_task_name) }
+    pilot target = ""
+    if kind == EXPR_METHOD {
+        pilot ty = tc_expr_type(word_to_int(left))
+        if is_shape_name(ty) {
+            target = graph_task_id(ty + "_" + name)
+        } else if tc_builtin_method_allowed(ty, name) {
+            if tc_is_list(ty) { ty = "List" }
+            target = "@" + ty + "::" + name
+        }
+    } else if name.starts_with("shape::ctor::") {
+        target = "S" + name.substring(13, name.length() - 13)
+    } else {
+        target = graph_task_id(name)
+        if target == "" { target = "@" + name }
+        if name == "oni::summon" {
+            pilot task_id = tc_arg_at(left, 0)
+            if task_id >= 0 and array_get(ast_expr_kinds, task_id) == EXPR_STR {
+                pilot summoned = graph_task_id(array_get(ast_expr_vals, task_id))
+                if summoned != "" { say "E|" + owner + "|" + summoned + "|" + line }
+            }
+        }
+    }
+    if target != "" { say "E|" + owner + "|" + target + "|" + line }
+}
+
+task graph_headers() -> void {
+    pilot i = 0
+    repeat array_len(ast_top_stmts) times {
+        pilot sid = array_get(ast_top_stmts, i)
+        pilot stmt = word_to_int(sid)
+        pilot kind = array_get(ast_stmt_kinds, stmt)
+        pilot name = array_get(ast_stmt_names, stmt)
+        pilot extra = array_get(ast_stmt_extras, stmt)
+        pilot label = ""
+        if kind == STMT_TASK or kind == STMT_EXTERN {
+            label = "task"
+            if kind == STMT_EXTERN { label = "extern" }
+            if extra.starts_with("impl:") {
+                pilot ty = extra.substring(5, extra.length() - 5)
+                name = ty + "::" + name.substring(ty.length() + 1, name.length() - ty.length() - 1)
+                label = "method"
+            }
+        } else if kind == STMT_SHAPE {
+            label = "shape"
+        } else if kind == STMT_PILOT {
+            label = "pilot"
+        }
+        if label != "" {
+            say "N|" + sid + "|" + array_get(ast_stmt_files, stmt) + "|" + array_get(ast_stmt_lines, stmt) + "|" + name + "|" + label
+        }
+        i += 1
+    }
+}
+
+task graph_program(source: word) -> void {
+    init_arrays()
+    diagnostic_source = source
+    tokenize(source)
+    if error_count > 0 or not cli_project_bind_tokens() { process::exit(2) }
+    parse_program()
+    if error_count > 0 { process::exit(2) }
+    graph_headers()
+    if not cli_project_bind_ast() or error_count > 0 { process::exit(2) }
+    pilot i = 0
+    pilot has_main = false
+    repeat array_len(ast_top_stmts) times {
+        pilot sid = array_get(ast_top_stmts, i)
+        pilot stmt = word_to_int(sid)
+        if array_get(ast_stmt_kinds, stmt) == STMT_TASK and array_get(ast_stmt_names, stmt) == "main" { has_main = true }
+        if array_get(ast_stmt_kinds, stmt) == STMT_SHAPE {
+            say "S|" + array_get(ast_stmt_names, stmt) + "|" + sid
+        }
+        i += 1
+    }
+    -- A declaration-only library has no executable entry. Give it a
+    -- call-free script statement, never a synthetic callable named main.
+    if not has_main and not v35_bootstrap_compat {
+        pilot zero = alloc_expr(EXPR_INT, "0", "", "")
+        array_push(ast_top_stmts, word_from_int(alloc_stmt(STMT_SAY, "", word_from_int(zero), "", "", "", "", "", "1")))
+    }
+    check_program()
+    if error_count > 0 { process::exit(2) }
+    if v35_bootstrap_compat and array_len(graph_headers_in) == 0 { graph_export_headers() }
+    say "done"
+}
+
+task graph_frontend() -> void {
+    lspio_init()
+    graph_module_rows = array_new()
+    graph_buffers = array_new()
+    graph_headers_in = array_new()
+    input_file = "graph.fk"
+    pilot mode = lspio_read_line()
+    v35_bootstrap_compat = mode == "host"
+    pilot source = ""
+    pilot std_paths = array_new()
+    pilot std_contents = array_new()
+    pilot std_modes = array_new()
+    source_map_reset()
+    if mode == "project" {
+        pb_reset()
+        hangar_graph_identities = array_new()
+        hangar_graph_fact_nodes = array_new()
+        hangar_graph_fact_keys = array_new()
+        hangar_graph_fact_values = array_new()
+        hangar_graph_edge_parents = array_new()
+        hangar_graph_edge_aliases = array_new()
+        hangar_graph_edge_targets = array_new()
+        cli_std_plan_names = array_new()
+        cli_std_plan_ready = true
+        cli_std_resolved = true
+    }
+    pilot row = lspio_read_line()
+    repeat until row == "end" {
+        if row == "" { process::exit(3) }
+        pilot tag = row.snapshot_field_raw(0)
+        pilot path = row.snapshot_field_raw(1)
+        pilot field = row.snapshot_field_raw(2)
+        pilot value = row.snapshot_field_raw(3)
+        if tag == "header" or tag == "global" {
+            array_push(graph_headers_in, row)
+        } else if tag == "package" {
+            array_push(hangar_graph_identities, path)
+        } else if tag == "export" {
+            array_push(hangar_graph_fact_nodes, path)
+            array_push(hangar_graph_fact_keys, "exports." + field)
+            array_push(hangar_graph_fact_values, value)
+        } else if tag == "dependency" {
+            array_push(hangar_graph_edge_parents, path)
+            array_push(hangar_graph_edge_aliases, field)
+            array_push(hangar_graph_edge_targets, value)
+            hangar_graph_edge_count += 1
+        } else {
+            pilot text = lspio_read_exact(word_to_int(field))
+            if tag == "module" or tag == "entry" {
+                array_push(graph_module_rows, row)
+                array_push(graph_buffers, text)
+                if tag == "entry" { pb_entry_unit = pb_add_unit(word_to_int(value), row.snapshot_field_raw(4), path, path, text) }
+            } else if tag == "std" {
+                array_push(cli_std_plan_names, value)
+                array_push(std_paths, path)
+                array_push(std_contents, text)
+                array_push(std_modes, row.snapshot_field_raw(4))
+            } else {
+                if path == "std/runtime.fk" { trusted_internal_runtime_source_file = path }
+                source_map_register(path, text)
+                source = source + text + "\n"
+            }
+        }
+        row = lspio_read_line()
+    }
+    if mode == "project" {
+        pilot i = 0
+        repeat until i >= array_len(pb_units) {
+            pb_scan_source(i)
+            if cli_project_source_error != "" { process::exit(2) }
+            i += 1
+        }
+        pb_visit(pb_entry_unit, 0)
+        if cli_project_source_error != "" { process::exit(2) }
+        source_map_reset()
+        i = 0
+        repeat array_len(std_paths) times {
+            pilot module = array_get(cli_std_plan_names, i)
+            if array_get(std_modes, i) != "use" or pb_std_selectors.contains("use std::" + module) {
+                pilot text = array_get(std_contents, i)
+                pilot path = array_get(std_paths, i)
+                if module == "runtime" { trusted_internal_runtime_source_file = path }
+                source_map_register(path, text)
+                source = source + text + "\n"
+            }
+            i += 1
+        }
+        i = 0
+        repeat array_len(pb_order) times {
+            pilot unit = word_to_int(array_get(pb_order, i))
+            pilot text = array_get(pb_sources, unit)
+            source_map_register(array_get(pb_paths, unit), text)
+            source = source + text + "\n"
+            i += 1
+        }
+    }
+    graph_program(source)
+}
+
+graph_frontend()

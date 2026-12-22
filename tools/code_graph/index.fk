@@ -1,0 +1,58 @@
+-- Emit one file's declarations and call sites. The build script supplies
+-- exactly the bytes it hashed, in a fresh process for each changed file.
+task graph_next(stream: int, token: int) -> int {
+    pilot i = token + 1
+    repeat until v4_lex_token_type(stream, i) != v4_tok_trivia { i += 1 }
+    give back i
+}
+
+task graph_decl(value: word) -> bool {
+    give back value == "task" or value == "shape" or value == "route" or value == "variant" or value == "alias" or value == "doctrine" or value == "pilot"
+}
+
+task graph_index(source: word) -> void {
+    pilot stream = v4_lex_text(0, source)
+    pilot count = v4_lex_token_count(stream)
+    pilot depth = 0
+    pilot body_depth = 0
+    pilot owner = "<root>"
+    pilot pending = ""
+    pilot prev = ""
+    pilot i = graph_next(stream, 0 - 1)
+    repeat until i >= count {
+        -- Syntax values exclude string and character payloads, even "}".
+        pilot value = v4_lex_token_syntax_value(stream, i)
+        pilot next = graph_next(stream, i)
+        if value == "{" {
+            depth += 1
+            if pending != "" {
+                owner = pending
+                body_depth = depth
+                pending = ""
+            }
+        } else if value == "}" {
+            pending = ""
+            if depth == body_depth {
+                owner = "<root>"
+                body_depth = 0
+            }
+            if depth > 0 { depth -= 1 }
+        } else if graph_decl(value) and body_depth == 0 {
+            pending = ""
+            if value == "pilot" and v4_lex_token_syntax_value(stream, next) == "mut" {
+                next = graph_next(stream, next)
+            }
+            if (value != "pilot" or depth == 0) and v4_lex_token_type(stream, next) == v4_tok_ident {
+                pilot name = v4_lex_token_value(stream, next)
+                say value + "|" + name + "|" + word_from_int(v4_lex_token_line(stream, next))
+                if value == "task" and prev != "extern" { pending = name }
+                i = next
+                next = graph_next(stream, i)
+            }
+        } else if v4_lex_token_type(stream, i) == v4_tok_ident and v4_lex_token_syntax_value(stream, next) == "(" {
+            say "call|" + value + "|" + word_from_int(v4_lex_token_line(stream, i)) + "|" + owner
+        }
+        prev = value
+        i = next
+    }
+}

@@ -1,0 +1,96 @@
+-- Read static calls from Built MIR. A receiver call carries T.m, while
+-- the body is indexed as T::m. A callback value has no such proof.
+extern task lspio_init() -> void
+extern task lspio_read_exact(count: int) -> word
+
+task graph_line(stream: int, span: word) -> word {
+    pilot token = v4_lex_first_boundary(stream, v4_span_start(span), true)
+    give back word_from_int(v4_lex_token_line(stream, token))
+}
+
+task graph_v4_target(mir: int, body: int, value: int) -> word {
+    if v4_mir_rvalue_builtin_method(mir, body, value) != "" { give back "" }
+    if v4_mir_dyn_call_slot(mir, body, value) >= 0 { give back "" }
+    pilot ty = v4_mir_ty_id(mir)
+    pilot op = v4_mir_rvalue_op(mir, body, value)
+    pilot receiver = v4_mir_rvalue_lhs(mir, body, value)
+    if receiver < 0 {
+        pilot sig = v4_mir_task_call_signature(ty, op)
+        if sig >= 0 { give back v4_ty_signature_def(ty, sig) }
+    }
+    -- MIR represents an instance call as either Box<int>.read or
+    -- Box<int>::read. Look up the originating impl, e.g. Box<T>::read.
+    pilot owner = ""
+    pilot method = ""
+    if receiver >= 0 {
+        if v4_mir_rvalue_closure_callee(mir, body, value) >= 0 { give back "" }
+        owner = v4_mir_rvalue_ty(mir, body, receiver)
+        if v4_ty_is_surface_task_function_type(owner) { give back "" }
+        if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
+        if owner != "" and op.starts_with(owner + ".") {
+            method = v4_slice(op, owner.length() + 1, op.length())
+        }
+    }
+    if method == "" {
+        pilot sep = v4_parse_path_last_scope_separator(op)
+        if sep <= 0 { give back "" }
+        owner = v4_slice(op, 0, sep)
+        if v4_mir_body_declares_type_generic_name(mir, body, owner) { give back "" }
+        owner = v4_ty_canonical_type(ty, owner)
+        method = v4_slice(op, sep + 2, op.length())
+    }
+    pilot ref = v4_mir_find_method_ref(mir, owner, method, receiver >= 0)
+    if ref == "" { give back "" }
+    give back v4_ty_impl_method_def(ty, v4_mir_method_ref_hir_item(ref), v4_mir_method_ref_method_id(ref))
+}
+
+task graph_v4(source: word) -> void {
+    pilot stream = v4_lex_text(0, source)
+    pilot tree = v4_parse_stream(0, stream)
+    pilot hir = v4_hir_lower_tree(0, tree)
+    pilot resolved = v4_resolve_lower_hir(0, hir)
+    pilot ty = v4_ty_lower_resolve(0, resolved)
+    pilot mir = v4_mir_lower_ty(0, ty)
+    pilot i = 0
+    repeat v4_mir_diag_count(mir) times {
+        if v4_diag_severity(v4_mir_diag(mir, i)) >= v4_diag_error { process::exit(2) }
+        i += 1
+    }
+    i = 0
+    repeat v4_ty_signature_count(ty) times {
+        if v4_ty_signature_kind(ty, i) == v4_ty_task_sig {
+            pilot def = v4_ty_signature_def(ty, i)
+            pilot span = v4_ty_callable_source_span_for_def(ty, def)
+            pilot kind = "task"
+            pilot member = v4_ty_signature_extern_member_id(ty, i)
+            if member >= 0 {
+                span = v4_hir_extern_member_span(hir, v4_ty_signature_hir_item(ty, i), member)
+                kind = "extern"
+            }
+            say "N|" + def + "|0|" + graph_line(stream, span) + "|" + v4_ty_signature_name(ty, i) + "|" + kind
+        }
+        i += 1
+    }
+    pilot body = 0
+    repeat v4_mir_body_count(mir) times {
+        pilot owner = v4_mir_body_def(mir, body)
+        if v4_mir_body_impl_method_index(mir, body, 0) >= 0 {
+            say "N|" + owner + "|0|" + graph_line(stream, v4_ty_callable_source_span_for_def(ty, owner)) + "|" + v4_mir_body_name(mir, body) + "|method"
+        }
+        pilot value = 0
+        repeat v4_mir_body_rvalue_count(mir, body) times {
+            if v4_mir_rvalue_kind(mir, body, value) == v4_mir_rvalue_call {
+                pilot target = graph_v4_target(mir, body, value)
+                if target != "" {
+                    say "E|" + owner + "|" + target + "|" + graph_line(stream, v4_mir_rvalue_span(mir, body, value))
+                }
+            }
+            value += 1
+        }
+        body += 1
+    }
+    say "done"
+}
+
+lspio_init()
+graph_v4(lspio_read_exact(process::arg(1).to_int()))

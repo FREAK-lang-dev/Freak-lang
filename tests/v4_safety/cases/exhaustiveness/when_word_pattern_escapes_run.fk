@@ -1,0 +1,32 @@
+-- A word literal arm is decoded like any other word literal: "a\nb" holds
+-- a newline, not a backslash and an n. Before the fix every escaped arm
+-- silently fell through to the wildcard.
+-- bible: 1.7
+-- expect: run
+-- stdout: 1
+-- stdout: 2
+-- stdout: 3
+-- stdout: 4
+-- stdout: 5
+-- stdout: 0
+
+task pick(s: word) -> int {
+    when s {
+        "a\nb" -> give back 1
+        "say \"hi\"" -> give back 2
+        "back\\slash" -> give back 3
+        "\{x\}" -> give back 4
+        "plain" -> give back 5
+        _ -> give back 0
+    }
+}
+
+task main() -> int {
+    say pick("a\nb")
+    say pick("say \"hi\"")
+    say pick("back\\slash")
+    say pick("\{x\}")
+    say pick("plain")
+    say pick("a\\nb")
+    give back 0
+}

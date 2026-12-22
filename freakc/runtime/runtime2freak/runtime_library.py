@@ -121,16 +121,18 @@ def producer_environment(work):
                 SOURCE_DATE_EPOCH="0", NO_COLOR="1")
 
 
-def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler_args=()):
+def build(*, sources, output, compiler, backend, opt, llvm_driver=None, railgun_driver=None, compiler_args=()):
     """Build and return (compiler-derived plan, native admission receipt)."""
     need(platform.system() == "Linux" and platform.machine() == "x86_64",
          "standalone runtime compilation supports Linux x86-64 only")
     need(1 <= len(sources) <= 32 and all(MODULE.fullmatch(name) for name in sources),
          "expected 1..32 canonical module names")
-    need(backend in ("c", "llvm-text", *EMBEDDED) and opt in ("0", "2", "3"),
+    need(backend in ("c", "llvm-text", "railgun", *EMBEDDED) and opt in ("0", "2", "3"),
          "unsupported backend or profile")
     need((backend == "llvm-text") == (llvm_driver is not None),
          "--backend llvm-text requires --llvm-driver /absolute/path/to/clang; other backends do not use it")
+    need((backend == "railgun") == (railgun_driver is not None),
+         "--backend railgun requires --railgun-driver /absolute/path/to/railgun; other backends do not use it")
     if backend == "c":
         need(C_COMPILER.is_file() and os.access(C_COMPILER, os.X_OK),
              "the C backend requires the system GCC at /usr/bin/gcc (and its assembler)")
@@ -141,6 +143,10 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
         need(llvm_driver.is_absolute() and llvm_driver.is_file() and os.access(llvm_driver, os.X_OK),
              "--llvm-driver must be an absolute path to a trusted executable Clang")
         llvm_driver = llvm_driver.resolve(strict=True)
+    if railgun_driver is not None:
+        need(railgun_driver.is_absolute() and railgun_driver.is_file() and os.access(railgun_driver, os.X_OK),
+             "--railgun-driver must be an absolute path to a trusted executable RAILGUN")
+        railgun_driver = railgun_driver.resolve(strict=True)
     # Caller supplies a trusted producer and sends no toolchain search paths.
     # Work is private and disposable. The admission layer owns final publication.
     with tempfile.TemporaryDirectory(prefix="freak-r2f-r15-") as work_path:
@@ -160,6 +166,11 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
             flags = [f"--target={TARGET}", f"-O{opt}", "-g0", "-fPIC",
                      "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-addrsig",
                      "-fno-vectorize", "-fno-slp-vectorize"]
+        elif backend == "railgun":
+            # Explicit RAILGUN binary only: SLAMFIRE+MUZZLE for -O0, APFSDS+MUZZLE for -O2/-O3.
+            tool = railgun_driver
+            code_ext = ".ll"
+            flags = ["--release"] if opt in ("2", "3") else []
         elif backend == "c":
             tool = C_COMPILER
             code_ext = ".c"
@@ -192,6 +203,9 @@ def build(*, sources, output, compiler, backend, opt, llvm_driver=None, compiler
                  f"{module}: ABI facts changed after preflight")
             if native_route:
                 object_path = work / emitted_dir / "lowered.o"
+            elif backend == "railgun":
+                run([tool, "--import", emitted_dir / (source.name + code_ext), *flags, "-o", stem], work, env)
+                object_path = work / stem
             else:
                 run([tool, *flags, "-c", emitted_dir / (source.name + code_ext), "-o", stem], work, env)
                 object_path = work / stem
@@ -216,11 +230,13 @@ def main(compiler, argv):
         description="Build a checked standalone Linux x86-64 object or static library (ABI-1).",
     )
     parser.add_argument("-o", "--output", required=True, type=Path, help="new .o or .a path")
-    parser.add_argument("--backend", choices=("c", "llvm-text", *EMBEDDED), default="c",
+    parser.add_argument("--backend", choices=("c", "llvm-text", "railgun", *EMBEDDED), default="c",
                         help="C via /usr/bin/gcc (default); llvm-text via explicit Clang; "
-                             "llvm and irbuilder via opt-in embedded LLVM")
+                             "railgun via explicit RAILGUN; llvm and irbuilder via opt-in embedded LLVM")
     parser.add_argument("--llvm-driver", type=Path, metavar="CLANG",
                         help="absolute Clang path (required for llvm-text; no PATH fallback)")
+    parser.add_argument("--railgun-driver", type=Path, metavar="RAILGUN",
+                        help="absolute RAILGUN path (required for railgun; no PATH fallback)")
     profile = parser.add_mutually_exclusive_group()
     for opt in ("0", "2", "3"):
         profile.add_argument("-O" + opt, dest="opt", action="store_const", const=opt,
@@ -239,6 +255,7 @@ def main(compiler, argv):
             sources[module] = source
         plan, receipt = build(sources=sources, output=args.output, compiler=compiler, backend=args.backend,
                               opt=args.opt, llvm_driver=args.llvm_driver,
+                              railgun_driver=args.railgun_driver,
                               compiler_args=("__runtime-library-stage",))
     except (BuildError, admit.Reject, OSError, subprocess.SubprocessError) as err:
         print(f"freak runtime compile: {err}", file=sys.stderr)

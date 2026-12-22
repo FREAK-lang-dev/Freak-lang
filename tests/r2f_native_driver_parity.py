@@ -65,7 +65,7 @@ def run_cmd(argv: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Compl
 
 def compare_once(work: Path, cli: Path, ref_cli: Path, env: dict[str, str],
                  sources: list[Path], out_name: str, backend: str, opt: str,
-                 driver: str) -> bytes:
+                 driver: str, railgun_driver: str | None = None) -> bytes:
     native_dir = work / "native"
     ref_dir = work / "ref"
     native_dir.mkdir(parents=True, exist_ok=True)
@@ -74,6 +74,9 @@ def compare_once(work: Path, cli: Path, ref_cli: Path, env: dict[str, str],
     common = ["--report", "--backend", backend, "-O" + opt, "-o", out_name]
     if backend == "llvm-text":
         common += ["--llvm-driver", driver]
+    elif backend == "railgun":
+        assert railgun_driver is not None
+        common += ["--railgun-driver", railgun_driver]
     src_args = [str(p) for p in sources]
 
     compile_env = {**env, "FREAK_CLANG": "/no/external/clang"} if backend in ("llvm", "irbuilder") else env
@@ -201,12 +204,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--llvm-driver", required=True, type=Path)
+    parser.add_argument("--railgun-driver", type=Path, default=None)
     parser.add_argument("--embedded", action="store_true")
     parser.add_argument("--expect-no-embedded", action="store_true")
     parser.add_argument("--strace", type=Path)
     args = parser.parse_args()
 
     driver = str(args.llvm_driver.resolve(strict=True))
+    railgun_driver = str(args.railgun_driver.resolve(strict=True)) if args.railgun_driver is not None else None
     with tempfile.TemporaryDirectory(prefix="r2f-native-parity-") as tmp:
         root = Path(tmp)
         cli = install_payload(root, args.cli.resolve(strict=True))
@@ -254,7 +259,11 @@ def main() -> None:
         )
         dag16 = make_dag_modules(root / "dag16", 16)
         dag32 = make_dag_modules(root / "dag32", 32)
-        backends = ("c", "llvm-text", "llvm", "irbuilder") if args.embedded else ("c", "llvm-text")
+        backends = ["c", "llvm-text"]
+        if args.embedded:
+            backends += ["llvm", "irbuilder"]
+        if railgun_driver is not None:
+            backends.append("railgun")
 
         if args.expect_no_embedded:
             for name in ("llvm", "irbuilder"):
@@ -264,6 +273,23 @@ def main() -> None:
                     name, p.returncode, p.stdout, p.stderr
                 )
             print("non-embedded build cleanly refuses llvm/irbuilder with exit 2 and empty stdout", flush=True)
+
+        # Fail-closed --backend railgun / --railgun-driver validation on both drivers.
+        for label, argv_tail, expected_msg in (
+            ("missing railgun driver", ["--backend", "railgun", "-o", "rg.o", str(bb_path)],
+             "--backend railgun requires --railgun-driver"),
+            ("relative railgun driver", ["--backend", "railgun", "--railgun-driver", "relative/railgun",
+                                         "-o", "rg.o", str(bb_path)],
+             "--railgun-driver must be an absolute path"),
+            ("railgun driver on c backend", ["--backend", "c", "--railgun-driver", "/bin/true",
+                                             "-o", "rg.o", str(bb_path)],
+             "--backend railgun requires --railgun-driver"),
+        ):
+            p_nat = run_cmd([str(cli), "runtime", "compile", *argv_tail], root, env)
+            assert p_nat.returncode == 2 and expected_msg in p_nat.stderr, (label, "native", p_nat.returncode, p_nat.stdout, p_nat.stderr)
+            p_py = run_cmd(["/usr/bin/python3", "-I", "-S", "-B", str(REF_SCRIPT), str(cli), *argv_tail], root, env)
+            assert p_py.returncode == 2 and expected_msg in p_py.stderr, (label, "python", p_py.returncode, p_py.stdout, p_py.stderr)
+        print("railgun driver fail-closed validation passed on native and Python drivers", flush=True)
 
         # Dead import with no provider must still be refused before codegen.
         p_miss = run_cmd([str(cli), "runtime", "compile", "--backend", "c", "-O2", "-o", "miss.o",
@@ -275,18 +301,18 @@ def main() -> None:
         for backend in backends:
             for opt in ("0", "2", "3"):
                 compare_once(root / f"m1-{backend}-O{opt}", cli, cli, env,
-                             [bb_path], "bytebuffer.o", backend, opt, driver)
+                             [bb_path], "bytebuffer.o", backend, opt, driver, railgun_driver)
                 compare_once(root / f"lv-{backend}-O{opt}", cli, cli, env,
-                             [loop_vec_path], "loop_vec.o", backend, opt, driver)
+                             [loop_vec_path], "loop_vec.o", backend, opt, driver, railgun_driver)
                 compare_once(root / f"dead-{backend}-O{opt}", cli, cli, env,
-                             [tag_path, dead_imp_path], "dead.a", backend, opt, driver)
+                             [tag_path, dead_imp_path], "dead.a", backend, opt, driver, railgun_driver)
                 first = compare_once(root / f"m3-{backend}-O{opt}-a", cli, cli, env,
-                                     exp3, "exp3.a", backend, opt, driver)
+                                     exp3, "exp3.a", backend, opt, driver, railgun_driver)
                 second = compare_once(root / f"m3-{backend}-O{opt}-b", cli, cli, env,
-                                      list(reversed(exp3)), "exp3.a", backend, opt, driver)
+                                      list(reversed(exp3)), "exp3.a", backend, opt, driver, railgun_driver)
                 assert first == second, (backend, opt, "order-dependent archive")
-            compare_once(root / f"m16-{backend}-O2", cli, cli, env, dag16, "dag16.a", backend, "2", driver)
-            compare_once(root / f"m32-{backend}-O2", cli, cli, env, dag32, "dag32.a", backend, "2", driver)
+            compare_once(root / f"m16-{backend}-O2", cli, cli, env, dag16, "dag16.a", backend, "2", driver, railgun_driver)
+            compare_once(root / f"m32-{backend}-O2", cli, cli, env, dag32, "dag32.a", backend, "2", driver, railgun_driver)
             print(f"{backend}: 100% byte-identical .o/.a and JSON report across 1/3/16/32 modules + loop_vec/dead_imp", flush=True)
 
         oracle_backend = "irbuilder" if args.embedded else "c"
@@ -294,6 +320,13 @@ def main() -> None:
         verify_loop_vec_oracle(root / "oracle-lv", root / f"lv-{oracle_backend}-O3/native/loop_vec.o", env)
         verify_dead_imp_oracle(root / "oracle-dead", root / f"dead-{oracle_backend}-O3/native/dead.a", env)
         print(f"DAG32 + loop_vec(-O3) + dead_imp(-O3) C oracles passed ({oracle_backend})", flush=True)
+
+        if railgun_driver is not None:
+            verify_dag32_oracle(root / "oracle-rg", root / "m32-railgun-O2/native/dag32.a", env)
+            verify_loop_vec_oracle(root / "oracle-rg-lv", root / "lv-railgun-O3/native/loop_vec.o", env)
+            verify_dead_imp_oracle(root / "oracle-rg-dead", root / "dead-railgun-O3/native/dead.a", env)
+            verify_loop_vec_oracle(root / "oracle-rg-lv0", root / "lv-railgun-O0/native/loop_vec.o", env)
+            print("DAG32 + loop_vec(-O0/-O3) + dead_imp(-O3) C oracles passed (railgun)", flush=True)
 
         if args.strace and args.embedded:
             for backend in ("llvm", "irbuilder"):
