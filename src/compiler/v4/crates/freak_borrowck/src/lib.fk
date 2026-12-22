@@ -1951,6 +1951,11 @@ task v4_borrowck_path_overlap_root(path_text: word) -> word {
     give back v4_slice(canonical, 0, v4_borrowck_path_projection_end(canonical, 0))
 }
 
+task v4_borrowck_payload_owner(canon: word) -> word {
+    if canon.ends_with(".*") { give back v4_slice(canon, 0, canon.length() - 2) }
+    give back canon
+}
+
 task v4_borrowck_paths_overlap(left: word, right: word) -> bool {
     pilot left_canon = v4_borrowck_path_canon(left)
     pilot right_canon = v4_borrowck_path_canon(right)
@@ -1966,6 +1971,9 @@ task v4_borrowck_paths_overlap(left: word, right: word) -> bool {
     if v4_borrowck_path_prefix_conflicts(right_canon, left_canon) {
         give back true
     }
+    -- A payload path (`v.*`) is all of what v stands for, so it overlaps every
+    -- projection of v.
+    if left_canon.ends_with(".*") or right_canon.ends_with(".*") { give back v4_borrowck_payload_owner(left_canon) == v4_borrowck_payload_owner(right_canon) or v4_borrowck_path_prefix_conflicts(v4_borrowck_payload_owner(left_canon), right_canon) or v4_borrowck_path_prefix_conflicts(v4_borrowck_payload_owner(right_canon), left_canon) }
     give back v4_borrowck_projection_paths_may_alias(left_canon, right_canon)
 }
 
@@ -5830,6 +5838,7 @@ task v4_borrowck_rvalue_returns_holder(mir_id: int, body_id: int, rvalue_id: int
         }
     }
     if kind == v4_mir_rvalue_call {
+        if v4_borrowck_call_is_shared_borrow_with_receiver(mir_id, body_id, rvalue_id) { give back v4_borrowck_rvalue_returns_holder(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0), holder) }
         pilot result_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
         if v4_ty_is_closure_type(result_ty) {
             pilot closure_arg_id = 0
@@ -5963,6 +5972,11 @@ task v4_borrowck_projection_array_has_whole(projections: int) -> bool {
 }
 
 task v4_borrowck_collect_call_holder_projections(mir_id: int, body_id: int, rvalue_id: int, holder: word, prefix: word, projections: int) -> void {
+    -- A borrow view keeps exactly its receiver's loan.
+    if v4_borrowck_call_is_shared_borrow_with_receiver(mir_id, body_id, rvalue_id) {
+        if v4_borrowck_rvalue_returns_holder(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0), holder) { v4_borrowck_projection_array_push_unique(projections, v4_borrowck_holder_projection_whole) }
+        give back
+    }
     pilot leaf_id = 0
     pilot relation_count = 0
     pilot call_stmt = v4_borrowck_stmt_for_rvalue(mir_id, body_id, rvalue_id)
@@ -8514,8 +8528,9 @@ task v4_borrowck_check_scope_loans(borrow_id: int, result_id: int, mir_id: int, 
         if loan_stmt >= 0 and v4_borrowck_path_is_loan_kind(v4_borrowck_path_kind(borrow_id, result_id, path_id)) {
             pilot loan_text = v4_borrowck_path_text(borrow_id, result_id, path_id)
             pilot source_local = v4_borrowck_visible_local(mir_id, body_id, v4_borrowck_path_root(loan_text), v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt)))
-            -- A loan through a lent source belongs to that source's own loan.
-            if source_local >= 0 and not v4_ty_is_lend_type(v4_mir_local_ty(mir_id, body_id, source_local)) {
+            -- A loan through a lent source belongs to that source's own loan,
+            -- but a borrow view owns its read of the box and ends with it.
+            if source_local >= 0 and (not v4_ty_is_lend_type(v4_mir_local_ty(mir_id, body_id, source_local)) or v4_mir_local_is_shared_view(mir_id, body_id, source_local)) {
                 pilot scope: word = v4_mir_local_scope_span(mir_id, body_id, source_local)
                 if v4_borrowck_scope_has_outer_holder(scopes, scope) {
                     pilot exits = array_new()
