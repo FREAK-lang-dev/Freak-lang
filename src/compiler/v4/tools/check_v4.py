@@ -18800,6 +18800,9 @@ NATIVE_SHARED_VIEWS_EXPECTED = ("3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nsta
 # One box under Shared<T> and Shared<dyn D> handles, scene graphs, erased
 # views, guards and Weak handles: examples/shared_dyn_native.fk, exit 0.
 NATIVE_SHARED_DYN_EXPECTED = ("ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n")
+# Loop items, moved elements and nested lists of dyn values:
+# examples/dyn_lists_native.fk, exit 0.
+NATIVE_DYN_LISTS_EXPECTED = ("pilot P3\ndrone 7\npilot P5\ndrone 7\n23\n-7\npilot P3\n4\nalpha 31\ndrone 2\ndrone 1\nbravo 9\npilot P9\n1\n0\n2\n4\n6\npilot P8\ndrone 8\n")
 NATIVE_SHARED_PANIC = "Shared value is already mutably borrowed"
 NATIVE_SHARED_RUNTIME = ("alloc", "retain", "release", "downgrade", "release_weak", "upgrade", "unique",
                          "begin_read", "end_read", "begin_write", "end_write")
@@ -19665,12 +19668,9 @@ NATIVE_DYN_OWNED_UNIT = ("doctrine Unit {\n    task power(lend self) -> int\n   
 # copy, share or erase their payload without a box drop stay fenced by name.
 NATIVE_DYN_OWNED_REJECTED = (
     # A for-each item is a copy of its element, and dyn values have no clone.
-    ("tier3_dyn_owned_loop_item", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot xs: List<dyn Unit> = [make(1)]\n"
-     "    pilot mut n = 0\n    for each x in xs { n = n + x.power() }\n    give back n\n}\n",
-     "native loop items that hold dyn values are not yet supported (dyn values have no clone): dyn Unit"),
-    # Moving an element out of a list would leave a hole; lend it instead.
-    ("tier3_dyn_owned_list_read", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot xs: List<dyn Unit> = [make(1)]\n"
-     "    pilot y = xs[0]\n    give back y.power()\n}\n",
+    # A borrower of an element that holds a dyn value could not see a hole.
+    ("tier3_dyn_owned_list_read", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n    pilot xs: List<Holder> = [Holder { u: make(1) }]\n"
+     "    pilot y = xs[0]\n    give back y.u.power()\n}\n",
      "native reads of dyn values out of list elements are not yet supported; lend the element: xs [ 0 ]"),
     ("tier3_dyn_owned_maybe", NATIVE_DYN_OWNED_UNIT + "task pick(k: int) -> maybe<dyn Unit> {\n    if k > 0 { give back some(make(k)) }\n"
      "    give back nobody\n}\ntask main() -> int {\n    pilot m = pick(1)\n    give back 0\n}\n",
@@ -19783,6 +19783,7 @@ def check_v4_native_shapes() -> None:
         ("shared_fields", "shared_fields_native.fk", NATIVE_SHARED_FIELDS_EXPECTED),
         ("shared_views", "shared_views_native.fk", NATIVE_SHARED_VIEWS_EXPECTED),
         ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
+        ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
         ("generics", "generics_native.fk", NATIVE_GENERICS_EXPECTED),
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),

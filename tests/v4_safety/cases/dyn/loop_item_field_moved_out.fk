@@ -1,0 +1,36 @@
+-- What a lent loop item owns cannot move out through the loan.
+-- bible: 1.6
+-- expect: reject borrowck
+-- error: Meiya refuses to move out through a lend holder
+
+
+doctrine Unit {
+    task power(lend self) -> int
+    task train(lend mut self, by: int) -> void
+    task spend(self) -> int
+}
+shape Pilot { name: word, power: int }
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.power }
+    task train(lend mut self, by: int) -> void { self.power = self.power + by }
+    task spend(self) -> int { give back self.power }
+}
+impl Unit for int {
+    task power(lend self) -> int { give back self }
+    task train(lend mut self, by: int) -> void { self = self + by }
+    task spend(self) -> int { give back self }
+}
+task make(k: int) -> dyn Unit {
+    if k > 0 { give back Pilot { name: "P" + word_from_int(k), power: k } }
+    give back k
+}
+task consume(u: dyn Unit) -> int { give back u.spend() }
+shape Squad { name: word, units: List<dyn Unit> }
+task main() -> int {
+    pilot squads: List<Squad> = [Squad { name: "a", units: [make(1)] }]
+    for each s in squads {
+        pilot mine = s.units
+        say mine.length()
+    }
+    give back 0
+}
