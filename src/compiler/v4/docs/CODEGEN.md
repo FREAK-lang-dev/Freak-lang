@@ -1155,14 +1155,18 @@ guard (`Meiya refuses to move out of a SharedMut guard`) or out of a view
 (a lend holder); copy, lend or store a replacement instead. Refused by
 name: handles in a result's `Err`, a handle in `Ok` beside an owned error
 other than a word, lists of carriers of handles, `maybe`/`result` payloads in
-a box (their readers need loans of a carrier), views of a payload whose loan
+a box when they hold a handle, `dyn` value or loan themselves, views of a payload whose loan
 is not an address (`Shared<word>`), payloads owning more than 256 words (the
 drop helper releases each one), `Shared::new` of a value that is already an
 owned `dyn D` (share the concrete value), whole stores through an erased
 guard, moves out of map entries, `move` captures, a borrow not bound by its
-own `pilot`, and user declarations of the runtime entry points. Programs:
-`examples/shared_native.fk` (with a panic run), `shared_fields_native.fk`,
-`shared_views_native.fk`, `shared_dyn_native.fk` and `map_handles_native.fk`
+own `pilot`, and user declarations of the runtime entry points. A
+`maybe` or `result` in a box is a by-value carrier like any other: reading it
+through a view or guard copies it (its one owned word is cloned), so `check`,
+`or else` and `?` work on the copy, a guard replaces the whole value, and the
+box's drop glue releases the active payload (`shared_sums_native.fk`).
+Programs: `examples/shared_native.fk` (with a panic run),
+`shared_fields_native.fk`, `shared_views_native.fk`, `shared_dyn_native.fk` and `map_handles_native.fk`
 (exact output, exit 0) in `check_v4_native_shapes`, also audited by
 `tests/v4_owned_word_codegen.py`; the `NATIVE_SHARED_REJECTED` refusals and
 the `shared` area of `tests/v4_safety`.
