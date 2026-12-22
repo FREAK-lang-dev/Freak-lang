@@ -42,7 +42,7 @@ def share(path: Path) -> None:
 
 
 def hangar(freak: Path, cwd: Path, *arguments: str) -> str:
-    result = subprocess.run([str(freak), 'hangar', *arguments], cwd=cwd, capture_output=True, text=True, timeout=300)
+    result = subprocess.run([str(freak.with_name('hangar' + freak.suffix)), *arguments], cwd=cwd, capture_output=True, text=True, timeout=300)
     output = result.stdout + result.stderr
     assert result.returncode == 0, (arguments, result.returncode, output)
     assert 'requires safe owned' not in output and 'refused' not in output, (arguments, output)

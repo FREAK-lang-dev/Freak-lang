@@ -218,7 +218,7 @@ def native(freak: Path, hangar: Path, clang: Path, root: Path) -> None:
         "literal-git-metacharacters": (["add", "missing", "https://example.invalid/repo$(touch owned);&x"], "", "Could not fetch missing"),
     }
     assert tuple(cases) == NATIVE_CASES, "Failure acceptance inventory drift"
-    for invocation, binary, prefix in [("freak", freak, ["hangar"]), ("standalone", hangar, [])]:
+    for invocation, binary, prefix in [("standalone", hangar, [])]:
         for name, (args, dependency, diagnostic) in cases.items():
             cwd = root / f"{invocation}-{name}"
             project(cwd, dependency)
@@ -1006,7 +1006,7 @@ def main() -> int:
                 for case in GRAPH_CASES:
                     print(f"native:{backend}:graph:{case}")
             return 0
-        for invocation in ("freak", "standalone"):
+        for invocation in ("standalone",):
             for case in NATIVE_CASES:
                 if case == "failed-git-after-output":
                     print(f"native:{invocation}:failed-git-retry")

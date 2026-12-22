@@ -374,6 +374,7 @@ def write_dependency(path: Path, name: str, export: str, native: str, source: st
 def check_dependencies(freak: str, directory: Path) -> None:
     """Hangar dependencies may declare extern [C] blocks when their
     hangar.toml [native] table names each library with its link/load mode."""
+    hangar = str(Path(freak).with_name("hangar" + Path(freak).suffix))
     dep = directory / "dep"
     other = directory / "other"
     write_dependency(dep, "ffi-dep", "add", '\n[native]\ngreet = "load"\n', LOAD_DEP)
@@ -391,7 +392,7 @@ def check_dependencies(freak: str, directory: Path) -> None:
     for name in ("greet.lib", "libgreet.dll.a"):
         if (directory / name).exists():
             shutil.copy(directory / name, consumer / "src" / name)
-    updated = run([freak, "hangar", "update"], consumer)
+    updated = run([hangar, "update"], consumer)
     require(updated.returncode == 0, "consumer: hangar update failed", updated)
     for backend in ([], ["--c"]):
         label = f"dependency extern {' '.join(backend) or '--llvm'}"
@@ -415,7 +416,7 @@ def check_dependencies(freak: str, directory: Path) -> None:
     ]
     for label, native, source, message in refusals:
         write_dependency(dep, "ffi-dep", "add", native, source)
-        updated = run([freak, "hangar", "update"], consumer)
+        updated = run([hangar, "update"], consumer)
         require(updated.returncode == 0, f"{label}: hangar update failed", updated)
         built = run([freak, "build", "src/main.fk", "--c"], consumer)
         require(built.returncode != 0, f"{label}: the dependency's extern block must be refused", built)
@@ -438,7 +439,7 @@ def check_dependencies(freak: str, directory: Path) -> None:
     print("ok library self-test refuses an undeclared native library")
 
     write_dependency(dep, "ffi-dep", "add", '\n[native]\ngreet = "static"\n', LOAD_DEP)
-    updated = run([freak, "hangar", "update"], consumer)
+    updated = run([hangar, "update"], consumer)
     require(updated.returncode != 0, "a [native] value other than link/load must be refused", updated)
     require('[native] maps a library name to "link" or "load": native.greet' in updated.stdout,
             "invalid [native] value: missing diagnostic", updated)
