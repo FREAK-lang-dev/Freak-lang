@@ -10,6 +10,30 @@ task graph_decl(value: word) -> bool {
     give back value == "task" or value == "shape" or value == "route" or value == "variant" or value == "alias" or value == "doctrine" or value == "pilot"
 }
 
+-- A call opens with "(", or with type arguments directly followed by "(".
+-- Any token that cannot be part of a type ends the scan, so comparisons do
+-- not become calls.
+task graph_opens_call(stream: int, token: int) -> bool {
+    pilot value = v4_lex_token_syntax_value(stream, token)
+    if value == "(" { give back true }
+    if value != "<" { give back false }
+    pilot depth = 0
+    pilot i = token
+    repeat until i >= v4_lex_token_count(stream) {
+        value = v4_lex_token_syntax_value(stream, i)
+        if value == "<" {
+            depth += 1
+        } else if value == ">" or value == ">>" {
+            depth -= value.length()
+        } else if value != "," and value != "::" and value != "*" and value != "[" and value != "]" and v4_lex_token_type(stream, i) != v4_tok_ident {
+            give back false
+        }
+        i = graph_next(stream, i)
+        if depth <= 0 { give back depth == 0 and v4_lex_token_syntax_value(stream, i) == "(" }
+    }
+    give back false
+}
+
 task graph_index(source: word) -> void {
     pilot stream = v4_lex_text(0, source)
     pilot count = v4_lex_token_count(stream)
@@ -49,7 +73,7 @@ task graph_index(source: word) -> void {
                 i = next
                 next = graph_next(stream, i)
             }
-        } else if v4_lex_token_type(stream, i) == v4_tok_ident and v4_lex_token_syntax_value(stream, next) == "(" {
+        } else if v4_lex_token_type(stream, i) == v4_tok_ident and graph_opens_call(stream, next) {
             say "call|" + value + "|" + word_from_int(v4_lex_token_line(stream, i)) + "|" + owner
         }
         prev = value
