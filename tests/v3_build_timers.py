@@ -39,6 +39,8 @@ def run(freak, repo, *args, env=None, timeout=600):
     merged.pop("FREAK_MOTION", None)
     merged.pop("FREAK_WAIFU", None)
     merged.pop("FREAK_LOGO", None)
+    merged.pop("NO_COLOR", None)
+    merged.pop("FREAK_NO_COLOR", None)
     # Windows without a modern terminal (CI has none) gets ASCII art, which has
     # no scenes. Ask for the same drawings everywhere.
     merged.pop("FREAK_ASCII", None)
@@ -136,6 +138,17 @@ def main() -> int:
         narrow = run(freak, repo, "build", str(hello), "-o", str(exe), env={"FREAK_LIVE": "1", "COLUMNS": "60"})
         assert narrow.returncode == 0 and not CURSOR_MOVE.search(narrow.stdout) and b"Time:   " in narrow.stdout, narrow.stdout
         print("live view renders; FREAK_PLAIN and narrow COLUMNS fall back to plain: OK", flush=True)
+
+        # The header keeps the end of a long path and never cuts a letter in half.
+        wide = tmp_path / ("\u754c" * 24 + ".fk")
+        wide.write_text(hello.read_text(encoding="utf-8"), encoding="utf-8")
+        for pad in ("", "a", "ab"):
+            shifted = wide.with_name("\u754c" * 24 + pad + ".fk")
+            wide = wide.rename(shifted)
+            checked = run(freak, repo, "check", str(wide), env={"FREAK_LIVE": "1", "COLUMNS": "100"})
+            assert checked.returncode == 0, checked.stdout + checked.stderr
+            assert "\u754c" + pad + ".fk" in checked.stdout.decode("utf-8"), checked.stdout  # strict decode
+        print("long non-ASCII file names stay valid UTF-8: OK", flush=True)
 
         def live_build(*flags, **env):
             result = run(freak, repo, "build", str(hello), "-o", str(exe), *flags, env={"FREAK_LIVE": "1", **env})
