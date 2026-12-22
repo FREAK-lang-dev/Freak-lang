@@ -1,0 +1,120 @@
+-- Methods that take and give back maybe and result values, and tasks that
+-- lend a shape, a list or a word field beside them (bible 7.5, 7.6).
+shape Ship { hp: int, name: word }
+shape Hull { hp: int }
+shape Box<T> { value: T, count: int }
+route Signal { Lost, Found { at: int } }
+
+doctrine Scan {
+    task scan(lend self, id: int) -> maybe<word>
+}
+
+impl Ship {
+    task power(lend self) -> maybe<int> {
+        if self.hp > 0 { give back some(self.hp) }
+        give back nobody
+    }
+    task hit(lend mut self, by: int) -> result<int, word> {
+        if by > self.hp { give back err("over " + self.name) }
+        self.hp = self.hp - by
+        give back ok(self.hp)
+    }
+    task twice(lend mut self, by: int) -> result<int, word> {
+        pilot first = self.hit(by)?
+        pilot second = self.hit(by)?
+        give back ok(first * 10 + second)
+    }
+    task rename(self, name: maybe<word>) -> word { give back self.name + ">" + (name or else "same") }
+}
+
+impl Hull {
+    task build(hp: int) -> maybe<Hull> {
+        if hp <= 0 { give back nobody }
+        give back some(Hull { hp: hp })
+    }
+    task paint(self, name: maybe<word>) -> word { give back word_from_int(self.hp) + " " + (name or else "bare") }
+}
+
+impl Scan for Ship {
+    task scan(lend self, id: int) -> maybe<word> {
+        if id == self.hp { give back some(self.name + "#" + word_from_int(id)) }
+        give back nobody
+    }
+}
+
+impl Box<T> {
+    task tally(lend self) -> int {
+        pilot m: maybe<int> = some(self.count)
+        give back m or else 0
+    }
+    task checked(lend self, limit: int) -> maybe<int> {
+        if self.count > limit { give back nobody }
+        give back some(self.count)
+    }
+}
+
+impl Signal {
+    task distance(lend self) -> maybe<int> {
+        when self {
+            Signal::Found { at } -> give back some(at)
+            _ -> give back nobody
+        }
+    }
+}
+
+task find(lend ships: List<Ship>, lend name: word) -> maybe<int> {
+    for each i in 0..ships.length() {
+        if ships[i].name == name { give back some(ships[i].hp) }
+    }
+    give back nobody
+}
+
+task refit(lend mut s: Ship, lend tag: word) -> result<int, word> {
+    if tag.length() == 0 { give back err("no tag for " + s.name) }
+    s.name = s.name + "-" + tag
+    give back ok(s.name.length())
+}
+
+task show(r: result<int, word>) -> void {
+    check result r {
+        ok(n) -> say n
+        err(e) -> say e
+    }
+}
+
+task main() {
+    pilot mut ship = Ship { hp: 9, name: "Yukikaze" }
+    say ship.power() or else 0
+    show(ship.hit(2))
+    show(ship.twice(3))
+    show(ship.twice(3))
+    say ship.scan(1) or else "quiet"
+    say ship.scan(7) or else "quiet"
+    pilot mark = "II"
+    pilot blank = ""
+    show(refit(lend mut ship, lend mark))
+    show(refit(lend mut ship, lend blank))
+    pilot fleet = [Ship { hp: 4, name: "Iki" }, Ship { hp: 5, name: "Muv" }]
+    pilot target = Ship { hp: 0, name: "Muv" }
+    say find(lend fleet, lend target.name) or else 0 - 1
+    say find(lend fleet, lend ship.name) or else 0 - 1
+    check Hull::build(3) {
+        got h -> say h.paint(some("red"))
+        nobody -> say "no hull"
+    }
+    check Hull::build(0) {
+        got h -> say h.paint(nobody)
+        nobody -> say "no hull"
+    }
+    pilot b: Box<word> = Box { value: "w", count: 6 }
+    say b.tally()
+    say b.checked(5) or else 0
+    say b.checked(8) or else 0
+    say Ship::power(lend target) or else 77
+    say ship.rename(some("new"))
+    pilot found = Signal::Found { at: 12 }
+    say found.distance() or else 0
+    say found.distance() or else 0
+    pilot lost = Signal::Lost
+    say lost.distance() or else 0
+}
