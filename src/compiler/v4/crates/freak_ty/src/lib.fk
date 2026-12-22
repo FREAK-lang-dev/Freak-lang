@@ -139,11 +139,9 @@ pilot v4_ty_facts_unset = "#unset"
 pilot v4_ty_facts_int_bias = 2
 pilot v4_ty_facts_sig_generic_count = 0
 pilot v4_ty_facts_sig_ordinary = 1
-pilot v4_ty_facts_sig_extern_member = 2
-pilot v4_ty_facts_sig_param_count = 3
-pilot v4_ty_facts_sig_variadic = 4
-pilot v4_ty_facts_sig_global = 5
-pilot v4_ty_facts_sig_width = 6
+pilot v4_ty_facts_sig_variadic = 2
+pilot v4_ty_facts_sig_global = 3
+pilot v4_ty_facts_sig_width = 4
 pilot v4_ty_facts_sig_cells = 0
 -- Parameter types are remembered for the first few parameters only; a longer
 -- list computes the rest, so the width trades memory for speed.
@@ -311,7 +309,8 @@ task v4_ty_facts_types_grow() -> void {
     v4_ty_facts_type_capacity = capacity
     pilot type_id = 0
     repeat until type_id >= array_len(v4_ty_facts_types) {
-        array_set(v4_ty_facts_type_buckets, v4_ty_facts_type_bucket(array_get(v4_ty_facts_types, type_id)), word_from_int(type_id + 1))
+        pilot stored: word = array_get(v4_ty_facts_types, type_id)
+        array_set(v4_ty_facts_type_buckets, v4_ty_facts_type_bucket(stored), word_from_int(type_id + 1))
         type_id += 1
     }
 }
@@ -323,7 +322,9 @@ task v4_ty_facts_type_bucket(type_text: word) -> int {
     pilot bucket = checksum % v4_ty_facts_type_capacity
     repeat until false {
         pilot type_id = word_to_int(array_get(v4_ty_facts_type_buckets, bucket)) - 1
-        if type_id < 0 or array_get(v4_ty_facts_types, type_id) == type_text { give back bucket }
+        if type_id < 0 { give back bucket }
+        pilot stored: word = array_get(v4_ty_facts_types, type_id)
+        if stored == type_text { give back bucket }
         bucket = (bucket + 1) % v4_ty_facts_type_capacity
     }
     give back bucket
@@ -5188,14 +5189,6 @@ task v4_ty_signature_generic_count_compute(ty_id: int, sig_id: int) -> int {
 -- Extern member parameters are HIR facts (architecture lane A1). The token
 -- fallbacks below remain only for recovered and non-task signatures.
 task v4_ty_signature_extern_param_member(ty_id: int, sig_id: int) -> int {
-    pilot known = v4_ty_facts_sig_int(ty_id, sig_id, v4_ty_facts_sig_extern_member)
-    if known != 0 { give back known - v4_ty_facts_int_bias }
-    pilot answer = v4_ty_signature_extern_param_member_compute(ty_id, sig_id)
-    v4_ty_facts_sig_int_put(ty_id, sig_id, v4_ty_facts_sig_extern_member, answer)
-    give back answer
-}
-
-task v4_ty_signature_extern_param_member_compute(ty_id: int, sig_id: int) -> int {
     if sig_id < 0 or sig_id >= v4_ty_signature_count(ty_id) or v4_ty_signature_kind(ty_id, sig_id) != v4_ty_task_sig { give back 0 - 1 }
     pilot member_id = v4_ty_signature_extern_member_id(ty_id, sig_id)
     pilot hir_id = v4_ty_signature_hir_id(ty_id)
@@ -5205,14 +5198,6 @@ task v4_ty_signature_extern_param_member_compute(ty_id: int, sig_id: int) -> int
 }
 
 task v4_ty_signature_param_count(ty_id: int, sig_id: int) -> int {
-    pilot known = v4_ty_facts_sig_int(ty_id, sig_id, v4_ty_facts_sig_param_count)
-    if known != 0 { give back known - v4_ty_facts_int_bias }
-    pilot answer = v4_ty_signature_param_count_compute(ty_id, sig_id)
-    v4_ty_facts_sig_int_put(ty_id, sig_id, v4_ty_facts_sig_param_count, answer)
-    give back answer
-}
-
-task v4_ty_signature_param_count_compute(ty_id: int, sig_id: int) -> int {
     if v4_ty_signature_is_ordinary_hir_task(ty_id, sig_id) {
         give back v4_hir_task_param_count(v4_ty_signature_hir_id(ty_id), v4_ty_signature_hir_item(ty_id, sig_id))
     }
@@ -5881,22 +5866,17 @@ task v4_ty_signature_param_surface_type(ty_id: int, sig_id: int, param_id: int) 
 }
 
 task v4_ty_signature_param_type(ty_id: int, sig_id: int, param_id: int) -> word {
-    if param_id < 0 or param_id >= v4_ty_facts_param_width or sig_id < 0 or sig_id >= v4_ty_signature_count(ty_id) or not v4_ty_facts_are_sealed(ty_id) { give back v4_ty_signature_param_type_compute(ty_id, sig_id, param_id) }
-    pilot cell = sig_id * v4_ty_facts_param_width + param_id
-    pilot known: word = array_get(v4_ty_facts_param_types, cell)
-    if known == v4_ty_facts_unset {
-        known = v4_ty_signature_param_type_compute(ty_id, sig_id, param_id)
-        array_set(v4_ty_facts_param_types, cell, known)
+    pilot cell = 0 - 1
+    if param_id >= 0 and param_id < v4_ty_facts_param_width and sig_id >= 0 and sig_id < v4_ty_signature_count(ty_id) and v4_ty_facts_are_sealed(ty_id) {
+        cell = sig_id * v4_ty_facts_param_width + param_id
+        pilot known: word = array_get(v4_ty_facts_param_types, cell)
+        if known != v4_ty_facts_unset { give back known }
     }
-    give back known
-}
-
-task v4_ty_signature_param_type_compute(ty_id: int, sig_id: int, param_id: int) -> word {
     pilot surface_type = v4_ty_signature_param_surface_type(ty_id, sig_id, param_id)
-    if v4_ty_is_variadic_param_surface(surface_type) {
-        give back v4_ty_unknown
-    }
-    give back v4_ty_canonical_type_in_signature(ty_id, sig_id, surface_type)
+    pilot param_ty = v4_ty_unknown
+    if not v4_ty_is_variadic_param_surface(surface_type) { param_ty = v4_ty_canonical_type_in_signature(ty_id, sig_id, surface_type) }
+    if cell >= 0 { array_set(v4_ty_facts_param_types, cell, param_ty) }
+    give back param_ty
 }
 
 task v4_ty_signature_function_value_type(ty_id: int, sig_id: int) -> word {
@@ -6666,23 +6646,14 @@ task v4_ty_task_return_span_from_tokens(stream_id: int, start_token: int, end_to
 task v4_ty_signature_is_ordinary_hir_task(ty_id: int, sig_id: int) -> bool {
     pilot known = v4_ty_facts_sig_int(ty_id, sig_id, v4_ty_facts_sig_ordinary)
     if known != 0 { give back known == v4_ty_facts_int_bias + 1 }
-    pilot answer: bool = v4_ty_signature_is_ordinary_hir_task_compute(ty_id, sig_id)
-    pilot stored = 0
-    if answer { stored = 1 }
-    v4_ty_facts_sig_int_put(ty_id, sig_id, v4_ty_facts_sig_ordinary, stored)
-    give back answer
-}
-
-task v4_ty_signature_is_ordinary_hir_task_compute(ty_id: int, sig_id: int) -> bool {
-    if sig_id < 0 or sig_id >= v4_ty_signature_count(ty_id) or v4_ty_signature_kind(ty_id, sig_id) != v4_ty_task_sig or v4_ty_signature_extern_member_id(ty_id, sig_id) >= 0 {
-        give back false
+    pilot answer = 0
+    if sig_id >= 0 and sig_id < v4_ty_signature_count(ty_id) and v4_ty_signature_kind(ty_id, sig_id) == v4_ty_task_sig and v4_ty_signature_extern_member_id(ty_id, sig_id) < 0 {
+        pilot hir_id = v4_ty_signature_hir_id(ty_id)
+        pilot hir_item = v4_ty_signature_hir_item(ty_id, sig_id)
+        if hir_id >= 0 and hir_item >= 0 and hir_item < v4_hir_item_count(hir_id) and v4_hir_item_is_ordinary_task(hir_id, hir_item) { answer = 1 }
     }
-    pilot hir_id = v4_ty_signature_hir_id(ty_id)
-    pilot hir_item = v4_ty_signature_hir_item(ty_id, sig_id)
-    if hir_id < 0 or hir_item < 0 or hir_item >= v4_hir_item_count(hir_id) {
-        give back false
-    }
-    give back v4_hir_item_is_ordinary_task(hir_id, hir_item)
+    v4_ty_facts_sig_int_put(ty_id, sig_id, v4_ty_facts_sig_ordinary, answer)
+    give back answer == 1
 }
 
 task v4_ty_ordinary_task_explicit_return_from_hir(hir_id: int, hir_item: int) -> word {
