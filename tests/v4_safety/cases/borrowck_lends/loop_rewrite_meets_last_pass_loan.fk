@@ -1,0 +1,20 @@
+-- A loop that rewrites the owner before it takes the loan again meets the
+-- loan of the pass before, still read from the holder.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: b.ids[0] is still on loan from statement
+
+shape Crew { ids: List<int> }
+task see(lend n: int) -> int { give back n + 0 }
+task main() -> int {
+    pilot mut b = Crew { ids: [1, 2] }
+    pilot z = 5
+    pilot mut p = lend z
+    pilot mut t = 0
+    repeat 3 times {
+        b.ids = [3, 4]
+        t = see(p)
+        p = lend b.ids[0]
+    }
+    give back t
+}
