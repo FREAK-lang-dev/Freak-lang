@@ -1096,7 +1096,7 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
     }
     request->idle_deadline=tick+request->limits.idle_ms; freak_http_due(conn->server,request->idle_deadline);
     size_t i=0,n=1;
-    /* Set once a scan finds no blank line in the rest of bytes: later lines
+    /* Set once a scan finds no usable blank line in the rest of bytes: later lines
        of this call skip the scan, so a long header block costs one pass. */
     bool no_blank=false;
     for(;i<length && !request->status && !request->message_done;i+=n) {
@@ -1130,8 +1130,11 @@ static size_t freak_http_feed(freak_http_conn *conn,const unsigned char *bytes,s
                     if(scan+2<end && scan[1]=='\r' && scan[2]=='\n') { scan+=3; break; }
                     scan=memchr(scan+1,'\n',(size_t)(end-(scan+1)));
                 }
-                if(!scan) no_blank=true;
-                if(scan) { size_t block=(size_t)(scan-(bytes+i)); if(request->header_wire+block<=request->limits.headers) n=block; }
+                /* No blank line, or one past the header budget: header_wire
+                   grows by what each line consumes, so the block cannot fit
+                   later in this call either. Fall back to one line at a time. */
+                if(scan) { size_t block=(size_t)(scan-(bytes+i)); if(request->header_wire+block<=request->limits.headers) n=block; else no_blank=true; }
+                else no_blank=true;
             }
             if(request->header_wire+n>request->limits.headers) n=1;
         }
