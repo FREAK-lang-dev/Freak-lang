@@ -1,0 +1,232 @@
+-- ===================================================================
+-- FREAK CLI — Logos
+-- ===================================================================
+-- The logo on `freak help` is put together at random from a shape, a paint and
+-- an entrance: 7 x 9 x 6 = 378 different ones, none of them stored, plus the
+-- classic one. The small wordmark in the live header varies too.
+--
+-- FREAK_LOGO=<number> pins one (shape + 8 * paint + 72 * entrance).
+-- ===================================================================
+
+-- Letters as 5x7 (FREAK) and 7x7 (the katakana for it) dots; a dot is drawn as
+-- 2x2 pixels.
+pilot CLI_LOGO_LATIN = "#####.####..#####..###..#...##.....#...#.#.....#...#.#..#.#.....#...#.#.....#...#.#.#..####..####..####..#####.##...#.....#.#...#.....#...#.#.#..#.....#..#..#.....#...#.#..#.#.....#...#.#####.#...#.#...#"
+pilot CLI_LOGO_LATIN_W = 29
+pilot CLI_LOGO_KANA = "#######.#.....#...........#####......#.#.....#...........#...#......#.#.....#..........#....#.....#..#.....#.#######.#....#.....#.........#.............#....##.........#............##...##.........##...........##....."
+pilot CLI_LOGO_KANA_W = 31
+pilot CLI_LOGO_ROWS = 8
+pilot CLI_LOGO_WIDTH = 70
+
+pilot CLI_LOGO_SHAPES = 8
+pilot CLI_LOGO_PAINTS = 9
+pilot CLI_LOGO_ENTRANCES = 6
+-- The shape made of box-drawing characters (cli_fx_logo), which has its own
+-- entrance and paint.
+pilot CLI_LOGO_CLASSIC = 7
+
+-- The entrance, then a glint across the finished logo.
+pilot CLI_LOGO_ENTER_MS = 650
+pilot CLI_LOGO_GLINT_MS = 350
+
+pilot cli_logo_dice = -1
+
+task cli_logo_roll() -> int {
+    if cli_logo_dice >= 0 { give back cli_logo_dice }
+    pilot wanted = process::env("FREAK_LOGO")
+    if wanted != "" and wanted.length() < 6 and is_numeric(wanted) { cli_logo_dice = wanted.to_int() }
+    else { cli_logo_dice = cli_fx_hash(time::now_ms() % 1000003, 29) }
+    give back cli_logo_dice
+}
+
+-- Wordmark of the live header, at most eleven columns.
+task cli_logo_wordmark() -> word {
+    pilot slot = cli_logo_roll() % 10
+    if slot == 1 { give back "F/R/E/A/K" }
+    if slot == 2 { give back "F\xc2\xb7R\xc2\xb7E\xc2\xb7A\xc2\xb7K" }
+    if slot == 3 { give back "\xc2\xabFREAK\xc2\xbb" }
+    if slot == 4 { give back "F \xd0\xaf E A K" }
+    if slot == 5 { give back "\xe2\x96\x91\xe2\x96\x92\xe2\x96\x93FREAK" }
+    if slot == 6 { give back "[F][R][EAK]" }
+    if slot == 7 { give back "FREAK!!" }
+    if slot == 8 { give back "F R \xce\x9e A K" }
+    if slot == 9 { give back "F>R>E>A>K" }
+    give back "F R E A K"
+}
+
+-- ── Shape ────────────────────────────────────────────
+
+task cli_logo_dot(kana: bool, x: int, y: int) -> bool {
+    if x < 0 or y < 0 or y >= 14 { give back false }
+    if kana {
+        if x >= CLI_LOGO_KANA_W * 2 { give back false }
+        give back CLI_LOGO_KANA.char_at(y / 2 * CLI_LOGO_KANA_W + x / 2) == "#"
+    }
+    if x >= CLI_LOGO_LATIN_W * 2 { give back false }
+    give back CLI_LOGO_LATIN.char_at(y / 2 * CLI_LOGO_LATIN_W + x / 2) == "#"
+}
+
+-- 0 nothing, 1 lit, 2 in shadow.
+task cli_logo_lit(kind: int, x: int, y: int) -> int {
+    pilot kana = kind == 4 or kind == 5
+    if kind == 1 { x -= (15 - y) / 2 }
+    if kind == 2 {
+        -- Hollow: only the rim around the letters.
+        pilot low = y - 1
+        if cli_logo_dot(false, x - 1, low) { give back 0 }
+        if cli_logo_dot(false, x - 2, low) or cli_logo_dot(false, x, low) or cli_logo_dot(false, x - 1, low - 1) or cli_logo_dot(false, x - 1, low + 1) { give back 1 }
+        give back 0
+    }
+    if cli_logo_dot(kana, x, y) {
+        -- Rows of light, like an old terminal's logo; or a panel of lamps.
+        if kind == 3 and y % 2 == 1 { give back 0 }
+        if kind == 6 and (y % 2 == 1 or x % 2 == 1) { give back 2 }
+        give back 1
+    }
+    -- Depth: the letters pushed back to the lower right.
+    if (kind == 0 or kind == 5) and (cli_logo_dot(kana, x - 1, y - 1) or cli_logo_dot(kana, x - 2, y - 2)) { give back 2 }
+    give back 0
+}
+
+-- ── Paint ────────────────────────────────────────────
+
+-- Four more ramps of 16, appended when a logo is drawn; builds never pay.
+pilot cli_logo_inks = 0
+
+task cli_logo_palette() -> void {
+    cli_fx_palette_ready()
+    if cli_logo_inks > 0 { give back }
+    cli_logo_inks = cli_fx_fg.length() / cli_fx_stride
+    -- Chrome: sky, glare, dark horizon, warm ground.
+    cli_fx_ramp("040090200170215255255255255050040060150100070255225180", 16, false, 100)
+    cli_fx_ramp("255250200255205070200120020255190060150080010", 16, false, 100)
+    cli_fx_ramp("225255120090255090000190110000090070", 16, false, 100)
+    cli_fx_ramp("255255255170240255070180255040080190", 16, false, 100)
+}
+
+task cli_logo_paint(paint: int, x: int, y: int, t: int) -> int {
+    if paint == 0 { give back CLI_FX_NEON + (x + y * 2 + 640 - t / 20) % 64 }
+    if paint == 1 {
+        pilot heat = 6 + y * 3 / 2 + cli_fx_hash(x / 2, y + t / 60) % 7
+        if heat > 31 { heat = 31 }
+        give back CLI_FX_FIRE + heat
+    }
+    if paint == 2 { give back cli_logo_inks + y }
+    if paint == 3 { give back CLI_FX_RAINBOW + (x / 2 + y / 2 + 320 - t / 40) % 32 }
+    if paint == 4 { give back cli_logo_inks + 16 + y }
+    if paint == 5 { give back cli_logo_inks + 32 + y }
+    if paint == 6 { give back cli_logo_inks + 48 + y }
+    if paint == 7 { give back CLI_FX_SUN + y }
+    -- Split: one half pink, the other cyan, torn down the middle.
+    if x + cli_fx_hash(y, 4) % 5 < 32 { give back CLI_FX_NEON + y / 2 }
+    give back CLI_FX_NEON + 38 + y / 2
+}
+
+task cli_logo_shadow(paint: int) -> int {
+    if paint == 1 or paint == 7 { give back CLI_FX_FIRE + 5 }
+    if paint == 0 or paint == 3 or paint == 8 { give back CLI_FX_DIM + 8 }
+    give back CLI_FX_STAR + 2
+}
+
+-- ── Entrance ─────────────────────────────────────────
+
+-- `part` runs 0..256 while the logo arrives, `glint` is the column of the
+-- glint (far outside while there is none).
+task cli_logo_pixel(kind: int, paint: int, entrance: int, x: int, y: int, part: int, glint: int, t: int) -> int {
+    pilot from_x = x
+    pilot from_y = y
+    pilot rest = 256 - part
+    if rest > 0 {
+        if entrance == 0 {
+            -- Printed left to right behind a front of sparks.
+            pilot front = part * (CLI_LOGO_WIDTH + 8) / 256
+            if x >= front { give back 0 }
+            if x >= front - 7 and cli_fx_hash(x + t, y) % 7 > front - x { give back CLI_FX_STAR + 15 }
+        } else if entrance == 1 {
+            -- Letters drop in one after the other and bounce.
+            pilot local = part * 2 - x / 12 * 44
+            if local < 0 { give back 0 }
+            if local < 160 { from_y = y + (25600 - local * local) / 1400 }
+            else if local < 256 { from_y = y + (local - 160) * (256 - local) / 700 }
+        } else if entrance == 2 {
+            -- From far away to right here.
+            from_x = 31 + (x - 31) * 256 / (part + 1)
+            from_y = 7 + (y - 7) * 256 / (part + 1)
+        } else if entrance == 3 {
+            -- A bad signal that locks on.
+            from_x = x + (cli_fx_hash(y / 2, t / 50) % 41 - 20) * rest / 256
+            if cli_fx_hash(y, t / 45) % 256 < rest / 3 { give back 0 }
+            paint = (paint + cli_fx_hash(y / 3, t / 60) % 2 * rest / 40) % CLI_LOGO_PAINTS
+        } else if entrance == 4 {
+            from_y = y + cli_fx_wave(x * 7 + t / 2) * rest / 3600
+            from_x = x + cli_fx_wave(y * 9 + t / 3) * rest / 5000
+        } else if cli_fx_hash(x, y) % 256 > part {
+            -- Sparks that find their place.
+            if cli_fx_hash(x + t / 40, y - t / 50) % 19 != 0 { give back 0 }
+            give back CLI_FX_NEON + (x + t / 10) % 64
+        }
+    }
+    pilot lit = cli_logo_lit(kind, from_x, from_y)
+    if lit == 0 { give back 0 }
+    if lit == 2 { give back cli_logo_shadow(paint) }
+    if cli_fx_abs(x + y - glint) < 3 { give back CLI_FX_STAR + 15 }
+    give back cli_logo_paint(paint, x, y, t)
+}
+
+task cli_logo_frame(kind: int, paint: int, entrance: int, part: int, glint: int, t: int) -> word {
+    pilot builder = word_builder::with_capacity(16384)
+    pilot row = 0
+    repeat until row >= CLI_LOGO_ROWS {
+        word_builder::append(builder, "  ")
+        pilot x = 0
+        repeat until x >= CLI_LOGO_WIDTH {
+            word_builder::append(builder, cli_fx_cell(cli_logo_pixel(kind, paint, entrance, x, row * 2, part, glint, t), cli_logo_pixel(kind, paint, entrance, x, row * 2 + 1, part, glint, t)))
+            x += 1
+        }
+        word_builder::append(builder, "\x1b[K\n")
+        row += 1
+    }
+    give back word_builder::finish(builder)
+}
+
+-- Show today's logo, about a second.
+task cli_logo_show() -> void {
+    pilot dice = cli_logo_roll()
+    pilot kind = dice % CLI_LOGO_SHAPES
+    if kind == CLI_LOGO_CLASSIC { cli_fx_show_logo() give back }
+    pilot paint = dice / CLI_LOGO_SHAPES % CLI_LOGO_PAINTS
+    pilot entrance = dice / (CLI_LOGO_SHAPES * CLI_LOGO_PAINTS) % CLI_LOGO_ENTRANCES
+    cli_logo_palette()
+    say ""
+    pilot started = time::monotonic_ns() / 1000000
+    pilot local = 0
+    pilot up = ""
+    repeat until local >= CLI_LOGO_ENTER_MS + CLI_LOGO_GLINT_MS {
+        pilot part = local * 256 / CLI_LOGO_ENTER_MS
+        pilot glint = -99
+        if part >= 256 {
+            part = 256
+            glint = (local - CLI_LOGO_ENTER_MS) * (CLI_LOGO_WIDTH + 24) / CLI_LOGO_GLINT_MS - 4
+        }
+        io::write(CLI_FX_BEGIN + up + cli_logo_frame(kind, paint, entrance, part, glint, local) + CLI_FX_END)
+        up = "\x1b[" + word_from_int(CLI_LOGO_ROWS) + "A\r"
+        time::sleep(CLI_FX_FRAME_MS)
+        local = time::monotonic_ns() / 1000000 - started
+    }
+    io::write(CLI_FX_BEGIN + up + cli_logo_frame(kind, paint, entrance, 256, -99, 0) + CLI_FX_END)
+}
+
+task cli_logo_tagline() -> word {
+    pilot slot = cli_fx_hash(cli_logo_roll(), 5) % 12
+    if slot == 0 { give back "Rated E for Excessive Engineering." }
+    if slot == 1 { give back "Compiled with love. And 30 frames a second." }
+    if slot == 2 { give back "The weirdness is load-bearing." }
+    if slot == 3 { give back "Side effects may include plot armor." }
+    if slot == 4 { give back "No beach episode. Only borrow checking." }
+    if slot == 5 { give back "This is not even its final form." }
+    if slot == 6 { give back "Now with 1000 percent more unnecessary lava." }
+    if slot == 7 { give back "Memory-safe. Emotionally? No promises." }
+    if slot == 8 { give back "Your code called. It wants a character arc." }
+    if slot == 9 { give back "Powered by LLVM and unresolved feelings." }
+    if slot == 10 { give back "Self-hosting. Self-aware. Self-conscious." }
+    give back "Side characters compile too."
+}

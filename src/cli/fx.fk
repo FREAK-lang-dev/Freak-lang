@@ -222,6 +222,15 @@ task cli_fx_ink(index: int) -> word {
     give back cli_fx_fg.substring(index * cli_fx_stride, cli_fx_stride)
 }
 
+-- One character cell from two pixels; index 0 shows the terminal background.
+-- For small pictures: cli_fx_canvas sends only the colours that change.
+task cli_fx_cell(upper: int, lower: int) -> word {
+    if upper == 0 and lower == 0 { give back " " }
+    if upper == 0 { give back cli_fx_ink(lower) + "\xe2\x96\x84" + C_RESET }
+    if lower == 0 { give back cli_fx_ink(upper) + "\xe2\x96\x80" + C_RESET }
+    give back cli_fx_ink(upper) + cli_fx_bg.substring(lower * cli_fx_stride, cli_fx_stride) + "\xe2\x96\x80" + C_RESET
+}
+
 -- ── Shader maths (integers only) ─────────────────────
 
 task cli_fx_hash(x: int, y: int) -> int {

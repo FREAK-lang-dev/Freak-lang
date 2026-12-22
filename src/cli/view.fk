@@ -376,6 +376,7 @@ task cli_view_header(command: word, subject: word, detail: word) -> void {
     pilot bolt = SYM_BOLT
     pilot arrow = "  \xe2\x80\xba  "
     pilot title = "F R E A K"
+    if cli_fx_stage_ready() { title = cli_logo_wordmark() }
     if CLI_ASCII_ART { bolt = ">" arrow = "  " title = "FREAK" }
     pilot left = "  " + C_G1 + bolt + C_RESET + " " + C_BOLD + cli_fx_gradient(title, 0) + "  " + C_BOLD + C_G5 + command + C_RESET
     if subject != "" {
