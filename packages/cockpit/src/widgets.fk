@@ -52,6 +52,7 @@ use self::state::{
     cockpit_ui_initial_focus,
     cockpit_text_boundary,
     cockpit_text_mask,
+    cockpit_text_slice,
     cockpit_ui_caret,
     cockpit_ui_caret_epoch,
     cockpit_ui_clock_ms,
@@ -137,21 +138,21 @@ task cockpit_widget_spacer(layout: ByteBuffer, size: int) -> void {
 
 task cockpit_widget_label(window: int, layout: ByteBuffer, theme: int, text: word) -> void {
     pilot font_size = cockpit_theme_get(theme, cockpit_theme_font_size)
-    pilot width = cockpit_bb_measure(text, font_size, false)
+    pilot width = cockpit_bb_measure(text.clone(), font_size, false)
     cockpit_layout_allocate(layout, width, font_size + 8)
     pilot ignored = cockpit_draw_text(window, text, cockpit_layout_last_x(), cockpit_layout_last_y() + 4, cockpit_theme_get(theme, cockpit_theme_text), font_size, false)
 }
 
 task cockpit_widget_heading(window: int, layout: ByteBuffer, theme: int, text: word) -> void {
     pilot font_size = cockpit_theme_get(theme, cockpit_theme_font_size) + 6
-    pilot width = cockpit_bb_measure(text, font_size, true)
+    pilot width = cockpit_bb_measure(text.clone(), font_size, true)
     cockpit_layout_allocate(layout, width, font_size + 10)
     pilot ignored = cockpit_draw_text(window, text, cockpit_layout_last_x(), cockpit_layout_last_y() + 4, cockpit_theme_get(theme, cockpit_theme_text), font_size, true)
 }
 
 task cockpit_widget_button(window: int, layout: ByteBuffer, theme: int, text: word, width: int) -> bool {
     pilot font_size = cockpit_theme_get(theme, cockpit_theme_font_size)
-    if width <= 0 { width = cockpit_bb_measure(text, font_size, true) + 24 }
+    if width <= 0 { width = cockpit_bb_measure(text.clone(), font_size, true) + 24 }
     pilot height = font_size + 18
     cockpit_layout_allocate(layout, width, height)
     width = cockpit_layout_last_width()
@@ -168,7 +169,7 @@ task cockpit_widget_button(window: int, layout: ByteBuffer, theme: int, text: wo
     pilot color = cockpit_color_mix(cockpit_theme_get(theme, cockpit_theme_surface), cockpit_theme_get(theme, cockpit_theme_accent_hover), glow)
     cockpit_draw_fill_round(window, x, y, width, height, color, cockpit_theme_corner(theme))
     cockpit_draw_stroke_round(window, x, y, width, height, cockpit_theme_get(theme, cockpit_theme_border), 1, cockpit_theme_corner(theme))
-    pilot text_width = cockpit_bb_measure(text, font_size, true)
+    pilot text_width = cockpit_bb_measure(text.clone(), font_size, true)
     pilot ignored = cockpit_draw_text(window, text, x + (width - text_width) / 2, y + 8, cockpit_theme_get(theme, cockpit_theme_text), font_size, true)
     give back cockpit_ui_clicked_inside(x, y, width, height)
 }
@@ -176,7 +177,7 @@ task cockpit_widget_button(window: int, layout: ByteBuffer, theme: int, text: wo
 task cockpit_widget_checkbox(window: int, layout: ByteBuffer, theme: int, text: word, checked: bool) -> bool {
     pilot font_size = cockpit_theme_get(theme, cockpit_theme_font_size)
     pilot box = font_size + 4
-    pilot width = box + 8 + cockpit_bb_measure(text, font_size, false)
+    pilot width = box + 8 + cockpit_bb_measure(text.clone(), font_size, false)
     cockpit_layout_allocate(layout, width, box + 4)
     width = cockpit_layout_last_width()
     pilot height = cockpit_layout_last_height()
@@ -221,15 +222,15 @@ task cockpit_widget_input_ex(window: int, layout: ByteBuffer, theme: int, text: 
     cockpit_draw_stroke_round(window, x, y, width, height, border, 1, cockpit_theme_corner(theme))
     pilot scroll = 0
     if focused and cockpit_ui_caret >= 0 { scroll = cockpit_ui_input_scroll }
-    pilot shown = next_text
-    if password { shown = cockpit_text_mask(next_text) }
+    pilot shown = next_text.clone()
+    if password { shown = cockpit_text_mask(next_text.clone()) }
     if next_text.length() == 0 and not focused and placeholder.length() > 0 {
         pilot ignored_hint = cockpit_draw_text(window, placeholder, x + 8, y + 8, cockpit_theme_get(theme, cockpit_theme_muted), font_size, false)
     } else {
         pilot ignored = cockpit_draw_text(window, shown, x + 8 - scroll, y + 8, cockpit_theme_get(theme, cockpit_theme_text), font_size, false)
     }
     if focused {
-        pilot before = next_text.substring(0, cockpit_text_boundary(next_text, cockpit_ui_caret))
+        pilot before = cockpit_text_slice(next_text.clone(), 0, cockpit_text_boundary(next_text.clone(), cockpit_ui_caret))
         if password { before = cockpit_text_mask(before) }
         pilot caret_x = x + 8 - scroll + cockpit_bb_measure(before, font_size, false)
         -- Solid while typing, then a 530 ms blink.
@@ -337,13 +338,13 @@ task cockpit_popup_close() -> void { cockpit_ui_popup_widget = 0 - 1 }
 -- to its control on the following frame. The caller owns items/theme until close.
 task cockpit_popup_draw(window: int) -> void {
     if cockpit_ui_popup_widget < 0 { give back }
-    if cockpit_ui_key_pressed(cockpit_key_escape) { cockpit_ui_popup_widget = 0 - 1 give back }
+    if cockpit_ui_key_pressed(cockpit_key_escape) { cockpit_ui_popup_widget = 0 - 1; give back }
     cockpit_ui_popup_scope = true
     pilot count = cockpit_words_length(cockpit_popup_items)
-    if cockpit_popup_row_height <= 0 { cockpit_ui_popup_widget = 0 - 1 cockpit_ui_popup_scope = false give back }
+    if cockpit_popup_row_height <= 0 { cockpit_ui_popup_widget = 0 - 1; cockpit_ui_popup_scope = false; give back }
     pilot visible = cockpit_blackbox_height() / cockpit_popup_row_height
     if visible > count { visible = count }
-    if visible <= 0 { cockpit_ui_popup_widget = 0 - 1 cockpit_ui_popup_scope = false give back }
+    if visible <= 0 { cockpit_ui_popup_widget = 0 - 1; cockpit_ui_popup_scope = false; give back }
     cockpit_popup_scroll -= cockpit_ui_scroll_value
     if cockpit_popup_scroll < 0 { cockpit_popup_scroll = 0 }
     if cockpit_popup_scroll > count - visible { cockpit_popup_scroll = count - visible }
@@ -458,7 +459,7 @@ task cockpit_scroll_end(window: int, layout: ByteBuffer) -> void { cockpit_panel
 task cockpit_widget_tooltip(window: int, theme: int, text: word, x: int, y: int, width: int, height: int) -> void {
     if not cockpit_ui_input_allowed() or not cockpit_ui_pointer_inside(x, y, width, height) { give back }
     pilot font_size = cockpit_theme_get(theme, cockpit_theme_font_size)
-    pilot box_width = cockpit_bb_measure(text, font_size, false) + 16
+    pilot box_width = cockpit_bb_measure(text.clone(), font_size, false) + 16
     pilot box_x = cockpit_ui_pointer_x() + 12
     pilot box_y = cockpit_ui_pointer_y() + 20
     if box_x + box_width > cockpit_blackbox_width() { box_x = cockpit_blackbox_width() - box_width }
