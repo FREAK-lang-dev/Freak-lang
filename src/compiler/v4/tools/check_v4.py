@@ -19789,6 +19789,7 @@ def check_v4_native_shapes() -> None:
         ("dyn_owned", "dyn_owned_native.fk", NATIVE_DYN_OWNED_EXPECTED),
         ("drops_temporaries", "drops_temporaries_native.fk", "40\n6\n50\n9\n3\n"),
         ("zero_fill", "zero_fill_native.fk", "9\n5\n0\n1\n"),
+        ("word_append", "word_append_native.fk", NATIVE_WORD_APPEND_EXPECTED),
     )
     abi_probes = 0
     for stem, file_name, expected in programs:
@@ -20076,6 +20077,7 @@ def check_v4_native_shapes() -> None:
           f"targets={len(NATIVE_LAYOUT_TRIPLES)} rejections={len(rejected_cases)}")
     native_suites = (
         check_v4_native_drops,
+        check_v4_native_word_append,
         check_v4_native_patterns,
         check_v4_native_c_widths,
         check_v4_native_maybe_result,
@@ -23177,6 +23179,37 @@ NATIVE_DROPS_NOW_NATIVE = (
     ("tier3_nested_list_temporary_projection", "shape Bag { items: List<int>, n: int }\n"
      "task make() -> Bag { give back Bag { items: [1], n: 2 } }\ntask main() -> int {\n    say make().n\n    give back 0\n}\n", "2\n"),
 )
+
+
+NATIVE_WORD_APPEND_EXPECTED = (
+    "seed-a-b\nseed-a-b\nonetwothree onetwo\nabcdabcd-abcdabcd\nxyz3/4\n150\n<0><1><2><3><38><39>\n★é! 3 6\ntstart startx;yy; 10\n"
+)
+
+
+def check_v4_native_word_append() -> None:
+    """`text = text + piece` takes text's word instead of copying it."""
+    source = V4_ROOT / "examples" / "word_append_native.fk"
+    module_path = RUNTIME_BUILD_ROOT / "tier3_native_word_append_plan.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 word append module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the word append module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    # A local built in a loop and a field behind `lend mut self` never copy
+    # their text: each join appends, and the slot it took is marked dead.
+    for function, slot in (("repeated_tail", "%local."), ("Page::add", "%place.")):
+        body = native_function_text(module_text, function)
+        if "call i64 @freak_v4_word_append(" not in body or f"store i64 0, ptr {slot}" not in body:
+            raise RuntimeError(f"V4 {function} does not append in place:\n{body}")
+        if "call i64 @freak_v4_word_concat(" in body:
+            raise RuntimeError(f"V4 {function} copies a word it could grow:\n{body}")
+    # `twice + "-" + twice` reads the target after the first join: it copies.
+    main = native_function_text(module_text, "freak.user.main")
+    if "call i64 @freak_v4_word_concat(" not in main:
+        raise RuntimeError("V4 took a word that a later operand still reads")
 
 
 def check_v4_native_drops() -> None:
