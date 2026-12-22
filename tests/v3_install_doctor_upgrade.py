@@ -1564,9 +1564,14 @@ def check_offline_installer(
         winner_stdout, winner_stderr = race_processes[winner_index].communicate(timeout=30)
         assert race_processes[winner_index].returncode != 0, winner_stdout + winner_stderr
         winner_output = winner_stdout + winner_stderr
-        assert "Recovered interrupted stale-lock takeover" in winner_output
-        assert "Recovered stale installer lock" in winner_output
-        assert "Recovered the previous payload" in winner_output
+        # Either contender may perform each lock recovery step before the other
+        # wins the lock, so the two messages can come from different processes.
+        # Only the lock owner may restore the payload.
+        race_output = winner_output + loser_stdout + loser_stderr
+        assert "Recovered interrupted stale-lock takeover" in race_output, race_output
+        assert "Recovered stale installer lock" in race_output, race_output
+        assert "Recovered the previous payload" in winner_output, race_output
+        assert "Recovered the previous payload" not in loser_stdout + loser_stderr, race_output
         for relative, contents in preserved_files.items():
             assert (preserved_root / relative).read_bytes() == contents
         assert not (preserved_root / ".freak-install.lock").exists()
