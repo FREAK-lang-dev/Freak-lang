@@ -1,0 +1,18 @@
+-- A view of an entry's payload is a loan of the map.
+-- bible: 4.4
+-- expect: reject borrowck
+-- error: Meiya refuses overlapping mutable lends
+use std::mem::Shared
+
+shape Tank { hp: int, name: word }
+task tank(hp: int) -> Shared<Tank> { give back Shared::new(Tank { hp: hp, name: "T" + word_from_int(hp) }) }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task main() -> int {
+    pilot mut m: Map<int, Shared<Tank>> = {1: tank(4)}
+    pilot view = m[1].borrow()
+    m.remove(1)
+    give back view.hp
+}

@@ -6323,9 +6323,9 @@ task v4_mir_try_lower_route_case_expr(mir_id: int, body_id: int, stream_id: int,
     give back 0 - 1
 }
 
--- A concrete value in a carrier of an owned `dyn D` (or of a Shared or Weak
--- handle of one) is erased into the payload.
-task v4_mir_erase_sum_payload(mir_id: int, body_id: int, payload_id: int, expected: word, context: word) -> int {
+-- A concrete value in a carrier or map entry of an owned `dyn D` (or of a
+-- Shared or Weak handle of one) is erased into the slot.
+task v4_mir_erase_slot_value(mir_id: int, body_id: int, payload_id: int, expected: word, context: word) -> int {
     pilot payload_ty = v4_mir_rvalue_ty(mir_id, body_id, payload_id)
     if not v4_mir_type_takes_erasure(mir_id, expected) or payload_ty == expected or payload_ty == v4_ty_never or not v4_mir_types_compatible(mir_id, body_id, expected, payload_ty) { give back payload_id }
     v4_mir_check_dyn_lend_erasure_rvalue(mir_id, body_id, expected, payload_id, context)
@@ -6368,7 +6368,7 @@ task v4_mir_try_lower_maybe_result_ctor(mir_id: int, body_id: int, stream_id: in
         }
         pilot payload_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, next_token + 1, close_token, payload_expected)
         pilot payload_ty = v4_mir_rvalue_ty(mir_id, body_id, payload_id)
-        payload_id = v4_mir_erase_sum_payload(mir_id, body_id, payload_id, payload_expected, "some() payload")
+        payload_id = v4_mir_erase_slot_value(mir_id, body_id, payload_id, payload_expected, "some() payload")
         payload_ty = v4_mir_rvalue_ty(mir_id, body_id, payload_id)
         v4_mir_reject_aggregate_lend_child(mir_id, body_id, "a maybe some()", "the some() payload", payload_id)
         if v4_ty_is_known(payload_expected) and not v4_ty_types_compatible(payload_expected, payload_ty) {
@@ -6390,7 +6390,7 @@ task v4_mir_try_lower_maybe_result_ctor(mir_id: int, body_id: int, stream_id: in
         }
         pilot payload_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, next_token + 1, close_token, ok_expected)
         pilot payload_ty = v4_mir_rvalue_ty(mir_id, body_id, payload_id)
-        payload_id = v4_mir_erase_sum_payload(mir_id, body_id, payload_id, ok_expected, "ok() payload")
+        payload_id = v4_mir_erase_slot_value(mir_id, body_id, payload_id, ok_expected, "ok() payload")
         payload_ty = v4_mir_rvalue_ty(mir_id, body_id, payload_id)
         v4_mir_reject_aggregate_lend_child(mir_id, body_id, "a result ok()", "the ok() payload", payload_id)
         if v4_ty_is_known(ok_expected) and not v4_ty_types_compatible(ok_expected, payload_ty) {
@@ -6497,7 +6497,7 @@ task v4_mir_try_lower_or_else_expr(mir_id: int, body_id: int, stream_id: int, fi
         fallback_expected = expected_ty
     }
     pilot fallback_id = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, else_token + 1, last + 1, fallback_expected)
-    if v4_ty_is_known(payload_ty) { fallback_id = v4_mir_erase_sum_payload(mir_id, body_id, fallback_id, payload_ty, "or else fallback") }
+    if v4_ty_is_known(payload_ty) { fallback_id = v4_mir_erase_slot_value(mir_id, body_id, fallback_id, payload_ty, "or else fallback") }
     pilot fallback_ty = v4_mir_rvalue_ty(mir_id, body_id, fallback_id)
     pilot result_ty = payload_ty
     if not v4_ty_is_known(result_ty) {
@@ -14771,6 +14771,7 @@ task v4_mir_lower_map_value_in(mir_id: int, body_id: int, stream_id: int, start_
     if not literal and v4_mir_rvalue_needs_control_flow(mir_id, body_id, value) {
         v4_mir_add_type_error(mir_id, span, "control flow inside a map value is not yet supported", "evaluate the value into a pilot first, then store it")
     }
+    value = v4_mir_erase_slot_value(mir_id, body_id, value, value_ty, collection_ty + " value")
     pilot actual_ty = v4_mir_rvalue_ty(mir_id, body_id, value)
     if v4_ty_is_known(actual_ty) and v4_ty_is_known(value_ty) and not v4_ty_types_compatible(value_ty, actual_ty) {
         v4_mir_add_type_mismatch_error(mir_id, span, "indexed write type mismatch", "element of " + collection_ty + " expects " + value_ty + " but got " + actual_ty, collection_ty + " value", value_ty, actual_ty)

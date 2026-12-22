@@ -1,0 +1,22 @@
+-- An insert may move every entry, so it ends no loan of another one.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses overlapping mutable lends
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot mut m: Map<word, dyn Unit> = {"a": tank(1)}
+    pilot e = lend m["a"]
+    m["b"] = tank(2)
+    say e.power()
+    give back 0
+}
