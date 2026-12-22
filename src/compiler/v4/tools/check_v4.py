@@ -21864,7 +21864,8 @@ def check_v4_native_packages() -> None:
 # exact stdout, and the (state, reason) every module object must report, in
 # module graph order: main, a, c, b, std/math. The number after the name is
 # how many modules the compiler skips (no MIR, borrow check or codegen); the
-# interface step is planned as 3, found not to fit and compiled whole.
+# interface and same-global steps are planned, found not to fit and compiled
+# whole.
 # Literal expectations, never read back from the tool under test.
 NATIVE_INCREMENTAL_MODULES = ("main.fk", "a.fk", "c.fk", "b.fk", "math.fk")
 NATIVE_INCREMENTAL_C_TWIN = "\nlaunch task b_strength(n: int) -> int {\n    give back n\n}\n"
@@ -21884,8 +21885,8 @@ NATIVE_INCREMENTAL_STEPS = (
       ("reused", "unchanged"), ("reused", "unchanged"))),
     # c now launches a task named like b's: module scopes rename both to
     # b::b_strength and c::b_strength. Neither a's nor b's files (nor what
-    # they import) changed, but their symbols did, so the link interface
-    # check compiles their objects again.
+    # they import) changed, but their symbols did, so their objects are
+    # compiled again.
     ("interface", 0, ("c.fk", None, NATIVE_INCREMENTAL_C_TWIN), (), False, "alpha power 52\nc 13\n",
      (("compiled", "dependency"), ("compiled", "interface"), ("compiled", "text"),
       ("compiled", "interface"), ("reused", "unchanged"))),
@@ -21895,7 +21896,19 @@ NATIVE_INCREMENTAL_STEPS = (
      (("compiled", "root-mode"),) * 5),
     ("compiler", 0, None, (), True, "alpha power 52\nc 13\n",
      (("compiled", "compiler"),) * 5),
+    # b reads a global. c and std::math still have their root-mode objects.
+    ("global", 0, ("b.fk", "task b_base() -> int {\n    give back 50", "pilot base = 50\n\ntask b_base() -> int {\n    give back base"),
+     ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+     (("compiled", "compiler"), ("compiled", "compiler"), ("reused", "compiler"),
+      ("compiled", "compiler"), ("reused", "compiler"))),
+    # The entry declares a global of the same name and type and keeps the
+    # plain symbol, which b's cached object would then read and print 9.
+    ("same-global", 0, ("main.fk", None, "\npilot base = 7\n"), ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+     (("compiled", "text"), ("compiled", "interface"), ("reused", "unchanged"),
+      ("compiled", "interface"), ("reused", "unchanged"))),
 )
+# Steps whose plan does not hold: planned, refused and compiled whole.
+NATIVE_INCREMENTAL_REPLANNED = ("interface", "same-global")
 NATIVE_INCREMENTAL_LINE = re.compile(r"^v4-incremental module=(\S+) state=(\w+) reason=(\S+) key=[0-9a-f]+\r?$", re.MULTILINE)
 NATIVE_INCREMENTAL_SUMMARY = re.compile(r"^v4-incremental modules=\d+ compiled=\d+ reused=\d+ split_ms=\d+ objects_ms=(\d+) skipped=(\d+)\r?$", re.MULTILINE)
 
@@ -21975,7 +21988,7 @@ def check_v4_native_incremental() -> None:
         summary = NATIVE_INCREMENTAL_SUMMARY.search(report)
         if summary is None:
             raise RuntimeError(f"V4 incremental {step} printed no summary:\n{report}")
-        if int(summary.group(2)) != skipped or ("v4-incremental skip=off" in report) != (step == "interface"):
+        if int(summary.group(2)) != skipped or ("v4-incremental skip=off" in report) != (step in NATIVE_INCREMENTAL_REPLANNED):
             raise RuntimeError(f"V4 incremental {step} skipped {summary.group(2)} modules, expected {skipped}:\n{report}")
         timings.append(f"{step}={summary.group(1)}ms")
     print(f"V4 native incremental: steps={len(NATIVE_INCREMENTAL_STEPS)} modules={len(NATIVE_INCREMENTAL_MODULES)} "
