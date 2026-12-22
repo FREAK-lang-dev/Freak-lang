@@ -480,6 +480,7 @@ freak help                       # show help
 freak flex                       # reel of every CLI scene
 # Motion flags for any command: --motion=1000|full|reduced|off, --reduced-motion,
 # --no-animation (env FREAK_MOTION). Pipes and CI always get plain output.
+# --waifu (env FREAK_WAIFU=1): Captain Tomoshi, off by default. FREAK_LOGO=<n> pins the logo.
 freak test                       # run regression suite (wraps tests/suite/run_tests.py)
 freak doc file.fk -o doc         # HTML docs from --- / --! doc comments (V4 front end, bible §13.1)
 freak doc file.fk --test         # build and run the ```freak examples in those docs

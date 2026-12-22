@@ -11,10 +11,14 @@
 - Motion: --reduced-motion draws no scenes and nothing that blinks,
   --no-animation never moves the cursor, a flag beats FREAK_MOTION, and
   neither reaches the program that `freak run` starts.
+- The skull of a failed command comes after the whole error, rewrites only
+  its own rows and stays away without full motion.
+- The logo varies, and the stage loses its temper when a build drags on.
 """
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,6 +38,7 @@ def run(freak, repo, *args, env=None, timeout=600):
     merged.pop("COLUMNS", None)
     merged.pop("FREAK_MOTION", None)
     merged.pop("FREAK_WAIFU", None)
+    merged.pop("FREAK_LOGO", None)
     # Windows without a modern terminal (CI has none) gets ASCII art, which has
     # no scenes. Ask for the same drawings everywhere.
     merged.pop("FREAK_ASCII", None)
@@ -169,6 +174,47 @@ def main() -> int:
         passed = run(freak, repo, "run", str(echo), "--waifu", "--", "--waifu")
         assert passed.returncode == 0 and b"\n2\n--waifu\n" in passed.stdout.replace(b"\r", b""), passed.stdout
         print("waifu mode is opt-in, after the result, and absent from pipes: OK", flush=True)
+
+        def live_failure(*flags):
+            result = run(freak, repo, "build", str(bad), *flags, env={"FREAK_LIVE": "1"})
+            text = STYLE.sub(b"", result.stdout)
+            assert result.returncode != 0 and b"BUILD FAILED" in text and b"Type checking" in text, result.stdout
+            return result.stdout
+
+        skull = live_failure()
+        report_end = skull.index(b"code generation skipped")
+        # 13 is CLI_SKULL_ROWS: it may only go back over the rows it drew.
+        assert set(re.findall(rb"\x1b\[(\d+)A", skull[report_end:])) == {b"13"}, skull
+        assert HALF_BLOCK not in skull[:report_end] and HALF_BLOCK in skull[report_end:], skull
+        assert HALF_BLOCK not in live_failure("--reduced-motion")
+        assert not CURSOR_MOVE.search(live_failure("--no-animation"))
+        with_captain = STYLE.sub(b"", live_failure("--waifu"))
+        assert with_captain.rindex(b"BUILD FAILED") < with_captain.index(captain), with_captain
+        print("a failure shows the skull under the full error, with full motion only: OK", flush=True)
+
+        # Shape 0..7, one of them the classic logo, with different paints and entrances.
+        logos = set()
+        for number in (0, 81, 162, 243, 324, 405, 62, 7):
+            shown = run(freak, repo, "help", env={"FREAK_LIVE": "1", "FREAK_LOGO": str(number)})
+            assert shown.returncode == 0 and b"self-hosting compiler" in STYLE.sub(b"", shown.stdout), shown.stdout
+            logos.add(shown.stdout[:shown.stdout.index(b"self-hosting")].split(b"\x1b[?2026h")[-2])  # the finished logo
+        assert len(logos) == 8, len(logos)
+        piped = run(freak, repo, "help", env={"FREAK_LOGO": "81"})
+        assert not CURSOR_MOVE.search(piped.stdout) and HALF_BLOCK not in piped.stdout, piped.stdout
+        print("logo variants: OK", flush=True)
+
+        if os.name == "posix":
+            # A linker that naps past CLI_TEMPER_ANNOYED (6 s).
+            slow = tmp_path / "slow-bin"
+            slow.mkdir()
+            real = shutil.which("clang")
+            assert real, "clang is not on PATH"
+            nap = slow / "clang"
+            nap.write_text(f'#!/bin/sh\ncase " $* " in *hello-bin*) sleep 7;; esac\nexec "{real}" "$@"\n', encoding="utf-8")
+            nap.chmod(0o755)
+            dragged = live_build(PATH=f"{slow}{os.pathsep}{os.environ['PATH']}", FREAK_CLANG="")
+            assert b"ANNOYED" in dragged and b"ANNOYED" not in live_build(), dragged[-4000:]
+            print("a slow build annoys the stage, a quick one does not: OK", flush=True)
     return 0
 
 

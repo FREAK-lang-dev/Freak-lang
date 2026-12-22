@@ -70,6 +70,17 @@ task cli_fx_mode_value(text: word) -> int {
     give back -1
 }
 
+-- One to five decimal digits (is_numeric looks at a single character).
+task cli_fx_decimal(text: word) -> bool {
+    if text == "" or text.length() > 5 { give back false }
+    pilot i = 0
+    repeat until i >= text.length() {
+        if not is_numeric(text.char_at(i)) { give back false }
+        i += 1
+    }
+    give back true
+}
+
 -- -2 when `flag` is not a motion flag, -1 when it is a malformed one.
 task cli_fx_flag_mode(flag: word) -> int {
     if flag == "--reduced-motion" { give back CLI_FX_REDUCED }
