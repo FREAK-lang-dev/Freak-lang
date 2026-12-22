@@ -73,7 +73,7 @@ task cli_waifu_image() -> bool {
         if middle > 0 and last > middle {
             pilot high = parts.substring(at + 4, middle - at - 4)
             pilot wide = parts.substring(middle + 1, last - middle - 1)
-            if is_numeric(high) and is_numeric(wide) and high.to_int() > 0 and wide.to_int() > 0 {
+            if cli_fx_decimal(high) and cli_fx_decimal(wide) and high.to_int() > 0 and wide.to_int() > 0 {
                 cli_waifu_cell_h = high.to_int()
                 cli_waifu_cell_w = wide.to_int()
             }
