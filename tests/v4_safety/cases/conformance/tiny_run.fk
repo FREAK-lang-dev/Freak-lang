@@ -1,0 +1,21 @@
+-- bible: 1.3
+-- expect: run
+-- stdout: 255
+-- stdout: 50
+-- stdout: true
+-- stdout: 250
+-- stdout: 42
+
+task main() -> int {
+    pilot a: tiny = 250t
+    pilot b = 5t
+    pilot sum = a + b
+    say sum.to_int()
+    pilot ratio = a / b
+    say ratio.to_int()
+    say a > b
+    pilot c: tiny = 250.to_tiny()
+    say c.to_int()
+    say 42t.to_int()
+    give back 0
+}

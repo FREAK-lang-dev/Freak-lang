@@ -1,0 +1,37 @@
+-- bible: 1.8
+-- expect: run
+-- stdout: 42
+-- stdout: 2
+-- stdout: true
+-- stdout: true
+-- stdout: 3
+-- stdout: 5
+
+task main() -> int {
+    pilot double = |x: int| => x * 2
+    pilot clamp = |x: num, lo: num, hi: num| {
+        if x < lo { give back lo }
+        if x > hi { give back hi }
+        give back x
+    }
+    say double(21)
+    say clamp(5.0, 0.0, 2.0)
+
+    pilot threshold = 100
+    pilot above = |x: int| => x > threshold
+    say above(101)
+    pilot snap = copy |x: int| => x > threshold
+    threshold = 1000
+    say snap(101)
+
+    pilot count = 0
+    pilot counter = mut |n: int| { count += n }
+    counter(1)
+    counter(2)
+    say count
+
+    pilot base = 4
+    pilot handoff = move |x: int| => x + base
+    say handoff(1)
+    give back 0
+}

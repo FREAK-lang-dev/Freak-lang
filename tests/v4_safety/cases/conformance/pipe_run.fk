@@ -1,0 +1,16 @@
+-- bible: 1.9
+-- expect: run
+-- stdout: 13
+-- stdout: 13
+
+task double(x: int) -> int { give back x * 2 }
+
+task add(x: int, y: int) -> int { give back x + y }
+
+task main() -> int {
+    pilot r = 5 |> double |> add(3)
+    say r
+    pilot s = 5 |> double() |> add(3)
+    say s
+    give back 0
+}

@@ -1,0 +1,19 @@
+-- bible: 1.14
+-- expect: run
+-- stdout: 5
+-- stdout: closed
+
+variant UiEvent<T> { Changed { value: T }, Closed }
+
+task show(e: UiEvent<int>) {
+    when e {
+        UiEvent::Changed { value } -> say value
+        UiEvent::Closed -> say "closed"
+    }
+}
+
+task main() -> int {
+    show(UiEvent<int>::Changed { value: 5 })
+    show(UiEvent<int>::Closed)
+    give back 0
+}

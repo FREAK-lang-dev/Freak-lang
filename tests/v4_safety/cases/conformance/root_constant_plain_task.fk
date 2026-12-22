@@ -1,0 +1,9 @@
+-- bible: 1.14
+-- expect: reject ty
+-- error: f must be declared with @const before a fixed pilot can call it
+
+task f() -> int { give back 2 }
+
+fixed pilot A: int = f()
+
+task main() -> int { give back A }

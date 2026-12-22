@@ -1,0 +1,15 @@
+-- bible: 1.14 16.3
+-- expect: run
+-- stdout: destroy
+
+@repr(u32)
+variant Kind { Paint = 15, Destroy = 4 / 2 }
+
+task main() -> int {
+    pilot k = Kind::Destroy
+    when k {
+        Kind::Paint -> say "paint"
+        Kind::Destroy -> say "destroy"
+    }
+    give back 0
+}
