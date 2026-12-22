@@ -661,11 +661,13 @@ codegen restarts its by-value cycle check at the loan, as it does at a list
 element. Meiya proves each loan. A loan is stored where the
 aggregate is declared or later, into any slot, element, whole aggregate or
 route (`holder.0 = lend mut b`, `outer = inner`): a pointer store. Meiya
-ends each loan with its owner's block, follows it when the holder moves or is
-written through a loan, and treats a write through a moved `lend mut` as a use
-of the moved value. A task cannot store a loan into storage a parameter
-lends, `lend mut self` included, since its caller would never see that loan
-(`native writes that store a loan into storage the task borrows are not yet
+ends each loan with its owner's block, follows it when the holder moves, and
+treats a write through a moved `lend mut` as a use of the moved value. The
+slot must be the task's own storage: a store into what a parameter lends
+(`lend mut self` included) or through any loan (`h.r = lend t` with `h` a
+`lend mut`, or a loan inside a by-value parameter, a moved holder or a route
+payload) would leave the owner holding a loan nobody ties to it (`native
+writes that store a loan into storage the task borrows are not yet
 supported`). Word, list, map and dyn loans in slots, and lists and maps whose
 elements hold loans, stay named. Programs: `examples/lend_slots_native.fk`
 and `examples/lend_slot_stores_native.fk` (exact output, `valgrind` clean,
