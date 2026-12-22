@@ -4577,67 +4577,8 @@ task v4_ty_find_token_value(stream_id: int, start_token: int, end_token: int, wa
     give back 0 - 1
 }
 
-task v4_ty_type_text_suffix_is_keyword(out: word, keyword: word) -> bool {
-    if keyword == "" or out.length() < keyword.length() {
-        give back false
-    }
-    if v4_slice(out, out.length() - keyword.length(), out.length()) != keyword {
-        give back false
-    }
-    if out.length() == keyword.length() {
-        give back true
-    }
-    pilot before = out.char_at(out.length() - keyword.length() - 1)
-    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":" or before == ">"
-}
-
-task v4_ty_type_text_suffix_is_dyn_keyword(out: word) -> bool {
-    give back v4_ty_type_text_suffix_is_keyword(out, "dyn")
-}
-
-task v4_ty_type_text_suffix_is_lend_lifetime(out: word) -> bool {
-    pilot lifetime_count = v4_ty_type_lifetime_count(out)
-    if lifetime_count <= 0 {
-        give back false
-    }
-    pilot lifetime_name = v4_ty_type_lifetime_name(out, lifetime_count - 1)
-    if lifetime_name == "" or not out.ends_with(lifetime_name) {
-        give back false
-    }
-    pilot before_lifetime = v4_slice(out, 0, out.length() - lifetime_name.length())
-    give back before_lifetime.ends_with("lend ") or before_lifetime.ends_with("lend mut ")
-}
-
-task v4_ty_type_text_needs_separator_after_lifetime(out: word, value: word) -> bool {
-    pilot lifetime_count = v4_ty_type_lifetime_count(out)
-    if lifetime_count <= 0 {
-        give back false
-    }
-    pilot lifetime_name = v4_ty_type_lifetime_name(out, lifetime_count - 1)
-    if lifetime_name == "" or not out.ends_with(lifetime_name) {
-        give back false
-    }
-    give back value != ":" and value != "+" and value != "," and value != ">" and value != ")" and value != "]" and value != ";"
-}
-
 task v4_ty_type_text(stream_id: int, start_token: int, end_token: int) -> word {
-    pilot out = ""
-    pilot idx = start_token
-    repeat until idx >= end_token {
-        if v4_lex_token_type(stream_id, idx) != v4_tok_trivia {
-            pilot value = v4_lex_token_value(stream_id, idx)
-            pilot lend_suffix: bool = v4_ty_type_text_suffix_is_keyword(out, "lend")
-            if lend_suffix and value == "mut" {
-                out = out + " mut"
-            } else if lend_suffix or v4_ty_type_text_suffix_is_keyword(out, "lend mut") or v4_ty_type_text_suffix_is_lend_lifetime(out) or v4_ty_type_text_needs_separator_after_lifetime(out, value) or v4_ty_type_text_suffix_is_dyn_keyword(out) {
-                out = out + " " + value
-            } else {
-                out = out + value
-            }
-        }
-        idx += 1
-    }
-    give back out
+    give back v4_hir_form_type_text(stream_id, start_token, end_token)
 }
 
 -- MIR consumes the owner-local candidate walk through TY. Invalid readers
@@ -6724,39 +6665,6 @@ task v4_ty_const_path_right(path: word) -> word {
     give back v4_slice(path, sep + 2, path.length())
 }
 
-task v4_ty_const_constructor_head_is_valid(stream_id: int, start_token: int, end_token: int) -> bool {
-    pilot idx = start_token
-    pilot depth = 0
-    pilot saw_token = false
-    repeat until idx >= end_token {
-        pilot tok_type = v4_lex_token_type(stream_id, idx)
-        pilot val = v4_lex_token_syntax_value(stream_id, idx)
-        if tok_type != v4_tok_trivia {
-            saw_token = true
-            if tok_type == v4_tok_ident or tok_type == v4_tok_keyword or tok_type == v4_tok_lifetime or tok_type == v4_tok_int or tok_type == v4_tok_float {
-                -- allowed
-            } else if val == "::" or val == "<" or val == ">" or val == "," or val == "(" or val == ")" or val == "[" or val == "]" or val == ";" {
-                -- allowed
-            } else {
-                give back false
-            }
-            depth = v4_ty_depth_after_token(depth, val)
-            if depth < 0 {
-                give back false
-            }
-        }
-        idx += 1
-    }
-    give back saw_token and depth == 0
-}
-
-task v4_ty_const_constructor_head_name(stream_id: int, start_token: int, end_token: int) -> word {
-    if not v4_ty_const_constructor_head_is_valid(stream_id, start_token, end_token) {
-        give back ""
-    }
-    give back v4_ty_type_text(stream_id, start_token, end_token)
-}
-
 task v4_ty_call_arg_label(stream_id: int, start_token: int, end_token: int) -> word {
     pilot colon_token = v4_ty_find_top_level_token(stream_id, start_token, end_token, ":")
     if colon_token < 0 {
@@ -6888,7 +6796,7 @@ task v4_ty_const_task_call_env_seen(ty_id: int, owner_sig: int, stream_id: int, 
     pilot arg_start = v4_ty_skip_trivia(stream_id, open_token + 1)
     if arg_start < close_token {
         repeat until arg_start >= close_token {
-            pilot arg_end = v4_ty_const_ctor_field_end(stream_id, arg_start, close_token)
+            pilot arg_end = v4_hir_form_item_end(stream_id, arg_start, close_token)
             if arg_end <= arg_start {
                 if emit_diags {
                     v4_ty_add_error_diag(ty_id, expr_span, "const task call arity drift", callee_name + " arguments are malformed")
@@ -7050,20 +6958,15 @@ task v4_ty_const_shape_ctor_result_type_seen(ty_id: int, owner_sig: int, stream_
     if env == v4_ty_generic_env_fail {
         give back v4_ty_unknown
     }
-    pilot field_start = v4_ty_skip_trivia(stream_id, open_token + 1)
+    pilot field_start = v4_hir_form_item_after(stream_id, open_token, close_token)
     if field_start < close_token {
         repeat until field_start >= close_token {
-            pilot field_end = v4_ty_const_ctor_field_end(stream_id, field_start, close_token)
-            pilot name_token = v4_ty_skip_trivia(stream_id, field_start)
-            pilot field_name = ""
-            if name_token < field_end {
-                field_name = v4_lex_token_value(stream_id, name_token)
-            }
-            pilot colon_token = v4_ty_find_top_level_token(stream_id, field_start, field_end, ":")
-            if colon_token >= 0 and field_name != "" {
+            pilot field_end = v4_hir_form_item_end(stream_id, field_start, close_token)
+            pilot field_name = v4_hir_ctor_field_name(stream_id, field_start, field_end)
+            pilot value_start = v4_hir_ctor_field_value(stream_id, field_start, field_end)
+            if value_start >= 0 and field_name != "" {
                 pilot field_id = v4_ty_shape_field_id_for_name(ty_id, lookup_name, field_name)
                 if field_id >= 0 {
-                    pilot value_start = v4_ty_skip_trivia(stream_id, colon_token + 1)
                     pilot raw_expected_ty = v4_ty_shape_field_type(ty_id, sig_id, field_id)
                     pilot actual_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
                     env = v4_ty_match_signature_type_env(ty_id, sig_id, raw_expected_ty, actual_ty, env)
@@ -7072,7 +6975,7 @@ task v4_ty_const_shape_ctor_result_type_seen(ty_id: int, owner_sig: int, stream_
                     }
                 }
             }
-            field_start = v4_ty_skip_trivia(stream_id, field_end + 1)
+            field_start = v4_hir_form_item_after(stream_id, field_end, close_token)
         }
     }
 
@@ -7107,20 +7010,15 @@ task v4_ty_const_route_ctor_result_type_seen(ty_id: int, owner_sig: int, stream_
         give back v4_ty_unknown
     }
     pilot route_sig_name = v4_ty_signature_name(ty_id, sig_id)
-    pilot field_start = v4_ty_skip_trivia(stream_id, open_token + 1)
+    pilot field_start = v4_hir_form_item_after(stream_id, open_token, close_token)
     if field_start < close_token {
         repeat until field_start >= close_token {
-            pilot field_end = v4_ty_const_ctor_field_end(stream_id, field_start, close_token)
-            pilot name_token = v4_ty_skip_trivia(stream_id, field_start)
-            pilot field_name = ""
-            if name_token < field_end {
-                field_name = v4_lex_token_value(stream_id, name_token)
-            }
-            pilot colon_token = v4_ty_find_top_level_token(stream_id, field_start, field_end, ":")
-            if colon_token >= 0 and field_name != "" {
+            pilot field_end = v4_hir_form_item_end(stream_id, field_start, close_token)
+            pilot field_name = v4_hir_ctor_field_name(stream_id, field_start, field_end)
+            pilot value_start = v4_hir_ctor_field_value(stream_id, field_start, field_end)
+            if value_start >= 0 and field_name != "" {
                 pilot field_id = v4_ty_route_case_field_id_for_name(ty_id, lookup_name, case_name, field_name)
                 if field_id >= 0 {
-                    pilot value_start = v4_ty_skip_trivia(stream_id, colon_token + 1)
                     pilot raw_expected_ty = v4_ty_route_case_field_type(ty_id, route_sig_name, case_name, field_id)
                     pilot actual_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
                     env = v4_ty_match_signature_type_env(ty_id, sig_id, raw_expected_ty, actual_ty, env)
@@ -7129,7 +7027,7 @@ task v4_ty_const_route_ctor_result_type_seen(ty_id: int, owner_sig: int, stream_
                     }
                 }
             }
-            field_start = v4_ty_skip_trivia(stream_id, field_end + 1)
+            field_start = v4_hir_form_item_after(stream_id, field_end, close_token)
         }
     }
 
@@ -7248,7 +7146,7 @@ task v4_ty_const_expr_type_from_tokens_seen(ty_id: int, owner_sig: int, stream_i
     if v4_lex_token_syntax_value(stream_id, last) == ")" {
         pilot open_token = v4_ty_find_top_level_token(stream_id, first, end_token, "(")
         if open_token > first and v4_ty_find_matching_paren(stream_id, open_token, end_token) == last {
-            pilot callee_name = v4_ty_const_constructor_head_name(stream_id, first, open_token)
+            pilot callee_name = v4_hir_ctor_head_name(stream_id, first, open_token)
             if callee_name != "" {
                 pilot call_ty = v4_ty_const_task_call_return_type_seen(ty_id, owner_sig, stream_id, callee_name, open_token, last, seen_consts)
                 if call_ty != v4_ty_unknown {
@@ -7257,28 +7155,23 @@ task v4_ty_const_expr_type_from_tokens_seen(ty_id: int, owner_sig: int, stream_i
             }
         }
     }
-    if v4_lex_token_syntax_value(stream_id, last) == "}" {
-        pilot open_token = v4_ty_find_top_level_token(stream_id, first, end_token, "{")
-        if open_token > first and v4_ty_find_matching_brace(stream_id, open_token, end_token) == last {
-            pilot ctor_name = v4_ty_const_constructor_head_name(stream_id, first, open_token)
-            if ctor_name != "" {
-                pilot scope_sep = v4_ty_const_path_scope_separator(ctor_name)
-                if scope_sep >= 0 {
-                    pilot route_name = v4_ty_const_path_left(ctor_name)
-                    pilot case_name = v4_ty_const_path_right(ctor_name)
-                    if v4_ty_route_signature_id_for_name(ty_id, route_name) >= 0 and case_name != "" {
-                        give back v4_ty_const_route_ctor_result_type_seen(ty_id, owner_sig, stream_id, route_name, case_name, open_token, last, seen_consts)
-                    }
-                } else if v4_ty_shape_signature_id_for_name(ty_id, ctor_name) >= 0 {
-                    give back v4_ty_const_shape_ctor_result_type_seen(ty_id, owner_sig, stream_id, ctor_name, open_token, last, seen_consts)
-                }
+    pilot ctor_open = v4_hir_ctor_open(stream_id, first, last)
+    if ctor_open >= 0 {
+        pilot ctor_name = v4_hir_ctor_head_name(stream_id, first, ctor_open)
+        if v4_ty_const_path_scope_separator(ctor_name) >= 0 {
+            pilot route_name = v4_ty_const_path_left(ctor_name)
+            pilot case_name = v4_ty_const_path_right(ctor_name)
+            if v4_ty_route_signature_id_for_name(ty_id, route_name) >= 0 and case_name != "" {
+                give back v4_ty_const_route_ctor_result_type_seen(ty_id, owner_sig, stream_id, route_name, case_name, ctor_open, last, seen_consts)
             }
+        } else if v4_ty_shape_signature_id_for_name(ty_id, ctor_name) >= 0 {
+            give back v4_ty_const_shape_ctor_result_type_seen(ty_id, owner_sig, stream_id, ctor_name, ctor_open, last, seen_consts)
         }
     }
 
     pilot second = v4_ty_next_nontrivia(stream_id, first + 1, end_token)
     if second < end_token {
-        pilot ctor_name = v4_ty_const_constructor_head_name(stream_id, first, end_token)
+        pilot ctor_name = v4_hir_ctor_head_name(stream_id, first, end_token)
         if ctor_name != "" {
             pilot scope_sep = v4_ty_const_path_scope_separator(ctor_name)
             if scope_sep >= 0 {
@@ -7355,23 +7248,6 @@ task v4_ty_const_name_list_add(names: word, name: word) -> word {
         give back name
     }
     give back names + "|" + name
-}
-
-task v4_ty_const_ctor_field_end(stream_id: int, start_token: int, close_token: int) -> int {
-    pilot depth = 0
-    pilot idx = start_token
-    repeat until idx >= close_token {
-        pilot tok_type = v4_lex_token_type(stream_id, idx)
-        pilot val = v4_lex_token_syntax_value(stream_id, idx)
-        if tok_type != v4_tok_trivia {
-            if depth == 0 and val == "," {
-                give back idx
-            }
-            depth = v4_ty_depth_after_token(depth, val)
-        }
-        idx += 1
-    }
-    give back close_token
 }
 
 task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, start_token: int, end_token: int, seen_consts: word) -> void {
@@ -7455,7 +7331,7 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
     if v4_lex_token_syntax_value(stream_id, last) == ")" {
         pilot open_token = v4_ty_find_top_level_token(stream_id, first, end_token, "(")
         if open_token > first and v4_ty_find_matching_paren(stream_id, open_token, end_token) == last {
-            pilot callee_name = v4_ty_const_constructor_head_name(stream_id, first, open_token)
+            pilot callee_name = v4_hir_ctor_head_name(stream_id, first, open_token)
             if callee_name != "" {
                 pilot lookup_name = callee_name
                 if v4_ty_is_generic_instance_type(lookup_name) {
@@ -7493,189 +7369,175 @@ task v4_ty_validate_const_expr_seen(ty_id: int, owner_sig: int, stream_id: int, 
         }
     }
 
-    if v4_lex_token_syntax_value(stream_id, last) == "}" {
-        pilot open_token = v4_ty_find_top_level_token(stream_id, first, end_token, "{")
-        if open_token > first and v4_ty_find_matching_brace(stream_id, open_token, end_token) == last {
-            pilot ctor_name = v4_ty_const_constructor_head_name(stream_id, first, open_token)
-            if ctor_name != "" {
-                pilot scope_sep = v4_ty_const_path_scope_separator(ctor_name)
-                if scope_sep >= 0 {
-                    pilot route_name = v4_ty_const_path_left(ctor_name)
-                    pilot case_name = v4_ty_const_path_right(ctor_name)
-                    pilot route_lookup_name = route_name
-                    if v4_ty_is_generic_instance_type(route_lookup_name) {
-                        route_lookup_name = v4_ty_generic_base_name(route_lookup_name)
-                    }
-                    v4_ty_validate_signature_type_lifetimes(ty_id, owner_sig, route_name, "route constructor " + route_name + "::" + case_name, expr_span)
-                    if case_name == "" {
-                        v4_ty_add_error_diag(ty_id, expr_span, "route constructor needs case name", "use " + route_name + "::CaseName")
-                        give back
-                    }
-                    if not v4_ty_is_route_type(ty_id, route_lookup_name) {
-                        v4_ty_add_error_diag(ty_id, expr_span, "unknown route constructor", route_name + " is not a known route")
-                        give back
-                    }
-                    if not v4_ty_route_has_case(ty_id, route_lookup_name, case_name) {
-                        v4_ty_add_error_diag(ty_id, expr_span, "unknown route case", route_name + " exposes no case " + case_name)
-                        give back
-                    }
-
-                    pilot sig_id = v4_ty_route_signature_id_for_name(ty_id, route_lookup_name)
-                    pilot route_sig_name = v4_ty_signature_name(ty_id, sig_id)
-                    pilot instance_name = v4_ty_canonical_type(ty_id, route_name)
-                    if instance_name == "" or instance_name == v4_ty_unknown {
-                        instance_name = route_name
-                    }
-                    pilot env = v4_ty_signature_generic_env_for_instance(ty_id, sig_id, instance_name)
-                    if env == v4_ty_generic_env_fail {
-                        give back
-                    }
-
-                    pilot field_count = v4_ty_route_case_field_count(ty_id, route_lookup_name, case_name)
-                    if field_count <= 0 {
-                        v4_ty_add_error_diag(ty_id, expr_span, "route case has no payload", route_name + "::" + case_name + " carries no fields")
-                        give back
-                    }
-
-                    pilot seen_fields = ""
-                    pilot field_start = v4_ty_skip_trivia(stream_id, open_token + 1)
-                    if field_start < last {
-                        repeat until field_start >= last {
-                            pilot field_end = v4_ty_const_ctor_field_end(stream_id, field_start, last)
-                            pilot field_span = v4_ty_span_from_tokens(stream_id, field_start, field_end)
-                            pilot name_token = v4_ty_skip_trivia(stream_id, field_start)
-                            pilot field_name = ""
-                            if name_token < field_end {
-                                field_name = v4_lex_token_syntax_value(stream_id, name_token)
-                            }
-                            pilot colon_token = v4_ty_find_top_level_token(stream_id, field_start, field_end, ":")
-                            if colon_token < 0 or field_name == "" {
-                                v4_ty_add_error_diag(ty_id, field_span, "malformed route field", "expected field: value inside " + route_name + "::" + case_name)
-                            } else {
-                                if v4_ty_const_name_list_contains(seen_fields, field_name) {
-                                    v4_ty_add_error_diag(ty_id, field_span, "duplicate route case field", field_name + " already set on " + route_name + "::" + case_name)
-                                } else {
-                                    seen_fields = v4_ty_const_name_list_add(seen_fields, field_name)
-                                }
-
-                                pilot value_start = v4_ty_skip_trivia(stream_id, colon_token + 1)
-                                v4_ty_validate_const_expr_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
-
-                                pilot field_id = v4_ty_route_case_field_id_for_name(ty_id, route_lookup_name, case_name, field_name)
-                                if field_id < 0 {
-                                    v4_ty_add_error_diag(ty_id, field_span, "unknown route case field", route_name + "::" + case_name + " has no field " + field_name)
-                                } else {
-                                    pilot raw_expected_ty = v4_ty_route_case_field_type(ty_id, route_sig_name, case_name, field_id)
-                                    pilot expected_ty = v4_ty_apply_generic_env(raw_expected_ty, env)
-                                    pilot actual_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
-                                    pilot next_env = v4_ty_match_signature_type_env(ty_id, sig_id, raw_expected_ty, actual_ty, env)
-                                    if next_env == v4_ty_generic_env_fail {
-                                        if expected_ty == "" {
-                                            expected_ty = raw_expected_ty
-                                        }
-                                        v4_ty_add_error_diag(ty_id, field_span, "route case field type mismatch", route_name + "::" + case_name + "." + field_name + " expects " + expected_ty + " but got " + actual_ty)
-                                    } else {
-                                        env = next_env
-                                    }
-                                }
-                            }
-                            field_start = v4_ty_skip_trivia(stream_id, field_end + 1)
-                        }
-                    }
-
-                    pilot required_field_id = 0
-                    repeat until required_field_id >= field_count {
-                        pilot required_name = v4_ty_route_case_field_name(ty_id, route_lookup_name, case_name, required_field_id)
-                        if required_name != "" and not v4_ty_const_name_list_contains(seen_fields, required_name) {
-                            v4_ty_add_error_diag(ty_id, expr_span, "missing route case field", route_name + "::" + case_name + " requires field " + required_name)
-                        }
-                        required_field_id += 1
-                    }
-                    give back
-                }
-
-                pilot shape_lookup_name = ctor_name
-                if v4_ty_is_generic_instance_type(shape_lookup_name) {
-                    shape_lookup_name = v4_ty_generic_base_name(shape_lookup_name)
-                }
-                v4_ty_validate_signature_type_lifetimes(ty_id, owner_sig, ctor_name, "shape constructor " + ctor_name, expr_span)
-                pilot sig_id = v4_ty_shape_signature_id_for_name(ty_id, shape_lookup_name)
-                if sig_id < 0 {
-                    v4_ty_add_error_diag(ty_id, expr_span, "unknown shape constructor", ctor_name + " is not a known shape")
-                    give back
-                }
-
-                pilot instance_name = v4_ty_canonical_type(ty_id, ctor_name)
-                if instance_name == "" or instance_name == v4_ty_unknown {
-                    instance_name = ctor_name
-                }
-                pilot env = v4_ty_signature_generic_env_for_instance(ty_id, sig_id, instance_name)
-                if env == v4_ty_generic_env_fail {
-                    give back
-                }
-                pilot seen_fields = ""
-                pilot field_start = v4_ty_skip_trivia(stream_id, open_token + 1)
-                if field_start < last {
-                    repeat until field_start >= last {
-                        pilot field_end = v4_ty_const_ctor_field_end(stream_id, field_start, last)
-                        pilot field_span = v4_ty_span_from_tokens(stream_id, field_start, field_end)
-                        pilot name_token = v4_ty_skip_trivia(stream_id, field_start)
-                        pilot field_name = ""
-                        if name_token < field_end {
-                            field_name = v4_lex_token_syntax_value(stream_id, name_token)
-                        }
-                        pilot colon_token = v4_ty_find_top_level_token(stream_id, field_start, field_end, ":")
-                        if colon_token < 0 or field_name == "" {
-                            v4_ty_add_error_diag(ty_id, field_span, "malformed shape field", "expected field: value inside " + ctor_name)
-                        } else {
-                            if v4_ty_const_name_list_contains(seen_fields, field_name) {
-                                v4_ty_add_error_diag(ty_id, field_span, "duplicate shape field", field_name + " already set on " + ctor_name)
-                            } else {
-                                seen_fields = v4_ty_const_name_list_add(seen_fields, field_name)
-                            }
-
-                            pilot value_start = v4_ty_skip_trivia(stream_id, colon_token + 1)
-                            v4_ty_validate_const_expr_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
-
-                            pilot shape_field_id = v4_ty_shape_field_id_for_name(ty_id, shape_lookup_name, field_name)
-                            if shape_field_id < 0 {
-                                v4_ty_add_error_diag(ty_id, field_span, "unknown shape field", ctor_name + " has no field " + field_name)
-                            } else {
-                                pilot raw_expected_ty = v4_ty_shape_field_type(ty_id, sig_id, shape_field_id)
-                                pilot expected_ty = v4_ty_apply_generic_env(raw_expected_ty, env)
-                                pilot actual_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
-                                pilot next_env = v4_ty_match_signature_type_env(ty_id, sig_id, raw_expected_ty, actual_ty, env)
-                                if next_env == v4_ty_generic_env_fail {
-                                    if expected_ty == "" {
-                                        expected_ty = raw_expected_ty
-                                    }
-                                    v4_ty_add_error_diag(ty_id, field_span, "shape field type mismatch", ctor_name + "." + field_name + " expects " + expected_ty + " but got " + actual_ty)
-                                } else {
-                                    env = next_env
-                                }
-                            }
-                        }
-                        field_start = v4_ty_skip_trivia(stream_id, field_end + 1)
-                    }
-                }
-
-                pilot required_field_id = 0
-                pilot field_count = v4_ty_shape_field_count(ty_id, sig_id)
-                repeat until required_field_id >= field_count {
-                    pilot required_name = v4_ty_shape_field_name(ty_id, sig_id, required_field_id)
-                    if required_name != "" and not v4_ty_const_name_list_contains(seen_fields, required_name) {
-                        v4_ty_add_error_diag(ty_id, expr_span, "missing shape field", ctor_name + " requires field " + required_name)
-                    }
-                    required_field_id += 1
-                }
+    pilot ctor_open = v4_hir_ctor_open(stream_id, first, last)
+    if ctor_open >= 0 {
+        pilot ctor_name = v4_hir_ctor_head_name(stream_id, first, ctor_open)
+        pilot scope_sep = v4_ty_const_path_scope_separator(ctor_name)
+        if scope_sep >= 0 {
+            pilot route_name = v4_ty_const_path_left(ctor_name)
+            pilot case_name = v4_ty_const_path_right(ctor_name)
+            pilot route_lookup_name = route_name
+            if v4_ty_is_generic_instance_type(route_lookup_name) {
+                route_lookup_name = v4_ty_generic_base_name(route_lookup_name)
+            }
+            v4_ty_validate_signature_type_lifetimes(ty_id, owner_sig, route_name, "route constructor " + route_name + "::" + case_name, expr_span)
+            if case_name == "" {
+                v4_ty_add_error_diag(ty_id, expr_span, "route constructor needs case name", "use " + route_name + "::CaseName")
                 give back
             }
+            if not v4_ty_is_route_type(ty_id, route_lookup_name) {
+                v4_ty_add_error_diag(ty_id, expr_span, "unknown route constructor", route_name + " is not a known route")
+                give back
+            }
+            if not v4_ty_route_has_case(ty_id, route_lookup_name, case_name) {
+                v4_ty_add_error_diag(ty_id, expr_span, "unknown route case", route_name + " exposes no case " + case_name)
+                give back
+            }
+
+            pilot sig_id = v4_ty_route_signature_id_for_name(ty_id, route_lookup_name)
+            pilot route_sig_name = v4_ty_signature_name(ty_id, sig_id)
+            pilot instance_name = v4_ty_canonical_type(ty_id, route_name)
+            if instance_name == "" or instance_name == v4_ty_unknown {
+                instance_name = route_name
+            }
+            pilot env = v4_ty_signature_generic_env_for_instance(ty_id, sig_id, instance_name)
+            if env == v4_ty_generic_env_fail {
+                give back
+            }
+
+            pilot field_count = v4_ty_route_case_field_count(ty_id, route_lookup_name, case_name)
+            if field_count <= 0 {
+                v4_ty_add_error_diag(ty_id, expr_span, "route case has no payload", route_name + "::" + case_name + " carries no fields")
+                give back
+            }
+
+            pilot seen_fields = ""
+            pilot field_start = v4_hir_form_item_after(stream_id, ctor_open, last)
+            if field_start < last {
+                repeat until field_start >= last {
+                    pilot field_end = v4_hir_form_item_end(stream_id, field_start, last)
+                    pilot field_span = v4_ty_span_from_tokens(stream_id, field_start, field_end)
+                    pilot field_name = v4_hir_ctor_field_name(stream_id, field_start, field_end)
+                    pilot value_start = v4_hir_ctor_field_value(stream_id, field_start, field_end)
+                    if value_start < 0 or field_name == "" {
+                        v4_ty_add_error_diag(ty_id, field_span, "malformed route field", "expected field: value inside " + route_name + "::" + case_name)
+                    } else {
+                        if v4_ty_const_name_list_contains(seen_fields, field_name) {
+                            v4_ty_add_error_diag(ty_id, field_span, "duplicate route case field", field_name + " already set on " + route_name + "::" + case_name)
+                        } else {
+                            seen_fields = v4_ty_const_name_list_add(seen_fields, field_name)
+                        }
+
+                        v4_ty_validate_const_expr_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
+
+                        pilot field_id = v4_ty_route_case_field_id_for_name(ty_id, route_lookup_name, case_name, field_name)
+                        if field_id < 0 {
+                            v4_ty_add_error_diag(ty_id, field_span, "unknown route case field", route_name + "::" + case_name + " has no field " + field_name)
+                        } else {
+                            pilot raw_expected_ty = v4_ty_route_case_field_type(ty_id, route_sig_name, case_name, field_id)
+                            pilot expected_ty = v4_ty_apply_generic_env(raw_expected_ty, env)
+                            pilot actual_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
+                            pilot next_env = v4_ty_match_signature_type_env(ty_id, sig_id, raw_expected_ty, actual_ty, env)
+                            if next_env == v4_ty_generic_env_fail {
+                                if expected_ty == "" {
+                                    expected_ty = raw_expected_ty
+                                }
+                                v4_ty_add_error_diag(ty_id, field_span, "route case field type mismatch", route_name + "::" + case_name + "." + field_name + " expects " + expected_ty + " but got " + actual_ty)
+                            } else {
+                                env = next_env
+                            }
+                        }
+                    }
+                    field_start = v4_hir_form_item_after(stream_id, field_end, last)
+                }
+            }
+
+            pilot required_field_id = 0
+            repeat until required_field_id >= field_count {
+                pilot required_name = v4_ty_route_case_field_name(ty_id, route_lookup_name, case_name, required_field_id)
+                if required_name != "" and not v4_ty_const_name_list_contains(seen_fields, required_name) {
+                    v4_ty_add_error_diag(ty_id, expr_span, "missing route case field", route_name + "::" + case_name + " requires field " + required_name)
+                }
+                required_field_id += 1
+            }
+            give back
         }
+
+        pilot shape_lookup_name = ctor_name
+        if v4_ty_is_generic_instance_type(shape_lookup_name) {
+            shape_lookup_name = v4_ty_generic_base_name(shape_lookup_name)
+        }
+        v4_ty_validate_signature_type_lifetimes(ty_id, owner_sig, ctor_name, "shape constructor " + ctor_name, expr_span)
+        pilot sig_id = v4_ty_shape_signature_id_for_name(ty_id, shape_lookup_name)
+        if sig_id < 0 {
+            v4_ty_add_error_diag(ty_id, expr_span, "unknown shape constructor", ctor_name + " is not a known shape")
+            give back
+        }
+
+        pilot instance_name = v4_ty_canonical_type(ty_id, ctor_name)
+        if instance_name == "" or instance_name == v4_ty_unknown {
+            instance_name = ctor_name
+        }
+        pilot env = v4_ty_signature_generic_env_for_instance(ty_id, sig_id, instance_name)
+        if env == v4_ty_generic_env_fail {
+            give back
+        }
+        pilot seen_fields = ""
+        pilot field_start = v4_hir_form_item_after(stream_id, ctor_open, last)
+        if field_start < last {
+            repeat until field_start >= last {
+                pilot field_end = v4_hir_form_item_end(stream_id, field_start, last)
+                pilot field_span = v4_ty_span_from_tokens(stream_id, field_start, field_end)
+                pilot field_name = v4_hir_ctor_field_name(stream_id, field_start, field_end)
+                pilot value_start = v4_hir_ctor_field_value(stream_id, field_start, field_end)
+                if value_start < 0 or field_name == "" {
+                    v4_ty_add_error_diag(ty_id, field_span, "malformed shape field", "expected field: value inside " + ctor_name)
+                } else {
+                    if v4_ty_const_name_list_contains(seen_fields, field_name) {
+                        v4_ty_add_error_diag(ty_id, field_span, "duplicate shape field", field_name + " already set on " + ctor_name)
+                    } else {
+                        seen_fields = v4_ty_const_name_list_add(seen_fields, field_name)
+                    }
+
+                    v4_ty_validate_const_expr_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
+
+                    pilot shape_field_id = v4_ty_shape_field_id_for_name(ty_id, shape_lookup_name, field_name)
+                    if shape_field_id < 0 {
+                        v4_ty_add_error_diag(ty_id, field_span, "unknown shape field", ctor_name + " has no field " + field_name)
+                    } else {
+                        pilot raw_expected_ty = v4_ty_shape_field_type(ty_id, sig_id, shape_field_id)
+                        pilot expected_ty = v4_ty_apply_generic_env(raw_expected_ty, env)
+                        pilot actual_ty = v4_ty_const_expr_type_from_tokens_seen(ty_id, owner_sig, stream_id, value_start, field_end, seen_consts)
+                        pilot next_env = v4_ty_match_signature_type_env(ty_id, sig_id, raw_expected_ty, actual_ty, env)
+                        if next_env == v4_ty_generic_env_fail {
+                            if expected_ty == "" {
+                                expected_ty = raw_expected_ty
+                            }
+                            v4_ty_add_error_diag(ty_id, field_span, "shape field type mismatch", ctor_name + "." + field_name + " expects " + expected_ty + " but got " + actual_ty)
+                        } else {
+                            env = next_env
+                        }
+                    }
+                }
+                field_start = v4_hir_form_item_after(stream_id, field_end, last)
+            }
+        }
+
+        pilot required_field_id = 0
+        pilot field_count = v4_ty_shape_field_count(ty_id, sig_id)
+        repeat until required_field_id >= field_count {
+            pilot required_name = v4_ty_shape_field_name(ty_id, sig_id, required_field_id)
+            if required_name != "" and not v4_ty_const_name_list_contains(seen_fields, required_name) {
+                v4_ty_add_error_diag(ty_id, expr_span, "missing shape field", ctor_name + " requires field " + required_name)
+            }
+            required_field_id += 1
+        }
+        give back
     }
 
     pilot second = v4_ty_next_nontrivia(stream_id, first + 1, end_token)
     if second < end_token {
-        pilot ctor_name = v4_ty_const_constructor_head_name(stream_id, first, end_token)
+        pilot ctor_name = v4_hir_ctor_head_name(stream_id, first, end_token)
         if ctor_name != "" {
             pilot route_name = v4_ty_const_path_left(ctor_name)
             pilot case_name = v4_ty_const_path_right(ctor_name)
