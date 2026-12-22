@@ -1,0 +1,34 @@
+-- Each `for each` item is one more strong reference, released at the end of
+-- its pass, on continue and on break.
+-- bible: 4.4
+-- expect: run
+-- stdout: 2
+-- stdout: 2
+-- stdout: 1
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+task main() -> int {
+    pilot fleets = [fleet(1), fleet(2), fleet(3)]
+    pilot mut kept: List<Fleet> = []
+    for each f in fleets {
+        if f.size == 1 { continue }
+        pilot size = f.size
+        kept.push(f)
+        if size == 2 { break }
+    }
+    for each f in kept { say hp_of(lend f.flag) }
+    pilot last = kept.pop()
+    say take(last.flag)
+    say hp_of(lend fleets[0].flag)
+    give back 0
+}

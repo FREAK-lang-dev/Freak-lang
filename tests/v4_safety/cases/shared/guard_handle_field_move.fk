@@ -1,0 +1,27 @@
+-- The box keeps its handle fields: a guard lends and stores, it never gives.
+-- bible: 4.4
+-- expect: reject borrowck
+-- error: Meiya refuses to move out of a SharedMut guard
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+task steal(lend s: Shared<Fleet>) -> int {
+    check result s.borrow_mut() {
+        ok(g) -> give back take(g.flag)
+        err(e) -> give back 1
+    }
+    give back 2
+}
+task main() -> int {
+    pilot s = Shared::new(fleet(1))
+    give back steal(lend s)
+}
