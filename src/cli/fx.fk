@@ -40,6 +40,8 @@ pilot cli_fx_skipped_count = 0
 
 -- 30 frames a second: smooth for terminal cells, half of a 60 Hz refresh.
 pilot CLI_FX_FRAME_MS = 33
+-- Scenes start this far in, past their empty first moments.
+pilot CLI_FX_LEAD_MS = 4000
 pilot CLI_FX_COST_FACTOR = 100
 -- Pause between boxed rows on help-like screens: 50 rows take 0.4 s.
 pilot CLI_FX_ROW_MS = 8
@@ -600,12 +602,11 @@ task cli_fx_canvas(scene: int, next: int, wipe: int, t: int, progress: int) -> w
     pilot builder = word_builder::with_capacity(32768)
     pilot side = 0
     pilot mood = 0
-    pilot bob = 0
+    pilot image = false
     if cli_waifu_on {
-        side = CLI_WAIFU_W + CLI_WAIFU_GAP
+        side = cli_waifu_columns() + CLI_WAIFU_GAP
         mood = cli_waifu_live_mood(t)
-        -- She breathes: one pixel down for a third of every 2.6 s.
-        if t % 2600 > 1700 { bob = 1 }
+        image = cli_waifu_image()
     }
     cli_fx_wide = CLI_FX_WIDTH - side
     cli_fx_mid = cli_fx_wide / 2
@@ -613,14 +614,20 @@ task cli_fx_canvas(scene: int, next: int, wipe: int, t: int, progress: int) -> w
     repeat until row >= CLI_FX_ROWS {
         pilot art_top = ""
         pilot art_low = ""
-        if side > 0 {
-            art_top = cli_waifu_row(mood, row * 2 - bob)
-            art_low = cli_waifu_row(mood, row * 2 + 1 - bob)
+        if image {
+            -- Step over her picture: writing cells there would erase it.
+            word_builder::append(builder, "\x1b[" + word_from_int(side + 2) + "C")
+        } else {
+            word_builder::append(builder, "  ")
+            if side > 0 {
+                art_top = cli_waifu_stage_row(mood, row * 2)
+                art_low = cli_waifu_stage_row(mood, row * 2 + 1)
+            }
         }
-        word_builder::append(builder, "  ")
         pilot fg = 0
         pilot bg = 0
         pilot x = 0
+        if image { x = side }
         repeat until x >= CLI_FX_WIDTH {
             pilot shown = scene
             pilot edge = wipe - x - row * 2
@@ -632,8 +639,8 @@ task cli_fx_canvas(scene: int, next: int, wipe: int, t: int, progress: int) -> w
                 lower = cli_fx_pixel(shown, x - side, row * 2 + 1, t, progress)
                 if edge > 0 and edge < 4 and wipe > 0 { upper = CLI_FX_STAR + 15 lower = upper }
             } else if x < CLI_WAIFU_W {
-                upper = cli_waifu_ink(art_top.char_at(x))
-                lower = cli_waifu_ink(art_low.char_at(x))
+                upper = cli_waifu_ink(art_top, x)
+                lower = cli_waifu_ink(art_low, x)
             }
             pilot glyph = "\xe2\x96\x80"
             if upper == 0 and lower == 0 { glyph = " " }
@@ -788,7 +795,7 @@ task cli_fx_show_reel() -> void {
         pilot act_start = time::monotonic_ns() / 1000000
         pilot local = 0
         repeat until local >= span {
-            pilot t = time::monotonic_ns() / 1000000 - started + 4000
+            pilot t = time::monotonic_ns() / 1000000 - started + CLI_FX_LEAD_MS
             pilot scene = cli_fx_reel_scene(act)
             pilot before = scene
             pilot wipe = 0
@@ -809,7 +816,7 @@ task cli_fx_show_reel() -> void {
 task cli_fx_show_frame(drawn: bool, canvas: word, title: word, t: int) -> void {
     pilot up = ""
     if drawn { up = "\x1b[" + word_from_int(CLI_FX_ROWS + 1) + "A\r" }
-    io::write(CLI_FX_BEGIN + up + canvas + "  " + C_BOLD + cli_fx_gradient(title, t / 16) + "\x1b[K\n" + CLI_FX_END)
+    io::write(CLI_FX_BEGIN + up + canvas + "  " + C_BOLD + cli_fx_gradient(title, t / 16) + "\x1b[K\n" + cli_waifu_overlay(not drawn, CLI_FX_ROWS + 1, t) + CLI_FX_END)
     time::sleep(CLI_FX_FRAME_MS)
 }
 
@@ -858,8 +865,9 @@ task cli_fx_chatter(index: int) -> word {
 -- The current line of chatter, typed out at 35 characters a second.
 task cli_fx_typed(ms: int) -> word {
     if cli_waifu_on {
-        pilot spoken = cli_waifu_chatter(ms / CLI_WAIFU_LINE_MS)
-        pilot said = ms % CLI_WAIFU_LINE_MS * CLI_WAIFU_CPS / 1000
+        pilot clock = ms + CLI_FX_LEAD_MS
+        pilot spoken = cli_waifu_chatter(clock / CLI_WAIFU_LINE_MS)
+        pilot said = clock % CLI_WAIFU_LINE_MS * CLI_WAIFU_CPS / 1000
         if said >= spoken.length() { give back "\"" + spoken + "\"" }
         give back "\"" + spoken.substring(0, said) + "\xe2\x96\x8c"
     }
