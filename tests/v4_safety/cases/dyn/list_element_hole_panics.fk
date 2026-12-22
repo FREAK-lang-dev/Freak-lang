@@ -1,0 +1,38 @@
+-- A computed index can name an element twice; the hole is found at run time.
+-- bible: 1.6
+-- expect: panic
+-- panic: list element was moved out; store a new one
+-- stdout: 2
+
+
+doctrine Unit {
+    task power(lend self) -> int
+    task train(lend mut self, by: int) -> void
+    task spend(self) -> int
+}
+shape Pilot { name: word, power: int }
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.power }
+    task train(lend mut self, by: int) -> void { self.power = self.power + by }
+    task spend(self) -> int { give back self.power }
+}
+impl Unit for int {
+    task power(lend self) -> int { give back self }
+    task train(lend mut self, by: int) -> void { self = self + by }
+    task spend(self) -> int { give back self }
+}
+task make(k: int) -> dyn Unit {
+    if k > 0 { give back Pilot { name: "P" + word_from_int(k), power: k } }
+    give back k
+}
+task consume(u: dyn Unit) -> int { give back u.spend() }
+task main() -> int {
+    pilot xs: List<dyn Unit> = [make(1), make(2)]
+    pilot order = [1, 1]
+    pilot mut i = 0
+    repeat until i >= 2 {
+        say consume(xs[order[i]])
+        i += 1
+    }
+    give back 0
+}
