@@ -1,0 +1,17 @@
+-- The owner of a loan a closure stored cannot move while the holder lives.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses this move while the value is borrowed
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task eat(s: Ship) -> int { give back s.hp }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot b = Ship { hp: 2 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    pilot aim = mut |k: int| { p.r = lend b }
+    aim(1)
+    pilot z = eat(b)
+    give back p.r.hp + z
+}
