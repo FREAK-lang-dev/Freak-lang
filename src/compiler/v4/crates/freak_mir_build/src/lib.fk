@@ -7609,6 +7609,13 @@ task v4_mir_payload_place(mir_id: int, body_id: int, local_id: int, span: word) 
     give back v4_mir_add_place(mir_id, body_id, v4_mir_place_field, name + "." + v4_mir_payload_field, base, v4_mir_payload_field, 0 - 1, span, payload_ty)
 }
 
+-- A guard local as the base of an index or the target of a store: its payload.
+task v4_mir_payload_base(mir_id: int, body_id: int, place_id: int) -> int {
+    if place_id < 0 or v4_mir_place_kind(mir_id, body_id, place_id) != v4_mir_place_local { give back place_id }
+    if v4_mir_nominal_builtin_shared_base(mir_id, v4_mir_place_ty(mir_id, body_id, place_id)) != "SharedMut" { give back place_id }
+    give back v4_mir_payload_place(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place_id), v4_mir_place_span(mir_id, body_id, place_id))
+}
+
 task v4_mir_payload_read(mir_id: int, body_id: int, local_id: int, span: word) -> int {
     give back v4_mir_place_read_rvalue(mir_id, body_id, v4_mir_payload_place(mir_id, body_id, local_id, span), span)
 }
@@ -8717,7 +8724,7 @@ task v4_mir_index_base_place(mir_id: int, body_id: int, stream_id: int, first: i
     if open_index <= first {
         give back 0 - 1
     }
-    give back v4_mir_lower_place(mir_id, body_id, stream_id, first, open_index)
+    give back v4_mir_payload_base(mir_id, body_id, v4_mir_lower_place(mir_id, body_id, stream_id, first, open_index))
 }
 
 -- One explicit operand of an Index or IndexMut call, lowered against the
@@ -8874,7 +8881,7 @@ task v4_mir_lower_place(mir_id: int, body_id: int, stream_id: int, start_token: 
     if v4_lex_token_syntax_value(stream_id, last) == "]" {
         pilot open_index = v4_mir_find_open_index_token(stream_id, first, last)
         if open_index > first {
-            pilot base_place = v4_mir_lower_place(mir_id, body_id, stream_id, first, open_index)
+            pilot base_place = v4_mir_payload_base(mir_id, body_id, v4_mir_lower_place(mir_id, body_id, stream_id, first, open_index))
             give back v4_mir_lower_index_place(mir_id, body_id, stream_id, base_place, open_index, last, place_text, place_span)
         }
     }
@@ -10517,7 +10524,7 @@ task v4_mir_lower_for_each_stmt(mir_id: int, body_id: int, block_id: int, stream
     -- span, so their lexical scope must include both header and body. The
     -- closing brace still ends visibility; body-only locals get child scopes.
     pilot loop_scope_span = stmt_span
-    pilot iterable_rvalue = v4_mir_lower_expr(mir_id, body_id, stream_id, in_token + 1, open_token)
+    pilot iterable_rvalue = v4_mir_payload_operand(mir_id, body_id, v4_mir_lower_expr(mir_id, body_id, stream_id, in_token + 1, open_token))
     pilot iterable_ty = v4_mir_rvalue_ty(mir_id, body_id, iterable_rvalue)
 
     pilot iterable_block = v4_mir_wire_try_propagation(mir_id, body_id, block_id, stmt_span, iterable_rvalue)
@@ -12975,9 +12982,7 @@ task v4_mir_lower_assign_or_expr_stmt(mir_id: int, body_id: int, block_id: int, 
         } else {
             place_id = v4_mir_lower_place(mir_id, body_id, stream_id, stmt_start, eq_token)
             -- `g = value` through a SharedMut guard replaces the payload.
-            if v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_local and v4_mir_nominal_builtin_shared_base(mir_id, v4_mir_place_ty(mir_id, body_id, place_id)) == "SharedMut" {
-                place_id = v4_mir_payload_place(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place_id), v4_mir_place_span(mir_id, body_id, place_id))
-            }
+            place_id = v4_mir_payload_base(mir_id, body_id, place_id)
         }
         v4_mir_check_root_const_place_mutation(mir_id, body_id, place_id)
         pilot value_rvalue = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, eq_token + 1, stmt_end, v4_mir_place_ty(mir_id, body_id, place_id))

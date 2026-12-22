@@ -1,0 +1,36 @@
+-- A Shared<Shared<T>> view is the inner handle: lend it, clone it, borrow it.
+-- bible: 4.4
+-- expect: run
+-- stdout: 3
+-- stdout: 3
+-- stdout: 5
+-- stdout: 0
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+task main() -> int {
+    pilot outer = Shared::new(ship(3))
+    pilot v = outer.borrow()
+    say hp_of(v)
+    pilot inner = v.clone()
+    pilot w = v.borrow()
+    say w.hp
+    pilot other = Shared::new(ship(4))
+    check result other.borrow_mut() {
+        ok(g) -> g = ship(5)
+        err(e) -> say "busy"
+    }
+    pilot o = other.borrow()
+    say hp_of(o)
+    say take(inner) - 3
+    give back 0
+}

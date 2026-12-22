@@ -47,6 +47,7 @@ EXPECTED = {
                          "Shiranui\n108\nfalse\nGekishin\n9\nfalse\n4\nfalse\n1\nShiranui\n108\nShiranui\n108\n7\nKasumi\n5\nShiranui\n108\n"),
     "shared_fields_native.fk": ("90\n35\n80\n3\nnew-1 lead-40\nswap-7\n5\n2\nleft-2\nslot-9\nempty\n"
                                 "kid0 under root\nkid1 under root\n12\ndeep-13\nwrapped\n"),
+    "shared_views_native.fk": "3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nstart!\nline 1\nline 2\n8\n9\n9\n",
     "raw_alloc_native.fk": "8\n1\n16\n8\n3\n16\n8\ntrue\nfalse\n285\n0\n7\n7\n5\ntrue\n42\n0\nfalse\nfalse\ndone\n",
     "dyn_owned_native.fk": ("pilot Takeru\npilot Takeru\ncount 6\npilot Cadet9\npilot Cadet30\npilot Cadet3\ncount 0\n"
                             "pilot Cadet6\n3\npilot Cadet2\nfarewell Cadet8\ntally #9\nsquad of count 0\nmedal #5\n"
