@@ -1136,7 +1136,8 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
     -- The selected launcher template is already hash-verified. Older frozen
     -- metadata has no report request and keeps the original engine appendix
     -- without introducing requirements for additional snapshot symbols.
-    if cli_bootstrap_error == "" { cli_bootstrap_prepare_stage(owned, source_path, "engine", nonce, "", "", cli_bootstrap_engine_appendix(launcher_template.contains("--version-contracts"))) }
+    pilot version_contracts = launcher_template.contains("--version-contracts")
+    if cli_bootstrap_error == "" { cli_bootstrap_prepare_stage(owned, source_path, "engine", nonce, "", "", cli_bootstrap_engine_appendix(version_contracts)) }
     if cli_bootstrap_error == "" { cli_bootstrap_run_stage(builder, stage_root, nonce, "engine") }
     if cli_bootstrap_error == "" { cli_bootstrap_compile(clang, stage_root, "freak-v4-engine", target, false) }
     pilot mut engine = cli_host_path_join(stage_root, "freak-v4-engine")
@@ -1163,11 +1164,26 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
     if cli_bootstrap_error == "" { cli_bootstrap_compile(clang, stage_root, "freak-v4", target, false) }
     pilot mut launcher = cli_host_path_join(stage_root, "freak-v4")
     if freak_process_platform_is_windows() { launcher = launcher + ".exe" }
+    -- Version queries only report metadata, not build output; these bounds
+    -- allow the entire report without an unbounded child or capture buffer.
+    pilot preview_version_timeout_ms = 10000
+    pilot preview_version_max_bytes = 65536
     if cli_bootstrap_error == "" {
         pilot preview_command = process::command_new(launcher)
         process::command_arg(preview_command, "--version")
-        pilot version = cli_bootstrap_capture(preview_command, 10000, 65536, "native preview identity probe")
+        pilot version = cli_bootstrap_capture(preview_command, preview_version_timeout_ms, preview_version_max_bytes, "native preview identity probe")
         if not version.contains(builder_hash) or not version.contains(cli_bootstrap_source_commit) or not version.contains(cli_bootstrap_input_sha256) { cli_bootstrap_fail("installed preview does not report its actual builder/source provenance") }
+    }
+    -- Verify the advertised operation through the admitted launcher before
+    -- publishing. Old templates intentionally have no verbose contract.
+    if cli_bootstrap_error == "" and version_contracts {
+        pilot verbose_command = process::command_new(launcher)
+        process::command_arg(verbose_command, "--version")
+        process::command_arg(verbose_command, "--verbose")
+        -- The probe is read-only and has the same 10-second/64-KiB bounds
+        -- as the plain provenance probe immediately above.
+        pilot verbose = cli_bootstrap_capture(verbose_command, preview_version_timeout_ms, preview_version_max_bytes, "native preview version contracts probe")
+        if not verbose.contains("V4 snapshot and wire formats:") or not verbose.contains(builder_hash) or not verbose.contains(cli_bootstrap_source_commit) or not verbose.contains(cli_bootstrap_input_sha256) { cli_bootstrap_fail("installed preview did not report its actual version contracts") }
     }
     if cli_bootstrap_error == "" {
         pilot check_command = process::command_new(launcher)

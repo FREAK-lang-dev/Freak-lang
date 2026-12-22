@@ -68,7 +68,7 @@ def check_marker_decoder(repo: Path, root: Path, invoke) -> None:
     """Exercise the actual reader's decoder, including failed transport frames."""
     implementation = (repo / "src/cli/build.fk").read_text(encoding="utf-8")
     helpers = implementation[implementation.index("task cli_std_marker_path_hex("):
-                             implementation.index("task cli_payload_std_api_value(")]
+                             implementation.index("task cli_payload_marker_value(")]
     token = b"freak-v3-std-api-1"
     frame = lambda data: "FREAK_STD_HEX:" + data.hex() + ":END"
     cases = [

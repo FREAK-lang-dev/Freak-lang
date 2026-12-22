@@ -1814,6 +1814,42 @@ def check_verbose_version(compiler: Path, cwd: Path, env: dict[str, str], payloa
         assert "\x1b" not in malformed
     finally:
         marker.write_bytes(original)
+    # Checked reads must keep reporting later contracts even when a selected
+    # marker is a directory rather than the expected regular file.
+    for path, label in ((marker, "Runtime API"),
+                        (payload / "runtime" / "freak_abi", "Runtime ABI"),
+                        (payload / "std" / "freak_abi", "Bundled std ABI")):
+        saved = path.read_bytes()
+        path.unlink()
+        path.mkdir()
+        try:
+            broken = verbose()
+            assert any(line.startswith(f"  {label}:") and
+                       "installed=unreadable (mismatch)" in line
+                       for line in broken.splitlines()), broken
+            assert "Hangar lock schema: 2" in broken, broken
+        finally:
+            path.rmdir()
+            path.write_bytes(saved)
+    manifest = payload / "std" / "std.toml"
+    saved_manifest = manifest.read_bytes()
+    try:
+        # A compiler-version fallback is not evidence of an installed bundle
+        # version, even when the file exists.
+        manifest.write_text('[std]\n[modules]\n', encoding="utf-8")
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        manifest.unlink()
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        manifest.mkdir()
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        manifest.rmdir()
+        manifest.write_bytes(b"[std]\nversion = \"0.16.0\"\n\xff")
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+    finally:
+        if manifest.is_dir():
+            manifest.rmdir()
+        manifest.write_bytes(saved_manifest)
+    assert verbose() == healthy
     assert not (cwd / "nonexistent-clang").exists()
     assert not list(cwd.iterdir()), "version reporting created project artifacts"
 
