@@ -1445,25 +1445,33 @@ task v4_module_graph_load_lock(text: word) -> bool {
             if eq > 0 and not line.starts_with("#") {
                 pilot key = v4_module_graph_trim(v4_slice(line, 0, eq))
                 pilot value = v4_module_graph_toml_value(v4_slice(line, eq + 1, line.length()))
-                if key == "lock.schema" { schema = value }
-                else if key.starts_with("node.") {
+                if key == "lock.schema" {
+                    schema = value
+                } else if key.starts_with("node.") {
                     if key.ends_with(".origin") {
                         origin = value
                         if key == "node.0.origin" { project_origin = value }
-                    } else if key.ends_with(".kind") { kind = value }
-                    else if key.ends_with(".tree_sha256") {
+                    } else if key.ends_with(".kind") {
+                        kind = value
+                    } else if key.ends_with(".tree_sha256") {
                         pilot root = v4_module_graph_lock_project + "/.freak/store/" + value
                         if kind == "local" { root = v4_module_graph_lock_local_root(project_origin, origin) }
                         v4_module_graph_lock_roots = v4_module_graph_lock_roots + v4_slice(key, 5, key.length() - 12) + "|" + v4_module_graph_normalize(root) + "\n"
                     }
                 } else if key.starts_with("edge.") {
-                    if key.ends_with(".parent") { node = value }
-                    else if key.ends_with(".target") { target = value }
-                    else if key.ends_with(".alias") { v4_module_graph_lock_edges = v4_module_graph_lock_edges + node + "|" + value + "|" + target + "\n" }
+                    if key.ends_with(".parent") {
+                        node = value
+                    } else if key.ends_with(".target") {
+                        target = value
+                    } else if key.ends_with(".alias") {
+                        v4_module_graph_lock_edges = v4_module_graph_lock_edges + node + "|" + value + "|" + target + "\n"
+                    }
                 } else if key.starts_with("fact.") {
-                    if key.ends_with(".node") { node = value }
-                    else if key.ends_with(".key") { fact = value }
-                    else if fact == "project.entry" or fact == "__package.tests_declared" or fact.starts_with("modules.") or fact.starts_with("exports.") or fact.starts_with("tests.") {
+                    if key.ends_with(".node") {
+                        node = value
+                    } else if key.ends_with(".key") {
+                        fact = value
+                    } else if fact == "project.entry" or fact == "__package.tests_declared" or fact.starts_with("modules.") or fact.starts_with("exports.") or fact.starts_with("tests.") {
                         v4_module_graph_lock_facts = v4_module_graph_lock_facts + node + "|" + fact + "|" + value + "\n"
                     }
                 }
