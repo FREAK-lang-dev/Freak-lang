@@ -110,6 +110,9 @@ pilot v4_mir_call_say_literal = "#SayLiteral"
 
 pilot v4_mir_builtin_shared_new = "builtin::Shared::new"
 pilot v4_mir_builtin_shared_clone = "builtin::Shared::clone"
+-- `.clone()` on a value the language copies itself: a list, tuple, fixed
+-- array, maybe or result (v4_ty_type_is_cloneable_container).
+pilot v4_mir_builtin_value_clone = "builtin::value::clone"
 pilot v4_mir_builtin_shared_downgrade = "builtin::Shared::downgrade"
 pilot v4_mir_builtin_shared_borrow = "builtin::Shared::borrow"
 pilot v4_mir_builtin_shared_borrow_mut = "builtin::Shared::borrow_mut"
@@ -3613,6 +3616,7 @@ task v4_mir_bound_method_ref_doctrine_instance(method_ref: word) -> word {
 }
 
 task v4_mir_builtin_shared_method_identity_is_known(builtin_method: word) -> bool {
+    if builtin_method == v4_mir_builtin_value_clone { give back true }
     give back builtin_method == v4_mir_builtin_shared_new or builtin_method == v4_mir_builtin_shared_clone or builtin_method == v4_mir_builtin_shared_downgrade or builtin_method == v4_mir_builtin_shared_borrow or builtin_method == v4_mir_builtin_shared_borrow_mut or builtin_method == v4_mir_builtin_shared_get_mut or builtin_method == v4_mir_builtin_weak_upgrade
 }
 
@@ -3624,6 +3628,7 @@ task v4_mir_builtin_shared_method_identity_code(builtin_method: word) -> int {
     if builtin_method == v4_mir_builtin_shared_borrow_mut { give back 5 }
     if builtin_method == v4_mir_builtin_shared_get_mut { give back 6 }
     if builtin_method == v4_mir_builtin_weak_upgrade { give back 7 }
+    if builtin_method == v4_mir_builtin_value_clone { give back 8 }
     give back 0
 }
 
@@ -3633,6 +3638,7 @@ task v4_mir_builtin_shared_method_receiver_mode(builtin_method: word) -> word {
     if builtin_method == v4_mir_builtin_shared_get_mut {
         give back v4_ty_param_mode_lend_mut
     }
+    if builtin_method == v4_mir_builtin_value_clone { give back v4_ty_param_mode_lend }
     if builtin_method == v4_mir_builtin_shared_clone or builtin_method == v4_mir_builtin_shared_downgrade or builtin_method == v4_mir_builtin_shared_borrow or builtin_method == v4_mir_builtin_shared_borrow_mut or builtin_method == v4_mir_builtin_weak_upgrade {
         give back v4_ty_param_mode_lend
     }
@@ -3677,7 +3683,7 @@ task v4_mir_is_builtin_borrow_error(mir_id: int, type_text: word) -> bool {
 
 task v4_mir_builtin_shared_method_surface_name(builtin_method: word) -> word {
     if builtin_method == v4_mir_builtin_shared_new { give back "new" }
-    if builtin_method == v4_mir_builtin_shared_clone { give back "clone" }
+    if builtin_method == v4_mir_builtin_shared_clone or builtin_method == v4_mir_builtin_value_clone { give back "clone" }
     if builtin_method == v4_mir_builtin_shared_downgrade { give back "downgrade" }
     if builtin_method == v4_mir_builtin_shared_borrow { give back "borrow" }
     if builtin_method == v4_mir_builtin_shared_borrow_mut { give back "borrow_mut" }
@@ -3688,7 +3694,7 @@ task v4_mir_builtin_shared_method_surface_name(builtin_method: word) -> word {
 
 task v4_mir_builtin_shared_method_result_type(builtin_method: word, owner_ty: word) -> word {
     pilot target_ty = v4_ty_shared_target_type(owner_ty)
-    if builtin_method == v4_mir_builtin_shared_new or builtin_method == v4_mir_builtin_shared_clone {
+    if builtin_method == v4_mir_builtin_shared_new or builtin_method == v4_mir_builtin_shared_clone or builtin_method == v4_mir_builtin_value_clone {
         give back owner_ty
     }
     if builtin_method == v4_mir_builtin_shared_downgrade {
@@ -3761,7 +3767,9 @@ task v4_mir_rvalue_is_builtin_shared_method(mir_id: int, body_id: int, rvalue_id
     if builtin_method == v4_mir_builtin_weak_upgrade {
         expected_base = "Weak"
     }
-    if v4_mir_nominal_builtin_shared_base(mir_id, owner_ty) != expected_base {
+    if builtin_method == v4_mir_builtin_value_clone {
+        if not v4_ty_type_is_cloneable_container(ty_id, owner_ty) { give back false }
+    } else if v4_mir_nominal_builtin_shared_base(mir_id, owner_ty) != expected_base {
         give back false
     }
     pilot receiver_rvalue = v4_mir_rvalue_lhs(mir_id, body_id, arg_rvalue)
@@ -5526,6 +5534,8 @@ task v4_mir_restore_rvalue_slot(mir_id: int, body_id: int, rvalue_id: int, rvalu
         array_set(builtin_methods_handle, rvalue_id, v4_mir_builtin_shared_get_mut)
     } else if builtin_method_code == 7 {
         array_set(builtin_methods_handle, rvalue_id, v4_mir_builtin_weak_upgrade)
+    } else if builtin_method_code == 8 {
+        array_set(builtin_methods_handle, rvalue_id, v4_mir_builtin_value_clone)
     } else if builtin_method_code >= 101 {
         array_set(builtin_methods_handle, rvalue_id, builtin_method)
     } else {
@@ -6453,11 +6463,12 @@ task v4_mir_list_intrinsic_kind(mir: int, body: int, value: int) -> word {
 -- Tier 3 Shared<T> / Weak<T>: the sealed builtin identity of a Shared or
 -- Weak method call (structure checked by v4_mir_rvalue_is_builtin_shared_method)
 -- as its surface name ("new", "clone", "downgrade", "borrow", "borrow_mut",
--- "get_mut", "upgrade"), or "".
+-- "get_mut", "upgrade"), or "". A builtin value's clone is "copy".
 task v4_mir_shared_intrinsic_kind(mir: int, body: int, value: int) -> word {
     if value < 0 or value >= v4_mir_body_rvalue_count(mir, body) { give back "" }
     pilot identity = v4_mir_rvalue_builtin_method(mir, body, value)
     if identity == "" or not v4_mir_rvalue_is_builtin_shared_method(mir, body, value, identity) { give back "" }
+    if identity == v4_mir_builtin_value_clone { give back "copy" }
     give back v4_mir_builtin_shared_method_surface_name(identity)
 }
 
@@ -6466,7 +6477,7 @@ task v4_mir_shared_intrinsic_kind(mir: int, body: int, value: int) -> word {
 -- guard holds its own strong reference and the runtime write state).
 task v4_mir_rvalue_is_shared_fresh_owner(mir: int, body: int, value: int) -> bool {
     pilot kind = v4_mir_shared_intrinsic_kind(mir, body, value)
-    give back kind == "clone" or kind == "downgrade" or kind == "upgrade" or kind == "borrow_mut"
+    give back kind == "clone" or kind == "copy" or kind == "downgrade" or kind == "upgrade" or kind == "borrow_mut"
 }
 
 -- A Shared borrow view binding: a by-value `lend T` local whose one and only
@@ -8586,7 +8597,9 @@ task v4_mir_sum_row_shared_error(ty: int, values: int, value: int) -> word {
     -- prelude Weak, borrow_mut and get_mut a prelude Shared.
     pilot family = "Shared"
     if identity == v4_mir_builtin_weak_upgrade { family = "Weak" }
-    if not v4_ty_is_generic_instance_type(owner_ty) or v4_ty_generic_arg_count(owner_ty) != 1 or v4_ty_generic_base_name(owner_ty) != family or v4_ty_type_signature_id_for_name(ty, family) >= 0 { give back "invalid Shared carrier intrinsic receiver" }
+    if identity == v4_mir_builtin_value_clone {
+        if v4_ty_native_scalar_sum_kind(ty, owner_ty) == "" { give back "invalid Shared carrier intrinsic receiver" }
+    } else if not v4_ty_is_generic_instance_type(owner_ty) or v4_ty_generic_arg_count(owner_ty) != 1 or v4_ty_generic_base_name(owner_ty) != family or v4_ty_type_signature_id_for_name(ty, family) >= 0 { give back "invalid Shared carrier intrinsic receiver" }
     -- The loan's operand must be the handle the loan's type names.
     pilot operand = word_to_int(v4_mir_snapshot_field_raw(child_row, 7))
     if operand < 0 or operand >= child or v4_ty_canonical_type(ty, v4_mir_control_row_type(values, operand)) != owner_ty { give back "invalid Shared carrier intrinsic receiver" }
@@ -8696,12 +8709,12 @@ task v4_mir_sum_list_row_error(ty: int, values: int, places: int, value: int) ->
 -- A `lend` / `lend mut` argument in a call a sum proof checks: a loan row of
 -- exactly that mode over an owner row before it of the formal's type, or an
 -- exact local that already holds such a loan. A loan owns nothing, so it
--- moves no carrier, and no loan of a carrier itself is admitted.
+-- moves no carrier, a lent maybe or result included.
 task v4_mir_sum_loan_arg_is_valid(ty: int, values: int, locals: int, child: int, expected: word, mode: word) -> bool {
     if child < 0 or child >= array_len(values) { give back false }
     pilot target = v4_ty_canonical_type(ty, expected)
     if v4_ty_is_lend_type(target) { target = v4_ty_canonical_type(ty, v4_ty_lend_target_type(target)) }
-    if not v4_ty_is_known(target) or v4_ty_is_native_scalar_sum(ty, target) { give back false }
+    if not v4_ty_is_known(target) { give back false }
     pilot row: word = array_get(values, child)
     pilot loan_ty = v4_mir_snapshot_field(row, 10)
     if not v4_ty_is_lend_type(loan_ty) or v4_ty_canonical_type(ty, v4_ty_lend_target_type(loan_ty)) != target { give back false }
@@ -8796,7 +8809,7 @@ task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) ->
         if not v4_mir_map_get_row_is_valid(ty, values, locals, value) { give back "invalid native map get contract" }
         give back ""
     }
-    if identity == v4_mir_builtin_weak_upgrade or identity == v4_mir_builtin_shared_borrow_mut or identity == v4_mir_builtin_shared_get_mut { give back v4_mir_sum_row_shared_error(ty, values, value) }
+    if identity == v4_mir_builtin_weak_upgrade or identity == v4_mir_builtin_value_clone or identity == v4_mir_builtin_shared_borrow_mut or identity == v4_mir_builtin_shared_get_mut { give back v4_mir_sum_row_shared_error(ty, values, value) }
     if identity == v4_mir_builtin_shared_new { give back v4_mir_sum_shared_new_row_error(ty, values, locals, value) }
     if identity == "builtin::list::push" { give back v4_mir_sum_list_push_row_error(ty, values, locals, value) }
     if identity == "builtin::list::pop" { give back v4_mir_sum_list_pop_row_error(ty, values, locals, value) }
@@ -8822,7 +8835,8 @@ task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) ->
         pilot expected = v4_mir_callable_param_type_for_def(ty, definition, arg)
         pilot mode = v4_mir_callable_param_mode_for_def(ty, definition, arg)
         pilot child_row: word = array_get(values, child)
-        if v4_ty_is_native_scalar_sum(ty, actual) or v4_ty_is_native_scalar_sum(ty, expected) {
+        pilot lent: bool = mode == v4_ty_param_mode_lend or mode == v4_ty_param_mode_lend_mut
+        if v4_ty_is_native_scalar_sum(ty, actual) or (v4_ty_is_native_scalar_sum(ty, expected) and not lent) {
             if actual != expected or mode != v4_ty_param_mode_value { give back "scalar sum arguments require exact owning value parameters" }
         } else if mode == v4_ty_param_mode_lend and expected == v4_ty_word {
             if not v4_mir_sum_row_word_loan_is_valid(values, locals, child, value) and not v4_mir_sum_loan_arg_is_valid(ty, values, locals, child, expected, mode) { give back "invalid scalar sum task word loan argument" }
@@ -8979,7 +8993,8 @@ task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks:
         pilot type_text = v4_mir_snapshot_field(binding, 5)
         pilot scalar: bool = v4_ty_is_native_scalar_sum(ty, type_text)
         if not v4_mir_word_scope_fact_is_valid(v4_mir_snapshot_field(binding, 8), file, body_span, v4_mir_snapshot_field(binding, 7), scalar) { give back "invalid scalar sum local scope" }
-        if scalar and v4_mir_snapshot_field(binding, 6) != v4_ty_param_mode_value { give back "borrowed scalar sum storage is not yet supported" }
+        -- Only a parameter lends a carrier: its place stays the caller's.
+        if scalar and row >= parameters and v4_mir_snapshot_field(binding, 6) != v4_ty_param_mode_value { give back "borrowed scalar sum storage is not yet supported" }
         if row < parameters {
             if v4_mir_snapshot_field(binding, 4) != v4_mir_callable_param_name_for_def(ty, definition, row) or type_text != v4_mir_callable_param_type_for_def(ty, definition, row) or v4_mir_snapshot_field(binding, 6) != v4_mir_callable_param_mode_for_def(ty, definition, row) { give back "invalid scalar sum task parameter identity" }
         }
