@@ -432,14 +432,6 @@ task v4_module_offset_is_v3_source(offset: int) -> bool {
     give back false
 }
 
--- Is this byte offset of a multi-module build inside a module (not the
--- entry) of an alternative-3 unit?
-task v4_module_offset_is_v3_edition(offset: int) -> bool {
-    if v4_package_v3_units == "\n" { give back false }
-    pilot module_id = v4_module_at_offset(offset)
-    give back module_id > 0 and v4_module_is_v3_edition(module_id)
-}
-
 -- Script mode (freak_parse): is this byte offset of the build input inside
 -- the entry module's own text? A single-file build is all entry.
 task v4_module_offset_is_entry(offset: int) -> bool {
