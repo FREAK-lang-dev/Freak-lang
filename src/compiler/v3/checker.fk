@@ -2904,7 +2904,9 @@ task tc_validate_expr(expr_id: int, line: int) -> void {
             pilot item_id = tc_arg_id(left.substring(cursor, finish - cursor))
             pilot item_type = tc_expr_type(item_id)
             pilot element_type = tc_list_element(tc_expr_type(expr_id))
-            if item_type != "" and (not tc_type_assignable(element_type, item_type) or (not tc_is_scalar(item_type) and not is_shape_name(item_type))) {
+            if ffi_is_fn_type(item_type) {
+                tc_diag("an extern task value cannot be a list element; store its address with ffi::address(f) and turn it back with ffi::extern_task(address)", tc_expr_diag_line(item_id, line), tc_expr_diag_file(item_id, source_file))
+            } else if item_type != "" and (not tc_type_assignable(element_type, item_type) or (not tc_is_scalar(item_type) and not is_shape_name(item_type))) {
                 tc_diag("list element expects " + element_type + ", got " + item_type, tc_expr_diag_line(item_id, line), tc_expr_diag_file(item_id, source_file))
             }
             cursor = finish + 1
