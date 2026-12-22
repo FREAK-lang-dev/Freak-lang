@@ -15001,7 +15001,19 @@ task v4_ty_v35_table_signature(kind: word) -> word {
     if http_row != "" { give back http_row }
     pilot ui_row = v4_ty_ui_signature(kind)
     if ui_row != "" { give back ui_row }
+    if v4_ty_int_bits_kind(kind) { give back "int|int,int" }
+    -- V3.5's ask(prompt): the prompt is lent and printed, the answer is one
+    -- line of stdin as a fresh word.
+    if kind == "ask" { give back "word|word" }
     give back v4_ty_tcp_signature(kind)
+}
+
+-- V3.5's int bit methods (bible 2.x): two's-complement wrapping_add /
+-- wrapping_sub / wrapping_mul, and shr_logical / rotate_left / rotate_right
+-- by the low six bits of the count. Kinds are int_<method>; codegen defines
+-- each inline, so no runtime symbol backs them.
+task v4_ty_int_bits_kind(kind: word) -> bool {
+    give back kind == "int_wrapping_add" or kind == "int_wrapping_sub" or kind == "int_wrapping_mul" or kind == "int_shr_logical" or kind == "int_rotate_left" or kind == "int_rotate_right"
 }
 
 task v4_ty_v35_table_kind(kind: word) -> bool {
@@ -15240,21 +15252,22 @@ task v4_ty_v35_shell_param_type(kind: word, param_id: int) -> word {
 task v4_ty_byte_buffer_kind(kind: word) -> bool {
     if not kind.starts_with("byte_buffer_") { give back false }
     pilot member = v4_slice(kind, 12, kind.length())
-    give back member == "new" or member == "with_capacity" or member == "release" or member == "status" or member == "clear_status" or member == "reserve" or member == "capacity" or member == "length" or member == "position" or member == "remaining" or member == "clear" or member == "truncate" or member == "seek" or member == "write_byte" or member == "write_int" or member == "write_int_be" or member == "write_word" or member == "read_byte" or member == "read_int" or member == "read_int_be" or member == "read_word" or member == "slice" or member == "to_word"
+    give back member == "new" or member == "with_capacity" or member == "release" or member == "status" or member == "clear_status" or member == "reserve" or member == "capacity" or member == "length" or member == "position" or member == "remaining" or member == "clear" or member == "truncate" or member == "seek" or member == "write_byte" or member == "write_int" or member == "write_int_be" or member == "write_word" or member == "read_byte" or member == "read_int" or member == "read_int_be" or member == "read_word" or member == "slice" or member == "to_word" or member == "byte_at" or member == "set_byte"
 }
 
 task v4_ty_byte_buffer_result_type(kind: word) -> word {
     if kind == "byte_buffer_new" or kind == "byte_buffer_with_capacity" or kind == "byte_buffer_slice" { give back v4_ty_byte_buffer }
     if kind == "byte_buffer_read_word" or kind == "byte_buffer_to_word" { give back v4_ty_word }
     if kind == "byte_buffer_status" or kind == "byte_buffer_capacity" or kind == "byte_buffer_length" or kind == "byte_buffer_position" or kind == "byte_buffer_remaining" { give back v4_ty_int }
-    if kind == "byte_buffer_read_byte" or kind == "byte_buffer_read_int" or kind == "byte_buffer_read_int_be" { give back v4_ty_int }
+    if kind == "byte_buffer_read_byte" or kind == "byte_buffer_read_int" or kind == "byte_buffer_read_int_be" or kind == "byte_buffer_byte_at" { give back v4_ty_int }
     give back v4_ty_void
 }
 
 -- Parameter 0 is the receiver (none for new and with_capacity).
 task v4_ty_byte_buffer_param_count(kind: word) -> int {
     if kind == "byte_buffer_new" { give back 0 }
-    if kind == "byte_buffer_slice" { give back 3 }
+    if kind == "byte_buffer_slice" or kind == "byte_buffer_set_byte" { give back 3 }
+    if kind == "byte_buffer_byte_at" { give back 2 }
     if kind == "byte_buffer_reserve" or kind == "byte_buffer_truncate" or kind == "byte_buffer_seek" or kind == "byte_buffer_write_byte" { give back 2 }
     if kind == "byte_buffer_write_int" or kind == "byte_buffer_write_int_be" or kind == "byte_buffer_write_word" or kind == "byte_buffer_read_word" { give back 2 }
     give back 1
@@ -15631,6 +15644,7 @@ task v4_ty_word_intrinsic_named_kind(name: word) -> word {
     if name == "chr" { give back "from_code" }
     -- V3.5's char_to_word is chr under its older name (std::json's \u escapes).
     if name == "char_to_word" { give back "from_code" }
+    if name == "ask" { give back "ask" }
     give back ""
 }
 
@@ -15658,6 +15672,7 @@ task v4_ty_word_intrinsic_member_kind(receiver_ty: word, method_name: word) -> w
     }
     if receiver_ty == v4_ty_num and method_name == "to_fixed" { give back "to_fixed" }
     if receiver_ty == v4_ty_byte_buffer and method_name != "new" and method_name != "with_capacity" and v4_ty_byte_buffer_kind("byte_buffer_" + method_name) { give back "byte_buffer_" + method_name }
+    if receiver_ty == v4_ty_int and v4_ty_int_bits_kind("int_" + method_name) { give back "int_" + method_name }
     if method_name == "to_word" {
         if receiver_ty == v4_ty_int { give back "from_int" }
         if receiver_ty == v4_ty_bool { give back "from_bool" }
