@@ -18776,6 +18776,9 @@ NATIVE_SHARED_EXPECTED = ("Takemikazuchi\n3\ntrue\nfalse\ntrue\nTakemikazuchi\n1
 # instances: examples/shared_fields_native.fk, exit 0.
 NATIVE_SHARED_FIELDS_EXPECTED = ("90\n35\n80\n3\nnew-1 lead-40\nswap-7\n5\n2\nleft-2\nslot-9\nempty\n"
                                  "kid0 under root\nkid1 under root\n12\ndeep-13\nwrapped\n")
+# Nested handles and whole payloads through views and guards:
+# examples/shared_views_native.fk, exit 0.
+NATIVE_SHARED_VIEWS_EXPECTED = ("3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nstart!\nline 1\nline 2\n8\n9\n9\n")
 NATIVE_SHARED_PANIC = "Shared value is already mutably borrowed"
 NATIVE_SHARED_RUNTIME = ("alloc", "retain", "release", "downgrade", "release_weak", "upgrade", "unique",
                          "begin_read", "end_read", "begin_write", "end_write")
@@ -18795,16 +18798,13 @@ NATIVE_SHARED_REJECTED = (
      "Shared<int>::new argument 1 wants int, but word arrived"),
     ("tier3_shared_maybe_payload", "use std::mem::{Shared, Weak}\ntask main() -> int {\n    pilot a = Shared<maybe<int>>::new(some(1))\n    give back 0\n}\n",
      "scalar sum calls require a resolved ordinary static task"),
-    # A view is a payload loan read through its fields; a guard is never lent.
-    ("tier3_shared_view_whole_read", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask peek(lend p: P) -> int { give back p.x }\n"
-     "task look(lend s: Shared<P>) -> int {\n    pilot v = s.borrow()\n    give back peek(v)\n}\n"
-     "task main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back look(lend a)\n}\n",
-     "native Shared borrow views are read through their fields only: v"),
-    ("tier3_shared_guard_lend", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask peek(lend g: SharedMut<P>) -> int { give back 0 }\n"
-     "task f(lend s: Shared<P>) -> int {\n    check result s.borrow_mut() {\n        ok(g) -> give back peek(lend g)\n"
-     "        err(e) -> give back 1\n    }\n    give back 2\n}\n"
-     "task main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back f(lend a)\n}\n",
-     "native loans of SharedMut guards are not yet supported: lend g"),
+    # A view and a guard stand for the payload: they lend it, never give it.
+    ("tier3_shared_view_whole_move", "use std::mem::Shared\nshape P { x: int }\nimpl P {\n    task into(self) -> int { give back self.x }\n}\nshape Q { name: word }\nimpl Q {\n    task into(self) -> word { give back self.name }\n}\n"
+     "task main() -> int {\n    pilot a = Shared::new(Q { name: \"q\" })\n    pilot v = a.borrow()\n    say v.into()\n    give back 0\n}\n",
+     "Meiya refuses to move out through a lend holder"),
+    ("tier3_shared_guard_lend_stored", "use std::mem::Shared\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared::new(P { x: 1 })\n    check result a.borrow_mut() {\n        ok(g) -> {\n"
+     "            pilot k = lend g\n            g = P { x: 2 }\n            say k.x\n        }\n        err(e) -> say 0\n    }\n    give back 0\n}\n",
+     "Meiya refuses this rewrite while the value is borrowed"),
     ("tier3_shared_view_temporary", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back a.borrow().x\n}\n",
      "field access on non-shape type"),
     # Meiya and MIR keep the bible 4.4 rules natively too.
@@ -19760,6 +19760,7 @@ def check_v4_native_shapes() -> None:
         ("maps_control", "maps_control_native.fk", NATIVE_MAPS_CONTROL_EXPECTED),
         ("shared", "shared_native.fk", NATIVE_SHARED_EXPECTED),
         ("shared_fields", "shared_fields_native.fk", NATIVE_SHARED_FIELDS_EXPECTED),
+        ("shared_views", "shared_views_native.fk", NATIVE_SHARED_VIEWS_EXPECTED),
         ("generics", "generics_native.fk", NATIVE_GENERICS_EXPECTED),
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),

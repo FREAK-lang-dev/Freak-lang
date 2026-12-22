@@ -1,0 +1,27 @@
+-- A by-value method would take the payload out of the box.
+-- bible: 4.4
+-- expect: reject borrowck
+-- error: Meiya refuses to move out of a SharedMut guard
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+impl Fleet {
+    task into(self) -> Shared<Ship> { give back self.flag }
+}
+task main() -> int {
+    pilot s = Shared::new(fleet(3))
+    check result s.borrow_mut() {
+        ok(g) -> say take(g.into())
+        err(e) -> say "busy"
+    }
+    give back 0
+}
