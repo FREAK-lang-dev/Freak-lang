@@ -2130,12 +2130,15 @@ def audit_conformance(paths: List[Path]) -> int:
             ),
         ),
         "release payload": (
-            repo / ".github" / "workflows" / "release.yml",
+            repo / ".github" / "workflows" / "release-build.yml",
             (
                 "packaging/distribution-files.manifest",
                 "dist/freak/distribution-files.manifest",
-                "required WinGet manifest missing",
             ),
+        ),
+        "release publishing": (
+            repo / ".github" / "workflows" / "release.yml",
+            ("release-build.yml", "required WinGet manifest missing"),
         ),
     }
     for label, (source_path, needles) in freshness_sources.items():
@@ -2653,6 +2656,22 @@ def audit_conformance(paths: List[Path]) -> int:
         "release": (
             repo / ".github" / "workflows" / "release.yml",
             (
+                "release-build.yml",
+                "packaging/collect_release_assets.sh",
+                '$2 == "freak-macos-arm64.tar.gz"',
+            ),
+        ),
+        "release checksums": (
+            repo / "packaging" / "collect_release_assets.sh",
+            (
+                ".tested.sha256",
+                '! -name "*.tested.sha256"',
+                "sha256sum",
+            ),
+        ),
+        "release build": (
+            repo / ".github" / "workflows" / "release-build.yml",
+            (
                 "LLVM_MINGW_SHA256",
                 "Pre-compile Windows runtime objects",
                 "freak_runtime.obj dist/freak/runtime/",
@@ -2663,9 +2682,6 @@ def audit_conformance(paths: List[Path]) -> int:
                 "--standalone-freak",
                 "--standalone-hangar",
                 "--tested-sha256",
-                '! -name "*.tested.sha256"',
-                '$2 == "freak-macos-arm64.tar.gz"',
-                "sha256sum",
             ),
         ),
         "final release gate": (
