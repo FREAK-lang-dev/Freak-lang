@@ -2527,8 +2527,9 @@ task v4_ty_native_sum_shared_payload_admitted(ty_id: int, canonical: word) -> bo
     if v4_ty_type_signature_id_for_name(ty_id, base_name) >= 0 { give back false }
     pilot resolve_id = v4_ty_resolve_id(ty_id)
     if resolve_id >= 0 {
+        -- `use std::mem::Shared` names the prelude handle itself.
         pilot expanded = v4_resolve_expand_import_name(resolve_id, base_name)
-        if expanded != "" and expanded != base_name { give back false }
+        if expanded != "" and expanded != base_name and expanded != "std::mem::" + base_name { give back false }
     }
     give back v4_ty_is_known(v4_ty_generic_arg(canonical, 0))
 }
