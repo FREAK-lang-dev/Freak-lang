@@ -18616,10 +18616,6 @@ NATIVE_NESTED_LISTS_REJECTED = (
     ("tier3_nested_list_empty_fill", "task mk() -> List<int> { give back [1] }\ntask main() -> int {\n    pilot a: [List<int>; 0] = [mk(); 0]\n    give back 0\n}\n",
      "native repeat fills of values that own words are not yet supported"),
     # The slots after the first would need the impl's own clone.
-    ("tier3_cloneable_impl_repeat_fill", "shape Part { n: int }\ndoctrine Cloneable { task clone(lend self) -> Self }\n"
-     "impl Cloneable for Part {\n    task clone(lend self) -> Part { give back Part { n: self.n + 1 } }\n}\n"
-     "task main() -> int {\n    pilot a = [Part { n: 1 }; 3]\n    give back a[2].n\n}\n",
-     "native repeat fills through a Cloneable impl are not yet supported"),
     # A type holding a list of a type in progress is checked once that type
     # finishes: Holder is not native because Dir has a map slot.
     ("tier3_nested_list_recursive_bad_slot", "shape Dir { subs: List<Holder>, bad: Map<int, int> }\n"
@@ -18679,7 +18675,6 @@ NATIVE_LIST_SUMS_REJECTED = (
     ("tier3_list_sums_push_moves_item", "task main() -> int {\n    pilot xs: List<maybe<word>> = []\n    pilot m: maybe<word> = some(\"held\")\n"
      "    xs.push(m)\n    check m {\n        got w -> say w\n        nobody -> say \"none\"\n    }\n    give back xs.length()\n}\n",
      "scalar sum use requires a live owner"),
-    # Carrier storage is never lent (no lend sum parameters or locals yet).
     # Reading an element moves it out of the list.
     ("tier3_list_sums_element_moved_twice", "task main() -> int {\n    pilot xs: List<result<word, int>> = [ok(\"a\")]\n"
      "    pilot a = xs[0]\n    pilot b = xs[0]\n    give back 0\n}\n",
@@ -18886,6 +18881,9 @@ NATIVE_SUM_RECURSIVE_EXPECTED = "a!\nb!\nc!\n3\nc!\n1\nleaf\nleaf\nleaf\nleaf\n1
 # `.clone()` on builtin containers and lent maybe/result parameters:
 # examples/clone_values_native.fk, exit 0.
 NATIVE_CLONE_VALUES_EXPECTED = ("hangar\n21\ncaptain\n3\n2\n3\n6\n13\ndock\nok 3\ncdab\nqr\nqr\nbravo\n3\nxyxy\n4\n4\n0\n")
+# Repeat and list fills through a program's own Cloneable impl:
+# examples/fill_cloneable_native.fk, exit 0.
+NATIVE_FILL_CLONEABLE_EXPECTED = "122\nclone t1\nclone t1\nt1t1't1'\nclone x1\nclone x1\nx1'x1'\n12\nb1+\n5\ncloned\nclone g1\nclone g1\ng1'\n"
 # `when`, `check route` and `only on` over lent and owned places:
 # examples/when_places_native.fk, exit 0.
 NATIVE_WHEN_PLACES_EXPECTED = ("103\n5\n-1\n3\nLancer1!\n16\n2\nagain blue\nblue\n0\n8\nvhf\nHive8\n")
@@ -19881,6 +19879,7 @@ def check_v4_native_shapes() -> None:
         ("sum_slots", "sum_slots_native.fk", NATIVE_SUM_SLOTS_EXPECTED),
         ("sum_recursive", "sum_recursive_native.fk", NATIVE_SUM_RECURSIVE_EXPECTED),
         ("clone_values", "clone_values_native.fk", NATIVE_CLONE_VALUES_EXPECTED),
+        ("fill_cloneable", "fill_cloneable_native.fk", NATIVE_FILL_CLONEABLE_EXPECTED),
         ("when_places", "when_places_native.fk", NATIVE_WHEN_PLACES_EXPECTED),
         ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
         ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
