@@ -1,0 +1,12 @@
+-- A clone reads the whole value, so it conflicts with a live lend mut.
+-- bible: 4.2
+-- expect: reject borrowck
+-- error: Meiya
+
+task main() -> int {
+    pilot mut xs = [1, 2]
+    pilot held = lend mut xs
+    pilot ys = xs.clone()
+    held.push(3)
+    give back ys.length()
+}
