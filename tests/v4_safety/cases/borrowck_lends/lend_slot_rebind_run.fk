@@ -1,0 +1,19 @@
+-- A loan stored into an existing tuple slot replaces the one there: writes
+-- through the slot reach the new owner and the old one is free again.
+-- bible: 4.1
+-- expect: run
+-- stdout: 9
+-- stdout: 7
+
+shape Ship { hp: int }
+task main() -> int {
+    pilot mut a = Ship { hp: 3 }
+    pilot mut b = Ship { hp: 4 }
+    pilot mut holder = (lend mut a, 0)
+    holder.0 = lend mut b
+    a.hp = 7
+    holder.0.hp = 9
+    say b.hp
+    say a.hp
+    give back 0
+}
