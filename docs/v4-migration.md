@@ -553,11 +553,13 @@ Other module differences:
   another name, like tasks.
 - `launch(package)` items are importable by every module of their Hangar
   package and refused to a dependent (`imported item is package-private`).
-- Hangar packages: V4 reads the project's `hangar.toml` `[modules]` and
-  `[dependencies]`, path dependencies and `hangar_modules/<name>` installs,
-  and checks each import against `[exports]`. `use dep` names the package and
-  `dep::item` its exports. Git and registry packages from Hangar's store and
-  glob imports of a package (`use dep::*`) are refused by name.
+- Hangar packages work as in V3.5: `freak build --v4` resolves, fetches and
+  verifies path, Git and registry dependencies with the same code, reads the
+  same `hangar.lock` and `.freak/store/`, takes `--locked`, `--offline` and
+  `--frozen`, and builds only a source `hangar.toml` declares. New in V4:
+  `use dep` names the package and `dep::item` its exports. As in V3.5, a
+  package has no glob import (`use dep::*`). `freak v4 build` does not
+  prepare packages, so it refuses Git and registry ones by name.
 
 ## 11. Runtime failures
 
