@@ -5305,7 +5305,7 @@ task v4_mir_check_fixed_array_repeated_literal(mir_id: int, body_id: int, stream
             v4_mir_add_type_error(mir_id, expr_span, "fixed-array repeat cannot duplicate lend mut", "write each element explicitly so every slot receives a distinct exclusive loan")
         } else if not v4_ty_type_is_array_repeatable(v4_mir_ty_id(mir_id), v4_mir_body_context_signature_id(mir_id, body_id), value_ty) {
             v4_mir_add_type_error(mir_id, expr_span, "fixed-array repeat value must be Copy or Cloneable", "implement Copy or Cloneable for " + value_ty + ", or write each element explicitly")
-        }
+        } else if word_to_int(count_text) > 1 { v4_mir_build_request_fill_clone(mir_id, body_id, expr_span, value_ty) }
     }
     if v4_ty_is_known(expected_length) and v4_ty_is_known(count_text) and expected_length != count_text {
         v4_mir_add_type_error(mir_id, expr_span, "array length mismatch", expected_ty + " expects " + expected_length + " elements but got " + count_text)
@@ -7256,6 +7256,15 @@ task v4_mir_build_request_impl_instance(mir_id: int, body_id: int, expr_span: wo
         give back ""
     }
     give back v4_mir_build_admit_generic_instance(mir_id, expr_span, def, owner + "::" + method_name, v4_ty_impl_method_display(ty_id, hir_item, method_id))
+}
+
+-- A fill of a value with its own Cloneable impl calls that impl's clone for
+-- every copy, so a generic impl needs the instance for this value's type.
+task v4_mir_build_request_fill_clone(mir_id: int, body_id: int, expr_span: word, value_ty: word) -> void {
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot sig = v4_mir_body_context_signature_id(mir_id, body_id)
+    if not v4_ty_is_known(value_ty) or v4_ty_type_repeats_by_copy(ty_id, sig, value_ty) or v4_ty_type_has_builtin_clone(ty_id, sig, value_ty, 0) { give back }
+    pilot instance = v4_mir_build_request_impl_instance(mir_id, body_id, expr_span, value_ty, "clone", v4_mir_find_method_ref(mir_id, value_ty, "clone", true))
 }
 
 -- True when another impl method that applies to this owner has the same name.
@@ -14980,7 +14989,7 @@ task v4_mir_try_lower_list_constructor(mir_id: int, body_id: int, stream_id: int
             v4_mir_add_type_mismatch_error(mir_id, span, "list fill type mismatch", list_ty + " wants " + element_ty + " but got " + value_ty, "List::filled value", element_ty, value_ty)
         } else if v4_ty_is_known(value_ty) and not v4_ty_type_is_array_repeatable(v4_mir_ty_id(mir_id), v4_mir_body_context_signature_id(mir_id, body_id), value_ty) {
             v4_mir_add_type_error(mir_id, span, "list fill value must be Copy or Cloneable", "implement Copy or Cloneable for " + value_ty + ", or push each element")
-        }
+        } else { v4_mir_build_request_fill_clone(mir_id, body_id, span, value_ty) }
         v4_mir_reject_aggregate_lend_child(mir_id, body_id, "a list", "List::filled value", value)
         args = v4_mir_call_args_payload_append(args, value)
         count_start = v4_mir_skip_trivia(stream_id, value_end + 1)

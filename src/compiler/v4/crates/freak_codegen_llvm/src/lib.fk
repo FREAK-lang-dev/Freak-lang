@@ -68,6 +68,7 @@ pilot v4_codegen_llvm_list_drop_types = "\n"
 -- the element-independent list helpers it calls ("|reserve|join|split|").
 pilot v4_codegen_llvm_list_contains_types = "\n"
 pilot v4_codegen_llvm_list_filled_types = "\n"
+pilot v4_codegen_llvm_clone_impl_types = "\n"
 pilot v4_codegen_llvm_list_extras = "|"
 -- Types v4_codegen_llvm_reached_sum_types has walked (",T," entries).
 pilot v4_codegen_llvm_sum_reach_seen = ","
@@ -5835,6 +5836,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
     v4_codegen_llvm_list_clone_types = "\n"
     v4_codegen_llvm_list_contains_types = "\n"
     v4_codegen_llvm_list_filled_types = "\n"
+    v4_codegen_llvm_clone_impl_types = "\n"
     v4_codegen_llvm_list_extras = "|"
     v4_codegen_llvm_list_used = false
     v4_codegen_llvm_map_types = "\n"
@@ -5952,6 +5954,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         pilot glue_lines = ""
         if owned_words {
             glue_lines = v4_codegen_llvm_list_extra_lines(mir_id)
+            glue_lines = glue_lines + v4_codegen_llvm_clone_impl_lines(mir_id)
             glue_lines = glue_lines + v4_codegen_llvm_glue_helper_lines(mir_id)
         }
         if owned_words and v4_codegen_llvm_mir_uses_shared(mir_id) { v4_codegen_llvm_shared_used = true }
@@ -7088,12 +7091,56 @@ task v4_codegen_llvm_collect_construct_lines(parts: int, mir_id: int, body_id: i
     }
 }
 
--- A repeat fill of owned words or lists: more than one slot from one value.
+-- The body of a type's own `clone(lend self) -> Self`, or -1. TY has checked
+-- that a filled type with no builtin copy satisfies Cloneable, and one name
+-- on one owner names one body.
+task v4_codegen_llvm_clone_impl_body(mir_id: int, type_text: word) -> int {
+    pilot canonical = v4_ty_canonical_type(v4_mir_ty_id(mir_id), type_text)
+    pilot body = v4_mir_lookup_body_name(mir_id, canonical + "::clone")
+    if body < 0 or v4_mir_body_callable_param_count(mir_id, body) != 1 or v4_mir_body_callable_param_mode(mir_id, body, 0) != v4_ty_param_mode_lend { give back 0 - 1 }
+    if v4_mir_body_callable_abi(mir_id, body) != "" or v4_mir_body_callable_return_type(mir_id, body) != canonical { give back 0 - 1 }
+    give back body
+}
+
+-- What a fill calls for each copy, `T @helper(ptr src)`: the impl's own clone
+-- behind a shim with that signature, else the builtin deep copy.
+task v4_codegen_llvm_fill_clone_symbol(mir_id: int, type_text: word) -> word {
+    pilot canonical = v4_ty_canonical_type(v4_mir_ty_id(mir_id), type_text)
+    if v4_codegen_llvm_clone_impl_body(mir_id, canonical) < 0 { give back v4_codegen_llvm_clone_helper_symbol(mir_id, canonical) }
+    if not v4_codegen_llvm_clone_impl_types.contains("\n" + canonical + "\n") { v4_codegen_llvm_clone_impl_types = v4_codegen_llvm_clone_impl_types + canonical + "\n" }
+    give back v4_codegen_llvm_symbol("freak.clone.impl." + canonical)
+}
+
+task v4_codegen_llvm_clone_impl_lines(mir_id: int) -> word {
+    pilot out = ""
+    pilot at = 1
+    repeat until at >= v4_codegen_llvm_clone_impl_types.length() {
+        pilot stop = v4_index_of_from(v4_codegen_llvm_clone_impl_types, "\n", at)
+        pilot type_text = v4_slice(v4_codegen_llvm_clone_impl_types, at, stop)
+        pilot llvm_ty = v4_codegen_llvm_type(type_text)
+        pilot body = v4_codegen_llvm_clone_impl_body(mir_id, type_text)
+        pilot callee = v4_codegen_llvm_callable_symbol(mir_id, v4_mir_body_name(mir_id, body))
+        out = out + "define internal " + llvm_ty + " " + v4_codegen_llvm_symbol("freak.clone.impl." + type_text) + "(ptr %src) " + "{" + "\nentry:\n"
+        if v4_codegen_llvm_body_uses_sret(mir_id, body) {
+            out = out + "  %ret = alloca " + llvm_ty + "\n  call ccc void " + callee + "(ptr sret(" + llvm_ty + ") %ret, ptr %src)\n  %out = load " + llvm_ty + ", ptr %ret\n"
+        } else {
+            out = out + "  %out = call ccc " + llvm_ty + " " + callee + "(ptr %src)\n"
+        }
+        out = out + "  ret " + llvm_ty + " %out\n}\n"
+        at = stop + 1
+    }
+    give back out
+}
+
+-- A repeat fill that clones: more than one slot from one value.
 task v4_codegen_llvm_is_clone_fill(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_array or v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) != 1 { give back false }
     pilot type_text = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     if v4_codegen_llvm_aggregate_kind(mir_id, type_text) != "array" or v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) < 2 { give back false }
-    give back v4_ty_type_has_builtin_clone(v4_mir_ty_id(mir_id), v4_mir_body_context_signature_id(mir_id, body_id), v4_ty_fixed_array_element_type(type_text), 0)
+    pilot element = v4_ty_fixed_array_element_type(type_text)
+    pilot sig = v4_mir_body_context_signature_id(mir_id, body_id)
+    if v4_ty_type_repeats_by_copy(v4_mir_ty_id(mir_id), sig, element) { give back false }
+    give back v4_ty_type_has_builtin_clone(v4_mir_ty_id(mir_id), sig, element, 0) or v4_codegen_llvm_clone_impl_body(mir_id, element) >= 0
 }
 
 task v4_codegen_llvm_fill_slot(body_id: int, rvalue_id: int) -> word {
@@ -7111,7 +7158,7 @@ task v4_codegen_llvm_fill_clone_value(parts: int, mir_id: int, body_id: int, rva
     }
     pilot source = v4_codegen_llvm_fill_slot(body_id, rvalue_id)
     if slot == 1 { v4_codegen_llvm_fragment_push(parts, "  store " + llvm_ty + " " + value + ", ptr " + source + "\n") }
-    v4_codegen_llvm_fragment_push(parts, "  " + name + " = call " + llvm_ty + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, slot_ty) + "(ptr " + source + ")\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + name + " = call " + llvm_ty + " " + v4_codegen_llvm_fill_clone_symbol(mir_id, slot_ty) + "(ptr " + source + ")\n")
     give back name
 }
 
@@ -7166,7 +7213,6 @@ task v4_codegen_llvm_aggregate_literal_error(mir_id: int, body_id: int, rvalue_i
         give back "invalid native aggregate literal: " + type_text
     }
     if kind == v4_mir_rvalue_array and slots > 256 and not v4_codegen_llvm_aggregate_literal_is_zero(mir_id, body_id, rvalue_id) { give back "native array literals with more than 256 slots are not yet supported (except zero fills): " + type_text }
-    -- A Cloneable impl's own clone fills the later slots, and nothing calls it.
     if fill and slots > 1 and not v4_codegen_llvm_is_clone_fill(mir_id, body_id, rvalue_id) and not v4_ty_type_repeats_by_copy(v4_mir_ty_id(mir_id), v4_mir_body_context_signature_id(mir_id, body_id), v4_ty_fixed_array_element_type(type_text)) { give back "native repeat fills through a Cloneable impl are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
     pilot slot = 0
     repeat until slot >= count {
@@ -7498,8 +7544,7 @@ task v4_codegen_llvm_native_list_rvalue_error(mir_id: int, body_id: int, rvalue_
     if v4_mir_list_intrinsic_kind(mir_id, body_id, rvalue_id) == "filled" {
         pilot element = v4_codegen_llvm_list_element(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id))
         pilot sig = v4_mir_body_context_signature_id(mir_id, body_id)
-        -- A Cloneable impl's own clone fills the list, and nothing calls it.
-        if not v4_ty_type_repeats_by_copy(v4_mir_ty_id(mir_id), sig, element) and not v4_ty_type_has_builtin_clone(v4_mir_ty_id(mir_id), sig, element, 0) { give back "native list fills through a Cloneable impl are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
+        if not v4_ty_type_repeats_by_copy(v4_mir_ty_id(mir_id), sig, element) and not v4_ty_type_has_builtin_clone(v4_mir_ty_id(mir_id), sig, element, 0) and v4_codegen_llvm_clone_impl_body(mir_id, element) < 0 { give back "native list fills through a Cloneable impl are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
         give back v4_codegen_llvm_native_conversion_error(v4_mir_rvalue_ty(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)), element)
     }
     give back ""
@@ -7803,8 +7848,9 @@ task v4_codegen_llvm_list_filled_lines(mir_id: int, element: word) -> word {
     pilot header_ty = v4_codegen_llvm_list_header_type()
     pilot element_llvm = v4_codegen_llvm_type(element)
     pilot owned: bool = v4_codegen_llvm_word_leaf_count(mir_id, element, 0) > 0
+    pilot clones: bool = owned or v4_codegen_llvm_clone_impl_body(mir_id, element) >= 0
     pilot out = "define internal " + header_ty + " " + v4_codegen_llvm_symbol("freak.list.filled." + element) + "(" + element_llvm + " %v, i64 %n) " + "{" + "\nentry:\n"
-    if owned { out = out + "  %src = alloca " + element_llvm + "\n  store " + element_llvm + " %v, ptr %src\n" }
+    if clones { out = out + "  %src = alloca " + element_llvm + "\n  store " + element_llvm + " %v, ptr %src\n" }
     out = out + "  %made = call " + header_ty + " @freak.list.made(i64 %n, " + v4_codegen_llvm_list_element_size(element_llvm) + ")\n"
     out = out + "  %data = extractvalue " + header_ty + " %made, 0\n  br label %more\nmore:\n"
     out = out + "  %i = phi i64 [ 0, %entry ], [ %next, %each ]\n  %in = icmp ult i64 %i, %n\n  br i1 %in, label %each, label %done\neach:\n"
@@ -7813,9 +7859,9 @@ task v4_codegen_llvm_list_filled_lines(mir_id: int, element: word) -> word {
     if owned and element == v4_ty_word {
         item = "%copy"
         out = out + "  %copy = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 %v)\n"
-    } else if owned {
+    } else if clones {
         item = "%copy"
-        out = out + "  %copy = call " + element_llvm + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, element) + "(ptr %src)\n"
+        out = out + "  %copy = call " + element_llvm + " " + v4_codegen_llvm_fill_clone_symbol(mir_id, element) + "(ptr %src)\n"
     }
     out = out + "  store " + element_llvm + " " + item + ", ptr %at\n  %next = add i64 %i, 1\n  br label %more\ndone:\n"
     if owned { out = out + v4_codegen_llvm_drop_glue_at(mir_id, element, "%src", "", "%d", 0) }
