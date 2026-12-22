@@ -287,6 +287,7 @@ task cli_view_status_row(frame: int, elapsed_ms: int, detail: word) -> word {
     pilot left = label_width - cli_view_width(name) - 3
     pilot label = C_BWHITE + name + C_RESET
     if moving { label = C_BOLD + cli_fx_gradient(name, 640000 - frame * 3) }
+    if moving and cli_temper_level > 1 { label = C_BOLD + cli_fx_ink(CLI_FX_FIRE + 14 + cli_fx_hash(frame / 2, 5) % 14) + name + C_RESET }
     if rest != "" and left >= 4 { label = label + C_DIM + separator + cli_view_fit(rest, left) + C_RESET }
     pilot mark = SYM_DOT
     if moving { mark = cli_view_spinner(frame / 2) }
@@ -305,6 +306,7 @@ task cli_view_frame(detail: word) -> void {
     if view_frames == 0 and C_RESET != "" { cli_fx_palette_ready() now = time::monotonic_ns() }
     pilot elapsed_ms = since_start
     if view_step_lap >= 0 { elapsed_ms = sw_ns_to_ms(sw_lap_ns(view_step_lap)) }
+    cli_temper_update(since_start, detail)
     pilot rows = 1
     pilot body = ""
     pilot tail = ""
@@ -312,7 +314,7 @@ task cli_view_frame(detail: word) -> void {
         pilot clock = since_start + CLI_FX_LEAD_MS
         if view_scene != CLI_FX_NONE {
             body = cli_fx_directed(view_scene, elapsed_ms, clock, cli_view_progress())
-            tail = "      " + C_DIM + C_ITALIC + cli_fx_typed(since_start) + C_RESET + "\x1b[K\n"
+            tail = "      " + cli_temper_badge() + C_DIM + C_ITALIC + cli_fx_typed(since_start) + C_RESET + "\x1b[K\n"
             rows = CLI_FX_ROWS + 2
         }
     }
@@ -366,6 +368,7 @@ task cli_view_begin(command: word, subject: word, steps: int) -> void {
     view_last_draw_ns = 0
     view_draw_gap_ns = 0
     view_scene = cli_view_pick_scene("")
+    cli_temper_reset()
 }
 
 -- Live header: gradient wordmark, what is happening to what, version tag.
@@ -658,6 +661,7 @@ task cli_view_success_card(title: word, primary: word, extra: word) -> void {
         say cli_view_card_line("  " + cli_view_legend())
     }
     say cli_view_card_bottom()
+    if cli_temper_sigh() != "" and not cli_waifu_here() { say "  " + C_DIM + C_ITALIC + cli_temper_sigh() + C_RESET }
     cli_waifu_react(true, "")
 }
 

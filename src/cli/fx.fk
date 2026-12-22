@@ -620,7 +620,7 @@ task cli_fx_canvas(scene: int, next: int, wipe: int, t: int, progress: int) -> w
             -- Step over her picture: writing cells there would erase it.
             word_builder::append(builder, "\x1b[" + word_from_int(side + 2) + "C")
         } else {
-            word_builder::append(builder, "  ")
+            word_builder::append(builder, "  ".substring(0, cli_temper_shake(row, t)))
             if side > 0 {
                 art_top = cli_waifu_stage_row(mood, row * 2)
                 art_low = cli_waifu_stage_row(mood, row * 2 + 1)
@@ -639,6 +639,10 @@ task cli_fx_canvas(scene: int, next: int, wipe: int, t: int, progress: int) -> w
             if x >= side {
                 upper = cli_fx_pixel(shown, x - side, row * 2, t, progress)
                 lower = cli_fx_pixel(shown, x - side, row * 2 + 1, t, progress)
+                if cli_temper_level > 0 {
+                    upper = cli_temper_tint(upper, x, row * 2, t)
+                    lower = cli_temper_tint(lower, x, row * 2 + 1, t)
+                }
                 if edge > 0 and edge < 4 and wipe > 0 { upper = CLI_FX_STAR + 15 lower = upper }
             } else if x < CLI_WAIFU_W {
                 upper = cli_waifu_ink(art_top, x)
@@ -846,25 +850,7 @@ task cli_fx_finale(succeeded: bool, title: word) -> void {
 
 -- ── Flavour ──────────────────────────────────────────
 
-task cli_fx_chatter(index: int) -> word {
-    pilot slot = index % 14
-    if slot == 0 { give back "pre-heating the afterburner" }
-    if slot == 1 { give back "polishing the S-11 blades" }
-    if slot == 2 { give back "asking clang nicely" }
-    if slot == 3 { give back "raising the power level" }
-    if slot == 4 { give back "foreshadowing a clean link" }
-    if slot == 5 { give back "synchronizing with the pilot" }
-    if slot == 6 { give back "skipping the beach episode" }
-    if slot == 7 { give back "paying off narrative debt" }
-    if slot == 8 { give back "charging the linker cannon" }
-    if slot == 9 { give back "consulting Dr. Kouzuki" }
-    if slot == 10 { give back "stretching the opening theme" }
-    if slot == 11 { give back "bending three registers at once" }
-    if slot == 12 { give back "shouting the attack name" }
-    give back "believing in the heart of the bits"
-}
-
--- The current line of chatter, typed out at 35 characters a second.
+-- The current comment, typed out as it is said.
 task cli_fx_typed(ms: int) -> word {
     if cli_waifu_on {
         pilot clock = ms + CLI_FX_LEAD_MS
@@ -873,9 +859,9 @@ task cli_fx_typed(ms: int) -> word {
         if said >= spoken.length() { give back "\"" + spoken + "\"" }
         give back "\"" + spoken.substring(0, said) + "\xe2\x96\x8c"
     }
-    pilot line = cli_fx_chatter(ms / 2600)
-    pilot typed = ms % 2600 * 35 / 1000
-    if typed >= line.length() { give back line + SYM_ELLIPSIS }
+    pilot line = cli_temper_comment(cli_temper_seed + ms / CLI_TEMPER_LINE_MS)
+    pilot typed = ms % CLI_TEMPER_LINE_MS * CLI_TEMPER_CPS / 1000
+    if typed >= line.length() { give back line }
     give back line.substring(0, typed) + "\xe2\x96\x8c"
 }
 
