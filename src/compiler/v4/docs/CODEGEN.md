@@ -452,7 +452,9 @@ temporary (`examples/drops_temporaries_native.fk`). Still refused by name:
 projections of word, list or dyn slots out of temporaries and chains through
 an element of a temporary (`native projections of temporaries that own words
 are not yet supported`; the projection would move out of the temporary),
-repeat fills of words (MIR would have to lower them through `Cloneable`),
+repeat fills through a program's own `Cloneable` impl (the slots after the
+first would need its `clone`, so `native repeat fills through a Cloneable impl
+are not yet supported`),
 aggregates owning more than 256 words (drop glue is unrolled per leaf), and
 `result<word, word>` carriers inside route payloads. Projections of call results (`f(x).y`, `f(x).0`, `f(x)[i]`) lower
 through the sealed MIR `Project` / `ProjectIndex` unary facts with bounds
@@ -999,11 +1001,17 @@ type-erased pool:
   carrier type reached only through a list (`List<result<char, word>>`
   with no carrier value in any body) still gets its type definition.
 
+`[v; N]` over a word, a list, or a fixed array or tuple of them (parts that are
+Copy or cloned the same way, `v4_ty_type_has_builtin_clone`) moves v into slot
+0 and clones it into the others (bible 1.15): a word through the word clone, the
+rest through `@"freak.list.clone.T"` over the fill's entry-block slot. A task
+value takes and gives back lists with the direct call ABI: the callee owns its
+parameter, the caller the result. Program: `examples/lists_fill_native.fk`.
+
 Refused by name: list operators (including equality of aggregates that
 hold lists, and carrier element equality), moved list captures, task
-values with list parameters or results, repeat fills of lists (bible 1.15
-asks `Cloneable` of a non-Copy repeat value, and V4 gives `List` no
-`Cloneable`), carrier elements whose payload is an aggregate owning words,
+values with list parameters or results stored inside another type, repeat
+fills of zero slots, carrier elements whose payload is an aggregate owning words,
 another carrier, a Shared handle or a loan (element glue has no handle
 retain or release), and user declarations of `realloc`/`free` in a module
 that uses lists. Programs: `examples/lists_native.fk` (exact
