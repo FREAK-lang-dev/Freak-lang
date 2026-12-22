@@ -219,8 +219,8 @@ task cockpit_layout_begin_child(layout: ByteBuffer, width: int, height: int, dir
         y = cockpit_layout_cell_y
     } else if cockpit_layout_field(layout, 8) > 0 {
         pilot parent_gap = cockpit_layout_field(layout, 7)
-        if cockpit_layout_field(layout, 6) == cockpit_layout_horizontal { x += parent_gap available_w -= parent_gap }
-        else { y += parent_gap available_h -= parent_gap }
+        if cockpit_layout_field(layout, 6) == cockpit_layout_horizontal { x += parent_gap; available_w -= parent_gap }
+        else { y += parent_gap; available_h -= parent_gap }
     }
     if width > available_w { width = available_w }
     if height > available_h { height = available_h }

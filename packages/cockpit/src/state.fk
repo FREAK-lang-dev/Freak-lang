@@ -115,10 +115,10 @@ task cockpit_clip_push(window: int, x: int, y: int, width: int, height: int) -> 
     pilot screen_h = cockpit_blackbox_height()
     if width < 0 { width = 0 }
     if height < 0 { height = 0 }
-    if x < 0 { width += x x = 0 }
-    if y < 0 { height += y y = 0 }
-    if x > screen_w { x = screen_w width = 0 }
-    if y > screen_h { y = screen_h height = 0 }
+    if x < 0 { width += x; x = 0 }
+    if y < 0 { height += y; y = 0 }
+    if x > screen_w { x = screen_w; width = 0 }
+    if y > screen_h { y = screen_h; height = 0 }
     if width > screen_w - x { width = screen_w - x }
     if height > screen_h - y { height = screen_h - y }
     if width < 0 { width = 0 }
@@ -167,11 +167,11 @@ task cockpit_clip_contains(x: int, y: int) -> bool {
 
 -- Gives back the arrays cockpit_ui_reset made. Window and sim close call it.
 task cockpit_ui_release_state() -> void {
-    if cockpit_ui_edits != 0 { array_release(cockpit_ui_edits) cockpit_ui_edits = 0 }
-    if cockpit_ui_clip_stack != 0 { array_release(cockpit_ui_clip_stack) cockpit_ui_clip_stack = 0 }
-    if cockpit_ui_keys_down != 0 { array_release(cockpit_ui_keys_down) cockpit_ui_keys_down = 0 }
-    if cockpit_ui_memory != 0 { array_release(cockpit_ui_memory) cockpit_ui_memory = 0 }
-    if cockpit_ui_keys_pressed != 0 { array_release(cockpit_ui_keys_pressed) cockpit_ui_keys_pressed = 0 }
+    if cockpit_ui_edits != 0 { array_release(cockpit_ui_edits); cockpit_ui_edits = 0 }
+    if cockpit_ui_clip_stack != 0 { array_release(cockpit_ui_clip_stack); cockpit_ui_clip_stack = 0 }
+    if cockpit_ui_keys_down != 0 { array_release(cockpit_ui_keys_down); cockpit_ui_keys_down = 0 }
+    if cockpit_ui_memory != 0 { array_release(cockpit_ui_memory); cockpit_ui_memory = 0 }
+    if cockpit_ui_keys_pressed != 0 { array_release(cockpit_ui_keys_pressed); cockpit_ui_keys_pressed = 0 }
 }
 
 task cockpit_ui_reset() -> void {
@@ -472,7 +472,7 @@ task cockpit_ui_delete_scalar(text: word) -> word {
         else { searching = false }
     }
     bytes.release()
-    give back text.substring(0, offset)
+    give back cockpit_text_slice(text, 0, offset)
 }
 
 task cockpit_ui_edit_text(text: word) -> word {
@@ -488,10 +488,23 @@ task cockpit_ui_edit_text(text: word) -> word {
     give back next_text
 }
 
+-- The text between two UTF-8 byte offsets on scalar boundaries. V3.5's
+-- `substring` counts bytes and V4's counts scalars; a ByteBuffer counts bytes
+-- on both.
+task cockpit_text_slice(text: word, start: int, stop: int) -> word {
+    pilot bytes = ByteBuffer::new()
+    bytes.write_word(text)
+    pilot part = bytes.slice(start, stop - start)
+    pilot shown = part.to_word()
+    part.release()
+    bytes.release()
+    give back shown
+}
+
 -- UTF-8 byte offsets. Steps never split a scalar; out-of-range offsets clamp.
 task cockpit_text_boundary(text: word, offset: int) -> int {
     if offset <= 0 { give back 0 }
-    if offset >= text.length() { give back text.length() }
+    if offset >= text.byte_length() { give back text.byte_length() }
     pilot bytes = ByteBuffer::new()
     bytes.write_word(text)
     pilot searching = true
@@ -511,13 +524,13 @@ task cockpit_text_prev(text: word, offset: int) -> int {
 }
 
 task cockpit_text_next(text: word, offset: int) -> int {
-    if offset >= text.length() { give back text.length() }
+    if offset >= text.byte_length() { give back text.byte_length() }
     pilot bytes = ByteBuffer::new()
     bytes.write_word(text)
     pilot next = offset + 1
     pilot searching = true
     repeat until not searching {
-        if next >= text.length() { searching = false }
+        if next >= text.byte_length() { searching = false }
         else {
             bytes.seek(next)
             pilot byte = bytes.read_byte()
@@ -530,7 +543,7 @@ task cockpit_text_next(text: word, offset: int) -> int {
 }
 
 task cockpit_text_scalars(text: word, limit: int) -> int {
-    if limit > text.length() { limit = text.length() }
+    if limit > text.byte_length() { limit = text.byte_length() }
     pilot bytes = ByteBuffer::new()
     bytes.write_word(text)
     bytes.seek(0)
@@ -547,7 +560,8 @@ task cockpit_text_scalars(text: word, limit: int) -> int {
 -- Windows backend draws through the ANSI text calls).
 task cockpit_text_mask(text: word) -> word {
     pilot masked = ""
-    repeat cockpit_text_scalars(text, text.length()) times { masked = masked + "*" }
+    pilot size = text.byte_length()
+    repeat cockpit_text_scalars(text, size) times { masked = masked + "*" }
     give back masked
 }
 
@@ -557,9 +571,9 @@ task cockpit_text_hit(text: word, target: int, font_size: int, password: bool) -
     pilot best = 0
     pilot best_distance = target
     pilot offset = 0
-    repeat until offset >= text.length() {
-        offset = cockpit_text_next(text, offset)
-        pilot prefix = text.substring(0, offset)
+    repeat until offset >= text.byte_length() {
+        offset = cockpit_text_next(text.clone(), offset)
+        pilot prefix = cockpit_text_slice(text.clone(), 0, offset)
         if password { prefix = cockpit_text_mask(prefix) }
         pilot distance = cockpit_bb_measure(prefix, font_size, false) - target
         if distance < 0 { distance = 0 - distance }
@@ -611,12 +625,12 @@ task cockpit_ui_edit_input(text: word, widget_id: int, x: int, y: int, width: in
     cockpit_ui_last_focusable = widget_id
     if not cockpit_ui_input_allowed() { give back text }
     pilot focused = cockpit_ui_initial_focus == widget_id
-    pilot caret = text.length()
+    pilot caret = text.byte_length()
     pilot scroll = 0
     -- A caret of -1 marks a fresh focus transfer: start unscrolled.
     if focused and cockpit_ui_caret >= 0 {
         scroll = cockpit_ui_input_scroll
-        caret = cockpit_text_boundary(text, cockpit_ui_caret)
+        caret = cockpit_text_boundary(text.clone(), cockpit_ui_caret)
     }
     pilot next_text = text
     pilot index = 0
@@ -631,7 +645,7 @@ task cockpit_ui_edit_input(text: word, widget_id: int, x: int, y: int, width: in
             focused = cockpit_clip_contains(click_x, click_y) and click_x >= x and click_x < x + width and click_y >= y and click_y < y + height
             if focused {
                 if not was_focused { scroll = 0 }
-                caret = cockpit_text_hit(next_text, click_x - x - 8 + scroll, font_size, password)
+                caret = cockpit_text_hit(next_text.clone(), click_x - x - 8 + scroll, font_size, password)
                 edited = true
             }
         } else if edit == cockpit_edit_tab or edit == cockpit_edit_back_tab {
@@ -655,31 +669,32 @@ task cockpit_ui_edit_input(text: word, widget_id: int, x: int, y: int, width: in
             } else if edit == cockpit_edit_tab and source >= 0 and source != widget_id and target < 0 {
                 cockpit_values_set_int(cockpit_ui_edits, offset + 2, widget_id)
                 focused = true
-                caret = next_text.length()
+                caret = next_text.byte_length()
                 scroll = 0
             } else { focused = target == widget_id }
         } else if focused and edit != cockpit_edit_none {
             if edit == cockpit_edit_backspace {
                 if caret > 0 {
-                    pilot start = cockpit_text_prev(next_text, caret)
-                    next_text = next_text.substring(0, start) + next_text.substring(caret, next_text.length() - caret)
+                    pilot start = cockpit_text_prev(next_text.clone(), caret)
+                    next_text = cockpit_text_slice(next_text.clone(), 0, start) + cockpit_text_slice(next_text.clone(), caret, next_text.byte_length())
                     caret = start
                 }
             } else if edit == cockpit_edit_delete {
-                if caret < next_text.length() {
-                    pilot stop = cockpit_text_next(next_text, caret)
-                    next_text = next_text.substring(0, caret) + next_text.substring(stop, next_text.length() - stop)
+                if caret < next_text.byte_length() {
+                    pilot stop = cockpit_text_next(next_text.clone(), caret)
+                    next_text = cockpit_text_slice(next_text.clone(), 0, caret) + cockpit_text_slice(next_text.clone(), stop, next_text.byte_length())
                 }
-            } else if edit == cockpit_edit_left { caret = cockpit_text_prev(next_text, caret) }
-            else if edit == cockpit_edit_right { caret = cockpit_text_next(next_text, caret) }
+            } else if edit == cockpit_edit_left { caret = cockpit_text_prev(next_text.clone(), caret) }
+            else if edit == cockpit_edit_right { caret = cockpit_text_next(next_text.clone(), caret) }
             else if edit == cockpit_edit_home { caret = 0 }
-            else if edit == cockpit_edit_end { caret = next_text.length() }
+            else if edit == cockpit_edit_end { caret = next_text.byte_length() }
             else if edit == cockpit_edit_submit { cockpit_ui_submit_widget = widget_id }
             else if edit == cockpit_edit_escape { focused = false }
             else if edit > 0 {
                 pilot inserted = char_to_word(edit)
-                next_text = next_text.substring(0, caret) + inserted + next_text.substring(caret, next_text.length() - caret)
-                caret += inserted.length()
+                pilot inserted_bytes = inserted.byte_length()
+                next_text = cockpit_text_slice(next_text.clone(), 0, caret) + inserted + cockpit_text_slice(next_text.clone(), caret, next_text.byte_length())
+                caret += inserted_bytes
             }
             edited = true
         }
@@ -689,7 +704,7 @@ task cockpit_ui_edit_input(text: word, widget_id: int, x: int, y: int, width: in
         cockpit_ui_focused_input = widget_id
         cockpit_ui_caret = caret
         if edited { cockpit_ui_caret_epoch = cockpit_ui_clock_ms }
-        pilot shown = next_text.substring(0, caret)
+        pilot shown = cockpit_text_slice(next_text.clone(), 0, caret)
         if password { shown = cockpit_text_mask(shown) }
         pilot caret_px = cockpit_bb_measure(shown, font_size, false)
         pilot inner = width - 16
