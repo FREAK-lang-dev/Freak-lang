@@ -365,86 +365,98 @@ task cli_show_banner() -> void {
     say ""
 }
 
--- ── Help Display ─────────────────────────────────────
-task cli_show_help() -> void {
+-- ── Front door and manual ────────────────────────────
+-- `freak` says what this is and where to start. `freak help` lists every command
+-- and flag. Both are rows for the board (board.fk), so they share one animation.
+
+task cli_show_front() -> void {
     cli_show_banner()
+    cli_board_text("A compiled, statically typed language that takes anime very seriously.")
+    cli_board_gap()
+    cli_board_row("freak run hello.fk", "Build a file and run it")
+    cli_board_row("freak init my-game", "Start a project")
+    cli_board_row("hangar", "The package manager")
+    cli_board_row("freak help", "Every command there is")
+    cli_board_gap()
+    cli_board_play()
+}
 
-    say cli_box_top(45)
-    say cli_box_mid(C_BWHITE + " COMMANDS" + C_RESET, 45)
-    say cli_box_sep(45)
-    say cli_box_mid("  " + C_G1 + "build" + C_RESET + "     <file.fk> [opts]  " + C_DIM + "Compile to binary" + C_RESET, 45)
-    say cli_box_mid("  " + C_G2 + "run" + C_RESET + "       <file.fk> [opts]  " + C_DIM + "Build & execute" + C_RESET, 45)
-    say cli_box_mid("  " + C_G3 + "check" + C_RESET + "     <file.fk>         " + C_DIM + "Type-check only" + C_RESET, 45)
-    say cli_box_mid("  " + C_G4 + "transpile" + C_RESET + " <file.fk> [opts]  " + C_DIM + "Emit .c or .ll" + C_RESET, 45)
-    say cli_box_mid("  " + C_G5 + "hangar" + C_RESET + "    <cmd>              " + C_DIM + "Package manager" + C_RESET, 45)
-    say cli_box_mid("  " + C_G5 + "bootstrap-v4" + C_RESET + " [opts]             " + C_DIM + "Build a separate V4 preview" + C_RESET, 45)
-    say cli_box_mid("  " + C_G6 + "doctor" + C_RESET + "    [--fix|--json|--target=T]" + C_DIM + " Check setup" + C_RESET, 45)
-    say cli_box_mid("  " + C_G1 + "test" + C_RESET + "                          " + C_DIM + "Run regression suite" + C_RESET, 45)
-    say cli_box_mid("  " + C_G2 + "audit-*" + C_RESET + "                       " + C_DIM + "audit-conformance/science/trust/miracles" + C_RESET, 45)
-    say cli_box_mid("  " + C_G1 + "upgrade" + C_RESET + "                      " + C_DIM + "Download latest FREAK" + C_RESET, 45)
-    say cli_box_mid("  " + C_BCYAN + "version" + C_RESET + "                      " + C_DIM + "Show version; --verbose" + C_RESET, 45)
-    say cli_box_mid("  " + C_BCYAN + "about" + C_RESET + " [--pioneers]             " + C_DIM + "About + history" + C_RESET, 45)
-    say cli_box_mid("  " + C_BCYAN + "help" + C_RESET + "                         " + C_DIM + "This screen" + C_RESET, 45)
-    say cli_box_bot(45)
-    say ""
-
-    say "  Bootstrap: freak bootstrap-v4 --source=V4_ROOT --output=NEW_DIRECTORY [--locked]"
-    say "  Alias: freak bootstrap --v4 (same options); host target only."
-    say "  Standalone libraries: freak runtime compile --help (Linux x86-64)."
-    say "  V4 preview: freak v4 check|emit|build FILE.fk [--output=ABS] (bundled in release archives)."
-    say "  V4 route: freak build|run|check [FILE.fk] --v4 [-o OUT] [--opt=N] [-g] [--target=T] [--emit-llvm] [--bootstrap-root];"
-    say "    no FILE builds the hangar.toml entry (--manifest-path=PATH); freak test --v4 builds each test with V4."
-    say "  Language server: freak lsp (stdio; runs the bundled v4/freak-lsp)."
-    say "  Docs: freak doc FILE.fk [-o DIR] [--private] [--json] (V4 front end; --- and --! doc comments)."
-    say ""
-
-    say cli_box_top(45)
-    say cli_box_mid(C_BWHITE + " OPTIONS" + C_RESET, 45)
-    say cli_box_sep(45)
-    say cli_box_mid("  " + C_BYELLOW + "--llvm" + C_RESET + "            " + C_DIM + "LLVM IR backend (default)" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--llvm-text" + C_RESET + "       " + C_DIM + "LLVM via textual IR, no IRBuilder" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--c" + C_RESET + "               " + C_DIM + "C backend" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--parallel-probes" + C_RESET + "  " + C_DIM + "Query Clang in parallel" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "Native Linux build, runtime cache only." + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--full-stdlib" + C_RESET + "     " + C_DIM + "Load & emit all bundled std" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "Disables automatic stdlib stripping" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "(or FREAK_STD_LOAD_ALL=1; --selective-stdlib is default)" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--diagnostic-cast=MODE" + C_RESET + " " + C_DIM + "off|minimal|normal" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "Compiler voice lines (default: off)" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--timings[=json]" + C_RESET + "  " + C_DIM + "Per-phase ms table (any build," + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "test, hangar, bootstrap); FREAK_TIMINGS=1|json" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "Live view on terminals; FREAK_PLAIN=1 turns it off" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--reduced-motion" + C_RESET + "  " + C_DIM + "Any command: calm status line, no scenes" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--no-animation" + C_RESET + "    " + C_DIM + "Any command: nothing on screen moves" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "--motion=1000|full|reduced|off; FREAK_MOTION sets the default" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "1000 adds a finale after build and check" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--waifu" + C_RESET + "           " + C_DIM + "Captain Tomoshi flies along (default: off)" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "FREAK_WAIFU=1 keeps her around; --no-waifu overrides" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--O0..--O3" + C_RESET + "        " + C_DIM + "Clang optimization (default: 2)" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "+03" + C_RESET + "               " + C_DIM + "+03 — FINAL FORM" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--flto / --tlto" + C_RESET + "   " + C_DIM + "Full / thin LTO" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "Legacy: --opt=0..3; --lto[=MODE] (thin|full|off)" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "--size-sections (native Linux, no LTO)" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--no-clang-debug" + C_RESET + "  " + C_DIM + "Build with Clang -g0" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "Native Linux only. Keeps LLVM metadata." + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "-O and LTO flags apply to build and run only" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--target=ALIAS|TRIPLE" + C_RESET + " " + C_DIM + "linux-x64, linux-arm64," + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "windows-x64, macos-arm64; raw triples pass through" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--link=NAME" + C_RESET + "       " + C_DIM + "Link a C library (-lNAME or a file)" + C_RESET, 45)
-    say cli_box_mid("  " + C_BYELLOW + "--lib-dir=DIR" + C_RESET + "     " + C_DIM + "Search DIR for C libraries" + C_RESET, 45)
-    say cli_box_bot(45)
-    say ""
-
-    say "  " + C_DIM + "EXAMPLES" + C_RESET
-    say "  " + C_DIM + "  $ " + C_RESET + C_BWHITE + "freak build" + C_RESET + " hello.fk"
-    say "  " + C_DIM + "  $ " + C_RESET + C_BWHITE + "freak run" + C_RESET + " hello.fk " + C_BYELLOW + "--c --O3" + C_RESET
-    say "  " + C_DIM + "  $ " + C_RESET + C_BWHITE + "freak build" + C_RESET + " game.fk " + C_BYELLOW + "--O3 --flto" + C_RESET
-    say "  " + C_DIM + "  $ " + C_RESET + C_BWHITE + "freak build" + C_RESET + " game.fk " + C_BYELLOW + "--timings=json" + C_RESET
-    say "  " + C_DIM + "  $ " + C_RESET + C_BWHITE + "freak build" + C_RESET + " game.fk " + C_BYELLOW + "--target=x86_64-unknown-linux-gnu" + C_RESET
-    say "  " + C_DIM + "  $ " + C_RESET + C_BWHITE + "freak build" + C_RESET + " game.fk " + C_BYELLOW + "--target=linux-x64" + C_RESET
-    say "  " + C_DIM + "  $ " + C_RESET + C_BWHITE + "freak doctor" + C_RESET + " --target=windows-x64"
-    say "  " + C_DIM + "  $ " + C_RESET + C_BWHITE + "freak hangar" + C_RESET + " init my-project"
-    say ""
-    say "  " + C_DIM + C_ITALIC + cli_random_quote(42) + C_RESET
-    say ""
+task cli_show_help() -> void {
+    cli_board_gap()
+    cli_board_title("BUILD")
+    cli_board_row("build <file.fk>", "Compile to a binary")
+    cli_board_row("run <file.fk>", "Build it and run it")
+    cli_board_row("check <file.fk>", "Type-check only")
+    cli_board_row("transpile <file.fk>", "Emit .c or .ll")
+    cli_board_row("test", "Run the tests listed in hangar.toml")
+    cli_board_row("doc <file.fk> [-o DIR]", "Docs from --- and --! comments; --private, --json")
+    cli_board_gap()
+    cli_board_title("PROJECT")
+    cli_board_row("init <name>", "Start a project; --template=cli|lib|http")
+    cli_board_row("hangar", "Packages. Its own command: run it alone for its list")
+    cli_board_gap()
+    cli_board_title("TOOLBOX")
+    cli_board_row("doctor [--fix|--json]", "Check your setup; --target=T checks a cross build")
+    cli_board_row("upgrade", "Download the latest FREAK")
+    cli_board_row("version", "Show the version; --verbose adds build and format details")
+    cli_board_row("about [--pioneers]", "About FREAK, and its history")
+    cli_board_row("flex", "Every scene this CLI can play")
+    cli_board_row("lsp", "Language server over stdio, for editors")
+    cli_board_row("runtime compile --help", "Standalone libraries (Linux x86-64)")
+    cli_board_gap()
+    cli_board_title("AUDITS")
+    cli_board_row("audit-conformance", "The compiler against the bible")
+    cli_board_row("audit-science", "Every 'for science,' call")
+    cli_board_row("audit-trust", "Every 'trust me' block and its honor level")
+    cli_board_row("audit-miracles", "Every deus_ex_machina")
+    cli_board_row("foreshadow-audit", "Foreshadowing that never paid off")
+    cli_board_gap()
+    cli_board_title("V4 PREVIEW")
+    cli_board_row("build|run|check --v4", "Use V4. No file builds the hangar.toml entry")
+    cli_board_note("[-o OUT] [--opt=N] [-g] [--target=T] [--emit-llvm]")
+    cli_board_note("[--manifest-path=PATH] [--bootstrap-root]")
+    cli_board_row("test --v4", "Build each test with V4")
+    cli_board_row("v4 check|emit|build", "The V4 compiler itself: <file.fk> [--output=ABS]")
+    cli_board_row("bootstrap-v4", "Build V4 from source (also: bootstrap --v4)")
+    cli_board_note("--source=V4_ROOT --output=NEW_DIRECTORY [--locked]")
+    cli_board_gap()
+    cli_board_title("BACKEND OPTIONS")
+    cli_board_row("--llvm", "LLVM IR backend (default)")
+    cli_board_row("--llvm-text", "LLVM through textual IR, no IRBuilder")
+    cli_board_row("--c", "C backend")
+    cli_board_row("--target=ALIAS|TRIPLE", "linux-x64, linux-arm64, windows-x64, macos-arm64;")
+    cli_board_note("raw triples pass through")
+    cli_board_row("--link=NAME", "Link a C library (-lNAME or a file)")
+    cli_board_row("--lib-dir=DIR", "Search DIR for C libraries")
+    cli_board_row("--full-stdlib", "Emit all of std, no stripping (FREAK_STD_LOAD_ALL=1)")
+    cli_board_note("--selective-stdlib is the default")
+    cli_board_gap()
+    cli_board_title("SPEED OPTIONS")
+    cli_board_row("--O0..--O3", "Clang optimization, build and run only (default: 2)")
+    cli_board_row("+03", "+03 — FINAL FORM")
+    cli_board_row("--flto / --tlto", "Full / thin LTO, build and run only")
+    cli_board_note("Legacy: --opt=0..3; --lto[=MODE] (thin|full|off)")
+    cli_board_row("--parallel-probes", "Query Clang in parallel (Linux, runtime cache only)")
+    cli_board_row("--size-sections", "Smaller binaries (native Linux, no LTO)")
+    cli_board_row("--no-clang-debug", "Clang -g0, keeps LLVM metadata (native Linux)")
+    cli_board_row("--timings[=json]", "Milliseconds per phase (FREAK_TIMINGS=1|json)")
+    cli_board_gap()
+    cli_board_title("LOOKS, FOR ANY COMMAND")
+    cli_board_row("--reduced-motion", "Calm status line, no scenes")
+    cli_board_row("--no-animation", "Nothing on screen moves")
+    cli_board_row("--motion=MODE", "1000|full|reduced|off (FREAK_MOTION)")
+    cli_board_row("--waifu", "Captain Tomoshi flies along (FREAK_WAIFU=1)")
+    cli_board_row("--diagnostic-cast=MODE", "Compiler voice lines: off|minimal|normal")
+    cli_board_row("FREAK_PLAIN=1", "No live view at all")
+    cli_board_gap()
+    cli_board_title("EXAMPLES")
+    cli_board_row("freak run hello.fk --c --O3", "")
+    cli_board_row("freak build game.fk --O3 --flto", "")
+    cli_board_row("freak build game.fk --target=linux-x64", "")
+    cli_board_row("freak doctor --target=windows-x64", "")
+    cli_board_row("hangar init my-project", "")
+    cli_board_gap()
+    cli_board_text(cli_random_quote(42))
+    cli_board_gap()
+    cli_board_play()
 }
