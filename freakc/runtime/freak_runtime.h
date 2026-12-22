@@ -949,6 +949,10 @@ void freak_process_command_stdin_pipe(int64_t ticket);
 int64_t freak_process_command_write(int64_t ticket, freak_word text);
 int64_t freak_process_command_stdin_pending(int64_t ticket);
 void freak_process_command_close_stdin(int64_t ticket);
+void freak_process_command_pty(int64_t ticket, int64_t columns, int64_t rows);
+int64_t freak_process_command_resize(int64_t ticket, int64_t columns, int64_t rows);
+int64_t freak_process_command_take_stdout_bytes(int64_t ticket);
+int64_t freak_process_command_take_stderr_bytes(int64_t ticket);
 int64_t freak_process_command_live(void);
 int64_t freak_process_command_children(void);
 int64_t freak_process_command_retained_bytes(void);
@@ -980,6 +984,10 @@ void freak_llvm_process_command_stdin_pipe(int64_t ticket);
 int64_t freak_llvm_process_command_write(int64_t ticket, int64_t text);
 int64_t freak_llvm_process_command_stdin_pending(int64_t ticket);
 void freak_llvm_process_command_close_stdin(int64_t ticket);
+void freak_llvm_process_command_pty(int64_t ticket, int64_t columns, int64_t rows);
+int64_t freak_llvm_process_command_resize(int64_t ticket, int64_t columns, int64_t rows);
+int64_t freak_llvm_process_command_take_stdout_bytes(int64_t ticket);
+int64_t freak_llvm_process_command_take_stderr_bytes(int64_t ticket);
 
 /* ------------------------------------------------------------------ */
 /*  std::thread                                                       */

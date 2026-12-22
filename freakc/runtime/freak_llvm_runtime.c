@@ -1007,6 +1007,10 @@ int64_t freak_llvm_process_command_write(int64_t ticket, int64_t text) {
 }
 int64_t freak_llvm_process_command_stdin_pending(int64_t ticket) { return freak_process_command_stdin_pending(ticket); }
 void freak_llvm_process_command_close_stdin(int64_t ticket) { freak_process_command_close_stdin(ticket); }
+void freak_llvm_process_command_pty(int64_t ticket, int64_t columns, int64_t rows) { freak_process_command_pty(ticket, columns, rows); }
+int64_t freak_llvm_process_command_resize(int64_t ticket, int64_t columns, int64_t rows) { return freak_process_command_resize(ticket, columns, rows); }
+int64_t freak_llvm_process_command_take_stdout_bytes(int64_t ticket) { return freak_process_command_take_stdout_bytes(ticket); }
+int64_t freak_llvm_process_command_take_stderr_bytes(int64_t ticket) { return freak_process_command_take_stderr_bytes(ticket); }
 
 /* V3.5 checked filesystem adapters use the shared result-ticket owners. */
 int64_t freak_llvm_fs_read_ticket(int64_t argument0) {
