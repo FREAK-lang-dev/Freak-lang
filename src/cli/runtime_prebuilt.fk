@@ -157,8 +157,8 @@ task cli_prebuilt_stage(runtime_dir: word, units: int, ui: bool, stage: int, cla
 -- An MSVC Clang can't link it, so don't try when its own set is packaged.
 task cli_prebuilt_replaces_bundle(runtime_dir: word, clang_executable: word) -> bool {
     if cli_prebuilt_manifest(runtime_dir) == "" { give back false }
-    -- a ready direct-link plan is a MinGW one
-    if cli_lp_ready and cli_lp_clang == clang_executable { give back false }
+    -- only MinGW Clangs get a direct ld.lld link plan
+    if cli_lp_ready and cli_lp_clang == clang_executable and cli_lp_linker != "" { give back false }
     give back cli_prebuilt_clang_target(clang_executable).contains("msvc")
 }
 

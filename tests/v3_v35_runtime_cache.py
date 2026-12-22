@@ -620,7 +620,9 @@ def native_gate(args: argparse.Namespace, evidence: Evidence) -> None:
     shutil.copytree(payload, owned_payload)
     cache_parent = work / "cache"
     cache_parent.mkdir(mode=0o700)
-    env = dict(os.environ, FREAK_HOME=str(owned_payload), FREAK_CLANG=str(clang), XDG_CACHE_HOME=str(cache_parent), FREAK_RUNTIME_CACHE_TRACE="1")
+    # Release payloads link packaged runtime objects first; this suite is
+    # about the cache behind them.
+    env = dict(os.environ, FREAK_HOME=str(owned_payload), FREAK_CLANG=str(clang), XDG_CACHE_HOME=str(cache_parent), FREAK_RUNTIME_CACHE_TRACE="1", FREAK_RUNTIME_BUNDLE="off")
     env.pop("FREAK_RUNTIME_CACHE", None)
     source_a = work / "a.fk"
     source_b = work / "b.fk"
