@@ -49,6 +49,8 @@ EXPECTED = {
                                 "kid0 under root\nkid1 under root\n12\ndeep-13\nwrapped\n"),
     "shared_views_native.fk": "3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nstart!\nline 1\nline 2\n8\n9\n9\n",
     "shared_dyn_native.fk": "ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n",
+    "dyn_carriers_native.fk": ("scout\ntank T5\n4\n8\n5\ntank T5\ntank T1\n0\nbad id -1\n1\ntank T1\nbad id -3\nbad id -3\n-3\nno dock -3\n"
+                               "tank T9\n2\n7\n3\n0\nskipped\n7\n"),
     "dyn_lists_native.fk": "pilot P3\ndrone 7\npilot P5\ndrone 7\n23\n-7\npilot P3\n4\nalpha 31\ndrone 2\ndrone 1\nbravo 9\npilot P9\n1\n0\n2\n4\n6\npilot P8\ndrone 8\n",
     "raw_alloc_native.fk": "8\n1\n16\n8\n3\n16\n8\ntrue\nfalse\n285\n0\n7\n7\n5\ntrue\n42\n0\nfalse\nfalse\ndone\n",
     "dyn_owned_native.fk": ("pilot Takeru\npilot Takeru\ncount 6\npilot Cadet9\npilot Cadet30\npilot Cadet3\ncount 0\n"

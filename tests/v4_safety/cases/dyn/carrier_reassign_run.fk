@@ -1,0 +1,31 @@
+-- Each store into a maybe<dyn D> slot drops the box it held, also in a loop.
+-- bible: 1.6
+-- expect: run
+-- stdout: 2
+-- stdout: 40
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot mut slot: maybe<dyn Unit> = some(tank(1))
+    pilot mut i = 0
+    repeat until i >= 3 {
+        slot = some(tank(i))
+        i += 1
+    }
+    check slot {
+        got u -> say u.power()
+        nobody -> say "none"
+    }
+    pilot fallback = slot_or(0)
+    say fallback.power()
+    give back 0
+}
+task none() -> maybe<dyn Unit> { give back nobody }
+task slot_or(n: int) -> dyn Unit { give back none() or else tank(40 + n) }
