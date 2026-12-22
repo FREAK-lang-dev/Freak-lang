@@ -537,7 +537,7 @@ task v4_resolve_lower_hir(file_id: int, hir_id: int) -> int {
                     pilot existing_task = v4_resolve_lookup_symbol(resolve_id, member_name, v4_hir_task)
                     if existing_task >= 0 {
                         pilot span = v4_hir_item_span(hir_id, item_idx)
-                        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", member_name))
+                        v4_resolve_add_diag(resolve_id, v4_resolve_duplicate_diag(resolve_id, hir_id, existing_task, item_idx, member_name, span))
                     }
                     v4_resolve_add_symbol(resolve_id, member_name, v4_hir_task, v4_resolve_extern_member_def(item_def, member_idx), item_idx)
                 }
