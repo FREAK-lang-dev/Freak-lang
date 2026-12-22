@@ -4277,7 +4277,7 @@ task v4_borrowck_report_dyn_lend_erasure(borrow_id: int, result_id: int, mir_id:
     -- An owned erasure is a DynBox: judge the concrete operand going into
     -- the box, so a lend-bearing value cannot hide behind the box's type.
     pilot rvalue_id = erased_rvalue
-    if v4_mir_rvalue_is_owned_dyn_erasure(mir_id, body_id, rvalue_id) {
+    if v4_mir_rvalue_erases_to_owned_dyn(mir_id, body_id, rvalue_id) {
         rvalue_id = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
         if rvalue_id < 0 { give back 0 }
     }

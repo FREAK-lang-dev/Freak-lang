@@ -9549,7 +9549,7 @@ task v4_codegen_llvm_dyn_drop_lines(address: word, cond: word, temp: word) -> wo
 -- the box with the erasure's sealed vtable. Its own collector keeps the
 -- recursive one's frame unchanged.
 task v4_codegen_llvm_collect_dyn_lines(parts: int, mir_id: int, body_id: int, rvalue_id: int, target: word, kind: word) -> bool {
-    if not v4_mir_rvalue_is_owned_dyn_erasure(mir_id, body_id, rvalue_id) { give back false }
+    if not v4_mir_rvalue_erases_to_owned_dyn(mir_id, body_id, rvalue_id) { give back false }
     pilot child = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
     v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, child, v4_codegen_llvm_temp_value(body_id, child), false)
     pilot vtable = v4_mir_dyn_erase_vtable(mir_id, body_id, rvalue_id)
@@ -10145,7 +10145,7 @@ task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
             error = v4_codegen_llvm_native_dyn_call_error(mir_id, body_id, value)
             if error != "" { give back error }
         }
-        if v4_mir_rvalue_is_owned_dyn_erasure(mir_id, body_id, value) {
+        if v4_mir_rvalue_erases_to_owned_dyn(mir_id, body_id, value) {
             error = v4_codegen_llvm_native_dyn_box_error(mir_id, body_id, value)
             if error != "" { give back error }
         } else if (kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut) and v4_ty_is_lend_type(value_ty) and v4_ty_is_dyn_type(v4_ty_lend_target_type(value_ty)) {

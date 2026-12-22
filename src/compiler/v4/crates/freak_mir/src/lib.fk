@@ -9491,7 +9491,7 @@ task v4_mir_runtime_rvalue_is_fresh_result(mir_id: int, body_id: int, rvalue_id:
 
 -- An explicit owned erasure: a value boxed into `dyn D`, or a Shared or
 -- Weak handle that gains the vtable of its payload.
-task v4_mir_rvalue_is_owned_dyn_erasure(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+task v4_mir_rvalue_erases_to_owned_dyn(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if rvalue_id < 0 or v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_unary { give back false }
     pilot op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
     give back op == v4_mir_unary_dyn_box or op == v4_mir_unary_shared_dyn
@@ -9502,7 +9502,7 @@ task v4_mir_rvalue_is_owned_dyn_erasure(mir_id: int, body_id: int, rvalue_id: in
 task v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if rvalue_id < 0 { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
-    if kind == v4_mir_rvalue_unary { give back v4_mir_rvalue_is_owned_dyn_erasure(mir_id, body_id, rvalue_id) }
+    if kind == v4_mir_rvalue_unary { give back v4_mir_rvalue_erases_to_owned_dyn(mir_id, body_id, rvalue_id) }
     give back kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_construct or kind == v4_mir_rvalue_tuple or kind == v4_mir_rvalue_array or kind == v4_mir_rvalue_list or kind == v4_mir_rvalue_map
 }
 
