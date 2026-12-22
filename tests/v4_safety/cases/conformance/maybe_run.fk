@@ -1,0 +1,37 @@
+-- bible: 1.4 1.10
+-- expect: run
+-- stdout: Meiya
+-- stdout: not found
+-- stdout: fallback
+-- stdout: 2
+-- stdout: 9
+
+task find(id: int) -> maybe<word> {
+    if id == 1 { give back some("Meiya") }
+    give back nobody
+}
+
+task positive(n: int) -> maybe<int> {
+    if n > 0 { give back some(n) }
+    give back nobody
+}
+
+task next(n: int) -> maybe<int> {
+    pilot a = positive(n)?
+    give back some(a + 1)
+}
+
+task main() -> int {
+    check find(1) {
+        got u -> say u
+        nobody -> say "not found"
+    }
+    check find(2) {
+        got u -> say u
+        nobody -> say "not found"
+    }
+    say find(2) or else "fallback"
+    say next(1) or else 0
+    say next(0) or else 9
+    give back 0
+}

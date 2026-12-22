@@ -1,0 +1,33 @@
+-- bible: 7.6 7.7 7.9 7.12
+-- expect: run
+-- exit: 7
+-- stdout: one two
+-- stdout: true
+-- stdout: false
+-- stdout: x
+-- stdout: true
+-- stdout: written
+
+task main() -> int {
+    pilot path = "build/v4_safety/conformance_system_modules.txt"
+    fs::write(path, "one")
+    fs::append(path, " two")
+    check result fs::read(path) {
+        ok(text) -> say text
+        err(e) -> say "read failed: {e}"
+    }
+    say fs::exists(path)
+    fs::delete(path)
+    say fs::exists(path)
+    process::set_env("FREAK_CONFORMANCE_PROBE", "x")
+    say process::env("FREAK_CONFORMANCE_PROBE")
+    pilot started = time::monotonic_ns()
+    time::sleep(2)
+    pilot ended = time::monotonic_ns()
+    say ended - started >= 1000000
+    say_err("to stderr")
+    io::write("written\n")
+    io::write_err("also stderr")
+    process::exit(7)
+    give back 0
+}

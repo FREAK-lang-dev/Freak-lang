@@ -1,0 +1,15 @@
+-- bible: 1.15 8
+-- expect: run
+-- stdout: 255
+-- stdout: 161
+-- stdout: 41216
+-- stdout: true
+
+task main() -> int {
+    say 0xFF
+    pilot e = 0b1010_0001
+    say e
+    say e << 8
+    say 3 & 1 == 1
+    give back 0
+}

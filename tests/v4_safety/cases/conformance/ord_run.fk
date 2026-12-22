@@ -1,0 +1,29 @@
+-- `Order` is not predeclared yet, so the program declares the route itself.
+-- bible: 1.6
+-- expect: run
+-- stdout: true
+-- stdout: true
+-- stdout: false
+-- stdout: false
+
+shape Rank { n: int }
+
+route Order { Less, Equal, Greater }
+
+impl Ord for Rank {
+    task compare(self, other: Rank) -> Order {
+        if self.n < other.n { give back Order::Less }
+        if self.n == other.n { give back Order::Equal }
+        give back Order::Greater
+    }
+}
+
+task r(n: int) -> Rank { give back Rank { n: n } }
+
+task main() -> int {
+    say r(1) < r(2)
+    say r(1) <= r(1)
+    say r(1) > r(2)
+    say r(1) >= r(2)
+    give back 0
+}

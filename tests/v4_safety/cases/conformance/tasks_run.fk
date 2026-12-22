@@ -1,0 +1,28 @@
+-- bible: 1.2
+-- expect: run
+-- stdout: Hello, Meiya!
+-- stdout: 3.5
+-- stdout: 81
+-- stdout: 27
+
+task add(a: num, b: num) -> num {
+    give back a + b
+}
+
+task square(x: int) -> int => x * x
+
+task cube(x: int) -> int
+    give back x * x * x
+done
+
+task greet(name: word) -> void {
+    say "Hello, {name}!"
+}
+
+task main() -> int {
+    greet("Meiya")
+    say add(1.5, 2.0)
+    say square(9)
+    say cube(3)
+    give back 0
+}

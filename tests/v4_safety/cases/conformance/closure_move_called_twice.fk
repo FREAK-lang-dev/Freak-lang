@@ -1,0 +1,13 @@
+-- bible: 1.8
+-- expect: reject borrowck
+-- error: h was moved
+
+shape Mission { n: int }
+
+task main() -> int {
+    pilot m = Mission { n: 4 }
+    pilot h = move |x: int| => x + m.n
+    say h(1)
+    say h(2)
+    give back 0
+}

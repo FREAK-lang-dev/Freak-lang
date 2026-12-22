@@ -1,0 +1,27 @@
+-- bible: 1.6
+-- expect: run
+-- stdout: [Deploy]
+-- stdout: Status: green
+
+doctrine Widget {
+    task draw(lend self) -> word
+}
+
+shape Button { text: word }
+shape Label { text: word }
+
+impl Widget for Button {
+    task draw(lend self) -> word { give back "[" + self.text.clone() + "]" }
+}
+
+impl Widget for Label {
+    task draw(lend self) -> word { give back self.text.clone() }
+}
+
+task main() -> int {
+    pilot widgets: List<dyn Widget> = []
+    widgets.push(Button { text: "Deploy" })
+    widgets.push(Label { text: "Status: green" })
+    for each w in widgets { say w.draw() }
+    give back 0
+}

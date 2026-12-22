@@ -1,0 +1,19 @@
+-- bible: 1.3
+-- expect: run
+-- stdout: 3
+-- stdout: true
+-- stdout: 3.5
+
+task main() -> int {
+    pilot a: float = 1.5f
+    pilot b: float = 2.0
+    pilot product: num = a * b
+    say product
+    -- float32 keeps 24 bits of mantissa: 2^24 + 1 rounds to 2^24.
+    pilot c: float32 = 16777217.0
+    pilot d: num = c
+    say d == 16777216.0
+    pilot suffixed: num = 3.5f
+    say suffixed
+    give back 0
+}

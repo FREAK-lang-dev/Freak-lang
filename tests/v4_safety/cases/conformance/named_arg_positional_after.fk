@@ -1,0 +1,11 @@
+-- bible: 1.2
+-- expect: reject mir
+-- error: positional call argument after named
+
+task connect(host: word, port: int) -> int {
+    give back port
+}
+
+task main() -> int {
+    give back connect(host: "a", 1)
+}

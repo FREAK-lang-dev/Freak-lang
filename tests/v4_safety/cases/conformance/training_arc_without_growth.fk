@@ -1,0 +1,11 @@
+-- bible: 1.7 5.6
+-- expect: reject mir
+-- error: training arc with growth must mutate condition subject
+
+task main() -> int {
+    pilot power = 0
+    pilot other = 0
+    training arc until power >= 5 max 3 sessions with growth { other += 1 }
+    say power
+    give back 0
+}

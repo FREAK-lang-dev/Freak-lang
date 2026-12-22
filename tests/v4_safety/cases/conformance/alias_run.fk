@@ -1,0 +1,21 @@
+-- bible: 1.14 10
+-- expect: run
+-- stdout: 0.5
+-- stdout: 8
+-- stdout: 3
+
+alias Matrix4 = [[num; 4]; 4]
+alias Score = int
+alias Outcome<T> = result<T, word>
+
+task twice(s: Score) -> int { give back s * 2 }
+
+task three() -> Outcome<int> { give back ok(3) }
+
+task main() -> int {
+    pilot m: Matrix4 = [[0.5; 4]; 4]
+    say m[3][3]
+    say twice(4)
+    say three() or else 0
+    give back 0
+}
