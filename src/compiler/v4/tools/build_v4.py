@@ -525,7 +525,7 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
 
 # Lines `units=on` adds for incremental builds; they are build-tool input,
 # not output for the person running the build.
-UNIT_LINE = re.compile(r"^v4-unit-(?:edge|body|facts) .*(?:\r?\n|$)", re.MULTILINE)
+UNIT_LINE = re.compile(r"^v4-unit-(?:edge|scope|body|facts) .*(?:\r?\n|$)", re.MULTILINE)
 
 
 # Budgets for one compile, sized for the largest program V4 builds: its own

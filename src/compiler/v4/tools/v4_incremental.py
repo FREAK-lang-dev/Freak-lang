@@ -4,14 +4,17 @@ The V4 compiler reads the joined program in one pass (the module graph
 joins every module into one input, COMPILER-PIPELINE.md). What is per
 module is the work after type checking and the native object:
 `build_v4.py --incremental` asks the compiler for `units=on`, which adds
-one `v4-unit-edge` line per module dependency, one `v4-unit-body` line per
-emitted body and one `v4-unit-facts` line. This file then
+one `v4-unit-edge` line per module dependency, one `v4-unit-scope` line per
+name that got a module scope, one `v4-unit-body` line per emitted body and
+one `v4-unit-facts` line. This file then
 
 1. keys each module on its own text (with the text of its package's
    hangar.toml, which picks the symbols an import binds), those of every
    module it reaches
-   through its imports (transitively) and the build identity (compiler
-   binary, root mode, target, panic policy, optimization level, Clang),
+   through its imports (transitively), the names the compiler gave a module
+   scope in any of them (a module they never import can cause that, by
+   declaring the same name) and the build identity (compiler binary, root
+   mode, target, panic policy, optimization level, Clang),
 2. splits the program's LLVM module into one LLVM module per source module
    (its own bodies, copies of the private helpers and constants they use,
    generic instances as linkonce_odr copies, declarations for the rest),
@@ -51,7 +54,7 @@ import time
 
 # Bump when the split, linkage or key rules change: every cached object of
 # an older schema is then a miss (the schema is part of the build identity).
-SCHEMA = "freak-v4-incremental-3"
+SCHEMA = "freak-v4-incremental-4"
 MANIFEST_NAME = "hangar.toml"
 
 # Display length of a module key in the report (the full SHA-256 names the
@@ -59,6 +62,8 @@ MANIFEST_NAME = "hangar.toml"
 KEY_DISPLAY = 12
 
 UNIT_EDGE = re.compile(r"^v4-unit-edge (\d+) (\d+)\r?$", re.MULTILINE)
+# A name the compiler gave a module scope: another module declares it too.
+UNIT_SCOPE = re.compile(r"^v4-unit-scope (\d+) (.+?)\r?$", re.MULTILINE)
 UNIT_FACTS = re.compile(r"^v4-unit-facts ([a-z,]*)\r?$", re.MULTILINE)
 # The compiler's per-stage diagnostic counts for a build that succeeded.
 DIAGNOSTIC_COUNTS = re.compile(r"^v4-diagnostics (.*?)\r?$", re.MULTILINE)
@@ -92,6 +97,8 @@ class Module:
     text_hash: str = ""
     key: str = ""
     reach: set[int] = field(default_factory=set)
+    texts: list[list[str]] = field(default_factory=list)    # (path, text hash) of `reach`
+    scopes: list[str] = field(default_factory=list)         # its own and those of `reach`
 
 
 @dataclass
@@ -419,12 +426,14 @@ def file_hash(module: Module) -> str:
     return content_hash(module.path, data)
 
 
-def module_key(identity: dict[str, str], path: str, text: str, reaches: list[list[str]]) -> str:
-    record = {"schema": SCHEMA, "identity": identity, "path": path, "text": text, "reaches": sorted(reaches)}
+def module_key(identity: dict[str, str], path: str, text: str, reaches: list[list[str]], scopes: list[str]) -> str:
+    record = {"schema": SCHEMA, "identity": identity, "path": path, "text": text, "reaches": sorted(reaches),
+              "scopes": scopes}
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def assign_keys(modules: list[Module], edges: set[tuple[int, int]], identity: dict[str, str]) -> None:
+def assign_keys(modules: list[Module], edges: set[tuple[int, int]], scopes: list[tuple[int, str]],
+                identity: dict[str, str]) -> None:
     outgoing: dict[int, set[int]] = {module.index: set() for module in modules}
     for importer, target in edges:
         if importer in outgoing and target in outgoing:
@@ -447,8 +456,9 @@ def assign_keys(modules: list[Module], edges: set[tuple[int, int]], identity: di
             seen.add(target)
             pending.extend(outgoing[target])
         module.reach = seen
-        module.key = module_key(identity, str(module.path), module.text_hash,
-                                [[str(by_index[i].path), by_index[i].text_hash] for i in seen])
+        module.scopes = sorted(name for owner, name in scopes if owner in seen or owner == module.index)
+        module.texts = [[str(by_index[i].path), by_index[i].text_hash] for i in seen]
+        module.key = module_key(identity, str(module.path), module.text_hash, module.texts, module.scopes)
 
 
 def reason(module: Module, identity: dict[str, str], previous: dict) -> str:
@@ -463,7 +473,10 @@ def reason(module: Module, identity: dict[str, str], previous: dict) -> str:
     if old.get("text") != module.text_hash:
         return "text"
     if old.get("key") != module.key:
-        return "dependency"
+        # The same key but for the scoped names: only its symbols moved.
+        renamed = old.get("key") == module_key(identity, str(module.path), module.text_hash, module.texts,
+                                               old.get("scopes", []))
+        return "interface" if renamed else "dependency"
     return "unchanged"
 
 
@@ -536,7 +549,8 @@ def plan_reuse(cache: Path, output: Path, identity: dict[str, str]) -> Reuse:
         reaches = row.get("reaches", [])
         if any(other not in texts for other in reaches):
             continue
-        key = module_key(identity, path, texts[path], [[other, texts[other]] for other in reaches])
+        key = module_key(identity, path, texts[path], [[other, texts[other]] for other in reaches],
+                         row.get("scopes", []))
         if key == row.get("key") and (cache / f"{key}{OBJECT_SUFFIX}").is_file() and (cache / f"{key}.json").is_file():
             plan.keys[path] = key
     return plan
@@ -560,7 +574,8 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
         raise Fallback("the compiler reported no module units")
     started = time.perf_counter()
     require_unedited(modules, compiled_ns)
-    assign_keys(modules, edges, identity)
+    scopes = [(int(module), name) for module, name in UNIT_SCOPE.findall(compiler_output)]
+    assign_keys(modules, edges, scopes, identity)
     splitter = Splitter(module_text, bodies, modules[0].index)
     if set(reuse.keys) - {str(module.path) for module in modules}:
         raise Skipped("a module left the build")
@@ -655,6 +670,7 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
     paths = {module.index: str(module.path) for module in modules}
     record = {"identity": identity, "clean": clean, "tls": tls, "facts": facts.group(1) if facts else "",
               "modules": {str(module.path): {"text": module.text_hash, "key": module.key,
+                                             "scopes": module.scopes,
                                              "reaches": sorted(paths[i] for i in module.reach)}
                           for module in modules}}
     manifest_tmp = manifest_path.with_name(f"{manifest_path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
