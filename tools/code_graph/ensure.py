@@ -108,6 +108,8 @@ def antigravity(command):
 
 
 def register(client, command):
+    if client == "local":
+        return "Built without registering a client"
     if client == "antigravity":
         return antigravity(command)
     cli = shutil.which(client)
@@ -136,7 +138,8 @@ def register(client, command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("client", choices=("codex", "claude", "antigravity"))
+    parser.add_argument("client", choices=("codex", "claude", "antigravity", "local"),
+                        help="client to register with, or local to only build the graph")
     parser.add_argument("--query", type=json.loads, help="freak_graph arguments as a JSON object")
     args = parser.parse_args()
     if args.query is not None and not isinstance(args.query, dict):

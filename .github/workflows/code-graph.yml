@@ -34,6 +34,7 @@ jobs:
       - name: Test setup, cache validation and MCP queries
         run: |
           python -u tools/code_graph/test_ensure.py
+          python -u tools/code_graph/test_ask.py
           python -u tools/code_graph/test_baseline.py
           python -u tools/code_graph/test_graph.py
       - name: Build from source and verify the full graph and restore
