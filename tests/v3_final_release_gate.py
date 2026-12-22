@@ -251,6 +251,20 @@ def compile_windows_runtime_objects(repo: Path, destination: Path, env: dict[str
         require_ok(run(command, repo, env), f"compile {output.name}")
 
 
+def prebuilt_runtime_files() -> list[str]:
+    """Names every packaged runtime object of this host's release archive."""
+    units = ["llvm", "common", "tls", "tls_core", "tls_extra"]
+    machine = "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+    if sys.platform == "win32":
+        units += ["llvm_ui", "ui"]
+        targets = [f"{machine}-w64-windows-gnu", f"{machine}-pc-windows-msvc"]
+    elif sys.platform == "darwin":
+        targets = [f"{machine}-apple-darwin"]
+    else:
+        targets = [f"{machine}-unknown-linux-gnu"]
+    return ["prebuilt.manifest", *(f"{target}/{unit}.o" for target in targets for unit in units)]
+
+
 def create_release_archive(
     *,
     repo: Path,
@@ -527,6 +541,10 @@ def assert_archive_contract(
     if expect_v4:
         expected.update(f"freak/{name}" for name in v4_bundle_files(repo))
     files, directories = archive_files(archive)
+    # 0.16.2: release archives carry the C runtime compiled ahead of time
+    # (tools/prebuilt_runtime.py). A PR-built, unstamped CLI has no use for it.
+    if release or "freak/runtime/prebuilt/prebuilt.manifest" in files:
+        expected.update(f"freak/runtime/prebuilt/{name}" for name in prebuilt_runtime_files())
     if sys.platform.startswith("linux") and archive.suffix == ".gz":
         with tarfile.open(archive, "r:gz") as source:
             hangar = source.getmember("freak/bin/hangar")
