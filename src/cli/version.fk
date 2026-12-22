@@ -237,6 +237,68 @@ task cli_show_version() -> void {
     say ver
 }
 
+-- An opt-in version report must not render control characters from a
+-- mutable installation marker or invent a version for a missing payload.
+pilot CLI_VERSION_MARKER_DISPLAY_LIMIT = 128
+
+task cli_version_marker_text(value: word) -> word {
+    if value == "" { give back "empty-marker" }
+    -- All supported compatibility identifiers and std versions are short
+    -- ASCII tokens. Bound display work even for malformed local contents.
+    if value.length() > CLI_VERSION_MARKER_DISPLAY_LIMIT { give back "invalid-marker" }
+    pilot i = 0
+    repeat until i >= value.length() {
+        if not "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.+".contains(value.char_at(i)) { give back "invalid-marker" }
+        i += 1
+    }
+    give back value
+}
+
+task cli_version_contract(label: word, expected: word, actual: word) -> void {
+    pilot status = "mismatch"
+    if actual == expected { status = "match" }
+    say "  " + label + ": expected=" + expected + " installed=" + cli_version_marker_text(actual) + " (" + status + ")"
+}
+
+task cli_show_version_verbose() -> void {
+    cli_show_version()
+    say "  Compiler generation: V3.5"
+    say "  Build identity: " + cli_version_marker_text(FREAK_V35_BUILD_ID)
+    pilot runtime_dir = cli_find_runtime_dir()
+    pilot std_dir = cli_find_std_dir()
+    say "  Compatibility markers (selected distribution):"
+    cli_version_contract("Runtime ABI", FREAK_V3_ABI, cli_payload_abi_value(runtime_dir))
+    cli_version_contract("Runtime API", FREAK_V3_RUNTIME_API, cli_payload_runtime_api_value(runtime_dir))
+    cli_version_contract("Bundled std ABI", FREAK_V3_ABI, cli_payload_abi_value(std_dir))
+    cli_version_contract("Bundled std API", FREAK_V3_STD_API, cli_payload_std_api_value(std_dir))
+
+    -- Use the same read-only resolver as Doctor. Report the active bundle
+    -- separately from the bundled markers, including project pins/fallbacks.
+    cli_std_search_cwd = true
+    if cli_std_resolve() and cli_std_active_dir != "" and not cli_payload_is_resolution_error(cli_std_active_dir) {
+        if fs::exists(cli_host_path_join(cli_std_active_dir, "std.toml")) {
+            say "  Resolved stdlib bundle: " + cli_version_marker_text(cli_std_active_version) + " (" + cli_std_active_source + ")"
+        } else {
+            say "  Resolved stdlib bundle: manifest unavailable (" + cli_std_active_source + ")"
+        }
+        if cli_std_notice != "" { say "  Stdlib selection: fallback; see freak doctor --json" }
+    } else {
+        say "  Resolved stdlib bundle: unavailable; see freak doctor --json"
+    }
+
+    say "  V3.5 internal formats:"
+    say "    Run cache: " + CLI_RUN_CACHE_SCHEMA
+    say "    Run tool fingerprint: " + CLI_RUN_TOOLS_SCHEMA
+    say "    Runtime object cache: " + CLI_RUNTIME_CACHE_SCHEMA
+    say "    Hangar lock schema: " + word_from_int(package_lock_schema)
+    say "    Hangar lock profile: " + package_lock_profile
+    say "    Hangar compiler capability: " + package_lock_compiler_capability
+    say "    Hangar runtime capabilities: " + package_lock_runtime_capability
+    say "    Hangar library capability: " + package_lock_library_capability
+    say "  This is version metadata, not a toolchain or integrity qualification; use freak doctor for diagnostics."
+    say "  V4 preview identity: freak v4 --version (separate engine)."
+}
+
 -- ── Gradient Banner ──────────────────────────────────
 task cli_show_banner() -> void {
     if CLI_ASCII_ART {
@@ -283,7 +345,7 @@ task cli_show_help() -> void {
     say cli_box_mid("  " + C_G1 + "test" + C_RESET + "                          " + C_DIM + "Run regression suite" + C_RESET, 45)
     say cli_box_mid("  " + C_G2 + "audit-*" + C_RESET + "                       " + C_DIM + "audit-conformance/science/trust/miracles" + C_RESET, 45)
     say cli_box_mid("  " + C_G1 + "upgrade" + C_RESET + "                      " + C_DIM + "Download latest FREAK" + C_RESET, 45)
-    say cli_box_mid("  " + C_BCYAN + "version" + C_RESET + "                      " + C_DIM + "Show version" + C_RESET, 45)
+    say cli_box_mid("  " + C_BCYAN + "version" + C_RESET + "                      " + C_DIM + "Show version; --verbose" + C_RESET, 45)
     say cli_box_mid("  " + C_BCYAN + "about" + C_RESET + " [--pioneers]             " + C_DIM + "About + history" + C_RESET, 45)
     say cli_box_mid("  " + C_BCYAN + "help" + C_RESET + "                         " + C_DIM + "This screen" + C_RESET, 45)
     say cli_box_bot(45)

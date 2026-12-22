@@ -104,6 +104,11 @@ not forbidden. Unexplained hardcoding is.
    invariant, find every dependent consumer, mirror, document, and CI check
    (`git grep` the value and its name), and update them in the same change or
    say in the PR why one is left.
+7. **Record compatibility revisions.** Every new or changed named API, ABI,
+   cache, snapshot, lockfile, or inter-component protocol version requires a
+   [changelog fragment](changelog.d/README.md#compatibility-markers-and-protocol-versions)
+   specifying the previous/new identity, reason, and compatibility impact.
+   Internal-only changes do not exempt a contract revision.
 
 Scope: apply these rules to new and changed code. Do not start a
 repository-wide hardcoding refactor. Fix an existing violation when you touch
