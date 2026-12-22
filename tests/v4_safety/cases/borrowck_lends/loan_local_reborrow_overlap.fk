@@ -1,0 +1,22 @@
+-- Two exclusive reborrows of one loan local overlap.
+-- bible: 4.2
+-- expect: reject borrowck
+-- error: Meiya refuses overlapping mutable lends
+
+shape Ship { hp: int, name: word }
+impl Ship {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+task ship(hp: int) -> Ship { give back Ship { hp: hp, name: "s" + word_from_int(hp) } }
+task power_of(lend s: Ship) -> int { give back s.hp }
+
+task main() -> int {
+    pilot mut t = ship(4)
+    pilot m = lend mut t
+    pilot a = lend mut m
+    pilot b = lend mut m
+    a.hit(1)
+    b.hit(1)
+    give back 0
+}

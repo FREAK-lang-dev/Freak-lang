@@ -1,0 +1,97 @@
+-- List<dyn D> beyond pushes and loans (bible 1.6): an erased value has no
+-- clone, so a for-each item is a loan of its element, and reading an
+-- element by value moves it out until a new one is stored.
+doctrine Unit {
+    task power(lend self) -> int
+    task label(lend self) -> word
+    task train(lend mut self, by: int) -> void
+    task retire(self) -> int
+}
+
+shape Pilot { name: word, hp: int }
+shape Drone { id: int }
+shape Squad { name: word, units: List<dyn Unit> }
+
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+    task label(lend self) -> word { give back "pilot " + self.name.clone() }
+    task train(lend mut self, by: int) -> void { self.hp += by }
+    task retire(self) -> int { give back self.name.length() }
+}
+
+impl Unit for Drone {
+    task power(lend self) -> int { give back self.id }
+    task label(lend self) -> word { give back "drone {self.id}" }
+    task train(lend mut self, by: int) -> void { self.id += 10 * by }
+    task retire(self) -> int { give back 0 - self.id }
+}
+
+impl Squad {
+    task total(lend self) -> int {
+        pilot mut sum = 0
+        for each u in self.units { sum += u.power() }
+        give back sum
+    }
+}
+
+task recruit(hp: int) -> dyn Unit { give back Pilot { name: "P" + word_from_int(hp), hp: hp } }
+task drone(id: int) -> dyn Unit { give back Drone { id: id } }
+task show(lend u: dyn Unit) -> word { give back u.label() }
+
+-- The strongest unit so far is a loan of an element.
+task strongest(lend units: List<dyn Unit>) -> word {
+    pilot mut best = 0
+    pilot mut name = "nobody"
+    for each u in units {
+        if u.power() <= best { continue }
+        best = u.power()
+        name = u.label()
+    }
+    give back name
+}
+
+-- Every element moves from one list to another.
+task transfer(from_units: List<dyn Unit>, lend mut to: List<dyn Unit>) -> void {
+    pilot count = from_units.length()
+    pilot mut i = 0
+    repeat until i >= count {
+        to.push(from_units[i])
+        i += 1
+    }
+}
+
+task main() -> int {
+    pilot mut units: List<dyn Unit> = [recruit(3), drone(7), recruit(5)]
+    for each u in units { say show(lend u) }
+    say strongest(lend units)
+
+    -- Move one out, use it, and put a new one in its place.
+    pilot mut first = units[0]
+    first.train(20)
+    say first.power()
+    units[0] = drone(1)
+    say units[1].retire()
+    units[1] = first
+    say strongest(lend units)
+
+    -- Lists of dyn-holding values lend their items the same way.
+    pilot mut reserve: List<dyn Unit> = [drone(2)]
+    transfer(units, lend mut reserve)
+    say reserve.length()
+    pilot squads = [Squad { name: "alpha", units: reserve }, Squad { name: "bravo", units: [recruit(9)] }]
+    for each s in squads {
+        say "{s.name} {s.total()}"
+        for each u in s.units {
+            if u.power() > 9 { break }
+            say u.label()
+        }
+    }
+    pilot rows: List<List<dyn Unit>> = [[recruit(1)], [], [drone(2), drone(3)]]
+    for each row in rows { say row.length() }
+    pilot wing: [dyn Unit; 2] = [recruit(4), drone(6)]
+    for each u in wing { say u.power() }
+
+    -- A temporary list lives as long as its loop.
+    for each u in [recruit(8), drone(8)] { say u.label() }
+    give back 0
+}

@@ -103,6 +103,7 @@ pilot v4_codegen_llvm_holds_dyn_leaf = "dyn"
 pilot v4_codegen_llvm_holds_shared_leaf = "shared"
 pilot v4_codegen_llvm_dyn_release_used: bool = false
 pilot v4_codegen_llvm_dyn_word_drop_used: bool = false
+pilot v4_codegen_llvm_dyn_present_used: bool = false
 -- The target triple while the C surface walker re-runs for a 32-bit target
 -- (v4_codegen_llvm_pointer_sized_target_error); "" otherwise.
 pilot v4_codegen_llvm_ptrsize_fence_triple = ""
@@ -9582,6 +9583,7 @@ task v4_codegen_llvm_dyn_memo_reset() -> void {
     v4_codegen_llvm_dyn_alloc_used = false
     v4_codegen_llvm_dyn_release_used = false
     v4_codegen_llvm_dyn_word_drop_used = false
+    v4_codegen_llvm_dyn_present_used = false
 }
 
 -- Breadth first, so each type is expanded once and at its smallest depth:
@@ -9751,6 +9753,8 @@ task v4_codegen_llvm_mir_uses_owned_dyn_scan(mir_id: int) -> bool {
                 pilot read_local = v4_mir_rvalue_local_id(mir_id, body, value)
                 lent_read = read_local >= 0 and read_local < v4_mir_body_local_count(mir_id, body) and v4_mir_local_mode(mir_id, body, read_local) != v4_ty_param_mode_value
             }
+            -- So is the payload a loan local reborrows; Meiya never moves it.
+            if v4_mir_rvalue_kind(mir_id, body, value) == v4_mir_rvalue_use_place { lent_read = v4_mir_place_is_payload(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value)) }
             if not lent_read and v4_codegen_llvm_type_holds_dyn(mir_id, v4_mir_rvalue_ty(mir_id, body, value), 0) { give back true }
             value += 1
         }
@@ -9931,7 +9935,12 @@ task v4_codegen_llvm_dyn_call_prelude(mir_id: int, body_id: int, rvalue_id: int)
 task v4_codegen_llvm_dyn_lend_value_lines(mir_id: int, body_id: int, rvalue_id: int, target: word, address: word) -> word {
     pilot pair = v4_codegen_llvm_dyn_ref_type()
     pilot vtable = v4_mir_dyn_erase_vtable(mir_id, body_id, rvalue_id)
-    if vtable < 0 { give back "  " + target + " = load " + pair + ", ptr " + address + "\n" }
+    if vtable < 0 {
+        pilot child = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
+        pilot present = ""
+        if v4_mir_rvalue_kind(mir_id, body_id, child) == v4_mir_rvalue_use_place { present = v4_codegen_llvm_dyn_present_lines(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, child), address, target + ".held") }
+        give back present + "  " + target + " = load " + pair + ", ptr " + address + "\n"
+    }
     pilot out = "  " + target + ".data = insertvalue " + pair + " undef, ptr " + address + ", 0\n"
     give back out + "  " + target + " = insertvalue " + pair + " " + target + ".data, ptr " + v4_codegen_llvm_dyn_vtable_symbol(mir_id, vtable) + ", 1\n"
 }
@@ -10164,6 +10173,30 @@ task v4_codegen_llvm_dyn_local_error(mir_id: int, body_id: int, local_id: int) -
     give back v4_codegen_llvm_dyn_surface_error(mir_id, local_ty)
 }
 
+-- Whether a place is itself one element of a list (`xs[i]`).
+task v4_codegen_llvm_place_is_list_element(mir_id: int, body_id: int, place: int) -> bool {
+    if place < 0 or v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_index { give back false }
+    pilot base = v4_mir_place_base(mir_id, body_id, place)
+    give back base >= 0 and v4_codegen_llvm_is_list(mir_id, v4_codegen_llvm_place_referent_ty(mir_id, body_id, base))
+}
+
+-- Meiya tracks a moved element by its index text, so xs[i] may read the
+-- slot xs[j] was moved out of. A dyn call through that null pair would load
+-- a null vtable: a read or loan of a dyn list element panics by name first.
+task v4_codegen_llvm_dyn_present_lines(mir_id: int, body_id: int, place: int, address: word, temp: word) -> word {
+    if not v4_ty_is_dyn_type(v4_mir_place_ty(mir_id, body_id, place)) or not v4_codegen_llvm_place_through_list(mir_id, body_id, place) { give back "" }
+    v4_codegen_llvm_dyn_present_used = true
+    give back "  " + temp + " = load ptr, ptr " + address + "\n  call void @freak.dyn.present(ptr " + temp + ")\n"
+}
+
+task v4_codegen_llvm_dyn_present_helper_lines() -> word {
+    pilot out = "@freak.dyn.hole = private unnamed_addr constant [44 x i8] c\"list element was moved out; store a new one\\00\", align 1\n"
+    out = out + "define internal void @freak.dyn.present(ptr %data) " + "{" + "\nentry:\n"
+    out = out + "  %none = icmp eq ptr %data, null\n  br i1 %none, label %fail, label %ok\nok:\n  ret void\n"
+    out = out + "fail:\n  %msg = call i64 @freak_v4_word_from_bytes(i64 ptrtoint (ptr @freak.dyn.hole to i64), i64 43)\n"
+    give back out + "  call void " + v4_codegen_llvm_panic_symbol() + "(i64 %msg) noreturn\n  unreachable\n" + "}" + "\n"
+}
+
 -- Whether a place chain reads through a list element (a by-value read of
 -- one would copy the element; lists hand out loans of dyn elements).
 task v4_codegen_llvm_place_through_list(mir_id: int, body_id: int, place_id: int) -> bool {
@@ -10241,7 +10274,11 @@ task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
                 if (owner_kind == v4_mir_rvalue_lend or owner_kind == v4_mir_rvalue_lend_mut) and v4_mir_rvalue_lhs(mir_id, body_id, owner) == value { lent = true }
                 owner += 1
             }
-            if not lent { give back "native reads of dyn values out of list elements are not yet supported; lend the element: " + v4_mir_rvalue_text(mir_id, body_id, value) }
+            -- A whole dyn element moves out and leaves a null pair, which
+            -- every later read of the slot checks (dyn_present_lines). An
+            -- element that only holds one has no such check: a callee that
+            -- borrows it could call through the hole.
+            if not lent and not (v4_codegen_llvm_is_owned_dyn(mir_id, value_ty) and v4_codegen_llvm_place_is_list_element(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value))) { give back "native reads of dyn values out of list elements are not yet supported; lend the element: " + v4_mir_rvalue_text(mir_id, body_id, value) }
         } else if v4_codegen_llvm_is_dyn_ref(value_ty) and v4_ty_is_lend_type(value_ty) and kind != v4_mir_rvalue_use_local and v4_mir_shared_intrinsic_kind(mir_id, body_id, value) != "borrow" and kind != v4_mir_rvalue_sum_take {
             give back "native dyn loans are passed as parameters or held in lend dyn D locals; other dyn loans are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, value)
         } else {
@@ -10374,6 +10411,7 @@ task v4_codegen_llvm_dyn_runtime_lines(runtime: word) -> word {
     if v4_codegen_llvm_dyn_word_drop_used and not runtime.contains("@freak_v4_word_drop(") { out = "declare void @freak_v4_word_drop(i64)\n" }
     if v4_codegen_llvm_dyn_alloc_used { out = out + v4_codegen_llvm_dyn_alloc_lines() }
     if v4_codegen_llvm_dyn_release_used { out = out + v4_codegen_llvm_dyn_release_lines() }
+    if v4_codegen_llvm_dyn_present_used { out = out + v4_codegen_llvm_dyn_present_helper_lines() }
     if v4_codegen_llvm_shared_dyn_used { out = out + v4_codegen_llvm_shared_dyn_helper_lines() }
     give back out
 }
@@ -10645,7 +10683,8 @@ task v4_codegen_llvm_rvalue_is_read_operand(mir_id: int, body_id: int, rvalue_id
 task v4_codegen_llvm_place_move_lines(mir_id: int, body_id: int, rvalue_id: int, address: word) -> word {
     if v4_codegen_llvm_active_owned_mir != mir_id { give back "" }
     if not v4_mir_runtime_rvalue_moves_part(mir_id, body_id, rvalue_id) { give back v4_codegen_llvm_move_clear_line(mir_id, body_id, rvalue_id) }
-    give back v4_codegen_llvm_null_words_at(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id), address, address + ".moved", 0)
+    pilot present = v4_codegen_llvm_dyn_present_lines(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), address, "%dyn.held." + word_from_int(body_id) + "." + word_from_int(rvalue_id))
+    give back present + v4_codegen_llvm_null_words_at(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id), address, address + ".moved", 0)
 }
 
 -- A DropSlot row at a store: release the target's old value in place. A
