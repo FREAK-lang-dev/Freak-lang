@@ -48,8 +48,8 @@ class ProgramFixture(unittest.TestCase):
         self.lib.write_text("task one", encoding="utf-8")
         texts = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in (self.user, self.lib)}
         lib, user = str(self.lib), str(self.user)
-        self.keys = {lib: units.module_key(IDENTITY, lib, texts[lib], []),
-                     user: units.module_key(IDENTITY, user, texts[user], [[lib, texts[lib]]])}
+        self.keys = {lib: units.module_key(IDENTITY, lib, texts[lib], [], []),
+                     user: units.module_key(IDENTITY, user, texts[user], [[lib, texts[lib]]], [])}
         self.record = {"identity": IDENTITY, "clean": True, "facts": "words", "tls": True, "modules": {
             lib: {"text": texts[lib], "key": self.keys[lib], "reaches": []},
             user: {"text": texts[user], "key": self.keys[user], "reaches": [lib]}}}
@@ -110,11 +110,11 @@ class ReusePlanTests(ProgramFixture):
 class BuildObjectsTests(ProgramFixture):
     """build_objects over the program of BODIES, its compiles stubbed."""
 
-    def build(self, reuse=None, compiled_ns=None) -> units.Result:
+    def build(self, reuse=None, compiled_ns=None, scopes=()) -> units.Result:
         spans = [f"v4-module id={index} origin=project start=0 end={path.stat().st_size} path={path}"
                  for index, path in enumerate((self.user, self.lib))]
         bodies = [f"v4-unit-body module={module} kind={kind} symbol={name}" for name, (module, kind) in BODIES.items()]
-        report = "\n".join([*spans, "v4-unit-edge 0 1", *bodies, "v4-unit-facts words",
+        report = "\n".join([*spans, "v4-unit-edge 0 1", *(f"v4-unit-scope {row}" for row in scopes), *bodies, "v4-unit-facts words",
                             "v4-diagnostics lex=0 codegen=0"]) + "\n"
 
         def run(command, label):
@@ -157,6 +157,20 @@ class BuildObjectsTests(ProgramFixture):
         (self.cache / f"{plan.keys[str(self.lib)]}{units.OBJECT_SUFFIX}").unlink()
         with self.assertRaisesRegex(units.Skipped, "lib.fk left the cache"):
             self.build(plan)
+
+
+    def test_name_scoped_by_another_module_recompiles_its_users(self) -> None:
+        # The symbols may still fit: the entry's own global can take the plain
+        # name that lib's object reads. The entry reaches lib, so it is the
+        # first module named.
+        self.build()
+        with self.assertRaisesRegex(units.Skipped, "user.fk changed"):
+            self.build(self.plan(), scopes=["1 lib__limit"])
+        result = self.build(scopes=["1 lib__limit"])
+        self.assertEqual(result.compiled, 2)
+        self.assertIn("reason=interface", result.lines[1])
+        # The next plan holds again, scoped name included.
+        self.assertEqual(self.build(self.plan(), scopes=["1 lib__limit"]).reused, 2)
 
 
 class SkippedInterfaceTests(unittest.TestCase):
