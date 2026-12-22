@@ -1,0 +1,17 @@
+-- A field moved in a loop is gone on the next pass too.
+-- expect: reject borrowck
+-- error: Meiya refuses a move that a loop repeats
+-- error: f.label is moved at statement
+
+
+shape Crate { label: word, n: int }
+task eat(w: word) -> int { give back w.length() }
+task main() -> int {
+    pilot f = Crate { label: "a" + "b", n: 2 }
+    pilot mut i = 0
+    repeat until i == 2 {
+        say eat(f.label)
+        i += 1
+    }
+    give back 0
+}

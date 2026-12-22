@@ -1,0 +1,139 @@
+-- Shared handles inside other types: shape fields, tuple and array slots,
+-- route payloads, list elements, generic instances and recursive nodes, and
+-- `Shared::new(v)` with its type argument inferred (bible 4.4).
+use std::mem::{Shared, Weak}
+
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, crew: List<Shared<Ship>>, size: int }
+shape Node { name: word, up: List<Weak<Node>>, kids: List<Shared<Node>> }
+shape Box<T> { item: T }
+route Slot {
+    empty
+    held { s: Shared<Ship> }
+}
+
+task ship(hp: int, name: word) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: name + "-" + word_from_int(hp) }) }
+
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+
+task name_of(lend s: Shared<Ship>) -> word {
+    pilot v = s.borrow()
+    give back v.name.clone()
+}
+
+impl Fleet {
+    task total(lend self) -> int {
+        pilot mut sum = hp_of(lend self.flag)
+        for each s in self.crew { sum += hp_of(lend s) }
+        give back sum
+    }
+
+    task swap(lend mut self, s: Shared<Ship>) -> void { self.flag = s }
+
+    task flagship(self) -> Shared<Ship> { give back self.flag }
+}
+
+task hit(lend s: Shared<Ship>, damage: int) -> void {
+    check result s.borrow_mut() {
+        ok(g) -> g.hp = g.hp - damage
+        err(e) -> say "busy"
+    }
+}
+
+-- A handle field moves out and its slot is filled again.
+task rotate(f: Fleet) -> Fleet {
+    pilot mut out = f
+    pilot old = out.flag
+    out.flag = ship(1, "new")
+    out.crew.push(old)
+    give back out
+}
+
+task fields() -> void {
+    pilot lead = ship(40, "lead")
+    pilot mut fleet = Fleet { flag: lead.clone(), crew: [ship(10, "a"), lead.clone()], size: 2 }
+    say fleet.total()
+    -- Three handles, one ship: the write is seen through each.
+    hit(lend fleet.flag, 5)
+    say hp_of(lend lead)
+    say fleet.total()
+    fleet = rotate(fleet)
+    say fleet.crew.length()
+    say name_of(lend fleet.flag) + " " + name_of(lend fleet.crew[2])
+    fleet.swap(ship(7, "swap"))
+    pilot flag = fleet.flagship()
+    say name_of(lend flag)
+}
+
+task slots() -> void {
+    pilot (left, count) = (ship(2, "left"), 3)
+    say hp_of(lend left) + count
+    pilot mut row = [ship(4, "row"), ship(5, "row"), ship(6, "row")]
+    row[1] = left.clone()
+    say hp_of(lend row[1])
+    pilot pair: [Shared<Ship>; 2] = [ship(8, "arr"), left]
+    say name_of(lend pair[1])
+    pilot cells = [Slot::held { s: ship(9, "slot") }, Slot::empty]
+    for each slot in cells {
+        when slot {
+            Slot::held { s } -> say name_of(lend s)
+            Slot::empty -> say "empty"
+        }
+    }
+    -- Discarded aggregates release their handles too.
+    (ship(1, "gone"), 2)
+    [ship(1, "gone"), ship(2, "gone")]
+}
+
+-- Kids are shared, the way back up is weak, so the tree frees itself.
+task tree() -> void {
+    pilot root = Shared::new(Node { name: "root", up: [], kids: [] })
+    for each i in 0..2 {
+        pilot kid = Shared::new(Node { name: "kid" + word_from_int(i), up: [root.downgrade()], kids: [] })
+        check result root.borrow_mut() {
+            ok(g) -> g.kids.push(kid)
+            err(e) -> say "busy"
+        }
+    }
+    pilot top = root.borrow()
+    for each kid in top.kids {
+        pilot k = kid.borrow()
+        check k.up[0].upgrade() {
+            got parent -> {
+                pilot p = parent.borrow()
+                say "{k.name} under {p.name}"
+            }
+            nobody -> say "orphan"
+        }
+    }
+}
+
+task keep<T>(item: T) -> Box<T> { give back Box { item: item } }
+
+task wrap<T>(item: T) -> Shared<T> { give back Shared::new(item) }
+
+task inferred() -> void {
+    pilot n = Shared::new(41)
+    pilot wide: Shared<num> = Shared::new(2)
+    pilot list = Shared::new([1, 2, 3])
+    pilot box = keep(ship(12, "box"))
+    say hp_of(lend box.item)
+    pilot shared_box = Shared::new(keep(ship(13, "deep")))
+    pilot v = shared_box.borrow()
+    say name_of(lend v.item)
+    -- A second handle of each box keeps it; both drop here.
+    pilot more = (n.clone(), wide.clone(), list.clone())
+    pilot w = wrap(Ship { hp: 14, name: "wrap" + "ped" })
+    say name_of(lend w)
+}
+
+task main() -> int {
+    fields()
+    slots()
+    tree()
+    inferred()
+    give back 0
+}

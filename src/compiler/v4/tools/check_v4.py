@@ -18790,25 +18790,29 @@ NATIVE_MAPS_REJECTED = (
 # a clone of it. tests/v4_owned_word_codegen.py pins the same output.
 NATIVE_SHARED_EXPECTED = ("Takemikazuchi\n3\ntrue\nfalse\ntrue\nTakemikazuchi\n108\ntrue\nShiranui\n108\n108\nfalse\n216\n"
                           "Shiranui\n108\nfalse\nGekishin\n9\nfalse\n4\nfalse\n1\nShiranui\n108\nShiranui\n108\n7\nKasumi\n5\nShiranui\n108\n")
+# Handles inside shapes, slots, routes, lists, recursive nodes and generic
+# instances: examples/shared_fields_native.fk, exit 0.
+NATIVE_SHARED_FIELDS_EXPECTED = ("90\n35\n80\n3\nnew-1 lead-40\nswap-7\n5\n2\nleft-2\nslot-9\nempty\n"
+                                 "kid0 under root\nkid1 under root\n12\ndeep-13\nwrapped\n")
 NATIVE_SHARED_PANIC = "Shared value is already mutably borrowed"
 NATIVE_SHARED_RUNTIME = ("alloc", "retain", "release", "downgrade", "release_weak", "upgrade", "unique",
                          "begin_read", "end_read", "begin_write", "end_write")
 # Rejected Shared programs: (stem, source, named reason).
 NATIVE_SHARED_REJECTED = (
-    # Later rows: handles stored in other types, nested and sum payloads,
-    # generic instances.
-    ("tier3_shared_shape_field", "use std::mem::{Shared, Weak}\nshape P { x: int }\nshape Bag { item: Shared<P> }\n"
-     "task main() -> int {\n    pilot b = Bag { item: Shared<P>::new(P { x: 1 }) }\n    give back 0\n}\n",
-     "native Shared handles inside other types are not yet supported: Shared<P>"),
-    ("tier3_shared_list_elements", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot xs: List<Shared<P>> = [Shared<P>::new(P { x: 1 })]\n    give back 0\n}\n",
-     "native Shared handles inside other types are not yet supported: Shared<P>"),
-    ("tier3_shared_nested", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared<Shared<P>>::new(Shared<P>::new(P { x: 1 }))\n    give back 0\n}\n",
-     "native Shared payloads of Shared handles are not yet supported: Shared<Shared<P>>"),
+    # Handles live in every other type; a guard never does, and maps and task
+    # values do not hold handles yet.
+    ("tier3_shared_guard_shape_field", "use std::mem::{Shared, SharedMut}\nshape P { x: int }\nshape Hold { g: SharedMut<P> }\n"
+     "task f(lend s: Shared<P>) -> int {\n    check result s.borrow_mut() {\n        ok(g) -> {\n            pilot h = Hold { g: g }\n            give back h.g.x\n        }\n"
+     "        err(e) -> give back 1\n    }\n    give back 2\n}\ntask main() -> int {\n    pilot s = Shared::new(P { x: 1 })\n    give back f(lend s)\n}\n",
+     "native SharedMut guards inside other types are not supported: SharedMut<P>"),
+    ("tier3_shared_map_values", "use std::mem::Shared\nshape P { x: int }\ntask main() -> int {\n    pilot mut m: Map<word, Shared<P>> = {}\n    m[\"a\"] = Shared::new(P { x: 1 })\n    give back 0\n}\n",
+     "native map values that hold Shared handles are not yet supported: Map<word,Shared<P>>"),
+    ("tier3_shared_infer_void", "use std::mem::Shared\ntask quiet() -> void { say 1 }\ntask main() -> int {\n    pilot s = Shared::new(quiet())\n    give back 0\n}\n",
+     "Shared::new cannot infer its type"),
+    ("tier3_shared_new_mismatch", "use std::mem::Shared\ntask main() -> int {\n    pilot s: Shared<int> = Shared::new(\"four\")\n    give back 0\n}\n",
+     "Shared<int>::new argument 1 wants int, but word arrived"),
     ("tier3_shared_maybe_payload", "use std::mem::{Shared, Weak}\ntask main() -> int {\n    pilot a = Shared<maybe<int>>::new(some(1))\n    give back 0\n}\n",
      "scalar sum calls require a resolved ordinary static task"),
-    ("tier3_shared_generic_instance", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask hold<T>(v: T) -> int {\n    pilot a = Shared<T>::new(v)\n    give back 0\n}\n"
-     "task main() -> int { give back hold(P { x: 1 }) }\n",
-     "native Shared values inside generic instances are not yet supported: hold<P>"),
     # A view is a payload loan read through its fields; a guard is never lent.
     ("tier3_shared_view_whole_read", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask peek(lend p: P) -> int { give back p.x }\n"
      "task look(lend s: Shared<P>) -> int {\n    pilot v = s.borrow()\n    give back peek(v)\n}\n"
@@ -19198,11 +19202,6 @@ NATIVE_GENERICS_REJECTED = (
      "impl Holder<'a> {\n    task get(lend self) -> int { give back self.n }\n}\n"
      "task main() -> int {\n    pilot h = Holder<'static> { n: 5 }\n    give back h.get()\n}\n",
      "native shapes and routes with lifetime parameters are not yet supported: Holder<'static>::get"),
-    # A Shared handle as an instance argument is a handle inside another
-    # type, which the Shared row refuses by name.
-    ("tier3_generic_shared_carrier", "shape Box<T> { value: T }\n"
-     "task main() -> int {\n    pilot b: Box<Shared<int>> = Box { value: Shared<int>::new(4) }\n    give back 0\n}\n",
-     "native Shared handles inside other types are not yet supported: Shared<int>"),
 )
 
 
@@ -19778,6 +19777,7 @@ def check_v4_native_shapes() -> None:
         ("maps", "maps_native.fk", NATIVE_MAPS_EXPECTED),
         ("maps_control", "maps_control_native.fk", NATIVE_MAPS_CONTROL_EXPECTED),
         ("shared", "shared_native.fk", NATIVE_SHARED_EXPECTED),
+        ("shared_fields", "shared_fields_native.fk", NATIVE_SHARED_FIELDS_EXPECTED),
         ("generics", "generics_native.fk", NATIVE_GENERICS_EXPECTED),
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),
