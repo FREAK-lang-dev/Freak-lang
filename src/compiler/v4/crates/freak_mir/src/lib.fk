@@ -136,6 +136,9 @@ pilot v4_mir_bin_shr = "Shr"
 pilot v4_mir_place_local = "Local"
 pilot v4_mir_place_field = "Field"
 pilot v4_mir_place_index = "Index"
+-- The field name of a payload place: the whole T that a borrow view or a
+-- SharedMut<T> guard local stands for. No authored field can spell it.
+pilot v4_mir_payload_field = "*"
 pilot v4_mir_place_deref = "Deref"
 -- A bootstrap-mode root `pilot` global: text is its name, no base or index.
 pilot v4_mir_place_global = "Global"
@@ -6279,6 +6282,16 @@ task v4_mir_local_is_shared_view(mir: int, body: int, local: int) -> bool {
         stmt += 1
     }
     give back defs == 1 and view
+}
+
+-- A Field place naming the whole payload behind a loan or guard local.
+task v4_mir_place_is_payload(mir: int, body: int, place: int) -> bool {
+    if place < 0 or place >= v4_mir_body_place_count(mir, body) or v4_mir_place_kind(mir, body, place) != v4_mir_place_field { give back false }
+    if v4_mir_place_field(mir, body, place) != v4_mir_payload_field { give back false }
+    pilot base = v4_mir_place_base(mir, body, place)
+    if base < 0 or base >= place or v4_mir_place_kind(mir, body, base) != v4_mir_place_local { give back false }
+    pilot base_ty = v4_mir_place_ty(mir, body, base)
+    give back v4_ty_is_lend_type(base_ty) or v4_mir_nominal_builtin_shared_base(mir, base_ty) == "SharedMut"
 }
 
 -- A native list loop item: LoopItem over a list loan (lhs) and an int index
