@@ -2695,8 +2695,8 @@ def audit_conformance(paths: List[Path]) -> int:
             repo / "tools" / "release_version.py",
             (
                 "FREAK_VERSION",
-                "CLI_VERSION = FREAK_VERSION",
-                "FREAKC_VERSION = FREAK_VERSION",
+                "CLI_VERSION = FREAK_BUILD_VERSION",
+                "FREAKC_VERSION = FREAK_BUILD_VERSION",
                 "Git tag",
                 "WinGet",
                 'ROOT / "CLAUDE.md"',
