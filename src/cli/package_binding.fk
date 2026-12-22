@@ -26,6 +26,7 @@ pilot pb_decl_stmts = 0
 pilot pb_fixed_units = 0
 pilot pb_fixed_names = 0
 pilot pb_locals = 0
+pilot pb_local_callable = 0
 pilot pb_local_count = 0
 pilot pb_entry_unit = 0 - 1
 pilot pb_scan_end = 0
@@ -74,13 +75,13 @@ task cli_project_binding_release() -> void {
         array_release(pb_import_files) array_release(pb_import_lines) array_release(pb_import_cols)
         array_release(pb_decl_units) array_release(pb_decl_names) array_release(pb_decl_kinds)
         array_release(pb_decl_generated) array_release(pb_decl_stmts)
-        array_release(pb_fixed_units) array_release(pb_fixed_names) array_release(pb_locals)
+        array_release(pb_fixed_units) array_release(pb_fixed_names) array_release(pb_locals) array_release(pb_local_callable)
         array_release(pb_surface_keys) array_release(pb_surface_names) array_release(pb_surface_supported)
         array_release(pb_path_heads) array_release(pb_path_next)
         array_release(pb_mod_heads) array_release(pb_mod_next)
     }
     if pb_decl_heads != 0 { array_release(pb_decl_heads) array_release(pb_decl_next) array_release(pb_gen_heads) array_release(pb_gen_next) }
-    pb_units = 0 pb_modules = 0 pb_paths = 0 pb_sources = 0 pb_prefixes = 0 pb_order = 0 pb_colors = 0 pb_import_units = 0 pb_import_names = 0 pb_import_targets = 0 pb_import_symbols = 0 pb_import_nodes = 0 pb_import_modules = 0 pb_import_files = 0 pb_import_lines = 0 pb_import_cols = 0 pb_decl_units = 0 pb_decl_names = 0 pb_decl_kinds = 0 pb_decl_generated = 0 pb_decl_stmts = 0 pb_fixed_units = 0 pb_fixed_names = 0 pb_locals = 0 pb_surface_keys = 0 pb_surface_names = 0 pb_surface_supported = 0 pb_path_heads = 0 pb_path_next = 0 pb_mod_heads = 0 pb_mod_next = 0
+    pb_units = 0 pb_modules = 0 pb_paths = 0 pb_sources = 0 pb_prefixes = 0 pb_order = 0 pb_colors = 0 pb_import_units = 0 pb_import_names = 0 pb_import_targets = 0 pb_import_symbols = 0 pb_import_nodes = 0 pb_import_modules = 0 pb_import_files = 0 pb_import_lines = 0 pb_import_cols = 0 pb_decl_units = 0 pb_decl_names = 0 pb_decl_kinds = 0 pb_decl_generated = 0 pb_decl_stmts = 0 pb_fixed_units = 0 pb_fixed_names = 0 pb_locals = 0 pb_local_callable = 0 pb_surface_keys = 0 pb_surface_names = 0 pb_surface_supported = 0 pb_path_heads = 0 pb_path_next = 0 pb_mod_heads = 0 pb_mod_next = 0
     pb_decl_heads = 0 pb_decl_next = 0 pb_gen_heads = 0 pb_gen_next = 0 pb_decl_indexed = 0
     pb_fsrc = ""
     pb_active = false
@@ -95,7 +96,7 @@ task pb_reset() -> void {
     pb_import_files = array_new() pb_import_lines = array_new() pb_import_cols = array_new()
     pb_decl_units = array_new() pb_decl_names = array_new() pb_decl_kinds = array_new()
     pb_decl_generated = array_new() pb_decl_stmts = array_new()
-    pb_fixed_units = array_new() pb_fixed_names = array_new() pb_locals = array_new()
+    pb_fixed_units = array_new() pb_fixed_names = array_new() pb_locals = array_new() pb_local_callable = array_new()
     pb_surface_keys = array_new() pb_surface_names = array_new() pb_surface_supported = array_new()
     pb_path_heads = array_new() pb_path_next = array_new()
     pb_mod_heads = array_new() pb_mod_next = array_new()
@@ -1348,10 +1349,72 @@ task pb_is_local(name: word) -> bool {
     give back false
 }
 
-task pb_local(name: word) -> void {
-    if pb_local_count < array_len(pb_locals) { array_set(pb_locals, pb_local_count, name) }
-    else { array_push(pb_locals, name) }
+task pb_local(name: word) -> void { pb_local_value(name, false) }
+
+-- `callable`: this local may hold an extern task value, so `name(...)` is left
+-- for the checker, which knows its type.
+task pb_local_value(name: word, callable: bool) -> void {
+    pilot flag = "0"
+    if callable { flag = "1" }
+    if pb_local_count < array_len(pb_locals) {
+        array_set(pb_locals, pb_local_count, name)
+        array_set(pb_local_callable, pb_local_count, flag)
+    } else {
+        array_push(pb_locals, name)
+        array_push(pb_local_callable, flag)
+    }
     pb_local_count += 1
+}
+
+task pb_local_may_be_called(name: word) -> bool {
+    pilot i = pb_local_count - 1
+    repeat until i < 0 {
+        if array_get(pb_locals, i) == name { give back array_get(pb_local_callable, i) == "1" }
+        i -= 1
+    }
+    give back false
+}
+
+-- Can a binding with this declared type and initializer hold an extern task
+-- value? Without a type only the checker can tell for names, fields and calls;
+-- literals and operators never do.
+task pb_may_hold_extern_task(declared: word, expr: int) -> bool {
+    if declared != "" { give back declared.starts_with("xfn__") }
+    if expr < 0 { give back false }
+    pilot kind = array_get(ast_expr_kinds, expr)
+    give back kind == EXPR_IDENT or kind == EXPR_CALL or kind == EXPR_FIELD or kind == EXPR_METHOD
+}
+
+-- The declaration a value name or call reaches after its own namespace: a
+-- bare task name can be a value (the checker accepts @extern_callback tasks and
+-- explains the others), and a call may go through a module binding that holds
+-- an extern task value.
+task pb_other_value_decl(unit: int, name: word, kind: word) -> int {
+    if pb_decl(unit, name, kind) >= 0 or pb_import_decl(unit, name, kind) >= 0 { give back 0 - 1 }
+    pilot other = STMT_PILOT
+    if kind == STMT_PILOT { other = STMT_TASK }
+    pilot declaration = pb_decl(unit, name, other)
+    if declaration < 0 { declaration = pb_import_decl(unit, name, other) }
+    if declaration < 0 { give back 0 - 1 }
+    pilot stmt = word_to_int(array_get(pb_decl_stmts, declaration))
+    pilot extra = array_get(ast_stmt_extras, stmt)
+    if kind == STMT_PILOT {
+        if extra.starts_with("impl:") { give back 0 - 1 }
+        give back declaration
+    }
+    -- An untyped module binding counts only when it names a callback: any
+    -- other one keeps V3's contextual callable lookup.
+    if extra == "" and array_get(ast_stmt_exprs, stmt) != "" {
+        pilot init_expr = word_to_int(array_get(ast_stmt_exprs, stmt))
+        if init_expr < 0 or array_get(ast_expr_kinds, init_expr) != EXPR_IDENT { give back 0 - 1 }
+        pilot owner = word_to_int(array_get(pb_decl_units, declaration))
+        pilot callback = pb_decl(owner, array_get(ast_expr_vals, init_expr), STMT_TASK)
+        if callback < 0 { callback = pb_import_decl(owner, array_get(ast_expr_vals, init_expr), STMT_TASK) }
+        if callback < 0 or ffi_callback_extra(word_to_int(array_get(pb_decl_stmts, callback))) == "" { give back 0 - 1 }
+        give back declaration
+    }
+    if extra.starts_with("xfn__") { give back declaration }
+    give back 0 - 1
 }
 
 task pb_resolve(unit: int, name: word, kind: word, local: bool) -> word {
@@ -1471,6 +1534,7 @@ task pb_bind_expr(unit: int, expr: int) -> void {
     pilot right = array_get(ast_expr_rights, expr)
     if kind == EXPR_IDENT or kind == EXPR_CALL {
         pilot bound = value
+        pilot reached_other = false
         if value.starts_with("shape::ctor::") {
             pilot source_type = value.substring(13, value.length() - 13)
             if pb_missing_generated_access(unit, source_type, STMT_SHAPE) {
@@ -1479,19 +1543,25 @@ task pb_bind_expr(unit: int, expr: int) -> void {
             bound = "shape::ctor::" + pb_type(unit, source_type)
         }
         else if kind == EXPR_CALL and pb_is_local(value) {
-            pb_call_error(expr, value, "unknown callable '" + value + "': local value shadows this name")
+            if not pb_local_may_be_called(value) { pb_call_error(expr, value, "unknown callable '" + value + "': local value shadows this name") }
         } else {
             pilot declaration_kind = STMT_TASK
             if kind == EXPR_IDENT { declaration_kind = STMT_PILOT }
-            if not pb_is_local(value) and pb_missing_generated_access(unit, value, declaration_kind) {
+            pilot other = 0 - 1
+            if unit >= 0 and not pb_is_local(value) { other = pb_other_value_decl(unit, value, declaration_kind) }
+            if other < 0 and not pb_is_local(value) and pb_missing_generated_access(unit, value, declaration_kind) {
                 pilot message = "missing or unimported declaration '" + value + "'"
                 if kind == EXPR_CALL { pb_call_error(expr, value, message) }
                 else { pb_origin_error(array_get(ast_expr_files, expr), word_to_int(array_get(ast_expr_lines, expr)), value, message) }
             }
             bound = pb_resolve(unit, value, declaration_kind, kind == EXPR_IDENT)
+            if other >= 0 {
+                bound = array_get(pb_decl_generated, other)
+                reached_other = true
+            }
         }
         array_set(ast_expr_vals, expr, bound)
-        if unit >= 0 and bound == value and not pb_is_local(value) {
+        if unit >= 0 and bound == value and not reached_other and not pb_is_local(value) {
             pilot declaration_kind = STMT_TASK
             if kind == EXPR_IDENT { declaration_kind = STMT_PILOT }
             if pb_wrong_value_context(unit, value, declaration_kind) {
@@ -1576,13 +1646,16 @@ task pb_bind_stmt(unit: int, stmt: int, top: bool) -> void {
         array_set(ast_task_returns, stmt, pb_type_at(unit, array_get(ast_task_returns, stmt), stmt))
         if kind == STMT_TASK {
             pilot i = 0
-            repeat until i >= tc_arg_count(params) { pb_local(tc_param_name_at(params, i)) i += 1 }
+            repeat until i >= tc_arg_count(params) {
+                pb_local_value(tc_param_name_at(params, i), tc_param_type_at(params, i).starts_with("xfn__"))
+                i += 1
+            }
             pb_bind_block(unit, body) pb_local_count = saved
         }
     } else if kind == STMT_PILOT {
         pb_bind_expr(unit, word_to_int(expr))
         array_set(ast_stmt_extras, stmt, pb_type_at(unit, extra, stmt))
-        if not top { pb_local(name) }
+        if not top { pb_local_value(name, pb_may_hold_extern_task(extra, word_to_int(expr))) }
     } else if kind == STMT_SHAPE { array_set(ast_stmt_extras, stmt, pb_typed_fields(unit, extra, stmt)) }
     else if kind == STMT_IMPL {
         array_set(ast_stmt_names, stmt, pb_type_at(unit, name, stmt))
