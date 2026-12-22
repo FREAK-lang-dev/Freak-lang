@@ -767,7 +767,10 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
         if not valid { preview_fail("preview publication failed: " + error)
             if completed { say "Preview output was published but its directory durability check failed: " + destination } }
     }
-    if valid and build and preview_debug_lines and preview_selected_target.contains("-apple-") { valid = preview_publish_dsym(owned, parent, leaf) }
+    if valid and build and preview_debug_lines and preview_selected_target.contains("-apple-") {
+        valid = preview_publish_dsym(owned, parent, leaf)
+        if not valid { say "Preview output was published but its .dSYM was not: " + destination }
+    }
     fs::result_release(parent)
     pilot cleaned = preview_cleanup(owned)
     give back valid and cleaned
