@@ -1,6 +1,7 @@
 [project]
 name = "stars"
 version = "1.2.0"
+kind = "lib"
 
 [modules]
 stars = "src/stars.fk"

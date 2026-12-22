@@ -21644,7 +21644,7 @@ def check_v4_native_module_names() -> None:
 
 
 NATIVE_PACKAGES_EXPECTED = "area 12\nedge 14\nhelper 2\nbrightest 101\n"
-# (stem, main.fk text, install stars into hangar_modules, reason, main.fk line:col)
+# (stem, main.fk text, install stars into Hangar's store, reason, main.fk line:col)
 NATIVE_PACKAGES_REJECTED = (
     ("tier4_packages_package_private", "use geo_kit::{twice}\n\ntask main() -> int {\n    give back twice(1)\n}\n", True,
      "imported item is package-private|'twice' is launch(package) in package geo_kit", "1:1"),
@@ -21659,7 +21659,7 @@ NATIVE_PACKAGES_REJECTED = (
     ("tier4_packages_inner_module", "use geo_kit::shapes::{area}\n\ntask main() -> int {\n    give back 0\n}\n", True,
      "package imports need a selected list", "1:1"),
     ("tier4_packages_not_installed", "use stars::{brightest}\n\ntask main() -> int {\n    give back brightest(1)\n}\n", False,
-     "dependency package not found|V4 reads path dependencies and hangar_modules/stars installs", "1:1"),
+     "dependency needs Hangar's package graph|stars is a Git or registry dependency", "1:1"),
     ("tier4_packages_private_module", "use geo_kit::{area}\nuse util::{twice}\n\ntask main() -> int {\n    give back twice(1)\n}\n", True,
      "module not found|no file util.fk beside the entry file defines module util", "2:1"),
     ("tier4_packages_local_clash", "use geo_kit::{area, Rect}\n\ntask area() -> int {\n    give back 1\n}\n\ntask main() -> int {\n    give back area()\n}\n", True,
@@ -21681,22 +21681,26 @@ NATIVE_PACKAGES_REJECTED = (
 # g and f.
 # "alias_suffix": the entry depends on a package called shared_3 and on
 # a shared whose own shared dependency needs a suffix past shared_3.
-# "file_import": an installed package's source is not a project
-# module, even when the entry's directory holds hangar_modules/. "manifest_module":
-# nor is it reachable through a [modules] row of the project.
+# "file_import": a package's source is not a project module, even when the
+# entry's directory holds it in hangar_modules/ (Hangar's layout before lock
+# schema 2, which no build resolves packages from). "manifest_module": nor
+# is it reachable through a [modules] row of the project.
 # "enclosing_root": the app at app/ depends on a package rooted one level
 # up; the app's own files stay the app's (most specific root wins).
 # "transitive_file": a dependency's dependency is a package too, so the
 # app's [modules] row cannot reach its source. "transitive_unloaded": the
 # same without importing mid first, so mid's manifest was never loaded.
-# "installed_intermediate": the same through an installed mid
-# (hangar_modules/mid) whose path dependency lies outside hangar_modules.
+# "installed_intermediate": the same through packages of Hangar's store:
+# files under store/<name>/ are installed there with a hangar.lock
+# (native_packages_install), and {store/<name>} is where one landed.
+# "undeclared_entry": a file no manifest row names is not a program of its
+# project (V3.5's rule); "module_entry": a [modules] row names one.
 # "namespace": use geo and use s as names two packages; both and the app
 # have a shape Rect, and geo's private constant shares s's launched one's
 # name.
 NATIVE_PACKAGES_TREES = (
     ("tier4_packages_namespace", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\ngeo = { path = "../geo" }\nshapes = { path = "../shapes" }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[dependencies]\ngeo = { path = "../geo" }\nshapes = { path = "../shapes" }\n',
         "app/main.fk": "use geo\nuse shapes as s\nshape Rect {\n    id: int\n}\ntask main() -> int {\n    pilot mine = Rect { id: 1 }\n"
                        "    pilot big: geo::Rect = geo::Rect { w: 3, h: 4 }\n    pilot small = s::Rect { side: s::unit }\n"
                        "    give back mine.id + geo::area(big) + s::twice(small)\n}\n",
@@ -21708,7 +21712,7 @@ NATIVE_PACKAGES_TREES = (
                            "launch task double(r: Rect) -> int {\n    give back r.side * 2\n}\n",
     }, 127),
     ("tier4_packages_diamond", "app/src/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
+        "app/hangar.toml": '[project]\nname = "app" # the app\nentry = "src/main.fk"\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
                            'summary = \"\"\"one \" # not a comment\"\"\"\n[modules] # none\n[dependencies]\nleft = { path = \'../left\' }\nright = { path = "../right" } # right side\n',
         "app/src/main.fk": "use left::{lf}\nuse right::{rf}\ntask main() -> int {\n    give back lf() + rf()\n}\n",
         "left/hangar.toml": '[project]\nname = "left"\n[modules]\nleft_m = "src/left_m.fk"\n[dependencies]\ncommon = { path = "../common" }\n[exports]\nlf = "left_m::lf"\n',
@@ -21719,7 +21723,7 @@ NATIVE_PACKAGES_TREES = (
         "common/src/m.fk": "launch task f() -> int {\n    give back 2\n}\n",
     }, 4),
     ("tier4_packages_alias_clash", "app/src/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\nshared = { path = "../s1" }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "src/main.fk"\n[dependencies]\nshared = { path = "../s1" }\n',
         "app/src/main.fk": "use shared::{g}\ntask main() -> int {\n    give back g()\n}\n",
         "s1/hangar.toml": '[project]\nname = "s1"\n[modules]\nm = "src/m.fk"\n[dependencies]\nshared = { path = "../s2" }\n[exports]\ng = "m::g"\n',
         "s1/src/m.fk": "use shared::{g as inner}\nlaunch task g() -> int {\n    give back inner() + f()\n}\ntask f() -> int {\n    give back 10\n}\n",
@@ -21727,7 +21731,7 @@ NATIVE_PACKAGES_TREES = (
         "s2/src/m.fk": "launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 5\n}\n",
     }, 15),
     ("tier4_packages_alias_suffix", "app/src/main.fk", {
-        'app/hangar.toml': '[project]\nname = "app"\n[dependencies]\nshared_3 = { path = "../a" }\nshared = { path = "../b" }\n',
+        'app/hangar.toml': '[project]\nname = "app"\nentry = "src/main.fk"\n[dependencies]\nshared_3 = { path = "../a" }\nshared = { path = "../b" }\n',
         'app/src/main.fk': 'use shared_3::{g}\nuse shared::{g as g2}\ntask main() -> int {\n    give back g() + g2()\n}\n',
         'a/hangar.toml': '[project]\nname = "a"\n[modules]\nm = "src/m.fk"\n[exports]\ng = "m::g"\n',
         'a/src/m.fk': 'launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 1\n}\n',
@@ -21737,33 +21741,43 @@ NATIVE_PACKAGES_TREES = (
         'c/src/m.fk': 'launch task g() -> int {\n    give back f()\n}\ntask f() -> int {\n    give back 100\n}\n',
     }, 111),
     ("tier4_packages_file_import", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\nstars = "^1.0"\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[dependencies]\nstars = "^1.0"\n',
         "app/main.fk": "use hangar_modules::stars::src::stars::{hidden}\ntask main() -> int {\n    give back hidden()\n}\n",
         "app/hangar_modules/stars/hangar.toml": '[project]\nname = "stars"\n[modules]\nstars = "src/stars.fk"\n',
         "app/hangar_modules/stars/src/stars.fk": "launch(package) task hidden() -> int {\n    give back 1\n}\n",
     }, "package source imported as a file|hangar_modules/stars/src/stars.fk belongs to a dependency package"),
     ("tier4_packages_manifest_module", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "hangar_modules/stars/src/stars.fk"\n[dependencies]\nstars = "^1.0"\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nsneaky = "hangar_modules/stars/src/stars.fk"\n[dependencies]\nstars = "^1.0"\n',
         "app/main.fk": "use sneaky::{hidden}\ntask main() -> int {\n    give back hidden()\n}\n",
         "app/hangar_modules/stars/hangar.toml": '[project]\nname = "stars"\n[modules]\nstars = "src/stars.fk"\n',
         "app/hangar_modules/stars/src/stars.fk": "launch(package) task hidden() -> int {\n    give back 1\n}\n",
     }, "package source imported as a file|hangar.toml names hangar_modules/stars/src/stars.fk for module sneaky"),
     ("tier4_packages_installed_intermediate", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = "^1.0"\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nsneaky = "{store/deep}/src/d.fk"\n[dependencies]\nmid = "^1.0"\n',
         "app/main.fk": "use sneaky::{d}\ntask main() -> int {\n    give back d()\n}\n",
-        "app/hangar_modules/mid/hangar.toml": '[project]\nname = "mid"\n[dependencies]\ndeep = { path = "../../../deep" }\n',
-        "deep/hangar.toml": '[project]\nname = "deep"\n[modules]\ndm = "src/d.fk"\n[exports]\nd = "dm::d"\n',
-        "deep/src/d.fk": "launch task d() -> int {\n    give back 1\n}\n",
-    }, "package source imported as a file|hangar.toml names ../deep/src/d.fk for module sneaky"),
+        "store/mid/hangar.toml": '[project]\nname = "mid"\n[dependencies]\ndeep = { path = "deep" }\n',
+        "store/deep/hangar.toml": '[project]\nname = "deep"\n[modules]\ndm = "src/d.fk"\n[exports]\nd = "dm::d"\n',
+        "store/deep/src/d.fk": "launch task d() -> int {\n    give back 1\n}\n",
+    }, "package source imported as a file|hangar.toml names .freak/store/"),
+    ("tier4_packages_undeclared_entry", "app/loose.fk", {
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\ntool = "tool.fk"\n',
+        "app/main.fk": "task main() -> int {\n    give back 0\n}\n",
+        "app/loose.fk": "task main() -> int {\n    give back 0\n}\n",
+    }, "source is not declared by its project|the hangar.toml of "),
+    ("tier4_packages_module_entry", "app/tool.fk", {
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\ntool = "tool.fk"\n',
+        "app/main.fk": "task main() -> int {\n    give back 0\n}\n",
+        "app/tool.fk": "task main() -> int {\n    give back 9\n}\n",
+    }, 9),
     ("tier4_packages_enclosing_root", "app/main.fk", {
         "hangar.toml": '[project]\nname = "base"\n[modules]\nbm = "lib/bm.fk"\n[exports]\nb = "bm::b"\n',
         "lib/bm.fk": "launch task b() -> int {\n    give back 40\n}\n",
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nhelper = "helper.fk"\n[dependencies]\nbase = { path = ".." }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nhelper = "helper.fk"\n[dependencies]\nbase = { path = ".." }\n',
         "app/main.fk": "use base::{b}\nuse helper::{h}\ntask main() -> int {\n    give back b() + h()\n}\n",
         "app/helper.fk": "launch task h() -> int {\n    give back 2\n}\n",
     }, 42),
     ("tier4_packages_transitive_file", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
         "app/main.fk": "use mid::{m}\nuse sneaky::{d}\ntask main() -> int {\n    give back m() + d()\n}\n",
         "mid/hangar.toml": '[project]\nname = "mid"\n[modules]\nmm = "src/mm.fk"\n[dependencies]\ndeep = { path = "../deep" }\n[exports]\nm = "mm::m"\n',
         "mid/src/mm.fk": "use deep::{d}\nlaunch task m() -> int {\n    give back d()\n}\n",
@@ -21771,7 +21785,7 @@ NATIVE_PACKAGES_TREES = (
         "deep/src/d.fk": "launch task d() -> int {\n    give back 1\n}\n",
     }, "package source imported as a file|hangar.toml names ../deep/src/d.fk for module sneaky"),
     ("tier4_packages_transitive_unloaded", "app/main.fk", {
-        "app/hangar.toml": '[project]\nname = "app"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
+        "app/hangar.toml": '[project]\nname = "app"\nentry = "main.fk"\n[modules]\nsneaky = "../deep/src/d.fk"\n[dependencies]\nmid = { path = "../mid" }\n',
         "app/main.fk": "use sneaky::{d}\ntask main() -> int {\n    give back d()\n}\n",
         "mid/hangar.toml": '[project]\nname = "mid"\n[modules]\nmm = "src/mm.fk"\n[dependencies]\ndeep = { path = "../deep" }\n[exports]\nm = "mm::m"\n',
         "mid/src/mm.fk": "use deep::{d}\nlaunch task m() -> int {\n    give back d()\n}\n",
@@ -21781,21 +21795,125 @@ NATIVE_PACKAGES_TREES = (
 )
 
 
+# What build_v4.py refuses about an installed project before it compiles
+# anything: (stem, what happened to app/, V4 package error). Hangar's own
+# locks and stores, and V3.5's words for the same faults, are
+# tests/v4_package_route.py's.
+NATIVE_PACKAGES_UNVERIFIED = (
+    ("tier4_packages_lock_stale", lambda app: native_packages_edit(app / "hangar.toml", '"0.1.0"', '"0.2.0"'),
+     "locked root manifest fingerprint changed; run hangar update explicitly"),
+    ("tier4_packages_lock_local_stale", lambda app: native_packages_edit(app.parent / "geo" / "hangar.toml", '"1.0.0"', '"1.0.1"'),
+     "locked package identity or manifest changed: geo-kit"),
+    ("tier4_packages_lock_legacy", lambda app: native_packages_edit(app / "hangar.lock", "lock.schema = 2", "lock.schema = 1"),
+     "invalid or legacy hangar.lock; explicitly regenerate with hangar update"),
+    ("tier4_packages_lock_unprepared", lambda app: shutil.rmtree(app / ".freak" / "graphs"),
+     "hangar.lock was not prepared in this checkout; run hangar install or hangar update"),
+    ("tier4_packages_store_missing", lambda app: shutil.rmtree(app / ".freak" / "store"),
+     "offline cache miss for stars 1.2.0; run hangar install or hangar update"),
+    ("tier4_packages_store_altered",
+     lambda app: native_packages_edit(next((app / ".freak" / "store").glob("*/src/stars.fk")), "n * 50", "n * 51"),
+     "immutable source input digest changed: src/stars.fk of stars"),
+)
+# V3.5's canonical input tree (src/cli/package_inputs.fk), spelled out here
+# so that the check does not take package_graph.py's word for it.
+NATIVE_PACKAGES_TREE_HEADER = b"FREAK-source-input-tree-v2\n"
+# Lock origins are absolute. These name no directory of this machine, so a
+# build that finds geo/ has followed its place relative to the project.
+NATIVE_PACKAGES_LOCK_ROOT = "/locked/elsewhere"
+
+
+def native_packages_edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise RuntimeError(f"{path} does not hold {old!r} once")
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def native_packages_install(root: Path, packages: dict[str, Path]) -> None:
+    """Leave root/app as Hangar's lock schema 2 does: each package in
+    app/.freak/store/<tree sha256>/, hangar.lock with the graph from app's
+    manifest on, and the prepared snapshot in app/.freak/graphs/."""
+    import tomllib
+    app = root / "app"
+    trees: dict[str, str] = {}
+
+    def inputs(directory: Path) -> list[tuple[str, bytes]]:
+        manifest = tomllib.loads((directory / "hangar.toml").read_text(encoding="utf-8"))
+        names = ["hangar.toml", *manifest.get("modules", {}).values()]
+        return [(name, (directory / name).read_bytes()) for name in names]
+
+    for name, directory in packages.items():
+        files = inputs(directory)
+        stream = NATIVE_PACKAGES_TREE_HEADER + len(files).to_bytes(8, "big")
+        for path, data in files:
+            stream += len(path).to_bytes(8, "big") + path.encode() + (1).to_bytes(8, "big") + bytes(8)
+            stream += len(data).to_bytes(8, "big") + data
+        trees[name] = hashlib.sha256(stream).hexdigest()
+        for path, data in files:
+            target = app / ".freak" / "store" / trees[name] / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    text = (app / "hangar.toml").read_text(encoding="utf-8")
+    for name, tree in trees.items():
+        text = text.replace("{store/" + name + "}", ".freak/store/" + tree)
+    (app / "hangar.toml").write_text(text, encoding="utf-8")
+
+    directories = [app]
+    rows: dict[str, list[dict[str, object]]] = {"node": [], "file": [], "edge": [], "fact": []}
+    for index, directory in enumerate(directories):  # grows as dependencies are found
+        manifest_bytes = (directory / "hangar.toml").read_bytes()
+        manifest = tomllib.loads(manifest_bytes.decode("utf-8"))
+        project = manifest["project"]
+        stored = next((name for name, source in packages.items() if source == directory), "")
+        rows["node"].append({
+            "name": project["name"], "version": project.get("version", "1.0.0"),
+            "origin": "https://fixture.invalid/" + stored if stored else
+                      NATIVE_PACKAGES_LOCK_ROOT + "/" + directory.relative_to(root).as_posix(),
+            "kind": "git" if stored else "local",
+            "tree_sha256": trees[stored] if stored else "0" * 64,
+            "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(), "manifest_file": "hangar.toml",
+        })
+        if stored:
+            rows["file"] += [{"node": index, "path": path, "sha256": hashlib.sha256(data).hexdigest(), "length": len(data)}
+                             for path, data in inputs(directory)]
+        for section, key in (("project", "entry"), ("modules", None), ("exports", None)):
+            for name, value in manifest.get(section, {}).items():
+                if key in (None, name):
+                    rows["fact"].append({"node": index, "key": f"{section}.{name}", "value": value})
+        for name, value in manifest.get("dependencies", {}).items():
+            target = packages.get(name) or (directory / value["path"]).resolve()
+            if target not in directories:
+                directories.append(target)
+            rows["edge"].append({"parent": index, "target": directories.index(target), "alias": name.replace("-", "_")})
+    lines = ["lock.schema = 2", 'lock.profile = "source-only-v2"']
+    lines += [f"lock.{kind}_count = {len(records)}" for kind, records in rows.items()]
+    for kind, records in rows.items():
+        for index, record in enumerate(records):
+            lines += [f"{kind}.{index}.{field} = {json.dumps(value)}" for field, value in record.items()]
+    lock = ("\n".join(lines) + "\n").encode()
+    (app / "hangar.lock").write_bytes(lock)
+    snapshot = app / ".freak" / "graphs" / (hashlib.sha256(lock).hexdigest() + ".lock")
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_bytes(lock)
+
+
 def native_packages_project(stem: str, install: bool) -> Path:
-    """A fresh copy of examples/packages_native; stars installed the way
-    V3.5's hangar install lays packages out (hangar_modules/<name>)."""
+    """A fresh copy of examples/packages_native, with stars in Hangar's store
+    or not installed at all."""
     root = RUNTIME_BUILD_ROOT / stem
     shutil.rmtree(root, ignore_errors=True)
     shutil.copytree(V4_ROOT / "examples" / "packages_native", root)
     if install:
-        shutil.copytree(root / "stars", root / "app" / "hangar_modules" / "stars")
+        native_packages_install(root, {"stars": root / "stars"})
+        shutil.rmtree(root / "stars")
     return root
 
 
 def check_v4_native_packages() -> None:
     """Hangar package loading: the entry's hangar.toml names project modules and
-    dependencies (path, or installed under hangar_modules/), dependents select
-    exported items, and launch(package) stops at its package."""
+    dependencies (path, or Hangar's store through a verified hangar.lock),
+    dependents select exported items, launch(package) stops at its package,
+    and a project builds only a source its manifest declares."""
     root = native_packages_project("tier4_native_packages", True)
     source = root / "app" / "src" / "main.fk"
     executable = RUNTIME_BUILD_ROOT / ("tier4_native_packages.exe" if sys.platform == "win32" else "tier4_native_packages.native")
@@ -21807,10 +21925,11 @@ def check_v4_native_packages() -> None:
     if built.returncode != 0 or not executable.exists():
         raise RuntimeError(f"V4 rejected the native packages program:\n{built.stdout}{built.stderr}")
     rows = re.findall(r"^v4-module id=\d+ origin=(\S+) start=\d+ end=\d+ path=([^\r\n]*)\r?$", built.stdout, re.MULTILINE)
-    files = sorted((origin, Path(path).as_posix().split("/tier4_native_packages/")[-1]) for origin, path in rows)
+    files = sorted((origin, re.sub(r"/store/[0-9a-f]{64}/", "/store/TREE/", Path(path).as_posix().split("/tier4_native_packages/")[-1]))
+                   for origin, path in rows)
     # Package roots are normalized: geo is reached as app/../geo.
     expected_files = sorted([("entry", "app/src/main.fk"), ("package", "geo/src/shapes.fk"),
-                             ("package", "app/hangar_modules/stars/src/stars.fk"), ("user", "app/src/report.fk"),
+                             ("package", "app/.freak/store/TREE/src/stars.fk"), ("user", "app/src/report.fk"),
                              ("package", "geo/src/util.fk")])
     if files != expected_files:
         raise RuntimeError(f"V4 package build joined the wrong modules: {files}")
@@ -21831,12 +21950,25 @@ def check_v4_native_packages() -> None:
         pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\r?\n  --> ([^\r\n]*)\r?$", text, re.MULTILINE)
         if pointer is None or not pointer.group(1).endswith(f"main.fk:{where}"):
             raise RuntimeError(f"V4 package case {stem} does not point at main.fk:{where}:\n{text}")
+    for stem, change, reason in NATIVE_PACKAGES_UNVERIFIED:
+        case_root = native_packages_project(stem, True)
+        change(case_root / "app")
+        output = case_root / "main.ll"
+        rejected = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(case_root / "app" / "src" / "main.fk"), "-o", str(output), "--emit-llvm"],
+            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        text = rejected.stdout + rejected.stderr
+        if rejected.returncode == 0 or output.exists() or "V4 package error: " + reason not in text:
+            raise RuntimeError(f"V4 package case {stem} was not rejected with: {reason}\n{text}")
     for stem, entry, files, expected_exit in NATIVE_PACKAGES_TREES:
         tree = RUNTIME_BUILD_ROOT / stem
         shutil.rmtree(tree, ignore_errors=True)
         for relative, text in files.items():
             (tree / relative).parent.mkdir(parents=True, exist_ok=True)
             (tree / relative).write_text(text, encoding="utf-8")
+        if (tree / "store").is_dir():
+            native_packages_install(tree, {path.name: path for path in sorted((tree / "store").iterdir())})
         tree_exe = tree / ("main.exe" if sys.platform == "win32" else "main.native")
         tree_built = run_with_heartbeat(
             [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(tree / entry), "-o", str(tree_exe)],
@@ -21853,7 +21985,7 @@ def check_v4_native_packages() -> None:
         if tree_ran.returncode != expected_exit:
             raise RuntimeError(f"V4 package tree {stem} exited {tree_ran.returncode}, expected {expected_exit}")
     print(f"V4 native packages: modules={len(rows)} run=exact trees={len(NATIVE_PACKAGES_TREES)} "
-          f"rejections={len(NATIVE_PACKAGES_REJECTED)}")
+          f"rejections={len(NATIVE_PACKAGES_REJECTED)} unverified={len(NATIVE_PACKAGES_UNVERIFIED)}")
 
 
 # Per-module incremental objects (tier 4 "Per-module incremental
