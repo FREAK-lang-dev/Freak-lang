@@ -1,0 +1,79 @@
+-- std::ui through V4: every ui:: builtin and every std::ui wrapper, in the
+-- order a frame uses them. Windows opens the real window
+-- (freakc/runtime/ui/win32_backend.c); the gate links a recording platform
+-- layer instead, so each argument that reaches the runtime is printed.
+use std::ui::{ Canvas, Color, Event, Font, Rect, Vec2, Window, WindowConfig, event_char, event_key, event_mouse, event_quit, key_escape, mouse_left }
+
+task read_event(index: int) -> Event {
+    give back Event {
+        kind: ui::event_kind(index), key: ui::event_key(index), pressed: ui::event_pressed(index),
+        key_repeat: ui::event_repeat(index), character: ui::event_character(index),
+        mouse_x: ui::event_mouse_x(index), mouse_y: ui::event_mouse_y(index),
+        button: ui::event_button(index), scroll_dy: ui::event_scroll_dy(index),
+        width: ui::event_width(index), height: ui::event_height(index), gained: ui::event_gained(index)
+    }
+}
+
+-- std::ui takes its shapes by value, so each call gets its own.
+task target() -> Rect {
+    give back Rect { x: 10.0, y: 20.5, w: 100.0, h: 40.0 }
+}
+
+task show_event(event: Event) -> bool {
+    say "event {event.kind} key {event.key} pressed {event.pressed} repeat {event.key_repeat} char {event.character}"
+    say "  mouse {event.mouse_x},{event.mouse_y} button {event.button} scroll {event.scroll_dy} size {event.width}x{event.height} gained {event.gained}"
+    pilot escape = event.is_key_down(key_escape)
+    pilot lifted = event.is_key_up(key_escape)
+    pilot down = event.is_mouse_down(mouse_left)
+    pilot up = event.is_mouse_up(mouse_left)
+    pilot quit = event.is_quit()
+    pilot hit = event.is_click_in(target())
+    say "  escape {escape} lifted {lifted} down {down} up {up} hit {hit} quit {quit}"
+    give back quit or escape
+}
+
+task main() -> int {
+    pilot window = Window::open(WindowConfig { title: "FREAK プロトタイプ", width: 320, height: 240, resizable: false, vsync: true })
+    say "window {window.handle} {window.width}x{window.height}"
+    pilot handle = window.handle
+    pilot canvas = Canvas::from_window(window)
+    pilot mut frames = 0
+    pilot mut open = true
+    repeat until not open or frames >= 5 {
+        frames += 1
+        pilot count = ui::poll_events(handle)
+        if count < 0 { open = false }
+        pilot mut index = 0
+        repeat until index >= count {
+            if show_event(read_event(index)) { open = false }
+            index += 1
+        }
+        canvas.begin()
+        canvas.clear(Color::dark_bg())
+        ui::set_clip(handle, 1, 2, 300, 200)
+        canvas.fill_rect(target(), Color::accent())
+        canvas.stroke_rect(target(), Color::rgba(1, 2, 3, 4), 2)
+        canvas.fill_circle(Vec2 { x: 50.9, y: 60.1 }, 7, Color::green())
+        canvas.draw_line(Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 9.0, y: 8.0 }, Color::white(), 3)
+        ui::reset_clip(handle)
+        pilot font = Font::heading()
+        pilot size = font.measure("Muv-Luv")
+        pilot wide = font.measure_width("Eishi")
+        say "measured {size.x} x {size.y}, width {wide}"
+        pilot drawn = canvas.draw_text("frame {frames}", 5, 6, Font::default(), Color::muted())
+        say "drawn {drawn}"
+        canvas.finish()
+    }
+    pilot pixels = ByteBuffer::new()
+    repeat 16 times { pixels.write_byte(200) }
+    canvas.draw_pixels(3, 4, 2, 2, pixels)
+    canvas.move_pixels(0, 10, 100, 90, 0, 0 - 10)
+    pixels.release()
+    pilot across = canvas.width()
+    pilot tall = canvas.height()
+    say "canvas {across}x{tall} after {frames} frames"
+    say "kinds {event_quit} {event_key} {event_char} {event_mouse}"
+    pilot closing = Window { handle: handle, width: 320, height: 240 }
+    closing.close()
+    give back 0
+}
