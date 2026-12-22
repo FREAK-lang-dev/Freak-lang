@@ -1,0 +1,13 @@
+-- The second pass would fill from a word the first one moved away.
+-- bible: 1.15
+-- expect: reject borrowck
+-- error: Meiya refuses a use of an unavailable word binding
+
+task main() -> int {
+    pilot w = "T" + "a"
+    repeat 2 times {
+        pilot ws = [w; 2]
+        say ws[1]
+    }
+    give back 0
+}
