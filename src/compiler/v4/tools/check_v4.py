@@ -20218,6 +20218,9 @@ NATIVE_PARITY_BLOCKER_PROGRAMS = (
     # List.pop() (std::json's parse stacks): moves the last element out of
     # ints, words, shapes and nested lists through a lend mut loan.
     ("list_pop", "list_pop_native.fk", "3 left 2\n11\nSumika\nSumika!;Meiya;Takeru;\n0\nYui 7 1\nc1\n109\n22\n", 0, "strict"),
+    # word.to_num() -> maybe<num>: V3.5's strict parse_num grammar, nobody for
+    # other text and for values past the largest num.
+    ("word_to_num", "word_to_num_native.fk", "3.14\n-12\n5\n5\n0.001\n0\n1.52\n" + "nobody\n" * 11 + "2.25\n2\n1\n4.5\n0\n", 0, "strict"),
     # std::json string runs holding NUL keep their bytes (output matches
     # V3.5's C and LLVM routes on the same source).
     ("std_json_nul", "std_json_nul_native.fk", "true\n5\ntrue\n3\n26\n", 0, "bootstrap"),
