@@ -5987,14 +5987,15 @@ task v4_codegen_llvm_native_sum_error(mir_id: int, type_text: word, depth: int) 
     give back v4_codegen_llvm_native_shared_result_error(mir_id, type_text)
 }
 
--- A carrier's handle drop releases only the Some or Ok handle
--- (v4_codegen_llvm_sum_handle_drop_lines), so a result holds a handle only
--- in Ok, beside an error that owns nothing.
+-- A carrier's handle drop releases the Some or Ok handle or box and an
+-- error word (v4_codegen_llvm_sum_handle_drop_lines), so a result holds one
+-- only in Ok, beside an error that owns nothing or is a word.
 task v4_codegen_llvm_native_shared_result_error(mir_id: int, type_text: word) -> word {
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot failure = v4_ty_native_sum_case_type(ty_id, type_text, "Err")
     if v4_codegen_llvm_is_shared_handle(mir_id, failure) { give back "native result error payloads of Shared handles are not yet supported: " + type_text }
-    if v4_codegen_llvm_is_shared_handle(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, "Ok")) and v4_codegen_llvm_word_leaf_count(mir_id, failure, 0) != 0 { give back "native results of a Shared handle with an owned error are not yet supported: " + type_text }
+    if v4_codegen_llvm_is_owned_dyn(mir_id, failure) { give back "native result error payloads of dyn values are not yet supported: " + type_text }
+    if v4_codegen_llvm_sum_handle_field(mir_id, type_text) != "" and v4_ty_canonical_type(ty_id, failure) != v4_ty_word and v4_codegen_llvm_word_leaf_count(mir_id, failure, 0) != 0 { give back "native results of a Shared handle with an owned error are not yet supported: " + type_text }
     give back ""
 }
 
@@ -6002,6 +6003,7 @@ task v4_codegen_llvm_native_shared_result_error(mir_id: int, type_text: word) ->
 -- aggregate slot rules (so slots that own words are still named).
 task v4_codegen_llvm_native_sum_payload_error(mir_id: int, payload: word, type_text: word, depth: int) -> word {
     if payload == v4_ty_word { give back "" }
+    if v4_codegen_llvm_is_owned_dyn(mir_id, payload) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, payload) }
     pilot shared_error = v4_codegen_llvm_native_shared_sum_payload_error(mir_id, payload)
     if shared_error != "-" { give back shared_error }
     give back v4_codegen_llvm_native_slot_error(mir_id, payload, type_text, depth)
@@ -7245,6 +7247,7 @@ task v4_codegen_llvm_native_list_slot_error(mir_id: int, type_text: word, depth:
     -- Its glue has no handle retain or release, so a carrier of a Shared
     -- handle, BorrowError or loan stays out of lists.
     if v4_mir_scalar_sum_kind(mir_id, element) != "" {
+        if v4_codegen_llvm_is_owned_dyn(mir_id, v4_codegen_llvm_sum_handle_type(mir_id, element)) { give back "native lists of maybe/result values holding dyn values are not yet supported: " + type_text }
         if v4_codegen_llvm_type_names_shared(mir_id, element) or v4_codegen_llvm_sum_has_loan_payload(mir_id, element) { give back "native lists of maybe/result values holding Shared handles or loans are not yet supported: " + type_text }
         give back v4_codegen_llvm_native_sum_error(mir_id, element, depth + 1)
     }
@@ -8723,15 +8726,17 @@ task v4_codegen_llvm_shared_drop_lines(mir_id: int, type_text: word, address: wo
     give back out + v4_codegen_llvm_shared_handle_drop_call(mir_id, type_text, handle)
 }
 
--- A carrier field that owns a handle ("" when none): Some of
--- maybe<Shared<T>> and Ok of result<SharedMut<T>, BorrowError>.
+-- A carrier field that owns a handle or an erased box ("" when none): Some
+-- of maybe<Shared<T>> and maybe<dyn D>, Ok of result<SharedMut<T>,
+-- BorrowError> and result<dyn D, word>.
 task v4_codegen_llvm_sum_handle_field(mir_id: int, type_text: word) -> word {
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot kind = v4_mir_scalar_sum_kind(mir_id, type_text)
     if kind != "Maybe" and kind != "Result" { give back "" }
     pilot present = "Some"
     if v4_ty_native_sum_family(kind) == "result" { present = "Ok" }
-    if v4_codegen_llvm_is_shared_handle(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, present)) { give back "1" }
+    pilot payload = v4_ty_native_sum_case_type(ty_id, type_text, present)
+    if v4_codegen_llvm_is_shared_handle(mir_id, payload) or v4_codegen_llvm_is_owned_dyn(mir_id, payload) { give back "1" }
     give back ""
 }
 
@@ -8741,12 +8746,20 @@ task v4_codegen_llvm_sum_handle_type(mir_id: int, type_text: word) -> word {
     give back v4_ty_native_sum_case_type(ty_id, type_text, "Some")
 }
 
--- Release the handle a carrier value holds; an inactive payload is null.
+-- Release the handle or box a carrier value holds, and the word of its
+-- other case; an inactive payload is null.
 task v4_codegen_llvm_sum_handle_drop_lines(mir_id: int, type_text: word, carrier: word, temp: word) -> word {
     pilot field = v4_codegen_llvm_sum_handle_field(mir_id, type_text)
     if field == "" { give back "" }
     pilot out = "  " + temp + ".hv = extractvalue " + v4_codegen_llvm_type(type_text) + " " + carrier + ", " + field + "\n"
-    give back out + v4_codegen_llvm_shared_handle_drop_call(mir_id, v4_codegen_llvm_sum_handle_type(mir_id, type_text), temp + ".hv")
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    if v4_ty_native_sum_family(v4_mir_scalar_sum_kind(mir_id, type_text)) == "result" and v4_ty_native_sum_case_type(ty_id, type_text, "Err") == v4_ty_word {
+        out = out + "  " + temp + ".ew = extractvalue " + v4_codegen_llvm_type(type_text) + " " + carrier + ", " + v4_codegen_llvm_sum_field(mir_id, type_text, "Err") + "\n"
+        out = out + "  call void @freak_v4_word_drop(i64 " + temp + ".ew)\n"
+    }
+    pilot held = v4_codegen_llvm_sum_handle_type(mir_id, type_text)
+    if v4_codegen_llvm_is_owned_dyn(mir_id, held) { give back out + v4_codegen_llvm_dyn_value_drop_lines(temp + ".hv", "", temp) }
+    give back out + v4_codegen_llvm_shared_handle_drop_call(mir_id, held, temp + ".hv")
 }
 
 -- Types that make a module link the Shared runtime: handles, loans of
@@ -9838,21 +9851,23 @@ task v4_codegen_llvm_dyn_slot_is_by_value(mir_id: int, vtable: int, slot: int) -
     give back mode != v4_ty_param_mode_lend and mode != v4_ty_param_mode_lend_mut
 }
 
--- The carriers erased handles answer: upgrade's maybe<Shared<dyn D>>,
--- borrow_mut's result<SharedMut<dyn D>, BorrowError> and get_mut's
--- maybe<lend mut dyn D>. None of them owns an erased box.
-task v4_codegen_llvm_sum_carries_shared_dyn(mir_id: int, type_text: word) -> bool {
+-- The carriers of erased values: maybe<dyn D> and result<dyn D, E>, and
+-- those erased handles answer: upgrade's maybe<Shared<dyn D>>, borrow_mut's
+-- result<SharedMut<dyn D>, BorrowError> and get_mut's maybe<lend mut dyn D>.
+-- Each holds one box or handle its drop releases
+-- (v4_codegen_llvm_sum_handle_drop_lines), or a loan.
+task v4_codegen_llvm_sum_carries_dyn(mir_id: int, type_text: word) -> bool {
     pilot kind = v4_mir_scalar_sum_kind(mir_id, type_text)
     if kind != "Maybe" and kind != "Result" { give back false }
     pilot ty_id = v4_mir_ty_id(mir_id)
-    if v4_ty_native_sum_family(kind) == "result" { give back v4_codegen_llvm_shared_is_dyn(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, "Ok")) and not v4_ty_native_sum_case_type(ty_id, type_text, "Err").contains("dyn ") }
+    if v4_ty_native_sum_family(kind) == "result" { give back v4_codegen_llvm_sum_handle_field(mir_id, type_text) != "" and not v4_ty_native_sum_case_type(ty_id, type_text, "Err").contains("dyn ") }
     pilot present = v4_ty_native_sum_case_type(ty_id, type_text, "Some")
-    give back v4_codegen_llvm_shared_is_dyn(mir_id, present) or (v4_ty_is_lend_type(present) and v4_ty_lend_mode(present) == v4_ty_param_mode_lend_mut and v4_ty_is_dyn_type(v4_ty_lend_target_type(present)))
+    give back v4_codegen_llvm_sum_handle_field(mir_id, type_text) != "" or (v4_ty_is_lend_type(present) and v4_ty_lend_mode(present) == v4_ty_param_mode_lend_mut and v4_ty_is_dyn_type(v4_ty_lend_target_type(present)))
 }
 
--- Where owned dyn values may not appear yet: inside maybe/result carriers,
--- maps and sets, closures and task values (these copy, share or erase
--- their payloads without a box drop), and as loop items,
+-- Where owned dyn values may not appear yet: inside an aggregate a
+-- maybe/result carries, maps and sets, closures and task values (these copy,
+-- share or erase their payloads without a box drop), and as loop items,
 -- which are copies (dyn values have no clone). "" when admitted.
 task v4_codegen_llvm_dyn_surface_error(mir_id: int, type_text: word) -> word {
     if type_text == "" or type_text == v4_ty_unknown { give back "" }
@@ -9861,7 +9876,7 @@ task v4_codegen_llvm_dyn_surface_error(mir_id: int, type_text: word) -> word {
         give back v4_codegen_llvm_dyn_surface_error(mir_id, v4_ty_lend_target_type(type_text))
     }
     if v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back v4_codegen_llvm_dyn_surface_error(mir_id, v4_codegen_llvm_shared_payload(mir_id, type_text)) }
-    if v4_codegen_llvm_sum_carries_shared_dyn(mir_id, type_text) { give back "" }
+    if v4_codegen_llvm_sum_carries_dyn(mir_id, type_text) { give back "" }
     if not v4_codegen_llvm_type_holds_dyn(mir_id, type_text, 0) { give back "" }
     if v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, type_text) }
     if v4_mir_scalar_sum_kind(mir_id, type_text) != "" or v4_ty_is_native_scalar_sum(v4_mir_ty_id(mir_id), type_text) or v4_ty_is_maybe_type(type_text) or type_text.starts_with("result<") { give back "native maybe/result values that hold dyn values are not yet supported: " + type_text }

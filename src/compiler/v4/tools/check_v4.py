@@ -18801,6 +18801,9 @@ NATIVE_SHARED_VIEWS_EXPECTED = ("3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nsta
 # views, guards and Weak handles: examples/shared_dyn_native.fk, exit 0.
 NATIVE_SHARED_DYN_EXPECTED = ("ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n")
 # Loop items, moved elements and nested lists of dyn values:
+# examples/dyn_carriers_native.fk, exit 0.
+NATIVE_DYN_CARRIERS_EXPECTED = ("scout\ntank T5\n4\n8\n5\ntank T5\ntank T1\n0\nbad id -1\n1\ntank T1\nbad id -3\nbad id -3\n-3\nno dock -3\n"
+                                "tank T9\n2\n7\n3\n0\nskipped\n7\n")
 # examples/dyn_lists_native.fk, exit 0.
 NATIVE_DYN_LISTS_EXPECTED = ("pilot P3\ndrone 7\npilot P5\ndrone 7\n23\n-7\npilot P3\n4\nalpha 31\ndrone 2\ndrone 1\nbravo 9\npilot P9\n1\n0\n2\n4\n6\npilot P8\ndrone 8\n")
 NATIVE_SHARED_PANIC = "Shared value is already mutably borrowed"
@@ -18848,9 +18851,9 @@ NATIVE_SHARED_REJECTED = (
     ("tier3_shared_result_err_handle", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask make() -> result<int, Shared<P>> {\n    give back err(Shared<P>::new(P { x: 1 }))\n}\n"
      "task main() -> int {\n    pilot r = make()\n    give back 0\n}\n",
      "native result error payloads of Shared handles are not yet supported: result<int,Shared<P>>"),
-    ("tier3_shared_result_owned_error", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask make() -> result<Shared<P>, word> {\n    give back err(\"lost\" + \"!\")\n}\n"
-     "task main() -> int {\n    pilot r = make()\n    give back 0\n}\n",
-     "native results of a Shared handle with an owned error are not yet supported: result<Shared<P>,word>"),
+    ("tier3_shared_result_owned_error", "use std::mem::{Shared, Weak}\nshape P { x: int }\nshape Fault { why: word }\ntask make() -> result<Shared<P>, Fault> {\n"
+     "    give back err(Fault { why: \"lost\" + \"!\" })\n}\ntask main() -> int {\n    pilot r = make()\n    give back 0\n}\n",
+     "native maybe/result aggregate payloads that own words are not yet supported: Fault"),
     # Guard and view projections are borrowed storage inside the box.
     ("tier3_shared_guard_field_move", "use std::mem::{Shared, Weak}\nshape P { x: int, name: word }\ntask steal(lend s: Shared<P>) -> word {\n    check result s.borrow_mut() {\n"
      "        ok(g) -> give back g.name\n        err(e) -> give back \"busy\"\n    }\n    give back \"none\"\n}\n"
@@ -19672,11 +19675,16 @@ NATIVE_DYN_OWNED_REJECTED = (
     ("tier3_dyn_owned_list_read", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n    pilot xs: List<Holder> = [Holder { u: make(1) }]\n"
      "    pilot y = xs[0]\n    give back y.u.power()\n}\n",
      "native reads of dyn values out of list elements are not yet supported; lend the element: xs [ 0 ]"),
-    ("tier3_dyn_owned_maybe", NATIVE_DYN_OWNED_UNIT + "task pick(k: int) -> maybe<dyn Unit> {\n    if k > 0 { give back some(make(k)) }\n"
-     "    give back nobody\n}\ntask main() -> int {\n    pilot m = pick(1)\n    give back 0\n}\n",
-     "native maybe/result values that hold dyn values are not yet supported: maybe<dyn Unit>"),
-    ("tier3_dyn_owned_result", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot r: result<dyn Unit, word> = ok(make(1))\n    give back 0\n}\n",
-     "native maybe/result values that hold dyn values are not yet supported: result<dyn Unit,word>"),
+    # A carrier drops one box and an error word: not an aggregate that holds a
+    # box, not an owned error of another type, and list glue drops no carrier box.
+    ("tier3_dyn_owned_maybe_holder", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n"
+     "    pilot m: maybe<Holder> = some(Holder { u: make(1) })\n    give back 0\n}\n",
+     "native maybe/result aggregate payloads that own words are not yet supported: Holder"),
+    ("tier3_dyn_owned_result_error", NATIVE_DYN_OWNED_UNIT + "shape Fault { why: word }\ntask load(k: int) -> result<dyn Unit, Fault> {\n"
+     "    if k < 0 { give back err(Fault { why: word_from_int(k) }) }\n    give back ok(make(k))\n}\ntask main() -> int {\n    pilot r = load(1)\n    give back 0\n}\n",
+     "native maybe/result values that hold dyn values are not yet supported: result<dyn Unit,Fault>"),
+    ("tier3_dyn_owned_maybe_list", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot xs: List<maybe<dyn Unit>> = [some(make(1)), nobody]\n    give back 0\n}\n",
+     "native lists of maybe/result values holding dyn values are not yet supported: List<maybe<dyn Unit>>"),
     ("tier3_dyn_owned_map", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot mut m: Map<word, dyn Unit> = {\"b\": make(2)}\n"
      "    m.set(\"a\", make(1))\n    give back 0\n}\n",
      "native maps and sets of dyn values are not yet supported: Map<word,dyn Unit>"),
@@ -19784,6 +19792,7 @@ def check_v4_native_shapes() -> None:
         ("shared_views", "shared_views_native.fk", NATIVE_SHARED_VIEWS_EXPECTED),
         ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
         ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
+        ("dyn_carriers", "dyn_carriers_native.fk", NATIVE_DYN_CARRIERS_EXPECTED),
         ("generics", "generics_native.fk", NATIVE_GENERICS_EXPECTED),
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),
