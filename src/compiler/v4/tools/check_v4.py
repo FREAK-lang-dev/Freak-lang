@@ -18779,6 +18779,9 @@ NATIVE_SHARED_FIELDS_EXPECTED = ("90\n35\n80\n3\nnew-1 lead-40\nswap-7\n5\n2\nle
 # Nested handles and whole payloads through views and guards:
 # examples/shared_views_native.fk, exit 0.
 NATIVE_SHARED_VIEWS_EXPECTED = ("3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nstart!\nline 1\nline 2\n8\n9\n9\n")
+# One box under Shared<T> and Shared<dyn D> handles, scene graphs, erased
+# views, guards and Weak handles: examples/shared_dyn_native.fk, exit 0.
+NATIVE_SHARED_DYN_EXPECTED = ("ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n")
 NATIVE_SHARED_PANIC = "Shared value is already mutably borrowed"
 NATIVE_SHARED_RUNTIME = ("alloc", "retain", "release", "downgrade", "release_weak", "upgrade", "unique",
                          "begin_read", "end_read", "begin_write", "end_write")
@@ -19661,7 +19664,7 @@ NATIVE_DYN_OWNED_REJECTED = (
      "native maps and sets of dyn values are not yet supported: Map<word,dyn Unit>"),
     ("tier3_dyn_owned_shared", "use std::mem::{Shared, Weak}\n" + NATIVE_DYN_OWNED_UNIT
      + "task main() -> int {\n    pilot s = Shared<dyn Unit>::new(make(1))\n    give back 0\n}\n",
-     "native Shared handles of dyn values are not yet supported: Shared<dyn Unit>"),
+     "native Shared::new of an owned dyn value is not yet supported; share the concrete value: Shared < dyn Unit > :: new ( make ( 1 ) )"),
     ("tier3_dyn_owned_task_value", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot u = make(2)\n    pilot g = consume\n    give back g(u)\n}\n",
      "native task values and closures with dyn values are not yet supported: task(u:dyn Unit)->int"),
     # Projecting a dyn slot out of a temporary would move its box out.
@@ -19761,6 +19764,7 @@ def check_v4_native_shapes() -> None:
         ("shared", "shared_native.fk", NATIVE_SHARED_EXPECTED),
         ("shared_fields", "shared_fields_native.fk", NATIVE_SHARED_FIELDS_EXPECTED),
         ("shared_views", "shared_views_native.fk", NATIVE_SHARED_VIEWS_EXPECTED),
+        ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
         ("generics", "generics_native.fk", NATIVE_GENERICS_EXPECTED),
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),
