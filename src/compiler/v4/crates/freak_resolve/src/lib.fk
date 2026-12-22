@@ -35,6 +35,31 @@ pilot v4_resolve_scope_plain_set = "\n"
 pilot v4_resolve_scope_mangled_set = "\n"
 -- The binding of a name two uses of one module bring in (never a name).
 pilot v4_resolve_scope_ambiguous = "\t"
+-- Module scopes for types, constants and globals (see v4_resolve_bind_item_
+-- scopes). One row per scoped item: plain name, scoped name, module row, "1" when
+-- another module may name it.
+pilot v4_resolve_item_scope_plain = 0
+pilot v4_resolve_item_scope_mangled = 0
+pilot v4_resolve_item_scope_module = 0
+pilot v4_resolve_item_scope_public = 0
+pilot v4_resolve_item_scope_ready = 0
+pilot v4_resolve_item_scope_plain_set = "\n"
+pilot v4_resolve_item_scope_mangled_set = "\n"
+-- One row per name a use binds to another module's item: the importing
+-- module, the name it binds, and the item's module and plain name. A
+-- namespace row has the item name "" and the use's offset for a module.
+pilot v4_resolve_item_use_importer = 0
+pilot v4_resolve_item_use_name = 0
+pilot v4_resolve_item_use_target = 0
+pilot v4_resolve_item_use_item = 0
+pilot v4_resolve_item_use_names = "\n"
+-- "<name>@<module>" rows: every definition; every local and parameter; the
+-- tasks the task scopes below must rename, whoever else declares them.
+pilot v4_resolve_item_declared = "\n"
+pilot v4_resolve_item_locals = "\n"
+pilot v4_resolve_item_tasks_forced = "\n"
+-- Refusals found before a resolve index exists to hold them.
+pilot v4_resolve_item_scope_diags = 0
 
 task v4_resolve_init() -> void {
     if v4_resolve_ready == 0 {
@@ -1088,31 +1113,6 @@ task v4_resolve_record_module_linkage(resolve_id: int, hir_id: int) -> void {
 -- Everything else keeps its plain name, and a build with none of these is
 -- lowered once.
 -- ===================================================================
--- One row per scoped item: plain name, scoped name, module row, "1" when
--- another module may name it.
-pilot v4_resolve_item_scope_plain = 0
-pilot v4_resolve_item_scope_mangled = 0
-pilot v4_resolve_item_scope_module = 0
-pilot v4_resolve_item_scope_public = 0
-pilot v4_resolve_item_scope_ready = 0
-pilot v4_resolve_item_scope_plain_set = "\n"
-pilot v4_resolve_item_scope_mangled_set = "\n"
--- One row per name a use binds to another module's item: the importing
--- module, the name it binds, and the item's module and plain name. A
--- namespace row has the item name "" and the use's offset for a module.
-pilot v4_resolve_item_use_importer = 0
-pilot v4_resolve_item_use_name = 0
-pilot v4_resolve_item_use_target = 0
-pilot v4_resolve_item_use_item = 0
-pilot v4_resolve_item_use_names = "\n"
--- "<name>@<module>" rows: every definition; every local and parameter; the
--- tasks the task scopes below must rename, whoever else declares them.
-pilot v4_resolve_item_declared = "\n"
-pilot v4_resolve_item_locals = "\n"
-pilot v4_resolve_item_tasks_forced = "\n"
--- Refusals found before a resolve index exists to hold them.
-pilot v4_resolve_item_scope_diags = 0
-
 -- A walk over the nontrivia tokens of one stream, with the context name
 -- binding needs. v4_resolve_walk_next moves to the next token.
 pilot v4_resolve_walk_stream = 0 - 1
