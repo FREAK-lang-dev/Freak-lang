@@ -1898,6 +1898,30 @@ task v4_resolve_scope_count() -> int {
     give back array_len(v4_resolve_scope_plain)
 }
 
+-- Every name this build gave a module scope, one `<module> <scoped name>`
+-- line each. Another module that declares the same name can change them, so
+-- incremental builds key a module's object on them.
+task v4_resolve_scoped_names() -> word {
+    pilot parts = array_new()
+    pilot idx = 0
+    repeat until idx >= v4_resolve_item_scope_count() {
+        pilot item_name: word = array_get(v4_resolve_item_scope_mangled, idx)
+        pilot item_module: word = array_get(v4_resolve_item_scope_module, idx)
+        array_push(parts, item_module + " " + item_name + "\n")
+        idx += 1
+    }
+    idx = 0
+    repeat until idx >= v4_resolve_scope_count() {
+        pilot task_name: word = array_get(v4_resolve_scope_mangled, idx)
+        pilot task_module: word = array_get(v4_resolve_scope_module, idx)
+        array_push(parts, task_module + " " + task_name + "\n")
+        idx += 1
+    }
+    pilot names = word_join(parts)
+    array_release(parts)
+    give back names
+}
+
 -- The scope prefix of a module's renamed tasks.
 task v4_resolve_scope_prefix(module_id: int) -> word {
     if v4_module_origin(module_id) == v4_module_origin_std { give back "std_" + v4_module_name(module_id) }
