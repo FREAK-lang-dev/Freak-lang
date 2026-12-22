@@ -14911,7 +14911,7 @@ task v4_ty_http_server_signature(kind: word) -> word {
     give back ""
 }
 
--- V3.5's ui:: builtins (std::ui, the window layer COCKPIT draws with): a
+-- V3.5's window builtins (std's ui module, the window layer COCKPIT draws with): a
 -- window is an int handle, poll_events fills one queue that the event_*
 -- calls read by index, and every coordinate and colour channel is an int.
 -- Only Windows has a backend (freakc/runtime/ui/win32_backend.c); any other
