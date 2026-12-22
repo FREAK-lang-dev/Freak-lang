@@ -1,0 +1,25 @@
+-- `use std::mem::Shared` alone names the same handle in a carrier as
+-- `use std::mem::{Shared, Weak}` does.
+-- bible: 4.4
+-- expect: run
+-- stdout: 6
+-- stdout: 2
+use std::mem::Shared
+
+shape Tank { hp: int, name: word }
+task tank(hp: int) -> Shared<Tank> { give back Shared::new(Tank { hp: hp, name: "T" + word_from_int(hp) }) }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task pick(k: int) -> maybe<Shared<Tank>> {
+    if k > 0 { give back some(tank(k)) }
+    give back nobody
+}
+task main() -> int {
+    pilot first = pick(6) or else tank(1)
+    pilot other = pick(0) or else tank(2)
+    say hp_of(lend first)
+    say hp_of(lend other)
+    give back 0
+}
