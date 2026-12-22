@@ -79,6 +79,11 @@ CLI from the release commit's own `src/compiler/v4` (unlocked mode) and smoke
 tests it on every target. `tests/v3_v4_bootstrap_ci.py --development-only`
 does the same locally and in CI.
 
+`freak v4 --version` and `bootstrap-report.json` name the commit an unlocked
+bundle was built from: the checkout's `HEAD`, `HEAD` plus `-modified` when
+tracked V4 files differ from it, or `unrecorded` when the sources are not in a
+FREAK Git checkout. Only a `--locked` bundle names the pin below.
+
 ## The locked bootstrap
 
 `freak bootstrap-v4 --source=<v4 source> --output=<new dir> --locked`

@@ -692,6 +692,47 @@ task cli_bootstrap_git_check(source_root: word) -> bool {
     give back cli_bootstrap_git_verified
 }
 
+-- One quiet Git query in the selected source directory. Any failure (no Git, no
+-- checkout, an untrusted owner) is the single character "!", never an error.
+task cli_bootstrap_git_line(git_executable: word, source_root: word, first: word, second: word, third: word, fourth: word) -> word {
+    pilot query = process::command_new(git_executable)
+    process::command_arg(query, "-C")
+    process::command_arg(query, source_root)
+    process::command_arg(query, first)
+    process::command_arg(query, second)
+    if third != "" { process::command_arg(query, third) }
+    if fourth != "" { process::command_arg(query, fourth) }
+    pilot status = process::command_run(query, 10000, 1048576, 65536)
+    pilot mut answer = "!"
+    if status == 2 and process::command_exit_code(query) == 0 {
+        pilot bytes: ByteBuffer = process::command_stdout_bytes(query)
+        pilot text = bytes.to_word().trim()
+        if bytes.status() == 0 { answer = text }
+        bytes.release()
+    }
+    process::command_release(query)
+    give back answer
+}
+
+-- bootstrap.toml's source_commit names the locked pin, not the tree an unlocked
+-- run builds. Name that tree instead: the checkout's HEAD, HEAD-modified when
+-- tracked V4 files differ from it, or "unrecorded" outside a FREAK checkout.
+task cli_bootstrap_unlocked_commit(source_root: word) -> word {
+    pilot git_executable = cli_bootstrap_git_executable()
+    pilot mut prefix = cli_bootstrap_source_prefix
+    if prefix != "" { prefix = prefix + "/" }
+    if cli_bootstrap_git_line(git_executable, source_root, "rev-parse", "--show-prefix", "", "") != prefix { give back "unrecorded" }
+    -- A copy of the sources inside somebody else's checkout is not tracked there.
+    if cli_bootstrap_git_line(git_executable, source_root, "ls-files", "--error-unmatch", "bootstrap.toml", "") != "bootstrap.toml" { give back "unrecorded" }
+    pilot head = cli_bootstrap_git_line(git_executable, source_root, "rev-parse", "--verify", "HEAD", "")
+    if not cli_bootstrap_hex(head, 40) { give back "unrecorded" }
+    -- "." keeps generated files elsewhere in the checkout out of the answer.
+    pilot changes = cli_bootstrap_git_line(git_executable, source_root, "status", "--porcelain", "--untracked-files=no", ".")
+    if changes == "!" { give back "unrecorded" }
+    if changes != "" { give back head + "-modified" }
+    give back head
+}
+
 task cli_bootstrap_snapshot_runtime(runtime: int, owned: int) -> bool {
     pilot mut index = 0
     pilot mut size = 0
@@ -1084,6 +1125,7 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
     }
     fs::result_release(source)
     if cli_bootstrap_error == "" and locked { cli_bootstrap_git_check(source_path) }
+    if cli_bootstrap_error == "" and not locked { cli_bootstrap_source_commit = cli_bootstrap_unlocked_commit(source_path) }
     if cli_bootstrap_error != "" { give back false }
     pilot builder = process::executable_path()
     if not cli_output_path_absolute(builder) { give back cli_bootstrap_fail("cannot identify the running native V3.5 builder") }
