@@ -644,10 +644,33 @@ module declares (`imported name is declared by this module too`), two uses
 selecting one name (`two uses select one name`, bible 17.4) or a use of a
 name two globs bring in (`name is imported from two modules`), a call to a
 task private to another module, and an item that already spells a scoped
-name. Types, constants and globals still share one namespace (`item declared
-in two modules`). Evidence: `check_v4_native_module_scopes`
+name. Evidence: `check_v4_native_module_scopes`
 (`examples/modules_scopes/`, exact output, symbol linkage, 7 rejections) and
 the `scoped_*` safety cases.
+
+**Module scopes for types, constants and globals, and `m::x`**
+(`v4_resolve_bind_item_scopes`). HIR stores type texts, so these names are
+bound in the token stream right after the first HIR lowering, and
+`v4_module_graph_lower_joined` then parses and lowers the joined input once
+more; a build that needs no such scope keeps its first lowering. An item gets
+the scoped name `<module>__<name>` (`ops__alpha__Ship`; std modules
+`std_<module>__`, the entry `entry__`) when another module declares the name
+too, when a module that does not import it has a local of that name, or when a
+use reaches it under another name or through its module. The entry keeps its
+names where only another module declares one too. Tasks reached through a
+module take the task scopes above. `use a::b` and `use a::b as x` record a
+namespace (`v4_module_import_set_namespace`) instead of selecting items;
+`b::item` then becomes the one identifier its item has, in code, types and
+interpolations. Diagnostics and LLVM type names show the scoped name. Fields,
+labels, route cases, parameters and pattern names keep their spelling
+(`v4_resolve_walk_*`). Named refusals: a private or missing item behind a
+module path, `two uses bind one namespace`, `two uses select one name` (also
+for aliases), `name is imported from two modules`, `local reuses a
+module-scoped name`, a scoped name spelled in source, and `item declared in
+two modules` for an extern task, whose name is its C symbol. Evidence:
+`check_v4_native_module_names` (`examples/modules_names/`, exact output, type
+names, per-module globals, 13 rejections) and the `own_shape_run`,
+`alias_shape_run`, `namespace_*` and `local_shadow_run` safety cases.
 
 **Hangar packages** (`freak_driver`, V3.5's `src/cli/package_*.fk` layout).
 The entry's project is the nearest enclosing directory with a `hangar.toml`
@@ -662,11 +685,13 @@ is one Hangar unit (`v4_package_*`, `v4_module_package`); its modules are
 module rows of origin `package` named `<alias>::<module>`, and a module of a
 package resolves `use m::...` against that package only. A dependent selects
 items through the package's `[exports]` (`public = "module::item"`), as in
-V3.5: `use geo_kit::{area, perimeter as edge}`; resolve checks each export
+V3.5: `use geo_kit::{area, perimeter as edge}`, or names the package with
+`use geo_kit` or `use geo_kit as geo` and writes `geo::area`, which loads every
+exported module; resolve checks each export
 against its module (`v4_module_export_*` rows). A `launch(package)` item is
 importable by every module of its own unit and refused to dependents
-(`imported item is package-private`, bible 17.5). Named refusals: namespace,
-glob and inner-module imports of a package (`package imports need a
+(`imported item is package-private`, bible 17.5). Named refusals: glob
+and inner-module imports of a package (`package imports need a
 selected list`), `package does not export this item`, `package export names
 an undeclared module`, `dependency package not found` (Git and registry
 sources in Hangar's private store, and lock verification, are not read by V4
