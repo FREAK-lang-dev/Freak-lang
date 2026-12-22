@@ -24,6 +24,9 @@ from v3_v35_language import require_ok
 
 # Policies whose heap-word clone count must be zero with the current compiler.
 ELIDED = ('elide', 'elide_empty', 'lend')
+# The call itself copies nothing, and the task copies the lent word once,
+# where it returns or stores it.
+KEPT = 'lend_keep'
 
 PREAMBLE = '''extern task v4_word_copy_reset() -> void
 extern task v4_word_copy_calls() -> int
@@ -40,7 +43,7 @@ WRAPPER = '''#include "freak_runtime.h"
 static int64_t calls, copied;
 freak_word __real_freak_word_clone(freak_word source);
 freak_word __wrap_freak_word_clone(freak_word source) {
-    if (source.heap && source.data) { calls++; copied += source.length; }
+    if ((source.heap || source.borrowed) && source.data) { calls++; copied += source.length; }
     return __real_freak_word_clone(source);
 }
 void v4_word_copy_reset(void) { calls = copied = 0; }
@@ -128,13 +131,13 @@ CASES = {
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         pilot kept = identity(owner); owner = "new" + " owner";
         say kept; say owner; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner\nnew owner\n', 'lend'),
+    ''', 'original owner\nnew owner\n', 'lend_keep'),
     'aliased_return': ('''task identity(text: word) -> word {
         pilot alias = text; give back alias; }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         pilot kept = identity(owner); owner = "new" + " owner";
         say kept; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner\n', 'lend'),
+    ''', 'original owner\n', 'lend_keep'),
     'empty_replace_escape': ('''task identity(text: word) -> word {
         give back text.replace("", "ignored"); }
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
@@ -146,7 +149,7 @@ CASES = {
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         pilot kept = outer(owner); owner = "new" + " owner";
         say kept; say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner\n', 'lend'),
+    ''', 'original owner\n', 'lend_keep'),
     'parameter_rebinding': ('''task change(text: word, enabled: bool) -> word {
         if enabled { text += " changed"; give back text; }
         give back text;
@@ -154,7 +157,7 @@ CASES = {
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say change(owner, true); say change(owner, false); say owner;
         say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', 'original owner changed\noriginal owner\noriginal owner\n', 'lend'),
+    ''', 'original owner changed\noriginal owner\noriginal owner\n', 'lend_keep'),
     'parameter_shadow': ('''task read(text: word) -> int {
         { pilot text = text + " extra"; give back text.length(); }
         give back text.length(); }
@@ -166,7 +169,7 @@ CASES = {
     task main() { pilot owner = "original" + " owner"; v4_word_copy_reset();
         say save(owner); owner = "new" + " owner"; say saved;
         say v4_word_copy_calls(); say v4_word_copy_bytes(); }
-    ''', '14\noriginal owner\n', 'lend'),
+    ''', '14\noriginal owner\n', 'lend_keep'),
     'later_argument_mutation': (BYTE + '''pilot global_word = "OLD" + " owner"
     task replace_global() -> int { global_word = "NEW" + " owner"; give back 0; }
     task main() { v4_word_copy_reset(); say byte(global_word, replace_global());
@@ -210,7 +213,7 @@ def with_global_owner(program: str) -> str:
 # that escapes, rebinds or recurses. The same programs with a global owner must
 # still copy it: only a task proven to observe may borrow a global.
 CASES.update({'global_owner_' + name: (with_global_owner(program), expected, 'retain')
-              for name, (program, expected, policy) in list(CASES.items()) if policy == 'lend'})
+              for name, (program, expected, policy) in list(CASES.items()) if policy in ('lend', KEPT)})
 
 
 def main() -> int:
@@ -260,10 +263,12 @@ def main() -> int:
                 lines = result.stdout.splitlines(keepends=True)
                 assert ''.join(lines[:-2]) == expected and not result.stderr, (label, name, result)
                 calls, copied = map(int, lines[-2:])
-                if policy == 'retain' or (policy in ELIDED and label == 'baseline'):
+                if policy == 'retain' or (policy in (*ELIDED, KEPT) and label == 'baseline'):
                     assert calls > 0 and copied >= 0, (label, name, calls, copied)
                     if policy != 'elide_empty':
                         assert copied > 0, (label, name, calls, copied)
+                elif policy == KEPT:
+                    assert calls == 1 and copied > 0, (label, name, calls, copied)
                 elif policy in ELIDED:
                     assert calls == 0 and copied == 0, (label, name, calls, copied)
                 records.append({'compiler': label, 'case': name, 'policy': policy,
