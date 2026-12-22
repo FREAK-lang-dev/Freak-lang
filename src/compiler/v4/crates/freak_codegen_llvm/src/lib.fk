@@ -4589,6 +4589,8 @@ task v4_codegen_llvm_llvm_type_layout_uncached(records: word, text: word, target
             if payload != "" { entries = entries + "," + v4_codegen_llvm_layout_entry(payload) }
             give back v4_target_struct_layout(target_spec, entries)
         }
+        -- The closed carriers have no record: a tag, then the int or handle.
+        if text == "%freak_maybe_int" or text == "%freak_result_word_word" { give back v4_codegen_llvm_llvm_type_layout(records, "{" + " i1, i64 " + "}", target_spec, depth + 1) }
         give back ""
     }
     if text.starts_with("{") {
@@ -6078,6 +6080,7 @@ task v4_codegen_llvm_reached_sum_types(mir_id: int, type_text: word, depth: int)
     if v4_codegen_llvm_sum_reach_seen.contains("," + canonical + ",") { give back "" }
     v4_codegen_llvm_sum_reach_seen = v4_codegen_llvm_sum_reach_seen + canonical + ","
     if v4_codegen_llvm_is_list(mir_id, canonical) { give back v4_codegen_llvm_reached_sum_types(mir_id, v4_codegen_llvm_list_element(mir_id, canonical), depth + 1) }
+    if v4_codegen_llvm_is_shared_handle(mir_id, canonical) { give back v4_codegen_llvm_reached_sum_types(mir_id, v4_codegen_llvm_shared_payload(mir_id, canonical), depth + 1) }
     pilot out = ""
     pilot kind = v4_codegen_llvm_aggregate_kind(mir_id, canonical)
     if kind == "array" { give back v4_codegen_llvm_reached_sum_types(mir_id, v4_ty_fixed_array_element_type(canonical), depth + 1) }
@@ -6946,6 +6949,8 @@ task v4_codegen_llvm_is_lendable_storage(mir_id: int, type_text: word) -> bool {
     if v4_codegen_llvm_aggregate_kind(mir_id, type_text) != "" or v4_codegen_llvm_route_signature(mir_id, type_text) >= 0 or v4_codegen_llvm_is_list(mir_id, type_text) or v4_codegen_llvm_is_map(mir_id, type_text) { give back true }
     pilot shared_base = v4_codegen_llvm_shared_base(mir_id, type_text)
     if shared_base == "Shared" or shared_base == "Weak" { give back true }
+    -- Only a view of a boxed carrier: MIR's sum proof admits no other loan.
+    if v4_mir_scalar_sum_kind(mir_id, type_text) != "" { give back true }
     give back type_text == v4_ty_int or type_text == v4_ty_uint or type_text == v4_ty_tiny or type_text == v4_ty_num or type_text == v4_ty_float or type_text == v4_ty_float32 or type_text == v4_ty_bool or type_text == v4_ty_char
 }
 
@@ -8951,7 +8956,16 @@ task v4_codegen_llvm_native_shared_payload_error(mir_id: int, type_text: word, d
     if payload == v4_ty_void or payload == v4_ty_never { give back "native Shared payloads of void are not supported: " + type_text }
     if v4_codegen_llvm_is_shared_handle(mir_id, payload) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, payload, depth + 1) }
     if v4_codegen_llvm_is_list(mir_id, payload) { give back v4_codegen_llvm_native_list_slot_error(mir_id, payload, depth + 1) }
-    if v4_ty_is_native_scalar_sum(v4_mir_ty_id(mir_id), payload) or v4_mir_scalar_sum_kind(mir_id, payload) != "" or v4_ty_is_maybe_type(payload) { give back "native Shared payloads of maybe/result values are not yet supported: " + type_text }
+    -- A carrier is boxed by value, as a list stores one: the drop helper
+    -- releases its one word field, and a read through a view or a guard
+    -- copies it. A carrier of a handle, a dyn value or a loan has glue only
+    -- as a local.
+    if v4_mir_scalar_sum_kind(mir_id, payload) != "" {
+        if v4_codegen_llvm_type_names_shared(mir_id, payload) or v4_codegen_llvm_sum_has_loan_payload(mir_id, payload) or v4_codegen_llvm_is_owned_dyn(mir_id, v4_codegen_llvm_sum_handle_type(mir_id, payload)) { give back "native Shared boxes of maybe/result values holding handles, dyn values or loans are not yet supported: " + type_text }
+        give back v4_codegen_llvm_native_sum_error(mir_id, payload, depth + 1)
+    }
+    pilot unadmitted = v4_codegen_llvm_unadmitted_sum_error(mir_id, payload)
+    if unadmitted != "" { give back unadmitted }
     if v4_ty_is_closure_type(payload) { give back "native Shared payloads of closures are not yet supported: " + type_text }
     if v4_codegen_llvm_is_borrow_error(mir_id, payload) { give back "native Shared payloads of BorrowError are not supported: " + type_text }
     -- A handle is indirection (bible 1.5): `shape Node { kids:
@@ -10692,7 +10706,7 @@ task v4_codegen_llvm_collect_owned_special_lines(parts: int, mir_id: int, body_i
     if kind == v4_mir_rvalue_use_place {
         pilot place = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
         pilot address = v4_codegen_llvm_place_address(parts, mir_id, body_id, place, "r" + word_from_int(rvalue_id))
-        if v4_mir_place_is_in_global(mir_id, body_id, place) and not v4_codegen_llvm_rvalue_is_read_operand(mir_id, body_id, rvalue_id) {
+        if (v4_mir_place_is_in_global(mir_id, body_id, place) and not v4_codegen_llvm_rvalue_is_read_operand(mir_id, body_id, rvalue_id)) or v4_mir_place_is_boxed_carrier(mir_id, body_id, place) {
             v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_global_place_copy_lines(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id), target, address))
             give back true
         }
@@ -10827,12 +10841,13 @@ task v4_codegen_llvm_move_clear_line(mir_id: int, body_id: int, rvalue_id: int) 
 -- After a place read: a whole move clears the flag; a partial move nulls
 -- each word leaf it took, so the aggregate's own drop skips them.
 -- A read of a global's field or slot copies it (Meiya does not track
--- globals, so nothing moves out): a word shares, an aggregate with word
+-- globals, so nothing moves out), and so does a read of a boxed maybe or
+-- result (v4_mir_place_is_boxed_carrier): a word shares, an aggregate with word
 -- leaves deep-copies through its clone helper, anything else loads bits.
 task v4_codegen_llvm_global_place_copy_lines(mir_id: int, type_text: word, target: word, address: word) -> word {
     pilot llvm_type = v4_codegen_llvm_type(type_text)
     if type_text == "word" { give back "  " + target + ".held = load i64, ptr " + address + "\n  " + target + " = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 " + target + ".held)\n" }
-    if v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0) > 0 { give back "  " + target + " = call " + llvm_type + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, type_text) + "(ptr " + address + ")\n" }
+    if v4_codegen_llvm_word_leaf_count(mir_id, type_text, 0) > 0 or v4_codegen_llvm_needs_clone_helper(mir_id, type_text) { give back "  " + target + " = call " + llvm_type + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, type_text) + "(ptr " + address + ")\n" }
     give back "  " + target + " = load " + llvm_type + ", ptr " + address + "\n"
 }
 
@@ -10992,7 +11007,7 @@ task v4_codegen_llvm_drop_plan_error(mir_id: int) -> word {
             if v4_mir_rvalue_kind(mir_id, body, value) == v4_mir_rvalue_use_place and (v4_codegen_llvm_word_leaf_count(mir_id, v4_mir_rvalue_ty(mir_id, body, value), 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, v4_mir_rvalue_ty(mir_id, body, value)) != "") {
                 pilot place_kind = v4_mir_place_kind(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value))
                 pilot borrowed: word = array_get(lent, value)
-                if (place_kind == v4_mir_place_field or place_kind == v4_mir_place_index) and borrowed != "1" and not v4_mir_runtime_rvalue_moves_part(mir_id, body, value) and not v4_mir_place_is_in_global(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value)) { error = "native partial moves out of aggregates that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
+                if (place_kind == v4_mir_place_field or place_kind == v4_mir_place_index) and borrowed != "1" and not v4_mir_runtime_rvalue_moves_part(mir_id, body, value) and not v4_mir_place_is_in_global(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value)) and not v4_mir_place_is_boxed_carrier(mir_id, body, v4_mir_rvalue_lhs(mir_id, body, value)) { error = "native partial moves out of aggregates that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
             }
             value += 1
         }
