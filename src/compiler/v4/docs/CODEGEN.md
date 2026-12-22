@@ -62,8 +62,8 @@ feature and pin each message.
 | --- | --- |
 | `x86_64-unknown-linux-gnu` | primary development and CI host |
 | `aarch64-unknown-linux-gnu` | native CI lane on ubuntu-24.04-arm |
-| `aarch64-apple-darwin` | native CI lane on macOS |
-| `x86_64-w64-windows-gnu` | LLVM-MinGW UCRT toolchain |
+| `aarch64-apple-darwin` | native CI lane on macOS; linking needs the macOS SDK |
+| `x86_64-w64-windows-gnu` | LLVM-MinGW UCRT toolchain, on Windows and from Linux |
 | `wasm32-unknown-wasip1` | Web lane; linked freestanding by `wasm_target.py` with wasm-ld, no wasi-libc; `wasm/run_wasi.mjs` runs it |
 
 Layouts and ABI shapes are checked against Clang itself: the layout and ABI
