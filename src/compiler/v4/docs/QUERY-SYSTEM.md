@@ -102,8 +102,9 @@ salsa-style database. What exists is the executable skeleton of it:
   [COMPILER-PIPELINE.md](COMPILER-PIPELINE.md)); only editor and tool
   requests use it. There is no on-disk cache between processes except
   explicit snapshots and the per-module native objects of
-  `build_v4.py --incremental` (below the compiler, see "Per-module
-  incremental objects" in COMPILER-PIPELINE.md), and no parallel (XM3)
+  `build_v4.py --incremental`, which also lets the compiler skip the bodies
+  of unchanged modules (see "Per-module incremental objects" in
+  COMPILER-PIPELINE.md), and no parallel (XM3)
   query execution.
 
 These are the next steps for this subsystem, in roughly that order. The
