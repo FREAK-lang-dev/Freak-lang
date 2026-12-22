@@ -1371,7 +1371,7 @@ task v4_mir_check_dyn_lend_erasure_rvalue(mir_id: int, body_id: int, target_ty: 
     -- An owned erasure is already wrapped in its DynBox: check the
     -- concrete operand going into the box, not the box's dyn type.
     pilot checked = source_rvalue
-    if v4_mir_rvalue_is_owned_dyn_erasure(mir_id, body_id, checked) {
+    if v4_mir_rvalue_erases_to_owned_dyn(mir_id, body_id, checked) {
         checked = v4_mir_rvalue_lhs(mir_id, body_id, checked)
         if checked < 0 { give back }
     }
