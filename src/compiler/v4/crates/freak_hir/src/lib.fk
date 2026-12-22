@@ -11234,6 +11234,15 @@ task v4_hir_stmt_deferred_if(stream: int, first: int, end: int) -> int {
     give back 0 - 1
 }
 
+-- Where an `if` that starts here ends, with its whole else chain and with an
+-- `eventually` in front of it. -1 when the statement is neither.
+task v4_hir_stmt_conditional_end(stream: int, first: int, end: int) -> int {
+    if v4_hir_stmt_is_if(stream, first) { give back v4_hir_stmt_if_end(stream, first, end) }
+    pilot deferred = v4_hir_stmt_deferred_if(stream, first, end)
+    if deferred < 0 { give back 0 - 1 }
+    give back v4_hir_stmt_if_end(stream, deferred, end)
+}
+
 -- The `if` of an `else if`, or -1.
 task v4_hir_stmt_else_if(stream: int, else_at: int, end: int) -> int {
     pilot at = v4_hir_form_next(stream, else_at + 1)
