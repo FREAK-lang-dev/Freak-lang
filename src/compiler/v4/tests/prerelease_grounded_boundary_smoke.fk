@@ -73,7 +73,7 @@ task v4_prerelease_boundary_run() -> void {
     } else {
         v4_prerelease_boundary_assert(v4_parse_is_fixed_pilot_keyword(stream, modifier) == paired, "exact contextual lookahead")
         if prefix == "closure" {
-            pilot name_token = v4_mir_closure_local_decl_name_token(stream, modifier, v4_lex_token_count(stream))
+            pilot name_token = v4_hir_stmt_local_decl_name(stream, modifier, v4_lex_token_count(stream))
             if paired {
                 v4_prerelease_boundary_assert(name_token >= 0 and v4_lex_token_syntax_value(stream, name_token) == "inner", "closure local has exact declared name")
             } else {
