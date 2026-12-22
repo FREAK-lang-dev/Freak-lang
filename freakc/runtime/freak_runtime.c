@@ -3555,13 +3555,17 @@ int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
     return freak_llvm_owned_adopt_record(pointer, length) ? pointer : 0;
 }
 
-freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length) {
+freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length, bool* untracked) {
+    *untracked = false;
 #ifndef FREAK_SLAB_ASAN_ACTIVE
     if (length < FREAK_LLVM_WORD_INLINE_BYTES) {
         /* The first word goes through try_adopt_sized below, which also
            registers the ownership audit. */
         if (freak_llvm_owned_bucket_count != 0) {
-            if (!freak_llvm_owned_ensure_capacity()) return NULL;
+            if (!freak_llvm_owned_ensure_capacity()) {
+                *untracked = true;
+                return NULL;
+            }
             freak_llvm_owned_word* owned = freak_llvm_inline_spare;
             if (owned) {
                 freak_llvm_inline_spare = owned->next;
@@ -3590,6 +3594,7 @@ freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length) {
     if (!buffer) return NULL;
     if (!freak_llvm_word_try_adopt_sized((int64_t)(uintptr_t)buffer, length)) {
         free(buffer);
+        *untracked = true;
         return NULL;
     }
     return freak_llvm_owned_find(buffer, NULL);

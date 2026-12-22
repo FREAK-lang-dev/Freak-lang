@@ -120,8 +120,9 @@ static int64_t freak_v4_word_value(const freak_llvm_owned_word* owned) {
 
 /* A fresh one-owner word of length bytes; the caller fills them in. */
 static freak_llvm_owned_word* freak_v4_word_new(size_t length, size_t scalar_count, const char* doing) {
-    freak_llvm_owned_word* owned = freak_llvm_word_record_alloc(length);
-    if (!owned) freak_v4_word_panic(doing);
+    bool untracked;
+    freak_llvm_owned_word* owned = freak_llvm_word_record_alloc(length, &untracked);
+    if (!owned) freak_v4_word_panic(untracked ? "out of memory tracking owned storage" : doing);
     ((char*)owned->pointer)[length] = '\0';
     owned->scalar_length = length;
     owned->scalar_count = scalar_count;

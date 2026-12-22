@@ -191,8 +191,9 @@ static inline freak_llvm_owned_word* freak_llvm_word_record(int64_t pointer) {
    not a live owned word. */
 bool freak_llvm_word_release_owned(int64_t pointer);
 /* A fresh one-owner word with room for length bytes and the terminator. The
-   caller writes both, then the scalar cache. NULL when out of memory. */
-freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length);
+   caller writes both, then the scalar cache. NULL when out of memory;
+   *untracked then says whether the registry, not the storage, was refused. */
+freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length, bool* untracked);
 /* Registers constant bytes (with a terminator) as a word that every owner
    shares: dropping it frees nothing, and appending to it copies it first.
    Registering it again answers the same record. NULL when out of memory. */
