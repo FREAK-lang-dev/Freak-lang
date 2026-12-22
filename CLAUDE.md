@@ -476,7 +476,8 @@ freak run file.fk                # build and execute
 freak check file.fk              # type check only
 freak transpile file.fk          # transpile only (emit .c or .ll)
 freak --version                  # show version
-freak help                       # show help
+freak                            # logo and where to start
+freak help                       # every command and flag
 freak flex                       # reel of every CLI scene
 # Motion flags for any command: --motion=1000|full|reduced|off, --reduced-motion,
 # --no-animation (env FREAK_MOTION). Pipes and CI always get plain output.
@@ -485,7 +486,7 @@ freak test                       # run regression suite (wraps tests/suite/run_t
 freak doc file.fk -o doc         # HTML docs from --- / --! doc comments (V4 front end, bible §13.1)
 freak doc file.fk --test         # build and run the ```freak examples in those docs
 
-# Hangar package manager (standalone or via freak)
+# Hangar package manager (its own command)
 hangar init                       # create project skeleton + hangar.toml
 hangar add pkg repo               # add dependency
 hangar remove pkg                 # remove dependency
@@ -493,7 +494,6 @@ hangar install                    # install all dependencies
 hangar install freak              # download freak binary
 hangar version                    # show project version
 hangar version patch              # bump patch version
-# Also available as: freak hangar <cmd>
 
 # Legacy Python CLI (still available as bootstrap)
 python -m freakc build file.fk

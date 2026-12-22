@@ -2054,15 +2054,15 @@ drama_pause = true
 ### 6.3 Hangar CLI
 
 ```
-freak hangar init          -- create project
-freak hangar install       -- install all deps
-freak hangar add [unit]    -- add dependency
-freak hangar remove [unit] -- remove dependency
-freak hangar update        -- update all deps
-freak hangar launch        -- publish to registry
-freak hangar search [q]    -- search registry
-freak hangar status        -- show installed units + power levels
-freak hangar clean         -- clear cache
+hangar init                -- create project
+hangar install             -- install all deps
+hangar add [unit]          -- add dependency
+hangar remove [unit]       -- remove dependency
+hangar update              -- update all deps
+hangar launch              -- publish to registry
+hangar search [q]          -- search registry
+hangar status              -- show installed units + power levels
+hangar clean               -- clear cache
 ```
 
 ---
@@ -3136,10 +3136,10 @@ alternative     -- special mode. enables ALL anime features. full causality.
 | Subcommand / flag | v0.14.0 status |
 |---|---|
 | `freak run`, `freak build`, `freak check`, `freak transpile` | ✅ Implemented — `run` caches only with fingerprints over source, loaded stdlib, resolved compiler/toolchain identity, backend flags, runtime inputs, and the output artifact, then revalidates immediately before launch. Concurrent writers to the same output are not serialized. |
-| `freak version`, `freak help`, `freak init`, `freak flex` | ✅ Implemented |
+| `freak` (main screen), `freak help` (every command), `freak version`, `freak init`, `freak flex` | ✅ Implemented |
 | `freak doctor`, `freak doctor --fix`, `freak doctor --json` | ✅ Implemented — validates standard C headers plus native link/execution (not only `clang --version`), optional LLD, the complete runtime/UI + 11-module stdlib payload, and a full FREAK compile-link-execute probe; required failures return nonzero. `--fix` repairs the distribution as one staged unit. |
 | `freak upgrade` | ✅ Implemented — current clients delegate to the tagged staged installer, with recoverable POSIX transaction state and a durable, hash-verified deferred Windows binary transaction. Immutable v0.14.0 POSIX clients require a standalone-binary hop followed by a second upgrade; immutable Windows clients must bootstrap once through `install.ps1`. |
-| `freak hangar <cmd>` and standalone `hangar` binary | ✅ Implemented |
+| `hangar <cmd>` (its own command; `freak hangar` was removed after 0.16.1) | ✅ Implemented |
 | `freak audit-science`, `freak audit-trust`, `freak audit-miracles`, `freak foreshadow-audit` | ✅ Implemented (native CLI shells out to Python; native FREAK port is V4) |
 | `freak audit-conformance` | ✅ Implemented (verifies §0.2 status table against the code) |
 | `--llvm`, `--c`, `--opt=0..3`, `--target=TRIPLE`, `--strict-borrow` | ✅ Implemented |
@@ -3160,13 +3160,15 @@ Build/run also accept checked `-o`/`--output` destinations. Richer test blocks a
 annotations remain V4 work.
 
 ```
+freak                         -- main screen: today's logo and where to start
+freak help                    -- every command and flag
 freak run file.fk             -- compile and run
 freak build file.fk           -- compile to binary
 freak check file.fk           -- type check + borrow check only
 freak test                    -- native project programs declared in [tests]
 freak vibe file.fk            -- Opus vibe analysis
 
-freak hangar [command]        -- package manager (see Section 6.3)
+hangar [command]              -- package manager (see Section 6.3)
 
 freak audit-science           -- list all 'for science' calls
 freak audit-trust             -- list all trust-me blocks with honor levels

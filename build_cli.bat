@@ -125,7 +125,6 @@ echo Usage:
 echo   build\freak.exe build file.fk          Compile to native binary
 echo   build\freak.exe run file.fk            Build and run
 echo   build\freak.exe check file.fk          Type-check only
-echo   build\freak.exe hangar init            Initialize project
 echo   build\hangar.exe init                  Standalone package manager
 echo   build\freak.exe --version              Show version
 echo .
