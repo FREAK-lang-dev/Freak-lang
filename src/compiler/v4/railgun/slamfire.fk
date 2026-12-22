@@ -1282,8 +1282,8 @@ task sf_instruction(i: int) -> void {
         }
         pilot cc = sf_icc(flags)
         pilot next = sf_next_real(i)
-        if mg_on and next >= 0 and rg_iget(ri_i_op, next) == ro_condbr and rg_iget(ri_i_a0, next) == res and rg_iget(sf_nuse, res) == 1 {
-            -- the cond_br right after jumps on the flags
+        if mg_on and next >= 0 and (rg_iget(ri_i_op, next) == ro_condbr or rg_iget(ri_i_op, next) == ro_select) and rg_iget(ri_i_a0, next) == res and rg_iget(sf_nuse, res) == 1 {
+            -- the cond_br (or select's cmov) right after uses the flags
             sf_fused = res
             sf_fused_cc = cc
         } else {
@@ -1291,6 +1291,23 @@ task sf_instruction(i: int) -> void {
             sf_rr(mz_movzx, sf_rax, 4, sf_rax, 1)
             sf_store(res, sf_rax)
         }
+    } else if op == ro_select {
+        -- a ? c : aux without a branch: c in rax, aux in rdx, then
+        -- cmove takes rdx when the i1 is 0 (mov and cmov keep the flags;
+        -- float bits move through the same registers)
+        -- After an icmp whose flags it uses, cmov on the inverted
+        -- condition instead (sf_load only movs and leas).
+        sf_load(sf_rax, c)
+        sf_load(sf_rdx, aux)
+        if sf_fused == a {
+            sf_rr(mz_cmov_cc(sf_fused_cc ^ 1), sf_rax, 8, sf_rdx, 8)
+        } else {
+            pilot rq = sf_reg_of(a, sf_rcx)
+            sf_rr(mz_test, rq, 4, rq, 4)
+            sf_rr(mz_cmove, sf_rax, 8, sf_rdx, 8)
+        }
+        sf_fused = 0 - 1
+        sf_store(res, sf_rax)
     } else if op == ro_ovf {
         sf_ovf(i, res, a, c, t0)
     } else if op == ro_fcmp {
@@ -1520,6 +1537,7 @@ task sf_count_uses() -> void {
             pilot aux = rg_iget(ri_i_aux, i)
             sf_use(rg_iget(ri_i_a0, i))
             sf_use(rg_iget(ri_i_a1, i))
+            if op == ro_select { sf_use(aux) }
             if op == ro_call or op == ro_callind { sf_use_range(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux)) }
             if op == ro_br or op == ro_condbr { sf_use_range(rg_iget(ri_br_start, aux), rg_iget(ri_br_len, aux)) }
             if op == ro_condbr { sf_use_range(rg_iget(ri_br_start, aux + 1), rg_iget(ri_br_len, aux + 1)) }
