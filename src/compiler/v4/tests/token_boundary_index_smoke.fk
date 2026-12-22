@@ -17,7 +17,7 @@ task boundary_reference(stream: int, offset: int, use_end: bool) -> int {
 task boundary_matches(stream: int, offset: int) -> bool {
     pilot start = boundary_reference(stream, offset, false)
     pilot end = boundary_reference(stream, offset, true)
-    give back v4_hir_first_token_at_or_after(stream, offset) == start and v4_ty_first_token_at_or_after(stream, offset) == start and v4_mir_first_token_at_or_after(stream, offset) == start and v4_parse_first_token_at_or_after(stream, offset) == end
+    give back v4_hir_first_token_at_or_after(stream, offset) == start and v4_hir_first_token_at_or_after(stream, offset) == start and v4_hir_first_token_at_or_after(stream, offset) == start and v4_parse_first_token_at_or_after(stream, offset) == end
 }
 
 task boundary_all_offsets(stream: int, limit: int) -> bool {

@@ -2037,7 +2037,7 @@ task v4_module_graph_prelude_note(found: word, bound: word, name: word) -> word 
 -- Calls inside the `{...}` holes of a string token's raw text, found the
 -- way MIR lowers them (v4_mir_word_plan_literal): a hole ends at the first
 -- unescaped `}`, and only a body MIR reads as code
--- (v4_mir_interp_expression_like) counts, so `{value: f(1)}` stays text.
+-- (v4_hir_word_interp_expression_like) counts, so `{value: f(1)}` stays text.
 -- In a body, a call is an identifier followed by `(` after any spaces, tabs
 -- or line breaks, not after `.` or `:`. `\{` is literal text, never a hole.
 task v4_module_graph_prelude_hole_calls(text: word, found: word, bound: word) -> word {
@@ -2054,7 +2054,7 @@ task v4_module_graph_prelude_hole_calls(text: word, found: word, bound: word) ->
             }
             if close < text.length() {
                 pilot body = v4_hir_word_plan_decode_literal(v4_slice(text, idx + 1, close))
-                if v4_mir_interp_expression_like(body) { out = v4_module_graph_prelude_body_calls(body, out, bound) }
+                if v4_hir_word_interp_expression_like(body) { out = v4_module_graph_prelude_body_calls(body, out, bound) }
             }
             idx = close + 1
         } else {
@@ -2077,7 +2077,7 @@ task v4_module_graph_prelude_body_calls(body: word, found: word, bound: word) ->
             pilot before = ""
             if idx > 0 { before = body.char_at(idx - 1) }
             pilot after = name_end
-            repeat until after >= body.length() or not v4_mir_type_char_is_space(body.char_at(after)) {
+            repeat until after >= body.length() or not v4_hir_form_is_space(body.char_at(after)) {
                 after += 1
             }
             if before != "." and before != ":" and after < body.length() and body.char_at(after) == "(" {
