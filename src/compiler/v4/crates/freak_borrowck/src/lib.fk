@@ -3377,7 +3377,7 @@ task v4_borrowck_fill_holder_lend_provenance(mir_id: int, body_id: int, use_stmt
     pilot aggregate_holder = not v4_ty_is_lend_type(holder_ty) and v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), holder_ty)
     pilot queried_holder = holder_canon + suffix
     pilot use_block = v4_mir_stmt_block(mir_id, body_id, use_stmt)
-    if holder_canon == "" {
+    if holder_canon == "" or v4_borrowck_path_takes_closure_loan(mir_id, body_id, holder_canon) {
         v4_borrowck_provenance_mark_opaque(provenance_id)
         give back
     }
@@ -6969,10 +6969,69 @@ task v4_borrowck_aggregate_source_liveness_at_write(mir_id: int, body_id: int, r
     give back 1
 }
 
+-- The closure effect summary: a mut closure that stores a loan of one
+-- capture into another hands the source to the target from the closure's
+-- creation on, whether or not it is ever called, and wherever the closure
+-- itself goes. Every closure in the loan's statement counts.
+task v4_borrowck_closure_transfer_live(mir_id: int, body_id: int, value: int, loan_stmt: int, loan_text: word, write_stmt: int, write_block: int, depth: int) -> bool {
+    if value < 0 { give back false }
+    if depth > 32 { give back true }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
+    if kind == v4_mir_rvalue_closure {
+        pilot gives = false
+        pilot capture_id = 0
+        pilot capture_count = v4_mir_closure_capture_count(mir_id, body_id, value)
+        repeat until capture_id >= capture_count or gives {
+            pilot capture = v4_mir_closure_capture(mir_id, body_id, value, capture_id)
+            gives = v4_mir_capture_gives_loan(mir_id, body_id, capture) and v4_borrowck_paths_overlap(v4_borrowck_value_text(mir_id, body_id, capture), loan_text)
+            capture_id += 1
+        }
+        if not gives { give back false }
+        capture_id = 0
+        repeat until capture_id >= capture_count {
+            pilot capture = v4_mir_closure_capture(mir_id, body_id, value, capture_id)
+            if v4_mir_capture_takes_loan(mir_id, body_id, capture) and v4_borrowck_holder_used_at_or_after_write(mir_id, body_id, v4_borrowck_value_text(mir_id, body_id, capture), loan_stmt, write_stmt, write_block) { give back true }
+            capture_id += 1
+        }
+        give back false
+    }
+    if kind == v4_mir_rvalue_call {
+        pilot arg = 0
+        repeat until arg >= v4_mir_rvalue_call_arg_count(mir_id, body_id, value) {
+            if v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, value, arg), loan_stmt, loan_text, write_stmt, write_block, depth + 1) { give back true }
+            arg += 1
+        }
+    }
+    if v4_mir_rvalue_is_aggregate_kind(kind) {
+        pilot child = 0
+        repeat until child >= v4_mir_rvalue_aggregate_child_count(mir_id, body_id, value) {
+            if v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_rvalue_aggregate_child(mir_id, body_id, value, child), loan_stmt, loan_text, write_stmt, write_block, depth + 1) { give back true }
+            child += 1
+        }
+        give back false
+    }
+    if kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_use_local { give back false }
+    if v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value), loan_stmt, loan_text, write_stmt, write_block, depth + 1) { give back true }
+    give back v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, value), loan_stmt, loan_text, write_stmt, write_block, depth + 1)
+}
+
+-- True when some closure of the body stores loans into `path`'s root: what
+-- the root holds is then not only what its own bindings say.
+task v4_borrowck_path_takes_closure_loan(mir_id: int, body_id: int, path: word) -> bool {
+    pilot root = v4_borrowck_path_root(path)
+    pilot value = 0
+    repeat until value >= v4_mir_body_rvalue_count(mir_id, body_id) {
+        if v4_mir_capture_takes_loan(mir_id, body_id, value) and v4_borrowck_path_root(v4_borrowck_value_text(mir_id, body_id, value)) == root { give back true }
+        value += 1
+    }
+    give back false
+}
+
 task v4_borrowck_explicit_loan_live_at_write(mir_id: int, body_id: int, loan_stmt: int, loan_text: word, write_stmt: int, write_block: int) -> bool {
+    pilot loan_rvalue = v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt)
+    if v4_borrowck_closure_transfer_live(mir_id, body_id, loan_rvalue, loan_stmt, loan_text, write_stmt, write_block, 0) { give back true }
     pilot repeat_live = v4_borrowck_repeat_fill_loan_live_at_write(mir_id, body_id, loan_stmt, loan_text, write_stmt, write_block)
     if repeat_live >= 0 { give back repeat_live == 1 }
-    pilot loan_rvalue = v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt)
     if loan_rvalue >= 0 {
         pilot loan_kind = v4_mir_rvalue_kind(mir_id, body_id, loan_rvalue)
         pilot projections = array_new()
@@ -8510,6 +8569,7 @@ task v4_borrowck_collect_scope_exits(mir_id: int, body_id: int, loan_stmt: int, 
 task v4_borrowck_loan_live_at_scope_exit(mir_id: int, body_id: int, loan_stmt: int, loan_text: word, scope: word, exit_stmt: int) -> bool {
     pilot exit_block = v4_mir_stmt_block(mir_id, body_id, exit_stmt)
     pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
+    if v4_borrowck_closure_transfer_live(mir_id, body_id, v4_mir_stmt_rvalue(mir_id, body_id, loan_stmt), loan_stmt, loan_text, exit_stmt, exit_block, 0) { give back true }
     if holder == "" or holder == "@temporary" { give back false }
     pilot holder_local = v4_borrowck_visible_local(mir_id, body_id, v4_borrowck_path_root(holder), v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt)))
     if holder_local >= 0 and v4_mir_scope_contains(scope, v4_mir_local_scope_span(mir_id, body_id, holder_local)) {

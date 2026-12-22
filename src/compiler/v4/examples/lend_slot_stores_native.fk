@@ -1,0 +1,129 @@
+-- Loans stored into existing storage. A slot, field, route or whole
+-- aggregate that holds a loan can take another one later, in a loop, on one
+-- path or from a mut closure. Meiya keeps every owner the slot may lend from
+-- frozen while the slot is still used, and ends each loan with the block of
+-- its owner, so the pointer a slot holds always names live storage.
+shape Ship { hp: int }
+
+shape Slot { r: lend mut Ship }
+
+shape Peek { r: lend Ship, n: int }
+
+shape Badge { r: lend Ship, name: word }
+
+shape Crew { ids: List<int> }
+
+route Pick {
+    Got { r: lend mut Ship }
+    Nope
+}
+
+task read_pick(p: Pick) -> int {
+    when p {
+        Pick::Got { r } -> give back r.hp
+        Pick::Nope -> give back 0 - 1
+    }
+}
+
+task see(lend n: int) -> int { give back n * 1 }
+
+-- The old owner is free again once the slot holds another loan.
+task rebind_slot() -> int {
+    pilot mut a = Ship { hp: 3 }
+    pilot mut b = Ship { hp: 4 }
+    pilot mut slot = Slot { r: lend mut a }
+    slot.r = lend mut b
+    a.hp = 30
+    slot.r.hp = 40
+    say b.hp
+    say a.hp
+    -- Moving a holder in moves its loan; the one it replaces ends.
+    pilot other = Slot { r: lend mut a }
+    slot = other
+    slot.r.hp = 31
+    b.hp = 41
+    say a.hp + b.hp
+    give back 0
+}
+
+-- Array slots through a computed index, and a loan of a value the loop's own
+-- block holds, replaced before the block ends.
+task rebind_in_loops() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot b = Ship { hp: 6 }
+    pilot mut eyes: [Peek; 3] = [Peek { r: lend a, n: 0 }, Peek { r: lend a, n: 1 }, Peek { r: lend a, n: 2 }]
+    pilot mut i = 0
+    repeat until i >= 2 {
+        eyes[i].r = lend b
+        i += 1
+    }
+    say eyes[0].r.hp + eyes[1].r.hp + eyes[2].r.hp
+    pilot mut p = Peek { r: lend a, n: 0 }
+    repeat until p.n >= 2 {
+        pilot t = Ship { hp: 5 + p.n }
+        p.r = lend t
+        say p.r.hp
+        if p.n == 0 { p.r = lend b } else { p.r = lend a }
+        p.n += 1
+    }
+    say p.r.hp
+    give back 0
+}
+
+-- An aggregate that also owns a word drops the old word on replacement.
+task rebind_owner_of_words() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot b = Ship { hp: 2 }
+    pilot mut badge = Badge { r: lend a, name: "Ta" + "keru" }
+    badge = Badge { r: lend b, name: "Mei" + "ya" }
+    say badge.name + " " + badge.r.hp.to_word()
+    pilot crew = Crew { ids: [7, 8] }
+    pilot none = 0
+    pilot mut first = (lend none, 0)
+    first.0 = lend crew.ids[1]
+    say see(first.0)
+    give back 0
+}
+
+task rebind_route() -> int {
+    pilot mut t = Ship { hp: 1 }
+    pilot mut p = Pick::Nope
+    p = Pick::Got { r: lend mut t }
+    say read_pick(p)
+    t.hp = 2
+    say t.hp
+    give back 0
+}
+
+-- A mut closure stores a loan of one capture into another. The effect
+-- summary hands that loan to this task: b stays lent until p's last use.
+task closure_loan_stores() -> int {
+    pilot mut a = Ship { hp: 1 }
+    pilot mut b = Ship { hp: 2 }
+    pilot mut slot = Slot { r: lend mut a }
+    pilot aim = mut |k: int| {
+        slot.r = lend mut b
+        slot.r.hp = slot.r.hp + k
+    }
+    aim(1)
+    aim(2)
+    slot.r.hp = slot.r.hp * 10
+    say b.hp
+    say a.hp
+    pilot c = Ship { hp: 8 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    pilot whole = mut |k: int| { if k > 0 { p = Peek { r: lend c, n: k } } }
+    whole(0)
+    whole(4)
+    say p.r.hp + p.n
+    give back 0
+}
+
+task main() -> int {
+    pilot slots = rebind_slot()
+    pilot loops = rebind_in_loops()
+    pilot words = rebind_owner_of_words()
+    pilot routes = rebind_route()
+    pilot closures = closure_loan_stores()
+    give back slots + loops + words + routes + closures
+}
