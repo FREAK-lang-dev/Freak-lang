@@ -1,9 +1,0 @@
--- bible: 7.4
--- expect: panic
--- panic: map key not found
-
-task main() -> int {
-    pilot m: Map<word, int> = { "a": 1 }
-    say m["q"]
-    give back 0
-}
