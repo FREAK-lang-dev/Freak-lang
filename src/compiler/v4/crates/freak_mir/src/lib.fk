@@ -3395,6 +3395,28 @@ task v4_mir_capture_mode_for_kind(kind: word) -> word {
     give back ""
 }
 
+-- Closure effect summary, as the capture op of the creating frame: a mut
+-- closure that stores a loan of one capture into another marks the capture
+-- that takes the loan and the capture it borrows. Meiya then keeps the source
+-- on loan to the target from the closure's creation on.
+pilot v4_mir_capture_op_takes_loan: word = "mut.takes_loan"
+pilot v4_mir_capture_op_gives_loan: word = "mut.gives_loan"
+
+task v4_mir_set_capture_op(mir_id: int, body_id: int, rvalue_id: int, op: word) -> void {
+    if rvalue_id < 0 or rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) { give back }
+    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_capture_borrow_mut { give back }
+    v4_mir_drop_plan_invalidate(mir_id)
+    array_set(v4_mir_body_rvalue_ops_handle(mir_id, body_id), rvalue_id, op)
+}
+
+task v4_mir_capture_takes_loan(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    give back rvalue_id >= 0 and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_capture_borrow_mut and v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_capture_op_takes_loan
+}
+
+task v4_mir_capture_gives_loan(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    give back rvalue_id >= 0 and v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_capture_borrow_mut and v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_capture_op_gives_loan
+}
+
 task v4_mir_closure_capture_mode_at(mir_id: int, body_id: int, local_name: word, offset: int) -> word {
     pilot rvalue_id = 0
     pilot rvalue_count = v4_mir_body_rvalue_count(mir_id, body_id)
