@@ -35,7 +35,7 @@ EXPECTED = {
     "lists_native.fk": ("4\n6\n10\n14\n304\n0\n5\np0\np1\np2\nextra\nreplaced\nreplaced\np2\n4\ncsolo\n"
                         "one1\ntwo2\nTakeru!\nMeiya!\nSumika!\n10\n14\np0\np1\n3\n2.5\n2\n14\n"),
     "lists_fill_native.fk": ("102\n231\nTakeru Meiya Takeru\nxyxyxy\nkkm1z\nkkm1z\nkkm1z\nab\nw2\npq1\n5\nnn8\n"
-                             "3\nw2\nw3\nw2\nreplaced\n2\n2\n2\nt42\n"),
+                             "3\nw2\nw3\nw2\nreplaced\n2\n2\n2\nt42\nw2\n2\nw7\nm7\n4\n"),
     "lists_nested_native.fk": ("Sumika/Takeru!/Meiya\n5\n5\n2\nKei\n13\nca\n43\n76\n3\nx\ny\nz\nz\nA!\nB!\n4\nkei\n149\n"
                                "0\n4\n15\n-1\n26\n7\n13\n5\nc\n6\nMitsurugi\n"),
     "lists_sums_native.fk": ("5\n206\n311\nagain\nnobody\nnobody\nnobody\nnobody\nheld\n13\nskip\nfound\n"
