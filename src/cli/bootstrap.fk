@@ -426,6 +426,13 @@ pilot mut cli_bootstrap_runtime_tls_sources = ""
 -- --size-sections); every other profile still compiles the sources.
 pilot CLI_BOOTSTRAP_RUNTIME_OBJECT_OPT = "2"
 pilot mut cli_bootstrap_runtime_objects = ""
+-- The V4 engine and launcher are built once and run on every V4 build. At -O0
+-- the engine takes about three times the -O1 engine's time per program
+-- (benchmarks/v4/perf_lab.md); -O2 costs a longer bootstrap for little more.
+-- The engine is one large C file: about 90 s at -O1 on a cloud host, so the
+-- limit leaves room for a slow CI runner.
+pilot CLI_BOOTSTRAP_ENGINE_OPT = "1"
+pilot CLI_BOOTSTRAP_ENGINE_COMPILE_MS = 600000
 pilot mut cli_bootstrap_git_verified = false
 pilot mut cli_bootstrap_clang_host_triple = ""
 
@@ -859,7 +866,7 @@ task cli_bootstrap_clang_path(path: word) -> word {
 
 task cli_bootstrap_compile(clang: word, stage_root: word, name: word, target: word, llvm: bool) -> bool {
     pilot command = process::command_new(clang)
-    process::command_arg(command, "-O0")
+    process::command_arg(command, "-O" + CLI_BOOTSTRAP_ENGINE_OPT)
     if not llvm {
         -- These constructs are intentional in the generated C backend.
         process::command_arg(command, "-Wno-parentheses-equality")
@@ -884,7 +891,7 @@ task cli_bootstrap_compile(clang: word, stage_root: word, name: word, target: wo
     pilot mut artifact = name
     if freak_process_platform_is_windows() { artifact = artifact + ".exe" }
     process::command_arg(command, cli_bootstrap_clang_path(cli_host_path_join(stage_root, artifact)))
-    cli_bootstrap_capture(command, 120000, 1048576, "native Clang compile/link " + name)
+    cli_bootstrap_capture(command, CLI_BOOTSTRAP_ENGINE_COMPILE_MS, 1048576, "native Clang compile/link " + name)
     if cli_bootstrap_error != "" { give back false }
     if not cli_build_regular_output(cli_host_path_join(stage_root, artifact)) { give back cli_bootstrap_fail("Clang did not produce a complete ordinary native artifact: " + artifact) }
     give back true
