@@ -10305,7 +10305,7 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
                 pilot child = v4_mir_rvalue_lhs(mir_id, body_id, arg)
                 -- An int cell never made the inner word, and a join that
                 -- appends consumes its left operand itself.
-                pilot mut taken: bool = arg_id == 0 and (v4_codegen_llvm_is_append_join(mir_id, body_id, rvalue_id) or v4_codegen_llvm_concat_takes_left(mir_id, body_id, rvalue_id))
+                pilot taken: bool = arg_id == 0 and (v4_codegen_llvm_is_append_join(mir_id, body_id, rvalue_id) or v4_codegen_llvm_concat_takes_left(mir_id, body_id, rvalue_id))
                 if v4_codegen_llvm_int_cell_inner(mir_id, body_id, rvalue_id) == child { taken = true }
                 -- A literal is constant data: releasing it does nothing.
                 if v4_mir_rvalue_kind(mir_id, body_id, child) == v4_mir_rvalue_const_word { taken = true }
