@@ -209,13 +209,7 @@ task cli_skull_canvas(rows: int, t: int, title: word, reason: word, clock: word)
             } else {
                 if upper == 0 { upper = cli_skull_ember(x, row * 2, t) }
                 if lower == 0 { lower = cli_skull_ember(x, row * 2 + 1, t) }
-                if upper == 0 and lower == 0 { word_builder::append(builder, " ") }
-                else if upper == 0 { word_builder::append(builder, cli_fx_ink(lower) + "\xe2\x96\x84" + C_RESET) }
-                else {
-                    word_builder::append(builder, cli_fx_ink(upper))
-                    if lower != 0 { word_builder::append(builder, cli_fx_bg.substring(lower * cli_fx_stride, cli_fx_stride)) }
-                    word_builder::append(builder, "\xe2\x96\x80" + C_RESET)
-                }
+                word_builder::append(builder, cli_fx_cell(upper, lower))
             }
             x += 1
         }

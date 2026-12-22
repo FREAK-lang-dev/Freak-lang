@@ -336,9 +336,10 @@ task cli_show_version_verbose() -> void {
 -- ── Gradient Banner ──────────────────────────────────
 task cli_show_banner() -> void {
     if cli_fx_stage_ready() {
-        cli_fx_show_logo()
+        cli_logo_show()
         say ""
         cli_fx_show_line("  ", "v" + cli_version_display() + " " + CLI_CODENAME, C_DIM + " " + BOX_V + " self-hosting compiler " + BOX_V + " LLVM backend" + C_RESET)
+        say "  " + C_DIM + C_ITALIC + cli_logo_tagline() + C_RESET
         say ""
         give back
     }

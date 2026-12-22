@@ -12,6 +12,7 @@ src/cli/view.fk
 src/cli/fx.fk
 src/cli/skull.fk
 src/cli/temper.fk
+src/cli/logo.fk
 src/cli/waifu.fk
 src/cli/waifu_art.fk
 src/diagnostics/embedded_cast.fk
