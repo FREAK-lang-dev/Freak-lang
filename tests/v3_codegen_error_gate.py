@@ -300,10 +300,15 @@ def assert_builtin_signature_parity(repo: Path) -> None:
     assert "int64_t freak_word_compare(freak_word a, freak_word b);" in runtime_header
     assert "int64_t freak_word_compare(freak_word a, freak_word b) {" in runtime_c
     assert "int64_t freak_llvm_word_compare(int64_t left,int64_t right);" in runtime_header
-    assert (
+    # The LLVM wrapper may decide early on the first differing byte, but any
+    # case it cannot settle must still fall through to freak_word_compare.
+    compare_start = llvm_runtime_c.index(
         "int64_t freak_llvm_word_compare(int64_t left,int64_t right) {\n"
-        "    return freak_word_compare(freak_llvm_word_view(left),freak_llvm_word_view(right));\n}"
-        in llvm_runtime_c
+    )
+    compare_body = llvm_runtime_c[compare_start:llvm_runtime_c.index("\n}\n", compare_start)]
+    assert (
+        "    return freak_word_compare(freak_llvm_word_view(left),freak_llvm_word_view(right));"
+        in compare_body
     )
     assert 'ir_declare("i64", "@freak_llvm_word_compare", 2)' in llvm_source
     internal_lowering_intrinsics = {
