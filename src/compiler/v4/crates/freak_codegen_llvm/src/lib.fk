@@ -5522,6 +5522,10 @@ task v4_codegen_llvm_native_place_error(mir_id: int, body_id: int, place_id: int
         pilot base_error = v4_codegen_llvm_native_place_error(mir_id, body_id, base, depth + 1)
         if base_error != "" { give back base_error }
         pilot base_ty = v4_codegen_llvm_place_referent_ty(mir_id, body_id, base)
+        if v4_mir_place_is_payload(mir_id, body_id, place_id) {
+            if v4_ty_canonical_type(v4_mir_ty_id(mir_id), base_ty) != v4_ty_canonical_type(v4_mir_ty_id(mir_id), v4_mir_place_ty(mir_id, body_id, place_id)) or base_ty == v4_mir_place_ty(mir_id, body_id, base) { give back "invalid native payload place type: " + v4_mir_place_text(mir_id, body_id, place_id) }
+            give back ""
+        }
         if kind == v4_mir_place_field and v4_codegen_llvm_route_signature(mir_id, base_ty) >= 0 { give back v4_codegen_llvm_route_field_place_error(mir_id, body_id, place_id) }
         if kind == v4_mir_place_field {
             pilot slot = v4_codegen_llvm_place_slot(mir_id, body_id, place_id)
@@ -6811,6 +6815,11 @@ task v4_codegen_llvm_place_address(parts: int, mir_id: int, body_id: int, place_
     }
     -- A SharedMut guard is read and written through: its box's payload.
     if v4_codegen_llvm_shared_base(mir_id, v4_mir_place_ty(mir_id, body_id, base)) == "SharedMut" { base_pointer = v4_codegen_llvm_shared_guard_payload_lines(parts, mir_id, v4_mir_place_ty(mir_id, body_id, base), base_pointer, temp) }
+    -- The payload itself starts where that address points.
+    if v4_mir_place_is_payload(mir_id, body_id, place_id) {
+        v4_codegen_llvm_fragment_push(parts, "  " + temp + " = getelementptr inbounds i8, ptr " + base_pointer + ", i64 0\n")
+        give back temp
+    }
     pilot base_ty = v4_codegen_llvm_place_referent_ty(mir_id, body_id, base)
     pilot base_llvm = v4_codegen_llvm_type(base_ty)
     if kind == v4_mir_place_index {
