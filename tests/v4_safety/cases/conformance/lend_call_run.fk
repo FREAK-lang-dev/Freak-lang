@@ -1,0 +1,28 @@
+-- bible: 4.2
+-- expect: run
+-- stdout: Takeru
+-- stdout: Takeru
+-- stdout: Takeru
+-- stdout: Meiya
+
+shape Eishi { name: word }
+
+task print_name(lend p: Eishi) {
+    say p.name
+}
+
+task rename(lend mut p: Eishi, name: word) {
+    p.name = name
+}
+
+task main() -> int {
+    pilot t = Eishi { name: "Takeru" }
+    print_name(lend t)
+    pilot first = lend t
+    pilot second = lend t
+    say first.name
+    say second.name
+    rename(lend mut t, "Meiya")
+    say t.name
+    give back 0
+}
