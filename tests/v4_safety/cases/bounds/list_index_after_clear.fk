@@ -1,0 +1,10 @@
+-- clear keeps the storage, not the elements.
+-- expect: panic
+-- panic: index 0 out of bounds (len 0)
+
+task main() -> int {
+    pilot xs = ["a" + "b", "c"]
+    xs.clear()
+    say xs[0]
+    give back 0
+}

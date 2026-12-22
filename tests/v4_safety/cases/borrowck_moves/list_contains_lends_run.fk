@@ -1,0 +1,18 @@
+-- contains, join and split only look: the list, the needle and the separator
+-- stay usable.
+-- bible: 7.4
+-- expect: run
+-- stdout: true
+-- stdout: Mei-ya
+-- stdout: Mei - 2
+
+task main() -> int {
+    pilot dash = "-" + ""
+    pilot needle = "Me" + "i"
+    pilot whole = "Mei-" + "ya"
+    pilot parts = whole.split(dash)
+    say parts.contains(needle)
+    say parts.join(dash)
+    say needle + " " + dash + " " + parts.length().to_word()
+    give back 0
+}
