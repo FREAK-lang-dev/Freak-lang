@@ -192,19 +192,39 @@ def main() -> int:
         assert with_captain.rindex(b"BUILD FAILED") < with_captain.index(captain), with_captain
         print("a failure shows the skull under the full error, with full motion only: OK", flush=True)
 
+        # `freak` says where to start, `freak help` lists everything, and the board
+        # animation settles on exactly the text a pipe gets.
+        front, manual = run(freak, repo), run(freak, repo, "help")
+        assert front.returncode == 0 and b"freak help" in STYLE.sub(b"", front.stdout), front.stdout
+        assert manual.returncode == 0, manual.stdout
+        listed = STYLE.sub(b"", manual.stdout).decode("utf-8")
+        for command in ("build", "run", "check", "transpile", "test", "doc", "init", "hangar", "doctor", "upgrade", "version",
+                        "about", "flex", "lsp", "runtime", "audit-conformance", "foreshadow-audit", "v4", "bootstrap-v4"):
+            assert re.search(rf"^  {command}\b", listed, re.M), (command, listed)
+        assert max(map(len, listed.splitlines())) < 80, listed
+        assert "freak hangar" not in listed + front.stdout.decode("utf-8"), listed
+        live = run(freak, repo, "help", env={"FREAK_LIVE": "1"}).stdout
+        assert CURSOR_MOVE.search(live), live
+        settled = STYLE.sub(b"", live).decode("utf-8")
+        assert all(line in settled for line in listed.splitlines()), settled[-4000:]
+        lost, gone = run(freak, repo, "no-such-command"), run(freak, repo, "hangar", "version")
+        assert lost.returncode == 1 and b"Run 'freak help' for" in STYLE.sub(b"", lost.stdout), lost.stdout
+        assert gone.returncode == 1 and b"run 'hangar'" in STYLE.sub(b"", gone.stdout), gone.stdout
+        print("front door, manual and the end of freak hangar: OK", flush=True)
+
         # 0 is the classic logo, 1..15 the gags (15 needs Captain Tomoshi, else the
         # cat steps in), 18 the shop sign (2) upside down.
         logos = {}
         for number in (*range(16), 18):
-            shown = run(freak, repo, "help", env={"FREAK_LIVE": "1", "FREAK_LOGO": str(number)})
+            shown = run(freak, repo, env={"FREAK_LIVE": "1", "FREAK_LOGO": str(number)})
             assert shown.returncode == 0 and b"self-hosting compiler" in STYLE.sub(b"", shown.stdout), shown.stdout
             logos[number] = shown.stdout[:shown.stdout.index(b"self-hosting")].split(b"\x1b[?2026h")[-2]  # the finished logo
         assert logos.pop(15) == logos[1], "Tomoshi's logo without --waifu"
         assert len(set(logos.values())) == 16, len(set(logos.values()))
         assert b"WHO TOOK THE LOGO?" in STYLE.sub(b"", logos[6]), logos[6]
-        caught = run(freak, repo, "help", env={"FREAK_LIVE": "1", "FREAK_LOGO": "15", "FREAK_WAIFU": "1"})
+        caught = run(freak, repo, env={"FREAK_LIVE": "1", "FREAK_LOGO": "15", "FREAK_WAIFU": "1"})
         assert b"I caught it" in STYLE.sub(b"", caught.stdout), caught.stdout
-        piped = run(freak, repo, "help", env={"FREAK_LOGO": "1"})
+        piped = run(freak, repo, env={"FREAK_LOGO": "1"})
         assert not CURSOR_MOVE.search(piped.stdout) and HALF_BLOCK not in piped.stdout, piped.stdout
         print("logo variants: OK", flush=True)
 

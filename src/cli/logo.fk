@@ -1,7 +1,7 @@
 -- ===================================================================
 -- FREAK CLI — Logos
 -- ===================================================================
--- `freak help` opens with one of sixteen logos, picked at random. Each is its
+-- Plain `freak` opens with one of sixteen logos, picked at random. Each is its
 -- own little gag, not a new coat of paint: a cat holds the logo, somebody stole
 -- it, a UFO wants the A. The small wordmark in the live header varies too.
 --

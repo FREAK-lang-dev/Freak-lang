@@ -1,0 +1,131 @@
+-- ===================================================================
+-- FREAK CLI — Board
+-- ===================================================================
+-- Lists drawn like a split-flap departure board: every letter clatters through
+-- a few wrong ones before it finds the right one. Rows are collected first,
+-- then cli_board_play() shows them. Pipes, CI and reduced motion get the same
+-- rows printed once.
+--
+-- Only the last CLI_BOARD_WINDOW rows ever move, so the list can be longer than
+-- the terminal: what is settled scrolls away like normal output.
+-- ===================================================================
+
+pilot CLI_BOARD_WINDOW = 14
+-- Rows that start, and letters a row settles, per frame.
+pilot CLI_BOARD_STEP = 2
+pilot CLI_BOARD_REVEAL = 13
+-- Letters still clattering ahead of the settled ones.
+pilot CLI_BOARD_FLAPS = 16
+pilot CLI_BOARD_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%+=<>/*"
+-- First column of the right-hand text. Rows stay inside 80 columns.
+pilot CLI_BOARD_RIGHT = 25
+pilot CLI_BOARD_RULE = 74
+
+pilot CLI_BOARD_GAP = 0
+pilot CLI_BOARD_TITLE = 1
+pilot CLI_BOARD_ROW = 2
+pilot CLI_BOARD_TEXT = 3
+pilot mut cli_board_kinds: List<int> = []
+pilot mut cli_board_left: List<word> = []
+pilot mut cli_board_right: List<word> = []
+
+task cli_board_add(kind: int, left: word, right: word) -> void {
+    cli_board_kinds.push(kind)
+    cli_board_left.push(left)
+    cli_board_right.push(right)
+}
+
+task cli_board_gap() -> void { cli_board_add(CLI_BOARD_GAP, "", "") }
+task cli_board_title(text: word) -> void { cli_board_add(CLI_BOARD_TITLE, text, "") }
+task cli_board_row(left: word, right: word) -> void { cli_board_add(CLI_BOARD_ROW, left, right) }
+task cli_board_note(text: word) -> void { cli_board_add(CLI_BOARD_ROW, "", text) }
+task cli_board_text(text: word) -> void { cli_board_add(CLI_BOARD_TEXT, "", text) }
+
+-- `text` with `shown` letters in place and the flaps after them still turning.
+-- `at` is the column it starts in, so a row is one wave.
+task cli_board_flap(text: word, ink: word, at: int, shown: int, seed: int) -> word {
+    pilot length = text.length()
+    pilot settled = shown - at
+    if settled >= length { give back ink + text + C_RESET }
+    if settled < 0 { settled = 0 }
+    -- Never stop inside a character of several bytes.
+    repeat until settled >= length or text.byte_at(settled) < 128 { settled += 1 }
+    pilot out = ink + text.substring(0, settled) + C_RESET
+    pilot last = shown - at + CLI_BOARD_FLAPS
+    if last > length { last = length }
+    pilot i = settled
+    repeat until i >= last {
+        pilot letter = CLI_BOARD_LETTERS.char_at(cli_fx_hash(i + at, seed) % CLI_BOARD_LETTERS.length())
+        if text.char_at(i) == " " { letter = " " }
+        if text.byte_at(i) < 128 { out = out + cli_fx_ink(CLI_FX_NEON + (i + at + seed * 5) % 64) + letter }
+        i += 1
+    }
+    give back out + C_RESET
+}
+
+task cli_board_spaces(count: int) -> word {
+    pilot out = ""
+    repeat until out.length() >= count { out = out + " " }
+    give back out
+}
+
+-- Row `index` with `shown` columns settled; `age` is its time in frames.
+task cli_board_line(index: int, shown: int, age: int) -> word {
+    pilot kind = cli_board_kinds[index]
+    if kind == CLI_BOARD_GAP { give back "" }
+    pilot left = cli_board_left[index]
+    pilot right = cli_board_right[index]
+    pilot seed = index * 7 + age
+    if kind == CLI_BOARD_TEXT { give back "  " + cli_board_flap(right, C_DIM + C_ITALIC, 0, shown, seed) }
+    if kind == CLI_BOARD_TITLE {
+        pilot room = CLI_BOARD_RULE - left.length() - 1
+        if shown < CLI_BOARD_RULE { room = room * shown / CLI_BOARD_RULE }
+        pilot glow = index * 9 - age * 8
+        give back "  " + C_BOLD + cli_fx_gradient(left, glow) + " " + cli_fx_gradient(cli_box_line(room), glow + left.length() * 2 + 2)
+    }
+    if left == "" { give back "  " + cli_board_spaces(CLI_BOARD_RIGHT) + cli_board_flap(right, C_DIM, CLI_BOARD_RIGHT, shown, seed) }
+    -- The command itself in colour, its arguments plain.
+    pilot cut = 0
+    if left.starts_with("freak ") { cut = 6 }
+    repeat until cut >= left.length() or left.char_at(cut) == " " { cut += 1 }
+    pilot out = "  " + cli_board_flap(left.substring(0, cut), C_BOLD + cli_fx_ink(CLI_FX_NEON + index * 3 % 64), 0, shown, seed)
+    if cut < left.length() { out = out + cli_board_flap(left.substring(cut, left.length() - cut), "", cut, shown, seed) }
+    if right == "" { give back out }
+    give back out + cli_board_spaces(CLI_BOARD_RIGHT - left.length()) + cli_board_flap(right, C_DIM, CLI_BOARD_RIGHT, shown, seed)
+}
+
+-- Show the collected rows and forget them.
+task cli_board_play() -> void {
+    pilot rows = cli_board_kinds.length()
+    pilot printed = 0
+    if cli_fx_stage_ready() {
+        pilot frame = 0
+        pilot first = 0
+        repeat until first >= rows {
+            pilot canvas = ""
+            if printed > first { canvas = "\x1b[" + word_from_int(printed - first) + "A\r" }
+            pilot head = (frame + 1) * CLI_BOARD_STEP
+            if head > rows { head = rows }
+            pilot row = first
+            repeat until row >= head {
+                pilot age = frame - row / CLI_BOARD_STEP
+                canvas = canvas + cli_board_line(row, (age + 1) * CLI_BOARD_REVEAL, age) + "\x1b[K\n"
+                row += 1
+            }
+            io::write(CLI_FX_BEGIN + canvas + CLI_FX_END)
+            printed = head
+            frame += 1
+            first = (frame + 1) * CLI_BOARD_STEP - CLI_BOARD_WINDOW
+            if first < 0 { first = 0 }
+            time::sleep(CLI_FX_FRAME_MS)
+        }
+    } else {
+        repeat until printed >= rows {
+            say cli_board_line(printed, 999, 0)
+            printed += 1
+        }
+    }
+    cli_board_kinds.clear()
+    cli_board_left.clear()
+    cli_board_right.clear()
+}
