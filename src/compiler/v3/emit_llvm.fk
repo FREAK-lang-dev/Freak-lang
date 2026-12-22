@@ -2656,7 +2656,7 @@ task llvm_emit_binop(val: word, left: word, right: word, id: word) -> word {
         pilot release_left = llvm_word_expr_needs_release(left)
         if not llvm_word_expr_is_owned_temporary(left) and not llvm_expr_runs_no_code(right) {
             pilot snapshot = next_reg()
-            ir_call(snapshot, "@freak_llvm_word_share_or_clone", l_reg + "|")
+            ir_call_1(snapshot, "@freak_llvm_word_share_or_clone", l_reg)
             l_reg = snapshot
             release_left = true
         }
@@ -2668,11 +2668,11 @@ task llvm_emit_binop(val: word, left: word, right: word, id: word) -> word {
         if val == ">" { order_predicate = "sgt" }
         if val == "<=" { order_predicate = "sle" }
         if val == ">=" { order_predicate = "sge" }
-        ir_call(ordering, "@freak_llvm_word_compare", l_reg + "|" + order_r_reg + "|")
+        ir_call_2(ordering, "@freak_llvm_word_compare", l_reg, order_r_reg)
         ir_icmp(compared, order_predicate, ordering, "0")
         ir_zext(order_res, compared)
-        if release_left { ir_call_void("@freak_llvm_word_release_replaced", l_reg + "|" + "0" + "|") }
-        if llvm_word_expr_needs_release(right) { ir_call_void("@freak_llvm_word_release_replaced", order_r_reg + "|" + "0" + "|") }
+        if release_left { ir_call_void_2("@freak_llvm_word_release_replaced", l_reg, "0") }
+        if llvm_word_expr_needs_release(right) { ir_call_void_2("@freak_llvm_word_release_replaced", order_r_reg, "0") }
         give back order_res
     }
     pilot r_reg = llvm_emit_expr(right)
