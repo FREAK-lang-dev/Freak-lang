@@ -5928,7 +5928,7 @@ task v4_mir_closure_nested_at(mir_id: int, body_id: int, stream_id: int, idx: in
     if sig_id < 0 { give back 0 - 1 }
     pilot hir_id = v4_ty_signature_hir_id(ty_id)
     pilot hir_item = v4_ty_signature_hir_item(ty_id, sig_id)
-    pilot offset = v4_span_start(v4_lex_token_span(stream_id, idx))
+    pilot offset = v4_hir_form_offset(stream_id, idx)
     if offset == outer_offset { give back 0 - 1 }
     pilot closure_id = v4_hir_closure_at_offset(hir_id, hir_item, offset)
     if closure_id < 0 or v4_span_start(v4_hir_closure_span(hir_id, hir_item, closure_id)) != offset { give back 0 - 1 }
@@ -5991,7 +5991,7 @@ task v4_mir_closure_nested_leave(stream_id: int, idx: int, pending: int, active_
     pilot top = word_to_int(array_get(active_cell, 1))
     if top < 2 { give back }
     pilot count = word_to_int(array_get(active_cell, 0))
-    pilot offset = v4_span_start(v4_lex_token_span(stream_id, idx))
+    pilot offset = v4_hir_form_offset(stream_id, idx)
     repeat until top < 2 {
         pilot end_offset = word_to_int(array_get(pending, top - 2))
         if offset < end_offset {
@@ -6861,7 +6861,7 @@ task v4_mir_try_lower_closure_expr(mir_id: int, body_id: int, stream_id: int, fi
 
     pilot body_start = v4_hir_form_first(stream_id, body_marker + 1, last + 1)
     pilot body_end = v4_hir_closure_code_end(stream_id, body_marker, last)
-    pilot closure_offset = v4_span_start(v4_lex_token_span(stream_id, first))
+    pilot closure_offset = v4_hir_form_offset(stream_id, first)
     pilot param_names = v4_mir_closure_param_names(mir_id, body_id, closure_offset)
     pilot local_names_handle = array_new()
     pilot local_depths_handle = array_new()
@@ -6907,7 +6907,7 @@ task v4_mir_try_lower_closure_expr(mir_id: int, body_id: int, stream_id: int, fi
                         if local_id >= 0 {
                             captured_names = v4_mir_name_list_add(captured_names, capture_name)
                             pilot capture_ty = v4_mir_local_ty(mir_id, body_id, local_id)
-                            pilot capture_span = v4_lex_token_span(stream_id, idx)
+                            pilot capture_span = v4_hir_form_span_at(stream_id, idx)
                             pilot mutated = v4_mir_closure_capture_is_mutated(mir_id, body_id, stream_id, capture_name, capture_ty, body_start, body_end, param_names, closure_offset, false)
                             if mode == v4_ty_closure_mode_mut and v4_mir_counted_binding_is_immutable(mir_id, body_id, local_id) {
                                 v4_mir_add_type_error(mir_id, capture_span, "iteration binding is immutable", capture_name + " cannot be captured through a mutable loan")
@@ -7307,7 +7307,7 @@ task v4_mir_try_lower_pipe_expr(mir_id: int, body_id: int, stream_id: int, first
     pilot receiver_first = v4_hir_form_next(stream_id, first)
     pilot target = v4_hir_form_first(stream_id, op + 1, last + 1)
     if receiver_first >= op or target > last {
-        v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, op), "pipe needs a value and a task", "write value |> task or value |> task(more, args)")
+        v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, op), "pipe needs a value and a task", "write value |> task or value |> task(more, args)")
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
     }
     pilot target_name = v4_hir_form_binder(stream_id, target)
@@ -7322,7 +7322,7 @@ task v4_mir_try_lower_pipe_expr(mir_id: int, body_id: int, stream_id: int, first
     if sig_id < 0 {
         pilot receiver_ignored = v4_mir_lower_expr(mir_id, body_id, stream_id, first, op)
         if shape_ok {
-            v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, target), "unknown task: " + target_name, "the right side of |> must name a task; no task called " + target_name + " is declared or imported")
+            v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, target), "unknown task: " + target_name, "the right side of |> must name a task; no task called " + target_name + " is declared or imported")
         } else {
             v4_mir_add_type_error(mir_id, v4_hir_form_span(stream_id, target, last + 1), "pipe target is not a task name", "write value |> task or value |> task(more, args)")
         }
@@ -7651,7 +7651,7 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
             pilot left_id = v4_mir_lower_expr(mir_id, body_id, stream_id, first, op_token)
             pilot right_id = v4_mir_lower_expr(mir_id, body_id, stream_id, op_token + op_width, last + 1)
             if op_text == "||" {
-                v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, op_token), "C-style logical OR is not a FREAK operator; it is spelled 'or'", "write 'or' here")
+                v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, op_token), "C-style logical OR is not a FREAK operator; it is spelled 'or'", "write 'or' here")
                 op_text = "or"
             }
             pilot op_kind = v4_mir_operator_kind(op_text)
@@ -7724,7 +7724,7 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
             }
             give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_word, v4_hir_word_plan_decode_literal(inner), "", 0 - 1, 0 - 1, expr_span, v4_ty_word)
         }
-        give back v4_mir_lower_word_plan(mir_id, body_id, v4_lex_token_span(stream_id, first))
+        give back v4_mir_lower_word_plan(mir_id, body_id, v4_hir_form_span_at(stream_id, first))
     }
     if literal == "bool" {
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_bool, v4_mir_bool_literal_value(first_value), "", 0 - 1, 0 - 1, expr_span, v4_ty_bool)
@@ -7804,7 +7804,7 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
         if next_token == first + 1 and v4_mir_find_local_visible_at(mir_id, body_id, first_value, v4_span_start(expr_span)) < 0 and v4_mir_is_unknown_plain_name(mir_id, first_value) {
             pilot unknown_help = "no task called " + first_value + " is declared or imported; check the spelling, or declare it with task"
             if v4_ty_bootstrap_intrinsic_named_kind(first_value) != "" { unknown_help = first_value + " is a compiler builtin that exists only in bootstrap mode (build_v4.py --bootstrap-root)" }
-            v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, first), "unknown task: " + first_value, unknown_help)
+            v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, first), "unknown task: " + first_value, unknown_help)
             v4_mir_lower_ignored_call_args(mir_id, body_id, stream_id, next_token, close_token)
             give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
         }
@@ -7859,11 +7859,11 @@ task v4_mir_lower_expr_expected(mir_id: int, body_id: int, stream_id: int, start
         -- A missing source binding must not disappear with its runtime row.
         pilot resolve_id = v4_ty_resolve_id(v4_mir_ty_id(mir_id))
         if v4_mir_control_diagnostic_depth > 0 and v4_resolve_lookup_any(resolve_id, first_value) < 0 {
-            v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, first), "unknown name in unreachable source", "Meiya cannot find " + first_value + " in this scope")
-        } else if v4_mir_find_local_hidden_by_isekai(mir_id, body_id, first_value, v4_span_start(v4_lex_token_span(stream_id, first))) >= 0 {
-            v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, first), "an isekai body cannot see " + first_value + " from the world it left", "pass the value in through a task call, or declare it inside the isekai body")
+            v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, first), "unknown name in unreachable source", "Meiya cannot find " + first_value + " in this scope")
+        } else if v4_mir_find_local_hidden_by_isekai(mir_id, body_id, first_value, v4_hir_form_offset(stream_id, first)) >= 0 {
+            v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, first), "an isekai body cannot see " + first_value + " from the world it left", "pass the value in through a task call, or declare it inside the isekai body")
         } else if v4_mir_is_unknown_plain_name(mir_id, first_value) {
-            v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, first), "unknown name: " + first_value, "nothing called " + first_value + " is in scope here; declare it with pilot, or check the spelling")
+            v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, first), "unknown name: " + first_value, "nothing called " + first_value + " is in scope here; declare it with pilot, or check the spelling")
         }
         -- A lend of a constant stays a symbol, so Meiya still sees which
         -- root it would lend (and refuses lend mut of a fixed pilot).
@@ -8273,8 +8273,8 @@ task v4_mir_lower_if_stmt(mir_id: int, body_id: int, block_id: int, stream_id: i
     pilot else_block = after_block
 
     if else_token >= 0 {
-        pilot else_head = v4_hir_form_next(stream_id, else_token + 1)
-        if else_head < stmt_end and v4_lex_token_syntax_value(stream_id, else_head) == "if" {
+        pilot else_head = v4_hir_stmt_else_if(stream_id, else_token, stmt_end)
+        if else_head >= 0 {
             else_block = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, 0 - 1, 0 - 1, "")
             pilot nested_after = v4_mir_lower_if_stmt(mir_id, body_id, else_block, stream_id, else_head, stmt_end)
             v4_mir_seal_block_goto_if_live(mir_id, body_id, nested_after, after_block)
@@ -8303,9 +8303,7 @@ task v4_mir_lower_if_stmt(mir_id: int, body_id: int, block_id: int, stream_id: i
 }
 
 task v4_mir_lower_repeat_until_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, repeat_token: int, stmt_end: int) -> int {
-    pilot next_kw = v4_hir_form_next(stream_id, repeat_token + 1)
-    pilot while_mode: bool = v4_lex_token_syntax_value(stream_id, repeat_token) == "while"
-    if v4_lex_token_syntax_value(stream_id, repeat_token) == "repeat" and next_kw < stmt_end and v4_lex_token_syntax_value(stream_id, next_kw) == "while" { while_mode = true }
+    pilot while_mode: bool = v4_hir_loop_is_while(stream_id, repeat_token, stmt_end)
     pilot open_token = v4_hir_form_body_open(stream_id, repeat_token, stmt_end)
     if while_mode { open_token = v4_mir_loop_body_token(mir_id, stream_id, repeat_token, stmt_end) }
     if open_token < 0 {
@@ -8318,7 +8316,7 @@ task v4_mir_lower_repeat_until_stmt(mir_id: int, body_id: int, block_id: int, st
 
     pilot stmt_span = v4_hir_form_span(stream_id, repeat_token, stmt_end)
     pilot times_token = v4_hir_stmt_times_at(stream_id, repeat_token + 1, open_token)
-    if while_mode or (next_kw < open_token and v4_lex_token_syntax_value(stream_id, next_kw) == "until") { times_token = -1 }
+    if while_mode or v4_hir_loop_is_until(stream_id, repeat_token, open_token) { times_token = -1 }
 
     if times_token >= 0 and v4_hir_form_next(stream_id, times_token + 1) < open_token {
         give back v4_mir_lower_repeat_binding_stmt(mir_id, body_id, block_id, stream_id, repeat_token, times_token, open_token, stmt_end)
@@ -8386,12 +8384,7 @@ task v4_mir_lower_repeat_until_stmt(mir_id: int, body_id: int, block_id: int, st
         give back after_block
     }
 
-    pilot condition_start = repeat_token + 1
-    if next_kw < open_token {
-        if v4_lex_token_syntax_value(stream_id, repeat_token) == "repeat" and (v4_lex_token_syntax_value(stream_id, next_kw) == "until" or v4_lex_token_syntax_value(stream_id, next_kw) == "while") {
-            condition_start = next_kw + 1
-        }
-    }
+    pilot condition_start = v4_hir_loop_condition(stream_id, repeat_token, open_token)
 
     if while_mode and v4_hir_form_first(stream_id, condition_start, open_token) >= open_token {
         v4_mir_add_type_error(mir_id, stmt_span, "while loop requires a condition", "place a bool expression before the braced body")
@@ -9492,10 +9485,8 @@ task v4_mir_lower_numeric_loop(mir_id: int, body_id: int, entry: int, stream_id:
 
 task v4_mir_lower_repeat_binding_stmt(mir_id: int, body_id: int, block: int, stream_id: int, repeat_token: int, times_token: int, open_token: int, stmt_end: int) -> int {
     pilot span = v4_hir_form_span(stream_id, repeat_token, stmt_end)
-    pilot with_token = v4_hir_form_next(stream_id, times_token + 1)
-    pilot binder_token = v4_hir_form_next(stream_id, with_token + 1)
-    pilot binder_end = v4_hir_form_next(stream_id, binder_token + 1)
-    if v4_lex_token_syntax_value(stream_id, with_token) != "with" or binder_token >= open_token or binder_end != open_token or v4_lex_token_type(stream_id, binder_token) != v4_tok_ident {
+    pilot binder_token = v4_hir_loop_index_binder(stream_id, v4_hir_form_next(stream_id, times_token + 1), open_token)
+    if binder_token < 0 {
         v4_mir_add_type_error(mir_id, span, "repeat index binding requires with name", "use repeat count times with i followed by a braced body")
         v4_mir_lower_suppressed_loop_body(mir_id, body_id, stream_id, open_token, stmt_end)
         give back block
@@ -9512,14 +9503,14 @@ task v4_mir_lower_repeat_binding_stmt(mir_id: int, body_id: int, block: int, str
     pilot index = v4_mir_counted_capture(mir_id, body_id, captured_block, zero, span, "$counted_i#")
     pilot one = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, "1", "", -1, -1, span, v4_ty_int)
     pilot step = v4_mir_counted_capture(mir_id, body_id, captured_block, one, span, "$counted_step#")
-    give back v4_mir_lower_numeric_loop(mir_id, body_id, captured_block, stream_id, open_token, stmt_end, span, "repeat " + v4_hir_form_text(stream_id, repeat_token + 1, times_token) + " times", v4_lex_token_syntax_value(stream_id, binder_token), v4_lex_token_span(stream_id, binder_token), index, upper, step, false)
+    give back v4_mir_lower_numeric_loop(mir_id, body_id, captured_block, stream_id, open_token, stmt_end, span, "repeat " + v4_hir_form_text(stream_id, repeat_token + 1, times_token) + " times", v4_hir_form_binder(stream_id, binder_token), v4_hir_form_span_at(stream_id, binder_token), index, upper, step, false)
 }
 
 task v4_mir_lower_range_stmt(mir_id: int, body_id: int, block: int, stream_id: int, for_token: int, in_token: int, range_token: int, range_last: int, inclusive: bool, open_token: int, stmt_end: int) -> int {
     pilot span = v4_hir_form_span(stream_id, for_token, stmt_end)
     pilot each_token = v4_hir_form_next(stream_id, for_token + 1)
-    pilot binder_token = v4_hir_form_next(stream_id, each_token + 1)
-    if binder_token >= in_token or v4_hir_form_next(stream_id, binder_token + 1) != in_token or v4_lex_token_type(stream_id, binder_token) != v4_tok_ident {
+    pilot binder_token = v4_hir_loop_single_binder(stream_id, each_token, in_token)
+    if binder_token < 0 {
         v4_mir_add_type_error(mir_id, span, "range iteration requires one index binding", "use for each i in start..end")
         v4_mir_lower_suppressed_loop_body(mir_id, body_id, stream_id, open_token, stmt_end)
         give back block
@@ -9563,8 +9554,8 @@ task v4_mir_lower_range_stmt(mir_id: int, body_id: int, block: int, stream_id: i
     pilot valid = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_binary, "step > 0", v4_mir_bin_gt, step_read, zero, span, v4_ty_bool)
     v4_mir_counted_branch(mir_id, body_id, current_block, ready, failure, valid, span)
     v4_mir_counted_step_failure(mir_id, body_id, failure, span)
-    pilot label = "for each " + v4_lex_token_syntax_value(stream_id, binder_token) + " in " + v4_hir_form_text(stream_id, in_token + 1, open_token)
-    give back v4_mir_lower_numeric_loop(mir_id, body_id, ready, stream_id, open_token, stmt_end, span, label, v4_lex_token_syntax_value(stream_id, binder_token), v4_lex_token_span(stream_id, binder_token), index, upper, step, inclusive)
+    pilot label = "for each " + v4_hir_form_binder(stream_id, binder_token) + " in " + v4_hir_form_text(stream_id, in_token + 1, open_token)
+    give back v4_mir_lower_numeric_loop(mir_id, body_id, ready, stream_id, open_token, stmt_end, span, label, v4_hir_form_binder(stream_id, binder_token), v4_hir_form_span_at(stream_id, binder_token), index, upper, step, inclusive)
 }
 
 task v4_mir_lower_counted_for_stmt(mir_id: int, body_id: int, block: int, stream_id: int, for_token: int, stmt_end: int) -> int {
@@ -9573,7 +9564,7 @@ task v4_mir_lower_counted_for_stmt(mir_id: int, body_id: int, block: int, stream
     pilot header_open = v4_hir_form_next(stream_id, for_token + 1)
     pilot header_close = v4_hir_form_paren_close(stream_id, header_open, stmt_end)
     pilot open_token = v4_hir_form_next(stream_id, header_close + 1)
-    if header_close < 0 or open_token >= stmt_end or v4_lex_token_syntax_value(stream_id, open_token) != "{" {
+    if header_close < 0 or open_token >= stmt_end or not v4_hir_form_opens_block(stream_id, open_token) {
         v4_mir_add_type_error(mir_id, span, "counted for requires a header and body", "use for (pilot i = 0; condition; step) followed by a braced body")
         give back block
     }
@@ -9586,12 +9577,10 @@ task v4_mir_lower_counted_for_stmt(mir_id: int, body_id: int, block: int, stream
         give back block
     }
     pilot pilot_token = v4_hir_form_next(stream_id, header_open + 1)
-    pilot binder_token = v4_hir_form_next(stream_id, pilot_token + 1)
-    if v4_lex_token_syntax_value(stream_id, binder_token) == "mut" { binder_token = v4_hir_form_next(stream_id, binder_token + 1) }
-    pilot after_name = v4_hir_form_next(stream_id, binder_token + 1)
+    pilot binder_token = v4_hir_loop_counted_binder(stream_id, header_open, first_semi)
     pilot eq_token = v4_hir_stmt_assignment_at(stream_id, binder_token + 1, first_semi)
     pilot colon_token = v4_hir_form_last_colon(stream_id, binder_token + 1, first_semi)
-    if v4_lex_token_syntax_value(stream_id, pilot_token) != "pilot" or v4_lex_token_type(stream_id, pilot_token) != v4_tok_keyword or binder_token >= first_semi or v4_lex_token_type(stream_id, binder_token) != v4_tok_ident or eq_token < 0 or v4_lex_token_syntax_value(stream_id, eq_token) != "=" or (after_name != eq_token and after_name != colon_token) {
+    if binder_token < 0 {
         v4_mir_add_type_error(mir_id, span, "counted for initializer must be a pilot int binding", "use pilot i = int or pilot mut i: int = int")
         v4_mir_lower_suppressed_loop_body(mir_id, body_id, stream_id, open_token, stmt_end)
         give back block
@@ -9600,7 +9589,7 @@ task v4_mir_lower_counted_for_stmt(mir_id: int, body_id: int, block: int, stream
     if colon_token >= 0 {
         pilot ty = v4_mir_ty_id(mir_id)
         pilot signature = v4_mir_body_signature_id(mir_id, body_id)
-        pilot annotation = v4_ty_signature_local_annotation_at_offset(ty, signature, v4_span_start(v4_lex_token_span(stream_id, pilot_token)))
+        pilot annotation = v4_ty_signature_local_annotation_at_offset(ty, signature, v4_hir_form_offset(stream_id, pilot_token))
         if annotation >= 0 { declared_ty = v4_ty_signature_local_annotation_type(ty, signature, annotation) }
         if declared_ty != v4_ty_int { v4_mir_add_type_error(mir_id, span, "counted for initializer must have type int", "only an optional :int annotation is supported") }
     }
@@ -9610,7 +9599,7 @@ task v4_mir_lower_counted_for_stmt(mir_id: int, body_id: int, block: int, stream
     if v4_mir_control_block_is_terminal(mir_id, body_id, initial_block) { v4_mir_lower_suppressed_loop_body(mir_id, body_id, stream_id, open_token, stmt_end); give back initial_block }
     pilot outer_scope = v4_mir_current_scope_span(span)
     v4_mir_push_scope_span(span)
-    pilot binder = v4_lex_token_syntax_value(stream_id, binder_token)
+    pilot binder = v4_hir_form_binder(stream_id, binder_token)
     pilot binding = v4_mir_add_local_at_scope(mir_id, body_id, binder, v4_ty_int, v4_hir_form_span(stream_id, pilot_token, first_semi), span)
     v4_mir_counted_store(mir_id, body_id, initial_block, binding, initial, span, true)
     pilot condition_entry = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, -1, -1, "")
@@ -9656,15 +9645,14 @@ task v4_mir_lower_counted_for_stmt(mir_id: int, body_id: int, block: int, stream
 }
 
 task v4_mir_lower_for_each_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, for_token: int, stmt_end: int) -> int {
-    pilot next_token = v4_hir_form_next(stream_id, for_token + 1)
-    if next_token < stmt_end and v4_lex_token_syntax_value(stream_id, next_token) == "(" { give back v4_mir_lower_counted_for_stmt(mir_id, body_id, block_id, stream_id, for_token, stmt_end) }
+    if v4_hir_loop_is_counted_for(stream_id, for_token, stmt_end) { give back v4_mir_lower_counted_for_stmt(mir_id, body_id, block_id, stream_id, for_token, stmt_end) }
     pilot open_token = v4_hir_form_body_open(stream_id, for_token, stmt_end)
     if open_token < 0 {
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, for_token, stmt_end)
     }
 
-    pilot each_token = v4_hir_form_next(stream_id, for_token + 1)
-    if each_token >= open_token or v4_lex_token_syntax_value(stream_id, each_token) != "each" {
+    pilot each_token = v4_hir_loop_each(stream_id, for_token, open_token)
+    if each_token < 0 {
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, for_token, stmt_end)
     }
 
@@ -9748,22 +9736,14 @@ task v4_mir_lower_training_arc_stmt(mir_id: int, body_id: int, block_id: int, st
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, training_token, stmt_end)
     }
 
-    pilot arc_token = v4_hir_form_next(stream_id, training_token + 1)
-    if arc_token >= open_token or v4_lex_token_syntax_value(stream_id, arc_token) != "arc" {
+    pilot arc_token = v4_hir_arc_head(stream_id, training_token, open_token)
+    if arc_token < 0 {
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, training_token, stmt_end)
     }
 
     pilot until_token = v4_hir_stmt_until_at(stream_id, arc_token + 1, open_token)
     pilot max_token = v4_hir_stmt_max_at(stream_id, arc_token + 1, open_token)
-    -- Match the heading suffix, not a local named sessions in the condition.
-    pilot sessions_token = v4_hir_form_last(stream_id, open_token)
-    if sessions_token >= arc_token and v4_lex_token_syntax_value(stream_id, sessions_token) == "growth" {
-        pilot with_head = v4_hir_form_previous(stream_id, sessions_token - 1, arc_token + 1)
-        if with_head >= 0 and v4_lex_token_syntax_value(stream_id, with_head) == "with" {
-            sessions_token = v4_hir_form_previous(stream_id, with_head - 1, arc_token + 1)
-        }
-    }
-    if sessions_token >= arc_token and v4_lex_token_syntax_value(stream_id, sessions_token) != "sessions" { sessions_token = -1 }
+    pilot sessions_token = v4_hir_arc_sessions(stream_id, arc_token, open_token)
     if until_token < 0 or max_token < 0 or sessions_token < 0 or max_token <= until_token or sessions_token <= max_token {
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, training_token, stmt_end)
     }
@@ -9784,15 +9764,8 @@ task v4_mir_lower_training_arc_stmt(mir_id: int, body_id: int, block_id: int, st
     v4_mir_check_condition_type(mir_id, stmt_span, "training-arc", v4_mir_rvalue_ty(mir_id, body_id, condition_rvalue))
 
     pilot close_token = v4_hir_form_brace_close(stream_id, open_token, stmt_end)
-    pilot with_token = v4_hir_stmt_with_at(stream_id, sessions_token + 1, open_token)
-    pilot has_growth = false
-    if with_token >= 0 {
-        pilot growth_token = v4_hir_form_next(stream_id, with_token + 1)
-        if growth_token < open_token and v4_lex_token_syntax_value(stream_id, growth_token) == "growth" {
-            has_growth = true
-        }
-    }
-    if has_growth {
+    pilot growth: bool = v4_hir_arc_has_growth(stream_id, sessions_token, open_token)
+    if growth {
         pilot growth_subject = v4_hir_arc_subject_place(stream_id, condition_start, max_token)
         if v4_hir_arc_body_mutates_place(stream_id, open_token, close_token, growth_subject) == false {
             v4_mir_add_type_error(mir_id, stmt_span, "training arc with growth must mutate condition subject", "Yuuko found no progress for " + growth_subject)
@@ -9814,7 +9787,7 @@ task v4_mir_lower_training_arc_stmt(mir_id: int, body_id: int, block_id: int, st
     pilot increment_block = v4_mir_build_add_scoped_block(mir_id, body_id, v4_mir_term_return, -1, -1, "")
     v4_mir_seal_block_goto_if_live(mir_id, body_id, block_id, loop_entry_block)
     pilot loop_condition = "training arc until " + condition_text + " max " + max_text
-    if has_growth {
+    if growth {
         loop_condition = loop_condition + " with growth"
     }
 
@@ -9858,8 +9831,7 @@ task v4_mir_lower_training_arc_stmt(mir_id: int, body_id: int, block_id: int, st
 }
 
 task v4_mir_lower_pilot_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, pilot_token: int, stmt_end: int, binding_prefix: word) -> int {
-    pilot pattern_start = v4_hir_form_next(stream_id, pilot_token + 1)
-    if pattern_start < stmt_end and v4_lex_token_syntax_value(stream_id, pattern_start) == "mut" { pattern_start = v4_hir_form_next(stream_id, pattern_start + 1) }
+    pilot pattern_start = v4_hir_stmt_binding(stream_id, pilot_token, stmt_end)
     if pattern_start >= stmt_end {
         give back block_id
     }
@@ -9878,7 +9850,7 @@ task v4_mir_lower_pilot_stmt(mir_id: int, body_id: int, block_id: int, stream_id
     }
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot sig_id = v4_mir_body_context_signature_id(mir_id, body_id)
-    pilot pilot_offset = v4_span_start(v4_lex_token_span(stream_id, pilot_token))
+    pilot pilot_offset = v4_hir_form_offset(stream_id, pilot_token)
     pilot annotation_id = v4_ty_signature_local_annotation_at_offset(ty_id, sig_id, pilot_offset)
     if annotation_id >= 0 {
         declared_ty = v4_mir_build_generic_type(mir_id, v4_ty_signature_local_annotation_type(ty_id, sig_id, annotation_id))
@@ -10006,13 +9978,7 @@ task v4_mir_lower_pilot_stmt(mir_id: int, body_id: int, block_id: int, stream_id
 }
 
 task v4_mir_lower_return_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, give_token: int, stmt_end: int) -> int {
-    pilot back_token = v4_hir_form_next(stream_id, give_token + 1)
-    pilot rhs_start = give_token + 1
-    if back_token < stmt_end {
-        if v4_lex_token_syntax_value(stream_id, back_token) == "back" {
-            rhs_start = back_token + 1
-        }
-    }
+    pilot rhs_start = v4_hir_stmt_return_value(stream_id, give_token, stmt_end)
 
     pilot stmt_span = v4_hir_form_span(stream_id, give_token, stmt_end)
     pilot rhs = v4_hir_form_text(stream_id, rhs_start, stmt_end)
@@ -10111,10 +10077,10 @@ task v4_mir_lower_eventually_stmt(mir_id: int, body_id: int, block_id: int, stre
     pilot next = v4_hir_form_next(stream_id, first + 1)
     pilot start = 0 - 1
     pilot end = 0 - 1
-    if next < stmt_end and v4_lex_token_syntax_value(stream_id, next) == "if" {
+    if next < stmt_end and v4_hir_stmt_is_if(stream_id, next) {
         start = next
         end = stmt_end
-    } else if next < stmt_end and v4_lex_token_syntax_value(stream_id, next) == "{" {
+    } else if next < stmt_end and v4_hir_form_opens_block(stream_id, next) {
         pilot close = v4_hir_form_brace_close(stream_id, next, stmt_end)
         if close >= 0 and close < stmt_end and v4_hir_form_first(stream_id, close + 1, stmt_end) >= stmt_end {
             start = next
@@ -10168,7 +10134,7 @@ task v4_mir_run_eventually(mir_id: int, body_id: int, block_id: int, stream_id: 
                 v4_mir_seal_block_goto_if_live(mir_id, body_id, current, body_block)
             }
             pilot tail = body_block
-            if v4_lex_token_syntax_value(stream_id, start) == "if" {
+            if v4_hir_stmt_is_if(stream_id, start) {
                 tail = v4_mir_lower_if_stmt(mir_id, body_id, body_block, stream_id, start, end)
             } else {
                 tail = v4_mir_lower_block_body(mir_id, body_id, body_block, stream_id, start, end)
@@ -11005,7 +10971,7 @@ task v4_mir_route_missing_cases_text(mir_id: int, route_name: word, covered_case
 task v4_mir_lower_arm_body(mir_id: int, body_id: int, block_id: int, stream_id: int, arrow_token: int, arm_end: int) -> int {
     pilot first_body = v4_hir_form_next(stream_id, arrow_token + 1)
     if first_body < arm_end {
-        if v4_lex_token_syntax_value(stream_id, first_body) == "{" {
+        if v4_hir_form_opens_block(stream_id, first_body) {
             give back v4_mir_lower_block_body(mir_id, body_id, block_id, stream_id, first_body, arm_end)
         } else {
             give back v4_mir_lower_statement(mir_id, body_id, block_id, stream_id, first_body, arm_end)
@@ -11206,7 +11172,7 @@ task v4_mir_lower_check_maybe_stmt(mir_id: int, body_id: int, block_id: int, str
             pilot arm_first = v4_hir_form_next(stream_id, idx)
             pilot arm_head = ""
             if arm_first < arrow {
-                arm_head = v4_lex_token_syntax_value(stream_id, arm_first)
+                arm_head = v4_hir_pattern_head(stream_id, arm_first)
             }
               if arm_head == "got" {
                   if got_arrow >= 0 {
@@ -11287,7 +11253,7 @@ task v4_mir_lower_check_maybe_stmt(mir_id: int, body_id: int, block_id: int, str
 task v4_mir_lower_check_result_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, check_token: int, stmt_end: int) -> int {
     pilot result_token = v4_hir_form_next(stream_id, check_token + 1)
     pilot open_token = v4_hir_form_body_open(stream_id, result_token, stmt_end)
-    if result_token >= stmt_end or v4_lex_token_syntax_value(stream_id, result_token) != "result" or open_token < 0 {
+    if open_token < 0 or v4_hir_stmt_kind(stream_id, check_token, stmt_end) != "check result" {
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, check_token, stmt_end)
     }
 
@@ -11334,25 +11300,20 @@ task v4_mir_lower_check_result_stmt(mir_id: int, body_id: int, block_id: int, st
             pilot arm_first = v4_hir_form_next(stream_id, idx)
             pilot arm_head = ""
             if arm_first < arrow {
-                arm_head = v4_lex_token_syntax_value(stream_id, arm_first)
+                arm_head = v4_hir_pattern_head(stream_id, arm_first)
             }
             pilot head_span = v4_hir_form_span(stream_id, idx, arm_end)
             pilot head_last = v4_hir_form_last(stream_id, arrow)
               pilot bind_pattern = ""
               pilot malformed = false
               if arm_head == "ok" or arm_head == "err" {
-                  pilot open_paren = v4_hir_form_next(stream_id, arm_first + 1)
-                  if open_paren >= arrow or v4_lex_token_syntax_value(stream_id, open_paren) != "(" {
+                  pilot open_paren = v4_hir_pattern_payload_open(stream_id, arm_first, arrow)
+                  if open_paren < 0 {
                       malformed = true
                   } else {
-                      pilot close_paren = v4_hir_form_paren_close(stream_id, open_paren, arrow)
-                      if close_paren != head_last {
+                      bind_pattern = v4_hir_form_trim(v4_hir_pattern_text(stream_id, open_paren + 1, head_last))
+                      if not v4_mir_checked_pattern_supported(bind_pattern) {
                           malformed = true
-                      } else {
-                          bind_pattern = v4_hir_form_trim(v4_hir_pattern_text(stream_id, open_paren + 1, close_paren))
-                          if not v4_mir_checked_pattern_supported(bind_pattern) {
-                              malformed = true
-                          }
                       }
                   }
               }
@@ -11496,7 +11457,7 @@ task v4_mir_pattern_subject_place(mir_id: int, body_id: int, block_id: int, base
 task v4_mir_lower_check_route_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, check_token: int, stmt_end: int) -> int {
     pilot route_token = v4_hir_form_next(stream_id, check_token + 1)
     pilot open_token = v4_hir_form_body_open(stream_id, route_token, stmt_end)
-    if route_token >= stmt_end or v4_lex_token_syntax_value(stream_id, route_token) != "route" or open_token < 0 {
+    if open_token < 0 or v4_hir_stmt_kind(stream_id, check_token, stmt_end) != "check route" {
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, check_token, stmt_end)
     }
 
@@ -11603,8 +11564,8 @@ task v4_mir_lower_check_route_stmt(mir_id: int, body_id: int, block_id: int, str
 }
 
 task v4_mir_lower_only_on_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, only_token: int, stmt_end: int) -> int {
-    pilot on_token = v4_hir_form_next(stream_id, only_token + 1)
-    if on_token >= stmt_end or v4_lex_token_syntax_value(stream_id, on_token) != "on" {
+    pilot on_token = v4_hir_stmt_only_on(stream_id, only_token, stmt_end)
+    if on_token < 0 {
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, only_token, stmt_end)
     }
 
@@ -11656,76 +11617,43 @@ task v4_mir_lower_only_on_stmt(mir_id: int, body_id: int, block_id: int, stream_
 
 task v4_mir_lower_trust_me_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, trust_token: int, stmt_end: int) -> int {
     pilot stmt_span = v4_hir_form_span(stream_id, trust_token, stmt_end)
-    pilot me_token = v4_hir_form_next(stream_id, trust_token + 1)
-    if me_token >= stmt_end or v4_lex_token_syntax_value(stream_id, me_token) != "me" {
+    pilot me_token = v4_hir_trust_me(stream_id, trust_token, stmt_end)
+    if me_token < 0 {
         v4_mir_add_type_error(mir_id, stmt_span, "trust me block needs me keyword", "write 'trust me \"reason\" on my honor as .level' followed by a braced body")
         give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, trust_token, stmt_end)
     }
 
-    pilot cursor = v4_hir_form_next(stream_id, me_token + 1)
-    if cursor < stmt_end and v4_lex_token_type(stream_id, cursor) == v4_tok_string {
-        cursor = v4_hir_form_next(stream_id, cursor + 1)
-    }
+    pilot cursor = v4_hir_trust_after_reason(stream_id, me_token, stmt_end)
     pilot honor_rank = v4_mir_honor_rank("cadet")
-    if cursor < stmt_end and v4_lex_token_syntax_value(stream_id, cursor) == "on" {
+    if v4_hir_trust_has_honor(stream_id, cursor, stmt_end) {
+        pilot honor_msg = "trust me block needs honor level"
         pilot honor_diag = ""
-        pilot honor_msg = "trust me honor clause malformed"
-        pilot my_token = v4_hir_form_next(stream_id, cursor + 1)
-        if my_token >= stmt_end or v4_lex_token_syntax_value(stream_id, my_token) != "my" {
+        pilot issue = v4_hir_trust_honor_issue(stream_id, cursor, stmt_end)
+        if issue == "words" {
+            honor_msg = "trust me honor clause malformed"
             honor_diag = "use on my honor as .level"
-        }
-        pilot honor_token = v4_hir_form_next(stream_id, my_token + 1)
-        if honor_diag == "" and (honor_token >= stmt_end or v4_lex_token_syntax_value(stream_id, honor_token) != "honor") {
-            honor_diag = "use on my honor as .level"
-        }
-        pilot as_token = v4_hir_form_next(stream_id, honor_token + 1)
-        if honor_diag == "" and (as_token >= stmt_end or v4_lex_token_syntax_value(stream_id, as_token) != "as") {
-            honor_diag = "use on my honor as .level"
-        }
-        pilot dot_token = v4_hir_form_next(stream_id, as_token + 1)
-        if honor_diag == "" and (dot_token >= stmt_end or v4_lex_token_syntax_value(stream_id, dot_token) != ".") {
+        } else if issue == "dot" {
             honor_diag = "follow as with .level, e.g. as .pilot"
-        }
-        pilot level_token = v4_hir_form_next(stream_id, dot_token + 1)
-        pilot level_type = ""
-        if level_token < stmt_end {
-            level_type = v4_lex_token_type(stream_id, level_token)
-        }
-        pilot level_ok = false
-        if level_token < stmt_end {
-            if level_type == v4_tok_ident or level_type == v4_tok_keyword {
-                level_ok = true
-            }
-        }
-        if honor_diag == "" and level_ok == false {
+        } else if issue == "level" {
             honor_diag = "name the honor level after the dot, e.g. .pilot"
-        }
-        if honor_diag == "" {
-            pilot parsed_level = v4_lex_token_syntax_value(stream_id, level_token)
-            honor_rank = v4_mir_honor_rank(parsed_level)
+        } else {
+            honor_rank = v4_mir_honor_rank(v4_hir_form_name(stream_id, v4_hir_trust_honor_level(stream_id, cursor)))
             if honor_rank == 0 {
                 honor_msg = "trust me honor level unknown"
                 honor_diag = "valid honor levels: .cadet, .pilot, .ace, .commander, .humanity"
             }
         }
         if honor_diag != "" {
-            if honor_diag == "name the honor level after the dot, e.g. .pilot" or honor_diag == "follow as with .level, e.g. as .pilot" {
-                honor_msg = "trust me block needs honor level"
-            }
             honor_rank = 0
             v4_mir_add_type_error(mir_id, stmt_span, honor_msg, honor_diag)
-            -- Skip past the malformed honor clause to the next opening brace so the body still lowers.
-            pilot brace_scan = cursor
-            repeat until brace_scan >= stmt_end or v4_lex_token_syntax_value(stream_id, brace_scan) == "{" {
-                brace_scan += 1
-            }
-            cursor = brace_scan
+            -- Skip the malformed honor clause so the body still lowers.
+            cursor = v4_hir_form_block_from(stream_id, cursor, stmt_end)
         } else {
-            cursor = v4_hir_form_next(stream_id, level_token + 1)
+            cursor = v4_hir_form_next(stream_id, v4_hir_trust_honor_level(stream_id, cursor) + 1)
         }
     }
 
-    if cursor >= stmt_end or v4_lex_token_syntax_value(stream_id, cursor) != "{" {
+    if cursor >= stmt_end or not v4_hir_form_opens_block(stream_id, cursor) {
         v4_mir_add_type_error(mir_id, stmt_span, "trust me block needs body", "open the trust me block with a brace after the optional reason and honor clause")
         give back block_id
     }
@@ -11863,7 +11791,7 @@ task v4_mir_lower_assign_or_expr_stmt(mir_id: int, body_id: int, block_id: int, 
         pilot lhs = v4_hir_form_text(stream_id, stmt_start, eq_token)
         pilot lhs_pattern = v4_hir_pattern_text(stream_id, stmt_start, eq_token)
         pilot rhs = v4_hir_form_text(stream_id, eq_token + 1, stmt_end)
-        pilot op_text = v4_lex_token_syntax_value(stream_id, eq_token)
+        pilot op_text = v4_hir_stmt_assignment_operator(stream_id, eq_token)
         pilot pattern_kind = v4_mir_destructure_pattern_kind(lhs_pattern)
         if pattern_kind != "" {
             if op_text != "=" {
@@ -11973,7 +11901,7 @@ task v4_mir_lower_say_literal_stmt(mir_id: int, body_id: int, block_id: int, str
     pilot literal_token = v4_hir_form_next(stream_id, stmt_start + 1)
     pilot last = v4_hir_form_last(stream_id, stmt_end)
     pilot stmt_span = v4_hir_form_span(stream_id, stmt_start, stmt_end)
-    if literal_token >= stmt_end or literal_token != last or v4_lex_token_type(stream_id, literal_token) != v4_tok_string {
+    if literal_token >= stmt_end or literal_token != last or not v4_hir_form_is_word_literal(stream_id, literal_token) {
         give back v4_mir_lower_say_value_stmt(mir_id, body_id, block_id, stream_id, stmt_start, stmt_end)
     }
     pilot literal_span = v4_hir_form_span(stream_id, literal_token, literal_token + 1)
@@ -11990,7 +11918,7 @@ task v4_mir_lower_say_literal_stmt(mir_id: int, body_id: int, block_id: int, str
     pilot value = ""
     if pieces == 1 { value = v4_hir_word_piece_value(hir, planned, 0) }
     -- A brace may hold an {expr} interpolation: the value path lowers it.
-    if v4_index_of_from(value, chr(0), 0) >= 0 or (v4_index_of_from(value, chr(123), 0) >= 0 and v4_mir_word_raw_has_expr(v4_lex_token_value(stream_id, literal_token))) {
+    if v4_index_of_from(value, chr(0), 0) >= 0 or (v4_index_of_from(value, chr(123), 0) >= 0 and v4_mir_word_raw_has_expr(v4_hir_expr_head(stream_id, literal_token))) {
         give back v4_mir_lower_say_value_stmt(mir_id, body_id, block_id, stream_id, stmt_start, stmt_end)
     }
     pilot literal = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_word, value, "", 0 - 1, 0 - 1, literal_span, v4_ty_word)
@@ -12004,17 +11932,13 @@ task v4_mir_lower_say_literal_stmt(mir_id: int, body_id: int, block_id: int, str
 -- or higher. V4 does not lower it: the block is refused by name with the
 -- rank it needs, and its body is never read as FREAK.
 task v4_mir_is_direct_order_stmt(mir_id: int, body_id: int, stream_id: int, first: int, stmt_end: int) -> bool {
-    if v4_lex_token_type(stream_id, first) != v4_tok_ident or v4_lex_token_syntax_value(stream_id, first) != "direct_order" { give back false }
-    pilot open = v4_hir_form_first(stream_id, first + 1, stmt_end)
-    if open >= stmt_end or v4_lex_token_syntax_value(stream_id, open) != "[" { give back false }
-    give back v4_mir_find_local_visible_at(mir_id, body_id, "direct_order", v4_span_start(v4_lex_token_span(stream_id, first))) < 0
+    if v4_hir_direct_order_end(stream_id, first, stmt_end) < 0 { give back false }
+    give back v4_mir_find_local_visible_at(mir_id, body_id, "direct_order", v4_hir_form_offset(stream_id, first)) < 0
 }
 
 task v4_mir_lower_direct_order_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, first: int, stmt_end: int) -> int {
     pilot span = v4_hir_form_span(stream_id, first, stmt_end)
-    pilot head_end = v4_hir_form_first(stream_id, first + 1, stmt_end)
-    repeat until head_end >= stmt_end or v4_lex_token_syntax_value(stream_id, head_end) == "]" { head_end += 1 }
-    if head_end < stmt_end { head_end += 1 }
+    pilot head_end = v4_hir_direct_order_end(stream_id, first, stmt_end)
     v4_mir_check_raw_mem_trust(mir_id, span, "direct_order", "commander")
     v4_mir_add_type_error(mir_id, span, "native direct_order inline assembly is not yet supported: " + v4_hir_form_text(stream_id, first, head_end), "V4 does not lower inline assembly; call an assembly or C routine through an extern [C] block instead")
     give back block_id
@@ -12025,15 +11949,13 @@ task v4_mir_lower_direct_order_stmt(mir_id: int, body_id: int, block_id: int, st
 -- payoff only has to name a foreshadowed binding.
 task v4_mir_lower_foreshadow_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, first: int, stmt_end: int) -> int {
     pilot stmt_span = v4_hir_form_span(stream_id, first, stmt_end)
-    pilot pilot_at = v4_hir_form_first(stream_id, first + 1, stmt_end)
-    pilot name_at = v4_hir_form_first(stream_id, pilot_at + 1, stmt_end)
-    if name_at < stmt_end and v4_lex_token_syntax_value(stream_id, name_at) == "mut" { name_at = v4_hir_form_first(stream_id, name_at + 1, stmt_end) }
-    if pilot_at >= stmt_end or v4_lex_token_syntax_value(stream_id, pilot_at) != "pilot" or name_at >= stmt_end or v4_lex_token_type(stream_id, name_at) != v4_tok_ident {
+    pilot name_at = v4_hir_foreshadow_binder(stream_id, first, stmt_end)
+    if name_at < 0 {
         v4_mir_add_type_error(mir_id, stmt_span, "foreshadow sets up one pilot binding", "write foreshadow pilot name = value")
         give back block_id
     }
-    pilot tail = v4_mir_lower_pilot_stmt(mir_id, body_id, block_id, stream_id, pilot_at, stmt_end, "")
-    pilot name = v4_lex_token_syntax_value(stream_id, name_at)
+    pilot tail = v4_mir_lower_pilot_stmt(mir_id, body_id, block_id, stream_id, v4_hir_form_first(stream_id, first + 1, stmt_end), stmt_end, "")
+    pilot name = v4_hir_form_binder(stream_id, name_at)
     pilot local = v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_end(stmt_span))
     if local >= 0 { v4_mir_foreshadowed = v4_mir_foreshadowed + word_from_int(local) + "," }
     give back tail
@@ -12044,7 +11966,7 @@ task v4_mir_check_payoff_stmt(mir_id: int, body_id: int, stream_id: int, first: 
     pilot stmt_span = v4_hir_form_span(stream_id, first, stmt_end)
     pilot at = v4_hir_form_first(stream_id, first + 1, stmt_end)
     pilot list_end = stmt_end
-    if at < stmt_end and v4_lex_token_syntax_value(stream_id, at) == "{" {
+    if at < stmt_end and v4_hir_form_opens_block(stream_id, at) {
         pilot close = v4_hir_form_brace_close(stream_id, at, stmt_end)
         if close < 0 or v4_hir_form_first(stream_id, close + 1, stmt_end) < stmt_end {
             v4_mir_add_type_error(mir_id, stmt_span, "payoff names foreshadowed bindings", "write payoff name, or the names in braces separated by commas")
@@ -12059,17 +11981,17 @@ task v4_mir_check_payoff_stmt(mir_id: int, body_id: int, stream_id: int, first: 
     }
     pilot expect_name = true
     repeat until at >= list_end {
-        pilot value = v4_lex_token_syntax_value(stream_id, at)
-        if expect_name and v4_lex_token_type(stream_id, at) == v4_tok_ident {
-            pilot local = v4_mir_find_local_visible_at(mir_id, body_id, value, v4_span_start(v4_lex_token_span(stream_id, at)))
+        pilot value = v4_hir_form_binder(stream_id, at)
+        if expect_name and value != "" {
+            pilot local = v4_mir_find_local_visible_at(mir_id, body_id, value, v4_hir_form_offset(stream_id, at))
             if local < 0 or not v4_mir_foreshadowed.contains("," + word_from_int(local) + ",") {
-                v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, at), "payoff names " + value + ", which no foreshadow set up", "set it up with foreshadow pilot " + value + " = value first")
+                v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, at), "payoff names " + value + ", which no foreshadow set up", "set it up with foreshadow pilot " + value + " = value first")
             }
             expect_name = false
-        } else if not expect_name and value == "," and list_end != stmt_end {
+        } else if not expect_name and v4_hir_form_separates_items(stream_id, at) and list_end != stmt_end {
             expect_name = true
         } else {
-            v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, at), "payoff names foreshadowed bindings", "write payoff name, or the names in braces separated by commas")
+            v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, at), "payoff names foreshadowed bindings", "write payoff name, or the names in braces separated by commas")
             give back
         }
         at = v4_hir_form_first(stream_id, at + 1, list_end)
@@ -12089,7 +12011,7 @@ task v4_mir_reset_isekai_window(saved: word) -> void {
 task v4_mir_lower_isekai_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, first: int, stmt_end: int) -> int {
     pilot stmt_span = v4_hir_form_span(stream_id, first, stmt_end)
     pilot open = v4_hir_form_first(stream_id, first + 1, stmt_end)
-    if open >= stmt_end or v4_lex_token_syntax_value(stream_id, open) != "{" {
+    if open >= stmt_end or not v4_hir_form_opens_block(stream_id, open) {
         v4_mir_add_type_error(mir_id, stmt_span, "isekai needs a braced body", "give isekai a braced body, then bringing back with the names it returns")
         give back block_id
     }
@@ -12102,32 +12024,28 @@ task v4_mir_lower_isekai_stmt(mir_id: int, body_id: int, block_id: int, stream_i
     pilot name_tokens = ""
     pilot after = v4_hir_form_first(stream_id, close + 1, stmt_end)
     if after < stmt_end {
-        pilot back_at = v4_hir_form_first(stream_id, after + 1, stmt_end)
-        pilot list_open = v4_hir_form_first(stream_id, back_at + 1, stmt_end)
-        pilot list_close = 0 - 1
-        if v4_lex_token_syntax_value(stream_id, after) == "bringing" and back_at < stmt_end and v4_lex_token_syntax_value(stream_id, back_at) == "back" and list_open < stmt_end and v4_lex_token_syntax_value(stream_id, list_open) == "{" {
-            list_close = v4_hir_form_brace_close(stream_id, list_open, stmt_end)
-        }
-        if list_close < 0 or v4_hir_form_first(stream_id, list_close + 1, stmt_end) < stmt_end {
+        pilot list_open = v4_hir_isekai_exports_open(stream_id, after, stmt_end)
+        if list_open < 0 {
             v4_mir_add_type_error(mir_id, v4_hir_form_span(stream_id, after, stmt_end), "isekai ends with bringing back and a braced list of names", "write bringing back, then the names in braces, after the isekai body")
             give back block_id
         }
+        pilot list_close = v4_hir_form_brace_close(stream_id, list_open, stmt_end)
         pilot at = v4_hir_form_first(stream_id, list_open + 1, list_close)
         pilot expect_name = true
         repeat until at >= list_close {
-            pilot value = v4_lex_token_syntax_value(stream_id, at)
-            if expect_name and v4_lex_token_type(stream_id, at) == v4_tok_ident {
+            pilot value = v4_hir_form_binder(stream_id, at)
+            if expect_name and value != "" {
                 if v4_mir_isekai_list_has(names, value) {
-                    v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, at), "isekai brings back " + value + " twice", "name each value once")
+                    v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, at), "isekai brings back " + value + " twice", "name each value once")
                     give back block_id
                 }
                 names = names + value + ","
                 name_tokens = name_tokens + word_from_int(at) + ","
                 expect_name = false
-            } else if not expect_name and value == "," {
+            } else if not expect_name and v4_hir_form_separates_items(stream_id, at) {
                 expect_name = true
             } else {
-                v4_mir_add_type_error(mir_id, v4_lex_token_span(stream_id, at), "isekai brings back plain names separated by commas", "list the local names the isekai body declares")
+                v4_mir_add_type_error(mir_id, v4_hir_form_span_at(stream_id, at), "isekai brings back plain names separated by commas", "list the local names the isekai body declares")
                 give back block_id
             }
             at = v4_hir_form_first(stream_id, at + 1, list_close)
@@ -12186,7 +12104,7 @@ task v4_mir_isekai_export_holds_loan(mir_id: int, ty: word) -> bool {
 task v4_mir_isekai_bring_back(mir_id: int, body_id: int, block_id: int, stream_id: int, close_token: int) -> int {
     pilot names = v4_mir_isekai_exports
     pilot tokens = v4_mir_isekai_export_tokens
-    pilot inside = v4_span_start(v4_lex_token_span(stream_id, close_token))
+    pilot inside = v4_hir_form_offset(stream_id, close_token)
     pilot cursor = 0
     pilot token_cursor = 0
     repeat until cursor >= names.length() {
@@ -12196,7 +12114,7 @@ task v4_mir_isekai_bring_back(mir_id: int, body_id: int, block_id: int, stream_i
         pilot name_token = word_to_int(v4_slice(tokens, token_cursor, token_comma))
         cursor = comma + 1
         token_cursor = token_comma + 1
-        pilot name_span = v4_lex_token_span(stream_id, name_token)
+        pilot name_span = v4_hir_form_span_at(stream_id, name_token)
         pilot inner = v4_mir_find_local_visible_at(mir_id, body_id, name, inside)
         if inner < 0 {
             v4_mir_add_type_error(mir_id, name_span, "isekai brings back " + name + ", which its body does not declare", "declare " + name + " with pilot inside the isekai body")
@@ -12211,7 +12129,7 @@ task v4_mir_isekai_bring_back(mir_id: int, body_id: int, block_id: int, stream_i
             pilot outer = v4_mir_add_local_at_scope(mir_id, body_id, name, ty, name_span, v4_mir_isekai_outer_scope)
             pilot place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, name, outer, name, 0 - 1, name_span, ty)
             -- The move happens at the body's closing brace, inside its scope.
-            pilot close_span = v4_lex_token_span(stream_id, close_token)
+            pilot close_span = v4_hir_form_span_at(stream_id, close_token)
             pilot read = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_use_local, name, "local#" + word_from_int(inner), 0 - 1, 0 - 1, close_span, ty)
             v4_mir_build_add_scoped_stmt(mir_id, body_id, block_id, v4_mir_stmt_local, name, name, close_span, place, read)
         }
@@ -12224,24 +12142,9 @@ task v4_mir_isekai_bring_back(mir_id: int, body_id: int, block_id: int, stream_i
 -- need the prefix (@nakige, @experiment) is tier 5.
 task v4_mir_lower_call_prefix_stmt(mir_id: int, body_id: int, block_id: int, stream_id: int, first: int, after: int, stmt_end: int) -> int {
     pilot stmt_span = v4_hir_form_span(stream_id, first, stmt_end)
-    pilot prefix = "sadly"
-    if v4_lex_token_syntax_value(stream_id, first) == "for" { prefix = "for science," }
-    if v4_lex_token_syntax_value(stream_id, first) == "knowing" { prefix = "knowing this will hurt," }
+    pilot prefix = v4_hir_stmt_call_prefix_text(stream_id, first)
     pilot call_at = v4_hir_form_first(stream_id, after, stmt_end)
-    pilot is_call: bool = false
-    if call_at < stmt_end {
-        pilot call_val = v4_lex_token_syntax_value(stream_id, call_at)
-        if call_val == "say" and v4_lex_token_type(stream_id, call_at) == v4_tok_keyword { is_call = true }
-        if v4_lex_token_type(stream_id, call_at) == v4_tok_ident and v4_hir_stmt_call_prefix_end(stream_id, call_at, stmt_end) < 0 {
-            pilot scan = call_at + 1
-            repeat until scan >= stmt_end or is_call {
-                if v4_lex_token_syntax_value(stream_id, scan) == "(" and v4_lex_token_type(stream_id, scan) != v4_tok_string { is_call = true }
-                if v4_lex_token_syntax_value(stream_id, scan) == "=" { scan = stmt_end }
-                scan += 1
-            }
-        }
-    }
-    if not is_call {
+    if not v4_hir_stmt_is_call(stream_id, call_at, stmt_end) {
         v4_mir_add_type_error(mir_id, stmt_span, "the " + prefix + " prefix needs a call after it", "write the prefix before a call statement, such as sadly farewell(x) or for science, run(x)")
         give back block_id
     }
@@ -12257,59 +12160,47 @@ task v4_mir_lower_statement(mir_id: int, body_id: int, block_id: int, stream_id:
     if prefix_end >= 0 {
         give back v4_mir_lower_call_prefix_stmt(mir_id, body_id, block_id, stream_id, first, prefix_end, stmt_end)
     }
-    if v4_lex_token_syntax_value(stream_id, first) == "foreshadow" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
+    pilot kind = v4_hir_stmt_kind(stream_id, first, stmt_end)
+    if kind == "foreshadow" {
         give back v4_mir_lower_foreshadow_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    }
-    if v4_lex_token_syntax_value(stream_id, first) == "payoff" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
+    } else if kind == "payoff" {
         v4_mir_check_payoff_stmt(mir_id, body_id, stream_id, first, stmt_end)
         give back block_id
-    }
-    if v4_lex_token_syntax_value(stream_id, first) == "isekai" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
+    } else if kind == "isekai" {
         give back v4_mir_lower_isekai_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    }
-
-    pilot first_val = v4_lex_token_syntax_value(stream_id, first)
-    if first_val == "say" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
+    } else if kind == "say" {
         give back v4_mir_lower_say_literal_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "pilot" {
+    } else if kind == "pilot" {
         give back v4_mir_lower_pilot_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end, "")
-    } else if first_val == "fixed" or first_val == "grounded" {
-        pilot maybe_pilot = v4_hir_form_next(stream_id, first + 1)
-        if maybe_pilot < stmt_end and v4_hir_stream_is_fixed_pilot_keyword(stream_id, first) {
-            give back v4_mir_lower_pilot_stmt(mir_id, body_id, block_id, stream_id, maybe_pilot, stmt_end, first_val + " pilot")
-        } else {
-            give back v4_mir_lower_assign_or_expr_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-        }
-    } else if first_val == "give" {
+    } else if kind == "fixed pilot" or kind == "grounded pilot" {
+        give back v4_mir_lower_pilot_stmt(mir_id, body_id, block_id, stream_id, v4_hir_form_next(stream_id, first + 1), stmt_end, kind)
+    } else if kind == "give" {
         give back v4_mir_lower_return_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "break" {
+    } else if kind == "break" {
         give back v4_mir_lower_break_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "continue" {
+    } else if kind == "continue" {
         give back v4_mir_lower_continue_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "check" {
-        pilot next_token = v4_hir_form_next(stream_id, first + 1)
-        if next_token < stmt_end and v4_lex_token_syntax_value(stream_id, next_token) == "result" {
-            give back v4_mir_lower_check_result_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-        }
-        if next_token < stmt_end and v4_lex_token_syntax_value(stream_id, next_token) == "route" {
-            give back v4_mir_lower_check_route_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-        }
+    } else if kind == "check result" {
+        give back v4_mir_lower_check_result_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
+    } else if kind == "check route" {
+        give back v4_mir_lower_check_route_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
+    } else if kind == "check maybe" {
         give back v4_mir_lower_check_maybe_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "if" {
+    } else if kind == "if" {
         give back v4_mir_lower_if_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "repeat" or first_val == "while" {
+    } else if kind == "repeat" or kind == "while" {
         give back v4_mir_lower_repeat_until_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "for" {
+    } else if kind == "for" {
         give back v4_mir_lower_for_each_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "training" {
+    } else if kind == "training" {
         give back v4_mir_lower_training_arc_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "when" {
+    } else if kind == "when" {
         give back v4_mir_lower_when_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "only" {
+    } else if kind == "only" {
         give back v4_mir_lower_only_on_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "trust" {
+    } else if kind == "trust" {
         give back v4_mir_lower_trust_me_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
-    } else if first_val == "eventually" and v4_lex_token_type(stream_id, first) == v4_tok_keyword {
+    } else if kind == "eventually" {
         give back v4_mir_lower_eventually_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
     } else if v4_mir_is_direct_order_stmt(mir_id, body_id, stream_id, first, stmt_end) {
         give back v4_mir_lower_direct_order_stmt(mir_id, body_id, block_id, stream_id, first, stmt_end)
@@ -12338,26 +12229,7 @@ task v4_mir_lower_suppressed_loop_body(mir_id: int, body_id: int, stream_id: int
 -- grammar and type signatures as constructor lowering; never lower a candidate
 -- expression while searching, since header side effects must occur only once.
 task v4_mir_loop_brace_is_constructor(mir_id: int, stream_id: int, condition_start: int, open_token: int, end_token: int) -> bool {
-    pilot close_token = v4_hir_form_brace_close(stream_id, open_token, end_token)
-    if close_token >= end_token { give back false }
-    pilot field_token = v4_hir_form_first(stream_id, open_token + 1, close_token)
-    pilot payload = false
-    if field_token < close_token {
-        pilot colon_token = v4_hir_form_first(stream_id, field_token + 1, close_token)
-        payload = colon_token < close_token and v4_lex_token_syntax_value(stream_id, colon_token) == ":"
-    } else {
-        pilot next_token = v4_hir_form_first(stream_id, close_token + 1, end_token)
-        if next_token < end_token {
-            pilot next_value = v4_lex_token_syntax_value(stream_id, next_token)
-            payload = next_value == "{" or next_value == "." or next_value == "::" or next_value == "[" or next_value == "(" or next_value == "?"
-            pilot tier = 1
-            repeat until tier > v4_hir_expr_tier_count {
-                if v4_hir_expr_tier_matches(next_value, tier) { payload = true }
-                tier += 1
-            }
-        }
-    }
-    if not payload { give back false }
+    if not v4_hir_loop_brace_has_payload(stream_id, open_token, end_token) { give back false }
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot first = v4_hir_ctor_head_before(stream_id, condition_start, open_token, open_token)
     repeat until first < 0 {
@@ -12378,56 +12250,14 @@ task v4_mir_loop_brace_is_header_expr(mir_id: int, stream_id: int, condition_sta
 -- retain a brace immediately after a newline, without borrowing a later
 -- statement's body when the current heading is incomplete.
 task v4_mir_loop_body_token(mir_id: int, stream_id: int, loop_token: int, end_token: int) -> int {
-    pilot idx = loop_token + 1
-    pilot condition_start = idx
-    pilot while_mode: bool = v4_lex_token_syntax_value(stream_id, loop_token) == "while"
-    if v4_lex_token_syntax_value(stream_id, loop_token) == "repeat" {
-        pilot next = v4_hir_form_first(stream_id, idx, end_token)
-        if next < end_token and v4_lex_token_syntax_value(stream_id, next) == "while" {
-            while_mode = true
-            condition_start = next + 1
-        }
+    pilot while_mode: bool = v4_hir_loop_is_while(stream_id, loop_token, end_token)
+    pilot condition_start = v4_hir_loop_condition(stream_id, loop_token, end_token)
+    pilot open_token = v4_hir_loop_body_candidate(stream_id, loop_token + 1, end_token)
+    repeat until open_token < 0 or not while_mode or not v4_mir_loop_brace_is_header_expr(mir_id, stream_id, condition_start, open_token, end_token) {
+        pilot close_token = v4_hir_form_brace_close(stream_id, open_token, end_token)
+        open_token = v4_hir_loop_body_candidate(stream_id, close_token + 1, end_token)
     }
-    pilot depth = 0
-    repeat until idx >= end_token {
-        pilot token_type = v4_lex_token_type(stream_id, idx)
-        pilot value = v4_lex_token_syntax_value(stream_id, idx)
-        pilot skipped_constructor = false
-        if token_type == v4_tok_trivia {
-            if depth == 0 and v4_lex_token_value(stream_id, idx) == "\n" {
-                pilot next = v4_hir_form_next(stream_id, idx + 1)
-                if next < end_token and v4_lex_token_syntax_value(stream_id, next) == "{" {
-                    if while_mode and v4_mir_loop_brace_is_header_expr(mir_id, stream_id, condition_start, next, end_token) {
-                        idx = v4_hir_form_brace_close(stream_id, next, end_token)
-                        skipped_constructor = true
-                    } else {
-                        give back next
-                    }
-                } else {
-                    give back -1
-                }
-            }
-        } else if token_type != v4_tok_string and token_type != v4_tok_char {
-            if value == "{" and depth == 0 {
-                if while_mode and v4_mir_loop_brace_is_header_expr(mir_id, stream_id, condition_start, idx, end_token) {
-                    idx = v4_hir_form_brace_close(stream_id, idx, end_token)
-                    skipped_constructor = true
-                } else {
-                    give back idx
-                }
-            }
-            if not skipped_constructor {
-                if value == "(" or value == "[" or value == "{" { depth += 1 }
-                if value == ")" or value == "]" or value == "}" {
-                    if depth == 0 { give back -1 }
-                    depth -= 1
-                }
-                if value == ";" and depth == 0 { give back -1 }
-            }
-        }
-        idx += 1
-    }
-    give back -1
+    give back open_token
 }
 
 -- A complete repeat/while/for body ends the statement even without a separator.
@@ -12457,28 +12287,18 @@ task v4_mir_lower_block_body(mir_id: int, body_id: int, block_id: int, stream_id
         } else {
             pilot stmt_end = v4_hir_stmt_region_end(stream_id, idx, close_token)
             pilot next_statement = stmt_end + 1
-            if v4_lex_token_syntax_value(stream_id, idx) == "if" {
-                pilot conditional_end = v4_hir_stmt_if_end(stream_id, idx, close_token)
-                if conditional_end > idx {
-                    stmt_end = conditional_end
-                    -- This end points just past the closing brace. Retain the
-                    -- first tail token even when no whitespace separates it.
-                    next_statement = conditional_end
-                }
-            } else if v4_lex_token_syntax_value(stream_id, idx) == "repeat" or v4_lex_token_syntax_value(stream_id, idx) == "while" or v4_lex_token_syntax_value(stream_id, idx) == "for" {
+            -- An `if` keeps its whole else chain, also under `eventually`. Its end
+            -- is just past the closing brace: the next statement starts there even
+            -- when no whitespace separates it.
+            pilot conditional_end = v4_hir_stmt_conditional_end(stream_id, idx, close_token)
+            if conditional_end > idx {
+                stmt_end = conditional_end
+                next_statement = conditional_end
+            } else if v4_hir_stmt_is_loop(stream_id, idx) {
                 pilot loop_end = v4_mir_repeat_statement_end(mir_id, stream_id, idx, close_token)
                 if loop_end > idx {
                     stmt_end = loop_end
                     next_statement = loop_end
-                }
-            } else if v4_lex_token_syntax_value(stream_id, idx) == "eventually" {
-                pilot deferred_if = v4_hir_form_next(stream_id, idx + 1)
-                if deferred_if < close_token and v4_lex_token_syntax_value(stream_id, deferred_if) == "if" {
-                    pilot conditional_end = v4_hir_stmt_if_end(stream_id, deferred_if, close_token)
-                    if conditional_end > idx {
-                        stmt_end = conditional_end
-                        next_statement = conditional_end
-                    }
                 }
             }
             current_block = v4_mir_lower_statement(mir_id, body_id, current_block, stream_id, idx, stmt_end)
@@ -12574,10 +12394,10 @@ task v4_mir_lower_task_body_token_range(mir_id: int, body_id: int, stream_id: in
     }
     v4_mir_control_diagnostic_depth = 0
     v4_mir_check_arm_depth = 0
-    pilot body_marker = v4_lex_token_syntax_value(stream_id, body_token)
-    if body_marker == "{" {
+    pilot body_marker = v4_hir_stmt_task_body_kind(stream_id, body_token)
+    if body_marker == "block" {
         pilot body_tail = v4_mir_lower_block_body(mir_id, body_id, 0, stream_id, body_token, end_token)
-    } else if body_marker == "=>" {
+    } else if body_marker == "arrow" {
         pilot body_tail = v4_mir_lower_arrow_body(mir_id, body_id, 0, stream_id, body_token, end_token)
     }
     -- Counted headers are checked before their bodies, so compact their
@@ -12665,23 +12485,14 @@ task v4_mir_lower_root_statement_range(mir_id: int, body_id: int, block_id: int,
         } else {
             pilot stmt_end = v4_hir_stmt_region_end(stream_id, idx, end_token)
             pilot next_statement = stmt_end + 1
-            if v4_lex_token_syntax_value(stream_id, idx) == "if" {
-                pilot conditional_end = v4_hir_stmt_if_end(stream_id, idx, end_token)
-                if conditional_end > idx {
-                    stmt_end = conditional_end
-                    next_statement = conditional_end
-                }
-            } else if v4_lex_token_syntax_value(stream_id, idx) == "eventually" {
-                -- Keep a root `eventually if` with its whole else chain.
-                pilot deferred_if = v4_hir_form_next(stream_id, idx + 1)
-                if deferred_if < end_token and v4_lex_token_syntax_value(stream_id, deferred_if) == "if" {
-                    pilot conditional_end = v4_hir_stmt_if_end(stream_id, deferred_if, end_token)
-                    if conditional_end > idx {
-                        stmt_end = conditional_end
-                        next_statement = conditional_end
-                    }
-                }
-            } else if v4_lex_token_syntax_value(stream_id, idx) == "repeat" or v4_lex_token_syntax_value(stream_id, idx) == "while" or v4_lex_token_syntax_value(stream_id, idx) == "for" {
+            -- An `if` keeps its whole else chain, also under `eventually`. Its end
+            -- is just past the closing brace: the next statement starts there even
+            -- when no whitespace separates it.
+            pilot conditional_end = v4_hir_stmt_conditional_end(stream_id, idx, end_token)
+            if conditional_end > idx {
+                stmt_end = conditional_end
+                next_statement = conditional_end
+            } else if v4_hir_stmt_is_loop(stream_id, idx) {
                 pilot loop_end = v4_mir_repeat_statement_end(mir_id, stream_id, idx, end_token)
                 if loop_end > idx {
                     stmt_end = loop_end
