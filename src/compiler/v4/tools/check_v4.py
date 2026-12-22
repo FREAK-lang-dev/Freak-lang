@@ -10795,8 +10795,11 @@ EXECUTABLE_SMOKES = [
             "lend-move-same-call-status=blocked",
             "lend-move-cycle-late-status=blocked",
             "lend-move-call-live-moves=1",
-            "lend-move-diagnostics=6",
-            "lend-move-same-message-count=4",
+            # cycle_late_loan binds a new `view` on every pass, so its move is only
+            # a use after the last pass's move. borrowck_moves/loop_move_meets_carried_loan
+            # keeps the loan that does cross the loop.
+            "lend-move-diagnostics=5",
+            "lend-move-same-message-count=3",
             "lend-move-cross-message-count=1",
             "lend-move-diag0=Meiya refuses this move while the value is borrowed",
             "lend-move-diag1=Meiya refuses this move while the value is borrowed",
