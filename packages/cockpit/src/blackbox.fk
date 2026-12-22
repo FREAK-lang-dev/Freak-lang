@@ -63,11 +63,11 @@ task cockpit_blackbox_begin(width: int, height: int) -> void {
 }
 
 task cockpit_blackbox_release() -> void {
-    if cockpit_bb_ops != 0 { array_release(cockpit_bb_ops) cockpit_bb_ops = 0 }
-    if cockpit_bb_texts != 0 { array_release(cockpit_bb_texts) cockpit_bb_texts = 0 }
-    if cockpit_bb_advances != 0 { array_release(cockpit_bb_advances) cockpit_bb_advances = 0 }
-    if cockpit_bb_calibrated != 0 { array_release(cockpit_bb_calibrated) cockpit_bb_calibrated = 0 }
-    if cockpit_bb_wanted != 0 { array_release(cockpit_bb_wanted) cockpit_bb_wanted = 0 }
+    if cockpit_bb_ops != 0 { array_release(cockpit_bb_ops); cockpit_bb_ops = 0 }
+    if cockpit_bb_texts != 0 { array_release(cockpit_bb_texts); cockpit_bb_texts = 0 }
+    if cockpit_bb_advances != 0 { array_release(cockpit_bb_advances); cockpit_bb_advances = 0 }
+    if cockpit_bb_calibrated != 0 { array_release(cockpit_bb_calibrated); cockpit_bb_calibrated = 0 }
+    if cockpit_bb_wanted != 0 { array_release(cockpit_bb_wanted); cockpit_bb_wanted = 0 }
     cockpit_bb_count = 0
     cockpit_bb_text_count = 0
     cockpit_bb_wanted_count = 0
@@ -204,14 +204,14 @@ task cockpit_bb_measure(text: word, font_size: int, bold: bool) -> int {
     pilot slot = cockpit_bb_slot(font_size, bold)
     if not cockpit_bb_is_calibrated(slot) {
         cockpit_bb_want(slot)
-        give back text.length() * ((cockpit_blackbox_slot_size(slot) + 1) / 2)
+        give back text.byte_length() * ((cockpit_blackbox_slot_size(slot) + 1) / 2)
     }
     pilot base = slot * cockpit_bb_glyphs
     pilot bytes = ByteBuffer::new()
     bytes.write_word(text)
     bytes.seek(0)
     pilot total = 0
-    repeat text.length() times {
+    repeat text.byte_length() times {
         pilot byte = bytes.read_byte()
         if byte >= 32 and byte < 127 { total += word_to_int(array_get(cockpit_bb_advances, base + byte - 32)) }
         else {
