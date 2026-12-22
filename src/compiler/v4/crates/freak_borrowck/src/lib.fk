@@ -4798,6 +4798,42 @@ task v4_borrowck_one_shot_reaches_itself_unrepaired(borrow_id: int, result_id: i
     give back found
 }
 
+-- Whether a path indexes with something other than an integer literal.
+task v4_borrowck_path_has_moving_index(text: word) -> bool {
+    pilot rest: word = text
+    pilot open = v4_index_of_from(rest, "[", 0)
+    repeat until open < 0 {
+        rest = v4_slice(rest, open + 1, rest.length())
+        pilot close = v4_index_of_from(rest, "]", 0)
+        if close < 1 { give back true }
+        pilot index: word = v4_slice(rest, 0, close)
+        if word_from_int(word_to_int(index)) != index { give back true }
+        rest = v4_slice(rest, close + 1, rest.length())
+        open = v4_index_of_from(rest, "[", 0)
+    }
+    give back false
+}
+
+-- Whether an owned value moved inside a loop is moved again by the next pass:
+-- the move statement reaches itself with no store in between. A whole word,
+-- list, map or set local has the binding walk's own diagnostic, and a closure
+-- the OneShot rule. An element whose index is computed is another element each
+-- pass; taking the same one twice finds an empty slot, which panics.
+task v4_borrowck_owned_move_repeats(borrow_id: int, result_id: int, mir_id: int, body_id: int, move_stmt: int, move_block: int, move_text: word) -> bool {
+    if move_stmt < 0 or move_block < 0 or not v4_borrowck_block_can_cycle(mir_id, body_id, move_block) { give back false }
+    pilot local = v4_borrowck_visible_local(mir_id, body_id, move_text, v4_span_start(v4_mir_stmt_span(mir_id, body_id, move_stmt)))
+    if local >= 0 {
+        pilot local_ty = v4_mir_local_ty(mir_id, body_id, local)
+        if v4_ty_is_closure_type(local_ty) or v4_borrowck_type_is_heap_collection(mir_id, local_ty) or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), local_ty) { give back false }
+    }
+    if v4_borrowck_path_has_moving_index(v4_borrowck_path_canon(move_text)) { give back false }
+    if v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block) { give back false }
+    -- Most loop bodies bind the value in the move's own block.
+    if v4_borrowck_repair_scan_block(borrow_id, result_id, mir_id, body_id, move_block, 0 - 1, move_text, move_stmt, move_block, false) == 1 { give back false }
+    if not v4_borrowck_one_stmt_move_is_owned(mir_id, body_id, move_stmt, move_text) { give back false }
+    give back v4_borrowck_one_shot_reaches_itself_unrepaired(borrow_id, result_id, mir_id, body_id, move_stmt, move_block, move_text)
+}
+
 -- Queues the unseen successors of block_id; true when a target is out of range.
 task v4_borrowck_queue_successors(mir_id: int, body_id: int, block_id: int, queue: int, seen: int) -> bool {
     pilot block_count = v4_mir_body_block_count(mir_id, body_id)
@@ -5069,7 +5105,8 @@ task v4_borrowck_move_repaired_before_use(borrow_id: int, result_id: int, mir_id
         give back false
     }
     pilot repaired: bool = false
-    if v4_borrowck_word_path_local(mir_id, body_id, move_text) >= 0 { repaired = v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block) }
+    -- The store of `x = f(x)` runs after the call took x, so it fills x again.
+    repaired = v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block)
     pilot block_count = v4_mir_body_block_count(mir_id, body_id)
     pilot open_memo = array_new()
     pilot repaired_memo = array_new()
@@ -5249,7 +5286,8 @@ task v4_borrowck_move_repaired_before_use_summary(borrow_id: int, result_id: int
     }
     v4_borrowck_repair_summary_answers += 1
     pilot repaired: bool = false
-    if v4_borrowck_word_path_local(mir_id, body_id, move_text) >= 0 { repaired = v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block) }
+    -- The store of `x = f(x)` runs after the call took x, so it fills x again.
+    repaired = v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block)
     pilot tail = v4_borrowck_repair_scan_block(borrow_id, result_id, mir_id, body_id, move_block, move_stmt, move_text, use_stmt, use_block, repaired)
     if tail == 0 { give back false }
     if tail != 2 { give back true }
@@ -8574,6 +8612,12 @@ task v4_borrowck_check_partial_moves(borrow_id: int, result_id: int, mir_id: int
             v4_borrowck_repair_binding_mir = mir_id
             v4_borrowck_repair_binding_body = body_id
             pilot use_idx = v4_borrowck_root_chain_first(chain, path_count, move_idx)
+            if v4_borrowck_owned_move_repeats(borrow_id, result_id, mir_id, body_id, move_stmt, move_block, move_text) {
+                v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, v4_borrowck_use_diag_span(mir_id, body_id, move_stmt), "Meiya refuses a move that a loop repeats", v4_borrowck_path_canon(move_text) + " is moved at statement " + word_from_int(move_stmt) + "; the next pass of the loop would move it again before it is filled. Clone it, lend it, or store a new value in the loop"))
+                v4_borrowck_set_result_status(borrow_id, result_id, v4_borrowck_blocked)
+                conflicts += 1
+                use_idx = path_count
+            }
             repeat until use_idx >= path_count or use_idx < 0 {
                 -- A OneShot call in a loop is its own next use through the
                 -- backedge, unless the loop binds the closure afresh.

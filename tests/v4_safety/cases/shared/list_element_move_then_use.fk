@@ -1,0 +1,21 @@
+-- Reading a handle element moves it out of the list.
+-- bible: 4.4
+-- expect: reject borrowck
+-- error: xs[0] was moved
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+task main() -> int {
+    pilot xs = [ship(1), ship(2)]
+    say take(xs[0])
+    give back hp_of(lend xs[0])
+}
