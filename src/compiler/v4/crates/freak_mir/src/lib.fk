@@ -6134,6 +6134,37 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "http_server_live_requests" { give back 369 }
     if kind == "http_server_live_sockets" { give back 370 }
     if kind == "http_server_retained_bytes" { give back 371 }
+    -- std::ui (420 to 449); 401 to 414 are the list, map and set builtins.
+    if kind == "ui_create_window" { give back 420 }
+    if kind == "ui_destroy_window" { give back 421 }
+    if kind == "ui_poll_events" { give back 422 }
+    if kind == "ui_begin_frame" { give back 423 }
+    if kind == "ui_end_frame" { give back 424 }
+    if kind == "ui_event_kind" { give back 425 }
+    if kind == "ui_event_key" { give back 426 }
+    if kind == "ui_event_pressed" { give back 427 }
+    if kind == "ui_event_character" { give back 428 }
+    if kind == "ui_event_mouse_x" { give back 429 }
+    if kind == "ui_event_mouse_y" { give back 430 }
+    if kind == "ui_event_button" { give back 431 }
+    if kind == "ui_event_repeat" { give back 432 }
+    if kind == "ui_event_scroll_dy" { give back 433 }
+    if kind == "ui_event_width" { give back 434 }
+    if kind == "ui_event_height" { give back 435 }
+    if kind == "ui_event_gained" { give back 436 }
+    if kind == "ui_get_width" { give back 437 }
+    if kind == "ui_get_height" { give back 438 }
+    if kind == "ui_clear" { give back 439 }
+    if kind == "ui_set_clip" { give back 440 }
+    if kind == "ui_reset_clip" { give back 441 }
+    if kind == "ui_fill_rect" { give back 442 }
+    if kind == "ui_stroke_rect" { give back 443 }
+    if kind == "ui_fill_circle" { give back 444 }
+    if kind == "ui_draw_line" { give back 445 }
+    if kind == "ui_draw_text" { give back 446 }
+    if kind == "ui_measure_text" { give back 447 }
+    if kind == "ui_draw_pixels" { give back 448 }
+    if kind == "ui_move_pixels" { give back 449 }
     -- Bootstrap-mode intrinsics (tier 2) round-trip through snapshots too.
     if v4_ty_bootstrap_intrinsic_known(kind) { give back 300 }
     give back 0
