@@ -1,0 +1,108 @@
+-- Sealed TY facts: a sealed file gives the same answers as an unsealed one, on
+-- the first read and on the remembered one, and any TY change ends the seal.
+-- Verification prepends the V4 crates before this file.
+
+task v4_ty_sealed_source() -> word {
+    pilot src = "shape Ship<T> {\n"
+    src = src + "    cargo: T\n"
+    src = src + "}\n"
+    src = src + "shape Dock {\n"
+    src = src + "    slip: int\n"
+    src = src + "}\n"
+    src = src + "alias Vessel = Ship<int>\n"
+    src = src + "alias Berth = Dock\n"
+    src = src + "alias Perhaps = maybe<int>\n"
+    src = src + "alias Log = Map<word, int>\n"
+    src = src + "fixed pilot LEVEL = 7\n"
+    src = src + "task many(a: int, b: word, c: Berth, d: Vessel, e: int, f: int, g: int, h: int, i: Berth, j: word) -> int {\n"
+    src = src + "    give back a\n"
+    src = src + "}\n"
+    src = src + "task generic<T>(value: T, dock: lend Berth) -> int {\n"
+    src = src + "    give back LEVEL\n"
+    src = src + "}\n"
+    src = src + "task main() -> int {\n"
+    src = src + "    give back LEVEL\n"
+    src = src + "}\n"
+    give back src
+}
+
+-- Every answer a seal remembers, spelled out in one word.
+task v4_ty_sealed_answers(ty_id: int) -> word {
+    pilot types = "int|word|Berth|Vessel|Dock|Ship<int>|Perhaps|maybe<int>|maybe<Berth>|result<word, word>|Log|Set<int>|List<Berth>|lend Berth|(int, Berth)|[Berth; 2]|Missing|unknown||"
+    pilot out = ""
+    pilot start = 0
+    pilot index = 0
+    repeat until index >= types.length() {
+        if types.char_at(index) == "|" {
+            pilot type_text = v4_slice(types, start, index)
+            out = out + type_text + "=" + v4_ty_canonical_type(ty_id, type_text) + "/" + v4_ty_native_scalar_sum_kind(ty_id, type_text) + ";"
+            start = index + 1
+        }
+        index += 1
+    }
+    pilot sig_id = 0 - 1
+    repeat until sig_id > v4_ty_signature_count(ty_id) {
+        out = out + word_from_int(sig_id) + ":" + word_from_int(v4_ty_signature_generic_count(ty_id, sig_id)) + word_from_bool(v4_ty_signature_is_ordinary_hir_task(ty_id, sig_id)) + word_from_int(v4_ty_signature_variadic_param_id(ty_id, sig_id))
+        pilot param_id = 0 - 1
+        repeat until param_id > 10 {
+            out = out + "," + v4_ty_signature_param_type(ty_id, sig_id, param_id)
+            param_id += 1
+        }
+        out = out + ";"
+        sig_id += 1
+    }
+    give back out
+}
+
+task v4_ty_sealed_run() -> void {
+    pilot source = v4_ty_sealed_source()
+    pilot source_id = v4_source_add("ty-sealed.fk", source)
+    pilot stream = v4_lex_text(source_id, source)
+    pilot tree = v4_parse_stream(0, stream)
+    pilot hir_id = v4_hir_lower_tree(0, tree)
+    pilot resolve_id = v4_resolve_lower_hir(0, hir_id)
+    pilot ty_id = v4_ty_lower_resolve(0, resolve_id)
+    say "ty-sealed-lower-clean=" + word_from_bool(v4_parse_diag_count(tree) == 0 and v4_ty_diag_count(ty_id) == 0)
+    pilot plain = v4_ty_sealed_answers(ty_id)
+    say "ty-sealed-unsealed-default=" + word_from_bool(not v4_ty_facts_are_sealed(ty_id))
+    say "ty-sealed-answers-cover=" + word_from_bool(plain.contains("Berth=Dock/;") and plain.contains("Perhaps=maybe<int>/MaybeInt;") and plain.contains(",Dock,"))
+
+    v4_ty_facts_seal(ty_id)
+    pilot cold = v4_ty_sealed_answers(ty_id)
+    pilot known_types = array_len(v4_ty_facts_types)
+    pilot warm = v4_ty_sealed_answers(ty_id)
+    say "ty-sealed-cold-same=" + word_from_bool(v4_ty_facts_are_sealed(ty_id) and cold == plain)
+    say "ty-sealed-warm-same=" + word_from_bool(warm == plain and known_types > 0 and array_len(v4_ty_facts_types) == known_types)
+
+    -- Enough distinct types to double the table twice keep their numbers.
+    pilot row = 0
+    pilot stable = true
+    repeat until row >= 1200 {
+        if v4_ty_canonical_type(ty_id, "Unlisted" + word_from_int(row)) != "Unlisted" + word_from_int(row) { stable = false }
+        row += 1
+    }
+    row = 0
+    repeat until row >= 1200 {
+        if v4_ty_facts_type_id(ty_id, "Unlisted" + word_from_int(row)) != known_types + row { stable = false }
+        row += 1
+    }
+    say "ty-sealed-table-growth=" + word_from_bool(stable and v4_ty_facts_type_capacity >= 2400 and v4_ty_sealed_answers(ty_id) == plain)
+
+    -- A type that did not resolve while sealed must resolve once it is added.
+    pilot missing = v4_ty_canonical_type(ty_id, "Missing")
+    pilot berth_def = v4_ty_signature_def(ty_id, v4_ty_alias_signature_id_for_name(ty_id, "Berth"))
+    v4_ty_add_signature(ty_id, berth_def, v4_ty_alias_sig, "Missing", "Missing", v4_ty_signature_hir_item(ty_id, v4_ty_alias_signature_id_for_name(ty_id, "Berth")))
+    say "ty-sealed-append-ends-seal=" + word_from_bool(missing == "Missing" and not v4_ty_facts_are_sealed(ty_id) and v4_ty_canonical_type(ty_id, "Missing") == "Dock")
+
+    v4_ty_facts_seal(ty_id)
+    pilot resealed: bool = v4_ty_facts_are_sealed(ty_id) and v4_ty_canonical_type(ty_id, "Missing") == "Dock"
+    pilot other = v4_ty_file_new(1, 0 - 1)
+    say "ty-sealed-new-file-ends-seal=" + word_from_bool(resealed and not v4_ty_facts_are_sealed(ty_id) and not v4_ty_facts_are_sealed(other))
+    v4_ty_facts_seal(ty_id)
+    v4_ty_restore_signature_slot(ty_id, 0, "restored-def", v4_ty_alias_sig, "Restored", "Restored", 0)
+    say "ty-sealed-restore-ends-seal=" + word_from_bool(not v4_ty_facts_are_sealed(ty_id))
+    v4_ty_facts_seal(99)
+    say "ty-sealed-missing-file=" + word_from_bool(not v4_ty_facts_are_sealed(99))
+}
+
+v4_ty_sealed_run()
