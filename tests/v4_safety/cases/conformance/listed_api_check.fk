@@ -11,6 +11,9 @@ task main() -> int {
     say w.contains("ell") and w.starts_with("he") and w.ends_with("lo")
     say w.trim().to_upper().to_lower().replace("l", "r")
     pilot number = "42".to_int()
+    pilot ratio = "4.5".to_num()
+    pilot parts = "a,b".split(",")
+    say w.checksum()
     say w.byte_length()
     say w.substring(0, 3)
     say w.char_at(1)
@@ -22,7 +25,13 @@ task main() -> int {
     xs.push(4)
     pilot last = xs.pop()
     pilot first = xs.get(0)
-    say xs[0] + xs.length()
+    say xs[0] + xs.length() + xs.capacity()
+    xs.clear()
+    say xs.contains(1)
+    say parts.join("-")
+    pilot fresh: List<word> = List::new()
+    pilot roomy: List<word> = List::with_capacity(2)
+    pilot same = List::filled("a", 2)
 
     pilot empty: Map<word, int> = Map::new()
     pilot m: Map<word, int> = { "a": 1 }
@@ -37,6 +46,7 @@ task main() -> int {
     s.remove(2)
     say s.length()
 
+    say ask("name? ")
     say_err("x")
     io::write("x")
     io::write_err("x")
