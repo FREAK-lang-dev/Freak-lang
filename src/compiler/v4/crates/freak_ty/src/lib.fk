@@ -1797,6 +1797,8 @@ task v4_ty_is_copy_type(ty_name: word) -> bool {
     }
     -- Copying a ByteBuffer copies the handle; both name one buffer (V3.5).
     if ty_name == v4_ty_byte_buffer { give back true }
+    -- A task value is the address of its code and owns nothing.
+    if v4_ty_is_surface_task_function_type(ty_name) { give back true }
     give back false
 }
 
@@ -4558,7 +4560,7 @@ task v4_ty_type_text_suffix_is_keyword(out: word, keyword: word) -> bool {
         give back true
     }
     pilot before = out.char_at(out.length() - keyword.length() - 1)
-    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":"
+    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":" or before == ">"
 }
 
 task v4_ty_type_text_suffix_is_dyn_keyword(out: word) -> bool {

@@ -7773,7 +7773,7 @@ task v4_hir_shape_type_text_suffix_is_keyword(out: word, keyword: word) -> bool 
         give back true
     }
     pilot before = out.char_at(out.length() - keyword.length() - 1)
-    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":"
+    give back before == " " or before == "<" or before == "," or before == "(" or before == "[" or before == ":" or before == ">"
 }
 
 
