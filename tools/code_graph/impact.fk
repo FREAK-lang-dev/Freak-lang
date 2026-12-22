@@ -91,7 +91,7 @@ task graph_unchecked(names: word) -> word {
         }
     }
     if calls == 0 { give back "" }
-    give back "\nNot included: " + word_from_int(calls) + " by-name matches in files no compiler accepted, first " + first + ". List with callers, no compiler."
+    give back "\nNot included: " + word_from_int(calls) + " by-name matches in files no compiler accepted, first " + first + ". List with callers, bare name, no compiler."
 }
 
 task graph_walk(root: int, mode: word, depth: int, offset: int, limit: int) -> word {
