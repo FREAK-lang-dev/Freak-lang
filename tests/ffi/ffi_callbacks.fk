@@ -1,0 +1,162 @@
+-- C calls FREAK tasks, and FREAK calls C function pointers (bible 16.5).
+use std::ffi
+
+extern [C, link="callbacks"] {
+    task cb_apply(f: extern [C] task(a: c_int, b: c_int) -> c_int, a: c_int, b: c_int) -> c_int
+    task cb_pump(on_event: extern [system] task(user: *mut c_void, message: c_uint, wparam: usize, lparam: isize) -> c_int, user: *mut c_void, count: c_int) -> c_int
+    task cb_dispatch(class: *const c_void, message: c_int) -> c_int
+    task cb_widths(
+        ch: extern [C] task(c_char) -> c_char,
+        u8: extern [C] task(c_uchar) -> c_uchar,
+        s16: extern [C] task(c_short) -> c_short,
+        u16: extern [C] task(c_ushort) -> c_ushort,
+        flag: extern [C] task(c_bool) -> c_bool,
+        u32: extern [C] task(c_uint) -> c_uint) -> isize
+    task cb_floats(f: extern [C] task(c_float) -> c_float, d: extern [C] task(c_double, c_int) -> c_double) -> c_double
+    task cb_many(f: extern [C] task(c_int, c_double, isize, c_float, c_int, c_double, isize, c_float, c_int, c_int, c_double, c_double) -> c_double) -> c_double
+    task cb_pick(which: c_int) -> extern [C] task(c_int, c_int) -> c_int
+    task cb_is_sub(f: extern [C] task(c_int, c_int) -> c_int) -> c_bool
+    task cb_notify(f: extern [C] task() -> void) -> void
+    task cb_name(f: extern [C] task(*const c_char) -> *const c_char, s: *const c_char) -> *const c_char
+}
+extern [C] {
+    task qsort(base: *mut c_void, count: usize, size: usize, compare: extern [C] task(*const c_void, *const c_void) -> c_int) -> void
+}
+
+shape Handler {
+    label: word,
+    run: extern [C] task(c_int, c_int) -> c_int,
+}
+
+pilot seen = ""
+pilot ticks = 0
+pilot chosen: extern [C] task(c_int, c_int) -> c_int = on_add
+
+@extern_callback("C")
+task on_add(a: c_int, b: c_int) -> c_int { give back a + b }
+
+@extern_callback("system")
+task on_event(user: *mut c_void, message: c_uint, wparam: usize, lparam: isize) -> c_int {
+    -- Words allocated in a callback are released like in any other task.
+    seen = seen + word_from_int(message) + "/" + word_from_int(wparam) + "/" + word_from_int(lparam) + " "
+    ffi::write_i64(user, ffi::read_i64(user) + message)
+    if message == 257 { give back 0 }
+    give back 1
+}
+
+@extern_callback("C")
+task on_message(message: c_int) -> c_int { give back message * 2 }
+
+@extern_callback("C")
+task next_char(x: c_char) -> c_char { give back x + 1 }
+@extern_callback("C")
+task wrap_u8(x: c_uchar) -> c_uchar { give back x + 10 }
+@extern_callback("C")
+task twice_s16(x: c_short) -> c_short { give back x * 2 }
+@extern_callback("C")
+task same_u16(x: c_ushort) -> c_ushort { give back x }
+@extern_callback("C")
+task flip(x: c_bool) -> c_bool { give back not x }
+@extern_callback("C")
+task same_u32(x: c_uint) -> c_uint { give back x }
+@extern_callback("C")
+task half(x: c_float) -> c_float { give back x / 2.0 }
+@extern_callback("C")
+task scaled(x: c_double, by: c_int) -> c_double { give back x * by }
+@extern_callback("C")
+task many(a: c_int, b: c_double, c: isize, d: c_float, e: c_int, f: c_double, g: isize, h: c_float, i: c_int, j: c_int, k: c_double, l: c_double) -> c_double {
+    give back a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f + g + h + i + j + k + l
+}
+
+@extern_callback("C")
+task tick() -> void { ticks += 1 }
+
+@extern_callback("C")
+task echo_name(s: *const c_char) -> *const c_char {
+    if ffi::from_cstring(s) == "yuuko" { give back s }
+    give back 0
+}
+
+@extern_callback("C")
+task compare_ints(left: *const c_void, right: *const c_void) -> c_int {
+    give back ffi::read_i32(left) - ffi::read_i32(right)
+}
+
+-- A callback that goes back into C, which calls another callback.
+@extern_callback("C")
+task nested(a: c_int, b: c_int) -> c_int { give back cb_apply(on_add, a * 10, b) + 1 }
+
+task run_twice(f: extern [C] task(c_int, c_int) -> c_int, x: int) -> int {
+    give back f(f(x, 1), 1)
+}
+
+task pick_mine(sum: bool) -> extern [C] task(c_int, c_int) -> c_int {
+    if sum { give back on_add }
+    give back cb_pick(1)
+}
+
+task main() -> void {
+    say "apply: " + word_from_int(cb_apply(on_add, 40, 2))
+    say "nested: " + word_from_int(cb_apply(nested, 4, 2))
+    -- The task stays an ordinary FREAK task too.
+    say "direct: " + word_from_int(on_add(20, 3))
+
+    pilot state = ffi::alloc(8)
+    ffi::write_i64(state, 0)
+    say "pump: " + word_from_int(cb_pump(on_event, state, 3))
+    say "seen: " + seen
+    say "state: " + word_from_int(ffi::read_i64(state))
+    ffi::free(state)
+
+    -- unsigned size, unsigned style, proc at 8, extra at 16
+    pilot class = ffi::alloc(24)
+    ffi::write_u32(class, 24)
+    ffi::write_u32(class + 4, 5)
+    ffi::write_i64(class + 8, ffi::address(on_message))
+    ffi::write_i64(class + 16, 0)
+    say "dispatch: " + word_from_int(cb_dispatch(class, 21))
+    pilot stored: extern [C] task(c_int) -> c_int = ffi::extern_task(ffi::read_i64(class + 8))
+    say "stored: " + word_from_int(stored(8))
+    ffi::free(class)
+
+    say "widths: " + word_from_int(cb_widths(next_char, wrap_u8, twice_s16, same_u16, flip, same_u32))
+    say "floats: " + format_num(cb_floats(half, scaled))
+    say "many: " + format_num(cb_many(many))
+
+    pilot sub = cb_pick(0)
+    pilot mul = cb_pick(1)
+    say "sub: " + word_from_int(sub(50, 8))
+    say "mul: " + word_from_int(mul(6, 7))
+    say "is sub: " + word_from_bool(cb_is_sub(sub)) + " " + word_from_bool(cb_is_sub(mul))
+    say "round trip: " + word_from_int(cb_apply(sub, 9, 4))
+    say "param: " + word_from_int(run_twice(sub, 10)) + " " + word_from_int(run_twice(on_add, 10))
+    say "global: " + word_from_int(chosen(1, 2))
+    chosen = mul
+    say "reassigned: " + word_from_int(chosen(5, 5))
+    pilot mine = pick_mine(true)
+    pilot theirs = pick_mine(false)
+    say "picked: " + word_from_int(mine(3, 4)) + " " + word_from_int(theirs(3, 4))
+
+    pilot handler = Handler { label: "sum", run: on_add }
+    pilot run = handler.run
+    say "shape: " + handler.label + " " + word_from_int(run(30, 3))
+    say "shape arg: " + word_from_int(cb_apply(handler.run, 1, 1))
+
+    cb_notify(tick)
+    pilot beat: extern [C] task() -> void = tick
+    beat()
+    say "ticks: " + word_from_int(ticks)
+
+    pilot name = ffi::cstring("yuuko")
+    say "name: " + ffi::from_cstring(cb_name(echo_name, name))
+    ffi::free(name)
+
+    pilot numbers = ffi::alloc(4 * 5)
+    pilot values = [9, 0 - 3, 7, 0, 5]
+    for each k in 0..5 { ffi::write_i32(numbers + k * 4, values[k]) }
+    qsort(numbers, 5, 4, compare_ints)
+    pilot sorted = ""
+    for each k in 0..5 { sorted = sorted + word_from_int(ffi::read_i32(numbers + k * 4)) + " " }
+    say "sorted: " + sorted
+    ffi::free(numbers)
+}
