@@ -16,10 +16,11 @@ there.
 **V4 is not yet memory safe as a whole, and the shipping compiler is less so.**
 
 - V4's checker (Meiya) and runtime checks cover the safe language well: 451
-  safety cases, 0 failures, and generated-code sanitizer gates in CI. But three
-  open P1 issues are accepted by every V4 stage and reach a native binary, and
-  two of them are memory errors (a dangling loan, a double transfer). One of
-  them reads a dead stack slot with no runtime check at all.
+  safety cases at the time of the review, 0 failures, and generated-code
+  sanitizer gates in CI. The review found memory errors that every V4 stage
+  accepted (a dangling loan, a double transfer, and loans and moves hidden by a
+  shadowed name); Meiya now refuses all of them (3.1). No accepted memory error
+  is known today, but some forms are still stopped only by a codegen fence (3.2).
 - `extern` calls are not gated behind `trust me` in V4, although bible 16.1
   says calling a foreign symbol is unsafe.
 - `freak build` (V3.5, what users run today) checks ownership only behind
@@ -125,7 +126,7 @@ unless `--strict-borrow`.
 Each repro below reports `v4-diagnostics lex=0 parse=0 hir=0 resolve=0 ty=0
 mir=0 borrowck=0 codegen=0` on `6d4c065e` and produces a native binary.
 
-**#324 (P1): a `lend mut` rebound to a block-local value outlives the block.**
+**#324 (P1): a `lend mut` rebound to a block-local value outlives the block. Fixed.**
 
 ```fk
 task main() -> int {
@@ -140,11 +141,44 @@ task main() -> int {
 }
 ```
 
-Prints `20`: a read of `tmp` after its scope ended. Nothing detects it at run
+Printed `20`: a read of `tmp` after its scope ended. Nothing detected it at run
 time; the stack slot is still in the frame. With word fields (the issue's
-repro) the runtime word guard aborts: `FREAK: V4 word panic: word value is not
+repro) the runtime word guard aborted: `FREAK: V4 word panic: word value is not
 live owned storage`, exit 134. This is a use after scope in generated code, the
-exact class the claim excludes.
+exact class the claim excludes. Meiya now ends a loan with the block that
+declared its source and refuses any later use, whether the loan left through a
+second holder, a call, a tuple, a closure, or the next pass of a loop.
+Evidence: the `block_loan_*` cases in `tests/v4_safety/cases/borrowck_lifetimes`
+and `lend_slot_scope_escape`.
+
+**Shadowed names hid loans and moves. Fixed.**
+
+Meiya compares paths as text. An inner binding that reused a name on every path
+looked like a write to the outer one, so the outer one's loans and moves were
+forgotten:
+
+```fk
+shape Note { text: word }
+
+task main() -> int {
+    pilot n = Note { text: "hi" }
+    pilot taken = n
+    if taken.text == "hi" {
+        pilot n = 1
+        say n
+    } else {
+        pilot n = 2
+        say n
+    }
+    say n.text
+    give back 0
+}
+```
+
+Using `n` after it moved was accepted, and so was writing or moving a lent value
+and the #324 pattern above. Words and lists already had a path per binding; in a
+body where locals share a name every type now has one. Evidence: the
+`shadowed_*` cases and `block_loan_hidden_by_shadow`.
 
 **#270 (P1): one word-holding shape passed to two owned parameters. Fixed.**
 
@@ -172,8 +206,8 @@ called twice, or a field read after the whole value is taken. Generic bodies
 are checked per instance. Evidence: the `statement_*` cases in
 `tests/v4_safety/cases/borrowck_moves`.
 
-The runtime word guard is why neither hole corrupted the heap. It is
-defense in depth, not a proof: it covers owned words only, and #324 shows a
+The runtime word guard is why none of these corrupted the heap. It is
+defense in depth, not a proof: it covers owned words only, and #324 showed a
 dangling read it cannot see.
 
 ### 3.2 Caught only by a codegen fence
@@ -283,7 +317,7 @@ The README can say "memory safe" (meaning: safe code, outside `trust me` and
 `extern`, cannot cause use after free, double free, out-of-bounds access, or
 reads of uninitialized or dead memory) when all of these hold:
 
-1. #324 fixed in Meiya, with safety cases (accepted today). #270 is fixed.
+1. #324 and #270 fixed in Meiya, with safety cases. Done.
 2. #245 fixed in the checker (definite initialization), not only fenced at
    codegen; same for #248 and #326.
 3. A decision on extern call gating (3.4), and the bible made consistent.
