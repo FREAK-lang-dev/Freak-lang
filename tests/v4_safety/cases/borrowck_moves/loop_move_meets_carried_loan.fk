@@ -1,0 +1,19 @@
+-- A holder declared outside the loop still lends `ship` when the next pass
+-- moves it.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses this move while the value is borrowed
+
+shape Ship { hp: int }
+task consume(ship: Ship) -> int { give back ship.hp }
+task see(lend view: Ship) -> int { give back view.hp }
+task carried(other: Ship, ship: Ship) -> int {
+    pilot mut view = lend other
+    repeat 2 times {
+        consume(ship)
+        see(view)
+        view = lend ship
+    }
+    give back 0
+}
+task main() -> int { give back 0 }
