@@ -78,9 +78,9 @@ task cli_doc_forward(arg_start: int) -> int {
     pilot command = process::command_new(tool)
     pilot mut has_std = false
     pilot mut index = arg_start
-    pilot count = process::args_count()
+    pilot count = cli_args_count()
     repeat until index >= count {
-        pilot arg = process::arg(index)
+        pilot arg = cli_arg(index)
         if arg == "--std" or arg.starts_with("--std=") { has_std = true }
         process::command_arg(command, arg)
         index += 1
@@ -97,9 +97,9 @@ task cli_doc_forward(arg_start: int) -> int {
 task cli_v4_run_tool(launcher: word, arg_start: int, label: word) -> int {
     pilot command = process::command_new(launcher)
     pilot mut index = arg_start
-    pilot count = process::args_count()
+    pilot count = cli_args_count()
     repeat until index >= count {
-        process::command_arg(command, process::arg(index))
+        process::command_arg(command, cli_arg(index))
         index += 1
     }
     give back cli_v4_run_command(command, label)
@@ -137,7 +137,7 @@ pilot CLI_V4_DEFAULT_OPT = "2"
 task cli_v4_requested(start_idx: int, args_cnt: int, subcmd: word) -> bool {
     pilot mut index = start_idx
     repeat until index >= args_cnt {
-        pilot flag = process::arg(index)
+        pilot flag = cli_arg(index)
         if subcmd == "run" and flag == "--" { give back false }
         if flag == "--v4" { give back true }
         index += 1
@@ -191,7 +191,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     pilot builds = subcmd == "build" or subcmd == "run"
     pilot mut index = flag_start
     repeat until index >= args_cnt {
-        pilot flag = process::arg(index)
+        pilot flag = cli_arg(index)
         if subcmd == "run" and flag == "--" {
             program_arg_start = index + 1
             break
@@ -201,7 +201,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             pilot mut requested = ""
             if flag.starts_with("--output=") { requested = cli_flag_value(flag, 9) } else {
                 index += 1
-                if index < args_cnt { requested = process::arg(index) }
+                if index < args_cnt { requested = cli_arg(index) }
             }
             if requested == "" or requested.starts_with("--") { give back cli_v4_route_fail("--output requires a file path") }
             if output != "" and output != requested { give back cli_v4_route_fail("conflicting output paths") }

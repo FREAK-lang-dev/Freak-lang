@@ -48,6 +48,7 @@ task cli_runtime_cache_digest(value: word) -> word {
 
 task cli_runtime_cache_note(event: word, unit: word, key: word) -> void {
     if process::env("FREAK_RUNTIME_CACHE_TRACE") == "1" {
+        cli_view_live_clear()
         say "FREAK_RUNTIME_CACHE " + event + " " + unit + " " + key
     }
 }
@@ -840,6 +841,7 @@ task cli_runtime_cache_cleanup(stage: int) -> void {
     pilot removed = fs::remove_temp_dir_checked(stage)
     if not fs::result_ok(removed) {
         -- Cleanup is secondary and never replaces a tool's original failure.
+        cli_view_live_clear()
         say "  Runtime cache stage cleanup failed: " + fs::result_error(removed)
     }
     fs::result_release(removed)

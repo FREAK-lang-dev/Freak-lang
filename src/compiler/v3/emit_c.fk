@@ -2089,6 +2089,7 @@ task emit_word_local_cleanup_range(start_index: int, skip_c_name: word) -> void 
 
 task emit_stmt(eid: word) -> void {
     if eid.length() == 0 { give back }
+    compiler_progress_tick()
 
     pilot i = word_to_int(eid)
     pilot kind: word = array_get(ast_stmt_kinds, i)

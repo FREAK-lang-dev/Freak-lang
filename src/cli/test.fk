@@ -348,6 +348,8 @@ task cli_test_poll(index: int, root: word, directory: word, timeout_ms: int, std
     } else {
         array_set(cli_test_run_reports, index, report)
         array_set(cli_test_results, index, cli_test_process_label(status, exit_code))
+        -- From here on the slot holds how long the test ran.
+        array_set(cli_test_started, index, word_from_int(time::monotonic_ns() - started))
         array_set(cli_test_phase, index, "3")
     }
 }
@@ -363,7 +365,12 @@ task cli_test_emit_case(index: int, json_mode: bool) -> void {
         pilot mut prefix = ""
         if index > 0 { prefix = "," }
         say prefix + "{\"name\":\"" + cli_test_json_escape(name) + "\",\"path\":\"" + cli_test_json_escape(path) + "\",\"status\":\"" + outcome + "\",\"build\":" + build + ",\"run\":" + run + "}"
+    } else if view_live and outcome == "passed" {
+        -- A pass needs one row; failures below keep every captured detail.
+        pilot spent = sw_ns_to_ms(word_to_int(array_get(cli_test_started, index)))
+        cli_view_print_row("   " + C_BGREEN + SYM_CHECK + C_RESET + "  " + cli_view_pad(cli_view_fit(name, 40), 40) + " " + cli_view_pad_left(cli_view_ms(spent), 10))
     } else {
+        cli_view_live_clear()
         say "TEST " + name + " [" + path + "]: " + outcome
         say "  build: " + build
         if run != "" { say "  run: " + run }
@@ -495,6 +502,11 @@ task cli_test_project(project_root: word, manifest_path: word, graph_snapshot: w
         index += 1
     }
     if json_mode { say "{\"schema\":1,\"cases\":[" }
+    else if view_live {
+        cli_view_header("test", word_from_int(total) + " tests", backend + " backend")
+        view_steps_total = total
+        view_step_label = "Range day"
+    }
     pilot mut next_start = 0
     pilot mut next_report = 0
     pilot mut passed = 0
@@ -516,13 +528,21 @@ task cli_test_project(project_root: word, manifest_path: word, graph_snapshot: w
                 next_report += 1
             } else { report_ready = false }
         }
-        if next_report < total { time::sleep(5) }
+        if next_report < total {
+            if not json_mode {
+                view_steps_done = next_report
+                cli_view_frame(word_from_int(passed) + " passed, " + word_from_int(next_report - passed) + " failed")
+            }
+            time::sleep(5)
+        }
     }
     pilot clean = cli_test_cleanup(directory)
     pilot failed = total - passed
     if json_mode {
         say "],\"summary\":{\"total\":" + word_from_int(total) + ",\"passed\":" + word_from_int(passed) + ",\"failed\":" + word_from_int(failed) + "},\"error\":\"" + cli_test_json_escape(cli_test_error) + "\"}"
     } else {
+        cli_view_live_clear()
+        if view_live and failed == 0 and total > 0 { say "  " + C_BOLD + cli_fx_gradient("ALL TARGETS DOWN", 0) }
         say word_from_int(passed) + " passed, " + word_from_int(failed) + " failed (" + word_from_int(total) + " tests)"
         if not clean { say "Test cleanup error: " + cli_test_error }
     }
@@ -557,12 +577,12 @@ task cli_test_command(args_cnt: int) -> int {
     pilot locked = false pilot offline = false pilot frozen = false pilot json_mode = false
     pilot index = 2
     repeat until index >= args_cnt {
-        if process::arg(index) == "--json" { json_mode = true }
+        if cli_arg(index) == "--json" { json_mode = true }
         index += 1
     }
     index = 2
     repeat until index >= args_cnt {
-        pilot flag = process::arg(index)
+        pilot flag = cli_arg(index)
         if flag == "--json" {}
         else if sw_flag_mode(flag) == "error" { cli_test_fail("--timings must be --timings, --timings=json or --timings=off") }
         else if sw_flag_mode(flag) != "" { sw_mode = sw_flag_mode(flag) }
@@ -572,7 +592,7 @@ task cli_test_command(args_cnt: int) -> int {
         else if flag == "--backend" {
             index += 1
             if index >= args_cnt { cli_test_fail("--backend requires c, llvm or v4") }
-            else { backend = process::arg(index) }
+            else { backend = cli_arg(index) }
         } else if flag.starts_with("--backend=") { backend = cli_flag_value(flag, 10) }
         else if flag.starts_with("--manifest-path=") { manifest = cli_flag_value(flag, 16) if manifest == "" { cli_test_fail("--manifest-path requires a file path") } }
         else if flag.starts_with("--graph-snapshot=") { snapshot = cli_flag_value(flag, 17) if snapshot == "" { cli_test_fail("--graph-snapshot requires a file path") } }

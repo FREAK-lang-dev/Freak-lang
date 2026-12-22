@@ -69,6 +69,7 @@ pilot SYM_STAR   = "\xe2\x98\x85"
 pilot SYM_SKULL  = "\xe2\x98\xa0"
 pilot SYM_ROCKET = "\xf0\x9f\x9a\x80"
 pilot SYM_FIRE   = "\xf0\x9f\x94\xa5"
+pilot SYM_ELLIPSIS = "\xe2\x80\xa6"
 
 -- ── RGB Helper ───────────────────────────────────────
 pilot CLI_ASCII_ART = false
@@ -133,6 +134,7 @@ task cli_use_ascii_decorations() -> void {
     SYM_SKULL = "X"
     SYM_ROCKET = "^"
     SYM_FIRE = "!"
+    SYM_ELLIPSIS = "..."
 }
 
 task cli_configure_output() -> void {
@@ -233,12 +235,23 @@ task cli_version_display() -> word {
 }
 
 task cli_show_version() -> void {
+    if cli_fx_stage_ready() {
+        cli_fx_show_line("", "freak " + cli_version_display(), " " + C_DIM + "(" + CLI_CODENAME + ")" + C_RESET)
+        give back
+    }
     pilot ver = C_G1 + "freak" + C_RESET + " " + C_BWHITE + cli_version_display() + C_RESET + " " + C_DIM + "(" + CLI_CODENAME + ")" + C_RESET
     say ver
 }
 
 -- ── Gradient Banner ──────────────────────────────────
 task cli_show_banner() -> void {
+    if cli_fx_stage_ready() {
+        cli_fx_show_logo()
+        say ""
+        cli_fx_show_line("  ", "v" + cli_version_display() + " " + CLI_CODENAME, C_DIM + " " + BOX_V + " self-hosting compiler " + BOX_V + " LLVM backend" + C_RESET)
+        say ""
+        give back
+    }
     if CLI_ASCII_ART {
         say ""
         say "  " + C_G1 + "FFFFFF  RRRRR   EEEEE   AAA   K   K" + C_RESET
@@ -315,6 +328,9 @@ task cli_show_help() -> void {
     say cli_box_mid("  " + C_BYELLOW + "--timings[=json]" + C_RESET + "  " + C_DIM + "Per-phase ms table (any build," + C_RESET, 45)
     say cli_box_mid("  " + C_DIM + "test, hangar, bootstrap); FREAK_TIMINGS=1|json" + C_RESET, 45)
     say cli_box_mid("  " + C_DIM + "Live view on terminals; FREAK_PLAIN=1 turns it off" + C_RESET, 45)
+    say cli_box_mid("  " + C_BYELLOW + "--reduced-motion" + C_RESET + "  " + C_DIM + "Any command: calm status line, no scenes" + C_RESET, 45)
+    say cli_box_mid("  " + C_BYELLOW + "--no-animation" + C_RESET + "    " + C_DIM + "Any command: nothing on screen moves" + C_RESET, 45)
+    say cli_box_mid("  " + C_DIM + "--motion=full|reduced|off; FREAK_MOTION sets the default" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--O0..--O3" + C_RESET + "        " + C_DIM + "Clang optimization (default: 2)" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "+03" + C_RESET + "               " + C_DIM + "+03 — FINAL FORM" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--flto / --tlto" + C_RESET + "   " + C_DIM + "Full / thin LTO" + C_RESET, 45)
