@@ -21,7 +21,7 @@ shape Tag<T> { v: T, n: int }
 
 impl Tag<T> {
     -- A list literal in a generic impl method instance.
-    task twice(self) -> List<T> { give back [self.v, self.v] }
+    task with(self, other: T) -> List<T> { give back [self.v, other] }
 }
 
 task main() -> int {
@@ -32,7 +32,7 @@ task main() -> int {
     say first_or(lend letters, "none")
     say first_or(lend nums, 0).to_word()
     pilot t: Tag<word> = Tag { v: "kei", n: 1 }
-    pilot ts = t.twice()
+    pilot ts = t.with("kirei")
     say first_or(lend ts, "none")
     give back count_of(lend ts) + count_of(lend nums)
 }
