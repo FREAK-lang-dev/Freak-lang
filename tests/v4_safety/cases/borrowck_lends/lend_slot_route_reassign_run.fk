@@ -1,0 +1,21 @@
+-- A route reassigned to a case that holds a loan.
+-- bible: 4.1
+-- expect: run
+-- stdout: 6
+
+shape Ship { hp: int }
+route Pick {
+    Got { r: lend mut Ship }
+    Nope
+}
+task main() -> int {
+    pilot mut p = Pick::Nope
+    pilot mut t = Ship { hp: 1 }
+    p = Pick::Got { r: lend mut t }
+    when p {
+        Pick::Got { r } -> r.hp = 6
+        Pick::Nope -> say 0
+    }
+    say t.hp
+    give back 0
+}
