@@ -1,7 +1,11 @@
--- Moving an element out of a List<dyn D> would leave a hole; it is lent instead.
+-- Reading a dyn element by value moves its box out; a store fills the hole.
 -- bible: 1.6
--- expect: reject codegen
--- error: native reads of dyn values out of list elements are not yet supported; lend the element: xs [ 0 ]
+-- expect: run
+-- stdout: 1
+-- stdout: 3
+-- stdout: 1
+-- stdout: 2
+
 
 doctrine Unit {
     task power(lend self) -> int
@@ -25,7 +29,12 @@ task make(k: int) -> dyn Unit {
 }
 task consume(u: dyn Unit) -> int { give back u.spend() }
 task main() -> int {
-    pilot xs: List<dyn Unit> = [make(1)]
+    pilot mut xs: List<dyn Unit> = [make(1), make(2)]
     pilot y = xs[0]
-    give back y.power()
+    say y.power()
+    xs[0] = make(3)
+    say consume(xs[0])
+    xs[0] = y
+    for each x in xs { say x.power() }
+    give back 0
 }

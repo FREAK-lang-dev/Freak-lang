@@ -1,0 +1,23 @@
+-- A reborrow keeps the first owner on loan: it ends with that owner's block.
+-- bible: 4.2
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+shape Ship { hp: int, name: word }
+impl Ship {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+task ship(hp: int) -> Ship { give back Ship { hp: hp, name: "s" + word_from_int(hp) } }
+task power_of(lend s: Ship) -> int { give back s.hp }
+
+task main() -> int {
+    pilot keep = ship(7)
+    pilot mut best = lend keep
+    if true {
+        pilot t = ship(1)
+        pilot m = lend t
+        best = lend m
+    }
+    give back best.power()
+}
