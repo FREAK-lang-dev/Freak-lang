@@ -2674,6 +2674,8 @@ def audit_conformance(paths: List[Path]) -> int:
             (
                 "LLVM_MINGW_SHA256",
                 "Pre-compile Windows runtime objects",
+                "tools/prebuilt_runtime.py build",
+                "tools/prebuilt_runtime.py stamp",
                 "freak_runtime.obj dist/freak/runtime/",
                 "freak_llvm_runtime.obj dist/freak/runtime/",
                 "freak_ui_win32.obj dist/freak/runtime/",
