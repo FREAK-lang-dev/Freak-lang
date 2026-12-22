@@ -124,10 +124,12 @@ static inline freak_word freak_word_borrow(freak_word w) {
     return w;
 }
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
-static inline __attribute__((always_inline)) freak_word freak_word_lit_inline(const char* s) {
-    return __builtin_constant_p(s) ? freak_word_lit_sized(s, __builtin_strlen(s)) : (freak_word_lit)(s);
-}
-#define freak_word_lit(s) freak_word_lit_inline((s))
+/* Testing the length here, not inside an inline function, lets the front end
+   fold a string literal's strlen even at -O0. Anything else is evaluated once,
+   by the out-of-line function. */
+#define freak_word_lit(s) \
+    (__builtin_constant_p(__builtin_strlen(s)) \
+        ? freak_word_lit_sized((s), __builtin_strlen(s)) : (freak_word_lit)(s))
 #endif
 
 /* Construct from a heap-allocated buffer (takes ownership). */
