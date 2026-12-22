@@ -3249,8 +3249,10 @@ task v4_codegen_llvm_native_task_value_part_error(type_text: word, surface: word
         pilot part = v4_ty_canonical_type(v4_mir_ty_id(mir_id), surface)
         if v4_codegen_llvm_is_owned_dyn(mir_id, part) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, part) }
         if v4_codegen_llvm_is_shared_handle(mir_id, part) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, part, 1) }
-        if v4_codegen_llvm_is_list(mir_id, part) { give back v4_codegen_llvm_native_list_slot_error(mir_id, part, 0) }
     }
+    -- Lists cross the same way when the task value is itself a slot, element or
+    -- parameter of another type.
+    if mir_id >= 0 and v4_codegen_llvm_is_task_value(type_text) and v4_codegen_llvm_is_list(mir_id, surface) { give back v4_codegen_llvm_native_list_slot_error(mir_id, surface, depth) }
     give back v4_codegen_llvm_native_type_error_depth(surface, allow_void, depth + 1)
 }
 
@@ -7300,7 +7302,7 @@ task v4_codegen_llvm_mir_uses_lists(mir_id: int) -> bool {
 -- `List<T>` type surfaces: a list of scalars, words, task or raw pointers,
 -- lists, or native shapes, tuples, fixed arrays and routes. A list is a
 -- top-level value or an aggregate slot (v4_codegen_llvm_native_list_slot_error);
--- only task value surfaces reach here nested, and they stay fenced.
+-- only foreign callback surfaces reach here nested, and they stay fenced.
 task v4_codegen_llvm_native_list_type_error(mir_id: int, type_text: word, depth: int) -> word {
     if depth > 0 { give back "native task values with list parameters or results are not yet supported: " + type_text }
     give back v4_codegen_llvm_native_list_slot_error(mir_id, type_text, 0)

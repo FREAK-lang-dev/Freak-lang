@@ -1005,12 +1005,12 @@ type-erased pool:
 Copy or cloned the same way, `v4_ty_type_has_builtin_clone`) moves v into slot
 0 and clones it into the others (bible 1.15): a word through the word clone, the
 rest through `@"freak.list.clone.T"` over the fill's entry-block slot. A task
-value takes and gives back lists with the direct call ABI: the callee owns its
+value, alone or in another type, takes and gives back lists with the direct
+call ABI: the callee owns its
 parameter, the caller the result. Program: `examples/lists_fill_native.fk`.
 
 Refused by name: list operators (including equality of aggregates that
-hold lists, and carrier element equality), moved list captures, task
-values with list parameters or results stored inside another type, repeat
+hold lists, and carrier element equality), moved list captures, repeat
 fills of zero slots, carrier elements whose payload is an aggregate owning words,
 another carrier, a Shared handle or a loan (element glue has no handle
 retain or release), and user declarations of `realloc`/`free` in a module
