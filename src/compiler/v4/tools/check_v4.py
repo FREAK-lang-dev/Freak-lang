@@ -18858,6 +18858,16 @@ NATIVE_SHARED_FIELDS_EXPECTED = ("90\n35\n80\n3\nnew-1 lead-40\nswap-7\n5\n2\nle
 # Nested handles and whole payloads through views and guards:
 # examples/shared_views_native.fk, exit 0.
 NATIVE_SHARED_VIEWS_EXPECTED = ("3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nstart!\nline 1\nline 2\n8\n9\n9\n")
+# maybe/result values in a box, read and replaced through views and guards:
+# examples/shared_sums_native.fk, exit 0.
+NATIVE_SHARED_SUMS_EXPECTED = ("3\nnow 9\nempty\n5\nnick!\nnick!?\nnick!\ncd\n7\nbad x\n8\nbad zz\n4\n1\n-1\n")
+# Methods over maybe/result, and lent shapes, lists and word fields beside
+# them (#275): examples/sum_methods_native.fk, exit 0.
+NATIVE_SUM_METHODS_EXPECTED = ("9\n7\n41\nover Yukikaze\nYukikaze#1\nquiet\n11\nno tag for Yukikaze-II\n5\n-1\n3 red\nno hull\n6\n0\n6\n77\n"
+                               "Yukikaze-II>new\n12\n12\n0\n")
+# `when`, `check route` and `only on` over lent and owned places:
+# examples/when_places_native.fk, exit 0.
+NATIVE_WHEN_PLACES_EXPECTED = ("103\n5\n-1\n3\nLancer1!\n16\n2\nagain blue\nblue\n0\n8\nvhf\nHive8\n")
 # One box under Shared<T> and Shared<dyn D> handles, scene graphs, erased
 # views, guards and Weak handles: examples/shared_dyn_native.fk, exit 0.
 NATIVE_SHARED_DYN_EXPECTED = ("ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n")
@@ -18892,8 +18902,8 @@ NATIVE_SHARED_REJECTED = (
      "Shared::new cannot infer its type"),
     ("tier3_shared_new_mismatch", "use std::mem::Shared\ntask main() -> int {\n    pilot s: Shared<int> = Shared::new(\"four\")\n    give back 0\n}\n",
      "Shared<int>::new argument 1 wants int, but word arrived"),
-    ("tier3_shared_maybe_payload", "use std::mem::{Shared, Weak}\ntask main() -> int {\n    pilot a = Shared<maybe<int>>::new(some(1))\n    give back 0\n}\n",
-     "Shared handles of maybe/result values are not yet supported"),
+    ("tier3_shared_maybe_handle_payload", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot h: maybe<Shared<P>> = some(Shared::new(P { x: 1 }))\n    pilot a = Shared::new(h)\n    give back 0\n}\n",
+     "native Shared boxes of maybe/result values holding handles, dyn values or loans are not yet supported"),
     # A view and a guard stand for the payload: they lend it, never give it.
     ("tier3_shared_view_whole_move", "use std::mem::Shared\nshape P { x: int }\nimpl P {\n    task into(self) -> int { give back self.x }\n}\nshape Q { name: word }\nimpl Q {\n    task into(self) -> word { give back self.name }\n}\n"
      "task main() -> int {\n    pilot a = Shared::new(Q { name: \"q\" })\n    pilot v = a.borrow()\n    say v.into()\n    give back 0\n}\n",
@@ -19262,13 +19272,6 @@ NATIVE_GENERICS_REJECTED = (
      "task main() -> int {\n    pilot g: Grid<int> = Grid { cell: 1, n: 0 }\n"
      "    pilot h: Grid<int> = Grid { cell: 1, n: 0 }\n    give back g.peek() * 10 + via(h)\n}\n",
      "native body symbol has multiple definitions: @\"Grid<int>::peek\""),
-    # The template is exempt from the scalar-sum proof; its instance is not,
-    # and impl method bodies with scalar sums are not native yet (#275).
-    ("tier3_generic_impl_scalar_sum_instance", "shape Box<T> { value: T, count: int }\n"
-     "impl Box<T> {\n    task tally(lend self) -> int {\n        pilot m: maybe<int> = some(self.count)\n"
-     "        give back m or else 0\n    }\n}\n"
-     "task main() -> int {\n    pilot b: Box<word> = Box { value: \"w\", count: 6 }\n    give back b.tally()\n}\n",
-     "scalar sum body requires an ordinary nongeneric task"),
     # A list literal in an instance lowers against the substituted List<T>:
     # mixed<word> checks its elements as words.
     ("tier3_generic_list_element_drift", "task mixed<T>(x: T) -> List<T> {\n    pilot ys: List<T> = [x, 1]\n    give back ys\n}\n"
@@ -19319,6 +19322,9 @@ def check_native_layout_oracle(module: str, triple: str) -> int:
         raise RuntimeError(f"V4 shape module for {triple} has payload routes without payload notes: {', '.join(unnoted)}")
     bodies = dict(types)
     lines = [f"{name} = type {body}" for name, body in types]
+    # The closed carriers have fixed layouts and no note of their own, but a
+    # noted type may hold one (a Shared box of maybe<int>).
+    lines += re.findall(r"^%freak_(?:maybe|result)_\w+ = type \{.*\}$", module, re.MULTILINE)
     expected = []
 
     def size_align_probes(prefix: str, llvm_type: str) -> list[tuple[str, str]]:
@@ -19618,9 +19624,6 @@ def check_v4_native_maybe_result() -> None:
          "borrowed scalar sum storage is not yet supported"),
         ("tier3_sum_use_after_move", "task main() -> int {\n    pilot a: maybe<num> = some(1.0)\n    pilot b = a\n    pilot c = a\n    give back 0\n}\n",
          "scalar sum use requires a live owner"),
-        ("tier3_sum_method_return", "shape P { x: int }\nimpl P {\n    task get(lend self) -> maybe<int> { give back some(self.x) }\n}\n"
-         "task main() -> int {\n    pilot p = P { x: 1 }\n    check p.get() {\n        got v -> give back v - 1\n        nobody -> give back 1\n    }\n    give back 2\n}\n",
-         "scalar sum calls require a resolved ordinary static task"),
         ("tier3_sum_or_else_control_flow", "task pick() -> maybe<int> { give back nobody }\ntask other() -> maybe<int> { give back some(4) }\n"
          "task run() -> maybe<int> {\n    pilot v = pick() or else (other()?)\n    give back some(v)\n}\ntask main() -> int { give back 0 }\n",
          "or else fallback with control flow is not yet supported"),
@@ -19872,6 +19875,9 @@ def check_v4_native_shapes() -> None:
         ("shared", "shared_native.fk", NATIVE_SHARED_EXPECTED),
         ("shared_fields", "shared_fields_native.fk", NATIVE_SHARED_FIELDS_EXPECTED),
         ("shared_views", "shared_views_native.fk", NATIVE_SHARED_VIEWS_EXPECTED),
+        ("shared_sums", "shared_sums_native.fk", NATIVE_SHARED_SUMS_EXPECTED),
+        ("sum_methods", "sum_methods_native.fk", NATIVE_SUM_METHODS_EXPECTED),
+        ("when_places", "when_places_native.fk", NATIVE_WHEN_PLACES_EXPECTED),
         ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
         ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
         ("dyn_carriers", "dyn_carriers_native.fk", NATIVE_DYN_CARRIERS_EXPECTED),
