@@ -1,0 +1,32 @@
+-- Entries own their handle: get counts one more, remove releases one, and
+-- the box lives on in the other handles.
+-- bible: 4.4
+-- expect: run
+-- stdout: 4
+-- stdout: 4
+-- stdout: 0
+use std::mem::Shared
+
+shape Tank { hp: int, name: word }
+task tank(hp: int) -> Shared<Tank> { give back Shared::new(Tank { hp: hp, name: "T" + word_from_int(hp) }) }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task main() -> int {
+    pilot mut m: Map<int, Shared<Tank>> = {1: tank(4)}
+    m[2] = tank(8)
+    m[2] = tank(9)
+    check m.get(1) {
+        got t -> {
+            m.remove(1)
+            say hp_of(lend t)
+            m.set(2, t)
+        }
+        nobody -> say 0
+    }
+    say hp_of(lend m[2])
+    m.remove(2)
+    say m.length()
+    give back 0
+}
