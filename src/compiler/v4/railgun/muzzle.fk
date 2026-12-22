@@ -127,7 +127,7 @@ task rg_mz_init() -> void {
     rg_mz_reg_class("rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15", 4)
     rg_mz_reg_class("xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15", 5)
     rg_mz_mnems = rg_map_new(256)
-    pilot names = "push leave ret ud2 nop cqo rep call jmp jz mov movabs add or and sub xor cmp test imul mul div idiv neg shl shr sar lea movzx movsx movsxd cmove btc movq movd addsd subsd mulsd divsd addss subss mulss divss ucomisd ucomiss cvtsi2sd cvtsi2ss cvttsd2si cvttss2si cvtsd2ss cvtss2sd seto setno setb setae sete setne setbe seta sets setns setp setnp setl setge setle setg pop jnz"
+    pilot names = "push leave ret ud2 nop cqo rep call jmp jz mov movabs add or and sub xor cmp test imul mul div idiv neg shl shr sar lea movzx movsx movsxd cmove btc movq movd addsd subsd mulsd divsd addss subss mulss divss ucomisd ucomiss cvtsi2sd cvtsi2ss cvttsd2si cvttss2si cvtsd2ss cvtss2sd seto setno setb setae sete setne setbe seta sets setns setp setnp setl setge setle setg pop jnz cmovo cmovno cmovb cmovae cmovne cmovbe cmova cmovs cmovns cmovp cmovnp cmovl cmovge cmovle cmovg"
     pilot n = names.bytes()
     pilot a = 0
     pilot id = 1
@@ -227,6 +227,17 @@ pilot mz_seto = 52
 pilot mz_setg = 67
 pilot mz_pop = 68
 pilot mz_jnz = 69
+-- cmovCC for every condition but e (cmove has its own id): x86
+-- condition code cc is mz_cmovo + cc, less one above e (mz_cmov_cc).
+pilot mz_cmovo = 70
+pilot mz_cmovg = 84
+
+-- The cmov mnemonic id for x86 condition code cc (0..15).
+task mz_cmov_cc(cc: int) -> int {
+    if cc == 4 { give back mz_cmove }
+    if cc > 4 { give back mz_cmovo + cc - 1 }
+    give back mz_cmovo + cc
+}
 
 -- ---- symbols ----
 
@@ -855,6 +866,10 @@ task rg_mz_encode(id: int, text: word) -> void {
         rg_mz_sse(242, false, 90, 0, 1)
     } else if id == mz_cvtss2sd {
         rg_mz_sse(243, false, 90, 0, 1)
+    } else if id >= mz_cmovo and id <= mz_cmovg {
+        pilot cc = id - mz_cmovo
+        if cc >= 4 { cc += 1 }
+        rg_mz_enc(0, s0 == 8, 15, 64 + cc, 0 - 1, rg_mz_oreg[0], 1, 0, 0, 0)
     } else if id >= mz_seto and id <= mz_setg {
         rg_mz_enc(0, false, 15, 144 + id - mz_seto, 0 - 1, 0, 0, 1, 0, 0)
     } else {
