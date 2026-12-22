@@ -700,6 +700,9 @@ int64_t freak_fs_result_count(int64_t ticket);
 freak_word freak_fs_result_entry(int64_t ticket, int64_t index);
 void freak_fs_result_release(int64_t ticket);
 int64_t freak_fs_result_live(void);
+int64_t freak_fs_watch_ticket(freak_word path, bool recursive);
+int64_t freak_fs_watch_poll(int64_t ticket);
+int64_t freak_fs_watch_kind(int64_t ticket, int64_t index);
 freak_word freak_fs_sha256_bytes(int64_t buffer);
 
 int64_t freak_llvm_fs_read_ticket(int64_t path);
@@ -731,6 +734,9 @@ int64_t freak_llvm_fs_result_mode(int64_t ticket);
 int64_t freak_llvm_fs_result_count(int64_t ticket);
 int64_t freak_llvm_fs_result_entry(int64_t ticket, int64_t index);
 void freak_llvm_fs_result_release(int64_t ticket);
+int64_t freak_llvm_fs_watch_ticket(int64_t path, int64_t recursive);
+int64_t freak_llvm_fs_watch_poll(int64_t ticket);
+int64_t freak_llvm_fs_watch_kind(int64_t ticket, int64_t index);
 int64_t freak_llvm_fs_sha256_bytes(int64_t buffer);
 
 /* ------------------------------------------------------------------ */

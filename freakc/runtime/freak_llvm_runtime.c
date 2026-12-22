@@ -1093,6 +1093,15 @@ int64_t freak_llvm_fs_result_entry(int64_t argument0, int64_t argument1) {
 void freak_llvm_fs_result_release(int64_t argument0) {
     freak_fs_result_release(argument0);
 }
+int64_t freak_llvm_fs_watch_ticket(int64_t path, int64_t recursive) {
+    return freak_fs_watch_ticket(freak_llvm_word_view(path), recursive != 0);
+}
+int64_t freak_llvm_fs_watch_poll(int64_t argument0) {
+    return freak_fs_watch_poll(argument0);
+}
+int64_t freak_llvm_fs_watch_kind(int64_t argument0, int64_t argument1) {
+    return freak_fs_watch_kind(argument0, argument1);
+}
 int64_t freak_llvm_fs_sha256_bytes(int64_t argument0) {
     return freak_llvm_word_take(freak_fs_sha256_bytes(argument0));
 }
