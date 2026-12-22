@@ -148,6 +148,61 @@ size_t freak_llvm_word_size(int64_t pointer);
    unknown or consumed pointers. Returns 1 and writes length only for a live
    owned value; otherwise returns 0 and leaves the output unchanged. */
 int64_t freak_llvm_word_owned_size(int64_t pointer, size_t* length);
+/* How a registered word's bytes are stored, and so what releasing it frees. */
+enum {
+    FREAK_LLVM_WORD_BUFFER = 0, /* its own allocation (freak_word_buf_free_raw) */
+    FREAK_LLVM_WORD_INLINE = 1, /* in the same block as its record */
+    FREAK_LLVM_WORD_STATIC = 2  /* constant program data: never freed or written */
+};
+/* One registry record per owned word. Private to the runtime: V4's word
+   runtime reads it to answer length, count and sharing with one lookup. */
+typedef struct freak_llvm_owned_word {
+    void* pointer;
+    size_t length;
+    size_t capacity;
+    /* Cached scalar count, valid while scalar_length == length. */
+    size_t scalar_length;
+    size_t scalar_count;
+    /* Owners sharing this immutable allocation (bootstrap word copies). */
+    size_t refs;
+    struct freak_llvm_owned_word* next;
+    int storage;
+} freak_llvm_owned_word;
+/* The registry: 2^(64 - shift) chains, or NULL before the first word. Written
+   only by freak_runtime.c. */
+extern freak_llvm_owned_word** freak_llvm_owned_buckets;
+extern unsigned freak_llvm_owned_shift;
+/* Fibonacci hashing: the multiplier is 2^64 divided by the golden ratio, and
+   the top bits of the product spread neighbouring allocations. */
+static inline size_t freak_llvm_owned_bucket(const void* pointer, unsigned shift) {
+    return (size_t)(((uint64_t)(uintptr_t)pointer * UINT64_C(0x9E3779B97F4A7C15)) >> shift);
+}
+/* The live record of a word, or NULL for unknown and consumed pointers
+   (which are never dereferenced). Every V4 word operation starts with this
+   lookup, so it is inline. */
+static inline freak_llvm_owned_word* freak_llvm_word_record(int64_t pointer) {
+    void* data = (void*)(uintptr_t)pointer;
+    if (!data || !freak_llvm_owned_buckets) return NULL;
+    freak_llvm_owned_word* owned = freak_llvm_owned_buckets[freak_llvm_owned_bucket(data, freak_llvm_owned_shift)];
+    while (owned && owned->pointer != data) owned = owned->next;
+    return owned;
+}
+/* Gives up one owner; the last one frees the word. False when the pointer is
+   not a live owned word. */
+bool freak_llvm_word_release_owned(int64_t pointer);
+/* A fresh one-owner word with room for length bytes and the terminator. The
+   caller writes both, then the scalar cache. NULL when out of memory. */
+freak_llvm_owned_word* freak_llvm_word_record_alloc(size_t length);
+/* Registers constant bytes (with a terminator) as a word that every owner
+   shares: dropping it frees nothing, and appending to it copies it first.
+   Registering it again answers the same record. NULL when out of memory. */
+freak_llvm_owned_word* freak_llvm_word_record_static(const char* data, size_t length, size_t scalar_count);
+/* Appends bytes to a buffer word with one owner, growing its storage
+   geometrically. The bytes must not lie inside the word. False, with the word
+   unchanged, when out of memory. The word's pointer may change. */
+bool freak_llvm_word_record_append(freak_llvm_owned_word* owned, const char* bytes, size_t length);
+/* The runtime's constant one-byte word for an ASCII byte. */
+freak_llvm_owned_word* freak_llvm_word_record_ascii(unsigned char byte);
 /* Scalar-count cache for owned words; V4 length/char_at stay O(1) on reuse. */
 int64_t freak_llvm_word_scalar_cache_get(int64_t pointer, size_t* count);
 void freak_llvm_word_scalar_cache_set(int64_t pointer, size_t count);
