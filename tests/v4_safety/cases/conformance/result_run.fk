@@ -1,0 +1,28 @@
+-- bible: 1.4 1.10
+-- expect: run
+-- stdout: Got: 84
+-- stdout: Error: bad x
+-- stdout: 7
+
+task parse(s: word) -> result<int, word> {
+    if s == "42" { give back ok(42) }
+    give back err("bad " + s)
+}
+
+task twice(s: word) -> result<int, word> {
+    pilot n = parse(s)?
+    give back ok(n * 2)
+}
+
+task main() -> int {
+    check result twice("42") {
+        ok(n) -> say "Got: {n}"
+        err(m) -> say "Error: {m}"
+    }
+    check result twice("x") {
+        ok(n) -> say "Got: {n}"
+        err(m) -> say "Error: {m}"
+    }
+    say twice("x") or else 7
+    give back 0
+}

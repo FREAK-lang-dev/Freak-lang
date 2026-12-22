@@ -1,0 +1,9 @@
+-- bible: 5.7 10
+-- expect: reject mir
+-- error: an isekai body cannot see power from the world it left
+
+task main() -> int {
+    pilot power = 1
+    isekai { say power }
+    give back 0
+}

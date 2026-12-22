@@ -1,0 +1,27 @@
+-- bible: 5.3
+-- expect: run
+-- stdout: down
+-- stdout: ring 7
+
+route Signal { Up / Down }
+
+route End { TrueRoute { ring: int }, BadEnd }
+
+task confess(c: int) -> End {
+    if c >= 100 { give back End::TrueRoute { ring: 7 } }
+    give back End::BadEnd
+}
+
+task main() -> int {
+    pilot s = Signal::Down
+    check route s {
+        Up -> say "up"
+        Down -> say "down"
+    }
+    pilot r = confess(100)
+    when r {
+        End::TrueRoute { ring } -> say "ring {ring}"
+        End::BadEnd -> say "bad end"
+    }
+    give back 0
+}

@@ -1,0 +1,28 @@
+-- bible: 1.7 1.14
+-- expect: run
+-- stdout: soldier at 1,2
+-- stdout: laser
+-- stdout: fort Sadogashima
+
+shape Vec { x: int, y: int }
+
+variant Contact {
+    Soldier { id: uint, position: Vec }
+    Laser
+    Fort { armor: int, hive: word }
+}
+
+task describe(c: Contact) -> word {
+    when c {
+        Contact::Soldier { id, position } -> give back "soldier at {position.x},{position.y}"
+        Contact::Laser -> give back "laser"
+        Contact::Fort { hive, .. } -> give back "fort " + hive
+    }
+}
+
+task main() -> int {
+    say describe(Contact::Soldier { id: 7u, position: Vec { x: 1, y: 2 } })
+    say describe(Contact::Laser)
+    say describe(Contact::Fort { armor: 9, hive: "Sadogashima" })
+    give back 0
+}

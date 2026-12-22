@@ -1,0 +1,9 @@
+-- bible: 1.1
+-- expect: reject borrowck
+-- error: grounded pilot cannot be modified
+
+task main() -> int {
+    grounded pilot x = 42
+    x = 1
+    give back 0
+}

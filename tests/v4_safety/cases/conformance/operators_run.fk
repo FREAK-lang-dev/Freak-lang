@@ -1,0 +1,33 @@
+-- bible: 1.6
+-- expect: run
+-- stdout: 4,6
+-- stdout: -2,-2
+-- stdout: 3,8
+-- stdout: 4,3
+-- stdout: -1,-2
+-- stdout: true
+-- stdout: false
+
+shape V2 { x: int, y: int }
+
+impl Add for V2 { task add(self, other: V2) -> V2 { give back V2 { x: self.x + other.x, y: self.y + other.y } } }
+impl Sub for V2 { task sub(self, other: V2) -> V2 { give back V2 { x: self.x - other.x, y: self.y - other.y } } }
+impl Mul for V2 { task mul(self, other: V2) -> V2 { give back V2 { x: self.x * other.x, y: self.y * other.y } } }
+impl Div for V2 { task div(self, other: V2) -> V2 { give back V2 { x: self.x / other.x, y: self.y / other.y } } }
+impl Neg for V2 { task neg(self) -> V2 { give back V2 { x: -self.x, y: -self.y } } }
+impl Eq for V2 { task equals(self, other: V2) -> bool { give back self.x == other.x and self.y == other.y } }
+
+task v(x: int, y: int) -> V2 { give back V2 { x: x, y: y } }
+
+task show(p: V2) { say "{p.x},{p.y}" }
+
+task main() -> int {
+    show(v(1, 2) + v(3, 4))
+    show(v(1, 2) - v(3, 4))
+    show(v(1, 2) * v(3, 4))
+    show(v(8, 9) / v(2, 3))
+    show(-v(1, 2))
+    say v(1, 2) == v(1, 2)
+    say v(1, 2) != v(1, 2)
+    give back 0
+}

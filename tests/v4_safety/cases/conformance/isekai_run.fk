@@ -1,0 +1,17 @@
+-- bible: 5.7
+-- expect: run
+-- stdout: 9999
+-- stdout: admin
+-- stdout: 1
+
+task main() -> int {
+    pilot power = 1
+    isekai {
+        pilot new_power = 9999
+        pilot skill = "admin"
+    } bringing back { new_power, skill }
+    say new_power
+    say skill
+    say power
+    give back 0
+}

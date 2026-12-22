@@ -1,0 +1,21 @@
+-- bible: 1.15 7.4
+-- expect: run
+-- stdout: 4
+-- stdout: 9
+-- stdout: 4
+-- stdout: 3
+-- stdout: 9
+-- stdout: 2
+-- stdout: 3
+
+task main() -> int {
+    pilot xs = [1, 2, 3]
+    xs.push(4)
+    xs[0] = 9
+    say xs.length
+    say xs[0]
+    say xs.pop()
+    say xs.length()
+    for each x in xs { say x }
+    give back 0
+}

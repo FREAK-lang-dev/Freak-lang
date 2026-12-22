@@ -1,0 +1,19 @@
+-- bible: 1.1
+-- expect: run
+-- stdout: 43 Takeru true 3.5 7 3
+-- stdout: 3
+
+task main() -> int {
+    pilot x = 42
+    pilot name = "Takeru"
+    pilot active = true
+    pilot ratio = 3.5
+    pilot n: int = 7
+    pilot mut m = 1
+    x = 43
+    m += 2
+    say "{x} {name} {active} {ratio} {n} {m}"
+    pilot a = 1; pilot b = 2;
+    say "{a + b}"
+    give back 0
+}

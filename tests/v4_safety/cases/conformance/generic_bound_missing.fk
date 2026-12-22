@@ -1,0 +1,14 @@
+-- bible: 1.11
+-- expect: reject mir
+-- error: generic bound mismatch
+
+doctrine Named { task name(self) -> word }
+
+shape P { n: int }
+
+task show<T: Named>(v: T) -> word { give back v.name() }
+
+task main() -> int {
+    say show(P { n: 1 })
+    give back 0
+}

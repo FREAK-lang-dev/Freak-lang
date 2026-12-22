@@ -1,0 +1,9 @@
+-- bible: 5.2
+-- expect: reject mir
+-- error: payoff names x, which no foreshadow set up
+
+task main() -> int {
+    pilot x = 1
+    payoff x
+    give back 0
+}
