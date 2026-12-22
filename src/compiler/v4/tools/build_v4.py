@@ -528,6 +528,14 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
 UNIT_LINE = re.compile(r"^v4-unit-(?:edge|body|facts) .*(?:\r?\n|$)", re.MULTILINE)
 
 
+# Budgets for one compile, sized for the largest program V4 builds: its own
+# compiler, whose module is 31 MB of text and needs 1.9 GB (December 2026).
+# They stop a runaway compiler, so they leave room above that; raise them if
+# the compiler's own build comes near.
+COMPILE_MEMORY_LIMIT_MB = 4096
+COMPILE_OUTPUT_LIMIT_MB = 256
+
+
 def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "unwind",
                        root_mode: str = "strict", units: bool = False,
                        debug_lines: bool = False, reuse: tuple[str, ...] = ()) -> tuple[str, str]:
@@ -555,7 +563,7 @@ def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "
     result = checks.run_with_heartbeat(
         command,
         label=f"V4 compile: {source.name}", timeout_seconds=900,
-        memory_limit_mb=2048,
+        memory_limit_mb=COMPILE_MEMORY_LIMIT_MB, output_limit_mb=COMPILE_OUTPUT_LIMIT_MB,
     )
     markers = list(re.finditer(r"^@@V4-MODULE\r?\n", result.stdout, re.MULTILINE))
     if result.returncode != 0 or len(markers) != 1:
