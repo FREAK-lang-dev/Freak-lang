@@ -80,6 +80,7 @@ WASM_FENCED = {
     # V3.5's ByteBuffer table, OS random source and crypto bridges live in
     # freak_runtime.c too (the Web lane's W4 host split brings random).
     "std_bytes_native": "undefined symbol: freak_v4_byte_buffer_",
+    "v35_input_bytes_native": "undefined symbol: freak_v4_byte_buffer_",
     "std_random_native": "undefined symbol: freak_os_random_",
     "std_crypto_native": "undefined symbol: freak_crypto_",
 }
