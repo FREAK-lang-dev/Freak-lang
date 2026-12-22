@@ -54,6 +54,8 @@ EXPECTED = {
     "shared_sums_native.fk": ("3\nnow 9\nempty\n5\nnick!\nnick!?\nnick!\ncd\n7\nbad x\n8\nbad zz\n4\n1\n-1\n"),
     "sum_methods_native.fk": ("9\n7\n41\nover Yukikaze\nYukikaze#1\nquiet\n11\nno tag for Yukikaze-II\n5\n-1\n3 red\nno hull\n6\n0\n6\n77\n"
                               "Yukikaze-II>new\n12\n12\n0\n"),
+    "sum_payloads_native.fk": ("s3\nnone\ns7\nn2\nbad -4\n4\nhi!\n2\nef\ns1\n-\ns2\ns4\n0\np1\nbad0\nb2\nfive!\ngone\nseven\n"),
+    "sum_slots_native.fk": "2\n3\nZoe\nnone\nw1\nerr\n5\n5\n0\nsilent\nok\ndeep\nf1\nar\n3\n",
     "when_places_native.fk": ("103\n5\n-1\n3\nLancer1!\n16\n2\nagain blue\nblue\n0\n8\nvhf\nHive8\n"),
     "shared_dyn_native.fk": "ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n",
     "dyn_carriers_native.fk": ("scout\ntank T5\n4\n8\n5\ntank T5\ntank T1\n0\nbad id -1\n1\ntank T1\nbad id -3\nbad id -3\n-3\nno dock -3\n"

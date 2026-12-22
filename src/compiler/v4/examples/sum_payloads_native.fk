@@ -1,0 +1,125 @@
+-- maybe and result over every owned payload: shapes and routes that own
+-- words, lists, generic instances and Shared handles, on either side
+-- (bible 5.1, 5.2). Each value is dropped once whichever case it holds.
+use std::mem::Shared
+shape Ship { hp: int, name: word }
+route Msg { Quit, Text { body: word }, Many { all: List<int> } }
+task build(hp: int) -> maybe<Ship> {
+    if hp <= 0 { give back nobody }
+    give back some(Ship { hp: hp, name: "s" + word_from_int(hp) })
+}
+task names(n: int) -> result<List<word>, word> {
+    if n < 0 { give back err("bad " + word_from_int(n)) }
+    pilot mut xs: List<word> = []
+    for each i in 0..n { xs.push("n" + word_from_int(i)) }
+    give back ok(xs)
+}
+task total(n: int) -> result<int, word> {
+    pilot xs = names(n)?
+    give back ok(xs.length())
+}
+task msg(k: int) -> result<Msg, Ship> {
+    if k == 0 { give back ok(Msg::Text { body: "hi" + "!" }) }
+    if k == 1 { give back ok(Msg::Many { all: [1, 2] }) }
+    give back err(Ship { hp: k, name: "e" + "f" })
+}
+shape P { x: int, n: word }
+shape Box<T> { v: T, k: int }
+task mk(x: int) -> result<Shared<P>, P> {
+    if x > 0 { give back ok(Shared::new(P { x: x, n: "p" + word_from_int(x) })) }
+    give back err(P { x: x, n: "bad" + word_from_int(x) })
+}
+task bx(x: int) -> maybe<Box<word>> {
+    if x > 0 { give back some(Box { v: "b" + word_from_int(x), k: x }) }
+    give back nobody
+}
+task handles() {
+    check result mk(1) {
+        ok(h) -> {
+            pilot v = h.borrow()
+            say v.n
+        }
+        err(e) -> say e.n
+    }
+    check result mk(0) {
+        ok(h) -> say "?"
+        err(e) -> say e.n
+    }
+    mk(3)
+    mk(0 - 3)
+    check bx(2) {
+        got b -> say b.v
+        nobody -> say "-"
+    }
+    pilot all: List<maybe<Shared<P>>> = [some(Shared::new(P { x: 5, n: "five" + "!" })), nobody]
+    for each h in all {
+        check h {
+            got s -> {
+                pilot v = s.borrow()
+                say v.n
+            }
+            nobody -> say "gone"
+        }
+    }
+    pilot held: maybe<Shared<P>> = some(Shared::new(P { x: 7, n: "se" + "ven" }))
+    pilot box = Shared::new(held)
+    pilot w = box.borrow()
+    check w {
+        got s -> {
+            pilot v = s.borrow()
+            say v.n
+        }
+        nobody -> say "gone"
+    }
+}
+task main() {
+    check build(3) {
+        got s -> say s.name
+        nobody -> say "none"
+    }
+    check build(0) {
+        got s -> say s.name
+        nobody -> say "none"
+    }
+    pilot m = build(7)
+    pilot s = m or else Ship { hp: 0, name: "z" }
+    say s.name
+    pilot unused = build(8)
+    build(9)
+    check result names(3) {
+        ok(xs) -> say xs[2]
+        err(e) -> say e
+    }
+    check result total(0 - 4) {
+        ok(n) -> say n
+        err(e) -> say e
+    }
+    say total(4) or else 0
+    for each k in 0..3 {
+        check result msg(k) {
+            ok(m) -> {
+                when m {
+                    Msg::Text { body } -> say body
+                    Msg::Many { all } -> say all.length()
+                    Msg::Quit -> say "quit"
+                }
+            }
+            err(e) -> say e.name
+        }
+    }
+    pilot q = msg(5) or else Msg::Quit
+    msg(0)
+    msg(6)
+    pilot mut fleet = [build(1), build(0), build(2)]
+    fleet.push(build(4))
+    for each f in fleet {
+        check f {
+            got s -> say s.name
+            nobody -> say "-"
+        }
+    }
+    fleet[0] = build(6)
+    fleet.clear()
+    say fleet.length()
+    handles()
+}
