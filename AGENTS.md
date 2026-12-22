@@ -14,29 +14,32 @@ while keeping engineering decisions precise.
 
 ## Use the code graph first
 
-In Codex, Claude Code and Antigravity, **query this checkout's `freak_graph`
-MCP tool first** for code navigation, before broad searches or large file
-reads. Ask the smallest useful question and open only the relevant
-source ranges. For example, to see direct callers of the parser, use
-`{"mode":"impact","compiler":"v35","name":"parse_program","depth":1,"limit":5}`.
+**Ask the code graph first** for code navigation, before broad searches or
+large file reads. This command works in every client and from any directory,
+without registration or a restart. On Windows use `python`.
+
+```sh
+python3 tools/code_graph/ask.py definition v4_lex_text
+python3 tools/code_graph/ask.py callers parse_program
+python3 tools/code_graph/ask.py impact parse_program --depth 1 --limit 5
+python3 tools/code_graph/ask.py outline src/compiler/v3/lexer.fk
+```
 
 - Locate symbols with `definition`, `find` or `outline`. Use `callers` and
-  `callees` for call sites, or `impact` for transitive callers. Narrow by
-  repo-relative `path` and page only when needed.
-- Set `compiler` to `v35` for shipping FREAK and the V4 compiler's own source,
-  or `v4` for V4 programs. Use `coverage` when unsure. Ordinary
-  call lookups without a compiler return name-based candidates.
-- **On first use**, if the tool is missing, broken or points at another
-  checkout, run `python -u tools/code_graph/ensure.py CLIENT` from this
-  trusted repo automatically. Replace `CLIENT` with `codex`, `claude` or
-  `antigravity` for the current agent only. Append `--query` and your quoted
-  JSON arguments to get the first answer even before the client reloads MCP.
-  The helper builds as needed and registers missing servers. With authenticated
-  `gh` it tries a verified main graph on cold builds and refreshes it locally.
-  Respect disabled servers and read-only constraints. Set `FREAK_GRAPH_OFFLINE=1`
-  to skip the download when offline. If setup is blocked, use the
-  [local fallback](tools/code_graph/README.md#agent-quick-start) or targeted
-  search. Never load `graph.txt` into context.
+  `callees` for call sites, or `impact` for transitive callers. Narrow with
+  `--path` and page with `--offset` only when needed. Then open only the
+  relevant source ranges.
+- `callers`, `callees` and `impact` default to `--compiler v35`, which covers
+  shipping FREAK and the V4 compiler's own source. Use `--compiler v4` for V4
+  programs, or `--compiler none` for name-based candidates. Use `coverage`
+  when unsure.
+- The first call in a checkout without a graph starts the build in the
+  background and answers with a text search. Later calls refresh the graph for
+  edited files. A new worktree copies the graph of an existing one.
+- If the client already has the `freak_graph` MCP tool for this checkout, it
+  answers the same questions. [Registering it](tools/code_graph/README.md#register-the-mcp-tool)
+  is optional and takes effect in the client's next session.
+- Never load `graph.txt` into context.
 - Verify findings against current source and tests. Use targeted search for
   stale or missing results, untracked files, dynamic calls and unindexed
   formats, or when the graph is unavailable. An empty result can miss callers.
