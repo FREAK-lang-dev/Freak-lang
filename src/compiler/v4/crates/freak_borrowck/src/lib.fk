@@ -5460,15 +5460,36 @@ task v4_borrowck_rvalue_binding_path(mir_id: int, body_id: int, value: int) -> w
     give back v4_mir_rvalue_text(mir_id, body_id, value)
 }
 
-task v4_borrowck_add_place_path(borrow_id: int, result_id: int, mir_id: int, body_id: int, place_id: int, path_kind: word, stmt_id: int, block_id: int) -> void {
-    if place_id < 0 {
-        give back
-    }
+task v4_borrowck_place_path(mir_id: int, body_id: int, place_id: int) -> word {
     pilot text = v4_borrowck_place_text(mir_id, body_id, place_id)
     if v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_local and v4_borrowck_type_has_binding_path(mir_id, v4_mir_place_ty(mir_id, body_id, place_id)) and v4_mir_place_base(mir_id, body_id, place_id) >= 0 { text = v4_borrowck_word_local_path(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place_id)) }
     pilot projected = v4_borrowck_projected_binding_text(mir_id, body_id, place_id)
     if projected != "" { text = projected }
-    v4_borrowck_add_path(borrow_id, result_id, path_kind, text, stmt_id, block_id)
+    give back text
+}
+
+task v4_borrowck_add_place_path(borrow_id: int, result_id: int, mir_id: int, body_id: int, place_id: int, path_kind: word, stmt_id: int, block_id: int) -> void {
+    if place_id < 0 {
+        give back
+    }
+    v4_borrowck_add_path(borrow_id, result_id, path_kind, v4_borrowck_place_path(mir_id, body_id, place_id), stmt_id, block_id)
+}
+
+-- The loan a store writes through: `q` of `q.hp = 5` when q holds a lend,
+-- `h.r` of `h.r.hp = 5`. Such a store uses the loan, where a store into an
+-- owned slot only fills it. "" when the store passes through no loan.
+task v4_borrowck_write_through_loan(mir_id: int, body_id: int, stmt_id: int) -> word {
+    pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
+    pilot place_count = v4_mir_body_place_count(mir_id, body_id)
+    pilot depth = 0
+    repeat until place < 0 or place >= place_count or depth > place_count {
+        pilot kind = v4_mir_place_kind(mir_id, body_id, place)
+        if kind != v4_mir_place_field and kind != v4_mir_place_index { give back "" }
+        place = v4_mir_place_base(mir_id, body_id, place)
+        if place >= 0 and place < place_count and v4_ty_is_lend_type(v4_mir_place_ty(mir_id, body_id, place)) { give back v4_borrowck_place_path(mir_id, body_id, place) }
+        depth += 1
+    }
+    give back ""
 }
 
 -- A lent literal names no place. Its text is the literal's value (a word
@@ -8550,10 +8571,15 @@ task v4_borrowck_check_partial_moves(borrow_id: int, result_id: int, mir_id: int
                     pilot use_binding = v4_borrowck_moved_closure_binding(mir_id, body_id, v4_borrowck_path_text(borrow_id, result_id, use_idx), v4_borrowck_path_stmt(borrow_id, result_id, use_idx))
                     other_binding = use_binding >= 0 and use_binding != v4_borrowck_repair_binding
                 }
-                if (use_idx != move_idx or self_use) and not other_binding and v4_borrowck_path_is_move_use_kind(v4_borrowck_path_kind(borrow_id, result_id, use_idx)) {
+                pilot use_text = v4_borrowck_path_text(borrow_id, result_id, use_idx)
+                pilot is_use: bool = v4_borrowck_path_is_move_use_kind(v4_borrowck_path_kind(borrow_id, result_id, use_idx))
+                if v4_borrowck_path_kind(borrow_id, result_id, use_idx) == v4_borrowck_path_write {
+                    use_text = v4_borrowck_write_through_loan(mir_id, body_id, v4_borrowck_path_stmt(borrow_id, result_id, use_idx))
+                    if use_text != "" { is_use = true }
+                }
+                if (use_idx != move_idx or self_use) and not other_binding and is_use {
                     pilot use_stmt = v4_borrowck_path_stmt(borrow_id, result_id, use_idx)
                     pilot use_block = v4_borrowck_path_block(borrow_id, result_id, use_idx)
-                    pilot use_text = v4_borrowck_path_text(borrow_id, result_id, use_idx)
                     pilot move_conflicts = false
                     pilot help = ""
                     -- Every test here is pure: the cheap overlap test runs first.
