@@ -4653,6 +4653,31 @@ task v4_borrowck_partial_move_conflict_help(move_text: word, move_stmt: int, use
     give back out
 }
 
+-- Does a statement's move of `move_text` take an owned value for certain?
+-- In a generic body a type parameter may stand for a Copy type, so each
+-- instance's own check decides, and calling a closure is not taking it
+-- (OneShot closures have their own rule).
+task v4_borrowck_one_stmt_move_is_owned(mir_id: int, body_id: int, stmt_id: int, move_text: word) -> bool {
+    if v4_mir_body_is_generic_template(mir_id, body_id) { give back false }
+    pilot span = v4_mir_stmt_span(mir_id, body_id, stmt_id)
+    pilot rvalue_id = 0
+    repeat until rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) {
+        pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+        if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_capture_move {
+            pilot at = v4_span_start(v4_mir_rvalue_span(mir_id, body_id, rvalue_id))
+            if at >= v4_span_start(span) and at < v4_span_end(span) and v4_borrowck_rvalue_binding_path(mir_id, body_id, rvalue_id) == move_text {
+                give back not v4_ty_is_closure_type(v4_mir_rvalue_ty(mir_id, body_id, rvalue_id))
+            }
+        }
+        rvalue_id += 1
+    }
+    give back true
+}
+
+task v4_borrowck_one_stmt_move_help(move_text: word, use_text: word, stmt: int) -> word {
+    give back v4_borrowck_path_canon(move_text) + " was moved earlier in statement " + word_from_int(stmt) + ", which then uses " + v4_borrowck_path_canon(use_text) + " again; clone it for the first use or lend it"
+}
+
 task v4_borrowck_partial_move_conflict_message(move_block: int, use_block: int) -> word {
     if move_block == use_block {
         give back "Meiya remembers the field you already moved"
@@ -8206,6 +8231,14 @@ task v4_borrowck_check_partial_moves(borrow_id: int, result_id: int, mir_id: int
                     } else if move_stmt >= 0 and use_stmt == move_stmt and move_block == use_block and use_idx > move_idx and v4_borrowck_path_kind(borrow_id, result_id, use_idx) == v4_borrowck_path_move and use_text == move_text and v4_borrowck_name_is_one_shot_closure(mir_id, body_id, move_text, move_stmt) {
                         move_conflicts = true
                         help = move_text + " is a OneShot closure called twice in statement " + word_from_int(move_stmt) + "; its first call consumes it"
+                    } else if move_stmt >= 0 and use_stmt == move_stmt and move_block == use_block and use_idx > move_idx {
+                        -- A statement's paths are collected in evaluation
+                        -- order, and nothing can fill the value again
+                        -- before the statement ends.
+                        if v4_borrowck_paths_overlap(move_text, use_text) and v4_borrowck_one_stmt_move_is_owned(mir_id, body_id, move_stmt, move_text) {
+                            move_conflicts = true
+                            help = v4_borrowck_one_stmt_move_help(move_text, use_text, move_stmt)
+                        }
                     } else if move_stmt >= 0 and use_stmt >= 0 and move_block == use_block and move_stmt < use_stmt {
                         if v4_borrowck_paths_overlap(move_text, use_text) {
                             if summary == 0 - 2 { summary = v4_borrowck_move_repair_summary_new(borrow_id, result_id, mir_id, body_id, move_block, move_text, targets_in_range) }
