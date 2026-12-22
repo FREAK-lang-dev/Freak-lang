@@ -12,6 +12,9 @@ pilot preview_runtime_sources = "@@RUNTIME_SOURCES@@"
 -- Packaged runtime objects, one per source, compiled by bootstrap-v4 for the
 -- host target at -O2 (src/cli/bootstrap.fk, CLI_BOOTSTRAP_RUNTIME_OBJECT_OPT).
 pilot preview_runtime_objects = "@@RUNTIME_OBJECTS@@"
+-- Bounded read-only private-engine metadata query, not an ordinary build.
+pilot PREVIEW_VERSION_REPORT_TIMEOUT_MS = 10000
+pilot PREVIEW_VERSION_REPORT_MAX_BYTES = 65536
 pilot PREVIEW_RUNTIME_OBJECT_OPT = "2"
 -- std::tls runtime (tls_source/tls_file rows of native-runtime.manifest):
 -- hashed like the inventory above, but checked, copied and linked only for a
@@ -820,14 +823,15 @@ task preview_main() -> void {
     pilot argc = process::args_count()
     if argc < 2 or process::arg(1) == "--help" {
         say "FREAK V4 native preview (task main, panic abort)"
-        say "  freak-v4 --version"
+        say "  freak-v4 --version [--verbose]"
         say "  freak-v4 check SOURCE.fk [--target=TRIPLE] [--bootstrap-root]"
         say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [-g] [--target=TRIPLE] [--bootstrap-root]"
         say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--lto=thin|full] [--size-sections] [-g] [--target=TRIPLE] [--bootstrap-root]"
         give back
     }
     pilot command = process::arg(1)
-    pilot mut valid = command == "--version" and argc == 2
+    pilot verbose_version = command == "--version" and argc == 3 and process::arg(2) == "--verbose"
+    pilot mut valid = command == "--version" and (argc == 2 or verbose_version)
     pilot mut source = ""
     pilot mut output = ""
     if command == "check" and argc >= 3 { valid = preview_options(command, 3); source = process::arg(2) }
@@ -857,6 +861,15 @@ task preview_main() -> void {
             say "Source input SHA256: " + preview_source_input_sha256 + " (" + preview_locked_source + ")"
             say "Native V3.5 builder: " + preview_builder_sha256 + " (" + preview_builder_id + ")"
             say "Host target: " + preview_target
+            if verbose_version {
+                pilot report = process::command_new(preview_engine)
+                process::command_arg(report, "--version-contracts")
+                pilot details = preview_capture(report, "V4 version contract report", PREVIEW_VERSION_REPORT_TIMEOUT_MS, PREVIEW_VERSION_REPORT_MAX_BYTES)
+                if preview_error == "" {
+                    if not details.starts_with("V4 snapshot and wire formats:") { preview_fail("private V4 engine did not provide its version contracts") }
+                    else { say details.trim() }
+                }
+            }
         } else if command == "check" {
             preview_module(source)
             if preview_error == "" { say "FREAK V4 preview: checked " + source }
