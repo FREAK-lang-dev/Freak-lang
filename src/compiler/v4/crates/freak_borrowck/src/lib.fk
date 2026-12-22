@@ -4549,6 +4549,10 @@ task v4_borrowck_cross_block_conflict_help(loan_text: word, loan_stmt: int, loan
     give back out
 }
 
+task v4_borrowck_loop_conflict_help(loan_text: word, loan_stmt: int, write_text: word, write_stmt: int) -> word {
+    give back v4_borrowck_path_canon(loan_text) + " is still on loan from statement " + word_from_int(loan_stmt) + " of the previous pass of the loop, so statement " + word_from_int(write_stmt) + " cannot rewrite " + v4_borrowck_path_canon(write_text) + " yet"
+}
+
 task v4_borrowck_seen_index(seen: int, index: int) -> bool {
     if index < 0 or index >= array_len(seen) {
         give back false
@@ -7859,6 +7863,15 @@ task v4_borrowck_check_mutable_exclusivity(borrow_id: int, result_id: int, mir_i
                                 if v4_borrowck_repeat_projection_scan_exhausted() {
                                     help = v4_borrowck_repeat_projection_scan_help(v4_borrowck_repeat_projection_scan_slot_count())
                                 }
+                            }
+                        }
+                    } else if loan_block == write_block and write_stmt >= 0 and loan_stmt > write_stmt {
+                        -- A loan taken later in a loop's block meets this
+                        -- write in the next pass.
+                        if v4_borrowck_paths_overlap(loan_text, write_text) and v4_borrowck_block_can_cycle(mir_id, body_id, write_block) {
+                            if v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text) != "" and v4_borrowck_explicit_loan_live_at_write(mir_id, body_id, loan_stmt, loan_text, write_stmt, write_block) {
+                                loan_conflicts = true
+                                help = v4_borrowck_loop_conflict_help(loan_text, loan_stmt, write_text, write_stmt)
                             }
                         }
                     } else if loan_stmt >= 0 and write_stmt >= 0 and loan_block >= 0 and write_block >= 0 and loan_block != write_block {
