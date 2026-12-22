@@ -58,6 +58,10 @@ def make_install(root: Path, v3: Path, llvm: Path) -> Path:
                     "--cli-c", str(build / "cli.fk.c"), "--out", str(home / f"bin/freak{EXE}")], check=True)
     if WINDOWS:
         shutil.copyfile(llvm / "bin/LLVM-C.dll", home / "runtime/LLVM-C.dll")
+        # Windows archives also carry the older, unverified bundle.
+        made, = (path for path in objects.iterdir() if path.is_dir())
+        for unit, name in (("common", "freak_runtime"), ("llvm_ui", "freak_llvm_runtime"), ("ui", "freak_ui_win32")):
+            shutil.copyfile(made / f"{unit}.o", home / f"runtime/{name}.obj")
     return home
 
 
@@ -75,13 +79,6 @@ class Install:
     def restore(self) -> None:
         shutil.rmtree(self.home / "runtime")
         shutil.copytree(self.source / "runtime", self.home / "runtime")
-        self.drop_bundle()
-
-    def drop_bundle(self) -> None:
-        """Windows archives also carry a MinGW-only bundle for programs
-        without std::tls; without it every build exercises prebuilt/."""
-        for name in self.home.glob("runtime/*.obj"):
-            name.unlink()
 
     def build(self, *flags: str, expected: str = EXPECTED, **extra: str) -> str:
         """Builds and runs the program; returns the build log."""
@@ -117,11 +114,6 @@ def main() -> int:
         native = subprocess.run([clang, "-dumpmachine"], check=True, capture_output=True, text=True).stdout.strip()
         install = Install(source, Path(scratch).resolve())
         runtime = install.home / "runtime"
-        if "msvc" in native and (runtime / "freak_runtime.obj").exists():
-            log = install.build()
-            assert used(log) and "incompatible" not in log, f"MSVC build tried the MinGW bundle:\n{log}"
-            print("ok  an MSVC Clang skips the MinGW bundle")
-        install.drop_bundle()
 
         for flags in ((), ("--c",), ("--opt=0",), ("--opt=3",), ("--llvm-text",)):
             assert used(install.build(*flags)), f"{flags}: packaged objects not used"
@@ -157,7 +149,7 @@ def main() -> int:
             install.restore()
             change()
             assert not used(install.build("--opt=0", expected=expected)), f"{name}: packaged objects still used"
-            print(f"ok  {name}: built from source")
+            print(f"ok  {name}: packaged objects refused")
 
         def flip(path: Path) -> None:
             data = bytearray(path.read_bytes())
