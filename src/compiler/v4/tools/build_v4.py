@@ -21,7 +21,10 @@ from freakc.v4_native_runtime import (
     RUNTIME_INVENTORY,
     SOURCE_NAMES,
     TLS_SOURCE_NAMES,
+    UI_LINK_LIBRARIES,
+    UI_SOURCE_NAMES,
     module_needs_tls,
+    module_needs_ui,
     runtime_file,
 )
 
@@ -147,12 +150,13 @@ def native_runtime_objects(
     opt: int = 2,
     extra_cflags: tuple[str, ...] = (),
     needs_tls: bool = False,
+    needs_ui: bool = False,
 ) -> list[Path]:
     """Compile and hash-cache V4 native runtime objects once per compiler/flags/source."""
-    sources = (*SOURCE_NAMES, *TLS_SOURCE_NAMES) if needs_tls else SOURCE_NAMES
+    sources = (*SOURCE_NAMES, *(TLS_SOURCE_NAMES if needs_tls else ()), *(UI_SOURCE_NAMES if needs_ui else ()))
     obj_ext = ".obj" if sys.platform.startswith("win") else ".o"
     header_digest = hashlib.sha256()
-    dep_roles = {"header", "tls_file"} if needs_tls else {"header"}
+    dep_roles = {"header", *(("tls_file",) if needs_tls else ()), *(("ui_file",) if needs_ui else ())}
     for role, name in sorted(RUNTIME_INVENTORY):
         if role not in dep_roles:
             continue
@@ -290,11 +294,10 @@ def cached_native_link_command(
             cmd.extend(extra_cflags)
         return cmd
 
-    needs_tls = llvm_path.is_file() and module_needs_tls(
-        llvm_path.read_text(encoding="utf-8", errors="replace")
-    )
+    module_text = llvm_path.read_text(encoding="utf-8", errors="replace") if llvm_path.is_file() else ""
+    needs_ui = module_needs_ui(module_text, host_is_windows())
     runtime_objs = native_runtime_objects(
-        clang, opt=opt, extra_cflags=extra_cflags, needs_tls=needs_tls,
+        clang, opt=opt, extra_cflags=extra_cflags, needs_tls=module_needs_tls(module_text), needs_ui=needs_ui,
     )
     linker_args = ["-fuse-ld=lld"] if (sys.platform.startswith("linux") and shutil.which("ld.lld")) else []
     return [
@@ -306,6 +309,7 @@ def cached_native_link_command(
         *linker_args,
         *debug_link_args(clang, extra_cflags),
         *checks.runtime_platform_final_link_args(),
+        *(UI_LINK_LIBRARIES if needs_ui else ()),
     ]
 
 
@@ -315,14 +319,15 @@ def cached_native_objects_link_command(
     output: Path,
     *,
     needs_tls: bool,
+    needs_ui: bool,
     extra_sources: tuple[str, ...] = (),
 ) -> list[str]:
     """Link per-module objects (`--incremental`) with the cached runtime objects.
 
     The same command as cached_native_link_command, with the program's
-    objects in place of its one LLVM module; TLS units are linked when the
-    whole program needs them."""
-    runtime_objs = native_runtime_objects(clang, opt=2, needs_tls=needs_tls)
+    objects in place of its one LLVM module; TLS and UI units are linked when
+    the whole program needs them."""
+    runtime_objs = native_runtime_objects(clang, opt=2, needs_tls=needs_tls, needs_ui=needs_ui)
     linker_args = ["-fuse-ld=lld"] if (sys.platform.startswith("linux") and shutil.which("ld.lld")) else []
     return [
         clang, "-w", "-O2",
@@ -332,6 +337,7 @@ def cached_native_objects_link_command(
         "-o", str(output),
         *linker_args,
         *checks.runtime_platform_final_link_args(),
+        *(UI_LINK_LIBRARIES if needs_ui else ()),
     ]
 
 
@@ -376,6 +382,7 @@ def incremental_link(args: argparse.Namespace, clang: str, module: str, compiler
 
     # The text of a program with skipped modules lacks their declarations.
     needs_tls = module_needs_tls(module) or reuse.tls
+    needs_ui = module_needs_ui(module, host_is_windows()) or reuse.ui
 
     def run(command: list[str], label: str):
         return checks.run_with_heartbeat(command, label=label, timeout_seconds=120, memory_limit_mb=1024)
@@ -384,7 +391,7 @@ def incremental_link(args: argparse.Namespace, clang: str, module: str, compiler
         result = incremental.build_objects(
             clang=clang, module_text=module, compiler_output=compiler_output, cache=cache,
             identity=identity, output=args.output, opt=2, run=run, display=display_path,
-            compiled_ns=compiled_ns, tls=needs_tls, reuse=reuse)
+            compiled_ns=compiled_ns, tls=needs_tls, ui=needs_ui, reuse=reuse)
     except incremental.Fallback as reason:
         if reuse.keys:
             raise incremental.Skipped(str(reason)) from None
@@ -392,7 +399,7 @@ def incremental_link(args: argparse.Namespace, clang: str, module: str, compiler
         return False
     for line in result.lines:
         print(line)
-    command = cached_native_objects_link_command(clang, result.objects, args.output, needs_tls=needs_tls,
+    command = cached_native_objects_link_command(clang, result.objects, args.output, needs_tls=needs_tls, needs_ui=needs_ui,
                                                  extra_sources=tuple(str(path) for path in args.link_input))
     started = time.perf_counter()
     linked = checks.run_with_heartbeat(command, label="V4 native link (incremental)",
@@ -405,17 +412,24 @@ def incremental_link(args: argparse.Namespace, clang: str, module: str, compiler
 
 def native_link_command(clang: str, llvm_path: Path, output: Path, extra: tuple[Path, ...] = ()) -> list[str]:
     # Compiler-private V4 helpers supplement the existing adapter/core runtime.
-    # std::tls programs also link the TLS units, as V3.5 does.
+    # std::tls programs also link the TLS units, and Windows std::ui programs
+    # the UI units, as V3.5 does.
     # A module that doesn't exist yet links the base runtime only (callers
     # that just build the command line); clang reports the missing input.
-    sources = SOURCE_NAMES
-    if llvm_path.is_file() and module_needs_tls(llvm_path.read_text(encoding="utf-8", errors="replace")):
-        sources = (*SOURCE_NAMES, *TLS_SOURCE_NAMES)
+    module_text = llvm_path.read_text(encoding="utf-8", errors="replace") if llvm_path.is_file() else ""
+    needs_ui = module_needs_ui(module_text, host_is_windows())
+    sources = (*SOURCE_NAMES, *(TLS_SOURCE_NAMES if module_needs_tls(module_text) else ()),
+               *(UI_SOURCE_NAMES if needs_ui else ()))
     return [clang, "-w", "-O2", str(llvm_path),
             *(str(checks.RUNTIME_ROOT / name) for name in sources),
             *(str(path) for path in extra),
             f"-I{checks.RUNTIME_ROOT}", "-o", str(output),
-            *checks.runtime_platform_final_link_args()]
+            *checks.runtime_platform_final_link_args(),
+            *(UI_LINK_LIBRARIES if needs_ui else ())]
+
+
+def host_is_windows() -> bool:
+    return sys.platform.startswith("win")
 
 
 def host_target() -> str:
