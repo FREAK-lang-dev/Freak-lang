@@ -22,6 +22,9 @@ permissions:
 env:
   LLVM_MINGW_VERSION: "20260616"
   LLVM_MINGW_SHA256: "b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35"
+  # The same release built for Linux: the Windows cross toolchain of the Linux
+  # job. Bump both archives' checksums with the version.
+  LLVM_MINGW_LINUX_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
   FREAK_V4_CI_CLANG: clang
 
 jobs:
@@ -62,6 +65,22 @@ jobs:
           echo "$RUNNER_TEMP/cross-bin" >> "$GITHUB_PATH"
           # tests/v4_cli_route.py must then link and run this triple.
           echo "FREAK_V4_REQUIRED_CROSS_TARGETS=aarch64-unknown-linux-gnu" >> "$GITHUB_ENV"
+      - name: Install pinned LLVM-MinGW as the Windows cross toolchain (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Debian's MinGW links msvcrt; the FREAK runtime needs the UCRT.
+          name="llvm-mingw-$LLVM_MINGW_VERSION-ucrt-ubuntu-22.04-x86_64"
+          archive="$RUNNER_TEMP/$name.tar.xz"
+          curl -s "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/tags/$LLVM_MINGW_VERSION" | grep -A40 "\"name\": \"$name.tar.xz\"" | grep -m1 digest || true
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/$name.tar.xz"
+          echo "$LLVM_MINGW_LINUX_SHA256  $archive" | sha256sum --check --strict || { sha256sum "$archive"; exit 1; }
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/bin/clang" --version
+          # tests/v4_cli_route.py must then link a Windows program from Linux.
+          echo "FREAK_V4_WINDOWS_CROSS_CLANG=$RUNNER_TEMP/$name/bin/clang" >> "$GITHUB_ENV"
       - name: Install pinned GNU-targeting LLVM-MinGW (Windows)
         if: runner.os == 'Windows'
         shell: powershell
