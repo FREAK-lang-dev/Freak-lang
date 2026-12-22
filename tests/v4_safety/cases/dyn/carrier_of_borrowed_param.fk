@@ -1,0 +1,15 @@
+-- A lend parameter cannot be moved into a carrier.
+-- bible: 1.6, 4.3
+-- expect: reject borrowck
+-- error: Meiya refuses to move out of a borrowed parameter
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task wrap(lend u: dyn Unit) -> maybe<dyn Unit> { give back some(u) }
+task main() -> int { give back 0 }

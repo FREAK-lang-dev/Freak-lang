@@ -1,0 +1,18 @@
+-- A carrier drops one box, not a shape that holds one.
+-- bible: 1.6
+-- expect: reject codegen
+-- error: native maybe/result aggregate payloads that own words are not yet supported: Holder
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+shape Holder { u: dyn Unit }
+task main() -> int {
+    pilot m: maybe<Holder> = some(Holder { u: tank(1) })
+    give back 0
+}
