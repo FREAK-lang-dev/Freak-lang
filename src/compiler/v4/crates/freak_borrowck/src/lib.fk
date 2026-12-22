@@ -2241,7 +2241,9 @@ task v4_borrowck_call_return_lend_leaf_count(mir_id: int, body_id: int, rvalue_i
 -- A resolved FREAK method call (a receiver call has no ordinary signature
 -- proof) whose call type is its declared return type and is plain data holds
 -- no loan, whatever the callee borrowed: `p.peek()` returning int ends the
--- receiver loan. Unresolved, foreign, builtin and retyped calls stay opaque.
+-- receiver loan. So does an owned word, which is a value of its own. A
+-- sealed dyn call answers with its doctrine method's declared result.
+-- Unresolved, foreign, builtin and retyped calls stay opaque.
 task v4_borrowck_receiver_call_holds_no_loan(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_call or v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id) < 0 { give back false }
     if v4_mir_rvalue_abi(mir_id, body_id, rvalue_id) != "" or v4_mir_rvalue_builtin_method(mir_id, body_id, rvalue_id) != "" { give back false }
@@ -2253,13 +2255,20 @@ task v4_borrowck_receiver_call_holds_no_loan(mir_id: int, body_id: int, rvalue_i
     pilot owner = v4_mir_rvalue_ty(mir_id, body_id, receiver)
     if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
     pilot op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
+    pilot call_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot slot = v4_mir_dyn_call_slot(mir_id, body_id, rvalue_id)
+    if v4_ty_is_dyn_type(owner) and slot >= 0 {
+        pilot doctrine_sig = v4_ty_doctrine_signature_id_for_name(ty_id, v4_ty_dyn_doctrine_base_name(owner))
+        if doctrine_sig < 0 or slot >= v4_ty_doctrine_method_count(ty_id, doctrine_sig) { give back false }
+        if v4_ty_canonical_type(ty_id, v4_ty_doctrine_method_return_type(ty_id, doctrine_sig, slot)) != v4_ty_canonical_type(ty_id, call_ty) { give back false }
+        give back v4_borrowck_type_holds_no_loan(mir_id, call_ty, true)
+    }
     if owner == "" or not op.starts_with(owner + ".") { give back false }
     pilot callee = v4_mir_lookup_body_name(mir_id, owner + "::" + v4_slice(op, owner.length() + 1, op.length()))
     if callee < 0 or v4_mir_body_impl_method_index(mir_id, callee, 0) < 0 or v4_mir_body_callable_param_name(mir_id, callee, 0) != "self" { give back false }
-    pilot ty_id = v4_mir_ty_id(mir_id)
-    pilot call_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     if v4_ty_canonical_type(ty_id, v4_mir_body_callable_return_type(mir_id, callee)) != v4_ty_canonical_type(ty_id, call_ty) { give back false }
-    give back v4_borrowck_type_holds_no_loan(mir_id, call_ty, false)
+    give back v4_borrowck_type_holds_no_loan(mir_id, call_ty, true)
 }
 
 -- Plain data: scalars, and tuples, fixed arrays and concrete shapes and
@@ -5840,6 +5849,7 @@ task v4_borrowck_rvalue_returns_holder(mir_id: int, body_id: int, rvalue_id: int
     if kind == v4_mir_rvalue_call {
         if v4_borrowck_call_is_shared_borrow_with_receiver(mir_id, body_id, rvalue_id) { give back v4_borrowck_rvalue_returns_holder(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0), holder) }
         pilot result_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+        if v4_borrowck_receiver_call_holds_no_loan(mir_id, body_id, rvalue_id) { give back false }
         if v4_ty_is_closure_type(result_ty) {
             pilot closure_arg_id = 0
             pilot closure_arg_count = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id)
