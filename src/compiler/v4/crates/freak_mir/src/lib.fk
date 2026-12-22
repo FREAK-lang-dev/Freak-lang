@@ -5886,6 +5886,7 @@ task v4_mir_builtin_method_identity_code(identity: word) -> int {
     if kind == "clone" { give back 118 }
     if kind == "to_lower" { give back 119 }
     if kind == "to_int_maybe" { give back 120 }
+    if kind == "to_num_maybe" { give back 461 }
     if kind == "byte_at" { give back 121 }
     if kind == "code" { give back 122 }
     if kind == "to_fixed" { give back 123 }
@@ -6191,6 +6192,7 @@ task v4_mir_rvalue_is_builtin_word(mir_id: int, body_id: int, rvalue_id: int) ->
     if v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id) >= 0 or v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id) >= 0 { give back false }
     if v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) != v4_ty_word_intrinsic_result_type(kind) { give back false }
     if kind == "to_int_maybe" and v4_mir_scalar_sum_kind(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) != "MaybeInt" { give back false }
+    if kind == "to_num_maybe" and v4_mir_scalar_sum_kind(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) != "Maybe" { give back false }
     if v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) != v4_ty_word_intrinsic_param_count(kind) { give back false }
     pilot arg_id = 0
     repeat until arg_id >= v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) {
@@ -8025,6 +8027,13 @@ task v4_mir_sum_row_word_loan_is_valid(values: int, locals: int, loan: int, pare
     give back kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take
 }
 
+-- The checked parser an identity names (word.to_int / word.to_num), or "".
+task v4_mir_word_parser_identity_kind(identity: word) -> word {
+    if identity == "builtin::word::to_int_maybe" { give back "to_int_maybe" }
+    if identity == "builtin::word::to_num_maybe" { give back "to_num_maybe" }
+    give back ""
+}
+
 task v4_mir_sum_row_intrinsic_error(ty: int, values: int, locals: int, value: int) -> word {
     pilot row: word = array_get(values, value)
     pilot identity = v4_mir_snapshot_field(row, 13)
@@ -8033,10 +8042,12 @@ task v4_mir_sum_row_intrinsic_error(ty: int, values: int, locals: int, value: in
     -- text, so a word literal such as "builtin::system::" is not a call.
     pilot call_row: bool = v4_mir_snapshot_field(row, 4) == v4_mir_rvalue_call
     pilot system: bool = identity.starts_with("builtin::system::") or (call_row and op.starts_with("builtin::system::"))
-    pilot parser: bool = identity == "builtin::word::to_int_maybe" or (call_row and op == "builtin::word::to_int_maybe")
+    pilot parser_kind = v4_mir_word_parser_identity_kind(identity)
+    if parser_kind == "" and call_row { parser_kind = v4_mir_word_parser_identity_kind(op) }
+    pilot parser: bool = parser_kind != ""
     if not system and not parser { give back "" }
     pilot kind = v4_mir_builtin_system_identity_kind(identity)
-    if parser { kind = "to_int_maybe" }
+    if parser { kind = parser_kind }
     if kind == "" or identity != op or v4_mir_snapshot_field(row, 4) != v4_mir_rvalue_call or v4_mir_snapshot_field_raw(row, 7) != "-1" or v4_mir_snapshot_field_raw(row, 8) != "-1" or v4_mir_snapshot_field(row, 11) != "" { give back "invalid scalar sum intrinsic identity" }
     if system {
         pilot span = v4_mir_snapshot_field(row, 9)
@@ -8390,7 +8401,7 @@ task v4_mir_sum_rows_are_sensitive(ty: int, definition: word, locals: int, value
         if v4_ty_is_native_scalar_sum(ty, v4_mir_snapshot_field(value, 10)) or v4_mir_snapshot_field(value, 4) == v4_mir_rvalue_sum_take or v4_mir_sum_row_callee_is_sensitive(ty, value) { give back true }
         -- Only a call row's op is an identity (a word literal's op is its text).
         pilot call_row: bool = v4_mir_snapshot_field(value, 4) == v4_mir_rvalue_call
-        if v4_mir_snapshot_field(value, 13).starts_with("builtin::system::") or (call_row and v4_mir_snapshot_field(value, 6).starts_with("builtin::system::")) or v4_mir_snapshot_field(value, 13) == "builtin::word::to_int_maybe" or (call_row and v4_mir_snapshot_field(value, 6) == "builtin::word::to_int_maybe") { give back true }
+        if v4_mir_snapshot_field(value, 13).starts_with("builtin::system::") or (call_row and v4_mir_snapshot_field(value, 6).starts_with("builtin::system::")) or v4_mir_word_parser_identity_kind(v4_mir_snapshot_field(value, 13)) != "" or (call_row and v4_mir_word_parser_identity_kind(v4_mir_snapshot_field(value, 6)) != "") { give back true }
         row += 1
     }
     give back false
@@ -8597,7 +8608,7 @@ task v4_mir_sum_row_call_error(ty: int, values: int, locals: int, value: int) ->
     if v4_mir_sum_row_callee_is_sensitive(ty, row) { required = true }
     if not required { give back "" }
     pilot identity = v4_mir_snapshot_field(row, 13)
-    if v4_mir_builtin_system_identity_kind(identity) != "" or identity == "builtin::word::to_int_maybe" { give back v4_mir_sum_row_intrinsic_error(ty, values, locals, value) }
+    if v4_mir_builtin_system_identity_kind(identity) != "" or v4_mir_word_parser_identity_kind(identity) != "" { give back v4_mir_sum_row_intrinsic_error(ty, values, locals, value) }
     -- A native map get gives back a fresh maybe<V> copy of the entry's value.
     -- Its rows are checked as v4_mir_rvalue_is_builtin_map checks live MIR.
     if v4_mir_builtin_map_identity_kind(identity) == "map_get" {
@@ -8875,7 +8886,7 @@ task v4_mir_body_has_scalar_sum(mir: int, body: int) -> bool {
         -- The same callee rule as the staged selector: a call whose callee
         -- takes or gives back a sum makes the caller owe the row checks.
         if call_row and v4_mir_sum_row_callee_is_sensitive(ty, v4_mir_snapshot_rvalue_line(mir, body, row)) { give back true }
-        if v4_mir_rvalue_builtin_method(mir, body, row).starts_with("builtin::system::") or (call_row and v4_mir_rvalue_op(mir, body, row).starts_with("builtin::system::")) or v4_mir_rvalue_builtin_method(mir, body, row) == "builtin::word::to_int_maybe" or (call_row and v4_mir_rvalue_op(mir, body, row) == "builtin::word::to_int_maybe") { give back true }
+        if v4_mir_rvalue_builtin_method(mir, body, row).starts_with("builtin::system::") or (call_row and v4_mir_rvalue_op(mir, body, row).starts_with("builtin::system::")) or v4_mir_word_parser_identity_kind(v4_mir_rvalue_builtin_method(mir, body, row)) != "" or (call_row and v4_mir_word_parser_identity_kind(v4_mir_rvalue_op(mir, body, row)) != "") { give back true }
         row += 1
     }
     give back false

@@ -14615,10 +14615,12 @@ task v4_mir_try_lower_word_named_intrinsic(mir_id: int, body_id: int, stream_id:
 }
 
 task v4_mir_try_lower_word_instance_intrinsic(mir_id: int, body_id: int, stream_id: int, receiver: int, receiver_ty: word, method: word, open_token: int, close_token: int, span: word, text: word) -> int {
-    pilot kind = v4_ty_word_intrinsic_member_kind(receiver_ty, method)
+    pilot kind = ""
+    -- Bootstrap files, std and alternative-3 modules keep V3.5's lenient
+    -- word.to_num(); everywhere else it is the checked maybe<num>.
+    if method == "to_num" and (v4_mir_file_is_bootstrap(mir_id) or v4_module_offset_is_v3_source(v4_span_start(span))) { kind = v4_ty_bootstrap_intrinsic_member_kind(receiver_ty, method) }
+    if kind == "" { kind = v4_ty_word_intrinsic_member_kind(receiver_ty, method) }
     if kind == "" and v4_mir_file_is_bootstrap(mir_id) { kind = v4_ty_bootstrap_intrinsic_member_kind(receiver_ty, method) }
-    -- Std and alternative-3 modules keep V3.5's lenient word.to_num() in strict builds too.
-    if kind == "" and method == "to_num" and v4_module_offset_is_v3_source(v4_span_start(span)) { kind = v4_ty_bootstrap_intrinsic_member_kind(receiver_ty, method) }
     if kind == "" { give back 0 - 1 }
     pilot args = v4_mir_lower_word_intrinsic_args(mir_id, body_id, stream_id, kind, receiver, open_token, close_token, span)
     give back v4_mir_add_word_intrinsic(mir_id, body_id, kind, args, text, span)
