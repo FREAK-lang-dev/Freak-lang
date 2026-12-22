@@ -1,0 +1,17 @@
+-- m[j] could reach the empty entry m[k] was moved out of.
+-- bible: 4.4
+-- expect: reject codegen
+-- error: native moves of Shared handles out of map entries are not yet supported; clone the handle: m [ 1 ]
+use std::mem::Shared
+
+shape Tank { hp: int, name: word }
+task tank(hp: int) -> Shared<Tank> { give back Shared::new(Tank { hp: hp, name: "T" + word_from_int(hp) }) }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task main() -> int {
+    pilot m: Map<int, Shared<Tank>> = {1: tank(4)}
+    pilot t = m[1]
+    give back hp_of(lend t)
+}

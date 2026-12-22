@@ -104,6 +104,8 @@ pilot v4_codegen_llvm_holds_shared_leaf = "shared"
 pilot v4_codegen_llvm_dyn_release_used: bool = false
 pilot v4_codegen_llvm_dyn_word_drop_used: bool = false
 pilot v4_codegen_llvm_dyn_present_used: bool = false
+pilot v4_codegen_llvm_through_list = "list"
+pilot v4_codegen_llvm_through_map = "map"
 -- The target triple while the C surface walker re-runs for a 32-bit target
 -- (v4_codegen_llvm_pointer_sized_target_error); "" otherwise.
 pilot v4_codegen_llvm_ptrsize_fence_triple = ""
@@ -5808,6 +5810,10 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         -- only drop of a list or Shared holding type, and records its helpers.
         pilot dyn_lines = ""
         if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id) }
+        -- Map helpers clone and drop their values, so they too record the
+        -- list, clone and Shared helpers they name before the glue is drained.
+        pilot map_lines = ""
+        if maps_used { map_lines = v4_codegen_llvm_map_runtime_lines(mir_id) }
         -- List and Shared element glue reach each other (a box of a list, a
         -- list of boxes), so their helpers grow to one common fixpoint
         -- before either runtime is asked for.
@@ -5844,7 +5850,10 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         pilot global_lines = v4_codegen_llvm_global_definition_lines(mir_id)
         if v4_codegen_llvm_list_used { runtime = runtime + v4_codegen_llvm_list_runtime_lines() }
         runtime = runtime + glue_lines
-        if maps_used { runtime = runtime + v4_codegen_llvm_map_runtime_lines(mir_id, runtime) }
+        if maps_used {
+            if map_lines.contains("call i64 @freak_v4_word_checksum(") and not runtime.contains("declare i64 @freak_v4_word_checksum(i64)") { runtime = runtime + "declare i64 @freak_v4_word_checksum(i64)\n" }
+            runtime = runtime + map_lines
+        }
         if raw_alloc_used or raw_free_used { runtime = runtime + v4_codegen_llvm_raw_runtime_lines(raw_alloc_used, raw_free_used, runtime) }
         if native_error == "" { native_error = v4_codegen_llvm_numeric_runtime_symbol_error(codegen_id) }
         -- All glue now exists, so the dyn helpers come from what it recorded.
@@ -8012,7 +8021,7 @@ task v4_codegen_llvm_native_map_type_error(mir_id: int, type_text: word, depth: 
     if v4_ty_is_native_scalar_sum(v4_mir_ty_id(mir_id), value) or v4_mir_scalar_sum_kind(mir_id, value) != "" or v4_ty_is_maybe_type(value) { give back "native map values of maybe/result are not yet supported: " + type_text }
     if v4_codegen_llvm_is_list(mir_id, value) or v4_codegen_llvm_is_map(mir_id, value) { give back "native map values of lists, maps or sets are not yet supported: " + type_text }
     if v4_ty_is_closure_type(value) { give back "native map values of closures are not yet supported: " + type_text }
-    if v4_codegen_llvm_type_holds_shared(mir_id, value) { give back "native map values that hold Shared handles are not yet supported: " + type_text }
+    if v4_codegen_llvm_is_shared_handle(mir_id, value) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, value, 1) }
     give back v4_codegen_llvm_native_type_error_depth(value, false, 1)
 }
 
@@ -8064,6 +8073,7 @@ task v4_codegen_llvm_native_map_rvalue_error(mir_id: int, body_id: int, rvalue_i
     if map_kind == "map_set" { give back v4_codegen_llvm_native_conversion_error(v4_mir_rvalue_ty(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 2)), v4_mir_hash_collection_value_type(mir_id, collection_ty)) }
     -- get gives back a fresh copy: word leaves are cloned by path, which a
     -- route payload (read by its tag) does not have yet.
+    if map_kind == "map_get" and v4_codegen_llvm_type_holds_dyn(mir_id, v4_mir_hash_collection_value_type(mir_id, collection_ty), 0) { give back "native map gets of dyn values are not supported (dyn values have no clone); lend the entry: " + collection_ty }
     if map_kind == "map_get" and v4_codegen_llvm_type_has_route_words(mir_id, v4_mir_hash_collection_value_type(mir_id, collection_ty), 0) { give back "native map gets of routes that own words are not yet supported: " + collection_ty }
     give back ""
 }
@@ -8316,12 +8326,18 @@ task v4_codegen_llvm_map_eq_lines(mir_id: int, key_ty: word, left: word, right: 
     give back "  " + out + " = icmp eq " + v4_codegen_llvm_type(key_ty) + " " + left + ", " + right + "\n"
 }
 
--- A fresh copy of the value at `address` (every word leaf cloned).
+-- A fresh copy of the value at `address` (every word leaf cloned, and every
+-- Shared or Weak handle counted once more, by the list clone glue).
 task v4_codegen_llvm_map_clone_lines(mir_id: int, value_ty: word, address: word, prefix: word, target: word) -> word {
     pilot llvm = v4_codegen_llvm_type(value_ty)
     pilot clone = v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone")
     if v4_ty_canonical_type(v4_mir_ty_id(mir_id), value_ty) == v4_ty_word {
         give back "  " + prefix + ".v = load i64, ptr " + address + "\n  " + target + " = call i64 " + clone + "(i64 " + prefix + ".v)\n"
+    }
+    if v4_codegen_llvm_type_holds_shared(mir_id, value_ty) {
+        pilot cell = prefix + ".cell"
+        pilot counted = "  " + cell + " = alloca " + llvm + "\n  " + prefix + ".raw = load " + llvm + ", ptr " + address + "\n  store " + llvm + " " + prefix + ".raw, ptr " + cell + "\n"
+        give back counted + v4_codegen_llvm_clone_glue_at(mir_id, value_ty, cell, address, prefix, 0) + "  " + target + " = load " + llvm + ", ptr " + cell + "\n"
     }
     pilot paths = v4_codegen_llvm_word_leaf_paths(mir_id, value_ty, "")
     if paths == "" { give back "  " + target + " = load " + llvm + ", ptr " + address + "\n" }
@@ -8546,21 +8562,18 @@ task v4_codegen_llvm_map_type_runtime_lines(mir_id: int, type_text: word, with_g
 }
 
 -- Every map module links the list growth helpers (the entry buffer) and
--- the memory intrinsics; word keys hash through the runtime checksum,
--- declared here unless the bootstrap declarations already name it.
-task v4_codegen_llvm_map_runtime_lines(mir_id: int, declared: word) -> word {
+-- the memory intrinsics; word keys hash through the runtime checksum, which
+-- the sealing step declares unless the bootstrap declarations name it.
+task v4_codegen_llvm_map_runtime_lines(mir_id: int) -> word {
     pilot out = "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\ndeclare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n"
-    pilot word_keys = false
     pilot start = 1
     repeat until start >= v4_codegen_llvm_map_types.length() {
         pilot stop = v4_index_of_from(v4_codegen_llvm_map_types, "\n", start)
         if stop < 0 { stop = v4_codegen_llvm_map_types.length() }
         pilot type_text = v4_slice(v4_codegen_llvm_map_types, start, stop)
-        if v4_mir_hash_collection_key_type(mir_id, type_text) == v4_ty_word { word_keys = true }
         out = out + v4_codegen_llvm_map_type_runtime_lines(mir_id, type_text, v4_codegen_llvm_map_get_types.contains("\n" + type_text + "\n"))
         start = stop + 1
     }
-    if word_keys and not declared.contains("declare i64 @freak_v4_word_checksum(i64)") { out = "declare i64 @freak_v4_word_checksum(i64)\n" + out }
     give back out
 }
 
@@ -8915,6 +8928,8 @@ task v4_codegen_llvm_native_shared_error(mir_id: int) -> word {
             pilot value_ty = v4_mir_rvalue_ty(mir_id, body, value)
             if kind == v4_mir_rvalue_use_local and v4_mir_local_is_shared_view(mir_id, body, v4_mir_rvalue_local_id(mir_id, body, value)) { give back "native Shared borrow views are read through their fields only: " + v4_mir_rvalue_text(mir_id, body, value) }
             if (kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut) and v4_codegen_llvm_shared_base(mir_id, v4_ty_lend_target_type(value_ty)) == "SharedMut" { give back "native loans of SharedMut guards are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
+            pilot move_error = v4_codegen_llvm_map_entry_move_error(mir_id, body, value, value_ty)
+            if move_error != "" { give back move_error }
             if kind == v4_mir_rvalue_call and v4_mir_shared_intrinsic_kind(mir_id, body, value) == "" and v4_mir_rvalue_builtin_method(mir_id, body, value).starts_with("builtin::Shared::") { give back "invalid native Shared intrinsic identity" }
             if kind == v4_mir_rvalue_call and v4_mir_shared_intrinsic_kind(mir_id, body, value) == "" and v4_mir_rvalue_builtin_method(mir_id, body, value).starts_with("builtin::Weak::") { give back "invalid native Shared intrinsic identity" }
             value += 1
@@ -9880,7 +9895,10 @@ task v4_codegen_llvm_dyn_surface_error(mir_id: int, type_text: word) -> word {
     if not v4_codegen_llvm_type_holds_dyn(mir_id, type_text, 0) { give back "" }
     if v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, type_text) }
     if v4_mir_scalar_sum_kind(mir_id, type_text) != "" or v4_ty_is_native_scalar_sum(v4_mir_ty_id(mir_id), type_text) or v4_ty_is_maybe_type(type_text) or type_text.starts_with("result<") { give back "native maybe/result values that hold dyn values are not yet supported: " + type_text }
-    if v4_codegen_llvm_is_map(mir_id, type_text) { give back "native maps and sets of dyn values are not yet supported: " + type_text }
+    if v4_codegen_llvm_is_map(mir_id, type_text) {
+        if v4_codegen_llvm_map_is_set(mir_id, type_text) { give back "native sets of dyn values are not yet supported: " + type_text }
+        give back v4_codegen_llvm_dyn_surface_error(mir_id, v4_mir_hash_collection_value_type(mir_id, type_text))
+    }
     if v4_ty_is_closure_type(type_text) or v4_ty_is_surface_task_function_type(type_text) { give back "native task values and closures with dyn values are not yet supported: " + type_text }
     if v4_codegen_llvm_is_list(mir_id, type_text) or v4_codegen_llvm_aggregate_kind(mir_id, type_text) != "" or v4_codegen_llvm_route_signature(mir_id, type_text) >= 0 { give back "" }
     give back "native owned dyn values are not yet supported in " + type_text
@@ -10215,6 +10233,12 @@ task v4_codegen_llvm_dyn_present_helper_lines() -> word {
 -- Whether a place chain reads through a list element (a by-value read of
 -- one would copy the element; lists hand out loans of dyn elements).
 task v4_codegen_llvm_place_through_list(mir_id: int, body_id: int, place_id: int) -> bool {
+    give back v4_codegen_llvm_place_through(mir_id, body_id, place_id, v4_codegen_llvm_through_list)
+}
+
+-- Whether a place is an element of the collection `through` names (a list
+-- or a map entry), or a projection of one.
+task v4_codegen_llvm_place_through(mir_id: int, body_id: int, place_id: int, through: word) -> bool {
     pilot place = place_id
     pilot steps = 0
     repeat until steps > 64 or place < 0 {
@@ -10223,11 +10247,40 @@ task v4_codegen_llvm_place_through_list(mir_id: int, body_id: int, place_id: int
         pilot base = v4_mir_place_base(mir_id, body_id, place)
         -- The referent, as address emission reads it: `pilot q = lend xs` stores
         -- a lend List<dyn D>, and q[i] is still a list element.
-        if kind == v4_mir_place_index and base >= 0 and v4_codegen_llvm_is_list(mir_id, v4_codegen_llvm_place_referent_ty(mir_id, body_id, base)) { give back true }
+        if kind == v4_mir_place_index and base >= 0 {
+            pilot base_ty = v4_codegen_llvm_place_referent_ty(mir_id, body_id, base)
+            if through == v4_codegen_llvm_through_map and v4_codegen_llvm_is_map(mir_id, base_ty) { give back true }
+            if through == v4_codegen_llvm_through_list and v4_codegen_llvm_is_list(mir_id, base_ty) { give back true }
+        }
         place = base
         steps += 1
     }
     give back false
+}
+
+-- Whether a later rvalue of the body lends the value a read names, as every
+-- method call on an element does.
+task v4_codegen_llvm_read_is_lent(mir_id: int, body_id: int, value: int) -> bool {
+    pilot count = v4_mir_body_rvalue_count(mir_id, body_id)
+    pilot owner = value + 1
+    repeat until owner >= count {
+        pilot owner_kind = v4_mir_rvalue_kind(mir_id, body_id, owner)
+        if (owner_kind == v4_mir_rvalue_lend or owner_kind == v4_mir_rvalue_lend_mut) and v4_mir_rvalue_lhs(mir_id, body_id, owner) == value { give back true }
+        owner += 1
+    }
+    give back false
+}
+
+-- `pilot x = m[k]` would leave a hole that `m[j]` can reach (Meiya knows an
+-- entry by its key text), and an empty handle or box has nothing to answer
+-- with. An entry that owns one is lent, or cloned when it is a handle.
+task v4_codegen_llvm_map_entry_move_error(mir_id: int, body_id: int, value: int, value_ty: word) -> word {
+    if v4_mir_rvalue_kind(mir_id, body_id, value) != v4_mir_rvalue_use_place { give back "" }
+    if not v4_codegen_llvm_place_through(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value), v4_codegen_llvm_through_map) { give back "" }
+    pilot holds_dyn: bool = v4_codegen_llvm_type_holds_dyn(mir_id, value_ty, 0)
+    if (not holds_dyn and not v4_codegen_llvm_type_holds_shared(mir_id, value_ty)) or v4_codegen_llvm_read_is_lent(mir_id, body_id, value) { give back "" }
+    if holds_dyn { give back "native moves of dyn values out of map entries are not yet supported; lend the entry: " + v4_mir_rvalue_text(mir_id, body_id, value) }
+    give back "native moves of Shared handles out of map entries are not yet supported; clone the handle: " + v4_mir_rvalue_text(mir_id, body_id, value)
 }
 
 task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
@@ -10282,13 +10335,7 @@ task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
             give back "native loop items that hold dyn values are not yet supported (dyn values have no clone): " + value_ty
         } else if kind == v4_mir_rvalue_use_place and v4_codegen_llvm_type_holds_dyn(mir_id, value_ty, 0) and v4_codegen_llvm_place_through_list(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value)) {
             -- Calls on a dyn list element lend it; a by-value read would copy it.
-            pilot lent: bool = false
-            pilot owner = value + 1
-            repeat until owner >= count or lent {
-                pilot owner_kind = v4_mir_rvalue_kind(mir_id, body_id, owner)
-                if (owner_kind == v4_mir_rvalue_lend or owner_kind == v4_mir_rvalue_lend_mut) and v4_mir_rvalue_lhs(mir_id, body_id, owner) == value { lent = true }
-                owner += 1
-            }
+            pilot lent: bool = v4_codegen_llvm_read_is_lent(mir_id, body_id, value)
             -- A whole dyn element moves out and leaves a null pair, which
             -- every later read of the slot checks (dyn_present_lines). An
             -- element that only holds one has no such check: a callee that

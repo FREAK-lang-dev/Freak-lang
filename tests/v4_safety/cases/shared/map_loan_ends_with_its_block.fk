@@ -1,0 +1,21 @@
+-- The loan of an entry ends with the map that owns it.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+use std::mem::Shared
+
+shape Tank { hp: int, name: word }
+task tank(hp: int) -> Shared<Tank> { give back Shared::new(Tank { hp: hp, name: "T" + word_from_int(hp) }) }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task main() -> int {
+    pilot home = tank(1)
+    pilot mut r = lend home
+    if hp_of(lend home) == 1 {
+        pilot m: Map<int, Shared<Tank>> = {1: tank(9)}
+        r = lend m[1]
+    }
+    give back hp_of(r)
+}
