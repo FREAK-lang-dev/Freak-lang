@@ -7,6 +7,7 @@ then checks that extern [C, link="greet"] and extern [C, load="greet"]
 programs produce identical results on the LLVM and C backends, that
 --link=/--lib-dir= link a library from another directory, that a missing
 load= library fails by name, and that unsafe signatures are rejected.
+tests/v3_ffi_callbacks.py adds C calling back into FREAK.
 """
 
 from __future__ import annotations
@@ -18,6 +19,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import v3_ffi_callbacks  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "ffi"
@@ -120,20 +124,20 @@ def clang_command() -> str:
     sys.exit(1)
 
 
-def build_library(clang: str, directory: Path) -> None:
-    source = directory / "greet.c"
+def build_library(clang: str, directory: Path, name: str = "greet") -> None:
+    source = directory / f"{name}.c"
     if sys.platform == "win32":
         machine = run([clang, "-dumpmachine"], directory).stdout.strip()
-        command = [clang, "-shared", "-O2", "-o", str(directory / "greet.dll"), str(source)]
+        command = [clang, "-shared", "-O2", "-o", str(directory / f"{name}.dll"), str(source)]
         if "msvc" not in machine:
-            command.append("-Wl,--out-implib," + str(directory / "libgreet.dll.a"))
+            command.append("-Wl,--out-implib," + str(directory / f"lib{name}.dll.a"))
     elif sys.platform == "darwin":
-        command = [clang, "-dynamiclib", "-O2", "-o", str(directory / "libgreet.dylib"), str(source),
-                   "-install_name", "@rpath/libgreet.dylib"]
+        command = [clang, "-dynamiclib", "-O2", "-o", str(directory / f"lib{name}.dylib"), str(source),
+                   "-install_name", f"@rpath/lib{name}.dylib"]
     else:
-        command = [clang, "-shared", "-fPIC", "-O2", "-o", str(directory / "libgreet.so"), str(source)]
+        command = [clang, "-shared", "-fPIC", "-O2", "-o", str(directory / f"lib{name}.so"), str(source)]
     result = run(command, directory)
-    require(result.returncode == 0, "could not build the greet test library", result)
+    require(result.returncode == 0, f"could not build the {name} test library", result)
 
 
 def executable(directory: Path, stem: str) -> Path:
@@ -474,6 +478,7 @@ def main() -> int:
         check_flags(freak, directory)
         check_project(freak, directory)
         check_diagnostics(freak, directory)
+        v3_ffi_callbacks.check(sys.modules[__name__], freak, clang, directory)
     print("native FFI contracts passed")
     return 0
 
