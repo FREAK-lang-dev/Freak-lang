@@ -1,0 +1,61 @@
+-- bible: 7.1 to 7.12
+-- expect: build
+-- What the bible's "Implemented" notes say V4 has. Remove a name from the
+-- note, not from here, if one stops compiling.
+
+task main() -> int {
+    pilot w = "hello"
+    say w.length
+    say w.bytes
+    say w.slice(0, 3)
+    say w.contains("ell") and w.starts_with("he") and w.ends_with("lo")
+    say w.trim().to_upper().to_lower().replace("l", "r")
+    pilot number = "42".to_int()
+    say w.byte_length()
+    say w.substring(0, 3)
+    say w.char_at(1)
+    say w.byte_at(1) + w.code()
+    say w.repeated(2)
+
+    pilot xs: List<int> = [3, 1, 2]
+    xs.reserve(9)
+    xs.push(4)
+    pilot last = xs.pop()
+    pilot first = xs.get(0)
+    say xs[0] + xs.length()
+
+    pilot empty: Map<word, int> = Map::new()
+    pilot m: Map<word, int> = { "a": 1 }
+    m.set("b", 2)
+    pilot found = m.get("a")
+    m.remove("a")
+    say m["b"] + m.length()
+
+    pilot s: Set<int> = Set::new()
+    s.add(2)
+    say s.contains(2)
+    s.remove(2)
+    say s.length()
+
+    say_err("x")
+    io::write("x")
+    io::write_err("x")
+
+    pilot text = fs::read("missing")
+    fs::write("missing", "b")
+    fs::append("missing", "b")
+    fs::delete("missing")
+    say fs::exists("missing")
+
+    time::sleep(1)
+    say time::now_ms() + time::monotonic_ns()
+    say math::sqrt(1.0) + math::pow(1.0, 2.0) + math::sin(1.0) + math::cos(1.0) + math::tan(1.0) + math::floor(1.0) + math::ceil(1.0)
+
+    say process::pid() + process::args_count()
+    say process::env("A")
+    pilot argument = process::arg(0)
+    process::set_env("A", "b")
+    say process::exec("true")
+    process::exit(0)
+    give back 0
+}
