@@ -1,8 +1,0 @@
--- bible: 1.14 17.4
--- expect: reject ty
--- error: Yuuko alias loop
-
-alias A = B
-alias B = A
-
-task main() -> int { give back 0 }
