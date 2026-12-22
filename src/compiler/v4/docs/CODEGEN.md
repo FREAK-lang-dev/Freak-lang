@@ -610,13 +610,21 @@ Closure rvalue carries the sealed type.
   borrowed `T` capture cannot be given back by value, and an instance whose
   `T` is `word` meets the word fences above.
 - **Effect summaries.** A `mut` closure writing loan-bearing captured storage
-  is checked against its lowered body (`v4_mir_closure_capture_installs_loan`):
-  a write that can install a loan (a loan-bearing place rooted at the capture,
-  `lend mut` of one, a nested `mut` capture) is refused; a write to a
-  lend-free leaf is allowed, and runs natively now that aggregates hold
-  loans (see "Aggregate lend slots"). Mutating receiver calls on such
-  captures stay refused, and no summary yet transfers an installed loan to
-  the caller's borrow state.
+  is checked against its lowered body (`v4_mir_closure_capture_loan_effect`).
+  A write to a lend-free leaf, and a mutating method on a part that holds no
+  loan, installs nothing. A store of `lend x` / `lend mut x` (alone or in an
+  aggregate literal) of another capture's own storage transfers a loan: the
+  summary marks the target and source captures of the creating frame
+  (`v4_mir_capture_takes_loan`, `v4_mir_capture_gives_loan`), and Meiya keeps
+  the source on loan to the target from the closure's creation on
+  (`v4_borrowck_closure_transfer_live`), however often it is called. The body
+  runs any number of times, so a source must appear nowhere else in it and a
+  `lend mut` source once. Everything else is refused by name (`Meiya cannot
+  follow this closure write into loan-bearing captured storage`): a loan of
+  the closure's own local, of a capture that itself holds loans, or copied out
+  of another holder, a store through an index or a loan, `lend mut` of the
+  capture, and a nested `mut` capture of it. A method on a loan-bearing
+  receiver stays refused inside closures as outside them.
 - **Also named:** parameters without declared types, closures whose parameters keep a C ABI (C aliases,
   task function types; no body is lowered), value captures of other owned
   carriers such as scalar sums, closure bodies that use scalar sums or system
@@ -637,7 +645,7 @@ by `check_v4_native_shapes`) build and run them, check every environment
 layout and the aggregate ABI notes on five targets, check each nested
 environment sits in its outer closure's frame, check that each generic
 closure is named by a defined instance and that no template closure is
-emitted, and check 18, 7 and 7 rejected cases.
+emitted, and check 18, 10 and 7 rejected cases.
 
 ### Aggregate lend slots
 
@@ -650,17 +658,19 @@ and never dropped: the aggregate does not own the loan's storage, even when
 that storage owns words. The pointer is indirection (bible 17.4), so a type
 may hold a loan of itself (`route Chain { End, Link { next: lend Chain } }`);
 codegen restarts its by-value cycle check at the loan, as it does at a list
-element. Meiya proves each loan. A loan enters an aggregate
-only where the aggregate is declared, so its source is visible there and
-outlives the aggregate. Storing a loan into existing aggregate storage
-(`holder.0 = lend mut b`, `outer = inner`, a route reassigned) is refused by
-name (`native writes that store a loan into existing aggregate storage are
-not yet supported`), because Meiya does not yet end a loan with its source's
-block. Word, list, map and dyn loans in slots, and lists and maps whose
-elements hold loans, stay named. Program: `examples/lend_slots_native.fk`
-(exact output, `valgrind` clean, also audited by
-`tests/v4_owned_word_codegen.py`), run by `check_v4_native_shapes` with 12
-`NATIVE_LEND_SLOTS_REJECTED` cases.
+element. Meiya proves each loan. A loan is stored where the
+aggregate is declared or later, into any slot, element, whole aggregate or
+route (`holder.0 = lend mut b`, `outer = inner`): a pointer store. Meiya
+ends each loan with its owner's block, follows it when the holder moves or is
+written through a loan, and treats a write through a moved `lend mut` as a use
+of the moved value. A task cannot store a loan into storage a parameter
+lends, `lend mut self` included, since its caller would never see that loan
+(`native writes that store a loan into storage the task borrows are not yet
+supported`). Word, list, map and dyn loans in slots, and lists and maps whose
+elements hold loans, stay named. Programs: `examples/lend_slots_native.fk`
+and `examples/lend_slot_stores_native.fk` (exact output, `valgrind` clean,
+also audited by `tests/v4_owned_word_codegen.py`), run by
+`check_v4_native_shapes` with 14 `NATIVE_LEND_SLOTS_REJECTED` cases.
 
 ### Generic instances (monomorphization)
 

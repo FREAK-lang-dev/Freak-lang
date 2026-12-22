@@ -1,0 +1,18 @@
+-- The stored loan ends with its owner's block, even if the closure is gone
+-- or was never called.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: b ends with its block and the loan is still used
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    if true {
+        pilot b = Ship { hp: 2 }
+        pilot aim = mut |k: int| { p.r = lend b }
+        aim(1)
+    }
+    give back p.r.hp
+}

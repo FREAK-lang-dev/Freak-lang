@@ -1,0 +1,18 @@
+-- A loan of a value that itself holds loans would need a second step.
+-- bible: 4.1
+-- expect: reject mir
+-- error: Meiya cannot follow this closure write into loan-bearing captured storage
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+shape Deep { d: lend Peek }
+task main() -> int {
+    pilot mut a = Ship { hp: 1 }
+    pilot q = Peek { r: lend a, n: 0 }
+    pilot q2 = Peek { r: lend a, n: 0 }
+    pilot mut p = Deep { d: lend q }
+    pilot aim = mut |k: int| { p.d = lend q2 }
+    aim(1)
+    a.hp = 4
+    give back p.d.r.hp
+}
