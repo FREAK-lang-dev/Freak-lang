@@ -64,6 +64,11 @@ pilot v4_codegen_llvm_numeric_runtime_used = false
 pilot v4_codegen_llvm_zero_fill_used = false
 -- Element types whose list drop helper this module emits ("\n"-framed).
 pilot v4_codegen_llvm_list_drop_types = "\n"
+-- Element types whose `contains` and `filled` helpers the module calls, and
+-- the element-independent list helpers it calls ("|reserve|join|split|").
+pilot v4_codegen_llvm_list_contains_types = "\n"
+pilot v4_codegen_llvm_list_filled_types = "\n"
+pilot v4_codegen_llvm_list_extras = "|"
 -- Types v4_codegen_llvm_reached_sum_types has walked (",T," entries).
 pilot v4_codegen_llvm_sum_reach_seen = ","
 -- Types whose deep copy helper `freak.list.clone.T` this module emits
@@ -5746,6 +5751,9 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
     v4_codegen_llvm_zero_fill_used = false
     v4_codegen_llvm_list_drop_types = "\n"
     v4_codegen_llvm_list_clone_types = "\n"
+    v4_codegen_llvm_list_contains_types = "\n"
+    v4_codegen_llvm_list_filled_types = "\n"
+    v4_codegen_llvm_list_extras = "|"
     v4_codegen_llvm_list_used = false
     v4_codegen_llvm_map_types = "\n"
     v4_codegen_llvm_map_get_types = "\n"
@@ -5860,7 +5868,10 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         -- list of boxes), so their helpers grow to one common fixpoint
         -- before either runtime is asked for.
         pilot glue_lines = ""
-        if owned_words { glue_lines = v4_codegen_llvm_glue_helper_lines(mir_id) }
+        if owned_words {
+            glue_lines = v4_codegen_llvm_list_extra_lines(mir_id)
+            glue_lines = glue_lines + v4_codegen_llvm_glue_helper_lines(mir_id)
+        }
         if owned_words and v4_codegen_llvm_mir_uses_shared(mir_id) { v4_codegen_llvm_shared_used = true }
         if native_error == "" and v4_codegen_llvm_shared_used { native_error = v4_codegen_llvm_shared_symbol_error(codegen_id) }
         if v4_codegen_llvm_list_drop_types != "\n" { v4_codegen_llvm_list_used = true }
@@ -6534,6 +6545,7 @@ task v4_codegen_llvm_std_bridge_declarations(mir_id: int) -> word {
 -- tickets, sockets, lent word and ByteBuffer handles), and so does every
 -- result but void.
 task v4_codegen_llvm_v35_table_declaration(kind: word) -> word {
+    if v4_ty_int_bits_kind(kind) { give back v4_codegen_llvm_int_bits_definition(kind) }
     pilot params = ""
     pilot param = 0
     repeat until param >= v4_ty_v35_table_param_count(kind) {
@@ -6544,6 +6556,29 @@ task v4_codegen_llvm_v35_table_declaration(kind: word) -> word {
     pilot answer = "i64"
     if v4_ty_v35_table_result_type(kind) == v4_ty_void { answer = "void" }
     give back "declare " + answer + " @freak_v4_" + kind + "(" + params + ")\n"
+}
+
+-- V3.5's int bit methods as private inline functions with V3.5's own
+-- instructions: no nsw or nuw flags, so wrapping is defined, and counts use
+-- the low six bits, so no shift is poison.
+task v4_codegen_llvm_int_bits_definition(kind: word) -> word {
+    pilot out = "define private i64 @freak_v4_" + kind + "(i64 %a, i64 %b) alwaysinline " + "{" + "\nentry:\n"
+    pilot op = ""
+    if kind == "int_wrapping_add" { op = "add" }
+    if kind == "int_wrapping_sub" { op = "sub" }
+    if kind == "int_wrapping_mul" { op = "mul" }
+    if op != "" { give back out + "  %r = " + op + " i64 %a, %b\n  ret i64 %r\n}\n" }
+    out = out + "  %n = and i64 %b, 63\n"
+    if kind == "int_shr_logical" { give back out + "  %r = lshr i64 %a, %n\n  ret i64 %r\n}\n" }
+    -- (a << n) | (a >> ((64 - n) & 63)) for rotate_left, mirrored for right.
+    pilot near = "shl"
+    pilot far = "lshr"
+    if kind == "int_rotate_right" {
+        near = "lshr"
+        far = "shl"
+    }
+    out = out + "  %back = sub i64 64, %n\n  %m = and i64 %back, 63\n"
+    give back out + "  %x = " + near + " i64 %a, %n\n  %y = " + far + " i64 %a, %m\n  %r = or i64 %x, %y\n  ret i64 %r\n}\n"
 }
 
 -- V3.5's directory and shell bridge (freak_v4_system_runtime.h): words
@@ -6591,6 +6626,7 @@ task v4_codegen_llvm_byte_buffer_declarations(seen: word) -> word {
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_write_word", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_read_byte", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_read_int", "i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_read_int_be", "i64")
     out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_read_word", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_slice", "i64, i64, i64")
+    out = out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_byte_at", "i64, i64") + v4_codegen_llvm_std_bridge_declare(seen, "void", "byte_buffer_set_byte", "i64, i64, i64")
     give back out + v4_codegen_llvm_std_bridge_declare(seen, "i64", "byte_buffer_to_word", "i64")
 }
 
@@ -7385,6 +7421,13 @@ task v4_codegen_llvm_native_list_rvalue_error(mir_id: int, body_id: int, rvalue_
         pilot list_ty = v4_ty_lend_target_type(v4_mir_rvalue_ty(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)))
         give back v4_codegen_llvm_native_conversion_error(v4_mir_rvalue_ty(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1)), v4_codegen_llvm_list_element(mir_id, list_ty))
     }
+    if v4_mir_list_intrinsic_kind(mir_id, body_id, rvalue_id) == "filled" {
+        pilot element = v4_codegen_llvm_list_element(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id))
+        pilot sig = v4_mir_body_context_signature_id(mir_id, body_id)
+        -- A Cloneable impl's own clone fills the list, and nothing calls it.
+        if not v4_ty_type_repeats_by_copy(v4_mir_ty_id(mir_id), sig, element) and not v4_ty_type_has_builtin_clone(v4_mir_ty_id(mir_id), sig, element, 0) { give back "native list fills through a Cloneable impl are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
+        give back v4_codegen_llvm_native_conversion_error(v4_mir_rvalue_ty(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)), element)
+    }
     give back ""
 }
 
@@ -7434,6 +7477,8 @@ task v4_codegen_llvm_collect_list_lines(parts: int, mir_id: int, body_id: int, r
     v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, second, v4_codegen_llvm_temp_value(body_id, second), false)
     if list_kind == "literal" {
         v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_list_literal_lines(mir_id, body_id, rvalue_id, target))
+    } else if list_kind == "with_capacity" or list_kind == "filled" or list_kind == "split" {
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_list_maker_lines(mir_id, body_id, rvalue_id, target, list_kind))
     } else {
         v4_codegen_llvm_list_operation_lines(parts, mir_id, body_id, rvalue_id, target, list_kind)
     }
@@ -7454,8 +7499,38 @@ task v4_codegen_llvm_list_operation_lines(parts: int, mir_id: int, body_id: int,
         v4_codegen_llvm_fragment_push(parts, "  " + target + " = load i64, ptr " + prefix + ".lenp\n")
         give back
     }
-    -- V3.5's capacity hint: V4 lists grow on push, so nothing to emit.
-    if list_kind == "reserve" { give back }
+    if list_kind == "capacity" {
+        v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".capp = getelementptr inbounds " + header_ty + ", ptr " + header + ", i32 0, i32 2\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + target + " = load i64, ptr " + prefix + ".capp\n")
+        give back
+    }
+    if list_kind == "reserve" {
+        pilot room = v4_codegen_llvm_rvalue_value(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1))
+        v4_codegen_llvm_list_use_extra("reserve")
+        v4_codegen_llvm_fragment_push(parts, "  call void @freak.list.reserve(ptr " + header + ", i64 " + room + ", " + v4_codegen_llvm_list_element_size(element_llvm) + ")\n")
+        give back
+    }
+    if list_kind == "clear" {
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_list_clear_lines(mir_id, element, header, prefix))
+        give back
+    }
+    if list_kind == "contains" or list_kind == "join" {
+        pilot argument = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1)
+        pilot argument_ty: word = v4_ty_word
+        if list_kind == "contains" { argument_ty = v4_ty_canonical_type(v4_mir_ty_id(mir_id), element) }
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_map_lookup_key_lines(mir_id, body_id, argument, argument_ty, prefix + ".arg"))
+        pilot value = v4_codegen_llvm_map_lookup_key_value(mir_id, body_id, argument, argument_ty, prefix + ".arg")
+        if list_kind == "contains" {
+            v4_codegen_llvm_fragment_push(parts, "  " + target + " = call i1 " + v4_codegen_llvm_list_contains_symbol(argument_ty) + "(ptr " + header + ", " + element_llvm + " " + value + ")\n")
+        } else {
+            v4_codegen_llvm_list_use_extra("join")
+            v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".data = load ptr, ptr " + header + "\n  " + prefix + ".lenp = getelementptr inbounds " + header_ty + ", ptr " + header + ", i32 0, i32 1\n")
+            v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".len = load i64, ptr " + prefix + ".lenp\n")
+            v4_codegen_llvm_fragment_push(parts, "  " + target + " = call i64 @freak_v4_word_join_list(ptr " + prefix + ".data, i64 " + prefix + ".len, i64 " + value + ", i64 " + v4_codegen_llvm_list_join_tag(v4_ty_canonical_type(v4_mir_ty_id(mir_id), element)) + ")\n")
+        }
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_map_key_release_lines(mir_id, body_id, argument))
+        give back
+    }
     if list_kind == "pop" {
         -- The last element moves out: the length drops first, so the list
         -- never drops it. An empty list panics like an index past the end.
@@ -7516,6 +7591,161 @@ task v4_codegen_llvm_list_operation_lines(parts: int, mir_id: int, body_id: int,
         leaf += 1
         start = stop + 1
     }
+}
+
+task v4_codegen_llvm_list_use_extra(name: word) -> void {
+    if not v4_codegen_llvm_list_extras.contains("|" + name + "|") { v4_codegen_llvm_list_extras = v4_codegen_llvm_list_extras + name + "|" }
+}
+
+-- The element kind freak_v4_word_join_list prints: int, num, bool or word.
+task v4_codegen_llvm_list_join_tag(element: word) -> word {
+    if element == v4_ty_num { give back "1" }
+    if element == v4_ty_bool { give back "2" }
+    if element == v4_ty_word { give back "3" }
+    give back "0"
+}
+
+task v4_codegen_llvm_list_contains_symbol(element: word) -> word {
+    if not v4_codegen_llvm_list_contains_types.contains("\n" + element + "\n") { v4_codegen_llvm_list_contains_types = v4_codegen_llvm_list_contains_types + element + "\n" }
+    give back v4_codegen_llvm_symbol("freak.list.contains." + element)
+}
+
+task v4_codegen_llvm_list_filled_symbol(element: word) -> word {
+    if not v4_codegen_llvm_list_filled_types.contains("\n" + element + "\n") { v4_codegen_llvm_list_filled_types = v4_codegen_llvm_list_filled_types + element + "\n" }
+    give back v4_codegen_llvm_symbol("freak.list.filled." + element)
+}
+
+-- clear() keeps the buffer and its room. Elements that own nothing go with
+-- the length; others are dropped from the last to the first, the length
+-- shrinking before each drop, so the list never counts a dropped element.
+task v4_codegen_llvm_list_clear_lines(mir_id: int, element: word, header: word, prefix: word) -> word {
+    pilot header_ty = v4_codegen_llvm_list_header_type()
+    pilot label = v4_slice(prefix, 1, prefix.length()) + ".clear"
+    pilot value = "%" + label
+    pilot out = "  " + value + ".lenp = getelementptr inbounds " + header_ty + ", ptr " + header + ", i32 0, i32 1\n"
+    if v4_codegen_llvm_word_leaf_count(mir_id, element, 0) <= 0 and v4_codegen_llvm_sum_owned_word_field(mir_id, element) == "" { give back out + "  store i64 0, ptr " + value + ".lenp\n" }
+    out = out + "  br label " + value + ".more\n" + label + ".more:\n"
+    out = out + "  " + value + ".len = load i64, ptr " + value + ".lenp\n  " + value + ".empty = icmp eq i64 " + value + ".len, 0\n"
+    out = out + "  br i1 " + value + ".empty, label " + value + ".done, label " + value + ".each\n" + label + ".each:\n"
+    out = out + "  " + value + ".last = sub i64 " + value + ".len, 1\n  store i64 " + value + ".last, ptr " + value + ".lenp\n"
+    out = out + "  " + value + ".data = load ptr, ptr " + header + "\n"
+    out = out + "  " + value + ".at = getelementptr inbounds " + v4_codegen_llvm_type(element) + ", ptr " + value + ".data, i64 " + value + ".last\n"
+    out = out + v4_codegen_llvm_drop_glue_at(mir_id, element, value + ".at", "", value + ".e", 0)
+    give back out + "  br label " + value + ".more\n" + label + ".done:\n"
+}
+
+-- with_capacity, filled and split: a fresh header out of evaluated operands.
+task v4_codegen_llvm_list_maker_lines(mir_id: int, body_id: int, rvalue_id: int, target: word, list_kind: word) -> word {
+    pilot header_ty = v4_codegen_llvm_list_header_type()
+    pilot prefix = "%list." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
+    pilot first = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
+    pilot second = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1)
+    pilot element = v4_ty_canonical_type(v4_mir_ty_id(mir_id), v4_codegen_llvm_list_element(mir_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)))
+    pilot element_llvm = v4_codegen_llvm_type(element)
+    if list_kind == "with_capacity" {
+        v4_codegen_llvm_list_use_extra("made")
+        give back "  " + target + " = call " + header_ty + " @freak.list.made(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, first) + ", " + v4_codegen_llvm_list_element_size(element_llvm) + ")\n"
+    }
+    if list_kind == "filled" {
+        v4_codegen_llvm_list_use_extra("made")
+        pilot out = v4_codegen_llvm_expected_lines(mir_id, body_id, first, element, prefix + ".fill")
+        give back out + "  " + target + " = call " + header_ty + " " + v4_codegen_llvm_list_filled_symbol(element) + "(" + element_llvm + " " + v4_codegen_llvm_expected_value(mir_id, body_id, first, element, prefix + ".fill") + ", i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, second) + ")\n"
+    }
+    v4_codegen_llvm_list_use_extra("split")
+    pilot words = "i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, first) + ", i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, second)
+    pilot out = "  " + prefix + ".count = call i64 @freak_v4_word_split_count(" + words + ")\n"
+    out = out + "  " + prefix + ".data = call ptr @freak.list.alloc(i64 " + prefix + ".count, " + v4_codegen_llvm_list_element_size(element_llvm) + ")\n"
+    out = out + "  call void @freak_v4_word_split_into(" + words + ", ptr " + prefix + ".data, i64 " + prefix + ".count)\n"
+    out = out + "  " + prefix + ".h0 = insertvalue " + header_ty + " undef, ptr " + prefix + ".data, 0\n"
+    out = out + "  " + prefix + ".h1 = insertvalue " + header_ty + " " + prefix + ".h0, i64 " + prefix + ".count, 1\n"
+    out = out + "  " + target + " = insertvalue " + header_ty + " " + prefix + ".h1, i64 " + prefix + ".count, 2\n"
+    give back out + v4_codegen_llvm_map_key_release_lines(mir_id, body_id, first) + v4_codegen_llvm_map_key_release_lines(mir_id, body_id, second)
+}
+
+-- The list helpers a module calls beyond alloc and push_slot. Counts below
+-- zero panic with V3.5's wording. Runs before the drop and clone helpers are
+-- drained: a filled list registers both for its element.
+task v4_codegen_llvm_list_extra_lines(mir_id: int) -> word {
+    pilot header_ty = v4_codegen_llvm_list_header_type()
+    pilot out = ""
+    pilot sized = "fail:\n  %msg = call i64 @freak_v4_word_from_bytes(i64 ptrtoint (ptr @freak.list.sized to i64), i64 41)\n  call void " + v4_codegen_llvm_panic_symbol() + "(i64 %msg) noreturn\n  unreachable\n}\n"
+    if v4_codegen_llvm_list_extras != "|" { out = out + "@freak.list.sized = private unnamed_addr constant [42 x i8] c\"container length is negative or too large\\00\", align 1\n" }
+    if v4_codegen_llvm_list_extras.contains("|join|") { out = out + "declare i64 @freak_v4_word_join_list(ptr, i64, i64, i64)\n" }
+    if v4_codegen_llvm_list_extras.contains("|split|") { out = out + "declare i64 @freak_v4_word_split_count(i64, i64)\ndeclare void @freak_v4_word_split_into(i64, i64, ptr, i64)\n" }
+    if v4_codegen_llvm_list_extras.contains("|reserve|") {
+        pilot pair = "{" + " i64, i1 " + "}"
+        out = out + "define internal void @freak.list.reserve(ptr %h, i64 %room, i64 %size) " + "{" + "\nentry:\n"
+        out = out + "  %below = icmp slt i64 %room, 0\n  br i1 %below, label %fail, label %check\ncheck:\n"
+        out = out + "  %capp = getelementptr inbounds " + header_ty + ", ptr %h, i32 0, i32 2\n  %cap = load i64, ptr %capp\n"
+        out = out + "  %fits = icmp ule i64 %room, %cap\n  br i1 %fits, label %done, label %size.check\nsize.check:\n"
+        out = out + "  %bytes.o = call " + pair + " @llvm.umul.with.overflow.i64(i64 %room, i64 %size)\n"
+        out = out + "  %bytes = extractvalue " + pair + " %bytes.o, 0\n  %over = extractvalue " + pair + " %bytes.o, 1\n"
+        out = out + "  %none = icmp eq i64 %bytes, 0\n  %ask = select i1 %none, i64 1, i64 %bytes\n  br i1 %over, label %fail, label %grow\ngrow:\n"
+        out = out + "  %old = load ptr, ptr %h\n  %data = call ptr @realloc(ptr %old, i64 %ask)\n  %lost = icmp eq ptr %data, null\n"
+        out = out + "  br i1 %lost, label %fail, label %keep\nkeep:\n  store ptr %data, ptr %h\n  store i64 %room, ptr %capp\n  br label %done\ndone:\n  ret void\n" + sized
+    }
+    if v4_codegen_llvm_list_extras.contains("|made|") {
+        out = out + "define internal " + header_ty + " @freak.list.made(i64 %room, i64 %size) " + "{" + "\nentry:\n"
+        out = out + "  %below = icmp slt i64 %room, 0\n  br i1 %below, label %fail, label %check\ncheck:\n"
+        out = out + "  %none = icmp eq i64 %room, 0\n  br i1 %none, label %empty, label %make\nempty:\n  ret " + header_ty + " zeroinitializer\nmake:\n"
+        out = out + "  %data = call ptr @freak.list.alloc(i64 %room, i64 %size)\n  %h0 = insertvalue " + header_ty + " zeroinitializer, ptr %data, 0\n"
+        out = out + "  %h1 = insertvalue " + header_ty + " %h0, i64 %room, 2\n  ret " + header_ty + " %h1\n" + sized
+    }
+    pilot at = 1
+    repeat until at >= v4_codegen_llvm_list_contains_types.length() {
+        pilot stop = v4_index_of_from(v4_codegen_llvm_list_contains_types, "\n", at)
+        out = out + v4_codegen_llvm_list_contains_lines(v4_slice(v4_codegen_llvm_list_contains_types, at, stop))
+        at = stop + 1
+    }
+    at = 1
+    repeat until at >= v4_codegen_llvm_list_filled_types.length() {
+        pilot stop = v4_index_of_from(v4_codegen_llvm_list_filled_types, "\n", at)
+        out = out + v4_codegen_llvm_list_filled_lines(mir_id, v4_slice(v4_codegen_llvm_list_filled_types, at, stop))
+        at = stop + 1
+    }
+    give back out
+}
+
+-- A linear scan with the element's `==` (a NaN equals nothing, as in V3.5).
+task v4_codegen_llvm_list_contains_lines(element: word) -> word {
+    pilot header_ty = v4_codegen_llvm_list_header_type()
+    pilot element_llvm = v4_codegen_llvm_type(element)
+    pilot out = "define internal i1 " + v4_codegen_llvm_symbol("freak.list.contains." + element) + "(ptr %h, " + element_llvm + " %want) " + "{" + "\nentry:\n"
+    out = out + "  %data = load ptr, ptr %h\n  %lenp = getelementptr inbounds " + header_ty + ", ptr %h, i32 0, i32 1\n  %len = load i64, ptr %lenp\n  br label %more\nmore:\n"
+    out = out + "  %i = phi i64 [ 0, %entry ], [ %next, %step ]\n  %in = icmp ult i64 %i, %len\n  br i1 %in, label %look, label %miss\nlook:\n"
+    out = out + "  %at = getelementptr inbounds " + element_llvm + ", ptr %data, i64 %i\n  %v = load " + element_llvm + ", ptr %at\n"
+    if element == v4_ty_word {
+        out = out + "  %raw = call i64 @freak_v4_word_equal(i64 %v, i64 %want)\n  %same = icmp ne i64 %raw, 0\n"
+    } else if element == v4_ty_num or element == v4_ty_float or element == v4_ty_float32 {
+        out = out + "  %same = fcmp oeq " + element_llvm + " %v, %want\n"
+    } else {
+        out = out + "  %same = icmp eq " + element_llvm + " %v, %want\n"
+    }
+    give back out + "  br i1 %same, label %hit, label %step\nstep:\n  %next = add i64 %i, 1\n  br label %more\nhit:\n  ret i1 true\nmiss:\n  ret i1 false\n}\n"
+}
+
+-- `List::filled(v, n)`: n clones of v, then v itself is dropped.
+task v4_codegen_llvm_list_filled_lines(mir_id: int, element: word) -> word {
+    pilot header_ty = v4_codegen_llvm_list_header_type()
+    pilot element_llvm = v4_codegen_llvm_type(element)
+    pilot owned: bool = v4_codegen_llvm_word_leaf_count(mir_id, element, 0) > 0
+    pilot out = "define internal " + header_ty + " " + v4_codegen_llvm_symbol("freak.list.filled." + element) + "(" + element_llvm + " %v, i64 %n) " + "{" + "\nentry:\n"
+    if owned { out = out + "  %src = alloca " + element_llvm + "\n  store " + element_llvm + " %v, ptr %src\n" }
+    out = out + "  %made = call " + header_ty + " @freak.list.made(i64 %n, " + v4_codegen_llvm_list_element_size(element_llvm) + ")\n"
+    out = out + "  %data = extractvalue " + header_ty + " %made, 0\n  br label %more\nmore:\n"
+    out = out + "  %i = phi i64 [ 0, %entry ], [ %next, %each ]\n  %in = icmp ult i64 %i, %n\n  br i1 %in, label %each, label %done\neach:\n"
+    out = out + "  %at = getelementptr inbounds " + element_llvm + ", ptr %data, i64 %i\n"
+    pilot item = "%v"
+    if owned and element == v4_ty_word {
+        item = "%copy"
+        out = out + "  %copy = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 %v)\n"
+    } else if owned {
+        item = "%copy"
+        out = out + "  %copy = call " + element_llvm + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, element) + "(ptr %src)\n"
+    }
+    out = out + "  store " + element_llvm + " " + item + ", ptr %at\n  %next = add i64 %i, 1\n  br label %more\ndone:\n"
+    if owned { out = out + v4_codegen_llvm_drop_glue_at(mir_id, element, "%src", "", "%d", 0) }
+    give back out + "  %full = insertvalue " + header_ty + " %made, i64 %n, 1\n  ret " + header_ty + " %full\n}\n"
 }
 
 -- A literal allocates exactly its length; `[]` is the empty header (no
