@@ -1,0 +1,11 @@
+-- A moved list or maybe is gone: its clone is refused like any other use.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: xs was moved at statement
+
+task main() -> int {
+    pilot xs = ["a" + "b"]
+    pilot ys = xs
+    pilot zs = xs.clone()
+    give back ys.length() + zs.length()
+}

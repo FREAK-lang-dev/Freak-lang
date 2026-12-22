@@ -1,0 +1,13 @@
+-- A box behind `dyn D` has no clone to call, so its list has none either.
+-- bible: 1.6
+-- expect: reject codegen
+-- error: native clones of values holding owned dyn values are not yet supported: List<dyn Unit>
+
+doctrine Unit { task power(lend self) -> int }
+shape Tank { hp: int }
+impl Unit for Tank { task power(lend self) -> int { give back self.hp } }
+task main() -> int {
+    pilot xs: List<dyn Unit> = [Tank { hp: 1 }]
+    pilot ys = xs.clone()
+    give back ys.length()
+}

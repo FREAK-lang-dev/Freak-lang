@@ -18661,9 +18661,6 @@ NATIVE_LIST_SUMS_REJECTED = (
      "    xs.push(m)\n    check m {\n        got w -> say w\n        nobody -> say \"none\"\n    }\n    give back xs.length()\n}\n",
      "scalar sum use requires a live owner"),
     # Carrier storage is never lent (no lend sum parameters or locals yet).
-    ("tier3_list_sums_lend_element", "task peek(lend m: maybe<int>) -> int { give back 0 }\n"
-     "task main() -> int {\n    pilot xs: List<maybe<int>> = [some(1)]\n    give back peek(lend xs[0])\n}\n",
-     "borrowed scalar sum storage is not yet supported"),
     # Reading an element moves it out of the list.
     ("tier3_list_sums_element_moved_twice", "task main() -> int {\n    pilot xs: List<result<word, int>> = [ok(\"a\")]\n"
      "    pilot a = xs[0]\n    pilot b = xs[0]\n    give back 0\n}\n",
@@ -18864,6 +18861,12 @@ NATIVE_SUM_PAYLOADS_EXPECTED = ("s3\nnone\ns7\nn2\nbad -4\n4\nhi!\n2\nef\ns1\n-\
 # maybe/result in shape, route, tuple, array, list and carrier slots:
 # examples/sum_slots_native.fk, exit 0.
 NATIVE_SUM_SLOTS_EXPECTED = "2\n3\nZoe\nnone\nw1\nerr\n5\n5\n0\nsilent\nok\ndeep\nf1\nar\n3\n"
+# Shapes that reach themselves through a maybe: a Shared chain and a tree of
+# lists: examples/sum_recursive_native.fk, exit 0.
+NATIVE_SUM_RECURSIVE_EXPECTED = "a!\nb!\nc!\n3\nc!\n1\nleaf\nleaf\nleaf\nleaf\n11\n"
+# `.clone()` on builtin containers and lent maybe/result parameters:
+# examples/clone_values_native.fk, exit 0.
+NATIVE_CLONE_VALUES_EXPECTED = ("hangar\n21\ncaptain\n3\n2\n3\n6\n13\ndock\nok 3\ncdab\nqr\nqr\nbravo\n3\nxyxy\n4\n4\n0\n")
 # `when`, `check route` and `only on` over lent and owned places:
 # examples/when_places_native.fk, exit 0.
 NATIVE_WHEN_PLACES_EXPECTED = ("103\n5\n-1\n3\nLancer1!\n16\n2\nagain blue\nblue\n0\n8\nvhf\nHive8\n")
@@ -19600,8 +19603,6 @@ def check_v4_native_maybe_result() -> None:
         ("tier3_sum_equality", "task main() -> int {\n    pilot a: maybe<num> = some(1.0)\n    pilot b: maybe<num> = some(1.0)\n"
          "    if a == b { give back 1 }\n    give back 0\n}\n",
          "native scalar sum equality is not yet supported"),
-        ("tier3_sum_lend_param", "task peek(lend v: maybe<num>) -> int { give back 0 }\ntask main() -> int { give back 0 }\n",
-         "borrowed scalar sum storage is not yet supported"),
         ("tier3_sum_use_after_move", "task main() -> int {\n    pilot a: maybe<num> = some(1.0)\n    pilot b = a\n    pilot c = a\n    give back 0\n}\n",
          "scalar sum use requires a live owner"),
         ("tier3_sum_or_else_control_flow", "task pick() -> maybe<int> { give back nobody }\ntask other() -> maybe<int> { give back some(4) }\n"
@@ -19859,6 +19860,8 @@ def check_v4_native_shapes() -> None:
         ("sum_methods", "sum_methods_native.fk", NATIVE_SUM_METHODS_EXPECTED),
         ("sum_payloads", "sum_payloads_native.fk", NATIVE_SUM_PAYLOADS_EXPECTED),
         ("sum_slots", "sum_slots_native.fk", NATIVE_SUM_SLOTS_EXPECTED),
+        ("sum_recursive", "sum_recursive_native.fk", NATIVE_SUM_RECURSIVE_EXPECTED),
+        ("clone_values", "clone_values_native.fk", NATIVE_CLONE_VALUES_EXPECTED),
         ("when_places", "when_places_native.fk", NATIVE_WHEN_PLACES_EXPECTED),
         ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
         ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
