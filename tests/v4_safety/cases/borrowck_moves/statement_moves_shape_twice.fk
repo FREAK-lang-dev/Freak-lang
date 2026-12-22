@@ -1,0 +1,20 @@
+-- Both calls take c, in one statement.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved|c was moved earlier in statement 1, which then uses c again
+
+shape Ship {
+    hp: int
+    name: word
+}
+
+task hull(c: Ship) -> int {
+    give back c.hp
+}
+
+task main() -> int {
+    pilot c = Ship { hp: 1, name: "a" }
+    pilot total = hull(c) + hull(c)
+    say total
+    give back 0
+}

@@ -1,0 +1,39 @@
+-- One statement may copy a field and then take the shape, take two different
+-- fields, and give a generic Copy value twice.
+-- bible: 4.1
+-- expect: run
+-- stdout: 2 lr 8
+
+shape Ship {
+    hp: int
+    name: word
+}
+
+task hull(c: Ship) -> int {
+    give back c.hp
+}
+
+task add(n: int, c: Ship) -> int {
+    give back n + c.hp
+}
+
+task join(a: word, b: word) -> word {
+    give back a + b
+}
+
+shape Pair {
+    left: word
+    right: word
+}
+
+task twice<T>(y: T) -> (T, T) {
+    give back (y, y)
+}
+
+task main() -> int {
+    pilot c = Ship { hp: 1, name: "a" }
+    pilot p = Pair { left: "l", right: "r" }
+    pilot (a, b) = twice(4)
+    say "{add(c.hp, c)} {join(p.left, p.right)} {a + b}"
+    give back 0
+}
