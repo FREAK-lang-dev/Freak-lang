@@ -9181,10 +9181,10 @@ task v4_ty_impl_method_param_mode(ty_id: int, hir_item: int, method_id: int, par
     pilot mode = v4_ty_param_mode_from_tokens(stream_id, start_token, end_token)
     -- V3.5's bare `self` names the caller's own shape: a call neither moves
     -- it nor copies it, and a field the method sets is set for the caller.
-    -- An inherent impl of an alternative-3 module therefore borrows it,
-    -- exclusively when the method may write through it.
+    -- An inherent impl of a V3.5 module (std or an alternative-3 unit)
+    -- therefore borrows it, exclusively when the method may write through it.
     if param_id == 0 and mode == v4_ty_param_mode_value and start_token >= 0 and v4_ty_param_name_from_tokens(stream_id, start_token, end_token) == "self" {
-        if v4_module_offset_is_v3_edition(v4_span_start(v4_lex_token_span(stream_id, start_token))) and v4_ty_impl_doctrine_name_from_hir(ty_id, hir_item) == "" {
+        if v4_module_offset_is_v3_source(v4_span_start(v4_lex_token_span(stream_id, start_token))) and v4_ty_impl_doctrine_name_from_hir(ty_id, hir_item) == "" {
             if v4_ty_v3_method_writes_self(ty_id, hir_item, method_id, "\n") { give back v4_ty_param_mode_lend_mut }
             give back v4_ty_param_mode_lend
         }
@@ -9192,7 +9192,7 @@ task v4_ty_impl_method_param_mode(ty_id: int, hir_item: int, method_id: int, par
     give back mode
 }
 
--- May this method of an alternative-3 impl write through its bare `self`?
+-- May this method of a V3.5 module's impl write through its bare `self`?
 -- It assigns a field, or calls a method of the same impl that may write; a
 -- longer place (`self.items.push(x)`) or another impl's method counts as a
 -- write too. `visiting` holds the methods being asked about, one per line,
@@ -14990,8 +14990,8 @@ task v4_ty_fs_ticket_signature(kind: word) -> word {
 }
 
 -- V3.5 builtins typed from a table of V3.5's checker rows: the checked
--- file system surface, the TCP calls, std::json_document's documents and
--- std::http_server's server.
+-- file system surface, the TCP calls, std::json_document's documents,
+-- std::http_server's server and std::ui's window calls.
 task v4_ty_v35_table_signature(kind: word) -> word {
     pilot fs_row = v4_ty_fs_ticket_signature(kind)
     if fs_row != "" { give back fs_row }
@@ -14999,6 +14999,8 @@ task v4_ty_v35_table_signature(kind: word) -> word {
     if json_row != "" { give back json_row }
     pilot http_row = v4_ty_http_server_signature(kind)
     if http_row != "" { give back http_row }
+    pilot ui_row = v4_ty_ui_signature(kind)
+    if ui_row != "" { give back ui_row }
     give back v4_ty_tcp_signature(kind)
 }
 
@@ -15086,6 +15088,31 @@ task v4_ty_http_server_signature(kind: word) -> word {
     if member == "response_header" { give back "int|int,word,word" }
     if member == "send_bytes" { give back "int|int,ByteBuffer" }
     if member == "send_file" or member == "send_text" { give back "int|int,word" }
+    give back ""
+}
+
+-- V3.5's ui:: builtins (std::ui, the window layer COCKPIT draws with): a
+-- window is an int handle, poll_events fills one queue that the event_*
+-- calls read by index, and every coordinate and colour channel is an int.
+-- Only Windows has a backend (freakc/runtime/ui/win32_backend.c); any other
+-- target types and checks these calls and stops at the link, which names
+-- each missing freak_v4_ui_* symbol, as V3.5's does. Rows as above.
+task v4_ty_ui_signature(kind: word) -> word {
+    if not kind.starts_with("ui_") { give back "" }
+    pilot member = v4_slice(kind, 3, kind.length())
+    if member == "create_window" { give back "int|word,int,int,int" }
+    if member == "poll_events" or member == "get_width" or member == "get_height" { give back "int|int" }
+    if member == "destroy_window" or member == "begin_frame" or member == "end_frame" or member == "reset_clip" { give back "void|int" }
+    if member == "event_kind" or member == "event_key" or member == "event_pressed" or member == "event_character" or member == "event_mouse_x" or member == "event_mouse_y" { give back "int|int" }
+    if member == "event_button" or member == "event_repeat" or member == "event_scroll_dy" or member == "event_width" or member == "event_height" or member == "event_gained" { give back "int|int" }
+    if member == "clear" or member == "set_clip" { give back "void|int,int,int,int,int" }
+    if member == "fill_rect" { give back "void|int,int,int,int,int,int,int,int,int" }
+    if member == "stroke_rect" or member == "draw_line" { give back "void|int,int,int,int,int,int,int,int,int,int" }
+    if member == "fill_circle" { give back "void|int,int,int,int,int,int,int,int" }
+    if member == "draw_pixels" { give back "void|int,int,int,int,int,ByteBuffer" }
+    if member == "move_pixels" { give back "void|int,int,int,int,int,int,int" }
+    if member == "draw_text" { give back "int|int,word,int,int,int,int,int,int,bool,bool" }
+    if member == "measure_text" { give back "int|word,int,int,int" }
     give back ""
 }
 
@@ -15684,7 +15711,7 @@ task v4_ty_system_name_unshadowed(ty_id: int, root: word, name: word) -> bool {
 -- these roots that the program does not declare itself is named instead of
 -- typing as unknown and failing late in codegen.
 task v4_ty_system_builtin_root(root: word) -> bool {
-    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder" or root == "ByteBuffer" or root == "json_document" or root == "http_server"
+    give back root == "fs" or root == "process" or root == "time" or root == "tcp" or root == "net" or root == "math" or root == "word_builder" or root == "ByteBuffer" or root == "json_document" or root == "http_server" or root == "ui"
 }
 
 task v4_ty_system_builtin_unsupported(ty_id: int, root: word, name: word) -> bool {
