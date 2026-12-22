@@ -20072,6 +20072,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_foreshadow,
         check_v4_native_annotations,
         check_v4_native_module_scopes,
+        check_v4_native_module_names,
         check_v4_native_packages,
         check_v4_native_incremental,
         check_v4_native_std,
@@ -20998,16 +20999,11 @@ NATIVE_MODULES_REJECTED = (
                                             "    pilot f = Formation { size: 2 }\n    give back engage(f)\n}\n",
                                             "tactics.fk": NATIVE_MODULES_TACTICS},
      "name of another module is not imported|'Formation' belongs to tactics", "main.fk:4:15"),
-    ("tier4_modules_collision", {"main.fk": "use tactics::{engage}\n\nshape Formation {\n    size: int\n}\n\n"
-                                 "task main() -> int {\n    give back 0\n}\n",
-                                 "tactics.fk": NATIVE_MODULES_TACTICS},
-     "item declared in two modules|'Formation' is also declared in the entry module", "tactics.fk:1:8"),
-    ("tier4_modules_alias_shape", {"main.fk": "use tactics::{Formation as F}\n\ntask main() -> int {\n    give back 0\n}\n",
-                                   "tactics.fk": NATIVE_MODULES_TACTICS},
-     "import aliases are not supported for this item by V4 yet", "main.fk:1:1"),
-    ("tier4_modules_module_only", {"main.fk": "use tactics\n\ntask main() -> int {\n    give back 0\n}\n",
-                                   "tactics.fk": NATIVE_MODULES_TACTICS},
-     "module imports need a selected list|write use tactics::*", None),
+    # An extern task names its C symbol, so it takes no module scope.
+    ("tier4_modules_extern_collision", {"main.fk": "use tactics::{engage}\n\nextern [C] {\n    task abs(n: std::ffi::c_int) -> std::ffi::c_int\n}\n\n"
+                                        "task main() -> int {\n    give back 0\n}\n",
+                                        "tactics.fk": NATIVE_MODULES_TACTICS + "\nextern [C] {\n    task abs(n: std::ffi::c_int) -> std::ffi::c_int\n}\n"},
+     "item declared in two modules|'abs' is also declared in the entry module", "tactics.fk:13:1"),
     ("tier4_modules_unknown_std", {"main.fk": "use std::nowhere\n\ntask main() -> int {\n    give back 0\n}\n"},
      "unknown standard module|std.toml under the standard library root lists no module nowhere", None),
     ("tier4_modules_nested_std", {"main.fk": "use std::math::deep::{x}\n\ntask main() -> int {\n    give back 0\n}\n"},
@@ -21147,6 +21143,27 @@ NATIVE_MODULE_SCOPES_REJECTED = (
 )
 
 
+def check_module_case_rejected(stem: str, files: dict[str, str], reason: str, where: str) -> None:
+    """The module tree `files` (entry main.fk) is refused with `reason`, whose
+    diagnostic points at `where`, and leaves no output."""
+    root = RUNTIME_BUILD_ROOT / stem
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True)
+    for relative, text in files.items():
+        (root / relative).write_text(text, encoding="utf-8")
+    output = root / "main.ll"
+    rejected = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(root / "main.fk"), "-o", str(output), "--emit-llvm"],
+        label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
+    )
+    text = rejected.stdout + rejected.stderr
+    if rejected.returncode == 0 or output.exists() or reason not in text:
+        raise RuntimeError(f"V4 module scope case {stem} was not rejected with: {reason}\n{text}")
+    pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\r?\n  --> ([^\r\n]*)\r?$", text, re.MULTILINE)
+    if pointer is None or not pointer.group(1).endswith(f"{stem}/{where}"):
+        raise RuntimeError(f"V4 module scope case {stem} does not point at {where}:\n{text}")
+
+
 def check_v4_native_module_scopes() -> None:
     """Module scopes for tasks: private tasks and tasks several modules declare
     get module-qualified symbols, bindings follow each module's own items and
@@ -21177,24 +21194,115 @@ def check_v4_native_module_scopes() -> None:
         if not re.search(rf"^{prefix} \S+ @{re.escape(symbol)}\(", module_text, re.MULTILINE):
             raise RuntimeError(f"V4 module scopes module has no {linkage} task {symbol}")
     for stem, files, reason, where in NATIVE_MODULE_SCOPES_REJECTED:
-        root = RUNTIME_BUILD_ROOT / stem
-        shutil.rmtree(root, ignore_errors=True)
-        root.mkdir(parents=True)
-        for relative, text in files.items():
-            (root / relative).write_text(text, encoding="utf-8")
-        output = root / "main.ll"
-        rejected = run_with_heartbeat(
-            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(root / "main.fk"), "-o", str(output), "--emit-llvm"],
-            label=f"V4 build command: {stem}", timeout_seconds=180, memory_limit_mb=512,
-        )
-        text = rejected.stdout + rejected.stderr
-        if rejected.returncode == 0 or output.exists() or reason not in text:
-            raise RuntimeError(f"V4 module scope case {stem} was not rejected with: {reason}\n{text}")
-        pointer = re.search(r"\|" + re.escape(reason.split("|")[0]) + r"\|.*\r?\n  --> ([^\r\n]*)\r?$", text, re.MULTILINE)
-        if pointer is None or not pointer.group(1).endswith(f"{stem}/{where}"):
-            raise RuntimeError(f"V4 module scope case {stem} does not point at {where}:\n{text}")
+        check_module_case_rejected(stem, files, reason, where)
     print(f"V4 native module scopes: run=exact symbols={len(NATIVE_MODULE_SCOPES_SYMBOLS)} "
           f"rejections={len(NATIVE_MODULE_SCOPES_REJECTED)}")
+
+
+NATIVE_MODULE_NAMES_EXPECTED = (
+    "alpha limit 7 next 8\n1 14 alpha 2 8 5 alpha\nbeta limit 90\n800 94 6 98\n4 15\n2 9 4 6\n"
+)
+# An item another module names too is `<module>__<name>` in the module (the
+# entry's `entry__`, std modules' `std_<module>__`); others keep their name.
+NATIVE_MODULE_NAMES_TYPES = (
+    "freak.route.Signal", "freak.shape.ops__alpha__Ship", "freak.shape.ops__beta__Ship",
+    "freak.shape.ops__beta__Box<ops__beta__Ship>",
+)
+# Globals: each module's `total` is its own (13 = 1 + 12).
+NATIVE_MODULE_NAMES_GLOBALS = {
+    "main.fk": "use one\nuse two\n\npilot total: int = 1\n\ntask main() -> int {\n    one::bump()\n    one::bump()\n    two::bump()\n"
+               "    total = total + one::see()\n    say \"{total} {one::see()} {two::see()}\"\n    give back 0\n}\n",
+    "one.fk": "pilot total: int = 10\n\nlaunch task bump() -> void {\n    total += 1\n}\n\nlaunch task see() -> int {\n    give back total\n}\n",
+    "two.fk": "pilot total: int = 100\n\nlaunch task bump() -> void {\n    total += 1\n}\n\nlaunch task see() -> int {\n    give back total\n}\n",
+}
+NATIVE_MODULE_NAMES_GLOBALS_EXPECTED = "13 12 101\n"
+NATIVE_MODULE_NAMES_FILES = {
+    "one.fk": "fixed pilot SECRET: int = 4\n\nlaunch fixed pilot CAP: int = 9\n\nlaunch shape Ship {\n    hp: int\n}\n",
+    "two.fk": "launch fixed pilot CAP: int = 10\n\nlaunch shape Ship {\n    n: int\n}\n\nlaunch task go() -> int {\n    give back CAP\n}\n",
+}
+
+
+def module_names_case(uses: str, body: str, items: str = "") -> dict[str, str]:
+    """An entry with `uses`, `items` and one statement in main, beside the
+    modules one and two."""
+    return {"main.fk": f"{uses}\n{items}task main() -> int {{\n    {body}\n    give back 0\n}}\n", **NATIVE_MODULE_NAMES_FILES}
+
+
+# (stem, files, reason, where the first diagnostic points). Entry is main.fk.
+NATIVE_MODULE_NAMES_REJECTED = (
+    ("tier4_names_private", module_names_case("use one", "pilot x = one::SECRET"),
+     "imported item is private|'SECRET' is private to one", "main.fk:3:20"),
+    ("tier4_names_private_interpolation", module_names_case("use one", 'say "{one::SECRET}"'),
+     "imported item is private|'SECRET' is private to one", "main.fk:3:16"),
+    ("tier4_names_missing", module_names_case("use one", "pilot x = one::nope()"),
+     "module declares no such item|one declares no item 'nope'", "main.fk:3:20"),
+    ("tier4_names_two_globs", module_names_case("use one::*\nuse two::*", "pilot x = Ship { hp: 1 }"),
+     "name is imported from two modules|'Ship' comes in through more than one use in the entry module", "main.fk:4:15"),
+    ("tier4_names_two_globs_display", module_names_case("use one::*\nuse two::*", 'say "{CAP}"'),
+     "name is imported from two modules|'CAP' comes in through more than one use in the entry module", "main.fk:4:11"),
+    ("tier4_names_two_namespaces", module_names_case("use one\nuse two as one", 'say "{one::CAP}"'),
+     "two uses bind one namespace|'one' already names a module in the entry module", "main.fk:2:1"),
+    ("tier4_names_alias_twice", module_names_case("use one::{CAP as TOP}\nuse two::{CAP as TOP}", 'say "{TOP}"'),
+     "two uses select one name|'TOP' is also selected from another module in the entry module", "main.fk:2:1"),
+    ("tier4_names_alias_and_task", module_names_case("use one::{CAP as go}\nuse two::{go}", "pilot x = go()"),
+     "two uses select one name|'go' is also selected from another module in the entry module", "main.fk:2:1"),
+    ("tier4_names_import_declared", module_names_case("use one::{Ship}", "pilot x = Ship { hp: 1 }", "shape Ship {\n    id: int\n}\n"),
+     "imported name is declared by this module too|'Ship' is declared in the entry module and selected from one", "main.fk:1:1"),
+    ("tier4_names_local_reuse", module_names_case("use one::{CAP}\nuse two", "pilot CAP = 3"),
+     "local reuses a module-scoped name|'CAP' names the item one__CAP in the entry module", "main.fk:4:11"),
+    ("tier4_names_scoped_spelling", module_names_case("use one\nuse two", "pilot x = one__CAP"),
+     "name of another module is not imported|'one__CAP' is the name V4 gives 'CAP' of another module", "main.fk:4:15"),
+    ("tier4_names_scoped_spelling_display", module_names_case("use one\nuse two", 'say "{one__CAP}"'),
+     "name of another module is not imported|'one__CAP' is the name V4 gives 'CAP' of another module", "main.fk:4:11"),
+    ("tier4_names_module_as_value", module_names_case("use one", "pilot x = one"),
+     "unknown name: one|nothing called one is in scope here", "main.fk:3:15"),
+)
+
+
+def check_v4_native_module_names() -> None:
+    """Module scopes for types, constants and globals, and `use m` imports
+    reached as m::item: modules may repeat each other's names, each name
+    binds to its module's own item or its uses, and the forms that would
+    merge or split a binding are refused."""
+    source = V4_ROOT / "examples" / "modules_names" / "main.fk"
+    globals_root = RUNTIME_BUILD_ROOT / "tier4_names_globals"
+    shutil.rmtree(globals_root, ignore_errors=True)
+    globals_root.mkdir(parents=True)
+    for relative, text in NATIVE_MODULE_NAMES_GLOBALS.items():
+        (globals_root / relative).write_text(text, encoding="utf-8")
+    suffix = "exe" if sys.platform == "win32" else "native"
+    for label, entry, flags, expected in (
+        ("module names", source, [], NATIVE_MODULE_NAMES_EXPECTED),
+        # Root globals are a bootstrap mode form.
+        ("module globals", globals_root / "main.fk", ["--bootstrap-root"], NATIVE_MODULE_NAMES_GLOBALS_EXPECTED),
+    ):
+        executable = RUNTIME_BUILD_ROOT / f"tier4_{label.replace(' ', '_')}.{suffix}"
+        executable.unlink(missing_ok=True)
+        built = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(entry), "-o", str(executable), *flags],
+            label=f"V4 build command: {label}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if built.returncode != 0 or not executable.exists():
+            raise RuntimeError(f"V4 rejected the {label} program:\n{built.stdout}{built.stderr}")
+        ran = run_with_heartbeat([str(executable)], label=f"V4 {label} execute", timeout_seconds=10, memory_limit_mb=128)
+        if ran.returncode != 0 or ran.stdout.replace("\r\n", "\n") != expected:
+            raise RuntimeError(f"V4 {label} printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r}")
+    module_path = RUNTIME_BUILD_ROOT / "tier4_module_names.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 module names module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the module names module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    for name in NATIVE_MODULE_NAMES_TYPES:
+        if f'%"{name}" = type ' not in module_text:
+            raise RuntimeError(f"V4 module names module has no type {name}")
+    for stem, files, reason, where in NATIVE_MODULE_NAMES_REJECTED:
+        check_module_case_rejected(stem, files, reason, where)
+    print(f"V4 native module names: runs=2 exact types={len(NATIVE_MODULE_NAMES_TYPES)} "
+          f"rejections={len(NATIVE_MODULE_NAMES_REJECTED)}")
 
 
 NATIVE_PACKAGES_EXPECTED = "area 12\nedge 14\nhelper 2\nbrightest 101\n"
@@ -21204,8 +21312,12 @@ NATIVE_PACKAGES_REJECTED = (
      "imported item is package-private|'twice' is launch(package) in package geo_kit", "1:1"),
     ("tier4_packages_missing_export", "use geo_kit::{nothing}\n\ntask main() -> int {\n    give back 0\n}\n", True,
      "package does not export this item|the hangar.toml of geo_kit has no [exports] entry nothing", "1:1"),
-    ("tier4_packages_namespace", "use geo_kit\n\ntask main() -> int {\n    give back 0\n}\n", True,
+    ("tier4_packages_glob", "use geo_kit::*\n\ntask main() -> int {\n    give back 0\n}\n", True,
      "package imports need a selected list", "1:1"),
+    ("tier4_packages_namespace_private", "use geo_kit as geo\n\ntask main() -> int {\n    give back geo::twice(1)\n}\n", True,
+     "imported item is package-private|'twice' is launch(package) in package geo_kit", "4:20"),
+    ("tier4_packages_namespace_missing", "use geo_kit\n\ntask main() -> int {\n    give back geo_kit::helper(1)\n}\n", True,
+     "package does not export this item|the hangar.toml of the package 'geo_kit' has no [exports] entry helper", "4:24"),
     ("tier4_packages_inner_module", "use geo_kit::shapes::{area}\n\ntask main() -> int {\n    give back 0\n}\n", True,
      "package imports need a selected list", "1:1"),
     ("tier4_packages_not_installed", "use stars::{brightest}\n\ntask main() -> int {\n    give back brightest(1)\n}\n", False,
@@ -21241,7 +21353,22 @@ NATIVE_PACKAGES_REJECTED = (
 # same without importing mid first, so mid's manifest was never loaded.
 # "installed_intermediate": the same through an installed mid
 # (hangar_modules/mid) whose path dependency lies outside hangar_modules.
+# "namespace": use geo and use s as names two packages; both and the app
+# have a shape Rect, and geo's private constant shares s's launched one's
+# name.
 NATIVE_PACKAGES_TREES = (
+    ("tier4_packages_namespace", "app/main.fk", {
+        "app/hangar.toml": '[project]\nname = "app"\n[dependencies]\ngeo = { path = "../geo" }\nshapes = { path = "../shapes" }\n',
+        "app/main.fk": "use geo\nuse shapes as s\nshape Rect {\n    id: int\n}\ntask main() -> int {\n    pilot mine = Rect { id: 1 }\n"
+                       "    pilot big: geo::Rect = geo::Rect { w: 3, h: 4 }\n    pilot small = s::Rect { side: s::unit }\n"
+                       "    give back mine.id + geo::area(big) + s::twice(small)\n}\n",
+        "geo/hangar.toml": '[project]\nname = "geo"\n[modules]\nm = "src/m.fk"\n[exports]\nRect = "m::Rect"\narea = "m::area"\n',
+        "geo/src/m.fk": "fixed pilot unit: int = 10\nlaunch shape Rect {\n    w: int\n    h: int\n}\n"
+                        "launch task area(r: Rect) -> int {\n    give back r.w * r.h * unit\n}\n",
+        "shapes/hangar.toml": '[project]\nname = "shapes"\n[modules]\nm = "src/m.fk"\n[exports]\nRect = "m::Rect"\nunit = "m::unit"\ntwice = "m::double"\n',
+        "shapes/src/m.fk": "launch fixed pilot unit: int = 3\nlaunch shape Rect {\n    side: int\n}\n"
+                           "launch task double(r: Rect) -> int {\n    give back r.side * 2\n}\n",
+    }, 127),
     ("tier4_packages_diamond", "app/src/main.fk", {
         "app/hangar.toml": '[project]\nname = "app" # the app\ndescription = """\nquotes \\""" stay inside\n[dependencies]\nleft = { path = "../nowhere" }\n"""\n\n'
                            'summary = \"\"\"one \" # not a comment\"\"\"\n[modules] # none\n[dependencies]\nleft = { path = \'../left\' }\nright = { path = "../right" } # right side\n',
