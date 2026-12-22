@@ -1,17 +1,31 @@
--- A handle in ok beside an aggregate error that owns a word is refused;
--- a plain word error runs (shared/result_word_error_run).
+-- A handle in ok beside an aggregate error that owns a word: whichever case
+-- the result holds is the one it drops.
 -- bible: 4.4
--- expect: reject codegen
--- error: native maybe/result aggregate payloads that own words are not yet supported: Fault
+-- expect: run
+-- stdout: 4
+-- stdout: lost -1
 
-use std::mem::{Shared, Weak}
+use std::mem::Shared
 shape Ship { hp: int }
 shape Fault { why: word }
 
-task make() -> result<Shared<Ship>, Fault> {
-    give back err(Fault { why: "lost" + "!" })
+task make(hp: int) -> result<Shared<Ship>, Fault> {
+    if hp < 0 { give back err(Fault { why: "lost " + word_from_int(hp) }) }
+    give back ok(Shared::new(Ship { hp: hp }))
+}
+task show(r: result<Shared<Ship>, Fault>) -> void {
+    check result r {
+        ok(ship) -> {
+            pilot view = ship.borrow()
+            say view.hp
+        }
+        err(fault) -> say fault.why
+    }
 }
 task main() -> int {
-    pilot r = make()
+    pilot unopened = make(0 - 9)
+    make(5)
+    show(make(4))
+    show(make(0 - 1))
     give back 0
 }

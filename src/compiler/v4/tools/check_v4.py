@@ -18602,11 +18602,11 @@ NATIVE_NESTED_LISTS_REJECTED = (
      "task main() -> int {\n    pilot a = [Part { n: 1 }; 3]\n    give back a[2].n\n}\n",
      "native repeat fills through a Cloneable impl are not yet supported"),
     # A type holding a list of a type in progress is checked once that type
-    # finishes: Holder is not native because Dir has a sum slot.
-    ("tier3_nested_list_recursive_bad_slot", "shape Dir { subs: List<Holder>, bad: maybe<int> }\n"
+    # finishes: Holder is not native because Dir has a map slot.
+    ("tier3_nested_list_recursive_bad_slot", "shape Dir { subs: List<Holder>, bad: Map<int, int> }\n"
      "shape Holder { kids: List<Dir>, n: int }\n"
      "task main() -> int {\n    pilot h = Holder { kids: [], n: 1 }\n    give back h.n\n}\n",
-     "native aggregate maybe/result slots are not yet supported: Dir.bad"),
+     "native maps and sets inside other types are not yet supported: Map<int,int>"),
     # Only a list breaks a cycle: shapes that hold each other by value stay
     # infinite, even when a list leads into the cycle.
     ("tier3_nested_list_mutual_by_value", "shape A { b: B }\nshape B { a: A }\n"
@@ -18644,10 +18644,6 @@ NATIVE_LIST_SUMS_WORD_FIELDS = (("maybe<word>", "1"), ("result<word,int>", "1"),
 # Programs over lists of carriers that native code, the MIR sum proof or
 # Meiya refuses: (stem, source, named reason).
 NATIVE_LIST_SUMS_REJECTED = (
-    ("tier3_list_sums_aggregate_word_payload", "task main() -> int {\n    pilot xs: List<maybe<(int, word)>> = []\n    give back xs.length()\n}\n",
-     "native maybe/result aggregate payloads that own words are not yet supported: (int,word)"),
-    ("tier3_list_sums_nested_payload", "task main() -> int {\n    pilot xs: List<maybe<maybe<int>>> = []\n    give back xs.length()\n}\n",
-     "native nested maybe/result payloads are not yet supported: maybe<maybe<int>>"),
     ("tier3_list_sums_element_equality", "task main() -> int {\n    pilot xs: List<maybe<int>> = [some(1)]\n    pilot m: maybe<int> = some(1)\n"
      "    if xs[0] == m { give back 1 }\n    give back 0\n}\n",
      "native scalar sum equality is not yet supported"),
@@ -18656,10 +18652,10 @@ NATIVE_LIST_SUMS_REJECTED = (
      "Meiya refuses a use of an unavailable list binding"),
     ("tier3_list_sums_map_value", "task main() -> int {\n    pilot m: Map<word, List<maybe<int>>> = {}\n    give back 0\n}\n",
      "native map values of lists, maps or sets are not yet supported: Map<word,List<maybe<int>>>"),
-    # Element glue has no handle retain or release.
-    ("tier3_list_sums_shared_payload", "use std::mem::{Shared, Weak}\n"
-     "task main() -> int {\n    pilot xs: List<maybe<Shared<int>>> = []\n    give back xs.length()\n}\n",
-     "native lists of maybe/result values holding Shared handles or loans are not yet supported: List<maybe<Shared<int>>>"),
+    # A list outlives the statement a loan is good for.
+    ("tier3_list_sums_loan_payload", "shape P { x: int }\n"
+     "task main() -> int {\n    pilot xs: List<maybe<lend mut P>> = []\n    give back xs.length()\n}\n",
+     "native lists of loans are not yet supported: List<maybe<lend mut P>>"),
     # The sum proof sees a carrier pushed in and then used again.
     ("tier3_list_sums_push_moves_item", "task main() -> int {\n    pilot xs: List<maybe<word>> = []\n    pilot m: maybe<word> = some(\"held\")\n"
      "    xs.push(m)\n    check m {\n        got w -> say w\n        nobody -> say \"none\"\n    }\n    give back xs.length()\n}\n",
@@ -18786,9 +18782,6 @@ NATIVE_MAPS_REJECTED = (
      "native maps and sets inside other types are not yet supported: Set<int>"),
     ("tier3_map_list_items", "task main() -> int {\n    pilot xs: List<Map<int, int>> = []\n    give back 0\n}\n",
      "native maps and sets inside other types are not yet supported: Map<int,int>"),
-    ("tier3_map_get_word_shape", "shape P { name: word }\n"
-     "task main() -> int {\n    pilot m: Map<int, P> = {1: P { name: \"a\" }}\n    pilot g = m.get(1)\n    give back 0\n}\n",
-     "native maybe/result aggregate payloads that own words are not yet supported: P"),
     ("tier3_map_equality", "task main() -> int {\n    pilot a: Map<int, int> = {1: 2}\n    pilot b: Map<int, int> = {1: 2}\n"
      "    if a == b { give back 1 }\n    give back 0\n}\n",
      "native map and set operators are not yet supported"),
@@ -18865,6 +18858,12 @@ NATIVE_SHARED_SUMS_EXPECTED = ("3\nnow 9\nempty\n5\nnick!\nnick!?\nnick!\ncd\n7\
 # them (#275): examples/sum_methods_native.fk, exit 0.
 NATIVE_SUM_METHODS_EXPECTED = ("9\n7\n41\nover Yukikaze\nYukikaze#1\nquiet\n11\nno tag for Yukikaze-II\n5\n-1\n3 red\nno hull\n6\n0\n6\n77\n"
                                "Yukikaze-II>new\n12\n12\n0\n")
+# maybe/result over shapes, routes, lists, generic instances and handles:
+# examples/sum_payloads_native.fk, exit 0.
+NATIVE_SUM_PAYLOADS_EXPECTED = ("s3\nnone\ns7\nn2\nbad -4\n4\nhi!\n2\nef\ns1\n-\ns2\ns4\n0\np1\nbad0\nb2\nfive!\ngone\nseven\n")
+# maybe/result in shape, route, tuple, array, list and carrier slots:
+# examples/sum_slots_native.fk, exit 0.
+NATIVE_SUM_SLOTS_EXPECTED = "2\n3\nZoe\nnone\nw1\nerr\n5\n5\n0\nsilent\nok\ndeep\nf1\nar\n3\n"
 # `when`, `check route` and `only on` over lent and owned places:
 # examples/when_places_native.fk, exit 0.
 NATIVE_WHEN_PLACES_EXPECTED = ("103\n5\n-1\n3\nLancer1!\n16\n2\nagain blue\nblue\n0\n8\nvhf\nHive8\n")
@@ -18902,8 +18901,8 @@ NATIVE_SHARED_REJECTED = (
      "Shared::new cannot infer its type"),
     ("tier3_shared_new_mismatch", "use std::mem::Shared\ntask main() -> int {\n    pilot s: Shared<int> = Shared::new(\"four\")\n    give back 0\n}\n",
      "Shared<int>::new argument 1 wants int, but word arrived"),
-    ("tier3_shared_maybe_handle_payload", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot h: maybe<Shared<P>> = some(Shared::new(P { x: 1 }))\n    pilot a = Shared::new(h)\n    give back 0\n}\n",
-     "native Shared boxes of maybe/result values holding handles, dyn values or loans are not yet supported"),
+    ("tier3_shared_maybe_dyn_payload", "use std::mem::Shared\ndoctrine Unit { task power(lend self) -> int }\ntask main() -> int {\n    pilot h: maybe<dyn Unit> = nobody\n    pilot a = Shared::new(h)\n    give back 0\n}\n",
+     "native Shared boxes of maybe/result values holding dyn values, guards or loans are not yet supported: Shared<maybe<dyn Unit>>"),
     # A view and a guard stand for the payload: they lend it, never give it.
     ("tier3_shared_view_whole_move", "use std::mem::Shared\nshape P { x: int }\nimpl P {\n    task into(self) -> int { give back self.x }\n}\nshape Q { name: word }\nimpl Q {\n    task into(self) -> word { give back self.name }\n}\n"
      "task main() -> int {\n    pilot a = Shared::new(Q { name: \"q\" })\n    pilot v = a.borrow()\n    say v.into()\n    give back 0\n}\n",
@@ -18926,13 +18925,6 @@ NATIVE_SHARED_REJECTED = (
     ("tier3_shared_weak_borrow", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    pilot w = a.downgrade()\n"
      "    pilot v = w.borrow()\n    give back 0\n}\n",
      "Weak must upgrade before borrow"),
-    # A carrier drop releases only its Some or Ok handle.
-    ("tier3_shared_result_err_handle", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask make() -> result<int, Shared<P>> {\n    give back err(Shared<P>::new(P { x: 1 }))\n}\n"
-     "task main() -> int {\n    pilot r = make()\n    give back 0\n}\n",
-     "native result error payloads of Shared handles are not yet supported: result<int,Shared<P>>"),
-    ("tier3_shared_result_owned_error", "use std::mem::{Shared, Weak}\nshape P { x: int }\nshape Fault { why: word }\ntask make() -> result<Shared<P>, Fault> {\n"
-     "    give back err(Fault { why: \"lost\" + \"!\" })\n}\ntask main() -> int {\n    pilot r = make()\n    give back 0\n}\n",
-     "native maybe/result aggregate payloads that own words are not yet supported: Fault"),
     # Guard and view projections are borrowed storage inside the box.
     ("tier3_shared_guard_field_move", "use std::mem::{Shared, Weak}\nshape P { x: int, name: word }\ntask steal(lend s: Shared<P>) -> word {\n    check result s.borrow_mut() {\n"
      "        ok(g) -> give back g.name\n        err(e) -> give back \"busy\"\n    }\n    give back \"none\"\n}\n"
@@ -19256,10 +19248,6 @@ NATIVE_GENERICS_REJECTED = (
     ("tier3_generic_never", "task stop<T>(x: T) -> never { panic(\"stop\") }\n"
      "task main() -> int {\n    if false { stop(1) }\n    give back 0\n}\n",
      "native generic never tasks are not yet supported: stop"),
-    # A global alias named like a shape generic must not hide Box<word>'s word.
-    ("tier3_generic_alias_word_payload", "alias T = int\nshape Box<T> { value: T }\n"
-     "task main() -> int {\n    pilot m: maybe<(Box<word>, int)> = nobody\n    give back 0\n}\n",
-     "native maybe/result aggregate payloads that own words are not yet supported: (Box<word>,int)"),
     # A generic main is a template with no body for the entry to call.
     ("tier3_generic_main", "task main<T>() -> int { give back 0 }\n", "main must not be generic"),
     # Calls pick an impl method by owner and name, so an inherent and a
@@ -19324,7 +19312,7 @@ def check_native_layout_oracle(module: str, triple: str) -> int:
     lines = [f"{name} = type {body}" for name, body in types]
     # The closed carriers have fixed layouts and no note of their own, but a
     # noted type may hold one (a Shared box of maybe<int>).
-    lines += re.findall(r"^%freak_(?:maybe|result)_\w+ = type \{.*\}$", module, re.MULTILINE)
+    lines += CLOSED_CARRIER_DEFINITION.findall(module)
     expected = []
 
     def size_align_probes(prefix: str, llvm_type: str) -> list[tuple[str, str]]:
@@ -19395,6 +19383,9 @@ def check_native_layout_oracle(module: str, triple: str) -> int:
     return len(expected) + checked
 
 
+# maybe<int> and result<word, word> have fixed unquoted type names; a probe
+# over any type that holds one needs their definitions too.
+CLOSED_CARRIER_DEFINITION = re.compile(r"^%freak_(?:maybe|result)_\w+ = type \{.*\}$", re.MULTILINE)
 NATIVE_ABI_NOTE = re.compile(r'^; freak\.abi (@"[^"]+"|@\S+) (%\S+) size=(\d+) align=(\d+) type=(.+?)(?: pass=(lend|lend_mut))?$')
 
 
@@ -19527,7 +19518,8 @@ def check_native_abi_oracle(module: str, triple: str) -> int:
         pending = []
     if not claims:
         return 0
-    types = re.findall(r'^(%"freak\.(?:shape|route|sum|list|map|shared\.box|closure\.env)\.[^"]+" = type \{.*\})$', module, re.MULTILINE)
+    types = CLOSED_CARRIER_DEFINITION.findall(module)
+    types += re.findall(r'^(%"freak\.(?:shape|route|sum|list|map|shared\.box|closure\.env)\.[^"]+" = type \{.*\})$', module, re.MULTILINE)
     probe_lines = list(types)
     for index, (_, _, _, _, llvm_type) in enumerate(claims):
         probe_lines.append(f"define i64 @abi_{index}_size() {{ ret i64 ptrtoint (ptr getelementptr ({llvm_type}, ptr null, i32 1) to i64) }}")
@@ -19603,20 +19595,8 @@ def check_v4_native_maybe_result() -> None:
             raise RuntimeError(f"Clang rejected the V4 maybe/result module for {triple}:\n{assembled.stderr}")
         objects += 1
     rejected_cases = (
-        ("tier3_sum_nested", "task main() -> int {\n    pilot a: maybe<maybe<int>> = nobody\n    give back 0\n}\n",
-         "native nested maybe/result payloads are not yet supported: maybe<maybe<int>>"),
-        ("tier3_sum_generic_payload", "shape Box<T> { v: T }\ntask main() -> int {\n    pilot a: maybe<Box<int>> = nobody\n    give back 0\n}\n",
-         "native maybe/result payload is not yet supported: Box<int>"),
-        ("tier3_sum_word_shape_payload", "shape Named { name: word, n: int }\n"
-         "task main() -> int {\n    pilot a: maybe<Named> = nobody\n    give back 0\n}\n",
-         "native maybe/result aggregate payloads that own words are not yet supported: Named"),
-        ("tier3_sum_word_tuple_payload", "task main() -> int {\n    pilot a: maybe<(word, int)> = nobody\n    give back 0\n}\n",
-         "native maybe/result aggregate payloads that own words are not yet supported: (word,int)"),
-        ("tier3_sum_shape_field", "shape Holder { v: maybe<int> }\n"
-         "task main() -> int {\n    pilot h = Holder { v: nobody }\n    give back 0\n}\n",
-         "native aggregate maybe/result slots are not yet supported: Holder.v"),
-        ("tier3_sum_array_element", "task main() -> int {\n    pilot a: [maybe<num>; 2] = [nobody, nobody]\n    give back 0\n}\n",
-         "native aggregate maybe/result slots are not yet supported: [maybe<num>;2][]"),
+        ("tier3_sum_nested_loan", "shape P { x: int }\ntask main() -> int {\n    pilot a: maybe<maybe<lend mut P>> = nobody\n    give back 0\n}\n",
+         "native aggregate slots of maybe/result values holding loans are not yet supported: maybe<maybe<lend mut P>>"),
         ("tier3_sum_equality", "task main() -> int {\n    pilot a: maybe<num> = some(1.0)\n    pilot b: maybe<num> = some(1.0)\n"
          "    if a == b { give back 1 }\n    give back 0\n}\n",
          "native scalar sum equality is not yet supported"),
@@ -19877,6 +19857,8 @@ def check_v4_native_shapes() -> None:
         ("shared_views", "shared_views_native.fk", NATIVE_SHARED_VIEWS_EXPECTED),
         ("shared_sums", "shared_sums_native.fk", NATIVE_SHARED_SUMS_EXPECTED),
         ("sum_methods", "sum_methods_native.fk", NATIVE_SUM_METHODS_EXPECTED),
+        ("sum_payloads", "sum_payloads_native.fk", NATIVE_SUM_PAYLOADS_EXPECTED),
+        ("sum_slots", "sum_slots_native.fk", NATIVE_SUM_SLOTS_EXPECTED),
         ("when_places", "when_places_native.fk", NATIVE_WHEN_PLACES_EXPECTED),
         ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
         ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
@@ -20406,7 +20388,8 @@ def check_native_vtable_oracle(module: str, triple: str, doctrines: dict[str, li
     the doctrine's k-th method in declaration order.
     """
     lines = module.splitlines()
-    definitions = [line for line in lines if re.match(r'^%"[^"]+" = type ', line)]
+    definitions = CLOSED_CARRIER_DEFINITION.findall(module)
+    definitions += [line for line in lines if re.match(r'^%"[^"]+" = type ', line)]
     claims = []
     type_ids: dict[str, str] = {}
     for index, line in enumerate(lines):
@@ -23580,9 +23563,6 @@ def check_v4_native_drops() -> None:
         ("tier3_drop_temporary_index_projection", "task trio(k: int) -> [(word, int); 2] { give back [(\"a\" + \"b\", k), (\"c\" + \"d\", k + 1)] }\n"
          "task main() -> int {\n    pilot i = 1\n    say trio(5)[i].1\n    give back 0\n}\n",
          "native projections of temporaries that own words are not yet supported: trio ( 5 ) [ i ]"),
-        ("tier3_drop_route_carrier_payload", "route Msg {\n    Text { body: result<word, word> }\n    Quit\n}\n"
-         "task main() -> int {\n    pilot m = Msg::Quit\n    give back 0\n}\n",
-         "native route payload fields that own words are not yet supported: Msg::Text.body"),
     )
     for stem, text, reason in rejected_cases:
         rejected_source = RUNTIME_BUILD_ROOT / f"{stem}.fk"
