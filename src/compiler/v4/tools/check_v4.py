@@ -21394,7 +21394,9 @@ def check_v4_native_debug_lines() -> None:
         [str(compiler), relative, host, "debug=lines", "debugdir=" + directory],
         label="V4 debug lines relative path", timeout_seconds=180, memory_limit_mb=512,
     )
-    if f'!DIFile(filename: "{relative}", directory: "{directory}")' not in placed.stdout:
+    # LLVM strings spell a backslash (legal in a POSIX path) as \5C.
+    recorded = f'!DIFile(filename: "{relative}", directory: "{directory}")'.replace("\\", "\\5C")
+    if recorded not in placed.stdout:
         raise RuntimeError(f"V4 -g lost the build directory of {relative}:\n"
                            + "\n".join(re.findall(r".*!DIFile.*", placed.stdout)))
     print(f"V4 native debug lines: programs={len(cases)} rows={rows} verified={verified} dwarfdump={named} "
