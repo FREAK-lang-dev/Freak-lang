@@ -151,7 +151,7 @@ task v4_ty_doctrine_index_run() -> void {
     pilot builds = v4_ty_item_method_cache_builds
     pilot first_start = v4_ty_hir_item_start_token(hir, 4)
     pilot first_open = v4_ty_impl_body_open_token_from_hir(ty, 4)
-    pilot for_token = v4_ty_find_token_value(stream, first_start, first_open, "for")
+    pilot for_token = v4_hir_form_scan_any(stream, first_start, first_open, "for")
     array_set(v4_lex_values_handle(stream), for_token, "none")
     v4_lex_note_stream_mutation(stream)
     pilot token_cold: bool = not v4_ty_item_method_cache_is_ready(hir) and v4_ty_next_doctrine_impl_item(ty, 3) == 5 and v4_ty_next_doctrine_impl_item(ty, 3) == v4_ty_next_doctrine_impl_item_uncached(ty, 3) and v4_ty_item_method_cache_builds == builds
