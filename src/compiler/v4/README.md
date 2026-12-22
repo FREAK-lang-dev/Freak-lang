@@ -19,6 +19,9 @@ in [`docs/`](docs).
 - **Shipping as a preview.** Release archives (0.16.0 and later) carry a
   prebuilt V4 under `v4/`. `freak build|run|check|test file.fk --v4` and
   `freak v4 ...` reach it. V3.5 stays the default compiler.
+- **What it covers.** `freak-conformance-audit.md` marks a bible contract
+  as done on V4 only when a program built here proves it; `tests/v4_safety`
+  holds most of those programs.
 - **Replacing V3 is the open line.** Tiers 0 to 2 of the release checklist
   are done; tier 3 (native lowering) is nearly done and tier 4 ("everything
   V3 ships") is in progress. Live row counts are in
