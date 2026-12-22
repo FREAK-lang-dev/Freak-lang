@@ -444,6 +444,9 @@ int64_t freak_v4_process_input(void) {
     fflush(stderr);
     return freak_v4_system_adopt_v35_word(freak_process_input());
 }
+int64_t freak_v4_ask(int64_t prompt) {
+    return freak_v4_system_adopt_v35_word(freak_ask(freak_llvm_word_view(prompt)));
+}
 int64_t freak_v4_process_executable_path(void) {
     return freak_v4_system_adopt_v35_word(freak_process_executable_path());
 }
@@ -904,6 +907,10 @@ int64_t freak_v4_byte_buffer_read_int(int64_t buffer) { return freak_byte_buffer
 int64_t freak_v4_byte_buffer_read_int_be(int64_t buffer) { return freak_byte_buffer_read_int_be(buffer); }
 int64_t freak_v4_byte_buffer_read_word(int64_t buffer, int64_t length) {
     return freak_v4_system_adopt_v35_word(freak_byte_buffer_read_word(buffer, length));
+}
+int64_t freak_v4_byte_buffer_byte_at(int64_t buffer, int64_t index) { return freak_byte_buffer_byte_at(buffer, index); }
+void freak_v4_byte_buffer_set_byte(int64_t buffer, int64_t index, int64_t value) {
+    freak_byte_buffer_set_byte(buffer, index, value);
 }
 int64_t freak_v4_byte_buffer_slice(int64_t buffer, int64_t offset, int64_t length) {
     return freak_byte_buffer_slice(buffer, offset, length);

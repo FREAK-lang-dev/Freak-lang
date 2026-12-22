@@ -78,6 +78,16 @@ int64_t freak_v4_word_trim(int64_t value);
 int64_t freak_v4_word_replace(int64_t value, int64_t pattern, int64_t replacement);
 int64_t freak_v4_word_repeated(int64_t pattern, int64_t count);
 
+/* V3.5's word.split(sep) and List.join(sep). split_count says how many
+   pieces a split has (never 0; an empty separator does not split), and
+   split_into writes that many fresh owned words to `out`. join_list prints
+   `count` packed elements, as to_word() prints each, with the separator
+   between them; `kind` is 0 int, 1 num, 2 bool (one byte), 3 word. Inputs
+   borrow. */
+int64_t freak_v4_word_split_count(int64_t value, int64_t separator);
+void freak_v4_word_split_into(int64_t value, int64_t separator, int64_t* out, int64_t count);
+int64_t freak_v4_word_join_list(const void* items, int64_t count, int64_t separator, int64_t kind);
+
 /* Snapshot payload helpers (tier 2 bootstrap builtins). Inputs borrow; word
    results are fresh owners. Fields split on '|', lines on LF; both bytes are
    ASCII, so every piece of valid UTF-8 stays valid. Escape maps % | LF CR to

@@ -471,6 +471,80 @@ int64_t freak_v4_word_repeated(int64_t pattern, int64_t count) {
     return freak_v4_word_adopt(out, total);
 }
 
+/* The end of the piece starting at `start`: the next separator, or the end. */
+static size_t freak_v4_word_piece_end(const unsigned char* data, size_t length,
+                                      const unsigned char* separator, size_t separator_length,
+                                      size_t start) {
+    if (!separator_length) return length;
+    for (size_t at = start; separator_length <= length - at; at++) {
+        if (!memcmp(data + at, separator, separator_length)) return at;
+    }
+    return length;
+}
+
+int64_t freak_v4_word_split_count(int64_t value, int64_t separator) {
+    size_t length = freak_v4_word_size(value), step = freak_v4_word_size(separator);
+    const unsigned char* data = freak_v4_word_data(value);
+    const unsigned char* mark = freak_v4_word_data(separator);
+    (void)freak_v4_word_scalar_count(value);
+    (void)freak_v4_word_scalar_count(separator);
+    int64_t count = 1;
+    size_t end = freak_v4_word_piece_end(data, length, mark, step, 0);
+    while (end < length) {
+        count++;
+        end = freak_v4_word_piece_end(data, length, mark, step, end + step);
+    }
+    return count;
+}
+
+void freak_v4_word_split_into(int64_t value, int64_t separator, int64_t* out, int64_t count) {
+    size_t length = freak_v4_word_size(value), step = freak_v4_word_size(separator);
+    const unsigned char* data = freak_v4_word_data(value);
+    const unsigned char* mark = freak_v4_word_data(separator);
+    size_t start = 0;
+    for (int64_t piece = 0; piece < count; piece++) {
+        size_t end = freak_v4_word_piece_end(data, length, mark, step, start);
+        out[piece] = freak_v4_word_copy_bytes(data + start, end - start);
+        start = end + step;
+    }
+}
+
+static int64_t freak_v4_word_list_item(const void* items, int64_t index, int64_t kind) {
+    if (kind == 1) return freak_v4_word_from_num(((const double*)items)[index]);
+    if (kind == 2) return freak_v4_word_from_bool(((const unsigned char*)items)[index] != 0);
+    if (kind == 3) return ((const int64_t*)items)[index];
+    return freak_v4_word_from_int(((const int64_t*)items)[index]);
+}
+
+int64_t freak_v4_word_join_list(const void* items, int64_t count, int64_t separator, int64_t kind) {
+    size_t step = freak_v4_word_size(separator);
+    const unsigned char* mark = freak_v4_word_data(separator);
+    size_t used = 0, room = 64;
+    char* out = (char*)malloc(room);
+    if (!out) freak_v4_word_panic("out of memory joining a list");
+    for (int64_t index = 0; index < count; index++) {
+        int64_t item = freak_v4_word_list_item(items, index, kind);
+        size_t length = freak_v4_word_size(item), gap = index ? step : 0;
+        if (length > (size_t)INT64_MAX - 1 - used || gap > (size_t)INT64_MAX - 1 - used - length) {
+            freak_v4_word_panic("joined word is too large");
+        }
+        size_t need = used + gap + length + 1;
+        if (need > room) {
+            room = need > SIZE_MAX / 2 ? need : need * 2;
+            char* grown = (char*)realloc(out, room);
+            if (!grown) freak_v4_word_panic("out of memory joining a list");
+            out = grown;
+        }
+        if (gap) memcpy(out + used, mark, gap);
+        used += gap;
+        if (length) memcpy(out + used, freak_v4_word_data(item), length);
+        used += length;
+        if (kind != 3) freak_v4_word_drop(item);
+    }
+    out[used] = '\0';
+    return freak_v4_word_adopt(out, used);
+}
+
 int64_t freak_v4_word_snapshot_escape(int64_t value) {
     size_t length = freak_v4_word_size(value);
     const unsigned char* data = freak_v4_word_data(value);
