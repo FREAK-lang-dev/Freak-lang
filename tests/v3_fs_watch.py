@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
         freak_word error = freak_fs_result_error(flat);
         printf("unsupported %.*s\n", (int)error.length, (const char *)error.data);
         freak_word_release_owned(&error);
-        freak_fs_result_release(flat); 
+        freak_fs_result_release(flat);
         return freak_fs_result_live() == 0 ? 0 : 3;
     }
     int64_t deep = freak_fs_watch_ticket(root_word, true);
@@ -204,13 +204,13 @@ int main(int argc, char **argv) {
     freak_word missing = w(path);
     int64_t none = freak_fs_watch_ticket(missing, false);
     if (freak_fs_result_ok(none)) fail("watching a missing folder succeeded");
-    freak_fs_result_release(none); 
+    freak_fs_result_release(none);
     snprintf(path, sizeof path, "%s/plain.txt", outside);
     write_file(path, "plain");
     freak_word plain = w(path);
     int64_t file_watch = freak_fs_watch_ticket(plain, false);
     if (freak_fs_result_ok(file_watch)) fail("watching a file succeeded");
-    freak_fs_result_release(file_watch); 
+    freak_fs_result_release(file_watch);
 
 #ifndef _WIN32
     /* the watched folder itself removed: -1 so the caller rescans */
@@ -225,10 +225,10 @@ int main(int argc, char **argv) {
         if (freak_fs_watch_poll(doomed) < 0) rescan = 1; else pause_ms(20);
     }
     if (!rescan) fail("removing the watched folder did not ask for a rescan");
-    freak_fs_result_release(doomed); 
+    freak_fs_result_release(doomed);
 #endif
 
-    
+
     if (freak_fs_result_live() != 0) fail("results left open");
     if (failures) return 1;
     printf("ok\n");
