@@ -1,0 +1,12 @@
+-- A call through a task value moves its list in, as a direct call does.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: xs was moved at statement 2
+
+task count(xs: List<int>) -> int { give back xs.length() }
+task main() -> int {
+    pilot size = count
+    pilot xs: List<int> = [1]
+    pilot n = size(xs)
+    give back n + xs.length()
+}

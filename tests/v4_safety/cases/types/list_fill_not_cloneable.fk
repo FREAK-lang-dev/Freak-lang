@@ -1,0 +1,10 @@
+-- A list clones only when its elements do.
+-- bible: 1.15
+-- expect: reject mir
+-- error: fixed-array repeat value must be Copy or Cloneable|implement Copy or Cloneable for List<Part>
+
+shape Part { n: int }
+task main() -> int {
+    pilot g: [List<Part>; 2] = [[Part { n: 1 }]; 2]
+    give back g[0].length()
+}
