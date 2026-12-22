@@ -79,7 +79,7 @@ task cli_prebuilt_target_matches(wanted: word, native: word) -> bool {
     -- Linux objects are for glibc. openSUSE's triple ends in "-linux" with no
     -- C library named, so refuse the others by name rather than require "-gnu".
     if native.contains("musl") or native.contains("uclibc") or native.contains("x32") or native.contains("ohos") { give back false }
-    if native.contains("cygwin") or native.contains("msvc") != wanted.contains("msvc") { give back false }
+    if native.contains("cygwin") or native.contains("cygnus") or native.contains("msvc") != wanted.contains("msvc") { give back false }
     give back true
 }
 
@@ -151,15 +151,6 @@ task cli_prebuilt_stage(runtime_dir: word, units: int, ui: bool, stage: int, cla
         index += 1
     }
     give back complete and staged == array_len(units)
-}
-
--- The bundle beside prebuilt/ (freak_runtime.obj and friends) is MinGW's.
--- An MSVC Clang can't link it, so don't try when its own set is packaged.
-task cli_prebuilt_replaces_bundle(runtime_dir: word, clang_executable: word) -> bool {
-    if cli_prebuilt_manifest(runtime_dir) == "" { give back false }
-    -- only MinGW Clangs get a direct ld.lld link plan
-    if cli_lp_ready and cli_lp_clang == clang_executable and cli_lp_linker != "" { give back false }
-    give back cli_prebuilt_clang_target(clang_executable).contains("msvc")
 }
 
 -- 1: linked with packaged runtime objects. -1: build from the sources.
