@@ -59,7 +59,12 @@ static int64_t probe_adopt(int64_t pointer, size_t size) {
     if (result) probe_untrack((void *)(uintptr_t)pointer);
     return result;
 }
+static bool probe_fail_int_word;
+static int64_t probe_try_from_int(int64_t value) {
+    return probe_fail_int_word ? 0 : freak_v4_word_try_from_int(value);
+}
 #define malloc probe_malloc
+#define freak_v4_word_try_from_int probe_try_from_int
 #define realloc probe_realloc
 #define free probe_free
 #define freak_llvm_word_try_adopt_sized probe_adopt
@@ -68,6 +73,7 @@ static int64_t probe_adopt(int64_t pointer, size_t size) {
 #undef realloc
 #undef free
 #undef freak_llvm_word_try_adopt_sized
+#undef freak_v4_word_try_from_int
 
 static void probe_fault(size_t allocation, size_t adoption) {
     probe_allocations = probe_adoptions = 0;
@@ -256,6 +262,17 @@ static void probe_int_cells(void) {
     probe_bytes(joined, whole, strlen(whole));
     freak_v4_word_drop(joined);
     freak_v4_word_drop(word);
+    /* A word that cannot be made is a status, and the cell stays an int. */
+    array = freak_v4_compiler_array_new();
+    freak_v4_compiler_array_push_int(array, 12);
+    int64_t text = 117;
+    probe_fail_int_word = true;
+    assert(freak_v4_compiler_array_get_checked(array, 0, &text) == FREAK_V4_COMPILER_ARRAY_RESOURCE && text == 0);
+    probe_fail_int_word = false;
+    assert(freak_v4_compiler_array_get_checked(array, 0, &text) == FREAK_V4_COMPILER_ARRAY_OK);
+    probe_bytes(text, "12", 2);
+    freak_v4_word_drop(text);
+    freak_v4_compiler_array_release(array);
     /* The same answers as get and push on tickets and indexes that are not live. */
     assert(freak_v4_compiler_array_get_int(array, 0) == 0);
     freak_v4_compiler_array_push_int(array, 1);
