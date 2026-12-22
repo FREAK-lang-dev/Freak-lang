@@ -1,0 +1,23 @@
+-- A task that lends a maybe exclusively drops the old payload it replaces;
+-- the clone taken before keeps its own.
+-- bible: 4.2
+-- expect: run
+-- stdout: old!
+-- stdout: new 2
+-- stdout: none
+
+task rename(lend mut m: maybe<word>, n: int) -> void {
+    if n == 0 { m = nobody } else { m = some("new " + word_from_int(n)) }
+}
+task show(lend m: maybe<word>) -> void { say m.clone() or else "none" }
+task main() -> int {
+    pilot mut m: maybe<word> = some("old" + "!")
+    pilot kept = m.clone()
+    repeat 3 times { rename(lend mut m, 1) }
+    rename(lend mut m, 2)
+    show(lend kept)
+    show(lend m)
+    rename(lend mut m, 0)
+    show(lend m)
+    give back 0
+}

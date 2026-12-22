@@ -1,0 +1,11 @@
+-- Taking the payload of a lent maybe would move it out of the caller.
+-- bible: 4.2
+-- expect: reject borrowck
+-- error: Meiya refuses to move out of a borrowed parameter
+
+task name(lend m: maybe<word>) -> word { give back m or else "-" }
+task main() -> int {
+    pilot m: maybe<word> = some("a" + "b")
+    say name(lend m)
+    give back 0
+}
