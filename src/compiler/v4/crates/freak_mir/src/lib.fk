@@ -8618,6 +8618,44 @@ task v4_mir_sum_list_element_place_is_valid(ty: int, places: int, values: int, p
     give back v4_mir_sum_list_holds(ty, v4_mir_snapshot_field(array_get(places, base), 10), v4_mir_snapshot_field(row, 10))
 }
 
+-- A carrier slot of an aggregate, as rows: a Field or Index place over a
+-- shape, tuple, fixed array or route payload whose slot has exactly the
+-- carrier's type. Meiya moves the slot out like any other owned field.
+task v4_mir_sum_slot_place_is_valid(ty: int, places: int, values: int, place: int) -> bool {
+    if place < 0 or place >= array_len(places) { give back false }
+    pilot row: word = array_get(places, place)
+    pilot base = word_to_int(v4_mir_snapshot_field_raw(row, 6))
+    if base < 0 or base >= array_len(places) or base == place { give back false }
+    pilot owner = v4_mir_snapshot_field(array_get(places, base), 10)
+    if v4_ty_is_lend_type(owner) { owner = v4_ty_lend_target_type(owner) }
+    owner = v4_ty_canonical_type(ty, owner)
+    pilot slot_ty = v4_ty_unknown
+    if v4_mir_snapshot_field(row, 4) == v4_mir_place_index {
+        pilot index = word_to_int(v4_mir_snapshot_field_raw(row, 8))
+        if index < 0 or index >= array_len(values) or not v4_ty_is_fixed_array_type(owner) { give back false }
+        slot_ty = v4_ty_fixed_array_element_type(owner)
+    } else if v4_mir_snapshot_field(row, 4) == v4_mir_place_field {
+        slot_ty = v4_mir_sum_field_type(ty, owner, v4_mir_snapshot_field(row, 7))
+    }
+    if not v4_ty_is_known(slot_ty) { give back false }
+    give back v4_ty_canonical_type(ty, slot_ty) == v4_ty_canonical_type(ty, v4_mir_snapshot_field(row, 10))
+}
+
+-- The declared type of slot `field` of a canonical aggregate type.
+task v4_mir_sum_field_type(ty: int, owner: word, field: word) -> word {
+    if v4_ty_is_tuple_type(owner) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(owner) {
+            if word_from_int(slot) == field { give back v4_ty_tuple_slot_type(owner, slot) }
+            slot += 1
+        }
+        give back v4_ty_unknown
+    }
+    pilot split = v4_index_of_from(field, ":", 0)
+    if split > 0 { give back v4_ty_route_case_field_type_for_name(ty, owner, v4_slice(field, 0, split), v4_slice(field, split + 2, field.length())) }
+    give back v4_ty_shape_field_type_for_name(ty, owner, field)
+}
+
 -- The payload of a box behind a view (`lend maybe<T>`) or a SharedMut guard
 -- local, as rows: v4_mir_place_is_boxed_carrier checks the same on live MIR.
 task v4_mir_sum_boxed_place_is_valid(ty: int, places: int, place: int) -> bool {
@@ -8645,7 +8683,7 @@ task v4_mir_sum_list_row_error(ty: int, values: int, places: int, value: int) ->
     pilot rhs = word_to_int(v4_mir_snapshot_field_raw(row, 8))
     if v4_mir_snapshot_field(row, 11) != "" or v4_mir_snapshot_field(row, 12) != "" or v4_mir_snapshot_field(row, 13) != "" { give back "invalid scalar sum list element row" }
     if kind == v4_mir_rvalue_use_place {
-        if rhs != -1 or (not v4_mir_sum_list_element_place_is_valid(ty, places, values, lhs) and not v4_mir_sum_boxed_place_is_valid(ty, places, lhs)) or v4_mir_snapshot_field(array_get(places, lhs), 10) != v4_mir_snapshot_field(row, 10) { give back "scalar sum projection places are not yet supported" }
+        if rhs != -1 or (not v4_mir_sum_list_element_place_is_valid(ty, places, values, lhs) and not v4_mir_sum_boxed_place_is_valid(ty, places, lhs) and not v4_mir_sum_slot_place_is_valid(ty, places, values, lhs)) or v4_mir_snapshot_field(array_get(places, lhs), 10) != v4_mir_snapshot_field(row, 10) { give back "scalar sum projection places are not yet supported" }
         give back ""
     }
     if kind != v4_mir_rvalue_loop_item { give back "unsupported scalar sum rvalue" }
@@ -8974,8 +9012,8 @@ task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks:
     repeat until row >= array_len(places) {
         pilot place: word = array_get(places, row)
         if v4_ty_is_native_scalar_sum(ty, v4_mir_snapshot_field(place, 10)) {
-            pilot element: bool = v4_mir_sum_list_element_place_is_valid(ty, places, values, row) or v4_mir_sum_boxed_place_is_valid(ty, places, row)
-            if v4_mir_snapshot_field(place, 4) != v4_mir_place_local and v4_mir_snapshot_field(place, 4) != v4_mir_place_return and not element { give back "scalar sum projection places are not yet supported" }
+            pilot element: bool = v4_mir_sum_list_element_place_is_valid(ty, places, values, row) or v4_mir_sum_boxed_place_is_valid(ty, places, row) or v4_mir_sum_slot_place_is_valid(ty, places, values, row)
+            if v4_mir_snapshot_field(place, 4) != v4_mir_place_local and v4_mir_snapshot_field(place, 4) != v4_mir_place_return and not element { give back "scalar sum projection places are not yet supported: " + v4_mir_snapshot_field(place, 5) }
             if v4_mir_snapshot_field(place, 4) == v4_mir_place_local {
                 pilot local = word_to_int(v4_mir_snapshot_field_raw(place, 6))
                 if local < 0 or local >= array_len(locals) { give back "invalid scalar sum place local identity" }
@@ -8996,7 +9034,7 @@ task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks:
             if kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_loop_item {
                 error = v4_mir_sum_list_row_error(ty, values, places, row)
                 if error != "" { give back error }
-            } else if kind != v4_mir_rvalue_use_local and kind != v4_mir_rvalue_call and kind != v4_mir_rvalue_some and kind != v4_mir_rvalue_nobody and kind != v4_mir_rvalue_ok and kind != v4_mir_rvalue_err { give back "unsupported scalar sum rvalue" }
+            } else if kind != v4_mir_rvalue_use_local and kind != v4_mir_rvalue_call and not v4_mir_sum_row_takes_payload(ty, values, value) and kind != v4_mir_rvalue_some and kind != v4_mir_rvalue_nobody and kind != v4_mir_rvalue_ok and kind != v4_mir_rvalue_err { give back "unsupported scalar sum rvalue" }
         }
         row += 1
     }
@@ -9012,6 +9050,18 @@ task v4_mir_scalar_sum_body_rows_error(ty: int, file: int, header: word, blocks:
         row += 1
     }
     give back ""
+}
+
+-- A carrier inside a carrier: the inner one is the payload a take, `?` or
+-- `or else` hands on. Its own row is proven as an extraction; `or else`
+-- reads a proven source and an equal fallback.
+task v4_mir_sum_row_takes_payload(ty: int, values: int, row: word) -> bool {
+    pilot kind = v4_mir_snapshot_field(row, 4)
+    pilot lhs = word_to_int(v4_mir_snapshot_field_raw(row, 7))
+    if lhs < 0 or lhs >= array_len(values) or not v4_ty_is_native_scalar_sum(ty, v4_mir_control_row_type(values, lhs)) { give back false }
+    if kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try { give back true }
+    pilot rhs = word_to_int(v4_mir_snapshot_field_raw(row, 8))
+    give back kind == v4_mir_rvalue_or_else and rhs >= 0 and rhs < array_len(values) and v4_mir_control_row_type(values, rhs) == v4_mir_snapshot_field(row, 10)
 }
 
 task v4_mir_sum_row_call_requires_body(ty: int, values: int, row: word) -> bool {
