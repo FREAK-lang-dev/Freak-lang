@@ -146,7 +146,7 @@ repro) the runtime word guard aborts: `FREAK: V4 word panic: word value is not
 live owned storage`, exit 134. This is a use after scope in generated code, the
 exact class the claim excludes.
 
-**#270 (P1): one word-holding shape passed to two owned parameters.**
+**#270 (P1): one word-holding shape passed to two owned parameters. Fixed.**
 
 ```fk
 shape Note { text: word }
@@ -164,10 +164,15 @@ task main() -> int {
 
 Both parameters drop the same word. The runtime guard turns the double free
 into an abort (`word value is not live owned storage`, exit 134). The same
-double transfer of a `List<T>` is refused; shapes and other aggregates with
-owned leaves are not.
+double transfer of a `List<T>` was refused; shapes and other aggregates with
+owned leaves were not. Meiya now refuses any use of a value after the statement
+itself moved it (`n was moved earlier in statement 1, which then uses n
+again`): two arguments, two operands, two interpolations, a by-value `self`
+called twice, or a field read after the whole value is taken. Generic bodies
+are checked per instance. Evidence: the `statement_*` cases in
+`tests/v4_safety/cases/borrowck_moves`.
 
-The runtime word guard is why neither hole corrupts the heap today. It is
+The runtime word guard is why neither hole corrupted the heap. It is
 defense in depth, not a proof: it covers owned words only, and #324 shows a
 dangling read it cannot see.
 
@@ -278,7 +283,7 @@ The README can say "memory safe" (meaning: safe code, outside `trust me` and
 `extern`, cannot cause use after free, double free, out-of-bounds access, or
 reads of uninitialized or dead memory) when all of these hold:
 
-1. #324 and #270 fixed in Meiya, with safety cases (both accepted today).
+1. #324 fixed in Meiya, with safety cases (accepted today). #270 is fixed.
 2. #245 fixed in the checker (definite initialization), not only fenced at
    codegen; same for #248 and #326.
 3. A decision on extern call gating (3.4), and the bible made consistent.

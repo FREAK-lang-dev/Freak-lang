@@ -50,7 +50,7 @@ A body is `clean` or `blocked`. Any error stops the build after the
 
 - **Moves.** Non-copy values (`word`, lists, maps, shapes that own them,
   owned `dyn`, closures that capture owners) move on assignment, call and
-  return. Use after move is an error. A value moved on some paths only gets a
+  return. Use after move is an error, also later in the same statement. A value moved on some paths only gets a
   drop flag.
 - **Loans.** `lend` is shared, `lend mut` is exclusive. Loans are tracked
   through locals, aggregate fields (projection-aware holders), closure
