@@ -1,0 +1,22 @@
+-- V3.5 built-ins on V4 that need the native runtime: ByteBuffer.byte_at /
+-- set_byte (bible 7.14) and the prelude's ask (bible 7.1).
+task bytes() {
+    pilot b = ByteBuffer::new()
+    b.write_byte(7)
+    b.write_byte(8)
+    b.set_byte(0, 9)
+    say b.byte_at(0)
+    say b.byte_at(1)
+    say b.length()
+    say b.byte_at(5)
+    say b.status()
+    b.release()
+}
+
+task main() {
+    bytes()
+    pilot name = ask("name? ")
+    say "hi {name}"
+    -- End of input reads as an empty line.
+    say ask("again? ").length()
+}
