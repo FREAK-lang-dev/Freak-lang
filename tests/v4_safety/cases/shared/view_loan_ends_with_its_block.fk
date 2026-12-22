@@ -1,0 +1,27 @@
+-- A loan of a view's field cannot outlive the view: its read of the box ends
+-- with the block.
+-- bible: 4.4
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+task main() -> int {
+    pilot x = ship(1)
+    pilot mut k = lend x
+    pilot s = Shared::new(fleet(3))
+    if true {
+        pilot v = s.borrow()
+        k = lend v.flag
+    }
+    give back hp_of(k)
+}

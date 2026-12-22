@@ -1,0 +1,23 @@
+-- A view through a view still borrows the outer handle.
+-- bible: 4.4
+-- expect: reject borrowck
+-- error: Meiya refuses this move while the value is borrowed
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+task main() -> int {
+    pilot outer = Shared::new(ship(3))
+    pilot v = outer.borrow()
+    pilot w = v.borrow()
+    pilot moved = outer
+    give back w.hp
+}
