@@ -1,0 +1,9 @@
+-- bible: 10
+-- expect: reject mir
+-- error: array length of local declaration xs must be compile-time constant
+
+task main() -> int {
+    pilot n = 3
+    pilot xs: [int; n] = [0; 3]
+    give back 0
+}

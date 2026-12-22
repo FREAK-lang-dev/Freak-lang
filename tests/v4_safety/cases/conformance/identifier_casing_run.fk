@@ -1,0 +1,10 @@
+-- bible: 8
+-- expect: run
+-- stdout: 3
+
+task main() -> int {
+    pilot Pilot = 1
+    pilot Some = 2
+    say Pilot + Some
+    give back 0
+}

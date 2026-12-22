@@ -1,0 +1,7 @@
+-- bible: 8
+-- expect: reject parse
+-- error: unexpected token at top level|Task
+
+Task f() -> int { give back 1 }
+
+task main() -> int { give back 0 }

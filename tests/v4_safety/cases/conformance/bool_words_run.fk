@@ -1,0 +1,12 @@
+-- bible: 1.3
+-- expect: run
+-- stdout: true
+-- stdout: false
+-- stdout: true
+
+task main() -> int {
+    say yes
+    say no
+    say hai and not iie
+    give back 0
+}

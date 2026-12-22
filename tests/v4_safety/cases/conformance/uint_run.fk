@@ -1,0 +1,18 @@
+-- bible: 1.3
+-- expect: run
+-- stdout: true
+-- stdout: true
+-- stdout: 5
+-- stdout: 42
+
+task main() -> int {
+    pilot a: uint = 18446744073709551615u
+    pilot b: uint = 3
+    -- Signed 64-bit arithmetic would read a as -1.
+    say a > b
+    say a / b == 6148914691236517205u
+    pilot last = a % 10u
+    say last.to_int()
+    say 42u.to_int()
+    give back 0
+}

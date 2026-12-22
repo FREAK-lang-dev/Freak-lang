@@ -1,0 +1,32 @@
+-- bible: 1.11
+-- expect: run
+-- stdout: 3
+-- stdout: w
+-- stdout: 1
+-- stdout: two
+-- stdout: two
+-- stdout: 7
+-- stdout: -1
+
+shape Pair<A, B> { first: A, second: B }
+
+task ident<T>(x: T) -> T { give back x }
+
+task first_or_nobody<T>(list: List<T>) -> maybe<T> {
+    if list.length == 0 { give back nobody }
+    give back some(list[0])
+}
+
+task main() -> int {
+    say ident(3)
+    say ident("w")
+    pilot p = Pair<int, word> { first: 1, second: "two" }
+    say p.first
+    say p.second
+    pilot q = Pair { first: 1, second: "two" }
+    say q.second
+    say first_or_nobody([7, 8]) or else 0
+    pilot e: List<int> = []
+    say first_or_nobody(e) or else -1
+    give back 0
+}
