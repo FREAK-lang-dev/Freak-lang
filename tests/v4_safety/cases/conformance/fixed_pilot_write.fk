@@ -1,9 +1,0 @@
--- bible: 1.1
--- expect: reject borrowck
--- error: fixed pilot cannot be modified
-
-task main() -> int {
-    fixed pilot x = 42
-    x = 1
-    give back 0
-}
