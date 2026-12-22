@@ -1,0 +1,21 @@
+-- A mutating method on a part of a loan-bearing capture that holds no loan
+-- installs none.
+-- bible: 1.8
+-- expect: run
+-- stdout: 4
+-- stdout: 9
+
+shape Ship { hp: int }
+impl Ship {
+    task hit(lend mut self, d: int) -> void { self.hp = self.hp - d }
+}
+task main() -> int {
+    pilot a = Ship { hp: 9 }
+    pilot mut p = (lend a, Ship { hp: 7 })
+    pilot f = mut |k: int| { p.1.hit(k) }
+    f(1)
+    f(2)
+    say p.1.hp
+    say p.0.hp
+    give back 0
+}

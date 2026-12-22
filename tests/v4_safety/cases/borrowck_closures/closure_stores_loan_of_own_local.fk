@@ -1,0 +1,17 @@
+-- A value of the closure's body does not outlive a call.
+-- bible: 4.1
+-- expect: reject mir
+-- error: Meiya cannot follow this closure write into loan-bearing captured storage
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    pilot aim = mut |k: int| {
+        pilot t = Ship { hp: k }
+        p.r = lend t
+    }
+    aim(1)
+    give back p.r.hp
+}
