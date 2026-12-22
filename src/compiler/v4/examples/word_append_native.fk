@@ -1,0 +1,75 @@
+-- Appending in place (native): `text = text + piece` may grow text's own
+-- storage. Every line below would differ if it ever wrote into a word that
+-- something else still reads, or lost or repeated a piece.
+shape Page {
+    title: word,
+    body: word,
+}
+
+impl Page {
+    task add(lend mut self, more: word) -> void {
+        self.body = self.body + more + ";"
+    }
+    task size(lend self) -> int {
+        give back self.body.length()
+    }
+}
+
+task repeated_tail(start: word, count: int) -> word {
+    pilot mut out: word = start
+    pilot mut i: int = 0
+    repeat until i >= count {
+        out = out + "<" + i.to_word() + ">"
+        i += 1
+    }
+    give back out
+}
+
+task main() -> int {
+    -- A literal is constant: the first append must copy it.
+    pilot mut turn: int = 0
+    repeat until turn >= 2 {
+        pilot mut text: word = "seed"
+        text = text + "-a"
+        text += "-b"
+        say text
+        turn += 1
+    }
+
+    -- A copy keeps its own value while the original grows, and back.
+    pilot mut first: word = "one" + "two"
+    pilot second: word = first + ""
+    first = first + "three"
+    say first + " " + second
+
+    -- The target on both sides, in the join and after it.
+    pilot mut twice: word = "ab" + "cd"
+    twice = twice + twice
+    twice = twice + "-" + twice
+    say twice
+
+    -- A right operand that reads the target before the join takes it.
+    pilot mut counted: word = "xyz" + ""
+    counted = counted + counted.length().to_word()
+    counted = counted + "/" + counted.length().to_word()
+    say counted
+
+    -- Past the short-word storage, then on through several growths.
+    pilot long: word = repeated_tail("", 40)
+    say long.length()
+    say long.substring(0, 12) + long.substring(long.length() - 8, 8)
+
+    -- Not only ASCII: the scalar count follows.
+    pilot mut star: word = "★" + ""
+    star = star + "é" + "!"
+    say star + " " + star.length().to_word() + " " + star.bytes().to_word()
+
+    -- Fields, directly and through a mutable loan.
+    pilot mut page = Page { title: "t", body: "" }
+    page.body = page.body + "start"
+    page.title += page.body
+    page.add("x")
+    page.add("yy")
+    say page.title + " " + page.body + " " + page.size().to_word()
+    give back 0
+}
