@@ -225,9 +225,12 @@ task cli_fail_quote(seed: int) -> word {
 -- ── Version Display ──────────────────────────────────
 -- Release builds are stamped "release-v<version>" by release.yml; any other
 -- build says it is a development build, so "tested on 0.16.0" means a release.
+-- Dev pre-releases (dev-release.yml) are stamped "prerelease-v<version>" and
+-- show that version, e.g. 0.17.0-dev.3; VERSION still names the last release.
 -- A builder may stamp "dev-<sha>" to show which commit it came from.
 task cli_version_display() -> word {
     if FREAK_V35_BUILD_ID == "release-v" + CLI_VERSION { give back CLI_VERSION }
+    if FREAK_V35_BUILD_ID.starts_with("prerelease-v") { give back FREAK_V35_BUILD_ID.substring(12, FREAK_V35_BUILD_ID.length() - 12) }
     if FREAK_V35_BUILD_ID.starts_with("dev-") { give back CLI_VERSION + "-dev+" + FREAK_V35_BUILD_ID.substring(4, FREAK_V35_BUILD_ID.length() - 4) }
     give back CLI_VERSION + "-dev"
 }
