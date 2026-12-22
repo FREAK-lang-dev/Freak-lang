@@ -357,6 +357,81 @@ int main(void) {
 }
 """
 
+# Each task calls the previous one twice: forcing every intra-module call
+# inline would expand this 15-task DAG exponentially.
+DAG_FK = """task r2f_dag0(x: int) -> int {
+    give back x + 1
+}
+
+task r2f_dag1(x: int) -> int {
+    give back r2f_dag0(x) + r2f_dag0(x + 1)
+}
+
+task r2f_dag2(x: int) -> int {
+    give back r2f_dag1(x) + r2f_dag1(x + 1)
+}
+
+task r2f_dag3(x: int) -> int {
+    give back r2f_dag2(x) + r2f_dag2(x + 1)
+}
+
+task r2f_dag4(x: int) -> int {
+    give back r2f_dag3(x) + r2f_dag3(x + 1)
+}
+
+task r2f_dag5(x: int) -> int {
+    give back r2f_dag4(x) + r2f_dag4(x + 1)
+}
+
+task r2f_dag6(x: int) -> int {
+    give back r2f_dag5(x) + r2f_dag5(x + 1)
+}
+
+task r2f_dag7(x: int) -> int {
+    give back r2f_dag6(x) + r2f_dag6(x + 1)
+}
+
+task r2f_dag8(x: int) -> int {
+    give back r2f_dag7(x) + r2f_dag7(x + 1)
+}
+
+task r2f_dag9(x: int) -> int {
+    give back r2f_dag8(x) + r2f_dag8(x + 1)
+}
+
+task r2f_dag10(x: int) -> int {
+    give back r2f_dag9(x) + r2f_dag9(x + 1)
+}
+
+task r2f_dag11(x: int) -> int {
+    give back r2f_dag10(x) + r2f_dag10(x + 1)
+}
+
+task r2f_dag12(x: int) -> int {
+    give back r2f_dag11(x) + r2f_dag11(x + 1)
+}
+
+task r2f_dag13(x: int) -> int {
+    give back r2f_dag12(x) + r2f_dag12(x + 1)
+}
+
+task r2f_dag14(x: int) -> int {
+    give back r2f_dag13(x) + r2f_dag13(x + 1)
+}
+"""
+
+DAG_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+extern int64_t r2f_dag14(int64_t);
+int main(void) {
+    /* f14(0) = 2^14 * 1 + 14 * 2^13 */
+    if (r2f_dag14(0) != 131072) return 1;
+    puts("R2F_DAG_OK");
+    return 0;
+}
+"""
+
 
 def run(cmd, cwd, *, expect=None):
     cmd = [str(x) for x in cmd]
@@ -396,6 +471,17 @@ def test_subset(root: Path, cli: Path, driver: str, backend: str, opt: str) -> N
     run([GCC, "-std=c11", "-O2", "-Werror", "-Wall", "harness.c", "liblang.a", "-o", "harness"], work)
     assert "R2F_LANG_OK" in run([work / "harness"], work)
     print(f"lang {backend} -O{opt}: OK", flush=True)
+
+
+def test_call_dag(root: Path, cli: Path, opt: str) -> None:
+    work = root / f"dag-c-{opt}"
+    work.mkdir()
+    (work / "dag.fk").write_text(DAG_FK, encoding="ascii")
+    (work / "h.c").write_text(DAG_HARNESS_C, encoding="ascii")
+    run([cli, "runtime", "compile", "--backend", "c", f"-O{opt}", "-o", "dag.o", "dag.fk"], work)
+    run([GCC, "-std=c11", "-O2", "-Werror", "-Wall", "h.c", "dag.o", "-o", "h"], work)
+    assert "R2F_DAG_OK" in run([work / "h"], work)
+    print(f"call DAG c -O{opt}: OK", flush=True)
 
 
 def test_experimental(root: Path, cli: Path, driver: str, backend: str, opt: str) -> None:
@@ -485,6 +571,8 @@ def main() -> None:
             for opt in ("0", "2", "3"):
                 test_subset(root, cli, driver, backend, opt)
                 test_experimental(root, cli, driver, backend, opt)
+        for opt in ("0", "2", "3"):
+            test_call_dag(root, cli, opt)
         for name, (src, expected) in NEGATIVES.items():
             work = root / f"neg-{name}"
             work.mkdir()
