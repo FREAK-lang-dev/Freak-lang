@@ -106,6 +106,8 @@ EXPECTED = {
                            'satisfies 0.9.1 [=0.9.1] yes\nsatisfies 3.0.0 [*] yes\nmatches yes\n'),
     # std::json from std/: copy of its check_v4.NATIVE_STD_PROGRAMS row.
     "std_json_native.fk": 'true\no 5\nTakeru\n2.5\n13\n4 -2 true true\ncafé 🙂 "q"\ntrue false tags\n{"name":"Takeru","rank":2.5,"wins":12,"tags":[1,-2,true,null],"note":"café 🙂 \\"q\\""}\n{\n  "squad": "A-01",\n  "list": [\n    7,\n    0.25,\n    false\n  ]\n}\n[[1,[2,[3]]],{"a":{"b":[]}}]\nfalse 12\nexpected \']\' got \'}\'\n["日本 é","aqb\\"",1.5e3,"ü"] 4\n9\nunexpected \'ü\'\nunexpected \'t\'\n',
+    # Copy of check_v4.NATIVE_PARITY_BLOCKER_PROGRAMS' word_to_num row.
+    "word_to_num_native.fk": "3.14\n-12\n5\n5\n0.001\n0\n1.52\n" + "nobody\n" * 11 + "2.25\n2\n1\n4.5\n0\n",
     # Copy of check_v4.NATIVE_V35_METHODS_EXPECTED: split pieces, fills, clears.
     "v35_methods_native.fk": ("true\nfalse\n3, 5\n100\n0\n100\n0\n1.5;1.5\ntrue\ntrue true\nfalse\n8\nin\nw2,w2\n0\n4\n"
                               "a|b||c\ntrue\nfalse\na|b||c|ax\none+two+\nagain\n1\nwhole\nx\ny\nz\nabc\nab\n0\n"
