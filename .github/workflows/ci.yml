@@ -369,6 +369,11 @@ jobs:
           path: ${{ runner.temp }}/v35-http-release/
           if-no-files-found: ignore
 
+      - name: Test - HTTP server hard round (uploads, pipelining, resets)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python -B -u tests/v3_http_hardround.py ./build/freak$EXT --quick
+
       - name: Test suite (regression tests)
         shell: bash
         run: |
@@ -1013,6 +1018,11 @@ jobs:
           name: v35-http-release-${{ runner.os }}
           path: ${{ runner.temp }}/v35-http-release/
           if-no-files-found: ignore
+
+      - name: Test - HTTP server hard round (uploads, pipelining, resets)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python -B -u tests/v3_http_hardround.py ./build/freak$EXT --quick
 
       - name: Test suite (regression tests)
         shell: bash
