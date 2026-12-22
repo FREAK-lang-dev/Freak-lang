@@ -1,0 +1,41 @@
+-- Shapes that reach themselves through a maybe: a Shared chain and a tree
+-- of child lists. A field behind a loan is cloned to look inside it, and a
+-- clone of a handle is one more reference (bible 4.4, 5.1).
+use std::mem::Shared
+shape Link { name: word, next: maybe<Shared<Link>> }
+shape Tree { size: int, kids: maybe<List<Tree>> }
+
+task link(name: word, next: maybe<Shared<Link>>) -> Shared<Link> {
+    give back Shared::new(Link { name: name + "!", next: next })
+}
+task walk(lend from: Shared<Link>) -> int {
+    pilot view = from.borrow()
+    say view.name
+    check view.next.clone() {
+        got further -> give back 1 + walk(lend further)
+        nobody -> give back 1
+    }
+}
+task tree(depth: int) -> Tree {
+    if depth == 0 { give back Tree { size: 1, kids: nobody } }
+    give back Tree { size: depth + 1, kids: some([tree(depth - 1), tree(depth - 1)]) }
+}
+task total(lend from: Tree) -> int {
+    pilot mut sum = from.size
+    check from.kids.clone() {
+        got kids -> {
+            for each kid in kids { sum += total(lend kid) }
+        }
+        nobody -> say "leaf"
+    }
+    give back sum
+}
+task main() {
+    pilot tail = link("c", nobody)
+    pilot chain = link("a", some(link("b", some(tail.clone()))))
+    say walk(lend chain)
+    say walk(lend tail)
+    pilot small = tree(2)
+    say total(lend small)
+    pilot unused = tree(3)
+}
