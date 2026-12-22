@@ -1,0 +1,22 @@
+-- A borrow capture never gives the owner's box away.
+-- bible: 5.2
+-- expect: reject borrowck
+-- error: Meiya refuses to move out of a borrowed parameter
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task keep(u: dyn Unit) -> int { give back u.power() }
+task main() -> int {
+    pilot unit: dyn Unit = tank(9)
+    pilot take = |k: int| => k + keep(unit)
+    say take(1)
+    give back take(1)
+}

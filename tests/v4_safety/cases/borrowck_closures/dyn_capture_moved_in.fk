@@ -1,0 +1,20 @@
+-- An environment has no drop of its own yet, so it cannot own a box.
+-- bible: 5.2
+-- expect: reject codegen
+-- error: native closure captures that move words are not yet supported: unit
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot unit: dyn Unit = tank(9)
+    pilot take = move |k: int| => k + unit.power()
+    give back take(1)
+}
