@@ -5003,7 +5003,7 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
         say cli_box_bot(45)
     }
     say ""
-    say "  " + C_DIM + C_ITALIC + cli_random_quote(total_ms) + C_RESET
+    if not cli_waifu_here() { say "  " + C_DIM + C_ITALIC + cli_random_quote(total_ms) + C_RESET }
     say ""
     if owns_clock { sw_report() }
 
@@ -5026,7 +5026,7 @@ task cli_build_report_failure(owns_clock: bool) -> void {
         say ""
         say "  " + C_BRED + SYM_SKULL + " BUILD FAILED" + C_RESET
     }
-    say "  " + C_DIM + C_ITALIC + cli_fail_quote(total_ms) + C_RESET
+    if not cli_waifu_here() { say "  " + C_DIM + C_ITALIC + cli_fail_quote(total_ms) + C_RESET }
     if not view_live { say "  " + C_DIM + "Time:   " + word_from_int(total_ms) + "ms" + C_RESET }
     say ""
     if owns_clock { sw_report() }

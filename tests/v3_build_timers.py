@@ -33,6 +33,7 @@ def run(freak, repo, *args, env=None, timeout=600):
     merged.pop("FREAK_PLAIN", None)
     merged.pop("COLUMNS", None)
     merged.pop("FREAK_MOTION", None)
+    merged.pop("FREAK_WAIFU", None)
     # Windows without a modern terminal (CI has none) gets ASCII art, which has
     # no scenes. Ask for the same drawings everywhere.
     merged.pop("FREAK_ASCII", None)
@@ -153,6 +154,21 @@ def main() -> int:
         passed = run(freak, repo, "run", str(echo), "--no-animation", "--", "--no-animation")
         assert passed.returncode == 0 and b"\n2\n--no-animation\n" in passed.stdout.replace(b"\r", b""), passed.stdout
         print("reduced motion, no animation, precedence and pass-through: OK", flush=True)
+
+        captain = b"CAPTAIN TOMOSHI"
+        for shown in (live_build("--waifu"), live_build(FREAK_WAIFU="1")):
+            plain = STYLE.sub(b"", shown)
+            assert plain.index(b"BUILD SUCCESSFUL") < plain.index(captain), shown
+        assert captain not in STYLE.sub(b"", live_build())
+        assert captain not in STYLE.sub(b"", live_build("--no-waifu", FREAK_WAIFU="1"))
+        still = live_build("--waifu", "--no-animation")
+        assert captain in STYLE.sub(b"", still) and not CURSOR_MOVE.search(still), still
+        # She never reaches a pipe or the program that `freak run` starts.
+        piped = run(freak, repo, "build", str(hello), "--waifu", env={"FREAK_WAIFU": "1"})
+        assert piped.returncode == 0 and captain not in piped.stdout and HALF_BLOCK not in piped.stdout, piped.stdout
+        passed = run(freak, repo, "run", str(echo), "--waifu", "--", "--waifu")
+        assert passed.returncode == 0 and b"\n2\n--waifu\n" in passed.stdout.replace(b"\r", b""), passed.stdout
+        print("waifu mode is opt-in, after the result, and absent from pipes: OK", flush=True)
     return 0
 
 

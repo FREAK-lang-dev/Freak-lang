@@ -7,8 +7,11 @@
 -- under it. She follows the motion policy in fx.fk, never waits, and never
 -- appears in plain output (pipes, CI, FREAK_PLAIN).
 --
--- To redraw her, edit the rows below: one letter is one pixel, "." is
--- transparent. To recolour her hair, change H, h and L in cli_waifu_palette.
+-- She has two bodies, both generated into waifu_art.fk by
+-- tools/waifu/tomoshi.py (redraw or recolour her there):
+--   image   240x240 Sixel, for terminals that can show pictures
+--   pixels  32x32 half-block pixels, for every other terminal
+-- FREAK_WAIFU_ART=image|pixels overrides the choice.
 -- ===================================================================
 
 pilot cli_waifu_on = false
@@ -21,156 +24,164 @@ pilot CLI_WAIFU_JUDGE = 4
 pilot CLI_WAIFU_HAPPY = 5
 pilot CLI_WAIFU_WINK = 6
 
--- Portrait size in pixels. The height is the stage's: CLI_FX_ROWS * 2.
-pilot CLI_WAIFU_W = 24
-pilot CLI_WAIFU_H = 18
 -- Columns between her and whatever is next to her.
 pilot CLI_WAIFU_GAP = 2
--- The part of a row that changes with her mood: rows 8..13, columns 5..18.
-pilot CLI_WAIFU_FACE_X = 5
-pilot CLI_WAIFU_FACE_Y = 8
-pilot CLI_WAIFU_FACE_W = 14
-pilot CLI_WAIFU_FACE_H = 6
 
--- ── Portrait ─────────────────────────────────────────
+-- True when she comments on results; the usual closing quote then stays out.
+task cli_waifu_here() -> bool {
+    give back cli_waifu_on and view_live
+}
+
+-- ── Which body ───────────────────────────────────────
+
+-- -1 not looked yet, 0 pixels, 1 image.
+pilot cli_waifu_art = -1
+-- Size of a character cell in pixels. Windows Terminal always scales Sixel as
+-- if a cell were 10x20; other terminals are asked.
+pilot cli_waifu_cell_w = 10
+pilot cli_waifu_cell_h = 20
+-- Cells below 18 pixels would cut her chin off the nine-row stage. Above 30 she
+-- would shrink to a stamp.
+pilot CLI_WAIFU_CELL_MIN = 18
+pilot CLI_WAIFU_CELL_MAX = 30
+-- Asks the terminal for its cell size (CSI 16 t) and features (CSI c; 4 means
+-- Sixel). Every terminal answers the second, so it ends the wait; `time 2`
+-- gives up after 0.2 s of silence.
+pilot CLI_WAIFU_ASK = "exec 2>/dev/null </dev/tty; old=$(stty -g) || exit 0; trap 'stty \"$old\"' EXIT; stty raw -echo min 0 time 2; printf '\\033[16t\\033[c' >/dev/tty; reply=; while part=$(dd bs=64 count=1); [ -n \"$part\" ]; do reply=\"$reply$part\"; case $part in *c) break;; esac; done; printf %s \"$reply\" | tr '\\033' '~'"
+
+task cli_waifu_image() -> bool {
+    if cli_waifu_art >= 0 { give back cli_waifu_art == 1 }
+    cli_waifu_art = 0
+    pilot wanted = process::env("FREAK_WAIFU_ART")
+    if wanted == "pixels" { give back false }
+    -- The image needs the cursor to move, and pixels need no terminal support.
+    if cli_fx_motion == CLI_FX_OFF or C_RESET == "" or CLI_ASCII_ART { give back false }
+    if process::platform_is_windows() {
+        -- Windows Terminal, which shows Sixel since 1.22.
+        if wanted == "image" or process::env("WT_SESSION") != "" { cli_waifu_art = 1 }
+        give back cli_waifu_art == 1
+    }
+    pilot reply = process::exec_capture(CLI_WAIFU_ASK)
+    pilot sixel = false
+    pilot parts = reply.trim()
+    -- Replies look like ~[6;20;10t~[?62;4;22c
+    pilot at = cli_waifu_find(parts, "~[6;", 0)
+    if at >= 0 {
+        pilot middle = cli_waifu_find(parts, ";", at + 4)
+        pilot last = cli_waifu_find(parts, "t", at + 4)
+        if middle > 0 and last > middle {
+            pilot high = parts.substring(at + 4, middle - at - 4)
+            pilot wide = parts.substring(middle + 1, last - middle - 1)
+            if is_numeric(high) and is_numeric(wide) and high.to_int() > 0 and wide.to_int() > 0 {
+                cli_waifu_cell_h = high.to_int()
+                cli_waifu_cell_w = wide.to_int()
+            }
+        }
+    }
+    pilot features = cli_waifu_find(parts, "~[?", 0)
+    if features >= 0 {
+        pilot list = parts.substring(features + 3, parts.length() - features - 3)
+        sixel = list.contains(";4;") or list.contains(";4c")
+    }
+    if (sixel and cli_waifu_cell_h >= CLI_WAIFU_CELL_MIN and cli_waifu_cell_h <= CLI_WAIFU_CELL_MAX) or wanted == "image" { cli_waifu_art = 1 }
+    give back cli_waifu_art == 1
+}
+
+task cli_waifu_find(text: word, piece: word, start: int) -> int {
+    pilot i = start
+    repeat until i + piece.length() > text.length() {
+        if text.substring(i, piece.length()) == piece { give back i }
+        i += 1
+    }
+    give back -1
+}
+
+-- ── Pixels ───────────────────────────────────────────
 
 -- First of her palette entries, in the order of CLI_WAIFU_INKS.
 pilot CLI_WAIFU_BASE = 201
-pilot CLI_WAIFU_INKS = "HhLSsECcWMBJjGNnK"
+-- The stage shows her from the brim of the cap to the chin: a CLI_WAIFU_W wide
+-- window into the portrait.
+pilot CLI_WAIFU_W = 24
+pilot CLI_WAIFU_STAGE_X = 4
+pilot CLI_WAIFU_STAGE_Y = 9
 
-task cli_waifu_palette() -> void {
-    cli_fx_add(255, 79, 163)   -- H hair
-    cli_fx_add(168, 39, 127)   -- h hair shadow
-    cli_fx_add(255, 159, 208)   -- L hair shine
-    cli_fx_add(255, 220, 200)   -- S skin
-    cli_fx_add(232, 168, 144)   -- s skin shadow
-    cli_fx_add(42, 22, 56)   -- E lashes
-    cli_fx_add(53, 214, 255)   -- C eye light
-    cli_fx_add(27, 127, 208)   -- c eye dark
-    cli_fx_add(255, 255, 255)   -- W white
-    cli_fx_add(184, 50, 79)   -- M lips
-    cli_fx_add(255, 154, 154)   -- B blush
-    cli_fx_add(232, 236, 255)   -- J uniform
-    cli_fx_add(143, 154, 200)   -- j uniform shadow
-    cli_fx_add(255, 200, 69)   -- G gold
-    cli_fx_add(58, 66, 112)   -- N headset
-    cli_fx_add(53, 214, 255)   -- n headset light
-    cli_fx_add(43, 47, 82)   -- K trim
+-- One pixel row of her for the stage, as letters; "." is transparent.
+task cli_waifu_stage_row(mood: int, y: int) -> word {
+    give back cli_waifu_pixels(mood, y + CLI_WAIFU_STAGE_Y).substring(CLI_WAIFU_STAGE_X, CLI_WAIFU_W)
 }
 
-task cli_waifu_body(y: int) -> word {
-    if y == 0 { give back ".....jJJJJJJJJJJJJj....." }
-    if y == 1 { give back "....jJJJJJJGGJJJJJJj...." }
-    if y == 2 { give back "....jJJJJJGGGGJJJJJj...." }
-    if y == 3 { give back "...KKKKKKKKKKKKKKKKKK..." }
-    if y == 4 { give back "...hNNNNNNNNNNNNNNNNh..." }
-    if y == 5 { give back "..hHHHHLLHHHHHHLLHHHHh.." }
-    if y == 6 { give back "..hHHHHHHHSHHHHHHHHHHh.." }
-    if y == 7 { give back "..hHHHhSHHSSHHSSShHHHh.." }
-    if y == 8 { give back ".NhHHSSSSSSSHSSSSSSHHhN." }
-    if y == 9 { give back "NnhHhSSSSSSSSSSSSSShHhnN" }
-    if y == 10 { give back "NnhHhSSSSSSSSSSSSSShHhnN" }
-    if y == 11 { give back ".NhHHsSSSSSSSSSSSSsHHhN." }
-    if y == 12 { give back "..hNHhSSSSSSSSSSSShHHh.." }
-    if y == 13 { give back "..hHNNNsSSSSSSSSs.HHHh.." }
-    if y == 14 { give back "..hHHH..ssSSSSss..HHHh.." }
-    if y == 15 { give back ".hHHH.jJKssssssKJj.HHHh." }
-    if y == 16 { give back ".hHH.GJJJKKssKKJJJG.HHh." }
-    give back "hHH.jJJJJJGKKGJJJJJj.HHh"
-}
-
-task cli_waifu_face_idle(y: int) -> word {
-    if y == 0 { give back "SEEEESSHSEEEES" }
-    if y == 1 { give back "SSWCESSSSECWSS" }
-    if y == 2 { give back "SSScCSSSSCcSSS" }
-    if y == 3 { give back "sSSSSSSSSSSSSs" }
-    if y == 4 { give back "hSSSSSMMMSSESh" }
-    give back "NNsSSSSSSSSs.H"
-}
-
-task cli_waifu_face_talk(y: int) -> word {
-    if y == 0 { give back "SEEEESSHSEEEES" }
-    if y == 1 { give back "SSWCESSSSECWSS" }
-    if y == 2 { give back "SSScCSSSSCcSSS" }
-    if y == 3 { give back "sSSSSSSSSSSSSs" }
-    if y == 4 { give back "hSSSSSMMSSSESh" }
-    give back "NNsSSSMMSSSs.H"
-}
-
-task cli_waifu_face_blink(y: int) -> word {
-    if y == 0 { give back "SSSSSSSHSSSSSS" }
-    if y == 1 { give back "SEEEESSSSEEEES" }
-    if y == 2 { give back "SSSSSSSSSSSSSS" }
-    if y == 3 { give back "sSSSSSSSSSSSSs" }
-    if y == 4 { give back "hSSSSSMMMSSESh" }
-    give back "NNsSSSSSSSSs.H"
-}
-
-task cli_waifu_face_dere(y: int) -> word {
-    if y == 0 { give back "SSSSSSSHSSSSSS" }
-    if y == 1 { give back "SEEEESSSSEEEES" }
-    if y == 2 { give back "SSCEWSSSSCEWSS" }
-    if y == 3 { give back "BBBSSSSSSSSBBB" }
-    if y == 4 { give back "hSSSSSMMSSSESh" }
-    give back "NNsSSSSSSSSs.H"
-}
-
-task cli_waifu_face_judge(y: int) -> word {
-    if y == 0 { give back "SEESSSSHSSSEES" }
-    if y == 1 { give back "SEEEESSSSEEEES" }
-    if y == 2 { give back "SSWCESSSSWCESS" }
-    if y == 3 { give back "sSSSSSSSSSSSSs" }
-    if y == 4 { give back "hSSSSSMMSSSESh" }
-    give back "NNsSSMSSMSSs.H"
-}
-
-task cli_waifu_face_happy(y: int) -> word {
-    if y == 0 { give back "SSSSSSSHSSSSSS" }
-    if y == 1 { give back "SSEESSSSSEESSS" }
-    if y == 2 { give back "SESSESSSESSESS" }
-    if y == 3 { give back "BBSSSSSSSSSSBB" }
-    if y == 4 { give back "hSSSSMWWMSSESh" }
-    give back "NNsSSSMMSSSs.H"
-}
-
-task cli_waifu_face_wink(y: int) -> word {
-    if y == 0 { give back "SEEEESSHSSSSES" }
-    if y == 1 { give back "SSWCESSSSEEEES" }
-    if y == 2 { give back "SSScCSSSSSSSSS" }
-    if y == 3 { give back "sSSSSSSSSMSSSs" }
-    if y == 4 { give back "hSSSSSMMMSSESh" }
-    give back "NNsSSSSSSSSs.H"
-}
-
-task cli_waifu_face(mood: int, y: int) -> word {
-    if mood == CLI_WAIFU_TALK { give back cli_waifu_face_talk(y) }
-    if mood == CLI_WAIFU_BLINK { give back cli_waifu_face_blink(y) }
-    if mood == CLI_WAIFU_DERE { give back cli_waifu_face_dere(y) }
-    if mood == CLI_WAIFU_JUDGE { give back cli_waifu_face_judge(y) }
-    if mood == CLI_WAIFU_HAPPY { give back cli_waifu_face_happy(y) }
-    if mood == CLI_WAIFU_WINK { give back cli_waifu_face_wink(y) }
-    give back cli_waifu_face_idle(y)
-}
-
--- One pixel row of her as letters; rows above or below her are transparent.
-task cli_waifu_row(mood: int, y: int) -> word {
-    if y < 0 or y >= CLI_WAIFU_H { give back "........................" }
-    pilot row = cli_waifu_body(y)
-    pilot inside = y - CLI_WAIFU_FACE_Y
-    if inside < 0 or inside >= CLI_WAIFU_FACE_H { give back row }
-    pilot after = CLI_WAIFU_FACE_X + CLI_WAIFU_FACE_W
-    give back row.substring(0, CLI_WAIFU_FACE_X) + cli_waifu_face(mood, inside) + row.substring(after, CLI_WAIFU_W - after)
-}
-
--- Palette index of one letter.
-task cli_waifu_ink(letter: word) -> int {
-    if letter == "." { give back 0 }
-    pilot i = 0
-    repeat until i >= CLI_WAIFU_INKS.length() {
-        if CLI_WAIFU_INKS.char_at(i) == letter { give back CLI_WAIFU_BASE + i }
-        i += 1
-    }
+-- Palette index of the letter at `x`: A..Z, then a..z (CLI_WAIFU_INKS).
+task cli_waifu_ink(row: word, x: int) -> int {
+    pilot code = row.byte_at(x)
+    if code >= 97 { give back CLI_WAIFU_BASE + code - 71 }
+    if code >= 65 { give back CLI_WAIFU_BASE + code - 65 }
     give back 0
+}
+
+-- One character row of the full portrait (two pixel rows).
+task cli_waifu_cells(mood: int, row: int) -> word {
+    cli_fx_palette_ready()
+    pilot top = cli_waifu_pixels(mood, row * 2)
+    pilot low = cli_waifu_pixels(mood, row * 2 + 1)
+    pilot out = ""
+    pilot x = 0
+    repeat until x >= CLI_WAIFU_ART {
+        pilot upper = cli_waifu_ink(top, x)
+        pilot lower = cli_waifu_ink(low, x)
+        if upper == 0 and lower == 0 { out = out + C_RESET + " " }
+        else if upper == 0 { out = out + C_RESET + cli_fx_ink(lower) + "\xe2\x96\x84" }
+        else {
+            out = out + C_RESET + cli_fx_ink(upper)
+            if lower != 0 { out = out + cli_fx_bg.substring(lower * cli_fx_stride, cli_fx_stride) }
+            out = out + "\xe2\x96\x80"
+        }
+        x += 1
+    }
+    give back out + C_RESET
+}
+
+-- ── Image ────────────────────────────────────────────
+
+task cli_waifu_columns() -> int {
+    if not cli_waifu_image() { give back CLI_WAIFU_W }
+    give back (CLI_WAIFU_IMAGE + cli_waifu_cell_w - 1) / cli_waifu_cell_w
+}
+
+-- Sixel for bands `from`..`upto`; the bands above stay transparent.
+task cli_waifu_picture(mood: int, from: int, upto: int) -> word {
+    pilot builder = word_builder::with_capacity(40000)
+    word_builder::append(builder, "\x1bP0;1;0q\"1;1;" + word_from_int(CLI_WAIFU_IMAGE) + ";" + word_from_int((upto + 1) * 6) + CLI_WAIFU_COLORS)
+    pilot band = 0
+    repeat until band > upto {
+        if band > 0 { word_builder::append(builder, "-") }
+        if band >= from { word_builder::append(builder, cli_waifu_bands(mood, band)) }
+        band += 1
+    }
+    word_builder::append(builder, "\x1b\\")
+    give back word_builder::finish(builder)
+}
+
+-- Mood on screen; -1 when the stage has no picture yet.
+pilot cli_waifu_shown = -1
+
+-- Bytes that put her picture on a stage whose top is `up` rows above the
+-- cursor. Empty when the right one is already there: an unchanged face costs
+-- nothing, and a changed one resends only the bands with her face.
+task cli_waifu_overlay(fresh: bool, up: int, t: int) -> word {
+    if not cli_waifu_on or not cli_waifu_image() { give back "" }
+    pilot mood = cli_waifu_live_mood(t)
+    if fresh { cli_waifu_shown = -1 }
+    if mood == cli_waifu_shown { give back "" }
+    pilot from = CLI_WAIFU_FACE_FROM
+    pilot upto = CLI_WAIFU_FACE_TO
+    if cli_waifu_shown < 0 {
+        from = 0
+        upto = CLI_FX_ROWS * cli_waifu_cell_h / 6 - 1
+        if upto >= CLI_WAIFU_BANDS { upto = CLI_WAIFU_BANDS - 1 }
+    }
+    cli_waifu_shown = mood
+    give back "\x1b7\x1b[" + word_from_int(up) + "A\r\x1b[2C" + cli_waifu_picture(mood, from, upto) + "\x1b8"
 }
 
 -- Her face while a command works: lips move while a line is being typed, a
@@ -178,7 +189,7 @@ task cli_waifu_ink(letter: word) -> int {
 task cli_waifu_live_mood(ms: int) -> int {
     if ms % 3700 < 130 { give back CLI_WAIFU_BLINK }
     if ms % CLI_WAIFU_LINE_MS * CLI_WAIFU_CPS / 1000 < cli_waifu_chatter(ms / CLI_WAIFU_LINE_MS).length() {
-        if ms / 130 % 2 == 0 { give back CLI_WAIFU_TALK }
+        if ms / 200 % 2 == 0 { give back CLI_WAIFU_TALK }
         give back CLI_WAIFU_IDLE
     }
     if ms / CLI_WAIFU_LINE_MS % 3 == 2 { give back CLI_WAIFU_JUDGE }
@@ -277,7 +288,7 @@ task cli_waifu_hangar_line(succeeded: bool, seed: int) -> word {
 
 -- Her portrait with a line beside it, printed once under the real result.
 task cli_waifu_say(mood: int, line: word) -> void {
-    if not cli_waifu_on or not view_live { give back }
+    if not cli_waifu_here() { give back }
     pilot cut = 0
     repeat until cut >= line.length() or line.char_at(cut) == "|" { cut += 1 }
     pilot first = line.substring(0, cut)
@@ -289,42 +300,31 @@ task cli_waifu_say(mood: int, line: word) -> void {
         say "  Captain Tomoshi: \"" + (first + " " + second).trim() + "\""
         give back
     }
+    pilot image = cli_waifu_image()
+    pilot rows = CLI_WAIFU_ART / 2
+    if image { rows = (CLI_WAIFU_IMAGE + cli_waifu_cell_h - 1) / cli_waifu_cell_h }
+    pilot middle = rows / 2
     pilot row = 0
     say ""
-    repeat until row >= CLI_FX_ROWS {
+    repeat until row >= rows {
         pilot beside = ""
-        if row == 3 { beside = "  " + C_BOLD + cli_fx_gradient("CAPTAIN TOMOSHI", 0) }
-        if row == 4 {
-            beside = "  " + C_ITALIC + "\"" + first
+        if row == middle - 1 { beside = C_BOLD + cli_fx_gradient("CAPTAIN TOMOSHI", 0) }
+        if row == middle {
+            beside = C_ITALIC + "\"" + first
             if second == "" { beside = beside + "\"" }
             beside = beside + C_RESET
         }
-        if row == 5 and second != "" { beside = "   " + C_ITALIC + second + "\"" + C_RESET }
-        say "  " + cli_waifu_cells(mood, row) + beside
+        if row == middle + 1 and second != "" { beside = " " + C_ITALIC + second + "\"" + C_RESET }
+        if image { say "\x1b[" + word_from_int(cli_waifu_columns() + 4) + "C" + beside }
+        else { say "  " + cli_waifu_cells(mood, row) + "  " + beside }
         row += 1
     }
-}
-
--- One character row of the portrait (two pixel rows).
-task cli_waifu_cells(mood: int, row: int) -> word {
-    cli_fx_palette_ready()
-    pilot top = cli_waifu_row(mood, row * 2)
-    pilot low = cli_waifu_row(mood, row * 2 + 1)
-    pilot out = ""
-    pilot x = 0
-    repeat until x >= CLI_WAIFU_W {
-        pilot upper = cli_waifu_ink(top.char_at(x))
-        pilot lower = cli_waifu_ink(low.char_at(x))
-        if upper == 0 and lower == 0 { out = out + C_RESET + " " }
-        else if upper == 0 { out = out + C_RESET + cli_fx_ink(lower) + "\xe2\x96\x84" }
-        else {
-            out = out + C_RESET + cli_fx_ink(upper)
-            if lower != 0 { out = out + cli_fx_bg.substring(lower * cli_fx_stride, cli_fx_stride) }
-            out = out + "\xe2\x96\x80"
-        }
-        x += 1
+    if image {
+        -- The empty row keeps the picture's end off the last line, where some
+        -- terminals would scroll.
+        say ""
+        io::write("\x1b7\x1b[" + word_from_int(rows + 1) + "A\r\x1b[2C" + cli_waifu_picture(mood, 0, CLI_WAIFU_BANDS - 1) + "\x1b8")
     }
-    give back out + C_RESET
 }
 
 -- After a build, check, run, test or Hangar command.
