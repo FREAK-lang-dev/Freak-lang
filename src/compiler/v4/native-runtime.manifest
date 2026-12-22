@@ -52,3 +52,9 @@ tls_file third_party/mbedtls/LICENSE
 tls_file third_party/mbedtls/UPSTREAM.json
 tls_file third_party/mbedtls/README.freak.md
 tls_file third_party/mbedtls/SHA256SUMS
+# std::ui: linked only into Windows programs that declare a freak_v4_ui_*
+# symbol, as V3.5 links its Win32 backend. ui_source rows are the C units
+# (ui/ is V3.5's own backend); ui_file rows are what they include.
+ui_source freak_v4_ui_runtime.c
+ui_source ui/win32_backend.c
+ui_file ui/freak_ui_platform.h
