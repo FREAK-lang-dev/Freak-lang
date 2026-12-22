@@ -164,14 +164,55 @@ task cli_v4_absolute(path: word) -> word {
     give back joined
 }
 
--- Dependencies of the manifest cli_project_entry just parsed (the TOML
--- state still holds it). V4 builds read one source file; package loading is
--- its own release row, so a project with dependencies is refused by name.
-task cli_v4_manifest_dependencies() -> int {
-    pilot names = toml_dep_names_arr()
-    pilot count = array_len(names)
-    array_release(names)
-    give back count
+-- A V4 build of a project uses V3.5's package graph: the same admission,
+-- hangar.lock rules, store and refusals as `freak build` without --v4
+-- (package_prepare_project_sources), and the same rule for which source a
+-- project may build (pb_select_project_source). The compiler then reads the
+-- prepared snapshot; it resolves no package itself. These hold what the
+-- launcher is told; "" for a source with no enclosing project.
+pilot mut cli_v4_graph_source = ""
+pilot mut cli_v4_graph_snapshot = ""
+pilot mut cli_v4_graph_project = ""
+
+-- The part of SOURCE before RELATIVE when that is the project's directory,
+-- so diagnostics keep the spelling the user gave; "" when SOURCE reaches
+-- the file another way (from inside the project, through a link).
+task cli_v4_project_prefix(source: word, relative: word) -> word {
+    pilot mut spelled = source
+    if cli_is_windows() { spelled = spelled.replace("\\", "/") }
+    pilot mut prefix = "."
+    if spelled != relative {
+        if not spelled.ends_with("/" + relative) { give back "" }
+        prefix = source.substring(0, package_path_byte_length(source) - package_path_byte_length(relative) - 1)
+        if prefix == "" { give back "" }
+    }
+    pilot canonical = fs::canonical_path(prefix)
+    pilot same = fs::result_ok(canonical) and fs::result_word(canonical) == array_get(package_source_original_roots, 0)
+    fs::result_release(canonical)
+    if not same { give back "" }
+    give back prefix
+}
+
+-- "" when the graph is ready (or the source has no project), else the
+-- refusal, in V3.5's words.
+task cli_v4_prepare_graph(given_source: word) -> word {
+    -- Windows spells canonical paths \\?\C:\..., which V4's path joins and
+    -- debuggers do not take.
+    cli_v4_graph_source = cli_lp_strip_verbatim(given_source)
+    cli_v4_graph_snapshot = ""
+    cli_v4_graph_project = ""
+    cli_project_source_error = ""
+    if not package_prepare_project_sources(given_source) { give back "Package error: " + hangar_graph_error }
+    if package_graph_no_manifest { give back "" }
+    if not pb_select_project_source(given_source) { give back "Package binding error: " + cli_project_source_error }
+    cli_v4_graph_snapshot = cli_lp_strip_verbatim(package_graph_snapshot_path)
+    cli_v4_graph_project = cli_v4_project_prefix(cli_v4_graph_source, pb_selected_relative)
+    if cli_v4_graph_project == "" {
+        pilot root: word = array_get(package_source_original_roots, 0)
+        cli_v4_graph_project = cli_lp_strip_verbatim(root)
+        cli_v4_graph_source = cli_lp_strip_verbatim(package_join_host(root, pb_selected_relative))
+    }
+    give back ""
 }
 
 task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) -> int {
@@ -183,6 +224,9 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     pilot mut bootstrap_root = false
     pilot mut manifest = ""
     pilot mut graph_snapshot = ""
+    pilot mut locked = false
+    pilot mut offline = false
+    pilot mut frozen = false
     pilot mut lto = ""
     pilot mut plus03 = false
     pilot mut size_sections = false
@@ -256,10 +300,19 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             if not builds or requested == "" { give back cli_v4_route_fail("--graph-snapshot requires a file path and a build") }
             if graph_snapshot != "" and graph_snapshot != requested { give back cli_v4_route_fail("conflicting --graph-snapshot flags") }
             graph_snapshot = requested
+        } else if flag == "--locked" {
+            locked = true
+        } else if flag == "--offline" {
+            offline = true
+        } else if flag == "--frozen" {
+            -- As cli_parse_flags: frozen is locked and offline too.
+            locked = true
+            offline = true
+            frozen = true
         } else if source == "" and not flag.starts_with("-") and flag.to_lower().ends_with(".fk") {
             source = flag
         } else if flag != "--v4" {
-            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, -g, --target=TRIPLE, --emit-llvm, --manifest-path=PATH and --bootstrap-root")
+            give back cli_v4_route_fail(flag + " is not available with --v4 yet; the V4 route takes -o, --opt=N, --lto[=MODE], +03, --size-sections, -g, --target=TRIPLE, --emit-llvm, --manifest-path=PATH, --locked, --offline, --frozen and --bootstrap-root")
         }
         index += 1
     }
@@ -271,14 +324,6 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         -- it (cli_project_entry walks up from the working directory).
         source = cli_project_entry(manifest)
         if source == "" { give back cli_v4_route_fail("freak " + subcmd + " --v4 needs a source file or a project entry: " + cli_project_source_error) }
-        pilot dependencies = cli_v4_manifest_dependencies()
-        if dependencies > 0 { give back cli_v4_route_fail("this project declares " + word_from_int(dependencies) + " package dependencies; Hangar packages are not loaded by V4 builds yet") }
-    }
-    if graph_snapshot != "" {
-        -- Read-only: an immutable snapshot is verified against the current
-        -- package tree (locked, offline, frozen), never refreshed.
-        package_configure_source_options(manifest, graph_snapshot, true, true, true)
-        if not package_prepare_project_sources(source) { give back cli_v4_route_fail("package graph snapshot check failed: " + hangar_graph_error) }
     }
     -- The V3 build profile rules (cli_parse_flags): +03 is -O3 with thin LTO.
     if plus03 and opt != "" { give back cli_v4_route_fail("+03 cannot be combined with --opt") }
@@ -302,11 +347,21 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         -- Same report as `freak v4` when this install has no V4 bundle.
         give back cli_v4_forward(args_cnt)
     }
+    -- After every flag rule, so a refused command writes no package state.
+    -- An immutable --graph-snapshot is verified against the current package
+    -- tree (locked, offline, frozen), never refreshed.
+    package_configure_source_options(manifest, graph_snapshot, locked, offline, frozen)
+    pilot refused = cli_v4_prepare_graph(source)
+    if refused != "" {
+        if graph_snapshot != "" and hangar_graph_error != "" { give back cli_v4_route_fail("package graph snapshot check failed: " + hangar_graph_error) }
+        give back cli_v4_route_fail(refused)
+    }
+    pilot build_source = cli_v4_graph_source
     pilot command = process::command_new(launcher)
     pilot mut destination = ""
     if subcmd == "check" {
         process::command_arg(command, "check")
-        process::command_arg(command, source)
+        process::command_arg(command, build_source)
     } else {
         if output == "" {
             output = cli_strip_fk(source)
@@ -320,7 +375,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
             give back cli_v4_route_fail("cannot resolve the output directory")
         }
         if emit_llvm { process::command_arg(command, "emit") } else { process::command_arg(command, "build") }
-        process::command_arg(command, source)
+        process::command_arg(command, build_source)
         process::command_arg(command, "--output=" + destination)
         if not emit_llvm {
             if opt == "" { opt = CLI_V4_DEFAULT_OPT }
@@ -332,6 +387,10 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
     }
     if cross != "" { process::command_arg(command, "--target=" + cross) }
     if bootstrap_root { process::command_arg(command, "--bootstrap-root") }
+    if cli_v4_graph_snapshot != "" {
+        process::command_arg(command, "--graph=" + cli_v4_graph_snapshot)
+        process::command_arg(command, "--project=" + cli_v4_graph_project)
+    }
     pilot status = process::command_run_inherit(command, 0)
     pilot mut code = 1
     if status == 2 {
