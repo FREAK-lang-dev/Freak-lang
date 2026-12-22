@@ -1,0 +1,15 @@
+-- A store through a computed index may leave the other slot's loan in place.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: a stays on loan
+
+shape Ship { hp: int }
+task main() -> int {
+    pilot mut a = Ship { hp: 1 }
+    pilot b = Ship { hp: 6 }
+    pilot mut xs: [lend Ship; 2] = [lend a, lend a]
+    pilot mut i = 0
+    xs[i] = lend b
+    a.hp = 8
+    give back xs[1].hp
+}

@@ -1,0 +1,17 @@
+-- A loan of a value the loop's block owns does not reach the next pass.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    repeat 3 times {
+        say p.r.hp
+        pilot t = Ship { hp: 5 }
+        p.r = lend t
+    }
+    give back 0
+}
