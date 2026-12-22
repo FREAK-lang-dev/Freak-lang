@@ -14,7 +14,9 @@ SNAPSHOT_LOAD_TIMEOUT_SECONDS = 30
 def stamp(path):
     try:
         info = path.lstat()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
+        # Git lists a deleted file until the deletion is staged, even if its
+        # directory has become a file.
         return None
     return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
