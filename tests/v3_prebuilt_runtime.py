@@ -83,7 +83,7 @@ class Install:
         for name in self.home.glob("runtime/*.obj"):
             name.unlink()
 
-    def build(self, *flags: str, run: bool = True, **extra: str) -> str:
+    def build(self, *flags: str, expected: str = EXPECTED, **extra: str) -> str:
         """Builds and runs the program; returns the build log."""
         env = {key: value for key, value in os.environ.items() if key != "FREAK_HOME"}
         env.update(XDG_CACHE_HOME=str(self.root / "cache"), FREAK_RUNTIME_CACHE_TRACE="1", **extra)
@@ -92,9 +92,8 @@ class Install:
                                 errors="replace", timeout=300)
         log = result.stdout + result.stderr
         assert result.returncode == 0, f"build {flags} {extra} failed:\n{log}"
-        if run:
-            output = subprocess.run([str(self.binary)], capture_output=True, text=True, timeout=30)
-            assert (output.returncode, output.stdout.strip()) == (0, EXPECTED), f"{flags} {extra}: {output}"
+        output = subprocess.run([str(self.binary)], capture_output=True, text=True, timeout=30)
+        assert (output.returncode, output.stdout.strip()) == (0, expected), f"{flags} {extra}: {output}"
         return log
 
 
@@ -154,10 +153,10 @@ def main() -> int:
                 assert used(install.build("--opt=0", FREAK_CLANG=str(driver))) == expected, triple
             print("ok  only Clangs that link for the packaged target use the objects")
 
-        def damaged(name: str, change) -> None:
+        def damaged(name: str, change, expected: str = EXPECTED) -> None:
             install.restore()
             change()
-            assert not used(install.build("--opt=0")), f"{name}: packaged objects still used"
+            assert not used(install.build("--opt=0", expected=expected)), f"{name}: packaged objects still used"
             print(f"ok  {name}: built from source")
 
         def flip(path: Path) -> None:
@@ -184,11 +183,9 @@ def main() -> int:
 
         def edit_source() -> None:
             with (runtime / "freak_runtime.c").open("a", encoding="utf-8") as out:
-                out.write("\nint freak_prebuilt_probe_symbol = 7;\n")
+                out.write('\n__attribute__((constructor)) static void probe(void) { printf("edited "); }\n')
 
-        damaged("edited runtime source", edit_source)
-        assert b"freak_prebuilt_probe_symbol" in install.binary.read_bytes(), \
-            "the edited runtime source is missing from the program"
+        damaged("edited runtime source", edit_source, "edited " + EXPECTED)
     print("packaged runtime: all checks passed")
     return 0
 
