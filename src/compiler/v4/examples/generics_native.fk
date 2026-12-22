@@ -237,7 +237,7 @@ task main() -> int {
     say piped.to_word()
     pilot mut grid: Grid<int> = Grid { cell: 1, spare: 2 }
     grid[0] = 9
-    say (grid[0] + grid.cell).to_word()
+    say (grid.cell + grid[0]).to_word()
     pilot tw: Box<int> = Box { value: 3, count: 1 }
     pilot twins = tw.twin()
     say twins.to_word()
