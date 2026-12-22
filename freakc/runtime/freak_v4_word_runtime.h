@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Compiler-private native V4 ABI. A word is an i64 data pointer whose exact
@@ -7,9 +8,10 @@
    public C ABI for FREAK word and never authorizes arbitrary foreign pointers.
 
    Word-returning operations allocate a fresh, independently owned value,
-   including empty words and boolean conversions, with one exception:
-   freak_v4_word_v1_share (bootstrap mode only) returns the same allocation
-   with one more owner. Each owner is dropped once; the bytes are freed when
+   including empty words and boolean conversions. In a compiled program (after
+   freak_v4_word_trust_storage or freak_v4_word_v1_mode) copies of a word share
+   its allocation with one more owner, and one-byte ASCII results are constant
+   words. Literals always are. Each owner is dropped once; the bytes are freed when
    the last owner drops, and appending to a shared word copies it first.
    Inputs are borrowed except drop, which consumes an owner. The compiler
    implements single-owner moves; clone and v1_share are the only operations
@@ -24,14 +26,33 @@
    only remain valid during the call. Null with zero length constructs empty.
    Invalid UTF-8, lengths, indexes, and ranges cause a named panic-abort. */
 int64_t freak_v4_word_from_bytes(int64_t data, int64_t byte_length);
+/* The word for a literal: constant program data of exactly byte_length bytes
+   plus a terminator, which must stay mapped for the whole run. The first
+   evaluation checks and registers it; later ones answer the same storage
+   without copying. Every use is still one owner that is dropped once. */
+int64_t freak_v4_word_literal(int64_t data, int64_t byte_length);
 int64_t freak_v4_word_clone(int64_t value);
 int64_t freak_v4_word_concat(int64_t left, int64_t right);
+/* concat that also consumes left (exactly concat, then drop(left)). A left
+   operand with one owner grows in place, so building a word piece by piece
+   is linear. right is borrowed, and may be the same word. */
+int64_t freak_v4_word_append(int64_t left, int64_t right);
+/* append for `global = global + right`: left is one owner of the word read
+   from the global before right was evaluated. When the global still holds that
+   word and nobody else owns it, the global's owner is given up too (its slot
+   becomes 0), so the word can grow in place. The caller then stores the
+   result, dropping whatever the slot still holds. */
+int64_t freak_v4_word_append_global(int64_t slot, int64_t left, int64_t right);
 int64_t freak_v4_word_equal(int64_t left, int64_t right);
 void freak_v4_word_say(int64_t value);
 void freak_v4_word_say_err(int64_t value);
 void freak_v4_word_drop(int64_t value);
 
 int64_t freak_v4_word_from_int(int64_t value);
+/* The text of freak_v4_word_from_int, written into the caller's buffer: 19
+   digits and a sign always fit. Answers where it starts; no terminator. */
+#define FREAK_V4_INT_TEXT_BYTES 24
+const char* freak_v4_word_int_text(int64_t value, char buffer[FREAK_V4_INT_TEXT_BYTES], size_t* length);
 int64_t freak_v4_word_from_bool(int64_t value);
 int64_t freak_v4_word_from_num(double value);
 /* Legacy lenient word_to_int alias, not the bible maybe<int> method. */
@@ -58,10 +79,16 @@ int64_t freak_v4_word_substring(int64_t value, int64_t start, int64_t count);
 /* Bootstrap-mode V1 indexing: out-of-range gives "", substring clamps. */
 int64_t freak_v4_word_v1_char_at(int64_t value, int64_t scalar_index);
 int64_t freak_v4_word_v1_substring(int64_t value, int64_t start, int64_t count);
-/* Bootstrap-mode entry: trust cached scalar counts from here on. */
+/* Program entry: nothing but this runtime writes word storage from here on, so
+   scalar counts are cached and copies share. v1_mode is the bootstrap-mode
+   spelling of the same promise. */
+void freak_v4_word_trust_storage(void);
 void freak_v4_word_v1_mode(void);
 /* Bootstrap-mode copy: one more owner of the same allocation (see above). */
 int64_t freak_v4_word_v1_share(int64_t value);
+/* For the compiler arrays: one more owner to store in a cell, or 0 when the
+   store has to copy the bytes (storage is not trusted). */
+int64_t freak_v4_word_store_share(int64_t value);
 int64_t freak_v4_word_starts_with(int64_t value, int64_t prefix);
 int64_t freak_v4_word_ends_with(int64_t value, int64_t suffix);
 int64_t freak_v4_word_contains(int64_t value, int64_t needle);
