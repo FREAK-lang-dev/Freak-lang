@@ -23,6 +23,22 @@ import v3_v35_acceptance as acceptance
 import v3_v35_hangar_lock_preservation as preservation
 
 
+# How long a killed descendant may take to leave the running state. Far above
+# normal delivery (milliseconds) and far below its own 60 s sleep.
+DESCENDANT_EXIT_TIMEOUT_SECONDS = 5
+
+
+def posix_process_state(pid: int) -> str:
+    """Return the one-letter process state, or '' once the process is gone."""
+    if sys.platform.startswith('linux'):
+        try:
+            return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            return ''
+    observed = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, timeout=5)
+    return observed.stdout.decode().strip()[:1]
+
+
 def available_idle_input(peer: socket.socket) -> bytes | None:
     """Read queued input before declaring an idle timeout after scheduling delay."""
     peer.settimeout(0)
@@ -1149,14 +1165,16 @@ class AcceptanceHelpers(unittest.TestCase):
                 else:
                     self.assertEqual(ctypes.get_last_error(), 87)  # PID no longer exists.
             else:
-                status = Path(f'/proc/{descendant}/stat')
-                if status.exists():
-                    self.assertEqual(status.read_text().rsplit(')', 1)[1].split()[0], 'Z')
-                else:
-                    observed = subprocess.run(['ps', '-o', 'stat=', '-p', str(descendant)],
-                                              capture_output=True, timeout=5)
-                    self.assertTrue(not observed.stdout.strip() or observed.stdout.strip().startswith(b'Z'),
-                                    observed.stdout)
+                # SIGKILL is delivered asynchronously: on a busy host the
+                # descendant can still read as running just after the kill.
+                # Poll until it is gone or a zombie; a survivor (it sleeps 60 s)
+                # still fails.
+                deadline = time.monotonic() + DESCENDANT_EXIT_TIMEOUT_SECONDS
+                state = posix_process_state(descendant)
+                while state not in ('', 'Z') and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                    state = posix_process_state(descendant)
+                self.assertIn(state, ('', 'Z'))
 
     def test_secondary_timeout_preserves_original_cause_and_partial_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
