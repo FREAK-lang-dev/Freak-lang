@@ -58,7 +58,7 @@ class CompilerArrayOracleTests(unittest.TestCase):
                 for stderr in (b"\n", b"ownership audit\n", b"ERROR: AddressSanitizer\n"):
                     with self.assertRaises(AssertionError):
                         gate.assert_positive(self.result(stdout=expected, stderr=stderr), case, platform=platform)
-        self.assertEqual(len(gate.NORMAL_ROWS), 5)
+        self.assertEqual(len(gate.NORMAL_ROWS), 6)
 
     def test_rejections_require_exact_abort_or_exit_not_arbitrary_failure(self):
         for platform in ("linux", "darwin", "win32"):
@@ -152,7 +152,7 @@ class CompilerArrayOracleTests(unittest.TestCase):
         for sanitized in (False, True):
             complete = self.complete_report(sanitized)
             gate.validate_completion(complete, sanitized)
-            self.assertEqual((len(complete["positives"]), len(complete["production"]), len(complete["rejections"])), (18, 12, 45))
+            self.assertEqual((len(complete["positives"]), len(complete["production"]), len(complete["rejections"])), (18, 12, 51))
             for key in ("positives", "production", "rejections", "capabilities"):
                 for index in range(len(complete[key])):
                     changed = copy.deepcopy(complete)
@@ -259,7 +259,7 @@ class CompilerArrayOracleTests(unittest.TestCase):
                         gate.run_gate(args, directory, report, prefix)
                         self.assertTrue(report["final_conservation"])
                     self.assertFalse(prefix.exists())
-                self.assertEqual(len(calls), 95 if sanitized else 93)
+                self.assertEqual(len(calls), 101 if sanitized else 99)
                 for command, kwargs in calls:
                     self.assertEqual(kwargs["output_limit_mb"], 8)
                     expected = (120, 1024) if "-o" in command else (60, 64)
@@ -462,7 +462,7 @@ class CompilerArrayOracleTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "identity changed"):
                         gate.run_gate(SimpleNamespace(clang=str(selected), plain=True), repo, report, prefix)
                 self.assertNotIn("final_conservation", report)
-                self.assertLess(len(calls), 93, "transient corruption must stop before complete matrix")
+                self.assertLess(len(calls), 99, "transient corruption must stop before complete matrix")
 
     def test_environment_restored_after_cancellation_without_cache_writes(self):
         names = ("ASAN_OPTIONS", "LSAN_OPTIONS", "UBSAN_OPTIONS", "PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE")
