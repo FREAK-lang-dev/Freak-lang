@@ -1,0 +1,27 @@
+-- A slot rebound in a loop reads the loan the last pass stored, and a loan
+-- of a value in the loop's block is fine while the block replaces it.
+-- bible: 4.1
+-- expect: run
+-- stdout: 1
+-- stdout: 5
+-- stdout: 2
+-- stdout: 5
+-- stdout: 1
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot b = Ship { hp: 2 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    repeat until p.n >= 2 {
+        say p.r.hp
+        pilot t = Ship { hp: 5 }
+        p.r = lend t
+        say p.r.hp
+        if p.n == 0 { p.r = lend b } else { p.r = lend a }
+        p.n += 1
+    }
+    say p.r.hp
+    give back 0
+}
