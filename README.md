@@ -340,17 +340,17 @@ Hangar is FREAK's package manager. Projects have a `hangar.toml`. Dependencies c
 
 ```bash
 # Initialize a new project
-freak hangar init my-project
+hangar init my-project
 cd my-project
 
 # Add a dependency
-freak hangar add package-name https://example.com/owner/package.git
+hangar add package-name https://example.com/owner/package.git
 
 # Install all dependencies
-freak hangar install
+hangar install
 
 # Remove a package
-freak hangar remove package-name
+hangar remove package-name
 ```
 
 `hangar.toml` looks like this:
