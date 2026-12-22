@@ -1,11 +1,13 @@
--- Only tasks can be imported under another name so far.
+-- A shape comes in under another name, which its uses then carry.
 -- bible: 1.13
--- expect: reject resolve
--- error: import aliases are not supported for this item by V4 yet
--- at: 7:1
+-- expect: run
+-- stdout: 5
 
-use mods::squad::{Unit as Trooper}
+use mods::squad::{Unit as Trooper, lead}
 
 task main() -> int {
+    pilot t: Trooper = Trooper { hp: 4 }
+    pilot power = lead(t)
+    say "{power}"
     give back 0
 }
