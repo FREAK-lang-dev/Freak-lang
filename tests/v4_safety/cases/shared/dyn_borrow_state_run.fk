@@ -1,0 +1,50 @@
+-- Erased and concrete handles share one runtime borrow state.
+-- bible: 1.6, 4.4
+-- expect: run
+-- stdout: busy
+-- stdout: 4
+-- stdout: 3
+-- stdout: shared
+
+use std::mem::{Shared, Weak}
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, n: int) -> void
+}
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, n: int) -> void { self.speed = 0 }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "t" + word_from_int(hp) } }
+
+task poke(lend e: Shared<dyn Unit>) -> void {
+    check result e.borrow_mut() {
+        ok(g) -> g.hit(1)
+        err(_) -> say "busy"
+    }
+}
+task main() -> int {
+    pilot t = Shared::new(tank(4))
+    pilot mut e: Shared<dyn Unit> = t.clone()
+    if true {
+        pilot v = t.borrow()
+        poke(lend e)
+        say v.hp
+    }
+    poke(lend e)
+    if true {
+        pilot v = t.borrow()
+        say v.hp
+    }
+    check e.get_mut() {
+        got m -> m.hit(1)
+        nobody -> say "shared"
+    }
+    give back 0
+}

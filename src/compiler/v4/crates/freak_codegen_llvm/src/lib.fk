@@ -76,6 +76,9 @@ pilot v4_codegen_llvm_map_get_types = "\n"
 -- Payload types whose Shared box and drop helpers this module emits.
 pilot v4_codegen_llvm_shared_payload_types = "\n"
 pilot v4_codegen_llvm_shared_used: bool = false
+-- Whether the module releases or borrows a handle of an erased payload
+-- (v4_codegen_llvm_shared_dyn_helper_lines).
+pilot v4_codegen_llvm_shared_dyn_used: bool = false
 -- Policy of the module being lowered; selects the panic helper.
 pilot v4_codegen_llvm_active_panic_policy = "abort"
 pilot v4_codegen_llvm_fragment_error = ""
@@ -1012,7 +1015,7 @@ task v4_codegen_llvm_type(ty_name: word) -> word {
     if v4_codegen_llvm_is_map(v4_codegen_llvm_active_owned_mir, ty_name) { give back v4_codegen_llvm_map_header_type() }
     -- A Shared, Weak or SharedMut handle points at its box; BorrowError is a
     -- one-byte token.
-    if v4_codegen_llvm_is_shared_handle(v4_codegen_llvm_active_owned_mir, ty_name) { give back "ptr" }
+    if v4_codegen_llvm_is_shared_handle(v4_codegen_llvm_active_owned_mir, ty_name) { give back v4_codegen_llvm_shared_handle_type(v4_codegen_llvm_active_owned_mir, ty_name) }
     if v4_codegen_llvm_is_borrow_error(v4_codegen_llvm_active_owned_mir, ty_name) { give back "i8" }
     if v4_codegen_llvm_active_owned_mir >= 0 {
         pilot route_sig = v4_codegen_llvm_route_signature(v4_codegen_llvm_active_owned_mir, ty_name)
@@ -5372,7 +5375,7 @@ task v4_codegen_llvm_native_rvalue_error(mir_id: int, body_id: int, rvalue_id: i
     }
     if kind == v4_mir_rvalue_unary {
         if op == v4_mir_unary_project or op == v4_mir_unary_project_index { give back v4_codegen_llvm_native_projection_error(mir_id, body_id, rvalue_id) }
-        if op == v4_mir_unary_dyn_box and v4_codegen_llvm_active_owned_mir == mir_id { give back "" }
+        if (op == v4_mir_unary_dyn_box or op == v4_mir_unary_shared_dyn) and v4_codegen_llvm_active_owned_mir == mir_id { give back "" }
         if op == v4_mir_unary_bit_not {
             if v4_mir_rvalue_ty(mir_id, body_id, lhs) != v4_ty_int or type_text != v4_ty_int { give back "native bitwise operators require int operands" }
             give back ""
@@ -5517,6 +5520,8 @@ task v4_codegen_llvm_native_place_error(mir_id: int, body_id: int, place_id: int
         if base_error != "" { give back base_error }
         pilot base_ty = v4_codegen_llvm_place_referent_ty(mir_id, body_id, base)
         if v4_mir_place_is_payload(mir_id, body_id, place_id) {
+            -- A `lend dyn D` view holds its payload's pair, not an address.
+            if v4_ty_is_lend_type(base_ty) and v4_ty_is_dyn_type(v4_ty_lend_target_type(base_ty)) { base_ty = v4_ty_lend_target_type(base_ty) }
             if v4_ty_canonical_type(v4_mir_ty_id(mir_id), base_ty) != v4_ty_canonical_type(v4_mir_ty_id(mir_id), v4_mir_place_ty(mir_id, body_id, place_id)) or base_ty == v4_mir_place_ty(mir_id, body_id, base) { give back "invalid native payload place type: " + v4_mir_place_text(mir_id, body_id, place_id) }
             give back ""
         }
@@ -5695,6 +5700,7 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
     v4_codegen_llvm_map_get_types = "\n"
     v4_codegen_llvm_shared_payload_types = "\n"
     v4_codegen_llvm_shared_used = false
+    v4_codegen_llvm_shared_dyn_used = false
     v4_codegen_llvm_fragment_error = ""
     pilot sealed_policy = policy
     if policy != "unwind" and policy != "abort" { sealed_policy = "" }
@@ -6607,6 +6613,8 @@ task v4_codegen_llvm_place_address(parts: int, mir_id: int, body_id: int, place_
         base_pointer = temp + ".ref"
     }
     -- A SharedMut guard is read and written through: its box's payload.
+    -- An erased guard or view holds the payload's `lend dyn D` pair itself.
+    if v4_mir_place_is_payload(mir_id, body_id, place_id) and v4_ty_is_dyn_type(v4_mir_place_ty(mir_id, body_id, place_id)) { give back base_pointer }
     if v4_codegen_llvm_shared_base(mir_id, v4_mir_place_ty(mir_id, body_id, base)) == "SharedMut" { base_pointer = v4_codegen_llvm_shared_guard_payload_lines(parts, mir_id, v4_mir_place_ty(mir_id, body_id, base), base_pointer, temp) }
     -- The payload itself starts where that address points.
     if v4_mir_place_is_payload(mir_id, body_id, place_id) {
@@ -7395,6 +7403,7 @@ task v4_codegen_llvm_clone_glue_at(mir_id: int, type_text: word, dst: word, src:
         pilot retain = "@freak_v4_shared_retain"
         if v4_codegen_llvm_shared_base(mir_id, type_text) == "Weak" { retain = "@freak_v4_shared_downgrade" }
         v4_codegen_llvm_shared_used = true
+        -- An erased handle's first word is its box, like a concrete handle.
         give back "  " + temp + ".h = load ptr, ptr " + src + "\n  call void " + retain + "(ptr " + temp + ".h)\n"
     }
     pilot llvm_ty = v4_codegen_llvm_type(type_text)
@@ -8387,6 +8396,64 @@ task v4_codegen_llvm_is_shared_handle(mir_id: int, type_text: word) -> bool {
     give back v4_codegen_llvm_shared_base(mir_id, type_text) != ""
 }
 
+-- A handle of an erased payload (bible 1.6) is `{ ptr, ptr vtable }` over
+-- the same box a concrete handle names: Shared<dyn D> and Weak<dyn D> hold
+-- the box, a SharedMut<dyn D> guard and a `.borrow()` view hold the payload
+-- address, so each of those is the `lend dyn D` pair its calls take. The
+-- payload starts at the vtable's alignment past the counts.
+task v4_codegen_llvm_shared_is_dyn(mir_id: int, type_text: word) -> bool {
+    if not type_text.contains("dyn ") or v4_codegen_llvm_shared_base(mir_id, type_text) == "" { give back false }
+    give back v4_mir_shared_dyn_payload(mir_id, type_text) != ""
+}
+
+task v4_codegen_llvm_shared_handle_type(mir_id: int, type_text: word) -> word {
+    if v4_codegen_llvm_shared_is_dyn(mir_id, type_text) { give back v4_codegen_llvm_dyn_ref_type() }
+    give back "ptr"
+}
+
+-- Release an erased handle, guard or view through the module's one helper
+-- per role.
+task v4_codegen_llvm_shared_dyn_drop_call(role: word, pair_value: word, temp: word) -> word {
+    v4_codegen_llvm_shared_used = true
+    pilot pair = v4_codegen_llvm_dyn_ref_type()
+    pilot out = "  " + temp + ".at = extractvalue " + pair + " " + pair_value + ", 0\n"
+    if role == "weak" { give back out + "  call void @freak_v4_shared_release_weak(ptr " + temp + ".at)\n" }
+    v4_codegen_llvm_shared_dyn_used = true
+    out = out + "  " + temp + ".vt = extractvalue " + pair + " " + pair_value + ", 1\n"
+    give back out + "  call void @freak.shared.dyn." + role + "(ptr " + temp + ".at, ptr " + temp + ".vt)\n"
+}
+
+-- The helpers of erased handles: "offset" is where the payload starts (the
+-- counts, rounded up to the payload's alignment), the others mirror the
+-- per-payload helpers of v4_codegen_llvm_shared_helper_lines.
+task v4_codegen_llvm_shared_dyn_helper_lines() -> word {
+    pilot open = "{" + "\nentry:\n"
+    pilot close = "}" + "\n"
+    pilot head = "{" + " i64, i64, i64, ptr, ptr " + "}"
+    pilot out = "define internal i64 @freak.shared.dyn.offset(ptr %vt) " + open
+    out = out + "  %slot = getelementptr inbounds " + head + ", ptr %vt, i32 0, i32 2\n  %align = load i64, ptr %slot\n"
+    -- The three i64 counts of v4_codegen_llvm_shared_box_type.
+    out = out + "  %top = add i64 ptrtoint (ptr getelementptr ([3 x i64], ptr null, i32 1) to i64), %align\n"
+    out = out + "  %last = sub i64 %top, 1\n  %mask = sub i64 0, %align\n  %at = and i64 %last, %mask\n  ret i64 %at\n" + close
+    out = out + "define internal void @freak.shared.dyn.shared(ptr %h, ptr %vt) " + open
+    out = out + "  %live = icmp ne ptr %h, null\n  br i1 %live, label %release, label %done\nrelease:\n"
+    out = out + "  %last = call i64 @freak_v4_shared_release(ptr %h)\n  %dead = icmp ne i64 %last, 0\n"
+    out = out + "  br i1 %dead, label %payload, label %done\npayload:\n"
+    out = out + "  %off = call i64 @freak.shared.dyn.offset(ptr %vt)\n  %p = getelementptr inbounds i8, ptr %h, i64 %off\n"
+    out = out + "  %slot = getelementptr inbounds " + head + ", ptr %vt, i32 0, i32 3\n  %fn = load ptr, ptr %slot\n  call void %fn(ptr %p)\n"
+    out = out + "  call void @freak_v4_shared_release_weak(ptr %h)\n  br label %done\ndone:\n  ret void\n" + close
+    out = out + v4_codegen_llvm_shared_dyn_end_lines("guard", "@freak_v4_shared_end_write")
+    give back out + v4_codegen_llvm_shared_dyn_end_lines("view", "@freak_v4_shared_end_read")
+}
+
+-- A guard or view ends its borrow, then releases its strong reference.
+task v4_codegen_llvm_shared_dyn_end_lines(role: word, runtime: word) -> word {
+    pilot out = "define internal void @freak.shared.dyn." + role + "(ptr %p, ptr %vt) " + "{" + "\nentry:\n"
+    out = out + "  %live = icmp ne ptr %p, null\n  br i1 %live, label %release, label %done\nrelease:\n"
+    out = out + "  %off = call i64 @freak.shared.dyn.offset(ptr %vt)\n  %back = sub i64 0, %off\n  %h = getelementptr inbounds i8, ptr %p, i64 %back\n"
+    give back out + "  call void " + runtime + "(ptr %h)\n  call void @freak.shared.dyn.shared(ptr %h, ptr %vt)\n  br label %done\ndone:\n  ret void\n" + "}" + "\n"
+}
+
 -- The canonical payload T of a Shared<T>, Weak<T> or SharedMut<T> handle.
 task v4_codegen_llvm_shared_payload(mir_id: int, type_text: word) -> word {
     pilot ty_id = v4_mir_ty_id(mir_id)
@@ -8423,6 +8490,12 @@ task v4_codegen_llvm_shared_drop_symbol(mir_id: int, payload: word, role: word) 
 task v4_codegen_llvm_shared_handle_drop_call(mir_id: int, type_text: word, handle: word) -> word {
     pilot base = v4_codegen_llvm_shared_base(mir_id, type_text)
     v4_codegen_llvm_shared_used = true
+    if v4_codegen_llvm_shared_is_dyn(mir_id, type_text) {
+        pilot dyn_role = "shared"
+        if base == "Weak" { dyn_role = "weak" }
+        if base == "SharedMut" { dyn_role = "guard" }
+        give back v4_codegen_llvm_shared_dyn_drop_call(dyn_role, handle, handle + ".dyn")
+    }
     if base == "Weak" { give back "  call void @freak_v4_shared_release_weak(ptr " + handle + ")\n" }
     pilot role = "shared"
     if base == "SharedMut" { role = "guard" }
@@ -8432,11 +8505,12 @@ task v4_codegen_llvm_shared_handle_drop_call(mir_id: int, type_text: word, handl
 -- Drop glue of a handle in place at `address` (under `cond` a dead slot
 -- passes null).
 task v4_codegen_llvm_shared_drop_lines(mir_id: int, type_text: word, address: word, cond: word, temp: word) -> word {
-    pilot out = "  " + temp + ".h = load ptr, ptr " + address + "\n"
+    pilot handle_ty = v4_codegen_llvm_shared_handle_type(mir_id, type_text)
+    pilot out = "  " + temp + ".h = load " + handle_ty + ", ptr " + address + "\n"
     pilot handle = temp + ".h"
     if cond != "" {
         handle = temp + ".o"
-        out = out + "  " + handle + " = select i1 " + cond + ", ptr " + temp + ".h, ptr null\n"
+        out = out + "  " + handle + " = select i1 " + cond + ", " + handle_ty + " " + temp + ".h, " + handle_ty + " zeroinitializer\n"
     }
     give back out + v4_codegen_llvm_shared_handle_drop_call(mir_id, type_text, handle)
 }
@@ -8529,6 +8603,7 @@ task v4_codegen_llvm_native_shared_payload_error(mir_id: int, type_text: word, d
     pilot payload = v4_codegen_llvm_shared_payload(mir_id, type_text)
     if payload == "" or payload == v4_ty_unknown { give back "native Shared payload type is unresolved: " + type_text }
     if v4_ty_is_lend_type(payload) { give back "native Shared payloads of loans are not supported: " + type_text }
+    if v4_ty_is_dyn_type(payload) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, payload) }
     if payload == v4_ty_void or payload == v4_ty_never { give back "native Shared payloads of void are not supported: " + type_text }
     if v4_codegen_llvm_is_shared_handle(mir_id, payload) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, payload, depth + 1) }
     if v4_codegen_llvm_is_list(mir_id, payload) { give back v4_codegen_llvm_native_list_slot_error(mir_id, payload, depth + 1) }
@@ -8560,6 +8635,7 @@ task v4_codegen_llvm_native_shared_payload_error(mir_id: int, type_text: word, d
 task v4_codegen_llvm_native_shared_sum_payload_error(mir_id: int, payload: word) -> word {
     if v4_codegen_llvm_is_shared_handle(mir_id, payload) { give back v4_codegen_llvm_native_shared_type_error(mir_id, payload, 0) }
     if v4_codegen_llvm_is_borrow_error(mir_id, payload) { give back "" }
+    if v4_ty_is_lend_type(payload) and v4_ty_lend_mode(payload) == v4_ty_param_mode_lend_mut and v4_ty_is_dyn_type(v4_ty_lend_target_type(payload)) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, v4_ty_lend_target_type(payload)) }
     if v4_ty_is_lend_type(payload) and v4_ty_lend_mode(payload) == v4_ty_param_mode_lend_mut and v4_codegen_llvm_is_place_lend(mir_id, payload) {
         pilot target = v4_ty_lend_target_type(payload)
         if v4_codegen_llvm_is_shared_handle(mir_id, target) or v4_codegen_llvm_is_list(mir_id, target) { give back "native maybe/result loan payloads are not yet supported: " + payload }
@@ -8576,6 +8652,7 @@ task v4_codegen_llvm_native_shared_rvalue_error(mir_id: int, body_id: int, rvalu
     if error != "" { give back error }
     pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
     if arg < 0 or arg >= rvalue_id { give back "invalid native Shared intrinsic operand" }
+    if kind == "new" and v4_codegen_llvm_shared_is_dyn(mir_id, type_text) { give back "native Shared::new of an owned dyn value is not yet supported; share the concrete value: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
     if kind == "new" { give back v4_codegen_llvm_native_conversion_error(v4_mir_rvalue_ty(mir_id, body_id, arg), v4_codegen_llvm_shared_payload(mir_id, type_text)) }
     pilot receiver = v4_ty_lend_target_type(v4_mir_rvalue_ty(mir_id, body_id, arg))
     error = v4_codegen_llvm_native_type_error(receiver, false)
@@ -8583,7 +8660,7 @@ task v4_codegen_llvm_native_shared_rvalue_error(mir_id: int, body_id: int, rvalu
     if kind != "borrow" { give back "" }
     -- A view is the payload's address; a payload whose loan is not a pointer
     -- (a word loan is the word handle) has no counted view slot yet.
-    if v4_codegen_llvm_type(type_text) != "ptr" { give back "native Shared borrow views of this payload are not yet supported: " + type_text }
+    if v4_codegen_llvm_type(type_text) != "ptr" and not v4_ty_is_dyn_type(v4_ty_lend_target_type(type_text)) { give back "native Shared borrow views of this payload are not yet supported: " + type_text }
     -- A view is a guard Meiya drops: it must be the one definition of its
     -- own pilot, so the drop plan has a binding to release.
     pilot stmt = 0
@@ -8667,6 +8744,7 @@ task v4_codegen_llvm_shared_call_lines(parts: int, mir_id: int, body_id: int, rv
     }
     -- Every other method lends its receiver: load the handle from the loan.
     pilot receiver_ty = v4_ty_lend_target_type(v4_mir_rvalue_ty(mir_id, body_id, arg))
+    if v4_codegen_llvm_shared_is_dyn(mir_id, receiver_ty) { give back v4_codegen_llvm_shared_dyn_call_lines(parts, prefix, target, shared_kind, v4_codegen_llvm_rvalue_value(mir_id, body_id, arg), v4_codegen_llvm_type(result_ty)) }
     pilot payload = v4_codegen_llvm_shared_payload(mir_id, receiver_ty)
     pilot box = v4_codegen_llvm_shared_box_type(mir_id, payload)
     pilot handle = prefix + ".h"
@@ -8709,6 +8787,53 @@ task v4_codegen_llvm_shared_call_lines(parts: int, mir_id: int, body_id: int, rv
     give back true
 }
 
+-- The same calls on an erased handle: its pair is loaded from the loan and
+-- every result pairs the box, or for a view, a guard and get_mut the
+-- payload address, with the same vtable.
+task v4_codegen_llvm_shared_dyn_call_lines(parts: int, prefix: word, target: word, shared_kind: word, loan: word, carrier: word) -> bool {
+    pilot pair = v4_codegen_llvm_dyn_ref_type()
+    pilot label = v4_slice(prefix, 1, prefix.length())
+    pilot handle = prefix + ".h"
+    v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".pair = load " + pair + ", ptr " + loan + "\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + handle + " = extractvalue " + pair + " " + prefix + ".pair, 0\n")
+    if shared_kind == "clone" or shared_kind == "downgrade" {
+        pilot retain = "@freak_v4_shared_retain"
+        if shared_kind == "downgrade" { retain = "@freak_v4_shared_downgrade" }
+        v4_codegen_llvm_fragment_push(parts, "  call void " + retain + "(ptr " + handle + ")\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + target + " = insertvalue " + pair + " " + prefix + ".pair, ptr " + handle + ", 0\n")
+        give back true
+    }
+    pilot runtime = "@freak_v4_shared_upgrade"
+    if shared_kind == "borrow" { runtime = "@freak_v4_shared_begin_read" }
+    if shared_kind == "borrow_mut" { runtime = "@freak_v4_shared_begin_write" }
+    if shared_kind == "get_mut" { runtime = "@freak_v4_shared_unique" }
+    v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".got = call i64 " + runtime + "(ptr " + handle + ")\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".tag = icmp ne i64 " + prefix + ".got, 0\n")
+    if shared_kind == "upgrade" {
+        v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".value = select i1 " + prefix + ".tag, " + pair + " " + prefix + ".pair, " + pair + " zeroinitializer\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".tagged = insertvalue " + carrier + " zeroinitializer, i1 " + prefix + ".tag, 0\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + target + " = insertvalue " + carrier + " " + prefix + ".tagged, " + pair + " " + prefix + ".value, 1\n")
+        give back true
+    }
+    v4_codegen_llvm_shared_dyn_used = true
+    -- Only a live handle has a vtable to read: branch before the offset.
+    v4_codegen_llvm_fragment_push(parts, "  br i1 " + prefix + ".tag, label " + prefix + ".ok, label " + prefix + ".fail\n" + label + ".fail:\n")
+    if shared_kind == "borrow" { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_shared_panic_lines(prefix, "busy")) } else { v4_codegen_llvm_fragment_push(parts, "  br label " + prefix + ".end\n") }
+    v4_codegen_llvm_fragment_push(parts, label + ".ok:\n  " + prefix + ".vt = extractvalue " + pair + " " + prefix + ".pair, 1\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".off = call i64 @freak.shared.dyn.offset(ptr " + prefix + ".vt)\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".at = getelementptr inbounds i8, ptr " + handle + ", i64 " + prefix + ".off\n")
+    if shared_kind == "borrow" {
+        v4_codegen_llvm_fragment_push(parts, "  " + target + " = insertvalue " + pair + " " + prefix + ".pair, ptr " + prefix + ".at, 0\n")
+        give back true
+    }
+    v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".view = insertvalue " + pair + " " + prefix + ".pair, ptr " + prefix + ".at, 0\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".tagged = insertvalue " + carrier + " zeroinitializer, i1 true, 0\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + prefix + ".full = insertvalue " + carrier + " " + prefix + ".tagged, " + pair + " " + prefix + ".view, 1\n")
+    v4_codegen_llvm_fragment_push(parts, "  br label " + prefix + ".end\n" + label + ".end:\n")
+    v4_codegen_llvm_fragment_push(parts, "  " + target + " = phi " + carrier + " [ " + prefix + ".full, " + prefix + ".ok ], [ zeroinitializer, " + prefix + ".fail ]\n")
+    give back true
+}
+
 -- A named Shared runtime panic through the module's panic policy.
 task v4_codegen_llvm_shared_panic_lines(prefix: word, which: word) -> word {
     pilot length = "40"
@@ -8726,6 +8851,7 @@ task v4_codegen_llvm_shared_globals() -> word {
 -- a DropIf flag says the binding is dead).
 task v4_codegen_llvm_shared_view_drop_lines(mir_id: int, body_id: int, local: int, view: word) -> word {
     pilot payload = v4_ty_canonical_type(v4_mir_ty_id(mir_id), v4_ty_lend_target_type(v4_mir_local_ty(mir_id, body_id, local)))
+    if v4_ty_is_dyn_type(payload) { give back v4_codegen_llvm_shared_dyn_drop_call("view", view, view + ".dyn") }
     give back "  call void " + v4_codegen_llvm_shared_drop_symbol(mir_id, payload, "view") + "(ptr " + view + ")\n"
 }
 
@@ -8807,14 +8933,11 @@ task v4_codegen_llvm_shared_local_drop_lines(mir_id: int, body_id: int, local: i
     pilot out = ""
     if conditional { out = "  " + temp + ".live = load i1, ptr " + v4_codegen_llvm_word_flag_slot(local) + "\n" }
     pilot carrier_ty = v4_codegen_llvm_type(local_ty)
-    if view { carrier_ty = "ptr" }
     out = out + "  " + temp + ".v = load " + carrier_ty + ", ptr " + v4_codegen_llvm_local_slot(local) + "\n"
     pilot value = temp + ".v"
     if conditional {
         value = temp + ".o"
-        pilot dead = "null"
-        if not view { dead = "zeroinitializer" }
-        out = out + "  " + value + " = select i1 " + temp + ".live, " + carrier_ty + " " + temp + ".v, " + carrier_ty + " " + dead + "\n"
+        out = out + "  " + value + " = select i1 " + temp + ".live, " + carrier_ty + " " + temp + ".v, " + carrier_ty + " zeroinitializer\n"
     }
     if view { give back out + v4_codegen_llvm_shared_view_drop_lines(mir_id, body_id, local, value) }
     give back out + v4_codegen_llvm_sum_handle_drop_lines(mir_id, local_ty, value, temp)
@@ -9314,7 +9437,8 @@ task v4_codegen_llvm_type_leaf_or_children(mir_id: int, type_text: word, next: i
     if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
     pilot wants_dyn: bool = leaf == v4_codegen_llvm_holds_dyn_leaf
     if wants_dyn and v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back true }
-    if not wants_dyn and v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back true }
+    -- A handle owns one counted reference, never the erased value itself.
+    if v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back not wants_dyn }
     if v4_codegen_llvm_is_list(mir_id, type_text) {
         array_push(next, v4_codegen_llvm_list_element(mir_id, type_text))
         give back false
@@ -9370,13 +9494,19 @@ task v4_codegen_llvm_dyn_drop_lines(address: word, cond: word, temp: word) -> wo
 -- the box with the erasure's sealed vtable. Its own collector keeps the
 -- recursive one's frame unchanged.
 task v4_codegen_llvm_collect_dyn_lines(parts: int, mir_id: int, body_id: int, rvalue_id: int, target: word, kind: word) -> bool {
-    if kind != v4_mir_rvalue_unary or v4_mir_rvalue_op(mir_id, body_id, rvalue_id) != v4_mir_unary_dyn_box { give back false }
+    if not v4_mir_rvalue_is_owned_dyn_erasure(mir_id, body_id, rvalue_id) { give back false }
     pilot child = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
     v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, child, v4_codegen_llvm_temp_value(body_id, child), false)
     pilot vtable = v4_mir_dyn_erase_vtable(mir_id, body_id, rvalue_id)
     pilot concrete = v4_mir_dyn_vtable_concrete(mir_id, vtable)
     pilot llvm_ty = v4_codegen_llvm_type(concrete)
     pilot pair = v4_codegen_llvm_dyn_ref_type()
+    if v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_shared_dyn {
+        -- The handle moves in with its counts; only the vtable is new.
+        v4_codegen_llvm_fragment_push(parts, "  " + target + ".data = insertvalue " + pair + " undef, ptr " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ", 0\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + target + " = insertvalue " + pair + " " + target + ".data, ptr " + v4_codegen_llvm_dyn_vtable_symbol(mir_id, vtable) + ", 1\n")
+        give back true
+    }
     v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, child, concrete, target + ".v"))
     v4_codegen_llvm_dyn_alloc_used = true
     v4_codegen_llvm_fragment_push(parts, "  " + target + ".box = call ptr @freak.dyn.alloc(i64 ptrtoint (ptr getelementptr (" + llvm_ty + ", ptr null, i32 1) to i64))\n")
@@ -9497,9 +9627,21 @@ task v4_codegen_llvm_dyn_slot_is_by_value(mir_id: int, vtable: int, slot: int) -
     give back mode != v4_ty_param_mode_lend and mode != v4_ty_param_mode_lend_mut
 }
 
+-- The carriers erased handles answer: upgrade's maybe<Shared<dyn D>>,
+-- borrow_mut's result<SharedMut<dyn D>, BorrowError> and get_mut's
+-- maybe<lend mut dyn D>. None of them owns an erased box.
+task v4_codegen_llvm_sum_carries_shared_dyn(mir_id: int, type_text: word) -> bool {
+    pilot kind = v4_mir_scalar_sum_kind(mir_id, type_text)
+    if kind != "Maybe" and kind != "Result" { give back false }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    if v4_ty_native_sum_family(kind) == "result" { give back v4_codegen_llvm_shared_is_dyn(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, "Ok")) and not v4_ty_native_sum_case_type(ty_id, type_text, "Err").contains("dyn ") }
+    pilot present = v4_ty_native_sum_case_type(ty_id, type_text, "Some")
+    give back v4_codegen_llvm_shared_is_dyn(mir_id, present) or (v4_ty_is_lend_type(present) and v4_ty_lend_mode(present) == v4_ty_param_mode_lend_mut and v4_ty_is_dyn_type(v4_ty_lend_target_type(present)))
+}
+
 -- Where owned dyn values may not appear yet: inside maybe/result carriers,
--- maps and sets, Shared handles, closures and task values (these copy,
--- share or erase their payloads without a box drop), and as loop items,
+-- maps and sets, closures and task values (these copy, share or erase
+-- their payloads without a box drop), and as loop items,
 -- which are copies (dyn values have no clone). "" when admitted.
 task v4_codegen_llvm_dyn_surface_error(mir_id: int, type_text: word) -> word {
     if type_text == "" or type_text == v4_ty_unknown { give back "" }
@@ -9507,11 +9649,12 @@ task v4_codegen_llvm_dyn_surface_error(mir_id: int, type_text: word) -> word {
         if v4_ty_is_dyn_type(v4_ty_lend_target_type(type_text)) { give back "" }
         give back v4_codegen_llvm_dyn_surface_error(mir_id, v4_ty_lend_target_type(type_text))
     }
+    if v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back v4_codegen_llvm_dyn_surface_error(mir_id, v4_codegen_llvm_shared_payload(mir_id, type_text)) }
+    if v4_codegen_llvm_sum_carries_shared_dyn(mir_id, type_text) { give back "" }
     if not v4_codegen_llvm_type_holds_dyn(mir_id, type_text, 0) { give back "" }
     if v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, type_text) }
     if v4_mir_scalar_sum_kind(mir_id, type_text) != "" or v4_ty_is_native_scalar_sum(v4_mir_ty_id(mir_id), type_text) or v4_ty_is_maybe_type(type_text) or type_text.starts_with("result<") { give back "native maybe/result values that hold dyn values are not yet supported: " + type_text }
     if v4_codegen_llvm_is_map(mir_id, type_text) { give back "native maps and sets of dyn values are not yet supported: " + type_text }
-    if v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back "native Shared handles of dyn values are not yet supported: " + type_text }
     if v4_ty_is_closure_type(type_text) or v4_ty_is_surface_task_function_type(type_text) { give back "native task values and closures with dyn values are not yet supported: " + type_text }
     if v4_codegen_llvm_is_list(mir_id, type_text) or v4_codegen_llvm_aggregate_kind(mir_id, type_text) != "" or v4_codegen_llvm_route_signature(mir_id, type_text) >= 0 { give back "" }
     give back "native owned dyn values are not yet supported in " + type_text
@@ -9846,6 +9989,8 @@ task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
     pilot stmt_id = 0
     repeat until stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) {
         pilot place = v4_mir_stmt_place(mir_id, body_id, stmt_id)
+        -- So does an erased SharedMut guard, whose box has its first type's size.
+        if place >= 0 and v4_mir_stmt_kind(mir_id, body_id, stmt_id) == v4_mir_stmt_assign and v4_mir_place_is_payload(mir_id, body_id, place) and v4_ty_is_dyn_type(v4_mir_place_ty(mir_id, body_id, place)) { give back "native whole-value writes through dyn loans are not yet supported: " + v4_mir_place_text(mir_id, body_id, place) }
         if place >= 0 and v4_mir_stmt_kind(mir_id, body_id, stmt_id) == v4_mir_stmt_assign and v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local {
             pilot target = v4_mir_place_base(mir_id, body_id, place)
             pilot target_ty = v4_mir_local_ty(mir_id, body_id, target)
@@ -9862,7 +10007,7 @@ task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
             error = v4_codegen_llvm_native_dyn_call_error(mir_id, body_id, value)
             if error != "" { give back error }
         }
-        if kind == v4_mir_rvalue_unary and v4_mir_rvalue_op(mir_id, body_id, value) == v4_mir_unary_dyn_box {
+        if v4_mir_rvalue_is_owned_dyn_erasure(mir_id, body_id, value) {
             error = v4_codegen_llvm_native_dyn_box_error(mir_id, body_id, value)
             if error != "" { give back error }
         } else if (kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut) and v4_ty_is_lend_type(value_ty) and v4_ty_is_dyn_type(v4_ty_lend_target_type(value_ty)) {
@@ -9890,7 +10035,7 @@ task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
                 owner += 1
             }
             if not lent { give back "native reads of dyn values out of list elements are not yet supported; lend the element: " + v4_mir_rvalue_text(mir_id, body_id, value) }
-        } else if v4_codegen_llvm_is_dyn_ref(value_ty) and v4_ty_is_lend_type(value_ty) and kind != v4_mir_rvalue_use_local {
+        } else if v4_codegen_llvm_is_dyn_ref(value_ty) and v4_ty_is_lend_type(value_ty) and kind != v4_mir_rvalue_use_local and v4_mir_shared_intrinsic_kind(mir_id, body_id, value) != "borrow" and kind != v4_mir_rvalue_sum_take {
             give back "native dyn loans are passed as parameters or held in lend dyn D locals; other dyn loans are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, value)
         } else {
             error = v4_codegen_llvm_dyn_surface_error(mir_id, value_ty)
@@ -9905,10 +10050,18 @@ task v4_codegen_llvm_native_dyn_body_error(mir_id: int, body_id: int) -> word {
 task v4_codegen_llvm_native_dyn_box_error(mir_id: int, body_id: int, rvalue_id: int) -> word {
     pilot type_text = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     pilot child = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
-    if child < 0 or child >= rvalue_id or v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id) >= 0 or not v4_ty_is_dyn_type(type_text) { give back "invalid native dyn erasure operand" }
+    if child < 0 or child >= rvalue_id or v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id) >= 0 { give back "invalid native dyn erasure operand" }
+    pilot source_ty = v4_mir_rvalue_ty(mir_id, body_id, child)
+    if v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_shared_dyn {
+        -- A handle erases by the type of the payload it shares, and keeps
+        -- its own kind: Shared to Shared, Weak to Weak.
+        if v4_codegen_llvm_shared_base(mir_id, source_ty) == "" or v4_codegen_llvm_shared_base(mir_id, source_ty) != v4_codegen_llvm_shared_base(mir_id, type_text) { give back "invalid native dyn erasure operand" }
+        source_ty = v4_codegen_llvm_shared_payload(mir_id, source_ty)
+        type_text = v4_mir_shared_dyn_payload(mir_id, type_text)
+    }
+    if not v4_ty_is_dyn_type(type_text) { give back "invalid native dyn erasure operand" }
     pilot error = v4_codegen_llvm_dyn_doctrine_error(mir_id, type_text)
     if error != "" { give back error }
-    pilot source_ty = v4_mir_rvalue_ty(mir_id, body_id, child)
     pilot vtable = v4_mir_dyn_erase_vtable(mir_id, body_id, rvalue_id)
     if vtable < 0 { give back "native dyn erasure has no sealed vtable: " + source_ty + " to " + type_text }
     pilot ty_id = v4_mir_ty_id(mir_id)
@@ -10014,6 +10167,7 @@ task v4_codegen_llvm_dyn_runtime_lines(runtime: word) -> word {
     if v4_codegen_llvm_dyn_word_drop_used and not runtime.contains("@freak_v4_word_drop(") { out = "declare void @freak_v4_word_drop(i64)\n" }
     if v4_codegen_llvm_dyn_alloc_used { out = out + v4_codegen_llvm_dyn_alloc_lines() }
     if v4_codegen_llvm_dyn_release_used { out = out + v4_codegen_llvm_dyn_release_lines() }
+    if v4_codegen_llvm_shared_dyn_used { out = out + v4_codegen_llvm_shared_dyn_helper_lines() }
     give back out
 }
 
