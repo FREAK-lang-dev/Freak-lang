@@ -1,0 +1,24 @@
+-- A loan of the payload ends with the arm that owns it.
+-- bible: 1.6, 4.3
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot t = tank(9)
+    pilot mut best: lend dyn Unit = lend t
+    pilot m: maybe<dyn Unit> = some(tank(1))
+    check m {
+        got u -> { best = lend u }
+        nobody -> say "none"
+    }
+    say best.power()
+    give back 0
+}

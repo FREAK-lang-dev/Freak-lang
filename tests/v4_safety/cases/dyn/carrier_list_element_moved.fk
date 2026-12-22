@@ -1,0 +1,19 @@
+-- some(xs[0]) moves the element out, so the list has a hole.
+-- bible: 1.6, 4.1
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot mut xs: List<dyn Unit> = [tank(1)]
+    pilot m: maybe<dyn Unit> = some(xs[0])
+    say xs[0].power()
+    give back 0
+}
