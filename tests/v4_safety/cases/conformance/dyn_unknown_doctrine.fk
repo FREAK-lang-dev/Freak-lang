@@ -1,0 +1,9 @@
+-- bible: 1.6 10
+-- expect: reject ty
+-- error: dyn doctrine is unknown
+
+task f(x: dyn Nope) { }
+
+task main() -> int {
+    give back 0
+}

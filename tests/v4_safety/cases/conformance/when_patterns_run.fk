@@ -1,0 +1,32 @@
+-- bible: 1.7
+-- expect: run
+-- stdout: on axis 5
+-- stdout: 4
+-- stdout: 3
+-- stdout: 2
+
+task main() -> int {
+    pilot p = (0, 5)
+    when p {
+        (0, y) -> say "on axis {y}"
+        (x, y) -> say x
+    }
+    pilot a: [int; 2] = [3, 4]
+    when a {
+        [3, b] -> say b
+        _ -> say "no"
+    }
+    pilot l = [1, 2]
+    when l {
+        [] -> say "empty"
+        [first, second] -> say first + second
+        _ -> say "many"
+    }
+    pilot w = "b"
+    when w {
+        "a" -> say 1
+        "b" -> say 2
+        _ -> say 3
+    }
+    give back 0
+}

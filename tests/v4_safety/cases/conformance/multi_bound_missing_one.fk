@@ -1,0 +1,19 @@
+-- bible: 1.6 1.11
+-- expect: reject mir
+-- error: generic bound mismatch
+
+doctrine Named { task name(self) -> word }
+doctrine Scored { task score(self) -> int }
+
+shape P { n: int }
+
+impl Named for P {
+    task name(self) -> word { give back "P" }
+}
+
+task both<T: Named + Scored>(v: T) -> int { give back v.score() }
+
+task main() -> int {
+    say both(P { n: 1 })
+    give back 0
+}

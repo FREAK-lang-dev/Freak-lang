@@ -1,0 +1,20 @@
+-- bible: 1.7
+-- expect: run
+-- stdout: 0
+-- stdout: 1
+-- stdout: 2
+-- stdout: 0
+-- stdout: 2
+-- stdout: 4
+-- stdout: 0
+-- stdout: 1
+-- stdout: 0
+-- stdout: 1
+
+task main() -> int {
+    for each k in 0..3 { say k }
+    for each k in 0..=4 step 2 { say k }
+    repeat 2 times with k { say k }
+    for (pilot j = 0; j < 2; j += 1) { say j }
+    give back 0
+}

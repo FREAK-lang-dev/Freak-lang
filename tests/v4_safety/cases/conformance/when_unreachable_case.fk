@@ -1,0 +1,17 @@
+-- bible: 1.7 10
+-- expect: reject mir
+-- error: unreachable when arm|C::A was already covered by an earlier arm
+
+variant C { A, B }
+
+task f(c: C) -> int {
+    when c {
+        C::A -> give back 1
+        C::A -> give back 2
+        C::B -> give back 3
+    }
+}
+
+task main() -> int {
+    give back f(C::B)
+}

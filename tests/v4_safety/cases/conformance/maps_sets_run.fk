@@ -1,0 +1,31 @@
+-- bible: 7.4
+-- expect: run
+-- stdout: 9
+-- stdout: 3
+-- stdout: none
+-- stdout: true
+-- stdout: 2
+-- stdout: true
+-- stdout: false
+-- stdout: 1
+
+task main() -> int {
+    pilot m: Map<word, int> = { "a": 1, "b": 2 }
+    m["c"] = 3
+    m.set("a", 9)
+    say m["a"]
+    say m.length
+    check m.get("z") {
+        got v -> say v
+        nobody -> say "none"
+    }
+    say m.remove("b")
+    say m.length
+    pilot s: Set<int> = Set::new()
+    s.add(1)
+    s.add(1)
+    say s.contains(1)
+    say s.contains(2)
+    say s.length
+    give back 0
+}

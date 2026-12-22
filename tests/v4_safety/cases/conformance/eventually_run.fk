@@ -1,0 +1,22 @@
+-- bible: 5.7
+-- expect: run
+-- stdout: big
+-- stdout: two
+-- stdout: one
+-- stdout: 2
+-- stdout: two
+-- stdout: one
+-- stdout: 1
+
+task f(x: int) -> int {
+    eventually { say "one" }
+    eventually { say "two" }
+    eventually if x > 1 { say "big" }
+    give back x
+}
+
+task main() -> int {
+    say f(2)
+    say f(1)
+    give back 0
+}

@@ -1,0 +1,15 @@
+-- bible: 1.6 10
+-- expect: reject mir
+-- error: show argument 1 expects dyn Widget but got B
+
+doctrine Widget { task draw(lend self) -> word }
+
+shape B { n: int }
+
+task show(lend w: dyn Widget) { say w.draw() }
+
+task main() -> int {
+    pilot b = B { n: 1 }
+    show(lend b)
+    give back 0
+}

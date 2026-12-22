@@ -1,0 +1,52 @@
+-- bible: 7.2
+-- expect: run
+-- stdout: 11
+-- stdout: 11
+-- stdout: MISSION, GO
+-- stdout: mission, go
+-- stdout: Mission, Stop
+-- stdout: Mission
+-- stdout: i
+-- stdout: true
+-- stdout: true
+-- stdout: false
+-- stdout: ababab
+-- stdout: 1
+-- stdout: 2
+-- stdout: 65
+-- stdout: B
+-- stdout: 195
+-- stdout: bc
+-- stdout: ab
+-- stdout: true
+-- stdout: 43
+-- stdout: -1
+
+task main() -> int {
+    pilot w = "  Mission, Go  ".trim()
+    say w.length()
+    say w.length
+    say w.to_upper()
+    say w.to_lower()
+    say w.replace("Go", "Stop")
+    say w.substring(0, 7)
+    say w.char_at(1)
+    say w.contains("ion")
+    say w.starts_with("Mis")
+    say w.ends_with("go")
+    say "ab".repeated(3)
+    say "é".length
+    say "é".bytes
+    say "A".code()
+    say chr(66)
+    say "é".byte_at(0)
+    say "abcdef".slice(1, 3)
+    pilot s = "a"
+    s += "b"
+    say s
+    say "apple" < "banana"
+    pilot n = "42".to_int() or else 0
+    say n + 1
+    say "x".to_int() or else -1
+    give back 0
+}

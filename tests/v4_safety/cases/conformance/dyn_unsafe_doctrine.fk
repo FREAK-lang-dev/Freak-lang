@@ -1,0 +1,13 @@
+-- bible: 1.6 10
+-- expect: reject ty
+-- error: dyn doctrine is not object safe
+
+doctrine Twin {
+    task twin(self) -> Self
+}
+
+task f(x: dyn Twin) { }
+
+task main() -> int {
+    give back 0
+}
