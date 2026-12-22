@@ -300,6 +300,8 @@ def pipelined_resets(s: Server):
             try:
                 c.recv(1)
             except OSError:
+                # Expected: the stress batch can make the read fail; this
+                # step only waits for the server to start answering.
                 pass
             c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
             c.close()
