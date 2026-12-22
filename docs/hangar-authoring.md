@@ -42,8 +42,8 @@ description = "A tiny greeting library for FREAK."
   blocks bind, each with its mode: `sqlite3 = "link"` or `greet = "load"`.
   A dependency's extern block whose library isn't listed here fails to
   build. See [native-ffi.md](native-ffi.md#in-a-hangar-project).
-- Consumers of your package get your source tree vendored under their
-  `hangar_modules/<your-name>/`. Keep the root tidy: source files at the top
+- Consumers of your package get your source tree in their project's
+  `.freak/store/`, under its content hash. Keep the root tidy: source files at the top
   level (or `src/`), one entry-point `<name>.fk` matching the package name.
 
 ## 2. Worked example — `greeter` 0.1.0
@@ -56,7 +56,7 @@ cd greeter
 ```
 
 `init` writes `hangar.toml`, a `src/main.fk` hello stub, and an empty
-`hangar_modules/` directory. Replace the stub with the library:
+`hangar_modules/` directory (used only by projects with an older lock). Replace the stub with the library:
 
 ```fk
 -- greeter.fk -- a tiny greeting library
@@ -88,7 +88,7 @@ greeter = { git = "https://github.com/example/greeter.git", version = "0.1.0" }
 then installs and pins:
 
 ```bash
-freak hangar install   # clones into hangar_modules/, writes hangar.lock
+freak hangar install   # fills .freak/store/, writes hangar.lock
 freak hangar audit     # verifies installed trees against hangar.lock
 ```
 

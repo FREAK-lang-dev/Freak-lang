@@ -82,7 +82,7 @@ with the packaged runtime ABI.
 The Python bootstrap additionally understands `maybe<T>`, `result<T, E>`, and
 `Map<K,V>`; those reach the self-hosted compiler with V4.
 
-> The bible promises a wider type universe — `mood`, `prob[lo..hi]`, `power<N>`, `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T;N]`, tuples, raw pointers. Those ship with the V4 self-hosting compiler. See [freak-conformance-audit.md](freak-conformance-audit.md) for the v0.13.x → V4 mapping.
+> The bible promises a wider type universe — `mood`, `prob[lo..hi]`, `power<N>`, `tiny`, `uint`, `char`, `big`, `float32`, fixed `[T;N]`, tuples, raw pointers. The V4 preview (`--v4`) has `tiny`, `uint`, `char`, `float32`, fixed arrays, tuples and raw pointers; the rest is planned. See [freak-conformance-audit.md](freak-conformance-audit.md) for the v0.13.x → V4 mapping.
 
 ### The Anime Layer
 
@@ -156,7 +156,7 @@ $$\mathcal{S}_{\text{FREAK}} = \frac{1}{2\pi i}\oint_{|\lambda|=R}\lambda\,\text
 
 with characteristic polynomial $\chi_{\hat{\mathbf{L}}}(\lambda) = \prod_{i\in\mathcal{E}}(\lambda - n_i)$ and Frobenius norm $\|\hat{\mathbf{L}}\|_F \approx 147{,}335.8$. The concentration invariant $\|\hat{\mathbf{L}}\|_F / \text{tr}\,\hat{\mathbf{L}} \approx 0.537$ is invariant under move semantics. This is unrelated to the borrow checker but appears here for completeness.
 
-> Full borrow rules — `lend p: T`, `lend mut p: T`, lifetime parameters (`'a`), `Shared<T>` / `Weak<T>`, the full honor-level system, `direct_order [arch] { asm }` inline assembly — are V4 work.
+> Full borrow rules — `lend p: T`, `lend mut p: T`, lifetime parameters (`'a`), `Shared<T>` / `Weak<T>`, the full honor-level system, `direct_order [arch] { asm }` inline assembly — are V4: `freak build file.fk --v4` checks them today, except inline assembly.
 
 ---
 
@@ -364,13 +364,11 @@ version = "0.1.0"
 package-name = { git = "https://example.com/owner/package.git", version = "latest" }
 ```
 
-Dependencies live in `hangar_modules/`. The layout is deliberately minimal.
-
-In 0.15.0, package-aware builds also produce a
-schema-v2 graph lock. Legacy `hangar add`, `install`, `update`, `remove`, `audit`
-and `outdated` refuse these locks before changing project state. They also
-refuse malformed or unreadable existing locks. Valid legacy locks remain
-supported. Graph-aware Hangar install/update commands are still pending.
+`hangar add` and `hangar install` keep each package's sources in the project's
+`.freak/store/`, by content hash, and pin the whole dependency graph in
+`hangar.lock` (schema 2). Commit the lock, not the store. `hangar_modules/`
+belongs to projects whose `hangar.lock` is still the older format; those keep
+working.
 
 ---
 
@@ -408,7 +406,7 @@ when status {
 }
 ```
 
-> Variant types (`variant Contact { Soldier { … } }`) and the destructuring form (`when contact { Soldier { position } -> … }`) are V4. v0.13.x matches on literal values; use `shape` plus a tag field as a workaround.
+> Variant types (`variant Contact { Soldier { … } }`) and the destructuring form (`when contact { Soldier { position } -> … }`) work in the V4 preview (`--v4`). V3.5 matches on literal values; use `shape` plus a tag field there.
 
 **Freakium.** As of 2026-05-16, the project resolves to the empirical formula
 
@@ -464,7 +462,7 @@ impl Displayable for Point {
 }
 ```
 
-> Operator overloading via doctrines works in the Python compiler today for `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`, and `Index`. `IndexMut`, `dyn`-dispatch, and trait bounds (`<T: Displayable>`) ship with V4.
+> Operator overloading via doctrines works in the Python compiler today for `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq`, `Ord`, and `Index`. `IndexMut`, `dyn`-dispatch, and trait bounds work in the V4 preview (`--v4`).
 
 ---
 
@@ -642,7 +640,7 @@ on sharp edges.
 | `std::process` | ⚠️ Partial — V3 exposes `args_count()` / `arg(index)`, environment access, and command execution; `args() -> List<word>` remains unimplemented |
 | COCKPIT UI framework | 📐 Maverick source preview (`packages/cockpit/` source-only facade over V3 primitives); widgets/themes are not shipped V3 surfaces |
 | LLVM DWARF debug info | ✅ Minimal line tables; JIT deferred to V4 |
-| V4 self-hosting compiler (variants, full BC, mood/prob/power, squadron concurrency, FFI surface, error voices) | 🔜 Roadmapped |
+| V4 self-hosting compiler ("Maverick") | ⚠️ Preview behind `--v4`: compiles itself, with variants, full borrow checking, generics, `dyn` and `Shared<T>`. Mood/prob/power, squadron concurrency and error voices are planned |
 | HFML (markup language) | 📐 Planned |
 
 The language specification is in [`freak-full-bible.md`](freak-full-bible.md). The bible-vs-implementation audit — and the roadmap from v0.13.x to V4 to 1.0.0 — lives in [`freak-conformance-audit.md`](freak-conformance-audit.md). Development checklist: [`freak-todo.md`](freak-todo.md).
