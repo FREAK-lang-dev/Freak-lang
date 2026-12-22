@@ -202,8 +202,14 @@ def check_static_contracts(repo: Path) -> None:
     """
     shell_text = (repo / "install.sh").read_text(encoding="utf-8")
     ps_text = (repo / "install.ps1").read_text(encoding="utf-8")
-    release_text = (repo / ".github" / "workflows" / "release.yml").read_text(
-        encoding="utf-8"
+    # The release pipeline: orchestration, the shared build, the checksum step.
+    release_text = "\n".join(
+        (repo / path).read_text(encoding="utf-8")
+        for path in (
+            ".github/workflows/release.yml",
+            ".github/workflows/release-build.yml",
+            "packaging/collect_release_assets.sh",
+        )
     )
     ci_text = (repo / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     attributes_text = (repo / ".gitattributes").read_text(encoding="utf-8")
@@ -336,9 +342,11 @@ def check_static_contracts(repo: Path) -> None:
     assert 'read -r source destination || [[ -n "$source$destination" ]]' in release_text
     assert "freakc_v3_stage2" in ci_text
     assert "tests/v3_fixed_point.py" in ci_text
-    assert release_text.index("Collect finalized release archives") < release_text.index(
-        "Generate checksums"
-    )
+    # Both publishing workflows build and checksum through the shared pieces.
+    for name in ("release.yml", "dev-release.yml"):
+        caller = (repo / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert "uses: ./.github/workflows/release-build.yml" in caller, name
+        assert "bash repo/packaging/collect_release_assets.sh artifacts" in caller, name
     assert "artifacts/package-manager/freak.rb" in release_text
     assert 'cp "$WINGET_DIR"/*.yaml artifacts/package-manager/winget/' in release_text
     assert "required WinGet manifest missing" in release_text
@@ -417,22 +425,9 @@ def check_static_contracts(repo: Path) -> None:
         assert parsed.returncode == 0, parsed.stdout + parsed.stderr
 
 
-def workflow_step_script(workflow_text: str, step_name: str) -> str:
-    """Return the dedented `run: |` body of the named workflow step."""
-    lines = workflow_text.splitlines()
-    start = lines.index(f"      - name: {step_name}")
-    run_at = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "run: |")
-    body = []
-    for line in lines[run_at + 1:]:
-        if line.strip() and not line.startswith(" " * 10):
-            break
-        body.append(line[10:])
-    return "\n".join(body) + "\n"
-
-
 def check_release_checksum_names(repo: Path, root: Path) -> None:
     """
-    Run the release workflow's collect and checksum steps on a fake artifact
+    Run the release pipeline's collect and checksum script on a fake artifact
     download. Archive payload (freak/v4/freak-v4 on every POSIX target) and
     gate evidence repeat per platform and must not become checksum entries,
     or publish refuses the release as duplicate assets (v0.16.0 run 1 publish).
@@ -441,11 +436,7 @@ def check_release_checksum_names(repo: Path, root: Path) -> None:
     if sys.platform == "win32" or bash is None or sha256sum is None:
         print("release checksum names: skipped (needs bash and sha256sum)")
         return
-    workflow = (repo / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    script = "".join(
-        f"(\n{workflow_step_script(workflow, name)})\n"
-        for name in ("Collect finalized release archives", "Generate checksums")
-    )
+    script = repo / "packaging" / "collect_release_assets.sh"
     work = root / "release-checksums"
     artifacts = work / "artifacts"
     targets = ("linux-x64", "linux-arm64", "macos-arm64", "windows-x64")
@@ -478,7 +469,7 @@ def check_release_checksum_names(repo: Path, root: Path) -> None:
         (editors / name).write_bytes(name.encode())
         expected.add(name)
     result = subprocess.run(
-        [bash, "-e", "-c", script], cwd=work, capture_output=True, text=True, timeout=60
+        [bash, str(script), "artifacts"], cwd=work, capture_output=True, text=True, timeout=60
     )
     assert result.returncode == 0, (result.stdout, result.stderr)
     names = [line.split("  ", 1)[1] for line in
