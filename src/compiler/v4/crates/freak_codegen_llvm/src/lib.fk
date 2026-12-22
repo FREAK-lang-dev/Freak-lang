@@ -95,6 +95,9 @@ pilot v4_codegen_llvm_dyn_uses_memo = 0 - 1
 -- (bodies, vtable drop entries, list and Shared helpers), so module
 -- assembly defines exactly the box helpers and declarations they reach.
 pilot v4_codegen_llvm_dyn_alloc_used: bool = false
+-- The leaf v4_codegen_llvm_type_holds_walk looks for.
+pilot v4_codegen_llvm_holds_dyn_leaf = "dyn"
+pilot v4_codegen_llvm_holds_shared_leaf = "shared"
 pilot v4_codegen_llvm_dyn_release_used: bool = false
 pilot v4_codegen_llvm_dyn_word_drop_used: bool = false
 -- The target triple while the C surface walker re-runs for a 32-bit target
@@ -2134,7 +2137,7 @@ task v4_codegen_llvm_discard_needs_slot(mir_id: int, body_id: int, stmt_id: int)
     pilot value_ty = v4_mir_rvalue_ty(mir_id, body_id, root)
     if v4_ty_canonical_type(v4_mir_ty_id(mir_id), value_ty) == v4_ty_word or v4_codegen_llvm_is_owned_dyn(mir_id, value_ty) or not v4_codegen_llvm_type_owns_words(mir_id, value_ty) { give back false }
     if v4_codegen_llvm_is_list(mir_id, value_ty) or v4_codegen_llvm_is_map(mir_id, value_ty) or v4_codegen_llvm_is_shared_handle(mir_id, value_ty) { give back false }
-    if not v4_codegen_llvm_type_has_route_words(mir_id, value_ty, 0) and not v4_codegen_llvm_type_holds_dyn(mir_id, value_ty, 0) { give back false }
+    if not v4_codegen_llvm_type_drops_in_memory(mir_id, value_ty) { give back false }
     if v4_codegen_llvm_call_is_freak_abi(mir_id, body_id, root) and v4_codegen_llvm_call_returns_aggregate(mir_id, body_id, root) { give back false }
     give back v4_codegen_llvm_rvalue_needs_instruction(mir_id, body_id, root) and v4_mir_runtime_discard_releases_value(mir_id, body_id, stmt_id)
 }
@@ -3676,6 +3679,8 @@ task v4_codegen_llvm_native_slot_error(mir_id: int, slot_ty: word, context: word
     if v4_ty_is_lend_type(slot_ty) { give back v4_codegen_llvm_native_lend_slot_error(mir_id, slot_ty, context, depth) }
     if v4_ty_is_native_scalar_sum(ty_id, slot_ty) { give back "native aggregate maybe/result slots are not yet supported: " + context }
     if v4_ty_canonical_type(ty_id, slot_ty) == v4_ty_word { give back "" }
+    -- A Shared or Weak slot is one owned reference; the drop glue releases it.
+    if v4_codegen_llvm_is_shared_handle(mir_id, slot_ty) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, slot_ty, depth + 1) }
     -- A list slot is one owned header; the aggregate's drop glue frees it.
     if v4_codegen_llvm_is_list(mir_id, slot_ty) { give back v4_codegen_llvm_native_list_slot_error(mir_id, slot_ty, depth + 1) }
     if v4_ty_is_native_owned_value(ty_id, slot_ty) {
@@ -3692,12 +3697,12 @@ task v4_codegen_llvm_native_shape_error(mir_id: int, type_text: word, depth: int
     pilot kind = v4_codegen_llvm_aggregate_kind(mir_id, type_text)
     if kind == "" and v4_codegen_llvm_route_signature(mir_id, type_text) >= 0 { kind = "route" }
     if kind == "" {
-        -- An instance argument that is a Shared handle is a handle inside
+        -- An instance argument that is a SharedMut guard is a guard inside
         -- another type: refused by name before monomorphization is asked.
         pilot arg = 0
         repeat until arg >= v4_ty_generic_arg_count(type_text) {
             pilot arg_ty = v4_ty_generic_arg(type_text, arg)
-            if v4_codegen_llvm_is_shared_handle(mir_id, arg_ty) { give back "native Shared handles inside other types are not yet supported: " + arg_ty }
+            if v4_codegen_llvm_shared_base(mir_id, arg_ty) == "SharedMut" { give back "native SharedMut guards inside other types are not supported: " + arg_ty }
             arg += 1
         }
         if v4_ty_shape_signature_id_for_name(ty_id, v4_ty_canonical_type(ty_id, type_text)) >= 0 { give back "native generic shapes need monomorphization: " + type_text }
@@ -5781,17 +5786,18 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         -- A map's entry buffer grows through the list helpers.
         -- An owned dyn box comes from the same libc allocator.
         v4_codegen_llvm_list_used = owned_words and (v4_codegen_llvm_mir_uses_lists(mir_id) or maps_used or v4_codegen_llvm_mir_uses_owned_dyn(mir_id) or v4_codegen_llvm_dyn_alloc_used)
-        v4_codegen_llvm_shared_used = owned_words and v4_codegen_llvm_mir_uses_shared(mir_id)
-        if native_error == "" and v4_codegen_llvm_shared_used { native_error = v4_codegen_llvm_shared_symbol_error(codegen_id) }
-        -- Shared drop helpers are generated first: a list payload's drop
-        -- helper must then be among the list helpers this module defines.
-        pilot shared_runtime = ""
-        if v4_codegen_llvm_shared_used { shared_runtime = v4_codegen_llvm_shared_runtime_lines(mir_id) }
         -- Dyn vtable constants and their drop entries, one per sealed vtable,
-        -- also before the list gate: a vtable drop entry may be the only
-        -- drop of a list-holding type, and records its list helpers.
+        -- before the list and Shared gates: a vtable drop entry may be the
+        -- only drop of a list or Shared holding type, and records its helpers.
         pilot dyn_lines = ""
         if owned_words { dyn_lines = v4_codegen_llvm_dyn_module_lines(mir_id) }
+        -- List and Shared element glue reach each other (a box of a list, a
+        -- list of boxes), so their helpers grow to one common fixpoint
+        -- before either runtime is asked for.
+        pilot glue_lines = ""
+        if owned_words { glue_lines = v4_codegen_llvm_glue_helper_lines(mir_id) }
+        if owned_words and v4_codegen_llvm_mir_uses_shared(mir_id) { v4_codegen_llvm_shared_used = true }
+        if native_error == "" and v4_codegen_llvm_shared_used { native_error = v4_codegen_llvm_shared_symbol_error(codegen_id) }
         if v4_codegen_llvm_list_drop_types != "\n" { v4_codegen_llvm_list_used = true }
         -- A global aggregate read deep-copies through a clone helper, which
         -- the list runtime emits.
@@ -5816,10 +5822,11 @@ task v4_codegen_llvm_lower_mir_policy(file_id: int, mir_id: int, owned_words: bo
         runtime = runtime + v4_codegen_llvm_std_bridge_declarations(mir_id)
         if v4_codegen_llvm_mir_has_panic(mir_id) or index_checks { runtime = runtime + "declare void " + v4_codegen_llvm_panic_symbol() + "(i64) noreturn\n" }
         if v4_codegen_llvm_numeric_runtime_used { runtime = runtime + v4_codegen_llvm_numeric_runtime_declarations() }
-        runtime = runtime + shared_runtime
+        if v4_codegen_llvm_shared_used { runtime = runtime + v4_codegen_llvm_shared_runtime_lines() }
         -- Global definitions are sealed with the bodies that read them.
         pilot global_lines = v4_codegen_llvm_global_definition_lines(mir_id)
-        if v4_codegen_llvm_list_used { runtime = runtime + v4_codegen_llvm_list_runtime_lines(mir_id) }
+        if v4_codegen_llvm_list_used { runtime = runtime + v4_codegen_llvm_list_runtime_lines() }
+        runtime = runtime + glue_lines
         if maps_used { runtime = runtime + v4_codegen_llvm_map_runtime_lines(mir_id, runtime) }
         if raw_alloc_used or raw_free_used { runtime = runtime + v4_codegen_llvm_raw_runtime_lines(raw_alloc_used, raw_free_used, runtime) }
         if native_error == "" { native_error = v4_codegen_llvm_numeric_runtime_symbol_error(codegen_id) }
@@ -6185,14 +6192,15 @@ task v4_codegen_llvm_owned_temporary_drop(mir: int, body: int, value: int, site:
     if v4_codegen_llvm_sum_handle_field(mir, value_ty) != "" { give back v4_codegen_llvm_sum_handle_drop_lines(mir, value_ty, v4_codegen_llvm_rvalue_value(mir, body, value), "%sum.discard." + site) }
     if v4_codegen_llvm_is_owned_dyn(mir, value_ty) { give back v4_codegen_llvm_dyn_value_drop_lines(v4_codegen_llvm_rvalue_value(mir, body, value), "", "%dyn.discard." + site) }
     if v4_ty_canonical_type(v4_mir_ty_id(mir), value_ty) != v4_ty_word and v4_codegen_llvm_type_owns_words(mir, value_ty) {
-        -- A route's payload, or an erased box an aggregate holds, is
-        -- released in memory: the call's result slot.
-        if (v4_codegen_llvm_type_has_route_words(mir, value_ty, 0) or v4_codegen_llvm_type_holds_dyn(mir, value_ty, 0)) and not (v4_codegen_llvm_call_is_freak_abi(mir, body, value) and v4_codegen_llvm_call_returns_aggregate(mir, body, value)) {
+        -- A route's payload, or an erased box or a Shared handle an
+        -- aggregate holds, is released in memory: the call's result slot.
+        pilot in_memory: bool = v4_codegen_llvm_type_drops_in_memory(mir, value_ty)
+        if in_memory and not (v4_codegen_llvm_call_is_freak_abi(mir, body, value) and v4_codegen_llvm_call_returns_aggregate(mir, body, value)) {
             pilot slot = v4_codegen_llvm_discard_slot(body, value)
             pilot spill = "  store " + v4_codegen_llvm_type(value_ty) + " " + v4_codegen_llvm_rvalue_value(mir, body, value) + ", ptr " + slot + "\n"
             give back spill + v4_codegen_llvm_drop_glue_at(mir, value_ty, slot, "", "%agg.discard." + site, 0)
         }
-        if v4_codegen_llvm_type_has_route_words(mir, value_ty, 0) or v4_codegen_llvm_type_holds_dyn(mir, value_ty, 0) { give back v4_codegen_llvm_drop_glue_at(mir, value_ty, v4_codegen_llvm_abi_ret_slot(body, value), "", "%agg.discard." + site, 0) }
+        if in_memory { give back v4_codegen_llvm_drop_glue_at(mir, value_ty, v4_codegen_llvm_abi_ret_slot(body, value), "", "%agg.discard." + site, 0) }
         give back v4_codegen_llvm_aggregate_word_drop_lines(mir, value_ty, v4_codegen_llvm_rvalue_value(mir, body, value), "%agg.discard." + site)
     }
     pilot carrier = v4_mir_scalar_sum_kind(mir, v4_mir_rvalue_ty(mir, body, value))
@@ -7019,6 +7027,7 @@ task v4_codegen_llvm_native_list_slot_error(mir_id: int, type_text: word, depth:
     if unadmitted != "" { give back unadmitted }
     if v4_ty_is_maybe_type(element) { give back "native lists of maybe/result values are not yet supported: " + type_text }
     if v4_codegen_llvm_is_list(mir_id, element) { give back v4_codegen_llvm_native_list_slot_error(mir_id, element, depth + 1) }
+    if v4_codegen_llvm_is_shared_handle(mir_id, element) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, element, depth + 1) }
     if v4_ty_is_closure_type(element) { give back "native lists of closures are not yet supported: " + type_text }
     -- A list is indirection (bible 1.5): `shape Dir { subs: List<Dir> }` is
     -- finite. An element type whose check is already in progress is left
@@ -7252,9 +7261,9 @@ task v4_codegen_llvm_list_drop_lines(mir_id: int, type_text: word, address: word
 }
 
 -- The private helpers a module with lists links: allocation with overflow
--- checks (amortized doubling from 4), and one drop helper per element type.
--- An allocation failure panics through the module's panic policy.
-task v4_codegen_llvm_list_runtime_lines(mir_id: int) -> word {
+-- checks (amortized doubling from 4). The clone and drop helpers per
+-- element type are v4_codegen_llvm_glue_helper_lines'. An allocation failure panics through the module's panic policy.
+task v4_codegen_llvm_list_runtime_lines() -> word {
     pilot header_ty = v4_codegen_llvm_list_header_type()
     pilot pair = "{" + " i64, i1 " + "}"
     pilot fail = "fail:\n  %msg = call i64 @freak_v4_word_from_bytes(i64 ptrtoint (ptr @freak.list.oom to i64), i64 22)\n  call void " + v4_codegen_llvm_panic_symbol() + "(i64 %msg) noreturn\n  unreachable\n"
@@ -7284,32 +7293,50 @@ task v4_codegen_llvm_list_runtime_lines(mir_id: int) -> word {
     out = out + "  %data = phi ptr [ %old, %entry ], [ %grown, %grown.ok ]\n"
     out = out + "  %count = add i64 %len, 1\n  store i64 %count, ptr %lenp\n"
     out = out + "  %offset = mul i64 %len, %size\n  %slot = getelementptr inbounds i8, ptr %data, i64 %offset\n  ret ptr %slot\n" + fail + "}\n"
-    -- Clone helpers first: they only add clone helpers (drop helpers only
-    -- add drop helpers), so each list grows to its own fixpoint.
-    pilot clone_start = 1
-    repeat until clone_start >= v4_codegen_llvm_list_clone_types.length() {
-        pilot clone_stop = v4_index_of_from(v4_codegen_llvm_list_clone_types, "\n", clone_start)
-        if clone_stop < 0 { clone_stop = v4_codegen_llvm_list_clone_types.length() }
-        out = out + v4_codegen_llvm_clone_helper_lines(mir_id, v4_slice(v4_codegen_llvm_list_clone_types, clone_start, clone_stop))
-        clone_start = clone_stop + 1
+    give back out
+}
+
+-- One drop helper per list element type: each element's leaves, then the
+-- buffer.
+task v4_codegen_llvm_list_drop_helper_lines(mir_id: int, element: word) -> word {
+    pilot element_llvm = v4_codegen_llvm_type(element)
+    pilot out = "define internal void " + v4_codegen_llvm_symbol("freak.list.drop." + element) + "(ptr %data, i64 %len) " + "{" + "\nentry:\n"
+    if v4_codegen_llvm_word_leaf_count(mir_id, element, 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, element) != "" {
+        out = out + "  %empty = icmp eq i64 %len, 0\n  br i1 %empty, label %done, label %each\neach:\n"
+        out = out + "  %i = phi i64 [ 0, %entry ], [ %next, %each ]\n"
+        out = out + "  %at = getelementptr inbounds " + element_llvm + ", ptr %data, i64 %i\n"
+        out = out + v4_codegen_llvm_drop_glue_at(mir_id, element, "%at", "", "%e", 0)
+        out = out + "  %next = add i64 %i, 1\n  %more = icmp ult i64 %next, %len\n"
+        out = out + "  br i1 %more, label %each, label %done\ndone:\n"
     }
-    pilot start = 1
-    repeat until start >= v4_codegen_llvm_list_drop_types.length() {
-        pilot stop = v4_index_of_from(v4_codegen_llvm_list_drop_types, "\n", start)
-        if stop < 0 { stop = v4_codegen_llvm_list_drop_types.length() }
-        pilot element = v4_slice(v4_codegen_llvm_list_drop_types, start, stop)
-        pilot element_llvm = v4_codegen_llvm_type(element)
-        out = out + "define internal void " + v4_codegen_llvm_symbol("freak.list.drop." + element) + "(ptr %data, i64 %len) " + "{" + "\nentry:\n"
-        if v4_codegen_llvm_word_leaf_count(mir_id, element, 0) > 0 or v4_codegen_llvm_sum_owned_word_field(mir_id, element) != "" {
-            out = out + "  %empty = icmp eq i64 %len, 0\n  br i1 %empty, label %done, label %each\neach:\n"
-            out = out + "  %i = phi i64 [ 0, %entry ], [ %next, %each ]\n"
-            out = out + "  %at = getelementptr inbounds " + element_llvm + ", ptr %data, i64 %i\n"
-            out = out + v4_codegen_llvm_drop_glue_at(mir_id, element, "%at", "", "%e", 0)
-            out = out + "  %next = add i64 %i, 1\n  %more = icmp ult i64 %next, %len\n"
-            out = out + "  br i1 %more, label %each, label %done\ndone:\n"
+    give back out + "  call void @free(ptr %data)\n  ret void\n}\n"
+}
+
+-- Every list clone helper, list drop helper and Shared payload helper the
+-- emitted code named, and the ones those helpers name in turn: a list of
+-- boxes and a box of a list register each other, so the three tables are
+-- drained together until none grows.
+task v4_codegen_llvm_glue_helper_lines(mir_id: int) -> word {
+    pilot out = ""
+    pilot clone_at = 1
+    pilot drop_at = 1
+    pilot shared_at = 1
+    repeat until clone_at >= v4_codegen_llvm_list_clone_types.length() and drop_at >= v4_codegen_llvm_list_drop_types.length() and shared_at >= v4_codegen_llvm_shared_payload_types.length() {
+        if clone_at < v4_codegen_llvm_list_clone_types.length() {
+            pilot stop = v4_index_of_from(v4_codegen_llvm_list_clone_types, "\n", clone_at)
+            out = out + v4_codegen_llvm_clone_helper_lines(mir_id, v4_slice(v4_codegen_llvm_list_clone_types, clone_at, stop))
+            clone_at = stop + 1
         }
-        out = out + "  call void @free(ptr %data)\n  ret void\n}\n"
-        start = stop + 1
+        if drop_at < v4_codegen_llvm_list_drop_types.length() {
+            pilot stop = v4_index_of_from(v4_codegen_llvm_list_drop_types, "\n", drop_at)
+            out = out + v4_codegen_llvm_list_drop_helper_lines(mir_id, v4_slice(v4_codegen_llvm_list_drop_types, drop_at, stop))
+            drop_at = stop + 1
+        }
+        if shared_at < v4_codegen_llvm_shared_payload_types.length() {
+            pilot stop = v4_index_of_from(v4_codegen_llvm_shared_payload_types, "\n", shared_at)
+            out = out + v4_codegen_llvm_shared_helper_lines(mir_id, v4_slice(v4_codegen_llvm_shared_payload_types, shared_at, stop))
+            shared_at = stop + 1
+        }
     }
     give back out
 }
@@ -7317,9 +7344,11 @@ task v4_codegen_llvm_list_runtime_lines(mir_id: int) -> word {
 -- Deep copies (tier 3 nested lists row). A for-each item is the walker's
 -- own copy of its element: words are cloned, a list gets a fresh buffer of
 -- copied elements, and a route clones the leaves of the case its tag names.
+-- A Shared or Weak handle copies as one more reference to its box (bible
+-- 4.4: a clone shares the allocation, never the payload).
 -- Types without such leaves copy with extractvalue word paths instead.
 task v4_codegen_llvm_needs_clone_helper(mir_id: int, type_text: word) -> bool {
-    give back v4_codegen_llvm_type_holds_list(mir_id, type_text, 0) or v4_codegen_llvm_type_has_route_words(mir_id, type_text, 0) or v4_codegen_llvm_sum_owned_word_field(mir_id, type_text) != ""
+    give back v4_codegen_llvm_type_holds_list(mir_id, type_text, 0) or v4_codegen_llvm_type_has_route_words(mir_id, type_text, 0) or v4_codegen_llvm_sum_owned_word_field(mir_id, type_text) != "" or v4_codegen_llvm_type_holds_shared(mir_id, type_text)
 }
 
 -- The helper `T @"freak.list.clone.T"(ptr src)`, registered for emission.
@@ -7352,6 +7381,12 @@ task v4_codegen_llvm_clone_glue_at(mir_id: int, type_text: word, dst: word, src:
         pilot out = "  " + temp + ".h = load i64, ptr " + src + "\n"
         out = out + "  " + temp + ".c = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 " + temp + ".h)\n"
         give back out + "  store i64 " + temp + ".c, ptr " + dst + "\n"
+    }
+    if v4_codegen_llvm_is_shared_handle(mir_id, type_text) {
+        pilot retain = "@freak_v4_shared_retain"
+        if v4_codegen_llvm_shared_base(mir_id, type_text) == "Weak" { retain = "@freak_v4_shared_downgrade" }
+        v4_codegen_llvm_shared_used = true
+        give back "  " + temp + ".h = load ptr, ptr " + src + "\n  call void " + retain + "(ptr " + temp + ".h)\n"
     }
     pilot llvm_ty = v4_codegen_llvm_type(type_text)
     if v4_codegen_llvm_is_list(mir_id, type_text) {
@@ -7748,6 +7783,7 @@ task v4_codegen_llvm_native_map_type_error(mir_id: int, type_text: word, depth: 
     if v4_ty_is_native_scalar_sum(v4_mir_ty_id(mir_id), value) or v4_mir_scalar_sum_kind(mir_id, value) != "" or v4_ty_is_maybe_type(value) { give back "native map values of maybe/result are not yet supported: " + type_text }
     if v4_codegen_llvm_is_list(mir_id, value) or v4_codegen_llvm_is_map(mir_id, value) { give back "native map values of lists, maps or sets are not yet supported: " + type_text }
     if v4_ty_is_closure_type(value) { give back "native map values of closures are not yet supported: " + type_text }
+    if v4_codegen_llvm_type_holds_shared(mir_id, value) { give back "native map values that hold Shared handles are not yet supported: " + type_text }
     give back v4_codegen_llvm_native_type_error_depth(value, false, 1)
 }
 
@@ -8377,6 +8413,7 @@ task v4_codegen_llvm_shared_drop_symbol(mir_id: int, payload: word, role: word) 
 
 task v4_codegen_llvm_shared_handle_drop_call(mir_id: int, type_text: word, handle: word) -> word {
     pilot base = v4_codegen_llvm_shared_base(mir_id, type_text)
+    v4_codegen_llvm_shared_used = true
     if base == "Weak" { give back "  call void @freak_v4_shared_release_weak(ptr " + handle + ")\n" }
     pilot role = "shared"
     if base == "SharedMut" { role = "guard" }
@@ -8458,24 +8495,55 @@ task v4_codegen_llvm_mir_uses_shared(mir_id: int) -> bool {
     give back false
 }
 
--- Handle type surfaces: a handle is a top-level value (not yet a slot of
--- another type) whose payload lowers natively by value and has drop glue
--- this module can run in place.
+-- Handle type surfaces: a handle is a top-level value or an aggregate or
+-- list slot (v4_codegen_llvm_native_shared_slot_error); only task value
+-- surfaces reach here nested, and they stay fenced.
 task v4_codegen_llvm_native_shared_type_error(mir_id: int, type_text: word, depth: int) -> word {
-    if depth > 0 { give back "native Shared handles inside other types are not yet supported: " + type_text }
+    if depth > 0 { give back "native task values with Shared parameters or results are not yet supported: " + type_text }
+    if v4_codegen_llvm_shared_base(mir_id, type_text) == "SharedMut" { give back v4_codegen_llvm_native_shared_payload_error(mir_id, type_text, 0) }
+    give back v4_codegen_llvm_native_shared_slot_error(mir_id, type_text, 0)
+}
+
+-- A Shared or Weak handle as a value, a shape field, a tuple or array slot,
+-- a route payload field, a list element or another handle's payload: one
+-- owned reference. A SharedMut guard may not leave its scope (bible 4.4),
+-- so no other type holds one.
+task v4_codegen_llvm_native_shared_slot_error(mir_id: int, type_text: word, depth: int) -> word {
+    if depth > 32 { give back "native Shared nesting exceeds supported depth: " + type_text }
+    if v4_codegen_llvm_shared_base(mir_id, type_text) == "SharedMut" { give back "native SharedMut guards inside other types are not supported: " + type_text }
+    give back v4_codegen_llvm_native_shared_payload_error(mir_id, type_text, depth)
+}
+
+-- The payload of a handle lowers natively by value and has drop glue this
+-- module can run in place.
+task v4_codegen_llvm_native_shared_payload_error(mir_id: int, type_text: word, depth: int) -> word {
     pilot payload = v4_codegen_llvm_shared_payload(mir_id, type_text)
     if payload == "" or payload == v4_ty_unknown { give back "native Shared payload type is unresolved: " + type_text }
     if v4_ty_is_lend_type(payload) { give back "native Shared payloads of loans are not supported: " + type_text }
     if payload == v4_ty_void or payload == v4_ty_never { give back "native Shared payloads of void are not supported: " + type_text }
-    if v4_codegen_llvm_is_shared_handle(mir_id, payload) { give back "native Shared payloads of Shared handles are not yet supported: " + type_text }
+    if v4_codegen_llvm_is_shared_handle(mir_id, payload) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, payload, depth + 1) }
+    if v4_codegen_llvm_is_list(mir_id, payload) { give back v4_codegen_llvm_native_list_slot_error(mir_id, payload, depth + 1) }
     if v4_ty_is_native_scalar_sum(v4_mir_ty_id(mir_id), payload) or v4_mir_scalar_sum_kind(mir_id, payload) != "" or v4_ty_is_maybe_type(payload) { give back "native Shared payloads of maybe/result values are not yet supported: " + type_text }
     if v4_ty_is_closure_type(payload) { give back "native Shared payloads of closures are not yet supported: " + type_text }
     if v4_codegen_llvm_is_borrow_error(mir_id, payload) { give back "native Shared payloads of BorrowError are not supported: " + type_text }
+    -- A handle is indirection (bible 1.5): `shape Node { kids:
+    -- List<Shared<Node>> }` is finite. A payload whose check is already in
+    -- progress is left to that check, as for list elements.
+    if v4_codegen_llvm_shape_ok_mir == mir_id and v4_codegen_llvm_shape_visiting.contains("," + payload + ",") {
+        v4_codegen_llvm_shape_assumed = true
+        give back ""
+    }
     -- The handle is one owned leaf, but its drop helper releases every word
     -- the payload holds: the payload pays the owned-leaf budget too.
     pilot leaves = v4_codegen_llvm_word_leaf_count(mir_id, payload, 0)
     if leaves > 256 or leaves < 0 { give back "native Shared payloads owning more than 256 words are not yet supported: " + type_text }
-    give back v4_codegen_llvm_native_type_error_depth(payload, false, 0)
+    -- The box is the boundary: by-value cycle tracking restarts inside the
+    -- payload, while visiting still holds every type in progress.
+    pilot saved_by_value = v4_codegen_llvm_shape_by_value
+    v4_codegen_llvm_shape_by_value = ","
+    pilot error = v4_codegen_llvm_native_type_error_depth(payload, false, depth)
+    v4_codegen_llvm_shape_by_value = saved_by_value
+    give back error
 }
 
 -- A carrier payload of the Shared surface: a handle (checked as a top-level
@@ -8491,7 +8559,7 @@ task v4_codegen_llvm_native_shared_sum_payload_error(mir_id: int, payload: word)
     give back "-"
 }
 
--- Shared/Weak builtin calls, borrow-view bindings and generic instances.
+-- Shared/Weak builtin calls and borrow-view bindings.
 task v4_codegen_llvm_native_shared_rvalue_error(mir_id: int, body_id: int, rvalue_id: int) -> word {
     pilot kind = v4_mir_shared_intrinsic_kind(mir_id, body_id, rvalue_id)
     pilot type_text = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
@@ -8520,7 +8588,7 @@ task v4_codegen_llvm_native_shared_rvalue_error(mir_id: int, body_id: int, rvalu
     give back "native Shared borrow views must be bound by their own pilot: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id)
 }
 
--- Module-wide Shared fences: generic instances, whole reads of a borrow
+-- Module-wide Shared fences: whole reads of a borrow
 -- view (a view is read through its fields), loans of guards, and builtin
 -- Shared identities that are not structurally sealed.
 task v4_codegen_llvm_native_shared_error(mir_id: int) -> word {
@@ -8528,11 +8596,9 @@ task v4_codegen_llvm_native_shared_error(mir_id: int) -> word {
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir_id, body)
     repeat until body >= v4_mir_body_count(mir_id) {
-        pilot generic: bool = v4_mir_body_is_generic_instance(mir_id, body)
         pilot local = 0
         repeat until local >= v4_mir_body_local_count(mir_id, body) {
             pilot local_ty = v4_mir_local_ty(mir_id, body, local)
-            if generic and v4_codegen_llvm_type_names_shared(mir_id, local_ty) { give back "native Shared values inside generic instances are not yet supported: " + v4_mir_body_name(mir_id, body) }
             if v4_ty_is_lend_type(local_ty) and v4_codegen_llvm_shared_base(mir_id, v4_ty_lend_target_type(local_ty)) == "SharedMut" { give back "native loans of SharedMut guards are not yet supported: " + v4_mir_local_name(mir_id, body, local) }
             local += 1
         }
@@ -8540,7 +8606,6 @@ task v4_codegen_llvm_native_shared_error(mir_id: int) -> word {
         repeat until value >= v4_mir_body_rvalue_count(mir_id, body) {
             pilot kind = v4_mir_rvalue_kind(mir_id, body, value)
             pilot value_ty = v4_mir_rvalue_ty(mir_id, body, value)
-            if generic and (v4_codegen_llvm_type_names_shared(mir_id, value_ty) or v4_mir_shared_intrinsic_kind(mir_id, body, value) != "") { give back "native Shared values inside generic instances are not yet supported: " + v4_mir_body_name(mir_id, body) }
             if kind == v4_mir_rvalue_use_local and v4_mir_local_is_shared_view(mir_id, body, v4_mir_rvalue_local_id(mir_id, body, value)) { give back "native Shared borrow views are read through their fields only: " + v4_mir_rvalue_text(mir_id, body, value) }
             if (kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut) and v4_codegen_llvm_shared_base(mir_id, v4_ty_lend_target_type(value_ty)) == "SharedMut" { give back "native loans of SharedMut guards are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
             if kind == v4_mir_rvalue_call and v4_mir_shared_intrinsic_kind(mir_id, body, value) == "" and v4_mir_rvalue_builtin_method(mir_id, body, value).starts_with("builtin::Shared::") { give back "invalid native Shared intrinsic identity" }
@@ -8655,43 +8720,35 @@ task v4_codegen_llvm_shared_view_drop_lines(mir_id: int, body_id: int, local: in
     give back "  call void " + v4_codegen_llvm_shared_drop_symbol(mir_id, payload, "view") + "(ptr " + view + ")\n"
 }
 
--- The runtime declarations and the private drop helpers of every payload
--- type this module boxed: "shared" releases one strong reference (the last
--- drops the payload in place, then the implicit weak reference), "guard"
--- ends a SharedMut write first, "view" ends a read and finds the box from
--- the payload address.
-task v4_codegen_llvm_shared_runtime_lines(mir_id: int) -> word {
+task v4_codegen_llvm_shared_runtime_lines() -> word {
     pilot out = "declare ptr @freak_v4_shared_alloc(i64)\ndeclare void @freak_v4_shared_retain(ptr)\ndeclare i64 @freak_v4_shared_release(ptr)\n"
     out = out + "declare void @freak_v4_shared_downgrade(ptr)\ndeclare void @freak_v4_shared_release_weak(ptr)\ndeclare i64 @freak_v4_shared_upgrade(ptr)\n"
     out = out + "declare i64 @freak_v4_shared_unique(ptr)\ndeclare i64 @freak_v4_shared_begin_read(ptr)\ndeclare void @freak_v4_shared_end_read(ptr)\n"
-    out = out + "declare i64 @freak_v4_shared_begin_write(ptr)\ndeclare void @freak_v4_shared_end_write(ptr)\n"
-    -- Payload drop glue may box nothing new, so the payload list is final.
-    pilot payloads = v4_codegen_llvm_shared_payload_types
-    pilot start = 1
-    repeat until start >= payloads.length() {
-        pilot stop = v4_index_of_from(payloads, "\n", start)
-        if stop < 0 { stop = payloads.length() }
-        pilot payload = v4_slice(payloads, start, stop)
-        pilot box = v4_codegen_llvm_shared_box_type(mir_id, payload)
-        pilot shared = v4_codegen_llvm_shared_drop_symbol(mir_id, payload, "shared")
-        out = out + "define internal void " + shared + "(ptr %h) " + "{" + "\nentry:\n"
-        out = out + "  %live = icmp ne ptr %h, null\n  br i1 %live, label %release, label %done\nrelease:\n"
-        out = out + "  %last = call i64 @freak_v4_shared_release(ptr %h)\n  %dead = icmp ne i64 %last, 0\n"
-        out = out + "  br i1 %dead, label %payload, label %done\npayload:\n"
-        out = out + "  %p = getelementptr inbounds " + box + ", ptr %h, i32 0, i32 3\n"
-        out = out + v4_codegen_llvm_drop_glue_at(mir_id, payload, "%p", "", "%pd", 0)
-        out = out + "  call void @freak_v4_shared_release_weak(ptr %h)\n  br label %done\ndone:\n  ret void\n}\n"
-        out = out + "define internal void " + v4_codegen_llvm_shared_drop_symbol(mir_id, payload, "guard") + "(ptr %h) " + "{" + "\nentry:\n"
-        out = out + "  %live = icmp ne ptr %h, null\n  br i1 %live, label %release, label %done\nrelease:\n"
-        out = out + "  call void @freak_v4_shared_end_write(ptr %h)\n  call void " + shared + "(ptr %h)\n  br label %done\ndone:\n  ret void\n}\n"
-        out = out + "define internal void " + v4_codegen_llvm_shared_drop_symbol(mir_id, payload, "view") + "(ptr %v) " + "{" + "\nentry:\n"
-        out = out + "  %live = icmp ne ptr %v, null\n  br i1 %live, label %release, label %done\nrelease:\n"
-        out = out + "  %back = sub i64 0, " + v4_codegen_llvm_shared_payload_offset(box) + "\n"
-        out = out + "  %h = getelementptr inbounds i8, ptr %v, i64 %back\n"
-        out = out + "  call void @freak_v4_shared_end_read(ptr %h)\n  call void " + shared + "(ptr %h)\n  br label %done\ndone:\n  ret void\n}\n"
-        start = stop + 1
-    }
-    give back out
+    give back out + "declare i64 @freak_v4_shared_begin_write(ptr)\ndeclare void @freak_v4_shared_end_write(ptr)\n"
+}
+
+-- The private drop helpers of one payload type this module boxed: "shared"
+-- releases one strong reference (the last drops the payload in place, then
+-- the implicit weak reference), "guard" ends a SharedMut write first,
+-- "view" ends a read and finds the box from the payload address.
+task v4_codegen_llvm_shared_helper_lines(mir_id: int, payload: word) -> word {
+    pilot box = v4_codegen_llvm_shared_box_type(mir_id, payload)
+    pilot shared = v4_codegen_llvm_shared_drop_symbol(mir_id, payload, "shared")
+    pilot out = "define internal void " + shared + "(ptr %h) " + "{" + "\nentry:\n"
+    out = out + "  %live = icmp ne ptr %h, null\n  br i1 %live, label %release, label %done\nrelease:\n"
+    out = out + "  %last = call i64 @freak_v4_shared_release(ptr %h)\n  %dead = icmp ne i64 %last, 0\n"
+    out = out + "  br i1 %dead, label %payload, label %done\npayload:\n"
+    out = out + "  %p = getelementptr inbounds " + box + ", ptr %h, i32 0, i32 3\n"
+    out = out + v4_codegen_llvm_drop_glue_at(mir_id, payload, "%p", "", "%pd", 0)
+    out = out + "  call void @freak_v4_shared_release_weak(ptr %h)\n  br label %done\ndone:\n  ret void\n}\n"
+    out = out + "define internal void " + v4_codegen_llvm_shared_drop_symbol(mir_id, payload, "guard") + "(ptr %h) " + "{" + "\nentry:\n"
+    out = out + "  %live = icmp ne ptr %h, null\n  br i1 %live, label %release, label %done\nrelease:\n"
+    out = out + "  call void @freak_v4_shared_end_write(ptr %h)\n  call void " + shared + "(ptr %h)\n  br label %done\ndone:\n  ret void\n}\n"
+    out = out + "define internal void " + v4_codegen_llvm_shared_drop_symbol(mir_id, payload, "view") + "(ptr %v) " + "{" + "\nentry:\n"
+    out = out + "  %live = icmp ne ptr %v, null\n  br i1 %live, label %release, label %done\nrelease:\n"
+    out = out + "  %back = sub i64 0, " + v4_codegen_llvm_shared_payload_offset(box) + "\n"
+    out = out + "  %h = getelementptr inbounds i8, ptr %v, i64 %back\n"
+    give back out + "  call void @freak_v4_shared_end_read(ptr %h)\n  call void " + shared + "(ptr %h)\n  br label %done\ndone:\n  ret void\n}\n"
 }
 
 -- One box record per payload type, for the type definitions and their
@@ -9141,7 +9198,7 @@ task v4_codegen_llvm_is_owned_dyn(mir_id: int, type_text: word) -> bool {
 -- surface is answered from its type text.
 task v4_codegen_llvm_type_holds_dyn(mir_id: int, type_text: word, depth: int) -> bool {
     if depth > 32 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
-    if depth > 0 or mir_id < 0 or v4_codegen_llvm_active_owned_mir != mir_id { give back v4_codegen_llvm_type_holds_dyn_walk(mir_id, type_text, depth) }
+    if depth > 0 or mir_id < 0 or v4_codegen_llvm_active_owned_mir != mir_id { give back v4_codegen_llvm_type_holds_walk(mir_id, type_text, depth, v4_codegen_llvm_holds_dyn_leaf) }
     if not v4_codegen_llvm_dyn_memo_ready {
         v4_codegen_llvm_dyn_memo_types = array_new()
         v4_codegen_llvm_dyn_memo_answers = array_new()
@@ -9156,10 +9213,24 @@ task v4_codegen_llvm_type_holds_dyn(mir_id: int, type_text: word, depth: int) ->
         }
         memo_id += 1
     }
-    pilot holds = v4_codegen_llvm_type_holds_dyn_walk(mir_id, type_text, 0)
+    pilot holds = v4_codegen_llvm_type_holds_walk(mir_id, type_text, 0, v4_codegen_llvm_holds_dyn_leaf)
     array_push(v4_codegen_llvm_dyn_memo_types, type_text)
     if holds { array_push(v4_codegen_llvm_dyn_memo_answers, "1") } else { array_push(v4_codegen_llvm_dyn_memo_answers, "0") }
     give back holds
+}
+
+-- Whether a value of this type owns a Shared or Weak handle at any depth:
+-- a handle, or a shape, tuple, array, route or list that holds one.
+task v4_codegen_llvm_type_holds_shared(mir_id: int, type_text: word) -> bool {
+    if v4_codegen_llvm_active_owned_mir != mir_id or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
+    give back v4_codegen_llvm_type_holds_walk(mir_id, type_text, 0, v4_codegen_llvm_holds_shared_leaf)
+}
+
+-- Whether an aggregate's drop glue has to run in memory: a route payload is
+-- read by its tag, and the leaves of an erased box or a Shared handle have
+-- no extractvalue word path.
+task v4_codegen_llvm_type_drops_in_memory(mir_id: int, type_text: word) -> bool {
+    give back v4_codegen_llvm_type_has_route_words(mir_id, type_text, 0) or v4_codegen_llvm_type_holds_dyn(mir_id, type_text, 0) or v4_codegen_llvm_type_holds_shared(mir_id, type_text)
 }
 
 task v4_codegen_llvm_dyn_memo_reset() -> void {
@@ -9179,7 +9250,7 @@ task v4_codegen_llvm_dyn_memo_reset() -> void {
 -- right: List<Branch> }`) is walked in linear time, and a dyn leaf within
 -- the depth cap is still found by its shortest path. Visited types sit in
 -- a hashed symbol index that doubles as it fills.
-task v4_codegen_llvm_type_holds_dyn_walk(mir_id: int, type_text: word, depth: int) -> bool {
+task v4_codegen_llvm_type_holds_walk(mir_id: int, type_text: word, depth: int, leaf: word) -> bool {
     pilot frontier = array_new()
     array_push(frontier, type_text)
     pilot seen_keys = array_new()
@@ -9195,7 +9266,7 @@ task v4_codegen_llvm_type_holds_dyn_walk(mir_id: int, type_text: word, depth: in
                 array_push(seen_keys, current)
                 seen = v4_codegen_llvm_symbol_set_reserve(seen, seen_keys)
                 if seen >= 0 { v4_codegen_llvm_symbol_index_insert(seen, current) }
-                found = v4_codegen_llvm_type_dyn_children(mir_id, current, next)
+                found = v4_codegen_llvm_type_leaf_or_children(mir_id, current, next, leaf)
             }
             item += 1
         }
@@ -9227,11 +9298,14 @@ task v4_codegen_llvm_symbol_set_reserve(index: int, keys: int) -> int {
     give back grown
 }
 
--- Whether this type is itself an owned dyn (or a surface named with one);
--- otherwise push the types it holds onto `next`.
-task v4_codegen_llvm_type_dyn_children(mir_id: int, type_text: word, next: int) -> bool {
+-- Whether this type is itself the wanted leaf: an owned dyn (or a surface
+-- named with one), or a Shared, Weak or SharedMut handle. Otherwise push
+-- the types it holds onto `next`.
+task v4_codegen_llvm_type_leaf_or_children(mir_id: int, type_text: word, next: int, leaf: word) -> bool {
     if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
-    if v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back true }
+    pilot wants_dyn: bool = leaf == v4_codegen_llvm_holds_dyn_leaf
+    if wants_dyn and v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back true }
+    if not wants_dyn and v4_codegen_llvm_is_shared_handle(mir_id, type_text) { give back true }
     if v4_codegen_llvm_is_list(mir_id, type_text) {
         array_push(next, v4_codegen_llvm_list_element(mir_id, type_text))
         give back false
@@ -9250,7 +9324,7 @@ task v4_codegen_llvm_type_dyn_children(mir_id: int, type_text: word, next: int) 
         give back false
     }
     pilot sig = v4_codegen_llvm_route_signature(mir_id, type_text)
-    if sig < 0 { give back type_text.contains("dyn ") }
+    if sig < 0 { give back wants_dyn and type_text.contains("dyn ") }
     pilot case_id = 0
     repeat until case_id >= v4_ty_route_case_count(v4_mir_ty_id(mir_id), v4_codegen_llvm_route_sig(mir_id, sig)) {
         pilot field = 0
