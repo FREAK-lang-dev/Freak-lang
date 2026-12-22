@@ -2329,6 +2329,8 @@ task v4_ty_native_sum_payload_admitted(ty_id: int, type_text: word) -> bool {
     -- Shared<T> handles, BorrowError and get_mut's exclusive view are the
     -- payloads of upgrade, borrow_mut and get_mut (tier 3 Shared row).
     if v4_ty_native_sum_shared_payload_admitted(ty_id, canonical) { give back true }
+    -- An owned `dyn D` is one erased box the carrier's drop releases.
+    if v4_ty_is_dyn_type(canonical) { give back true }
     if v4_ty_is_generic_instance_type(canonical) { give back false }
     -- An aggregate that holds a word by value has no native drop yet, so it
     -- keeps the general (non-carrier) Sum facts instead of the sealed proof.

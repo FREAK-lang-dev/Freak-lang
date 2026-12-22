@@ -1,0 +1,140 @@
+-- Owned `dyn D` values in maybe and result carriers. A carrier owns the box
+-- of its some or ok payload (and an error word); check, `?` and `or else`
+-- move the box out, and whatever is left is dropped exactly once.
+use std::mem::{Shared, Weak}
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+    task label(lend self) -> word
+}
+
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+    task label(lend self) -> word { give back "tank " + self.name.clone() }
+}
+
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, by: int) -> void { self.speed = 0 }
+    task label(lend self) -> word { give back "scout" }
+}
+
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+
+-- The payload type is a dyn, so each concrete value is boxed by some().
+task find(id: int) -> maybe<dyn Unit> {
+    if id == 0 { give back nobody }
+    if id == 1 { give back some(Scout { speed: 1 }) }
+    give back some(tank(id))
+}
+
+task load(id: int) -> result<dyn Unit, word> {
+    if id < 0 { give back err("bad id " + word_from_int(id)) }
+    give back ok(tank(id))
+}
+
+-- `?` moves the box out of ok, or returns the error word.
+task inspect(id: int) -> result<dyn Unit, word> {
+    pilot mut unit = load(id)?
+    unit.hit(1)
+    say unit.label()
+    give back ok(unit)
+}
+
+task pair_power(id: int) -> result<int, word> {
+    pilot first = load(id)?
+    pilot second = load(id - 2)?
+    give back ok(first.power() + second.power())
+}
+
+task first_power(id: int) -> maybe<int> {
+    pilot unit = find(id)?
+    give back some(unit.power())
+}
+
+task retire(unit: dyn Unit) -> int { give back unit.power() }
+
+task measure(unit: maybe<dyn Unit>) -> int {
+    check unit {
+        got u -> { give back u.power() }
+        nobody -> { give back 0 }
+    }
+}
+
+-- A counted handle beside an error that is a word.
+task dock(id: int) -> result<Shared<dyn Unit>, word> {
+    if id < 0 { give back err("no dock " + word_from_int(id)) }
+    give back ok(Shared::new(tank(id)))
+}
+
+task report(id: int) -> void {
+    check result inspect(id) {
+        ok(unit) -> say retire(unit)
+        err(why) -> say why
+    }
+    check result pair_power(id) {
+        ok(sum) -> say sum
+        err(why) -> say why
+    }
+    check first_power(id) {
+        got power -> say power
+        nobody -> say "nobody"
+    }
+    check result dock(id) {
+        ok(handle) -> { pilot unit = handle.borrow()
+            say unit.label() }
+        err(why) -> say why
+    }
+}
+
+task main() -> int {
+    check find(1) {
+        got unit -> say unit.label()
+        nobody -> say "nobody"
+    }
+    report(5)
+    report(1)
+    report(0 - 3)
+
+    -- Fallbacks are boxed the same way.
+    pilot unit = find(0) or else tank(9)
+    say unit.label()
+    pilot squad: List<dyn Unit> = [find(2) or else tank(8), find(0) or else Scout { speed: 7 }]
+    for each member in squad { say member.power() }
+
+    -- Every store drops the box the slot held.
+    pilot mut slot: maybe<dyn Unit> = some(tank(2))
+    slot = some(Scout { speed: 3 })
+    say measure(slot)
+    slot = find(4)
+    slot = nobody
+    say measure(slot)
+
+    -- Carriers nobody opens still drop their box or their word.
+    pilot unopened = find(6)
+    load(4)
+    load(0 - 4)
+
+    pilot mut total = 0
+    pilot mut id = 0
+    repeat until id >= 5 {
+        check find(id) {
+            got u -> {
+                if u.power() == 3 {
+                    id += 1
+                    continue
+                }
+                total += u.power()
+            }
+            nobody -> say "skipped"
+        }
+        id += 1
+    }
+    say total
+    give back 0
+}
