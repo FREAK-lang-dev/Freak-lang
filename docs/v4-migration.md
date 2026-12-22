@@ -859,13 +859,17 @@ say string_reverse("Meiya")
 
 What builds from std on V4: `std::math`, `std::string`, `std::convert`,
 `std::algorithm`, `std::version`, `std::json`, `std::http`, `std::math3d`,
-`std::random`, `std::crypto`, `std::tls`, `std::test`, `std::zip` and
-`std::path`, with V3.5's output (apart from word units, section 3). Std
+`std::random`, `std::crypto`, `std::tls`, `std::test`, `std::zip`,
+`std::path`, `std::http_server`, `std::json_document` and `std::ui` (a window
+on Windows only, as in V3.5), with V3.5's output (apart from word units, section 3). Std
 modules keep V3.5's root `pilot` state and word-typed `fs::read` /
 `process::arg` even when the program that imports them is strict. Refused by
-name: `use std::runtime` (V3.5 backend glue), calls into V3.5's
-`http_server::` and `json_document::` builtins (`V3.5 builtin is not native in
-V4 yet: http_server::open`), and `std::ui`.
+name: `use std::runtime` (V3.5 backend glue).
+
+A package written for V3.5 (`edition = "alternative-3"` in its `hangar.toml`)
+keeps V3.5's module rules when a V4 program depends on it. The COCKPIT package
+builds this way. Its calculator example reads numbers with V3.5's lenient
+`to_num()`, so that entry file needs `--bootstrap-root`.
 
 ## 16. Borrows are written `lend`, at both ends
 
