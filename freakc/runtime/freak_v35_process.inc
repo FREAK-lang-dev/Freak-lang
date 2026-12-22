@@ -7,6 +7,11 @@
 #ifndef _WIN32
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #define FREAK_COMMAND_FAMILY_CAPACITY 4096u
 #define FREAK_COMMAND_FAMILY_MAGIC UINT64_C(0x465245414b434d44)
 #define FREAK_COMMAND_FAMILY_ENV "FREAK_INTERNAL_COMMAND_FAMILY"
@@ -47,8 +52,13 @@ typedef struct {
     bool stdin_wanted, stdin_close_asked, stdin_broken;
     unsigned char *stdin_queue;
     size_t stdin_sent, stdin_length, stdin_capacity;
+    /* command_pty: the child runs on a terminal of pty_columns x pty_rows;
+       its stdout and stderr both arrive in output, stdin_write types. */
+    bool pty;
+    int pty_columns, pty_rows;
 #ifdef _WIN32
     HANDLE process, job, stdout_read, stderr_read, stdin_write;
+    void *pseudo_console;
 #else
     int stdin_write;
     pid_t pid;
@@ -656,6 +666,15 @@ static void freak_command_terminal_restore(freak_command_record *command) {
     }
 }
 
+/* A terminal's program lives in a session of its own, outside the group the
+   runtime stops. When we stopped the owner (cancel, timeout, output limit,
+   I/O error), closing our side of the terminal hangs that session up;
+   waiting for its output to go quiet could wait forever. */
+static bool freak_command_pty_abandoned(freak_command_record *command) {
+    return command->pty && command->status != FREAK_COMMAND_EXITED &&
+            command->status != FREAK_COMMAND_SIGNALED;
+}
+
 static void freak_command_drain(freak_command_record *command, int *descriptor,
         freak_command_capture *capture) {
     unsigned char bytes[4096];
@@ -666,6 +685,8 @@ static void freak_command_drain(freak_command_record *command, int *descriptor,
         else if (count == 0) freak_command_close_pipe(descriptor);
         else if (errno == EINTR) continue;
         else if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+        /* Linux reports a terminal whose every child side closed as EIO */
+        else if (errno == EIO && command->pty) freak_command_close_pipe(descriptor);
         else {
             freak_command_close_pipe(descriptor);
             if (command->status == FREAK_COMMAND_RUNNING) {
@@ -740,7 +761,8 @@ static void freak_command_service_record(freak_command_record *command,bool bloc
             size_t out_before = command->output.length, err_before = command->errors.length;
             freak_command_drain(command, &command->stdout_read, &command->output);
             freak_command_drain(command, &command->stderr_read, &command->errors);
-            if (out_before == command->output.length) freak_command_close_pipe(&command->stdout_read);
+            if (out_before == command->output.length || freak_command_pty_abandoned(command))
+                freak_command_close_pipe(&command->stdout_read);
             if (err_before == command->errors.length) freak_command_close_pipe(&command->stderr_read);
             if (!blocking) return;
             if (!command->guardian_live) continue;
@@ -783,7 +805,8 @@ enum freak_command_launch_stage {
     FREAK_COMMAND_LAUNCH_STDERR,
     FREAK_COMMAND_LAUNCH_EXECVE,
     FREAK_COMMAND_LAUNCH_GUARDIAN_READY,
-    FREAK_COMMAND_LAUNCH_STDIN
+    FREAK_COMMAND_LAUNCH_STDIN,
+    FREAK_COMMAND_LAUNCH_PTY
 };
 typedef struct {
     int32_t error;
@@ -797,6 +820,7 @@ static const char *freak_command_launch_stage_name(uint32_t stage) {
         case FREAK_COMMAND_LAUNCH_FAMILY_FD: return "family-fd";
         case FREAK_COMMAND_LAUNCH_CHDIR: return "chdir";
         case FREAK_COMMAND_LAUNCH_TERMINAL: return "terminal";
+        case FREAK_COMMAND_LAUNCH_PTY: return "pty";
         case FREAK_COMMAND_LAUNCH_STDOUT: return "stdout";
         case FREAK_COMMAND_LAUNCH_STDERR: return "stderr";
         case FREAK_COMMAND_LAUNCH_EXECVE: return "execve";
@@ -806,9 +830,94 @@ static const char *freak_command_launch_stage_name(uint32_t stage) {
     }
 }
 
+/* Opens a pseudo-terminal: pair[0] is our side (non-blocking), pair[1] the
+   side the child gets as its controlling terminal. Both close on exec. */
+static bool freak_command_pty_open(freak_command_record *command, int pair[2]) {
+#if defined(__linux__)
+    int controller = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (controller < 0) return false;
+    int unlock = 0; unsigned int number = 0;
+    char name[64];
+    if (ioctl(controller, TIOCSPTLCK, &unlock) != 0 || ioctl(controller, TIOCGPTN, &number) != 0) {
+        int saved = errno; close(controller); errno = saved; return false;
+    }
+    snprintf(name, sizeof(name), "/dev/pts/%u", number);
+#else
+    int controller = posix_openpt(O_RDWR | O_NOCTTY);
+    if (controller < 0) return false;
+    const char *found = grantpt(controller) == 0 && unlockpt(controller) == 0 ? ptsname(controller) : NULL;
+    if (!found || strlen(found) >= 64) {
+        int saved = found ? ENAMETOOLONG : errno; close(controller); errno = saved; return false;
+    }
+    char name[64];
+    memcpy(name, found, strlen(found) + 1);
+#endif
+    int terminal = open(name, O_RDWR | O_NOCTTY);
+    if (terminal < 0) { int saved = errno; close(controller); errno = saved; return false; }
+    pair[0] = controller; pair[1] = terminal;
+    for (int i = 0; i < 2; i++) {
+        /* keep clear of 0-2, which the child's terminal is about to take */
+        if (pair[i] < 3) {
+            int moved = fcntl(pair[i], F_DUPFD, 3);
+            if (moved < 0) goto failed;
+            close(pair[i]); pair[i] = moved;
+        }
+        if (fcntl(pair[i], F_SETFD, FD_CLOEXEC) < 0) goto failed;
+    }
+    if (fcntl(pair[0], F_SETFL, O_NONBLOCK) < 0) goto failed;
+    struct winsize size;
+    memset(&size, 0, sizeof(size));
+    size.ws_col = (unsigned short)command->pty_columns; size.ws_row = (unsigned short)command->pty_rows;
+    if (ioctl(pair[0], TIOCSWINSZ, &size) != 0) goto failed;
+    return true;
+failed:;
+    int saved = errno;
+    close(pair[0]); close(pair[1]); pair[0] = pair[1] = -1;
+    errno = saved;
+    return false;
+}
+
+/* The forked owner of a terminal child. The program itself runs in a session
+   of its own (a terminal needs a session leader), so this process stays in
+   the command's group as the thing the runtime waits for and stops: it
+   holds nothing open, waits for the program and exits the same way. */
+static _Noreturn void freak_command_pty_owner(pid_t program, const int *descriptors, size_t count) {
+    for (size_t i = 0; i < count; i++) close(descriptors[i]);
+    int status = 0;
+    pid_t waited;
+    do { waited = waitpid(program, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited == program && WIFSIGNALED(status)) {
+        int number = WTERMSIG(status);
+        sigset_t only; sigemptyset(&only); sigaddset(&only, number);
+        signal(number, SIG_DFL);
+        sigprocmask(SIG_UNBLOCK, &only, NULL);
+        kill(getpid(), number);
+    }
+    _exit(waited == program && WIFEXITED(status) ? WEXITSTATUS(status) : 127);
+}
+
+/* In the program's process: a new session whose controlling terminal is
+   terminal, on stdin, stdout and stderr. Returns 0 or an errno. */
+static int freak_command_pty_attach(int terminal, pid_t owner) {
+    if (setsid() < 0) return errno;
+    if (ioctl(terminal, TIOCSCTTY, 0) < 0) return errno;
+    for (int target = 0; target < 3; target++)
+        if (dup2(terminal, target) < 0) return errno;
+    close(terminal);
+#if defined(__linux__)
+    /* the owner stopped (cancelled): hang the program up like a closed
+       terminal window would */
+    if (prctl(PR_SET_PDEATHSIG, SIGHUP) != 0) return errno;
+    if (getppid() != owner) return ECHILD;
+#else
+    (void)owner;
+#endif
+    return 0;
+}
+
 static bool freak_command_posix_spawn(freak_command_record *command) {
     int output[2] = {-1, -1}, errors[2] = {-1, -1}, execution[2] = {-1, -1}, guardian[2] = {-1, -1};
-    int startup[2] = {-1, -1}, input[2] = {-1, -1};
+    int startup[2] = {-1, -1}, input[2] = {-1, -1}, terminal[2] = {-1, -1};
     int *descriptors = NULL; size_t descriptor_count = 0;
     char **environment = NULL, **executables = NULL;
     bool family_locked = false;
@@ -821,15 +930,21 @@ static bool freak_command_posix_spawn(freak_command_record *command) {
         }
         if (owner >= 0) command->terminal_owner = owner;
     }
-    if ((!command->inherited && (!freak_command_pipe(output) || !freak_command_pipe(errors))) ||
+    bool piped = !command->inherited && !command->pty;
+    if ((piped && (!freak_command_pipe(output) || !freak_command_pipe(errors))) ||
             !freak_command_pipe(execution) || !freak_command_pipe(guardian) ||
             !freak_command_pipe(startup)) goto failed;
-    if (!command->inherited && (fcntl(output[0], F_SETFL, O_NONBLOCK) < 0 ||
+    if (piped && (fcntl(output[0], F_SETFL, O_NONBLOCK) < 0 ||
             fcntl(errors[0], F_SETFL, O_NONBLOCK) < 0)) goto failed;
     /* Made before the descriptor list, so the guardian closes our writer and
        the child sees EOF once we close it. */
-    if (command->stdin_wanted && (!freak_command_pipe(input) || fcntl(input[1], F_SETFL, O_NONBLOCK) < 0))
+    if (command->stdin_wanted && !command->pty &&
+            (!freak_command_pipe(input) || fcntl(input[1], F_SETFL, O_NONBLOCK) < 0))
         goto failed;
+    /* A terminal: we read its output and type into it through one controller
+       (input[1] is a second descriptor for it, so closing stdin stays apart). */
+    if (command->pty && (!freak_command_pty_open(command, terminal) ||
+            (input[1] = fcntl(terminal[0], F_DUPFD_CLOEXEC, 3)) < 0)) goto failed;
     descriptors = freak_command_open_descriptors(&descriptor_count);
     if (!descriptors) goto failed;
     if (!freak_command_family_reserve(command)) goto failed;
@@ -868,7 +983,17 @@ static bool freak_command_posix_spawn(freak_command_record *command) {
             stage = FREAK_COMMAND_LAUNCH_TERMINAL;
             if (!freak_command_terminal_set(getpid())) failure = errno;
         }
-        if (!command->inherited) {
+        if (command->pty) {
+            close(terminal[0]); close(input[1]);
+            if (!failure) {
+                stage = FREAK_COMMAND_LAUNCH_PTY;
+                pid_t owner = getpid();
+                pid_t program = fork();
+                if (program < 0) failure = errno;
+                else if (program > 0) freak_command_pty_owner(program, descriptors, descriptor_count);
+                else failure = freak_command_pty_attach(terminal[1], owner);
+            }
+        } else if (!command->inherited) {
             close(output[0]); close(errors[0]);
             if (!failure) {
                 stage = FREAK_COMMAND_LAUNCH_STDOUT;
@@ -972,6 +1097,10 @@ static bool freak_command_posix_spawn(freak_command_record *command) {
     freak_command_close_pipe(&errors[1]);
     command->stdout_read = output[0]; output[0] = -1;
     command->stderr_read = errors[0]; errors[0] = -1;
+    if (command->pty) {
+        freak_command_close_pipe(&terminal[1]);
+        command->stdout_read = terminal[0]; terminal[0] = -1;
+    }
     freak_command_close_pipe(&input[0]);
     command->stdin_write = input[1]; input[1] = -1;
     /* CLOEXEC makes EOF unambiguous: a successfully launched child may still
@@ -1025,6 +1154,7 @@ failed:
         for (int index = 0; index < 2; index++) {
             freak_command_close_pipe(&output[index]); freak_command_close_pipe(&errors[index]); freak_command_close_pipe(&execution[index]); freak_command_close_pipe(&guardian[index]);
             freak_command_close_pipe(&startup[index]); freak_command_close_pipe(&input[index]);
+            freak_command_close_pipe(&terminal[index]);
         }
         freak_command_family_close(command); freak_command_terminal_restore(command); return false;
     }
@@ -1037,6 +1167,7 @@ failed:
         freak_command_close_pipe(&errors[index]);
         freak_command_close_pipe(&execution[index]); freak_command_close_pipe(&guardian[index]);
         freak_command_close_pipe(&startup[index]); freak_command_close_pipe(&input[index]);
+        freak_command_close_pipe(&terminal[index]);
     }
     freak_command_family_close(command);
     freak_command_terminal_restore(command);
@@ -1148,6 +1279,41 @@ static void freak_command_close_handle(HANDLE *handle) {
     *handle = NULL;
 }
 
+/* ConPTY (Windows 10 1809+) is looked up at run time so the runtime still
+   loads on older systems; there command_pty fails the spawn with a reason. */
+#ifndef PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
+#define PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 0x00020016
+#endif
+typedef HRESULT (WINAPI *freak_command_create_console_fn)(COORD, HANDLE, HANDLE, DWORD, void **);
+typedef HRESULT (WINAPI *freak_command_resize_console_fn)(void *, COORD);
+typedef void (WINAPI *freak_command_close_console_fn)(void *);
+/* (returned as a generic function pointer, which callers cast to the
+   function's real type) */
+typedef void (*freak_command_console_any_fn)(void);
+static freak_command_console_any_fn freak_command_console_function(const char *name) {
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    return kernel ? (freak_command_console_any_fn)(void (*)(void))GetProcAddress(kernel, name) : NULL;
+}
+static DWORD WINAPI freak_command_console_closer(LPVOID console) {
+    freak_command_close_console_fn close_console =
+            (freak_command_close_console_fn)freak_command_console_function("ClosePseudoConsole");
+    if (close_console) close_console(console);
+    return 0;
+}
+/* Closing a pseudo console can wait until its last output is read, so the
+   runtime closes it on a thread of its own while polls keep draining; once
+   our reading end is gone (release) it returns at once and closes inline. */
+static void freak_command_console_close(freak_command_record *command, bool reader_open) {
+    if (!command->pseudo_console) return;
+    void *console = command->pseudo_console;
+    command->pseudo_console = NULL;
+    if (reader_open) {
+        HANDLE thread = CreateThread(NULL, 0, freak_command_console_closer, console, 0, NULL);
+        if (thread) { CloseHandle(thread); return; }
+    }
+    (void)freak_command_console_closer(console);
+}
+
 static void freak_command_stdin_drop(freak_command_record *command) {
     freak_command_close_handle(&command->stdin_write);
     command->stdin_sent = command->stdin_length = 0;
@@ -1236,6 +1402,8 @@ static void freak_command_service_record(freak_command_record *command,bool bloc
                 freak_commands_children--;
                 freak_command_close_handle(&command->process);
                 freak_command_close_handle(&command->job);
+                /* its output pipe only ends once the console is closed */
+                freak_command_console_close(command, command->stdout_read != NULL);
             } else if (state == WAIT_FAILED) {
                 command->status = FREAK_COMMAND_IO_ERROR;
                 freak_command_set_error(command, "could not wait for child process");
@@ -1283,6 +1451,7 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     HANDLE output_write = NULL, error_write = NULL, input = NULL;
+    HANDLE console_input = NULL, console_output = NULL;
     SIZE_T attributes_size = 0;
     bool attributes_initialized = false;
     wchar_t *executable = freak_command_wide(command->argv[0]);
@@ -1291,7 +1460,30 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
     wchar_t *environment = freak_command_windows_environment(command);
     DWORD failure = ERROR_NOT_ENOUGH_MEMORY;
     if (!line || !environment) goto failed;
-    if (command->stdin_wanted) {
+    if (command->pty) {
+        /* The child gets a pseudo console; conhost reads console_input and
+           writes the screen to console_output. Our ends aren't inherited. */
+        freak_command_create_console_fn create_console =
+                (freak_command_create_console_fn)freak_command_console_function("CreatePseudoConsole");
+        DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+        if (!create_console) { failure = ERROR_CALL_NOT_IMPLEMENTED; goto failed; }
+        if (!CreatePipe(&console_input, &command->stdin_write, NULL, 0) ||
+                !SetNamedPipeHandleState(command->stdin_write, &mode, NULL, NULL) ||
+                !CreatePipe(&command->stdout_read, &console_output, NULL, 0)) goto native_failed;
+        COORD size = {(SHORT)command->pty_columns, (SHORT)command->pty_rows};
+        HRESULT made = create_console(size, console_input, console_output, 0, &command->pseudo_console);
+        if (FAILED(made)) { command->pseudo_console = NULL; failure = (DWORD)made; goto failed; }
+        /* Without STARTF_USESTDHANDLES a child could pick up our own
+           redirected standard handles instead of the console's. */
+        startup.StartupInfo.hStdInput = startup.StartupInfo.hStdOutput =
+                startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+        InitializeProcThreadAttributeList(NULL, 1, 0, &attributes_size);
+        startup.lpAttributeList = freak_command_allocate(attributes_size, 1);
+        if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributes_size)) goto native_failed;
+        attributes_initialized = true;
+        if (!UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                command->pseudo_console, sizeof(command->pseudo_console), NULL, NULL)) goto native_failed;
+    } else if (command->stdin_wanted) {
         DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
         if (!CreatePipe(&input, &command->stdin_write, &security, 65536) ||
                 !SetHandleInformation(command->stdin_write, HANDLE_FLAG_INHERIT, 0) ||
@@ -1300,7 +1492,9 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
         input = freak_command_inherited_handle(STD_INPUT_HANDLE);
         if (!input || input == INVALID_HANDLE_VALUE) goto native_failed;
     }
-    if (command->inherited) {
+    if (command->pty) {
+        /* set up above */
+    } else if (command->inherited) {
         output_write = freak_command_inherited_handle(STD_OUTPUT_HANDLE);
         error_write = freak_command_inherited_handle(STD_ERROR_HANDLE);
         if (!output_write || output_write == INVALID_HANDLE_VALUE ||
@@ -1311,16 +1505,18 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
                 !SetHandleInformation(command->stdout_read, HANDLE_FLAG_INHERIT, 0) ||
                 !SetHandleInformation(command->stderr_read, HANDLE_FLAG_INHERIT, 0)) goto native_failed;
     }
-    startup.StartupInfo.hStdInput = input;
-    startup.StartupInfo.hStdOutput = output_write;
-    startup.StartupInfo.hStdError = error_write;
-    InitializeProcThreadAttributeList(NULL, 1, 0, &attributes_size);
-    startup.lpAttributeList = freak_command_allocate(attributes_size, 1);
-    if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributes_size)) goto native_failed;
-    attributes_initialized = true;
     HANDLE inherited[3] = {input, output_write, error_write};
-    if (!UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-            inherited, sizeof(inherited), NULL, NULL)) goto native_failed;
+    if (!command->pty) {
+        startup.StartupInfo.hStdInput = input;
+        startup.StartupInfo.hStdOutput = output_write;
+        startup.StartupInfo.hStdError = error_write;
+        InitializeProcThreadAttributeList(NULL, 1, 0, &attributes_size);
+        startup.lpAttributeList = freak_command_allocate(attributes_size, 1);
+        if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributes_size)) goto native_failed;
+        attributes_initialized = true;
+        if (!UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                inherited, sizeof(inherited), NULL, NULL)) goto native_failed;
+    }
     command->job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION job;
     memset(&job, 0, sizeof(job));
@@ -1329,8 +1525,10 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
             &job, sizeof(job))) goto native_failed;
     /* A GUI program (no console of its own) starting a console program would
        flash a new console window up for every child; keep it hidden. */
-    DWORD console_flag = GetConsoleWindow() ? 0 : CREATE_NO_WINDOW;
-    if (!CreateProcessW(executable, line, NULL, NULL, TRUE,
+    /* (a pseudo console child must not get CREATE_NO_WINDOW: that gives it
+       a hidden console of its own instead) */
+    DWORD console_flag = GetConsoleWindow() || command->pty ? 0 : CREATE_NO_WINDOW;
+    if (!CreateProcessW(executable, line, NULL, NULL, command->pty ? FALSE : TRUE,
             CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | console_flag,
             environment, cwd, &startup.StartupInfo, &child)) goto native_failed;
     if (!AssignProcessToJobObject(command->job, child.hProcess) || ResumeThread(child.hThread) == (DWORD)-1) {
@@ -1349,6 +1547,9 @@ static bool freak_command_windows_spawn(freak_command_record *command) {
     freak_command_close_handle(&input);
     freak_command_close_handle(&output_write);
     freak_command_close_handle(&error_write);
+    /* conhost holds its own copies; ours would keep the pipes from ending */
+    freak_command_close_handle(&console_input);
+    freak_command_close_handle(&console_output);
     free(executable); free(line); free(cwd); free(environment);
     return true;
 native_failed:
@@ -1365,9 +1566,14 @@ failed:
     freak_command_close_handle(&command->stderr_read);
     freak_command_close_handle(&command->stdin_write);
     freak_command_close_handle(&command->job);
+    freak_command_close_handle(&console_input);
+    freak_command_close_handle(&console_output);
+    freak_command_console_close(command, false);
     free(executable); free(line); free(cwd); free(environment);
     command->status = FREAK_COMMAND_SPAWN_FAILED;
-    snprintf(command->error, sizeof(command->error), "could not launch executable (Windows error %lu)",
+    if (command->pty && failure == ERROR_CALL_NOT_IMPLEMENTED)
+        freak_command_set_error(command, "terminals (ConPTY) need Windows 10 version 1809 or later");
+    else snprintf(command->error, sizeof(command->error), "could not launch executable (Windows error %lu)",
             (unsigned long)failure);
     return false;
 }
@@ -1382,6 +1588,8 @@ static int64_t freak_command_spawn_mode(int64_t ticket, int64_t timeout_ms,
         freak_command_fail("negative or oversized process limit");
     command->output.limit = (size_t)stdout_limit;
     command->errors.limit = (size_t)stderr_limit;
+    if (inherited && command->pty)
+        freak_command_fail("command_pty needs command_spawn, not the inherit form");
     if (inherited && command->stdin_wanted)
         freak_command_fail("command_stdin_pipe needs command_spawn, not the inherit form");
     command->inherited = inherited;
@@ -1406,6 +1614,49 @@ int64_t freak_process_command_spawn_inherit(int64_t ticket, int64_t timeout_ms) 
 
 /* Most bytes command_write keeps waiting for a child that isn't reading. */
 #define FREAK_COMMAND_STDIN_LIMIT ((size_t)64 << 20)
+
+/* Largest terminal side command_pty and command_resize take (Windows keeps
+   console sizes in 16-bit signed coordinates). */
+#define FREAK_COMMAND_PTY_MAX_SIDE 32767
+
+/* Before spawn: run the child on a pseudo-terminal (POSIX pty or Windows
+   ConPTY) of columns x rows. Its stdout and stderr both come through
+   command_stdout(_bytes); command_write types into it (stdin is the
+   terminal, so command_stdin_pipe is implied). */
+void freak_process_command_pty(int64_t ticket, int64_t columns, int64_t rows) {
+    freak_command_record *command = freak_command_require(ticket);
+    freak_command_configurable(command);
+    if (columns < 1 || rows < 1 || columns > FREAK_COMMAND_PTY_MAX_SIDE || rows > FREAK_COMMAND_PTY_MAX_SIDE)
+        freak_command_fail("terminal size must be 1 to 32767 columns and rows");
+    command->pty = true;
+    command->pty_columns = (int)columns; command->pty_rows = (int)rows;
+    command->stdin_wanted = true;
+}
+
+/* Tells a terminal child its window is now columns x rows (it gets SIGWINCH
+   on POSIX). 0 done, -1 the command has no terminal, -2 it has ended. Before
+   spawn it just changes the starting size. */
+int64_t freak_process_command_resize(int64_t ticket, int64_t columns, int64_t rows) {
+    freak_command_record *command = freak_command_require(ticket);
+    if (columns < 1 || rows < 1 || columns > FREAK_COMMAND_PTY_MAX_SIDE || rows > FREAK_COMMAND_PTY_MAX_SIDE)
+        freak_command_fail("terminal size must be 1 to 32767 columns and rows");
+    if (!command->pty) return -1;
+    command->pty_columns = (int)columns; command->pty_rows = (int)rows;
+    if (command->status == FREAK_COMMAND_READY) return 0;
+#ifdef _WIN32
+    freak_command_resize_console_fn resize_console =
+            (freak_command_resize_console_fn)freak_command_console_function("ResizePseudoConsole");
+    if (!command->pseudo_console || !resize_console) return -2;
+    COORD size = {(SHORT)columns, (SHORT)rows};
+    return SUCCEEDED(resize_console(command->pseudo_console, size)) ? 0 : -2;
+#else
+    if (command->stdout_read < 0) return -2;
+    struct winsize size;
+    memset(&size, 0, sizeof(size));
+    size.ws_col = (unsigned short)columns; size.ws_row = (unsigned short)rows;
+    return ioctl(command->stdout_read, TIOCSWINSZ, &size) == 0 ? 0 : -2;
+#endif
+}
 
 /* Before spawn: give the child a pipe for stdin instead of ours. */
 void freak_process_command_stdin_pipe(int64_t ticket) {
@@ -1534,12 +1785,25 @@ static int64_t freak_command_bytes(freak_command_capture *capture) {
 }
 int64_t freak_process_command_stdout_bytes(int64_t ticket) { return freak_command_bytes(&freak_command_require(ticket)->output); }
 int64_t freak_process_command_stderr_bytes(int64_t ticket) { return freak_command_bytes(&freak_command_require(ticket)->errors); }
+/* The captured bytes so far, which then leave the capture: a long-running
+   child (a terminal) never reaches its output limit as long as the caller
+   keeps taking. */
+static int64_t freak_command_take(freak_command_capture *capture) {
+    int64_t buffer = freak_command_bytes(capture);
+    capture->length = 0;
+    return buffer;
+}
+int64_t freak_process_command_take_stdout_bytes(int64_t ticket) { return freak_command_take(&freak_command_require(ticket)->output); }
+int64_t freak_process_command_take_stderr_bytes(int64_t ticket) { return freak_command_take(&freak_command_require(ticket)->errors); }
 void freak_process_command_release(int64_t ticket) {
     freak_command_record *command = freak_command_require(ticket);
     freak_process_command_terminate(ticket);
 #ifndef _WIN32
     freak_command_close_pipe(&command->guardian_write);
     freak_command_family_close(command);
+#else
+    freak_command_close_handle(&command->stdout_read);
+    freak_command_console_close(command, false);
 #endif
     for (size_t index = 0; index < command->argc; index++) free(command->argv[index]);
     for (size_t index = 0; index < command->env_count; index++) {
