@@ -18486,6 +18486,9 @@ NATIVE_LISTS_REJECTED = (
 # Lists inside other types (tier 3 nested lists row): exit 0 and this output.
 NATIVE_NESTED_LISTS_EXPECTED = ("Sumika/Takeru!/Meiya\n5\n5\n2\nKei\n13\nca\n43\n76\n3\nx\ny\nz\nz\nA!\nB!\n4\nkei\n149\n"
                                 "0\n4\n15\n-1\n26\n7\n13\n5\nc\n6\nMitsurugi\n")
+# Repeat fills of words and lists, and lists through task values.
+NATIVE_LISTS_FILL_EXPECTED = ("102\n231\nTakeru Meiya Takeru\nxyxyxy\nkkm1z\nkkm1z\nkkm1z\nab\nw2\npq1\n5\nnn8\n"
+                              "3\nw2\nw3\nw2\nreplaced\n2\n2\n2\nt42\n")
 # Layouts the oracle must see, and the private list helpers the module must
 # define once each: deep copies for for-each items and per-element drops.
 NATIVE_NESTED_LISTS_LAYOUTS = ('%"freak.shape.Squad"', '%"freak.shape.Bag<int>"', '%"freak.shape.Bag<word>"', '%"freak.route.Order"',
@@ -18514,10 +18517,13 @@ NATIVE_NESTED_LISTS_REJECTED = (
      "task main() -> int {\n    pilot b = Bag { items: [1], n: 1 }\n    pilot xs = b.items\n"
      "    give back b.items.length() + xs.length()\n}\n",
      "Meiya remembers the field you already moved"),
-    # Task value surfaces with list parameters keep their own fence.
+    # A task value taking a list runs (lists_fill_native.fk), moving the list
+    # in; one stored inside another type keeps the fence.
+    ("tier3_nested_list_task_value_moved", "task count(xs: List<int>) -> int { give back xs.length() }\n"
+     "task main() -> int {\n    pilot f = count\n    pilot xs: List<int> = [1]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
     ("tier3_nested_list_task_value", "task count(xs: List<int>) -> int { give back xs.length() }\n"
-     "task apply(f: task(xs: List<int>) -> int) -> int { give back 0 }\n"
-     "task main() -> int { give back apply(count) }\n",
+     "task main() -> int {\n    pilot held = (count, 1)\n    give back held.1\n}\n",
      "native task values with list parameters or results are not yet supported: List<int>"),
     # The owned-temporary fence covers list leaves too: projecting a list
     # slot out of a temporary would move it (a scalar slot is native, as
@@ -18532,8 +18538,19 @@ NATIVE_NESTED_LISTS_REJECTED = (
     ("tier3_nested_list_tuple_equality", "task main() -> int {\n    pilot a: (List<int>, int) = ([1], 1)\n"
      "    pilot b: (List<int>, int) = ([1], 1)\n    if a == b { give back 1 }\n    give back 0\n}\n",
      "native list operators are not yet supported"),
-    ("tier3_nested_list_repeat_fill", "task main() -> int {\n    pilot a: [List<int>; 3] = [[]; 3]\n    give back a[0].length()\n}\n",
+    # Fills of words and lists run (lists_fill_native.fk): the filled value
+    # moves in, and a list of values nothing can clone stays refused.
+    ("tier3_nested_list_repeat_fill", "shape Part { n: int }\ntask main() -> int {\n    pilot a: [List<Part>; 3] = [[Part { n: 1 }]; 3]\n    give back a[0].length()\n}\n",
      "fixed-array repeat value must be Copy or Cloneable"),
+    ("tier3_nested_list_repeat_fill_moved", "task main() -> int {\n    pilot row: List<int> = [1]\n    pilot a: [List<int>; 3] = [row; 3]\n    give back a[0].length() + row.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
+    ("tier3_nested_list_empty_fill", "task mk() -> List<int> { give back [1] }\ntask main() -> int {\n    pilot a: [List<int>; 0] = [mk(); 0]\n    give back 0\n}\n",
+     "native repeat fills of values that own words are not yet supported"),
+    # The slots after the first would need the impl's own clone.
+    ("tier3_cloneable_impl_repeat_fill", "shape Part { n: int }\ndoctrine Cloneable { task clone(lend self) -> Self }\n"
+     "impl Cloneable for Part {\n    task clone(lend self) -> Part { give back Part { n: self.n + 1 } }\n}\n"
+     "task main() -> int {\n    pilot a = [Part { n: 1 }; 3]\n    give back a[2].n\n}\n",
+     "native repeat fills through a Cloneable impl are not yet supported"),
     # A type holding a list of a type in progress is checked once that type
     # finishes: Holder is not native because Dir has a sum slot.
     ("tier3_nested_list_recursive_bad_slot", "shape Dir { subs: List<Holder>, bad: maybe<int> }\n"
@@ -18585,8 +18602,7 @@ NATIVE_LIST_SUMS_REJECTED = (
      "    if xs[0] == m { give back 1 }\n    give back 0\n}\n",
      "native scalar sum equality is not yet supported"),
     ("tier3_list_sums_task_value", "task count(xs: List<maybe<int>>) -> int { give back xs.length() }\n"
-     "task apply(f: task(xs: List<maybe<int>>) -> int) -> int { give back 0 }\n"
-     "task main() -> int { give back apply(count) }\n",
+     "task main() -> int {\n    pilot held = (count, 1)\n    give back held.1\n}\n",
      "native task values with list parameters or results are not yet supported: List<maybe<int>>"),
     ("tier3_list_sums_map_value", "task main() -> int {\n    pilot m: Map<word, List<maybe<int>>> = {}\n    give back 0\n}\n",
      "native map values of lists, maps or sets are not yet supported: Map<word,List<maybe<int>>>"),
@@ -19707,7 +19723,7 @@ NATIVE_DYN_OWNED_REJECTED = (
      "native closure captures that move words are not yet supported: u"),
     ("tier3_dyn_owned_closure_holder", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n    pilot g = |h: Holder| => h.u.power()\n    give back g(Holder { u: make(2) })\n}\n",
      "native closures with word-bearing aggregate parameters or results are not yet supported: closure[Callable,borrow](h:Holder)->int"),
-    ("tier3_dyn_owned_task_value_list", NATIVE_DYN_OWNED_UNIT + "task total(us: List<dyn Unit>) -> int { give back us[0].power() }\ntask main() -> int {\n    pilot g = total\n    give back 0\n}\n",
+    ("tier3_dyn_owned_task_value_list", NATIVE_DYN_OWNED_UNIT + "task total(us: List<dyn Unit>) -> int { give back us[0].power() }\ntask main() -> int {\n    pilot g = (total, 1)\n    give back g.1\n}\n",
      "native task values with list parameters or results are not yet supported: List<dyn Unit>"),
     # Projecting a dyn slot out of a temporary would move its box out.
     ("tier3_dyn_owned_temporary_projection", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit, n: int }\n"
@@ -19815,6 +19831,7 @@ def check_v4_native_shapes() -> None:
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),
         ("lists_unused_shape", "lists_unused_shape_native.fk", "7\n"),
+        ("lists_fill", "lists_fill_native.fk", NATIVE_LISTS_FILL_EXPECTED),
         ("list_sums", "lists_sums_native.fk", NATIVE_LIST_SUMS_EXPECTED),
         ("raw_alloc", "raw_alloc_native.fk", NATIVE_RAW_ALLOC_EXPECTED),
         ("layout_consts", "layout_consts_native.fk", NATIVE_LAYOUT_CONSTS_EXPECTED),

@@ -1886,11 +1886,39 @@ task v4_ty_type_satisfies_repeat_doctrine(ty_id: int, sig_id: int, type_text: wo
     give back true
 }
 
-task v4_ty_type_is_array_repeatable(ty_id: int, sig_id: int, type_text: word) -> bool {
+-- A value whose copy is its bits, by structure or by a Copy impl.
+task v4_ty_type_repeats_by_copy(ty_id: int, sig_id: int, type_text: word) -> bool {
     if v4_ty_type_is_structurally_copy(ty_id, type_text, 0) {
         give back true
     }
-    if v4_ty_type_satisfies_repeat_doctrine(ty_id, sig_id, type_text, "Copy") {
+    give back v4_ty_type_satisfies_repeat_doctrine(ty_id, sig_id, type_text, "Copy")
+}
+
+-- Types the language clones itself, with no Cloneable impl to call: a word,
+-- and a list, fixed array or tuple whose parts are Copy or cloned this way
+-- (bible 1.15). A value that is Copy already is not one of them.
+task v4_ty_type_has_builtin_clone(ty_id: int, sig_id: int, type_text: word, depth: int) -> bool {
+    if depth > 32 or v4_ty_type_repeats_by_copy(ty_id, sig_id, type_text) { give back false }
+    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
+    if canonical == v4_ty_word { give back true }
+    if v4_ty_is_tuple_type(canonical) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(canonical) {
+            pilot part = v4_ty_tuple_slot_type(canonical, slot)
+            if not v4_ty_type_repeats_by_copy(ty_id, sig_id, part) and not v4_ty_type_has_builtin_clone(ty_id, sig_id, part, depth + 1) { give back false }
+            slot += 1
+        }
+        give back slot > 0
+    }
+    pilot element = v4_ty_list_element_type(canonical)
+    if v4_ty_is_fixed_array_type(canonical) { element = v4_ty_fixed_array_element_type(canonical) }
+    if element == v4_ty_unknown { give back false }
+    if v4_ty_type_repeats_by_copy(ty_id, sig_id, element) { give back true }
+    give back v4_ty_type_has_builtin_clone(ty_id, sig_id, element, depth + 1)
+}
+
+task v4_ty_type_is_array_repeatable(ty_id: int, sig_id: int, type_text: word) -> bool {
+    if v4_ty_type_repeats_by_copy(ty_id, sig_id, type_text) or v4_ty_type_has_builtin_clone(ty_id, sig_id, type_text, 0) {
         give back true
     }
     give back v4_ty_type_satisfies_repeat_doctrine(ty_id, sig_id, type_text, "Cloneable")

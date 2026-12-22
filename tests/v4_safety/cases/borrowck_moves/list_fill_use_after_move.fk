@@ -1,0 +1,10 @@
+-- The filled value moves into the first slot.
+-- bible: 1.15
+-- expect: reject borrowck
+-- error: row was moved at statement 1
+
+task main() -> int {
+    pilot row: List<int> = [1]
+    pilot g: [List<int>; 2] = [row; 2]
+    give back g[0].length() + row.length()
+}
