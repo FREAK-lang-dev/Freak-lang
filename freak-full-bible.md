@@ -839,6 +839,15 @@ valid after their source slot is replaced. Phase-1 `--strict-borrow` still
 enforces owned moves; runtime reference bookkeeping does not add source-level
 shared ownership or lifetime syntax.
 
+**V4 dynamic lists:** the same constructors and methods, with V4's ownership.
+`List::filled(value, n)` moves `value` into the first slot and clones it into
+the others, so its type must be `Copy` or cloneable; with `n` 0 it is dropped.
+A negative count or capacity panics. `List<T>::new()` names the element type in
+place; `List::new()` and `List::with_capacity(n)` take it from the destination
+and are refused without one. `with_capacity(n)` holds exactly `n` slots (V3.5
+starts at 8). `.clear()` drops the elements and keeps the storage. `.contains`
+and `.join` lend their arguments (`examples/v35_methods_native.fk`).
+
 V3 uses contiguous 64-bit numeric/bool slots and retains bounds checks in
 optimized builds. Owned words and nested concrete shapes are cleaned on
 replacement, pop, clear, and scope exit. Its current conservative boundaries are explicit:
@@ -920,7 +929,7 @@ pilot first = text.byte_at(0)      -- 0-255, or -1 past the end
   `+`, `-` and `*`. Shift and rotate counts use their low six bits, like
   `<<` and `>>`, so `x.rotate_left(64) == x`. The receiver is evaluated
   before the argument. Status: V3.5 since 0.16.1 (both backends,
-  `tests/v3_v35_language.py`); 🔜 V4.
+  `tests/v3_v35_language.py`) and V4 (`examples/v35_methods_native.fk`).
 - Status: V3.5 since 0.16.1. V4 lowers the same surface natively
   (`src/compiler/v4/examples/bitwise_native.fk`); the one difference is
   the pipe's precedence above.
@@ -2108,9 +2117,9 @@ Functions: say, ask, panic
 Constants: num::PI, num::E, num::INF, num::NAN, num::OVER9000,
            int::MAX, int::MIN
 
-**Implemented:** the types, `say` and `panic` on both compilers; `ask` on V3.5
-only. **Planned:** every constant listed here (`num::PI` to `int::MIN`), and
-`ask` on V4.
+**Implemented:** the types, `say`, `ask` and `panic` on both compilers. `ask`
+gives back the line without its newline, and `""` at the end of input.
+**Planned:** every constant listed here (`num::PI` to `int::MIN`).
 
 ### 7.2 std::word
 
@@ -2147,10 +2156,13 @@ pilot result: word = b.build()
 ```
 
 **Implemented on V4:** `length`, `bytes`, `slice`, `contains`, `starts_with`,
-`ends_with`, `trim`, `to_upper`, `to_lower`, `replace` and `to_int`, plus
-`byte_length`, `substring`, `char_at`, `byte_at`, `code` and `repeated`.
-**V3.5 only:** `split`, `to_num` (V4 has it in std modules and bootstrap files)
-and `checksum`. **Planned:** `trim_start`, `trim_end`, `chars`, `bytes_raw` and
+`ends_with`, `split`, `trim`, `to_upper`, `to_lower`, `replace`, `to_int` and
+`to_num`, plus `byte_length`, `substring`, `char_at`, `byte_at`, `code`,
+`checksum` and `repeated`. `to_num()` reads one whole decimal number: an
+optional sign, digits with an optional point and an optional exponent. Any
+other text, or a value too large for a `num`, is `nobody`. Std modules and
+bootstrap files keep V3.5's `to_num`, which gives back the `num`.
+**V3.5 only:** `parse_int` and `parse_num` below. **Planned:** `trim_start`, `trim_end`, `chars`, `bytes_raw` and
 the `WordBuilder` shape; use the `word_builder::` calls below.
 
 **V3 platform campaign implementation:** `pattern.repeated(count: int)` returns
@@ -2266,12 +2278,12 @@ pilot children: List<Shared<dyn Widget>> = []
 children.push(Shared::new(Button::new("Deploy")) as Shared<dyn Widget>)
 ```
 
-**Implemented on V4:** `List`: literals, `push`, `pop`, `get`, `list[i]`,
-`length`, `reserve`; `Map`: `Map::new`, literals, `get`, `set`, `remove`,
+**Implemented on V4:** `List`: literals, `List::new`, `List::with_capacity`,
+`List::filled`, `push`, `pop`, `get`, `list[i]`, `length`, `capacity`,
+`reserve`, `clear`, `contains`, `join`; `Map`: `Map::new`, literals, `get`, `set`, `remove`,
 `map[key]`, `length`; `Set`: `Set::new`, `add`, `remove`, `contains`, `length`;
-lists of `dyn` and `Shared` values. **V3.5 only:** `List::new`,
-`List::with_capacity`, `List::filled`, `clear`, `contains`, `capacity`, `join`,
-and the shape-list extrema below; V3.5 has no `Map` or `Set`. **Planned:** every
+lists of `dyn` and `Shared` values. **V3.5 only:** the
+shape-list extrema below; V3.5 has no `Map` or `Set`. **Planned:** every
 other method listed here, iteration over `Map` and `Set`, and `Lineup`.
 
 Collection rules:
@@ -2354,7 +2366,7 @@ stdin()                  -- raw Reader
 ```
 
 **Implemented:** `say_err`, `io::write` and `io::write_err` on both compilers;
-`ask` on V3.5 only. **Planned:** `say_fmt`, `ask_secret` and the raw handles.
+`ask` on both compilers. **Planned:** `say_fmt`, `ask_secret` and the raw handles.
 
 ### 7.7 std::fs
 
@@ -2558,7 +2570,7 @@ the native managed representation. Native list conversion, all unsigned-width
 endian APIs and borrowed views are not claimed by this implementation. The
 `maybe`/`result` and list-returning signatures above remain broader API targets.
 
-**Indexed access (V3.5 since 0.16.1; 🔜 V4):** `buf.byte_at(i)` gives back
+**Indexed access (V3.5 since 0.16.1, and V4):** `buf.byte_at(i)` gives back
 byte `i` (0-255) and `buf.set_byte(i, v)` overwrites it in place, for codecs
 and crypto that patch bytes without copying the buffer into a list. Neither
 moves the cursor or changes `length()`. A negative `i` or a `v` outside
