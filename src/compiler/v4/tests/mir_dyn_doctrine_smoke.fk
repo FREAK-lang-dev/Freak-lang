@@ -120,5 +120,5 @@ say "dyn-mir-lend-erase-return-place-ty=" + v4_mir_place_ty(v4_dyn_mir_id, v4_dy
 say "dyn-mir-paint-lend-return-ty=" + v4_mir_rvalue_ty(v4_dyn_mir_id, v4_dyn_mir_paint_lend_body, v4_dyn_mir_paint_lend_return)
 say "dyn-mir-call-set-return-ty=" + v4_mir_rvalue_ty(v4_dyn_mir_id, v4_dyn_mir_call_set_body, v4_dyn_mir_call_set_return)
 say "dyn-mir-call-set-arg-ty=" + v4_mir_rvalue_ty(v4_dyn_mir_id, v4_dyn_mir_call_set_body, v4_dyn_mir_call_set_arg)
-say "dyn-mir-compact-dynwidget=" + v4_mir_compact_type_text("dynWidget")
-say "dyn-mir-compact-list-dyn=" + v4_mir_compact_type_text("List<dyn Widget>")
+say "dyn-mir-compact-dynwidget=" + v4_hir_form_compact_text("dynWidget")
+say "dyn-mir-compact-list-dyn=" + v4_hir_form_compact_text("List<dyn Widget>")
