@@ -1,0 +1,11 @@
+-- The same element cannot leave the list twice.
+-- expect: reject borrowck
+-- error: Meiya refuses a move that a loop repeats
+
+
+task eat(w: word) -> int { give back w.length() }
+task main() -> int {
+    pilot xs = ["a" + "b", "c" + "d"]
+    repeat 2 times { say eat(xs[1]) }
+    give back 0
+}

@@ -1,0 +1,27 @@
+-- Shared::new takes its type from the destination, else from the value.
+-- bible: 4.4
+-- expect: run
+-- stdout: 4
+-- stdout: 7
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+shape Box<T> { item: Shared<T> }
+task wrap<T>(item: T) -> Box<T> { give back Box { item: Shared::new(item) } }
+task main() -> int {
+    pilot f = Fleet { flag: Shared::new(Ship { hp: 4, name: "i" + "n" }), size: 0 }
+    say hp_of(lend f.flag)
+    pilot b = wrap(Ship { hp: 7, name: "wrap" })
+    say hp_of(lend b.item)
+    pilot wide: Shared<num> = Shared::new(2)
+    give back 0
+}

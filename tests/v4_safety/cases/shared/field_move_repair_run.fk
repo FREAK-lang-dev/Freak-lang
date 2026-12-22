@@ -1,0 +1,27 @@
+-- A store fills a moved handle slot again, and every handle is released once.
+-- bible: 4.4
+-- expect: run
+-- stdout: 1
+-- stdout: 3
+-- stdout: 1
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+task size_of_fleet(f: Fleet) -> int { give back f.size }
+task main() -> int {
+    pilot mut f = fleet(1)
+    say take(f.flag)
+    f.flag = ship(3)
+    say hp_of(lend f.flag)
+    say size_of_fleet(f)
+    give back 0
+}
