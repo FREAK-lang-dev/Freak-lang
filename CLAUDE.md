@@ -538,7 +538,7 @@ freak-ui = { git = "https://github.com/yourname/freak-ui", version = "latest" }
 muvluv   = { git = "https://github.com/FREAK-lang-dev/muvluv", version = "latest" }
 ```
 
-Dependencies install to `hangar_modules/` (or `hangar_cache/` for downloaded deps).
+Dependencies are stored by content hash in the project's `.freak/store/` and pinned in `hangar.lock` (schema 2). `hangar_modules/` is only for projects with an older lock.
 
 **Hangar cannot bootstrap FREAK itself** — an external install script is the necessary distribution entry point. This is a known architectural constraint.
 
