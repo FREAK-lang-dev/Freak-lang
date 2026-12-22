@@ -1,0 +1,17 @@
+-- Moving a holder into an outer one moves its loan along.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: t ends with its block and the loan is still used
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 3 }
+    pilot mut outer = Peek { r: lend a, n: 0 }
+    if true {
+        pilot t = Ship { hp: 1 }
+        pilot inner = Peek { r: lend t, n: 1 }
+        outer = inner
+    }
+    give back outer.r.hp
+}

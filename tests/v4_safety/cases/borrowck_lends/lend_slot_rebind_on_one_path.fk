@@ -1,0 +1,16 @@
+-- After a store on one path the slot may hold either loan, so the first
+-- owner stays frozen too.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: a stays on loan from block 0
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot mut a = Ship { hp: 3 }
+    pilot mut b = Ship { hp: 4 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    if b.hp > 1 { p.r = lend b }
+    a.hp = 8
+    give back p.r.hp
+}
