@@ -876,6 +876,9 @@ void freak_http_server_close(int64_t ticket) {
         if(request && request->server==ticket) { request->conn=NULL; request->socket=FREAK_INVALID_NATIVE_SOCKET; if(!request->responded) freak_http_error(request,503,"HTTP server closed"); }
     }
     server->in_use=false; freak_http_server_live--;
+    /* With no server left nothing can borrow the shared output buffer, so
+       give it back: a closed server keeps no 64 KiB buffer alive. */
+    if(!freak_http_server_live && freak_http_shared_out) { freak_http_free(freak_http_shared_out); freak_http_shared_out=NULL; }
 }
 
 /* ── Wire parsing (llhttp callbacks; unchanged admission policy) ──────── */
