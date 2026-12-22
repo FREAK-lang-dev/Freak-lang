@@ -1,0 +1,24 @@
+-- Lists of owned dyn values and of handles cross a task value too.
+-- bible: 4.1
+-- expect: run
+-- stdout: 6
+-- stdout: 2
+
+doctrine Unit { task power(lend self) -> int }
+shape Tsf { n: int, name: word }
+impl Unit for Tsf { task power(lend self) -> int { give back self.n } }
+task make(n: int) -> dyn Unit { give back Tsf { n: n, name: "t" + n.to_word() } }
+task total(us: List<dyn Unit>) -> int { give back us[0].power() + us.length() }
+task fleet(n: int) -> List<dyn Unit> { give back [make(n), make(n + 1)] }
+task same(xs: List<Shared<int>>) -> List<Shared<int>> { give back xs }
+task main() -> int {
+    pilot count = total
+    pilot build = fleet
+    say count(build(4))
+    pilot pass = same
+    pilot a = Shared::new(4)
+    pilot b = a.clone()
+    pilot ks = pass([a, b])
+    say ks.length()
+    give back 0
+}

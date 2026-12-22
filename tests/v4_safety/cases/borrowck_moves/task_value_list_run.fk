@@ -1,0 +1,18 @@
+-- A list crosses a task value both ways and is freed once: by the callee, by
+-- the caller, or by the statement that drops the result.
+-- bible: 4.1
+-- expect: run
+-- stdout: 2
+-- stdout: w3
+
+task count(xs: List<word>) -> int { give back xs.length() }
+task words(n: int) -> List<word> { give back ["w" + n.to_word(), "x" + "y"] }
+task main() -> int {
+    pilot make = words
+    pilot size = count
+    say size(make(1))
+    pilot ws = make(3)
+    say ws[0]
+    make(4)
+    give back 0
+}

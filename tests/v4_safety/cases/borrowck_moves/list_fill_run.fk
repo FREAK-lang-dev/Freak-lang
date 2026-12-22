@@ -1,0 +1,17 @@
+-- A fill clones: each slot owns its words and buffer, and is freed once.
+-- bible: 1.15
+-- expect: run
+-- stdout: 2 1 1
+-- stdout: Mei Ta
+
+task main() -> int {
+    pilot row: List<int> = [1]
+    pilot mut g: [List<int>; 3] = [row; 3]
+    g[0].push(2)
+    say g[0].length().to_word() + " " + g[1].length().to_word() + " " + g[2].length().to_word()
+    pilot w = "T" + "a"
+    pilot mut ws = [w; 2]
+    ws[0] = "M" + "ei"
+    say ws[0] + " " + ws[1]
+    give back 0
+}

@@ -1,0 +1,14 @@
+-- The callee would free the list the loan still reads from.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: cannot move xs while its lend is live
+
+task count(xs: List<int>) -> int { give back xs.length() }
+task see(lend n: int) -> int { give back n + 0 }
+task main() -> int {
+    pilot size = count
+    pilot xs: List<int> = [1]
+    pilot first = lend xs[0]
+    pilot n = size(xs)
+    give back n + see(first)
+}
