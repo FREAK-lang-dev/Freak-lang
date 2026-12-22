@@ -1,0 +1,12 @@
+-- A carrier of a handle in a box has no copy that counts a reference yet.
+-- bible: 4.4
+-- expect: reject codegen
+-- error: native Shared boxes of maybe/result values holding handles, dyn values or loans are not yet supported
+
+use std::mem::Shared
+shape P { x: int }
+task main() -> int {
+    pilot h: maybe<Shared<P>> = some(Shared::new(P { x: 1 }))
+    pilot a = Shared::new(h)
+    give back 0
+}

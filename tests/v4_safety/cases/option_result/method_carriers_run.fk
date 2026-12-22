@@ -1,0 +1,34 @@
+-- Methods take and give back maybe/result, with ? and lent receivers.
+-- bible: 7.4
+-- expect: run
+-- stdout: 8
+-- stdout: too far
+-- stdout: Isumi 4
+
+shape Tank { fuel: int, name: word }
+impl Tank {
+    task burn(lend mut self, by: int) -> result<int, word> {
+        if by > self.fuel { give back err("too" + " far") }
+        self.fuel = self.fuel - by
+        give back ok(self.fuel)
+    }
+    task trip(lend mut self, by: int) -> result<int, word> {
+        pilot out = self.burn(by)?
+        pilot home = self.burn(by)?
+        give back ok(out + home)
+    }
+    task label(lend self, note: maybe<word>) -> word { give back self.name + " " + (note or else "-") }
+}
+task show(r: result<int, word>) -> void {
+    check result r {
+        ok(n) -> say n
+        err(e) -> say e
+    }
+}
+task main() -> int {
+    pilot mut t = Tank { fuel: 7, name: "Isumi" }
+    show(t.trip(2))
+    show(t.trip(2))
+    say t.label(some("4"))
+    give back 0
+}
