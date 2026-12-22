@@ -4,18 +4,16 @@ Release checklist, tier 4 parity proof: "Runtime benchmarks: V4 output at
 least as fast as V3 output". This report times the programs each compiler
 produces, not the compilers (compile time is the [performance lab](perf_lab.md)).
 
-**Result:** V4's output is as fast as or faster than V3.5's on six of nine
-programs (calls, ints, nums, lists, shapes, table). It is slower on three
-word-heavy programs: `words` 2.5x, `json` 4.2x and `word_append` 25x at
-40,000 appends (quadratic). The causes are below. They sit in word ownership
-and codegen drop handling, which this lane does not own, so the row stays
-open.
+**Result:** V4's output is as fast as or faster than V3.5's on all nine
+programs, against whichever V3.5 route is faster. `calls`, `ints` and `nums`
+are level (within the run-to-run spread), and so is `word_append`, which takes
+2 ms on both. The other five are faster: `words` 0.89x, `json` 0.83x, `table`
+0.45x, `lists` 0.36x and `shapes` 0.03x.
 
 ## Setup
 
 - One Linux x86_64 host: Intel Xeon @ 2.10GHz, 4 vCPU, Ubuntu Clang 18.1.3,
-  measured on branch `claude/rv3-perf` at `7be75805`. Other lanes ran builds
-  on the same host (load average 0.8 to 1.5). Every program and every
+  measured at `be66796e` with nothing else running. Every program and every
   measurement is single-threaded.
 - V4: `build_v4.py SRC -o BIN --bootstrap-root`, with the V4 compiler that
   `build_v4.bootstrap` builds (its C compiled at -O0). V3 programs are
@@ -31,8 +29,7 @@ open.
   warmup run, then three rounds, and each round runs every route once,
   rotating which route goes first. Each run records wall time and the
   child's user+system CPU time (`os.wait4`). The table shows CPU medians,
-  which another lane's load disturbs less than wall time. Wall medians agree
-  to within 2%. Every run has to print the program's `.expected` output
+  which other load disturbs less than wall time. Every run has to print the program's `.expected` output
   (recorded from V3.5) and exit 0. Raw samples, ranges, peak RSS and binary
   hashes are in the [JSON report](runtime_vs_v3.json).
 
@@ -60,21 +57,20 @@ CPU seconds, median of three, with the range in parentheses:
 
 | Program | V4 | V3.5 LLVM | V3.5 C | V4 / best V3.5 |
 |---|---:|---:|---:|---:|
-| calls | 0.230 (0.223-0.291) | 0.286 (0.264-0.292) | 0.251 (0.220-0.279) | 0.92x |
-| ints | 0.524 (0.489-0.575) | 0.508 (0.464-0.543) | 0.569 (0.529-0.594) | 1.03x |
-| nums | 0.518 (0.518-0.540) | 0.528 (0.526-0.530) | 0.512 (0.467-0.523) | 1.01x |
-| lists | 0.168 (0.162-0.179) | 0.518 (0.471-0.587) | 0.513 (0.489-0.533) | 0.33x |
-| shapes | 0.010 (0.009-0.015) | 0.372 (0.365-0.450) | 0.525 (0.524-0.541) | 0.03x |
-| table | 0.320 (0.305-0.343) | 0.767 (0.748-1.079) | 0.757 (0.701-0.792) | 0.42x |
-| words | 0.703 (0.684-0.755) | 0.281 (0.273-0.288) | 0.276 (0.270-0.299) | 2.54x |
-| json | 1.776 (1.656-1.826) | 0.716 (0.701-0.813) | 0.426 (0.421-0.430) | 4.17x |
-| word_append | 0.055 (0.048-0.056) | 0.003 (0.002-0.003) | 0.002 (0.002-0.003) | 25x |
-| map_native (V4 only) | 0.346 (0.333-0.358) | - | - | - |
+| calls | 0.322 (0.288-0.332) | 0.380 (0.332-0.389) | 0.313 (0.291-0.316) | 1.03x |
+| ints | 0.605 (0.561-0.654) | 0.643 (0.639-0.750) | 0.709 (0.606-0.746) | 0.94x |
+| nums | 0.654 (0.652-0.663) | 0.705 (0.660-0.746) | 0.684 (0.649-0.713) | 0.96x |
+| lists | 0.186 (0.185-0.187) | 0.519 (0.454-0.754) | 0.663 (0.607-0.839) | 0.36x |
+| shapes | 0.015 (0.011-0.017) | 0.610 (0.598-0.743) | 1.098 (0.904-1.295) | 0.03x |
+| table | 0.299 (0.244-0.310) | 0.668 (0.609-0.830) | 0.748 (0.729-0.801) | 0.45x |
+| words | 0.339 (0.335-0.347) | 0.562 (0.560-0.577) | 0.379 (0.329-0.417) | 0.89x |
+| json | 0.429 (0.415-0.433) | 0.867 (0.826-0.918) | 0.515 (0.471-0.539) | 0.83x |
+| word_append | 0.002 (0.002-0.002) | 0.003 (0.002-0.003) | 0.002 (0.002-0.002) | 1.14x |
+| map_native (V4 only) | 0.255 (0.254-0.356) | - | - | - |
 
-`ints`, `nums` and `calls` are within the run-to-run spread (V4 is 3% slower
-on ints than V3.5's LLVM route and 8% faster than its C route). `word_append`
-grows quadratically on V4: at 200,000 appends V4 takes 2.99 s wall and V3.5's
-C route 0.006 s.
+An earlier run of the same programs on a
+2.30GHz machine gave 0.71x on `words`, 0.84x on `json` and 0.98x to 1.06x on
+the three level programs.
 
 ## Why V4 is faster
 
@@ -85,63 +81,22 @@ C route 0.006 s.
 - **lists, table:** V3.5 indexes and pushes through `freak_v3_array_get_at`
   and `freak_v3_array_push`. V4 indexes its typed `List<T>` buffers inline
   (`getelementptr`, with a bounds check).
-- V4's native `Map` (0.346 s) is as fast as the FREAK-level table on V4
-  (0.320 s), and both are about twice as fast as V3.5's table.
-
-## Fixed in this branch
-
-- **Signed int `/` and `%`** went through `freak_v4_int_div` and
-  `freak_v4_int_mod`, two out-of-line runtime calls. A constant divisor
-  could not become a multiply and shift. V4 codegen now emits
-  `freak_v4_int_div_inline` and `freak_v4_int_mod_inline`, internal
-  `alwaysinline` wrappers like the existing add/sub/mul ones. A divisor of
-  zero, and `INT64_MIN` divided by -1, branch to the original helper with the
-  same operands, so the message and exit status are unchanged. Every other
-  pair becomes one `sdiv` or `srem`. On `ints` (40M iterations, single
-  observations before the full run) the binary went from 0.59 to 0.80 s down
-  to 0.26 to 0.30 s, against 0.19 to 0.28 s for V3.5's C route. Pinned by
-  `int_inline_codegen_smoke` (both wrapper bodies and the call sites).
-- **Word runtime** (`freak_v4_word_runtime.c`):
-  - concat stores its result's scalar count (the sum of its operands'
-    counts), so bootstrap mode stops rescanning a growing word on every
-    concat;
-  - `word_from_int` writes its digits directly instead of calling
-    `snprintf`, as V3.5's `word_from_int` does;
-  - `contains` jumps between candidate starts with `memchr`.
-
-  `words` went from 0.84 to 0.66-0.70 s. Before the count cache, a first
-  draft of `words` that also did 200,000 appends took 35.6 s; those appends
-  alone take 3.0 s now.
-
-## Open gaps (owned by other lanes; listed, not changed here)
-
-1. **`x = x + y` copies the whole word** (`word_append`, and `make_document`
-   style builders in general). V4 codegen lowers the statement to
-   `freak_v4_word_concat(x, y)` into a fresh allocation, then drops the old
-   `x` (the `word.drop.replace` cleanup row). V3.5's `emit_llvm.fk`
-   recognizes `name = name + suffix` and calls `freak_llvm_word_append_owned`,
-   which grows the buffer in place when the word is not shared. Matching
-   that needs codegen to fuse the concat with the replace drop of the same
-   local. That is drop placement, so it belongs to the A4/drop lane. A
-   runtime-only fix is not possible, because the old value stays live until
-   its drop.
-2. **Every word literal is a fresh heap copy.** Each time a `"pilot-"`
-   expression runs, V4 calls `freak_v4_word_from_bytes`, which does malloc,
-   UTF-8 validation and a registry insert, and later a drop, which does a
-   registry remove and a free. V3.5 passes the static literal. In `words`
-   (callgrind at 200,000 iterations), `freak_v4_word_from_bytes` and
-   `freak_v4_word_drop` are 27% and 24% of instructions. A borrowed or
-   static literal needs a change to the owned-word design (codegen and drop
-   lane).
-3. **Word registry and validation costs.** Each word operation looks up the
-   ownership registry (`freak_llvm_word_owned_size`, 12% of `json`) and
-   checks the scalar count. Allocator traffic is about 35% of `json`.
-4. **Compiler word-array push copies the word.**
-   `freak_v4_compiler_array_push_checked` and `set_checked` clone the bytes
-   (`v4_array_clone`, 8% of `json`), while `get` already shares.
-   Sharing on push measured only 10% on `json`, and
-   `tests/v4_compiler_array_runtime_probe.c` pins copy-on-push as the
-   contract ("clone-before-replacement"), so this branch leaves it alone.
+- V4's native `Map` (`map_native`) is about as fast as the FREAK-level table on
+  V4, and both are more than twice as fast as V3.5's table.
+- **words, json, word_append:** these were 2.5x, 4.2x and 25x slower than V3.5
+  on 2026-12-20. What closed the gap:
+  - words shorter than 40 bytes live inside their ownership record, so they
+    need no allocation of their own;
+  - a string literal is a constant, and each single ASCII character is one
+    shared word, so neither is copied when it is used;
+  - `a = a + b`, also on a shape's field, grows the word in place when nothing
+    else holds it (it used to copy the whole word each time, which made a loop
+    of appends quadratic);
+  - the word arrays std::json is built on share a pushed word instead of
+    copying it, and keep integers as integers.
+- **ints:** int `/` and `%` compile to one machine division behind an inline
+  check. Zero and `INT64_MIN / -1` still reach the runtime helper, so messages
+  and exit status are unchanged.
 
 ## Structural check (CI)
 
