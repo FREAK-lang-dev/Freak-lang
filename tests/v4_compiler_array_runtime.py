@@ -462,7 +462,7 @@ def main() -> int:
         except BaseException:
             pass
         raise
-    print(f"Private compiler-array prerequisite PASS: 18 positive executions,45 exact rejections, "
+    print(f"Private compiler-array prerequisite PASS: 18 positive executions,51 exact rejections, "
           f"{len(report['capabilities'])} real capabilities; {'plain' if args.plain else 'ASan/UBSan'}", flush=True)
     return 0
 
