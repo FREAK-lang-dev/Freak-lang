@@ -927,9 +927,9 @@ task v4_editor_method_call_is_instance(call_op: word, method_name: word) -> bool
 
 task v4_editor_method_lookup_owner_ty(owner_ty: word) -> word {
     if v4_ty_is_lend_type(owner_ty) {
-        give back v4_ty_lend_type_with_lifetime(v4_mir_compact_type_text(v4_ty_lend_target_type(owner_ty)), v4_ty_lend_mode(owner_ty), v4_ty_lend_lifetime(owner_ty))
+        give back v4_ty_lend_type_with_lifetime(v4_hir_form_compact_text(v4_ty_lend_target_type(owner_ty)), v4_ty_lend_mode(owner_ty), v4_ty_lend_lifetime(owner_ty))
     }
-    give back v4_mir_compact_type_text(owner_ty)
+    give back v4_hir_form_compact_text(owner_ty)
 }
 
 task v4_editor_method_lookup_owner_for_body(ty_id: int, mir_id: int, body_id: int, owner_ty: word) -> word {
@@ -989,7 +989,7 @@ task v4_editor_method_detail_for_owner(ty_id: int, owner_ty: word, method_ref: w
     if owner_ty == "" or method_ref == "" {
         give back v4_ty_unknown
     }
-    pilot lookup_owner_ty = v4_mir_compact_type_text(owner_ty)
+    pilot lookup_owner_ty = v4_hir_form_compact_text(owner_ty)
     pilot canonical_owner_ty = v4_ty_canonical_type(ty_id, lookup_owner_ty)
     if canonical_owner_ty != "" and canonical_owner_ty != v4_ty_unknown {
         lookup_owner_ty = canonical_owner_ty
@@ -1020,7 +1020,7 @@ task v4_editor_word_method_rvalue_at_token(stream_id: int, mir_id: int, body_id:
     pilot next = v4_editor_next_nontrivia_token(stream_id, token_id)
     if previous < 0 or next < 0 { give back -1 }
     if v4_lex_token_value(stream_id, previous) != "." or v4_lex_token_value(stream_id, next) != "(" { give back -1 }
-    pilot close = v4_mir_find_matching_paren(stream_id, next, v4_lex_token_count(stream_id))
+    pilot close = v4_hir_form_paren_close(stream_id, next, v4_lex_token_count(stream_id))
     if close < 0 { give back -1 }
     pilot best = -1
     pilot best_width = -1
@@ -1066,7 +1066,7 @@ task v4_editor_system_call_rvalue_at_token(stream: int, mir: int, body: int, tok
     if previous < 0 or next < 0 or v4_lex_token_value(stream, previous) != "::" or v4_lex_token_value(stream, next) != "(" { give back -1 }
     pilot root = v4_editor_prev_nontrivia_token(stream, previous)
     if root < 0 or v4_lex_token_value(stream, root) != owner { give back -1 }
-    pilot close = v4_mir_find_matching_paren(stream, next, v4_lex_token_count(stream))
+    pilot close = v4_hir_form_paren_close(stream, next, v4_lex_token_count(stream))
     if close < 0 { give back -1 }
     pilot value = 0
     repeat until value >= v4_mir_body_rvalue_count(mir, body) {
@@ -1234,9 +1234,9 @@ task v4_editor_call_rvalue_open_token(stream_id: int, mir_id: int, body_id: int,
     if start_token < 0 or end_token < start_token {
         give back 0 - 1
     }
-    pilot pipe = v4_mir_find_pipe_op(stream_id, start_token, end_token)
+    pilot pipe = v4_hir_expr_pipe_at(stream_id, start_token, end_token)
     if pipe >= 0 { start_token = pipe + 1 }
-    give back v4_mir_find_open_paren_token(stream_id, start_token, end_token)
+    give back v4_hir_form_paren_open(stream_id, start_token, end_token)
 }
 
 task v4_editor_call_rvalue_close_token(stream_id: int, mir_id: int, body_id: int, rvalue_id: int) -> int {
@@ -1249,7 +1249,7 @@ task v4_editor_call_rvalue_close_token(stream_id: int, mir_id: int, body_id: int
     if end_token < open_token {
         give back 0 - 1
     }
-    give back v4_mir_find_matching_paren(stream_id, open_token, end_token + 1)
+    give back v4_hir_form_paren_close(stream_id, open_token, end_token + 1)
 }
 
 task v4_editor_offset_in_call_args(stream_id: int, mir_id: int, body_id: int, rvalue_id: int, offset: int, include_closed: bool) -> bool {
@@ -1269,16 +1269,16 @@ task v4_editor_call_arg_uses_label(stream_id: int, open_token: int, close_token:
     if wanted_name == "" or open_token < 0 or close_token <= open_token {
         give back false
     }
-    pilot arg_count = v4_mir_call_arg_count(stream_id, open_token, close_token)
+    pilot arg_count = v4_hir_form_item_count(stream_id, open_token, close_token)
     pilot arg_idx = 0
-    pilot arg_start = v4_mir_skip_trivia(stream_id, open_token + 1)
+    pilot arg_start = v4_hir_form_next(stream_id, open_token + 1)
     repeat until arg_idx >= arg_count {
-        pilot arg_end = v4_mir_call_arg_end(stream_id, arg_start, close_token)
-        if v4_mir_call_arg_label(stream_id, arg_start, arg_end) == wanted_name {
+        pilot arg_end = v4_hir_form_item_end(stream_id, arg_start, close_token)
+        if v4_hir_call_arg_label(stream_id, arg_start, arg_end) == wanted_name {
             give back true
         }
         arg_idx += 1
-        arg_start = v4_mir_skip_trivia(stream_id, arg_end + 1)
+        arg_start = v4_hir_form_next(stream_id, arg_end + 1)
     }
     give back false
 }
@@ -1287,19 +1287,19 @@ task v4_editor_call_arg_label_matches_token(stream_id: int, open_token: int, clo
     if token_id < 0 or token_value == "" or open_token < 0 or close_token <= open_token {
         give back false
     }
-    pilot arg_count = v4_mir_call_arg_count(stream_id, open_token, close_token)
+    pilot arg_count = v4_hir_form_item_count(stream_id, open_token, close_token)
     pilot arg_idx = 0
-    pilot arg_start = v4_mir_skip_trivia(stream_id, open_token + 1)
+    pilot arg_start = v4_hir_form_next(stream_id, open_token + 1)
     repeat until arg_idx >= arg_count {
-        pilot arg_end = v4_mir_call_arg_end(stream_id, arg_start, close_token)
-        if v4_mir_call_arg_label(stream_id, arg_start, arg_end) == token_value {
-            pilot label_token = v4_mir_skip_trivia(stream_id, arg_start)
+        pilot arg_end = v4_hir_form_item_end(stream_id, arg_start, close_token)
+        if v4_hir_call_arg_label(stream_id, arg_start, arg_end) == token_value {
+            pilot label_token = v4_hir_form_next(stream_id, arg_start)
             if label_token == token_id {
                 give back true
             }
         }
         arg_idx += 1
-        arg_start = v4_mir_skip_trivia(stream_id, arg_end + 1)
+        arg_start = v4_hir_form_next(stream_id, arg_end + 1)
     }
     give back false
 }
@@ -1319,9 +1319,9 @@ task v4_editor_active_call_param(stream_id: int, offset: int, open_token: int, c
     repeat until first > close_token {
         -- Use the compiler's generic-aware argument splitting so commas in
         -- nested calls, literals and type arguments do not advance the hint.
-        pilot end_token = v4_mir_list_element_end(stream_id, first, close_token)
+        pilot end_token = v4_hir_form_element_end(stream_id, first, close_token)
         if offset <= v4_span_start(v4_lex_token_span(stream_id, end_token)) {
-            pilot label = v4_mir_call_arg_label(stream_id, first, end_token)
+            pilot label = v4_hir_call_arg_label(stream_id, first, end_token)
             if label != "" { give back v4_ty_signature_param_index_for_name(ty_id, sig_id, label) }
             if argument < v4_ty_signature_param_count(ty_id, sig_id) { give back argument }
             give back 0 - 1
@@ -2731,7 +2731,7 @@ task v4_editor_bare_closure_rebinds(stream_id: int, use_token: int, name: word) 
                 if before >= 0 and v4_lex_token_syntax_value(stream_id, before) == "||" {
                     pilot t = k + 1
                     repeat until t >= use_token {
-                        pilot binding = v4_mir_closure_local_decl_name_token(stream_id, t, use_token)
+                        pilot binding = v4_hir_stmt_local_decl_name(stream_id, t, use_token)
                         if binding >= 0 and v4_lex_token_value(stream_id, binding) == name { give back true }
                         t += 1
                     }
@@ -4026,7 +4026,7 @@ task v4_completion_closure_param_is_shadowed(stream_id: int, span: word, receive
     pilot token = v4_editor_first_nontrivia_token_in_span(stream_id, span)
     if token < 0 { give back true }
     repeat until token >= receiver {
-        pilot binding = v4_mir_closure_local_decl_name_token(stream_id, token, receiver)
+        pilot binding = v4_hir_stmt_local_decl_name(stream_id, token, receiver)
         if binding >= 0 and v4_lex_token_value(stream_id, binding) == name { give back true }
         token += 1
     }
@@ -4334,7 +4334,7 @@ task v4_editor_control_call_rvalue_at_token(stream: int, mir: int, body: int, to
     if previous >= 0 and (v4_lex_token_value(stream, previous) == "." or v4_lex_token_value(stream, previous) == "::") { give back -1 }
     pilot next = v4_editor_next_nontrivia_token(stream, token)
     if next < 0 or v4_lex_token_value(stream, next) != "(" { give back -1 }
-    pilot close = v4_mir_find_matching_paren(stream, next, v4_lex_token_count(stream))
+    pilot close = v4_hir_form_paren_close(stream, next, v4_lex_token_count(stream))
     if close < 0 { give back -1 }
     pilot value = 0
     repeat until value >= v4_mir_body_rvalue_count(mir, body) {

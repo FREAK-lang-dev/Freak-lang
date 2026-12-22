@@ -226,7 +226,7 @@ task v4_ty_bounds_run() -> void {
     v4_lex_note_stream_mutation(stream)
     -- The first task's moved start is now the first physical boundary beyond
     -- the owner's end byte. The HIR method facts are unaffected.
-    pilot lex_cold: bool = v4_lex_stream_revision(stream) > old_revision and v4_lex_boundaries_handle(stream) < 0 and not v4_ty_item_method_cache_is_ready(hir) and v4_ty_hir_item_end_token(hir, owner) == first and v4_ty_impl_method_count(ty, owner) == 3 and v4_ty_impl_method_count(ty, owner) == v4_ty_impl_method_count_uncached(ty, owner) and v4_ty_first_token_at_or_after(stream, v4_span_start(token_span)) == first and v4_ty_item_method_cache_builds == builds
+    pilot lex_cold: bool = v4_lex_stream_revision(stream) > old_revision and v4_lex_boundaries_handle(stream) < 0 and not v4_ty_item_method_cache_is_ready(hir) and v4_ty_hir_item_end_token(hir, owner) == first and v4_ty_impl_method_count(ty, owner) == 3 and v4_ty_impl_method_count(ty, owner) == v4_ty_impl_method_count_uncached(ty, owner) and v4_hir_first_token_at_or_after(stream, v4_span_start(token_span)) == first and v4_ty_item_method_cache_builds == builds
     array_set(v4_lex_spans_handle(stream), first, token_span)
     v4_lex_note_stream_mutation(stream)
     pilot lex_bounds: bool = v4_lex_rebuild_boundaries(stream)

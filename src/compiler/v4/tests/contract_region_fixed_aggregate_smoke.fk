@@ -720,8 +720,8 @@ say "fixed-aggregate-class-shape=" + v4_ty_type_lend_storage_class(v4_fixed_aggr
 say "fixed-aggregate-class-route=" + v4_ty_type_lend_storage_class(v4_fixed_aggregate_ty, "Stored<lend int,int>")
 say "fixed-aggregate-class-direct-lifetime=" + v4_ty_type_lend_storage_class(v4_fixed_aggregate_ty, "Direct<'a>")
 say "fixed-aggregate-class-list=" + v4_ty_type_lend_storage_class(v4_fixed_aggregate_ty, "List<lend int>")
-say "fixed-aggregate-compact-lend-mut=" + v4_mir_compact_type_text("Stored< lend mut Ship , int >")
-say "fixed-aggregate-compact-lend-lifetime=" + v4_mir_compact_type_text("Stored< lend 'a Ship , int >")
+say "fixed-aggregate-compact-lend-mut=" + v4_hir_form_compact_text("Stored< lend mut Ship , int >")
+say "fixed-aggregate-compact-lend-lifetime=" + v4_hir_form_compact_text("Stored< lend 'a Ship , int >")
 
 -- A Local base is a LocalID, even when that integer names an unrelated loan
 -- Place. Moving the lend carrier from an owned route does not borrow its parent.
