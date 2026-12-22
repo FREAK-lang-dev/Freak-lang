@@ -1,15 +1,23 @@
--- Tasks have module scopes, but types, constants and globals still share
--- one namespace in V4: two modules may not declare one shape.
+-- Types have module scopes: the entry's Unit stands beside the one squad
+-- launches, and lead still takes squad's.
 -- bible: 17.4
--- expect: reject resolve
--- error: item declared in two modules|'Unit' is also declared in the entry module
+-- expect: run
+-- stdout: 6 9
 
+use mods::squad
 use mods::squad::{lead}
 
 shape Unit {
-    hp: int
+    id: int
 }
 
 task main() -> int {
+    pilot mine = Unit { id: 9 }
+    pilot theirs = lead(mods_unit(5))
+    say "{theirs} {mine.id}"
     give back 0
+}
+
+task mods_unit(hp: int) -> squad::Unit {
+    give back squad::Unit { hp: hp }
 }
