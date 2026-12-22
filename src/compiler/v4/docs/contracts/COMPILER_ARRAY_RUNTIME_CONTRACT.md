@@ -12,8 +12,9 @@ the release checklist's language or self-hosting items.
 ## Storage and ABI
 
 `freak_v4_compiler_array_runtime.h` defines a private `int64_t` ticket. Each
-live cell owns one registered V4 Word. `push` and `set` borrow their Word and
-create an independent sized copy. `get` returns a new owner, including empty
+live cell owns one registered V4 Word, or holds an int. `push` and `set` borrow
+their Word and store one more owner of it, or an independent sized copy when
+word storage is not trusted (below). `get` returns a new owner, including empty
 words; callers must drop it. `release` invalidates all ticket aliases and drops
 all cells. An integer or child-array ticket encoded as decimal Word data is
 ordinary cell data; releasing a parent does not recursively release child
@@ -23,12 +24,22 @@ The pool is single-threaded; no allocator/adoption callback may reenter it.
 Checked output pointers must be nonnull unowned writable slots disjoint from runtime
 and input storage. Word arguments must be live native V4 registry owners.
 Borrowed C literals, C `array_get` views, and arbitrary foreign pointers are
-not admitted Word inputs. Stores allocate exact sized copies and use
+not admitted Word inputs. In a compiled program, whose entry calls
+`freak_v4_word_trust_storage` or `freak_v4_word_v1_mode`, a store shares the
+stored word's allocation (`freak_v4_word_store_share`). Otherwise stores
+allocate exact sized copies and use
 `freak_llvm_word_try_adopt_sized` once per fresh allocation; a get adds a
 registry reference (`freak_llvm_word_share`) to the stored cell instead. It does not use
 `word_view`, C `word_clone`, or `word_take`: C cloning a native nonheap view
 does not clone, and taking a borrowed C array cell creates conflicting owners.
 Registry adoption is idempotent for an existing pointer/length, not a retain.
+
+`push_int`, `set_int` and `get_int` are exactly `push`/`set` of
+`word_from_int(value)` and `word_to_int(get(ticket, index))`. An array keeps a
+bitmap of the cells that hold an int, allocated by its first int store; `get`,
+`join` and the rest write such a cell's decimal text when they need it, so the
+representation is not observable. Codegen picks these calls only when the
+conversion is written directly around the array operation.
 
 Tickets use domain `0x4000000000000000`, a nonzero 29-bit generation, and a
 low 32-bit slot encoded as `index + 1024`. Decode rejects low slots below1024,
@@ -60,8 +71,8 @@ future typed lowering must preserve the ticket/Word distinction.
 | --- | --- | --- |
 | `new()` | Fresh positive ticket; `-1` on resource or injected live quota | Retains the compiler's `<0` failure test |
 | `len(ticket)` | Invalid/stale returns0 | Same |
-| `push(ticket, word)` | Invalid/stale no-op; live input cloned; resource named exit1 | Ordinary C arrays borrow; snapshot C arrays clone |
-| `set(ticket, index, word)` | Invalid/stale no-op; live OOB exact legacy exit1; clone before replacing | Every private cell owns, unlike ordinary C arrays |
+| `push(ticket, word)` | Invalid/stale no-op; live input stored as its own owner; resource named exit1 | Ordinary C arrays borrow; snapshot C arrays clone |
+| `set(ticket, index, word)` | Invalid/stale no-op; live OOB exact legacy exit1; new owner taken before the old one is dropped | Every private cell owns, unlike ordinary C arrays |
 | `get(ticket, index)` | New owner sharing the stored allocation (one more reference; no copy, since words are immutable and an append to a shared word copies first); invalid/stale/OOB fresh owning empty | Legacy C returns a borrowed cell/empty literal |
 | `release(ticket)` | Invalid/stale no-op; valid drops all cells | Private behavior consistently matches owned storage |
 | `join(ticket)` | Fresh owner and consumes ticket on success; invalid fresh owning empty | C `word_join` already consumes its collector |
@@ -72,7 +83,7 @@ Checked `push`, `set`, `get`, and `join` return `OK=1`, `RESOURCE=0`,
 cleanup sentinel rather than a usable Word. Checked stores and joins preserve
 ticket, cells, length, and existing owners on failure. Join consumes only after
 its full output has been adopted. Snapshot failures drop all partial rows and
-retire their unpublished ticket. Set clones before dropping the old cell,
+retire their unpublished ticket. Set takes its new owner before dropping the old cell,
 including when its input aliases that cell.
 
 The legacy-shaped wrappers preserve the exact live OOB set diagnostic
