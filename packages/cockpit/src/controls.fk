@@ -90,7 +90,7 @@ task cockpit_widget_radio(window: int, layout: ByteBuffer, theme: int, selected:
     repeat cockpit_words_length(items) times {
         pilot text = cockpit_words_get(items, index)
         pilot box = font_size + 4
-        cockpit_layout_allocate(layout, box + 8 + cockpit_bb_measure(text, font_size, false), box + 4)
+        cockpit_layout_allocate(layout, box + 8 + cockpit_bb_measure(text.clone(), font_size, false), box + 4)
         pilot x = cockpit_layout_last_x()
         pilot y = cockpit_layout_last_y()
         pilot radius = box / 2
@@ -111,7 +111,7 @@ task cockpit_widget_toggle(window: int, layout: ByteBuffer, theme: int, text: wo
     pilot font_size = cockpit_theme_get(theme, cockpit_theme_font_size)
     pilot track_h = font_size + 6
     pilot track_w = track_h * 2
-    cockpit_layout_allocate(layout, track_w + 10 + cockpit_bb_measure(text, font_size, false), track_h + 4)
+    cockpit_layout_allocate(layout, track_w + 10 + cockpit_bb_measure(text.clone(), font_size, false), track_h + 4)
     pilot x = cockpit_layout_last_x()
     pilot y = cockpit_layout_last_y() + 2
     pilot widget_id = cockpit_ui_next_widget()
@@ -172,7 +172,7 @@ task cockpit_widget_stepper(window: int, layout: ByteBuffer, theme: int, value: 
     pilot ignored_minus = cockpit_draw_text(window, "-", x + (button - cockpit_bb_measure("-", font_size, true)) / 2, y + 8, text_color, font_size, true)
     pilot ignored_plus = cockpit_draw_text(window, "+", x + width - button + (button - cockpit_bb_measure("+", font_size, true)) / 2, y + 8, text_color, font_size, true)
     pilot label = word_from_int(value)
-    pilot ignored_value = cockpit_draw_text(window, label, x + (width - cockpit_bb_measure(label, font_size, true)) / 2, y + 8, text_color, font_size, true)
+    pilot ignored_value = cockpit_draw_text(window, label.clone(), x + (width - cockpit_bb_measure(label, font_size, true)) / 2, y + 8, text_color, font_size, true)
     give back value
 }
 
@@ -262,7 +262,7 @@ task cockpit_widget_badge(window: int, layout: ByteBuffer, theme: int, text: wor
     pilot font_size = cockpit_theme_get(theme, cockpit_theme_font_size) - 2
     if font_size < 8 { font_size = 8 }
     pilot height = font_size + 8
-    cockpit_layout_allocate(layout, cockpit_bb_measure(text, font_size, true) + height, height)
+    cockpit_layout_allocate(layout, cockpit_bb_measure(text.clone(), font_size, true) + height, height)
     pilot x = cockpit_layout_last_x()
     pilot y = cockpit_layout_last_y()
     pilot width = cockpit_layout_last_width()
@@ -380,11 +380,11 @@ task cockpit_widget_bar_chart(window: int, layout: ByteBuffer, theme: int, value
         cockpit_draw_fill(window, bar_x, bar_y, bar_w, bar_h, color)
         if hovered {
             pilot shown = word_from_int(cockpit_values_get_int(values, index))
-            pilot ignored_value = cockpit_draw_text(window, shown, bar_x + (bar_w - cockpit_bb_measure(shown, font_size, true)) / 2, bar_y - font_size - 4, cockpit_theme_get(theme, cockpit_theme_text), font_size, true)
+            pilot ignored_value = cockpit_draw_text(window, shown.clone(), bar_x + (bar_w - cockpit_bb_measure(shown, font_size, true)) / 2, bar_y - font_size - 4, cockpit_theme_get(theme, cockpit_theme_text), font_size, true)
         }
         if labels != 0 and index < cockpit_words_length(labels) {
             pilot label = cockpit_words_get(labels, index)
-            pilot ignored_label = cockpit_draw_text(window, label, bar_x + (bar_w - cockpit_bb_measure(label, font_size, false)) / 2, top + band + 4, cockpit_theme_get(theme, cockpit_theme_muted), font_size, false)
+            pilot ignored_label = cockpit_draw_text(window, label.clone(), bar_x + (bar_w - cockpit_bb_measure(label, font_size, false)) / 2, top + band + 4, cockpit_theme_get(theme, cockpit_theme_muted), font_size, false)
         }
         index += 1
     }
