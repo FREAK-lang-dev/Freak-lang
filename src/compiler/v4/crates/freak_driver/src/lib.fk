@@ -796,7 +796,7 @@ task v4_driver_status() -> word {
 -- std.toml names for m under the standard library root. std::mem and
 -- std::ffi stay compiler facades with no file. A path with no module file
 -- is kept for file-local qualified items (`task a::f`) and named
--- otherwise. Hangar packages are not loaded yet (checklist row).
+-- otherwise. Hangar packages have their own section below.
 -- ===================================================================
 -- V3.5's package source closure cap (src/cli/package_binding.fk pb_add_unit).
 pilot v4_module_graph_max_modules = 4096
@@ -1030,12 +1030,20 @@ task v4_module_graph_import_std(module_text: word, plain: bool, span: word, std_
 -- The entry's project is the nearest enclosing directory with a
 -- hangar.toml, as V3.5's package_prepare_project_sources finds it; its
 -- [modules] name project modules and its [dependencies] name packages.
--- A dependency is a `path` (beside the requesting package's root) or an
--- install under the project's hangar_modules/<name>/ (V3.5's install
--- layout). Each package is one Hangar unit; a dependent reaches it only
--- through `use alias::{...}` and its [exports] (`public = "module::item"`).
--- Git and registry sources live in Hangar's private store, which V4 does
--- not read yet (named).
+-- Each package is one Hangar unit; a dependent reaches it only through
+-- `use alias::{...}` or `use alias` and its [exports]
+-- (`public = "module::item"`).
+--
+-- Resolution is Hangar's own. The build tool prepares the package graph
+-- (V3.5's package_prepare_graph: `freak build --v4` runs it, build_v4.py
+-- checks what `hangar install` wrote) and names the lock schema 2 snapshot
+-- that describes it (v4_module_graph_use_lock). Manifest facts, dependency
+-- edges and package roots then come from that snapshot: local packages from
+-- their directories, Git and registry packages from the content-addressed
+-- .freak/store/<tree sha256>/ V3.5 fills. V4 hashes nothing itself, so it
+-- never reads the store without a snapshot its caller verified: with no
+-- snapshot, path dependencies load from their manifests and a Git or
+-- registry dependency is refused by name.
 -- ===================================================================
 -- V3.5's enclosing-project discovery limit (package_prepare_project_sources).
 pilot v4_module_graph_project_depth_limit = 256
@@ -1049,6 +1057,29 @@ pilot v4_module_graph_manifest_units = "\n"
 -- roots found and the roots scanned, one per line.
 pilot v4_module_graph_closure_roots = "\n"
 pilot v4_module_graph_closure_scanned = "\n"
+-- The verified package graph, named by the build tool: the snapshot file
+-- and the project's directory, spelled like the entry's path. "" for none.
+pilot v4_module_graph_lock_path = ""
+pilot v4_module_graph_lock_project = ""
+-- What the snapshot says, one row per line: "<node>|<root>",
+-- "<parent node>|<alias>|<target node>", "<node>|<fact key>|<value>"; and
+-- "<unit>|<node>" for the units loaded from it. Node 0 is the project.
+pilot v4_module_graph_lock_roots = "\n"
+pilot v4_module_graph_lock_edges = "\n"
+pilot v4_module_graph_lock_facts = "\n"
+pilot v4_module_graph_unit_nodes = "\n"
+-- V3.5's rule that a project builds only a source its manifest declares;
+-- build tools ask for it (a documentation tool reads any file).
+pilot v4_module_graph_entry_declared = false
+
+task v4_module_graph_use_lock(path: word, project: word) -> void {
+    v4_module_graph_lock_path = path
+    v4_module_graph_lock_project = project
+}
+
+task v4_module_graph_require_declared_entry() -> void {
+    v4_module_graph_entry_declared = true
+}
 
 task v4_module_graph_manifest_reset() -> void {
     if v4_module_graph_manifest_keys != 0 {
@@ -1060,6 +1091,10 @@ task v4_module_graph_manifest_reset() -> void {
     v4_module_graph_manifest_units = "\n"
     v4_module_graph_closure_roots = "\n"
     v4_module_graph_closure_scanned = "\n"
+    v4_module_graph_lock_roots = "\n"
+    v4_module_graph_lock_edges = "\n"
+    v4_module_graph_lock_facts = "\n"
+    v4_module_graph_unit_nodes = "\n"
 }
 
 task v4_module_graph_has_manifest(unit: int) -> bool {
@@ -1184,6 +1219,9 @@ task v4_module_graph_load_manifest(unit: int, text: word) -> void {
             }
             if line.starts_with("[") and line.length() > 2 {
                 section = v4_slice(line, 1, line.length() - 1)
+                -- V3.5's admission fact: a [tests] table, even an empty
+                -- one, turns the default tests/*_test.fk entries off.
+                if section == "tests" { v4_module_graph_fact_add(unit, "__package.tests_declared", "true") }
             } else if line != "" and not line.starts_with("#") {
                 pilot eq = v4_module_graph_index_of(line, "=")
                 if eq > 0 {
@@ -1309,20 +1347,203 @@ task v4_module_graph_unit_for(unit_alias: word, given_root: word) -> int {
     pilot root = v4_module_graph_normalize(given_root)
     pilot existing = v4_package_find_root(root)
     if existing >= 0 { give back existing }
-    -- Manifest aliases are local, but the alias scopes the package's
-    -- modules: try suffixes until no loaded package holds the candidate
-    -- (a package may itself be called `shared_3`).
+    pilot unit = v4_module_graph_unit_add(unit_alias, root)
+    if v4_module_graph_read(root + "/hangar.toml") {
+        v4_module_graph_load_manifest(unit, v4_module_graph_read_text)
+    }
+    give back unit
+}
+
+-- Manifest aliases are local, but the alias scopes the package's
+-- modules: try suffixes until no loaded package holds the candidate
+-- (a package may itself be called `shared_3`).
+task v4_module_graph_unit_add(unit_alias: word, root: word) -> int {
     pilot scope_alias = unit_alias
     pilot suffix = v4_package_count()
     repeat until unit_alias == "" or not v4_module_graph_alias_taken(scope_alias) {
         scope_alias = unit_alias + "_" + word_from_int(suffix)
         suffix += 1
     }
-    pilot unit = v4_package_add(scope_alias, root)
-    if v4_module_graph_read(root + "/hangar.toml") {
-        v4_module_graph_load_manifest(unit, v4_module_graph_read_text)
+    give back v4_package_add(scope_alias, root)
+}
+
+-- The rest of the first row of `table` that starts with `prefix`, or "".
+task v4_module_graph_row(table: word, prefix: word) -> word {
+    pilot line_start = 1
+    pilot at = 1
+    repeat until at >= table.length() {
+        if table.char_at(at) == "\n" {
+            pilot row = v4_slice(table, line_start, at)
+            if row.starts_with(prefix) { give back v4_slice(row, prefix.length(), row.length()) }
+            line_start = at + 1
+        }
+        at += 1
+    }
+    give back ""
+}
+
+task v4_module_graph_lock_active() -> bool {
+    give back v4_module_graph_lock_path != ""
+}
+
+-- `path` with "/" separators and without Windows' verbatim prefix, which
+-- does not accept them.
+task v4_module_graph_lock_slashes(path: word) -> word {
+    pilot out = ""
+    pilot idx = 0
+    repeat until idx >= path.length() {
+        pilot ch = path.char_at(idx)
+        if ch == "\\" { out = out + "/" } else { out = out + ch }
+        idx += 1
+    }
+    if out.starts_with("//?/UNC/") { give back "/" + v4_slice(out, 7, out.length()) }
+    if out.starts_with("//?/") { give back v4_slice(out, 4, out.length()) }
+    give back out
+}
+
+-- Where a local package lies from the project (V3.5's
+-- package_lock_relative_path): lock origins are absolute, and the project's
+-- own directory is spelled as the build tool spells the entry. A package
+-- that shares no directory with the project (another drive) keeps its
+-- absolute path.
+task v4_module_graph_lock_local_root(project_origin: word, origin: word) -> word {
+    pilot base = v4_module_graph_lock_slashes(project_origin) + "/"
+    pilot wanted = v4_module_graph_lock_slashes(origin) + "/"
+    pilot common = 0
+    pilot idx = 0
+    repeat until idx >= base.length() or idx >= wanted.length() or base.char_at(idx) != wanted.char_at(idx) {
+        if base.char_at(idx) == "/" { common = idx + 1 }
+        idx += 1
+    }
+    if common == 0 { give back v4_slice(wanted, 0, wanted.length() - 1) }
+    pilot out = v4_module_graph_lock_project + "/"
+    idx = common
+    repeat until idx >= base.length() {
+        if base.char_at(idx) == "/" { out = out + "../" }
+        idx += 1
+    }
+    give back out + v4_slice(wanted, common, wanted.length())
+}
+
+-- Read the snapshot (V3.5's package_lock_render: `<record>.<n>.<field> =
+-- <value>` lines, each record's fields together and in one order).
+task v4_module_graph_load_lock(text: word) -> bool {
+    pilot schema = ""
+    pilot project_origin = ""
+    pilot origin = ""
+    pilot kind = ""
+    pilot node = ""
+    pilot target = ""
+    pilot fact = ""
+    pilot line_start = 0
+    pilot idx = 0
+    repeat until idx > text.length() {
+        if idx == text.length() or text.char_at(idx) == "\n" {
+            pilot line = v4_slice(text, line_start, idx)
+            line_start = idx + 1
+            pilot eq = v4_module_graph_index_of(line, "=")
+            if eq > 0 and not line.starts_with("#") {
+                pilot key = v4_module_graph_trim(v4_slice(line, 0, eq))
+                pilot value = v4_module_graph_toml_value(v4_slice(line, eq + 1, line.length()))
+                if key == "lock.schema" { schema = value }
+                else if key.starts_with("node.") {
+                    if key.ends_with(".origin") {
+                        origin = value
+                        if key == "node.0.origin" { project_origin = value }
+                    } else if key.ends_with(".kind") { kind = value }
+                    else if key.ends_with(".tree_sha256") {
+                        pilot root = v4_module_graph_lock_project + "/.freak/store/" + value
+                        if kind == "local" { root = v4_module_graph_lock_local_root(project_origin, origin) }
+                        v4_module_graph_lock_roots = v4_module_graph_lock_roots + v4_slice(key, 5, key.length() - 12) + "|" + v4_module_graph_normalize(root) + "\n"
+                    }
+                } else if key.starts_with("edge.") {
+                    if key.ends_with(".parent") { node = value }
+                    else if key.ends_with(".target") { target = value }
+                    else if key.ends_with(".alias") { v4_module_graph_lock_edges = v4_module_graph_lock_edges + node + "|" + value + "|" + target + "\n" }
+                } else if key.starts_with("fact.") {
+                    if key.ends_with(".node") { node = value }
+                    else if key.ends_with(".key") { fact = value }
+                    else if fact == "project.entry" or fact == "__package.tests_declared" or fact.starts_with("modules.") or fact.starts_with("exports.") or fact.starts_with("tests.") {
+                        v4_module_graph_lock_facts = v4_module_graph_lock_facts + node + "|" + fact + "|" + value + "\n"
+                    }
+                }
+            }
+        }
+        idx += 1
+    }
+    give back schema == "2" and v4_module_graph_row(v4_module_graph_lock_roots, "0|") != ""
+}
+
+-- The unit of a snapshot node: its facts and root are the snapshot's.
+task v4_module_graph_unit_for_node(unit_alias: word, node: word) -> int {
+    pilot root = v4_module_graph_row(v4_module_graph_lock_roots, node + "|")
+    pilot existing = v4_package_find_root(root)
+    if existing >= 0 { give back existing }
+    pilot unit = v4_module_graph_unit_add(unit_alias, root)
+    v4_module_graph_unit_nodes = v4_module_graph_unit_nodes + word_from_int(unit) + "|" + node + "\n"
+    v4_module_graph_manifest_units = v4_module_graph_manifest_units + word_from_int(unit) + "\n"
+    pilot facts = v4_module_graph_lock_facts
+    pilot line_start = 1
+    pilot at = 1
+    repeat until at >= facts.length() {
+        if facts.char_at(at) == "\n" {
+            pilot row = v4_slice(facts, line_start, at)
+            if row.starts_with(node + "|") {
+                row = v4_slice(row, node.length() + 1, row.length())
+                pilot split = v4_module_graph_index_of(row, "|")
+                v4_module_graph_fact_add(unit, v4_slice(row, 0, split), v4_slice(row, split + 1, row.length()))
+            }
+            line_start = at + 1
+        }
+        at += 1
     }
     give back unit
+}
+
+-- The snapshot node `dep_alias` names in `unit`'s manifest, or "".
+task v4_module_graph_lock_target(unit: int, dep_alias: word) -> word {
+    pilot node = v4_module_graph_row(v4_module_graph_unit_nodes, word_from_int(unit) + "|")
+    give back v4_module_graph_row(v4_module_graph_lock_edges, node + "|" + dep_alias + "|")
+}
+
+-- Every package root of the snapshot, one per line: what no other
+-- package's file imports or [modules] rows may reach.
+task v4_module_graph_lock_closure() -> word {
+    pilot out = "\n"
+    pilot table = v4_module_graph_lock_roots
+    pilot line_start = 1
+    pilot at = 1
+    repeat until at >= table.length() {
+        if table.char_at(at) == "\n" {
+            pilot row = v4_slice(table, line_start, at)
+            out = out + v4_slice(row, v4_module_graph_index_of(row, "|") + 1, row.length()) + "\n"
+            line_start = at + 1
+        }
+        at += 1
+    }
+    give back out
+}
+
+-- Is the entry one of the sources the project's manifest declares:
+-- project.entry, a [modules] or [tests] row, or, without a [tests] table,
+-- a default tests/<name>_test.fk (V3.5's cli_load_project_source)?
+task v4_module_graph_entry_is_declared(entry_path: word) -> bool {
+    pilot root = v4_package_root(0)
+    pilot path = v4_module_graph_normalize(entry_path)
+    pilot prefix = "0#"
+    pilot idx = 0
+    repeat until idx >= array_len(v4_module_graph_manifest_keys) {
+        pilot key: word = array_get(v4_module_graph_manifest_keys, idx)
+        if key == prefix + "project.entry" or key.starts_with(prefix + "modules.") or key.starts_with(prefix + "tests.") {
+            pilot file: word = array_get(v4_module_graph_manifest_values, idx)
+            if v4_module_graph_normalize(root + "/" + file) == path { give back true }
+        }
+        idx += 1
+    }
+    if v4_module_graph_fact(0, "__package.tests_declared") != "" { give back false }
+    pilot tests = v4_module_graph_normalize(root + "/tests") + "/"
+    if not path.starts_with(tests) or not path.ends_with("_test.fk") { give back false }
+    give back v4_module_graph_index_of(v4_slice(path, tests.length(), path.length()), "/") < 0
 }
 
 -- `foo-bar` imports as `foo_bar` (V3.5 hangar_registry_alias_for).
@@ -1339,6 +1560,10 @@ task v4_module_graph_alias_of(name: word) -> word {
 
 -- The [dependencies] key of `unit` that imports as `alias`, or "".
 task v4_module_graph_dependency_key(unit: int, dep_alias: word) -> word {
+    if v4_module_graph_lock_active() {
+        if v4_module_graph_lock_target(unit, dep_alias) == "" { give back "" }
+        give back dep_alias
+    }
     pilot prefix = word_from_int(unit) + "#dependencies."
     pilot idx = 0
     repeat until idx >= array_len(v4_module_graph_manifest_keys) {
@@ -1356,17 +1581,15 @@ task v4_module_graph_dependency_key(unit: int, dep_alias: word) -> word {
 
 -- The unit a dependency of `unit` names, or -1 with a diagnostic.
 task v4_module_graph_dependency(unit: int, dep_alias: word, key: word, span: word) -> int {
+    if v4_module_graph_lock_active() { give back v4_module_graph_unit_for_node(dep_alias, v4_module_graph_lock_target(unit, dep_alias)) }
     pilot path = v4_module_graph_fact(unit, "dependencies." + key + ".path")
-    pilot root = ""
-    if path != "" {
-        root = v4_package_root(unit) + "/" + path
-    } else {
-        root = v4_package_root(0) + "/hangar_modules/" + key
+    if path == "" {
+        v4_module_graph_add_diag(span, "dependency needs Hangar's package graph", key + " is a Git or registry dependency, which V4 reads from Hangar's store once hangar.lock is verified; run hangar install, then build the project with freak build --v4")
+        give back 0 - 1
     }
+    pilot root = v4_package_root(unit) + "/" + path
     if not v4_module_graph_read(root + "/hangar.toml") {
-        pilot help = "no hangar.toml at " + root
-        if path == "" { help = "V4 reads path dependencies and hangar_modules/" + key + " installs; run hangar install, or give it a path (Git and registry sources in Hangar's store are not read by V4 yet)" }
-        v4_module_graph_add_diag(span, "dependency package not found", help)
+        v4_module_graph_add_diag(span, "dependency package not found", "no hangar.toml at " + root)
         give back 0 - 1
     }
     give back v4_module_graph_unit_for(dep_alias, root)
@@ -1398,14 +1621,14 @@ task v4_module_graph_unit_module(unit: int, module_name: word, file: word, span:
 }
 
 -- Does `path` lie inside another package than `unit`: any loaded package,
--- or any dependency (path or hangar_modules install) reachable from a
--- loaded manifest's, loaded or not: the manifests are scanned for the
--- closure.
+-- or any dependency reachable from a loaded manifest's, loaded or not:
+-- the snapshot lists them, and without one the manifests are scanned for
+-- the closure of path dependencies.
 -- The most specific root wins, so an app at /work/app that depends on a
 -- package rooted at /work keeps its own files. Such a file is that
 -- package's, reached only through the dependency and [exports]. Outside
--- every such root, an install under the project's hangar_modules/ is a
--- package too; an installed package's own files there stay its own.
+-- every such root, a directory under the project's hangar_modules/ (the
+-- layout of Hangar before lock schema 2) is a package too.
 task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
     pilot own = v4_module_graph_normalize(v4_package_root(unit))
     pilot best_len = 0 - 1
@@ -1423,13 +1646,17 @@ task v4_module_graph_dependency_owns(unit: int, path: word) -> bool {
         }
         package += 1
     }
-    pilot declared = ""
-    package = 0
-    repeat until package >= v4_package_count() {
-        declared = declared + v4_module_graph_declared_roots(package, v4_package_root(package))
-        package += 1
+    if v4_module_graph_lock_active() {
+        v4_module_graph_closure_roots = v4_module_graph_lock_closure()
+    } else {
+        pilot declared = ""
+        package = 0
+        repeat until package >= v4_package_count() {
+            declared = declared + v4_module_graph_declared_roots(package, v4_package_root(package))
+            package += 1
+        }
+        v4_module_graph_scan_closure(declared)
     }
-    v4_module_graph_scan_closure(declared)
     pilot rest = v4_slice(v4_module_graph_closure_roots, 1, v4_module_graph_closure_roots.length())
     repeat until rest == "" {
         pilot cut = v4_module_graph_index_of(rest, "\n")
@@ -1480,10 +1707,9 @@ task v4_module_graph_scan_closure(pending_roots: word) -> void {
     v4_module_graph_read_text = saved_text
 }
 
--- The roots of every dependency `unit`'s facts declare, one per line: a
--- path dependency from `base` (that manifest's directory), any other one
--- as the project's hangar_modules/<name> install (as
--- v4_module_graph_dependency resolves them).
+-- The roots of every path dependency `unit`'s facts declare, one per line,
+-- from `base` (that manifest's directory), as v4_module_graph_dependency
+-- resolves them. The other kinds have no root without a snapshot.
 task v4_module_graph_declared_roots(unit: int, base: word) -> word {
     pilot prefix = word_from_int(unit) + "#dependencies."
     pilot seen = "\n"
@@ -1498,11 +1724,7 @@ task v4_module_graph_declared_roots(unit: int, base: word) -> word {
             if not seen.contains("\n" + name + "\n") {
                 seen = seen + name + "\n"
                 pilot dep_path = v4_module_graph_fact(unit, "dependencies." + name + ".path")
-                if dep_path != "" {
-                    out = out + v4_module_graph_normalize(base + "/" + dep_path) + "\n"
-                } else {
-                    out = out + v4_module_graph_normalize(v4_package_root(0) + "/hangar_modules/" + name) + "\n"
-                }
+                if dep_path != "" { out = out + v4_module_graph_normalize(base + "/" + dep_path) + "\n" }
             }
         }
         idx += 1
@@ -1675,9 +1897,21 @@ task v4_module_graph_build(entry_path: word, entry_text: word, entry_stream: int
     v4_module_add(v4_module_graph_normalize(entry_path), "", v4_module_origin_entry, 0, entry_text.length())
     pilot root_dir = v4_module_graph_dir(entry_path)
     -- Unit 0: the entry's project (its hangar.toml), else the entry's directory.
-    pilot project = v4_module_graph_find_project(root_dir)
-    if project == "" { project = root_dir }
-    v4_module_graph_unit_for("", project)
+    pilot entry_span = v4_span_new(word_from_int(v4_module_input_file_id), 0, 0)
+    if v4_module_graph_lock_active() {
+        if not v4_module_graph_read(v4_module_graph_lock_path) or not v4_module_graph_load_lock(v4_module_graph_read_text) {
+            v4_module_graph_add_diag(entry_span, "package graph cannot be read", v4_module_graph_lock_path + " is not a lock schema 2 snapshot of the project")
+            give back array_len(v4_module_graph_diags)
+        }
+        v4_module_graph_unit_for_node("", "0")
+    } else {
+        pilot project = v4_module_graph_find_project(root_dir)
+        if project == "" { project = root_dir }
+        v4_module_graph_unit_for("", project)
+    }
+    if v4_module_graph_entry_declared and v4_module_graph_has_manifest(0) and not v4_module_graph_entry_is_declared(entry_path) {
+        v4_module_graph_add_diag(entry_span, "source is not declared by its project", "the hangar.toml of " + v4_package_root(0) + " must name this file as project.entry or in [modules] or [tests]; a program outside the project's directory needs no manifest")
+    }
     v4_module_graph_discover(0, entry_hir, root_dir, std_root)
     -- V3.5's std prelude, on demand and only for a bootstrap-mode entry
     -- (TeRiRi 2026-12-09): strict files write `use std::...`.
