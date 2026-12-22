@@ -6389,6 +6389,9 @@ task v4_borrowck_holder_used_at_or_after_write(mir_id: int, body_id: int, holder
         }
         pilot holder_block = v4_mir_stmt_block(mir_id, body_id, current_stmt)
         pilot holder_live_at_write = v4_borrowck_holder_reaches_stmt_without_rebind(mir_id, body_id, current_holder, current_stmt, current_stmt, holder_block, write_stmt, write_block)
+        -- A write that also rebinds the holder ends the old loan: only what
+        -- that statement itself reads still sees it.
+        pilot rebound_at_write = holder_live_at_write and write_stmt != current_stmt and v4_borrowck_stmt_rebinds_holder_at(mir_id, body_id, write_stmt, current_holder, 0)
         pilot stmt_id = 0
         repeat until stmt_id >= stmt_count or used {
             pilot use_block = v4_mir_stmt_block(mir_id, body_id, stmt_id)
@@ -6401,8 +6404,11 @@ task v4_borrowck_holder_used_at_or_after_write(mir_id: int, body_id: int, holder
                 reaches_use = true
             }
             if holder_live_at_write and reaches_use {
-                reaches_use = v4_borrowck_holder_reaches_stmt_without_rebind(mir_id, body_id, current_holder, current_stmt, write_stmt, write_block, stmt_id, use_block)
+                -- Past the write, running the loan statement again is a new
+                -- loan, so it ends this one like any other rebind.
+                reaches_use = v4_borrowck_holder_reaches_stmt_without_rebind(mir_id, body_id, current_holder, 0 - 1, write_stmt, write_block, stmt_id, use_block)
             }
+            if rebound_at_write and stmt_id != write_stmt { reaches_use = false }
             if holder_live_at_write and reaches_use {
                 pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
                 if place_id >= 0 {
@@ -8135,6 +8141,172 @@ task v4_borrowck_root_chain_next(chain: int, row: int) -> int {
     give back word_to_int(array_get(chain, row))
 }
 
+-- The local a loan statement reads. `pilot x = |n: int| => x + n` reads the
+-- outer x: the name it declares is visible from its own start, but not yet
+-- the source.
+task v4_borrowck_loan_source_local(mir_id: int, body_id: int, loan_stmt: int, name: word) -> int {
+    pilot offset = v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt))
+    pilot declared = 0 - 1
+    pilot place = v4_mir_stmt_place(mir_id, body_id, loan_stmt)
+    if v4_mir_stmt_kind(mir_id, body_id, loan_stmt) == v4_mir_stmt_local and place >= 0 and v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local {
+        declared = v4_mir_place_base(mir_id, body_id, place)
+    }
+    pilot local_id = v4_mir_body_local_count(mir_id, body_id)
+    repeat until local_id <= 0 {
+        local_id -= 1
+        if local_id != declared and v4_mir_local_name(mir_id, body_id, local_id) == name and v4_mir_local_visible_at(mir_id, body_id, local_id, offset) and not v4_mir_local_hidden_by_relower(mir_id, body_id, local_id) { give back local_id }
+    }
+    give back 0 - 1
+}
+
+-- A loan ends when the block that declared its source ends. A loan can only
+-- leave that block through a binding declared outside it, so a body with no
+-- lend-holding local around a narrower scope needs no walk.
+task v4_borrowck_scope_strictly_contains(outer: word, inner: word) -> bool {
+    give back outer != inner and v4_mir_scope_contains(outer, inner)
+}
+
+task v4_borrowck_local_may_hold_loan(mir_id: int, body_id: int, local_id: int) -> bool {
+    pilot local_ty = v4_mir_local_ty(mir_id, body_id, local_id)
+    give back v4_ty_is_closure_type(local_ty) or v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), local_ty)
+}
+
+-- The scopes of every local that could keep a loan, each listed once.
+task v4_borrowck_collect_loan_holder_scopes(mir_id: int, body_id: int, scopes: int) -> void {
+    pilot local_id = 0
+    pilot local_count = v4_mir_body_local_count(mir_id, body_id)
+    repeat until local_id >= local_count {
+        pilot scope: word = v4_mir_local_scope_span(mir_id, body_id, local_id)
+        pilot listed = false
+        pilot at = 0
+        repeat until at >= array_len(scopes) or listed {
+            pilot seen_scope: word = array_get(scopes, at)
+            listed = seen_scope == scope
+            at += 1
+        }
+        if not listed and v4_borrowck_local_may_hold_loan(mir_id, body_id, local_id) { array_push(scopes, scope) }
+        local_id += 1
+    }
+}
+
+task v4_borrowck_scope_has_outer_holder(scopes: int, scope: word) -> bool {
+    pilot at = 0
+    repeat until at >= array_len(scopes) {
+        pilot outer: word = array_get(scopes, at)
+        if v4_borrowck_scope_strictly_contains(outer, scope) { give back true }
+        at += 1
+    }
+    give back false
+}
+
+-- The first statements control reaches once it has left `scope`, on every
+-- path from the loan. An empty block still ends the scope when its own scope
+-- lies outside, so a loop header without statements counts.
+task v4_borrowck_collect_scope_exits(mir_id: int, body_id: int, loan_stmt: int, scope: word, exits: int) -> void {
+    pilot block_count = v4_mir_body_block_count(mir_id, body_id)
+    pilot seen = array_new()
+    pilot blocks = array_new()
+    array_push(blocks, word_from_int(v4_mir_stmt_block(mir_id, body_id, loan_stmt)))
+    pilot cursor = 0
+    repeat until cursor >= array_len(blocks) {
+        pilot entry = word_to_int(array_get(blocks, cursor))
+        -- Entries past block_count reach the block with the scope already left.
+        pilot left_scope: bool = entry >= block_count
+        pilot block_id = entry
+        if left_scope { block_id = entry - block_count }
+        if block_id >= 0 and block_id < block_count and not v4_borrowck_seen_index(seen, entry) {
+            pilot stmt_id = v4_mir_block_first_stmt(mir_id, body_id, block_id)
+            if cursor > 0 { v4_borrowck_mark_seen_index(seen, entry) }
+            if stmt_id < 0 and not v4_mir_scope_contains(scope, v4_mir_block_scope_span(mir_id, body_id, block_id)) { left_scope = true }
+            pilot stopped = false
+            repeat until stmt_id < 0 or stopped {
+                if cursor > 0 or stmt_id > loan_stmt {
+                    if left_scope or not v4_mir_scope_contains(scope, v4_mir_stmt_scope_span(mir_id, body_id, stmt_id)) {
+                        array_push(exits, word_from_int(stmt_id))
+                        stopped = true
+                    }
+                }
+                stmt_id = v4_mir_block_next_stmt(mir_id, body_id, block_id, stmt_id)
+            }
+            if not stopped {
+                pilot offset = 0
+                if left_scope { offset = block_count }
+                pilot block_record = v4_mir_body_block(mir_id, body_id, block_id)
+                pilot terminator = v4_mir_block_terminator(block_record)
+                if terminator == v4_mir_term_goto or terminator == v4_mir_term_if {
+                    array_push(blocks, word_from_int(v4_mir_block_target(block_record) + offset))
+                }
+                if terminator == v4_mir_term_if {
+                    array_push(blocks, word_from_int(v4_mir_block_else_target(block_record) + offset))
+                }
+            }
+        }
+        cursor += 1
+    }
+    array_release(blocks)
+    array_release(seen)
+}
+
+task v4_borrowck_loan_live_at_scope_exit(mir_id: int, body_id: int, loan_stmt: int, loan_text: word, scope: word, exit_stmt: int) -> bool {
+    pilot exit_block = v4_mir_stmt_block(mir_id, body_id, exit_stmt)
+    pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
+    if holder == "" or holder == "@temporary" { give back false }
+    pilot holder_local = v4_mir_find_local_visible_at(mir_id, body_id, v4_borrowck_path_root(holder), v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt)))
+    if holder_local >= 0 and v4_mir_scope_contains(scope, v4_mir_local_scope_span(mir_id, body_id, holder_local)) {
+        -- The holder ends with the source; only an outer alias can go on.
+        give back v4_borrowck_holder_used_at_or_after_write(mir_id, body_id, holder, loan_stmt, exit_stmt, exit_block)
+    }
+    give back v4_borrowck_explicit_loan_live_at_write(mir_id, body_id, loan_stmt, loan_text, exit_stmt, exit_block)
+}
+
+task v4_borrowck_scope_loan_help(loan_text: word, holder: word, loan_stmt: int, exit_stmt: int) -> word {
+    pilot source = v4_borrowck_path_canon(loan_text)
+    pilot out = source + " is lent to " + v4_borrowck_path_canon(holder) + " in statement " + word_from_int(loan_stmt)
+    out = out + ", but " + v4_borrowck_path_root(source) + " ends with its block and the loan is still used from statement " + word_from_int(exit_stmt)
+    give back out + "; declare " + v4_borrowck_path_root(source) + " outside the block, or clone the value"
+}
+
+task v4_borrowck_check_scope_loans(borrow_id: int, result_id: int, mir_id: int, body_id: int) -> int {
+    pilot conflicts = 0
+    pilot scopes = array_new()
+    v4_borrowck_collect_loan_holder_scopes(mir_id, body_id, scopes)
+    pilot path_count = v4_borrowck_result_path_count(borrow_id, result_id)
+    if array_len(scopes) == 0 { path_count = 0 }
+    pilot path_id = 0
+    repeat until path_id >= path_count {
+        pilot loan_stmt = v4_borrowck_path_stmt(borrow_id, result_id, path_id)
+        if loan_stmt >= 0 and v4_borrowck_path_is_loan_kind(v4_borrowck_path_kind(borrow_id, result_id, path_id)) {
+            pilot loan_text = v4_borrowck_path_text(borrow_id, result_id, path_id)
+            pilot source_local = v4_borrowck_loan_source_local(mir_id, body_id, loan_stmt, v4_borrowck_path_root(loan_text))
+            -- A loan through a lent source belongs to that source's own loan.
+            if source_local >= 0 and not v4_ty_is_lend_type(v4_mir_local_ty(mir_id, body_id, source_local)) {
+                pilot scope: word = v4_mir_local_scope_span(mir_id, body_id, source_local)
+                if v4_borrowck_scope_has_outer_holder(scopes, scope) {
+                    pilot exits = array_new()
+                    v4_borrowck_collect_scope_exits(mir_id, body_id, loan_stmt, scope, exits)
+                    pilot exit_id = 0
+                    repeat until exit_id >= array_len(exits) {
+                        pilot exit_stmt = word_to_int(array_get(exits, exit_id))
+                        exit_id += 1
+                        if v4_borrowck_loan_live_at_scope_exit(mir_id, body_id, loan_stmt, loan_text, scope, exit_stmt) {
+                            pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
+                            pilot stmt_span = v4_borrowck_use_diag_span(mir_id, body_id, loan_stmt)
+                            v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, stmt_span, "Meiya ends a loan with the block that owns its source", v4_borrowck_scope_loan_help(loan_text, holder, loan_stmt, exit_stmt)))
+                            v4_borrowck_set_result_status(borrow_id, result_id, v4_borrowck_blocked)
+                            conflicts += 1
+                            exit_id = array_len(exits)
+                        }
+                    }
+                    array_release(exits)
+                }
+            }
+        }
+        path_id += 1
+    }
+    array_release(scopes)
+    give back conflicts
+}
+
 task v4_borrowck_check_explicit_loan_moves(borrow_id: int, result_id: int, mir_id: int, body_id: int) -> int {
     pilot conflicts = 0
     pilot path_count = v4_borrowck_result_path_count(borrow_id, result_id)
@@ -8390,6 +8562,7 @@ task v4_borrowck_check_mir(file_id: int, mir_id: int) -> int {
             v4_borrowck_check_exclusive_loans(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_mutable_loan_reads(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_explicit_loan_moves(borrow_id, result_id, mir_id, body_idx)
+            v4_borrowck_check_scope_loans(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_partial_moves(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_word_binding_uses(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_name_index_end()
