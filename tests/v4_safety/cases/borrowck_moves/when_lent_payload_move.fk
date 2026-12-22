@@ -1,0 +1,17 @@
+-- An arm may not move an owned payload out of a lent route.
+-- bible: 4.3
+-- expect: reject borrowck
+-- error: Meiya refuses to move out of a borrowed parameter
+
+route Order { Stop, Call { name: word } }
+task pull(lend o: Order) -> word {
+    when o {
+        Order::Call { name } -> give back name
+        _ -> give back "-"
+    }
+}
+task main() -> int {
+    pilot o = Order::Call { name: "Hive" }
+    say pull(lend o)
+    give back 0
+}
