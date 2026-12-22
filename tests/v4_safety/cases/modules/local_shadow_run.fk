@@ -1,13 +1,14 @@
--- With one shared namespace a local cannot reuse another loaded module's
--- item name yet; the fence names it.
+-- A local may share the name of an item its module does not import, from
+-- another loaded module; the item keeps its own module's uses.
 -- bible: 17.4
--- expect: reject resolve
--- error: name of another module is not imported|'cheer' belongs to mods::squad; import it there with use, or rename a local of that name
--- at: 11:11
+-- expect: run
+-- stdout: 2 6
 
-use mods::squad::{lead}
+use mods::squad::{lead, Unit}
 
 task main() -> int {
     pilot cheer = 2
-    give back cheer
+    pilot a = lead(Unit { hp: 5 })
+    say "{cheer} {a}"
+    give back 0
 }

@@ -1,0 +1,11 @@
+-- Naming a module publishes nothing: its private items stay private.
+-- bible: 17.5
+-- expect: reject resolve
+-- error: imported item is private|'vault_code' is private to mods::vault
+-- at: 10:22
+
+use mods::vault
+
+task main() -> int {
+    give back vault::vault_code
+}
