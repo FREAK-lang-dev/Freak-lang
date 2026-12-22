@@ -90,6 +90,75 @@ say ffi::from_cstring(text)          -- copy back into a word
 ffi::free(text)
 ```
 
+## Callbacks: C calls FREAK
+
+Mark a task with `@extern_callback("C")` (or `"system"` for Win32) and its
+bare name becomes a C function pointer (0.16.2 and later):
+
+```fk
+use std::ffi
+
+extern [C] {
+    task qsort(base: *mut c_void, count: usize, size: usize,
+        compare: extern [C] task(*const c_void, *const c_void) -> c_int) -> void
+}
+
+@extern_callback("C")
+task compare_ints(left: *const c_void, right: *const c_void) -> c_int {
+    give back ffi::read_i32(left) - ffi::read_i32(right)
+}
+
+task main() -> void {
+    pilot numbers = ffi::alloc(4 * 3)
+    ffi::write_i32(numbers, 9)
+    ffi::write_i32(numbers + 4, 2)
+    ffi::write_i32(numbers + 8, 5)
+    qsort(numbers, 3, 4, compare_ints)
+    say word_from_int(ffi::read_i32(numbers))    -- 2
+    ffi::free(numbers)
+}
+```
+
+- The signature uses the same `std::ffi` types as an extern block, and
+  `-> void` has to be written out. Inside the task the values are ordinary
+  `int`, `num` and `bool`. The task can still be called from FREAK by name.
+- `extern [C] task(c_int) -> c_int` is a type. A binding, a parameter, a
+  result or a shape field can hold such a value, and calling the binding
+  calls the C function: `pilot f = greet_handler()` then `f(3)`. Parameter
+  names inside the type are optional.
+- Only values with exactly the same ABI and types fit a slot. A plain task,
+  or `"system"` where `[C]` is expected, is refused by name.
+- Values from inside a shape are called through a binding:
+  `pilot run = handler.run` then `run(1)`.
+
+C structs that hold function pointers (`WNDCLASSEXW`, vtables) are written as
+memory, so two helpers convert between a value and its address:
+
+| Helper | What it does |
+|---|---|
+| `ffi::address(f) -> int` | The address of an extern task value, for `ffi::write_i64` or a pointer parameter |
+| `ffi::extern_task(p)` | An address (`ffi::symbol`, a struct field) as an extern task value; the binding declares the type |
+
+```fk
+ffi::write_i64(window_class + 8, ffi::address(on_message))
+pilot create: extern [C] task(c_int) -> c_int = ffi::extern_task(ffi::symbol(lib, "create"))
+```
+
+`ffi::extern_task` trusts the address and the type you declare. Check for 0
+before you convert.
+
+Limits to know about:
+
+- C must call back on the thread that runs FREAK. The V3.5 runtime is not
+  thread-safe, so a callback from a C worker thread (some audio APIs) is not
+  supported.
+- FREAK does not unwind through C. A callback that fails (division by zero, a
+  list index out of range) prints its error and ends the program.
+- Callbacks have no captures. State goes in a module binding, or through the
+  `void *user` pointer most C APIs hand back.
+- `"stdcall"`, `"fastcall"` and friends are V4. On 64-bit Windows `"system"`
+  is the C convention; on 32-bit x86 Windows it is stdcall and is refused.
+
 ## std::ffi helpers
 
 | Helper | What it does |
@@ -157,8 +226,7 @@ Rules for packages:
 
 ## Not yet (V4)
 
-Variadic functions (`printf`), callbacks into FREAK, `@layout(C)` shapes
-passed by value, calling conventions other than the platform C one,
+Variadic functions (`printf`), `@layout(C)` shapes passed by value, calling conventions other than the platform C one,
 `trust me` gating of pointer helpers, and checked narrowing of out-of-range
 integers arrive with the V4 compiler. Vendored library files inside Hangar
 packages are not supported yet.
