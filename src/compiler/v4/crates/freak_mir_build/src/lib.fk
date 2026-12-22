@@ -13934,6 +13934,38 @@ task v4_mir_lower_module_init(mir_id: int, hir_id: int, stream_id: int) -> void 
     v4_mir_counted_building = false
 }
 
+-- Reused modules: an incremental build links the native object an earlier
+-- build made of an unchanged module, so its bodies need no lowering, borrow
+-- check or codegen again. The build tool names their byte ranges in the
+-- joined input here; each task and method there keeps its signature (callers
+-- check against it) over one block that jumps to itself, and the tool never uses the
+-- LLVM text such a body gets. Generic templates stay whole-program facts:
+-- an instance another module asks for is lowered from the tokens as usual.
+pilot v4_mir_build_reused_ranges: int = 0 - 1
+
+task v4_mir_build_reuse_range(start: int, end_offset: int) -> void {
+    if v4_mir_build_reused_ranges < 0 { v4_mir_build_reused_ranges = array_new() }
+    array_push(v4_mir_build_reused_ranges, word_from_int(start))
+    array_push(v4_mir_build_reused_ranges, word_from_int(end_offset))
+}
+
+task v4_mir_build_is_reused(item_span: word) -> bool {
+    if v4_mir_build_reused_ranges < 0 { give back false }
+    pilot offset = v4_span_start(item_span)
+    pilot at = 0
+    repeat until at >= array_len(v4_mir_build_reused_ranges) {
+        if offset >= word_to_int(array_get(v4_mir_build_reused_ranges, at)) and offset < word_to_int(array_get(v4_mir_build_reused_ranges, at + 1)) { give back true }
+        at += 2
+    }
+    give back false
+}
+
+task v4_mir_build_reused_body(mir_id: int, body_id: int, item_span: word) -> void {
+    v4_mir_set_body_block(mir_id, body_id, 0, v4_mir_block_new_full(0, v4_mir_term_goto, 0, 0 - 1, ""))
+    v4_mir_set_block_scope_span(mir_id, body_id, 0, item_span)
+    v4_mir_finalize_block_stmt_index(mir_id, body_id)
+}
+
 task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     v4_mir_init()
     v4_mir_build_init()
@@ -13964,7 +13996,7 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
             pilot parse_node = v4_hir_item_parse_node(hir_id, hir_item)
             pilot item_span = v4_parse_node_span(tree_id, parse_node)
             v4_mir_seed_signature_params(mir_id, body_id, ty_id, sig_idx, item_span)
-            v4_mir_lower_task_body_tokens(mir_id, body_id, stream_id, item_span)
+            if v4_mir_build_is_reused(item_span) { v4_mir_build_reused_body(mir_id, body_id, item_span) } else { v4_mir_lower_task_body_tokens(mir_id, body_id, stream_id, item_span) }
         }
         sig_idx += 1
     }
@@ -13986,7 +14018,7 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
                 pilot method_end = v4_ty_impl_method_end_token(ty_id, hir_item, method_id)
                 pilot method_span = v4_mir_span_from_tokens(stream_id, method_start, method_end)
                 v4_mir_seed_impl_method_params(mir_id, body_id, ty_id, hir_item, method_id, method_span)
-                v4_mir_lower_task_body_token_range(mir_id, body_id, stream_id, method_start, method_end, method_span)
+                if v4_mir_build_is_reused(method_span) { v4_mir_build_reused_body(mir_id, body_id, method_span) } else { v4_mir_lower_task_body_token_range(mir_id, body_id, stream_id, method_start, method_end, method_span) }
                 method_id += 1
             }
         }
