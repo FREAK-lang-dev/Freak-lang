@@ -1,0 +1,31 @@
+-- The box has its first type's size, so an erased guard cannot store another
+-- value whole.
+-- bible: 1.6, 4.4
+-- expect: reject codegen
+-- error: native whole-value writes through dyn loans are not yet supported: g.*
+
+use std::mem::{Shared, Weak}
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, n: int) -> void
+}
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, n: int) -> void { self.speed = 0 }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "t" + word_from_int(hp) } }
+
+task main() -> int {
+    pilot e: Shared<dyn Unit> = Shared::new(tank(4))
+    check result e.borrow_mut() {
+        ok(g) -> g = Scout { speed: 2 }
+        err(_) -> say "busy"
+    }
+    give back 0
+}
