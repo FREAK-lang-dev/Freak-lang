@@ -2989,6 +2989,15 @@ task r2f_c_param_names(params: word) -> word {
 -- the order of call arguments and of most binary operands unspecified, so
 -- two such operands are sequenced through temporaries in source order (the
 -- LLVM path already evaluates them left to right).
+-- Only a leaf callee (one that calls no other task of this module) gets an
+-- always_inline helper. Inlining is then one level deep at each call site;
+-- forcing every intra-module call inline expands a call DAG exponentially.
+-- Other intra-module calls use the exported definition, as the LLVM path does.
+task r2f_c_inline_helper(tname: word) -> bool {
+    if not r2f_call_edges.contains(">" + tname + "|") { give back false }
+    give back not r2f_call_edges.contains("|" + tname + ">")
+}
+
 task r2f_c_expr_has_call(eid: int) -> bool {
     pilot kind: word = array_get(ast_expr_kinds, eid)
     if kind == EXPR_CALL { give back true }
@@ -3023,7 +3032,7 @@ task r2f_c_expr(eid: int, params: word) -> word {
         pilot args: word = array_get(ast_expr_lefts, eid)
         pilot target = r2f_module_find(value)
         pilot callee = value
-        if target >= 0 and array_get(ast_stmt_kinds, target) == STMT_TASK {
+        if target >= 0 and array_get(ast_stmt_kinds, target) == STMT_TASK and r2f_c_inline_helper(value) {
             callee = "__freak_r2f_in_" + value
         }
         pilot calls = 0
@@ -3212,8 +3221,10 @@ task r2f_c_module_text() -> word {
         pilot sid = word_to_int(array_get(ast_top_stmts, i))
         if array_get(ast_stmt_kinds, sid) == STMT_TASK {
             pilot tname: word = array_get(ast_stmt_names, sid)
-            if r2f_call_edges.contains(">" + tname + "|") {
+            if r2f_c_inline_helper(tname) {
                 word_builder::append(wb, "static inline __attribute__((always_inline)) int64_t __freak_r2f_in_" + tname + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n")
+            } else if r2f_call_edges.contains(">" + tname + "|") {
+                word_builder::append(wb, "int64_t " + tname + "(" + r2f_c_params(array_get(ast_task_params, sid)) + ");\n")
             }
         }
         i += 1
@@ -3227,7 +3238,7 @@ task r2f_c_module_text() -> word {
             pilot sig = r2f_c_params(params)
             r2f_scope_reset()
             r2f_collect_task_locals(sid)
-            if r2f_call_edges.contains(">" + tname + "|") {
+            if r2f_c_inline_helper(tname) {
                 word_builder::append(wb, "\nstatic inline __attribute__((always_inline)) int64_t __freak_r2f_in_" + tname + "(" + sig + ") \{\n")
             } else {
                 word_builder::append(wb, "\nint64_t " + tname + "(" + sig + ") \{\n")
@@ -3239,7 +3250,7 @@ task r2f_c_module_text() -> word {
             }
             r2f_c_emit_block(wb, array_get(ast_stmt_bodies, sid), params, 1, "    ")
             word_builder::append(wb, "\}\n")
-            if r2f_call_edges.contains(">" + tname + "|") {
+            if r2f_c_inline_helper(tname) {
                 word_builder::append(wb, "int64_t " + tname + "(" + sig + ") \{\n")
                 word_builder::append(wb, "    return __freak_r2f_in_" + tname + "(" + r2f_c_param_names(params) + ");\n\}\n")
             }
