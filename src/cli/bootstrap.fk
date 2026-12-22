@@ -775,9 +775,21 @@ task cli_bootstrap_snapshot_runtime(runtime: int, owned: int) -> bool {
     give back cli_bootstrap_error == ""
 }
 
-task cli_bootstrap_engine_appendix() -> word {
+-- Generate a read-only report from the exact admitted V4 engine's globals.
+-- These are variable references, deliberately not copies of schema values.
+task cli_bootstrap_version_contracts_appendix() -> word {
+    give back "\ntask v35_native_preview_version_contracts() -> void \{\n    say \"V4 snapshot and wire formats:\"\n    say \"  Lexer snapshot: \" + v4_lex_snapshot_format\n    say \"  Parser snapshot: \" + v4_parse_snapshot_format\n    say \"  Expansion snapshot: \" + v4_expand_snapshot_format\n    say \"  HIR snapshot: \" + v4_hir_snapshot_format\n    say \"  Resolve snapshot: \" + v4_resolve_snapshot_format\n    say \"  Type snapshot: \" + v4_ty_snapshot_format\n    say \"  MIR snapshot: \" + v4_mir_snapshot_format\n    say \"  Borrowck snapshot: \" + v4_borrowck_snapshot_format\n    say \"  Borrowck legacy reader: \" + v4_borrowck_snapshot_legacy_format\n    say \"  Query snapshot: \" + v4_query_snapshot_format\n    say \"  Macro API wire: \" + v4_macro_api_wire_format\n    say \"  Target wire: \" + v4_target_wire_format\n    say \"  Diagnostics snapshot: \" + v4_diagnostics_snapshot_format\n    say \"  Semantic snapshot: \" + v4_semantic_snapshot_format\n    say \"  Hover snapshot: \" + v4_hover_snapshot_format\n    say \"  Definition snapshot: \" + v4_definition_snapshot_format\n    say \"  Document symbols snapshot: \" + v4_document_symbols_snapshot_format\n    say \"  Completion snapshot: \" + v4_completion_snapshot_format\n    say \"  00-Unit snapshot: \" + v4_unit_snapshot_format\n    say \"  00-Unit manifest: \" + v4_unit_snapshot_manifest_format\n    say \"  00-Unit diff: \" + v4_unit_snapshot_diff_format\n    say \"  00-Unit diff input: \" + v4_unit_snapshot_diff_input_format\n    say \"  00-Unit health: \" + v4_unit_snapshot_health_format\n\}\n"
+}
+
+task cli_bootstrap_engine_appendix(version_contracts: bool) -> word {
     pilot identity = "FREAK-V4-NATIVE-1 " + cli_bootstrap_source_commit + " " + cli_bootstrap_input_sha256
-    give back "\ntask v35_native_preview_entry() -> void \{\n    if process::args_count() == 2 and process::arg(1) == \"--identity\" \{ say " + cli_bootstrap_freak_quote(identity) + " give back \}\n    if process::args_count() == 2 and process::arg(1) == \"--query-probe\" \{\n        v4_query_store(\"bootstrap:probe\", \"input\", \"value\")\n        if v4_query_get(\"bootstrap:probe\", \"input\") != \"value\" \{ process::exit(1) \}\n        v4_query_mark_dirty_key(\"bootstrap:probe\")\n        if v4_query_get(\"bootstrap:probe\", \"input\") != \"\" \{ process::exit(1) \}\n        say \"FREAK-V4-QUERY-OK\"\n        give back\n    \}\n    v4_build_llvm_run()\n\}\ntask main() -> void \{ v35_native_preview_entry() \}\n"
+    pilot mut report_mode = ""
+    pilot mut report_source = ""
+    if version_contracts {
+        report_mode = "    if process::args_count() == 2 and process::arg(1) == \"--version-contracts\" \{ v35_native_preview_version_contracts() give back \}\n"
+        report_source = cli_bootstrap_version_contracts_appendix()
+    }
+    give back report_source + "\ntask v35_native_preview_entry() -> void \{\n    if process::args_count() == 2 and process::arg(1) == \"--identity\" \{ say " + cli_bootstrap_freak_quote(identity) + " give back \}\n" + report_mode + "    if process::args_count() == 2 and process::arg(1) == \"--query-probe\" \{\n        v4_query_store(\"bootstrap:probe\", \"input\", \"value\")\n        if v4_query_get(\"bootstrap:probe\", \"input\") != \"value\" \{ process::exit(1) \}\n        v4_query_mark_dirty_key(\"bootstrap:probe\")\n        if v4_query_get(\"bootstrap:probe\", \"input\") != \"\" \{ process::exit(1) \}\n        say \"FREAK-V4-QUERY-OK\"\n        give back\n    \}\n    v4_build_llvm_run()\n\}\ntask main() -> void \{ v35_native_preview_entry() \}\n"
 }
 
 task cli_bootstrap_prepare_stage(owned: int, source_root: word, action: word, nonce: word, launcher: word, protocol: word, appendix: word) -> bool {
@@ -1163,7 +1175,10 @@ task cli_bootstrap_v4(source_root: word, output: word, locked: bool) -> bool {
     cli_bootstrap_snapshot_runtime(runtime, owned)
     fs::result_release(runtime)
     pilot nonce = cli_bootstrap_hash_text(stage_root + builder_hash + cli_bootstrap_input_sha256 + word_from_int(time::monotonic_ns()))
-    if cli_bootstrap_error == "" { cli_bootstrap_prepare_stage(owned, source_path, "engine", nonce, "", "", cli_bootstrap_engine_appendix()) }
+    -- The selected launcher template is already hash-verified. Older frozen
+    -- metadata has no report request and keeps the original engine appendix
+    -- without introducing requirements for additional snapshot symbols.
+    if cli_bootstrap_error == "" { cli_bootstrap_prepare_stage(owned, source_path, "engine", nonce, "", "", cli_bootstrap_engine_appendix(launcher_template.contains("--version-contracts"))) }
     if cli_bootstrap_error == "" { cli_bootstrap_run_stage(builder, stage_root, nonce, "engine") }
     if cli_bootstrap_error == "" { cli_bootstrap_compile(clang, stage_root, "freak-v4-engine", target, false) }
     pilot mut engine = cli_host_path_join(stage_root, "freak-v4-engine")
