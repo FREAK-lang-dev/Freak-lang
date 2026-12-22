@@ -381,8 +381,12 @@ The explicit scalar conversions `.to_int()`, `.to_uint()`, `.to_tiny()` and
 `int <-> num` cross conversions, bible 7.3), through MIR's `NumConvert` and
 the checked numeric runtime: a value that does not fit traps. A conversion to
 the receiver's own type gives the value back. `bool`, `big`, `float` and
-`float32` have no `.to_num()`, and `word.to_num()` (bible 7.2's
-`maybe<num>`) is not native yet; each is refused as a missing method.
+`float32` have no `.to_num()`; each is refused as a missing method.
+
+`word.to_int()` and `word.to_num()` (bible 7.2) are the checked parsers: MIR
+120 and 461 over a lent word, giving back `maybe<int>` / `maybe<num>` through
+`freak_v4_word_parse_int_checked` / `_num_checked`, which write a tag and a
+payload into two entry-block slots. Evidence: `examples/word_to_num_native.fk`.
 
 Evidence: `examples/bitwise_native.fk` and
 `examples/scalar_conversions_native.fk` (exact output, conversion traps,
@@ -891,8 +895,13 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   get gives back a fresh owner, a released handle reads as empty and an
   out-of-range set exits 1. A program's own task of the same name wins.
   `word_join`, `chr` and the snapshot helpers stay bootstrap-only.
-- `xs.reserve(n)` on a `List<T>`: V3.5's capacity hint (a `lend mut` loan and
-  an int); V4 lists grow on push, so it emits nothing.
+- V3.5's `List` constructors and methods, `word.split`, `int`'s bit methods
+  (`wrapping_add` / `_sub` / `_mul`, `shr_logical`, `rotate_left` / `_right`:
+  MIR 450 to 455, private `alwaysinline` definitions with no trap and counts
+  masked to six bits), `word.checksum()` and the prelude's `ask` (MIR 458,
+  `freak_v4_ask`: the prompt is lent, the answer is a fresh owner, `""` at end
+  of input). Lists are in `CODEGEN.md`. Evidence:
+  `check_v4_native_v35_methods`.
 - V3.5's bare `extern task f(x: int) -> int` (bible 16, V3.5 note): parsed
   as a one-member extern block with no ABI list, it names a runtime bridge.
   Parameters are `int` or `ByteBuffer` by value and the result `int`,
@@ -908,7 +917,7 @@ They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
   `remaining`, `clear`, `truncate(n)`, `seek(n)`, `write_byte(b)`,
   `write_int(n)`, `write_int_be(n)`, `write_word(w)`, `read_byte`,
   `read_int`, `read_int_be`, `read_word(n)`, `slice(at, n)`, `to_word`
-  (MIR 164 to 186). A ByteBuffer is a Copy i64 handle into V3.5's
+  (MIR 164 to 186), `byte_at(i)` and `set_byte(i, v)` (MIR 456 and 457). A ByteBuffer is a Copy i64 handle into V3.5's
   generation-checked buffer table in `freak_runtime.c`, so a copy names the
   same buffer, as in V3.5; `release` frees it, a stale handle ends the
   program with V3.5's message, and a read past the end sets the sticky
@@ -1120,7 +1129,7 @@ freak_session) and parses root pilots and root statements of a std module as
 bootstrap mode does, whatever the entry's mode. The user's own files stay
 strict: a strict entry with a root `pilot` is still refused
 (`tier4_std_user_root_pilot_strict`). Inside a std module `word.to_num()`
-keeps V3.5's surface too (MIR 300's `to_num`), and a strict file that reads a
+keeps V3.5's lenient `num` result (MIR 300's `to_num`), and a strict file that reads a
 std word global clones it with `freak_v4_word_clone`.
 
 `std::json` and `std::http` count in bytes, so V3.5 and V4 agree: V4's

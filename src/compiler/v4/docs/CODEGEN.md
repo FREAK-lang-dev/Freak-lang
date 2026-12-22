@@ -962,6 +962,18 @@ type-erased pool:
   empty list panics with `index -1 out of bounds (len 0)`. Two pops of one
   list in one statement are two overlapping exclusive loans, which Meiya
   refuses. Evidence: `examples/list_pop_native.fk`.
+- **V3.5's other list built-ins.** `List<T>::new()`, `with_capacity(n)` and
+  `filled(v, n)` make a list (MIR 418, 419, 459 beside their call's list type);
+  `filled` moves `v` into the first slot, clones it into the rest through the
+  same clone glue as `[v; N]`, and drops it when `n` is 0. A negative or
+  overflowing size panics with `container length is negative or too large`.
+  `capacity()` reads the header, `reserve(n)` grows the buffer to at least `n`
+  slots, `clear()` runs the element drop helper over the live elements and
+  sets the length to 0 (both take a `lend mut`). `contains(v)` compares words
+  and scalars in order and lends `v`; `join(sep)` writes each word, int, num
+  or bool as `to_word()` does. `word.split(sep)` (MIR 460) counts its pieces,
+  allocates that many slots and fills them with fresh owners; an empty
+  separator gives the whole word. Evidence: `examples/v35_methods_native.fk`.
 - **`for each`.** The loop lends its source (decision 3): MIR lowers
   `for each x in xs` to a shared loan `_for_each_source`, an index local
   and a `LoopItem` over both, so a body that pushes, stores into, or lends
