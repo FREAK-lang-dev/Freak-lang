@@ -23,6 +23,12 @@ pilot PREVIEW_RUNTIME_OBJECT_OPT = "2"
 pilot preview_runtime_tls_inventory = "@@RUNTIME_TLS_INVENTORY@@"
 pilot preview_runtime_tls_sources = "@@RUNTIME_TLS_SOURCES@@"
 pilot PREVIEW_TLS_SYMBOL = "@freak_tls_"
+-- std::ui runtime (ui_source/ui_file rows): the same, linked only into a
+-- Windows program whose module declares a freak_v4_ui_* symbol. No other
+-- target has a backend, in V3.5 or here: its linker names the symbols.
+pilot preview_runtime_ui_inventory = "@@RUNTIME_UI_INVENTORY@@"
+pilot preview_runtime_ui_sources = "@@RUNTIME_UI_SOURCES@@"
+pilot PREVIEW_UI_SYMBOL = "@freak_v4_ui_"
 pilot mut preview_error = ""
 pilot mut preview_home = ""
 pilot mut preview_directory = 0
@@ -505,15 +511,16 @@ task preview_write(directory: int, relative: word, text: word) -> bool {
     give back true
 }
 
--- A module needs the std::tls units when a `declare` record names a
--- freak_tls_* symbol; the marker inside a string constant does not count.
-task preview_module_needs_tls(module: word) -> bool {
-    if not module.contains(PREVIEW_TLS_SYMBOL) { give back false }
+-- A module needs the std::tls (or std::ui) units when a `declare` record
+-- names one of their symbols; the marker inside a string constant does not
+-- count.
+task preview_module_declares(module: word, symbol: word) -> bool {
+    if not module.contains(symbol) { give back false }
     pilot mut index = 0
     repeat until index >= module.length() {
         pilot line = preview_line(module, index)
         index += line.length() + 1
-        if line.starts_with("declare ") and line.contains(PREVIEW_TLS_SYMBOL) { give back true }
+        if line.starts_with("declare ") and line.contains(symbol) { give back true }
     }
     give back false
 }
@@ -527,6 +534,13 @@ task preview_copy_tls(directory: int) -> bool {
         give back preview_fail("this V4 bundle does not carry the std::tls runtime; rebuild it with freak bootstrap-v4")
     }
     give back preview_copy_inventory(directory, preview_runtime_tls_inventory)
+}
+
+task preview_copy_ui(directory: int) -> bool {
+    if preview_runtime_ui_inventory == "" or preview_runtime_ui_inventory.starts_with("@@") or preview_runtime_ui_sources == "" or preview_runtime_ui_sources.starts_with("@@") {
+        give back preview_fail("this V4 bundle does not carry the std::ui runtime; rebuild it with freak bootstrap-v4")
+    }
+    give back preview_copy_inventory(directory, preview_runtime_ui_inventory)
 }
 
 task preview_copy_inventory(directory: int, inventory: word) -> bool {
@@ -677,17 +691,18 @@ task preview_program_name() -> word {
 -- (src/compiler/v4/llvm_bridge/freak_lb_build_driver.c), which makes the
 -- module an object with the LLVM inside it and links it with LLD in process
 -- and freak's own Linux link plan. It covers the profile the packaged runtime
--- objects serve (host target, -O2, no LTO, no --size-sections, no std::tls);
+-- objects serve (host target, -O2, no LTO, no --size-sections, no std::tls or
+-- std::ui);
 -- any other build with it set is refused, so a test never passes through
 -- Clang by accident.
 task preview_build_driver() -> word {
     give back process::env("FREAK_V4_BUILD_DRIVER")
 }
 
-task preview_build_in_process(stage_root: word, tls: bool, driver: word) -> bool {
+task preview_build_in_process(stage_root: word, tls: bool, ui: bool, driver: word) -> bool {
     if not preview_absolute(driver) { give back preview_fail("FREAK_V4_BUILD_DRIVER must be an absolute path") }
-    if preview_selected_target != preview_target or preview_opt != PREVIEW_RUNTIME_OBJECT_OPT or preview_lto != "off" or preview_size_sections or tls or preview_runtime_objects == "" or preview_runtime_objects.starts_with("@@") {
-        give back preview_fail("FREAK_V4_BUILD_DRIVER builds only the packaged-objects profile (host target, --opt=" + PREVIEW_RUNTIME_OBJECT_OPT + ", no LTO, no --size-sections, no std::tls)")
+    if preview_selected_target != preview_target or preview_opt != PREVIEW_RUNTIME_OBJECT_OPT or preview_lto != "off" or preview_size_sections or tls or ui or preview_runtime_objects == "" or preview_runtime_objects.starts_with("@@") {
+        give back preview_fail("FREAK_V4_BUILD_DRIVER builds only the packaged-objects profile (host target, --opt=" + PREVIEW_RUNTIME_OBJECT_OPT + ", no LTO, no --size-sections, no std::tls or std::ui)")
     }
     pilot command = process::command_new(driver)
     process::command_arg(command, preview_selected_target)
@@ -716,9 +731,18 @@ task preview_build_in_process(stage_root: word, tls: bool, driver: word) -> bool
     give back true
 }
 
-task preview_compile(stage_root: word, tls: bool) -> bool {
+task preview_extra_sources(command: int, stage_root: word, sources: word) -> void {
+    pilot mut index = 0
+    repeat until index >= sources.length() {
+        pilot source = preview_line(sources, index)
+        index += source.length() + 1
+        if source != "" { process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime/" + source))) }
+    }
+}
+
+task preview_compile(stage_root: word, tls: bool, ui: bool) -> bool {
     pilot build_driver = preview_build_driver()
-    if build_driver != "" { give back preview_build_in_process(stage_root, tls, build_driver) }
+    if build_driver != "" { give back preview_build_in_process(stage_root, tls, ui, build_driver) }
     pilot executable = preview_clang()
     if executable == "" { give back false }
     pilot command = process::command_new(executable)
@@ -753,17 +777,17 @@ task preview_compile(stage_root: word, tls: bool) -> bool {
         }
     }
     -- std::tls units always link from source (no packaged objects), as V3.
-    if tls {
-        index = 0
-        repeat until index >= preview_runtime_tls_sources.length() {
-            pilot source = preview_line(preview_runtime_tls_sources, index)
-            index += source.length() + 1
-            if source != "" { process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime/" + source))) }
-        }
-    }
+    if tls { preview_extra_sources(command, stage_root, preview_runtime_tls_sources) }
+    if ui { preview_extra_sources(command, stage_root, preview_runtime_ui_sources) }
     process::command_arg(command, "-I")
     process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime")))
     if preview_target_windows() { process::command_arg(command, "-lws2_32") } else { process::command_arg(command, "-lm") }
+    -- The Win32 backend's libraries, as V3 (cli_link_ui).
+    if ui {
+        process::command_arg(command, "-luser32")
+        process::command_arg(command, "-lgdi32")
+        process::command_arg(command, "-lmsimg32")
+    }
     process::command_arg(command, "-o")
     pilot program_name = preview_program_name()
     process::command_arg(command, preview_clang_path(preview_join(stage_root, program_name)))
@@ -827,10 +851,12 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
     pilot stage_root = fs::result_word(owned)
     pilot module = preview_module(source)
     if preview_error == "" { valid = preview_write(owned, "module.ll", module) } else { valid = false }
-    pilot tls = valid and build and preview_module_needs_tls(module)
+    pilot tls = valid and build and preview_module_declares(module, PREVIEW_TLS_SYMBOL)
+    pilot ui = valid and build and preview_target_windows() and preview_module_declares(module, PREVIEW_UI_SYMBOL)
     if valid and build { valid = preview_copy_runtime(owned) }
     if valid and tls { valid = preview_copy_tls(owned) }
-    if valid and build { valid = preview_compile(stage_root, tls) }
+    if valid and ui { valid = preview_copy_ui(owned) }
+    if valid and build { valid = preview_compile(stage_root, tls, ui) }
     pilot mut selected = "module.ll"
     if build { selected = preview_program_name() }
     if valid {
