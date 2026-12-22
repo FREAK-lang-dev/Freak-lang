@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import baseline
 import build
+import watch
 from test_baseline import publisher
 
 
@@ -253,7 +254,7 @@ run()
             # Both setUp programs call a bare run() that no declaration matches,
             # so no front end accepts them.
             "Not included: 2 by-name matches in files no compiler accepted, first a file.fk:11 run. "
-            "List with callers, no compiler."])
+            "List with callers, bare name, no compiler."])
 
     def test_v4_extern_and_indirect_callback(self):
         self.add_sources({"ffi.fk": """extern [C] {
@@ -331,7 +332,7 @@ task quiet() {}
             call("impact", compiler="v35", name="Ship::repair", limit=1),
             call("callees", compiler="v35", name="dock"),
             call("callers", compiler="v35", name="quiet"),
-            call("callers", name="dock", path="bad.fk")))
+            call("callers", name="repair", path="bad.fk")))
         self.assertEqual(method.splitlines()[0], "1 callers v35 ship.fk:2")
         for answer in (method, limited):
             # dock is listed but not expanded, so its own callers do not count.
@@ -340,7 +341,32 @@ task quiet() {}
         self.assertIn("Not included: 3 by-name matches", deep)
         self.assertNotIn("Not included", calls)
         self.assertEqual(quiet, "0 callers v35 ship.fk:4")
-        self.assertIn("bad.fk:2 two", listed)
+        self.assertIn("bad.fk:1 one", listed)
+
+    def test_lexical_generic_calls(self):
+        self.add_sources({"generic.fk": """task run(a: int, b: int) {
+    missing()
+    make<int>(1)
+    nest<List<List<int>>>(2)
+    std::ffi::size<*Box, [tiny]>()
+    if a < b and b > (a) { say "fake<int>(3)" }
+    say a < 3
+}
+"""})
+        calls, = self.send(call("callees", name="run", path="generic.fk"))
+        self.assertEqual([row.split()[-2:] for row in content(calls).splitlines()[1:]],
+                         [["generic.fk:2", "missing"], ["3", "make"], ["4", "nest"], ["5", "size"]])
+
+    def test_deleted_file_under_replaced_directory(self):
+        source = self.repo / "pkg/mod.py"
+        source.parent.mkdir()
+        source.write_text("def gone(): pass\n", encoding="utf-8")
+        subprocess.run(["git", "add", "pkg/mod.py"], cwd=self.repo, check=True)
+        source.unlink()
+        source.parent.rmdir()
+        source.parent.write_text("", encoding="utf-8")
+        self.assertIsNone(watch.stamp(source))
+        self.refresh()
 
     def test_rejected_programs_and_argument_errors(self):
         self.add_sources({"bad.fk": "task target() {}\ntask bad() { missing(); target() }"})
@@ -407,7 +433,7 @@ task quiet() {}
         older = output / "older.txt"
         older.write_bytes(offline)
         older.replace(self.graph)
-        first.expect(query, "1 b.fk:2 offline")
+        # The watcher may finish the repair before any client sees the old copy.
         for client in (first, second):
             client.expect(query, "1 b.fk:2 saved")
 
