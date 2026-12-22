@@ -1,10 +1,11 @@
 """Per-module incremental native objects for V4 multi-module builds.
 
-The V4 compiler still lowers the joined program in one pass (the module
-graph joins every module into one input, COMPILER-PIPELINE.md). What is
-per module is the native object: `build_v4.py --incremental` asks the
-compiler for `units=on`, which adds one `v4-unit-edge` line per module
-dependency and one `v4-unit-body` line per emitted body. This file then
+The V4 compiler reads the joined program in one pass (the module graph
+joins every module into one input, COMPILER-PIPELINE.md). What is per
+module is the work after type checking and the native object:
+`build_v4.py --incremental` asks the compiler for `units=on`, which adds
+one `v4-unit-edge` line per module dependency, one `v4-unit-body` line per
+emitted body and one `v4-unit-facts` line. This file then
 
 1. keys each module on its own text, the texts of every module it reaches
    through its imports (transitively) and the build identity (compiler
@@ -20,6 +21,14 @@ of that module declares and defines the same symbols (its link
 interface): a whole-program fact that changes a module's symbols, such as
 a new task name another module also declares, recompiles that module even
 when no file it reaches changed.
+
+Before the compile, `plan_reuse` predicts from the previous build's manifest
+which modules will be reused, and the compiler is told not to lower, borrow
+check or emit their bodies (`reuse=<path>`, with that build's `facts=`).
+The prediction is only a prediction: after the compile the keys are computed
+again from the graph the compiler reported, and every symbol a skipped
+module defines or needs is compared with the program just compiled. Any
+difference is `Skipped`, and the caller compiles the whole program again.
 
 Unsupported inputs fall back to the whole-program link with a named reason
 (`v4-incremental=off reason=...`); they never produce a partial build.
@@ -40,13 +49,16 @@ import time
 
 # Bump when the split, linkage or key rules change: every cached object of
 # an older schema is then a miss (the schema is part of the build identity).
-SCHEMA = "freak-v4-incremental-1"
+SCHEMA = "freak-v4-incremental-2"
 
 # Display length of a module key in the report (the full SHA-256 names the
 # cached object; twelve hex digits are enough for a reader to compare runs).
 KEY_DISPLAY = 12
 
 UNIT_EDGE = re.compile(r"^v4-unit-edge (\d+) (\d+)\r?$", re.MULTILINE)
+UNIT_FACTS = re.compile(r"^v4-unit-facts ([a-z,]*)\r?$", re.MULTILINE)
+# The compiler's per-stage diagnostic counts for a build that succeeded.
+DIAGNOSTIC_COUNTS = re.compile(r"^v4-diagnostics (.*?)\r?$", re.MULTILINE)
 UNIT_BODY = re.compile(r"^v4-unit-body module=(-?\d+) kind=(task|instance|init) symbol=(@.*?)\r?$", re.MULTILINE)
 MODULE_ROW = re.compile(r"^v4-module id=(\d+) origin=(\S+) start=(\d+) end=(\d+) path=(.*?)\r?$", re.MULTILINE)
 # An LLVM global name: quoted (any bytes, \XX escapes) or a plain identifier.
@@ -60,6 +72,11 @@ LINKAGE_WORDS = {"private", "internal", "linkonce", "linkonce_odr", "weak", "wea
 
 class Fallback(Exception):
     """The build cannot be split; the caller links the whole program."""
+
+
+class Skipped(Exception):
+    """A module the compiler skipped cannot be reused after all; the caller
+    compiles again without skipping any."""
 
 
 @dataclass
@@ -255,8 +272,9 @@ class Splitter:
         pre, _, _ = split_params(define_header(define), define.name)
         return "internal" in pre.split() or "private" in pre.split()
 
-    def part(self, module: int) -> tuple[str, str]:
-        """The LLVM module of one source module, and its link interface."""
+    def part(self, module: int) -> tuple[str, list[str]]:
+        """The LLVM module of one source module, and its link interface: the
+        headers of the symbols it defines and the declarations it needs."""
         included: set[str] = set()
         declared: dict[str, str] = {}
         work = list(self.roots(module))
@@ -277,9 +295,7 @@ class Splitter:
                 work.extend(define.refs)
             elif name in self.globals:
                 if self.mutable(name) and module != self.entry:
-                    words, _, rest = global_parts(self.globals[name].text, name)
-                    tls = [word for word in words if word.startswith("thread_local")]
-                    declared[name] = " ".join([name, "=", "external", *tls, "global", first_type(rest)])
+                    declared[name] = self.external_line(name)
                     continue
                 included.add(name)
                 work.extend(self.globals[name].refs)
@@ -298,8 +314,37 @@ class Splitter:
         for name in sorted(declared):
             lines.append(declared[name])
             interface.append(declared[name])
-        digest = hashlib.sha256("\n".join(sorted(interface)).encode("utf-8")).hexdigest()
-        return "\n".join(lines) + "\n", digest
+        return "\n".join(lines) + "\n", sorted(interface)
+
+    def skipped_error(self, module: int, interface: list[str], strong: dict[str, int]) -> str:
+        """Why the object behind `interface`, made by an earlier build, does
+        not fit this program, or "". The compiler skipped the module's
+        bodies, so its text here holds only their headers. `strong` collects
+        the symbols each reused or compiled object defines."""
+        for line in interface:
+            name = SYMBOL.search(line).group(0)
+            if line.startswith("define "):
+                if " linkonce_odr " in line:
+                    continue
+                if strong.setdefault(name, module) != module:
+                    return f"{name} is defined twice"
+            elif line.startswith("declare "):
+                if name not in self.defines or as_declaration(self.defines[name]) != line:
+                    return f"{name} changed"
+            elif name not in self.globals or self.external_line(name) != line:
+                return f"{name} changed"
+        known = set(interface)
+        for name, (owner, kind) in self.bodies.items():
+            if owner == module and kind != "instance":
+                header = self.define_text(self.defines[name]).split("\n", 1)[0]
+                if header not in known:
+                    return f"{name} changed"
+        return ""
+
+    def external_line(self, name: str) -> str:
+        words, _, rest = global_parts(self.globals[name].text, name)
+        tls = [word for word in words if word.startswith("thread_local")]
+        return " ".join([name, "=", "external", *tls, "global", first_type(rest)])
 
     def define_text(self, define: Entity) -> str:
         owner = self.bodies.get(define.name)
@@ -332,6 +377,11 @@ def file_hash(module: Module) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def module_key(identity: dict[str, str], path: str, text: str, reaches: list[list[str]]) -> str:
+    record = {"schema": SCHEMA, "identity": identity, "path": path, "text": text, "reaches": sorted(reaches)}
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def assign_keys(modules: list[Module], edges: set[tuple[int, int]], identity: dict[str, str]) -> None:
     outgoing: dict[int, set[int]] = {module.index: set() for module in modules}
     for importer, target in edges:
@@ -355,11 +405,8 @@ def assign_keys(modules: list[Module], edges: set[tuple[int, int]], identity: di
             seen.add(target)
             pending.extend(outgoing[target])
         module.reach = seen
-        record = {
-            "schema": SCHEMA, "identity": identity, "path": str(module.path), "text": module.text_hash,
-            "reaches": sorted([str(by_index[i].path), by_index[i].text_hash] for i in seen),
-        }
-        module.key = hashlib.sha256(json.dumps(record, sort_keys=True).encode("utf-8")).hexdigest()
+        module.key = module_key(identity, str(module.path), module.text_hash,
+                                [[str(by_index[i].path), by_index[i].text_hash] for i in seen])
 
 
 def reason(module: Module, identity: dict[str, str], previous: dict) -> str:
@@ -395,12 +442,74 @@ class Result:
     reused: int
 
 
+@dataclass
+class Reuse:
+    """What plan_reuse predicts: the key of every module to skip, by path."""
+    keys: dict[str, str] = field(default_factory=dict)
+    facts: str = ""
+    tls: bool = False    # an earlier object needs the std::tls runtime
+
+    def arguments(self) -> list[str]:
+        """The compiler arguments that skip those modules."""
+        if not self.keys:
+            return []
+        return [*(f"reuse={path}" for path in self.keys), f"facts={self.facts}"]
+
+
+OBJECT_SUFFIX = ".obj" if os.name == "nt" else ".o"
+
+
+def manifest_file(cache: Path, output: Path) -> Path:
+    """The record of the last build of one output."""
+    return cache / "manifests" / (hashlib.sha256(str(output.resolve()).encode("utf-8")).hexdigest()[:24] + ".json")
+
+
+def read_json(path: Path) -> dict:
+    """A cache record, or {} when it is missing or damaged (then a miss)."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def plan_reuse(cache: Path, output: Path, identity: dict[str, str]) -> Reuse:
+    """The modules the next build of `output` should be able to reuse: their
+    files, and the files of every module they reached last time, are
+    unchanged, and their objects are still cached. Reading only: a wrong
+    answer costs a second compile, never a wrong program."""
+    previous = read_json(manifest_file(cache, output))
+    # A build with warnings compiles every body, so each build repeats them.
+    if previous.get("identity") != identity or not previous.get("clean"):
+        return Reuse()
+    rows = previous.get("modules", {})
+    texts = {}
+    for path in rows:
+        try:
+            texts[path] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except OSError:
+            texts[path] = ""
+    plan = Reuse(facts=previous.get("facts", ""), tls=bool(previous.get("tls")))
+    for path, row in rows.items():
+        reaches = row.get("reaches", [])
+        if any(other not in texts for other in reaches):
+            continue
+        key = module_key(identity, path, texts[path], [[other, texts[other]] for other in reaches])
+        if key == row.get("key") and (cache / f"{key}{OBJECT_SUFFIX}").is_file() and (cache / f"{key}.json").is_file():
+            plan.keys[path] = key
+    return plan
+
+
 def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: Path, identity: dict[str, str],
-                  output: Path, opt: int, run, display) -> Result:
+                  output: Path, opt: int, run, display, tls: bool = False,
+                  reuse: Reuse | None = None) -> Result:
     """Split the program, reuse or compile one object per module.
 
     `run(command, label)` runs a command and returns a CompletedProcess;
-    `display(path)` shortens a module path for the report."""
+    `display(path)` shortens a module path for the report. `tls` says
+    the program needs the std::tls runtime (for the next plan). `reuse` is the
+    plan the compiler ran with; Skipped is raised when it does not hold."""
+    reuse = reuse or Reuse()
     modules, edges, bodies = parse_units(compiler_output)
     if len(modules) < 2:
         raise Fallback("one module")
@@ -409,17 +518,35 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
     started = time.perf_counter()
     assign_keys(modules, edges, identity)
     splitter = Splitter(module_text, bodies, modules[0].index)
-    parts = {module.index: splitter.part(module.index) for module in modules}
+    if set(reuse.keys) - {str(module.path) for module in modules}:
+        raise Skipped("a module left the build")
+    parts: dict[int, tuple[str, list[str]]] = {}
+    strong: dict[str, int] = {}
+    for module in modules:
+        if str(module.path) in reuse.keys:
+            continue
+        parts[module.index] = splitter.part(module.index)
+        for line in parts[module.index][1]:
+            if line.startswith("define ") and " linkonce_odr " not in line:
+                strong[SYMBOL.search(line).group(0)] = module.index
+    for module in modules:
+        planned = reuse.keys.get(str(module.path))
+        if planned is None:
+            continue
+        if planned != module.key:
+            raise Skipped(f"{module.path.name} changed or reaches other modules")
+        interface = read_json(cache / f"{module.key}.json").get("interface")
+        if not isinstance(interface, list):
+            raise Skipped(f"{module.path.name} left the cache")
+        problem = splitter.skipped_error(module.index, interface, strong)
+        if problem:
+            raise Skipped(f"{module.path.name}: {problem}")
     split_seconds = time.perf_counter() - started
     cache.mkdir(parents=True, exist_ok=True)
-    manifest_dir = cache / "manifests"
-    manifest_dir.mkdir(exist_ok=True)
-    manifest_path = manifest_dir / (hashlib.sha256(str(output.resolve()).encode("utf-8")).hexdigest()[:24] + ".json")
-    try:
-        previous = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        previous = {}
-    obj_ext = ".obj" if os.name == "nt" else ".o"
+    manifest_path = manifest_file(cache, output)
+    manifest_path.parent.mkdir(exist_ok=True)
+    previous = read_json(manifest_path)
+    obj_ext = OBJECT_SUFFIX
 
     def object_path(module: Module) -> Path:
         return cache / f"{module.key}{obj_ext}"
@@ -429,9 +556,10 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
         meta = cache / f"{module.key}.json"
         if not obj.is_file() or not meta.is_file():
             return "missing"
-        try:
-            stored = json.loads(meta.read_text(encoding="utf-8")).get("interface")
-        except (OSError, ValueError):
+        if module.index not in parts:
+            return ""
+        stored = read_json(meta).get("interface")
+        if stored is None:
             return "missing"
         return "" if stored == parts[module.index][1] else "interface"
 
@@ -472,9 +600,16 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
         lines.append(f"v4-incremental module={display(module.path)} state={state} reason={why} key={module.key[:KEY_DISPLAY]}")
     compiled = len(todo)
     lines.append(f"v4-incremental modules={len(modules)} compiled={compiled} reused={len(modules) - compiled} "
-                 f"split_ms={split_seconds * 1000:.0f} objects_ms={object_seconds * 1000:.0f}")
-    record = {"identity": identity,
-              "modules": {str(module.path): {"text": module.text_hash, "key": module.key} for module in modules}}
+                 f"split_ms={split_seconds * 1000:.0f} objects_ms={object_seconds * 1000:.0f} skipped={len(reuse.keys)}")
+    facts = UNIT_FACTS.search(compiler_output)
+    counts = DIAGNOSTIC_COUNTS.search(compiler_output)
+    clean = facts is not None and counts is not None and all(
+        count.endswith("=0") for count in counts.group(1).split())
+    paths = {module.index: str(module.path) for module in modules}
+    record = {"identity": identity, "clean": clean, "tls": tls, "facts": facts.group(1) if facts else "",
+              "modules": {str(module.path): {"text": module.text_hash, "key": module.key,
+                                             "reaches": sorted(paths[i] for i in module.reach)}
+                          for module in modules}}
     manifest_tmp = manifest_path.with_name(f"{manifest_path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
     manifest_tmp.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
     os.replace(manifest_tmp, manifest_path)

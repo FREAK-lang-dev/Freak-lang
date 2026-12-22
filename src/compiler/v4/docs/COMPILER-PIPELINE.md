@@ -699,8 +699,9 @@ yet). Evidence: `check_v4_native_packages` (`examples/packages_native/`:
 a path dependency, an installed package, a project module, exact output).
 
 **Per-module incremental objects** (`build_v4.py --incremental`, tier 4
-"Per-module incremental invalidation"). The compiler still lowers the
-joined program in one pass; what is per module is the native object. With
+"Per-module incremental invalidation"). The compiler reads and type checks
+the joined program in one pass; what is per module is everything after
+that (MIR, Meiya, codegen) and the native object. With
 the named argument `units=on`, a multi-module build prints one
 `v4-unit-edge <importer> <target>` line per dependency the graph recorded
 (`v4_module_edges` in freak_session: uses, items selected through a
@@ -708,7 +709,8 @@ package's `[exports]`, prelude pairs) and one
 `v4-unit-body module=<id> kind=task|instance|init symbol=<symbol>` line per
 emitted body (`v4_module_body_module` in freak_driver: the item that
 declares the task or impl method, a closure's own position, the generic of
-an instance, the entry for the module initializer). One-file builds and
+an instance, the entry for the module initializer), after one
+`v4-unit-facts` line (below). One-file builds and
 builds without `units=on` print neither. `tools/v4_incremental.py` then:
 
 1. keys each module on the SHA-256 of its text, the texts of every module
@@ -729,6 +731,30 @@ builds without `units=on` print neither. `tools/v4_incremental.py` then:
    (its link interface), compiles the others with Clang, and links all
    objects with the runtime.
 
+**Skipping unchanged modules.** MIR, Meiya and codegen are 85 to 90% of a
+compile, so step 3 alone would leave most of a build's time in place.
+Before the compile, `plan_reuse` reads the previous build's manifest and
+predicts the modules whose key will not change; each is passed as
+`reuse=<path>`. MIR Build (`v4_mir_build_reuse_range`) gives every task and
+method of such a module its signature and one block that jumps to itself:
+callers check against the same signature, and there is no body to borrow
+check or emit. Generic templates are read from tokens, so an instance another
+module asks for is still lowered. The entry's setup and exit calls depend on
+what the whole program uses, so the manifest keeps the `v4-unit-facts` line
+(`words`, `process`, `arrays`) and the next compile gets it back as
+`facts=`.
+
+The plan is never trusted. After the compile the keys are computed again
+from the graph the compiler reported, and the cached interface of each
+skipped module is compared with the program: each symbol it defines must
+have the header this program gives it, each symbol it needs must be declared
+the same way, and no two objects may define one symbol. If anything
+differs the build says `v4-incremental skip=off reason=...` and compiles
+every body. It also does so to report errors, and after a build with
+warnings, so messages are always those of a clean build.
+`tests/v4_incremental_skip.py` compares the code of every module that is not
+skipped with the code a full compile gives it.
+
 The interface check covers the whole-program facts a source key cannot
 see: a task name that another module starts to declare renames both tasks
 (`b::b_strength`), which recompiles the modules whose symbols changed even
@@ -748,9 +774,8 @@ main imports a and c, a imports b; editing b compiles b, a and main and
 reuses c and std::math, editing c compiles c and main, a module-scope
 rename compiles a and b by interface, and another root mode or compiler
 binary compiles every module; each step runs exactly and like a clean
-build). Next: module-level reuse inside the compiler (MIR, Meiya and
-codegen per module against the interfaces of the modules it reaches),
-which is where most of a build's time goes.
+build). Next: `freak build --v4` does not use any of this yet, and lexing to type
+checking still covers the whole program on every build.
 
 ### Standard library through V4 (tier 4 std lane)
 

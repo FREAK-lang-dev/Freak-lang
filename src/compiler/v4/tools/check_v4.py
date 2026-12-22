@@ -21862,47 +21862,61 @@ def check_v4_native_packages() -> None:
 # (file, old text, new text), extra build flags, whether to build with a
 # copy of the compiler whose bytes differ (a new compiler identity), the
 # exact stdout, and the (state, reason) every module object must report, in
-# module graph order: main, a, c, b, std/math. Literal expectations, never
-# read back from the tool under test.
+# module graph order: main, a, c, b, std/math. The number after the name is
+# how many modules the compiler skips (no MIR, borrow check or codegen); the
+# interface step is planned as 3, found not to fit and compiled whole.
+# Literal expectations, never read back from the tool under test.
 NATIVE_INCREMENTAL_MODULES = ("main.fk", "a.fk", "c.fk", "b.fk", "math.fk")
 NATIVE_INCREMENTAL_C_TWIN = "\nlaunch task b_strength(n: int) -> int {\n    give back n\n}\n"
 NATIVE_INCREMENTAL_STEPS = (
-    ("cold", None, (), False, "alpha power 42\nc 12\n",
+    ("cold", 0, None, (), False, "alpha power 42\nc 12\n",
      (("compiled", "new"),) * 5),
-    ("unchanged", None, (), False, "alpha power 42\nc 12\n",
+    ("unchanged", 5, None, (), False, "alpha power 42\nc 12\n",
      (("reused", "unchanged"),) * 5),
     # b changes: b, a (imports b) and main (reaches b through a) compile;
     # c and std::math are reused.
-    ("edit-b", ("b.fk", "give back 40", "give back 50"), (), False, "alpha power 52\nc 12\n",
+    ("edit-b", 2, ("b.fk", "give back 40", "give back 50"), (), False, "alpha power 52\nc 12\n",
      (("compiled", "dependency"), ("compiled", "dependency"), ("reused", "unchanged"),
       ("compiled", "text"), ("reused", "unchanged"))),
     # c changes: only c and main compile.
-    ("edit-c", ("c.fk", "+ 0", "+ 1"), (), False, "alpha power 52\nc 13\n",
+    ("edit-c", 3, ("c.fk", "+ 0", "+ 1"), (), False, "alpha power 52\nc 13\n",
      (("compiled", "dependency"), ("reused", "unchanged"), ("compiled", "text"),
       ("reused", "unchanged"), ("reused", "unchanged"))),
     # c now launches a task named like b's: module scopes rename both to
     # b::b_strength and c::b_strength. Neither a's nor b's files (nor what
     # they import) changed, but their symbols did, so the link interface
     # check compiles their objects again.
-    ("interface", ("c.fk", None, NATIVE_INCREMENTAL_C_TWIN), (), False, "alpha power 52\nc 13\n",
+    ("interface", 0, ("c.fk", None, NATIVE_INCREMENTAL_C_TWIN), (), False, "alpha power 52\nc 13\n",
      (("compiled", "dependency"), ("compiled", "interface"), ("compiled", "text"),
       ("compiled", "interface"), ("reused", "unchanged"))),
     # Stale-cache safety: another root mode or another compiler binary keys
     # every module anew.
-    ("root-mode", None, ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+    ("root-mode", 0, None, ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
      (("compiled", "root-mode"),) * 5),
-    ("compiler", None, (), True, "alpha power 52\nc 13\n",
+    ("compiler", 0, None, (), True, "alpha power 52\nc 13\n",
      (("compiled", "compiler"),) * 5),
 )
 NATIVE_INCREMENTAL_LINE = re.compile(r"^v4-incremental module=(\S+) state=(\w+) reason=(\S+) key=[0-9a-f]+\r?$", re.MULTILINE)
-NATIVE_INCREMENTAL_SUMMARY = re.compile(r"^v4-incremental modules=\d+ compiled=\d+ reused=\d+ split_ms=\d+ objects_ms=(\d+)\r?$", re.MULTILINE)
+NATIVE_INCREMENTAL_SUMMARY = re.compile(r"^v4-incremental modules=\d+ compiled=\d+ reused=\d+ split_ms=\d+ objects_ms=(\d+) skipped=(\d+)\r?$", re.MULTILINE)
+
+
+def incremental_skip_module():
+    """tests/v4_incremental_skip.py: skipping modules never changes the code
+    of the modules that are compiled."""
+    import importlib.util
+
+    path = ROOT / "tests" / "v4_incremental_skip.py"
+    spec = importlib.util.spec_from_file_location("v4_incremental_skip", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def check_v4_native_incremental() -> None:
     """Per-module incremental objects: an edit compiles only the edited module
     and the modules that reach it through imports, every other object is
-    reused, each build runs exactly like a clean build of the same sources,
-    and a new compiler identity or root mode invalidates every module."""
+    reused without lowering its module again, each build runs exactly like a
+    clean build of the same sources, and a new compiler identity or root mode invalidates every module."""
     from build_v4 import bootstrap
 
     root = RUNTIME_BUILD_ROOT / "tier4_incremental"
@@ -21922,7 +21936,7 @@ def check_v4_native_incremental() -> None:
     if sys.platform == "darwin" and shutil.which("codesign"):
         subprocess.run(["codesign", "--force", "-s", "-", str(other_compiler)], capture_output=True, check=False)
     timings = []
-    for step, edit, flags, copy, expected, states in NATIVE_INCREMENTAL_STEPS:
+    for step, skipped, edit, flags, copy, expected, states in NATIVE_INCREMENTAL_STEPS:
         if edit is not None:
             name, old, new = edit
             path = source_root / name
@@ -21961,9 +21975,12 @@ def check_v4_native_incremental() -> None:
         summary = NATIVE_INCREMENTAL_SUMMARY.search(report)
         if summary is None:
             raise RuntimeError(f"V4 incremental {step} printed no summary:\n{report}")
+        if int(summary.group(2)) != skipped or ("v4-incremental skip=off" in report) != (step == "interface"):
+            raise RuntimeError(f"V4 incremental {step} skipped {summary.group(2)} modules, expected {skipped}:\n{report}")
         timings.append(f"{step}={summary.group(1)}ms")
     print(f"V4 native incremental: steps={len(NATIVE_INCREMENTAL_STEPS)} modules={len(NATIVE_INCREMENTAL_MODULES)} "
           f"run=exact clean=identical objects {' '.join(timings)}")
+    print("V4 incremental skip:", incremental_skip_module().check(compiler))
 
 
 # Tier 4 standard library through V4. Each program imports std modules
