@@ -18310,6 +18310,11 @@ NATIVE_LEND_SLOTS_REJECTED = (
     ("tier3_lend_slot_scope_escape", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
      "    pilot mut outer = (lend mut a, 0)\n    if true {\n        pilot mut tmp = Ship { hp: 1 }\n"
      "        pilot inner = (lend mut tmp, 0)\n        outer = inner\n    }\n    give back outer.0.hp\n}\n",
+     "Meiya ends a loan with the block that owns its source"),
+    # The same store with the owner outside the block is only a native fence.
+    ("tier3_lend_slot_scope_store", NATIVE_LEND_SLOT_SHIP + "task main() -> int {\n    pilot mut a = Ship { hp: 3 }\n"
+     "    pilot mut tmp = Ship { hp: 1 }\n    pilot mut outer = (lend mut a, 0)\n    if true {\n"
+     "        pilot inner = (lend mut tmp, 0)\n        outer = inner\n    }\n    give back outer.0.hp\n}\n",
      "native writes that store a loan into existing aggregate storage are not yet supported: outer"),
     ("tier3_lend_slot_route_reassign", NATIVE_LEND_SLOT_SHIP + "route Pick {\n    Got { r: lend mut Ship }\n    Nobody\n}\n"
      "task main() -> int {\n    pilot mut p = Pick::Nobody\n    pilot mut t = Ship { hp: 1 }\n"
