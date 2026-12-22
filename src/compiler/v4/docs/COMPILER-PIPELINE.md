@@ -827,10 +827,23 @@ an `always` module's task without importing it sees that module, so
 Meiya over std (`check_v4_native_std_meiya`): a `use std::<m>::*` probe joins
 each module whole, so the borrow checker sees every task of it. All 18
 modules (`std.toml`'s rows plus `std/path.fk`, which no row lists and V3.5's
-CLI does not load either) pass Meiya with no diagnostic, except:
+CLI does not load either) pass Meiya with no diagnostic, except
 `std::runtime` (V3.5's LLVM backend glue, whose wrappers take word pointers
-as ints) is refused by name in the module graph; `std::ui` belongs to the
-COCKPIT row.
+as ints), which is refused by name in the module graph.
+
+`std::ui` and the COCKPIT package (`check_v4_native_ui`, `tools/ui_gate.py`):
+the 30 `ui::` builtins are closed intrinsics (MIR identities 420 to 449) over
+`freak_v4_ui_runtime.c`, whose bridges call V3.5's Win32 backend. Windows is the
+only target with a backend, in V3.5 as here: a Windows build links the
+`ui_source` rows of `native-runtime.manifest` when its module declares a
+`freak_v4_ui_*` symbol, and a build for another target stops in the linker,
+which names that symbol. The gate links both compilers' programs with a
+recording platform layer and requires equal traces, for
+`examples/std_ui_native.fk` (every builtin) and the package's examples; the
+package's tests must print what `tests/v3_v35_cockpit_package.py` holds V3.5
+to. The modules of an `alternative-3` Hangar unit keep V3.5's module rules (root
+`pilot` state, word-typed `fs::read` / `process::arg`, a bare `self` that
+borrows), as std modules do; the entry file keeps the build's root mode.
 
 Native today, with V3.5's exact output (`check_v4_native_std`):
 `std::math` (`examples/std_math_native.fk`), `std::math3d`
@@ -844,7 +857,7 @@ builtins (`examples/std_system_native.fk`, `examples/std_shell_native.fk`,
 `examples/std_command_native.fk`, `examples/std_fs_checked_native.fk`,
 `examples/std_tcp_native.fk`).
 They rest on V3.5 builtins added as closed intrinsics (MIR identities 127 to
-293 and 301 to 371):
+293, 301 to 371, and 420 to 449 for `ui::`):
 
 - `math::sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`: num in, num
   out, the C library's functions (`freak_v4_system_runtime.c`). Native
