@@ -121,6 +121,9 @@ pilot ro_icmp = 40
 pilot ro_fcmp = 41
 -- ovf.<kind> a, b: i1 = does op(a, b) overflow (kinds in ri_ovf_names)
 pilot ro_ovf = 42
+-- %r = select %c, %a, %b: %a when the i1 %c is 1, else %b (a0 = %c,
+-- a1 = %a, aux = %b: the one instruction whose aux is a value).
+pilot ro_select = 43
 pilot ro_sext = 50
 pilot ro_zext = 51
 pilot ro_trunc = 52
@@ -220,6 +223,7 @@ task ri_init_ops() -> void {
     ri_op("icmp", ro_icmp)
     ri_op("fcmp", ro_fcmp)
     ri_op("ovf", ro_ovf)
+    ri_op("select", ro_select)
     pilot casts = "sext zext trunc sitofp uitofp fptosi fptoui fpext fptrunc bitcast inttoptr ptrtoint"
     k = 0
     repeat until k > 11 {
@@ -835,6 +839,14 @@ task ri_instruction(b: int) -> void {
         pilot c = ri_use_typed(ri_expect_kind(2, "a value"))
         ty = ri_i1
         inst = ri_append(b, op, cc, ty, a, c, 0)
+    } else if op == ro_select {
+        pilot c = ri_use_typed(ri_expect_kind(2, "a condition"))
+        ri_expect(",")
+        pilot a = ri_use_typed(ri_expect_kind(2, "a value"))
+        ri_expect(",")
+        pilot e = ri_use_typed(ri_expect_kind(2, "a value"))
+        ty = rg_iget(ri_v_ty, a)
+        inst = ri_append(b, op, 0, ty, c, a, e)
     } else if ri_is_cast(op) {
         ty = ri_type_of(suffix)
         if ty <= ri_void { ri_error("a cast needs its result type: '" + mn + "'") }
@@ -1345,6 +1357,11 @@ task ri_check_types(i: int) -> void {
         ri_type_fail(i, "needs two floats of one type, got " + ri_type_name(t0) + " and " + ri_type_name(t1))
     }
     if op == ro_fneg and not ri_is_fp(t0) { ri_type_fail(i, "needs a float") }
+    if op == ro_select {
+        pilot t2 = rg_iget(ri_v_ty, rg_iget(ri_i_aux, i))
+        if t0 != ri_i1 { ri_type_fail(i, "needs an i1 condition, got " + ri_type_name(t0)) }
+        if t1 != t2 { ri_type_fail(i, "chooses between " + ri_type_name(t1) + " and " + ri_type_name(t2)) }
+    }
     if op == ro_icmp and (t0 != t1 or not (ri_is_int(t0) or t0 == ri_ptr)) {
         ri_type_fail(i, "compares " + ri_type_name(t0) + " with " + ri_type_name(t1))
     }
@@ -1475,6 +1492,7 @@ task ri_verify() -> void {
             pilot op = rg_iget(ri_i_op, i)
             if rg_iget(ri_i_a0, i) >= 0 { ri_check_use(rg_iget(ri_i_a0, i), i) }
             if rg_iget(ri_i_a1, i) >= 0 and not rg_failed { ri_check_use(rg_iget(ri_i_a1, i), i) }
+            if op == ro_select and not rg_failed { ri_check_use(rg_iget(ri_i_aux, i), i) }
             if op == ro_call or op == ro_callind {
                 pilot c = rg_iget(ri_i_aux, i)
                 pilot a = 0
@@ -1561,6 +1579,7 @@ task ri_inst_text(i: int) -> word {
     if ri_is_binary(op) or op == ro_ptradd { give back head + name + " " + ri_vname(a0) + ", " + ri_vname(a1) }
     if op == ro_icmp { give back head + "icmp." + ri_nth(ri_icmp_names, rg_iget(ri_i_flags, i)) + " " + ri_vname(a0) + ", " + ri_vname(a1) }
     if op == ro_ovf { give back head + "ovf." + ri_nth(ri_ovf_names, rg_iget(ri_i_flags, i)) + " " + ri_vname(a0) + ", " + ri_vname(a1) }
+    if op == ro_select { give back head + "select " + ri_vname(a0) + ", " + ri_vname(a1) + ", " + ri_vname(aux) }
     if op == ro_fcmp { give back head + "fcmp." + ri_nth(ri_fcmp_names, rg_iget(ri_i_flags, i)) + " " + ri_vname(a0) + ", " + ri_vname(a1) }
     if ri_is_cast(op) { give back head + name + "." + ri_type_name(ty) + " " + ri_vname(a0) }
     if op == ro_stackaddr { give back head + "stack_addr %" + rg_wget(ri_s_name, aux) }
