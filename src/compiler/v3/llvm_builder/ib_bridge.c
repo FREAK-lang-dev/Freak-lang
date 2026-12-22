@@ -1306,12 +1306,13 @@ typedef struct {
     LLVMTypeRef type;
     LLVMTypeRef params[IB2_MAX_TYPED];
     int attrs[IB2_MAX_TYPED];
+    int ret_attr;
     char *names[IB2_MAX_TYPED];
     size_t count;
     char *copy;
 } ib2_signature;
 
-/* `params` items are "TYPE[ ATTR][ NAME]". */
+/* `ret` is "TYPE[ ATTR]", `params` items are "TYPE[ ATTR][ NAME]". */
 static int ib2_signature_parse(ib2_signature *sig, const char *ret, const char *params, int named) {
     memset(sig, 0, sizeof(*sig));
     sig->copy = strdup(params);
@@ -1338,7 +1339,7 @@ static int ib2_signature_parse(ib2_signature *sig, const char *ret, const char *
             sig->names[i] = rest;
         }
     }
-    LLVMTypeRef r = ib2_type_named(ret, NULL);
+    LLVMTypeRef r = ib2_type_named(ret, &sig->ret_attr);
     if (ib2_failed()) return 0;
     sig->type = LLVMFunctionType(r, sig->params, (unsigned)sig->count, 0);
     return 1;
@@ -1389,6 +1390,7 @@ static int64_t ib2_begin_function_typed(freak_word symbol, freak_word ret, freak
     if (fn) { ib2_fail("IRBuilder: @%s defined twice", sym); free(sig.copy); return 0; }
     fn = LLVMAddFunction(ib2.module, sym, sig.type);
     LLVMSetLinkage(fn, linkage);
+    if (sig.ret_attr) LLVMAddAttributeAtIndex(fn, LLVMAttributeReturnIndex, ib2_ext_attribute(sig.ret_attr));
     ib2_table_clear(&ib2.values);
     ib2_table_clear(&ib2.blocks);
     ib2.function = fn;

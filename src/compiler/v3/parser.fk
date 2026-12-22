@@ -1887,14 +1887,11 @@ task ffi_fn_display(type_name: word) -> word {
 
 -- 32-bit x86 Windows is the one target where "system" (WinAPI stdcall)
 -- differs from the C convention; everywhere else both are the C convention.
+-- V3.5 only lowers the C convention, so "system" is refused there.
 task ffi_system_is_stdcall() -> bool {
     if ffi_host_target_os() != "windows" { give back false }
     pilot arch = ffi_host_target_arch()
     give back arch == "i386" or arch == "i486" or arch == "i586" or arch == "i686" or arch == "x86"
-}
-
-task ffi_abi_is_stdcall(abi: word) -> bool {
-    give back abi == "system" and ffi_system_is_stdcall()
 }
 
 -- Normalizes a callback ABI (an extern task type's [ABI] or the argument of
@@ -1902,6 +1899,10 @@ task ffi_abi_is_stdcall(abi: word) -> bool {
 -- `label` is "callback" or "@extern_callback", matching V4's headlines.
 task ffi_check_callback_abi(raw: word, label: word, owner: word) -> word {
     if raw == "C" or raw == "c" { give back "C" }
+    if raw == "system" and ffi_system_is_stdcall() {
+        diag_error("calling convention system is stdcall on 32-bit x86 Windows, which V3.5 does not support yet in " + owner, "build for x86_64 or aarch64 Windows, where system is the C convention")
+        give back ""
+    }
     if raw == "cdecl" or raw == "system" { give back raw }
     if raw == "win64" or raw == "sysv64" {
         pilot native_cc = "sysv64"
@@ -1913,7 +1914,7 @@ task ffi_check_callback_abi(raw: word, label: word, owner: word) -> word {
         give back raw
     }
     if raw == "stdcall" or raw == "fastcall" or raw == "thiscall" or raw == "vectorcall" {
-        diag_error("calling convention " + raw + " is not supported by V3.5 yet in " + owner, "use \"C\" or \"system\" (system is stdcall on 32-bit x86 Windows and the C convention elsewhere)")
+        diag_error("calling convention " + raw + " is not supported by V3.5 yet in " + owner, "use \"C\" or \"system\"")
         give back ""
     }
     diag_error(label + " ABI is invalid in " + owner, owner + " uses " + raw + "; use \"C\", \"system\", or a supported calling convention like \"cdecl\"/\"win64\"/\"sysv64\"")
@@ -2205,6 +2206,12 @@ task ffi_builtin_names() -> word {
     pilot names = "cstring|from_cstring|alloc|free|open|symbol|close|last_error|address|extern_task|"
     names = names + "read_i8|read_u8|read_i16|read_u16|read_i32|read_u32|read_i64|read_f32|read_f64|"
     give back names + "write_i8|write_u8|write_i16|write_u16|write_i32|write_u32|write_i64|write_f32|write_f64|"
+}
+
+-- ffi::address and ffi::extern_task only change a value's type: they lower to
+-- their argument and have no runtime function.
+task ffi_builtin_is_identity(name: word) -> bool {
+    give back name == "ffi::address" or name == "ffi::extern_task"
 }
 
 task ffi_program_has_ffi() -> bool {

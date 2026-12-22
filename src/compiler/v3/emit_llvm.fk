@@ -501,7 +501,11 @@ task ir_cstring_constant(name: word, size: word, value: word) -> void {
 
 task ir_begin_function_typed(return_type: word, symbol: word, params: word) -> void {
     if llvm_builder_active { freak_ib2_begin_function_typed(symbol, return_type, params) if not llvm_builder_shadow_text { give back } }
-    ir_text("define internal " + return_type + " " + symbol + "(" + ir_typed_list_text(params) + ") \{")
+    -- "TYPE ATTR" is written "ATTR TYPE" for a result.
+    pilot header = return_type
+    if return_type.ends_with(" signext") { header = "signext " + return_type.replace(" signext", "") }
+    if return_type.ends_with(" zeroext") { header = "zeroext " + return_type.replace(" zeroext", "") }
+    ir_text("define internal " + header + " " + symbol + "(" + ir_typed_list_text(params) + ") \{")
 }
 
 task ir_call_typed(dest: word, return_type: word, callee: word, arguments: word) -> void {
@@ -1016,6 +1020,9 @@ task llvm_type_code(type_name: word) -> word {
     if type_name == "v" or type_name == "void" or type_name == "" { give back "v" }
     if type_name.starts_with("s:") { give back type_name }
     if is_shape_name(type_name) { give back "s:" + type_name }
+    -- An extern task value keeps its C signature for calls through it.
+    if type_name.starts_with("f:") { give back type_name }
+    if ffi_is_fn_type(type_name) { give back "f:" + type_name }
     give back "i"
 }
 
@@ -1192,7 +1199,11 @@ task llvm_infer_expr_type(expr_id: word) -> word {
     if kind == EXPR_INT { give back "i" }
     if kind == EXPR_FLOAT { give back "n" }
     if kind == EXPR_BOOL { give back "b" }
-    if kind == EXPR_IDENT { give back llvm_get_var_type(val) }
+    if kind == EXPR_IDENT {
+        pilot callback_type = llvm_callback_type(val)
+        if callback_type != "" { give back "f:" + callback_type }
+        give back llvm_get_var_type(val)
+    }
     if kind == EXPR_ARRAY_LIT {
         pilot items: word = array_get(ast_expr_lefts, i)
         pilot item_type = "w"
@@ -1282,6 +1293,8 @@ task llvm_infer_expr_type(expr_id: word) -> word {
     }
 
     if kind == EXPR_CALL {
+        pilot fn_type = llvm_fn_value_type(val)
+        if fn_type != "" { give back llvm_type_code(ffi_abi_freak_type(ffi_fn_ret_abi(fn_type))) }
         give back llvm_infer_call_type(val)
     }
 
@@ -1930,6 +1943,11 @@ task llvm_emit_expr(id: word) -> word {
     if kind == EXPR_INTERP { give back llvm_emit_interp(left) }
     if kind == EXPR_IDENT {
         pilot res_reg = next_reg()
+        pilot callback_type = llvm_callback_type(val)
+        if callback_type != "" {
+            ir_ptrtoint_typed(res_reg, llvm_ffi_fn_pointer_type(callback_type), llvm_ffi_callback_symbol(val))
+            give back res_reg
+        }
         ir_load(res_reg, llvm_var_ptr(val))
         give back res_reg
     }
@@ -2090,6 +2108,11 @@ task llvm_ffi_builtin_walk(emit_decls: bool) -> void {
         pilot c = names.char_at(i)
         if c == "|" {
             pilot builtin = "ffi::" + part
+            if ffi_builtin_is_identity(builtin) {
+                part = ""
+                i += 1
+                continue
+            }
             pilot symbol = llvm_map_call_name(builtin).substring(1, llvm_map_call_name(builtin).length() - 1)
             pilot ret = "i64"
             if ffi_builtin_ret(builtin) == "void" { ret = "void" }
@@ -2149,11 +2172,16 @@ task llvm_emit_ffi_decl(eid: word) -> void {
 
 -- Converts a FREAK i64 value (num travels as double bits) to the C argument.
 task llvm_ffi_arg(reg: word, arg_id: word, abi: word) -> word {
+    if ffi_abi_is_float(abi) { give back llvm_ffi_narrow(llvm_coerce_num_bits(reg, arg_id), abi) }
+    give back llvm_ffi_narrow(reg, abi)
+}
+
+-- The C value of an i64 carrier; for float widths `reg` holds double bits.
+task llvm_ffi_narrow(reg: word, abi: word) -> word {
     pilot t = llvm_ffi_type(abi)
     if t == "i64" { give back reg }
     if t == "double" or t == "float" {
-        pilot bits = llvm_coerce_num_bits(reg, arg_id)
-        pilot dbl = llvm_i64_to_double(bits)
+        pilot dbl = llvm_i64_to_double(reg)
         if t == "double" { give back dbl }
         pilot narrow = next_reg()
         ir_convert(narrow, "fptrunc", "double", dbl, "float")
@@ -2189,6 +2217,107 @@ task llvm_ffi_result(reg: word, abi: word) -> word {
     if ffi_abi_is_unsigned(abi) { ir_convert(out, "zext", t, reg, "i64") }
     else { ir_convert(out, "sext", t, reg, "i64") }
     give back out
+}
+
+-- ---------- C function pointers and @extern_callback (bible 16.5) ----------
+
+-- The extern task type of a bare @extern_callback task name, or "" when the
+-- name is a binding in scope or anything else.
+task llvm_callback_type(name: word) -> word {
+    if llvm_get_llvm_name(name) != "" or llvm_is_global(name) { give back "" }
+    give back tc_callback_value_type(name)
+}
+
+-- The extern task type held by binding `name`, or "".
+task llvm_fn_value_type(name: word) -> word {
+    pilot code = llvm_get_var_type(name)
+    if code.starts_with("f:") { give back code.substring(2, code.length() - 2) }
+    give back ""
+}
+
+task llvm_ffi_callback_symbol(name: word) -> word {
+    give back "@__freak_callback_" + llvm_c_safe_ident(name)
+}
+
+-- `RET (PARAMS)*`, for readers of the text form that check pointer types.
+task llvm_ffi_fn_pointer_type(fn_type: word) -> word {
+    pilot out = llvm_ffi_type(ffi_fn_ret_abi(fn_type)) + " ("
+    pilot j = 0
+    repeat ffi_fn_param_count(fn_type) times {
+        if j > 0 { out = out + ", " }
+        out = out + llvm_ffi_type(ffi_fn_param_abi(fn_type, j))
+        j += 1
+    }
+    give back out + ")*"
+}
+
+-- The C entry of one @extern_callback task: C widths in, the FREAK task's
+-- i64 carriers through, C width out. Entries come before every task body so
+-- any task can take their address.
+task llvm_emit_callback_entry(sid: int) -> void {
+    pilot name: word = array_get(ast_stmt_names, sid)
+    pilot fn_type = ffi_callback_fn_type(ffi_callback_extra(sid))
+    pilot ret_abi = ffi_fn_ret_abi(fn_type)
+    pilot ret_type = llvm_ffi_type(ret_abi)
+    pilot target = llvm_user_task_symbol(name)
+    pilot count = ffi_fn_param_count(fn_type)
+    -- The in-process builder resolves globals by name; the task's body comes
+    -- later in the module. The text form allows the forward use.
+    if llvm_builder_active {
+        pilot returns_void = 0
+        if ret_abi == "void" { returns_void = 1 }
+        freak_ib2_declare(target, returns_void, count)
+    }
+    pilot params = ""
+    pilot j = 0
+    repeat count times {
+        pilot abi = ffi_fn_param_abi(fn_type, j)
+        params = params + llvm_ffi_type(abi) + llvm_ffi_param_attr(abi) + " %p" + word_from_int(j) + "|"
+        j += 1
+    }
+    -- The callee extends a small integer result, as Clang emits it.
+    ir_begin_function_typed(ret_type + llvm_ffi_param_attr(ret_abi), llvm_ffi_callback_symbol(name), params)
+    ir_label("entry")
+    pilot args = ""
+    j = 0
+    repeat count times {
+        args = args + llvm_ffi_result("%p" + word_from_int(j), ffi_fn_param_abi(fn_type, j)) + "|"
+        j += 1
+    }
+    if ret_abi == "void" {
+        ir_call_void(target, args)
+        ir_ret_typed("void", "")
+    } else {
+        pilot raw = next_reg()
+        ir_call(raw, target, args)
+        ir_ret_typed(ret_type, llvm_ffi_narrow(raw, ret_abi))
+    }
+    ir_end_function()
+}
+
+-- `f(args)` through a binding that holds an extern task value.
+task llvm_emit_fn_value_call(val: word, fn_type: word, left: word) -> word {
+    pilot address = next_reg()
+    ir_load(address, llvm_var_ptr(val))
+    pilot callee = next_reg()
+    ir_convert(callee, "inttoptr", "i64", address, "i8*")
+    pilot args = ""
+    pilot j = 0
+    repeat tc_arg_count(left) times {
+        pilot arg_id = word_from_int(tc_arg_at(left, j))
+        pilot abi = ffi_fn_param_abi(fn_type, j)
+        pilot reg = llvm_ffi_arg(llvm_emit_expr(arg_id), arg_id, abi)
+        args = args + llvm_ffi_type(abi) + llvm_ffi_param_attr(abi) + " " + reg + "|"
+        j += 1
+    }
+    pilot ret_abi = ffi_fn_ret_abi(fn_type)
+    if ret_abi == "void" {
+        ir_call_typed("", "void", callee, args)
+        give back "0"
+    }
+    pilot raw = next_reg()
+    ir_call_typed(raw, llvm_ffi_type(ret_abi), callee, args)
+    give back llvm_ffi_result(raw, ret_abi)
 }
 
 task llvm_emit_ffi_call(val: word, extra: word, left: word) -> word {
@@ -2241,6 +2370,9 @@ task llvm_emit_oni_summon(left: word) -> word {
 }
 
 task llvm_emit_call(expr_id: word, val: word, left: word) -> word {
+    pilot fn_type = llvm_fn_value_type(val)
+    if fn_type != "" { give back llvm_emit_fn_value_call(val, fn_type, left) }
+    if ffi_builtin_is_identity(val) { give back llvm_emit_expr(word_from_int(tc_arg_at(left, 0))) }
     if emt_is_extern(val) {
         pilot ffi_extra = ffi_extern_extra(val)
         if ffi_extra != "" { give back llvm_emit_ffi_call(val, ffi_extra, left) }
@@ -5051,8 +5183,16 @@ task emit_llvm_program() -> bool {
     }
     llvm_emit_line("")
 
-    -- Emit user tasks
+    -- C entries of @extern_callback tasks
     pilot i = 0
+    repeat top_count times {
+        pilot callback_sid = word_to_int(array_get(ast_top_stmts, i))
+        if ffi_callback_extra(callback_sid) != "" and sl_emit_task(callback_sid) { llvm_emit_callback_entry(callback_sid) }
+        i += 1
+    }
+
+    -- Emit user tasks
+    i = 0
     repeat top_count times {
         pilot cur_id: word = array_get(ast_top_stmts, i)
         pilot kind: word = array_get(ast_stmt_kinds, word_to_int(cur_id))
