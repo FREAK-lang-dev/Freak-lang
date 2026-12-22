@@ -39,9 +39,14 @@ pilot mut preview_size_sections = false
 -- exactly what they were.
 pilot mut preview_debug_lines = false
 pilot mut preview_root_mode = ""
--- Diagnostic rendering reads the user's source once, only to quote it.
+-- The Hangar package graph `freak build --v4` prepared and verified for the
+-- source's project: its lock schema 2 snapshot and the project's directory.
+-- The launcher only passes them on; "" builds without a graph.
+pilot mut preview_graph = ""
+pilot mut preview_project = ""
+-- Diagnostic rendering reads each file it quotes once: the one last quoted.
 pilot mut preview_source_text = ""
-pilot mut preview_source_loaded = false
+pilot mut preview_source_file = ""
 
 task preview_fail(message: word) -> bool {
     if preview_error == "" { preview_error = message }
@@ -230,6 +235,10 @@ task preview_module(source: word) -> word {
             if build_directory != "" { process::command_arg(command, "debugdir=" + build_directory) }
         }
     }
+    if preview_graph != "" {
+        process::command_arg(command, "graph=" + preview_graph)
+        process::command_arg(command, "project=" + preview_project)
+    }
     pilot output = preview_capture(command, "V4 frontend/codegen", 120000, 33554432)
     if preview_error != "" { give back "" }
     pilot module = preview_protocol_module(output)
@@ -247,16 +256,68 @@ task preview_module(source: word) -> word {
 
 -- ---------------------------------------------------------------------
 -- Engine diagnostics. Each record is SEVERITY|FILE@START:END|MESSAGE|HELP
--- (freak_diag over freak_span) with byte offsets into the one source file.
--- They render as V3 renders its own: a header, an arrow with
--- path:line:column, the source line, and carets under the span.
+-- (freak_diag over freak_span) with byte offsets into the build's input:
+-- the source file, or in a multi-module build the joined modules, whose
+-- ranges the engine lists as `v4-module id=N origin=O start=S end=E path=P`
+-- lines before any record. They render as V3 renders its own: a header, an
+-- arrow with path:line:column, the source line, and carets under the span.
 -- ---------------------------------------------------------------------
 task preview_source_for(source: word) -> word {
-    if not preview_source_loaded {
-        preview_source_loaded = true
+    if preview_source_file != source {
+        preview_source_file = source
+        preview_source_text = ""
         if fs::exists(source) { preview_source_text = fs::read(source) }
     }
     give back preview_source_text
+}
+
+-- The v4-module lines of an engine report, one per line. Only the lines
+-- before the module text count.
+task preview_module_rows(output: word) -> word {
+    pilot rows = word_builder::with_capacity(256)
+    pilot mut index = 0
+    repeat until index >= output.length() {
+        pilot mut line = preview_protocol_line(output, index)
+        index += line.length() + 1
+        if line.ends_with("\r") { line = line.substring(0, line.length() - 1) }
+        if line == "@@V4-MODULE" { break }
+        if line.starts_with("v4-module id=") { word_builder::append(rows, line + "\n") }
+    }
+    give back word_builder::finish(rows)
+}
+
+-- The value of ` NAME=value` in a v4-module line; path is the last field
+-- and may hold spaces.
+task preview_module_field(row: word, name: word) -> word {
+    pilot marker = " " + name + "="
+    pilot mut index = 0
+    repeat until index + marker.length() > row.length() {
+        if row.substring(index, marker.length()) == marker {
+            pilot start = index + marker.length()
+            if name == "path" { give back row.substring(start, row.length() - start) }
+            pilot mut stop = start
+            repeat until stop >= row.length() or row.char_at(stop) == " " { stop += 1 }
+            give back row.substring(start, stop - start)
+        }
+        index += 1
+    }
+    give back ""
+}
+
+-- The v4-module line whose byte range holds OFFSET, or "" (a one-file
+-- build lists none).
+task preview_module_at(rows: word, offset: int) -> word {
+    pilot mut index = 0
+    repeat until index >= rows.length() {
+        pilot row = preview_line(rows, index)
+        index += row.length() + 1
+        pilot start = preview_module_field(row, "start")
+        pilot stop = preview_module_field(row, "end")
+        if preview_digits(start) and preview_digits(stop) {
+            if offset >= word_to_int(start) and offset <= word_to_int(stop) { give back row }
+        }
+    }
+    give back ""
 }
 
 task preview_digits(text: word) -> bool {
@@ -304,8 +365,9 @@ task preview_spaces(count: int) -> word {
     give back word_builder::finish(builder)
 }
 
--- Returns false when LINE is not a diagnostic record.
-task preview_render_record(line: word, source: word) -> bool {
+-- Returns false when LINE is not a diagnostic record. ROWS places its
+-- offsets (preview_module_rows); without a row they are in ENTRY.
+task preview_render_record(line: word, entry: word, rows: word) -> bool {
     pilot severity = preview_severity_name(preview_record_field(line, 0))
     pilot span = preview_record_field(line, 1)
     pilot message = preview_record_field(line, 2)
@@ -323,8 +385,18 @@ task preview_render_record(line: word, source: word) -> bool {
     pilot start_text = span.substring(at + 1, colon - at - 1)
     pilot end_text = span.substring(colon + 1, span.length() - colon - 1)
     if not preview_digits(start_text) or not preview_digits(end_text) { give back false }
-    pilot text = preview_source_for(source)
+    pilot mut source = entry
     pilot mut start = word_to_int(start_text)
+    pilot mut stop = word_to_int(end_text)
+    pilot row = preview_module_at(rows, start)
+    if row != "" {
+        pilot base = word_to_int(preview_module_field(row, "start"))
+        start -= base
+        stop -= base
+        -- The entry keeps the spelling the build was given.
+        if base > 0 { source = preview_module_field(row, "path") }
+    }
+    pilot text = preview_source_for(source)
     if start > text.length() { start = text.length() }
     pilot mut line_number = 1
     pilot mut line_start = 0
@@ -336,7 +408,6 @@ task preview_render_record(line: word, source: word) -> bool {
     pilot mut line_end = line_start
     repeat until line_end >= text.length() or text.char_at(line_end) == "\n" { line_end += 1 }
     if line_end > line_start and text.char_at(line_end - 1) == "\r" { line_end -= 1 }
-    pilot mut stop = word_to_int(end_text)
     if stop > line_end { stop = line_end }
     pilot mut width = stop - start
     if width < 1 { width = 1 }
@@ -371,6 +442,7 @@ task preview_render_output(output: word, source: word) -> word {
     pilot mut errors = ""
     pilot mut stage = ""
     pilot mut root_syntax = false
+    pilot rows = preview_module_rows(output)
     repeat until index >= output.length() {
         pilot mut line = preview_protocol_line(output, index)
         index += line.length() + 1
@@ -380,7 +452,7 @@ task preview_render_output(output: word, source: word) -> word {
         else if line.starts_with("v4-aborted-after=") { stage = line.substring(17, line.length() - 17) }
         else if line.starts_with("v4-native-contract-error=") { say "error: " + line.substring(25, line.length() - 25); say "" }
         else if line.starts_with("v4-source-read-error=") { say "error: cannot read source " + line.substring(21, line.length() - 21); say "" }
-        else if preview_render_record(line, source) {
+        else if preview_render_record(line, source, rows) {
             pilot message = preview_record_field(line, 2)
             if message == "root pilot needs bootstrap mode" or message == "unexpected token at top level" { root_syntax = true }
         }
@@ -779,7 +851,8 @@ task preview_publish(source: word, requested: word, build: bool) -> bool {
 -- Trailing options after the fixed positions. Each may appear once.
 -- --opt=N is the Clang level for build; --target=TRIPLE selects the module
 -- and link target (cross links need a sysroot for it); --bootstrap-root admits V3-style
--- root pilots and root statements for this one file; -g adds line tables.
+-- root pilots and root statements for this one file; -g adds line tables;
+-- --graph=SNAPSHOT --project=DIRECTORY name the prepared package graph.
 task preview_options(command: word, first: int) -> bool {
     pilot argc = process::args_count()
     pilot mut index = first
@@ -808,12 +881,19 @@ task preview_options(command: word, first: int) -> bool {
             target_seen = true
         } else if option == "--bootstrap-root" and preview_root_mode == "" {
             preview_root_mode = "bootstrap"
+        } else if option.starts_with("--graph=") and preview_graph == "" {
+            preview_graph = option.substring(8, option.length() - 8)
+            if preview_graph == "" { give back false }
+        } else if option.starts_with("--project=") and preview_project == "" {
+            preview_project = option.substring(10, option.length() - 10)
+            if preview_project == "" { give back false }
         } else {
             give back false
         }
         index += 1
     }
-    give back true
+    -- One describes the other: a snapshot without its project places nothing.
+    give back (preview_graph == "") == (preview_project == "")
 }
 
 task preview_main() -> void {
@@ -824,6 +904,7 @@ task preview_main() -> void {
         say "  freak-v4 check SOURCE.fk [--target=TRIPLE] [--bootstrap-root]"
         say "  freak-v4 emit SOURCE.fk --output=ABSOLUTE.ll [-g] [--target=TRIPLE] [--bootstrap-root]"
         say "  freak-v4 build SOURCE.fk --output=ABSOLUTE_BINARY [--opt=0-3] [--lto=thin|full] [--size-sections] [-g] [--target=TRIPLE] [--bootstrap-root]"
+        say "  Projects with packages: freak build --v4, which verifies hangar.lock and passes --graph=SNAPSHOT --project=DIRECTORY"
         give back
     }
     pilot command = process::arg(1)
@@ -848,6 +929,10 @@ task preview_main() -> void {
     -- positional root mode.
     if preview_debug_lines and preview_locked_source == "byte-verified" {
         say "FREAK V4 preview: -g needs an unlocked-development V4 bundle; the byte-verified engine predates line tables"
+        process::exit(1)
+    }
+    if preview_graph != "" and preview_locked_source == "byte-verified" {
+        say "FREAK V4 preview: a Hangar project needs an unlocked-development V4 bundle; the byte-verified engine predates packages"
         process::exit(1)
     }
     if preview_admit() {
