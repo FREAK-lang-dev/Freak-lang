@@ -179,19 +179,28 @@ task cli_box_line(width: int) -> word {
 }
 
 task cli_box_top(width: int) -> word {
+    if cli_fx_stage_ready() { give back "  " + cli_fx_gradient(BOX_TL + cli_box_line(width) + BOX_TR, 0) }
     give back "  " + C_DIM + BOX_TL + cli_box_line(width) + BOX_TR + C_RESET
 }
 
 task cli_box_bot(width: int) -> word {
+    if cli_fx_stage_ready() { give back "  " + cli_fx_gradient(BOX_BL + cli_box_line(width) + BOX_BR, 0) }
     give back "  " + C_DIM + BOX_BL + cli_box_line(width) + BOX_BR + C_RESET
 }
 
 task cli_box_mid(content: word, width: int) -> word {
+    if cli_fx_stage_ready() {
+        -- Interactive screens deal their rows out one by one. Live builds
+        -- draw cards with cli_view_card_*, never with these boxes.
+        time::sleep(CLI_FX_ROW_MS)
+        give back "  " + cli_fx_gradient(BOX_V, 0) + " " + content
+    }
     -- Pad content to width (rough — no ANSI-aware length calc)
     give back "  " + C_DIM + BOX_V + C_RESET + " " + content
 }
 
 task cli_box_sep(width: int) -> word {
+    if cli_fx_stage_ready() { give back "  " + cli_fx_gradient(BOX_VR + cli_box_line(width) + BOX_VL, 0) }
     give back "  " + C_DIM + BOX_VR + cli_box_line(width) + BOX_VL + C_RESET
 }
 
@@ -330,7 +339,8 @@ task cli_show_help() -> void {
     say cli_box_mid("  " + C_DIM + "Live view on terminals; FREAK_PLAIN=1 turns it off" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--reduced-motion" + C_RESET + "  " + C_DIM + "Any command: calm status line, no scenes" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--no-animation" + C_RESET + "    " + C_DIM + "Any command: nothing on screen moves" + C_RESET, 45)
-    say cli_box_mid("  " + C_DIM + "--motion=full|reduced|off; FREAK_MOTION sets the default" + C_RESET, 45)
+    say cli_box_mid("  " + C_DIM + "--motion=1000|full|reduced|off; FREAK_MOTION sets the default" + C_RESET, 45)
+    say cli_box_mid("  " + C_DIM + "1000 adds a finale after build and check" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--O0..--O3" + C_RESET + "        " + C_DIM + "Clang optimization (default: 2)" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "+03" + C_RESET + "               " + C_DIM + "+03 — FINAL FORM" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--flto / --tlto" + C_RESET + "   " + C_DIM + "Full / thin LTO" + C_RESET, 45)
