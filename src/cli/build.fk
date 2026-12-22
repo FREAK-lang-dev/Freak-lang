@@ -3258,6 +3258,8 @@ task cli_runtime_link_plan(runtime_dir: word, lto: word, cross: word, runtime_po
     if cli_link_is_windows(cross) and cross == "" and lto == "off" and runtime_obj_ext != "" and not cli_link_tls {
         give back "bundle"
     }
+    pilot prebuilt = cli_prebuilt_plan(runtime_dir, lto, cross, runtime_policy, runtime_stats)
+    if prebuilt != "" { give back prebuilt }
     give back "source"
 }
 
@@ -3782,7 +3784,8 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
     -- Unavailable, unsafe, unsupported or bounded-out caches keep source mode.
     pilot link_input = cli_ib_link_input(transpiled_file)
     cli_runtime_cache_ffi_source = src_file
-    pilot cached = cli_runtime_cache_build(clang_executable, link_input, out_bin, runtime_dir, target, opt, lto, cross)
+    pilot mut cached = cli_prebuilt_build(clang_executable, link_input, out_bin, runtime_dir, target, opt, lto, cross)
+    if cached < 0 { cached = cli_runtime_cache_build(clang_executable, link_input, out_bin, runtime_dir, target, opt, lto, cross) }
     if cached == 1 { give back out_bin }
     pilot compiled = false
     if cached < 0 {
@@ -4948,6 +4951,8 @@ task cli_build_profile(src_file: word, target: word, profile: word, opt: word, l
     }
     cli_ib_prepare(src_file, target, opt, lto, cross)
     if not owns_clock or cross != "" { hash_driver = "" }
+    -- Packaged runtime objects need no early hash of Clang's own files.
+    if cli_prebuilt_plan(cli_find_runtime_dir(), lto, cross, runtime_policy, runtime_stats) != "" { hash_driver = "" }
     pilot transpiled: word = cli_transpile_for_build(src_file, source, target, hash_driver)
     if transpiled == "" {
         cli_runtime_cache_cancel_hash()

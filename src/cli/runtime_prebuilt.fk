@@ -1,0 +1,154 @@
+-- Packaged runtime objects for native Linux and macOS builds.
+--
+-- A release archive may carry FREAK's C runtime already compiled, under
+-- runtime/prebuilt/, next to the sources it came from. This freak accepts
+-- only the exact set it was built with: the SHA-256 of prebuilt.manifest is
+-- stamped into the executable, and the manifest pins every object and every
+-- runtime source those objects were compiled from. Anything that doesn't
+-- match (an edited runtime source, a mixed-up install, another target, a
+-- link that fails) goes back to the runtime sources and the object cache.
+--
+-- This gives the objects the trust of the runtime sources beside them and
+-- no more: whoever can rewrite this install can rewrite freak itself.
+
+-- Stamped by tools/prebuilt_runtime.py for packaged builds. "none" (every
+-- source checkout) turns the feature off.
+pilot FREAK_RUNTIME_PREBUILT_SHA256 = "none"
+fixed pilot CLI_PREBUILT_SCHEMA = "freak-runtime-prebuilt-v1"
+
+-- The verified manifest text for this process, read once.
+pilot mut cli_prebuilt_text = ""
+pilot mut cli_prebuilt_from = ""
+
+task cli_prebuilt_manifest(runtime_dir: word) -> word {
+    if not cli_run_valid_sha256(FREAK_RUNTIME_PREBUILT_SHA256) { give back "" }
+    if cli_prebuilt_from == runtime_dir { give back cli_prebuilt_text }
+    cli_prebuilt_from = runtime_dir
+    cli_prebuilt_text = ""
+    pilot path = cli_runtime_cache_canonical(runtime_dir + "/prebuilt/prebuilt.manifest")
+    if path == "" { give back "" }
+    pilot read = fs::read_bytes_limit_ticket(path, CLI_RUNTIME_CACHE_META_LIMIT)
+    if not fs::result_ok(read) { fs::result_release(read) give back "" }
+    pilot bytes: ByteBuffer = fs::result_bytes(read)
+    fs::result_release(read)
+    if bytes.status() == 0 and fs::sha256_bytes(bytes).to_lower() == FREAK_RUNTIME_PREBUILT_SHA256 {
+        pilot text = bytes.to_word()
+        if bytes.status() == 0 and text.starts_with(CLI_PREBUILT_SCHEMA + "\n") { cli_prebuilt_text = text }
+    }
+    bytes.release()
+    give back cli_prebuilt_text
+}
+
+-- "" unless this build may link the packaged objects; else the plan name
+-- `freak run` puts in its fingerprint. LTO, cross, size-section and
+-- non-default runtime builds need runtime objects of their own, and Clang
+-- argument overrides can ask for any code at all.
+task cli_prebuilt_plan(runtime_dir: word, lto: word, cross: word, policy: word, stats: word) -> word {
+    if runtime_dir == "" or cli_is_windows() or cross != "" or lto != "off" { give back "" }
+    if policy != "default" or stats != "off" or cli_size_sections { give back "" }
+    if process::env("FREAK_RUNTIME_BUNDLE") == "off" { give back "" }
+    if process::env("CCC_OVERRIDE_OPTIONS") != "" or process::env("CCC_ADD_ARGS") != "" { give back "" }
+    if cli_prebuilt_manifest(runtime_dir) == "" { give back "" }
+    give back "prebuilt:" + FREAK_RUNTIME_PREBUILT_SHA256
+}
+
+-- The selected Clang must link for the platform the objects were made for.
+task cli_prebuilt_target_matches(wanted: word, clang_executable: word) -> bool {
+    pilot command = process::command_new(clang_executable)
+    process::command_arg(command, "-dumpmachine")
+    pilot native = cli_canonical_target_triple(cli_tool_capture(command, false).trim())
+    if native == "" or cli_tool_capture_problem != "" { give back false }
+    if cli_target_arch_family(native) != cli_target_arch_family(wanted) { give back false }
+    if cli_target_os_family(native) != cli_target_os_family(wanted) { give back false }
+    if wanted.ends_with("-gnu") and not native.ends_with("-gnu") { give back false }
+    give back true
+}
+
+-- Copies one verified object into this build's private stage, so the
+-- linker reads the bytes that were checked.
+task cli_prebuilt_stage_object(runtime_dir: word, name: word, digest: word, stage: int) -> bool {
+    pilot path = cli_runtime_cache_canonical(runtime_dir + "/prebuilt/" + name)
+    if path == "" { give back false }
+    pilot read = fs::read_bytes_limit_ticket(path, CLI_RUNTIME_CACHE_FILE_LIMIT)
+    if not fs::result_ok(read) { fs::result_release(read) give back false }
+    pilot bytes: ByteBuffer = fs::result_bytes(read)
+    fs::result_release(read)
+    pilot mut valid = bytes.status() == 0 and bytes.length() > 0 and fs::sha256_bytes(bytes).to_lower() == digest
+    if valid {
+        pilot copied = fs::write_relative_bytes_checked(stage, name, bytes)
+        valid = fs::result_ok(copied)
+        fs::result_release(copied)
+    }
+    bytes.release()
+    give back valid
+}
+
+-- Manifest rows after the schema line:
+--   target <triple>
+--   object <unit> <sha256>            unit = cli_runtime_cache_stem
+--   source <unit> <sha256> <path>     path relative to runtime/
+--   end
+-- Stages every object this build links after checking that the sources it
+-- came from are still the installed ones.
+task cli_prebuilt_stage(runtime_dir: word, units: int, stage: int, clang_executable: word) -> bool {
+    pilot rows = cli_prebuilt_manifest(runtime_dir).split("\n")
+    pilot mut needed = " "
+    pilot mut index = 0
+    repeat until index >= array_len(units) {
+        needed = needed + cli_runtime_cache_stem(array_get(units, index)) + " "
+        index += 1
+    }
+    pilot mut staged = 0
+    pilot mut target_ok = false
+    pilot mut complete = false
+    index = 1
+    repeat until index >= rows.length() {
+        pilot row: word = rows[index]
+        pilot fields = row.split(" ")
+        pilot kind: word = fields[0]
+        if kind == "end" { complete = true }
+        if kind == "target" and fields.length() == 2 {
+            target_ok = cli_prebuilt_target_matches(fields[1], clang_executable)
+            if not target_ok { give back false }
+        }
+        if kind == "object" and fields.length() == 3 {
+            if needed.contains(" " + fields[1] + " ") {
+                if not cli_prebuilt_stage_object(runtime_dir, fields[1] + ".o", fields[2], stage) { give back false }
+                staged += 1
+            }
+        }
+        if kind == "source" and fields.length() == 4 {
+            if needed.contains(" " + fields[1] + " ") {
+                if cli_run_file_sha256(runtime_dir + "/" + fields[3]) != fields[2] { give back false }
+            }
+        }
+        index += 1
+    }
+    give back complete and target_ok and staged == array_len(units)
+}
+
+-- 1: linked with packaged runtime objects. -1: build from the sources.
+task cli_prebuilt_build(executable: word, transpiled: word, output: word, runtime_dir: word, target: word, opt: word, lto: word, cross: word) -> int {
+    if cli_prebuilt_plan(runtime_dir, lto, cross, cli_runtime_cache_policy, cli_runtime_cache_stats) == "" { give back -1 }
+    pilot stage = cli_runtime_cache_stage()
+    if stage == 0 { give back -1 }
+    pilot units = cli_runtime_cache_units(runtime_dir, target, cross)
+    pilot lap = sw_begin("packaged runtime check")
+    pilot mut valid = cli_prebuilt_stage(runtime_dir, units, stage, executable)
+    pilot ms = sw_end(lap)
+    if valid {
+        cli_runtime_cache_note("prebuilt", "runtime", FREAK_RUNTIME_PREBUILT_SHA256)
+        valid = cli_runtime_cache_link(executable, stage, units, transpiled, output, runtime_dir, opt, lto, cross, false)
+        if valid { valid = cli_build_regular_output(output) }
+        if not valid {
+            say "  " + C_BYELLOW + SYM_RING + C_RESET + " The packaged runtime did not link here; building it from source."
+            cli_delete_derived_artifact(output)
+        }
+    } else {
+        cli_runtime_cache_note("fallback", "prebuilt", "")
+    }
+    array_release(units)
+    cli_runtime_cache_cleanup(stage)
+    if valid { give back 1 }
+    give back -1
+}
