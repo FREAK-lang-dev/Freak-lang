@@ -21,7 +21,7 @@ from PIL import Image
 
 OUT = Path(__file__).resolve().parents[2] / "src/cli/waifu_art.fk"
 # Order of the CLI_WAIFU_* moods in src/cli/waifu.fk.
-MOODS = ["idle", "talk", "blink", "dere", "judge", "happy", "wink"]
+MOODS = ["idle", "talk", "blink", "dere", "judge", "happy", "wink", "rage"]
 SIZE = 240         # 24x12 cells of the 10x20 pixels Windows Terminal gives Sixel
 BAND = 6           # pixel rows in one Sixel band
 IMAGE_COLORS = 40  # shared by every mood; more only adds bytes
@@ -42,7 +42,7 @@ def eye(cx,cy,m,flip):
         return f'<g transform="{tr}"><path d="M-25 6 Q-2 -22 23 5" fill="none" stroke="{lash}" stroke-width="7" stroke-linecap="round"/><path d="M-24 5 l-9 -5 M-19 -1 l-8 -7" stroke="{lash}" stroke-width="4" stroke-linecap="round"/></g>'
     if m=='blink':
         return f'<g transform="{tr}"><path d="M-25 2 Q-2 16 23 4" fill="none" stroke="{lash}" stroke-width="7" stroke-linecap="round"/><path d="M-24 3 l-9 3 M-18 8 l-6 6" stroke="{lash}" stroke-width="4" stroke-linecap="round"/></g>'
-    half=m in('judge','dere'); top=-6 if half else -18
+    half=m in('judge','dere','rage'); top=-6 if half else -18
     look={'judge':0,'dere':(9 if flip else -9)}.get(m,2)
     cid=f'c{int(cx)}{m}'
     white=f'M-25 2 Q-20 {top} 0 {top-2} Q19 {top} 23 6 Q17 19 0 19 Q-17 19 -25 2Z'
@@ -56,19 +56,19 @@ def eye(cx,cy,m,flip):
     return f'<g transform="{tr}">{ir}{lid}{crease}</g>'
 def brow(cx,m,flip):
     s=-1 if flip else 1
-    d={'judge':'M-24 -9 Q0 -6 22 7','happy':'M-24 0 Q-2 -14 22 -4','dere':'M-24 4 Q0 -6 22 -5'}.get(m,'M-25 -1 Q-2 -9 22 3')
-    y={'judge':196,'happy':186}.get(m,190)
+    d={'judge':'M-24 -9 Q0 -6 22 7','rage':'M-26 -15 Q0 -8 24 13','happy':'M-24 0 Q-2 -14 22 -4','dere':'M-24 4 Q0 -6 22 -5'}.get(m,'M-25 -1 Q-2 -9 22 3')
+    y={'judge':196,'rage':198,'happy':186}.get(m,190)
     return f'<path transform="translate({cx} {y}) scale({s} 1)" d="{d}" fill="none" stroke="#8c1f68" stroke-width="5.5" stroke-linecap="round"/>'
 MOUTH={'idle':'<path d="M226 297 Q240 302 256 295" fill="none" stroke="#a83650" stroke-width="4.5" stroke-linecap="round"/><path d="M233 306 Q241 309 249 305" fill="none" stroke="#e59a92" stroke-width="3" stroke-linecap="round"/>',
 'talk':'<path d="M224 292 Q241 286 258 292 Q254 315 241 315 Q228 315 224 292Z" fill="#8e2440"/><path d="M229 293 Q241 289 253 293 L251 297 H231Z" fill="#fff"/><path d="M231 308 Q241 301 251 308 Q247 315 241 315 Q235 315 231 308" fill="#f0788a"/>',
 'happy':'<path d="M212 288 Q240 298 268 288 Q264 320 240 321 Q216 320 212 288Z" fill="#8e2440"/><path d="M216 290 Q240 299 264 290 L262 298 Q240 305 218 298Z" fill="#fff"/><path d="M224 312 Q240 300 256 312 Q250 321 240 321 Q230 321 224 312" fill="#f0788a"/>',
 'judge':'<path d="M225 303 Q240 290 257 302" fill="none" stroke="#a83650" stroke-width="5" stroke-linecap="round"/>',
 'dere':'<path d="M225 299 Q232 293 240 299 Q248 305 256 298" fill="none" stroke="#a83650" stroke-width="4.5" stroke-linecap="round"/>'}
-MOUTH['blink']=MOUTH['idle'];MOUTH['wink']=MOUTH['idle'].replace('256 295','262 288')
+MOUTH['rage']='<path d="M212 292 Q226 280 240 286 Q254 280 268 292 Q272 322 240 323 Q208 322 212 292Z" fill="#8e2440"/><path d="M216 292 Q240 282 264 292 L262 300 L254 296 L240 299 L226 296 L218 300Z" fill="#fff"/><path d="M224 315 Q240 302 256 315 Q250 322 240 322 Q230 322 224 315Z" fill="#f0788a"/>';MOUTH['blink']=MOUTH['idle'];MOUTH['wink']=MOUTH['idle'].replace('256 295','262 288')
 def svg(m,hair=('#ff4fa3','#c22b86','#7d1c66','#ffb0dc')):
     H,h,D,L=hair
     el,er=(m,m) if m!='wink' else ('idle','happy')
-    blush={'dere':.75,'happy':.5}.get(m,.16)
+    blush={'dere':.75,'rage':1,'happy':.5}.get(m,.16)
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480" width="480" height="480">
 <defs><linearGradient id="iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f6fd0"/><stop offset=".55" stop-color="#23c4ff"/><stop offset="1" stop-color="#9ff6ff"/></linearGradient>
 <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{H}"/><stop offset=".62" stop-color="{H}"/><stop offset="1" stop-color="{h}"/></linearGradient>
@@ -95,6 +95,7 @@ def svg(m,hair=('#ff4fa3','#c22b86','#7d1c66','#ffb0dc')):
 <path d="M160 150 H320 L318 196 Q300 176 284 196 Q262 176 246 204 Q226 176 208 198 Q186 176 163 200Z" fill="#eda892" opacity=".75"/>
 <ellipse cx="190" cy="268" rx="30" ry="16" fill="url(#bl)"/><ellipse cx="290" cy="268" rx="30" ry="16" fill="url(#bl)"/>
 {'<path d="M178 264 l-6 11 M190 264 l-6 11 M202 264 l-6 11 M286 264 l-6 11 M298 264 l-6 11 M310 264 l-6 11" stroke="#e8506a" stroke-width="3" stroke-linecap="round"/>' if m=='dere' else ''}
+{'<path d="M160 190 C156 250 166 284 194 312 C212 330 228 341 240 342 C252 341 268 330 286 312 C314 284 324 250 320 190Z" fill="#ff3b4e" opacity=".28"/>' if m=='rage' else ''}
 {eye(202,232,el,False)}{eye(278,232,er,True)}
 <path d="M239 258 Q236 270 241 273" fill="none" stroke="#d98f80" stroke-width="3" stroke-linecap="round"/>
 {MOUTH[m]}<circle cx="272" cy="308" r="2.6" fill="#5a2438"/>
@@ -103,6 +104,7 @@ def svg(m,hair=('#ff4fa3','#c22b86','#7d1c66','#ffb0dc')):
 <path d="M172 196 C178 166 190 148 206 134 M208 164 C216 146 226 136 238 126 M254 160 C262 142 268 134 276 128 M292 178 C292 158 296 146 300 138" fill="none" stroke="{h}" stroke-width="4" stroke-linecap="round"/>
 <path d="M158 168 Q176 142 204 146 Q186 156 172 178 Q164 170 158 168Z M256 146 Q296 138 322 166 Q312 168 306 178 Q288 156 256 146Z" fill="{L}" opacity=".85"/>
 {brow(202,m,False)}{brow(278,m,True)}
+{'<g stroke="#e0142c" stroke-width="7" stroke-linecap="round" fill="none" transform="translate(292 178)"><path d="M-15 -5 Q-4 -4 -5 -16 M15 -5 Q4 -4 5 -16 M-15 6 Q-4 5 -5 17 M15 6 Q4 5 5 17"/></g>' if m=='rage' else ''}
 <!-- side locks -->
 <path d="M150 170 C134 220 142 290 132 350 C128 380 118 402 106 420 C136 408 156 376 160 336 C164 296 158 260 160 226Z" fill="url(#hair)"/><path d="M330 170 C346 220 338 290 348 350 C352 380 362 402 374 420 C344 408 324 376 320 336 C316 296 322 260 320 226Z" fill="url(#hair)"/>
 <path d="M146 220 C142 290 146 340 126 396 M334 220 C338 290 334 340 354 396" fill="none" stroke="{L}" stroke-width="4" opacity=".7" stroke-linecap="round"/>
@@ -125,6 +127,7 @@ FACE = {
 'blink':{17:'  SSSS  SSSS  ',18:'  SSSS  SSSS  ',19:' EEEEE  EEEEE ',20:'  SSSS  SSSS  ',21:'SSSSSSSSSSSSSS',24:'     MMMM     '},
 'dere': {17:'  SSSS  SSSS  ',18:' EEEEE  EEEEE ',19:'  DcWW  DcWW  ',20:'  CCSS  CCSS  ',21:'SBbBbS  SBbBbS',24:'     MsMs     ',23:'              '},
 'judge':{16:'  PPS    SPP  ',17:'  SSPP  PPSS  ',18:' EEEEE  EEEEE ',19:'  WDcW  WcDW  ',20:'  SCSS  SSCS  ',21:'SSSSSSSSSSSSSS',24:'     SMMS     ',25:'    SMSSMS    '},
+'rage': {16:' PPS      SPP ',17:'  SPPP  PPPS  ',18:' EEEEE  EEEEE ',19:'  WDcW  WcDW  ',20:'  SCSS  SSCS  ',21:'bBBBSSSSSSBBBb',23:'     MMMM     ',24:'    MWWWWM    ',25:'    MmmmmM    '},
 'happy':{17:'  SSSS  SSSS  ',18:'  SEES  SEES  ',19:'  ESSE  ESSE  ',20:' ESSSSSSSSSSE ',21:'SBBBSSSSSSBBBS',24:'    MWWWWM    ',25:'     mmmm     '},
 'wink': {17:'  EEEE  SSSS  ',18:' EWcDW  SEES  ',19:'  WCcW  ESSE  ',20:'  SCCS SSSSSE ',21:'SSSSSSSSSSSSSS',24:'     MMMM     ',23:'         M    '}}
 
