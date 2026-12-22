@@ -18,9 +18,10 @@ there.
 - V4's checker (Meiya) and runtime checks cover the safe language well: 451
   safety cases at the time of the review, 0 failures, and generated-code
   sanitizer gates in CI. The review found memory errors that every V4 stage
-  accepted (a dangling loan, a double transfer, and loans and moves hidden by a
-  shadowed name); Meiya now refuses all of them (3.1). No accepted memory error
-  is known today, but some forms are still stopped only by a codegen fence (3.2).
+  accepted (a dangling loan, a double transfer, loans and moves hidden by a
+  shadowed name, and two ways to free a list under a live loan); Meiya now
+  refuses all of them (3.1). No accepted memory error is known today, but some
+  forms are still stopped only by a codegen fence (3.2).
 - `extern` calls are not gated behind `trust me` in V4, although bible 16.1
   says calling a foreign symbol is unsafe.
 - `freak build` (V3.5, what users run today) checks ownership only behind
@@ -206,9 +207,39 @@ called twice, or a field read after the whole value is taken. Generic bodies
 are checked per instance. Evidence: the `statement_*` cases in
 `tests/v4_safety/cases/borrowck_moves`.
 
-The runtime word guard is why none of these corrupted the heap. It is
-defense in depth, not a proof: it covers owned words only, and #324 showed a
-dangling read it cannot see.
+**Two ways to free a list under a live loan. Fixed.**
+
+```fk
+shape Crew { ids: List<int> }
+
+task see(lend n: int) -> int { give back n + 0 }
+
+task main() -> int {
+    pilot z = 5
+    pilot mut b = Crew { ids: [1] }
+    pilot mut p = lend z
+    repeat 2 times {
+        b.ids = [3]
+        say see(p)
+        p = lend b.ids[0]
+    }
+    give back 0
+}
+```
+
+The second pass replaces `b.ids` while `p` still points into it, and the read
+after that is a use after free (valgrind: invalid read; no runtime check sees
+it). Meiya only compared a write with loans taken before it in the block; a
+write in a loop now meets the loans of the pass before. The same read was
+reachable by writing through a `lend mut` local after it had moved to another
+holder (`pilot mut p = q`, then `q.ids = [..]`), which is now a use after move.
+Evidence: `loop_rewrite_*` and `moved_loan_*` in
+`tests/v4_safety/cases/borrowck_lends`.
+
+The runtime word guard is why the word cases above stopped instead of
+corrupting the heap. It is
+defense in depth, not a proof: it covers owned words only, and #324 and the
+list cases were dangling reads it cannot see.
 
 ### 3.2 Caught only by a codegen fence
 
