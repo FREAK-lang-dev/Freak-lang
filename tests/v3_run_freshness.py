@@ -83,7 +83,7 @@ def windows_python_driver(root: Path, real_clang: str, recorder: Path) -> Path:
 def check_installer_contracts(repo: Path) -> None:
     shell_text = (repo / "install.sh").read_text(encoding="utf-8")
     ps_text = (repo / "install.ps1").read_text(encoding="utf-8")
-    release_text = (repo / ".github" / "workflows" / "release.yml").read_text(
+    release_text = (repo / ".github" / "workflows" / "release-build.yml").read_text(
         encoding="utf-8"
     )
     manifest_text = (repo / "packaging" / "distribution-files.manifest").read_text(
@@ -116,7 +116,7 @@ def check_installer_contracts(repo: Path) -> None:
         "freak_ui_win32.obj dist/freak/runtime/",
         "LLVM_MINGW_SHA256",
     ):
-        assert needle in release_text, f"release.yml missing {needle}"
+        assert needle in release_text, f"release-build.yml missing {needle}"
     for needle in (
         "freakc/runtime/ui/freak_ui_platform.h|runtime/ui/freak_ui_platform.h",
         "std/runtime.fk|std/runtime.fk",
