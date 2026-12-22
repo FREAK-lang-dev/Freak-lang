@@ -817,7 +817,8 @@ points at a heap box the value owns:
 - **Boxing.** MIR Build wraps each owned erasure in an explicit `DynBox`
   rvalue (`v4_mir_unary_dyn_box`) wherever a concrete value meets a `dyn D`
   slot: local init, assignment, call and method arguments, returns, shape
-  and route fields, list literal elements and `push`. Its vtable is sealed
+  and route fields, list literal elements and `push`, `some(..)`, `ok(..)`
+  and `or else` payloads, and map values. Its vtable is sealed
   from MIR content like a lend erasure's. Codegen evaluates the operand,
   allocates a box of the concrete type's size (`@freak.dyn.alloc`, libc
   `realloc`; failure panics with `dyn allocation failed`) and moves the
@@ -851,16 +852,48 @@ points at a heap box the value owns:
   pair itself (`lend a`, `lend mut h.u`, `xs[i].m()`), and type-form
   `pilot w: lend dyn D = lend a` locals hold the loan.
 
-Refused by name: `for each` over `List<dyn D>` (items are copies, and the
-vtable's clone is null), by-value reads of list elements, dyn values in
-`maybe`/`result` carriers, maps and sets, `Shared<dyn D>`, task values and
-closures. A discarded aggregate literal holding dyn values spills to a slot
-and drops like a local. Program:
-`examples/dyn_owned_native.fk` (exact output, exit 0, valgrind clean), run by
+- **Lists.** An erased value has no clone, so a `for each` item of a
+  `List<dyn D>` (or of any element or fixed array slot that holds one) is a
+  loan of the element, `lend xs[i]` through the loop's own loan of the list
+  (`v4_mir_type_has_no_clone`): the body calls and lends it, and Meiya
+  refuses to move it out, to change the list while it lives or to keep it
+  past the list. `pilot u = xs[i]` moves a whole dyn element out and leaves a
+  null pair. Meiya refuses every later use of the list it can see; the one
+  it cannot (the same computed index again on the next pass of a loop) meets
+  `@freak.dyn.present`, which panics with `list element was moved out; store
+  a new one` before the null vtable is read.
+- **Carriers.** `maybe<dyn D>` and `result<dyn D, E>` hold the pair as their
+  `Some` or `Ok` field; the carrier's drop releases the box and an error
+  word. `check`, `?`, `or else` and reassignment move the box like a word.
+- **Maps.** A `Map<K, dyn D>` value, or a shape that holds one, belongs to
+  its entry: `m[k] = v`, `set` and a repeated literal key drop the old box,
+  and so do `remove` and the map's own drop. `m[k].f()` and `lend m[k]` lend
+  the entry. An entry is never moved out: Meiya knows it by its key text, so
+  `m[j]` could reach the hole.
+- **Task values and closures.** `task(u: dyn D) -> dyn E` and a closure with
+  such parameters or result pass the pair as a direct call does: the callee
+  owns its parameter, the caller the result. A task value is a code address
+  and Copy (`v4_ty_is_copy_type`), so only the arguments move. A closure
+  captures an owned dyn value or a dyn parameter by borrow or by `mut`; the
+  capture slot is the address of the owner's pair, so the body reads it as it
+  reads a `lend dyn D` parameter.
+
+Refused by name: by-value reads of list elements that only hold a dyn value
+(a borrower of the element could not see the hole), moves out of map entries,
+`Map.get` of dyn values (it answers a copy), sets and map keys of dyn values
+(they are not hashable), lists of carriers of dyn values, carriers of
+aggregates that hold one, dyn values in a result's `Err` or beside an owned
+error other than a word, `move` captures (a closure environment owns nothing
+yet), and lists or aggregates holding dyn values as closure parameters.
+A discarded aggregate literal holding dyn values spills to a slot
+and drops like a local. Programs: `examples/dyn_owned_native.fk`,
+`dyn_lists_native.fk`, `dyn_carriers_native.fk`, `map_handles_native.fk` and
+`dyn_task_values_native.fk` (exact output, exit 0, valgrind clean), run by
 `check_v4_native_shapes` with the layout, ABI and vtable oracles (shim slots
-included) and Clang assembly on four targets plus 11 named rejections; it is
-also pinned by `tests/v4_owned_word_codegen.py`, and
-`tests/v4_safety/cases/dyn` holds 36 safety cases.
+included), Clang assembly on four targets and the
+`NATIVE_DYN_OWNED_REJECTED` refusals; they are also pinned by
+`tests/v4_owned_word_codegen.py`, with safety cases in
+`tests/v4_safety/cases/dyn` and `cases/borrowck_closures/dyn_*`.
 
 ### Native lists
 
@@ -1024,7 +1057,8 @@ which no operation exposes.
 `for each` over a map is refused by name: the bible gives `Map` no
 iteration order. Also refused by name: maps and sets inside other types,
 `num`, `float`, shape and tuple keys, `maybe`/`result`, list, map and set
-values, `get` of aggregates that own words, map and set operators, maps and
+values (`Shared` and `Weak` handles, dyn values and shapes holding them are
+native values), `get` of aggregates that own words, map and set operators, maps and
 sets at a C boundary (codegen's C surface walker fences them by name, also
 inside an extern function pointer type), and user declarations of
 `freak.map.` helpers or the memmove and memset intrinsics.
@@ -1066,27 +1100,52 @@ are atomic, because bible 7.18 calls `Shared<T>` atomic:
   `upgrade` and `borrow_mut` keep no loan on the receiver. `borrow_mut`
   lends its receiver shared (the runtime guard carries the exclusivity, as
   in bible 4.4's example on an immutable binding); `get_mut` lends it `lend mut`.
-  A view's loan is conservative: it stays live to the end of the task, so
-  examples take views in small helper tasks.
+  A view's loan ends at its last use, and never outlives the block of the
+  view (`v4_borrowck_check_scope_loans`).
+- **Inside other types.** A `Shared` or `Weak` handle is one owned slot of a
+  shape, tuple, fixed array, route payload, list element, map value, generic
+  instance or another handle's box; a handle is indirection, so
+  `shape Node { kids: List<Shared<Node>> }` is finite. Drop glue releases the
+  slot, a `for each` item or `m.get(k)` copy counts one more reference, and
+  list and handle helpers that name each other are generated to one common
+  fixpoint (`v4_codegen_llvm_glue_helper_lines`). A `SharedMut` guard may not
+  leave its scope, so no type holds one.
+- **Whole payloads.** A guard or a view used whole names its payload place
+  (`v4_mir_payload_field`): `lend g`, `g.hit(1)`, `g[i]`, `for each x in v`
+  and `g = value` borrow, walk or replace the `T` in the box. Each read of a
+  view is a fresh loan that ends with the view.
+- **`Shared<dyn D>`.** A concrete handle meets a `Shared<dyn D>` or
+  `Weak<dyn D>` slot as a `SharedDyn` rvalue: the counts stay and the sealed
+  vtable of `T` for `D` joins the pointer, `{ ptr box, ptr vtable }`. Handles
+  of the concrete and the erased type share one box; the last one releases
+  the payload through the vtable's drop entry, found at the vtable's
+  alignment past the counts. A view or guard of an erased handle is the
+  `lend dyn D` pair its calls take.
+- **`Shared::new(v)`** without type arguments takes `T` from the expected
+  type (`pilot s: Shared<num>`, a field, a parameter, a result) or, without
+  one, from `v`.
 
 Handles cross FREAK calls by value and as `lend` / `lend mut`, and ride in
-`maybe` / `result` carriers (`upgrade`, `or else`, user returns). A carrier
-drop releases only its `Some` or `Ok` handle, so a result holds a handle
-only in `Ok`, beside an error that owns nothing. Guard and view projections
+`maybe` / `result` carriers (`upgrade`, `or else`, user returns), task values
+and closures. A carrier drop releases its `Some` or `Ok` handle and an error
+word, so a result holds a handle only in `Ok`, beside a word or an error that
+owns nothing. Guard and view projections
 are borrowed storage inside the box: Meiya refuses to move a field out of a
 guard (`Meiya refuses to move out of a SharedMut guard`) or out of a view
 (a lend holder); copy, lend or store a replacement instead. Refused by
-name: handles in a result's `Err`, a handle in `Ok` beside an owned error,
-views of a payload whose loan is not an address (`Shared<word>`), payloads
-owning more than 256 words (the drop helper releases each one), handles inside other types (shape fields, list elements,
-`Shared<Shared<T>>`, generic arguments such as `Box<Shared<int>>`), Shared
-values inside generic instances, `maybe`/`result` payloads in a box, loans
-of a guard, whole reads of a view (read it through its fields), a borrow
-not bound by its own `pilot`, and user declarations of the runtime entry
-points. Program: `examples/shared_native.fk` (exact output, exit 0, and a
-panic run) in `check_v4_native_shapes`, also audited by
-`tests/v4_owned_word_codegen.py`; nineteen named rejections and the
-`shared` area of `tests/v4_safety`.
+name: handles in a result's `Err`, a handle in `Ok` beside an owned error
+other than a word, lists of carriers of handles, `maybe`/`result` payloads in
+a box (their readers need loans of a carrier), views of a payload whose loan
+is not an address (`Shared<word>`), payloads owning more than 256 words (the
+drop helper releases each one), `Shared::new` of a value that is already an
+owned `dyn D` (share the concrete value), whole stores through an erased
+guard, moves out of map entries, `move` captures, a borrow not bound by its
+own `pilot`, and user declarations of the runtime entry points. Programs:
+`examples/shared_native.fk` (with a panic run), `shared_fields_native.fk`,
+`shared_views_native.fk`, `shared_dyn_native.fk` and `map_handles_native.fk`
+(exact output, exit 0) in `check_v4_native_shapes`, also audited by
+`tests/v4_owned_word_codegen.py`; the `NATIVE_SHARED_REJECTED` refusals and
+the `shared` area of `tests/v4_safety`.
 
 ### wasm32 target (Web lane W1 to W3)
 
