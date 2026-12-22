@@ -1,7 +1,8 @@
--- A carrier drops one box, not a shape that holds one.
+-- A carrier drops the box inside the shape it holds once, taken or not.
 -- bible: 1.6
--- expect: reject codegen
--- error: native maybe/result aggregate payloads that own words are not yet supported: Holder
+-- expect: run
+-- stdout: 2
+-- stdout: none
 
 doctrine Unit {
     task power(lend self) -> int
@@ -12,7 +13,15 @@ impl Unit for Tank {
 }
 task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
 shape Holder { u: dyn Unit }
+task show(m: maybe<Holder>) -> void {
+    check m {
+        got h -> say h.u.power()
+        nobody -> say "none"
+    }
+}
 task main() -> int {
-    pilot m: maybe<Holder> = some(Holder { u: tank(1) })
+    pilot unopened: maybe<Holder> = some(Holder { u: tank(1) })
+    show(some(Holder { u: tank(2) }))
+    show(nobody)
     give back 0
 }
