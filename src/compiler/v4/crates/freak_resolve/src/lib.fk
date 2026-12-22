@@ -681,6 +681,10 @@ task v4_resolve_module_item_public(hir_id: int, module_id: int, hir_item: int) -
     give back v4_hir_item_visibility(hir_id, hir_item) != ""
 }
 
+task v4_resolve_two_uses_help(name: word, importer: int) -> word {
+    give back "'" + name + "' is also selected from another module in " + v4_module_display(importer) + "; import one of them under another name with as"
+}
+
 task v4_resolve_check_module_selection(resolve_id: int, hir_id: int, span: word, importer: int, target: int, name: word, bound_as: word) -> void {
     if name == "" or v4_resolve_path_scope_separator(name) >= 0 {
         v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "nested import paths are not supported by V4 yet", "select items of one module per use: '" + name + "'"))
@@ -699,8 +703,8 @@ task v4_resolve_check_module_selection(resolve_id: int, hir_id: int, span: word,
     if bound_as == "" or bound_as == name {
         -- Bible 17.4: two explicit imports of one final name are an error
         -- unless one is aliased.
-        if v4_resolve_selected_elsewhere(hir_id, span, importer, target, name) {
-            v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "two uses select one name", "'" + name + "' is also selected from another module in " + v4_module_display(importer) + "; import one of them under another name with as"))
+        if v4_resolve_selected_elsewhere(hir_id, span, importer, target, name) or v4_resolve_item_use_row(importer, name, false) >= 0 {
+            v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "two uses select one name", v4_resolve_two_uses_help(name, importer)))
             give back
         }
         -- Each module has one binding per name: its own task wins, so a
@@ -715,6 +719,10 @@ task v4_resolve_check_module_selection(resolve_id: int, hir_id: int, span: word,
         if v4_resolve_item_declared.contains("\n" + v4_resolve_item_key(bound_as, importer) + "\n") {
             v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "duplicate definition", bound_as))
         }
+        give back
+    }
+    if v4_resolve_item_use_row(importer, bound_as, false) >= 0 {
+        v4_resolve_add_diag(resolve_id, v4_diag_new(v4_diag_error, span, "two uses select one name", v4_resolve_two_uses_help(bound_as, importer)))
         give back
     }
     -- The importer's own private task of that name is bound under its
@@ -1458,7 +1466,7 @@ task v4_resolve_item_scope_scan_import(hir_id: int, item_idx: int) -> void {
     }
     if v4_resolve_import_is_glob(import_path) { give back }
     if v4_resolve_import_brace(import_path) < 0 {
-        if target >= 0 { v4_resolve_item_scope_scan_alias(hir_id, importer, v4_hir_import_alias(hir_id, item_idx), target, v4_resolve_path_leaf(import_path)) }
+        if target >= 0 { v4_resolve_item_scope_scan_alias(hir_id, span, importer, v4_hir_import_alias(hir_id, item_idx), target, v4_resolve_path_leaf(import_path)) }
         give back
     }
     pilot entries = v4_resolve_import_selections(import_path)
@@ -1470,9 +1478,9 @@ task v4_resolve_item_scope_scan_import(hir_id: int, item_idx: int) -> void {
         pilot row = v4_module_export_row(offset, selected)
         if row >= 0 {
             if bound == "" { bound = selected }
-            v4_resolve_item_scope_scan_alias(hir_id, importer, bound, v4_module_export_target(row), v4_module_export_symbol(row))
+            v4_resolve_item_scope_scan_alias(hir_id, span, importer, bound, v4_module_export_target(row), v4_module_export_symbol(row))
         } else if target >= 0 {
-            v4_resolve_item_scope_scan_alias(hir_id, importer, bound, target, selected)
+            v4_resolve_item_scope_scan_alias(hir_id, span, importer, bound, target, selected)
         }
         entry_idx += 1
     }
@@ -1480,10 +1488,14 @@ task v4_resolve_item_scope_scan_import(hir_id: int, item_idx: int) -> void {
 }
 
 -- An item imported under another name; TY follows a task's alias symbol.
-task v4_resolve_item_scope_scan_alias(hir_id: int, importer: int, bound: word, target: int, name: word) -> void {
+task v4_resolve_item_scope_scan_alias(hir_id: int, span: word, importer: int, bound: word, target: int, name: word) -> void {
     if bound == "" or bound == name { give back }
     pilot item = v4_resolve_module_hir_item(hir_id, target, name)
     if item < 0 or not v4_resolve_item_is_scopable_kind(v4_hir_item_kind(hir_id, item)) { give back }
+    if v4_resolve_item_use_row(importer, bound, false) >= 0 {
+        v4_resolve_item_scope_refuse(span, "two uses select one name", v4_resolve_two_uses_help(bound, importer))
+        give back
+    }
     v4_resolve_item_use_add(importer, bound, target, name)
 }
 
@@ -1737,6 +1749,15 @@ task v4_resolve_neighbor_token(stream_id: int, token_id: int, step: int) -> int 
     give back 0 - 1
 }
 
+-- The refusals a name gets as code and as a display path alike.
+task v4_resolve_item_mangled_refusal(span: word, value: word) -> word {
+    give back v4_diag_new(v4_diag_error, span, "name of another module is not imported", "'" + value + "' is the name V4 gives '" + v4_resolve_scope_plain_name(value) + "' of another module; import it with use")
+}
+
+task v4_resolve_item_ambiguous_refusal(span: word, value: word, module_id: int) -> word {
+    give back v4_diag_new(v4_diag_error, span, "name is imported from two modules", "'" + value + "' comes in through more than one use in " + v4_module_display(module_id) + "; import one of them under another name with as")
+}
+
 -- Bind the identifier at the walk's token. Gives back the refusal, or "".
 task v4_resolve_bind_item_token(hir_id: int) -> word {
     if not v4_resolve_walk_is_ident() or v4_resolve_walk_module < 0 { give back "" }
@@ -1747,7 +1768,7 @@ task v4_resolve_bind_item_token(hir_id: int) -> word {
         -- A bound token keeps its source span, so its value outgrew it. A
         -- cached interpolation stream comes here again after its binding.
         if v4_span_end(v4_resolve_walk_span()) - v4_span_start(v4_resolve_walk_span()) != value.length() { give back "" }
-        give back v4_diag_new(v4_diag_error, v4_resolve_walk_span(), "name of another module is not imported", "'" + value + "' is the name V4 gives '" + v4_resolve_scope_plain_name(value) + "' of another module; import it with use")
+        give back v4_resolve_item_mangled_refusal(v4_resolve_walk_span(), value)
     }
     if not v4_resolve_item_scope_plain_set.contains(framed) and not v4_resolve_item_use_names.contains(framed) { give back "" }
     pilot after = v4_resolve_walk_after()
@@ -1760,7 +1781,7 @@ task v4_resolve_bind_item_token(hir_id: int) -> word {
     pilot bound = v4_resolve_item_scope_binding(hir_id, v4_resolve_walk_module, value)
     if bound == "" or v4_resolve_offset_declares_name(hir_id, v4_span_start(span)) { give back "" }
     if bound == v4_resolve_scope_ambiguous {
-        give back v4_diag_new(v4_diag_error, span, "name is imported from two modules", "'" + value + "' comes in through more than one use in " + v4_module_display(v4_resolve_walk_module) + "; import one of them under another name with as")
+        give back v4_resolve_item_ambiguous_refusal(span, value, v4_resolve_walk_module)
     }
     if v4_resolve_walk_is_local(after) {
         give back v4_diag_new(v4_diag_error, span, "local reuses a module-scoped name", "'" + value + "' names the item " + bound + " in " + v4_module_display(v4_resolve_walk_module) + "; rename the local or parameter")
@@ -1800,7 +1821,7 @@ task v4_resolve_bind_item_expr_stream(hir_id: int, stream_id: int) -> word {
 }
 
 -- A display path ("{LIMIT}") keeps its root in HIR's word plan.
-task v4_resolve_bind_item_interpolations(hir_id: int) -> void {
+task v4_resolve_bind_item_interpolations(resolve_id: int, hir_id: int) -> void {
     if v4_resolve_item_scope_count() == 0 { give back }
     pilot item = 0
     repeat until item >= v4_hir_item_count(hir_id) {
@@ -1811,9 +1832,15 @@ task v4_resolve_bind_item_interpolations(hir_id: int) -> void {
             repeat until piece >= v4_hir_word_piece_count(hir_id, literal) {
                 if v4_hir_word_piece_kind(hir_id, literal, piece) == "DisplayPath" and v4_hir_word_path_part_count(hir_id, literal, piece) > 0 {
                     pilot name = v4_hir_word_path_part_name(hir_id, literal, piece, 0)
-                    pilot module_id = v4_module_at_offset(v4_span_start(v4_hir_word_path_part_span(hir_id, literal, piece, 0)))
+                    pilot span = v4_hir_word_path_part_span(hir_id, literal, piece, 0)
+                    pilot module_id = v4_module_at_offset(v4_span_start(span))
+                    if v4_resolve_item_scope_mangled_set.contains("\n" + name + "\n") { v4_resolve_add_diag(resolve_id, v4_resolve_item_mangled_refusal(span, name)) }
                     pilot bound = v4_resolve_item_scope_binding(hir_id, module_id, name)
-                    if bound != "" and bound != v4_resolve_scope_ambiguous { v4_hir_word_path_root_bind_name(hir_id, literal, piece, bound) }
+                    if bound == v4_resolve_scope_ambiguous {
+                        v4_resolve_add_diag(resolve_id, v4_resolve_item_ambiguous_refusal(span, name, module_id))
+                    } else if bound != "" {
+                        v4_hir_word_path_root_bind_name(hir_id, literal, piece, bound)
+                    }
                 }
                 piece += 1
             }
@@ -2297,6 +2324,8 @@ task v4_resolve_check_scoped_item_use(resolve_id: int, stream_id: int, token_id:
     if before == "." or before == "::" or after == ":" { give back }
     if v4_resolve_item_locals.contains("\n" + v4_resolve_item_key(name, module_id) + "\n") { give back }
     if v4_resolve_offset_declares_name(v4_resolve_hir_id(resolve_id), v4_span_start(span)) { give back }
+    -- An ambiguous name is refused where it is bound.
+    if v4_resolve_item_scope_binding(v4_resolve_hir_id(resolve_id), module_id, name) == v4_resolve_scope_ambiguous { give back }
     pilot idx = 0
     repeat until idx >= v4_resolve_item_scope_count() {
         pilot candidate: word = array_get(v4_resolve_item_scope_plain, idx)
@@ -2319,7 +2348,7 @@ task v4_resolve_bind_module_scopes(resolve_id: int, hir_id: int) -> void {
             v4_resolve_add_diag(resolve_id, array_get(v4_resolve_item_scope_diags, diag_idx))
             diag_idx += 1
         }
-        v4_resolve_bind_item_interpolations(hir_id)
+        v4_resolve_bind_item_interpolations(resolve_id, hir_id)
     }
     v4_resolve_scope_reset()
     v4_resolve_scope_collect(resolve_id, hir_id)
