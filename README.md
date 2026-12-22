@@ -199,7 +199,9 @@ freak --version --verbose
 The verbose report shows the V3.5 compiler build identity, expected and installed
 runtime/stdlib markers, resolved stdlib bundle, cache schemas and Hangar lock
 contract. Matching markers do not replace toolchain or integrity verification.
-The separately installed V4 preview has its own identity (`freak v4 --version`).
+The separately installed V4 preview reports its own compiled snapshot and wire
+identities via `freak v4 --version --verbose` on newer previews. See the
+[version contract inventory and history](docs/version-contracts.md).
 
 Verify the install:
 

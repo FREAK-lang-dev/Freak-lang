@@ -290,13 +290,20 @@ task cli_show_version_verbose() -> void {
     say "    Run cache: " + CLI_RUN_CACHE_SCHEMA
     say "    Run tool fingerprint: " + CLI_RUN_TOOLS_SCHEMA
     say "    Runtime object cache: " + CLI_RUNTIME_CACHE_SCHEMA
+    say "    Native link plan: " + CLI_LP_SCHEMA
+    say "    Hangar input tree: " + package_input_tree_domain
+    say "    Hangar Git source index: " + package_git_index_domain
     say "    Hangar lock schema: " + word_from_int(package_lock_schema)
     say "    Hangar lock profile: " + package_lock_profile
     say "    Hangar compiler capability: " + package_lock_compiler_capability
     say "    Hangar runtime capabilities: " + package_lock_runtime_capability
     say "    Hangar library capability: " + package_lock_library_capability
+    -- Reuse the signature-message constructors rather than restating the
+    -- pinned domain separators. An empty digest returns just the prefix.
+    say "    Stdlib manifest signing domain: " + cli_std_manifest_message("").trim()
+    say "    Stdlib index signing domain: " + cli_std_index_message("").trim()
     say "  This is version metadata, not a toolchain or integrity qualification; use freak doctor for diagnostics."
-    say "  V4 preview identity: freak v4 --version (separate engine)."
+    say "  V4 preview and snapshot identities: freak v4 --version --verbose (separate engine)."
 }
 
 -- ── Gradient Banner ──────────────────────────────────

@@ -1794,6 +1794,11 @@ def check_verbose_version(compiler: Path, cwd: Path, env: dict[str, str], payloa
     assert "Run cache: freak-run-cache-v8" in healthy
     assert "Run tool fingerprint: freak-run-tools-v1" in healthy
     assert "Runtime object cache: freak-runtime-object-v1" in healthy
+    assert "Native link plan: freak-linkplan-v1" in healthy
+    assert "Hangar input tree: FREAK-source-input-tree-v2" in healthy
+    assert "Hangar Git source index: FREAK-git-source-index-v2" in healthy
+    assert "Stdlib manifest signing domain: freak-std-manifest-v1" in healthy
+    assert "Stdlib index signing domain: freak-std-index-v1" in healthy
     assert "Hangar lock schema: 2" in healthy and "Hangar lock profile: source-only-v2" in healthy
     for flag in ("-V", "version"):
         assert verbose(flag) == healthy
