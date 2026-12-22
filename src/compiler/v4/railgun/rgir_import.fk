@@ -18,7 +18,7 @@
 --     does; an aggregate result comes back through a hidden first `ptr`
 --     parameter that points at the caller's slot (only RAILGUN code
 --     returns aggregates, the C runtime never does);
---   * select becomes branch-free masking, the overflow intrinsics become
+--   * select becomes rgir's select, the overflow intrinsics become
 --     the add/sub/mul plus the scalar test for their flag (the multiply's
 --     high half built from 32-bit halves);
 --   * a phi becomes a block parameter, filled on each edge;
@@ -489,29 +489,9 @@ task ii_fcmp(res: word) -> void {
     ii_bind(res, ii_def("xor %" + ordered + ", %" + one))
 }
 
--- c ? a : b without a branch: b ^ ((a ^ b) & mask), mask = -zext(c).
+-- c ? a : b: rgir's select (SLAMFIRE lowers it to cmov).
 task ii_select1(c: word, a: word, b: word, rt: word) -> word {
-    if rt == "ptr" {
-        pilot ia = ii_def("ptrtoint.i64 %" + a)
-        pilot ib = ii_def("ptrtoint.i64 %" + b)
-        give back ii_def("inttoptr.ptr %" + ii_select1(c, ia, ib, "i64"))
-    }
-    if rt == "f64" or rt == "f32" {
-        pilot it = "i64"
-        if rt == "f32" { it = "i32" }
-        pilot fa = ii_def("bitcast." + it + " %" + a)
-        pilot fb = ii_def("bitcast." + it + " %" + b)
-        give back ii_def("bitcast." + rt + " %" + ii_select1(c, fa, fb, it))
-    }
-    pilot mask = c
-    if rt != "i1" {
-        pilot z = ii_def("zext." + rt + " %" + c)
-        pilot zero = ii_def("const." + rt + " 0")
-        mask = ii_def("sub %" + zero + ", %" + z)
-    }
-    pilot d = ii_def("xor %" + a + ", %" + b)
-    pilot m = ii_def("and %" + d + ", %" + mask)
-    give back ii_def("xor %" + b + ", %" + m)
+    give back ii_def("select %" + c + ", %" + a + ", %" + b)
 }
 
 task ii_select(res: word) -> void {
