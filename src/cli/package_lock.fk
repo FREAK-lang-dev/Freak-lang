@@ -11,6 +11,10 @@ pilot package_lock_next = 0
 pilot package_lock_buckets = 0
 pilot package_lock_valid = false
 pilot package_lock_error = ""
+-- Lock wire identity: the reader and writer must move together when the
+-- counted source-graph format changes. Also reported by verbose version.
+pilot package_lock_schema = 2
+pilot package_lock_profile = "source-only-v2"
 pilot package_lock_compiler_capability = "package-scopes-v1"
 pilot package_lock_runtime_capability = "checked-fs-rooted-v1,process-argv-v1,bytes-v1"
 pilot package_lock_library_capability = "source-library-v1"
@@ -188,7 +192,7 @@ task package_lock_validate_facts(nodes: int, facts: int) -> bool {
 }
 
 task package_lock_validate() -> bool {
-    if package_lock_count("lock.schema", 2) != 2 or package_lock_take("lock.profile", false) != "source-only-v2" {
+    if package_lock_count("lock.schema", package_lock_schema) != package_lock_schema or package_lock_take("lock.profile", false) != package_lock_profile {
         package_lock_fail("unsupported lock schema/profile; explicitly regenerate legacy locks with hangar update")
         give back false
     }
@@ -427,9 +431,9 @@ task package_lock_line(builder: int, key: word, value: word, bare: bool) -> void
 task package_lock_render() -> word {
     if not package_graph_ready or not hangar_graph_complete(0) { give back "" }
     pilot builder = word_builder::new()
-    word_builder::append(builder, "# Hangar immutable source-only graph. Generated lock schema 2.\n")
-    package_lock_line(builder, "lock.schema", "2", true)
-    package_lock_line(builder, "lock.profile", "source-only-v2", false)
+    word_builder::append(builder, "# Hangar immutable source-only graph. Generated lock schema " + word_from_int(package_lock_schema) + ".\n")
+    package_lock_line(builder, "lock.schema", word_from_int(package_lock_schema), true)
+    package_lock_line(builder, "lock.profile", package_lock_profile, false)
     package_lock_line(builder, "lock.requires.compiler", package_lock_compiler_capability, false)
     package_lock_line(builder, "lock.requires.runtime", package_lock_runtime_capability, false)
     package_lock_line(builder, "lock.requires.library", package_lock_library_capability, false)
