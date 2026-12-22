@@ -1,0 +1,25 @@
+-- An operator doctrine with by-value operands takes v twice.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved|v was moved earlier in statement 1, which then uses v again
+
+shape V {
+    w: word
+}
+
+doctrine Add {
+    task add(self, o: V) -> V
+}
+
+impl Add for V {
+    task add(self, o: V) -> V {
+        give back V { w: self.w + o.w }
+    }
+}
+
+task main() -> int {
+    pilot v = V { w: "q" }
+    pilot z = v + v
+    say z.w
+    give back 0
+}

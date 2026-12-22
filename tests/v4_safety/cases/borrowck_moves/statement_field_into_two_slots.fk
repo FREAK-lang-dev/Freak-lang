@@ -1,0 +1,16 @@
+-- One word cannot fill two slots.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved|c.name was moved earlier in statement 1, which then uses c.name again
+
+shape Ship {
+    hp: int
+    name: word
+}
+
+task main() -> int {
+    pilot c = Ship { hp: 1, name: "a" }
+    pilot pair = [c.name, c.name]
+    say pair[0]
+    give back 0
+}

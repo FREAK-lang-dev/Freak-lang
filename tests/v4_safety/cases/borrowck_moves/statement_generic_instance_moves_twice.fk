@@ -1,0 +1,22 @@
+-- The generic body may give y twice for an int; its instance for an owned
+-- shape may not.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved|y was moved earlier in statement 0, which then uses y again
+
+shape Ship {
+    hp: int
+    name: word
+}
+
+task twice<T>(y: T) -> (T, T) {
+    give back (y, y)
+}
+
+task main() -> int {
+    pilot c = Ship { hp: 1, name: "a" }
+    pilot (a, b) = twice(c)
+    say a.name
+    say b.name
+    give back 0
+}
