@@ -8,14 +8,32 @@ are required.
 
 ## Agent quick start
 
-If `freak_graph` is already available for this checkout, go straight to
-[queries](#queries). For a quick check, ask for
-`{"mode":"definition","compiler":"v35","name":"parse_program","limit":1}`.
-Expect a task in `src/compiler/v3/parser.fk`.
+Ask with one command. It needs Git and Python 3.11+, works from any directory
+and needs no registration.
 
-When the tool is missing, agents following the repository instructions run
-one of these commands from the trusted checkout root. Choose only the current
-client. The optional `--query` returns the first answer immediately.
+```sh
+python3 tools/code_graph/ask.py definition parse_program
+python3 tools/code_graph/ask.py callers parse_program --limit 5
+```
+
+`ask.py MODE NAME` takes the [modes below](#queries) with `--path`,
+`--compiler`, `--depth`, `--limit` and `--offset`. `outline` and `coverage` take
+a path instead of a name. Before each answer it refreshes the graph for edited
+files. What happens without a graph depends on the checkout:
+
+- **Another worktree of the repository has one:** it is copied and refreshed.
+  The first answer takes longer if the compiler sources differ.
+- **No graph anywhere:** the build starts in the background and each question
+  gets a text search until it finishes. Progress is in `build/code_graph/setup.log`.
+  The build needs Clang and the pinned Python packages.
+
+## Register the MCP tool
+
+Clients can also keep the graph open as the `freak_graph` MCP tool. That takes
+effect in the client's next session, and only when it starts in this checkout.
+Cloud sessions that start on a fresh machine or in a parent directory never
+load it, so they use `ask.py`. Run one of these commands from the trusted
+checkout root for the current client.
 
 ```sh
 python -u tools/code_graph/ensure.py codex --query '{"mode":"definition","compiler":"v35","name":"parse_program","limit":1}'
@@ -274,12 +292,13 @@ No such line means the lexical index found no matching call in those files.
 
 ```sh
 python -u tools/code_graph/test_ensure.py
+python -u tools/code_graph/test_ask.py
 python -u tools/code_graph/test_baseline.py
 python -u tools/code_graph/test_graph.py
 python -u tools/code_graph/test_repo.py
 ```
 
-The first three suites use temporary directories. The last refreshes the checkout
+The first four suites use temporary directories. The last refreshes the checkout
 snapshot, tests a full restore, checks coverage against manifests and exercises
 cross-file queries through the native server. The private V3.5 worker installs
 observer hooks only in its build input. If a compiler change moves a hook,
