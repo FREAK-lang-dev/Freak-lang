@@ -168,12 +168,13 @@ task mg_out(b: int) -> void {
     }
 }
 
--- The values instruction i reads: a0, a1, call arguments and, for a
+-- The values instruction i reads: a0, a1, select's aux, call arguments and, for a
 -- branch, its edge arguments. task(v) is applied through mg_use_one.
 task mg_uses(i: int, b: int, from: int, mode: int) -> void {
     pilot op = rg_iget(ri_i_op, i)
     mg_use_one(rg_iget(ri_i_a0, i), b, from, i, mode)
     mg_use_one(rg_iget(ri_i_a1, i), b, from, i, mode)
+    if op == ro_select { mg_use_one(rg_iget(ri_i_aux, i), b, from, i, mode) }
     if op == ro_call or op == ro_callind {
         pilot c = rg_iget(ri_i_aux, i)
         pilot k = 0

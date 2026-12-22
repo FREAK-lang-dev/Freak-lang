@@ -200,6 +200,7 @@ task ap_mem2reg() -> void {
                 ap_escape(a0)
                 ap_escape(a1)
                 pilot aux = rg_iget(ri_i_aux, i)
+                if op == ro_select { ap_escape(aux) }
                 if op == ro_call or op == ro_callind { ap_escape_range(rg_iget(ri_call_start, aux), rg_iget(ri_call_len, aux)) }
                 if op == ro_br or op == ro_condbr { ap_escape_range(rg_iget(ri_br_start, aux), rg_iget(ri_br_len, aux)) }
                 if op == ro_condbr { ap_escape_range(rg_iget(ri_br_start, aux + 1), rg_iget(ri_br_len, aux + 1)) }

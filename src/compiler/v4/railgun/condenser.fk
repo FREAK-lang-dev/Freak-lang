@@ -418,6 +418,10 @@ task cd_inst(i: int) -> void {
     } else if ri_is_binary(op) or op == ro_ptradd or op == ro_icmp or op == ro_fcmp or op == ro_ovf {
         cd_value(a0)
         cd_value(a1)
+    } else if op == ro_select {
+        cd_value(a0)
+        cd_value(a1)
+        cd_value(aux)
     } else if op == ro_stackaddr {
         cd_slot(aux)
     } else if op == ro_load {
@@ -886,6 +890,16 @@ task cd_fold(i: int) -> void {
         }
         give back
     }
+    if op == ro_select {
+        -- a known condition, or two equal arms, pick the arm
+        pilot e = cd_find(rg_iget(ri_i_aux, i))
+        if cd_is_const(a) {
+            if (cd_cval(a) & 1) == 1 { cd_replace(i, b) } else { cd_replace(i, e) }
+        } else if b == e {
+            cd_replace(i, b)
+        }
+        give back
+    }
     if op >= ro_add and op <= ro_lshr {
         if cd_is_const(a) and cd_is_const(b) {
             if cd_fold_bin(op, t, cd_cval(a), cd_cval(b)) { cd_make_const(i, cd_val) }
@@ -1046,6 +1060,7 @@ task cd_mark_inst(i: int) -> void {
     if rg_iget(ri_i_a0, i) >= 0 { cd_mark(rg_iget(ri_i_a0, i)) }
     if rg_iget(ri_i_a1, i) >= 0 { cd_mark(rg_iget(ri_i_a1, i)) }
     pilot op = rg_iget(ri_i_op, i)
+    if op == ro_select { cd_mark(rg_iget(ri_i_aux, i)) }
     if op == ro_call or op == ro_callind {
         pilot c = rg_iget(ri_i_aux, i)
         pilot k = 0
@@ -1065,6 +1080,7 @@ task cd_rewrite(i: int) -> void {
     rg_iset(ri_i_a0, i, cd_find(rg_iget(ri_i_a0, i)))
     rg_iset(ri_i_a1, i, cd_find(rg_iget(ri_i_a1, i)))
     pilot op = rg_iget(ri_i_op, i)
+    if op == ro_select { rg_iset(ri_i_aux, i, cd_find(rg_iget(ri_i_aux, i))) }
     pilot start = 0
     pilot len = 0
     if op == ro_call or op == ro_callind {
@@ -1649,6 +1665,7 @@ task cd_inline_call(i: int, s: int) -> void {
         if op == ro_stackaddr { aux += sb }
         if op == ro_call or op == ro_callind { aux += kb }
         if op == ro_br or op == ro_condbr { aux += eb }
+        if op == ro_select { aux = cd_mapv(aux) }
         rg_ipush(ri_i_op, op)
         rg_ipush(ri_i_flags, rg_iget(ci_flags, g))
         rg_ipush(ri_i_ty, rg_iget(ci_ty, g))
