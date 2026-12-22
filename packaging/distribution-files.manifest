@@ -81,6 +81,7 @@ freakc/runtime/freak_v4_unicode_lower_tables.h|runtime/freak_v4_unicode_lower_ta
 freakc/runtime/freak_v4_unicode_upper_tables.h|runtime/freak_v4_unicode_upper_tables.h
 freakc/runtime/freak_v4_system_runtime.h|runtime/freak_v4_system_runtime.h
 freakc/runtime/freak_v4_panic_runtime.h|runtime/freak_v4_panic_runtime.h
+freakc/runtime/freak_v4_ui_runtime.c|runtime/freak_v4_ui_runtime.c
 freakc/runtime/freak_tls.c|runtime/freak_tls.c
 freakc/runtime/freak_tls_core.c|runtime/freak_tls_core.c
 freakc/runtime/freak_tls_extra.c|runtime/freak_tls_extra.c

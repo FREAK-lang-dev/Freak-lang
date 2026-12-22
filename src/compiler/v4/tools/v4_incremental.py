@@ -507,6 +507,7 @@ class Reuse:
     spellings: dict[str, str] = field(default_factory=dict)    # those paths as the compiler compares them
     facts: str = ""
     tls: bool = False    # an earlier object needs the std::tls runtime
+    ui: bool = False     # an earlier object needs the std::ui runtime (Windows)
 
     def arguments(self) -> list[str]:
         """The compiler arguments that skip those modules."""
@@ -548,7 +549,8 @@ def plan_reuse(cache: Path, output: Path, identity: dict[str, str]) -> Reuse:
             texts[path] = content_hash(Path(path), Path(path).read_bytes())
         except OSError:
             texts[path] = ""
-    plan = Reuse(facts=previous.get("facts", ""), tls=bool(previous.get("tls")))
+    plan = Reuse(facts=previous.get("facts", ""), tls=bool(previous.get("tls")),
+                 ui=bool(previous.get("ui")))
     for path, row in rows.items():
         reaches = row.get("reaches", [])
         if any(other not in texts for other in reaches):
@@ -562,15 +564,15 @@ def plan_reuse(cache: Path, output: Path, identity: dict[str, str]) -> Reuse:
 
 
 def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: Path, identity: dict[str, str],
-                  output: Path, opt: int, run, display, compiled_ns: int, tls: bool = False,
+                  output: Path, opt: int, run, display, compiled_ns: int, tls: bool = False, ui: bool = False,
                   reuse: Reuse | None = None) -> Result:
     """Split the program, reuse or compile one object per module.
 
     `run(command, label)` runs a command and returns a CompletedProcess;
     `compiled_ns` is when the compiler started (time.time_ns);
-    `display(path)` shortens a module path for the report. `tls` says
-    the program needs the std::tls runtime (for the next plan). `reuse` is the
-    plan the compiler ran with; Skipped is raised when it does not hold."""
+    `display(path)` shortens a module path for the report. `tls` and
+    `ui` say the program needs the std::tls or std::ui runtime (for the next
+    plan). `reuse` is the plan the compiler ran with; Skipped is raised when it does not hold."""
     reuse = reuse or Reuse()
     modules, edges, bodies = parse_units(compiler_output)
     if len(modules) < 2:
@@ -675,7 +677,7 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
     clean = facts is not None and counts is not None and all(
         count.endswith("=0") for count in counts.group(1).split())
     paths = {module.index: str(module.path) for module in modules}
-    record = {"identity": identity, "clean": clean, "tls": tls, "facts": facts.group(1) if facts else "",
+    record = {"identity": identity, "clean": clean, "tls": tls, "ui": ui, "facts": facts.group(1) if facts else "",
               "modules": {str(module.path): {"text": module.text_hash, "key": module.key,
                                              "scopes": module.scopes, "spelling": module.spelling,
                                              "reaches": sorted(paths[i] for i in module.reach)}
