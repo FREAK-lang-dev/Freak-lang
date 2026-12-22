@@ -32,6 +32,9 @@ typedef struct {
     size_t length;       /* byte length   */
     size_t char_count;   /* codepoint count (== length for ASCII) */
     bool   heap;         /* runtime-owned; release only through word APIs */
+    bool   borrowed;     /* heap is false, but another binding owns the bytes:
+                            freak_word_clone copies them, unlike a literal's.
+                            Sits in tail padding, so the struct size is unchanged. */
 } freak_word;
 
 /* Command line arguments */
@@ -109,6 +112,15 @@ static inline freak_word freak_word_lit_sized(const char* s, size_t len) {
     w.length = len;
     w.char_count = len;
     w.heap = false;
+    w.borrowed = false;
+    return w;
+}
+/* A read-only view of another binding's word for the length of one call.
+   Releasing the view is a no-op; cloning it copies the bytes, so nothing the
+   callee keeps can outlive the owner. */
+static inline freak_word freak_word_borrow(freak_word w) {
+    w.borrowed = w.heap || w.borrowed;
+    w.heap = false;
     return w;
 }
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
@@ -162,6 +174,11 @@ void freak_word_append_owned(freak_word* slot, freak_word suffix, bool release_s
 /* Copy an existing word binding. Heap words receive independent ownership;
    literals remain shared immutable storage. */
 freak_word freak_word_clone(freak_word source);
+/* Return value for a word param: an owned word moves out, a borrowed view is
+ * copied because its owner may release the buffer after the call. */
+static inline freak_word freak_word_return_param(freak_word w) {
+    return w.borrowed ? freak_word_clone(w) : w;
+}
 
 /* Evaluate the replacement first, then release the previous owned buffer.
    Pointer equality keeps direct self-assignment safe. */
@@ -1080,7 +1097,16 @@ typedef struct {
     uint32_t generation;
     bool in_use;
     bool owns_elements; /* snapshot_lines arrays also own through ordinary C APIs */
+    /* Parsed values of elements read through freak_array_get_int, filled on
+       first read. FREAK_ARRAY_INT_UNKNOWN marks a slot not parsed yet; every
+       element write must reset its slot. NULL until the first integer read. */
+    int64_t* ints;
+    int64_t ints_capacity;
 } freak_dyn_array;
+
+/* INT64_MIN + 1 is a legal value; an element holding it is simply parsed on
+   every read. INT64_MIN stays free of special meaning (strtoll saturates to it). */
+#define FREAK_ARRAY_INT_UNKNOWN (INT64_MIN + 1)
 
 extern freak_dyn_array* freak_arrays;
 extern int64_t freak_array_count;
@@ -1091,7 +1117,26 @@ freak_word freak_array_get(int64_t handle, int64_t index);
 /* Get current length of the array. */
 int64_t freak_array_len(int64_t handle);
 
+/* freak_word_to_int(freak_array_get(handle, index)) without parsing the
+   element's digits on every read. */
+int64_t freak_array_get_int(int64_t handle, int64_t index);
+
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+static inline int64_t freak_array_get_int_inline(int64_t handle, int64_t index) {
+    uint64_t raw = (uint64_t)handle;
+    if ((raw & FREAK_HANDLE_DOMAIN_MASK) == FREAK_ARRAY_HANDLE_DOMAIN) {
+        uint32_t slot = (uint32_t)(raw & UINT64_C(0xffffffff));
+        if ((int64_t)slot < freak_array_count) {
+            freak_dyn_array* a = &freak_arrays[slot];
+            if (a->in_use && a->generation == (uint32_t)(raw >> 32) &&
+                (uint64_t)index < (uint64_t)a->length && index < a->ints_capacity) {
+                int64_t value = a->ints[index];
+                if (value != FREAK_ARRAY_INT_UNKNOWN) return value;
+            }
+        }
+    }
+    return (freak_array_get_int)(handle, index);
+}
 static inline freak_word freak_array_get_inline(int64_t handle, int64_t index) {
     if (handle >= 0) {
         uint64_t raw = (uint64_t)handle;
@@ -1106,7 +1151,7 @@ static inline freak_word freak_array_get_inline(int64_t handle, int64_t index) {
             }
         }
     }
-    freak_word empty = { "", 0, 0, false };
+    freak_word empty = { "", 0, 0, false, false };
     return empty;
 }
 static inline int64_t freak_array_len_inline(int64_t handle) {
@@ -1126,6 +1171,7 @@ static inline int64_t freak_array_len_inline(int64_t handle) {
     return 0;
 }
 #define freak_array_get(h, idx) freak_array_get_inline((h), (idx))
+#define freak_array_get_int(h, idx) freak_array_get_int_inline((h), (idx))
 #define freak_array_len(h) freak_array_len_inline((h))
 #endif
 

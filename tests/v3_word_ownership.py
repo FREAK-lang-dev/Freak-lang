@@ -294,6 +294,93 @@ task main() {
 }
 """
 
+# A task may only keep a copy of a word its caller lent: through a return, a
+# relayed return, a rebinding, a growing append, an array slot or a global.
+# Every owner is replaced before the kept value is read.
+LOAN_ESCAPE_PROGRAM = """pilot kept_global: word = "empty"
+
+task echo(value: word) -> word {
+    give back value
+}
+
+task relay(value: word) -> word {
+    give back echo(value)
+}
+
+task rebind(value: word) -> word {
+    pilot mut kept: word = value
+    kept = kept + "!"
+    give back kept
+}
+
+task grow(value: word) -> word {
+    value = value + "+"
+    value = value + "+"
+    give back value
+}
+
+task store(slots: int, value: word) -> void {
+    array_push(slots, value)
+    kept_global = value
+}
+
+task main() {
+    pilot mut owner: word = "ow" + "ner"
+    owner = owner + "s"
+    pilot mut relayed: word = relay(owner)
+    pilot mut rebound: word = rebind(owner)
+    pilot mut grown: word = grow(owner)
+    pilot slots = array_new()
+    store(slots, owner)
+    say owner
+    owner = "re" + "leased"
+    say relayed
+    say rebound
+    say grown
+    say kept_global
+    pilot slot: word = array_get(slots, 0)
+    say slot
+    array_release(slots)
+    kept_global = "released"
+    relayed = "released"
+    rebound = "released"
+    grown = "released"
+    owner = "released"
+}
+"""
+
+# word_to_int(array_get(..)) reads a parsed-value cache in the C backend; each
+# way of changing or adding an element must be seen by the next read.
+ARRAY_INT_READ_PROGRAM = """task read(slots: int, index: int) -> int {
+    give back word_to_int(array_get(slots, index))
+}
+
+task main() {
+    pilot slots = array_new()
+    array_push(slots, word_from_int(41))
+    say read(slots, 0)
+    array_set(slots, 0, word_from_int(0 - 7))
+    say read(slots, 0)
+    pilot index = 1
+    repeat until index >= 200 {
+        array_push(slots, word_from_int(index * 3))
+        index += 1
+    }
+    say read(slots, 199)
+    say read(slots, 200)
+    say read(slots, 0 - 1)
+    array_set(slots, 199, "x" + "y")
+    say read(slots, 199)
+    array_release(slots)
+    pilot reused = array_new()
+    array_push(reused, word_from_int(5))
+    say read(reused, 0)
+    array_release(reused)
+    pilot mut marker: word = "o" + "wned"
+    marker = "released"
+}
+"""
+
 METHOD_RETURN_PROGRAM = """task replace_identity(value: word) -> word {
     give back value.replace("", "z")
 }
@@ -920,6 +1007,8 @@ def main() -> int:
             ("global_call", GLOBAL_CALL_PROGRAM, [], ["local", "global"], ("c", "llvm")),
             ("return_shadow", RETURN_SHADOW_PROGRAM, [], ["local", "inner", "global"], ("c", "llvm")),
             ("shadow_copy", SHADOW_COPY_PROGRAM, [], ["global", "param", "42", "true"], ("c", "llvm")),
+            ("loan_escape", LOAN_ESCAPE_PROGRAM, [], ["owners", "owners", "owners!", "owners++", "owners", "owners"], ("c", "llvm")),
+            ("array_int_read", ARRAY_INT_READ_PROGRAM, [], ["41", "-7", "597", "0", "0", "0", "5"], ("c", "llvm")),
             ("method_return", METHOD_RETURN_PROGRAM, [], ["ab", "trim"], ("c", "llvm")),
             ("concat_temp", DISCARDED_RETURN_PROGRAM, [], ["left7righttail"], ("c", "llvm")),
             ("aggregate", AGGREGATE_PROGRAM, [], ["hi", "hi", "hi", "xy", "stored", "join", "literal"], ("c", "llvm")),
@@ -1024,7 +1113,10 @@ def main() -> int:
                         assert "freak_word_replace_owned" in generated_text, case_name
                     if case_name in {"readonly", "strict"}:
                         assert re.search(r"freak_word_clone\(__freak_local_\d+\)", generated_text)
-                        assert re.search(r"freak_word __freak_call_arg_0 = freak_word_clone\(__freak_local_\d+\);", generated_text)
+                        # A local word is lent to the call; a task that returns
+                        # its param copies a loan and moves an owned word.
+                        assert re.search(r"freak_word __freak_call_arg_0 = freak_word_borrow\(__freak_local_\d+\);", generated_text)
+                        assert "__freak_return_value = freak_word_return_param(__freak_param_0)" in generated_text
                         assert user_symbol("identity") + "(__freak_call_arg_0)" in generated_text
                         assert user_symbol("observe") + "(__freak_call_arg_0)" in generated_text
                         assert "freak_word __freak_call_arg_0 = freak_word_concat_consuming(" in generated_text
@@ -1032,8 +1124,7 @@ def main() -> int:
                         assert re.search(r"__freak_global_\d+ = freak_word_clone\(__freak_global_\d+\)", generated_text)
                         assert "freak_word_release_owned(&__freak_param_0)" in generated_text
                         direct_observer = (
-                            r"freak_word __freak_call_arg_0 = __freak_local_\d+;\s+"
-                            r"__freak_call_arg_0\.heap = false;\s+"
+                            r"freak_word __freak_call_arg_0 = freak_word_borrow\(__freak_local_\d+\);\s+"
                             + re.escape(user_symbol("observe")) + r"\(__freak_call_arg_0\);"
                         )
                         if case_name == "readonly":
@@ -1058,6 +1149,8 @@ def main() -> int:
                     elif case_name == "global_call":
                         assert re.search(r"freak_word __freak_call_arg_0 = freak_word_clone\(__freak_global_\d+\);", generated_text)
                         assert user_symbol("observe") + "(__freak_call_arg_0)" in generated_text
+                    elif case_name == "array_int_read":
+                        assert "freak_array_get_int(__freak_param_0, __freak_param_1)" in generated_text
                     elif case_name == "global_return":
                         assert re.search(r"__freak_return_value = freak_word_clone\(__freak_global_\d+\)", generated_text)
                     elif case_name == "return_shadow":
