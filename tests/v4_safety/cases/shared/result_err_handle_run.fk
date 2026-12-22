@@ -1,15 +1,24 @@
--- A carrier drop releases only its ok handle, so a handle in err is refused.
+-- A result drops the handle of err as well as the one of ok.
 -- bible: 4.4
--- expect: reject codegen
--- error: native result error payloads of Shared handles are not yet supported
+-- expect: run
+-- stdout: 3
 
-use std::mem::{Shared, Weak}
-shape Ship { hp: int }
+use std::mem::Shared
+shape Ship { hp: int, name: word }
 
-task make() -> result<int, Shared<Ship>> {
-    give back err(Shared<Ship>::new(Ship { hp: 1 }))
+task make(hp: int) -> result<int, Shared<Ship>> {
+    if hp < 0 { give back ok(hp) }
+    give back err(Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }))
 }
 task main() -> int {
-    pilot r = make()
+    pilot unopened = make(1)
+    make(2)
+    check result make(3) {
+        ok(n) -> say "ok"
+        err(ship) -> {
+            pilot view = ship.borrow()
+            say view.hp
+        }
+    }
     give back 0
 }
