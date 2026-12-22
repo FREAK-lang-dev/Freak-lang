@@ -101,6 +101,10 @@ pilot v4_mir_unary_ptr_read_unaligned = "PtrReadUnaligned"
 -- flows into an owned dyn position, so the concrete type stays visible and
 -- the erasure moves its operand like any other unary.
 pilot v4_mir_unary_dyn_box = "DynBox"
+-- Shared<T> or Weak<T> to Shared<dyn D> or Weak<dyn D> (bible 1.6): its lhs
+-- is the handle, moved in; the counts stay and only the pointer metadata
+-- (the sealed vtable of T for D) is added.
+pilot v4_mir_unary_shared_dyn = "SharedDyn"
 pilot v4_mir_call_raw_ptr_write = "#RawPtrWrite"
 pilot v4_mir_call_say_literal = "#SayLiteral"
 
@@ -3553,6 +3557,15 @@ task v4_mir_nominal_builtin_shared_base(mir_id: int, type_text: word) -> word {
         give back ""
     }
     give back base_name
+}
+
+-- The `dyn D` a Shared, Weak or SharedMut handle points at, or "".
+task v4_mir_shared_dyn_payload(mir_id: int, type_text: word) -> word {
+    if not type_text.contains("dyn ") or v4_ty_is_lend_type(type_text) or v4_mir_nominal_builtin_shared_base(mir_id, type_text) == "" { give back "" }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot payload = v4_ty_canonical_type(ty_id, v4_ty_shared_target_type(v4_ty_canonical_type(ty_id, type_text)))
+    if v4_ty_is_dyn_type(payload) { give back payload }
+    give back ""
 }
 
 -- The prelude BorrowError token (the error case of Shared::borrow_mut); a
@@ -9510,12 +9523,20 @@ task v4_mir_runtime_rvalue_is_fresh_result(mir_id: int, body_id: int, rvalue_id:
     give back kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_sum_take or kind == v4_mir_rvalue_try or kind == v4_mir_rvalue_or_else
 }
 
+-- An explicit owned erasure: a value boxed into `dyn D`, or a Shared or
+-- Weak handle that gains the vtable of its payload.
+task v4_mir_rvalue_is_owned_dyn_erasure(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 or v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_unary { give back false }
+    pilot op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
+    give back op == v4_mir_unary_dyn_box or op == v4_mir_unary_shared_dyn
+}
+
 -- A freshly built aggregate the reader owns: a call's return, a shape,
 -- tuple, array, list or map literal, or a value boxed into `dyn`.
 task v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id: int, body_id: int, rvalue_id: int) -> bool {
     if rvalue_id < 0 { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
-    if kind == v4_mir_rvalue_unary { give back v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_unary_dyn_box }
+    if kind == v4_mir_rvalue_unary { give back v4_mir_rvalue_is_owned_dyn_erasure(mir_id, body_id, rvalue_id) }
     give back kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_construct or kind == v4_mir_rvalue_tuple or kind == v4_mir_rvalue_array or kind == v4_mir_rvalue_list or kind == v4_mir_rvalue_map
 }
 

@@ -1,0 +1,29 @@
+-- An erased handle may not move while its view is live.
+-- bible: 1.6, 4.4
+-- expect: reject borrowck
+-- error: Meiya refuses this move while the value is borrowed
+
+use std::mem::{Shared, Weak}
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, n: int) -> void
+}
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, n: int) -> void { self.speed = 0 }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "t" + word_from_int(hp) } }
+
+task eat(u: Shared<dyn Unit>) -> int { give back 1 }
+task main() -> int {
+    pilot e: Shared<dyn Unit> = Shared::new(tank(4))
+    pilot v = e.borrow()
+    pilot n = eat(e)
+    give back v.power() + n
+}
