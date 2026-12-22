@@ -84,12 +84,17 @@ freak doctor --json
 ```
 
 The report's `checks.runtime_api` object shows `expected`, `runtime`
-and `ok`, independently of the ABI and stdlib API checks. If the marker
-is missing or mismatched, use the supported installer/upgrade or
-`freak doctor --fix` to repair the matching distribution. Do not edit the
-marker file to make an older runtime appear compatible: the level is a
-declaration of a contract, not proof that the required functions exist or
-that the bytes are authentic.
+and `ok`, independently of the ABI and stdlib API checks. Inspect
+`checks.runtime.path` to identify the runtime that this compiler actually
+selected. For a normal managed installation use the supported installer,
+upgrade, or `freak doctor --fix`. With `FREAK_HOME` unset, an extracted release
+archive or source-checkout compiler can take precedence over the default
+installation; `doctor --fix` may repair the default installation rather than
+the selected runtime. Repair or replace the selected distribution as a whole
+(or rebuild the checkout), or switch to the newly installed matching compiler
+and check again. Do not edit the marker file to make an older runtime appear
+compatible: the level is a declaration of a contract, not proof that the
+required functions exist or that the bytes are authentic.
 
 ## When changing the runtime API
 
