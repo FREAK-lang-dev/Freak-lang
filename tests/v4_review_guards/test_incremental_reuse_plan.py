@@ -126,13 +126,18 @@ class BuildObjectsTests(ProgramFixture):
             output=self.output, opt=2, run=run, display=str, reuse=reuse,
             compiled_ns=time.time_ns() + units.FILE_CLOCK_SLACK_NS if compiled_ns is None else compiled_ns)
 
+    def compiler_start(self) -> int:
+        """A start late enough that the fixture's own files count as older."""
+        time.sleep(2 * units.FILE_CLOCK_SLACK_NS / 1e9)
+        return time.time_ns()
+
     def test_rebuild_reuses_every_object(self) -> None:
         self.assertEqual(self.build().compiled, 2)
         result = self.build(self.plan())
         self.assertEqual((result.compiled, result.reused), (0, 2))
 
     def test_file_written_after_the_compiler_started_is_not_cached(self) -> None:
-        before = time.time_ns()
+        before = self.compiler_start()
         # Same length, so the module's span still fits.
         self.lib.write_text("task two", encoding="utf-8")
         os.utime(self.lib)
@@ -141,7 +146,7 @@ class BuildObjectsTests(ProgramFixture):
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no change time")
     def test_change_time_catches_a_restored_mtime(self) -> None:
-        before = time.time_ns()
+        before = self.compiler_start()
         os.utime(self.lib, ns=(1, 1))
         with self.assertRaisesRegex(units.Fallback, "lib.fk changed during the build"):
             self.build(compiled_ns=before)
