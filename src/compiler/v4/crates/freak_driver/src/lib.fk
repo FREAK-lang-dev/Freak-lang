@@ -1584,10 +1584,7 @@ task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir
         if plain and v4_module_graph_fact(unit, "modules." + module_text) == "" { declared_name = v4_module_graph_parent(module_text) }
         pilot declared = v4_module_graph_fact(unit, "modules." + declared_name)
         if declared != "" {
-            if plain and declared_name == module_text {
-                v4_module_graph_add_diag(span, "module imports need a selected list", "write use " + module_text + "::* or select its items in braces")
-                give back
-            }
+            if plain and declared_name == module_text { v4_module_import_set_namespace(v4_span_start(span)) }
             pilot declared_target = v4_module_graph_unit_module(unit, declared_name, declared, span)
             if declared_target >= 0 { v4_module_import_add(v4_span_start(span), declared_target) }
             give back
@@ -1596,11 +1593,11 @@ task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir
     if plain {
         -- `use a::b`: the module a/b.fk when it exists, else item b of a.
         if v4_module_graph_read(base_dir + "/" + v4_module_graph_relative_file(module_text)) {
-            v4_module_graph_add_diag(span, "module imports need a selected list", "write use " + module_text + "::* or select its items in braces")
-            give back
+            v4_module_import_set_namespace(v4_span_start(span))
+        } else {
+            pilot parent = v4_module_graph_parent(module_text)
+            if parent != "" { module_text = parent }
         }
-        pilot parent = v4_module_graph_parent(module_text)
-        if parent != "" { module_text = parent }
     }
     pilot relative = v4_module_graph_relative_file(module_text)
     pilot path = v4_module_graph_normalize(base_dir + "/" + relative)
@@ -1962,6 +1959,12 @@ task v4_module_graph_lower_joined(root_mode: word) -> void {
     v4_module_graph_joined_stream = v4_lex_text(0, v4_module_graph_input)
     v4_module_graph_joined_tree = v4_parse_stream_mode(0, v4_module_graph_joined_stream, root_mode)
     v4_module_graph_joined_hir = v4_hir_lower_tree(0, v4_module_graph_joined_tree)
+    -- HIR stores type texts, so types, constants and globals that need a
+    -- module scope are renamed in the tokens and read again.
+    if v4_resolve_bind_item_scopes(v4_module_graph_joined_hir) {
+        v4_module_graph_joined_tree = v4_parse_stream_mode(0, v4_module_graph_joined_stream, root_mode)
+        v4_module_graph_joined_hir = v4_hir_lower_tree(0, v4_module_graph_joined_tree)
+    }
 }
 
 -- The module row whose source holds a lowered MIR body, for builds that
