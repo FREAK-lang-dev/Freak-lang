@@ -192,14 +192,19 @@ def main() -> int:
         assert with_captain.rindex(b"BUILD FAILED") < with_captain.index(captain), with_captain
         print("a failure shows the skull under the full error, with full motion only: OK", flush=True)
 
-        # Shape 0..7, one of them the classic logo, with different paints and entrances.
-        logos = set()
-        for number in (0, 81, 162, 243, 324, 405, 62, 7):
+        # 0 is the classic logo, 1..15 the gags (15 needs Captain Tomoshi, else the
+        # cat steps in), 18 the shop sign (2) upside down.
+        logos = {}
+        for number in (*range(16), 18):
             shown = run(freak, repo, "help", env={"FREAK_LIVE": "1", "FREAK_LOGO": str(number)})
             assert shown.returncode == 0 and b"self-hosting compiler" in STYLE.sub(b"", shown.stdout), shown.stdout
-            logos.add(shown.stdout[:shown.stdout.index(b"self-hosting")].split(b"\x1b[?2026h")[-2])  # the finished logo
-        assert len(logos) == 8, len(logos)
-        piped = run(freak, repo, "help", env={"FREAK_LOGO": "81"})
+            logos[number] = shown.stdout[:shown.stdout.index(b"self-hosting")].split(b"\x1b[?2026h")[-2]  # the finished logo
+        assert logos.pop(15) == logos[1], "Tomoshi's logo without --waifu"
+        assert len(set(logos.values())) == 16, len(set(logos.values()))
+        assert b"WHO TOOK THE LOGO?" in STYLE.sub(b"", logos[6]), logos[6]
+        caught = run(freak, repo, "help", env={"FREAK_LIVE": "1", "FREAK_LOGO": "15", "FREAK_WAIFU": "1"})
+        assert b"I caught it" in STYLE.sub(b"", caught.stdout), caught.stdout
+        piped = run(freak, repo, "help", env={"FREAK_LOGO": "1"})
         assert not CURSOR_MOVE.search(piped.stdout) and HALF_BLOCK not in piped.stdout, piped.stdout
         print("logo variants: OK", flush=True)
 
