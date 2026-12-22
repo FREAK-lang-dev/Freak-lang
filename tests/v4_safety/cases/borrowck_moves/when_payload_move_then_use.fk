@@ -1,0 +1,19 @@
+-- `when` matches the owned route in place, so an arm that binds its word
+-- moves that word: matching the route again is refused.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya carries that partial move across the CFG
+
+route Order { Stop, Call { name: word } }
+task main() -> int {
+    pilot o = Order::Call { name: "Hi" + "ve" }
+    when o {
+        Order::Call { name } -> say name
+        _ -> say "-"
+    }
+    when o {
+        Order::Call { name } -> say name
+        _ -> say "-"
+    }
+    give back 0
+}

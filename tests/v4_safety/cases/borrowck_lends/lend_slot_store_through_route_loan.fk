@@ -1,7 +1,7 @@
 -- A pattern binding of a route's lend mut payload stands for the owner too.
 -- bible: 4.1
--- expect: reject codegen
--- error: native writes that store a loan into storage the task borrows are not yet supported: h . r
+-- expect: reject borrowck
+-- error: Meiya tracks this loan into a later block
 
 shape Ship { hp: int }
 shape Peek { r: lend Ship, n: int }
