@@ -18782,10 +18782,13 @@ NATIVE_SHARED_VIEWS_EXPECTED = ("3\ninner-3 3\n3\n3\n9\n5\n21\n3\n300\n3\n3\nsta
 # One box under Shared<T> and Shared<dyn D> handles, scene graphs, erased
 # views, guards and Weak handles: examples/shared_dyn_native.fk, exit 0.
 NATIVE_SHARED_DYN_EXPECTED = ("ok 15\nicon\nbutton ok\nbutton made\nbutton ok\n41\n56\npanel root 71\n71\nbusy\n11671\nbutton ok\nbutton made\ngone\n9\n")
-# Loop items, moved elements and nested lists of dyn values:
-# examples/dyn_carriers_native.fk, exit 0.
+# Map entries that own handles, dyn values and shapes holding them:
+# examples/map_handles_native.fk, exit 0.
+NATIVE_MAP_HANDLES_EXPECTED = "6\ntank T5\ntrue\n2\n70\n70\n2\n2\n6\ndropped 8\nP4 scout\n5\n5\ntank T1, scout\n"
+# maybe/result carriers of dyn values: examples/dyn_carriers_native.fk, exit 0.
 NATIVE_DYN_CARRIERS_EXPECTED = ("scout\ntank T5\n4\n8\n5\ntank T5\ntank T1\n0\nbad id -1\n1\ntank T1\nbad id -3\nbad id -3\n-3\nno dock -3\n"
                                 "tank T9\n2\n7\n3\n0\nskipped\n7\n")
+# Loop items, moved elements and nested lists of dyn values:
 # examples/dyn_lists_native.fk, exit 0.
 NATIVE_DYN_LISTS_EXPECTED = ("pilot P3\ndrone 7\npilot P5\ndrone 7\n23\n-7\npilot P3\n4\nalpha 31\ndrone 2\ndrone 1\nbravo 9\npilot P9\n1\n0\n2\n4\n6\npilot P8\ndrone 8\n")
 NATIVE_SHARED_PANIC = "Shared value is already mutably borrowed"
@@ -18793,14 +18796,14 @@ NATIVE_SHARED_RUNTIME = ("alloc", "retain", "release", "downgrade", "release_wea
                          "begin_read", "end_read", "begin_write", "end_write")
 # Rejected Shared programs: (stem, source, named reason).
 NATIVE_SHARED_REJECTED = (
-    # Handles live in every other type; a guard never does, and maps and task
-    # values do not hold handles yet.
+    # Handles live in every other type; a guard never does, and task values do
+    # not take handles yet.
     ("tier3_shared_guard_shape_field", "use std::mem::{Shared, SharedMut}\nshape P { x: int }\nshape Hold { g: SharedMut<P> }\n"
      "task f(lend s: Shared<P>) -> int {\n    check result s.borrow_mut() {\n        ok(g) -> {\n            pilot h = Hold { g: g }\n            give back h.g.x\n        }\n"
      "        err(e) -> give back 1\n    }\n    give back 2\n}\ntask main() -> int {\n    pilot s = Shared::new(P { x: 1 })\n    give back f(lend s)\n}\n",
      "native SharedMut guards inside other types are not supported: SharedMut<P>"),
-    ("tier3_shared_map_values", "use std::mem::Shared\nshape P { x: int }\ntask main() -> int {\n    pilot mut m: Map<word, Shared<P>> = {}\n    m[\"a\"] = Shared::new(P { x: 1 })\n    give back 0\n}\n",
-     "native map values that hold Shared handles are not yet supported: Map<word,Shared<P>>"),
+    ("tier3_shared_map_entry_move", "use std::mem::Shared\nshape P { x: int }\ntask main() -> int {\n    pilot mut m: Map<word, Shared<P>> = {}\n    m[\"a\"] = Shared::new(P { x: 1 })\n    pilot t = m[\"a\"]\n    give back 0\n}\n",
+     "native moves of Shared handles out of map entries are not yet supported; clone the handle: m [ a ]"),
     ("tier3_shared_infer_void", "use std::mem::Shared\ntask quiet() -> void { say 1 }\ntask main() -> int {\n    pilot s = Shared::new(quiet())\n    give back 0\n}\n",
      "Shared::new cannot infer its type"),
     ("tier3_shared_new_mismatch", "use std::mem::Shared\ntask main() -> int {\n    pilot s: Shared<int> = Shared::new(\"four\")\n    give back 0\n}\n",
@@ -19667,9 +19670,16 @@ NATIVE_DYN_OWNED_REJECTED = (
      "native maybe/result values that hold dyn values are not yet supported: result<dyn Unit,Fault>"),
     ("tier3_dyn_owned_maybe_list", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot xs: List<maybe<dyn Unit>> = [some(make(1)), nobody]\n    give back 0\n}\n",
      "native lists of maybe/result values holding dyn values are not yet supported: List<maybe<dyn Unit>>"),
-    ("tier3_dyn_owned_map", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot mut m: Map<word, dyn Unit> = {\"b\": make(2)}\n"
-     "    m.set(\"a\", make(1))\n    give back 0\n}\n",
-     "native maps and sets of dyn values are not yet supported: Map<word,dyn Unit>"),
+    # An entry keeps its box: a move would leave a hole another key text could
+    # reach, and get would need a clone. No dyn value is hashable.
+    ("tier3_dyn_owned_map_entry_move", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot mut m: Map<word, dyn Unit> = {\"b\": make(2)}\n"
+     "    m.set(\"a\", make(1))\n    pilot y = m[\"a\"]\n    give back y.power()\n}\n",
+     "native moves of dyn values out of map entries are not yet supported; lend the entry: m [ a ]"),
+    ("tier3_dyn_owned_map_get", NATIVE_DYN_OWNED_UNIT + "task main() -> int {\n    pilot m: Map<word, dyn Unit> = {\"b\": make(2)}\n"
+     "    check m.get(\"b\") {\n        got u -> say u.power()\n        nobody -> say 0\n    }\n    give back 0\n}\n",
+     "native map gets of dyn values are not supported (dyn values have no clone); lend the entry: Map<word,dyn Unit>"),
+    ("tier3_dyn_owned_set", NATIVE_DYN_OWNED_UNIT + "task f(lend s: Set<dyn Unit>) -> int { give back 0 }\ntask main() -> int { give back 0 }\n",
+     "native sets of dyn values are not yet supported: Set<dyn Unit>"),
     ("tier3_dyn_owned_shared", "use std::mem::{Shared, Weak}\n" + NATIVE_DYN_OWNED_UNIT
      + "task main() -> int {\n    pilot s = Shared<dyn Unit>::new(make(1))\n    give back 0\n}\n",
      "native Shared::new of an owned dyn value is not yet supported; share the concrete value: Shared < dyn Unit > :: new ( make ( 1 ) )"),
@@ -19775,6 +19785,7 @@ def check_v4_native_shapes() -> None:
         ("shared_dyn", "shared_dyn_native.fk", NATIVE_SHARED_DYN_EXPECTED),
         ("dyn_lists", "dyn_lists_native.fk", NATIVE_DYN_LISTS_EXPECTED),
         ("dyn_carriers", "dyn_carriers_native.fk", NATIVE_DYN_CARRIERS_EXPECTED),
+        ("map_handles", "map_handles_native.fk", NATIVE_MAP_HANDLES_EXPECTED),
         ("generics", "generics_native.fk", NATIVE_GENERICS_EXPECTED),
         ("generics_lists", "generics_lists_native.fk", NATIVE_GENERICS_LISTS_EXPECTED),
         ("lists_nested", "lists_nested_native.fk", NATIVE_NESTED_LISTS_EXPECTED),
