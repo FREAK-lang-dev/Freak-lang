@@ -167,6 +167,14 @@ pilot v4_borrowck_name_index_mir = 0 - 1
 pilot v4_borrowck_name_index_body = 0 - 1
 pilot v4_borrowck_name_index_buckets = 0 - 1
 pilot v4_borrowck_name_index_counts = 0 - 1
+-- Whether two locals of the body being checked share a name. Meiya compares
+-- paths as text, so in such a body every place and use is spelled with its
+-- own local (`@word-local:<id>`), and closure captures, which name a local
+-- but hold no id, list theirs per rvalue here.
+pilot v4_borrowck_view_shadowed = false
+pilot v4_borrowck_view_mir = 0 - 1
+pilot v4_borrowck_view_body = 0 - 1
+pilot v4_borrowck_view_captures = 0 - 1
 pilot v4_borrowck_mention_seen = 0 - 1
 pilot v4_borrowck_mention_ids = 0 - 1
 pilot v4_borrowck_mention_seen_busy = false
@@ -646,8 +654,164 @@ task v4_borrowck_diag(borrow_id: int, diag_id: int) -> word {
     give back array_get(v4_borrowck_diags_handle(borrow_id), diag_id)
 }
 
+task v4_borrowck_view_ready(mir_id: int, body_id: int) -> bool {
+    give back v4_borrowck_view_shadowed and mir_id == v4_borrowck_view_mir and body_id == v4_borrowck_view_body
+}
+
+task v4_borrowck_view_end() -> void {
+    if v4_borrowck_view_captures >= 0 { array_release(v4_borrowck_view_captures) }
+    v4_borrowck_view_captures = 0 - 1
+    v4_borrowck_view_shadowed = false
+    v4_borrowck_view_mir = 0 - 1
+    v4_borrowck_view_body = 0 - 1
+}
+
+-- Open the view for one body, after its name index.
+task v4_borrowck_view_begin(mir_id: int, body_id: int) -> void {
+    v4_borrowck_view_end()
+    pilot local_count = v4_mir_body_local_count(mir_id, body_id)
+    pilot shared = false
+    pilot local_id = 0
+    repeat until local_id >= local_count or shared {
+        shared = v4_borrowck_view_name_count(mir_id, body_id, local_id) > 1
+        local_id += 1
+    }
+    if not shared { give back }
+    pilot captures = array_new()
+    pilot rvalue_id = 0
+    pilot rvalue_count = v4_mir_body_rvalue_count(mir_id, body_id)
+    repeat until rvalue_id >= rvalue_count {
+        array_push(captures, "")
+        rvalue_id += 1
+    }
+    rvalue_id = 0
+    repeat until rvalue_id >= rvalue_count {
+        if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_closure {
+            pilot capture_id = 0
+            repeat until capture_id >= v4_mir_closure_capture_count(mir_id, body_id, rvalue_id) {
+                pilot capture = v4_mir_closure_capture(mir_id, body_id, rvalue_id, capture_id)
+                pilot captured = v4_mir_closure_capture_local(mir_id, body_id, rvalue_id, capture_id)
+                if capture >= 0 and capture < rvalue_count and captured >= 0 { array_set(captures, capture, word_from_int(captured)) }
+                capture_id += 1
+            }
+        }
+        rvalue_id += 1
+    }
+    v4_borrowck_view_captures = captures
+    v4_borrowck_view_mir = mir_id
+    v4_borrowck_view_body = body_id
+    v4_borrowck_view_shadowed = true
+}
+
+-- How many locals carry this local's name.
+task v4_borrowck_view_name_count(mir_id: int, body_id: int, local_id: int) -> int {
+    pilot name = v4_mir_local_name(mir_id, body_id, local_id)
+    if v4_borrowck_name_index_ready(mir_id, body_id) {
+        pilot first = v4_borrowck_find_local(mir_id, body_id, name)
+        if first >= 0 { give back word_to_int(array_get(v4_borrowck_name_index_counts, first)) }
+    }
+    pilot count = 0
+    pilot candidate = 0
+    repeat until candidate >= v4_mir_body_local_count(mir_id, body_id) {
+        if v4_mir_local_name(mir_id, body_id, candidate) == name { count += 1 }
+        candidate += 1
+    }
+    give back count
+}
+
+task v4_borrowck_view_local_text(mir_id: int, body_id: int, local_id: int) -> word {
+    if v4_borrowck_view_name_count(mir_id, body_id, local_id) > 1 { give back "@word-local:" + word_from_int(local_id) }
+    give back v4_mir_local_name(mir_id, body_id, local_id)
+}
+
+-- The local a `@word-local:<id>` root names, or -1.
+task v4_borrowck_view_text_local(mir_id: int, body_id: int, text: word) -> int {
+    pilot raw = text.substring(12, text.length() - 12)
+    pilot local_id = word_to_int(raw)
+    if raw != word_from_int(local_id) or local_id < 0 or local_id >= v4_mir_body_local_count(mir_id, body_id) { give back 0 - 1 }
+    give back local_id
+}
+
+-- v4_mir_find_local_visible_at for a path root: a spelled-out local is its
+-- own answer.
+task v4_borrowck_visible_local(mir_id: int, body_id: int, name: word, offset: int) -> int {
+    if name.starts_with("@word-local:") { give back v4_borrowck_view_text_local(mir_id, body_id, name) }
+    give back v4_mir_find_local_visible_at(mir_id, body_id, name, offset)
+}
+
+-- A place's path text, rooted at its own local when names are shared.
+task v4_borrowck_place_text(mir_id: int, body_id: int, place_id: int) -> word {
+    pilot text = v4_mir_place_text(mir_id, body_id, place_id)
+    if not v4_borrowck_view_ready(mir_id, body_id) { give back text }
+    pilot place_count = v4_mir_body_place_count(mir_id, body_id)
+    pilot root = place_id
+    pilot depth = 0
+    repeat until root < 0 or root >= place_count or depth > place_count or v4_mir_place_kind(mir_id, body_id, root) == v4_mir_place_local {
+        pilot root_kind = v4_mir_place_kind(mir_id, body_id, root)
+        if root_kind != v4_mir_place_field and root_kind != v4_mir_place_index { give back text }
+        root = v4_mir_place_base(mir_id, body_id, root)
+        depth += 1
+    }
+    if root < 0 or root >= place_count or depth > place_count { give back text }
+    pilot local_id = v4_mir_place_base(mir_id, body_id, root)
+    if local_id < 0 or local_id >= v4_mir_body_local_count(mir_id, body_id) { give back text }
+    pilot root_text = v4_mir_place_text(mir_id, body_id, root)
+    if not text.starts_with(root_text) { give back text }
+    give back v4_borrowck_view_local_text(mir_id, body_id, local_id) + text.substring(root_text.length(), text.length() - root_text.length())
+}
+
+-- A use's path text, rooted at its own local when names are shared.
+task v4_borrowck_value_text(mir_id: int, body_id: int, rvalue_id: int) -> word {
+    pilot text = v4_mir_rvalue_text(mir_id, body_id, rvalue_id)
+    if not v4_borrowck_view_ready(mir_id, body_id) { give back text }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    pilot local_id = 0 - 1
+    if kind == v4_mir_rvalue_use_place {
+        pilot place = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
+        if place >= 0 and place < v4_mir_body_place_count(mir_id, body_id) { give back v4_borrowck_place_text(mir_id, body_id, place) }
+    } else if kind == v4_mir_rvalue_use_local {
+        local_id = v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id)
+    } else if rvalue_id >= 0 and rvalue_id < array_len(v4_borrowck_view_captures) {
+        pilot captured: word = array_get(v4_borrowck_view_captures, rvalue_id)
+        if captured != "" { local_id = word_to_int(captured) }
+    }
+    if local_id < 0 { give back text }
+    give back v4_borrowck_view_local_text(mir_id, body_id, local_id)
+}
+
+-- Diagnostics show the source name of a spelled-out local.
+task v4_borrowck_view_display(text: word) -> word {
+    if not v4_borrowck_view_shadowed { give back text }
+    pilot marker = "@word-local:"
+    pilot parts = array_new()
+    pilot start = 0
+    pilot at = v4_index_of_from(text, "@", 0)
+    repeat until at < 0 {
+        pilot stop = at + 1
+        if at + marker.length() < text.length() and text.substring(at, marker.length()) == marker {
+            stop = at + marker.length()
+            repeat until stop >= text.length() or not v4_borrowck_view_is_digit(text.char_at(stop)) { stop += 1 }
+            pilot local_id = v4_borrowck_view_text_local(v4_borrowck_view_mir, v4_borrowck_view_body, v4_slice(text, at, stop))
+            if local_id >= 0 {
+                array_push(parts, v4_slice(text, start, at))
+                array_push(parts, v4_mir_local_name(v4_borrowck_view_mir, v4_borrowck_view_body, local_id))
+                start = stop
+            }
+        }
+        if stop >= text.length() { at = 0 - 1 } else { at = v4_index_of_from(text, "@", stop) }
+    }
+    array_push(parts, v4_slice(text, start, text.length()))
+    pilot out = word_join(parts)
+    array_release(parts)
+    give back out
+}
+
+task v4_borrowck_view_is_digit(ch: word) -> bool {
+    give back v4_index_of_from("0123456789", ch, 0) >= 0
+}
+
 task v4_borrowck_add_diag(borrow_id: int, diag: word) -> void {
-    array_push(v4_borrowck_diags_handle(borrow_id), diag)
+    array_push(v4_borrowck_diags_handle(borrow_id), v4_borrowck_view_display(diag))
 }
 
 task v4_borrowck_copy_mir_diags(borrow_id: int, mir_id: int) -> void {
@@ -879,7 +1043,7 @@ task v4_borrowck_rvalue_transfer_kind(mir_id: int, body_id: int, rvalue_id: int)
         give back v4_borrowck_path_move
     }
     if kind == v4_mir_rvalue_unknown {
-        pilot text = v4_mir_rvalue_text(mir_id, body_id, rvalue_id)
+        pilot text = v4_borrowck_value_text(mir_id, body_id, rvalue_id)
         if v4_borrowck_rhs_needs_move(text) {
             if v4_borrowck_ty_is_copy(mir_id, body_id, v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) {
                 give back v4_borrowck_path_copy
@@ -2343,7 +2507,7 @@ task v4_borrowck_lend_holder_mode_for_projection(mir_id: int, body_id: int, path
     pilot place_id = 0
     pilot place_count = v4_mir_body_place_count(mir_id, body_id)
     repeat until place_id >= place_count {
-        if v4_borrowck_path_canon(v4_mir_place_text(mir_id, body_id, place_id)) == canon {
+        if v4_borrowck_path_canon(v4_borrowck_place_text(mir_id, body_id, place_id)) == canon {
             pilot current_place = place_id
             pilot leaf_kind = v4_mir_place_kind(mir_id, body_id, current_place)
             if skip_leaf and (leaf_kind == v4_mir_place_field or leaf_kind == v4_mir_place_index) {
@@ -2453,7 +2617,7 @@ task v4_borrowck_check_fixed_bindings(borrow_id: int, result_id: int, mir_id: in
             pilot prefix = v4_mir_local_binding_prefix(mir_id, body_id, local_id)
             if prefix != "" {
                 pilot span = v4_mir_stmt_span(mir_id, body_id, stmt_id)
-                v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, span, prefix + " cannot be modified", v4_mir_place_text(mir_id, body_id, place_id) + " belongs to an immutable binding"))
+                v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, span, prefix + " cannot be modified", v4_borrowck_place_text(mir_id, body_id, place_id) + " belongs to an immutable binding"))
                 v4_borrowck_set_result_status(borrow_id, result_id, v4_borrowck_blocked)
                 conflicts += 1
             }
@@ -2466,8 +2630,8 @@ task v4_borrowck_check_fixed_bindings(borrow_id: int, result_id: int, mir_id: in
         if kind == v4_mir_rvalue_lend_mut or kind == v4_mir_rvalue_capture_borrow_mut {
             pilot prefix = v4_borrowck_binding_prefix_for_rvalue(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value_id))
             if kind == v4_mir_rvalue_capture_borrow_mut {
-                pilot capture_name = v4_mir_rvalue_text(mir_id, body_id, value_id)
-                pilot local_id = v4_mir_find_local_visible_at(mir_id, body_id, capture_name, v4_span_start(v4_mir_rvalue_span(mir_id, body_id, value_id)))
+                pilot capture_name = v4_borrowck_value_text(mir_id, body_id, value_id)
+                pilot local_id = v4_borrowck_visible_local(mir_id, body_id, capture_name, v4_span_start(v4_mir_rvalue_span(mir_id, body_id, value_id)))
                 prefix = v4_mir_local_binding_prefix(mir_id, body_id, local_id)
             }
             if prefix != "" {
@@ -2495,7 +2659,7 @@ task v4_borrowck_check_fixed_bindings(borrow_id: int, result_id: int, mir_id: in
                         -- capture in an enclosing closure, or a lend parameter)
                         -- has no exclusive access to call it with.
                         pilot span = v4_mir_rvalue_span(mir_id, body_id, value_id)
-                        pilot name = v4_mir_rvalue_text(mir_id, body_id, callee)
+                        pilot name = v4_borrowck_value_text(mir_id, body_id, callee)
                         v4_borrowck_add_diag(borrow_id, v4_diag_new(v4_diag_error, span, "Meiya refuses a MutCallable call through an immutable lend: " + name, name + " is lent immutably here; capture it with a mut closure or take it as lend mut"))
                         v4_borrowck_set_result_status(borrow_id, result_id, v4_borrowck_blocked)
                         conflicts += 1
@@ -2511,7 +2675,7 @@ task v4_borrowck_check_fixed_bindings(borrow_id: int, result_id: int, mir_id: in
 -- A call's callee read straight from a local lent immutably.
 task v4_borrowck_callee_is_immutable_lend(mir_id: int, body_id: int, callee: int) -> bool {
     if v4_mir_rvalue_kind(mir_id, body_id, callee) != v4_mir_rvalue_use_local { give back false }
-    pilot local_id = v4_mir_find_local_visible_at(mir_id, body_id, v4_mir_rvalue_text(mir_id, body_id, callee), v4_span_start(v4_mir_rvalue_span(mir_id, body_id, callee)))
+    pilot local_id = v4_borrowck_visible_local(mir_id, body_id, v4_borrowck_value_text(mir_id, body_id, callee), v4_span_start(v4_mir_rvalue_span(mir_id, body_id, callee)))
     give back local_id >= 0 and v4_mir_local_mode(mir_id, body_id, local_id) == v4_ty_param_mode_lend
 }
 
@@ -2550,7 +2714,7 @@ task v4_borrowck_index_target_conflict_kind(mir_id: int, body_id: int, stmt_id: 
             if v4_borrowck_type_is_heap_collection(mir_id, base_ty) {
                 pilot collection = "list"
                 if v4_mir_hash_collection_kind(mir_id, base_ty) != "" { collection = "map" }
-                pilot base_text = v4_mir_place_text(mir_id, body_id, base)
+                pilot base_text = v4_borrowck_place_text(mir_id, body_id, base)
                 pilot shadowed_base = v4_borrowck_projected_binding_text(mir_id, body_id, base)
                 if shadowed_base != "" { base_text = shadowed_base }
                 base_text = v4_borrowck_path_canon(base_text)
@@ -2712,7 +2876,7 @@ task v4_borrowck_rvalue_projection_is_borrow_capable_depth(mir_id: int, body_id:
 
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place {
-        pilot projected_path = v4_borrowck_path_canon(v4_mir_rvalue_text(mir_id, body_id, rvalue_id)) + projection
+        pilot projected_path = v4_borrowck_path_canon(v4_borrowck_value_text(mir_id, body_id, rvalue_id)) + projection
         if v4_borrowck_path_is_lent(mir_id, body_id, projected_path) {
             give back true
         }
@@ -2763,7 +2927,7 @@ task v4_borrowck_path_has_reaching_borrow(mir_id: int, body_id: int, path: word,
         if stmt_id != use_stmt and (stmt_kind == v4_mir_stmt_local or stmt_kind == v4_mir_stmt_assign) {
             pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
             if place_id >= 0 {
-                pilot assigned_path = v4_borrowck_path_canon(v4_mir_place_text(mir_id, body_id, place_id))
+                pilot assigned_path = v4_borrowck_path_canon(v4_borrowck_place_text(mir_id, body_id, place_id))
                 pilot may_define: bool = v4_borrowck_path_root(assigned_path) == path_root
                 if projected_query {
                     may_define = v4_borrowck_path_write_may_bind(assigned_path, path_canon)
@@ -2822,14 +2986,14 @@ task v4_borrowck_rvalue_is_borrow_capable_depth(mir_id: int, body_id: int, rvalu
         if v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) {
             give back true
         }
-        pilot capture_path = v4_mir_rvalue_text(mir_id, body_id, rvalue_id)
+        pilot capture_path = v4_borrowck_value_text(mir_id, body_id, rvalue_id)
         if v4_borrowck_path_is_lent(mir_id, body_id, capture_path) {
             give back true
         }
         give back v4_borrowck_path_has_reaching_borrow(mir_id, body_id, capture_path, use_stmt, depth, seen)
     }
     if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place {
-        pilot local_path = v4_mir_rvalue_text(mir_id, body_id, rvalue_id)
+        pilot local_path = v4_borrowck_value_text(mir_id, body_id, rvalue_id)
         if v4_borrowck_path_is_lent(mir_id, body_id, local_path) {
             give back true
         }
@@ -3141,11 +3305,24 @@ task v4_borrowck_fill_aggregate_projection_provenance(mir_id: int, body_id: int,
     v4_borrowck_provenance_union_into(provenance_id, candidate_id)
 }
 
+-- The parameter a holder root names, or -1. A shadowed name counts only
+-- when it is the parameter's own local: parameters are the first locals.
+task v4_borrowck_path_param(mir_id: int, body_id: int, root: word) -> int {
+    pilot sig_id = v4_mir_body_signature_id(mir_id, body_id)
+    if sig_id < 0 { give back 0 - 1 }
+    if not root.starts_with("@word-local:") { give back v4_ty_signature_param_index_for_name(v4_mir_ty_id(mir_id), sig_id, root) }
+    pilot local_id = v4_borrowck_view_text_local(mir_id, body_id, root)
+    if local_id < 0 { give back 0 - 1 }
+    pilot param_id = v4_ty_signature_param_index_for_name(v4_mir_ty_id(mir_id), sig_id, v4_mir_local_name(mir_id, body_id, local_id))
+    if param_id != local_id { give back 0 - 1 }
+    give back param_id
+}
+
 task v4_borrowck_fill_param_lend_provenance(mir_id: int, body_id: int, holder: word, suffix: word, provenance_id: int) -> bool {
     pilot sig_id = v4_mir_body_signature_id(mir_id, body_id)
     if sig_id < 0 { give back false }
     pilot ty_id = v4_mir_ty_id(mir_id)
-    pilot param_id = v4_ty_signature_param_index_for_name(ty_id, sig_id, holder)
+    pilot param_id = v4_borrowck_path_param(mir_id, body_id, holder)
     if param_id < 0 { give back false }
 
     pilot param_mode = v4_ty_signature_param_mode(ty_id, sig_id, param_id)
@@ -3216,7 +3393,7 @@ task v4_borrowck_fill_holder_lend_provenance(mir_id: int, body_id: int, use_stmt
                     pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
                     pilot place_canon = ""
                     if place_id >= 0 {
-                        place_canon = v4_borrowck_path_canon(v4_mir_place_text(mir_id, body_id, place_id))
+                        place_canon = v4_borrowck_path_canon(v4_borrowck_place_text(mir_id, body_id, place_id))
                     }
                     if aggregate_holder {
                         pilot projection_known = true
@@ -3312,7 +3489,7 @@ task v4_borrowck_fill_return_lend_provenance(mir_id: int, body_id: int, use_stmt
     }
 
     if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place {
-        pilot holder_path = v4_borrowck_path_canon(v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+        pilot holder_path = v4_borrowck_path_canon(v4_borrowck_value_text(mir_id, body_id, rvalue_id))
         pilot holder_root = v4_borrowck_path_root(holder_path)
         if holder_root == "" {
             v4_borrowck_provenance_mark_opaque(provenance_id)
@@ -3555,7 +3732,7 @@ task v4_borrowck_return_source_param(mir_id: int, body_id: int, source_text: wor
     -- A shadowed binding keeps its own path; it names a parameter only when
     -- that local is the lend parameter itself (same name, type and mode), so
     -- an owned shadowing local still owns what it returns.
-    pilot local_id = v4_borrowck_word_path_local(mir_id, body_id, source_name)
+    pilot local_id = v4_borrowck_view_text_local(mir_id, body_id, source_name)
     if local_id < 0 { give back 0 - 1 }
     pilot param_id = v4_ty_signature_param_index_for_name(ty_id, sig_id, v4_mir_local_name(mir_id, body_id, local_id))
     if param_id < 0 { give back 0 - 1 }
@@ -3658,7 +3835,7 @@ task v4_borrowck_rvalue_matches_route_guard_projected_seen(mir_id: int, body_id:
 
     if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place {
         if use_stmt < 0 { give back true }
-        pilot holder_path = v4_borrowck_path_canon(v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+        pilot holder_path = v4_borrowck_path_canon(v4_borrowck_value_text(mir_id, body_id, rvalue_id))
         pilot holder_root = v4_borrowck_path_root(holder_path)
         if holder_root == "" { give back true }
         pilot queried_holder = holder_path + v4_borrowck_path_canon(projection)
@@ -3675,7 +3852,7 @@ task v4_borrowck_rvalue_matches_route_guard_projected_seen(mir_id: int, body_id:
                     if origin_id < 0 { give back true }
                     pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
                     if place_id < 0 { give back true }
-                    pilot place_canon = v4_borrowck_path_canon(v4_mir_place_text(mir_id, body_id, place_id))
+                    pilot place_canon = v4_borrowck_path_canon(v4_borrowck_place_text(mir_id, body_id, place_id))
                     pilot origin_projection = ""
                     if place_canon == holder_path {
                         origin_projection = projection
@@ -4065,7 +4242,7 @@ task v4_borrowck_dyn_erasure_source_ty(mir_id: int, body_id: int, rvalue_id: int
     pilot source_ty = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
     pilot source_kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if source_kind == v4_mir_rvalue_use_local {
-        pilot source_root = v4_borrowck_path_root(v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+        pilot source_root = v4_borrowck_path_root(v4_borrowck_value_text(mir_id, body_id, rvalue_id))
         pilot local_ty = v4_mir_local_ty_for_name(mir_id, body_id, source_root)
         if local_ty != "" and local_ty != v4_ty_unknown { source_ty = local_ty }
     } else if source_kind == v4_mir_rvalue_use_place {
@@ -4232,9 +4409,9 @@ task v4_borrowck_check_dynamic_lend_storage(borrow_id: int, result_id: int, mir_
             pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
             pilot assigned_rvalue = v4_mir_stmt_rvalue(mir_id, body_id, stmt_id)
             if place_id >= 0 and assigned_rvalue >= 0 and v4_mir_place_kind(mir_id, body_id, place_id) != v4_mir_place_local {
-                pilot place_root = v4_borrowck_path_root(v4_mir_place_text(mir_id, body_id, place_id))
+                pilot place_root = v4_borrowck_path_root(v4_borrowck_place_text(mir_id, body_id, place_id))
                 pilot stmt_offset = v4_span_start(v4_mir_stmt_span(mir_id, body_id, stmt_id))
-                pilot root_local = v4_mir_find_local_visible_at(mir_id, body_id, place_root, stmt_offset)
+                pilot root_local = v4_borrowck_visible_local(mir_id, body_id, place_root, stmt_offset)
                 if root_local >= 0 and v4_borrowck_type_is_dynamic_lend_storage(v4_mir_local_ty(mir_id, body_id, root_local)) {
                     pilot assigned_ty = v4_mir_rvalue_ty(mir_id, body_id, assigned_rvalue)
                     pilot stores_lend = v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), assigned_ty)
@@ -4583,7 +4760,7 @@ task v4_borrowck_stmt_writes_repair_binding(stmt_id: int) -> bool {
 -- The closure binding a move of name at stmt_id consumes, or 0 - 1.
 task v4_borrowck_moved_closure_binding(mir_id: int, body_id: int, name: word, stmt_id: int) -> int {
     if stmt_id < 0 or stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) { give back 0 - 1 }
-    pilot local = v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_start(v4_mir_stmt_span(mir_id, body_id, stmt_id)))
+    pilot local = v4_borrowck_visible_local(mir_id, body_id, name, v4_span_start(v4_mir_stmt_span(mir_id, body_id, stmt_id)))
     if local < 0 or not v4_ty_is_closure_type(v4_mir_local_ty(mir_id, body_id, local)) { give back 0 - 1 }
     give back local
 }
@@ -5193,6 +5370,7 @@ task v4_borrowck_name_index_ready(mir_id: int, body_id: int) -> bool {
 
 -- v4_mir_find_local through the index when it is open for this body.
 task v4_borrowck_find_local(mir_id: int, body_id: int, name: word) -> int {
+    if name.starts_with("@word-local:") { give back v4_borrowck_view_text_local(mir_id, body_id, name) }
     if not v4_borrowck_name_index_ready(mir_id, body_id) { give back v4_mir_find_local(mir_id, body_id, name) }
     pilot bucket = v4_borrowck_name_index_bucket(mir_id, body_id, v4_borrowck_name_index_buckets, name)
     if bucket < 0 { give back v4_mir_find_local(mir_id, body_id, name) }
@@ -5208,6 +5386,7 @@ task v4_borrowck_type_has_binding_path(mir_id: int, type_text: word) -> bool {
 
 task v4_borrowck_word_local_path(mir_id: int, body_id: int, local_id: int) -> word {
     pilot name = v4_mir_local_name(mir_id, body_id, local_id)
+    if v4_borrowck_view_ready(mir_id, body_id) { give back v4_borrowck_view_local_text(mir_id, body_id, local_id) }
     if not v4_borrowck_type_has_binding_path(mir_id, v4_mir_local_ty(mir_id, body_id, local_id)) { give back name }
     if v4_borrowck_name_index_ready(mir_id, body_id) {
         pilot first = v4_borrowck_find_local(mir_id, body_id, name)
@@ -5241,6 +5420,7 @@ task v4_borrowck_word_path_local(mir_id: int, body_id: int, text: word) -> int {
 -- the inner and outer bindings never alias and always overlap their own
 -- loans. "" when the root keeps its plain name.
 task v4_borrowck_projected_binding_text(mir_id: int, body_id: int, place_id: int) -> word {
+    if v4_borrowck_view_ready(mir_id, body_id) { give back v4_borrowck_place_text(mir_id, body_id, place_id) }
     pilot place_count = v4_mir_body_place_count(mir_id, body_id)
     pilot root = place_id
     pilot depth = 0
@@ -5262,6 +5442,7 @@ task v4_borrowck_projected_binding_text(mir_id: int, body_id: int, place_id: int
 }
 
 task v4_borrowck_rvalue_binding_path(mir_id: int, body_id: int, value: int) -> word {
+    if v4_borrowck_view_ready(mir_id, body_id) { give back v4_borrowck_value_text(mir_id, body_id, value) }
     if v4_mir_rvalue_kind(mir_id, body_id, value) == v4_mir_rvalue_use_place {
         pilot projected = v4_borrowck_projected_binding_text(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, value))
         if projected != "" { give back projected }
@@ -5283,7 +5464,7 @@ task v4_borrowck_add_place_path(borrow_id: int, result_id: int, mir_id: int, bod
     if place_id < 0 {
         give back
     }
-    pilot text = v4_mir_place_text(mir_id, body_id, place_id)
+    pilot text = v4_borrowck_place_text(mir_id, body_id, place_id)
     if v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_local and v4_borrowck_type_has_binding_path(mir_id, v4_mir_place_ty(mir_id, body_id, place_id)) and v4_mir_place_base(mir_id, body_id, place_id) >= 0 { text = v4_borrowck_word_local_path(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place_id)) }
     pilot projected = v4_borrowck_projected_binding_text(mir_id, body_id, place_id)
     if projected != "" { text = projected }
@@ -5316,7 +5497,7 @@ task v4_borrowck_lend_source_text(mir_id: int, body_id: int, rvalue_id: int) -> 
             give back source_text
         }
     }
-    give back v4_mir_rvalue_text(mir_id, body_id, rvalue_id)
+    give back v4_borrowck_value_text(mir_id, body_id, rvalue_id)
 }
 
 task v4_borrowck_lend_path_kind(mir_id: int, body_id: int, rvalue_id: int) -> word {
@@ -5389,7 +5570,7 @@ task v4_borrowck_stored_call_return_holder(mir_id: int, body_id: int, loan_stmt:
     pilot place_id = v4_mir_stmt_place(mir_id, body_id, loan_stmt)
     if (stmt_kind == v4_mir_stmt_local or stmt_kind == v4_mir_stmt_assign) and place_id >= 0 {
         if v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_local {
-            give back v4_mir_place_text(mir_id, body_id, place_id)
+            give back v4_borrowck_place_text(mir_id, body_id, place_id)
         }
     }
     give back ""
@@ -5405,7 +5586,7 @@ task v4_borrowck_closure_lends_source(mir_id: int, body_id: int, closure_rvalue:
         pilot capture_rvalue = v4_mir_closure_capture(mir_id, body_id, closure_rvalue, capture_id)
         pilot capture_kind = v4_mir_rvalue_kind(mir_id, body_id, capture_rvalue)
         if capture_kind == v4_mir_rvalue_capture_borrow or capture_kind == v4_mir_rvalue_capture_borrow_mut {
-            if v4_borrowck_paths_overlap(v4_mir_rvalue_text(mir_id, body_id, capture_rvalue), loan_text) {
+            if v4_borrowck_paths_overlap(v4_borrowck_value_text(mir_id, body_id, capture_rvalue), loan_text) {
                 give back true
             }
         }
@@ -5426,7 +5607,7 @@ task v4_borrowck_stored_closure_holder(mir_id: int, body_id: int, loan_stmt: int
     pilot place_id = v4_mir_stmt_place(mir_id, body_id, loan_stmt)
     if (stmt_kind == v4_mir_stmt_local or stmt_kind == v4_mir_stmt_assign) and place_id >= 0 {
         if v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_local {
-            give back v4_mir_place_text(mir_id, body_id, place_id)
+            give back v4_borrowck_place_text(mir_id, body_id, place_id)
         }
     }
     give back "@temporary"
@@ -5459,7 +5640,7 @@ task v4_borrowck_explicit_loan_holder(mir_id: int, body_id: int, loan_stmt: int,
         pilot stmt_kind = v4_mir_stmt_kind(mir_id, body_id, loan_stmt)
         pilot place_id = v4_mir_stmt_place(mir_id, body_id, loan_stmt)
         if (stmt_kind == v4_mir_stmt_local or stmt_kind == v4_mir_stmt_assign) and v4_borrowck_place_is_local_storage_projection(mir_id, body_id, place_id) {
-            pilot holder = v4_mir_place_text(mir_id, body_id, place_id)
+            pilot holder = v4_borrowck_place_text(mir_id, body_id, place_id)
             pilot rvalue_kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
             if v4_mir_rvalue_is_aggregate_kind(rvalue_kind) or rvalue_kind == v4_mir_rvalue_call {
                 pilot projection = v4_borrowck_rvalue_unique_holder_projection(mir_id, body_id, rvalue_id, loan_text)
@@ -5507,7 +5688,7 @@ task v4_borrowck_rvalue_uses_holder(mir_id: int, body_id: int, rvalue_id: int, h
     }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place {
-        give back v4_borrowck_paths_overlap(holder, v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+        give back v4_borrowck_paths_overlap(holder, v4_borrowck_value_text(mir_id, body_id, rvalue_id))
     }
     if kind == v4_mir_rvalue_binary or kind == v4_mir_rvalue_or_else {
         if v4_borrowck_rvalue_uses_holder(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), holder) {
@@ -5570,7 +5751,7 @@ task v4_borrowck_rvalue_returns_holder(mir_id: int, body_id: int, rvalue_id: int
     }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place {
-        give back v4_borrowck_paths_overlap(holder, v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+        give back v4_borrowck_paths_overlap(holder, v4_borrowck_value_text(mir_id, body_id, rvalue_id))
     }
     if kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut {
         give back v4_borrowck_rvalue_returns_holder(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), holder)
@@ -5831,7 +6012,7 @@ task v4_borrowck_rvalue_unique_holder_projection(mir_id: int, body_id: int, rval
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     pilot holder_canon = v4_borrowck_path_canon(holder)
     if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_capture_borrow or kind == v4_mir_rvalue_capture_borrow_mut or kind == v4_mir_rvalue_capture_copy or kind == v4_mir_rvalue_capture_move {
-        pilot source = v4_borrowck_path_canon(v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+        pilot source = v4_borrowck_path_canon(v4_borrowck_value_text(mir_id, body_id, rvalue_id))
         if source == holder_canon {
             give back v4_borrowck_holder_projection_whole
         }
@@ -5902,7 +6083,7 @@ task v4_borrowck_holder_alias_from_stmt(mir_id: int, body_id: int, stmt_id: int,
     }
     pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
     if not v4_borrowck_place_is_local_storage_projection(mir_id, body_id, place_id) { give back "" }
-    pilot alias_text = v4_mir_place_text(mir_id, body_id, place_id)
+    pilot alias_text = v4_borrowck_place_text(mir_id, body_id, place_id)
     if v4_borrowck_path_canon(alias_text) == v4_borrowck_path_canon(holder) {
         give back ""
     }
@@ -5934,7 +6115,7 @@ task v4_borrowck_collect_holder_aliases_from_stmt(mir_id: int, body_id: int, stm
     pilot alias_text = v4_borrowck_holder_alias_from_stmt(mir_id, body_id, stmt_id, holder)
     if alias_text == "" { give back }
     pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
-    pilot alias_base = v4_mir_place_text(mir_id, body_id, place_id)
+    pilot alias_base = v4_borrowck_place_text(mir_id, body_id, place_id)
     if alias_text != alias_base {
         v4_borrowck_projection_array_push_unique(aliases, alias_text)
         give back
@@ -5991,7 +6172,7 @@ task v4_borrowck_stmt_may_bind_holder(mir_id: int, body_id: int, stmt_id: int, h
     }
 
     pilot holder_canon = v4_borrowck_path_canon(holder)
-    pilot place_canon = v4_borrowck_path_canon(v4_mir_place_text(mir_id, body_id, place_id))
+    pilot place_canon = v4_borrowck_path_canon(v4_borrowck_place_text(mir_id, body_id, place_id))
     if not v4_borrowck_path_write_may_bind(place_canon, holder_canon) {
         give back false
     }
@@ -6000,7 +6181,7 @@ task v4_borrowck_stmt_may_bind_holder(mir_id: int, body_id: int, stmt_id: int, h
     if rvalue_id >= 0 {
         pilot rvalue_kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
         if rvalue_kind == v4_mir_rvalue_use_local or rvalue_kind == v4_mir_rvalue_use_place {
-            if v4_borrowck_path_canon(v4_mir_rvalue_text(mir_id, body_id, rvalue_id)) == place_canon {
+            if v4_borrowck_path_canon(v4_borrowck_value_text(mir_id, body_id, rvalue_id)) == place_canon {
                 give back false
             }
         }
@@ -6013,7 +6194,7 @@ task v4_borrowck_stmt_rebinds_holder(mir_id: int, body_id: int, stmt_id: int, ho
         give back false
     }
     pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
-    give back v4_borrowck_path_write_definitely_covers(v4_mir_place_text(mir_id, body_id, place_id), holder)
+    give back v4_borrowck_path_write_definitely_covers(v4_borrowck_place_text(mir_id, body_id, place_id), holder)
 }
 
 task v4_borrowck_path_prefix_conflicts_no_alloc(prefix: word, path_text: word) -> bool {
@@ -6059,7 +6240,7 @@ task v4_borrowck_projected_lend_alias_prefix(mir_id: int, body_id: int, path: wo
         give back ""
     }
     pilot use_offset = v4_span_start(v4_mir_stmt_span(mir_id, body_id, use_stmt))
-    pilot root_local = v4_mir_find_local_visible_at(mir_id, body_id, root, use_offset)
+    pilot root_local = v4_borrowck_visible_local(mir_id, body_id, root, use_offset)
     if root_local < 0 {
         give back ""
     }
@@ -6076,10 +6257,10 @@ task v4_borrowck_projected_lend_alias_prefix(mir_id: int, body_id: int, path: wo
     pilot place_id = 0
     pilot place_count = v4_mir_body_place_count(mir_id, body_id)
     repeat until place_id >= place_count {
-        pilot candidate = v4_mir_place_text(mir_id, body_id, place_id)
+        pilot candidate = v4_borrowck_place_text(mir_id, body_id, place_id)
         pilot candidate_offset = v4_span_start(v4_mir_place_span(mir_id, body_id, place_id))
         if candidate_offset < 0 { candidate_offset = use_offset }
-        pilot candidate_root_local = v4_mir_find_local_visible_at(mir_id, body_id, root, candidate_offset)
+        pilot candidate_root_local = v4_borrowck_visible_local(mir_id, body_id, root, candidate_offset)
         if candidate_root_local == root_local and candidate != path_canon and v4_borrowck_path_prefix_conflicts_no_alloc(candidate, path_canon) and v4_ty_is_lend_type(v4_mir_place_ty(mir_id, body_id, place_id)) {
             pilot candidate_canonical_length = v4_borrowck_path_canonical_length_no_alloc(candidate)
             if prefix == "" or candidate_canonical_length < prefix_canonical_length {
@@ -6115,7 +6296,7 @@ task v4_borrowck_projected_alias_candidate_from_rvalue(mir_id: int, body_id: int
             give back v4_borrowck_projected_alias_candidate_from_rvalue(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), projection, suffix, depth + 1)
         }
         if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_capture_borrow or kind == v4_mir_rvalue_capture_borrow_mut or kind == v4_mir_rvalue_capture_copy or kind == v4_mir_rvalue_capture_move {
-            give back v4_borrowck_path_canon(v4_mir_rvalue_text(mir_id, body_id, rvalue_id)) + projection + suffix
+            give back v4_borrowck_path_canon(v4_borrowck_value_text(mir_id, body_id, rvalue_id)) + projection + suffix
         }
         give back ""
     }
@@ -6124,7 +6305,7 @@ task v4_borrowck_projected_alias_candidate_from_rvalue(mir_id: int, body_id: int
         give back v4_borrowck_projected_alias_candidate_from_rvalue(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), "", suffix, depth + 1)
     }
     if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_capture_borrow or kind == v4_mir_rvalue_capture_borrow_mut or kind == v4_mir_rvalue_capture_copy or kind == v4_mir_rvalue_capture_move {
-        give back v4_borrowck_path_canon(v4_mir_rvalue_text(mir_id, body_id, rvalue_id)) + suffix
+        give back v4_borrowck_path_canon(v4_borrowck_value_text(mir_id, body_id, rvalue_id)) + suffix
     }
     give back ""
 }
@@ -6155,7 +6336,7 @@ task v4_borrowck_resolve_projected_lend_alias_before(mir_id: int, body_id: int, 
         if stmt_id != use_stmt {
             pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
             if place_id >= 0 {
-                pilot assigned_path = v4_borrowck_path_canon(v4_mir_place_text(mir_id, body_id, place_id))
+                pilot assigned_path = v4_borrowck_path_canon(v4_borrowck_place_text(mir_id, body_id, place_id))
                 pilot definition_projection = ""
                 pilot definition_matches: bool = assigned_path == alias_prefix
                 if not definition_matches and v4_borrowck_path_prefix_conflicts(assigned_path, alias_prefix) {
@@ -6212,7 +6393,7 @@ task v4_borrowck_stmt_rebinds_holder_at(mir_id: int, body_id: int, stmt_id: int,
     if place_id < 0 {
         give back false
     }
-    pilot place_text = v4_borrowck_path_canon(v4_mir_place_text(mir_id, body_id, place_id))
+    pilot place_text = v4_borrowck_path_canon(v4_borrowck_place_text(mir_id, body_id, place_id))
     if v4_borrowck_path_root(place_text) == v4_borrowck_path_root(holder) {
         give back false
     }
@@ -6412,7 +6593,7 @@ task v4_borrowck_holder_used_at_or_after_write(mir_id: int, body_id: int, holder
             if holder_live_at_write and reaches_use {
                 pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
                 if place_id >= 0 {
-                    pilot place_text = v4_mir_place_text(mir_id, body_id, place_id)
+                    pilot place_text = v4_borrowck_place_text(mir_id, body_id, place_id)
                     if v4_borrowck_paths_overlap(current_holder, place_text) and not v4_borrowck_path_write_definitely_covers(place_text, current_holder) {
                         used = true
                     }
@@ -6499,7 +6680,7 @@ task v4_borrowck_repeat_projection_candidates(mir_id: int, body_id: int, loan_st
     repeat until rvalue_id >= v4_mir_body_rvalue_count(mir_id, body_id) or broad {
         pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
         if kind == v4_mir_rvalue_use_local or kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_capture_borrow or kind == v4_mir_rvalue_capture_borrow_mut or kind == v4_mir_rvalue_capture_copy or kind == v4_mir_rvalue_capture_move {
-            pilot path = v4_borrowck_path_canon(v4_mir_rvalue_text(mir_id, body_id, rvalue_id))
+            pilot path = v4_borrowck_path_canon(v4_borrowck_value_text(mir_id, body_id, rvalue_id))
             if path == base or path.starts_with(base + ".") or path.starts_with(base + "[") {
                 pilot slot_id = v4_borrowck_repeat_path_slot_index(base, path)
                 if slot_id >= 0 and slot_id < slot_count {
@@ -6517,7 +6698,7 @@ task v4_borrowck_repeat_projection_candidates(mir_id: int, body_id: int, loan_st
         if stmt_id != loan_stmt {
             pilot place_id = v4_mir_stmt_place(mir_id, body_id, stmt_id)
             if place_id >= 0 {
-                pilot path = v4_borrowck_path_canon(v4_mir_place_text(mir_id, body_id, place_id))
+                pilot path = v4_borrowck_path_canon(v4_borrowck_place_text(mir_id, body_id, place_id))
                 if path == base or path.starts_with(base + ".") or path.starts_with(base + "[") {
                     pilot slot_id = v4_borrowck_repeat_path_slot_index(base, path)
                     if slot_id >= 0 and slot_id < slot_count {
@@ -6600,7 +6781,7 @@ task v4_borrowck_repeat_fill_loan_live_at_write(mir_id: int, body_id: int, loan_
     if nested == v4_borrowck_holder_projection_none { give back 0 - 1 }
     pilot loan_place = v4_mir_stmt_place(mir_id, body_id, loan_stmt)
     if not v4_borrowck_place_is_local_storage_projection(mir_id, body_id, loan_place) { give back 1 }
-    pilot base_holder = v4_mir_place_text(mir_id, body_id, loan_place)
+    pilot base_holder = v4_borrowck_place_text(mir_id, body_id, loan_place)
 
     pilot candidates = v4_borrowck_repeat_projection_candidates_exact(mir_id, body_id, loan_stmt, base_holder, slot_count)
     if candidates < 0 { give back 1 }
@@ -6712,7 +6893,7 @@ task v4_borrowck_explicit_loan_live_at_write(mir_id: int, body_id: int, loan_stm
         pilot projection_count = array_len(projections)
         pilot loan_place = v4_mir_stmt_place(mir_id, body_id, loan_stmt)
         if projection_count > 1 and v4_borrowck_place_is_local_storage_projection(mir_id, body_id, loan_place) {
-            pilot base_holder = v4_mir_place_text(mir_id, body_id, loan_place)
+            pilot base_holder = v4_borrowck_place_text(mir_id, body_id, loan_place)
             pilot any_live = false
             pilot projection_id = 0
             repeat until projection_id >= projection_count {
@@ -6742,7 +6923,7 @@ task v4_borrowck_explicit_loan_live_at_write(mir_id: int, body_id: int, loan_stm
     if rvalue_id >= 0 and v4_mir_rvalue_is_aggregate_kind(v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)) {
         pilot loan_place = v4_mir_stmt_place(mir_id, body_id, loan_stmt)
         if v4_borrowck_place_is_local_storage_projection(mir_id, body_id, loan_place) {
-            pilot aggregate_state = v4_borrowck_aggregate_source_liveness_at_write(mir_id, body_id, rvalue_id, loan_text, v4_mir_place_text(mir_id, body_id, loan_place), loan_stmt, write_stmt, write_block, 0)
+            pilot aggregate_state = v4_borrowck_aggregate_source_liveness_at_write(mir_id, body_id, rvalue_id, loan_text, v4_borrowck_place_text(mir_id, body_id, loan_place), loan_stmt, write_stmt, write_block, 0)
             if aggregate_state > 0 {
                 give back aggregate_state == 2
             }
@@ -6795,7 +6976,7 @@ task v4_borrowck_collect_call_callee_paths(borrow_id: int, result_id: int, mir_i
             give back
         }
         if closure_contract == v4_ty_closure_mut_callable {
-            v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_path_loan_mut, v4_mir_rvalue_text(mir_id, body_id, callee_rvalue), stmt_id, block_id)
+            v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_path_loan_mut, v4_borrowck_value_text(mir_id, body_id, callee_rvalue), stmt_id, block_id)
             give back
         }
     }
@@ -6829,7 +7010,7 @@ task v4_borrowck_collect_transfer_paths(borrow_id: int, result_id: int, mir_id: 
     if transfer_kind != "" {
         v4_borrowck_add_path(borrow_id, result_id, transfer_kind, v4_borrowck_rvalue_binding_path(mir_id, body_id, rvalue_id), stmt_id, block_id)
     } else if rvalue_kind == v4_mir_rvalue_capture_borrow or rvalue_kind == v4_mir_rvalue_capture_borrow_mut {
-        v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_capture_path_kind(rvalue_kind), v4_mir_rvalue_text(mir_id, body_id, rvalue_id), stmt_id, block_id)
+        v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_capture_path_kind(rvalue_kind), v4_borrowck_value_text(mir_id, body_id, rvalue_id), stmt_id, block_id)
     } else if rvalue_kind == v4_mir_rvalue_lend or rvalue_kind == v4_mir_rvalue_lend_mut {
         if not v4_borrowck_lend_of_literal(mir_id, body_id, rvalue_id) {
             v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_lend_path_kind(mir_id, body_id, rvalue_id), v4_borrowck_lend_source_text(mir_id, body_id, rvalue_id), stmt_id, block_id)
@@ -6892,7 +7073,7 @@ task v4_borrowck_collect_read_paths(borrow_id: int, result_id: int, mir_id: int,
             capture_kind = v4_borrowck_rvalue_transfer_kind(mir_id, body_id, rvalue_id)
         }
         if capture_kind != "" {
-            v4_borrowck_add_path(borrow_id, result_id, capture_kind, v4_mir_rvalue_text(mir_id, body_id, rvalue_id), stmt_id, block_id)
+            v4_borrowck_add_path(borrow_id, result_id, capture_kind, v4_borrowck_value_text(mir_id, body_id, rvalue_id), stmt_id, block_id)
         }
     } else if rvalue_kind == v4_mir_rvalue_lend or rvalue_kind == v4_mir_rvalue_lend_mut {
         if not v4_borrowck_lend_of_literal(mir_id, body_id, rvalue_id) {
@@ -6935,7 +7116,7 @@ task v4_borrowck_collect_read_paths(borrow_id: int, result_id: int, mir_id: int,
         }
         v4_borrowck_collect_call_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, rvalue_id)
     } else if rvalue_kind == v4_mir_rvalue_unknown {
-        pilot text = v4_mir_rvalue_text(mir_id, body_id, rvalue_id)
+        pilot text = v4_borrowck_value_text(mir_id, body_id, rvalue_id)
         if v4_borrowck_rhs_needs_move(text) {
             v4_borrowck_add_path(borrow_id, result_id, v4_borrowck_path_loan, text, stmt_id, block_id)
         }
@@ -7008,6 +7189,7 @@ task v4_borrowck_local_initially_initialized(mir_id: int, body_id: int, local_na
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot word_binding = v4_borrowck_word_path_local(mir_id, body_id, local_name)
     if word_binding >= 0 { give back v4_borrowck_local_entry_initialized(mir_id, body_id, word_binding) }
+    if local_name.starts_with("@word-local:") { give back v4_borrowck_local_entry_initialized(mir_id, body_id, v4_borrowck_view_text_local(mir_id, body_id, local_name)) }
     give back v4_ty_signature_param_index_for_name(ty_id, sig_id, local_name) >= 0
 }
 
@@ -8141,24 +8323,6 @@ task v4_borrowck_root_chain_next(chain: int, row: int) -> int {
     give back word_to_int(array_get(chain, row))
 }
 
--- The local a loan statement reads. `pilot x = |n: int| => x + n` reads the
--- outer x: the name it declares is visible from its own start, but not yet
--- the source.
-task v4_borrowck_loan_source_local(mir_id: int, body_id: int, loan_stmt: int, name: word) -> int {
-    pilot offset = v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt))
-    pilot declared = 0 - 1
-    pilot place = v4_mir_stmt_place(mir_id, body_id, loan_stmt)
-    if v4_mir_stmt_kind(mir_id, body_id, loan_stmt) == v4_mir_stmt_local and place >= 0 and v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local {
-        declared = v4_mir_place_base(mir_id, body_id, place)
-    }
-    pilot local_id = v4_mir_body_local_count(mir_id, body_id)
-    repeat until local_id <= 0 {
-        local_id -= 1
-        if local_id != declared and v4_mir_local_name(mir_id, body_id, local_id) == name and v4_mir_local_visible_at(mir_id, body_id, local_id, offset) and not v4_mir_local_hidden_by_relower(mir_id, body_id, local_id) { give back local_id }
-    }
-    give back 0 - 1
-}
-
 -- A loan ends when the block that declared its source ends. A loan can only
 -- leave that block through a binding declared outside it, so a body with no
 -- lend-holding local around a narrower scope needs no walk.
@@ -8251,7 +8415,7 @@ task v4_borrowck_loan_live_at_scope_exit(mir_id: int, body_id: int, loan_stmt: i
     pilot exit_block = v4_mir_stmt_block(mir_id, body_id, exit_stmt)
     pilot holder = v4_borrowck_explicit_loan_holder(mir_id, body_id, loan_stmt, loan_text)
     if holder == "" or holder == "@temporary" { give back false }
-    pilot holder_local = v4_mir_find_local_visible_at(mir_id, body_id, v4_borrowck_path_root(holder), v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt)))
+    pilot holder_local = v4_borrowck_visible_local(mir_id, body_id, v4_borrowck_path_root(holder), v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt)))
     if holder_local >= 0 and v4_mir_scope_contains(scope, v4_mir_local_scope_span(mir_id, body_id, holder_local)) {
         -- The holder ends with the source; only an outer alias can go on.
         give back v4_borrowck_holder_used_at_or_after_write(mir_id, body_id, holder, loan_stmt, exit_stmt, exit_block)
@@ -8277,7 +8441,7 @@ task v4_borrowck_check_scope_loans(borrow_id: int, result_id: int, mir_id: int, 
         pilot loan_stmt = v4_borrowck_path_stmt(borrow_id, result_id, path_id)
         if loan_stmt >= 0 and v4_borrowck_path_is_loan_kind(v4_borrowck_path_kind(borrow_id, result_id, path_id)) {
             pilot loan_text = v4_borrowck_path_text(borrow_id, result_id, path_id)
-            pilot source_local = v4_borrowck_loan_source_local(mir_id, body_id, loan_stmt, v4_borrowck_path_root(loan_text))
+            pilot source_local = v4_borrowck_visible_local(mir_id, body_id, v4_borrowck_path_root(loan_text), v4_span_start(v4_mir_stmt_span(mir_id, body_id, loan_stmt)))
             -- A loan through a lent source belongs to that source's own loan.
             if source_local >= 0 and not v4_ty_is_lend_type(v4_mir_local_ty(mir_id, body_id, source_local)) {
                 pilot scope: word = v4_mir_local_scope_span(mir_id, body_id, source_local)
@@ -8458,7 +8622,7 @@ task v4_borrowck_check_partial_moves(borrow_id: int, result_id: int, mir_id: int
 -- local that shares its name.
 task v4_borrowck_name_is_one_shot_closure(mir_id: int, body_id: int, name: word, stmt_id: int) -> bool {
     if stmt_id < 0 or stmt_id >= v4_mir_body_stmt_count(mir_id, body_id) { give back false }
-    pilot local = v4_mir_find_local_visible_at(mir_id, body_id, name, v4_span_start(v4_mir_stmt_span(mir_id, body_id, stmt_id)))
+    pilot local = v4_borrowck_visible_local(mir_id, body_id, name, v4_span_start(v4_mir_stmt_span(mir_id, body_id, stmt_id)))
     if local < 0 { give back false }
     pilot local_ty = v4_mir_local_ty(mir_id, body_id, local)
     give back v4_ty_is_closure_type(local_ty) and v4_ty_closure_doctrine(local_ty) == v4_ty_closure_one_shot
@@ -8548,6 +8712,7 @@ task v4_borrowck_check_mir(file_id: int, mir_id: int) -> int {
         if v4_borrowck_place_address_graph_is_bounded(mir_id, body_idx) {
             v4_borrowck_reach_cache_begin(mir_id, body_idx)
             v4_borrowck_name_index_begin(mir_id, body_idx)
+            v4_borrowck_view_begin(mir_id, body_idx)
             v4_borrowck_collect_body_paths(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_fixed_bindings(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_lend_contracts(borrow_id, result_id, mir_id, body_idx)
@@ -8565,6 +8730,7 @@ task v4_borrowck_check_mir(file_id: int, mir_id: int) -> int {
             v4_borrowck_check_scope_loans(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_partial_moves(borrow_id, result_id, mir_id, body_idx)
             v4_borrowck_check_word_binding_uses(borrow_id, result_id, mir_id, body_idx)
+            v4_borrowck_view_end()
             v4_borrowck_name_index_end()
             v4_borrowck_reach_cache_end()
         } else {
