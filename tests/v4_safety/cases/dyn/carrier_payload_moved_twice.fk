@@ -1,0 +1,25 @@
+-- The payload `got` binds owns the box, so it moves once.
+-- bible: 1.6, 4.1
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved
+
+doctrine Unit {
+    task power(lend self) -> int
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task find(n: int) -> maybe<dyn Unit> { give back some(tank(n)) }
+task main() -> int {
+    check find(2) {
+        got u -> {
+            pilot kept = u
+            say kept.power()
+            say u.power()
+        }
+        nobody -> say "none"
+    }
+    give back 0
+}
