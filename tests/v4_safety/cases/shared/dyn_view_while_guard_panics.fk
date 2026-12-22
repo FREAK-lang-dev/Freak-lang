@@ -1,0 +1,34 @@
+-- A concrete handle cannot be read while an erased guard writes.
+-- bible: 1.6, 4.4
+-- expect: panic
+-- panic: Shared value is already mutably borrowed
+
+use std::mem::{Shared, Weak}
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, n: int) -> void
+}
+shape Tank { hp: int, name: word }
+shape Scout { speed: int }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, n: int) -> void { self.hp -= n }
+}
+impl Unit for Scout {
+    task power(lend self) -> int { give back self.speed }
+    task hit(lend mut self, n: int) -> void { self.speed = 0 }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "t" + word_from_int(hp) } }
+
+task main() -> int {
+    pilot t = Shared::new(tank(4))
+    pilot e: Shared<dyn Unit> = t.clone()
+    check result e.borrow_mut() {
+        ok(g) -> {
+            pilot v = t.borrow()
+            g.hit(v.hp)
+        }
+        err(_) -> say "busy"
+    }
+    give back 0
+}
