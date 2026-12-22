@@ -115,6 +115,21 @@ def load_cases(text: str) -> list[Case]:
     return [Case(index, sources[index], errors.get(index, "")) for index in range(CASE_COUNT)]
 
 
+# Peak resident memory allowed for one compiler contract process, in MiB.
+CONTRACT_MEMORY_MIB = 64
+# Contract 10 asks for the same module text 1,100 times and the bootstrap
+# compiler keeps about 50 KB per query, so its peak follows the module's size:
+# 61.4 MiB on 2026-12-15 and 65.8 on 2026-12-22 (x86-64 Linux), where the
+# sampled 64 MiB limit failed at random. Every other contract tested peaks near 11.
+# Raise this only after measuring what grew; a leak that doubles the cost of a
+# query still fails.
+QUERY_CONTRACT_MEMORY_MIB = 96
+
+
+def contract_memory_mib(arguments: list[str]) -> int:
+    return QUERY_CONTRACT_MEMORY_MIB if arguments[0] == "10" else CONTRACT_MEMORY_MIB
+
+
 def contract_arguments() -> list[list[str]]:
     arguments = [["6"], ["3", "256"], ["3", "257"], ["3", "10000"], ["4"],
                  *[["5", room] for room in ("0", "16", "24", "32")], ["7"]]
@@ -431,7 +446,8 @@ def run_gate(args, report: dict) -> None:
             raise GateError(f"numeric bootstrap C compilation failed: exit {exc.code}") from exc
     finally:
         checks.RUNTIME_BUILD_ROOT = old_root
-    report["compiler"] = {"sha256": sha(probe), "memory_limit_mib": 64,
+    report["compiler"] = {"sha256": sha(probe), "memory_limit_mib": CONTRACT_MEMORY_MIB,
+                          "query_memory_limit_mib": QUERY_CONTRACT_MEMORY_MIB,
                           "live_handle_limit": checks.C_ARRAY_HANDLE_RESOURCE_LIMIT,
                           "generated_c_sha256": sha(directory / "checked_numeric_probe.fk.c")}
     if checks.C_ARRAY_HANDLE_RESOURCE_LIMIT != 1024:
@@ -444,7 +460,8 @@ def run_gate(args, report: dict) -> None:
     report["runtime_headers"] = {path.name: sha(path) for path in header_paths}
     deep_module = None
     for index, arguments in enumerate(contract_arguments()):
-        result = runner.run([str(probe), "--contract", *arguments], f"compiler contract {index}")
+        result = runner.run([str(probe), "--contract", *arguments], f"compiler contract {index}",
+                            memory=contract_memory_mib(arguments))
         module = validate_contract(result, arguments)
         if module is not None:
             deep_module = module
