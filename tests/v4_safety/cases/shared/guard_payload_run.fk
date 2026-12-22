@@ -1,0 +1,47 @@
+-- Calls, stores and pushes through a guard reach the shared payload once.
+-- bible: 4.4
+-- expect: run
+-- stdout: 4
+-- stdout: 9
+-- stdout: 2
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+impl Fleet {
+    task grow(lend mut self) -> void { self.size = self.size + 1 }
+}
+task fill(s: Shared<List<Shared<Ship>>>) -> void {
+    check result s.borrow_mut() {
+        ok(g) -> {
+            g.push(ship(6))
+            g[0] = ship(9)
+        }
+        err(e) -> say "busy"
+    }
+}
+task main() -> int {
+    pilot s = Shared::new(fleet(3))
+    check result s.borrow_mut() {
+        ok(g) -> {
+            g.grow()
+            say g.size
+            g = fleet(8)
+        }
+        err(e) -> say "busy"
+    }
+    pilot xs = Shared::new([ship(5)])
+    fill(xs.clone())
+    pilot v = xs.borrow()
+    say hp_of(lend v[0])
+    say v.length()
+    give back 0
+}
