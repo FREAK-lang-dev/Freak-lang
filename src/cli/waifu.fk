@@ -23,6 +23,7 @@ pilot CLI_WAIFU_DERE = 3
 pilot CLI_WAIFU_JUDGE = 4
 pilot CLI_WAIFU_HAPPY = 5
 pilot CLI_WAIFU_WINK = 6
+pilot CLI_WAIFU_RAGE = 7
 
 -- Columns between her and whatever is next to her.
 pilot CLI_WAIFU_GAP = 2
@@ -187,12 +188,17 @@ task cli_waifu_overlay(fresh: bool, up: int, t: int) -> word {
 -- Her face while a command works: lips move while a line is being typed, a
 -- blink every 3.7 s, and an unimpressed look when a phase drags on.
 task cli_waifu_live_mood(ms: int) -> int {
+    if cli_temper_level >= 3 {
+        if ms / 260 % 4 == 3 { give back CLI_WAIFU_JUDGE }
+        give back CLI_WAIFU_RAGE
+    }
     if ms % 3700 < 130 { give back CLI_WAIFU_BLINK }
     if ms % CLI_WAIFU_LINE_MS * CLI_WAIFU_CPS / 1000 < cli_waifu_chatter(ms / CLI_WAIFU_LINE_MS).length() {
         if ms / 200 % 2 == 0 { give back CLI_WAIFU_TALK }
+        if cli_temper_level > 0 { give back CLI_WAIFU_JUDGE }
         give back CLI_WAIFU_IDLE
     }
-    if ms / CLI_WAIFU_LINE_MS % 3 == 2 { give back CLI_WAIFU_JUDGE }
+    if cli_temper_level > 0 or ms / CLI_WAIFU_LINE_MS % 3 == 2 { give back CLI_WAIFU_JUDGE }
     give back CLI_WAIFU_IDLE
 }
 
@@ -202,6 +208,7 @@ pilot CLI_WAIFU_LINE_MS = 3600
 pilot CLI_WAIFU_CPS = 35
 
 task cli_waifu_chatter(index: int) -> word {
+    if cli_temper_forging or cli_temper_level > 0 { give back cli_temper_waifu_line(index) }
     pilot slot = index % 12
     if slot == 0 { give back "It's not like I WANTED to compile this." }
     if slot == 1 { give back "Stop staring at the progress bar. Or at me." }
