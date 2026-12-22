@@ -282,6 +282,15 @@ task v4_lex_token_bind_value(stream_id: int, token_id: int, value: word) -> bool
     give back true
 }
 
+-- The qualifier of a bound `module::name` path: the name's token carries the
+-- whole binding, so the module's token and the `::` read as a space.
+task v4_lex_token_bind_trivia(stream_id: int, token_id: int) -> void {
+    if v4_lex_stream_exists(stream_id) == false or token_id < 0 or token_id >= v4_lex_token_count(stream_id) { give back }
+    array_set(v4_lex_types_handle(stream_id), token_id, v4_tok_trivia)
+    array_set(v4_lex_values_handle(stream_id), token_id, " ")
+    v4_lex_advance_stream_revision(stream_id)
+}
+
 -- Grammar readers must not interpret literal payload as punctuation or a
 -- keyword. The raw value remains the authority for literals and display.
 -- This projection reads existing facts only, including for cold/invalid IDs.
