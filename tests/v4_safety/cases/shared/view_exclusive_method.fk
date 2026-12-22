@@ -1,0 +1,25 @@
+-- A view is a shared loan: a lend mut self method needs a guard.
+-- bible: 4.4
+-- expect: reject borrowck
+-- error: Meiya refuses an exclusive lend through an immutable lend
+
+use std::mem::{Shared, Weak}
+shape Ship { hp: int, name: word }
+shape Fleet { flag: Shared<Ship>, size: int }
+task ship(hp: int) -> Shared<Ship> { give back Shared::new(Ship { hp: hp, name: "s" + word_from_int(hp) }) }
+task fleet(hp: int) -> Fleet { give back Fleet { flag: ship(hp), size: hp } }
+task hp_of(lend s: Shared<Ship>) -> int {
+    pilot v = s.borrow()
+    give back v.hp
+}
+task take(s: Shared<Ship>) -> int { give back hp_of(lend s) }
+
+impl Fleet {
+    task grow(lend mut self) -> void { self.size = self.size + 1 }
+}
+task main() -> int {
+    pilot s = Shared::new(fleet(3))
+    pilot v = s.borrow()
+    v.grow()
+    give back 0
+}
