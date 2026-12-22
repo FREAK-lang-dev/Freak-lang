@@ -3234,15 +3234,16 @@ task v4_codegen_llvm_task_pointer_contains_word(type_text: word, depth: int) -> 
     give back false
 }
 
--- One parameter or the result of a task value type. An owned dyn pair or a
--- Shared or Weak handle crosses as it does in a direct call: the callee owns
--- its parameter and the caller owns the result.
+-- One parameter or the result of a task value type. An owned dyn pair, a
+-- Shared or Weak handle or a list header crosses as it does in a direct call:
+-- the callee owns its parameter and the caller owns the result.
 task v4_codegen_llvm_native_task_value_part_error(type_text: word, surface: word, allow_void: bool, depth: int) -> word {
     pilot mir_id = v4_codegen_llvm_active_owned_mir
     if mir_id >= 0 and depth == 0 and v4_codegen_llvm_is_task_value(type_text) {
         pilot part = v4_ty_canonical_type(v4_mir_ty_id(mir_id), surface)
         if v4_codegen_llvm_is_owned_dyn(mir_id, part) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, part) }
         if v4_codegen_llvm_is_shared_handle(mir_id, part) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, part, 1) }
+        if v4_codegen_llvm_is_list(mir_id, part) { give back v4_codegen_llvm_native_list_slot_error(mir_id, part, 0) }
     }
     give back v4_codegen_llvm_native_type_error_depth(surface, allow_void, depth + 1)
 }
@@ -4139,13 +4140,17 @@ task v4_codegen_llvm_route_slot(body_id: int, rvalue_id: int) -> word {
     give back "%route.tmp." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
 }
 
--- One entry-block slot per payload construct, reused when a loop repeats it.
+-- One entry-block slot per payload construct or owned fill, reused when a loop
+-- repeats it.
 task v4_codegen_llvm_route_slots(mir_id: int, body_id: int) -> word {
     pilot out = ""
     pilot value = 0
     repeat until value >= v4_mir_body_rvalue_count(mir_id, body_id) {
         if v4_codegen_llvm_route_construct_case(mir_id, body_id, value) >= 0 {
             out = out + "  " + v4_codegen_llvm_route_slot(body_id, value) + " = alloca " + v4_codegen_llvm_type(v4_mir_rvalue_ty(mir_id, body_id, value)) + "\n"
+        }
+        if v4_codegen_llvm_is_clone_fill(mir_id, body_id, value) {
+            out = out + "  " + v4_codegen_llvm_fill_slot(body_id, value) + " = alloca " + v4_codegen_llvm_type(v4_ty_fixed_array_element_type(v4_mir_rvalue_ty(mir_id, body_id, value))) + "\n"
         }
         value += 1
     }
@@ -6746,8 +6751,10 @@ task v4_codegen_llvm_collect_construct_lines(parts: int, mir_id: int, body_id: i
     }
     pilot previous = "undef"
     pilot slot = 0
+    pilot clones: bool = v4_codegen_llvm_is_clone_fill(mir_id, body_id, rvalue_id)
     repeat until slot >= slots {
-        -- A repeat fill [v; N] has one child and reuses its value.
+        -- A repeat fill [v; N] has one child and reuses its value; an owned
+        -- one moves into slot 0 and is cloned into the rest (bible 1.15).
         pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
         if count == slots { child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, slot) }
         pilot slot_ty = v4_codegen_llvm_aggregate_slot_type(mir_id, aggregate_ty, slot)
@@ -6757,12 +6764,41 @@ task v4_codegen_llvm_collect_construct_lines(parts: int, mir_id: int, body_id: i
         } else {
             cast = "%agg." + word_from_int(body_id) + "." + word_from_int(rvalue_id) + ".0.cast"
         }
+        pilot filled = v4_codegen_llvm_expected_value(mir_id, body_id, child, slot_ty, cast)
+        if clones and slot > 0 { filled = v4_codegen_llvm_fill_clone_value(parts, mir_id, body_id, rvalue_id, slot, slot_ty, filled) }
         pilot name = "%agg." + word_from_int(body_id) + "." + word_from_int(rvalue_id) + "." + word_from_int(slot)
         if slot == slots - 1 { name = target }
-        v4_codegen_llvm_fragment_push(parts, "  " + name + " = insertvalue " + llvm_ty + " " + previous + ", " + v4_codegen_llvm_type(slot_ty) + " " + v4_codegen_llvm_expected_value(mir_id, body_id, child, slot_ty, cast) + ", " + word_from_int(slot) + "\n")
+        v4_codegen_llvm_fragment_push(parts, "  " + name + " = insertvalue " + llvm_ty + " " + previous + ", " + v4_codegen_llvm_type(slot_ty) + " " + filled + ", " + word_from_int(slot) + "\n")
         previous = name
         slot += 1
     }
+}
+
+-- A repeat fill of owned words or lists: more than one slot from one value.
+task v4_codegen_llvm_is_clone_fill(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_array or v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) != 1 { give back false }
+    pilot type_text = v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)
+    if v4_codegen_llvm_aggregate_kind(mir_id, type_text) != "array" or v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) < 2 { give back false }
+    give back v4_ty_type_has_builtin_clone(v4_mir_ty_id(mir_id), v4_mir_body_context_signature_id(mir_id, body_id), v4_ty_fixed_array_element_type(type_text), 0)
+}
+
+task v4_codegen_llvm_fill_slot(body_id: int, rvalue_id: int) -> word {
+    give back "%fill.tmp." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
+}
+
+-- One clone of a filled value. The clone helper reads its source in place, so
+-- the first clone spills the value into the fill's entry-block slot.
+task v4_codegen_llvm_fill_clone_value(parts: int, mir_id: int, body_id: int, rvalue_id: int, slot: int, slot_ty: word, value: word) -> word {
+    pilot name = "%fill." + word_from_int(body_id) + "." + word_from_int(rvalue_id) + "." + word_from_int(slot)
+    pilot llvm_ty = v4_codegen_llvm_type(slot_ty)
+    if v4_ty_canonical_type(v4_mir_ty_id(mir_id), slot_ty) == v4_ty_word {
+        v4_codegen_llvm_fragment_push(parts, "  " + name + " = call i64 " + v4_codegen_llvm_word_intrinsic_symbol_for(mir_id, "clone") + "(i64 " + value + ")\n")
+        give back name
+    }
+    pilot source = v4_codegen_llvm_fill_slot(body_id, rvalue_id)
+    if slot == 1 { v4_codegen_llvm_fragment_push(parts, "  store " + llvm_ty + " " + value + ", ptr " + source + "\n") }
+    v4_codegen_llvm_fragment_push(parts, "  " + name + " = call " + llvm_ty + " " + v4_codegen_llvm_clone_helper_symbol(mir_id, slot_ty) + "(ptr " + source + ")\n")
+    give back name
 }
 
 task v4_codegen_llvm_is_literal_aggregate(kind: word) -> bool {
@@ -6816,6 +6852,8 @@ task v4_codegen_llvm_aggregate_literal_error(mir_id: int, body_id: int, rvalue_i
         give back "invalid native aggregate literal: " + type_text
     }
     if kind == v4_mir_rvalue_array and slots > 256 and not v4_codegen_llvm_aggregate_literal_is_zero(mir_id, body_id, rvalue_id) { give back "native array literals with more than 256 slots are not yet supported (except zero fills): " + type_text }
+    -- A Cloneable impl's own clone fills the later slots, and nothing calls it.
+    if fill and slots > 1 and not v4_codegen_llvm_is_clone_fill(mir_id, body_id, rvalue_id) and not v4_ty_type_repeats_by_copy(v4_mir_ty_id(mir_id), v4_mir_body_context_signature_id(mir_id, body_id), v4_ty_fixed_array_element_type(type_text)) { give back "native repeat fills through a Cloneable impl are not yet supported: " + v4_mir_rvalue_text(mir_id, body_id, rvalue_id) }
     pilot slot = 0
     repeat until slot >= count {
         pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, slot)
@@ -11027,7 +11065,7 @@ task v4_codegen_llvm_word_boundary_types_error(mir_id: int, body_id: int) -> wor
 -- slot stores follow Meiya's drop plan (v4_codegen_llvm_drop_plan_error).
 -- Still refused by name: a projection of a word-owning temporary that
 -- moves an owning slot out or is not a FREAK aggregate call result, and a
--- repeat fill (one word in many slots).
+-- repeat fill of anything but words and lists (one value in many slots).
 task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> word {
     pilot count = v4_mir_body_rvalue_count(mir_id, body)
     pilot error = ""
@@ -11047,7 +11085,7 @@ task v4_codegen_llvm_aggregate_word_ownership_error(mir_id: int, body: int) -> w
         }
         if error == "" and kind == v4_mir_rvalue_array and leaves > 0 {
             pilot children = v4_mir_rvalue_call_arg_count(mir_id, body, value)
-            if children != v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) { error = "native repeat fills of values that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
+            if children != v4_codegen_llvm_aggregate_slot_count(mir_id, type_text) and not v4_codegen_llvm_is_clone_fill(mir_id, body, value) { error = "native repeat fills of values that own words are not yet supported: " + v4_mir_rvalue_text(mir_id, body, value) }
         }
         value += 1
     }

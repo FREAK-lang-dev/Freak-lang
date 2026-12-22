@@ -1,0 +1,12 @@
+-- A fill moves the list a loan still reads from.
+-- bible: 1.15
+-- expect: reject borrowck
+-- error: cannot move row while its lend is live
+
+task see(lend n: int) -> int { give back n + 0 }
+task main() -> int {
+    pilot row: List<int> = [1]
+    pilot first = lend row[0]
+    pilot g: [List<int>; 2] = [row; 2]
+    give back see(first) + g[0].length()
+}
