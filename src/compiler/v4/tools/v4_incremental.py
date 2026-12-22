@@ -7,7 +7,9 @@ module is the work after type checking and the native object:
 one `v4-unit-edge` line per module dependency, one `v4-unit-body` line per
 emitted body and one `v4-unit-facts` line. This file then
 
-1. keys each module on its own text, the texts of every module it reaches
+1. keys each module on its own text (with the text of its package's
+   hangar.toml, which picks the symbols an import binds), those of every
+   module it reaches
    through its imports (transitively) and the build identity (compiler
    binary, root mode, target, panic policy, optimization level, Clang),
 2. splits the program's LLVM module into one LLVM module per source module
@@ -49,7 +51,8 @@ import time
 
 # Bump when the split, linkage or key rules change: every cached object of
 # an older schema is then a miss (the schema is part of the build identity).
-SCHEMA = "freak-v4-incremental-2"
+SCHEMA = "freak-v4-incremental-3"
+MANIFEST_NAME = "hangar.toml"
 
 # Display length of a module key in the report (the full SHA-256 names the
 # cached object; twelve hex digits are enough for a reader to compare runs).
@@ -366,6 +369,45 @@ class Splitter:
         return " ".join([entity.name, "=", "internal", *words, keyword, rest])
 
 
+def nearest_manifest(path: Path) -> Path | None:
+    """The hangar.toml of the package a module file belongs to."""
+    for directory in path.absolute().parents:
+        manifest = directory / MANIFEST_NAME
+        if manifest.is_file():
+            return manifest
+    return None
+
+
+def content_hash(path: Path, data: bytes) -> str:
+    """The hash of a module's text and of its package's manifest: an edited
+    `[exports]` row can bind another symbol while every .fk file stays."""
+    text = hashlib.sha256(data).hexdigest()
+    manifest = nearest_manifest(path)
+    if manifest is None:
+        return text
+    return hashlib.sha256((text + hashlib.sha256(manifest.read_bytes()).hexdigest()).encode("ascii")).hexdigest()
+
+
+# File times come from a kernel clock that ticks a few milliseconds behind
+# time.time_ns (up to 16 ms on Windows). A save this shortly before the
+# compiler starts counts as an edit; build_v4.py itself takes longer to start.
+FILE_CLOCK_SLACK_NS = 20_000_000
+
+
+def require_unedited(modules: list[Module], compiled_ns: int) -> None:
+    """Refuse to cache a build whose files were written after the compiler
+    started (`compiled_ns`, time.time_ns): it may have read the text before
+    the edit, and the keys are made from the text after it."""
+    for module in modules:
+        for path in (module.path, nearest_manifest(module.path)):
+            if path is None:
+                continue
+            status = path.stat()
+            # The change time also moves when a tool restores an old mtime.
+            if max(status.st_mtime_ns, status.st_ctime_ns) >= compiled_ns - FILE_CLOCK_SLACK_NS:
+                raise Fallback(f"{path.name} changed during the build")
+
+
 def file_hash(module: Module) -> str:
     data = module.path.read_bytes()
     # The compiler measures a module row's span with word length: bytes in
@@ -374,7 +416,7 @@ def file_hash(module: Module) -> str:
     span = module.end - module.start
     if span != len(data) and span != len(data.decode("utf-8", errors="replace")):
         raise Fallback(f"{module.path.name} changed during the build")
-    return hashlib.sha256(data).hexdigest()
+    return content_hash(module.path, data)
 
 
 def module_key(identity: dict[str, str], path: str, text: str, reaches: list[list[str]]) -> str:
@@ -475,8 +517,8 @@ def read_json(path: Path) -> dict:
 
 def plan_reuse(cache: Path, output: Path, identity: dict[str, str]) -> Reuse:
     """The modules the next build of `output` should be able to reuse: their
-    files, and the files of every module they reached last time, are
-    unchanged, and their objects are still cached. Reading only: a wrong
+    files, and the files of every module they reached last time (package
+    manifests included), are unchanged, and their objects are still cached. Reading only: a wrong
     answer costs a second compile, never a wrong program."""
     previous = read_json(manifest_file(cache, output))
     # A build with warnings compiles every body, so each build repeats them.
@@ -486,7 +528,7 @@ def plan_reuse(cache: Path, output: Path, identity: dict[str, str]) -> Reuse:
     texts = {}
     for path in rows:
         try:
-            texts[path] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            texts[path] = content_hash(Path(path), Path(path).read_bytes())
         except OSError:
             texts[path] = ""
     plan = Reuse(facts=previous.get("facts", ""), tls=bool(previous.get("tls")))
@@ -501,11 +543,12 @@ def plan_reuse(cache: Path, output: Path, identity: dict[str, str]) -> Reuse:
 
 
 def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: Path, identity: dict[str, str],
-                  output: Path, opt: int, run, display, tls: bool = False,
+                  output: Path, opt: int, run, display, compiled_ns: int, tls: bool = False,
                   reuse: Reuse | None = None) -> Result:
     """Split the program, reuse or compile one object per module.
 
     `run(command, label)` runs a command and returns a CompletedProcess;
+    `compiled_ns` is when the compiler started (time.time_ns);
     `display(path)` shortens a module path for the report. `tls` says
     the program needs the std::tls runtime (for the next plan). `reuse` is the
     plan the compiler ran with; Skipped is raised when it does not hold."""
@@ -516,6 +559,7 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
     if not bodies:
         raise Fallback("the compiler reported no module units")
     started = time.perf_counter()
+    require_unedited(modules, compiled_ns)
     assign_keys(modules, edges, identity)
     splitter = Splitter(module_text, bodies, modules[0].index)
     if set(reuse.keys) - {str(module.path) for module in modules}:
@@ -583,6 +627,9 @@ def build_objects(*, clang: str, module_text: str, compiler_output: str, cache: 
     states = {}
     for module in modules:
         miss = reusable(module)
+        if miss and module.index not in parts:
+            # Its object left the cache while the compiler skipped its bodies.
+            raise Skipped(f"{module.path.name} left the cache")
         why = reason(module, identity, previous)
         if miss and why == "unchanged":
             why = miss

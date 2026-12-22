@@ -357,7 +357,7 @@ def incremental_identity(args: argparse.Namespace, clang: str, compiler: Path, r
 
 
 def incremental_link(args: argparse.Namespace, clang: str, module: str, compiler_output: str,
-                     identity: dict[str, str], reuse) -> bool:
+                     identity: dict[str, str], reuse, compiled_ns: int) -> bool:
     """Link through per-module objects; False when the build cannot be split
     (the caller then links the whole module, as without --incremental).
     v4_incremental.Skipped passes through: the compiler skipped a module
@@ -375,7 +375,7 @@ def incremental_link(args: argparse.Namespace, clang: str, module: str, compiler
         result = incremental.build_objects(
             clang=clang, module_text=module, compiler_output=compiler_output, cache=cache,
             identity=identity, output=args.output, opt=2, run=run, display=display_path,
-            tls=needs_tls, reuse=reuse)
+            compiled_ns=compiled_ns, tls=needs_tls, reuse=reuse)
     except incremental.Fallback as reason:
         if reuse.keys:
             raise incremental.Skipped(str(reason)) from None
@@ -762,7 +762,11 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
             reuse = incremental_tool.Reuse() if args.keep_llvm is not None else incremental_tool.plan_reuse(
                 incremental_cache(args), args.output, identity)
 
+            compiled_ns = 0
+
             def compile_units(planned) -> tuple[str, str]:
+                nonlocal compiled_ns
+                compiled_ns = time.time_ns()
                 return emit_module_output(compiler, args.source, target, args.panic, root_mode=root_mode,
                                           units=flattened is None, reuse=tuple(planned.arguments()))
 
@@ -812,13 +816,13 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
                 linked = False
                 if incremental:
                     try:
-                        linked = incremental_link(args, clang, module, compiler_output, identity, reuse)
+                        linked = incremental_link(args, clang, module, compiler_output, identity, reuse, compiled_ns)
                     except incremental_tool.Skipped as reason:
                         print(f"v4-incremental skip=off reason={reason}")
                         reuse = incremental_tool.Reuse()
                         module, compiler_output = compile_units(reuse)
                         llvm_path.write_bytes(module.encode("utf-8"))
-                        linked = incremental_link(args, clang, module, compiler_output, identity, reuse)
+                        linked = incremental_link(args, clang, module, compiler_output, identity, reuse, compiled_ns)
                 if linked:
                     result = None
                 elif wasm:

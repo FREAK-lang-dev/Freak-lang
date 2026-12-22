@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,7 +37,7 @@ entry:
 BODIES = {"@lib_one": (1, "task"), "@user_two": (0, "task")}
 
 
-class ReusePlanTests(unittest.TestCase):
+class ProgramFixture(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
@@ -64,6 +67,8 @@ class ReusePlanTests(unittest.TestCase):
     def plan(self, identity=None) -> units.Reuse:
         return units.plan_reuse(self.cache, self.output, identity or IDENTITY)
 
+
+class ReusePlanTests(ProgramFixture):
     def test_nothing_changed_skips_everything(self) -> None:
         plan = self.plan()
         self.assertEqual(plan.keys, self.keys)
@@ -91,6 +96,62 @@ class ReusePlanTests(unittest.TestCase):
         self.record["clean"] = False
         self.write()
         self.assertEqual(self.plan().keys, {})
+
+    def test_edited_package_manifest_skips_nothing_that_uses_it(self) -> None:
+        # value = "lib::one" -> "lib::two" binds another task, with every
+        # .fk file and the module graph as they were.
+        (self.lib.parent / units.MANIFEST_NAME).write_text('value = "lib::two"', encoding="utf-8")
+        self.assertEqual(self.plan().keys, {})
+        first = units.content_hash(self.lib, b"task one")
+        (self.lib.parent / units.MANIFEST_NAME).write_text('value = "lib::one"', encoding="utf-8")
+        self.assertNotEqual(units.content_hash(self.lib, b"task one"), first)
+
+
+class BuildObjectsTests(ProgramFixture):
+    """build_objects over the program of BODIES, its compiles stubbed."""
+
+    def build(self, reuse=None, compiled_ns=None) -> units.Result:
+        spans = [f"v4-module id={index} origin=project start=0 end={path.stat().st_size} path={path}"
+                 for index, path in enumerate((self.user, self.lib))]
+        bodies = [f"v4-unit-body module={module} kind={kind} symbol={name}" for name, (module, kind) in BODIES.items()]
+        report = "\n".join([*spans, "v4-unit-edge 0 1", *bodies, "v4-unit-facts words",
+                            "v4-diagnostics lex=0 codegen=0"]) + "\n"
+
+        def run(command, label):
+            Path(command[-1]).write_bytes(b"object")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        return units.build_objects(
+            clang="clang", module_text=MODULE, compiler_output=report, cache=self.cache, identity=IDENTITY,
+            output=self.output, opt=2, run=run, display=str, reuse=reuse,
+            compiled_ns=time.time_ns() + units.FILE_CLOCK_SLACK_NS if compiled_ns is None else compiled_ns)
+
+    def test_rebuild_reuses_every_object(self) -> None:
+        self.assertEqual(self.build().compiled, 2)
+        result = self.build(self.plan())
+        self.assertEqual((result.compiled, result.reused), (0, 2))
+
+    def test_file_written_after_the_compiler_started_is_not_cached(self) -> None:
+        before = time.time_ns()
+        # Same length, so the module's span still fits.
+        self.lib.write_text("task two", encoding="utf-8")
+        os.utime(self.lib)
+        with self.assertRaisesRegex(units.Fallback, "lib.fk changed during the build"):
+            self.build(compiled_ns=before)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no change time")
+    def test_change_time_catches_a_restored_mtime(self) -> None:
+        before = time.time_ns()
+        os.utime(self.lib, ns=(1, 1))
+        with self.assertRaisesRegex(units.Fallback, "lib.fk changed during the build"):
+            self.build(compiled_ns=before)
+
+    def test_object_lost_while_its_module_was_skipped_asks_for_a_full_compile(self) -> None:
+        self.build()
+        plan = self.plan()
+        (self.cache / f"{plan.keys[str(self.lib)]}{units.OBJECT_SUFFIX}").unlink()
+        with self.assertRaisesRegex(units.Skipped, "lib.fk left the cache"):
+            self.build(plan)
 
 
 class SkippedInterfaceTests(unittest.TestCase):
