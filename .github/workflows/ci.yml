@@ -276,6 +276,7 @@ jobs:
           [hangar-and-registry] python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT
           [prerelease-scalars] python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2 && python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2 && python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
           [array-suites] python -u tests/v3_array_runtime.py --sanitize && python -u tests/v3_array_rescue.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_torture.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_review_regressions.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_list_equality_word_sharing.py ./build/freakc_v3_stage2$EXT
+          [runtime-hotpaths] FREAK_CLANG="$CLANG_PATH" python -u tests/v3_runtime_hotpaths.py ./build/freak$EXT
           [build-timers] python -u tests/v3_build_timers.py ./build/freak$EXT
           [std-bundles] python -u tests/v3_std_bundles.py ./build/freak$EXT
           [interpolation] python -u tests/v3_interpolation.py ./build/freak$EXT
@@ -891,6 +892,7 @@ jobs:
           [hangar-and-registry] python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT
           [prerelease-scalars] python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2 && python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2 && python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
           [array-suites] python -u tests/v3_array_runtime.py --sanitize && python -u tests/v3_array_rescue.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_torture.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_array_review_regressions.py ./build/freakc_v3_stage2$EXT && python -u tests/v3_list_equality_word_sharing.py ./build/freakc_v3_stage2$EXT
+          [runtime-hotpaths] FREAK_CLANG="$CLANG_PATH" python -u tests/v3_runtime_hotpaths.py ./build/freak$EXT
           [windows-ui-clipping] python -u tests/v3_ui_clipping.py ./build/freak$EXT
           [windows-ui-pixels] python -u tests/v3_ui_pixels.py ./build/freak$EXT
           [build-timers] python -u tests/v3_build_timers.py ./build/freak$EXT

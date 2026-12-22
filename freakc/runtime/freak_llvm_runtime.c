@@ -444,30 +444,41 @@ static int64_t freak_llvm_word_join_impl(int64_t handle, bool release_elements) 
     int64_t slot = freak_llvm_array_slot_for_handle(handle);
     if (slot < 0) return (int64_t)"";
     freak_llvm_dyn_array* a = &freak_llvm_arrays[slot];
+    size_t stack_lens[64];
+    size_t* dyn_lens = NULL;
+    size_t* lens = stack_lens;
+    if (a->length > 64) {
+        dyn_lens = (size_t*)malloc((size_t)a->length * sizeof(size_t));
+        lens = dyn_lens;
+    }
     size_t total = 0;
     for (int64_t index = 0; index < a->length; index++) {
         size_t part_length = freak_llvm_word_size(a->data[index]);
+        if (lens) lens[index] = part_length;
         if (part_length > SIZE_MAX - total - 1) {
+            free(dyn_lens);
             fprintf(stderr, "FREAK: joined word is too large\n");
             exit(1);
         }
         total += part_length;
     }
 
-    char* joined = (char*)malloc(total + 1);
+    char* joined = freak_word_buf_alloc_bytes(total + 1);
     if (!joined) {
+        free(dyn_lens);
         fprintf(stderr, "FREAK: out of memory joining words\n");
         exit(1);
     }
     size_t offset = 0;
     for (int64_t index = 0; index < a->length; index++) {
         const char* part = (const char*)a->data[index];
-        size_t part_length = freak_llvm_word_size(a->data[index]);
+        size_t part_length = lens ? lens[index] : freak_llvm_word_size(a->data[index]);
         if (part_length > 0) {
             memcpy(joined + offset, part, part_length);
             offset += part_length;
         }
     }
+    free(dyn_lens);
     joined[total] = '\0';
     if (release_elements) {
         freak_llvm_array_release_owned(handle);
@@ -706,18 +717,22 @@ int64_t freak_llvm_num_to_int(int64_t n) {
  * @returns An owned runtime word containing the formatted value.
  */
 int64_t freak_llvm_word_from_num(int64_t n) {
-    char* buf = (char*)malloc(64);
+    char tmp[64];
+    int len = snprintf(tmp, sizeof(tmp), "%.10g", i64_to_double(n));
+    if (len < 0) len = 0;
+    if ((size_t)len >= sizeof(tmp)) len = (int)(sizeof(tmp) - 1);
+    char* buf = freak_word_buf_alloc_bytes((size_t)len + 1);
     if (!buf) {
         fprintf(stderr, "FREAK: out of memory formatting a number\n");
         exit(1);
     }
-    snprintf(buf, 64, "%.10g", i64_to_double(n));
-    return freak_llvm_word_adopt((int64_t)buf);
+    memcpy(buf, tmp, (size_t)len + 1);
+    return freak_llvm_word_adopt_sized((int64_t)buf, (size_t)len);
 }
 
 /* ── char_to_word (UTF-8 encode a code point) ───────── */
 int64_t freak_llvm_char_to_word(int64_t code) {
-    char* buf = (char*)malloc(5);
+    char* buf = freak_word_buf_alloc_bytes(5);
     if (!buf) return (int64_t)"";
     size_t len = 0;
     /* Not a Unicode scalar value: U+FFFD, the replacement character. */
@@ -778,13 +793,17 @@ int64_t freak_llvm_word_parse_num(int64_t w) {
  * @return Newly allocated, owned word containing the formatted number.
  */
 int64_t freak_llvm_format_num(int64_t n) {
-    char* buf = (char*)malloc(64);
+    char tmp[64];
+    int len = snprintf(tmp, sizeof(tmp), "%.10g", i64_to_double(n));
+    if (len < 0) len = 0;
+    if ((size_t)len >= sizeof(tmp)) len = (int)(sizeof(tmp) - 1);
+    char* buf = freak_word_buf_alloc_bytes((size_t)len + 1);
     if (!buf) {
         fprintf(stderr, "FREAK: out of memory formatting a number\n");
         exit(1);
     }
-    snprintf(buf, 64, "%.10g", i64_to_double(n));
-    return freak_llvm_word_adopt((int64_t)buf);
+    memcpy(buf, tmp, (size_t)len + 1);
+    return freak_llvm_word_adopt_sized((int64_t)buf, (size_t)len);
 }
 
 /* ── Num (double) helpers ──────────────────────────── */

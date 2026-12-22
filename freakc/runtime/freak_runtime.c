@@ -803,6 +803,21 @@ freak_word freak_word_own(char* s, size_t len) {
 #define FREAK_SLAB_C2_END   (FREAK_SLAB_C1_END + FREAK_SLAB_C2_BYTES)
 #define FREAK_SLAB_TOTAL    (FREAK_SLAB_C2_END + FREAK_SLAB_C3_BYTES)
 #define FREAK_SLAB_COMMIT_STEP (256u * 1024u)
+#define FREAK_SLAB_TLS_MAX   32u
+#define FREAK_SLAB_TLS_BATCH 16u
+
+#if !defined(__wasm__) && !defined(FREAK_SLAB_ASAN_ACTIVE) && (UINTPTR_MAX > 0xFFFFFFFFu)
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_THREADS__)
+#define FREAK_SLAB_TLS _Thread_local
+#define FREAK_SLAB_TLS_ENABLED 1
+#elif defined(__GNUC__) || defined(__clang__)
+#define FREAK_SLAB_TLS __thread
+#define FREAK_SLAB_TLS_ENABLED 1
+#elif defined(_MSC_VER)
+#define FREAK_SLAB_TLS __declspec(thread)
+#define FREAK_SLAB_TLS_ENABLED 1
+#endif
+#endif
 
 static atomic_flag freak_slab_lock = ATOMIC_FLAG_INIT;
 static _Atomic(uintptr_t) freak_slab_base_addr = 0;
@@ -814,6 +829,14 @@ static size_t freak_slab_committed[FREAK_SLAB_CLASS_COUNT] = { 0, 0, 0, 0 };
 static const size_t freak_slab_start_off[FREAK_SLAB_CLASS_COUNT] = { 0, FREAK_SLAB_C0_END, FREAK_SLAB_C1_END, FREAK_SLAB_C2_END };
 static const size_t freak_slab_limit_sz[FREAK_SLAB_CLASS_COUNT]  = { FREAK_SLAB_C0_BYTES, FREAK_SLAB_C1_BYTES, FREAK_SLAB_C2_BYTES, FREAK_SLAB_C3_BYTES };
 static const size_t freak_slab_block_sz[FREAK_SLAB_CLASS_COUNT]  = { 32, 64, 128, FREAK_SLAB_MAX_BLOCK };
+
+#ifdef FREAK_SLAB_TLS_ENABLED
+typedef struct {
+    void* head[FREAK_SLAB_CLASS_COUNT];
+    size_t count[FREAK_SLAB_CLASS_COUNT];
+} freak_slab_tls_cache;
+static FREAK_SLAB_TLS freak_slab_tls_cache freak_slab_tls;
+#endif
 
 static inline void freak_slab_acquire(void) {
     while (atomic_flag_test_and_set_explicit(&freak_slab_lock, memory_order_acquire)) {
@@ -849,6 +872,59 @@ static void freak_slab_init_locked(void) {
     atomic_store_explicit(&freak_slab_state, -1, memory_order_release);
 }
 
+static inline void* freak_slab_alloc_one_locked(int cls) {
+    void* head = freak_slab_free[cls];
+    if (head) {
+        void* next = NULL;
+        memcpy(&next, head, sizeof(next));
+        freak_slab_free[cls] = next;
+        return head;
+    }
+    size_t bsz = freak_slab_block_sz[cls];
+    size_t next_bump = freak_slab_bump[cls] + bsz;
+    if (next_bump <= freak_slab_limit_sz[cls]) {
+        if (next_bump > freak_slab_committed[cls]) {
+#ifdef _WIN32
+            size_t step = FREAK_SLAB_COMMIT_STEP;
+            if (freak_slab_committed[cls] + step > freak_slab_limit_sz[cls]) {
+                step = freak_slab_limit_sz[cls] - freak_slab_committed[cls];
+            }
+            if (!VirtualAlloc(freak_slab_base + freak_slab_start_off[cls] + freak_slab_committed[cls],
+                              step, MEM_COMMIT, PAGE_READWRITE)) {
+                return NULL;
+            }
+            freak_slab_committed[cls] += step;
+#endif
+        }
+        unsigned char* blk = freak_slab_base + freak_slab_start_off[cls] + freak_slab_bump[cls];
+        freak_slab_bump[cls] = next_bump;
+        return (void*)blk;
+    }
+    return NULL;
+}
+
+#ifdef FREAK_SLAB_TLS_ENABLED
+static void* freak_slab_alloc_locked_batch(int cls, void** extra_head_out, size_t* extra_count_out) {
+    void* result = NULL;
+    void* extra_head = NULL;
+    size_t extra_count = 0;
+    for (size_t i = 0; i < FREAK_SLAB_TLS_BATCH; i++) {
+        void* blk = freak_slab_alloc_one_locked(cls);
+        if (!blk) break;
+        if (!result) {
+            result = blk;
+        } else {
+            memcpy(blk, &extra_head, sizeof(extra_head));
+            extra_head = blk;
+            extra_count += 1;
+        }
+    }
+    *extra_head_out = extra_head;
+    *extra_count_out = extra_count;
+    return result;
+}
+#endif
+
 static inline bool freak_word_buf_is_slab(const void* ptr) {
     uintptr_t base = atomic_load_explicit(&freak_slab_base_addr, memory_order_acquire);
     return base != 0 && (((uintptr_t)ptr - base) < (uintptr_t)FREAK_SLAB_TOTAL);
@@ -867,41 +943,72 @@ static inline char* freak_word_buf_alloc(size_t size) {
             int cls = (size <= freak_slab_block_sz[0]) ? 0
                     : (size <= freak_slab_block_sz[1] ? 1
                     : (size <= freak_slab_block_sz[2] ? 2 : 3));
-            freak_slab_acquire();
-            void* head = freak_slab_free[cls];
+#ifdef FREAK_SLAB_TLS_ENABLED
+            void* head = freak_slab_tls.head[cls];
             if (head) {
                 void* next = NULL;
                 memcpy(&next, head, sizeof(next));
-                freak_slab_free[cls] = next;
-                freak_slab_release();
+                freak_slab_tls.head[cls] = next;
+                freak_slab_tls.count[cls] -= 1;
                 return (char*)head;
             }
-            size_t bsz = freak_slab_block_sz[cls];
-            size_t next_bump = freak_slab_bump[cls] + bsz;
-            if (next_bump <= freak_slab_limit_sz[cls]) {
-                if (next_bump > freak_slab_committed[cls]) {
-#ifdef _WIN32
-                    size_t step = FREAK_SLAB_COMMIT_STEP;
-                    if (freak_slab_committed[cls] + step > freak_slab_limit_sz[cls]) {
-                        step = freak_slab_limit_sz[cls] - freak_slab_committed[cls];
-                    }
-                    if (!VirtualAlloc(freak_slab_base + freak_slab_start_off[cls] + freak_slab_committed[cls],
-                                      step, MEM_COMMIT, PAGE_READWRITE)) {
-                        freak_slab_release();
-                        return (char*)malloc(size ? size : 1);
-                    }
-                    freak_slab_committed[cls] += step;
-#endif
-                }
-                unsigned char* blk = freak_slab_base + freak_slab_start_off[cls] + freak_slab_bump[cls];
-                freak_slab_bump[cls] = next_bump;
-                freak_slab_release();
+            void* extra_head = NULL;
+            size_t extra_count = 0;
+            freak_slab_acquire();
+            void* blk = freak_slab_alloc_locked_batch(cls, &extra_head, &extra_count);
+            freak_slab_release();
+            if (blk) {
+                freak_slab_tls.head[cls] = extra_head;
+                freak_slab_tls.count[cls] = extra_count;
                 return (char*)blk;
             }
+#else
+            freak_slab_acquire();
+            void* blk = freak_slab_alloc_one_locked(cls);
             freak_slab_release();
+            if (blk) return (char*)blk;
+#endif
         }
     }
     return (char*)malloc(size ? size : 1);
+}
+
+static inline void freak_word_buf_free_slab_ptr(void* ptr, uintptr_t off) {
+    int cls = (off < FREAK_SLAB_C0_END) ? 0 : (off < FREAK_SLAB_C1_END ? 1 : (off < FREAK_SLAB_C2_END ? 2 : 3));
+#ifdef FREAK_SLAB_TLS_ENABLED
+    if (freak_slab_tls.count[cls] >= FREAK_SLAB_TLS_MAX) {
+        void* batch_head = freak_slab_tls.head[cls];
+        void* tail = batch_head;
+        void* cur = batch_head;
+        size_t flushed = 0;
+        while (cur && flushed < FREAK_SLAB_TLS_BATCH) {
+            tail = cur;
+            void* next = NULL;
+            memcpy(&next, cur, sizeof(next));
+            cur = next;
+            flushed += 1;
+        }
+        if (flushed > 0) {
+            freak_slab_acquire();
+            void* ghead = freak_slab_free[cls];
+            memcpy(tail, &ghead, sizeof(ghead));
+            freak_slab_free[cls] = batch_head;
+            freak_slab_release();
+            freak_slab_tls.head[cls] = cur;
+            freak_slab_tls.count[cls] -= flushed;
+        }
+    }
+    void* next = freak_slab_tls.head[cls];
+    memcpy(ptr, &next, sizeof(next));
+    freak_slab_tls.head[cls] = ptr;
+    freak_slab_tls.count[cls] += 1;
+#else
+    freak_slab_acquire();
+    void* next = freak_slab_free[cls];
+    memcpy(ptr, &next, sizeof(next));
+    freak_slab_free[cls] = ptr;
+    freak_slab_release();
+#endif
 }
 
 static inline void freak_word_buf_free_raw(void* ptr) {
@@ -910,12 +1017,7 @@ static inline void freak_word_buf_free_raw(void* ptr) {
     if (base != 0) {
         uintptr_t off = (uintptr_t)ptr - base;
         if (off < (uintptr_t)FREAK_SLAB_TOTAL) {
-            int cls = (off < FREAK_SLAB_C0_END) ? 0 : (off < FREAK_SLAB_C1_END ? 1 : (off < FREAK_SLAB_C2_END ? 2 : 3));
-            freak_slab_acquire();
-            void* next = freak_slab_free[cls];
-            memcpy(ptr, &next, sizeof(next));
-            freak_slab_free[cls] = ptr;
-            freak_slab_release();
+            freak_word_buf_free_slab_ptr(ptr, off);
             return;
         }
     }
@@ -928,17 +1030,16 @@ static inline void freak_word_buf_free(void* ptr) {
     if (base != 0) {
         uintptr_t off = (uintptr_t)ptr - base;
         if (off < (uintptr_t)FREAK_SLAB_TOTAL) {
-            int cls = (off < FREAK_SLAB_C0_END) ? 0 : (off < FREAK_SLAB_C1_END ? 1 : (off < FREAK_SLAB_C2_END ? 2 : 3));
-            freak_slab_acquire();
-            void* next = freak_slab_free[cls];
-            memcpy(ptr, &next, sizeof(next));
-            freak_slab_free[cls] = ptr;
-            freak_slab_release();
+            freak_word_buf_free_slab_ptr(ptr, off);
             return;
         }
     }
     if (freak_c_append_count != 0) freak_c_append_untrack(ptr);
     free(ptr);
+}
+
+char* freak_word_buf_alloc_bytes(size_t size) {
+    return freak_word_buf_alloc(size);
 }
 
 /**
@@ -976,7 +1077,7 @@ static char* freak_word_repeat_bytes(
         exit(1);
     }
     size_t total = pattern_length * (size_t)repeat_count;
-    char* buffer = (char*)malloc(total + 1);
+    char* buffer = freak_word_buf_alloc(total + 1);
     if (!buffer) {
         fprintf(stderr, "FREAK: out of memory repeating word\n");
         exit(1);
@@ -1173,29 +1274,68 @@ const char* freak_word_to_cstr(freak_word w) {
 /*  Conversions to word                                               */
 /* ------------------------------------------------------------------ */
 
+static size_t freak_format_int64_buf(char out[24], int64_t n) {
+    static const char digits2[200] =
+        "00010203040506070809"
+        "10111213141516171819"
+        "20212223242526272829"
+        "30313233343536373839"
+        "40414243444546474849"
+        "50515253545556575859"
+        "60616263646566676869"
+        "70717273747576777879"
+        "80818283848586878889"
+        "90919293949596979899";
+    if (n >= 0 && n < 10) {
+        out[0] = (char)('0' + n);
+        out[1] = '\0';
+        return 1;
+    }
+    if (n >= 10 && n < 100) {
+        memcpy(out, digits2 + (size_t)n * 2u, 2);
+        out[2] = '\0';
+        return 2;
+    }
+    char tmp[24];
+    size_t pos = sizeof(tmp);
+    uint64_t mag = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
+    while (mag >= 100u) {
+        uint64_t q = mag / 100u;
+        uint64_t r = mag - q * 100u;
+        mag = q;
+        pos -= 2;
+        memcpy(tmp + pos, digits2 + (size_t)r * 2u, 2);
+    }
+    if (mag >= 10u) {
+        pos -= 2;
+        memcpy(tmp + pos, digits2 + (size_t)mag * 2u, 2);
+    } else {
+        tmp[--pos] = (char)('0' + mag);
+    }
+    if (n < 0) {
+        tmp[--pos] = '-';
+    }
+    size_t len = sizeof(tmp) - pos;
+    memcpy(out, tmp + pos, len);
+    out[len] = '\0';
+    return len;
+}
+
 freak_word freak_word_from_int(int64_t n) {
     char* buf = freak_word_buf_alloc(32);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    /* Same text as "%lld", without the printf machinery. */
-    char digits[24];
-    int count = 0;
-    uint64_t magnitude = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
-    do {
-        digits[count++] = (char)('0' + (int)(magnitude % 10));
-        magnitude /= 10;
-    } while (magnitude != 0);
-    int len = 0;
-    if (n < 0) buf[len++] = '-';
-    while (count > 0) buf[len++] = digits[--count];
-    buf[len] = '\0';
-    return freak_word_own(buf, (size_t)len);
+    size_t len = freak_format_int64_buf(buf, n);
+    return freak_word_own(buf, len);
 }
 
 freak_word freak_word_from_double(double n) {
-    char* buf = (char*)malloc(64);
-    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    int len = snprintf(buf, 64, "%g", n);
+    char tmp[64];
+    int len = snprintf(tmp, sizeof(tmp), "%g", n);
     if (len < 0) len = 0;
+    if ((size_t)len >= sizeof(tmp)) len = (int)(sizeof(tmp) - 1);
+    char* buf = freak_word_buf_alloc((size_t)len + 1);
+    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    memcpy(buf, tmp, (size_t)len + 1);
     return freak_word_own(buf, (size_t)len);
 }
 
@@ -1204,7 +1344,7 @@ freak_word freak_word_from_bool(bool b) {
 }
 
 freak_word freak_char_to_word(int64_t code) {
-    char* buf = (char*)malloc(5);
+    char* buf = freak_word_buf_alloc(5);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     size_t len = 0;
     /* Not a Unicode scalar value: U+FFFD, the replacement character. */
@@ -1241,8 +1381,9 @@ freak_word freak_interpolate(const char* fmt, ...) {
     va_start(args, fmt);
     va_copy(args_copy, args);
 
-    /* First pass: determine required size. */
-    int needed = vsnprintf(NULL, 0, fmt, args);
+    /* Single pass for common outputs (<128 bytes); fall back only if truncated. */
+    char tmp[128];
+    int needed = vsnprintf(tmp, sizeof(tmp), fmt, args);
     va_end(args);
 
     if (needed < 0) {
@@ -1250,10 +1391,18 @@ freak_word freak_interpolate(const char* fmt, ...) {
         return freak_word_lit("");
     }
 
-    char* buf = (char*)malloc((size_t)needed + 1);
-    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    char* buf = freak_word_buf_alloc((size_t)needed + 1);
+    if (!buf) {
+        va_end(args_copy);
+        fprintf(stderr, "FREAK: out of memory\n");
+        exit(1);
+    }
 
-    vsnprintf(buf, (size_t)needed + 1, fmt, args_copy);
+    if ((size_t)needed < sizeof(tmp)) {
+        memcpy(buf, tmp, (size_t)needed + 1);
+    } else {
+        vsnprintf(buf, (size_t)needed + 1, fmt, args_copy);
+    }
     va_end(args_copy);
 
     return freak_word_own(buf, (size_t)needed);
@@ -2215,11 +2364,23 @@ int64_t freak_word_length(freak_word w) {
     return (int64_t)w.char_count;
 }
 
+static inline char freak_ascii_upper(unsigned char c) {
+    return (unsigned)(c - (unsigned char)'a') < 26u ? (char)(c - 32u) : (char)c;
+}
+
+static inline char freak_ascii_lower(unsigned char c) {
+    return (unsigned)(c - (unsigned char)'A') < 26u ? (char)(c + 32u) : (char)c;
+}
+
+static inline bool freak_ascii_isspace(unsigned char c) {
+    return c == ' ' || (unsigned)(c - (unsigned char)'\t') <= 4u;
+}
+
 freak_word freak_word_to_upper(freak_word w) {
     char* buf = freak_word_buf_alloc(w.length + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     for (size_t i = 0; i < w.length; i++) {
-        buf[i] = (char)toupper((unsigned char)w.data[i]);
+        buf[i] = freak_ascii_upper((unsigned char)w.data[i]);
     }
     buf[w.length] = '\0';
     return freak_word_own(buf, w.length);
@@ -2229,7 +2390,7 @@ freak_word freak_word_to_lower(freak_word w) {
     char* buf = freak_word_buf_alloc(w.length + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     for (size_t i = 0; i < w.length; i++) {
-        buf[i] = (char)tolower((unsigned char)w.data[i]);
+        buf[i] = freak_ascii_lower((unsigned char)w.data[i]);
     }
     buf[w.length] = '\0';
     return freak_word_own(buf, w.length);
@@ -2269,9 +2430,9 @@ bool freak_word_ends_with(freak_word w, freak_word suffix) {
 
 freak_word freak_word_trim(freak_word w) {
     size_t start = 0;
-    while (start < w.length && isspace((unsigned char)w.data[start])) start++;
+    while (start < w.length && freak_ascii_isspace((unsigned char)w.data[start])) start++;
     size_t end = w.length;
-    while (end > start && isspace((unsigned char)w.data[end - 1])) end--;
+    while (end > start && freak_ascii_isspace((unsigned char)w.data[end - 1])) end--;
     size_t new_len = end - start;
     char* buf = freak_word_buf_alloc(new_len + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
@@ -2384,7 +2545,7 @@ freak_word freak_word_index_checked(freak_word w, int64_t index) {
         }
         exit(1);
     }
-    char *byte = (char *)malloc(2);
+    char *byte = freak_word_buf_alloc(2);
     if (!byte) freak_panic(freak_word_lit("out of memory indexing word"));
     byte[0] = w.data[index];
     byte[1] = '\0';
@@ -2474,7 +2635,7 @@ freak_word freak_word_snapshot_escape(freak_word w) {
         }
     }
 
-    char* buf = (char*)malloc(escaped_len + 1);
+    char* buf = freak_word_buf_alloc(escaped_len + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     size_t out = 0;
     for (size_t i = 0; i < w.length; i++) {
@@ -2500,7 +2661,7 @@ freak_word freak_word_snapshot_escape(freak_word w) {
 freak_word freak_word_snapshot_unescape(freak_word w) {
     if (!w.data || w.length == 0) return freak_word_lit("");
 
-    char* buf = (char*)malloc(w.length + 1);
+    char* buf = freak_word_buf_alloc(w.length + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     size_t out = 0;
     size_t i = 0;
@@ -2772,19 +2933,27 @@ double freak_parse_num(freak_word w) {
 freak_word freak_num_to_fixed(double n, int64_t digits) {
     if (digits < 0) digits = 0;
     if (digits > 20) digits = 20;
-    int len = snprintf(NULL, 0, "%.*f", (int)digits, n);
+    char tmp[128];
+    int len = snprintf(tmp, sizeof(tmp), "%.*f", (int)digits, n);
     if (len < 0) len = 0;
-    char* buf = (char*)malloc((size_t)len + 1);
+    char* buf = freak_word_buf_alloc((size_t)len + 1);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    snprintf(buf, (size_t)len + 1, "%.*f", (int)digits, n);
+    if ((size_t)len < sizeof(tmp)) {
+        memcpy(buf, tmp, (size_t)len + 1);
+    } else {
+        snprintf(buf, (size_t)len + 1, "%.*f", (int)digits, n);
+    }
     return freak_word_own(buf, (size_t)len);
 }
 
 freak_word freak_format_num(double n) {
-    char* buf = (char*)malloc(64);
-    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    int len = snprintf(buf, 64, "%.10g", n);
+    char tmp[64];
+    int len = snprintf(tmp, sizeof(tmp), "%.10g", n);
     if (len < 0) len = 0;
+    if ((size_t)len >= sizeof(tmp)) len = (int)(sizeof(tmp) - 1);
+    char* buf = freak_word_buf_alloc((size_t)len + 1);
+    if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+    memcpy(buf, tmp, (size_t)len + 1);
     return freak_word_own(buf, (size_t)len);
 }
 
@@ -3348,7 +3517,141 @@ typedef struct freak_llvm_owned_word {
 
 static freak_llvm_owned_word** freak_llvm_owned_buckets = NULL;
 static size_t freak_llvm_owned_bucket_count = 0;
+static size_t freak_llvm_owned_hash_count = 0;
 static size_t freak_llvm_owned_count = 0;
+
+#if !defined(__wasm__) && !defined(FREAK_SLAB_ASAN_ACTIVE) && (UINTPTR_MAX > 0xFFFFFFFFu)
+#define FREAK_LLVM_SLAB_META_ENABLED 1
+#define FREAK_SLAB_C0_SLOTS (FREAK_SLAB_C0_BYTES >> 5)
+#define FREAK_SLAB_C1_SLOTS (FREAK_SLAB_C1_BYTES >> 6)
+#define FREAK_SLAB_C2_SLOTS (FREAK_SLAB_C2_BYTES >> 7)
+#define FREAK_SLAB_C3_SLOTS (FREAK_SLAB_C3_BYTES >> 8)
+#define FREAK_SLAB_C1_SLOT_BASE (FREAK_SLAB_C0_SLOTS)
+#define FREAK_SLAB_C2_SLOT_BASE (FREAK_SLAB_C1_SLOT_BASE + FREAK_SLAB_C1_SLOTS)
+#define FREAK_SLAB_C3_SLOT_BASE (FREAK_SLAB_C2_SLOT_BASE + FREAK_SLAB_C2_SLOTS)
+#define FREAK_SLAB_TOTAL_SLOTS  (FREAK_SLAB_C3_SLOT_BASE + FREAK_SLAB_C3_SLOTS)
+#define FREAK_LLVM_SLAB_META_BYTES ((size_t)FREAK_SLAB_TOTAL_SLOTS * sizeof(freak_llvm_owned_word))
+
+static atomic_flag freak_llvm_slab_meta_lock = ATOMIC_FLAG_INIT;
+static _Atomic(int) freak_llvm_slab_meta_state = 0; /* 0=uninit, 1=ready, -1=disabled */
+static _Atomic(uintptr_t) freak_llvm_slab_meta_addr = 0;
+#ifdef _WIN32
+static _Atomic(size_t) freak_llvm_slab_meta_committed[FREAK_SLAB_CLASS_COUNT] = { 0, 0, 0, 0 };
+#endif
+static const size_t freak_llvm_slab_slot_base[FREAK_SLAB_CLASS_COUNT] = {
+    0, FREAK_SLAB_C1_SLOT_BASE, FREAK_SLAB_C2_SLOT_BASE, FREAK_SLAB_C3_SLOT_BASE
+};
+static const size_t freak_llvm_slab_class_slots[FREAK_SLAB_CLASS_COUNT] = {
+    FREAK_SLAB_C0_SLOTS, FREAK_SLAB_C1_SLOTS, FREAK_SLAB_C2_SLOTS, FREAK_SLAB_C3_SLOTS
+};
+static const unsigned freak_llvm_slab_class_shift[FREAK_SLAB_CLASS_COUNT] = { 5u, 6u, 7u, 8u };
+
+static inline int freak_llvm_slab_locate(const void* ptr, uintptr_t off, size_t* local_slot_out) {
+    int cls = (off < FREAK_SLAB_C0_END) ? 0
+            : (off < FREAK_SLAB_C1_END ? 1
+            : (off < FREAK_SLAB_C2_END ? 2 : 3));
+    uintptr_t local_off = off - freak_slab_start_off[cls];
+    size_t bsz = freak_slab_block_sz[cls];
+    if ((local_off & (bsz - 1)) != 0) return -1;
+    (void)ptr;
+    *local_slot_out = (size_t)(local_off >> freak_llvm_slab_class_shift[cls]);
+    return cls;
+}
+
+static inline bool freak_llvm_slab_is_meta_entry(const freak_llvm_owned_word* owned) {
+    uintptr_t meta_addr = atomic_load_explicit(&freak_llvm_slab_meta_addr, memory_order_acquire);
+    return meta_addr != 0 && ((uintptr_t)owned - meta_addr) < (uintptr_t)FREAK_LLVM_SLAB_META_BYTES;
+}
+
+static void freak_llvm_slab_meta_init(void) {
+    if (atomic_load_explicit(&freak_llvm_slab_meta_state, memory_order_acquire) != 0) return;
+    while (atomic_flag_test_and_set_explicit(&freak_llvm_slab_meta_lock, memory_order_acquire)) {
+    }
+    if (atomic_load_explicit(&freak_llvm_slab_meta_state, memory_order_relaxed) == 0) {
+#ifdef _WIN32
+        void* mem = VirtualAlloc(NULL, FREAK_LLVM_SLAB_META_BYTES, MEM_RESERVE, PAGE_NOACCESS);
+        if (mem) {
+            atomic_store_explicit(&freak_llvm_slab_meta_addr, (uintptr_t)mem, memory_order_release);
+            atomic_store_explicit(&freak_llvm_slab_meta_state, 1, memory_order_release);
+        } else {
+            atomic_store_explicit(&freak_llvm_slab_meta_state, -1, memory_order_release);
+        }
+#elif defined(FREAK_SLAB_MAP_ANON)
+        void* mem = mmap(NULL, FREAK_LLVM_SLAB_META_BYTES, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | FREAK_SLAB_MAP_ANON, -1, 0);
+        if (mem && mem != MAP_FAILED) {
+            atomic_store_explicit(&freak_llvm_slab_meta_addr, (uintptr_t)mem, memory_order_release);
+            atomic_store_explicit(&freak_llvm_slab_meta_state, 1, memory_order_release);
+        } else {
+            atomic_store_explicit(&freak_llvm_slab_meta_state, -1, memory_order_release);
+        }
+#else
+        atomic_store_explicit(&freak_llvm_slab_meta_state, -1, memory_order_release);
+#endif
+    }
+    atomic_flag_clear_explicit(&freak_llvm_slab_meta_lock, memory_order_release);
+}
+
+static inline freak_llvm_owned_word* freak_llvm_slab_slot_if_active(const void* ptr) {
+    uintptr_t meta_addr = atomic_load_explicit(&freak_llvm_slab_meta_addr, memory_order_acquire);
+    if (!meta_addr || !ptr) return NULL;
+    uintptr_t base = atomic_load_explicit(&freak_slab_base_addr, memory_order_acquire);
+    if (base == 0) return NULL;
+    uintptr_t off = (uintptr_t)ptr - base;
+    if (off >= (uintptr_t)FREAK_SLAB_TOTAL) return NULL;
+    size_t local_slot = 0;
+    int cls = freak_llvm_slab_locate(ptr, off, &local_slot);
+    if (cls < 0) return NULL;
+#ifdef _WIN32
+    size_t byte_end = (local_slot + 1) * sizeof(freak_llvm_owned_word);
+    if (byte_end > atomic_load_explicit(&freak_llvm_slab_meta_committed[cls], memory_order_acquire)) {
+        return NULL;
+    }
+#endif
+    freak_llvm_owned_word* entry = &((freak_llvm_owned_word*)meta_addr)[freak_llvm_slab_slot_base[cls] + local_slot];
+    return (entry->refs != 0 && entry->pointer == ptr) ? entry : NULL;
+}
+
+static freak_llvm_owned_word* freak_llvm_slab_slot_for_adopt(const void* ptr) {
+    uintptr_t base = atomic_load_explicit(&freak_slab_base_addr, memory_order_acquire);
+    if (base == 0 || !ptr) return NULL;
+    uintptr_t off = (uintptr_t)ptr - base;
+    if (off >= (uintptr_t)FREAK_SLAB_TOTAL) return NULL;
+    size_t local_slot = 0;
+    int cls = freak_llvm_slab_locate(ptr, off, &local_slot);
+    if (cls < 0) return NULL;
+    int state = atomic_load_explicit(&freak_llvm_slab_meta_state, memory_order_acquire);
+    if (state == 0) {
+        freak_llvm_slab_meta_init();
+        state = atomic_load_explicit(&freak_llvm_slab_meta_state, memory_order_acquire);
+    }
+    if (state != 1) return NULL;
+    uintptr_t meta_addr = atomic_load_explicit(&freak_llvm_slab_meta_addr, memory_order_acquire);
+#ifdef _WIN32
+    size_t byte_end = (local_slot + 1) * sizeof(freak_llvm_owned_word);
+    if (byte_end > atomic_load_explicit(&freak_llvm_slab_meta_committed[cls], memory_order_acquire)) {
+        size_t class_bytes = freak_llvm_slab_class_slots[cls] * sizeof(freak_llvm_owned_word);
+        unsigned char* class_base = (unsigned char*)meta_addr
+            + freak_llvm_slab_slot_base[cls] * sizeof(freak_llvm_owned_word);
+        while (atomic_flag_test_and_set_explicit(&freak_llvm_slab_meta_lock, memory_order_acquire)) {
+        }
+        size_t committed = atomic_load_explicit(&freak_llvm_slab_meta_committed[cls], memory_order_relaxed);
+        while (committed < byte_end) {
+            size_t step = FREAK_SLAB_COMMIT_STEP;
+            if (committed + step > class_bytes) step = class_bytes - committed;
+            if (!VirtualAlloc(class_base + committed, step, MEM_COMMIT, PAGE_READWRITE)) {
+                atomic_flag_clear_explicit(&freak_llvm_slab_meta_lock, memory_order_release);
+                return NULL;
+            }
+            committed += step;
+            atomic_store_explicit(&freak_llvm_slab_meta_committed[cls], committed, memory_order_release);
+        }
+        atomic_flag_clear_explicit(&freak_llvm_slab_meta_lock, memory_order_release);
+    }
+#endif
+    return &((freak_llvm_owned_word*)meta_addr)[freak_llvm_slab_slot_base[cls] + local_slot];
+}
+#endif
 /* Released registry records are kept for reuse: every owned word needs one,
    and a malloc/free pair per word showed up in request-heavy servers. */
 static freak_llvm_owned_word* freak_llvm_owned_spare = NULL;
@@ -3409,7 +3712,7 @@ static bool freak_llvm_owned_resize(size_t new_bucket_count) {
 static bool freak_llvm_owned_ensure_capacity(void) {
     if (freak_llvm_owned_bucket_count == 0) {
         return freak_llvm_owned_resize(64);
-    } else if (freak_llvm_owned_count >= freak_llvm_owned_bucket_count - freak_llvm_owned_bucket_count / 4 - 1) {
+    } else if (freak_llvm_owned_hash_count >= freak_llvm_owned_bucket_count - freak_llvm_owned_bucket_count / 4 - 1) {
         if (freak_llvm_owned_bucket_count > SIZE_MAX / 2) return false;
         return freak_llvm_owned_resize(freak_llvm_owned_bucket_count * 2);
     }
@@ -3425,7 +3728,12 @@ static bool freak_llvm_owned_ensure_capacity(void) {
 static freak_llvm_owned_word* freak_llvm_owned_find(
         void* pointer, freak_llvm_owned_word*** link_out) {
     if (link_out) *link_out = NULL;
-    if (!pointer || freak_llvm_owned_bucket_count == 0) return NULL;
+    if (!pointer) return NULL;
+#ifdef FREAK_LLVM_SLAB_META_ENABLED
+    freak_llvm_owned_word* slab_entry = freak_llvm_slab_slot_if_active(pointer);
+    if (slab_entry) return slab_entry;
+#endif
+    if (freak_llvm_owned_bucket_count == 0) return NULL;
     size_t bucket = freak_llvm_owned_bucket(pointer, freak_llvm_owned_bucket_count);
     freak_llvm_owned_word** link = &freak_llvm_owned_buckets[bucket];
     while (*link) {
@@ -3493,6 +3801,20 @@ int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
         freak_llvm_ownership_audit_registered = true;
     }
 #endif
+#ifdef FREAK_LLVM_SLAB_META_ENABLED
+    freak_llvm_owned_word* slab_owned = freak_llvm_slab_slot_for_adopt((void*)pointer);
+    if (slab_owned) {
+        slab_owned->pointer = (void*)pointer;
+        slab_owned->length = length;
+        slab_owned->capacity = length + 1;
+        slab_owned->scalar_length = SIZE_MAX;
+        slab_owned->scalar_count = 0;
+        slab_owned->refs = 1;
+        slab_owned->next = NULL;
+        freak_llvm_owned_count += 1;
+        return pointer;
+    }
+#endif
     if (!freak_llvm_owned_ensure_capacity()) return 0;
     size_t bucket = freak_llvm_owned_bucket((void*)pointer, freak_llvm_owned_bucket_count);
     freak_llvm_owned_word* owned = freak_llvm_owned_record_new();
@@ -3505,6 +3827,7 @@ int64_t freak_llvm_word_try_adopt_sized(int64_t pointer, size_t length) {
     owned->refs = 1;
     owned->next = freak_llvm_owned_buckets[bucket];
     freak_llvm_owned_buckets[bucket] = owned;
+    freak_llvm_owned_hash_count += 1;
     freak_llvm_owned_count += 1;
     return pointer;
 }
@@ -3596,7 +3919,7 @@ int64_t freak_llvm_word_clone(int64_t source) {
     const char* text = (const char*)source;
     if (!text) return 0;
     size_t length = freak_llvm_word_size(source);
-    char* clone = (char*)malloc(length + 1);
+    char* clone = freak_word_buf_alloc(length + 1);
     if (!clone) {
         fprintf(stderr, "FREAK: out of memory cloning a word\n");
         exit(1);
@@ -3624,6 +3947,20 @@ int64_t freak_llvm_word_share_or_clone(int64_t source) {
  */
 void freak_llvm_word_release_replaced(int64_t previous, int64_t replacement) {
     if (!previous || previous == replacement) return;
+#ifdef FREAK_LLVM_SLAB_META_ENABLED
+    freak_llvm_owned_word* slab_owned = freak_llvm_slab_slot_if_active((void*)previous);
+    if (slab_owned) {
+        if (slab_owned->refs > 1) {
+            slab_owned->refs -= 1;
+            return;
+        }
+        slab_owned->refs = 0;
+        slab_owned->pointer = NULL;
+        freak_llvm_owned_count -= 1;
+        freak_word_buf_free_raw((void*)previous);
+        return;
+    }
+#endif
     /* Literal/static/foreign pointers are deliberately absent from this
        registry and therefore ignored. Only adopted allocations are freed. */
     if (freak_llvm_owned_bucket_count == 0) return;
@@ -3639,6 +3976,7 @@ void freak_llvm_word_release_replaced(int64_t previous, int64_t replacement) {
             *link = owned->next;
             freak_word_buf_free_raw(owned->pointer);
             freak_llvm_owned_record_free(owned);
+            freak_llvm_owned_hash_count -= 1;
             freak_llvm_owned_count -= 1;
             return;
         }
@@ -3718,24 +4056,60 @@ int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, int64_t r
     char* buffer = (char*)owned->pointer;
     if (required > owned->capacity) {
         size_t capacity = freak_word_append_capacity(required);
-        char* grown;
+        bool was_slab_meta = false;
+#ifdef FREAK_LLVM_SLAB_META_ENABLED
+        was_slab_meta = freak_llvm_slab_is_meta_entry(owned);
+#endif
+        if (was_slab_meta) {
+            char* grown = (char*)malloc(capacity);
+            if (!grown) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+            if (old_length > 0) memcpy(grown, buffer, old_length);
+            if (!freak_llvm_owned_ensure_capacity()) {
+                free(grown);
+                fprintf(stderr, "FREAK: out of memory tracking an owned word\n");
+                exit(1);
+            }
+            freak_llvm_owned_word* heap_owned = freak_llvm_owned_record_new();
+            if (!heap_owned) {
+                free(grown);
+                fprintf(stderr, "FREAK: out of memory tracking an owned word\n");
+                exit(1);
+            }
+            size_t bucket = freak_llvm_owned_bucket(grown, freak_llvm_owned_bucket_count);
+            heap_owned->pointer = grown;
+            heap_owned->length = old_length;
+            heap_owned->capacity = capacity;
+            heap_owned->scalar_length = SIZE_MAX;
+            heap_owned->scalar_count = 0;
+            heap_owned->refs = 1;
+            heap_owned->next = freak_llvm_owned_buckets[bucket];
+            freak_llvm_owned_buckets[bucket] = heap_owned;
+            freak_llvm_owned_hash_count += 1;
+            owned->refs = 0;
+            owned->pointer = NULL;
+            freak_word_buf_free_raw(buffer);
+            owned = heap_owned;
+            buffer = grown;
+        } else {
+            char* grown;
 #ifdef FREAK_WORD_CONCAT_FORCE_MOVE
-        grown = (char*)malloc(capacity);
-        if (grown && old_length > 0) memcpy(grown, buffer, old_length);
-        if (grown) freak_word_buf_free_raw(buffer);
-#else
-        if (freak_word_buf_is_slab(buffer)) {
             grown = (char*)malloc(capacity);
             if (grown && old_length > 0) memcpy(grown, buffer, old_length);
             if (grown) freak_word_buf_free_raw(buffer);
-        } else {
-            grown = (char*)realloc(buffer, capacity);
-        }
+#else
+            if (freak_word_buf_is_slab(buffer)) {
+                grown = (char*)malloc(capacity);
+                if (grown && old_length > 0) memcpy(grown, buffer, old_length);
+                if (grown) freak_word_buf_free_raw(buffer);
+            } else {
+                grown = (char*)realloc(buffer, capacity);
+            }
 #endif
-        if (!grown) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-        buffer = grown;
-        freak_llvm_owned_repoint(owned, old_link, buffer);
-        owned->capacity = capacity;
+            if (!grown) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
+            buffer = grown;
+            freak_llvm_owned_repoint(owned, old_link, buffer);
+            owned->capacity = capacity;
+        }
         if (suffix_in_buffer) suffix_text = buffer + suffix_offset;
         freak_concat_audit_growth(old_length, true);
     }
@@ -3756,20 +4130,9 @@ int64_t freak_llvm_word_append_owned(int64_t previous, int64_t suffix, int64_t r
  * @return Owned word containing the decimal representation of `n`.
  */
 int64_t freak_llvm_word_from_int(int64_t n) {
-    char* buf = (char*)malloc(32);
+    char* buf = freak_word_buf_alloc(32);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
-    /* Same text as "%lld", without the printf machinery or a strlen. */
-    char digits[24];
-    int count = 0;
-    uint64_t magnitude = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
-    do {
-        digits[count++] = (char)('0' + (int)(magnitude % 10));
-        magnitude /= 10;
-    } while (magnitude != 0);
-    size_t len = 0;
-    if (n < 0) buf[len++] = '-';
-    while (count > 0) buf[len++] = digits[--count];
-    buf[len] = '\0';
+    size_t len = freak_format_int64_buf(buf, n);
     return freak_llvm_word_adopt_sized((int64_t)buf, len);
 }
 
@@ -3794,7 +4157,7 @@ int64_t freak_llvm_word_concat(int64_t a, int64_t b) {
     size_t len = freak_word_concat_required(
         a_len, b_len, "LLVM word concatenation");
     freak_concat_audit_concat(a_len + b_len);
-    char* buf = (char*)malloc(len);
+    char* buf = freak_word_buf_alloc(len);
     if (!buf) { fprintf(stderr, "FREAK: out of memory\n"); exit(1); }
     memcpy(buf, sa, a_len);
     memcpy(buf + a_len, sb, b_len);
@@ -3811,6 +4174,7 @@ int64_t freak_llvm_word_repeated(int64_t pattern, int64_t count) {
 }
 
 int64_t freak_llvm_word_eq(int64_t a, int64_t b) {
+    if (a == b) return 1;
     return freak_word_eq(freak_llvm_word_view(a), freak_llvm_word_view(b)) ? 1 : 0;
 }
 
@@ -3925,7 +4289,8 @@ int64_t freak_llvm_word_replace(int64_t a, int64_t b, int64_t c) {
 int64_t freak_llvm_word_to_int(int64_t a) {
     const char* sa = (const char*)a;
     if (!sa) return 0;
-    return (int64_t)atoll(sa);
+    freak_word view = { sa, 0, 0, false };
+    return freak_word_to_int(view);
 }
 
 void freak_llvm_say(int64_t msg) {
@@ -3949,15 +4314,12 @@ void freak_llvm_print_str(int64_t msg) {
 }
 
 void freak_llvm_print_int(int64_t n) {
-    char buf[32];
-    int len = snprintf(buf, sizeof(buf), "%lld", (long long)n);
-    if (len < 0) {
-        return;
-    }
+    char buf[24];
+    size_t len = freak_format_int64_buf(buf, n);
 #ifdef _WIN32
-    freak_write_stream_utf8(stdout, GetStdHandle(STD_OUTPUT_HANDLE), buf, (size_t)len, false);
+    freak_write_stream_utf8(stdout, GetStdHandle(STD_OUTPUT_HANDLE), buf, len, false);
 #else
-    freak_write_stream_utf8(stdout, buf, (size_t)len, false);
+    freak_write_stream_utf8(stdout, buf, len, false);
 #endif
 }
 
@@ -4310,13 +4672,10 @@ void freak_word_builder_append_char(int64_t handle, int64_t scalar) {
 }
 
 void freak_word_builder_append_int(int64_t handle, int64_t value) {
-    char formatted[32];
-    int length = snprintf(formatted, sizeof(formatted), "%lld", (long long)value);
-    if (length < 0 || (size_t)length >= sizeof(formatted)) {
-        freak_word_builder_fail("could not format integer for word builder");
-    }
+    char formatted[24];
+    size_t length = freak_format_int64_buf(formatted, value);
     freak_word_builder_append_bytes(
-        handle, formatted, (size_t)length, "append_int");
+        handle, formatted, length, "append_int");
 }
 
 freak_word freak_word_builder_finish(int64_t handle) {
@@ -4680,7 +5039,7 @@ static freak_word freak_byte_buffer_word_from_bytes(
     }
     if (length == 0) return freak_word_lit("");
     if (length == SIZE_MAX) freak_byte_buffer_fail("ByteBuffer word size overflow");
-    char* copy = (char*)malloc(length + 1);
+    char* copy = freak_word_buf_alloc(length + 1);
     if (!copy) freak_byte_buffer_fail("out of memory copying ByteBuffer word");
     memcpy(copy, data, length);
     copy[length] = '\0';
@@ -7049,12 +7408,34 @@ static freak_word freak_v3_join_piece(freak_v3_container *p, int64_t x, int64_t 
 static char *freak_v3_join_bytes(int64_t h, const char *sep, size_t sep_len, int64_t tag, size_t *out_len) {
     freak_v3_container *p = freak_v3_object(h, false);
     if (p->kind == FREAK_V3_SHAPE) freak_v3_fail("join on a list of shapes is not supported");
-    bool owned_pieces = p->kind == FREAK_V3_INT || p->kind == FREAK_V3_NUM;
     size_t total = 0, capacity = 64;
     char *buffer = freak_v3_alloc(capacity, 1);
+    char num_tmp[64];
     for (int64_t i = 0; i < p->length; i++) {
-        freak_word piece = freak_v3_join_piece(p, p->data[i], tag);
-        size_t need = piece.length + (i ? sep_len : 0);
+        const char *piece_data;
+        size_t piece_len;
+        if (p->kind == FREAK_V3_INT || p->kind == FREAK_V3_NUM) {
+            if (p->kind == FREAK_V3_NUM || tag == 1) {
+                double d;
+                memcpy(&d, &p->data[i], sizeof(d));
+                int formatted = snprintf(num_tmp, sizeof(num_tmp), "%.10g", d);
+                if (formatted < 0) formatted = 0;
+                if ((size_t)formatted >= sizeof(num_tmp)) formatted = (int)(sizeof(num_tmp) - 1);
+                piece_data = num_tmp;
+                piece_len = (size_t)formatted;
+            } else if (tag == 2) {
+                piece_data = p->data[i] ? "true" : "false";
+                piece_len = p->data[i] ? 4u : 5u;
+            } else {
+                piece_data = num_tmp;
+                piece_len = freak_format_int64_buf(num_tmp, p->data[i]);
+            }
+        } else {
+            freak_word piece = freak_v3_join_piece(p, p->data[i], tag);
+            piece_data = piece.data;
+            piece_len = piece.length;
+        }
+        size_t need = piece_len + (i ? sep_len : 0);
         if (need > SIZE_MAX - total - 1) freak_v3_fail("joined word is too large");
         if (total + need + 1 > capacity) {
             while (total + need + 1 > capacity) {
@@ -7066,8 +7447,7 @@ static char *freak_v3_join_bytes(int64_t h, const char *sep, size_t sep_len, int
             buffer = grown;
         }
         if (i && sep_len) { memcpy(buffer + total, sep, sep_len); total += sep_len; }
-        if (piece.length) { memcpy(buffer + total, piece.data, piece.length); total += piece.length; }
-        if (owned_pieces) freak_word_release_owned(&piece);
+        if (piece_len) { memcpy(buffer + total, piece_data, piece_len); total += piece_len; }
     }
     buffer[total] = '\0';
     *out_len = total;
@@ -7096,7 +7476,8 @@ static int64_t freak_v3_split_bytes(const char *text, size_t length, const char 
         if (!hit && !at_end) { i++; continue; }
         size_t end = hit ? i : length;
         size_t piece = end - start;
-        char *copy = freak_v3_alloc(piece + 1, 1);
+        char *copy = freak_word_buf_alloc(piece + 1);
+        if (!copy) freak_v3_fail("out of memory splitting word");
         if (piece) memcpy(copy, text + start, piece);
         copy[piece] = '\0';
         int64_t slot;

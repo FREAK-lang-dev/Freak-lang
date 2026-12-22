@@ -2060,7 +2060,7 @@ def audit_conformance(paths: List[Path]) -> int:
                 "freak_word_join_owned",
                 "freak_char_to_word",
                 "if (old_s.length == 0) return freak_word_clone(w);",
-                "while (start < w.length && isspace((unsigned char)w.data[start]))",
+                "while (start < w.length && freak_ascii_isspace((unsigned char)w.data[start]))",
                 "freak_llvm_word_take(freak_word_trim(freak_llvm_word_view(a)))",
                 "word replacement size overflow",
                 "(SIZE_MAX - w.length) / growth",
