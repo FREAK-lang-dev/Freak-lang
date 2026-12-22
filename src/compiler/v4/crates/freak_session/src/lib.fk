@@ -224,6 +224,8 @@ pilot v4_module_export_symbols = 0
 -- calls a name of that `always` std module without declaring it. A word,
 -- not an array: MIR's restore smoke budgets the global array handles.
 pilot v4_module_prelude_pairs = "\n"
+-- Offsets of the uses that name a whole module or package, one per line.
+pilot v4_module_namespace_imports = "\n"
 
 task v4_module_reset() -> void {
     if v4_module_ready != 0 {
@@ -258,6 +260,7 @@ task v4_module_reset() -> void {
     v4_module_export_symbols = array_new()
     v4_module_private_symbols = "\n"
     v4_module_prelude_pairs = "\n"
+    v4_module_namespace_imports = "\n"
     v4_module_ready = 1
 }
 
@@ -472,6 +475,19 @@ task v4_module_import_add(offset: int, target: int) -> void {
     if v4_module_ready == 0 { v4_module_reset() }
     array_push(v4_module_import_offsets, word_from_int(offset))
     array_push(v4_module_import_targets, word_from_int(target))
+}
+
+-- Record that the import at `offset` names a whole module or package
+-- (`use tactics`, `use geo_kit as geo`), whose items are reached as `m::x`.
+task v4_module_import_set_namespace(offset: int) -> void {
+    if v4_module_ready == 0 { v4_module_reset() }
+    if v4_module_import_is_namespace(offset) { give back }
+    v4_module_namespace_imports = v4_module_namespace_imports + word_from_int(offset) + "\n"
+}
+
+task v4_module_import_is_namespace(offset: int) -> bool {
+    if v4_module_ready == 0 { give back false }
+    give back v4_module_namespace_imports.contains("\n" + word_from_int(offset) + "\n")
 }
 
 -- Record that `importer` sees std module `target` through the prelude.
