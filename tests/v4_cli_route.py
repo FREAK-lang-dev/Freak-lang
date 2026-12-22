@@ -131,7 +131,10 @@ def verify(cli: Path, env: dict[str, str], work: Path, clang: str) -> dict:
     wrapper.write_text(
         f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\n'
         'if [ "$1" != "--version" ]; then printf "%s\\n" "V4_CLANG_STDERR" >&2; fi\n'
-        f'exec "{clang}" "$@"\n',
+        # One Clang rarely has every sysroot: the Windows target may have its own.
+        + (f'for argument in "$@"; do [ "$argument" != "--target={WINDOWS_TRIPLE}" ] || exec "{windows_clang(clang)}" "$@"; done\n'
+           if windows_clang(clang) != clang else "")
+        + f'exec "{clang}" "$@"\n',
         encoding="utf-8",
     )
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
@@ -387,6 +390,16 @@ def binary_matches(triple: str, data: bytes) -> bool:
 # cross_links must link and run each of them.
 REQUIRED_CROSS_ENV = "FREAK_V4_REQUIRED_CROSS_TARGETS"
 
+# An LLVM-MinGW Clang, whose sysroot has the UCRT the runtime needs (Debian's
+# MinGW has msvcrt). A user selects it the same way, with FREAK_CLANG. When it
+# is set the Windows link is required too; running it is the Windows lane's.
+WINDOWS_TRIPLE = "x86_64-w64-windows-gnu"
+WINDOWS_CLANG_ENV = "FREAK_V4_WINDOWS_CROSS_CLANG"
+
+
+def windows_clang(clang: str) -> str:
+    return os.environ.get(WINDOWS_CLANG_ENV) or clang
+
 LINUX_EMULATORS = {
     "aarch64-unknown-linux-gnu": ("qemu-aarch64", "/usr/aarch64-linux-gnu"),
     "x86_64-unknown-linux-gnu": ("qemu-x86_64", "/usr/x86_64-linux-gnu"),
@@ -412,9 +425,10 @@ def cross_links(freak, links, work: Path, clang: str, runtime: Path) -> str:
     for triple in NATIVE_TRIPLES:
         suffix = ".exe" if triple.endswith("-windows-gnu") else ""
         output = work / f"cross-{triple}{suffix}"
-        available = subprocess.run([clang, f"--target={triple}", "-w", "-fsyntax-only", "-I", str(runtime), *runtime_sources],
+        cc = windows_clang(clang) if triple == WINDOWS_TRIPLE else clang
+        available = subprocess.run([cc, f"--target={triple}", "-w", "-fsyntax-only", "-I", str(runtime), *runtime_sources],
                                    capture_output=True, timeout=300).returncode == 0
-        available = available and subprocess.run([clang, f"--target={triple}", "-w", str(probe), "-o", str(work / f"probe-{triple}{suffix}")],
+        available = available and subprocess.run([cc, f"--target={triple}", "-w", str(probe), "-o", str(work / f"probe-{triple}{suffix}")],
                                                   capture_output=True, timeout=120).returncode == 0
         if not available:
             result = freak("build", "ok.fk", "--v4", f"--target={triple}", "-o", output.name, expect=1)
@@ -455,6 +469,8 @@ def cross_links(freak, links, work: Path, clang: str, runtime: Path) -> str:
     for triple in filter(None, os.environ.get(REQUIRED_CROSS_ENV, "").split(",")):
         assert triple in NATIVE_TRIPLES, (REQUIRED_CROSS_ENV, triple)
         assert triple in linked and triple in executed, (REQUIRED_CROSS_ENV, triple, linked, executed)
+    if os.environ.get(WINDOWS_CLANG_ENV):
+        assert WINDOWS_TRIPLE in linked, (WINDOWS_CLANG_ENV, linked)
     return (f"--target native links: linked {', '.join(linked)}; ran {', '.join(executed)}"
             + (f"; no toolchain (named Clang failure) for {', '.join(missing)}" if missing else ""))
 
