@@ -6,14 +6,15 @@ objects for (`reuse=<path>`), and the compiler then neither lowers, borrow
 checks nor emits their bodies. For each program and each skipped set, the LLVM
 text of every module that was NOT skipped must be the text a compile of the
 whole program gives it: same definitions, constants and globals. Only the
-numbers the compiler puts in local and private names may move, so both sides
-are renumbered by first use inside each entity before they are compared.
+numbers the compiler puts in local and private names may move, so `code`
+replaces those before the two sides are compared.
 
     python3 tests/v4_incremental_skip.py --compiler path/to/freak_v4_compiler
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -52,7 +53,16 @@ JOINED_PROGRAMS = (
 JOIN_USE = "use std::math::{std_gcd}\n"
 JOIN_TASK = "\ntask incremental_skip_probe() -> int {\n    give back std_gcd(4, 6)\n}\n"
 
-NUMBERED = re.compile(r'(?:[%@]"?|\b)[A-Za-z$_.]*(?:[A-Za-z]\.?|\.)[0-9]+(?:\.[A-Za-z0-9_]+)*')
+LOCAL = re.compile(r'%(?:"[^"]*"|[-A-Za-z0-9$._]+)|^[-A-Za-z0-9$._]+(?=:)', re.MULTILINE)
+METADATA_NUMBER = re.compile(r"![0-9]+")
+
+
+# Every process builtin is in the imported module, so with that module skipped
+# only the facts= argument tells the entry to declare and call the argv setup.
+PROCESS_MODULES = {
+    "main.fk": "use argv::{argv_count}\n\ntask main() -> int {\n    say argv_count()\n    give back 0\n}\n",
+    "argv.fk": "launch task argv_count() -> int {\n    give back process::args_count()\n}\n",
+}
 
 
 def compile_units(compiler: Path, source: Path, mode: str, extra: list[str]) -> tuple[str, str]:
@@ -66,20 +76,50 @@ def compile_units(compiler: Path, source: Path, mode: str, extra: list[str]) -> 
     return report, module
 
 
-def renumbered(text: str) -> str:
-    names: dict[str, str] = {}
-    return NUMBERED.sub(lambda match: names.setdefault(match.group(0), f"#{len(names)}"), text)
+def is_private(entity: units.Entity) -> bool:
+    words = entity.text.split("{", 1)[0].split()
+    return "private" in words or "internal" in words
 
 
 def code(part: str) -> list[str]:
-    """The definitions and globals of one module's LLVM text."""
-    found = []
-    for entity in units.parse_module(part):
-        if entity.kind == "define":
-            found.append(renumbered(entity.text))
-        elif entity.kind == "global":
-            found.append(entity.text.split("=", 1)[1])
-    return sorted(found)
+    """The definitions and globals of one module's LLVM text, one line of
+    text each, independent of how the compiler numbered private symbols.
+
+    A private symbol (a string constant, a drop helper, a closure body) is
+    named by what it holds, not by its number, so two references that trade
+    places are a difference. Bodies can refer to each other in cycles, so the
+    names are refined from the text without names until no more symbols split."""
+    entities = [entity for entity in units.parse_module(part) if entity.kind in ("define", "global")]
+    private = {entity.name for entity in entities if is_private(entity)}
+    texts = {}
+    for entity in entities:
+        locals_seen: dict[str, str] = {}
+
+        def local(match: re.Match) -> str:
+            name = match.group(0)
+            key = name if name.startswith("%") else "%" + name
+            return locals_seen.setdefault(key, f"%{len(locals_seen)}")
+
+        text = entity.text if entity.kind == "global" else LOCAL.sub(local, entity.text)
+        texts[entity.name] = METADATA_NUMBER.sub("!", text)
+    labels = {name: "private" for name in private}
+    split = 0
+    while True:
+        def symbol(match: re.Match) -> str:
+            return "@<" + labels[match.group(0)] + ">" if match.group(0) in labels else match.group(0)
+
+        named = {name: units.SYMBOL.sub(symbol, text) for name, text in texts.items()}
+        labels = {name: hashlib.sha256(named[name].encode("utf-8")).hexdigest()[:16] for name in private}
+        if len(set(labels.values())) <= split:
+            return sorted(named.values())
+        split = len(set(labels.values()))
+
+
+def undeclared(part: str) -> set[str]:
+    """The symbols a module's LLVM text uses without declaring them."""
+    entities = units.parse_module(part)
+    known = {entity.name for entity in entities if entity.name}
+    return {name for entity in entities if entity.kind in ("define", "global") for name in entity.refs} - known
 
 
 def skipped_sets(modules: list[units.Module]) -> list[set[int]]:
@@ -109,6 +149,8 @@ def check_program(compiler: Path, source: Path, mode: str) -> tuple[int, int]:
                 problem = part.skipped_error(module.index, whole.part(module.index)[1], {})
                 assert not problem, f"{source.name}: {module.path.name} does not fit: {problem}"
                 continue
+            missing = undeclared(part.part(module.index)[0])
+            assert not missing, f"{source.name}: skipping {skipped} left {sorted(missing)} undeclared"
             expected, actual = code(whole.part(module.index)[0]), code(part.part(module.index)[0])
             if expected != actual:
                 missing = [entity for entity in expected if entity not in actual][:1]
@@ -119,7 +161,20 @@ def check_program(compiler: Path, source: Path, mode: str) -> tuple[int, int]:
     return len(sets), compared
 
 
+def check_comparison() -> None:
+    """`code` ignores numbering and nothing else."""
+    text = ('@.str.1 = private constant [2 x i8] c"a\\00"\n@.str.2 = private constant [2 x i8] c"b\\00"\n'
+            "define void @show() {\nentry.3:\n  %v.4 = load i8, ptr @.str.1\n  %v.5 = load i8, ptr @.str.2\n"
+            "  ret void\n}\n")
+    moved = text.replace(".str.1", ".str.7").replace(".str.2", ".str.1").replace("%v.4", "%v.9")
+    swapped = text.replace("ptr @.str.1", "ptr @.str.0").replace("ptr @.str.2", "ptr @.str.1").replace(
+        "ptr @.str.0", "ptr @.str.2")
+    assert code(moved) == code(text), "renumbered names were taken for a difference"
+    assert code(swapped) != code(text), "two swapped constants were not noticed"
+
+
 def check(compiler: Path) -> str:
+    check_comparison()
     compiles = compared = 0
     with tempfile.TemporaryDirectory(prefix="freak-v4-skip-") as temporary:
         programs = [(V4 / "examples" / name, mode) for name, mode in MODULE_PROGRAMS]
@@ -128,6 +183,9 @@ def check(compiler: Path) -> str:
             text = (V4 / "examples" / name).read_text(encoding="utf-8")
             joined.write_text(JOIN_USE + text + JOIN_TASK, encoding="utf-8")
             programs.append((joined, mode))
+        for name, text in PROCESS_MODULES.items():
+            (Path(temporary) / name).write_text(text, encoding="utf-8")
+        programs.append((Path(temporary) / "main.fk", "strict"))
         for source, mode in programs:
             sets, modules = check_program(compiler, source, mode)
             compiles += sets
