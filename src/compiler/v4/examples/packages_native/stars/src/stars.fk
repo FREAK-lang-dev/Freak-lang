@@ -1,4 +1,4 @@
--- An installed package (hangar_modules/stars in the copied project).
+-- An installed package (in the copied project's .freak/store/).
 task glow(n: int) -> int {
     give back n * 50
 }
