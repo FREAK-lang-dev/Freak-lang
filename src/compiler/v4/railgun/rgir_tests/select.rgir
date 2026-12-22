@@ -1,0 +1,181 @@
+; select on every scalar type (SLAMFIRE: cmov, no branch): i64, i32, i8,
+; i1, ptr, f64 and f32, a known condition and equal arms (CONDENSER
+; folds both), and a select-carried loop under MAGNETO's registers.
+; expect-stdout: 7 -3 200 1 11 2.500000 -1.500000 5 9 49995000 -30
+module "select"
+
+global @fmt: align 1, const = c"%ld %d %d %d %ld %f %f %ld %ld %ld %ld\0A\00"
+declare sysv @printf(ptr, ...) -> i32
+
+fn sysv @pick64(i1 %c, i64 %a, i64 %b) -> i64 {
+
+entry(%c: i1, %a: i64, %b: i64):
+  %r = select %c, %a, %b
+  ret %r
+}
+
+fn sysv @pick32(i64 %x) -> i32 {
+
+entry(%x: i64):
+  %z = const.i64 0
+  %neg = icmp.slt %x, %z
+  %a = const.i32 -3
+  %b = const.i32 4
+  %r = select %neg, %a, %b
+  ret %r
+}
+
+fn sysv @pick8(i64 %x) -> i32 {
+
+entry(%x: i64):
+  %ten = const.i64 10
+  %big = icmp.sgt %x, %ten
+  %a = const.i8 200
+  %b = const.i8 1
+  %r = select %big, %a, %b
+  %w = zext.i32 %r
+  ret %w
+}
+
+fn sysv @pick1(i64 %x, i64 %y) -> i32 {
+
+entry(%x: i64, %y: i64):
+  %lt = icmp.slt %x, %y
+  %eq = icmp.eq %x, %y
+  %ne = icmp.ne %x, %y
+  %r = select %lt, %ne, %eq
+  %w = zext.i32 %r
+  ret %w
+}
+
+fn sysv @pickptr(i1 %c) -> i64 {
+  slot %a: size 8, align 8
+  slot %b: size 8, align 8
+
+entry(%c: i1):
+  %pa = stack_addr %a
+  %pb = stack_addr %b
+  %va = const.i64 11
+  %vb = const.i64 22
+  store %va, %pa
+  store %vb, %pb
+  %p = select %c, %pa, %pb
+  %v = load.i64 %p
+  ret %v
+}
+
+fn sysv @pickf64(f64 %x, f64 %y) -> f64 {
+
+entry(%x: f64, %y: f64):
+  %gt = fcmp.ogt %x, %y
+  %r = select %gt, %x, %y
+  ret %r
+}
+
+fn sysv @pickf32(f32 %x, f32 %y) -> f32 {
+
+entry(%x: f32, %y: f32):
+  %lt = fcmp.olt %x, %y
+  %r = select %lt, %x, %y
+  ret %r
+}
+
+fn sysv @known(i64 %a, i64 %b) -> i64 {
+
+entry(%a: i64, %b: i64):
+  %t = const.i1 1
+  %r = select %t, %a, %b
+  ret %r
+}
+
+fn sysv @same(i1 %c, i64 %a) -> i64 {
+
+entry(%c: i1, %a: i64):
+  %r = select %c, %a, %a
+  ret %r
+}
+
+; sum of i for i < 10000, and the smallest of x - 30 over a range
+fn sysv @loop() -> i64 {
+
+entry:
+  %zero = const.i64 0
+  br head(%zero, %zero)
+
+head(%i: i64, %acc: i64):
+  %n = const.i64 10000
+  %more = icmp.slt %i, %n
+  cond_br %more, body, done(%acc)
+
+body:
+  %acc2 = add %acc, %i
+  %one = const.i64 1
+  %i2 = add %i, %one
+  br head(%i2, %acc2)
+
+done(%r: i64):
+  ret %r
+}
+
+fn sysv @minloop() -> i64 {
+
+entry:
+  %start = const.i64 6
+  %big = const.i64 1000
+  br head(%start, %big)
+
+head(%x: i64, %best: i64):
+  %end = const.i64 0
+  %more = icmp.sge %x, %end
+  cond_br %more, body, done(%best)
+
+body:
+  %thirty = const.i64 30
+  %v = sub %x, %thirty
+  %lt = icmp.slt %v, %best
+  %best2 = select %lt, %v, %best
+  %one = const.i64 1
+  %x2 = sub %x, %one
+  br head(%x2, %best2)
+
+done(%r: i64):
+  ret %r
+}
+
+fn sysv @main() -> i32 {
+
+entry:
+  %t = const.i1 1
+  %f = const.i1 0
+  %seven = const.i64 7
+  %eight = const.i64 8
+  %a = call @pick64(%t, %seven, %eight)
+  %m5 = const.i64 -5
+  %b = call @pick32(%m5)
+  %twelve = const.i64 12
+  %c = call @pick8(%twelve)
+  %d0 = call @pick8(%seven)
+  %one = const.i64 1
+  %two = const.i64 2
+  %d = call @pick1(%one, %two)
+  %e = call @pickptr(%t)
+  %fx = const.f64 0x4004000000000000
+  %fy = const.f64 0xBFF0000000000000
+  %g = call @pickf64(%fy, %fx)
+  %hx64 = const.f64 0xBFF8000000000000
+  %hy64 = const.f64 0x4008000000000000
+  %hx = fptrunc.f32 %hx64
+  %hy = fptrunc.f32 %hy64
+  %h = call @pickf32(%hx, %hy)
+  %hd = fpext.f64 %h
+  %five = const.i64 5
+  %nine = const.i64 9
+  %k = call @known(%five, %nine)
+  %s = call @same(%f, %nine)
+  %l = call @loop()
+  %mn = call @minloop()
+  %fmt = global_addr @fmt
+  call @printf(%fmt, %a, %b, %c, %d, %e, %g, %hd, %k, %s, %l, %mn)
+  %z = const.i32 0
+  ret %z
+}
