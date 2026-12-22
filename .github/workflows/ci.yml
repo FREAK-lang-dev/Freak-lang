@@ -272,6 +272,7 @@ jobs:
           [hangar-lock-preservation] python -B -u tests/v3_v35_hangar_lock_preservation.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" --probe-root "$RUNNER_TEMP/v35-hangar-preservation"
           [anchored-fs] python -B -u tests/v3_v35_anchored_fs.py --clang "$CLANG_PATH" --report "$RUNNER_TEMP/v35-anchored-filesystem.json"
           [fs-builtins] python -B -u tests/v3_v35_fs_builtins.py --compiler ./build/freakc_v3_stage2$EXT --clang "$CLANG_PATH"
+          [fs-watch] python -B -u tests/v3_fs_watch.py --compiler ./build/freakc_v3_stage2$EXT --clang "$CLANG_PATH"
           [process-and-cli] python -u tests/v3_v35_process_builtins.py --compiler ./build/freakc_v3_stage2$EXT && python -u tests/v3_v35_process.py --clang "$CLANG_PATH" && python -u tests/v3_v35_cli.py ./build/freak$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_hangar_shared_project.py ./build/freak$EXT
           [hangar-and-registry] python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT
           [prerelease-scalars] python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2 && python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2 && python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
@@ -887,6 +888,7 @@ jobs:
           [hangar-lock-preservation] python -B -u tests/v3_v35_hangar_lock_preservation.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" --probe-root "$RUNNER_TEMP/v35-hangar-preservation"
           [anchored-fs] python -B -u tests/v3_v35_anchored_fs.py --clang "$CLANG_PATH" --report "$RUNNER_TEMP/v35-anchored-filesystem.json"
           [fs-builtins] python -B -u tests/v3_v35_fs_builtins.py --compiler ./build/freakc_v3_stage2$EXT --clang "$CLANG_PATH"
+          [fs-watch] python -B -u tests/v3_fs_watch.py --compiler ./build/freakc_v3_stage2$EXT --clang "$CLANG_PATH"
           [process-and-cli] python -u tests/v3_v35_process_builtins.py --compiler ./build/freakc_v3_stage2$EXT && python -u tests/v3_v35_process.py --clang "$CLANG_PATH" && python -u tests/v3_v35_cli.py ./build/freak$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_hangar_shared_project.py ./build/freak$EXT
           [hangar-and-registry] python -u tests/v3_v35_hangar.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT --clang "$CLANG_PATH" && python -B -u tests/v3_v35_registry_install.py --freak ./build/freak$EXT --hangar ./build/hangar$EXT
           [prerelease-scalars] python -B -u tests/v3_v35_entry.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2 && python -B -u tests/v3_v35_literals.py --compiler ./build/freakc_v3_stage2$EXT --optimization 2 && python -B -u tests/v3_v35_prerelease_scalars.py --compiler ./build/freakc_v3_stage2$EXT --optimization O2
