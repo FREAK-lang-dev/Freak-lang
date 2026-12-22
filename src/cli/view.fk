@@ -652,6 +652,7 @@ task cli_view_success_card(title: word, primary: word, extra: word) -> void {
         say cli_view_card_line("  " + cli_view_legend())
     }
     say cli_view_card_bottom()
+    cli_waifu_react(true, "")
 }
 
 task cli_view_failure_card(title: word, reason: word) -> void {
@@ -667,6 +668,7 @@ task cli_view_failure_card(title: word, reason: word) -> void {
     say cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)
     if reason != "" { say cli_view_card_line("  " + C_DIM + reason + C_RESET) }
     say cli_view_card_bottom()
+    cli_waifu_react(false, cli_view_failed_phase())
 }
 
 -- Name of the phase a failed command stopped in (the last open lap).
@@ -687,6 +689,7 @@ task cli_view_finish_line(verb: word, succeeded: bool) -> void {
         pilot mark = C_BGREEN + SYM_CHECK + C_RESET
         if not succeeded { mark = C_BRED + SYM_CROSS + C_RESET }
         say "  " + mark + " " + C_BWHITE + verb + C_RESET + C_DIM + " in " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
+        cli_waifu_react(succeeded, cli_view_failed_phase())
     } else {
         say "  " + C_DIM + verb + " in " + word_from_int(total_ms) + "ms" + C_RESET
     }
