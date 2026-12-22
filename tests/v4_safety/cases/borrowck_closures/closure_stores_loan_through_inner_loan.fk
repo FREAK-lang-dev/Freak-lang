@@ -1,0 +1,20 @@
+-- The closure lends p to a local of its own and stores through that loan: the
+-- effect summary does not follow it, so the store is named.
+-- bible: 4.1
+-- expect: reject codegen
+-- error: native writes that store a loan into storage the task borrows are not yet supported: q . r
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot mut c = Ship { hp: 4 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    pilot aim = mut |k: int| {
+        pilot q = lend mut p
+        q.r = lend c
+    }
+    aim(1)
+    c.hp = 9
+    give back p.r.hp
+}
