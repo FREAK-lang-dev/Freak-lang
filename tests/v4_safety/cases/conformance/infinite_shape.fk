@@ -1,0 +1,7 @@
+-- bible: 1.14
+-- expect: reject ty
+-- error: Yuuko infinite shape
+
+shape Node { next: Node }
+
+task main() -> int { give back 0 }

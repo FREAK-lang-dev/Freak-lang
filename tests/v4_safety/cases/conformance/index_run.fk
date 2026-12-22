@@ -1,0 +1,27 @@
+-- bible: 1.6
+-- expect: run
+-- stdout: 1
+-- stdout: 9
+
+shape Row { a: int, b: int }
+
+impl Index for Row {
+    task index(lend self, i: uint) -> int {
+        if i == 0u { give back self.a }
+        give back self.b
+    }
+}
+
+impl IndexMut for Row {
+    task index_mut(lend mut self, i: uint, value: int) -> void {
+        if i == 0u { self.a = value } else { self.b = value }
+    }
+}
+
+task main() -> int {
+    pilot r = Row { a: 1, b: 2 }
+    r[1] = 9
+    say r[0]
+    say r[1]
+    give back 0
+}

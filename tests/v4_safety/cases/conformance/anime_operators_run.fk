@@ -1,0 +1,15 @@
+-- bible: 5.4
+-- expect: run
+-- stdout: 50
+-- stdout: 25
+-- stdout: false
+-- stdout: 56
+
+task main() -> int {
+    pilot a = 10.0
+    say a PLUS ULTRA 2.0
+    say 5 FINAL FORM
+    say true TSUNDERE
+    say a PLUS ULTRA 2.0 NAKAMA 1.0
+    give back 0
+}

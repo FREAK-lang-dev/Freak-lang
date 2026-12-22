@@ -1,0 +1,18 @@
+-- bible: 5.3
+-- expect: run
+-- stdout: ring
+
+route End { TrueRoute { ring: int }, BadEnd }
+
+task confess(c: int) -> End {
+    if c >= 100 { give back End::TrueRoute { ring: 7 } }
+    give back End::BadEnd
+}
+
+task main() -> int {
+    pilot good = confess(100)
+    only on TrueRoute from good { say "ring" }
+    pilot bad = confess(1)
+    only on TrueRoute from bad { say "not reached" }
+    give back 0
+}

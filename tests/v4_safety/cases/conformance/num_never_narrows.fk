@@ -1,0 +1,8 @@
+-- bible: 1.3
+-- expect: reject mir
+-- error: n expects int but got num
+
+task main() -> int {
+    pilot n: int = 2.5
+    give back 0
+}
