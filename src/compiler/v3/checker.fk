@@ -1156,13 +1156,18 @@ task tc_global_seen(name: word) -> bool {
     give back false
 }
 
+-- The first global with this name, or -1. A bucket chain runs from the newest
+-- entry to the oldest, so the last match on it is the lowest index.
 task tc_global_index(name: word) -> int {
-    pilot i = 0
-    repeat tc_global_count times {
-        if array_get(tc_global_names, i) == name { give back i }
-        i += 1
+    pilot found = 0 - 1
+    if tc_global_count <= 0 { give back found }
+    tc_global_sync_index()
+    pilot entry = word_to_int(array_get(tc_global_heads, tc_global_bucket(name)))
+    repeat until entry < 0 {
+        if entry < tc_global_count and array_get(tc_global_names, entry) == name { found = entry }
+        entry = word_to_int(array_get(tc_global_next, entry))
     }
-    give back 0 - 1
+    give back found
 }
 
 task tc_global_bucket(name: word) -> int {
