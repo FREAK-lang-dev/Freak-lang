@@ -118,8 +118,21 @@ def development_bundle(cli: Path, repo: Path, output: Path, clang: str, build_dr
     """Bootstrap the current V4 tree unlocked, as release.yml does, and run it."""
     root = output / "development-bundle"
     root.mkdir(mode=0o700)
-    source = root / "v4-source"
+    # A checkout of its own, so the bundle must name this HEAD and not the pin
+    # in bootstrap.toml. The changed file outside src/compiler/v4 stands for
+    # the generated files a release build leaves elsewhere in its checkout.
+    checkout = root / "v4-checkout"
+    source = checkout / "src/compiler/v4"
     shutil.copytree(repo / "src/compiler/v4", source)
+    generated = checkout / "generated.txt"
+    generated.write_text("before\n", encoding="utf-8")
+    git = ["git", "-C", str(checkout), "-c", "user.name=FREAK CI", "-c", "user.email=ci@example.invalid",
+           "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "V4 sources"], check=True)
+    head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    generated.write_text("after\n", encoding="utf-8")
     # Same installed shape the bootstrap contracts use: freak beside runtime/ and std/.
     payload = root / "installed"
     shutil.copytree(repo / "freakc/runtime", payload / "runtime")
@@ -138,6 +151,8 @@ def development_bundle(cli: Path, repo: Path, output: Path, clang: str, build_dr
     assert result.returncode == 0, ("unlocked bootstrap-v4 failed", result.stdout[-4000:], result.stderr[-4000:])
     for name in ("freak-v4", "freak-v4-engine", "bootstrap-report.json", "runtime-sha256.manifest"):
         assert (built / name).is_file(), f"bootstrap-v4 produced no {name}"
+    named = json.loads((built / "bootstrap-report.json").read_text(encoding="utf-8"))["source_commit"]
+    assert named == head, ("unlocked bootstrap-v4 names the wrong source commit", named, head)
     smoke = root / "v4_smoke.fk"
     smoke.write_text(DEVELOPMENT_SMOKE)
     binary = root / "v4_smoke"
