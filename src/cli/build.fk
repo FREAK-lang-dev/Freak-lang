@@ -3993,10 +3993,10 @@ task cli_std_marker_bytes_value(bytes: ByteBuffer) -> word {
     give back contents
 }
 
-task cli_payload_std_api_value(std_dir: word) -> word {
-    if std_dir == "" { give back "missing" }
-    if cli_payload_is_resolution_error(std_dir) { give back "resolution-error" }
-    pilot marker = cli_host_path_join(std_dir, "freak_std_api")
+task cli_payload_marker_value(payload_dir: word, marker_name: word) -> word {
+    if payload_dir == "" { give back "missing" }
+    if cli_payload_is_resolution_error(payload_dir) { give back "resolution-error" }
+    pilot marker = cli_host_path_join(payload_dir, marker_name)
     pilot info = fs::stat_checked(marker)
     if not fs::result_ok(info) {
         fs::result_release(info)
@@ -4007,14 +4007,14 @@ task cli_payload_std_api_value(std_dir: word) -> word {
     fs::result_release(info)
     if kind != 1 { give back "unreadable" }
     if size > 4096 { give back "oversized-marker" }
-    pilot directory = fs::open_dir_ticket(std_dir)
+    pilot directory = fs::open_dir_ticket(payload_dir)
     if not fs::result_ok(directory) {
         fs::result_release(directory)
         give back "unreadable"
     }
     -- The directory handle anchors the read. The allocation and complete read
     -- enforce the same limit even if the marker grows after the size check.
-    pilot read = fs::read_relative_bytes_limit_ticket(directory, "freak_std_api", 4096)
+    pilot read = fs::read_relative_bytes_limit_ticket(directory, marker_name, 4096)
     fs::result_release(directory)
     if not fs::result_ok(read) {
         fs::result_release(read)
@@ -4023,6 +4023,10 @@ task cli_payload_std_api_value(std_dir: word) -> word {
     pilot bytes: ByteBuffer = fs::result_bytes(read)
     fs::result_release(read)
     give back cli_std_marker_bytes_value(bytes)
+}
+
+task cli_payload_std_api_value(std_dir: word) -> word {
+    give back cli_payload_marker_value(std_dir, "freak_std_api")
 }
 
 task cli_payload_std_api_ok(std_dir: word) -> bool {

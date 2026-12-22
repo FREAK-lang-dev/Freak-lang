@@ -35,7 +35,7 @@ def padded_hex(data: bytes) -> bytes:
 class MarkerTransportChecks(unittest.TestCase):
     def test_source_anchors_bounded_reader_and_releases_tickets(self) -> None:
         source = (REPO / "src/cli/build.fk").read_text(encoding="utf-8")
-        reader = source[source.index("task cli_payload_std_api_value("):
+        reader = source[source.index("task cli_payload_marker_value("):
                         source.index("task cli_payload_std_api_ok(")]
         fragments = (
             "pilot info = fs::stat_checked(marker)",
@@ -44,8 +44,8 @@ class MarkerTransportChecks(unittest.TestCase):
             "fs::result_release(info)",
             'if kind != 1 { give back "unreadable" }',
             'if size > 4096 { give back "oversized-marker" }',
-            "pilot directory = fs::open_dir_ticket(std_dir)",
-            'pilot read = fs::read_relative_bytes_limit_ticket(directory, "freak_std_api", 4096)',
+            "pilot directory = fs::open_dir_ticket(payload_dir)",
+            'pilot read = fs::read_relative_bytes_limit_ticket(directory, marker_name, 4096)',
             "fs::result_release(directory)",
             "if not fs::result_ok(read)",
             "pilot bytes: ByteBuffer = fs::result_bytes(read)",
@@ -67,7 +67,7 @@ class MarkerTransportChecks(unittest.TestCase):
     def test_checked_bytes_validate_before_conversion_and_release(self) -> None:
         source = (REPO / "src/cli/build.fk").read_text(encoding="utf-8")
         classifier = source[source.index("task cli_std_marker_bytes_value("):
-                            source.index("task cli_payload_std_api_value(")]
+                            source.index("task cli_payload_marker_value(")]
         self.assertIn("if bytes.length() == 0", classifier)
         self.assertIn("else if bytes.length() > 4096", classifier)
         self.assertIn("bytes.seek(0)", classifier)
@@ -105,7 +105,7 @@ class MarkerTransportChecks(unittest.TestCase):
     def test_retained_hex_decoder_keeps_original_bounds(self) -> None:
         source = (REPO / "src/cli/build.fk").read_text(encoding="utf-8")
         decoder = source[source.index("task cli_std_marker_decode("):
-                         source.index("task cli_payload_std_api_value(")]
+                         source.index("task cli_payload_marker_value(")]
         self.assertIn('if frame.length() > 16432', decoder)
         self.assertIn('if count > 4096', decoder)
         self.assertIn('not frame.ends_with(":END")', decoder)
