@@ -20652,8 +20652,8 @@ NATIVE_SCALAR_CONVERSIONS_REJECTED = (
     ("tier4_convert_bool_to_num", "task main() { say false.to_num() }\n", "bool offers no method to_num"),
     ("tier4_convert_float32_to_num", "task main() {\n pilot f: float32 = 1.5\n say f.to_num()\n}\n", "float32 offers no method to_num"),
     ("tier4_convert_big_to_num", "task main() {\n pilot b = 5b\n say b.to_num()\n}\n", "big offers no method to_num"),
-    # Bible 7.2 gives word.to_num() back as maybe<num>; not native yet.
-    ("tier4_convert_word_to_num", 'task main() { say "3.5".to_num() }\n', "word offers no method to_num"),
+    # Bible 7.2: word.to_num() is a maybe<num>, so its nobody case cannot be skipped by printing it.
+    ("tier4_convert_word_to_num", 'task main() { say "3.5".to_num() }\n', "say currently displays word, int, num, or bool; got maybe<num>"),
     ("tier4_convert_arguments", "task main() {\n pilot n = 3\n say n.to_num(2)\n}\n", "int.to_num() takes no arguments but got 1"),
     ("tier4_convert_type_arguments", "task main() {\n pilot n = 3\n say n.to_num<int>()\n}\n", "int.to_num is not a generic method"),
 )
