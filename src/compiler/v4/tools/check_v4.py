@@ -18506,7 +18506,7 @@ NATIVE_NESTED_LISTS_EXPECTED = ("Sumika/Takeru!/Meiya\n5\n5\n2\nKei\n13\nca\n43\
                                 "0\n4\n15\n-1\n26\n7\n13\n5\nc\n6\nMitsurugi\n")
 # Repeat fills of words and lists, and lists through task values.
 NATIVE_LISTS_FILL_EXPECTED = ("102\n231\nTakeru Meiya Takeru\nxyxyxy\nkkm1z\nkkm1z\nkkm1z\nab\nw2\npq1\n5\nnn8\n"
-                              "3\nw2\nw3\nw2\nreplaced\n2\n2\n2\nt42\n")
+                              "3\nw2\nw3\nw2\nreplaced\n2\n2\n2\nt42\nw2\n2\nw7\nm7\n4\n")
 # Layouts the oracle must see, and the private list helpers the module must
 # define once each: deep copies for for-each items and per-element drops.
 NATIVE_NESTED_LISTS_LAYOUTS = ('%"freak.shape.Squad"', '%"freak.shape.Bag<int>"', '%"freak.shape.Bag<word>"', '%"freak.route.Order"',
@@ -18535,14 +18535,14 @@ NATIVE_NESTED_LISTS_REJECTED = (
      "task main() -> int {\n    pilot b = Bag { items: [1], n: 1 }\n    pilot xs = b.items\n"
      "    give back b.items.length() + xs.length()\n}\n",
      "Meiya remembers the field you already moved"),
-    # A task value taking a list runs (lists_fill_native.fk), moving the list
-    # in; one stored inside another type keeps the fence.
+    # A task value taking a list runs (lists_fill_native.fk), alone or in
+    # another type, and moves the list in.
     ("tier3_nested_list_task_value_moved", "task count(xs: List<int>) -> int { give back xs.length() }\n"
      "task main() -> int {\n    pilot f = count\n    pilot xs: List<int> = [1]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
      "Meiya refuses a use of an unavailable list binding"),
     ("tier3_nested_list_task_value", "task count(xs: List<int>) -> int { give back xs.length() }\n"
-     "task main() -> int {\n    pilot held = (count, 1)\n    give back held.1\n}\n",
-     "native task values with list parameters or results are not yet supported: List<int>"),
+     "task main() -> int {\n    pilot held = (count, 1)\n    pilot f = held.0\n    pilot xs: List<int> = [1]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
     # The owned-temporary fence covers list leaves too: projecting a list
     # slot out of a temporary would move it (a scalar slot is native, as
     # is a discarded route literal: NATIVE_DROPS_NOW_NATIVE).
@@ -18620,8 +18620,8 @@ NATIVE_LIST_SUMS_REJECTED = (
      "    if xs[0] == m { give back 1 }\n    give back 0\n}\n",
      "native scalar sum equality is not yet supported"),
     ("tier3_list_sums_task_value", "task count(xs: List<maybe<int>>) -> int { give back xs.length() }\n"
-     "task main() -> int {\n    pilot held = (count, 1)\n    give back held.1\n}\n",
-     "native task values with list parameters or results are not yet supported: List<maybe<int>>"),
+     "task main() -> int {\n    pilot f = count\n    pilot xs: List<maybe<int>> = [some(1)]\n    pilot n = f(xs)\n    give back n + xs.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
     ("tier3_list_sums_map_value", "task main() -> int {\n    pilot m: Map<word, List<maybe<int>>> = {}\n    give back 0\n}\n",
      "native map values of lists, maps or sets are not yet supported: Map<word,List<maybe<int>>>"),
     # Element glue has no handle retain or release.
@@ -19741,8 +19741,8 @@ NATIVE_DYN_OWNED_REJECTED = (
      "native closure captures that move words are not yet supported: u"),
     ("tier3_dyn_owned_closure_holder", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit }\ntask main() -> int {\n    pilot g = |h: Holder| => h.u.power()\n    give back g(Holder { u: make(2) })\n}\n",
      "native closures with word-bearing aggregate parameters or results are not yet supported: closure[Callable,borrow](h:Holder)->int"),
-    ("tier3_dyn_owned_task_value_list", NATIVE_DYN_OWNED_UNIT + "task total(us: List<dyn Unit>) -> int { give back us[0].power() }\ntask main() -> int {\n    pilot g = (total, 1)\n    give back g.1\n}\n",
-     "native task values with list parameters or results are not yet supported: List<dyn Unit>"),
+    ("tier3_dyn_owned_task_value_list", NATIVE_DYN_OWNED_UNIT + "task total(us: List<dyn Unit>) -> int { give back us[0].power() }\ntask main() -> int {\n    pilot g = total\n    pilot us: List<dyn Unit> = [make(1)]\n    pilot n = g(us)\n    give back n + us.length()\n}\n",
+     "Meiya refuses a use of an unavailable list binding"),
     # Projecting a dyn slot out of a temporary would move its box out.
     ("tier3_dyn_owned_temporary_projection", NATIVE_DYN_OWNED_UNIT + "shape Holder { u: dyn Unit, n: int }\n"
      "task hold() -> Holder { give back Holder { u: make(1), n: 2 }\n}\ntask main() -> int {\n    pilot u = hold().u\n    give back u.power()\n}\n",
