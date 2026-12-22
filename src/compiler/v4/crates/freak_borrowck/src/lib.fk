@@ -9395,7 +9395,7 @@ task v4_borrowck_aggregate_holds_word(mir_id: int, type_text: word, depth: int) 
     pilot ty_id = v4_mir_ty_id(mir_id)
     if depth > 32 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
     if v4_ty_canonical_type(ty_id, type_text) == v4_ty_word { give back depth > 0 }
-    if depth > 0 and (v4_borrowck_type_is_heap_collection(mir_id, type_text) or v4_borrowck_type_is_owned_dyn(type_text)) { give back true }
+    if depth > 0 and (v4_borrowck_type_is_heap_collection(mir_id, type_text) or v4_borrowck_type_is_owned_dyn(type_text) or v4_borrowck_type_is_shared_handle(mir_id, type_text)) { give back true }
     if v4_ty_is_fixed_array_type(type_text) { give back v4_borrowck_aggregate_holds_word(mir_id, v4_ty_fixed_array_element_type(type_text), depth + 1) }
     if v4_ty_is_tuple_type(type_text) {
         pilot slot = 0

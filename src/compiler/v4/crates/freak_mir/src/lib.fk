@@ -1428,11 +1428,9 @@ task v4_mir_generic_aggregate_instance_is_native(ty_id: int, sig_id: int, canoni
 -- A type that names no type parameter: builtin scalars and words, concrete
 -- or fully applied shapes and routes, builtin generic carriers of concrete
 -- types, tuples, fixed arrays, lends and raw pointers of concrete types.
--- Shared<T>, Weak<T> and SharedMut<T> are left out on purpose: native code
--- keeps Shared handles out of other types and generic instances, so a
--- Box<Shared<int>> local is refused by name ("native Shared handles inside
--- other types are not yet supported: Shared<int>") whether or not the
--- predicate admits the instance. Admit them here when that row lands.
+-- The prelude's Shared<T> and Weak<T> handles count too (a Box<Shared<int>>
+-- is an instance). A SharedMut<T> guard is left out: it may not leave its
+-- scope, so no type stores one.
 task v4_mir_type_is_concrete(ty_id: int, surface: word, depth: int) -> bool {
     if depth > 32 or surface == "" or surface == v4_ty_unknown { give back false }
     pilot type_text = v4_ty_canonical_type(ty_id, surface)
@@ -1464,7 +1462,7 @@ task v4_mir_type_is_concrete(ty_id: int, surface: word, depth: int) -> bool {
         pilot base = v4_ty_generic_base_name(type_text)
         pilot sig_id = v4_ty_shape_signature_id_for_name(ty_id, type_text)
         if sig_id < 0 { sig_id = v4_ty_route_signature_id_for_name(ty_id, type_text) }
-        if sig_id < 0 and base != "maybe" and base != "result" and base != "List" and base != "Map" and base != "Set" and base != "Lineup" { give back false }
+        if sig_id < 0 and base != "maybe" and base != "result" and base != "List" and base != "Map" and base != "Set" and base != "Lineup" and base != "Shared" and base != "Weak" { give back false }
         pilot arg = 0
         repeat until arg >= v4_ty_generic_arg_count(type_text) {
             if not v4_mir_type_is_concrete(ty_id, v4_ty_generic_arg(type_text, arg), depth + 1) { give back false }
