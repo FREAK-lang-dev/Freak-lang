@@ -250,6 +250,30 @@ task cli_std_is_pinned(name: word) -> bool {
     give back name == "runtime" or name == "ui" or name == "http_server"
 }
 
+-- Version reporting must survive damaged control files without changing the
+-- admission path for ordinary builds and store operations. Reuse the bundle
+-- size limit; the bounded descriptor read also checks that the file is regular.
+pilot cli_std_report_read_problem = ""
+task cli_std_report_read_text(path: word) -> word {
+    cli_std_report_read_problem = ""
+    pilot read = fs::read_bytes_limit_ticket(path, FREAK_STD_BUNDLE_LIMIT)
+    if not fs::result_ok(read) {
+        fs::result_release(read)
+        cli_std_report_read_problem = "unreadable file"
+        give back ""
+    }
+    pilot bytes: ByteBuffer = fs::result_bytes(read)
+    fs::result_release(read)
+    pilot contents = bytes.to_word()
+    pilot valid = bytes.status() == 0
+    bytes.release()
+    if not valid {
+        cli_std_report_read_problem = "file is not NUL-free UTF-8"
+        give back ""
+    }
+    give back contents
+}
+
 -- Manifest of a std folder; bundled payloads older than std.toml use the
 -- built-in default, which lists exactly the modules they shipped.
 task cli_std_read_manifest(dir: word, allow_default: bool) -> int {
@@ -260,23 +284,10 @@ task cli_std_read_manifest(dir: word, allow_default: bool) -> int {
         cli_std_last_error = "missing std.toml"
         give back array_new()
     }
-    -- Do not change ordinary build/store admission semantics or cost for an
-    -- opt-in diagnostic. The version report uses the existing bundle size
-    -- limit and handles malformed/unreadable contents without aborting.
     if not cli_std_version_report { give back stdm_parse(fs::read(path)) }
-    pilot read = fs::read_bytes_limit_ticket(path, FREAK_STD_BUNDLE_LIMIT)
-    if not fs::result_ok(read) {
-        fs::result_release(read)
-        cli_std_last_error = "unreadable std.toml"
-        give back array_new()
-    }
-    pilot bytes: ByteBuffer = fs::result_bytes(read)
-    fs::result_release(read)
-    pilot contents = bytes.to_word()
-    pilot valid = bytes.status() == 0
-    bytes.release()
-    if not valid {
-        cli_std_last_error = "std.toml is not NUL-free UTF-8"
+    pilot contents = cli_std_report_read_text(path)
+    if cli_std_report_read_problem != "" {
+        cli_std_last_error = "std.toml: " + cli_std_report_read_problem
         give back array_new()
     }
     cli_std_manifest_from_file = true
@@ -300,9 +311,18 @@ task cli_std_fit_problem(manifest: int) -> word {
     if stdm_get(manifest, "std.std_api") != FREAK_V3_STD_API { give back "needs std API " + stdm_get(manifest, "std.std_api") + ", this compiler has " + FREAK_V3_STD_API }
     if stdm_get(manifest, "std.abi") != FREAK_V3_ABI { give back "needs ABI " + stdm_get(manifest, "std.abi") + ", this compiler has " + FREAK_V3_ABI }
     pilot wanted = cli_std_runtime_api_level(stdm_get(manifest, "std.runtime_api"))
-    pilot have = cli_std_runtime_api_level(cli_payload_runtime_api_value(cli_find_runtime_dir()))
+    pilot mut actual = ""
+    if cli_std_version_report {
+        actual = cli_payload_marker_value(cli_find_runtime_dir(), "freak_runtime_api")
+    } else {
+        actual = cli_payload_runtime_api_value(cli_find_runtime_dir())
+    }
+    pilot have = cli_std_runtime_api_level(actual)
     if wanted < 0 { give back "std.runtime_api is not a runtime API level" }
-    if have < wanted { give back "needs " + stdm_get(manifest, "std.runtime_api") + ", the runtime has " + cli_payload_runtime_api_value(cli_find_runtime_dir()) }
+    if have < wanted {
+        if not cli_std_version_report { actual = cli_payload_runtime_api_value(cli_find_runtime_dir()) }
+        give back "needs " + stdm_get(manifest, "std.runtime_api") + ", the runtime has " + actual
+    }
     pilot range = stdm_get(manifest, "std.compiler")
     if range == "" { give back "std.compiler range is required" }
     if not version_matches_constraint(FREAK_VERSION, range) { give back "supports compilers " + range + ", this is " + FREAK_VERSION }
@@ -407,7 +427,17 @@ task cli_std_read_value(path: word, key: word) -> word {
     cli_std_read_problem = ""
     cli_std_read_present = false
     if not fs::exists(path) { give back "" }
-    pilot manifest = stdm_parse("[v]\n" + fs::read(path))
+    pilot mut contents = ""
+    if cli_std_version_report {
+        contents = cli_std_report_read_text(path)
+        if cli_std_report_read_problem != "" {
+            cli_std_read_problem = cli_std_report_read_problem
+            give back ""
+        }
+    } else {
+        contents = fs::read(path)
+    }
+    pilot manifest = stdm_parse("[v]\n" + contents)
     cli_std_read_problem = cli_std_last_error
     cli_std_last_error = ""
     pilot mut value = ""
@@ -455,7 +485,16 @@ task cli_std_stored_problem(version: word) -> word {
         -- under this compiler's current keys.
         pilot signature_path = cli_host_path_join(dir, "std.toml.sig")
         if problem == "" and not fs::exists(signature_path) { problem = "std " + version + " has no std.toml.sig" }
-        if problem == "" and not cli_std_signed(cli_std_manifest_message(manifest_sha), fs::read(signature_path).trim()) { problem = "std " + version + " is not signed by a key this compiler trusts" }
+        if problem == "" {
+            pilot mut signature = ""
+            if cli_std_version_report {
+                signature = cli_std_report_read_text(signature_path)
+                if cli_std_report_read_problem != "" { problem = "std " + version + " std.toml.sig: " + cli_std_report_read_problem }
+            } else {
+                signature = fs::read(signature_path)
+            }
+            if problem == "" and not cli_std_signed(cli_std_manifest_message(manifest_sha), signature.trim()) { problem = "std " + version + " is not signed by a key this compiler trusts" }
+        }
     }
     if problem == "" {
         pilot files = stdm_section_names(manifest, "files")
@@ -557,6 +596,10 @@ task cli_std_resolve() -> bool {
             give back false
         }
         pilot expected = cli_std_read_value(cli_std_pin_file, "manifest_sha256")
+        if cli_std_version_report and cli_std_read_problem != "" {
+            cli_std_error = cli_std_pin_file + " is malformed: " + cli_std_read_problem
+            give back false
+        }
         -- An omitted digest is allowed; a present one must be a full sha256.
         if cli_std_read_present and (expected.length() != 64 or not cli_std_hex(expected)) {
             cli_std_error = cli_std_pin_file + " has a malformed manifest_sha256"
@@ -588,6 +631,10 @@ task cli_std_resolve() -> bool {
     }
 
     pilot selected = cli_std_selected_version()
+    if cli_std_version_report and cli_std_read_problem != "" {
+        cli_std_notice = "unreadable or malformed std selection; using bundled std"
+        give back true
+    }
     if selected == "" or selected == "bundled" { give back true }
     pilot selected_problem = cli_std_stored_problem(selected)
     if selected_problem != "" {
