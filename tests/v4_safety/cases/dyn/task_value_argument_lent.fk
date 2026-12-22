@@ -1,0 +1,23 @@
+-- A dyn argument moves; it cannot move while a loan of it is live.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses this move while the value is borrowed
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task power_of(u: dyn Unit) -> int { give back u.power() }
+task main() -> int {
+    pilot f = power_of
+    pilot u: dyn Unit = tank(3)
+    pilot w: lend dyn Unit = lend u
+    say f(u)
+    give back w.power()
+}

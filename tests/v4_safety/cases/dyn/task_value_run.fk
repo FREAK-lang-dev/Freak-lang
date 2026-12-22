@@ -1,0 +1,36 @@
+-- A task value takes a dyn value as a direct call does: the callee drops it.
+-- bible: 1.6
+-- expect: run
+-- stdout: 5
+-- stdout: 2
+-- stdout: 2
+-- stdout: 9
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task power_of(u: dyn Unit) -> int { give back u.power() }
+task make(k: int) -> dyn Unit { give back tank(k) }
+task run(k: int) -> int {
+    pilot f = power_of
+    pilot u = make(k)
+    if k > 4 { give back f(u) }
+    give back 2
+}
+task main() -> int {
+    say run(5)
+    pilot f = power_of
+    repeat 2 times { say f(tank(2)) }
+    pilot g = make
+    g(1)
+    pilot u = g(9)
+    say u.power()
+    give back run(1) - 2
+}

@@ -1,0 +1,21 @@
+-- The closure still reads the box the store would drop.
+-- bible: 5.2
+-- expect: reject borrowck
+-- error: Meiya refuses this rewrite while the value is borrowed
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot mut unit: dyn Unit = tank(9)
+    pilot look = |k: int| => k + unit.power()
+    unit = tank(3)
+    give back look(1)
+}
