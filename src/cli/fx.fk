@@ -142,6 +142,7 @@ pilot CLI_FX_HULL = 113      -- light, mid, dark, cockpit, red, gold, green, sha
 pilot CLI_FX_RAINBOW = 121   -- 32 entries, cyclic
 pilot CLI_FX_DIM = 153       -- 32 entries, the neon ring at a third of its light
 pilot CLI_FX_SUN = 185       -- 16 entries, gold to violet, dimmed
+pilot CLI_FX_BONE = 201      -- 16 entries, shadow to bone white
 pilot cli_fx_fg = ""
 pilot cli_fx_bg = ""
 pilot cli_fx_stride = 0
@@ -211,6 +212,7 @@ task cli_fx_palette_ready() -> void {
     cli_fx_ramp("255080100255170060245240090090240140070190255170110255", 32, true, 100)
     cli_fx_ramp(neon, 32, true, 34)
     cli_fx_ramp("255205090255080150150050200", 16, false, 72)
+    cli_fx_ramp("026018034128116118255244214", 16, false, 100)
     if cli_waifu_on { cli_waifu_palette() }
 }
 

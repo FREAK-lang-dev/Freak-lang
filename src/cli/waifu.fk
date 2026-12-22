@@ -99,7 +99,7 @@ task cli_waifu_find(text: word, piece: word, start: int) -> int {
 -- ── Pixels ───────────────────────────────────────────
 
 -- First of her palette entries, in the order of CLI_WAIFU_INKS.
-pilot CLI_WAIFU_BASE = 201
+pilot CLI_WAIFU_BASE = 217
 -- The stage shows her from the brim of the cap to the chin: a CLI_WAIFU_W wide
 -- window into the portrait.
 pilot CLI_WAIFU_W = 24

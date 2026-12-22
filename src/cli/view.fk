@@ -664,15 +664,30 @@ task cli_view_success_card(title: word, primary: word, extra: word) -> void {
 task cli_view_failure_card(title: word, reason: word) -> void {
     pilot total_ms = sw_ns_to_ms(sw_total_ns)
     pilot head = C_BRED + SYM_CROSS + " " + title + C_RESET
-    if cli_fx_stage_ready() { head = head + " " + C_BLINK + C_BRED + SYM_SKULL + C_RESET }
+    pilot staged = cli_fx_stage_ready()
+    if staged { head = head + " " + C_BLINK + C_BRED + SYM_SKULL + C_RESET }
     pilot clock = C_DIM + "after " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
     view_card_failed = true
     cli_view_live_abandon()
     cli_fx_finale(false, title)
+    pilot row = cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)
+    pilot note = ""
+    if reason != "" { note = cli_view_card_line("  " + C_DIM + reason + C_RESET) }
     say ""
+    if staged {
+        -- The card falls apart. Next to Captain Tomoshi there is no room for
+        -- the skull, so with her the card is put back together.
+        pilot below = 2
+        cli_skull_scatter(0, cli_view_card_top())
+        cli_skull_scatter(1, row)
+        if note != "" { cli_skull_scatter(2, note) below = 3 }
+        cli_skull_scatter(below, cli_view_card_bottom())
+        cli_skull_play(SYM_CROSS + " " + title, C_DIM + reason + C_RESET, clock, not cli_waifu_here())
+        if not cli_waifu_here() { give back }
+    }
     say cli_view_card_top()
-    say cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)
-    if reason != "" { say cli_view_card_line("  " + C_DIM + reason + C_RESET) }
+    say row
+    if note != "" { say note }
     say cli_view_card_bottom()
     cli_waifu_react(false, cli_view_failed_phase())
 }
@@ -694,7 +709,13 @@ task cli_view_finish_line(verb: word, succeeded: bool) -> void {
         cli_view_live_clear()
         pilot mark = C_BGREEN + SYM_CHECK + C_RESET
         if not succeeded { mark = C_BRED + SYM_CROSS + C_RESET }
-        say "  " + mark + " " + C_BWHITE + verb + C_RESET + C_DIM + " in " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
+        pilot line = mark + " " + C_BWHITE + verb + C_RESET + C_DIM + " in " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
+        if succeeded or not cli_fx_stage_ready() or cli_waifu_here() { say "  " + line }
+        if not succeeded and cli_fx_stage_ready() {
+            say ""
+            cli_skull_scatter(0, line)
+            cli_skull_play(line, C_DIM + "the reason is above, in full" + C_RESET, "", not cli_waifu_here())
+        }
         cli_waifu_react(succeeded, cli_view_failed_phase())
     } else {
         say "  " + C_DIM + verb + " in " + word_from_int(total_ms) + "ms" + C_RESET
