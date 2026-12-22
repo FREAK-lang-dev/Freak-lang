@@ -181,6 +181,60 @@ def sign_probe(h: Harness, work: Path) -> None:
         print(f"PASS {label}")
 
 
+def check_verbose_selection(h: Harness, work: Path) -> None:
+    """A read-only version report survives damaged resolver inputs."""
+    payload = work / "version-payload"
+    runtime = payload / "runtime"
+    runtime.mkdir(parents=True)
+    for name in ("freak_abi", "freak_runtime_api"):
+        shutil.copy2(REPO / "freakc" / "runtime" / name, runtime / name)
+    shutil.copytree(REPO / "std", payload / "std")
+    project = work / "version-project"
+    project.mkdir()
+    (project / "hangar.toml").write_text('[package]\nname = "version-probe"\nversion = "0.1.0"\n',
+                                         encoding="utf-8")
+    extra = {"FREAK_HOME": str(payload), "FREAK_CLANG": str(work / "missing-clang")}
+    def report(label: str, *needles: str) -> str:
+        return h.expect(label, h.run("--version", "--verbose", cwd=project, extra=extra),
+                        0, "V3.5 internal formats:", "Hangar lock schema: 2", *needles)
+    healthy = report("verbose selected signed bundle", "Resolved stdlib bundle: 0.16.1 (selected)")
+    store = h.config / "std" / "store" / "0.16.1"
+    for path in (h.config / "std" / "selected", store / "std.toml",
+                 store / ".verified", store / "std.toml.sig", runtime / "freak_runtime_api"):
+        saved = path.read_bytes()
+        path.unlink()
+        try:
+            path.mkdir()
+            report(f"verbose directory {path.name}", "Resolved stdlib bundle: 0.16.0 (bundled)",
+                   "Stdlib selection: fallback")
+            path.rmdir()
+            path.write_bytes(b"\xff")
+            report(f"verbose non-UTF-8 {path.name}", "Resolved stdlib bundle: 0.16.0 (bundled)",
+                   "Stdlib selection: fallback")
+        finally:
+            if path.is_dir():
+                path.rmdir()
+            path.write_bytes(saved)
+    pin = project / "std.lock"
+    pin.write_text('version = "0.16.1"\n', encoding="utf-8")
+    report("verbose valid pin", "Resolved stdlib bundle: 0.16.1 (pinned)")
+    pin.unlink()
+    pin.mkdir()
+    try:
+        report("verbose directory pin", "Resolved stdlib bundle: unavailable")
+        pin.rmdir()
+        pin.write_bytes(b"\xff")
+        report("verbose non-UTF-8 pin", "Resolved stdlib bundle: unavailable")
+    finally:
+        if pin.is_dir():
+            pin.rmdir()
+        elif pin.exists():
+            pin.unlink()
+    assert report("verbose selection restored", "Resolved stdlib bundle: 0.16.1 (selected)") == healthy
+    assert not (work / "missing-clang").exists()
+    assert sorted(p.name for p in project.iterdir()) == ["hangar.toml"]
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__)
@@ -226,6 +280,7 @@ def main() -> int:
         h.expect("install 0.16.1", h.hangar("std", "install", str(one)), 0, "std 0.16.1 installed and selected")
         h.expect("status shows 0.16.1", h.hangar("std", "status"), 0, "Active:   std 0.16.1", "(selected)")
         h.expect("same bundle reinstalls cleanly", h.hangar("std", "install", str(one)), 0, "installed and selected")
+        check_verbose_selection(h, work)
         h.expect("LLVM build uses 0.16.1", h.run("run", "p.fk"), 0, "std 0.16.1 (updated)", "marker=bundle-one")
         h.expect("C build uses 0.16.1", h.run("run", "p.fk", "--c"), 0, "marker=bundle-one")
         output = "selective.exe" if os.name == "nt" else "selective"
