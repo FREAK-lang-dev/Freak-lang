@@ -15,6 +15,7 @@ are found (unpaid foreshadows, too many miracles, under-word-count monologues).
 from __future__ import annotations
 
 import ast
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -1747,6 +1748,37 @@ def _project_test_boundary_gaps(
     return gaps
 
 
+def v4_evidence_gaps(audit_text: str, repo: Path) -> List[str]:
+    """
+    Name every `✅ V4` audit row without a live proof, and every orphan proof.
+
+    A promoted row carries `Evidence:` with backquoted ids: a safety case
+    (`area/name` under tests/v4_safety/cases), a `check_v4_native_*` gate of
+    check_v4.py, or the path of a file. Any row may cite evidence; each case
+    of the `conformance` area must be cited by one.
+    """
+    cases = repo / "tests" / "v4_safety" / "cases"
+    checks = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
+    gates = set(re.findall(r"(?m)^def (check_v4_native_\w+)\(", checks.read_text(encoding="utf-8"))) if checks.exists() else set()
+    gaps: List[str] = []
+    cited: set = set()
+    for number, line in enumerate(audit_text.splitlines(), 1):
+        if not line.startswith("| "):
+            continue
+        proof = line.rpartition("Evidence:")[2] if "Evidence:" in line else ""
+        ids = re.findall(r"`([^`]+)`", proof)
+        cited.update(ids)
+        if "✅ V4" in line and not ids:
+            gaps.append(f"audit line {number}: a ✅ V4 row names no evidence")
+        for name in ids:
+            if name not in gates and not (cases / f"{name}.fk").is_file() and not (repo / name).is_file():
+                gaps.append(f"audit line {number}: evidence `{name}` does not exist")
+    for case in sorted((cases / "conformance").glob("*.fk")):
+        if f"conformance/{case.stem}" not in cited:
+            gaps.append(f"conformance/{case.stem} proves no audit row")
+    return gaps
+
+
 def audit_conformance(paths: List[Path]) -> int:
     """
     Verify the selected v0.13.x baseline and promoted V4 contracts.
@@ -1789,6 +1821,12 @@ def audit_conformance(paths: List[Path]) -> int:
         "freak-conformance-audit.md" if audit_doc.exists() else "missing (run audit first)")
     if not audit_doc.exists():
         warnings.append("freak-conformance-audit.md missing — run conformance audit first.")
+
+    # ── Check 1b: every ✅ V4 audit row names a program that proves it ──
+    if audit_doc.exists():
+        evidence_gaps = v4_evidence_gaps(audit_doc.read_text(encoding="utf-8"), repo)
+        add("V4 evidence", not evidence_gaps, "✅ V4 rows cite live programs" if not evidence_gaps else f"{len(evidence_gaps)} gap(s)")
+        failures.extend(evidence_gaps)
 
     # ── Check 2: native CLI binary present ─────────────────────
     freak_exe_name = "freak.exe" if _sys.platform == "win32" else "freak"
