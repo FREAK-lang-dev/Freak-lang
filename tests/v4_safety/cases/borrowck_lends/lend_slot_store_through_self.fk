@@ -1,0 +1,15 @@
+-- A method cannot leave a loan of its own local in the storage it borrows;
+-- no caller would see that loan, so every such store is named.
+-- bible: 4.1
+-- expect: reject codegen
+-- error: native writes that store a loan into storage the task borrows are not yet supported: self
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+impl Peek {
+    task aim(lend mut self) -> void {
+        pilot t = Ship { hp: 5 }
+        self.r = lend t
+    }
+}
+task main() -> int { give back 0 }

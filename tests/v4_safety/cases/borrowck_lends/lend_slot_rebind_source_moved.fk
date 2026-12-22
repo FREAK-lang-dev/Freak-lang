@@ -1,0 +1,15 @@
+-- The owner of a loan stored into an existing slot cannot move away.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses this move while the value is borrowed
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 3 }
+    pilot b = Ship { hp: 4 }
+    pilot mut p = Peek { r: lend a, n: 0 }
+    p.r = lend b
+    pilot c = b
+    give back p.r.hp + c.hp
+}

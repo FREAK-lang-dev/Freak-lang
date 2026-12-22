@@ -1,0 +1,21 @@
+-- A route cannot keep a loan of a value whose block has ended.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: t ends with its block and the loan is still used
+
+shape Ship { hp: int }
+route Pick {
+    Got { r: lend Ship }
+    Nope
+}
+task main() -> int {
+    pilot mut p = Pick::Nope
+    if true {
+        pilot t = Ship { hp: 1 }
+        p = Pick::Got { r: lend t }
+    }
+    when p {
+        Pick::Got { r } -> give back r.hp
+        Pick::Nope -> give back 0
+    }
+}

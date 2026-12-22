@@ -1,0 +1,17 @@
+-- Storing a lend mut elsewhere moves it: writing through the old holder
+-- would alias the new one.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: q.r was moved at statement 4
+
+shape Ship { hp: int }
+shape Slot { r: lend mut Ship }
+task main() -> int {
+    pilot mut a = Ship { hp: 1 }
+    pilot mut b = Ship { hp: 2 }
+    pilot mut p = Slot { r: lend mut a }
+    pilot mut q = Slot { r: lend mut b }
+    p.r = q.r
+    q.r.hp = 5
+    give back p.r.hp
+}

@@ -3674,21 +3674,55 @@ task v4_codegen_llvm_native_lend_slot_error(mir_id: int, slot_ty: word, context:
     give back error
 }
 
--- Where a native aggregate may take a loan: only where it is declared. A
--- loan stored at a binding's own `pilot` names storage visible there, which
--- outlives that binding. An assignment into existing loan-bearing storage
--- (`holder.0 = lend mut b`, `outer = inner`) could store a loan of a local
--- whose block ends first, which Meiya does not yet refuse, so it is named.
--- Rebinding a plain lend local keeps its own native path.
+-- True when some storage this body reaches belongs to its caller or to a
+-- closure's environment and may hold a loan: a lend parameter (lend self
+-- included) or a capture of a loan-bearing type.
+task v4_codegen_llvm_body_borrows_loan_holder(mir_id: int, body_id: int) -> bool {
+    pilot local_id = 0
+    repeat until local_id >= v4_mir_body_local_count(mir_id, body_id) {
+        if v4_codegen_llvm_local_outlives_body(mir_id, body_id, local_id) and v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id)) { give back true }
+        local_id += 1
+    }
+    give back false
+}
+
+task v4_codegen_llvm_local_outlives_body(mir_id: int, body_id: int, local_id: int) -> bool {
+    give back v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value or v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id)
+}
+
+-- A loan stored into an existing slot (`holder.0 = lend mut b`, `outer =
+-- inner`, a route reassigned) is a pointer store; Meiya ends each loan with
+-- its source's block and keeps the source frozen while the slot's owner
+-- lives. A store into storage that outlives this body (a lend parameter's or
+-- a capture's) would hand its caller a loan the caller never sees, so it is
+-- named until a task's effect summary carries it. A store through any loan
+-- (`h.r = lend t` with h a loan) is named too when the body reaches such
+-- storage, since h may stand for it.
 task v4_codegen_llvm_native_loan_store_error(mir_id: int, body_id: int) -> word {
+    if not v4_codegen_llvm_body_borrows_loan_holder(mir_id, body_id) { give back "" }
     pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot place_count = v4_mir_body_place_count(mir_id, body_id)
     pilot stmt = 0
     repeat until stmt >= v4_mir_body_stmt_count(mir_id, body_id) {
         pilot place = v4_mir_stmt_place(mir_id, body_id, stmt)
         if v4_mir_stmt_kind(mir_id, body_id, stmt) == v4_mir_stmt_assign and place >= 0 {
             pilot place_ty = v4_mir_place_ty(mir_id, body_id, place)
-            pilot plain_lend_local: bool = v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local and v4_ty_is_lend_type(place_ty)
-            if not plain_lend_local and v4_ty_type_may_store_lend(ty_id, place_ty) { give back "native writes that store a loan into existing aggregate storage are not yet supported: " + v4_mir_place_text(mir_id, body_id, place) }
+            pilot outlives = false
+            pilot root = place
+            pilot depth = 0
+            repeat until root < 0 or root >= place_count or depth > place_count {
+                pilot kind = v4_mir_place_kind(mir_id, body_id, root)
+                pilot base = v4_mir_place_base(mir_id, body_id, root)
+                if kind == v4_mir_place_local {
+                    outlives = outlives or v4_codegen_llvm_local_outlives_body(mir_id, body_id, base)
+                    root = 0 - 1
+                } else {
+                    root = base
+                    if root >= 0 and root < place_count and v4_ty_is_lend_type(v4_mir_place_ty(mir_id, body_id, root)) { outlives = true }
+                }
+                depth += 1
+            }
+            if outlives and v4_ty_type_may_store_lend(ty_id, place_ty) { give back "native writes that store a loan into storage the task borrows are not yet supported: " + v4_mir_place_text(mir_id, body_id, place) }
         }
         stmt += 1
     }
