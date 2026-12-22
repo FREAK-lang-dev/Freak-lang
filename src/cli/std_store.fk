@@ -35,6 +35,12 @@ pilot cli_std_active_dir = ""
 pilot cli_std_active_version = ""
 pilot cli_std_active_source = ""
 pilot cli_std_bundled_version = ""
+-- Separately track whether the reported bundled identity came from a parsed
+-- file, rather than a legacy/default resolver version.
+pilot cli_std_bundled_version_observed = false
+pilot cli_std_manifest_from_file = false
+-- Only the opt-in display path substitutes checked reads for legacy reads.
+pilot cli_std_version_report = false
 pilot cli_std_notice = ""
 pilot cli_std_error = ""
 pilot cli_std_pin_file = ""
@@ -247,13 +253,34 @@ task cli_std_is_pinned(name: word) -> bool {
 -- Manifest of a std folder; bundled payloads older than std.toml use the
 -- built-in default, which lists exactly the modules they shipped.
 task cli_std_read_manifest(dir: word, allow_default: bool) -> int {
+    cli_std_manifest_from_file = false
     pilot path = cli_host_path_join(dir, "std.toml")
     if not fs::exists(path) {
         if allow_default { give back stdm_parse(cli_std_default_manifest_text()) }
         cli_std_last_error = "missing std.toml"
         give back array_new()
     }
-    give back stdm_parse(fs::read(path))
+    -- Do not change ordinary build/store admission semantics or cost for an
+    -- opt-in diagnostic. The version report uses the existing bundle size
+    -- limit and handles malformed/unreadable contents without aborting.
+    if not cli_std_version_report { give back stdm_parse(fs::read(path)) }
+    pilot read = fs::read_bytes_limit_ticket(path, FREAK_STD_BUNDLE_LIMIT)
+    if not fs::result_ok(read) {
+        fs::result_release(read)
+        cli_std_last_error = "unreadable std.toml"
+        give back array_new()
+    }
+    pilot bytes: ByteBuffer = fs::result_bytes(read)
+    fs::result_release(read)
+    pilot contents = bytes.to_word()
+    pilot valid = bytes.status() == 0
+    bytes.release()
+    if not valid {
+        cli_std_last_error = "std.toml is not NUL-free UTF-8"
+        give back array_new()
+    }
+    cli_std_manifest_from_file = true
+    give back stdm_parse(contents)
 }
 
 -- ===================== compatibility =====================
@@ -505,6 +532,7 @@ task cli_std_resolve() -> bool {
     pilot bundled_dir = cli_find_std_dir()
     pilot bundled = cli_std_read_manifest(bundled_dir, true)
     cli_std_bundled_version = stdm_get(bundled, "std.version")
+    if cli_std_version_report { cli_std_bundled_version_observed = cli_std_manifest_from_file and cli_std_last_error == "" and cli_std_valid_version(cli_std_bundled_version) }
     if cli_std_bundled_version == "" { cli_std_bundled_version = FREAK_VERSION }
     array_release(bundled)
     cli_std_last_error = ""

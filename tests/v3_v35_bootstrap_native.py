@@ -1375,6 +1375,26 @@ def main() -> int:
             assert b'V4 snapshot and wire formats:' not in corrupt.stdout, corrupt
         engine.write_bytes(prior)
         checks.append('corrupted engine and private runtime byte inventory refused')
+        # A self-consistent metadata inventory can still describe a launcher
+        # that advertises verbose version reporting but cannot query its
+        # engine. The producer must exercise that operation before publication.
+        launcher_source = selected / 'tools/preview_launcher.fk'
+        prior_launcher = launcher_source.read_bytes()
+        prior_lock = (selected / 'bootstrap.lock').read_bytes()
+        report_arg = b'process::command_arg(report, "--version-contracts")'
+        assert prior_launcher.count(report_arg) == 1
+        try:
+            launcher_source.write_bytes(prior_launcher.replace(
+                report_arg, b'process::command_arg(report, "--version-contracts-invalid")'))
+            rewrite_lock(selected, 'tools/preview_launcher.fk')
+            incompatible = output_parent / 'incompatible-version-report'
+            rejected = bootstrap(installed, selected, incompatible, env)
+            failed(rejected, incompatible, output_parent)
+            assert b'native preview version contracts probe failed' in rejected.stdout, rejected
+        finally:
+            launcher_source.write_bytes(prior_launcher)
+            (selected / 'bootstrap.lock').write_bytes(prior_lock)
+        checks.append('advertised verbose operation verified before publication; incompatible launcher refused')
         # Frozen source mutations fail before creating an owned stage.
         crate = next(path for role, _, path in records if role == 'source')
         original = (selected / crate).read_bytes()

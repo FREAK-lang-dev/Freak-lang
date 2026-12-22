@@ -288,16 +288,17 @@ task cli_show_version_verbose() -> void {
     pilot runtime_dir = cli_find_runtime_dir()
     pilot std_dir = cli_find_std_dir()
     say "  Compatibility markers (selected distribution):"
-    cli_version_contract("Runtime ABI", FREAK_V3_ABI, cli_payload_abi_value(runtime_dir))
-    cli_version_contract("Runtime API", FREAK_V3_RUNTIME_API, cli_payload_runtime_api_value(runtime_dir))
-    cli_version_contract("Bundled std ABI", FREAK_V3_ABI, cli_payload_abi_value(std_dir))
+    cli_version_contract("Runtime ABI", FREAK_V3_ABI, cli_payload_marker_value(runtime_dir, "freak_abi"))
+    cli_version_contract("Runtime API", FREAK_V3_RUNTIME_API, cli_payload_marker_value(runtime_dir, "freak_runtime_api"))
+    cli_version_contract("Bundled std ABI", FREAK_V3_ABI, cli_payload_marker_value(std_dir, "freak_abi"))
     cli_version_contract("Bundled std API", FREAK_V3_STD_API, cli_payload_std_api_value(std_dir))
 
     -- Use the same read-only resolver as Doctor. Report the active bundle
     -- separately from the bundled markers, including project pins/fallbacks.
     cli_std_search_cwd = true
+    cli_std_version_report = true
     if cli_std_resolve() and cli_std_active_dir != "" and not cli_payload_is_resolution_error(cli_std_active_dir) {
-        if fs::exists(cli_host_path_join(cli_std_active_dir, "std.toml")) {
+        if cli_std_active_dir != std_dir or cli_std_bundled_version_observed {
             say "  Resolved stdlib bundle: " + cli_version_marker_text(cli_std_active_version) + " (" + cli_std_active_source + ")"
         } else {
             say "  Resolved stdlib bundle: manifest unavailable (" + cli_std_active_source + ")"
