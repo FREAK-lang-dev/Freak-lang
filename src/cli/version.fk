@@ -417,6 +417,8 @@ task cli_show_help() -> void {
     say cli_box_mid("  " + C_BYELLOW + "--no-animation" + C_RESET + "    " + C_DIM + "Any command: nothing on screen moves" + C_RESET, 45)
     say cli_box_mid("  " + C_DIM + "--motion=1000|full|reduced|off; FREAK_MOTION sets the default" + C_RESET, 45)
     say cli_box_mid("  " + C_DIM + "1000 adds a finale after build and check" + C_RESET, 45)
+    say cli_box_mid("  " + C_BYELLOW + "--waifu" + C_RESET + "           " + C_DIM + "Captain Tomoshi flies along (default: off)" + C_RESET, 45)
+    say cli_box_mid("  " + C_DIM + "FREAK_WAIFU=1 keeps her around; --no-waifu overrides" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--O0..--O3" + C_RESET + "        " + C_DIM + "Clang optimization (default: 2)" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "+03" + C_RESET + "               " + C_DIM + "+03 — FINAL FORM" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--flto / --tlto" + C_RESET + "   " + C_DIM + "Full / thin LTO" + C_RESET, 45)
