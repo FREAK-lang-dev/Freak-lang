@@ -20142,6 +20142,7 @@ def check_v4_native_shapes() -> None:
         check_v4_native_debug_lines,
         check_v4_native_parity_blockers,
         check_v4_native_v35_additions,
+        check_v4_native_v35_methods,
         check_v4_native_eventually,
         check_v4_native_anime_operators,
         check_v4_native_call_prefixes,
@@ -20678,6 +20679,58 @@ def check_v4_native_v35_additions() -> None:
         raise RuntimeError(f"V4 native V3.5 additions printed the wrong output: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
     rejections = check_v4_native_rejections(NATIVE_V35_ADDITIONS_REJECTED, "V3.5 additions")
     print(f"V4 native V3.5 additions: run=exact stderr=exact rejections={rejections}")
+
+
+# Tier 4 row "V3.5 methods V4 lacked": the lines V3.5 prints for the same calls
+# (V3.5 has no generics, routes in lists or Shared, so those lines are V4's).
+NATIVE_V35_METHODS_EXPECTED = (
+    "true\nfalse\n3, 5\n100\n0\n100\n0\n1.5;1.5\ntrue\ntrue true\nfalse\n8\nin\nw2,w2\n0\n4\n"
+    "a|b||c\ntrue\nfalse\na|b||c|ax\none+two+\nagain\n1\nwhole\nx\ny\nz\nabc\nab\n0\n"
+    "Yuuko & Sumika!\n0\n0\n0\npq\n0\ndeeper\ntrue\n-9223372036854775808\n9223372036854775804\n"
+    "9223372036854775805\n15\n-9223372036854775808\n-9223372036854775808\n5\n"
+)
+NATIVE_V35_INPUT_BYTES_EXPECTED = "9\n8\n2\n0\n1\nname? hi Meiya\nagain? 0\n"
+NATIVE_V35_METHODS_REJECTED = (
+    ("tier4_list_join_type", 'task main() {\n pilot xs = ["a"]\n say xs.join(1)\n}\n', "List<word>.join expects word but got int"),
+    ("tier4_list_contains_type", 'task main() {\n pilot xs = [1]\n say xs.contains("a")\n}\n', "List<int>.contains expects int but got word"),
+    ("tier4_list_contains_shape", 'shape Ship {\n name: word\n}\ntask main() {\n pilot xs: List<Ship> = List::new()\n say xs.contains(Ship { name: "a" })\n}\n',
+     "list contains needs elements with built-in equality"),
+    ("tier4_list_clear_count", "task main() {\n pilot xs = [1]\n xs.clear(1)\n}\n", "List<int>.clear expects 0 arguments, got 1"),
+    ("tier4_list_clear_shared_loan", "task main() {\n pilot xs = [1]\n pilot v = lend xs\n v.clear()\n}\n", "list clear needs a lend mut list"),
+    ("tier4_list_clear_fixed", "task main() {\n fixed pilot xs = [1]\n xs.clear()\n}\n", "fixed pilot cannot be modified"),
+    ("tier4_list_clear_in_walk", "task main() {\n pilot xs = [1]\n for each x in xs {\n  xs.clear()\n }\n}\n",
+     "Meiya carries an exclusive lend across another loan boundary"),
+    ("tier4_list_new_uninferred", "task main() {\n pilot xs = List::new()\n}\n", "list constructor needs its element type"),
+    ("tier4_list_new_count", "task main() {\n pilot xs: List<int> = List::new(1)\n}\n", "List::new expects 0 arguments, got 1"),
+    ("tier4_list_filled_shape", 'shape Ship {\n name: word\n}\ntask main() {\n pilot xs = List::filled(Ship { name: "a" }, 2)\n}\n',
+     "list fill value must be Copy or Cloneable"),
+    ("tier4_list_filled_moved", 'task main() {\n pilot s = "a" + "b"\n pilot xs = List::filled(s, 2)\n say s\n}\n',
+     "Meiya remembers the field you already moved"),
+    ("tier4_word_split_type", 'task main() {\n pilot xs = "a".split(3)\n}\n', "word.split expects word but got int"),
+    ("tier4_wrapping_type", 'task main() { say (1).wrapping_add("a") }\n', "int_wrapping_add wants int, got word"),
+    ("tier4_ask_type", "task main() { say ask(1) }\n", "ask wants word, got int"),
+)
+
+
+def check_v4_native_v35_methods() -> None:
+    """Tier 4 V3.5 methods: exact output, ask over a piped line and end of input, named rejections."""
+    programs = (("v35_methods", NATIVE_V35_METHODS_EXPECTED), ("v35_input_bytes", NATIVE_V35_INPUT_BYTES_EXPECTED))
+    for stem, expected in programs:
+        source = V4_ROOT / "examples" / f"{stem}_native.fk"
+        executable = RUNTIME_BUILD_ROOT / (f"tier4_native_{stem}.exe" if sys.platform == "win32" else f"tier4_native_{stem}.native")
+        executable.unlink(missing_ok=True)
+        built = run_with_heartbeat(
+            [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(executable)],
+            label=f"V4 build command: native {stem}", timeout_seconds=180, memory_limit_mb=512,
+        )
+        if built.returncode != 0 or not executable.exists():
+            raise RuntimeError(f"V4 rejected the native {stem} program:\n{built.stdout}{built.stderr}")
+        ran = subprocess.run([str(executable)], input=b"Meiya\n", capture_output=True, timeout=10)
+        stdout = ran.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        if ran.returncode != 0 or stdout != expected or ran.stderr:
+            raise RuntimeError(f"V4 native {stem} printed the wrong output: exit={ran.returncode} stdout={stdout!r} stderr={ran.stderr!r}")
+    rejections = check_v4_native_rejections(NATIVE_V35_METHODS_REJECTED, "V3.5 methods")
+    print(f"V4 native V3.5 methods: programs={len(programs)} run=exact rejections={rejections}")
 
 
 # Tier 4 row "eventually": examples/eventually_native.fk prints the lines
