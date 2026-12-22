@@ -126,10 +126,10 @@ task h6_literal_run() -> void {
     h6_literal_probe_src = h6_literal_probe_src + "')"
     pilot h6_literal_probe = v4_lex_text(1, h6_literal_probe_src)
     pilot h6_literal_probe_end = v4_lex_token_count(h6_literal_probe)
-    pilot h6_literal_probe_close = v4_mir_last_nontrivia_before(h6_literal_probe, h6_literal_probe_end - 1)
-    say "h6-literal matching=" + word_from_bool(v4_mir_find_matching_paren(h6_literal_probe, 0, h6_literal_probe_end) == h6_literal_probe_close and v4_mir_find_open_paren_token(h6_literal_probe, 0, h6_literal_probe_close) == 0) + " arg-count=" + word_from_int(v4_mir_call_arg_count(h6_literal_probe, 0, h6_literal_probe_close))
-    say "h6-literal keyword-scans=" + word_from_bool(v4_mir_find_token_value(h6_literal_probe, 0, h6_literal_probe_end, "else") == -1 and v4_mir_find_else_token(h6_literal_probe, 0, h6_literal_probe_end) == -1 and v4_mir_find_arrow_token(h6_literal_probe, 0, h6_literal_probe_end) == -1 and v4_mir_find_or_else_op(h6_literal_probe, 0, h6_literal_probe_end) == -1)
-    say "h6-literal operator-scans=" + word_from_bool(v4_mir_find_binary_op(h6_literal_probe, 1, h6_literal_probe_close, 1) == -1 and v4_mir_find_binary_op(h6_literal_probe, 1, h6_literal_probe_close, 2) == -1 and v4_mir_find_assignment_operator_token(h6_literal_probe, 1, h6_literal_probe_close) == -1 and v4_mir_find_top_level_token(h6_literal_probe, 1, h6_literal_probe_close, ";") == -1)
+    pilot h6_literal_probe_close = v4_hir_form_last(h6_literal_probe, h6_literal_probe_end - 1)
+    say "h6-literal matching=" + word_from_bool(v4_hir_form_paren_close(h6_literal_probe, 0, h6_literal_probe_end) == h6_literal_probe_close and v4_hir_form_paren_open(h6_literal_probe, 0, h6_literal_probe_close) == 0) + " arg-count=" + word_from_int(v4_hir_form_item_count(h6_literal_probe, 0, h6_literal_probe_close))
+    say "h6-literal keyword-scans=" + word_from_bool(v4_hir_form_scan_any(h6_literal_probe, 0, h6_literal_probe_end, "else") == -1 and v4_hir_stmt_else_at(h6_literal_probe, 0, h6_literal_probe_end) == -1 and v4_hir_stmt_arrow_at(h6_literal_probe, 0, h6_literal_probe_end) == -1 and v4_hir_expr_or_else_at(h6_literal_probe, 0, h6_literal_probe_end) == -1)
+    say "h6-literal operator-scans=" + word_from_bool(v4_hir_expr_binary_at(h6_literal_probe, 1, h6_literal_probe_close, 1) == -1 and v4_hir_expr_binary_at(h6_literal_probe, 1, h6_literal_probe_close, 2) == -1 and v4_hir_stmt_assignment_at(h6_literal_probe, 1, h6_literal_probe_close) == -1 and v4_hir_form_last_semicolon(h6_literal_probe, 1, h6_literal_probe_close) == -1)
 }
 
 h6_literal_run()
