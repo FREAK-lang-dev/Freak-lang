@@ -1,0 +1,13 @@
+-- The second pass of the loop would move a shape that is already gone.
+-- expect: reject borrowck
+-- error: Meiya refuses a move that a loop repeats
+-- error: f is moved at statement
+
+
+shape Crate { label: word, n: int }
+task eat(c: Crate) -> int { give back c.n }
+task main() -> int {
+    pilot f = Crate { label: "a" + "b", n: 2 }
+    for each i in 0..2 { say eat(f) }
+    give back 0
+}
