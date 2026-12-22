@@ -263,6 +263,12 @@ distance, declaration location and task name.
   such as negative fixtures or examples missing external dependencies.
   Candidate edges are never used for impact.
 
+Compiler `callers` and `impact` answers end with a `Not included` line when a
+file no front end accepted calls one of the traversed names. It gives the number
+of by-name matches and the first location. They can be unrelated declarations
+with the same name. List them with `callers` and no `compiler`, once per name.
+No such line means the lexical index found no matching call in those files.
+
 ## Verification
 
 ```sh
