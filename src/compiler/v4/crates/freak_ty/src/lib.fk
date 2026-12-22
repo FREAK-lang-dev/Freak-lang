@@ -14695,9 +14695,14 @@ task v4_ty_word_literal_value(raw: word) -> word {
 }
 
 
+-- word.to_int() and word.to_num(): checked parsers that give back a maybe.
+task v4_ty_word_parser_known(kind: word) -> bool {
+    give back kind == "to_int_maybe" or kind == "to_num_maybe"
+}
+
 -- Compiler-owned word intrinsic contracts; source spelling is resolved by MIR.
 task v4_ty_word_intrinsic_known(kind: word) -> bool {
-    give back kind == "concat" or kind == "equal" or kind == "not_equal" or kind == "say" or kind == "say_err" or kind == "from_int" or kind == "from_bool" or kind == "from_num" or kind == "to_int" or kind == "length" or kind == "bytes" or kind == "char_at" or kind == "slice" or kind == "substring" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or kind == "clone" or kind == "to_lower" or kind == "to_int_maybe" or v4_ty_surface_word_intrinsic_known(kind) or v4_ty_word_v35_intrinsic_known(kind) or v4_ty_bootstrap_intrinsic_known(kind)
+    give back kind == "concat" or kind == "equal" or kind == "not_equal" or kind == "say" or kind == "say_err" or kind == "from_int" or kind == "from_bool" or kind == "from_num" or kind == "to_int" or kind == "length" or kind == "bytes" or kind == "char_at" or kind == "slice" or kind == "substring" or kind == "starts_with" or kind == "ends_with" or kind == "contains" or kind == "clone" or kind == "to_lower" or v4_ty_word_parser_known(kind) or v4_ty_surface_word_intrinsic_known(kind) or v4_ty_word_v35_intrinsic_known(kind) or v4_ty_bootstrap_intrinsic_known(kind)
 }
 
 -- V3.5 0.16.1 word and output helpers (tier 4): word.byte_at(i), word.code(),
@@ -15224,6 +15229,7 @@ task v4_ty_word_intrinsic_result_type(kind: word) -> word {
     if kind == "clone" { give back v4_ty_word }
     if kind == "to_lower" { give back v4_ty_word }
     if kind == "to_int_maybe" { give back v4_ty_maybe_type(v4_ty_int) }
+    if kind == "to_num_maybe" { give back v4_ty_maybe_type(v4_ty_num) }
     if kind == "byte_at" or kind == "code" { give back v4_ty_int }
     if kind == "to_fixed" or kind == "from_code" { give back v4_ty_word }
     if kind == "io_write" or kind == "io_write_err" { give back v4_ty_void }
@@ -15268,7 +15274,7 @@ task v4_ty_word_intrinsic_param_count(kind: word) -> int {
     if kind == "contains" { give back 2 }
     if kind == "clone" { give back 1 }
     if kind == "to_lower" { give back 1 }
-    if kind == "to_int_maybe" { give back 1 }
+    if v4_ty_word_parser_known(kind) { give back 1 }
     if kind == "code" or kind == "from_code" or kind == "io_write" or kind == "io_write_err" { give back 1 }
     if kind == "byte_at" or kind == "to_fixed" { give back 2 }
     if kind == "less" or kind == "less_equal" or kind == "greater" or kind == "greater_equal" or kind == "word_compare" or kind == "repeated" { give back 2 }
@@ -15362,7 +15368,7 @@ task v4_ty_word_intrinsic_param_type(kind: word, param_id: int) -> word {
     if kind == "to_lower" {
         if param_id == 0 { give back v4_ty_word }
     }
-    if kind == "to_int_maybe" {
+    if v4_ty_word_parser_known(kind) {
         if param_id == 0 { give back v4_ty_word }
     }
     if kind == "byte_at" {
@@ -15464,6 +15470,8 @@ task v4_ty_word_intrinsic_member_kind(receiver_ty: word, method_name: word) -> w
         if method_name == "clone" { give back "clone" }
         if method_name == "to_lower" { give back "to_lower" }
         if method_name == "to_int" { give back "to_int_maybe" }
+        if method_name == "to_num" { give back "to_num_maybe" }
+        if method_name == "checksum" { give back "checksum" }
         if method_name == "byte_at" { give back "byte_at" }
         if method_name == "code" { give back "code" }
         if method_name == "trim" { give back "trim" }

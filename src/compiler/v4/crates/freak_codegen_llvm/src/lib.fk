@@ -2475,7 +2475,7 @@ task v4_codegen_llvm_call_instruction(mir_id: int, body_id: int, rvalue_id: int,
         pilot literal = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
         give back "call void @freak_llvm_say(i64 ptrtoint (ptr " + v4_codegen_llvm_word_literal_symbol(body_id, literal) + " to i64))"
     }
-    if v4_codegen_llvm_active_owned_mir == mir_id and (v4_mir_rvalue_is_builtin_system(mir_id, body_id, rvalue_id) or v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id) == "to_int_maybe") {
+    if v4_codegen_llvm_active_owned_mir == mir_id and (v4_mir_rvalue_is_builtin_system(mir_id, body_id, rvalue_id) or v4_ty_word_parser_known(v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id))) {
         give back v4_codegen_llvm_scalar_sum_bridge_instruction(mir_id, body_id, rvalue_id, target)
     }
     if v4_codegen_llvm_active_owned_mir == mir_id and v4_mir_rvalue_is_builtin_word(mir_id, body_id, rvalue_id) {
@@ -6210,12 +6210,14 @@ task v4_codegen_llvm_collect_or_else_lines(parts: int, mir_id: int, body_id: int
 task v4_codegen_llvm_scalar_sum_bridge_kind(mir_id: int, body_id: int, value: int) -> word {
     pilot kind = v4_mir_system_intrinsic_kind(mir_id, body_id, value)
     if kind != "" { give back kind }
-    if v4_mir_word_intrinsic_kind(mir_id, body_id, value) == "to_int_maybe" { give back "to_int_maybe" }
+    kind = v4_mir_word_intrinsic_kind(mir_id, body_id, value)
+    if v4_ty_word_parser_known(kind) { give back kind }
     give back ""
 }
 
 task v4_codegen_llvm_scalar_sum_bridge_symbol(kind: word) -> word {
     if kind == "to_int_maybe" { give back "@freak_v4_word_parse_int_checked" }
+    if kind == "to_num_maybe" { give back "@freak_v4_word_parse_num_checked" }
     if kind == "process_arg" { give back "@freak_v4_process_arg_checked" }
     if kind == "args_count" { give back "@freak_v4_process_args_count" }
     if kind == "fs_read" { give back "@freak_v4_fs_read" }
@@ -6224,6 +6226,12 @@ task v4_codegen_llvm_scalar_sum_bridge_symbol(kind: word) -> word {
 
 task v4_codegen_llvm_scalar_sum_out_slot(body: int, value: int, field: word) -> word {
     give back "%sum.out." + word_from_int(body) + "." + word_from_int(value) + "." + field
+}
+
+-- The payload slot's type: every bridge writes an i64 but word.to_num().
+task v4_codegen_llvm_scalar_sum_bridge_payload(kind: word) -> word {
+    if kind == "to_num_maybe" { give back "double" }
+    give back "i64"
 }
 
 -- Allocate two distinct slots per call site in the function entry. Repeated
@@ -6236,7 +6244,7 @@ task v4_codegen_llvm_scalar_sum_bridge_slots(mir: int, body: int) -> word {
         pilot kind = v4_codegen_llvm_scalar_sum_bridge_kind(mir, body, value)
         if kind != "" and kind != "args_count" {
             out = out + "  " + v4_codegen_llvm_scalar_sum_out_slot(body, value, "tag") + " = alloca i64\n"
-            out = out + "  " + v4_codegen_llvm_scalar_sum_out_slot(body, value, "payload") + " = alloca i64\n"
+            out = out + "  " + v4_codegen_llvm_scalar_sum_out_slot(body, value, "payload") + " = alloca " + v4_codegen_llvm_scalar_sum_bridge_payload(kind) + "\n"
         }
         value += 1
     }
@@ -6251,12 +6259,13 @@ task v4_codegen_llvm_scalar_sum_bridge_instruction(mir: int, body: int, value: i
     pilot payload_slot = v4_codegen_llvm_scalar_sum_out_slot(body, value, "payload")
     pilot child = v4_mir_rvalue_call_arg(mir, body, value, 0)
     pilot carrier = v4_codegen_llvm_type(v4_mir_rvalue_ty(mir, body, value))
-    pilot out = "store i64 0, ptr " + tag_slot + "\n  store i64 0, ptr " + payload_slot + "\n"
+    pilot payload_type = v4_codegen_llvm_scalar_sum_bridge_payload(kind)
+    pilot out = "store i64 0, ptr " + tag_slot + "\n  store " + payload_type + " zeroinitializer, ptr " + payload_slot + "\n"
     out = out + "  call void " + symbol + "(i64 " + v4_codegen_llvm_rvalue_value(mir, body, child) + ", ptr " + tag_slot + ", ptr " + payload_slot + ")\n"
-    out = out + "  " + target + ".raw.tag = load i64, ptr " + tag_slot + "\n  " + target + ".payload = load i64, ptr " + payload_slot + "\n"
+    out = out + "  " + target + ".raw.tag = load i64, ptr " + tag_slot + "\n  " + target + ".payload = load " + payload_type + ", ptr " + payload_slot + "\n"
     out = out + "  " + target + ".tag = icmp ne i64 " + target + ".raw.tag, 0\n"
     out = out + "  " + target + ".tagged = insertvalue " + carrier + " zeroinitializer, i1 " + target + ".tag, 0\n"
-    give back out + "  " + target + " = insertvalue " + carrier + " " + target + ".tagged, i64 " + target + ".payload, 1"
+    give back out + "  " + target + " = insertvalue " + carrier + " " + target + ".tagged, " + payload_type + " " + target + ".payload, 1"
 }
 
 task v4_codegen_llvm_owned_temporary_drop(mir: int, body: int, value: int, site: word) -> word {
@@ -6315,6 +6324,7 @@ task v4_codegen_llvm_scalar_sum_runtime_lines(mir: int) -> word {
     pilot maybe_used = false
     pilot result_used = false
     pilot parser_used = false
+    pilot num_parser_used = false
     pilot arg_used = false
     pilot count_used = false
     pilot arg_word_used = false
@@ -6339,6 +6349,7 @@ task v4_codegen_llvm_scalar_sum_runtime_lines(mir: int) -> word {
             if carrier == "ResultWordWord" { result_used = true }
             pilot kind = v4_codegen_llvm_scalar_sum_bridge_kind(mir, body, value)
             if kind == "to_int_maybe" { parser_used = true }
+            if kind == "to_num_maybe" { num_parser_used = true }
             if kind == "process_arg" { arg_used = true }
             if kind == "args_count" { count_used = true }
             if kind == "fs_read" { fs_used = true }
@@ -6379,6 +6390,7 @@ task v4_codegen_llvm_scalar_sum_runtime_lines(mir: int) -> word {
     if maybe_used { out = out + "%freak_maybe_int = type {" + " i1, i64 " + "}\n" }
     if result_used { out = out + "%freak_result_word_word = type {" + " i1, i64 " + "}\n" }
     if parser_used { out = out + "declare void @freak_v4_word_parse_int_checked(i64, ptr, ptr)\n" }
+    if num_parser_used { out = out + "declare void @freak_v4_word_parse_num_checked(i64, ptr, ptr)\n" }
     if arg_used { out = out + "declare void @freak_v4_process_arg_checked(i64, ptr, ptr)\n" }
     if count_used { out = out + "declare i64 @freak_v4_process_args_count()\n" }
     if arg_used or count_used or arg_word_used { out = out + "declare void @freak_v4_process_setup_args(i64, i64)\n" }
