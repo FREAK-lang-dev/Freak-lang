@@ -1,0 +1,22 @@
+-- `check route` only reads a named route, so a loop may match it each pass.
+-- expect: run
+-- stdout: 2
+
+
+route Signal {
+    Go
+    Stop
+}
+task main() -> int {
+    pilot signal: Signal = Signal::Go
+    pilot count = 0
+    while count < 2 {
+        count += 1
+        check route signal {
+            Signal::Go -> continue
+            Signal::Stop -> break
+        }
+    }
+    say count
+    give back 0
+}

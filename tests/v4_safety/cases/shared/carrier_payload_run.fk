@@ -1,0 +1,33 @@
+-- A maybe in a box: a view reads a copy, a guard replaces the value once,
+-- and the owned word of the replaced or last value is released once.
+-- bible: 4.4
+-- expect: run
+-- stdout: first!
+-- stdout: first!
+-- stdout: second
+-- stdout: none
+
+use std::mem::Shared
+task main() -> int {
+    pilot start: maybe<word> = some("first" + "!")
+    pilot s = Shared::new(start)
+    pilot kept = read(lend s)
+    say kept or else "none"
+    say read(lend s) or else "none"
+    fill(s.clone(), some("sec" + "ond"))
+    say read(lend s) or else "none"
+    fill(s.clone(), nobody)
+    say read(lend s) or else "none"
+    give back 0
+}
+task read(lend s: Shared<maybe<word>>) -> maybe<word> {
+    pilot v = s.borrow()
+    pilot copy_of: maybe<word> = v
+    give back copy_of
+}
+task fill(s: Shared<maybe<word>>, value: maybe<word>) -> void {
+    check result s.borrow_mut() {
+        ok(g) -> { g = value }
+        err(e) -> say "busy"
+    }
+}

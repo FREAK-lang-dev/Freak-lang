@@ -1,0 +1,37 @@
+-- Patterns only read: a lent word or route stays the caller's, and an owned
+-- one can be matched twice.
+-- bible: 4.3
+-- expect: run
+-- stdout: 2
+-- stdout: 5
+-- stdout: 5
+-- stdout: blue
+
+route Order { Stop, Move { to: int }, Call { name: word } }
+task code(lend w: word) -> int {
+    when w {
+        "blue" -> give back 2
+        _ -> give back 0
+    }
+}
+task goal(lend o: Order) -> int {
+    when o {
+        Order::Move { to } -> give back to
+        _ -> give back 0
+    }
+}
+task main() -> int {
+    pilot w = "bl" + "ue"
+    say code(lend w)
+    pilot o = Order::Move { to: 5 }
+    say goal(lend o)
+    when o {
+        Order::Move { to } -> say to
+        _ -> say 0
+    }
+    when w {
+        "blue" -> say w
+        _ -> say "?"
+    }
+    give back 0
+}
