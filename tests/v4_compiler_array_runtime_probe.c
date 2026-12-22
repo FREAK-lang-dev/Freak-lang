@@ -211,6 +211,62 @@ static void probe_facts(void) {
     puts("compiler-array-integer-facts=ok");
 }
 
+/* Integer cells are the words word_from_int would have stored. */
+static void probe_int_cells(void) {
+    const int64_t values[] = {0, -1, 7, INT64_MIN, INT64_MAX};
+    const char *texts[] = {"0", "-1", "7", "-9223372036854775808", "9223372036854775807"};
+    int64_t array = freak_v4_compiler_array_new();
+    for (int64_t i = 0; i < 200; ++i) freak_v4_compiler_array_push_int(array, values[i % 5]);
+    assert(freak_v4_compiler_array_len(array) == 200 && freak_llvm_owned_count == 0);
+    for (int64_t i = 0; i < 200; ++i) {
+        assert(freak_v4_compiler_array_get_int(array, i) == values[i % 5]);
+        int64_t text = freak_v4_compiler_array_get(array, i);
+        probe_bytes(text, texts[i % 5], strlen(texts[i % 5]));
+        freak_v4_word_drop(text);
+    }
+    /* Words and ints replace each other in place. */
+    int64_t word = probe_word("word", 4);
+    freak_v4_compiler_array_set(array, 3, word);
+    freak_v4_compiler_array_set_int(array, 4, 44);
+    assert(freak_v4_compiler_array_get_int(array, 3) == 0 && freak_llvm_owned_count == 2);
+    freak_v4_compiler_array_set_int(array, 3, 33);
+    assert(freak_v4_compiler_array_get_int(array, 3) == 33 && freak_llvm_owned_count == 1);
+    freak_v4_compiler_array_release(array);
+
+    /* Reading a word as an int keeps text that is not plain decimal. */
+    const char *odd[] = {"12", "007", "+5", " 9", "-0", "3x", "", "99999999999999999999"};
+    const int64_t read[] = {12, 7, 5, 9, 0, 3, 0, INT64_MAX};
+    array = freak_v4_compiler_array_new();
+    for (size_t i = 0; i < sizeof(odd) / sizeof(odd[0]); ++i) {
+        int64_t text = probe_word(odd[i], strlen(odd[i]));
+        freak_v4_compiler_array_push(array, text);
+        freak_v4_word_drop(text);
+    }
+    for (int round = 0; round < 2; ++round)
+        for (size_t i = 0; i < sizeof(odd) / sizeof(odd[0]); ++i) {
+            assert(freak_v4_compiler_array_get_int(array, (int64_t)i) == read[i]);
+            int64_t text = freak_v4_compiler_array_get(array, (int64_t)i);
+            probe_bytes(text, odd[i], strlen(odd[i]));
+            freak_v4_word_drop(text);
+        }
+    freak_v4_compiler_array_push_int(array, -20);
+    freak_v4_compiler_array_push(array, word);
+    int64_t joined = freak_v4_compiler_array_join(array);
+    const char *whole = "12007+5 9-03x99999999999999999999-20word";
+    probe_bytes(joined, whole, strlen(whole));
+    freak_v4_word_drop(joined);
+    freak_v4_word_drop(word);
+    /* The same answers as get and push on tickets and indexes that are not live. */
+    assert(freak_v4_compiler_array_get_int(array, 0) == 0);
+    freak_v4_compiler_array_push_int(array, 1);
+    freak_v4_compiler_array_set_int(array, 0, 1);
+    array = freak_v4_compiler_array_new();
+    assert(freak_v4_compiler_array_get_int(array, 0) == 0 && freak_v4_compiler_array_get_int(array, -1) == 0);
+    freak_v4_compiler_array_release(array);
+    probe_clean();
+    puts("compiler-array-int-cells=ok");
+}
+
 static void probe_snapshot_join(void) {
     const unsigned char bytes[] = {'a', '\r', '\n', '\n', 0, 0xc3, 0xa9, '\n'};
     int64_t source = probe_word(bytes, sizeof(bytes));
@@ -470,6 +526,8 @@ static int probe_fatal(const char *mode) {
     assert(atexit(probe_exit_cleanup) == 0);
     if (!strcmp(mode, "fatal-index-negative")) freak_v4_compiler_array_set(array, -1, probe_exit_word);
     else if (!strcmp(mode, "fatal-index-end")) freak_v4_compiler_array_set(array, 0, probe_exit_word);
+    else if (!strcmp(mode, "fatal-int-index-negative")) freak_v4_compiler_array_set_int(array, -1, 1);
+    else if (!strcmp(mode, "fatal-int-index-end")) freak_v4_compiler_array_set_int(array, 0, 1);
     else if (!strcmp(mode, "fatal-push-resource")) { probe_fault(1, 0); freak_v4_compiler_array_push(array, probe_exit_word); }
     else {
         freak_v4_compiler_array_push(array, probe_exit_word);
@@ -501,6 +559,7 @@ int main(int argc, char **argv) {
     probe_ownership();
     probe_tickets();
     probe_facts();
+    probe_int_cells();
     probe_snapshot_join();
     probe_failure_atomicity();
     probe_clean();
