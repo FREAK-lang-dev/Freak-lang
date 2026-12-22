@@ -40,7 +40,7 @@ Pipeline (full compiler):
 > (`freak audit-conformance`) skips V4-tagged contracts so v0.13.x stays
 > green even while V4 features land.
 
-### 0.2 Section status (v0.14.0 "Maverick")
+### 0.2 Section status (V3.5 0.16 and the V4 preview)
 
 | Section | Status | Summary |
 |---|---|---|
@@ -79,8 +79,9 @@ This walks the implementation surface (lexer keywords, audit dispatch,
 stdlib presence, `--strict-borrow` flag, `deus_ex_machina` enforcement)
 and exits zero only when the v0.13.x scope is intact. V4-tagged
 contracts are intentionally skipped so this command stays green during
-V4 development; once a V4 feature lands, its row in §0.2 changes from
-🔜 to ⚠️/✅ and the audit grows a new check.
+V4 development. A contract the audit document marks `✅ V4` is not skipped:
+its row names the safety case, gate or file that proves it, and the command
+fails when that proof is missing.
 
 The companion document **freak-conformance-audit.md** at the repo root
 holds per-contract verdicts and triage. When a 🔜 V4 row promotes to
@@ -90,9 +91,9 @@ holds per-contract verdicts and triage. When a 🔜 V4 row promotes to
 
 ## SECTION 1: SYNTAX — COMPLETE REFERENCE
 
-**Status (v0.14.0): ⚠️ Partial.** Core syntax works; gaps tagged inline below.
+**Status: ⚠️ Partial.** Core syntax works; gaps tagged inline below.
 
-| Sub-section | v0.14.0 status |
+| Sub-section | Status |
 |---|---|
 | §1.1 Variables | ✅ Implemented (note: `pilot mut` is a silent synonym of mutable-by-default `pilot`) |
 | §1.2 Functions | ✅ Implemented — V4 also carries named call-site arguments through task, generic, instance-method, associated-method, editor, and diagnostic query slices, and lowers `{expr}` string interpolation (V3.5 0.16.1) natively, and closes blocks with `done` (`examples/done_blocks_native.fk`) |
@@ -1272,7 +1273,7 @@ pilot all = tracker.report()
 
 ## SECTION 4: BORROW CHECKER — FULL RULES
 
-**Status (v0.14.0): ⚠️ Partial.** Phase-1 ships behind `--strict-borrow`;
+**Status: ⚠️ Partial.** Phase-1 ships behind `--strict-borrow`;
 the rest is V4.
 
 > **What ships in v0.13.x (Phase-1):**
@@ -1686,10 +1687,10 @@ direct_order [x86_64] (in: rax = value, out: rbx = result) {
 
 ## SECTION 5: ANIME LAYER — FULL SPECIFICATION
 
-**Status (v0.14.0): ⚠️ Partial.** Syntax parses across the whole section;
+**Status: ⚠️ Partial.** Syntax parses across the whole section;
 strict semantic enforcement is mostly V4.
 
-| Sub-section | v0.14.0 status |
+| Sub-section | Status |
 |---|---|
 | §5.1 Annotations (`@protagonist`, `@nakige`, `@experiment`, `@classified`, `@season_finale`, `@deprecated`, `@rival`, `@fixed_fate`, `@side_character`) | ⚠️ Partial — parsed; only `@deprecated` semantically enforced. V4 accepts the call prefixes (`knowing this will hurt,`, `sadly`, `for science,`) at the start of a call statement or when arm and runs the call; requiring them on `@nakige`/`@experiment` callers, death-flag tier analysis, classified redaction, season-finale uniqueness check are 🔜 V4. |
 | §5.2 Foreshadowing (`foreshadow` / `payoff` / `freak foreshadow-audit`) | ✅ Implemented — auditor reports unpaid debt and exits nonzero. V4 compiles `foreshadow pilot` and `payoff` (`src/compiler/v4/examples/foreshadow_native.fk`); V3.5 does not accept them. Strict compile-time error for unpaid foreshadow inside the type checker is 🔜 V4. |
@@ -1976,7 +1977,7 @@ eventually if mission_failed {
 
 ## SECTION 6: MODULE SYSTEM AND HANGAR
 
-**Status (v0.14.0): ⚠️ Partial.** `launch`, `use module::{names}`, and
+**Status: ⚠️ Partial.** `launch`, `use module::{names}`, and
 the core Hangar commands (`init`, `add`, `remove`, `install`, `version`,
 `install freak`) ship. **🔜 V4:** `launch(package)` package-private
 visibility, `use module::*` glob imports, and `hangar search` against a
@@ -2073,9 +2074,9 @@ freak hangar clean         -- clear cache
 
 ## SECTION 7: STD LIBRARY — COMPLETE REFERENCE
 
-**Status (v0.14.0): ⚠️ Partial.**
+**Status: ⚠️ Partial.**
 
-| Module | v0.14.0 status |
+| Module | Status |
 |---|---|
 | `std::math`, `std::math3d` | ✅ Implemented (pure FREAK) |
 | `std::string`, `std::convert`, `std::algorithm`, `std::version`, `std::zip` | ✅ Implemented (pure FREAK) |
@@ -2106,6 +2107,10 @@ Doctrines: Displayable, Comparable, Equatable, Cloneable, Hashable,
 Functions: say, ask, panic
 Constants: num::PI, num::E, num::INF, num::NAN, num::OVER9000,
            int::MAX, int::MIN
+
+**Implemented:** the types, `say` and `panic` on both compilers; `ask` on V3.5
+only. **Planned:** every constant listed here (`num::PI` to `int::MIN`), and
+`ask` on V4.
 
 ### 7.2 std::word
 
@@ -2140,6 +2145,13 @@ b.push("Mission: ")
 b.push(name)
 pilot result: word = b.build()
 ```
+
+**Implemented on V4:** `length`, `bytes`, `slice`, `contains`, `starts_with`,
+`ends_with`, `trim`, `to_upper`, `to_lower`, `replace` and `to_int`, plus
+`byte_length`, `substring`, `char_at`, `byte_at`, `code` and `repeated`.
+**V3.5 only:** `split`, `to_num` (V4 has it in std modules and bootstrap files)
+and `checksum`. **Planned:** `trim_start`, `trim_end`, `chars`, `bytes_raw` and
+the `WordBuilder` shape; use the `word_builder::` calls below.
 
 **V3 platform campaign implementation:** `pattern.repeated(count: int)` returns
 an owned word containing complete copies of the pattern's UTF-8 byte sequence.
@@ -2254,6 +2266,14 @@ pilot children: List<Shared<dyn Widget>> = []
 children.push(Shared::new(Button::new("Deploy")) as Shared<dyn Widget>)
 ```
 
+**Implemented on V4:** `List`: literals, `push`, `pop`, `get`, `list[i]`,
+`length`, `reserve`; `Map`: `Map::new`, literals, `get`, `set`, `remove`,
+`map[key]`, `length`; `Set`: `Set::new`, `add`, `remove`, `contains`, `length`;
+lists of `dyn` and `Shared` values. **V3.5 only:** `List::new`,
+`List::with_capacity`, `List::filled`, `clear`, `contains`, `capacity`, `join`,
+and the shape-list extrema below; V3.5 has no `Map` or `Set`. **Planned:** every
+other method listed here, iteration over `Map` and `Set`, and `Lineup`.
+
 Collection rules:
 
 - Generic collections are invariant in `T`. `List<Button>` is not a `List<dyn Widget>`; push elements into a `List<dyn Widget>` or map explicitly.
@@ -2317,6 +2337,8 @@ if routes.length() > 0 {
 .count() / .sum() / .min() / .max()
 ```
 
+**Planned:** all of it. Neither compiler has iterator adapters; use `for each`.
+
 ### 7.6 std::io
 
 ```
@@ -2331,6 +2353,9 @@ stdout() / stderr()      -- raw Writer handles
 stdin()                  -- raw Reader
 ```
 
+**Implemented:** `say_err`, `io::write` and `io::write_err` on both compilers;
+`ask` on V3.5 only. **Planned:** `say_fmt`, `ask_secret` and the raw handles.
+
 ### 7.7 std::fs
 
 ```
@@ -2344,6 +2369,12 @@ fs::copy(from, to) / fs::move(from, to) / fs::delete(path)
 fs::exists(path) / fs::is_file(path) / fs::is_dir(path)
 dir::list(path) / dir::create(path) / dir::create_all(path) / dir::delete(path)
 ```
+
+**Implemented:** `fs::read`, `write`, `append`, `delete` and `exists` on both
+compilers. V4's `fs::read` gives back the `result` above; V3.5's gives back the
+word. The checked calls of `examples/std_fs_checked_native.fk` cover file kinds,
+directories and renames on both. **Planned:** `read_bytes`, `copy`, `move`,
+`is_file`, `is_dir` and `dir::*` under these names.
 
 ### 7.8 std::net
 
@@ -2386,6 +2417,10 @@ start.since(other)       -- Duration
 500.milliseconds / 2.seconds / 1.minute / 1.hour
 ```
 
+**Implemented:** `time::sleep(ms)` with an `int`, and the scalar clocks below,
+on both compilers. **Planned:** `now`, `unix`, `Instant`, `Duration` and the
+duration literals.
+
 **V3 scalar clock contract:** `time::now_ms() -> int` is Unix-epoch wall time;
 `time::monotonic_ns() -> int` is a separate monotonic nanosecond reading for
 elapsed measurements. Wall-clock values are not duration measurements. Invalid
@@ -2406,6 +2441,12 @@ math::to_rad(degrees) / math::to_deg(radians)
 math::simd::dot(a, b) / math::simd::map(arr, f)
 ```
 
+**Implemented:** `sqrt`, `pow`, `sin`, `cos`, `tan`, `floor` and `ceil` under
+`math::` on both compilers; `use std::math` adds the pure FREAK helpers of
+`std/math.fk` (`std_gcd`, `std_lcm` and others, as plain tasks).
+**Planned:** the inverse functions, logarithms, `exp`, degree conversion and
+`math::simd` under these names.
+
 ### 7.11 std::random
 
 ```
@@ -2418,6 +2459,8 @@ random::pick(list)              -- maybe<T>
 random::secure()                -- SecureRng (OS entropy)
 random::seed(n)                 -- seeded Rng (reproducible)
 ```
+
+**Planned:** every name listed here. The scalar floor below is what ships.
 
 > **Shipping V3.5 boundary:** `use std::random::{...}` provides the
 > OS-secure scalar floor: `random_secure_int() -> int` (64 bits),
@@ -2444,6 +2487,10 @@ process::args()                 -- List<word>
 -- Output shape: .stdout .stderr .exit_code .success
 -- Process shape: .pid .wait() .kill()
 ```
+
+**Implemented:** `pid`, `exit`, `set_env`, `env`, `arg`, `args_count` and the
+shell `exec` on both compilers. **Planned:** `run`, `spawn`, `env_var` and
+`args` with the shapes above.
 
 > **Shipping V3 boundary:** `process::args()` is rejected rather than exposing
 > the runtime's raw `argv` pointer as a fake list handle. Use
@@ -2670,7 +2717,7 @@ Rules:
 
 ## SECTION 8: FULL LEXER SPECIFICATION
 
-**Status (v0.14.0): ⚠️ Partial.** All v0.13.x keywords lex correctly
+**Status: ⚠️ Partial.** All v0.13.x keywords lex correctly
 (verified by `freak audit-conformance`). V4 token streams now carry lifetime
 tokens (`'a`) and numeric suffixes (`42u`, `3.14f`, `42t`, `999b`).
 **🔜 V4:** the `\|\|` xm3 branch separator (currently lexed as logical OR)
@@ -2799,7 +2846,7 @@ such a declaration is rejected before either backend emits code.
 
 ## SECTION 9: FULL PARSER — AST NODES
 
-**Status (v0.14.0): ⚠️ Partial.** Core AST nodes (variables, tasks,
+**Status: ⚠️ Partial.** Core AST nodes (variables, tasks,
 shapes, doctrines, control flow, error handling, anime constructs that
 ship) are implemented. **🔜 V4:** tolerant parsing with `ErrorNode` /
 `IncompleteNode`, recovery boundaries, AST node-id stability across
@@ -3016,7 +3063,7 @@ class DirectOrder:           # direct_order [arch] (bindings) { asm }
 
 ## SECTION 10: TYPE CHECKER — FULL RULES
 
-**Status (v0.14.0): ⚠️ Partial.** Basic type inference and shape/
+**Status: ⚠️ Partial.** Basic type inference and shape/
 function/maybe/result checking ship. **🔜 V4 — most of the rules
 listed below:** `power<N>` arithmetic, `prob[lo..hi]` range tracking,
 `causality<T>` write broadcasts, mood compound verification, route
@@ -3071,7 +3118,7 @@ on §1.14), and root-`fixed pilot` cycle detection. The
 
 ## SECTION 11: CODE GENERATION NOTES (Full Compiler)
 
-**Status (v0.14.0): ⚠️ Partial.** LLVM IR and C backends both ship. LLVM
+**Status: ⚠️ Partial.** LLVM IR and C backends both ship. LLVM
 handles core control flow, shapes/impl, arrays, strings, and the
 fs/process/math/UI/TCP/JSON/HTTP surface. The C portability backend covers
 the scalar, control-flow, word, array, and native-call paths, but packaged
@@ -3135,9 +3182,9 @@ alternative     -- special mode. enables ALL anime features. full causality.
 
 ## SECTION 13: COMPILER CLI — FULL COMMANDS
 
-**Status (v0.14.0): ⚠️ Partial.**
+**Status: ⚠️ Partial.**
 
-| Subcommand / flag | v0.14.0 status |
+| Subcommand / flag | Status |
 |---|---|
 | `freak run`, `freak build`, `freak check`, `freak transpile` | ✅ Implemented — `run` caches only with fingerprints over source, loaded stdlib, resolved compiler/toolchain identity, backend flags, runtime inputs, and the output artifact, then revalidates immediately before launch. Concurrent writers to the same output are not serialized. |
 | `freak version`, `freak help`, `freak init`, `freak flex` | ✅ Implemented |
@@ -3339,7 +3386,7 @@ the compiler facts and selector components.
 
 ## SECTION 15: COMPLETE SYNTAX CHEATSHEET
 
-**Status (v0.14.0): ⚠️ Partial.** This cheatsheet reflects the *full*
+**Status: ⚠️ Partial.** This cheatsheet reflects the *full*
 language. Cross-reference §0.2 for what currently ships vs. 🔜 V4.
 
 ```
