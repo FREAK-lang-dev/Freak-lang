@@ -6217,7 +6217,33 @@ task v4_codegen_llvm_owned_temporary_drop(mir: int, body: int, value: int, site:
     give back "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir, body, value) + ")\n"
 }
 
+-- Facts of the whole program that decide what the native entry sets up and
+-- releases: "words", "process" and "arrays". An incremental build that skips
+-- unchanged modules (v4_mir_build_reuse_range) cannot see what their bodies
+-- use, so it passes on the facts the build that compiled them reported. A
+-- fact that no longer holds costs the entry one harmless call.
+pilot v4_codegen_llvm_unit_facts_given: word = ""
+
+task v4_codegen_llvm_unit_facts_set(facts: word) -> void {
+    v4_codegen_llvm_unit_facts_given = facts
+}
+
+task v4_codegen_llvm_unit_fact_given(fact: word) -> bool {
+    give back v4_codegen_llvm_unit_facts_given != "" and ("," + v4_codegen_llvm_unit_facts_given + ",").contains("," + fact + ",")
+}
+
+-- The facts of this program, comma separated.
+task v4_codegen_llvm_unit_facts(mir_id: int) -> word {
+    pilot facts = ""
+    if v4_codegen_llvm_mir_has_owned_words(mir_id) { facts = facts + ",words" }
+    if v4_codegen_llvm_mir_uses_typed_process(mir_id) { facts = facts + ",process" }
+    if v4_codegen_llvm_mir_uses_bootstrap_intrinsics(mir_id) { facts = facts + ",arrays" }
+    if facts == "" { give back "" }
+    give back v4_slice(facts, 1, facts.length())
+}
+
 task v4_codegen_llvm_mir_uses_typed_process(mir: int) -> bool {
+    if v4_codegen_llvm_unit_fact_given("process") { give back true }
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir, body)
     repeat until body >= v4_mir_body_count(mir) {
@@ -6340,6 +6366,7 @@ task v4_codegen_llvm_word_intrinsic_symbol(kind: word) -> word {
 -- Bootstrap builtins link the private compiler-array runtime and the
 -- snapshot word helpers. Declarations appear only when a module uses them.
 task v4_codegen_llvm_mir_uses_bootstrap_intrinsics(mir_id: int) -> bool {
+    if v4_codegen_llvm_unit_fact_given("arrays") { give back true }
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir_id, body)
     repeat until body >= v4_mir_body_count(mir_id) {
@@ -10557,6 +10584,7 @@ task v4_codegen_llvm_type_holds_word(mir_id: int, type_text: word) -> bool {
 }
 
 task v4_codegen_llvm_mir_has_owned_words(mir_id: int) -> bool {
+    if v4_codegen_llvm_unit_fact_given("words") { give back true }
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir_id, body)
     repeat until body >= v4_mir_body_count(mir_id) {
