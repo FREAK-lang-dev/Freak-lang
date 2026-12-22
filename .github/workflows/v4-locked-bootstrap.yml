@@ -28,7 +28,8 @@ jobs:
   native-public-bootstrap:
     name: Locked V4 public bootstrap (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The job builds the V4 engine at -O1 several times.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
