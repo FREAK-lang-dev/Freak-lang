@@ -1,0 +1,17 @@
+-- A task value is a code address: using it moves nothing.
+-- bible: 4.1
+-- expect: run
+-- stdout: 2
+-- stdout: 3
+-- stdout: 3
+-- stdout: 8
+task next(k: int) -> int { give back k + 1 }
+task twice(f: task(k: int) -> int, k: int) -> int { give back f(f(k)) }
+task main() -> int {
+    pilot f = next
+    pilot g = f
+    say f(1)
+    repeat 2 times { say g(2) }
+    say twice(f, 6)
+    give back 0
+}
