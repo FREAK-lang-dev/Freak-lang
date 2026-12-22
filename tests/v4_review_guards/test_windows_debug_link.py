@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, main, mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src" / "compiler" / "v4" / "tools"))
@@ -14,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src" / "compiler" / "v4" / "tools"))
 import build_v4  # noqa: E402
 
 
-class WindowsDebugLinkTests(unittest.TestCase):
+class WindowsDebugLinkTests(TestCase):
     def link_args(self, platform: str, triple: str, flags: tuple[str, ...]) -> tuple[str, ...]:
         answer = subprocess.CompletedProcess(["clang"], 0, stdout=triple + "\n", stderr="")
         with mock.patch.object(build_v4.sys, "platform", platform), \
@@ -32,4 +31,4 @@ class WindowsDebugLinkTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    main()
