@@ -36,6 +36,9 @@ _Static_assert(FREAK_V4_COMPILER_ARRAY_GENERATION_MAX > 0 &&
 
 typedef struct {
     int64_t *cells;
+    /* One bit per cell of capacity, set when the cell holds an int instead of
+       a word. NULL until the array first stores an int. */
+    uint64_t *ints;
     int64_t length;
     size_t capacity;
     int64_t next_free;
@@ -105,6 +108,7 @@ int64_t freak_v4_compiler_array_new(void) {
     }
     v4_compiler_array *array = &v4_arrays[slot];
     array->cells = NULL;
+    array->ints = NULL;
     array->length = 0;
     array->capacity = 0;
     array->next_free = -1;
@@ -123,6 +127,36 @@ static size_t v4_array_cell_bound(void) {
     return bound;
 }
 
+#define V4_ARRAY_BITS 64
+static size_t v4_array_bit_words(size_t capacity) {
+    return capacity / V4_ARRAY_BITS + (capacity % V4_ARRAY_BITS != 0);
+}
+
+static bool v4_array_is_int(const v4_compiler_array *array, int64_t index) {
+    return array->ints && (array->ints[index / V4_ARRAY_BITS] >> (index % V4_ARRAY_BITS) & 1);
+}
+
+/* Sizes the int marks for capacity cells; new marks are clear. */
+static bool v4_array_resize_ints(v4_compiler_array *array, size_t capacity) {
+    size_t before = array->ints ? v4_array_bit_words(array->capacity) : 0;
+    size_t after = v4_array_bit_words(capacity);
+    uint64_t *staged = realloc(array->ints, after * sizeof(*staged));
+    if (!staged) return false;
+    if (after > before) memset(staged + before, 0, (after - before) * sizeof(*staged));
+    array->ints = staged;
+    return true;
+}
+
+/* Puts a value into an existing or freshly reserved cell. The marks exist
+   whenever is_int is true. */
+static void v4_array_put(v4_compiler_array *array, int64_t index, int64_t value, bool is_int) {
+    array->cells[index] = value;
+    if (!array->ints) return;
+    uint64_t mark = UINT64_C(1) << (index % V4_ARRAY_BITS);
+    if (is_int) array->ints[index / V4_ARRAY_BITS] |= mark;
+    else array->ints[index / V4_ARRAY_BITS] &= ~mark;
+}
+
 static bool v4_array_reserve(v4_compiler_array *array) {
     if ((uint64_t)array->length < array->capacity) return true;
     size_t bound = v4_array_cell_bound();
@@ -131,6 +165,8 @@ static bool v4_array_reserve(v4_compiler_array *array) {
         array->capacity > bound / 2 ? bound : array->capacity * 2;
     if (next > bound) next = bound;
     if (next <= array->capacity) return false;
+    /* Marks that outgrow the cells are harmless if the next step fails. */
+    if (array->ints && !v4_array_resize_ints(array, next)) return false;
     int64_t *staged = realloc(array->cells, next * sizeof(*staged));
     if (!staged) return false;
     array->cells = staged;
@@ -140,6 +176,7 @@ static bool v4_array_reserve(v4_compiler_array *array) {
 
 /* Check raw registry metadata before word_bytes traverses UTF-8. Unknown
    owners still reach the existing Word panic without a pointer read. */
+static int64_t v4_array_clone(int64_t word);
 static bool v4_array_word_size(int64_t word, size_t *length) {
     size_t raw_bytes;
     if (freak_llvm_word_owned_size(word, &raw_bytes) &&
@@ -165,6 +202,13 @@ static int64_t v4_array_copy(const char *bytes, size_t length) {
     return owner;
 }
 
+/* The owner a cell keeps of a borrowed word: a share of the immutable word
+   in a compiled program, a copy of its bytes otherwise. */
+static int64_t v4_array_keep(int64_t word) {
+    int64_t shared = freak_v4_word_store_share(word);
+    return shared ? shared : v4_array_clone(word);
+}
+
 static int64_t v4_array_clone(int64_t word) {
     size_t length;
     if (!v4_array_word_size(word, &length)) return 0;
@@ -176,13 +220,13 @@ int64_t freak_v4_compiler_array_push_checked(int64_t ticket, int64_t word) {
     if (slot < 0) return FREAK_V4_COMPILER_ARRAY_INVALID;
     v4_compiler_array *array = &v4_arrays[slot];
     if ((uint64_t)array->length >= v4_array_cell_bound()) return FREAK_V4_COMPILER_ARRAY_RESOURCE;
-    int64_t copy = v4_array_clone(word);
+    int64_t copy = v4_array_keep(word);
     if (!copy) return FREAK_V4_COMPILER_ARRAY_RESOURCE;
     if (!v4_array_reserve(array)) {
         freak_v4_word_drop(copy);
         return FREAK_V4_COMPILER_ARRAY_RESOURCE;
     }
-    array->cells[array->length++] = copy;
+    v4_array_put(array, array->length++, copy, false);
     return FREAK_V4_COMPILER_ARRAY_OK;
 }
 
@@ -191,10 +235,10 @@ int64_t freak_v4_compiler_array_set_checked(int64_t ticket, int64_t index, int64
     if (slot < 0) return FREAK_V4_COMPILER_ARRAY_INVALID;
     v4_compiler_array *array = &v4_arrays[slot];
     if (index < 0 || index >= array->length) return FREAK_V4_COMPILER_ARRAY_INDEX;
-    int64_t copy = v4_array_clone(word);
+    int64_t copy = v4_array_keep(word);
     if (!copy) return FREAK_V4_COMPILER_ARRAY_RESOURCE;
-    int64_t replaced = array->cells[index];
-    array->cells[index] = copy;
+    int64_t replaced = v4_array_is_int(array, index) ? 0 : array->cells[index];
+    v4_array_put(array, index, copy, false);
     freak_v4_word_drop(replaced);
     return FREAK_V4_COMPILER_ARRAY_OK;
 }
@@ -209,6 +253,10 @@ int64_t freak_v4_compiler_array_get_checked(int64_t ticket, int64_t index, int64
     /* Words are immutable (an append to a shared word copies it first), so a
        get shares the stored allocation instead of copying its bytes. */
     int64_t cell = array->cells[index];
+    if (v4_array_is_int(array, index)) {
+        *out = freak_v4_word_from_int(cell);
+        return FREAK_V4_COMPILER_ARRAY_OK;
+    }
     size_t length;
     if (!v4_array_word_size(cell, &length)) return FREAK_V4_COMPILER_ARRAY_RESOURCE;
     *out = freak_llvm_word_share(cell);
@@ -227,9 +275,12 @@ void freak_v4_compiler_array_release(int64_t ticket) {
     v4_compiler_array *array = &v4_arrays[slot];
     array->active = false;
     --v4_array_live;
-    for (int64_t i = 0; i < array->length; ++i) freak_v4_word_drop(array->cells[i]);
+    for (int64_t i = 0; i < array->length; ++i)
+        if (!v4_array_is_int(array, i)) freak_v4_word_drop(array->cells[i]);
     free(array->cells);
+    free(array->ints);
     array->cells = NULL;
+    array->ints = NULL;
     array->length = 0;
     array->capacity = 0;
     array->next_free = -1;
@@ -252,9 +303,13 @@ int64_t freak_v4_compiler_array_join_checked(int64_t ticket, int64_t *out) {
     if (slot < 0) return FREAK_V4_COMPILER_ARRAY_INVALID;
     v4_compiler_array *array = &v4_arrays[slot];
     size_t total = 0;
+    char text[FREAK_V4_INT_TEXT_BYTES];
     for (int64_t i = 0; i < array->length; ++i) {
         size_t length;
-        if (!v4_array_word_size(array->cells[i], &length) || length > (size_t)PTRDIFF_MAX - 1 - total)
+        if (v4_array_is_int(array, i)) {
+            (void)freak_v4_word_int_text(array->cells[i], text, &length);
+            if (length > (size_t)PTRDIFF_MAX - 1 - total) return FREAK_V4_COMPILER_ARRAY_RESOURCE;
+        } else if (!v4_array_word_size(array->cells[i], &length) || length > (size_t)PTRDIFF_MAX - 1 - total)
             return FREAK_V4_COMPILER_ARRAY_RESOURCE;
         total += length;
     }
@@ -262,8 +317,11 @@ int64_t freak_v4_compiler_array_join_checked(int64_t ticket, int64_t *out) {
     if (!joined) return FREAK_V4_COMPILER_ARRAY_RESOURCE;
     size_t offset = 0;
     for (int64_t i = 0; i < array->length; ++i) {
-        size_t length = (size_t)freak_v4_word_bytes(array->cells[i]);
-        if (length) memcpy(joined + offset, (const void *)(uintptr_t)array->cells[i], length);
+        size_t length;
+        const void *bytes = (const void *)(uintptr_t)array->cells[i];
+        if (v4_array_is_int(array, i)) bytes = freak_v4_word_int_text(array->cells[i], text, &length);
+        else length = (size_t)freak_v4_word_byte_length(array->cells[i]);
+        if (length) memcpy(joined + offset, bytes, length);
         offset += length;
     }
     joined[total] = '\0';
@@ -274,6 +332,60 @@ int64_t freak_v4_compiler_array_join_checked(int64_t ticket, int64_t *out) {
     return FREAK_V4_COMPILER_ARRAY_OK;
 }
 
+static _Noreturn void v4_array_index_fail(int64_t ticket, int64_t index) {
+    fprintf(stderr, "FREAK: array_set index %lld out of bounds (len %lld)\n",
+            (long long)index, (long long)freak_v4_compiler_array_len(ticket));
+    fflush(stderr);
+    exit(1);
+}
+
+/* Whether text is exactly what word_from_int writes for some int: an int cell
+   then stands for the same word. */
+static bool v4_array_int_text_is(const char *text, size_t length, int64_t value) {
+    char buffer[FREAK_V4_INT_TEXT_BYTES];
+    size_t expected;
+    const char *digits = freak_v4_word_int_text(value, buffer, &expected);
+    return expected == length && !memcmp(digits, text, length);
+}
+
+void freak_v4_compiler_array_push_int(int64_t ticket, int64_t value) {
+    int64_t slot = v4_array_slot(ticket);
+    if (slot < 0) return;
+    v4_compiler_array *array = &v4_arrays[slot];
+    if ((uint64_t)array->length >= v4_array_cell_bound() || !v4_array_reserve(array) ||
+            (!array->ints && !v4_array_resize_ints(array, array->capacity)))
+        v4_array_fail("out of memory growing array");
+    v4_array_put(array, array->length++, value, true);
+}
+
+void freak_v4_compiler_array_set_int(int64_t ticket, int64_t index, int64_t value) {
+    int64_t slot = v4_array_slot(ticket);
+    if (slot < 0) return;
+    v4_compiler_array *array = &v4_arrays[slot];
+    if (index < 0 || index >= array->length) v4_array_index_fail(ticket, index);
+    if (!array->ints && !v4_array_resize_ints(array, array->capacity)) v4_array_fail("out of memory replacing array word");
+    int64_t replaced = v4_array_is_int(array, index) ? 0 : array->cells[index];
+    v4_array_put(array, index, value, true);
+    freak_v4_word_drop(replaced);
+}
+
+int64_t freak_v4_compiler_array_get_int(int64_t ticket, int64_t index) {
+    int64_t slot = v4_array_slot(ticket);
+    if (slot < 0) return 0;
+    v4_compiler_array *array = &v4_arrays[slot];
+    if (index < 0 || index >= array->length) return 0;
+    int64_t cell = array->cells[index];
+    if (v4_array_is_int(array, index)) return cell;
+    int64_t value = freak_v4_word_to_int(cell);
+    /* A cell read as an int is usually read as one again: keep the int. */
+    if (v4_array_int_text_is((const char *)(uintptr_t)cell, (size_t)freak_v4_word_byte_length(cell), value) &&
+            (array->ints || v4_array_resize_ints(array, array->capacity))) {
+        v4_array_put(array, index, value, true);
+        freak_v4_word_drop(cell);
+    }
+    return value;
+}
+
 void freak_v4_compiler_array_push(int64_t ticket, int64_t word) {
     if (freak_v4_compiler_array_push_checked(ticket, word) == FREAK_V4_COMPILER_ARRAY_RESOURCE)
         v4_array_fail("out of memory growing array");
@@ -282,12 +394,7 @@ void freak_v4_compiler_array_push(int64_t ticket, int64_t word) {
 void freak_v4_compiler_array_set(int64_t ticket, int64_t index, int64_t word) {
     int64_t status = freak_v4_compiler_array_set_checked(ticket, index, word);
     if (status == FREAK_V4_COMPILER_ARRAY_RESOURCE) v4_array_fail("out of memory replacing array word");
-    if (status == FREAK_V4_COMPILER_ARRAY_INDEX) {
-        fprintf(stderr, "FREAK: array_set index %lld out of bounds (len %lld)\n",
-                (long long)index, (long long)freak_v4_compiler_array_len(ticket));
-        fflush(stderr);
-        exit(1);
-    }
+    if (status == FREAK_V4_COMPILER_ARRAY_INDEX) v4_array_index_fail(ticket, index);
 }
 
 int64_t freak_v4_compiler_array_get(int64_t ticket, int64_t index) {
