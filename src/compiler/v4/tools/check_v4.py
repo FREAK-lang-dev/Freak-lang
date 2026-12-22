@@ -15252,6 +15252,9 @@ def check_mir_local_annotation_boundary() -> None:
         # size_of<T>() / align_of<T>() / null<T>() / zeroed<T>() read their
         # expression-level type argument like .cast<U>() does.
         "v4_mir_raw_mem_type_arg",
+        # List<T>::new() / with_capacity / filled name the owner in the
+        # expression, like the associated calls above.
+        "v4_mir_try_lower_list_constructor",
     }
     actual_type_text_tasks = freak_tasks_containing(mir_build_source, "v4_ty_type_text(")
     if actual_type_text_tasks != allowed_type_text_tasks:
@@ -15273,7 +15276,7 @@ def check_mir_local_annotation_boundary() -> None:
             print(violation)
         raise SystemExit(1)
 
-    print("semantic MIR local annotations: TY facts, seven-task builder type-text allowlist")
+    print(f"semantic MIR local annotations: TY facts, {len(allowed_type_text_tasks)}-task builder type-text allowlist")
 
 
 def check_task_return_hir_boundary() -> None:
