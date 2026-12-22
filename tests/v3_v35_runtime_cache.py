@@ -150,6 +150,8 @@ def optional_stage_harness(source: str) -> str:
         'pilot mut cli_runtime_cache_tool_complete = false\npilot mut cli_runtime_cache_paths = 0\npilot mut cli_runtime_cache_hashes = 0\npilot mut test_root_owner = 0\npilot mut observed_lto = ""\n',
         'task cli_runtime_cache_tool_identity(executable: word) -> word { cli_runtime_cache_tool_complete = true give back "tool" }\n',
         'task cli_runtime_cache_note(event: word, unit: word, key: word) -> void {}\n',
+        # The stage lives in view.fk; this program has none to clear.
+        'task cli_view_live_clear() -> void {}\n',
         'task cli_runtime_cache_root() -> int { give back fs::open_dir_ticket(fs::result_word(test_root_owner)) }\n',
         'task cli_runtime_cache_stage() -> int { give back fs::temp_dir("/tmp", "cache-stage-control") }\n',
         task_source(source, "cli_runtime_cache_reset"),
