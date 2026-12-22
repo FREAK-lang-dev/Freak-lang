@@ -9,6 +9,10 @@ import tomllib
 
 CLI_MANIFEST = "packaging/cli-sources.manifest"
 CRATE_MANIFEST = "src/compiler/v4/crate-sources.manifest"
+# Stop a hung front end instead of blocking every later refresh. One worker
+# checks one translation unit. The largest are the whole-compiler aggregates.
+# Raise this if a healthy aggregate gets close to the limit on a slow machine.
+UNIT_ANALYSIS_TIMEOUT_SECONDS = 120
 
 
 def frame(*fields):
@@ -150,7 +154,8 @@ def analyze(cache, compiler, label, request, worker, fingerprint, counts):
             return saved[len(key):]
     counts["checked"] += 1
     command = [worker] if compiler == "v35" else [worker, str(len(request))]
-    result = subprocess.run(command, input=request, capture_output=True, timeout=120)
+    result = subprocess.run(command, input=request, capture_output=True,
+                            timeout=UNIT_ANALYSIS_TIMEOUT_SECONDS)
     if result.returncode == 2:
         # Worker diagnostics include source excerpts. Keep only the status.
         facts = b"rejected\ndone\n"

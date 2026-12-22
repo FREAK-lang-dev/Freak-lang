@@ -4,6 +4,12 @@ import subprocess
 import sys
 import threading
 
+# Every client loads the whole snapshot before its first answer. Allow for a
+# cold disk, but stop a server that hangs so refresh and setup can report it.
+# ensure.py uses the same limit for one-shot queries. Raise it if loading a
+# larger snapshot gets close to the limit.
+SNAPSHOT_LOAD_TIMEOUT_SECONDS = 30
+
 
 def stamp(path):
     try:
@@ -45,7 +51,8 @@ def acquire(lock):
 
 def validate(binary, candidate):
     subprocess.run([binary, "serve", candidate], stdin=subprocess.DEVNULL,
-                   stdout=subprocess.DEVNULL, check=True, timeout=30)
+                   stdout=subprocess.DEVNULL, check=True,
+                   timeout=SNAPSHOT_LOAD_TIMEOUT_SECONDS)
 
 
 def watch(root, graph, binary, workers, stop, interval=1.0):

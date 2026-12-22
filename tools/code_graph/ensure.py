@@ -10,12 +10,16 @@ import tempfile
 import time
 import venv
 
-from watch import acquire
+from watch import SNAPSHOT_LOAD_TIMEOUT_SECONDS, acquire
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUTPUT = ROOT / "build/code_graph"
 NAME = "freak_graph"
+# `claude mcp get` starts the registered server to report its health, which
+# may belong to another checkout. Bound that check so a broken registration
+# cannot hold the setup lock. Raise it if a healthy server takes longer to connect.
+CLAUDE_STATUS_TIMEOUT_SECONDS = 30
 
 
 def prepare():
@@ -47,7 +51,8 @@ def query(command, arguments):
     message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                "params": {"name": NAME, "arguments": arguments}}
     result = subprocess.run(command, cwd=ROOT, input=(json.dumps(message) + "\n").encode(),
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            timeout=SNAPSHOT_LOAD_TIMEOUT_SECONDS)
     if result.returncode or not result.stdout:
         raise RuntimeError("Graph launcher failed: " + result.stderr.decode(errors="replace")[-500:])
     response = json.loads(result.stdout)
@@ -117,7 +122,8 @@ def register(client, command):
             return "Already registered with Codex"
         options = []
     else:
-        status = subprocess.run([cli, "mcp", "get", NAME], cwd=ROOT, capture_output=True, timeout=30)
+        status = subprocess.run([cli, "mcp", "get", NAME], cwd=ROOT, capture_output=True,
+                                timeout=CLAUDE_STATUS_TIMEOUT_SECONDS)
         if status.returncode == 0:
             return "Kept existing Claude Code registration"
         if b"no mcp server" not in (status.stdout + status.stderr).lower():
