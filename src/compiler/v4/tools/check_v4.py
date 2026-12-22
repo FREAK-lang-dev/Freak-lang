@@ -19085,7 +19085,7 @@ NATIVE_GENERICS_SYMBOLS = (
 NATIVE_GENERICS_LISTS_EXPECTED = ("6\na\n1\nkei\n", 6)
 NATIVE_GENERICS_LISTS_SYMBOLS = (
     '@"count_of<int>"', '@"count_of<word>"', '@"first_or<word>"', '@"first_or<int>"', '@"pair_list<word>"',
-    '@"grow<int>"', '@"Tag<word>::twice"',
+    '@"grow<int>"', '@"Tag<word>::with"',
 )
 NATIVE_GENERICS_LAYOUTS = (
     '%"freak.shape.Box<int>"', '%"freak.shape.Box<word>"', '%"freak.shape.Box<Box<int>>"',
@@ -19889,7 +19889,7 @@ def check_v4_native_shapes() -> None:
                 for symbol in NATIVE_GENERICS_LISTS_SYMBOLS:
                     if defined.count(symbol) != 1:
                         raise RuntimeError(f"V4 generic lists module for {triple} defines {symbol} {defined.count(symbol)} times")
-                for template in ("@count_of", "@first_or", "@pair_list", "@grow", '@"Tag<T>::twice"'):
+                for template in ("@count_of", "@first_or", "@pair_list", "@grow", '@"Tag<T>::with"'):
                     if template in defined:
                         raise RuntimeError(f"V4 generic lists module for {triple} emitted the template {template}")
             if "; freak.payload " in module_text:
