@@ -21345,13 +21345,16 @@ def check_v4_native_debug_lines() -> None:
             )
             if linked.returncode != 0:
                 raise RuntimeError(f"V4 -g modules program did not link at -O0:\n{linked.stdout}{linked.stderr}")
-            commands = ["-batch", "-nx", "-ex", "set debuginfod enabled off"]
-            for file_name, line, _, _, _ in DEBUG_LINES_GDB:
-                commands += ["-ex", f"break {file_name}:{line}"]
-            commands += ["-ex", "run"]
-            for _ in DEBUG_LINES_GDB:
-                commands += ["-ex", "bt", "-ex", "continue"]
-            debugged = run_with_heartbeat([tools["gdb"], *commands, str(unoptimized)],
+            # Command files, not -ex: gdb on the Windows runners splits a quoted
+            # argument at its spaces. An error ends only its own file, and a
+            # gdb without debuginfod support refuses that setting.
+            settings_path, session_path = work / "settings.gdb", work / "session.gdb"
+            settings_path.write_text("set debuginfod enabled off\n", encoding="utf-8")
+            session = [f"break {file_name}:{line}" for file_name, line, _, _, _ in DEBUG_LINES_GDB]
+            session += ["run", *["bt", "continue"] * len(DEBUG_LINES_GDB)]
+            session_path.write_text("\n".join(session) + "\n", encoding="utf-8")
+            debugged = run_with_heartbeat([tools["gdb"], "-batch", "-nx", "-x", str(settings_path), "-x", str(session_path),
+                                           str(unoptimized)],
                                           label="V4 debug lines gdb", timeout_seconds=120, memory_limit_mb=1024)
             if "ptrace:" in debugged.stdout + debugged.stderr:
                 # A sandbox without ptrace cannot run a debugger at all.
