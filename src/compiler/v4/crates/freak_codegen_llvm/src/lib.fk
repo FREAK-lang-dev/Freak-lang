@@ -3240,6 +3240,19 @@ task v4_codegen_llvm_task_pointer_contains_word(type_text: word, depth: int) -> 
     give back false
 }
 
+-- One parameter or the result of a task value type. An owned dyn pair or a
+-- Shared or Weak handle crosses as it does in a direct call: the callee owns
+-- its parameter and the caller owns the result.
+task v4_codegen_llvm_native_task_value_part_error(type_text: word, surface: word, allow_void: bool, depth: int) -> word {
+    pilot mir_id = v4_codegen_llvm_active_owned_mir
+    if mir_id >= 0 and depth == 0 and v4_codegen_llvm_is_task_value(type_text) {
+        pilot part = v4_ty_canonical_type(v4_mir_ty_id(mir_id), surface)
+        if v4_codegen_llvm_is_owned_dyn(mir_id, part) { give back v4_codegen_llvm_dyn_doctrine_error(mir_id, part) }
+        if v4_codegen_llvm_is_shared_handle(mir_id, part) { give back v4_codegen_llvm_native_shared_slot_error(mir_id, part, 1) }
+    }
+    give back v4_codegen_llvm_native_type_error_depth(surface, allow_void, depth + 1)
+}
+
 task v4_codegen_llvm_native_type_error_depth(type_text: word, allow_void: bool, depth: int) -> word {
     if depth > 32 { give back "native function pointer type nesting exceeds supported depth" }
     pilot alias_text = v4_ty_normalize_ffi_alias_type(type_text)
@@ -3283,14 +3296,14 @@ task v4_codegen_llvm_native_type_error_depth(type_text: word, allow_void: bool, 
         -- Function-type parameter readers currently erase named lend modes.
         -- Keep these callbacks fenced until their ownership modes are proven.
         if v4_codegen_llvm_task_pointer_contains_word(type_text, 0) { give back "native word task pointer contracts are not yet supported" }
-        pilot error = v4_codegen_llvm_native_type_error_depth(v4_ty_function_type_return_text(type_text), true, depth + 1)
+        pilot error = v4_codegen_llvm_native_task_value_part_error(type_text, v4_ty_function_type_return_text(type_text), true, depth)
         if error != "" { give back error }
         pilot param_id = 0
         repeat until param_id >= v4_ty_function_type_fixed_param_count(type_text) {
             -- The surface reader drops a lend mode, so an indirect call would
             -- pass the value where the callee takes the caller's pointer.
             if v4_ty_function_type_param_name(type_text, param_id).starts_with("lend ") { give back "native task values with lend parameters are not yet supported: " + type_text }
-            error = v4_codegen_llvm_native_type_error_depth(v4_ty_function_type_param_surface(type_text, param_id), false, depth + 1)
+            error = v4_codegen_llvm_native_task_value_part_error(type_text, v4_ty_function_type_param_surface(type_text, param_id), false, depth)
             if error != "" { give back error }
             param_id += 1
         }
@@ -9374,9 +9387,12 @@ task v4_codegen_llvm_native_closure_type_error(type_text: word) -> word {
         -- A plain word parameter or result crosses like a task's: the callee
         -- owns a word parameter and its drop plan releases it, and the caller
         -- owns a word result. Word-bearing aggregates are not lifted yet.
-        if part != v4_ty_word and (v4_codegen_llvm_task_pointer_contains_word(part, 0) or v4_codegen_llvm_type_owns_words(mir_id, part)) { give back "native closures with word-bearing aggregate parameters or results are not yet supported: " + type_text }
+        -- So does a box or handle: one owned dyn pair or one counted reference.
+        pilot single_owner: bool = v4_codegen_llvm_is_owned_dyn(mir_id, part) or v4_codegen_llvm_is_shared_handle(mir_id, part)
+        if part != v4_ty_word and not single_owner and (v4_codegen_llvm_task_pointer_contains_word(part, 0) or v4_codegen_llvm_type_owns_words(mir_id, part)) { give back "native closures with word-bearing aggregate parameters or results are not yet supported: " + type_text }
         if v4_ty_is_closure_type(part) { give back "native closures inside other types are not yet supported: " + type_text }
-        pilot error = v4_codegen_llvm_native_type_error_depth(part, allow_void, 1)
+        pilot error = ""
+        if v4_codegen_llvm_is_shared_handle(mir_id, part) { error = v4_codegen_llvm_native_shared_slot_error(mir_id, part, 1) } else if not v4_codegen_llvm_is_owned_dyn(mir_id, part) { error = v4_codegen_llvm_native_type_error_depth(part, allow_void, 1) }
         if error != "" { give back error }
         param += 1
     }
@@ -9430,7 +9446,9 @@ task v4_codegen_llvm_native_closure_rvalue_error(mir_id: int, body_id: int, rval
         if v4_mir_local_name(mir_id, closure_body, inner) != name or v4_mir_local_ty(mir_id, closure_body, inner) != capture_ty or v4_mir_local_mode(mir_id, closure_body, inner) != v4_codegen_llvm_capture_local_mode(capture_kind) { give back "invalid native closure environment: " + text }
         pilot owns: bool = v4_codegen_llvm_type_is_word_handle(capture_ty) or v4_codegen_llvm_type_owns_words(mir_id, capture_ty)
         if owns and (capture_kind == v4_mir_rvalue_capture_copy or capture_kind == v4_mir_rvalue_capture_move) { give back "native closure captures that move words are not yet supported: " + name }
-        if owns and capture_kind == v4_mir_rvalue_capture_borrow_mut { give back "native mutable closure captures of words are not yet supported: " + name }
+        -- A dyn capture changes only the value in its box: replacing the whole
+        -- pair through a loan is refused (native_dyn_body_error).
+        if owns and capture_kind == v4_mir_rvalue_capture_borrow_mut and not v4_codegen_llvm_is_owned_dyn(mir_id, capture_ty) { give back "native mutable closure captures of words are not yet supported: " + name }
         error = v4_codegen_llvm_native_type_error(capture_ty, false)
         if error != "" { give back error }
         capture_id += 1
@@ -9667,11 +9685,18 @@ task v4_codegen_llvm_symbol_set_reserve(index: int, keys: int) -> int {
     give back grown
 }
 
+-- The type of a FREAK task used as a value (not an extern callback).
+task v4_codegen_llvm_is_task_value(type_text: word) -> bool {
+    give back v4_ty_is_surface_task_function_type(type_text) and v4_ty_function_type_abi_specs(type_text) == ""
+}
+
 -- Whether this type is itself the wanted leaf: an owned dyn (or a surface
 -- named with one), or a Shared, Weak or SharedMut handle. Otherwise push
 -- the types it holds onto `next`.
 task v4_codegen_llvm_type_leaf_or_children(mir_id: int, type_text: word, next: int, leaf: word) -> bool {
     if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
+    -- A task value is a code pointer, whatever its parameters are.
+    if v4_codegen_llvm_is_task_value(type_text) { give back false }
     pilot wants_dyn: bool = leaf == v4_codegen_llvm_holds_dyn_leaf
     if wants_dyn and v4_codegen_llvm_is_owned_dyn(mir_id, type_text) { give back true }
     -- A handle owns one counted reference, never the erased value itself.
@@ -9899,17 +9924,29 @@ task v4_codegen_llvm_dyn_surface_error(mir_id: int, type_text: word) -> word {
         if v4_codegen_llvm_map_is_set(mir_id, type_text) { give back "native sets of dyn values are not yet supported: " + type_text }
         give back v4_codegen_llvm_dyn_surface_error(mir_id, v4_mir_hash_collection_value_type(mir_id, type_text))
     }
-    if v4_ty_is_closure_type(type_text) or v4_ty_is_surface_task_function_type(type_text) { give back "native task values and closures with dyn values are not yet supported: " + type_text }
+    if v4_ty_is_closure_type(type_text) {
+        pilot part_error = v4_codegen_llvm_dyn_surface_error(mir_id, v4_ty_canonical_type(v4_mir_ty_id(mir_id), v4_ty_closure_return_type(type_text)))
+        pilot param = 0
+        repeat until part_error != "" or param >= v4_ty_closure_param_count(type_text) {
+            part_error = v4_codegen_llvm_dyn_surface_error(mir_id, v4_ty_canonical_type(v4_mir_ty_id(mir_id), v4_ty_closure_param_type(type_text, param)))
+            param += 1
+        }
+        give back part_error
+    }
+    if v4_ty_is_surface_task_function_type(type_text) { give back "native task values with dyn values are not yet supported: " + type_text }
     if v4_codegen_llvm_is_list(mir_id, type_text) or v4_codegen_llvm_aggregate_kind(mir_id, type_text) != "" or v4_codegen_llvm_route_signature(mir_id, type_text) >= 0 { give back "" }
     give back "native owned dyn values are not yet supported in " + type_text
 }
 
--- A `lend w: dyn D` / `lend mut w: dyn D` parameter of a FREAK task.
+-- A `lend w: dyn D` / `lend mut w: dyn D` parameter of a FREAK task, or a
+-- dyn value a closure captured by borrow or mut: both slots are the address
+-- of a `lend dyn D` pair, the captured one in the creating frame.
 task v4_codegen_llvm_local_is_dyn_param(mir_id: int, body_id: int, local_id: int) -> bool {
     -- The local's own type first: every local is asked, and only dyn ones
     -- need the signature's parameter count.
     if v4_codegen_llvm_active_owned_mir != mir_id or local_id < 0 or local_id >= v4_mir_body_local_count(mir_id, body_id) { give back false }
     if not v4_ty_is_dyn_type(v4_mir_local_ty(mir_id, body_id, local_id)) { give back false }
+    if v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id) { give back v4_mir_local_mode(mir_id, body_id, local_id) == v4_ty_param_mode_lend or v4_mir_local_mode(mir_id, body_id, local_id) == v4_ty_param_mode_lend_mut }
     if local_id >= v4_mir_body_callable_param_count(mir_id, body_id) or v4_mir_body_callable_abi(mir_id, body_id) != "" { give back false }
     pilot mode = v4_mir_body_callable_param_mode(mir_id, body_id, local_id)
     give back (mode == v4_ty_param_mode_lend or mode == v4_ty_param_mode_lend_mut) and v4_mir_local_mode(mir_id, body_id, local_id) == mode

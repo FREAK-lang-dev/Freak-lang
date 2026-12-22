@@ -633,7 +633,7 @@ task v4_parse_closure_param_type(tree_id: int, closure_node: int, param_id: int)
     if colon_token < 0 {
         give back ""
     }
-    give back v4_parse_text(stream_id, colon_token + 1, end_token)
+    give back v4_parse_type_text(stream_id, colon_token + 1, end_token)
 }
 
 task v4_parse_closure_body_start_token(tree_id: int, closure_node: int) -> int {

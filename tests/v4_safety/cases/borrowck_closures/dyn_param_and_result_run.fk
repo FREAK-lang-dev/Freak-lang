@@ -1,0 +1,32 @@
+-- A closure owns a dyn parameter and hands out a dyn result; one it only
+-- sometimes consumes is still released once.
+-- bible: 5.2
+-- expect: run
+-- stdout: 4
+-- stdout: 7
+-- stdout: 6
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task keep(u: dyn Unit) -> int { give back u.power() }
+task main() -> int {
+    pilot pick = |u: dyn Unit, k: int| {
+        if k > 0 { give back keep(u) }
+        give back 7
+    }
+    say pick(tank(4), 1)
+    say pick(tank(4), 0)
+    pilot pass = |u: dyn Unit| => u
+    pass(tank(5))
+    pilot kept = pass(tank(6))
+    say kept.power()
+    give back 0
+}
