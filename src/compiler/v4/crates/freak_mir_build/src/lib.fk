@@ -80,6 +80,9 @@ pilot v4_mir_control_probe_depth = 0
 
 -- Set while lowering a module that mentions dyn (v4_mir_build_seal_dyn_facts).
 pilot v4_mir_build_saw_dyn: bool = false
+-- Types v4_mir_type_has_no_clone_walk already expanded ("\n"-framed), so a
+-- type that holds lists of itself is walked once.
+pilot v4_mir_no_clone_seen = "\n"
 -- The HIR file v4_mir_lower_ty is lowering; MIR Build reads its facts.
 pilot v4_mir_build_hir_id: int = 0 - 1
 
@@ -4556,6 +4559,12 @@ task v4_mir_dyn_receiver_operand(mir_id: int, body_id: int, receiver_rvalue: int
     } else if v4_mir_rvalue_kind(mir_id, body_id, receiver_rvalue) == v4_mir_rvalue_use_local {
         pilot local_id = v4_mir_rvalue_local_id(mir_id, body_id, receiver_rvalue)
         if local_id >= 0 { access = v4_mir_local_mode(mir_id, body_id, local_id) }
+    } else if v4_mir_rvalue_kind(mir_id, body_id, receiver_rvalue) == v4_mir_rvalue_use_place and v4_mir_place_is_payload(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, receiver_rvalue)) {
+        -- The payload of a loan local is reached in the loan's mode, that of
+        -- a SharedMut guard exclusively.
+        pilot holder_ty = v4_mir_place_ty(mir_id, body_id, v4_mir_place_base(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, receiver_rvalue)))
+        access = v4_ty_param_mode_lend_mut
+        if v4_ty_is_lend_type(holder_ty) { access = v4_ty_lend_mode(holder_ty) }
     }
     pilot label = v4_ty_dyn_doctrine_base_name(dyn_ty) + "::" + v4_ty_doctrine_method_name(ty_id, doctrine_sig, method_id)
     pilot receiver_text = v4_mir_rvalue_text(mir_id, body_id, receiver_rvalue)
@@ -7664,7 +7673,8 @@ task v4_mir_view_payload_loan(mir_id: int, body_id: int, local_id: int, span: wo
 }
 
 -- The operand a method call or a lend reads: a guard, a view's loan and a
--- loan of a handle answer their payload place, anything else itself.
+-- loan of a handle, a dyn value, a shape or a route answer their payload
+-- place, so each use reborrows; anything else answers itself.
 task v4_mir_payload_operand(mir_id: int, body_id: int, value: int) -> int {
     if value < 0 { give back value }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
@@ -7678,7 +7688,9 @@ task v4_mir_payload_operand(mir_id: int, body_id: int, value: int) -> int {
     if kind != v4_mir_rvalue_use_local or not v4_mir_local_reference_is_exact(mir_id, body_id, value) { give back value }
     pilot local_id = v4_mir_rvalue_local_id(mir_id, body_id, value)
     if v4_mir_nominal_builtin_shared_base(mir_id, value_ty) == "SharedMut" { give back v4_mir_payload_read(mir_id, body_id, local_id, span) }
-    if v4_ty_is_lend_type(value_ty) and v4_mir_nominal_builtin_shared_base(mir_id, v4_ty_lend_target_type(value_ty)) != "" { give back v4_mir_payload_read(mir_id, body_id, local_id, span) }
+    if not v4_ty_is_lend_type(value_ty) { give back value }
+    pilot target_ty = v4_ty_lend_target_type(value_ty)
+    if v4_mir_nominal_builtin_shared_base(mir_id, target_ty) != "" or v4_ty_is_dyn_type(target_ty) or v4_mir_shape_signature(mir_id, target_ty) >= 0 or v4_ty_is_route_type(v4_mir_ty_id(mir_id), target_ty) { give back v4_mir_payload_read(mir_id, body_id, local_id, span) }
     give back value
 }
 
@@ -9919,6 +9931,67 @@ task v4_mir_lower_for_each_binding(mir_id: int, body_id: int, block_id: int, stm
     give back temp_place
 }
 
+-- The item of an element without a clone is `lend xs[i]`: a loan of the
+-- element through the loop's own loan of the iterable, so Meiya ends it
+-- with the iterable and refuses every move and write through it.
+task v4_mir_for_each_lent_item(mir_id: int, body_id: int, source_place: int, source_name: word, index_place: int, index_name: word, element_ty: word, item_text: word, span: word) -> int {
+    pilot slot_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, span)
+    pilot slot_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_index, source_name + "[" + index_name + "]", source_place, "", slot_index, span, element_ty)
+    pilot slot_read = v4_mir_place_read_rvalue(mir_id, body_id, slot_place, span)
+    give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_lend, item_text, v4_ty_param_mode_lend, slot_read, 0 - 1, span, v4_ty_lend_type(element_ty, v4_ty_param_mode_lend))
+}
+
+-- Whether a value of this type owns a `dyn D` at any depth. An erased value
+-- has no clone (its vtable entry is nobody, bible 1.6), so neither has a
+-- type that holds one. A Shared or Weak handle clones by its count.
+task v4_mir_type_has_no_clone(mir_id: int, type_text: word) -> bool {
+    v4_mir_no_clone_seen = "\n"
+    give back v4_mir_type_has_no_clone_walk(mir_id, type_text, 0)
+}
+
+task v4_mir_type_has_no_clone_walk(mir_id: int, type_text: word, depth: int) -> bool {
+    -- The nesting cap native type checks share (depth > 32).
+    if depth > 32 or not v4_ty_is_known(type_text) or v4_ty_is_lend_type(type_text) { give back false }
+    pilot ty_id = v4_mir_ty_id(mir_id)
+    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
+    if v4_ty_is_dyn_type(canonical) { give back true }
+    if v4_mir_nominal_builtin_shared_base(mir_id, canonical) != "" or v4_mir_no_clone_seen.contains("\n" + canonical + "\n") { give back false }
+    v4_mir_no_clone_seen = v4_mir_no_clone_seen + canonical + "\n"
+    pilot element = v4_ty_list_element_type(canonical)
+    if v4_ty_is_known(element) { give back v4_mir_type_has_no_clone_walk(mir_id, element, depth + 1) }
+    if v4_ty_is_fixed_array_type(canonical) { give back v4_mir_type_has_no_clone_walk(mir_id, v4_ty_fixed_array_element_type(canonical), depth + 1) }
+    if v4_ty_is_tuple_type(canonical) {
+        pilot slot = 0
+        repeat until slot >= v4_ty_tuple_slot_count(canonical) {
+            if v4_mir_type_has_no_clone_walk(mir_id, v4_ty_tuple_slot_type(canonical, slot), depth + 1) { give back true }
+            slot += 1
+        }
+        give back false
+    }
+    pilot shape_sig = v4_mir_shape_signature(mir_id, canonical)
+    if shape_sig >= 0 {
+        pilot field = 0
+        repeat until field >= v4_ty_shape_field_count(ty_id, shape_sig) {
+            if v4_mir_type_has_no_clone_walk(mir_id, v4_mir_shape_field_type(mir_id, canonical, field), depth + 1) { give back true }
+            field += 1
+        }
+        give back false
+    }
+    if not v4_ty_is_route_type(ty_id, canonical) { give back false }
+    pilot sig = v4_ty_route_signature_id_for_name(ty_id, canonical)
+    pilot case_id = 0
+    repeat until sig < 0 or case_id >= v4_ty_route_case_count(ty_id, sig) {
+        pilot case_name = v4_ty_route_case_name(ty_id, sig, case_id)
+        pilot payload = 0
+        repeat until payload >= v4_ty_route_case_field_count(ty_id, canonical, case_name) {
+            if v4_mir_type_has_no_clone_walk(mir_id, v4_ty_route_case_field_type(ty_id, canonical, case_name, payload), depth + 1) { give back true }
+            payload += 1
+        }
+        case_id += 1
+    }
+    give back false
+}
+
 -- `for each x in xs` over a List<T> (tier 3, decision 3): the loop lends a
 -- place source (`_for_each_source = lend xs`) and owns a temporary one
 -- (`_for_each_owner`, lent the same way), so Meiya refuses a `lend mut` or
@@ -9962,13 +10035,19 @@ task v4_mir_lower_list_for_each(mir_id: int, body_id: int, stream_id: int, itera
     pilot loop_condition = "for each " + loop_pattern + " in " + iterable_text
 
     -- Body: the item, then the index step, then the pattern bindings.
+    pilot item_text = "item of " + iterable_text
+    pilot item_rvalue = 0 - 1
+    if v4_mir_type_has_no_clone(mir_id, element_ty) {
+        item_rvalue = v4_mir_for_each_lent_item(mir_id, body_id, source_place, source_name, index_place, index_name, element_ty, item_text, stmt_span)
+        element_ty = v4_mir_rvalue_ty(mir_id, body_id, item_rvalue)
+    } else {
+        pilot item_loan = v4_mir_place_read_rvalue(mir_id, body_id, source_place, stmt_span)
+        pilot item_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
+        item_rvalue = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_loop_item, item_text, "LoopItem", item_loan, item_index, stmt_span, element_ty)
+    }
     pilot temp_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_item")
     pilot temp_id = v4_mir_add_local(mir_id, body_id, temp_name, element_ty, stmt_span)
     pilot temp_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, temp_name, temp_id, temp_name, 0 - 1, stmt_span, element_ty)
-    pilot item_text = "item of " + iterable_text
-    pilot item_loan = v4_mir_place_read_rvalue(mir_id, body_id, source_place, stmt_span)
-    pilot item_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
-    pilot item_rvalue = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_loop_item, item_text, "LoopItem", item_loan, item_index, stmt_span, element_ty)
     v4_mir_build_add_scoped_stmt(mir_id, body_id, body_block, v4_mir_stmt_local, temp_name, item_text, stmt_span, temp_place, item_rvalue)
     pilot step_read = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
     pilot one = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, "1", "", 0 - 1, 0 - 1, stmt_span, v4_ty_int)
@@ -10069,7 +10148,8 @@ task v4_mir_lower_array_for_each(mir_id: int, body_id: int, stream_id: int, iter
     pilot slot_count = v4_mir_fixed_array_slot_count(mir_id, array_ty)
     pilot ty_id = v4_mir_ty_id(mir_id)
     pilot element_is_copy = v4_ty_type_is_structurally_copy(ty_id, element_ty, 0)
-    if not element_is_copy and element_ty != v4_ty_word {
+    pilot lends_items: bool = v4_mir_type_has_no_clone(mir_id, element_ty)
+    if not element_is_copy and element_ty != v4_ty_word and not lends_items {
         v4_mir_add_type_error(mir_id, stmt_span, "for each over a fixed array of owned elements is not yet supported", "items of " + array_ty + " would move out of the lent array; index it with " + iterable_text + "[i] or lend the element")
     }
     if slot_count < 0 {
@@ -10128,13 +10208,19 @@ task v4_mir_lower_array_for_each(mir_id: int, body_id: int, stream_id: int, iter
     pilot loop_condition = "for each " + loop_pattern + " in " + iterable_text
 
     -- Body: the item, then the index step, then the pattern bindings.
+    pilot item_text = "item of " + iterable_text
+    pilot item_rvalue = 0 - 1
+    if lends_items {
+        item_rvalue = v4_mir_for_each_lent_item(mir_id, body_id, source_place, source_name, index_place, index_name, element_ty, item_text, stmt_span)
+        element_ty = v4_mir_rvalue_ty(mir_id, body_id, item_rvalue)
+    } else {
+        pilot slot_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
+        pilot slot_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_index, source_name + "[" + index_name + "]", source_place, "", slot_index, stmt_span, element_ty)
+        item_rvalue = v4_mir_place_read_rvalue(mir_id, body_id, slot_place, stmt_span)
+    }
     pilot temp_name = v4_mir_unique_local_name(mir_id, body_id, "_for_each_item")
     pilot temp_id = v4_mir_add_local(mir_id, body_id, temp_name, element_ty, stmt_span)
     pilot temp_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, temp_name, temp_id, temp_name, 0 - 1, stmt_span, element_ty)
-    pilot item_text = "item of " + iterable_text
-    pilot slot_index = v4_mir_place_read_rvalue(mir_id, body_id, index_place, stmt_span)
-    pilot slot_place = v4_mir_add_place(mir_id, body_id, v4_mir_place_index, source_name + "[" + index_name + "]", source_place, "", slot_index, stmt_span, element_ty)
-    pilot item_rvalue = v4_mir_place_read_rvalue(mir_id, body_id, slot_place, stmt_span)
     if element_ty == v4_ty_word {
         pilot borrowed = v4_mir_word_borrow_argument(mir_id, body_id, item_rvalue, stmt_span)
         item_rvalue = v4_mir_add_word_intrinsic(mir_id, body_id, "clone", v4_mir_call_args_payload_append("", borrowed), item_text, stmt_span)
