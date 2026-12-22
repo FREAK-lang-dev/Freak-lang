@@ -1,30 +1,29 @@
--- Maps of dyn values copy and drop payloads without the box release yet.
+-- A map entry owns its dyn value: set, m[k] = v and remove drop the old box.
 -- bible: 1.6
--- expect: reject codegen
--- error: native maps and sets of dyn values are not yet supported: Map<word,dyn Unit>
+-- expect: run
+-- stdout: 7
+-- stdout: 5
+-- stdout: true
+-- stdout: 1
 
 doctrine Unit {
     task power(lend self) -> int
-    task train(lend mut self, by: int) -> void
-    task spend(self) -> int
+    task hit(lend mut self, by: int) -> void
 }
-shape Pilot { name: word, power: int }
-impl Unit for Pilot {
-    task power(lend self) -> int { give back self.power }
-    task train(lend mut self, by: int) -> void { self.power = self.power + by }
-    task spend(self) -> int { give back self.power }
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
 }
-impl Unit for int {
-    task power(lend self) -> int { give back self }
-    task train(lend mut self, by: int) -> void { self = self + by }
-    task spend(self) -> int { give back self }
-}
-task make(k: int) -> dyn Unit {
-    if k > 0 { give back Pilot { name: "P" + word_from_int(k), power: k } }
-    give back k
-}
-task consume(u: dyn Unit) -> int { give back u.spend() }
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
 task main() -> int {
-    pilot m: Map<word, dyn Unit> = {"b": make(2)}
-    give back m.length()
+    pilot mut m: Map<word, dyn Unit> = {"b": tank(2), "b": tank(9)}
+    m["b"].hit(2)
+    say m["b"].power()
+    m.set("a", tank(4))
+    m["a"] = tank(5)
+    say m["a"].power()
+    say m.remove("b")
+    say m.length()
+    give back 0
 }

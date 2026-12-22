@@ -1,0 +1,23 @@
+-- get answers a copy, and an erased value has no clone.
+-- bible: 1.6
+-- expect: reject codegen
+-- error: native map gets of dyn values are not supported (dyn values have no clone); lend the entry: Map<word,dyn Unit>
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task main() -> int {
+    pilot m: Map<word, dyn Unit> = {"a": tank(3)}
+    check m.get("a") {
+        got u -> say u.power()
+        nobody -> say 0
+    }
+    give back 0
+}
