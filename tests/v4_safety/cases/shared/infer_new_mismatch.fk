@@ -1,0 +1,11 @@
+-- A typed destination decides Shared::new's type argument.
+-- bible: 4.4
+-- expect: reject mir
+-- error: Shared<int>::new argument 1 wants int, but word arrived
+
+use std::mem::{Shared, Weak}
+
+task main() -> int {
+    pilot s: Shared<int> = Shared::new("four")
+    give back 0
+}

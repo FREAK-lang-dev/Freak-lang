@@ -1,0 +1,36 @@
+-- Every pass fills the value again before it moves: a store after the move, a
+-- store through the call that took it, a binding of the pass, or a break.
+-- expect: run
+-- stdout: 6
+-- stdout: 2
+-- stdout: 3
+-- stdout: 4
+-- stdout: 4
+
+
+shape Crate { label: word, n: int }
+shape Pair { left: Crate, right: Crate }
+task crate(n: int) -> Crate { give back Crate { label: "c" + word_from_int(n), n: n } }
+task grow(c: Crate) -> Crate { give back Crate { label: c.label + "!", n: c.n + 1 } }
+task eat(c: Crate) -> int { give back c.n }
+task main() -> int {
+    pilot mut c = crate(1)
+    for each i in 0..5 { c = grow(c) }
+    say eat(c)
+    pilot mut p = Pair { left: crate(2), right: crate(3) }
+    repeat 2 times {
+        say eat(p.left)
+        p.left = crate(3)
+        p.right = grow(p.right)
+    }
+    say p.right.n - 1
+    pilot last = crate(4)
+    for each i in 0..3 {
+        pilot mine = crate(i)
+        if eat(mine) == 1 {
+            say eat(last)
+            break
+        }
+    }
+    give back 0
+}
