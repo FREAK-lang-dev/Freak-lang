@@ -1,0 +1,39 @@
+-- Module scopes for types, constants and globals, and module imports
+-- (checklist "Module graph query; real resolver beyond file-local"). The
+-- entry and both modules declare a shape Ship and a constant LIMIT, both
+-- modules a doctrine Loud and a task build. `use m` names a module, whose
+-- items are `m::item`; types and constants come in under other names too.
+-- Run by check_v4_native_module_names.
+use ops::alpha
+use ops::beta as b
+use ops::alpha::{Ship as Cruiser, Signal, MOTTO as slogan}
+
+shape Ship {
+    id: int
+}
+
+fixed pilot LIMIT: int = 1
+
+task hull(lend c: Cruiser) -> int {
+    give back c.hp
+}
+
+task main() -> int {
+    -- A local may share the name of a constant this module does not import.
+    pilot rate = 5
+    pilot mine = Ship { id: LIMIT }
+    pilot a: alpha::Ship = alpha::build(2)
+    pilot c = Cruiser::fresh(1)
+    say "{mine.id} {a.hp} {a.name} {hull(lend c)} {rate} {slogan}"
+    pilot shout = c.shout()
+    pilot d = b::build(4)
+    pilot e = b::Ship { crew: [1, 2, 3] }
+    pilot boxed = b::Box<b::Ship> { item: b::Ship::fresh(8) }
+    say "{shout} {b::total(lend d)} {b::total(lend e)} {b::total(lend boxed.item)}"
+    say "{alpha::rate + 1} {alpha::rate_of(rate)}"
+    pilot fleet: List<alpha::Ship> = [alpha::Ship::fresh(1), alpha::Ship::fresh(2)]
+    pilot held = alpha::read(Signal::Hold { rate: 4 })
+    pilot sent = alpha::read(alpha::signal(6))
+    say "{fleet.length()} {fleet[1].hp} {held} {sent}"
+    give back 0
+}

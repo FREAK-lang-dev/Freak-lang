@@ -1,0 +1,39 @@
+-- Module ops::beta: a Ship and a Loud of its own, and a generic shape.
+fixed pilot LIMIT: int = 90
+
+launch shape Ship {
+    crew: List<int>
+}
+
+launch doctrine Loud {
+    task whisper(self) -> int
+}
+
+launch shape Box<T> {
+    item: T
+}
+
+impl Ship {
+    task fresh(n: int) -> Ship {
+        give back Ship { crew: [n, LIMIT] }
+    }
+}
+
+impl Loud for Ship {
+    task whisper(self) -> int {
+        give back self.crew[0]
+    }
+}
+
+launch task build(n: int) -> Ship {
+    say "beta limit {LIMIT}"
+    give back Ship::fresh(n)
+}
+
+launch task total(lend s: Ship) -> int {
+    pilot mut sum = 0
+    for each member in s.crew {
+        sum += member
+    }
+    give back sum
+}
