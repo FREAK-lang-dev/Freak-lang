@@ -9526,6 +9526,13 @@ task v4_borrowck_aggregate_holds_word(mir_id: int, type_text: word, depth: int) 
     if depth > 32 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
     if v4_ty_canonical_type(ty_id, type_text) == v4_ty_word { give back depth > 0 }
     if depth > 0 and (v4_borrowck_type_is_heap_collection(mir_id, type_text) or v4_borrowck_type_is_owned_dyn(type_text) or v4_borrowck_type_is_shared_handle(mir_id, type_text)) { give back true }
+    -- A carrier slot owns what its payloads own.
+    if v4_mir_scalar_sum_kind(mir_id, type_text) != "" {
+        pilot first = "Some"
+        if v4_ty_native_sum_family(v4_mir_scalar_sum_kind(mir_id, type_text)) == "result" { first = "Ok" }
+        if v4_borrowck_aggregate_holds_word(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, first), depth + 1) { give back true }
+        give back first == "Ok" and v4_borrowck_aggregate_holds_word(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, "Err"), depth + 1)
+    }
     if v4_ty_is_fixed_array_type(type_text) { give back v4_borrowck_aggregate_holds_word(mir_id, v4_ty_fixed_array_element_type(type_text), depth + 1) }
     if v4_ty_is_tuple_type(type_text) {
         pilot slot = 0
