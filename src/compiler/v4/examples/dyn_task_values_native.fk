@@ -1,0 +1,102 @@
+-- Owned `dyn D` values and Shared handles that cross task values and
+-- closures: the callee owns a parameter and drops it, the caller owns the
+-- result, and a closure borrows (or, with mut, changes) a captured one.
+use std::mem::{Shared, Weak}
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+    task spend(self) -> int
+}
+
+shape Tank { hp: int, name: word }
+shape Order { run: task(u: dyn Unit) -> dyn Unit, unit: dyn Unit }
+
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+    task spend(self) -> int { give back self.hp * 100 }
+}
+
+impl Unit for int {
+    task power(lend self) -> int { give back self }
+    task hit(lend mut self, by: int) -> void { self = self - by }
+    task spend(self) -> int { give back self }
+}
+
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task power_of(u: dyn Unit) -> int { give back u.power() }
+task make(k: int) -> dyn Unit {
+    if k > 0 { give back tank(k) }
+    give back k
+}
+task same(u: dyn Unit) -> dyn Unit { give back u }
+task hp_of(lend t: Shared<Tank>) -> int {
+    pilot view = t.borrow()
+    give back view.hp
+}
+task park(t: Shared<Tank>) -> int { give back hp_of(lend t) }
+task apply(f: task(u: dyn Unit) -> int, u: dyn Unit) -> int { give back f(u) }
+
+-- A task value is a code address: calling it any number of times moves only
+-- the arguments.
+task task_values(k: int) -> void {
+    pilot f = power_of
+    pilot g = make
+    pilot unit = g(k)
+    if k > 5 { say f(unit) }
+    say f(tank(2)) + f(g(0 - 1))
+    g(9)
+    say apply(f, 3)
+    pilot order = Order { run: same, unit: tank(k) }
+    pilot run = order.run
+    pilot out = run(run(order.unit))
+    say out.power()
+    pilot p = park
+    pilot home = Shared::new(tank(k))
+    say p(home.clone())
+    say p(home)
+}
+
+task closures() -> void {
+    pilot strike = |u: dyn Unit, k: int| {
+        if k > 0 { give back u.spend() }
+        give back u.power()
+    }
+    say strike(tank(4), 0)
+    say strike(tank(4), 1)
+    pilot pass = |u: dyn Unit| => u
+    pilot kept = pass(tank(6))
+    pass(tank(7))
+    say kept.power()
+    pilot home = Shared::new(tank(8))
+    pilot more = |k: int| => home.clone()
+    pilot other = more(1)
+    more(2)
+    pilot count = |t: Shared<Tank>, w: Weak<Tank>| => hp_of(lend t)
+    say count(other, home.downgrade())
+}
+
+task watch(lend guest: dyn Unit) -> void {
+    pilot mut unit: dyn Unit = tank(30)
+    pilot look = |k: int| => k + unit.power() + guest.power()
+    say look(1)
+    pilot wound = mut |k: int| { unit.hit(k) }
+    wound(4)
+    wound(6)
+    say unit.power()
+    pilot outer = |k: int| {
+        pilot inner = |j: int| => j * unit.power()
+        give back inner(k) + inner(1)
+    }
+    say outer(2)
+}
+
+task main() -> int {
+    task_values(5)
+    task_values(6)
+    closures()
+    pilot guest: dyn Unit = tank(1000)
+    watch(lend guest)
+    give back 0
+}

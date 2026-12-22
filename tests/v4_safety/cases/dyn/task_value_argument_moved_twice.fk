@@ -1,0 +1,22 @@
+-- The first call through the task value took the box.
+-- bible: 1.6
+-- expect: reject borrowck
+-- error: Meiya remembers the field you already moved
+
+doctrine Unit {
+    task power(lend self) -> int
+    task hit(lend mut self, by: int) -> void
+}
+shape Tank { hp: int, name: word }
+impl Unit for Tank {
+    task power(lend self) -> int { give back self.hp }
+    task hit(lend mut self, by: int) -> void { self.hp = self.hp - by }
+}
+task tank(hp: int) -> Tank { give back Tank { hp: hp, name: "T" + word_from_int(hp) } }
+task power_of(u: dyn Unit) -> int { give back u.power() }
+task main() -> int {
+    pilot f = power_of
+    pilot u: dyn Unit = tank(3)
+    say f(u)
+    give back f(u)
+}
