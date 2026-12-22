@@ -15,7 +15,7 @@ Prepare with the ordinary CLI, and opt into the pilot only when running or
 building:
 
 ```sh
-freak hangar install --offline
+hangar install --offline
 sha=$(sha256sum hangar.lock | cut -d' ' -f1)
 FREAK_STD=bundled FREAK_EXPERIMENTAL_ELF=phase2 freak run main.fk \
   --llvm-text --opt=2 --lto=off --frozen --graph-snapshot=".freak/graphs/$sha.lock"

@@ -57,16 +57,17 @@ class Harness:
         self.env.update({"HANGAR_CONFIG_DIR": str(self.config), "FREAK_STD_STORE": "1",
                          "FREAK_STD_TRUSTED_KEY": public, "FREAK_PLAIN": "1"})
 
-    def run(self, *args: str, cwd: Path | None = None, extra: dict | None = None, timeout: int = 600):
+    def run(self, *args: str, cwd: Path | None = None, extra: dict | None = None, timeout: int = 600,
+            binary: Path | None = None):
         env = dict(self.env)
         if extra:
             env.update(extra)
-        result = subprocess.run([str(self.freak), *args], cwd=cwd or self.work, env=env,
+        result = subprocess.run([str(binary or self.freak), *args], cwd=cwd or self.work, env=env,
                                 capture_output=True, timeout=timeout)
         return result.returncode, plain(result.stdout + result.stderr)
 
     def hangar(self, *args: str, cwd: Path | None = None, extra: dict | None = None):
-        return self.run("hangar", *args, cwd=cwd, extra=extra)
+        return self.run(*args, cwd=cwd, extra=extra, binary=self.freak.with_name("hangar" + self.freak.suffix))
 
     def expect(self, label: str, outcome, code: int | None, *needles: str) -> str:
         status, text = outcome
