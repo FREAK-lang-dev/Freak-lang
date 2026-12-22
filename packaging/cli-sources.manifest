@@ -28,6 +28,7 @@ src/cli/std_sign.fk
 src/cli/std_store.fk
 src/cli/std_commands.fk
 src/cli/runtime_cache.fk
+src/cli/runtime_prebuilt.fk
 src/cli/build.fk
 src/cli/irbuilder.fk
 src/cli/run.fk
