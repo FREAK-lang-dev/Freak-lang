@@ -51,6 +51,8 @@ task v4_conditional_alias_source() -> word {
     give back src
 }
 
+-- The closure stores a loan of `second` into `holder`: the effect summary
+-- hands that loan to the creating frame, so the later owner write conflicts.
 task v4_closure_aggregate_write_source() -> word {
     pilot src = "shape Ship {\n"
     src = src + "    hp: int\n"
@@ -60,6 +62,24 @@ task v4_closure_aggregate_write_source() -> word {
     src = src + "    pilot writer = mut |_| " + "{" + " holder.0 = lend mut second " + "}" + "\n"
     src = src + "    writer()\n"
     src = src + "    second.hp = 92\n"
+    src = src + "    give back holder.0.hp\n"
+    src = src + "}\n"
+    give back src
+}
+
+-- A loan of the closure's own local cannot leave its body: the summary
+-- refuses the write.
+task v4_closure_local_loan_source() -> word {
+    pilot src = "shape Ship {\n"
+    src = src + "    hp: int\n"
+    src = src + "}\n"
+    src = src + "task closure_local_loan(first: Ship) -> int {\n"
+    src = src + "    pilot holder = (lend mut first, 0)\n"
+    src = src + "    pilot writer = mut |_| " + "{" + "\n"
+    src = src + "        pilot second = Ship " + "{" + " hp: 1 " + "}" + "\n"
+    src = src + "        holder.0 = lend mut second\n"
+    src = src + "    " + "}" + "\n"
+    src = src + "    writer()\n"
     src = src + "    give back holder.0.hp\n"
     src = src + "}\n"
     give back src
@@ -165,6 +185,10 @@ pilot v4_closure_aggregate_write_resolve = v4_ty_resolve_id(v4_closure_aggregate
 pilot v4_closure_aggregate_write_hir = v4_resolve_hir_id(v4_closure_aggregate_write_resolve)
 pilot v4_closure_aggregate_write_tree = v4_hir_tree_id(v4_closure_aggregate_write_hir)
 
+pilot v4_closure_aggregate_write_result = v4_borrowck_lookup_result(v4_closure_aggregate_write_borrow, v4_resolve_def_for_name(v4_closure_aggregate_write_resolve, "closure_installed_loan"))
+pilot v4_closure_local_loan_borrow = v4_borrowck_text_cached("contract-region-closure-local-loan.fk", v4_closure_local_loan_source())
+pilot v4_closure_local_loan_mir = v4_borrowck_mir_id(v4_closure_local_loan_borrow)
+
 pilot v4_closure_leaf_write_borrow = v4_borrowck_text_cached("contract-region-closure-leaf-write.fk", v4_closure_leaf_write_source())
 pilot v4_closure_leaf_write_mir = v4_borrowck_mir_id(v4_closure_leaf_write_borrow)
 pilot v4_closure_leaf_write_resolve = v4_ty_resolve_id(v4_mir_ty_id(v4_closure_leaf_write_mir))
@@ -208,7 +232,10 @@ say "transferred-alias-source-rebind-status=" + v4_borrowck_result_status(v4_con
 say "closure-aggregate-write-parse-diagnostics=" + word_from_int(v4_parse_diag_count(v4_closure_aggregate_write_tree))
 say "closure-aggregate-write-ty-diagnostics=" + word_from_int(v4_ty_diag_count(v4_closure_aggregate_write_ty))
 say "closure-aggregate-write-mir-diagnostics=" + word_from_int(v4_mir_diag_count(v4_closure_aggregate_write_mir))
-say "closure-aggregate-write-rejected=" + v4_conditional_alias_bool(v4_conditional_alias_has_mir_message(v4_closure_aggregate_write_mir, "Meiya cannot model closure writes into loan-bearing captured storage yet"))
+say "closure-aggregate-write-borrow-diagnostics=" + word_from_int(v4_borrowck_diag_count(v4_closure_aggregate_write_borrow))
+say "closure-aggregate-write-status=" + v4_borrowck_result_status(v4_closure_aggregate_write_borrow, v4_closure_aggregate_write_result)
+say "closure-local-loan-mir-diagnostics=" + word_from_int(v4_mir_diag_count(v4_closure_local_loan_mir))
+say "closure-local-loan-rejected=" + v4_conditional_alias_bool(v4_conditional_alias_has_mir_message(v4_closure_local_loan_mir, "Meiya cannot follow this closure write into loan-bearing captured storage"))
 say "closure-leaf-write-mir-diagnostics=" + word_from_int(v4_mir_diag_count(v4_closure_leaf_write_mir))
 say "closure-leaf-write-borrow-diagnostics=" + word_from_int(v4_borrowck_diag_count(v4_closure_leaf_write_borrow))
 say "closure-leaf-write-status=" + v4_borrowck_result_status(v4_closure_leaf_write_borrow, v4_closure_leaf_write_result)

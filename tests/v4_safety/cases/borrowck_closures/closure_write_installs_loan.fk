@@ -1,8 +1,9 @@
--- A mut closure that stores a new loan into captured storage installs a
--- loan its creating frame never sees; the effect summary refuses it.
+-- A mut closure that stores a loan of one capture into another: the effect
+-- summary keeps the source on loan to the holder, so the owner write is
+-- refused.
 -- bible: 1.8
--- expect: reject mir
--- error: Meiya cannot model closure writes into loan-bearing captured storage yet
+-- expect: reject borrowck
+-- error: Meiya refuses this rewrite while the value is borrowed
 
 shape Ship { hp: int }
 task main() -> int {

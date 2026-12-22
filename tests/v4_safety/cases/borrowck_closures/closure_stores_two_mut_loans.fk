@@ -1,0 +1,17 @@
+-- Two slots cannot both hold a lend mut of one owner across two calls.
+-- bible: 4.1
+-- expect: reject mir
+-- error: Meiya cannot follow this closure write into loan-bearing captured storage
+
+shape Ship { hp: int }
+shape Two { x: lend mut Ship, y: lend mut Ship }
+task main() -> int {
+    pilot mut a = Ship { hp: 1 }
+    pilot mut c = Ship { hp: 1 }
+    pilot mut b = Ship { hp: 2 }
+    pilot mut p = Two { x: lend mut a, y: lend mut c }
+    pilot aim = mut |k: int| { if k == 1 { p.x = lend mut b } else { p.y = lend mut b } }
+    aim(1)
+    aim(2)
+    give back p.x.hp
+}

@@ -1,0 +1,20 @@
+-- A holder whose loans a closure stored cannot be returned: its owner may be
+-- a local of the task.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya cannot establish the origin of this returned aggregate loan
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task mk(s: lend Ship) -> Peek {
+    pilot b = Ship { hp: 2 }
+    pilot mut p = Peek { r: s, n: 0 }
+    pilot aim = mut |k: int| { p.r = lend b }
+    aim(1)
+    give back p
+}
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot q = mk(lend a)
+    give back q.r.hp
+}

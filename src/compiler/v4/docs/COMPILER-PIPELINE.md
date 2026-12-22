@@ -338,9 +338,10 @@ Meiya follows the callee's declaration identity through projections
 and restored MIR; mutable shadows retain their own permission. Read-only
 and OneShot calls keep their existing borrow and move rules. The registered
 prerelease closure-binding smoke covers fresh and restored callees. Closure
-effect summaries are a first slice: MIR rejects mutable closure writes that
-can install a loan into captured storage instead of silently losing the
-installed loan at invocation, and allows writes to lend-free leaves. Closure parameter editor facts likewise exclude
+effect summaries read the lowered body: a mutable closure that stores a loan of
+one capture into another marks both captures and Meiya keeps the source on loan
+to the target; MIR rejects the stores it cannot follow instead of silently
+losing the installed loan, and allows writes to lend-free leaves. Closure parameter editor facts likewise exclude
 `.`/`::` member positions. Capture
 mode is visible through semantic, hover, definition, completion, LSP, MIR and
 borrowck snapshots, and deterministic all-family invalidation/diff reports.
