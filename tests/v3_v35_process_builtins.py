@@ -45,6 +45,12 @@ PROGRAM = '''task main() {
     pilot queued: int = process::command_write(job, "input line\n")
     pilot pending: int = process::command_stdin_pending(job)
     process::command_close_stdin(job)
+    process::command_pty(job, 80, 24)
+    pilot resized: int = process::command_resize(job, 120, 40)
+    pilot taken: ByteBuffer = process::command_take_stdout_bytes(job)
+    pilot taken_errors: ByteBuffer = process::command_take_stderr_bytes(job)
+    taken.release()
+    taken_errors.release()
     say bytes.length()
     say errors.length()
     bytes.release()
@@ -61,6 +67,7 @@ OPERATIONS = (
     "wait", "poll", "status", "exit_code", "signal", "error", "stdout", "stderr",
     "stdout_bytes", "stderr_bytes", "terminate", "release",
     "stdin_pipe", "write", "stdin_pending", "close_stdin",
+    "pty", "resize", "take_stdout_bytes", "take_stderr_bytes",
 )
 
 NEGATIVE = {
@@ -114,6 +121,19 @@ NEGATIVE = {
     ),
     "write_text_type": (
         'process::command_write(1, 2)', "argument 2 expects word, got int", False,
+    ),
+    "pty_size_type": (
+        'process::command_pty(1, "80", 24)', "argument 2 expects int, got word", False,
+    ),
+    "pty_arity": (
+        'process::command_pty(1, 80)', "expects 3 argument(s), got 2", False,
+    ),
+    "resize_size_type": (
+        'process::command_resize(1, 80, "24")', "argument 3 expects int, got word", False,
+    ),
+    "take_is_bytes": (
+        'pilot taken: word = process::command_take_stdout_bytes(1)',
+        "cannot initialize word binding 'taken' with ByteBuffer", False,
     ),
     "unsupported_prefix": (
         'process::command_magic(1)', "unknown callable 'process::command_magic'", False,
