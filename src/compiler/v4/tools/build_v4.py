@@ -60,6 +60,15 @@ def llvm_text_floor_module():
     return llvm_text_floor
 
 
+def package_graph_module():
+    """package_graph, imported on first use for the same reason as v35_seed."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import package_graph
+    return package_graph
+
+
 _clang_majors: dict[str, int | None] = {}
 
 
@@ -560,6 +569,7 @@ def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "
     if debug_lines:
         command.append(DEBUG_LINES_ARGUMENT)
     command.extend(reuse)
+    command += package_graph_module().compiler_arguments(source)
     result = checks.run_with_heartbeat(
         command,
         label=f"V4 compile: {source.name}", timeout_seconds=900,
