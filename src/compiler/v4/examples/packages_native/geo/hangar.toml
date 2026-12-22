@@ -1,6 +1,7 @@
 [project]
 name = "geo-kit"
 version = "1.0.0"
+kind = "lib"
 
 [modules]
 shapes = "src/shapes.fk"
