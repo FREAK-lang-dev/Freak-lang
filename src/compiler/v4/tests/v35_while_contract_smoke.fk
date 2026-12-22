@@ -400,7 +400,7 @@ task v35_while_contract_run(mode: int) -> void {
         v35_while_contract_assert(v4_diag_message(v4_mir_diag(mir, 0)) == "unknown task: launch", "legacy launch callee named by MIR")
     }
     if (mode >= 38 and mode <= 59) or mode == 77 or mode == 80 or mode == 81 {
-        v35_while_contract_assert(v4_mir_pattern_is_simple_local("While") and v4_mir_pattern_is_simple_local("WHILE") and not v4_mir_pattern_is_simple_local("while"), "exact pattern binding spelling")
+        v35_while_contract_assert(v4_hir_pattern_is_name("While") and v4_hir_pattern_is_name("WHILE") and not v4_hir_pattern_is_name("while"), "exact pattern binding spelling")
         pilot token = 0
         pilot seen_name = false
         repeat until token >= v4_lex_token_count(stream) {
