@@ -1,0 +1,15 @@
+-- A loan stored into an existing slot freezes its new owner while the slot
+-- is still read.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya refuses this rewrite while the value is borrowed
+
+shape Ship { hp: int }
+task main() -> int {
+    pilot mut a = Ship { hp: 3 }
+    pilot mut b = Ship { hp: 4 }
+    pilot mut holder = (lend mut a, 0)
+    holder.0 = lend mut b
+    b.hp = 7
+    give back holder.0.hp
+}

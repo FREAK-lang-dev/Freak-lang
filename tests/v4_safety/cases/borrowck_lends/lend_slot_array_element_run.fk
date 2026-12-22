@@ -1,0 +1,19 @@
+-- Array slots of loans, rebound through a computed index.
+-- bible: 4.1
+-- expect: run
+-- stdout: 12
+
+shape Ship { hp: int }
+shape Peek { r: lend Ship, n: int }
+task main() -> int {
+    pilot a = Ship { hp: 1 }
+    pilot b = Ship { hp: 6 }
+    pilot mut xs: [Peek; 2] = [Peek { r: lend a, n: 0 }, Peek { r: lend a, n: 0 }]
+    pilot mut i = 0
+    repeat until i >= 2 {
+        xs[i].r = lend b
+        i += 1
+    }
+    say xs[0].r.hp + xs[1].r.hp
+    give back 0
+}
