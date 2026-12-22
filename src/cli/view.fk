@@ -309,7 +309,7 @@ task cli_view_frame(detail: word) -> void {
     pilot body = ""
     pilot tail = ""
     if cli_fx_stage_ready() {
-        pilot clock = since_start + 4000
+        pilot clock = since_start + CLI_FX_LEAD_MS
         if view_scene != CLI_FX_NONE {
             body = cli_fx_directed(view_scene, elapsed_ms, clock, cli_view_progress())
             tail = "      " + C_DIM + C_ITALIC + cli_fx_typed(since_start) + C_RESET + "\x1b[K\n"
@@ -320,6 +320,12 @@ task cli_view_frame(detail: word) -> void {
     pilot home = cli_view_stage_home()
     -- A taller stage was up: drop its leftover rows.
     if home != "" and view_live_rows > rows { home = home + "\x1b[J" }
+    if rows > 1 and cli_waifu_on {
+        -- Her picture survives between frames, so only a new stage draws it all.
+        pilot fresh = home == "" or view_live_rows != rows
+        if fresh and home != "" { home = home + "\x1b[J" }
+        body = body + cli_waifu_overlay(fresh, rows, since_start + CLI_FX_LEAD_MS)
+    }
     io::write(CLI_FX_BEGIN + home + body + CLI_FX_END)
     view_live_rows = rows
     view_live_mark = cli_view_output_mark()
