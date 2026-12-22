@@ -1,4 +1,4 @@
--- Packaged runtime objects for native Linux and macOS builds.
+-- Packaged runtime objects for native builds.
 --
 -- A release archive may carry FREAK's C runtime already compiled, under
 -- runtime/prebuilt/, next to the sources it came from. This freak accepts
@@ -7,6 +7,10 @@
 -- runtime source those objects were compiled from. Anything that doesn't
 -- match (an edited runtime source, a mixed-up install, another target, a
 -- link that fails) goes back to the runtime sources and the object cache.
+--
+-- An archive carries one object set per target its users' Clangs link for:
+-- one on Linux and macOS, and on Windows one for MinGW and one for the
+-- Visual Studio (MSVC) libraries, which can't link each other's objects.
 --
 -- This gives the objects the trust of the runtime sources beside them and
 -- no more: whoever can rewrite this install can rewrite freak itself.
@@ -44,7 +48,7 @@ task cli_prebuilt_manifest(runtime_dir: word) -> word {
 -- non-default runtime builds need runtime objects of their own, and Clang
 -- argument overrides can ask for any code at all.
 task cli_prebuilt_plan(runtime_dir: word, lto: word, cross: word, policy: word, stats: word) -> word {
-    if runtime_dir == "" or cli_is_windows() or cross != "" or lto != "off" { give back "" }
+    if runtime_dir == "" or cross != "" or lto != "off" { give back "" }
     if policy != "default" or stats != "off" or cli_size_sections { give back "" }
     if process::env("FREAK_RUNTIME_BUNDLE") == "off" { give back "" }
     if process::env("CCC_OVERRIDE_OPTIONS") != "" or process::env("CCC_ADD_ARGS") != "" { give back "" }
@@ -52,24 +56,37 @@ task cli_prebuilt_plan(runtime_dir: word, lto: word, cross: word, policy: word, 
     give back "prebuilt:" + FREAK_RUNTIME_PREBUILT_SHA256
 }
 
--- The selected Clang must link for the platform the objects were made for.
-task cli_prebuilt_target_matches(wanted: word, clang_executable: word) -> bool {
+-- The target the selected Clang links for, asked once per build.
+pilot mut cli_prebuilt_native = ""
+pilot mut cli_prebuilt_native_clang = ""
+
+task cli_prebuilt_clang_target(clang_executable: word) -> word {
+    if cli_prebuilt_native_clang == clang_executable and cli_prebuilt_native != "" { give back cli_prebuilt_native }
     pilot command = process::command_new(clang_executable)
     process::command_arg(command, "-dumpmachine")
     pilot native = cli_canonical_target_triple(cli_tool_capture(command, false).trim())
-    if native == "" or cli_tool_capture_problem != "" { give back false }
+    if cli_tool_capture_problem != "" { give back "" }
+    cli_prebuilt_native = native
+    cli_prebuilt_native_clang = clang_executable
+    give back native
+}
+
+-- The selected Clang must link for the platform the objects were made for.
+task cli_prebuilt_target_matches(wanted: word, native: word) -> bool {
+    if native == "" { give back false }
     if cli_target_arch_family(native) != cli_target_arch_family(wanted) { give back false }
     if cli_target_os_family(native) != cli_target_os_family(wanted) { give back false }
     -- Linux objects are for glibc. openSUSE's triple ends in "-linux" with no
     -- C library named, so refuse the others by name rather than require "-gnu".
     if native.contains("musl") or native.contains("uclibc") or native.contains("x32") or native.contains("ohos") { give back false }
+    if native.contains("cygwin") or native.contains("msvc") != wanted.contains("msvc") { give back false }
     give back true
 }
 
 -- Copies one verified object into this build's private stage, so the
--- linker reads the bytes that were checked.
-task cli_prebuilt_stage_object(runtime_dir: word, name: word, digest: word, stage: int) -> bool {
-    pilot path = cli_runtime_cache_canonical(runtime_dir + "/prebuilt/" + name)
+-- linker reads the bytes that were checked. `name` is what the link calls it.
+task cli_prebuilt_stage_object(source: word, name: word, digest: word, stage: int) -> bool {
+    pilot path = cli_runtime_cache_canonical(source)
     if path == "" { give back false }
     pilot read = fs::read_bytes_limit_ticket(path, CLI_RUNTIME_CACHE_FILE_LIMIT)
     if not fs::result_ok(read) { fs::result_release(read) give back false }
@@ -85,23 +102,27 @@ task cli_prebuilt_stage_object(runtime_dir: word, name: word, digest: word, stag
     give back valid
 }
 
--- Manifest rows after the schema line:
---   target <triple>
---   object <unit> <sha256>            unit = cli_runtime_cache_stem
+-- Manifest rows after the schema line, one section per target:
+--   target <triple>                   objects in prebuilt/<triple>/<unit>.o
+--   object <unit> <sha256>            unit = cli_runtime_cache_stem, or
+--                                     llvm_ui: the llvm unit with std::ui on
 --   source <unit> <sha256> <path>     path relative to runtime/
---   end
+-- and a final "end".
 -- Stages every object this build links after checking that the sources it
 -- came from are still the installed ones.
-task cli_prebuilt_stage(runtime_dir: word, units: int, stage: int, clang_executable: word) -> bool {
+task cli_prebuilt_stage(runtime_dir: word, units: int, ui: bool, stage: int, clang_executable: word) -> bool {
     pilot rows = cli_prebuilt_manifest(runtime_dir).split("\n")
+    pilot native = cli_prebuilt_clang_target(clang_executable)
     pilot mut needed = " "
     pilot mut index = 0
     repeat until index >= array_len(units) {
-        needed = needed + cli_runtime_cache_stem(array_get(units, index)) + " "
+        pilot mut unit = cli_runtime_cache_stem(array_get(units, index))
+        if ui and unit == "llvm" { unit = "llvm_ui" }
+        needed = needed + unit + " "
         index += 1
     }
     pilot mut staged = 0
-    pilot mut target_ok = false
+    pilot mut directory = ""
     pilot mut complete = false
     index = 1
     repeat until index >= rows.length() {
@@ -110,23 +131,35 @@ task cli_prebuilt_stage(runtime_dir: word, units: int, stage: int, clang_executa
         pilot kind: word = fields[0]
         if kind == "end" { complete = true }
         if kind == "target" and fields.length() == 2 {
-            target_ok = cli_prebuilt_target_matches(fields[1], clang_executable)
-            if not target_ok { give back false }
+            directory = ""
+            if cli_prebuilt_target_matches(fields[1], native) { directory = runtime_dir + "/prebuilt/" + fields[1] + "/" }
         }
-        if kind == "object" and fields.length() == 3 {
+        if directory != "" and fields.length() > 2 {
             if needed.contains(" " + fields[1] + " ") {
-                if not cli_prebuilt_stage_object(runtime_dir, fields[1] + ".o", fields[2], stage) { give back false }
-                staged += 1
-            }
-        }
-        if kind == "source" and fields.length() == 4 {
-            if needed.contains(" " + fields[1] + " ") {
-                if cli_run_file_sha256(runtime_dir + "/" + fields[3]) != fields[2] { give back false }
+                if kind == "object" {
+                    pilot mut name: word = fields[1]
+                    if name == "llvm_ui" { name = "llvm" }
+                    if not cli_prebuilt_stage_object(directory + fields[1] + ".o", name + ".o", fields[2], stage) { give back false }
+                    staged += 1
+                }
+                if kind == "source" {
+                    if fields.length() != 4 { give back false }
+                    if cli_run_file_sha256(runtime_dir + "/" + fields[3]) != fields[2] { give back false }
+                }
             }
         }
         index += 1
     }
-    give back complete and target_ok and staged == array_len(units)
+    give back complete and staged == array_len(units)
+}
+
+-- The bundle beside prebuilt/ (freak_runtime.obj and friends) is MinGW's.
+-- An MSVC Clang can't link it, so don't try when its own set is packaged.
+task cli_prebuilt_replaces_bundle(runtime_dir: word, clang_executable: word) -> bool {
+    if cli_prebuilt_manifest(runtime_dir) == "" { give back false }
+    -- a ready direct-link plan is a MinGW one
+    if cli_lp_ready and cli_lp_clang == clang_executable { give back false }
+    give back cli_prebuilt_clang_target(clang_executable).contains("msvc")
 }
 
 -- 1: linked with packaged runtime objects. -1: build from the sources.
@@ -135,12 +168,13 @@ task cli_prebuilt_build(executable: word, transpiled: word, output: word, runtim
     pilot stage = cli_runtime_cache_stage()
     if stage == 0 { give back -1 }
     pilot units = cli_runtime_cache_units(runtime_dir, target, cross)
+    pilot ui = cli_runtime_cache_ui(runtime_dir, cross)
     pilot lap = sw_begin("packaged runtime check")
-    pilot mut valid = cli_prebuilt_stage(runtime_dir, units, stage, executable)
+    pilot mut valid = cli_prebuilt_stage(runtime_dir, units, ui, stage, executable)
     pilot ms = sw_end(lap)
     if valid {
         cli_runtime_cache_note("prebuilt", "runtime", FREAK_RUNTIME_PREBUILT_SHA256)
-        valid = cli_runtime_cache_link(executable, stage, units, transpiled, output, runtime_dir, opt, lto, cross, false)
+        valid = cli_runtime_cache_link(executable, stage, units, transpiled, output, runtime_dir, opt, lto, cross, ui)
         if valid { valid = cli_build_regular_output(output) }
         if not valid {
             say "  " + C_BYELLOW + SYM_RING + C_RESET + " The packaged runtime did not link here; building it from source."

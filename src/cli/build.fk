@@ -3254,7 +3254,7 @@ task cli_runtime_link_plan(runtime_dir: word, lto: word, cross: word, runtime_po
     if process::env("FREAK_RUNTIME_BUNDLE") == "off" { give back "source" }
     if runtime_policy != "default" or runtime_stats != "off" { give back "source" }
     pilot runtime_obj_ext = cli_precompiled_runtime_extension(runtime_dir)
-    -- The packaged Windows objects don't include the optional TLS units.
+    -- This MinGW bundle doesn't include the optional TLS units.
     if cli_link_is_windows(cross) and cross == "" and lto == "off" and runtime_obj_ext != "" and not cli_link_tls {
         give back "bundle"
     }
@@ -3662,7 +3662,7 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
     -- command directly and fall back transparently to the selected Clang
     -- driver (and then runtime sources) on mismatch or failure. POSIX and
     -- cross builds continue through sources.
-    pilot use_bundle = cli_runtime_link_plan(runtime_dir, lto, cross, cli_runtime_cache_policy, cli_runtime_cache_stats) == "bundle"
+    pilot mut use_bundle = cli_runtime_link_plan(runtime_dir, lto, cross, cli_runtime_cache_policy, cli_runtime_cache_stats) == "bundle"
 
     if not cli_cross_target_is_safe(cross) {
         say C_BRED + "  MISSION FAILED" + C_RESET + C_RED + " -- invalid target triple" + C_RESET
@@ -3670,6 +3670,7 @@ task cli_build_binary(transpiled_file: word, src_file: word, target: word, opt: 
     }
     pilot clang_executable = cli_build_selected_clang()
     if clang_executable == "" { give back "" }
+    if use_bundle and cli_prebuilt_replaces_bundle(runtime_dir, clang_executable) { use_bundle = false }
 
     if use_bundle {
         -- Step 1: compile the generated C/LLVM module to one user object.
