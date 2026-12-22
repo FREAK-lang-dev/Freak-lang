@@ -14893,7 +14893,7 @@ task v4_mir_try_lower_list_constructor(mir_id: int, body_id: int, stream_id: int
     if v4_lex_token_syntax_value(stream_id, scope) == "<" {
         pilot close_args = v4_ty_closure_type_args_close(stream_id, scope, last)
         if close_args < 0 { give back 0 - 1 }
-        list_ty = v4_ty_canonical_type(v4_mir_ty_id(mir_id), v4_mir_expr_text(stream_id, first, close_args + 1))
+        list_ty = v4_ty_canonical_type(v4_mir_ty_id(mir_id), v4_mir_build_generic_type(mir_id, v4_ty_type_text(stream_id, first, close_args + 1)))
         scope = v4_mir_skip_trivia(stream_id, close_args + 1)
     }
     pilot name_token = v4_mir_skip_trivia(stream_id, scope + 1)
