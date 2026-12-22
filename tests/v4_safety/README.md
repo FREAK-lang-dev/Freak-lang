@@ -39,6 +39,7 @@ case, there is no crate prepending as in the `src/compiler/v4/tests` smokes.
 | `dyn` | owned and boxed `dyn D` values: boxing, moves and by-value `self`, drops under flags and in slots, `List<dyn D>`, `lend dyn D` locals, and the surfaces still fenced by name |
 | `types` | Yuuko: infinite shapes/variants, alias nominality and cycles, constant cycles, basic mismatches |
 | `diagnostics` | message wording, spans, help text and error counts |
+| `conformance` | one small program per bible contract that `freak-conformance-audit.md` marks `✅ V4`, with literal output or the named refusal (see below) |
 
 ## Directives
 
@@ -58,6 +59,18 @@ ones:
   filed bug and currently fails. The runner reports it as known. If it starts
   passing, the run fails with XPASS so the directive gets removed along with
   the fix.
+
+## Conformance evidence
+
+`freak-conformance-audit.md` marks a contract `✅ V4` only when a program
+built with V4 shows it. Such a row carries `Evidence:` with the ids of what
+keeps it true: safety cases as `` `area/name` `` (for example
+`` `conformance/maybe_run` ``), a `check_v4_native_*` gate of `check_v4.py`,
+or the path of a test or example. `freak audit-conformance` fails when a
+`✅ V4` row names no evidence, when a named id does not exist, and when a
+`conformance` case is cited by no row. When a case here stops passing, fix the
+compiler or downgrade the row; do not change the expected output to what the
+compiler prints.
 
 Prefer `check` over `build` or `run` unless the case is about runtime
 behavior. Keep cases independent of native features that tier 3 has not

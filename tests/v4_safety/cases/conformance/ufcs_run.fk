@@ -1,0 +1,39 @@
+-- bible: 1.5
+-- expect: run
+-- stdout: 8
+-- stdout: 6
+-- stdout: 8
+-- stdout: 6
+
+shape P { x: int }
+
+impl P {
+    task boost(lend self, bonus: int) -> int { give back self.x + bonus }
+    task fresh(n: int) -> P { give back P { x: n } }
+}
+
+shape Box<T> { v: T }
+
+impl Box<T> {
+    task take(self) -> T { give back self.v }
+}
+
+doctrine Score { task score(self, k: int) -> int }
+
+impl Score for P {
+    task score(self, k: int) -> int { give back self.x * k }
+}
+
+task run<T: Score>(value: T) -> int {
+    give back T::score(value, k: 3)
+}
+
+task main() -> int {
+    pilot p = P::fresh(5)
+    say P::boost(lend p, bonus: 3)
+    say p.boost(1)
+    pilot b = Box<int> { v: 8 }
+    say Box<int>::take(b)
+    say run(P { x: 2 })
+    give back 0
+}

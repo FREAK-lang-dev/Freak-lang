@@ -1,0 +1,32 @@
+-- bible: 1.14 10
+-- expect: run
+-- stdout: 0
+-- stdout: 15
+-- stdout: 2
+-- stdout: Sortie
+-- stdout: 42
+-- stdout: 4
+
+fixed pilot AREA = 3 * (4 + 1)
+fixed pilot TBL: [int; 3] = [1, 2, 3]
+fixed pilot NAME: word = "Sortie"
+
+@const
+task twice(x: int) -> int { give back x * 2 }
+
+fixed pilot TW: int = twice(21)
+
+shape P { x: int, y: int }
+
+fixed pilot ORIGIN: P = P { x: 3, y: 4 }
+
+task main() -> int {
+    pilot buf: [int; AREA] = [0; AREA]
+    say buf[14]
+    say AREA
+    say TBL[1]
+    say NAME
+    say TW
+    say ORIGIN.y
+    give back 0
+}

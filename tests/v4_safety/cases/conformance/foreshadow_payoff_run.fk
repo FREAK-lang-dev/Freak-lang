@@ -1,0 +1,11 @@
+-- bible: 5.2
+-- expect: run
+-- stdout: type-94
+
+task main() -> int {
+    foreshadow pilot sword = "type-94"
+    foreshadow pilot clue = 3
+    say sword
+    payoff { sword, clue }
+    give back 0
+}
