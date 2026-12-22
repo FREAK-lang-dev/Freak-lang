@@ -1,0 +1,42 @@
+-- Fills through a program's own Cloneable impl (bible 1.15): the first slot of
+-- [v; N] is v itself and every other slot, or every item of List::filled, is
+-- one call of its clone, for shapes, routes and generic impls.
+doctrine Cloneable { task clone(lend self) -> Self }
+shape Part { n: int }
+impl Cloneable for Part { task clone(lend self) -> Part { give back Part { n: self.n + 1 } } }
+shape Tag { name: word, gen: int }
+impl Cloneable for Tag {
+    task clone(lend self) -> Tag {
+        say "clone " + self.name
+        give back Tag { name: self.name + "'", gen: self.gen + 1 }
+    }
+}
+shape Box<T> { v: List<T>, name: word, copies: int }
+impl Cloneable for Box<T> {
+    task clone(lend self) -> Box<T> {
+        give back Box { v: self.v.clone(), name: self.name + "+", copies: self.copies + 1 }
+    }
+}
+route Sig { Off, On { why: word } }
+impl Cloneable for Sig { task clone(lend self) -> Sig { give back Sig::On { why: "cl" + "oned" } } }
+task fill<T: Cloneable>(v: T) -> List<T> { give back List::filled(v, 2) }
+task main() {
+    pilot a = [Part { n: 1 }; 3]
+    say a[0].n * 100 + a[1].n * 10 + a[2].n
+    pilot t = [Tag { name: "t" + "1", gen: 0 }; 3]
+    say t[0].name + t[1].name + t[2].name
+    pilot xs = List::filled(Tag { name: "x" + "1", gen: 0 }, 2)
+    say xs[0].name + xs[1].name
+    pilot e = List::filled(Part { n: 5 }, 2)
+    say e[0].n + e[1].n
+    pilot b = [Box { v: [4], name: "b" + "1", copies: 0 }; 2]
+    say b[1].name
+    say b[0].copies + b[1].copies + b[1].v[0]
+    pilot s = [Sig::Off; 2]
+    when s[1] {
+        Sig::On { why } -> say why
+        Sig::Off -> say "off"
+    }
+    pilot g = fill(Tag { name: "g" + "1", gen: 0 })
+    say g[1].name
+}
