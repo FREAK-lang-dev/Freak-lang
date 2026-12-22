@@ -53,7 +53,7 @@ PLATFORM_SOURCES = ("wasi/freak_v4_pal_wasi.c",)
 # line starting with `first` through the column-0 `}` that closes the last
 # function; a lone function uses its own signature for both.
 EXTRACTS = (
-    ("freak_runtime.c", "static const char* freak_word_byte_literal(", "static const char* freak_word_byte_literal("),
+    ("freak_runtime.c", "#define FREAK_BYTE_WORD(n)", "static const char* freak_word_byte_literal("),
     ("freak_runtime.c", "int64_t freak_word_to_int(freak_word w) {", "int64_t freak_word_to_int(freak_word w) {"),
     ("freak_runtime.c", "double freak_word_to_num(freak_word w) {", "double freak_word_to_num(freak_word w) {"),
     ("freak_runtime.c", "typedef struct freak_llvm_owned_word {", "void freak_llvm_word_release_assigned("),

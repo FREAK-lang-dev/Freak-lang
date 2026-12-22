@@ -38,6 +38,7 @@
 #undef freak_word_byte_at
 #undef freak_array_get
 #undef freak_array_get_int
+#undef freak_word_char_at
 #undef freak_array_len
 
 #include <inttypes.h>
@@ -2353,23 +2354,21 @@ freak_word freak_word_replace(freak_word w, freak_word old_s, freak_word new_s) 
     return freak_word_own(buf, new_len);
 }
 
+/* Every one-byte word, NUL-terminated, so reading a character allocates
+   nothing. */
+#define FREAK_BYTE_WORD(n) { (char)(unsigned char)(n), '\0' }
+#define FREAK_BYTE_WORDS_4(n) \
+    FREAK_BYTE_WORD(n), FREAK_BYTE_WORD((n) + 1), FREAK_BYTE_WORD((n) + 2), FREAK_BYTE_WORD((n) + 3)
+#define FREAK_BYTE_WORDS_16(n) \
+    FREAK_BYTE_WORDS_4(n), FREAK_BYTE_WORDS_4((n) + 4), FREAK_BYTE_WORDS_4((n) + 8), FREAK_BYTE_WORDS_4((n) + 12)
+#define FREAK_BYTE_WORDS_64(n) \
+    FREAK_BYTE_WORDS_16(n), FREAK_BYTE_WORDS_16((n) + 16), FREAK_BYTE_WORDS_16((n) + 32), FREAK_BYTE_WORDS_16((n) + 48)
+const char freak_word_byte_words[256][2] = {
+    FREAK_BYTE_WORDS_64(0), FREAK_BYTE_WORDS_64(64), FREAK_BYTE_WORDS_64(128), FREAK_BYTE_WORDS_64(192)
+};
+
 static const char* freak_word_byte_literal(unsigned char value) {
-    static char byte_words[256][2];
-    static atomic_bool ready = false;
-    static atomic_flag init_lock = ATOMIC_FLAG_INIT;
-    if (!atomic_load_explicit(&ready, memory_order_acquire)) {
-        while (atomic_flag_test_and_set_explicit(&init_lock, memory_order_acquire)) {
-        }
-        if (!atomic_load_explicit(&ready, memory_order_relaxed)) {
-            for (size_t i = 0; i < 256; i++) {
-                byte_words[i][0] = (char)i;
-                byte_words[i][1] = '\0';
-            }
-            atomic_store_explicit(&ready, true, memory_order_release);
-        }
-        atomic_flag_clear_explicit(&init_lock, memory_order_release);
-    }
-    return byte_words[value];
+    return freak_word_byte_words[value];
 }
 
 freak_word freak_word_char_at(freak_word w, int64_t index) {

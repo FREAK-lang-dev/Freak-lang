@@ -386,7 +386,9 @@ bool freak_word_eq(freak_word a, freak_word b);
 static inline bool freak_word_eq_inline(freak_word a, freak_word b) {
     if (a.length != b.length) return false;
     if (a.data == b.data || a.length == 0) return true;
-    return __builtin_memcmp(a.data, b.data, a.length) == 0;
+    /* Most comparisons are one character or differ in the first byte. */
+    if (a.data[0] != b.data[0]) return false;
+    return a.length == 1 || __builtin_memcmp(a.data, b.data, a.length) == 0;
 }
 #define freak_word_eq(a, b) freak_word_eq_inline((a), (b))
 #endif
@@ -793,6 +795,14 @@ freak_word freak_word_replace(freak_word w, freak_word old_s, freak_word new_s);
 
 /* Get character at index (0-based) as a single-char word. */
 freak_word freak_word_char_at(freak_word w, int64_t index);
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FREAK_RUNTIME_IMPL)
+extern const char freak_word_byte_words[256][2];
+static inline freak_word freak_word_char_at_inline(freak_word w, int64_t index) {
+    if (index < 0 || (uint64_t)index >= w.length) return freak_word_lit_sized("", 0);
+    return freak_word_lit_sized(freak_word_byte_words[(unsigned char)w.data[index]], 1);
+}
+#define freak_word_char_at(w, i) freak_word_char_at_inline((w), (i))
+#endif
 /* Bracket indexing is checked and returns an independent sized byte-word. */
 freak_word freak_word_index_checked(freak_word w, int64_t index);
 int64_t freak_llvm_word_index_checked(int64_t word, int64_t index);
