@@ -1011,44 +1011,60 @@ task pb_visit(unit: int, depth: int) -> void {
     array_set(pb_colors, unit, "2") array_push(pb_order, word_from_int(unit))
 }
 
+-- The source a project build selects must be one its manifest declares:
+-- project.entry, a [modules] or [tests] row, or an admitted default test.
+-- Sets its manifest-relative path and module identity; every backend of a
+-- prepared graph (the V4 route included) applies this one rule.
+pilot pb_selected_relative = ""
+pilot pb_selected_module = ""
+
+task pb_select_project_source(src: word) -> bool {
+    pb_selected_relative = ""
+    pb_selected_module = "@entry"
+    pilot original = array_get(package_source_original_roots, 0)
+    pilot resolved = fs::canonical_path(src)
+    if not fs::result_ok(resolved) { pb_fail("cannot resolve selected project source") fs::result_release(resolved) give back false }
+    pilot canonical = fs::result_word(resolved) fs::result_release(resolved)
+    pilot entry = hangar_graph_fact(0, "project.entry")
+    if package_join_host(original, entry) == canonical { pb_selected_relative = entry }
+    pilot i = 0
+    repeat until i >= array_len(hangar_graph_fact_keys) {
+        if array_get(hangar_graph_fact_nodes, i) == "0" {
+            pilot key = array_get(hangar_graph_fact_keys, i)
+            pilot path = array_get(hangar_graph_fact_values, i)
+            if (key.starts_with("modules.") or key.starts_with("tests.")) and package_join_host(original, path) == canonical {
+                pb_selected_relative = path
+                if key.starts_with("modules.") { pb_selected_module = key.substring(8, key.length() - 8) }
+                else { pb_selected_module = "@test/" + key.substring(6, key.length() - 6) }
+            }
+        }
+        i += 1
+    }
+    -- Native test discovery records admitted fallback files in the same
+    -- immutable input inventory even when the manifest has no [tests].
+    if pb_selected_relative == "" {
+        i = 0
+        repeat until i >= array_len(package_input_paths) {
+            pilot path = array_get(package_input_paths, i)
+            if array_get(package_input_nodes, i) == "0" and array_get(package_input_roles, i) == "test" and package_join_host(original, path) == canonical {
+                pb_selected_relative = path pb_selected_module = "@test/" + path
+            }
+            i += 1
+        }
+    }
+    if pb_selected_relative == "" { pb_fail("selected source is not declared by project.entry, modules, or tests") give back false }
+    give back true
+}
+
 task cli_load_project_source(src: word, source: word, target: word) -> word {
     pb_reset()
     pilot node = 0 - 1 pilot module = "@entry" pilot relative = src
     if hangar_graph_count > 0 {
         node = 0
         pilot original = array_get(package_source_original_roots, 0)
-        pilot resolved = fs::canonical_path(src)
-        if not fs::result_ok(resolved) { pb_fail("cannot resolve selected project source") fs::result_release(resolved) give back "" }
-        pilot canonical = fs::result_word(resolved) fs::result_release(resolved)
-        relative = ""
-        pilot entry = hangar_graph_fact(0, "project.entry")
-        if package_join_host(original, entry) == canonical { relative = entry }
-        pilot i = 0
-        repeat until i >= array_len(hangar_graph_fact_keys) {
-            if array_get(hangar_graph_fact_nodes, i) == "0" {
-                pilot key = array_get(hangar_graph_fact_keys, i)
-                pilot path = array_get(hangar_graph_fact_values, i)
-                if (key.starts_with("modules.") or key.starts_with("tests.")) and package_join_host(original, path) == canonical {
-                    relative = path
-                    if key.starts_with("modules.") { module = key.substring(8, key.length() - 8) }
-                    else { module = "@test/" + key.substring(6, key.length() - 6) }
-                }
-            }
-            i += 1
-        }
-        -- Native test discovery records admitted fallback files in the same
-        -- immutable input inventory even when the manifest has no [tests].
-        if relative == "" {
-            i = 0
-            repeat until i >= array_len(package_input_paths) {
-                pilot path = array_get(package_input_paths, i)
-                if array_get(package_input_nodes, i) == "0" and array_get(package_input_roles, i) == "test" and package_join_host(original, path) == canonical {
-                    relative = path module = "@test/" + path
-                }
-                i += 1
-            }
-        }
-        if relative == "" { pb_fail("selected source is not declared by project.entry, modules, or tests") give back "" }
+        if not pb_select_project_source(src) { give back "" }
+        relative = pb_selected_relative
+        module = pb_selected_module
         source = package_read_graph_source(0, relative)
         if hangar_graph_error != "" { pb_fail(hangar_graph_error) give back "" }
         src = package_join_host(original, relative)
