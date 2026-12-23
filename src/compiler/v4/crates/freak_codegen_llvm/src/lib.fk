@@ -11285,6 +11285,80 @@ task v4_codegen_llvm_collect_dyn_or_shared_lines(parts: int, mir_id: int, body_i
     give back v4_codegen_llvm_collect_shared_lines(parts, mir_id, body_id, rvalue_id, target, kind)
 }
 
+-- A call's own lines between its operands and the call: argument casts and
+-- the widened operands of word intrinsics and raw pointer writes.
+task v4_codegen_llvm_collect_owned_call_casts(parts: int, mir_id: int, body_id: int, rvalue_id: int) -> void {
+    pilot arg_id = 0
+    pilot arg_count = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id)
+    repeat until arg_id >= arg_count {
+        pilot line = v4_codegen_llvm_variadic_arg_prelude_line(mir_id, body_id, rvalue_id, arg_id)
+        if line != "" { v4_codegen_llvm_fragment_push(parts, line) }
+        arg_id += 1
+    }
+    pilot word_kind = v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id)
+    if word_kind != "" {
+        arg_id = 0
+        repeat until arg_id >= arg_count {
+            pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
+            pilot expected = v4_ty_word_intrinsic_param_type(word_kind, arg_id)
+            pilot arg_temp = v4_codegen_llvm_word_arg_temp(body_id, rvalue_id, arg_id)
+            v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, child, expected, arg_temp))
+            if expected == v4_ty_bool and word_kind != "from_bool" {
+                v4_codegen_llvm_fragment_push(parts, "  " + arg_temp + ".wide = zext i1 " + v4_codegen_llvm_expected_value(mir_id, body_id, child, expected, arg_temp) + " to i64\n")
+            }
+            arg_id += 1
+        }
+    }
+    if word_kind == "from_bool" {
+        pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
+        v4_codegen_llvm_fragment_push(parts, "  %word.bool." + word_from_int(body_id) + "." + word_from_int(rvalue_id) + " = zext i1 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, arg) + " to i64\n")
+    }
+    if v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_call_raw_ptr_write {
+        pilot pointer = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
+        pilot value = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1)
+        pilot expected = v4_ty_raw_pointer_target_type(v4_mir_rvalue_ty(mir_id, body_id, pointer))
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, value, expected, "%write." + word_from_int(body_id) + "." + word_from_int(rvalue_id)))
+    }
+}
+
+-- The rvalue's own instruction, once its operands are emitted.
+task v4_codegen_llvm_collect_owned_instruction_lines(parts: int, mir_id: int, body_id: int, rvalue_id: int, target: word, kind: word) -> void {
+    if kind == v4_mir_rvalue_binary { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_binary_cast_lines(mir_id, body_id, rvalue_id)) }
+    if v4_codegen_llvm_rvalue_needs_instruction(mir_id, body_id, rvalue_id) {
+        pilot line = v4_codegen_llvm_rvalue_instruction(mir_id, body_id, rvalue_id, target)
+        if line != "" { v4_codegen_llvm_fragment_push(parts, "  " + line + "\n") }
+    }
+    if kind == v4_mir_rvalue_use_local { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_move_clear_line(mir_id, body_id, rvalue_id)) }
+}
+
+-- What a call releases after it returns.
+task v4_codegen_llvm_collect_owned_call_releases(parts: int, mir_id: int, body_id: int, rvalue_id: int) -> void {
+    if v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) == v4_ty_never { give back }
+    -- A borrowed result temporary belongs to this full expression, not to
+    -- the observer. Release it immediately after its last observer call.
+    pilot arg_id = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) - 1
+    repeat until arg_id < 0 {
+        pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
+        if v4_mir_rvalue_kind(mir_id, body_id, arg) == v4_mir_rvalue_lend {
+            pilot child = v4_mir_rvalue_lhs(mir_id, body_id, arg)
+            -- An int cell never made the inner word, and a join that
+            -- appends consumes its left operand itself.
+            pilot taken: bool = arg_id == 0 and (v4_codegen_llvm_is_append_join(mir_id, body_id, rvalue_id) or v4_codegen_llvm_concat_takes_left(mir_id, body_id, rvalue_id))
+            if v4_codegen_llvm_int_cell_inner(mir_id, body_id, rvalue_id) == child { taken = true }
+            -- A literal is constant data: releasing it does nothing.
+            if v4_mir_rvalue_kind(mir_id, body_id, child) == v4_mir_rvalue_const_word { taken = true }
+            if not taken and v4_mir_rvalue_ty(mir_id, body_id, child) == v4_ty_word and v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) {
+                v4_codegen_llvm_fragment_push(parts, "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n")
+            }
+        }
+        arg_id -= 1
+    }
+}
+
+-- This task calls itself once per nesting level of an expression, so it keeps
+-- few locals: Windows gives the compiler a 1 MB stack, and
+-- tests/v4_checked_numeric_codegen.py nests 256 levels. Lines that need no
+-- recursion belong in the helpers above.
 task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id: int, rvalue_id: int, target: word, borrowed: bool) -> void {
     if rvalue_id < 0 { give back }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
@@ -11316,69 +11390,15 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
             v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, lhs, v4_codegen_llvm_temp_value(body_id, lhs), false)
             v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, rhs, v4_codegen_llvm_temp_value(body_id, rhs), false)
         }
-        arg_id = 0
-        repeat until arg_id >= arg_count {
-            pilot line = v4_codegen_llvm_variadic_arg_prelude_line(mir_id, body_id, rvalue_id, arg_id)
-            if line != "" { v4_codegen_llvm_fragment_push(parts, line) }
-            arg_id += 1
-        }
-        pilot word_kind = v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id)
-        if word_kind != "" {
-            arg_id = 0
-            repeat until arg_id >= arg_count {
-                pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
-                pilot expected = v4_ty_word_intrinsic_param_type(word_kind, arg_id)
-                pilot arg_temp = v4_codegen_llvm_word_arg_temp(body_id, rvalue_id, arg_id)
-                v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, child, expected, arg_temp))
-                if expected == v4_ty_bool and word_kind != "from_bool" {
-                    v4_codegen_llvm_fragment_push(parts, "  " + arg_temp + ".wide = zext i1 " + v4_codegen_llvm_expected_value(mir_id, body_id, child, expected, arg_temp) + " to i64\n")
-                }
-                arg_id += 1
-            }
-        }
-        if word_kind == "from_bool" {
-            pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
-            v4_codegen_llvm_fragment_push(parts, "  %word.bool." + word_from_int(body_id) + "." + word_from_int(rvalue_id) + " = zext i1 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, arg) + " to i64\n")
-        }
-        if v4_mir_rvalue_op(mir_id, body_id, rvalue_id) == v4_mir_call_raw_ptr_write {
-            pilot pointer = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
-            pilot value = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 1)
-            pilot expected = v4_ty_raw_pointer_target_type(v4_mir_rvalue_ty(mir_id, body_id, pointer))
-            v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, value, expected, "%write." + word_from_int(body_id) + "." + word_from_int(rvalue_id)))
-        }
+        v4_codegen_llvm_collect_owned_call_casts(parts, mir_id, body_id, rvalue_id)
     } else {
         pilot lhs = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
         pilot rhs = v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id)
         v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, lhs, v4_codegen_llvm_temp_value(body_id, lhs), false)
         v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, rhs, v4_codegen_llvm_temp_value(body_id, rhs), false)
     }
-    if kind == v4_mir_rvalue_binary { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_binary_cast_lines(mir_id, body_id, rvalue_id)) }
-    if v4_codegen_llvm_rvalue_needs_instruction(mir_id, body_id, rvalue_id) {
-        pilot line = v4_codegen_llvm_rvalue_instruction(mir_id, body_id, rvalue_id, target)
-        if line != "" { v4_codegen_llvm_fragment_push(parts, "  " + line + "\n") }
-    }
-    if kind == v4_mir_rvalue_use_local { v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_move_clear_line(mir_id, body_id, rvalue_id)) }
-    if kind == v4_mir_rvalue_call and v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) != v4_ty_never {
-        -- A borrowed result temporary belongs to this full expression, not to
-        -- the observer. Release it immediately after its last observer call.
-        pilot arg_id = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) - 1
-        repeat until arg_id < 0 {
-            pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
-            if v4_mir_rvalue_kind(mir_id, body_id, arg) == v4_mir_rvalue_lend {
-                pilot child = v4_mir_rvalue_lhs(mir_id, body_id, arg)
-                -- An int cell never made the inner word, and a join that
-                -- appends consumes its left operand itself.
-                pilot taken: bool = arg_id == 0 and (v4_codegen_llvm_is_append_join(mir_id, body_id, rvalue_id) or v4_codegen_llvm_concat_takes_left(mir_id, body_id, rvalue_id))
-                if v4_codegen_llvm_int_cell_inner(mir_id, body_id, rvalue_id) == child { taken = true }
-                -- A literal is constant data: releasing it does nothing.
-                if v4_mir_rvalue_kind(mir_id, body_id, child) == v4_mir_rvalue_const_word { taken = true }
-                if not taken and v4_mir_rvalue_ty(mir_id, body_id, child) == v4_ty_word and v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) {
-                    v4_codegen_llvm_fragment_push(parts, "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n")
-                }
-            }
-            arg_id -= 1
-        }
-    }
+    v4_codegen_llvm_collect_owned_instruction_lines(parts, mir_id, body_id, rvalue_id, target, kind)
+    if kind == v4_mir_rvalue_call { v4_codegen_llvm_collect_owned_call_releases(parts, mir_id, body_id, rvalue_id) }
 }
 
 -- The operands of the inner call of a fused int cell, without the call.
