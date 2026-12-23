@@ -1,0 +1,50 @@
+-- Parts read off literals and parenthesized groups: the value is built once,
+-- in order, and a parenthesized place stays the place.
+-- expect: run
+-- stdout: 2
+-- stdout: inn
+-- stdout: b
+-- stdout: qr
+-- stdout: mk
+-- stdout: mk
+-- stdout: 5
+-- stdout: mk
+-- stdout: tu
+-- stdout: 2
+-- stdout: 2
+-- stdout: 2
+-- stdout: cd
+-- stdout: 4
+-- stdout: zz
+-- exit: 0
+
+shape S { n: word }
+shape N { s: S, k: int }
+
+task look(lend r: S) -> int { give back (r).n.length() }
+
+task mk() -> int {
+    say "mk"
+    give back 1
+}
+
+task main() -> int {
+    pilot w = "x" + "y"
+    pilot xs = ["a", "b"]
+    pilot p = S { n: "q" + "r" }
+    say S { n: w }.n.length()
+    say N { s: S { n: "in" + "n" }, k: 2 }.s.n
+    say (xs)[1]
+    say (p).n
+    say [mk(), 5, 6][mk()]
+    say (mk(), "t" + "u").1
+    say ("a" + "b").length()
+    pilot t = (("c" + "d", 2), 3)
+    say (t).0.1
+    say ((t.0)).1
+    say t.0.0
+    pilot q = S { n: "z" + "z" }
+    say look(lend q) + (q).n.length()
+    say q.n
+    give back 0
+}

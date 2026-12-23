@@ -8246,9 +8246,10 @@ task v4_mir_try_lower_computed_call(mir_id: int, body_id: int, stream_id: int, f
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, v4_mir_expr_text(stream_id, first, last + 1), "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
 }
 
--- True for `f(x).y`, `f(x).0.1`, `a.m(x)[i]` and chains of them: one or
--- more field, tuple-slot or index projections whose root is a call result
--- (a temporary), never a place and never a parenthesized group.
+-- True for `f(x).y`, `f(x).0.1`, `a.m(x)[i]`, `P { x: 1 }.x`, `(a, b).0`,
+-- `[a, b][i]` and chains of them: one or more field, tuple-slot or index
+-- projections whose root is a call result, a literal or a parenthesized
+-- group, never a bare place.
 task v4_mir_expr_is_call_rooted_projection(stream_id: int, first: int, last: int) -> bool {
     pilot end_token = last
     pilot projections = 0
@@ -8257,10 +8258,12 @@ task v4_mir_expr_is_call_rooted_projection(stream_id: int, first: int, last: int
         pilot val = v4_lex_token_syntax_value(stream_id, end_token)
         if val == ")" {
             pilot open = v4_mir_find_open_paren_token(stream_id, first, end_token)
-            give back projections > 0 and open > first
+            give back projections > 0 and open >= first
         }
+        if val == "}" { give back projections > 0 and v4_mir_find_open_brace_token(stream_id, first, end_token) > first }
         if val == "]" {
             pilot open_index = v4_mir_find_open_index_token(stream_id, first, end_token)
+            if open_index == first { give back projections > 0 }
             if open_index <= first { give back false }
             end_token = v4_mir_prev_nontrivia(stream_id, open_index - 1, first)
         } else {
@@ -8318,10 +8321,16 @@ task v4_mir_expr_is_const_rooted_projection(mir_id: int, body_id: int, stream_id
 task v4_mir_projected_temporary_place(mir_id: int, body_id: int, base: int, slot_ty: word, span: word) -> int {
     if base < 0 { give back 0 - 1 }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, base)
-    if v4_mir_temporary_row(mir_id, body_id, base) >= 0 and kind == v4_mir_rvalue_use_place {
-        -- The longer place replaces the read of its base, which no statement
-        -- evaluates; it must not count as a move of that part.
+    if kind == v4_mir_rvalue_use_place or kind == v4_mir_rvalue_use_local {
+        -- A temporary's part, or a parenthesized place (`(p).n`). The longer
+        -- place replaces the read of its base, which no statement evaluates;
+        -- it must not count as a move of that part.
         pilot place = v4_mir_rvalue_lhs(mir_id, body_id, base)
+        if kind == v4_mir_rvalue_use_local {
+            pilot local = v4_mir_rvalue_local_id(mir_id, body_id, base)
+            pilot name = v4_mir_local_name(mir_id, body_id, local)
+            place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, name, local, name, 0 - 1, span, v4_mir_local_ty(mir_id, body_id, local))
+        }
         v4_mir_restore_rvalue_slot(mir_id, body_id, base, v4_mir_rvalue_const_int, "0", "", 0 - 1, 0 - 1, span, v4_ty_int, "", "", "")
         give back place
     }
@@ -8339,7 +8348,7 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
     pilot call_rooted: bool = v4_mir_expr_is_call_rooted_projection(stream_id, first, last)
     if not call_rooted and not v4_mir_expr_is_const_rooted_projection(mir_id, body_id, stream_id, first, last) { give back 0 - 1 }
     pilot temporary_origin = "read from a constant"
-    if call_rooted { temporary_origin = "returned by a call" }
+    if call_rooted { temporary_origin = "in a temporary" }
     pilot expr_text = v4_mir_expr_text(stream_id, first, last + 1)
     if v4_lex_token_syntax_value(stream_id, last) == "]" {
         pilot open_index = v4_mir_find_open_index_token(stream_id, first, last)
