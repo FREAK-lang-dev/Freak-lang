@@ -6,13 +6,16 @@
      program := (program TASK...)
      TASK    := (task NAME (PARAM...) STMT EXPR TY)
      PARAM   := (val|lend|lendmut NAME TY)
-     TY      := int | bool | word
+     TY      := int | bool | word | (ref shared|mut TY)
      STMT    := (skip) | (let mut|fixed NAME EXPR) | (assign NAME EXPR)
               | (expr EXPR) | (seq STMT...) | (if EXPR STMT STMT)
-              | (while EXPR STMT)
+              | (while EXPR STMT) | (letref mut|fixed NAME REXPR)
+              | (setref NAME REXPR) | (store NAME EXPR) | (end NAME)
      EXPR    := (int N) | (bool true|false) | (word "S") | (var NAME)
-              | (len NAME) | (add|sub|lt|eq EXPR EXPR) | (call NAME ARG...)
+              | (len NAME) | (deref NAME) | (add|sub|lt|eq EXPR EXPR)
+              | (call NAME ARG...)
      ARG     := (val EXPR) | (lend NAME) | (lendmut NAME)
+     REXPR   := (lend NAME) | (lendmut NAME) | (var NAME)
 
    Output is one line:  check=accept|reject run=ok|wrong|timeout
    check is Kernel.check_program, which Checker.v proves sound
@@ -81,10 +84,12 @@ let tokenize (s : string) : sexp =
 
 let name = function Atom a -> a | _ -> bad "expected a name"
 
-let ty = function
+let rec ty = function
   | Atom "int" -> TInt
   | Atom "bool" -> TBool
   | Atom "word" -> TWord
+  | List [Atom "ref"; Atom "shared"; t] -> TRef (false, ty t)
+  | List [Atom "ref"; Atom "mut"; t] -> TRef (true, ty t)
   | _ -> bad "expected a type"
 
 let rec expr = function
@@ -95,6 +100,7 @@ let rec expr = function
   | List [Atom "word"; Str w] -> EWord w
   | List [Atom "var"; x] -> EVar (name x)
   | List [Atom "len"; x] -> ELen (name x)
+  | List [Atom "deref"; x] -> EDeref (name x)
   | List [Atom "add"; a; b] -> EBin (Add, expr a, expr b)
   | List [Atom "sub"; a; b] -> EBin (Sub, expr a, expr b)
   | List [Atom "lt"; a; b] -> EBin (Lt0, expr a, expr b)
@@ -109,6 +115,12 @@ and args = function
   | List [Atom "lendmut"; x] :: rest -> ALendMut (name x, args rest)
   | _ -> bad "malformed argument"
 
+let rexpr = function
+  | List [Atom "lend"; y] -> RLend (name y)
+  | List [Atom "lendmut"; y] -> RLendMut (name y)
+  | List [Atom "var"; y] -> RVar (name y)
+  | _ -> bad "malformed loan"
+
 let rec stmt = function
   | List [Atom "skip"] -> SSkip
   | List [Atom "let"; Atom "mut"; x; e] -> SLet (Mut, name x, expr e)
@@ -122,6 +134,11 @@ let rec stmt = function
            List.fold_left (fun acc s -> SSeq (stmt s, acc)) (stmt last) before)
   | List [Atom "if"; c; a; b] -> SIf (expr c, stmt a, stmt b)
   | List [Atom "while"; c; b] -> SWhile (expr c, stmt b)
+  | List [Atom "letref"; Atom "mut"; x; r] -> SLetRef (Mut, name x, rexpr r)
+  | List [Atom "letref"; Atom "fixed"; x; r] -> SLetRef (Fixed, name x, rexpr r)
+  | List [Atom "setref"; x; r] -> SSetRef (name x, rexpr r)
+  | List [Atom "store"; x; e] -> SStore (name x, expr e)
+  | List [Atom "end"; x] -> SEnd (name x)
   | _ -> bad "malformed statement"
 
 let param = function
