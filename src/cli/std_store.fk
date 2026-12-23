@@ -254,12 +254,14 @@ task cli_std_is_pinned(name: word) -> bool {
 -- admission path for ordinary builds and store operations. Reuse the bundle
 -- size limit; the bounded descriptor read also checks that the file is regular.
 pilot cli_std_report_read_problem = ""
+pilot cli_std_report_inspection_incomplete = false
 task cli_std_report_read_text(path: word) -> word {
     cli_std_report_read_problem = ""
     pilot read = fs::read_bytes_limit_ticket(path, FREAK_STD_BUNDLE_LIMIT)
     if not fs::result_ok(read) {
         fs::result_release(read)
         cli_std_report_read_problem = "unreadable file"
+        cli_std_report_inspection_incomplete = true
         give back ""
     }
     pilot bytes: ByteBuffer = fs::result_bytes(read)
@@ -314,6 +316,13 @@ task cli_std_fit_problem(manifest: int) -> word {
     pilot mut actual = ""
     if cli_std_version_report {
         actual = cli_payload_marker_value(cli_find_runtime_dir(), "freak_runtime_api")
+        -- Sentinel results from the anchored reader do not establish the
+        -- runtime's API level. In particular, ordinary reads can follow a
+        -- valid marker symlink that report mode deliberately refuses.
+        if actual == "missing" or actual == "unreadable" or actual == "oversized-marker" or actual == "resolution-error" {
+            cli_std_report_inspection_incomplete = true
+            give back "runtime API metadata could not be inspected"
+        }
     } else {
         actual = cli_payload_runtime_api_value(cli_find_runtime_dir())
     }
@@ -565,13 +574,14 @@ task cli_std_resolve() -> bool {
     if cli_std_resolved { cli_std_reset() }
     cli_std_resolved = true
     cli_std_resolved_key = project_key
+    cli_std_report_inspection_incomplete = false
     cli_std_notice = ""
     cli_std_error = ""
     cli_std_pin_file = ""
     pilot bundled_dir = cli_find_std_dir()
     pilot bundled = cli_std_read_manifest(bundled_dir, true)
     cli_std_bundled_version = stdm_get(bundled, "std.version")
-    if cli_std_version_report { cli_std_bundled_version_observed = cli_std_manifest_from_file and cli_std_last_error == "" and cli_std_valid_version(cli_std_bundled_version) }
+    if cli_std_version_report { cli_std_bundled_version_observed = cli_std_manifest_from_file and stdm_problem(bundled) == "" }
     if cli_std_bundled_version == "" { cli_std_bundled_version = FREAK_VERSION }
     array_release(bundled)
     cli_std_last_error = ""

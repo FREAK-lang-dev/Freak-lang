@@ -297,7 +297,12 @@ task cli_show_version_verbose() -> void {
     -- separately from the bundled markers, including project pins/fallbacks.
     cli_std_search_cwd = true
     cli_std_version_report = true
-    if cli_std_resolve() and cli_std_active_dir != "" and not cli_payload_is_resolution_error(cli_std_active_dir) {
+    pilot resolved = cli_std_resolve()
+    if cli_std_report_inspection_incomplete {
+        -- The resolver may return true with its bundled fallback even when
+        -- report-only inspection cannot establish what an ordinary build uses.
+        say "  Resolved stdlib bundle: unavailable (metadata inspection incomplete); see freak doctor --json"
+    } else if resolved and cli_std_active_dir != "" and not cli_payload_is_resolution_error(cli_std_active_dir) {
         if cli_std_active_dir != std_dir or cli_std_bundled_version_observed {
             say "  Resolved stdlib bundle: " + cli_version_marker_text(cli_std_active_version) + " (" + cli_std_active_source + ")"
         } else {
