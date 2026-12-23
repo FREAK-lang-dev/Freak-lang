@@ -1824,7 +1824,7 @@ task v4_codegen_llvm_c_library_names() -> word {
     names = names + "dlopen dlsym dup dup2 environ epoll_create1 epoll_ctl epoll_wait erf execv execve execvp exit exp exp2 "
     names = names + "explicit_bzero fabs faccessat fchmod fclose fcntl fcopyfile fdopen fdopendir ferror fflush fgetc fgetpos "
     names = names + "fgets fileno flock floor fmax fmin fmod fopen fork fprintf fputc fputs fread free freeaddrinfo freopen frexp "
-    names = names + "fscanf fseek fsetpos fstat fstatat fsync ftell ftruncate fwrite getaddrinfo getc getchar getcwd getenv "
+    names = names + "fscanf fseek fsetpos fstat fstatat fsync ftell ftruncate fwrite getaddrinfo getauxval getc getchar getcwd getenv "
     names = names + "geteuid gethostname getline getpeername getpgrp getpid getppid getrandom getrlimit gets getsockname "
     names = names + "getsockopt getuid gmtime_r gmtime_s htonl htons hypot index inet_ntop inet_pton ioctlsocket isalnum isalpha "
     names = names + "isatty iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit kevent kill kqueue labs "
