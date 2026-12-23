@@ -448,15 +448,18 @@ route words or an owned `dyn D` (a route literal, a shape literal holding a
 other discarded word-owning values (a plain `(word, int)` tuple) are
 released straight from the SSA value; a scalar slot projected out of a word-owning call result
 (`make("x", 4).n`) is read, then the call's result slot releases the whole
-temporary (`examples/drops_temporaries_native.fk`). Still refused by name:
-projections of word, list or dyn slots out of temporaries and chains through
-an element of a temporary (`native projections of temporaries that own words
-are not yet supported`; the projection would move out of the temporary),
-repeat fills through a program's own `Cloneable` impl (the slots after the
-first would need its `clone`, so `native repeat fills through a Cloneable impl
-are not yet supported`),
-aggregates owning more than 1024 words (drop glue is unrolled per leaf), and
-`result<word, word>` carriers inside route payloads. Projections of call results (`f(x).y`, `f(x).0`, `f(x)[i]`) lower
+temporary (`examples/drops_temporaries_native.fk`). Any other part of a
+temporary (`make().name`, `trio(5)[i].1`, `make().tags[0]`, `P { x: w }.x`,
+`XS[1]` of a list constant) and a method that borrows one (`make().tags.length()`,
+`P { x: 1 }.peek()`) read a hidden local: MIR stores the value in `_tmp`
+right before the statement that reads it (`v4_mir_temporary_place`), so Meiya
+checks its moves and loans and plans its drop at the end of the enclosing
+block, like any other local's (`examples/temporaries_native.fk`,
+`examples/temporaries_order_native.fk`). Aggregates owning more than 1024
+words stay refused by name (drop glue is unrolled per leaf); a list holds any
+number.
+
+Projections of call results (`f(x).y`, `f(x).0`, `f(x)[i]`) lower
 through the sealed MIR `Project` / `ProjectIndex` unary facts with bounds
 checks. Program: `examples/agg_abi_native.fk` (exact output, exit 42); the
 word-owning subset is also audited by `tests/v4_owned_word_codegen.py` under
@@ -877,8 +880,9 @@ points at a heap box the value owns:
   `@freak.dyn.present`, which panics with `list element was moved out; store
   a new one` before the null vtable is read.
 - **Carriers.** `maybe<dyn D>` and `result<dyn D, E>` hold the pair as their
-  `Some` or `Ok` field; the carrier's drop releases the box and an error
-  word. `check`, `?`, `or else` and reassignment move the box like a word.
+  payload, on either side of a result and beside any owned type, and so do
+  aggregates inside a carrier and lists of carriers; the carrier's drop
+  releases the active payload. `check`, `?`, `or else` and reassignment move the box like a word.
 - **Maps.** A `Map<K, dyn D>` value, or a shape that holds one, belongs to
   its entry: `m[k] = v`, `set` and a repeated literal key drop the old box,
   and so do `remove` and the map's own drop. `m[k].f()` and `lend m[k]` lend
@@ -895,9 +899,7 @@ points at a heap box the value owns:
 Refused by name: by-value reads of list elements that only hold a dyn value
 (a borrower of the element could not see the hole), moves out of map entries,
 `Map.get` of dyn values (it answers a copy), sets and map keys of dyn values
-(they are not hashable), lists of carriers of dyn values, carriers of
-aggregates that hold one, dyn values in a result's `Err` or beside an owned
-error other than a word, `move` captures (a closure environment owns nothing
+(they are not hashable), `move` captures (a closure environment owns nothing
 yet), and lists or aggregates holding dyn values as closure parameters.
 A discarded aggregate literal holding dyn values spills to a slot
 and drops like a local. Programs: `examples/dyn_owned_native.fk`,
@@ -1007,25 +1009,26 @@ type-erased pool:
   `lend mut` list argument. Reading `xs[i]` moves the element out (a
   carrier is not Copy, even `maybe<int>`) and leaves the zero carrier, so
   the list's drop skips it and Meiya refuses the list afterwards. The
-  element drop helper releases a carrier's one word field (an inactive
-  payload is zero), a `for each` copy clones that field only when it holds
-  a word, and `xs[i] = v` releases the old word through `DropSlot`. A
+  element drop helper releases a carrier's active payload (an inactive
+  payload is zero), a `for each` copy clones it, and `xs[i] = v` releases the old word through `DropSlot`. A
   carrier type reached only through a list (`List<result<char, word>>`
   with no carrier value in any body) still gets its type definition.
 
 `[v; N]` over a word, a list, or a fixed array or tuple of them (parts that are
 Copy or cloned the same way, `v4_ty_type_has_builtin_clone`) moves v into slot
 0 and clones it into the others (bible 1.15): a word through the word clone, the
-rest through `@"freak.list.clone.T"` over the fill's entry-block slot. A task
+rest through `@"freak.list.clone.T"` over the fill's entry-block slot. A value
+whose type has its own `Cloneable` impl is cloned by that impl's `clone`, through
+the private shim `@"freak.clone.impl.T"` (`examples/fill_cloneable_native.fk`).
+A non-zero literal or fill holds at most 4096 slots
+(`v4_codegen_llvm_literal_slot_limit`; each is one insert). A task
 value, alone or in another type, takes and gives back lists with the direct
 call ABI: the callee owns its
 parameter, the caller the result. Program: `examples/lists_fill_native.fk`.
 
 Refused by name: list operators (including equality of aggregates that
 hold lists, and carrier element equality), moved list captures, repeat
-fills of zero slots, carrier elements whose payload is an aggregate owning words,
-another carrier, a Shared handle or a loan (element glue has no handle
-retain or release), and user declarations of `realloc`/`free` in a module
+fills of zero slots, carrier elements whose payload is a loan, and user declarations of `realloc`/`free` in a module
 that uses lists. Programs: `examples/lists_native.fk` (exact
 output, exit 0, and an out-of-bounds panic run; fifteen named rejections)
 and `examples/lists_nested_native.fk` (exact output, exit 0; the layout
@@ -1039,9 +1042,10 @@ defined or declared), and `examples/lists_sums_native.fk` (exact output,
 exit 0; carrier layouts on four targets, each element drop helper
 releases the carrier's word field before `free` and each clone helper
 skips an empty one; `NATIVE_LIST_SUMS_REJECTED`).
-MIR also
-refuses control flow inside any index operand (`xs[f()?]`,
-`xs[pick(a and b)]`) until index operands are wired (#274).
+Index operands are wired like call arguments (#274): `xs[f()?]` and
+`xs[pick(a and b)]` evaluate from the root outwards, in reads, loans and the
+targets of stores, and a store evaluates them before its value
+(`examples/operand_flow_native.fk`).
 
 ### Native maps and sets
 
@@ -1073,8 +1077,8 @@ which no operation exposes.
   typed or inferred: MIR wires them like list elements, so entries run in
   order, a skipped operand never runs and a `?` that propagates stops the
   entries after it. Lookup keys, `set` / `add` arguments and `m[k] = v`
-  values still refuse control flow by name (`control flow inside a map key
-  is not yet supported`); codegen refuses an and/or entry MIR did not wire.
+  keys and values are wired the same way; codegen refuses an and/or entry
+  MIR did not wire.
 - **Loans.** A lookup lends its word key. `set`, `add` and `remove` take a
   `lend mut` of the receiver and the reads a `lend`, so a lend of `m[k]` is
   a loan of the map: Meiya refuses an insert, a remove or a move of the map
@@ -1159,15 +1163,13 @@ are atomic, because bible 7.18 calls `Shared<T>` atomic:
 
 Handles cross FREAK calls by value and as `lend` / `lend mut`, and ride in
 `maybe` / `result` carriers (`upgrade`, `or else`, user returns), task values
-and closures. A carrier drop releases its `Some` or `Ok` handle and an error
-word, so a result holds a handle only in `Ok`, beside a word or an error that
-owns nothing. Guard and view projections
+and closures. A carrier drop releases the active payload,
+and either side of a result may hold one, beside any owned type. Guard and view projections
 are borrowed storage inside the box: Meiya refuses to move a field out of a
 guard (`Meiya refuses to move out of a SharedMut guard`) or out of a view
 (a lend holder); copy, lend or store a replacement instead. Refused by
-name: handles in a result's `Err`, a handle in `Ok` beside an owned error
-other than a word, lists of carriers of handles, `maybe`/`result` payloads in
-a box when they hold a handle, `dyn` value or loan themselves, views of a payload whose loan
+name: `maybe`/`result` payloads in a box when they hold a guard, `dyn` value
+or loan, views of a payload whose loan
 is not an address (`Shared<word>`), payloads owning more than 1024 words (the
 drop helper releases each one), `Shared::new` of a value that is already an
 owned `dyn D` (share the concrete value), whole stores through an erased
