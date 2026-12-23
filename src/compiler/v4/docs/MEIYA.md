@@ -73,6 +73,117 @@ A body is `clean` or `blocked`. Any error stops the build after the
   escape. The `trust me` honor ladder and the raw-pointer surface are carried
   in MIR alongside these facts (see the record below).
 
+## Ownership contract
+
+What owns a value, who drops it, and where each rule is proven. Evidence
+names are `tests/v4_safety/cases/` files unless they start with `examples/`
+or `tests/`; `tests/v4_review_guards/test_ownership_contract.py` checks that
+every one exists.
+
+**Aggregates.** A shape, tuple, fixed array, route, `maybe` or `result` owns
+the owned values in its slots; a list, map or set owns its elements.
+
+- Moving a whole aggregate moves every part. Moving one part (`p.name`,
+  `t.1[0]`) leaves the others with the owner: the part cannot be read again,
+  the whole cannot be used, and the rest still drops at the owner's end. A
+  store to the part repairs it.
+  Evidence: `borrowck_moves/partial_move_sibling_fields`,
+  `borrowck_moves/partial_move_then_whole_use`,
+  `borrowck_moves/partial_move_repaired`,
+  `borrowck_moves/partial_move_repaired_one_branch`,
+  `examples/drops_native.fk`.
+- A part moved on some paths only is empty at the join, and its release of an
+  empty part does nothing; a whole aggregate moved on some paths only has a
+  drop flag. An element moved out of a list leaves a hole that a later read
+  refuses. Evidence: `borrowck_moves/branch_reinit_only_one_arm`,
+  `dyn/list_element_hole_panics`, `examples/lists_nested_native.fk`.
+- A store into a slot releases the slot's old value after the new one is
+  built. Evidence: `borrowck_moves/move_into_own_reassignment`,
+  `borrowck_moves/self_store_shadowed`, `examples/drops_try_native.fk`.
+- A part read off a temporary keeps that part and releases the rest at the
+  end of the statement's block. Evidence:
+  `borrowck_moves/temporary_part_use_after_move`,
+  `examples/temporaries_native.fk`.
+- A `when` or `check` arm takes only the part it binds. Evidence:
+  `borrowck_moves/when_payload_move_then_use`,
+  `examples/when_places_native.fk`.
+
+**Closure environments.** The environment lives in the frame that creates the
+closure.
+
+- A borrow or `mut` capture is the address of the owner's storage. The owner
+  keeps the value and drops it; a store through a `mut` capture releases the
+  old value in place. A `copy` capture is refused for owned values.
+  Evidence: `borrowck_closures/mut_capture_blocks_observe`,
+  `borrowck_closures/mut_closure_result_twice_run`,
+  `borrowck_closures/copy_capture_word`.
+- `move` moves the value into the environment, whose first word is its
+  release. The one call hands every captured value to the body, which drops
+  what it does not move on; a closure that is never called releases the
+  environment where it goes out of scope, under a flag when only some paths
+  call it. Evidence: `borrowck_closures/move_capture_conditional_run`,
+  `borrowck_closures/generic_closure_word_move_capture`,
+  `borrowck_closures/dyn_capture_moved_in`,
+  `examples/closures_owned_native.fk`.
+- An owning closure is one owner: it moves on assignment, and a second call
+  is a use after move. It never leaves its frame. Returning it, passing it as
+  a task value or storing it in another value is refused by name, because a
+  task value is a Copy pair of pointers that cannot own an environment.
+  Evidence: `borrowck_closures/oneshot_called_twice`,
+  `borrowck_closures/move_capture_then_use`, and the refusals in
+  `check_v4_native_closures_owned`.
+
+**Receivers and lends.** The mode in the signature decides, not the call
+site.
+
+- A by-value parameter or `self` is the callee's: it moves in at the call and
+  the callee drops it. Evidence: `borrowck_moves/method_value_self_consumes`,
+  `borrowck_moves/say_by_value_self_word_run`.
+- `lend` / `lend mut` (and `lend self` / `lend mut self`) is the address of
+  the caller's place. The callee never drops it and cannot move out of it; a
+  whole store through `lend mut` releases the caller's old value. Evidence:
+  `borrowck_lends/move_out_of_lend_param`,
+  `borrowck_lends/method_lend_self_write`,
+  `borrowck_moves/method_lend_mut_self_reuse`, `examples/lend_abi_native.fk`.
+- A returned loan owns nothing and keeps its arguments on loan while it is
+  used; a plain result ends the call's loans. Evidence:
+  `borrowck_lends/binary_result_loan_ends_run`,
+  `borrowck_lends/loan_local_reborrow_outlives`,
+  `borrowck_closures/mut_closure_result_twice_run`.
+- A receiver that is a temporary is stored first and dropped by the caller.
+  Evidence: `examples/temporaries_order_native.fk`.
+- A C boundary owns nothing: owned values cross only as `lend word` bytes.
+  Evidence: `examples/c_words_native.fk`.
+
+**Generics.** Ownership is decided per instance, after substitution. The
+template is checked for every type argument (a `T` moves unless it is known
+to be Copy), then each instance gets its own Meiya check, its own drop plan
+and its own closures, so `T = int` drops nothing where `T = List<word>` drops
+a list. No template reaches codegen. Evidence:
+`borrowck_moves/generic_instances_own_run`,
+`borrowck_moves/statement_generic_instance_moves_twice`,
+`borrowck_closures/generic_closure_word_move_capture`,
+`examples/generics_native.fk`, `examples/generics_lists_native.fk`,
+`tests/generic_instance_snapshot_smoke.fk`.
+
+**Panic path.** A panic ends the process: it reports, flushes and exits
+(status 101) or aborts, and unwinds no frame. No value is dropped on that
+path, no cleanup list names one, and codegen emits no landing pad, so a value
+that is half moved when the panic happens is never released twice. Unwinding
+(tier 5) replaces this rule with cleanup blocks from the same drop plan.
+Evidence: `borrowck_moves/panic_leaves_owners_alone`,
+`borrowck_moves/eventually_panic_ends_exit_path`,
+`numeric/trap_uses_panic_status`.
+
+**What Runtime MIR reads.** Whether a value is moved, needs a drop, its drop
+mode, whether it needs a flag and where cleanup runs are sealed in the drop
+plan. A body's loan set and its return-loan origins are Meiya facts too
+(`v4_borrowck_result_path_count` with `v4_borrowck_path_kind` rows `Loan`,
+`LoanMut`, `ReturnLoan` and `ReturnLoanMut`), valid while
+`v4_borrowck_result_is_current` holds. Runtime MIR carries no loans, so the
+transform reads neither, and a Runtime MIR snapshot does not exist: the plan
+is recomputed from Built MIR, and no snapshot code names it.
+
 ## What Meiya refuses by name
 
 When a program is outside what Meiya can prove sound yet, it says so instead
@@ -218,8 +329,7 @@ analysis-only operation is left; every cleanup block ends in its exit's
 terminator; every block still has exactly one terminator.
 
 **Not in this contract:** a Runtime MIR snapshot (none until a consumer needs
-one), panic-path cleanup (waits for unwinding) and generic ownership before
-monomorphization.
+one) and panic-path cleanup (waits for unwinding).
 
 **Transition.** The sealed drop plan (`v4_mir_drop_plan_*`) already carries
 the drop rows above for owned locals. `freak_mir_transform` owns the Meiya
