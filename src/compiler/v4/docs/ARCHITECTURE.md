@@ -176,16 +176,15 @@ stored call spellings through canonical TY queries and never call construction
 tasks. Return-loan source mapping remains Meiya-owned interpretation of
 Built-MIR plus TY facts; persisting that derived policy would require an
 explicitly versioned semantic/snapshot slice rather than this mechanical move.
-The builder still
-calls `freak_span`, `freak_diag`, `freak_lex`, and `freak_parse` directly while
-the remaining token-based lowering families move behind semantic HIR/TY facts.
-`check_v4.py` pins every direct span, diagnostic, lexer, parser, token-kind, and
-span-sentinel symbol in an exact shrinking allowlist: additions fail, and
-removals require the list to shrink in the same patch. The editor's existing
-token-facing MIR helper calls resolve through `freak_mir_build` in this
-mechanical slice; moving those source views to their eventual semantic owner
-remains a separate tooling boundary slice and does not move editor facts or
-storage into the builder.
+The builder
+calls `freak_span` and `freak_diag` directly and reads no token. `freak_hir`
+owns the source forms: tasks that take a stream and a pair of positions and say
+how that region is written. TY, the builder and the editor ask those.
+`check_v4.py` pins every direct span, diagnostic and span-sentinel symbol in an
+exact allowlist and holds the lexer, parser, token-kind and expansion lists at
+empty. HIR's literal scans are private to it, and its cursor and doc-comment
+readers are for the editor alone. Source forms are computed when asked; they
+are not HIR rows and are not in the HIR snapshot.
 
 `freak_expand` is currently an identity-only architecture stage. Its internal
 ExpandedFile arena records an internal arena id, source file, forwarded parse
