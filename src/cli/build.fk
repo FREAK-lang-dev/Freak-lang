@@ -3998,6 +3998,18 @@ task cli_std_marker_bytes_value(bytes: ByteBuffer) -> word {
     give back contents
 }
 
+-- Package managers reach the payload through a link: Scoop's `current` is a
+-- junction, a Homebrew prefix may be a symlink. An anchored open refuses links
+-- on the way, so resolve the selected directory first. Files under it are
+-- still read without following a link.
+task cli_open_payload_dir(payload_dir: word) -> int {
+    pilot resolved = fs::canonical_path(payload_dir)
+    if not fs::result_ok(resolved) { give back resolved }
+    pilot directory = fs::open_dir_ticket(fs::result_word(resolved))
+    fs::result_release(resolved)
+    give back directory
+}
+
 task cli_payload_marker_value(payload_dir: word, marker_name: word) -> word {
     if payload_dir == "" { give back "missing" }
     if cli_payload_is_resolution_error(payload_dir) { give back "resolution-error" }
@@ -4012,7 +4024,7 @@ task cli_payload_marker_value(payload_dir: word, marker_name: word) -> word {
     fs::result_release(info)
     if kind != 1 { give back "unreadable" }
     if size > 4096 { give back "oversized-marker" }
-    pilot directory = fs::open_dir_ticket(payload_dir)
+    pilot directory = cli_open_payload_dir(payload_dir)
     if not fs::result_ok(directory) {
         fs::result_release(directory)
         give back "unreadable"

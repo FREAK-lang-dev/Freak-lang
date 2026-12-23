@@ -113,6 +113,31 @@ def check_marker_decoder(repo: Path, root: Path, invoke) -> None:
     print("PASS C/LLVM exact marker decoder: framing, all 256 bytes, path encoding, 4096-byte bound")
 
 
+def check_linked_payload(root: Path, payload: Path, env: dict[str, str], invoke) -> None:
+    """Scoop's `current` is a junction and a Homebrew prefix may be a symlink."""
+    link = root / "current"
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(payload), str(link))
+    else:
+        link.symlink_to(payload, target_is_directory=True)
+    selected = env["FREAK_HOME"]
+    env["FREAK_HOME"] = str(link)
+    try:
+        source = root / "linked.fk"
+        source.write_text('task main() { say "LINKED_PAYLOAD" }\n', encoding="utf-8")
+        result = invoke("run", str(source))
+        assert result.returncode == 0 and "LINKED_PAYLOAD" in result.stdout, result.stdout + result.stderr
+        created = invoke("init", str(root / "linked-project"))
+        assert created.returncode == 0, created.stdout + created.stderr
+        assert (root / "linked-project/hangar.toml").is_file()
+    finally:
+        env["FREAK_HOME"] = selected
+        # Removes the link, never the payload behind it.
+        link.rmdir() if sys.platform == "win32" else link.unlink()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("freak", nargs="?", type=Path)
@@ -159,6 +184,7 @@ def main() -> int:
         env["FREAK_UPGRADE_SCRIPT"] = str(fix)
 
         check_marker_decoder(repo, root, invoke)
+        check_linked_payload(root, payload, env, invoke)
         for backend in ("--c", "--llvm"):
             warm = root / f"warm{backend}.fk"
             cold = root / f"cold{backend}.fk"

@@ -44,7 +44,7 @@ class MarkerTransportChecks(unittest.TestCase):
             "fs::result_release(info)",
             'if kind != 1 { give back "unreadable" }',
             'if size > 4096 { give back "oversized-marker" }',
-            "pilot directory = fs::open_dir_ticket(payload_dir)",
+            "pilot directory = cli_open_payload_dir(payload_dir)",
             'pilot read = fs::read_relative_bytes_limit_ticket(directory, marker_name, 4096)',
             "fs::result_release(directory)",
             "if not fs::result_ok(read)",
