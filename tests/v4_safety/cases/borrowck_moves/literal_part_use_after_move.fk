@@ -1,0 +1,13 @@
+-- A part read straight off a literal still moves what the literal was built
+-- from.
+-- expect: reject borrowck
+-- error: already moved
+
+shape Tag { name: word }
+
+task main() -> int {
+    pilot w = "a" + "b"
+    say Tag { name: w }.name
+    say w
+    give back 0
+}
