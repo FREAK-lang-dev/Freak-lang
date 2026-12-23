@@ -36,7 +36,8 @@ What maps, and how:
                       r.clone(), r.f, r.f = e, say r, and passing r to a
                       lend / lend mut parameter, all through the loan.
                       Passing a lend mut loan local to a task moves it, as
-                      in Meiya: an (end r) follows the statement.
+                      in Meiya: an (end r) follows the statement, so a
+                      name read later in that statement is refused.
                       A loan ends at its last use (NLL): a liveness pass
                       (nll below) puts an (end r) right after each point
                       where r stops being live, inside if arms too, and
@@ -207,6 +208,7 @@ class Translator:
         self.counter = 0
         self.kinds: dict[str, str] = {}  # kernel name -> "loan" / "plain", per task
         self.moved: list[str] = []       # lend mut loan locals the statement passed on
+        self.passed_on = False           # a call in this statement already moved one
 
     # ---- token helpers -------------------------------------------------
     def peek(self, k: int = 0) -> Tok:
@@ -390,9 +392,10 @@ class Translator:
                 ret = expr
                 continue
             outer, self.moved = self.moved, []
+            outer_passed, self.passed_on = self.passed_on, False
             stmts.extend(self.parse_stmt(scope))
             stmts.extend(f"(end {kname})" for kname in dict.fromkeys(self.moved))
-            self.moved = outer
+            self.moved, self.passed_on = outer, outer_passed
         self.expect("}")
         return "(seq " + " ".join(stmts) + ")" if stmts else "(skip)", ret
 
@@ -705,6 +708,11 @@ class Translator:
         name = tok.text
         if name in BOOL_WORDS:
             return f"(bool {BOOL_WORDS[name]})", "bool"
+        if self.passed_on:
+            # The moved loan only ends after the statement, so a name read
+            # after the moving call would see it still live: V4 has already
+            # moved it there. Literals are harmless.
+            raise OutOfFragment("name used after a call passed on a lend mut loan in the same statement")
         if name == "process" and self.at("::") and self.at("args_count", 1) \
                 and self.at("(", 2) and self.at(")", 3):
             self.i += 4
@@ -786,6 +794,7 @@ class Translator:
         sig = self.sigs[name]
         self.expect("(")
         args = []
+        passed: list[str] = []
         while not self.at(")"):
             if self.at("lend"):
                 self.take()
@@ -800,6 +809,7 @@ class Translator:
             elif self.loan_local(scope) and len(args) < len(sig.params):
                 # A loan local passed to a lend parameter lends what it holds.
                 source = self.take().text
+                passed.append(source)
                 mode = sig.params[len(args)][0]
                 if mode == "val":
                     raise OutOfFragment("loan local passed by value")
@@ -825,6 +835,8 @@ class Translator:
             if self.kernel_type(ty) != self.kernel_type(pty) or ty != pty:
                 raise OutOfFragment("argument type mismatch")
             out.append(f"({kind} {item})")
+        if any(loan_mut(scope[source]) for source in passed):
+            self.passed_on = True
         ret = sig.ret or "int"
         return f"(call {name}{' ' if out else ''}{' '.join(out)})", ret
 
