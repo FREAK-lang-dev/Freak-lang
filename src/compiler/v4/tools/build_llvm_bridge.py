@@ -216,7 +216,10 @@ def system_libraries(root: Path) -> list[str]:
         lto = root / "lib" / "libLTO.dylib"
         if not lto.is_file():
             raise RuntimeError(f"{lto} is missing; fetch the pinned LLVM again")
-        return ["-lz", "-lc++", f"-Wl,-lto_library,{lto}", str(zstd_stub_object())]
+        # Reuse compiled ThinLTO code between links; see tools/irbuilder_cli.py.
+        cache = os.environ.get("FREAK_LTO_CACHE")
+        cached = [f"-Wl,-cache_path_lto,{Path(cache).resolve()}"] if cache else []
+        return ["-lz", "-lc++", f"-Wl,-lto_library,{lto}", *cached, str(zstd_stub_object())]
     if sys.platform == "win32":
         return ["-lpsapi", "-lshell32", "-lole32", "-luuid", "-ladvapi32", "-lntdll", "-lws2_32", "-lstdc++"]
     libraries = ["-lrt", "-ldl", "-lpthread", "-lm", "-lz", "-lstdc++"]
