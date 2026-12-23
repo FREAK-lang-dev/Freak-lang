@@ -9623,17 +9623,28 @@ task v4_hir_call_is_generic_method(stream_id: int, first: int, last: int) -> boo
     give back v4_hir_call_method_type_arg_open(stream_id, method_token, open_token) >= 0
 }
 
+-- Keywords V4 admits as local names (as V3.5 does) that never stand before an
+-- operand: `max + 1` reads a local called max. The rest either take an
+-- operand (`not -x`, `or -x`) or start a statement (`say -x`), so a sign
+-- after them is unary.
+task v4_hir_expr_keyword_is_name(stream_id: int, token_id: int, value: word) -> bool {
+    if value == "back" {
+        pilot before = v4_hir_form_previous(stream_id, token_id - 1, 0)
+        give back before < 0 or v4_lex_token_syntax_value(stream_id, before) != "give"
+    }
+    if value == "sessions" or value == "max" or value == "times" or value == "result" or value == "arc" or value == "training" or value == "me" or value == "trust" or value == "give" { give back true }
+    if value == "ok" or value == "err" or value == "some" or value == "route" or value == "variant" or value == "shape" or value == "task" or value == "alias" or value == "doctrine" or value == "launch" or value == "extern" { give back true }
+    give back value == "each"
+}
+
 task v4_hir_expr_operand_ends_at(stream_id: int, token_id: int) -> bool {
     pilot tok_type = v4_lex_token_type(stream_id, token_id)
     pilot val = v4_lex_token_syntax_value(stream_id, token_id)
     if tok_type == v4_tok_ident or tok_type == v4_tok_int or tok_type == v4_tok_float or tok_type == v4_tok_string or tok_type == v4_tok_bool or tok_type == v4_tok_char {
         give back true
     }
-    -- sessions is already admitted as a local name. Its keyword token must
-    -- remain an operand when scanning comparisons and other binary operators.
-    if val == "?" or val == "nobody" or val == "sessions" {
-        give back true
-    }
+    if val == "?" or val == "nobody" { give back true }
+    if tok_type == v4_tok_keyword and v4_hir_expr_keyword_is_name(stream_id, token_id, val) { give back true }
     -- A postfix TSUNDERE (bible 5.4) ends its operand.
     if val == "TSUNDERE" and tok_type == v4_tok_keyword {
         give back true
