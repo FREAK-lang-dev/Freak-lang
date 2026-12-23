@@ -366,13 +366,15 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         v4_build_llvm_abort(1, "entry")
         give back
     }
+    -- Spans are offsets into the joined input of a module build.
+    pilot debug_input = entry
+    if v4_module_build_active() { debug_input = v4_module_graph_input }
     if v4_build_llvm_debug_mode() != "" {
-        -- Spans are offsets into the joined input of a module build.
-        pilot debug_input = entry
-        if v4_module_build_active() { debug_input = v4_module_graph_input }
         v4_codegen_llvm_debug_lines_enable(path, debug_input)
         v4_codegen_llvm_debug_directory_set(v4_build_llvm_debug_directory())
     }
+    -- A failed check names its file, line, source and values.
+    v4_codegen_llvm_panic_sites_enable(path, debug_input)
     pilot codegen = v4_codegen_llvm_lower_owned_mir_with_borrow(0, mir, v4_build_llvm_panic_policy(), borrowck)
     errors += v4_codegen_llvm_diag_count(codegen)
     say "v4-build-stage=codegen diagnostics=" + word_from_int(v4_codegen_llvm_diag_count(codegen))
