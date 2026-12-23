@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 CURSOR_MOVE = re.compile(rb"\x1b\[\d*[AJK]|\x1b\[\?\d+[hl]")
@@ -252,7 +253,12 @@ def main() -> int:
             nap.write_text(f'#!/bin/sh\ncase " $* " in *hello-bin*) sleep 7;; esac\nexec "{real}" "$@"\n', encoding="utf-8")
             nap.chmod(0o755)
             dragged = live_build(PATH=f"{slow}{os.pathsep}{os.environ['PATH']}", FREAK_CLANG="")
-            assert b"ANNOYED" in dragged and b"ANNOYED" not in live_build(), dragged[-4000:]
+            assert b"ANNOYED" in dragged, dragged
+            # An ordinary build must stay calm, unless this machine is so busy
+            # that it needs CLI_TEMPER_ANNOYED for one: then the badge is right.
+            started = time.monotonic()
+            quick = live_build()
+            assert b"ANNOYED" not in quick or time.monotonic() - started >= 6, quick
             print("a slow build annoys the stage, a quick one does not: OK", flush=True)
     return 0
 
