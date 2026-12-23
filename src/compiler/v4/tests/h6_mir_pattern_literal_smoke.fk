@@ -115,6 +115,7 @@ task h6_pattern_run() -> void {
     say "h6-pattern fields=" + word_from_bool(v4_mir_named_brace_pattern_field_count(h6_pattern_fields) == 2 and v4_mir_named_brace_field_name(v4_mir_named_brace_pattern_field(h6_pattern_fields, 0)) == "x" and v4_mir_named_brace_field_pattern(v4_mir_named_brace_pattern_field(h6_pattern_fields, 1)) == "\"}\"") + " escaped=" + word_from_bool(v4_mir_tuple_pattern_slot_count(h6_pattern_escaped) == 2 and v4_mir_tuple_pattern_slot(h6_pattern_escaped, 1) == "\"else\"")
     say "h6-pattern scopes=" + word_from_bool(v4_mir_pattern_scope_separator("\"Fake::Case\"") == -1 and v4_mir_pattern_scope_separator("Route::Case") == 5)
     say "h6-pattern chars=" + word_from_bool(v4_mir_tuple_pattern_slot_count(h6_pattern_chars) == 4) + " nested=" + word_from_bool(v4_mir_tuple_pattern_slot_count(h6_pattern_nested) == 2 and v4_mir_bracket_pattern_slot_count(v4_mir_tuple_pattern_slot(h6_pattern_nested, 0)) == 2)
+    -- `when value` reads the named subject in place, so the body holds one local.
     pilot h6_pattern_word_body = v4_mir_lookup_body_name(h6_pattern_mir, "word_case")
     pilot h6_pattern_exact = true
     pilot h6_pattern_word_counted = 0
@@ -127,7 +128,7 @@ task h6_pattern_run() -> void {
         }
         h6_pattern_value += 1
     }
-    say "h6-pattern keyword-data=" + word_from_bool(h6_pattern_exact and h6_pattern_word_counted == 2 and v4_mir_body_local_count(h6_pattern_mir, h6_pattern_word_body) == 2 and v4_mir_local_name(h6_pattern_mir, h6_pattern_word_body, 0) == "value" and v4_mir_local_name(h6_pattern_mir, h6_pattern_word_body, 1) == "_when_subject" and v4_mir_find_local(h6_pattern_mir, h6_pattern_word_body, "nobody") == -1 and v4_mir_find_local(h6_pattern_mir, h6_pattern_word_body, "or") == -1)
+    say "h6-pattern keyword-data=" + word_from_bool(h6_pattern_exact and h6_pattern_word_counted == 2 and v4_mir_body_local_count(h6_pattern_mir, h6_pattern_word_body) == 1 and v4_mir_local_name(h6_pattern_mir, h6_pattern_word_body, 0) == "value" and v4_mir_find_local(h6_pattern_mir, h6_pattern_word_body, "nobody") == -1 and v4_mir_find_local(h6_pattern_mir, h6_pattern_word_body, "or") == -1)
 }
 
 h6_pattern_run()
