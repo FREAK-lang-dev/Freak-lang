@@ -684,11 +684,11 @@ task v4_editor_impl_method_explicit_param_name_span(ty_id: int, hir_item: int, m
     if v4_ty_impl_method_is_instance(ty_id, hir_item, method_id) {
         shift = 1
     }
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id + shift)
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id + shift)
     if start_token < 0 {
         give back V4_NO_SPAN
     }
-    pilot name_token = v4_ty_skip_trivia(stream_id, start_token)
+    pilot name_token = v4_hir_form_next(stream_id, start_token)
     if name_token < 0 {
         give back V4_NO_SPAN
     }
@@ -722,11 +722,11 @@ task v4_editor_doctrine_method_explicit_param_name_span(ty_id: int, sig_id: int,
     if v4_ty_doctrine_method_is_instance(ty_id, sig_id, method_id) {
         shift = 1
     }
-    pilot start_token = v4_ty_param_segment_start_from_tokens(stream_id, open_token, close_token, param_id + shift)
+    pilot start_token = v4_hir_form_param_first(stream_id, open_token, close_token, param_id + shift)
     if stream_id < 0 or start_token < 0 {
         give back V4_NO_SPAN
     }
-    pilot name_token = v4_ty_skip_trivia(stream_id, start_token)
+    pilot name_token = v4_hir_form_next(stream_id, start_token)
     if name_token < 0 {
         give back V4_NO_SPAN
     }
@@ -744,7 +744,7 @@ task v4_editor_impl_method_name_span(ty_id: int, hir_item: int, method_id: int) 
     if start_token < 0 {
         give back V4_NO_SPAN
     }
-    pilot name_token = v4_ty_skip_trivia(stream_id, start_token + 1)
+    pilot name_token = v4_hir_form_next(stream_id, start_token + 1)
     if name_token < 0 {
         give back V4_NO_SPAN
     }
@@ -760,7 +760,7 @@ task v4_editor_impl_method_decl_id_at_token(ty_id: int, hir_item: int, stream_id
     repeat until method_id >= method_count {
         if v4_ty_impl_method_name(ty_id, hir_item, method_id) == token_value {
             pilot start_token = v4_ty_impl_method_start_token(ty_id, hir_item, method_id)
-            pilot name_token = v4_ty_skip_trivia(stream_id, start_token + 1)
+            pilot name_token = v4_hir_form_next(stream_id, start_token + 1)
             if name_token == token_id {
                 give back method_id
             }
@@ -843,7 +843,7 @@ task v4_editor_doctrine_method_name_span(ty_id: int, sig_id: int, method_id: int
     if stream_id < 0 or start_token < 0 {
         give back V4_NO_SPAN
     }
-    pilot name_token = v4_ty_skip_trivia(stream_id, start_token + 1)
+    pilot name_token = v4_hir_form_next(stream_id, start_token + 1)
     if name_token < 0 {
         give back V4_NO_SPAN
     }
