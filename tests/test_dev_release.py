@@ -105,7 +105,8 @@ class Promotion(unittest.TestCase):
         self.assertEqual(dev_release.promotion_problems({
             "VERSION": ["0.16.1", "0.17.0"],
             "docs/releases/v0.17.0.md": ["# FREAK 0.17.0"],
-            "src/compiler/v3/globals.fk": ['pilot FREAK_VERSION = "0.16.1"', 'pilot FREAK_VERSION = "0.17.0"'],
+            "src/compiler/v3/globals.fk": ['pilot FREAK_VERSION = "0.16.1"', 'pilot FREAK_VERSION = "0.17.0"',
+                                           'pilot FREAK_BUILD_VERSION = "0.17.1-dev"'],
             "src/cli/version.fk": ['pilot CLI_CODENAME = "Afterburner"'],
         }), [])
 
@@ -116,7 +117,7 @@ class Promotion(unittest.TestCase):
 
     def test_version_lines_still_exist(self) -> None:
         # If one is renamed, check-promotion would refuse every release.
-        for path, names in {"src/compiler/v3/globals.fk": 2, "src/cli/version.fk": 1}.items():
+        for path, names in {"src/compiler/v3/globals.fk": 3, "src/cli/version.fk": 1}.items():
             lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
             self.assertEqual(sum(bool(dev_release.PROMOTION_LINES[path].match(line)) for line in lines), names, path)
 
