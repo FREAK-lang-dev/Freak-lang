@@ -1,0 +1,17 @@
+-- The closure keeps its exclusive capture between two calls, whatever its
+-- result is.
+-- bible: 1.8
+-- expect: reject borrowck
+-- error: total is exclusively borrowed
+
+task main() -> int {
+    pilot total = 0
+    pilot step = mut |w: int| {
+        total += w
+        give back total
+    }
+    pilot one = step(1)
+    say total
+    pilot two = step(2)
+    give back one + two
+}
