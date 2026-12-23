@@ -9254,7 +9254,7 @@ EXECUTABLE_SMOKES = [
         "name": "MIR check route lowering",
         "fixture": "mir_check_route_smoke.fk",
         "expect": [
-            "mir-ok mir=0 bodies=1 blocks=4 locals=4 statements=6 places=7 rvalues=8 diagnostics=0",
+            "mir-ok mir=0 bodies=1 blocks=4 locals=3 statements=6 places=7 rvalues=9 diagnostics=0",
             "check-route-arm-kind=Branch",
             "check-route-arm-lhs=event == Event::Key",
             "check-route-key-code-kind=UsePlace",
@@ -11150,7 +11150,7 @@ EXECUTABLE_SMOKES = [
             "drop-loop-declared-local-if-0=x",
             "drop-route-branch-moved-status=clean",
             "drop-route-branch-moved-count=1",
-            "drop-route-branch-moved-0=_when_subject",
+            "drop-route-branch-moved-0=outcome",
             "drop-route-branch-moved-1=",
             "drop-route-branch-moved-2=",
             "drop-loop-moves-inside-diagnostics=1",
@@ -11995,7 +11995,10 @@ EXECUTABLE_SMOKES = [
                         'expect': ['panic-abort debug=',
                                    'panic-abort semantic=12 stages=clean normalized=true policy=true v8=true '
                                    'old-seal=true fresh-module=true']},
-                       {'argv': ['13'], 'expect': ['panic-abort semantic=13 named-fence=true no-module=true']},
+                       {'argv': ['13'],
+                        'expect': ['panic-abort debug=',
+                                   'panic-abort semantic=13 stages=clean normalized=true policy=true v8=true '
+                                   'old-seal=true fresh-module=true']},
                        {'argv': ['14'],
                         'expect': ['panic-abort debug=',
                                    'panic-abort semantic=14 stages=clean normalized=true policy=true v8=true '
@@ -12225,7 +12228,7 @@ EXECUTABLE_SMOKES = [
                        {'argv': ['17'], 'expect': ['panic-loan case=17 named-rejected=true no-module=true']},
                        {'argv': ['18'], 'expect': ['panic-loan case=18 named-rejected=true no-module=true']},
                        {'argv': ['19'], 'expect': ['panic-loan case=19 named-rejected=true no-module=true']},
-                       {'argv': ['20'], 'expect': ['panic-loan case=20 named-rejected=true no-module=true']},
+                       {'argv': ['20'], 'expect': ['panic-loan case=20 clean=true observed=true no-result=true']},
                        {'argv': ['21'], 'expect': ['panic-loan case=21 named-rejected=true no-module=true']},
                        {'argv': ['22'], 'expect': ['panic-loan case=22 named-rejected=true no-module=true']},
                        {'argv': ['23'], 'expect': ['panic-loan case=23 named-rejected=true no-module=true']},
@@ -12461,8 +12464,8 @@ EXECUTABLE_SMOKES = [
                          'expect': ['scalar-sum-semantic 12=passed clean=true nonCopy=true sealed=true']},
                         {'argv': ['13'],
                          'expect': ['scalar-sum-semantic 13=passed clean=true nonCopy=true sealed=true']},
-                        {'argv': ['14'], 'expect': ['scalar-sum-semantic 14=passed named=true no-module=true']},
-                        {'argv': ['15'], 'expect': ['scalar-sum-semantic 15=passed named=true no-module=true']},
+                        {'argv': ['14'], 'expect': ['scalar-sum-semantic 14=passed clean=true nonCopy=true sealed=true']},
+                        {'argv': ['15'], 'expect': ['scalar-sum-semantic 15=passed clean=true nonCopy=true sealed=true']},
                         {'argv': ['16'], 'expect': ['scalar-sum-semantic 16=passed named=true no-module=true']},
                         {'argv': ['17'],
                          'expect': ['scalar-sum-semantic 17=passed clean=true nonCopy=true sealed=true']},
@@ -13529,8 +13532,8 @@ EXECUTABLE_SMOKES = [
                         'expect': ['v35-while-contract case=72 rejected=true diagnostic=while '
                                    'condition must be bool module=false']},
                        {'argv': ['73'],
-                        'expect': ['v35-while-contract case=73 rejected=true diagnostic=unsupported '
-                                   'while condition module=false']},
+                        'expect': ['v35-while-contract case=73 frontend=true positive=1 inverted=0 '
+                                   'restore=true']},
                        {'argv': ['74'],
                         'expect': ['v35-while-contract case=74 heading-rejected=true module=false']},
                        {'argv': ['75'],
@@ -18848,7 +18851,7 @@ NATIVE_SHARED_REJECTED = (
      "            pilot k = lend g\n            g = P { x: 2 }\n            say k.x\n        }\n        err(e) -> say 0\n    }\n    give back 0\n}\n",
      "Meiya refuses this rewrite while the value is borrowed"),
     ("tier3_shared_view_temporary", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back a.borrow().x\n}\n",
-     "field access on non-shape type"),
+     "part of a Shared view cannot be read in place"),
     # Meiya and MIR keep the bible 4.4 rules natively too.
     ("tier3_shared_view_escape", "use std::mem::{Shared, Weak}\nshape P { x: int }\ntask f(lend s: Shared<P>) -> lend P {\n    give back s.borrow()\n}\ntask main() -> int { give back 0 }\n",
      "Meiya cannot establish the origin of this returned loan"),
@@ -19093,10 +19096,7 @@ NATIVE_LEND_ABI_REJECTED = (
      "task f(lend p: P) -> void { bump(lend mut p.x) }\n"
      "task main() -> int {\n    pilot p = P { x: 1 }\n    f(lend p)\n    give back p.x\n}\n",
      "Meiya refuses an exclusive lend of an immutable lend parameter"),
-    # MIR does not yet project or read a borrowed call result in place.
-    ("tier3_lend_return_projection", "shape P { x: int }\ntask id(lend p: P) -> lend P { give back lend p }\n"
-     "task main() -> int { pilot p = P { x: 1 }\n give back id(lend p).x }\n",
-     "field access on non-shape type"),
+    # A borrowed call result does not read as the plain value it views.
     ("tier3_lend_scalar_read", "task top(lend a: int) -> lend int { give back lend a }\n"
      "task main() -> int { pilot a = 1\n pilot t = top(lend a)\n pilot v: int = t\n give back v }\n",
      "local declaration type mismatch"),

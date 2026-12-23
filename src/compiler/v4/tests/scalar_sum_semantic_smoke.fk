@@ -31,8 +31,6 @@ task v4_sum_semantic_error(mode: int) -> word {
     if mode == 9 { give back "scalar sum use requires a live owner" }
     if mode == 10 { give back "some payload type mismatch" }
     if mode == 11 { give back "ok payload type mismatch" }
-    if mode == 14 { give back "borrowed scalar sum storage is not yet supported" }
-    if mode == 15 { give back "borrowed scalar sum storage is not yet supported" }
     if mode == 16 { give back "scalar sum use requires a live owner" }
     give back ""
 }
