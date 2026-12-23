@@ -776,8 +776,12 @@ task preview_compile(stage_root: word, tls: bool, ui: bool) -> bool {
     -- std::tls units always link from source (no packaged objects), as V3.
     if tls { preview_extra_sources(command, stage_root, preview_runtime_tls_sources) }
     if ui { preview_extra_sources(command, stage_root, preview_runtime_ui_sources) }
-    process::command_arg(command, "-I")
-    process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime")))
+    -- Clang warns about an include path no input compiles against, and
+    -- packaged objects compile nothing.
+    if inputs == preview_runtime_sources or tls or ui {
+        process::command_arg(command, "-I")
+        process::command_arg(command, preview_clang_path(preview_join(stage_root, "runtime")))
+    }
     if preview_target_windows() { process::command_arg(command, "-lws2_32") } else { process::command_arg(command, "-lm") }
     -- The Win32 backend's libraries, as V3 (cli_link_ui).
     if ui {
