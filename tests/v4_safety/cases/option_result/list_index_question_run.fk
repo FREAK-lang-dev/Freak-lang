@@ -1,0 +1,25 @@
+-- `?` inside a list index operand propagates the error before the element
+-- is read.
+-- expect: run
+-- exit: 7
+
+task idx(lend s: word) -> result<int, word> {
+    if s == "ok" { give back ok(1) }
+    give back err("bad")
+}
+
+task first(lend s: word) -> result<int, word> {
+    pilot xs: List<int> = [10, 20]
+    pilot v = xs[0]
+    give back ok(v + xs[idx(lend s)?])
+}
+
+task main() -> int {
+    pilot name = "nope"
+    pilot mut code = 0
+    check result first(lend name) {
+        ok(v) -> code = v
+        err(e) -> code = 7
+    }
+    give back code
+}
