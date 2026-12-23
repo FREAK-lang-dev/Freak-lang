@@ -3,6 +3,12 @@
 -- ===================================================================
 -- CLI arg parsing, file reading, backend dispatch.
 
+-- The lexer, parser, checker and emitters call this between statements. The
+-- `freak` CLI links its own version (src/cli/view.fk) to animate its live
+-- view; the standalone compiler shows no progress.
+task compiler_progress_tick() -> void {
+}
+
 task freakc_v3_main() -> void {
     pilot args_cnt = process::args_count()
 

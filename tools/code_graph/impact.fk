@@ -1,0 +1,195 @@
+-- Compiler nodes carry their source identity, including the owning impl.
+-- Adjacency lists index the snapshot's edges in both directions. No name
+-- lookup is performed during traversal.
+pilot graph_coverage = 0
+pilot graph_nodes = 0
+pilot graph_edges = 0
+pilot graph_in_head = 0
+pilot graph_out_head = 0
+pilot graph_in_next = 0
+pilot graph_out_next = 0
+
+task graph_node(id: int) -> word {
+    give back array_get(graph_rows, graph_nodes + id)
+}
+
+task graph_link(head: int, links: int, node: int, edge: int) -> void {
+    array_set(links, edge, array_get(head, node))
+    array_set(head, node, word_from_int(edge))
+}
+
+task graph_load_links(start: int) -> bool {
+    graph_coverage = start
+    graph_nodes = start
+    graph_in_head = array_new()
+    graph_out_head = array_new()
+    graph_in_next = array_new()
+    graph_out_next = array_new()
+    repeat until not graph_node(0).starts_with("C|") { graph_nodes += 1 }
+    graph_edges = graph_nodes
+    repeat until not array_get(graph_rows, graph_edges).starts_with("N|") {
+        array_push(graph_in_head, "-1")
+        array_push(graph_out_head, "-1")
+        graph_edges += 1
+    }
+    pilot count = graph_edges - graph_nodes
+    pilot i = graph_edges
+    repeat until i >= array_len(graph_rows) - 2 {
+        array_push(graph_in_next, "-1")
+        array_push(graph_out_next, "-1")
+        i += 1
+    }
+    repeat until i <= graph_edges {
+        i -= 1
+        pilot row = array_get(graph_rows, i)
+        if not row.starts_with("E|") or row.snapshot_field_count() != 4 { give back false }
+        pilot src = word_to_int(row.snapshot_field_raw(1))
+        pilot dst = word_to_int(row.snapshot_field_raw(2))
+        if src < 0 or src >= count or dst < 0 or dst >= count { give back false }
+        graph_link(graph_in_head, graph_in_next, dst, i - graph_edges)
+        graph_link(graph_out_head, graph_out_next, src, i - graph_edges)
+    }
+    give back true
+}
+
+task graph_page(count: int, offset: int, limit: int, label: word, rows: word) -> word {
+    pilot header = word_from_int(count) + " " + label
+    if count > offset + limit { header = header + ", next offset " + word_from_int(offset + limit) }
+    give back header + rows
+}
+
+task graph_location(node: word) -> word {
+    if node.snapshot_field_raw(5) == "builtin" { give back "<builtin>" }
+    give back node.snapshot_field_raw(2) + ":" + node.snapshot_field_raw(4)
+}
+
+-- Compiler edges exist only for files a front end accepted. Scan the lexical
+-- calls in the other FREAK files, so a caller there is never silently missing.
+-- names holds the expanded declarations between | marks. Lexical calls keep
+-- only the last part of Type::method.
+task graph_unchecked(names: word) -> word {
+    pilot unchecked = false
+    pilot calls = 0
+    pilot path = ""
+    pilot first = ""
+    -- Coverage rows follow the order of the snapshot's FREAK file sections.
+    pilot coverage = graph_coverage
+    pilot i = 1
+    repeat until i >= graph_lex_end {
+        pilot row = array_get(graph_rows, i)
+        i += 1
+        if row.starts_with("file|") {
+            path = row.substring(70, row.length() - 70)
+            unchecked = coverage < graph_nodes and array_get(graph_rows, coverage) == "C|" + path + "|lexical"
+            if path.ends_with(".fk") { coverage += 1 }
+        } else if unchecked and row.starts_with("call|") {
+            pilot symbol = row.snapshot_field_raw(1)
+            if names.contains("|" + symbol + "|") or names.contains("::" + symbol + "|") {
+                if first == "" { first = path + ":" + row.snapshot_field_raw(2) + " " + symbol }
+                calls += 1
+            }
+        }
+    }
+    if calls == 0 { give back "" }
+    give back "\nNot included: " + word_from_int(calls) + " by-name matches in files no compiler accepted, first " + first + ". List with callers, bare name, no compiler."
+}
+
+task graph_walk(root: int, mode: word, depth: int, offset: int, limit: int) -> word {
+    pilot impact = mode == "impact"
+    pilot queue = array_new()
+    pilot seen = array_new()
+    if impact {
+        repeat graph_edges - graph_nodes times { array_push(seen, "") }
+        array_set(seen, root, "1")
+    }
+    array_push(queue, word_from_int(root))
+    pilot cursor = 0
+    pilot distance = 0
+    pilot rows = ""
+    pilot names = "|"
+    pilot matches = 0
+    repeat until cursor >= array_len(queue) or distance >= depth {
+        distance += 1
+        pilot boundary = array_len(queue)
+        repeat until cursor >= boundary {
+            pilot current = word_to_int(array_get(queue, cursor))
+            cursor += 1
+            names = names + graph_node(current).snapshot_field_raw(3) + "|"
+            pilot edge = word_to_int(array_get(graph_in_head, current))
+            if mode == "callees" { edge = word_to_int(array_get(graph_out_head, current)) }
+            repeat until edge < 0 {
+                pilot row = array_get(graph_rows, graph_edges + edge)
+                pilot other = word_to_int(row.snapshot_field_raw(1))
+                if mode == "callees" {
+                    other = word_to_int(row.snapshot_field_raw(2))
+                    edge = word_to_int(array_get(graph_out_next, edge))
+                } else {
+                    edge = word_to_int(array_get(graph_in_next, edge))
+                }
+                if not impact or array_get(seen, other) == "" {
+                    if impact {
+                        array_set(seen, other, "1")
+                        array_push(queue, word_from_int(other))
+                    }
+                    if matches >= offset and matches - offset < limit {
+                        pilot node = graph_node(other)
+                        pilot item = node.snapshot_field_raw(3)
+                        if impact {
+                            item = word_from_int(distance) + " " + graph_location(node) + " " + item
+                        } else if mode == "callees" {
+                            item = "L" + row.snapshot_field_raw(3) + " " + item + " " + graph_location(node)
+                        } else {
+                            item = node.snapshot_field_raw(2) + ":" + row.snapshot_field_raw(3) + " " + item
+                        }
+                        rows = rows + "\n" + item
+                    }
+                    matches += 1
+                }
+            }
+        }
+    }
+    array_release(queue)
+    array_release(seen)
+    pilot origin = graph_node(root)
+    pilot label = mode + " " + origin.snapshot_field_raw(1) + " " + graph_location(origin)
+    if impact { label = label + " depth " + word_from_int(depth) }
+    -- Callees are complete here: the root itself is in an accepted file.
+    if mode != "callees" { rows = rows + graph_unchecked(names) }
+    give back graph_page(matches, offset, limit, label, rows)
+}
+
+task graph_checked(mode: word, name: word, path: word, compiler: word, depth: int, offset: int, limit: int) -> word {
+    pilot calls = mode == "impact" or mode == "callers" or mode == "callees"
+    pilot i = graph_nodes
+    pilot end = graph_edges
+    if mode == "coverage" { i = graph_coverage; end = graph_nodes }
+    pilot matches = 0
+    pilot root = 0 - 1
+    pilot rows = ""
+    repeat until i >= end {
+        pilot row = array_get(graph_rows, i)
+        pilot item = ""
+        if mode == "coverage" {
+            if row.snapshot_field_raw(1).starts_with(path) and row.snapshot_field_raw(2).contains(compiler) {
+                item = row.snapshot_field_raw(1) + " " + row.snapshot_field_raw(2)
+            }
+        } else if (compiler == "" or row.snapshot_field_raw(1) == compiler) and row.snapshot_field_raw(2).starts_with(path) {
+            pilot symbol = row.snapshot_field_raw(3)
+            if (symbol == name and (not calls or row.snapshot_field_raw(5) != "pilot")) or mode == "outline" or (mode == "find" and symbol.contains(name)) {
+                root = i - graph_nodes
+                item = row.snapshot_field_raw(1) + " " + graph_location(row) + " " + row.snapshot_field_raw(5) + " " + symbol
+            }
+        }
+        if item != "" {
+            if matches >= offset and matches - offset < limit { rows = rows + "\n" + item }
+            matches += 1
+        }
+        i += 1
+    }
+    if calls {
+        if matches == 0 { give back "No compiler target. Check coverage or use a qualified Type::method name." }
+        if matches > 1 { give back graph_page(matches, offset, limit, "targets, narrow path or compiler", rows) }
+        give back graph_walk(root, mode, depth, offset, limit)
+    }
+    give back graph_page(matches, offset, limit, mode, rows)
+}

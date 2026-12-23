@@ -1,0 +1,19 @@
+-- A lend mut local that takes a new loan can be written through again.
+-- bible: 4.1
+-- expect: run
+-- stdout: 5
+-- stdout: 6
+
+shape Ship { hp: int }
+task main() -> int {
+    pilot mut a = Ship { hp: 1 }
+    pilot mut b = Ship { hp: 2 }
+    pilot mut q = lend mut b
+    pilot mut p = q
+    q = lend mut a
+    q.hp = 5
+    p.hp = 6
+    say a.hp
+    say b.hp
+    give back 0
+}

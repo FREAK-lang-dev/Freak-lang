@@ -1,0 +1,15 @@
+-- `use a::b` names the module; its launched items are b::item, its last
+-- path segment or the name after `as`.
+-- bible: 6.1
+-- expect: run
+-- stdout: 6 30 4
+
+use mods::squad
+use mods::rival as foe
+
+task main() -> int {
+    pilot u = squad::Unit { hp: 5 }
+    pilot a = squad::lead(u)
+    say "{a} {squad::cheer(3)} {foe::rival(1)}"
+    give back 0
+}

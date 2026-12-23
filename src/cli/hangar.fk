@@ -15,7 +15,7 @@ pilot HANGAR_RELEASE_LATEST = "https://github.com/FREAK-lang-dev/Freak-lang/rele
 pilot hangar_arg_offset = 0
 
 task hangar_arg(idx: int) -> word {
-    give back process::arg(idx - hangar_arg_offset)
+    give back cli_arg(idx - hangar_arg_offset)
 }
 
 -- Legacy commands cannot interpret or rewrite graph locks. Admission happens

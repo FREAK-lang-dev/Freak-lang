@@ -1,0 +1,17 @@
+-- Issue #324: a loan of a block-local value kept in an outer holder dangles
+-- once the block ends.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+shape Note { text: word, n: int }
+task main() -> int {
+    pilot mut a = Note { text: "keep", n: 3 }
+    pilot mut r = lend mut a
+    if true {
+        pilot mut tmp = Note { text: "gone", n: 1 }
+        r = lend mut tmp
+    }
+    say r.text
+    give back 0
+}

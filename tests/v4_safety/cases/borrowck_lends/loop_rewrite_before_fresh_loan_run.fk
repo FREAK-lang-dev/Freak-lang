@@ -1,0 +1,18 @@
+-- The same loop without the read: the loan is dead when the owner changes.
+-- bible: 4.1
+-- expect: run
+-- stdout: 4
+
+shape Crew { ids: List<int> }
+task see(lend n: int) -> int { give back n + 0 }
+task main() -> int {
+    pilot mut b = Crew { ids: [1, 2] }
+    pilot mut t = 0
+    repeat 3 times {
+        b.ids = [3 + t / 3, 4]
+        pilot p = lend b.ids[0]
+        t = see(p)
+    }
+    say t
+    give back 0
+}

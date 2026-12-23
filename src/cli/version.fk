@@ -69,6 +69,7 @@ pilot SYM_STAR   = "\xe2\x98\x85"
 pilot SYM_SKULL  = "\xe2\x98\xa0"
 pilot SYM_ROCKET = "\xf0\x9f\x9a\x80"
 pilot SYM_FIRE   = "\xf0\x9f\x94\xa5"
+pilot SYM_ELLIPSIS = "\xe2\x80\xa6"
 
 -- ── RGB Helper ───────────────────────────────────────
 pilot CLI_ASCII_ART = false
@@ -133,6 +134,7 @@ task cli_use_ascii_decorations() -> void {
     SYM_SKULL = "X"
     SYM_ROCKET = "^"
     SYM_FIRE = "!"
+    SYM_ELLIPSIS = "..."
 }
 
 task cli_configure_output() -> void {
@@ -177,19 +179,28 @@ task cli_box_line(width: int) -> word {
 }
 
 task cli_box_top(width: int) -> word {
+    if cli_fx_stage_ready() { give back "  " + cli_fx_gradient(BOX_TL + cli_box_line(width) + BOX_TR, 0) }
     give back "  " + C_DIM + BOX_TL + cli_box_line(width) + BOX_TR + C_RESET
 }
 
 task cli_box_bot(width: int) -> word {
+    if cli_fx_stage_ready() { give back "  " + cli_fx_gradient(BOX_BL + cli_box_line(width) + BOX_BR, 0) }
     give back "  " + C_DIM + BOX_BL + cli_box_line(width) + BOX_BR + C_RESET
 }
 
 task cli_box_mid(content: word, width: int) -> word {
+    if cli_fx_stage_ready() {
+        -- Interactive screens deal their rows out one by one. Live builds
+        -- draw cards with cli_view_card_*, never with these boxes.
+        time::sleep(CLI_FX_ROW_MS)
+        give back "  " + cli_fx_gradient(BOX_V, 0) + " " + content
+    }
     -- Pad content to width (rough — no ANSI-aware length calc)
     give back "  " + C_DIM + BOX_V + C_RESET + " " + content
 }
 
 task cli_box_sep(width: int) -> word {
+    if cli_fx_stage_ready() { give back "  " + cli_fx_gradient(BOX_VR + cli_box_line(width) + BOX_VL, 0) }
     give back "  " + C_DIM + BOX_VR + cli_box_line(width) + BOX_VL + C_RESET
 }
 
@@ -225,14 +236,21 @@ task cli_fail_quote(seed: int) -> word {
 -- ── Version Display ──────────────────────────────────
 -- Release builds are stamped "release-v<version>" by release.yml; any other
 -- build says it is a development build, so "tested on 0.16.0" means a release.
+-- Dev pre-releases (dev-release.yml) are stamped "prerelease-v<version>" and
+-- show that version, e.g. 0.17.0-dev.3; VERSION still names the last release.
 -- A builder may stamp "dev-<sha>" to show which commit it came from.
 task cli_version_display() -> word {
     if FREAK_V35_BUILD_ID == "release-v" + CLI_VERSION { give back CLI_VERSION }
+    if FREAK_V35_BUILD_ID.starts_with("prerelease-v") { give back FREAK_V35_BUILD_ID.substring(12, FREAK_V35_BUILD_ID.length() - 12) }
     if FREAK_V35_BUILD_ID.starts_with("dev-") { give back CLI_VERSION + "-dev+" + FREAK_V35_BUILD_ID.substring(4, FREAK_V35_BUILD_ID.length() - 4) }
     give back CLI_VERSION + "-dev"
 }
 
 task cli_show_version() -> void {
+    if cli_fx_stage_ready() {
+        cli_fx_show_line("", "freak " + cli_version_display(), " " + C_DIM + "(" + CLI_CODENAME + ")" + C_RESET)
+        give back
+    }
     pilot ver = C_G1 + "freak" + C_RESET + " " + C_BWHITE + cli_version_display() + C_RESET + " " + C_DIM + "(" + CLI_CODENAME + ")" + C_RESET
     say ver
 }
@@ -284,7 +302,11 @@ task cli_show_version_verbose() -> void {
         }
         if cli_std_notice != "" { say "  Stdlib selection: fallback; see freak doctor --json" }
     } else {
-        say "  Resolved stdlib bundle: unavailable; see freak doctor --json"
+        if cli_std_report_inspection_incomplete {
+            say "  Resolved stdlib bundle: unavailable (metadata inspection incomplete); see freak doctor --json"
+        } else {
+            say "  Resolved stdlib bundle: unavailable; see freak doctor --json"
+        }
     }
 
     say "  V3.5 internal formats:"
@@ -309,6 +331,13 @@ task cli_show_version_verbose() -> void {
 
 -- ── Gradient Banner ──────────────────────────────────
 task cli_show_banner() -> void {
+    if cli_fx_stage_ready() {
+        cli_fx_show_logo()
+        say ""
+        cli_fx_show_line("  ", "v" + cli_version_display() + " " + CLI_CODENAME, C_DIM + " " + BOX_V + " self-hosting compiler " + BOX_V + " LLVM backend" + C_RESET)
+        say ""
+        give back
+    }
     if CLI_ASCII_ART {
         say ""
         say "  " + C_G1 + "FFFFFF  RRRRR   EEEEE   AAA   K   K" + C_RESET
@@ -385,6 +414,10 @@ task cli_show_help() -> void {
     say cli_box_mid("  " + C_BYELLOW + "--timings[=json]" + C_RESET + "  " + C_DIM + "Per-phase ms table (any build," + C_RESET, 45)
     say cli_box_mid("  " + C_DIM + "test, hangar, bootstrap); FREAK_TIMINGS=1|json" + C_RESET, 45)
     say cli_box_mid("  " + C_DIM + "Live view on terminals; FREAK_PLAIN=1 turns it off" + C_RESET, 45)
+    say cli_box_mid("  " + C_BYELLOW + "--reduced-motion" + C_RESET + "  " + C_DIM + "Any command: calm status line, no scenes" + C_RESET, 45)
+    say cli_box_mid("  " + C_BYELLOW + "--no-animation" + C_RESET + "    " + C_DIM + "Any command: nothing on screen moves" + C_RESET, 45)
+    say cli_box_mid("  " + C_DIM + "--motion=1000|full|reduced|off; FREAK_MOTION sets the default" + C_RESET, 45)
+    say cli_box_mid("  " + C_DIM + "1000 adds a finale after build and check" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--O0..--O3" + C_RESET + "        " + C_DIM + "Clang optimization (default: 2)" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "+03" + C_RESET + "               " + C_DIM + "+03 — FINAL FORM" + C_RESET, 45)
     say cli_box_mid("  " + C_BYELLOW + "--flto / --tlto" + C_RESET + "   " + C_DIM + "Full / thin LTO" + C_RESET, 45)

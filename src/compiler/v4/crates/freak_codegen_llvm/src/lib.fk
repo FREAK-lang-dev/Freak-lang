@@ -121,6 +121,10 @@ pilot v4_codegen_llvm_debug_mode = ""
 pilot v4_codegen_llvm_debug_mode_lines = "lines"
 pilot v4_codegen_llvm_debug_input = ""
 pilot v4_codegen_llvm_debug_entry_path = ""
+-- The absolute build directory relative source paths start from, or "" when
+-- the build tool passes absolute paths. A debugger opened somewhere else
+-- needs it to find the source (DW_AT_comp_dir).
+pilot v4_codegen_llvm_debug_directory = ""
 -- Byte offset of each line start of the input (array of decimal words),
 -- built once per enable; -1 while off.
 pilot v4_codegen_llvm_debug_line_starts = 0 - 1
@@ -11804,7 +11808,22 @@ task v4_codegen_llvm_debug_lines_disable() -> void {
     v4_codegen_llvm_debug_line_starts = 0 - 1
     v4_codegen_llvm_debug_mode = ""
     v4_codegen_llvm_debug_entry_path = ""
+    v4_codegen_llvm_debug_directory = ""
     v4_codegen_llvm_debug_input = ""
+}
+
+-- The directory relative source paths of this build start from (call after
+-- v4_codegen_llvm_debug_lines_enable, which clears it).
+task v4_codegen_llvm_debug_directory_set(directory: word) -> void {
+    v4_codegen_llvm_debug_directory = directory
+}
+
+-- "/x", "\\x" and "C:x" name their own root; anything else is relative.
+task v4_codegen_llvm_debug_path_is_absolute(path: word) -> bool {
+    if path == "" { give back false }
+    pilot first = path.char_at(0)
+    if first == "/" or first == "\\" { give back true }
+    give back path.length() > 1 and path.char_at(1) == ":"
 }
 
 -- Zero-based line of a byte offset of the input (binary search).
@@ -11846,7 +11865,9 @@ task v4_codegen_llvm_debug_span_offset(span: word) -> int {
 -- The marker naming a body's DISubprogram: its module and line, then its
 -- FREAK name. The line is the earliest scope of the body (parameters and
 -- top-level statements are scoped to the task item, so it is the task
--- header's line); "" when no span of the body can be placed.
+-- header's line). A task with neither (`task idle() -> void {}`) still has
+-- its implicit return, so it takes the span of its own declaration. "" when no
+-- span of the body can be placed.
 task v4_codegen_llvm_debug_body_marker_line(mir_id: int, body_id: int) -> word {
     pilot first = 0 - 1
     pilot local_id = 0
@@ -11862,6 +11883,7 @@ task v4_codegen_llvm_debug_body_marker_line(mir_id: int, body_id: int) -> word {
         if offset >= 0 and (first < 0 or offset < first) { first = offset }
         stmt_id += 1
     }
+    if first < 0 { first = v4_codegen_llvm_debug_span_offset(v4_mir_callable_source_span_for_def(v4_mir_ty_id(mir_id), v4_mir_body_def(mir_id, body_id))) }
     if first < 0 { give back "" }
     pilot place = v4_codegen_llvm_debug_place(first)
     pilot line_end = v4_index_of_from(place, " ", v4_index_of_from(place, " ", 0) + 1)
@@ -11890,8 +11912,13 @@ task v4_codegen_llvm_debug_file_path(module_id: int) -> word {
     give back v4_codegen_llvm_debug_entry_path
 }
 
--- !DIFile(filename, directory) split at the last path separator.
+-- !DIFile(filename, directory): a relative path under a known build
+-- directory keeps both, as Clang does; any other is split at its last
+-- separator.
 task v4_codegen_llvm_debug_file_node(path: word) -> word {
+    if v4_codegen_llvm_debug_directory != "" and not v4_codegen_llvm_debug_path_is_absolute(path) {
+        give back "!DIFile(filename: \"" + v4_codegen_llvm_debug_escape(path) + "\", directory: \"" + v4_codegen_llvm_debug_escape(v4_codegen_llvm_debug_directory) + "\")"
+    }
     pilot cut = 0 - 1
     pilot at = 0
     repeat until at >= path.length() {

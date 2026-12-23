@@ -178,6 +178,8 @@ def probe_source(repo: Path) -> str:
     files = [repo / 'src/compiler/v3' / f'{name}.fk' for name in
              ('globals', 'helpers', 'lexer', 'parser', 'checker', 'emit_c', 'emit_llvm')]
     text = '\n'.join(p.read_text() for p in files)
+    # Progress reports go to whoever links the front end; nobody watches here.
+    text += '\ntask compiler_progress_tick() -> void {}\n'
     text += '\n' + (repo / 'std/version.fk').read_text()
     text += '\n' + (repo / 'src/cli/toml.fk').read_text()
     text += '\n' + task((repo / 'src/cli/hangar.fk').read_text(), 'hangar_valid_package_name')

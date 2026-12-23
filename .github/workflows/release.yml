@@ -2,7 +2,9 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    # Dev pre-releases (v0.17.0-dev.3) are built and published by
+    # dev-release.yml; their tags must never start a full release.
+    tags: ["v*", "!v*-dev.*"]
   workflow_call:
     inputs:
       release_tag:
@@ -18,14 +20,14 @@ permissions:
 
 env:
   RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-  LLVM_MINGW_VERSION: "20260616"
-  LLVM_MINGW_SHA256: "b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35"
 
 jobs:
   version-invariant:
     runs-on: ubuntu-latest
     outputs:
       source_commit: ${{ steps.source.outputs.commit }}
+      tag: ${{ steps.source.outputs.tag }}
+      version: ${{ steps.source.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +45,11 @@ jobs:
           if [[ -n "$EXPECTED_SOURCE_COMMIT" ]]; then
             test "$selected_commit" = "$EXPECTED_SOURCE_COMMIT"
           fi
-          echo "commit=$selected_commit" >> "$GITHUB_OUTPUT"
+          {
+            echo "commit=$selected_commit"
+            echo "tag=$RELEASE_TAG"
+            echo "version=${RELEASE_TAG#v}"
+          } >> "$GITHUB_OUTPUT"
 
   editors:
     needs: version-invariant
@@ -53,319 +59,11 @@ jobs:
 
   build:
     needs: version-invariant
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x64
-            ext: ""
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-            ext: ""
-          - os: macos-latest
-            target: macos-arm64
-            ext: ""
-          - os: windows-latest
-            target: windows-x64
-            ext: ".exe"
-    runs-on: ${{ matrix.os }}
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.version-invariant.outputs.source_commit }}
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Install Clang (Ubuntu)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld strace
-
-      - name: Install pinned LLVM-MinGW (Windows)
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64.zip"
-          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_VERSION/llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64.zip"
-          Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $env:LLVM_MINGW_SHA256) {
-            throw "LLVM-MinGW checksum mismatch: expected $env:LLVM_MINGW_SHA256, got $actual"
-          }
-          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP -Force
-          $bin = Join-Path $env:RUNNER_TEMP "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64\bin"
-          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          $clangPath = Join-Path $bin "clang.exe"
-          "FREAK_CLANG=$clangPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          & $clangPath --version
-
-      - name: Set platform linker flags
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            echo "LINK_FLAGS=-lm" >> "$GITHUB_ENV"
-          elif [[ "$RUNNER_OS" == "Windows" ]]; then
-            echo "LINK_FLAGS=-lws2_32" >> "$GITHUB_ENV"
-          else
-            echo "LINK_FLAGS=" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build V3 compiler (two current-source generations)
-        shell: bash
-        run: |
-          cat src/compiler/v3/globals.fk src/compiler/v3/helpers.fk src/compiler/v3/lexer.fk src/compiler/v3/parser.fk src/compiler/v3/checker.fk src/compiler/v3/emit_c.fk src/compiler/v3/emit_llvm.fk src/compiler/v3/main.fk > build/freakc_v3.fk
-          clang -o build/freakc_v3${{ matrix.ext }} build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime -w -O2 -D_CRT_SECURE_NO_WARNINGS $LINK_FLAGS
-          ./build/freakc_v3${{ matrix.ext }} build/freakc_v3.fk --c
-          clang -o build/freakc_v3_stage2${{ matrix.ext }} build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime -w -O2 -D_CRT_SECURE_NO_WARNINGS $LINK_FLAGS
-          # Match CI's owned generation two before compiling the release CLI.
-          ./build/freakc_v3_stage2${{ matrix.ext }} build/freakc_v3.fk --c
-          clang -o build/freakc_v3_stage2${{ matrix.ext }} build/freakc_v3.fk.c freakc/runtime/freak_runtime.c -Ifreakc/runtime -w -O2 -D_CRT_SECURE_NO_WARNINGS $LINK_FLAGS
-
-      - name: Fetch pinned LLVM for the IRBuilder
-        shell: bash
-        run: python -u tools/irbuilder_cli.py fetch --dest "$RUNNER_TEMP/freak-llvm"
-
-      - name: Build full CLI (Stage 2 — current V3 compiler + CLI + Hangar)
-        shell: bash
-        run: |
-          mkdir -p build
-          rm -f build/freakc_cli.fk
-          while IFS= read -r source; do
-            cat "$source" >> build/freakc_cli.fk
-          done < packaging/cli-sources.manifest
-          # Stamp the release identity; unstamped source builds say "-dev".
-          python - <<'PY'
-          import pathlib
-          cli = pathlib.Path("build/freakc_cli.fk")
-          version = pathlib.Path("VERSION").read_text().strip()
-          text = cli.read_text(encoding="utf-8")
-          marker = 'pilot FREAK_V35_BUILD_ID = "unversioned-development"'
-          assert text.count(marker) == 1, "build identity marker not found once"
-          cli.write_text(text.replace(marker, f'pilot FREAK_V35_BUILD_ID = "release-v{version}"'), encoding="utf-8")
-          PY
-          ./build/freakc_v3_stage2${{ matrix.ext }} build/freakc_cli.fk --c
-          # 0.16.0: the released freak lowers V3.5 programs through the
-          # in-process LLVM IRBuilder (static LLVM; LLVM-C.dll on Windows).
-          python -u tools/irbuilder_cli.py link --llvm "$RUNNER_TEMP/freak-llvm" --cli-c build/freakc_cli.fk.c --out build/freak${{ matrix.ext }}
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            cp "$RUNNER_TEMP/freak-llvm/bin/LLVM-C.dll" freakc/runtime/LLVM-C.dll
-          fi
-          # Create hangar binary (same binary, BusyBox pattern)
-          cp build/freak${{ matrix.ext }} build/hangar${{ matrix.ext }}
-
-      - name: Pre-compile Windows runtime objects
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          clang -c freakc/runtime/freak_runtime.c -Ifreakc/runtime -O2 -w -D_CRT_SECURE_NO_WARNINGS -o freakc/runtime/freak_runtime.obj
-          clang -c freakc/runtime/freak_llvm_runtime.c -Ifreakc/runtime -O2 -w -D_CRT_SECURE_NO_WARNINGS -DFREAK_HAS_UI -o freakc/runtime/freak_llvm_runtime.obj
-          clang -c freakc/runtime/ui/win32_backend.c -Ifreakc/runtime/ui -O2 -w -D_CRT_SECURE_NO_WARNINGS -o freakc/runtime/freak_ui_win32.obj
-
-      - name: Smoke test (CLI build command)
-        shell: bash
-        run: |
-          FREAK_IRBUILDER_TRACE=1 ./build/freak${{ matrix.ext }} build tests/hello.fk | tee "$RUNNER_TEMP/hello-build.log"
-          ./tests/hello${{ matrix.ext }}
-          # The release must ship the IRBuilder live, not the text fallback.
-          grep -q "irbuilder: irbuilder" "$RUNNER_TEMP/hello-build.log"
-
-      - name: Smoke test (CLI version)
-        shell: bash
-        run: |
-          ./build/freak${{ matrix.ext }} version
-
-      - name: Package release artifact
-        shell: bash
-        run: |
-          mkdir -p dist/freak/bin dist/freak/runtime
-          cp build/freak${{ matrix.ext }} dist/freak/bin/freak${{ matrix.ext }}
-          cp build/hangar${{ matrix.ext }} dist/freak/bin/hangar${{ matrix.ext }}
-          # Runtime sources keep final linking under the platform Clang
-          # driver's CRT/SDK policy on every released target.
-          while IFS='|' read -r source destination || [[ -n "$source$destination" ]]; do
-            source=${source%$'\r'}
-            destination=${destination%$'\r'}
-            if [[ -z "$source" || "$source" == \#* ]]; then
-              continue
-            fi
-            mkdir -p "dist/freak/$(dirname "$destination")"
-            cp "$source" "dist/freak/$destination"
-          done < packaging/distribution-files.manifest
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            cp freakc/runtime/freak_runtime.obj dist/freak/runtime/
-            cp freakc/runtime/freak_llvm_runtime.obj dist/freak/runtime/
-            cp freakc/runtime/freak_ui_win32.obj dist/freak/runtime/
-            cp freakc/runtime/LLVM-C.dll dist/freak/runtime/
-          fi
-          cp packaging/distribution-files.manifest dist/freak/distribution-files.manifest
-          # Standalone binaries for direct download
-          cp build/freak${{ matrix.ext }} dist/freak-${{ matrix.target }}${{ matrix.ext }}
-          cp build/hangar${{ matrix.ext }} dist/hangar-${{ matrix.target }}${{ matrix.ext }}
-
-      # `freak v4` forwards to <install root>/v4/freak-v4. Build that bundle
-      # with the staged, installed-layout CLI from this commit's own
-      # src/compiler/v4 (unlocked mode; the locked lane stays pinned).
-      # Every target must produce and smoke it, or the release fails here.
-      - name: Prepare private V4 bundle directories (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # The checked runtime requires output parents owned by the caller's
-          # TokenUser with a protected DACL; an elevated runner token would
-          # otherwise make new directories owned by Administrators.
-          $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-          $system = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-          $admins = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-          foreach ($name in @('freak-v4-bundle', 'freak-v4-smoke')) {
-            $path = Join-Path $env:RUNNER_TEMP $name
-            if (Test-Path -LiteralPath $path) { throw "V4 bundle directory already exists: $path" }
-            New-Item -ItemType Directory -Path $path | Out-Null
-            $acl = New-Object System.Security.AccessControl.DirectorySecurity
-            $acl.SetOwner($user)
-            $acl.SetAccessRuleProtection($true, $false)
-            foreach ($sid in @($user, $system, $admins)) {
-              $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            }
-            Set-Acl -LiteralPath $path -AclObject $acl
-            $owner = (Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier])
-            if ($owner -ne $user) { throw "V4 bundle directory owner is $owner, expected $user" }
-          }
-
-      - name: Bootstrap bundled V4 preview into the archive payload
-        shell: bash
-        run: |
-          set -euo pipefail
-          ext="${{ matrix.ext }}"
-          native() { if [[ "$RUNNER_OS" == "Windows" ]]; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
-          stage="$RUNNER_TEMP/freak-v4-bundle"
-          smoke="$RUNNER_TEMP/freak-v4-smoke"
-          if [[ "$RUNNER_OS" != "Windows" ]]; then
-            test ! -e "$stage" && test ! -e "$smoke"
-            mkdir -m 700 "$stage" "$smoke"
-          fi
-          test -d "$stage" && test -d "$smoke"
-          freak="$PWD/dist/freak/bin/freak$ext"
-          # Run from the staged installed layout (bin/ beside runtime/, std/).
-          env -u FREAK_HOME "$freak" bootstrap-v4 \
-            --source="$(native "$PWD/src/compiler/v4")" \
-            --output="$(native "$stage/v4")"
-          built="$stage/v4"
-          for name in "freak-v4$ext" "freak-v4-engine$ext" bootstrap-report.json runtime-sha256.manifest; do
-            test -s "$built/$name" || { echo "::error::bootstrap-v4 produced no $name"; exit 1; }
-          done
-          test ! -e dist/freak/v4
-          mkdir -p dist/freak/v4
-          cp "$built/freak-v4$ext" "$built/freak-v4-engine$ext" "$built/bootstrap-report.json" dist/freak/v4/
-          # Ship exactly the hashed runtime inventory the launcher verifies.
-          while read -r hash relative; do
-            [[ -n "$relative" ]] || continue
-            relative=${relative%$'\r'}
-            mkdir -p "dist/freak/v4/runtime/$(dirname "$relative")"
-            cp "$built/runtime/$relative" "dist/freak/v4/runtime/$relative"
-          done < "$built/runtime-sha256.manifest"
-          if [[ "$RUNNER_OS" != "Windows" ]]; then
-            chmod -R u=rwX,go=rX dist/freak/v4
-            chmod 755 "dist/freak/v4/freak-v4" "dist/freak/v4/freak-v4-engine"
-          fi
-          cat dist/freak/v4/bootstrap-report.json
-          # Smoke the staged bundle through the public `freak v4` forwarder.
-          env -u FREAK_HOME "$freak" v4 --version
-          cat > "$smoke/v4_smoke.fk" <<'FK'
-          shape Pilot { name: word, kills: int }
-
-          task total(lend xs: List<int>) -> int {
-              pilot acc = 0
-              for each x in xs {
-                  acc += x
-              }
-              give back acc
-          }
-
-          task main() -> int {
-              pilot ace = Pilot { name: "V4_BUNDLE_OK", kills: 7 }
-              pilot kills: List<int> = [3, 4, 5]
-              kills.push(ace.kills)
-              say ace.name
-              say word_from_int(total(lend kills))
-              give back 0
-          }
-          FK
-          env -u FREAK_HOME "$freak" v4 check "$(native "$smoke/v4_smoke.fk")"
-          env -u FREAK_HOME "$freak" v4 build "$(native "$smoke/v4_smoke.fk")" \
-            --output="$(native "$smoke/v4_smoke$ext")"
-          output=$("$smoke/v4_smoke$ext" | tr -d '\r' | tr '\n' ' ')
-          test "$output" = "V4_BUNDLE_OK 19 " || { echo "::error::bundled V4 smoke printed: $output"; exit 1; }
-          echo "Bundled V4 preview verified for ${{ matrix.target }}"
-
-      # freak-lsp, the V4 language server, ships in v4/ and starts with
-      # `freak lsp`. Its JSON-RPC contracts run against the shipped binary.
-      - name: Build and smoke bundled freak-lsp
-        shell: bash
-        run: |
-          ext="${{ matrix.ext }}"
-          python -u src/compiler/v4/tools/build_lsp.py -o "dist/freak/v4/freak-lsp$ext"
-          if [[ "$RUNNER_OS" != "Windows" ]]; then chmod 755 "dist/freak/v4/freak-lsp$ext"; fi
-          env -u FREAK_HOME python -u tests/v4_lsp_server.py "dist/freak/v4/freak-lsp$ext" --launcher "$PWD/dist/freak/bin/freak$ext"
-
-      # freak-doc, the V4 documentation generator, ships in v4/ and starts
-      # with `freak doc`. Its contracts run against the shipped binary.
-      - name: Build and smoke bundled freak-doc
-        shell: bash
-        run: |
-          ext="${{ matrix.ext }}"
-          python -u src/compiler/v4/tools/build_doc.py -o "dist/freak/v4/freak-doc$ext"
-          if [[ "$RUNNER_OS" != "Windows" ]]; then chmod 755 "dist/freak/v4/freak-doc$ext"; fi
-          env -u FREAK_HOME python -u tests/v4_doc.py "dist/freak/v4/freak-doc$ext"
-          version=$(env -u FREAK_HOME "dist/freak/bin/freak$ext" doc --version | tr -d '\r')
-          test "$version" = "freak-doc $(cat VERSION | tr -d '\r\n')" || { echo "::error::freak doc --version printed: $version"; exit 1; }
-
-      - name: Finalize and smoke exact release archive
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            python - <<'PY'
-          import pathlib, zipfile
-          dist = pathlib.Path("dist")
-          payload = dist / "freak"
-          archive = dist / "freak-windows-x64.zip"
-          with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
-              for path in payload.rglob("*"):
-                  if path.is_file():
-                      output.write(path, path.relative_to(dist))
-          PY
-            archive="dist/freak-${{ matrix.target }}.zip"
-          else
-            archive="dist/freak-${{ matrix.target }}.tar.gz"
-            if [[ "$RUNNER_OS" == "Linux" ]]; then
-              python -u packaging/create_release_tar.py dist/freak "$archive"
-            else
-              (cd dist && tar czf "$(basename "$archive")" freak/)
-            fi
-          fi
-          python -u tests/v3_final_release_gate.py \
-            --archive "$archive" \
-            --freakc "./build/freakc_v3_stage2${{ matrix.ext }}" \
-            --standalone-freak "dist/freak-${{ matrix.target }}${{ matrix.ext }}" \
-            --standalone-hangar "dist/hangar-${{ matrix.target }}${{ matrix.ext }}" \
-            --tested-sha256 "$archive.tested.sha256" \
-            --evidence-dir "$RUNNER_TEMP/v35-http-release"
-
-      - name: Upload installed HTTP, template and component evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: v35-http-release-${{ matrix.target }}
-          path: ${{ runner.temp }}/v35-http-release/
-          if-no-files-found: ignore
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: freak-${{ matrix.target }}
-          path: dist/
+    uses: ./.github/workflows/release-build.yml
+    with:
+      source_commit: ${{ needs.version-invariant.outputs.source_commit }}
+      build_id: release-${{ needs.version-invariant.outputs.tag }}
+      version: ${{ needs.version-invariant.outputs.version }}
 
   publish:
     needs: [version-invariant, build, editors]
@@ -378,67 +76,14 @@ jobs:
         with:
           path: artifacts/
 
-      - name: Collect finalized release archives
-        run: |
-          for dir in artifacts/freak-*/; do
-            target=$(basename "$dir")
-            if echo "$target" | grep -q windows; then
-              archive="$target.zip"
-            else
-              archive="$target.tar.gz"
-            fi
-            test -s "$dir/$archive"
-            sidecar="$dir/$archive.tested.sha256"
-            test -s "$sidecar"
-            expected=$(awk '{print $1}' "$sidecar")
-            actual=$(sha256sum "$dir/$archive" | awk '{print $1}')
-            test "$actual" = "$expected"
-            mv "$dir/$archive" "artifacts/$archive"
-            mv "$sidecar" "artifacts/$archive.tested.sha256"
-          done
-          ls -la artifacts/*.tar.gz artifacts/*.zip 2>/dev/null || true
-
-      - name: Generate checksums
-        run: |
-          cd artifacts
-          : > SHA256SUMS
-          # Release downloads are flattened to their basenames by GitHub.
-          # Record those exact public asset names, not artifact-directory paths.
-          # Release assets sit at most one directory deep (archives here,
-          # standalone binaries and editor packages in their artifact folder).
-          # Deeper files are archive payload (freak/v4/freak-v4, ...) or
-          # gate evidence, which are not assets and repeat per platform.
-          while IFS= read -r -d '' file; do
-            hash=$(sha256sum "$file" | awk '{print $1}')
-            printf '%s  %s\n' "$hash" "$(basename "$file")" >> SHA256SUMS
-          done < <(find . -maxdepth 2 -type f \( -name "freak-*" -o -name "hangar-*" \) \
-            ! -name "*.tested.sha256" ! -path "./v35-http-release-*" -print0)
-
-          # The standalone compatibility path downloads the tagged manifest
-          # and its raw payload files.  Bind those bytes to this release too.
-          payload_root="freak-linux-x64/freak"
-          manifest="$payload_root/distribution-files.manifest"
-          test -s "$manifest"
-          printf '%s  %s\n' "$(sha256sum "$manifest" | awk '{print $1}')" \
-            "raw/packaging/distribution-files.manifest" >> SHA256SUMS
-          while IFS='|' read -r source destination || [[ -n "$source$destination" ]]; do
-            source=${source%$'\r'}
-            destination=${destination%$'\r'}
-            if [[ -z "$source" || "$source" == \#* ]]; then continue; fi
-            test -s "$payload_root/$destination"
-            printf '%s  %s\n' "$(sha256sum "$payload_root/$destination" | awk '{print $1}')" \
-              "raw/$source" >> SHA256SUMS
-          done < "$manifest"
-          sort -k2,2 -o SHA256SUMS SHA256SUMS
-          duplicate=$(awk '{count[$2] += 1} END {for (name in count) if (count[name] != 1) print name}' SHA256SUMS)
-          test -z "$duplicate" || { echo "::error::duplicate checksum asset(s): $duplicate"; exit 1; }
-          cat SHA256SUMS
-
       - name: Checkout for packaging update
         uses: actions/checkout@v4
         with:
           path: repo
           ref: ${{ needs.version-invariant.outputs.source_commit }}
+
+      - name: Collect finalized archives and generate checksums
+        run: bash repo/packaging/collect_release_assets.sh artifacts
 
       - name: Update packaging checksums
         run: |

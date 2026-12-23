@@ -1,0 +1,20 @@
+-- An inner r on every path is another binding: the outer r still borrows a.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: a stays on loan from block 0
+
+shape Note { text: word, n: int }
+task main() -> int {
+    pilot mut a = Note { text: "keep", n: 3 }
+    pilot r = lend a
+    if a.n == 3 {
+        pilot r = 1
+        say r
+    } else {
+        pilot r = 2
+        say r
+    }
+    a = Note { text: "new", n: 1 }
+    say r.text
+    give back 0
+}

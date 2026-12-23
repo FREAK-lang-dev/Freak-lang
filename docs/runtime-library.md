@@ -22,6 +22,17 @@ executable:
     freak runtime compile --backend llvm-text --llvm-driver /usr/bin/clang \
         -O3 -o libtag.a tag.fk forward.fk
 
+To compile the emitted textual LLVM IR with an explicit RAILGUN executable
+instead of GCC, Clang, or embedded LLVM (no `PATH` lookup or fallback):
+
+    freak runtime compile --backend railgun --railgun-driver /abs/path/to/railgun \
+        -O2 -o libtag.a tag.fk forward.fk
+
+With `--backend railgun`, `-O0` lowers through SLAMFIRE + MUZZLE (`--import`)
+and `-O2`/`-O3` lower through APFSDS + MUZZLE (`--import --release`), emitting
+standalone ELF64 objects that pass the same strict ABI-1 admission checks as
+every other backend.
+
 The C backend emits baseline x86-64 ELF, regardless of optional compiler
 defaults such as CET markings. This ABI-1 profile does not admit CET-marked
 or LTO objects, and these options do not affect ordinary application builds.

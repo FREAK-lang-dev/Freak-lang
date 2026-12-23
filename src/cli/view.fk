@@ -5,37 +5,52 @@
 --
 --   live   stdout is a terminal, CI is unset, TERM is not "dumb" and
 --          FREAK_PLAIN is not truthy. Phase rows with heat-coloured timers,
---          a progress rail, a spinner + live millisecond counter while
---          clang/the linker runs, and a summary card with a timeline bar.
+--          a summary card with a timeline bar and, below the finished rows
+--          while work is going on, the stage: an animated scene plus a
+--          status row (fx.fk draws it and owns the motion policy).
 --          FREAK_LIVE=1 forces it on (for terminals that hide their tty).
 --   plain  everything else (pipes, CI logs, NO_COLOR scripts). Rows keep
 --          the historical "  ✓  Lexing (41ms)" spelling so logs and the
 --          tests that read them stay stable; it never moves the cursor.
 --
--- Live redraws only ever rewrite the single "live line" the view printed
--- itself, and only when no diagnostic was recorded since it was drawn, so a
--- compiler error can never be overwritten.
+-- Live redraws only ever rewrite the rows the view drew itself (the stage),
+-- and only when no diagnostic was recorded since, so a compiler error can
+-- never be overwritten. The stage stays up between successful child
+-- processes: code that prints something other than a counted diagnostic in
+-- the middle of a command calls cli_view_live_clear() first.
 -- ===================================================================
 
 pilot view_live = false
 pilot view_steps_total = 0
 pilot view_steps_done = 0
-pilot view_live_line = false
+-- Rows of the stage on screen right now; the cursor sits just below them.
+pilot view_live_rows = 0
 pilot view_live_mark = 0
+pilot view_last_draw_ns = 0
+pilot view_draw_gap_ns = 0
+pilot view_frames = 0
+pilot view_draw_total_ns = 0
+pilot view_tick_count = 0
+-- In-process phases may draw from the compiler's progress ticks.
+pilot view_ticks_on = false
+pilot view_tick_mark = 0
+-- Scene for the current phase; 0 (CLI_FX_NONE) draws the status row alone.
+pilot view_scene = 0
 pilot view_step_label = ""
 pilot view_step_lap = -1
 pilot view_activity_label = ""
 pilot view_command_rows = false
 pilot view_header_done = false
-pilot VIEW_UP = "\x1b[1A\r\x1b[2K"
--- Columns the live line may use. VIEW_UP clears one physical line, so a
--- live line must never wrap: it is fitted to this width, and terminals too
--- narrow for the cards fall back to the plain view.
+-- Work this short finishes before a frame would be readable.
+pilot VIEW_QUIET_MS = 150
+-- Columns the live view may use; terminals too narrow for the cards fall
+-- back to the plain view.
 pilot view_columns = 80
 pilot VIEW_MIN_COLUMNS = 80
 
 task cli_view_configure() -> void {
     sw_configure_from_env()
+    cli_fx_configure()
     view_live = false
     if cli_truthy_env(process::env("FREAK_PLAIN")) { give back }
     view_columns = cli_view_columns_from(process::env("COLUMNS"))
@@ -170,34 +185,6 @@ task cli_view_spinner(frame: int) -> word {
     give back frames.substring((frame % 10) * 3, 3)
 }
 
--- Indeterminate "scanner" bar: a bright comet sweeping back and forth.
-task cli_view_scanner(frame: int, width: int) -> word {
-    pilot span = width + 4
-    pilot pos = frame % (span * 2)
-    if pos >= span { pos = span * 2 - pos - 1 }
-    pos = pos - 2
-    pilot out = ""
-    pilot i = 0
-    repeat until i >= width {
-        pilot gap = i - pos
-        if gap < 0 { gap = 0 - gap }
-        if CLI_ASCII_ART {
-            if gap == 0 { out = out + "=" } else if gap == 1 { out = out + "-" } else { out = out + "." }
-        } else if gap == 0 {
-            out = out + C_G1 + "\xe2\x96\x88"
-        } else if gap == 1 {
-            out = out + C_G2 + "\xe2\x96\x93"
-        } else if gap == 2 {
-            out = out + C_G3 + "\xe2\x96\x92"
-        } else {
-            out = out + C_DIM + "\xe2\x96\x91"
-        }
-        out = out + C_RESET
-        i += 1
-    }
-    give back out
-}
-
 -- Phase rail: ▰▰▰▱▱▱ 3/6
 task cli_view_rail(done_steps: int, total_steps: int) -> word {
     if total_steps <= 0 { give back "" }
@@ -209,7 +196,9 @@ task cli_view_rail(done_steps: int, total_steps: int) -> word {
     }
     pilot shown = done_steps
     if shown > total_steps { shown = total_steps }
-    give back C_G2 + cli_view_repeat(full, shown) + C_RESET + C_DIM + cli_view_repeat(empty, total_steps - shown) + C_RESET + " " + C_DIM + word_from_int(shown) + "/" + word_from_int(total_steps) + C_RESET
+    pilot lit = C_G2 + cli_view_repeat(full, shown) + C_RESET
+    if not CLI_ASCII_ART { lit = cli_fx_gradient(cli_view_repeat(full, shown), 0) }
+    give back lit + C_DIM + cli_view_repeat(empty, total_steps - shown) + C_RESET + " " + C_DIM + word_from_int(shown) + "/" + word_from_int(total_steps) + C_RESET
 }
 
 -- Heat colour for a duration: quick is calm, slow is loud.
@@ -224,74 +213,135 @@ task cli_view_ms(ms: int) -> word {
     give back cli_view_heat(ms) + sw_ms_text(ms) + C_RESET
 }
 
--- ── Live line ────────────────────────────────────────
+-- ── The stage ────────────────────────────────────────
 
-task cli_view_live_draw(text: word) -> void {
-    if not view_live { give back }
-    if view_live_line and cli_view_output_mark() == view_live_mark {
-        say VIEW_UP + text
-    } else {
-        say text
-    }
-    view_live_line = true
-    view_live_mark = cli_view_output_mark()
+task cli_view_stage_owned() -> bool {
+    give back view_live and view_live_rows > 0 and cli_view_output_mark() == view_live_mark
 }
 
--- Print a permanent row, replacing the live line when it is still ours.
+-- Cursor movement that puts the next byte over the stage's first cell.
+task cli_view_stage_home() -> word {
+    if not cli_view_stage_owned() { give back "" }
+    give back "\x1b[" + word_from_int(view_live_rows) + "A\r"
+}
+
+-- Print a permanent row where the stage was.
 task cli_view_print_row(row: word) -> void {
-    if view_live and view_live_line and cli_view_output_mark() == view_live_mark {
-        say VIEW_UP + row
-    } else {
-        say row
-    }
-    view_live_line = false
+    if cli_view_stage_owned() { io::write(cli_view_stage_home() + "\x1b[J") }
+    say row
+    view_live_rows = 0
 }
 
 task cli_view_live_clear() -> void {
-    if view_live and view_live_line and cli_view_output_mark() == view_live_mark {
-        say VIEW_UP + "\x1b[1A"
-    }
-    view_live_line = false
+    if cli_view_stage_owned() { io::write(cli_view_stage_home() + "\x1b[J") }
+    view_live_rows = 0
 }
 
--- Forget the live line without touching the screen (something else
--- printed after it, so it is no longer ours to rewrite).
+-- Forget the stage without touching the screen (something else printed after
+-- it, so it is no longer ours to rewrite).
 task cli_view_live_abandon() -> void {
-    view_live_line = false
+    view_live_rows = 0
 }
 
-task cli_view_live_text(frame: int, elapsed_ms: int, detail: word, moving: bool) -> word {
-    -- Fixed columns: indent 3, spinner 1, gap 2, gap 1, timer 10.
-    pilot room = view_columns - 1 - 17
+task cli_view_progress() -> int {
+    if view_steps_total <= 0 { give back 50 }
+    pilot done_steps = view_steps_done
+    if done_steps > view_steps_total { done_steps = view_steps_total }
+    -- Within a phase creep towards its end without ever reaching it: half
+    -- way after 4 s.
+    pilot inside = 0
+    if view_step_lap >= 0 and done_steps < view_steps_total {
+        pilot spent = sw_ns_to_ms(sw_lap_ns(view_step_lap))
+        inside = spent * 100 / (spent + 4000)
+    }
+    give back (done_steps * 100 + inside) / view_steps_total
+}
+
+-- Scene for a phase of the running command.
+task cli_view_pick_scene(label: word) -> int {
+    if sw_command.starts_with("hangar") { give back CLI_FX_BAY }
+    if sw_command == "test" { give back CLI_FX_RANGE }
+    if label.starts_with("Emit") { give back CLI_FX_RAIN }
+    -- Diagnostics print during these, so they get the status row alone.
+    if label == "Lexing" or label == "Parsing" or label == "Type checking" or label == "Borrow checking" { give back CLI_FX_NONE }
+    if label == "Sources & packages" or label == "Run cache lookup" or label == "Freshness check" { give back CLI_FX_PLASMA }
+    give back CLI_FX_BURNER
+}
+
+-- "⠹  Native binary · clang compile + link     1,234 ms  ▰▰▰▰▰▱ 5/6"
+task cli_view_status_row(frame: int, elapsed_ms: int, detail: word) -> word {
+    pilot moving = cli_fx_motion >= CLI_FX_FULL
     pilot rail = ""
     if view_steps_total > 0 { rail = "  " + cli_view_rail(view_steps_done, view_steps_total) }
-    pilot show_scanner = moving
-    pilot extra = cli_view_width(rail)
-    if show_scanner { extra += 16 }
+    -- Fixed columns: indent 3, spinner 1, gap 2, gap 1, timer 10.
     pilot label_width = 40
-    if label_width + extra > room and rail != "" {
-        extra -= cli_view_width(rail)
-        rail = ""
-    }
-    if label_width + extra > room and show_scanner {
-        show_scanner = false
-        extra -= 16
-    }
-    if label_width + extra > room { label_width = room - extra }
+    pilot room = view_columns - 18 - cli_view_width(rail)
+    if label_width > room { label_width = room }
     if label_width < 8 { label_width = 8 }
-    pilot label = ""
-    if view_step_label == "" { label = cli_view_fit(detail, label_width) }
-    else {
-        label = cli_view_fit(view_step_label, label_width)
-        pilot separator = " \xc2\xb7 "
-        if CLI_ASCII_ART { separator = " - " }
-        pilot left = label_width - cli_view_width(label) - 3
-        if detail != "" and left >= 4 { label = label + C_DIM + separator + cli_view_fit(detail, left) + C_RESET }
-    }
-    pilot line = "   " + C_G1 + cli_view_spinner(frame) + C_RESET + "  " + cli_view_pad(C_BWHITE + label + C_RESET, label_width)
-    if elapsed_ms >= 0 { line = line + " " + cli_view_pad_left(cli_view_ms(elapsed_ms), 10) } else { line = line + " " + cli_view_pad_left(C_DIM + "\xe2\x80\xa6" + C_RESET, 10) }
-    if show_scanner { line = line + "  " + cli_view_scanner(frame, 14) }
+    pilot separator = " \xc2\xb7 "
+    if CLI_ASCII_ART { separator = " - " }
+    pilot name = view_step_label
+    pilot rest = detail
+    if name == "" { name = detail rest = "" }
+    name = cli_view_fit(name, label_width)
+    pilot left = label_width - cli_view_width(name) - 3
+    pilot label = C_BWHITE + name + C_RESET
+    if moving { label = C_BOLD + cli_fx_gradient(name, 640000 - frame * 3) }
+    if rest != "" and left >= 4 { label = label + C_DIM + separator + cli_view_fit(rest, left) + C_RESET }
+    pilot mark = SYM_DOT
+    if moving { mark = cli_view_spinner(frame / 2) }
+    pilot line = "   " + C_G1 + mark + C_RESET + "  " + cli_view_pad(label, label_width) + " " + cli_view_pad_left(cli_view_ms(elapsed_ms), 10)
     give back line + rail
+}
+
+-- Draw a frame if one is due. `cost_factor` bounds the time spent drawing.
+task cli_view_frame(detail: word) -> void {
+    if not view_live or cli_fx_motion == CLI_FX_OFF { give back }
+    pilot now = time::monotonic_ns()
+    if now - view_last_draw_ns < view_draw_gap_ns { give back }
+    pilot since_start = sw_elapsed_ms()
+    if since_start < VIEW_QUIET_MS { give back }
+    -- A one-time cost; keep it out of the frame pacing below.
+    if view_frames == 0 and C_RESET != "" { cli_fx_palette_ready() now = time::monotonic_ns() }
+    pilot elapsed_ms = since_start
+    if view_step_lap >= 0 { elapsed_ms = sw_ns_to_ms(sw_lap_ns(view_step_lap)) }
+    pilot rows = 1
+    pilot body = ""
+    pilot tail = ""
+    if cli_fx_stage_ready() {
+        pilot clock = since_start + 4000
+        if view_scene != CLI_FX_NONE {
+            body = cli_fx_directed(view_scene, elapsed_ms, clock, cli_view_progress())
+            tail = "      " + C_DIM + C_ITALIC + cli_fx_typed(since_start) + C_RESET + "\x1b[K\n"
+            rows = CLI_FX_ROWS + 2
+        }
+    }
+    body = body + cli_view_status_row(since_start / CLI_FX_FRAME_MS, elapsed_ms, detail) + "\x1b[K\n" + tail
+    pilot home = cli_view_stage_home()
+    -- A taller stage was up: drop its leftover rows.
+    if home != "" and view_live_rows > rows { home = home + "\x1b[J" }
+    io::write(CLI_FX_BEGIN + home + body + CLI_FX_END)
+    view_live_rows = rows
+    view_live_mark = cli_view_output_mark()
+    view_last_draw_ns = time::monotonic_ns()
+    pilot cost = view_last_draw_ns - now
+    view_draw_total_ns += cost
+    view_frames += 1
+    view_draw_gap_ns = CLI_FX_FRAME_MS * 1000000
+    if cli_fx_motion == CLI_FX_REDUCED { view_draw_gap_ns = 1000000000 }
+    if cost * CLI_FX_COST_FACTOR > view_draw_gap_ns { view_draw_gap_ns = cost * CLI_FX_COST_FACTOR }
+}
+
+-- Called by the V3 front end and emitters between statements (the standalone
+-- compiler links an empty one, src/compiler/v3/main.fk). Reads the clock on
+-- every 16th call only.
+task compiler_progress_tick() -> void {
+    if not view_ticks_on { give back }
+    view_tick_count += 1
+    if view_tick_count % 16 != 0 { give back }
+    -- The phase reported something: leave the screen to the diagnostics.
+    if cli_view_output_mark() != view_tick_mark { view_ticks_on = false give back }
+    cli_view_frame("")
 }
 
 -- ── Commands with a header + phases ──────────────────
@@ -301,43 +351,49 @@ task cli_view_begin(command: word, subject: word, steps: int) -> void {
     sw_start(command, subject)
     view_steps_total = steps
     view_steps_done = 0
-    view_live_line = false
+    view_live_rows = 0
     view_step_label = ""
     view_step_lap = -1
     view_activity_label = ""
     view_header_done = false
+    view_ticks_on = false
+    view_last_draw_ns = 0
+    view_draw_gap_ns = 0
+    view_scene = cli_view_pick_scene("")
 }
 
-task cli_view_title(command: word) -> word {
-    if CLI_ASCII_ART { give back C_BOLD + C_G1 + "FREAK" + C_RESET }
-    give back C_BOLD + C_G1 + "F" + C_G2 + "R" + C_G3 + "E" + C_G4 + "A" + C_G5 + "K" + C_RESET
-}
-
--- Live header: a two-line banner with a right-aligned version tag.
+-- Live header: gradient wordmark, what is happening to what, version tag.
 task cli_view_header(command: word, subject: word, detail: word) -> void {
-    pilot bolt = "\xe2\x9a\xa1"
-    if CLI_ASCII_ART { bolt = ">" }
-    pilot left = "  " + C_G1 + bolt + C_RESET + " " + cli_view_title(command) + "  " + C_BOLD + C_G5 + command + C_RESET
-    if subject != "" { left = left + C_DIM + "  \xe2\x80\xba  " + C_RESET + C_BWHITE + subject + C_RESET }
-    if CLI_ASCII_ART and subject != "" { left = "  " + bolt + " " + cli_view_title(command) + "  " + C_BOLD + command + C_RESET + "  " + C_BWHITE + subject + C_RESET }
+    pilot bolt = SYM_BOLT
+    pilot arrow = "  \xe2\x80\xba  "
+    pilot title = "F R E A K"
+    if CLI_ASCII_ART { bolt = ">" arrow = "  " title = "FREAK" }
+    pilot left = "  " + C_G1 + bolt + C_RESET + " " + C_BOLD + cli_fx_gradient(title, 0) + "  " + C_BOLD + C_G5 + command + C_RESET
+    if subject != "" {
+        -- Keep the version tag in its column: long paths lose their start.
+        pilot room = 54 - cli_view_width(left) - cli_view_width(arrow)
+        if room < 12 { room = 12 }
+        left = left + C_DIM + arrow + C_RESET + C_BWHITE + cli_view_tail(subject, room) + C_RESET
+    }
     pilot tag = C_DIM + "v" + CLI_VERSION + " " + CLI_CODENAME + C_RESET
     view_header_done = true
+    cli_view_live_clear()
     say ""
-    say cli_view_pad(left, 62) + tag
-    if detail != "" { say "    " + C_DIM + detail + C_RESET }
-    say "  " + C_DIM + cli_box_line(70) + C_RESET
+    say cli_view_pad(left, 56) + " " + tag
+    if detail != "" { say "     " + C_DIM + detail + C_RESET }
+    say "  " + cli_fx_gradient(cli_box_line(74), 0)
 }
 
--- `live` draws a "working" line that the finished row replaces. Pass it
--- only for phases whose own output is counted diagnostics (the frontend);
--- phases that print freely (packages, native link) draw no line.
+-- `live` allows frames from the compiler's progress ticks. Pass it only for
+-- phases whose own output is counted diagnostics (the front end and the
+-- emitters); phases that print freely animate while a child runs instead.
 task cli_view_step_begin(label: word, live: bool) -> int {
     view_step_label = label
     view_activity_label = ""
     view_step_lap = sw_begin(label)
-    if view_live and live {
-        cli_view_live_draw(cli_view_live_text(view_steps_done, -1, "", false))
-    }
+    view_scene = cli_view_pick_scene(label)
+    view_ticks_on = live and view_live and cli_fx_motion != CLI_FX_OFF
+    view_tick_mark = cli_view_output_mark()
     give back view_step_lap
 }
 
@@ -346,7 +402,9 @@ task cli_view_step_end(lap: int, label: word) -> int {
     pilot ms = sw_end(lap)
     view_steps_done += 1
     view_step_label = ""
+    view_step_lap = -1
     view_activity_label = ""
+    view_ticks_on = false
     if not view_live {
         say "  " + C_BGREEN + SYM_CHECK + C_RESET + "  " + label + C_DIM + " (" + word_from_int(ms) + "ms)" + C_RESET
         give back ms
@@ -366,6 +424,8 @@ task cli_view_quiet_step_end(lap: int, label: word) -> int {
 task cli_view_step_fail(lap: int, label: word) -> int {
     pilot ms = sw_end(lap)
     view_step_label = ""
+    view_step_lap = -1
+    view_ticks_on = false
     -- Plain logs keep the historical protocol: a phase that ran is reported
     -- with its check row even when it found errors (the FAILED line follows).
     -- tests/v4_differential/run_differential.py reads exactly this sequence.
@@ -374,8 +434,9 @@ task cli_view_step_fail(lap: int, label: word) -> int {
         give back ms
     }
     if view_live {
-        pilot row = "   " + C_BRED + SYM_CROSS + C_RESET + "  " + cli_view_pad(C_RED + label + C_RESET, 40) + " " + cli_view_pad_left(cli_view_ms(ms), 10)
-        cli_view_print_row(row)
+        -- A message may have been printed under the stage; never erase it.
+        cli_view_live_abandon()
+        say "   " + C_BRED + SYM_CROSS + C_RESET + "  " + cli_view_pad(C_RED + label + C_RESET, 40) + " " + cli_view_pad_left(cli_view_ms(ms), 10)
     }
     give back ms
 }
@@ -390,9 +451,10 @@ task cli_view_activity(text: word, live_text: word) -> void {
     say "  " + C_DIM + SYM_GEAR + "  " + text + "..." + C_RESET
 }
 
--- Run a bounded child process. Live mode animates a spinner, a live
--- millisecond counter and a scanner bar while it runs; both modes record
--- a nested lap named after `label`. Returns the process status.
+-- Run a bounded child process. Live mode animates the stage while it runs;
+-- both modes record a nested lap named after `label`. Returns the process
+-- status. After a success the stage stays up for the next child; after a
+-- failure it is erased, because the caller prints the error next.
 --
 -- Both modes poll instead of calling process::command_run: the blocking
 -- wait services the child in 10 ms slices, which stretched every short
@@ -409,27 +471,17 @@ task cli_view_run_command_expecting(command: int, label: word, timeout_ms: int, 
     pilot detail = view_activity_label
     if detail == "" { detail = label }
     pilot started = time::monotonic_ns()
-    pilot step_base = 0
-    if view_step_lap >= 0 { step_base = sw_ns_to_ms(sw_lap_ns(view_step_lap)) }
     process::command_spawn(command, timeout_ms, stdout_limit, stderr_limit)
-    -- Poll quickly at first so short probes are not stretched by the
-    -- animation, and only draw once the child has run for 150 ms.
-    pilot frame = 0
-    pilot drawn = false
-    pilot last_draw = 0
+    -- Poll quickly at first so short probes are not stretched by the wait.
     pilot status = process::command_poll(command)
     repeat until status != 1 {
         pilot running_ms = (time::monotonic_ns() - started) / 1000000
-        if view_live and running_ms >= 150 and (not drawn or running_ms - last_draw >= 80) {
-            if not drawn { view_live_line = false }
-            drawn = true
-            last_draw = running_ms
-            frame += 1
-            cli_view_live_draw(cli_view_live_text(frame, step_base + running_ms, detail, true))
-        }
+        -- Hangar prints between children, so its stage is erased after each
+        -- one: only show it for a child that is worth watching.
+        if not view_command_rows or running_ms >= VIEW_QUIET_MS { cli_view_frame(detail) }
         if running_ms < 20 { time::sleep(1) }
         else if running_ms < 150 { time::sleep(5) }
-        else { time::sleep(20) }
+        else { time::sleep(10) }
         status = process::command_poll(command)
     }
     pilot ms = sw_end(lap)
@@ -441,11 +493,30 @@ task cli_view_run_command_expecting(command: int, label: word, timeout_ms: int, 
             colour = C_BRED
         }
         view_steps_done += 1
+        -- Hangar and bootstrap print between children: erase, never keep.
         cli_view_print_row("   " + colour + mark + C_RESET + "  " + cli_view_pad(cli_view_fit(label, 40), 40) + " " + cli_view_pad_left(cli_view_ms(ms), 10))
-    } else if drawn {
-        -- Callers print captured output next; never leave a line to rewrite.
+    } else if status != 2 or process::command_exit_code(command) != expected_exit {
         cli_view_live_clear()
     }
+    give back status
+}
+
+-- Child processes of the package layer (curl, tar, git). `row` lists the
+-- child as a finished row in the live Hangar view. The package files are also
+-- compiled on their own by tests/v3_v35_package_sources.py, which supplies a
+-- plain stand-in for this one task.
+task cli_tool_command_run(command: int, label: word, row: bool, timeout_ms: int, stdout_limit: int, stderr_limit: int) -> int {
+    if not view_live { give back process::command_run(command, timeout_ms, stdout_limit, stderr_limit) }
+    pilot rows = view_command_rows
+    pilot lap_label = view_activity_label
+    view_activity_label = label
+    -- Commands without rows are too many and too short to list one by one.
+    view_command_rows = rows and row
+    pilot status = cli_view_run_command(command, label, timeout_ms, stdout_limit, stderr_limit)
+    view_command_rows = rows
+    view_activity_label = lap_label
+    -- Package code prints freely after a child: never leave a stage behind.
+    cli_view_live_clear()
     give back status
 }
 
@@ -453,16 +524,31 @@ task cli_view_run_command_expecting(command: int, label: word, timeout_ms: int, 
 
 pilot VIEW_CARD = 60
 
+-- Neon frame for a success, embers for a failure.
+pilot view_card_failed = false
+
+task cli_view_card_edge(text: word, phase: int) -> word {
+    if view_card_failed { give back C_RED + text + C_RESET }
+    give back cli_fx_gradient(text, phase)
+}
+
 task cli_view_card_line(content: word) -> word {
-    give back "  " + C_DIM + BOX_V + C_RESET + " " + cli_view_pad(content, VIEW_CARD - 2) + " " + C_DIM + BOX_V + C_RESET
+    give back "  " + cli_view_card_edge(BOX_V, 0) + " " + cli_view_pad(content, VIEW_CARD - 2) + " " + cli_view_card_edge(BOX_V, VIEW_CARD * 2 + 2)
 }
 
 task cli_view_card_top() -> word {
-    give back "  " + C_DIM + BOX_TL + cli_box_line(VIEW_CARD) + BOX_TR + C_RESET
+    give back "  " + cli_view_card_edge(BOX_TL + cli_box_line(VIEW_CARD) + BOX_TR, 0)
 }
 
 task cli_view_card_bottom() -> word {
-    give back "  " + C_DIM + BOX_BL + cli_box_line(VIEW_CARD) + BOX_BR + C_RESET
+    give back "  " + cli_view_card_edge(BOX_BL + cli_box_line(VIEW_CARD) + BOX_BR, 0)
+}
+
+-- Sparkles the terminal itself keeps blinking (SGR 5) after the command has
+-- exited, so the card stays alive at no cost. Slow and tiny by design.
+task cli_view_twinkle(text: word) -> word {
+    if not cli_fx_stage_ready() { give back "" }
+    give back C_BLINK + C_BYELLOW + text + C_RESET
 }
 
 task cli_view_palette(index: int) -> word {
@@ -545,8 +631,11 @@ task cli_view_legend() -> word {
 -- Live success card. `lines` are extra rows, separated by "\n".
 task cli_view_success_card(title: word, primary: word, extra: word) -> void {
     pilot total_ms = sw_ns_to_ms(sw_total_ns)
-    pilot head = C_BGREEN + SYM_CHECK + " " + title + C_RESET
-    pilot clock = C_BOLD + cli_view_ms(total_ms) + C_RESET
+    pilot head = C_BGREEN + SYM_CHECK + " " + C_RESET + C_BOLD + cli_fx_gradient(title, 0) + cli_view_twinkle(" \xe2\x9c\xa6 \xe2\x9c\xa7")
+    pilot clock = C_BYELLOW + "RANK " + cli_fx_rank(total_ms) + C_RESET + "  " + C_BOLD + cli_view_ms(total_ms) + C_RESET
+    view_card_failed = false
+    cli_view_live_clear()
+    cli_fx_finale(true, title)
     say ""
     say cli_view_card_top()
     say cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)
@@ -568,7 +657,11 @@ task cli_view_success_card(title: word, primary: word, extra: word) -> void {
 task cli_view_failure_card(title: word, reason: word) -> void {
     pilot total_ms = sw_ns_to_ms(sw_total_ns)
     pilot head = C_BRED + SYM_CROSS + " " + title + C_RESET
+    if cli_fx_stage_ready() { head = head + " " + C_BLINK + C_BRED + SYM_SKULL + C_RESET }
     pilot clock = C_DIM + "after " + C_RESET + C_BOLD + cli_view_ms(total_ms) + C_RESET
+    view_card_failed = true
+    cli_view_live_abandon()
+    cli_fx_finale(false, title)
     say ""
     say cli_view_card_top()
     say cli_view_card_line(cli_view_pad(head, VIEW_CARD - 2 - cli_view_width(clock)) + clock)

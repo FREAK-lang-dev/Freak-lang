@@ -1,0 +1,19 @@
+-- An inner a on every path does not give the moved outer a its value back.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: a was moved in block 0
+
+shape Note { text: word, n: int }
+task main() -> int {
+    pilot a = Note { text: "keep", n: 3 }
+    pilot taken = a
+    if taken.n == 3 {
+        pilot a = 1
+        say a
+    } else {
+        pilot a = 2
+        say a
+    }
+    say a.text
+    give back 0
+}

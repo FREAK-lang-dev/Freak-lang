@@ -1514,39 +1514,56 @@ task v4_module_graph_under_installs(path: word) -> bool {
     give back path.starts_with(v4_module_graph_normalize(v4_package_root(0) + "/hangar_modules") + "/")
 }
 
--- `use dep::{a, b as c}`: each selection through dep's [exports].
+-- `use dep::{a, b as c}`: each selection through dep's [exports]. `use dep`
+-- and `use dep as d` name the package, so every export is `d::item`.
 task v4_module_graph_import_package(unit: int, dep_alias: word, import_path: word, span: word) -> void {
     pilot brace = v4_resolve_import_brace(import_path)
-    if brace < 0 or v4_slice(import_path, 0, brace) != dep_alias + "::" {
-        v4_module_graph_add_diag(span, "package imports need a selected list", "write use " + dep_alias + "::" + "{" + "name" + "}" + " for items its hangar.toml exports; namespace, glob and inner-module imports of packages are not supported by V4 yet")
+    pilot namespace: bool = import_path == dep_alias
+    if not namespace and (brace < 0 or v4_slice(import_path, 0, brace) != dep_alias + "::") {
+        v4_module_graph_add_diag(span, "package imports need a selected list", "write use " + dep_alias + "::" + "{" + "name" + "}" + " for items its hangar.toml exports, or use " + dep_alias + " to name them " + dep_alias + "::item; glob and inner-module imports of packages are not supported by V4 yet")
         give back
     }
     pilot key = v4_module_graph_dependency_key(unit, dep_alias)
     pilot dep = v4_module_graph_dependency(unit, dep_alias, key, span)
     if dep < 0 { give back }
+    if namespace {
+        v4_module_import_set_namespace(v4_span_start(span))
+        pilot prefix = word_from_int(dep) + "#exports."
+        pilot fact_idx = 0
+        repeat until fact_idx >= array_len(v4_module_graph_manifest_keys) {
+            pilot fact: word = array_get(v4_module_graph_manifest_keys, fact_idx)
+            if fact.starts_with(prefix) { v4_module_graph_import_export(dep, dep_alias, v4_slice(fact, prefix.length(), fact.length()), span) }
+            fact_idx += 1
+        }
+        give back
+    }
     pilot entries = v4_resolve_import_selections(import_path)
     pilot entry_idx = 0
     repeat until entry_idx >= array_len(entries) {
         pilot entry: word = array_get(entries, entry_idx)
-        pilot public = v4_resolve_selection_name(entry)
-        pilot export = v4_module_graph_fact(dep, "exports." + public)
-        pilot split = v4_resolve_path_scope_separator(export)
-        if split <= 0 {
-            v4_module_graph_add_diag(span, "package does not export this item", "the hangar.toml of " + dep_alias + " has no [exports] entry " + public)
-        } else {
-            pilot module_name = v4_slice(export, 0, split)
-            pilot symbol = v4_slice(export, split + 2, export.length())
-            pilot file = v4_module_graph_fact(dep, "modules." + module_name)
-            if file == "" {
-                v4_module_graph_add_diag(span, "package export names an undeclared module", dep_alias + " exports " + public + " from module " + module_name + ", which its [modules] does not list")
-            } else {
-                pilot target = v4_module_graph_unit_module(dep, module_name, file, span)
-                if target >= 0 { v4_module_export_add(v4_span_start(span), public, target, symbol) }
-            }
-        }
+        v4_module_graph_import_export(dep, dep_alias, v4_resolve_selection_name(entry), span)
         entry_idx += 1
     }
     array_release(entries)
+}
+
+-- Load the module behind one [exports] entry and record what it names.
+task v4_module_graph_import_export(dep: int, dep_alias: word, public: word, span: word) -> void {
+    pilot export = v4_module_graph_fact(dep, "exports." + public)
+    pilot split = v4_resolve_path_scope_separator(export)
+    if split <= 0 {
+        v4_module_graph_add_diag(span, "package does not export this item", "the hangar.toml of " + dep_alias + " has no [exports] entry " + public)
+        give back
+    }
+    pilot module_name = v4_slice(export, 0, split)
+    pilot symbol = v4_slice(export, split + 2, export.length())
+    pilot file = v4_module_graph_fact(dep, "modules." + module_name)
+    if file == "" {
+        v4_module_graph_add_diag(span, "package export names an undeclared module", dep_alias + " exports " + public + " from module " + module_name + ", which its [modules] does not list")
+        give back
+    }
+    pilot target = v4_module_graph_unit_module(dep, module_name, file, span)
+    if target >= 0 { v4_module_export_add(v4_span_start(span), public, target, symbol) }
 }
 
 task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir: word, std_root: word) -> void {
@@ -1584,10 +1601,7 @@ task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir
         if plain and v4_module_graph_fact(unit, "modules." + module_text) == "" { declared_name = v4_module_graph_parent(module_text) }
         pilot declared = v4_module_graph_fact(unit, "modules." + declared_name)
         if declared != "" {
-            if plain and declared_name == module_text {
-                v4_module_graph_add_diag(span, "module imports need a selected list", "write use " + module_text + "::* or select its items in braces")
-                give back
-            }
+            if plain and declared_name == module_text { v4_module_import_set_namespace(v4_span_start(span)) }
             pilot declared_target = v4_module_graph_unit_module(unit, declared_name, declared, span)
             if declared_target >= 0 { v4_module_import_add(v4_span_start(span), declared_target) }
             give back
@@ -1596,11 +1610,11 @@ task v4_module_graph_import(module_id: int, hir_id: int, item_idx: int, root_dir
     if plain {
         -- `use a::b`: the module a/b.fk when it exists, else item b of a.
         if v4_module_graph_read(base_dir + "/" + v4_module_graph_relative_file(module_text)) {
-            v4_module_graph_add_diag(span, "module imports need a selected list", "write use " + module_text + "::* or select its items in braces")
-            give back
+            v4_module_import_set_namespace(v4_span_start(span))
+        } else {
+            pilot parent = v4_module_graph_parent(module_text)
+            if parent != "" { module_text = parent }
         }
-        pilot parent = v4_module_graph_parent(module_text)
-        if parent != "" { module_text = parent }
     }
     pilot relative = v4_module_graph_relative_file(module_text)
     pilot path = v4_module_graph_normalize(base_dir + "/" + relative)
@@ -1962,6 +1976,12 @@ task v4_module_graph_lower_joined(root_mode: word) -> void {
     v4_module_graph_joined_stream = v4_lex_text(0, v4_module_graph_input)
     v4_module_graph_joined_tree = v4_parse_stream_mode(0, v4_module_graph_joined_stream, root_mode)
     v4_module_graph_joined_hir = v4_hir_lower_tree(0, v4_module_graph_joined_tree)
+    -- HIR stores type texts, so types, constants and globals that need a
+    -- module scope are renamed in the tokens and read again.
+    if v4_resolve_bind_item_scopes(v4_module_graph_joined_hir) {
+        v4_module_graph_joined_tree = v4_parse_stream_mode(0, v4_module_graph_joined_stream, root_mode)
+        v4_module_graph_joined_hir = v4_hir_lower_tree(0, v4_module_graph_joined_tree)
+    }
 }
 
 -- The module row whose source holds a lowered MIR body, for builds that

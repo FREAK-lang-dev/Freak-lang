@@ -1,8 +1,8 @@
 -- A loan of a block-local value stored into an outer holder would dangle
--- once the block ends; native builds refuse the store.
+-- once the block ends (issue #324).
 -- bible: 4.1
--- expect: reject codegen
--- error: native writes that store a loan into existing aggregate storage are not yet supported: holder.0
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
 
 shape Ship { hp: int }
 task main() -> int {

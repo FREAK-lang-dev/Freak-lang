@@ -546,13 +546,18 @@ Other module differences:
 - In a multi-file build, tasks no `launch` publishes get internal linkage,
   and each module may have its own private task of a given name (V4 gives
   them module-qualified symbols such as `ops::alpha::helper`). Types,
-  constants and globals still share one namespace across modules.
+  constants and globals are scoped per module too, so two modules may each
+  have a `Ship`.
+- `use tactics` names a module and `tactics::engage` its launched items; `use
+  tactics as t` picks the name. Shapes and constants can be imported under
+  another name, like tasks.
 - `launch(package)` items are importable by every module of their Hangar
   package and refused to a dependent (`imported item is package-private`).
 - Hangar packages: V4 reads the project's `hangar.toml` `[modules]` and
   `[dependencies]`, path dependencies and `hangar_modules/<name>` installs,
-  and checks each import against `[exports]`. Git and registry packages from
-  Hangar's store and namespace imports (`use dep`) are refused by name.
+  and checks each import against `[exports]`. `use dep` names the package and
+  `dep::item` its exports. Git and registry packages from Hangar's store and
+  glob imports of a package (`use dep::*`) are refused by name.
 
 ## 11. Runtime failures
 

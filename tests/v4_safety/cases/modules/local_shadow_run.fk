@@ -1,0 +1,14 @@
+-- A local may share the name of an item its module does not import, from
+-- another loaded module; the item keeps its own module's uses.
+-- bible: 17.4
+-- expect: run
+-- stdout: 2 6
+
+use mods::squad::{lead, Unit}
+
+task main() -> int {
+    pilot cheer = 2
+    pilot a = lead(Unit { hp: 5 })
+    say "{cheer} {a}"
+    give back 0
+}

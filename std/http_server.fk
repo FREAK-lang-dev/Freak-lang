@@ -65,6 +65,12 @@ task http_header_value(request: int, index: int) -> word { give back http_server
 task http_header_value_bytes(request: int, index: int) -> ByteBuffer { give back http_server::request_header_value_bytes(request, index) }
 task http_header_is_trailer(request: int, index: int) -> int { give back http_server::request_header_is_trailer(request, index) }
 task http_header_find(request: int, name: word, start: int) -> int { give back http_server::request_header_find(request, name, start) }
+-- True when the client looks gone (closed its side or the connection died):
+-- an advisory hint that lets a handler skip expensive work. Like Go's request
+-- context, a half-close (the client shut down writing) counts as gone, though
+-- such a client may still read a response if the handler sends one.
+extern task freak_http_server_request_gone(request: int) -> int
+task http_request_gone(request: int) -> bool { give back freak_http_server_request_gone(request) == 1 }
 task http_request_body(request: int) -> ByteBuffer { give back http_server::request_body(request) }
 task http_response_status(request: int, status: int) -> int { give back http_server::response_status(request, status) }
 task http_response_header(request: int, name: word, value: word) -> int { give back http_server::response_header(request, name, value) }

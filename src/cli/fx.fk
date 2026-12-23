@@ -1,0 +1,833 @@
+-- ===================================================================
+-- FREAK CLI — Afterburner FX (terminal graphics and motion policy)
+-- ===================================================================
+-- A tiny software renderer for the terminal. A scene is a "fragment shader":
+-- a pure task from (x, y, time) to a palette index. Two pixels share one
+-- character cell through half blocks, so a nine-row stage is a 74x18 truecolor
+-- screen. Nothing is stored between frames.
+--
+-- Motion policy (cli_fx_configure):
+--   1000      full, plus a finale after `build` and `check` (fireworks, or a
+--             crash). The only mode that makes a command take longer.
+--   full      everything else below; the default
+--   reduced   colour and cards stay; one status line refreshed once a second,
+--             no scenes, shimmer, blinking or reveal animations
+--   off       colour and cards stay; the cursor never moves
+-- Chosen with --motion=1000|full|reduced|off, --reduced-motion or --no-animation on
+-- any command, or FREAK_MOTION for every command. A flag beats the variable.
+-- Pipes, CI logs, FREAK_PLAIN and dumb terminals never reach this file: they
+-- use the plain view (see view.fk).
+--
+-- Speed rules, so the show never slows a build:
+--   * build-shaped commands never sleep for an effect (except in 1000); frames are drawn only
+--     while a child process runs or from the compiler's own progress ticks,
+--   * the gap between frames is at least CLI_FX_COST_FACTOR times what the last
+--     frame cost, so drawing stays under about 1% of the wall clock even on a
+--     slow SSH link,
+--   * a frame is one write inside a synchronized update.
+-- ===================================================================
+
+pilot CLI_FX_1000 = 3
+pilot CLI_FX_FULL = 2
+pilot CLI_FX_REDUCED = 1
+pilot CLI_FX_OFF = 0
+pilot cli_fx_motion = 2
+pilot cli_fx_flag_error = ""
+-- Indexes of motion flags in argv, "|3|7|": cli_arg() skips them, so command
+-- parsers never see one.
+pilot cli_fx_skipped = "|"
+pilot cli_fx_skipped_count = 0
+
+-- 30 frames a second: smooth for terminal cells, half of a 60 Hz refresh.
+pilot CLI_FX_FRAME_MS = 33
+pilot CLI_FX_COST_FACTOR = 100
+-- Pause between boxed rows on help-like screens: 50 rows take 0.4 s.
+pilot CLI_FX_ROW_MS = 8
+-- Stage size in cells. 74 + the 2-column indent fits the 80-column minimum.
+pilot CLI_FX_WIDTH = 74
+-- Nine rows keep header, six phase rows and stage inside 24 lines.
+pilot CLI_FX_ROWS = 9
+
+-- Synchronized update + autowrap off. Terminals without mode 2026 ignore it.
+-- With autowrap off a narrow window clips a frame instead of wrapping it, so
+-- moving up by the number of rows drawn is always right.
+pilot CLI_FX_BEGIN = "\x1b[?2026h\x1b[?7l"
+pilot CLI_FX_END = "\x1b[?7h\x1b[?2026l"
+
+-- ── Motion policy ────────────────────────────────────
+
+task cli_fx_mode_value(text: word) -> int {
+    if text == "full" or text == "1" or text == "on" { give back CLI_FX_FULL }
+    if text == "1000" { give back CLI_FX_1000 }
+    if text == "reduced" { give back CLI_FX_REDUCED }
+    if text == "off" or text == "none" or text == "0" { give back CLI_FX_OFF }
+    give back -1
+}
+
+-- -2 when `flag` is not a motion flag, -1 when it is a malformed one.
+task cli_fx_flag_mode(flag: word) -> int {
+    if flag == "--reduced-motion" { give back CLI_FX_REDUCED }
+    if flag == "--no-animation" or flag == "--no-animations" { give back CLI_FX_OFF }
+    if flag == "--motion" { give back -1 }
+    if flag.starts_with("--motion=") { give back cli_fx_mode_value(flag.substring(9, flag.length() - 9)) }
+    give back -2
+}
+
+task cli_fx_configure() -> void {
+    cli_fx_motion = CLI_FX_FULL
+    pilot wanted = cli_fx_mode_value(process::env("FREAK_MOTION"))
+    if wanted >= 0 { cli_fx_motion = wanted }
+    pilot index = 1
+    pilot count = process::args_count()
+    repeat until index >= count {
+        pilot flag = process::arg(index)
+        -- Everything after -- belongs to the program `freak run` starts.
+        if flag == "--" { break }
+        pilot mode = cli_fx_flag_mode(flag)
+        if mode != -2 {
+            if mode == -1 { cli_fx_flag_error = "--motion must be --motion=1000, --motion=full, --motion=reduced or --motion=off" }
+            else { cli_fx_motion = mode }
+            cli_fx_skipped = cli_fx_skipped + word_from_int(index) + "|"
+            cli_fx_skipped_count += 1
+        }
+        index += 1
+    }
+}
+
+-- argv without the motion flags.
+task cli_args_count() -> int {
+    give back process::args_count() - cli_fx_skipped_count
+}
+
+task cli_arg(index: int) -> word {
+    if cli_fx_skipped_count == 0 { give back process::arg(index) }
+    pilot real = 0
+    pilot seen = 0
+    repeat until real >= process::args_count() {
+        if not cli_fx_skipped.contains("|" + word_from_int(real) + "|") {
+            if seen == index { give back process::arg(real) }
+            seen += 1
+        }
+        real += 1
+    }
+    -- Out of range: the same answer argv itself gives.
+    give back process::arg(process::args_count() + index)
+}
+
+-- ── Palette ──────────────────────────────────────────
+-- Every escape has the same byte length, so entry i is one substring.
+
+pilot CLI_FX_NEON = 1        -- 64 entries, cyclic pink/violet/blue/cyan
+pilot CLI_FX_FIRE = 65       -- 32 entries, ember to white hot
+pilot CLI_FX_STAR = 97       -- 16 entries, dark to bright
+pilot CLI_FX_HULL = 113      -- light, mid, dark, cockpit, red, gold, green, shadow
+pilot CLI_FX_RAINBOW = 121   -- 32 entries, cyclic
+pilot CLI_FX_DIM = 153       -- 32 entries, the neon ring at a third of its light
+pilot CLI_FX_SUN = 185       -- 16 entries, gold to violet, dimmed
+pilot cli_fx_fg = ""
+pilot cli_fx_bg = ""
+pilot cli_fx_stride = 0
+pilot cli_fx_truecolor = true
+
+task cli_fx_three(value: int) -> word {
+    pilot text = word_from_int(value)
+    if value < 10 { give back "00" + text }
+    if value < 100 { give back "0" + text }
+    give back text
+}
+
+task cli_fx_add(r: int, g: int, b: int) -> void {
+    pilot body = ""
+    if cli_fx_truecolor {
+        body = "2;" + cli_fx_three(r) + ";" + cli_fx_three(g) + ";" + cli_fx_three(b) + "m"
+    } else {
+        -- 6x6x6 colour cube of the 256-colour palette.
+        body = "5;" + cli_fx_three(16 + (r * 5 + 127) / 255 * 36 + (g * 5 + 127) / 255 * 6 + (b * 5 + 127) / 255) + "m"
+    }
+    cli_fx_fg = cli_fx_fg + "\x1b[38;" + body
+    cli_fx_bg = cli_fx_bg + "\x1b[48;" + body
+}
+
+-- Add `steps` colours through packed 0xRRGGBB stops, at `light` percent.
+task cli_fx_ramp(stops: word, steps: int, cyclic: bool, light: int) -> void {
+    -- Stops are "RRRGGGBBB" decimal triples.
+    pilot count = stops.length() / 9
+    pilot spans = count - 1
+    pilot divisor = steps - 1
+    if cyclic { spans = count divisor = steps }
+    pilot i = 0
+    repeat until i >= steps {
+        pilot place = i * spans * 256 / divisor
+        pilot from = place / 256
+        pilot blend = place % 256
+        if from >= count { from = count - 1 }
+        pilot upto = (from + 1) % count
+        if not cyclic and from + 1 >= count { upto = from }
+        pilot r = (stops.substring(from * 9, 3).to_int() * (256 - blend) + stops.substring(upto * 9, 3).to_int() * blend) / 256
+        pilot g = (stops.substring(from * 9 + 3, 3).to_int() * (256 - blend) + stops.substring(upto * 9 + 3, 3).to_int() * blend) / 256
+        pilot b = (stops.substring(from * 9 + 6, 3).to_int() * (256 - blend) + stops.substring(upto * 9 + 6, 3).to_int() * blend) / 256
+        cli_fx_add(r * light / 100, g * light / 100, b * light / 100)
+        i += 1
+    }
+}
+
+-- Built on first use: plain output never pays for it.
+task cli_fx_palette_ready() -> void {
+    if cli_fx_stride > 0 { give back }
+    -- macOS Terminal.app before macOS 26 misreads truecolor escapes.
+    if process::env("TERM_PROGRAM") == "Apple_Terminal" { cli_fx_truecolor = false }
+    pilot neon = "255090190190070240100110255050210255130120255235070215"
+    cli_fx_add(0, 0, 0)
+    cli_fx_stride = cli_fx_fg.length()
+    cli_fx_ramp(neon, 64, true, 100)
+    cli_fx_ramp("070010045200030040255120020255215080255255235", 32, false, 100)
+    cli_fx_ramp("050050080130140190245248255", 16, false, 100)
+    cli_fx_ramp("228232248", 1, true, 100)
+    cli_fx_ramp("150160195", 1, true, 100)
+    cli_fx_ramp("084088120", 1, true, 100)
+    cli_fx_ramp("080240255", 1, true, 100)
+    cli_fx_ramp("255060095", 1, true, 100)
+    cli_fx_ramp("255205080", 1, true, 100)
+    cli_fx_ramp("090255150", 1, true, 100)
+    cli_fx_ramp("030026052", 1, true, 100)
+    cli_fx_ramp("255080100255170060245240090090240140070190255170110255", 32, true, 100)
+    cli_fx_ramp(neon, 32, true, 34)
+    cli_fx_ramp("255205090255080150150050200", 16, false, 72)
+}
+
+task cli_fx_ink(index: int) -> word {
+    if C_RESET == "" { give back "" }
+    cli_fx_palette_ready()
+    give back cli_fx_fg.substring(index * cli_fx_stride, cli_fx_stride)
+}
+
+-- ── Shader maths (integers only) ─────────────────────
+
+task cli_fx_hash(x: int, y: int) -> int {
+    pilot h = (x * 374761 + y * 668265 + 97) % 1000003
+    if h < 0 { h = 0 - h }
+    h = (h * h + x * 31 + 11) % 999983
+    if h < 0 { h = 0 - h }
+    give back (h * 7919 + 13) % 999979
+}
+
+-- Parabola standing in for sine: period 256, range -128..128.
+task cli_fx_wave(angle: int) -> int {
+    pilot a = angle % 256
+    if a < 0 { a += 256 }
+    if a < 128 { give back a * (128 - a) / 32 }
+    a -= 128
+    give back 0 - a * (128 - a) / 32
+}
+
+task cli_fx_abs(value: int) -> int {
+    if value < 0 { give back 0 - value }
+    give back value
+}
+
+-- ── Scenes ───────────────────────────────────────────
+-- Coordinates: x 0..73, y 0..17, time in milliseconds.
+
+pilot CLI_FX_NONE = 0
+pilot CLI_FX_PLASMA = 1
+pilot CLI_FX_RAIN = 2
+pilot CLI_FX_BAY = 3
+pilot CLI_FX_RANGE = 4
+pilot CLI_FX_BURNER = 5
+pilot CLI_FX_CLASH = 6
+pilot CLI_FX_TUNNEL = 7
+pilot CLI_FX_FIREWORKS = 8
+pilot CLI_FX_CRASH = 9
+
+pilot CLI_FX_SHIP_W = 28
+pilot CLI_FX_SHIP_H = 10
+pilot CLI_FX_SHIP = "......dd..........................dhd........................dhhhd..................rdd.ddhhhhhhhhhHHd..........rrhhhhhhhhhhhhhhcccHHd......rrhhhhhhhhhhhhhhhccccHHHHd..rddhhhhhrrhhhhhhhhhhhhhhhhHH...dddhhhhhhhhhhddddddd............dhhhhdd.....................ddddd................"
+pilot CLI_FX_FIGHTER = ".gg.g...ggggg....gHHg....gHH......rr...H.rrrrrHH.rrrrrHH..rr...H.rrrr....dd.dd.."
+
+-- Colour of one sprite letter.
+task cli_fx_sprite_ink(cell: word) -> int {
+    if cell == "." { give back 0 }
+    if cell == "H" { give back CLI_FX_HULL }
+    if cell == "h" { give back CLI_FX_HULL + 1 }
+    if cell == "d" { give back CLI_FX_HULL + 2 }
+    if cell == "c" { give back CLI_FX_HULL + 3 }
+    if cell == "g" { give back CLI_FX_HULL + 5 }
+    give back CLI_FX_HULL + 4
+}
+
+task cli_fx_ship(x: int, y: int) -> int {
+    if x < 0 or y < 0 or x >= CLI_FX_SHIP_W or y >= CLI_FX_SHIP_H { give back 0 }
+    give back cli_fx_sprite_ink(CLI_FX_SHIP.char_at(y * CLI_FX_SHIP_W + x))
+}
+
+-- Stars in 31-pixel blocks, one per block; faster rows leave longer streaks.
+task cli_fx_stars(x: int, y: int, t: int) -> int {
+    pilot speed = 1 + cli_fx_hash(y, 5) % 4
+    pilot sx = x + t * speed / 45
+    pilot offset = sx % 31
+    pilot at = cli_fx_hash(sx / 31, y) % 27
+    if offset < at or offset >= at + speed { give back 0 }
+    give back CLI_FX_STAR + speed * 3 - (offset - at) * 3
+}
+
+-- A still sky where single stars fade in and out.
+task cli_fx_twinkles(x: int, y: int, t: int) -> int {
+    pilot seed = cli_fx_hash(x, y)
+    if seed % 23 != 0 { give back 0 }
+    pilot glow = cli_fx_wave(t / 12 + seed % 256)
+    if glow < 24 { give back 0 }
+    give back CLI_FX_STAR + glow / 13
+}
+
+-- Neon sun over a perspective grid that rushes towards the viewer.
+task cli_fx_horizon(x: int, y: int, t: int) -> int {
+    if y >= 12 {
+        pilot below = y - 10
+        pilot rung = (t / 28 + 1200000 - 160 / below) % 14
+        pilot rail = ((x - 37) * 9 / below + 7200) % 9
+        if rung < 3 { give back CLI_FX_NEON + (x / 3 + y * 5 + t / 60) % 64 }
+        if rail == 0 { give back CLI_FX_NEON + (54 + y * 2) % 64 }
+        give back CLI_FX_HULL + 7
+    }
+    pilot dx = x - 37
+    pilot dy = y - 10
+    if dx * dx + dy * dy <= 98 {
+        -- Dark slats slide down the lower half of the sun.
+        if y > 4 and (y * 4 - t / 110 + 1200000) % 12 < 4 { give back 0 }
+        give back CLI_FX_SUN + y * 15 / 11
+    }
+    give back cli_fx_stars(x, y, t)
+}
+
+-- The Afterburner: a ship that flies further as phases finish.
+task cli_fx_scene_burner(x: int, y: int, t: int, progress: int) -> int {
+    pilot x0 = 16 + progress * (CLI_FX_WIDTH - 17 - CLI_FX_SHIP_W) / 100 + cli_fx_wave(t / 14) / 64
+    pilot y0 = 1 + (cli_fx_wave(t / 9) + 128) / 86
+    pilot hull = cli_fx_ship(x - x0, y - y0)
+    if hull > 0 { give back hull }
+    pilot behind = x0 + 1 - x
+    if behind >= 0 {
+        pilot reach = 24 + cli_fx_wave(t / 2) / 24 + cli_fx_hash(t / 40, 3) % 5
+        if behind < reach {
+            pilot heat = 35 - behind * 30 / reach - cli_fx_abs((y - y0) * 2 - 9) * (3 + behind / 6) + cli_fx_hash(x + t / 25, y + t / 60) % 9 - 4
+            -- Shock diamonds in the hot core.
+            if behind % 6 < 2 and heat > 20 { heat += 6 }
+            if heat > 31 { heat = 31 }
+            if heat > 2 { give back CLI_FX_FIRE + heat }
+        }
+    }
+    give back cli_fx_horizon(x, y, t)
+}
+
+-- Code rain while the compiler writes IR.
+task cli_fx_scene_rain(x: int, y: int, t: int) -> int {
+    pilot seed = cli_fx_hash(x, 71)
+    pilot head = (t / (30 + seed % 50) + seed) % 34
+    pilot trail = head - y
+    if trail < 0 or trail > 14 { give back 0 }
+    if trail == 0 { give back CLI_FX_STAR + 15 }
+    if trail < 6 { give back CLI_FX_NEON + (x + t / 45) % 64 }
+    if (seed + y) % 3 == 0 { give back 0 }
+    give back CLI_FX_DIM + (x / 2 + t / 90) % 32
+}
+
+-- Slow neon plasma while sources and packages load.
+task cli_fx_scene_plasma(x: int, y: int, t: int) -> int {
+    pilot v = cli_fx_wave(x * 5 + t / 9) + cli_fx_wave(y * 13 - t / 12) + cli_fx_wave(x * 3 + y * 9 + t / 7) + cli_fx_wave((x - 37) * (x - 37) / 9 + (y - 9) * (y - 9) - t / 8)
+    pilot tone = (v + 512) / 8 + t / 60
+    if (v + 512) % 256 < 92 { give back CLI_FX_DIM + tone / 2 % 32 }
+    give back CLI_FX_NEON + tone % 64
+}
+
+-- Hangar bay: crates ride the belt to a ship that is taking them on.
+task cli_fx_scene_bay(x: int, y: int, t: int) -> int {
+    pilot ride = t / 45
+    if y == 17 {
+        if (x + 1200000 - ride) % 6 < 3 { give back CLI_FX_HULL + 5 }
+        give back CLI_FX_HULL + 7
+    }
+    pilot dock = CLI_FX_WIDTH - CLI_FX_SHIP_W - 1
+    pilot hull = cli_fx_ship(x - dock, y - 2)
+    if hull > 0 { give back hull }
+    if y == 0 {
+        if x % 9 < 4 { give back CLI_FX_NEON + (x + t / 30) % 64 }
+        give back 0
+    }
+    pilot sx = x + 1200000 - ride
+    if y >= 10 and x < dock + 9 {
+        pilot column = sx % 14
+        if column < 10 {
+            if column == 0 or column == 9 or y == 10 or y == 16 { give back CLI_FX_HULL + 2 }
+            if column == 4 or column == 5 { give back CLI_FX_HULL }
+            give back CLI_FX_RAINBOW + cli_fx_hash(sx / 14, 9) % 32
+        }
+    }
+    -- A gantry claw shuttles above the belt.
+    pilot claw = 22 + cli_fx_wave(t / 22) / 8
+    pilot drop = 4 + cli_fx_wave(t / 11) / 48
+    if x == claw and y <= drop { give back CLI_FX_HULL + 2 }
+    if y == drop + 1 and cli_fx_abs(x - claw) < 4 { give back CLI_FX_HULL + 5 }
+    if y == drop + 2 and cli_fx_abs(x - claw) == 3 { give back CLI_FX_HULL + 5 }
+    -- Welding sparks where crates meet the ship.
+    if cli_fx_abs(x - dock - 9) < 6 and y > 10 and cli_fx_hash(x + t / 50, y * 3 + t / 70) % 8 == 0 { give back CLI_FX_FIRE + 20 + cli_fx_hash(x, t / 50) % 12 }
+    give back 0
+}
+
+-- Range day: a turret clears one lane every 900 ms.
+task cli_fx_scene_range(x: int, y: int, t: int) -> int {
+    if y == 17 {
+        if (x * 7 + cli_fx_hash(x, 2)) % 3 == 0 { give back CLI_FX_DIM + x / 3 % 32 }
+        give back CLI_FX_HULL + 7
+    }
+    if x < 14 and y >= 7 {
+        if y >= 14 and x < 12 {
+            if y == 16 and (x + t / 90) % 3 == 0 { give back CLI_FX_HULL }
+            give back CLI_FX_HULL + 2
+        }
+        if y >= 10 and y < 14 and x > 1 and x < 10 {
+            if y == 11 and x > 6 { give back CLI_FX_HULL + 3 }
+            give back CLI_FX_HULL + 1
+        }
+        if (y == 11 or y == 12) and x >= 10 { give back CLI_FX_HULL }
+    }
+    pilot hit = CLI_FX_WIDTH - 30
+    pilot lane = 0
+    repeat until lane >= 3 {
+        pilot top = lane * 6
+        pilot local = (t + 2700 - lane * 900) % 2700
+        if local >= 2200 {
+            pilot since = local - 2200
+            pilot dx = x - hit - 4
+            pilot dy = y - top - 2
+            pilot far = dx * dx + dy * dy
+            pilot radius = since / 42 + 2
+            if far <= radius * radius {
+                pilot heat = 34 - since / 17 - far / 5 + cli_fx_hash(x, y + t / 40) % 9
+                if heat > 31 { heat = 31 }
+                if heat > 3 { give back CLI_FX_FIRE + heat }
+            }
+            if since < 220 and x > 13 and x < hit + 4 {
+                pilot off = cli_fx_abs((y - 11) * (hit - 9) - (top + 2 - 11) * (x - 13))
+                if off < (hit - 9) / 2 { give back CLI_FX_STAR + 15 }
+                if off < (hit - 9) * 3 / 2 { give back CLI_FX_NEON + (x + since) % 64 }
+            }
+        } else {
+            pilot bx = x - (CLI_FX_WIDTH - local * 30 / 2200)
+            pilot by = y - top
+            if bx >= 0 and bx < 9 and by >= 0 and by < 5 {
+                pilot body = true
+                if by == 0 and (bx < 2 or bx > 6) { body = false }
+                if by >= 3 and (bx + local / 110) % 3 == 0 { body = false }
+                if body {
+                    if by == 1 and (bx == 1 or bx == 3) { give back CLI_FX_HULL + 5 }
+                    if by == 2 and bx < 4 { give back CLI_FX_HULL }
+                    give back CLI_FX_HULL + 4
+                }
+            }
+        }
+        lane += 1
+    }
+    give back cli_fx_twinkles(x, y, t)
+}
+
+-- Two fighters, two beams, one very bad day for whatever is between them.
+task cli_fx_scene_clash(x: int, y: int, t: int) -> int {
+    if y >= 4 and y < 14 {
+        pilot row = (y - 4) * 8
+        if x < 8 { pilot left = cli_fx_sprite_ink(CLI_FX_FIGHTER.char_at(row + x)) if left > 0 { give back left } }
+        if x >= CLI_FX_WIDTH - 8 {
+            pilot right = CLI_FX_FIGHTER.char_at(row + CLI_FX_WIDTH - 1 - x)
+            if right == "g" { right = "c" } else if right == "r" { right = "d" }
+            pilot foe = cli_fx_sprite_ink(right)
+            if foe > 0 { give back foe }
+        }
+    }
+    pilot meet = 37 + cli_fx_wave(t / 17) / 11 + cli_fx_wave(t / 5) / 50
+    pilot dx = x - meet
+    pilot dy = y - 8
+    pilot far = dx * dx + dy * dy * 2
+    pilot size = 6 + cli_fx_wave(t / 2) / 60
+    if far <= size * size { give back CLI_FX_STAR + 15 }
+    if far <= (size + 2) * (size + 2) { give back CLI_FX_FIRE + 26 + cli_fx_hash(x, y + t / 30) % 6 }
+    pilot jitter = cli_fx_hash(x / 2 + t / 24, t / 48) % 3
+    pilot spread = cli_fx_abs(dy)
+    if x > 7 and x < CLI_FX_WIDTH - 8 {
+        if spread < 2 { give back CLI_FX_STAR + 15 }
+        pilot tone = 0
+        if dx > 0 { tone = 32 }
+        if spread < 3 + jitter / 2 { give back CLI_FX_NEON + (tone + spread * 2) % 64 }
+        if spread < 4 + jitter { give back CLI_FX_NEON + (tone + 8 + spread) % 64 }
+    }
+    -- Sparks thrown off the impact and speed lines around it.
+    if far < 420 and cli_fx_hash(x + t / 33 * 7, y * 3 + t / 33) % 11 == 0 { give back CLI_FX_FIRE + 16 + cli_fx_hash(x, y) % 16 }
+    if cli_fx_hash(y, t / 90) % 5 == 0 and (x + cli_fx_hash(y, t / 90)) % 19 < 7 { give back CLI_FX_DIM + (x + t / 40) % 32 }
+    give back 0
+}
+
+-- Integer square root, exact enough for distances on this canvas.
+task cli_fx_root(value: int) -> int {
+    if value <= 0 { give back 0 }
+    pilot guess = 64
+    guess = (guess + value / guess) / 2
+    guess = (guess + value / guess) / 2
+    guess = (guess + value / guess) / 2
+    give back (guess + value / guess) / 2
+}
+
+-- Hyperspace: a twisting checkered tunnel.
+task cli_fx_scene_tunnel(x: int, y: int, t: int) -> int {
+    pilot dx = (x - 37) * 8 - cli_fx_wave(t / 16) / 3
+    pilot dy = (y - 9) * 14 - cli_fx_wave(t / 11 + 64) / 5
+    pilot spread = cli_fx_abs(dx) + cli_fx_abs(dy)
+    pilot reach = cli_fx_root(dx * dx + dy * dy) + 1
+    if reach < 14 { give back CLI_FX_STAR + 15 }
+    -- Diamond angle: 0..64 around the axis without trigonometry.
+    pilot turn = dy * 16 / (spread + 1)
+    if dx < 0 { turn = 32 - turn }
+    pilot depth = 2600 / reach
+    pilot ring = depth + t / 22
+    pilot tone = (ring * 2 + t / 40) % 64
+    pilot tile = (ring / 7 + (turn + 640 + t / 70 + depth / 4) / 8) % 2
+    if tile == 0 {
+        if reach < 40 { give back CLI_FX_DIM + tone / 2 }
+        give back CLI_FX_NEON + tone
+    }
+    if reach < 60 { give back CLI_FX_HULL + 7 }
+    give back CLI_FX_DIM + tone / 2
+}
+
+task cli_fx_scene_fireworks(x: int, y: int, t: int) -> int {
+    pilot k = 0
+    repeat until k >= 5 {
+        pilot clock = t + k * 210
+        pilot round = clock / 1050
+        pilot age = clock % 1050
+        pilot dx = x - 6 - cli_fx_hash(round, k + 40) % (CLI_FX_WIDTH - 12)
+        pilot dy = y - 4 - cli_fx_hash(round, k + 50) % 8 - age * age / 260000
+        pilot far = dx * dx + dy * dy
+        pilot radius = cli_fx_root(age * 100) / 26
+        pilot inner = radius - 4
+        if inner < 0 { inner = 0 }
+        if far <= radius * radius and far >= inner * inner and cli_fx_hash(x * 3 + round, y * 5 + k) % 6 < 4 - age / 340 {
+            if age < 90 { give back CLI_FX_STAR + 15 }
+            give back CLI_FX_RAINBOW + (cli_fx_hash(round, k) + radius) % 32
+        }
+        k += 1
+    }
+    give back cli_fx_twinkles(x, y, t)
+}
+
+-- The ship takes a hit. Time starts at 0; 1.1 s tells the whole story.
+task cli_fx_scene_crash(x: int, y: int, t: int) -> int {
+    pilot dx = x - 37
+    pilot dy = y - 8
+    pilot far = dx * dx + dy * dy * 2
+    if t > 160 {
+        pilot radius = (t - 160) / 14
+        pilot heat = 40 - (t - 160) / 28 - far * 14 / (radius * radius + 1) + cli_fx_hash(x + t / 45, y + t / 60) % 11
+        if heat > 31 { heat = 31 }
+        if far < radius * radius and heat > 1 { give back CLI_FX_FIRE + heat }
+        pilot wave_edge = far - radius * radius * 2
+        if wave_edge > 0 - radius * 4 and wave_edge < radius * 4 and radius < 40 { give back CLI_FX_STAR + 14 - radius / 4 }
+        if cli_fx_hash(dx * 60 / (radius + 1), dy * 60 / (radius + 1)) % 17 == 0 and far < radius * radius * 2 { give back CLI_FX_HULL + 1 }
+        give back cli_fx_twinkles(x, y, t)
+    }
+    pilot hull = cli_fx_ship(x - 23, y - 4)
+    if hull > 0 {
+        if t / 40 % 2 == 0 { give back CLI_FX_HULL + 4 }
+        give back hull
+    }
+    give back cli_fx_twinkles(x, y, t)
+}
+
+task cli_fx_pixel(scene: int, x: int, y: int, t: int, progress: int) -> int {
+    if scene == CLI_FX_BURNER { give back cli_fx_scene_burner(x, y, t, progress) }
+    if scene == CLI_FX_RAIN { give back cli_fx_scene_rain(x, y, t) }
+    if scene == CLI_FX_BAY { give back cli_fx_scene_bay(x, y, t) }
+    if scene == CLI_FX_RANGE { give back cli_fx_scene_range(x, y, t) }
+    if scene == CLI_FX_CLASH { give back cli_fx_scene_clash(x, y, t) }
+    if scene == CLI_FX_TUNNEL { give back cli_fx_scene_tunnel(x, y, t) }
+    if scene == CLI_FX_FIREWORKS { give back cli_fx_scene_fireworks(x, y, t) }
+    if scene == CLI_FX_CRASH { give back cli_fx_scene_crash(x, y, t) }
+    give back cli_fx_scene_plasma(x, y, t)
+}
+
+-- A long phase tours the scenes, starting with the one that fits it.
+pilot CLI_FX_ACT_MS = 6000
+pilot CLI_FX_WIPE_MS = 420
+
+task cli_fx_tour(first: int, act: int) -> int {
+    pilot slot = act % 5
+    if slot == 0 { give back first }
+    pilot next = CLI_FX_CLASH
+    if slot == 2 { next = CLI_FX_TUNNEL }
+    if slot == 3 { next = CLI_FX_RANGE }
+    if slot == 4 { next = CLI_FX_BURNER }
+    if next == first { next = CLI_FX_RAIN }
+    give back next
+}
+
+-- The stage at `phase_ms` into a phase: scene, tour and the wipe between acts.
+task cli_fx_directed(first: int, phase_ms: int, t: int, progress: int) -> word {
+    pilot act = phase_ms / CLI_FX_ACT_MS
+    pilot local = phase_ms % CLI_FX_ACT_MS
+    pilot scene = cli_fx_tour(first, act)
+    if act == 0 or local >= CLI_FX_WIPE_MS { give back cli_fx_canvas(scene, scene, 0, t, progress) }
+    give back cli_fx_canvas(cli_fx_tour(first, act - 1), scene, local * (CLI_FX_WIDTH + CLI_FX_ROWS * 2) / CLI_FX_WIPE_MS + 1, t, progress)
+}
+
+-- One stage frame: CLI_FX_ROWS lines, each ending in "erase to end of line".
+-- Pixels with x + y below `wipe` already show `next`.
+task cli_fx_canvas(scene: int, next: int, wipe: int, t: int, progress: int) -> word {
+    cli_fx_palette_ready()
+    pilot builder = word_builder::with_capacity(32768)
+    pilot row = 0
+    repeat until row >= CLI_FX_ROWS {
+        word_builder::append(builder, "  ")
+        pilot fg = 0
+        pilot bg = 0
+        pilot x = 0
+        repeat until x >= CLI_FX_WIDTH {
+            pilot shown = scene
+            pilot edge = wipe - x - row * 2
+            if edge > 0 { shown = next }
+            pilot upper = cli_fx_pixel(shown, x, row * 2, t, progress)
+            pilot lower = cli_fx_pixel(shown, x, row * 2 + 1, t, progress)
+            if edge > 0 and edge < 4 and wipe > 0 { upper = CLI_FX_STAR + 15 lower = upper }
+            pilot glyph = "\xe2\x96\x80"
+            if upper == 0 and lower == 0 { glyph = " " }
+            else if upper == 0 {
+                -- Only the lower pixel is lit: swap to a lower half block so
+                -- the upper one shows the terminal's own background.
+                glyph = "\xe2\x96\x84"
+                upper = lower
+                lower = 0
+            }
+            if lower != bg {
+                if lower == 0 { word_builder::append(builder, "\x1b[49m") }
+                else { word_builder::append(builder, cli_fx_bg.substring(lower * cli_fx_stride, cli_fx_stride)) }
+                bg = lower
+            }
+            if upper != 0 and upper != fg {
+                word_builder::append(builder, cli_fx_fg.substring(upper * cli_fx_stride, cli_fx_stride))
+                fg = upper
+            }
+            word_builder::append(builder, glyph)
+            x += 1
+        }
+        word_builder::append(builder, "\x1b[0m\x1b[K\n")
+        row += 1
+    }
+    give back word_builder::finish(builder)
+}
+
+-- ── Text effects ─────────────────────────────────────
+
+-- Neon gradient over text; `phase` slides it. Two colours per glyph step.
+task cli_fx_gradient(text: word, phase: int) -> word {
+    if C_RESET == "" { give back text }
+    cli_fx_palette_ready()
+    pilot out = ""
+    pilot i = 0
+    pilot column = 0
+    pilot length = text.length()
+    repeat until i >= length {
+        pilot ch = text.char_at(i)
+        if not VIEW_UTF8_TAIL.contains(ch) {
+            pilot tone = (column * 2 + phase) % 64
+            if tone < 0 { tone += 64 }
+            if ch != " " { out = out + cli_fx_ink(CLI_FX_NEON + tone) }
+            column += 1
+        }
+        out = out + ch
+        i += 1
+    }
+    give back out + C_RESET
+}
+
+pilot CLI_FX_LOGO = "\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97 \xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97 \xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97 \xe2\x96\x88\xe2\x96\x88\xe2\x95\x97  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x97\n\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x9d\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x95\x90\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x9d\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x95\x90\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91 \xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x9d\n\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97  \xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x9d\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97  \xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x9d \n\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x95\x90\xe2\x95\x9d  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x95\x90\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x95\x90\xe2\x95\x9d  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x95\x90\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91\xe2\x96\x88\xe2\x96\x88\xe2\x95\x94\xe2\x95\x90\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97 \n\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91     \xe2\x96\x88\xe2\x96\x88\xe2\x95\x91  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x91\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x95\x97\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x91\xe2\x96\x88\xe2\x96\x88\xe2\x95\x91  \xe2\x96\x88\xe2\x96\x88\xe2\x95\x97\n\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d     \xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d  \xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x90\xe2\x95\x9d\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d  \xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d\xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d  \xe2\x95\x9a\xe2\x95\x90\xe2\x95\x9d"
+pilot CLI_FX_LOGO_WIDTH = 40
+pilot CLI_FX_LOGO_ROWS = 6
+
+-- The FREAK logo. `front` is how many columns have materialized; the cells
+-- just ahead of it are static.
+task cli_fx_logo(phase: int, front: int, noise: int) -> word {
+    cli_fx_palette_ready()
+    pilot builder = word_builder::with_capacity(8192)
+    pilot row = 0
+    pilot byte = 0
+    repeat until row >= CLI_FX_LOGO_ROWS {
+        word_builder::append(builder, "  ")
+        pilot column = 0
+        repeat until column >= CLI_FX_LOGO_WIDTH {
+            pilot size = 1
+            if CLI_FX_LOGO.char_at(byte) != " " { size = 3 }
+            pilot glyph = CLI_FX_LOGO.substring(byte, size)
+            byte += size
+            if column >= front {
+                glyph = " "
+                pilot roll = cli_fx_hash(column + noise * 17, row + noise)
+                if column < front + 9 and roll % 3 != 0 { glyph = "\xe2\x96\x91\xe2\x96\x92\xe2\x96\x93".substring(roll % 3 * 3, 3) }
+            }
+            if glyph != " " { word_builder::append(builder, cli_fx_ink(CLI_FX_NEON + (column + row * 3 + phase) % 64)) }
+            word_builder::append(builder, glyph)
+            column += 1
+        }
+        word_builder::append(builder, C_RESET + "\x1b[K\n")
+        byte += 1
+        row += 1
+    }
+    give back word_builder::finish(builder)
+}
+
+-- ── Shows (commands that build nothing) ──────────────
+
+-- Interactive terminal with full motion, colour and Unicode.
+task cli_fx_stage_ready() -> bool {
+    give back view_live and cli_fx_motion >= CLI_FX_FULL and C_RESET != "" and not CLI_ASCII_ART
+}
+
+-- Materialize the logo, about 0.7 s.
+task cli_fx_show_logo() -> void {
+    say ""
+    pilot frame = 0
+    repeat until frame > 22 {
+        pilot up = ""
+        if frame > 0 { up = "\x1b[" + word_from_int(CLI_FX_LOGO_ROWS) + "A\r" }
+        io::write(CLI_FX_BEGIN + up + cli_fx_logo(64 - frame * 2, frame * 3 - 8, frame) + CLI_FX_END)
+        time::sleep(CLI_FX_FRAME_MS)
+        frame += 1
+    }
+    io::write(CLI_FX_BEGIN + "\x1b[" + word_from_int(CLI_FX_LOGO_ROWS) + "A\r" + cli_fx_logo(0, CLI_FX_LOGO_WIDTH, 0) + CLI_FX_END)
+}
+
+-- One line whose gradient sweeps for about 0.4 s and then settles.
+task cli_fx_show_line(prefix: word, text: word, suffix: word) -> void {
+    pilot frame = 0
+    repeat until frame >= 12 {
+        io::write(CLI_FX_BEGIN + "\r" + prefix + C_BOLD + cli_fx_gradient(text, 72 - frame * 6) + suffix + CLI_FX_END)
+        time::sleep(CLI_FX_FRAME_MS)
+        frame += 1
+    }
+    say "\r" + prefix + C_BOLD + cli_fx_gradient(text, 0) + suffix
+}
+
+pilot CLI_FX_REEL_ACTS = 8
+
+task cli_fx_reel_scene(act: int) -> int {
+    if act == 0 { give back CLI_FX_PLASMA }
+    if act == 1 { give back CLI_FX_RAIN }
+    if act == 2 { give back CLI_FX_BAY }
+    if act == 3 { give back CLI_FX_RANGE }
+    if act == 4 { give back CLI_FX_CLASH }
+    if act == 5 { give back CLI_FX_TUNNEL }
+    if act == 6 { give back CLI_FX_BURNER }
+    give back CLI_FX_FIREWORKS
+}
+
+task cli_fx_reel_title(act: int) -> word {
+    if act == 0 { give back "NEON PLASMA" }
+    if act == 1 { give back "IR RAIN" }
+    if act == 2 { give back "HANGAR BAY" }
+    if act == 3 { give back "RANGE DAY" }
+    if act == 4 { give back "BEAM CLASH" }
+    if act == 5 { give back "HYPERSPACE" }
+    if act == 6 { give back "AFTERBURNER" }
+    give back "VICTORY"
+}
+
+-- `freak flex`: every scene with wipes between them, then a clean screen.
+task cli_fx_show_reel() -> void {
+    pilot started = time::monotonic_ns() / 1000000
+    pilot act = 0
+    pilot drawn = false
+    repeat until act >= CLI_FX_REEL_ACTS {
+        pilot span = 1300
+        if act >= CLI_FX_REEL_ACTS - 2 { span = 2000 }
+        pilot act_start = time::monotonic_ns() / 1000000
+        pilot local = 0
+        repeat until local >= span {
+            pilot t = time::monotonic_ns() / 1000000 - started + 4000
+            pilot scene = cli_fx_reel_scene(act)
+            pilot before = scene
+            pilot wipe = 0
+            if act > 0 and local < CLI_FX_WIPE_MS {
+                before = cli_fx_reel_scene(act - 1)
+                wipe = local * (CLI_FX_WIDTH + CLI_FX_ROWS * 2) / CLI_FX_WIPE_MS + 1
+            }
+            cli_fx_show_frame(drawn, cli_fx_canvas(before, scene, wipe, t, local * 100 / span), cli_fx_reel_title(act), t)
+            drawn = true
+            local = time::monotonic_ns() / 1000000 - act_start
+        }
+        act += 1
+    }
+    cli_fx_show_end(drawn)
+}
+
+-- A canvas with a sweeping title under it, then a frame's pause.
+task cli_fx_show_frame(drawn: bool, canvas: word, title: word, t: int) -> void {
+    pilot up = ""
+    if drawn { up = "\x1b[" + word_from_int(CLI_FX_ROWS + 1) + "A\r" }
+    io::write(CLI_FX_BEGIN + up + canvas + "  " + C_BOLD + cli_fx_gradient(title, t / 16) + "\x1b[K\n" + CLI_FX_END)
+    time::sleep(CLI_FX_FRAME_MS)
+}
+
+task cli_fx_show_end(drawn: bool) -> void {
+    if drawn { io::write("\x1b[" + word_from_int(CLI_FX_ROWS + 1) + "A\r\x1b[J") }
+}
+
+-- --motion=1000 only: play the outcome before the summary card. The clock on
+-- the card has already stopped, so it still shows the build's own time.
+task cli_fx_finale(succeeded: bool, title: word) -> void {
+    if cli_fx_motion != CLI_FX_1000 or not cli_fx_stage_ready() { give back }
+    pilot scene = CLI_FX_CRASH
+    pilot span = 1100
+    if succeeded { scene = CLI_FX_FIREWORKS span = 1500 }
+    pilot started = time::monotonic_ns() / 1000000
+    pilot local = 0
+    pilot drawn = false
+    repeat until local >= span {
+        cli_fx_show_frame(drawn, cli_fx_canvas(scene, scene, 0, local, 100), title, local)
+        drawn = true
+        local = time::monotonic_ns() / 1000000 - started
+    }
+    cli_fx_show_end(drawn)
+}
+
+-- ── Flavour ──────────────────────────────────────────
+
+task cli_fx_chatter(index: int) -> word {
+    pilot slot = index % 14
+    if slot == 0 { give back "pre-heating the afterburner" }
+    if slot == 1 { give back "polishing the S-11 blades" }
+    if slot == 2 { give back "asking clang nicely" }
+    if slot == 3 { give back "raising the power level" }
+    if slot == 4 { give back "foreshadowing a clean link" }
+    if slot == 5 { give back "synchronizing with the pilot" }
+    if slot == 6 { give back "skipping the beach episode" }
+    if slot == 7 { give back "paying off narrative debt" }
+    if slot == 8 { give back "charging the linker cannon" }
+    if slot == 9 { give back "consulting Dr. Kouzuki" }
+    if slot == 10 { give back "stretching the opening theme" }
+    if slot == 11 { give back "bending three registers at once" }
+    if slot == 12 { give back "shouting the attack name" }
+    give back "believing in the heart of the bits"
+}
+
+-- The current line of chatter, typed out at 35 characters a second.
+task cli_fx_typed(ms: int) -> word {
+    pilot line = cli_fx_chatter(ms / 2600)
+    pilot typed = ms % 2600 * 35 / 1000
+    if typed >= line.length() { give back line + SYM_ELLIPSIS }
+    give back line.substring(0, typed) + "\xe2\x96\x8c"
+}
+
+-- A rank for the clock on the success card.
+task cli_fx_rank(ms: int) -> word {
+    if ms < 1000 { give back "SSS" }
+    if ms < 2500 { give back "SS" }
+    if ms < 6000 { give back "S" }
+    if ms < 20000 { give back "A" }
+    if ms < 60000 { give back "B" }
+    give back "EPIC"
+}

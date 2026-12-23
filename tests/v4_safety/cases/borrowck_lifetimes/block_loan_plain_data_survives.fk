@@ -1,0 +1,15 @@
+-- No runtime check would catch this one: the dead tuple owns no word.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+task main() -> int {
+    pilot mut a = (1, 2)
+    pilot mut r = lend mut a
+    if true {
+        pilot mut tmp = (3, 4)
+        r = lend mut tmp
+    }
+    say r.0
+    give back 0
+}

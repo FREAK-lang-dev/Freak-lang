@@ -1,0 +1,19 @@
+-- The inner p is owned by the task, whatever the parameter of that name is.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: returning a lend would let it survive the owner
+
+shape Note { text: word, n: int }
+task pick(lend p: Note) -> lend Note {
+    if p.n == 1 {
+        pilot p = Note { text: "local", n: 2 }
+        give back lend p
+    }
+    give back lend p
+}
+task main() -> int {
+    pilot a = Note { text: "keep", n: 1 }
+    pilot r = pick(lend a)
+    say r.text
+    give back 0
+}

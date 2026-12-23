@@ -41,6 +41,28 @@ task v4_build_llvm_debug_mode() -> word {
     give back mode
 }
 
+-- `debugdir=<absolute directory>` says where relative source paths start,
+-- for the line tables of a debug=lines build: V4 cannot read its own working
+-- directory. A tool that passes absolute source paths leaves it out.
+task v4_build_llvm_debugdir_argument(index: int) -> bool {
+    pilot text = process::arg(index)
+    give back text.starts_with("debugdir=")
+}
+
+-- The value of the last debugdir= argument, or "".
+task v4_build_llvm_debug_directory() -> word {
+    pilot directory = ""
+    pilot index = 3
+    repeat until index >= process::args_count() {
+        if v4_build_llvm_debugdir_argument(index) {
+            pilot text = process::arg(index)
+            directory = text.substring(9, text.length() - 9)
+        }
+        index += 1
+    }
+    give back directory
+}
+
 -- `units=on` asks a multi-module build to say which module each emitted
 -- definition belongs to and which modules each module reaches
 -- (v4_build_llvm_units), so an incremental build can key one native object
@@ -50,10 +72,10 @@ task v4_build_llvm_units_argument(index: int) -> bool {
     give back text.starts_with("units=")
 }
 
--- Named arguments (std=, units=, debug=) are skipped when counting
+-- Named arguments (std=, units=, debug=, debugdir=) are skipped when counting
 -- positional ones.
 task v4_build_llvm_named_argument(index: int) -> bool {
-    give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index)
+    give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index) or v4_build_llvm_debugdir_argument(index)
 }
 
 -- Whether the build was given `units=on`.
@@ -274,6 +296,7 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         pilot debug_input = entry
         if v4_module_build_active() { debug_input = v4_module_graph_input }
         v4_codegen_llvm_debug_lines_enable(path, debug_input)
+        v4_codegen_llvm_debug_directory_set(v4_build_llvm_debug_directory())
     }
     pilot codegen = v4_codegen_llvm_lower_owned_mir_with_borrow(0, mir, v4_build_llvm_panic_policy(), borrowck)
     errors += v4_codegen_llvm_diag_count(codegen)

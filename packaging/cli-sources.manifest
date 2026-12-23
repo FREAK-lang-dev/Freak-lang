@@ -9,6 +9,7 @@ src/compiler/v3/emit_llvm.fk
 src/cli/version.fk
 src/cli/stopwatch.fk
 src/cli/view.fk
+src/cli/fx.fk
 src/diagnostics/embedded_cast.fk
 src/cli/diagnostic_cast.fk
 src/cli/diagnostic_cast_adapter.fk

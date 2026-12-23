@@ -240,6 +240,21 @@ def native_runtime_objects(
     return [ensure_one(item) for item in plan]
 
 
+def debug_link_args(clang: str, extra_cflags: tuple[str, ...]) -> tuple[str, ...]:
+    """Linker flags that keep a `-g` module's DWARF in a Windows executable.
+
+    The module carries DWARF, but a Clang that targets MSVC links in PDB mode:
+    link.exe cuts the `.debug_*` section names to 8 characters and neither it
+    nor lld-link writes the symbol table, so gdb finds no debug information.
+    lld-link's `-debug:dwarf` writes both. MinGW Clang needs nothing."""
+    if "-g" not in extra_cflags or not sys.platform.startswith("win"):
+        return ()
+    machine = subprocess.run([clang, "-dumpmachine"], capture_output=True, text=True, check=False, timeout=30)
+    if "windows-msvc" not in machine.stdout:
+        return ()
+    return ("-fuse-ld=lld", "-Wl,-debug:dwarf")
+
+
 def cached_native_link_command(
     clang: str,
     llvm_path: Path,
@@ -280,6 +295,7 @@ def cached_native_link_command(
         f"-I{checks.RUNTIME_ROOT}",
         "-o", str(output),
         *linker_args,
+        *debug_link_args(clang, extra_cflags),
         *checks.runtime_platform_final_link_args(),
     ]
 

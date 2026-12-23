@@ -1,0 +1,115 @@
+name: Dev release
+
+# Publishes a pre-release such as v0.17.0-dev.3 from a main commit whose
+# nightly was green, so changes can be tried before the next release. It
+# reuses the nightly's test result and only builds and packages. At most one
+# every three days, and none when nothing that ships has changed; the rules
+# are in tools/dev_release.py, the process in docs/dev-releases.md.
+#
+# Automatic runs are off until the repository variable DEV_RELEASES is "on"
+# (Settings > Secrets and variables > Actions > Variables). A manual run
+# ignores the three-day interval but still needs a green nightly.
+on:
+  workflow_run:
+    workflows: ["CI", "V4 CI"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and package only, publish nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One dev release at a time. Every finished CI run triggers this workflow, so
+# the runs that will do nothing get a group of their own: in the shared one
+# they would replace a real run that is waiting.
+concurrency:
+  group: dev-release-${{ (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule') && 'main' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Decide whether to build
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'schedule' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        vars.DEV_RELEASES == 'on'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      commit: ${{ steps.plan.outputs.commit }}
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Current main (not the nightly's commit), with history and tags.
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -u tools/dev_release.py plan ${{ github.event_name == 'workflow_dispatch' && '--manual' || '' }}
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/release-build.yml
+    with:
+      source_commit: ${{ needs.plan.outputs.commit }}
+      build_id: prerelease-v${{ needs.plan.outputs.version }}
+      version: ${{ needs.plan.outputs.version }}
+
+  publish:
+    name: Publish pre-release
+    needs: [plan, build]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          path: repo
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts/
+      - name: Collect finalized archives and generate checksums
+        run: bash repo/packaging/collect_release_assets.sh artifacts
+      - name: Write the notes
+        run: python3 -B -u repo/tools/dev_release.py notes --version "$VERSION" --previous "$PREVIOUS" --output "$PWD/notes.md"
+      # gh uploads to a draft and publishes it last; publishing creates the tag.
+      - name: Publish
+        run: |
+          assets=(artifacts/SHA256SUMS)
+          for target in linux-x64 linux-arm64 macos-arm64 windows-x64; do
+            if [[ "$target" == windows-* ]]; then archive=zip; ext=.exe; else archive=tar.gz; ext=; fi
+            assets+=("artifacts/freak-$target.$archive"
+              "artifacts/freak-$target/freak-$target$ext"
+              "artifacts/freak-$target/hangar-$target$ext")
+          done
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          gh release create "v$VERSION" "${assets[@]}" --target "$COMMIT" \
+            --title "v$VERSION" --notes-file notes.md --prerelease --latest=false
+          test "$(gh api "repos/$GH_REPO/commits/v$VERSION" --jq .sha)" = "$COMMIT"
+      - name: Delete old dev releases
+        run: python3 -B -u repo/tools/dev_release.py prune

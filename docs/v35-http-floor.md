@@ -49,7 +49,11 @@ failure. Successful `request_status` is 0; failures carry an HTTP status and
 an error word. The floor sends a bounded error response when the connection
 permits it, then closes that connection. Release every request, including failed
 requests, before accepting another. Releasing a parsed request without sending a
-response closes its connection. Close every server, including a failed bind.
+response closes its connection. A complete request that is still queued when its
+connection is torn down is marked abandoned and dropped before `next_request`
+hands it out. A 503 from `next_request` means the server stopped or failed, or
+the oni waiting in it was cancelled. Close every server, including a failed
+bind.
 
 `request_peer_ip(request)` and `request_peer_port(request)` report the TCP peer
 of the request's connection: numeric text (`203.0.113.7`, `2001:db8::1`; an

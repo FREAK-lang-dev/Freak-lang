@@ -844,7 +844,7 @@ completion remain open.
 |---|---|---|---|
 | `launch` makes item public | ✅ | ✅ | parsed and respected. V3.5 rejects `launch`; Maverick (V4) parses it and only launched items can be imported across files ([examples/modules_native/](src/compiler/v4/examples/modules_native/main.fk), `check_v4_native_modules`) |
 | `launch(package)` package-private visibility | ⚠️ | 📖 V4 | V4 parses `launch(package)` and `launch(universe)`; package-private tasks are importable inside their own Hangar package and get internal linkage; a dependent package that selects one through `[exports]` is refused (`check_v4_native_packages`) |
-| Module-private (no launch) default | ⚠️ | 📖 V4 | V4 multi-file builds refuse imports of unlaunched items and names of another module's items without a `use`; tasks have module scopes (private names repeat across modules, `check_v4_native_module_scopes`), types/constants/globals still share one namespace ([tests/v4_safety/cases/modules](tests/v4_safety/cases/modules)) |
+| Module-private (no launch) default | ⚠️ | 📖 V4 | V4 multi-file builds refuse imports of unlaunched items and names of another module's items without a `use`; items have module scopes (names repeat across modules, `check_v4_native_module_scopes`, `check_v4_native_module_names`) ([tests/v4_safety/cases/modules](tests/v4_safety/cases/modules)) |
 | `use module::{names}` | ✅ | ✅ | V4 loads the module file through its module graph |
 | `use module::*` glob import | ✅ | ✅ | V4 multi-file builds (glob of a module file); V3.5 has none |
 | Module import cycles allowed for declarations (§17.4) | ⚠️ | 📖 V4 | V4 allows them; V3.5's package binder rejects them |

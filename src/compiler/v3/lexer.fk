@@ -726,6 +726,7 @@ task tokenize(source: word) -> void {
     tokens_count = 0
     pilot fin = false
     repeat until fin {
+        compiler_progress_tick()
         lex_skip_ws()
         cur_tok_line = lex_line
         cur_tok_col = lex_col

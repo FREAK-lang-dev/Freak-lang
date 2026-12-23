@@ -219,12 +219,25 @@ def check_verbose_selection(h: Harness, work: Path) -> None:
     pin.write_text('version = "0.16.1"\n', encoding="utf-8")
     report("verbose valid pin", "Resolved stdlib bundle: 0.16.1 (pinned)")
     pin.unlink()
+    if os.name != "nt":
+        target = project / "actual-std-pin"
+        target.write_text('version = "0.16.1"\n', encoding="utf-8")
+        pin.symlink_to(target.name)
+        try:
+            h.expect("ordinary resolver follows symlink pin", h.run("doctor", "--json", cwd=project, extra=extra),
+                     None, '\"active_version\": \"0.16.1\"', '\"active_source\": \"pinned\"')
+            report("verbose symlink pin", "Resolved stdlib bundle: unavailable (metadata inspection incomplete)")
+            target.unlink()
+            report("verbose dangling symlink pin", "Resolved stdlib bundle: 0.16.1 (selected)")
+        finally:
+            pin.unlink()
+            target.unlink(missing_ok=True)
     pin.mkdir()
     try:
-        report("verbose directory pin", "Resolved stdlib bundle: unavailable")
+        report("verbose directory pin", "Resolved stdlib bundle: unavailable (metadata inspection incomplete)")
         pin.rmdir()
         pin.write_bytes(b"\xff")
-        report("verbose non-UTF-8 pin", "Resolved stdlib bundle: unavailable")
+        report("verbose non-UTF-8 pin", "Resolved stdlib bundle: unavailable; see freak doctor --json")
     finally:
         if pin.is_dir():
             pin.rmdir()

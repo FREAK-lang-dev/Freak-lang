@@ -11,14 +11,14 @@
       "streams": [
         "stdout"
       ],
-      "reason": "V3.5's length(), char_at() and substring() count UTF-8 bytes, so \"caf\\u00e9\" has length 5 and the byte-based char_at/substring cut the two-byte character; V4 counts characters. The ASCII line in the same program must still match."
+      "reason": "V3.5's length(), char_at() and substring() count UTF-8 bytes, so \"caf\\u00e9\" has length 5 and the byte-based char_at/substring cut the two-byte character; V4 counts characters. The same calls on ASCII text must match (std-smoke-ascii-word-methods)."
     },
     "std-smoke-num-printing": {
       "basis": "docs/v4-migration.md section 4 (`num` prints with `%g`; V3.5 uses `%.10g`)",
       "streams": [
         "stdout"
       ],
-      "reason": "V4 prints num with %g (six significant digits), V3.5 with %.10g: 10.0 / 3.0 and 123456789.0 differ; 2.5, 3.0 and 0.125 must still match. docs/v4-migration.md section 4."
+      "reason": "V4 prints num with %g (six significant digits), V3.5 with %.10g: 10.0 / 3.0 and 123456789.0 differ. Values of at most six digits must match (std-smoke-num-printing-short). docs/v4-migration.md section 4."
     },
     "std-smoke-index-out-of-bounds": {
       "basis": "row: Default panic policy. Decided 2026-10-22 (maintainer)",

@@ -181,6 +181,8 @@ $env:FREAK_INSTALL_DEPS = "1"
 irm https://raw.githubusercontent.com/FREAK-lang-dev/Freak-lang/main/install.ps1 | iex
 ```
 
+To try what is on `main` before the next release, install a [dev release](docs/dev-releases.md) by setting `FREAK_RELEASE_TAG`. The installers never pick one on their own.
+
 Downloaded release archives and every standalone fallback payload file must match their exact filename entry in the release's `SHA256SUMS` before extraction or staging. A missing, malformed, duplicate, or mismatched checksum aborts before the installed payload is touched. The immutable v0.14.0 archives predate archive entries in `SHA256SUMS`; the installers recognize only those four release filenames, verify pinned full-archive SHA-256 values, and generate the manifest that release omitted. No later tag receives this compatibility exception.
 
 For maintainers, `VERSION` is authoritative. Run `python -u tools/release_version.py set <major.minor.patch>` once to synchronize compiler/CLI display versions and package metadata, then `python -u tools/release_version.py check`; tagged releases also fail before building unless the Git tag is exactly `v<major.minor.patch>`.
@@ -212,6 +214,8 @@ freak doctor --fix    # install/repair dependencies and the distribution payload
 ```
 
 `freak doctor` verifies that Clang can parse the platform's standard C headers, link a native executable, and run it; a working `clang --version` alone is rejected. It also checks optional LLD, all required runtime/UI files, all 15 shipped stdlib modules, and a complete FREAK compile-link-execute probe. It exits nonzero when required checks fail and removes its probe artifacts. `--json` keeps the additive `freak.doctor.v1` schema, uses a unique system-temporary toolchain probe, and reports exact missing files without installing or repairing anything.
+
+For compiler/runtime API mismatches, see the [runtime API compatibility and version history](docs/runtime-api.md).
 
 The LLVM profile requires upstream Clang 15 or later, or Apple Clang 15 or
 later, plus a working native SDK and linker. Doctor reports the selected
@@ -637,6 +641,8 @@ The language specification is in [`freak-full-bible.md`](freak-full-bible.md). T
 ---
 
 ## Contributing
+
+For compact symbol and call-site lookups over MCP, see the [local code graph](tools/code_graph/README.md).
 
 Read the bible first (`freak-full-bible.md`). It is the authoritative source. If something in the code disagrees with the bible, the bible wins.
 

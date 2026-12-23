@@ -79,6 +79,7 @@ typedef struct {
     char *output_base;
     int output_is_obj;
     char *llvm_driver_resolved;
+    char *railgun_driver_resolved;
     r2f_module modules[R2F_MAX_MODULES];
     size_t module_count;
     char error[1024];
@@ -322,14 +323,16 @@ static void r2f_session_clear(void) {
     free(r2f_sess.output_parent);
     free(r2f_sess.output_base);
     free(r2f_sess.llvm_driver_resolved);
+    free(r2f_sess.railgun_driver_resolved);
     memset(&r2f_sess, 0, sizeof(r2f_sess));
 }
 
 static void r2f_print_help(void) {
     fputs(
         "usage: freak runtime compile [-h] -o OUTPUT\n"
-        "                             [--backend {c,llvm-text,llvm,irbuilder}]\n"
-        "                             [--llvm-driver CLANG] [-O0 | -O2 | -O3] [--report]\n"
+        "                             [--backend {c,llvm-text,railgun,llvm,irbuilder}]\n"
+        "                             [--llvm-driver CLANG] [--railgun-driver RAILGUN]\n"
+        "                             [-O0 | -O2 | -O3] [--report]\n"
         "                             INPUT.fk [INPUT.fk ...]\n"
         "\n"
         "Build a checked standalone Linux x86-64 object or static library (ABI-1).\n"
@@ -341,10 +344,14 @@ static void r2f_print_help(void) {
         "options:\n"
         "  -h, --help            show this help message and exit\n"
         "  -o, --output OUTPUT   new .o or .a path\n"
-        "  --backend {c,llvm-text,llvm,irbuilder}\n"
+        "  --backend {c,llvm-text,railgun,llvm,irbuilder}\n"
         "                        C via /usr/bin/gcc (default); llvm-text via explicit\n"
-        "                        Clang; llvm and irbuilder via opt-in embedded LLVM\n"
+        "                        Clang; railgun via explicit RAILGUN; llvm and\n"
+        "                        irbuilder via opt-in embedded LLVM\n"
         "  --llvm-driver CLANG   absolute Clang path (required for llvm-text; no PATH\n"
+        "                        fallback)\n"
+        "  --railgun-driver RAILGUN\n"
+        "                        absolute RAILGUN path (required for railgun; no PATH\n"
         "                        fallback)\n"
         "  -O0                   optimization level\n"
         "  -O2                   optimization level (default)\n"
@@ -382,6 +389,7 @@ int64_t freak_r2f_session_begin(void) {
     const char *output = NULL;
     const char *backend = "c";
     const char *llvm_driver = NULL;
+    const char *railgun_driver = NULL;
     const char *sources[R2F_MAX_MODULES];
     size_t source_count = 0;
     int opt = 2;
@@ -427,8 +435,9 @@ int64_t freak_r2f_session_begin(void) {
             if ((m = r2f_match_opt_value(&i, arg, "--backend", &val)) != 0) {
                 if (m < 0) goto fail;
                 if (strcmp(val, "c") != 0 && strcmp(val, "llvm-text") != 0 &&
+                    strcmp(val, "railgun") != 0 &&
                     strcmp(val, "llvm") != 0 && strcmp(val, "irbuilder") != 0) {
-                    r2f_set_err("argument --backend: invalid choice: '%s' (choose from 'c', 'llvm-text', 'llvm', 'irbuilder')", val);
+                    r2f_set_err("argument --backend: invalid choice: '%s' (choose from 'c', 'llvm-text', 'railgun', 'llvm', 'irbuilder')", val);
                     goto fail;
                 }
                 backend = val;
@@ -437,6 +446,11 @@ int64_t freak_r2f_session_begin(void) {
             if ((m = r2f_match_opt_value(&i, arg, "--llvm-driver", &val)) != 0) {
                 if (m < 0) goto fail;
                 llvm_driver = val;
+                continue;
+            }
+            if ((m = r2f_match_opt_value(&i, arg, "--railgun-driver", &val)) != 0) {
+                if (m < 0) goto fail;
+                railgun_driver = val;
                 continue;
             }
             if (strcmp(arg, "-O0") == 0 || strcmp(arg, "-O2") == 0 || strcmp(arg, "-O3") == 0) {
@@ -479,6 +493,10 @@ int64_t freak_r2f_session_begin(void) {
         r2f_set_err("--backend llvm-text requires --llvm-driver /absolute/path/to/clang; other backends do not use it");
         goto fail;
     }
+    if ((strcmp(backend, "railgun") == 0) != (railgun_driver != NULL)) {
+        r2f_set_err("--backend railgun requires --railgun-driver /absolute/path/to/railgun; other backends do not use it");
+        goto fail;
+    }
     if (strcmp(backend, "c") == 0 && !r2f_check_executable(R2F_C_COMPILER)) {
         r2f_set_err("the C backend requires the system GCC at /usr/bin/gcc (and its assembler)");
         goto fail;
@@ -504,6 +522,18 @@ int64_t freak_r2f_session_begin(void) {
             goto fail;
         }
         r2f_sess.llvm_driver_resolved = resolved;
+    }
+    if (railgun_driver != NULL) {
+        if (railgun_driver[0] != '/' || !r2f_check_executable(railgun_driver)) {
+            r2f_set_err("--railgun-driver must be an absolute path to a trusted executable RAILGUN");
+            goto fail;
+        }
+        char *resolved = realpath(railgun_driver, NULL);
+        if (!resolved) {
+            r2f_set_err("--railgun-driver: %s", strerror(errno));
+            goto fail;
+        }
+        r2f_sess.railgun_driver_resolved = resolved;
     }
 
     r2f_sess.output_path = r2f_strdup_c(output);
@@ -911,7 +941,7 @@ static int r2f_preflight_plan(void) {
     return 1;
 }
 
-/* ---------- Parallel external driver pool (c / llvm-text) ---------- */
+/* ---------- Parallel external driver pool (c / llvm-text / railgun) ---------- */
 
 typedef struct {
     int active;
@@ -981,7 +1011,9 @@ static void r2f_drain_child_pipe(r2f_child *ch) {
 
 static int r2f_run_external_pool(void) {
     int is_c = (strcmp(r2f_sess.backend, "c") == 0);
-    const char *tool = is_c ? R2F_C_COMPILER : r2f_sess.llvm_driver_resolved;
+    int is_railgun = (strcmp(r2f_sess.backend, "railgun") == 0);
+    const char *tool = is_c ? R2F_C_COMPILER :
+                       (is_railgun ? r2f_sess.railgun_driver_resolved : r2f_sess.llvm_driver_resolved);
     const char *tool_name = r2f_basename_c(tool);
     const char *code_ext = is_c ? ".c" : ".ll";
     const char *base_tmp = getenv("TMPDIR");
@@ -1116,6 +1148,16 @@ static int r2f_run_external_pool(void) {
                     argv[a++] = "-fno-unwind-tables";
                     argv[a++] = "-fno-ident";
                     argv[a++] = "-fno-tree-vectorize";
+                    argv[a++] = "-c";
+                    argv[a++] = in_paths[next];
+                    argv[a++] = "-o";
+                    argv[a++] = out_paths[next];
+                } else if (is_railgun) {
+                    argv[a++] = "--import";
+                    argv[a++] = in_paths[next];
+                    if (r2f_sess.opt != 0) argv[a++] = "--release";
+                    argv[a++] = "-o";
+                    argv[a++] = out_paths[next];
                 } else {
                     argv[a++] = "--target=" R2F_TARGET;
                     argv[a++] = opt_flag;
@@ -1127,11 +1169,11 @@ static int r2f_run_external_pool(void) {
                     argv[a++] = "-fno-addrsig";
                     argv[a++] = "-fno-vectorize";
                     argv[a++] = "-fno-slp-vectorize";
+                    argv[a++] = "-c";
+                    argv[a++] = in_paths[next];
+                    argv[a++] = "-o";
+                    argv[a++] = out_paths[next];
                 }
-                argv[a++] = "-c";
-                argv[a++] = in_paths[next];
-                argv[a++] = "-o";
-                argv[a++] = out_paths[next];
                 argv[a] = NULL;
 
                 pid_t pid = -1;

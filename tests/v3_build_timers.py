@@ -8,15 +8,22 @@
   readable. FREAK_LIVE=1 forces the live view and only then may the CLI
   emit cursor-up sequences.
 - check, transpile and failing builds report their time too.
+- Motion: --reduced-motion draws no scenes and nothing that blinks,
+  --no-animation never moves the cursor, a flag beats FREAK_MOTION, and
+  neither reaches the program that `freak run` starts.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-CURSOR_UP = b"\x1b[1A"
+CURSOR_MOVE = re.compile(rb"\x1b\[\d*[AJK]|\x1b\[\?\d+[hl]")
+STYLE = re.compile(rb"\x1b\[[0-9;]*m")
+HALF_BLOCK = "\u2580".encode()  # only scenes draw these
+BLINK = b"\x1b[5m"
 
 
 def run(freak, repo, *args, env=None, timeout=600):
@@ -25,6 +32,11 @@ def run(freak, repo, *args, env=None, timeout=600):
     merged.pop("FREAK_TIMINGS", None)
     merged.pop("FREAK_PLAIN", None)
     merged.pop("COLUMNS", None)
+    merged.pop("FREAK_MOTION", None)
+    # Windows without a modern terminal (CI has none) gets ASCII art, which has
+    # no scenes. Ask for the same drawings everywhere.
+    merged.pop("FREAK_ASCII", None)
+    merged["FREAK_UNICODE"] = "1"
     if env:
         merged.update(env)
     return subprocess.run([freak, *args], cwd=repo, env=merged, capture_output=True, timeout=timeout)
@@ -72,7 +84,7 @@ def main() -> int:
 
         built = run(freak, repo, "build", str(hello), "-o", str(exe), "--timings=json")
         assert built.returncode == 0, built.stdout + built.stderr
-        assert CURSOR_UP not in built.stdout, "plain (piped) output moved the cursor"
+        assert not CURSOR_MOVE.search(built.stdout), "plain (piped) output moved the cursor"
         report = timings_json(built.stdout)
         check_report(report, "build", "ok", ["Sources & packages", "Lexing", "Parsing", "Type checking", "Emit LLVM IR", "Native binary"])
         nested = [p for p in report["phases"] if p["depth"] > 0]
@@ -108,15 +120,39 @@ def main() -> int:
 
         live = run(freak, repo, "build", str(hello), "-o", str(exe), env={"FREAK_LIVE": "1"})
         assert live.returncode == 0, live.stdout + live.stderr
-        assert b"BUILD SUCCESSFUL" in live.stdout, live.stdout
+        assert b"BUILD SUCCESSFUL" in STYLE.sub(b"", live.stdout), live.stdout
+        assert HALF_BLOCK in live.stdout and BLINK in live.stdout, live.stdout
         # The live view closes with a summary card instead of the plain rows.
         assert b"Time:   " not in live.stdout and b"  \xe2\x9c\x93  Lexing (" not in live.stdout, live.stdout
         plain = run(freak, repo, "build", str(hello), "-o", str(exe), env={"FREAK_LIVE": "1", "FREAK_PLAIN": "1"})
-        assert plain.returncode == 0 and CURSOR_UP not in plain.stdout, plain.stdout
+        assert plain.returncode == 0 and not CURSOR_MOVE.search(plain.stdout), plain.stdout
         assert b"Time:   " in plain.stdout, plain.stdout
         narrow = run(freak, repo, "build", str(hello), "-o", str(exe), env={"FREAK_LIVE": "1", "COLUMNS": "60"})
-        assert narrow.returncode == 0 and CURSOR_UP not in narrow.stdout and b"Time:   " in narrow.stdout, narrow.stdout
+        assert narrow.returncode == 0 and not CURSOR_MOVE.search(narrow.stdout) and b"Time:   " in narrow.stdout, narrow.stdout
         print("live view renders; FREAK_PLAIN and narrow COLUMNS fall back to plain: OK", flush=True)
+
+        def live_build(*flags, **env):
+            result = run(freak, repo, "build", str(hello), "-o", str(exe), *flags, env={"FREAK_LIVE": "1", **env})
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert b"BUILD SUCCESSFUL" in STYLE.sub(b"", result.stdout), result.stdout
+            return result.stdout
+
+        for calm in (live_build("--reduced-motion"), live_build(FREAK_MOTION="reduced")):
+            assert HALF_BLOCK not in calm and BLINK not in calm, calm
+        for still in (live_build("--no-animation"), live_build("--motion=off", FREAK_MOTION="full")):
+            assert not CURSOR_MOVE.search(still) and HALF_BLOCK not in still and BLINK not in still, still
+        assert HALF_BLOCK in live_build("--motion=full", FREAK_MOTION="off")
+        plain_letters = live_build(FREAK_ASCII="1", FREAK_UNICODE="")
+        assert HALF_BLOCK not in plain_letters and b"  OK  Lexing" in STYLE.sub(b"", plain_letters), plain_letters
+        piped = run(freak, repo, "version", "--motion=full")
+        assert piped.returncode == 0 and not CURSOR_MOVE.search(piped.stdout), piped.stdout
+        bogus = run(freak, repo, "build", str(hello), "--motion=ludicrous")
+        assert bogus.returncode == 1 and b"--motion must be" in bogus.stdout, bogus.stdout
+        echo = tmp_path / "echo.fk"
+        echo.write_text('task main() -> void {\n    say process::args_count()\n    say process::arg(1)\n}\n', encoding="utf-8")
+        passed = run(freak, repo, "run", str(echo), "--no-animation", "--", "--no-animation")
+        assert passed.returncode == 0 and b"\n2\n--no-animation\n" in passed.stdout.replace(b"\r", b""), passed.stdout
+        print("reduced motion, no animation, precedence and pass-through: OK", flush=True)
     return 0
 
 

@@ -8036,6 +8036,15 @@ task v4_hir_word_path_part_field(hir_id: int, literal_id: int, piece_id: int, pa
 task v4_hir_word_path_part_name(hir_id: int, literal_id: int, piece_id: int, part_id: int) -> word { give back v4_hir_word_path_part_field(hir_id, literal_id, piece_id, part_id, 0) }
 task v4_hir_word_path_part_span(hir_id: int, literal_id: int, piece_id: int, part_id: int) -> word { give back v4_hir_word_path_part_field(hir_id, literal_id, piece_id, part_id, 1) }
 
+-- Module scope binding (freak_resolve): the root of a display path reads the
+-- module-scoped item its plain name binds to.
+task v4_hir_word_path_root_bind_name(hir_id: int, literal_id: int, piece_id: int, name: word) -> void {
+    if v4_hir_word_path_part_count(hir_id, literal_id, piece_id) < 1 { give back }
+    pilot first = word_to_int(v4_hir_word_piece_field(hir_id, literal_id, piece_id, 3))
+    array_set(v4_hir_word_plans_handle(hir_id), v4_hir_word_plan_number(hir_id, 8) + first * 2, name)
+    v4_hir_bump_revision(hir_id)
+}
+
 task v4_hir_word_literal_at_offset(hir_id: int, item_id: int, offset: int) -> int {
     pilot start = v4_hir_word_literal_start(hir_id, item_id)
     pilot end = start + v4_hir_word_literal_count(hir_id, item_id)

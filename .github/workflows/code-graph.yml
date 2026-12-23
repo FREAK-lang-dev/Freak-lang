@@ -1,0 +1,52 @@
+name: Code graph
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/code-graph.yml"
+      - "tools/code_graph/**"
+  # Keep a downloadable baseline even during quiet release cycles.
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-graph-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r tools/code_graph/requirements.txt
+      - name: Test setup, cache validation and MCP queries
+        run: |
+          python -u tools/code_graph/test_ensure.py
+          python -u tools/code_graph/test_ask.py
+          python -u tools/code_graph/test_baseline.py
+          python -u tools/code_graph/test_graph.py
+      - name: Build from source and verify the full graph and restore
+        run: python -u tools/code_graph/test_repo.py
+      # Keep the name and allowlist in sync with tools/code_graph/baseline.py.
+      # Clients outside Actions can download artifacts through the REST API.
+      - uses: actions/upload-artifact@v4
+        if: github.repository == 'FREAK-lang-dev/Freak-lang' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: freak-graph-v2
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            build/code_graph/graph.txt
+            build/code_graph/units/*

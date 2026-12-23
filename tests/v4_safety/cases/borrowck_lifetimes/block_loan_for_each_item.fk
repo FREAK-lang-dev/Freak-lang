@@ -1,0 +1,14 @@
+-- Each item lives for one pass.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+shape Note { text: word, n: int }
+task main() -> int {
+    pilot a = Note { text: "keep", n: 3 }
+    pilot mut r = lend a
+    pilot notes = [Note { text: "p", n: 1 }]
+    for each note in notes { r = lend note }
+    say r.text
+    give back 0
+}

@@ -72,3 +72,10 @@ freakc/runtime/LLVM-C.dll
 
 # per-package Hangar caches made by local `freak test` runs
 packages/*/.freak/
+
+# Local shared code graph and native MCP tool
+/build/code_graph/
+!tools/code_graph/requirements.txt
+
+# Local Antigravity MCP paths
+/.agents/mcp_config.json

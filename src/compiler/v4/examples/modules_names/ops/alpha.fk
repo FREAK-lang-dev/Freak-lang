@@ -1,0 +1,54 @@
+-- Module ops::alpha: LIMIT is private to it. A route case, a field and a
+-- parameter may be spelled like an item.
+fixed pilot LIMIT: int = 7
+launch fixed pilot rate: int = 3
+launch fixed pilot MOTTO: word = "alpha"
+
+launch route Signal {
+    Go,
+    Ship { n: int },
+    Hold { rate: int }
+}
+
+launch doctrine Loud {
+    task shout(self) -> int
+}
+
+launch shape Ship {
+    hp: int
+    name: word
+}
+
+impl Ship {
+    task fresh(n: int) -> Ship {
+        give back Ship { hp: n + LIMIT, name: "alpha ship" }
+    }
+}
+
+impl Loud for Ship {
+    task shout(self) -> int {
+        give back self.hp * 100
+    }
+}
+
+launch task build(n: int) -> Ship {
+    say "alpha limit {LIMIT} next {LIMIT + 1}"
+    give back Ship { hp: n * LIMIT, name: "alpha {n}" }
+}
+
+launch task signal(n: int) -> Signal {
+    give back Signal::Ship { n: n }
+}
+
+launch task read(s: Signal) -> int {
+    when s {
+        Signal::Go -> { give back 0 }
+        Signal::Ship { n } -> { give back n }
+        Signal::Hold { rate: held } -> { give back held }
+    }
+    give back 0
+}
+
+launch task rate_of(hp: int) -> int {
+    give back hp * rate
+}

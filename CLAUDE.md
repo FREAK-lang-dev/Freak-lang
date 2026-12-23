@@ -3,6 +3,18 @@
 
 > This file gives any Claude session everything it needs to continue work on the FREAK project without re-reading every spec file from scratch. It is a living document — update it when significant decisions are made or milestones are completed.
 
+**Look up FREAK code with the code graph before grep.** One command answers from
+any directory, in any session, with no setup step:
+
+```sh
+python3 tools/code_graph/ask.py callers parse_program   # or definition, callees, impact, find, outline
+```
+
+Use this checkout's path to the script when you start elsewhere, such as
+`python3 Freak-lang/tools/code_graph/ask.py`. The first call in a new checkout
+starts a background build and answers with a text search until it is done. See
+the [shared graph workflow](AGENTS.md#use-the-code-graph-first).
+
 ---
 
 ## Git Commit Policy
@@ -477,6 +489,9 @@ freak check file.fk              # type check only
 freak transpile file.fk          # transpile only (emit .c or .ll)
 freak --version                  # show version
 freak help                       # show help
+freak flex                       # reel of every CLI scene
+# Motion flags for any command: --motion=1000|full|reduced|off, --reduced-motion,
+# --no-animation (env FREAK_MOTION). Pipes and CI always get plain output.
 freak test                       # run regression suite (wraps tests/suite/run_tests.py)
 freak doc file.fk -o doc         # HTML docs from --- / --! doc comments (V4 front end, bible §13.1)
 freak doc file.fk --test         # build and run the ```freak examples in those docs

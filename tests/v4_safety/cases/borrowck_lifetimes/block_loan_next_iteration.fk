@@ -1,0 +1,16 @@
+-- The loan is read at the top of the next pass, after the value it names ended.
+-- bible: 4.1
+-- expect: reject borrowck
+-- error: Meiya ends a loan with the block that owns its source
+
+shape Note { text: word, n: int }
+task main() -> int {
+    pilot a = Note { text: "keep", n: 3 }
+    pilot mut r = lend a
+    repeat 2 times {
+        say r.text
+        pilot tmp = Note { text: "gone", n: 1 }
+        r = lend tmp
+    }
+    give back 0
+}
