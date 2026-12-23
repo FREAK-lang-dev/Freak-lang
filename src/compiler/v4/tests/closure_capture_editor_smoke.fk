@@ -60,7 +60,7 @@ task v4_closure_editor_member_resolution_ok() -> bool {
     pilot token_id = 0
     repeat until token_id >= v4_lex_token_count(stream_id) or member_token >= 0 {
         if v4_lex_token_value(stream_id, token_id) == "value" {
-            pilot previous = v4_editor_prev_nontrivia_token(stream_id, token_id)
+            pilot previous = v4_hir_cursor_before(stream_id, token_id)
             if previous >= 0 and v4_lex_token_value(stream_id, previous) == "." {
                 member_token = token_id
             }

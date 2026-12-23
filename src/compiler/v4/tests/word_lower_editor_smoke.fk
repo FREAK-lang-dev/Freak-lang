@@ -20,7 +20,7 @@ task v4_lower_editor_token(stream: int, name: word, member: bool, ordinal: int) 
     pilot token = 0
     repeat until token >= v4_lex_token_count(stream) {
         if v4_lex_token_type(stream, token) == v4_tok_ident and v4_lex_token_value(stream, token) == name {
-            pilot previous = v4_editor_prev_nontrivia_token(stream, token)
+            pilot previous = v4_hir_cursor_before(stream, token)
             pilot is_member: bool = previous >= 0 and v4_lex_token_value(stream, previous) == "."
             if is_member == member {
                 if seen == ordinal { give back token }
