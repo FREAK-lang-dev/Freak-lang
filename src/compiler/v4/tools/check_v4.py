@@ -20089,9 +20089,11 @@ def check_v4_native_shapes() -> None:
                     raise RuntimeError(f"V4 layout oracle accepted {stem} for {triple} without its payload notes")
         return probes, abi_probes
 
-    # Every program builds into files named after its own stem.
+    # The first build bootstraps the compiler the others share; after that
+    # every program builds into files named after its own stem.
+    first = check_program(*programs[0])
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        counts = list(pool.map(lambda program: check_program(*program), programs))
+        counts = [first, *pool.map(lambda program: check_program(*program), programs[1:])]
     probes = sum(count for count, _ in counts)
     abi_probes = sum(count for _, count in counts)
     rejected_cases = (
