@@ -45,8 +45,8 @@ task v4_ty_bounds_equal_raw(ty: int, hir: int) -> bool {
     pilot item = 0
     pilot correct = true
     repeat until item >= v4_hir_item_count(hir) {
-        if v4_ty_hir_item_start_token(hir, item) != v4_ty_hir_item_start_token_uncached(hir, item) { correct = false }
-        if v4_ty_hir_item_end_token(hir, item) != v4_ty_hir_item_end_token_uncached(hir, item) { correct = false }
+        if v4_ty_hir_item_start_token(hir, item) != v4_hir_item_first_position(hir, item) { correct = false }
+        if v4_ty_hir_item_end_token(hir, item) != v4_hir_item_end_position(hir, item) { correct = false }
         if v4_hir_item_kind(hir, item) == v4_hir_impl {
             if v4_ty_impl_body_open_token_from_hir(ty, item) != v4_ty_impl_body_open_token_from_hir_uncached(ty, item) { correct = false }
             if v4_ty_impl_body_close_token_from_hir(ty, item) != v4_ty_impl_body_close_token_from_hir_uncached(ty, item) { correct = false }
@@ -241,7 +241,7 @@ task v4_ty_bounds_run() -> void {
     pilot main_item = v4_ty_signature_hir_item(ty, main)
     builds = v4_ty_item_method_cache_builds
     v4_ty_restore_signature_slot(ty, main, main_def, main_kind, main_name, main_display, main_item)
-    pilot ty_cold: bool = not v4_ty_item_method_cache_is_ready(hir) and v4_ty_signature_item_start_token(ty, main) == v4_ty_hir_item_start_token_uncached(hir, main_item) and v4_ty_item_method_cache_builds == builds
+    pilot ty_cold: bool = not v4_ty_item_method_cache_is_ready(hir) and v4_ty_signature_item_start_token(ty, main) == v4_hir_item_first_position(hir, main_item) and v4_ty_item_method_cache_builds == builds
     pilot ty_publish: bool = v4_ty_item_method_cache_finalize(ty)
     say "ty-bounds-direct-ty-restore-cold=" + word_from_bool(ty_cold and ty_publish)
     pilot ty_snapshot = v4_ty_snapshot()
