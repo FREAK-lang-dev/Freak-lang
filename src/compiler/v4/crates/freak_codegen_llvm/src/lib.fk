@@ -1829,7 +1829,7 @@ task v4_codegen_llvm_c_library_names() -> word {
     names = names + "getsockopt getuid gmtime_r gmtime_s htonl htons hypot index inet_ntop inet_pton ioctlsocket isalnum isalpha "
     names = names + "isatty iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit kevent kill kqueue labs "
     names = names + "ldexp ldiv link linkat listen llabs lldiv localtime localtime_r log log10 log1p log2 longjmp lround lseek "
-    names = names + "lstat malloc memchr memcmp memcpy memmove memset mkdir mkdirat mkdtemp mknod mkstemp mktime mmap modf "
+    names = names + "lstat malloc mallopt memchr memcmp memcpy memmove memset mkdir mkdirat mkdtemp mknod mkstemp mktime mmap modf "
     names = names + "mprotect munmap nanosleep nearbyint ntohl ntohs open openat opendir pause pclose perror pipe poll popen "
     names = names + "posix_spawn posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2 "
     names = names + "posix_spawn_file_actions_addopen posix_spawn_file_actions_destroy posix_spawn_file_actions_init pow prctl "
