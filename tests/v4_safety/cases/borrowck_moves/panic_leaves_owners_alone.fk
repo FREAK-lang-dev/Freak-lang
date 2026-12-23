@@ -1,0 +1,22 @@
+-- A panic ends the process: no owner in any frame is dropped on the way, so
+-- a value half moved out when it happens is never freed twice.
+-- expect: panic
+-- panic: stop at w3
+
+shape Tag { name: word, words: List<word> }
+task stop(at: word) -> int {
+    panic("stop at " + at)
+    give back 0
+}
+task take(w: word, n: int) -> int { give back w.length() + n }
+task run(k: int) -> int {
+    pilot tag = Tag { name: "n" + "1", words: ["a" + "b"] }
+    pilot held = tag.name
+    pilot w = "w" + word_from_int(k)
+    pilot idle = move |_| => held
+    give back take(tag.words[0].clone(), stop(w))
+}
+task main() -> int {
+    say run(3)
+    give back 0
+}
