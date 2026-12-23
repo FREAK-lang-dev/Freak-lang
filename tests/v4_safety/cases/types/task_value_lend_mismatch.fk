@@ -1,0 +1,9 @@
+-- A task type without parameter names still fixes how the argument is
+-- passed: a task that lends its word does not fit one that takes it.
+-- bible: 1.10
+-- expect: reject mir
+-- error: argument 1 expects task(word)->int but got task(lend text:word)->int
+
+task size(lend text: word) -> int { give back text.length() }
+task apply(step: task(word) -> int) -> int { give back step("x") }
+task main() -> int { give back apply(size) }
