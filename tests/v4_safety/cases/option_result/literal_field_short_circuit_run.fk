@@ -1,0 +1,26 @@
+-- An `and` / `or` in a shape or route literal field skips its right side like
+-- anywhere else (#299).
+-- expect: run
+-- stdout: false true
+-- stdout: true
+-- exit: 0
+
+shape Flags { a: bool, b: bool }
+
+route Msg { On { v: bool }, Off }
+
+task probe() -> bool {
+    say "probe ran"
+    give back true
+}
+
+task main() -> int {
+    pilot f = Flags { a: false and probe(), b: true or probe() }
+    say "{f.a} {f.b}"
+    pilot m = Msg::On { v: true or probe() }
+    when m {
+        Msg::On { v } -> { say v }
+        Msg::Off -> { say "off" }
+    }
+    give back 0
+}
