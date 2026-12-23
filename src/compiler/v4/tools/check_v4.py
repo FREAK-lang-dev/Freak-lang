@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import functools
 import hashlib
 import json
 import os
@@ -19415,6 +19416,19 @@ NATIVE_ABI_NOTE = re.compile(r'^; freak\.abi (@"[^"]+"|@\S+) (%\S+) size=(\d+) a
 NATIVE_LEND_SIGNATURE = re.compile(r"^task (\w+)(<[^>]*>)?\((.*)\) ->", re.MULTILINE)
 
 
+@functools.lru_cache(maxsize=1)
+def native_c_library_names() -> frozenset[str]:
+    """The C names codegen gives a FREAK task a private symbol for."""
+    codegen = (V4_ROOT / "crates" / "freak_codegen_llvm" / "src" / "lib.fk").read_text(encoding="utf-8")
+    body = codegen.split("task v4_codegen_llvm_c_library_names() -> word {", 1)[1].split("\n}\n", 1)[0]
+    return frozenset(" ".join(re.findall(r'"([^"]*)"', body)).split())
+
+
+def native_task_symbol(name: str) -> str:
+    """The LLVM symbol of a plain FREAK task."""
+    return "@freak.user." + name if name in native_c_library_names() else "@" + name
+
+
 def native_lend_param_modes(source: str) -> dict[tuple[str, int], str]:
     """Map (task symbol, param index) to the pass= each param must carry.
 
@@ -19455,7 +19469,7 @@ def native_lend_param_modes(source: str) -> dict[tuple[str, int], str]:
             # A dyn loan is its { data, vtable } pair, never a noted pointer.
             if mode and param.rpartition(":")[2].strip().startswith("dyn "):
                 mode = "handle"
-            modes[("@" + match.group(1), index)] = mode
+            modes[(native_task_symbol(match.group(1)), index)] = mode
     return modes
 
 
@@ -19578,9 +19592,7 @@ def check_v4_native_c_names() -> None:
     nm = debug_lines_tool(clang, "llvm-nm") or shutil.which("nm")
     if nm is None:
         raise RuntimeError("llvm-nm or nm is required for the V4 C-name check")
-    codegen = (V4_ROOT / "crates" / "freak_codegen_llvm" / "src" / "lib.fk").read_text(encoding="utf-8")
-    body = codegen.split("task v4_codegen_llvm_c_library_names() -> word {", 1)[1].split("\n}\n", 1)[0]
-    kept = set(" ".join(re.findall(r'"([^"]*)"', body)).split())
+    kept = native_c_library_names()
     objects = native_runtime_objects(clang, needs_tls=True, needs_ui=sys.platform == "win32")
     defined, undefined = set(), set()
     for path in objects:
