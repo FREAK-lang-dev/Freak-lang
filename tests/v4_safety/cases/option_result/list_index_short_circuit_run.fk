@@ -1,7 +1,7 @@
--- An `and` inside a list index operand would evaluate both sides eagerly,
--- so it is refused until index operands are wired through control flow.
--- expect: reject mir
--- error: control flow inside an index operand is not yet supported
+-- An `and` inside a list index operand skips its right side like anywhere
+-- else.
+-- expect: run
+-- exit: 10
 
 task probe() -> bool {
     say "probe ran"
