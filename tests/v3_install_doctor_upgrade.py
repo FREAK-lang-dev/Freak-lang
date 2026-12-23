@@ -1798,13 +1798,13 @@ def check_verbose_version(compiler: Path, cwd: Path, env: dict[str, str], payloa
     assert "Hangar lock schema: 2" in healthy and "Hangar lock profile: source-only-v2" in healthy
     for flag in ("-V", "version"):
         assert verbose(flag) == healthy
-
-    # Motion flags are not arguments of the command: --verbose must still be
-    # recognized when one shifts its position in argv.
-    for motion_args in (("--no-animation", "--version", "--verbose"),
-                        ("--version", "--motion=off", "--verbose")):
-        shifted = run_cli(compiler, cwd, version_env, *motion_args)
-        assert shifted.returncode == 0 and shifted.stdout == healthy, shifted
+    # Global motion flags are filtered from argv before dispatch.
+    for alias in ("--version", "-V", "version"):
+        for args in (("--no-animation", alias, "--verbose"),
+                     (alias, "--no-animation", "--verbose"),
+                     (alias, "--verbose", "--motion=off")):
+            result = run_cli(compiler, cwd, version_env, *args)
+            assert result.returncode == 0 and result.stdout == healthy, (args, result)
 
     try:
         marker.write_text("freak-v3-runtime-api-10\n", encoding="utf-8")
@@ -1841,10 +1841,15 @@ def check_verbose_version(compiler: Path, cwd: Path, env: dict[str, str], payloa
         # version, even when the file exists.
         manifest.write_text('[std]\n[modules]\n', encoding="utf-8")
         assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        # A parsed version alone is not a usable bundled manifest.
+        manifest.write_text('[std]\nversion = "0.16.0"\n[modules]\nmath = "always math.fk"\n', encoding="utf-8")
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        manifest.write_text('[std]\nversion = "0.16.0"\nstd_api = "freak-v3-std-api-1"\nabi = "freak-v3-abi-1"\n[modules]\n', encoding="utf-8")
+        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
         manifest.unlink()
         assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
         manifest.mkdir()
-        assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
+        assert "Resolved stdlib bundle: unavailable (metadata inspection incomplete)" in verbose()
         manifest.rmdir()
         manifest.write_bytes(b"[std]\nversion = \"0.16.0\"\n\xff")
         assert "Resolved stdlib bundle: manifest unavailable (override)" in verbose()
