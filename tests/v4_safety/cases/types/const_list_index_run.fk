@@ -1,0 +1,9 @@
+-- A list constant is a fresh temporary at each read: its elements read and
+-- its methods run off that temporary.
+-- expect: run
+-- exit: 11
+
+fixed pilot XS: List<int> = [4, 9]
+task main() -> int {
+    give back XS[1] + XS.length()
+}
