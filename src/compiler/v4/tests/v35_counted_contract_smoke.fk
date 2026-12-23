@@ -98,7 +98,7 @@ task v35_counted_contract_run(mode: int) -> void {
             pilot unresolved: bool = false
             row = 0
             repeat until row >= v4_mir_diag_count(mir) {
-                if v4_diag_message(v4_mir_diag(mir, row)) == "say value has no supported display contract" { unresolved = true }
+                if v4_diag_message(v4_mir_diag(mir, row)) == "unknown name: i" { unresolved = true }
                 row += 1
             }
             pilot value = 0

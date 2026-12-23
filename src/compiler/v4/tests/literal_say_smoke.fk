@@ -186,14 +186,10 @@ task v4_literal_say_display_value(mir: int, name: word) -> int {
     give back v4_mir_rvalue_lhs(mir, body, loan)
 }
 
+-- One mistake reports once: say adds no error of its own to a value that has one.
 task v4_literal_say_rejected_display(mir: int, name: word, primary: word) -> void {
     pilot body = v4_mir_lookup_body_name(mir, name)
-    pilot count = 1
-    if primary != "" {
-        count += 1
-        v4_literal_say_assert(v4_literal_say_body_diagnostic(mir, body, primary) == 1, "exact primary diagnostic " + name)
-    }
-    v4_literal_say_assert(v4_literal_say_body_diagnostic(mir, body, "say value has no supported display contract") == 1 and v4_literal_say_body_diagnostic(mir, body, "") == count, "exact display diagnostics " + name)
+    v4_literal_say_assert(v4_literal_say_body_diagnostic(mir, body, primary) == 1 and v4_literal_say_body_diagnostic(mir, body, "") == 1, "exact display diagnostic " + name)
     v4_literal_say_assert(v4_literal_say_general_call(mir, body) < 0, "invalid display emits no say " + name)
 }
 
@@ -215,7 +211,7 @@ task v4_literal_say_smoke() -> void {
     v4_literal_say_assert(v4_lex_diag_count(stream) == 0, "lexer diagnostics")
     v4_literal_say_assert(v4_parse_diag_count(tree) == 0, "parse diagnostics")
     v4_literal_say_assert(v4_ty_diag_count(ty) == 0, "TY diagnostics")
-    v4_literal_say_assert(v4_mir_diag_count(mir) == 7, "MIR diagnostic count")
+    v4_literal_say_assert(v4_mir_diag_count(mir) == 4, "MIR diagnostic count")
     pilot expression_body = v4_mir_lookup_body(mir, v4_resolve_def_for_name(resolve, "word_expression"))
     pilot expression = v4_mir_stmt_rvalue(mir, expression_body, 0)
     v4_literal_say_assert(v4_mir_stmt_kind(mir, expression_body, 0) == v4_mir_stmt_expr and v4_mir_rvalue_kind(mir, expression_body, expression) == v4_mir_rvalue_const_word and v4_mir_rvalue_text(mir, expression_body, expression) == "say", "string say is an expression")
@@ -246,15 +242,15 @@ task v4_literal_say_smoke() -> void {
     repeat until diagnostic >= v4_mir_diag_count(mir) {
         pilot diag = v4_mir_diag(mir, diagnostic)
         pilot message = v4_diag_message(diag)
-        if message == "say value has no supported display contract" { display += 1 } else if message == "unknown interpolation root name" { missing_root += 1 } else if message == "interpolation field root must be a visible local ship" { missing_field_root += 1 } else if message == "unsupported word literal escape" { escape += 1 } else { panic("unexpected literal say diagnostic: " + message) }
+        if message == "say needs a value" { display += 1 } else if message == "unknown interpolation root name" { missing_root += 1 } else if message == "interpolation field root must be a visible local ship" { missing_field_root += 1 } else if message == "unsupported word literal escape" { escape += 1 } else { panic("unexpected literal say diagnostic: " + message) }
         v4_literal_say_assert(v4_span_end(v4_diag_span(diag)) > v4_span_start(v4_diag_span(diag)), "diagnostic span")
         diagnostic += 1
     }
-    v4_literal_say_assert(display == 4 and missing_root == 1 and missing_field_root == 1 and escape == 1, "diagnostic categories")
+    v4_literal_say_assert(display == 1 and missing_root == 1 and missing_field_root == 1 and escape == 1, "diagnostic categories")
     v4_literal_say_rejected_display(mir, "bad_path", "interpolation field root must be a visible local ship")
     v4_literal_say_rejected_display(mir, "bad_name", "unknown interpolation root name")
     v4_literal_say_rejected_display(mir, "bad_escape", "unsupported word literal escape")
-    v4_literal_say_rejected_display(mir, "bad_empty", "")
+    v4_literal_say_rejected_display(mir, "bad_empty", "say needs a value")
 
     -- These same W1 inputs now have explicit owned-word display contracts.
     pilot value = v4_literal_say_display_value(mir, "bad_value")
