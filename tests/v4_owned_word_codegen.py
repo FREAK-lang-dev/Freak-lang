@@ -27,6 +27,14 @@ EXPECTED = {
     "owned_word_scopes.fk": "shadow\ninner\nsurvivor\nreplacement\ndefault return cleanup\n",
     "owned_word_return_temporary.fk": "first\nsecond\ntransfer\ntransfer\n",
     "owned_word_aggregates.fk": "6\nada!\nada+\n17\nada+\n21\nx#\n8\n8\nr+++\n3\nsecond\n",
+    "temporaries_native.fk": ("1\npq\npq\n2\nx2\n6\nx3\n2\npq!\n<pq>\npqpq\n2\nab\ninner\npq\nc\ntwo!\n2\npq/7\nyes\n3\nab\n"
+        "c\npq/4\nmatched\npq\n"),
+    "temporaries_order_native.fk": ("make 1\n1\nmake 2\nace n2\nmake 3\nh3\nmake 4\nace n4\nmake 5\nace n5\nb6a7\nnoisy x\nnoisy y\n"
+        "x.a8y.\nmake 9\nnoisy z\nmake 10\nn9z.n10\nneg-3\nmake 11\nmake 12\n2\na0b10\na1b11\na2b12\n"
+        "p1t4\nnone\nmake 13\n4\ngh\nmake 14\nn14\n"),
+    "operand_flow_native.fk": ("at 7\nat 1\nat 0\nyes 1\nyes 0\n5\n10\nat 1\nat 0\np1p0\n7\nat 0\np0!\nnone\nat 7\nat -1\n"
+        "none\nat 4\nat 0\nat 6\nat 7\nat 8\nat 0\nat 0\n5\nabw5cdw3\n14\nw9w19\n0\nshown 1\nat 9\n"
+        "shown 2\nshown 8\n17\nat 4\nat 2\nabck4k4<3>\nnone\n"),
     "drops_try_native.fk": "positivekeep\nnegative\nnegative\nnegative\n13\none!\nnone\nother\nother\n",
     "drops_native.fk": ("5\n9\n3\n13\n0\nsxxxxx\nh2\n4\ntaken\nrepaired\nl\nr\nsecond\nx1\n12\nmaybe\n3\n3\n"
                         "B\nuno\nnewer\ncd\n1\nrenamed\nreset\n5\n5\n6\n9\n9\n9\n1\n53\n9\nbox\n1\n0\n"),
