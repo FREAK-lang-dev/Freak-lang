@@ -12726,6 +12726,32 @@ task v4_mir_build_note_cascade(span: word, message: word, help: word) -> void {
     v4_mir_build_cascade_help = help
 }
 
+-- The path in unread source that is one path or a call of one: `fs::read`
+-- of `fs :: read ( "x" )`, whose tokens are joined by blanks. Else "".
+task v4_mir_build_unread_path(text: word) -> word {
+    pilot length = text.length()
+    pilot path = ""
+    pilot at = 0
+    pilot blank: bool = false
+    repeat until at >= length {
+        pilot ch = text.char_at(at)
+        if ch == " " {
+            blank = true
+        } else if v4_ty_text_is_ident_char(ch) or ch == ":" {
+            -- Two names side by side are no path.
+            if blank and path != "" and ch != ":" and path.char_at(path.length() - 1) != ":" { give back "" }
+            path = path + ch
+            blank = false
+        } else {
+            if ch != "(" { give back "" }
+            at = length
+        }
+        at += 1
+    }
+    if v4_index_of_from(path, ":", 1) < 0 { give back "" }
+    give back path
+}
+
 -- Source no lowering rule could read is an Unknown row. With no error yet
 -- it would reach codegen, which cannot place it, so each is named here.
 -- A pilot without a value has an Unknown row with no text: definite
@@ -12743,7 +12769,12 @@ task v4_mir_build_report_unread_source(mir_id: int) -> void {
                     pilot span = v4_mir_rvalue_span(mir_id, body, value)
                     -- An expression around an unread one is unread too.
                     if v4_span_start(span) >= covered {
-                        v4_mir_add_type_error(mir_id, span, "V4 cannot read this expression", "check for a missing operator, comma or bracket")
+                        pilot path = v4_mir_build_unread_path(v4_mir_rvalue_text(mir_id, body, value))
+                        if path != "" {
+                            v4_mir_add_type_error(mir_id, span, "unknown name: " + path, "nothing by that name is in scope; check the spelling, the use lines, and that no local hides the module")
+                        } else {
+                            v4_mir_add_type_error(mir_id, span, "V4 cannot read this expression", "check for a missing operator, comma or bracket")
+                        }
                         covered = v4_span_end(span)
                         reported += 1
                     }
