@@ -1,0 +1,59 @@
+name: V4 from the previous V4
+
+# The V4 inside the last pinned release (src/compiler/v4/previous-v4.lock)
+# builds today's V4, and the result must be byte-identical to the V4 built
+# from scratch (seed C, V3.5, V4). That proves two things: the crates still
+# build with a released V4 alone, and neither chain passes a bug on to the
+# compilers it builds. See src/compiler/v4/docs/BOOTSTRAP.md.
+#
+# Nightly on main (nightly-report.yml files an issue when it fails), and on
+# pull requests that move the pin or change how the check works. It isn't on
+# every pull request because the pinned 0.16.1 predates Overdrive II and is
+# slow; once a faster release is pinned, it can be.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - src/compiler/v4/previous-v4.lock
+      - src/compiler/v4/tools/previous_v4.py
+      - src/compiler/v4/tools/self_host.py
+      - tests/test_v4_previous.py
+      - .github/workflows/v4-previous.yml
+
+concurrency:
+  group: v4-previous-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  v4-previous:
+    name: V4 built by the previous V4
+    runs-on: ubuntu-latest
+    # 0.16.1's V4 took 20 minutes for its own compile on a slow 4-core machine
+    # (2026-12-23), and the compiler it makes needs a second long compile.
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Clang
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+          fi
+
+      - name: Release fetch and checksum regressions
+        run: python -B -u -m unittest discover -s tests -p test_v4_previous.py -v
+
+      - name: Build V4 with the previous V4 and compare it with the build from scratch
+        run: python -u src/compiler/v4/tools/self_host.py --previous
