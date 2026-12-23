@@ -53,7 +53,7 @@ task v4_interp_editor_offset(hir: int, literal: int, ordinal: int, part: int) ->
 
 task v4_interp_editor_provenance(path: word, source: word, hir: int, literal: int, offset: int, semantic: int) -> void {
     pilot stream = v4_lex_text_cached(path, source)
-    pilot token = v4_editor_token_at(stream, offset)
+    pilot token = v4_hir_cursor_at(stream, offset)
     v4_interp_editor_assert(token >= 0 and v4_lex_token_type(stream, token) == v4_tok_string, "real lexical string")
     v4_interp_editor_assert(v4_semantic_at_token_id(semantic) == token and v4_semantic_at_token_kind(semantic) == v4_tok_string, "whole token ID and kind")
     v4_interp_editor_assert(v4_semantic_at_token_value(semantic) == v4_lex_token_value(stream, token) and v4_semantic_at_token_span(semantic) == v4_hir_word_literal_span(hir, literal), "whole token value and span")
@@ -83,7 +83,7 @@ task v4_interp_editor_roots(path: word, source: word, hir: int, item: int, mir: 
     v4_interp_editor_fact(path, source, hir, literal, 0, 0, "text", "Parameter", v4_mir_local_type_display(mir, body, 0), v4_editor_param_def(v4_mir_body_def(mir, body), "text"), v4_editor_signature_param_name_span(ty, sig, "text"))
     v4_interp_editor_fact(path, source, hir, literal, 1, 0, "count", "Parameter", "int", v4_editor_param_def(v4_mir_body_def(mir, body), "count"), v4_editor_signature_param_name_span(ty, sig, "count"))
     pilot local = v4_mir_find_local(mir, body, "local")
-    v4_interp_editor_fact(path, source, hir, literal, 2, 0, "local", "Local", "int", v4_editor_local_def(v4_mir_body_def(mir, body), local, "local"), v4_editor_local_decl_span(v4_lex_text_cached(path, source), v4_mir_local_span(mir, body, local), "local"))
+    v4_interp_editor_fact(path, source, hir, literal, 2, 0, "local", "Local", "int", v4_editor_local_def(v4_mir_body_def(mir, body), local, "local"), v4_hir_stmt_binding_span(v4_lex_text_cached(path, source), v4_mir_local_span(mir, body, local), "local"))
     pilot const_sig = v4_ty_const_signature_id_for_name(ty, "LIMIT")
     v4_interp_editor_fact(path, source, hir, literal, 3, 0, "LIMIT", "Const", "int", v4_ty_signature_def(ty, const_sig), v4_hir_item_span(hir, v4_ty_signature_hir_item(ty, const_sig)))
     say "interpolation-editor roots=true hover=true definitions=true whole-string=true component-interiors=true"
@@ -106,9 +106,9 @@ task v4_interp_editor_shadows(path: word, source: word, hir: int, item: int, mir
         local += 1
     }
     v4_interp_editor_assert(outer >= 0 and inner >= 0 and copied >= 0 and outer != inner and outer != copied, "distinct MIR shadow IDs")
-    v4_interp_editor_fact(path, source, hir, first + 1, 0, 0, "x", "Local", "word", v4_editor_local_def(v4_mir_body_def(mir, body), inner, "x"), v4_editor_local_decl_span(stream, v4_mir_local_span(mir, body, inner), "x"))
-    v4_interp_editor_fact(path, source, hir, first + 2, 0, 0, "x", "Local", "int", v4_editor_local_def(v4_mir_body_def(mir, body), outer, "x"), v4_editor_local_decl_span(stream, v4_mir_local_span(mir, body, outer), "x"))
-    v4_interp_editor_fact(path, source, hir, first + 3, 0, 0, "x", "Local", "word", v4_editor_local_def(v4_mir_body_def(mir, body), copied, "x"), v4_editor_local_decl_span(stream, v4_mir_local_span(mir, body, copied), "x"))
+    v4_interp_editor_fact(path, source, hir, first + 1, 0, 0, "x", "Local", "word", v4_editor_local_def(v4_mir_body_def(mir, body), inner, "x"), v4_hir_stmt_binding_span(stream, v4_mir_local_span(mir, body, inner), "x"))
+    v4_interp_editor_fact(path, source, hir, first + 2, 0, 0, "x", "Local", "int", v4_editor_local_def(v4_mir_body_def(mir, body), outer, "x"), v4_hir_stmt_binding_span(stream, v4_mir_local_span(mir, body, outer), "x"))
+    v4_interp_editor_fact(path, source, hir, first + 3, 0, 0, "x", "Local", "word", v4_editor_local_def(v4_mir_body_def(mir, body), copied, "x"), v4_hir_stmt_binding_span(stream, v4_mir_local_span(mir, body, copied), "x"))
     say "interpolation-editor shadows=true rhs-binding=true local-ID-definition=true"
 }
 
