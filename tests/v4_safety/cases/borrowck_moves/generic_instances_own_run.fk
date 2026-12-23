@@ -1,0 +1,33 @@
+-- Each instance is checked and dropped with its concrete types: the same
+-- body moves a word, a list and an int, drops what one path leaves behind,
+-- and takes a generic shape apart field by field.
+-- expect: run
+-- stdout: ab
+-- stdout: kept
+-- stdout: 2
+-- stdout: 7
+-- stdout: left
+-- stdout: 3
+
+shape Pair<A, B> { first: A, second: B }
+task choose<T>(a: T, b: T, first: bool) -> T {
+    if first { give back a }
+    give back b
+}
+task left<A, B>(p: Pair<A, B>) -> A {
+    pilot out = p.first
+    give back out
+}
+task swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { give back Pair { first: p.second, second: p.first } }
+task main() -> int {
+    say choose("a" + "b", "c" + "d", true)
+    say choose("lo" + "st", "ke" + "pt", false)
+    pilot xs = choose([1, 2], [3], true)
+    say xs.length()
+    say choose(7, 8, true)
+    pilot p = Pair { first: "le" + "ft", second: ["r" + "1", "r2", "r3"] }
+    pilot q = swap(p)
+    say q.second
+    say left(q).length()
+    give back 0
+}
