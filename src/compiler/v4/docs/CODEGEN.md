@@ -571,7 +571,8 @@ Closure rvalue carries the sealed type.
   environment pointer. The environment is
   `%"freak.closure.env.<task>.<offset>"`, one slot per capture in capture
   order. A borrow or mut capture's slot is `ptr` (the address of the captured
-  storage), and a copy or move capture's slot holds the value. Each env type
+  storage), and a copy or move capture's slot holds the value. A `move`
+  closure's environment starts with one more `ptr`: its release. Each env type
   gets a `; freak.layout` note, which `check_v4_native_closures` checks against
   Clang on all five targets.
 - **Placement.** The environment is an entry-block `alloca` per closure
@@ -588,12 +589,19 @@ Closure rvalue carries the sealed type.
   Meiya enforces the doctrine (shared borrows, exclusive `mut` access, OneShot
   consumed on its first call); codegen does not re-check it.
 - **Words.** A borrowed word capture is a pointer to the owner's slot, and the
-  owner keeps and drops the word. A word parameter crosses like a task's: the
-  closure body owns it and its drop plan releases it; a word result is the
-  caller's. Moving or copying a word into an environment, `mut` captures of
-  word-owning values, and word-bearing aggregate parameters or results are
-  refused by name until the closure-environment ownership contract can drop
-  them.
+  owner keeps and drops the word; a `mut` capture writes that slot like a
+  `lend mut` parameter, so a store releases the old word in place. Word and
+  word-owning aggregate parameters cross like a task's: the closure body owns
+  them and its drop plan releases them, and a result is the caller's.
+- **Owned environments.** `move` moves words, lists, maps, sums, boxes,
+  `Shared` handles and other `move` closures into the environment. Its first
+  word points at `freak.closure.env.drop.<task>.<offset>`, which releases
+  every slot, or is null when no slot owns anything. The one call hands the
+  slots to the body, whose capture locals arrive live and drop from its own
+  plan. A closure value that dies uncalled is dropped like any owned local:
+  `freak.closure.release` calls the first word of its environment. The rules
+  are in MEIYA.md ("Ownership contract"). `copy` captures of owned values are
+  refused.
 - **Nested closures.** Parse records closures nested in a closure body, HIR
   returns the innermost closure at an offset, and MIR Build lowers a nested
   closure through its task's context signature: its symbol extends the outer
@@ -612,8 +620,7 @@ Closure rvalue carries the sealed type.
   closures need a monomorphized task body` for a template body), and a
   generic task nobody calls emits no closure. Meiya checks the template for
   every type argument and each instance with its concrete types, so a
-  borrowed `T` capture cannot be given back by value, and an instance whose
-  `T` is `word` meets the word fences above.
+  borrowed `T` capture cannot be given back by value.
 - **Effect summaries.** A `mut` closure writing loan-bearing captured storage
   is checked against its lowered body (`v4_mir_closure_capture_loan_effect`).
   A write to a lend-free leaf, and a mutating method on a part that holds no
@@ -632,8 +639,7 @@ Closure rvalue carries the sealed type.
   receiver stays refused inside closures as outside them.
 - **Also named:** parameters without declared types, closures whose parameters keep a C ABI (C aliases,
   task function types; no body is lowered), value captures of other owned
-  carriers such as scalar sums, closure bodies that use scalar sums or system
-  intrinsics, and closure types inside other types. Meiya also refuses two
+  carriers, and closure types inside other types. Meiya also refuses two
   calls of the visible OneShot binding in a single statement, and a call
   in a loop of a OneShot bound outside it. A visible closure
   binding shadows a task of the same name at call sites. Closures inside impl
@@ -642,15 +648,18 @@ Closure rvalue carries the sealed type.
 
 Programs: `examples/closures_native.fk` (exact output, 23 closure bodies,
 `valgrind` clean), `examples/closures_nested_native.fk` (exact output, 28
-closure bodies, 7 nested, word parameters and results, `valgrind` clean) and
+closure bodies, 7 nested, word parameters and results, `valgrind` clean),
 `examples/closures_generic_native.fk` (exact output, 22 closure bodies over
-17 instances, `valgrind` clean). `check_v4_native_closures`,
-`check_v4_native_closures_nested` and `check_v4_native_closures_generic` (run
-by `check_v4_native_shapes`) build and run them, check every environment
-layout and the aggregate ABI notes on five targets, check each nested
-environment sits in its outer closure's frame, check that each generic
-closure is named by a defined instance and that no template closure is
-emitted, and check 18, 10 and 7 rejected cases.
+17 instances, `valgrind` clean) and `examples/closures_owned_native.fk`
+(exact output, owned captures called, dropped, nested and called on one path
+only, `valgrind` clean). `check_v4_native_closures`,
+`check_v4_native_closures_nested`, `check_v4_native_closures_generic` and
+`check_v4_native_closures_owned` (run by `check_v4_native_shapes`) build and
+run them, check every environment layout and the aggregate ABI notes on five
+targets, check each nested environment sits in its outer closure's frame,
+check that each generic closure is named by a defined instance and that no
+template closure is emitted, match every release to the environment that
+names it, and check 14, 10, 6 and 6 rejected cases.
 
 ### Aggregate lend slots
 
