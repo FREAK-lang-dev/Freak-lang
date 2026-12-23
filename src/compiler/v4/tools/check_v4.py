@@ -3214,8 +3214,8 @@ EXECUTABLE_SMOKES = [
         "name": "diagnostics snapshot restore",
         "fixture": "diagnostics_snapshot_smoke.fk",
         "expect": [
-            "diagnostics-snapshot format=freak-diagnostics-snapshot-v1 sets=13 diagnostics=68",
-            "diagnostics-snapshot-import ok=1 format=freak-diagnostics-snapshot-v1 lines=83 sets=13 diagnostics=68 malformed=0 headers=1 ends=1",
+            "diagnostics-snapshot format=freak-diagnostics-snapshot-v1 sets=13 diagnostics=69",
+            "diagnostics-snapshot-import ok=1 format=freak-diagnostics-snapshot-v1 lines=84 sets=13 diagnostics=69 malformed=0 headers=1 ends=1",
             "diagnostics-snapshot-bytes=",
             "diagnostics-snapshot-escape=error%7CYuuko%250%0AMeiya",
             "diagnostics-snapshot-unescape=error|Yuuko%0",
@@ -3314,13 +3314,13 @@ EXECUTABLE_SMOKES = [
             "diagnostic|12|1|2%7C12@391:398%7Ccallback call arity mismatch%7Cmiss expects 1 arguments but got 0",
             "diagnostic|12|2|2%7C12@416:429%7Ccall argument type mismatch%7Ctexty argument 1 expects int but got word",
             "diagnostic|12|3|2%7C12@448:464%7Ccallback value must use extern ABI%7Cinstall argument 1 expects extern[C]task(seed:std::ffi::c_int)->std::ffi::c_int; install argument 1 uses task(seed:std::ffi::c_int)->std::ffi::c_int; FFI callbacks must be spelled as extern[C]/[system] task(...) -> T with FFI-safe parameter and return types.",
-            "diagnostics-snapshot-restore ok=1 sets=13 diagnostics=68 skipped-other=0 arena-sets=13",
+            "diagnostics-snapshot-restore ok=1 sets=13 diagnostics=69 skipped-other=0 arena-sets=13",
             "ok|workspace/diagnosticsSnapshotRestore",
             "error|workspace/diagnosticsSnapshotRestore|-32602|",
             "query-snapshot-restore ok=1",
             "query-confirm ok=1 path=diagnostics-snapshot.fk",
             "restored-diagnostic0=",
-            "restored-diagnostic0-span=0@0:21",
+            "restored-diagnostic0-span=0@19:20",
             "query-confirm ok=1 path=diagnostics-snapshot-alias.fk",
             "restored-alias-diagnostic0=Yuuko alias loop: alias Loop expands forever via Loop -> Loop",
             "restored-alias-diagnostic0-span=1@13:17",
@@ -8423,7 +8423,7 @@ EXECUTABLE_SMOKES = [
             "check-result-n-source-ty=result<int,word>",
             "check-result-n-source-local-name=_check_result_subject",
             "check-result-good-diagnostics=0",
-            "check-maybe-bad-source-diagnostics=2",
+            "check-maybe-bad-source-diagnostics=1",
             "check-maybe-bad-source-message=check needs maybe source",
             "check-maybe-bad-source-help=got int",
             "check-maybe-missing-arm-diagnostics=1",
@@ -8432,7 +8432,7 @@ EXECUTABLE_SMOKES = [
             "check-some-bad-payload-diagnostics=1",
             "check-some-bad-payload-message=some payload type mismatch",
             "check-some-bad-payload-help=some expects int but got word",
-            "check-result-bad-source-diagnostics=3",
+            "check-result-bad-source-diagnostics=1",
             "check-result-bad-source-message=check result needs result source",
             "check-result-bad-source-help=got int",
             "check-result-missing-arm-diagnostics=1",
@@ -8441,18 +8441,22 @@ EXECUTABLE_SMOKES = [
             "check-ok-bad-payload-diagnostics=1",
             "check-ok-bad-payload-message=ok payload type mismatch",
             "check-ok-bad-payload-help=ok expects int but got word",
-            "check-maybe-bad-source-display-message=say value has no supported display contract",
-            "check-maybe-bad-source-display-help=say currently displays word, int, num, or bool; got unknown",
-            "check-result-bad-source-display-message1=say value has no supported display contract",
-            "check-result-bad-source-display-help1=say currently displays word, int, num, or bool; got unknown",
-            "check-result-bad-source-display-message2=say value has no supported display contract",
-            "check-result-bad-source-display-help2=say currently displays word, int, num, or bool; got unknown",
             "check-maybe-missing-arm-display-kind=Call",
             "check-maybe-missing-arm-display-intrinsic=say",
             "check-maybe-missing-arm-display-result=void",
             "check-result-missing-arm-display-kind=Call",
             "check-result-missing-arm-display-intrinsic=say",
             "check-result-missing-arm-display-result=void",
+        ],
+        # A check over a value that is not maybe or result is one mistake: the say
+        # statements in its arms must not add errors of their own.
+        "expect_exact": [
+            "check-maybe-bad-source-display-message=",
+            "check-maybe-bad-source-display-help=",
+            "check-result-bad-source-display-message1=",
+            "check-result-bad-source-display-help1=",
+            "check-result-bad-source-display-message2=",
+            "check-result-bad-source-display-help2=",
         ],
     },
     {
@@ -24463,7 +24467,17 @@ def _check_v4_build_command_body(compiler: Path, ThreadPoolExecutor) -> None:
     if built.returncode != 0 or not panic_executable.exists():
         raise RuntimeError(f"V4 default panic policy rejected a panicking program:\n{built.stdout}{built.stderr}")
     panicked = run_with_heartbeat([str(panic_executable)], label="V4 default panic execute", timeout_seconds=10, memory_limit_mb=128)
-    if (panicked.returncode, panicked.stdout.replace("\r\n", "\n"), panicked.stderr) != (101, "before\n", "PANIC: too big: 5\n"):
+    panic_report = (
+        "PANIC: too big: 5\n\n"
+        f" --> {panic_source}:2:13\n"
+        "  |\n"
+        "2 |  if n > 2 { panic(\"too big: \" + word_from_int(n)) }\n"
+        "  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n"
+        "  |\n"
+        "  = Task: check\n"
+    )
+    panicked_text = (panicked.returncode, panicked.stdout.replace("\r\n", "\n"), panicked.stderr.replace("\r\n", "\n"))
+    if panicked_text != (101, "before\n", panic_report):
         raise RuntimeError(f"V4 default panic did not end main as panicked: exit={panicked.returncode} stdout={panicked.stdout!r} stderr={panicked.stderr!r}")
     print("V4 default panic: main-sortie unwind exit=101")
     check_v4_native_shapes()
