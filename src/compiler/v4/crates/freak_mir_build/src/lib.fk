@@ -77,6 +77,14 @@ pilot v4_mir_control_wire_depth = 0
 pilot v4_mir_control_wire_work = 0
 pilot v4_mir_control_wire_limit = 4096
 pilot v4_mir_control_probe_depth = 0
+-- Temporaries read in place whose value no statement stores yet: rows of
+-- "mir:body:local" and the value's rvalue id. The wiring of the statement
+-- that reads one stores it first (v4_mir_temporary_store).
+pilot v4_mir_temporary_rows: int = 0 - 1
+pilot v4_mir_temporary_row_count: int = 0
+-- True once an index operand or map key with control flow was lowered: from
+-- then on every added statement is checked for one its wiring missed.
+pilot v4_mir_index_flow_seen: bool = false
 
 -- Set while lowering a module that mentions dyn (v4_mir_build_seal_dyn_facts).
 pilot v4_mir_build_saw_dyn: bool = false
@@ -435,15 +443,17 @@ task v4_mir_rvalue_needs_control_flow_step(mir_id: int, body_id: int, rvalue_id:
     if rvalue_id < 0 { give back false }
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
     if kind == v4_mir_rvalue_try or v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) == v4_ty_never { give back true }
+    if v4_mir_temporary_row(mir_id, body_id, rvalue_id) >= 0 { give back true }
+    if kind == v4_mir_rvalue_use_place and v4_mir_index_flow_seen { give back v4_mir_place_flow_index(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), 0) >= 0 }
     if kind == v4_mir_rvalue_binary {
         pilot op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
         if op == v4_mir_bin_and or op == v4_mir_bin_or { give back true }
     }
     -- List, tuple, fixed-array and map literal children (a map's keys and
-    -- values, entry by entry) evaluate in order like call arguments, so their
+    -- values, entry by entry) and a shape's or route case's fields evaluate in order like call arguments, so their
     -- short-circuits and `?` are wired by the call-argument path below, at
     -- any nesting depth, whether the literal is typed or inferred.
-    if kind == v4_mir_rvalue_list or kind == v4_mir_rvalue_tuple or kind == v4_mir_rvalue_array or kind == v4_mir_rvalue_map {
+    if kind == v4_mir_rvalue_list or kind == v4_mir_rvalue_tuple or kind == v4_mir_rvalue_array or kind == v4_mir_rvalue_map or kind == v4_mir_rvalue_construct {
         pilot element_id = 0
         repeat until element_id >= v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) {
             if v4_mir_rvalue_needs_control_flow_limited(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, element_id)) { give back true }
@@ -464,6 +474,218 @@ task v4_mir_rvalue_needs_control_flow_step(mir_id: int, body_id: int, rvalue_id:
     give back false
 }
 
+-- A temporary that owns storage and is read in place (one field, element or
+-- loan of a call result) lives in a hidden local, so Meiya tracks its moves
+-- and loans and plans its drop like any other local's. Returns its place.
+task v4_mir_temporary_place(mir_id: int, body_id: int, value: int, span: word) -> int {
+    pilot ty = v4_mir_rvalue_ty(mir_id, body_id, value)
+    pilot name = v4_mir_unique_local_name(mir_id, body_id, "_tmp")
+    pilot local = v4_mir_add_local_at_scope(mir_id, body_id, name, ty, span, v4_mir_current_scope_span(span))
+    if v4_mir_temporary_rows < 0 { v4_mir_temporary_rows = array_new() }
+    pilot at = v4_mir_temporary_row_count * 2
+    pilot owner = word_from_int(mir_id) + ":" + word_from_int(body_id) + ":" + word_from_int(local)
+    if at < array_len(v4_mir_temporary_rows) {
+        array_set(v4_mir_temporary_rows, at, owner)
+        array_set(v4_mir_temporary_rows, at + 1, word_from_int(value))
+    } else {
+        array_push(v4_mir_temporary_rows, owner)
+        array_push(v4_mir_temporary_rows, word_from_int(value))
+    }
+    v4_mir_temporary_row_count += 1
+    give back v4_mir_add_place(mir_id, body_id, v4_mir_place_local, name, local, name, 0 - 1, span, ty)
+}
+
+-- A method receiver a loan can name: a call result, a constructed value or a
+-- part of one moves into a temporary; anything else answers itself.
+task v4_mir_temporary_receiver(mir_id: int, body_id: int, value: int, span: word) -> int {
+    if value < 0 { give back value }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, value)
+    if kind != v4_mir_rvalue_call and kind != v4_mir_rvalue_construct and kind != v4_mir_rvalue_unary and kind != v4_mir_rvalue_list and kind != v4_mir_rvalue_map { give back value }
+    pilot ty = v4_mir_rvalue_ty(mir_id, body_id, value)
+    if not v4_ty_is_known(ty) or ty == v4_ty_void or ty == v4_ty_never or v4_ty_is_lend_type(ty) { give back value }
+    give back v4_mir_place_read_rvalue(mir_id, body_id, v4_mir_temporary_place(mir_id, body_id, value, span), span)
+}
+
+-- The row of the unstored temporary this value reads, or -1.
+task v4_mir_temporary_row(mir_id: int, body_id: int, rvalue_id: int) -> int {
+    if v4_mir_temporary_row_count == 0 or rvalue_id < 0 { give back 0 - 1 }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    pilot local = 0 - 1
+    if kind == v4_mir_rvalue_use_local { local = v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id) }
+    if kind == v4_mir_rvalue_use_place { local = v4_mir_closure_place_root_local(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) }
+    if local < 0 { give back 0 - 1 }
+    pilot owner = word_from_int(mir_id) + ":" + word_from_int(body_id) + ":" + word_from_int(local)
+    pilot row = v4_mir_temporary_row_count - 1
+    repeat until row < 0 {
+        pilot text: word = array_get(v4_mir_temporary_rows, row * 2)
+        if text == owner { give back row }
+        row -= 1
+    }
+    give back 0 - 1
+}
+
+-- Store the temporary of `row` where the statement that reads it runs, and
+-- close the row. The value's own control flow runs first.
+task v4_mir_temporary_store(mir_id: int, body_id: int, block_id: int, stmt_span: word, row: int) -> int {
+    pilot owner: word = array_get(v4_mir_temporary_rows, row * 2)
+    pilot value = word_to_int(array_get(v4_mir_temporary_rows, row * 2 + 1))
+    pilot last = v4_mir_temporary_row_count - 1
+    array_set(v4_mir_temporary_rows, row * 2, array_get(v4_mir_temporary_rows, last * 2))
+    array_set(v4_mir_temporary_rows, row * 2 + 1, array_get(v4_mir_temporary_rows, last * 2 + 1))
+    v4_mir_temporary_row_count = last
+    pilot body_colon = v4_index_of_from(owner, ":", 0)
+    pilot local = word_to_int(v4_slice(owner, v4_index_of_from(owner, ":", body_colon + 1) + 1, owner.length()))
+    pilot current = v4_mir_wire_control_flow_rvalue_inner(mir_id, body_id, block_id, stmt_span, value)
+    if v4_mir_control_block_is_terminal(mir_id, body_id, current) { give back current }
+    pilot name = v4_mir_local_name(mir_id, body_id, local)
+    pilot place = v4_mir_add_place(mir_id, body_id, v4_mir_place_local, name, local, name, 0 - 1, stmt_span, v4_mir_local_ty(mir_id, body_id, local))
+    v4_mir_build_add_scoped_stmt(mir_id, body_id, current, v4_mir_stmt_local, name, v4_mir_rvalue_text(mir_id, body_id, value), stmt_span, place, value)
+    give back current
+}
+
+-- The index operand of a place that still has control flow of its own,
+-- from the root outwards, or -1.
+task v4_mir_place_flow_index(mir_id: int, body_id: int, place_id: int, depth: int) -> int {
+    if place_id < 0 or depth > 64 { give back 0 - 1 }
+    pilot kind = v4_mir_place_kind(mir_id, body_id, place_id)
+    if kind != v4_mir_place_field and kind != v4_mir_place_index { give back 0 - 1 }
+    pilot inner = v4_mir_place_flow_index(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place_id), depth + 1)
+    if inner >= 0 or kind != v4_mir_place_index { give back inner }
+    pilot index = v4_mir_place_index(mir_id, body_id, place_id)
+    if v4_mir_rvalue_needs_control_flow_limited(mir_id, body_id, index) { give back index }
+    give back 0 - 1
+}
+
+-- Index operands run from the root outwards: each one up to the last with
+-- control flow is evaluated here and the place reads the capture. `later`
+-- is the value a store evaluates after its target, or -1.
+task v4_mir_wire_place_indexes(mir_id: int, body_id: int, block_id: int, stmt_span: word, place_id: int, later: int) -> int {
+    pilot kind = v4_mir_place_kind(mir_id, body_id, place_id)
+    if kind != v4_mir_place_field and kind != v4_mir_place_index { give back block_id }
+    pilot current = v4_mir_wire_place_indexes(mir_id, body_id, block_id, stmt_span, v4_mir_place_base(mir_id, body_id, place_id), later)
+    if kind != v4_mir_place_index or v4_mir_control_block_is_terminal(mir_id, body_id, current) { give back current }
+    pilot index = v4_mir_place_index(mir_id, body_id, place_id)
+    current = v4_mir_wire_control_flow_rvalue_inner(mir_id, body_id, current, stmt_span, index)
+    -- A word key's loan of a place (a stored temporary's field) reads there.
+    pilot waits: bool = v4_ty_is_lend_type(v4_mir_rvalue_ty(mir_id, body_id, index)) and v4_mir_operand_waits(mir_id, body_id, index) and not v4_mir_rvalue_lends_mutably(mir_id, body_id, later, v4_mir_operand_root_local(mir_id, body_id, index), 0)
+    if v4_mir_rvalue_kind(mir_id, body_id, index) == v4_mir_rvalue_const_int { waits = true }
+    if not waits and not v4_mir_control_block_is_terminal(mir_id, body_id, current) { v4_mir_capture_control_flow_value(mir_id, body_id, current, stmt_span, index) }
+    give back current
+}
+
+-- A store evaluates its target's index operands before its value, so they
+-- are captured first when either side has control flow.
+task v4_mir_wire_store_target(mir_id: int, body_id: int, block_id: int, stmt_span: word, place_id: int, value: int) -> int {
+    if v4_mir_place_flow_index(mir_id, body_id, place_id, 0) < 0 and not v4_mir_rvalue_needs_control_flow(mir_id, body_id, value) { give back block_id }
+    v4_mir_control_wire_depth = 0
+    v4_mir_control_wire_work = 0
+    v4_mir_control_wire_limit = 4096
+    if v4_mir_build_body_has_control(mir_id, body_id) { v4_mir_control_wire_limit = 256 }
+    give back v4_mir_wire_place_indexes(mir_id, body_id, block_id, stmt_span, place_id, value)
+}
+
+-- A compound store reads its target in one statement and writes it in a
+-- later one once the value has control flow, so the write names the wired
+-- index operands again: each rvalue keeps one evaluation site.
+task v4_mir_store_place_again(mir_id: int, body_id: int, place_id: int) -> int {
+    pilot kind = v4_mir_place_kind(mir_id, body_id, place_id)
+    if kind != v4_mir_place_field and kind != v4_mir_place_index { give back place_id }
+    pilot base = v4_mir_store_place_again(mir_id, body_id, v4_mir_place_base(mir_id, body_id, place_id))
+    pilot index = v4_mir_place_index(mir_id, body_id, place_id)
+    if kind == v4_mir_place_index { index = v4_mir_operand_again(mir_id, body_id, index) }
+    if base == v4_mir_place_base(mir_id, body_id, place_id) and index == v4_mir_place_index(mir_id, body_id, place_id) { give back place_id }
+    give back v4_mir_add_place(mir_id, body_id, kind, v4_mir_place_text(mir_id, body_id, place_id), base, v4_mir_place_field(mir_id, body_id, place_id), index, v4_mir_place_span(mir_id, body_id, place_id), v4_mir_place_ty(mir_id, body_id, place_id))
+}
+
+task v4_mir_operand_again(mir_id: int, body_id: int, rvalue_id: int) -> int {
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    pilot source = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
+    if kind == v4_mir_rvalue_lend { source = v4_mir_operand_again(mir_id, body_id, source) }
+    if kind == v4_mir_rvalue_use_place { source = v4_mir_store_place_again(mir_id, body_id, source) }
+    give back v4_mir_add_rvalue(mir_id, body_id, kind, v4_mir_rvalue_text(mir_id, body_id, rvalue_id), v4_mir_rvalue_op(mir_id, body_id, rvalue_id), source, v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id), v4_mir_rvalue_span(mir_id, body_id, rvalue_id), v4_mir_rvalue_ty(mir_id, body_id, rvalue_id))
+}
+
+-- Whether a value still reads a temporary no statement stored, or a place
+-- whose index operand was not wired.
+task v4_mir_temporary_is_unstored(mir_id: int, body_id: int, rvalue_id: int, depth: int) -> bool {
+    if rvalue_id < 0 or depth > 256 { give back false }
+    if v4_mir_temporary_row(mir_id, body_id, rvalue_id) >= 0 { give back true }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind == v4_mir_rvalue_use_place and v4_mir_index_flow_seen { give back v4_mir_place_flow_index(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), 0) >= 0 }
+    if v4_mir_rvalue_can_contain_child_tries(kind) {
+        if v4_mir_temporary_is_unstored(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), depth + 1) { give back true }
+        if v4_mir_temporary_is_unstored(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id), depth + 1) { give back true }
+    }
+    pilot arg = 0
+    repeat until arg >= v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) {
+        if v4_mir_temporary_is_unstored(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg), depth + 1) { give back true }
+        arg += 1
+    }
+    give back false
+}
+
+-- The local a loan or a place read starts from, or -1.
+task v4_mir_operand_root_local(mir_id: int, body_id: int, rvalue_id: int) -> int {
+    if rvalue_id < 0 { give back 0 - 1 }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut { give back v4_mir_operand_root_local(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) }
+    if kind == v4_mir_rvalue_use_local { give back v4_mir_rvalue_local_id(mir_id, body_id, rvalue_id) }
+    if kind == v4_mir_rvalue_use_place { give back v4_mir_closure_place_root_local(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) }
+    give back 0 - 1
+}
+
+-- Whether evaluating a value takes a lend mut of `local`: the one way an
+-- expression writes a local another operand reads by name (a write through
+-- an older loan is a borrow error for that operand anyway).
+task v4_mir_rvalue_lends_mutably(mir_id: int, body_id: int, rvalue_id: int, local: int, depth: int) -> bool {
+    if rvalue_id < 0 { give back false }
+    if depth > 256 { give back true }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind == v4_mir_rvalue_lend_mut {
+        pilot root = v4_mir_operand_root_local(mir_id, body_id, rvalue_id)
+        if root < 0 or root == local { give back true }
+    }
+    pilot row = v4_mir_temporary_row(mir_id, body_id, rvalue_id)
+    if row >= 0 { give back v4_mir_rvalue_lends_mutably(mir_id, body_id, word_to_int(array_get(v4_mir_temporary_rows, row * 2 + 1)), local, depth + 1) }
+    if v4_mir_rvalue_can_contain_child_tries(kind) {
+        if v4_mir_rvalue_lends_mutably(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), local, depth + 1) { give back true }
+        if v4_mir_rvalue_lends_mutably(mir_id, body_id, v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id), local, depth + 1) { give back true }
+    }
+    pilot arg = 0
+    repeat until arg >= v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) {
+        if v4_mir_rvalue_lends_mutably(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg), local, depth + 1) { give back true }
+        arg += 1
+    }
+    -- An index operand of a place read runs with it.
+    if kind == v4_mir_rvalue_use_place {
+        pilot place = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
+        repeat until place < 0 or (v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_field and v4_mir_place_kind(mir_id, body_id, place) != v4_mir_place_index) {
+            if v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_index and v4_mir_rvalue_lends_mutably(mir_id, body_id, v4_mir_place_index(mir_id, body_id, place), local, depth + 1) { give back true }
+            place = v4_mir_place_base(mir_id, body_id, place)
+        }
+    }
+    give back false
+}
+
+-- An observed operand that reads the same after a later operand's control
+-- flow, so it needs no capture: a word constant, or a place of a local (or
+-- a loan of one) whose index operands are constants or such places. The
+-- caller checks that nothing in between lends the place's local mut.
+task v4_mir_operand_waits(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if rvalue_id < 0 { give back false }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind == v4_mir_rvalue_const_word { give back true }
+    if kind == v4_mir_rvalue_lend or kind == v4_mir_rvalue_lend_mut { give back v4_mir_operand_waits(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)) }
+    if kind == v4_mir_rvalue_use_local { give back v4_mir_operand_root_local(mir_id, body_id, rvalue_id) >= 0 }
+    if kind != v4_mir_rvalue_use_place or v4_mir_operand_root_local(mir_id, body_id, rvalue_id) < 0 { give back false }
+    pilot place = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
+    repeat until v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_local {
+        if v4_mir_place_kind(mir_id, body_id, place) == v4_mir_place_index and not v4_mir_operand_waits(mir_id, body_id, v4_mir_place_index(mir_id, body_id, place)) and v4_mir_rvalue_kind(mir_id, body_id, v4_mir_place_index(mir_id, body_id, place)) != v4_mir_rvalue_const_int { give back false }
+        place = v4_mir_place_base(mir_id, body_id, place)
+    }
+    give back true
+}
+
 -- Values evaluated before a later CFG expression must survive that expression
 -- without replaying calls or reloading locals after its side effects.
 task v4_mir_capture_control_flow_value(mir_id: int, body_id: int, block_id: int, stmt_span: word, rvalue_id: int) -> int {
@@ -481,6 +703,13 @@ task v4_mir_capture_control_flow_value_as(mir_id: int, body_id: int, block_id: i
     }
     if v4_mir_rvalue_ty(mir_id, body_id, rvalue_id) == v4_ty_never { give back rvalue_id }
     if v4_ty_is_lend_type(v4_mir_rvalue_ty(mir_id, body_id, rvalue_id)) {
+        -- A loan of a value no place holds yet: the value is captured, and
+        -- the loan then borrows the capture.
+        pilot lent = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
+        if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) == v4_mir_rvalue_lend and lent >= 0 and not v4_mir_lend_source_is_place(mir_id, body_id, lent) and not v4_ty_is_lend_type(v4_mir_rvalue_ty(mir_id, body_id, lent)) {
+            v4_mir_capture_control_flow_value(mir_id, body_id, block_id, stmt_span, lent)
+            give back rvalue_id
+        }
         v4_mir_add_type_error(mir_id, stmt_span, "borrowed argument across control flow is not yet supported", "keep the borrowed argument after the control-flow argument, or evaluate that argument before this call")
         give back rvalue_id
     }
@@ -529,6 +758,12 @@ task v4_mir_wire_control_flow_rvalue_inner(mir_id: int, body_id: int, block_id: 
 
 task v4_mir_wire_control_flow_rvalue_step(mir_id: int, body_id: int, block_id: int, stmt_span: word, rvalue_id: int) -> int {
     pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    pilot temporary = v4_mir_temporary_row(mir_id, body_id, rvalue_id)
+    if temporary >= 0 { block_id = v4_mir_temporary_store(mir_id, body_id, block_id, stmt_span, temporary) }
+    if v4_mir_control_block_is_terminal(mir_id, body_id, block_id) { give back block_id }
+    if kind == v4_mir_rvalue_use_place and v4_mir_index_flow_seen and v4_mir_place_flow_index(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), 0) >= 0 {
+        give back v4_mir_wire_place_indexes(mir_id, body_id, block_id, stmt_span, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), 0 - 1)
+    }
     if kind == v4_mir_rvalue_binary {
         pilot op = v4_mir_rvalue_op(mir_id, body_id, rvalue_id)
         if op == v4_mir_bin_and or op == v4_mir_bin_or {
@@ -587,7 +822,7 @@ task v4_mir_wire_control_flow_rvalue_step(mir_id: int, body_id: int, block_id: i
     }
 
     pilot current_block = block_id
-    if (kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_list or kind == v4_mir_rvalue_tuple or kind == v4_mir_rvalue_array or kind == v4_mir_rvalue_map) and v4_mir_rvalue_needs_control_flow(mir_id, body_id, rvalue_id) {
+    if (kind == v4_mir_rvalue_call or kind == v4_mir_rvalue_list or kind == v4_mir_rvalue_tuple or kind == v4_mir_rvalue_array or kind == v4_mir_rvalue_map or kind == v4_mir_rvalue_construct) and v4_mir_rvalue_needs_control_flow(mir_id, body_id, rvalue_id) {
         pilot lhs = v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id)
         pilot first_arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
         if lhs >= 0 and lhs != first_arg {
@@ -610,7 +845,13 @@ task v4_mir_wire_control_flow_rvalue_step(mir_id: int, body_id: int, block_id: i
             pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
             current_block = v4_mir_wire_control_flow_rvalue_inner(mir_id, body_id, current_block, stmt_span, arg)
             if v4_mir_control_block_is_terminal(mir_id, body_id, current_block) { give back current_block }
-            if arg_id < last_flow { arg = v4_mir_capture_control_flow_value_as(mir_id, body_id, current_block, stmt_span, arg, v4_mir_control_flow_capture_type(mir_id, body_id, rvalue_id, arg_id)) }
+            pilot arg_waits: bool = arg_id < last_flow and v4_ty_is_lend_type(v4_mir_rvalue_ty(mir_id, body_id, arg)) and v4_mir_operand_waits(mir_id, body_id, arg)
+            pilot later = arg_id + 1
+            repeat until later > last_flow or not arg_waits {
+                if v4_mir_rvalue_lends_mutably(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, later), v4_mir_operand_root_local(mir_id, body_id, arg), 0) { arg_waits = false }
+                later += 1
+            }
+            if arg_id < last_flow and not arg_waits { arg = v4_mir_capture_control_flow_value_as(mir_id, body_id, current_block, stmt_span, arg, v4_mir_control_flow_capture_type(mir_id, body_id, rvalue_id, arg_id)) }
             payload = v4_mir_call_args_payload_append(payload, arg)
             arg_id += 1
         }
@@ -633,7 +874,11 @@ task v4_mir_wire_control_flow_rvalue_step(mir_id: int, body_id: int, block_id: i
         current_block = v4_mir_wire_control_flow_rvalue_inner(mir_id, body_id, current_block, stmt_span, left)
         if v4_mir_control_block_is_terminal(mir_id, body_id, current_block) { give back current_block }
         if left >= 0 and v4_mir_rvalue_needs_control_flow(mir_id, body_id, right) {
-            if kind == v4_mir_rvalue_binary and v4_mir_rvalue_ty(mir_id, body_id, left) == v4_ty_word {
+            pilot left_kind = v4_mir_rvalue_kind(mir_id, body_id, left)
+            if kind == v4_mir_rvalue_binary and v4_mir_rvalue_ty(mir_id, body_id, left) == v4_ty_word and v4_mir_operand_waits(mir_id, body_id, left) and not v4_mir_rvalue_lends_mutably(mir_id, body_id, right, v4_mir_operand_root_local(mir_id, body_id, left), 0) {
+                give back v4_mir_wire_control_flow_rvalue_inner(mir_id, body_id, current_block, stmt_span, right)
+            }
+            if kind == v4_mir_rvalue_binary and v4_mir_rvalue_ty(mir_id, body_id, left) == v4_ty_word and left_kind != v4_mir_rvalue_call and left_kind != v4_mir_rvalue_binary {
                 v4_mir_add_type_error(mir_id, stmt_span, "borrowed argument across control flow is not yet supported", "word binary operands are observed; evaluate the control-flow operand before this expression")
                 give back v4_mir_wire_control_flow_rvalue_inner(mir_id, body_id, current_block, stmt_span, right)
             }
@@ -4606,6 +4851,7 @@ task v4_mir_dyn_receiver_operand(mir_id: int, body_id: int, receiver_rvalue: int
         }
     }
     if v4_ty_is_lend_type(receiver_ty) or (mode != v4_ty_param_mode_lend and mode != v4_ty_param_mode_lend_mut) { give back receiver_rvalue }
+    receiver_rvalue = v4_mir_temporary_receiver(mir_id, body_id, receiver_rvalue, expr_span)
     if not v4_mir_lend_source_is_place(mir_id, body_id, receiver_rvalue) {
         v4_mir_add_type_error(mir_id, expr_span, "lend receiver must be a place", "a " + mode + " self method borrows its receiver; store the value in a pilot first")
         give back receiver_rvalue
@@ -4763,6 +5009,7 @@ task v4_mir_impl_receiver_operand(mir_id: int, body_id: int, receiver_rvalue: in
     pilot mode = v4_ty_impl_method_param_mode(v4_mir_ty_id(mir_id), v4_mir_method_ref_hir_item(method_ref), v4_mir_method_ref_method_id(method_ref), 0)
     if mode != v4_ty_param_mode_lend and mode != v4_ty_param_mode_lend_mut { give back receiver_rvalue }
     if not v4_ty_is_known(receiver_ty) or v4_ty_is_lend_type(receiver_ty) { give back receiver_rvalue }
+    receiver_rvalue = v4_mir_temporary_receiver(mir_id, body_id, receiver_rvalue, expr_span)
     if not v4_mir_lend_source_is_place(mir_id, body_id, receiver_rvalue) {
         v4_mir_add_type_error(mir_id, expr_span, "lend receiver must be a place", "a " + mode + " self method borrows its receiver; store the value in a pilot first")
         give back receiver_rvalue
@@ -6449,11 +6696,27 @@ task v4_mir_try_lower_maybe_result_ctor(mir_id: int, body_id: int, stream_id: in
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_err, expr_text, "Err", payload_id, 0 - 1, expr_span, result_ty)
 }
 
+-- `?` binds to the postfix expression before it: in `a + f()?`, `not f()?`,
+-- `lend f()?` and `a or else f()?` it belongs to f(). A pipe is the one
+-- exception, `x |> f()?` tries what the pipe gives back.
+task v4_mir_try_takes_whole_expr(stream_id: int, first: int, last: int) -> bool {
+    if v4_mir_find_pipe_op(stream_id, first, last) > first { give back true }
+    pilot head = v4_lex_token_syntax_value(stream_id, first)
+    if v4_mir_unary_op_kind(head) != "" or head == "lend" or head == "|" { give back false }
+    if v4_mir_find_or_else_op(stream_id, first, last + 1) > first { give back false }
+    pilot tier = 1
+    repeat until tier > v4_mir_binary_tier_count {
+        if v4_mir_find_binary_op(stream_id, first, last + 1, tier) > first { give back false }
+        tier += 1
+    }
+    give back true
+}
+
 task v4_mir_try_lower_try_expr(mir_id: int, body_id: int, stream_id: int, first: int, last: int, expr_span: word) -> int {
     if v4_lex_token_syntax_value(stream_id, last) != "?" {
         give back 0 - 1
     }
-    if first >= last {
+    if first >= last or not v4_mir_try_takes_whole_expr(stream_id, first, last) {
         give back 0 - 1
     }
 
@@ -8048,6 +8311,26 @@ task v4_mir_expr_is_const_rooted_projection(mir_id: int, body_id: int, stream_id
     give back false
 }
 
+-- The place a projection of `base` reads when the base owns storage: the
+-- base's own place, or a temporary that holds it. -1 keeps the in-place
+-- Project: the base owns nothing, or it is a call result whose slot owns
+-- nothing (the projection then releases the rest).
+task v4_mir_projected_temporary_place(mir_id: int, body_id: int, base: int, slot_ty: word, span: word) -> int {
+    if base < 0 { give back 0 - 1 }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, base)
+    if v4_mir_temporary_row(mir_id, body_id, base) >= 0 and kind == v4_mir_rvalue_use_place {
+        -- The longer place replaces the read of its base, which no statement
+        -- evaluates; it must not count as a move of that part.
+        pilot place = v4_mir_rvalue_lhs(mir_id, body_id, base)
+        v4_mir_restore_rvalue_slot(mir_id, body_id, base, v4_mir_rvalue_const_int, "0", "", 0 - 1, 0 - 1, span, v4_ty_int, "", "", "")
+        give back place
+    }
+    pilot base_ty = v4_mir_rvalue_ty(mir_id, body_id, base)
+    if not v4_ty_is_known(slot_ty) or v4_ty_is_lend_type(base_ty) or not v4_mir_type_is_owned_storage(mir_id, base_ty) { give back 0 - 1 }
+    if kind == v4_mir_rvalue_call and not v4_mir_type_is_owned_storage(mir_id, slot_ty) and v4_ty_list_element_type(base_ty) == v4_ty_unknown and v4_mir_hash_collection_kind(mir_id, base_ty) == "" { give back 0 - 1 }
+    give back v4_mir_temporary_place(mir_id, body_id, base, span)
+}
+
 -- A projection of a call result reads one slot of that temporary value: the
 -- call is evaluated once, then Project (a field or tuple slot, sealed as a
 -- ConstInt slot child) or ProjectIndex (a fixed array element) reads it.
@@ -8061,8 +8344,13 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
     if v4_lex_token_syntax_value(stream_id, last) == "]" {
         pilot open_index = v4_mir_find_open_index_token(stream_id, first, last)
         pilot base = v4_mir_lower_expr(mir_id, body_id, stream_id, first, open_index)
-        pilot index = v4_mir_lower_expr(mir_id, body_id, stream_id, open_index + 1, last)
         pilot base_ty = v4_mir_rvalue_ty(mir_id, body_id, base)
+        pilot indexed_place = v4_mir_projected_temporary_place(mir_id, body_id, base, v4_ty_index_element_type(base_ty), expr_span)
+        if indexed_place >= 0 {
+            pilot element = v4_mir_lower_index_place(mir_id, body_id, stream_id, indexed_place, open_index, last, v4_mir_place_text(mir_id, body_id, indexed_place) + v4_mir_expr_text(stream_id, open_index, last + 1), expr_span)
+            give back v4_mir_place_read_rvalue(mir_id, body_id, element, expr_span)
+        }
+        pilot index = v4_mir_lower_expr(mir_id, body_id, stream_id, open_index + 1, last)
         pilot index_ty = v4_mir_rvalue_ty(mir_id, body_id, index)
         pilot element_ty = v4_ty_unknown
         if v4_ty_is_fixed_array_type(base_ty) {
@@ -8097,8 +8385,13 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
             } else if v4_ty_is_known(current_ty) {
                 v4_mir_add_type_error(mir_id, expr_span, "tuple slot access on non-tuple type", current_ty + " has no tuple slots")
             }
-            pilot slot_rvalue = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, slot_name, "", 0 - 1, 0 - 1, expr_span, v4_ty_int)
-            current = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, expr_text, v4_mir_unary_project, current, slot_rvalue, expr_span, slot_ty)
+            pilot tuple_place = v4_mir_projected_temporary_place(mir_id, body_id, current, slot_ty, expr_span)
+            if tuple_place >= 0 {
+                current = v4_mir_place_read_rvalue(mir_id, body_id, v4_mir_add_place(mir_id, body_id, v4_mir_place_field, v4_mir_place_text(mir_id, body_id, tuple_place) + "." + slot_name, tuple_place, slot_name, 0 - 1, expr_span, slot_ty), expr_span)
+            } else {
+                pilot slot_rvalue = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, slot_name, "", 0 - 1, 0 - 1, expr_span, v4_ty_int)
+                current = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, expr_text, v4_mir_unary_project, current, slot_rvalue, expr_span, slot_ty)
+            }
             current_ty = slot_ty
             segment_start = segment_end + 1
         }
@@ -8115,6 +8408,10 @@ task v4_mir_try_lower_temporary_projection(mir_id: int, body_id: int, stream_id:
             v4_mir_add_type_error(mir_id, expr_span, "field access on non-shape type", current_ty + " has no fields")
         }
         give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unknown, expr_text, "", 0 - 1, 0 - 1, expr_span, v4_ty_unknown)
+    }
+    pilot shape_place = v4_mir_projected_temporary_place(mir_id, body_id, current, field_ty, expr_span)
+    if shape_place >= 0 {
+        give back v4_mir_place_read_rvalue(mir_id, body_id, v4_mir_add_place(mir_id, body_id, v4_mir_place_field, v4_mir_place_text(mir_id, body_id, shape_place) + "." + field_name, shape_place, field_name, 0 - 1, expr_span, field_ty), expr_span)
     }
     pilot slot_rvalue = v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_const_int, word_from_int(field_id), "", 0 - 1, 0 - 1, expr_span, v4_ty_int)
     give back v4_mir_add_rvalue(mir_id, body_id, v4_mir_rvalue_unary, expr_text, v4_mir_unary_project, current, slot_rvalue, expr_span, field_ty)
@@ -8918,11 +9215,7 @@ task v4_mir_lower_index_place(mir_id: int, body_id: int, stream_id: int, base_pl
         give back v4_mir_add_place(mir_id, body_id, v4_mir_place_index, place_text, base_place, "", key_rvalue, place_span, v4_mir_hash_collection_value_type(mir_id, map_ty))
     }
     pilot index_rvalue = v4_mir_lower_expr(mir_id, body_id, stream_id, open_index + 1, last)
-    -- Index operands are not wired through MIR control flow yet: a `?` there
-    -- would never propagate and an `and`/`or` would evaluate eagerly (#274).
-    if v4_mir_rvalue_needs_control_flow(mir_id, body_id, index_rvalue) {
-        v4_mir_add_type_error(mir_id, place_span, "control flow inside an index operand is not yet supported", "evaluate the index into a pilot first, like pilot i = f()? or pilot i = pick(a and b), then index with i")
-    }
+    if v4_mir_rvalue_needs_control_flow(mir_id, body_id, index_rvalue) { v4_mir_index_flow_seen = true }
     pilot base_ty = v4_mir_place_ty(mir_id, body_id, base_place)
     pilot indexed_ty = base_ty
     if v4_ty_is_lend_type(indexed_ty) {
@@ -13368,8 +13661,12 @@ task v4_mir_lower_assign_or_expr_stmt(mir_id: int, body_id: int, block_id: int, 
                 v4_mir_set_local_ty(mir_id, body_id, local_id, value_ty)
             }
         }
+        pilot value_flows: bool = v4_mir_rvalue_needs_control_flow(mir_id, body_id, value_rvalue)
+        block_id = v4_mir_wire_store_target(mir_id, body_id, block_id, stmt_span, place_id, value_rvalue)
+        if v4_mir_control_block_is_terminal(mir_id, body_id, block_id) { give back block_id }
         pilot value_block = v4_mir_wire_try_propagation(mir_id, body_id, block_id, stmt_span, rvalue_id)
         if v4_mir_control_block_is_terminal(mir_id, body_id, value_block) { give back value_block }
+        if value_flows and op_text != "=" { place_id = v4_mir_store_place_again(mir_id, body_id, place_id) }
         v4_mir_build_add_scoped_stmt(mir_id, body_id, value_block, v4_mir_stmt_assign, lhs, rhs, stmt_span, place_id, rvalue_id)
         give back value_block
     } else {
@@ -14386,6 +14683,8 @@ task v4_mir_lower_ty(file_id: int, ty_id: int) -> int {
     v4_mir_init()
     v4_mir_build_init()
     v4_mir_build_saw_dyn = false
+    v4_mir_temporary_row_count = 0
+    v4_mir_index_flow_seen = false
     pilot mir_id = v4_mir_file_new(file_id, ty_id)
     v4_mir_copy_ty_diags(mir_id, ty_id)
     pilot resolve_id = v4_ty_resolve_id(ty_id)
@@ -14532,6 +14831,12 @@ task v4_mir_build_body_has_closed_check_join(mir_id: int, body_id: int) -> bool 
 }
 
 task v4_mir_build_add_scoped_stmt(mir_id: int, body_id: int, block_id: int, stmt_kind: word, lhs: word, rhs: word, span: word, place_id: int, rvalue_id: int) -> int {
+    if (v4_mir_temporary_row_count > 0 or v4_mir_index_flow_seen) and v4_mir_temporary_is_unstored(mir_id, body_id, rvalue_id, 0) {
+        v4_mir_add_type_error(mir_id, span, "part of a temporary cannot be read in place here", "store the call result in a pilot first, then read its part")
+    }
+    if v4_mir_index_flow_seen and v4_mir_place_flow_index(mir_id, body_id, place_id, 0) >= 0 {
+        v4_mir_add_type_error(mir_id, span, "control flow inside an index operand is not yet supported", "evaluate the index into a pilot first, like pilot i = f()? or pilot i = pick(a and b), then index with i")
+    }
     pilot stmt_id = v4_mir_add_stmt(mir_id, body_id, block_id, stmt_kind, lhs, rhs, span, place_id, rvalue_id)
     v4_mir_set_stmt_scope_span(mir_id, body_id, stmt_id, v4_mir_current_scope_span(span))
     give back stmt_id
@@ -14788,6 +15093,7 @@ task v4_mir_list_receiver_loan(mir_id: int, body_id: int, receiver: int, mutable
         }
         give back receiver
     }
+    receiver = v4_mir_temporary_receiver(mir_id, body_id, receiver, span)
     if not v4_mir_lend_source_is_place(mir_id, body_id, receiver) {
         v4_mir_add_type_error(mir_id, span, "list method receiver must be a place", "store the list in a pilot before calling ." + method)
         give back receiver
@@ -15009,6 +15315,7 @@ task v4_mir_map_receiver_loan(mir_id: int, body_id: int, receiver: int, mutable:
         }
         give back receiver
     }
+    receiver = v4_mir_temporary_receiver(mir_id, body_id, receiver, span)
     if not v4_mir_lend_source_is_place(mir_id, body_id, receiver) {
         v4_mir_add_type_error(mir_id, span, family + " method receiver must be a place", "store the " + family + " in a pilot before calling ." + method)
         give back receiver
@@ -15044,9 +15351,7 @@ task v4_mir_lower_map_key(mir_id: int, body_id: int, stream_id: int, start_token
 task v4_mir_lower_map_key_in(mir_id: int, body_id: int, stream_id: int, start_token: int, end_token: int, collection_ty: word, lookup: bool, literal: bool, span: word) -> int {
     pilot key_ty = v4_mir_hash_collection_key_type(mir_id, collection_ty)
     pilot key = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, start_token, end_token, key_ty)
-    if not literal and v4_mir_rvalue_needs_control_flow(mir_id, body_id, key) {
-        v4_mir_add_type_error(mir_id, span, "control flow inside a map key is not yet supported", "evaluate the key into a pilot first, like pilot k = f()? or pilot k = pick(a and b)")
-    }
+    if not literal and v4_mir_rvalue_needs_control_flow(mir_id, body_id, key) { v4_mir_index_flow_seen = true }
     pilot actual_ty = v4_mir_rvalue_ty(mir_id, body_id, key)
     if v4_ty_is_known(actual_ty) and v4_ty_is_known(key_ty) and not v4_ty_types_compatible(key_ty, actual_ty) {
         v4_mir_add_type_error(mir_id, span, "map key type mismatch", collection_ty + " wants key " + key_ty + " but got " + actual_ty)
@@ -15062,9 +15367,6 @@ task v4_mir_lower_map_value(mir_id: int, body_id: int, stream_id: int, start_tok
 task v4_mir_lower_map_value_in(mir_id: int, body_id: int, stream_id: int, start_token: int, end_token: int, collection_ty: word, literal: bool, span: word) -> int {
     pilot value_ty = v4_mir_hash_collection_value_type(mir_id, collection_ty)
     pilot value = v4_mir_lower_expr_expected(mir_id, body_id, stream_id, start_token, end_token, value_ty)
-    if not literal and v4_mir_rvalue_needs_control_flow(mir_id, body_id, value) {
-        v4_mir_add_type_error(mir_id, span, "control flow inside a map value is not yet supported", "evaluate the value into a pilot first, then store it")
-    }
     value = v4_mir_erase_slot_value(mir_id, body_id, value, value_ty, collection_ty + " value")
     pilot actual_ty = v4_mir_rvalue_ty(mir_id, body_id, value)
     if v4_ty_is_known(actual_ty) and v4_ty_is_known(value_ty) and not v4_ty_types_compatible(value_ty, actual_ty) {
@@ -15148,6 +15450,8 @@ task v4_mir_lower_map_index_store(mir_id: int, body_id: int, block_id: int, stre
     args = v4_mir_call_args_payload_append(args, key)
     args = v4_mir_call_args_payload_append(args, value)
     pilot call = v4_mir_add_map_intrinsic(mir_id, body_id, "map", "set", args, text, stmt_span, v4_ty_void)
+    block_id = v4_mir_wire_try_propagation(mir_id, body_id, block_id, stmt_span, call)
+    if v4_mir_control_block_is_terminal(mir_id, body_id, block_id) { give back block_id }
     v4_mir_build_add_scoped_stmt(mir_id, body_id, block_id, v4_mir_stmt_expr, "", text, stmt_span, 0 - 1, call)
     give back block_id
 }
