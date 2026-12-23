@@ -96,6 +96,7 @@ task cli_doc_forward(arg_start: int) -> int {
 
 task cli_v4_run_tool(launcher: word, arg_start: int, label: word) -> int {
     pilot command = process::command_new(launcher)
+    cli_v4_select_clang(command)
     pilot mut index = arg_start
     pilot count = cli_args_count()
     repeat until index >= count {
@@ -103,6 +104,16 @@ task cli_v4_run_tool(launcher: word, arg_start: int, label: word) -> int {
         index += 1
     }
     give back cli_v4_run_command(command, label)
+}
+
+-- The launcher looks for `clang` on PATH only. A Windows package manager may
+-- keep its LLVM-MinGW off PATH or behind a link that can't load its DLLs, so
+-- name the one V3.5 builds use. An explicit FREAK_CLANG stays in charge.
+task cli_v4_select_clang(command: int) -> void {
+    if cli_is_windows() and process::env("FREAK_CLANG") == "" {
+        pilot clang = cli_find_windows_llvm_mingw_executable()
+        if clang != "" { process::command_env(command, "FREAK_CLANG", clang) }
+    }
 }
 
 task cli_v4_run_command(command: int, label: word) -> int {
@@ -303,6 +314,7 @@ task cli_v4_route(subcmd: word, src_file: word, flag_start: int, args_cnt: int) 
         give back cli_v4_forward(args_cnt)
     }
     pilot command = process::command_new(launcher)
+    cli_v4_select_clang(command)
     pilot mut destination = ""
     if subcmd == "check" {
         process::command_arg(command, "check")
