@@ -1,0 +1,8 @@
+-- The last closing brace of a file is required.
+-- expect: reject parse
+-- error: missing }
+-- at: 7:13
+-- errors: 1
+
+task main() {
+    say "a"

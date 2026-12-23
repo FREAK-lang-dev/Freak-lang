@@ -1,0 +1,10 @@
+-- An operator without its right side is named, not the next statement.
+-- expect: reject parse
+-- error: expected a value after +
+-- at: 8:17
+-- errors: 1
+
+task main() {
+    pilot a = 3 +
+    say a
+}
