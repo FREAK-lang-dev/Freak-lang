@@ -127,8 +127,13 @@ class Wiring(unittest.TestCase):
         names = {re.search(r"^name: (.*)$", (WORKFLOWS / w).read_text(encoding="utf-8"), re.M).group(1)
                  for w in dev_release.NIGHTLY_WORKFLOWS}
         self.assertEqual(names, {"CI", "V4 CI"})
-        for workflow in ("dev-release.yml", "nightly-report.yml"):
-            self.assertIn('workflows: ["CI", "V4 CI"]', (WORKFLOWS / workflow).read_text(encoding="utf-8"))
+        # Dev releases wait for these two. The report also covers the nightly
+        # build with the previous V4, which doesn't hold a dev release back.
+        for workflow, listed in (("dev-release.yml", '"CI", "V4 CI"'),
+                                 ("nightly-report.yml", '"CI", "V4 CI", "V4 from the previous V4"')):
+            self.assertIn(f"workflows: [{listed}]", (WORKFLOWS / workflow).read_text(encoding="utf-8"))
+        self.assertRegex((WORKFLOWS / "v4-previous.yml").read_text(encoding="utf-8"),
+                         r"(?m)^name: V4 from the previous V4$")
 
     def test_cli_shows_the_stamped_version(self) -> None:
         prefix = "prerelease-v"
