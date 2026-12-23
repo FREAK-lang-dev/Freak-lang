@@ -14,7 +14,12 @@
    - moving out of a lent binding,
    - entering a task whose frame holds a writable or owning slot that
      another of its bindings also reaches (aliased lend mut),
-   - any type mismatch.
+   - any type mismatch,
+   - reading or writing through a loan whose slot was moved or whose
+     block has ended (a dangling loan, issue #324's class): when a
+     block (an if arm, a loop pass) ends, every slot it created is
+     marked dead, so a loan that outlives its source points at a dead
+     slot.
    Fuel bounds every run, so [Timeout] means "ran out of fuel", never
    an error. *)
 
@@ -61,6 +66,49 @@ Definition eval_bin (op : binop) (v1 v2 : val) : res val :=
   | Lt, VInt a, VInt b => Ok (VBool (Z.ltb a b))
   | Eq, VInt a, VInt b => Ok (VBool (Z.eqb a b))
   | _, _, _ => Wrong
+  end.
+
+(* The end of a block: every slot at or above n (the heap size when the
+   block started) dies. Slots keep their types, so a dangling loan still
+   points at a slot of the right type, but it holds no value. *)
+Definition kill_from (n : nat) (H : heap) : heap :=
+  firstn n H ++ map (fun c : cell => (fst c, None)) (skipn n H).
+
+(* The value a loan right-hand side makes. *)
+Definition eval_rexpr (F : frame) (H : heap) (r : rexpr) : res (heap * val) :=
+  match r with
+  | RLend y =>
+      match lookup y F with
+      | Some s =>
+          match nth_error H (s_loc s) with
+          | Some (t, Some _) => Ok (H, VRef false t (s_loc s))
+          | _ => Wrong
+          end
+      | None => Wrong
+      end
+  | RLendMut y =>
+      match lookup y F with
+      | Some s =>
+          if s_writable s then
+            match nth_error H (s_loc s) with
+            | Some (t, Some _) => Ok (H, VRef true t (s_loc s))
+            | _ => Wrong
+            end
+          else Wrong
+      | None => Wrong
+      end
+  | RVar y =>
+      match lookup y F with
+      | Some s =>
+          match nth_error H (s_loc s) with
+          | Some (t, Some (VRef false t' l)) => Ok (H, VRef false t' l)
+          | Some (t, Some (VRef true t' l)) =>
+              if s_movable s then Ok (upd H (s_loc s) (t, None), VRef true t' l)
+              else Wrong
+          | _ => Wrong
+          end
+      | None => Wrong
+      end
   end.
 
 (* A slot is exclusive when its binding may write or move through it. *)
@@ -148,6 +196,24 @@ Fixpoint eval_expr (n : nat) (P : program) (F : frame) (H : heap) (e : expr)
         | Some s =>
             match nth_error H (s_loc s) with
             | Some (_, Some (VWord w)) => Ok (H, VInt (Z.of_nat (String.length w)))
+            | Some (_, Some (VRef _ _ l)) =>
+                match nth_error H l with
+                | Some (_, Some (VWord w)) => Ok (H, VInt (Z.of_nat (String.length w)))
+                | _ => Wrong
+                end
+            | _ => Wrong
+            end
+        end
+    | EDeref x =>
+        match lookup x F with
+        | None => Wrong
+        | Some s =>
+            match nth_error H (s_loc s) with
+            | Some (_, Some (VRef _ _ l)) =>
+                match nth_error H l with
+                | Some (t, Some v) => if is_copy t then Ok (H, v) else Wrong
+                | _ => Wrong
+                end
             | _ => Wrong
             end
         end
@@ -217,11 +283,16 @@ with eval_args (n : nat) (P : program) (F : frame) (H : heap) (a : args)
         | Timeout => Timeout
         end
     | ALend x rest =>
+        (* Lending a local that holds a loan passes the loan's slot on. *)
         match lookup x F with
         | None => Wrong
         | Some s =>
+            let l := match nth_error H (s_loc s) with
+                     | Some (_, Some (VRef _ _ l')) => l'
+                     | _ => s_loc s
+                     end in
             match eval_args n' P F H rest with
-            | Ok (H2, avs) => Ok (H2, AL (s_loc s) :: avs)
+            | Ok (H2, avs) => Ok (H2, AL l :: avs)
             | Wrong => Wrong
             | Timeout => Timeout
             end
@@ -230,13 +301,24 @@ with eval_args (n : nat) (P : program) (F : frame) (H : heap) (a : args)
         match lookup x F with
         | None => Wrong
         | Some s =>
-            if s_writable s then
-              match eval_args n' P F H rest with
-              | Ok (H2, avs) => Ok (H2, ALM (s_loc s) :: avs)
-              | Wrong => Wrong
-              | Timeout => Timeout
-              end
-            else Wrong
+            match nth_error H (s_loc s) with
+            | Some (_, Some (VRef m _ l)) =>
+                if m then
+                  match eval_args n' P F H rest with
+                  | Ok (H2, avs) => Ok (H2, ALM l :: avs)
+                  | Wrong => Wrong
+                  | Timeout => Timeout
+                  end
+                else Wrong
+            | _ =>
+                if s_writable s then
+                  match eval_args n' P F H rest with
+                  | Ok (H2, avs) => Ok (H2, ALM (s_loc s) :: avs)
+                  | Wrong => Wrong
+                  | Timeout => Timeout
+                  end
+                else Wrong
+            end
         end
     end
   end
@@ -290,7 +372,7 @@ with eval_stmt (n : nat) (P : program) (F : frame) (H : heap) (s : stmt)
         match eval_expr n' P F H c with
         | Ok (H1, VBool b) =>
             match eval_stmt n' P F H1 (if b then s1 else s2) with
-            | Ok (_, H2) => Ok (F, H2)          (* branch locals go out of scope *)
+            | Ok (_, H2) => Ok (F, kill_from (length H1) H2)  (* branch locals die *)
             | Wrong => Wrong
             | Timeout => Timeout
             end
@@ -302,7 +384,7 @@ with eval_stmt (n : nat) (P : program) (F : frame) (H : heap) (s : stmt)
         match eval_expr n' P F H c with
         | Ok (H1, VBool true) =>
             match eval_stmt n' P F H1 body with
-            | Ok (_, H2) => eval_stmt n' P F H2 (SWhile c body)
+            | Ok (_, H2) => eval_stmt n' P F (kill_from (length H1) H2) (SWhile c body)
             | Wrong => Wrong
             | Timeout => Timeout
             end
@@ -310,6 +392,63 @@ with eval_stmt (n : nat) (P : program) (F : frame) (H : heap) (s : stmt)
         | Ok _ => Wrong
         | Wrong => Wrong
         | Timeout => Timeout
+        end
+    | SLetRef m x r =>
+        match eval_rexpr F H r with
+        | Ok (H1, v) =>
+            let w := match m with Mut => true | Fixed => false end in
+            Ok ((x, mkSlot (length H1) w true) :: F, H1 ++ [(val_ty v, Some v)])
+        | Wrong => Wrong
+        | Timeout => Timeout
+        end
+    | SSetRef x r =>
+        match eval_rexpr F H r with
+        | Ok (H1, v) =>
+            match lookup x F with
+            | None => Wrong
+            | Some sl =>
+                if s_writable sl then
+                  match nth_error H1 (s_loc sl) with
+                  | Some (t, _) =>
+                      if ty_eqb t (val_ty v) then Ok (F, upd H1 (s_loc sl) (t, Some v))
+                      else Wrong
+                  | None => Wrong
+                  end
+                else Wrong
+            end
+        | Wrong => Wrong
+        | Timeout => Timeout
+        end
+    | SStore x e =>
+        match eval_expr n' P F H e with
+        | Ok (H1, v) =>
+            match lookup x F with
+            | None => Wrong
+            | Some sl =>
+                match nth_error H1 (s_loc sl) with
+                | Some (_, Some (VRef true _ l)) =>
+                    match nth_error H1 l with
+                    | Some (t, Some _) =>
+                        if ty_eqb t (val_ty v) then Ok (F, upd H1 l (t, Some v))
+                        else Wrong
+                    | _ => Wrong
+                    end
+                | _ => Wrong
+                end
+            end
+        | Wrong => Wrong
+        | Timeout => Timeout
+        end
+    | SEnd x =>
+        match lookup x F with
+        | None => Wrong
+        | Some sl =>
+            if s_movable sl then
+              match nth_error H (s_loc sl) with
+              | Some (t, _) => Ok (F, upd H (s_loc sl) (t, None))
+              | None => Wrong
+              end
+            else Wrong
         end
     end
   end.
