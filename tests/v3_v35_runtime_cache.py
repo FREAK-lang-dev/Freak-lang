@@ -239,7 +239,7 @@ class SourceControls(unittest.TestCase):
         self.assertIn('CLI_RUN_CACHE_SCHEMA = "freak-run-cache-v8"', run)
         self.assertIn('"|runtime-context=" + cli_runtime_cache_run_context(', run)
         self.assertIn('if fingerprint != "" and fs::exists(binary) and fs::exists(cache_file)', run)
-        self.assertIn('fs::read(cache_file) == expected_record', run)
+        self.assertIn('cli_run_proof_matches(cache_file, expected_record)', run)
         self.assertIn('launch_fingerprint != fingerprint', run)
 
 
