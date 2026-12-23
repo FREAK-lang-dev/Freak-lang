@@ -221,10 +221,25 @@ def main() -> int:
         assert CURSOR_MOVE.search(live), live
         settled = STYLE.sub(b"", live).decode("utf-8")
         assert all(line in settled for line in listed.splitlines()), settled[-4000:]
-        lost, gone = run(freak, repo, "no-such-command"), run(freak, repo, "hangar", "version")
+        lost = run(freak, repo, "no-such-command")
         assert lost.returncode == 1 and b"Run 'freak help' for" in STYLE.sub(b"", lost.stdout), lost.stdout
-        assert gone.returncode == 1 and b"run 'hangar'" in STYLE.sub(b"", gone.stdout), gone.stdout
-        print("front door, manual and the end of freak hangar: OK", flush=True)
+        print("front door and manual: OK", flush=True)
+
+        # The old `freak hangar` is `hangar` plus one line on stderr: same output,
+        # same exit code, every argument passed on, wherever a motion flag sits.
+        hangar = Path(freak).with_name("hangar" + Path(freak).suffix)
+        with tempfile.TemporaryDirectory(prefix="freak-old-hangar-") as empty:
+            for before, arguments, status in (((), (), 0), ((), ("help",), 0), ((), ("--version",), 0),
+                                              (("--no-animation",), ("version",), 1), ((), ("remove", "two words"), 1),
+                                              ((), ("no-such-command",), 1)):
+                short = run(hangar, Path(empty), *arguments)
+                old = run(freak, Path(empty), *before, "hangar", *arguments)
+                assert (old.returncode, old.stdout) == (short.returncode, short.stdout), (arguments, old, short)
+                assert short.returncode == status, (arguments, short)
+                notice = old.stderr.replace(b"\r\n", b"\n")
+                assert notice.count(b"\n") == 1 and b"now just 'hangar'" in notice, (arguments, old.stderr)
+                assert b"now just" not in short.stderr, short.stderr
+        print("freak hangar forwards to hangar and says so on stderr: OK", flush=True)
 
         # 0 is the classic logo, 1..15 the gags (15 needs Captain Tomoshi, else the
         # cat steps in), 18 the shop sign (2) upside down.
