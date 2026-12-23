@@ -1,5 +1,6 @@
-"""Architecture lane A1/A3/A4 guards: freak_ty token allowlist, TY source
-identity shim, HIR method facts, codegen boundary and the Runtime MIR stage.
+"""Architecture lane A1/A3/A4 guards: no syntax past HIR, freak_hir's source
+identity tasks and source forms, HIR method facts, codegen boundary and the
+Runtime MIR stage.
 Pure Python; no compiler execution."""
 import contextlib
 import importlib.util
@@ -32,72 +33,91 @@ class ArchitectureLaneGuards(unittest.TestCase):
     def test_current_tree_is_clean(self):
         self.assertEqual(self.violations(), [])
 
-    def test_identity_helper_outside_shim_is_rejected(self):
-        ty = self.append_task(self.ty, "    give back v4_parse_stream_id(tree_id)")
-        found = self.violations(ty=ty)
-        self.assertTrue(
-            any("v4_arch_lane_probe bypasses the source identity shim: v4_parse_stream_id" in v for v in found),
-            found,
-        )
+    def form_violations(self, hir=None, **sources):
+        hir = guard.read_text(guard.crate_path("freak_hir")) if hir is None else hir
+        return guard.source_form_violations(hir, sources)
 
-    def test_identity_global_outside_shim_is_rejected(self):
-        ty = self.append_task(self.ty, "    if v4_lex_ready == 0 { give back 0 }\n    give back 1")
-        found = self.violations(ty=ty)
-        self.assertTrue(any("bypasses the source identity shim: v4_lex_ready" in v for v in found), found)
+    def test_syntax_reference_in_ty_is_rejected(self):
+        for family, reference in (
+            ("lexer", "v4_lex_token_value(tree_id, 0)"),
+            ("lexer", "v4_lex_stream_revision(tree_id)"),
+            ("parser", "v4_parse_stream_id(tree_id)"),
+            ("token kind", "v4_tok_ident"),
+            ("expansion", "v4_expand_stream_id(tree_id)"),
+        ):
+            with self.subTest(reference=reference):
+                found = self.violations(ty=self.append_task(self.ty, "    give back " + reference))
+                name = reference.split("(")[0]
+                self.assertTrue(
+                    any(v.startswith(f"boundary violation: freak_ty transitional {family} allowlist drift: added={name}") for v in found),
+                    found,
+                )
 
-    def test_identity_helper_in_comment_is_ignored(self):
-        ty = self.append_task(self.ty, "    -- v4_parse_stream_id(tree_id) is read through the shim\n    give back 0")
+    def test_syntax_reference_in_comment_is_ignored(self):
+        ty = self.append_task(self.ty, "    -- v4_parse_stream_id(tree_id) is HIR's to read\n    give back 0")
         self.assertEqual(self.violations(ty=ty), [])
 
-    def test_shim_that_stops_wrapping_is_rejected(self):
-        body = guard.freak_task_body(self.ty, "v4_ty_source_tree_stream")
-        self.assertIsNotNone(body)
-        ty = self.ty.replace(body, "\n    give back tree_id\n", 1)
-        found = self.violations(ty=ty)
-        self.assertTrue(any("v4_ty_source_tree_stream no longer wraps v4_parse_stream_id" in v for v in found), found)
-
-    def test_declaration_after_shim_body_is_not_exempt(self):
-        header = "task v4_ty_source_stream_revision(stream_id: int) -> int {"
-        body = guard.freak_task_body(self.ty, "v4_ty_source_stream_revision")
-        self.assertIsNotNone(body)
-        shim = header + body + "}\n"
-        self.assertIn(shim, self.ty)
-        ty = self.ty.replace(shim, shim + "\npilot v4_ty_probe_ready = v4_lex_ready\n", 1)
-        found = self.violations(ty=ty)
-        self.assertTrue(
-            any("v4_ty_source_stream_revision (outside its body) bypasses the source identity shim: v4_lex_ready" in v for v in found),
-            found,
+    def test_syntax_reference_in_mir_build_is_rejected(self):
+        found = self.boundary_violations(
+            "freak_mir_build",
+            lambda text: self.append_task(text, "    give back v4_lex_token_count(tree_id)"),
         )
+        self.assertIn("freak_mir_build transitional lexer allowlist drift: added=v4_lex_token_count", found)
 
-    def test_shim_with_extra_syntax_read_is_rejected(self):
-        body = guard.freak_task_body(self.ty, "v4_ty_source_tree_file")
+    def test_current_source_forms_are_clean(self):
+        sources = {name: guard.read_text(guard.crate_path(name)) for name in ("freak_ty", "freak_mir_build", "freak_editor")}
+        self.assertEqual(self.form_violations(**sources), [])
+
+    def test_identity_task_that_stops_wrapping_is_rejected(self):
+        hir = guard.read_text(guard.crate_path("freak_hir"))
+        body = guard.freak_task_body(hir, "v4_hir_source_tree_stream")
         self.assertIsNotNone(body)
-        ty = self.ty.replace(body, "\n    pilot probe = v4_lex_token_value(0, 0)" + body, 1)
-        found = self.violations(ty=ty)
-        self.assertTrue(any("v4_ty_source_tree_file reads v4_lex_token_value" in v for v in found), found)
+        found = self.form_violations(hir.replace(body, "\n    give back tree_id\n", 1))
+        self.assertIn("boundary missing: freak_hir source identity task v4_hir_source_tree_stream no longer wraps v4_expand_parent_tree_stream", found)
 
-    def test_missing_shim_task_is_rejected(self):
-        ty = self.ty.replace("task v4_ty_source_ready()", "task v4_ty_source_ready_renamed()", 1)
-        found = self.violations(ty=ty)
-        self.assertTrue(any("source identity shim v4_ty_source_ready" in v for v in found), found)
+    def test_identity_task_with_extra_syntax_read_is_rejected(self):
+        hir = guard.read_text(guard.crate_path("freak_hir"))
+        header = "task v4_hir_source_tree_file(tree_id: int) -> int {"
+        self.assertIn(header, hir)
+        found = self.form_violations(hir.replace(header, header + "\n    pilot probe = v4_lex_token_value(0, 0)", 1))
+        self.assertTrue(any("v4_hir_source_tree_file reads v4_lex_token_value" in v for v in found), found)
 
-    def test_new_token_helper_in_ty_is_rejected(self):
-        ty = self.append_task(self.ty, "    give back v4_lex_token_kind_probe(tree_id)")
-        found = self.violations(ty=ty)
-        self.assertTrue(
-            any("freak_ty transitional lexer allowlist drift: added=v4_lex_token_kind_probe" in v for v in found),
-            found,
+    def test_missing_identity_task_is_rejected(self):
+        hir = guard.read_text(guard.crate_path("freak_hir"))
+        found = self.form_violations(hir.replace("task v4_hir_source_ready()", "task v4_hir_source_ready_renamed()", 1))
+        self.assertIn("boundary missing: freak_hir source identity task v4_hir_source_ready", found)
+
+    def test_literal_source_scan_outside_hir_is_rejected(self):
+        for crate in ("freak_ty", "freak_mir_build", "freak_editor"):
+            with self.subTest(crate=crate):
+                found = self.form_violations(**{crate: self.append_task("", '    give back v4_hir_form_scan_probe(tree_id, "=>")')})
+                self.assertEqual(found, [f"boundary violation: {crate} searches source by literal text: v4_hir_form_scan_probe is private to freak_hir"])
+
+    def test_editor_source_reader_in_a_later_stage_is_rejected(self):
+        for crate in ("freak_ty", "freak_mir_build"):
+            for reader in ("v4_hir_cursor_text", "v4_hir_doc_line_text"):
+                with self.subTest(crate=crate, reader=reader):
+                    found = self.form_violations(**{crate: self.append_task("", f"    give back {reader}(tree_id, 0)")})
+                    self.assertEqual(found, [f"boundary violation: {crate} uses an editor source reader: {reader}"])
+
+    def test_editor_token_read_is_rejected(self):
+        found = self.form_violations(freak_editor=self.append_task("", "    give back v4_lex_token_count(tree_id)"))
+        self.assertEqual(found, ["boundary violation: freak_editor reads tokens itself: v4_lex_token_count"])
+
+    def test_source_form_guards_run_in_the_boundary_gate(self):
+        found = self.boundary_violations(
+            "freak_mir_build",
+            lambda text: self.append_task(text, "    give back v4_hir_cursor_at(tree_id, 0)"),
         )
+        self.assertIn("freak_mir_build uses an editor source reader: v4_hir_cursor_at", found)
 
-    def test_removed_token_helper_in_ty_must_shrink_allowlist(self):
-        ty = guard.freak_mask_line_comments(self.ty)
-        # Drop every use of one allowlisted helper; the allowlist must shrink with it.
-        ty = ty.replace("v4_lex_is_digit(", "v4_ty_probe_digit(")
+    def test_stored_param_reader_rejects_source_forms(self):
+        body = guard.freak_task_body(self.ty, "v4_ty_signature_param_mode")
+        self.assertIsNotNone(body)
+        ty = self.ty.replace(body, body.replace('give back ""', "give back v4_hir_form_param_mode(v4_ty_signature_stream_id(ty_id), 0, 1, 0)", 1), 1)
+        self.assertNotEqual(ty, self.ty)
         found = self.violations(ty=ty)
-        self.assertTrue(
-            any("freak_ty transitional lexer allowlist drift: removed=v4_lex_is_digit" in v for v in found),
-            found,
-        )
+        self.assertIn("v4_ty_signature_param_mode reads task parameters from tokens", found)
 
     def test_new_codegen_ty_name_lookup_is_rejected(self):
         codegen = self.codegen + "\ntask v4_codegen_llvm_probe(name: word) -> int {\n    give back v4_ty_shape_field_id_for_name(0, 0, name)\n}\n"
@@ -110,7 +130,7 @@ class ArchitectureLaneGuards(unittest.TestCase):
     def test_method_count_token_walk_is_rejected(self):
         body = guard.freak_task_body(self.ty, "v4_ty_doctrine_method_count")
         self.assertIsNotNone(body)
-        ty = self.ty.replace(body, body.replace("give back v4_hir_method_count(", "pilot walked = v4_ty_skip_item(0, 0, 0)\n    give back v4_hir_method_count(", 1), 1)
+        ty = self.ty.replace(body, body.replace("give back v4_hir_method_count(", "pilot walked = v4_hir_form_next(0, 0)\n    give back v4_hir_method_count(", 1), 1)
         found = self.violations(ty=ty)
         self.assertTrue(any("v4_ty_doctrine_method_count walks method tokens" in v for v in found), found)
 
@@ -185,26 +205,31 @@ class ArchitectureLaneGuards(unittest.TestCase):
         return ""
 
     def mir_build_type_arg_violations(self, mutate):
-        source = mutate(guard.read_text(guard.crate_path("freak_mir_build")))
-        return guard.mir_build_method_type_arg_violations(source)
+        """The readers live in freak_mir_build and freak_hir; the mutation must
+        hit exactly one of them."""
+        originals = [guard.read_text(guard.crate_path(name)) for name in ("freak_mir_build", "freak_hir")]
+        mutated = [mutate(text) for text in originals]
+        self.assertLessEqual(sum(a != b for a, b in zip(originals, mutated)), 1)
+        self.type_arg_mutation_applied = mutated != originals
+        return guard.mir_build_method_type_arg_violations(*mutated)
 
     def test_method_type_arg_readers_are_clean(self):
         self.assertEqual(self.mir_build_type_arg_violations(lambda text: text), [])
 
     def test_method_type_arg_token_pairing_is_rejected(self):
-        body = guard.freak_task_body(guard.read_text(guard.crate_path("freak_mir_build")), "v4_mir_method_type_arg_open")
+        body = guard.freak_task_body(guard.read_text(guard.crate_path("freak_hir")), "v4_hir_call_method_type_arg_open")
         self.assertIsNotNone(body)
         found = self.mir_build_type_arg_violations(
-            lambda text: text.replace(body, "\n    pilot next_token = v4_mir_skip_trivia(stream_id, method_token + 1)\n    give back next_token\n", 1)
+            lambda text: text.replace(body, "\n    pilot next_token = v4_hir_form_next(stream_id, method_token + 1)\n    give back next_token\n", 1)
         )
-        self.assertIn("v4_mir_method_type_arg_open does not read HIR method type argument facts", found)
-        self.assertIn("v4_mir_method_type_arg_open reads method type arguments from tokens: v4_mir_skip_trivia", found)
+        self.assertIn("v4_hir_call_method_type_arg_open does not read HIR method type argument facts", found)
+        self.assertIn("v4_hir_call_method_type_arg_open reads method type arguments from tokens: v4_hir_form_next", found)
 
     def test_method_type_arg_text_from_tokens_is_rejected(self):
         found = self.mir_build_type_arg_violations(
             lambda text: text.replace(
-                "type_text = v4_mir_compact_type_text(v4_hir_method_type_arg_type_text(v4_mir_build_hir_id, row))",
-                "type_text = v4_mir_compact_type_text(v4_ty_type_text(stream_id, method_token, open_token))",
+                "type_text = v4_hir_form_compact_text(v4_hir_method_type_arg_type_text(v4_mir_build_hir_id, row))",
+                "type_text = v4_hir_form_compact_text(v4_ty_type_text(stream_id, method_token, open_token))",
                 1,
             )
         )
@@ -213,7 +238,7 @@ class ArchitectureLaneGuards(unittest.TestCase):
     def test_generic_call_shape_bracket_scan_is_rejected(self):
         found = self.mir_build_type_arg_violations(
             lambda text: text.replace(
-                "give back v4_mir_method_type_arg_open(stream_id, method_token, open_token) >= 0",
+                "give back v4_hir_call_method_type_arg_open(stream_id, method_token, open_token) >= 0",
                 'give back v4_lex_token_syntax_value(stream_id, method_token + 1) == "<"',
                 1,
             )
@@ -222,7 +247,7 @@ class ArchitectureLaneGuards(unittest.TestCase):
 
     def test_method_type_args_need_the_lowered_hir_file(self):
         found = self.mir_build_type_arg_violations(
-            lambda text: text.replace("v4_parse_stream_id(v4_hir_tree_id(hir_id)) != stream_id", "false", 1)
+            lambda text: text.replace("v4_hir_source_stream(hir_id) != stream_id", "false", 1)
         )
         self.assertIn("method type argument facts are read without checking the lowered HIR file", found)
 
@@ -230,7 +255,7 @@ class ArchitectureLaneGuards(unittest.TestCase):
         found = self.mir_build_type_arg_violations(
             lambda text: text.replace(
                 "if v4_span_start(v4_hir_method_type_arg_after_close_span(v4_mir_build_hir_id, row)) != open_offset {",
-                "if v4_mir_skip_trivia(stream_id, type_close + 1) != open_token {",
+                "if v4_hir_form_next(stream_id, type_close + 1) != open_token {",
                 1,
             )
         )
@@ -240,8 +265,8 @@ class ArchitectureLaneGuards(unittest.TestCase):
     def test_raw_pointer_cast_text_from_tokens_is_rejected(self):
         found = self.mir_build_type_arg_violations(
             lambda text: text.replace(
-                "v4_mir_compact_type_text(v4_hir_method_type_arg_type_text(v4_mir_build_hir_id, row))\n        target_pointee = v4_ty_canonical_type",
-                "v4_mir_compact_type_text(v4_ty_type_text(stream_id, type_open + 1, open_token))\n        target_pointee = v4_ty_canonical_type",
+                "v4_hir_form_compact_text(v4_hir_method_type_arg_type_text(v4_mir_build_hir_id, row))\n        target_pointee = v4_ty_canonical_type",
+                "v4_hir_form_compact_text(v4_ty_type_text(stream_id, type_open + 1, open_token))\n        target_pointee = v4_ty_canonical_type",
                 1,
             )
         )
@@ -249,8 +274,8 @@ class ArchitectureLaneGuards(unittest.TestCase):
 
     def test_boundary_gate_runs_method_type_arg_guard(self):
         found = self.boundary_violations(
-            "freak_mir_build",
-            lambda text: text.replace("give back v4_mir_method_type_arg_open(stream_id, method_token, open_token) >= 0", "give back false", 1),
+            "freak_hir",
+            lambda text: text.replace("give back v4_hir_call_method_type_arg_open(stream_id, method_token, open_token) >= 0", "give back false", 1),
         )
         self.assertIn("generic instance method call shape does not read HIR method type argument facts", found)
 
