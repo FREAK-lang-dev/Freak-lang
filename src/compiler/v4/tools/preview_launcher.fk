@@ -418,6 +418,9 @@ task preview_render_record(line: word, entry: word, rows: word) -> bool {
     repeat until line_end >= text.length() or text.char_at(line_end) == "\n" { line_end += 1 }
     if line_end > line_start and text.char_at(line_end - 1) == "\r" { line_end -= 1 }
     if stop > line_end { stop = line_end }
+    -- An expression span may hold the blanks around the expression.
+    repeat until start + 1 >= stop or text.char_at(start) != " " { start += 1 }
+    repeat until stop <= start + 1 or text.char_at(stop - 1) != " " { stop -= 1 }
     pilot mut width = stop - start
     if width < 1 { width = 1 }
     pilot number = word_from_int(line_number)
@@ -451,6 +454,7 @@ task preview_render_output(output: word, source: word) -> word {
     pilot mut errors = ""
     pilot mut stage = ""
     pilot mut root_syntax = false
+    pilot mut refusal_shown = false
     pilot rows = preview_module_rows(output)
     repeat until index >= output.length() {
         pilot mut line = preview_protocol_line(output, index)
@@ -459,6 +463,8 @@ task preview_render_output(output: word, source: word) -> word {
         if line == "@@V4-MODULE" { break }
         if line.starts_with("v4-errors=") { errors = line.substring(10, line.length() - 10) }
         else if line.starts_with("v4-aborted-after=") { stage = line.substring(17, line.length() - 17) }
+        else if line.starts_with("v4-native-contract-record=") { refusal_shown = preview_render_record(line.substring(26, line.length() - 26), source, rows) }
+        else if line.starts_with("v4-native-contract-error=") and refusal_shown { refusal_shown = false }
         else if line.starts_with("v4-native-contract-error=") { say "error: " + line.substring(25, line.length() - 25); say "" }
         else if line.starts_with("v4-source-read-error=") { say "error: cannot read source " + line.substring(21, line.length() - 21); say "" }
         else if preview_render_record(line, source, rows) {
