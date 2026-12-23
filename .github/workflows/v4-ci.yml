@@ -552,6 +552,8 @@ jobs:
             llvm: windows-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      FREAK_LTO_CACHE: ${{ github.workspace }}/.lto-cache
 
     steps:
       - uses: actions/checkout@v4
@@ -587,6 +589,18 @@ jobs:
       - name: Fetch and trim the pinned LLVM (checksum-checked)
         run: python -B -u src/compiler/v4/tools/build_llvm_bridge.py --fetch-only
 
+      # LLVM's macOS libraries are ThinLTO bitcode, so each link compiles LLVM
+      # again unless ld finds its earlier work in FREAK_LTO_CACHE. Merge queue
+      # runs can only read caches saved on main, so the nightly run saves it.
+      - name: Restore compiled LLVM for the macOS links
+        id: lto-cache
+        if: runner.os == 'macOS'
+        uses: actions/cache/restore@v6
+        with:
+          path: .lto-cache
+          key: lto-bridge-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-${{ hashFiles('src/compiler/v4/llvm_bridge/**', 'src/compiler/v4/tools/build_llvm_bridge.py') }}
+          restore-keys: lto-bridge-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-
+
       - name: Build the bridge probes and run them at O0 to O3
         run: python -B -u src/compiler/v4/tools/build_llvm_bridge.py --check --v4
 
@@ -619,6 +633,13 @@ jobs:
       - name: Compare the in-process route with text plus Clang, linked with freak's own link plan
         if: runner.os != 'Windows'
         run: python -B -u src/compiler/v4/tools/llvm_inprocess_gate.py --lld --own-link
+
+      - name: Save compiled LLVM for the macOS links
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.lto-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .lto-cache
+          key: lto-bridge-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-${{ hashFiles('src/compiler/v4/llvm_bridge/**', 'src/compiler/v4/tools/build_llvm_bridge.py') }}
 
   v4-runtime-helpers:
     name: V4 runtime helpers (${{ matrix.os }}, ${{ matrix.part }})
