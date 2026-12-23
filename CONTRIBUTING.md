@@ -223,7 +223,7 @@ Either way, the merge target is `main` and the same review gates apply.
 2. **One concern per branch.** Same rule as PRs.
 3. **Short-lived.** If a branch is more than ~a day old, rebase on `main` before opening or updating the PR.
 4. **Delete after merge.** GitHub's "delete branch on merge" setting handles this automatically.
-5. **Releases are tagged on `main`.** Never tag from a topic branch. The one exception is promoting a dev release, which tags a release-prep commit on top of that exact build; see [docs/dev-releases.md](docs/dev-releases.md).
+5. **Releases are tagged on `main`**, after their files have been built and checked; see [docs/releasing.md](docs/releasing.md). Never tag from a topic branch. The one exception is promoting a dev release, which tags a release-prep commit on top of that exact build; see [docs/dev-releases.md](docs/dev-releases.md).
 
 ### Branch protection on `main`
 

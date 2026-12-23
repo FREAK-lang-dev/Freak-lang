@@ -62,6 +62,7 @@ python -u tools/dev_release.py check-promotion v0.17.0-dev.3
 ```
 
 `check-promotion` fails if anything but release prep changed on top of the dev
-build. Then tag that commit `v0.17.0` and push the tag, which starts
-`release.yml`. Finally open a pull request from the branch so `main` gets the
+build. Then push the branch and run the *Release prebuild* workflow on it, so
+the files are ready before the tag ([releasing.md](releasing.md)). Tag that
+commit `v0.17.0` and push the tag, which starts `release.yml`. Finally open a pull request from the branch so `main` gets the
 version bump and changelog too.
