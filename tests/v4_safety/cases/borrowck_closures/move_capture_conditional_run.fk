@@ -1,0 +1,27 @@
+-- A closure called on one path only: the other path releases what it took.
+-- bible: 1.8
+-- expect: run
+-- stdout: ab1
+-- stdout: left
+-- stdout: 2
+
+shape Tag { n: word, k: int }
+task pick(flag: bool) -> int {
+    pilot w = "a" + "b"
+    pilot tag = Tag { n: "l" + "eft", k: 2 }
+    pilot f = move |x: int| => w + word_from_int(x)
+    pilot g = move |_| {
+        say tag.n
+        give back tag.k
+    }
+    if flag {
+        say f(1)
+        give back 0
+    }
+    give back g()
+}
+task main() -> int {
+    pick(true)
+    say pick(false)
+    give back 0
+}
