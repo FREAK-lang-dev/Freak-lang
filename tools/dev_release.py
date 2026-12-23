@@ -60,7 +60,7 @@ PROMOTION_PATHS = (
 )
 # Compiled sources that carry the version and codename: only those lines.
 PROMOTION_LINES = {
-    "src/compiler/v3/globals.fk": re.compile(r'^pilot (FREAK_VERSION|FREAKC_CODENAME) = "[^"]*"$'),
+    "src/compiler/v3/globals.fk": re.compile(r'^pilot (FREAK_VERSION|FREAK_BUILD_VERSION|FREAKC_CODENAME) = "[^"]*"$'),
     "src/cli/version.fk": re.compile(r'^pilot CLI_CODENAME = "[^"]*"$'),
 }
 
