@@ -34,7 +34,7 @@ pilot CLI_FX_OFF = 0
 pilot cli_fx_motion = 2
 pilot cli_fx_flag_error = ""
 -- Indexes of motion flags in argv, "|3|7|": cli_arg() skips them, so command
--- parsers never see one.
+-- parsers never see one. `freak hangar` hides its first word the same way.
 pilot cli_fx_skipped = "|"
 pilot cli_fx_skipped_count = 0
 
@@ -121,6 +121,15 @@ task cli_fx_configure() -> void {
         }
         index += 1
     }
+}
+
+-- Hides the first word after the program name: `freak hangar add x` then reads
+-- exactly like `hangar add x`.
+task cli_arg_hide_command() -> void {
+    pilot real = 1
+    repeat until not cli_fx_skipped.contains("|" + word_from_int(real) + "|") { real += 1 }
+    cli_fx_skipped = cli_fx_skipped + word_from_int(real) + "|"
+    cli_fx_skipped_count += 1
 }
 
 -- argv without the motion and waifu flags.
