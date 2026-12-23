@@ -255,15 +255,17 @@ Removing any of these fences must come with the checker fix.
 - **#326 (P2)** a loan pushed into `List<(lend mut Ship, int)>` gets no
   diagnostic; Meiya marks the body `blocked` silently, and the codegen fence
   `native aggregate lend slots are not yet supported` hides it.
-- **#274 (P1)** control flow inside index operands is fenced
-  (`control flow inside an index operand is not yet supported`); before the
-  fence it ran short-circuits eagerly.
+- **#274 (P1)** is fixed: control flow inside index operands, map keys, literal
+  fields and store targets runs in source order
+  (`option_result/list_index_short_circuit_run`,
+  `option_result/list_index_question_run`). It used to run short-circuits
+  eagerly, then was fenced.
 
 ### 3.3 Miscompiles that are not memory errors
 
-- **#299 (P1)** `and` / `or` in shape and route constructor fields evaluate
-  both sides. Wrong behaviour, not a memory error, but it breaks the
-  "the checker reasons about what runs" premise.
+- **#299 (P1)** is fixed: `and` / `or` in shape and route constructor fields
+  skip the right side (`option_result/literal_field_short_circuit_run`). They
+  used to evaluate both.
 - **#249 (P2)** out-of-range literals and fractional indexes pass the
   frontend and are refused only by the native backend.
 - **#250 (P2)** runtime safety failures use three exit paths (panic exit 101,
