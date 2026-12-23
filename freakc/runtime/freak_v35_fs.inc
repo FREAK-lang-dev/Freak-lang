@@ -891,6 +891,19 @@ static bool freak_fs_relative_valid(const char *name,bool single) {
         }
     }
 }
+#ifndef _WIN32
+/* How the walk opens a directory on the way to the one it was asked for.
+   O_PATH needs only search permission: a parent such as /home may be 0711, and
+   Homebrew's Linux test sandbox refuses to read "/". Elsewhere the walk needs
+   to read every parent. */
+#if defined(O_PATH)
+#define FREAK_FS_PASS_FLAGS (O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#elif defined(__O_PATH) /* glibc's own name for it, without _GNU_SOURCE */
+#define FREAK_FS_PASS_FLAGS (__O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#else
+#define FREAK_FS_PASS_FLAGS (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#endif
+#endif
 static freak_fs_anchor freak_fs_anchor_root(const char *path) {
     if (strlen(path) > 4096) {
 #ifdef _WIN32
@@ -938,7 +951,7 @@ static freak_fs_anchor freak_fs_anchor_root(const char *path) {
     if (!tail) { freak_fs_anchor_close(current); return INVALID_HANDLE_VALUE; }
     for (char *p=tail;*p;p++) if (*p == '\\') *p='/';
 #else
-    freak_fs_anchor current = open(path[0] == '/' ? "/" : ".",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    freak_fs_anchor current = open(path[0] == '/' ? "/" : ".",FREAK_FS_PASS_FLAGS);
     /* The checked external path is nonempty; '/' has an empty internal tail. */
     char *tail=freak_command_copy(freak_word_lit(path[0] == '/' ? path+1 : path),true);
 #endif
@@ -964,12 +977,23 @@ static freak_fs_anchor freak_fs_anchor_root(const char *path) {
 #endif
                 break;
             }
+#ifdef _WIN32
             freak_fs_anchor next=freak_fs_anchor_child(current,cursor,true,false,false);
+#else
+            freak_fs_anchor next=openat(current,cursor,FREAK_FS_PASS_FLAGS);
+#endif
             freak_fs_anchor_close(current); current=next;
         }
         if (!slash) break;
         cursor=slash+1;
     }
+#ifndef _WIN32
+    /* Only the directory asked for has to be readable. */
+    if (current != FREAK_FS_INVALID_ANCHOR) {
+        freak_fs_anchor opened=openat(current,".",O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        freak_fs_anchor_close(current); current=opened;
+    }
+#endif
     free(tail); return current;
 }
 static freak_fs_anchor freak_fs_anchor_parent(freak_fs_ticket *root,char *relative,char **leaf) {
