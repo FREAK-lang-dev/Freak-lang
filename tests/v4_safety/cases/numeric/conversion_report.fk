@@ -1,0 +1,13 @@
+-- A conversion that cannot hold the value names the value.
+-- bible: 3.3
+-- expect: panic
+-- exit: 1
+-- panic: V4: int to tiny conversion out of range
+-- panic: conversion_report.fk:11:9
+-- panic: = Value: 300
+
+task main() -> int {
+    pilot big_value = process::args_count() + 299
+    say big_value.to_tiny().to_int()
+    give back 0
+}
