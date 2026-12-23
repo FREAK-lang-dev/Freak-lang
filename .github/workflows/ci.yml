@@ -408,6 +408,8 @@ jobs:
         part: [differential, release-gate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
+    env:
+      FREAK_LTO_CACHE: ${{ github.workspace }}/.lto-cache
     steps:
       - uses: actions/checkout@v4
 
@@ -463,6 +465,18 @@ jobs:
           done < packaging/cli-sources.manifest
           ./build/freakc_v3_stage2$EXT build/freakc_cli.fk --c
 
+      # LLVM's macOS libraries are ThinLTO bitcode, so each link compiles LLVM
+      # again unless ld finds its earlier work in FREAK_LTO_CACHE. Merge queue
+      # runs can only read caches saved on main, so the nightly run saves it.
+      - name: Restore compiled LLVM for the macOS links
+        id: lto-cache
+        if: runner.os == 'macOS'
+        uses: actions/cache/restore@v6
+        with:
+          path: .lto-cache
+          key: lto-irbuilder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-${{ hashFiles('src/compiler/v3/llvm_builder/**', 'tools/irbuilder_cli.py') }}
+          restore-keys: lto-irbuilder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-
+
       - name: Link freak with the IRBuilder
         shell: bash
         run: |
@@ -514,6 +528,13 @@ jobs:
           EXT=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then EXT=".exe"; fi
           python -u tests/v3_prebuilt_runtime.py --v3 ./build/freakc_v3_stage2$EXT --llvm .llvm-irbuilder
+
+      - name: Save compiled LLVM for the macOS links
+        if: matrix.part == 'differential' && runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.lto-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .lto-cache
+          key: lto-irbuilder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/compiler/v4/llvm.lock') }}-${{ hashFiles('src/compiler/v3/llvm_builder/**', 'tools/irbuilder_cli.py') }}
 
       - name: V3 automatic demand-driven stdlib stripping
         if: matrix.part == 'differential'
