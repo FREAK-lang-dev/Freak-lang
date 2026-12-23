@@ -24,7 +24,7 @@ SOURCE = "-- std \u2014 math\ntask one() -> int {\n    give back 1\n}\n"
 
 class IncrementalModuleSpanTests(unittest.TestCase):
     def module(self, path: Path, span: int) -> v4_incremental.Module:
-        return v4_incremental.Module(0, "std", 100, 100 + span, path)
+        return v4_incremental.Module(0, "std", 100, 100 + span, path, str(path))
 
     def test_byte_and_scalar_spans_both_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

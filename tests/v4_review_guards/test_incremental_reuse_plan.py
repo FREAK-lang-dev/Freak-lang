@@ -51,8 +51,8 @@ class ProgramFixture(unittest.TestCase):
         self.keys = {lib: units.module_key(IDENTITY, lib, texts[lib], [], []),
                      user: units.module_key(IDENTITY, user, texts[user], [[lib, texts[lib]]], [])}
         self.record = {"identity": IDENTITY, "clean": True, "facts": "words", "tls": True, "modules": {
-            lib: {"text": texts[lib], "key": self.keys[lib], "reaches": []},
-            user: {"text": texts[user], "key": self.keys[user], "reaches": [lib]}}}
+            lib: {"spelling": lib, "text": texts[lib], "key": self.keys[lib], "reaches": []},
+            user: {"spelling": user, "text": texts[user], "key": self.keys[user], "reaches": [lib]}}}
         self.cache.mkdir()
         for key in self.keys.values():
             (self.cache / f"{key}{units.OBJECT_SUFFIX}").write_bytes(b"object")
@@ -74,6 +74,16 @@ class ReusePlanTests(ProgramFixture):
         self.assertEqual(plan.keys, self.keys)
         self.assertTrue(plan.tls)
         self.assertEqual(plan.arguments(), [f"reuse={self.lib}", f"reuse={self.user}", "facts=words"])
+
+    def test_modules_are_named_as_the_compiler_spelled_them(self) -> None:
+        # The compiler compares reuse= with its own forward-slash path; on
+        # Windows str(Path) has backslashes and would match no module.
+        spelled = "C:/work/lib.fk"
+        self.assertEqual(units.parse_units(f"v4-module id=0 origin=project start=0 end=1 path={spelled}\r\n")[0][0].spelling,
+                         spelled)
+        self.record["modules"][str(self.lib)]["spelling"] = spelled
+        self.write()
+        self.assertIn(f"reuse={spelled}", self.plan().arguments())
 
     def test_edit_keeps_only_modules_that_do_not_reach_it(self) -> None:
         self.user.write_text("use lib -- edited", encoding="utf-8")

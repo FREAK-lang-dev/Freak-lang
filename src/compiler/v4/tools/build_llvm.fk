@@ -87,7 +87,8 @@ task v4_build_llvm_named_argument(index: int) -> bool {
     give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index) or v4_build_llvm_debugdir_argument(index) or v4_build_llvm_reuse_argument(index)
 }
 
--- Tell MIR Build and codegen what the reuse= and facts= arguments say.
+-- Tell MIR Build and codegen what the reuse= and facts= arguments say, and
+-- print one `v4-unit-skipped <module>` line per module a reuse= names.
 task v4_build_llvm_reuse() -> void {
     pilot index = 3
     repeat until index >= process::args_count() {
@@ -96,7 +97,10 @@ task v4_build_llvm_reuse() -> void {
         if text.starts_with("reuse=") {
             pilot module_id = 0
             repeat until module_id >= v4_module_count() {
-                if "reuse=" + v4_module_path(module_id) == text { v4_mir_build_reuse_range(v4_module_start(module_id), v4_module_end(module_id)) }
+                if "reuse=" + v4_module_path(module_id) == text {
+                    v4_mir_build_reuse_range(v4_module_start(module_id), v4_module_end(module_id))
+                    say "v4-unit-skipped " + word_from_int(module_id)
+                }
                 module_id += 1
             }
         }
