@@ -2533,7 +2533,7 @@ task v4_codegen_llvm_rvalue_instruction(mir_id: int, body_id: int, rvalue_id: in
     }
     if v4_codegen_llvm_active_owned_mir == mir_id and kind == v4_mir_rvalue_const_word {
         pilot text = v4_mir_rvalue_text(mir_id, body_id, rvalue_id)
-        give back target + " = call i64 @freak_v4_word_from_bytes(i64 ptrtoint (ptr " + v4_codegen_llvm_word_literal_symbol(body_id, rvalue_id) + " to i64), i64 " + word_from_int(text.byte_length()) + ")"
+        give back target + " = call i64 @freak_v4_word_literal(i64 ptrtoint (ptr " + v4_codegen_llvm_word_literal_symbol(body_id, rvalue_id) + " to i64), i64 " + word_from_int(text.byte_length()) + ")"
     }
     if kind == v4_mir_rvalue_use_local {
         pilot local_id = v4_codegen_llvm_rvalue_local(mir_id, body_id, rvalue_id)
@@ -2951,7 +2951,9 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             }
             if place_id >= 0 and v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_global {
                 pilot global_ty = v4_mir_place_ty(mir_id, body_id, place_id)
+                if v4_mir_runtime_store_releases_global(mir_id, body_id, stmt_id) { v4_codegen_llvm_append_begin(mir_id, body_id, rvalue_id, 0 - 1, 0 - 1, v4_mir_place_text(mir_id, body_id, place_id), v4_codegen_llvm_global_symbol(v4_mir_place_text(mir_id, body_id, place_id))) }
                 pilot value_lines = v4_codegen_llvm_rvalue_tree_lines(mir_id, body_id, rvalue_id, v4_codegen_llvm_temp_value(body_id, rvalue_id))
+                v4_codegen_llvm_append_end()
                 value_lines = value_lines + v4_codegen_llvm_expected_lines(mir_id, body_id, rvalue_id, global_ty, expected_temp)
                 if v4_mir_runtime_store_releases_global(mir_id, body_id, stmt_id) {
                     -- Runtime MIR: the store releases the global's previous word.
@@ -2976,7 +2978,9 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             if read >= 0 { address = v4_codegen_llvm_compound_place_address(mir_id, body_id, place_id, v4_codegen_llvm_compound_read_site(mir_id, body_id, stmt_id, read)) } else { address = v4_codegen_llvm_place_address(parts, mir_id, body_id, place_id, "s" + word_from_int(stmt_id)) }
             pilot target_lines = word_join(parts)
             array_release(parts)
+            if field_ty == v4_ty_word and v4_mir_runtime_replace_drops_slot(mir_id, body_id, stmt_id) and not v4_mir_place_is_in_global(mir_id, body_id, place_id) { v4_codegen_llvm_append_begin(mir_id, body_id, rvalue_id, 0 - 1, place_id, "", address) }
             pilot value_lines = v4_codegen_llvm_rvalue_tree_lines(mir_id, body_id, rvalue_id, v4_codegen_llvm_temp_value(body_id, rvalue_id))
+            v4_codegen_llvm_append_end()
             value_lines = value_lines + v4_codegen_llvm_expected_lines(mir_id, body_id, rvalue_id, field_ty, expected_temp)
             pilot out = ""
             if read >= 0 { out = value_lines + target_lines } else { out = target_lines + value_lines }
@@ -2987,7 +2991,9 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
         if place_id >= 0 and v4_mir_place_kind(mir_id, body_id, place_id) == v4_mir_place_local { local_id = v4_mir_place_base(mir_id, body_id, place_id) }
         if local_id < 0 { local_id = v4_mir_find_local_visible_at(mir_id, body_id, target_name, v4_span_start(v4_mir_stmt_span(mir_id, body_id, stmt_id))) }
         pilot local_ty = v4_codegen_llvm_type(v4_mir_local_ty(mir_id, body_id, local_id))
+        if kind == v4_mir_stmt_assign and v4_mir_local_ty(mir_id, body_id, local_id) == v4_ty_word and v4_mir_runtime_local_owned(mir_id, body_id, local_id) { v4_codegen_llvm_append_begin(mir_id, body_id, rvalue_id, local_id, 0 - 1, "", v4_codegen_llvm_local_slot(local_id)) }
         pilot value_lines = v4_codegen_llvm_rvalue_tree_lines(mir_id, body_id, rvalue_id, v4_codegen_llvm_temp_value(body_id, rvalue_id))
+        v4_codegen_llvm_append_end()
         pilot expected_ty = v4_mir_local_ty(mir_id, body_id, local_id)
         value_lines = value_lines + v4_codegen_llvm_expected_lines(mir_id, body_id, rvalue_id, expected_ty, expected_temp)
         -- Replacing a `lend mut` word releases the caller's old word; the
@@ -6211,7 +6217,33 @@ task v4_codegen_llvm_owned_temporary_drop(mir: int, body: int, value: int, site:
     give back "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir, body, value) + ")\n"
 }
 
+-- Facts of the whole program that decide what the native entry sets up and
+-- releases: "words", "process" and "arrays". An incremental build that skips
+-- unchanged modules (v4_mir_build_reuse_range) cannot see what their bodies
+-- use, so it passes on the facts the build that compiled them reported. A
+-- fact that no longer holds costs the entry one harmless call.
+pilot v4_codegen_llvm_unit_facts_given: word = ""
+
+task v4_codegen_llvm_unit_facts_set(facts: word) -> void {
+    v4_codegen_llvm_unit_facts_given = facts
+}
+
+task v4_codegen_llvm_unit_fact_given(fact: word) -> bool {
+    give back v4_codegen_llvm_unit_facts_given != "" and ("," + v4_codegen_llvm_unit_facts_given + ",").contains("," + fact + ",")
+}
+
+-- The facts of this program, comma separated.
+task v4_codegen_llvm_unit_facts(mir_id: int) -> word {
+    pilot facts = ""
+    if v4_codegen_llvm_mir_has_owned_words(mir_id) { facts = facts + ",words" }
+    if v4_codegen_llvm_mir_uses_typed_process(mir_id) { facts = facts + ",process" }
+    if v4_codegen_llvm_mir_uses_bootstrap_intrinsics(mir_id) { facts = facts + ",arrays" }
+    if facts == "" { give back "" }
+    give back v4_slice(facts, 1, facts.length())
+}
+
 task v4_codegen_llvm_mir_uses_typed_process(mir: int) -> bool {
+    if v4_codegen_llvm_unit_fact_given("process") { give back true }
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir, body)
     repeat until body >= v4_mir_body_count(mir) {
@@ -6298,7 +6330,7 @@ task v4_codegen_llvm_scalar_sum_runtime_lines(mir: int) -> word {
     if parser_used { out = out + "declare void @freak_v4_word_parse_int_checked(i64, ptr, ptr)\n" }
     if arg_used { out = out + "declare void @freak_v4_process_arg_checked(i64, ptr, ptr)\n" }
     if count_used { out = out + "declare i64 @freak_v4_process_args_count()\n" }
-    if arg_used or count_used or arg_word_used { out = out + "declare void @freak_v4_process_setup_args(i64, i64)\n" }
+    if arg_used or count_used or arg_word_used or v4_codegen_llvm_unit_fact_given("process") { out = out + "declare void @freak_v4_process_setup_args(i64, i64)\n" }
     if fs_used { out = out + "declare void @freak_v4_fs_read(i64, ptr, ptr)\n" }
     give back out
 }
@@ -6334,6 +6366,7 @@ task v4_codegen_llvm_word_intrinsic_symbol(kind: word) -> word {
 -- Bootstrap builtins link the private compiler-array runtime and the
 -- snapshot word helpers. Declarations appear only when a module uses them.
 task v4_codegen_llvm_mir_uses_bootstrap_intrinsics(mir_id: int) -> bool {
+    if v4_codegen_llvm_unit_fact_given("arrays") { give back true }
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir_id, body)
     repeat until body >= v4_mir_body_count(mir_id) {
@@ -6496,6 +6529,7 @@ task v4_codegen_llvm_bootstrap_runtime_declarations(mir_id: int) -> word {
     pilot out = v1_words + "declare i64 @freak_v4_compiler_array_new()\ndeclare i64 @freak_v4_compiler_array_len(i64)\n"
     out = out + "declare void @freak_v4_compiler_array_push(i64, i64)\ndeclare i64 @freak_v4_compiler_array_get(i64, i64)\n"
     out = out + "declare void @freak_v4_compiler_array_set(i64, i64, i64)\ndeclare void @freak_v4_compiler_array_release(i64)\n"
+    out = out + "declare void @freak_v4_compiler_array_push_int(i64, i64)\ndeclare void @freak_v4_compiler_array_set_int(i64, i64, i64)\ndeclare i64 @freak_v4_compiler_array_get_int(i64, i64)\n"
     out = out + "declare i64 @freak_v4_compiler_array_join(i64)\ndeclare i64 @freak_v4_compiler_array_snapshot_lines(i64)\n"
     out = out + "declare void @freak_v4_compiler_array_shutdown()\n"
     out = out + "declare i64 @freak_v4_word_snapshot_escape(i64)\ndeclare i64 @freak_v4_word_snapshot_unescape(i64)\n"
@@ -6524,9 +6558,182 @@ task v4_codegen_llvm_word_intrinsic_args(mir_id: int, body_id: int, rvalue_id: i
     give back out
 }
 
+-- Integer columns. The V1 arrays store words, so an int goes in as
+-- word_from_int(value) and comes out through word_to_int(array_get(..)).
+-- Codegen hands the runtime the int itself in both places: the text is never
+-- made (the runtime writes it if the cell is ever read as a word).
+--
+-- The inner call that a fused call replaces (word_from_int in a push or set,
+-- array_get in a word_to_int), or -1 when the call is not one of these.
+task v4_codegen_llvm_int_cell_inner(mir_id: int, body_id: int, rvalue_id: int) -> int {
+    if v4_codegen_llvm_active_owned_mir != mir_id or rvalue_id < 0 { give back 0 - 1 }
+    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_call { give back 0 - 1 }
+    pilot kind = v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id)
+    pilot arg_id = 0 - 1
+    pilot wanted: word = "from_int"
+    if kind == "array_push" { arg_id = 1 }
+    if kind == "array_set" { arg_id = 2 }
+    if kind == "to_int" {
+        arg_id = 0
+        wanted = "array_get"
+    }
+    if arg_id < 0 or v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) != arg_id + 1 { give back 0 - 1 }
+    pilot lent = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
+    if v4_mir_rvalue_kind(mir_id, body_id, lent) != v4_mir_rvalue_lend { give back 0 - 1 }
+    pilot inner = v4_mir_rvalue_lhs(mir_id, body_id, lent)
+    if inner < 0 or v4_mir_rvalue_kind(mir_id, body_id, inner) != v4_mir_rvalue_call { give back 0 - 1 }
+    if v4_mir_word_intrinsic_kind(mir_id, body_id, inner) != wanted or not v4_mir_runtime_lend_releases_operand(mir_id, body_id, inner) { give back 0 - 1 }
+    give back inner
+}
+
+-- The decimal literal a push or set stores (`array_push(column, "0")`), or ""
+-- when the stored word is not one: an int cell holds it without a word.
+-- Only text word_from_int would write counts.
+task v4_codegen_llvm_int_cell_literal(mir_id: int, body_id: int, rvalue_id: int) -> word {
+    if v4_codegen_llvm_active_owned_mir != mir_id or rvalue_id < 0 { give back "" }
+    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_call { give back "" }
+    pilot kind = v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id)
+    if kind != "array_push" and kind != "array_set" { give back "" }
+    pilot lent = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) - 1)
+    if lent < 0 or v4_mir_rvalue_kind(mir_id, body_id, lent) != v4_mir_rvalue_lend { give back "" }
+    pilot literal = v4_mir_rvalue_lhs(mir_id, body_id, lent)
+    if literal < 0 or v4_mir_rvalue_kind(mir_id, body_id, literal) != v4_mir_rvalue_const_word { give back "" }
+    pilot text = v4_mir_rvalue_text(mir_id, body_id, literal)
+    if text.byte_length() > 20 or text.byte_length() == 0 { give back "" }
+    if word_from_int(word_to_int(text)) != text { give back "" }
+    give back text
+}
+
+-- Appending in place. `text = text + piece` reads text only to replace it,
+-- so the join may take over text's storage and grow it (the runtime does so
+-- when the word has one owner, and copies otherwise). Codegen marks the slot
+-- dead (0) where the join takes the word; Runtime MIR's drop at the store
+-- then finds nothing to release, so drop placement is unchanged.
+--
+-- The statement being emitted names the one join that may take its target.
+pilot v4_codegen_llvm_append_mir: int = 0 - 1
+pilot v4_codegen_llvm_append_body: int = 0 - 1
+pilot v4_codegen_llvm_append_join: int = 0 - 1
+pilot v4_codegen_llvm_append_slot: word = ""
+pilot v4_codegen_llvm_append_is_global: bool = false
+
+task v4_codegen_llvm_append_end() -> void {
+    v4_codegen_llvm_append_mir = 0 - 1
+    v4_codegen_llvm_append_body = 0 - 1
+    v4_codegen_llvm_append_join = 0 - 1
+    v4_codegen_llvm_append_slot = ""
+    v4_codegen_llvm_append_is_global = false
+}
+
+task v4_codegen_llvm_is_append_join(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    give back rvalue_id >= 0 and v4_codegen_llvm_append_join == rvalue_id and v4_codegen_llvm_append_body == body_id and v4_codegen_llvm_append_mir == mir_id
+}
+
+-- The word a concat's left operand reads, or -1 when this is no concat.
+task v4_codegen_llvm_concat_left(mir_id: int, body_id: int, rvalue_id: int) -> int {
+    if rvalue_id < 0 { give back 0 - 1 }
+    if v4_mir_rvalue_kind(mir_id, body_id, rvalue_id) != v4_mir_rvalue_call { give back 0 - 1 }
+    if v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id) != "concat" or v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) != 2 { give back 0 - 1 }
+    pilot left = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)
+    if v4_mir_rvalue_kind(mir_id, body_id, left) == v4_mir_rvalue_lend { give back v4_mir_rvalue_lhs(mir_id, body_id, left) }
+    give back left
+}
+
+-- Whether a concat may consume its left operand: a call result nobody else
+-- reads, which would be dropped right after the join.
+task v4_codegen_llvm_concat_takes_left(mir_id: int, body_id: int, rvalue_id: int) -> bool {
+    if v4_codegen_llvm_active_owned_mir != mir_id { give back false }
+    pilot left = v4_codegen_llvm_concat_left(mir_id, body_id, rvalue_id)
+    if left < 0 { give back false }
+    if v4_mir_rvalue_kind(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, 0)) != v4_mir_rvalue_lend { give back false }
+    give back v4_mir_rvalue_kind(mir_id, body_id, left) == v4_mir_rvalue_call and v4_mir_runtime_lend_releases_operand(mir_id, body_id, left)
+}
+
+-- Operands evaluated after the target's word was taken must not read it.
+-- Only shapes that plainly cannot are accepted (never a global or a field
+-- read, so local_id is -1 for those targets); anything else keeps the copy.
+task v4_codegen_llvm_append_operand_is_unrelated(mir_id: int, body_id: int, rvalue_id: int, local_id: int) -> bool {
+    if rvalue_id < 0 { give back false }
+    pilot kind = v4_mir_rvalue_kind(mir_id, body_id, rvalue_id)
+    if kind == v4_mir_rvalue_const_word or kind == v4_mir_rvalue_const_int { give back true }
+    if kind == v4_mir_rvalue_use_local { give back v4_codegen_llvm_rvalue_local(mir_id, body_id, rvalue_id) != local_id }
+    if kind == v4_mir_rvalue_lend { give back v4_codegen_llvm_append_operand_is_unrelated(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id), local_id) }
+    if kind == v4_mir_rvalue_call and v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id) != "" {
+        pilot arg = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) - 1
+        repeat until arg < 0 {
+            if not v4_codegen_llvm_append_operand_is_unrelated(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg), local_id) { give back false }
+            arg -= 1
+        }
+        give back true
+    }
+    give back false
+}
+
+-- Whether two places name the same local or the same field path of one.
+task v4_codegen_llvm_same_field_place(mir_id: int, body_id: int, left: int, right: int) -> bool {
+    if left < 0 or right < 0 { give back false }
+    pilot kind = v4_mir_place_kind(mir_id, body_id, left)
+    if v4_mir_place_kind(mir_id, body_id, right) != kind { give back false }
+    if kind == v4_mir_place_local { give back v4_mir_place_base(mir_id, body_id, left) == v4_mir_place_base(mir_id, body_id, right) }
+    if kind != v4_mir_place_field or v4_mir_place_field(mir_id, body_id, left) != v4_mir_place_field(mir_id, body_id, right) { give back false }
+    give back v4_codegen_llvm_same_field_place(mir_id, body_id, v4_mir_place_base(mir_id, body_id, left), v4_mir_place_base(mir_id, body_id, right))
+}
+
+-- Finds the join of `target = target + a + b ...` that reads the target: the
+-- innermost left operand. In the outermost join the right operand is
+-- evaluated before the target is taken, so it may be anything.
+-- The target is a local (local_id), a field path (field_place) or a global.
+task v4_codegen_llvm_append_begin(mir_id: int, body_id: int, rvalue_id: int, local_id: int, field_place: int, global_name: word, slot: word) -> void {
+    v4_codegen_llvm_append_end()
+    if v4_codegen_llvm_active_owned_mir != mir_id { give back }
+    pilot join = rvalue_id
+    pilot left = v4_codegen_llvm_concat_left(mir_id, body_id, join)
+    repeat until left < 0 or v4_codegen_llvm_concat_left(mir_id, body_id, left) < 0 {
+        if not v4_codegen_llvm_append_operand_is_unrelated(mir_id, body_id, v4_mir_rvalue_call_arg(mir_id, body_id, join, 1), local_id) { give back }
+        join = left
+        left = v4_codegen_llvm_concat_left(mir_id, body_id, join)
+    }
+    if left < 0 { give back }
+    if local_id >= 0 {
+        if v4_mir_rvalue_kind(mir_id, body_id, left) != v4_mir_rvalue_use_local or v4_codegen_llvm_rvalue_local(mir_id, body_id, left) != local_id { give back }
+    } else if field_place >= 0 {
+        if v4_mir_rvalue_kind(mir_id, body_id, left) != v4_mir_rvalue_use_place or not v4_codegen_llvm_same_field_place(mir_id, body_id, v4_mir_rvalue_lhs(mir_id, body_id, left), field_place) { give back }
+    } else {
+        if v4_mir_rvalue_kind(mir_id, body_id, left) != v4_mir_rvalue_use_symbol or v4_mir_rvalue_text(mir_id, body_id, left) != global_name { give back }
+        if not v4_mir_symbol_is_global(mir_id, global_name) { give back }
+        v4_codegen_llvm_append_is_global = true
+    }
+    v4_codegen_llvm_append_mir = mir_id
+    v4_codegen_llvm_append_body = body_id
+    v4_codegen_llvm_append_join = join
+    v4_codegen_llvm_append_slot = slot
+}
+
 task v4_codegen_llvm_word_intrinsic_instruction(mir_id: int, body_id: int, rvalue_id: int, target: word) -> word {
     pilot kind = v4_mir_word_intrinsic_kind(mir_id, body_id, rvalue_id)
     pilot args = v4_codegen_llvm_word_intrinsic_args(mir_id, body_id, rvalue_id, kind)
+    pilot int_cell_inner = v4_codegen_llvm_int_cell_inner(mir_id, body_id, rvalue_id)
+    pilot int_cell_literal = v4_codegen_llvm_int_cell_literal(mir_id, body_id, rvalue_id)
+    if int_cell_inner >= 0 or int_cell_literal != "" {
+        pilot operands = "i64 " + int_cell_literal
+        if int_cell_inner >= 0 { operands = v4_codegen_llvm_word_intrinsic_args(mir_id, body_id, int_cell_inner, v4_mir_word_intrinsic_kind(mir_id, body_id, int_cell_inner)) }
+        if kind == "to_int" { give back target + " = call i64 @freak_v4_compiler_array_get_int(" + operands + ")" }
+        -- The other operands, then the int in place of the last (word) one.
+        pilot last = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) - 1
+        pilot cell_args = ""
+        pilot arg_id = 0
+        repeat until arg_id >= last {
+            pilot child = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
+            cell_args = cell_args + "i64 " + v4_codegen_llvm_expected_value(mir_id, body_id, child, v4_ty_word_intrinsic_param_type(kind, arg_id), v4_codegen_llvm_word_arg_temp(body_id, rvalue_id, arg_id)) + ", "
+            arg_id += 1
+        }
+        give back "call void @freak_v4_compiler_" + kind + "_int(" + cell_args + operands + ")"
+    }
+    if v4_codegen_llvm_is_append_join(mir_id, body_id, rvalue_id) {
+        if v4_codegen_llvm_append_is_global { give back target + " = call i64 @freak_v4_word_append_global(i64 ptrtoint (ptr " + v4_codegen_llvm_append_slot + " to i64), " + args + ")" }
+        give back target + " = call i64 @freak_v4_word_append(" + args + ")\n  store i64 0, ptr " + v4_codegen_llvm_append_slot
+    }
+    if v4_codegen_llvm_concat_takes_left(mir_id, body_id, rvalue_id) { give back target + " = call i64 @freak_v4_word_append(" + args + ")" }
     if kind == "from_bool" {
         args = "i64 %word.bool." + word_from_int(body_id) + "." + word_from_int(rvalue_id)
     }
@@ -10060,13 +10267,15 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
         give back
     }
     if kind == v4_mir_rvalue_call {
+        pilot int_cell_inner = v4_codegen_llvm_int_cell_inner(mir_id, body_id, rvalue_id)
+        pilot int_cell_literal = v4_codegen_llvm_int_cell_literal(mir_id, body_id, rvalue_id)
         pilot target_rvalue = v4_codegen_llvm_call_target_rvalue(mir_id, body_id, rvalue_id)
         if target_rvalue >= 0 { v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, target_rvalue, v4_codegen_llvm_temp_value(body_id, target_rvalue), false) }
         pilot arg_id = 0
         pilot arg_count = v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id)
         repeat until arg_id >= arg_count {
             pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
-            if arg != target_rvalue { v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, arg, v4_codegen_llvm_temp_value(body_id, arg), false) }
+            if int_cell_literal != "" and arg_id == arg_count - 1 { v4_codegen_llvm_fragment_push(parts, "") } else if int_cell_inner >= 0 and arg_id == arg_count - 1 { v4_codegen_llvm_collect_int_cell_operands(parts, mir_id, body_id, int_cell_inner) } else if arg != target_rvalue { v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, arg, v4_codegen_llvm_temp_value(body_id, arg), false) }
             arg_id += 1
         }
         if arg_count == 0 and target_rvalue < 0 {
@@ -10121,12 +10330,36 @@ task v4_codegen_llvm_collect_owned_rvalue_lines(parts: int, mir_id: int, body_id
             pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, rvalue_id, arg_id)
             if v4_mir_rvalue_kind(mir_id, body_id, arg) == v4_mir_rvalue_lend {
                 pilot child = v4_mir_rvalue_lhs(mir_id, body_id, arg)
-                if v4_mir_rvalue_ty(mir_id, body_id, child) == v4_ty_word and v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) {
+                -- An int cell never made the inner word, and a join that
+                -- appends consumes its left operand itself.
+                pilot taken: bool = arg_id == 0 and (v4_codegen_llvm_is_append_join(mir_id, body_id, rvalue_id) or v4_codegen_llvm_concat_takes_left(mir_id, body_id, rvalue_id))
+                if v4_codegen_llvm_int_cell_inner(mir_id, body_id, rvalue_id) == child { taken = true }
+                -- A literal is constant data: releasing it does nothing.
+                if v4_mir_rvalue_kind(mir_id, body_id, child) == v4_mir_rvalue_const_word { taken = true }
+                if not taken and v4_mir_rvalue_ty(mir_id, body_id, child) == v4_ty_word and v4_mir_runtime_lend_releases_operand(mir_id, body_id, child) {
                     v4_codegen_llvm_fragment_push(parts, "  call void @freak_v4_word_drop(i64 " + v4_codegen_llvm_rvalue_value(mir_id, body_id, child) + ")\n")
                 }
             }
             arg_id -= 1
         }
+    }
+}
+
+-- The operands of the inner call of a fused int cell, without the call.
+task v4_codegen_llvm_collect_int_cell_operands(parts: int, mir_id: int, body_id: int, inner: int) -> void {
+    pilot kind = v4_mir_word_intrinsic_kind(mir_id, body_id, inner)
+    pilot count = v4_mir_rvalue_call_arg_count(mir_id, body_id, inner)
+    pilot arg_id = 0
+    repeat until arg_id >= count {
+        pilot arg = v4_mir_rvalue_call_arg(mir_id, body_id, inner, arg_id)
+        v4_codegen_llvm_collect_owned_rvalue_lines(parts, mir_id, body_id, arg, v4_codegen_llvm_temp_value(body_id, arg), false)
+        arg_id += 1
+    }
+    arg_id = 0
+    repeat until arg_id >= count {
+        pilot operand = v4_mir_rvalue_call_arg(mir_id, body_id, inner, arg_id)
+        v4_codegen_llvm_fragment_push(parts, v4_codegen_llvm_expected_lines(mir_id, body_id, operand, v4_ty_word_intrinsic_param_type(kind, arg_id), v4_codegen_llvm_word_arg_temp(body_id, inner, arg_id)))
+        arg_id += 1
     }
 }
 
@@ -10351,6 +10584,7 @@ task v4_codegen_llvm_type_holds_word(mir_id: int, type_text: word) -> bool {
 }
 
 task v4_codegen_llvm_mir_has_owned_words(mir_id: int) -> bool {
+    if v4_codegen_llvm_unit_fact_given("words") { give back true }
     pilot body = 0
     body = v4_codegen_llvm_next_emitted_body(mir_id, body)
     repeat until body >= v4_mir_body_count(mir_id) {
@@ -10833,8 +11067,10 @@ task v4_codegen_llvm_numeric_runtime_symbol_error(codegen_id: int) -> word {
 }
 
 task v4_codegen_llvm_word_runtime_declarations() -> word {
-    pilot out = "declare i64 @freak_v4_word_from_bytes(i64, i64)\n"
+    pilot out = "declare i64 @freak_v4_word_from_bytes(i64, i64)\ndeclare i64 @freak_v4_word_literal(i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_clone(i64)\ndeclare i64 @freak_v4_word_concat(i64, i64)\n"
+    out = out + "declare void @freak_v4_word_trust_storage()\n"
+    out = out + "declare i64 @freak_v4_word_append(i64, i64)\ndeclare i64 @freak_v4_word_append_global(i64, i64, i64)\n"
     out = out + "declare i64 @freak_v4_word_to_lower(i64)\n"
     out = out + "declare i64 @freak_v4_word_from_int(i64)\ndeclare i64 @freak_v4_word_from_bool(i64)\ndeclare i64 @freak_v4_word_from_num(double)\n"
     out = out + "declare i64 @freak_v4_word_to_int(i64)\ndeclare i64 @freak_v4_word_equal(i64, i64)\n"
@@ -11647,10 +11883,15 @@ task v4_codegen_llvm_runtime_symbol_error(codegen_id: int, symbol: word, params:
     give back ""
 }
 
--- A bootstrap program trusts the runtime's cached scalar counts, which V1
--- words effectively had; strict programs revalidate UTF-8 on every read.
+-- No V4 program can write into a word's bytes: words are immutable, no raw
+-- pointer to them exists, and C only ever borrows them read-only (a lend word
+-- parameter is const char* plus a length, bible 16.1). So a compiled
+-- program trusts the scalar count recorded when a word was made, and shares
+-- storage between copies. Only C callers of the runtime (its own probes) run
+-- without this, and have every word checked again on each read.
 task v4_codegen_llvm_bootstrap_entry_line(mir_id: int) -> word {
     if v4_ty_file_is_bootstrap(v4_mir_ty_id(mir_id)) { give back "  call void @freak_v4_word_v1_mode()\n" }
+    if v4_codegen_llvm_active_owned_mir == mir_id and v4_codegen_llvm_mir_has_owned_words(mir_id) { give back "  call void @freak_v4_word_trust_storage()\n" }
     give back ""
 }
 

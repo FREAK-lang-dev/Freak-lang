@@ -49,6 +49,7 @@ EXPECTED = {
     "dyn_owned_native.fk": ("pilot Takeru\npilot Takeru\ncount 6\npilot Cadet9\npilot Cadet30\npilot Cadet3\ncount 0\n"
                             "pilot Cadet6\n3\npilot Cadet2\nfarewell Cadet8\ntally #9\nsquad of count 0\nmedal #5\n"
                             "pilot Cadet12\n110\n"),
+    "word_append_native.fk": "seed-a-b\nseed-a-b\nonetwothree onetwo\nabcdabcd-abcdabcd\nxyz3/4\n150\n<0><1><2><3><38><39>\n★é! 3 6\ntstart startx;yy; 10\n",
     "drops_temporaries_native.fk": "40\n6\n50\n9\n3\n",
     # Copy of check_v4.NATIVE_PARITY_BLOCKER_PROGRAMS' word_uppercase row.
     "word_uppercase.fk": ("a\0b\nA\0B\nA\0B\nSTRASSE \u0399\u0308\u0301 FFI \u02bcN \u01c4\n"

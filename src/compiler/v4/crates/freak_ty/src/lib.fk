@@ -127,6 +127,39 @@ pilot v4_ty_copy_doctrine_cache_entry_count_value = 0
 pilot v4_ty_copy_doctrine_cache_capacity_value = 128
 pilot v4_ty_copy_doctrine_cache_next_row_value = 0
 pilot v4_ty_copy_doctrine_cache_restore_generation_value = 0
+-- Sealed facts. After the last signature is added, a build may seal one TY
+-- file: answers the readers used to derive from tokens on every call are then
+-- remembered until TY changes. An unsealed file computes every answer, so a
+-- missing seal costs time and never changes a result.
+pilot v4_ty_facts_ty = 0 - 1
+pilot v4_ty_facts_generation = 0
+pilot v4_ty_facts_unset = "#unset"
+-- Per signature, stored plus v4_ty_facts_int_bias so that 0 means unset and
+-- the usual -1 "none" answer is storable.
+pilot v4_ty_facts_int_bias = 2
+pilot v4_ty_facts_sig_generic_count = 0
+pilot v4_ty_facts_sig_ordinary = 1
+pilot v4_ty_facts_sig_variadic = 2
+pilot v4_ty_facts_sig_global = 3
+pilot v4_ty_facts_sig_width = 4
+pilot v4_ty_facts_sig_cells = 0
+-- Parameter types are remembered for the first few parameters only; a longer
+-- list computes the rest, so the width trades memory for speed.
+pilot v4_ty_facts_param_width = 8
+pilot v4_ty_facts_param_types = 0
+-- Mutable globals in signature order.
+pilot v4_ty_facts_globals = 0
+-- Distinct type texts, numbered by an open-addressed table of (type id + 1),
+-- and one row of remembered answers per type. The later columns belong to MIR.
+pilot v4_ty_facts_type_canonical = 0
+pilot v4_ty_facts_type_scalar_sum = 1
+pilot v4_ty_facts_type_shape_signature = 2
+pilot v4_ty_facts_type_hash_collection = 3
+pilot v4_ty_facts_type_width = 4
+pilot v4_ty_facts_types = 0
+pilot v4_ty_facts_type_cells = 0
+pilot v4_ty_facts_type_buckets = 0
+pilot v4_ty_facts_type_capacity = 0
 pilot v4_ty_ready = 0
 
 -- Source identity shim (architecture lane A1). These are the only tasks in
@@ -199,6 +232,131 @@ task v4_ty_init() -> void {
         v4_ty_copy_doctrine_cache_values = array_new()
         v4_ty_ready = 1
     }
+}
+
+-- Forget every sealed fact. Each TY mutator calls this before it writes.
+task v4_ty_facts_unseal() -> void {
+    if v4_ty_facts_ty < 0 { give back }
+    v4_ty_facts_ty = 0 - 1
+    array_release(v4_ty_facts_sig_cells)
+    array_release(v4_ty_facts_param_types)
+    array_release(v4_ty_facts_globals)
+    array_release(v4_ty_facts_types)
+    array_release(v4_ty_facts_type_cells)
+    array_release(v4_ty_facts_type_buckets)
+}
+
+-- A restore of any semantic layer below TY also ends the seal.
+task v4_ty_facts_are_sealed(ty_id: int) -> bool {
+    give back ty_id >= 0 and ty_id == v4_ty_facts_ty and v4_ty_facts_generation == v4_session_semantic_restore_generation()
+}
+
+-- The caller promises that lexing, parsing, HIR, resolve and TY of this file
+-- are finished. MIR, borrow checking and codegen only read them.
+task v4_ty_facts_seal(ty_id: int) -> void {
+    v4_ty_facts_unseal()
+    if v4_ty_file_exists(ty_id) == false { give back }
+    v4_ty_facts_sig_cells = array_new()
+    v4_ty_facts_param_types = array_new()
+    v4_ty_facts_globals = array_new()
+    v4_ty_facts_types = array_new()
+    v4_ty_facts_type_cells = array_new()
+    v4_ty_facts_type_buckets = array_new()
+    v4_ty_facts_type_capacity = 0
+    v4_ty_facts_generation = v4_session_semantic_restore_generation()
+    pilot count = v4_ty_signature_count(ty_id)
+    pilot sig_id = 0
+    repeat until sig_id >= count {
+        repeat v4_ty_facts_sig_width times { array_push(v4_ty_facts_sig_cells, "0") }
+        repeat v4_ty_facts_param_width times { array_push(v4_ty_facts_param_types, v4_ty_facts_unset) }
+        if v4_ty_signature_kind(ty_id, sig_id) == v4_ty_global_sig {
+            array_set(v4_ty_facts_sig_cells, sig_id * v4_ty_facts_sig_width + v4_ty_facts_sig_global, word_from_int(array_len(v4_ty_facts_globals) + v4_ty_facts_int_bias))
+            array_push(v4_ty_facts_globals, word_from_int(sig_id))
+        }
+        sig_id += 1
+    }
+    v4_ty_facts_types_grow()
+    -- A short table (memory ran out) leaves the file unsealed and correct.
+    if array_len(v4_ty_facts_sig_cells) != count * v4_ty_facts_sig_width or array_len(v4_ty_facts_param_types) != count * v4_ty_facts_param_width or v4_ty_facts_type_capacity == 0 {
+        v4_ty_facts_ty = ty_id
+        v4_ty_facts_unseal()
+        give back
+    }
+    v4_ty_facts_ty = ty_id
+}
+
+-- The remembered cell, or 0 when the fact is not known yet.
+task v4_ty_facts_sig_int(ty_id: int, sig_id: int, column: int) -> int {
+    if sig_id < 0 or not v4_ty_facts_are_sealed(ty_id) { give back 0 }
+    give back word_to_int(array_get(v4_ty_facts_sig_cells, sig_id * v4_ty_facts_sig_width + column))
+}
+
+task v4_ty_facts_sig_int_put(ty_id: int, sig_id: int, column: int, value: int) -> void {
+    if not v4_ty_facts_are_sealed(ty_id) or sig_id < 0 or sig_id >= v4_ty_signature_count(ty_id) { give back }
+    array_set(v4_ty_facts_sig_cells, sig_id * v4_ty_facts_sig_width + column, word_from_int(value + v4_ty_facts_int_bias))
+}
+
+-- Double the bucket table and number the known types again.
+task v4_ty_facts_types_grow() -> void {
+    pilot capacity = v4_ty_facts_type_capacity * 2
+    if capacity == 0 { capacity = 1024 }
+    if not v4_ty_child_handle_ensure_slot(v4_ty_facts_type_buckets, capacity - 1, "0") { give back }
+    pilot bucket = 0
+    repeat until bucket >= v4_ty_facts_type_capacity {
+        array_set(v4_ty_facts_type_buckets, bucket, "0")
+        bucket += 1
+    }
+    v4_ty_facts_type_capacity = capacity
+    pilot type_id = 0
+    repeat until type_id >= array_len(v4_ty_facts_types) {
+        pilot stored: word = array_get(v4_ty_facts_types, type_id)
+        array_set(v4_ty_facts_type_buckets, v4_ty_facts_type_bucket(stored), word_from_int(type_id + 1))
+        type_id += 1
+    }
+}
+
+-- The bucket that holds this text, or the free one where it belongs. The table
+-- is never more than half full, so a free bucket always ends the walk.
+task v4_ty_facts_type_bucket(type_text: word) -> int {
+    pilot checksum: int = type_text.checksum()
+    pilot bucket = checksum % v4_ty_facts_type_capacity
+    repeat until false {
+        pilot type_id = word_to_int(array_get(v4_ty_facts_type_buckets, bucket)) - 1
+        if type_id < 0 { give back bucket }
+        pilot stored: word = array_get(v4_ty_facts_types, type_id)
+        if stored == type_text { give back bucket }
+        bucket = (bucket + 1) % v4_ty_facts_type_capacity
+    }
+    give back bucket
+}
+
+-- Number a type text of the sealed file; -1 when nothing may be remembered.
+task v4_ty_facts_type_id(ty_id: int, type_text: word) -> int {
+    if not v4_ty_facts_are_sealed(ty_id) { give back 0 - 1 }
+    pilot bucket = v4_ty_facts_type_bucket(type_text)
+    pilot type_id = word_to_int(array_get(v4_ty_facts_type_buckets, bucket)) - 1
+    if type_id >= 0 { give back type_id }
+    type_id = array_len(v4_ty_facts_types)
+    if 2 * (type_id + 1) > v4_ty_facts_type_capacity {
+        v4_ty_facts_types_grow()
+        if 2 * (type_id + 1) > v4_ty_facts_type_capacity { give back 0 - 1 }
+        bucket = v4_ty_facts_type_bucket(type_text)
+    }
+    if not v4_ty_child_handle_ensure_slot(v4_ty_facts_type_cells, (type_id + 1) * v4_ty_facts_type_width - 1, v4_ty_facts_unset) { give back 0 - 1 }
+    array_push(v4_ty_facts_types, type_text)
+    if array_len(v4_ty_facts_types) != type_id + 1 { give back 0 - 1 }
+    array_set(v4_ty_facts_type_buckets, bucket, word_from_int(type_id + 1))
+    give back type_id
+}
+
+task v4_ty_facts_type_get(type_id: int, column: int) -> word {
+    if type_id < 0 { give back v4_ty_facts_unset }
+    give back array_get(v4_ty_facts_type_cells, type_id * v4_ty_facts_type_width + column)
+}
+
+task v4_ty_facts_type_put(type_id: int, column: int, value: word) -> void {
+    if type_id < 0 { give back }
+    array_set(v4_ty_facts_type_cells, type_id * v4_ty_facts_type_width + column, value)
 }
 
 task v4_ty_file_new(file_id: int, resolve_id: int) -> int {
@@ -1719,7 +1877,12 @@ task v4_ty_canonical_type_depth_seen(ty_id: int, type_text: word, seen_aliases: 
 }
 
 task v4_ty_canonical_type(ty_id: int, type_text: word) -> word {
-    give back v4_ty_canonical_type_depth_seen(ty_id, type_text, "", 0)
+    pilot fact = v4_ty_facts_type_id(ty_id, type_text)
+    pilot known = v4_ty_facts_type_get(fact, v4_ty_facts_type_canonical)
+    if known != v4_ty_facts_unset { give back known }
+    known = v4_ty_canonical_type_depth_seen(ty_id, type_text, "", 0)
+    v4_ty_facts_type_put(fact, v4_ty_facts_type_canonical, known)
+    give back known
 }
 
 task v4_ty_canonical_type_in_signature_depth(ty_id: int, sig_id: int, type_text: word, depth: int) -> word {
@@ -2294,6 +2457,15 @@ task v4_ty_is_nominal_prelude_dyn_carrier(ty_id: int, type_text: word) -> bool {
 
 -- Carrier spelling alone does not establish prelude ownership or layout.
 task v4_ty_native_scalar_sum_kind(ty_id: int, type_text: word) -> word {
+    pilot fact = v4_ty_facts_type_id(ty_id, type_text)
+    pilot known = v4_ty_facts_type_get(fact, v4_ty_facts_type_scalar_sum)
+    if known != v4_ty_facts_unset { give back known }
+    known = v4_ty_native_scalar_sum_kind_compute(ty_id, type_text)
+    v4_ty_facts_type_put(fact, v4_ty_facts_type_scalar_sum, known)
+    give back known
+}
+
+task v4_ty_native_scalar_sum_kind_compute(ty_id: int, type_text: word) -> word {
     if not v4_ty_file_exists(ty_id) { give back "" }
     pilot canonical = v4_ty_canonical_type(ty_id, type_text)
     if not v4_ty_is_generic_instance_type(canonical) { give back "" }
@@ -5000,6 +5172,14 @@ task v4_ty_signature_generic_text(ty_id: int, sig_id: int) -> word {
 }
 
 task v4_ty_signature_generic_count(ty_id: int, sig_id: int) -> int {
+    pilot known = v4_ty_facts_sig_int(ty_id, sig_id, v4_ty_facts_sig_generic_count)
+    if known != 0 { give back known - v4_ty_facts_int_bias }
+    pilot answer = v4_ty_signature_generic_count_compute(ty_id, sig_id)
+    v4_ty_facts_sig_int_put(ty_id, sig_id, v4_ty_facts_sig_generic_count, answer)
+    give back answer
+}
+
+task v4_ty_signature_generic_count_compute(ty_id: int, sig_id: int) -> int {
     pilot stream_id = v4_ty_signature_stream_id(ty_id)
     pilot open_token = v4_ty_signature_generic_open_token(ty_id, sig_id)
     pilot close_token = v4_ty_signature_generic_close_token(ty_id, sig_id)
@@ -5686,11 +5866,17 @@ task v4_ty_signature_param_surface_type(ty_id: int, sig_id: int, param_id: int) 
 }
 
 task v4_ty_signature_param_type(ty_id: int, sig_id: int, param_id: int) -> word {
-    pilot surface_type = v4_ty_signature_param_surface_type(ty_id, sig_id, param_id)
-    if v4_ty_is_variadic_param_surface(surface_type) {
-        give back v4_ty_unknown
+    pilot cell = 0 - 1
+    if param_id >= 0 and param_id < v4_ty_facts_param_width and sig_id >= 0 and sig_id < v4_ty_signature_count(ty_id) and v4_ty_facts_are_sealed(ty_id) {
+        cell = sig_id * v4_ty_facts_param_width + param_id
+        pilot known: word = array_get(v4_ty_facts_param_types, cell)
+        if known != v4_ty_facts_unset { give back known }
     }
-    give back v4_ty_canonical_type_in_signature(ty_id, sig_id, surface_type)
+    pilot surface_type = v4_ty_signature_param_surface_type(ty_id, sig_id, param_id)
+    pilot param_ty = v4_ty_unknown
+    if not v4_ty_is_variadic_param_surface(surface_type) { param_ty = v4_ty_canonical_type_in_signature(ty_id, sig_id, surface_type) }
+    if cell >= 0 { array_set(v4_ty_facts_param_types, cell, param_ty) }
+    give back param_ty
 }
 
 task v4_ty_signature_function_value_type(ty_id: int, sig_id: int) -> word {
@@ -5767,6 +5953,14 @@ task v4_ty_signature_param_is_variadic(ty_id: int, sig_id: int, param_id: int) -
 }
 
 task v4_ty_signature_variadic_param_id(ty_id: int, sig_id: int) -> int {
+    pilot known = v4_ty_facts_sig_int(ty_id, sig_id, v4_ty_facts_sig_variadic)
+    if known != 0 { give back known - v4_ty_facts_int_bias }
+    pilot answer = v4_ty_signature_variadic_param_id_compute(ty_id, sig_id)
+    v4_ty_facts_sig_int_put(ty_id, sig_id, v4_ty_facts_sig_variadic, answer)
+    give back answer
+}
+
+task v4_ty_signature_variadic_param_id_compute(ty_id: int, sig_id: int) -> int {
     pilot param_id = 0
     pilot param_count = v4_ty_signature_param_count(ty_id, sig_id)
     repeat until param_id >= param_count {
@@ -6450,15 +6644,16 @@ task v4_ty_task_return_span_from_tokens(stream_id: int, start_token: int, end_to
 }
 
 task v4_ty_signature_is_ordinary_hir_task(ty_id: int, sig_id: int) -> bool {
-    if sig_id < 0 or sig_id >= v4_ty_signature_count(ty_id) or v4_ty_signature_kind(ty_id, sig_id) != v4_ty_task_sig or v4_ty_signature_extern_member_id(ty_id, sig_id) >= 0 {
-        give back false
+    pilot known = v4_ty_facts_sig_int(ty_id, sig_id, v4_ty_facts_sig_ordinary)
+    if known != 0 { give back known == v4_ty_facts_int_bias + 1 }
+    pilot answer = 0
+    if sig_id >= 0 and sig_id < v4_ty_signature_count(ty_id) and v4_ty_signature_kind(ty_id, sig_id) == v4_ty_task_sig and v4_ty_signature_extern_member_id(ty_id, sig_id) < 0 {
+        pilot hir_id = v4_ty_signature_hir_id(ty_id)
+        pilot hir_item = v4_ty_signature_hir_item(ty_id, sig_id)
+        if hir_id >= 0 and hir_item >= 0 and hir_item < v4_hir_item_count(hir_id) and v4_hir_item_is_ordinary_task(hir_id, hir_item) { answer = 1 }
     }
-    pilot hir_id = v4_ty_signature_hir_id(ty_id)
-    pilot hir_item = v4_ty_signature_hir_item(ty_id, sig_id)
-    if hir_id < 0 or hir_item < 0 or hir_item >= v4_hir_item_count(hir_id) {
-        give back false
-    }
-    give back v4_hir_item_is_ordinary_task(hir_id, hir_item)
+    v4_ty_facts_sig_int_put(ty_id, sig_id, v4_ty_facts_sig_ordinary, answer)
+    give back answer == 1
 }
 
 task v4_ty_ordinary_task_explicit_return_from_hir(hir_id: int, hir_item: int) -> word {
@@ -9873,6 +10068,7 @@ task v4_ty_copy_doctrine_cache_store(ty_id: int, sig_id: int, actual_ty: word, m
 
 task v4_ty_copy_doctrine_cache_reset() -> void {
     v4_ty_init()
+    v4_ty_facts_unseal()
     v4_ty_copy_doctrine_cache_entry_count_value = 0
     v4_ty_copy_doctrine_cache_next_row_value = 0
     v4_ty_copy_doctrine_cache_restore_generation_value = v4_session_semantic_restore_generation()
@@ -13644,6 +13840,7 @@ task v4_ty_index_element_type(container_ty: word) -> word {
 }
 
 task v4_ty_add_signature(ty_id: int, def_id: word, sig_kind: word, sig_name: word, sig_display: word, hir_item: int) -> int {
+    v4_ty_facts_unseal()
     pilot sig_id = v4_ty_signature_count(ty_id)
     if v4_ty_child_handle_ensure_slot(v4_ty_defs_handle(ty_id), sig_id, "") == false {
         give back 0 - 1

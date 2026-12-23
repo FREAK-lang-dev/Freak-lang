@@ -72,10 +72,40 @@ task v4_build_llvm_units_argument(index: int) -> bool {
     give back text.starts_with("units=")
 }
 
--- Named arguments (std=, units=, debug=, debugdir=) are skipped when counting
--- positional ones.
+-- `reuse=<module path>` (repeatable, multi-module builds) names a module
+-- whose native object the build tool already has: its bodies are not lowered
+-- again. `facts=<list>` hands back the `v4-unit-facts` line of the build that
+-- made those objects.
+task v4_build_llvm_reuse_argument(index: int) -> bool {
+    pilot text = process::arg(index)
+    give back text.starts_with("reuse=") or text.starts_with("facts=")
+}
+
+-- Named arguments (std=, units=, debug=, debugdir=, reuse=, facts=) are
+-- skipped when counting positional ones.
 task v4_build_llvm_named_argument(index: int) -> bool {
-    give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index) or v4_build_llvm_debugdir_argument(index)
+    give back v4_build_llvm_std_argument(index) or v4_build_llvm_units_argument(index) or v4_build_llvm_debug_argument(index) or v4_build_llvm_debugdir_argument(index) or v4_build_llvm_reuse_argument(index)
+}
+
+-- Tell MIR Build and codegen what the reuse= and facts= arguments say, and
+-- print one `v4-unit-skipped <module>` line per module a reuse= names.
+task v4_build_llvm_reuse() -> void {
+    pilot index = 3
+    repeat until index >= process::args_count() {
+        pilot text = process::arg(index)
+        if text.starts_with("facts=") { v4_codegen_llvm_unit_facts_set(v4_slice(text, 6, text.length())) }
+        if text.starts_with("reuse=") {
+            pilot module_id = 0
+            repeat until module_id >= v4_module_count() {
+                if "reuse=" + v4_module_path(module_id) == text {
+                    v4_mir_build_reuse_range(v4_module_start(module_id), v4_module_end(module_id))
+                    say "v4-unit-skipped " + word_from_int(module_id)
+                }
+                module_id += 1
+            }
+        }
+        index += 1
+    }
 }
 
 -- Whether the build was given `units=on`.
@@ -88,12 +118,14 @@ task v4_build_llvm_units_requested() -> bool {
     give back false
 }
 
--- One `v4-unit-edge <importer> <target>` line per module dependency and one
--- `v4-unit-body module=<id> kind=task|instance|init symbol=<symbol>` line
+-- One `v4-unit-edge <importer> <target>` line per module dependency, one
+-- `v4-unit-scope <module> <name>` line per name that got a module scope and
+-- one `v4-unit-body module=<id> kind=task|instance|init symbol=<symbol>` line
 -- per emitted body, after a module build succeeded. A one-file build, or a
 -- build without units=on, prints nothing.
 task v4_build_llvm_units(mir: int, codegen: int) -> void {
     if not v4_build_llvm_units_requested() or not v4_module_build_active() { give back }
+    say "v4-unit-facts " + v4_codegen_llvm_unit_facts(mir)
     pilot edges = v4_module_edges()
     pilot line_start = 1
     pilot at = 1
@@ -102,6 +134,16 @@ task v4_build_llvm_units(mir: int, codegen: int) -> void {
             pilot pair = v4_slice(edges, line_start, at)
             pilot sep = v4_index_of_from(pair, ">", 0)
             say "v4-unit-edge " + v4_slice(pair, 0, sep) + " " + v4_slice(pair, sep + 1, pair.length())
+            line_start = at + 1
+        }
+        at += 1
+    }
+    pilot names = v4_resolve_scoped_names()
+    line_start = 0
+    at = 0
+    repeat until at >= names.length() {
+        if names.char_at(at) == "\n" {
+            say "v4-unit-scope " + v4_slice(names, line_start, at)
             line_start = at + 1
         }
         at += 1
@@ -266,6 +308,9 @@ task v4_build_llvm_source(path: word, entry: word) -> void {
         diag_ty += 1
     }
     if v4_build_llvm_abort(errors, "ty") { give back }
+    -- Nothing below changes lexing, parsing, HIR, resolve or TY facts.
+    v4_ty_facts_seal(ty)
+    if v4_module_build_active() { v4_build_llvm_reuse() }
     pilot mir = v4_mir_lower_ty_with_closure_bodies(0, ty)
     say "v4-build-stage=mir diagnostics=" + word_from_int(v4_mir_diag_count(mir))
     pilot diag_mir = 0

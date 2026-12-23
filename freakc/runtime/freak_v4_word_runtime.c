@@ -66,36 +66,80 @@ static size_t freak_v4_word_count(const unsigned char* data, size_t length) {
     return count;
 }
 
-static size_t freak_v4_word_size(int64_t value) {
+/* The live record behind a word. Every operation checks its operands here,
+   once, and then reads length and count from the record. */
+static freak_llvm_owned_word* freak_v4_word_live(int64_t value) {
     if (!value) freak_v4_word_panic("word value has been consumed");
-    size_t length;
-    if (!freak_llvm_word_owned_size(value, &length)) {
-        freak_v4_word_panic("word value is not live owned storage");
-    }
-    if (length > (size_t)INT64_MAX) freak_v4_word_panic("byte length overflow");
-    return length;
+    freak_llvm_owned_word* owned = freak_llvm_word_record(value);
+    if (!owned) freak_v4_word_panic("word value is not live owned storage");
+    if (owned->length > (size_t)INT64_MAX) freak_v4_word_panic("byte length overflow");
+    return owned;
+}
+
+static size_t freak_v4_word_size(int64_t value) {
+    return freak_v4_word_live(value)->length;
 }
 
 static const unsigned char* freak_v4_word_data(int64_t value) {
     return (const unsigned char*)(uintptr_t)value;
 }
 
-/* Set once by a bootstrap-mode entry. Only then are cached scalar counts
- * trusted; otherwise every observation revalidates UTF-8, so storage that
+/* Set once by the entry of a compiled program, whose words nothing can write
+ * into. Only then are cached scalar counts trusted and allocations shared;
+ * otherwise every observation revalidates UTF-8, so storage that a C caller
  * changed behind the runtime still reaches the named panic. */
 static int freak_v4_word_cache_trusted = 0;
+
+void freak_v4_word_trust_storage(void) {
+    freak_v4_word_cache_trusted = 1;
+}
 
 void freak_v4_word_v1_mode(void) {
     freak_v4_word_cache_trusted = 1;
 }
 
+/* Scalar count of a live word: cached when the cache is trusted, and always
+ * for constant bytes, which nothing can rewrite. */
+static size_t freak_v4_word_scalars(freak_llvm_owned_word* owned) {
+    if (owned->scalar_length == owned->length &&
+            (freak_v4_word_cache_trusted || owned->storage == FREAK_LLVM_WORD_STATIC)) {
+        return owned->scalar_count;
+    }
+    owned->scalar_count = freak_v4_word_count((const unsigned char*)owned->pointer, owned->length);
+    owned->scalar_length = owned->length;
+    return owned->scalar_count;
+}
+
 static size_t freak_v4_word_scalar_count(int64_t value) {
-    size_t length = freak_v4_word_size(value);
-    size_t count;
-    if (freak_v4_word_cache_trusted && freak_llvm_word_scalar_cache_get(value, &count)) return count;
-    count = freak_v4_word_count(freak_v4_word_data(value), length);
-    freak_llvm_word_scalar_cache_set(value, count);
-    return count;
+    return freak_v4_word_scalars(freak_v4_word_live(value));
+}
+
+static int64_t freak_v4_word_value(const freak_llvm_owned_word* owned) {
+    return (int64_t)(uintptr_t)owned->pointer;
+}
+
+/* A fresh one-owner word of length bytes; the caller fills them in. */
+static freak_llvm_owned_word* freak_v4_word_new(size_t length, size_t scalar_count, const char* doing) {
+    bool untracked;
+    freak_llvm_owned_word* owned = freak_llvm_word_record_alloc(length, &untracked);
+    if (!owned) freak_v4_word_panic(untracked ? "out of memory tracking owned storage" : doing);
+    ((char*)owned->pointer)[length] = '\0';
+    owned->scalar_length = length;
+    owned->scalar_count = scalar_count;
+    return owned;
+}
+
+/* A word holding a copy of valid UTF-8 whose scalar count is known. */
+static int64_t freak_v4_word_copy_counted(const unsigned char* data, size_t length, size_t scalar_count) {
+    /* Compiled programs share one constant word per ASCII byte: char_at loops
+       would otherwise allocate for every character. */
+    if (length == 1 && freak_v4_word_cache_trusted) {
+        freak_llvm_owned_word* byte = freak_llvm_word_record_ascii(data[0]);
+        if (byte) return freak_v4_word_value(byte);
+    }
+    freak_llvm_owned_word* owned = freak_v4_word_new(length, scalar_count, "out of memory copying owned storage");
+    if (length) memcpy(owned->pointer, data, length);
+    return freak_v4_word_value(owned);
 }
 
 static int64_t freak_v4_word_adopt(char* data, size_t length) {
@@ -120,58 +164,111 @@ int64_t freak_v4_word_from_bytes(int64_t data, int64_t byte_length) {
     }
     const unsigned char* source = (const unsigned char*)(uintptr_t)data;
     size_t count = freak_v4_word_count(source, length);
-    char* copy = (char*)malloc(length + 1);
-    if (!copy) freak_v4_word_panic("out of memory copying owned storage");
-    if (length) memcpy(copy, source, length);
-    copy[length] = '\0';
-    int64_t result = freak_v4_word_adopt(copy, length);
-    freak_llvm_word_scalar_cache_set(result, count);
-    return result;
+    freak_llvm_owned_word* owned = freak_v4_word_new(length, count, "out of memory copying owned storage");
+    if (length) memcpy(owned->pointer, source, length);
+    return freak_v4_word_value(owned);
+}
+
+int64_t freak_v4_word_literal(int64_t data, int64_t byte_length) {
+    freak_llvm_owned_word* owned = freak_llvm_word_record(data);
+    if (owned) return data;
+    size_t length = (size_t)byte_length;
+    const unsigned char* source = (const unsigned char*)(uintptr_t)data;
+    owned = freak_llvm_word_record_static((const char*)source, length, freak_v4_word_count(source, length));
+    if (!owned) freak_v4_word_panic("out of memory tracking owned storage");
+    return data;
 }
 
 /* Bootstrap-mode word copies share the immutable allocation, as V1 words
  * did; each owner still drops its own share. */
+int64_t freak_v4_word_store_share(int64_t value) {
+    if (!freak_v4_word_cache_trusted) return 0;
+    freak_llvm_owned_word* owned = freak_v4_word_live(value);
+    if (owned->storage == FREAK_LLVM_WORD_STATIC) return value;
+    if (owned->refs == SIZE_MAX) return 0;
+    owned->refs += 1;
+    return value;
+}
+
 int64_t freak_v4_word_v1_share(int64_t value) {
-    (void)freak_v4_word_size(value);
-    int64_t shared = freak_llvm_word_share(value);
-    return shared ? shared : freak_v4_word_clone(value);
+    freak_llvm_owned_word* owned = freak_v4_word_live(value);
+    if (owned->storage == FREAK_LLVM_WORD_STATIC) return value;
+    if (owned->refs == SIZE_MAX) return freak_v4_word_clone(value);
+    owned->refs += 1;
+    return value;
 }
 
 int64_t freak_v4_word_clone(int64_t value) {
-    return freak_v4_word_from_bytes(value, (int64_t)freak_v4_word_size(value));
+    freak_llvm_owned_word* owned = freak_v4_word_live(value);
+    if (owned->storage == FREAK_LLVM_WORD_STATIC) return value;
+    if (freak_v4_word_cache_trusted && owned->refs != SIZE_MAX) {
+        owned->refs += 1;
+        return value;
+    }
+    return freak_v4_word_copy_counted((const unsigned char*)owned->pointer, owned->length, freak_v4_word_scalars(owned));
+}
+
+static size_t freak_v4_word_joined_length(size_t left, size_t right) {
+    if (right > (size_t)INT64_MAX - left || right >= SIZE_MAX - left) {
+        freak_v4_word_panic("concatenation length overflow");
+    }
+    return left + right;
+}
+
+/* Two complete UTF-8 words join at a scalar boundary, so their counts add.
+   A compiled program then reads the count instead of rescanning the growing
+   word on the next concatenation. */
+static int64_t freak_v4_word_join(freak_llvm_owned_word* left, freak_llvm_owned_word* right) {
+    size_t length = freak_v4_word_joined_length(left->length, right->length);
+    size_t count = freak_v4_word_scalars(left) + freak_v4_word_scalars(right);
+    freak_llvm_owned_word* joined = freak_v4_word_new(length, count, "out of memory concatenating words");
+    char* bytes = (char*)joined->pointer;
+    if (left->length) memcpy(bytes, left->pointer, left->length);
+    if (right->length) memcpy(bytes + left->length, right->pointer, right->length);
+    return freak_v4_word_value(joined);
 }
 
 int64_t freak_v4_word_concat(int64_t left, int64_t right) {
-    size_t left_length = freak_v4_word_size(left);
-    size_t right_length = freak_v4_word_size(right);
-    if (right_length > (size_t)INT64_MAX - left_length ||
-            right_length >= SIZE_MAX - left_length) {
-        freak_v4_word_panic("concatenation length overflow");
+    freak_llvm_owned_word* first = freak_v4_word_live(left);
+    return freak_v4_word_join(first, freak_v4_word_live(right));
+}
+
+int64_t freak_v4_word_append(int64_t left, int64_t right) {
+    freak_llvm_owned_word* first = freak_v4_word_live(left);
+    freak_llvm_owned_word* second = freak_v4_word_live(right);
+    size_t length = freak_v4_word_joined_length(first->length, second->length);
+    bool sole_owner = first->storage != FREAK_LLVM_WORD_STATIC && first->refs == 1 && first != second;
+    if (sole_owner && (first->storage == FREAK_LLVM_WORD_BUFFER || length < first->capacity)) {
+        size_t count = freak_v4_word_scalars(first) + freak_v4_word_scalars(second);
+        if (!freak_llvm_word_record_append(first, (const char*)second->pointer, second->length)) {
+            freak_v4_word_panic("out of memory concatenating words");
+        }
+        first->scalar_length = length;
+        first->scalar_count = count;
+        return freak_v4_word_value(first);
     }
-    size_t left_count = freak_v4_word_scalar_count(left);
-    size_t right_count = freak_v4_word_scalar_count(right);
-    size_t length = left_length + right_length;
-    char* joined = (char*)malloc(length + 1);
-    if (!joined) freak_v4_word_panic("out of memory concatenating words");
-    if (left_length) memcpy(joined, freak_v4_word_data(left), left_length);
-    if (right_length) memcpy(joined + left_length, freak_v4_word_data(right), right_length);
-    joined[length] = '\0';
-    int64_t result = freak_v4_word_adopt(joined, length);
-    /* Two complete UTF-8 words join at a scalar boundary, so the counts
-       add. Bootstrap mode then reads the count instead of rescanning the
-       growing word on the next concatenation (the cache is untrusted, and
-       rechecked, everywhere else). */
-    freak_llvm_word_scalar_cache_set(result, left_count + right_count);
-    return result;
+    int64_t joined = freak_v4_word_join(first, second);
+    freak_llvm_word_release_replaced(left, 0);
+    return joined;
+}
+
+int64_t freak_v4_word_append_global(int64_t slot, int64_t left, int64_t right) {
+    int64_t* global = (int64_t*)(uintptr_t)slot;
+    freak_llvm_owned_word* first = freak_v4_word_live(left);
+    if (*global == left && first->storage != FREAK_LLVM_WORD_STATIC && first->refs == 2) {
+        *global = 0;
+        first->refs = 1;
+    }
+    return freak_v4_word_append(left, right);
 }
 
 int64_t freak_v4_word_equal(int64_t left, int64_t right) {
-    size_t left_length = freak_v4_word_size(left);
-    size_t right_length = freak_v4_word_size(right);
-    (void)freak_v4_word_scalar_count(left);
-    (void)freak_v4_word_scalar_count(right);
-    return left_length == right_length &&
-        (!left_length || !memcmp(freak_v4_word_data(left), freak_v4_word_data(right), left_length));
+    freak_llvm_owned_word* first = freak_v4_word_live(left);
+    freak_llvm_owned_word* second = freak_v4_word_live(right);
+    (void)freak_v4_word_scalars(first);
+    (void)freak_v4_word_scalars(second);
+    return first->length == second->length &&
+        (!first->length || !memcmp(first->pointer, second->pointer, first->length));
 }
 
 void freak_v4_word_say(int64_t value) {
@@ -186,17 +283,15 @@ void freak_v4_word_say_err(int64_t value) {
 
 void freak_v4_word_drop(int64_t value) {
     if (!value) return;
-    (void)freak_v4_word_size(value);
-    freak_llvm_word_release_replaced(value, 0);
+    if (!freak_llvm_word_release_owned(value)) freak_v4_word_panic("word value is not live owned storage");
 }
 
 /* Decimal digits written directly, as V3.5's word_from_int does: the same
    text as "%" PRId64 (a '-' for negatives, no padding), without the
    snprintf call. The magnitude is unsigned, so INT64_MIN needs no special
    case; 20 digits and a sign always fit. */
-int64_t freak_v4_word_from_int(int64_t value) {
-    char buffer[32];
-    char* end = buffer + sizeof(buffer);
+const char* freak_v4_word_int_text(int64_t value, char buffer[FREAK_V4_INT_TEXT_BYTES], size_t* length) {
+    char* end = buffer + FREAK_V4_INT_TEXT_BYTES;
     char* start = end;
     uint64_t magnitude = value < 0 ? (uint64_t)0 - (uint64_t)value : (uint64_t)value;
     do {
@@ -204,7 +299,33 @@ int64_t freak_v4_word_from_int(int64_t value) {
         magnitude /= 10;
     } while (magnitude);
     if (value < 0) *--start = '-';
-    return freak_v4_word_from_bytes((int64_t)(uintptr_t)start, (int64_t)(end - start));
+    *length = (size_t)(end - start);
+    return start;
+}
+
+int64_t freak_v4_word_from_int(int64_t value) {
+    char buffer[FREAK_V4_INT_TEXT_BYTES];
+    size_t length;
+    const char* text = freak_v4_word_int_text(value, buffer, &length);
+    return freak_v4_word_copy_counted((const unsigned char*)text, length, length);
+}
+
+int64_t freak_v4_word_try_from_int(int64_t value) {
+    char buffer[FREAK_V4_INT_TEXT_BYTES];
+    size_t length;
+    const char* text = freak_v4_word_int_text(value, buffer, &length);
+    if (length == 1 && freak_v4_word_cache_trusted) {
+        freak_llvm_owned_word* digit = freak_llvm_word_record_ascii((unsigned char)*text);
+        if (digit) return freak_v4_word_value(digit);
+    }
+    bool untracked;
+    freak_llvm_owned_word* owned = freak_llvm_word_record_alloc(length, &untracked);
+    if (!owned) return 0;
+    memcpy(owned->pointer, text, length);
+    ((char*)owned->pointer)[length] = '\0';
+    owned->scalar_length = length;
+    owned->scalar_count = length;
+    return freak_v4_word_value(owned);
 }
 
 int64_t freak_v4_word_from_bool(int64_t value) {
@@ -231,7 +352,7 @@ void freak_v4_word_parse_int_checked(int64_t value, int64_t* out_is_some,
     size_t length = freak_v4_word_size(value);
     if (length == SIZE_MAX) freak_v4_word_panic("byte length overflow");
     const unsigned char* data = freak_v4_word_data(value);
-    (void)freak_v4_word_count(data, length);
+    (void)freak_v4_word_scalar_count(value);
 
     size_t offset = 0;
     bool negative = false;
@@ -267,17 +388,19 @@ int64_t freak_v4_word_length(int64_t value) {
 }
 
 int64_t freak_v4_word_bytes(int64_t value) {
-    (void)freak_v4_word_scalar_count(value);
-    return (int64_t)freak_v4_word_size(value);
+    freak_llvm_owned_word* owned = freak_v4_word_live(value);
+    (void)freak_v4_word_scalars(owned);
+    return (int64_t)owned->length;
 }
 
 static int64_t freak_v4_word_copy_scalar_range(
         int64_t value, size_t start, size_t end) {
-    size_t length = freak_v4_word_size(value);
-    const unsigned char* data = freak_v4_word_data(value);
+    freak_llvm_owned_word* owned = freak_v4_word_live(value);
+    size_t length = owned->length;
+    const unsigned char* data = (const unsigned char*)owned->pointer;
     /* An all-ASCII word has one byte per scalar. */
-    if (freak_v4_word_scalar_count(value) == length) {
-        return freak_v4_word_from_bytes((int64_t)(uintptr_t)(data + start), (int64_t)(end - start));
+    if (freak_v4_word_scalars(owned) == length) {
+        return freak_v4_word_copy_counted(data + start, end - start, end - start);
     }
     size_t offset = 0, scalar = 0, byte_start = 0, byte_end = 0;
     while (scalar < end) {
@@ -287,7 +410,7 @@ static int64_t freak_v4_word_copy_scalar_range(
     }
     if (start == end) byte_start = offset;
     byte_end = offset;
-    return freak_v4_word_from_bytes((int64_t)(uintptr_t)(data + byte_start), (int64_t)(byte_end - byte_start));
+    return freak_v4_word_copy_counted(data + byte_start, byte_end - byte_start, end - start);
 }
 
 int64_t freak_v4_word_char_at(int64_t value, int64_t scalar_index) {
@@ -377,11 +500,10 @@ int64_t freak_v4_word_contains(int64_t value, int64_t needle) {
 }
 
 static int64_t freak_v4_word_copy_bytes(const unsigned char* data, size_t length) {
-    char* copy = (char*)malloc(length + 1);
-    if (!copy) freak_v4_word_panic("out of memory copying owned storage");
-    if (length) memcpy(copy, data, length);
-    copy[length] = '\0';
-    return freak_v4_word_adopt(copy, length);
+    freak_llvm_owned_word* owned = freak_v4_word_new(length, 0, "out of memory copying owned storage");
+    owned->scalar_length = SIZE_MAX; /* the count is not known yet */
+    if (length) memcpy(owned->pointer, data, length);
+    return freak_v4_word_value(owned);
 }
 
 int64_t freak_v4_word_compare(int64_t left, int64_t right) {
@@ -474,7 +596,7 @@ int64_t freak_v4_word_repeated(int64_t pattern, int64_t count) {
 int64_t freak_v4_word_snapshot_escape(int64_t value) {
     size_t length = freak_v4_word_size(value);
     const unsigned char* data = freak_v4_word_data(value);
-    (void)freak_v4_word_count(data, length);
+    (void)freak_v4_word_scalar_count(value);
     size_t escaped = length;
     for (size_t i = 0; i < length; i++) {
         unsigned char ch = data[i];
@@ -505,7 +627,7 @@ int64_t freak_v4_word_snapshot_escape(int64_t value) {
 int64_t freak_v4_word_snapshot_unescape(int64_t value) {
     size_t length = freak_v4_word_size(value);
     const unsigned char* data = freak_v4_word_data(value);
-    (void)freak_v4_word_count(data, length);
+    (void)freak_v4_word_scalar_count(value);
     char* out = (char*)malloc(length + 1);
     if (!out) freak_v4_word_panic("out of memory copying owned storage");
     size_t at = 0, i = 0;
@@ -527,7 +649,7 @@ int64_t freak_v4_word_snapshot_unescape(int64_t value) {
 static int64_t freak_v4_word_snapshot_count(int64_t value, unsigned char separator) {
     size_t length = freak_v4_word_size(value);
     const unsigned char* data = freak_v4_word_data(value);
-    (void)freak_v4_word_count(data, length);
+    (void)freak_v4_word_scalar_count(value);
     if (!length) return 0;
     int64_t count = 1;
     for (size_t i = 0; i < length; i++) {
@@ -539,7 +661,7 @@ static int64_t freak_v4_word_snapshot_count(int64_t value, unsigned char separat
 static int64_t freak_v4_word_snapshot_piece(int64_t value, int64_t wanted, unsigned char separator) {
     size_t length = freak_v4_word_size(value);
     const unsigned char* data = freak_v4_word_data(value);
-    (void)freak_v4_word_count(data, length);
+    (void)freak_v4_word_scalar_count(value);
     if (wanted < 0) return freak_v4_word_copy_bytes(data, 0);
     int64_t piece = 0;
     size_t start = 0;

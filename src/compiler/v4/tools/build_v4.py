@@ -304,16 +304,16 @@ def cached_native_objects_link_command(
     clang: str,
     objects: list[Path],
     output: Path,
-    module_text: str,
     *,
+    needs_tls: bool,
     extra_sources: tuple[str, ...] = (),
 ) -> list[str]:
     """Link per-module objects (`--incremental`) with the cached runtime objects.
 
     The same command as cached_native_link_command, with the program's
     objects in place of its one LLVM module; TLS units are linked when the
-    whole program's module declares them."""
-    runtime_objs = native_runtime_objects(clang, opt=2, needs_tls=module_needs_tls(module_text))
+    whole program needs them."""
+    runtime_objs = native_runtime_objects(clang, opt=2, needs_tls=needs_tls)
     linker_args = ["-fuse-ld=lld"] if (sys.platform.startswith("linux") and shutil.which("ld.lld")) else []
     return [
         clang, "-w", "-O2",
@@ -335,12 +335,16 @@ def incremental_module():
     return v4_incremental
 
 
-def incremental_link(args: argparse.Namespace, clang: str, compiler: Path, module: str, compiler_output: str,
-                     root_mode: str, target: str) -> bool:
-    """Link through per-module objects; False when the build cannot be split
-    (the caller then links the whole module, as without --incremental)."""
+def incremental_cache(args: argparse.Namespace) -> Path:
+    # Absolute: build steps run in the repository root.
+    return (args.incremental_cache or (checks.RUNTIME_BUILD_ROOT / "v4_incremental")).resolve()
+
+
+def incremental_identity(args: argparse.Namespace, clang: str, compiler: Path, root_mode: str,
+                         target: str) -> dict[str, str]:
+    """Everything besides module texts that a cached object depends on."""
     incremental = incremental_module()
-    identity = {
+    return {
         "schema": incremental.SCHEMA,
         "compiler": incremental.file_sha256(compiler),
         "root_mode": root_mode,
@@ -350,7 +354,19 @@ def incremental_link(args: argparse.Namespace, clang: str, compiler: Path, modul
         "opt": "2",
         "clang": incremental.clang_identity(clang),
     }
-    cache = args.incremental_cache or (checks.RUNTIME_BUILD_ROOT / "v4_incremental")
+
+
+def incremental_link(args: argparse.Namespace, clang: str, module: str, compiler_output: str,
+                     identity: dict[str, str], reuse, compiled_ns: int) -> bool:
+    """Link through per-module objects; False when the build cannot be split
+    (the caller then links the whole module, as without --incremental).
+    v4_incremental.Skipped passes through: the compiler skipped a module
+    (`reuse`) whose object does not fit."""
+    incremental = incremental_module()
+    cache = incremental_cache(args)
+
+    # The text of a program with skipped modules lacks their declarations.
+    needs_tls = module_needs_tls(module) or reuse.tls
 
     def run(command: list[str], label: str):
         return checks.run_with_heartbeat(command, label=label, timeout_seconds=120, memory_limit_mb=1024)
@@ -358,13 +374,16 @@ def incremental_link(args: argparse.Namespace, clang: str, compiler: Path, modul
     try:
         result = incremental.build_objects(
             clang=clang, module_text=module, compiler_output=compiler_output, cache=cache,
-            identity=identity, output=args.output, opt=2, run=run, display=display_path)
+            identity=identity, output=args.output, opt=2, run=run, display=display_path,
+            compiled_ns=compiled_ns, tls=needs_tls, reuse=reuse)
     except incremental.Fallback as reason:
+        if reuse.keys:
+            raise incremental.Skipped(str(reason)) from None
         print(f"v4-incremental=off reason={reason}")
         return False
     for line in result.lines:
         print(line)
-    command = cached_native_objects_link_command(clang, result.objects, args.output, module,
+    command = cached_native_objects_link_command(clang, result.objects, args.output, needs_tls=needs_tls,
                                                  extra_sources=tuple(str(path) for path in args.link_input))
     started = time.perf_counter()
     linked = checks.run_with_heartbeat(command, label="V4 native link (incremental)",
@@ -506,13 +525,22 @@ def emit_module(compiler: Path, source: Path, target: str, panic: str = "unwind"
 
 # Lines `units=on` adds for incremental builds; they are build-tool input,
 # not output for the person running the build.
-UNIT_LINE = re.compile(r"^v4-unit-(?:edge|body) .*(?:\r?\n|$)", re.MULTILINE)
+UNIT_LINE = re.compile(r"^v4-unit-(?:edge|scope|body|facts|skipped) .*(?:\r?\n|$)", re.MULTILINE)
+
+
+# Budgets for one compile, sized for the largest program V4 builds: its own
+# compiler, whose module is 31 MB of text and needs 1.9 GB (December 2026).
+# They stop a runaway compiler, so they leave room above that; raise them if
+# the compiler's own build comes near.
+COMPILE_MEMORY_LIMIT_MB = 4096
+COMPILE_OUTPUT_LIMIT_MB = 256
 
 
 def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "unwind",
                        root_mode: str = "strict", units: bool = False,
-                       debug_lines: bool = False) -> tuple[str, str]:
-    """The emitted LLVM module and the compiler's output before it."""
+                       debug_lines: bool = False, reuse: tuple[str, ...] = ()) -> tuple[str, str]:
+    """The emitted LLVM module and the compiler's output before it. `reuse`
+    holds the arguments that skip unchanged modules (v4_incremental.Reuse)."""
     if panic not in ("unwind", "abort"):
         raise RuntimeError(f"unsupported V4 panic policy: {panic}")
     if root_mode not in ("strict", "bootstrap", "script"):
@@ -531,10 +559,11 @@ def emit_module_output(compiler: Path, source: Path, target: str, panic: str = "
         command.append("units=on")
     if debug_lines:
         command.append(DEBUG_LINES_ARGUMENT)
+    command.extend(reuse)
     result = checks.run_with_heartbeat(
         command,
         label=f"V4 compile: {source.name}", timeout_seconds=900,
-        memory_limit_mb=2048,
+        memory_limit_mb=COMPILE_MEMORY_LIMIT_MB, output_limit_mb=COMPILE_OUTPUT_LIMIT_MB,
     )
     markers = list(re.finditer(r"^@@V4-MODULE\r?\n", result.stdout, re.MULTILINE))
     if result.returncode != 0 or len(markers) != 1:
@@ -629,8 +658,8 @@ def main() -> int:
     parser.add_argument("--incremental", action="store_true",
                         help="link a multi-module program from one cached native object per module: "
                              "only modules whose text, or the text of a module they import (transitively), "
-                             "or the build identity changed are recompiled (the V4 compiler still lowers "
-                             "the joined program)")
+                             "or the build identity changed are lowered, borrow checked and compiled again "
+                             "(the V4 compiler still reads and type checks the joined program)")
     parser.add_argument("--incremental-cache", type=Path, default=None,
                         help="directory of the --incremental object cache (default: build/v4_smoke/v4_incremental)")
     parser.add_argument("-g", "--debug-lines", action="store_true",
@@ -727,8 +756,28 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
         incremental = getattr(args, "incremental", False) and not args.emit_llvm and not wasm
         compiler_output = ""
         if incremental:
-            module, compiler_output = emit_module_output(compiler, args.source, target, args.panic,
-                                                         root_mode=root_mode, units=flattened is None)
+            incremental_tool = incremental_module()
+            identity = incremental_identity(args, clang, compiler, root_mode, target)
+            # --keep-llvm asks for the whole program's text.
+            reuse = incremental_tool.Reuse() if args.keep_llvm is not None else incremental_tool.plan_reuse(
+                incremental_cache(args), args.output, identity)
+
+            compiled_ns = 0
+
+            def compile_units(planned) -> tuple[str, str]:
+                nonlocal compiled_ns
+                compiled_ns = time.time_ns()
+                return emit_module_output(compiler, args.source, target, args.panic, root_mode=root_mode,
+                                          units=flattened is None, reuse=tuple(planned.arguments()))
+
+            try:
+                module, compiler_output = compile_units(reuse)
+            except RuntimeError:
+                if not reuse.keys:
+                    raise
+                # Report errors from a compile of every body, as a clean build does.
+                reuse = incremental_tool.Reuse()
+                module, compiler_output = compile_units(reuse)
         elif args.debug_lines:
             module = emit_module(compiler, args.source, target, args.panic, root_mode=root_mode, debug_lines=True)
         elif root_mode != "strict":
@@ -764,7 +813,17 @@ def build(args: argparse.Namespace, parser: argparse.ArgumentParser, clang: str,
             with tempfile.TemporaryDirectory(prefix="freak-v4-link-") as temporary:
                 llvm_path = Path(temporary) / "module.ll"
                 llvm_path.write_bytes(module.encode("utf-8"))
-                if incremental and incremental_link(args, clang, compiler, module, compiler_output, root_mode, target):
+                linked = False
+                if incremental:
+                    try:
+                        linked = incremental_link(args, clang, module, compiler_output, identity, reuse, compiled_ns)
+                    except incremental_tool.Skipped as reason:
+                        print(f"v4-incremental skip=off reason={reason}")
+                        reuse = incremental_tool.Reuse()
+                        module, compiler_output = compile_units(reuse)
+                        llvm_path.write_bytes(module.encode("utf-8"))
+                        linked = incremental_link(args, clang, module, compiler_output, identity, reuse, compiled_ns)
+                if linked:
                     result = None
                 elif wasm:
                     # One self-contained module: V4 core runtime plus FREAK's

@@ -187,7 +187,7 @@ static void check_compiler_output(const char* out_path, const char* bad_path) {
     assert(freak_compiler_output_begin(freak_word_lit(out_path)) == 1);
     char exact_half_mb[65536];
     memset(exact_half_mb, 'K', sizeof(exact_half_mb));
-    freak_word block64k = { exact_half_mb, sizeof(exact_half_mb), sizeof(exact_half_mb), false };
+    freak_word block64k = { exact_half_mb, sizeof(exact_half_mb), sizeof(exact_half_mb), false, false };
     for (int i = 0; i < 8; i++) freak_compiler_output_append(block64k); /* exact 512 KiB */
     freak_compiler_output_append(freak_word_lit(""));
     for (int i = 0; i < 10; i++) freak_compiler_output_append(block64k); /* +640 KiB = 1152 KiB */

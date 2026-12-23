@@ -6,6 +6,8 @@
    ABI. Tickets are copyable integer identities in a separate encoded domain.
    A valid cell owns one registered V4 word. Inputs borrow; stores copy; gets
    return a new owner of the stored allocation (words are immutable). Release drops cells, never nested integer tickets.
+   A cell holds a word or, for the *_int operations, the int whose decimal text
+   that word would be; which one is not observable (get makes the text).
    The pool is single-threaded and does not support reentrant allocator hooks.
 
    Checked operations return OK, RESOURCE, INVALID or INDEX. A required output
@@ -41,6 +43,11 @@ void freak_v4_compiler_array_push(int64_t ticket, int64_t borrowed_word);
 void freak_v4_compiler_array_set(int64_t ticket, int64_t index, int64_t borrowed_word);
 int64_t freak_v4_compiler_array_get(int64_t ticket, int64_t index);
 int64_t freak_v4_compiler_array_join(int64_t ticket);
+/* Integer columns without text. Exactly push/set of word_from_int(value) and
+   word_to_int(get(ticket, index)), including their invalid-input answers. */
+void freak_v4_compiler_array_push_int(int64_t ticket, int64_t value);
+void freak_v4_compiler_array_set_int(int64_t ticket, int64_t index, int64_t value);
+int64_t freak_v4_compiler_array_get_int(int64_t ticket, int64_t index);
 /* LF split: empty input has zero rows; CR, NUL, blank/trailing rows survive.
    Borrows source; partial construction releases every staged owner/ticket. */
 int64_t freak_v4_compiler_array_snapshot_lines(int64_t borrowed_word);

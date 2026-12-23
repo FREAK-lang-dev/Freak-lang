@@ -1289,6 +1289,24 @@ EXECUTABLE_SMOKES = [
         ],
     },
     {
+        "name": "TY sealed facts",
+        "fixture": "ty_sealed_facts_smoke.fk",
+        "expect_mode": "line",
+        "expect_unique": True,
+        "expect": [
+            "ty-sealed-lower-clean=true",
+            "ty-sealed-unsealed-default=true",
+            "ty-sealed-answers-cover=true",
+            "ty-sealed-cold-same=true",
+            "ty-sealed-warm-same=true",
+            "ty-sealed-table-growth=true",
+            "ty-sealed-append-ends-seal=true",
+            "ty-sealed-new-file-ends-seal=true",
+            "ty-sealed-restore-ends-seal=true",
+            "ty-sealed-missing-file=true",
+        ],
+    },
+    {
         "name": "HIR task parameter derived indexes",
         "fixture": "hir_param_index_smoke.fk",
         "expect_mode": "line",
@@ -19771,6 +19789,7 @@ def check_v4_native_shapes() -> None:
         ("dyn_owned", "dyn_owned_native.fk", NATIVE_DYN_OWNED_EXPECTED),
         ("drops_temporaries", "drops_temporaries_native.fk", "40\n6\n50\n9\n3\n"),
         ("zero_fill", "zero_fill_native.fk", "9\n5\n0\n1\n"),
+        ("word_append", "word_append_native.fk", NATIVE_WORD_APPEND_EXPECTED),
     )
     abi_probes = 0
     for stem, file_name, expected in programs:
@@ -20058,6 +20077,7 @@ def check_v4_native_shapes() -> None:
           f"targets={len(NATIVE_LAYOUT_TRIPLES)} rejections={len(rejected_cases)}")
     native_suites = (
         check_v4_native_drops,
+        check_v4_native_word_append,
         check_v4_native_patterns,
         check_v4_native_c_widths,
         check_v4_native_maybe_result,
@@ -21842,47 +21862,74 @@ def check_v4_native_packages() -> None:
 # (file, old text, new text), extra build flags, whether to build with a
 # copy of the compiler whose bytes differ (a new compiler identity), the
 # exact stdout, and the (state, reason) every module object must report, in
-# module graph order: main, a, c, b, std/math. Literal expectations, never
-# read back from the tool under test.
+# module graph order: main, a, c, b, std/math. The number after the name is
+# how many modules the compiler skips (no MIR, borrow check or codegen); the
+# interface and same-global steps are planned, found not to fit and compiled
+# whole.
+# Literal expectations, never read back from the tool under test.
 NATIVE_INCREMENTAL_MODULES = ("main.fk", "a.fk", "c.fk", "b.fk", "math.fk")
 NATIVE_INCREMENTAL_C_TWIN = "\nlaunch task b_strength(n: int) -> int {\n    give back n\n}\n"
 NATIVE_INCREMENTAL_STEPS = (
-    ("cold", None, (), False, "alpha power 42\nc 12\n",
+    ("cold", 0, None, (), False, "alpha power 42\nc 12\n",
      (("compiled", "new"),) * 5),
-    ("unchanged", None, (), False, "alpha power 42\nc 12\n",
+    ("unchanged", 5, None, (), False, "alpha power 42\nc 12\n",
      (("reused", "unchanged"),) * 5),
     # b changes: b, a (imports b) and main (reaches b through a) compile;
     # c and std::math are reused.
-    ("edit-b", ("b.fk", "give back 40", "give back 50"), (), False, "alpha power 52\nc 12\n",
+    ("edit-b", 2, ("b.fk", "give back 40", "give back 50"), (), False, "alpha power 52\nc 12\n",
      (("compiled", "dependency"), ("compiled", "dependency"), ("reused", "unchanged"),
       ("compiled", "text"), ("reused", "unchanged"))),
     # c changes: only c and main compile.
-    ("edit-c", ("c.fk", "+ 0", "+ 1"), (), False, "alpha power 52\nc 13\n",
+    ("edit-c", 3, ("c.fk", "+ 0", "+ 1"), (), False, "alpha power 52\nc 13\n",
      (("compiled", "dependency"), ("reused", "unchanged"), ("compiled", "text"),
       ("reused", "unchanged"), ("reused", "unchanged"))),
     # c now launches a task named like b's: module scopes rename both to
     # b::b_strength and c::b_strength. Neither a's nor b's files (nor what
-    # they import) changed, but their symbols did, so the link interface
-    # check compiles their objects again.
-    ("interface", ("c.fk", None, NATIVE_INCREMENTAL_C_TWIN), (), False, "alpha power 52\nc 13\n",
+    # they import) changed, but their symbols did, so their objects are
+    # compiled again.
+    ("interface", 0, ("c.fk", None, NATIVE_INCREMENTAL_C_TWIN), (), False, "alpha power 52\nc 13\n",
      (("compiled", "dependency"), ("compiled", "interface"), ("compiled", "text"),
       ("compiled", "interface"), ("reused", "unchanged"))),
     # Stale-cache safety: another root mode or another compiler binary keys
     # every module anew.
-    ("root-mode", None, ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+    ("root-mode", 0, None, ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
      (("compiled", "root-mode"),) * 5),
-    ("compiler", None, (), True, "alpha power 52\nc 13\n",
+    ("compiler", 0, None, (), True, "alpha power 52\nc 13\n",
      (("compiled", "compiler"),) * 5),
+    # b reads a global. c and std::math still have their root-mode objects.
+    ("global", 0, ("b.fk", "task b_base() -> int {\n    give back 50", "pilot base = 50\n\ntask b_base() -> int {\n    give back base"),
+     ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+     (("compiled", "compiler"), ("compiled", "compiler"), ("reused", "compiler"),
+      ("compiled", "compiler"), ("reused", "compiler"))),
+    # The entry declares a global of the same name and type and keeps the
+    # plain symbol, which b's cached object would then read and print 9.
+    ("same-global", 0, ("main.fk", None, "\npilot base = 7\n"), ("--bootstrap-root",), False, "alpha power 52\nc 13\n",
+     (("compiled", "text"), ("compiled", "interface"), ("reused", "unchanged"),
+      ("compiled", "interface"), ("reused", "unchanged"))),
 )
+# Steps whose plan does not hold: planned, refused and compiled whole.
+NATIVE_INCREMENTAL_REPLANNED = ("interface", "same-global")
 NATIVE_INCREMENTAL_LINE = re.compile(r"^v4-incremental module=(\S+) state=(\w+) reason=(\S+) key=[0-9a-f]+\r?$", re.MULTILINE)
-NATIVE_INCREMENTAL_SUMMARY = re.compile(r"^v4-incremental modules=\d+ compiled=\d+ reused=\d+ split_ms=\d+ objects_ms=(\d+)\r?$", re.MULTILINE)
+NATIVE_INCREMENTAL_SUMMARY = re.compile(r"^v4-incremental modules=\d+ compiled=\d+ reused=\d+ split_ms=\d+ objects_ms=(\d+) skipped=(\d+)\r?$", re.MULTILINE)
+
+
+def incremental_skip_module():
+    """tests/v4_incremental_skip.py: skipping modules never changes the code
+    of the modules that are compiled."""
+    import importlib.util
+
+    path = ROOT / "tests" / "v4_incremental_skip.py"
+    spec = importlib.util.spec_from_file_location("v4_incremental_skip", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def check_v4_native_incremental() -> None:
     """Per-module incremental objects: an edit compiles only the edited module
     and the modules that reach it through imports, every other object is
-    reused, each build runs exactly like a clean build of the same sources,
-    and a new compiler identity or root mode invalidates every module."""
+    reused without lowering its module again, each build runs exactly like a
+    clean build of the same sources, and a new compiler identity or root mode invalidates every module."""
     from build_v4 import bootstrap
 
     root = RUNTIME_BUILD_ROOT / "tier4_incremental"
@@ -21902,7 +21949,7 @@ def check_v4_native_incremental() -> None:
     if sys.platform == "darwin" and shutil.which("codesign"):
         subprocess.run(["codesign", "--force", "-s", "-", str(other_compiler)], capture_output=True, check=False)
     timings = []
-    for step, edit, flags, copy, expected, states in NATIVE_INCREMENTAL_STEPS:
+    for step, skipped, edit, flags, copy, expected, states in NATIVE_INCREMENTAL_STEPS:
         if edit is not None:
             name, old, new = edit
             path = source_root / name
@@ -21941,9 +21988,12 @@ def check_v4_native_incremental() -> None:
         summary = NATIVE_INCREMENTAL_SUMMARY.search(report)
         if summary is None:
             raise RuntimeError(f"V4 incremental {step} printed no summary:\n{report}")
+        if int(summary.group(2)) != skipped or ("v4-incremental skip=off" in report) != (step in NATIVE_INCREMENTAL_REPLANNED):
+            raise RuntimeError(f"V4 incremental {step} skipped {summary.group(2)} modules, expected {skipped}:\n{report}")
         timings.append(f"{step}={summary.group(1)}ms")
     print(f"V4 native incremental: steps={len(NATIVE_INCREMENTAL_STEPS)} modules={len(NATIVE_INCREMENTAL_MODULES)} "
           f"run=exact clean=identical objects {' '.join(timings)}")
+    print("V4 incremental skip:", incremental_skip_module().check(compiler))
 
 
 # Tier 4 standard library through V4. Each program imports std modules
@@ -23159,6 +23209,37 @@ NATIVE_DROPS_NOW_NATIVE = (
     ("tier3_nested_list_temporary_projection", "shape Bag { items: List<int>, n: int }\n"
      "task make() -> Bag { give back Bag { items: [1], n: 2 } }\ntask main() -> int {\n    say make().n\n    give back 0\n}\n", "2\n"),
 )
+
+
+NATIVE_WORD_APPEND_EXPECTED = (
+    "seed-a-b\nseed-a-b\nonetwothree onetwo\nabcdabcd-abcdabcd\nxyz3/4\n150\n<0><1><2><3><38><39>\n★é! 3 6\ntstart startx;yy; 10\n"
+)
+
+
+def check_v4_native_word_append() -> None:
+    """`text = text + piece` takes text's word instead of copying it."""
+    source = V4_ROOT / "examples" / "word_append_native.fk"
+    module_path = RUNTIME_BUILD_ROOT / "tier3_native_word_append_plan.ll"
+    module_path.unlink(missing_ok=True)
+    emitted = run_with_heartbeat(
+        [sys.executable, str(V4_ROOT / "tools" / "build_v4.py"), str(source), "-o", str(module_path), "--emit-llvm"],
+        label="V4 word append module", timeout_seconds=180, memory_limit_mb=512,
+    )
+    if emitted.returncode != 0 or not module_path.exists():
+        raise RuntimeError(f"V4 could not emit the word append module:\n{emitted.stdout}{emitted.stderr}")
+    module_text = module_path.read_text(encoding="utf-8")
+    # A local built in a loop and a field behind `lend mut self` never copy
+    # their text: each join appends, and the slot it took is marked dead.
+    for function, slot in (("repeated_tail", "%local."), ("Page::add", "%place.")):
+        body = native_function_text(module_text, function)
+        if "call i64 @freak_v4_word_append(" not in body or f"store i64 0, ptr {slot}" not in body:
+            raise RuntimeError(f"V4 {function} does not append in place:\n{body}")
+        if "call i64 @freak_v4_word_concat(" in body:
+            raise RuntimeError(f"V4 {function} copies a word it could grow:\n{body}")
+    # `twice + "-" + twice` reads the target after the first join: it copies.
+    main = native_function_text(module_text, "freak.user.main")
+    if "call i64 @freak_v4_word_concat(" not in main:
+        raise RuntimeError("V4 took a word that a later operand still reads")
 
 
 def check_v4_native_drops() -> None:

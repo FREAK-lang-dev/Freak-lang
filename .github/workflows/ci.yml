@@ -49,7 +49,7 @@ jobs:
       # Pins that nothing ci.yml runs reads a V4-only path.
       - name: Scope rules regression tests
         shell: bash
-        run: python3 -B -u -m unittest tests/test_ci_scope.py tests/test_changelog_tool.py tests/test_dev_release.py -v
+        run: python3 -B -u -m unittest tests/test_ci_scope.py tests/test_ci_job_parts.py tests/test_changelog_tool.py tests/test_dev_release.py -v
 
       - name: List changed files
         if: github.event_name == 'pull_request'
@@ -100,7 +100,7 @@ jobs:
           fi
 
   build-and-test:
-    name: V3 build and test (${{ matrix.os }})
+    name: V3 build and test (${{ matrix.os }}, ${{ matrix.part }})
     needs: scope
     if: needs.scope.outputs.v3 == 'true'
     strategy:
@@ -109,6 +109,10 @@ jobs:
         # Pull requests: ubuntu-latest only. Merge queue and manual runs:
         # ubuntu-latest and macos-latest (tools/ci_scope.py).
         os: ${{ fromJSON(needs.scope.outputs.v3_os) }}
+        # Two machines per platform, each building its own compiler (about a
+        # minute). Every test step names its part; tests/test_ci_job_parts.py
+        # checks that no step is left without one.
+        part: [suites, acceptance]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -119,14 +123,17 @@ jobs:
           python-version: ${{ matrix.os == 'macos-latest' && '3.13' || '3.12' }}
 
       - name: Release version invariant
+        if: matrix.part == 'suites'
         shell: bash
         run: python -u tools/release_version.py check
 
       - name: Installer module-independent SHA-256
+        if: matrix.part == 'suites'
         shell: bash
         run: python -u tests/v3_installer_hash.py
 
       - name: Bootstrap pipeline API compatibility
+        if: matrix.part == 'suites'
         shell: bash
         run: python -u tests/v3_bootstrap_pipeline_contract.py
 
@@ -159,6 +166,7 @@ jobs:
           fi
 
       - name: V3 self-host fixed point and bootstrap format ownership (parallel)
+        if: matrix.part == 'suites'
         shell: bash
         run: |
           python -B -u tools/run_ci_group.py --shell bash <<'EOF'
@@ -215,6 +223,7 @@ jobs:
           clang -c freakc/runtime/ui/win32_backend.c -Ifreakc/runtime/ui $CLANG_FLAGS -o freakc/runtime/freak_ui_win32.obj
 
       - name: CLI smoke tests (version, doctor, hello, control_flow, std, json, fs)
+        if: matrix.part == 'suites'
         shell: bash
         run: |
           set -euo pipefail
@@ -249,6 +258,7 @@ jobs:
       # suites are not listed here: v3_final_release_gate.py runs each of them
       # below on the installed copy of this same binary and runtime.
       - name: V3 compiler, CLI, runtime and language suites (parallel)
+        if: matrix.part == 'suites'
         shell: bash
         run: |
           set -euo pipefail
@@ -294,11 +304,12 @@ jobs:
           printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
 
       - name: V3 array performance evidence
+        if: matrix.part == 'suites'
         shell: bash
         run: python -u tests/v3_array_benchmarks.py ./build/freakc_v3_stage2$EXT --output array-benchmarks.json
 
       - name: Preserve V3 array performance evidence
-        if: always()
+        if: always() && matrix.part == 'suites'
         uses: actions/upload-artifact@v4
         with:
           name: array-benchmarks-${{ matrix.os }}
@@ -306,7 +317,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload anchored filesystem evidence
-        if: always()
+        if: always() && matrix.part == 'suites'
         uses: actions/upload-artifact@v4
         with:
           name: v35-anchored-filesystem-${{ runner.os }}
@@ -314,7 +325,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Retain V3 run tool identity evidence
-        if: always()
+        if: always() && matrix.part == 'suites'
         uses: actions/upload-artifact@v4
         with:
           name: run-tool-identity-${{ matrix.os }}
@@ -322,7 +333,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload graph freshness evidence
-        if: always()
+        if: always() && matrix.part == 'suites'
         uses: actions/upload-artifact@v4
         with:
           name: v35-run-graph-freshness-${{ runner.os }}
@@ -332,7 +343,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload Hangar preservation evidence
-        if: always()
+        if: always() && matrix.part == 'suites'
         uses: actions/upload-artifact@v4
         with:
           name: v35-hangar-preservation-${{ runner.os }}
@@ -342,6 +353,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Test - PR-built release-shaped V3 acceptance
+        if: matrix.part == 'acceptance'
         shell: bash
         run: >-
           python -u tests/v3_final_release_gate.py
@@ -350,7 +362,7 @@ jobs:
           --evidence-dir "${{ runner.temp }}/v35-http-release"
 
       - name: Upload installed HTTP, template and component evidence
-        if: always()
+        if: always() && matrix.part == 'acceptance'
         uses: actions/upload-artifact@v4
         with:
           name: v35-http-release-${{ runner.os }}
@@ -358,11 +370,12 @@ jobs:
           if-no-files-found: ignore
 
       - name: Test - HTTP server hard round (uploads, pipelining, resets)
-        if: runner.os != 'Windows'
+        if: matrix.part == 'acceptance' && runner.os != 'Windows'
         shell: bash
         run: python -B -u tests/v3_http_hardround.py ./build/freak$EXT --quick
 
       - name: Test suite (regression tests)
+        if: matrix.part == 'acceptance'
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -373,6 +386,7 @@ jobs:
           fi
 
       - name: Test - V3 performance lab executable evidence
+        if: matrix.part == 'acceptance'
         shell: bash
         run: python -u tests/v3_performance_lab.py ./build/freak$EXT
 
@@ -381,7 +395,7 @@ jobs:
   # builds every corpus program through the builder and through --llvm-text,
   # and requires identical behavior and zero bridge errors.
   irbuilder-differential:
-    name: V3.5 IRBuilder differential (${{ matrix.os }})
+    name: V3.5 IRBuilder differential (${{ matrix.os }}, ${{ matrix.part }})
     needs: scope
     if: needs.scope.outputs.v3 == 'true'
     strategy:
@@ -390,6 +404,8 @@ jobs:
         # Ordinary PRs use Linux; direct PE changes also run native Windows.
         # Full merge-queue and manual runs still qualify all three platforms.
         os: ${{ fromJSON(needs.scope.outputs.windows == 'true' && '["ubuntu-latest","macos-latest","windows-latest"]' || needs.scope.outputs.win64_pe == 'true' && '["ubuntu-latest","windows-latest"]' || needs.scope.outputs.v3_os) }}
+        # As in build-and-test: test steps name their part.
+        part: [differential, release-gate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -458,7 +474,7 @@ jobs:
           fi
 
       - name: Opt-in standalone object emission (embedded LLVM and IRBuilder)
-        if: runner.os == 'Linux' && runner.arch == 'X64'
+        if: matrix.part == 'differential' && runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
         run: |
           clang_path="$(command -v clang)"
@@ -490,6 +506,7 @@ jobs:
           grep -q "irbuilder: text (--llvm-text)" "$RUNNER_TEMP/ib-run-2.log"
 
       - name: Packaged runtime objects and their source fallbacks
+        if: matrix.part == 'differential'
         shell: bash
         run: |
           EXT=""
@@ -497,6 +514,7 @@ jobs:
           python -u tests/v3_prebuilt_runtime.py --v3 ./build/freakc_v3_stage2$EXT --llvm .llvm-irbuilder
 
       - name: V3 automatic demand-driven stdlib stripping
+        if: matrix.part == 'differential'
         shell: bash
         run: |
           EXT=""
@@ -504,6 +522,7 @@ jobs:
           python -u tests/v3_auto_stdlib.py ./build/freak$EXT --backend llvm --backend c --require-irbuilder
 
       - name: Text vs IRBuilder differential
+        if: matrix.part == 'differential'
         shell: bash
         run: |
           EXT=""
@@ -511,6 +530,7 @@ jobs:
           python -u tests/v3_irbuilder_differential.py --freak ./build/freak$EXT --jobs 4
 
       - name: IRBuilder contract suites (parallel)
+        if: matrix.part == 'differential'
         shell: bash
         run: |
           set -euo pipefail
@@ -530,6 +550,7 @@ jobs:
           printf '%s\n' "$tasks" | python -B -u tools/run_ci_group.py --shell bash
 
       - name: Native FFI through the IRBuilder
+        if: matrix.part == 'differential'
         shell: bash
         env:
           FREAK_TEST_REQUIRE_IRBUILDER: "1"
@@ -539,18 +560,18 @@ jobs:
           python -u tests/v3_ffi.py ./build/freak$EXT
 
       - name: Driver preflight and link plan
-        if: runner.os != 'Windows'
+        if: matrix.part == 'differential' && runner.os != 'Windows'
         run: python -u tests/v3_driver_linkplan.py ./build/freak
 
       # MSVC Clang is not a MinGW linker witness. Keep the existing MSVC
       # tests and qualify the shipping CLI against an actual second driver.
       - name: Driver preflight and link plan (Windows MSVC)
-        if: runner.os == 'Windows'
+        if: matrix.part == 'differential' && runner.os == 'Windows'
         shell: bash
         run: python -u tests/v3_driver_linkplan.py ./build/freak.exe
 
       - name: Install native MinGW Clang and LLD
-        if: runner.os == 'Windows'
+        if: matrix.part == 'differential' && runner.os == 'Windows'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: CLANG64
@@ -561,7 +582,7 @@ jobs:
             mingw-w64-clang-x86_64-llvm
 
       - name: Require live MinGW direct linking
-        if: runner.os == 'Windows'
+        if: matrix.part == 'differential' && runner.os == 'Windows'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -572,11 +593,11 @@ jobs:
             --clang "$clang_path" --require-direct-lld
 
       - name: Direct Win64 backend inertness (non-Windows)
-        if: runner.os != 'Windows'
+        if: matrix.part == 'differential' && runner.os != 'Windows'
         run: python -u tests/v3_native_x64_pe.py ./build/freak
 
       - name: Require live Direct Win64 x86-64 PE32+
-        if: runner.os == 'Windows'
+        if: matrix.part == 'differential' && runner.os == 'Windows'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -586,13 +607,14 @@ jobs:
             --clang "$clang_path" --require-x64pe
 
       - name: Linux size profile through all native backends
-        if: runner.os == 'Linux'
+        if: matrix.part == 'differential' && runner.os == 'Linux'
         run: python -u tests/v3_size_sections.py ./build/freak
 
       # The release links the IRBuilder, and the other lanes run this gate on a
       # freak without it. Run it here too, so a tag is not the first time the
       # gate meets the binary that ships.
       - name: Release gate on the IRBuilder-linked freak
+        if: matrix.part == 'release-gate'
         shell: bash
         run: |
           EXT=""
@@ -604,7 +626,7 @@ jobs:
             --evidence-dir "${{ runner.temp }}/v35-irbuilder-release"
 
       - name: Upload IRBuilder release gate evidence
-        if: always()
+        if: always() && matrix.part == 'release-gate'
         uses: actions/upload-artifact@v4
         with:
           name: v35-irbuilder-release-${{ runner.os }}
