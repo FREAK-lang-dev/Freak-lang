@@ -18945,7 +18945,7 @@ NATIVE_SHARED_REJECTED = (
      "native Shared borrow views of this payload are not yet supported: lend word"),
     ("tier3_shared_payload_word_budget", "use std::mem::{Shared, Weak}\ntask drop_it(s: Shared<[word; 65536]>) -> int { give back 0 }\n"
      "task main() -> int { give back 0 }\n",
-     "native Shared payloads owning more than 256 words are not yet supported: Shared<[word;65536]>"),
+     "native Shared payloads owning more than 1024 words are not yet supported: Shared<[word;65536]>"),
     # The box helpers link the runtime's counted-box entry points by name.
     ("tier3_shared_runtime_symbol", "use std::mem::{Shared, Weak}\nshape P { x: int }\nextern [C] {\n    task freak_v4_shared_retain(p: *void) -> void\n}\n"
      "task main() -> int {\n    pilot a = Shared<P>::new(P { x: 1 })\n    give back 0\n}\n",
