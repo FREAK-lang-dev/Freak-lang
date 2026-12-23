@@ -3090,9 +3090,11 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
         v4_codegen_llvm_append_end()
         pilot expected_ty = v4_mir_local_ty(mir_id, body_id, local_id)
         value_lines = value_lines + v4_codegen_llvm_expected_lines(mir_id, body_id, rvalue_id, expected_ty, expected_temp)
-        -- Replacing a `lend mut` word releases the caller's old word; the
-        -- caller still owns the slot and its drop flag stays set.
-        if v4_codegen_llvm_local_is_lent_param(mir_id, body_id, local_id) and v4_mir_local_ty(mir_id, body_id, local_id) == v4_ty_word {
+        -- Replacing a `lend mut` word (a parameter, or a `mut` capture)
+        -- releases the old word in its owner's slot; the owner's drop flag
+        -- stays set.
+        pilot through_slot: bool = v4_codegen_llvm_local_is_lent_param(mir_id, body_id, local_id) or v4_codegen_llvm_local_is_mut_capture(mir_id, body_id, local_id)
+        if through_slot and v4_mir_local_ty(mir_id, body_id, local_id) == v4_ty_word {
             pilot old = "%lent.old." + word_from_int(body_id) + "." + word_from_int(stmt_id)
             value_lines = value_lines + "  " + old + " = load i64, ptr " + v4_codegen_llvm_local_slot(local_id) + "\n  call void @freak_v4_word_drop(i64 " + old + ")\n"
         }
@@ -3101,8 +3103,8 @@ task v4_codegen_llvm_stmt_lines(mir_id: int, body_id: int, stmt_id: int) -> word
             value_lines = value_lines + v4_codegen_llvm_store_text(local_ty, v4_codegen_llvm_expected_value(mir_id, body_id, rvalue_id, expected_ty, expected_temp), v4_codegen_llvm_local_slot(local_id))
             give back value_lines + v4_codegen_llvm_flag_store_line(v4_mir_runtime_store_sets_flag(mir_id, body_id, stmt_id), "true")
         }
-        if v4_codegen_llvm_local_is_lent_param(mir_id, body_id, local_id) and v4_mir_local_ty(mir_id, body_id, local_id) != v4_ty_word {
-            -- A lent parameter's slot is the caller's place: a whole
+        if through_slot and v4_mir_local_ty(mir_id, body_id, local_id) != v4_ty_word {
+            -- That slot is the caller's (or the creating body's): a whole
             -- replacement releases the old value there first (a DropSlot row).
             value_lines = value_lines + v4_codegen_llvm_slot_replace_lines(mir_id, body_id, stmt_id, expected_ty, v4_codegen_llvm_local_slot(local_id))
         }
@@ -3827,6 +3829,12 @@ task v4_codegen_llvm_native_lend_slot_error(mir_id: int, slot_ty: word, context:
 
 task v4_codegen_llvm_local_is_borrowed_param(mir_id: int, body_id: int, local_id: int) -> bool {
     give back v4_mir_local_mode(mir_id, body_id, local_id) != v4_ty_param_mode_value and not v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id)
+}
+
+-- A local a `mut` closure captured: its slot is the creating body's local,
+-- which holds a value for as long as the closure lives.
+task v4_codegen_llvm_local_is_mut_capture(mir_id: int, body_id: int, local_id: int) -> bool {
+    give back local_id >= 0 and v4_mir_body_local_is_closure_capture(mir_id, body_id, local_id) and v4_mir_local_mode(mir_id, body_id, local_id) == v4_ty_param_mode_lend_mut
 }
 
 -- A loan stored into an existing slot (`holder.0 = lend mut b`, `outer =
