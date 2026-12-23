@@ -199,6 +199,36 @@ task main() -> int {
         if KCHECK.exists():
             self.assertEqual(kcheck(out).split()[0], "check=reject")
 
+    def test_passing_a_lend_mut_loan_twice_in_one_statement_is_out(self):
+        head = """
+task poke(lend mut w: word) -> int {
+    w = "z"
+    give back 0
+}
+task main() -> int {
+    pilot mut a = "x"
+    pilot r = lend mut a
+"""
+        for body in ("    pilot n = poke(r) + poke(r)\n    give back n\n}",
+                     "    give back poke(r) + poke(r)\n}"):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(fk2kernel.OutOfFragment, "twice in one statement"):
+                    fk2kernel.translate(head + body)
+
+    def test_rebinding_a_loan_to_another_shape_is_out(self):
+        source = """
+shape P { n: int }
+shape Q { n: int }
+task main() -> int {
+    pilot p = P { n: 1 }
+    pilot q = Q { n: 2 }
+    pilot r = lend p
+    r = lend q
+    give back 0
+}"""
+        with self.assertRaisesRegex(fk2kernel.OutOfFragment, "another type of loan"):
+            fk2kernel.translate(source)
+
     def test_loan_and_plain_names_stay_apart(self):
         out = fk2kernel.translate("""
 task main() -> int {

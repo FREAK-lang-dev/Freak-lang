@@ -163,6 +163,13 @@ class Scope(dict):
     def copy(self) -> "Scope":
         return Scope(self, self.ren)
 
+    def __eq__(self, other):
+        if not isinstance(other, Scope):
+            return NotImplemented
+        return dict.__eq__(self, other) and self.ren == other.ren
+
+    __hash__ = None
+
     def k(self, name: str) -> str:
         return self.ren.get(name, name)
 
@@ -511,7 +518,8 @@ class Translator:
                 if op != "=":
                     raise OutOfFragment(f"{op} on a loan local")
                 rexpr, lty = self.parse_loan(scope)
-                if self.kernel_type(lty) != self.kernel_type(scope[name]):
+                # Exact FREAK types: every shape is a `word` in the kernel.
+                if lty != scope[name]:
                     raise OutOfFragment("rebinding a loan local to another type of loan")
                 return [f"(setref {kname} {rexpr})"]
             if self.at("lend"):
@@ -796,6 +804,10 @@ class Translator:
                 if mode == "val":
                     raise OutOfFragment("loan local passed by value")
                 if loan_mut(scope[source]):
+                    # The kernel checks each call on its own, so a second
+                    # move in the same statement would slip past it.
+                    if scope.k(source) in self.moved:
+                        raise OutOfFragment("lend mut loan local passed on twice in one statement")
                     self.moved.append(scope.k(source))
                 args.append((mode, scope.k(source), loan_target(scope[source])))
             else:
