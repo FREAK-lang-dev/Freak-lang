@@ -13,7 +13,7 @@ def get(port, path, phase):
     phase[0] = 'connect'
     with socket.create_connection(('127.0.0.1', port), timeout=4) as c:
         phase[0] = 'send'; c.settimeout(4); c.sendall(h.request(path, headers=[('Connection', 'close')])); out = b''
-        phase[0] = 'recv-first'
+        phase[0] = 'recv-first'; phase[1] = time.monotonic()
         while chunk := c.recv(4096):
             out += chunk; phase[0] = 'recv-rest'
     phase[0] = 'done'
@@ -22,8 +22,10 @@ def get(port, path, phase):
 def snapshot(exe, port, phases, server):
     print('=== STALL', {i: p[0] for i, p in enumerate(phases)}, flush=True)
     print(subprocess.run(['netstat', '-ano', '-p', 'TCP'], capture_output=True, text=True).stdout.replace('\r', ''), flush=True)
-    rows = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {exe.name}.exe', '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout
-    pids = [int(r.split('","')[1]) for r in rows.splitlines() if r.startswith('"')]
+    ps = "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'httpprobe*' } | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"
+    rows = subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, text=True).stdout
+    print('processes (pid ppid):', rows.split('\n'), flush=True)
+    pids = [int(r.split()[0]) for r in rows.splitlines() if r.strip()]
     print('port', port, 'parent', server.process.pid, 'processes', pids, flush=True)
     for pid in pids:
         if CDB.exists():
@@ -36,7 +38,7 @@ def fan_out(exe, env):
     s = h.Server(exe, 'workers', env)
     try:
         seen = {}; lock = threading.Lock(); deadline = time.monotonic() + 30; failures = []
-        phases = [['idle'] for _ in range(6)]
+        phases = [['idle', 0.0] for _ in range(6)]
         def worker(i):
             try:
                 while time.monotonic() < deadline:
@@ -47,16 +49,23 @@ def fan_out(exe, env):
                     with lock: seen.setdefault(index, pid)
             except Exception as error:
                 failures.append((i, phases[i][0], repr(error)))
-                with lock:
-                    if len(failures) == 1: snapshot(exe, s.port, phases, s)
+        snapped = [False]
+        def watchdog():
+            while any(t.is_alive() for t in threads):
+                for p in phases:
+                    if p[0] == 'recv-first' and time.monotonic() - p[1] > 2 and not snapped[0]:
+                        snapped[0] = True; snapshot(exe, s.port, phases, s)
+                time.sleep(0.05)
         threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(6)]
         for t in threads: t.start()
+        dog = threading.Thread(target=watchdog, daemon=True); dog.start()
         for t in threads: t.join(35)
         return failures, len(seen)
     finally:
         s.abort()
 
 def main():
+    print('cdb present:', CDB.exists(), flush=True)
     clang = shutil.which(os.environ.get('FREAK_CLANG', 'clang')); assert clang
     runtime, vendor = h.runtime_inputs(None)
     env = os.environ.copy()
