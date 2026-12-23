@@ -16,6 +16,16 @@ task v4_mir_only_on_find_stmt(mir_id: int, body_id: int, kind: word, lhs: word) 
     give back 0 - 1
 }
 
+task v4_mir_only_on_last_call(mir_id: int, body_id: int) -> int {
+    pilot found = 0 - 1
+    pilot rvalue = 0
+    repeat until rvalue >= v4_mir_body_rvalue_count(mir_id, body_id) {
+        if v4_mir_rvalue_kind(mir_id, body_id, rvalue) == v4_mir_rvalue_call { found = rvalue }
+        rvalue += 1
+    }
+    give back found
+}
+
 task v4_mir_only_on_good_source() -> word {
     pilot src = "route Event {\n"
     src = src + "    Key " + v4_mir_only_on_braces(" code: int, repeat: bool ") + "\n"
@@ -128,9 +138,10 @@ say "only-on-held-ty=" + v4_mir_rvalue_ty(v4_mir_only_on_mir, v4_mir_only_on_sco
 say "only-on-held-source-field=" + v4_mir_place_route_payload_field(v4_mir_only_on_mir, v4_mir_only_on_score_body, v4_mir_only_on_held_place)
 say "only-on-held-source-ty=" + v4_mir_place_ty(v4_mir_only_on_mir, v4_mir_only_on_score_body, v4_mir_only_on_held_place)
 say "only-on-good-diagnostics=" + word_from_int(v4_mir_diag_count(v4_mir_only_on_mir))
--- The guarded bool binding lowers to a legal display call.
-pilot v4_mir_only_on_display_stmt = v4_mir_only_on_find_stmt(v4_mir_only_on_mir, v4_mir_only_on_score_body, v4_mir_stmt_expr, "")
-pilot v4_mir_only_on_display = v4_mir_stmt_rvalue(v4_mir_only_on_mir, v4_mir_only_on_score_body, v4_mir_only_on_display_stmt)
+-- The guarded bool binding lowers to a legal display call. The shared loan of
+-- the named subject is an expression statement too, so look at the last call:
+-- the text of `held` is made first, then `say` prints it.
+pilot v4_mir_only_on_display = v4_mir_only_on_last_call(v4_mir_only_on_mir, v4_mir_only_on_score_body)
 say "only-on-display-kind=" + v4_mir_rvalue_kind(v4_mir_only_on_mir, v4_mir_only_on_score_body, v4_mir_only_on_display)
 say "only-on-display-intrinsic=" + v4_mir_builtin_word_identity_kind(v4_mir_rvalue_builtin_method(v4_mir_only_on_mir, v4_mir_only_on_score_body, v4_mir_only_on_display))
 say "only-on-display-result=" + v4_mir_rvalue_ty(v4_mir_only_on_mir, v4_mir_only_on_score_body, v4_mir_only_on_display)
