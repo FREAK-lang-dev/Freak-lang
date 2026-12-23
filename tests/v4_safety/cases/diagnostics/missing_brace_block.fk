@@ -1,0 +1,11 @@
+-- A block without its closing brace is refused, and the block is named: its
+-- closing line would be indented less than the line that opened it.
+-- expect: reject parse
+-- error: missing }
+-- at: 9:14
+-- errors: 1
+
+task main() {
+    if 3 > 2 {
+        say "hi"
+}

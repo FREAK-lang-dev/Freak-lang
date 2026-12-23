@@ -1,0 +1,10 @@
+-- An open bracket is reported where it opens.
+-- expect: reject parse
+-- error: missing )
+-- at: 8:15
+-- errors: 1
+
+task main() {
+    pilot x = (3 + 4
+    say x
+}
