@@ -2238,8 +2238,12 @@ def audit_conformance(paths: List[Path]) -> int:
         # V4 lowers the same expression bodies (tier 4, V3.5 0.16.1 additions).
         "V4 MIR": (
             repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
-            ("v4_mir_word_plan_expr", "v4_mir_interp_expression_like",
+            ("v4_mir_word_plan_expr", "v4_hir_word_interp_expression_like(",
              "unterminated interpolation expression"),
+        ),
+        "V4 HIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk",
+            ("task v4_hir_word_interp_expression_like(",),
         ),
         "V4 gate": (
             repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py",
@@ -2362,7 +2366,11 @@ def audit_conformance(paths: List[Path]) -> int:
         "audit": (audit_doc, ("check_v4_native_call_prefixes",)),
         "V4 MIR": (
             repo / "src" / "compiler" / "v4" / "crates" / "freak_mir_build" / "src" / "lib.fk",
-            ("v4_mir_call_prefix_end", "prefix needs a call after it"),
+            ("v4_hir_stmt_call_prefix_end(", "prefix needs a call after it"),
+        ),
+        "V4 HIR": (
+            repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk",
+            ("task v4_hir_stmt_call_prefix_end(",),
         ),
         "V4 parser": (
             repo / "src" / "compiler" / "v4" / "crates" / "freak_parse" / "src" / "lib.fk",
@@ -2811,6 +2819,8 @@ def audit_conformance(paths: List[Path]) -> int:
         if v4_mir_representation_src is not None and v4_mir_build_src is not None
         else None
     )
+    v4_hir_lib = repo / "src" / "compiler" / "v4" / "crates" / "freak_hir" / "src" / "lib.fk"
+    v4_hir_src = v4_hir_lib.read_text(encoding="utf-8") if v4_hir_lib.exists() else None
     v4_codegen_lib_isn = repo / "src" / "compiler" / "v4" / "crates" / "freak_codegen_llvm" / "src" / "lib.fk"
     v4_isn_smoke = repo / "src" / "compiler" / "v4" / "tests" / "raw_pointer_is_null_smoke.fk"
     v4_check_harness_isn = repo / "src" / "compiler" / "v4" / "tools" / "check_v4.py"
@@ -2932,13 +2942,22 @@ def audit_conformance(paths: List[Path]) -> int:
             "cast target type is invalid",
             "cast target syntax is invalid",
             "method takes no type arguments",
-            "v4_mir_generic_method_type_arg_open_for_close",
-            "v4_mir_is_generic_instance_method_call_shape",
+            "v4_hir_call_is_generic_method(",
         ):
             if needle not in mir_src:
                 tm_missing.append(f"freak_mir/freak_mir_build: {needle}")
     else:
         tm_missing.append("freak_mir or freak_mir_build src/lib.fk missing")
+    # HIR owns how a call is written; MIR Build asks it (architecture lane A1).
+    if v4_hir_src is not None:
+        for needle in (
+            "task v4_hir_call_method_type_arg_open_for_close(",
+            "task v4_hir_call_is_generic_method(",
+        ):
+            if needle not in v4_hir_src:
+                tm_missing.append(f"freak_hir: {needle}")
+    else:
+        tm_missing.append("freak_hir/src/lib.fk missing")
     if v4_ty_lib_tm.exists():
         ty_src = v4_ty_lib_tm.read_text(encoding="utf-8")
         if "v4_ty_is_mutable_raw_pointer_type" not in ty_src:
@@ -3199,6 +3218,8 @@ def audit_conformance(paths: List[Path]) -> int:
             (
                 "task v4_hir_closure_count(",
                 "task v4_hir_closure_at_offset(",
+                "task v4_hir_stmt_local_decl_name(",
+                "task v4_hir_place_is_member_name(",
             ),
         ),
         (
@@ -3232,8 +3253,8 @@ def audit_conformance(paths: List[Path]) -> int:
             "freak_mir_build",
             (
                 "task v4_mir_try_lower_closure_expr(",
-                "task v4_mir_closure_local_decl_name_token(",
-                "task v4_mir_closure_identifier_is_member_name(",
+                "v4_hir_stmt_local_decl_name(",
+                "v4_hir_place_is_member_name(",
                 "task v4_mir_closure_scope_pop(",
                 "task v4_mir_closure_receiver_call_is_mutating(",
                 "Yuuko cannot copy this closure capture",
@@ -3257,7 +3278,7 @@ def audit_conformance(paths: List[Path]) -> int:
             (
                 "task v4_editor_local_type_display_at(",
                 "task v4_editor_closure_param_detail(",
-                "task v4_editor_identifier_is_member_name(",
+                'v4_hir_cursor_separator(stream_id, token_id) == ""',
                 'give back "capture " + capture_mode + " " + display',
             ),
         ),
@@ -4053,13 +4074,15 @@ def audit_conformance(paths: List[Path]) -> int:
                 contract_region_missing.append(
                     f"{doc_path.name}: stale contract-region status {stale_status!r}"
                 )
+    # HIR spells `lend 'a T` for every later stage (architecture lane A1).
+    if v4_hir_src is None or "task v4_hir_shape_type_text_suffix_is_keyword(" not in v4_hir_src:
+        contract_region_missing.append("freak_hir: task v4_hir_shape_type_text_suffix_is_keyword(")
     if v4_ty_lib_return.exists():
         ty_src = v4_ty_lib_return.read_text(encoding="utf-8")
         for needle in (
             "v4_ty_lend_type_with_lifetime",
             "v4_ty_lend_lifetime",
             "v4_ty_signature_param_lifetime",
-            "v4_ty_type_text_suffix_is_keyword",
             "v4_ty_is_lend_type",
             "v4_ty_signature_generic_segment_start",
             "v4_ty_signature_generic_segment_end",
@@ -7061,18 +7084,27 @@ def audit_conformance(paths: List[Path]) -> int:
     if v4_mir_build_src is not None:
         mir_src = v4_mir_build_src
         for needle in (
-            "v4_mir_condition_subject_place",
-            "v4_mir_condition_place_prefix_end",
-            "v4_mir_body_mutates_place",
+            "v4_hir_arc_subject_place(",
+            "v4_hir_arc_body_mutates_place(",
             "v4_mir_growth_place_base",
-            "v4_mir_growth_place_prefix_matches",
-            'or val == "->"',
-            "v4_mir_growth_place_prefix_matches(lhs_text, wanted)",
         ):
             if needle not in mir_src:
                 growth_missing.append(f"freak_mir_build: {needle}")
     else:
         growth_missing.append("freak_mir_build/src/lib.fk missing")
+    if v4_hir_src is not None:
+        for needle in (
+            "task v4_hir_arc_subject_place(",
+            "task v4_hir_arc_place_prefix_end(",
+            "task v4_hir_arc_body_mutates_place(",
+            "task v4_hir_arc_place_prefix_matches(",
+            'or val == "=>" or val == "->"',
+            "v4_hir_arc_place_prefix_matches(lhs_text, wanted)",
+        ):
+            if needle not in v4_hir_src:
+                growth_missing.append(f"freak_hir: {needle}")
+    else:
+        growth_missing.append("freak_hir/src/lib.fk missing")
     if v4_growth_smoke.exists():
         smoke_src = v4_growth_smoke.read_text(encoding="utf-8")
         for needle in (
@@ -7212,13 +7244,14 @@ def audit_conformance(paths: List[Path]) -> int:
         for needle in (
             "task v4_mir_find_dyn_method_ref",
             "v4_ty_is_dyn_type(type_text)",
-            "task v4_mir_type_has_dyn_keyword_at",
             "v4_mir_find_dyn_method_ref(mir_id, receiver_ty, method_name, true)",
         ):
             if needle not in mir_src:
                 dyn_doctrine_missing.append(f"freak_mir/freak_mir_build: {needle}")
     else:
         dyn_doctrine_missing.append("freak_mir or freak_mir_build src/lib.fk missing")
+    if v4_hir_src is None or "task v4_hir_form_dyn_at(" not in v4_hir_src:
+        dyn_doctrine_missing.append("freak_hir: task v4_hir_form_dyn_at(")
     if v4_borrowck_dyn.exists():
         borrowck_src = v4_borrowck_dyn.read_text(encoding="utf-8")
         for needle in (
