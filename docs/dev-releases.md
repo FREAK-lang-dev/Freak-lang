@@ -43,7 +43,8 @@ downloadable; older ones are deleted, but their tags stay.
 set to `on`. Anything else turns them off.
 
 **By hand.** Run the *Dev release* workflow from the Actions tab. That ignores
-the three-day wait and nothing else. *dry_run* builds without publishing.
+the three-day wait and nothing else. *dry_run* builds without publishing; as it
+creates no tag, it also accepts workflow files that changed since the nightly.
 
 ## Promoting one to a release
 
