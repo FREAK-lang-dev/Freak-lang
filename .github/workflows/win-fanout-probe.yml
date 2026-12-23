@@ -1,0 +1,17 @@
+name: Windows fan-out probe (temporary)
+on:
+  push:
+    branches: ['claude/win-fanout-probe-*']
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Loop the multi-worker fan-out
+        shell: pwsh
+        run: python -u tools/probe/win_fanout_probe.py
