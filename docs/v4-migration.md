@@ -589,12 +589,31 @@ for some, a different exit status:
 
 | Failure | V3.5 | V4 |
 |---|---|---|
-| list index out of range | `Runtime error: array index out of bounds` with the file, line, source snippet, index and length, exit 1 | `PANIC: index 5 out of bounds (len 3)`, exit 101 |
+| list index out of range | `Runtime error: array index out of bounds` with the file, line, source snippet, index and length, exit 1 | `PANIC: index 5 out of bounds (len 3)` and the same details, exit 101 |
 | `int` overflow | `FREAK: integer overflow in addition`, exit 1 | `FREAK V4: int addition overflow`, exit 1 |
 | division by zero | `FREAK: integer division by zero in division`, exit 1 | `FREAK V4: int division by zero`, exit 1 |
 | `num.to_int()` out of range | `FREAK: num to int conversion out of range`, exit 1 | `FREAK V4: num to int conversion out of range`, exit 1 |
 
-<!-- check: {"name": "panic-index", "v4": {"exit": 101, "stdout": ["start"], "stderr": ["PANIC: index 5 out of bounds (len 3)"]}, "v35": {"exit": 1, "stdout": ["start"], "stderr": ["array index out of bounds"]}} -->
+V4 prints the file, line, source and values under every one of these, and
+under word requests, missing map keys, `pop()` on an empty list and
+`panic(...)`:
+
+```text
+PANIC: index 5 out of bounds (len 3)
+
+ --> main.fk:5:9
+  |
+5 |     say xs[i]
+  |         ^^^^^
+  |
+  = Array: xs
+  = Index: 5
+  = Length: 3
+  = Valid indices: 0..2
+  = Task: main
+```
+
+<!-- check: {"name": "panic-index", "v4": {"exit": 101, "stdout": ["start"], "stderr": ["PANIC: index 5 out of bounds (len 3)", "= Array: xs", "= Valid indices: 0..2"]}, "v35": {"exit": 1, "stdout": ["start"], "stderr": ["array index out of bounds"]}} -->
 ```fk
 task main() {
     pilot xs = [1, 2, 3]

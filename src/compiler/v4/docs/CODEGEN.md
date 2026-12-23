@@ -970,7 +970,7 @@ type-erased pool:
   buffer under the store); `xs[i] += v` reuses the read's checked address.
   `xs.pop()` (MIR list identity 414, V3.5's surface) takes a `lend mut`,
   shortens the length by one and moves the last element out (no clone); an
-  empty list panics with `index -1 out of bounds (len 0)`. Two pops of one
+  empty list panics with `pop from an empty list`. Two pops of one
   list in one statement are two overlapping exclusive loans, which Meiya
   refuses. Evidence: `examples/list_pop_native.fk`.
 - **V3.5's other list built-ins.** `List<T>::new()`, `with_capacity(n)` and
