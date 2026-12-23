@@ -5623,6 +5623,9 @@ task v4_borrowck_call_lends_source(mir_id: int, body_id: int, call_stmt: int, ca
     if call_rvalue < 0 or v4_mir_rvalue_kind(mir_id, body_id, call_rvalue) != v4_mir_rvalue_call {
         give back false
     }
+    -- A plain result (an int, a word) keeps no loan of what the call read.
+    pilot result_ty = v4_mir_rvalue_ty(mir_id, body_id, call_rvalue)
+    if v4_ty_is_known(result_ty) and not v4_ty_is_lend_type(result_ty) and not v4_ty_type_may_store_lend(v4_mir_ty_id(mir_id), result_ty) { give back false }
     pilot provenance_id = v4_borrowck_return_lend_provenance(mir_id, body_id, call_stmt, call_rvalue)
     give back v4_borrowck_provenance_overlaps_path(provenance_id, loan_text)
 }
@@ -7193,7 +7196,11 @@ task v4_borrowck_collect_transfer_paths(borrow_id: int, result_id: int, mir_id: 
         }
     } else if rvalue_kind == v4_mir_rvalue_call {
         pilot callee = v4_borrowck_call_callee_rvalue(mir_id, body_id, rvalue_id)
-        if callee >= 0 { v4_borrowck_collect_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, callee) } else {
+        -- Calling a `mut` closure for its result lends the closure mutably;
+        -- only a OneShot call moves it.
+        pilot mut_callee: bool = callee >= 0 and v4_ty_is_closure_type(v4_mir_rvalue_ty(mir_id, body_id, callee))
+        if mut_callee { mut_callee = v4_ty_closure_doctrine(v4_mir_rvalue_ty(mir_id, body_id, callee)) == v4_ty_closure_mut_callable }
+        if mut_callee { v4_borrowck_collect_call_callee_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, callee) } else if callee >= 0 { v4_borrowck_collect_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, callee) } else {
             if v4_mir_rvalue_call_arg_count(mir_id, body_id, rvalue_id) == 0 {
                 v4_borrowck_collect_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, v4_mir_rvalue_lhs(mir_id, body_id, rvalue_id))
                 v4_borrowck_collect_transfer_paths(borrow_id, result_id, mir_id, body_id, stmt_id, block_id, v4_mir_rvalue_rhs(mir_id, body_id, rvalue_id))
