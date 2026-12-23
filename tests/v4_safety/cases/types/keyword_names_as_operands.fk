@@ -1,0 +1,16 @@
+-- Names spelled like keywords read as values on the left of an operator too,
+-- and a sign after `give back` stays unary.
+-- expect: run
+-- stdout: 11
+-- stdout: -3
+
+task lower(n: int) -> int { give back -n }
+
+task main() -> int {
+    pilot max = 4
+    pilot arc = 3
+    pilot back = 1
+    say max * arc - back
+    say lower(arc)
+    give back 0
+}
