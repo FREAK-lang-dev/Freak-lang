@@ -31,7 +31,7 @@ task v4_extern_return_old_parity(hir: int, item: int) -> bool {
         pilot end = v4_parse_extern_member_end_token(tree, node, member)
         if v4_ty_extern_member_return_surface_from_hir(hir, item, member) != v4_ty_task_return_from_tokens(stream, start, end) { valid = false }
         if v4_hir_extern_member_return_span(hir, item, member) != v4_ty_task_return_span_from_tokens(stream, start, end) { valid = false }
-        if v4_hir_extern_member_span(hir, item, member) != v4_ty_span_from_tokens(stream, start, end) { valid = false }
+        if v4_hir_extern_member_span(hir, item, member) != v4_hir_form_trimmed_span(stream, start, end) { valid = false }
         member += 1
     }
     give back valid
