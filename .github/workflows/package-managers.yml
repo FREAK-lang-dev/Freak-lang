@@ -114,6 +114,15 @@ jobs:
           brew install --verbose freak-ci/local/freak
       - name: Run the formula's test
         run: brew test --verbose freak-ci/local/freak
+      - name: Show how the install is reached
+        if: failure() && runner.os == 'Linux'
+        run: |
+          home="$(brew --prefix freak)/lib/freak"
+          namei -l "$home/std/freak_std_api" "$(readlink -f "$home")/std/freak_std_api"
+          sudo apt-get install -y strace > /dev/null
+          printf 'task main() {\n    say "hello"\n}\n' > trace.fk
+          strace -f -e trace=openat,open,readlink -o trace.txt freak build trace.fk || true
+          grep -n -B6 -A2 -e freak_std_api -e ENOENT -e ELOOP -e EACCES trace.txt | tail -60
       - name: Uninstall
         run: |
           brew uninstall freak-ci/local/freak
