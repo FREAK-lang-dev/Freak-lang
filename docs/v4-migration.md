@@ -431,15 +431,10 @@ Lowercase keywords are the other way round. V4's lexer reserves `alias`,
 `arc`, `back`, `bringing`, `dyn`, `give`, `me`, `training`, `trust` and
 `variant`, which V3.5 accepts as names (`back`, `me` and `arc` are keywords
 there only after `give`, `trust` and `training`). V4 refuses such a
-binding by name only for `bringing`; for the others it accepts the
-declaration and `say name` alone, and then:
+binding by name only for `bringing`; the others work as plain local names,
+also inside a larger expression, as on V3.5:
 
-- the name inside a larger expression (`back + 1`) fails to type: `say value
-  has no supported display contract` (`got unknown`);
-- a comparison or compound assignment (`back < 4`, `back += 1`) gets past the
-  checks and stops in codegen as `native rvalue not yet supported: Unknown`.
-
-<!-- check: {"name": "keyword-back", "v4": {"refuses": ["native rvalue not yet supported: Unknown"]}, "v35": {"stdout": ["small"]}} -->
+<!-- check: {"name": "keyword-back", "v4": {"stdout": ["small"]}, "v35": {"stdout": ["small"]}} -->
 ```fk
 task main() {
     pilot back = 3
@@ -449,7 +444,7 @@ task main() {
 }
 ```
 
-Interpolating a keyword is named, as V3.5 names it: `'back' is a FREAK
+Interpolating one is still refused, by name: `'back' is a FREAK
 keyword (it belongs to 'give back'), so it can't be used as a value name`.
 
 <!-- check: {"name": "keyword-interp", "v4": {"refuses": ["'back' is a FREAK keyword (it belongs to 'give back'), so it can't be used as a value name"]}, "v35": {"stdout": ["3"]}} -->
@@ -463,11 +458,9 @@ task main() {
 Every other lowercase keyword (`result`, `done`, `got`, `each`, `if`,
 `task`, `times`, `max`, `route`, ...) V3.5 already refuses as a name, so no
 V3.5 program has one. V4 refuses `done`, `eventually`, `isekai`,
-`foreshadow`, `payoff`, `sadly`, `deus_ex_machina` and `while` by name too;
-the rest fail later, as above. `self`, `sessions` and `nobody` work as plain
-local names on V4.
+`foreshadow`, `payoff`, `sadly`, `deus_ex_machina` and `while` by name too.
 
-Fix: rename any binding that spells a keyword, as V3.5 suggests (`back_`,
+Fix: rename a binding that V4 refuses, as V3.5 suggests (`back_`,
 `result_`, or a longer name):
 
 <!-- check: {"name": "keyword-rename", "v4": {"stdout": ["small", "4"]}, "v35": {"stdout": ["small", "4"]}} -->
