@@ -160,7 +160,7 @@ jobs:
               target.parent.mkdir(parents=True, exist_ok=True)
               shutil.copyfile(source, target)
               rows += 1
-          assert rows == 94
+          assert rows == 95
           assert standalone_helpers == {
               ('freakc/runtime/runtime2freak/admit.py', 'runtime/runtime2freak/admit.py'),
               ('freakc/runtime/runtime2freak/runtime_library.py', 'runtime/runtime2freak/runtime_library.py'),
