@@ -1,0 +1,52 @@
+-- Parts of a temporary: a field, tuple slot or element read straight off a
+-- call result, and methods called on one. The value lives in a hidden local
+-- until its block ends, so each part is moved, lent or dropped once.
+
+shape P { name: word, tags: List<word>, n: int }
+impl P {
+    task show(lend self) -> word { give back self.name + "/" + word_from_int(self.n) }
+}
+task make(k: int) -> P { give back P { name: "p" + "q", tags: ["a" + "b", "c"], n: k } }
+task trio(k: int) -> [(int, word); 3] { give back [(k, "x" + "1"), (k + 1, "x" + "2"), (k + 2, "x" + "3")] }
+task nested() -> (int, (word, P)) { give back (1, ("in" + "ner", make(9))) }
+task names() -> List<word> { give back ["one" + "!", "two" + "!"] }
+task take(w: word) -> int { give back w.length() }
+task main() -> int {
+    say make(1).n
+    say make(1).name
+    pilot n = make(2).name
+    say n
+    say take(make(3).name)
+    say trio(5)[1].1
+    say trio(5)[1].0
+    pilot i = 2
+    say trio(5)[i].1
+    say make(1).name.length()
+    say make(1).name + "!"
+    say "<" + make(1).name + ">"
+    say n + make(1).name
+    say make(1).tags.length()
+    say make(1).tags[0]
+    say nested().1.0
+    say nested().1.1.name
+    say nested().1.1.tags[1]
+    say names()[1]
+    say names().length()
+    say make(7).show()
+    if make(1).name == "pq" { say "yes" }
+    pilot mut k = 0
+    repeat until make(k).tags.length() + k > 4 { k += 1 }
+    say k
+    for each t in make(1).tags { say t }
+    pilot q = P { name: make(1).name, tags: make(1).tags, n: make(4).n }
+    say q.show()
+    if k > 100 and make(1).name == "pq" { say "no" }
+    when make(1).name {
+        "pq" -> say "matched"
+        _ -> say "miss"
+    }
+    pilot mut out: List<word> = []
+    out.push(make(1).name)
+    say out[0]
+    give back 0
+}

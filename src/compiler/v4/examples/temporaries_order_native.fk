@@ -1,0 +1,69 @@
+-- Parts of temporaries that own dyn values, generic shapes and words keep
+-- source evaluation order: the "make" and "noisy" lines show when each ran.
+
+doctrine Unit {
+    task power(lend self) -> int
+    task title(lend self) -> word
+}
+shape Pilot { hp: int, name: word }
+impl Unit for Pilot {
+    task power(lend self) -> int { give back self.hp }
+    task title(lend self) -> word { give back "ace " + self.name }
+}
+shape Hold { u: dyn Unit, label: word }
+shape Fault { why: word }
+shape Pair<A, B> { a: A, b: B }
+task pilot_of(k: int) -> Pilot { say "make {k}"
+ give back Pilot { hp: k, name: "n" + word_from_int(k) } }
+task unit(k: int) -> dyn Unit { give back pilot_of(k) }
+task hold(k: int) -> Hold { give back Hold { u: unit(k), label: "h" + word_from_int(k) } }
+task load(k: int) -> result<dyn Unit, Fault> {
+    if k < 0 { give back err(Fault { why: "neg" + word_from_int(k) }) }
+    give back ok(unit(k))
+}
+task pair(k: int) -> Pair<word, List<word>> { give back Pair { a: "a" + word_from_int(k), b: ["b" + word_from_int(k)] } }
+task noisy(t: word) -> word { say "noisy " + t
+ give back t + "." }
+task join3(a: word, b: word, c: word) -> word { give back a + b + c }
+task look(lend a: word, b: word) -> int { give back a.length() + b.length() }
+task shared() -> Shared<Pilot> { give back Shared::new(pilot_of(30)) }
+task index_of(k: int) -> maybe<word> {
+    pilot xs = ["p" + "0", "p" + "1"]
+    pilot n = look(lend xs[0], try_word(k)?)
+    give back some(xs[1] + try_word(n)?)
+}
+task try_word(k: int) -> maybe<word> { if k < 0 { give back nobody } give back some("t" + word_from_int(k)) }
+task firsts<T>(x: T, n: int) -> Pair<T, int> { give back Pair { a: x, b: n } }
+task main() -> int {
+    say hold(1).u.power()
+    say hold(2).u.title()
+    say hold(3).label
+    say unit(4).title()
+    say pilot_of(5).title()
+    say pair(6).b[0] + pair(7).a
+    say join3(noisy("x"), pair(8).a, noisy("y"))
+    say join3(pilot_of(9).name, noisy("z"), pilot_of(10).name)
+    pilot r = load(0 - 3)
+    check result r {
+        ok(u) -> { say u.power() }
+        err(e) -> { say e.why }
+    }
+    pilot m: maybe<Hold> = some(hold(11))
+    pilot us: List<maybe<dyn Unit>> = [some(unit(12)), nobody]
+    say us.length()
+    for each k in 0..3 {
+        pilot w = pair(k).a
+        say w + pair(k + 10).b[0]
+    }
+    say index_of(1) or else "none"
+    say index_of(0 - 1) or else "none"
+    pilot f = |k: int| { give back pair(k).b.length() + pilot_of(k).name.length() }
+    say f(13)
+    pilot strong = ["g" + "h"]
+    say firsts(strong[0].clone(), 1).a
+    pilot mut xs: List<word> = []
+    xs.push(try_word(3) or else "e")
+    xs.push(pilot_of(14).name)
+    say xs[1]
+    give back 0
+}
