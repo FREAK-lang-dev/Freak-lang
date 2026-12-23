@@ -40,7 +40,7 @@ wording" now.
 | `README.md` "Memory Safety (Phase 1)" | Phase-1 borrow checker behind `--strict-borrow`; default is leak-everything; full rules are V4 work | V3.5. Accurate today; it does not say "memory safe" |
 | `freak-full-bible.md` §4 (line "The borrow checker enforces memory safety without a garbage collector.") | Unqualified, describes the full language | Language spec; §0.2 marks §4 "⚠️ Partial" |
 | `freak-full-bible.md` §16 ("FREAK is memory-safe until you deliberately walk to the perimeter fence. The fence is marked `extern`, `@layout(C)`, raw pointers, and `trust me`.") | Unqualified, names the escape hatches | Language spec |
-| `src/cli/main.fk` (`freak help`) | "FREAK is a compiled, statically typed, memory-safe systems language." | Printed by the shipping V3.5 CLI |
+| `src/cli/main.fk` (`freak about`) | Until 0.16.1: "FREAK is a compiled, statically typed, memory-safe systems language." Since 0.16.2: "... systems language with ownership.", no claim | Printed by the shipping V3.5 CLI |
 | `packaging/winget/manifests/.../FREAK.freak.locale.en-US.yaml`, every version 0.13.1 to 0.16.0 | "A compiled, statically-typed, memory-safe systems programming language" (`ShortDescription` and `Description`) | Installs V3.5 |
 | `AGENTS.md`, `CLAUDE.md` (project description) | "memory-safe systems language" | Contributor and agent docs |
 | freaklang.dev (site bundle checked 2026-12-05) | Hero line in every locale: "a compiled, statically-typed, memory-safe systems language"; feature card "Borrow Checked" says `--strict-borrow` today and full `lend` / lifetimes / `Shared<T>` with V4 | Installs V3.5. The site source is not in this repository |

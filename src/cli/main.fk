@@ -350,7 +350,7 @@ task cli_flex() -> void {
 -- ── About / Pioneers (optional, non-intrusive) ──────────
 task cli_about() -> void {
     cli_show_banner()
-    say "  FREAK is a compiled, statically typed, memory-safe systems language."
+    say "  FREAK is a compiled, statically typed systems language with ownership."
     say "  Shipping compiler: self-hosted V3 (LLVM IR + C backends)."
     say ""
     say "  " + C_DIM + "Full history: docs/history/pioneers.md" + C_RESET
