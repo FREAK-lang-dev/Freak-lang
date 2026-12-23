@@ -1,0 +1,9 @@
+-- Assigning to a name nobody declared names it.
+-- expect: reject mir
+-- error: unknown name: x
+-- errors: 1
+
+task main() {
+    x = 3
+    say "ran"
+}
