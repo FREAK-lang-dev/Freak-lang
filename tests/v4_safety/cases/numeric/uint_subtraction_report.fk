@@ -1,0 +1,15 @@
+-- uint values print unsigned in the report.
+-- bible: 3.3
+-- expect: panic
+-- exit: 1
+-- panic: V4: uint subtraction underflow
+-- panic: = Values: 3 - 18446744073709551615
+
+task less(left: uint, right: uint) -> uint {
+    give back left - right
+}
+
+task main() -> int {
+    say less(3u, 18446744073709551615u).to_int()
+    give back 0
+}

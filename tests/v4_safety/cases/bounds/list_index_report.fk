@@ -1,0 +1,21 @@
+-- An index failure names the file, line, task, list, index and length (#352).
+-- bible: 7.4
+-- expect: panic
+-- panic: PANIC: index 3 out of bounds (len 3)
+-- panic: list_index_report.fk:14:15
+-- panic: 14 |     give back scores[index]
+-- panic: = Array: scores
+-- panic: = Index: 3
+-- panic: = Length: 3
+-- panic: = Valid indices: 0..2
+-- panic: = Task: pick
+
+task pick(scores: List<int>, index: int) -> int {
+    give back scores[index]
+}
+
+task main() -> int {
+    pilot scores = [10, 20, 30]
+    say pick(scores, process::args_count() + 2)
+    give back 0
+}

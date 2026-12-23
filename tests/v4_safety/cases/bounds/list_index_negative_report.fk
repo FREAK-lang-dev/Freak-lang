@@ -1,0 +1,16 @@
+-- A negative index is not counted from the end, and the report says so.
+-- bible: 7.4
+-- expect: panic
+-- panic: PANIC: index -1 out of bounds (len 2)
+-- panic: list_index_negative_report.fk:14:13
+-- panic: = Array: squad.names
+-- panic: = Note: negative indices do not count from the end
+
+shape Squad { names: List<word> }
+
+task main() -> int {
+    pilot squad = Squad { names: ["Meiya", "Sumika"] }
+    pilot at = process::args_count() - 2
+    say "é {squad.names[at]}"
+    give back 0
+}

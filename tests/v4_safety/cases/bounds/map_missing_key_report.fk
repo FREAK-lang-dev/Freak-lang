@@ -1,0 +1,14 @@
+-- A missing key is named, with the way to ask without a panic.
+-- bible: 7.4
+-- expect: panic
+-- panic: PANIC: map key not found
+-- panic: map_missing_key_report.fk:12:9
+-- panic: = Key: Yuuko
+-- panic: = Map: ranks
+-- panic: = Help: get(key) answers nobody for a missing key instead of panicking
+
+task main() -> int {
+    pilot ranks: Map<word, int> = { "Meiya": 1 }
+    say ranks["Yuuko"]
+    give back 0
+}
