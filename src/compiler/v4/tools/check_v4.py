@@ -19886,6 +19886,8 @@ def check_v4_native_dyn_owned_module(module_text: str, triple: str) -> int:
 
 def check_v4_native_shapes() -> None:
     """Tier 3 shapes: build and run natively; check layouts on all targets."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from build_v4 import host_target
 
     probes = 0
@@ -19940,8 +19942,9 @@ def check_v4_native_shapes() -> None:
         ("drops_temporaries", "drops_temporaries_native.fk", "40\n6\n50\n9\n3\n"),
         ("zero_fill", "zero_fill_native.fk", "9\n5\n0\n1\n"),
     )
-    abi_probes = 0
-    for stem, file_name, expected in programs:
+
+    def check_program(stem: str, file_name: str, expected) -> tuple[int, int]:
+        probes = abi_probes = 0
         expected, expected_exit = expected if isinstance(expected, tuple) else (expected, 0)
         source = V4_ROOT / "examples" / file_name
         executable = RUNTIME_BUILD_ROOT / (f"tier3_native_{stem}.exe" if sys.platform == "win32" else f"tier3_native_{stem}.native")
@@ -20001,7 +20004,9 @@ def check_v4_native_shapes() -> None:
                 check_v4_native_lend_slots_module(module_text, triple)
             if stem == "dyn_owned":
                 probes += check_v4_native_dyn_owned_module(module_text, triple)
-            probes += check_native_layout_oracle(module_text, triple)
+            # A program with no aggregate, list or carrier has nothing to lay out.
+            if stem != "task_values":
+                probes += check_native_layout_oracle(module_text, triple)
             abi_probes += check_native_abi_oracle(module_text, triple)
             if stem == "agg_abi":
                 # A note that disagrees with its header, and a header and note
@@ -20077,6 +20082,13 @@ def check_v4_native_shapes() -> None:
                         raise
                 else:
                     raise RuntimeError(f"V4 layout oracle accepted {stem} for {triple} without its payload notes")
+        return probes, abi_probes
+
+    # Every program builds into files named after its own stem.
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        counts = list(pool.map(lambda program: check_program(*program), programs))
+    probes = sum(count for count, _ in counts)
+    abi_probes = sum(count for _, count in counts)
     rejected_cases = (
         # Word fields, partial moves and slot stores are native (drops row,
         # examples/drops_native.fk), and so is a scalar slot projected out
