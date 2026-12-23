@@ -82,7 +82,7 @@ task v4_extern_return_boundary_run() -> void {
     -- member span begins with "task answer"; +6 is inside the answer token.
     pilot hover_offset = v4_span_start(member_span) + 6
     pilot hover_stream = v4_hir_item_stream_id(hir)
-    pilot hover_token = v4_editor_token_at(hover_stream, hover_offset)
+    pilot hover_token = v4_hir_cursor_at(hover_stream, hover_offset)
     pilot hover = v4_hover_text_cached(path, src, hover_offset)
     pilot completion = v4_completion_text_cached(path, src, src.length())
     pilot completion_id = 0
