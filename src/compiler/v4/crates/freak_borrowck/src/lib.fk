@@ -2729,7 +2729,7 @@ task v4_borrowck_index_target_conflict_kind(mir_id: int, body_id: int, stmt_id: 
         if place_kind == v4_mir_place_index and base >= 0 and base < place_count {
             pilot base_ty = v4_mir_place_ty(mir_id, body_id, base)
             if v4_ty_is_lend_type(base_ty) { base_ty = v4_ty_lend_target_type(base_ty) }
-            if v4_borrowck_type_is_heap_collection(mir_id, base_ty) {
+            if v4_mir_type_is_heap_collection(mir_id, base_ty) {
                 pilot collection = "list"
                 if v4_mir_hash_collection_kind(mir_id, base_ty) != "" { collection = "map" }
                 pilot base_text = v4_borrowck_place_text(mir_id, body_id, base)
@@ -4842,7 +4842,7 @@ task v4_borrowck_owned_move_repeats(borrow_id: int, result_id: int, mir_id: int,
     pilot local = v4_borrowck_visible_local(mir_id, body_id, move_text, v4_span_start(v4_mir_stmt_span(mir_id, body_id, move_stmt)))
     if local >= 0 {
         pilot local_ty = v4_mir_local_ty(mir_id, body_id, local)
-        if v4_ty_is_closure_type(local_ty) or v4_borrowck_type_is_heap_collection(mir_id, local_ty) or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), local_ty) { give back false }
+        if v4_ty_is_closure_type(local_ty) or v4_mir_type_is_heap_collection(mir_id, local_ty) or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), local_ty) { give back false }
     }
     if v4_borrowck_path_has_moving_index(v4_borrowck_path_canon(move_text)) { give back false }
     if v4_borrowck_stmt_repairs_move(borrow_id, result_id, move_text, move_stmt, move_block) { give back false }
@@ -5441,7 +5441,7 @@ task v4_borrowck_find_local(mir_id: int, body_id: int, name: word) -> int {
 -- Sum carriers and lists. A shadowed one gets a `@word-local:<id>` path so
 -- two bindings that share a name never share a move path.
 task v4_borrowck_type_has_binding_path(mir_id: int, type_text: word) -> bool {
-    give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), type_text) or v4_borrowck_type_is_heap_collection(mir_id, type_text)
+    give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), type_text) or v4_mir_type_is_heap_collection(mir_id, type_text)
 }
 
 task v4_borrowck_word_local_path(mir_id: int, body_id: int, local_id: int) -> word {
@@ -9488,98 +9488,9 @@ task v4_borrowck_snapshot_restore(payload: word) -> word {
 -- Native owned-word plans use MIR binding IDs, never ambiguous display names.
 pilot v4_borrowck_word_plan_resource_failed: bool = false
 
--- Owned native storage for move plans: words, the Sum carriers, and shapes,
--- tuples and fixed arrays that hold a word at any depth. Such an aggregate
--- local moves as one value; a field read of it is never counted as a move
--- of the local (native lowering refuses those partial moves by name).
-task v4_borrowck_type_is_owned_storage(mir_id: int, type_text: word) -> bool {
-    give back v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), type_text) or v4_borrowck_type_is_heap_collection(mir_id, type_text) or v4_borrowck_type_is_shared_handle(mir_id, type_text) or v4_borrowck_type_is_owned_dyn(type_text) or v4_borrowck_aggregate_holds_word(mir_id, type_text, 0)
-}
+-- Ownership is a fact of the type; Runtime MIR keeps it for every reader.
+task v4_borrowck_type_is_owned_storage(mir_id: int, type_text: word) -> bool { give back v4_mir_type_is_owned_storage(mir_id, type_text) }
 
--- An owned `dyn D` owns its erased box (tier 3, owned dyn row): its drop
--- runs the vtable's drop entry and frees the box. A loan of one does not.
-task v4_borrowck_type_is_owned_dyn(type_text: word) -> bool {
-    give back type_text != "" and type_text != v4_ty_unknown and v4_ty_is_dyn_type(type_text)
-}
-
--- A prelude Shared<T>, Weak<T> or SharedMut<T> handle owns one reference to
--- its shared box (tier 3), so it has a drop of its own.
-task v4_borrowck_type_is_shared_handle(mir_id: int, type_text: word) -> bool {
-    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
-    give back v4_mir_nominal_builtin_shared_base(mir_id, type_text) != ""
-}
-
--- A List<T> owns its element buffer (tier 3), so it has a drop of its own.
--- Map<K, V> and Set<T> own their entry buffer and hash index the same way
--- (tier 3), so every list ownership rule applies to them unchanged.
-task v4_borrowck_type_is_heap_collection(mir_id: int, type_text: word) -> bool {
-    give back v4_borrowck_type_is_list(mir_id, type_text) or v4_mir_hash_collection_kind(mir_id, type_text) != ""
-}
-
-task v4_borrowck_type_is_list(mir_id: int, type_text: word) -> bool {
-    if type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
-    give back v4_ty_list_element_type(v4_ty_canonical_type(v4_mir_ty_id(mir_id), type_text)) != v4_ty_unknown
-}
-
-task v4_borrowck_aggregate_holds_word(mir_id: int, type_text: word, depth: int) -> bool {
-    pilot ty_id = v4_mir_ty_id(mir_id)
-    if depth > 32 or type_text == "" or type_text == v4_ty_unknown or v4_ty_is_lend_type(type_text) { give back false }
-    if v4_ty_canonical_type(ty_id, type_text) == v4_ty_word { give back depth > 0 }
-    if depth > 0 and (v4_borrowck_type_is_heap_collection(mir_id, type_text) or v4_borrowck_type_is_owned_dyn(type_text) or v4_borrowck_type_is_shared_handle(mir_id, type_text)) { give back true }
-    -- A carrier slot owns what its payloads own.
-    if v4_mir_scalar_sum_kind(mir_id, type_text) != "" {
-        pilot first = "Some"
-        if v4_ty_native_sum_family(v4_mir_scalar_sum_kind(mir_id, type_text)) == "result" { first = "Ok" }
-        if v4_borrowck_aggregate_holds_word(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, first), depth + 1) { give back true }
-        give back first == "Ok" and v4_borrowck_aggregate_holds_word(mir_id, v4_ty_native_sum_case_type(ty_id, type_text, "Err"), depth + 1)
-    }
-    if v4_ty_is_fixed_array_type(type_text) { give back v4_borrowck_aggregate_holds_word(mir_id, v4_ty_fixed_array_element_type(type_text), depth + 1) }
-    if v4_ty_is_tuple_type(type_text) {
-        pilot slot = 0
-        repeat until slot >= v4_ty_tuple_slot_count(type_text) {
-            if v4_borrowck_aggregate_holds_word(mir_id, v4_ty_tuple_slot_type(type_text, slot), depth + 1) { give back true }
-            slot += 1
-        }
-        give back false
-    }
-    pilot sig = v4_mir_shape_signature(mir_id, type_text)
-    if sig < 0 { give back v4_borrowck_route_holds_word(mir_id, type_text, depth) }
-    pilot field = 0
-    repeat until field >= v4_ty_shape_field_count(ty_id, sig) {
-        if v4_borrowck_aggregate_holds_word(mir_id, v4_mir_shape_field_type(mir_id, type_text, field), depth + 1) { give back true }
-        field += 1
-    }
-    give back false
-}
-
--- A concrete route owns words when some case's payload does.
-task v4_borrowck_route_holds_word(mir_id: int, type_text: word, depth: int) -> bool {
-    pilot ty_id = v4_mir_ty_id(mir_id)
-    pilot canonical = v4_ty_canonical_type(ty_id, type_text)
-    pilot sig = v4_ty_route_signature_id_for_name(ty_id, canonical)
-    if sig < 0 { give back false }
-    pilot route_name = v4_ty_signature_name(ty_id, sig)
-    -- A concrete generic route instance (Opt<word>) owns what its
-    -- substituted payload fields own; TY applies the arguments by name.
-    if v4_ty_signature_generic_count(ty_id, sig) > 0 {
-        if not v4_mir_generic_aggregate_instance_is_native(ty_id, sig, canonical) { give back false }
-        route_name = canonical
-    } else if v4_ty_is_generic_instance_type(canonical) { give back false }
-    pilot case_id = 0
-    repeat until case_id >= v4_ty_route_case_count(ty_id, sig) {
-        pilot case_name = v4_ty_route_case_name(ty_id, sig, case_id)
-        if v4_ty_route_case_has_payload(ty_id, route_name, case_name) {
-            pilot field = 0
-            repeat until field >= v4_ty_route_case_field_count(ty_id, route_name, case_name) {
-                pilot field_ty = v4_ty_route_case_field_type(ty_id, route_name, case_name, field)
-                if v4_ty_canonical_type(ty_id, field_ty) == v4_ty_word or v4_borrowck_aggregate_holds_word(mir_id, field_ty, depth + 1) { give back true }
-                field += 1
-            }
-        }
-        case_id += 1
-    }
-    give back false
-}
 task v4_borrowck_place_word_local_move_count_depth(mir_id: int, body_id: int, place: int, local_id: int, borrowed: bool, depth: int) -> int {
     v4_borrowck_word_plan_visit_budget -= 1
     if depth > 256 or v4_borrowck_word_plan_visit_budget < 0 or place < 0 or place >= v4_mir_body_place_count(mir_id, body_id) {
@@ -10223,7 +10134,7 @@ task v4_borrowck_check_word_binding_uses(borrow_id: int, result_id: int, mir_id:
     repeat until local_id >= v4_mir_body_local_count(mir_id, body_id) {
         -- A List<T> owns its buffer like a word owns its bytes, so the same
         -- ordered walk refuses a second transfer (consume(xs, xs)).
-        pilot list_local: bool = v4_borrowck_type_is_heap_collection(mir_id, v4_mir_local_ty(mir_id, body_id, local_id))
+        pilot list_local: bool = v4_mir_type_is_heap_collection(mir_id, v4_mir_local_ty(mir_id, body_id, local_id))
         if list_local or v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), v4_mir_local_ty(mir_id, body_id, local_id)) {
             v4_borrowck_word_plan_resource_failed = false
             pilot state = v4_borrowck_word_local_state_walk(mir_id, body_id, local_id, false, true)
@@ -10814,7 +10725,7 @@ task v4_borrowck_drop_plan_discard_owned(mir_id: int, body_id: int, stmt_id: int
         pilot local = v4_mir_rvalue_local_id(mir_id, body_id, root)
         give back local >= 0 and local < v4_mir_body_local_count(mir_id, body_id) and v4_mir_local_mode(mir_id, body_id, local) == v4_ty_param_mode_value
     }
-    if v4_borrowck_type_is_shared_handle(mir_id, value_ty) { give back v4_mir_runtime_rvalue_is_fresh_result(mir_id, body_id, root) }
+    if v4_mir_type_is_shared_handle(mir_id, value_ty) { give back v4_mir_runtime_rvalue_is_fresh_result(mir_id, body_id, root) }
     if v4_ty_is_native_owned_value(v4_mir_ty_id(mir_id), value_ty) { give back v4_mir_runtime_rvalue_is_fresh_value(mir_id, body_id, root) }
     give back v4_mir_runtime_rvalue_is_fresh_aggregate(mir_id, body_id, root)
 }
